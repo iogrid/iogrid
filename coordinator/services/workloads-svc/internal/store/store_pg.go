@@ -1,6 +1,7 @@
 package store
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -285,7 +286,7 @@ func (p *pgStore) CreateAssignment(ctx context.Context, a *Assignment) error {
 
 const assignmentCols = `
 	id, workload_id, provider_id, created_at, deadline,
-	accepted, latest_status, rejection_reason, delivered_at, last_seen_at`
+	accepted, latest_status, rejection_reason, delivered_at, last_seen_at, image`
 
 func (p *pgStore) GetAssignment(ctx context.Context, id string) (*Assignment, error) {
 	aid, err := uuid.Parse(id)
@@ -373,9 +374,13 @@ func (p *pgStore) LastBuildAttempts(ctx context.Context, providerID string, n in
 	}
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (BuildAttempt, error) {
 		var b BuildAttempt
+		var named string
 		var err error
-		b.Assignment, err = scanAssignment(withMore{row, []any{&b.Image, &b.Started}})
-		return b, err
+		if b.Assignment, err = scanAssignment(withMore{row, []any{&named, &b.Started}}); err != nil {
+			return b, err
+		}
+		b.Image = cmp.Or(b.Image, named)
+		return b, nil
 	})
 }
 
@@ -434,6 +439,20 @@ func (p *pgStore) ClaimBuild(ctx context.Context, a *Assignment, max int) error 
 
 // saysNoMemory is the memory_mib of a Mac that did not say it.
 const saysNoMemory = -1
+
+func (p *pgStore) KindsOfBuilds(ctx context.Context, since time.Time) ([]*Workload, error) {
+	rows, err := p.pool.Query(ctx, `
+		SELECT DISTINCT type, COALESCE(ios_build_spec->>'TartImage', android_build_spec->>'Image', ''), COALESCE(labels->>'`+LabelAnyOf+`', '')
+		  FROM workloads WHERE type IN ('ios_build', 'android_build') AND submitted_at >= $1`, since)
+	if err != nil {
+		return nil, fmt.Errorf("query kinds of builds: %w", err)
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (*Workload, error) {
+		var typ, image, anyOf string
+		err := row.Scan(&typ, &image, &anyOf)
+		return kindOf(typ, image, anyOf), err
+	})
+}
 
 func (p *pgStore) SaveMac(ctx context.Context, m *Mac) error {
 	mib := m.MemoryMiB
@@ -582,14 +601,14 @@ func (p *pgStore) UpdateAttempt(ctx context.Context, workloadID, attemptID strin
 func writeAttempt(ctx context.Context, tx pgx.Tx, a *Assignment) error {
 	if _, err := tx.Exec(ctx, `
 		INSERT INTO workload_assignments (`+assignmentCols+`)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
 		ON CONFLICT (id) DO UPDATE
 		SET accepted = EXCLUDED.accepted, latest_status = EXCLUDED.latest_status,
 		    rejection_reason = EXCLUDED.rejection_reason,
 		    delivered_at = EXCLUDED.delivered_at, last_seen_at = EXCLUDED.last_seen_at`,
 		a.ID, a.WorkloadID, a.ProviderID, a.CreatedAt, nullTime(a.Deadline),
 		a.Accepted, string(a.LatestStatus), a.RejectionReason,
-		nullTime(a.DeliveredAt), nullTime(a.LastSeenAt)); err != nil {
+		nullTime(a.DeliveredAt), nullTime(a.LastSeenAt), a.Image); err != nil {
 		return fmt.Errorf("write assignment: %w", err)
 	}
 	return nil
@@ -728,7 +747,7 @@ func scanAssignment(row scannable) (*Assignment, error) {
 	)
 	err := row.Scan(
 		&a.ID, &a.WorkloadID, &a.ProviderID, &a.CreatedAt, &deadline,
-		&a.Accepted, &statusStr, &a.RejectionReason, &delivered, &lastSeen,
+		&a.Accepted, &statusStr, &a.RejectionReason, &delivered, &lastSeen, &a.Image,
 	)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {

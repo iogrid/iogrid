@@ -15,7 +15,7 @@ func TestPersistedJob_EveryFieldSurvives(t *testing.T) {
 	now := time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
 	in := builds.Job{
 		Platform: "android", Source: "upload", SourceKey: "k", SourceSHA256: "s", SourceSize: 1, SourceSeenAt: &now, QueuedAt: &now,
-		TimeoutSecs: 2, LeaseSecs: 3, SeenAt: &now, Nonce: "o", ArtifactPaths: []string{"a"}, ResultsNote: "n", HasSecrets: true, NeedsVM: true, DemoID: "d", KeepUntil: &now,
+		TimeoutSecs: 2, LeaseSecs: 3, SeenAt: &now, Nonce: "o", ArtifactPaths: []string{"a"}, ResultsNote: "n", HasSecrets: true, NeedsVM: true, AnyXcode: true, DemoID: "d", KeepUntil: &now,
 		Artifacts:   []builds.Artifact{{Name: "x", SizeBytes: 3, Key: "k", ContentType: "c", SHA256: "s", UploadedAt: now, BuildID: "b", ProviderID: "p", AttemptID: "a", Round: 1}},
 		Statement:   &builds.Envelope{PayloadType: "t", Payload: []byte("p"), Signatures: []builds.Signature{{KeyID: "k", Sig: []byte("s")}}},
 		StoreFailed: map[string]string{"source": "why"}, GivenBack: 1, Purging: true, PurgedAt: &now,

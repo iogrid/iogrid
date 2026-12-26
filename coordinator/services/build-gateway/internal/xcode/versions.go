@@ -65,6 +65,33 @@ const DefaultVersion = "latest"
 // own tag "latest" is no help: on Sequoia it is still Xcode 16.4.
 const Latest = "26.5"
 
+// others are taken for a build that names no version by a Mac that cannot have Latest, for
+// example because its macOS is older than that of the image.
+var others = []string{"26.6"}
+
+// Image is a version with its Tart image.
+type Image struct {
+	Version string `json:"version"`
+	Image   string `json:"image"`
+}
+
+// Named reports whether v is one version, and not a word for whichever we take.
+func Named(v string) bool {
+	v = strings.ToLower(strings.TrimSpace(v))
+	return v != "" && v != DefaultVersion
+}
+
+// ForNone returns what a build that names no version may run with: Latest first.
+func ForNone() []Image {
+	out := make([]Image, 0, 1+len(others))
+	for _, v := range append([]string{Latest}, others...) {
+		if version, image, ok := Resolve(v); ok {
+			out = append(out, Image{version, image})
+		}
+	}
+	return out
+}
+
 // Resolve returns the version that v stands for and its Tart image. ok is false
 // for a version that is not in the list. Case and spaces around v do not matter.
 func Resolve(v string) (version, image string, ok bool) {

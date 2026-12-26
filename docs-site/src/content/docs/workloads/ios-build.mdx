@@ -134,8 +134,9 @@ commit, the versions of Xcode, its SDK and macOS, and the simulators, as the Mac
 ## Xcode versions
 
 `GET https://build.iogrid.org/v1/xcode-versions` lists the values that
-`xcode_version` takes, and `resolves_to` is the one you get without the field. Another
-value is refused.
+`xcode_version` takes. Without the field you get one of `any_of`: the one that the first free
+Mac has, `resolves_to` where it has more than one. The build says in `xcode_version` which one it
+was. Another value is refused.
 
 ## Secrets and code-signing
 

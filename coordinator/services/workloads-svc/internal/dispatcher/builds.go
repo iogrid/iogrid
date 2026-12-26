@@ -223,15 +223,41 @@ func nativeAllowed(m store.Mac, w *store.Workload) bool {
 }
 
 func (d *D) fits(m store.Mac, w *store.Workload) fit {
+	_, f := d.imageFor(m, w)
+	return f
+}
+
+// imageFor returns the image with which m comes closest to running w, and how close that is.
+// Of several that would do, one that it has goes before one that it would have to load first.
+func (d *D) imageFor(m store.Mac, w *store.Workload) (store.AnyOf, fit) {
+	var best store.AnyOf
+	closest := noMac
+	for _, one := range w.AnyOf() {
+		f := d.fitsWith(m, w, one.Image)
+		if f > closest || f == closest && slices.Contains(m.Images, one.Image) && !slices.Contains(m.Images, best.Image) {
+			best, closest = one, f
+		}
+	}
+	return best, closest
+}
+
+func (d *D) fitsWith(m store.Mac, w *store.Workload, image string) fit {
+	needs := workloadToRequest(w)
+	needs.RequiredMacosVersion = scheduler.RequiredMacosForTartImage(image)
 	if m.Takes(w.Platform()) && w.Type == store.TypeIOSBuild && d.Scheduler.MatchCapability(scheduler.ProviderSnapshot{
 		SupportedTypes: []string{store.TypeIOSBuild}, IOSBuildEnabled: true, Platform: "macos", HostMacosVersion: m.MacOS,
-	}, workloadToRequest(w)) == 0 {
+	}, needs) == 0 {
 		return oldMacOS
 	}
 	if f := entrusted(m, w); f != fits {
 		return f
 	}
-	if slices.Contains(m.CannotStart, w.BuildImage()) {
+	// Before 0.1.7 the end of a long answer out of a machine with such an image could be lost, and nobody noticed. A program that
+	// hears the switches is new enough.
+	if v := needs.RequiredMacosVersion; w.Type == store.TypeIOSBuild && 0 < v && v < 26 && !m.Native && !m.Hears() {
+		return oldProgram
+	}
+	if slices.Contains(m.CannotStart, image) {
 		return cannotBuild
 	}
 	if strings.HasPrefix(m.CannotBuild, preparingWord) {
@@ -241,7 +267,7 @@ func (d *D) fits(m store.Mac, w *store.Workload) fit {
 		return cannotBuild
 	}
 	// The image for Android is only there or not: no Mac loads it because of an order.
-	if (m.CannotFetch != "" || w.Type == store.TypeAndroidBuild) && !slices.Contains(m.Images, w.BuildImage()) {
+	if (m.CannotFetch != "" || w.Type == store.TypeAndroidBuild) && !slices.Contains(m.Images, image) {
 		return noRoom
 	}
 	if !hasMemory(m, w, 0) {
@@ -369,7 +395,7 @@ func (d *D) Poll(ctx context.Context, m store.Mac) (active []string, handovers [
 			d.takeAway(ctx, a, waitingFor(w, f))
 			continue
 		} else if f == fits {
-			job, err := d.job(ctx, w)
+			job, err := d.job(ctx, w, cmp.Or(a.Image, w.BuildImage()))
 			if err == nil {
 				handovers = append(handovers, Handover{Attempt: a, Build: w, Job: job, NativeAllowed: nativeAllowed(m, w)})
 			} else {
@@ -423,7 +449,8 @@ func (d *D) Poll(ctx context.Context, m store.Mac) (active []string, handovers [
 			continue
 		}
 		// Before the build is taken from the queue: if this fails, it stays there.
-		job, err := d.job(ctx, w)
+		image, _ := d.imageFor(free, w)
+		job, err := d.job(ctx, w, image.Image)
 		if errors.Is(err, ErrNoJob) || errors.Is(err, store.ErrInvalidState) {
 			d.jobFailed(w, err)
 			continue
@@ -434,7 +461,7 @@ func (d *D) Poll(ctx context.Context, m store.Mac) (active []string, handovers [
 		}
 		a := &store.Assignment{
 			ID: uuid.NewString(), WorkloadID: w.ID, ProviderID: m.ProviderID, LatestStatus: store.StatusDispatched,
-			CreatedAt: now, DeliveredAt: now, LastSeenAt: now, Deadline: now.Add(d.attemptTimeout),
+			CreatedAt: now, DeliveredAt: now, LastSeenAt: now, Deadline: now.Add(d.attemptTimeout), Image: image.Image,
 		}
 		// Not room: another poll of this Mac may have given away the same memory meanwhile.
 		if err := d.Store.ClaimBuild(ctx, a, len(active)+1); errors.Is(err, store.ErrInvalidState) {
@@ -555,12 +582,18 @@ func (d *D) trust(ctx context.Context, providerID string) (Trust, error) {
 }
 
 // job asks the build-gateway for what a Mac gets besides the old fields. It returns nil
-// for a build that did not come from there.
-func (d *D) job(ctx context.Context, w *store.Workload) (map[string]json.RawMessage, error) {
-	if id := w.Labels["build_id"]; id != "" && d.Job != nil {
-		return d.Job(ctx, id)
+// for a build that did not come from there. The version in it is that of the image which the
+// Mac gets: it ends a build whose two do not go together.
+func (d *D) job(ctx context.Context, w *store.Workload, image string) (map[string]json.RawMessage, error) {
+	id := w.Labels["build_id"]
+	if id == "" || d.Job == nil {
+		return nil, nil
 	}
-	return nil, nil
+	job, err := d.Job(ctx, id)
+	if version := w.VersionOf(image); err == nil && job != nil && version != "" {
+		job["xcode_version"], err = json.Marshal(version)
+	}
+	return job, err
 }
 
 func (d *D) jobFailed(w *store.Workload, err error) {
@@ -858,7 +891,7 @@ func (d *D) Sweep(ctx context.Context) error {
 				slog.String("workload_id", w.ID), slog.String("error", err.Error()))
 		}
 	}
-	return nil
+	return d.SayIdle(ctx)
 }
 
 // sweepBuild is Sweep for one build. sweeping is how long this replica has been
