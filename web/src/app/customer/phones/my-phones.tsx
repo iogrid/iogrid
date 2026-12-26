@@ -97,7 +97,7 @@ function List({ workspace }: { workspace: string }) {
           workspace={workspace}
           platforms={all.platforms}
           keeps={all.platforms.every((p) => all.keeps_data?.includes(p))}
-          whole={all.platforms.every((p) => all.whole?.includes(p))}
+          whole={all.platforms.filter((p) => all.whole?.includes(p))}
           credit={all.credit}
           costs={all.new_phone}
           onMade={(phone) => {

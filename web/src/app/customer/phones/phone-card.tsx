@@ -41,7 +41,7 @@ function doesNow(phone: Phone, hasTokens: boolean): string {
   const { opening, last, state } = phone;
   if (state === "saving" && !isLost(phone)) return "Paused, and being saved";
   if (state !== "running") {
-    const words = last && stopped(last.reason);
+    const words = last && stopped(last.reason, phone);
     // Why it ended is of no use to him once he has bought more: it reads as if they were gone already.
     const over = words === NO_TOKENS && hasTokens;
     return words && !isPause(words) && !over ? `Paused. ${words.title}` : "Paused";
@@ -81,6 +81,8 @@ export function PhoneCard({ workspace, phone, whole, credit, others, isNew, onCh
   }, [isNew]);
 
   const runs = phone.state === "running";
+  // Whatever is added is there at the next opening, and a temporary phone has none.
+  const lists = whole && phone.stays;
   const tokens = lasts(credit, platform, phone.cost);
   const buys = !runs && (tokens?.none || credit?.frozen);
   /** There are some, but they are held for something else. */
@@ -131,7 +133,7 @@ export function PhoneCard({ workspace, phone, whole, credit, others, isNew, onCh
           )}
           <p className="text-sm text-muted-foreground">
             {KIND[platform] ?? "Phone"}
-            {!whole && phone.app !== name && ` with ${phone.app}`}
+            {!lists && phone.app !== name && ` with ${phone.app}`}
             {!phone.stays && ", temporary"}
           </p>
           <p role="status" className="mt-1 text-sm font-medium">
@@ -172,7 +174,7 @@ export function PhoneCard({ workspace, phone, whole, credit, others, isNew, onCh
         <Cost tokens={tokens} credit={credit} phone={phone} workspace={workspace} runs={runs} others={others} />
       </p>
       {keeping && <p className="mt-1 text-sm text-muted-foreground">{keeping}</p>}
-      {whole && <Apps workspace={workspace} phone={phone} busy={busy} onChanged={onChanged} onRemove={(app) => void step(() => removeApp(workspace, id, app.id))} />}
+      {lists && <Apps workspace={workspace} phone={phone} busy={busy} onChanged={onChanged} onRemove={(app) => void step(() => removeApp(workspace, id, app.id))} />}
       {failed && (
         <p role="alert" className="mt-3 rounded-md border border-warning p-3 text-sm">
           {failed}

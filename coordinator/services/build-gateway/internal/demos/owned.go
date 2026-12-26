@@ -266,13 +266,14 @@ type Stand struct {
 }
 
 // StandOf says where these demos stand, for whoever has made sure that he may know it. One that nobody
-// knows any more is left out.
-func (s *Service) StandOf(ctx context.Context, ids []string) (map[string]Stand, error) {
+// knows any more is left out. It takes more than one look, so q has to be a transaction that sees one moment: a demo that ends
+// between two of them would run and be over at once.
+func (s *Service) StandOf(ctx context.Context, q Reader, ids []string) (map[string]Stand, error) {
 	all := map[string]Stand{}
 	if len(ids) == 0 {
 		return all, nil
 	}
-	rows, err := s.pool.Query(ctx, `
+	rows, err := q.Query(ctx, `
 SELECT id, status, reason, picture_at, ended_at, CASE WHEN `+saving+` THEN ended_at + $1::interval END,
        status = 'ended' AND EXISTS (SELECT FROM build_gateway_demo_gaps g WHERE g.demo_id = d.id AND g.back_at IS NULL), apps
   FROM build_gateway_demos d WHERE id = ANY($2)`, s.limits.SaveWithin, ids)
@@ -292,7 +293,7 @@ SELECT id, status, reason, picture_at, ended_at, CASE WHEN `+saving+` THEN ended
 		if d.State.State == Ended {
 			continue // how it ended is all that is to be known
 		}
-		st, err := s.state(ctx, id)
+		st, err := s.stateIn(ctx, q, id)
 		if errors.Is(err, ErrNoDemo) {
 			delete(all, id)
 			continue

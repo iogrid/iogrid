@@ -182,10 +182,13 @@ func (t *trial) runWhole(o ofOwner) error {
 		return v.finds(name, want)
 	}
 
-	if there, err := t.brought(filepath.Join(t.apps, "phone.data")); err != nil {
-		t.verdict(false, "the phone of another machine: %v", err)
-	} else if there {
-		fmt.Println("--- the phone of another machine goes on in this one")
+	brought, _ := filepath.Glob(filepath.Join(t.apps, "phone*.data")) // phone.data, phone-2.data, ...
+	for _, name := range brought {
+		if there, err := t.brought(name); err != nil || !there {
+			t.verdict(false, "the phone of another machine: %v", err)
+			continue
+		}
+		fmt.Println("--- the phone of another machine goes on in this one:", filepath.Base(name))
 		v, err := opens(keeper, second)
 		if err != nil {
 			return err
@@ -287,8 +290,17 @@ func (t *trial) runWhole(o ofOwner) error {
 	}
 	for i, one := range switches.switches() {
 		fmt.Printf("--- %d. %s\n", 8+i, one.what)
+		if one.fresh {
+			t.fresh()
+		}
 		if v, err = opens(keeper); err != nil {
 			return err
+		}
+		if one.fresh {
+			finds(v, "a new phone is empty", "sign-in", "NEW", "touches", "0", "shared", "NEW")
+			time.Sleep(3 * time.Second)
+			v.tap(3)
+			touches = v.touches()
 		}
 		if err := one.does(t); err != nil {
 			t.verdict(false, "%s: %v", one.what, err)
@@ -297,17 +309,19 @@ func (t *trial) runWhole(o ofOwner) error {
 		if err := v.close(); err != nil {
 			v.say("the phone has ended by itself: %v", err)
 		}
+		all := []wanted{keeper}
+		if one.more {
+			all = append(all, second)
+		}
 		unlocks = one.first
-		v, err = opens(keeper)
+		v, err = opens(all...)
 		unlocks = nil
 		if err != nil {
 			t.verdict(false, "his phone opens after that: %v", err)
-			if one.last {
-				return nil
+			if one.fresh {
+				continue
 			}
-			t.fresh() // so that the next one is tried all the same, in a new phone
-			touches = "0"
-			continue
+			return err
 		}
 		t.verdict(true, "his phone opens after that")
 		if one.is != nil {
@@ -328,8 +342,10 @@ func (t *trial) runWhole(o ofOwner) error {
 // oneSwitch is one thing in the settings that could shut the phone.
 type oneSwitch struct {
 	what  string
+	fresh bool // in a new phone, so that nothing of the one before is in it
 	does  func(*trial) error
-	first func(*visit) // what he has to do in the next opening before he is at his home screen
+	more  bool         // a new app is on the list in the next opening
+	first func(*visit) // what he has to do in it before he is at his home screen
 	is    func() string
 	last  bool // his data may be gone with it
 }

@@ -15,8 +15,8 @@ interface Props {
   platforms: Platform[];
   /** What he does in a phone that stays is saved. */
   keeps: boolean;
-  /** A phone has a home screen, and as many apps as he puts on it. */
-  whole: boolean;
+  /** These have a home screen, and as many apps as he puts on them. */
+  whole: Platform[];
   credit?: PhoneCredit;
   /** What it will cost, by platform. */
   costs?: Phones["new_phone"];
@@ -32,8 +32,15 @@ const ONLY: Record<Platform, string> = {
 };
 
 /** What "trusted" means (docs/adr/0003-ios-build-delivery.md, "What the owner of a Mac could still see"). */
-const where = (whole: boolean) =>
-  `Your phone runs on a Mac that belongs to a member of ioGrid and that we have checked. Its owner could look at your ${whole ? "apps" : "app"} and at what you do in ${whole ? "them" : "it"}, so use no real passwords there.`;
+const where = (several: boolean) =>
+  `Your phone runs on a Mac that belongs to a member of ioGrid and that we have checked. Its owner could look at your ${several ? "apps" : "app"} and at what you do in ${several ? "them" : "it"}, so use no real passwords there.`;
+
+/** To which phones he can add apps later. */
+function more(whole: Platform[], all: boolean): string {
+  if (all) return "You can add more apps to a phone that stays. They cost nothing extra.";
+  const [kind, other] = whole.includes("android") ? ["an Android phone", "An iPhone"] : ["an iPhone", "An Android phone"];
+  return `You can add more apps to ${kind} that stays. They cost nothing extra. ${other} has this one app and nothing else.`;
+}
 
 /** The same from a server that knows only one price for all minutes. Undefined: nobody can say it right now. */
 function costOf(credit: PhoneCredit | undefined, platforms: Platform[]): string | undefined {
@@ -53,22 +60,25 @@ export function NewPhone({ workspace, platforms, keeps, whole, credit, costs, on
   const id = React.useId();
   const only = platforms.length === 1 ? platforms[0]! : undefined;
   const cost = newPrice(costs, platforms, keeps) ?? costOf(credit, platforms);
+  const all = platforms.every((p) => whole.includes(p));
+  // What it is called without a name depends on the app, when he can have both kinds.
+  const called = whole.length === 0 ? "As the app" : only && `My ${{ android: "Android phone", ios: "iPhone" }[only]}`;
   return (
     <AppForm
       workspace={workspace}
       title="New phone"
-      question={whole ? "Which app shall it have first?" : "Which app shall it have?"}
+      question={all ? "Which app shall it have first?" : "Which app shall it have?"}
       takes={TAKES[only ?? "both"]}
       about={
         <>
-          {whole && <p className="text-sm">You can add more apps to it later. They cost nothing extra.</p>}
+          {whole.length > 0 && <p className="text-sm">{more(whole, all)}</p>}
           {cost && (
             <p id={`${id}-cost`} className="text-sm">
               {cost}
             </p>
           )}
           {only && <p className="text-sm text-muted-foreground">{ONLY[only]}</p>}
-          <p className="text-sm text-muted-foreground">{where(whole)}</p>
+          <p className="text-sm text-muted-foreground">{where(whole.length > 0)}</p>
         </>
       }
       submit="Make the phone"
@@ -86,7 +96,7 @@ export function NewPhone({ workspace, platforms, keeps, whole, credit, costs, on
           value={name}
           maxLength={60}
           autoComplete="off"
-          placeholder={whole ? `My ${only ? { android: "Android phone", ios: "iPhone" }[only] : "phone"}` : "As the app"}
+          placeholder={called}
           className="mt-1.5 h-11 max-w-sm text-base sm:text-sm"
           onChange={(e) => setName(e.target.value)}
         />

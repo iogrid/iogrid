@@ -40,7 +40,7 @@ type Demos interface {
 	CreateOwned(ctx context.Context, owner auth.Identity, buildID, artifact string, also func(pgx.Tx, *demos.Link) error) (*demos.Link, error)
 	KeepApp(ctx context.Context, buildID string) error
 	KeepApps(ctx context.Context, link string) error
-	AppsOf(ctx context.Context, links []string) (map[string][]demos.OwnedApp, error)
+	AppsOf(ctx context.Context, q demos.Reader, links []string) (map[string][]demos.OwnedApp, error)
 	AddApp(ctx context.Context, workspaceID, link, buildID, artifact string, also demos.Also) error
 	RemoveApp(ctx context.Context, link, id string, also demos.Also) error
 	AppsDone(ctx context.Context, tx pgx.Tx, m *demos.Machine, said map[string]string, also demos.Also) (let []string, err error)
@@ -48,7 +48,7 @@ type Demos interface {
 	StartOwned(ctx context.Context, link string, o demos.Opening) (*demos.Started, bool, error)
 	PauseOwned(ctx context.Context, link string, also func(pgx.Tx) error) error
 	EndOwned(ctx context.Context, link string, also func(pgx.Tx) error) error
-	StandOf(ctx context.Context, ids []string) (map[string]demos.Stand, error)
+	StandOf(ctx context.Context, q demos.Reader, ids []string) (map[string]demos.Stand, error)
 	WithMachine(ctx context.Context, demo string, f func(pgx.Tx, *demos.Machine) error) error
 	SaveWithin() time.Duration
 	Look(ctx context.Context, platform string, f io.ReadSeeker, size int64) (app string, err error)
@@ -146,8 +146,10 @@ type App struct {
 var (
 	ErrNoPhone = &demos.Refusal{Code: "not_found", Text: "there is no such phone"}
 	ErrDeleted = &demos.Refusal{Code: "phone_deleted", Text: "the phone is deleted; bring it back first"}
-	ErrName    = &demos.Refusal{Code: "wrong_name", Text: fmt.Sprintf("a name has 1 to %d characters", longestName)}
-	ErrMany    = &demos.Refusal{Code: "too_many_phones", Text: "the workspace has too many phones; delete one first"}
+	// ErrTemporary: one more app is there at the next opening, and this phone has none.
+	ErrTemporary = &demos.Refusal{Code: "phone_temporary", Text: "a temporary phone is gone after its first opening, so it takes no other app; make one that stays"}
+	ErrName      = &demos.Refusal{Code: "wrong_name", Text: fmt.Sprintf("a name has 1 to %d characters", longestName)}
+	ErrMany      = &demos.Refusal{Code: "too_many_phones", Text: "the workspace has too many phones; delete one first"}
 	// ErrIPhone: whether other companies may use an iPhone in the browser is a question of Apple's licence (#865).
 	ErrIPhone  = &demos.Refusal{Code: "iphone_not_open", Text: "iPhones in the browser are not open for this workspace yet; phones with Android are"}
 	ErrAndroid = &demos.Refusal{Code: "android_not_open", Text: "phones with Android are switched off; iPhones are open for this workspace"}
@@ -264,7 +266,7 @@ CREATE TABLE IF NOT EXISTS build_gateway_phones (
     platform     TEXT NOT NULL,
     build_id     TEXT NOT NULL,
     link_id      TEXT NOT NULL UNIQUE,  -- of package demos: the app, and who pays
-    app_kept     BOOLEAN NOT NULL DEFAULT FALSE, -- the results of its build are kept for it
+    app_kept     BOOLEAN NOT NULL DEFAULT FALSE, -- the files of its apps are kept for it, as far as they are still there
     stays        BOOLEAN NOT NULL,
     opening      BIGINT NOT NULL DEFAULT 0,      -- how often it was opened: the number of the newest opening
     demo_id      TEXT,                           -- the demo that is that opening
@@ -335,27 +337,34 @@ func scan(r pgx.CollectableRow) (p row, err error) {
 	return p, err
 }
 
+// oneMoment is how phones are read: a phone, its apps and its opening stand in several tables, and a machine that is done changes them
+// all in one step. Seen half before that and half after it, the phone would say that what was just saved is lost.
+var oneMoment = pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}
+
 // rows reads phones, and asks the demos where their openings stand. over says that a temporary one has had its opening.
 func (s *Service) rows(ctx context.Context, where string, args ...any) (all []row, over map[string]bool, err error) {
-	found, err := s.pool.Query(ctx, `SELECT `+columns+` FROM `+table+` WHERE `+where, args...)
-	if err != nil {
-		return nil, nil, err
-	}
-	if all, err = pgx.CollectRows(found, scan); err != nil {
-		return nil, nil, err
-	}
-	var ids, links []string
-	for _, p := range all {
-		if links = append(links, p.link); p.demo != nil {
-			ids = append(ids, *p.demo)
+	var apps map[string][]demos.OwnedApp
+	var stands map[string]demos.Stand
+	if err = pgx.BeginTxFunc(ctx, s.pool, oneMoment, func(tx pgx.Tx) error {
+		found, err := tx.Query(ctx, `SELECT `+columns+` FROM `+table+` WHERE `+where, args...)
+		if err != nil {
+			return err
 		}
-	}
-	apps, err := s.demos.AppsOf(ctx, links)
-	if err != nil {
-		return nil, nil, err
-	}
-	stands, err := s.demos.StandOf(ctx, ids)
-	if err != nil {
+		if all, err = pgx.CollectRows(found, scan); err != nil {
+			return err
+		}
+		var ids, links []string
+		for _, p := range all {
+			if links = append(links, p.link); p.demo != nil {
+				ids = append(ids, *p.demo)
+			}
+		}
+		if apps, err = s.demos.AppsOf(ctx, tx, links); err != nil {
+			return err
+		}
+		stands, err = s.demos.StandOf(ctx, tx, ids)
+		return err
+	}); err != nil {
 		return nil, nil, err
 	}
 	over = map[string]bool{}
@@ -518,7 +527,8 @@ INSERT INTO build_gateway_phones (id, workspace_id, name, app, platform, build_i
 	}
 	if err := s.keepApps(context.WithoutCancel(ctx), id, link.ID); err != nil {
 		s.log.WarnContext(ctx, "the app of a new phone is not kept, so it is taken back", "phone_id", id, "err", err)
-		if undo := s.erase(context.WithoutCancel(ctx), id, link.ID, `TRUE`); undo != nil {
+		// Whoever has opened it already, in another window, keeps it.
+		if undo := s.erase(context.WithoutCancel(ctx), id, link.ID, `opening = 0`); undo != nil {
 			s.log.WarnContext(ctx, "a phone without its app is still there", "phone_id", id, "err", undo)
 		}
 		return nil, err
@@ -554,6 +564,9 @@ type NewApp struct {
 // has it at the next opening.
 func (s *Service) AddApp(ctx context.Context, workspaceID, id string, n NewApp) (*Phone, error) {
 	return s.withApps(ctx, workspaceID, id, func(p *row) error {
+		if !p.Stays {
+			return ErrTemporary
+		}
 		// Until this call has kept the files, Sweep has to do it.
 		if err := s.demos.AddApp(ctx, workspaceID, p.link, n.BuildID, n.Artifact, s.oldest(ctx, id, false)); err != nil {
 			return err
@@ -755,7 +768,7 @@ var longGone = fmt.Sprintf(`deleted_at < now() - interval '%d seconds'`, int(Kee
 
 // Sweep removes what is over: deleted phones that nobody has brought back, and temporary ones that had their opening or
 // were never opened. And it keeps the apps of phones where that has not worked yet. Every pod runs it, and all of it may
-// be repeated.
+// be repeated. A phone that stays goes only days after its owner has deleted it, whatever has happened to its apps.
 func (s *Service) Sweep(ctx context.Context) error {
 	return errors.Join(s.sweepPhones(ctx), s.sweepData(ctx), s.sweepStorage(ctx))
 }
@@ -783,7 +796,8 @@ func (s *Service) sweepPhones(ctx context.Context) error {
 	return failed
 }
 
-// keepAgain keeps the apps of a phone that is still there. When its only one is gone the phone goes too: it could never be opened.
+// keepAgain keeps the apps of a phone that is still there. When the files of all of them are gone nothing is left to keep. The
+// phone is not touched by that: its card names them, and with a new file it goes on with all that is saved in it.
 func (s *Service) keepAgain(ctx context.Context, p row) error {
 	var due bool
 	err := s.pool.QueryRow(ctx, `SELECT NOT app_kept FROM build_gateway_phones WHERE id = $1`, p.ID).Scan(&due)
@@ -794,7 +808,8 @@ func (s *Service) keepAgain(ctx context.Context, p row) error {
 		err = s.keepApps(ctx, p.ID, p.link)
 	}
 	if errors.Is(err, demos.ErrAppGone) {
-		return s.erase(ctx, p.ID, p.link, `NOT app_kept`)
+		s.log.WarnContext(ctx, "the files of all apps of a phone are gone", "phone_id", p.ID)
+		_, err = s.pool.Exec(ctx, `UPDATE build_gateway_phones SET app_kept = TRUE WHERE id = $1`, p.ID)
 	}
 	return err
 }

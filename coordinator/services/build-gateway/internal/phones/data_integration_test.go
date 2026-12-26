@@ -3,6 +3,7 @@
 package phones
 
 import (
+	"context"
 	"crypto/rand"
 	"errors"
 	"fmt"
@@ -12,6 +13,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/builds"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/demos"
@@ -52,7 +55,8 @@ func (e *env) closed(p *Phone, base, content string) {
 	m.gone()
 }
 
-// cancelled says whether the Mac was told to stop.
+// cancelled says whether the order of the phone was ended. A Mac that has it is told to stop, and says itself when it has. As long as the
+// source is on its way no Mac has it, and it is over at once.
 func (m *machine) cancelled() bool {
 	m.e.t.Helper()
 	if err := m.e.demos().Round(bg); err != nil {
@@ -62,7 +66,7 @@ func (m *machine) cancelled() bool {
 	if err != nil {
 		m.e.t.Fatal(err)
 	}
-	return strings.HasPrefix(b.StatusNote, "cancel requested")
+	return b.Status == builds.StatusCancelled || strings.HasPrefix(b.StatusNote, "cancel requested")
 }
 
 func (e *env) current(p *Phone) string {
@@ -195,6 +199,97 @@ func TestData_TheMacVanishes(t *testing.T) {
 	}
 	if now := e.get(p); now.State != Running || now.Data.Version != 2 {
 		t.Errorf("%+v", now)
+	}
+}
+
+// between does something before each look that the service takes beside the one at the phones.
+type between struct {
+	*demos.Service
+	look func()
+}
+
+type looks struct {
+	demos.Reader
+	look func()
+}
+
+func (b between) AppsOf(ctx context.Context, q demos.Reader, links []string) (map[string][]demos.OwnedApp, error) {
+	return b.Service.AppsOf(ctx, looks{q, b.look}, links)
+}
+
+func (b between) StandOf(ctx context.Context, q demos.Reader, ids []string) (map[string]demos.Stand, error) {
+	return b.Service.StandOf(ctx, looks{q, b.look}, ids)
+}
+
+func (l looks) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
+	l.look()
+	return l.Reader.Query(ctx, sql, args...)
+}
+
+func (l looks) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
+	l.look()
+	return l.Reader.QueryRow(ctx, sql, args...)
+}
+
+// His machine saves and says that it is done just while somebody looks at the phone, between any two of the looks that this takes. He
+// sees the phone as it was before that or as it is afterwards, and is never told that something is lost.
+func TestData_SeenAtOneMoment(t *testing.T) {
+	for what, c := range map[string]struct {
+		before, during func(e *env, p *Phone, m *machine)
+		is             State
+	}{
+		"the last save is over": {
+			before: func(e *env, p *Phone, m *machine) { e.pause(p); m.save(2, "the end").must(e.t, "save", 200, "") },
+			during: func(e *env, _ *Phone, m *machine) { m.done(2, "").must(e.t, "done", 204, "") },
+			is:     Saving,
+		},
+		"it saves and is over": {
+			before: func(e *env, p *Phone, _ *machine) { e.pause(p) },
+			during: func(e *env, _ *Phone, m *machine) {
+				m.save(2, "the end").must(e.t, "save", 200, "")
+				m.done(2, "").must(e.t, "done", 204, "")
+			},
+			is: Saving,
+		},
+		"he pauses it, and it is over": {
+			before: func(*env, *Phone, *machine) {},
+			during: func(e *env, p *Phone, m *machine) {
+				e.pause(p)
+				m.save(2, "the end").must(e.t, "save", 200, "")
+				m.done(2, "").must(e.t, "done", 204, "")
+			},
+			is: Running,
+		},
+	} {
+		t.Run(what, func(t *testing.T) {
+			e := newEnv(t)
+			base := e.serve(e.pod())
+			for at, all := 1, 1; at <= all; at++ {
+				p := e.android()
+				m := e.opened(p, base, Choice{})
+				m.save(1, "until then").must(t, "save", 200, "")
+				c.before(e, p, m)
+				want := e.get(p)
+				n := 0
+				s := e.podWith(between{e.demos(), func() {
+					if n++; n == at {
+						c.during(e, p, m)
+					}
+				}}, secret)
+				saw, err := s.Get(bg, ours, p.ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if saw.State != c.is || saw.Trouble != "" || saw.Last != nil && saw.State == Running || *saw.Data != *want.Data {
+					t.Errorf("look %d: %s, trouble %q, ended %+v, saved is %+v and not %+v", at, saw.State, saw.Trouble, saw.Last, saw.Data, want.Data)
+				}
+				if now := e.get(p); now.State != Paused || now.Trouble != "" || now.Data.Version != 2 {
+					t.Errorf("look %d, afterwards: %s, trouble %q, saved is %+v", at, now.State, now.Trouble, now.Data)
+				}
+				m.gone()
+				all = n
+			}
+		})
 	}
 }
 
@@ -905,21 +1000,36 @@ func TestData_TheSettingsFit(t *testing.T) {
 
 // A temporary phone, and the demo of a link, have nothing to do with all this.
 func TestData_NotOfATemporaryPhone(t *testing.T) {
-	e := newEnv(t)
-	p := e.make(ours, e.built(builds.PlatformAndroid, ours), NewPhone{Temporary: true})
-	if p.Keeps {
-		t.Error("it says that it keeps its data")
-	}
-	d := e.open(p)
-	e.hold(d, demos.HoldRequest{As: demos.AsViewer, KeySHA256: hashOf(d.ViewerKey)})
-	e.round(d)
-	if env, secrets := e.job(d); env["PHONE_DATA_URL"] != "" || secrets["PHONE_KEY"] != "" || len(secrets) != 1 {
-		t.Errorf("%v", env)
-	}
-	m := &machine{e: e, demo: d, order: one[string](e, `SELECT order_id FROM build_gateway_demos WHERE id = $1`, d.ID)}
-	m.over()
-	if !m.cancelled() {
-		t.Error("its machine goes on")
+	for _, sent := range []bool{true, false} {
+		t.Run(fmt.Sprintf("its source is there %v", sent), func(t *testing.T) {
+			e := newEnv(t)
+			p := e.make(ours, e.built(builds.PlatformAndroid, ours), NewPhone{Temporary: true})
+			if p.Keeps {
+				t.Error("it says that it keeps its data")
+			}
+			d := e.open(p)
+			e.come(d)
+			if !sent {
+				e.files.FailPuts(errors.New("the store is away"))
+			}
+			_ = e.demos().Round(bg) // without a store it says so
+			e.eventually("the order", func() bool {
+				return one[bool](e, `SELECT CASE WHEN $2 THEN ordered_at IS NOT NULL ELSE order_id IS NOT NULL AND claimed_until < now() + interval '11 seconds' END FROM build_gateway_demos WHERE id = $1`, d.ID, sent)
+			})
+			e.files.FailPuts(nil)
+			if env, secrets := e.job(d); env["PHONE_DATA_URL"] != "" || secrets["PHONE_KEY"] != "" || len(secrets) != 1 {
+				t.Errorf("%v", env)
+			}
+			m := &machine{e: e, demo: d, order: one[string](e, `SELECT order_id FROM build_gateway_demos WHERE id = $1`, d.ID)}
+			m.over()
+			if !m.cancelled() {
+				t.Error("its machine goes on")
+			}
+			b, err := e.builds.Get(bg, ours, m.order)
+			if err != nil || (b.Status == builds.StatusCancelled) == sent {
+				t.Errorf("%+v, %v", b, err)
+			}
+		})
 	}
 }
 
