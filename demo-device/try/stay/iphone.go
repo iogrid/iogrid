@@ -248,7 +248,8 @@ func (p *iPhone) both() (was, is []keep.Part, err error) {
 		return nil, nil, err
 	}
 	defer func() { _ = pack.Close() }()
-	if pack.App != keeperID || fmt.Sprint(pack.Groups) != "["+keeperGroup+"]" {
+	// Another name when the trial itself is tried, where every app has the same one.
+	if pack.App != cmp.Or(os.Getenv("STAY_APP"), keeperID) || fmt.Sprint(pack.Groups) != "["+keeperGroup+"]" {
 		return nil, nil, fmt.Errorf("the package has the folder of %q and the shared folders %q", pack.App, pack.Groups)
 	}
 	is = keep.IPhone(filepath.Join(p.at, "keychain"), filepath.Join(p.at, "home"), []string{filepath.Join(p.at, "group")})
