@@ -1066,8 +1066,18 @@ func (s *Service) finishEnded(ctx context.Context, ended []*Build, workloadsUp b
 var errNotDue = errors.New("builds: settlement not due")
 
 // takeBack records that workloads-svc took the build from its Mac, or got it back from
-// there: what that one did neither counts nor costs anything.
+// there: what that one did neither counts nor costs anything. A phone that ran is the exception.
 func (s *Service) takeBack(ctx context.Context, b *Build, givenBack int) (*Build, error) {
+	if b.endless() && b.StartedAt != nil {
+		// No other Mac can go on with a phone: it has ended, and the minutes that it ran are paid.
+		ended, err := s.applyStatus(ctx, b.ID, statusUpdate{
+			next: StatusCancelled, note: "the " + b.Host() + " of this phone stopped", exitCode: -1, withdraw: true,
+		})
+		if err == nil {
+			s.withdraw(ctx, ended)
+		}
+		return ended, err
+	}
 	var begun bool
 	var old []Artifact
 	updated, err := s.store.Update(ctx, b.ID, func(curr *Build) error {

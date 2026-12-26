@@ -35,7 +35,22 @@ export const REASONS: Record<string, Words> = {
 /** Why it is over, in the words of the server. */
 export function ended({ reason, idle_seconds: idle }: Pick<DemoState, "reason" | "idle_seconds">): Words {
   if (reason === "idle" && idle) return { ...REASONS.idle!, text: nobody(long(idle)) };
+  // The next phone would end within seconds, for the same reason.
+  if (reason === "no_credit") return { ...REASONS.no_credit!, again: false };
   return REASONS[reason ?? ""] ?? REFUSALS.failed!;
+}
+
+/** Why the phone ends soon, whatever he does. The relay may have a reason that this page does not know. */
+export const ENDS_BECAUSE: Record<string, string> = {
+  no_credit: "the credit behind this link is used up",
+  time_over: "the time that was set for it is nearly up",
+};
+
+/** "in about 5 minutes" */
+export function soon(seconds: number): string {
+  if (seconds <= 60) return "in less than a minute";
+  const minutes = Math.round(seconds / 60);
+  return minutes === 1 ? "in about 1 minute" : `in about ${minutes} minutes`;
 }
 
 /**
