@@ -1,6 +1,8 @@
 # In a virtual machine: runs a command and passes on what it says, but never has more on the way
 # than the Mac allows. A machine with macOS 15 loses what it sends beyond 256 KB that the Mac has
-# not taken yet, and nobody hears of it (openai/tart, issue 1347).
+# not taken yet, and nobody hears of it (openai/tart, issue 1347). And Tart's program in that
+# machine (0.10) stands still when a command says something on both streams at once. So both leave
+# as one, in pieces: 'o' or 'e' for the stream, the length, and a sum over all that came until here.
 # flow.pl <bytes on the way> <bytes per answer> <command...>
 # From the Mac comes what the command reads, up to a zero byte. Each byte after that is an answer:
 # the Mac has taken so many bytes more. It reads the last of them before it ends: Tart's program in
@@ -35,6 +37,7 @@ sub pass {
 
 my $says   = IO::Select->new($out, $err);
 my $way    = 0;                             # so many bytes are on the way
+my $sum    = 0;
 while ($says->count || $in || $way >= $unit) {
     my $hears = IO::Select->new(\*STDIN, $way < $most ? $says->handles : ());
     for my $from ($hears->can_read) {
@@ -58,8 +61,10 @@ while ($says->count || $in || $way >= $unit) {
             $says->remove($from);
             next;
         }
-        pass($from == $out ? \*STDOUT : \*STDERR, $got) or exit 1;
-        $way += $n;
+        $sum = ($sum + $n + unpack('%32C*', $got)) % 4294967296;
+        $got = ($from == $out ? 'o' : 'e') . pack('NN', $n, $sum) . $got;
+        pass(\*STDOUT, $got) or exit 1;
+        $way += length $got;
     }
 }
 waitpid($command, 0);

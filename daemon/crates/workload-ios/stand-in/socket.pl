@@ -2,6 +2,7 @@
 # all that the machine says at once, and when the Mac has not taken 256 KB of it yet, it loses the
 # rest of what comes, in blocks. Nobody hears of that. And as Tart's program in the machine does it
 # up to version 0.15: what comes for a command that has ended is a fault, and all else is dropped.
+# And up to 0.10 it stands still when the command says something on both streams at once.
 # socket.pl <command...>
 use strict;
 use warnings;
@@ -27,8 +28,10 @@ while ($says->count || @blocks) {
         }
     }
     for (1 .. 4) {
+        my $spoke = 0;
         for my $from ($says->can_read(@blocks ? 0 : 0.05)) {
             my $n = sysread($from, my $got, 65536);
+            sleep 1000 if $n && ++$spoke == 2;
             if (!$n) {
                 $says->remove($from);
             } elsif ($waits + $n <= 262144) {

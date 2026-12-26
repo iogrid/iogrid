@@ -42,6 +42,8 @@ const FOLDER_SHELL: &str = r#"IFS= read -r -d '' script; exec 3<&0 </dev/null
 const FLOW: &str = include_str!("flow.pl");
 /// So much of it may be on the way. From twice as much on a VM with macOS 15 loses bytes.
 const ON_THE_WAY: usize = 128 * 1024;
+/// The longest piece of it, without its head.
+const PIECE: usize = 16 * 1024;
 /// One answer of this Mac is for so much.
 const ANSWERED: usize = 16 * 1024;
 /// A file of which nothing comes for so long does not come any more.
@@ -122,7 +124,7 @@ impl Place {
         };
         // At the same time: a login shell may print before it reads.
         let (code, last_words) = tokio::select! {
-            said = read_output(&mut child, &marker, masker, came, line) => said,
+            said = read_output(&mut child, in_vm, &marker, masker, came, line) => said,
             never = feed(stdin, script, coming) => match never {},
         };
         let status = tokio::time::timeout(AFTER_END, child.wait()).await;
@@ -207,6 +209,7 @@ impl Place {
         };
         let mut child = spawn(command.stdout(Stdio::piped()).stderr(Stdio::null()))?;
         let mut stdout = child.stdout.take().ok_or("no output")?;
+        let mut pieces = matches!(self, Self::Vm { .. }).then(Pieces::default);
         let (came, coming) = mpsc::unbounded_channel();
         let answers = child.stdin.take();
         let (tx, rx) = mpsc::channel(8);
@@ -217,11 +220,24 @@ impl Place {
                     Ok(Ok(0)) => break,
                     Ok(Ok(n)) => {
                         chunk.truncate(n);
-                        if tx.send(Ok(Bytes::from(chunk))).await.is_err() {
-                            return; // the upload is over, `child` is killed on drop
+                        let mut whole = true;
+                        if let Some(pieces) = &mut pieces {
+                            let mut of_file = Vec::with_capacity(n);
+                            whole = pieces.feed(&chunk, |is_err, part| {
+                                if !is_err {
+                                    of_file.extend_from_slice(part);
+                                }
+                            });
+                            chunk = of_file;
                         }
-                        let _ = came.send(n);
-                        continue;
+                        if whole {
+                            if tx.send(Ok(Bytes::from(chunk))).await.is_err() {
+                                return; // the upload is over, `child` is killed on drop
+                            }
+                            let _ = came.send(n);
+                            continue;
+                        }
+                        let _ = why.set(LOST.into());
                     }
                     Ok(Err(e)) => _ = why.set(e.to_string()),
                     Err(_) => _ = why.set(format!("nothing came for {} s", STILL.as_secs())),
@@ -360,61 +376,151 @@ pub(crate) fn spawn(command: &mut Command) -> Result<Child, String> {
 }
 
 /// Read both streams up to the line with the exit code. Returns the code and the
-/// last line of the error stream.
+/// last line of the error stream. Of a VM both come in pieces on the first one, and
+/// the second one has only what Tart says itself.
 async fn read_output(
     child: &mut Child,
+    in_vm: bool,
     marker: &str,
     masker: &Masker,
     came: impl Fn(usize),
-    mut line: impl FnMut(&'static str, &[u8]),
+    line: impl FnMut(&'static str, &[u8]),
 ) -> (Option<i32>, String) {
     let (mut out, mut err) = (child.stdout.take(), child.stderr.take());
-    let (mut out_lines, mut err_lines) = (Lines::default(), Lines::default());
+    let mut pieces = in_vm.then(Pieces::default);
     let mut out_chunk = vec![0; 16 * 1024];
     let mut err_chunk = vec![0; 16 * 1024];
-    let mut code = None;
-    let mut last_words = String::new();
-    let mut until = Instant::now();
+    let mut said = Said {
+        marker,
+        masker,
+        line,
+        out: Lines::default(),
+        err: Lines::default(),
+        code: None,
+        until: Instant::now(),
+        last_words: String::new(),
+    };
     while out.is_some() || err.is_some() {
         tokio::select! {
             n = read_some(&mut out, &mut out_chunk), if out.is_some() => {
                 came(n);
-                let take = |raw: &[u8], masked: &[u8]| match end_of_script(raw, marker) {
-                    Some(c) => {
-                        code = Some(c);
-                        until = Instant::now() + AFTER_END;
-                    }
-                    None => line("stdout", masked),
-                };
+                let chunk = &out_chunk[..n];
                 if n == 0 {
                     out = None;
-                    out_lines.finish(masker, take);
+                } else if let Some(pieces) = &mut pieces {
+                    if !pieces.feed(chunk, |is_err, part| said.take(is_err, part)) {
+                        return (None, LOST.into());
+                    }
                 } else {
-                    out_lines.feed(&out_chunk[..n], masker, take);
+                    said.take(false, chunk);
                 }
             }
             n = read_some(&mut err, &mut err_chunk), if err.is_some() => {
-                came(n);
-                let take = |_: &[u8], masked: &[u8]| {
-                    if !masked.is_empty() {
-                        last_words = String::from_utf8_lossy(masked).into_owned();
-                    }
-                    line("stderr", masked);
-                };
                 if n == 0 {
                     err = None;
-                    err_lines.finish(masker, take);
                 } else {
-                    err_lines.feed(&err_chunk[..n], masker, take);
+                    said.take(true, &err_chunk[..n]);
                 }
             }
             // Something the build left running can keep the streams open.
-            () = tokio::time::sleep_until(until), if code.is_some() => break,
+            () = tokio::time::sleep_until(said.until), if said.code.is_some() => break,
         }
         // However fast the output comes, a stop and the time limit get their turn.
         tokio::task::yield_now().await;
     }
-    (code, last_words)
+    if out.is_none() {
+        said.ends(false);
+    }
+    if err.is_none() {
+        said.ends(true);
+    }
+    (said.code, said.last_words)
+}
+
+/// What a script has said until now, on either stream.
+struct Said<'a, L> {
+    marker: &'a str,
+    masker: &'a Masker,
+    line: L,
+    out: Lines,
+    err: Lines,
+    code: Option<i32>,
+    /// With a code: until then something may still come.
+    until: Instant,
+    last_words: String,
+}
+
+impl<L: FnMut(&'static str, &[u8])> Said<'_, L> {
+    fn take(&mut self, is_err: bool, bytes: &[u8]) {
+        self.hears(is_err, Some(bytes));
+    }
+
+    fn ends(&mut self, is_err: bool) {
+        self.hears(is_err, None);
+    }
+
+    /// Nothing means that this stream is over.
+    fn hears(&mut self, is_err: bool, bytes: Option<&[u8]>) {
+        let take = |raw: &[u8], masked: &[u8]| {
+            if is_err {
+                if !masked.is_empty() {
+                    self.last_words = String::from_utf8_lossy(masked).into_owned();
+                }
+                (self.line)("stderr", masked);
+            } else if let Some(code) = end_of_script(raw, self.marker) {
+                self.code = Some(code);
+                self.until = Instant::now() + AFTER_END;
+            } else {
+                (self.line)("stdout", masked);
+            }
+        };
+        let lines = if is_err { &mut self.err } else { &mut self.out };
+        match bytes {
+            Some(bytes) => lines.feed(bytes, self.masker, take),
+            None => lines.finish(self.masker, take),
+        }
+    }
+}
+
+/// Why nothing more is taken from a VM of which a piece is missing.
+const LOST: &str = "a part of what the virtual machine said was lost on the way to this Mac";
+
+/// Takes apart what `flow.pl` has made of the two streams of its command: pieces with a
+/// head, which has the stream, the length and a sum over all until there.
+#[derive(Default)]
+struct Pieces {
+    rest: Vec<u8>,
+    sum: u32,
+}
+
+impl Pieces {
+    /// Gives each piece that is whole, and whether it is of the error stream. False means
+    /// that something is missing or is not as it was sent.
+    fn feed(&mut self, chunk: &[u8], mut piece: impl FnMut(bool, &[u8])) -> bool {
+        self.rest.extend_from_slice(chunk);
+        let mut start = 0;
+        while let Some(([kind, l0, l1, l2, l3, sum @ ..], rest)) =
+            self.rest[start..].split_first_chunk::<9>()
+        {
+            let length = u32::from_be_bytes([*l0, *l1, *l2, *l3]);
+            let size = length as usize;
+            if !matches!(kind, b'o' | b'e') || size > PIECE {
+                return false;
+            }
+            let Some(bytes) = rest.get(..size) else {
+                break;
+            };
+            let all = bytes.iter().map(|b| u32::from(*b));
+            self.sum = all.fold(self.sum.wrapping_add(length), u32::wrapping_add);
+            if self.sum != u32::from_be_bytes(*sum) {
+                return false;
+            }
+            piece(*kind == b'e', bytes);
+            start += 9 + size;
+        }
+        self.rest.drain(..start);
+        true
+    }
 }
 
 /// 0 means that the stream is over.
@@ -548,6 +654,53 @@ mod tests {
         let (_dir, place) = folder();
         let (code, _) = run(&place, "echo \"$0 -1\"; echo \"$0 4711\"; exit 3").await;
         assert_eq!(code, Ok(3));
+    }
+
+    /// As `flow.pl` sends them.
+    fn pieces(parts: &[(u8, &[u8])]) -> Vec<Vec<u8>> {
+        let mut sum = 0u32;
+        let piece = |(kind, bytes): &(u8, &[u8])| {
+            let length = u32::try_from(bytes.len()).unwrap();
+            sum = sum.wrapping_add(length + bytes.iter().map(|b| u32::from(*b)).sum::<u32>());
+            [
+                &[*kind][..],
+                &length.to_be_bytes(),
+                &sum.to_be_bytes(),
+                bytes,
+            ]
+            .concat()
+        };
+        parts.iter().map(piece).collect()
+    }
+
+    fn taken(chunks: &[&[u8]]) -> (bool, String) {
+        let (mut pieces, mut seen) = (Pieces::default(), String::new());
+        let whole = chunks.iter().all(|chunk| {
+            pieces.feed(chunk, |is_err, bytes| {
+                let kind = if is_err { "e" } else { "o" };
+                seen += &format!("{kind}:{} ", String::from_utf8_lossy(bytes));
+            })
+        });
+        (whole, seen)
+    }
+
+    #[test]
+    fn a_piece_that_is_missing_is_noticed() {
+        let sent = pieces(&[(b'o', b"one"), (b'e', b"two"), (b'o', b"three")]);
+        let all = sent.concat();
+        for at in 0..all.len() {
+            let (first, second) = all.split_at(at);
+            let seen = taken(&[first, second]);
+            assert_eq!(seen, (true, "o:one e:two o:three ".into()), "cut at {at}");
+            // One byte is another one: if not noticed at once, then something is still missing.
+            let mut other = all.clone();
+            other[at] ^= 1;
+            let (whole, seen) = taken(&[&other]);
+            assert!(!whole || seen != "o:one e:two o:three ", "byte {at}");
+        }
+        assert_eq!(taken(&[&sent[0], &sent[2]]), (false, "o:one ".into()));
+        assert_eq!(taken(&[&sent[1]]), (false, String::new()));
+        assert_eq!(taken(&[b"Error: something else"]), (false, String::new()));
     }
 
     // Some programs write UTF-16.
