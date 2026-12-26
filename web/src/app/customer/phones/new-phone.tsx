@@ -97,6 +97,7 @@ export function NewPhone({ workspace, platforms, credit, onMade, onClose }: Prop
     setFailed(undefined);
     const chosen = sends ? file : ofBuild;
     if (!chosen) return setFailed("Choose an app first.");
+    if (chosen instanceof File && chosen.size === 0) return setFailed("This file is empty. Choose another one.");
     if (chosen instanceof File && chosen.size > most) {
       return setFailed(`This file is too large: it has ${formatBytes(chosen.size)}, and an app may have ${formatBytes(most)}.`);
     }

@@ -211,12 +211,12 @@ export function Player({ buildUrl, id, viewerKey, first, held, apart, end, onOve
   }, [open]);
 
   // The visitor may be in another tab while the machine starts.
-  const app = state?.app ?? THE_APP;
+  const app = voice.name ?? state?.app ?? THE_APP;
   const idle = warning?.reason === "idle";
   const waits = state?.state === "waiting";
   /** The picture stands still. Before the first one the page tells about the start, which goes on without it. */
   const still = picture && cut;
-  const words = still ? "No connection" : idle ? "Are you still there?" : picture ? `${app} is ready` : waits ? "Waiting for a Mac" : voice.starts;
+  const words = still ? "No connection" : idle ? "Are you still there?" : picture ? `${app} is ready` : waits ? "Waiting for a free machine" : voice.starts;
   useTitle(words);
   const stays = state && state.away_seconds === undefined;
   const note = unheard || (ending && still) ? voice.unheard : undefined;

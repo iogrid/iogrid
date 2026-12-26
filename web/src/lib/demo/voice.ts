@@ -9,6 +9,8 @@ import { ENDS_BECAUSE, NOT_ENDED, UNKNOWN, ended, untilWhen, type Words } from "
  * on the page is the same for both, and stands in words.ts.
  */
 export interface Voice {
+  /** What its owner calls the phone. Without it the phone has the name of its app. */
+  name?: string;
   /** The button that stops the phone, and the question behind it. */
   end: string;
   question: { title: string; text: string; yes: string };

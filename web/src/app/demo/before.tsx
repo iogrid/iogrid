@@ -130,7 +130,7 @@ function Intro({ ready, onStart, apart, onApart }: BeforeProps) {
 }
 
 const WHAT_IT_IS =
-  "This link opens an app for iPhone or Android. It runs on a simulated phone, on one of our Macs. You see its screen here and use it with your finger, your mouse or your keyboard. You do not need such a phone, or an account.";
+  "This link opens an app for iPhone or Android. It runs on a simulated phone, on one of our machines. You see its screen here and use it with your finger, your mouse or your keyboard. You do not need such a phone, or an account.";
 
 function Address({ className }: { className?: string }) {
   return (
@@ -155,8 +155,8 @@ function Steps({ begin }: { begin: string }) {
     <ol className="mt-3 list-decimal space-y-2 pl-6 marker:text-muted-foreground">
       <li>{begin} Nothing happens before that.</li>
       <li>
-        You wait for a free Mac, and see how many people and other jobs are ahead of you. Then the Mac prepares a fresh
-        machine for you. This can take a few minutes. {A_WAIT_ENDS}
+        You wait for a free machine, and see how many others are before you. Then it is prepared for you. This can take a
+        few minutes. {A_WAIT_ENDS}
       </li>
       <li>You use the app. When you are done, press “End the demo”.</li>
       <li>The machine is deleted, along with everything you typed. We do not store the picture or your touches.</li>

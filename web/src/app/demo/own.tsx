@@ -104,7 +104,7 @@ export function Own({ buildUrl, name, isNew, onOpen, onEnd, onOver, onMoved, onI
         ? "You can open it again and go on, or end the demo."
         : stays
           ? "The phone goes on without it. You can open it again, or end the demo."
-          : "You can open it again and go on. If you do not, the demo ends soon, unless a Mac becomes free before that.";
+          : "You can open it again and go on. If you do not, the demo ends soon, unless a machine becomes free before that.";
     return (
       <>
         <Message key="gone" title="The window with the phone was closed." text={text}>
@@ -124,7 +124,7 @@ export function Own({ buildUrl, name, isNew, onOpen, onEnd, onOver, onMoved, onI
       ? ""
       : stays
         ? " If you close that window, the phone goes on, and you can open it again here."
-        : " After you close that window, the demo ends soon, unless a Mac becomes free before that.";
+        : " After you close that window, the demo ends soon, unless a machine becomes free before that.";
   const text =
     here.note ??
     `${far ? "You use the app there. This page cannot bring it to the front." : "You use the app there. You can leave this page as it is."}${closed}`;

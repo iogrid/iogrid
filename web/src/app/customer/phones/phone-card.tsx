@@ -15,6 +15,7 @@ import {
   goToPhone,
   inMinutes,
   isPause,
+  pausesHere,
   lasts,
   pausePhone,
   renamePhone,
@@ -32,10 +33,10 @@ function doesNow({ opening, last, state }: Phone): string {
     const words = last && stopped(last.reason);
     return words && !isPause(words) ? `Paused. ${words.title}` : "Paused";
   }
-  if (opening?.state === "waiting") return "Waiting for a Mac";
+  if (opening?.state === "waiting") return "Waiting for a free machine";
   if (opening?.state !== "running") return "Starting";
   const since = opening.picture_at ? Math.floor((Date.now() - Date.parse(opening.picture_at)) / 60_000) : 0;
-  return since > 0 ? `Open for ${inMinutes(since)}` : "Open";
+  return since > 0 ? `Running for ${inMinutes(since)}` : "Running";
 }
 
 interface Props {
@@ -87,6 +88,7 @@ export function PhoneCard({ workspace, phone, credit, others, isNew, onChanged, 
 
   /** With a temporary phone that is the end of it. */
   const close = async (what: typeof pausePhone) => {
+    if (what === pausePhone) pausesHere(id);
     if ((await step(() => what(workspace, id))) && !phone.stays) onGone();
   };
 

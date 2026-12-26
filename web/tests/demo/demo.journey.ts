@@ -162,7 +162,7 @@ for (const [name, options] of Object.entries<BrowserContextOptions>({
     page = await openPhone(first);
     const itself = page === first;
     if (!itself) await expect(first.getByRole("heading", { name: "The phone is open in its own window." })).toBeVisible();
-    await expect(page.getByRole("status").first()).toHaveText(/next in line|free Mac/);
+    await expect(page.getByRole("status").first()).toHaveText(/next in line|free machine/);
     await expect(page.getByRole("progressbar", { name: "Start of the demo" })).toBeVisible();
     await expect(page.locator("[aria-current=step]")).toHaveText(/In line|Fresh machine/);
     await expect.poll(() => keepsTheScreenOn(page)).toBe(true);
@@ -328,11 +328,11 @@ test("a phone that locks itself finds its place and its demo again", async () =>
   await accessible(page, "without a lock on the screen");
   await keep(page, "phone-14-no-lock");
   const says = page.getByRole("status").first();
-  await expect(says).toHaveText(/free Mac/);
+  await expect(says).toHaveText(/free machine/);
 
   // While he waits. A page that was closed has 30 s, a phone has longer.
   await locked(40, stage.lines.cut);
-  await expect(says).toHaveText(/free Mac/);
+  await expect(says).toHaveText(/free machine/);
   expect(await page.evaluate(() => (window as unknown as { seen: string[] }).seen)).toEqual(["hidden", "visible"]);
 
   // While the machine starts. Nobody tells the page that its connection is dead.
@@ -534,19 +534,19 @@ test("a visitor who has builds before him reads how many", async ({ browser }) =
   await page.goto(await stage.link());
   await starts(page).click();
   const says = page.getByRole("status").first();
-  await expect(says).toHaveText("3 builds are ahead of you.");
-  await expect(page).toHaveTitle(/^Waiting for a Mac/);
+  await expect(says).toHaveText("3 others are before you.");
+  await expect(page).toHaveTitle(/^Waiting for a free machine/);
   const bar = page.getByRole("progressbar");
   await expect(bar, "nothing is done for him yet").not.toHaveAttribute("aria-valuenow");
   await expect(page.getByText(/^You have been waiting for 0:0\d\.$/)).toBeVisible();
   await accessible(page, "with builds before him");
   await keep(page, "phone-13-builds-before");
   tell({ machine: true, builds_before: 1 });
-  await expect(says).toHaveText("1 build is ahead of you.");
+  await expect(says).toHaveText("1 other is before you.");
   tell({ machine: true, builds_before: 0 });
-  await expect(says).toHaveText("It is your turn. We are waiting for a free Mac.");
+  await expect(says).toHaveText("It is your turn. We are waiting for a free machine.");
   tell({ state: "starting", place: undefined });
-  await expect(says).toHaveText("A Mac is preparing a fresh machine for you.");
+  await expect(says).toHaveText("A fresh machine is being prepared for you.");
   await expect(bar).toHaveAttribute("aria-valuenow", /^\d$/);
   expect(await bar.locator("div").evaluate((e) => getComputedStyle(e).transitionProperty), "he wants no movement").toBe("none");
   const mac = await stage.mac();

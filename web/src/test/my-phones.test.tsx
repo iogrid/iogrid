@@ -263,6 +263,15 @@ describe("a new phone", () => {
     expect(calls("POST")).toEqual([]);
   });
 
+  it("says of an empty file that it is empty", async () => {
+    await show();
+    await choose(new File([], "Shop.apk"));
+    await press("Make the phone");
+    expect(screen.getByRole("alert")).toHaveTextContent("This file is empty. Choose another one.");
+    expect(Upload.all).toHaveLength(0);
+    expect(calls("POST")).toEqual([]);
+  });
+
   it("asks for an app before all else", async () => {
     await show();
     await press("Make the phone");
@@ -449,11 +458,11 @@ describe("a phone", () => {
     [{}, "Paused"],
     [{ last: { at: "2026-12-26T00:00:00Z", reason: "ended_by_visitor" } }, "Paused"],
     [{ last: { at: "2026-12-26T00:00:00Z", reason: "no_credit" } }, "Paused. Your tokens are used up."],
-    [{ last: { at: "2026-12-26T00:00:00Z", reason: "device_lost" } }, "Paused. The Mac stopped responding."],
+    [{ last: { at: "2026-12-26T00:00:00Z", reason: "device_lost" } }, "Paused. The machine stopped responding."],
     [{ last: { at: "2026-12-26T00:00:00Z", reason: "a_new_word" } }, "Paused. Your phone has stopped."],
-    [{ state: "running", opening: { ...running, state: "waiting" } }, "Waiting for a Mac"],
+    [{ state: "running", opening: { ...running, state: "waiting" } }, "Waiting for a free machine"],
     [{ state: "running", opening: { ...running, state: "starting" } }, "Starting"],
-    [{ state: "running", opening: { ...running, picture_at: new Date(Date.now() - 12.5 * 60_000).toISOString() } }, "Open for 12 minutes"],
+    [{ state: "running", opening: { ...running, picture_at: new Date(Date.now() - 12.5 * 60_000).toISOString() } }, "Running for 12 minutes"],
   ])("says how it is: %j", async (part, words) => {
     all.phones = [phone(part)];
     await show();
@@ -506,6 +515,7 @@ describe("a phone", () => {
     expect(calls("POST")).toEqual([[`/${ONE}/pause`, undefined]]);
     await waitFor(() => expect(status()).toBe("Paused"));
     expect(within(card()).queryByRole("button", { name: "Pause" })).toBeNull();
+    expect(localStorage.getItem("iogrid-phone-pauses")).toBe(ONE); // for the window that shows it
   });
 
   it("asks before it closes a temporary phone, and says that it is gone", async () => {
@@ -543,7 +553,7 @@ describe("a phone", () => {
     await show();
     await press("Pause");
     expect(within(card()).getByRole("alert")).toHaveTextContent("Too much is going on");
-    expect(status()).toBe("Open");
+    expect(status()).toBe("Running");
   });
 
   it("gets another name", async () => {
