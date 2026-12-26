@@ -23,11 +23,11 @@ const DETAILS: Record<SystemId, { runsOn: string; files: { label: string; file: 
     files: [],
   },
   win: {
-    runsOn: "Windows 10 and 11, x64. It can be connected, and earns nothing yet.",
+    runsOn: "Windows 10 and 11, x64. It can be connected, but there is no work for it yet.",
     files: [{ label: "x64 (.msi)", file: "iogrid-windows-x64.msi" }],
   },
   linux: {
-    runsOn: "amd64 and arm64, with systemd. It can be connected, and earns nothing yet.",
+    runsOn: "amd64 and arm64, with systemd. It can be connected, but there is no work for it yet.",
     files: [
       { label: "amd64 (.deb)", file: "iogrid-linux-amd64.deb" },
       { label: "arm64 (.deb)", file: "iogrid-linux-arm64.deb" },
