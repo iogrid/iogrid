@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
-import { OWNER_TERMS, OWNER_TERMS_VERSION } from "@/content/owner-terms";
+import { ownerTerms, ownerTermsVersion } from "@/content/owner-terms";
+import { programHasSwitches } from "@/lib/hosts";
 import { PRODUCTS } from "@/content/products";
 import { MarketingShell } from "@/components/marketing/marketing-shell";
 import { PageHero } from "@/components/marketing/page-hero";
@@ -53,6 +54,7 @@ const AUP = [
 ];
 
 export default function TermsPage() {
+  const switches = programHasSwitches();
   return (
     <MarketingShell>
       <PageHero
@@ -65,9 +67,9 @@ export default function TermsPage() {
           <h2 className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
             Terms for owners of machines
           </h2>
-          <p className="mt-2 text-sm text-muted-foreground">Version of {OWNER_TERMS_VERSION}</p>
+          <p className="mt-2 text-sm text-muted-foreground">Version of {ownerTermsVersion(switches)}</p>
           <dl className="mt-8 space-y-8">
-            {OWNER_TERMS.map((row) => (
+            {ownerTerms(switches).map((row) => (
               <div key={row.h}>
                 <dt className="text-base font-semibold text-foreground">
                   {row.h}

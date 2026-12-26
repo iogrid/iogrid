@@ -147,7 +147,9 @@ What is left:
 
 macOS refuses a downloaded package without a signature of Apple, which is worse than the
 Terminal. So the setting `IOGRID_MAC_DOWNLOAD_URL` of `web` is empty until there is a signed
-one, and then no page offers a file.
+one, and then no page offers a file. In the same way `IOGRID_PROGRAM_HAS_SWITCHES` is empty until
+the installers fetch version 0.1.7: until then the pages promise no switch, and the installers
+name none.
 
 Two keys, a *Developer ID Application* for the two programs and a *Developer ID Installer* for the
 package, are made in the signing service and never leave it: not to GitHub, not to a Mac, not

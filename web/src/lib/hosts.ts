@@ -42,6 +42,16 @@ export function macDownloadUrl(): string {
   return pressedOn("IOGRID_MAC_DOWNLOAD_URL");
 }
 
+/**
+ * Whether the installers fetch a program with a switch for each service, which version 0.1.7 is the
+ * first to have. Until that one is out the pages keep the sentences of src/content/before-switches.ts.
+ */
+export function programHasSwitches(): boolean {
+  const value = process.env.IOGRID_PROGRAM_HAS_SWITCHES ?? "";
+  if (!["", "false", "true"].includes(value)) notUsed("IOGRID_PROGRAM_HAS_SWITCHES", "true or false");
+  return value === "true";
+}
+
 /** Only an https address counts, because people press on it. */
 function pressedOn(name: string): string {
   const value = process.env[name] ?? "";

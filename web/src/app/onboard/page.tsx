@@ -2,7 +2,7 @@ import Link from "next/link";
 import { headers } from "next/headers";
 
 import { ThemeToggle } from "@/components/theme-toggle";
-import { apiUrl, macDownloadUrl, siteUrl } from "@/lib/hosts";
+import { apiUrl, macDownloadUrl, programHasSwitches, siteUrl } from "@/lib/hosts";
 import { detectSystem } from "@/lib/pairing";
 import { signedIn } from "@/lib/signed-in";
 import { AddMachine } from "./add-machine";
@@ -46,6 +46,7 @@ export default async function OnboardPage() {
         initialSystem={system ?? "mac"}
         installation={{ site: siteUrl(), api: apiUrl() }}
         macDownload={macDownloadUrl()}
+        switches={programHasSwitches()}
       />
     </main>
   );

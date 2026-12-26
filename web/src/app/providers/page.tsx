@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { BEFORE } from "@/content/before-switches";
 import {
   ASK_FOR_INVITATION,
   CLOSED,
@@ -12,22 +13,26 @@ import {
 } from "@/content/products";
 import { MarketingShell } from "@/components/marketing/marketing-shell";
 import { PageHero } from "@/components/marketing/page-hero";
+import { programHasSwitches } from "@/lib/hosts";
 
 export const metadata: Metadata = {
   title: "For providers — your Mac works for customers, by invitation",
   description: `One command on your Mac, by invitation. ${OWNERS_ARE_PAID} Per-byte transparency.`,
 };
 
-const STEPS = [
+// `switches`: see programHasSwitches().
+const steps = (switches: boolean) => [
   {
     n: "1",
     title: "Run one command",
-    body: `${CLOSED} Copy the command and run it on the machine: macOS and Linux on Intel and ARM, Windows on x64. ${CONNECTION_OF_A_MAC}`,
+    body: switches
+      ? `${CLOSED} Copy the command and run it on the machine: macOS and Linux on Intel and ARM, Windows on x64. ${CONNECTION_OF_A_MAC}`
+      : BEFORE.command,
   },
   {
     n: "2",
     title: "Your Mac earns",
-    body: `Only with your yes, a Mac builds iOS apps, by invitation, and runs them on phones in the customer's browser. First it prepares itself for an hour or more, and private apps come only after ioGrid has checked it. Work of your own earns nothing.`,
+    body: `Only with your yes, a Mac builds iOS apps, by invitation, and runs them on phones in the customer's browser. First it prepares itself for an hour or more, and private apps come only after ioGrid has checked it. ${switches ? "Work of your own earns nothing." : BEFORE.notPaid}`,
   },
   {
     n: "3",
@@ -55,25 +60,31 @@ const PAYOUTS = [
   },
 ];
 
-const HARDWARE = [
+const hardware = (switches: boolean) => [
   {
     title: "Mac with an Apple chip",
-    body: `With your yes it builds apps and runs phones for customers, by invitation. It needs ${MAC_NEEDS_WORDS}`,
+    body: switches
+      ? `With your yes it builds apps and runs phones for customers, by invitation. It needs ${MAC_NEEDS_WORDS}`
+      : BEFORE.mac,
   },
   {
     title: "Home Linux / Windows PC",
-    body: "Earns nothing today. Docker and GPU work are planned.",
+    body: switches ? "Earns nothing today. Docker and GPU work are planned." : BEFORE.pc,
   },
   {
     title: "Homelab / always-on box",
-    body: "Earns nothing today, also when it is always on. Docker and GPU work are planned.",
+    body: switches
+      ? "Earns nothing today, also when it is always on. Docker and GPU work are planned."
+      : BEFORE.alwaysOn,
   },
 ];
 
-const CONTROLS = [
+const controls = (switches: boolean) => [
   {
     title: "On or off",
-    body: "Customers use your machine only for what you have switched on, and you can stop the program at any time. Limits on hours, amount or use of the processor are not applied yet.",
+    body: switches
+      ? "Customers use your machine only for what you have switched on, and you can stop the program at any time. Limits on hours, amount or use of the processor are not applied yet."
+      : BEFORE.onOrOff,
   },
   {
     title: "Every connection listed",
@@ -85,14 +96,18 @@ const CONTROLS = [
   },
 ];
 
-const FAQ: { q: string; a: React.ReactNode }[] = [
+const faq = (switches: boolean): { q: string; a: React.ReactNode }[] => [
   {
     q: "What hardware can be a provider?",
     a: "Desktops, laptops, and homelab boxes on macOS, Linux, or Windows (Windows on x64 only). Mobile devices (iOS / Android) are consume-only — they can use the VPN but they cannot earn. This is a platform policy designed around battery, thermals, and store-policy compliance.",
   },
   {
     q: "Will this slow my computer down?",
-    a: "It can, when you have switched on builds and phones: while one runs, also while you use the Mac, it takes most of the processors and a part of your internet connection. If you notice it, stop the program: iogridd stop on macOS and Linux, sc.exe stop iogridd in PowerShell as administrator on Windows. It starts again with the machine; iogridd uninstall removes it.",
+    a: `${
+      switches
+        ? "It can, when you have switched on builds and phones: while one runs, also while you use the Mac, it takes most of the processors and a part of your internet connection."
+        : BEFORE.slower
+    } If you notice it, stop the program: iogridd stop on macOS and Linux, sc.exe stop iogridd in PowerShell as administrator on Windows. It starts again with the machine; iogridd uninstall removes it.`,
   },
   {
     q: "What about my electricity bill?",
@@ -109,6 +124,7 @@ const FAQ: { q: string; a: React.ReactNode }[] = [
 ];
 
 export default function ProvidersPage() {
+  const switches = programHasSwitches();
   return (
     <MarketingShell>
       <PageHero
@@ -163,7 +179,7 @@ export default function ProvidersPage() {
             How it works
           </h2>
           <div className="mt-8 grid gap-px overflow-hidden rounded-lg border border-border bg-border md:grid-cols-3">
-            {STEPS.map((s) => (
+            {steps(switches).map((s) => (
               <div key={s.n} className="flex flex-col gap-3 bg-background p-8">
                 <span className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
                   Step {s.n}
@@ -229,7 +245,7 @@ export default function ProvidersPage() {
             What your hardware can do
           </h2>
           <div className="mt-8 grid gap-px overflow-hidden rounded-lg border border-border bg-border md:grid-cols-3">
-            {HARDWARE.map((h) => (
+            {hardware(switches).map((h) => (
               <div key={h.title} className="flex flex-col gap-3 bg-background p-8">
                 <h3 className="text-base font-semibold text-foreground">
                   {h.title}
@@ -249,7 +265,7 @@ export default function ProvidersPage() {
             What you control
           </h2>
           <div className="mt-8 grid gap-px overflow-hidden rounded-lg border border-border bg-border md:grid-cols-3">
-            {CONTROLS.map((c) => (
+            {controls(switches).map((c) => (
               <div key={c.title} className="flex flex-col gap-3 bg-background p-8">
                 <h3 className="text-base font-semibold text-foreground">
                   {c.title}
@@ -294,7 +310,7 @@ export default function ProvidersPage() {
             FAQ
           </h2>
           <dl className="mt-8 space-y-8">
-            {FAQ.map((row) => (
+            {faq(switches).map((row) => (
               <div key={row.q}>
                 <dt className="text-base font-semibold text-foreground">
                   {row.q}

@@ -6,7 +6,7 @@ import { BadgeCheck } from "lucide-react";
 import { toast } from "sonner";
 import { AskFirst, useCall } from "@/components/dashboard/ask-first";
 import { Button } from "@/components/ui/button";
-import { OWNER_TERMS_VERSION } from "@/content/owner-terms";
+import { ownerTermsVersion } from "@/content/owner-terms";
 import { browserApi } from "@/lib/api";
 import { formatMoment } from "@/lib/format";
 import { isMac, isStopped, paidWork } from "@/lib/machine";
@@ -18,11 +18,20 @@ const idOf = (p: ProviderRef) => encodeURIComponent(p.id?.value ?? "");
  * Whether ioGrid has checked the Mac, which private apps and phones wait for, and the way to ask
  * for it (docs/RUNBOOKS.md 7.4). Nothing for a machine that builds no apps.
  */
-export function BuildCheck({ provider, onChange }: { provider: ProviderRef; onChange: () => void }) {
+export function BuildCheck({
+  provider,
+  onChange,
+  switches,
+}: {
+  provider: ProviderRef;
+  onChange: () => void;
+  /** See programHasSwitches(): it says which text of the terms he accepts. */
+  switches: boolean;
+}) {
   const check = provider.buildCheck;
   const id = idOf(provider);
   const { busy, run, failed } = useCall(
-    () => browserApi().post(`/api/v1/provide/machines/${id}/build-check`, { terms: OWNER_TERMS_VERSION }),
+    () => browserApi().post(`/api/v1/provide/machines/${id}/build-check`, { terms: ownerTermsVersion(switches) }),
     onChange,
   );
   if (!isMac(provider) || isStopped(provider)) return null;

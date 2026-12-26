@@ -28,6 +28,8 @@ export interface PairedMachinesCardProps {
   running?: RunningNow[];
   /** The owner has changed something: ask the server again. */
   onChange?: () => void;
+  /** See programHasSwitches(). */
+  switches?: boolean;
   /** Override "now" for deterministic tests. */
   nowMs?: number;
 }
@@ -38,6 +40,7 @@ export function PairedMachinesCard({
   macs,
   running = NOTHING_RUNS,
   onChange = () => {},
+  switches = false,
   nowMs,
 }: PairedMachinesCardProps) {
   if (!providers || providers.length === 0) return null;
@@ -65,6 +68,7 @@ export function PairedMachinesCard({
             says={macs ? (macs[p.id?.value ?? ""] ?? null) : undefined}
             running={running.filter((r) => r.provider_id === p.id?.value)}
             onChange={onChange}
+            switches={switches}
             nowMs={nowMs}
           />
         ))}
@@ -79,6 +83,7 @@ function Machine({
   says,
   running,
   onChange,
+  switches,
   nowMs,
 }: {
   provider: ProviderRef;
@@ -86,6 +91,7 @@ function Machine({
   says?: MacSays | null;
   running: RunningNow[];
   onChange: () => void;
+  switches: boolean;
   nowMs?: number;
 }) {
   const { name, technical } = machineName(provider);
@@ -115,9 +121,16 @@ function Machine({
       {now.next ? <p>{now.next}</p> : null}
       {now.switchOn ? <SwitchOn /> : null}
       {now.off || isStopped(provider) ? null : (
-        <MachineServices provider={provider} name={name} says={says} running={running.length} onChange={onChange} />
+        <MachineServices
+          provider={provider}
+          name={name}
+          says={says}
+          running={running.length}
+          onChange={onChange}
+          switches={switches}
+        />
       )}
-      {now.off ? null : <BuildCheck provider={provider} onChange={onChange} />}
+      {now.off ? null : <BuildCheck provider={provider} onChange={onChange} switches={switches} />}
       {usage ? (
         <p className="text-muted-foreground">
           Its load now: {usage.cpuPercent ?? 0} % of its processors, {usage.memoryPercent ?? 0} % of

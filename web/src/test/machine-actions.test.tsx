@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
 import { PairedMachinesCard } from "@/components/dashboard/paired-machines-card";
-import { OWNER_TERMS_VERSION } from "@/content/owner-terms";
+import { ownerTermsVersion } from "@/content/owner-terms";
 import type { MacSays, ProviderRef } from "@/lib/types";
 
 const sent: [method: string, path: string, body?: unknown][] = [];
@@ -51,7 +51,7 @@ describe("the check of a Mac", () => {
     fireEvent.click(button("Ask for the check"));
     expect(button("Asking…")).toBeDisabled();
     await waitFor(() => expect(onChange).toHaveBeenCalledTimes(1));
-    expect(sent).toEqual([["POST", `${PATH}/build-check`, { terms: OWNER_TERMS_VERSION }]]);
+    expect(sent).toEqual([["POST", `${PATH}/build-check`, { terms: ownerTermsVersion(false) }]]);
   });
 
   it("says that the question waits, since when, and for how long", () => {
@@ -176,8 +176,10 @@ describe("what a Mac does for others", () => {
 });
 
 describe("a machine with an older program", () => {
-  const card = (hostInfo: ProviderRef["hostInfo"], says: MacSays = { cannot_build: "" }) =>
-    render(<PairedMachinesCard providers={[{ ...mac, hostInfo }]} macs={{ [ID]: says }} onChange={onChange} />).container;
+  const card = (hostInfo: ProviderRef["hostInfo"], says: MacSays = { cannot_build: "" }, switches = true) =>
+    render(
+      <PairedMachinesCard providers={[{ ...mac, hostInfo }]} macs={{ [ID]: says }} onChange={onChange} switches={switches} />,
+    ).container;
   const LINE = "Update it once: the switches for each service come with the new version.";
 
   it.each([
@@ -192,6 +194,11 @@ describe("a machine with an older program", () => {
 
   it.each(["0.1.7", "0.1.10", "0.2.0", "1.0.0", undefined])("not with %s", (daemonVersion) => {
     expect(card({ daemonVersion, platform: "PLATFORM_MACOS" })).not.toHaveTextContent("Update it once");
+  });
+
+  it("not before there is a version with the switches", () => {
+    const page = card({ daemonVersion: "0.1.6", platform: "PLATFORM_MACOS" }, { cannot_build: "" }, false);
+    expect(page).not.toHaveTextContent("Update it once");
   });
 
   it("not beside the switches", () => {
