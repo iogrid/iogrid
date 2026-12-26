@@ -62,6 +62,7 @@ type env struct {
 	real    s3artifact.Storage   // in its place
 	dataKey string
 	most    int64    // of the data of all phones
+	share   int64    // of one workspace
 	kept    []string // the platforms whose data is kept
 }
 
@@ -124,7 +125,7 @@ func (e *env) podWith(d Demos, secret string) *Service {
 		if e.real != nil {
 			store = e.real
 		}
-		o.Data = &Data{Storage: store, Secret: e.dataKey, URL: "https://builds.example/", Platforms: e.kept, Most: e.most}
+		o.Data = &Data{Storage: store, Secret: e.dataKey, URL: "https://builds.example/", Platforms: e.kept, Most: e.most, Share: e.share}
 	}
 	s, err := New(o)
 	if err != nil {
