@@ -7,7 +7,8 @@ import { transactionUrl } from "@/lib/solana/explorer";
 import type { OwnerPayout } from "@/lib/types";
 import { useWorkspaceLink } from "@/lib/use-workspace";
 import { total, type Wallet } from "@/lib/wallet";
-import { goesBack, history, months, running, type Line } from "./lines";
+import { save } from "./file";
+import { goesBack, history, months, running } from "./lines";
 import { About } from "./orders";
 import { isOpen, nameOf, type TopUp } from "./shop";
 import { dayOf, whenOf } from "./words";
@@ -41,9 +42,7 @@ export function Books({
     has: books ? BigInt(books.available) + BigInt(books.reserved) : 0n,
     topups,
     names: { mac, receipt: (topup) => link(`/balance/receipt/${topup}`) },
-  }).map((l): Line => {
-    // Whatever left for a wallet can be seen by everybody.
-    return l.signature && network ? { ...l, link: { href: transactionUrl(l.signature, network), word: "see the transfer" } } : l;
+    network,
   });
   const now = balance && books ? running(balance.now, total(balance), BigInt(books.available) + BigInt(books.reserved)) : [];
   const all = months([...now, ...past], books?.lines ?? []);
@@ -62,7 +61,18 @@ export function Books({
           const lines = month.lines.slice(0, Math.max(room, 0));
           room -= lines.length;
           return lines.length ? (
-            <Section key={month.name} title={month.name}>
+            <Section
+              key={month.name}
+              title={month.name}
+              more={
+                // Of a month of which every line is there: half a month is nothing for the books.
+                month.sums && month.lines.some((l) => l.kind !== "run") ? (
+                  <Button look="word" onClick={() => save(month)} about={month.name}>
+                    Save as a file
+                  </Button>
+                ) : undefined
+              }
+            >
               <Ledger lines={lines} sums={month.sums} />
             </Section>
           ) : null;

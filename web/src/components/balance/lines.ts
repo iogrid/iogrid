@@ -1,5 +1,6 @@
 import type { LedgerLine } from "@/design";
 import { nameOf, type TopUp } from "@/components/balance/shop";
+import { transactionUrl } from "@/lib/solana/explorer";
 import type { BalanceLine, CustomerCredit } from "@/lib/types";
 import { dayOf, dollars, many, monthOf, whenOf } from "./words";
 
@@ -8,6 +9,7 @@ const FULL = 50;
 
 const kindOf = (l: BalanceLine) => (l.kind === "earned" || l.kind === "storage" ? l.kind : "usual");
 const utcDay = (iso: string) => iso.slice(0, 10);
+const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
 /**
  * Below this line the list may have gaps: older lines of a kind exist that it does not hold.
@@ -53,7 +55,8 @@ export interface Names {
 /** What a line is, and what there is to say about it. */
 export function title(l: BalanceLine, names: Pick<Names, "mac"> = {}): [string, string?] {
   const minutes = many(l.minutes ?? 0, "minute");
-  const wallet = l.ends_in ? `The wallet that ends in ${l.ends_in}.` : undefined;
+  // Whose wallet it was, only the owner and he himself hear.
+  const wallet = l.ends_in ? `The wallet that ends in ${l.ends_in}.` : "The wallet of a member.";
   switch (l.kind) {
     case "topup":
       return ["Bought", "Paid with Ping."];
@@ -68,12 +71,9 @@ export function title(l: BalanceLine, names: Pick<Names, "mac"> = {}): [string, 
     case "storage":
       return ["A phone", `Kept for a day${l.gb ? `, ${l.gb} GB` : ""}.`];
     case "send":
-      return [
-        l.ends_in ? "Sent to a wallet" : "Sent",
-        [wallet, l.state === "on_its_way" ? "On its way." : ""].filter(Boolean).join(" ") || undefined,
-      ];
+      return ["Sent to a wallet", l.state === "on_its_way" ? `${wallet} On its way.` : wallet];
     case "send_back":
-      return ["Came back", ["It did not arrive.", l.reason ? `${l.reason}.` : "", wallet].filter(Boolean).join(" ")];
+      return ["Came back", ["It did not arrive.", l.reason ? `${capital(l.reason)}.` : "", wallet].filter(Boolean).join(" ")];
     case "earned": {
       const what = [l.builds ? many(l.builds, "app") : "", l.phones ? many(l.phones, "phone") : ""].filter(Boolean);
       return [names.mac ?? "Your Mac", what.length ? `Worked for ${what.join(" and ")}.` : undefined];
@@ -87,23 +87,24 @@ export interface Line extends LedgerLine {
   /** When it was, to put it into its month. */
   at: string;
   kind: string;
-  /** Of a send, or of one that came back. */
-  signature?: string;
-  reason?: string;
+  /** The order that it came from, and what was paid for it. */
+  paid?: { id: string; price: number; currency: string };
 }
 
-/** The days that a phone was kept, with nothing between them, are one line. */
+/** The days of one month that phones were kept, with nothing between them, are one line. */
 function daysTogether(lines: Line[]): Line[] {
-  const all: (Line & { days?: number })[] = [];
+  const all: (Line & { days?: { many: number; first: string } })[] = [];
   for (const line of lines) {
     const last = all.at(-1);
-    if (line.kind === "storage" && last?.kind === "storage") {
-      const days = (last.days ?? 1) + 1;
+    if (line.kind === "storage" && last?.kind === "storage" && monthOf(line.at) === monthOf(last.at)) {
+      const before = last.days ?? { many: 1, first: last.at };
+      // Two phones have two lines for the same day.
+      const days = before.many + (utcDay(line.at) === utcDay(before.first) ? 0 : 1);
       all[all.length - 1] = {
         ...last,
-        days,
+        days: { many: days, first: line.at },
         amount: last.amount + line.amount,
-        more: `Kept for ${days} days.`,
+        more: days === 1 ? "Kept for a day." : `Kept for ${days} days.`,
       };
     } else {
       all.push(line);
@@ -118,12 +119,15 @@ export function history({
   has,
   topups,
   names,
+  network,
 }: {
   lines: BalanceLine[];
   /** The sum of the books: what is free and what is set aside. */
   has: bigint;
   topups: TopUp[];
   names: Names;
+  /** Where everybody can see what has left for a wallet. */
+  network?: string;
 }): Line[] {
   const then = thenHad(lines, has);
   const bought = new Map(topups.map((t) => [t.id, t]));
@@ -139,9 +143,13 @@ export function history({
       title: name,
       more: l.kind === "topup" && top ? `${dollars(top.price, top.currency)}, paid with Ping.` : about,
       when: l.kind === "earned" || l.kind === "storage" ? dayOf(l.at) : whenOf(l.at),
-      link: l.kind === "topup" && l.topup ? { href: names.receipt(l.topup), word: "receipt" } : undefined,
-      signature: l.signature,
-      reason: l.reason,
+      paid: l.kind === "topup" ? top : undefined,
+      link:
+        l.kind === "topup" && l.topup
+          ? { href: names.receipt(l.topup), word: "receipt" }
+          : l.signature && network
+            ? { href: transactionUrl(l.signature, network), word: "see the transfer" }
+            : undefined,
     };
   });
   // A purchase from before the oldest line of the list is not lost: it stands where its day is.
@@ -157,6 +165,7 @@ export function history({
       title: "Bought",
       more: `${dollars(t.price, t.currency)}, paid with Ping.`,
       when: whenOf(t.created_at),
+      paid: t,
       link: { href: names.receipt(t.id), word: "receipt" },
     };
     const place = all.findIndex((l) => l.at < line.at);
