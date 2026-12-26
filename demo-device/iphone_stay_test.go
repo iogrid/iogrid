@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -524,6 +525,35 @@ func TestIPhoneNeverRests(t *testing.T) {
 		t.Errorf("the setting is missing: %q", all)
 	}
 	o.ends(`{"last_save":3}`)
+}
+
+// He plays without a pause and lets go when the save begins: nothing is touched after it, and the next one has what this one may lack.
+func TestLetsGoWhenSaved(t *testing.T) {
+	service := newIPhones(t)
+	service.Every = 1
+	address, phoneKey := service.Open()
+	k, err := newStay(address, phoneKey, t.TempDir(), nil)
+	must(t, err)
+	k.log, k.rest = t.Logf, 300*time.Millisecond
+	must(t, k.Begin(t.Context()))
+	ctx, cancel := context.WithTimeout(t.Context(), 6*time.Second)
+	defer cancel()
+	var saves atomic.Int32
+	plays := make(chan struct{})
+	go func() {
+		defer close(plays)
+		for ; saves.Load() == 0 && ctx.Err() == nil; time.Sleep(10 * time.Millisecond) {
+			k.touched()
+		}
+	}()
+	k.inUse(ctx, func(_ context.Context, file string, _ int64) (keep.Head, error) {
+		saves.Add(1)
+		return keep.Head{Recipe: keep.RecipeIPhone, System: "26.5"}, os.WriteFile(file, []byte("a package"), 0o600)
+	})
+	<-plays
+	if n := saves.Load(); n != 2 {
+		t.Errorf("%d saves", n)
+	}
 }
 
 // iOS does not write the settings down in time: the save has all the rest, and the log says what may be missing.
