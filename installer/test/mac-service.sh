@@ -352,8 +352,12 @@ exit "$rc"
 EOF
 stand_in pkill <<'EOF'
 #!/bin/sh
-[ "$ME_NOW $1 $2" = "root -KILL -U" ] || exit 1
-for pid in $(pgrep -U "$3"); do kill -KILL "$pid"; done
+case "$ME_NOW $1 $2" in
+    "root -KILL -U") for pid in $(pgrep -U "$3"); do kill -KILL "$pid"; done ;;
+    "root -KILL -f")
+        for file in $(grep -l "^0 $3" "$MAC"/procs/*); do kill -KILL "$(basename "$file")"; done ;;
+    *) exit 1 ;;
+esac
 EOF
 stand_in ps <<'EOF'
 #!/bin/sh
@@ -710,6 +714,7 @@ assert jobs["org.iogrid.tools"] == {
 assert jobs["org.iogrid.update"] == {
     "ProgramArguments": [mac + "/usr/local/iogrid/iogrid-update", "update-host"], "RunAtLoad": True,
     "EnvironmentVariables": {"IOGRID_STATE_DIR": state}, "WatchPaths": [state + "/update-wanted"],
+    "StartInterval": 600,
     "StandardOutPath": log, "StandardErrorPath": log}, jobs["org.iogrid.update"]
 EOF
 [ "$updater" -ef "$MAC/usr/local/iogrid/iogridd" ] || fail "root gets new versions with another program"
@@ -928,6 +933,23 @@ grep -q "is updating itself right now. Nothing was changed" "$work/out" || fail 
 the_service | cmp -s - "$work/service" || fail "it changes something while an update runs"
 kill "$other"
 wait "$other" || true
+# It begins while the command asks and fetches: that of root goes on.
+rm "$programs/update/journal"
+/bin/sh -c 'trap "echo {} >\"$1/journal\"; exit" TERM; while :; do /bin/sleep 0.1; done' job "$programs/update" &
+other=$!
+echo "$other" >"$MAC/jobs/system_org.iogrid.update"
+/bin/sleep 1000 &
+script=$!
+echo "0 $programs/update/install.sh $state" >"$MAC/procs/$script"
+: >"$MAC/updates"
+go me
+same "$rc" 1 "the command when an update has just begun"
+grep -q "is updating itself right now. Nothing was changed" "$work/out" || fail "it does not say why"
+same "$("$programs/iogridd" version)" "iogridd 0.1.9 (test)" "the program, when an update has just begun"
+job system_org.iogrid.daemon || fail "iogridd does not run any more"
+! kill -0 "$script" 2>/dev/null || fail "two installers at a time"
+job system_org.iogrid.update || fail "nobody ends what has begun"
+same "$(cat "$MAC/updates")" "root: iogrid-update 0.1.7" "who ends what has begun"
 go me
 same "$rc" 0 "the command after an update that broke off"
 [ ! -e "$programs/update" ] || fail "what is noted of the versions before is still there"

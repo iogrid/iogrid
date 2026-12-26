@@ -573,11 +573,7 @@ check_service() {
         [ -z "${IOGRID_STATE_DIR:-}" ] || repair="Leave IOGRID_STATE_DIR out, or name a folder below one that only root can change. Or repair it"
         check_above "$STATE" "$repair"
         check_account
-        # Two that put a program there at the same time would leave half of each.
-        if [ "$BY_ITSELF" = 0 ] && [ -n "$(job_pid "$DAEMONS/$UPDATE_HOST.plist")" ] \
-            && see as_root -e "$(dirname "$PROGRAM")/update/journal"; then
-            die 1 "This Mac is updating itself right now. Nothing was changed. Run this again in ten minutes."
-        fi
+        if [ "$BY_ITSELF" = 0 ] && [ -n "$(job_pid "$DAEMONS/$UPDATE_HOST.plist")" ]; then not_two; fi
         return 0
     fi
     [ "$SYSTEM" = 1 ] || return 0
@@ -1741,6 +1737,7 @@ update_host() {
   <array>
     <string>$STATE/update-wanted</string>
   </array>
+  <key>StartInterval</key><integer>600</integer>
   <key>StandardOutPath</key><string>$LOG</string>
   <key>StandardErrorPath</key><string>$LOG</string>"
 }
@@ -1958,6 +1955,26 @@ has() { printf '%s\n' "$1" | grep -qxF -- "$2"; }
 
 # is_as_saved <number> <service file>
 is_as_saved() { at_state cat "$COPY/service.$1" </dev/null | as_owner_of "$2" cmp -s - "$2"; }
+
+# Two that put a program there at the same time would leave half of each.
+not_two() {
+    ! see as_root -e "$(dirname "$PROGRAM")/update/journal" \
+        || die 1 "This Mac is updating itself right now. Nothing was changed. Run this again in ten minutes."
+}
+
+# macOS: the job of root may have begun while this one asked and fetched.
+stop_updates() {
+    if [ "$OS$BY_ITSELF" != darwin0 ] || [ -z "$(job_pid "$DAEMONS/$UPDATE_HOST.plist")" ]; then return 0; fi
+    not_two
+    launch_out "$DAEMONS/$UPDATE_HOST.plist"
+    # What it has started has a group of its own, so launchd leaves it.
+    as_root pkill -KILL -f "$(dirname "$PROGRAM")/update/" || true
+    if see as_root -e "$(dirname "$PROGRAM")/update/journal"; then
+        # In the last moment. It puts back what it has begun.
+        (launch "$DAEMONS/$UPDATE_HOST.plist") || true
+        not_two
+    fi
+}
 
 # Stop what runs now. note_old knows how to start it again.
 stop_old() {
@@ -2394,6 +2411,7 @@ main() {
     [ -z "$SUDO" ] || sudo true
 
     note_old
+    stop_updates
     CHANGED=1
     stop_old
     at_program rm -f "$OLD"
