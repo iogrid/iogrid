@@ -94,8 +94,9 @@ func freshClaims(sub, aud, iss, nonce string, exp time.Time) AppleClaims {
 			IssuedAt:  jwt.NewNumericDate(time.Now().Add(-time.Minute)),
 			ExpiresAt: jwt.NewNumericDate(exp),
 		},
-		Nonce: nonce,
-		Email: "user@example.com",
+		Nonce:         nonce,
+		Email:         "user@example.com",
+		EmailVerified: "true",
 	}
 }
 

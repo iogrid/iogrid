@@ -146,6 +146,9 @@ spec:
             - name: workload
               mountPath: /var/run/secrets/iogrid-workload
               readOnly: true
+            - name: sign-in
+              mountPath: /var/run/secrets/iogrid-sign-in
+              readOnly: true
       volumes:
         - name: tmp
           emptyDir: {}
@@ -156,6 +159,15 @@ spec:
             sources:
               - serviceAccountToken: {audience: iogrid/gateway-bff, path: gateway-bff, expirationSeconds: 600}
               - serviceAccountToken: {audience: iogrid/identity-svc, path: identity-svc, expirationSeconds: 600}
+        # What Google and Apple gave us for "Continue with ...", one file per value
+        # (docs/RUNBOOKS.md, section 5). Read at each use: no restart, the kubelet needs a
+        # minute or two to bring them. Optional: without them there are no such buttons.
+        - name: sign-in
+          projected:
+            defaultMode: 0440
+            sources:
+              - secret: {name: iogrid-google-sign-in, optional: true}
+              - secret: {name: iogrid-apple-sign-in, optional: true}
       topologySpreadConstraints:
         - maxSkew: 1
           topologyKey: kubernetes.io/hostname
