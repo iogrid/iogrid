@@ -225,7 +225,7 @@ describe("AddMachine", () => {
     expect(document.body).toHaveTextContent(/your browser opens ioGrid.*press “Connect”.*on another day too/);
     expect(document.body).toHaveTextContent("With the download or the command you accept");
     // What a Mac needs stands above it.
-    const needs = screen.getByText(/A Mac that has less earns nothing today/);
+    const needs = screen.getByText(/A Mac that has less is connected all the same\. It is ready for sharing its network/);
     const link = screen.getByRole("link", { name: "Download for Mac" });
     expect(needs.compareDocumentPosition(link)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
 

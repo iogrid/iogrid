@@ -115,11 +115,11 @@ EOF
     choice=$(sed -n 's/^ios_runner = "\(.*\)"$/\1/p' "$work/state/config.toml" 2>/dev/null || true)
 }
 nothing_new() { [ -z "$calls" ] || fail "$1: $calls"; }
-# earns_nothing <why>: and not how to switch on what this Mac cannot do.
-earns_nothing() {
+# is_ready <what it lacks>: and not how to switch on what this Mac cannot do.
+is_ready() {
     case "$said" in
-        *IOGRID_IOS_RUNNER*) fail "it names a setting that does not help: $said" ;;
-        *"$1. So it earns nothing today"*) ;;
+        *IOGRID_IOS_RUNNER* | *"iogridd connect"*) fail "it names a setting that does not help: $said" ;;
+        *"Building apps and running phones needs $1. It is ready for sharing its network"*) ;;
         *) fail "it does not say '$1': $said" ;;
     esac
 }
@@ -131,19 +131,19 @@ if [ -e "$work/question" ] || [ -n "$choice" ]; then fail "it asks on Linux"; fi
 nothing_new "Linux"
 run darwin-amd64 15 64 "" y ""
 [ ! -e "$work/question" ] || fail "it asks on a Mac with an Intel processor"
-earns_nothing "needs a Mac with an Apple chip"
+is_ready "an Apple chip, and this Mac has none"
 while read -r major memory why; do
     run darwin-arm64 "$major" "$memory" "" y ""
     [ ! -e "$work/question" ] || fail "it asks on a Mac that cannot build: $why"
     [ "$choice" = off ] || fail "a Mac that cannot build: $why"
-    earns_nothing "$why"
+    is_ready "$why"
     # The next installation finds the choice, and it is still too small.
     run darwin-arm64 "$major" "$memory" off - ""
-    earns_nothing "$why"
+    is_ready "$why"
 done <<'EOF'
-26 8 it has 8 GB of memory, and 16 are needed
-14 8 it has 8 GB of memory, and 16 are needed
-14 64 it has macOS 14, and 15 or newer is needed
+26 8 16 GB of memory, and this Mac has 8
+14 8 16 GB of memory, and this Mac has 8
+14 64 macOS 15 or newer, and this Mac has 14
 EOF
 run darwin-arm64 26 16 off - ""
 [ -z "$said" ] || fail "a Mac whose owner said no hears again of it: $said"
@@ -159,7 +159,7 @@ for word in "do not know" "8 GB of memory" "closed virtual machine" "administrat
     grep -q "$word" "$work/question" || fail "the question does not name: $word"
 done
 if grep -q 'Nobody can order\|GB free' "$work/question"; then fail "the question: $(cat "$work/question")"; fi
-case "$said" in *"earns nothing today"*"IOGRID_IOS_RUNNER=tart"*) ;; *) fail "it does not say how to switch them on" ;; esac
+case "$said" in *"so it earns nothing"*"iogridd connect"*) ;; *) fail "it does not say how to switch them on" ;; esac
 run darwin-arm64 26 16 "" - ""
 [ "$choice" = off ] || fail "nobody was there to say yes"
 nothing_new "nobody was there"

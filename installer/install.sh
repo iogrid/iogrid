@@ -678,13 +678,13 @@ ask_about_vpn() {
 
 # The code of strangers runs on a Mac only after its owner has said yes. This asks once,
 # where somebody can answer. Everybody else gets a line that says how to switch it on, or
-# why this Mac cannot build and so earns nothing.
+# what this Mac is ready for when it is too small for that.
 ask_about_ios() {
     IOS_HINT=
     CANNOT=
     [ "$OS" = darwin ] || return 0
     CANNOT=$(why_no_builds)
-    [ -z "$CANNOT" ] || IOS_HINT="This Mac cannot build apps for others: $CANNOT. So it earns nothing today."
+    [ -z "$CANNOT" ] || IOS_HINT="Building apps and running phones needs $CANNOT. It is ready for sharing its network; that is not open yet, and you switch it on yourself when it is. Until then it earns nothing."
     [ "$ARCH" = arm64 ] || return 0
     runner=${IOGRID_IOS_RUNNER:-}
     if [ -z "$runner" ]; then
@@ -709,7 +709,7 @@ ask_about_ios() {
     # nobody. The new one does that for nobody who has not chosen it.
     IOGRID_IOS_RUNNER=off
     [ -z "$CANNOT" ] || return 0
-    IOS_HINT="This Mac builds no iPhone apps for others, so it earns nothing today. To switch that on: IOGRID_IOS_RUNNER=tart in front of 'sh'."
+    IOS_HINT="It does nothing for others yet, so it earns nothing. To choose what it may do: iogridd connect"
     can_answer || return 0
     if has_own_xcode; then
         needed=90
@@ -755,17 +755,17 @@ Build iPhone apps for others on this Mac? [y/N] "
 # ios_runner_in <text of config.toml>
 ios_runner_in() { printf '%s\n' "$1" | sed -n 's/^ios_runner = "\(.*\)"$/\1/p'; }
 
-# Nothing if this Mac can build. The same limits as in the program
+# What it needs and this Mac has not, or nothing. The same limits as in the program
 # (daemon/crates/workload-ios/src/lib.rs) and on the website (MAC_NEEDS).
 why_no_builds() {
     memory=$(($(sysctl -n hw.memsize) / 1073741824))
     major=$(macos_major)
     if [ "$ARCH" != arm64 ]; then
-        echo "that needs a Mac with an Apple chip"
+        echo "an Apple chip, and this Mac has none"
     elif [ "$memory" -lt 16 ]; then
-        echo "it has $memory GB of memory, and 16 are needed"
+        echo "16 GB of memory, and this Mac has $memory"
     elif [ "$major" -lt 15 ]; then
-        echo "it has macOS $major, and 15 or newer is needed"
+        echo "macOS 15 or newer, and this Mac has $major"
     fi
 }
 
@@ -1427,7 +1427,6 @@ pair() {
         [ "$PAIRED" = 0 ] || runs="The program is up to date and runs as the machine that it was."
         die 4 "$runs $answer"
     fi
-    say "$answer"
     PAIRED=1
     if restart && wait_until_up; then return 0; fi
     die 3 "This machine is paired, but the program does not run again. Please run the same command once more."
@@ -2284,40 +2283,41 @@ main() {
     fi
     [ -z "$CODE" ] || pair
 
-    # The program says how to switch builds on, also on a Mac that cannot build.
-    [ -z "${CANNOT:-}" ] || STATUS=$(printf '%s\n' "$STATUS" | sed '/^iOS builds: off/d')
-    say "$STATUS"
+    the_end
+}
+
+# What a person reads at the end: that it worked, and at most two things that need him. All
+# the rest is what 'iogridd status' says.
+the_end() {
     if [ "$PAIRED" = 0 ]; then
-        say "Last step: sign in at $ONBOARD_URL and run the command it shows."
+        say "The program is installed and runs. Last step: sign in at $ONBOARD_URL and run the command it shows."
         return 0
     fi
-    say "Done. It starts by itself from now on. To update it, run the same command without the code."
-    if [ "$OS" = darwin ] && fdesetup status 2>/dev/null | grep -q "FileVault is On"; then
-        say "The disk of this Mac is encrypted (FileVault). After a restart nothing runs on it, iogridd neither, until somebody has typed the password of an account at the Mac."
+    machine=machine
+    [ "$OS" = linux ] || machine=Mac
+    say "Done. This $machine is connected to ioGrid."
+    LEFT=2
+    [ -z "$REFUSED" ] || tell "The code was not used. $REFUSED"
+    tell "$(printf '%s\n' "$STATUS" | sed -n -e '/^\(You have\|iogrid has\) paused/p' -e '/^VPN exit: closed/p' | sed -n 1p)"
+    # Otherwise the line above says that it is closed.
+    if [ "$VPN" = 1 ] && [ "${STATUS#*VPN exit: closed}" = "$STATUS" ]; then
+        tell "VPN exit: the internet must reach UDP port 51820 of this machine. Open it in the firewall of the machine and of the hoster, and forward it if there is a router."
     fi
     if [ "$OS" = darwin ] && [ "${IOGRID_IOS_RUNNER:-}" = tart ]; then
-        case "$STATUS" in
-            *"iOS builds: none"*) ;; # and why
-            *)
-                say "iOS builds: this Mac now gets the system in which it builds, and that takes an hour or more."
-                say "'iogridd status' shows how far it is. Nobody has to be signed in for it, but the Mac has to stay awake."
-                ;;
-        esac
+        none=$(printf '%s\n' "$STATUS" | sed -n '/^[a-zA-Z]* builds: none/p')
+        tell "${none:-It now gets ready for builds and phones by itself, for an hour or more. Leave it switched on and awake.}"
     fi
-    [ -z "${IOS_HINT:-}" ] || say "$IOS_HINT"
-    [ -z "$REFUSED" ] || warn "The code was not used. $REFUSED"
-    # Otherwise the state above says that it is closed.
-    if [ "$VPN" = 1 ] && [ "${STATUS#*VPN exit: closed}" = "$STATUS" ]; then
-        say "VPN exit: the internet must reach UDP port 51820 of this machine. Open it in the firewall"
-        say "of the machine and of the hoster, and forward it if there is a router."
+    tell "${IOS_HINT:-}"
+    if [ "$OS" = darwin ] && fdesetup status 2>/dev/null | grep -q "FileVault is On"; then
+        tell "After a restart, log in once: ioGrid starts then."
     fi
-    if [ "$OS" = darwin ]; then
-        say "State: iogridd status    Log: $LOG"
-    elif [ "$SYSTEM" = 1 ]; then
-        say "State: sudo iogridd --state-dir $STATE status    Log: journalctl -u iogridd"
-    else
-        say "State: iogridd status    Log: journalctl --user -u iogridd"
-    fi
+}
+
+# tell <line>: says it if there is one and nobody has got two already.
+tell() {
+    if [ -z "$1" ] || [ "$LEFT" = 0 ]; then return 0; fi
+    LEFT=$((LEFT - 1))
+    say "$1"
 }
 
 # The shell reads the whole script before main starts, and no command in it can

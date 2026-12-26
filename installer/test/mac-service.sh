@@ -631,7 +631,8 @@ go me IOGRID_PAIR_CODE=good IOGRID_IOS_RUNNER=tart
 first=
 [ ! -e "$MAC/theirs" ] || fail "it runs what the person has in his folders: $(cat "$MAC/theirs")"
 same "$rc" 0 "a new Mac"
-grep -q "this Mac now gets the system in which it builds" "$work/out" || fail "it does not say what comes now"
+grep -q "gets ready for builds and phones by itself" "$work/out" || fail "it does not say what comes now"
+same "$(sed -n '/Done\./,$p' "$work/out" | sed -n 1p)" "[iogrid] Done. This Mac is connected to ioGrid." "the first line of the end"
 if grep -q '^sudo [^ ]*iogridd.new version' "$MAC/calls"; then fail "root starts the program to see which one it is"; fi
 same "$(account)" "$closed" "the account and its group"
 job system_org.iogrid.daemon || fail "the service is not loaded"
@@ -687,9 +688,10 @@ assert jobs["org.iogrid.tools"] == {
     "ProgramArguments": [program, "tools-host"], **for_the_service("tools.sock")}, jobs["org.iogrid.tools"]
 EOF
 echo "passed: a new Mac gets the account, the three services and the tools"
-if grep -q "FileVault\|look into" "$work/out"; then fail "it warns of what is not so"; fi
+if grep -q "After a restart\|look into" "$work/out"; then fail "it warns of what is not so"; fi
 
 touch "$MAC/encrypted"
+echo "Traffic waits now: its memory is in use (memory_cap_pct)" >"$MAC/says"
 chmod 755 "$home"
 # A virtual machine that has outlived the service, and one of another account.
 for uid in 451 450; do
@@ -703,7 +705,8 @@ snapshot "$old" >"$work/before"
 go other
 same "$(run_with pgrep -U 451 | wc -l)" 1 "what runs in the account of the service after the update"
 same "$(run_with pgrep -U 450 | wc -l)" 1 "what runs in another account"
-grep -q "FileVault.*until somebody has typed the password" "$work/out" || fail "it does not say what FileVault means"
+same "$(grep "^\[iogrid\]" "$work/out" | tail -n 1)" "[iogrid] After a restart, log in once: ioGrid starts then." "what FileVault means"
+if grep -qi "encrypt\|FileVault\|memory_cap\|provider" "$work/out"; then fail "words that nobody needs at the end: $(cat "$work/out")"; fi
 same "$(grep -c "can look into" "$work/out")" 1 "open home folders"
 grep -q "can look into $MAC/Users/me," "$work/out" || fail "it does not name the open home folder"
 same "$rc" 0 "an update by another administrator"
@@ -725,13 +728,13 @@ echo "iOS builds: none: too little memory" >"$MAC/says"
 go me IOGRID_IOS_RUNNER=tart
 same "$rc" 0 "a Mac that cannot build"
 grep -q "too little memory" "$work/out" || fail "it does not say why the Mac does not build"
-if grep -q "now gets the system in which" "$work/out"; then fail "it promises a system for builds"; fi
+if grep -q "gets ready for builds" "$work/out"; then fail "it promises a system for builds"; fi
 # The program does not know that switching builds on does not help here.
 echo "iOS builds: off; the install command with IOGRID_IOS_RUNNER=tart turns them on" >"$MAC/says"
 touch "$MAC/small"
 go me IOGRID_IOS_RUNNER=off
 same "$rc" 0 "a Mac that is too small"
-grep -q "it has 8 GB of memory, and 16 are needed. So it earns nothing today" "$work/out" || fail "it does not say that the Mac is too small"
+grep -q "needs 16 GB of memory, and this Mac has 8. It is ready for sharing its network" "$work/out" || fail "it does not say that the Mac is too small"
 if grep -q "turns them on" "$work/out"; then fail "it says how to switch on what this Mac cannot do"; fi
 grep -q "<string>Background</string>" "$daemons/org.iogrid.daemon.plist" || fail "a Mac that cannot build has no need for speed"
 rm "$MAC/small"

@@ -61,7 +61,7 @@ describe("why nothing was earned today", () => {
       step: "said",
     });
     const small = { ...off, hostInfo: { ...old.hostInfo, totalMemoryMib: "8192" } } as Partial<ProviderRef>;
-    expect(text(mac("m", "Desk", small))).toMatchObject({ why: expect.stringContaining("it has 8 GB of memory, and 16 are needed"), step: "add" });
+    expect(text(mac("m", "Desk", small))).toMatchObject({ why: expect.stringContaining("Desk is connected. Building apps and running phones needs 16 GB of memory, and this Mac has 8. It is ready for sharing its network"), step: "add" });
     for (const more of [{ status: "PROVIDER_STATUS_SUSPENDED" }, { capabilities: {} }]) {
       expect(text(mac("m", "Desk", more as Partial<ProviderRef>))?.step).toBe("said");
     }

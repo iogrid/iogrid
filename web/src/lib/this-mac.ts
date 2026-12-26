@@ -63,13 +63,13 @@ export function readThisMac(hash: string): ThisMac | null {
  */
 export const onAMac = () => /^Mac/.test(navigator.platform) && !(navigator.maxTouchPoints > 1);
 
-/** Why this Mac can never run anything for others, or null. The program has the same limits. */
-export function whyNever(mac: ThisMac): string | null {
+/** What this Mac lacks for builds and phones, or null. The program has the same limits. */
+export function whatItLacks(mac: ThisMac): string | null {
   const { macos, memory, processors } = MAC_NEEDS;
-  if (!mac.appleChip) return "needs an Apple chip, this Mac has none";
-  if (mac.memory < memory) return `needs ${memory} GB of memory, this Mac has ${mac.memory}`;
-  if (mac.macos < macos) return `needs macOS ${macos}, this Mac has ${mac.macos}`;
-  if (mac.processors < processors) return `needs ${processors} processors, this Mac has ${mac.processors}`;
+  if (!mac.appleChip) return "an Apple chip, and this Mac has none";
+  if (mac.memory < memory) return `${memory} GB of memory, and this Mac has ${mac.memory}`;
+  if (mac.macos < macos) return `macOS ${macos} or newer, and this Mac has ${mac.macos}`;
+  if (mac.processors < processors) return `${processors} processors, and this Mac has ${mac.processors}`;
   return null;
 }
 

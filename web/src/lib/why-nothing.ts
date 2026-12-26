@@ -47,7 +47,8 @@ export function whyNothing(
     // This one earns with public code, so it is not true that it can earn nothing.
     if (now.label === "Ready for public builds") return { why: `${called(p)} runs. ${waitsForCheck(p)}`, step: "said" };
     const next = now.switchOn ? "The command that switches it on stands below." : now.next;
-    const runs = `${called(p)} runs, but earns nothing now.`;
+    // A machine that is too small says itself what it is ready for.
+    const runs = now.other ? `${called(p)} is connected.` : `${called(p)} runs, but earns nothing now.`;
     return { why: [runs, now.why, next].filter(Boolean).join(" "), step: now.other ? "add" : "said" };
   }
 

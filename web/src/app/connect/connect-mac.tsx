@@ -9,7 +9,7 @@ import { signOut } from "next-auth/react";
 
 import { Button } from "@/components/ui/button";
 import { ANDROID_TAKES, iphoneTakes, NO_VALUE_TODAY, OWNER_YES } from "@/content/owner-yes";
-import { CONNECTION_OF_A_MAC, MAC_NEEDS, OWNER_MINUTE, OWNER_SHARE } from "@/content/products";
+import { CONNECTION_OF_A_MAC, MAC_NEEDS, OWNER_MINUTE, OWNER_SHARE, tooSmall } from "@/content/products";
 import { ApiError, browserApi } from "@/lib/api";
 import { COUNTS_DOWN, makeRoom, tooLittle } from "@/lib/space";
 import {
@@ -22,7 +22,7 @@ import {
   type ThisMac,
   type Visit,
   VISIT_MS,
-  whyNever,
+  whatItLacks,
 } from "@/lib/this-mac";
 import { stillOn } from "@/lib/running";
 import type { PairingToken, ProviderDashboard } from "@/lib/types";
@@ -263,7 +263,8 @@ function Choose({
     }
   };
 
-  const never = whyNever(mac);
+  const lacks = whatItLacks(mac);
+  const never = lacks && `it needs ${lacks}`;
   const androidNever =
     never ??
     (mac.iphone === "own"
@@ -307,6 +308,7 @@ function Choose({
             What may it do for others?
           </h2>
         )}
+        {lacks ? <p className="text-sm">{tooSmall(lacks)}</p> : null}
         <p className="text-sm text-muted-foreground">
           {mac.machine ? "" : "Nothing of this runs until you switch it on. "}You can change it at any
           time. <TheIcon /> Off also works under “Your machines”, from any device.
@@ -474,7 +476,7 @@ function Service({
       <div id={id} className="mt-1 space-y-1 text-muted-foreground">
         <p>{what}</p>
         {never ? (
-          <p className="font-medium text-foreground">Not on this Mac: it {never}.</p>
+          <p className="font-medium text-foreground">Not on this Mac: {never}.</p>
         ) : (
           <>
             <p>{takes}</p>
@@ -504,6 +506,7 @@ function Done({ visit: { mac, sent } }: { visit: Visit }) {
   const some = (sent?.choice.iphone && mac.iphone !== "own") || sent?.choice.android;
   const ready = (mac.iphone === "on" || !sent?.choice.iphone) && (mac.android === "on" || !sent?.choice.android);
   const machine = mac.machine ?? (watch.end === "online" ? watch.machine?.id : undefined);
+  const lacks = whatItLacks(mac);
   const stops =
     (mac.iphone === "on" && !sent?.choice.iphone) || (mac.android === "on" && !sent?.choice.android);
 
@@ -547,6 +550,8 @@ function Done({ visit: { mac, sent } }: { visit: Visit }) {
           <p className="mt-2 text-muted-foreground">
             {some ? (
               "The Mac goes on with what you have chosen."
+            ) : lacks ? (
+              tooSmall(lacks)
             ) : (
               <>
                 {stops ? "After that it" : "It"} does nothing for others, so it earns nothing. You can

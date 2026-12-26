@@ -9,26 +9,26 @@
     <welcome    file="Welcome.html"    mime-type="text/html"/>
     <license    file="License.html"    mime-type="text/html"/>
     <conclusion file="Conclusion.html" mime-type="text/html"/>
-    <!-- Before the password: a Mac that cannot earn hears it, and may go on. The limits are those
+    <!-- Before the password: a Mac that is too small for builds hears what it is ready for. The limits are those
          of the program and of the website (web/src/test/mac-needs.test.ts). -->
-    <installation-check script="canEarn()"/>
+    <installation-check script="canBuild()"/>
     <script><![CDATA[
-        function canEarn() {
+        function canBuild() {
             var memory = Math.floor(system.sysctl('hw.memsize') / 1073741824);
             var major = parseInt(system.version.ProductVersion, 10);
             var why = '';
             if (system.sysctl('hw.optional.arm64') != 1) {
-                why = 'that needs a Mac with an Apple chip';
+                why = 'an Apple chip, and this Mac has none';
             } else if (memory < 16) {
-                why = 'it has ' + memory + ' GB of memory, and 16 are needed';
+                why = '16 GB of memory, and this Mac has ' + memory;
             } else if (major < 15) {
-                why = 'it has macOS ' + major + ', and 15 or newer is needed';
+                why = 'macOS 15 or newer, and this Mac has ' + major;
             }
             if (!why) { return true; }
             my.result.type = 'Warn';
-            my.result.title = 'This Mac earns nothing today';
-            my.result.message = 'It cannot build apps or run phones for others: ' + why
-                + '. You can install ioGrid on it all the same.';
+            my.result.title = 'What this Mac is ready for';
+            my.result.message = 'Building apps and running phones needs ' + why + '. '
+                + 'It is ready for sharing its network; that is not open yet, and you switch it on yourself when it is. Until then it earns nothing.';
             return false;
         }
     ]]></script>

@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ConnectMac } from "@/app/connect/connect-mac";
 import { macDownloadUrl } from "@/lib/hosts";
-import { kept, onAMac, readThisMac, whyNever } from "@/lib/this-mac";
+import { kept, onAMac, readThisMac, whatItLacks } from "@/lib/this-mac";
 
 const refresh = vi.hoisted(() => vi.fn());
 vi.mock("next-auth/react", () => ({ signOut: vi.fn() }));
@@ -140,13 +140,13 @@ describe("what stands behind the #", () => {
   });
 
   it.each([
-    [{ apple: "0" }, "needs an Apple chip, this Mac has none"],
-    [{ memory: "8" }, "needs 16 GB of memory, this Mac has 8"],
-    [{ macos: "14" }, "needs macOS 15, this Mac has 14"],
-    [{ cpus: "4" }, "needs 6 processors, this Mac has 4"],
+    [{ apple: "0" }, "an Apple chip, and this Mac has none"],
+    [{ memory: "8" }, "16 GB of memory, and this Mac has 8"],
+    [{ macos: "14" }, "macOS 15 or newer, and this Mac has 14"],
+    [{ cpus: "4" }, "6 processors, and this Mac has 4"],
     [{ free: "3" }, null],
   ])("says what a Mac cannot do: %o", (change, why) => {
-    expect(whyNever(readThisMac(facts(change))!)).toBe(why);
+    expect(whatItLacks(readThisMac(facts(change))!)).toBe(why);
   });
 });
 
@@ -222,11 +222,17 @@ describe("/connect", () => {
     for (const name of ["iPhone", "Android"]) {
       expect(screen.getByRole("switch", { name })).toBeDisabled();
       expect(screen.getByRole("switch", { name })).toHaveAccessibleDescription(
-        /Not on this Mac: it needs 16 GB of memory, this Mac has 8\./,
+        /Not on this Mac: it needs 16 GB of memory, and this Mac has 8\./,
       );
     }
     await press("Connect");
     expect(wentTo().part).toMatchObject({ iphone: "off", android: "off" });
+    const ready = "Building apps and running phones needs 16 GB of memory, and this Mac has 8. It is ready for sharing its network;";
+    expect(document.body).toHaveTextContent(ready);
+
+    await open("#connected");
+    expect(document.body).toHaveTextContent(ready);
+    expect(document.body).not.toHaveTextContent("It does nothing for others");
   });
 
   it("says when there is too little space, and does not forbid it", async () => {

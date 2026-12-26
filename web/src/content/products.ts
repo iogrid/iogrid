@@ -112,8 +112,15 @@ export const MAC_NEEDS = {
   android: { free: 48, taken: 8 },
 } as const;
 
+/** Of a machine that is too small for builds and phones. The installers say the same. */
+export const READY_FOR_NETWORK =
+  "It is ready for sharing its network; that is not open yet, and you switch it on yourself when it is. Until then it earns nothing.";
+/** `needs`: what it lacks for them, and what it has. */
+export const tooSmall = (needs: string) =>
+  `Building apps and running phones needs ${needs}. ${READY_FOR_NETWORK}`;
+
 /** The same in words. The installer for Macs says them too. */
-export const MAC_NEEDS_WORDS = `an Apple chip, macOS ${MAC_NEEDS.macos} or newer and ${MAC_NEEDS.memory} GB of memory. Free space: ${MAC_NEEDS.android.free} GB for Android, ${MAC_NEEDS.withXcode.free} GB for the iPhone, or ${MAC_NEEDS.withoutXcode.free} GB if Xcode is not on it. A Mac that has less earns nothing today.`;
+export const MAC_NEEDS_WORDS = `an Apple chip, macOS ${MAC_NEEDS.macos} or newer and ${MAC_NEEDS.memory} GB of memory. Free space: ${MAC_NEEDS.android.free} GB for Android, ${MAC_NEEDS.withXcode.free} GB for the iPhone, or ${MAC_NEEDS.withoutXcode.free} GB if Xcode is not on it. A Mac that has less is connected all the same. ${READY_FOR_NETWORK}`;
 
 const UNLESS = "carries nobody's traffic unless you switch that on, and that is not open yet.";
 /** The one sentence on the internet connection of an owner. */

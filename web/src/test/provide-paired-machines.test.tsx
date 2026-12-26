@@ -166,19 +166,20 @@ describe("PairedMachinesCard", () => {
   });
   it.each<[string, ProviderRef, RegExp, boolean]>([
     ["too little memory", host({ totalMemoryMib: "8192" }),
-      /it has 8 GB of memory, and 16 are needed.*Only another Mac can earn/, false],
+      /needs 16 GB of memory, and this Mac has 8\. It is ready for sharing its network/, false],
     ["an Intel processor", host({ architecture: "ARCHITECTURE_AMD64" }),
-      /needs a Mac with an Apple chip.*Only another Mac can earn/, false],
+      /needs an Apple chip, and this Mac has none\. It is ready for sharing its network/, false],
     ["an old macOS", host({ osVersion: "macOS 14.6 Sonoma" }),
-      /it has macOS 14, and 15 or newer is needed.*Update macOS/, true],
+      /needs macOS 15 or newer, and this Mac has 14\. It is ready for .*update macOS/, true],
     ["a no to builds", host({}), /switched off on it.*To switch it on, click the ioGrid icon.*run this on the Mac/, true],
     ["a no to builds, and nothing known of the Mac", { ...mac, capabilities: lent, hostInfo: { platform: "PLATFORM_MACOS" } },
       /switched off on it/, true],
-    ["no Mac", host({ platform: "PLATFORM_LINUX" }), /Today only a Mac earns/, false],
+    ["no Mac", host({ platform: "PLATFORM_LINUX" }), /needs a Mac with an Apple chip.*It is ready for sharing its network/, false],
   ])("never shows a machine that earns nothing as one that takes orders: %s", (_, provider, why, command) => {
     const page = show(provider);
-    expect(badge()).toHaveTextContent(/^Online, earns nothing$/);
-    expect(badge()).toHaveAttribute("data-status", "waits");
+    const small = /is ready for/.test(why.source);
+    expect(badge()).toHaveTextContent(small ? /^Connected$/ : /^Online, earns nothing$/);
+    expect(badge()).toHaveAttribute("data-status", small ? "neutral" : "waits");
     expect(page).toHaveTextContent("Customers can use it for internet traffic, which is not paid yet.");
     expect(page).toHaveTextContent(why);
     expect(page).not.toHaveTextContent(/Takes orders/);

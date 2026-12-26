@@ -1,4 +1,4 @@
-import { MAC_NEEDS, OWNER_MINUTE } from "@/content/products";
+import { MAC_NEEDS, OWNER_MINUTE, tooSmall } from "@/content/products";
 import { formatSince, protoTimestampToMillis } from "@/lib/format";
 import { schedulerStateShortName } from "@/lib/proto-enum";
 import { COUNTS_DOWN, makeRoom, tooLittle } from "@/lib/space";
@@ -53,28 +53,27 @@ export function lendsTraffic(p: ProviderRef, state?: GetCurrentStateResponse | n
   return !limitIsZero && sharesConnection(p);
 }
 
-/** Why this Mac cannot build apps, or nothing. The installer says the same. */
-function cannotBuild({
-  hostInfo: host,
-}: ProviderRef): Pick<MachineNow, "why" | "next" | "switchOn" | "other"> | undefined {
+/** What a Mac is that is too small to build apps, or nothing. The installer says the same. */
+function small({ hostInfo: host }: ProviderRef): Omit<MachineNow, "can"> | undefined {
   const { memory, macos } = MAC_NEEDS;
-  const other = `Only another Mac can earn, with an Apple chip and ${memory} GB of memory or more.`;
+  const it = { label: "Connected", tone: "neutral" } as const;
   if (host?.architecture === "ARCHITECTURE_AMD64") {
-    return { why: "It cannot build apps: that needs a Mac with an Apple chip.", next: other, other: true };
+    return { ...it, why: tooSmall("an Apple chip, and this Mac has none"), other: true };
   }
   const mib = Number(host?.totalMemoryMib ?? 0);
   if (mib > 0 && mib < memory * 1024) {
     return {
-      why: `It cannot build apps: it has ${Math.floor(mib / 1024)} GB of memory, and ${memory} are needed.`,
-      next: other,
+      ...it,
+      why: tooSmall(`${memory} GB of memory, and this Mac has ${Math.floor(mib / 1024)}`),
       other: true,
     };
   }
   const version = Number(/^macOS (\d+)/.exec(host?.osVersion ?? "")?.[1] ?? macos);
   if (version < macos) {
     return {
-      why: `It cannot build apps: it has macOS ${version}, and ${macos} or newer is needed.`,
-      next: "Update macOS, then run this on the Mac to switch building on:",
+      ...it,
+      why: tooSmall(`macOS ${macos} or newer, and this Mac has ${version}`),
+      next: "To let it build apps: update macOS, then run this on the Mac:",
       switchOn: true,
     };
   }
@@ -97,7 +96,7 @@ export interface MachineNow {
   why?: string;
   /** What its owner does next. */
   next?: string;
-  /** Only another machine can earn. */
+  /** Today only another machine can earn. */
   other?: boolean;
   /** The next step is to run the installer with a yes to builds. */
   switchOn?: boolean;
@@ -226,25 +225,26 @@ export function machineNow(
       why: `Each minute that a customer pays for earns you ${OWNER_MINUTE}.`,
     };
   }
-  const nothing = lends
-    ? { label: "Online, earns nothing", can: `Customers can use it for ${NOT_PAID}.` }
-    : { label: "Takes no orders", can: "Customers cannot use it: nothing is switched on." };
+  // An older program lets traffic through without a switch.
+  const can = lends ? `Customers can use it for ${NOT_PAID}.` : undefined;
   if (!isMac(p)) {
     return {
-      ...nothing,
-      tone: "waits",
-      why: `Today only a Mac earns, with an Apple chip and ${MAC_NEEDS.memory} GB of memory or more.`,
+      label: "Connected",
+      tone: "neutral",
+      can,
+      why: tooSmall("a Mac with an Apple chip, and this is none"),
       other: true,
     };
   }
+  const tooLittleOfAMac = small(p);
+  if (tooLittleOfAMac) return { can, ...tooLittleOfAMac };
   return {
-    ...nothing,
+    label: lends ? "Online, earns nothing" : "Takes no orders",
+    can: can ?? "Customers cannot use it: nothing is switched on.",
     tone: "waits",
-    ...(cannotBuild(p) ?? {
-      why: "Building apps for customers is switched off on it. That is the work that is paid.",
-      next: "To switch it on, click the ioGrid icon at the top of its screen. Without the icon, run this on the Mac:",
-      switchOn: true,
-    }),
+    why: "Building apps for customers is switched off on it. That is the work that is paid.",
+    next: "To switch it on, click the ioGrid icon at the top of its screen. Without the icon, run this on the Mac:",
+    switchOn: true,
   };
 }
 

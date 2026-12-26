@@ -3,7 +3,14 @@ import path from "node:path";
 import { expect, it } from "vitest";
 
 import { ANDROID_TAKES, iphoneTakes, NO_VALUE_TODAY, OWNER_YES } from "@/content/owner-yes";
-import { CONNECTION_OF_A_MAC, MAC_NEEDS, MAC_NEEDS_WORDS, OWNER_MINUTE, OWNER_SHARE } from "@/content/products";
+import {
+  CONNECTION_OF_A_MAC,
+  MAC_NEEDS,
+  MAC_NEEDS_WORDS,
+  OWNER_MINUTE,
+  OWNER_SHARE,
+  READY_FOR_NETWORK,
+} from "@/content/products";
 import { tooLittle } from "@/lib/space";
 
 const read = (file: string) => fs.readFileSync(path.resolve(__dirname, "../../..", file), "utf8");
@@ -19,6 +26,7 @@ it("the installer names the same needs and the same share as the website", () =>
     `takes ${withXcode.taken} GB of the disk for good, ${withXcode.free} GB have to be free`,
     `up to ${withoutXcode.taken} GB of the disk for good, ${withoutXcode.free} GB have to be free`,
     `You get ${OWNER_SHARE.replace("%", " %")} of what a customer pays`,
+    READY_FOR_NETWORK,
   ]) {
     expect(installer).toContain(words);
   }
@@ -40,6 +48,7 @@ it("the package for a Mac names the same needs", () => {
   const script = read("installer/macos/distribution.xml");
   expect(script).toContain(`memory < ${memory})`);
   expect(script).toContain(`major < ${macos})`);
+  expect(script).toContain(READY_FOR_NETWORK);
   const welcome = read("installer/macos/Resources/Welcome.html");
   expect(welcome).toContain(CONNECTION_OF_A_MAC);
   expect(welcome).toContain(MAC_NEEDS_WORDS);
