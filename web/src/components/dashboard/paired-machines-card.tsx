@@ -105,6 +105,7 @@ function Machine({
   let now = machineNow(provider, state, nowMs, says);
   if (program?.refused && !now.off && !isStopped(provider)) {
     now = {
+      state: "refused",
       label: "Needs its new version",
       tone: "bad",
       why: `It gets no orders until it has version ${program.wanted?.version}.`,

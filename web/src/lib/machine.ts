@@ -214,6 +214,7 @@ export function machineNow(
     }
     if (says.cannot_build === UPDATES) {
       return {
+        state: "starts",
         label: "Updates itself",
         tone: "waits",
         why: "What runs there goes to its end. Until then it gets nothing new.",
