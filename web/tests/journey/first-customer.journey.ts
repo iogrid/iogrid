@@ -888,6 +888,9 @@ test("without Ping nothing is sold, and the page says so", async () => {
   const { page } = first;
   await grid.ping.stop();
   await page.goto(billingPage());
+  // They have bought before: nothing is chosen for them.
+  await expect(page.getByLabel(/How many GRID/)).toHaveValue("");
+  await page.getByRole("button", { name: "50 GRID", exact: true }).click();
   await page.getByRole("button", { name: "Pay $4.00" }).click();
   await expect(page.getByText("There is no answer right now. Nothing was charged.")).toBeVisible();
 

@@ -135,7 +135,7 @@ test("a new customer uses his own app on a phone until his tokens are used up", 
   await keep(phone, "5-open");
 
   // The balance goes down while he looks at it.
-  await expect(card.getByRole("status")).toHaveText(/^Open/);
+  await expect(card.getByRole("status")).toHaveText(/^Running/);
   await expect(card).toContainText("You have 0.5 GRID", { timeout: 90_000 });
   await keep(page, "6-goes-down");
 
