@@ -83,7 +83,7 @@ struct Journal {
 /// Why the installer of the new version did not do it.
 #[derive(Debug, PartialEq, Eq)]
 enum Not {
-    /// Something was in its way. The old program runs as before.
+    /// Something was in the way. The old program runs as before.
     Begun(String),
     Done(String),
 }
@@ -97,6 +97,9 @@ pub struct Program {
     pub reached: bool,
     /// Since so many seconds it runs.
     pub up: u64,
+    /// The last word of our service was that it cannot answer now.
+    #[serde(default)]
+    pub away: bool,
 }
 
 /// How long things may take.
@@ -275,13 +278,15 @@ impl Host {
         }
         self.say(version, Step::Fetching, "");
         // It may be here since the last time.
-        let done = match self.check(version) {
+        let get = || match self.check(version) {
             Ok(_) => Ok(()),
             Err(_) => self
                 .load(version)
                 .and_then(|()| self.check(version).map(drop)),
         };
-        match done {
+        // Room for the change is needed beside it: this Mac takes nobody new when it is ready.
+        let room = || self.look_for_room();
+        match room().and_then(|()| get()).and_then(|()| room()) {
             Ok(()) => self.say(version, Step::Ready, ""),
             Err(no) => self.not(version, no),
         }
@@ -325,7 +330,6 @@ impl Host {
 
     /// The one address there is. A line that breaks costs only what is missing.
     fn load(&self, version: Version) -> Result<(), No> {
-        self.look_for_room()?;
         let folder = self.file("");
         fs::create_dir_all(&folder)?;
         close_folder(&folder)?;
@@ -506,16 +510,17 @@ impl Host {
     /// The new program does the rest itself, with the installer that it carries: only that
     /// knows what the new version needs. So nothing of root runs that is not in a signed program.
     fn run_the_installer_in(&self, all: &Path) -> Result<(), Not> {
-        let words = |e: io::Error| Not::Done(e.to_string());
-        let before = self.mac.program();
+        // Before the shell begins, nothing is changed.
+        let not_yet = |e: io::Error| Not::Begun(e.to_string());
+        let before = self.program();
         let mut ask = Command::new(all.join("usr/local/iogrid/package/iogridd"));
         ask.arg("installer").current_dir("/").stdin(Stdio::null());
-        let out = ask.output().map_err(words)?;
+        let out = ask.output().map_err(not_yet)?;
         if !out.status.success() || !out.stdout.starts_with(b"#!/bin/sh") {
-            return Err(Not::Done("the new program has no installer".into()));
+            return Err(Not::Begun("the new program has no installer".into()));
         }
         let script = self.file("install.sh");
-        write_whole(&script, &out.stdout).map_err(words)?;
+        write_whole(&script, &out.stdout).map_err(not_yet)?;
         let mut shell = self.mac.call("/bin/sh", &[]);
         shell.arg(&script).arg("update").arg(all);
         // Nothing of launchd gets in, only what root has everywhere.
@@ -523,7 +528,8 @@ impl Host {
         shell.env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin");
         shell.env("HOME", "/private/var/root");
         shell.env("IOGRID_BIN_DIR", &self.programs);
-        let (code, said) = heard(shell, self.patience.install).map_err(words)?;
+        let said = heard(shell, self.patience.install);
+        let (code, said) = said.map_err(|e| Not::Done(e.to_string()))?;
         println!("{said}");
         if code == Some(0) {
             return Ok(());
@@ -533,7 +539,7 @@ impl Host {
             .rev()
             .filter_map(|l| l.strip_prefix("[iogrid] "));
         // It says 1 or 2 when it did not even begin, and then the same program goes on.
-        let after = self.mac.program();
+        let after = self.program();
         let goes_on = before.zip(after);
         let goes_on = goes_on.is_some_and(|(b, a)| a.version == b.version && a.up >= b.up);
         if matches!(code, Some(1 | 2)) && goes_on {
@@ -545,8 +551,20 @@ impl Host {
         Err(Not::Done(why.to_string()))
     }
 
+    /// What iogridd says of itself. It may be busy for a moment.
+    fn program(&self) -> Option<Program> {
+        (0..3).find_map(|_| {
+            let it = self.mac.program();
+            if it.is_none() {
+                std::thread::sleep(self.patience.look);
+            }
+            it
+        })
+    }
+
     /// Wait until the new program has shown that it works: it runs, and our service has answered
-    /// it. As long as nobody here reaches our service, that says nothing about the program.
+    /// it. As long as nobody here reaches our service, or it cannot answer, that says nothing
+    /// about the program.
     fn prove(&self, journal: &Journal) {
         let version = journal.version;
         self.say(version, Step::Installing, "");
@@ -559,7 +577,7 @@ impl Host {
                 Some(it) if it.version != version.to_string() => why = "another version runs",
                 Some(it) if it.reached && it.up >= self.patience.up => return self.done(journal),
                 Some(it) if it.reached => why = "it starts again and again",
-                Some(_) if !self.is_our_service_there() => continue,
+                Some(it) if it.away || !self.is_our_service_there() => continue,
                 Some(_) => why = "it does not reach our service, and this Mac does",
                 None => {}
             }

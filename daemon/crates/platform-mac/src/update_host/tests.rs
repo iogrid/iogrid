@@ -14,6 +14,11 @@ root=$(dirname "$0"); while [ ! -e "$root/calls" ]; do root=$(dirname "$root"); 
 name=$(basename "$0")
 echo "$name $*" >>"$root/calls"
 eval "last=\${$#}"
+free() {
+    set -- "$root"/usr/local/iogrid/update/*.pkg
+    [ ! -e "$1" ] || cat "$root/free-with-it" 2>/dev/null || cat "$root/free" 2>/dev/null || echo 90000000
+    [ -e "$1" ] || cat "$root/free" 2>/dev/null || echo 90000000
+}
 line() { sed -n "s/^$1=//p" "$2"; }
 case "$name $1" in
   "curl -fsSL")
@@ -60,7 +65,7 @@ case "$name $1" in
   "stat -f") echo 501 ;;
   "df -Pk")
     echo "Filesystem 1024-blocks Used Available Capacity Mounted on"
-    echo "/dev/disk3s5 482797652 300000000 $(cat "$root/free" 2>/dev/null || echo 90000000) 77% /System/Volumes/Data" ;;
+    echo "/dev/disk3s5 482797652 300000000 $(free) 77% /System/Volumes/Data" ;;
   "pgrep "*) exit 1 ;;
 esac
 "##;
@@ -69,7 +74,7 @@ esac
 const INSTALLER: &str = r##"#!/bin/sh
 root=${0%/usr/local/*}
 [ "$1" = update ] && [ "$IOGRID_BIN_DIR" = /usr/local/iogrid ] && [ -z "$WHAT" ] || exit 9
-[ ! -e "$root/in-the-way" ] || { echo "[iogrid] Something else uses port 7070. Then run this again."; exit 1; }
+[ ! -e "$root/in-the-way" ] || { : >"$root/busy"; echo "[iogrid] Something else uses port 7070. Then run this again."; exit 1; }
 "$root/bin/launchctl" bootout system/org.iogrid.daemon
 [ ! -e "$root/meanwhile" ] || mv "$root/meanwhile" "$root/private/var/iogrid/update-wanted"
 cp "$2/usr/local/iogrid/package/iogridd" "$root/new-one" && mv "$root/new-one" "$root/usr/local/iogrid/iogridd"
@@ -131,6 +136,10 @@ impl Test {
         let (listener, answer) = (UnixListener::bind(socket).unwrap(), test.path("answer"));
         std::thread::spawn(move || {
             for connection in listener.incoming().flatten() {
+                // It is busy for a moment.
+                if fs::remove_file(answer.with_file_name("busy")).is_ok() {
+                    continue;
+                }
                 let Ok(machine) = fs::read_to_string(&answer) else {
                     continue;
                 };
@@ -448,6 +457,25 @@ fn one_that_does_not_reach_our_service_goes_unless_nobody_does() {
     });
 }
 
+/// Our database is away: the program hears that, and root's question, which needs none, does not.
+#[test]
+fn a_service_that_cannot_answer_now_does_not_count_against_it() {
+    let test = Test::new();
+    let says = "{\"version\":\"0.1.8\",\"reached\":false,\"up\":70,\"away\":true}";
+    test.release("0.1.8", "0.1.8", says, &ours());
+    test.wish("fetch 0.1.8");
+    std::thread::scope(|scope| {
+        let waits = scope.spawn(|| test.step("install 0.1.8"));
+        std::thread::sleep(Duration::from_secs(2));
+        test.put(
+            "answer",
+            "{\"version\":\"0.1.8\",\"reached\":true,\"up\":900}",
+        );
+        assert_eq!(waits.join().unwrap(), (Step::Done, String::new()));
+    });
+    assert_eq!(test.runs(), "0.1.8");
+}
+
 #[test]
 fn what_is_saved_stays_until_the_old_one_is_back() {
     let test = Test::new();
@@ -582,6 +610,25 @@ fn nothing_begins_on_a_full_disk() {
     test.is_as_before();
 }
 
+/// It is only "ready" when the change would begin: else no new customers come, for nothing.
+#[test]
+fn what_would_not_fit_is_not_ready() {
+    let test = Test::new();
+    test.release_well("0.1.8");
+    test.put("free", "1100000");
+    test.put("free-with-it", "900000");
+    let why = "not enough room on the disk: 1000 MB are needed, and 900 MB are free";
+    for _ in 0..2 {
+        assert_eq!(test.step("fetch 0.1.8"), (Step::Later, why.into()));
+    }
+    // It is here, and is not unpacked again as long as there is no room.
+    let calls = test.read("calls");
+    assert_eq!(calls.matches("--expand-full").count(), 1, "{calls}");
+    fs::remove_file(test.path("free-with-it")).unwrap();
+    assert_eq!(test.step("fetch 0.1.8").0, Step::Ready);
+    assert_eq!(test.read("calls").matches("curl -fsSL").count(), 1);
+}
+
 /// The way back writes nothing that needs room: ditto is what copies.
 #[test]
 fn going_back_needs_no_room() {
@@ -665,6 +712,15 @@ fn what_is_in_the_way_of_the_installer_may_pass() {
     fs::remove_file(test.path("in-the-way")).unwrap();
     test.wish("fetch 0.1.8");
     assert_eq!(test.step("install 0.1.8").0, Step::Done);
+
+    // Also when the disk is full just then.
+    let test = Test::new();
+    test.release_well("0.1.8");
+    test.wish("fetch 0.1.8");
+    test.put("usr/local/iogrid/update/install.sh/x", "");
+    assert_eq!(test.step("install 0.1.8").0, Step::Later);
+    test.is_as_before();
+    assert!(!test.read("calls").contains("bootout"));
 
     // But not for ever.
     let test = Test::new();

@@ -22,6 +22,12 @@ for all, or for named ones:
 
 An owner can choose "always update by itself" for his Mac; then every offer is `self`.
 
+Of all that comes to a Mac the highest version counts, so a repaired one reaches the Macs that must have
+the one before; the time of the `must` stands. **No order goes to all at once by mistake:** `providers-svc`
+wants a version first on a Mac that we name, then on a few of 100, then on all, and an order that would
+end another one for machines that need it says so. It takes anything else only from somebody who insists,
+and that stays in the log. This is a brake for us, no protection from a Mac that says a wrong version.
+
 **We name a version and a way, never a command.** The program asks `providers-svc` at its start
 and once a minute, with the credential of its machine: `POST /api/v1/providers/{id}/program`. It
 says its version, how far a new one is, how many customers it waits for, and why something failed.
@@ -48,14 +54,17 @@ name. It takes nothing but such a line:
 
 1. **fetch.** Is there room (1000 MB)? It builds the address itself,
    `https://releases.iogrid.org/v<version>/iogrid.pkg`, loads it into a folder that only root can
-   open, and checks it. A line that breaks goes on where it was.
+   open, and checks it. A line that breaks goes on where it was. Then it looks for room again: what is
+   "ready" can begin, and customers are not kept away for nothing.
 2. **install.** It looks for room and checks again, saves the old program, the icon and the files of
    the services, and runs the installer that the new, signed program carries. So a new version can
    bring a new service. The installer keeps every choice and switches nothing on: a service that the
    settings do not name is off.
 3. **prove.** The new program has to run for a minute AND have an answer from our service that knows
-   this machine, within ten minutes. While this Mac does not reach our service at all, the clock
-   stands still.
+   this machine, within ten minutes. While this Mac does not reach our service at all, or our
+   service cannot answer the program (5xx, 429, or nothing in time), the clock stands still. A new version
+   that brings our service to such an answer waits there until we have repaired our side; after an hour
+   it takes orders meanwhile.
 4. **go back.** Otherwise the old version is put back, and the owner and we read why. That needs no
    room on the disk: nothing is copied. A version that failed on this Mac is not tried there again,
    only a newer one.
@@ -72,9 +81,9 @@ wrong before it, and `iogridd` is started in any case. What did not work is trie
 minutes, and it ends at once when nothing is left to do. A word like "installing" that no job stands
 behind any more becomes "it broke off".
 
-**What may pass does not count against a version.** When the installer says that something is in its
-way, before it has changed anything (a port in use, for example), the old program just goes on, and it
-is tried again after 10, 20, 40 minutes and so on, twelve times in all. After a file that is not ours
+**What may pass does not count against a version.** When the installer cannot begin, or says that
+something is in its way before it has changed anything (a port in use, for example), the old program just
+goes on, and it is tried again after 10, 20, 40 minutes and so on, twelve times in all. After a file that is not ours
 the pause doubles too, from an hour up to a day, because each try loads all of it.
 
 **Whose a file is, macOS says.** Before anything is unpacked, `pkgutil --check-signature` has to say
@@ -112,7 +121,8 @@ The program that makes the change is the OLD one, so these are for ever:
 - `iogridd version` begins with `iogridd <version> `;
 - `iogridd installer` prints the installer, which begins with `#!/bin/sh`, and
   `install.sh update <folder>` does the change and ends with 0 only when it is done;
-- the socket answers `{"cmd":"status"}` with `machine.version`, `machine.reached` and `machine.up`;
+- the socket answers `{"cmd":"status"}` with `machine.version`, `machine.reached`, `machine.up` and
+  `machine.away`;
 - the job of root is `iogrid-update update-host`, it reads `update-wanted` and can read the journal and
   the other files that an older one has left in its folder;
 - an older version starts with the settings that a newer one has written: it skips what it does
@@ -129,6 +139,10 @@ Tests hold those of the program, the installer and the socket. A change of our t
 - **Linux and Windows** ask and show the same, and the owner gets the command to run. For "by itself"
   two things are missing there: a signature that needs no second key, because there is no Apple, and a
   service of root.
+- While a service of the old version does not start after a way back, no other version comes to that Mac:
+  what is saved of the old one is needed first. If a restart does not help, the install command does.
+- The pauses after a file that is not ours are kept by `iogridd` alone. Whoever has the account `_iogrid`
+  can let root load the package again and again: that costs line and disk, and gives no rights.
 - Not here: a time of day that the owner chooses, updates of macOS or of the images for builds, and
   Macs that are in no account.
 

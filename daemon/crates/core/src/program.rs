@@ -182,7 +182,7 @@ pub struct Update {
     pub can: bool,
 }
 
-/// What this program says of itself: the job of root asks for the first three, and wants them of
+/// What this program says of itself: the job of root asks for the first four, and wants them of
 /// every later version ([`iogrid_platform_mac::update_host::Program`]).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Itself {
@@ -192,6 +192,9 @@ pub struct Itself {
     pub reached: bool,
     /// Since so many seconds it runs.
     pub up: u64,
+    /// The last word of the service was that it cannot answer now.
+    #[serde(default)]
+    pub away: bool,
     /// The version that comes or could come.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub update: Option<Update>,
@@ -208,6 +211,7 @@ struct Now {
     /// Root could read then that it should make the change.
     begun: Option<Instant>,
     reached: bool,
+    away: bool,
     /// Customers on the connection of this machine.
     traffic: usize,
 }
@@ -337,6 +341,8 @@ impl Program {
         let base = base.trim_end_matches('/');
         let url = format!("{base}/api/v1/providers/{provider_id}/program");
         let mut last: Option<(Instant, Report)> = None;
+        // Root may be at work.
+        self.go_on();
         loop {
             let traffic = traffic().await;
             self.now.lock().traffic = traffic;
@@ -379,7 +385,15 @@ impl Program {
     /// Without an answer this machine goes on with the last one.
     async fn ask(&self, http: &reqwest::Client, url: &str, report: &Report) {
         let question = http.post(url).json(report).timeout(Duration::from_secs(20));
-        let answer = match question.send().await {
+        let answer = question.send().await;
+        self.now.lock().away = match &answer {
+            Ok(it) => {
+                it.status().is_server_error()
+                    || it.status() == reqwest::StatusCode::TOO_MANY_REQUESTS
+            }
+            Err(e) => e.is_timeout(),
+        };
+        let answer = match answer {
             Ok(answer) => answer,
             Err(e) => return tracing::debug!(error = %e, "the service does not hear our version"),
         };
@@ -539,6 +553,7 @@ impl Program {
             version: env!("CARGO_PKG_VERSION").into(),
             reached: now.reached,
             up: self.began.elapsed().as_secs(),
+            away: now.away,
             update: now.offer.as_ref().map(|offer| Update {
                 version: offer.version.to_string(),
                 words,
@@ -908,6 +923,47 @@ mod tests {
                 assert!(!mac.is_closed(), "{status} {step:?}");
             }
         }
+    }
+
+    /// Root lets the time stand still then. What we refuse says nothing of that kind.
+    #[tokio::test]
+    async fn our_service_may_be_away() {
+        let mac = Machine::new(true).await;
+        for (status, away) in [
+            (500, true),
+            (401, false),
+            (503, true),
+            (200, false),
+            (429, true),
+            (404, false),
+        ] {
+            mac.hears(status, serde_json::json!({})).await;
+            let said = serde_json::to_value(mac.program.itself()).unwrap();
+            assert_eq!(said["away"], away, "{status}");
+        }
+        mac.hears(503, serde_json::json!({})).await;
+        let http = reqwest::Client::new();
+        let report = mac.program.report();
+        mac.program.ask(&http, "http://127.0.0.1:1", &report).await;
+        let said = serde_json::to_value(mac.program.itself()).unwrap();
+        assert_eq!(said["away"], false, "nobody has answered");
+    }
+
+    /// Our service takes its time, and root is at work.
+    #[tokio::test]
+    async fn nobody_comes_before_the_first_answer() {
+        let mac = Machine::new(true).await;
+        mac.root_says_of(env!("CARGO_PKG_VERSION"), Step::Installing, "");
+        mac.program.renewal.hold(Hold::No);
+        let silent = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", silent.local_addr().unwrap());
+        let http = reqwest::Client::new();
+        let runs = mac
+            .program
+            .keep_current(&http, &base, "me", || async { 0 }, |_| ());
+        let second = tokio::time::timeout(Duration::from_secs(1), runs);
+        assert!(second.await.is_err());
+        assert!(mac.is_closed());
     }
 
     /// The new program takes nobody before it has proved itself: root may still take it away.
