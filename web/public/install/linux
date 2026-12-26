@@ -2311,12 +2311,13 @@ start_updates() {
     fi
 }
 
-# put_app <new one>: the menu bar app, where there is one. iogridd works without it.
+# put_app <new one>: the menu bar app, where there is one. iogridd works without it. An
+# administrator can put anything into /Applications without a password, so root gets it ready where
+# it lies: in the folder that nobody else can open.
 put_app() {
     app=/Applications/iogridd.app
     if [ ! -d "$app" ] || [ ! -d "$1" ]; then return 0; fi
-    rm -rf "$app.new"
-    if cp -Rp "$1" "$app.new" && chown -R root:wheel "$app.new" && rm -rf "$app" && mv "$app.new" "$app"; then
+    if chown -R root:wheel "$1" && rm -rf "$app" && mv "$1" "$app"; then
         launchctl kickstart -k "gui/$(stat -f %u /dev/console)/io.iogrid.statusbar" 2>/dev/null || true
     else
         warn "The icon at the top of the screen is still the old one."

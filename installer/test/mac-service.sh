@@ -958,6 +958,8 @@ same "$(cat "$state/config.toml")" 'ios_runner = "off"' "the settings after the 
 same "$(cat "$public/installed-by")" 501 "who installed it, after the update"
 same "$(cat "$app/Contents/of")" 0.1.9 "the icon"
 grep -q "launchctl kickstart -k gui/.*/io.iogrid.statusbar" "$MAC/calls" || fail "the old icon still shows"
+# An administrator can put anything into /Applications without a password.
+! grep "^$MAC/Applications/" "$MAC/owners" || fail "root takes over what somebody has put into /Applications"
 [ -e "$programs/update/journal" ] || fail "it touches what the other service has noted"
 
 # By hand meanwhile: not two at a time. After that one by hand counts, and forgets the rest.
