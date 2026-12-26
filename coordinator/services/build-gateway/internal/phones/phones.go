@@ -473,17 +473,12 @@ func (s *Service) Make(ctx context.Context, workspaceID string, n NewPhone) (*Ph
 		if name == "" {
 			name = l.App
 		}
-		var have int
-		if err := tx.QueryRow(ctx, `SELECT count(*) FROM build_gateway_phones WHERE workspace_id = $1`, workspaceID).Scan(&have); err != nil {
+		if _, err := tx.Exec(ctx, `
+INSERT INTO build_gateway_phones (id, workspace_id, name, app, platform, build_id, link_id, stays) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+			id, workspaceID, name, l.App, l.Platform, l.BuildID, l.ID, !n.Temporary); err != nil {
 			return err
 		}
-		if have >= mostPhones {
-			return ErrMany
-		}
-		_, err := tx.Exec(ctx, `
-INSERT INTO build_gateway_phones (id, workspace_id, name, app, platform, build_id, link_id, stays) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-			id, workspaceID, name, l.App, l.Platform, l.BuildID, l.ID, !n.Temporary)
-		return err
+		return s.many(ctx, tx, workspaceID)
 	})
 	if err != nil {
 		return nil, err
@@ -509,8 +504,10 @@ func (s *Service) keepApp(ctx context.Context, id, build string) error {
 	return err
 }
 
-// Choice is what the owner may say when he opens a phone. Without a word it goes on from the last save.
+// Choice is what somebody may say when he opens a phone. Without a word it goes on from the last save.
 type Choice struct {
+	// User is who opens it. "" is whoever made the phone.
+	User string `json:"user"`
 	// Version is Data.Version or Before.Version, after a machine could not read the last one.
 	Version int64 `json:"version"`
 	// Now: he does not wait for a Mac that may still save (Phone.SavesUntil). What it has not saved yet is lost then.
@@ -528,7 +525,7 @@ func (s *Service) Open(ctx context.Context, workspaceID, id string, c Choice) (d
 	case p.State != Running && p.Platform == builds.PlatformIOS && !s.iphones[workspaceID]:
 		return nil, false, ErrIPhone
 	}
-	d, fresh, err = s.demos.StartOwned(ctx, p.link, demos.Opening{Key: s.viewerKey, Now: c.Now, Also: func(tx pgx.Tx, demo string) (string, error) {
+	d, fresh, err = s.demos.StartOwned(ctx, p.link, demos.Opening{Key: s.viewerKey, Person: c.User, Now: c.Now, Also: func(tx pgx.Tx, demo string) (string, error) {
 		return s.begin(ctx, tx, id, demo, c)
 	}})
 	if fresh {
@@ -580,11 +577,31 @@ func (s *Service) Delete(ctx context.Context, workspaceID, id string) error {
 
 // BringBack takes the deletion back.
 func (s *Service) BringBack(ctx context.Context, workspaceID, id string) (*Phone, error) {
-	if _, err := s.pool.Exec(ctx, `
-UPDATE build_gateway_phones SET deleted_at = NULL WHERE id = $1 AND workspace_id = $2 AND deleted_at > now() - $3::interval`, id, workspaceID, KeepDeleted); err != nil {
+	if err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		back, err := tx.Exec(ctx, `
+UPDATE build_gateway_phones SET deleted_at = NULL WHERE id = $1 AND workspace_id = $2 AND deleted_at > now() - $3::interval`, id, workspaceID, KeepDeleted)
+		if err != nil || back.RowsAffected() == 0 {
+			return err
+		}
+		return s.many(ctx, tx, workspaceID)
+	}); err != nil {
 		return nil, err
 	}
 	return s.Get(ctx, workspaceID, id)
+}
+
+// many refuses one more phone. Whoever deletes one has room for another at once: a deleted one does not count, but there is
+// an end to them too.
+func (s *Service) many(ctx context.Context, tx pgx.Tx, workspaceID string) error {
+	var there, all int
+	if err := tx.QueryRow(ctx, `
+SELECT count(*) FILTER (WHERE deleted_at IS NULL), count(*) FROM build_gateway_phones WHERE workspace_id = $1`, workspaceID).Scan(&there, &all); err != nil {
+		return err
+	}
+	if there > mostPhones || all > 5*mostPhones {
+		return ErrMany
+	}
+	return nil
 }
 
 var errStays = errors.New("phones: somebody has brought it back meanwhile")

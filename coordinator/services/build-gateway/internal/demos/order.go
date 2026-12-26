@@ -154,7 +154,7 @@ SELECT count(*) FROM build_gateway_demos
 			return err
 		}
 		err := tx.QueryRow(ctx, `
-SELECT d.id, d.link_id, d.workspace_id, l.made_by, `+payer+`, l.build_id, l.artifact, l.platform, COALESCE(d.order_id, ''), d.data_url
+SELECT d.id, d.link_id, d.workspace_id, `+orderer+`, `+payer+`, l.build_id, l.artifact, l.platform, COALESCE(d.order_id, ''), d.data_url
   FROM build_gateway_demos d JOIN build_gateway_demo_links l ON l.id = d.link_id, `+turn+`
  WHERE d.status = 'waiting' AND d.ordered_at IS NULL AND d.claimed_until < now()
    AND (d.order_id IS NOT NULL OR $1 AND d.viewer_seen_at + $2::interval > now())
@@ -231,6 +231,10 @@ func (c *counter) Write(p []byte) (int, error) {
 	c.n += int64(n)
 	return n, err
 }
+
+// orderer is for whom an order is made: a Mac of his own costs him nothing and earns him nothing (builds.Build.orderedBy). That
+// is the maker of the link, and for a phone of a workspace whoever has opened it. Without a user person is the workspace.
+const orderer = `CASE WHEN l.owned AND d.person <> d.workspace_id THEN d.person ELSE l.made_by END`
 
 // payer is the key whose limits the orders of a link count for, by the name that billing-svc
 // knows: the one the link was made with. Links from before their orders took credit have none.

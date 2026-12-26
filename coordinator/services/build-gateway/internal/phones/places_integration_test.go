@@ -26,16 +26,16 @@ func TestOpen_LeavesAPlaceForOthers(t *testing.T) {
 	}
 	opens := func(workspace string, p *Phone, fresh bool) {
 		t.Helper()
-		if _, is, err := s.Open(bg, workspace, p.ID); err != nil || is != fresh {
+		if _, is, err := s.Open(bg, workspace, p.ID, Choice{}); err != nil || is != fresh {
 			t.Errorf("fresh %v, %v", is, err)
 		}
 	}
 	first, second, last, elsewhere := by(ours, "anna"), by(ours, "anna"), by(ours, "ben"), by(theirs, "anna")
 	opens(ours, first, true)
 	opens(ours, second, true)
-	_, _, err := s.Open(bg, ours, last.ID)
+	_, _, err := s.Open(bg, ours, last.ID, Choice{})
 	refused(t, "a third of the workspace", err, demos.ErrWorkspace)
-	_, _, err = s.Open(bg, theirs, elsewhere.ID)
+	_, _, err = s.Open(bg, theirs, elsewhere.ID, Choice{})
 	refused(t, "a third of the person, in another workspace", err, demos.ErrWorkspace)
 	opens(ours, first, false) // the way to one that is open is always there
 	opens(third, by(third, "carl"), true)
@@ -49,6 +49,6 @@ func TestOpen_LeavesAPlaceForOthers(t *testing.T) {
 func TestOpen_TheOnlyPlace(t *testing.T) {
 	e := newEnv(t)
 	e.open(e.android())
-	_, _, err := e.pod().Open(bg, ours, e.android().ID)
+	_, _, err := e.pod().Open(bg, ours, e.android().ID, Choice{})
 	refused(t, "a second one", err, demos.ErrWorkspace)
 }

@@ -3,6 +3,7 @@ package demos
 import (
 	"archive/zip"
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"io"
@@ -69,6 +70,9 @@ func (s *Service) KeepApp(ctx context.Context, buildID string) error {
 
 // Opening says how StartOwned opens a phone.
 type Opening struct {
+	// Person is who opens it: his orders and his open phones are counted for him, and a Mac of his own costs nothing. ""
+	// is the maker of the phone.
+	Person string
 	// Key says what the viewer's key of a demo is, so that the owner gets the same one again in another browser.
 	Key func(demo string) string
 	// Also is done with the new demo. It returns where the machine finds the data of the phone; "" for one whose data is not kept.
@@ -117,6 +121,7 @@ SELECT workspace_id, `+person+`, platform, EXISTS (SELECT 1 FROM build_gateway_d
 		case saves && !o.Now:
 			return ErrSaving
 		}
+		who = cmp.Or(o.Person, who)
 		// Such a phone keeps its place for as long as it is paid. So his phones leave one for others.
 		var open int
 		if err := tx.QueryRow(ctx, `

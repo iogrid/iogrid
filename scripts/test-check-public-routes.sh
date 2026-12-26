@@ -316,7 +316,7 @@ expect fail "an HTTPRoute that forgets the links of demos" "does not publish /v1
 for more in 'PathPrefix, value: /internal}=/internal' 'PathPrefix, value: /}=/' 'PathPrefix, value: /v1/install-links}=/v1/install-links' \
   'PathPrefix, value: /v1/installs/current}=/v1/installs/current/' \
   'PathPrefix, value: /v1/phones}=/v1/phones' \
-  'RegularExpression, value: "^/v1/phones/[0-9a-f]{32}/openings/[0-9]+/[a-z]+$"}=/v1/phones/0123456789abcdef0123456789abcdef/openings/7/' \
+  'RegularExpression, value: "^/v1/phones/[0-9a-f]{32}/openings/[0-9]+/[a-z]+$"}=/v1/phones/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/openings/0/a' \
   'Exact, value: /healthz}=/healthz' 'Exact, value: /readyz}=/readyz' 'Exact, value: /metrics}=/metrics' 'PathPrefix, value: /debug}=/debug' \
   'RegularExpression, value: "^/internal/v1/builds/[0-9a-f]{32}/heartbeat$"}=/internal/v1/builds/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/heartbeat' \
   'RegularExpression, value: "^/v1/demos/[^/]+/hold$"}=/v1/demos/a/hold' \

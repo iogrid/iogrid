@@ -319,7 +319,7 @@ CREATE TABLE IF NOT EXISTS build_gateway_demos (
     id                 TEXT PRIMARY KEY,
     link_id            TEXT NOT NULL REFERENCES build_gateway_demo_links (id) ON DELETE CASCADE,
     workspace_id       TEXT NOT NULL,
-    person             TEXT NOT NULL, -- who made its link: see person
+    person             TEXT NOT NULL, -- who made its link: see person. Of an owned one: who opened it
     viewer_key_sha256  BYTEA NOT NULL,
     device_key_sha256  BYTEA,
     status             TEXT NOT NULL DEFAULT 'waiting',

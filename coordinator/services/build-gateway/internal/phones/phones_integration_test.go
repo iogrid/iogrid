@@ -766,9 +766,68 @@ func TestMake_Refusals(t *testing.T) {
  SELECT 'p' || n, $1, 'n', 'a', 'android', 'b', 'l' || n, TRUE FROM generate_series(1, 200) n`, theirs)
 	_, err = s.Make(bg, theirs, NewPhone{BuildID: e.built(builds.PlatformAndroid, theirs)})
 	refused(t, "too many", err, ErrMany)
+	// "Delete one first" has to help at once. Then there is no room for that one any more.
+	if err := s.Delete(bg, theirs, "p7"); err != nil {
+		t.Fatal(err)
+	}
+	e.make(theirs, e.built(builds.PlatformAndroid, theirs), NewPhone{})
+	_, err = s.BringBack(bg, theirs, "p7")
+	refused(t, "bring one back too many", err, ErrMany)
+	if p, err := s.Get(bg, theirs, "p7"); err != nil || p.State != Deleted {
+		t.Errorf("it is %+v, %v", p, err)
+	}
+	e.sql(`INSERT INTO build_gateway_phones (id, workspace_id, name, app, platform, build_id, link_id, stays, deleted_at)
+ SELECT 'd' || n, $1, 'n', 'a', 'android', 'b', 'd' || n, TRUE, now() FROM generate_series(1, 800) n`, theirs)
+	e.sql(`UPDATE build_gateway_phones SET deleted_at = now() WHERE id = 'p8'`)
+	_, err = s.Make(bg, theirs, NewPhone{BuildID: e.built(builds.PlatformAndroid, theirs)})
+	refused(t, "too many deleted ones", err, ErrMany)
 	e.off = true
 	_, err = e.pod().Make(bg, ours, NewPhone{BuildID: ios})
 	refused(t, "switched off", err, demos.ErrOff)
+}
+
+// The order names who opens a phone, not who has made it: his own Mac costs him nothing and earns him nothing, and his open
+// phones are counted for him.
+func TestOpen_ByAnotherPerson(t *testing.T) {
+	e := newEnv(t)
+	e.places = 5
+	of := func(d *demos.Started) string {
+		t.Helper()
+		e.eventually("the order", func() bool {
+			return one[*string](e, `SELECT order_id FROM build_gateway_demos WHERE id = $1`, d.ID) != nil
+		})
+		b, err := e.builds.Get(bg, ours, one[string](e, `SELECT order_id FROM build_gateway_demos WHERE id = $1`, d.ID))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b.SubmittedByUserID
+	}
+	begin := func(p *Phone, c Choice) *demos.Started {
+		t.Helper()
+		d, _, err := e.pod().Open(bg, ours, p.ID, c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		e.round(d)
+		return d
+	}
+	made := func() *Phone {
+		return e.make(ours, e.built(builds.PlatformAndroid, ours), NewPhone{})
+	}
+	p := made()
+	d := begin(p, Choice{User: "opener"})
+	if who := of(d); who != "opener" {
+		t.Errorf("the order is for %q", who)
+	}
+	if again, fresh, err := e.pod().Open(bg, ours, p.ID, Choice{User: "third"}); err != nil || fresh || again.ID != d.ID || of(d) != "opener" {
+		t.Errorf("somebody comes to the open phone: %v %v, for %q", fresh, err, of(d))
+	}
+	if who := of(begin(made(), Choice{})); who != "somebody" {
+		t.Errorf("without a word the order is for %q", who)
+	}
+	if who := one[string](e, `SELECT person FROM build_gateway_demos WHERE id = $1`, d.ID); who != "opener" {
+		t.Errorf("it is counted for %q", who)
+	}
 }
 
 // Switched off, a phone cannot be opened, but its owner can do all the rest.

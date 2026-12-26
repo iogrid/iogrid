@@ -81,20 +81,16 @@ func (a *API) RenamePhone(w http.ResponseWriter, r *http.Request) {
 }
 
 // OpenPhone opens it, with the version of its data that he has chosen, and without waiting for a Mac that may still save.
-// Most choose nothing.
+// Most choose nothing. Who is signed in opens it, whatever the body says: on a Mac of his own it costs nothing.
 func (a *API) OpenPhone(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		Version int64 `json:"version,omitempty"`
-		Now     bool  `json:"now,omitempty"`
+		Version int64 `json:"version"`
+		Now     bool  `json:"now"`
 	}
-	if r.ContentLength == 0 {
-		a.onePhone(w, r, "/open", nil)
+	if r.ContentLength != 0 && !phoneBody(w, r, &in) {
 		return
 	}
-	if !phoneBody(w, r, &in) {
-		return
-	}
-	body, _ := json.Marshal(in)
+	body, _ := json.Marshal(map[string]any{"version": in.Version, "now": in.Now, "user": signedIn(r)})
 	a.onePhone(w, r, "/open", body)
 }
 
