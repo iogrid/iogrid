@@ -1,12 +1,16 @@
 package builds
 
 import (
+	"cmp"
 	"context"
 	"fmt"
+	"maps"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/credit"
+	"github.com/iogrid/iogrid/coordinator/shared/phoneday"
 )
 
 // Balance is the credit of a workspace at this moment.
@@ -25,6 +29,36 @@ type Balance struct {
 	Frozen bool  `json:"frozen"`
 	// Prices are for a started minute of a build, or of a phone in the browser.
 	Prices credit.Prices `json:"prices_per_minute,omitzero"`
+	// Phones is what else is to be known for the price of a phone of "My phones", with the minutes of Runs in their days,
+	// and Open are all phones that run. The list of the phones says what follows for each one.
+	Phones credit.Phones `json:"-"`
+	Open   []OpenPhone   `json:"-"`
+	// Minutes is how long it is enough for phones.
+	Minutes Lasting `json:"minutes,omitzero"`
+}
+
+// Lasting is how many minutes the credit of a workspace is enough for, at most 90 days.
+type Lasting struct {
+	// Open is for all phones together that are open and cost something. It is nil while there is none.
+	Open *int `json:"open,omitempty"`
+	// Phone is for one beside them that has not been open today.
+	Phone int `json:"phone"`
+}
+
+// longest is where the minutes of a credit end: nobody counts further than 90 days.
+const longest = 90 * 24 * 60
+
+// OpenPhone is a phone in the browser that runs, or starts: one of "My phones", or of a demo link.
+type OpenPhone struct {
+	BuildID, PhoneID string // a demo link has no PhoneID
+	// Free: it runs on a Mac of its owner.
+	Free bool
+	// Ended: somebody has closed it, and its order goes on only until its data is saved. It has no minutes any more, and what is
+	// held for it comes back.
+	Ended bool
+	// Next is what its minutes cost from the next one on, and Held is what is kept back for them already.
+	Next phoneday.Phone
+	Held credit.Amount
 }
 
 // Run is what a build or a phone that runs has cost so far. The ledger has an entry for it only when it has ended, so without
@@ -61,30 +95,103 @@ func (s *Service) Balance(ctx context.Context, workspaceID string) (Balance, err
 	}
 	var used credit.Amount
 	var runs []Run
-	now := s.now()
-	for _, b := range open {
+	var goesOn []OpenPhone
+	phones, now := account.Phones, s.now()
+	// The oldest first: two openings of one phone share its day, and the one before may have ended a moment ago.
+	for _, b := range slices.SortedFunc(maps.Values(open), func(a, b *Build) int {
+		return cmp.Or(a.SubmittedAt.Compare(b.SubmittedAt), strings.Compare(a.ID, b.ID))
+	}) {
 		c, err := s.counts(ctx, b, now)
 		if err != nil {
 			return Balance{}, err
 		}
-		if minutes := b.used(c); minutes > 0 {
+		var amount credit.Amount
+		minutes, next := b.used(c), now
+		if minutes > 0 {
 			// Without a time that counts it is what slices of the release before have charged, and it may have no Mac any more.
-			r := Run{BuildID: b.ID, Phone: b.endless(), Since: b.SubmittedAt, Minutes: minutes, Amount: b.Hold.Price * credit.Amount(minutes)}
+			r, from := Run{BuildID: b.ID, Phone: b.endless(), Since: b.SubmittedAt, Minutes: minutes}, b.SubmittedAt
 			if c != nil {
-				r.Since = c.from
+				r.Since, from = c.from, c.from.Add(c.away)
 			}
+			var days phoneday.Days
+			amount, days = b.Hold.Used(minutes, from, phones.Of(b.Hold.PhoneID))
+			phones, next = phones.With(b.Hold.PhoneID, days), from.Add(time.Duration(minutes)*time.Minute)
+			r.Amount = amount
 			runs = append(runs, r)
-			used += r.Amount
+			used += amount
+		}
+		if b.endless() && b.FinishedAt == nil && b.Hold != nil {
+			ended, err := s.closed(ctx, b)
+			if err != nil {
+				return Balance{}, err
+			}
+			p := OpenPhone{BuildID: b.ID, PhoneID: b.Hold.PhoneID, Free: b.onOwnMac(), Ended: ended}
+			if !p.Free {
+				p.Next = phoneday.Phone{Price: b.Hold.Prices(), Days: phones.Of(b.Hold.PhoneID), From: next}
+			}
+			if b.HoldsCredit() {
+				p.Held = max(0, b.Hold.Reserved-amount)
+			}
+			goesOn = append(goesOn, p)
 		}
 	}
 	if used > account.Reserved { // a charge that was booked in between
 		used, runs = account.Reserved, nil
 	}
 	slices.SortFunc(runs, func(a, b Run) int { return b.Since.Compare(a.Since) }) // the newest first, as in the ledger
-	return Balance{
+	b := Balance{
 		Balance: account.Available + account.Reserved - used, Available: account.Available,
-		Reserved: account.Reserved, Used: used, Runs: runs, Frozen: account.Frozen, Prices: account.Prices,
-	}, nil
+		Reserved: account.Reserved, Used: used, Runs: runs, Frozen: account.Frozen, Prices: account.Prices, Phones: phones, Open: goesOn,
+	}
+	b.Minutes = b.lasting(now)
+	return b, nil
+}
+
+// Lasts is for how many minutes the credit is enough for the phones that are open and for those beside them.
+func (b Balance) Lasts(beside ...phoneday.Phone) int {
+	money, phones := b.Available, slices.Clone(beside)
+	for _, o := range b.Open {
+		if o.Free {
+			continue
+		}
+		money += o.Held
+		if !o.Ended {
+			phones = append(phones, o.Next)
+		}
+	}
+	if b.Frozen || len(phones) == 0 {
+		return 0
+	}
+	return phoneday.Together(phones, longest, int64(money))
+}
+
+// Phone is what the minutes of a phone of "My phones" cost when it is opened at from. Without an id it is a new one.
+// Nobody knows it for a platform that has no price.
+func (b Balance) Phone(platform, id string, from time.Time) (p phoneday.Phone, known bool) {
+	full := b.Prices.Android
+	if platform == PlatformIOS {
+		full = b.Prices.IOS
+	}
+	low := b.Phones.LowPrice
+	if low == 0 { // a billing-svc that knows only one price
+		low = full
+	}
+	return phoneday.Phone{Price: phoneday.Price{Full: int64(full), Low: int64(low)}, Days: b.Phones.Of(id), From: from}, full > 0
+}
+
+// lasting is Minutes. A phone beside is counted at the platform that costs more: then it is true for both.
+func (b Balance) lasting(now time.Time) (l Lasting) {
+	if slices.ContainsFunc(b.Open, func(o OpenPhone) bool { return !o.Free && !o.Ended }) {
+		l.Open = new(b.Lasts())
+	}
+	platform := PlatformIOS
+	if b.Prices.Android > b.Prices.IOS {
+		platform = PlatformAndroid
+	}
+	if p, known := b.Phone(platform, "", now); known {
+		l.Phone = b.Lasts(p)
+	}
+	return l
 }
 
 // used is how many minutes an open hold is charged if b ends now, or for b as it ended, for the time that counts. That is never less than

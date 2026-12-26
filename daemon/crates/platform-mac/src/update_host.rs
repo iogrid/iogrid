@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 
 use crate::service::Mac;
-use crate::update::{said_file, Said, Step, Version, Wish, PROGRAM, WISH};
+use crate::update::{said, said_file, Said, Step, Version, Wish, PROGRAM, WISH};
 
 #[cfg(all(feature = "update-kit", not(debug_assertions)))]
 compile_error!("update-kit is for a Mac that is thrown away, not for a release");
@@ -26,10 +26,11 @@ const RELEASES: &str = match option_env!("IOGRID_KIT_RELEASES") {
     Some(address) if cfg!(feature = "update-kit") => address,
     _ => "https://releases.iogrid.org",
 };
-/// It answers as long as our service is there, and asks for no name.
+/// What iogridd asks our service, here for a machine that there is not. As long as the service is
+/// there it says that it does not know who asks.
 const SERVICE: &str = match option_env!("IOGRID_KIT_SERVICE") {
     Some(address) if cfg!(feature = "update-kit") => address,
-    _ => "https://api.iogrid.org/api/v1/providers/address",
+    _ => "https://api.iogrid.org/api/v1/providers/00000000-0000-0000-0000-000000000000/program",
 };
 const PROTOCOL: &str = if cfg!(feature = "update-kit") {
     "=http,https"
@@ -48,6 +49,9 @@ const CODESIGN: &str = if cfg!(feature = "update-kit") {
 } else {
     "/usr/bin/codesign"
 };
+
+/// The icon at the top of the screen, as it is signed.
+const ICON: &str = "org.iogrid.statusbar";
 
 /// Why something ended without the new version.
 #[derive(Debug, PartialEq, Eq)]
@@ -71,6 +75,17 @@ struct Journal {
     /// The new one is in its place whole, and has to prove itself. Before that nobody knows
     /// what lies where.
     in_place: bool,
+    /// Only the way back is left. Then this is said.
+    #[serde(default)]
+    ends: Option<Said>,
+}
+
+/// Why the installer of the new version did not do it.
+#[derive(Debug, PartialEq, Eq)]
+enum Not {
+    /// Something was in the way. The old program runs as before.
+    Begun(String),
+    Done(String),
 }
 
 /// What iogridd says of itself on its socket ([`Mac::program`]).
@@ -82,6 +97,9 @@ pub struct Program {
     pub reached: bool,
     /// Since so many seconds it runs.
     pub up: u64,
+    /// The last word of our service was that it cannot answer now.
+    #[serde(default)]
+    pub away: bool,
 }
 
 /// How long things may take.
@@ -97,6 +115,8 @@ struct Patience {
     install: Duration,
     /// Whatever only answers.
     answer: Duration,
+    /// Between the first two tries to go back, and then longer each time.
+    again: Duration,
 }
 
 const PATIENCE: Patience = Patience {
@@ -105,6 +125,8 @@ const PATIENCE: Patience = Patience {
     up: 60,
     install: Duration::from_secs(30 * 60),
     answer: Duration::from_secs(5 * 60),
+    // launchd starts this every ten minutes.
+    again: Duration::from_secs(8 * 60),
 };
 
 /// In MB: the package, what is in it, the old version beside it, what the installer needs, and
@@ -112,7 +134,14 @@ const PATIENCE: Patience = Patience {
 const ROOM: u64 = 1000;
 
 /// After so many power cuts in the middle it is the update.
-const CUTS: usize = 3;
+const CUTS: u32 = 3;
+/// So often something may be in the way of the installer. iogridd asks after 10, 20, 40 ...
+/// minutes, at most a day, so this is five days.
+const IN_THE_WAY: u32 = 12;
+
+/// A line for each try to go back that did not work. macOS empties this folder when it starts: so
+/// a restart of the Mac tries at once.
+const TRIES: &str = "/private/var/run/org.iogrid.update";
 
 /// The job of root.
 #[derive(Debug)]
@@ -144,10 +173,13 @@ pub fn host(state: &Path) -> io::Result<()> {
 }
 
 impl Host {
+    /// launchd starts this with the Mac, when iogridd wants something, and every ten minutes for
+    /// what is left to do.
     fn run(&self) {
-        self.go_on();
-        // The old version is not back yet, and what is saved of it is the only one there is.
-        if self.file("journal").exists() {
+        // Either another program is in our place now, and this one knows only the version of the
+        // old one: it could take an older one for a newer one. Or the old version is not back yet,
+        // and what is saved of it is the only one there is.
+        if self.go_on() {
             return;
         }
         let mut before = None;
@@ -159,11 +191,17 @@ impl Host {
             }
             match wish {
                 Wish::Fetch(version) => self.fetch(version),
-                // Then another program may be in our place, and this one knows only the version
-                // of the old one: it could take an older one for a newer one.
                 Wish::Install(version) => return self.install(version),
             }
             before = Some(wish);
+        }
+        // Nobody is at work any more: this one ended in the middle, or could not write its last
+        // word on a full disk.
+        match said(&self.mac.at(said_file())) {
+            Some(it) if matches!(it.step, Step::Fetching | Step::Installing) => {
+                self.say(it.version, Step::Later, "it broke off");
+            }
+            _ => {}
         }
     }
 
@@ -186,11 +224,16 @@ impl Host {
     }
 
     fn say(&self, version: Version, step: Step, why: &str) {
+        self.say_again(version, step, why, 0);
+    }
+
+    fn say_again(&self, version: Version, step: Step, why: &str, times: u32) {
         println!("{version}: {step:?} {why}");
         let said = Said {
             version,
             step,
             why: why.chars().take(300).collect(),
+            times,
         };
         let file = self.mac.at(said_file());
         if let Err(e) = write_whole(&file, &serde_json::to_vec(&said).unwrap_or_default()) {
@@ -204,14 +247,29 @@ impl Host {
             println!("{version} is not newer than {}", self.own);
             return false;
         }
-        let failed = fs::read(self.file("failed")).unwrap_or_default();
-        match serde_json::from_slice::<Said>(&failed) {
-            Ok(it) if it.version == version => {
+        match self.failed().iter().find(|it| it.version == version) {
+            Some(it) => {
                 self.say(version, Step::Failed, &it.why);
                 false
             }
-            _ => true,
+            None => true,
         }
+    }
+
+    /// The versions that did not run on this Mac.
+    fn failed(&self) -> Vec<Said> {
+        let failed = fs::read(self.file("failed")).unwrap_or_default();
+        serde_json::from_slice(&failed).unwrap_or_default()
+    }
+
+    /// Count one more `what` with this version. Returns how many it are.
+    fn count(&self, what: &str, version: Version) -> u32 {
+        let (file, line) = (self.file("counts"), format!("{what} {version}"));
+        let one = fs::OpenOptions::new().create(true).append(true).open(&file);
+        let _ = one.and_then(|mut file| writeln!(file, "{line}"));
+        let all = fs::read_to_string(&file).unwrap_or_default();
+        let these = all.lines().filter(|it| *it == line).count();
+        u32::try_from(these).unwrap_or(u32::MAX).max(1)
     }
 
     fn fetch(&self, version: Version) {
@@ -220,13 +278,15 @@ impl Host {
         }
         self.say(version, Step::Fetching, "");
         // It may be here since the last time.
-        let done = match self.check(version) {
+        let get = || match self.check(version) {
             Ok(_) => Ok(()),
             Err(_) => self
                 .load(version)
                 .and_then(|()| self.check(version).map(drop)),
         };
-        match done {
+        // Room for the change is needed beside it: this Mac takes nobody new when it is ready.
+        let room = || self.look_for_room();
+        match room().and_then(|()| get()).and_then(|()| room()) {
             Ok(()) => self.say(version, Step::Ready, ""),
             Err(no) => self.not(version, no),
         }
@@ -238,7 +298,8 @@ impl Host {
             No::Refused(why) => {
                 // The next try gets another file.
                 let _ = fs::remove_file(self.package(version));
-                self.say(version, Step::Refused, &why);
+                let times = self.count("refused", version);
+                self.say_again(version, Step::Refused, &why, times);
             }
         }
     }
@@ -269,7 +330,6 @@ impl Host {
 
     /// The one address there is. A line that breaks costs only what is missing.
     fn load(&self, version: Version) -> Result<(), No> {
-        self.look_for_room()?;
         let folder = self.file("");
         fs::create_dir_all(&folder)?;
         close_folder(&folder)?;
@@ -295,8 +355,11 @@ impl Host {
         let (code, words) = heard(curl, Duration::from_secs(4 * 3600))?;
         if code != Some(0) {
             // The server refused, also to send the rest: then the next try begins anew.
-            if matches!(code, Some(22 | 33 | 36)) {
+            if matches!(code, Some(22 | 33 | 36 | 63)) {
                 let _ = fs::remove_file(&part);
+            }
+            if code == Some(63) {
+                return Err(No::Refused("the file has no end".into()));
             }
             let last = words.lines().last().unwrap_or("it broke off").trim();
             return Err(No::Later(format!("the download did not work: {last}")));
@@ -335,16 +398,9 @@ impl Host {
         }
         let all = new.join("iogrid-component.pkg/Payload");
         let program = all.join("usr/local/iogrid/package/iogridd");
-        for (file, name) in [
-            (&program, "org.iogrid.daemon"),
-            (
-                &all.join("Applications/iogridd.app"),
-                "org.iogrid.statusbar",
-            ),
-        ] {
-            let mut look = self.mac.call(CODESIGN, &["--verify", "--strict"]);
-            look.arg(format!("-R={}", only_ours(name, team))).arg(file);
-            if heard(look, self.patience.answer)?.0 != Some(0) {
+        let icon = all.join("Applications/iogridd.app");
+        for (file, name) in [(&program, "org.iogrid.daemon"), (&icon, ICON)] {
+            if !self.is_ours(file, name)? {
                 return refused(format!("{name} in it is not signed by us"));
             }
         }
@@ -362,26 +418,48 @@ impl Host {
         Ok(all)
     }
 
+    /// Whether macOS says that this program has this name and our signature.
+    fn is_ours(&self, file: &Path, name: &str) -> io::Result<bool> {
+        let Some(team) = &self.team else {
+            return Ok(false);
+        };
+        let mut look = self.mac.call(CODESIGN, &["--verify", "--strict"]);
+        look.arg(format!("-R={}", only_ours(name, team))).arg(file);
+        Ok(heard(look, self.patience.answer)?.0 == Some(0))
+    }
+
     fn install(&self, version: Version) {
         if !self.may(version) {
             return;
         }
+        // First of all: as long as this stands there, iogridd lets nobody in.
+        self.say(version, Step::Installing, "");
         let all = match self.look_for_room().and_then(|()| self.check(version)) {
             Ok(all) => all,
             Err(no) => return self.not(version, no),
         };
-        self.say(version, Step::Installing, "");
         let journal = Journal {
             version,
             from: self.own,
             in_place: false,
+            ends: None,
         };
         if let Err(e) = self.keep_old().and_then(|()| self.note(&journal)) {
             let why = format!("the old program could not be saved: {e}");
             return self.say(version, Step::Later, &why);
         }
-        if let Err(why) = self.run_the_installer_in(&all) {
-            return self.go_back(&journal, &why);
+        match self.run_the_installer_in(&all) {
+            Ok(()) => {}
+            Err(Not::Begun(why)) => {
+                let _ = fs::remove_file(self.file("journal"));
+                let times = self.count("in the way", version);
+                if times < IN_THE_WAY {
+                    return self.say_again(version, Step::Later, &why, times);
+                }
+                self.note_failed(version, &why);
+                return self.say(version, Step::Failed, &why);
+            }
+            Err(Not::Done(why)) => return self.go_back(&journal, Step::Failed, &why),
         }
         let journal = Journal {
             in_place: true,
@@ -389,35 +467,40 @@ impl Host {
         };
         match self.note(&journal) {
             Ok(()) => self.prove(&journal),
-            Err(e) => self.go_back(&journal, &e.to_string()),
+            Err(e) => self.go_back(&journal, Step::Failed, &e.to_string()),
         }
     }
 
-    /// What was in the middle when the Mac went off.
-    fn go_on(&self) {
+    /// What was in the middle when the Mac went off, or did not work the last time. Returns
+    /// whether there was anything.
+    fn go_on(&self) -> bool {
         let journal = fs::read(self.file("journal")).unwrap_or_default();
         let Ok(journal) = serde_json::from_slice::<Journal>(&journal) else {
-            return;
+            return false;
         };
         if journal.in_place {
-            return self.prove(&journal);
-        }
-        let cuts = self.file("cuts");
-        let one = fs::OpenOptions::new().create(true).append(true).open(&cuts);
-        let _ = one.and_then(|mut file| writeln!(file, "{}", journal.version));
-        let all = fs::read_to_string(&cuts).unwrap_or_default();
-        let this = journal.version.to_string();
-        if all.lines().filter(|line| *line == this).count() >= CUTS {
-            return self.go_back(&journal, "this Mac went off in the middle, again and again");
-        }
-        let why = match self.put_back() {
-            Ok(()) => {
-                let _ = fs::remove_file(self.file("journal"));
-                "this Mac went off in the middle".into()
+            self.prove(&journal);
+        } else if let Some(ends) = &journal.ends {
+            if self.is_time() {
+                self.end_with(ends);
             }
-            Err(why) => why,
-        };
-        self.say(journal.version, Step::Later, &why);
+        } else if self.count("cut", journal.version) < CUTS {
+            self.go_back(&journal, Step::Later, "this Mac went off in the middle");
+        } else {
+            let why = "this Mac went off in the middle, again and again";
+            self.go_back(&journal, Step::Failed, why);
+        }
+        true
+    }
+
+    /// Whether the next try to go back may begin: after 10, 20, 40 and then every 80 minutes.
+    fn is_time(&self) -> bool {
+        let tries = self.mac.at(TRIES);
+        let times = fs::read_to_string(&tries).map_or(0, |all| all.lines().count());
+        let last = tries.metadata().and_then(|it| it.modified()).ok();
+        let since = last.and_then(|last| last.elapsed().ok());
+        // A clock that was set back does not make it wait.
+        since.is_none_or(|since| since >= self.patience.again * [1, 1, 2, 4, 8][times.min(4)])
     }
 
     fn note(&self, journal: &Journal) -> io::Result<()> {
@@ -426,16 +509,18 @@ impl Host {
 
     /// The new program does the rest itself, with the installer that it carries: only that
     /// knows what the new version needs. So nothing of root runs that is not in a signed program.
-    fn run_the_installer_in(&self, all: &Path) -> Result<(), String> {
-        let words = |e: io::Error| e.to_string();
+    fn run_the_installer_in(&self, all: &Path) -> Result<(), Not> {
+        // Before the shell begins, nothing is changed.
+        let not_yet = |e: io::Error| Not::Begun(e.to_string());
+        let before = self.program();
         let mut ask = Command::new(all.join("usr/local/iogrid/package/iogridd"));
         ask.arg("installer").current_dir("/").stdin(Stdio::null());
-        let out = ask.output().map_err(words)?;
+        let out = ask.output().map_err(not_yet)?;
         if !out.status.success() || !out.stdout.starts_with(b"#!/bin/sh") {
-            return Err("the new program has no installer".into());
+            return Err(Not::Begun("the new program has no installer".into()));
         }
         let script = self.file("install.sh");
-        write_whole(&script, &out.stdout).map_err(words)?;
+        write_whole(&script, &out.stdout).map_err(not_yet)?;
         let mut shell = self.mac.call("/bin/sh", &[]);
         shell.arg(&script).arg("update").arg(all);
         // Nothing of launchd gets in, only what root has everywhere.
@@ -443,7 +528,8 @@ impl Host {
         shell.env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin");
         shell.env("HOME", "/private/var/root");
         shell.env("IOGRID_BIN_DIR", &self.programs);
-        let (code, said) = heard(shell, self.patience.install).map_err(words)?;
+        let said = heard(shell, self.patience.install);
+        let (code, said) = said.map_err(|e| Not::Done(e.to_string()))?;
         println!("{said}");
         if code == Some(0) {
             return Ok(());
@@ -451,13 +537,34 @@ impl Host {
         let mut lines = said
             .lines()
             .rev()
-            .map(|l| l.trim_start_matches("[iogrid] "));
+            .filter_map(|l| l.strip_prefix("[iogrid] "));
+        // It says 1 or 2 when it did not even begin, and then the same program goes on.
+        let after = self.program();
+        let goes_on = before.zip(after);
+        let goes_on = goes_on.is_some_and(|(b, a)| a.version == b.version && a.up >= b.up);
+        if matches!(code, Some(1 | 2)) && goes_on {
+            let why = lines.next().unwrap_or("something is in its way");
+            return Err(Not::Begun(why.to_string()));
+        }
         let why = lines.find(|l| l.contains("does not come up") || l.contains("Nothing was"));
-        Err(why.unwrap_or("it could not be installed").to_string())
+        let why = why.unwrap_or("it could not be installed");
+        Err(Not::Done(why.to_string()))
+    }
+
+    /// What iogridd says of itself. It may be busy for a moment.
+    fn program(&self) -> Option<Program> {
+        (0..3).find_map(|_| {
+            let it = self.mac.program();
+            if it.is_none() {
+                std::thread::sleep(self.patience.look);
+            }
+            it
+        })
     }
 
     /// Wait until the new program has shown that it works: it runs, and our service has answered
-    /// it. As long as nobody here reaches our service, that says nothing about the program.
+    /// it. As long as nobody here reaches our service, or it cannot answer, that says nothing
+    /// about the program.
     fn prove(&self, journal: &Journal) {
         let version = journal.version;
         self.say(version, Step::Installing, "");
@@ -470,21 +577,23 @@ impl Host {
                 Some(it) if it.version != version.to_string() => why = "another version runs",
                 Some(it) if it.reached && it.up >= self.patience.up => return self.done(journal),
                 Some(it) if it.reached => why = "it starts again and again",
-                Some(_) if !self.is_our_service_there() => continue,
+                Some(it) if it.away || !self.is_our_service_there() => continue,
                 Some(_) => why = "it does not reach our service, and this Mac does",
                 None => {}
             }
             bad += from.elapsed();
             if bad >= self.patience.proof {
-                return self.go_back(journal, why);
+                return self.go_back(journal, Step::Failed, why);
             }
         }
     }
 
     fn is_our_service_there(&self) -> bool {
-        let mut curl = self.mac.call("/usr/bin/curl", &["-fsS", "-m", "15"]);
-        curl.args(["--proto", PROTOCOL, "-o", "/dev/null", SERVICE]);
-        heard(curl, self.patience.answer).is_ok_and(|(code, _)| code == Some(0))
+        let mut curl = self.mac.call("/usr/bin/curl", &["-sS", "-m", "15"]);
+        curl.args(["--proto", PROTOCOL, "-o", "/dev/null"]);
+        curl.args(["-w", "%{http_code}", "-X", "POST", SERVICE]);
+        let answer = heard(curl, self.patience.answer);
+        answer.is_ok_and(|(_, words)| ["401", "403", "404"].contains(&words.trim()))
     }
 
     fn done(&self, journal: &Journal) {
@@ -494,45 +603,71 @@ impl Host {
             println!("the old {PROGRAM} stays: {e}");
         }
         let _ = fs::remove_file(self.file("journal"));
-        for name in ["old", "new", "cuts", "failed", "install.sh"] {
+        for name in ["old", "new", "counts", "failed", "stuck", "install.sh"] {
             let _ = remove(&self.file(name));
         }
         let _ = fs::remove_file(self.package(journal.version));
         self.say(journal.version, Step::Done, "");
     }
 
-    /// The new version failed on this Mac. It is not tried again. When the old one does not come
-    /// back either, the journal stays, and the next start of the Mac tries that again.
-    fn go_back(&self, journal: &Journal, why: &str) {
+    /// Back to the old version. `Failed`: the new one is not tried again on this Mac.
+    fn go_back(&self, journal: &Journal, step: Step, why: &str) {
         println!("going back to {}: {why}", journal.from);
-        // When the Mac goes off now, the next start does it again.
-        let again = Journal {
-            in_place: false,
-            ..journal.clone()
-        };
-        let _ = self.note(&again);
-        let mut why = why.to_string();
-        let back = self.put_back();
-        if let Err(more) = &back {
-            why += &format!(". The old version is not back either: {more}");
-        }
-        let failed = Said {
+        let ends = Said {
             version: journal.version,
-            step: Step::Failed,
-            why: why.clone(),
+            step,
+            why: why.into(),
+            times: 0,
         };
-        let failed = serde_json::to_vec(&failed).unwrap_or_default();
-        if let Err(e) = write_whole(&self.file("failed"), &failed) {
-            println!("{e}");
+        // When the Mac goes off now, the next start does it again.
+        let _ = self.note(&Journal {
+            in_place: false,
+            ends: Some(ends.clone()),
+            ..journal.clone()
+        });
+        let _ = fs::remove_file(self.mac.at(TRIES));
+        self.end_with(&ends);
+    }
+
+    /// Put the old version back and say this. When not all of it comes back, the journal stays,
+    /// and this is tried again.
+    fn end_with(&self, ends: &Said) {
+        let (version, step, why) = (ends.version, ends.step, &ends.why);
+        if step == Step::Failed {
+            self.note_failed(version, why);
         }
-        let _ = fs::remove_file(self.package(journal.version));
-        for name in ["new", "cuts", "install.sh"] {
+        for name in ["new", "install.sh"] {
             let _ = remove(&self.file(name));
         }
-        if back.is_ok() {
+        let wrong = self.put_back();
+        let tries = self.mac.at(TRIES);
+        if wrong.is_empty() {
             let _ = fs::remove_file(self.file("journal"));
+            let _ = fs::remove_file(tries);
+            return self.say(version, step, why);
         }
-        self.say(journal.version, Step::Failed, &why);
+        let one = fs::OpenOptions::new().create(true).append(true).open(tries);
+        let _ = one.and_then(|mut file| writeln!(file, "{version}"));
+        let wrong = wrong.join(", ");
+        let why =
+            format!("{why}. Not all of the old version is back: {wrong}. It tries again by itself");
+        self.say(version, step, &why);
+    }
+
+    fn note_failed(&self, version: Version, why: &str) {
+        let mut all = self.failed();
+        all.retain(|it| it.version != version);
+        all.push(Said {
+            version,
+            step: Step::Failed,
+            why: why.into(),
+            times: 0,
+        });
+        let all = serde_json::to_vec(&all).unwrap_or_default();
+        if let Err(e) = write_whole(&self.file("failed"), &all) {
+            println!("{e}");
+        }
+        let _ = fs::remove_file(self.package(version));
     }
 
     fn apps(&self) -> PathBuf {
@@ -548,8 +683,13 @@ impl Host {
             &self.mac.at(&self.programs).join("iogridd"),
             &old.join("iogridd"),
         )?;
-        if self.apps().exists() {
-            self.copy(&self.apps(), &old.join("iogridd.app"))?;
+        // Every administrator can put something else there, also while this copies it.
+        let icon = old.join("iogridd.app");
+        if self.apps().is_dir() && !self.apps().is_symlink() {
+            self.copy(&self.apps(), &icon)?;
+            if !self.is_ours(&icon, ICON)? {
+                remove(&icon)?;
+            }
         }
         for service in self.mac.service_files() {
             if let Some(name) = service.file_name() {
@@ -574,30 +714,65 @@ impl Host {
         let mut ditto = self.mac.call("/usr/bin/ditto", &[]);
         ditto.arg(from).arg(to);
         match heard(ditto, self.patience.answer)? {
+            (Some(0), _) if to.is_file() => fs::File::open(to)?.sync_all(),
             (Some(0), _) => Ok(()),
             (_, words) => Err(io::Error::other(words.trim().to_string())),
         }
     }
 
-    /// The old version, whatever lies there now. The installer of the new one has often done
-    /// it already, and then this changes nothing. It works on a full disk: nothing is copied.
-    fn put_back(&self) -> Result<(), String> {
+    /// The old version, whatever lies there now. It works on a full disk: nothing is copied.
+    ///
+    /// Whatever goes wrong, the rest is done: this Mac should have a program that runs. Returns
+    /// what went wrong. The next try ends nothing that is as it was before: a customer may be
+    /// there again.
+    fn put_back(&self) -> Vec<String> {
         let old = self.file("old");
         if !old.join("whole").exists() {
-            return Err("nothing was saved".into());
+            return vec!["nothing was saved".into()];
         }
-        let words = |e: io::Error| e.to_string();
-        let services: Vec<PathBuf> = files_in(&old.join("services"));
-        self.mac.end_services()?;
+        let mut wrong = Vec::new();
+        let mut put = |saved: &Path, to: &Path| {
+            if let Err(e) = self.link(saved, to) {
+                wrong.push(format!("{}: {e}", to.display()));
+            }
+        };
         let program = self.mac.at(&self.programs).join("iogridd");
-        self.link(&old.join("iogridd"), &program).map_err(words)?;
-        for file in self.mac.services() {
-            fs::remove_file(file).map_err(words)?;
-        }
-        for saved in &services {
+        let to = |saved: &PathBuf| {
             let name = saved.file_name().unwrap_or_default();
-            self.link(saved, &self.mac.launch_daemons().join(name))
-                .map_err(words)?;
+            self.mac.launch_daemons().join(name)
+        };
+        let services = files_in(&old.join("services"));
+        let is_back = is_one_file(&old.join("iogridd"), &program)
+            && services.iter().all(|saved| is_one_file(saved, &to(saved)));
+        // Those that did not end the last time.
+        let stuck = self.file("stuck");
+        let mut ends = fs::read_to_string(&stuck).unwrap_or_default();
+        if !is_back {
+            ends.clear();
+            for file in self.mac.services().iter().rev() {
+                ends += &(label_of(file) + "\n");
+            }
+        }
+        let mut stay = String::new();
+        let mut why_not = Vec::new();
+        for label in ends.lines() {
+            if let Err(why) = self.mac.end_service(label) {
+                why_not.push(why);
+                stay += &format!("{label}\n");
+            }
+        }
+        let _ = fs::write(&stuck, stay);
+        if !is_back {
+            why_not.extend(self.mac.end_account().err());
+            put(&old.join("iogridd"), &program);
+            for file in self.mac.services() {
+                if !services.iter().any(|saved| to(saved) == file) {
+                    let _ = fs::remove_file(file);
+                }
+            }
+            for saved in &services {
+                put(saved, &to(saved));
+            }
         }
         if old.join("iogridd.app").exists() {
             // Without the icon the rest works.
@@ -607,15 +782,16 @@ impl Host {
             }
             self.mac.show_icon_again();
         }
-        self.mac.start_services()?;
+        wrong.extend(why_not);
+        wrong.extend(self.mac.start_services());
         let until = Instant::now() + self.patience.proof;
-        while self.mac.program().is_none() {
+        while wrong.is_empty() && self.mac.program().is_none() {
             if Instant::now() > until {
-                return Err("it does not start".into());
+                wrong.push("it does not start".into());
             }
             std::thread::sleep(self.patience.look);
         }
-        Ok(())
+        wrong
     }
 }
 
@@ -711,6 +887,13 @@ fn remove(path: &Path) -> io::Result<()> {
     }
 }
 
+/// Whether it is one file with two names.
+fn is_one_file(one: &Path, other: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let which = |file: &Path| file.symlink_metadata().map(|it| (it.dev(), it.ino())).ok();
+    which(one).is_some_and(|it| which(other) == Some(it))
+}
+
 fn files_in(folder: &Path) -> Vec<PathBuf> {
     let entries = fs::read_dir(folder).into_iter().flatten().flatten();
     entries.map(|entry| entry.path()).collect()
@@ -740,25 +923,23 @@ impl Mac {
         all
     }
 
-    fn end_services(&self) -> Result<(), String> {
-        for file in self.services().iter().rev() {
-            self.end_service(&label_of(file))?;
-        }
-        self.end_account()
-    }
-
-    fn start_services(&self) -> Result<(), String> {
+    /// Start those that do not run. Returns what went wrong.
+    fn start_services(&self) -> Vec<String> {
+        let mut wrong = Vec::new();
         for file in self.services() {
             let label = label_of(&file);
+            if self.is_loaded(&label) {
+                continue;
+            }
             self.works("/bin/launchctl", &["enable", &format!("system/{label}")]);
             // Right after it was stopped, launchd refuses the same service for a moment.
             let file = file.to_string_lossy();
             let start = || self.works("/bin/launchctl", &["bootstrap", "system", &file]);
             if !(0..10).any(|i| i > 0 && pause() || start()) {
-                return Err(format!("launchd does not take {label}"));
+                wrong.push(format!("launchd does not take {label}"));
             }
         }
-        Ok(())
+        wrong
     }
 
     /// The icon of the person at the screen, if he has one.

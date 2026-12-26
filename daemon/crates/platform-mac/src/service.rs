@@ -203,11 +203,16 @@ impl Mac {
     /// its group. This needs root. `say` gets what is gone. An error names what is left.
     pub fn remove_service(&self, state: &Path, say: &mut dyn FnMut(String)) -> Result<(), String> {
         let mut left = Vec::new();
-        for label in LABELS {
-            self.end_service(label)?;
-        }
         // Its name stands in its file only.
         let updater = self.updater();
+        for label in LABELS {
+            self.end_service(label)?;
+            // What it has started has a group of its own, so launchd leaves it.
+            if let Some(program) = updater.as_ref().filter(|_| label == LABELS[0]) {
+                let started = format!("{}/", program.with_file_name("update").display());
+                self.works("/usr/bin/pkill", &["-KILL", "-f", &started]);
+            }
+        }
         for file in self.label_files() {
             remove(&file, &mut left);
         }
@@ -252,10 +257,14 @@ impl Mac {
         let name = format!("system/{label}");
         let _ = self.works("/bin/launchctl", &["bootout", &name]);
         // It first deletes the virtual machines of its builds.
-        let gone = || !self.works("/bin/launchctl", &["print", &name]);
-        soon(60, gone)
+        soon(if cfg!(test) { 1 } else { 60 }, || !self.is_loaded(label))
             .then_some(())
             .ok_or_else(|| format!("the service {label} does not end; run this again"))
+    }
+
+    /// Whether launchd knows it.
+    pub(crate) fn is_loaded(&self, label: &str) -> bool {
+        self.works("/bin/launchctl", &["print", &format!("system/{label}")])
     }
 
     /// End what else runs in the account of the service: a virtual machine outlives it when it
@@ -789,6 +798,8 @@ esac
                 "launchctl bootout system/org.iogrid.vm-host",
                 "launchctl bootout system/org.iogrid.tools",
                 &format!("pkill -KILL -U {number}"),
+                // The installer of a new version, which the first service has started.
+                "usr/local/iogrid/update/",
             ] {
                 assert!(calls.contains(call), "{call}: {calls}");
             }
@@ -868,7 +879,7 @@ esac
             assert_eq!(done, Ok(()));
             assert!(said.contains("so it stays"), "{said}");
             assert_eq!(test.read("account"), account);
-            assert!(!test.read("calls").contains("pkill"));
+            assert!(!test.read("calls").contains("pkill -KILL -U"));
         }
     }
 

@@ -60,7 +60,7 @@ export function Used({ workspace, id }: { workspace: string; id: string }) {
 
   const phone = all?.phones.find((p) => p.id === id);
   const used = all && phone && usedSoFar(phone, all.credit);
-  const left = all && phone && (together(all.phones, all.credit)?.text ?? enough(all.credit, phone.platform));
+  const left = all && phone && (together(all.phones, all.credit, all.together)?.text ?? enough(all.credit, phone.platform, phone.cost));
   return (
     <div ref={place} data-testid="used">
       {left && (

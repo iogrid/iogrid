@@ -1,3 +1,4 @@
+import { KEPT_DAYS } from "@/content/products";
 import { ApiError, browserApi } from "@/lib/api";
 import { isPhone } from "@/lib/demo/calls";
 import type { DemoState } from "@/lib/demo/protocol";
@@ -37,6 +38,36 @@ export interface Phone {
   gone_at?: string;
   /** All that are on it, the oldest first. `app` is the first of them. */
   apps?: AppOnPhone[];
+  /** Not there while nobody can say it, and for a phone that is open since before phones had two prices. */
+  cost?: PhoneCost;
+  /** Since then there are no tokens for what is saved in it. Nothing of it is deleted for that. */
+  storage_unpaid_since?: string;
+}
+
+/**
+ * What a phone costs now (docs/adr/0004-paying-for-builds.md, section 4). The first minutes of its day have one
+ * price, each one after them a much lower one. Its day has 24 hours and begins with its first minute.
+ */
+export interface PhoneCost {
+  price_per_minute: string;
+  low_price_per_minute: string;
+  first_minutes: number;
+  /** So many of the first minutes are left now. */
+  first_minutes_left: number;
+  /** The end of the day that has begun. */
+  day_ends_at?: string;
+  /** So long the tokens last for it, together with all phones that are open. */
+  minutes: number;
+  /** It runs on the Mac of its own owner. */
+  free?: boolean;
+  /** For what is saved in it: each day, and for how many GB. */
+  storage_per_day: string;
+  storage_gb: number;
+  /** One GB for one day. */
+  gb_day: string;
+  /** Since it was opened. */
+  used_minutes?: number;
+  used?: string;
 }
 
 export interface AppOnPhone extends Sent {
@@ -51,6 +82,7 @@ export interface AppOnPhone extends Sent {
 export interface Kept {
   version: number;
   saved_at: string;
+  bytes?: number;
 }
 
 /** What a phone can be made with. */
@@ -84,6 +116,10 @@ export interface Phones {
   whole?: Platform[];
   /** Not there while nobody can say it. */
   credit?: PhoneCredit;
+  /** What a phone costs that is made now. */
+  new_phone?: Partial<Record<Platform, PhoneCost>>;
+  /** All that are open and cost something. Null: there is none. */
+  together?: { phones: number; price_per_minute: string; minutes: number } | null;
 }
 
 const PLACE = "/api/v1/customer/phones";
@@ -374,39 +410,140 @@ export const LITTLE = 30n;
 /** "3 minutes" */
 export const inMinutes = (n: number | bigint) => `${n.toLocaleString("en-US")} ${String(n) === "1" ? "minute" : "minutes"}`;
 
-/** What the tokens of a workspace are for a phone. Undefined: nobody can say it now. */
-export function lasts(credit: PhoneCredit | undefined, platform: Platform): { price: string; minutes: bigint; none: boolean; little: boolean } | undefined {
-  const price = units(credit?.prices_per_minute?.[platform]);
-  if (!credit || price <= 0n) return undefined;
-  const minutes = units(credit.balance) > 0n ? units(credit.balance) / price : 0n;
-  return { price: price.toString(), minutes, none: units(credit.available) < price, little: minutes < LITTLE };
+/** "13 minutes", "17 hours", "12 days without a pause". Nobody says further ahead than 90 days. */
+export function howLong(minutes: number | bigint): string {
+  const n = BigInt(minutes);
+  if (n < 120n) return inMinutes(n);
+  if (n < 48n * 60n) return `${n / 60n} hours`;
+  return `${n < 90n * 24n * 60n ? "" : "at least "}${n / (24n * 60n)} days without a pause`;
 }
 
-const has = (balance: string, minutes: bigint) =>
-  minutes > 0n ? `You have ${formatGrid(balance)}, enough for ${inMinutes(minutes)}.` : "You have no tokens left.";
+/** The price of its next minute. */
+const priceNow = (cost: PhoneCost) => (cost.first_minutes_left > 0 ? cost.price_per_minute : cost.low_price_per_minute);
+
+/** "until 14:05", "until tomorrow at 14:05" */
+function until(iso: string): string {
+  const today = new Date(iso).toDateString() === new Date().toDateString();
+  return `until ${today ? "" : "tomorrow at "}${clock(iso)}`;
+}
+
+/** What a minute of a phone costs, now and later, without the last full stop. */
+export function minutePrice(cost: PhoneCost): string {
+  const { price_per_minute, low_price_per_minute, first_minutes, first_minutes_left: left, day_ends_at } = cost;
+  const [first, low] = [formatGrid(price_per_minute), formatGrid(low_price_per_minute)];
+  if (cost.free) return "It runs on your own Mac, so its minutes cost nothing";
+  if (first === low) return `${first} for each started minute`;
+  if (!day_ends_at) return `${first} a minute for the first ${first_minutes} minutes of a day, then ${low} a minute`;
+  if (left > 0) return `${first} a minute for ${left} more ${left === 1 ? "minute" : "minutes"}, then ${low} a minute ${until(day_ends_at)}`;
+  return `${low} a minute ${until(day_ends_at)}. Then its next day begins, with ${first_minutes} minutes at ${first}`;
+}
+
+/** What it costs to be open for so many minutes of a day that has not begun. */
+function costOfDay(cost: PhoneCost, minutes: number): string {
+  const first = Math.min(minutes, cost.first_minutes);
+  return formatGrid((units(cost.price_per_minute) * BigInt(first) + units(cost.low_price_per_minute) * BigInt(minutes - first)).toString());
+}
+
+/** What a new phone will cost, for whoever has none yet. Undefined: nobody can say it. */
+export function newPrice(costs: Phones["new_phone"], platforms: Platform[], keeps: boolean): string | undefined {
+  const each = platforms.map((p) => costs?.[p]);
+  if (!each.every((c) => c !== undefined) || !each[0]) return undefined;
+  const one = each[0];
+  const texts = each.map(minutePrice);
+  const same = new Set(texts).size === 1;
+  const open = same ? `it costs ${texts[0]}` : platforms.map((p, i) => `${p === "ios" ? "an iPhone" : "an Android phone"} costs ${texts[i]}`).join(", and ");
+  const example =
+    same && one.price_per_minute !== one.low_price_per_minute
+      ? ` One hour a day is ${costOfDay(one, 60)}, and never closed it is ${costOfDay(one, 24 * 60)} a day.`
+      : "";
+  const kept = keeps && units(one.gb_day) > 0n;
+  const paused = kept ? `What is saved in it costs ${formatGrid(one.gb_day)} a day for each started GB, open or paused.` : "Paused, it costs nothing.";
+  return `While it is open, ${open}.${example} ${paused}`;
+}
+
+/** What it costs to keep what is saved in a phone, open or paused. Undefined: nothing, or nobody can say it. */
+export function keepingCosts(phone: Phone, credit?: PhoneCredit): string | undefined {
+  const { cost, storage_unpaid_since: since } = phone;
+  const day = units(cost?.storage_per_day);
+  if (phone.state === "deleted" || !cost || day <= 0n) return undefined;
+  const price = `${formatGrid(cost.storage_per_day)} a day for ${cost.storage_gb} GB`;
+  // With tokens there again it is paid within minutes: then nothing is missing.
+  if (!since || (credit && units(credit.available) >= day)) return `Keeping what is saved in it costs ${price}, also while it is paused.`;
+  const why =
+    credit && units(credit.balance) >= day
+      ? "Your tokens are held for what is open now, and none is left to keep what is saved in it"
+      : "You have too few tokens to keep what is saved in it";
+  const until = Date.parse(since) + KEPT_DAYS * 24 * 60 * 60_000;
+  const kept =
+    until > Date.now()
+      ? `Nothing is deleted: we keep it at least until ${new Date(until).toLocaleDateString(undefined, { day: "numeric", month: "long" })}.`
+      : "It is still there: buy tokens to keep it.";
+  return `${why} (${price}). ${kept}`;
+}
+
+/** What the tokens of a workspace are for a phone. Undefined: nobody can say it now. */
+export function lasts(
+  credit: PhoneCredit | undefined,
+  platform: Platform,
+  cost?: PhoneCost,
+): Lasts | undefined {
+  const price = cost ? units(priceNow(cost)) : units(credit?.prices_per_minute?.[platform]);
+  if (!credit || price <= 0n) return undefined;
+  const balance = units(credit.balance);
+  const minutes = cost ? BigInt(cost.minutes) : balance > 0n ? balance / price : 0n;
+  const none = !cost?.free && units(credit.available) < price;
+  return { price: price.toString(), minutes, none, held: none && balance >= price, little: !cost?.free && minutes < LITTLE };
+}
+
+interface Lasts {
+  /** Of the next minute. */
+  price: string;
+  minutes: bigint;
+  /** Not enough for another minute. */
+  none: boolean;
+  /** Not enough, because they are held for something else. */
+  held: boolean;
+  little: boolean;
+}
+
+function has({ balance, frozen }: PhoneCredit, minutes: bigint, time: (n: bigint) => string = inMinutes): string {
+  if (frozen) return "Your tokens cannot be used right now.";
+  return minutes > 0n ? `You have ${formatGrid(balance)} for phones, enough for ${time(minutes)}.` : "You have no tokens for phones left.";
+}
 
 /** What is there for a phone alone. */
-export function enough(credit: PhoneCredit | undefined, platform: Platform): string | undefined {
-  const tokens = lasts(credit, platform);
-  return tokens && has(credit!.balance, tokens.minutes);
+export function enough(credit: PhoneCredit | undefined, platform: Platform, cost?: PhoneCost): string | undefined {
+  const tokens = lasts(credit, platform, cost);
+  if (cost?.free) return `${minutePrice(cost)}.`;
+  return tokens && has(credit!, tokens.minutes, cost && howLong);
 }
 
 /**
  * Phones that are open at the same time use the same tokens. So one sentence is for all of them: next to each
  * of two phones its own "enough for 13 minutes" promises twice what there is. Undefined: fewer than two are
- * open, or nobody can say it now.
+ * open, or nobody can say it now. sum is what the server says of them; an older one says nothing.
  */
-export function together(phones: Phone[], credit: PhoneCredit | undefined): { text: string; little: boolean } | undefined {
+export function together(phones: Phone[], credit: PhoneCredit | undefined, sum?: Phones["together"]): { text: string; little: boolean } | undefined {
+  if (credit && sum !== undefined) {
+    if (!sum || sum.phones < 2) return undefined;
+    const now = `${howMany(sum.phones)} phones are open: together ${formatGrid(sum.price_per_minute)} a minute now.`;
+    return { text: `${now} ${has(credit, BigInt(sum.minutes), howLong)}`, little: BigInt(sum.minutes) < LITTLE };
+  }
   const prices = phones.filter((p) => p.state === "running").map((p) => units(credit?.prices_per_minute?.[p.platform]));
   if (!credit || prices.length < 2 || prices.some((p) => p <= 0n)) return undefined;
   const price = prices.reduce((sum, p) => sum + p, 0n);
   const minutes = units(credit.balance) > 0n ? units(credit.balance) / price : 0n;
-  const many = ["Two", "Three", "Four"][prices.length - 2] ?? prices.length;
-  return { text: `${many} phones are open: together ${formatGrid(price.toString())} a minute. ${has(credit.balance, minutes)}`, little: minutes < LITTLE };
+  return { text: `${howMany(prices.length)} phones are open: together ${formatGrid(price.toString())} a minute. ${has(credit, minutes)}`, little: minutes < LITTLE };
 }
+
+const howMany = (n: number) => ["Two", "Three", "Four"][n - 2] ?? n;
 
 /** What an open phone has used since its first picture. Undefined: there is none yet, or nobody can say it now. */
 export function usedSoFar(phone: Phone, credit: PhoneCredit | undefined, now = Date.now()): { minutes: bigint; tokens: string } | undefined {
+  if (phone.cost) {
+    const { used_minutes, used, free } = phone.cost;
+    return used_minutes && used && !free ? { minutes: BigInt(used_minutes), tokens: used } : undefined;
+  }
   const price = units(credit?.prices_per_minute?.[phone.platform]);
   const since = Date.parse(phone.opening?.picture_at ?? "");
   if (price <= 0n || Number.isNaN(since)) return undefined;

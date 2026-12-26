@@ -4,6 +4,7 @@ import "@testing-library/jest-dom/vitest";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ConnectMac } from "@/app/connect/connect-mac";
+import { OWNER_PHONE } from "@/content/products";
 import { macDownloadUrl } from "@/lib/hosts";
 import { kept, onAMac, readThisMac, whatItLacks } from "@/lib/this-mac";
 
@@ -186,10 +187,12 @@ describe("/connect", () => {
 
   it("asks for the yes in the words of the installer, before it connects", async () => {
     await open(facts());
+    // What it brings stands there before he chooses.
+    expect(document.body).toHaveTextContent(`A build brings you 0.425 GRID a minute. A phone brings you ${OWNER_PHONE}.`);
     fireEvent.click(screen.getByRole("switch", { name: "iPhone" }));
     const yes = screen.getByRole("region", { name: "Before you say yes" });
     for (const words of [
-      /You get 85% of what a customer pays, that is 0\.425 GRID a minute/,
+      /You get 85% of what a customer pays for the minutes/,
       /no value today/,
       /Programs of people whom you do not know run on this Mac/,
       /closed virtual machine/,
@@ -227,6 +230,7 @@ describe("/connect", () => {
     }
     await press("Connect");
     expect(wentTo().part).toMatchObject({ iphone: "off", android: "off" });
+    expect(document.body, "what it cannot earn").not.toHaveTextContent("GRID a minute");
     const ready = "Building apps and running phones needs 16 GB of memory, and this Mac has 8. It is ready for sharing its network;";
     expect(document.body).toHaveTextContent(ready);
 

@@ -104,12 +104,12 @@ func testPrograms(t *testing.T, s Store) {
 
 	due := time.Now().UTC().Truncate(time.Second)
 	first := ProgramOrder{By: owner, Reason: "try it", Version: "0.1.8", Way: WaySelf, Machines: []string{mac.ID}, What: "New."}
-	second := ProgramOrder{By: owner, Reason: "all", Version: "0.1.8", Way: WayMust, Share: 100, EverySystem: true, Due: &due, Now: true, What: "New."}
+	second := ProgramOrder{By: owner, Reason: "all", Version: "0.1.8", Way: WayMust, Share: 100, EverySystem: true, Due: &due, Now: true, What: "New.", Insist: true}
 	check(s.AddProgramOrder(ctx, first))
 	check(s.AddProgramOrder(ctx, second))
 	orders, err := s.ProgramOrders(ctx)
 	check(err)
-	if len(orders) != 2 || orders[0].Way != WayMust || !orders[0].Due.Equal(due) || !orders[0].Now || !orders[0].EverySystem || orders[0].Share != 100 ||
+	if len(orders) != 2 || orders[0].Way != WayMust || !orders[0].Due.Equal(due) || !orders[0].Now || !orders[0].EverySystem || orders[0].Share != 100 || !orders[0].Insist || orders[1].Insist ||
 		!slices.Equal(orders[1].Machines, first.Machines) || orders[1].Reason != "try it" || orders[1].By != owner || time.Since(orders[1].At).Abs() > time.Minute {
 		t.Errorf("orders: %+v", orders)
 	}

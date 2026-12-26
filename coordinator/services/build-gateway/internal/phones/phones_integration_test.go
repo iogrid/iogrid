@@ -57,6 +57,7 @@ type env struct {
 	whole     []string
 	appsMost  int64              // of all apps of a phone together
 	noKeep    bool               // the results of a build cannot be kept
+	free      bool               // nothing is charged for data
 	looks     func(build string) // before the service looks for a build
 
 	data    *s3artifact.InMemory // of the phones
@@ -127,6 +128,9 @@ func (e *env) podWith(d Demos, secret string) *Service {
 			store = e.real
 		}
 		o.Data = &Data{Storage: store, Secret: e.dataKey, URL: "https://builds.example/", Platforms: e.kept, Most: e.most, Share: e.share}
+	}
+	if !e.free {
+		o.Ledger = e.credit
 	}
 	s, err := New(o)
 	if err != nil {

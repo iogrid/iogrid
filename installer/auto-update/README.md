@@ -32,7 +32,8 @@ iogridd (account _iogrid)                      org.iogrid.update (root)
 
 On the Mac: `iogridd status` says the version and what it waits for. What root did stands in
 `/private/var/log/iogrid/iogridd.log`, and `/usr/local/iogrid/update`, which only root can open,
-has the package, the old version, and why one failed.
+has the package, the old version, and why one failed. launchd starts the job of root when `iogridd`
+writes a line, with the Mac, and every ten minutes for what is left to do; mostly nothing is.
 
 **For a version to arrive** its package has to be signed by us and accepted by Apple, and the program
 in it built with `IOGRID_APPLE_TEAM`; `installer/macos/signed.sh` makes no other.

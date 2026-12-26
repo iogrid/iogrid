@@ -5,7 +5,7 @@ import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { browserApi } from "@/lib/api";
+import { ApiError, browserApi } from "@/lib/api";
 
 const PATH = "/api/v1/admin/programs";
 /** A machine tells us within a minute, so the page need not ask more often. */
@@ -43,9 +43,15 @@ export type Order = {
   due?: string;
   now?: boolean;
   what: string;
+  /** Something was against it. */
+  insist?: boolean;
 };
 
 export type View = { machines: Machine[]; orders?: Order[]; log?: Order[]; versions?: Record<string, number> };
+
+/** So many machines are meant, or why the order is only taken from somebody who insists. */
+type Outcome = { machines?: number; why?: string };
+type Send = (body: object) => Promise<Outcome>;
 
 const WAYS = {
   offer: "Tell the owner: he decides",
@@ -97,13 +103,15 @@ export function Versions() {
     return () => clearInterval(again);
   }, [load]);
 
-  const order = async (body: object) => {
+  const order: Send = async (body) => {
     try {
-      const { machines } = await browserApi().post<{ machines: number }>(`${PATH}/orders`, body);
+      const outcome = await browserApi().post<{ machines: number }>(`${PATH}/orders`, body);
       await load();
-      return machines;
+      return outcome;
     } catch (e) {
+      if (e instanceof ApiError && e.code === "insist") return { why: e.message };
       toast.error(`Nothing has changed: ${(e as Error).message}`);
+      return {};
     }
   };
 
@@ -204,6 +212,7 @@ function Said({ order: o }: { order: Order }) {
       <p>
         <span className="font-medium">{o.version}</span> for {forWhom(o)}. {WAYS[o.way]}
         {o.due ? `: ${when(o.due)}${o.now ? ", and then what runs there ends" : ""}` : ""}
+        {o.insist ? " (insisted)" : ""}
       </p>
       <p className="text-muted-foreground">
         {o.what ? `${o.what} ` : ""}
@@ -213,15 +222,15 @@ function Said({ order: o }: { order: Order }) {
   );
 }
 
-function Stop({ order, send }: { order: Order; send: (body: object) => Promise<number | undefined> }) {
+function Stop({ order, send }: { order: Order; send: Send }) {
   const [reason, setReason] = React.useState("");
   return (
     <form
       className="flex flex-wrap gap-2"
       onSubmit={async (e) => {
         e.preventDefault();
-        const reached = await send({ version: order.version, way: order.way, share: 0, reason });
-        if (reached !== undefined) toast.success(`${order.version} is not given out any more in this way.`);
+        const { machines } = await send({ version: order.version, way: order.way, share: 0, reason });
+        if (machines !== undefined) toast.success(`${order.version} is not given out any more in this way.`);
       }}
     >
       <Input
@@ -240,16 +249,13 @@ function Stop({ order, send }: { order: Order; send: (body: object) => Promise<n
 }
 
 /** The order for a version. The server refuses one that is not released and signed. */
-function NewOrder({
-  named,
-  order,
-}: {
-  named: string[];
-  order: (body: object) => Promise<number | undefined>;
-}) {
+function NewOrder({ named, order }: { named: string[]; order: Send }) {
   const [form, setForm] = React.useState({ version: "", what: "", way: "offer" as Way, share: "0", due: "", reason: "" });
   const [now, setNow] = React.useState(false);
   const [busy, setBusy] = React.useState(false);
+  /** What is against the order as it stands there. */
+  const [doubt, setDoubt] = React.useState<{ why: string; form: object; now: boolean; named: string[] } | null>(null);
+  const doubted = doubt?.form === form && doubt.now === now && doubt.named === named;
   const must = form.way === "must";
   const field = (name: keyof typeof form, label: string, more: React.InputHTMLAttributes<HTMLInputElement> = {}) => (
     <label className="block space-y-1">
@@ -263,6 +269,21 @@ function NewOrder({
     </label>
   );
   const nobody = Number(form.share) === 0 && named.length === 0;
+  const give = async (insist: boolean) => {
+    setBusy(true);
+    const { due, share, ...rest } = form;
+    const { machines, why } = await order({
+      ...rest,
+      share: Number(share),
+      machines: named,
+      ...(must ? { due: new Date(due).toISOString(), now } : {}),
+      ...(insist ? { insist } : {}),
+    });
+    setBusy(false);
+    setDoubt(why ? { why, form, now, named } : null);
+    if (machines !== undefined)
+      toast.success(`${form.version} is meant for ${count(machines)} that ${machines === 1 ? "has" : "have"} an older one.`);
+  };
 
   return (
     <section aria-labelledby="new" className="max-w-xl space-y-3">
@@ -271,18 +292,9 @@ function NewOrder({
       </h2>
       <form
         className="space-y-3"
-        onSubmit={async (e) => {
+        onSubmit={(e) => {
           e.preventDefault();
-          setBusy(true);
-          const { due, share, ...rest } = form;
-          const reached = await order({
-            ...rest,
-            share: Number(share),
-            machines: named,
-            ...(must ? { due: new Date(due).toISOString(), now } : {}),
-          });
-          setBusy(false);
-          if (reached !== undefined) toast.success(`${form.version} is meant for ${count(reached)} that ${reached === 1 ? "has" : "have"} an older one.`);
+          void give(false);
         }}
       >
         {field("version", "Version", { placeholder: "0.1.8", pattern: "\\d+\\.\\d+\\.\\d+" })}
@@ -318,6 +330,14 @@ function NewOrder({
         <Button type="submit" disabled={busy || nobody}>
           {busy ? "One moment…" : "Give the order"}
         </Button>
+        {doubted ? (
+          <div role="alert" className="space-y-2 rounded-md border border-border p-3">
+            <p>Not ordered yet: {doubt.why}.</p>
+            <Button type="button" variant="outline" disabled={busy} onClick={() => void give(true)}>
+              Do it all the same
+            </Button>
+          </div>
+        ) : null}
       </form>
     </section>
   );

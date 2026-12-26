@@ -25,11 +25,24 @@ export type Product = {
 /** Work that nobody can use today, with the page on GitHub that says how far it is. */
 type OffProduct = { state: "not open yet" | "planned"; follow: string };
 
-/** What a customer pays for a started minute, in GRID, and how much of it is the owner's (billing-svc has both). */
+/**
+ * What a customer pays for a started minute, in GRID, and how much of it is the owner's
+ * (billing-svc has all of these). The first minutes of a phone's day have the full price, and all
+ * others the low one: a day is the 24 hours from its first paid minute (ADR 0004, section 5).
+ * That is so for a phone of "My phones". One behind a link is new for each guest: always the full price.
+ */
 const MINUTE_GRID = 0.5;
+const LOW_MINUTE_GRID = 0.01;
+const FIRST_MINUTES = 20;
 const OWNER_PERCENT = 85;
 
 const MINUTE_PRICE = `${MINUTE_GRID} GRID per started minute`;
+/** One number for so many minutes of a day, without what a computer adds to it. */
+const dayOf = (minutes: number) =>
+  Number((FIRST_MINUTES * MINUTE_GRID + (minutes - FIRST_MINUTES) * LOW_MINUTE_GRID).toFixed(4));
+/** Belongs to each price of a phone that gets cheaper, so that no page can leave it out. */
+const byLink = (grid: string) => `; when others open it by a link, always ${grid} a minute`;
+const ownerOf = (grid: number) => `${Number(((grid * OWNER_PERCENT) / 100).toFixed(4))} GRID`;
 
 export const PRODUCTS = {
   phones: {
@@ -38,7 +51,7 @@ export const PRODUCTS = {
     summary:
       "Your Android app, or your iPhone app made for the simulator, on a phone that you use in your browser. The phone stays until you delete it.",
     state: "by invitation",
-    price: MINUTE_PRICE,
+    price: `${MINUTE_GRID} GRID a minute for the first ${FIRST_MINUTES} minutes of a day, then ${LOW_MINUTE_GRID} GRID a minute${byLink(`${MINUTE_GRID} GRID`)}`,
   },
   iosBuild: {
     name: "iOS builds",
@@ -76,9 +89,22 @@ export const ALL_PRODUCTS: Product[] = Object.values(PRODUCTS);
 
 /** What 1 GRID costs (billing-svc has it). */
 export const GRID_PRICE = "0.08 US dollars";
+/** What the saved data of a phone costs, open or paused. All of it is ours. */
+export const KEEPING_PRICE = "0.1 GRID a day for each started GB";
+/** Without tokens for it, what is saved in a phone stays at least so many days (ADR 0008, section 3). */
+export const KEPT_DAYS = 30;
+/** The price of a phone in examples. */
+export const PHONE_EXAMPLES = `One hour a day is ${dayOf(60)} GRID a day, and a phone that is never closed is ${dayOf(24 * 60)} GRID a day; when others open it by a link, each hour is ${60 * MINUTE_GRID} GRID.`;
+/** Why a phone lasts longer than a build for the same tokens. */
+export const PHONE_IS_CHEAPER = `After the first ${FIRST_MINUTES} minutes of its day, a phone of “My phones” costs only ${LOW_MINUTE_GRID} GRID a minute.`;
+/** Where only a link is spoken of. */
+export const LINK_PRICE = `${MINUTE_GRID} GRID a minute`;
+
 /** What the owner of a Mac gets of each paid minute, as a share and in GRID. */
 export const OWNER_SHARE = `${OWNER_PERCENT}%`;
-export const OWNER_MINUTE = `${(MINUTE_GRID * OWNER_PERCENT) / 100} GRID`;
+export const OWNER_MINUTE = ownerOf(MINUTE_GRID);
+/** What a phone brings him: "A phone brings …". */
+export const OWNER_PHONE = `${OWNER_MINUTE} a minute for the first ${FIRST_MINUTES} minutes of its day, then ${ownerOf(LOW_MINUTE_GRID)} a minute${byLink(OWNER_MINUTE)}`;
 
 /** Stands wherever a page speaks of $GRID that is paid or bought. */
 export const TEST_NETWORK = "ioGrid runs on a test network, and its $GRID has no value.";

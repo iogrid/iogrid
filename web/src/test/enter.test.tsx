@@ -8,11 +8,12 @@ import { RememberSide } from "@/components/layout/remember-side";
 import { Nav } from "@/components/marketing-rich/Nav";
 import { landing } from "@/lib/landing";
 
-const jar = vi.hoisted(() => ({ side: undefined as string | undefined, user: { email: "ann@example.org" } as object | undefined }));
+const jar = vi.hoisted(() => ({ path: "/provider", side: undefined as string | undefined, user: { email: "ann@example.org" } as object | undefined }));
 vi.mock("@/lib/auth", () => ({ auth: async () => (jar.user ? { user: jar.user } : null) }));
 vi.mock("next/headers", () => ({ cookies: async () => ({ get: () => (jar.side ? { value: jar.side } : undefined) }) }));
 vi.mock("next/navigation", async (real) => ({
   ...(await real<object>()),
+  usePathname: () => jar.path,
   redirect: (to: string) => {
     throw new Error(to); // as the real one, it does not come back
   },
@@ -66,4 +67,13 @@ it("/start leads to the sign-in and back", async () => {
 it("remembers the side", () => {
   render(<RememberSide side="provider" />);
   expect(document.cookie).toContain("iogrid-side=provider");
+});
+
+it("the wallet is no side: an owner who looks at his balance stays where he was", () => {
+  jar.path = "/customer/billing";
+  const { rerender } = render(<RememberSide side="customer" />);
+  expect(document.cookie).toContain("iogrid-side=provider");
+  jar.path = "/customer/phones";
+  rerender(<RememberSide side="customer" />);
+  expect(document.cookie).toContain("iogrid-side=customer");
 });

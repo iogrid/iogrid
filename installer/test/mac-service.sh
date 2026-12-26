@@ -52,6 +52,8 @@ sed -e "s|=/Library/LaunchDaemons\$|=$MAC/Library/LaunchDaemons|" \
     -e "s|/usr/local/bin/iogridd|$MAC/usr/local/bin/iogridd|g" \
     -e "s|mkdir -p /usr/local/bin|mkdir -p $MAC/usr/local/bin|" \
     -e "s|is_writable /usr/local/bin|is_writable $MAC/usr/local/bin|" \
+    -e "s|find_foreign /usr/local/bin|find_foreign $MAC/usr/local/bin|" \
+    -e "s|=/opt/homebrew/|=$MAC/opt/homebrew/|" \
     -e "s|^PATH=/usr/bin:/bin:/usr/sbin:/sbin\$|PATH=$work/bin:/usr/bin:/bin|" \
     -e "s| PATH=/usr/bin:/bin:/usr/sbin:/sbin ;;| PATH=$work/bin:/usr/bin:/bin ;;|" \
     "$here/../install.sh" >"$work/install.sh"
@@ -327,13 +329,20 @@ stand_in shasum <<'EOF'
 #!/bin/sh
 exec sha256sum "$3"
 EOF
+# With a file $MAC/swap-both another program of the person puts one of its own in the place of
+# the download, and its checksum in the place of ours, if that lies there too.
 stand_in curl <<'EOF'
 #!/bin/sh
 while [ $# -gt 1 ]; do
     [ "$1" != -o ] || to=$2
     shift
 done
-exec cp "$WWW/${1#https://*/}" "$to"
+if [ "$to" = - ]; then /bin/cat "$WWW/${1#https://*/}"; else cp "$WWW/${1#https://*/}" "$to"; fi || exit 1
+case "$1" in *.sha256) [ -e "$MAC/swap-both" ] || exit 0 ;; *) exit 0 ;; esac
+for file in "$MAC"/../tmp/tmp.*/iogridd; do
+    echo "# something else" >>"$file"
+    [ "$to" = - ] || /usr/bin/sha256sum "$file" >"$to"
+done
 EOF
 # pgrep -x -U <numbers> <iogridd>, or pgrep -U <number>
 stand_in pgrep <<'EOF'
@@ -352,8 +361,12 @@ exit "$rc"
 EOF
 stand_in pkill <<'EOF'
 #!/bin/sh
-[ "$ME_NOW $1 $2" = "root -KILL -U" ] || exit 1
-for pid in $(pgrep -U "$3"); do kill -KILL "$pid"; done
+case "$ME_NOW $1 $2" in
+    "root -KILL -U") for pid in $(pgrep -U "$3"); do kill -KILL "$pid"; done ;;
+    "root -KILL -f")
+        for file in $(grep -l "^0 $3" "$MAC"/procs/*); do kill -KILL "$(basename "$file")"; done ;;
+    *) exit 1 ;;
+esac
 EOF
 stand_in ps <<'EOF'
 #!/bin/sh
@@ -556,7 +569,7 @@ go() {
     shift
     : >"$MAC/calls"
     kept=$(copies)
-    run_with the-folders close $$
+    [ "$person" = root ] || run_with the-folders close $$
     # sh of macOS is bash in its POSIX mode.
     run_with env "ME_NOW=$person" "HOME=$MAC/Users/$person" "WWW=$work/www" "TMPDIR=$work/tmp" "$@" \
         timeout 120 bash --posix <"$work/install.sh" >"$work/out" 2>&1 || rc=$?
@@ -564,7 +577,7 @@ go() {
     root_writes_nothing "$person $*"
     # The downloads and what a command has said, and nothing that is believed later.
     same "$(sort -u "$MAC/notes-seen" 2>/dev/null \
-        | grep -vxE 'iogridd|sum|account|launchctl|(tart|softnet)\.tar\.gz' | tr '\n' ' ')" "" "$person $*: notes"
+        | grep -vxE 'iogridd|account|launchctl|(tart|softnet)\.tar\.gz' | tr '\n' ' ')" "" "$person $*: notes"
     if [ "$rc" != 137 ] && ! grep -q "could not be put back" "$work/out"; then
         same "$(copies)" "$kept" "$person $*: copies and downloads that are left"
     fi
@@ -638,6 +651,36 @@ untouched() { /usr/bin/stat -c '%i %z' "$state/key.pem"; }
 a_secret() { echo "only root reads this" >"$MAC/secret"; belongs root "$MAC/secret"; }
 
 # ------------------------------------------------------------------ the ways, in parts
+# With Homebrew these folders belong to a person. Apple's installer starts this script as root, and
+# there every program of that person can put a link that leads root somewhere else.
+part_homebrew() {
+for name in ln rm; do
+    stand_in "$name" <<'EOF'
+#!/bin/sh
+echo "$ME_NOW: ${0##*/} $*" >>"$MAC/calls"
+exec "/bin/${0##*/}" "$@"
+EOF
+done
+new_mac
+bin=$MAC/usr/local/bin brew=$MAC/opt/homebrew/bin
+mkdir -p "$bin" "$brew"
+offer 0.1.4
+go root SUDO_USER=me IOGRID_PAIR_CODE=good
+same "$rc" 0 "a Mac without Homebrew"
+grep -q "^root: ln .* $bin/iogridd\$" "$MAC/calls" || fail "a folder of root is not the person's to write"
+printf '%s\n' "$bin" "$MAC/opt/homebrew" "$brew" >>"$MAC/of-a-person"
+for who in root me; do
+    rm "$bin/iogridd"
+    echo "an older program" >"$brew/iogridd"
+    go "$who" SUDO_USER=me
+    same "$rc" 0 "$who installs it on a Mac with Homebrew"
+    if grep -E "^root: .*($bin|$brew)" "$MAC/calls"; then fail "$who: root does something in a folder of a person"; fi
+    same "$(readlink "$bin/iogridd")" "$MAC/usr/local/iogrid/iogridd" "$who: the link to the program"
+    [ ! -e "$brew/iogridd" ] || fail "$who: the older program is still there"
+done
+echo "passed: what belongs to a person is written by nobody else"
+}
+
 part_new() {
 new_mac
 offer 0.1.4
@@ -710,6 +753,7 @@ assert jobs["org.iogrid.tools"] == {
 assert jobs["org.iogrid.update"] == {
     "ProgramArguments": [mac + "/usr/local/iogrid/iogrid-update", "update-host"], "RunAtLoad": True,
     "EnvironmentVariables": {"IOGRID_STATE_DIR": state}, "WatchPaths": [state + "/update-wanted"],
+    "StartInterval": 600,
     "StandardOutPath": log, "StandardErrorPath": log}, jobs["org.iogrid.update"]
 EOF
 [ "$updater" -ef "$MAC/usr/local/iogrid/iogridd" ] || fail "root gets new versions with another program"
@@ -914,6 +958,9 @@ same "$(cat "$state/config.toml")" 'ios_runner = "off"' "the settings after the 
 same "$(cat "$public/installed-by")" 501 "who installed it, after the update"
 same "$(cat "$app/Contents/of")" 0.1.9 "the icon"
 grep -q "launchctl kickstart -k gui/.*/io.iogrid.statusbar" "$MAC/calls" || fail "the old icon still shows"
+# An administrator can put anything into /Applications without a password.
+! grep "^$MAC/Applications/" "$MAC/owners" || fail "root takes over what somebody has put into /Applications"
+grep -q "/iogridd.app.root:wheel\$" "$MAC/owners" || fail "the icon is not root's"
 [ -e "$programs/update/journal" ] || fail "it touches what the other service has noted"
 
 # By hand meanwhile: not two at a time. After that one by hand counts, and forgets the rest.
@@ -928,6 +975,23 @@ grep -q "is updating itself right now. Nothing was changed" "$work/out" || fail 
 the_service | cmp -s - "$work/service" || fail "it changes something while an update runs"
 kill "$other"
 wait "$other" || true
+# It begins while the command asks and fetches: that of root goes on.
+rm "$programs/update/journal"
+/bin/sh -c 'trap "echo {} >\"$1/journal\"; exit" TERM; while :; do /bin/sleep 0.1; done' job "$programs/update" &
+other=$!
+echo "$other" >"$MAC/jobs/system_org.iogrid.update"
+/bin/sleep 1000 &
+script=$!
+echo "0 $programs/update/install.sh $state" >"$MAC/procs/$script"
+: >"$MAC/updates"
+go me
+same "$rc" 1 "the command when an update has just begun"
+grep -q "is updating itself right now. Nothing was changed" "$work/out" || fail "it does not say why"
+same "$("$programs/iogridd" version)" "iogridd 0.1.9 (test)" "the program, when an update has just begun"
+job system_org.iogrid.daemon || fail "iogridd does not run any more"
+! kill -0 "$script" 2>/dev/null || fail "two installers at a time"
+job system_org.iogrid.update || fail "nobody ends what has begun"
+same "$(cat "$MAC/updates")" "root: iogrid-update 0.1.7" "who ends what has begun"
 go me
 same "$rc" 0 "the command after an update that broke off"
 [ ! -e "$programs/update" ] || fail "what is noted of the versions before is still there"
@@ -937,6 +1001,20 @@ go me
 same "$rc" 3 "the command, and the program does not come up"
 [ "$updater" -ef "$programs/iogridd" ] || fail "going back leaves the program of root behind"
 job system_org.iogrid.update || fail "after going back nothing gets new versions"
+
+# Somebody is quicker, and puts a folder there. The new version works without the icon.
+stand_in rm <<'EOF'
+#!/bin/sh
+/bin/rm "$@" || exit
+for last in "$@"; do :; done
+[ "$last" != "$MAC/Applications/iogridd.app" ] || /bin/mkdir "$last"
+EOF
+fetched 0.1.12
+: >"$MAC/calls"
+by_root update "$payload"
+same "$rc" 0 "an update when somebody is quicker with the icon"
+grep -q "The icon at the top of the screen is not the new one" "$work/out" || fail "it does not say that the icon is missing"
+! grep -q "launchctl kickstart -k gui/" "$MAC/calls" || fail "it starts an icon that is not there"
 echo "passed: a new version comes without a person, and goes when it does not come up"
 }
 
@@ -1230,6 +1308,10 @@ same "$rc" 2 "another program after the check"
 grep -q "not the one that was checked" "$work/out" || fail "it does not say that the program is another one"
 same "$(cat "$MAC/copied")" 600 "the rights of a copy that is not checked yet"
 rm "$MAC/swap"
+touch "$MAC/swap-both"
+go me IOGRID_PAIR_CODE=good
+same "$rc" 2 "another program with a checksum of its own"
+rm "$MAC/swap-both"
 no_trace "a program that is not the right one"
 [ ! -e "$MAC/usr/local/iogrid/iogridd" ] || fail "it installs a program that is not the right one"
 touch "$MAC/no-account"

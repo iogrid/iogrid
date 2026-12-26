@@ -50,6 +50,9 @@ func (d *demo) forAndroid() error {
 	d.device = wire.Device{Name: "Android 14", Scale: float64(form.DPI) / 160, Direct: direct.Allowed(), Platform: wire.Android}
 	d.form = wire.Form{Width: form.Width, Height: form.Height, Codec: "avc1.42c01f"} // the first picture brings the real one
 	d.visit = r.show
+	if d.kept != nil {
+		d.kept.rest = android.AtRest
+	}
 	if d.whole != nil {
 		d.device.Buttons = []string{"back", "home"}
 		r.phone.Listed = d.whole.ids()
@@ -250,8 +253,8 @@ func (r *robot) comesBack(ctx context.Context) (fetched bool, err error) {
 	return true, nil
 }
 
-// off ends the phone so that its data can be taken. An app writes down what was done last when it leaves the glass, and Android what
-// it still has in its memory when it ends. When it does not end by itself the data is that of a phone whose battery has died.
+// off ends the phone so that its data can be taken. An app writes down what was done last when it leaves the glass, and Android what it has in
+// its memory after a while or when it is told to, but not when its container ends: then the data is that of a phone whose battery has died.
 func (r *robot) off(ctx context.Context) error {
 	if r.whole != nil {
 		if err := r.phone.Reached(ctx); err != nil {
@@ -268,6 +271,8 @@ func (r *robot) off(ctx context.Context) error {
 	} else if err := r.phone.Leave(ctx); err != nil {
 		r.log("what the app writes when it leaves the glass may not be in this save: %v", err)
 	}
+	r.kept.still(ctx)
+	r.phone.Writes(ctx)
 	err := r.phone.Stop(ctx, true)
 	if err == nil {
 		return nil

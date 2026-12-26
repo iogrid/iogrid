@@ -14,6 +14,11 @@ root=$(dirname "$0"); while [ ! -e "$root/calls" ]; do root=$(dirname "$root"); 
 name=$(basename "$0")
 echo "$name $*" >>"$root/calls"
 eval "last=\${$#}"
+free() {
+    set -- "$root"/usr/local/iogrid/update/*.pkg
+    [ ! -e "$1" ] || cat "$root/free-with-it" 2>/dev/null || cat "$root/free" 2>/dev/null || echo 90000000
+    [ -e "$1" ] || cat "$root/free" 2>/dev/null || echo 90000000
+}
 line() { sed -n "s/^$1=//p" "$2"; }
 case "$name $1" in
   "curl -fsSL")
@@ -25,6 +30,7 @@ case "$name $1" in
     [ -e "$file" ] || { echo "curl: (22) 404" >&2; exit 22; }
     cp "$file" "$2" ;;
   "curl -fsS") [ -e "$root/line" ] ;;
+  "curl -sS") [ -e "$root/line" ] || exit 7; printf 401 ;;
   "pkgutil --check-signature")
     team=$(line team "$2")
     [ -n "$team" ] || { echo "   Status: no signature"; exit 1; }
@@ -45,16 +51,21 @@ case "$name $1" in
     if [ -d "$last" ]; then team=$(cat "$last/of"); else team=$(sed -n 's/^#of //p' "$last"); fi
     case "$*" in *"[subject.OU] = \"$team\" "*) ;; *) exit 3 ;; esac ;;
   ditto*) rm -rf "$2"; cp -Rp "$1" "$2" ;;
-  "launchctl print") exit 113 ;;
-  "launchctl bootout") [ "$2" != system/org.iogrid.daemon ] || rm -f "$root/answer" ;;
+  "launchctl print") [ -e "$root/stays-${2#system/}" ] || [ -e "$root/runs-${2#system/}" ] || exit 113 ;;
+  "launchctl bootout") [ ! -e "$root/stays-${2#system/}" ] || exit 5
+    rm -f "$root/runs-${2#system/}"
+    [ "$2" != system/org.iogrid.daemon ] || rm -f "$root/answer" ;;
   "launchctl bootstrap")
-    case "$3" in *org.iogrid.daemon.plist) [ ! -e "$root/no-start" ] || exit 5
+    label=$(basename "$3" .plist)
+    [ ! -e "$root/refuses-$label" ] && [ ! -e "$root/runs-$label" ] || exit 5
+    : >"$root/runs-$label"
+    case "$3" in *org.iogrid.daemon.plist) [ ! -e "$root/no-start" ] || { rm "$root/runs-$label"; exit 5; }
         sed -n 's/^#says \(..*\)/\1/p' "$root/usr/local/iogrid/iogridd" >"$root/answer" ;; esac ;;
   "sh "*) exec /bin/sh "$@" ;;
   "stat -f") echo 501 ;;
   "df -Pk")
     echo "Filesystem 1024-blocks Used Available Capacity Mounted on"
-    echo "/dev/disk3s5 482797652 300000000 $(cat "$root/free" 2>/dev/null || echo 90000000) 77% /System/Volumes/Data" ;;
+    echo "/dev/disk3s5 482797652 300000000 $(free) 77% /System/Volumes/Data" ;;
   "pgrep "*) exit 1 ;;
 esac
 "##;
@@ -63,6 +74,7 @@ esac
 const INSTALLER: &str = r##"#!/bin/sh
 root=${0%/usr/local/*}
 [ "$1" = update ] && [ "$IOGRID_BIN_DIR" = /usr/local/iogrid ] && [ -z "$WHAT" ] || exit 9
+[ ! -e "$root/in-the-way" ] || { : >"$root/busy"; echo "[iogrid] Something else uses port 7070. Then run this again."; exit 1; }
 "$root/bin/launchctl" bootout system/org.iogrid.daemon
 [ ! -e "$root/meanwhile" ] || mv "$root/meanwhile" "$root/private/var/iogrid/update-wanted"
 cp "$2/usr/local/iogrid/package/iogridd" "$root/new-one" && mv "$root/new-one" "$root/usr/local/iogrid/iogridd"
@@ -99,7 +111,13 @@ impl Test {
         ] {
             test.put_program(name, TOOLS);
         }
-        for name in ["calls", "line", "releases/x", "private/var/iogrid/x"] {
+        for name in [
+            "calls",
+            "line",
+            "releases/x",
+            "private/var/iogrid/x",
+            "private/var/run/x",
+        ] {
             test.put(name, "");
         }
         for name in ["daemon", "vm-host", "tools", "update"] {
@@ -107,7 +125,7 @@ impl Test {
             test.put(&file, "old");
         }
         test.put("Library/LaunchDaemons/com.example.plist", "of somebody");
-        test.put("Applications/iogridd.app/of", "old");
+        test.put("Applications/iogridd.app/of", TEAM);
         let old = "#!/bin/sh\n#says {\"version\":\"0.1.7\",\"reached\":true,\"up\":900}\n";
         test.put_program("usr/local/iogrid/iogridd", old);
         test.put_program("usr/local/iogrid/iogrid-update", old);
@@ -118,6 +136,10 @@ impl Test {
         let (listener, answer) = (UnixListener::bind(socket).unwrap(), test.path("answer"));
         std::thread::spawn(move || {
             for connection in listener.incoming().flatten() {
+                // It is busy for a moment.
+                if fs::remove_file(answer.with_file_name("busy")).is_ok() {
+                    continue;
+                }
                 let Ok(machine) = fs::read_to_string(&answer) else {
                     continue;
                 };
@@ -200,6 +222,15 @@ impl Test {
         self.said()
     }
 
+    /// After a pause between two tries to go back.
+    fn later(&self) {
+        let tries = self.path("private/var/run/org.iogrid.update");
+        if let Ok(file) = fs::File::options().write(true).open(tries) {
+            let long_ago = std::time::SystemTime::now() - Duration::from_secs(9 * 60);
+            file.set_modified(long_ago).unwrap();
+        }
+    }
+
     fn said(&self) -> Option<Said> {
         crate::update::said(&self.path("Library/Application Support/iogrid/update.json"))
     }
@@ -207,6 +238,25 @@ impl Test {
     fn step(&self, wish: &str) -> (Step, String) {
         let said = self.wish(wish).unwrap();
         (said.step, said.why)
+    }
+
+    /// The change to 0.1.8 takes longer than a proof may, because nobody can say how it is. Then
+    /// our service answers it.
+    fn waits_for_its_proof(&self) {
+        let (meanwhile, end) = std::thread::scope(|scope| {
+            let job = scope.spawn(|| self.step("install 0.1.8"));
+            let begun = Instant::now();
+            while self.runs() != "0.1.8" && begun.elapsed() < Duration::from_secs(60) {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            std::thread::sleep(Duration::from_secs(1));
+            let meanwhile = (self.runs(), self.said().unwrap().step);
+            let reached = "{\"version\":\"0.1.8\",\"reached\":true,\"up\":900}";
+            self.put("answer", reached);
+            (meanwhile, job.join().unwrap())
+        });
+        assert_eq!(meanwhile, ("0.1.8".into(), Step::Installing));
+        assert_eq!(end, (Step::Done, String::new()));
     }
 
     fn runs(&self) -> String {
@@ -232,7 +282,7 @@ impl Test {
         assert!(self
             .read("usr/local/iogrid/iogrid-update")
             .contains("0.1.7"));
-        assert_eq!(self.read("Applications/iogridd.app/of"), "old");
+        assert_eq!(self.read("Applications/iogridd.app/of"), TEAM);
         let names = self.services();
         let of = |name: &str, text: &str| (name.to_string(), text.to_string());
         let before = [
@@ -334,6 +384,10 @@ fn what_is_not_ours_is_refused() {
         }
         test.is_as_before();
     }
+    // Each time iogridd waits longer.
+    let last = "refused 0.1.8\n";
+    assert_eq!(test.read("usr/local/iogrid/update/counts"), last.repeat(7));
+    assert_eq!(test.wish("fetch 0.1.8").unwrap().times, 8);
     // The next try gets the right one.
     test.release_well("0.1.8");
     assert_eq!(test.step("fetch 0.1.8").0, Step::Ready);
@@ -409,17 +463,17 @@ fn one_that_does_not_reach_our_service_goes_unless_nobody_does() {
     test.release("0.1.8", "0.1.8", mute, &ours());
     test.wish("fetch 0.1.8");
     fs::remove_file(test.path("line")).unwrap();
-    std::thread::scope(|scope| {
-        let waits = scope.spawn(|| test.step("install 0.1.8"));
-        std::thread::sleep(Duration::from_secs(2));
-        assert_eq!(test.runs(), "0.1.8");
-        assert_eq!(test.said().unwrap().step, Step::Installing);
-        test.put(
-            "answer",
-            "{\"version\":\"0.1.8\",\"reached\":true,\"up\":900}",
-        );
-        assert_eq!(waits.join().unwrap().0, Step::Done);
-    });
+    test.waits_for_its_proof();
+}
+
+/// Our database is away: the program hears that, and root's question, which needs none, does not.
+#[test]
+fn a_service_that_cannot_answer_now_does_not_count_against_it() {
+    let test = Test::new();
+    let says = "{\"version\":\"0.1.8\",\"reached\":false,\"up\":70,\"away\":true}";
+    test.release("0.1.8", "0.1.8", says, &ours());
+    test.wish("fetch 0.1.8");
+    test.waits_for_its_proof();
 }
 
 #[test]
@@ -433,12 +487,8 @@ fn what_is_saved_stays_until_the_old_one_is_back() {
     test.put("private/var/iogrid/update-wanted", "install 0.1.8\n");
     host.run();
     let why = test.said().unwrap().why;
-    assert!(
-        why.ends_with(
-            ". The old version is not back either: launchd does not take org.iogrid.daemon"
-        ),
-        "{why}"
-    );
+    let words = ". Not all of the old version is back: launchd does not take org.iogrid.daemon";
+    assert!(why.contains(words), "{why}");
     // Whatever is wanted now has to wait, and the next start of the Mac puts it right.
     test.release_well("0.1.9");
     test.wish("install 0.1.9");
@@ -446,6 +496,10 @@ fn what_is_saved_stays_until_the_old_one_is_back() {
         .read("usr/local/iogrid/update/old/iogridd")
         .contains("0.1.7"));
     fs::remove_file(test.path("no-start")).unwrap();
+    // Not all the time.
+    test.wish("");
+    assert_eq!(test.runs(), "nothing");
+    test.later();
     test.wish("");
     test.is_as_before();
     assert_eq!(test.step("fetch 0.1.8").0, Step::Failed);
@@ -462,6 +516,9 @@ fn the_job() {
 
 fn cut_the_power(test: &Test) {
     test.put("power", "");
+    for name in ["daemon", "vm-host", "tools"] {
+        let _ = fs::remove_file(test.path(&format!("runs-org.iogrid.{name}")));
+    }
     let mut job = Command::new(std::env::current_exe().unwrap());
     job.args(["--exact", "update_host::tests::the_job", "--ignored"]);
     let ended = job.env("ROOT", test.0.path()).output().unwrap();
@@ -497,11 +554,13 @@ fn after_a_power_cut_the_old_one_is_back_and_it_tries_again() {
     test.release_well("0.1.8");
     test.wish("fetch 0.1.8");
     test.put("private/var/iogrid/update-wanted", "install 0.1.8\n");
-    for _ in 0..3 {
+    for step in [Step::Later, Step::Later, Step::Failed] {
+        test.put("private/var/iogrid/update-wanted", "install 0.1.8\n");
         cut_the_power(&test);
+        test.host().run();
+        assert_eq!(test.said().unwrap().step, step);
     }
-    let (step, why) = test.step("install 0.1.8");
-    assert_eq!(step, Step::Failed, "{why}");
+    let why = test.said().unwrap().why;
     assert!(why.contains("again and again"), "{why}");
     test.is_as_before();
 }
@@ -522,18 +581,14 @@ fn a_power_cut_after_the_swap_leaves_the_new_one_to_prove_itself() {
         let host = test.host();
         let version = "0.1.8".parse().unwrap();
         host.keep_old().unwrap();
-        host.run_the_installer_in(&host.check(version).unwrap())
-            .unwrap();
-        let journal = Journal {
-            version,
-            from: host.own,
-            in_place: true,
-        };
-        host.note(&journal).unwrap();
+        let all = host.check(version).unwrap();
+        assert!(host.run_the_installer_in(&all).is_ok());
+        let journal = "{\"version\":\"0.1.8\",\"from\":\"0.1.7\",\"in_place\":true}";
+        test.put("usr/local/iogrid/update/journal", journal);
         if says.is_empty() {
             fs::remove_file(test.path("answer")).unwrap();
         }
-        host.go_on();
+        assert!(host.go_on());
         assert_eq!((test.said().unwrap().step, &*test.runs()), (step, runs));
     }
 }
@@ -555,6 +610,25 @@ fn nothing_begins_on_a_full_disk() {
     test.is_as_before();
 }
 
+/// It is only "ready" when the change would begin: else no new customers come, for nothing.
+#[test]
+fn what_would_not_fit_is_not_ready() {
+    let test = Test::new();
+    test.release_well("0.1.8");
+    test.put("free", "1100000");
+    test.put("free-with-it", "900000");
+    let why = "not enough room on the disk: 1000 MB are needed, and 900 MB are free";
+    for _ in 0..2 {
+        assert_eq!(test.step("fetch 0.1.8"), (Step::Later, why.into()));
+    }
+    // It is here, and is not unpacked again as long as there is no room.
+    let calls = test.read("calls");
+    assert_eq!(calls.matches("--expand-full").count(), 1, "{calls}");
+    fs::remove_file(test.path("free-with-it")).unwrap();
+    assert_eq!(test.step("fetch 0.1.8").0, Step::Ready);
+    assert_eq!(test.read("calls").matches("curl -fsSL").count(), 1);
+}
+
 /// The way back writes nothing that needs room: ditto is what copies.
 #[test]
 fn going_back_needs_no_room() {
@@ -572,6 +646,156 @@ fn going_back_needs_no_room() {
     // Nothing of the saved copy is left to share the file with.
     let program = test.path("usr/local/iogrid/iogridd").metadata().unwrap();
     assert!(std::os::unix::fs::MetadataExt::nlink(&program) >= 1);
+}
+
+/// One service that does not end, or that launchd does not take, must not keep iogridd away.
+#[test]
+fn the_old_program_runs_again_whatever_else_is_wrong() {
+    for wrong in ["stays-org.iogrid.vm-host", "refuses-org.iogrid.tools"] {
+        let test = Test::new();
+        test.release("0.1.8", "0.1.8", "", &ours());
+        test.wish("fetch 0.1.8");
+        test.put(wrong, "");
+        let (step, why) = test.step("install 0.1.8");
+        assert_eq!(step, Step::Failed, "{wrong}: {why}");
+        assert!(
+            why.starts_with("The new program does not come up."),
+            "{why}"
+        );
+        assert_eq!(test.runs(), "0.1.7", "{wrong}: {why}");
+        assert!(test.read("usr/local/iogrid/iogridd").contains("0.1.7"));
+        // launchd starts the job again, and it does the rest as soon as it can. The customers
+        // of the program that runs hear nothing of it.
+        fs::remove_file(test.path(wrong)).unwrap();
+        let calls = test.read("calls").len();
+        test.later();
+        test.put("private/var/iogrid/update-wanted", "");
+        test.host().run();
+        test.is_as_before();
+        let calls = &test.read("calls")[calls..];
+        let iogridd = "bootout system/org.iogrid.daemon";
+        assert!(!calls.contains(iogridd), "{wrong}: {calls}");
+        assert!(!test.path("usr/local/iogrid/update/journal").exists());
+        assert!(test.path("runs-org.iogrid.tools").exists());
+        // And this version stays away.
+        assert_eq!(test.step("fetch 0.1.8").0, Step::Failed);
+    }
+}
+
+/// A full disk took the last word of root, or the Mac went off before the journal was there.
+#[test]
+fn no_word_says_for_ever_that_root_is_at_work() {
+    for step in ["installing", "fetching"] {
+        let test = Test::new();
+        let said = format!("{{\"version\":\"0.1.8\",\"step\":\"{step}\",\"why\":\"\"}}");
+        test.put("Library/Application Support/iogrid/update.json", &said);
+        test.host().run();
+        let said = test.said().unwrap();
+        assert_eq!((said.step, &*said.why), (Step::Later, "it broke off"));
+    }
+}
+
+#[test]
+fn what_is_in_the_way_of_the_installer_may_pass() {
+    let test = Test::new();
+    test.release_well("0.1.8");
+    test.put("in-the-way", "");
+    for _ in 0..3 {
+        assert_eq!(test.step("fetch 0.1.8").0, Step::Ready);
+        let (step, why) = test.step("install 0.1.8");
+        assert_eq!(step, Step::Later, "{why}");
+        assert_eq!(why, "Something else uses port 7070. Then run this again.");
+        test.is_as_before();
+    }
+    // Nothing was changed, so nobody was cut off.
+    assert!(!test.read("calls").contains("bootout"));
+    fs::remove_file(test.path("in-the-way")).unwrap();
+    test.wish("fetch 0.1.8");
+    assert_eq!(test.step("install 0.1.8").0, Step::Done);
+
+    // Also when the disk is full just then.
+    let test = Test::new();
+    test.release_well("0.1.8");
+    test.wish("fetch 0.1.8");
+    test.put("usr/local/iogrid/update/install.sh/x", "");
+    assert_eq!(test.step("install 0.1.8").0, Step::Later);
+    test.is_as_before();
+    assert!(!test.read("calls").contains("bootout"));
+
+    // But not for ever.
+    let test = Test::new();
+    test.release_well("0.1.8");
+    test.put("in-the-way", "");
+    let tries = (0..30).find(|_| {
+        test.wish("fetch 0.1.8");
+        test.step("install 0.1.8").0 == Step::Failed
+    });
+    assert!(tries.is_some_and(|n| n >= 3), "{tries:?}");
+    test.is_as_before();
+}
+
+/// Every administrator can put something else into /Applications without a password.
+#[test]
+fn root_brings_back_no_icon_of_a_stranger() {
+    let test = Test::new();
+    test.put("Applications/iogridd.app/of", "SOMEBODY22");
+    test.release("0.1.8", "0.1.8", "", &ours());
+    test.wish("fetch 0.1.8");
+    assert_eq!(test.step("install 0.1.8").0, Step::Failed);
+    assert_eq!(test.runs(), "0.1.7");
+    assert_eq!(test.read("Applications/iogridd.app/of"), "new\n");
+    let shown = "launchctl kickstart -k gui/";
+    assert!(!test.read("calls").contains(shown), "nothing has changed");
+}
+
+/// Two bad ones in turn: each is tried once.
+#[test]
+fn every_version_that_failed_is_remembered() {
+    let test = Test::new();
+    for version in ["0.1.8", "0.1.9"] {
+        test.release(version, version, "", &ours());
+        test.wish(&format!("fetch {version}"));
+        assert_eq!(test.step(&format!("install {version}")).0, Step::Failed);
+    }
+    let calls = test.read("calls");
+    for version in ["0.1.8", "0.1.9"] {
+        assert_eq!(test.step(&format!("fetch {version}")).0, Step::Failed);
+    }
+    assert_eq!(test.read("calls"), calls);
+}
+
+#[test]
+fn a_file_without_an_end_does_not_fill_the_disk() {
+    let test = Test::new();
+    test.release_well("0.1.8");
+    test.put("curl-ends", "63");
+    for _ in 0..2 {
+        test.step("fetch 0.1.8");
+        assert!(!test.path("usr/local/iogrid/update/0.1.8.part").exists());
+    }
+}
+
+/// The Mac went off after the change. The job that sees the new version prove itself is still that
+/// of the old one.
+#[test]
+fn after_a_proof_the_old_job_takes_no_wish() {
+    let test = Test::new();
+    test.release_well("0.1.8");
+    test.release_well("0.1.9");
+    test.wish("fetch 0.1.9");
+    let host = test.host();
+    let version = "0.1.9".parse().unwrap();
+    host.keep_old().unwrap();
+    let all = host.check(version).unwrap();
+    assert!(host.run_the_installer_in(&all).is_ok());
+    let journal = "{\"version\":\"0.1.9\",\"from\":\"0.1.7\",\"in_place\":true}";
+    test.put("usr/local/iogrid/update/journal", journal);
+    for wish in ["fetch 0.1.8", "install 0.1.8"] {
+        test.wish(wish);
+        assert_eq!(test.runs(), "0.1.9", "{wish}");
+        assert_eq!(test.said().unwrap().version.to_string(), "0.1.9", "{wish}");
+        test.put("usr/local/iogrid/update/journal", journal);
+    }
 }
 
 #[test]

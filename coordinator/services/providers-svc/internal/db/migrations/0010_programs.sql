@@ -17,7 +17,8 @@ CREATE TABLE IF NOT EXISTS program_orders (
     every_system   BOOLEAN NOT NULL DEFAULT FALSE,
     due            TIMESTAMPTZ,
     at_once        BOOLEAN NOT NULL DEFAULT FALSE,
-    what           TEXT NOT NULL DEFAULT ''
+    what           TEXT NOT NULL DEFAULT '',
+    insisted       BOOLEAN NOT NULL DEFAULT FALSE
 );
 
 -- The last word of the program of a machine about itself, and what its owner wants of it.

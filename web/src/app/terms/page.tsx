@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { ownerTerms, ownerTermsVersion } from "@/content/owner-terms";
 import { programHasSwitches } from "@/lib/hosts";
-import { PRODUCTS } from "@/content/products";
+import { KEEPING_PRICE, KEPT_DAYS, PRODUCTS } from "@/content/products";
 import { MarketingShell } from "@/components/marketing/marketing-shell";
 import { PageHero } from "@/components/marketing/page-hero";
 
@@ -13,6 +13,7 @@ export const metadata: Metadata = {
 
 // /terms (Closes #463): the one page with the terms. /legal/tos and /legal/aup lead here.
 
+/** The texts below; the one for owners has its own date. */
 const LAST_UPDATED = "2026-12-26";
 
 const CUSTOMER_TOS = [
@@ -22,7 +23,7 @@ const CUSTOMER_TOS = [
   },
   {
     h: "C2. Billing",
-    body: `By invitation, a phone in the browser and an iOS build each cost ${PRODUCTS.phones.price}. We take it from a balance that you fill in advance, through Ping. The $GRID is on a test network and has no value.`,
+    body: `A phone in the browser, by invitation, costs ${PRODUCTS.phones.price}. A day is the 24 hours from the first minute that you pay for this phone. What is saved in a phone costs ${KEEPING_PRICE}, open or paused. An iOS build, by invitation, costs ${PRODUCTS.iosBuild.price}. We take all of it from a balance that you fill in advance, through Ping. With an empty balance the phone is paused, and what is saved in it stays for at least ${KEPT_DAYS} days. The $GRID is on a test network and has no value.`,
   },
   {
     h: "C3. Availability",
@@ -55,12 +56,13 @@ const AUP = [
 
 export default function TermsPage() {
   const switches = programHasSwitches();
+  const lastUpdated = [LAST_UPDATED, ownerTermsVersion(switches)].sort().at(-1);
   return (
     <MarketingShell>
       <PageHero
         eyebrow="Legal"
         title="Terms of Service + Acceptable Use Policy"
-        subtitle={`For owners of machines, for customers, and what nobody may do. Last updated ${LAST_UPDATED}.`}
+        subtitle={`For owners of machines, for customers, and what nobody may do. Last updated ${lastUpdated}.`}
       />
       <section id="owners" className="scroll-mt-20 border-b border-border">
         <div className="mx-auto max-w-3xl px-6 py-16">

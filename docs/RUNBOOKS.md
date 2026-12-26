@@ -1341,7 +1341,57 @@ None of the limits counts the address of a visitor: behind our entries all have 
 
 *To switch it off while phones are open:* `BUILD_GATEWAY_PHONES_WHOLE: "off"` and a restart of `build-gateway`; nobody has to be sent away first. A phone that is open stays as it is, home screen and all, and is saved whole when it is paused. From its next opening on, a phone with two apps shows the older one and nothing else. The other app stays in what is saved, with its data, and both are there again when its platform is named again; until then the card shows no list and takes no app. One phone does not open meanwhile: an Android phone whose owner has set a screen lock, for no app begins behind it (read in the program, not tried). It costs him nothing, and nothing of it is lost.
 
-*Applying the files again switches it off:* `infra/k8s/base/build-gateway/configmap.yaml` says `BUILD_GATEWAY_PHONES_WHOLE: "off"`, so whoever applies the base takes back a platform that was named by hand. Name it again and restart `build-gateway`; nothing is lost in between, see above. When it is to stay on, change the file.
+*The file says the same:* `infra/k8s/base/build-gateway/configmap.yaml` names both platforms since both have passed on a real Mac. Who takes one back by hand changes the file too, for whoever applies the base names it again.
+
+**The release in which a phone gets cheaper after 20 minutes** ([ADR 0004](./adr/0004-paying-for-builds.md), section 5) goes in this order: `billing-svc`, `payout-svc`, `build-gateway`, the website. `billing-svc` brings migration 0022 (one table, more columns, two rows of `price`) and gives `payout-svc` the right to read the new columns at its start. Nothing changes for anybody yet: only a new `build-gateway` says which phone a reservation is for. **`payout-svc` has to be new before it does.** An older one does not find the owner's part right for a phone with two prices, pays that owner nothing and raises an alarm; nothing is lost, the new one pays it. A phone that is open during the roll-out keeps 0.5 GRID a minute until it is opened again, so its owner pays more than the page now says: the step below ends that. `scripts/reroll-iogrid-deployments.sh` sets all images in one run and waits for none, so with it one more thing can happen: a phone that somebody opens before the new `billing-svc` answers also stays at 0.5 GRID, until it is paused. Within some minutes the new `build-gateway` charges the first day of what is saved in the phones: `SELECT count(*), sum(amount) FROM credit_entry WHERE kind = 'storage';` in the database of `billing-svc` says for how many. A workspace without enough credit for it is not charged and nothing of it is deleted: `SELECT id, unpaid_since FROM build_gateway_phones WHERE unpaid_since IS NOT NULL;` in the database of `build-gateway`.
+
+*Then end what is still open at the old price.* Such a phone costs up to 720 GRID a day instead of about 24, and nothing ends it by itself. Do this in every roll-out of this release, also after the script, as soon as both services are new (`kubectl -n iogrid rollout status deployment/billing-svc`, then the same for `deployment/build-gateway`), in the database of `build-gateway`:
+
+```sql
+UPDATE build_gateway_demos d SET status = 'ended', reason = 'moving', ended_at = now()
+  FROM build_gateway_demo_links l, build_gateway_builds b
+ WHERE l.id = d.link_id AND l.owned AND b.id = d.order_id AND d.status <> 'ended'
+   AND b.credit->>'open' = 'true' AND b.credit->>'phone_id' IS NULL;
+```
+
+It ends the openings of "My phones" whose reservation names no phone, and nothing else: no link, and no phone that already has the new price. Each of them is saved first. Its page says that its machine gets an update and asks its owner to open it again; it does not open by itself. The new opening begins its day, with 20 minutes at 0.5 GRID. A phone on its owner's own Mac may be among them, although it cost nothing. When this says 0, after ten minutes at the most, none is left:
+
+```sql
+SELECT count(*)
+  FROM build_gateway_demos d JOIN build_gateway_demo_links l ON l.id = d.link_id JOIN build_gateway_builds b ON b.id = d.order_id
+ WHERE l.owned AND NOT d.order_done AND b.credit->>'open' = 'true' AND b.credit->>'phone_id' IS NULL;
+```
+
+*Together with the release of the home screen* it is one order: `demo-gateway`, `billing-svc`, `payout-svc`, `build-gateway`, `gateway-bff`, the website. `demo-gateway` and `billing-svc` do not wait for each other; `build-gateway` waits for the three before it.
+
+*Back:* the older website, then the older `build-gateway`. From then on every new opening costs 0.5 GRID a minute, and storage nothing. Then wait until no phone with two prices is open: `SELECT count(*) FROM credit_hold WHERE phone_id <> '' AND closed_at IS NULL;` in the database of `billing-svc` says 0. An older `billing-svc` can neither go on with such a reservation nor close it: it is refused by the database, and the credit stays reserved until the new one is back. Then `payout-svc` and `billing-svc`. Do not wait until all owners are paid for their phones with two prices: whoever has set no wallet, or has less than 1 GRID together, is not paid at all, so that may never be. An owner with such a part who is not paid yet waits until the newer `payout-svc` is back, for the older one refuses his payout; what he earns meanwhile waits with it, and nothing of it is lost. The table and the columns stay, and the migration does not go back.
+
+*False alarms after that:* an older `billing-svc` counts each minute of a phone at the full price when it looks at its books, at its start and once a day. So it raises `Build …: its earning does not fit its charge and its refund.` for each phone that had minutes at the low price, once, although nothing is wrong. These lines, in the database of `billing-svc`, count them with their own prices and name what is really wrong:
+
+```sql
+SELECT h.build_id
+  FROM credit_hold h JOIN earning e ON e.build_id = h.build_id
+ GROUP BY h.build_id
+HAVING sum(e.minutes) <> greatest(h.charged_minutes, h.earned_minutes)
+    OR sum(e.low_minutes) <> CASE WHEN h.closed_at IS NULL THEN h.earned_low ELSE h.charged_low END
+    OR sum(e.charged) <> sum(minutes_cost(h.price, h.low_price, e.minutes, e.low_minutes))
+    OR bool_or(e.provider_id <> h.provider_id)
+    OR coalesce(sum(e.charged) FILTER (WHERE e.reversed_at IS NOT NULL), 0) <>
+       coalesce((SELECT sum(r.available) FROM credit_entry r WHERE r.kind = 'refund' AND r.reference = h.build_id), 0);
+```
+
+An alarm with this text is true when its build is in the list, and false when it is not: close it. A refund of such a phone is refused in the meantime: give the customer credit by hand.
+
+Whoever went back while a phone with two prices was still open gets a second one: `The balance of workspace … does not fit its entries and its open holds.` It is false when that workspace has a row in `SELECT workspace_id, build_id FROM credit_hold WHERE phone_id <> '' AND closed_at IS NULL;`.
+
+There is one alarm for a build or a workspace and never a second, so a false one, also when it is closed, hides a true one that comes later. While the older `billing-svc` works, run the lines above once a day. When the newer one is back and no pod of the older one is left, take both kinds away and restart `billing-svc`: it looks at its books at its start, and raises again what is really wrong.
+
+```sql
+DELETE FROM alarm
+ WHERE kind = 'books_do_not_balance'
+   AND (text LIKE 'Build %: its earning does not fit its charge and its refund.'
+     OR text LIKE 'The balance of workspace % does not fit its entries and its open holds.');
+```
 
 **Links that ended by a fault of ours.** Three starts in a row without a picture end a link, also when our Macs or the program for them
 were the reason. When that is repaired, this opens those of the last day again, in the database of `build-gateway`:
@@ -1369,7 +1419,7 @@ UPDATE build_gateway_demos SET status = 'ended', reason = 'paused', ended_at = n
 
 1. An image of `build-gateway` from a commit that has the folder `demo-device/internal/keep`: the program for the machines comes with it, and an older one saves nothing while the page says that it does. Then `gateway-bff` and the website of the same release.
 2. The edge leads the calls of the machines to `build-gateway`. Proof: `curl -sS -X POST https://build.iogrid.org/v1/phones/00000000000000000000000000000000/openings/1/begin` answers `phones_unavailable`, not `404 page not found`. The time limit of 7.2 holds for a save too.
-3. Room for `BUILD_GATEWAY_PHONES_MAX_STORED_MB` beside the builds, in the quota and on the disk (7.5). **The store is all there is of a phone, and nothing makes a copy of it.** As long as it is `iogrid-minio`, it lies on one disk of one node, and with that disk every phone is empty. Before customers rely on it, take a store that does not hang on one disk (7.1).
+3. Room for `BUILD_GATEWAY_PHONES_MAX_STORED_MB` beside the builds, in the quota and on the disk (7.5). **The store is all there is of a phone, and no service makes a copy of it.** As long as it is `iogrid-minio`, it lies on one disk of one node, and with that disk every phone is empty. Before customers rely on it, take a store that does not hang on one disk (7.1), or let a job off that node copy at least once a day: every database with `pg_dump`, and of each phone that is not deleted the two versions that count (`build_gateway_phone_files` against `version` and `version_before` of `build_gateway_phones`). The files are sealed, so their key is never beside them. Keep database copies 30 days at most, and let the files of a deleted phone go within 7 days: the privacy page promises both. A copy counts when it was read back into an empty database and the rows were compared.
 4. The key, made where nobody sees it, without the end of a line. **Its copy comes before its first use:** put it into the password store of whoever runs the service, by hand.
 
    ```bash
@@ -1492,6 +1542,7 @@ Nothing checks that a workspace exists: a grant to a mistyped id stays there. Th
 | Build … was charged … A later call said something else | The first numbers stay. Compare start and end of the build. When it was charged too much: refund |
 | Build … has held credit … for more than three days | Nobody closed the hold. Look at the build, then end the hold with a refund. A phone may run that long: when `GET /v1/demos` of its owner has it, leave it |
 | The build ended at …, but its hold could not be closed | From `build-gateway`, an hour after the end. It goes on trying every minute. The log says why; when it cannot work, end the hold with a refund |
+| Build …: its earning does not fit its charge and its refund | What its customer paid and what its owner gets are not of the same minutes. Compare the rows of `earning` with the row of `credit_hold`, and refund nothing before that is clear. After the way back from the release in which a phone gets cheaper it may be false: the lines in [section 7.6](#76-demos-in-the-browser) tell |
 | The balance of workspace … does not fit its entries and its open holds | Somebody wrote into the tables by hand, or an older `billing-svc` ended a phone that had taken slices. Compare `credit_account` with `credit_entry` and the open rows of `credit_hold`, and give no credit there before that is clear |
 | … has booked … from our wallet into workspace …, more than one grant may be | Somebody else than he who booked it looks at the transaction and at the workspace ([section 8.1](#81-money-that-came-to-our-wallet)). When it is wrong: take the credit back |
 | … could not use an event of … and has put it aside | A [dead letter](#9-dead-letters) |
@@ -1503,7 +1554,7 @@ Nothing checks that a workspace exists: a grant to a mistyped id stays there. Th
 
 1. `billing-svc`, until all its pods are new. An older one does not know the calls of the new `build-gateway`.
 2. Who orders? `build-gateway` names the workspace of each key at its start, never the key: `kubectl -n iogrid logs deploy/build-gateway | grep 'static api key registered'`. Links to a phone are paid by the workspace of their maker: `SELECT DISTINCT workspace_id FROM build_gateway_demo_links WHERE ended_at IS NULL AND expires_at > now()`. Each must be a UUID, as in `BUILD_GATEWAY_STATIC_WORKSPACE` of `build-gateway-config` and the lines of `BUILD_GATEWAY_STATIC_API_KEYS`.
-3. Credit for each of these workspaces: a grant on `/credit`, or bought ([8.2](#82-buying-credit-through-ping)). 100 GRID are 200 minutes; one build with the default `timeout_secs` needs 30 to start. A phone that runs day and night uses 720 GRID a day.
+3. Credit for each of these workspaces: a grant on `/credit`, or bought ([8.2](#82-buying-credit-through-ping)). 100 GRID are 200 minutes; one build with the default `timeout_secs` needs 30 to start. A phone of "My phones" that runs day and night uses 24.2 GRID a day, and what is saved in it 0.1 GRID a day for each started GB. One behind a link uses 30 GRID an hour, 720 a day.
 4. `demo-gateway`, then `build-gateway` with its `configmap.yaml` and `deployment.yaml`, then `gateway-bff` and the website. Its log must not say `the orders of an api key will all be refused`: the workspace of that key is no UUID (step 2).
 5. The proof, with a key of our own: `curl -H "Authorization: Bearer $KEY" https://build.iogrid.org/v1/builds/credit` shows the balance, a build of a minute takes 0.5 or 1 GRID from it, and `/credit` shows no open hold afterwards.
 
@@ -1748,7 +1799,7 @@ Each step can stay as it is for as long as you like. Nothing is sent before the 
 6. **`payout-svc`:** `replicas: 1` in its manifest. It becomes ready, its log says `the paying wallet` with the address of step 2, and no alarm stands on the first page of `admin`.
 7. **`IOGRID_PAYOUTS: devnet`** in `billing-svc-config`, and restart `billing-svc`. The first payouts are approved within minutes. The proof is one of them with its transaction on the owner's page, and the same transaction in the public explorer.
 
-**A Ping wallet.** `IOGRID_PING_CONNECT` in `billing-svc-config` is the link that opens Ping, up to its question mark (`cash://connect`). With it, Earnings and Billing offer "Connect my Ping wallet"; empty, they do not, and wallets that are connected stay so. A change needs a restart of `billing-svc`. Ping sends its proofs to `https://<our API>/api/v1/wallet-proofs`. A person writes that Ping says "That didn't work": the host of `WEB_BASE_URL` has to be the one that Ping writes into its text.
+**A Ping wallet.** `IOGRID_PING_CONNECT` in `billing-svc-config` is the link that opens Ping, up to its question mark (`cash://connect`). With it, the pages Earnings and Wallet offer "Connect my Ping wallet"; empty, they do not, and wallets that are connected stay so. A change needs a restart of `billing-svc`. Ping sends its proofs to `https://<our API>/api/v1/wallet-proofs`. A person writes that Ping says "That didn't work": the host of `WEB_BASE_URL` has to be the one that Ping writes into its text.
 
 **A customer sends GRID to his wallet** ([ADR 0004, section 9](./adr/0004-paying-for-builds.md#9-sending-to-a-wallet)). It is offered wherever `IOGRID_PAYOUTS` is `devnet` and the person has a wallet that has stood its wait, and it goes out through `payout-svc` like the payout of an owner: the same limits, alarms and stops hold. All sends together take at most half of the limit for all and half of the fees of a day, so there is always something left for the owners. Tokens bought in the last `IOGRID_SEND_AGE` wait. To stop it for one workspace, freeze it ([section 8](#8-credit-for-ios-builds-and-alarms)); for one person, stop his payouts (10.3): what is not signed yet comes back to the balance at once. What he sent: `sql "SELECT s.id, s.amount, p.created_at, p.paid_at, p.returned_at, p.return_reason, p.signature FROM wallet_send s JOIN owner_payout p ON p.id = s.payout_id WHERE s.workspace_id = '<workspace>'"`.
 
@@ -1865,16 +1916,16 @@ versions order -h             # every flag
 ME=<your user id>             # it stands in the log
 ```
 
-Each order is a new row in `program_orders` with who, when and why. **The newest order for a version and a way counts**, so the next one for the same version and way takes its place. A Mac hears it within a minute, and one that is off when it is back. `providers-svc` takes no version whose `iogrid.pkg` is not in our releases: only the step after Apple's signature puts it there.
+Each order is a new row in `program_orders` with who, when and why. **The newest order for a version and a way counts**, so the next one for the same version and way takes its place, also when it is for one Mac and the one before was for all. A Mac hears it within a minute, and one that is off when it is back. `providers-svc` takes no version whose `iogrid.pkg` is not in our releases: only the step after Apple's signature puts it there.
 
 | Way | What happens |
 |---|---|
 | `offer` | Its owner reads "Version X is there", what is new, and has one button. Nothing happens until he presses it, or has chosen "always update by itself" |
 | `self` | It comes when nobody uses the Mac |
 | `must` with `-due` | Until then as `self`. From then on the Mac gets no new order until it has the version: `workloads-svc` gives it none, whatever its program says |
-| `must` with `-due` and `-now` | Only for a real danger. At that time what runs there ends: phones are saved and move, builds go to another Mac. A program that does not obey loses its orders ten minutes later |
+| `must` with `-due` and `-now` | Only for a real danger. At that time what runs there ends: phones are saved and move, builds go to another Mac. A program that does not obey loses its orders ten minutes later. When `-due` is past already, all this counts from the order: phones always have their three minutes |
 
-Of several orders that reach a Mac the strongest way counts, and in it the highest version.
+Of several orders that reach a Mac the highest version that comes by itself counts (`self`, `must`, or an offer to which its owner has said yes), and only when there is none, the highest that is offered. The time of a `must` stands: a repaired version, given out with `self`, reaches the Macs that must have the one before, and they work again when they have it.
 
 ### 11.1 To one Mac, to some, to all
 
@@ -1888,6 +1939,14 @@ versions order -by $ME -version 0.1.8 -way self -share 10 -machines <machine id>
 # 3. Everybody hears of it. With -way self instead, everybody gets it.
 versions order -by $ME -version 0.1.8 -way offer -share 100 -what "Phones start faster." -reason "all"
 ```
+
+`providers-svc` holds us to these steps. It says what is against an order, and takes it only with `-insist` (on the page: "Do it all the same"), when
+
+- it is for a share, and no Mac has run this version for 15 minutes and still speaks to us;
+- it is for more than 10 of 100 Macs, and no share of up to 10 has had this version for 15 minutes;
+- it takes the place of another order, and machines that still need the version would not get it any more.
+
+The log keeps who has insisted. To stop is never refused.
 
 After each step wait until `versions` shows the version on these Macs, state `current`, and that they have taken orders. The same share is always the same Macs, and a larger one holds the smaller one. Named Macs come on top. `-every-system` includes Linux and Windows, where the owner reads the command: nothing comes by itself there.
 
@@ -1905,9 +1964,9 @@ Within a minute no Mac begins any more. One that is in the middle of the change 
 |---|---|
 | `needs the command once` | A program from before 0.1.7. It never asks: its owner runs the install command once more |
 | `offered` | Its owner has not said yes |
-| `waits for 2` | So many customers are there. No new ones come. After 24 hours the log has the warning `provider.update_waits`. A phone may stay for weeks: name this Mac in an order with `-way must -now` if it cannot wait |
-| `fetching` with a reason | It tries again every ten minutes: no room on the disk (1000 MB are needed), or the download broke off |
-| `failed` with a reason | The new version did not work there and the old one is back; the log has `provider.update_failed`. It is not tried again on this Mac: give out a higher number. "Not signed by us" is tried again after an hour. **If several Macs say that, somebody may serve another file at `releases.iogrid.org`:** stop the order and look |
+| `waits for 2` | So many customers are there. No new ones come. After 24 hours the log has the warning `provider.update_waits`. A phone may stay for weeks: name this Mac in an order with `-way must -now` if it cannot wait. If others must have the same version, that order would take the place of theirs, and says so: name them too, or wait until they have it |
+| `fetching` with a reason | It tries again after ten minutes: no room on the disk (1000 MB are needed), or the download broke off. When the reason is what the installer says, something on that Mac is in its way (a port in use, for example): it tries twelve times, with longer pauses |
+| `failed` with a reason | The new version did not work there and the old one is back; the log has `provider.update_failed`. It is not tried again on this Mac: give out a higher number. "Not signed by us" is tried again after an hour, and then after longer pauses. "Not all of the old version is back" with a reason: a service of iogridd does not start there; it tries that again by itself, and a restart of the Mac helps. Until then no other version comes there; if it stays so, its owner runs the install command. **If several Macs say that, somebody may serve another file at `releases.iogrid.org`:** stop the order and look |
 | `gets no orders` | `must`, and the time has come |
 | `not there` | It has said nothing for five minutes |
 

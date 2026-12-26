@@ -58,6 +58,8 @@ type ProgramOrder struct {
 	Now bool       `json:"now,omitempty"`
 	// What is new, for the owner.
 	What string `json:"what"`
+	// Insist: there was something against this order, and its administrator wanted it all the same.
+	Insist bool `json:"insist,omitempty"`
 }
 
 // ProgramWord is what the program of a machine says of itself. It can say what it wants: this is
@@ -188,9 +190,9 @@ func (m *memStore) Programs(_ context.Context, owner string) ([]Program, error) 
 
 func (p *pgStore) AddProgramOrder(ctx context.Context, o ProgramOrder) error {
 	if _, err := p.pool.Exec(ctx, `
-		INSERT INTO program_orders (ordered_by, reason, version, way, share, machines, every_system, due, at_once, what)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
-		o.By, o.Reason, o.Version, o.Way, o.Share, emptyStrings(o.Machines), o.EverySystem, o.Due, o.Now, o.What); err != nil {
+		INSERT INTO program_orders (ordered_by, reason, version, way, share, machines, every_system, due, at_once, what, insisted)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+		o.By, o.Reason, o.Version, o.Way, o.Share, emptyStrings(o.Machines), o.EverySystem, o.Due, o.Now, o.What, o.Insist); err != nil {
 		return fmt.Errorf("order a version: %w", err)
 	}
 	return nil
@@ -198,7 +200,7 @@ func (p *pgStore) AddProgramOrder(ctx context.Context, o ProgramOrder) error {
 
 func (p *pgStore) ProgramOrders(ctx context.Context) ([]ProgramOrder, error) {
 	rows, err := p.pool.Query(ctx, `
-		SELECT ordered_at, ordered_by::text, reason, version, way, share, machines::text[], every_system, due, at_once, what
+		SELECT ordered_at, ordered_by::text, reason, version, way, share, machines::text[], every_system, due, at_once, what, insisted
 		  FROM program_orders ORDER BY id DESC`)
 	if err != nil {
 		return nil, fmt.Errorf("read the orders for versions: %w", err)
@@ -207,7 +209,7 @@ func (p *pgStore) ProgramOrders(ctx context.Context) ([]ProgramOrder, error) {
 	var out []ProgramOrder
 	for rows.Next() {
 		var o ProgramOrder
-		if err := rows.Scan(&o.At, &o.By, &o.Reason, &o.Version, &o.Way, &o.Share, &o.Machines, &o.EverySystem, &o.Due, &o.Now, &o.What); err != nil {
+		if err := rows.Scan(&o.At, &o.By, &o.Reason, &o.Version, &o.Way, &o.Share, &o.Machines, &o.EverySystem, &o.Due, &o.Now, &o.What, &o.Insist); err != nil {
 			return nil, fmt.Errorf("read an order for a version: %w", err)
 		}
 		out = append(out, o)

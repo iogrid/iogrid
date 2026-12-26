@@ -33,7 +33,7 @@ const view: View = {
     mac(3, { version: "0.1.6", state: "old" }),
   ],
   orders: [order],
-  log: [order, { ...order, at: "2026-12-26T08:00:00Z", share: 10 }],
+  log: [{ ...order, insist: true }, { ...order, at: "2026-12-26T08:00:00Z", share: 10 }],
   versions: { "0.1.6": 1, "0.1.7": 2 },
 };
 const sent: unknown[] = [];
@@ -68,6 +68,7 @@ describe("the versions of the machines", () => {
     expect(first).toHaveTextContent("the sameup to date");
     expect(second).toHaveTextContent(/0\.1\.8.*failed.*it does not start/);
     expect(third).toHaveTextContent("needs the command once");
+    expect(screen.getByText(/\(insisted\)/)).toBeInTheDocument();
     expect(screen.getByTestId("order")).toHaveTextContent(/0\.1\.8 for 100 % of the Macs\. Tell the owner: he decides.*Phones start faster\..*somebody: all/);
   });
 
@@ -109,6 +110,34 @@ describe("the versions of the machines", () => {
     fireEvent.click(give());
     await waitFor(() => expect(sent).toHaveLength(2));
     expect(sent[1]).toMatchObject({ now: true });
+  });
+
+  it("says what is against an order, and takes it only from somebody who insists", async () => {
+    render(<Versions />);
+    fireEvent.click(await screen.findByRole("checkbox", { name: "Name Mac 2 in the order" }));
+    write("Version", "0.1.8");
+    write("What is new, for the owner", "Phones start faster.");
+    write(/^Of 100 Macs/, "100");
+    write("Why, for the log", "all");
+    answer = () => Response.json({ code: "insist", message: "no Mac has run 0.1.8" }, { status: 409 });
+    fireEvent.click(give());
+    expect(await screen.findByRole("alert")).toHaveTextContent("Not ordered yet: no Mac has run 0.1.8.");
+    expect(toasted.error).not.toHaveBeenCalled();
+    // Another order needs its own word.
+    write(/^Of 100 Macs/, "50");
+    expect(screen.queryByRole("alert")).toBeNull();
+    fireEvent.click(give());
+    await screen.findByRole("alert");
+    fireEvent.click(screen.getByRole("checkbox", { name: "Name Mac 1 in the order" }));
+    expect(screen.queryByRole("alert")).toBeNull();
+    fireEvent.click(give());
+    await screen.findByRole("alert");
+    answer = () => Response.json({ machines: 2 });
+    fireEvent.click(screen.getByRole("button", { name: "Do it all the same" }));
+    await waitFor(() => expect(toasted.success).toHaveBeenCalled());
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(sent.map((body) => (body as { insist?: boolean }).insist)).toEqual([undefined, undefined, undefined, true]);
+    expect(sent[3]).toMatchObject({ share: 50, machines: [mac(2).provider_id, mac(1).provider_id] });
   });
 
   it("stops an order with a reason, and says when nothing has changed", async () => {

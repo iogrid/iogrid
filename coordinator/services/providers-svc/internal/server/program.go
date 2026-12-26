@@ -27,6 +27,13 @@ import (
 // three minutes. One that has not after this time does not obey, and loses its orders.
 const cutAfter = 10 * time.Minute
 
+// tried: when a version has run so long, it has shown that it works. The Mac itself takes ten
+// minutes at most for that.
+const tried = 15 * time.Minute
+
+// firstShare: so many of 100 Macs get a version before the others.
+const firstShare = 10
+
 // silentAfter: a machine speaks once a minute.
 const silentAfter = 5 * time.Minute
 
@@ -55,40 +62,70 @@ func inForce(orders []store.ProgramOrder) []store.ProgramOrder {
 	return slices.DeleteFunc(out, func(o store.ProgramOrder) bool { return o.Share == 0 && len(o.Machines) == 0 })
 }
 
-// orderFor is what holds for a machine that has an older version: the strongest way, and in it the
-// highest version. nil: it has what it should have.
-func orderFor(orders []store.ProgramOrder, p store.Program) *store.ProgramOrder {
-	var out *store.ProgramOrder
-	rank := func(o *store.ProgramOrder) (int, store.Version) {
-		v, _ := store.ParseVersion(o.Version)
-		return slices.Index([]string{store.WayOffer, store.WaySelf, store.WayMust}, o.Way), v
-	}
+// reaches says whether an order is for this machine, which has an older version.
+func reaches(o store.ProgramOrder, p store.Program) bool {
+	v, _ := store.ParseVersion(o.Version)
+	return v.Compare(ours(p)) > 0 && (slices.Contains(o.Machines, p.ProviderID) ||
+		place(p.ProviderID) < o.Share && (o.EverySystem || p.Platform == store.PlatformMacOS))
+}
+
+// comes says whether a version comes to a machine without another word of its owner.
+func comes(o store.ProgramOrder, p store.Program) bool {
+	return o.Way != store.WayOffer || p.Always || p.Pressed == o.Version
+}
+
+// orderFor is what holds for a machine: the highest version that comes, or else the highest that
+// its owner can have. So a repaired version reaches a machine that must have the one before. What
+// it must have stands: it gets the higher one in the time of that order. nil: it has all.
+func orderFor(orders []store.ProgramOrder, p store.Program, now time.Time) *store.ProgramOrder {
+	var out, must *store.ProgramOrder
 	for _, o := range inForce(orders) {
-		_, v := rank(&o)
-		named := slices.Contains(o.Machines, p.ProviderID)
-		if v.Compare(ours(p)) <= 0 || !named && place(p.ProviderID) >= o.Share ||
-			!named && !o.EverySystem && p.Platform != store.PlatformMacOS {
+		if !reaches(o, p) {
 			continue
 		}
-		if out != nil {
-			way, _ := rank(&o)
-			before, w := rank(out)
-			if way < before || way == before && v.Compare(w) <= 0 {
-				continue
-			}
+		if o.Way == store.WayMust && (must == nil || firmer(o, *must, now)) {
+			must = &o
 		}
-		out = &o
+		if out == nil || comes(o, p) && !comes(*out, p) || comes(o, p) == comes(*out, p) && higher(o, *out) {
+			out = &o
+		}
+	}
+	if must != nil {
+		it := *out
+		it.Way, it.At, it.Due, it.Now = must.Way, must.At, must.Due, must.Now
+		return &it
 	}
 	return out
 }
 
+func higher(a, b store.ProgramOrder) bool {
+	v, _ := store.ParseVersion(a.Version)
+	w, _ := store.ParseVersion(b.Version)
+	return v.Compare(w) > 0
+}
+
+// firmer of two orders for what a machine must have is the one that ends what runs there by now,
+// and else the one whose time comes first.
+func firmer(a, b store.ProgramOrder, now time.Time) bool {
+	ends := func(o store.ProgramOrder) bool { return o.Now && !now.Before(*o.Due) }
+	if ends(a) != ends(b) {
+		return ends(a)
+	}
+	return a.Due.Before(*b.Due)
+}
+
 // refused says whether a machine gets orders: must is the version that it has to have first, and
-// now, that it also loses those it has.
+// cut, that it also loses those it has.
 func refused(o *store.ProgramOrder, now time.Time) (must string, cut bool) {
-	if o == nil || o.Way != store.WayMust || o.Due == nil || now.Before(*o.Due) {
+	if o == nil || o.Way != store.WayMust || now.Before(*o.Due) {
 		return "", false
 	}
-	return o.Version, o.Now && now.After(o.Due.Add(cutAfter))
+	// The time may lie before the order: nobody could hear it earlier.
+	since := *o.Due
+	if o.At.After(since) {
+		since = o.At
+	}
+	return o.Version, o.Now && now.After(since.Add(cutAfter))
 }
 
 // programAnswer is for the program, which reads version, go, now, by and what.
@@ -102,13 +139,13 @@ type programAnswer struct {
 }
 
 func answerFor(orders []store.ProgramOrder, p store.Program, now time.Time) programAnswer {
-	o := orderFor(orders, p)
+	o := orderFor(orders, p, now)
 	if o == nil {
 		return programAnswer{}
 	}
 	return programAnswer{
 		Version: o.Version, Way: o.Way, What: o.What, By: o.Due,
-		Go:  o.Way != store.WayOffer || p.Always || p.Pressed == o.Version,
+		Go:  comes(*o, p),
 		Now: o.Now && o.Due != nil && !now.Before(*o.Due),
 	}
 }
@@ -198,7 +235,7 @@ func viewOf(orders []store.ProgramOrder, p store.Program, now time.Time) Machine
 	} else {
 		out.Since = &p.ChangedAt
 	}
-	order := orderFor(orders, p)
+	order := orderFor(orders, p, now)
 	if order != nil {
 		answer := answerFor(orders, p, now)
 		out.Wanted, out.Pressed = &answer, p.Pressed == order.Version
@@ -297,6 +334,41 @@ type NoOrder struct {
 
 func (e NoOrder) Error() string { return e.Why }
 
+// doubts are why an order is taken only from somebody who insists: a version goes to machines by
+// name first, then to a few of 100, then to all, and no order ends another one unseen.
+func doubts(in store.ProgramOrder, orders []store.ProgramOrder, all []store.Program, now time.Time) []string {
+	var out []string
+	runs := func(p store.Program) bool {
+		return p.Platform == store.PlatformMacOS && p.Word.Version == in.Version &&
+			now.Sub(p.SaidAt) <= silentAfter && now.Sub(p.ChangedAt) >= tried
+	}
+	few := func(o store.ProgramOrder) bool {
+		return o.Version == in.Version && o.Share > 0 && o.Share <= firstShare && now.Sub(o.At) >= tried
+	}
+	if in.Share > 0 && !slices.ContainsFunc(all, runs) {
+		out = append(out, fmt.Sprintf("no Mac has run %s for %.0f minutes yet: give it to one or a few by name first", in.Version, tried.Minutes()))
+	}
+	if in.Share > firstShare && !slices.ContainsFunc(orders, few) {
+		out = append(out, fmt.Sprintf("no share has had %s for %.0f minutes yet: give it to up to %d of 100 Macs first", in.Version, tried.Minutes(), firstShare))
+	}
+	for _, o := range inForce(orders) {
+		if o.Version != in.Version || o.Way != in.Way {
+			continue
+		}
+		lose := 0
+		for _, p := range all {
+			if reaches(o, p) && !reaches(in, p) {
+				lose++
+			}
+		}
+		if lose > 0 || in.Share < o.Share {
+			out = append(out, fmt.Sprintf("this takes the place of the order for %s, %s, that is for %d of 100 Macs and %d by name: %d machines that still need it do not get it any more",
+				o.Version, o.Way, o.Share, len(o.Machines), lose))
+		}
+	}
+	return out
+}
+
 // OrderProgram says which machines should have a version, and how, and returns how many machines
 // this order reaches. It takes the place of the order before for this version and way.
 func OrderProgram(ctx context.Context, st store.Store, released Released, in store.ProgramOrder) (int, error) {
@@ -333,6 +405,13 @@ func OrderProgram(ctx context.Context, st store.Store, released Released, in sto
 			return 0, err
 		}
 	}
+	all, err := st.Programs(ctx, "")
+	if err != nil {
+		return 0, err
+	}
+	insists := in.Insist
+	in.Insist = false
+	// Whatever is stopped, is stopped at once.
 	if !off {
 		switch there, err := released(ctx, in.Version); {
 		case err != nil:
@@ -340,18 +419,24 @@ func OrderProgram(ctx context.Context, st store.Store, released Released, in sto
 		case !there:
 			return 0, NoOrder{http.StatusConflict, "not_released", "there is no signed package of " + in.Version + " for Macs, so no machine could take it"}
 		}
+		orders, err := st.ProgramOrders(ctx)
+		if err != nil {
+			return 0, err
+		}
+		if why := doubts(in, orders, all, time.Now()); len(why) > 0 {
+			if !insists {
+				return 0, NoOrder{http.StatusConflict, "insist", strings.Join(why, "; ")}
+			}
+			in.Insist = true
+		}
 	}
 	in.By = by.String()
 	if err := st.AddProgramOrder(ctx, in); err != nil {
 		return 0, err
 	}
-	all, err := st.Programs(ctx, "")
-	if err != nil {
-		return 0, err
-	}
 	reached := 0
 	for _, p := range all {
-		if o := orderFor([]store.ProgramOrder{in}, p); o != nil {
+		if reaches(in, p) {
 			reached++
 		}
 	}
@@ -362,6 +447,8 @@ func OrderProgram(ctx context.Context, st store.Store, released Released, in sto
 //
 //	POST /internal/v1/programs/orders {"by": "<user id>", "reason": "...", "version": "0.1.8", "way": "self", "share": 10, ...}
 //	-> {"machines": 12}
+//
+// 409 "insist": the message says why we want to hear it again, with "insist": true.
 func orderProgram(st store.Store, released Released, log *slog.Logger) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var in store.ProgramOrder
@@ -379,7 +466,7 @@ func orderProgram(st store.Store, released Released, log *slog.Logger) http.Hand
 			return
 		}
 		log.InfoContext(r.Context(), "a version was ordered", slog.String("version", in.Version), slog.String("way", in.Way),
-			slog.Int("share", in.Share), slog.Int("named", len(in.Machines)), slog.Bool("now", in.Now),
+			slog.Int("share", in.Share), slog.Int("named", len(in.Machines)), slog.Bool("now", in.Now), slog.Bool("insist", in.Insist),
 			slog.String("by", in.By), slog.String("reason", in.Reason))
 		answerJSON(w, map[string]int{"machines": reached})
 	}
@@ -420,6 +507,7 @@ func mustHave(ctx context.Context, st store.Store, id string) (must string, cut 
 	if err != nil {
 		return "", false, err
 	}
-	must, cut = refused(orderFor(orders, p), time.Now())
+	now := time.Now()
+	must, cut = refused(orderFor(orders, p, now), now)
 	return must, cut, nil
 }

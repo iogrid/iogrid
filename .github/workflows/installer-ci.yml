@@ -182,6 +182,7 @@ jobs:
         run: |
           if [ "$GITHUB_REF_TYPE" = tag ]; then
             test -n "$PHONE_SHA256"
+            test -n "$IOGRID_APPLE_TEAM"
             export IOGRID_PHONE_SHA256="$PHONE_SHA256"
             export IOGRID_PHONE_URL="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/iogrid-phone-linux-arm64.tar.gz"
           fi

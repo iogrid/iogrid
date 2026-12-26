@@ -93,7 +93,7 @@ changed setting never moves an earning that exists. It is there for a refund and
 
 #### 5.1 A wallet that is connected with Ping
 
-Whoever has Ping connects its wallet without an extension of a browser, an owner on Earnings and a customer on Billing. It is **the same wallet in the same table**: the same wait, mail and undo, one wallet for
+Whoever has Ping connects its wallet without an extension of a browser, an owner on the page Earnings and a customer on the page Wallet. It is **the same wallet in the same table**: the same wait, mail and undo, one wallet for
 one account, and the payer reads its signature again. Nobody needs one: tokens are kept here without it.
 
 1. **The ask.** The page gets 32 random characters, tied to the login, good for 10 minutes and for one wallet. They stand in a link that opens Ping: a button on a phone, a code to scan on a computer. The page also gets an **id** that
@@ -196,11 +196,15 @@ that this record says of a build holds for a part: its own minutes and charge, 8
 - **A phone counts from its first picture until somebody ends it,** for the bill of the customer and for the earning alike: the 85 % are always taken from the minutes that the customer
   pays. While the machine starts, a minute for Android and two for an iPhone, and while it stops, nobody pays and nobody earns ([ADR 0004](./0004-paying-for-builds.md), section 4).
 - **Time without a line** to the phone is not charged, and so not earned, as far as it is free ([ADR 0004](./0004-paying-for-builds.md), section 4). `build-gateway` leaves it out of the minutes that it sends with a slice, and says it at the close as `idle_seconds`. A gap of which it hears only after a slice has charged it stays charged.
+- **Two prices** ([ADR 0004](./0004-paying-for-builds.md), section 5): of a phone of "My phones" the first 20 minutes of its day cost the customer 0.5 GRID each and all others 0.01 GRID. A part knows how many of its minutes were low, and
+  its owner has 85 % of what exactly these minutes cost: 0.425 GRID for one, 0.0085 GRID for the other. A phone that is open all day earns 20.57 GRID a day. Our share is the rest of each part, so both together are the charge to the last digit.
+  A part of 5 low minutes earns 0.0425 GRID. The smallest payout is for all that is due to an owner together and not for a part, so small parts wait until they are enough, and none is lost. What is saved in a phone lies with us, so its price is ours.
 - **Whose Mac:** the first charged slice fixes the Mac. A slice or a close that names another one charges nothing more and raises an alarm. Its owner is asked for once for each phone, at the first slice, and kept: when the Mac changes hands while the phone runs, the whole phone belongs to him who owned it then, and the next phone to the new one.
 - **The close** charges the rest, with the last started minute. One that says less than the slices did takes nothing back, and one that says nothing keeps what they charged.
 - **A refund treats every part like a small build of its own.** Parts that are in no payout come back: the customer gets their charge as credit, the owner loses them. A part that is in a payout or paid stays with the owner and stays charged; if an operator wants to give the customer that as well, he gives him credit, **and we bear it**.
   On the test network that is everything older than about 20 minutes, with the settings of real money everything older than a week. When every part is in a payout, the refund is refused, as for a build. A phone that still runs is closed first, with what its slices charged. One refund for a build, as before.
-- **His page shows one line for a phone**, "Still running", that grows, and says how much of it is paid. The payouts name the phone once with the minutes that are in each.
+- **His page shows one line for a phone**, "Still running", that grows, and says how much of it is paid. In the last minutes of a phone's day it may show up to 5 GRID too much for a moment: minutes of the next day are
+  held by then, and the line takes the held ones at the full price first. What is booked is right. The payouts name the phone once with the minutes that are in each.
 
 *Patterns:* a prepaid quota that is renewed (RFC 8506); settlement by the piece; idempotency by a natural key (build, part) and by a count that only grows; still one local transaction and one bounded context.
 *Rejected:* **one row that grows** (an earning that is in a payout must never change, and a row can be in one payout only). **A hold for every slice** (one phone would be a thousand builds for the customer, for the limits and for the refund). **Paying from the clock of the Mac or from its reports** (section 1).
@@ -237,6 +241,17 @@ A Mac with two phones that never stop writes about 105,000 rows in a year. They 
 His page says earned, payable (with the moment), on its way and paid, and the builds of each. Every payout stands there with its day, amount, wallet, builds and, once it is sent for good, **its transaction with a link to the public explorer of the test network**. A phone that still runs is one line that grows, not one for every slice. For the page is the only place where he can be sure to see it:
 a wallet app may receive the test token and neither list it nor send it on, and the page says so in one sentence.
 
+### One wallet with what he has bought
+
+An owner is often a customer too, and asks where all of his tokens are. So **one sum** stands at the top of every signed-in page and on the page Wallet (`/customer/billing`): the balance of the workspace, and in his own workspace also what he has earned and what has not left yet, `waiting` and `payable`. Under it stand the two parts.
+
+- What is held back, on its way to his wallet or paid is in no sum, and is said beside it.
+- What he earned is his alone. It is added in the first workspace that he owns (`own` in the website's list of workspaces) and in no other one.
+- When one of the two answers does not come there is no sum: the page says which part is missing.
+- Earned tokens do not pay for phones and builds yet, and the page says so. It asks no setting for that: as soon as `GET /v1/earnings/{owner}` has the field **`in_balance`**, the part of that workspace's balance that he has earned, the words change. What is in it is then in none of the other sums, so nothing is counted twice.
+
+The reading, the sum and the failures are in one file, `web/src/lib/wallet.tsx`.
+
 ## Books, checked every day
 
 `billing-svc` compares and raises an alarm: the earnings of every charged and not refunded hold, one for a build and one for every slice of a phone, make its charge and its minutes, and the other way round; amount and our part make the charge; every payout is the sum of its builds; no build of a taken-back earning is in a payout.
@@ -256,7 +271,7 @@ Each piece goes in alone. **F** = a test that breaks something and must see the 
 | b | `payout_wallet`: number, signature, wait, undo, mail; the page | signature of the sign-in text, of another account, used twice, too late; **F** two changes at the same time |
 | c | The run in the ledger that makes the payouts, `payout-svc` with its table, against a stand-in for the chain; its deployment, off | **F** lost answer, crash after every step, two workers, a node without past, another chain, a refused transfer, a restored database, an account closed after a payout, too little SOL |
 | d | An earning for every slice of a phone: migration 0019, the parts in `payout-svc`, the line that grows on the page | a slice repeated, late, too large; **F** a slice against a refund, a payout against a refund of parts; the move of the table while builds are closed |
-| f | The same wallet through Ping: migration 0020, `POST /api/v1/wallet-proofs`, the choice on Earnings and Billing, Disconnect | every wrong proof; **F** twenty wallets for one ask at once, the yes in two tabs, the yes of another login or browser, the answer lost, a payout to a wallet that was disconnected |
+| f | The same wallet through Ping: migration 0020, `POST /api/v1/wallet-proofs`, the choice on the pages Earnings and Wallet, Disconnect | every wrong proof; **F** twenty wallets for one ask at once, the yes in two tabs, the yes of another login or browser, the answer lost, a payout to a wallet that was disconnected |
 | e | From others: `build-gateway` sends owner and orderer with `close`, and with each renewal these two, the Mac and the minutes used so far | |
 
 ## Consequences

@@ -77,7 +77,7 @@ export function CustomerOverview() {
         <StatsCard
           label="Minutes this month"
           value={formatMinutes(totalMinutes)}
-          hint="Phones in the browser and builds. What they cost stands on the Billing page."
+          hint="Phones in the browser and builds. What they cost stands in your wallet."
         />
         {totalCostMicros > 0 ? (
           <StatsCard
@@ -131,8 +131,8 @@ export function CustomerOverview() {
         />
         <QuickLink
           href="/customer/billing"
-          label="Billing"
-          description="Your tokens, what you used, and buying more"
+          label="Wallet"
+          description="Your tokens, what came in and went out, and buying more"
         />
       </section>
     </div>

@@ -40,6 +40,7 @@ func TestMain(m *testing.M) {
 	if folder := os.Getenv("AS_DEMO_DEVICE"); folder != "" {
 		android.Data, android.Share = filepath.Join(folder, "data"), filepath.Join(folder, "share")
 		besides = os.Getenv("AS_DEMO_PROGRAMS")
+		android.AtRest /= 10 // see stayTrial
 		main()
 		os.Exit(0)
 	}
