@@ -23,10 +23,12 @@ for all, or for named ones:
 An owner can choose "always update by itself" for his Mac; then every offer is `self`.
 
 Of all that comes to a Mac the highest version counts, so a repaired one reaches the Macs that must have
-the one before; the time of the `must` stands. **No order goes to all at once by mistake:** `providers-svc`
-wants a version first on a Mac that we name, then on a few of 100, then on all, and an order that would
-end another one for machines that need it says so. It takes anything else only from somebody who insists,
-and that stays in the log. This is a brake for us, no protection from a Mac that says a wrong version.
+the one before; the time of the `must` stands. **No order goes to all at once by mistake:**
+`providers-svc` wants a version first on a Mac that we name, then on a few of 100, then on all; one that
+has failed on a Mac or that was stopped goes no further; many Macs by name count as a share; and an
+order that would end another one for machines that need it says so. It takes anything else only from
+somebody who insists, and that stays in the log. This is a brake for us, no protection from a Mac that
+says a wrong version.
 
 **We name a version and a way, never a command.** The program asks `providers-svc` at its start
 and once a minute, with the credential of its machine: `POST /api/v1/providers/{id}/program`. It
@@ -35,14 +37,15 @@ The answer says which version it should have. Nothing listens on the Mac, and no
 anything at home. A Mac that was off hears it when it is back. An older server answers 404, and
 then nothing happens. Any other refusal is no answer: the Mac goes on with the last one.
 
-**No customer is cut off** (but with `now`). First the Mac loads and checks the new version while
-its customers go on. Then it takes nothing new: no build, no phone, no traffic. When the last
-customer has ended, it changes. While phones are open for days it waits for days; after 24 hours
-the log of `providers-svc` says so, and `must` with `now` for that one Mac is our choice, never
-automatic. With `now` an open phone is saved and closed, its customer opens it on another Mac, and
-a build goes to another Mac; the program begins at the latest three minutes after it has heard that
-word. Customers of the VPN are not counted: their connection stops for the seconds of the restart
-and goes on. An image for builds that is being prepared is not waited for: that begins again.
+**No customer is cut off** (but with `now`). First the Mac loads and checks the new version while its
+customers go on. Then it takes nothing new: no build, no phone, no traffic. When the last customer has
+ended, it changes. While phones are open for days it waits for days; after 24 hours the log of
+`providers-svc` says so, and `must` with `now` for that one Mac is our choice, never automatic. With
+`now` an open phone is saved and closed, however far the new version is on that Mac, also where it does
+not come or has failed, because the server takes all away ten minutes after it: its customer opens it on
+another Mac, and a build goes to another Mac; the change begins at the latest three minutes after it
+has heard that word. Customers of the VPN are not counted: their connection stops for the seconds of the
+restart and goes on. An image for builds that is being prepared is not waited for: that begins again.
 
 While root makes the change nobody can come, also when we stop the version meanwhile. The new program
 takes its first order when it has proved itself: until then root may take it away again.
@@ -56,15 +59,16 @@ name. It takes nothing but such a line:
    `https://releases.iogrid.org/v<version>/iogrid.pkg`, loads it into a folder that only root can
    open, and checks it. A line that breaks goes on where it was. Then it looks for room again: what is
    "ready" can begin, and customers are not kept away for nothing.
-2. **install.** It looks for room and checks again, saves the old program, the icon and the files of
-   the services, and runs the installer that the new, signed program carries. So a new version can
-   bring a new service. The installer keeps every choice and switches nothing on: a service that the
-   settings do not name is off.
+2. **install.** It looks for room and checks again, saves the old program, the icon (if it is ours and
+   can be copied; the rest works without it) and the files of the services, and runs the installer that
+   the new, signed program carries. So a new version can bring a new service. The installer keeps every
+   choice and switches nothing on: a service that the settings do not name is off.
 3. **prove.** The new program has to run for a minute AND have an answer from our service that knows
    this machine, within ten minutes. While this Mac does not reach our service at all, or our service
-   says to the program that it cannot answer now (5xx or 429), the clock stands still. A new version that
-   brings our service to such an answer waits there until we have repaired our side; after an hour it
-   takes orders meanwhile.
+   says to the program that it cannot answer now (5xx or 429; our edge says it for one that hangs, after
+   25 seconds, and the program waits 30), the clock stands still. A new version that brings our service
+   to such an answer waits there until we have repaired our side; after an hour it takes orders
+   meanwhile.
 4. **go back.** Otherwise the old version is put back, and the owner and we read why. That needs no
    room on the disk: nothing is copied. A version that failed on this Mac is not tried there again,
    only a newer one.
@@ -139,6 +143,8 @@ Tests hold those of the program, the installer and the socket. A change of our t
 - **Linux and Windows** ask and show the same, and the owner gets the command to run. For "by itself"
   two things are missing there: a signature that needs no second key, because there is no Apple, and a
   service of root.
+- A version that has failed on a Mac hides a lower one that would run there, as long as it is ordered:
+  it has to be stopped.
 - While a service of the old version does not start after a way back, no other version comes to that Mac:
   what is saved of the old one is needed first. If a restart does not help, the install command does.
 - The pauses after a file that is not ours are kept by `iogridd` alone. Whoever has the account `_iogrid`

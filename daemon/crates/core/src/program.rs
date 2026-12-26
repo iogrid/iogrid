@@ -25,6 +25,8 @@ use crate::renewal::{Hold, Renewal};
 
 /// Between two looks at what root says.
 const LOOK: Duration = Duration::from_secs(5);
+/// For an answer of the service. Our edge says after 25 seconds that the service hangs.
+const ANSWER: Duration = Duration::from_secs(30);
 /// Between two questions, if nothing has changed.
 const ASK: Duration = Duration::from_secs(60);
 /// The poller may have asked for a build just before this machine began to stay free.
@@ -384,7 +386,7 @@ impl Program {
 
     /// Without an answer this machine goes on with the last one.
     async fn ask(&self, http: &reqwest::Client, url: &str, report: &Report) {
-        let question = http.post(url).json(report).timeout(Duration::from_secs(20));
+        let question = http.post(url).json(report).timeout(ANSWER);
         let answer = question.send().await;
         // No answer at all may be the fault of this version.
         self.now.lock().away = answer.as_ref().is_ok_and(|it| {
@@ -453,6 +455,10 @@ impl Program {
         }
         if matches!(next.wish, Some(Wish::Install(_))) {
             now.begun = Some(Instant::now());
+        }
+        if now.offer.as_ref().is_some_and(|it| it.now) {
+            // The service takes all away in a few minutes, however far the new version is.
+            next.hold = Hold::All;
         }
         self.renewal.hold(next.hold);
         now.held_since =
@@ -896,6 +902,50 @@ mod tests {
         assert_eq!(mac.wish(), "install 9.0.1\n");
     }
 
+    /// The service takes all away ten minutes after our "now", however far the new version is.
+    #[tokio::test]
+    async fn phones_go_at_our_now_whatever_the_new_version_does() {
+        for step in [
+            None,
+            Some(Step::Fetching),
+            Some(Step::Later),
+            Some(Step::Refused),
+            Some(Step::Failed),
+            Some(Step::Ready),
+        ] {
+            for root_is_there in [true, false] {
+                let mac = Machine::new(root_is_there).await;
+                mac.program.renewal.set_work(1, false);
+                if let Some(step) = step {
+                    mac.root_says(step, "because");
+                }
+                let answer = serde_json::json!({"version": "9.0.1", "go": true, "now": true});
+                mac.hears(200, answer).await;
+                assert!(mac.program.renewal.moves(), "{step:?} {root_is_there}");
+                assert!(mac.is_closed(), "{step:?} {root_is_there}");
+                mac.hears(200, serde_json::json!({})).await;
+                assert!(!mac.program.renewal.moves() && !mac.is_closed());
+            }
+        }
+    }
+
+    /// Our edge says 504 for a service that hangs, and the program has to hear that.
+    #[test]
+    fn it_waits_longer_for_an_answer_than_our_edge() {
+        let edge = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../infra/k8s/traefik/serverstransport-plain-calls.yaml"
+        );
+        let edge = std::fs::read_to_string(edge).unwrap();
+        let limit = edge.lines().find_map(|l| {
+            l.trim()
+                .strip_prefix("responseHeaderTimeout: \"")?
+                .strip_suffix("s\"")
+        });
+        let limit = Duration::from_secs(limit.unwrap().parse().unwrap());
+        assert!(ANSWER >= limit + Duration::from_secs(5), "{limit:?}");
+    }
+
     /// Whatever we say meanwhile, nobody may come on a Mac that root is changing.
     #[tokio::test]
     async fn nobody_comes_while_root_is_at_work() {
@@ -931,6 +981,7 @@ mod tests {
             (401, false),
             (503, true),
             (200, false),
+            (504, true),
             (429, true),
             (404, false),
         ] {

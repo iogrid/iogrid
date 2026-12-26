@@ -686,8 +686,13 @@ impl Host {
         // Every administrator can put something else there, also while this copies it.
         let icon = old.join("iogridd.app");
         if self.apps().is_dir() && !self.apps().is_symlink() {
-            self.copy(&self.apps(), &icon)?;
-            if !self.is_ours(&icon, ICON)? {
+            let copied = self.copy(&self.apps(), &icon);
+            // A file that nobody can delete is one in the copy too, also for root.
+            let mut free = self.mac.call("/usr/bin/chflags", &["-R"]);
+            free.arg("nouchg,noschg,nouappnd,nosappnd").arg(&icon);
+            let _ = heard(free, self.patience.answer);
+            // Without the icon the rest works.
+            if copied.is_err() || !self.is_ours(&icon, ICON)? {
                 remove(&icon)?;
             }
         }

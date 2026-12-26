@@ -51,6 +51,8 @@ case "$name $1" in
     if [ -d "$last" ]; then team=$(cat "$last/of"); else team=$(sed -n 's/^#of //p' "$last"); fi
     case "$*" in *"[subject.OU] = \"$team\" "*) ;; *) exit 3 ;; esac ;;
   ditto*) rm -rf "$2"; cp -Rp "$1" "$2" ;;
+  # What nobody can delete, is here what nobody can write into.
+  "chflags -R") chmod -R u+w "$last" ;;
   "launchctl print") [ -e "$root/stays-${2#system/}" ] || [ -e "$root/runs-${2#system/}" ] || exit 113 ;;
   "launchctl bootout") [ ! -e "$root/stays-${2#system/}" ] || exit 5
     rm -f "$root/runs-${2#system/}"
@@ -103,6 +105,7 @@ impl Test {
             "usr/local/iogrid-kit/codesign",
             "usr/bin/codesign",
             "usr/bin/ditto",
+            "usr/bin/chflags",
             "usr/bin/dscl",
             "usr/bin/stat",
             "bin/df",
@@ -746,6 +749,34 @@ fn root_brings_back_no_icon_of_a_stranger() {
     assert_eq!(test.read("Applications/iogridd.app/of"), "new\n");
     let shown = "launchctl kickstart -k gui/";
     assert!(!test.read("calls").contains(shown), "nothing has changed");
+}
+
+/// Every administrator can put something there that ditto does not copy.
+#[test]
+fn an_icon_that_cannot_be_copied_keeps_no_version_away() {
+    let test = Test::new();
+    test.release_well("0.1.8");
+    test.put("Applications/iogridd.app/no", "");
+    let no = test.path("Applications/iogridd.app/no");
+    fs::set_permissions(&no, fs::Permissions::from_mode(0o000)).unwrap();
+    test.wish("fetch 0.1.8");
+    assert_eq!(test.step("install 0.1.8"), (Step::Done, String::new()));
+    assert_eq!(test.runs(), "0.1.8");
+}
+
+/// Nor one of a stranger with a file that is protected from being deleted.
+#[test]
+fn an_icon_that_cannot_be_deleted_keeps_no_version_away() {
+    let test = Test::new();
+    test.release_well("0.1.8");
+    test.put("Applications/iogridd.app/of", "SOMEBODY22");
+    test.put("Applications/iogridd.app/no/file", "");
+    let no = test.path("Applications/iogridd.app/no");
+    fs::set_permissions(&no, fs::Permissions::from_mode(0o555)).unwrap();
+    test.wish("fetch 0.1.8");
+    let said = test.step("install 0.1.8");
+    fs::set_permissions(&no, fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(said, (Step::Done, String::new()));
 }
 
 /// Two bad ones in turn: each is tried once.
