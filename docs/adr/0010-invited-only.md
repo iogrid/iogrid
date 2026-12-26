@@ -138,6 +138,23 @@ A code is a one-time password that is bound to the browser that asked for it:
 - **One mail for each code.** The call to the mail service is made again when it got no
   answer, with the same idempotency key.
 
+## Asking for an invitation
+
+Who has none leaves his address, and what he wants, at `/ask`; at a thing that is not open yet
+everybody can leave it to hear of the day. `identity-svc` keeps one row for each address and wish
+in `wishes`, next to the list of the invited, and the operators read it in the console.
+
+- **An address there proves nothing.** Anybody can type any address. So nothing is mailed because
+  of a row, neither to the person nor to us, and a person decides.
+- **Everybody reads the same**, also who is invited, has an account or has asked before. The limits
+  count the caller, the mailbox and all together, and are asked before the table.
+- **To invite from there is the command, with a button:** the same function, and it mails nothing.
+  gateway-bff asks for the role of an operator and says who he is; the log has his id and no address.
+- **Whoever wants to be forgotten** is: `Delete` takes every row of his address away.
+
+*Rejected:* a mail to us for each question, as before with the link that opened the mail program.
+Nobody sees then who still waits, and a stranger could fill the mailbox.
+
 ## Considered
 
 - **A list in `web`** (the `signIn` callback of NextAuth): smaller, but `identity-svc` has
