@@ -111,7 +111,7 @@ describe("the page of a phone", () => {
   it("spends nothing for whoever only has its address", async () => {
     await show();
     expect(screen.getByRole("heading", { name: "For Ada" })).toBeVisible();
-    expect(screen.getByText("It uses tokens by the minute, until you pause it.")).toBeVisible();
+    expect(screen.getByText("It uses tokens by the minute, from the moment your phone is there until you pause it.")).toBeVisible();
     expect(opened()).toBe(0);
     await press("Open");
     expect(opened()).toBe(1);

@@ -324,7 +324,7 @@ describe("the tokens on a card", () => {
 
   it("shows the price, what there is, and how long that lasts", async () => {
     await show();
-    expect(cost()).toBe("0.5 GRID a minute while it is open. You have 100 GRID, enough for 200 minutes.");
+    expect(cost()).toBe("0.5 GRID a minute, counted from the moment your phone is there. You have 100 GRID, enough for 200 minutes.");
     expect(buys()).toBeNull();
   });
 
@@ -362,7 +362,7 @@ describe("the tokens on a card", () => {
   it("does not make up numbers when nobody knows them", async () => {
     all.credit = undefined;
     await show();
-    expect(cost()).toBe("It uses tokens by the minute while it is open.");
+    expect(cost()).toBe("It uses tokens by the minute, counted from the moment your phone is there.");
     expect(within(card()).getByRole("button", { name: "Open" })).toBeEnabled();
   });
 
@@ -499,13 +499,13 @@ describe("words", () => {
     const codes = [
       ...all("phones/phones.go", /Refusal\{Code: "([a-z_]+)"/g),
       ...all("phones/apps.go", /Refusal\{Code: "([a-z_]+)"/g),
-      ...["app_for_real_iphone", "app_wrong_processor", "app_needs_newer_android", "app_too_large", "app_gone", "no_app", "switched_off", "too_many_for_workspace"].filter((c) =>
+      ...["app_for_real_iphone", "app_wrong_processor", "app_needs_newer_android", "app_too_large", "app_gone", "no_app", "switched_off", "too_many_for_workspace", "too_many_starts"].filter((c) =>
         read("demos/demos.go").includes(`"${c}"`),
       ),
       ...["too_large", "too_much_stored", "store_full", "store_unavailable", "transfer_broke_off", "busy"].filter((c) => read("server/routes.go").includes(`"${c}"`)),
       ...["NotAnApp", "UnsafePath", "Ambiguous", "TooLarge", "Damaged"].map((n) => all("archive/archive.go", new RegExp(`\\b${n} += "([a-z_]+)"`, "g"))[0]!),
     ];
-    expect(new Set(codes).size).toBe(28);
+    expect(new Set(codes).size).toBe(29);
     expect(codes.filter((c) => why(new ApiError(422, c, "")) === unknown)).toEqual([]);
   });
 

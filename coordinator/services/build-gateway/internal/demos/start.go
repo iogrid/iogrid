@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"maps"
+	"slices"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -93,6 +95,9 @@ SELECT workspace_id, `+person+`, platform, ended_at IS NULL AND expires_at > now
 		if err := s.room(ctx, tx, workspace, who); err != nil {
 			return err
 		}
+		if err := s.freeStarts(ctx, tx, workspace, who, false); err != nil {
+			return err
+		}
 		if _, err := tx.Exec(ctx, `UPDATE build_gateway_demo_links SET starts_left = starts_left - 1 WHERE id = $1`, link); err != nil {
 			return err
 		}
@@ -131,6 +136,30 @@ SELECT count(*), GREATEST(count(*) FILTER (WHERE d.workspace_id = $1), count(*) 
 		return ErrWorkspace
 	case all >= l.Open:
 		return ErrBusy
+	}
+	return nil
+}
+
+// freeStarts refuses whoever lets machines start phones again and again and hardly has one. A phone costs from its first
+// picture on (builds.Phones), so without this he would have those machines for nothing. In 24 hours his starts may take
+// FreeStarts longer than he had phones. A start that failed before our program was there is our own fault, and does
+// not count. The visitors of his links and he himself, with the phones that he owns, have such a time each.
+func (s *Service) freeStarts(ctx context.Context, tx pgx.Tx, workspace, who string, owned bool) error {
+	var much bool
+	if err := tx.QueryRow(ctx, `
+SELECT COALESCE(GREATEST(sum(free) FILTER (WHERE workspace_id = $1), sum(free) FILTER (WHERE person = $2)) >= $4::interval, FALSE)
+  FROM (SELECT d.workspace_id, d.person, CASE
+                 WHEN d.picture_at IS NULL THEN COALESCE(d.ended_at, now()) - d.begun_at
+                 ELSE d.picture_at - d.begun_at - (COALESCE(d.ended_at, now()) - d.picture_at)
+               END AS free
+          FROM build_gateway_demos d JOIN build_gateway_demo_links l ON l.id = d.link_id
+         WHERE (d.workspace_id = $1 OR d.person = $2) AND l.owned = $3 AND d.created_at > now() - interval '1 day' AND d.begun_at IS NOT NULL
+           AND NOT (d.reason = ANY($5) OR d.device_at IS NULL AND d.reason = ANY($6))) AS starts`,
+		workspace, who, owned, s.limits.FreeStarts, slices.Collect(maps.Keys(givenBack)), []Reason{StartFailed, DeviceLost}).Scan(&much); err != nil {
+		return err
+	}
+	if much {
+		return ErrManyStarts
 	}
 	return nil
 }

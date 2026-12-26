@@ -3,7 +3,6 @@ package builds
 import (
 	"context"
 	"fmt"
-	"time"
 
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/credit"
 )
@@ -47,11 +46,11 @@ func (s *Service) Balance(ctx context.Context, workspaceID string) (Balance, err
 	var used credit.Amount
 	now := s.now()
 	for _, b := range open {
-		away, err := s.awayFor(ctx, b, now)
+		c, err := s.counts(ctx, b, now)
 		if err != nil {
 			return Balance{}, err
 		}
-		used += b.used(now, away)
+		used += b.used(c)
 	}
 	used = min(used, account.Reserved) // a charge that was booked in between
 	return Balance{
@@ -60,18 +59,15 @@ func (s *Service) Balance(ctx context.Context, workspaceID string) (Balance, err
 	}, nil
 }
 
-// used is what an open hold is charged if b ends now, or for b as it ended. That is never less than
+// used is what an open hold is charged if b ends now, or for b as it ended, for the time that counts. That is never less than
 // what the slices of a phone have charged, and nothing more on somebody's own Mac.
-func (b *Build) used(now time.Time, away time.Duration) credit.Amount {
+func (b *Build) used(c *counted) credit.Amount {
 	if !b.HoldsCredit() {
 		return 0
 	}
 	minutes := b.Hold.EarnedMinutes
-	if b.StartedAt != nil && !b.onOwnMac() && (b.Hold.End == "" || b.Hold.End == EndCharged) {
-		if b.FinishedAt != nil {
-			now = *b.FinishedAt
-		}
-		minutes = max(minutes, min(startedMinutes(now.Sub(*b.StartedAt)-away), b.Hold.ReservedMinutes))
+	if c != nil && !b.onOwnMac() && (b.Hold.End == "" || b.Hold.End == EndCharged) {
+		minutes = max(minutes, min(startedMinutes(c.ran()), b.Hold.ReservedMinutes))
 	}
 	return b.Hold.Price * credit.Amount(minutes)
 }

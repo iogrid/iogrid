@@ -125,7 +125,7 @@ export function OwnPhone({ buildUrl, id, workspace }: { buildUrl: string; id: st
           <Cover app={name} title={<h1 className={NAME}>{name}</h1>}>
             <div className="mt-auto">
               <p id="cost" className="text-balance text-center text-sm text-muted-foreground">
-                It uses tokens by the minute, until you pause it.
+                It uses tokens by the minute, from the moment your phone is there until you pause it.
               </p>
               <Button size="lg" className="mt-4 h-14 w-full rounded-2xl text-lg" aria-describedby="cost" onClick={() => void open()}>
                 Open

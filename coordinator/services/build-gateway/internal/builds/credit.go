@@ -193,7 +193,7 @@ func (s *Service) mayStart(ctx context.Context, b *Build) error {
 func (s *Service) settle(ctx context.Context, b *Build) {
 	ctx, cancel := context.WithTimeout(ctx, settleRetry)
 	defer cancel()
-	b, err := s.countAway(ctx, b)
+	b, err := s.countPhone(ctx, b)
 	if err != nil {
 		s.logger.Warn("build not settled yet, will be tried again", slog.String("build_id", b.ID), slog.String("error", err.Error()))
 		return
@@ -231,27 +231,30 @@ func (s *Service) settle(ctx context.Context, b *Build) {
 	}
 }
 
-// countAway takes down how long nobody could use a phone that has ended, before anybody is told what
-// it ran. It may be known better later, but it is not said again.
-func (s *Service) countAway(ctx context.Context, b *Build) (*Build, error) {
-	if !b.HoldsCredit() || !b.endless() || b.StartedAt == nil || b.FinishedAt == nil || b.Hold.AwaySeconds != nil {
+// countPhone takes down which time of a phone that has ended is paid, before anybody is told what
+// it ran. It may be known better later, but it is not said again. One that never showed a picture is free.
+func (s *Service) countPhone(ctx context.Context, b *Build) (*Build, error) {
+	if b.Hold == nil || !b.endless() || b.StartedAt == nil || b.FinishedAt == nil || b.Hold.AwaySeconds != nil {
 		return b, nil
 	}
-	away, err := s.awayFor(ctx, b, *b.FinishedAt)
+	c, err := s.counts(ctx, b, *b.FinishedAt)
 	if err != nil {
 		return b, err
 	}
-	seconds := int(away / time.Second)
-	counted, err := s.store.Update(ctx, b.ID, func(curr *Build) error {
-		if curr.Hold.AwaySeconds == nil {
-			curr.Hold.AwaySeconds = &seconds
+	stored, err := s.store.Update(ctx, b.ID, func(curr *Build) error {
+		switch {
+		case curr.Hold.AwaySeconds != nil: // another pod was first
+		case c != nil:
+			curr.Hold.CountsFrom, curr.Hold.CountsUntil, curr.Hold.AwaySeconds = &c.from, &c.until, new(int(c.away/time.Second))
+		case curr.Hold.End == EndCharged || curr.Hold.End == EndOwn:
+			curr.Hold.End = EndFree
 		}
 		return nil
 	})
 	if err != nil {
-		return b, fmt.Errorf("the time without a line: %w", err)
+		return b, fmt.Errorf("the time of a phone: %w", err)
 	}
-	return counted, nil
+	return stored, nil
 }
 
 // nameOwner finds out whose Mac ran b, because he is paid from its charge. Whoever uses his own
@@ -309,15 +312,13 @@ func (b *Build) orderedBy(owner string) bool {
 func (s *Service) closeHold(ctx context.Context, b *Build) (*credit.Hold, error) {
 	var run *credit.Run
 	if b.Hold.End == EndCharged {
-		run = &credit.Run{Started: *b.StartedAt, Finished: *b.FinishedAt, ProviderID: b.ProviderID,
+		c, err := s.counts(ctx, b, *b.FinishedAt)
+		if err != nil {
+			return nil, err
+		}
+		run = &credit.Run{Started: c.from, Finished: c.until, IdleSeconds: int(c.away / time.Second), ProviderID: b.ProviderID,
 			OwnerID: b.Hold.Owner, OrderedBy: b.SubmittedByUserID}
-		if run.Finished.Before(run.Started) {
-			run.Finished = run.Started
-		}
-		if b.Hold.AwaySeconds != nil {
-			run.IdleSeconds = *b.Hold.AwaySeconds
-		}
-		if err := s.lastSlice(ctx, b, startedMinutes(run.Finished.Sub(run.Started)-time.Duration(run.IdleSeconds)*time.Second)); err != nil {
+		if err := s.lastSlice(ctx, b, startedMinutes(c.ran())); err != nil {
 			return nil, err
 		}
 	}

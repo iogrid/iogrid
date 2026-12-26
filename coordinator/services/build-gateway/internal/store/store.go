@@ -178,7 +178,7 @@ func (s *InMemory) AwayBefore(_ context.Context, workspaceID string, from, to ti
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	for _, b := range s.items {
-		if b.WorkspaceID == workspaceID && b.FinishedAt != nil && b.FinishedAt.After(from) && !b.FinishedAt.After(to) && b.Hold != nil && b.Hold.AwaySeconds != nil {
+		if b.WorkspaceID == workspaceID && b.FinishedAt != nil && b.FinishedAt.After(from) && !b.FinishedAt.After(to) && b.Hold != nil && b.Hold.AwaySeconds != nil && b.Hold.End != builds.EndOwn {
 			sum += time.Duration(*b.Hold.AwaySeconds) * time.Second
 		}
 	}

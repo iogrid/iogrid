@@ -201,6 +201,7 @@ All are settings. In one transaction under one lock, so two starts do not both g
 | starts in a row without a picture, on a Mac | 3, then the link has ended | `410 app_does_not_start` |
 | open demos per link | 1 | `409 already_running` |
 | open demos per workspace, and per person who made their links | 2 | `429 too_many_for_workspace` |
+| what the starts of a workspace, and of a person, may take in 24 hours beyond the time that they had phones; a start is free | an hour | `429 too_many_starts` |
 | open demos in all, those that wait included | 20 | `503 busy` |
 | **orders of demos at a time** | 1 | the visitor waits in the line and sees his place among the visitors |
 | orders of demos while one Mac is connected | behind every build that waits (`workloads-svc`) | the visitor reads how many builds are before him |

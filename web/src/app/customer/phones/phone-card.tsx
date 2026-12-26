@@ -178,13 +178,13 @@ export function PhoneCard({ workspace, phone, credit, isNew, onChanged }: Props)
 
 /** What it costs, what there is, and where to get more before it is too late. */
 function Cost({ tokens, credit, workspace, runs }: { tokens: ReturnType<typeof lasts>; credit?: PhoneCredit; workspace: string; runs: boolean }) {
-  if (!tokens || !credit) return <>It uses tokens by the minute while it is open.{runs && GOES_ON}</>;
+  if (!tokens || !credit) return <>It uses tokens by the minute, {COUNTS}.{runs && GOES_ON}</>;
   const price = `${formatGrid(tokens.price)} a minute`;
   if (credit.frozen) return <>{price}. Your tokens cannot be used right now. Write to us, and we tell you why.</>;
   const have = tokens.minutes > 0n ? `You have ${formatGrid(credit.balance)}, enough for ${minutes(tokens.minutes)}.` : "You have no tokens left.";
   return (
     <>
-      {price} while it is open. {have}
+      {price}, {COUNTS}. {have}
       {runs && GOES_ON}
       {tokens.little && (runs || !tokens.none) && (
         <>
@@ -197,6 +197,7 @@ function Cost({ tokens, credit, workspace, runs }: { tokens: ReturnType<typeof l
     </>
   );
 }
+const COUNTS = "counted from the moment your phone is there";
 const GOES_ON = " It goes on until you pause it, also when you close its window.";
 
 function Rename({ name, busy, onName, onClose }: { name: string; busy: boolean; onName(to: string): void; onClose(): void }) {

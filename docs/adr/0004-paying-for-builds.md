@@ -89,6 +89,19 @@ the slice is never visible as a limit.
 - **Once:** each slice has a number, and `billing-svc` answers a repeated one with the hold as it stands. `minutes` in the call is
   what the hold covers in all, so a lost answer adds nothing twice. A number that is left out is refused.
 - **Few rows:** the hold grows. The ledger has two entries for a phone, `reserve` and `close`, however long it ran.
+- **It counts from the moment in which the phone is there** (26 December 2026), and not from the begin of its machine: a customer paid two minutes for 38 seconds,
+  because an Android phone takes a minute to start and an iPhone two. *There* is its first picture (`picture_at`), the first thing that a visitor sees. The hello of
+  our program in the machine comes before the phone starts, so it says nothing about that. It counts until somebody ends the phone, not until its machine has
+  stopped. The slices, the end of the credit, `max_minutes`, the balance, the charge, the usage page and what the owner of the Mac earns take this one time from
+  one function (`counts`), so no two of them differ. At the end it is stored once and said again as it is. A phone that never shows a picture costs nothing. One
+  whose Mac is lost before that is started by the next Mac, free as well; after it the phone is over, and the next opening is a new start. The 10 minutes are held
+  from the order on, so a start without credit is still refused, and the first slice is asked for 5 minutes after the picture. A build works from its first second,
+  so for builds nothing changes.
+  *A free start is no way to a free Mac:* the place, the held credit and the 15 minutes for a start limit one phone, and nothing limited how often. So in
+  24 hours the starts of a workspace, and of a person, may take an hour longer than they had phones (`429 too_many_starts`). Starts that failed before our program
+  was there are our own fault and do not count. Visitors of links have such an hour of their own: a stranger with a link must not shut its maker out of his phones.
+  *Rejected:* the hello of our program (it costs him the start); a price for a start (nobody asks for one, and the owner of the Mac would earn with slow starts);
+  a number of starts a day (it hits who uses many phones for real); a free minute or two (a guess, and wrong for each platform).
 - **What a slice charges:** the full minutes until then, for the owner of the Mac earns them while the phone runs
   ([ADR 0009, section 10](./0009-providers-earn.md#10-a-phone-that-runs-for-days-an-earning-for-every-slice)). The end charges the
   rest, so that all together are the started minutes of section 5.
@@ -98,7 +111,7 @@ the slice is never visible as a limit.
   fault of our own service is neither. Then it ends with `interrupted`. Its minutes are booked with the next slice or at the end, so at
   risk is only what there is no credit for by then, at most 720 GRID a phone. A **new** phone without an answer is refused, as any order.
 - **On the customer's own Mac** a phone costs nothing ([ADR 0009](./0009-providers-earn.md)), so it holds nothing either: its first slice,
-  about 5 minutes after its begin, closes the hold with nothing. From then on it takes no slices and cannot run out of credit.
+  about 5 minutes after its first picture, closes the hold with nothing. From then on it takes no slices and cannot run out of credit.
 - **Frozen, or the key revoked:** the next slice is refused, so the phone ends within about 5 minutes.
 - **Without a line:** a phone runs on when its machine has no connection ([ADR 0006](./0006-demo-in-the-browser.md), section 13), and
   nobody can use it then. That time costs nothing, **up to 20 minutes and a twentieth of the time that the phone runs, all its gaps

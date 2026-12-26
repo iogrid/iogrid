@@ -73,6 +73,8 @@ type restartEnv struct {
 	meter *metering.InMemory
 	// away is what the demos say about the time in which nobody could use a phone.
 	away func(from, to time.Time) (time.Duration, error)
+	// shown is what they say about when it was there for whoever opened it. Without it, that is at once.
+	shown func() (from, until *time.Time)
 	// Called once, just before or after workloads-svc gets the next such call.
 	beforeSubmit, afterSubmit, beforeLookup, afterCancel func()
 	cancelErr                                            error
@@ -165,10 +167,29 @@ func (e *restartEnv) gateway() *builds.Service {
 		Webhooks: webhook.NewRecorder(), Metering: e.meter, Credit: e.credit, Owner: e.owner, Now: e.clock.Now,
 		Sealer: testSealer, Limits: e.limits, Android: e.android,
 	})
-	if e.away != nil {
-		s.NoLine(func(_ context.Context, _ string, from, to time.Time) (time.Duration, error) { return e.away(from, to) })
-	}
+	s.AskAboutPhones(restartPhones{e})
 	return s
+}
+
+type restartPhones struct{ e *restartEnv }
+
+func (p restartPhones) Shown(ctx context.Context, id string) (from, until *time.Time, err error) {
+	if p.e.shown != nil {
+		from, until = p.e.shown()
+		return from, until, nil
+	}
+	b, err := p.e.store.GetByIDInternal(ctx, id)
+	if err != nil {
+		return nil, nil, err
+	}
+	return b.StartedAt, nil, nil
+}
+
+func (p restartPhones) Away(_ context.Context, _ string, from, to time.Time) (time.Duration, error) {
+	if p.e.away == nil {
+		return 0, nil
+	}
+	return p.e.away(from, to)
 }
 
 const queuedID = "0123456789abcdef0123456789abcdef"

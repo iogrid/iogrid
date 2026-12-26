@@ -13,11 +13,14 @@ import (
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/credit/credittest"
 )
 
-// since makes the machine of an order run for d already.
+// machine is how long that of a phone runs before anybody sees the phone.
+const machine = 62 * time.Second
+
+// since lets whoever opened the phone of an order have it for d already.
 func (e *env) since(order string, d time.Duration) {
 	e.t.Helper()
-	e.sql(`UPDATE build_gateway_builds SET record = jsonb_set(record, '{started_at}', to_jsonb(now() - $2::interval)) WHERE id = $1`,
-		order, fmt.Sprintf("%d milliseconds", d.Milliseconds()))
+	e.sql(`UPDATE build_gateway_demos SET picture_at = now() - $2::interval WHERE order_id = $1 AND picture_at IS NOT NULL`, order, d)
+	e.sql(`UPDATE build_gateway_builds SET record = jsonb_set(record, '{started_at}', to_jsonb(now() - $2::interval)) WHERE id = $1`, order, d+machine)
 }
 
 // asked moves the moments of the last question to billing-svc back by d.
@@ -200,8 +203,8 @@ func TestPay_NobodyCame(t *testing.T) {
 			if c.begins {
 				e.begins(d)
 				epoch := e.shows(d)
-				e.since(order, 4*time.Minute+50*time.Second)
 				e.ago(d.ID, 5*time.Minute+10*time.Second)
+				e.since(order, 4*time.Minute+50*time.Second)
 				e.hold(d.ID, HoldRequest{Relay: "a:1", Epoch: epoch, Device: true, Picture: true})
 			} else {
 				e.ago(d.ID, 5*time.Minute+10*time.Second)
@@ -434,8 +437,8 @@ func TestPay_BothAway(t *testing.T) {
 			e.owner = "the owner of the Mac" // so there are slices
 			e.since(order, 4*time.Minute)
 			e.round()
-			e.since(order, 4*time.Minute+c.away)
 			e.ago(d.ID, c.away)
+			e.since(order, 4*time.Minute+c.away)
 			e.limits.settle = 0 // the two minutes of the real one
 			for range 3 {
 				e.round()
@@ -469,8 +472,8 @@ func TestPay_NoPod(t *testing.T) {
 			d, _, order := e.payable(c.credit, c.most)
 			e.since(order, 4*time.Minute)
 			e.round()
-			e.since(order, 22*time.Minute) // 4 of them it could be used
 			e.ago(d.ID, 18*time.Minute)
+			e.since(order, 22*time.Minute) // 4 of them it could be used
 			for range 2 {
 				e.round()
 			}
@@ -492,8 +495,8 @@ func TestPay_APodThatCouldNotSayIt(t *testing.T) {
 	renew := func(gaps ...Gap) {
 		e.hold(d.ID, HoldRequest{Relay: "a:1", Epoch: epoch, Device: true, Picture: true, Gaps: gaps})
 	}
-	e.since(order, 14*time.Minute)
 	e.ago(d.ID, 10*time.Minute)
+	e.since(order, 14*time.Minute)
 	e.limits.settle = time.Hour
 	e.round()
 	e.hasGaps(d, "we have just started, and no pod could say anything yet")

@@ -213,7 +213,7 @@ for (const on of ["computer", "mobile", "iphone"] as const) {
     expect(store.got).toEqual([{ url: `/v1/phones/apps/${id(900)}`, permit: "Bearer a.permit", bytes: 24 << 20 }]);
     const open = card(page).getByRole("button", { name: "Open", exact: true });
     await expect(open).toBeFocused();
-    await expect(card(page)).toContainText("0.5 GRID a minute while it is open. You have 100 GRID, enough for 200 minutes.");
+    await expect(card(page)).toContainText("0.5 GRID a minute, counted from the moment your phone is there. You have 100 GRID, enough for 200 minutes.");
     await accessible(page, "the page with a phone");
     await keep(page, `${on}-4-phone`);
 
