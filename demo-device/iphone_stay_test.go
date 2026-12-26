@@ -33,9 +33,9 @@ type visitOnMac struct {
 // newIPhones is the service, with short times for iPhones, too.
 func newIPhones(t *testing.T) *depot.Service {
 	quickly(t)
-	leave, short, long, down := toLeave, shortStand, longStand, toWriteDown
+	leave, short, long, down, end := toLeave, shortStand, longStand, toWriteDown, atTheEnd
 	toLeave = 0
-	t.Cleanup(func() { toLeave, shortStand, longStand, toWriteDown = leave, short, long, down })
+	t.Cleanup(func() { toLeave, shortStand, longStand, toWriteDown, atTheEnd = leave, short, long, down, end })
 	t.Setenv("STAND_IN_GROUPS", "group.shop")
 	return newPhones(t)
 }
@@ -145,7 +145,7 @@ func TestIPhoneStays(t *testing.T) {
 	first.has("letters: typed at last")
 	first.ends(`{"last_save":1}`)
 	first.has("xcrun simctl boot", "xcrun simctl get_app_container SEVENTEEN com.example.shop data", "xcrun simctl launch --terminate-running-process SEVENTEEN com.example.shop",
-		"letters: typed", "xcrun simctl launch SEVENTEEN "+safari, "xcrun simctl shutdown SEVENTEEN")
+		"letters: typed", "xcrun simctl launch SEVENTEEN "+safari, "xcrun simctl terminate SEVENTEEN com.example.shop", "xcrun simctl shutdown SEVENTEEN")
 	v := service.Versions()[0]
 	if v.Recipe != "iphone-1" || v.System != "26.5" || bytes.Contains(v.Package, []byte("typed")) {
 		t.Errorf("the version: %s %s", v.Recipe, v.System)
@@ -190,9 +190,16 @@ func TestIPhoneStays(t *testing.T) {
 			}
 		}
 	}
+	// He changes a setting and closes the phone at once.
 	third := opensIPhone(t, service).opened()
 	third.same(was)
+	must(t, third.sets("made-at-last"))
 	third.ends(`{"last_save":1}`)
+	fourth := opensIPhone(t, service).opened()
+	if is := fourth.same(was); is.setting != "made-at-last" {
+		t.Errorf("the setting that was made before the end is lost: %s", is.all)
+	}
+	fourth.end()
 }
 
 // inside lists what is in a package, each file with what it holds.
@@ -238,6 +245,17 @@ func TestIPhoneInUse(t *testing.T) {
 		t.Fatalf("no %s in the package: %q", name, all)
 		return 0
 	}
+	stood := make(chan bool, 1)
+	go func() { // is there a moment in which all of them stand still?
+		for end := time.Now().Add(20 * time.Second); time.Now().Before(end); time.Sleep(time.Millisecond) {
+			its, _ := o.ofPhone()
+			if len(its) > 4 && !slices.ContainsFunc(its, func(one process) bool { return stateOf(one.pid) != "T" }) {
+				stood <- true
+				return
+			}
+		}
+		stood <- false
+	}()
 	for i := range 3 {
 		o.send(`{"t":"touch","phase":"down","x":0.5,"y":0.25,"id":0}`)
 		for end := time.Now().Add(10 * time.Second); len(service.Versions()) == i && time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
@@ -259,6 +277,9 @@ func TestIPhoneInUse(t *testing.T) {
 		if n, _ := strconv.Atoi(string(now)); n <= a {
 			t.Errorf("the phone does not go on: %d after %d", n, a)
 		}
+	}
+	if !<-stood {
+		t.Error("they never stood still, all at once")
 	}
 	its, others := o.ofPhone()
 	if len(its) < 6 || len(others) != 2 {
@@ -328,7 +349,7 @@ func TestIPhoneStopSignal(t *testing.T) {
 func TestIPhoneSlowSettings(t *testing.T) {
 	service := newIPhones(t)
 	service.Every = 1
-	toWriteDown = 100 * time.Millisecond
+	toWriteDown, atTheEnd = 100*time.Millisecond, 200*time.Millisecond
 	t.Setenv("STAND_IN_SETTINGS", "slow")
 	o := opensIPhone(t, service).opened()
 	o.send(`{"t":"touch","phase":"down","x":0.5,"y":0.25,"id":0}`)
@@ -339,6 +360,9 @@ func TestIPhoneSlowSettings(t *testing.T) {
 		t.Errorf("%d versions", len(service.Versions()))
 	}
 	o.ends(`{"last_save":2}`)
+	if strings.Count(o.log.String(), said) != 2 || o.times("xcrun simctl shutdown") != 1 {
+		t.Error("nobody says that the end may lack settings, or the phone does not end")
+	}
 }
 
 // Whoever plays does not wait for a copy that needs too long. The next one gets more time, and at last there is only the save at the end.
