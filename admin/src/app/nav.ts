@@ -15,6 +15,7 @@ export const ADMIN_NAV: AdminNavItem[] = [
   { href: "/", label: "Overview" },
   { href: "/providers", label: "Providers" },
   { href: "/asked", label: "Who asked" },
+  { href: "/versions", label: "Versions" },
   { href: "/credit", label: "Credit" },
   { href: "/abuse", label: "Abuse rules" },
 ];

@@ -43,6 +43,9 @@ type providerDashboard struct {
 	Macs map[string]macSays `json:"macs"`
 	// Running is what runs on all of his Macs now. null: build-gateway did not answer.
 	Running []running `json:"running"`
+	// Programs has the version of iogridd on each of his machines, and the one that is wanted
+	// there, by its id. null: providers-svc did not answer.
+	Programs map[string]json.RawMessage `json:"programs"`
 }
 
 // providerSchedule mirrors the JSON envelope returned by GET
@@ -123,6 +126,7 @@ func (a *API) GetProviderDashboard(w http.ResponseWriter, r *http.Request) {
 		events   *providersv1.ListAuditEventsResponse
 		macs     map[string]macSays
 		runs     []running
+		programs map[string]json.RawMessage
 	)
 	g.Go(func() error {
 		macs = a.macsOf(ctx, claims.UserID().String())
@@ -130,6 +134,10 @@ func (a *API) GetProviderDashboard(w http.ResponseWriter, r *http.Request) {
 	})
 	g.Go(func() error {
 		runs = a.runningOn(ctx, claims.UserID().String(), owned)
+		return nil
+	})
+	g.Go(func() error {
+		programs = a.programsOf(ctx, claims.UserID().String())
 		return nil
 	})
 	g.Go(func() error {
@@ -177,7 +185,7 @@ func (a *API) GetProviderDashboard(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "internal", "failed to encode dashboard")
 		return
 	}
-	out.Macs, out.Running = macs, runs
+	out.Macs, out.Running, out.Programs = macs, runs, programs
 	writeJSON(w, http.StatusOK, out)
 }
 

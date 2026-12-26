@@ -4,7 +4,8 @@
 #   first time   the command with your code, from https://iogrid.org/onboard:
 #                  curl -fsSL https://iogrid.org/install/mac   | IOGRID_PAIR_CODE=<code> sh
 #                  curl -fsSL https://iogrid.org/install/linux | IOGRID_PAIR_CODE=<code> sh
-#   update       the same command without the code
+#   update       the same command without the code. On a Mac a new version comes by itself
+#                (docs/adr/0012)
 #
 # Run it as yourself. It calls sudo for the steps that need root, so that the code is
 # on no command line and not in the environment of root. Where there is no sudo, root
@@ -72,10 +73,14 @@ SERVICE_USER=iogrid
 # macOS: the service, and a second one that starts virtual machines for it. macOS gives
 # those the keys of their hardware only if launchd itself has started them. The third one is
 # root: it fetches the tools for them when the owner says yes later, in his browser. The same
-# names are in daemon/crates/platform-mac/src/service.rs.
+# names are in daemon/crates/platform-mac/src.
 LABEL=org.iogrid.daemon
 VM_HOST=org.iogrid.vm-host
 TOOLS_HOST=org.iogrid.tools
+# The fourth one, root too, gets new versions of the program and puts them in.
+UPDATE_HOST=org.iogrid.update
+# 1: that one has started this script.
+BY_ITSELF=0
 DAEMONS=/Library/LaunchDaemons
 # Everybody sees it: the socket for 'iogridd status' and 'iogridd pause', and who has
 # installed this and may use them.
@@ -86,7 +91,7 @@ TOOLS=/usr/local/libexec/iogrid
 # person, as those of Homebrew do: what is in there would run in the account of the service.
 MAC_PATH=$TOOLS:/usr/bin:/bin:/usr/sbin:/sbin
 # All that iogridd may have in its state folder. The same names are in service.rs.
-STATE_NAMES='config.toml connect.json cert.pem key.pem bearer.txt wg.key signing.key provider_id adopted-from paused run ios-builds iogridd.log vm.sock ios-image tart tart-incoming Library .CFUserTextEncoding'
+STATE_NAMES='config.toml connect.json cert.pem key.pem bearer.txt wg.key signing.key provider_id adopted-from paused run ios-builds iogridd.log vm.sock update-wanted ios-image tart tart-incoming Library .CFUserTextEncoding'
 
 # Nobody may be reading any more (ssh is gone, "| tee" was stopped): go on. In a shell
 # of its own, because the sh of macOS (bash 3.2) keeps a line that it could not write,
@@ -149,6 +154,7 @@ look_around() {
         DELETE_ACCOUNT="sudo dscl . -delete /Users/$SERVICE_USER; sudo dscl . -delete /Groups/$SERVICE_USER"
         PROGRAM=${IOGRID_BIN_DIR:-/usr/local/iogrid}/iogridd
         LOG=/private/var/log/iogrid/iogridd.log
+        UPDATER=$(dirname "$PROGRAM")/iogrid-update
         COPIES=/private/var/root
         # shellcheck disable=SC2016 # expanded by the shell that answers
         WHOSE='stat -f "%u %Lp" "$1" 2>/dev/null'
@@ -568,6 +574,7 @@ check_service() {
         [ -z "${IOGRID_STATE_DIR:-}" ] || repair="Leave IOGRID_STATE_DIR out, or name a folder below one that only root can change. Or repair it"
         check_above "$STATE" "$repair"
         check_account
+        if [ "$BY_ITSELF" = 0 ] && [ -n "$(job_pid "$DAEMONS/$UPDATE_HOST.plist")" ]; then not_two; fi
         return 0
     fi
     [ "$SYSTEM" = 1 ] || return 0
@@ -738,6 +745,7 @@ and has no value today. Before you say yes:
   - First the Mac prepares itself, for an hour or more. It gets orders only while it is
     awake.
   - Private apps and phones come only after ioGrid has checked this Mac.
+  - ioGrid keeps itself up to date on this Mac. An update never switches anything on.
   - Two tools are installed for it, Tart and Softnet. Softnet, which keeps the
     builds away from your home network, gets administrator rights.
 
@@ -1235,8 +1243,10 @@ fetch() {
     version=$(as_user "$PERSON" "$NEW" version 2>&1) \
         || die 2 "The program does not run on this system. Nothing was changed. It says: $version"
     say "Got $version"
-    # Up to 0.1.6 it does not know the service of root that gets the tools.
-    if [ "$OS" = darwin ] && as_user "$PERSON" "$NEW" tools-host --help >/dev/null 2>&1; then KNOWS_TOOLS=1; fi
+    [ "$OS" = darwin ] || return 0
+    # Up to 0.1.6 it does not know the two services of root.
+    if as_user "$PERSON" "$NEW" tools-host --help >/dev/null 2>&1; then KNOWS_TOOLS=1; fi
+    if as_user "$PERSON" "$NEW" update-host --help >/dev/null 2>&1; then KNOWS_UPDATES=1; fi
 }
 
 # ---------------------------------------------------------------------------
@@ -1710,6 +1720,39 @@ tools_host() {
 $(for_each_connection tools.sock)"
 }
 
+# The job of root that gets new versions. It starts with the Mac, to finish what a power cut has
+# left, and when iogridd writes into that file which version it wants. Its program is that of
+# the version that runs, under a name of its own: so it is there when a new one does not start,
+# and stop_processes leaves it alone.
+update_host() {
+    launchd_file "$UPDATE_HOST" "  <key>ProgramArguments</key>
+  <array>
+    <string>$UPDATER</string>
+    <string>update-host</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>IOGRID_STATE_DIR</key><string>$STATE</string>
+  </dict>
+  <key>RunAtLoad</key><true/>
+  <key>WatchPaths</key>
+  <array>
+    <string>$STATE/update-wanted</string>
+  </array>
+  <key>StartInterval</key><integer>600</integer>
+  <key>StandardOutPath</key><string>$LOG</string>
+  <key>StandardErrorPath</key><string>$LOG</string>"
+}
+
+# The program under its second name.
+put_updater() {
+    as_root rm -f "$UPDATER.new"
+    as_root ln "$PROGRAM" "$UPDATER.new"
+    as_root mv -f "$UPDATER.new" "$UPDATER"
+    # mv leaves both names when they are one file already.
+    as_root rm -f "$UPDATER.new"
+}
+
 for_each_connection() {
     cat <<EOF
   <key>inetdCompatibility</key>
@@ -1734,6 +1777,8 @@ service_files() {
         echo "$DAEMONS/$LABEL.plist"
         echo "$DAEMONS/$VM_HOST.plist"
         echo "$DAEMONS/$TOOLS_HOST.plist"
+        # It cannot stop the one that has started it.
+        [ "$BY_ITSELF" = 1 ] || echo "$DAEMONS/$UPDATE_HOST.plist"
         old_service_files
     elif [ "$SYSTEM" = 1 ]; then
         echo "$SYSTEM_UNIT"
@@ -1769,7 +1814,11 @@ as_owner_of() {
         *) as_root "$@" ;;
     esac
 }
-write_file() { as_owner_of "$1" tee "$1" >/dev/null; }
+# Beside it first: a full disk or a power cut leaves the one that was there.
+# shellcheck disable=SC2016 # expanded by the shell that writes
+write_file() {
+    as_owner_of "$1" sh -c 'cat >"$1.new" && mv -f "$1.new" "$1" || { rm -f "$1.new"; exit 1; }' - "$1"
+}
 remove_file() { [ ! -f "$1" ] || as_owner_of "$1" rm -f "$1"; }
 
 # ---------------------------------------------------------------------------
@@ -1865,6 +1914,7 @@ launch_out() {
 # $COPY. This changes nothing, so somebody who presses Ctrl-C here finds everything as it was.
 note_old() {
     [ -z "$(processes)" ] || RAN=1
+    if [ "$OS" = darwin ] && [ -e "$UPDATER" ]; then HAD_UPDATER=1; fi
     n=0
     # The numbers of those that are there.
     SERVICES=$(service_files | while read -r file; do
@@ -1907,6 +1957,26 @@ has() { printf '%s\n' "$1" | grep -qxF -- "$2"; }
 
 # is_as_saved <number> <service file>
 is_as_saved() { at_state cat "$COPY/service.$1" </dev/null | as_owner_of "$2" cmp -s - "$2"; }
+
+# Two that put a program there at the same time would leave half of each.
+not_two() {
+    ! see as_root -e "$(dirname "$PROGRAM")/update/journal" \
+        || die 1 "This Mac is updating itself right now. Nothing was changed. Run this again in ten minutes."
+}
+
+# macOS: the job of root may have begun while this one asked and fetched.
+stop_updates() {
+    if [ "$OS$BY_ITSELF" != darwin0 ] || [ -z "$(job_pid "$DAEMONS/$UPDATE_HOST.plist")" ]; then return 0; fi
+    not_two
+    launch_out "$DAEMONS/$UPDATE_HOST.plist"
+    # What it has started has a group of its own, so launchd leaves it.
+    as_root pkill -KILL -f "$(dirname "$PROGRAM")/update/" || true
+    if see as_root -e "$(dirname "$PROGRAM")/update/journal"; then
+        # In the last moment. It puts back what it has begun.
+        (launch "$DAEMONS/$UPDATE_HOST.plist") || true
+        not_two
+    fi
+}
 
 # Stop what runs now. note_old knows how to start it again.
 stop_old() {
@@ -1968,6 +2038,11 @@ start_new() {
             tools_host | write_file "$DAEMONS/$TOOLS_HOST.plist"
         else
             remove_file "$DAEMONS/$TOOLS_HOST.plist"
+        fi
+        if [ "$KNOWS_UPDATES" = 1 ]; then
+            update_host | write_file "$DAEMONS/$UPDATE_HOST.plist"
+        else
+            remove_file "$DAEMONS/$UPDATE_HOST.plist"
         fi
         old_service_files | while read -r file; do remove_file "$file" </dev/null; done
         launch "$DAEMONS/$VM_HOST.plist"
@@ -2107,6 +2182,7 @@ put_back() {
         launch_out "$DAEMONS/$LABEL.plist"
         launch_out "$DAEMONS/$VM_HOST.plist"
         launch_out "$DAEMONS/$TOOLS_HOST.plist"
+        [ "$BY_ITSELF" = 1 ] || launch_out "$DAEMONS/$UPDATE_HOST.plist"
     else
         ctl disable --now "$UNIT" 2>/dev/null
     fi
@@ -2136,6 +2212,13 @@ put_back() {
     if [ "$OS" = darwin ]; then
         [ "$MADE_PUBLIC" = 0 ] || as_root rm -rf "$PUBLIC"
         [ "$MADE_LOG" = 0 ] || as_root rm -rf "$(dirname "$LOG")"
+        if [ "$BY_ITSELF" = 1 ]; then
+            : # the job of root still has its own
+        elif [ "$HAD_UPDATER" = 1 ]; then
+            put_updater
+        else
+            as_root rm -f "$UPDATER"
+        fi
         [ -z "$RUNNING" ] || printf '%s\n' "$RUNNING" | while read -r file; do (launch "$file" </dev/null); done
     else
         ctl daemon-reload
@@ -2215,6 +2298,47 @@ finish() {
 
 # ---------------------------------------------------------------------------
 
+# start_updates, macOS: the job of root gets the program that runs now. What it has noted and
+# saved is of the versions before.
+start_updates() {
+    [ "$OS$BY_ITSELF" = darwin0 ] || return 0
+    as_root rm -rf "$(dirname "$PROGRAM")/update"
+    if [ "$KNOWS_UPDATES" = 1 ]; then
+        put_updater
+        launch "$DAEMONS/$UPDATE_HOST.plist"
+    else
+        as_root rm -f "$UPDATER"
+    fi
+}
+
+# put_app <new one>: the menu bar app, where there is one. iogridd works without it. An
+# administrator can put anything into /Applications without a password, so root gets it ready where
+# it lies: in the folder that nobody else can open.
+put_app() {
+    app=/Applications/iogridd.app
+    if [ ! -d "$app" ] || [ ! -d "$1" ]; then return 0; fi
+    if chown -R root:wheel "$1" && rm -rf "$app" && mv "$1" "$app" && [ ! -e "$app/iogridd.app" ]; then
+        launchctl kickstart -k "gui/$(stat -f %u /dev/console)/io.iogrid.statusbar" 2>/dev/null || true
+    else
+        warn "The icon at the top of the screen is not the new one."
+    fi
+}
+
+# update <folder>: the service that gets new versions has fetched this one, checked it and
+# unpacked it there (daemon/crates/platform-mac/src/update_host.rs), and nobody sits in front
+# of it. The program carries this script with it. That call, this layout of the folder and the
+# exit code stay as they are: the version before this one makes the call.
+begin_update() {
+    [ "$(id -u)" = 0 ] || die 1 "This is for root."
+    [ -d "$1" ] || die 1 "There is no folder '$1'."
+    BY_ITSELF=1
+    PROGRAM_FILE=$1/usr/local/iogrid/package/iogridd
+    # launchd gives it none.
+    HOME=/private/var/root
+    # Whoever has installed it: some of what older versions left is in his folder.
+    SUDO_USER=$(id -nu "$(cat "$PUBLIC/installed-by")" 2>/dev/null) || SUDO_USER=root
+}
+
 # macOS: one program on the PATH; older installers put copies there. The program
 # runs already, so nothing here may fail or ask for a password. With Homebrew these folders
 # belong to a person, and his programs could lead root somewhere else: there he does it himself.
@@ -2245,6 +2369,7 @@ main() {
         vm_tools "${2:-}"
         exit 0
     fi
+    [ "${1:-}" != update ] || begin_update "${2:-}"
 
     # An empty variable means "not given"; the program would refuse it.
     unset IOGRID_PAIR_CODE
@@ -2267,6 +2392,8 @@ main() {
     DONE=0
     RAN=0        # a program ran before
     KNOWS_TOOLS=0 # the new program has the service that gets the tools
+    KNOWS_UPDATES=0 # and the one that gets new versions
+    HAD_UPDATER=0 # the old one has it
     MADE_PUBLIC=0 # the folder for everybody is new
     MADE_LOG=0    # the folder with the log is new
     LOGS=         # where the services that were here wrote their log
@@ -2289,6 +2416,7 @@ main() {
     [ -z "$SUDO" ] || sudo true
 
     note_old
+    stop_updates
     CHANGED=1
     stop_old
     at_program rm -f "$OLD"
@@ -2297,6 +2425,7 @@ main() {
     at_program mv -f "$NEW" "$PROGRAM"
     start_new
     wait_until_up || die 3 "The new program does not come up."
+    start_updates
     DONE=1
     CHANGED=0
     if [ "$OS" = darwin ]; then
@@ -2304,6 +2433,7 @@ main() {
         [ -n "${IOGRID_BIN_DIR:-}" ] || link_program
         look_at_homes
         name_old_logs
+        [ "$BY_ITSELF" = 0 ] || put_app "$2/Applications/iogridd.app"
     fi
     [ -z "$CODE" ] || pair
 

@@ -878,7 +878,7 @@ test("back on a device without a session, the page says what became of the payme
     await expect(page).toHaveURL((url) => url.pathname === "/payment" && url.searchParams.get("callbackUrl") === way);
     await expect(page.getByRole("heading", { name: "Thank you." })).toBeVisible();
     const main = page.locator("main");
-    await expect(main.getByRole("link", { name: "Sign in" })).toHaveAttribute("href", `/account?${new URLSearchParams({ callbackUrl: way })}`);
+    await expect(main.getByRole("link", { name: "Sign in" })).toHaveAttribute("href", `/in?${new URLSearchParams({ to: way })}`);
     await expect(main.getByRole("status")).toContainText(says);
     await expect(main).not.toContainText(/private beta|247|\$/);
     await forCustomers(page, ["main"]);

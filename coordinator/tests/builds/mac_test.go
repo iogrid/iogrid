@@ -115,7 +115,8 @@ func (m *mac) pair(t *testing.T) {
 func (m *mac) command(args ...string) *exec.Cmd {
 	cmd := exec.Command(filepath.Join(m.w.bin, "iogridd"), args...)
 	cmd.Env = []string{"HOME=" + m.dir, "TMPDIR=" + filepath.Join(m.dir, "tmp"), "PATH=" + m.dir + ":/usr/bin:/bin",
-		"IOGRID_TEST_CA=" + m.w.ca, "CURL_CA_BUNDLE=" + m.w.ca}
+		"IOGRID_TEST_CA=" + m.w.ca, "CURL_CA_BUNDLE=" + m.w.ca,
+		"IOGRID_TEST_UPDATE_SAID=" + filepath.Join(m.dir, "update.json")}
 	// What it starts belongs to this machine too.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	return cmd

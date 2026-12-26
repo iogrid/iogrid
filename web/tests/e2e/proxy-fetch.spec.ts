@@ -41,7 +41,7 @@ test.describe("/install + proxy onboarding surface", () => {
     ).toBeVisible();
     await expect(
       page.getByRole("link", { name: /sign in and get the command/i }),
-    ).toHaveAttribute("href", "/onboard");
+    ).toHaveAttribute("href", "/macs/new");
   });
 
   test("install page links the packages that are built", async ({ page }) => {
