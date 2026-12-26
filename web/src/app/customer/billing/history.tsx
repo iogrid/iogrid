@@ -4,7 +4,7 @@ import * as React from "react";
 
 import { Button } from "@/components/ui/button";
 import { formatChange, formatGrid, formatPrice } from "@/lib/grid";
-import type { BalanceLine } from "@/lib/types";
+import type { BalanceLine, BalanceRun } from "@/lib/types";
 import { Transfer } from "./send";
 import { About, isOpen, nameOf, NotPaid, Notes } from "./orders";
 import type { TopUp } from "./shop";
@@ -34,15 +34,24 @@ function name(line: BalanceLine): string {
   }
 }
 
+/** Today the time alone. */
+function since(at: string): string {
+  const begun = new Date(at);
+  const today = begun.toDateString() === new Date().toDateString();
+  return today ? begun.toLocaleTimeString(undefined, { timeStyle: "short" }) : day(at);
+}
+
 /**
  * Everything that came in and went out, once: first the orders that somebody still has to do
- * something about, then the rest by its date. `shown` is the order that stands above already.
+ * something about, then what runs now, which the ledger has no line for yet but the balance has taken off,
+ * then the rest by its date. `shown` is the order that stands above already.
  */
 export function History({
   workspace,
   topups,
   lines,
   network,
+  runs = [],
   shown,
   changed,
 }: {
@@ -51,6 +60,7 @@ export function History({
   lines: BalanceLine[];
   /** Where a transfer to a wallet can be seen. */
   network?: string;
+  runs?: BalanceRun[];
   shown?: string;
   changed: (id: string, canceled: boolean) => void;
 }) {
@@ -64,7 +74,7 @@ export function History({
       .filter((t) => !isOpen(t) && t.state !== "given_up" && t.id !== shown && !booked.has(t.id))
       .map((top) => ({ at: top.created_at, line: undefined, top })),
   ].sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
-  if (!open.length && !rows.length) return null;
+  if (!open.length && !runs.length && !rows.length) return null;
   return (
     <section aria-labelledby="lines" data-testid="history" className="space-y-4 rounded-md border border-border bg-card p-4">
       <h2 id="lines" className="text-sm font-medium">
@@ -75,6 +85,15 @@ export function History({
           <Order key={t.id} top={t}>
             {t.state === "waiting" ? <NotPaid workspace={workspace} top={t} changed={(yes) => changed(t.id, yes)} /> : null}
           </Order>
+        ))}
+        {runs.map((r) => (
+          <li key={r.build_id} data-testid="runs" className="flex items-baseline justify-between gap-4 p-3 text-sm">
+            <span>
+              {r.phone ? "Phone in the browser" : "Build"}, runs since <time dateTime={r.since}>{since(r.since)}</time>
+              <span className="block text-xs text-muted-foreground">{minutes(r.minutes)} so far</span>
+            </span>
+            <span className="shrink-0 font-medium tabular-nums">{formatChange(`-${r.amount}`)}</span>
+          </li>
         ))}
         {(all ? rows : rows.slice(0, FIRST)).map(({ line, top }) =>
           line ? (

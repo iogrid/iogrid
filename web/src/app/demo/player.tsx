@@ -47,6 +47,9 @@ interface Props {
 /** After so many tries in a row the page asks without the socket. */
 const ASK_AFTER = 4;
 
+/** So long without a line is no more than a moment: nobody has to read about it. */
+const A_MOMENT = 1_000;
+
 /** So long after he came back a new connection says that he is here. */
 const BACK_FOR = 30_000;
 
@@ -69,6 +72,8 @@ export function Player({ buildUrl, id, viewerKey, first, held, apart, end, onOve
   const [route, setRoute] = React.useState<Route>("relay");
   const [open, setOpen] = React.useState(false);
   const [lost, setLost] = React.useState(0);
+  /** There is no line, and for longer than a moment. */
+  const [cut, setCut] = React.useState(false);
   const [blocked, setBlocked] = React.useState(false);
   const [two, setTwo] = React.useState(false);
   const [keys, setKeys] = React.useState(false);
@@ -202,13 +207,33 @@ export function Player({ buildUrl, id, viewerKey, first, held, apart, end, onOve
     return () => clearTimeout(t);
   }, [ending, open]);
 
+  React.useEffect(() => {
+    if (open) return setCut(false);
+    const t = setTimeout(() => setCut(true), A_MOMENT);
+    return () => clearTimeout(t);
+  }, [open]);
+
   // The visitor may be in another tab while the machine starts.
   const app = state?.app ?? THE_APP;
   const idle = warning?.reason === "idle";
   const waits = state?.state === "waiting";
+  /** The picture stands still, for want of a line to this page. Before the first one the page tells about the start, which goes on without it. */
+  const still = picture && cut;
   /** The machine has no line, and that takes long. */
   const away = device === "away";
-  const words = ending ? voice.ending.title : idle ? "Are you still there?" : away ? "The phone has no connection" : picture ? `${app} is ready` : waits ? "Waiting for a Mac" : voice.starts;
+  const words = ending
+    ? voice.ending.title
+    : still
+      ? "No connection"
+      : idle
+        ? "Are you still there?"
+        : away
+          ? "The phone has no connection"
+          : picture
+            ? `${app} is ready`
+            : waits
+              ? "Waiting for a Mac"
+              : voice.starts;
   useTitle(words);
   const stays = state && state.away_seconds === undefined;
   const note = !ending ? undefined : !slow ? voice.ending.now : open ? voice.ending.noMac : voice.ending.noService;
@@ -230,13 +255,14 @@ export function Player({ buildUrl, id, viewerKey, first, held, apart, end, onOve
   // Only the start can take longer. A page that is loaded again begins with a step that is long over.
   const late = !away && state?.state === "starting" && progress !== undefined && isLate(progress);
   const now = again ? "launching" : device;
-  const locked = isCut(now);
+  const locked = isCut(now) || (picture && !open);
   const notThere = !picture ? undefined : now === "away" ? voice.away : NOT_THERE[now ?? ""];
 
   const runs = picture || state?.state === "running"; // the page may have been loaded again
   const title = runs ? app : waits ? `Waiting to start ${app}` : `${app} is starting`;
-  const offline =
-    lost < 2
+  const offline = still
+    ? voice.cut
+    : picture || lost < 2
       ? undefined
       : blocked
         ? "Your network does not let this page keep a connection open. Another network may help."
@@ -250,7 +276,9 @@ export function Player({ buildUrl, id, viewerKey, first, held, apart, end, onOve
     <p role="status" className="sr-only">
       {note
         ? note
-        : lost > 1
+        : still
+        ? voice.cut
+        : lost > 1 && !picture
         ? "The connection was lost. We are trying again."
         : picture
           ? (notThere ?? `${app} is running.`)
@@ -276,6 +304,7 @@ export function Player({ buildUrl, id, viewerKey, first, held, apart, end, onOve
         locked={locked}
         away={away}
         lost={note ?? offline}
+        cut={still && !ending}
         warning={warning}
         question={question}
         two={two}

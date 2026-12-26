@@ -3,15 +3,16 @@ import type { CodeProblem } from "@/lib/sign-in-code";
 /**
  * What the sign-in page says when a step with a code did not work. No sentence depends
  * on who the address belongs to; only "refused" does, for somebody who has proven it.
+ * While the website is closed there are ready links, for whom no code comes.
  */
-export function codeMessage(problem: CodeProblem | "refused" | "fault"): string {
+export function codeMessage(problem: CodeProblem | "refused" | "fault", closed = false): string {
   switch (problem) {
     case "address":
       return "Please check the address: this is not one email address.";
     case "digits":
       return "The code has six digits. Please type it as it stands in the mail.";
     case "many":
-      return "Too many codes were asked for, so we have not sent another one. Please try again in an hour. If you have a code that is less than 10 minutes old, it still works.";
+      return `Too many codes were asked for, so we have not sent another one. Please try again in an hour${closed ? ", or ask us for a ready link" : ""}. If you have a code that is less than 10 minutes old, it still works.`;
     case "away":
       return "This does not work just now. Please try again in a minute.";
     case "wrong":

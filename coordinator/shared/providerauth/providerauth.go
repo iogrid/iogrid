@@ -11,8 +11,8 @@
 // daemon/crates/transport/src/identity.rs (provider_token).
 //
 // The token does not expire, like a customer's API key. It stops working when
-// the provider is suspended or deactivated, and when the host is paired again
-// with a new key.
+// the provider is suspended or deactivated, when its owner removes it, and when
+// the host is paired again with a new key.
 package providerauth
 
 import (
@@ -41,6 +41,15 @@ const prefix = "iogridp1."
 // ErrInvalid means the credential is missing, malformed or wrong, or names a
 // provider that may not connect. Callers learn nothing more than that.
 var ErrInvalid = errors.New("providerauth: invalid provider credential")
+
+// RemovedError is the ErrInvalid of a provider that its owner has removed from his
+// account. Key says whose call it was, for a service that has to tell it so.
+type RemovedError struct{ Key []byte }
+
+func (*RemovedError) Error() string { return "providerauth: its owner has removed the provider" }
+
+// Is makes everybody refuse it who does not ask for more.
+func (*RemovedError) Is(target error) bool { return target == ErrInvalid }
 
 var idRe = regexp.MustCompile(`^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$`)
 
@@ -214,7 +223,7 @@ func lookUp(ctx context.Context, client *http.Client, providersURL, id string) (
 		return nil, ErrInvalid
 	case resp.StatusCode >= 500:
 		return outage(errors.New("it answered " + resp.Status))
-	case resp.StatusCode != http.StatusOK:
+	case resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusGone:
 		return nil, fmt.Errorf("providerauth: key lookup answered %s", resp.Status)
 	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<16))
@@ -225,11 +234,15 @@ func lookUp(ctx context.Context, client *http.Client, providersURL, id string) (
 	if err := json.Unmarshal(raw, &body); err != nil {
 		return nil, err
 	}
+	if resp.StatusCode == http.StatusGone {
+		return nil, &RemovedError{Key: body.PublicKey}
+	}
 	return body.PublicKey, nil
 }
 
 // PublicKey is what providers-svc answers on
-// GET /internal/v1/providers/{id}/public-key.
+// GET /internal/v1/providers/{id}/public-key: with 200, and with 410 for a provider
+// that its owner has removed. The key of such a one lets nobody in.
 type PublicKey struct {
 	PublicKey []byte `json:"public_key"`
 }

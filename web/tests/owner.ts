@@ -24,10 +24,17 @@ const mac = {
     supportedWorkloadTypes: ["WORKLOAD_TYPE_BANDWIDTH", "WORKLOAD_TYPE_IOS_BUILD"],
     iosBuildEnabled: true,
   },
+  buildCheck: { checked: true },
   registeredAt: ago(3 * 24 * 60),
   lastSeenAt: ago(0),
 };
-const silent = { ...mac, id: { value: id(2) }, displayName: "Studio Mac", lastSeenAt: ago(200) };
+const silent = {
+  ...mac,
+  id: { value: id(2) },
+  displayName: "Studio Mac",
+  buildCheck: { askedAt: ago(90), answeredAt: ago(60), reason: "The disk is nearly full." },
+  lastSeenAt: ago(200),
+};
 
 // It lends no internet traffic: its limit is 0, so the program says that it is reached.
 const state = {
@@ -83,6 +90,7 @@ export async function asOwner(
     dashboard: {
       has_provider: true,
       providers: macs,
+      macs: { [id(1)]: { cannot_build: "" } },
       state,
       recent_events: [
         event(3, 12, to("PAUSED_BANDWIDTH_CAP")),

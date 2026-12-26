@@ -19,11 +19,11 @@ const MAC: Row[] = [
   ],
   [
     "What you earn",
-    `${OWNER_MINUTE} a minute. A customer pays ${PRODUCTS.iosBuild.price}, and ${OWNER_SHARE} of it is yours. GRID is on a test network and has no value today.`,
+    `${OWNER_MINUTE} a minute. A customer pays ${PRODUCTS.iosBuild.price}, and ${OWNER_SHARE} of it is yours. A phone counts from the moment its customer sees it: its start, a minute or two, earns nothing. GRID is on a test network and has no value today.`,
   ],
   [
     "When it begins",
-    "After your yes the Mac prepares itself for an hour or more. Then it can get builds whose code is public. Private apps and phones come only after ioGrid has checked your Mac. We do that by hand, within a day.",
+    "After your yes the Mac prepares itself for an hour or more. Then it can get builds whose code is public. Private apps and phones come only after ioGrid has checked your Mac. You ask for that on your overview page, and we answer within a day.",
   ],
   [
     "Keep it awake",

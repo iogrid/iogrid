@@ -41,6 +41,9 @@ import (
 //	BUILD_GATEWAY_DEMO_START_MINUTES, _WAIT_MINUTES
 //	                                 how long a start may take until its picture, and how long
 //	                                 a visitor waits for a machine; default 15 and 30.
+//	BUILD_GATEWAY_DEMO_FREE_START_MINUTES
+//	                                 how much longer the starts of a workspace may take in 24
+//	                                 hours than it had phones, default 60. A start is free.
 //
 // There is no setting for how long a phone runs: it runs until somebody ends it. What a link
 // allows beyond that is up to its maker, see demos.OwnLimits.
@@ -65,6 +68,7 @@ func buildDemos(ctx context.Context, logger *slog.Logger, pool *pgxpool.Pool, sv
 			LinksPerBuild: int(numberEnv(logger, "BUILD_GATEWAY_DEMO_LINKS_PER_BUILD")),
 			StartWithin:   time.Duration(numberEnv(logger, "BUILD_GATEWAY_DEMO_START_MINUTES")) * time.Minute,
 			WaitFor:       time.Duration(numberEnv(logger, "BUILD_GATEWAY_DEMO_WAIT_MINUTES")) * time.Minute,
+			FreeStarts:    time.Duration(numberEnv(logger, "BUILD_GATEWAY_DEMO_FREE_START_MINUTES")) * time.Minute,
 		},
 	}
 	var err error
@@ -93,7 +97,7 @@ func buildDemos(ctx context.Context, logger *slog.Logger, pool *pgxpool.Pool, sv
 		refuse(logger, err.Error())
 	}
 	svc.NotAnew(d.Used)
-	svc.NoLine(d.Away)
+	svc.AskAboutPhones(d)
 	go d.Run(ctx) // also when they are off: what runs has to end
 	logger.Info("demos in the browser", slog.Bool("on", on), slog.Bool("android", o.KitAndroid != nil), slog.Bool("direct", on && o.Direct))
 	h := demos.HTTP{Service: d, Validator: validator, Token: token}

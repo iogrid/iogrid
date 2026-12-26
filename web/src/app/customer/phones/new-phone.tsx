@@ -6,7 +6,8 @@ import { FileUp } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { formatBytes } from "@/lib/format";
-import { listApps, makePhone, sendApp, wasStopped, why, type Phone, type PhoneApp, type Sent } from "@/lib/phones";
+import { formatGrid } from "@/lib/grid";
+import { lasts, listApps, makePhone, sendApp, wasStopped, why, type Phone, type PhoneApp, type PhoneCredit, type Sent } from "@/lib/phones";
 import type { Platform } from "@/lib/platform";
 import { cn } from "@/lib/utils";
 
@@ -14,6 +15,7 @@ interface Props {
   workspace: string;
   /** For which phones there is a machine for this workspace. */
   platforms: Platform[];
+  credit?: PhoneCredit;
   onMade(phone: Phone): void;
   /** Not there while it is all that the page has. */
   onClose?(): void;
@@ -28,7 +30,6 @@ function nameOf(a: PhoneApp): string {
   return `${a.artifact}, ${a.sent ? `from your device on ${day}` : `built${a.git_ref ? ` from ${a.git_ref}` : ""} on ${day}`}`;
 }
 
-/** Makes a phone: an app from this device or from a build, a name, and whether it stays. */
 /** What a workspace may have, and which file that takes. */
 const KINDS: Record<Platform | "both", { takes: string; says?: string }> = {
   both: { takes: "An Android app (.apk), or an iPhone app for the simulator (.zip)." },
@@ -36,7 +37,19 @@ const KINDS: Record<Platform | "both", { takes: string; says?: string }> = {
   ios: { takes: "An iPhone app for the simulator (.zip).", says: "For now your phones are iPhones." },
 };
 
-export function NewPhone({ workspace, platforms, onMade, onClose }: Props) {
+/** What the phone will cost, for whoever has none yet. Undefined: nobody can say it right now. */
+function costOf(credit: PhoneCredit | undefined, platforms: Platform[]): string | undefined {
+  const prices = platforms.map((p) => lasts(credit, p)?.price);
+  if (!prices[0] || prices.includes(undefined)) return undefined;
+  const costs =
+    new Set(prices).size === 1
+      ? `it costs ${formatGrid(prices[0])}`
+      : platforms.map((p, i) => `${p === "ios" ? "an iPhone" : "an Android phone"}${i ? "" : " costs"} ${formatGrid(prices[i]!)}`).join(" and ");
+  return `While it is open, ${costs} for each started minute. Paused, it costs nothing.`;
+}
+
+/** Makes a phone: an app from this device or from a build, a name, and whether it stays. */
+export function NewPhone({ workspace, platforms, credit, onMade, onClose }: Props) {
   const [apps, setApps] = React.useState<PhoneApp[]>();
   const [most, setMost] = React.useState(Infinity);
   const [from, setFrom] = React.useState<"device" | "build">("device");
@@ -106,6 +119,7 @@ export function NewPhone({ workspace, platforms, onMade, onClose }: Props) {
   };
 
   const kinds = KINDS[platforms.length === 1 ? platforms[0] : "both"];
+  const cost = costOf(credit, platforms);
   return (
     <section aria-labelledby={id} className="rounded-lg border border-border bg-card p-4 sm:p-6">
       <h2 id={id} className="text-lg font-semibold">
@@ -147,6 +161,11 @@ export function NewPhone({ workspace, platforms, onMade, onClose }: Props) {
                 </option>
               ))}
             </select>
+          )}
+          {cost && (
+            <p id={`${id}-cost`} className="text-sm">
+              {cost}
+            </p>
           )}
           {kinds.says && <p className="text-sm text-muted-foreground">{kinds.says}</p>}
         </fieldset>
@@ -196,7 +215,7 @@ export function NewPhone({ workspace, platforms, onMade, onClose }: Props) {
           <OnItsWay share={share} file={sends ? file : undefined} onStop={() => stop.current?.abort()} />
         ) : (
           <div className="flex flex-wrap gap-2">
-            <Button type="submit" size="lg">
+            <Button type="submit" size="lg" aria-describedby={cost && `${id}-cost`}>
               Make the phone
             </Button>
             {onClose && (

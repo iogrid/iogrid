@@ -195,6 +195,11 @@ test("WCAG 2.2 AA — a Ping wallet on /provider/earnings", async ({ browser, ba
   const look = async (label: string) => {
     for (const colorScheme of ["light", "dark"] as const) {
       await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
+      await expect(page.locator("html.dark")).toHaveCount(colorScheme === "dark" ? 1 : 0);
+      // A button fades from one scheme to the other. Halfway its colours are nobody's.
+      await page.evaluate(() =>
+        Promise.allSettled(document.getAnimations().filter((a) => a instanceof CSSTransition).map((a) => a.finished)),
+      );
       await scan(page, `Ping wallet, ${label}, ${colorScheme}`);
     }
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
@@ -223,6 +228,24 @@ test("WCAG 2.2 AA — a Ping wallet on /provider/earnings", async ({ browser, ba
   await expect(card.getByRole("button", { name: /^Disconnect/ })).toBeVisible();
   await look("connected");
   await context.close();
+});
+
+test("WCAG 2.2 AA — /provider, the question before a machine is removed", async ({ page, context }) => {
+  await asOwner(page, context);
+  for (const [colorScheme, width] of [["light", 1280], ["dark", 1280], ["light", 390], ["dark", 390]] as const) {
+    await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto("/provider");
+    // By keyboard alone, and back.
+    const opener = page.getByRole("button", { name: "Remove this machine: Mac with M4" });
+    await opener.focus();
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("heading", { name: "Remove Mac with M4 from your account?" })).toBeFocused();
+    await scan(page, `the question, ${colorScheme}, ${width}`);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    await page.getByRole("button", { name: "Keep it" }).press("Enter");
+    await expect(opener).toBeFocused();
+  }
 });
 
 for (const [path, problem] of [

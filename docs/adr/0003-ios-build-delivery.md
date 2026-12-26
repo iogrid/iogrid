@@ -351,6 +351,17 @@ had at that moment: a Mac that is paired again with another key is not trusted u
 marked again. It belongs to the owner as well: when somebody else pairs the same Mac, the same
 database transaction takes the mark from every entry that has its key.
 
+An owner can ask for the check, and with that he accepts the terms for owners; the version, the
+time and the person are stored with his question. The answer is still an administrator's, given by
+hand ([runbook 7.4](../RUNBOOKS.md#74-check-a-mac-and-mark-it-as-trusted)): no program can see
+whether somebody may be trusted.
+
+An owner can also remove a machine. That is not the stop by ioGrid, and lifts none. `providers-svc`
+answers for its key with 410 from then on, and each service refuses it. `workloads-svc` alone still
+answers its poll, with the list of what it has to do, which is empty: with that the program deletes
+its virtual machines, while a refusal would leave them running. The call that ends all at once is
+sent once and may fail; the poll does the same.
+
 Builds with an uploaded source or with secrets go to trusted Macs only. The mark
 is checked each time the build is handed over, and when the source is fetched. If
 it cannot be checked, nothing is handed over. A build that the Mac has not begun

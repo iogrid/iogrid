@@ -121,6 +121,27 @@ message Provider {
   // subsequent rows stay false until the owner promotes via
   // SetPrimaryProvider. Issue #325 (family of #305).
   bool is_primary = 10;
+  // Whether ioGrid has checked the machine, and what its owner has asked.
+  BuildCheck build_check = 11;
+  // When its owner removed the machine from his account. Unset: he has not. It is in no
+  // list of his then, and cannot connect. The status is apart from that: it says whether
+  // ioGrid has stopped the machine.
+  google.protobuf.Timestamp removed_at = 12;
+}
+
+// BuildCheck says whether a Mac may get private apps and phones (docs/adr/0003), and how far
+// its owner's question for that is.
+message BuildCheck {
+  // ioGrid has checked this machine. The other fields say how it came to that.
+  bool checked = 1;
+  // When the owner asked last. Unset: never.
+  google.protobuf.Timestamp asked_at = 2;
+  // The text for owners that he accepted with that question.
+  string terms_version = 3;
+  // When that question was answered. Unset: it is open.
+  google.protobuf.Timestamp answered_at = 4;
+  // Why, in the words of the administrator.
+  string reason = 5;
 }
 
 // --- RPCs -----------------------------------------------------------------

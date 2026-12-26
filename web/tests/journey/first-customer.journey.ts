@@ -717,13 +717,15 @@ test("an owner buys tokens through Ping, and a build uses them", async () => {
   await expect(page.getByTestId("held")).toContainText("27.5 GRID");
   await expect(balance).toHaveText("209.5 GRID", { timeout: 60_000 });
   await expect(page.getByTestId("held")).toContainText("27 GRID");
+  await expect(page.getByTestId("runs")).toContainText(/^Build, runs since .*6 minutes so far/);
+  await expect(page.getByTestId("runs")).toContainText("−3 GRID");
   await forCustomers(page, MONEY);
 
   // Without the service that knows what runs, the page says that these minutes are missing.
   await grid.builds.stop();
   await page.reload();
   await expect(balance).toHaveText("212.5 GRID");
-  await expect(page.getByTestId("held")).toContainText("Those minutes are not taken off yet");
+  await expect(page.getByTestId("held")).toContainText("Its minutes are not taken off yet");
   await grid.builds.start();
 
   // It pays for the minutes it took.

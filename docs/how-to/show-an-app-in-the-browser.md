@@ -101,7 +101,7 @@ What you do in the phone is not kept yet: each time its app starts fresh. The re
 | `422 no_app` | no result is an app for the simulator, or there is more than one |
 | `422 app_too_large` | the app has more than 250 MB, packed |
 
-**When your app does not start,** three times in a row and on a Mac, its link ends by itself, because you pay for those
+**When your app does not start,** three times in a row and on a Mac, its link ends by itself, because each try takes a Mac for
 minutes. The list of the links says so, and the next visitor reads that he should tell you. Each start is one of your builds,
 and `iogrid build --attach BUILD_ID` shows its log. Two reasons are common: the app is not built for `arm64`, or it needs a
 newer iOS than that of the default Xcode. Your app is kept for another week: when it was not the app, just make
@@ -185,8 +185,12 @@ A simulated iPhone has no camera, no push messages, no VPN and no phone calls.
 | the app, packed | 250 MB |
 
 A demo runs as a build of your workspace: it is in `GET /v1/builds`, its minutes count like
-those of a build, and its log is yours to read. You pay from the begin on the Mac to the end, without the time in
-which its connection was broken.
+those of a build, and its log is yours to read. **You pay from the moment in which the phone is there** (its first picture) to the end, without the time in
+which its connection was broken. The start of the machine costs nothing, and neither does a phone that never comes. For that a Mac works without pay, so
+in 24 hours the starts of your phones may take an hour longer than you and your visitors had them. After that a start is refused
+(`429 too_many_starts`) until a day has passed. Only who opens phones again and again and hardly uses one gets there. A start that fails
+counts for five minutes at most. Your own phones and your links have such an hour each. Whoever has one of your links can use up that of your links
+by opening it again and again: it costs you nothing, and your own phones go on.
 When you have set a number of starts, one is given back when no Mac was free or our service was interrupted before the first picture. Any
 other start counts, also when the visitor only waited or the app did not start. The results of the build are kept as long as a link to it
 works, and count into [what we keep for you](./submit-ios-build.md#limits) until then: end a link that you do not need any more.

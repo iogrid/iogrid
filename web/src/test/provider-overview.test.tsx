@@ -16,6 +16,7 @@ vi.mock("@/lib/api", () => ({
       if (!(path in answers)) throw new Error("no answer");
       return answers[path];
     },
+    post: async () => {},
   }),
 }));
 
@@ -66,6 +67,19 @@ afterEach(cleanup);
 const tile = (label: string) => screen.getByText(label).parentElement!.parentElement!;
 
 describe("ProvideOverview", () => {
+  it("tells how far a Mac is, and asks the server again after a change of its owner", async () => {
+    const dash = answers[DASHBOARD] as ProviderDashboard;
+    dash.macs = { m1: { cannot_build: "preparing: it fetches macOS" } };
+    dash.providers![0].buildCheck = {};
+    render(<ProvideOverview />);
+    expect(await screen.findByText("Prepares itself")).toBeInTheDocument();
+    dash.providers![0].buildCheck = { askedAt: ago(0) };
+    const before = asked.filter((p) => p === DASHBOARD).length;
+    fireEvent.click(screen.getByRole("button", { name: "Ask for the check" }));
+    expect(await screen.findByText(/You asked for the check on/)).toBeInTheDocument();
+    expect(asked.filter((p) => p === DASHBOARD).length).toBe(before + 1);
+  });
+
   it("shows the money first: today, in all, what waits and what was paid", async () => {
     const { container } = render(<ProvideOverview />);
     await screen.findByText("15.3 GRID");

@@ -67,6 +67,13 @@ it("then for the code, in a field that a phone fills in, and goes to the page", 
   expect(screen.getByRole("button", { name: "Signing in…" })).toBeDisabled();
 });
 
+it("promises no mail while only invited people sign in, and shows the way to an invitation", () => {
+  render(<CodeForm sent={sent} {...steps} invitedOnly />);
+  expect(screen.getByRole("status")).toHaveTextContent("If ann@example.org is invited, a code is on its way there. It is good for 10 minutes.");
+  expect(screen.queryByText(/We sent a code/)).toBeNull();
+  expect(screen.getByRole("link", { name: "Ask for an invitation" })).toHaveAttribute("href", "/beta");
+});
+
 it("sends a new one after 30 seconds, and counts again from there", async () => {
   const { rerender } = render(<CodeForm sent={{ ...sent, ago: 10 }} {...steps} />);
   expect(screen.getByRole("button", { name: "Send a new one in 20 s" })).toBeDisabled();

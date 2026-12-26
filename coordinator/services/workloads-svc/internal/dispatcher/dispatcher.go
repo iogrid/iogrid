@@ -65,6 +65,8 @@ type Connection struct {
 	seq uint64
 	// leaving is set by Leave and closed when the last tunnel has ended (tunMu).
 	leaving chan struct{}
+	// dropped is closed by Drop.
+	dropped chan struct{}
 }
 
 // Assignment is what we push down the stream. The dispatcher.D registers
@@ -113,6 +115,8 @@ type D struct {
 	// Job returns what a Mac needs for a build besides the fields of the workload
 	// (ErrNoJob, or store.ErrInvalidState if the build has ended). nil: nothing.
 	Job func(ctx context.Context, buildID string) (map[string]json.RawMessage, error)
+	// Tell passes the end of a phone on to the build-gateway, see Release. nil: it asks itself.
+	Tell func(ctx context.Context, buildID, providerID, status, note string, exitCode int32) error
 
 	mu          sync.RWMutex
 	connections map[string]*Connection
@@ -185,7 +189,7 @@ func (d *D) tunnelsOf(home *Connection) map[string]TunnelSink {
 	return out
 }
 
-// Leave is for a home whose stream is about to end because this pod stops. The
+// Leave is for a home whose stream is about to end because this pod stops, or after Drop. The
 // home gets nothing new from here. Leave returns when its last tunnel has ended,
 // or ends the tunnels that are left after limit. True: it had some.
 func (d *D) Leave(home *Connection, limit time.Duration) bool {
@@ -283,7 +287,7 @@ func (d *D) Register(c *Connection) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	c.connectedAt = time.Now().UTC()
-	c.disconnected = make(chan struct{})
+	c.disconnected, c.dropped = make(chan struct{}), make(chan struct{})
 	d.regSeq++
 	c.seq = d.regSeq
 	if prev, ok := d.connections[c.ProviderID]; ok {

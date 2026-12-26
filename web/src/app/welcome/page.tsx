@@ -34,13 +34,13 @@ interface PersonaOption {
 
 const OPTIONS: PersonaOption[] = [
   {
-    href: "/onboard",
+    href: "/provider", // who has no machine yet is led to "Add a machine" there
     icon: Cpu,
     badge: "Provider",
-    title: "Share my hardware.",
+    title: "Share my Mac and earn.",
     blurb:
       `Add a Mac, Linux or Windows machine with one command. ${OWNERS_ARE_PAID} Per-byte audit, stop anytime.`,
-    cta: "Add a machine",
+    cta: "My machines and earnings",
   },
   {
     href: MY_PHONES,
