@@ -207,10 +207,10 @@ func (d *demo) show(ctx context.Context) (err error) {
 		return err
 	}
 	came := make(chan error, 1)
+	var keeps *belongings
 	if d.kept != nil {
-		p.keeps = &belongings{work: d.work, log: d.log}
-		keeps, system := p.keeps, p.system
-		beside.Go(func() { came <- d.comesBack(ctx, keeps, system) })
+		keeps = &belongings{work: d.work, log: d.log}
+		beside.Go(func() { came <- d.comesBack(ctx, keeps, p.system) })
 	} else {
 		came <- nil
 	}
@@ -235,6 +235,7 @@ func (d *demo) show(ctx context.Context) (err error) {
 	if err := <-came; err != nil {
 		return err
 	}
+	p.keeps = keeps // each start from here on begins with the data
 	from = time.Now()
 	if err := p.begin(ctx); err != nil {
 		return d.kept.because(err)
