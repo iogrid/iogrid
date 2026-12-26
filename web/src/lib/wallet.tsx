@@ -219,6 +219,7 @@ export interface Sum {
  * The two parts and their sum. As long as what he has earned is no part of the balance, it is counted on top.
  * As soon as the server says how much of the balance it is (`in_balance`), it can be used like bought tokens:
  * then the sum is what has arrived, and what still waits stands apart. What is held back is in no sum.
+ * Whoever is paid to his own wallet has only that apart: it does not come here (`goes_to`).
  */
 export function sumOf({ balance, earnings, own }: Pick<Wallet, "balance" | "earnings" | "own">): Sum {
   const has = balance ? total(balance) : null;
@@ -229,7 +230,7 @@ export function sumOf({ balance, earnings, own }: Pick<Wallet, "balance" | "earn
     return { all: has === null ? null : has + comes, coming: 0n, bought: has, earned: comes, usable: false };
   }
   const inside = BigInt(earnings.in_balance);
-  return { all: has, coming: comes, bought: has === null ? null : has - inside, earned: inside, usable: true };
+  return { all: has, coming: comes, bought: has === null ? null : has - inside, earned: inside, usable: earnings.goes_to !== "wallet" };
 }
 
 /** The sum for a place that does not say that a number is an old one: there an old one is none. */

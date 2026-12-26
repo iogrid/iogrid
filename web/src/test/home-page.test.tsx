@@ -67,6 +67,7 @@ const get = vi.fn(async (path: string) => {
   return answer;
 });
 const post = vi.fn();
+const put = vi.fn();
 
 beforeEach(() => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
@@ -74,7 +75,7 @@ beforeEach(() => {
   at = "/home";
   all = [{ id: OWN, name: "sam", own: true }];
   answers = { [BALANCE]: books(100), [EARNED]: earnings(), [DASHBOARD]: dashboard([mac()], [order()]), [PHONES]: phones(phone()) };
-  vi.spyOn(api, "browserApi").mockReturnValue({ get: withHome(get), post } as unknown as ApiClient);
+  vi.spyOn(api, "browserApi").mockReturnValue({ get: withHome(get), post, put } as unknown as ApiClient);
 });
 afterEach(() => {
   cleanup();
@@ -82,6 +83,7 @@ afterEach(() => {
   vi.restoreAllMocks();
   get.mockClear();
   post.mockReset();
+  put.mockReset();
 });
 
 const passes = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
@@ -149,6 +151,47 @@ describe("home", () => {
     answers[EARNED] = earnings({ payable: sum(0, 0), in_balance: grid(70) });
     await open();
     expect(plate()).not.toHaveTextContent("smaller");
+  });
+
+  it("asks whoever is paid to his wallet once whether what he earns shall stay here", async () => {
+    answers[EARNED] = earnings({ in_balance: "0", goes_to: "wallet" });
+    await open();
+    expect(screen.getByTestId("balance")).toHaveTextContent(/^100$/);
+    expect(plate()).toHaveTextContent("+78 on its way to your wallet");
+    put.mockRejectedValueOnce(new ApiError(503, "unavailable", ""));
+    expect(plate()).toHaveTextContent("Your Mac’s GRID go to your wallet. Keep them here, so that you can use them?");
+    fireEvent.click(within(plate()).getByRole("button", { name: "Keep them here" }));
+    await passes(0);
+    expect(within(plate()).getByRole("alert")).toHaveTextContent("Nothing was changed.");
+
+    put.mockResolvedValueOnce({ goes_to: "balance", wallet: true });
+    answers[EARNED] = earnings({ in_balance: "0", goes_to: "balance" });
+    fireEvent.click(within(plate()).getByRole("button", { name: "Keep them here" }));
+    await passes(0);
+    await passes(0);
+    expect(put).toHaveBeenLastCalledWith("/api/v1/provide/earnings/choice", { goes_to: "balance" });
+    expect(plate()).not.toHaveTextContent("your wallet");
+    expect(plate()).toHaveTextContent("+78 on its way");
+    expect(document.body).toHaveTextContent("From now on they come here. What is in your wallet stays there.");
+  });
+
+  it("does not ask again whoever leaves it, and asks nobody else", async () => {
+    answers[EARNED] = earnings({ in_balance: "0", goes_to: "wallet" });
+    await open();
+    fireEvent.click(within(plate()).getByRole("button", { name: "Leave it" }));
+    expect(plate()).not.toHaveTextContent("Keep them here");
+    expect(put).not.toHaveBeenCalled();
+    cleanup();
+    await open();
+    expect(plate()).toHaveTextContent("+78 on its way to your wallet");
+    expect(plate()).not.toHaveTextContent("Keep them here");
+    window.localStorage.clear();
+    for (const other of [earnings(), earnings({ in_balance: grid(70), goes_to: "balance" }), earnings({ ...nothing, earned: sum(0, 0), in_balance: "0", goes_to: "wallet" })]) {
+      cleanup();
+      answers[EARNED] = other;
+      await open();
+      expect(plate()).not.toHaveTextContent("Keep them here");
+    }
   });
 
   it("has no sum while a part of it is missing, and the rest works", async () => {

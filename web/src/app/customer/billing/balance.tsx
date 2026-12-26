@@ -6,6 +6,7 @@ import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { formatWhen } from "@/lib/format";
 import { formatGrid } from "@/lib/grid";
+import { goes } from "@/lib/home/keep";
 import { howLong, LITTLE, phonesOf } from "@/lib/phones";
 import type { BalanceLine, OwnerEarnings, OwnerWallet } from "@/lib/types";
 import { missing, pricePerMinute, sumOf, total, useOpens, WALLET_PAGE, type Wallet } from "@/lib/wallet";
@@ -34,7 +35,7 @@ export function Balance({
   const { balance, failed, earnings, again } = read;
   const opens = useOpens(workspace, balance);
   const sum = sumOf(read);
-  const earned = <Earned sum={sum.earned} coming={sum.coming} usable={sum.usable} earnings={earnings} mine={mine} />;
+  const earned = <Earned sum={sum.earned} coming={sum.coming} usable={sum.usable} earnings={earnings} mine={mine} again={again} />;
   if (!balance) {
     return (
       <section
@@ -197,6 +198,7 @@ function Earned({
   usable,
   earnings,
   mine,
+  again,
 }: {
   sum: bigint | null | undefined;
   /** Earned too, and not in the balance yet. */
@@ -204,14 +206,21 @@ function Earned({
   usable: boolean;
   earnings: OwnerEarnings | null;
   mine?: OwnerWallet | null;
+  again: () => void;
 }) {
   if (sum === undefined) return null;
   if (sum === null || !earnings) return <Part name="Earned with your Mac" amount={null}>{null}</Part>;
   const { in_payout: leaves, paid, held } = earnings;
   return (
     <Part name="Earned with your Mac" amount={sum}>
-      {sum > 0n ? <p>{usable ? "They pay for phones and builds, like bought ones." : `${whereTo(earnings, mine)} They do not pay for phones and builds yet.`}</p> : null}
-      {coming > 0n ? (
+      {usable && sum > 0n ? <p>They pay for phones and builds, like bought ones.</p> : null}
+      {!usable && sum + coming > 0n ? (
+        <p>
+          {coming > 0n ? `${formatGrid(String(coming))} more are not paid out yet. ` : ""}
+          {whereTo(earnings, mine)} They do not pay for phones and builds{earnings.goes_to ? "" : " yet"}.
+        </p>
+      ) : null}
+      {usable && coming > 0n ? (
         <p data-testid="coming">
           {formatGrid(String(coming))} more are on their way. They wait a little first, in case a customer gets his money back.
         </p>
@@ -226,7 +235,31 @@ function Earned({
           See each build and phone
         </Link>
       </p>
+      {earnings.goes_to && mine?.wallet ? <Choice now={earnings.goes_to} again={again} /> : null}
     </Part>
+  );
+}
+
+/** Whoever has a wallet of his own chooses where what he earns goes from now on. */
+function Choice({ now, again }: { now: "balance" | "wallet"; again: () => void }) {
+  const [state, setState] = React.useState<"" | "busy" | "failed">("");
+  const choose = async () => {
+    setState("busy");
+    try {
+      await goes(now === "wallet" ? "balance" : "wallet");
+      setState("");
+      again();
+    } catch {
+      setState("failed");
+    }
+  };
+  return (
+    <div className="space-y-1 pt-1">
+      <Button variant="outline" size="sm" disabled={state === "busy"} onClick={choose}>
+        {now === "wallet" ? "Use what I earn for phones and builds" : "Pay out what I earn next to my own wallet"}
+      </Button>
+      {state === "failed" ? <p role="alert">That did not work. Please try again.</p> : null}
+    </div>
   );
 }
 

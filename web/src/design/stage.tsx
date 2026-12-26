@@ -71,6 +71,8 @@ export interface PlateProps {
   boughtWord?: string;
   /** Earned and not here yet. */
   coming?: bigint | null;
+  /** Where that goes, when it is not to here: "to your wallet". */
+  comingTo?: string;
   /** A payment that is on its way, or a part that does not answer. One or two lines. */
   children?: React.ReactNode;
   /** Buy, Send. */
@@ -82,7 +84,7 @@ export interface PlateProps {
 
 /** The balance, large. It is one number, and it says what it is made of. */
 export const Plate = React.forwardRef<HTMLElement, PlateProps>(function Plate(
-  { balance, last, loading, whose, dollars, testMoney, bought, earned, boughtWord = "bought", coming, children, actions, below, href = "/balance" },
+  { balance, last, loading, whose, dollars, testMoney, bought, earned, boughtWord = "bought", coming, comingTo, children, actions, below, href = "/balance" },
   ref,
 ) {
   const shown = balance ?? last ?? null;
@@ -135,7 +137,7 @@ export const Plate = React.forwardRef<HTMLElement, PlateProps>(function Plate(
         <p className="way">
           <In />
           <span>
-            <b>+{short(coming)}</b> on its way
+            <b>+{short(coming)}</b> on its way{comingTo ? ` ${comingTo}` : ""}
           </span>
         </p>
       ) : null}

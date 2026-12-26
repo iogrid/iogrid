@@ -15,6 +15,7 @@ import { phoneWindow } from "@/lib/demo/own-window";
 import type { HomeMac } from "@/lib/home/answer";
 import { count, earns, inOrder, inTrouble, isOpen, macSays, macsSay, phoneSays } from "@/lib/home/words";
 import { useApart } from "@/lib/home/apart";
+import { goes as earnedGoes, useAsks } from "@/lib/home/keep";
 import { clock, goToPhone, minutePrice, needsTokens, pausePhone, pausesHere, when, why, type Phone as MyPhone } from "@/lib/phones";
 import { useWorkspace, useWorkspaceLink } from "@/lib/use-workspace";
 import { sumOf, total, useWallet, type Wallet } from "@/lib/wallet";
@@ -92,6 +93,7 @@ const Have = React.forwardRef<HTMLElement, { read: Wallet; whose?: React.ReactNo
   const link = useWorkspaceLink();
   const sum = sumOf(read);
   const apart = useApart(read, sum);
+  const [asks, leave] = useAsks(sum.earned === undefined || read.failed ? undefined : read.earnings?.goes_to);
   const late = useLate(read.loading);
   const lines = read.balance?.books.lines ?? [];
   const given = lines.some((l) => l.kind === "grant");
@@ -109,6 +111,7 @@ const Have = React.forwardRef<HTMLElement, { read: Wallet; whose?: React.ReactNo
       earned={sum.earned}
       boughtWord={given ? "bought or given" : "bought"}
       coming={sum.coming}
+      comingTo={read.earnings?.goes_to === "wallet" ? "to your wallet" : undefined}
       actions={
         <>
           <ButtonLink look="line" small href={`${link(PLACES.balance)}#buy`}>
@@ -119,7 +122,7 @@ const Have = React.forwardRef<HTMLElement, { read: Wallet; whose?: React.ReactNo
           </ButtonLink>
         </>
       }
-      below={below}
+      below={asks ? <Keep macs={read.macs?.length ?? 0} leave={leave} again={read.again} /> : below}
     >
       {read.loading ? (
         late ? <p className="eq">We cannot reach ioGrid. We try again by ourselves.</p> : null
@@ -142,12 +145,50 @@ const Have = React.forwardRef<HTMLElement, { read: Wallet; whose?: React.ReactNo
         </p>
       ) : sum.all === 0n ? (
         <p className="eq">Nothing yet.</p>
-      ) : apart ? (
+      ) : apart && !asks ? (
         <p className="eq">What is on its way stands apart from now on, so the number is smaller. Nothing is lost.</p>
       ) : null}
     </Plate>
   );
 });
+
+/** Once, for whoever has a wallet: what he earns can stay here, and then it pays for his phones. */
+function Keep({ macs, leave, again }: { macs: number; leave: () => void; again: () => void }) {
+  const say = useSay();
+  const [state, setState] = React.useState<"" | "busy" | "failed">("");
+  const keep = async () => {
+    setState("busy");
+    try {
+      await earnedGoes("balance");
+      say("From now on they come here. What is in your wallet stays there.");
+      again();
+    } catch {
+      setState("failed");
+    }
+  };
+  return (
+    <div className="askp">
+      <p>
+        <b>{macs > 1 ? "Your Macs’ GRID go to your wallet." : "Your Mac’s GRID go to your wallet."}</b> Keep them here, so that you can use them?
+      </p>
+      <div className="row">
+        <Button small busy={state === "busy"} onClick={keep}>
+          Keep them here
+        </Button>
+        <Button
+          look="word"
+          onClick={() => {
+            leave();
+            say("They go on to your wallet. You can change it on the page of your balance.");
+          }}
+        >
+          Leave it
+        </Button>
+      </div>
+      {state === "failed" ? <p role="alert">That did not work. Nothing was changed. Please try again.</p> : null}
+    </div>
+  );
+}
 
 /** After 8 seconds without an answer that is said. */
 function useLate(loading: boolean): boolean {
