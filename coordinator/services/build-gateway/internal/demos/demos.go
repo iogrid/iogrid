@@ -87,7 +87,7 @@ var ofRelay = map[Reason]bool{EndedByVisitor: true, Left: true, Idle: true, Time
 // visitor nor the app can bring about again and again: else one link could use the minutes of
 // its maker without end, or all his starts of a day. A broken app ends as DeviceLost or
 // StartFailed, a maker without room as NoRoom, and one who cannot pay as NoCredit, within seconds.
-var givenBack = map[Reason]bool{NoMachine: true, SwitchedOff: true, Interrupted: true, Moving: true}
+var givenBack = map[Reason]bool{NoMachine: true, SwitchedOff: true, Interrupted: true}
 
 // failedStarts in a row end a link: the minutes on a Mac are the maker's, and a visitor cannot
 // know that the next start will fail too.

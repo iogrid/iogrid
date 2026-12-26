@@ -4,6 +4,7 @@ import { headers } from "next/headers";
 import { SiteProviders } from "@/components/site-providers";
 import { ThemeProvider } from "@/components/theme-provider";
 import { siteUrl } from "@/lib/hosts";
+import { OWNERS_ARE_PAID } from "@/content/products";
 import "./globals.css";
 
 /**
@@ -96,7 +97,7 @@ const structuredData = (site: string) => ({
       operatingSystem: "macOS, Windows, Linux",
       url: `${site}/install`,
       description:
-        "Provider program: share the bandwidth of a Mac, Linux or Windows machine. Your share of each job is recorded in $GRID; paying out is not open yet.",
+        `Provider program: share the bandwidth of a Mac, Linux or Windows machine. ${OWNERS_ARE_PAID}`,
       offers: { "@type": "Offer", price: 0, priceCurrency: "USD" },
       publisher: { "@id": `${site}/#organization` },
     },

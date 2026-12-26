@@ -78,11 +78,11 @@ describe("SignInPanel", () => {
     expect(screen.getByText(/Sign in with your organization — your role/)).toBeInTheDocument();
   });
 
-  it("says while the website is closed who gets a link, and where to ask", () => {
+  it("says while the website is closed who can sign in, and where to ask", () => {
     const { rerender } = render(<SignInPanel signInWithGoogle={noop} signInWithEmail={noop} />);
     expect(screen.queryByText(/invited address/)).not.toBeInTheDocument();
     rerender(<SignInPanel signInWithGoogle={noop} signInWithEmail={noop} invitedOnly />);
-    expect(screen.getByText(/only to an invited address/)).toBeInTheDocument();
+    expect(screen.getByText(/only an invited address can sign in/)).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Ask for an invitation" })).toHaveAttribute("href", "/beta");
   });
 });

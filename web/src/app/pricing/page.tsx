@@ -1,6 +1,13 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { ALL_PRODUCTS, PRODUCTS, type Product } from "@/content/products";
+import {
+  ALL_PRODUCTS,
+  CLOSED,
+  GRID_PRICE,
+  PRODUCTS,
+  TEST_NETWORK,
+  type Product,
+} from "@/content/products";
 import { MarketingShell } from "@/components/marketing/marketing-shell";
 import { PageHero } from "@/components/marketing/page-hero";
 
@@ -33,12 +40,8 @@ const VOLUME = [
 
 const FAQ: { q: string; a: React.ReactNode }[] = [
   {
-    q: "Do I need to KYC?",
-    a: "Fiat payments through Stripe trigger Stripe's standard AML at high volume. On-chain USDC over $10K / month triggers Sumsub. $GRID-only customers face per-wallet limits.",
-  },
-  {
-    q: "How does the $GRID 20% discount work?",
-    a: "Pay invoices in $GRID rather than USDC, and the gateway applies a 20% discount.",
+    q: "How do I pay for a build?",
+    a: `From a balance that you fill in advance, through Ping: 1 GRID costs ${GRID_PRICE}. ${TEST_NETWORK}`,
   },
 ];
 
@@ -65,8 +68,8 @@ export default function PricingPage() {
             ))}
           </div>
           <p className="mt-6 text-xs text-muted-foreground">
-            All prices in USD. USDC payments are list price. $GRID payments
-            are 20% off. Stripe Tax handles your local VAT.
+            {CLOSED} The proxy is priced in USD: USDC payments are list price,
+            $GRID payments are 20% off. Stripe Tax handles your local VAT.
           </p>
         </div>
       </section>
@@ -132,6 +135,7 @@ export default function PricingPage() {
 
 function Card({ product }: { product: Product }) {
   const onSale = product.state === "available";
+  const planned = product.state === "planned";
   const features = FEATURES[product.page];
   return (
     <div className="flex flex-col gap-4 bg-background p-8">
@@ -139,13 +143,11 @@ function Card({ product }: { product: Product }) {
         {product.name}
       </h2>
       <p className="text-2xl font-semibold tracking-tight text-foreground first-letter:uppercase">
-        {onSale ? product.price : product.state}
+        {planned ? product.state : product.price}
       </p>
       <p className="text-sm leading-relaxed text-muted-foreground">
+        {onSale || planned ? null : `By invitation. `}
         {product.summary}
-        {product.state === "in preparation"
-          ? ` The planned price is ${product.plannedPrice}.`
-          : null}
       </p>
       {features ? (
         <ul className="mt-2 space-y-2 text-sm text-muted-foreground">
@@ -161,7 +163,7 @@ function Card({ product }: { product: Product }) {
         href={onSale ? "/customer" : product.page}
         className="mt-auto inline-flex items-center justify-center rounded-md border border-border bg-background px-4 py-2 text-sm font-medium text-foreground transition-colors hover:border-foreground/40 hover:bg-muted"
       >
-        {onSale ? "Get an API key" : `${product.name}: our plan`}
+        {onSale ? "Get an API key" : planned ? `${product.name}: our plan` : "How it works"}
       </Link>
     </div>
   );
