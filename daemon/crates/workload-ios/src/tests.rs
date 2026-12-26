@@ -1809,7 +1809,9 @@ async fn a_damaged_source_is_not_built() {
 async fn nothing_that_a_machine_says_is_lost() {
     let mac = Mac::new();
     mac.write("loses", include_str!("../stand-in/socket.pl"));
-    let command = "seq 1 200000 > numbers.txt; seq 1 100000; seq 100001 200000 >&2; echo over";
+    // Of the log more than 20,000 lines never wait, so these are few and long.
+    let command = "seq 1 200000 > numbers.txt; seq -f 'out %0100.0f' 1 8000 &
+seq -f 'err %0100.0f' 1 8000 >&2; wait; echo over";
     let mut a = upload(ONE, command);
     a["artifact_paths"] = json!(["numbers.txt"]);
     let service = Service::new(vec![a]).await;
@@ -1818,11 +1820,24 @@ async fn nothing_that_a_machine_says_is_lost() {
     let end = service.end_of(ONE).await;
     assert_eq!(end["status"], "succeeded", "{end}");
     let seen = service.seen();
-    let numbers: Vec<u8> = (1..=200_000).flat_map(|n| format!("{n}\n").into_bytes()).collect();
+    let numbers: Vec<u8> = (1..=200_000)
+        .flat_map(|n| format!("{n}\n").into_bytes())
+        .collect();
     assert!(numbers.len() > 1_000_000);
-    assert!(seen.results["numbers.txt"] == numbers, "the file is another one");
+    assert!(
+        seen.results["numbers.txt"] == numbers,
+        "the file is another one"
+    );
     assert_eq!(seen.result_tries, 1);
     assert!(seen.log.contains("stdout: over\n"));
+    for of in ["stdout: out ", "stderr: err "] {
+        let lines = seen.log.lines().filter_map(|l| l.strip_prefix(of));
+        let numbers: Vec<u32> = lines.map(|n| n.parse().unwrap()).collect();
+        assert!(
+            numbers.into_iter().eq(1..=8000),
+            "a line of {of} is missing"
+        );
+    }
     assert!(!seen.log.contains("Error"), "an answer came too late");
 }
 

@@ -744,7 +744,12 @@ async fn send_result(
         };
         if let Some(why) = broke.get() {
             half += 1;
-            tracing::warn!(name, why, half, "a result does not come out of its build whole");
+            tracing::warn!(
+                name,
+                why,
+                half,
+                "a result does not come out of its build whole"
+            );
             if half >= TRIES_TO_READ {
                 return fault(format!(
                     "{name} could not be read out of the virtual machine whole, in \
