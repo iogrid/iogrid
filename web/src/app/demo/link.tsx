@@ -4,7 +4,7 @@ import * as React from "react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { notALink } from "@/lib/demo/link";
+import { forItsBrowser, notALink } from "@/lib/demo/link";
 import type { Linked, ToServer } from "@/lib/demo/protocol";
 
 import { Sheet } from "./sheet";
@@ -28,6 +28,8 @@ const ONE_OF_THEM = (android: boolean) => ({
 interface Props {
   /** The phone has several apps. The link goes to the one that has declared it. */
   whole: boolean;
+  /** It opens web pages, too. */
+  pages: boolean;
   android: boolean;
   locked: boolean;
   /** The last answer of the phone. */
@@ -41,7 +43,7 @@ interface Props {
  * Opens a link in the app: a sheet with a field, and what became of it as a line over the picture. The link can hold a secret. So
  * it is only in the field and in the one message, and never in the address of the page or in what the page keeps.
  */
-export const AppLink = React.forwardRef<HTMLDialogElement, Props>(function AppLink({ whole, android, locked, linked, tell, toApp }, ref) {
+export const AppLink = React.forwardRef<HTMLDialogElement, Props>(function AppLink({ whole, pages, android, locked, linked, tell, toApp }, ref) {
   const own = React.useRef<HTMLDialogElement>(null);
   React.useImperativeHandle(ref, () => own.current!, []);
   const field = React.useRef<HTMLInputElement | null>(null);
@@ -61,8 +63,9 @@ export const AppLink = React.forwardRef<HTMLDialogElement, Props>(function AppLi
 
   const open = (e: React.FormEvent) => {
     e.preventDefault();
-    const link = field.current!.value.trim();
-    const why = notALink(link);
+    const typed = field.current!.value.trim();
+    const link = pages ? forItsBrowser(typed) : typed;
+    const why = notALink(link, pages);
     setWrong(why ?? "");
     if (why) return field.current!.focus();
     // The sheet goes at once: the app is under it, and iOS may ask something there.
@@ -78,10 +81,13 @@ export const AppLink = React.forwardRef<HTMLDialogElement, Props>(function AppLi
   const id = React.useId();
   return (
     <>
-      <Sheet ref={own} title={`Open a link in ${whole ? "an" : "the"} app`} close="Close without a link">
+      <Sheet ref={own} title={whole ? "Open a link" : "Open a link in the app"} close="Close without a link">
         <form className="px-3 pb-[max(1.25rem,env(safe-area-inset-bottom))]" onSubmit={open} noValidate>
           <label htmlFor={id} className="text-sm text-muted-foreground">
-            A link of {whole ? "one of your apps" : "the app itself"}, for example to sign in, to pay or to connect. It is sent to the phone and not kept.
+            {pages
+              ? "The address of a web page, or a link of one of your apps."
+              : `A link of ${whole ? "one of your apps" : "the app itself"}, for example to sign in, to pay or to connect.`}{" "}
+            It is sent to the phone and not kept.
           </label>
           <Input
             id={id}
@@ -91,7 +97,7 @@ export const AppLink = React.forwardRef<HTMLDialogElement, Props>(function AppLi
               el?.setAttribute("autofocus", "");
             }}
             className="mt-3 h-11 text-base"
-            placeholder="example://connect"
+            placeholder={pages ? "example.org" : "example://connect"}
             autoComplete="off"
             autoCapitalize="none"
             autoCorrect="off"

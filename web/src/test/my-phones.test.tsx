@@ -723,6 +723,51 @@ describe("the apps of a phone", () => {
     expect(its().queryByLabelText("File with the app")).toBeNull();
   });
 
+  describe("the line that one is there the next time", () => {
+    const line = () => its().queryByText("“Cinema” is added. It is there the next time you open the phone.");
+    const adds = async () => {
+      await show();
+      await press("Add an app", card("For Ada"));
+      await choose(new File(["an app"], "Cinema.apk"));
+      await press("Add it");
+      await (await upload()).answers(201, { ...SENT, artifact: "Cinema.apk" });
+      await waitFor(() => expect(line()).toBeVisible());
+    };
+    /** The page looks again. */
+    const looks = async (now: Partial<Phone>) => {
+      Object.assign(all.phones[0]!, now);
+      await act(async () => void window.dispatchEvent(new Event("focus")));
+    };
+    const over = (at: string) => ({ state: "paused", opening: undefined, last: { at, reason: "paused" } }) as const;
+
+    it("goes when he opens it", async () => {
+      await adds();
+      await looks({});
+      expect(line()).toBeVisible();
+      await looks({ state: "running", opening: running });
+      expect(line()).toBeNull();
+      await looks(over("2026-12-26T10:00:00Z"));
+      expect(line()).toBeNull();
+    });
+
+    it("goes when he has opened it and paused it before this page looks again", async () => {
+      await adds();
+      await looks(over("2026-12-26T10:00:00Z"));
+      expect(line()).toBeNull();
+    });
+
+    it("stays while the phone is open without it, and until he opens it again", async () => {
+      Object.assign(all.phones[0]!, { state: "running", opening: running });
+      await adds();
+      await looks({ state: "running", opening: { ...running } });
+      expect(line()).toBeVisible();
+      await looks(over("2026-12-26T10:00:00Z"));
+      expect(line()).toBeVisible();
+      await looks({ state: "running", opening: { ...running, number: running.number + 1 } });
+      expect(line()).toBeNull();
+    });
+  });
+
   it("get one that is here already, for this kind of phone, and not one that it has", async () => {
     const [here, other] = ["d".repeat(32), "e".repeat(32)];
     apps = [

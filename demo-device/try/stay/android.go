@@ -69,6 +69,37 @@ func (g *green) atHome() bool {
 	return len(all) == 1 && strings.Contains(all[0][1], "launcher")
 }
 
+// inFront is the program that has the glass.
+func inFront() string {
+	said, _ := adb("shell", "dumpsys activity activities | grep -E ' Hist |^ *state='")
+	if m := resumed.FindStringSubmatch(said); m != nil {
+		return m[1]
+	}
+	return ""
+}
+
+func (g *green) reaches(port int) error {
+	_, err := adb("reverse", fmt.Sprintf("tcp:%d", port), fmt.Sprintf("tcp:%d", port))
+	return err
+}
+
+// addressLine empties the line first: unlike Safari this browser does not mark all of it for a finger.
+func (g *green) addressLine() (x, y float64) {
+	x, y, is := middle(func() string { said, _ := onGlass(); return said }(), `class="android.widget.EditText"`)
+	if !is {
+		return 0.5, 0.06
+	}
+	_, _ = adb("shell", fmt.Sprintf("input tap %d %d; input keyevent MOVE_END", int(x*float64(android.Usual.Width)), int(y*float64(android.Usual.Height))))
+	_, _ = adb("shell", "input keyevent "+strings.Repeat("DEL ", 80))
+	return x, y
+}
+
+func (g *green) hasBrowser() (string, bool) {
+	is := inFront()
+	first, second := g.names()
+	return is, is != "" && is != first && is != second && !strings.Contains(is, "launcher")
+}
+
 func onGlass() (string, error) {
 	return adb("shell", "uiautomator dump /data/local/tmp/glass.xml > /dev/null; cat /data/local/tmp/glass.xml")
 }

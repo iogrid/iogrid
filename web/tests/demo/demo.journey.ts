@@ -437,7 +437,7 @@ for (const [name, options] of Object.entries<BrowserContextOptions>({
     await isLive(page);
     await keep(page, `${name}-21-android-app`);
     await dot(page).click();
-    if (!options.isMobile) await expect(lines(page), "few, and first what he needs most").toHaveText(["Back", "Turn", "Start the app again", "Open a link in the app"]);
+    if (!options.isMobile) await expect(lines(page), "few, and first what he needs most").toHaveText(["Back", "Turn", "Paste text", "Start the app again", "Open a link in the app"]);
     await expect(lacks).toBeVisible();
     expect(await page.getByRole("main").innerText()).not.toMatch(/iPhone/);
     await accessible(page, "while an Android phone runs");

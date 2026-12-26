@@ -4,6 +4,7 @@ import * as React from "react";
 
 import { ApiError, browserApi } from "@/lib/api";
 import { inTime } from "@/lib/in-time";
+import { listPhones, opensOne } from "@/lib/phones";
 import type { CustomerBalance, CustomerCredit, OwnerEarnings } from "@/lib/types";
 import { useWorkspace } from "@/lib/use-workspace";
 
@@ -184,10 +185,28 @@ export const total = ({ books, now }: Shown) =>
 export const pricePerMinute = ({ books }: Shown) =>
   WHOLE.test(books.price_per_minute) ? BigInt(books.price_per_minute) : 0n;
 
-/** Whether it is enough to open a phone or to start a build. */
-export function opens(balance: Shown): boolean {
+/** Whether it is enough for a minute at the first price: for each phone, and for a build. */
+function opens(balance: Shown): boolean {
   const has = total(balance);
   return has > 0n && has >= pricePerMinute(balance) && !balance.books.frozen && !balance.now?.frozen;
+}
+
+/** Whether he can open a phone. With less than such a minute the cards of his phones say it, each with its own price. */
+export function useOpens(workspace: string, balance: Shown | null): boolean {
+  const [one, setOne] = React.useState(false);
+  const enough = balance !== null && opens(balance);
+  const asks = balance !== null && !enough;
+  React.useEffect(() => {
+    if (!asks) return;
+    let gone = false;
+    listPhones(workspace)
+      .then((all) => !gone && setOne(opensOne(all)))
+      .catch(() => {}); // then he is led to more tokens, and from there to his phones
+    return () => {
+      gone = true;
+    };
+  }, [asks, workspace]);
+  return enough || (asks && one);
 }
 
 export interface Sum {
