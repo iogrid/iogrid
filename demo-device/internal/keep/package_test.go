@@ -298,6 +298,37 @@ func TestChanged(t *testing.T) {
 	}
 }
 
+// What no package takes may change as it likes, and a folder that has only such things with it.
+func TestChangedWhereNothingIsKept(t *testing.T) {
+	iPhone := func(folder string) keep.Part { return keep.IPhone("", folder, nil)[1] }
+	for name, one := range map[string]struct {
+		part func(folder string) keep.Part
+		file string
+		good bool
+	}{
+		"what an iPhone's app has for a moment": {iPhone, "tmp/new", true},
+		"what it can fetch again":               {iPhone, "Library/Caches/new", true},
+		"a folder in that":                      {iPhone, "Library/Caches/shop/new", true},
+		"beside that":                           {iPhone, "Library/new", false},
+		"what it keeps":                         {iPhone, "Documents/new", false},
+		"what Android can make again":           {keep.Android, "data/shop/cache/new", true},
+		"what an Android app keeps":             {keep.Android, "data/shop/new", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			folder, content := t.TempDir(), make([]byte, 4<<20)
+			_, _ = rand.Read(content)
+			must(t, os.WriteFile(filepath.Join(folder, "large"), content, 0o600))
+			must(t, os.MkdirAll(filepath.Join(folder, "Documents"), 0o700))
+			must(t, os.MkdirAll(filepath.Dir(filepath.Join(folder, one.file)), 0o700))
+			to := first(func() { must(t, os.WriteFile(filepath.Join(folder, one.file), nil, 0o600)) })
+			_, err := keep.Pack(t.Context(), to, 1<<30, keep.Head{}, []keep.Part{one.part(folder)})
+			if one.good && err != nil || !one.good && !errors.Is(err, keep.ErrChanged) {
+				t.Errorf("%v", err)
+			}
+		})
+	}
+}
+
 // first does something at the first word that is written.
 func first(do func()) io.Writer { return writes(sync.OnceFunc(do)) }
 

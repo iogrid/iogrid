@@ -10,6 +10,8 @@ name: mac-release
 # "release": it is the source that is built and compared, and signed.sh refuses one that is not on
 # main. The job cannot write into the repository, one of its steps alone gets the key, and there is
 # no action in it but GitHub's own, each by its commit. installer/test/signed.py holds this file to that.
+# "package" needs a Mac, and no key of Apple's: ioGrid lends one, as for the programs in
+# installer-ci.yml. The other two wait for a Mac of GitHub.
 # The variable APPLE_TEAM_ID of the repository is the number of our account at Apple; without it
 # nothing goes on.
 
@@ -39,8 +41,8 @@ jobs:
   package:
     name: package ${{ inputs.version }}
     if: inputs.step == 'package' && github.ref == 'refs/heads/main'
-    runs-on: macos-latest
-    timeout-minutes: 30
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
     permissions:
       contents: write
     steps:
@@ -53,9 +55,29 @@ jobs:
           ref: refs/tags/provider-v${{ inputs.version }}
           path: release
           persist-credentials: false
-      - run: installer/macos/signed.sh package "$VERSION"
+      - run: installer/macos/signed.sh order "$VERSION"
         env:
+          OUT: ${{ runner.temp }}/order
           SOURCE: ${{ github.workspace }}/release
+          GH_TOKEN: ${{ github.token }}
+      - uses: ./.github/actions/ios-build
+        with:
+          api-key: ${{ secrets.IOGRID_API_KEY }}
+          project-directory: ${{ runner.temp }}/order
+          command: bash macos/signed.sh package "$VERSION"
+          env: |
+            VERSION=${{ inputs.version }}
+            TEAM=${{ vars.APPLE_TEAM_ID }}
+          results: |
+            iogrid-unsigned.pkg
+            iogrid-unsigned.pkg.order
+          signed-by: .github/our-macs.pub
+          xcode-version: '26.5'
+          timeout: 20m
+          max-wait: 90m
+      - run: installer/macos/signed.sh add "$VERSION"
+        env:
+          OUT: ${{ github.workspace }}/iogrid-results
           GH_TOKEN: ${{ github.token }}
 
   notarize:

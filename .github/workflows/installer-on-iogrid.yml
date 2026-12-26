@@ -1,8 +1,9 @@
 name: installer on ioGrid
 
-# The Mac part of installer-ci, ordered like a customer orders a build: a Mac of the
+# The Mac part of installer-ci for any branch, ordered like a customer orders a build: a Mac of the
 # network builds iogridd in a virtual machine of its own, installs it there, updates it
-# from the last release, goes back and uninstalls it.
+# from an older release, goes back and uninstalls it, and makes the package. For a release
+# installer-ci.yml orders the same itself.
 #
 # By hand, and never for a pull request: the key would be in reach of its code. Who may
 # write to this repository can also start it for a branch, with the code of that branch.

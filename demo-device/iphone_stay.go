@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"errors"
@@ -8,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -87,7 +89,7 @@ func (b *belongings) brings(ctx context.Context, data string) error {
 	if err := p.Unpack(ctx, b.came.Parts(p.Recipe)); err != nil {
 		return err
 	}
-	if err := instead(filepath.Join(data, keychains), b.came.Keychain); err != nil {
+	if err := instead(filepath.Join(data, keychains), b.came.Keychain, b.work); err != nil {
 		return err
 	}
 	if b.whole == nil {
@@ -101,19 +103,92 @@ func (b *belongings) brings(ctx context.Context, data string) error {
 			b.came.Own = append(b.came.Own, one)
 			continue
 		}
-		if err := instead(filepath.Join(data, keep.Own[to].Folder), one.Folder); err != nil {
+		if err := instead(filepath.Join(data, keep.Own[to].Folder), one.Folder, b.work); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-// instead puts a folder in the place of another one.
-func instead(of, folder string) error {
-	if err := errors.Join(os.MkdirAll(filepath.Dir(of), 0o755), os.RemoveAll(of)); err != nil {
+// toBeGone is for the programs of a phone before, and toLay for a folder into which somebody writes. Others in tests.
+var toBeGone, toLay = 10 * time.Second, 5 * time.Second
+
+// alone ends what a phone that ran here before has left behind. When its launchd is killed its programs live on without it, and they know
+// their folders by name: iOS's keeper of settings would write the old ones over those that come now, up to 14 s later. What has the launchd
+// of another phone over it stays.
+func (p *phone) alone(ctx context.Context) error {
+	places := []string{p.data + "/", p.root + "/"}
+	if root, err := filepath.EvalSymlinks(p.root); err == nil {
+		places = append(places, root+"/")
+	}
+	said := false
+	for end := time.Now().Add(toBeGone); ; wait(ctx, 50*time.Millisecond) {
+		all, err := processes(ctx)
+		if err != nil {
+			return err
+		}
+		left, names := p.leftOver(all, places)
+		if len(left) == 0 {
+			return nil
+		}
+		if !said {
+			p.keeps.log("%d programs of a phone before still run here, and are ended: %.200s", len(left), strings.Join(names, ", "))
+			said = true
+		}
+		ends(left, func(string) bool { return true })
+		if time.Now().After(end) {
+			return fmt.Errorf("%d programs of a phone before do not end: %.200s", len(left), strings.Join(names, ", "))
+		}
+	}
+}
+
+// leftOver are the programs from these places, and the launchd of this phone, which is off.
+func (p *phone) leftOver(all []process, places []string) (left []process, names []string) {
+	others := map[int]bool{}
+	for _, one := range all {
+		if strings.Contains(one.command, "launchd_sim ") && !strings.Contains(one.command, p.udid) {
+			for _, its := range below(all, one) {
+				others[its.pid] = true
+			}
+		}
+	}
+	for _, one := range all {
+		rest, is := "launchd_sim", strings.Contains(one.command, "launchd_sim ")
+		for _, place := range places {
+			if in, its := strings.CutPrefix(one.command, place); its {
+				rest, is = in, true
+			}
+		}
+		if is && !others[one.pid] {
+			name, _, _ := strings.Cut(rest, " ")
+			left, names = append(left, one), append(names, filepath.Base(name))
+		}
+	}
+	slices.Sort(names)
+	return left, slices.Compact(names)
+}
+
+// instead puts a folder in the place of another one, which goes into work and is gone with it. To take that one away file by file has no
+// end while somebody writes there. Between the two steps he can make the place anew: then both are done once more.
+func instead(of, folder, work string) error {
+	if err := os.MkdirAll(filepath.Dir(of), 0o755); err != nil {
 		return err
 	}
-	return move(folder, of)
+	for end := time.Now().Add(toLay); ; time.Sleep(time.Millisecond) {
+		before, err := os.MkdirTemp(work, "phone.before-")
+		if err != nil {
+			return err
+		}
+		was := filepath.Join(before, "was")
+		if err := move(of, was); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		// Else it stays when work is deleted.
+		_ = os.Chmod(was, 0o700)
+		if err = move(folder, of); !errors.Is(err, fs.ErrExist) || time.Now().After(end) { // that is a folder with something in it, too
+			return err
+		}
+	}
 }
 
 // moveIn asks iOS for the folders of these apps, which are installed, and gives them what they had in them the last time.
@@ -171,14 +246,15 @@ func (p *phone) moveIn(ctx context.Context, apps ...string) error {
 		return err
 	}
 	its := p.of(all)
-	// iOS may have started a widget of the app already. That would write into folders that are gone, and iOS's own keeper of settings would
-	// go on with the empty ones that it has read for it. Both begin anew when somebody asks for them.
+	// iOS may have started a widget of the app already, which would write into folders that are gone. It begins anew when somebody asks for it.
 	if n := ends(its, func(command string) bool {
 		return slices.ContainsFunc(programs, func(one string) bool { return strings.HasPrefix(command, one) })
 	}); n > 0 {
 		b.log("iOS has started %d parts of the app already: they begin anew, with the data", n)
-		ends(its, keepsSettings)
 	}
+	// And so does iOS's own keeper of settings: it goes on with what it has read until now, for whoever has asked. At the end it is asked for
+	// those of all apps and shared folders (asksSettings), and its answer would go over the saved ones of an app that nobody has opened.
+	ends(its, keepsSettings)
 	if b.head.Recipe == keep.RecipeIPhone && (b.whole == nil || b.came.Homes[0].Name == "") {
 		b.came.Homes[0].Name = apps[0] // there was one app, whatever it was called
 	}
@@ -364,6 +440,8 @@ func (p *phone) off(ctx context.Context, app int) error {
 }
 
 func (p *phone) goesOff(ctx context.Context) error {
+	asked := p.asksSettings(ctx)
+	defer func() { p.putsIn(ctx, asked) }() // then nothing of the phone runs that could write over it
 	p.writesDown(ctx, atTheEnd)
 	_, err := simctl(ctx, toGoOff, "shutdown", p.udid)
 	if err == nil {
@@ -532,6 +610,89 @@ func ends(all []process, which func(command string) bool) (n int) {
 // keepsSettings is iOS's own keeper of settings.
 func keepsSettings(command string) bool { return strings.Contains(command, "/usr/sbin/cfprefsd") }
 
+// lastSettings are those of one app, or of a shared folder, just before iOS's keeper of them ends.
+type lastSettings struct {
+	name, file string
+	had        []byte // the file then
+	said       string // and what iOS has, in its memory too. Empty: it gave no answer
+}
+
+// toAsk is for all of them together. One needs 0.3 to 1.5 s on a real Mac. Another one in tests.
+var toAsk = 5 * time.Second
+
+// asksSettings asks iOS for the settings of all apps, for its keeper of them does not always write when it is told to end: on real Macs it
+// ended twice in about 0.1 s, and the last setting was not in the file.
+func (p *phone) asksSettings(ctx context.Context) (asked []lastSettings) {
+	from := time.Now()
+	ctx, cancel := context.WithTimeout(ctx, toAsk)
+	defer cancel()
+	for _, one := range there(slices.Concat(p.keeps.in.Homes, p.keeps.in.Groups)) {
+		file := filepath.Join(one.Folder, "Library/Preferences", one.Name+".plist")
+		if info, err := os.Lstat(file); err != nil || info.Mode().IsRegular() { // the first ones have no file yet
+			asked = append(asked, lastSettings{name: one.Name, file: file})
+		}
+	}
+	var all sync.WaitGroup
+	places := make(chan struct{}, 4)
+	for i := range asked {
+		all.Go(func() {
+			places <- struct{}{}
+			defer func() { <-places }()
+			one := &asked[i]
+			one.had, _ = os.ReadFile(one.file)
+			one.said, _ = simctl(ctx, time.Minute, "spawn", p.udid, "defaults", "export", strings.TrimSuffix(one.file, ".plist"), "-")
+		})
+	}
+	all.Wait()
+	knew := 0
+	for _, one := range asked {
+		if one.said != "" {
+			knew++
+		}
+	}
+	p.keeps.log("iOS was asked for the last settings of %d folders and answered for %d: %.2f s", len(asked), knew, time.Since(from).Seconds())
+	return asked
+}
+
+// putsIn puts into the files what iOS had and has not written. A file that is another one now is iOS's own and newer than its answer, and an
+// answer without any setting puts nothing in the place of others.
+func (p *phone) putsIn(ctx context.Context, asked []lastSettings) {
+	for _, one := range asked {
+		now, _ := os.ReadFile(one.file)
+		if one.said == "" || !bytes.Equal(now, one.had) {
+			continue
+		}
+		if said, err := readPlist(one.said); err == nil && len(said) == 0 {
+			continue
+		}
+		if has, err := run(ctx, time.Minute, "", "plutil", "-convert", "xml1", "-o", "-", one.file); err == nil && sameSettings(has, one.said) {
+			continue
+		}
+		if err := one.goesIn(ctx, filepath.Join(p.keeps.work, "settings.plist")); err != nil {
+			p.keeps.log("the last settings of %s are not in this save: %v", one.name, err)
+			continue
+		}
+		p.keeps.log("iOS had not written the last settings of %s down, they are put in", one.name)
+	}
+}
+
+func sameSettings(a, b string) bool {
+	one, wrong := readPlist(a)
+	two, err := readPlist(b)
+	return a == b || wrong == nil && err == nil && reflect.DeepEqual(one, two)
+}
+
+// goesIn makes the file beside the phone first, so there is an old one or a new one and never half of it.
+func (s lastSettings) goesIn(ctx context.Context, beside string) error {
+	if err := errors.Join(os.WriteFile(beside, []byte(s.said), 0o600), os.MkdirAll(filepath.Dir(s.file), 0o755)); err != nil {
+		return err
+	}
+	if _, err := run(ctx, time.Minute, "", "plutil", "-convert", "binary1", beside); err != nil {
+		return err
+	}
+	return os.Rename(beside, s.file)
+}
+
 // writesDown has it write them to the disk. It does that before it ends, and iOS starts it again as soon as an app asks for a setting.
 func (p *phone) writesDown(ctx context.Context, most time.Duration) {
 	from, n := time.Now(), 0
@@ -555,7 +716,7 @@ func (p *phone) writesDown(ctx context.Context, most time.Duration) {
 		}
 		n++
 	}
-	p.keeps.log("%d programs of iOS have written the settings of its apps down: %.2f s", n, time.Since(from).Seconds())
+	p.keeps.log("%d programs of iOS that keep the settings of its apps have ended: %.2f s", n, time.Since(from).Seconds())
 }
 
 var errIsOff = errors.New("the phone is off")

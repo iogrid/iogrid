@@ -17,14 +17,17 @@ demo-device (Go)  --WebSocket, outwards only-->  demo-gateway  -->  the visitor'
 
 **Why more than one language.** The program is Go, as the other end is, with the same WebSocket library: so the protocol, the
 order of what a visitor does and the back-pressure are tested without a Mac. Swift and Objective-C are only what needs Apple's
-frameworks. They are compiled in the machine by the Xcode that is there, so no built program lies in the repository and it
-always fits its simulator. When `screen` does not compile, the demo ends before the phone starts: the first error stands in the log, all that
+frameworks. They come ready-made in the kit, or are compiled in the machine by the Xcode that is there; no built program lies in the
+repository. When `screen` does not compile, the demo ends before the phone starts: the first error stands in the log, all that
 the compiler said in `build/compile.txt`. The one other library is Pion, for the direct way. No telemetry.
 
-**Why it is compiled for each demo.** It takes 8 s in a new machine and 2.5 s when the compiler has its caches (measured,
-Xcode 26.5, 4 processors), as long as it is alone: beside a phone that starts it took 49 s, so it comes before the phone.
-A built program could only be kept on a machine that has run the app of a stranger, or in the image, where it is old with the next
-change here. Neither is worth 2.5 s. One compile of all files while the image is made fills the caches.
+**Ready-made programs.** To compile them takes 5 to 8 s in a new machine (Xcode 26.5, 4 processors) and 13 s on a Mac at home, as long as
+it is alone: beside a phone that starts it took 49 s. So an order of our own makes them once: `bash kit.sh --programs <folder>`, and in the
+machine `bash programs.sh`. It gives `programs.tar.gz`, which goes to a release of this repository, and the line for `programs.lock`:
+its checksum, the sum of the sources, its address. `kit.sh` fetches that file and compares the checksum. The machine takes the programs
+only when they were made from the very sources that lie beside them, with the same flags, on a macOS that is not newer; else it says why
+and compiles, as it does with an empty `programs.lock`. None is ever kept from a machine that has run the app of a stranger.
+After a change of `screen.swift`, `letters.swift`, `sign.m` or their flags a test says that `programs.lock` is old: make them again, or take its line out.
 
 ## The rest of the phone is closed
 
@@ -218,6 +221,8 @@ their phone.
     in its list of activities (`STOPPED`). When that does not come within a minute, or 30 s with Android, the log says what may be missing.
   - On a busy Mac an iPhone was off before iOS had written the settings of the last seconds down. So the app ends next, then iOS has to write
     them, and we wait for it.
+  - iOS's keeper of settings (`cfprefsd`) does not always write when it is told to end: seen twice on real Macs, once in 94 rounds of a trial. So
+    iOS is asked for the settings of each app before that, for 5 s at most, and what its files still lack when the phone is off is put in.
   - What the visitor touches and then closes the phone at once gets a second to reach the app.
 - **Every 5 minutes while the visitor uses it** (the service says how often), if he has touched it since the last time. All is copied while the phone
   goes on, then the phone stands still and only what has changed is copied again, then it goes on and the copy is packed. That save goes out with
@@ -238,7 +243,7 @@ the order each time. An app with another signature than the one in the data is r
 its maker, by their names; without `Library/Caches` and `tmp`, which iOS itself empties. Not the permissions that the app was given (camera, notifications), no
 photos and nothing of Safari. The iPhone under it is another one each time. The keychain goes in while the phone is off, because iOS holds it open
 afterwards; the rest when the app is installed, before it is opened for the first time and while the phone stands still, so that no widget of the app
-goes on beside it. The phone of its owner (recipe `iphone-2`) has the same for each of his apps, for Safari and for the files on this iPhone, and what belongs to
+goes on beside it. iOS's keeper of settings begins anew then, for it would go on with those that it has read before. The phone of its owner (recipe `iphone-2`) has the same for each of his apps, for Safari and for the files on this iPhone, and what belongs to
 the phone itself: the order of its home screen, its settings, bookmarks, photos, answers to the questions of apps, contacts and calendar. A phone that was kept in
 that way stays so when it is locked again, and carries along what it does not show; an app that is not in the order any more loses its data.
 So an opening needs no second start of the phone. All programs of a simulated iPhone are children of its `launchd_sim`: that they stand

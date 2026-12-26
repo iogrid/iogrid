@@ -140,6 +140,23 @@ func TestAndroidDoesNotWrite(t *testing.T) {
 	}
 }
 
+// Somebody ends the program while Android does not answer. The save at once is for the few seconds that there may be, so it gives up soon.
+func TestProgramEndsWhileAndroidHangs(t *testing.T) {
+	service := newPhones(t)
+	service.Ends = 60
+	o := home(t, service, apps(theApp), func(p *madeup.Phone) { p.Say("writes", "hangs") })
+	begun := time.Now()
+	o.stop()
+	arrives(func() bool { return len(service.Versions()) > 0 })
+	if long := time.Since(begun); long > android.ToOrder-time.Second {
+		t.Errorf("the save at once comes after %v", long)
+	}
+	_ = o.wait()
+	if service.Done() != `{"last_save":2}` || !strings.Contains(o.log.String(), unsure) {
+		t.Errorf("the last word is %s", service.Done())
+	}
+}
+
 // Nobody waits for a phone that was not touched, or not for a while, and the wait never takes the time that the save needs.
 func TestRestAtTheEnd(t *testing.T) {
 	if android.AtRest <= 10*time.Second {
