@@ -81,7 +81,7 @@ const signedOut = async (page: Page) => {
   await expect(page.getByTestId("buy-tokens")).toHaveCount(0);
   for (const at of ["home", "macs", "macs/new/get", "phones", "builds", "you"]) {
     await page.goto(`${grid.webUrl}/${at}`);
-    await expect(page).toHaveURL(new RegExp(`/(account|beta)\\?callbackUrl=%2F${at.replace("/", "%2F")}$`));
+    await expect(page).toHaveURL(new RegExp(`/(account|beta)\\?callbackUrl=%2F${at.replaceAll("/", "%2F")}$`));
   }
   // The window of a phone stands outside of them all.
   const phone = `/phone/${"a".repeat(32)}?workspace=11111111-1111-4111-8111-111111111111`;

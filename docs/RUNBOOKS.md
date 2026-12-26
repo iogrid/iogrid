@@ -1216,7 +1216,7 @@ A Mac with the mark gets customers' private code, signing keys and phones, and i
 | It runs the newest released program | The console shows its version |
 | The owner has accepted the terms for owners: he does not look into the apps and data of customers, and keeps none of them | He does it with his question. The console shows the version of the text, and the table `build_checks` of `providers-svc` has the time and the person |
 
-**An owner asks** with "Ask for the check" on his overview. No mail goes out: look into the console every day, under Providers, where the open questions stand on top, the longest first. Yes and no both need a reason, and he reads it on his overview. After a no he can ask again. A question alone changes nothing about what the Mac gets.
+**An owner asks** with "Ask us to look" on the page of his Mac (`/macs`). No mail goes out: look into the console every day, under Providers, where the open questions stand on top, the longest first. Yes and no both need a reason, and he reads it there. After a no he can ask again. A question alone changes nothing about what the Mac gets.
 
 **Without a question**, for a Mac of our own, with the login of an administrator:
 
