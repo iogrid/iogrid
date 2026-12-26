@@ -152,6 +152,11 @@ func (p *phone) begin(ctx context.Context) error {
 	if err := quieten(services(p.udid), p.whole); err != nil {
 		return err
 	}
+	if p.keeps != nil {
+		if err := p.alone(ctx); err != nil {
+			return err
+		}
+	}
 	if err := p.keeps.brings(ctx, p.data); err != nil {
 		return err
 	}

@@ -38,6 +38,16 @@ func main() {
 	}
 	log.SetFlags(0)
 	log.SetPrefix("demo ")
+	if len(os.Args) == 3 && os.Args[1] == "--programs" { // no phone: it makes what programs.lock is about
+		program, err := os.Executable()
+		if err == nil {
+			err = makeReady(context.Background(), filepath.Dir(program), os.Args[2])
+		}
+		if err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	if err := start(); err != nil {
 		log.Fatal(err)
 	}
