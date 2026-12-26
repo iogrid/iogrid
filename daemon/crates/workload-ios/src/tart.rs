@@ -32,7 +32,7 @@ const LONGEST_PAUSE: Duration = Duration::from_secs(1800);
 /// The same for an image that does not start while others do.
 const LONGEST_PAUSE_OF_IMAGE: Duration = Duration::from_secs(8 * 3600);
 
-/// Times that a test makes short.
+/// Times, and one size, that a test makes short.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Limits {
     /// Until a VM answers.
@@ -74,6 +74,9 @@ pub(crate) struct Limits {
     /// How long the programs of Apple may take to say which ones they are. The first call in
     /// a new VM is slow, and the customer's command would wait for it otherwise.
     pub(crate) measure: Duration,
+    /// So many bytes of a source wait in the memory of this program until the VM is there.
+    /// The rest of a larger one comes after that.
+    pub(crate) ahead: usize,
 }
 
 impl Default for Limits {
@@ -99,6 +102,8 @@ impl Default for Limits {
             statement: Duration::from_secs(120),
             files: Duration::from_secs(300),
             measure: Duration::from_secs(60),
+            // The program that shows a phone and its apps have 5 to 60 MB.
+            ahead: 64 * 1024 * 1024,
         }
     }
 }
