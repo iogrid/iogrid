@@ -6,7 +6,7 @@ import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { formatGrid } from "@/lib/grid";
 import { billingOf, listPhones, phonesOf, type Phone } from "@/lib/phones";
-import { missing, opens, pricePerMinute, sumNow, total, useWallet } from "@/lib/wallet";
+import { missing, pricePerMinute, sumNow, total, useOpens, useWallet } from "@/lib/wallet";
 import { enoughFor } from "./billing/words";
 
 const count = (n: number) => `${n} ${n === 1 ? "phone" : "phones"}`;
@@ -25,7 +25,8 @@ export function Start({ workspace }: { workspace: string }) {
 
   const has = balance ? total(balance) : 0n;
   const price = balance ? pricePerMinute(balance) : 0n;
-  const buys = balance !== null && !opens(balance);
+  const opens = useOpens(workspace, balance);
+  const buys = balance !== null && !opens;
   const begins = has === sum.all || sum.usable ? "Enough" : `${formatGrid(String(has))} of them pay for phones and builds: enough`;
   const run = phones?.filter((p) => p.state === "running").length ?? 0;
   return (

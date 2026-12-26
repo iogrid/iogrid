@@ -20,9 +20,11 @@ func (r *robot) openLink(ctx context.Context, m wire.Message) {
 	r.out.message(wire.Linked(m.ID, is))
 }
 
-// follow hands the link to the app and to nobody else. Whether the app has the glass makes no difference: Android brings it there.
+// follow hands the link to the app and to nobody else. Whether the app has the glass makes no difference: Android brings it there. In the
+// phone of its owner the address of a web page is for Android as it is: he has its browser, and types any address there himself.
 func (r *robot) follow(ctx context.Context, link string) string {
-	if wire.SchemeOf(link) == "" {
+	page := r.whole != nil && wire.IsPage(link)
+	if !page && wire.SchemeOf(link) == "" {
 		return wire.NotOfThisApp
 	}
 	if _, runs := r.here(); !runs { // else Android would start it, and the page would still say that it has stopped
@@ -38,7 +40,11 @@ func (r *robot) follow(ctx context.Context, link string) string {
 			return wire.Failed
 		}
 	}
-	for _, app := range r.linkApps() {
+	apps := r.linkApps()
+	if page {
+		apps = []string{""} // Android chooses, as for a link that he taps
+	}
+	for _, app := range apps {
 		err := r.phone.View(ctx, app, link)
 		if errors.Is(err, android.ErrNoActivity) {
 			continue

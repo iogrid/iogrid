@@ -16,14 +16,17 @@ import { Current } from "./orders";
 import { beside, booked, cameIn, isAhead, onItsWay, useShop } from "./shop";
 import { Wallet } from "./wallet";
 
-/** The wallet: what somebody has, how to buy more, how to send it to a wallet of his own, and what became of it. */
-export function Billing() {
+/**
+ * The wallet: what somebody has, how to buy more, how to send it to a wallet of his own, and what became
+ * of it. `person`: the id of whoever is signed in.
+ */
+export function Billing({ person }: { person?: string }) {
   const { id: workspace, error } = useWorkspace();
   if (!workspace) return <WorkspaceNotice error={error} />;
-  return <Tokens key={workspace} workspace={workspace} />;
+  return <Tokens key={workspace} workspace={workspace} person={person} />;
 }
 
-function Tokens({ workspace }: { workspace: string }) {
+function Tokens({ workspace, person }: { workspace: string; person?: string }) {
   const { shop, back, failed, sure, again } = useShop(workspace);
   // The order that was cancelled on this page. The answer to that press is newer than the list.
   const [cancelled, setCancelled] = React.useState("");
@@ -113,6 +116,7 @@ function Tokens({ workspace }: { workspace: string }) {
         mine={wallet.value}
         set={wallet.set}
         workspace={workspace}
+        person={person}
         available={balance?.books.available}
         moved={read.again}
       />

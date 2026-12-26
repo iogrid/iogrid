@@ -14,6 +14,8 @@ interface Props {
   edges: React.Ref<HTMLCanvasElement>;
   app: string;
   tell(m: ToServer): void;
+  /** There is a picture. */
+  shown: boolean;
   /** The app is not there yet, and the picture is the old one. */
   opens: boolean;
   /** The phone cannot be reached: the keys too are for nothing. */
@@ -32,7 +34,7 @@ interface Props {
 const STAY_EVERY = 10_000;
 
 /** The screen of the phone. */
-export const Phone = React.forwardRef<HTMLCanvasElement, Props>(function Phone({ video, edges, app, tell, opens, locked, two, keys, keysHelp, onLost }, ref) {
+export const Phone = React.forwardRef<HTMLCanvasElement, Props>(function Phone({ video, edges, app, tell, shown, opens, locked, two, keys, keysHelp, onLost }, ref) {
   const own = React.useRef<HTMLCanvasElement>(null);
   React.useImperativeHandle(ref, () => own.current!, []);
   const surface = React.useRef<HTMLDivElement>(null);
@@ -67,6 +69,20 @@ export const Phone = React.forwardRef<HTMLCanvasElement, Props>(function Phone({
   React.useEffect(() => {
     if (off) fingers.liftAll();
   }, [off, fingers]);
+  // What is pasted goes to whatever has the focus, or where a text is marked. That is often not the picture: whoever has
+  // opened the menu has the focus on its button. So the whole page listens. `beforepaste` is for Safari, which asks first.
+  React.useEffect(() => {
+    if (!shown || locked) return;
+    const elsewhere = ({ target }: Event) => (target instanceof Element && target.closest("input, textarea")) || document.querySelector("dialog[open]");
+    const before = (e: Event) => void (elsewhere(e) || e.preventDefault());
+    const paste = (e: ClipboardEvent) => void (elsewhere(e) || textMessages(e.clipboardData?.getData("text") ?? "").forEach(tell));
+    document.addEventListener("beforepaste", before);
+    document.addEventListener("paste", paste);
+    return () => {
+      document.removeEventListener("beforepaste", before);
+      document.removeEventListener("paste", paste);
+    };
+  }, [shown, locked, tell]);
   // Then the browser does nothing of its own with a touch: no loading anew, no zoom, no marked text,
   // no menu, no page before. React listens in a way that cannot forbid it.
   React.useEffect(() => {
@@ -118,7 +134,6 @@ export const Phone = React.forwardRef<HTMLCanvasElement, Props>(function Phone({
           if (e.key === "Enter") keyFinger.lift();
         }}
         onBlur={() => keyFinger.stop()}
-        onPaste={(e) => !locked && textMessages(e.clipboardData.getData("text")).forEach(tell)}
       />
       {/* Never quite unseen: browsers do not start such a video, and do not say when its first picture is there. */}
       <video

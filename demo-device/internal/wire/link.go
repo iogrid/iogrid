@@ -36,6 +36,11 @@ var notForApps = strings.Fields(`http https ws wss ftp file content intent javas
 	android-app android.resource package market tel sms smsto mms mmsto mailto geo maps facetime facetime-audio
 	prefs app-prefs app-settings shortcuts`)
 
+var page = regexp.MustCompile(`(?i)^https?://[^/?#]`)
+
+// IsPage says whether a link is the address of a page of the web. Only the phone of its owner opens one: he has its browser.
+func IsPage(link string) bool { return isLink(link) && page.MatchString(link) }
+
 // SchemeOf is the first part of a link that an app can have for itself, in small letters, or nothing.
 func SchemeOf(link string) string {
 	found := scheme.FindStringSubmatch(link)

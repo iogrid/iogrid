@@ -512,7 +512,7 @@ describe("on a phone the app has the whole screen", () => {
     expect(menu.open).toBe(true);
     expect(menu, "no clock").toHaveTextContent(/^ShopConnection: through iogrid/);
     expect(buttons()).toEqual([
-      "Menu", "Close the menu", "Turn", "Use your own keyboard", "Start the app again", "Open a link in the app", "Move the menu button",
+      "Menu", "Close the menu", "Turn", "Use your own keyboard", "Paste text", "Start the app again", "Open a link in the app", "Move the menu button",
       "Two fingers", "Tap with keys", "End the demo",
     ]);
     const more = screen.getByText("Without a touch screen").closest("details")!;
@@ -621,6 +621,63 @@ describe("on a phone the app has the whole screen", () => {
       } finally {
         vi.useRealTimers();
       }
+    });
+  });
+
+  describe("what he has copied on his own device", () => {
+    const LONG = `https://example.org/${"a".repeat(400)}?to=ü`;
+    const pasted = () => sent().flatMap((m) => (m.t === "text" ? [m.text] : [])).join("");
+    const paste = (at: Element, text = LONG) => fireEvent.paste(at, { clipboardData: { getData: () => text } });
+    const copied = (readText?: () => Promise<string>) => vi.stubGlobal("navigator", Object.create(navigator, { clipboard: { value: readText && { readText } } }));
+
+    it("goes into the app with the keys, wherever the focus is on the page", async () => {
+      open(`#${REFERENCE}`);
+      await press("Open");
+      paste(document.body);
+      const app = await picture();
+      expect(pasted(), "there was no app yet").toBe("");
+      expect(app).toHaveFocus();
+      expect(fireEvent(document.body, new Event("beforepaste", { bubbles: true, cancelable: true })), "Safari: a page that wants it says so").toBe(false);
+      paste(document.body);
+      expect(pasted()).toBe(LONG);
+      paste(app, "once");
+      expect(pasted()).toBe(`${LONG}once`);
+    });
+
+    it("stays where he pastes it, in a field of this page or behind its menu", async () => {
+      await begin();
+      await choose("Use your own keyboard");
+      const field = screen.getByRole("textbox");
+      paste(field);
+      expect(fireEvent(field, new Event("beforepaste", { bubbles: true, cancelable: true }))).toBe(true);
+      await press("Close the text field");
+      await press("Menu");
+      paste(document.body);
+      expect(pasted()).toBe("");
+    });
+
+    it("is typed by the menu, for whoever has no such keys", async () => {
+      const app = await begin();
+      copied(async () => LONG);
+      await choose("Paste text");
+      expect(pasted()).toBe(LONG);
+      expect(app).toHaveFocus();
+      expect(screen.queryByRole("textbox")).toBeNull();
+    });
+
+    it.each([
+      ["the browser cannot", undefined],
+      ["he has said no", () => Promise.reject(new DOMException("no", "NotAllowedError"))],
+      ["it is a picture", async () => ""],
+    ])("has a field to paste it into when %s", async (_, readText) => {
+      await begin();
+      copied(readText);
+      await choose("Paste text");
+      const field = screen.getByRole("textbox");
+      expect(field).toHaveFocus();
+      expect(field).toHaveAttribute("placeholder", "Paste here");
+      fireEvent.input(field, { target: { value: LONG } });
+      expect(pasted()).toBe(LONG);
     });
   });
 
@@ -738,7 +795,7 @@ describe("on a phone the app has the whole screen", () => {
     fireEvent.keyDown(field, { key: "Enter" });
     fireEvent.keyDown(app, { key: "a" });
     fireEvent.paste(app, { clipboardData: { getData: () => "from elsewhere" } });
-    for (const name of ["Back", "Turn", "Start the app again", "Open a link in the app", "Open the link", "Delete", "Enter"]) expect(screen.getByRole("button", { name, hidden: true })).toBeDisabled();
+    for (const name of ["Back", "Turn", "Paste text", "Start the app again", "Open a link in the app", "Open the link", "Delete", "Enter"]) expect(screen.getByRole("button", { name, hidden: true })).toBeDisabled();
     type = "landscape-primary";
     act(() => void turns.dispatchEvent(new Event("change")));
     expect([sent().length, (field as HTMLInputElement).value]).toEqual([was, "half"]);

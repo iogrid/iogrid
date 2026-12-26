@@ -19,6 +19,7 @@ import {
   pausesHere,
   lasts,
   minutePrice,
+  needsTokens,
   NO_TOKENS,
   pausePhone,
   removeApp,
@@ -84,7 +85,7 @@ export function PhoneCard({ workspace, phone, whole, credit, others, isNew, onCh
   // Whatever is added is there at the next opening, and a temporary phone has none.
   const lists = whole && phone.stays;
   const tokens = lasts(credit, platform, phone.cost);
-  const buys = !runs && (tokens?.none || credit?.frozen);
+  const buys = needsTokens(phone, credit);
   /** There are some, but they are held for something else. */
   const more = !credit?.frozen && !!tokens?.held;
   const keeping = credit && !credit.frozen && keepingCosts(phone, credit);

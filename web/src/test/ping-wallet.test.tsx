@@ -296,7 +296,7 @@ describe("a Ping wallet on the page Wallet", () => {
   it("says from when on a new wallet can be used, and lets go of it without the setting", async () => {
     mine = { ...has(HIS, { usable: false, usable_at: new Date(Date.now() + 600_000).toISOString() }), connects_ping: undefined };
     await show();
-    expect(screen.getByText(/is connected\. For your safety a new wallet waits a little: from \d.* on tokens can be sent to it\. Nothing can be taken from it\.$/)).toBeVisible();
+    expect(screen.getByText(/is connected\. For your safety a new wallet waits until \d.* before it is used\. Nothing can be taken from it\.$/)).toBeVisible();
     await press(/^Disconnect/);
     expect(post).toHaveBeenCalledWith(`${PATH}/disconnect`, { id: "7" });
   });
