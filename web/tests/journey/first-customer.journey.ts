@@ -30,6 +30,7 @@ const AT_THE_API = `from.the.api.${run}@example.org`;
 const OTHER_ADDRESS = `first.elsewhere.${run}@example.org`;
 const WITH_PING = `with.ping.${run}@example.org`;
 const SENDS = `sends.${run}@example.org`;
+const HAS_A_MAC = `has.a.mac.${run}@example.org`;
 const ADMINISTRATOR = `administrator.${run}@example.org`;
 const FORMER_ADMINISTRATOR = `former.administrator.${run}@example.org`;
 
@@ -1077,6 +1078,81 @@ test("a customer sends GRID from his balance to his wallet, and the balance is r
   }
   await forCustomers(page, ["[data-testid=wallet]", "[data-testid=history]"]);
   expect(await credit(ws)).toBe(0);
+  await context.close();
+});
+
+test("what a Mac earns is in the balance of its owner by itself", async () => {
+  test.setTimeout(300_000); // the ledger looks once a minute
+  const context = await browser.newContext();
+  const page = await signIn(context, HAS_A_MAC);
+  const ws = await workspace(page);
+  const id = await userId(page);
+  const customer = crypto.randomUUID();
+  for (const each of [ws, customer]) {
+    const granted = await fetch(`${grid.billing.url}/v1/credit/grants`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${grid.token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ id: crypto.randomUUID(), workspace_id: each, amount: "100000000000", by: "a test", reason: "to build" }),
+    });
+    expect(granted.status, await granted.text()).toBe(200);
+  }
+
+  // Two Macs of one owner. An administrator has checked the first one.
+  const checked = crypto.randomUUID();
+  const unchecked = crypto.randomUUID();
+  const check = async (mac: string) => {
+    const marked = await fetch(`${grid.providers.url}/internal/v1/providers/${mac}/build-trust`, {
+      method: "PUT",
+      headers: { Authorization: `Bearer ${grid.token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ trusted: true, by: crypto.randomUUID(), reason: "a test" }),
+    });
+    expect(marked.status, await marked.text()).toBe(200);
+  };
+  await inside("providers", async (sql) => {
+    for (const mac of [checked, unchecked]) {
+      await sql`INSERT INTO providers (id, owner_user_id, display_name, public_key)
+        VALUES (${mac}, ${id}, ${`Mac ${mac}`}, ${Buffer.from(mac.replaceAll("-", ""))})`;
+    }
+  });
+  await check(checked);
+
+  // Somebody else builds ten minutes on each of them.
+  const end = Date.now() - 5_000;
+  for (const mac of [checked, unchecked]) {
+    const of = crypto.randomUUID().replaceAll("-", "");
+    await build(of, "", { workspace_id: customer, api_key: "his key", timeout_secs: 3600, platform: "ios" });
+    await build(of, "/close", {
+      workspace_id: customer,
+      started_at: new Date(end - 600_000).toISOString(),
+      finished_at: new Date(end).toISOString(),
+      provider_id: mac,
+      owner_user_id: id,
+      ordered_by: crypto.randomUUID(),
+    });
+  }
+  expect(await credit(customer)).toBe(90);
+
+  await expect.poll(() => credit(ws), { timeout: 100_000 }).toBe(104.25);
+  const earnings = async () => (await ask(page, "GET", "/api/v1/provide/earnings")).body;
+  expect(await earnings()).toMatchObject({ in_balance: "4250000000", payable: { amount: "4250000000" } });
+  await page.goto(billingPage());
+  await expect(newest(page)).toContainText("+4.25 GRID");
+
+  // The other Mac is checked too: what it has earned was not lost, and nothing goes in twice.
+  await check(unchecked);
+  await expect.poll(() => credit(ws), { timeout: 100_000 }).toBe(108.5);
+  expect(await earnings()).toMatchObject({ in_balance: "8500000000", payable: { amount: "0" } });
+
+  // What he has earned pays for a build of his own like any other balance.
+  const own = crypto.randomUUID().replaceAll("-", "");
+  await build(own, "", { workspace_id: ws, api_key: "a key", timeout_secs: 3600, platform: "ios" });
+  await build(own, "/close", {
+    workspace_id: ws,
+    started_at: new Date(end - 600_000).toISOString(),
+    finished_at: new Date(end).toISOString(),
+    provider_id: crypto.randomUUID(),
+  });
+  expect(await credit(ws)).toBe(103.5);
   await context.close();
 });
 

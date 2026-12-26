@@ -288,8 +288,8 @@ Each piece goes in alone. **F** = a test that breaks something and must see the 
 | c | The run in the ledger that makes the payouts, `payout-svc` with its table, against a stand-in for the chain; its deployment, off | **F** lost answer, crash after every step, two workers, a node without past, another chain, a refused transfer, a restored database, an account closed after a payout, too little SOL |
 | d | An earning for every slice of a phone: migration 0019, the parts in `payout-svc`, the line that grows on the page | a slice repeated, late, too large; **F** a slice against a refund, a payout against a refund of parts; the move of the table while builds are closed |
 | f | The same wallet through Ping: migration 0020, `POST /api/v1/wallet-proofs`, the choice on Earnings and Billing, Disconnect | every wrong proof; **F** twenty wallets for one ask at once, the yes in two tabs, the yes of another login or browser, the answer lost, a payout to a wallet that was disconnected |
-| g | Earnings into the balance: migration 0023, the round in the ledger, the two questions to others, the choice | a credit repeated, cut after every step, against a payout, a refund and a freeze; **F** two rounds at once, the round beside the payouts of the version before; no answer, a Mac that is not good, an owner without a workspace |
 | e | From others: `build-gateway` sends owner and orderer with `close`, and with each renewal these two, the Mac and the minutes used so far | |
+| g | Earnings into the balance: migration 0023, the round in the ledger, the two questions to others, the choice | a credit repeated, cut after every step, against a payout, a refund and a freeze; **F** two rounds at once, the round beside the payouts of the version before; no answer, a Mac that is not good, an owner without a workspace |
 
 ## Consequences
 
