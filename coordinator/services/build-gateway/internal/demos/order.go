@@ -99,40 +99,56 @@ func readKit(raw []byte) ([]kitFile, error) {
 	return files, nil
 }
 
-// writeSource writes the source of an order: the kit, and what the phone shall have. The same input always
-// gives the same bytes, because the checksum has to be known before the first of them is
-// sent, and a second try has to send the same.
-func writeSource(w io.Writer, kit []kitFile, files []sourceFile) error {
-	z, err := gzip.NewWriterLevel(w, gzip.NoCompression) // an app is a zip already
-	if err != nil {
-		return err
-	}
+// packKit makes the first part of the source of every order, see writeSource. Packed the kit has
+// less than half its size, and the Mac fetches it over the line of a home while its customer waits.
+func packKit(kit []kitFile) ([]byte, error) {
+	var b bytes.Buffer
+	z := gzip.NewWriter(&b)
 	t := tar.NewWriter(z)
-	put := func(name string, mode, size int64, body io.Reader) error {
-		if err := t.WriteHeader(&tar.Header{Typeflag: tar.TypeReg, Name: name, Mode: mode, Size: size, Format: tar.FormatPAX}); err != nil {
-			return err
-		}
-		n, err := io.Copy(t, body)
-		if err == nil && n != size {
-			err = io.ErrUnexpectedEOF
-		}
-		return err
-	}
 	for _, f := range kit {
 		mode := int64(0o644)
 		if f.run {
 			mode = 0o755
 		}
-		if err := put("demo/"+f.name, mode, int64(len(f.body)), bytes.NewReader(f.body)); err != nil {
-			return err
+		if err := putFile(t, "demo/"+f.name, mode, int64(len(f.body)), bytes.NewReader(f.body)); err != nil {
+			return nil, err
 		}
 	}
+	// Not t.Close: that writes the end of the archive, and the apps come behind this.
+	err := errors.Join(t.Flush(), z.Close())
+	return b.Bytes(), err
+}
+
+func putFile(t *tar.Writer, name string, mode, size int64, body io.Reader) error {
+	if err := t.WriteHeader(&tar.Header{Typeflag: tar.TypeReg, Name: name, Mode: mode, Size: size, Format: tar.FormatPAX}); err != nil {
+		return err
+	}
+	n, err := io.Copy(t, body)
+	if err == nil && n != size {
+		err = io.ErrUnexpectedEOF
+	}
+	return err
+}
+
+// writeSource writes the source of an order: the kit of packKit, and what the phone shall have. They are
+// two gzip members one behind the other, which is one tar.gz for every reader (RFC 1952, 2.2). The same
+// input always gives the same bytes, because the checksum has to be known before the first of
+// them is sent, and a second try has to send the same.
+func writeSource(w io.Writer, kit []byte, files []sourceFile) error {
+	if _, err := w.Write(kit); err != nil {
+		return err
+	}
+	z, err := gzip.NewWriterLevel(w, gzip.NoCompression) // an app is a zip already
+	if err != nil {
+		return err
+	}
+	t := tar.NewWriter(z)
 	for _, f := range files {
 		body, err := f.open()
 		if err != nil {
 			return err
 		}
-		err = put(f.name, 0o644, f.size, body)
+		err = putFile(t, f.name, 0o644, f.size, body)
 		_ = body.Close()
 		if err != nil {
 			return err

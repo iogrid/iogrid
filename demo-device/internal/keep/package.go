@@ -30,6 +30,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"golang.org/x/sys/unix"
 )
@@ -42,6 +43,8 @@ var (
 	ErrOther = errors.New("the data of the phone is from a newer one")
 	// ErrTooLarge: the phone has more than a package may hold.
 	ErrTooLarge = errors.New("the data of the phone is too large")
+	// ErrChanged: something still writes. A moment later it can be good.
+	ErrChanged = errors.New("the data of the phone has changed while it was packed")
 )
 
 const form = "iogrid-phone-data 1"
@@ -70,34 +73,14 @@ type Head struct {
 	Groups []string `json:"groups,omitempty"` // iPhone: the names of the folders that apps of one maker share, in the order of the parts
 }
 
-// Pack writes the package of these parts. Nobody may use them meanwhile. most is how long it may be. left counts what no package takes.
+// Pack writes the package of these parts, as they are at one moment: when somebody uses them meanwhile it is ErrChanged. most is how long it
+// may be. left counts what no package takes.
 func Pack(ctx context.Context, to io.Writer, most int64, head Head, parts []Part) (left int, err error) {
-	head.Things, head.Bytes = 0, 0
-	for _, part := range parts {
-		w, err := newWalk(part)
-		if err != nil {
-			return 0, err
-		}
-		err = w.each(ctx, func(t thing) error {
-			if t.info.Mode().Type() == fs.ModeSymlink {
-				if _, _, err := t.load(); errors.Is(err, errNotTaken) {
-					return nil
-				}
-			}
-			head.Things++
-			if t.info.Mode().IsRegular() && w.first(t) {
-				head.Bytes += t.info.Size()
-			}
-			if head.Bytes > MostBytes || head.Things > MostThings {
-				return ErrTooLarge
-			}
-			return nil
-		})
-		_ = w.root.Close()
-		if err != nil {
-			return 0, err
-		}
+	before, err := look(ctx, parts, &head)
+	if err != nil {
+		return 0, err
 	}
+	time.Sleep(step) // so that what changes from here on has another time than all that was seen
 
 	sum := sha256.New()
 	out := bufio.NewWriterSize(&short{to, most - sha256.Size}, 1<<20)
@@ -126,19 +109,69 @@ func Pack(ctx context.Context, to io.Writer, most int64, head Head, parts []Part
 		}
 		n, size, err := w.pack(ctx, t)
 		_ = w.root.Close()
+		if isGone(err) || errors.Is(err, io.EOF) { // a file is away, or shorter than a moment before
+			err = fmt.Errorf("%w: %v", ErrChanged, err)
+		}
 		if err != nil {
 			return 0, err
 		}
 		left, things, bytes = left+w.left, things+n, bytes+size
 	}
-	if things != head.Things || bytes != head.Bytes {
-		return 0, errors.New("the data of the phone has changed while it was packed")
+	after, err := look(ctx, parts, &Head{})
+	if ctx.Err() != nil {
+		return 0, context.Cause(ctx)
+	}
+	if err != nil {
+		return 0, fmt.Errorf("%w: %v", ErrChanged, err)
+	}
+	if things != head.Things || bytes != head.Bytes || after != before {
+		return 0, ErrChanged
 	}
 	if err := errors.Join(t.Close(), z.Close(), out.Flush()); err != nil {
 		return 0, err
 	}
 	_, err = to.Write(sum.Sum(nil))
 	return left, err
+}
+
+// step: the times of a disk do not go on all the time. Linux has them in steps of up to 10 ms.
+const step = 20 * time.Millisecond
+
+// look counts what there is to pack, and makes a sum of the name, the place on the disk, the size and the times of each thing. Two that are the
+// same say that nothing has changed between them, for no program can choose the time of a change (changed): a copy that keeps the time of
+// its content does not hide one. Only on a Mac what a program writes by way of its memory shows no sooner than macOS writes it down.
+func look(ctx context.Context, parts []Part, head *Head) (sum [sha256.Size]byte, err error) {
+	head.Things, head.Bytes = 0, 0
+	all := sha256.New()
+	for _, part := range parts {
+		w, err := newWalk(part)
+		if err != nil {
+			return sum, err
+		}
+		_, _ = fmt.Fprintf(all, "%q\n", part.Name)
+		err = w.each(ctx, func(t thing) error {
+			if t.info.Mode().Type() == fs.ModeSymlink {
+				if _, _, err := t.load(); errors.Is(err, errNotTaken) {
+					return nil
+				}
+			}
+			head.Things++
+			if t.info.Mode().IsRegular() && w.first(t) {
+				head.Bytes += t.info.Size()
+			}
+			if head.Bytes > MostBytes || head.Things > MostThings {
+				return ErrTooLarge
+			}
+			_, _ = fmt.Fprintf(all, "%q %v %v %d %d %d\n", t.path, t.info.Mode(), inodeOf(t.info), t.info.Size(), t.info.ModTime().UnixNano(), changed(t.info).UnixNano())
+			return nil
+		})
+		_ = w.root.Close()
+		if err != nil {
+			return sum, err
+		}
+	}
+	all.Sum(sum[:0])
+	return sum, nil
 }
 
 func (w *walk) pack(ctx context.Context, to *tar.Writer) (things, size int64, err error) {

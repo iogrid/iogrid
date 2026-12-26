@@ -55,7 +55,12 @@ func TestReadKit(t *testing.T) {
 
 // The checksum is made before the bytes are sent, and a second pod sends them again.
 func TestWriteSource_TheSameEveryTime(t *testing.T) {
-	kit, err := readKit(kitOf(t, "run.sh", "echo"))
+	program := strings.Repeat("a program packs well ", 10_000)
+	read, err := readKit(kitOf(t, "run.sh", "echo", "bin/device", program))
+	if err != nil {
+		t.Fatal(err)
+	}
+	kit, err := packKit(read)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -72,6 +77,21 @@ func TestWriteSource_TheSameEveryTime(t *testing.T) {
 	if err := writeSource(io.Discard, kit, files(4)); err == nil {
 		t.Error("an app that is too short was accepted")
 	}
+	if a.Len() > len(program)/10 {
+		t.Errorf("%d bytes: the kit is not packed", a.Len())
+	}
+	// Whoever reads it is the tar of a Mac, or of the Linux in which Android runs.
+	all := t.TempDir()
+	unpack := exec.Command("tar", "-xzf", "-", "-C", all)
+	unpack.Stdin = bytes.NewReader(a.Bytes())
+	if out, err := unpack.CombinedOutput(); err != nil {
+		t.Fatalf("tar does not read it: %v: %s", err, out)
+	}
+	for name, want := range map[string]string{"demo/run.sh": "echo", "demo/bin/device": program, "app/app.zip": "app"} {
+		if got, err := os.ReadFile(filepath.Join(all, name)); err != nil || string(got) != want {
+			t.Errorf("%s: %d bytes, want %d: %v", name, len(got), len(want), err)
+		}
+	}
 	z, _ := gzip.NewReader(&a)
 	got := map[string]int64{}
 	for r := tar.NewReader(z); ; {
@@ -84,7 +104,7 @@ func TestWriteSource_TheSameEveryTime(t *testing.T) {
 		}
 		got[h.Name] = h.Mode
 	}
-	if len(got) != 2 || got["demo/run.sh"] != 0o755 || got["app/app.zip"] != 0o644 {
+	if len(got) != 3 || got["demo/run.sh"] != 0o755 || got["app/app.zip"] != 0o644 {
 		t.Errorf("%v", got)
 	}
 }

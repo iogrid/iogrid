@@ -208,6 +208,9 @@ func shell(script string, root bool) error {
 	if strings.HasPrefix(script, "am start -a android.intent.action.VIEW ") {
 		return view(script)
 	}
+	if is, err := choosing(strings.TrimPrefix(script, "export PATH=/system/bin\n"), root); is {
+		return err
+	}
 	if strings.HasPrefix(script, "am start -a android.settings.") {
 		return say("front", "com.android.settings/.Page")
 	}
@@ -227,6 +230,11 @@ func shell(script string, root bool) error {
 		last := words[len(words)-1]
 		var err error
 		if words[0] == "export" {
+			continue
+		}
+		if is, err := choosing(strings.TrimSpace(line), root); err != nil {
+			return err
+		} else if is {
 			continue
 		}
 		if words[0] == "/iogrid-inside" { // what comes from the first process
@@ -260,7 +268,7 @@ func shell(script string, root bool) error {
 				fmt.Printf("package:%s=%s\n", asks("path of "+name), name)
 			}
 		case what == "cmd package list" && last == "-d":
-			for _, name := range append(strings.Fields(asks("off")), "com.android.off.since.it.was.built") {
+			for _, name := range append(strings.Fields(asks("off")+" "+chosen(os.Getenv(folderName), "shut")), "com.android.off.since.it.was.built") {
 				fmt.Println("package:" + name)
 			}
 		case what == "cmd package list" && last == "packages":
@@ -329,6 +337,7 @@ func shell(script string, root bool) error {
 					fmt.Printf("<node index=\"0\" text=\"%s\" resource-id=\"\" bounds=\"[80,300][240,460]\" />\n", name)
 				}
 			}
+			theChoice()
 			switch asks("page of the lock") {
 			case "":
 				err = say("under the finger", keeper+"/.Main")
@@ -454,6 +463,9 @@ func start(activity string) error {
 		return errors.New("exit 1")
 	}
 	fmt.Printf("Starting: Intent { cmp=%s }\nStatus: ok\nLaunchState: COLD\nComplete\n", activity)
+	if err := say("page of a choice", ""); err != nil {
+		return err
+	}
 	if asks("start") == "crashes" {
 		return nil
 	}
@@ -630,6 +642,12 @@ func eye() error {
 				_ = note("eye: %s", lines.Text())
 				if words[1] == "up" && shut() {
 					number(x, y)
+				} else if asks("page of a choice") != "" {
+					if words[1] == "up" {
+						_, _ = chosenBy(x, y)
+					}
+					mu.Unlock()
+					continue // the app does not get it
 				} else if page := asks("page of the lock"); page != "" {
 					if words[1] == "up" && page == "list" {
 						_ = say("page of the lock", "sure")

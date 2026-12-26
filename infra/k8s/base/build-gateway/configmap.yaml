@@ -58,7 +58,7 @@ data:
   WORKLOADS_SVC_URL: "http://workloads-svc.iogrid.svc.cluster.local:8080"
   BILLING_SVC_URL: "http://billing-svc.iogrid.svc.cluster.local:8080"
   PROVIDERS_SVC_URL: "http://providers-svc.iogrid.svc.cluster.local:8080"
-  BUILD_GATEWAY_PHONES_WHOLE: "off"
+  BUILD_GATEWAY_PHONES_WHOLE: "android,ios"
   NATS_URL: "nats://nats.iogrid.svc.cluster.local:4222"
   BUILD_GATEWAY_STATIC_WORKSPACE: "18c9fd5d-2427-4335-90cb-a024da462edf"
   BUILD_GATEWAY_STATIC_USER: "a7a93576-aebb-453e-bfc5-f9c31514e9da"

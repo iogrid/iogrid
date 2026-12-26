@@ -22,7 +22,15 @@ func keeperFinds() error {
 	}
 	id := cmp.Or(asks(phone), rand.Text())
 	touches := cmp.Or(asks(files+"touches"), "0")
+	may := ""
+	for _, one := range []struct{ word, what, in string }{{"files", "modes", "files"}, {"installs", "modes", "installs"}, {"over", "modes", "over"},
+		{"battery", "battery", "battery"}, {"camera", "rights", "camera"}, {"notices", "rights", "notices"}, {"place", "rights", "place"}} {
+		may += fmt.Sprintf(" %s=%s", one.word, map[bool]string{true: "yes", false: "no"}[isOn(one.what, one.in)])
+	}
+	for word, value := range map[string]string{"browser": asks("browser"), "keys": asks("keys of the phone")} {
+		may += fmt.Sprintf(" %s=%s", word, map[bool]string{true: "yes", false: "no"}[value == keeper])
+	}
 	return errors.Join(say(files+"sign-in", "yes"), say(shared, "yes"), say(phone, id), say("moves", "yes"),
-		say("keeper", fmt.Sprintf("found sign-in=%s database=ok touches=%s note=%s left=%s shared=%s version=%s phone=%s\n",
-			sign, touches, touches, cmp.Or(asks(files+"left"), "0"), theirs, asks("version of "+keeper), id)))
+		say("keeper", fmt.Sprintf("found sign-in=%s database=ok touches=%s note=%s left=%s shared=%s version=%s phone=%s%s\n",
+			sign, touches, touches, cmp.Or(asks(files+"left"), "0"), theirs, asks("version of "+keeper), id, may)))
 }

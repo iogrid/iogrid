@@ -127,9 +127,30 @@ back only when a command ended well.
 right and its opening is still the newest: then one row changes from the old version to the new one. The version before stays until the
 next one. When saving fails the phone opens with the version before, and the page says with its time what is lost.
 
+**What Android has only in its memory** (READ in the source of version 14). A phone that is switched off writes all of it. A container is ended from
+outside: its first process does not take the signal, because a privileged one could switch the machine off, and two seconds later it is killed. So the data was that
+of a phone whose battery died, and lacked what its owner had chosen last:
+
+| What | Written after | How it gets into the save |
+|---|---|---|
+| what he allows an app in the settings: all files, unknown apps, over other apps | 30 minutes | Android's own order, `cmd appops write-settings` |
+| when an app was used, by which Android takes rights from unused ones | 20 minutes | `dumpsys usagestats flush` |
+| programs that are switched off, folders opened to an app | 10 s | there is no order for it. The phone rests until 11 s after his last touch |
+| an app that may go on without regard to the battery | 5 s | the same |
+| camera, notifications, location; settings, the keyboard | 2 s | the same |
+
+Both come before the save at the end and before each one in between; when somebody ends the program there are only the orders and no rest. *Rejected:* allowing it again at the
+next opening (then we decide about rights, and one that he has taken back could return); Android's own way of switching off, which in a privileged
+container ends with orders to the kernel of the whole machine.
+
 **Saving while it runs,** every 5 minutes (ASSUMED) when something was touched, limits what a Mac that vanishes takes along. The
-state is that of a phone whose battery died: whole files, of one moment, without what an app had only in its memory. For that the phone stands
+state is that of a phone whose battery died: whole files, of one moment, without what an app had only in its memory; Android itself has written. For that the phone stands
 still for a moment (`docker pause`, `SIGSTOP`; MEASURED above), so no snapshot of the disk is needed.
+
+A package is of one state, or it is none: name, size, place on the disk and both times of each thing are compared before the first read and after the
+last. Counting them was not enough, for a database and its log can be rewritten with the same sizes. If something still writes when the last package is made,
+as when an iPhone goes off by itself, it is made again, for up to a minute (launchd gives a program 20 s to end). Before, one such file cost what
+its owner had done since the save before, up to five minutes. What a program writes by way of its memory a Mac shows only when it writes that down.
 
 *Rejected:* A or B as the default (table). Copying whole machines between Macs (40 to 46 GB each, READ ADR 0001). A network disk under
 the running phone (each write over a home's line; a broken line is a broken disk). Saving only what differs from the image's phone (binds the

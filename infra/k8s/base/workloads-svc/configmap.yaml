@@ -19,4 +19,7 @@ data:
   # is connected, `always` or `never`. `first` = a demo gets the next free Mac, until a build
   # has waited for 30 minutes.
   WORKLOADS_SVC_DEMOS_WAIT: "one-mac"
+  # The question of a Mac waits so long for something new, and an order is answered at once.
+  # A Mac asks every ten seconds. 0s: no question waits. 10s is the most.
+  WORKLOADS_SVC_POLL_WAIT: "9s"
   WORKLOADS_SVC_PROVIDER_ENDPOINT: "workloads-svc.iogrid.svc.cluster.local:9091"

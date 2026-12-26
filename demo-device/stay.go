@@ -27,7 +27,7 @@ type stay struct {
 	began  bool   // the service knows us
 	opened bool   // the app has run. Before that there is nothing to save
 	why    string // of the contract: why there was no phone
-	// rest is how long nobody has touched the phone before a save in use. An iPhone has the newest settings in its memory only for some time.
+	// rest is how long nobody has touched the phone before a save in use. Both kinds have the newest settings in their memory only for some time.
 	rest  time.Duration
 	touch atomic.Bool
 	last  atomic.Int64 // when that was, in thousandths of a second
@@ -148,6 +148,23 @@ func (k *stay) rests(ctx context.Context) bool {
 	return false
 }
 
+// still waits for the same at the end, where nobody touches it any more. Not when somebody ends this program: then there may be only seconds.
+func (k *stay) still(ctx context.Context) {
+	left := k.rest - time.Since(time.UnixMilli(k.last.Load()))
+	if end, is := ctx.Deadline(); is {
+		left = min(left, time.Until(end)/4) // the save itself needs the rest of the time
+	}
+	if left <= 0 {
+		return
+	}
+	k.log("%.0f s more, for what he has chosen last", left.Seconds())
+	select {
+	case <-k.stopped:
+	case <-ctx.Done():
+	case <-time.After(left):
+	}
+}
+
 func (k *stay) save(ctx context.Context, take taker, until time.Time, kbps int) (why string, err error) {
 	from := time.Now()
 	if err := os.WriteFile(k.file, nil, 0o600); err != nil {
@@ -175,6 +192,10 @@ func (k *stay) save(ctx context.Context, take taker, until time.Time, kbps int) 
 	k.log("saved: %.1f MB, packed in %.1f s and sent in %.1f s", float64(info.Size())/1e6, packed.Seconds(), (time.Since(from) - packed).Seconds())
 	return "", nil
 }
+
+// toCalm is for what still writes when the phone has gone off by itself, as a program that has lost its launchd. In order launchd gives a
+// program 20 s to end. Another one in tests.
+var toCalm = time.Minute
 
 // end saves the phone as it is at the end of the visit, and says to the service that nothing more comes. It is the last thing on this
 // machine. off ends the phone in order, and take makes the package after it. When somebody ends this program there may be only seconds: so
@@ -204,6 +225,11 @@ func (k *stay) end(ctx context.Context, atOnce taker, off func(ctx context.Conte
 			why = keep.NotPacked
 		} else {
 			why, err = k.save(inTime, take, last, 0)
+			for end := time.Now().Add(toCalm); errors.Is(err, keep.ErrChanged) && time.Now().Before(end) && inTime.Err() == nil; {
+				k.log("once more, for something of the phone still writes: %v", err)
+				wait(inTime, time.Second)
+				why, err = k.save(inTime, take, last, 0)
+			}
 		}
 		if err != nil {
 			err = fmt.Errorf("the phone is not as it was at the end the next time: %v", err) // not %w: what has ended the visit is no error, this is
