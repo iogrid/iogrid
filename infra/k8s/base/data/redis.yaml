@@ -16,9 +16,6 @@ spec:
   - name: client
     port: 6379
     targetPort: 6379
-  - name: gossip
-    port: 16379
-    targetPort: 16379
 ---
 apiVersion: v1
 kind: Service
@@ -47,35 +44,18 @@ metadata:
     app.kubernetes.io/name: redis
     app.kubernetes.io/part-of: iogrid
 data:
-  redis.conf: 'cluster-enabled yes
-
-    cluster-require-full-coverage no
-
-    cluster-node-timeout 15000
-
-    cluster-config-file /data/nodes.conf
-
-    cluster-migration-barrier 1
-
+  # One server that stands alone. In cluster mode a single server holds no part of the
+  # keys and refuses every question (CLUSTERDOWN), and nothing here ran as a cluster.
+  redis.conf: |
     appendonly yes
-
     protected-mode no
-
     bind 0.0.0.0
-
     port 6379
-
     maxmemory-policy allkeys-lru
-
     maxmemory 512mb
-
     save 900 1
-
     save 300 10
-
     save 60 10000
-
-    '
 ---
 apiVersion: apps/v1
 kind: StatefulSet
@@ -118,8 +98,6 @@ spec:
         ports:
         - name: client
           containerPort: 6379
-        - name: gossip
-          containerPort: 16379
         resources:
           requests:
             cpu: 100m
