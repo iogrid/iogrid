@@ -3,8 +3,10 @@
  * the real services and a real browser. The steps build on each other.
  */
 import { execFileSync } from "node:child_process";
+import { writeFileSync } from "node:fs";
 import path from "node:path";
 
+import AxeBuilder from "@axe-core/playwright";
 import {
   type Browser,
   type BrowserContext,
@@ -179,6 +181,8 @@ test("a new person signs in, gets a workspace and uses an API key", async () => 
   const id = await userId(page);
   const ws = await workspace(page);
   const key = await createKey(page, "the first key");
+  // Nobody has to let a workspace buy: it does so from its first minute.
+  expect((await ask(page, "GET", `/api/v1/customer/billing/topups?workspace_id=${ws}`)).body).toMatchObject({ sells: true, min_units: 10, max_units: 1000 });
   first = { page, id, workspace: ws, key };
 
   hasStatus(200, curl(sessionsOf(ws), key));
@@ -214,6 +218,8 @@ test("a second person in the same browser sees nothing of the first", async () =
     ["POST", "/api/v1/customer/api-keys", { workspace_id: first.workspace, label: "x" }],
     ["GET", `/api/v1/customer/workloads?${theirs}`],
     ["GET", `/api/v1/customer/usage?${theirs}`],
+    ["GET", `/api/v1/customer/billing/topups?${theirs}`],
+    ["POST", "/api/v1/customer/billing/topups", { id: crypto.randomUUID(), workspace_id: first.workspace, units: 10 }],
   ] as const) {
     const res = await ask(own, method, path, body);
     hasStatus(403, res, `${method} ${path}`);
@@ -529,4 +535,302 @@ test("an administrator on the list signs in to admin, nobody else", async () => 
     const rules = await stranger.request.get(`${grid.adminUrl}/api/v1/admin/abuse-queue`, { headers });
     expect(rules.status()).toBe(403);
   }
+});
+
+const billingPage = () => `${grid.webUrl}/customer/billing`;
+const newest = (page: Page) => page.getByTestId("top-up").first();
+/** What the ledger says that this workspace can use, in GRID. */
+const credit = (workspace: string) =>
+  inside("billing", async (sql) => {
+    const [a] = await sql`
+      SELECT available / 1e9 AS grid, available = (SELECT sum(available) FROM credit_entry WHERE workspace_id = ${workspace}) AS right
+        FROM credit_account WHERE workspace_id = ${workspace}`;
+    expect(a!.right, "the balance is the sum of the entries").toBe(true);
+    return Number(a!.grid);
+  });
+
+/** Orders on the page and returns the payment, on the page of Ping. */
+async function order(page: Page, units: number) {
+  await page.goto(billingPage());
+  await page.getByLabel(/How many GRID/).fill(String(units));
+  await page.keyboard.press("Enter");
+  await page.waitForURL(`${grid.ping.url}/pay/*`);
+  return page.url().split("/").at(-1)!;
+}
+
+/** What a buyer does on the page of Ping, without a browser of his own. */
+const pays = (payment: string, how = "played") =>
+  fetch(`${grid.ping.url}/pay/${payment}`, { method: "POST", body: new URLSearchParams({ how }), redirect: "manual" });
+/** What happens to a payment without its buyer. */
+const at = (payment: string, what: string) => fetch(`${grid.ping.url}/do/${payment}/${what}`, { method: "POST" });
+
+/** What build-gateway asks billing-svc for. */
+async function build(id: string, end: "" | "/close", body: object) {
+  const res = await fetch(`${grid.billing.url}/v1/credit/holds/${id}${end}`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${grid.token}`, "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  expect(res.status, await res.text()).toBe(200);
+}
+
+/** The row that build-gateway has of a build or a phone which has run for this long. */
+async function runs(id: string, workspace: string, milliseconds: number) {
+  const started = new Date(Date.now() - milliseconds).toISOString();
+  const record = { id, workspace_id: workspace, status: "running", submitted_at: started, started_at: started };
+  const credit = {
+    open: true,
+    price_per_minute: "500000000",
+    reserved: "30000000000",
+    reserved_minutes: 60,
+    charged: "0",
+    api_key: "the first key",
+    asked_at: started,
+  };
+  await inside("builds", async (sql) => {
+    await sql`INSERT INTO build_gateway_builds (id, workspace_id, status, submitted_at, record, job, credit)
+      VALUES (${id}, ${workspace}, 'running', ${started}, ${sql.json(record)}, '{}', ${sql.json(credit)})`;
+  });
+}
+
+const MONEY = ["[data-testid=balance]", "[data-testid=buy-tokens]"];
+
+/** On a phone nothing is wider than the page, and the page has the whole screen: the menu stands above it. */
+async function fitsAPhone(page: Page) {
+  const size = page.viewportSize()!;
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const main = document.querySelector("main")!;
+        const over = [document.documentElement, main].map((e) => e.scrollWidth - e.clientWidth);
+        return { over, width: main.clientWidth };
+      }),
+    )
+    .toEqual({ over: [0, 0], width: 390 });
+  await page.setViewportSize(size);
+}
+
+/** WCAG 2.2 AA, as tests/a11y asks for it, in each colour scheme that the website has. */
+async function accessible(page: Page, include: string[], schemes: ("light" | "dark")[]) {
+  for (const colorScheme of schemes) {
+    await page.emulateMedia({ colorScheme });
+    await expect(page.locator("html.dark")).toHaveCount(colorScheme === "dark" ? 1 : 0);
+    // A button fades from one scheme to the other. Halfway its colours are nobody's.
+    await page.evaluate(() =>
+      Promise.allSettled(document.getAnimations().filter((a) => a instanceof CSSTransition).map((a) => a.finished)),
+    );
+    const axe = new AxeBuilder({ page });
+    for (const part of include) axe.include(part);
+    const { violations } = await axe
+      .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa", "best-practice"])
+      .analyze();
+    expect(violations.map((v) => [v.id, ...v.nodes.map((n) => [n.html, n.failureSummary])]), colorScheme).toEqual([]);
+  }
+}
+
+/** What a customer sees works on his phone and in both colour schemes. An operator sits at a desk. */
+async function forCustomers(page: Page, include: string[]) {
+  await fitsAPhone(page);
+  await accessible(page, include, ["light", "dark"]);
+}
+
+test("an owner buys tokens through Ping, and a build uses them", async () => {
+  const { page, workspace: ws } = first;
+  await page.goto(billingPage());
+  const balance = page.getByTestId("available");
+  const returned = page.getByTestId("returned");
+  await expect(balance).toHaveText("12.5 GRID");
+  await page.getByRole("button", { name: "200 GRID" }).click();
+  await expect(page.getByTestId("buy-tokens")).toContainText("200 GRID for $16.00");
+  await forCustomers(page, MONEY);
+  await page.getByRole("button", { name: "Pay $16.00" }).click();
+  await page.waitForURL(`${grid.ping.url}/pay/*`);
+
+  // It does not work the first time. The payment stays open, and nothing says that it is over.
+  await page.getByRole("button", { name: "Pay, but it fails" }).click();
+  await page.waitForURL(`${grid.ping.url}/pay/*failed`);
+  await page.getByRole("link", { name: "Back without paying" }).click();
+  await expect(returned).toContainText("Your payment is being confirmed");
+  await expect(returned).toHaveAttribute("data-state", "waiting");
+  await expect(returned.getByRole("progressbar")).toBeVisible();
+  await expect(balance).toHaveText("12.5 GRID");
+  expect(await credit(ws)).toBe(12.5);
+  await forCustomers(page, ["[data-testid=returned]"]);
+
+  // He pays the same one after all: one purchase, and its tokens once.
+  await returned.getByRole("link", { name: "Continue to the payment" }).click();
+  await page.getByRole("button", { name: "Pay", exact: true }).click();
+  await expect(returned).toContainText("200 GRID are in your balance");
+  const back = new URL(page.url());
+  expect([...back.searchParams.keys()].sort()).toEqual(["payment", "topup", "workspace"]);
+  await expect(balance).toHaveText("212.5 GRID");
+  await expect(page.getByTestId("top-up")).toHaveCount(1);
+  await expect(newest(page)).toContainText("It was a test payment: nobody was charged.");
+  expect(await credit(ws)).toBe(212.5);
+  await forCustomers(page, ["[data-testid=returned]", ...MONEY]);
+
+  // A build for at most an hour holds what an hour costs. While it runs the balance goes down with
+  // each minute that begins, and nobody loads the page again for it: here from the fifth to the sixth.
+  const id = crypto.randomUUID().replaceAll("-", "");
+  await build(id, "", { workspace_id: ws, api_key: "the first key", timeout_secs: 3600, platform: "ios" });
+  await page.goto(billingPage());
+  await expect(balance).toHaveText("212.5 GRID");
+  await expect(page.getByTestId("held")).toContainText("30 GRID");
+  await runs(id, ws, 5 * 60_000 - 15_000);
+  await page.reload();
+  await expect(balance).toHaveText("210 GRID");
+  await expect(page.getByTestId("held")).toContainText("27.5 GRID");
+  await expect(balance).toHaveText("209.5 GRID", { timeout: 60_000 });
+  await expect(page.getByTestId("held")).toContainText("27 GRID");
+  await forCustomers(page, MONEY);
+
+  // Without the service that knows what runs, the page says that these minutes are missing.
+  await grid.builds.stop();
+  await page.reload();
+  await expect(balance).toHaveText("212.5 GRID");
+  await expect(page.getByTestId("held")).toContainText("Those minutes are not taken off yet");
+  await grid.builds.start();
+
+  // It pays for the minutes it took.
+  const end = Date.now();
+  await build(id, "/close", {
+    workspace_id: ws,
+    started_at: new Date(end - 600_000).toISOString(),
+    finished_at: new Date(end).toISOString(),
+    provider_id: crypto.randomUUID(),
+  });
+  await inside("builds", (sql) => sql`DELETE FROM build_gateway_builds WHERE id = ${id}`);
+  await page.reload();
+  await expect(balance).toHaveText("207.5 GRID");
+  await expect(page.getByTestId("held")).toHaveCount(0);
+  await expect(page.getByTestId("line").first()).toContainText("Build, 10 minutes");
+  await expect(page.getByTestId("line").first()).toContainText("5 GRID");
+  await forCustomers(page, MONEY);
+});
+
+test("each end of a payment has its sentence, and is counted once", async () => {
+  const { page, workspace: ws } = first;
+  const returned = page.getByTestId("returned");
+
+  // The payer is checked first. The page shows the end of it without being loaded again.
+  let payment = await order(page, 10);
+  await page.getByRole("button", { name: "Pay, and be checked for longer" }).click();
+  await expect(returned).toHaveAttribute("data-state", "checking");
+  expect(await credit(ws)).toBe(207.5);
+  await at(payment, "clear");
+  await expect(returned).toContainText("10 GRID are in your balance", { timeout: 20_000 });
+  expect(await credit(ws)).toBe(217.5);
+
+  // He pays and closes the page.
+  payment = await order(page, 10);
+  await page.goto("about:blank");
+  await grid.gateway.stop(); // Ping has to send its message again
+  await pays(payment);
+  await grid.gateway.start();
+  await expect.poll(() => credit(ws), { timeout: 20_000 }).toBe(227.5);
+
+  // Ping gives that one back to him, and the tokens go with it.
+  await at(payment, "back");
+  expect(await credit(ws)).toBe(217.5);
+  await page.goto(billingPage());
+  await expect(newest(page)).toHaveAttribute("data-state", "taken_back");
+  await expect(newest(page)).toContainText("10 GRID were taken out of your balance");
+
+  // He comes back without paying, and later his time is over.
+  payment = await order(page, 10);
+  await page.getByRole("link", { name: "Back without paying" }).click();
+  await expect(newest(page)).toContainText("Not paid yet");
+  await expect(newest(page).getByRole("link", { name: "Continue to the payment" })).toHaveAttribute("href", new RegExp(payment));
+  await at(payment, "expire");
+  await expect(returned).toContainText("Not paid in time", { timeout: 20_000 });
+  expect(await credit(ws)).toBe(217.5);
+  // His money arrives after that, and then a second time.
+  await pays(payment);
+  await page.reload();
+  await expect(returned).toContainText("Your payment came after its time, and it counts all the same.");
+  expect(await credit(ws)).toBe(227.5);
+  await pays(payment);
+  await expect.poll(() => credit(ws)).toBe(237.5);
+  await page.reload();
+  await expect(returned).toContainText("You have paid more than once, so you have got the tokens for each payment.");
+
+  // The payment is given up on the page of Ping.
+  payment = await order(page, 10);
+  await at(payment, "cancel");
+  await page.goto(billingPage());
+  await expect(newest(page)).toContainText("Given up");
+  await expect(newest(page)).toContainText("Nothing was charged.");
+
+  // Another amount than the price arrives: a person looks at it, and nothing is added by itself.
+  payment = await order(page, 10);
+  await page.getByRole("button", { name: "Pay a wrong amount" }).click();
+  await expect(returned).toContainText("We look at it");
+  await expect(returned).toContainText("Another amount than the price has arrived.");
+  expect(await credit(ws)).toBe(237.5);
+  await forCustomers(page, ["[data-testid=returned]", ...MONEY]);
+});
+
+test("a second person buys for himself, and sees nothing of the first one's purchases", async () => {
+  // Nobody has given this workspace anything.
+  const { page, workspace: ws } = second;
+  await page.goto(billingPage());
+  await expect(page.getByTestId("balance")).toContainText("There are no tokens here yet.");
+  const [theirs] = await inside("billing", (sql) => sql`SELECT id FROM topup WHERE workspace_id = ${first.workspace} LIMIT 1`);
+  await page.goto(`${billingPage()}?workspace=${ws}&topup=${theirs!.id}&payment=made-up`);
+  await expect(page.getByTestId("available")).toHaveText("0 GRID");
+  await expect(page.getByTestId("returned")).toHaveCount(0);
+  await expect(page.getByTestId("top-up")).toHaveCount(0);
+
+  await order(page, 10);
+  await page.getByRole("button", { name: "Pay", exact: true }).click();
+  await expect(page.getByTestId("returned")).toContainText("10 GRID are in your balance");
+  await expect(page.getByTestId("top-up")).toHaveCount(1);
+  expect(await credit(ws)).toBe(10);
+  expect(await credit(first.workspace)).toBe(237.5);
+});
+
+test("without Ping nothing is sold, and the page says so", async () => {
+  const { page } = first;
+  await grid.ping.stop();
+  await page.goto(billingPage());
+  await page.getByRole("button", { name: "Pay $4.00" }).click();
+  await expect(page.getByText("There is no answer right now. Nothing was charged.")).toBeVisible();
+
+  // Somebody writes something else into a file of the connection: nothing is sold until it is right.
+  writeFileSync(path.join(grid.pingFiles, "events"), "nonsense");
+  await page.goto(billingPage());
+  await expect(page.getByTestId("buy-tokens")).toContainText("Tokens cannot be bought right now");
+  await expect(page.getByRole("button", { name: /^Pay/ })).toHaveCount(0);
+  await forCustomers(page, ["[data-testid=buy-tokens]"]);
+});
+
+test("an operator settles what is no credit by itself", async () => {
+  const { page, workspace: ws } = first;
+  await grid.ping.start(); // a new one, that remembers nothing, with new files
+  const payment = await order(page, 30);
+  await inside("billing", (sql) => sql`DELETE FROM topup WHERE payment_id = ${payment}`); // lost in a restore
+  await page.getByRole("button", { name: "Pay", exact: true }).click();
+
+  const admin = await (await browser.newContext()).newPage();
+  await admin.goto(await askForLink(admin, `${grid.adminUrl}/credit`, ADMINISTRATOR));
+  const waiting = admin.getByTestId("receipt").filter({ hasText: payment });
+  await expect(async () => {
+    await admin.reload();
+    await expect(waiting).toContainText("2.4 USD", { timeout: 1_000 });
+  }).toPass();
+  await expect(waiting).toContainText("We know no top-up for it.");
+  await expect(waiting).toContainText("It is a test payment: nobody was charged.");
+  await accessible(admin, ["[data-testid=receipt]"], ["light"]); // admin has no other
+
+  const book = waiting.getByRole("form", { name: /^Book 30 GRID/ });
+  await expect(book.getByLabel("Workspace that gets the credit")).toHaveValue(ws);
+  await book.getByLabel("Reason").fill("the top-up was lost");
+  await book.getByRole("button").click();
+  await expect(waiting).toHaveCount(0);
+  expect(await credit(ws)).toBe(267.5);
+
+  await admin.goto(grid.adminUrl);
+  const alarms = admin.getByRole("region", { name: "Alarms" });
+  await expect(alarms).toContainText("2.40 USD arrived through Ping and is no credit");
 });
