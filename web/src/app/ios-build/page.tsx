@@ -5,6 +5,7 @@ import { PageHero } from "@/components/marketing/page-hero";
 import {
   CLOSED,
   GRID_PRICE,
+  LINK_PRICE,
   OWNERS_ARE_PAID,
   PRODUCTS,
   TEST_NETWORK,
@@ -48,7 +49,10 @@ export default function IosBuildPage() {
           Apple chip builds it in a virtual machine that is thrown away afterwards. You follow the
           log and download the finished app.
         </p>
-        <p>Others can try the app in the browser, on a simulated iPhone, when you send them a link.</p>
+        <p>
+          Others can try the app in the browser, on a simulated iPhone, when you send them a link.
+          Such a phone in the browser, by invitation, costs you {LINK_PRICE}.
+        </p>
         <div className="flex flex-wrap gap-3">
           <Link href={`${DOCS}/submit-ios-build.md`} className={BUTTON}>
             Build an app

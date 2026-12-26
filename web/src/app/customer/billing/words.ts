@@ -19,7 +19,7 @@ export function enoughFor(has: bigint, price: bigint, now: CustomerCredit | null
   const phones = now?.runs?.filter((r) => r.phone).length ?? 0;
   const phone = now?.minutes && howLong(now.minutes.open ?? now.minutes.phone);
   if (!phone || (phone === build && now.minutes?.open === undefined)) return `Enough for ${build} of ${USES}.`;
-  const which = now.minutes?.open === undefined ? "a phone in your browser" : phones > 1 ? `your ${phones} open phones` : "your open phone";
+  const which = now.minutes?.open === undefined ? "a phone of “My phones”" : phones > 1 ? `your ${phones} open phones` : "your open phone";
   return `Enough for ${phone} of ${which}, or for ${build} of an iPhone build.`;
 }
 

@@ -8,6 +8,7 @@ import {
   ASK_FOR_INVITATION,
   GRID_PRICE,
   KEEPING_PRICE,
+  LINK_PRICE,
   MY_PHONES,
   OWNER_MINUTE,
   OWNER_PHONE,
@@ -337,7 +338,7 @@ function isOurPrice(sentence: string, about: Key[]): boolean {
   if (about.length === 0 || !about.every(byInvitation)) return false;
   const prices = about.map(product).flatMap((p) => ("price" in p ? [p.price] : []));
   const owners = [OWNER_PHONE, `${OWNER_MINUTE} for each minute`, `${OWNER_MINUTE} a minute`];
-  const rest = [...prices, KEEPING_PRICE, PHONE_EXAMPLES, ...owners, `1 GRID costs ${GRID_PRICE}`].reduce(
+  const rest = [...prices, KEEPING_PRICE, PHONE_EXAMPLES, ...owners, `costs you ${LINK_PRICE}`, `1 GRID costs ${GRID_PRICE}`].reduce(
     (left, ours) => left.replace(ours, ""),
     sentence,
   );
@@ -489,6 +490,12 @@ describe("work that cannot be ordered is not sold", () => {
     expectHonest(`/${name}`, markdown(fs.readFileSync(file, "utf8")));
   });
 
+  it.each([...PUBLIC, ...SIGNED_IN])("and $route never names the low price of a phone without that of a link", async ({ file, route }) => {
+    for (const { textContent: text } of await render(file, route)) {
+      if (/\b0\.0(?:1|085) GRID/.test(text ?? "")) expect(text).toMatch(/when others open it by a link, always 0\.(?:5|425) GRID a minute/i);
+    }
+  }, 60_000);
+
   it("and the price page says which minutes of a phone one pays", async () => {
     const { file, route } = PUBLIC.find((page) => page.route === "/pricing")!;
     const [body] = await render(file, route);
@@ -499,7 +506,7 @@ describe("work that cannot be ordered is not sold", () => {
   it("and the price page says what a day is, what a day costs, and that saved data costs while a phone is paused", async () => {
     const { file, route } = PUBLIC.find((page) => page.route === "/pricing")!;
     const [body] = await render(file, route);
-    expect(body.textContent).toContain(PRODUCTS.phones.price);
+    for (const part of PRODUCTS.phones.price.split("; ")) expect(body.textContent).toContain(part);
     expect(body.textContent).toContain("With the first minute that you pay for it, and it lasts 24 hours.");
     expect(body.textContent).toContain(PHONE_EXAMPLES);
     expect(body.textContent).toContain(`cost nothing while it is paused. What is saved in it costs ${KEEPING_PRICE}, open or paused.`);

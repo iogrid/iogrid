@@ -16,7 +16,7 @@ import { PageHero } from "@/components/marketing/page-hero";
 
 export const metadata: Metadata = {
   title: "For customers — your app on a phone in the browser, by invitation",
-  description: `By invitation, for ${PRODUCTS.phones.price}: your app on a phone in your browser. ${TEST_NETWORK}`,
+  description: `By invitation: your app on a phone in your browser, for ${PRODUCTS.phones.price}. ${TEST_NETWORK}`,
 };
 
 // /customers: what somebody who does not share a machine can use (Refs #460), and the

@@ -105,14 +105,21 @@ function Cards({ id, title, products }: { id?: string; title: string; products: 
 
 function Card({ product }: { product: Product }) {
   const open = "price" in product;
+  // The first price is the headline, and what else there is to say of it a line below.
+  const [first, ...more] = open ? product.price.split("; ") : [product.state];
   return (
     <div className="flex flex-col gap-4 bg-background p-8">
       <h3 className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
         {product.name}
       </h3>
       <p className="text-2xl font-semibold tracking-tight text-foreground first-letter:uppercase">
-        {open ? product.price : product.state}
+        {first}
       </p>
+      {more.map((line) => (
+        <p key={line} className="text-base font-medium text-foreground first-letter:uppercase">
+          {line}.
+        </p>
+      ))}
       <p className="text-sm leading-relaxed text-muted-foreground">
         {open ? `By invitation. ` : null}
         {product.summary}

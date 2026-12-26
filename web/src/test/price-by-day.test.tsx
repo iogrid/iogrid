@@ -1,4 +1,6 @@
 /** What a phone costs, in the words of its owner: ADR 0004, section 4, and ADR 0008, section 3. */
+import fs from "node:fs";
+import path from "node:path";
 import { cleanup, render, screen } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -6,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { History } from "@/app/customer/billing/history";
 import { enoughFor } from "@/app/customer/billing/words";
 import { MyPhones } from "@/app/customer/phones/my-phones";
-import { KEEPING_PRICE, KEPT_DAYS, OWNER_PHONE, PHONE_EXAMPLES, PRODUCTS } from "@/content/products";
+import { KEEPING_PRICE, KEPT_DAYS, LINK_PRICE, OWNER_PHONE, PHONE_EXAMPLES, PHONE_IS_CHEAPER, PRODUCTS } from "@/content/products";
 import { enough, howLong, keepingCosts, lasts, minutePrice, newPrice, together, usedSoFar, type Phone, type PhoneCost, type Phones } from "@/lib/phones";
 import type { BalanceLine, CustomerCredit } from "@/lib/types";
 
@@ -182,7 +184,7 @@ describe("the page with the tokens", () => {
   const [has, price] = [BigInt(grid(20)), BigInt(grid(0.5))];
 
   it("says it for a phone and for a build, which has the one price", () => {
-    expect(enoughFor(has, price, now({ phone: 1_020 }))).toBe("Enough for 17 hours of a phone in your browser, or for 40 minutes of an iPhone build.");
+    expect(enoughFor(has, price, now({ phone: 1_020 }))).toBe("Enough for 17 hours of a phone of “My phones”, or for 40 minutes of an iPhone build.");
     expect(enoughFor(has, price, now({ open: 1_900, phone: 1_020 }, 1))).toBe("Enough for 31 hours of your open phone, or for 40 minutes of an iPhone build.");
     expect(enoughFor(has, price, now({ open: 40, phone: 20 }, 2))).toBe("Enough for 40 minutes of your 2 open phones, or for 40 minutes of an iPhone build.");
   });
@@ -221,11 +223,25 @@ describe("the page with the tokens", () => {
 });
 
 it("our public pages have the same prices", () => {
-  expect(PRODUCTS.phones.price).toBe("0.5 GRID a minute for the first 20 minutes of a day, then 0.01 GRID a minute");
-  expect(PRODUCTS.phones.price).toBe(minutePrice(fresh));
+  // A phone behind a link has the first price for all its minutes (build-gateway names no phone for it).
+  expect(PRODUCTS.phones.price).toBe(`${minutePrice(fresh)}; when others open it by a link, always 0.5 GRID a minute`);
+  expect(LINK_PRICE).toBe("0.5 GRID a minute");
   expect(PRODUCTS.iosBuild.price).toBe("0.5 GRID per started minute");
-  expect(PHONE_EXAMPLES).toBe("One hour a day is 10.4 GRID a day, and a phone that is never closed is 24.2 GRID a day.");
+  expect(PHONE_EXAMPLES).toBe(
+    "One hour a day is 10.4 GRID a day, and a phone that is never closed is 24.2 GRID a day; when others open it by a link, each hour is 30 GRID.",
+  );
+  expect(PHONE_IS_CHEAPER).toBe("After the first 20 minutes of its day, a phone of “My phones” costs only 0.01 GRID a minute.");
   expect(KEEPING_PRICE).toBe("0.1 GRID a day for each started GB");
   expect(KEPT_DAYS).toBe(30);
-  expect(OWNER_PHONE).toBe("0.425 GRID a minute for the first 20 minutes of its day, then 0.0085 GRID a minute");
+  expect(OWNER_PHONE).toBe(
+    "0.425 GRID a minute for the first 20 minutes of its day, then 0.0085 GRID a minute; when others open it by a link, always 0.425 GRID a minute",
+  );
+});
+
+it("the guide for customers has the same prices", () => {
+  const guide = fs.readFileSync(path.resolve(__dirname, "../../../docs/how-to/show-an-app-in-the-browser.md"), "utf8").replace(/\s+/g, " ");
+  expect(guide).toContain(`It costs ${minutePrice(fresh).replace(" a day,", " its day,")}.`);
+  expect(guide).toContain(`What is saved in the phone costs ${KEEPING_PRICE}, open or paused.`);
+  expect(guide).toContain("It costs 0.5 GRID for each minute that has begun, however long it is open: only a phone of \"My phones\" gets cheaper");
+  expect(guide).not.toContain("paused phone costs nothing");
 });
