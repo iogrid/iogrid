@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import { createContext, type ReactNode, useContext } from "react";
 
 import { START } from "@/lib/landing";
@@ -20,8 +19,10 @@ export function Visitor({ children }: { children: ReactNode }) {
 /** The way in, on every public page and every size of screen. */
 export function EnterButton({ className }: { className?: string }) {
   return (
-    <Link href={START} prefetch={false} className={className}>
+    // Not a <Link>: START only sends on, and that would show an empty page on the way.
+    // eslint-disable-next-line @next/next/no-html-link-for-pages
+    <a href={START} className={className}>
       {useContext(Session) ? "Open ioGrid" : "Sign in"}
-    </Link>
+    </a>
   );
 }
