@@ -114,6 +114,8 @@ for (const colorScheme of ["light", "dark"] as const) {
     await page.keyboard.press("ArrowDown");
     await expect(page.getByRole("radio", { name: "Linux" })).toBeChecked();
     await page.keyboard.press("Tab");
+    await expect(page.getByRole("link", { name: "terms for owners" })).toBeFocused();
+    await page.keyboard.press("Tab");
     await page.keyboard.press("Enter");
     await expect(
       page.getByRole("heading", { name: /run this command/i }),
