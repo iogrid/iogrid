@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -27,16 +28,21 @@ func TestWhoCallsIsCounted(t *testing.T) {
 	}
 	defer pool.Close()
 	log := slog.New(slog.DiscardHandler)
+	credit := ledger.New(pool, ledger.Limits{})
+	gateway, shop := shopWith(t, credit)
 	r := chi.NewRouter()
 	Mount(Deps{
 		Store: store.New(pool), Grid: &GridDeps{},
-		Credit:  &CreditDeps{ServiceToken: "token", Ledger: ledger.New(pool, ledger.Limits{})},
+		Credit:  &CreditDeps{ServiceToken: "token", Ledger: credit, Ping: shop},
 		Callers: workload.NewReceiver(workload.BillingSvc, log),
 	})(r)
 
 	call := func(method, path string) func() *http.Request {
 		return func() *http.Request {
 			req := httptest.NewRequest(method, path, strings.NewReader("{}"))
+			if strings.HasSuffix(path, "/ping/events") {
+				req.Header = gateway.Sign([]byte("{}"), time.Now())
+			}
 			req.Header.Set("Content-Type", "application/json")
 			req.Header.Set("Authorization", "Bearer token")
 			return req
@@ -54,7 +60,19 @@ func TestWhoCallsIsCounted(t *testing.T) {
 		"GET /v1/credit":                                workload.GatewayBFF,
 		"GET /v1/alarms":                                workload.GatewayBFF,
 		"POST /v1/alarms/{id}/close":                    workload.GatewayBFF,
+		"GET /v1/credit/money":                          workload.GatewayBFF,
+		"POST /v1/credit/money":                         workload.GatewayBFF,
+		"POST /v1/credit/money/{id}/book":               workload.GatewayBFF,
+		"POST /v1/credit/money/{id}/close":              workload.GatewayBFF,
+		"POST /v1/credit/takebacks":                     workload.GatewayBFF,
 		"POST /v1/alarms":                               "", // not in the table
+		"POST /v1/credit/ping/events":                   workload.GatewayBFF,
+		"GET /v1/credit/accounts/{workspaceID}/balance": workload.GatewayBFF,
+		"GET /v1/credit/accounts/{workspaceID}/topups":  workload.GatewayBFF,
+		"POST /v1/credit/topups":                        workload.GatewayBFF,
+		"GET /v1/credit/receipts":                       workload.GatewayBFF,
+		"POST /v1/credit/receipts/{id}/book":            workload.GatewayBFF,
+		"POST /v1/credit/receipts/{id}/close":           workload.GatewayBFF,
 	}
 	known := 0
 	if err := chi.Walk(r, func(method, route string, _ http.Handler, _ ...func(http.Handler) http.Handler) error {
@@ -86,7 +104,6 @@ func TestWhoCallsIsCounted(t *testing.T) {
 		{"POST", "/iogrid.billing.v1.ApiKeyService/CreateApiKey", workload.GatewayBFF},
 		{"POST", "/iogrid.billing.v1.ApiKeyService/ListApiKeys", workload.GatewayBFF},
 		{"POST", "/iogrid.billing.v1.ApiKeyService/RevokeApiKey", workload.GatewayBFF},
-		{"GET", "/v1/grid/balance", workload.GatewayBFF},
 	} {
 		cluster.Door(t, workload.BillingSvc, r, call(c[0], c[1]), "", c[2])
 	}

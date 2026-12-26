@@ -100,7 +100,8 @@ export function newBrowser(base) {
 /**
  * A stand-in for identity-svc that knows everybody, by the website's id. It
  * answers `mayMail` before a sign-in link is made, after `wait`, and `leaves` when
- * it is asked again. It counts no mail of the console before that.
+ * it is asked again. It counts no mail of the console before that. `invited` is
+ * the list for a website that is closed.
  */
 export async function startIdentity() {
   const state = {
@@ -113,6 +114,8 @@ export async function startIdentity() {
     /** @type {() => unknown} */
     wait: () => {},
     leaves: 204,
+    /** @type {string[]} */
+    invited: [],
     close: () => server.close(),
   };
   const server = http.createServer(async (req, res) => {
@@ -126,6 +129,11 @@ export async function startIdentity() {
       const before = question.console && state.mayMail === 204 ? 202 : state.mayMail;
       if (mail[1] === "") await state.wait();
       res.statusCode = mail[1] === "" ? before : mail[1] === "/leaves" ? state.leaves : 204;
+      res.end();
+      return;
+    }
+    if (req.url === "/internal/v1/invited") {
+      res.statusCode = state.invited.includes(question.email) ? 204 : 403;
       res.end();
       return;
     }

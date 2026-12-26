@@ -31,7 +31,7 @@ spec:
         # cache-identical. Treated as an opaque ISO-8601 string by the
         # deploy-bot — do not hand-edit unless you intend to roll the
         # pods. Refs #335.
-        kubectl.kubernetes.io/restartedAt: "2026-12-26T00:06:45Z"
+        kubectl.kubernetes.io/restartedAt: "2026-12-26T01:23:58Z"
         prometheus.io/port: "9090"
         prometheus.io/path: "/metrics"
     spec:
@@ -58,7 +58,7 @@ spec:
           #       node pulls the digest even when the tag string is unchanged
           # Refs #335 (and #324, which depends on this loop to actually
           # ship the new EarningsService RPCs to prod).
-          image: harbor.openova.io/iogrid/billing-svc@sha256:9fadc74d7a45a9d23846ed6ced35d1845b882eb36f51a93e72e4245181cc85d6
+          image: harbor.openova.io/iogrid/billing-svc@sha256:2b08ce37f11cd21717cf2adc7f7bb2aaac5dbd519244873a33e33584ddcb0f64
           imagePullPolicy: Always
           ports:
             - name: http
@@ -100,19 +100,19 @@ spec:
             # without it an alarm stands on the first page of admin alone.
             - name: SMTP_HOST
               valueFrom:
-                secretKeyRef: {name: iogrid-smtp, key: host, optional: true}
+                secretKeyRef: {name: iogrid-smtp, key: SMTP_HOST, optional: true}
             - name: SMTP_PORT
               valueFrom:
-                secretKeyRef: {name: iogrid-smtp, key: port, optional: true}
+                secretKeyRef: {name: iogrid-smtp, key: SMTP_PORT, optional: true}
             - name: SMTP_USERNAME
               valueFrom:
-                secretKeyRef: {name: iogrid-smtp, key: username, optional: true}
+                secretKeyRef: {name: iogrid-smtp, key: SMTP_USERNAME, optional: true}
             - name: SMTP_PASSWORD
               valueFrom:
-                secretKeyRef: {name: iogrid-smtp, key: password, optional: true}
+                secretKeyRef: {name: iogrid-smtp, key: SMTP_PASSWORD, optional: true}
             - name: SMTP_FROM
               valueFrom:
-                secretKeyRef: {name: iogrid-smtp, key: from_address, optional: true}
+                secretKeyRef: {name: iogrid-smtp, key: SMTP_FROM, optional: true}
           envFrom:
             - configMapRef:
                 name: billing-svc-config
@@ -159,9 +159,22 @@ spec:
           volumeMounts:
             - name: tmp
               mountPath: /tmp
+            - name: ping
+              mountPath: /var/run/secrets/iogrid-ping
+              readOnly: true
       volumes:
         - name: tmp
           emptyDir: {}
+        # The key for Ping and the secrets that its messages are signed with, "token" and
+        # "events"; for a shop from before also "token-<wallet>" and "events-<wallet>"
+        # (docs/RUNBOOKS.md, section 8.2). They are read at each use, so a new one needs no
+        # restart; the kubelet needs a minute or two to bring it. Optional: without it credit
+        # is not sold.
+        - name: ping
+          secret:
+            secretName: iogrid-ping
+            optional: true
+            defaultMode: 0440
       topologySpreadConstraints:
         - maxSkew: 1
           topologyKey: kubernetes.io/hostname

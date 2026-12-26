@@ -20,8 +20,8 @@ import (
 //	{"kind":"magic_link"|"google", "email":"…", "email_verified":true,
 //	 "subject":"…", "name":"…", "picture":"…", "web_id":"<uuid>"}
 //	200 {"id":"<uuid>", "created":false}
-//	400 when the body names no person, 403 when the address is not proven,
-//	409 when it belongs to another Google account
+//	400 when the body names no person, 403 when the address is not proven or, while
+//	the installation is closed, not invited, 409 when it belongs to another Google account
 //
 // The caller decides who somebody is, so it needs the service token, and the
 // path must never be public (scripts/check-public-routes.py). callers counts who it is.
@@ -55,6 +55,8 @@ func (a *API) InternalSignIn(serviceToken string, callers *workload.Receiver) ht
 		switch {
 		case errors.Is(err, auth.ErrInvalidSignIn):
 			writeFailure(w, r, http.StatusBadRequest, "invalid_argument", err)
+		case errors.Is(err, auth.ErrNotInvited):
+			writeFailure(w, r, http.StatusForbidden, "permission_denied", err)
 		case errors.Is(err, auth.ErrAddressTaken):
 			writeFailure(w, r, http.StatusConflict, "already_exists", err)
 		case err != nil:

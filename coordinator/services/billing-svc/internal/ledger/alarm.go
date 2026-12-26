@@ -86,9 +86,9 @@ func (l *Ledger) CloseAlarm(ctx context.Context, id int64, who string) error {
 // Mail sends one text to the operators.
 type Mail func(ctx context.Context, subject, text string) error
 
-// Watch looks at the holds and mails the new alarms, now and once a minute, and checks the
-// books, now and once a day. Every replica does it: what one has done, the others find
-// done. It also approves the payouts and mails the owners of the Macs. A nil mail sends none.
+// Watch looks at the holds and top-ups and mails the new alarms, now and once a minute, and
+// checks the books, now and once a day. Every replica does it: what one has done, the others
+// find done. It also approves the payouts and mails the owners of the Macs. A nil mail sends none.
 func (l *Ledger) Watch(ctx context.Context, mail Mail, owners MailTo, log *slog.Logger) {
 	var checked time.Time
 	for tick := time.NewTicker(time.Minute); ; {
@@ -99,8 +99,8 @@ func (l *Ledger) Watch(ctx context.Context, mail Mail, owners MailTo, log *slog.
 				checked = time.Now()
 			}
 		}
-		if err := l.lookAtHolds(ctx); err != nil {
-			log.Error("the holds could not be looked at", slog.String("error", err.Error()))
+		if err := errors.Join(l.lookAtHolds(ctx), l.lookAtMoney(ctx)); err != nil {
+			log.Error("the holds and top-ups could not be looked at", slog.String("error", err.Error()))
 		}
 		if err := errors.Join(l.makePayouts(ctx), l.lookAtPayouts(ctx)); err != nil {
 			log.Error("the payouts could not be made", slog.String("error", err.Error()))

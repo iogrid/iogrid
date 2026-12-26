@@ -39,7 +39,7 @@ const (
 // wide lets every test but the one of the limits ignore them.
 var wide = Limits{
 	MinutesPerDay: 1_000_000, OpenBuilds: 1_000_000, BuildsPerHour: 1_000_000, WorkspaceOpenBuilds: 1_000_000,
-	GrantMax: 1_000_000 * Grid, GrantsPerDay: 1_000_000 * Grid,
+	GrantMax: 1_000_000 * Grid, GrantsPerDay: 1_000_000 * Grid, BookedPerDay: 1_000_000 * Grid,
 	Site: "iogrid.example",
 }
 
@@ -96,7 +96,7 @@ func checkSums(t *testing.T, pool *pgxpool.Pool) {
 		SELECT a.workspace_id::text, a.available, a.reserved,
 		       coalesce((SELECT sum(e.available) FROM credit_entry e WHERE e.workspace_id = a.workspace_id), 0)::bigint,
 		       coalesce((SELECT sum(e.reserved) FROM credit_entry e WHERE e.workspace_id = a.workspace_id), 0)::bigint,
-		       coalesce((SELECT sum(e.available) FROM credit_entry e WHERE e.workspace_id = a.workspace_id AND e.kind = 'grant'), 0)::bigint,
+		       coalesce((SELECT sum(e.available) FROM credit_entry e WHERE e.workspace_id = a.workspace_id AND e.kind IN ('grant', 'topup', 'takeback')), 0)::bigint,
 		       coalesce((SELECT sum(h.price * (h.reserved_minutes - h.first_minutes)) FROM credit_hold h
 		                  WHERE h.workspace_id = a.workspace_id AND h.closed_at IS NULL), 0)::bigint,
 		       coalesce((SELECT sum(h.price * h.reserved_minutes) FROM credit_hold h
@@ -125,6 +125,36 @@ func checkSums(t *testing.T, pool *pgxpool.Pool) {
 	}
 	if err := rows.Err(); err != nil {
 		t.Errorf("the sums were not compared: %v", err)
+	}
+
+	// Money that is booked is one entry of the ledger, with its amount, and the other way round:
+	// what a person wrote down, and what came through Ping.
+	for what, query := range map[string]string{
+		"entries without their money": `credit_entry e WHERE e.kind = 'topup' AND NOT EXISTS (SELECT 1 FROM credit_money m
+			WHERE m.transaction = e.reference AND m.state = 'booked' AND m.workspace_id = e.workspace_id AND m.amount = e.available)
+			AND NOT EXISTS (SELECT 1 FROM ping_money m
+			WHERE m.id = e.reference AND m.state = 'booked' AND m.receipt AND m.workspace_id = e.workspace_id AND m.credit = e.available)`,
+		"booked money without its entry": `credit_money m WHERE m.state = 'booked' AND NOT EXISTS (SELECT 1 FROM credit_entry e
+			WHERE e.kind = 'topup' AND e.reference = m.transaction)`,
+		"receipts without their entry": `ping_money m WHERE m.state = 'booked' AND NOT EXISTS (SELECT 1 FROM credit_entry e
+			WHERE e.kind = 'topup' AND e.reference = m.id)`,
+		"receipts with other credit taken back than their entries say": `ping_money m WHERE m.taken_back <> coalesce((SELECT -sum(e.available) FROM credit_entry e
+			WHERE e.kind = 'takeback' AND e.workspace_id = m.workspace_id AND e.reference LIKE m.id || ' %'), 0)`,
+		"accounts with other credit taken back than their entries say": `credit_account a WHERE a.taken_back <> coalesce((SELECT -sum(e.available) FROM credit_entry e
+			WHERE e.kind = 'takeback' AND e.workspace_id = a.workspace_id), 0)`,
+		"tokens whose lines are not what was counted": `(SELECT token, decimals, sum(transfers) AS n, sum(amount) AS s FROM ping_money WHERE day IS NOT NULL GROUP BY 1, 2) l
+			FULL JOIN (SELECT token, decimals, sum(transfers) AS n, sum(amount) AS s FROM ping_small GROUP BY 1, 2) c USING (token, decimals)
+			WHERE l.n IS DISTINCT FROM c.n OR l.s IS DISTINCT FROM c.s`,
+		"transactions that went back beside credit, or twice": `ping_money m WHERE m.state = 'sent_back' AND NOT m.receipt AND EXISTS (SELECT 1 FROM ping_money x
+			WHERE x.outside = m.outside AND x.id <> m.id AND (x.state = 'booked' OR x.state = 'sent_back' AND NOT x.receipt))`,
+		"transactions that a person and Ping both handled": `credit_money m JOIN ping_money x ON x.outside = m.transaction
+			WHERE m.state IN ('booked', 'sent_back') AND x.state IN ('booked', 'sent_back')`,
+		"transactions that Ping named and that wait twice": `credit_money m JOIN ping_money x ON x.outside = m.transaction WHERE m.state = 'operator' AND x.day IS NULL`,
+	} {
+		var n int
+		if err := pool.QueryRow(context.Background(), `SELECT count(*) FROM `+query).Scan(&n); err != nil || n != 0 {
+			t.Errorf("%d %s (%v)", n, what, err)
+		}
 	}
 	checkEarnings(t, pool)
 }
@@ -195,20 +225,20 @@ func (l *Ledger) count(t *testing.T, query string, args ...any) int {
 }
 
 // refused checks that err is a refusal with this code, or none for "".
-func refused(t *testing.T, err error, code, reason string) *Refusal {
+func refused(t *testing.T, err error, code, reason string) Refusal {
 	t.Helper()
 	var no *Refusal
 	if !errors.As(err, &no) {
 		no = &Refusal{}
 		if err != nil {
 			t.Errorf("not a refusal: %v", err)
-			return no
+			return *no
 		}
 	}
 	if no.Code != code || no.Reason != reason {
 		t.Errorf("answer %q %q, want %q %q", no.Code, no.Reason, code, reason)
 	}
-	return no
+	return *no
 }
 
 // atOnce runs f n times, each on a connection of its own.
@@ -662,16 +692,40 @@ func TestIsTheHoldGood(t *testing.T) {
 func TestTheDatabaseGuardsItself(t *testing.T) {
 	l := fresh(t, wide)
 	ws := l.funded(t, 100)
+	refused(t, l.CloseMoney(t.Context(), l.written(t, found(1)), true, who, "x"), "", "")
+	l.written(t, found(1))
 	for _, sql := range []string{
+		`UPDATE credit_money SET state = 'operator', done_at = NULL WHERE state = 'sent_back'`,
+		`UPDATE credit_money SET done_by = 'somebody else' WHERE state = 'sent_back'`,
+		`UPDATE credit_money SET amount = 7 WHERE state = 'operator'`,
+		`UPDATE credit_money SET checked = true WHERE state = 'operator'`,
+		`DELETE FROM credit_money`,
+		`TRUNCATE credit_money`,
 		`INSERT INTO credit_account (workspace_id, currency) VALUES (gen_random_uuid(), 'USD')`,
 		`UPDATE credit_account SET currency = 'USD'`,
 		`UPDATE price SET currency = 'USD'`,
+		`UPDATE price SET currency = 'GRID'`,
+		`UPDATE price SET amount = 0 WHERE item = 'grid'`,
+		`UPDATE price SET amount = 'NaN' WHERE item = 'grid'`,
+		`UPDATE price SET amount = 'Infinity' WHERE item = 'grid'`,
+		`UPDATE price SET most = 9 WHERE item = 'grid'`,
+		`UPDATE price SET most = NULL WHERE item = 'grid'`,
+		`UPDATE price SET most = 100 WHERE item = 'ios_build_minute'`,
 		`UPDATE credit_account SET available = -1`,
 		`UPDATE credit_account SET reserved = -1`,
 		`UPDATE credit_entry SET available = 0`,
 		`DELETE FROM credit_entry`,
 		`TRUNCATE credit_entry`,
 		`TRUNCATE credit_account CASCADE`,
+		`UPDATE credit_account SET taken_back = 1, available = -2`,
+		`UPDATE credit_account SET taken_back = -1`,
+		`INSERT INTO credit_money (transaction, amount, note, noted_by) VALUES ('one', 0, 'x', 'x')`,
+		`INSERT INTO credit_money (transaction, amount, note, noted_by) VALUES ('one', 1, 'x', 'x'), ('one', 1, 'y', 'y')`,
+		`INSERT INTO credit_money (transaction, amount, note, noted_by) VALUES ('1' || repeat('x', 40), 1, 'x', 'x'), ('2' || repeat('x', 40), 1, 'x', 'x')`,
+		`INSERT INTO credit_money (transaction, amount, note, noted_by) VALUES (repeat('x', 40) || '1', 1, 'x', 'x'), (repeat('x', 40) || '2', 1, 'x', 'x')`,
+		`INSERT INTO credit_money (transaction, amount, note, noted_by, state, done_at) VALUES ('one', 1, 'x', 'x', 'booked', now())`,
+		`INSERT INTO credit_money (transaction, amount, note, noted_by, state) VALUES ('one', 1, 'x', 'x', 'sent_back')`,
+		`INSERT INTO credit_money (transaction, amount, note, noted_by, workspace_id) SELECT 'one', 1, 'x', 'x', workspace_id FROM credit_account`,
 		`INSERT INTO credit_entry (workspace_id, kind, reference, available, reserved, who)
 		   SELECT workspace_id, kind, reference, available, reserved, who FROM credit_entry`,
 	} {
@@ -749,7 +803,7 @@ func TestRandomStepsKeepEverySum(t *testing.T) {
 	limits := wide
 	limits.OpenBuilds = 6
 	l := fresh(t, limits)
-	mac := uuid.New()
+	mac, macOwner, person := uuid.New(), uuid.New(), uuid.New()
 	type known struct {
 		id    string
 		ws    uuid.UUID
@@ -764,15 +818,23 @@ func TestRandomStepsKeepEverySum(t *testing.T) {
 			builds = append(builds, known{build(), ws, i%2 == 0})
 		}
 	}
-	var kinds [6]atomic.Int64
+	var money []int64
+	for range 60 {
+		money = append(money, l.written(t, found(3)))
+	}
+	var kinds [9]atomic.Int64
 	for _, err := range l.atOnce(t, 24, func(worker int) error {
 		r := rand.New(rand.NewPCG(868, uint64(worker)))
+		var phone known // the last one that this worker got a hold for
 		for range 60 {
 			b := builds[r.IntN(len(builds))]
-			step, err := r.IntN(14), error(nil)
+			step, err := r.IntN(17), error(nil)
 			switch {
 			case step < 4:
 				_, err = l.Reserve(context.Background(), Order{BuildID: b.id, WorkspaceID: b.ws, APIKey: "ci", Minutes: 10, Renewable: b.phone})
+				if err == nil && b.phone {
+					phone = b
+				}
 				step = 0
 			case step < 6:
 				_, err = l.Close(context.Background(), b.id, b.ws, ran(time.Duration(r.IntN(12))*time.Minute, mac))
@@ -783,9 +845,25 @@ func TestRandomStepsKeepEverySum(t *testing.T) {
 			case step < 8:
 				_, err = l.Refund(context.Background(), b.id, who, "x")
 				step = 3
-			case step < 12:
-				_, err = l.Extend(context.Background(), b.id, b.ws, 1+r.IntN(3), 5+r.IntN(20), nil)
+			case step < 9:
+				err = l.Book(context.Background(), money[r.IntN(len(money))], spaces[r.IntN(len(spaces))], who, "x")
 				step = 5
+			case step < 10:
+				err = l.CloseMoney(context.Background(), money[r.IntN(len(money))], r.IntN(2) == 0, who, "x")
+				step = 6
+			case step < 11:
+				err = l.TakeBack(context.Background(), uuid.New(), spaces[r.IntN(len(spaces))], r.Int64N(20)*minutePrice+1, who, "x")
+				step = 7
+			case step < 15:
+				if phone.phone && r.IntN(2) == 0 { // or it would mostly meet a build without a hold
+					b = phone
+				}
+				var use *Use // or its owner is not known yet
+				if r.IntN(3) > 0 {
+					use = &Use{Minutes: r.IntN(25), ProviderID: mac, OwnerID: macOwner, OrderedBy: person}
+				}
+				_, err = l.Extend(context.Background(), b.id, b.ws, 1+r.IntN(3), 5+r.IntN(20), use)
+				step = 8
 			default:
 				err = l.Grant(context.Background(), uuid.New(), spaces[r.IntN(len(spaces))], r.Int64N(5)*minutePrice+1, who, "x")
 				step = 4
@@ -802,6 +880,15 @@ func TestRandomStepsKeepEverySum(t *testing.T) {
 		if err != nil {
 			t.Error(err)
 		}
+	}
+	if err := l.checkBooks(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if n := l.count(t, `alarm WHERE kind = 'books_do_not_balance'`); n != 0 {
+		t.Errorf("%d alarms about the books", n)
+	}
+	if l.count(t, `earning WHERE part > 0`) == 0 {
+		t.Error("no slice earned anything, so it was not tried")
 	}
 	for i := range kinds {
 		if kinds[i].Load() == 0 {
@@ -857,6 +944,7 @@ func TestKilledAroundTheCommitThenRepeated(t *testing.T) {
 	for name, at := range map[string]int32{"before": before, "after": after} {
 		t.Run(name, func(t *testing.T) {
 			ws, id, b, mac := uuid.New(), uuid.New(), build(), uuid.New()
+			a, closed := found(50), l.written(t, found(1))
 			for _, step := range []struct {
 				kind, reference     string
 				available, reserved int64
@@ -877,6 +965,16 @@ func TestKilledAroundTheCommitThenRepeated(t *testing.T) {
 					_, err := dying.Refund(t.Context(), b, who, "x")
 					return err
 				}},
+				{"topup", a.Transaction, 150, 0, func() error {
+					n, err := l.WriteDown(t.Context(), a)
+					if err != nil {
+						t.Fatal(err)
+					}
+					return dying.Book(t.Context(), n, ws, who, "x")
+				}},
+				{"takeback", id.String(), 30, 0, func() error {
+					return dying.TakeBack(t.Context(), id, ws, 120*minutePrice, who, "x")
+				}},
 			} {
 				entries := func() int {
 					return l.count(t, `credit_entry WHERE kind = $1 AND reference = $2`, step.kind, step.reference)
@@ -896,6 +994,19 @@ func TestKilledAroundTheCommitThenRepeated(t *testing.T) {
 					t.Errorf("%s: %d entries, want 1", step.kind, n)
 				}
 				l.has(t, ws, step.available, step.reserved)
+			}
+
+			// Money that goes back is no entry of the ledger.
+			back := func() error { return dying.CloseMoney(t.Context(), closed, true, who, "x") }
+			where.Store(at)
+			if err := back(); err == nil {
+				t.Error("the connection was cut while money was sent back, and nobody noticed")
+			}
+			if err := back(); err != nil {
+				t.Errorf("sent back, repeated: %v", err)
+			}
+			if n := l.count(t, `credit_money WHERE number = $1 AND state = 'sent_back'`, closed); n != 1 {
+				t.Error("the money that was sent back still waits")
 			}
 		})
 	}

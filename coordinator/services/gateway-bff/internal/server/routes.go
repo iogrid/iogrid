@@ -62,10 +62,6 @@ type Deps struct {
 	// OffRamp is the thin HTTP proxy to billing-svc's off-ramp routes.
 	// When nil the /api/v1/offramp/* + webhook routes return 503.
 	OffRamp *handlers.OffRampProxy
-	// BillingSvcBaseURL is billing-svc's base URL, forwarded to the
-	// customer prepaid-balance handler (#632). When empty the
-	// /api/v1/customer/billing/balance route returns 503.
-	BillingSvcBaseURL string
 	// TelemetrySvcURL backs the public /status/posture + /status/uptime
 	// proxy (#674). When empty those routes return 503.
 	TelemetrySvcURL string
@@ -78,6 +74,7 @@ type Deps struct {
 // LargerBodies are the routes that take more than the usual size of a body.
 var LargerBodies = map[string]int64{
 	"POST /api/v1/webhooks/offramp/{providerName}": 1 << 20, // as billing-svc
+	"POST /api/v1/webhooks/ping":                   1 << 20, // as billing-svc
 	// The owner of a home pastes the addresses that it does not serve: 1 MB is 40,000 of them.
 	"POST /api/v1/provide/schedule": 1 << 20,
 }
@@ -99,7 +96,6 @@ func Mount(deps Deps) func(chi.Router) {
 	}
 	api.Workspaces = deps.Workspaces
 	api.OffRamp = deps.OffRamp
-	api.BillingSvcBaseURL = deps.BillingSvcBaseURL
 	api.HTTPClient.Transport = deps.Transport
 	api.TelemetrySvcURL = deps.TelemetrySvcURL
 	api.ProxyEndpoint = deps.Config.ProxyEndpoint
@@ -270,10 +266,13 @@ func Mount(deps Deps) func(chi.Router) {
 				// authenticated session (NOT a wire param) to prevent
 				// cross-customer reads.
 				r.Get("/vpn/sessions", api.ListCustomerVPNSessions)
-				// /customer/billing/balance (#632) — prepaid $GRID balance
-				// + grace-overage owed. Resolves the caller's bound wallet
-				// then reads billing-svc /v1/grid/balance.
-				r.Get("/billing/balance", api.GetCustomerBalance)
+				// What a workspace has, what runs now holds of it, and what
+				// changed it. For every member.
+				r.Get("/billing/balance", api.Balance)
+				// Tokens, bought through Ping (ADR 0004, section 7). Only an
+				// owner or admin of the workspace.
+				r.Get("/billing/topups", api.TopUps)
+				r.Post("/billing/topups", api.BuyTopUp)
 				// The prepaid credit that builds and phones draw on (ADR 0004).
 				r.Get("/credit", api.CustomerCredit)
 				// The links that install the app of a build on an iPhone (ADR 0005).
@@ -305,6 +304,14 @@ func Mount(deps Deps) func(chi.Router) {
 				r.Post("/credit/grants", api.Ledger("/v1/credit/grants"))
 				r.Post("/credit/holds/{id}/refund", api.Ledger("/v1/credit/holds/{id}/refund"))
 				r.Post("/credit/accounts/{id}/freeze", api.Ledger("/v1/credit/accounts/{id}/freeze"))
+				r.Get("/credit/money", api.Ledger("/v1/credit/money"))
+				r.Post("/credit/money", api.Ledger("/v1/credit/money"))
+				r.Post("/credit/money/{id}/book", api.Ledger("/v1/credit/money/{id}/book"))
+				r.Post("/credit/money/{id}/close", api.Ledger("/v1/credit/money/{id}/close"))
+				r.Post("/credit/takebacks", api.Ledger("/v1/credit/takebacks"))
+				r.Get("/credit/receipts", api.Ledger("/v1/credit/receipts"))
+				r.Post("/credit/receipts/{id}/book", api.Ledger("/v1/credit/receipts/{id}/book"))
+				r.Post("/credit/receipts/{id}/close", api.Ledger("/v1/credit/receipts/{id}/close"))
 				r.Get("/alarms", api.Ledger("/v1/alarms"))
 				r.Post("/alarms/{id}/close", api.Ledger("/v1/alarms/{id}/close"))
 				r.Get("/earnings/{id}", api.Ledger("/v1/earnings/{id}"))
@@ -353,6 +360,7 @@ func Mount(deps Deps) func(chi.Router) {
 			})
 			r.Route("/webhooks", func(r chi.Router) {
 				r.Post("/offramp/{providerName}", api.HandleOffRampWebhook)
+				r.Post("/ping", api.PingEvent)
 			})
 
 			// /vpn --------------------------------------------------------

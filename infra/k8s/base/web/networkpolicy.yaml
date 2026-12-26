@@ -1,8 +1,7 @@
 # Checked against infra/k8s/connections.yaml, where the reason for each rule is.
 #
-# Not open on purpose: 443 to the outside (Google sign-in) and 587 (sign-in mails).
-# The sign-in of the website is closed (IOGRID_PRIVATE_BETA). Whoever opens it adds
-# the rule for the way that is used.
+# Not open on purpose: 443 to the outside (Google sign-in). Whoever sets a client id of
+# Google adds the rule.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -33,3 +32,4 @@ spec:
     - to:
         - podSelector: {matchLabels: {cnpg.io/cluster: iogrid-pg}}
       ports: [{protocol: TCP, port: 5432}]
+    - ports: [{protocol: TCP, port: 587}]

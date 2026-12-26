@@ -203,7 +203,7 @@ SELECT e.build_id, e.workspace_id, e.provider_id, e.owner_user_id, e.ordered_by,
 
 -- +goose Down
 -- +goose StatementBegin
--- The way back is the backup: 0016 cannot say what a slice has earned, and a build of which a
+-- The way back is the backup: 0018 cannot say what a slice has earned, and a build of which a
 -- part was paid would look unpaid.
 DO $$ BEGIN
     RAISE EXCEPTION '0019 is not taken back: go back to the backup from before it';

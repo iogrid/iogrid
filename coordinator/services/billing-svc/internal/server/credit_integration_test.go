@@ -5,6 +5,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"math/rand/v2"
 	"net/http"
 	"os"
@@ -39,7 +40,7 @@ func TestTheAnswersOfTheLedger(t *testing.T) {
 		t.Fatal(err)
 	}
 	d := &CreditDeps{ServiceToken: "token", Ledger: ledger.New(pool, ledger.Limits{
-		MinutesPerDay: 100, OpenBuilds: 5, BuildsPerHour: 100, WorkspaceOpenBuilds: 5, GrantMax: 100 * ledger.Grid, GrantsPerDay: 100_000 * ledger.Grid,
+		MinutesPerDay: 100, OpenBuilds: 5, BuildsPerHour: 100, WorkspaceOpenBuilds: 5, GrantMax: 100 * ledger.Grid, GrantsPerDay: 100_000 * ledger.Grid, BookedPerDay: 100_000 * ledger.Grid,
 	})}
 
 	// wide returns n different characters of four bytes: nothing takes more room in an index.
@@ -71,6 +72,10 @@ func TestTheAnswersOfTheLedger(t *testing.T) {
 	}
 	give := func(amount string) string {
 		return `{"id":"` + grant + `","workspace_id":"` + ws + `","amount":"` + amount + `","by":"op","reason":"trial"}`
+	}
+
+	came := func(amount string) string {
+		return `{"transaction":"` + aSignature + `","sender":"` + aSignature[:44] + `","amount":"` + amount + `","by":"op","reason":"seen on the chain","looked":true}`
 	}
 
 	for _, c := range []struct {
@@ -111,6 +116,20 @@ func TestTheAnswersOfTheLedger(t *testing.T) {
 		{"a charge nobody knows", "POST", hold("7") + "/close", run("10:05:01"), 404, map[string]any{"code": "unknown_build"}},
 		{"refund", "POST", hold("2") + "/refund", `{"by":"op","reason":"our fault"}`, 200, map[string]any{"charged": "3000000000", "refunded": true}},
 		{"refund, unknown", "POST", hold("8") + "/refund", `{"by":"op","reason":"x"}`, 404, map[string]any{"code": "unknown_build"}},
+		{"money, and nobody has looked", "POST", "/v1/credit/money", strings.Replace(came("7000000000"), `,"looked":true`, "", 1), 409, map[string]any{
+			"code": "not_checked", "message": "not checked: this installation has no connection to the chain"}},
+		{"money, written down", "POST", "/v1/credit/money", came("7000000000"), 200, map[string]any{"id": 1.0}},
+		{"money, again", "POST", "/v1/credit/money", came("7000000000"), 200, map[string]any{"id": 1.0}},
+		{"money, the last letter lost", "POST", "/v1/credit/money", strings.Replace(came("7000000000"), aSignature, aSignature[:87], 1), 409, map[string]any{"code": "already_handled"}},
+		{"money, more than there is", "POST", "/v1/credit/money", strings.Replace(came("1000000000000001"), aSignature, otherSignature, 1), 400, nil},
+		{"money, another amount", "POST", "/v1/credit/money", came("8000000000"), 409, map[string]any{"code": "already_handled"}},
+		{"book it, unknown workspace", "POST", "/v1/credit/money/1/book", `{"workspace_id":"` + mac + `","by":"op","reason":"x"}`, 404, map[string]any{"code": "unknown_workspace"}},
+		{"book it", "POST", "/v1/credit/money/1/book", `{"workspace_id":"` + ws + `","by":"op","reason":"x"}`, 200, nil},
+		{"close it after that", "POST", "/v1/credit/money/1/close", `{"sent_back":true,"by":"op","reason":"x"}`, 409, map[string]any{"code": "already_handled"}},
+		{"close what is not there", "POST", "/v1/credit/money/9/close", `{"sent_back":true,"by":"op","reason":"x"}`, 404, map[string]any{"code": "unknown_money"}},
+		{"take back", "POST", "/v1/credit/takebacks", give("7000000000"), 200, nil},
+		{"take back too much", "POST", "/v1/credit/takebacks", `{"id":"` + mac + `","workspace_id":"` + ws + `","amount":"20000000001","by":"op","reason":"x"}`, 409,
+			map[string]any{"code": "not_possible"}},
 
 		{"a phone", "POST", hold("a"), renewable, 200, map[string]any{"state": "open", "reserved_minutes": 10.0}},
 		{"the balance with a phone", "GET", "/v1/credit/accounts/" + ws, "", 200, map[string]any{"reserved": "5000000000"}},
@@ -173,6 +192,31 @@ func TestTheAnswersOfTheLedger(t *testing.T) {
 	if len(overview.Accounts) == 0 || overview.Accounts[0].WorkspaceID != ws || overview.Accounts[0].Available != "20000000000" ||
 		overview.Accounts[0].Reserved != "0" || overview.Accounts[0].FrozenAt != "" || overview.OpenHolds == nil {
 		t.Errorf("overview: %+v", overview)
+	}
+
+	// What waits for a person, as he sees it.
+	money := func() (out struct {
+		Money []map[string]any `json:"money"`
+		All   int              `json:"all"`
+	}) {
+		if err := json.Unmarshal(asService(d, "GET", "/v1/credit/money", "").Body.Bytes(), &out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	if m := money(); m.Money == nil || len(m.Money) != 0 || m.All != 0 {
+		t.Errorf("nothing waits, and the list is %+v", m)
+	}
+	if w := asService(d, "POST", "/v1/credit/money", `{"transaction":"`+otherSignature+`","amount":"5","by":"op","reason":"no sender","looked":true}`); w.Code != http.StatusOK {
+		t.Errorf("without a sender: %d %s", w.Code, w.Body)
+	}
+	m := money()
+	if len(m.Money) != 1 || m.All != 1 || m.Money[0]["created_at"] == nil {
+		t.Fatalf("one waits, and the list is %+v", m)
+	}
+	delete(m.Money[0], "created_at")
+	if want := (map[string]any{"id": m.Money[0]["id"], "transaction": otherSignature, "amount": "5", "note": "no sender", "noted_by": "op", "checked": false}); !maps.Equal(m.Money[0], want) {
+		t.Errorf("the list has %+v, want %+v", m.Money[0], want)
 	}
 
 	// The close with other numbers, the charge nobody knows, the one of build-gateway and the longest.

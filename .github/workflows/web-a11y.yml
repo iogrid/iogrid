@@ -34,6 +34,8 @@ jobs:
       EMAIL_SERVER_USER: test
       EMAIL_SERVER_PASSWORD: test
       EMAIL_FROM: noreply@iogrid.test
+      # The page of a signed-in person needs the settings of a database, and here never the database.
+      DATABASE_URL: postgres://nobody@127.0.0.1:9/none
     steps:
       - uses: actions/checkout@v4
 

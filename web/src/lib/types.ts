@@ -523,29 +523,51 @@ export interface CheckoutSessionResponse {
   sessionId?: string;
 }
 
-// ---- prepaid $GRID balance (#632) -----------------------------------------
+// ---- the tokens of a workspace --------------------------------------------
+
+/** Something that changed what a workspace can use. */
+export interface BalanceLine {
+  id: number;
+  at: string;
+  kind: "grant" | "topup" | "takeback" | "close" | "refund" | (string & {});
+  /** With its sign. */
+  amount: string;
+  /** What was used, for a build. */
+  minutes?: number;
+  /** It was a phone in the browser and no build. */
+  phone?: boolean;
+  /** From a test payment: nobody was charged. */
+  test?: boolean;
+}
 
 /**
- * CustomerBalance is the prepaid-balance read for /customer/billing.
- * Backed by gateway-bff GET /api/v1/customer/billing/balance, which
- * resolves the caller's bound wallet and reads billing-svc
- * /v1/grid/balance (on-chain $GRID + grace-overage arrears).
- *
- * Founder-ruled money model: prepaid + small capped grace overage. The
- * customer consumes only the $GRID they hold; `available_atomic` MAY dip
- * slightly negative — up to `grace_overage_cap_atomic` — and that arrears
- * (`grace_overage_owed_atomic`) MUST be cleared on the next top-up.
- *
- * Amounts are atomic (9-decimal) $GRID. `balance_grid` is a pre-rendered
- * decimal string convenience (up to 4 dp).
+ * What a workspace has at this moment (GET /api/v1/customer/credit). Amounts are whole numbers
+ * of 0.000000001 GRID in a string: see lib/grid.ts.
  */
+export interface CustomerCredit {
+  /** With what is held, and less every minute that what runs now has begun. */
+  balance: string;
+  /** What something new can use. */
+  available: string;
+  /** Held for what runs now. */
+  reserved: string;
+  /** What runs now has used so much of it. */
+  used: string;
+  frozen: boolean;
+}
+
+/** The books of a workspace (GET /api/v1/customer/billing/balance): a minute is in them when its build has ended. */
 export interface CustomerBalance {
-  wallet: string;
-  balance_atomic: number;
-  balance_grid: string;
-  grace_overage_owed_atomic: number;
-  grace_overage_cap_atomic: number;
-  available_atomic: number;
+  available: string;
+  /** Held for what runs now. */
+  reserved: string;
+  frozen: boolean;
+  /** Of an iPhone build, "0" while there is none. */
+  price_per_minute: string;
+  /** Less is free than a usual build needs. */
+  low: boolean;
+  /** The newest first. */
+  lines: BalanceLine[];
 }
 
 // ---- admin ----------------------------------------------------------------

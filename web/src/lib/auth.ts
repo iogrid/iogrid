@@ -8,6 +8,7 @@ import { plainAddress } from "@/lib/address";
 import { signInAdapter } from "@/lib/auth-adapter";
 import { addressIsProven, provenPerson } from "@/lib/google-oauth";
 import { signInAtIdentity } from "@/lib/identity";
+import { whileInvited } from "@/lib/invited";
 import { mailLink, withLinks } from "@/lib/link-mail";
 import { mailServer } from "@/lib/mail-server";
 import { organizationProviders } from "@/lib/organization";
@@ -31,7 +32,8 @@ import { mayMailLink } from "@/lib/sign-in-mail";
  *
  * Who a person is, is decided by identity-svc: every sign-in asks it for the
  * user (`lib/identity.ts`), and its id is the one in the session. The website's
- * own tables only serve NextAuth (links, and one row for each address).
+ * own tables only serve NextAuth (links, and one row for each address). While the
+ * website is closed, a session is good for an invited person only.
  */
 export const { handlers, signIn, signOut, auth } = NextAuth({
   ...authConfig,
@@ -61,7 +63,7 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
         ? mayMailLink(account!.providerAccountId, "website")
         : addressIsProven({ account, profile }),
     async jwt({ token, user, account, profile }) {
-      if (!user || !account) return keepSession(token);
+      if (!user || !account) return whileInvited(keepSession(token));
       const google = account.provider === "google";
       const person = provenPerson({ account, profile, user });
       const uid = await signInAtIdentity({
