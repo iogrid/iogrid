@@ -7,7 +7,8 @@ const nextConfig: NextConfig = {
   async redirects() {
     return [
       // The two sides, until December 2026. What stands behind "?" and "#" goes along: Ping still
-      // sends buyers to /customer/billing.
+      // sends buyers to /customer/billing. Not yet with a 308: a browser keeps that, and whoever has it would
+      // find nothing if this website had to go back to the version before.
       ...Object.entries({
         "/start": "/home",
         "/welcome": "/home",
@@ -28,7 +29,7 @@ const nextConfig: NextConfig = {
         "/account/sessions": "/you#sessions",
         "/account/notifications": "/you#mails",
         "/account/danger-zone": "/you#delete",
-      }).map(([source, destination]) => ({ source, destination, permanent: true })),
+      }).map(([source, destination]) => ({ source, destination, permanent: false })),
       // Its keys are made where all keys are. Not for good: the VPN gets a page of its own when it opens.
       { source: "/customer/vpn", destination: "/builds", permanent: false },
       // Placeholders of May 2026 that said other things than these pages.
