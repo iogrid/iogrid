@@ -14,11 +14,17 @@ const OTHER = "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM";
 const LINK = "cash://connect?to=iogrid&ask=0123456789abcdefghijABCDEFGHIJ01";
 const KEY = "iogrid.connects-ping";
 
-const { get, post, del, signOut } = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), del: vi.fn(), signOut: vi.fn() }));
+const { get, post, put, del, signOut } = vi.hoisted(() => ({
+  get: vi.fn(),
+  post: vi.fn(),
+  put: vi.fn(async () => ({})),
+  del: vi.fn(),
+  signOut: vi.fn(),
+}));
 vi.mock("next-auth/react", () => ({ signOut }));
 vi.mock("@/lib/api", async (original) => ({
   ...(await original<typeof import("@/lib/api")>()),
-  browserApi: () => ({ get, post, del }),
+  browserApi: () => ({ get, post, put, del }),
 }));
 
 import { PingWallet } from "@/components/wallet/ping-wallet";
@@ -113,7 +119,15 @@ describe("a Ping wallet", () => {
     await later(0);
     expect(post).toHaveBeenCalledTimes(2);
     await press(/^Disconnect/);
+    expect(screen.getByRole("heading", { name: "Disconnect the wallet that ends in hcpb?" })).toBeVisible();
+    fireEvent.click(button("Disconnect")); // the second of rest: a double press answers nothing
+    await later(0);
+    expect(post).toHaveBeenCalledTimes(2);
+    await later(1_100);
+    await press("Disconnect");
     expect(post).toHaveBeenLastCalledWith(`${PATH}/disconnect`, { id: "7" });
+    // What he earns goes into his balance again, and a wallet that he connects later changes that not by itself.
+    expect(put).toHaveBeenLastCalledWith("/api/v1/provide/earnings/choice", { goes_to: "balance" });
     expect(screen.getByText("Your wallet is disconnected. Nothing more is sent to it.")).toHaveFocus();
     expect(button("Connect my Ping wallet")).toBeVisible();
   });
@@ -317,6 +331,13 @@ describe("a Ping wallet", () => {
     await show();
     expect(screen.queryByRole("button", { name: /^Connect/ })).toBeNull();
     await press(/^Disconnect/);
+    await later(1_100);
+    await press("Keep it");
+    expect(screen.queryByRole("heading", { name: /^Disconnect/ })).toBeNull();
+    expect(post).not.toHaveBeenCalled();
+    await press(/^Disconnect/);
+    await later(1_100);
+    await press("Disconnect");
     expect(post).toHaveBeenCalledWith(`${PATH}/disconnect`, { id: "7" });
   });
 });

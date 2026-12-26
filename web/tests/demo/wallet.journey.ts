@@ -98,7 +98,7 @@ test("what was bought and what was earned is one number on every page", async ()
     await expect(page.getByTestId("balance")).toHaveText("178");
     await expect(page.getByTestId("balance")).toBeInViewport({ ratio: 1 });
     await expect(page.getByTestId("bar-balance"), "never twice in sight").toBeHidden();
-    for (const path of ["/macs", "/macs/new", "/macs/reports", "/phones", "/balance", "/balance/earned", "/balance/used", "/balance/wallets", "/builds", "/builds/addresses", "/you"]) {
+    for (const path of ["/macs", "/macs/new", "/macs/reports", "/phones", "/balance", "/balance/earned", "/builds", "/builds/addresses", "/you"]) {
       await page.goto(`${web.site}${path}`);
       await expect(page.getByTestId("bar-balance"), path).toHaveText("178");
       await expect(page.getByRole("heading", { level: 1 }), path).toHaveCount(1);
@@ -157,7 +157,8 @@ test("every address of the two sides leads on, with what stands behind it", asyn
     ["/provide", "/home"],
     ["/customer/phones?workspace=w", "/phones?workspace=w"],
     ["/customer/billing?topup=t#buy", "/balance?topup=t#buy"],
-    ["/customer/usage", "/balance/used"],
+    ["/customer/usage?workspace=w", "/balance?workspace=w"],
+    ["/balance/used", "/balance"],
     ["/customer/api-keys", "/builds"],
     ["/customer/workloads", "/today"],
     ["/customer/vpn", "/builds"],
@@ -169,7 +170,8 @@ test("every address of the two sides leads on, with what stands behind it", asyn
     ["/mac", "/macs/new/get"],
     ["/onboard/ABCD-1234", "/macs/new/get"],
     ["/account", "/you"],
-    ["/account/wallets", "/balance/wallets"],
+    ["/account/wallets", "/balance/earned#wallet"],
+    ["/balance/wallets", "/balance/earned#wallet"],
     ["/account/sessions", "/you#sessions"],
     ["/account/danger-zone", "/you#delete"],
   ] as const) {

@@ -66,7 +66,7 @@ test.describe("middleware — protected route gate (no edge crash)", () => {
   });
 
   test("the way back keeps what the address asks for", async ({ page }) => {
-    const target = "/balance/used?workspace=x";
+    const target = "/balance?workspace=x";
     await page.goto(target, { waitUntil: "domcontentloaded" });
     const url = new URL(page.url());
     expect(url.pathname).toBe("/in");

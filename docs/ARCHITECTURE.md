@@ -275,7 +275,7 @@ The website is a single Next.js app on the **apex `iogrid.org`**. There are no s
 | `/macs/new`, `/macs/new/gets`, `/macs/new/small` | Which Mac it is and what it would bring, open to everybody |
 | `/macs/new/get`, `/mac` | The line or the file that connects the Mac |
 | `/phones` | One's phones in the browser |
-| `/balance`, `/balance/earned`, `/balance/used`, `/balance/wallets` | The balance, buying and sending, what was earned and used, one's wallets |
+| `/balance`, `/balance/earned` | The balance with its history, buying and sending; what one's Macs earned, and one's wallet |
 | `/builds`, `/builds/addresses` | Keys for tools that build apps, requests through a home |
 | `/you` | How one signs in, where one is signed in |
 

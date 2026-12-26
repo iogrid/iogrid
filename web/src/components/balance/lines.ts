@@ -177,6 +177,15 @@ export interface Month {
   lines: Line[];
   /** What came and what went in it. Only of a month of which every line is there. */
   sums?: { came: bigint; went: bigint };
+  /** For how long phones were open and apps were built in it, each of them on its own. Known where the sums are. */
+  minutes?: { phones: number; apps: number };
+}
+
+/** "Phones were open for 34 minutes, and apps were built for 12 minutes." */
+export function minutesOf({ minutes: { phones, apps } = { phones: 0, apps: 0 } }: Pick<Month, "minutes">): string {
+  const open = `Phones were open for ${many(phones, "minute")}`;
+  if (!apps) return `${open}.`;
+  return phones ? `${open}, and apps were built for ${many(apps, "minute")}.` : `Apps were built for ${many(apps, "minute")}.`;
 }
 
 /** The history by months. */
@@ -194,7 +203,10 @@ export function months(lines: Line[], books: BalanceLine[]): Month[] {
     if (!whole) return month;
     const came = month.lines.reduce((sum, l) => (l.amount > 0n ? sum + l.amount : sum), 0n);
     const went = month.lines.reduce((sum, l) => (l.amount < 0n ? sum - l.amount : sum), 0n);
-    return { ...month, sums: { came, went } };
+    const used = books.filter((l) => l.kind === "close" && monthOf(l.at) === month.name);
+    const sum = (phone: boolean) => used.reduce((all, l) => (!!l.phone === phone ? all + (l.minutes ?? 0) : all), 0);
+    const minutes = { phones: sum(true), apps: sum(false) };
+    return { ...month, sums: { came, went }, minutes: minutes.phones || minutes.apps ? minutes : undefined };
   });
 }
 

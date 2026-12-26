@@ -1003,6 +1003,7 @@ test("a customer connects his Ping wallet with a code, and only his own yes coun
   await forCustomers(page, ["[data-testid=wallet]"]);
 
   await card.getByRole("button", { name: /^Disconnect/ }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Disconnect" }).click();
   await expect(card).toContainText("Your wallet is disconnected.");
   await expect(card.getByRole("button", { name: "Connect my Ping wallet" })).toBeVisible();
 

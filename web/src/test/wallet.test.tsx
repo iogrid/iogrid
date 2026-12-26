@@ -449,8 +449,7 @@ describe("one balance", () => {
     expect(says()).toContain("12 on the way to your wallet right now.");
     expect(says()).toContain("10 GRID are held back while an account is looked at. They are not in the number.");
     expect(history().getByRole("link", { name: "What my Macs earned" })).toHaveAttribute("href", "/balance/earned");
-    expect(history().getByRole("link", { name: "What I used, day by day" })).toHaveAttribute("href", "/balance/used");
-    expect(history().getByRole("link", { name: "My wallets" })).toHaveAttribute("href", "/balance/wallets");
+    expect(history().getByRole("link", { name: "My wallet" })).toHaveAttribute("href", "/balance/earned#wallet");
   });
 
   it("leaves what he earned out of the balance of a company, and says where it is", async () => {

@@ -1,6 +1,6 @@
 import * as React from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
 import { ApiError } from "@/lib/api";
 import type { OwnerWallet, PayoutWallet } from "@/lib/types";
@@ -9,23 +9,23 @@ const FIRST = "7cVfgArCheMR6Cs4t6vz5rfnqd56vZq4ndaBrY5xkxXy";
 const SECOND = "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM";
 const PATH = "/api/v1/provide/earnings/wallet";
 
-const { useWallet, setVisible, post, signOut, toastSuccess } = vi.hoisted(() => ({
+const { useWallet, setVisible, post, put, signOut } = vi.hoisted(() => ({
   useWallet: vi.fn(),
   setVisible: vi.fn(),
   post: vi.fn(),
   signOut: vi.fn(),
-  toastSuccess: vi.fn(),
+  put: vi.fn(),
 }));
 vi.mock("@solana/wallet-adapter-react", () => ({ useWallet }));
 vi.mock("@solana/wallet-adapter-react-ui", () => ({ useWalletModal: () => ({ setVisible }) }));
 vi.mock("next-auth/react", () => ({ signOut }));
-vi.mock("sonner", () => ({ toast: { success: toastSuccess } }));
 vi.mock("@/lib/api", async (original) => ({
   ...(await original<typeof import("@/lib/api")>()),
-  browserApi: () => ({ post }),
+  browserApi: () => ({ post, put }),
 }));
 
-import { PayoutWalletCard } from "@/app/provider/earnings/wallet";
+import { EarnedWallet } from "@/components/balance/earned-wallet";
+import { Said } from "@/design/sheet";
 
 const DAY = 24 * 3600_000;
 const wallet = (more: Partial<PayoutWallet> = {}): OwnerWallet => ({
@@ -57,34 +57,43 @@ function connected(address: string | null, signMessage = vi.fn(async () => new U
 function show(first: OwnerWallet | null, failed = false, goesTo?: "balance" | "wallet") {
   function Page() {
     const [mine, setMine] = React.useState(first);
-    return <PayoutWalletCard mine={mine} failed={failed} goesTo={goesTo} onChange={setMine} />;
+    return <EarnedWallet mine={mine} failed={failed} goesTo={goesTo} onChange={setMine} />;
   }
-  return render(<Page />);
+  return render(<Page />, { wrapper: Said });
 }
 
 const button = (name: string | RegExp) => screen.findByRole("button", { name });
 const press = async (name: string | RegExp) => fireEvent.click(await button(name));
+/** What takes something away asks first, and no answer counts in its first second. */
+const answer = async (question: RegExp, name: string) => {
+  const sheet = await screen.findByRole("dialog", { name: question });
+  await new Promise((done) => setTimeout(done, 1_050));
+  fireEvent.click(within(sheet).getByRole("button", { name }));
+};
+const OF_HIS = "What your Macs earn goes to it.";
 
 beforeEach(() => {
-  for (const mock of [useWallet, setVisible, post, signOut, toastSuccess]) mock.mockReset();
+  for (const mock of [useWallet, setVisible, post, put, signOut]) mock.mockReset();
+  put.mockResolvedValue({});
   connected(null);
 });
 
 describe("the wallet an owner is paid to", () => {
   it("says that his earnings go into his balance, with a wallet and without one", async () => {
     show(none, false, "balance");
-    expect(await screen.findByText(/^None yet, and you need none: what you earn goes into your balance\./)).toBeVisible();
+    expect(await screen.findByText(/^You have none here, and you need none: what your Macs earn comes into your balance\./)).toBeVisible();
     cleanup();
     show(wallet(), false, "balance");
-    expect(await screen.findByText(/^Your earnings go into your balance, not to this wallet\./)).toBeVisible();
+    expect(await screen.findByText(/^What your Macs earn comes into your balance, and from there you can send GRID/)).toBeVisible();
+    expect(screen.getByRole("link", { name: "Send GRID to it" })).toHaveAttribute("href", "/balance/send");
     cleanup();
     show(wallet(), false, "wallet");
-    expect(await screen.findByText("Your earnings go to this wallet.")).toBeVisible();
+    expect(await screen.findByText(OF_HIS)).toBeVisible();
   });
 
   it("says that nothing is paid without one, and lets him connect one", async () => {
     show(none);
-    expect(screen.getByText(/Nothing can be paid out to you until you connect one/)).toBeVisible();
+    expect(screen.getByText(/Nothing can be sent to you before you connect one/)).toBeVisible();
     await press("Connect a wallet");
     expect(setVisible).toHaveBeenCalledWith(true);
     expect(post).not.toHaveBeenCalled();
@@ -98,10 +107,10 @@ describe("the wallet an owner is paid to", () => {
         : waits(),
     );
     show(none);
-    await press(/^Use 7cVf/);
+    await press("Use the one that ends in kxXy");
 
-    expect(await screen.findByText(/^From .*\d{1,2}:\d{2}.* on your earnings go to this wallet\. Nothing is paid before\.$/)).toBeVisible();
-    expect(toastSuccess).toHaveBeenCalledWith(expect.stringMatching(/^From .* on your earnings go to this wallet\.$/));
+    expect(await screen.findByText(/^What your Macs earn goes to it from .*\d{1,2}:\d{2}.* on\. Nothing is sent before\.$/)).toBeVisible();
+    expect(screen.getByText(/^This wallet is used from .* on\.$/)).toBeVisible();
     expect(post.mock.calls).toEqual([
       [`${PATH}/ask`, { wallet: FIRST }],
       [PATH, { wallet: FIRST, number: "n-1", signature: "15T" }],
@@ -112,8 +121,8 @@ describe("the wallet an owner is paid to", () => {
   it("offers no change to the wallet he has", async () => {
     connected(FIRST);
     show(wallet());
-    expect(screen.getByText("Your earnings go to this wallet.")).toBeVisible();
-    expect(screen.queryByRole("button", { name: /^(Use|Undo)/ })).toBeNull();
+    expect(screen.getByText(OF_HIS)).toBeVisible();
+    expect(screen.queryByRole("button", { name: /^(Use|Go back)/ })).toBeNull();
   });
 
   it("offers his Ping wallet only where that is set, and lets go of one that is connected", async () => {
@@ -130,32 +139,36 @@ describe("the wallet an owner is paid to", () => {
     expect(screen.queryByRole("button", { name: /Ping/ })).toBeNull();
     cleanup();
 
-    // Without a wallet before it, Undo and Disconnect would be the same.
+    // Without a wallet before it, the way back and Disconnect would be the same.
     show(waits({ ping: true }));
-    expect(screen.queryByRole("button", { name: /^Undo/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Go back/ })).toBeNull();
     post.mockResolvedValue(none);
-    await press(/^Disconnect/);
-    expect(await screen.findByText(/^None yet/)).toBeVisible();
+    await press("Disconnect the wallet that ends in kxXy");
+    expect(post).not.toHaveBeenCalled();
+    await answer(/^Disconnect the wallet/, "Disconnect");
+    expect(await screen.findByText(/^You have none here yet/)).toBeVisible();
     expect(post).toHaveBeenCalledWith(`${PATH}/disconnect`, { id: "w-1" });
     cleanup();
     show(waits({ ping: true, before: SECOND }));
-    expect(await button(/^Undo, back to 9WzD/)).toBeVisible();
+    expect(await button("Go back to the one that ends in AWWM")).toBeVisible();
     expect(await button(/^Disconnect/)).toBeVisible();
   });
 
   it("undoes a change while the new wallet waits, and names the one that comes back", async () => {
     post.mockResolvedValue(wallet());
     show(waits({ id: "w-2", address: SECOND, before: FIRST }));
-    await press(/^Undo, back to 7cVf/);
-    expect(await screen.findByText("Your earnings go to this wallet.")).toBeVisible();
+    await press("Go back to the one that ends in kxXy");
+    expect(post).not.toHaveBeenCalled();
+    await answer(/^Go back to the wallet/, "Go back");
+    expect(await screen.findByText(OF_HIS)).toBeVisible();
     expect(post).toHaveBeenCalledWith(`${PATH}/undo`, { id: "w-2" });
-    expect(toastSuccess).toHaveBeenCalledWith("Your earnings go to 7cVf…kxXy again.");
+    expect(screen.getByText("Your wallet is the one that ends in kxXy again.")).toBeVisible();
   });
 
-  it("offers only Undo for the wallet from before: to set it again would begin a new wait", async () => {
+  it("offers only the way back for the wallet from before: to set it again would begin a new wait", async () => {
     connected(FIRST);
     show(waits({ id: "w-2", address: SECOND, before: FIRST }));
-    expect(await button(/^Undo, back to 7cVf/)).toBeVisible();
+    expect(await button("Go back to the one that ends in kxXy")).toBeVisible();
     expect(screen.queryByRole("button", { name: /^Use / })).toBeNull();
   });
 
@@ -163,54 +176,58 @@ describe("the wallet an owner is paid to", () => {
     connected(FIRST);
     post.mockResolvedValue(none);
     show(waits({ id: "w-2", address: SECOND }));
-    expect(await button(/^Use 7cVf/)).toBeVisible(); // it does not come back by itself
-    expect(screen.queryByRole("button", { name: /^Undo/ })).toBeNull();
-    await press(/^Disconnect/);
-    expect(await screen.findByText(/^None yet/)).toBeVisible();
+    expect(await button("Use the one that ends in kxXy")).toBeVisible(); // it does not come back by itself
+    expect(screen.queryByRole("button", { name: /^Go back/ })).toBeNull();
+    await press("Disconnect the wallet that ends in AWWM");
+    expect(post).not.toHaveBeenCalled();
+    await answer(/^Disconnect the wallet/, "Disconnect");
+    expect(await screen.findByText(/^You have none here yet/)).toBeVisible();
     expect(post).toHaveBeenCalledWith(`${PATH}/disconnect`, { id: "w-2" });
     expect(screen.getByText("Your wallet is disconnected. Nothing more is sent to it.")).toBeVisible();
+    // And to one that he connects later, nothing goes by itself.
+    expect(put).toHaveBeenCalledWith("/api/v1/provide/earnings/choice", { goes_to: "balance" });
   });
 
   it("asks him to sign in again when his sign-in is too old, and brings him back", async () => {
     const sign = connected(SECOND);
     post.mockRejectedValue(new ApiError(403, "sign_in_again", "Sign in again first."));
     show(wallet());
-    await press(/^Use 9WzD/);
+    await press("Use the one that ends in AWWM");
     expect(await screen.findByRole("alert")).toHaveTextContent("Sign in again first.");
     await press("Sign in again");
     expect(signOut).toHaveBeenCalledWith({
       callbackUrl: "/in?to=%2Fbalance%2Fearned",
     });
     expect(sign).not.toHaveBeenCalled();
-    expect(screen.getByText("Your earnings go to this wallet.")).toBeVisible();
+    expect(screen.getByText(OF_HIS)).toBeVisible();
   });
 
   it.each([
-    ["User rejected the request.", "You did not sign. Nothing was changed."],
-    ["Internal JSON-RPC error.", "Your wallet could not sign. Nothing was changed. Open your wallet, then try again."],
+    ["User rejected the request.", "You did not confirm it in your wallet. Nothing was changed."],
+    ["Internal JSON-RPC error.", "Your wallet did not answer. Nothing was changed. Open your wallet, then try again."],
   ])("keeps his wallet when the new one does not sign: %s", async (said, words) => {
     connected(SECOND, vi.fn(async () => Promise.reject(new Error(said))));
     post.mockResolvedValue({ number: "n-1", text: "Pay me here", good_until: "" });
     show(wallet());
-    await press(/^Use 9WzD/);
+    await press("Use the one that ends in AWWM");
     expect((await screen.findByRole("alert")).textContent).toBe(words);
     expect(post).toHaveBeenCalledTimes(1);
-    expect(screen.getByText("Your earnings go to this wallet.")).toBeVisible();
+    expect(screen.getByText(OF_HIS)).toBeVisible();
   });
 
   it.each([
-    [new TypeError("Failed to fetch"), /^No connection\. Please try again\.$/],
+    [new TypeError("Failed to fetch"), /^There is no connection right now\. Try again\.$/],
     [new ApiError(400, "bad_signature", "the wallet did not sign this text"), /which account is chosen in your wallet, then try again/],
-    [new ApiError(409, "number_expired", "this text is no longer good. Sign a new one"), /Try again and sign the new text/],
-    [new ApiError(409, "wallet_taken", "x"), /belongs to another ioGrid account.*Connect another wallet/],
-    [new ApiError(400, "bad_wallet", "x"), /Nobody can be paid to this address/],
-    [new ApiError(409, "nothing_to_undo", "x"), /cannot be undone/],
-    [new ApiError(502, "http_error", "Bad Gateway"), /^That did not work\. Please try again in a moment\.$/],
+    [new ApiError(409, "number_expired", "this text is no longer good. Sign a new one"), /That took longer than five minutes/],
+    [new ApiError(409, "wallet_taken", "x"), /belongs to somebody else at ioGrid.*Connect another wallet/],
+    [new ApiError(400, "bad_wallet", "x"), /Nothing can be sent to this address/],
+    [new ApiError(409, "nothing_to_undo", "x"), /there is no way back/],
+    [new ApiError(502, "http_error", "Bad Gateway"), /^That did not work\. Try again in a moment\.$/],
   ])("says in plain words what went wrong: %s", async (err, words) => {
     connected(SECOND);
     post.mockRejectedValue(err);
     show(wallet());
-    await press(/^Use 9WzD/);
+    await press("Use the one that ends in AWWM");
     expect((await screen.findByRole("alert")).textContent).toMatch(words);
 
     // It stays until he does something.
@@ -221,8 +238,8 @@ describe("the wallet an owner is paid to", () => {
 
   it("does not say that he has none when the server does not answer", () => {
     show(null, true);
-    expect(screen.getByText(/did not say which wallet you have/)).toBeVisible();
-    expect(screen.queryByText(/None yet/)).toBeNull();
+    expect(screen.getByText(/^Your wallet does not answer right now/)).toBeVisible();
+    expect(screen.queryByText(/You have none/)).toBeNull();
     expect(screen.queryByRole("button")).toBeNull();
   });
 });

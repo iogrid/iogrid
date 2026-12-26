@@ -8,7 +8,7 @@ import type { OwnerPayout } from "@/lib/types";
 import { useWorkspaceLink } from "@/lib/use-workspace";
 import { total, type Wallet } from "@/lib/wallet";
 import { save } from "./file";
-import { FULL, history, months, running } from "./lines";
+import { FULL, history, minutesOf, months, running } from "./lines";
 import { About } from "./orders";
 import { isOpen, nameOf, type TopUp } from "./shop";
 import { dayOf, whenOf } from "./words";
@@ -78,6 +78,11 @@ export function Books({
               }
             >
               <Ledger lines={lines} sums={month.sums} />
+              {month.minutes ? (
+                <p className="soft small" style={{ marginTop: 8 }} data-testid="minutes">
+                  {minutesOf(month)}
+                </p>
+              ) : null}
             </Section>
           ) : null;
         })
@@ -124,11 +129,8 @@ export function Books({
         <ButtonLink look="word" href="/balance/earned">
           What my Macs earned
         </ButtonLink>
-        <ButtonLink look="word" href={link("/balance/used")}>
-          What I used, day by day
-        </ButtonLink>
-        <ButtonLink look="word" href="/balance/wallets">
-          My wallets
+        <ButtonLink look="word" href="/balance/earned#wallet">
+          My wallet
         </ButtonLink>
       </nav>
     </div>
