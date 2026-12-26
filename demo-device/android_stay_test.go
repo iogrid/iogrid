@@ -36,10 +36,10 @@ func newPhones(t *testing.T) *depot.Service {
 	service := depot.New()
 	t.Cleanup(service.Close)
 	service.Ends = 10
-	stop, write, pauses, spare, arrive := android.ToStop, android.ToWrite, keep.Pauses, keep.Spare, toArrive
-	android.ToWrite, keep.Pauses, keep.Spare, toArrive = 0, []time.Duration{20 * time.Millisecond}, 0, 0
+	stop, write, pauses, spare, arrive, rest, order := android.ToStop, android.ToWrite, keep.Pauses, keep.Spare, toArrive, android.AtRest, android.ToOrder
+	android.ToWrite, keep.Pauses, keep.Spare, toArrive, android.AtRest = 0, []time.Duration{20 * time.Millisecond}, 0, 0, 0
 	t.Cleanup(func() {
-		android.ToStop, android.ToWrite, keep.Pauses, keep.Spare, toArrive = stop, write, pauses, spare, arrive
+		android.ToStop, android.ToWrite, keep.Pauses, keep.Spare, toArrive, android.AtRest, android.ToOrder = stop, write, pauses, spare, arrive, rest, order
 	})
 	return service
 }
@@ -674,10 +674,12 @@ func TestStayTrial(t *testing.T) {
 	t.Run("locked", func(t *testing.T) { stayTrial(t, "the first Mac", "another one") })
 	t.Run("whole", func(t *testing.T) { stayTrial(t, "the first Mac", "another one", "WHOLE=1") })
 	t.Run("short", func(t *testing.T) { stayTrial(t, "the first Mac", "another one", "WHOLE=1", "SHORT=1") })
+	t.Run("rights", func(t *testing.T) { stayTrial(t, "the first Mac", "another one", "WHOLE=1", "SHORT=rights") })
 }
 
 func stayTrial(t *testing.T, first, another string, more ...string) {
 	phone, folder := madeup.New(t), t.TempDir()
+	phone.Say("times", "100ms") // a second of Android, and standin_test.go has the same for this program
 	try, out := filepath.Join(folder, "stay"), t.TempDir()
 	if said, err := exec.Command("go", "build", "-race", "-o", try, "./try/stay").CombinedOutput(); err != nil {
 		t.Fatalf("%v: %s", err, said)

@@ -27,7 +27,7 @@ type stay struct {
 	began  bool   // the service knows us
 	opened bool   // the app has run. Before that there is nothing to save
 	why    string // of the contract: why there was no phone
-	// rest is how long nobody has touched the phone before a save in use. An iPhone has the newest settings in its memory only for some time.
+	// rest is how long nobody has touched the phone before a save in use. Both kinds have the newest settings in their memory only for some time.
 	rest  time.Duration
 	touch atomic.Bool
 	last  atomic.Int64 // when that was, in thousandths of a second
@@ -146,6 +146,23 @@ func (k *stay) rests(ctx context.Context) bool {
 		wait(ctx, min(left, time.Until(end)))
 	}
 	return false
+}
+
+// still waits for the same at the end, where nobody touches it any more. Not when somebody ends this program: then there may be only seconds.
+func (k *stay) still(ctx context.Context) {
+	left := k.rest - time.Since(time.UnixMilli(k.last.Load()))
+	if end, is := ctx.Deadline(); is {
+		left = min(left, time.Until(end)/4) // the save itself needs the rest of the time
+	}
+	if left <= 0 {
+		return
+	}
+	k.log("%.0f s more, for what he has chosen last", left.Seconds())
+	select {
+	case <-k.stopped:
+	case <-ctx.Done():
+	case <-time.After(left):
+	}
 }
 
 func (k *stay) save(ctx context.Context, take taker, until time.Time, kbps int) (why string, err error) {

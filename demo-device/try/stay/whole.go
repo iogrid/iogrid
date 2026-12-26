@@ -15,7 +15,8 @@ import (
 )
 
 // WHOLE=1: the phone of its owner, which begins at its home screen with several apps. With SHORT=1 only the page of Android's settings that would
-// erase all data, in the phones that were brought along and in a new one, each opened twice.
+// erase all data, in the phones that were brought along and in a new one, each opened twice. With SHORT=rights only what the owner of an Android
+// phone chooses on it (choices.go).
 
 // ofOwner is what the two kinds of a whole phone have each in their own way.
 type ofOwner interface {
@@ -29,6 +30,13 @@ type ofOwner interface {
 	removes(app string) error                // as the owner does on the phone
 	has() []string                           // his apps
 	buttons() []string                       // that the page shall show
+}
+
+// owned is what a part of the trial in a file of its own needs of runWhole.
+type owned struct {
+	opens         func(all ...wanted) (*visit, error)
+	finds         func(v *visit, name string, more ...string) map[string]string
+	first, second wanted
 }
 
 type wanted struct {
@@ -188,6 +196,9 @@ func (t *trial) runWhole(o ofOwner) error {
 	}
 
 	brought, _ := filepath.Glob(filepath.Join(t.apps, "phone*.data")) // phone.data, phone-2.data, ...
+	if g, ok := o.(interface{ choices(*owned) error }); ok && os.Getenv("SHORT") == "rights" {
+		return g.choices(&owned{opens: opens, finds: finds, first: keeper, second: second})
+	}
 	if g, ok := o.(interface{ noErase(*visit) }); ok && os.Getenv("SHORT") != "" {
 		for _, name := range append(brought, "a new one") {
 			fmt.Println("--- the page that would erase all data:", filepath.Base(name))
