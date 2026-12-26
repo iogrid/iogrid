@@ -142,7 +142,7 @@ export function AuditFeed() {
       >
         {filtered.length === 0 ? (
           <li className="rounded-md border border-dashed border-border-strong p-6 text-center text-sm text-muted-foreground dark:border-border-strong">
-            {status === "connecting" ? "Connecting…" : "Nothing in this time."}
+            {ownership.loading || status === "connecting" ? "Loading…" : "Nothing in this time."}
           </li>
         ) : (
           filtered.map((ev, idx) => (
