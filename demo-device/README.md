@@ -184,8 +184,8 @@ their phone.
 **When it is saved.**
 
 - **At the end of the visit,** whenever the app was open: the app leaves the glass, the phone ends in order, the data is packed and sent, and only then
-  the service hears `done`. Touched or not: an app that starts may renew its sign-in, and the old one is then worth nothing. An iPhone that is only
-  shut down loses the settings of the last seconds, so before that the app ends and iOS has to write them down, as in a save in use.
+  the service hears `done`. Touched or not: an app that starts may renew its sign-in, and the old one is then worth nothing. On a busy Mac an
+  iPhone was off before iOS had written the settings of the last seconds down. So the app ends first, then iOS has to write them, and we wait for it.
 - **Every 5 minutes while the visitor uses it** (the service says how often), if he has touched it since the last time. All is copied while the phone
   goes on, then the phone stands still and only what has changed is copied again, then it goes on and the copy is packed. That save goes out with
   at most 4 Mbit/s, so the picture keeps the line. A save in use is what a phone holds whose battery is taken out in that moment: files and

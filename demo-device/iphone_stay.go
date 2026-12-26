@@ -215,8 +215,9 @@ var toLeave, toGoOff = 1500 * time.Millisecond, 20 * time.Second
 var toWriteDown, atTheEnd = 5 * time.Second, 30 * time.Second
 
 // off ends the phone so that its data can be taken: first the app leaves the glass, as when somebody lays his phone away, and then iOS
-// ends in order. That alone does not write down what an app has set in the last seconds, so its keeper of settings ends before, and before
-// that the app, which could set more. If iOS does not end, all of it stands still for good, as that of a phone whose battery has died.
+// ends in order. On a busy Mac it was off before it had written down what the app had set 5 s earlier. So its keeper of settings ends before,
+// and we wait for that; and before it the app, which could set more. If iOS does not end, all of it stands still for good, as that of a phone
+// whose battery has died.
 func (p *phone) off(ctx context.Context) error {
 	if _, err := p.open(ctx, 10*time.Second, p.udid, safari); err != nil {
 		p.keeps.log("the app does not leave the glass: %v", err)

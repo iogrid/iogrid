@@ -229,7 +229,7 @@ func ps(args []string) error {
 	return nil
 }
 
-// shutdown does not write the settings down: iOS does that by itself, some seconds after they were made, or not any more.
+// shutdown leaves no time to write the settings down, as on a busy Mac.
 func (d device) shutdown() error {
 	d.kills()
 	return os.Remove(d.beside("on"))
