@@ -7,6 +7,10 @@
 //! reads one [`Order`] and then becomes `tart run` ([`serve`]). The connection stays
 //! Tart's two outputs: it brings its last words, and it ends when Tart ends. Why a machine
 //! has stopped by itself Tart says on its standard output, and then it ends with 0.
+//!
+//! launchd gives that service a security session of its own (`SessionCreate`). Without it
+//! AppKit, which Tart needs also without a window, finds the screen of whoever sits at the
+//! Mac, and macOS 15 ends a process that asks for the window manager of another account.
 
 #![cfg_attr(not(unix), allow(dead_code))]
 

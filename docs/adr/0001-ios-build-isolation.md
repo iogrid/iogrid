@@ -703,6 +703,16 @@ not see it, and we cannot repair it. An account of a service has none that could
   file of logs that somebody has to delete. Tart 2.32.1 says on its standard error why a VM
   cannot start, but only on its standard output that a running one was stopped, and then it
   ends with 0.
+- **A session of its own.** launchd starts each VM in a security session of its own
+  (`SessionCreate`). Tart runs the loop of AppKit also without a window. On macOS 15 AppKit
+  then finds the screen of the person who is signed in and asks for the window manager of that
+  person, and macOS ends the process: "Attempt to look up cross UID boundaries by unprivileged
+  process", signal 5, as soon as that loop begins. No option of Tart and none of the switches
+  that AppKit names avoids that (measured with macOS 15.7.7 and Tart 2.32.1). In its own session the process sees no
+  screen, so a program that came out of a VM has no way to the window server of the person,
+  which it had before. It is the same on every version of macOS: an owner updates
+  his Mac without us. The screen inside a VM has the size of its configuration now, and no longer
+  twice as many points on a Mac with a sharp screen.
 - **A VM that ends without a word** still has a reason. The program asks the kernel how the
   process ended (`EVFILT_PROC` with `NOTE_EXITSTATUS`: macOS tells it to whoever may end the
   process, also when it is no child) and looks for a new crash report of Tart or of macOS's own

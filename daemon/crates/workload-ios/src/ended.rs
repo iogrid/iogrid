@@ -136,7 +136,7 @@ mod tests {
   "procPath" : "/usr/local/libexec/iogrid/tart.app/Contents/MacOS/tart",
   "userID" : 450,
   "exception" : {"codes":"0x0000000000000000, 0x0000000000000000","type":"EXC_CRASH","signal":"SIGABRT"},
-  "asi" : {"libsystem_c.dylib":["abort() called"],"x":["in /Users/somebody/x"]},
+  "asi" : {"libsystem_c.dylib":["abort() called"],"x":["in /private/var/iogrid/x"]},
   "threads" : [
     {"id":1,"frames":[{"symbol":"start_wqthread"}]},
     {"triggered":true,"id":2,"frames":[{"symbol":"__pthread_kill"},{"symbol":"pthread_kill"},
