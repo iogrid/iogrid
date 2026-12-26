@@ -56,7 +56,9 @@ type earningJSON struct {
 	ProviderID  uuid.UUID  `json:"provider_id"`
 	Minutes     int        `json:"minutes"`
 	Amount      int64      `json:"amount,string"`
+	Paid        int64      `json:"paid,string"`
 	State       string     `json:"state"`
+	Running     bool       `json:"running"`
 	ClosedAt    time.Time  `json:"closed_at"`
 	PayableFrom time.Time  `json:"payable_from"`
 	PaidAt      *time.Time `json:"paid_at,omitempty"`

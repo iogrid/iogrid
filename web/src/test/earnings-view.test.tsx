@@ -31,7 +31,9 @@ const build = (id: string, more: Partial<EarningBuild> = {}): EarningBuild => ({
   provider_id: "11111111-1111-4111-8111-111111111111",
   minutes: 4,
   amount: "1700000000",
+  paid: "0",
   state: "payable",
+  running: false,
   closed_at: "2026-12-20T10:00:00Z",
   payable_from: "2026-12-21T10:00:00Z",
   ...more,
@@ -126,6 +128,48 @@ describe("EarningsView", () => {
     );
     expect(screen.getByText("b4").parentElement).toHaveTextContent("Held back");
     expect(screen.getByText("b5").parentElement).toHaveTextContent("Being checked");
+  });
+
+  it("shows a phone that runs as one line that says how much of it is paid", async () => {
+    const phone = { minutes: 1440, amount: "612000000000" };
+    answers[BUILDS] = {
+      builds: [
+        build("p1", { ...phone, running: true, state: "several", paid: "595000000000" }),
+        build("p2", { ...phone, running: true, state: "waiting" }),
+        build("p3", { ...phone, running: true, state: "several" }),
+        build("p4", { ...phone, state: "several", paid: "595000000000" }),
+        build("p5", { ...phone, running: true, state: "paid", signature: "5sig" }),
+        build("p6", { ...phone, state: "paid", paid: "612000000000" }),
+      ],
+      more: false,
+    };
+    render(<EarningsView />);
+    const line = async (id: string) => (await screen.findByText(id)).parentElement;
+    expect(await line("p1")).toHaveTextContent(
+      /612 \$GRID1440 minutesp1Still running\. 595 \$GRID paid so far$/,
+    );
+    expect(await line("p2")).toHaveTextContent(/p2Still running\. Can be paid out from /);
+    expect(await line("p3")).toHaveTextContent(/p3Still running\. Nothing paid yet$/);
+    expect(await line("p4")).toHaveTextContent(/p4595 \$GRID paid so far$/);
+    expect(await line("p5")).toHaveTextContent(/p5Still running\. Paid, transaction 5sig$/);
+    // Several transfers paid it: each stands under Payouts.
+    expect(await line("p6")).toHaveTextContent(/p6Paid$/);
+  });
+
+  it("goes on when a phone that runs has moved to the top meanwhile", async () => {
+    answers[BUILDS] = { builds: [build("b1"), build("phone", { running: true })], more: true };
+    answers[`${BUILDS}?before=phone`] = {
+      builds: [build("b1"), build("b2", { minutes: 7 })],
+      more: true,
+    };
+    answers[`${BUILDS}?before=b2`] = { builds: [build("b3")], more: false };
+    render(<EarningsView />);
+    fireEvent.click(await screen.findByRole("button", { name: "Show older builds" }));
+    expect(await screen.findByText("b2")).toBeInTheDocument();
+    expect(screen.getAllByText("b1")).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: "Show older builds" }));
+    expect(await screen.findByText("b3")).toBeInTheDocument();
+    expect(screen.getAllByText("phone")).toHaveLength(1);
   });
 
   it("shows a payout with its transaction, and the builds in it", async () => {

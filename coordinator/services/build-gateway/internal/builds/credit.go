@@ -19,8 +19,8 @@ import (
 //
 //	awaiting_credit   billing-svc is asked to reserve (takeCredit)
 //	queued ...        and before each hand-over whether that credit is still good (mayStart)
-//	while a phone     its hold is renewed, slice by slice (quota.go)
-//	runs
+//	while a phone     its hold is renewed, slice by slice, and each slice charges what was used
+//	runs              until then (quota.go)
 //	a final status    SettleDue is the outbox: the build is charged, or its credit given back
 //	                  (settle), repeated by finishEnded
 //
@@ -30,7 +30,7 @@ import (
 type Credit interface {
 	Reserve(ctx context.Context, o credit.Order) (*credit.Hold, error)
 	Good(ctx context.Context, buildID string) (string, error)
-	Extend(ctx context.Context, buildID, workspaceID string, slice, minutes int) (*credit.Hold, error)
+	Extend(ctx context.Context, buildID, workspaceID string, slice, minutes int, use *credit.Use) (*credit.Hold, error)
 	Close(ctx context.Context, buildID, workspaceID string, run *credit.Run) (*credit.Hold, error)
 	Alarm(ctx context.Context, kind, reference, text string) error
 	Account(ctx context.Context, workspaceID string) (credit.Account, error)
@@ -231,21 +231,20 @@ func (s *Service) settle(ctx context.Context, b *Build) {
 // Mac pays nothing and earns nothing. That is stored before billing-svc hears of it, so that it
 // is told the same each time.
 func (s *Service) nameOwner(ctx context.Context, b *Build) (*Build, error) {
-	if !b.Hold.ownerMissing() || b.ProviderID == "" {
+	if b.Hold.End != EndCharged {
 		return b, nil
 	}
-	ask, cancel := context.WithTimeout(ctx, billingWait)
-	defer cancel()
-	owner, err := s.owner(ask, b.ProviderID)
-	if err != nil {
-		return b, fmt.Errorf("the owner of the Mac: %w", err)
+	owner, err := s.ownerOf(ctx, b)
+	// A slice of a phone may have stored the owner, also at the same moment as its end.
+	if err != nil || owner == b.Hold.Owner && !b.onOwnMac() {
+		return b, err
 	}
 	named, err := s.store.Update(ctx, b.ID, func(curr *Build) error {
-		if !curr.Hold.ownerMissing() {
+		if curr.Hold.End != EndCharged {
 			return nil
 		}
-		curr.Hold.Owner = cmp.Or(owner, NoOwner)
-		if curr.Hold.Open && owner != "" && strings.EqualFold(owner, curr.SubmittedByUserID) {
+		curr.Hold.Owner = cmp.Or(curr.Hold.Owner, owner)
+		if curr.Hold.Open && curr.onOwnMac() {
 			curr.Hold.End = EndOwn
 		}
 		return nil
@@ -256,8 +255,30 @@ func (s *Service) nameOwner(ctx context.Context, b *Build) (*Build, error) {
 	return named, nil
 }
 
-// closeHold charges the time that b ran, or gives everything back. It returns what billing-svc
-// has now.
+// ownerOf returns the user whose Mac has b, NoOwner for one that nobody knows, and "" for a build
+// without a Mac. Hold.Owner keeps the answer.
+func (s *Service) ownerOf(ctx context.Context, b *Build) (string, error) {
+	if b.Hold.Owner != "" || b.ProviderID == "" {
+		return b.Hold.Owner, nil
+	}
+	ask, cancel := context.WithTimeout(ctx, billingWait)
+	defer cancel()
+	owner, err := s.owner(ask, b.ProviderID)
+	if err != nil {
+		return "", fmt.Errorf("the owner of the Mac: %w", err)
+	}
+	return cmp.Or(owner, NoOwner), nil
+}
+
+// onOwnMac reports whether the Mac belongs to whoever ordered b, as far as its owner is known.
+func (b *Build) onOwnMac() bool { return b.orderedBy(b.Hold.Owner) }
+
+func (b *Build) orderedBy(owner string) bool {
+	return owner != "" && strings.EqualFold(owner, b.SubmittedByUserID)
+}
+
+// closeHold charges the time that b ran, or gives everything back; so it does for a phone that
+// still runs. It returns what billing-svc has now.
 func (s *Service) closeHold(ctx context.Context, b *Build) (*credit.Hold, error) {
 	var run *credit.Run
 	if b.Hold.End == EndCharged {
@@ -282,6 +303,9 @@ func (s *Service) closeHold(ctx context.Context, b *Build) (*credit.Hold, error)
 		s.logger.Error("billing-svc does not close the hold of a build",
 			slog.String("build_id", b.ID), slog.String("error", err.Error()))
 		return &b.Hold.Hold, nil
+	}
+	if b.FinishedAt == nil {
+		return nil, fmt.Errorf("close the hold: %w", err)
 	}
 	if since := s.now().Sub(*b.FinishedAt); since >= alarmAfter {
 		s.logger.Error("the credit of a build that has ended is still reserved",

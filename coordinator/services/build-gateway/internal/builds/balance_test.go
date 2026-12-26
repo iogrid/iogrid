@@ -1,7 +1,6 @@
 package builds_test
 
 import (
-	"context"
 	"errors"
 	"testing"
 	"time"
@@ -42,14 +41,18 @@ func TestBalance_GoesDownWhileAPhoneRuns(t *testing.T) {
 	}
 	const left = have - ran*credittest.Price
 
-	// Its charge is not booked yet: nobody names the owner of the Mac.
-	owner := e.owner
-	e.owner = func(context.Context, string) (string, error) { return "", errors.New("away") }
+	// Its charge is not booked yet: the close is lost.
+	e.credit.Lose(func(step, _ string, done bool) error {
+		if step == credittest.Close && !done {
+			return errors.New("connection reset")
+		}
+		return nil
+	})
 	e.report(t, id, builds.StatusSucceeded, 0)
 	if got := e.balance(t); got.Balance != left || !e.credit.Hold(id).Open {
 		t.Errorf("ended, and not booked: %+v, want %s", got, left)
 	}
-	e.owner = owner
+	e.credit.Lose(nil)
 	e.clock.Advance(2 * time.Minute)
 	e.reconcile(t, id)
 	if got, want := e.balance(t), (builds.Balance{Balance: left, Available: left}); got != want {

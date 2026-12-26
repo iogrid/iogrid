@@ -26,7 +26,7 @@ func TestTheTokensOfAPhoneGoBack(t *testing.T) {
 	back(10)(&m)
 	l.took(t, copyAt(top, 2, m))
 	l.has(t, ws, 1-20, 20)
-	_, err := l.Extend(t.Context(), b, ws, 2, 30)
+	_, err := l.Extend(t.Context(), b, ws, 2, 30, nil)
 	refused(t, err, InsufficientCredit, "")
 	l.has(t, ws, 1-20, 20)
 

@@ -2,6 +2,7 @@ package ledger
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -10,13 +11,25 @@ import (
 // A phone in the browser runs until its owner ends it or cannot pay any longer. Nobody
 // knows how long that is, so its hold is a quota that is renewed (the pattern of prepaid
 // charging, RFC 8506): it covers the minutes until now and a few ahead, and grows by one
-// slice after the other. At the end it is closed as each other hold is.
+// slice after the other. With each slice the minutes that were used until then are charged,
+// so that the owner of the Mac earns while the phone runs. At the end the hold is closed as
+// each other hold is, and what is left of the time is charged.
+
+// Use is what a phone has used when it asks for its next slice.
+type Use struct {
+	Minutes    int // in all, not since the last slice
+	ProviderID uuid.UUID
+	OwnerID    uuid.UUID // of the Mac, now
+	OrderedBy  uuid.UUID
+}
 
 // Extend lets the hold of a build that runs without a time limit cover so many minutes in
 // all, or as many of them as the credit pays for. Slices are taken in order, 1, 2, 3 and so
 // on: the number of one that was taken gets the hold as it stands, so that a repeated or a
-// late call reserves nothing twice. After a "no" the same number may be asked for again.
-func (l *Ledger) Extend(ctx context.Context, build string, workspace uuid.UUID, slice, minutes int) (Hold, error) {
+// late call reserves and charges nothing twice. After a "no" the same number may be asked for
+// again. A slice that says its use charges what was used since the one before it; without it,
+// or on the customer's own Mac, nothing is charged before the close.
+func (l *Ledger) Extend(ctx context.Context, build string, workspace uuid.UUID, slice, minutes int, use *Use) (Hold, error) {
 	var out Hold
 	err := l.locked(ctx, workspace, func(tx pgx.Tx, a account) (*Refusal, error) {
 		h, err := find(ctx, tx, build)
@@ -37,6 +50,11 @@ func (l *Ledger) Extend(ctx context.Context, build string, workspace uuid.UUID, 
 			return nil, nil
 		case slice > h.Slice+1:
 			return &Refusal{Code: OtherContent, Message: "a slice before this one was never taken"}, nil
+		case use != nil && h.ProviderID != nil && *h.ProviderID != use.ProviderID:
+			return &Refusal{Code: OtherContent, Message: "this build runs on another Mac"},
+				raise(ctx, tx, "slice_from_other_mac", build, fmt.Sprintf(
+					"Build %s runs on Mac %s by its first slices. Slice %d named Mac %s: it was refused, and nobody earned with it.",
+					build, h.ProviderID, slice, use.ProviderID))
 		}
 		if reason, err := standing(ctx, tx, h); err != nil {
 			return nil, err
@@ -53,10 +71,23 @@ func (l *Ledger) Extend(ctx context.Context, build string, workspace uuid.UUID, 
 			}
 			more = pays
 		}
+		used := h.EarnedMinutes
+		if use != nil && use.OwnerID != use.OrderedBy {
+			used = min(use.Minutes, h.ReservedMinutes+int(more))
+		}
 		if _, err := tx.Exec(ctx, `
 			UPDATE credit_hold SET reserved_minutes = reserved_minutes + $2, slice = $3, renewed_at = clock_timestamp()
 			 WHERE build_id = $1`, build, more, slice); err != nil {
 			return nil, err
+		}
+		if used > h.EarnedMinutes {
+			if _, err := tx.Exec(ctx, `UPDATE credit_hold SET earned_minutes = $2, provider_id = $3 WHERE build_id = $1`,
+				build, used, use.ProviderID); err != nil {
+				return nil, err
+			}
+			if err := l.earnPart(ctx, tx, build, slice, used-h.EarnedMinutes, &use.OwnerID, &use.OrderedBy); err != nil {
+				return nil, err
+			}
 		}
 		if err := move(ctx, tx, workspace, -h.Price*more, h.Price*more); err != nil {
 			return nil, err

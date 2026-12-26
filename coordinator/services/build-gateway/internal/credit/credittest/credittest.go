@@ -45,6 +45,24 @@ type Hold struct {
 	Refused string
 	// Changes counts what moved credit: 1 for the reservation, 2 with its end.
 	Changes int
+	// Earned is who gets what of the charge, in the order it was written.
+	Earned []Part
+}
+
+// Part is what one slice charged, or with number 0 what the end did.
+type Part struct {
+	Slice, Minutes int
+	OwnerID        string
+}
+
+// EarnedBy are the minutes that this user's Mac has earned.
+func (h *Hold) EarnedBy(owner string) (minutes int) {
+	for _, p := range h.Earned {
+		if p.OwnerID == owner {
+			minutes += p.Minutes
+		}
+	}
+	return minutes
 }
 
 // Ledger gives every workspace as much credit as it asks for, until Grant names an amount.
@@ -129,6 +147,7 @@ func (l *Ledger) Hold(build string) *Hold {
 		return nil
 	}
 	out := *h
+	out.Earned = slices.Clone(h.Earned)
 	return &out
 }
 
@@ -253,7 +272,7 @@ func (l *Ledger) pays(workspace string, minutes int) int {
 }
 
 // Extend is builds.Credit.
-func (l *Ledger) Extend(ctx context.Context, build, workspace string, slice, minutes int) (out *credit.Hold, err error) {
+func (l *Ledger) Extend(ctx context.Context, build, workspace string, slice, minutes int, use *credit.Use) (out *credit.Hold, err error) {
 	err = l.step(ctx, Extend, build, func() error {
 		h := l.holds[build]
 		switch {
@@ -263,6 +282,9 @@ func (l *Ledger) Extend(ctx context.Context, build, workspace string, slice, min
 			return &credit.Refusal{Code: credit.OtherContent, Message: "not a slice of this build"}
 		case !h.Open:
 			return &credit.Refusal{Code: credit.Closed, Message: "the hold of this build is closed"}
+		case slice > h.Slice && use != nil && h.ProviderID != "" && use.ProviderID != h.ProviderID:
+			l.raise("slice_from_other_mac " + build)
+			return &credit.Refusal{Code: credit.OtherContent, Message: "this phone runs on another Mac"}
 		case slice > h.Slice && l.frozen[workspace]:
 			return &credit.Refusal{Code: credit.Frozen, Message: "an operator has frozen this workspace"}
 		case slice > h.Slice && l.revoked[h.APIKey]:
@@ -278,6 +300,14 @@ func (l *Ledger) Extend(ctx context.Context, build, workspace string, slice, min
 			h.ReservedMinutes += pays
 			h.Reserved += Price * credit.Amount(pays)
 			l.move(workspace, -Price*credit.Amount(pays))
+			if use == nil || use.OwnerID == use.OrderedBy {
+				break
+			}
+			if now := min(use.Minutes, h.ReservedMinutes); now > h.EarnedMinutes {
+				h.Earned = append(h.Earned, Part{Slice: slice, Minutes: now - h.EarnedMinutes, OwnerID: use.OwnerID})
+				h.EarnedMinutes, h.ProviderID = now, use.ProviderID
+				h.OwnerID, h.OrderedBy = use.OwnerID, use.OrderedBy
+			}
 		}
 		got := h.Hold
 		out = &got
@@ -327,14 +357,18 @@ func (l *Ledger) Close(ctx context.Context, build, workspace string, run *credit
 		if run != nil && run.ProviderID == "" {
 			return fmt.Errorf("400 invalid_argument: provider_id")
 		}
-		var minutes int
-		var provider string
-		if run != nil {
-			minutes = min(max(int((run.Finished.Sub(run.Started)+time.Minute-1)/time.Minute), 1), h.ReservedMinutes)
+		// What the slices of a phone have charged stays charged, however it ended.
+		minutes, provider := h.EarnedMinutes, ""
+		if minutes > 0 {
+			provider = h.ProviderID
+		}
+		otherMac := run != nil && provider != "" && provider != run.ProviderID
+		if run != nil && !otherMac {
+			minutes = max(minutes, min(max(int((run.Finished.Sub(run.Started)+time.Minute-1)/time.Minute), 1), h.ReservedMinutes))
 			provider = run.ProviderID
 		}
 		if !h.Open {
-			if h.ChargedMinutes != minutes || h.ProviderID != provider {
+			if h.ChargedMinutes != minutes || h.ProviderID != provider || otherMac {
 				l.raise("close_with_other_numbers " + build)
 				return &credit.Refusal{Code: credit.OtherContent, Message: "the hold of this build was closed with other numbers"}
 			}
@@ -344,17 +378,27 @@ func (l *Ledger) Close(ctx context.Context, build, workspace string, run *credit
 					return &credit.Refusal{Code: credit.OtherContent, Message: "the hold of this build was closed for another owner"}
 				}
 				h.OwnerID, h.OrderedBy = cmp.Or(h.OwnerID, run.OwnerID), cmp.Or(h.OrderedBy, run.OrderedBy)
+				for i := range h.Earned {
+					h.Earned[i].OwnerID = cmp.Or(h.Earned[i].OwnerID, run.OwnerID)
+				}
 			}
 			got := h.Hold
 			out = &got
 			return nil
 		}
-		if run != nil {
+		if run != nil && !otherMac {
 			h.OwnerID, h.OrderedBy = run.OwnerID, run.OrderedBy
+			if rest := minutes - h.EarnedMinutes; rest > 0 {
+				h.Earned = append(h.Earned, Part{Minutes: rest, OwnerID: run.OwnerID})
+			}
 		}
 		h.Open, h.ProviderID, h.ChargedMinutes, h.Charged = false, provider, minutes, h.Price*credit.Amount(minutes)
 		h.Changes++
 		l.move(h.WorkspaceID, h.Reserved-h.Charged)
+		if otherMac {
+			l.raise("close_with_other_numbers " + build)
+			return &credit.Refusal{Code: credit.OtherContent, Message: "this phone was charged for another Mac"}
+		}
 		got := h.Hold
 		out = &got
 		return nil
