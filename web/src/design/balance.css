@@ -73,6 +73,7 @@
 
   .buyn {
     display: flex;
+    flex-wrap: wrap;
     align-items: baseline;
     gap: 0.875rem;
   }
@@ -130,6 +131,18 @@
     margin-top: 1.5rem;
     max-width: 52rem;
   }
+  .wch + details,
+  .print + details {
+    margin-top: 1.75rem;
+  }
+
+  /* What is on its way, with its mark beside the first line. */
+  .come {
+    align-items: flex-start;
+  }
+  .come > i {
+    margin-top: 0.25rem;
+  }
   .txt.ctr {
     width: 100%;
     justify-content: center;
@@ -160,8 +173,8 @@
     }
     .eqs {
       display: grid;
-      grid-template-columns: auto auto minmax(0, 1fr);
-      gap: 0.875rem 1rem;
+      grid-template-columns: fit-content(42%) auto minmax(0, 1fr);
+      gap: 0.875rem min(1rem, 4vw);
       align-items: start;
     }
     .eqn.a {
@@ -190,7 +203,7 @@
       margin-bottom: 1.625rem;
     }
     .buyn input {
-      font-size: 6.25rem;
+      font-size: min(6.25rem, calc((100vw - 2.5rem) / (var(--d, 3) * 0.565 + 0.08)));
     }
     .bs2 {
       display: none;
@@ -235,6 +248,17 @@
     padding-left: 0;
     padding-right: 0;
   }
+  /* What needs a look, on the page itself and not in a field. */
+  .tell {
+    max-width: 38rem;
+    border-radius: 18px;
+    padding: 0.875rem 1.125rem;
+    background: var(--sun-pale);
+  }
+  .tell.bad {
+    background: var(--bad-pale);
+  }
+
   .sec > .sec:first-child {
     padding-top: 0;
   }

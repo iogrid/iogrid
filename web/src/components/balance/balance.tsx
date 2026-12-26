@@ -7,7 +7,7 @@ import { useRouter } from "next/navigation";
 
 import { WorkspaceNotice } from "@/components/dashboard/workspace-notice";
 import { WALLET } from "@/components/wallet/ping-wallet";
-import { Button, ButtonLink, Fit, Foot, short } from "@/design";
+import { Button, ButtonLink, Fit, Foot, In, Out, short } from "@/design";
 import { useApart } from "@/lib/home/apart";
 import { goes } from "@/lib/home/keep";
 import { clock, howLong, LITTLE, phonesOf } from "@/lib/phones";
@@ -257,13 +257,13 @@ function Has({
             ) : null}
           </>
         )}
+        {usd !== null || test ? (
+          <p className="soft">
+            {usd !== null ? `${dollars(usd, shop!.currency)}. ` : ""}
+            {test ? "Test money: it pays here, and is not real money yet." : ""}
+          </p>
+        ) : null}
       </div>
-      {usd !== null || test ? (
-        <p className="soft" style={{ marginTop: 14 }}>
-          {usd !== null ? `${dollars(usd, shop!.currency)}. ` : ""}
-          {test ? "Test money: it pays here, and is not real money yet." : ""}
-        </p>
-      ) : null}
       <Coming read={read} sum={sum} from={from} />
       {!team && earnings?.goes_to === "wallet" && mine?.wallet ? <Keeps from={mac ?? "your Mac"} again={read.again} /> : null}
     </div>
@@ -299,21 +299,21 @@ function Says({
   const says: React.ReactNode[] = [];
   if (books.frozen || now?.frozen) {
     says.push(
-      <p key="frozen" role="alert" className="warn">
+      <p key="frozen" role="alert" className="tell bad">
         Your GRID cannot be used right now. Write to us, and we tell you why.
       </p>,
     );
   }
   if (low) {
     says.push(
-      <p key="low" role="status" data-testid="low" className="warn">
+      <p key="low" role="status" data-testid="low" className="tell">
         {lasts > 0n ? `Your GRID are enough for ${howLong(lasts)} more.` : "Your GRID are nearly used up."} A phone is paused when
         they are used up, and goes on when you have more.{" "}
         {buys ? <Link href={link("/balance/buy") as Route}>Buy GRID</Link> : null}
       </p>,
     );
   }
-  if (held > 0n) {
+  if (held > 0n && has > 0n) {
     says.push(
       <p key="held" data-testid="held" className="soft">
         {grid(held)} of them are set aside for what is open now. They are still yours: only its minutes are taken off, and the
@@ -370,22 +370,31 @@ function Coming({ read, sum, from }: { read: Wallet; sum: Sum; from: string }) {
   const here = earnings.goes_to !== "wallet" && earnings.in_balance != null;
   if (waiting + payable + leaves + held <= 0n) return null;
   return (
-    <div style={{ marginTop: 18, display: "grid", gap: 6 }}>
+    <div style={{ marginTop: 20, display: "grid", gap: 6 }}>
       {waiting > 0n ? (
-        <p data-testid="coming">
-          <b className="num">+{short(waiting)}</b> on its way {here ? `from ${from}` : `from ${from} to your wallet`}. It waits a
-          little first, in case somebody gets his money back.
+        <p className="key come" data-testid="coming">
+          <In />
+          <span>
+            <b>+{short(waiting)}</b> on its way {here ? `from ${from}` : `from ${from} to your wallet`}. It waits a little
+            first, in case somebody gets his money back.
+          </span>
         </p>
       ) : null}
       {payable > 0n ? (
-        <p data-testid="late">
-          <b className="num">+{short(payable)}</b> {here ? "not in your balance yet" : "not in your wallet yet"}. It comes by itself
-          {here ? "; if that takes more than an hour, we are looking at the Mac it comes from." : "."}
+        <p className="key come" data-testid="late">
+          <In />
+          <span>
+            <b>+{short(payable)}</b> {here ? "not in your balance yet" : "not in your wallet yet"}. It comes by itself
+            {here ? "; if that takes more than an hour, we are looking at the Mac it comes from." : "."}
+          </span>
         </p>
       ) : null}
       {leaves > 0n ? (
-        <p>
-          <b className="num">{short(leaves)}</b> on the way to your wallet right now.
+        <p className="key come">
+          <Out />
+          <span>
+            <b>{short(leaves)}</b> on the way to your wallet right now.
+          </span>
         </p>
       ) : null}
       {held > 0n ? <p className="soft">{grid(held)} are held back while an account is looked at. They are not in the number.</p> : null}

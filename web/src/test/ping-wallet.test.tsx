@@ -184,7 +184,7 @@ describe("a Ping wallet", () => {
     await later(2_100);
     post.mockRejectedValueOnce(new TypeError("Failed to fetch"));
     await press("Yes");
-    expect(screen.getByRole("alert")).toHaveTextContent("No connection. Please try again.");
+    expect(screen.getByRole("alert")).toHaveTextContent("No connection. Try again.");
     await press("Yes");
     expect(screen.getByText("The wallet that ends in hcpb is connected.")).toBeVisible();
     expect(screen.queryByRole("alert")).toBeNull();
@@ -200,7 +200,7 @@ describe("a Ping wallet", () => {
     // Without an answer to the no either, nobody knows it, and the question stays.
     del.mockRejectedValueOnce(new TypeError("Failed to fetch"));
     await press("No, this is not my wallet");
-    expect(screen.getByRole("alert")).toHaveTextContent("No connection. Please try again.");
+    expect(screen.getByRole("alert")).toHaveTextContent("No connection. Try again.");
     expect(screen.queryByText("Nothing was connected.")).toBeNull();
     del.mockResolvedValueOnce(has()); // the ledger leaves a wallet that is connected
     await press("No, this is not my wallet");

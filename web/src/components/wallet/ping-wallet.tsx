@@ -27,11 +27,14 @@ export function PingWallet({
   mine,
   onChange,
   here,
+  first = false,
 }: {
   mine: OwnerWallet;
   onChange: (mine: OwnerWallet) => void;
   /** This page, for a new sign-in. */
   here: string;
+  /** Connecting is the first thing to do here. */
+  first?: boolean;
 }) {
   const [asked, setAsked] = React.useState<PingAsk | null>(null);
   const [silent, setSilent] = React.useState(false);
@@ -176,7 +179,7 @@ export function PingWallet({
       ) : (
         <div className="flex flex-wrap gap-2">
           {mine.connects_ping && !wallet?.ping ? (
-            <Button type="button" variant="outline" disabled={busy} onClick={ask}>
+            <Button type="button" variant={first ? "default" : "outline"} size={first ? "lg" : undefined} disabled={busy} onClick={ask}>
               Connect my Ping wallet
             </Button>
           ) : null}
@@ -235,7 +238,7 @@ function Asked({
       {state === "proven" ? (
         <>
           <p className="mt-1 text-muted-foreground">
-            Ping shows you the same eight characters. Tokens can be sent to this wallet, nothing can be taken from it.
+            Ping shows you the same eight characters. GRID can be sent to this wallet, nothing can be taken from it.
             {replaces && !(replaces.startsWith(starts_with ?? "") && lastFour(replaces) === ends_in)
               ? ` It takes the place of the one that starts with ${replaces.slice(0, 4)} and ends in ${lastFour(replaces)}.`
               : ""}
@@ -332,7 +335,7 @@ function CopyLink({ link }: { link: string }) {
 
 /** What went wrong, and what he can do now. */
 function inPlainWords(err: unknown): string {
-  if (!(err instanceof ApiError)) return "No connection. Please try again.";
+  if (!(err instanceof ApiError)) return "No connection. Try again.";
   switch (err.code) {
     case "sign_in_again":
       return err.message;
@@ -343,7 +346,7 @@ function inPlainWords(err: unknown): string {
     case "nothing_to_undo":
       return "This is not your wallet any more. Load this page again.";
     default:
-      return "That did not work. Please try again in a moment.";
+      return "That did not work. Try again in a moment.";
   }
 }
 

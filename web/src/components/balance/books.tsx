@@ -51,10 +51,12 @@ export function Books({
   const unpaid = topups.filter((t) => t.id !== shown && !isOpen(t) && t.added === "0" && t.taken_back === "0");
   const payouts = own ? (earnings?.payouts ?? []) : [];
   return (
-    <div className="sec" data-testid="history">
+    <div className="sec" style={{ paddingTop: "1.25rem" }} data-testid="history">
       {!balance ? null : many === 0 ? (
         <Section title="What came and went">
-          <p className="soft">Nothing yet. The first line comes when you buy GRID, or when a Mac of yours earns.</p>
+          <p className="soft" style={{ marginTop: "0.625rem" }}>
+            Nothing yet. The first line comes when you buy GRID, or when a Mac of yours earns.
+          </p>
         </Section>
       ) : (
         all.map((month) => {

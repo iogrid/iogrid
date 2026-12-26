@@ -158,7 +158,7 @@ function Mine({ workspace, person, setTitle }: { workspace: string; person: stri
             <p className="lead">A wallet is a purse for GRID outside of ioGrid. Only you can open it, not even we.</p>
             {mine.connects_ping ? (
               <div style={{ marginTop: 20 }}>
-                <PingWallet mine={mine} onChange={changed} here="/balance/send" />
+                <PingWallet first mine={mine} onChange={changed} here="/balance/send" />
               </div>
             ) : (
               <p className="soft" style={{ marginTop: 14 }}>
@@ -556,7 +556,7 @@ function Form({
           <dl className="kv">
             <div>
               <dt>You send</dt>
-              <dd className="num">{formatGrid(amount)}</dd>
+              <dd>{formatGrid(amount)}</dd>
             </div>
             <div>
               <dt>It takes</dt>

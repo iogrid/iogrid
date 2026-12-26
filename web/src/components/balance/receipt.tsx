@@ -65,7 +65,7 @@ function One({ workspace, id }: { workspace: string; id: string }) {
           <About top={top} />
         </p>
       )}
-      <div className="row" style={{ marginTop: 20 }}>
+      <div className="row print" style={{ marginTop: 20 }}>
         <Button look="line" onClick={() => window.print()}>
           Save it
         </Button>
