@@ -47,6 +47,8 @@ programs:
 	lipo $(MAC)/iogridd -verify_arch arm64 x86_64
 	lipo $(APP)/MacOS/iogridd-statusbar -verify_arch arm64 x86_64
 	chmod 755 $(MAC)/iogridd $(APP)/MacOS/iogridd-statusbar
+	# For whoever releases the order to sign them: not only from the archive itself.
+	shasum -a 256 $(MAC)/iogridd $(APP)/MacOS/iogridd-statusbar
 	# Nothing but the files: no name of who has built it, and none of the extra files in
 	# which a Mac keeps what an archive has no place for.
 	COPYFILE_DISABLE=1 tar --no-xattrs --uid 0 --gid 0 --uname root --gname wheel \
@@ -80,7 +82,9 @@ package:
 	sed -e 's/__VERSION__/$(VERSION)/g' distribution.xml > build/distribution.xml
 	productbuild --distribution build/distribution.xml --resources Resources \
 		--package-path build $(PKG)
-	python3 order.py $(PKG) $(SCRIPTS) Resources build/distribution.xml | tee $(PKG).order
+	# No pipe: make would not notice that the first part of it has failed.
+	python3 order.py $(PKG) $(SCRIPTS) Resources build/distribution.xml > $(PKG).order
+	cat $(PKG).order
 
 clean:
 	rm -rf build dist statusbar/.build

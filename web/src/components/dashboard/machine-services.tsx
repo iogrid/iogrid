@@ -5,7 +5,7 @@ import { toast } from "sonner";
 import { AskFirst } from "@/components/dashboard/ask-first";
 import { MAC_NEEDS } from "@/content/products";
 import { browserApi } from "@/lib/api";
-import { sharesConnection } from "@/lib/machine";
+import { isOlder, sharesConnection } from "@/lib/machine";
 import { stillOn } from "@/lib/running";
 import type { MacSays, ProviderRef } from "@/lib/types";
 
@@ -29,8 +29,8 @@ const SERVICES = [
 /**
  * What a Mac does for others, and the way to switch it off from any device. Switching on needs
  * the Mac itself (docs/adr/0011): whoever has only the account cannot let programs of strangers
- * run in the home of its owner. Nothing for a Mac that hears no such word: its program is older,
- * or its owner has set it up by hand.
+ * run in the home of its owner. No switch for a machine that hears no such word: its program is
+ * older, or nothing is on there, or its owner has set it up by hand.
  */
 export function MachineServices({
   provider,
@@ -51,7 +51,7 @@ export function MachineServices({
   const [sent, setSent] = React.useState<string[]>([]);
   const open = sent.filter((platform) => SERVICES.some((s) => s.platform === platform && s.on(provider)));
   if (open.length < sent.length) setSent(open);
-  if (!says?.hears) return null;
+  if (!says?.hears) return isOlder(provider) ? <Update provider={provider} /> : null;
   const path = `/api/v1/provide/machines/${encodeURIComponent(provider.id?.value ?? "")}/switch-off`;
 
   return (
@@ -126,5 +126,29 @@ export function MachineServices({
         </p>
       )}
     </section>
+  );
+}
+
+const INSTALLERS: Record<string, string> = {
+  PLATFORM_MACOS: "mac",
+  PLATFORM_LINUX: "linux",
+};
+
+/** The installer once more. It needs no code on a machine that is in the account. */
+function Update({ provider }: { provider: ProviderRef }) {
+  const system = INSTALLERS[provider.hostInfo?.platform ?? ""];
+  return (
+    <p>
+      Update it once: the switches for each service come with the new version.
+      {system ? (
+        <>
+          {" "}
+          Run there:{" "}
+          <code className="break-all font-mono text-xs">
+            curl -fsSL {window.location.origin}/install/{system} | sh
+          </code>
+        </>
+      ) : null}
+    </p>
   );
 }

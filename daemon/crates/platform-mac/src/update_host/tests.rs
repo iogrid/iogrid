@@ -51,6 +51,9 @@ case "$name $1" in
         sed -n 's/^#says \(..*\)/\1/p' "$root/usr/local/iogrid/iogridd" >"$root/answer" ;; esac ;;
   "sh "*) exec /bin/sh "$@" ;;
   "stat -f") echo 501 ;;
+  "df -Pk")
+    echo "Filesystem 1024-blocks Used Available Capacity Mounted on"
+    echo "/dev/disk3s5 482797652 300000000 $(cat "$root/free" 2>/dev/null || echo 90000000) 77% /System/Volumes/Data" ;;
   "pgrep "*) exit 1 ;;
 esac
 "##;
@@ -88,6 +91,7 @@ impl Test {
             "usr/bin/ditto",
             "usr/bin/dscl",
             "usr/bin/stat",
+            "bin/df",
             "bin/launchctl",
             "bin/sh",
         ] {
@@ -189,7 +193,7 @@ impl Test {
 
     /// What iogridd wants, and what root says at the end.
     fn wish(&self, wish: &str) -> Option<Said> {
-        self.put("private/var/iogrid/update-wanted", wish);
+        self.put("private/var/iogrid/update-wanted", &format!("{wish}\n"));
         self.host().run();
         self.said()
     }
@@ -248,7 +252,7 @@ fn ours() -> String {
 fn a_new_version_comes_by_itself() {
     let test = Test::new();
     test.release_well("0.1.8");
-    assert_eq!(test.step("fetch 0.1.8\n"), (Step::Ready, String::new()));
+    assert_eq!(test.step("fetch 0.1.8"), (Step::Ready, String::new()));
     // The customers go on, and only root sees what has come.
     test.is_as_before();
     let calls = test.read("calls");
@@ -260,10 +264,10 @@ fn a_new_version_comes_by_itself() {
     let folder = test.path("usr/local/iogrid/update").metadata().unwrap();
     assert_eq!(folder.permissions().mode() & 0o777, 0o700);
     // It is here, so it is not fetched again.
-    assert_eq!(test.step("fetch 0.1.8\n").0, Step::Ready);
+    assert_eq!(test.step("fetch 0.1.8").0, Step::Ready);
     assert_eq!(test.read("calls").matches("curl -fsSL").count(), 1);
 
-    assert_eq!(test.step("install 0.1.8\n"), (Step::Done, String::new()));
+    assert_eq!(test.step("install 0.1.8"), (Step::Done, String::new()));
     assert_eq!(test.runs(), "0.1.8");
     // With the service that only the new one has, and the new one updates from now on.
     let services = test.services();
@@ -343,7 +347,7 @@ fn never_an_older_one_and_never_without_our_number() {
         }
     }
     test.release_well("0.1.8");
-    test.put("private/var/iogrid/update-wanted", "fetch 0.1.8");
+    test.put("private/var/iogrid/update-wanted", "fetch 0.1.8\n");
     let mut host = test.host();
     host.team = None;
     host.run();
@@ -424,7 +428,7 @@ fn what_is_saved_stays_until_the_old_one_is_back() {
     test.put("no-start", "");
     let mut host = test.host();
     host.patience.proof = Duration::from_millis(20);
-    test.put("private/var/iogrid/update-wanted", "install 0.1.8");
+    test.put("private/var/iogrid/update-wanted", "install 0.1.8\n");
     host.run();
     let why = test.said().unwrap().why;
     assert!(
@@ -470,7 +474,7 @@ fn after_a_power_cut_the_old_one_is_back_and_it_tries_again() {
     let test = Test::new();
     test.release_well("0.1.8");
     test.wish("fetch 0.1.8");
-    test.put("private/var/iogrid/update-wanted", "install 0.1.8");
+    test.put("private/var/iogrid/update-wanted", "install 0.1.8\n");
     cut_the_power(&test);
     assert!(test.read("usr/local/iogrid/iogridd").contains("0.1.8"));
     // First without the wish, to see what is there then.
@@ -490,7 +494,7 @@ fn after_a_power_cut_the_old_one_is_back_and_it_tries_again() {
     let test = Test::new();
     test.release_well("0.1.8");
     test.wish("fetch 0.1.8");
-    test.put("private/var/iogrid/update-wanted", "install 0.1.8");
+    test.put("private/var/iogrid/update-wanted", "install 0.1.8\n");
     for _ in 0..3 {
         cut_the_power(&test);
     }
@@ -530,6 +534,42 @@ fn a_power_cut_after_the_swap_leaves_the_new_one_to_prove_itself() {
         host.go_on();
         assert_eq!((test.said().unwrap().step, &*test.runs()), (step, runs));
     }
+}
+
+#[test]
+fn nothing_begins_on_a_full_disk() {
+    let test = Test::new();
+    test.release_well("0.1.8");
+    test.put("free", "400000");
+    let why = "not enough room on the disk: 1000 MB are needed, and 400 MB are free";
+    assert_eq!(test.step("fetch 0.1.8"), (Step::Later, why.into()));
+    assert!(!test.read("calls").contains("curl -fsSL"));
+    test.put("free", "2000000");
+    assert_eq!(test.step("fetch 0.1.8").0, Step::Ready);
+    // It has become full while customers were here.
+    test.put("free", "400000");
+    assert_eq!(test.step("install 0.1.8"), (Step::Later, why.into()));
+    assert!(!test.read("calls").contains("bootout"));
+    test.is_as_before();
+}
+
+/// The way back writes nothing that needs room: ditto is what copies.
+#[test]
+fn going_back_needs_no_room() {
+    let test = Test::new();
+    test.release("0.1.8", "0.1.8", "", &ours());
+    test.wish("fetch 0.1.8");
+    assert_eq!(test.step("install 0.1.8").0, Step::Failed);
+    let calls = test.read("calls");
+    let (before, after) = calls.split_once("sh ").unwrap();
+    assert!(
+        before.contains("ditto ") && !after.contains("ditto "),
+        "{after}"
+    );
+    test.is_as_before();
+    // Nothing of the saved copy is left to share the file with.
+    let program = test.path("usr/local/iogrid/iogridd").metadata().unwrap();
+    assert!(std::os::unix::fs::MetadataExt::nlink(&program) >= 1);
 }
 
 #[test]
@@ -574,10 +614,14 @@ fn root_takes_two_words_from_a_plain_file() {
     ] {
         assert_eq!(test.wish(text), None, "{text}");
     }
-    // Not the file of somebody else, and nothing that never ends.
+    // The disk became full in the middle of 0.1.81.
     let file = test.path("private/var/iogrid/update-wanted");
+    fs::write(&file, "fetch 0.1.8").unwrap();
+    test.host().run();
+    assert_eq!(test.said(), None);
+    // Not the file of somebody else, and nothing that never ends.
     fs::remove_file(&file).unwrap();
-    test.put("secret", "fetch 0.1.8");
+    test.put("secret", "fetch 0.1.8\n");
     symlink(test.path("secret"), &file).unwrap();
     test.host().run();
     assert_eq!(test.said(), None);

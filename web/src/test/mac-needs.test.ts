@@ -5,6 +5,7 @@ import { expect, it } from "vitest";
 import { ANDROID_TAKES, iphoneTakes, NO_VALUE_TODAY, OWNER_YES } from "@/content/owner-yes";
 import {
   CONNECTION_OF_A_MAC,
+  SINCE,
   MAC_NEEDS,
   MAC_NEEDS_WORDS,
   OWNER_MINUTE,
@@ -50,7 +51,8 @@ it("the package for a Mac names the same needs", () => {
   expect(script).toContain(`major < ${macos})`);
   expect(script).toContain(READY_FOR_NETWORK);
   const welcome = read("installer/macos/Resources/Welcome.html");
-  expect(welcome).toContain(CONNECTION_OF_A_MAC);
+  // It brings the version from which on that is so.
+  expect(welcome).toContain(CONNECTION_OF_A_MAC.replace(` ${SINCE}`, ""));
   expect(welcome).toContain(MAC_NEEDS_WORDS);
 });
 

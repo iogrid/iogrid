@@ -100,7 +100,8 @@ impl std::str::FromStr for Wish {
     type Err = String;
 
     fn from_str(text: &str) -> Result<Self, String> {
-        match text.trim_end().split_once(' ') {
+        // A line. Without its end it may be the half of one: 0.1.1 of 0.1.12.
+        match text.strip_suffix('\n').and_then(|it| it.split_once(' ')) {
             Some(("fetch", version)) => version.parse().map(Self::Fetch),
             Some(("install", version)) => version.parse().map(Self::Install),
             _ => Err("this is no wish".into()),
@@ -151,7 +152,7 @@ pub fn said(file: &Path) -> Option<Said> {
 }
 
 /// Write the wish into the file that launchd watches. Not a new file with a new name: launchd
-/// hears of a change in this one.
+/// hears of a change in this one. What a full disk leaves of it is no wish.
 pub fn want(file: &Path, wish: Wish) -> io::Result<()> {
     std::fs::write(file, format!("{wish}\n"))
 }

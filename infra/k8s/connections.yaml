@@ -31,8 +31,7 @@ peers:
       podSelector: {matchLabels: {app.kubernetes.io/name: cloudnative-pg}}
 
 # They run, and nobody connects to them nor they to anybody.
-alone:
-  - updates # has no route yet
+alone: []
 
 connections:
   - {from: edge, to: web, port: 3000, at: "infra/k8s/traefik/ingressroutes.yaml"}

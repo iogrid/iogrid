@@ -107,6 +107,10 @@ const PATIENCE: Patience = Patience {
     answer: Duration::from_secs(5 * 60),
 };
 
+/// In MB: the package, what is in it, the old version beside it, what the installer needs, and
+/// something for the Mac itself. All of it together is some 300 MB.
+const ROOM: u64 = 1000;
+
 /// After so many power cuts in the middle it is the update.
 const CUTS: usize = 3;
 
@@ -240,8 +244,29 @@ impl Host {
         self.file(&format!("{version}.pkg"))
     }
 
+    /// Nothing begins on a disk that would be full in the middle.
+    fn look_for_room(&self) -> Result<(), No> {
+        let mut df = self.mac.call("/bin/df", &["-Pk"]);
+        df.arg(self.mac.at(&self.programs));
+        let (_, words) = heard(df, self.patience.answer)?;
+        let free = words
+            .lines()
+            .last()
+            .and_then(|line| line.split_whitespace().nth(3));
+        let free = free
+            .and_then(|free| free.parse::<u64>().ok())
+            .map(|free| free / 1000);
+        match free {
+            Some(free) if free < ROOM => Err(No::Later(format!(
+                "not enough room on the disk: {ROOM} MB are needed, and {free} MB are free"
+            ))),
+            _ => Ok(()),
+        }
+    }
+
     /// The one address there is. A line that breaks costs only what is missing.
     fn load(&self, version: Version) -> Result<(), No> {
+        self.look_for_room()?;
         let folder = self.file("");
         fs::create_dir_all(&folder)?;
         close_folder(&folder)?;
@@ -338,7 +363,7 @@ impl Host {
         if !self.may(version) {
             return;
         }
-        let all = match self.check(version) {
+        let all = match self.look_for_room().and_then(|()| self.check(version)) {
             Ok(all) => all,
             Err(no) => return self.not(version, no),
         };
@@ -462,15 +487,9 @@ impl Host {
     fn done(&self, journal: &Journal) {
         // From now on the new one does this job.
         let programs = self.mac.at(&self.programs);
-        let (own, next) = (programs.join(PROGRAM), self.file(PROGRAM));
-        let _ = fs::remove_file(&next);
-        if let Err(e) =
-            fs::hard_link(programs.join("iogridd"), &next).and_then(|()| fs::rename(&next, own))
-        {
+        if let Err(e) = self.link(&programs.join("iogridd"), &programs.join(PROGRAM)) {
             println!("the old {PROGRAM} stays: {e}");
         }
-        // Two names for one file: then the first one has stayed.
-        let _ = fs::remove_file(&next);
         let _ = fs::remove_file(self.file("journal"));
         for name in ["old", "new", "cuts", "failed", "install.sh"] {
             let _ = remove(&self.file(name));
@@ -538,6 +557,16 @@ impl Host {
         write_whole(&old.join("whole"), b"")
     }
 
+    /// The saved file in the place of `to`, which is there at every moment.
+    fn link(&self, saved: &Path, to: &Path) -> io::Result<()> {
+        let beside = self.file("back");
+        remove(&beside)?;
+        fs::hard_link(saved, &beside)?;
+        fs::rename(&beside, to)?;
+        // Two names for one file: then the first one has stayed.
+        remove(&beside)
+    }
+
     fn copy(&self, from: &Path, to: &Path) -> io::Result<()> {
         let mut ditto = self.mac.call("/usr/bin/ditto", &[]);
         ditto.arg(from).arg(to);
@@ -548,7 +577,7 @@ impl Host {
     }
 
     /// The old version, whatever lies there now. The installer of the new one has often done
-    /// it already, and then this changes nothing.
+    /// it already, and then this changes nothing. It works on a full disk: nothing is copied.
     fn put_back(&self) -> Result<(), String> {
         let old = self.file("old");
         if !old.join("whole").exists() {
@@ -558,21 +587,19 @@ impl Host {
         let services: Vec<PathBuf> = files_in(&old.join("services"));
         self.mac.end_services()?;
         let program = self.mac.at(&self.programs).join("iogridd");
-        let beside = self.file("back");
-        self.copy(&old.join("iogridd"), &beside).map_err(words)?;
-        fs::rename(&beside, program).map_err(words)?;
+        self.link(&old.join("iogridd"), &program).map_err(words)?;
         for file in self.mac.services() {
             fs::remove_file(file).map_err(words)?;
         }
         for saved in &services {
             let name = saved.file_name().unwrap_or_default();
-            self.copy(saved, &self.mac.launch_daemons().join(name))
+            self.link(saved, &self.mac.launch_daemons().join(name))
                 .map_err(words)?;
         }
         if old.join("iogridd.app").exists() {
             // Without the icon the rest works.
             let _ = remove(&self.apps());
-            if let Err(e) = self.copy(&old.join("iogridd.app"), &self.apps()) {
+            if let Err(e) = fs::rename(old.join("iogridd.app"), self.apps()) {
                 println!("the icon is not back: {e}");
             }
             self.mac.show_icon_again();

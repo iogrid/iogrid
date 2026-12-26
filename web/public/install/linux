@@ -91,7 +91,7 @@ TOOLS=/usr/local/libexec/iogrid
 # person, as those of Homebrew do: what is in there would run in the account of the service.
 MAC_PATH=$TOOLS:/usr/bin:/bin:/usr/sbin:/sbin
 # All that iogridd may have in its state folder. The same names are in service.rs.
-STATE_NAMES='config.toml cert.pem key.pem bearer.txt wg.key signing.key provider_id adopted-from paused run ios-builds iogridd.log vm.sock connect.json update-wanted ios-image tart tart-incoming Library .CFUserTextEncoding'
+STATE_NAMES='config.toml connect.json cert.pem key.pem bearer.txt wg.key signing.key provider_id adopted-from paused run ios-builds iogridd.log vm.sock update-wanted ios-image tart tart-incoming Library .CFUserTextEncoding'
 
 # Nobody may be reading any more (ssh is gone, "| tee" was stopped): go on. In a shell
 # of its own, because the sh of macOS (bash 3.2) keeps a line that it could not write,
@@ -1051,24 +1051,33 @@ has_vm_tools() {
         && [ -u "$TOOLS/softnet" ] && [ -x "$TOOLS/tart.app/Contents/MacOS/tart" ]
 }
 
-# This runs as root: sh -c "$PUT_TOOLS" - <folder> <group> <archive> <checksum> <archive>
-# <checksum> <text of made-of>. The archives lie where the person can write, so root
-# copies them first and looks at the copies.
+# What root does with the folder of the tools begins with this: sh -c "$..." - <folder> ...
+# Whoever can change a folder above it could make it lead somewhere else.
 # shellcheck disable=SC2016 # expanded by the shell of root
-PUT_TOOLS='set -eu
+AT_TOOLS='set -eu
 PATH=/usr/bin:/bin:/usr/sbin:/sbin
 umask 022
-folder=$1 group=$2
-new=$folder.new
+folder=$1
+above=$(dirname "$folder")
 no() { echo "$1" >&2; exit 1; }
 of_root() {
     [ "$(stat -f %u "$1")" = 0 ] && [ $((0$(stat -f %Lp "$1") & 022)) = 0 ] \
         || no "$1 can be changed by others than root. To repair it: sudo chown root:wheel $1; sudo chmod 755 $1"
 }
-above=$(dirname "$folder")
+safe() { of_root "$(dirname "$above")"; of_root "$above"; }
+'
+# shellcheck disable=SC2016 # expanded by the shell of root
+REMOVE_TOOLS=$AT_TOOLS'[ -e "$above" ] || exit 0
+safe
+rm -rf "$folder"'
+# sh -c "$PUT_TOOLS" - <folder> <group> <archive> <checksum> <archive> <checksum> <text of
+# made-of>. The archives lie where the person can write, so root copies them first and looks at
+# the copies.
+# shellcheck disable=SC2016 # expanded by the shell of root
+PUT_TOOLS=$AT_TOOLS'group=$2
+new=$folder.new
 mkdir -p "$above"
-of_root "$(dirname "$above")"
-of_root "$above"
+safe
 rm -rf "$new"
 mkdir "$new"
 put() {
@@ -1132,7 +1141,7 @@ vm_tools() {
     [ "$OS-$ARCH" = darwin-arm64 ] || die 1 "This needs a Mac with an Apple chip."
     id -u "$SERVICE_USER" >/dev/null 2>&1 || die 1 "There is no account $SERVICE_USER here."
     if [ "$1" = remove ]; then
-        rm -rf "$TOOLS"
+        /bin/sh -c "$REMOVE_TOOLS" - "$TOOLS" || exit 1
         return
     fi
     WORK=$(mktemp -d)
@@ -1550,7 +1559,7 @@ unmake_account() {
         return 0
     fi
     # Softnet starts for that account only.
-    as_root rm -rf "$TOOLS"
+    as_root /bin/sh -c "$REMOVE_TOOLS" - "$TOOLS" || true
     as_root dscl . -delete "/Users/$SERVICE_USER" >/dev/null 2>&1
     if [ -n "$(known "/Users/$SERVICE_USER" RecordName)" ]; then
         # Its group stays with it, so that nobody else gets the number.
@@ -1795,7 +1804,11 @@ as_owner_of() {
         *) as_root "$@" ;;
     esac
 }
-write_file() { as_owner_of "$1" tee "$1" >/dev/null; }
+# Beside it first: a full disk or a power cut leaves the one that was there.
+# shellcheck disable=SC2016 # expanded by the shell that writes
+write_file() {
+    as_owner_of "$1" sh -c 'cat >"$1.new" && mv -f "$1.new" "$1" || { rm -f "$1.new"; exit 1; }' - "$1"
+}
 remove_file() { [ ! -f "$1" ] || as_owner_of "$1" rm -f "$1"; }
 
 # ---------------------------------------------------------------------------

@@ -40,9 +40,8 @@ spec:
   # SAN list. Apex + www + 7 service subdomains. Adding a new subdomain
   # later = append here, commit, Flux reconciles, cert-manager re-issues.
   #
-  # releases / updates appended per #392 — the installer downloads and the
-  # future auto-update channel need a publicly-routed TLS-terminated
-  # hostname; both A-records are already at the
+  # releases appended per #392 — the installer downloads need a
+  # publicly-routed TLS-terminated hostname; its A-record is already at the
   # mothership LB IP (see infra/dynadot/iogrid-org-records.json).
   #
   # admin appended per #407 — admin.iogrid.org runs an INDEPENDENT
@@ -61,7 +60,6 @@ spec:
     - docs.iogrid.org
     - status.iogrid.org
     - releases.iogrid.org
-    - updates.iogrid.org
 ---
 # proxy.iogrid.org gets its OWN certificate because it serves TLS
 # passthrough — the residential-proxy frontend terminates TLS on its

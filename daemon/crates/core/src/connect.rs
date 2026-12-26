@@ -171,11 +171,12 @@ impl Connector {
     pub async fn give_space_back(&self) {
         let kept = async {
             let is = |c: &DaemonConfig| (c.ios_runner, c.android_builds);
+            // A yes that comes now waits, else its tools could go with those of before.
+            let _one = self.one.lock().await;
             let config = DaemonConfig::read(&self.state_dir)?;
             iogrid_workload_ios::give_space_back(config.ios_runner, &config.ios_settings())
                 .await
                 .map_err(anyhow::Error::msg)?;
-            let _one = self.one.lock().await;
             let mut now = DaemonConfig::read(&self.state_dir)?;
             // Else there is more to do, after the next start.
             if is(&now) == is(&config) {
@@ -191,8 +192,12 @@ impl Connector {
 }
 
 impl Changes for Connector {
-    fn wait(&self) -> bool {
-        self.renewal.is_wanted()
+    fn why_none(&self) -> Option<String> {
+        self.renewal.why_none()
+    }
+
+    fn moves(&self) -> bool {
+        self.renewal.moves()
     }
 
     fn last_order(&self) -> u64 {
@@ -567,7 +572,7 @@ mod tests {
             android,
             connection: false,
         };
-        assert_eq!((connector.last_order(), connector.wait()), (4, false));
+        assert_eq!((connector.last_order(), connector.moves()), (4, false));
         // An old one: he has switched it on again since.
         connector.switch_off(off(4, true, true));
         assert!(read().android_builds && !renewal.is_due());
@@ -583,7 +588,7 @@ mod tests {
             (RunnerChoice::Off, true)
         );
         assert!(now.give_space_back && now.last_switch_off == 5);
-        assert!(connector.last_order() == 5 && connector.wait() && renewal.is_due());
+        assert!(connector.last_order() == 5 && connector.moves() && renewal.is_due());
 
         // What is off already needs no new start, and it is told that it has heard it.
         let dir = tempfile::tempdir().unwrap();

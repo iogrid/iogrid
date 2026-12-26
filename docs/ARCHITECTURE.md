@@ -662,7 +662,6 @@ All records point at the mothership LB IP `45.151.123.50`. TTL 300 s so we can f
 | `proxy.iogrid.org`     | A    | 45.151.123.50   | proxy-gateway :443 (TLS passthrough)             |
 | `build.iogrid.org`     | A    | 45.151.123.50   | build-gateway :8080; the sockets of demos: demo-gateway :8080 |
 | `releases.iogrid.org`  | A    | 45.151.123.50   | redirects to the provider's GitHub releases      |
-| `updates.iogrid.org`   | A    | 45.151.123.50   | daemon auto-update feed                          |
 | `status.iogrid.org`    | A    | 45.151.123.50   | gateway-bff :8080 (URLRewrite to `/status`)      |
 
 Source of truth: [`infra/dynadot/iogrid-org-records.json`](../infra/dynadot/iogrid-org-records.json).
@@ -851,7 +850,8 @@ signature. At its end the owner's browser opens `/connect`, and there he connect
 ### 11.4 Settings of a machine
 
 Apart from the builds and phones that its owner allows (`ios_runner`, `android_builds`), the connection of a machine
-carries nobody's traffic unless he switches that on, and that is not open yet. The setting is `share_connection` in
+carries nobody's traffic unless he switches that on, and that is not open yet: from version 0.1.7 of the program on,
+which asks its owner to update once on "Your machines". The setting is `share_connection` in
 `config.toml`, for proxy and VPN alike, and a missing line means no. Only `iogridd configure --share-connection yes` on
 the machine itself switches it on; `no` counts at once. While it is off, the daemon
 
@@ -867,7 +867,7 @@ choices saved on `/provider/schedule` are stored by providers-svc, but daemons d
 | Component | Mac | Linux | Windows |
 |-----------|-----|-------|---------|
 | Program | `/usr/local/iogrid/iogridd` | `/usr/local/bin/iogridd` | `C:\Program Files\iogrid\iogridd.exe` |
-| Service | LaunchDaemons `org.iogrid.daemon` and `org.iogrid.vm-host` in `/Library/LaunchDaemons`, account `_iogrid`; `org.iogrid.tools`, root, only while it gets the tools | systemd user unit `~/.config/systemd/user/iogridd.service`; a VPN exit: system unit `iogridd.service`, account `iogrid` | Windows service `iogridd`, account LocalService |
+| Service | LaunchDaemons `org.iogrid.daemon` and `org.iogrid.vm-host` in `/Library/LaunchDaemons`, account `_iogrid`; `org.iogrid.tools` and `org.iogrid.update`, root, only while they get the tools or a new version | systemd user unit `~/.config/systemd/user/iogridd.service`; a VPN exit: system unit `iogridd.service`, account `iogrid` | Windows service `iogridd`, account LocalService |
 | Identity and settings | `/private/var/iogrid`, only for that account | `~/.iogrid`; a VPN exit: `/var/lib/iogrid` | `%ProgramData%\iogrid` |
 | Log | `/private/var/log/iogrid/iogridd.log` | the journal | `%ProgramData%\iogrid\iogridd.log` |
 | Only after a yes to builds: tools | `/usr/local/libexec/iogrid`, owned by root | — | — |
@@ -875,6 +875,10 @@ choices saved on `/provider/schedule` are stored by providers-svc, but daemons d
 
 The installer does not install Docker (container work is switched off in the program). Options, exit codes and tests:
 [`installer/README.md`](../installer/README.md).
+
+A Mac gets a new version from us, without the installer: we name it, for some Macs or all, and the Mac asks for it once a
+minute. It takes no new orders, waits for its last customer, and goes back when the new one does not work
+([ADR 0012](./adr/0012-a-mac-gets-new-versions-from-us.md)).
 
 ### 11.6 Uninstall
 

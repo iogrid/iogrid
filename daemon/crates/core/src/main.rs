@@ -17,11 +17,12 @@
 //!  * `iogridd stop`              — end the running daemon.
 //!  * `iogridd connect`           — open the page that connects this Mac with an account, or
 //!    where the owner of a connected one chooses what it does.
+//!  * `iogridd update`            — take the new version that is there.
 //!  * `iogridd uninstall`         — remove service unit + state dir.
 //!  * `iogridd version`           — print version + commit + target triple.
 //!
 //! On macOS the daemon is a service with an account of its own. `status`, `signing-key`,
-//! `pause`, `resume`, `stop` and `ios-image` reach it through its socket ([`ask_service`]),
+//! `pause`, `resume`, `stop`, `update` and `ios-image` reach it through its socket ([`ask_service`]),
 //! and what writes into its state folder needs sudo ([`as_the_service`]).
 
 use std::path::{Path, PathBuf};
@@ -33,9 +34,7 @@ use clap::{Parser, Subcommand};
 use iogrid_core::ios_image::{self, ImageCmd};
 use iogrid_core::pair::{refusal, run_pair};
 use iogrid_core::status::{self, Health};
-use iogrid_core::{
-    default_install_layout, init_tracing, target_triple, updater, DaemonConfig, Supervisor,
-};
+use iogrid_core::{init_tracing, DaemonConfig, Supervisor};
 use iogrid_workload_ios::RunnerChoice;
 use tokio::sync::Notify;
 
@@ -231,6 +230,13 @@ enum Cmd {
     #[cfg(unix)]
     #[command(hide = true)]
     ToolsHost,
+    /// What launchd starts as root to get a new version of iogridd, see docs/adr/0012.
+    #[cfg(unix)]
+    #[command(hide = true)]
+    UpdateHost,
+    /// Print the installer of this version. The version before starts it for an update.
+    #[command(hide = true)]
+    Installer,
     /// Remove the service, the identity and the settings. The state folder is
     /// the one that the service was installed with.
     Uninstall,
@@ -245,27 +251,20 @@ enum Cmd {
     RemoveService,
     /// Print version + target.
     Version,
-    /// Auto-update subcommands.
-    Update {
-        /// Poll the manifest server once and print the outcome.
-        #[arg(long, conflicts_with_all = ["apply", "rollback"])]
-        check: bool,
-        /// Apply a previously-staged update (rename `iogridd.new` over
-        /// `iogridd`, copy old to `iogridd.old`).
-        #[arg(long, conflicts_with_all = ["check", "rollback"])]
-        apply: bool,
-        /// Restore the previous binary (`iogridd.old` → `iogridd`).
-        #[arg(long, conflicts_with_all = ["check", "apply"])]
-        rollback: bool,
-    },
+    /// Take the new version that is there. Nobody is cut off: it takes over when no customer
+    /// uses this machine any more.
+    Update,
 }
+
+/// It is in the program, so that a new version puts itself in with its own.
+const INSTALLER: &str = include_str!("../../../../installer/install.sh");
 
 fn main() -> Result<()> {
     // rustls 0.23 no longer auto-selects a CryptoProvider — it requires the
     // process to install one explicitly. Both `ring` and `aws-lc-rs` are
     // valid; we pin `ring` to match the dev-loop story (no system libcrypto
     // dependency) + because tokio-rustls in our deps already pulls it in.
-    // Without this, every TLS handshake (live dispatch + auto-update fetch)
+    // Without this, every TLS handshake
     // panics with "Could not automatically determine the process-level
     // CryptoProvider from Rustls crate features".
     if rustls::crypto::CryptoProvider::get_default().is_none() {
@@ -284,6 +283,15 @@ fn main() -> Result<()> {
     if matches!(cli.command, Some(Cmd::ToolsHost)) {
         iogrid_workload_ios::tools_host();
         return Ok(());
+    }
+    #[cfg(unix)]
+    if matches!(cli.command, Some(Cmd::UpdateHost)) {
+        let state_dir = cli.state_dir.unwrap_or_else(default_state_dir);
+        return Ok(iogrid_platform_mac::update_host::host(&state_dir)?);
+    }
+    if matches!(cli.command, Some(Cmd::Installer)) {
+        use std::io::Write;
+        return Ok(std::io::stdout().write_all(INSTALLER.as_bytes())?);
     }
     #[cfg(windows)]
     if matches!(cli.command, None | Some(Cmd::Run)) && windows_service::run_as_service()? {
@@ -353,7 +361,8 @@ async fn dispatch(cli: Cli) -> Result<()> {
             None => run_stop().await,
         },
         #[cfg(unix)]
-        Some(Cmd::VmHost | Cmd::ToolsHost) => unreachable!("main does it"),
+        Some(Cmd::VmHost | Cmd::ToolsHost | Cmd::UpdateHost) => unreachable!("main does it"),
+        Some(Cmd::Installer) => unreachable!("main does it"),
         Some(Cmd::Connect { print }) => run_connect(&state_dir, print).await,
         Some(Cmd::Uninstall) => run_uninstall(cli.state_dir).await,
         #[cfg(target_os = "macos")]
@@ -374,11 +383,13 @@ async fn dispatch(cli: Cli) -> Result<()> {
             );
             Ok(())
         }
-        Some(Cmd::Update {
-            check,
-            apply,
-            rollback,
-        }) => run_update(&state_dir, check, apply, rollback).await,
+        Some(Cmd::Update) => match service_socket(&state_dir) {
+            Some(socket) => ask_service(&socket, Question::Update).await,
+            None => anyhow::bail!(
+                "this machine gets a new version with the command of its installation, without a \
+                 code: https://iogrid.org/onboard"
+            ),
+        },
     }
 }
 
@@ -424,6 +435,7 @@ enum Question {
     Resume,
     Quit,
     Connect,
+    Update,
     Images(ImageCmd),
 }
 
@@ -453,6 +465,7 @@ async fn hear_service(socket: &Path, what: Question, hear: impl FnMut(&str)) -> 
             Question::Resume => Ask::Resume,
             Question::Quit => Ask::Quit,
             Question::Connect => Ask::Connect,
+            Question::Update => Ask::Update,
             // The service has another working folder.
             Question::Images(ImageCmd::Make {
                 xcode: Some(app),
@@ -1003,48 +1016,6 @@ async fn run_stop() -> Result<()> {
             .args(["stop", "iogridd"])
             .status();
         Ok(())
-    }
-}
-
-async fn run_update(state_dir: &Path, check: bool, apply: bool, rollback: bool) -> Result<()> {
-    let layout = default_install_layout();
-    // `check` is accepted explicitly so `iogridd update --check` reads
-    // naturally; with no flag we fall through to the same branch.
-    let _ = check;
-
-    if rollback {
-        let cur = updater::apply_rollback(&layout).context("rollback")?;
-        println!("rolled back to {}", cur.display());
-        return Ok(());
-    }
-    if apply {
-        let cur = updater::apply_pending(&layout).context("apply pending update")?;
-        println!("applied; binary now at {}", cur.display());
-        println!("restart the service to run it");
-        return Ok(());
-    }
-
-    // --check (default). Force the worker to run a single iteration
-    // regardless of config.disabled — the operator just invoked us.
-    let cfg = DaemonConfig::read(state_dir).context("load daemon config")?;
-    let mut updater_cfg = cfg.updater.clone();
-    updater_cfg.disabled = false;
-    let ctx = updater::PollCtx {
-        config: updater_cfg,
-        current_version: env!("CARGO_PKG_VERSION").to_string(),
-        target: target_triple().to_string(),
-        layout,
-        fetcher: Arc::new(updater::HttpFetcher::default()),
-    };
-    match updater::run_one_poll(&ctx).await {
-        Ok(o) => {
-            println!("{}", serde_json::to_string_pretty(&o)?);
-            Ok(())
-        }
-        Err(e) => {
-            eprintln!("update check failed: {e}");
-            std::process::exit(1);
-        }
     }
 }
 

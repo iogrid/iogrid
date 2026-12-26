@@ -151,7 +151,7 @@ fresh Tart VM (`crates/workload-ios`). The contract with the coordinator is
 | `share_connection`: customers use the internet through this machine's connection, by proxy and VPN. A missing line means no. `no` counts at once and ends what is open, `true` with the next start | `iogridd configure --share-connection yes`, behind the word `configure` | `false` |
 | `ios_runner`: `off` until the owner says yes; `auto` in older files means `off` | `--ios-runner off\|tart\|native` | `off` |
 | `android_builds`: Android apps too, see [below](#android-builds) | `--android-builds true` | `false` |
-| `web_url`: the website of another iogrid server, for `iogridd connect` | `--web-url` | `https://iogrid.org` |
+| `web_url`: the website of another iogrid server. `iogridd connect --print` names its page; by itself the browser opens only pages of `https://iogrid.org` | `--web-url` | `https://iogrid.org` |
 | `ios_max_builds`: how many run at the same time. Two for the iPhone only with 24 GB of memory and 10 processors; one for Android beside one for the iPhone where [the memory is left](#android-builds) | `--ios-max-builds 1\|2` | 1 |
 | `ios_keep_images`: how many VM images to keep for iOS. For Android there is always one | `--ios-keep-images` | 2 |
 | `ios_without_home_address`: build also while the home's address is not known; a build could then reach what the router has opened to the internet | `--ios-without-home-address true` | `false` |
@@ -315,40 +315,13 @@ network look into the VM of a build. It is one of a public app with the command
 | 29 | Send an Android build with `npm ci && cd android && ./gradlew assembleRelease` of a public app with React Native, and one with `npm install bufferutil && ls node_modules/bufferutil/build/Release/*.node` | the first ends with an `.apk`, and the log has no "OS not recognized"; the second names `bufferutil.node`, which was compiled there |
 | 30 | `iogridd uninstall`, then `id _iogrid` | it names what it removed and what stays; `no such user`, or over `ssh` the line that deletes the account in the Terminal; `/usr/local/libexec/iogrid` and `/private/var/iogrid` are gone, a Tart of the owner is untouched |
 
-## Auto-update (issue #59)
+## New versions
 
-Not working yet and off by default: the program trusts only a placeholder key, and no
-signed manifest is published. `installer/auto-update/README.md` says what is missing.
-People update with the install command.
-
-CLI:
+A Mac gets them by itself or with one button, steered by our service: `installer/auto-update/README.md`.
 
 ```bash
-iogridd update --check     # poll once, print JSON outcome
-iogridd update --apply     # rename .new over current binary
-iogridd update --rollback  # restore .old binary
-```
-
-Config (in `config.toml` in the state folder):
-
-```toml
-[updater]
-manifest_url       = "https://updates.iogrid.org/manifest.json"
-channel            = "stable"   # or beta / edge
-disabled           = true       # default: opt-in
-poll_interval_secs = 21600      # 6h, override for tests
-```
-
-Module layout:
-
-```
-daemon/crates/core/src/updater/
-├── mod.rs        — public re-exports
-├── types.rs      — UpdateConfig + manifest wire types
-├── manifest.rs   — JSON parse + schema validation
-├── verify.rs     — Ed25519 manifest sig + SHA-256 / per-binary Ed25519 sig
-├── binary.rs     — atomic-replace + rollback on disk
-└── worker.rs     — polling loop + Fetcher trait + UpdateHandle
+iogridd status   # the version, whether there is a newer one, and what it waits for
+iogridd update   # get the newer one, when the last customer has ended
 ```
 
 ## Adding a new crate
