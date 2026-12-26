@@ -21,8 +21,8 @@ export interface Voice {
   /** The title of the tab while he is in line, and what happens then where that is said otherwise. */
   waits: string;
   waitsFor?(state: DemoState, device?: string): string;
-  /** The button that stops the phone, and the question behind it. Without `asks` it stops at once: nothing is lost by it. */
-  asks: boolean;
+  /** The button that stops the phone, and the question behind it. Without `asks` it stops at once: nothing is lost by it. `open`: nothing is lost before it is open. */
+  asks: boolean | "open";
   end: string;
   question: { title: string; text: string; yes: string };
   /** Under that button: what closing the page does instead. */

@@ -290,7 +290,7 @@ export function Player({ buildUrl, id, viewerKey, first, held, apart, end, onOve
   };
   /** Who loses nothing by it is not asked. */
   const ask = () => {
-    if (voice.asks) question.current!.showModal();
+    if (voice.asks === "open" ? runs : voice.asks) question.current!.showModal();
     else setEnding(true);
   };
 
