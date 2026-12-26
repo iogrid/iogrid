@@ -16,8 +16,10 @@ import type { EarningBuild, MachineProgram, ProviderRef } from "@/lib/types";
 import { withHome } from "./home-answer";
 
 const OWN = "22222222-2222-4222-8222-222222222222";
+const HIS = { id: OWN as string | null, error: null as string | null, person: "11111111-1111-4111-8111-111111111111", all: [{ id: OWN, name: "sam", own: true }] };
+let workspace = HIS;
 vi.mock("@/lib/use-workspace", () => ({
-  useWorkspace: () => ({ id: OWN, error: null, person: "11111111-1111-4111-8111-111111111111", all: [{ id: OWN, name: "sam", own: true }] }),
+  useWorkspace: () => workspace,
   useWorkspaceLink: () => (href: string) => href,
 }));
 const replace = vi.hoisted(() => vi.fn());
@@ -78,6 +80,7 @@ const del = vi.fn();
 
 beforeEach(() => {
   vi.useFakeTimers({ shouldAdvanceTime: true, now: new Date(2026, 11, 26, 15, 0) });
+  workspace = HIS;
   providers = [mac()];
   running = [];
   macs = { [MAC]: { cannot_build: "", hears: true } };
@@ -546,6 +549,13 @@ it("without a Mac it leads to the way to connect one", async () => {
   providers = [];
   await open();
   expect(replace).toHaveBeenCalledWith("/macs/new");
+});
+
+it("shows them also while his workspaces do not answer: they are the person's", async () => {
+  workspace = { ...HIS, id: null, error: "HTTP 503", all: [] };
+  await open();
+  expect(headline()).toBe("Mac mini is ready.");
+  expect(get.mock.calls.map(([path]) => path).filter((path) => path.startsWith("/api/v1/customer"))).toEqual([]);
 });
 
 it("without an answer it says so, and no number", async () => {

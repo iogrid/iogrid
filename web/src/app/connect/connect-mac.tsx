@@ -6,7 +6,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { signOut } from "next-auth/react";
 
-import { lookOf, Mistake } from "@/components/macs/parts";
+import { lookOf } from "@/components/macs/parts";
 import { ANDROID_TAKES, iphoneTakes, NO_VALUE_TODAY, OWNER_YES } from "@/content/owner-yes";
 import {
   CONNECTION_OF_A_MAC,
@@ -371,7 +371,7 @@ function Choose({
 
           <div role="alert">
             {error ? (
-              <Mistake>
+              <p className="mistake">
                 {error === "another" ? (
                   <>
                     You are signed in as <b className="break-words">{named}</b> now, and this page was made for another account. Nothing was connected. Press “
@@ -380,9 +380,9 @@ function Choose({
                 ) : (
                   error
                 )}
-              </Mistake>
+              </p>
             ) : sent && !busy ? (
-              <Mistake>
+              <p className="mistake">
                 If this browser did not reach the Mac: open the page again. <TheIcon />
                 {mac.machine ? null : (
                   <>
@@ -390,7 +390,7 @@ function Choose({
                     If that does not help, connect it with <Link href="/macs/new/get?system=mac#command">the line for the Terminal</Link>.
                   </>
                 )}
-              </Mistake>
+              </p>
             ) : null}
           </div>
 

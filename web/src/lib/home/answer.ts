@@ -182,7 +182,10 @@ function within<T>(ms: number, answer: Promise<T>): Promise<T> {
 
 const wasRefused = (e: unknown) => e instanceof ApiError && [401, 403, 404].includes(e.status);
 
-/** `person`: whose earnings they shall be. Those of somebody else do not come. */
+/**
+ * `person`: whose earnings they shall be. Those of somebody else do not come. `workspace`: empty when his
+ * workspaces do not answer. His Macs and what they earned belong to the person, so they come all the same.
+ */
 export async function homeOf(ask: Ask, workspace: string, person?: string): Promise<HomeAnswer> {
   const missing: Missing = {};
   const part = <T>(name: Part, ms: number, answer: Promise<T>): Promise<T | null> =>
@@ -190,12 +193,13 @@ export async function homeOf(ask: Ask, workspace: string, person?: string): Prom
       missing[name] = wasRefused(e) ? "refused" : "silent";
       return null;
     });
+  const inIt = <T>(call: () => Promise<T>) => (workspace ? call() : Promise.reject<T>(new Error("no workspace")));
   // Together: what goes from the earnings into the balance in between would be in both, or in none.
   const [has, earned, machines, all] = await Promise.all([
-    part("balance", MONEY, balance(ask, workspace)),
+    part("balance", MONEY, inIt(() => balance(ask, workspace))),
     part("earnings", MONEY, ask<OwnerEarnings>(`/api/v1/provide/earnings${person ? `?person=${person}` : ""}`).then(rightEarnings)),
     part("macs", REST, macs(ask)),
-    part("phones", REST, phones(ask, workspace)),
+    part("phones", REST, inIt(() => phones(ask, workspace))),
   ]);
   return { as_of: new Date().toISOString(), missing, balance: has, earnings: earned, macs: machines, phones: all };
 }

@@ -1,5 +1,6 @@
 import type { BrowserContext, Page } from "@playwright/test";
 
+import { answersHome } from "./home";
 import { signIn } from "./session";
 
 const GB = 1_000_000_000;
@@ -132,6 +133,7 @@ export async function asOwner(
     },
     ...more,
   };
+  await answersHome(context, "**");
   await page.route("**/api/v1/provide/**", (route) => {
     const what = new URL(route.request().url()).pathname.split("/provide/")[1];
     return what in answers

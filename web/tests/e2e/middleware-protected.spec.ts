@@ -26,7 +26,7 @@ import { test, expect } from "@playwright/test";
  * own equivalent middleware-protected e2e in a follow-up.
  */
 test.describe("middleware — protected route gate (no edge crash)", () => {
-  for (const target of ["/home", "/macs/new", "/balance"]) {
+  for (const target of ["/home", "/macs/new/get", "/balance"]) {
     test(`unauthenticated GET ${target} redirects to /account`, async ({
       page,
     }) => {
@@ -55,6 +55,15 @@ test.describe("middleware — protected route gate (no edge crash)", () => {
       ).toBeVisible();
     });
   }
+
+  test("everybody may read what it takes to share a Mac, and what it brings", async ({ page }) => {
+    for (const [target, title] of [["/macs/new", "Which Mac is it?"], ["/macs/new/gets", "What it would bring"], ["/macs/new/small", "Welcome, small Mac."]] as const) {
+      await page.goto(target);
+      await expect(page).toHaveURL(new RegExp(`${target}$`));
+      await expect(page.getByRole("heading", { level: 1 })).toHaveText(title);
+      await expect(page.getByRole("link", { name: "Sign in", exact: true })).toBeVisible();
+    }
+  });
 
   test("the way back keeps what the address asks for", async ({ page }) => {
     const target = "/balance/used?workspace=x";

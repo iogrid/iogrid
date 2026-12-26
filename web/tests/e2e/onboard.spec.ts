@@ -5,7 +5,7 @@ import { Machine, PROVIDERS } from "../machine";
 import { signIn } from "../session";
 
 /**
- * E2E — add a machine (#859): sign in, get the command, the machine appears.
+ * E2E — connect a Mac or a computer (#859): sign in, get the line, it appears.
  *
  * The main tests run against a real gateway-bff and providers-svc, started by
  * with-backend.sh; ../machine.ts does what the installed program does.
@@ -27,14 +27,14 @@ async function shownToken(page: Page): Promise<string> {
   return token!;
 }
 
-/** Opens /macs/new, gets a command and returns its token. */
+/** Opens /macs/new/get, gets a line and returns its token. */
 async function getCommand(page: Page): Promise<string> {
-  await page.goto("/macs/new");
-  await page.getByRole("button", { name: "Get the command" }).click();
+  await page.goto("/macs/new/get");
+  await page.getByRole("button", { name: "Get the line" }).click();
   return shownToken(page);
 }
 
-test("a signed-in person adds a machine and sees it come online", async ({
+test("a person connects a computer, signing in on the way, and sees it appear", async ({
   page,
   context,
 }, testInfo) => {
@@ -42,18 +42,19 @@ test("a signed-in person adds a machine and sees it come online", async ({
 
   // Without a session: sign in first, then back to where one came from.
   await page.goto("/macs/new");
-  await expect(page).toHaveURL(/\/account\?callbackUrl=%2Fmacs%2Fnew$/);
+  await page.getByRole("link", { name: "Linux" }).click();
+  await expect(page).toHaveURL(/\/account\?callbackUrl=%2Fmacs%2Fnew%2Fget%3Fsystem%3Dlinux$/);
   await signIn(context, user());
   await page.goto(new URL(page.url()).searchParams.get("callbackUrl")!);
 
   await expect(
-    page.getByRole("heading", { name: "Connect a Mac", level: 1 }),
+    page.getByRole("heading", { name: "Connect this computer", level: 1 }),
   ).toBeVisible();
-  await page.getByRole("radio", { name: "Linux" }).check();
+  await expect(page.getByRole("radio", { name: "Linux" })).toBeChecked();
   const answer = page.waitForResponse((r) =>
     r.url().endsWith("/api/v1/provide/pairing-tokens"),
   );
-  await page.getByRole("button", { name: "Get the command" }).click();
+  await page.getByRole("button", { name: "Get the line" }).click();
   expect((await answer).headers()["cache-control"]).toContain("no-store");
 
   const command = page.getByTestId("install-command");
@@ -62,7 +63,7 @@ test("a signed-in person adds a machine and sees it come online", async ({
     new RegExp(`^curl -fsSL ${site}/install/linux \\| IOGRID_PAIR_CODE=\\S+ sh$`),
   );
   const status = page.getByTestId("machine-status");
-  await expect(status).toContainText("Waiting for your machine");
+  await expect(status).toContainText("We wait for your computer");
   const token = await shownToken(page);
 
   const machine = new Machine(
@@ -77,21 +78,19 @@ test("a signed-in person adds a machine and sees it come online", async ({
   const other = new Machine(page.request, "Other", testInfo.outputPath("other.key"));
   expect(await other.pair(token), "the token is for one machine").toBe(403);
   await expect(status).toContainText(
-    "Test machine is connected to your account. Waiting for the program",
+    "Test machine is in your account. We wait for its first sign.",
     { timeout: 10_000 },
   );
   await machine.reportIn();
-  await expect(status).toHaveText("Test machine is online.", {
+  await expect(status).toHaveText("Test machine is connected.", {
     timeout: 10_000,
   });
   await expect(command).toHaveCount(0);
 
-  // The provider area knows the machine by its name.
-  await page.getByRole("link", { name: "See your machines" }).click();
-  await expect(page).toHaveURL(/\/macs$/);
-  await expect(page.getByTestId("paired-machines-card")).toContainText(
-    "Test machine",
-  );
+  // It has a page of its own, under its name.
+  await page.getByRole("link", { name: "See what it does" }).click();
+  await expect(page).toHaveURL(new RegExp(`/macs/${id}$`));
+  await expect(page.getByRole("heading", { level: 1 })).toContainText("Test machine");
 });
 
 test("two commands at once, one of them on a machine that is online already", async ({
@@ -107,7 +106,7 @@ test("two commands at once, one of them on a machine that is online already", as
   expect(await known.pair(await getCommand(page))).toBe(200);
   await known.reportIn();
   await expect(page.getByTestId("machine-status")).toHaveText(
-    "Desk is online.",
+    "Desk is connected.",
     { timeout: 10_000 },
   );
 
@@ -122,7 +121,7 @@ test("two commands at once, one of them on a machine that is online already", as
   expect(await twin.pair(second)).toBe(200);
   await twin.reportIn();
   await other.bringToFront();
-  await expect(otherStatus).toHaveText("Desk (2) is online.", {
+  await expect(otherStatus).toHaveText("Desk (2) is connected.", {
     timeout: 10_000,
   });
 
@@ -130,17 +129,17 @@ test("two commands at once, one of them on a machine that is online already", as
   await known.reportIn();
   await page.bringToFront();
   await page.waitForResponse((r) => r.url().includes("/pairing-tokens/"));
-  await expect(status).toContainText("Waiting for your machine");
+  await expect(status).toContainText("We wait for your computer");
 
   // It uses it, and its program has to report in again.
   const id = known.id;
   expect(await known.pair(again)).toBe(200);
   expect(known.id, "it is the same machine").toBe(id);
-  await expect(status).toContainText("Desk is connected to your account.", {
+  await expect(status).toContainText("Desk is in your account.", {
     timeout: 10_000,
   });
   await known.reportIn();
-  await expect(status).toHaveText("Desk is online.", { timeout: 10_000 });
+  await expect(status).toHaveText("Desk is connected.", { timeout: 10_000 });
 });
 
 test("the pages fit a screen 360 pixels wide", async ({ page, context }) => {
@@ -162,8 +161,11 @@ test("the pages fit a screen 360 pixels wide", async ({ page, context }) => {
     }),
   );
   await page.setViewportSize({ width: 360, height: 740 });
-  await page.goto("/macs/new");
-  await page.getByRole("button", { name: "Get the command" }).click();
+  for (const path of ["/macs/new", "/macs/new/gets", "/macs/new/small", "/macs/new/get?system=mac"]) {
+    await page.goto(path);
+    await expectNoSidewaysScroll(page);
+  }
+  await page.getByRole("button", { name: "Get the line" }).click();
   await expect(page.getByTestId("install-command")).toBeVisible();
   await expectNoSidewaysScroll(page);
   await expect(page.getByText("What happens now")).toBeVisible({
@@ -174,13 +176,13 @@ test("the pages fit a screen 360 pixels wide", async ({ page, context }) => {
   await expectNoSidewaysScroll(page);
 });
 
-test("old links with a code lead to /macs/new", async ({ page, context }) => {
+test("old links with a code lead to the page with the line", async ({ page, context }) => {
   await signIn(context, user());
-  for (const old of ["/onboard", "/onboard/ABC123", "/onboard/redirect?token=ABC123"]) {
+  for (const old of ["/mac", "/onboard", "/onboard/ABC123", "/onboard/redirect?token=ABC123"]) {
     await page.goto(old);
-    expect(new URL(page.url()).pathname).toBe("/macs/new");
+    expect(new URL(page.url()).pathname).toBe("/macs/new/get");
     await expect(
-      page.getByRole("heading", { name: "Connect a Mac", level: 1 }),
+      page.getByRole("button", { name: "Get the line" }),
     ).toBeVisible();
   }
 });

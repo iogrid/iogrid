@@ -79,7 +79,7 @@ const signedOut = async (page: Page) => {
   await page.goto(`${grid.webUrl}/balance`);
   await expect(page).toHaveURL(/\/(account|beta)\?callbackUrl=%2Fbalance$/);
   await expect(page.getByTestId("buy-tokens")).toHaveCount(0);
-  for (const at of ["home", "macs", "macs/new", "phones", "builds", "you"]) {
+  for (const at of ["home", "macs", "macs/new/get", "phones", "builds", "you"]) {
     await page.goto(`${grid.webUrl}/${at}`);
     await expect(page).toHaveURL(new RegExp(`/(account|beta)\\?callbackUrl=%2F${at.replace("/", "%2F")}$`));
   }
