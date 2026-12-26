@@ -49,7 +49,7 @@ Read in the code on 26 December 2026. Whoever changes one of these files changes
 | The website and the API are reached over TLS, with certificates of Let's Encrypt that are renewed 30 days before they end | [`iogrid-org-cert.yaml`](../infra/k8s/certificates/iogrid-org-cert.yaml) |
 | One NetworkPolicy per workload opens the connections of one table and no others. CI holds the policies against the table | [`connections.yaml`](../infra/k8s/connections.yaml), [`check-network-policies.py`](../scripts/check-network-policies.py) |
 | Services show each other which one is calling | [ARCHITECTURE §5.4](./ARCHITECTURE.md#54-which-service-calls) |
-| Every service runs without administrator rights, without Linux capabilities, on a file system that it cannot change and with the default seccomp profile. The namespace refuses pods that want more | [`infra/k8s/base`](../infra/k8s/base) |
+| Every service of our own runs without administrator rights, without Linux capabilities, on a file system that it cannot change and with the default seccomp profile. The namespace refuses pods that want more | [`infra/k8s/base`](../infra/k8s/base) |
 | Credentials of the services lie in this repository only encrypted, as Sealed Secrets. On the OpenOva platform they come from OpenBao as mounted files | [ARCHITECTURE §1.3](./ARCHITECTURE.md#13-where-the-present-installation-departs-from-the-platform-standard), [RUNBOOKS §5](./RUNBOOKS.md#secrets-as-files) |
 
 ## 5. What we take from others

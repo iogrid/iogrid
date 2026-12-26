@@ -35,7 +35,7 @@ const WHAT_WE_DO = [
   },
   {
     h: "Our services",
-    body: "The website and the API are reached over TLS. Each service runs without administrator rights, on a file system that it cannot change, and only the connections that it needs are open to it.",
+    body: "The website and the API are reached over TLS. Each of our own services runs without administrator rights, on a file system that it cannot change, and only the connections that it needs are open to it.",
   },
   {
     h: "Software from others",
