@@ -817,6 +817,8 @@ test("a buyer cancels an order, and money that comes after all is still his", as
 
   // While the services do not answer nothing changes, and the page says so.
   await page.goto(way);
+  // The page has its order before the service goes away under it.
+  await expect(returned.getByRole("button", { name: "Cancel this order" })).toBeVisible();
   await grid.gateway.stop();
   await returned.getByRole("button", { name: "Cancel this order" }).click();
   await expect(returned.getByRole("alert")).toContainText("nothing has changed");
