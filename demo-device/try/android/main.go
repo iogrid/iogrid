@@ -43,7 +43,7 @@ func main() {
 		fmt.Fprintln(os.Stderr, "usage: try <probe.apk> <folder> <command...>")
 		os.Exit(2)
 	}
-	v := &visitor{folder: os.Args[2], results: map[string]any{}, conns: make(chan *websocket.Conn, 4)}
+	v := &visitor{folder: os.Args[2], results: map[string]any{}, conns: make(chan *websocket.Conn, 4), linked: map[int]string{}}
 	err := v.run(os.Args[1], os.Args[3:])
 	if err != nil {
 		v.verdict(false, "%v", err)
@@ -86,6 +86,7 @@ type visitor struct {
 	him      *browser.Visitor // when he tries the direct way
 	outer    int              // how many addresses of the open internet the machine has named to him
 	refused  error            // what he cannot take
+	linked   map[int]string   // what became of his links
 }
 
 func (v *visitor) verdict(right bool, format string, args ...any) {
@@ -157,11 +158,15 @@ func (v *visitor) run(app string, command []string) error {
 		return fmt.Errorf("the device has ended before the phone was there: %v", err)
 	}
 	v.start()
+	only := strings.Fields(os.Getenv("PARTS"))
 	for _, part := range []struct {
 		name string
 		do   func() error
 	}{{"fingers", v.fingers}, {"moving", v.moving}, {"the direct way", v.direct}, {"keyboard", v.keyboard}, {"the glass", v.glass}, {"ways out", v.waysOut}, {"places", v.places},
-		{"turns", v.turns}, {"a page", v.web}, {"the end of the app", v.crash}} {
+		{"turns", v.turns}, {"a page", v.web}, {"link", v.link}, {"the end of the app", v.crash}} {
+		if len(only) > 0 && !slices.Contains(only, part.name) {
+			continue
+		}
 		fmt.Printf("--- %s, second %.0f\n", part.name, time.Since(v.from).Seconds())
 		if err := part.do(); err != nil {
 			v.verdict(false, "%s: %v", part.name, err)
@@ -240,6 +245,9 @@ func (v *visitor) read() {
 				if ip, err := netip.ParseAddr(text); err == nil && ip.IsGlobalUnicast() && !ip.IsPrivate() {
 					v.outer++
 				}
+			case "link":
+				id, _ := m["id"].(float64)
+				v.linked[int(id)], _ = m["is"].(string)
 			case "state":
 				state, _ := m["state"].(string)
 				v.states, v.changed = append(v.states, state), append(v.changed, at)

@@ -140,6 +140,9 @@ func shell(script string, root bool) error {
 			fmt.Printf("  mDisplayId=0\n    mDisabled1=0x%s\n    mDisabled2=0x0\n", asks("bar"))
 		case strings.HasPrefix(what, "wm user-rotation"):
 			err = say("wide", map[string]string{"0": "", "1": "yes"}[last])
+		case words[0] == "ls": // nothing is there
+		case words[0] == "echo":
+			fmt.Println(last)
 		case words[0] == "settings", words[0] == "svc", words[0] == "locksettings", words[0] == "wm":
 		default:
 			return fmt.Errorf("sh: %s: not found", line)
@@ -175,6 +178,10 @@ func view(script string) error {
 		return fmt.Errorf("Error: Activity not started, unable to resolve Intent { act=android.intent.action.VIEW dat=%s flg=0x10000000 }", link)
 	case "refused":
 		return fmt.Errorf("\nException occurred while executing 'start':\njava.lang.SecurityException: Permission Denial: %s", link)
+	case "":
+		if strings.HasSuffix(link, " -p '"+probe+"'") {
+			return probeOpens(link)
+		}
 	case "there":
 		fmt.Println("Warning: Activity not started, intent has been delivered to currently running top-most instance.")
 	}
