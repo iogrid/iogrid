@@ -7,7 +7,8 @@
 //   question : {"cmd":"status"}\n
 //   answer   : any number of {"say":"<words>"}\n, then {"ok":true,"code":4}\n without a code
 //              for 0, or {"ok":false,"error":"<why>"}\n. That of `status` also has
-//              "machine":{"account":"al…@example.com","iphone":true,"android":false,"connection":false}
+//              "machine":{"account":"al…@example.com","iphone":true,"android":false,"connection":false,
+//              "update":{"version":"0.1.8","words":"Version 0.1.8 is there. …","can":true}}
 //
 // The other end is daemon/crates/core/src/control.rs.
 
@@ -23,6 +24,16 @@ enum IogriddIPC {
         var code = 0
         /// With `status`: whose this Mac is, then what it does for others. Not from an older service.
         var machine: [String]?
+        /// With `status`, if a newer version is meant for this Mac.
+        var update: Update?
+    }
+
+    struct Update {
+        var version: String
+        /// How it is with it.
+        var words: String
+        /// The person can say yes now.
+        var can: Bool
     }
 
     /// What a Mac can do for others: the word of the service, and ours.
@@ -114,6 +125,11 @@ enum IogriddIPC {
             if let machine = fields["machine"] as? [String: Any] {
                 let on = services.map { $0.0 }.filter { machine[$0] as? Bool == true }
                 reply.machine = [machine["account"] as? String ?? ""] + on
+                if let update = machine["update"] as? [String: Any],
+                   let version = update["version"] as? String, let words = update["words"] as? String
+                {
+                    reply.update = Update(version: version, words: words, can: update["can"] as? Bool == true)
+                }
             }
             return .success(reply)
         case false?:

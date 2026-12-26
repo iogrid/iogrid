@@ -101,6 +101,7 @@ export function ProvideOverview({ switches = false }: { switches?: boolean }) {
           providers={machines.dash.providers}
           states={machines.states}
           macs={machines.dash.macs}
+          programs={machines.dash.programs}
           running={running}
           onChange={changed}
           switches={switches}

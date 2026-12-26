@@ -57,11 +57,13 @@ type DispatchHandler struct {
 // daemon/crates/routing/src/egress.rs).
 const pingInterval = 5 * time.Second
 
-// pingsPerCheck: once a minute an open stream asks whether the owner has removed the machine.
+// pingsPerCheck: once a minute an open stream asks whether the machine may still have it.
 const pingsPerCheck = 12
 
-// errRemoved ends the stream of such a machine. Its program then tries again ever more rarely.
-var errRemoved = connect.NewError(connect.CodeUnauthenticated, errors.New("its owner has removed this machine from his account"))
+// errNotAllowed ends the stream of one that may not, see dispatcher.D.Allowed. Its program then
+// tries again ever more rarely.
+var errNotAllowed = connect.NewError(connect.CodeUnauthenticated,
+	errors.New("its owner has removed this machine from his account, or it needs a newer version of this program"))
 
 // StopTime is for how long the service goes on after it was told to stop: for
 // calls that still come here, and for the open tunnels. A home without a tunnel
@@ -146,8 +148,9 @@ func (h *DispatchHandler) Dispatch(
 	)
 
 	// The key may count for a minute more, see providerauth.RemoteKeys.
-	if h.Dispatcher.Removed(ctx, providerID) {
-		return errRemoved
+	stays, takesNew := h.Dispatcher.Allowed(ctx, providerID)
+	if !stays {
+		return errNotAllowed
 	}
 
 	// Send back a coordinator-hello so the daemon knows we adopted it. Only then is
@@ -185,6 +188,7 @@ func (h *DispatchHandler) Dispatch(
 		ProviderID:   providerID,
 		EndpointHint: h.ProviderEndpointTemplate,
 		Snapshot:     snapshotFromHello(providerID, dh),
+		NothingNew:   !takesNew,
 		Send: func(a *dispatcher.Assignment) error {
 			w, err := h.Store.GetWorkload(ctx, a.WorkloadID)
 			if err != nil {
@@ -274,8 +278,7 @@ func (h *DispatchHandler) Dispatch(
 					return // stream gone; the receive loop will also exit
 				}
 				// Release ends the stream at once; this is for when that call got lost.
-				if n%pingsPerCheck == 0 && h.Dispatcher.Removed(pingCtx, providerID) {
-					h.Dispatcher.Drop(conn)
+				if n%pingsPerCheck == 0 && !h.Dispatcher.Check(pingCtx, conn) {
 					return
 				}
 			}
@@ -299,7 +302,7 @@ func (h *DispatchHandler) Dispatch(
 		return err
 	case <-conn.Dropped():
 		h.Dispatcher.Leave(conn, 0)
-		return errRemoved
+		return errNotAllowed
 	case <-stop.Done():
 		if ctx.Err() != nil { // the daemon has gone, not this pod
 			return <-ended

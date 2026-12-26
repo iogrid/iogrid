@@ -109,47 +109,6 @@ jobs:
           sh installer/install.sh user-unit >unit/iogridd.service
           XDG_RUNTIME_DIR="$PWD/unit" systemd-analyze --user verify unit/iogridd.service
 
-      - name: JSON Schema lint (manifest.schema.json)
-        run: |
-          # Validates the example manifest against its schema. Smokes the
-          # schema file itself by confirming it loads, and confirms
-          # docs/CI never ship a malformed example.
-          python3 -m pip install --quiet jsonschema==4.23.0
-          python3 - <<'PY'
-          import json, sys
-          from jsonschema import Draft202012Validator
-          with open('installer/auto-update/manifest.schema.json') as f:
-              schema = json.load(f)
-          Draft202012Validator.check_schema(schema)
-          with open('installer/auto-update/manifest.example.json') as f:
-              example = json.load(f)
-          errors = sorted(Draft202012Validator(schema).iter_errors(example), key=lambda e: e.path)
-          if errors:
-              for e in errors:
-                  print('SCHEMA ERROR:', list(e.path), e.message, file=sys.stderr)
-              sys.exit(1)
-          print('manifest.example.json validates against manifest.schema.json')
-          PY
-
-  auto-update-server:
-    name: auto-update manifest server (Go)
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    defaults:
-      run:
-        working-directory: installer/auto-update/server
-    steps:
-      - uses: actions/checkout@v4
-      - name: Setup Go
-        uses: actions/setup-go@v5
-        with:
-          go-version-file: installer/auto-update/server/go.mod
-          cache-dependency-path: installer/auto-update/server/go.sum
-      - name: go vet
-        run: go vet ./...
-      - name: go test
-        run: go test ./...
-
   # The files that are tested, packed and published below are the ones of this job.
   # What a Mac puts into its image for Android orders. The program of a release names this file by its checksum; one that no tag
   # made names none, because there is nothing to fetch.
@@ -224,9 +183,13 @@ jobs:
           CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER: aarch64-linux-gnu-gcc
           VERGEN_GIT_SHA: ${{ github.sha }}    # "iogridd version" says it
           PHONE_SHA256: ${{ needs.phone.outputs.sha256 }}
+          # Whose the packages have to be that this program takes as its own new version. Without
+          # it, it takes none (docs/adr/0012).
+          IOGRID_APPLE_TEAM: ${{ vars.APPLE_TEAM_ID }}
         run: |
           if [ "$GITHUB_REF_TYPE" = tag ]; then
             test -n "$PHONE_SHA256"
+            test -n "$IOGRID_APPLE_TEAM"
             export IOGRID_PHONE_SHA256="$PHONE_SHA256"
             export IOGRID_PHONE_URL="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/iogrid-phone-linux-arm64.tar.gz"
           fi

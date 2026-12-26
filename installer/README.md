@@ -68,8 +68,8 @@ top of [`install.sh`](./install.sh) and [`install.ps1`](./install.ps1).
 | | macOS | Linux | Linux, `IOGRID_VPN=1` | Windows |
 |---|---|---|---|---|
 | Program | `/usr/local/iogrid/iogridd` | `/usr/local/bin/iogridd` | the same | `%ProgramFiles%\iogrid\iogridd.exe` |
-| Service | LaunchDaemons `org.iogrid.daemon`, `org.iogrid.vm-host` and `org.iogrid.tools` | systemd user unit `iogridd` | systemd system unit `iogridd` | service `iogridd` |
-| Runs as | account `_iogrid`, without a password; the third one as root | the person | account `iogrid`, may manage the network | LocalService |
+| Service | LaunchDaemons `org.iogrid.daemon`, `org.iogrid.vm-host`, `org.iogrid.tools` and `org.iogrid.update` | systemd user unit `iogridd` | systemd system unit `iogridd` | service `iogridd` |
+| Runs as | account `_iogrid`, without a password; the last two as root | the person | account `iogrid`, may manage the network | LocalService |
 | State folder | `/private/var/iogrid` | `~/.iogrid` | `/var/lib/iogrid` | `%ProgramData%\iogrid` |
 | Log | `/private/var/log/iogrid/iogridd.log` | `journalctl --user -u iogridd` | `journalctl -u iogridd` | `iogridd.log` in the state folder |
 
@@ -129,6 +129,9 @@ Good to know:
   is root and does nothing until iogridd asks it over its socket; then it runs the part
   `vm-tools` of the `install.sh` that is in the program. It knows three words, `put`,
   `put-with-rosetta` and `remove` ([ADR 0011](../docs/adr/0011-a-mac-joins-without-the-terminal.md)).
+- **New versions on a Mac** come without the installer, too. The service `org.iogrid.update` is root,
+  starts when iogridd wants one, and runs `install.sh update <folder>` of the new, signed program
+  ([auto-update/](./auto-update/README.md)).
 - `iogridd status` says whether the Mac builds, and if not, why: too little space or
   memory, no protection of the network, or an image that is still being made.
 - **`iogridd uninstall`** on a Mac asks for the password and removes its services, the build
@@ -165,7 +168,7 @@ and so does the one that the installer took the identity from.
 | `linux/` | the `.deb` and `.rpm` (`build.sh`, nfpm) |
 | `publish.sh` | puts the files of one version on GitHub |
 | `test/` | `e2e.sh` and `e2e.ps1`: the real installer against a real providers-svc; with stand-ins on Linux: `linux-service.sh` and `mac-service.sh`, the ways on Linux and on a Mac and which account does what, `vm-tools.sh`, what it sets up for iOS builds, and `signed.py`, the way of the signed package through Apple to everybody |
-| `auto-update/` | a plan that does not work yet, see its README |
+| `auto-update/` | how a machine gets a new version without all this |
 | `install-cli.sh` | another program: the VPN command-line tool `iogrid` |
 
 The packages for Windows and Linux install the program and the service and point to

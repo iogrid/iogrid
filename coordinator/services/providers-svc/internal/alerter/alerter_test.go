@@ -15,11 +15,13 @@ import (
 )
 
 // fakeStore is a tiny test-local Store implementation that only fills in
-// the ListProviders surface the alerter uses. Every other method panics
+// what the alerter uses. Every other method is one of no store and panics,
 // so we'd notice immediately if the alerter started leaning on more API.
 type fakeStore struct {
+	store.Store
 	mu        sync.Mutex
 	providers []*store.Provider
+	programs  []store.Program
 }
 
 func (f *fakeStore) ListProviders(_ context.Context, _ store.ListOptions) ([]*store.Provider, string, error) {
@@ -52,55 +54,8 @@ func (f *fakeStore) upsert(p *store.Provider) {
 	f.providers = append(f.providers, &cp)
 }
 
-// Every other Store method panics — the alerter doesn't use them.
-func (f *fakeStore) CreateProvider(context.Context, *store.Provider) error { panic("unused") }
-func (f *fakeStore) UpdateProvider(context.Context, *store.Provider) error { panic("unused") }
-func (f *fakeStore) GetProvider(context.Context, string) (*store.Provider, error) {
-	panic("unused")
-}
-func (f *fakeStore) CountOwnersAt(context.Context, string, time.Time) (int, error) {
-	panic("unused")
-}
-func (f *fakeStore) DeactivateProvider(context.Context, string, string) error { panic("unused") }
-func (f *fakeStore) UpdateLastSeen(context.Context, string, time.Time) error  { panic("unused") }
-func (f *fakeStore) SetBuildTrust(context.Context, string, bool, string, string) (*store.Provider, error) {
-	panic("unused")
-}
-func (f *fakeStore) RemoveProvider(context.Context, string, string) error { panic("unused") }
-func (f *fakeStore) AskForCheck(context.Context, string, string, string) (*store.Provider, error) {
-	panic("unused")
-}
-func (f *fakeStore) SetPrimaryProvider(context.Context, string, string) (*store.Provider, error) {
-	panic("unused")
-}
-func (f *fakeStore) SelectProviderForOwner(context.Context, string) (*store.Provider, error) {
-	panic("unused")
-}
-func (f *fakeStore) IssuePairingToken(context.Context, string, string, time.Duration) (string, error) {
-	panic("unused")
-}
-func (f *fakeStore) Pair(context.Context, string, *store.Provider) error { panic("unused") }
-func (f *fakeStore) PairingOwner(context.Context, string, []byte) (string, error) {
-	panic("unused")
-}
-func (f *fakeStore) GetPairing(context.Context, string, string) (store.PairingToken, error) {
-	panic("unused")
-}
-func (f *fakeStore) GetSchedulingConfig(context.Context, string) (*store.SchedulingConfig, error) {
-	panic("unused")
-}
-func (f *fakeStore) UpdateSchedulingConfig(context.Context, *store.SchedulingConfig) (*store.SchedulingConfig, error) {
-	panic("unused")
-}
-func (f *fakeStore) AppendAuditEvent(context.Context, store.AuditEvent) error { panic("unused") }
-func (f *fakeStore) ListAuditEvents(context.Context, string, store.AuditQuery) ([]store.AuditEvent, string, error) {
-	panic("unused")
-}
-func (f *fakeStore) SubscribeAuditEvents(string) (<-chan store.AuditEvent, func()) { panic("unused") }
-func (f *fakeStore) CreditEarnings(context.Context, store.EarningsEntry) error    { panic("unused") }
-func (f *fakeStore) Earns(context.Context, *store.Provider) (bool, error)         { panic("unused") }
-func (f *fakeStore) SumEarnings(context.Context, string, time.Time, time.Time) (int64, map[string]int64, string, error) {
-	panic("unused")
+func (f *fakeStore) Programs(context.Context, string) ([]store.Program, error) {
+	return f.programs, nil
 }
 
 // newTestAlerter wires an alerter + fakeStore + buffer-backed slog
@@ -283,4 +238,29 @@ func TestAlerter_ManyOwnersUnderOneAddress(t *testing.T) {
 	if scan() {
 		t.Fatalf("a known carrier NAT was told; got:\n%s", buf.String())
 	}
+}
+
+func TestAlerter_VersionsThatDoNotArrive(t *testing.T) {
+	now := time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)
+	a, st, buf := newTestAlerter(t, now)
+	see := func(when, state string, since time.Time, want string) {
+		t.Helper()
+		st.programs = []store.Program{{ProviderID: "p1", ChangedAt: since, Word: store.ProgramWord{Version: "0.1.7", State: state, Wanted: "0.1.8", Why: "because"}}}
+		buf.Reset()
+		a.scanOnce(context.Background())
+		for _, event := range []string{"provider.update_waits", "provider.update_failed"} {
+			if got := containsEvent(buf, event); got != (event == want) {
+				t.Errorf("%s: %s: %v", when, event, got)
+			}
+		}
+	}
+	day := now.Add(-25 * time.Hour)
+	see("it fetches", "fetching", day, "")
+	see("a customer is here", "waiting", now.Add(-23*time.Hour), "")
+	see("he stays for a day", "waiting", day, "provider.update_waits")
+	see("and longer", "waiting", day, "")
+	see("it does not run", "failed", now, "provider.update_failed")
+	see("still not", "failed", now, "")
+	see("it is back", "current", now, "")
+	see("the next one does not either", "failed", now, "provider.update_failed")
 }

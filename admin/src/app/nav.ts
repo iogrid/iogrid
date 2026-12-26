@@ -14,6 +14,7 @@ import type { AdminNavItem } from "@/components/layout/admin-shell";
 export const ADMIN_NAV: AdminNavItem[] = [
   { href: "/", label: "Overview" },
   { href: "/providers", label: "Providers" },
+  { href: "/versions", label: "Versions" },
   { href: "/credit", label: "Credit" },
   { href: "/abuse", label: "Abuse rules" },
 ];

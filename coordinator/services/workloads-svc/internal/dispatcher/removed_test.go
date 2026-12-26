@@ -148,3 +148,71 @@ func TestDrop_NoNewTraffic(t *testing.T) {
 	}
 	d.UnregisterConn(home) // what its handler does at the end
 }
+
+func (e *buildEnv) mustHave(mac string, cut bool) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.trusted[mac] = Trust{MustHave: "0.1.8", Cut: cut}
+}
+
+// Without the version that it has to have a Mac gets nothing, whatever its program says.
+func TestMustHave_NothingNew(t *testing.T) {
+	e := newBuildEnv(t)
+	d := e.replica()
+	two := newMac("mac-1")
+	two.MaxBuilds, d.BuildsPerMac = 2, 2
+	runs, begins := e.submit(d), e.submit(d)
+	for _, h := range e.poll(d, two) {
+		if h.Build.ID == runs.ID {
+			e.report(d, h.Attempt, store.StatusRunning)
+		}
+	}
+	later := e.submit(d)
+	e.mustHave("mac-1", false)
+	e.nothing(d, "mac-1")
+	e.want(runs, store.StatusRunning) // its customer is not cut off
+	if w := e.want(begins, store.StatusQueued); w.GivenBack != 0 {
+		t.Errorf("the one that has not begun: %+v", w)
+	}
+	if _, why, err := d.Waiting(bg, later); err != nil || !strings.Contains(why, "being prepared") {
+		t.Errorf("a customer reads %q, %v", why, err)
+	}
+	e.take(d, "mac-2", begins)
+
+	// At once: then also what runs goes to another Mac.
+	e.mustHave("mac-1", true)
+	e.nothing(d, "mac-1")
+	if w := e.want(runs, store.StatusQueued); w.GivenBack != 1 {
+		t.Errorf("the one that ran: %+v", w)
+	}
+}
+
+func TestCheck_AStreamWithNothingNew(t *testing.T) {
+	e := newBuildEnv(t)
+	d := e.replica()
+	home := &Connection{ProviderID: "mac-1"}
+	d.Register(home)
+	see := func(when string, stays, candidate bool) {
+		t.Helper()
+		if got := d.Check(bg, home); got != stays {
+			t.Errorf("%s: it stays: %v", when, got)
+		}
+		if got := len(d.SnapshotAll()) == 1; got != candidate {
+			t.Errorf("%s: it gets new traffic: %v", when, got)
+		}
+	}
+	see("as always", true, true)
+	e.mustHave("mac-1", false)
+	see("it needs a version", true, false)
+	if d.ConnectionByProviderID("mac-1") != home {
+		t.Error("its open tunnels have no way back")
+	}
+	if stays, takesNew := d.Allowed(bg, "mac-1"); !stays || takesNew {
+		t.Errorf("a new stream: %v %v", stays, takesNew)
+	}
+	e.trustErr = errors.New("away")
+	see("nobody can say it", true, false)
+	e.trustErr = nil
+	e.mustHave("mac-1", true)
+	see("at once", false, false)
+}
