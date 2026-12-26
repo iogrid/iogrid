@@ -44,7 +44,7 @@ func TestPairDaemon_PopulatesGeoFromXFF(t *testing.T) {
 	h := NewRegistrationHandler(store.NewInMemory(), c, stub, nil)
 
 	ctx := context.Background()
-	tok, _ := h.Store.IssuePairingToken(ctx, "11111111-1111-1111-1111-111111111111", 0)
+	tok, _ := h.Store.IssuePairingToken(ctx, "11111111-1111-1111-1111-111111111111", "", 0)
 	req := connect.NewRequest(&providersv1.PairDaemonRequest{
 		PairingToken:    tok,
 		DaemonPublicKey: newDaemonPubKey(t),
@@ -86,7 +86,7 @@ func TestPairDaemon_NoopLookuperLeavesGeoBlank(t *testing.T) {
 	// newTestHandler passes a nil Lookuper which the constructor swaps
 	// for NoopLookuper.
 	ctx := context.Background()
-	tok, _ := h.Store.IssuePairingToken(ctx, "22222222-2222-2222-2222-222222222222", 0)
+	tok, _ := h.Store.IssuePairingToken(ctx, "22222222-2222-2222-2222-222222222222", "", 0)
 	req := connect.NewRequest(&providersv1.PairDaemonRequest{
 		PairingToken:    tok,
 		DaemonPublicKey: newDaemonPubKey(t),
@@ -126,7 +126,7 @@ func TestPairDaemonREST_InventedAddressesAreOneClient(t *testing.T) {
 	key := base64.StdEncoding.EncodeToString(newDaemonPubKey(t))
 	for i := range 10 {
 		invented := fmt.Sprintf("198.51.100.%d", i)
-		tok, _ := h.Store.IssuePairingToken(context.Background(), "44444444-4444-4444-4444-444444444444", 0)
+		tok, _ := h.Store.IssuePairingToken(context.Background(), "44444444-4444-4444-4444-444444444444", "", 0)
 		r := httptest.NewRequest("POST", "/api/v1/providers/pair", strings.NewReader(
 			`{"pairing_token":"`+tok+`","daemon_public_key_b64":"`+key+`","display_name":"laptop"}`))
 		r.Header.Set("Forwarded", "for="+invented)
@@ -165,7 +165,7 @@ func TestPairDaemonREST_ForwardsXFF(t *testing.T) {
 	h := NewRegistrationHandler(store.NewInMemory(), c, stub, nil)
 
 	ctx := context.Background()
-	tok, _ := h.Store.IssuePairingToken(ctx, "33333333-3333-3333-3333-333333333333", 0)
+	tok, _ := h.Store.IssuePairingToken(ctx, "33333333-3333-3333-3333-333333333333", "", 0)
 
 	// CSR built from the helper used by other rest_pair tests.
 	pubKey := newDaemonPubKey(t)

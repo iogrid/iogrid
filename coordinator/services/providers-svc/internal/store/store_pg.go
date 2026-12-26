@@ -591,7 +591,7 @@ func (p *pgStore) DeactivateProvider(ctx context.Context, idStr, reason string) 
 
 // --- pairing tokens --------------------------------------------------------
 
-func (p *pgStore) IssuePairingToken(ctx context.Context, ownerUserID string, ttl time.Duration) (string, error) {
+func (p *pgStore) IssuePairingToken(ctx context.Context, ownerUserID, label string, ttl time.Duration) (string, error) {
 	owner, err := parseUUID("ownerUserID", ownerUserID)
 	if err != nil {
 		return "", err
@@ -599,7 +599,7 @@ func (p *pgStore) IssuePairingToken(ctx context.Context, ownerUserID string, ttl
 	if ttl == 0 {
 		ttl = 15 * time.Minute
 	}
-	tok := newPairingToken()
+	tok := newPairingToken(label)
 	now := time.Now().UTC()
 	_, err = p.pool.Exec(ctx, `
 		INSERT INTO pairing_tokens (token, owner_user_id, issued_at, expires_at)

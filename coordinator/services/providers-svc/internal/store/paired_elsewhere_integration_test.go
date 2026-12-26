@@ -19,7 +19,7 @@ type contract struct {
 
 func (a contract) token(owner string) string {
 	a.Helper()
-	tok, err := a.s.IssuePairingToken(context.Background(), owner, time.Minute)
+	tok, err := a.s.IssuePairingToken(context.Background(), owner, "", time.Minute)
 	if err != nil {
 		a.Fatal(err)
 	}

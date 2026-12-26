@@ -27,6 +27,11 @@ const otherUserID = "99999999-9999-4999-8999-999999999999"
 // returns the answer, what providers-svc was asked, and everything logged.
 func issuePairing(t *testing.T, userID string, answer error) (*httptest.ResponseRecorder, []*providersv1.IssuePairingTokenRequest, string) {
 	t.Helper()
+	return issuePairingWith(t, userID, `{"owner_user_id":{"value":"`+otherUserID+`"},"ttl_seconds":3600}`, answer)
+}
+
+func issuePairingWith(t *testing.T, userID, body string, answer error) (*httptest.ResponseRecorder, []*providersv1.IssuePairingTokenRequest, string) {
+	t.Helper()
 	var (
 		asked []*providersv1.IssuePairingTokenRequest
 		log   bytes.Buffer
@@ -47,9 +52,9 @@ func issuePairing(t *testing.T, userID string, answer error) (*httptest.Response
 	api.Logger = slog.New(slog.NewTextHandler(&log, &slog.HandlerOptions{Level: slog.LevelDebug}))
 
 	r := httptest.NewRequest(http.MethodPost, "/api/v1/provide/pairing-tokens?owner_user_id="+otherUserID,
-		strings.NewReader(`{"owner_user_id":{"value":"`+otherUserID+`"},"ttl_seconds":3600}`))
+		strings.NewReader(body))
 	if userID != "" {
-		c := &auth.Claims{}
+		c := &auth.Claims{PrimaryEmail: "alice@example.com"}
 		c.Subject = userID
 		r = r.WithContext(withClaimsForTest(r.Context(), c))
 	}
@@ -82,6 +87,39 @@ func TestIssuePairingToken_ForTheSignedInUserOnly(t *testing.T) {
 	}
 	if !strings.Contains(log, fakeUserID) || strings.Contains(log, "the-token") {
 		t.Errorf("the log must name the owner and not the token: %s", log)
+	}
+}
+
+// The page says which account it has shown. Another one gets no token.
+func TestIssuePairingToken_OnlyForTheAccountOnThePage(t *testing.T) {
+	for body, want := range map[string]int{
+		"":                                http.StatusCreated,
+		"{}":                              http.StatusCreated,
+		`{"account":"alice@example.com"}`: http.StatusCreated,
+		`{"account":"Alice@Example.com"}`: http.StatusCreated,
+		`{"account":"bob@example.com"}`:   http.StatusConflict,
+		`{"account":`:                     http.StatusBadRequest,
+	} {
+		w, asked, _ := issuePairingWith(t, fakeUserID, body, nil)
+		if w.Code != want || (len(asked) == 1) != (want == http.StatusCreated) {
+			t.Errorf("%s: %d after %d calls: %s", body, w.Code, len(asked), w.Body)
+		}
+		if want == http.StatusConflict && (!strings.Contains(w.Body.String(), "another_account") || strings.Contains(w.Body.String(), "alice")) {
+			t.Errorf("%s: %s", body, w.Body)
+		}
+		for _, req := range asked {
+			if req.GetOwnerLabel() != "al…@example.com" {
+				t.Errorf("the machine will show %q", req.GetOwnerLabel())
+			}
+		}
+	}
+	for mail, want := range map[string]string{
+		"": "", "none": "", "@example.com": "", "bob@example.com": "b…@example.com", "ümit@example.com": "üm…@example.com",
+		"alice@" + strings.Repeat("x", 100) + ".com": "",
+	} {
+		if got := ownerLabel(mail); got != want {
+			t.Errorf("%q is shown as %q", mail, got)
+		}
 	}
 }
 
