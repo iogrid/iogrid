@@ -49,14 +49,14 @@ func Copy(ctx context.Context, from []Part, to string, still func(func(context.C
 		}
 		defer func() { _ = places[i].root.Close() }()
 		copied = append(copied, as)
-		if had[i], _, err = places[i].copy(ctx, part, nil, time.Time{}); err != nil {
+		if had[i], _, err = places[i].copy(ctx, part, nil, time.Time{}, false); err != nil {
 			return nil, 0, err
 		}
 	}
-	again := func(ctx context.Context) error {
+	again := func(ctx context.Context, stands bool) error {
 		left = 0
 		for i, part := range from {
-			has, n, err := places[i].again(ctx, part, had[i], since)
+			has, n, err := places[i].again(ctx, part, had[i], since, stands)
 			if err != nil {
 				return err
 			}
@@ -67,12 +67,12 @@ func Copy(ctx context.Context, from []Part, to string, still func(func(context.C
 	}
 	if !tells { // all is read once more at the standstill: it has to be in the memory of this machine by then, and little of it new
 		next := time.Now().Add(-time.Second)
-		if err := again(ctx); err != nil {
+		if err := again(ctx, false); err != nil {
 			return nil, 0, err
 		}
 		since = next
 	}
-	if err := still(again); err != nil {
+	if err := still(func(ctx context.Context) error { return again(ctx, true) }); err != nil {
 		return nil, 0, err
 	}
 	for _, p := range places {
@@ -84,14 +84,14 @@ func Copy(ctx context.Context, from []Part, to string, still func(func(context.C
 }
 
 // again makes a copy that is there the same as the part is now.
-func (p *place) again(ctx context.Context, from Part, had map[string]mark, since time.Time) (has map[string]mark, left int, err error) {
+func (p *place) again(ctx context.Context, from Part, had map[string]mark, since time.Time, stands bool) (has map[string]mark, left int, err error) {
 	p.folders, p.links = nil, nil
 	if !tells {
 		if err := p.compare(ctx, from, had); err != nil {
 			return nil, 0, err
 		}
 	}
-	has, left, err = p.copy(ctx, from, had, since)
+	has, left, err = p.copy(ctx, from, had, since, stands)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -127,8 +127,10 @@ func roomFor(ctx context.Context, parts []Part, to string) error {
 	return room(to, bytes)
 }
 
-// copy goes through the part once. What stands in had, is the same file and has not changed since then, is there already.
-func (p *place) copy(ctx context.Context, from Part, had map[string]mark, since time.Time) (has map[string]mark, left int, err error) {
+// copy goes through the part once. What stands in had, is the same file and has not changed since then, is there already. As long as the phone
+// does not stand still its apps take files away and swap them (iOS writes nearly each file so): what is gone when we get to it is left to
+// the next time. When it stands nothing goes any more, so then that is a fault.
+func (p *place) copy(ctx context.Context, from Part, had map[string]mark, since time.Time, stands bool) (has map[string]mark, left int, err error) {
 	w, err := newWalk(from)
 	if err != nil {
 		return nil, 0, err
@@ -148,8 +150,11 @@ func (p *place) copy(ctx context.Context, from Part, had map[string]mark, since 
 			return nil
 		}
 		h, f, err := t.load()
-		if errors.Is(err, errNotTaken) || had == nil && isGone(err) {
-			return nil // the second time sees what is there instead
+		if !stands && isGone(err) && folder {
+			return fs.SkipDir // it may be there again by now, and what is in it has no place without it
+		}
+		if errors.Is(err, errNotTaken) || !stands && isGone(err) {
+			return nil // the next time sees what is there instead
 		}
 		if err != nil {
 			return err
