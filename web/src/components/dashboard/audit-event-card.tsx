@@ -189,7 +189,9 @@ function machineSentence(md: Record<string, string>): string {
   if (to === undefined) return "It has reported a change.";
   if (to === "ACTIVE") return "None of its limits is reached.";
   if (to in LIMITS) return `${LIMITS[to]}. That does not hold back builds and phones.`;
-  return "It was paused on the machine itself.";
+  if (to === "PAUSED_OPERATIONS") return "You paused it on the website.";
+  // Programs until 0.1.7 send the same for both pauses.
+  return "It was paused, on the website or at the machine itself.";
 }
 
 function SchedulerTransitionBody({ event }: { event: AuditEvent }) {

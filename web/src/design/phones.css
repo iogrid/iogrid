@@ -5,25 +5,6 @@
  */
 
 :where(.io) {
-  /* one thing is decided here: on a mobile its button stands at the bottom, always in sight */
-  .decide {
-    margin-top: 1.25rem;
-  }
-  .decide .dl {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: space-between;
-    gap: 0 16px;
-    margin-bottom: 0.625rem;
-    font-size: 0.9688rem;
-  }
-  .decide .dl b {
-    font-weight: 600;
-  }
-  .decide .btn {
-    width: 100%;
-  }
-
   /* my phones */
   .few {
     display: grid;
@@ -127,8 +108,12 @@
   .npr > * {
     min-width: 0;
   }
-  .npr .decide {
-    margin-top: 0.25rem;
+  /* What decides is in balance.css. Here a computer says too what he has and what it costs. */
+  .npr .decide .dl {
+    display: flex;
+  }
+  .npr .decide .btn {
+    width: 100%;
   }
   .kinds {
     display: flex;
@@ -667,21 +652,13 @@
     }
   }
 
+  @media (min-width: 861px) {
+    .npr .decide {
+      margin-top: 0.25rem;
+    }
+  }
+
   @media (max-width: 860px) {
-    .decide {
-      position: fixed;
-      z-index: 20;
-      left: 0;
-      right: 0;
-      bottom: 0;
-      margin: 0;
-      padding: 0.6875rem 1.25rem calc(0.75rem + env(safe-area-inset-bottom));
-      background: var(--bg, var(--paper));
-      border-top: 1px solid var(--line);
-    }
-    .has-decide {
-      padding-bottom: 9rem;
-    }
     .phones {
       gap: 1.625rem 0.875rem;
       margin-top: 1.5rem;
@@ -872,13 +849,6 @@
 /* The line at the top, over the dark of an open phone. */
 body:has(#page > .head.night.on) .top {
   color: #FFFFFF;
-}
-
-/* The bar and the foot make room for the one button. */
-@media (max-width: 860px) {
-  body:has(.decide) :is(.bar, .foot) {
-    display: none;
-  }
 }
 
 /* Around the picture is the colour of the page, where that has columns: nothing is left beside it. */

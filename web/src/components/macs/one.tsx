@@ -8,6 +8,7 @@ import {
   Button, ButtonLink, Details, Foot, Head, PLACES, Progress, Rate, Receipt, Row, Rows, Section, short, signed, Steps, useSay, type Fact,
 } from "@/design";
 import { formatBytes } from "@/lib/format";
+import type { Step } from "@/lib/getting-ready";
 import type { HomeMac } from "@/lib/home/answer";
 import { earns, inTrouble, kind, macSays, never, onThatDay, shareOf } from "@/lib/home/macs";
 import { ofMac, useRan } from "@/lib/home/ran";
@@ -19,7 +20,9 @@ import { May } from "./may";
 import { Headline, PauseButton, Picture, Question } from "./parts";
 import { ByItself, NewVersion } from "./update";
 
-const STEPS = ["Connected", "It gets ready", "ioGrid looks at it, a day at most", "It earns"];
+/** What is done stands before what it does now. */
+const steps = (looked: boolean) =>
+  looked ? ["Connected", "ioGrid has looked at it", "It gets ready", "It earns"] : ["Connected", "It gets ready", "ioGrid looks at it, a day at most", "It earns"];
 
 /** One Mac: what it does now, what it earned, what it may do, and all that its owner can do with it from any device. */
 export function OneMac({ mac, pauses, switches, others }: { mac: HomeMac; pauses: Pauses; switches: boolean; others: boolean }) {
@@ -29,6 +32,7 @@ export function OneMac({ mac, pauses, switches, others }: { mac: HomeMac; pauses
   const brought = shareOf(mac.now, earnings?.share);
   const ask = canAsk(mac);
   const fresh = mac.state === "prepares" || mac.state === "checked";
+  const looked = !!mac.about.check?.checked;
   return (
     <main id="page" tabIndex={-1} className="io has-bar outline-none">
       <Head
@@ -42,8 +46,8 @@ export function OneMac({ mac, pauses, switches, others }: { mac: HomeMac; pauses
         <p className="what" role="status">
           {says.text}
         </p>
-        {mac.doing ? <Doing mac={mac} /> : null}
-        {fresh ? <Steps steps={STEPS} now={mac.state === "prepares" ? 1 : 2} /> : null}
+        {mac.doing ? <Doing name={mac.name} {...mac.doing} /> : null}
+        {fresh && !(mac.state === "prepares" && mac.adds) ? <Steps steps={steps(looked)} now={mac.state === "prepares" && !looked ? 1 : 2} /> : null}
         {mac.state === "checked" && ask ? (
           <AskUs mac={mac} switches={switches} again={again} />
         ) : (
@@ -79,16 +83,15 @@ export function OneMac({ mac, pauses, switches, others }: { mac: HomeMac; pauses
   );
 }
 
-/** What it does while it gets ready, in its own words. Some of its steps say how far they are. */
-function Doing({ mac }: { mac: HomeMac }) {
-  const text = mac.doing ?? "";
-  const percent = Number(/(\d{1,3})\s?%/.exec(text)?.[1] ?? NaN);
+/** What it does while it gets ready. Some of its steps say how far they are. */
+function Doing({ name, text, percent }: Step & { name: string }) {
   return (
     <div className="mt-4">
       <p>
         Now: <b>{text}</b>
+        {percent === undefined ? null : `, ${percent} %`}
       </p>
-      {percent <= 100 ? <Progress label={`${mac.name} gets ready, this step`} value={percent} /> : null}
+      <Progress label={`${name} gets ready, this step`} value={percent} />
     </div>
   );
 }

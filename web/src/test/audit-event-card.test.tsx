@@ -91,8 +91,8 @@ describe("AuditEventCard", () => {
         { to: `${states}PAUSED_BANDWIDTH_CAP` },
       ],
       ["Somebody uses it. That does not hold back builds and phones.", { to: `${states}PAUSED_USER_ACTIVE` }],
-      // The enum has no value for the pause of the owner.
-      ["It was paused on the machine itself.", { to: `${states}UNSPECIFIED` }],
+      ["It was paused, on the website or at the machine itself.", { to: `${states}UNSPECIFIED` }],
+      ["You paused it on the website.", { to: `${states}PAUSED_OPERATIONS` }],
       ["It has reported a change.", undefined],
     ])("says in plain words what happened to the machine: %s", (words, metadata) => {
       const { container } = render(

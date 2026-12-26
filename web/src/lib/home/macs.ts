@@ -116,7 +116,7 @@ export function macSays(m: HomeMac): Says {
     case "works":
       return works(m);
     case "waits":
-      return { is: "is ready.", text: `Nobody needs it right now. It starts by itself.${m.space ? " The iPhone waits for more room." : ""}`, short: "is ready" };
+      return { is: "is ready.", text: `Nobody needs it right now. It starts by itself.${m.space ? " The iPhone waits for more room." : ""}${m.adds ? " Android is being made ready." : ""}`, short: "is ready" };
     case "paused":
       return paused(m);
     case "silent":
@@ -132,8 +132,12 @@ export function macSays(m: HomeMac): Says {
         text: `Its disk is nearly full: ${m.space?.free} GB are free, and it needs ${m.space?.needed}. It takes nothing new until there is more, then it goes on by itself.`,
         short: "needs room",
       };
-    case "prepares":
-      return { is: "is getting ready.", text: "That takes an hour or more. Leave it switched on and awake. You can close this page.", short: "gets ready" };
+    case "prepares": {
+      const it = "Leave it switched on and awake. You can close this page.";
+      return m.adds
+        ? { is: "sets up more.", text: `What it could do before is ready. Nothing new comes to it until this is done, in ten minutes or more. ${it}`, short: "sets up more" }
+        : { is: "is getting ready.", text: `That takes ${m.about.does.iphone ? "an hour" : "ten minutes"} or more. ${it}`, short: "gets ready" };
+    }
     case "changes":
       return { is: "is changing over.", text: m.why ?? "", short: "changes over" };
     case "checked":
@@ -149,8 +153,12 @@ export function macSays(m: HomeMac): Says {
       };
     case "old":
       return { is: "needs its new version.", text: `It takes no work until it has version ${m.why ?? "that we ask for"}.`, step: "See more", short: "needs an update" };
-    case "refused":
-      return { is: "cannot work right now.", text: `It says: ${sentence(m.why ?? "")} It tries again by itself.`, short: "not now" };
+    case "refused": {
+      // What went wrong is a line of a tool here.
+      const again = /; the next try is at (.+)$/s.exec(m.why ?? "")?.[1];
+      const text = again ? `Something went wrong while it got ready. It tries again at ${again}, by its own clock.` : `It says: ${sentence(m.why ?? "")} It tries again by itself.`;
+      return { is: "cannot work right now.", text, short: "not now" };
+    }
     case "stopped":
       return { is: "takes no work.", text: "ioGrid has stopped it. Write to us at support@iogrid.org.", short: "is stopped" };
     case "small":

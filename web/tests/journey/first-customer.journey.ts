@@ -12,6 +12,7 @@ import {
   type Browser,
   type BrowserContext,
   expect,
+  type Locator,
   type Page,
   test,
 } from "@playwright/test";
@@ -547,8 +548,11 @@ test("an administrator on the list signs in to admin, nobody else", async () => 
 });
 
 const billingPage = () => `${grid.webUrl}/balance`;
-/** The newest line of the balance, and the first order that is not in it. */
-const newest = (page: Page) => page.getByTestId("line").first();
+const buyPage = () => `${grid.webUrl}/balance/buy`;
+const sendPage = () => `${grid.webUrl}/balance/send`;
+/** What came and went, without the head of the list. The newest line, and the first order that is not in it. */
+const lines = (page: Page) => page.getByTestId("history").locator("li.led:not(.hd)");
+const newest = (page: Page) => lines(page).first();
 const newestOrder = (page: Page) => page.getByTestId("top-up").first();
 /** What the ledger says that this workspace can use, in GRID. Before its first entry it has no account: 0. */
 const credit = (workspace: string) =>
@@ -563,7 +567,7 @@ const credit = (workspace: string) =>
 
 /** Orders on the page and returns the payment, on the page of Ping. */
 async function order(page: Page, units: number) {
-  await page.goto(billingPage());
+  await page.goto(buyPage());
   await page.getByLabel(/How many GRID/).fill(String(units));
   await page.keyboard.press("Enter");
   await page.waitForURL(`${grid.ping.url}/pay/*`);
@@ -605,7 +609,8 @@ async function runs(id: string, workspace: string, milliseconds: number) {
   });
 }
 
-const MONEY = ["[data-testid=balance]", "[data-testid=buy-tokens]", "[data-testid=history]"];
+const MONEY = ["[data-testid=balance]", "[data-testid=history]"];
+const BUYS = ["[data-testid=buy-tokens]"];
 
 /** On a phone nothing is wider than the page, and the page has the whole screen: the menu stands above it. */
 async function fitsAPhone(page: Page) {
@@ -628,10 +633,11 @@ async function accessible(page: Page, include: string[], schemes: ("light" | "da
   for (const colorScheme of schemes) {
     await page.emulateMedia({ colorScheme });
     await expect(page.locator("html.dark")).toHaveCount(colorScheme === "dark" ? 1 : 0);
-    // A button fades from one scheme to the other. Halfway its colours are nobody's.
-    await page.evaluate(() =>
-      Promise.allSettled(document.getAnimations().filter((a) => a instanceof CSSTransition).map((a) => a.finished)),
-    );
+    // A button fades from one scheme to the other. Halfway its colours are nobody's. It is asked how far each one is:
+    // the promise `finished` never comes for what lies in a closed `details`, because the browser draws nothing there.
+    const fading = () =>
+      document.getAnimations().filter((a) => a instanceof CSSTransition && a.playState === "running").length;
+    await expect.poll(() => page.evaluate(fading)).toBe(0);
     const axe = new AxeBuilder({ page });
     for (const part of include) axe.include(part);
     const { violations } = await axe
@@ -652,32 +658,32 @@ test("an owner buys tokens through Ping, and a build uses them", async () => {
   await page.goto(billingPage());
   const balance = page.getByTestId("available");
   const returned = page.getByTestId("returned");
-  await expect(balance).toHaveText("12.5 GRID");
+  await expect(balance).toHaveText("12.5");
+  await expect(page.getByTestId("balance")).toContainText("Test money: it pays here, and is not real money yet.");
+  await forCustomers(page, MONEY);
+  await page.getByTestId("balance").getByRole("link", { name: "Buy GRID" }).click();
   const buy = page.getByTestId("buy-tokens");
-  // Four amounts with their price, one of them suggested, and none chosen for him.
-  await expect(buy.getByRole("button", { name: /GRID \$/ })).toHaveText([
-    "50 GRID $4.00",
-    "100 GRID $8.00",
-    "250 GRID $20.00, suggested",
-    "500 GRID $40.00",
-  ]);
-  await expect(buy.locator("[aria-pressed=true]")).toHaveCount(0);
-  await expect(page.getByLabel(/How many GRID/)).toHaveValue("");
-  await forCustomers(page, MONEY);
-  await buy.getByRole("button", { name: /^250 GRID/ }).click();
-  await expect(buy).toContainText("250 GRID for $20.00");
-  await expect(buy).toContainText("This is a test: no real money moves.");
-  await forCustomers(page, MONEY);
+  // The number that most people take stands there with its price, and four are one press away.
+  await expect(page.getByLabel(/How many GRID/)).toHaveValue("100");
+  await expect(page.locator("#tokens-sum")).toHaveText("$8.00");
+  await expect(buy.locator("[aria-pressed]")).toHaveText(["25", "50", "100", "250"]);
+  await expect(buy.locator("[aria-pressed=true]")).toHaveText("100");
+  await forCustomers(page, BUYS);
+  await buy.getByRole("button", { name: "250 GRID", exact: true }).click();
+  await expect(page.locator("#tokens-sum")).toHaveText("$20.00");
+  await expect(buy).toContainText("Then you have 262.5 GRID");
+  await expect(buy).toContainText("Today it is a test: no real money moves.");
+  await forCustomers(page, BUYS);
 
   // A wrong number has its sentence while he types, and a thousand is one however he writes it.
   const units = page.getByLabel(/How many GRID/);
   for (const wrong of ["0", "abc", "1.5", "99999999"]) {
     await units.fill(wrong);
     await expect(units).toHaveAttribute("aria-invalid", "true");
-    await expect(page.locator("#tokens-error")).not.toBeEmpty();
-    await expect(page.locator("#tokens-sum")).toBeEmpty();
+    await expect(page.locator("#tokens-sum")).toHaveText(/^(Write a number|From 10 GRID on|1,000 GRID at a time)/);
+    await expect(buy.getByRole("button", { name: /^Pay/ })).toHaveText("Pay");
   }
-  await forCustomers(page, MONEY);
+  await forCustomers(page, BUYS);
   for (const thousand of ["1,000", "1 000", "1000"]) {
     await units.fill(thousand);
     await expect(page.getByRole("button", { name: "Pay $80.00" })).toBeEnabled();
@@ -686,9 +692,8 @@ test("an owner buys tokens through Ping, and a build uses them", async () => {
   await units.fill("200");
 
   // The page of Ping names the balance as it stands here, so he sees that he pays for his own.
-  const sign = (await page.getByTestId("sign").innerText()).trim();
-  expect(sign).toBe(`ioGrid balance ${`${ws.slice(0, 4)}-${ws.slice(4, 8)}`.toUpperCase()}`);
-  await expect(buy).toContainText(`Ping's page will say: ${sign}.`);
+  const sign = `ioGrid balance ${`${ws.slice(0, 4)}-${ws.slice(4, 8)}`.toUpperCase()}`;
+  await expect(buy).toContainText(`Its page says: ${sign}.`);
   await page.getByRole("button", { name: "Pay $16.00" }).click();
   await page.waitForURL(`${grid.ping.url}/pay/*`);
   await expect(page.getByText(`from ${sign}`)).toBeVisible();
@@ -701,22 +706,24 @@ test("an owner buys tokens through Ping, and a build uses them", async () => {
   await expect(returned).toHaveAttribute("data-state", "waiting");
   await expect(returned).not.toContainText("being confirmed");
   await expect(returned.getByRole("progressbar", { name: "Time left to pay" })).toBeVisible();
-  await expect(balance).toHaveText("12.5 GRID");
+  await expect(balance).toHaveText("12.5");
   expect(await credit(ws)).toBe(12.5);
   await forCustomers(page, ["[data-testid=returned]"]);
 
   // He pays the same one after all: one purchase, and its tokens once.
   await returned.getByRole("link", { name: "Continue to the payment" }).click();
   await page.getByRole("button", { name: "Pay", exact: true }).click();
-  await expect(returned).toContainText("200 GRID were added. You have 212.5 GRID.");
+  await expect(returned.getByRole("heading", { name: "200 GRID are here." })).toBeVisible();
+  await expect(returned).toContainText("You have 212.5 GRID.");
   const back = new URL(page.url());
   expect([...back.searchParams.keys()].sort()).toEqual(["payment", "topup", "workspace"]);
-  await expect(balance).toHaveText("212.5 GRID");
+  await expect(balance).toHaveText("212.5");
   await expect(returned).toContainText("It was a test payment: nobody was charged.");
   await expect(returned.getByRole("link", { name: "Open a phone" })).toHaveAttribute("href", `/phones?workspace=${ws}`);
   await expect(page.getByTestId("top-up")).toHaveCount(0);
-  await expect(page.getByTestId("line").filter({ hasText: "Tokens bought" })).toHaveCount(1);
-  await expect(newest(page)).toContainText("Tokens bought with a test payment for $16.00");
+  await expect(lines(page).filter({ hasText: "Bought" })).toHaveCount(1);
+  await expect(newest(page)).toContainText("16.00 dollars, paid with Ping.");
+  await expect(newest(page)).toContainText("+200");
   expect(await credit(ws)).toBe(212.5);
   await forCustomers(page, ["[data-testid=returned]", ...MONEY]);
 
@@ -725,22 +732,23 @@ test("an owner buys tokens through Ping, and a build uses them", async () => {
   const id = crypto.randomUUID().replaceAll("-", "");
   await build(id, "", { workspace_id: ws, api_key: "the first key", timeout_secs: 3600, platform: "ios" });
   await page.goto(billingPage());
-  await expect(balance).toHaveText("212.5 GRID");
+  await expect(balance).toHaveText("212.5");
   await expect(page.getByTestId("held")).toContainText("30 GRID");
   await runs(id, ws, 5 * 60_000 - 15_000);
   await page.reload();
-  await expect(balance).toHaveText("210 GRID");
+  await expect(balance).toHaveText("210");
   await expect(page.getByTestId("held")).toContainText("27.5 GRID");
-  await expect(balance).toHaveText("209.5 GRID", { timeout: 60_000 });
+  await expect(balance).toHaveText("209.5", { timeout: 60_000 });
   await expect(page.getByTestId("held")).toContainText("27 GRID");
-  await expect(page.getByTestId("runs")).toContainText(/^Build, runs since .*6 minutes so far/);
-  await expect(page.getByTestId("runs")).toContainText("−3 GRID");
+  await expect(newest(page)).toContainText("An app");
+  await expect(newest(page)).toContainText("Being built for 6 minutes so far.");
+  await expect(newest(page)).toContainText("−3");
   await forCustomers(page, MONEY);
 
   // Without the service that knows what runs, the page says that these minutes are missing.
   await grid.builds.stop();
   await page.reload();
-  await expect(balance).toHaveText("212.5 GRID");
+  await expect(balance).toHaveText("212.5");
   await expect(page.getByTestId("held")).toContainText("Its minutes are not taken off yet");
   await grid.builds.start();
 
@@ -754,11 +762,17 @@ test("an owner buys tokens through Ping, and a build uses them", async () => {
   });
   await inside("builds", (sql) => sql`DELETE FROM build_gateway_builds WHERE id = ${id}`);
   await page.reload();
-  await expect(balance).toHaveText("207.5 GRID");
+  await expect(balance).toHaveText("207.5");
   await expect(page.getByTestId("held")).toHaveCount(0);
-  await expect(page.getByTestId("line").first()).toContainText("Build, 10 minutes");
-  await expect(page.getByTestId("line").first()).toContainText("5 GRID");
+  await expect(newest(page)).toContainText("Built for 10 minutes.");
+  await expect(newest(page)).toContainText("−5");
   await forCustomers(page, MONEY);
+
+  // What he has bought has a receipt, and it says what he has paid.
+  await lines(page).filter({ hasText: "Bought" }).getByRole("link", { name: "receipt" }).click();
+  await expect(page.getByTestId("receipt")).toContainText("200 GRID");
+  await expect(page.getByTestId("receipt")).toContainText("16.00 dollars");
+  await forCustomers(page, ["[data-testid=receipt]"]);
 });
 
 test("each end of a payment has its sentence, and is counted once", async () => {
@@ -771,7 +785,7 @@ test("each end of a payment has its sentence, and is counted once", async () => 
   await expect(returned).toHaveAttribute("data-state", "checking");
   expect(await credit(ws)).toBe(207.5);
   await at(payment, "clear");
-  await expect(returned).toContainText("10 GRID were added", { timeout: 20_000 });
+  await expect(returned).toContainText("10 GRID are here.", { timeout: 20_000 });
   expect(await credit(ws)).toBe(217.5);
 
   // He pays and closes the page.
@@ -786,8 +800,8 @@ test("each end of a payment has its sentence, and is counted once", async () => 
   await at(payment, "back");
   expect(await credit(ws)).toBe(217.5);
   await page.goto(billingPage());
-  await expect(newest(page)).toContainText("Payment given back to you");
-  await expect(newest(page)).toContainText("10 GRID");
+  await expect(newest(page)).toContainText("Money back");
+  await expect(newest(page)).toContainText("−10");
   await expect(page.getByTestId("top-up")).toHaveCount(0);
 
   // He comes back without paying, and later his time is over.
@@ -806,13 +820,13 @@ test("each end of a payment has its sentence, and is counted once", async () => 
   await pays(payment);
   await expect.poll(() => credit(ws)).toBe(237.5);
   await page.reload();
-  await expect(returned).toContainText("You have paid more than once, so you have got the tokens for each payment.");
+  await expect(returned).toContainText("You have paid more than once, so you have got the GRID of each payment.");
 
   // The payment is given up on the page of Ping.
   payment = await order(page, 10);
   await at(payment, "cancel");
   await page.goto(billingPage());
-  await expect(newest(page)).toContainText("Tokens bought"); // the list is there
+  await expect(newest(page)).toContainText("Bought"); // the list is there
   await expect(returned).toHaveCount(0);
   await expect(page.getByTestId("top-up")).toHaveCount(0);
 
@@ -858,7 +872,8 @@ test("a buyer cancels an order, and money that comes after all is still his", as
   await pays(payment);
   await expect.poll(() => credit(ws)).toBe(247.5);
   await page.goto(way);
-  await expect(returned).toContainText("10 GRID were added. You have 247.5 GRID.");
+  await expect(returned).toContainText("10 GRID are here.");
+  await expect(returned).toContainText("You have 247.5 GRID.");
   await expect(returned).toContainText("Your payment came after its time, and it counts all the same.");
 });
 
@@ -890,18 +905,19 @@ test("a second person buys for himself, and sees nothing of the first one's purc
   // Nobody has given this workspace anything.
   const { page, workspace: ws } = second;
   await page.goto(billingPage());
-  await expect(page.getByTestId("balance")).toContainText("There are no tokens here yet.");
+  await expect(page.getByTestId("history")).toContainText("Nothing yet.");
   const [theirs] = await inside("billing", (sql) => sql`SELECT id FROM topup WHERE workspace_id = ${first.workspace} LIMIT 1`);
   await page.goto(`${billingPage()}?workspace=${ws}&topup=${theirs!.id}&payment=made-up`);
-  await expect(page.getByTestId("available")).toHaveText("0 GRID");
+  await expect(page.getByTestId("available")).toHaveText("0");
   await expect(page.getByTestId("returned")).toHaveCount(0);
   await expect(page.getByTestId("top-up")).toHaveCount(0);
 
   await order(page, 10);
   await page.getByRole("button", { name: "Pay", exact: true }).click();
-  await expect(page.getByTestId("returned")).toContainText("10 GRID were added. You have 10 GRID.");
+  await expect(page.getByTestId("returned")).toContainText("10 GRID are here.");
+  await expect(page.getByTestId("returned")).toContainText("You have 10 GRID.");
   await expect(page.getByTestId("top-up")).toHaveCount(0);
-  await expect(page.getByTestId("line")).toHaveCount(1);
+  await expect(lines(page)).toHaveCount(1);
   expect(await credit(ws)).toBe(10);
   expect(await credit(first.workspace)).toBe(247.5);
 });
@@ -945,7 +961,7 @@ test("a customer connects his Ping wallet with a code, and only his own yes coun
   const context = await browser.newContext();
   const page = await signIn(context, WITH_PING);
   const id = await userId(page);
-  await page.goto(billingPage());
+  await page.goto(sendPage());
   const card = page.getByTestId("wallet");
   const wallets = () => inside("billing", (sql) => sql`SELECT wallet FROM payout_wallet WHERE owner_user_id = ${id}`);
   const code = async () => {
@@ -978,7 +994,7 @@ test("a customer connects his Ping wallet with a code, and only his own yes coun
   expect(await wallets()).toHaveLength(0);
 
   await card.getByRole("button", { name: "Yes" }).click();
-  await expect(card).toContainText(`Your Ping wallet that ends in ${his.last} is connected.`);
+  await expect(card).toContainText(`Your wallet that ends in ${his.last} is connected.`);
   expect((await wallets()).map((w) => w.wallet)).toEqual([his.address]);
   // billing-svc has no mail server here, so what it would send him stays where it wrote it.
   const mails = await inside("billing", (sql) => sql`SELECT text FROM payout_wallet_mail WHERE address = ${WITH_PING}`);
@@ -1009,32 +1025,48 @@ test("a customer sends GRID from his balance to his wallet, and the balance is r
 
   // Without a wallet there is nothing to send to.
   await page.goto(billingPage());
+  await expect(page.getByTestId("available")).toHaveText("100");
+  await page.getByTestId("balance").getByRole("link", { name: "Send", exact: true }).click();
   const card = page.getByTestId("wallet");
-  await expect(page.getByTestId("available")).toHaveText("100 GRID");
-  await expect(card.getByRole("button", { name: "Send GRID to my wallet" })).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "First you need a wallet.", level: 1 })).toBeVisible();
+  await expect(card.getByLabel(/How many GRID/)).toHaveCount(0);
   await card.getByRole("button", { name: "Connect my Ping wallet" }).click();
   const his = pingWallet();
   expect(await his.answers((await card.getByRole("link", { name: "Ping is on this device" }).getAttribute("href"))!)).toBe(200);
   await card.getByRole("button", { name: "Yes" }).click();
-  await expect(card).toContainText(`Your Ping wallet that ends in ${his.last} is connected.`);
+  await expect(card).toContainText(`Your wallet that ends in ${his.last} is connected.`);
   await page.waitForTimeout(1_100); // a new wallet waits
   await page.reload();
 
-  const open = card.getByRole("button", { name: "Send GRID to my wallet" });
-  await open.click();
+  // How many, is this right, sent. Nothing leaves before the second step, and beside it stands what stays.
+  const step = (name: string) => page.getByRole("heading", { name, level: 1 });
+  const stays = page.getByTestId("stays");
   const amount = card.getByLabel(/How many GRID/);
-  await expect(amount).toBeFocused();
+  await expect(stays).toHaveText("100");
   await amount.fill("100.5");
   await expect(card.getByRole("alert").filter({ hasText: "The most is 100 GRID right now." })).toBeVisible();
   await forCustomers(page, ["[data-testid=wallet]"]);
   await amount.fill("25");
+  await expect(stays).toHaveText("75");
+  await card.getByRole("button", { name: "Look at it once more" }).click();
+  await expect(step("Is this right?")).toBeVisible();
+  await expect(card).toContainText(his.last);
+  await forCustomers(page, ["[data-testid=wallet]"]);
+  expect(await credit(ws)).toBe(100);
   await card.getByRole("button", { name: "Send 25 GRID" }).click();
-  await expect(card).toContainText(`25 GRID on the way to your wallet that ends in ${his.last}.`);
-  await expect(page.getByTestId("available")).toHaveText("75 GRID");
-  await expect(newest(page)).toContainText("On its way");
-  await expect(open).toHaveCount(0);
-  await forCustomers(page, ["[data-testid=wallet]", "[data-testid=history]"]);
+  await expect(step("Sent.")).toBeVisible();
+  await expect(card).toContainText(`25 GRID are on their way to My Ping wallet, which ends in ${his.last}.`);
+  await expect(stays).toHaveText("75");
+  await expect(amount).toHaveCount(0);
+  await forCustomers(page, ["[data-testid=wallet]"]);
   expect(await credit(ws)).toBe(75);
+  await card.getByRole("link", { name: "Good" }).click();
+  await expect(page.getByTestId("available")).toHaveText("75");
+  await expect(newest(page)).toContainText("On its way");
+  await expect(newest(page)).toContainText("−25");
+  await forCustomers(page, MONEY);
+  await page.goto(sendPage());
+  await expect(step("Sent.")).toBeVisible();
 
   // Whoever sends from another tab meanwhile, or names another wallet, sends nothing.
   const id = await userId(page);
@@ -1059,29 +1091,37 @@ test("a customer sends GRID from his balance to his wallet, and the balance is r
   const failed = await underway();
   await inside("billing", (sql) => sql`SELECT payout_return(${failed.id}, 'your wallet cannot take the token')`);
   await expect(card).toContainText("25 GRID did not arrive and went back to your balance: your wallet cannot take the token.", { timeout: 40_000 });
-  await expect(page.getByTestId("available")).toHaveText("100 GRID");
+  await expect(step("It came back.")).toBeVisible();
+  await expect(stays).toHaveText("100");
+  await page.goto(billingPage());
+  await expect(page.getByTestId("available")).toHaveText("100");
   await expect(newest(page)).toContainText("Your wallet cannot take the token");
+  await page.goto(sendPage());
 
   // All of it. The answer gets lost on its way back, and the page finds out by itself. It arrives.
   await page.route("**/api/v1/customer/billing/sends", async (route) => {
     await route.fetch();
     await route.abort();
   }, { times: 1 });
-  await open.click();
-  await card.getByRole("button", { name: "All of it" }).click();
+  await card.getByRole("button", { name: "All 100 GRID" }).click();
+  await card.getByRole("button", { name: "Look at it once more" }).click();
   await card.getByRole("button", { name: "Send 100 GRID" }).click();
-  await expect(card).toContainText(`100 GRID on the way to your wallet that ends in ${his.last}.`);
+  await expect(card).toContainText(`100 GRID are on their way to My Ping wallet, which ends in ${his.last}.`);
   await expect(card.getByRole("textbox")).toHaveCount(0);
-  await expect(page.getByTestId("available")).toHaveText("0 GRID");
+  await expect(stays).toHaveText("0");
   const sent = await underway();
   expect(String(sent.amount)).toBe("100000000000");
   const transfer = base58(new Uint8Array(64).fill(7));
   await inside("billing", (sql) => sql`SELECT payout_seen(${transfer}, ${sent.id}, 'a test')`);
   await expect(card).toContainText(`100 GRID arrived in your wallet that ends in ${his.last}.`, { timeout: 40_000 });
-  for (const where of [card, newest(page)]) {
-    await expect(where.getByRole("link", { name: /^See the transfer/ })).toHaveAttribute("href", new RegExp(transfer));
-  }
-  await forCustomers(page, ["[data-testid=wallet]", "[data-testid=history]"]);
+  await expect(step("It has arrived.")).toBeVisible();
+  const transferred = (where: Locator) => expect(where.getByRole("link", { name: /^see the transfer/i })).toHaveAttribute("href", new RegExp(transfer));
+  await transferred(card);
+  await forCustomers(page, ["[data-testid=wallet]"]);
+  await card.getByRole("link", { name: "Good" }).click();
+  await expect(page.getByTestId("available")).toHaveText("0");
+  await transferred(newest(page));
+  await forCustomers(page, MONEY);
   expect(await credit(ws)).toBe(0);
   await context.close();
 });
@@ -1142,26 +1182,26 @@ test("whoever earns with his Mac and buys tokens too has one wallet, the same on
   await expect(page.getByRole("list", { name: "What ran on it" }).getByRole("listitem")).toHaveText([/An app was built.*, 40 minutes\+17$/]);
   await bar.click();
   await expect(page).toHaveURL(billingPage());
-  await expect(page.getByRole("heading", { name: "My balance", level: 1 })).toBeVisible();
-  const parts = page.getByTestId("part");
-  await expect(parts).toHaveCount(1);
-  await expect(parts).toContainText(/Earned with your Mac\s*17 GRID/);
-  await expect(parts).toContainText("They pay for phones and builds, like bought ones.");
-  await expect(page.getByTestId("available")).toHaveText("17 GRID");
+  await expect(page.getByRole("heading", { name: "Balance", level: 1 })).toBeVisible();
+  const sum = page.getByTestId("balance");
+  await expect(page.getByTestId("available")).toHaveText("17");
+  await expect(sum).toContainText("GRID, yours to use");
+  await expect(sum).not.toContainText("bought, still here"); // there is no sum to show yet
 
   // He buys. The page and its bar say the new sum, and all of it pays for phones.
   await order(page, 100);
   await page.getByRole("button", { name: "Pay", exact: true }).click();
-  await expect(page.getByTestId("returned")).toContainText("100 GRID were added. You have 117 GRID.");
-  await expect(page.getByTestId("returned")).toContainText("That is enough for 234 minutes");
+  await expect(page.getByTestId("returned")).toContainText("100 GRID are here.");
+  await expect(page.getByTestId("returned")).toContainText("You have 117 GRID.");
   await expect(bar).toHaveText("117");
-  await expect(page.getByTestId("available")).toHaveText("117 GRID");
-  await expect(parts).toHaveCount(2);
-  await expect(parts.first()).toContainText(/Bought\s*100 GRID/);
-  const history = page.getByTestId("history").getByRole("listitem");
-  await expect(history).toHaveCount(2);
-  await expect(history.first()).toContainText("Tokens bought");
-  await expect(history.last()).toContainText(/Earned with your Mac, 40 minutes.*In your balance.*\+17 GRID/s);
+  await expect(page.getByTestId("available")).toHaveText("117");
+  await expect(sum).toContainText(/100\s*bought, still here/);
+  await expect(sum).toContainText(`17earned by Mac ${mac}, still here`);
+  await expect(lines(page)).toHaveCount(2);
+  await expect(newest(page)).toContainText("Bought");
+  await expect(lines(page).last()).toContainText(`Mac ${mac}`);
+  await expect(lines(page).last()).toContainText("Worked for one app.");
+  await expect(lines(page).last()).toContainText("+17");
   await forCustomers(page, ["header", ...MONEY]);
   expect(await credit(ws)).toBe(117);
 
@@ -1174,18 +1214,25 @@ test("whoever earns with his Mac and buys tokens too has one wallet, the same on
   await page.goto(grid.webUrl);
   await expect(page).toHaveURL(`${grid.webUrl}/home`);
   await expect(page.getByTestId("balance")).toHaveText("117");
-  await page.goto(billingPage());
-  await expect(page.getByTestId("buy-tokens")).toBeVisible();
+  // From there one press leads to the page where he buys, and the button that pays stands on its first screen.
+  await page.getByRole("link", { name: "Buy", exact: true }).first().click();
+  await expect(page).toHaveURL(buyPage());
+  await expect(page.getByTestId("buy-tokens")).toContainText("Then you have 217 GRID");
+  const size = page.viewportSize()!;
+  await page.setViewportSize({ width: 390, height: 664 });
+  await expect(page.getByRole("button", { name: "Pay $8.00" })).toBeInViewport({ ratio: 1 });
+  await page.setViewportSize(size);
 
   // In the workspace of somebody else there is what that has, and no word of what he earned but where it is.
   await inside("identity", (sql) => sql`INSERT INTO workspace_members (workspace_id, user_id, role) VALUES (${first.workspace}, ${id}, 'MEMBER')`);
   await page.goto(`${billingPage()}?workspace=${first.workspace}`);
-  await expect(page.getByTestId("available")).toHaveText(`${await credit(first.workspace)} GRID`);
-  await expect(page.getByTestId("part").filter({ hasText: "Earned" })).toHaveCount(0);
-  await expect(page.getByTestId("line").first()).toBeVisible();
-  await expect(page.getByTestId("earned")).toHaveCount(0);
-  await page.getByRole("link", { name: "See your own wallet" }).click();
-  await expect(page.getByTestId("available")).toHaveText("117 GRID");
+  await expect(page.getByTestId("available")).toHaveText(`${await credit(first.workspace)}`);
+  await expect(sum).toContainText("GRID, for all of");
+  await expect(sum).not.toContainText("earned by");
+  await expect(newest(page)).toBeVisible();
+  await expect(lines(page).filter({ hasText: "Worked for" })).toHaveCount(0);
+  await page.getByRole("link", { name: "See your own balance" }).click();
+  await expect(page.getByTestId("available")).toHaveText("117");
   await context.close();
 });
 
@@ -1229,10 +1276,10 @@ test("what a Mac earns is in the balance of its owner by itself", async () => {
   const earnings = async () => (await ask(page, "GET", "/api/v1/provide/earnings")).body;
   expect(await earnings()).toMatchObject({ in_balance: "4250000000", payable: { amount: "4250000000" } });
   await page.goto(billingPage());
-  await expect(page.getByTestId("available")).toHaveText("104.25 GRID");
-  await expect(page.getByTestId("part").nth(1)).toContainText("4.25 GRID more are not in your balance yet."); // they wait for the other Mac
+  await expect(page.getByTestId("available")).toHaveText("104.25");
+  await expect(page.getByTestId("late")).toContainText("+4.25 not in your balance yet."); // they wait for the other Mac
   await expect(page.getByTestId("bar-balance")).toHaveText("104.25");
-  await expect(page.getByTestId("earned").filter({ hasText: "In your balance" })).toHaveCount(1);
+  await expect(lines(page).filter({ hasText: "Worked for" })).toHaveCount(1);
 
   // The other Mac is checked too: what it has earned was not lost, and nothing goes in twice.
   await check(unchecked);
@@ -1255,17 +1302,15 @@ test("what a Mac earns is in the balance of its owner by itself", async () => {
 test("without Ping nothing is sold, and the page says so", async () => {
   const { page } = first;
   await grid.ping.stop();
-  await page.goto(billingPage());
-  // They have bought before: nothing is chosen for them.
-  await expect(page.getByLabel(/How many GRID/)).toHaveValue("");
-  await page.getByRole("button", { name: /^50 GRID/ }).click();
+  await page.goto(buyPage());
+  await page.getByRole("button", { name: "50 GRID", exact: true }).click();
   await page.getByRole("button", { name: "Pay $4.00" }).click();
   await expect(page.getByText("There is no answer right now. Nothing was charged.")).toBeVisible();
 
   // Somebody writes something else into a file of the connection: nothing is sold until it is right.
   writeFileSync(path.join(grid.pingFiles, "events"), "nonsense");
-  await page.goto(billingPage());
-  await expect(page.getByTestId("buy-tokens")).toContainText("Tokens cannot be bought right now");
+  await page.goto(buyPage());
+  await expect(page.getByTestId("buy-tokens")).toContainText("GRID cannot be bought right now");
   await expect(page.getByRole("button", { name: /^Pay/ })).toHaveCount(0);
   await forCustomers(page, ["[data-testid=buy-tokens]"]);
 });
