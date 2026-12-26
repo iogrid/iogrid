@@ -178,6 +178,12 @@ func phoneKeepsItsData(t *testing.T, w *world) {
 		t.Fatalf("after the first time: %+v", p)
 	}
 	w.paid(t, p.order, first)
+	var free bool
+	if err := w.gateway.db.QueryRow(p.ctx, `
+SELECT (b.credit->>'counts_until')::timestamptz <= d.ended_at AND (b.record->>'finished_at')::timestamptz > d.ended_at
+  FROM build_gateway_builds b JOIN build_gateway_demos d ON d.order_id = b.id WHERE b.id = $1`, p.order).Scan(&free); err != nil || !free {
+		t.Errorf("its Mac saves after the pause, and he pays only until the pause: %t, %v", free, err)
+	}
 	first.nothingLeft(t, p.ViewerKey)
 
 	// Next week, on another Mac.
