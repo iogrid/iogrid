@@ -185,9 +185,10 @@ decision of its own). Deleting as soon as the credit ends.
   whoever cannot begin sees his place in the line and what is ahead of him.
 - **A phone that nobody touches goes on,** also when the page is closed, because its owner pays for it. "My phones" shows what runs and since when, and ends it
   with one click. "Pause it after ... without a touch" is a choice of the owner, off by default.
-- **One place is always for others.** A workspace, and a person in all his workspaces, has at most one open phone fewer than there are places
+- **His open phones leave a place for others.** A workspace, and a person in all his workspaces, has at most one open phone fewer than there are places
   (`BUILD_GATEWAY_DEMO_ORDERS`; with one place it is that one). A phone keeps its place for as long as it is paid, so without this one customer
-  would shut out all others for as long as he likes. Kept phones have no limit but the room of their apps. Waiting goes in turn between workspaces.
+  would shut out all others for as long as he likes. Demos of his links are counted apart (ADR 0006), so with a visitor on one of them he can still have all
+  the places. Kept phones have no limit but the room of their apps. Waiting goes in turn between workspaces.
 
 **What the owner of a Mac at home agrees to.** Today he says yes to iPhone builds and, apart from that, to Android builds, on the machine itself
 (READ `docs/RUNBOOKS.md` 7.7; `daemon/crates/core/src/lib.rs:121, 241`). Demos came in under these. Phones need **a yes of their own**, off by default,

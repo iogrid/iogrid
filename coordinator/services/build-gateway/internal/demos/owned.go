@@ -97,7 +97,7 @@ SELECT workspace_id, `+person+`, platform FROM build_gateway_demo_links WHERE id
 		case s.kits[platform] == nil:
 			return ErrOff
 		}
-		// Such a phone keeps its place for as long as it is paid. One place is always left for others.
+		// Such a phone keeps its place for as long as it is paid. So his phones leave one for others.
 		var open int
 		if err := tx.QueryRow(ctx, `
 SELECT GREATEST(count(*) FILTER (WHERE d.workspace_id = $1), count(*) FILTER (WHERE d.person = $2))
