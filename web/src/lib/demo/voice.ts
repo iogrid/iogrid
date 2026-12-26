@@ -1,5 +1,6 @@
 import * as React from "react";
 
+import type { Step } from "./progress";
 import type { DemoState } from "./protocol";
 import { ENDS_BECAUSE, UNKNOWN, ended, untilWhen, type Words } from "./words";
 
@@ -13,6 +14,10 @@ export interface Voice {
   name?: string;
   /** While more than one app is being installed. */
   installs?: string;
+  /** Before the picture, where no app opens by itself: a phone of one's own shows its home screen, or its lock. */
+  opens?: string;
+  /** Steps under the bar that are called otherwise. */
+  steps?: Partial<Record<Step, string>>;
   /** The button that stops the phone, and the question behind it. */
   end: string;
   question: { title: string; text: string; yes: string };

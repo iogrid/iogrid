@@ -1336,6 +1336,8 @@ None of the limits counts the address of a visitor: behind our entries all have 
 
 **The release in which a phone has a home screen** goes in this order: `demo-gateway`, `build-gateway`, `gateway-bff`, website. `demo-gateway` comes first because it passes on which buttons a phone has: an older one leaves them out, and then there is no "Home" in the menu. While an old pod of `build-gateway` still runs, it opens a phone with its oldest app alone, and the data of the others is carried along. An iPhone that was already saved as a whole one it does not open: its owner reads that nothing is lost, and tries again.
 
+*To switch it off while phones are open:* `BUILD_GATEWAY_PHONES_WHOLE: "off"` and a restart of `build-gateway`; nobody has to be sent away first. A phone that is open stays as it is, home screen and all, and is saved whole when it is paused. From its next opening on, a phone with two apps shows the older one and nothing else. The other app stays in what is saved, with its data, and both are there again when its platform is named again; until then the card shows no list and takes no app. One phone does not open meanwhile: an Android phone whose owner has set a screen lock, for no app begins behind it (read in the program, not tried). It costs him nothing, and nothing of it is lost.
+
 **Links that ended by a fault of ours.** Three starts in a row without a picture end a link, also when our Macs or the program for them
 were the reason. When that is repaired, this opens those of the last day again, in the database of `build-gateway`:
 

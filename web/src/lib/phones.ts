@@ -305,6 +305,8 @@ export const OWNER: Voice = {
   start: "Start of the phone",
   starts: "Your phone is starting",
   looks: "We are looking for your phone.",
+  opens: "Your phone is opening.",
+  steps: { open: "Phone opens" },
   because: { no_credit: "your tokens are nearly used up" },
   cut: "No connection. Your phone goes on and uses tokens.",
   ending: {
@@ -330,7 +332,7 @@ export const FOR_GOOD = `It is temporary, so it goes for good. ${ITS_APP}`;
 /** To the owner of this phone, with what pausing does to it. When its Mac has no line, one that is saved can go on elsewhere. */
 export function ownerOf(phone?: Phone): Voice {
   if (!phone) return OWNER;
-  const its = (phone.apps?.length ?? 0) > 1 && { installs: "Your apps are being installed." };
+  const its = (phone.apps?.length ?? 0) > 1 && { installs: "Your apps are being installed.", steps: { ...OWNER.steps, install: "Apps install" } };
   if (phone.stays)
     return {
       ...OWNER,

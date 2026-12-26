@@ -19,7 +19,11 @@ const BECAUSE = {
   failed: "The phone could not open the link. Is the app running? Then please try it again.",
   nothing: "Nothing came back about the link. This phone may not be able to open links yet.",
 };
-const NOBODYS = "No app on this phone opens this link. Only a link with a beginning that one of them has declared reaches it.";
+/** On a phone with several apps. At its lock Android opens nothing. */
+const ONE_OF_THEM = (android: boolean) => ({
+  not_of_this_app: "No app on this phone opens this link. Only a link with a beginning that one of them has declared reaches it.",
+  failed: `The phone could not open the link. ${android ? "If it is locked, unlock it first. Then please" : "Please"} try it again.`,
+});
 
 interface Props {
   /** The phone has several apps. The link goes to the one that has declared it. */
@@ -69,7 +73,7 @@ export const AppLink = React.forwardRef<HTMLDialogElement, Props>(function AppLi
     toApp();
   };
 
-  const why = is && is !== "opened" ? (whole && is === "not_of_this_app" ? NOBODYS : BECAUSE[is]) : !is && late ? BECAUSE.nothing : undefined;
+  const why = is && is !== "opened" ? (whole ? ONE_OF_THEM(android) : BECAUSE)[is] : !is && late ? BECAUSE.nothing : undefined;
   const says = asked === undefined ? "" : (why ?? (is ? `The link is open.${android ? "" : " If the phone asks first, tap Open there."}` : "The phone opens the link."));
   const id = React.useId();
   return (
