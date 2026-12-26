@@ -77,7 +77,7 @@ const (
 	LinkEnded      Reason = "link_ended"     // by the maker of the app
 	SwitchedOff    Reason = "switched_off"   // by an operator, for all
 	Interrupted    Reason = "interrupted"    // no pod has the session any more, and the device cannot come back
-	Moving         Reason = "moving"         // by an operator, before he updates or switches off its Mac (docs/RUNBOOKS.md, 7.6)
+	Moving         Reason = "moving"         // its Mac is needed: its owner has changed something there, or an operator updates it (docs/RUNBOOKS.md, 7.6)
 )
 
 // ofRelay are the reasons that demo-gateway may give: what it alone sees.

@@ -591,6 +591,8 @@ type View struct {
 	StatementNote string `json:"statement_note,omitempty"`
 	// BuildsBefore and BuildsBeforeNext are workloadclient.State's, for the visitors of a demo.
 	BuildsBefore, BuildsBeforeNext *int `json:"-"`
+	// MacRenews is workloadclient.State's too.
+	MacRenews bool `json:"-"`
 }
 
 // viewTimeout bounds what an answer waits for workloads-svc.
@@ -625,7 +627,7 @@ func (s *Service) Views(ctx context.Context, bs ...*Build) []*View {
 		case !away:
 			st, err := s.dispatcher.Lookup(ctx, b.ID)
 			away = err != nil && !errors.Is(err, workloadclient.ErrUnknownBuild)
-			v.BuildsBefore, v.BuildsBeforeNext = st.BuildsBefore, st.BuildsBeforeNext
+			v.BuildsBefore, v.BuildsBeforeNext, v.MacRenews = st.BuildsBefore, st.BuildsBeforeNext, st.MacRenews
 			if err == nil && Status(st.Status) == StatusQueued {
 				c.Status, c.StartedAt = StatusQueued, nil
 				v.QueuePosition, v.WaitingReason = st.QueuePosition, st.WaitingReason
