@@ -496,8 +496,28 @@ func (p *phone) stop(ctx context.Context) (s still, err error) {
 			return s, err
 		}
 	}
-	return s, nil
+	// That says only that the signal is on its way. Of a program with several threads some can go on for a moment, and what they write then
+	// would be in the copy by half.
+	for {
+		left, err := moving(s.pids)
+		if err != nil {
+			return s, err
+		}
+		if len(left) == 0 {
+			return s, nil
+		}
+		if time.Since(s.since) > toStand {
+			if p.keeps != nil {
+				p.keeps.log("%d of %d programs of the phone may still run while it stands still", len(left), len(s.pids))
+			}
+			return s, nil
+		}
+		time.Sleep(time.Millisecond)
+	}
 }
+
+// toStand is how long all of them may take for it. Then the copy is made as it was before anybody looked.
+const toStand = 500 * time.Millisecond
 
 func (s *still) stops(one process) error {
 	err := syscall.Kill(one.pid, syscall.SIGSTOP)

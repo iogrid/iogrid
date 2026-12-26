@@ -515,7 +515,17 @@ func (d device) busy(home string, groups [][2]string) error {
 	return d.lists(counts.Process.Pid, first, d.bundle()+"/Shop")
 }
 
+// goesOn is what it notes each time that it stood still and may go on.
+const goesOn = "the app goes on"
+
 func counts(files []string) error {
+	goes := make(chan os.Signal, 10)
+	signal.Notify(goes, syscall.SIGCONT)
+	go func() {
+		for range goes {
+			_ = note(goesOn)
+		}
+	}()
 	for n, over := 1, time.Now().Add(40*time.Second); time.Now().Before(over); n++ {
 		for _, file := range files {
 			if err := os.WriteFile(file+".new", []byte(strconv.Itoa(n)), 0o600); err != nil {
