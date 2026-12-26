@@ -145,7 +145,7 @@ describe("sending GRID to one's own wallet", () => {
     [429, "rate_limited", "That did not work. Please try again in a moment."],
     [401, "unauthenticated", "That did not work. Please try again in a moment."],
     [404, "not_offered", "That did not work. Please try again in a moment."],
-    [403, "owner_or_admin_only", "Only an owner or admin of this workspace can send its tokens."],
+    [403, "owner_only", "Only the owner of this workspace can send its GRID to a wallet."],
   ])("stays the same transfer when something on the way refuses the next press: %i %s", async (status, code, says) => {
     await show();
     await lost();
@@ -373,6 +373,13 @@ describe("sending GRID to one's own wallet", () => {
     await press("Send 25 GRID");
     expect(screen.getByText(says)).toBeVisible();
     expect(get.mock.calls.length).toBeGreaterThan(looks); // what he can send is another number now
+  });
+
+  it("says to an admin that only the owner sends", async () => {
+    now = { offered: false, owner_only: true } as Sending;
+    await show();
+    expect(screen.getByText("Only the owner of this workspace can send its GRID to a wallet.")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Send GRID to my wallet" })).toBeNull();
   });
 
   it("is not there for a member, without a wallet, or while the wallet is new", async () => {

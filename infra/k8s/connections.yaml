@@ -95,6 +95,9 @@ connections:
 
   - {from: billing-svc, to: iogrid-pg, port: 5432, at: "coordinator/services/billing-svc/cmd/billing-svc/main.go"}
   - {from: billing-svc, to: nats, port: 4222, at: "coordinator/services/billing-svc/internal/metering/metering.go"}
+  # Before what a Mac earned goes into its owner's balance: his workspace, and whether the Mac is good.
+  - {from: billing-svc, to: identity-svc, port: 8080, token: shown, at: "coordinator/services/billing-svc/internal/outside/outside.go"}
+  - {from: billing-svc, to: providers-svc, port: 8080, at: "coordinator/services/billing-svc/internal/outside/outside.go"}
   # The alarms, to the operators of the installation.
   - {from: billing-svc, to: anywhere, port: 587, at: "coordinator/shared/mail/mail.go"}
   - {from: billing-svc, to: internet, port: 443, at: "coordinator/services/billing-svc/internal/stripeapi/stripe.go"} # and Ping, internal/ping/client.go

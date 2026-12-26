@@ -453,6 +453,35 @@ describe("one wallet", () => {
   });
 });
 
+it("never more is earned than the balance has, so nothing bought is below zero while a phone runs", () => {
+  const at = (available: string) =>
+    sumOf({
+      balance: { books: bought({ available }) as never, now: null, moved: "" },
+      earnings: earnings({ waiting: sum(8), payable: sum(0, 0), in_balance: grid(102), goes_to: "balance" }),
+      own: true,
+    });
+  const coming = BigInt(grid(8));
+  expect(at(grid(89.2))).toMatchObject({ all: BigInt(grid(89.2)), coming, bought: 0n, earned: BigInt(grid(89.2)) });
+  expect(at(grid(102))).toMatchObject({ all: BigInt(grid(102)), coming, bought: 0n, earned: BigInt(grid(102)) });
+  expect(at(grid(110))).toMatchObject({ all: BigInt(grid(110)), coming, bought: BigInt(grid(8)), earned: BigInt(grid(102)) });
+  expect(at("0")).toMatchObject({ all: 0n, coming, bought: 0n, earned: 0n });
+  expect(at(`-${grid(5)}`)).toMatchObject({ all: -BigInt(grid(5)), coming, bought: -BigInt(grid(5)), earned: 0n });
+});
+
+it("says of earned tokens that are stuck that they are not in the balance yet, and not that they wait for a customer", async () => {
+  answers[BALANCE] = bought({ available: grid(70) });
+  answers[EARNED] = earnings({ waiting: sum(0, 0), payable: sum(8), in_balance: grid(70), goes_to: "balance" });
+  await open();
+  expect(parts()[1]).toContain("8 GRID more are not in your balance yet.");
+  expect(parts()[1]).toContain("we are looking at the Mac they come from.");
+  expect(parts()[1]).not.toContain("a customer gets his money back");
+  cleanup();
+  answers[EARNED] = earnings({ waiting: sum(8), payable: sum(0, 0), in_balance: grid(70), goes_to: "balance" });
+  await open();
+  expect(parts()[1]).toContain("8 GRID more are on their way. They wait a little first, in case a customer gets his money back.");
+  expect(parts()[1]).not.toContain("not in your balance yet");
+});
+
 it("a balance below nothing is part of the sum as it is", () => {
   const balance = { books: bought({ available: `-${grid(5)}` }) as never, now: null, moved: "" };
   expect(sumOf({ balance, earnings: earnings(), own: true })).toEqual({

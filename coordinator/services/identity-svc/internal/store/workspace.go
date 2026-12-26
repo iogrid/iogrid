@@ -155,6 +155,25 @@ func (s *Store) SetWorkspaceStripeCustomer(ctx context.Context, q Querier, id uu
 	return nil
 }
 
+// FirstOwnWorkspace returns the oldest workspace that the person owns and sees in his list, or
+// uuid.Nil when there is none. What he earned goes into its balance.
+func (s *Store) FirstOwnWorkspace(ctx context.Context, q Querier, owner uuid.UUID) (uuid.UUID, error) {
+	if q == nil {
+		q = s.Pool
+	}
+	var id uuid.UUID
+	err := q.QueryRow(ctx, `
+		SELECT w.id
+		  FROM workspaces w
+		  JOIN workspace_members m ON m.workspace_id = w.id AND m.user_id = w.owner_user_id
+		 WHERE w.owner_user_id = $1 AND w.deleted_at IS NULL
+		 ORDER BY w.created_at, w.id LIMIT 1`, owner).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return uuid.Nil, nil
+	}
+	return id, err
+}
+
 // SoftDeleteWorkspace flips deleted_at. Memberships cascade-delete via
 // FK; downstream services (billing, workloads) keep their rows for
 // audit but should treat the workspace as inactive.

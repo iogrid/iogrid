@@ -162,6 +162,9 @@ spec:
             - name: ping
               mountPath: /var/run/secrets/iogrid-ping
               readOnly: true
+            - name: workload
+              mountPath: /var/run/secrets/iogrid-workload
+              readOnly: true
       volumes:
         - name: tmp
           emptyDir: {}
@@ -175,6 +178,12 @@ spec:
             secretName: iogrid-ping
             optional: true
             defaultMode: 0440
+        # Signed by the cluster: shows the service that this one calls who it is
+        # (docs/adr/0004-paying-for-builds.md, section 8).
+        - name: workload
+          projected:
+            sources:
+              - serviceAccountToken: {audience: iogrid/identity-svc, path: identity-svc, expirationSeconds: 600}
       topologySpreadConstraints:
         - maxSkew: 1
           topologyKey: kubernetes.io/hostname

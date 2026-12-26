@@ -15,20 +15,22 @@ import (
 	"github.com/iogrid/iogrid/coordinator/shared/svcauth"
 )
 
-// buildTrust is the answer of both calls. workloads-svc reads the first three fields.
+// buildTrust is the answer of both calls. workloads-svc reads the first three fields, billing-svc
+// reads Earns.
 type buildTrust struct {
 	Trusted     bool       `json:"trusted"`
 	OwnerUserID string     `json:"owner_user_id"`
 	Removed     bool       `json:"removed,omitempty"` // by its owner
 	TrustedAt   *time.Time `json:"trusted_at,omitempty"`
 	TrustedBy   string     `json:"trusted_by,omitempty"`
+	Earns       bool       `json:"earns"` // store.Store.Earns
 }
 
 // getBuildTrust tells whether a Mac may get builds with private code or secrets.
 func getBuildTrust(st store.Store) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		p, err := st.GetProvider(r.Context(), chi.URLParam(r, "id"))
-		answerBuildTrust(w, r, p, err)
+		answerBuildTrust(w, r, st, p, err)
 	}
 }
 
@@ -49,11 +51,15 @@ func putBuildTrust(st store.Store) http.HandlerFunc {
 			return
 		}
 		p, err := st.SetBuildTrust(r.Context(), chi.URLParam(r, "id"), *in.Trusted, in.By, in.Reason)
-		answerBuildTrust(w, r, p, err)
+		answerBuildTrust(w, r, st, p, err)
 	}
 }
 
-func answerBuildTrust(w http.ResponseWriter, r *http.Request, p *store.Provider, err error) {
+func answerBuildTrust(w http.ResponseWriter, r *http.Request, st store.Store, p *store.Provider, err error) {
+	var earns bool
+	if err == nil {
+		earns, err = st.Earns(r.Context(), p)
+	}
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 		svcauth.Error(w, http.StatusNotFound, "not_found", "no such provider")
@@ -65,7 +71,7 @@ func answerBuildTrust(w http.ResponseWriter, r *http.Request, p *store.Provider,
 		a := fault.New(r, err, fault.TryAgain)
 		svcauth.Error(w, a.Status, a.Code, a.Message)
 	default:
-		out := buildTrust{Trusted: p.Trusted(), OwnerUserID: p.OwnerUserID, Removed: p.Removed()}
+		out := buildTrust{Trusted: p.Trusted(), OwnerUserID: p.OwnerUserID, Removed: p.Removed(), Earns: earns}
 		if out.Trusted {
 			out.TrustedAt, out.TrustedBy = &p.BuildTrust.At, p.BuildTrust.By
 		}

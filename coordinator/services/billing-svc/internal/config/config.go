@@ -81,6 +81,11 @@ type Config struct {
 	// one of them, and its default is not good enough: a buyer would come back elsewhere.
 	Ping ping.Settings
 
+	// IdentityURL and ProvidersURL are where the ledger asks for an owner's workspace and for his
+	// Macs before it puts what they earned into his balance (docs/adr/0009-providers-earn.md,
+	// section 11). Without one of them the earnings wait, with an alarm after a day.
+	IdentityURL, ProvidersURL string
+
 	// AlarmMailTo gets a mail about each new alarm; empty sends none.
 	AlarmMailTo string
 	SMTP        mail.Config
@@ -111,6 +116,9 @@ func Load() (*Config, error) {
 		MoonPayBaseURL:       os.Getenv("MOONPAY_BASE_URL"),
 		CashWebhookSecret:    os.Getenv("CASH_WEBHOOK_SECRET"),
 		CashBaseURL:          os.Getenv("CASH_BASE_URL"),
+
+		IdentityURL:  os.Getenv("IDENTITY_SVC_URL"),
+		ProvidersURL: os.Getenv("PROVIDERS_SVC_URL"),
 	}
 
 	// Required for any real Stripe operation. Skipped silently if the

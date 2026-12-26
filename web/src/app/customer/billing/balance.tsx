@@ -210,7 +210,7 @@ function Earned({
 }) {
   if (sum === undefined) return null;
   if (sum === null || !earnings) return <Part name="Earned with your Mac" amount={null}>{null}</Part>;
-  const { in_payout: leaves, paid, held } = earnings;
+  const { waiting, payable, in_payout: leaves, paid, held } = earnings;
   return (
     <Part name="Earned with your Mac" amount={sum}>
       {usable && sum > 0n ? <p>They pay for phones and builds, like bought ones.</p> : null}
@@ -220,9 +220,13 @@ function Earned({
           {whereTo(earnings, mine)} They do not pay for phones and builds{earnings.goes_to ? "" : " yet"}.
         </p>
       ) : null}
-      {usable && coming > 0n ? (
-        <p data-testid="coming">
-          {formatGrid(String(coming))} more are on their way. They wait a little first, in case a customer gets his money back.
+      {usable && waiting.amount !== "0" ? (
+        <p>{formatGrid(waiting.amount)} more are on their way. They wait a little first, in case a customer gets his money back.</p>
+      ) : null}
+      {usable && payable.amount !== "0" ? (
+        <p>
+          {formatGrid(payable.amount)} more are not in your balance yet. They come by themselves; if that takes more than an hour, we are looking at the
+          Mac they come from.
         </p>
       ) : null}
       {leaves.amount !== "0" ? <p>{formatGrid(leaves.amount)} more are on their way to your own wallet.</p> : null}
