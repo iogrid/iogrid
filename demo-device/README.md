@@ -178,6 +178,19 @@ demo-device (Go)
 **What was measured, and what not** (25 December 2026): the tests run against a made-up phone (`internal/android/madeup`), the encoder and the
 rule for the sockets are real. On a real phone nothing of this has run yet; `try/android` is made for that.
 
+## The phone of its owner
+
+With `DEMO_HOME=1` and `DEMO_APPS` in the order ([the contract](../docs/contracts/demo-v1/README.md#the-phone-of-its-owner)) nothing of the phone is closed: it begins at its
+home screen with all apps of the list, Home and Back work, and settings, browser and photos are his (`whole.go`, and for Android `internal/android/whole.go`). Everybody else gets the
+one app, as above. `newWhole` reads the two words once, at the start, and refuses an order that says it only by half: a locked phone has no path that opens it.
+What keeps an app from the machine (adb, its services, the sockets) is the same for both.
+
+- **Apps** go in one after the other, and one that the phone does not take ends nothing: the log says which and why, and the service hears `not_installed` for its card.
+  An Android phone has them in its data, so only a file that is another one than there is installed again. One that is gone at the end, because he has removed
+  it on the phone, is `removed`.
+- **A phone that was locked** in its last opening has programs of Android switched off in its data. Our own app in it is the sign for that: then all that we have switched off is
+  switched on again, and our app goes last, so a phone that is cut off in the middle does the same at its next opening. What its owner switches off himself stays so.
+
 ## A phone that stays
 
 The machine under a phone is new each time. When the order has `PHONE_DATA_URL` and `PHONE_KEY`, the phone's data comes from the service before

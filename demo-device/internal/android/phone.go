@@ -59,7 +59,10 @@ type Phone struct {
 	Log      func(format string, args ...any)
 	// Signer is the key for an app that nobody has signed (app.go). A phone whose data is kept has had it since its first day.
 	Signer []byte
+	// Listed are the names of the apps that the phone of an owner shall have. They go with its data.
+	Listed []string
 
+	home    string // the home screen that is in front when no app is
 	address string // of the container
 	pid     int
 }

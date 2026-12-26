@@ -161,6 +161,7 @@ func (e *Eye) Text(text string) { e.tell("text %x", text) }
 
 // The keys that a visitor has (KeyEvent.java).
 const (
+	Home  = 3
 	Back  = 4
 	Up    = 19
 	Down  = 20

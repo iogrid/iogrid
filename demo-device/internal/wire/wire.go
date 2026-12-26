@@ -77,6 +77,8 @@ type Device struct {
 	Direct bool
 	// Platform is Android or, without a word, an iPhone.
 	Platform string
+	// Buttons are the keys of the phone itself that its owner has: home, back. A phone that is locked to its app has no word for them.
+	Buttons []string
 }
 
 // Line is for the relay alone.
@@ -95,17 +97,18 @@ func Hello(f Form, d Device) []byte { return FirstHello(f, d, Line{}) }
 // FirstHello begins a connection.
 func FirstHello(f Form, d Device, l Line) []byte {
 	return write(struct {
-		T        string  `json:"t"`
-		Width    int     `json:"width"`
-		Height   int     `json:"height"`
-		Scale    float64 `json:"scale"`
-		Codec    string  `json:"codec"`
-		Device   string  `json:"device"`
-		Direct   bool    `json:"direct,omitempty"`
-		Platform string  `json:"platform,omitempty"`
-		Again    string  `json:"again,omitempty"`
-		Line     int     `json:"line,omitempty"`
-	}{"hello", f.Width, f.Height, d.Scale, f.Codec, d.Name, d.Direct, d.Platform, l.Again, l.Number})
+		T        string   `json:"t"`
+		Width    int      `json:"width"`
+		Height   int      `json:"height"`
+		Scale    float64  `json:"scale"`
+		Codec    string   `json:"codec"`
+		Device   string   `json:"device"`
+		Direct   bool     `json:"direct,omitempty"`
+		Platform string   `json:"platform,omitempty"`
+		Buttons  []string `json:"buttons,omitempty"`
+		Again    string   `json:"again,omitempty"`
+		Line     int      `json:"line,omitempty"`
+	}{"hello", f.Width, f.Height, d.Scale, f.Codec, d.Name, d.Direct, d.Platform, d.Buttons, l.Again, l.Number})
 }
 
 func State(state string) []byte {
