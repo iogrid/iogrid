@@ -7,15 +7,14 @@ export const metadata = {
 };
 
 /**
- * /customer — workspace at-a-glance: spend this month, running
- * workloads, recent dispatches, links into sub-routes.
+ * /customer: the phones and the balance first, then what was used this month.
  */
 export default function CustomerDashboardPage() {
   return (
     <PortalShell
       badge="Customer"
-      title="Workspace"
-      subtitle="Submit workloads, monitor scheduling, manage API keys and billing."
+      title="Overview"
+      subtitle="Your phones, your tokens, and what you used this month."
       nav={CUSTOMER_NAV}
       activeHref="/customer"
     >

@@ -96,6 +96,18 @@ describe("the middleware of a closed website", () => {
   );
 });
 
+describe("the way back from a payment", () => {
+  const BACK = "/customer/billing?workspace=w&topup=0f0f0f0f-0000-4000-8000-000000000001";
+  afterEach(() => vi.unstubAllEnvs());
+
+  it.each(["true", "false"])("leads to the page about the payment without a session (closed: %s)", async (closed) => {
+    vi.stubEnv("IOGRID_PRIVATE_BETA", closed);
+    expect((await ask(BACK)).leadsTo).toBe(`http://localhost:3000/payment?callbackUrl=${encodeURIComponent(BACK)}`);
+    expect((await ask(BACK, await session("identity-svc"))).passes).toBe(true);
+    expect((await ask("/customer/billing?workspace=w")).leadsTo).toContain(closed === "true" ? "/beta?" : "/account?");
+  });
+});
+
 describe("the page of a demo", () => {
   const get = () =>
     middleware(

@@ -33,6 +33,7 @@ export function WorkloadsPanel() {
   const [destination, setDestination] = React.useState("");
   const [category, setCategory] = React.useState("e_commerce");
   const [submitting, setSubmitting] = React.useState(false);
+  const [missing, setMissing] = React.useState(false);
   const [recent, setRecent] = React.useState<RecentRow[]>([]);
   const [filter, setFilter] = React.useState<string>("all");
   const { id: wsId, error: wsError } = useWorkspace();
@@ -64,6 +65,8 @@ export function WorkloadsPanel() {
   }, [refresh]);
 
   const onSubmit = async () => {
+    setMissing(!destination.trim());
+    if (!destination.trim()) return document.getElementById("destination")?.focus();
     setSubmitting(true);
     try {
       // The Workload proto requires exactly ONE typed payload (oneof
@@ -75,11 +78,9 @@ export function WorkloadsPanel() {
       // nothing else can be ordered (content/products.ts), and workloads-svc
       // refuses containers and GPU jobs.
       const type: WorkloadType = "WORKLOAD_TYPE_BANDWIDTH";
-      const url =
-        destination && !/^https?:\/\//.test(destination)
-          ? `https://${destination}`
-          : destination;
-      const payload = { bandwidth: { targetUrl: url || "", category } };
+      const to = destination.trim();
+      const url = /^https?:\/\//.test(to) ? to : `https://${to}`;
+      const payload = { bandwidth: { targetUrl: url, category } };
       const res = await browserApi().post<{ workloadId?: UUIDValue }>(
         "/api/v1/customer/workloads",
         {
@@ -106,13 +107,13 @@ export function WorkloadsPanel() {
           ...r,
         ].slice(0, 50),
       );
-      toast.success("Workload submitted.");
+      toast.success("Your request is on its way.");
       setDestination("");
       // Pull the server-backed list so the optimistic row is replaced by
       // the canonical record (#677).
       void refresh();
     } catch (e) {
-      toast.error(`Submit failed: ${(e as Error).message}`);
+      toast.error(`Your request was not sent: ${(e as Error).message}`);
     } finally {
       setSubmitting(false);
     }
@@ -126,7 +127,7 @@ export function WorkloadsPanel() {
   return (
     <div className="space-y-6">
       <section className="rounded-md border border-border bg-card p-4 dark:border-border">
-        <h2 className="text-sm font-medium">Submit a residential proxy request</h2>
+        <h2 className="text-sm font-medium">Send a request through a home connection</h2>
         <form
           onSubmit={(e) => {
             e.preventDefault();
@@ -148,19 +149,30 @@ export function WorkloadsPanel() {
           </label>
           <label className="text-sm">
             <span className="block text-xs font-medium text-muted-foreground dark:text-muted-foreground">
-              Destination
+              Address to open
             </span>
             <Input
+              id="destination"
               type="text"
               value={destination}
-              onChange={(e) => setDestination(e.target.value)}
+              onChange={(e) => {
+                setDestination(e.target.value);
+                setMissing(false);
+              }}
               placeholder="api.example.com"
+              aria-invalid={missing}
+              aria-describedby={missing ? "destination-missing" : undefined}
               className="mt-1"
             />
+            {missing ? (
+              <span id="destination-missing" role="alert" className="mt-1 block text-sm text-destructive">
+                Write the address that you want to open, like api.example.com.
+              </span>
+            ) : null}
           </label>
           <div className="md:col-span-2">
             <Button type="submit" disabled={submitting}>
-              {submitting ? "Submitting…" : "Submit workload"}
+              {submitting ? "Sending…" : "Send the request"}
             </Button>
           </div>
         </form>
@@ -168,7 +180,7 @@ export function WorkloadsPanel() {
 
       <section>
         <div className="flex items-center justify-between">
-          <h2 className="text-sm font-medium">Recent dispatches</h2>
+          <h2 className="text-sm font-medium">Your last jobs</h2>
           <select
             value={filter}
             onChange={(e) => setFilter(e.target.value)}
@@ -186,9 +198,8 @@ export function WorkloadsPanel() {
         <ul className="mt-3 divide-y divide-border rounded-md border border-border dark:divide-border dark:border-border">
           {filtered.length === 0 ? (
             <li className="p-4 text-sm text-muted-foreground">
-              No workloads dispatched yet. Submissions from any device — UI
-              or API — appear here, and show in /customer/usage with full
-              historical accounting once they bill.
+              Nothing yet. What you start here, or with an API key, stands in
+              this list.
             </li>
           ) : (
             filtered.map((r) => (
