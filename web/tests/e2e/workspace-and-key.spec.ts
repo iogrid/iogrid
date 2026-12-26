@@ -24,9 +24,9 @@ test.describe("Public marketing routes", () => {
     for (const href of ["/prices", "/today", "/help", "/soon/vpn"]) {
       await expect(page.locator(`a[href="${href}"]`).first()).toBeVisible();
     }
-    // Open to everybody here: both ways lead through the door to the thing itself.
+    // Open to everybody here: the phones are behind the door, and what a Mac would bring everybody may read.
     await expect(page.getByRole("link", { name: "Open a phone" }).first()).toHaveAttribute("href", /^\/in\?to=/);
-    await expect(page.getByRole("link", { name: "Share my Mac" }).first()).toHaveAttribute("href", /^\/in\?to=/);
+    await expect(page.getByRole("link", { name: "Share my Mac" }).first()).toHaveAttribute("href", "/macs/new");
   });
 
   test("non-existent page returns 404 not a server crash", async ({ page }) => {

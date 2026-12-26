@@ -9,7 +9,7 @@ import { test, expect } from "@playwright/test";
  * from the web plane is:
  *
  *   1. /install explains the command for every system and leads to the page
- *      where a signed-in person gets it (/onboard).
+ *      where a signed-in person gets it (/macs/new/get).
  *   2. /install links the packages of a release, and only those that exist.
  *   3. /vpn (the consumer-VPN landing) is reachable from the homepage
  *      nav — the SOCKS5 entry point is documented there.
@@ -41,7 +41,7 @@ test.describe("/install + proxy onboarding surface", () => {
     ).toBeVisible();
     await expect(
       page.getByRole("link", { name: /sign in and get the command/i }),
-    ).toHaveAttribute("href", "/macs/new");
+    ).toHaveAttribute("href", "/macs/new/get");
   });
 
   test("install page links the packages that are built", async ({ page }) => {

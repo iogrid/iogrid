@@ -1,9 +1,9 @@
 import { test, expect } from "@playwright/test";
 
 /**
- * E2E — theme toggle works end-to-end on the page of the installer.
+ * E2E — theme toggle works end-to-end on the page of a link.
  *
- * Why /connect (the public pages follow the system and have no toggle):
+ * Why /demo (the public pages and /connect follow the system or the choice of before, and have no toggle):
  *   - Anonymous route, no auth setup required.
  *   - Renders the ThemeToggle directly (no PortalShell auth roundtrip).
  *   - Lets us assert localStorage persistence + html.class flip
@@ -26,7 +26,7 @@ test.describe("theme toggle", () => {
     page,
   }) => {
     await page.emulateMedia({ colorScheme: "light" });
-    await page.goto("/connect");
+    await page.goto("/demo");
 
     // Wait for next-themes to hydrate and the toggle to enable.
     const toggle = page.getByRole("button", { name: /switch to .+ theme/i });
@@ -66,7 +66,7 @@ test.describe("theme toggle", () => {
     page,
   }) => {
     await page.emulateMedia({ colorScheme: "light" });
-    await page.goto("/connect");
+    await page.goto("/demo");
     // Start clean — no persisted choice.
     await page.evaluate(() => localStorage.removeItem("iogrid-theme"));
     await page.reload();
