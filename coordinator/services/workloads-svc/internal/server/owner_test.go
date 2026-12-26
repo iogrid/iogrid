@@ -119,6 +119,77 @@ func TestRemovedMachine_LosesItsStream(t *testing.T) {
 	}
 }
 
+// What an owner switches off on whatever device he has, his Mac hears with its next poll, once.
+func TestSwitchOff(t *testing.T) {
+	g := startGuarded(t, svcToken)
+	const me, other = "33333333-3333-4333-8333-333333333333", "44444444-4444-4444-8444-444444444444"
+	g.disp.Trust = func(_ context.Context, id string) (dispatcher.Trust, error) {
+		return dispatcher.Trust{OwnerUserID: map[string]string{provA: me, provB: other}[id]}, nil
+	}
+	off := func(mac, cred, by, platforms string, want int) {
+		t.Helper()
+		body := `{"by":"` + by + `","platforms":[` + platforms + `]}`
+		if code, answer := g.call(t, "POST", "/internal/v1/providers/"+mac+"/switch-off", cred, body); code != want {
+			t.Errorf("%s of %s by %s: %d %s, want %d", platforms, mac, by, code, answer, want)
+		}
+	}
+	poll := func(mac, cred, says, want string) {
+		t.Helper()
+		code, answer := g.call(t, "GET", "/v1/providers/"+mac+"/assigned-workloads?protocol=2&platforms=ios,android"+says, cred, "")
+		if has := strings.Contains(answer, "switch_off"); code != 200 || has != (want != "") || !strings.Contains(answer, want) {
+			t.Errorf("poll%s: %d %s, want %s", says, code, answer, want)
+		}
+	}
+	renews := func(want bool) {
+		t.Helper()
+		if _, answer := g.call(t, "GET", "/internal/v1/macs?owner="+me, svcToken, ""); strings.Contains(answer, `"renews":true`) != want {
+			t.Errorf("%s, want renews %v", answer, want)
+		}
+	}
+	off(provA, svcToken, me, `"ios"`, 404) // it has not asked for anything yet
+	poll(provA, g.credA, "", "")
+	off(provA, svcToken, me, `"ios"`, 409) // an older program
+	poll(provA, g.credA, "&off_done=0", "")
+	poll(provB, g.credB, "&off_done=0", "")
+	renews(false)
+	off(provA, g.credA, me, `"ios"`, 401)
+	off(provA, "", me, `"ios"`, 401)
+	off(provA, svcToken, other, `"ios"`, 404)
+	off(provB, svcToken, me, `"ios"`, 404)
+	off(provA, svcToken, "", `"ios"`, 400)
+	off(provA, svcToken, me, ``, 400)
+	off(provA, svcToken, me, `"ios","containers"`, 400)
+	off("x", svcToken, me, `"ios"`, 400)
+	poll(provA, g.credA, "", "")
+
+	off(provA, svcToken, me, `"ios"`, 204)
+	renews(true)
+	poll(provB, g.credB, "", "")
+	poll(provA, g.credA, "", `"switch_off":{"order":1,"platforms":["ios"]}`)
+	// Before it has done that, he switches off the other one too.
+	off(provA, svcToken, me, `"android"`, 204)
+	poll(provA, g.credA, "", `"switch_off":{"order":2,"platforms":["android","ios"]}`)
+	poll(provA, g.credA, "&off_done=2&renews=true", "")
+	renews(true)
+	poll(provA, g.credA, "&off_done=2", "")
+	renews(false)
+	// It was switched on again at the Mac, and off once more: only that counts.
+	off(provA, svcToken, me, `"android"`, 204)
+	poll(provA, g.credA, "&off_done=2", `"switch_off":{"order":3,"platforms":["android"]}`)
+	poll(provA, g.credA, "&off_done=3", "")
+	// Its owner has put it up anew, with a yes. What he switched off before does not count.
+	poll(provA, g.credA, "&off_done=0", "")
+
+	// Why it cannot get another image is told too: it may have none for the iPhone.
+	poll(provA, g.credA, "&off_done=3&cannot_fetch=too+little+space", "")
+	if _, answer := g.call(t, "GET", "/internal/v1/macs?owner="+me, svcToken, ""); !strings.Contains(answer, `"cannot_fetch":"too little space"`) || !strings.Contains(answer, `"hears":true`) {
+		t.Errorf("macs: %s", answer)
+	}
+
+	poll(provA, g.credA, "&off_done=3&runner=native", "")
+	off(provA, svcToken, me, `"ios"`, 409)
+}
+
 func TestMacsOfAnOwner(t *testing.T) {
 	g := startGuarded(t, svcToken)
 	const me, other = "33333333-3333-4333-8333-333333333333", "44444444-4444-4444-8444-444444444444"

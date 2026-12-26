@@ -614,6 +614,14 @@ export class IssuePairingTokenRequest extends Message<IssuePairingTokenRequest> 
    */
   ttlSeconds = 0;
 
+  /**
+   * How the owner recognises his account, for example "al…@example.com". It is stored nowhere:
+   * it becomes a part of the token, and the machine shows it.
+   *
+   * @generated from field: string owner_label = 3;
+   */
+  ownerLabel = "";
+
   constructor(data?: PartialMessage<IssuePairingTokenRequest>) {
     super();
     proto3.util.initPartial(data, this);
@@ -624,6 +632,7 @@ export class IssuePairingTokenRequest extends Message<IssuePairingTokenRequest> 
   static readonly fields: FieldList = proto3.util.newFieldList(() => [
     { no: 1, name: "owner_user_id", kind: "message", T: UUID },
     { no: 2, name: "ttl_seconds", kind: "scalar", T: 13 /* ScalarType.UINT32 */ },
+    { no: 3, name: "owner_label", kind: "scalar", T: 9 /* ScalarType.STRING */ },
   ]);
 
   static fromBinary(bytes: Uint8Array, options?: Partial<BinaryReadOptions>): IssuePairingTokenRequest {

@@ -5,6 +5,9 @@
 //! stands in, never another private or special address. Every path that opens
 //! a connection or forwards a packet for a customer asks [`EgressGuard`].
 //!
+//! - **Only when the owner shares his connection.** That is off until
+//!   [`EgressGuard::share`] says otherwise, and off again at once: what is open
+//!   then ends ([`EgressGuard::unshared`]).
 //! - **Refused unless public.** Every range of [`NOT_PUBLIC`].
 //! - **IPv4 only.** A home router also has IPv6 addresses of its own on the
 //!   line, often from another block than the home's, and answers on them from
@@ -195,6 +198,9 @@ fn special(ip: Ipv4Addr) -> Option<&'static str> {
 fn is_outside(address: Ipv4Addr, server: Ipv4Addr) -> bool {
     special(address).is_none() && address != server
 }
+
+/// The reason while the owner does not share his connection.
+pub const NOT_SHARED: &str = "not_shared";
 
 /// How this home is seen from outside.
 #[derive(Debug, Clone)]
@@ -397,6 +403,8 @@ impl Home {
 /// Decides which addresses customers may reach. One per daemon.
 pub struct EgressGuard {
     network: Arc<dyn Network>,
+    /// Whether the owner shares this connection with customers.
+    shared: watch::Sender<bool>,
     /// An address of the home that the operator has set. It is refused too,
     /// but it does not stand for the answer of our server: a line changes.
     by_hand: Option<Ipv4Addr>,
@@ -414,8 +422,9 @@ pub struct EgressGuard {
 }
 
 impl EgressGuard {
-    /// A guard for this machine. `coordinator_url` is the server that tells
-    /// the home's address, `by_hand` one that the operator has set.
+    /// A guard for this machine, which lets nothing out before [`Self::share`].
+    /// `coordinator_url` is the server that tells the home's address, `by_hand`
+    /// one that the operator has set.
     pub fn new(coordinator_url: &str, by_hand: Option<Ipv4Addr>) -> Self {
         Self::with_network(Arc::new(SystemNetwork::new(coordinator_url)), by_hand)
     }
@@ -424,6 +433,7 @@ impl EgressGuard {
     pub fn with_network(network: Arc<dyn Network>, by_hand: Option<Ipv4Addr>) -> Self {
         let guard = Self {
             network,
+            shared: watch::Sender::new(false),
             by_hand,
             home: RwLock::default(),
             ways: RwLock::default(),
@@ -436,9 +446,27 @@ impl EgressGuard {
         guard
     }
 
+    /// Let customers use this connection, or no longer.
+    pub fn share(&self, yes: bool) {
+        self.shared.send_replace(yes);
+    }
+
+    /// Whether they may now.
+    pub fn shared(&self) -> watch::Receiver<bool> {
+        self.shared.subscribe()
+    }
+
+    /// Comes back when they may not. What is open for one ends then.
+    pub async fn unshared(&self) {
+        let _ = self.shared().wait_for(|shared| !shared).await;
+    }
+
     /// Why customers may not reach `ip`; `None` when they may. The VPN asks
     /// this for every packet.
     pub fn refusal(&self, ip: IpAddr) -> Option<&'static str> {
+        if !*self.shared.borrow() {
+            return Some(NOT_SHARED);
+        }
         let IpAddr::V4(ip) = ip else {
             return Some("ipv6");
         };
@@ -483,6 +511,10 @@ impl EgressGuard {
     /// Look `target` (`host:port`) up, once, and keep the answers customers
     /// may reach.
     pub async fn resolve(&self, target: &str) -> Result<PublicAddrs, EgressError> {
+        // Before a name is looked up, which is traffic too.
+        if !*self.shared.borrow() {
+            return Err(EgressError::Blocked(NOT_SHARED));
+        }
         if only_known_at_home(target) {
             return Err(EgressError::Blocked("local_name"));
         }
@@ -576,6 +608,9 @@ impl EgressGuard {
     /// packets vanish.
     pub fn check_incoming(&self, packet: &[u8]) -> Result<(), &'static str> {
         const FRAGMENTATION_NEEDED: [u8; 2] = [3, 4];
+        if !*self.shared.borrow() {
+            return Err(NOT_SHARED);
+        }
         let (sender, _) = ipv4_addresses(packet).ok_or("not_plain_ipv4")?;
         if packet[9] == ICMP && packet.get(20..22) == Some(&FRAGMENTATION_NEEDED) {
             return Ok(());
@@ -1002,10 +1037,17 @@ pub(crate) mod fake {
     /// The outside address of the home in these tests.
     pub(crate) const OUTSIDE: Ipv4Addr = Ipv4Addr::new(93, 184, 215, 14);
 
-    /// A guard that knows the home's address.
+    /// The guard of a home whose owner shares his connection.
+    pub(crate) fn sharing(network: &Arc<FakeNetwork>, by_hand: Option<Ipv4Addr>) -> EgressGuard {
+        let guard = EgressGuard::with_network(network.clone(), by_hand);
+        guard.share(true);
+        guard
+    }
+
+    /// One that also knows the home's address.
     pub(crate) fn guard(network: &Arc<FakeNetwork>) -> EgressGuard {
         *network.outside.lock().unwrap() = Some(OUTSIDE);
-        let guard = EgressGuard::with_network(network.clone(), None);
+        let guard = sharing(network, None);
         let seen = Seen {
             addresses: vec![OUTSIDE],
             server: SERVER,
@@ -1019,7 +1061,7 @@ pub(crate) mod fake {
 
 #[cfg(test)]
 mod tests {
-    use super::fake::{guard, ip, FakeNetwork, LOCAL, OUTSIDE, SERVER};
+    use super::fake::{guard, ip, sharing, FakeNetwork, LOCAL, OUTSIDE, SERVER};
     use super::*;
 
     const PUBLIC: &str = "93.184.216.34";
@@ -1034,8 +1076,42 @@ mod tests {
     /// A home of which nothing is known yet; our server is silent.
     fn unknown_home() -> (Arc<FakeNetwork>, Arc<EgressGuard>) {
         let network = Arc::new(FakeNetwork::default());
-        let guard = EgressGuard::with_network(network.clone(), None);
+        let guard = sharing(&network, None);
         (network, Arc::new(guard))
+    }
+
+    #[tokio::test]
+    async fn nothing_leaves_unless_the_owner_shares_his_connection() {
+        let network = Arc::new(FakeNetwork::default());
+        *network.outside.lock().unwrap() = Some(OUTSIDE);
+        let guard = Arc::new(EgressGuard::with_network(network.clone(), None));
+        assert!(guard.refresh().await);
+        let out = packet("10.66.42.3", PUBLIC);
+        let back = packet(PUBLIC, "10.66.42.3");
+        for shared in [false, true, false] {
+            guard.share(shared);
+            let named = guard.connect("shop.example:80").await;
+            let reached = guard.connect("93.184.216.34:80").await;
+            let passes = shared.then_some(()).ok_or(NOT_SHARED);
+            assert_eq!(guard.check_outgoing(&out, TUNNEL), passes);
+            assert_eq!(guard.check_incoming(&back), passes);
+            assert_eq!(guard.refusal(ip(PUBLIC)), passes.err());
+            for end in [named.err(), reached.err()] {
+                let refused = matches!(end, Some(EgressError::Blocked(NOT_SHARED)));
+                assert_eq!(refused, !shared, "{end:?}");
+            }
+        }
+        // Without his yes not even a name is looked up.
+        assert_eq!(*network.lookups.lock().unwrap(), 2);
+        assert_eq!(network.dialled.lock().unwrap().len(), 1);
+        // The builds on this machine still learn which addresses are its own.
+        assert_eq!(guard.own_addresses(), Ok(vec![OUTSIDE]));
+
+        guard.share(true);
+        let waits = tokio::time::timeout(Duration::from_millis(50), guard.unshared());
+        assert!(waits.await.is_err());
+        guard.share(false);
+        guard.unshared().await;
     }
 
     fn named(name: &str, answers: &[&[&str]]) -> (Arc<FakeNetwork>, Arc<EgressGuard>) {
@@ -1408,7 +1484,7 @@ mod tests {
     async fn an_address_set_by_hand_is_refused_but_opens_nothing() {
         let network = Arc::new(FakeNetwork::default());
         let by_hand = Ipv4Addr::new(80, 9, 9, 9);
-        let guard = EgressGuard::with_network(network.clone(), Some(by_hand));
+        let guard = sharing(&network, Some(by_hand));
         guard.refresh().await;
         assert_eq!(guard.refusal(ip(PUBLIC)), Some("own_address_unknown"));
         *network.outside.lock().unwrap() = Some(OUTSIDE);
@@ -1477,7 +1553,7 @@ mod tests {
         let network = Arc::new(FakeNetwork::default());
         *network.outside.lock().unwrap() = Some(OUTSIDE);
         *network.unreadable.lock().unwrap() = true;
-        let guard = Arc::new(EgressGuard::with_network(network.clone(), None));
+        let guard = Arc::new(sharing(&network, None));
         let _on = keep(&guard, true);
         tokio::time::sleep(Duration::from_secs(300)).await;
         assert_eq!(*guard.known().borrow(), None);

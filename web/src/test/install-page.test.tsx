@@ -16,6 +16,12 @@ describe("/install", () => {
     expect(html).not.toContain("https://iogrid.org/install/");
   });
 
+  it("links a file for the Mac only when there is one with Apple's signature", () => {
+    expect(renderToStaticMarkup(<InstallPage />)).not.toContain(".pkg");
+    vi.stubEnv("IOGRID_MAC_DOWNLOAD_URL", "https://releases.example/latest/iogrid.pkg");
+    expect(renderToStaticMarkup(<InstallPage />)).toContain('href="https://releases.example/latest/iogrid.pkg"');
+  });
+
   // installer/install.sh asks this, see ask_about_ios there.
   it("says that an update switches on no iPhone builds, and how to do it", () => {
     const page = document.createElement("div");

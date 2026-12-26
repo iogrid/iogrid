@@ -65,7 +65,7 @@ jobs:
       - name: shellcheck
         run: |
           shellcheck installer/*.sh installer/linux/*.sh installer/linux/scripts/*.sh \
-            installer/macos/scripts/postinstall installer/test/*.sh
+            installer/macos/*.sh installer/macos/scripts/postinstall installer/test/*.sh
 
       - name: The shell of macOS (bash 3.2) reads the scripts for a Mac
         run: installer/test/old-shell.sh
@@ -75,6 +75,12 @@ jobs:
 
       - name: What install.sh does on Linux, and in which account, with stand-ins
         run: installer/test/linux-service.sh
+
+      - name: Only the programs that were sent come back with a signature
+        run: installer/test/same.py
+
+      - name: And only the package that was sent
+        run: installer/test/same_package.py
 
       - name: What install.sh does on a Mac, with stand-ins
         run: installer/test/mac-service.sh
@@ -317,28 +323,30 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  # One package for every Mac. It is not published: without Apple's signature macOS refuses
+  # to open a downloaded one. What the release gets are the two unsigned programs that go to
+  # the signing service, and mac-release.yml makes the package of them when they come back.
   macos-package:
-    name: .pkg ${{ matrix.arch }}
+    name: .pkg
     needs: [version, build]
     runs-on: macos-latest
     timeout-minutes: 25
-    strategy:
-      fail-fast: false
-      matrix:
-        arch: [arm64, amd64]
     env:
       VERSION: ${{ needs.version.outputs.version }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          name: iogridd-darwin-${{ matrix.arch }}
-      - name: Build
-        run: make -C installer/macos ARCH=${{ matrix.arch }} VERSION="$VERSION" DAEMON_BIN="$PWD/iogridd-darwin-${{ matrix.arch }}"
+          pattern: iogridd-darwin-*
+          path: bin
+          merge-multiple: true
+      - name: Build the programs
+        run: make -C installer/macos programs VERSION="$VERSION" ARM64="$PWD/bin/iogridd-darwin-arm64" AMD64="$PWD/bin/iogridd-darwin-amd64"
+      - name: Build the package
+        run: make -C installer/macos package VERSION="$VERSION"
       - name: Install it
-        if: matrix.arch == 'arm64'
         run: |
-          sudo installer -pkg installer/macos/dist/iogrid-darwin-arm64.pkg -target / \
+          sudo installer -pkg installer/macos/dist/iogrid.pkg -target / \
             || { tail -n 60 /var/log/install.log; exit 1; }
           rc=0
           iogridd status || rc=$?
@@ -347,8 +355,16 @@ jobs:
           test ! -e /usr/local/iogrid/package
       - uses: actions/upload-artifact@v4
         with:
-          name: packages-macos-${{ matrix.arch }}
-          path: installer/macos/dist/*.pkg
+          name: mac-programs
+          path: installer/macos/dist/Mac.tar.gz
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mac-package-unsigned
+          path: |
+            installer/macos/dist/iogrid.pkg
+            installer/macos/dist/iogrid.pkg.order
           if-no-files-found: error
           retention-days: 14
 
@@ -432,3 +448,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: installer/publish.sh "${{ needs.version.outputs.version }}" files
+      - uses: actions/download-artifact@v4
+        with:
+          name: mac-programs
+          path: mac
+      - name: The Mac programs, for the signing service
+        working-directory: mac
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha256sum -- Mac.tar.gz >Mac.tar.gz.sha256
+          gh release upload "$GITHUB_REF_NAME" Mac.tar.gz Mac.tar.gz.sha256 --repo "$GITHUB_REPOSITORY" --clobber

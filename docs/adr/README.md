@@ -23,3 +23,4 @@
 - [0008 — A phone in the browser stays: owner, name and data; the machine under it does not](./0008-phones-that-stay.md)
 - [0009 — Providers earn: a share of every charged build, paid by a service that can do nothing else](./0009-providers-earn.md)
 - [0010 — While ioGrid is closed, identity-svc lets in the people on a list](./0010-invited-only.md)
+- [0011 — A Mac joins without the Terminal, over its owner's browser](./0011-a-mac-joins-without-the-terminal.md)

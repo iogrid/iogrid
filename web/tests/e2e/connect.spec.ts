@@ -1,0 +1,147 @@
+import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { expect, type Page, test } from "@playwright/test";
+
+import { Machine, PROVIDERS } from "../machine";
+import { onAMac, signIn } from "../session";
+
+/**
+ * E2E — a Mac joins without the Terminal (docs/adr/0011-a-mac-joins-without-the-terminal.md).
+ * The website and its services are real (with-backend.sh). The Mac is a stand-in: the page
+ * that the program has on 127.0.0.1:7777 is its real one, from the folder of the program, and
+ * this test does what the program does with the order (daemon/crates/core/src/connect.rs).
+ */
+const SECRET = "0123456789abcdef".repeat(4);
+const FACTS = `v=1&s=${SECRET}&name=Mac+mini&apple=1&macos=26&memory=16&cpus=10&xcode=0&iphone=off&android=off&free=212`;
+const page_of = (kind: string) =>
+  readFileSync(path.resolve(__dirname, "../../../daemon/crates/ui-bridge/src/door", `connect.${kind}`), "utf8");
+
+test.beforeEach(({ context }) => onAMac(context));
+
+interface Order {
+  secret: string;
+  token: string;
+  iphone?: boolean;
+  android?: boolean;
+}
+
+/** The Mac: `answer` decides about an order. */
+async function aMac(page: Page, answer: (order: Order) => Promise<{ ok: boolean; words: string; next: string }>) {
+  await page.context().route("http://127.0.0.1:7777/**", async (route) => {
+    const request = route.request();
+    const { pathname } = new URL(request.url());
+    if (request.method() === "POST") {
+      const done = await answer(request.postDataJSON() as Order);
+      return route.fulfill({ status: done.ok ? 200 : 409, json: done });
+    }
+    if (pathname === "/connect.js") return route.fulfill({ contentType: "text/javascript", body: page_of("js") });
+    if (pathname === "/connect.css") return route.fulfill({ contentType: "text/css", body: page_of("css") });
+    return route.fulfill({ contentType: "text/html", body: page_of("html") });
+  });
+}
+
+test("a person connects his Mac by its installer, signing in on the way", async ({ page, context, baseURL }, info) => {
+  test.skip(!PROVIDERS, "needs the services of with-backend.sh");
+  const asked: string[] = [];
+  page.on("request", (r) => asked.push(`${r.url()} ${r.postData() ?? ""}`));
+  const machine = new Machine(page.request, "Mac mini", info.outputPath("machine.key"));
+  const orders: Order[] = [];
+  await aMac(page, async (order) => {
+    orders.push(order);
+    expect(await machine.pair(order.token)).toBe(200);
+    return { ok: true, words: "", next: `${baseURL}/connect#connected` };
+  });
+
+  await page.goto(`/connect#${FACTS}`);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Sign in to connect Mac mini");
+  expect(page.url()).toBe(`${baseURL}/connect`);
+  await page.getByRole("link", { name: "Sign in" }).click();
+  await expect(page).toHaveURL(/\/account\?callbackUrl=%2Fconnect$/);
+  await signIn(context, { id: randomUUID(), email: "alice@example.com" });
+  await page.goto(new URL(page.url()).searchParams.get("callbackUrl")!);
+
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Connect this Mac to alice@example.com?");
+  await page.getByRole("switch", { name: "Android" }).check();
+  await expect(page.getByRole("region", { name: "Before you say yes" })).toBeVisible();
+  await page.getByRole("button", { name: "Connect" }).click();
+
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Mac mini is connected", { timeout: 10_000 });
+  await expect(page.getByText("It is in your account alice@example.com.")).toBeVisible();
+  expect(orders).toEqual([{ secret: SECRET, token: expect.any(String), iphone: false, android: true }]);
+  await machine.reportIn();
+  await expect(page.getByTestId("machine-status")).toHaveText("Mac mini is online.", { timeout: 15_000 });
+  await expect(page.getByText("gets ready by itself")).toBeVisible();
+
+  // The secret and the token have gone to the Mac alone.
+  const { token } = orders[0]!;
+  const elsewhere = asked.filter((r) => (r.includes(SECRET) || r.includes(token)) && !r.startsWith("http://127.0.0.1:7777/"));
+  expect(elsewhere).toEqual([]);
+  // And nobody finds them by going back.
+  expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toContain(SECRET);
+
+  await page.getByRole("link", { name: "See your machines" }).click();
+  await expect(page.getByTestId("paired-machines-card")).toContainText("Mac mini");
+});
+
+test("the Mac says no, and the person tries again", async ({ page, context, baseURL }, info) => {
+  test.skip(!PROVIDERS, "needs the services of with-backend.sh");
+  await signIn(context, { id: randomUUID(), email: "alice@example.com" });
+  const machine = new Machine(page.request, "Mac mini", info.outputPath("machine.key"));
+  const second = SECRET.split("").reverse().join("");
+  await aMac(page, async (order) => {
+    if (order.secret !== second) {
+      return { ok: false, words: "ioGrid did not answer.", next: `${baseURL}/connect#${FACTS.replace(SECRET, second)}` };
+    }
+    expect(await machine.pair(order.token)).toBe(200);
+    return { ok: true, words: "", next: `${baseURL}/connect#connected` };
+  });
+  await page.goto(`/connect#${FACTS}`);
+  await page.getByRole("button", { name: "Connect" }).click();
+  await expect(page.getByRole("heading", { name: "It did not work" })).toBeVisible();
+  await expect(page.getByText("ioGrid did not answer.")).toBeVisible();
+  await page.getByRole("link", { name: "Try again" }).click();
+  await page.getByRole("button", { name: "Connect" }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Mac mini is connected", { timeout: 10_000 });
+});
+
+test("the Mac goes only to the account that the page has shown", async ({ page, context }) => {
+  test.skip(!PROVIDERS, "needs the services of with-backend.sh");
+  const orders: Order[] = [];
+  await aMac(page, async (order) => {
+    orders.push(order);
+    return { ok: false, words: "", next: "" };
+  });
+  await signIn(context, { id: randomUUID(), email: "alice@example.com" });
+  await page.goto(`/connect#${FACTS}`);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Connect this Mac to alice@example.com?");
+  // In another tab.
+  await signIn(context, { id: randomUUID(), email: "bob@example.com" });
+  await page.getByRole("button", { name: "Connect" }).click();
+  await expect(page.getByRole("alert").filter({ hasText: "Nothing was connected" })).toContainText("You are signed in as bob@example.com now");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Connect this Mac to bob@example.com?");
+  expect(orders).toEqual([]);
+});
+
+test("a browser that does not reach the Mac finds the way", async ({ page, context }) => {
+  test.skip(!PROVIDERS, "needs the services of with-backend.sh");
+  await signIn(context, { id: randomUUID(), email: "alice@example.com" });
+  await context.route("http://127.0.0.1:7777/**", (route) => route.abort("connectionrefused"));
+  await page.goto(`/connect#${FACTS}`);
+  await page.getByRole("button", { name: "Connect" }).click();
+  await expect.poll(() => page.url()).toMatch(/chrome-error/);
+  await page.goBack();
+  await expect(page.getByText("If this browser did not reach the Mac")).toBeVisible();
+  await page.getByRole("link", { name: "the command" }).click();
+  await expect(page).toHaveURL(/\/onboard#command$/);
+  await expect(page.getByRole("button", { name: "Get the command" })).toBeVisible();
+});
+
+test("the page fits a small screen", async ({ page, context }) => {
+  await signIn(context, { id: randomUUID(), email: `${"long".repeat(12)}@example.com` });
+  await page.setViewportSize({ width: 360, height: 740 });
+  await page.goto(`/connect#${FACTS.replace("Mac+mini", "a-long-host-name.".repeat(4))}`);
+  await page.getByRole("switch", { name: "iPhone" }).check();
+  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+  expect(overflow, "the page is wider than the screen").toBeLessThanOrEqual(0);
+});

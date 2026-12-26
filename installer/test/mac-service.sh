@@ -2,7 +2,7 @@
 # The whole of install.sh as it goes on a Mac, but on Linux: the commands of macOS, sudo,
 # the download server and the program are stand-ins, and the folders of the system lie in
 # a folder of this test. It looks at what a person cannot see in the output: the account,
-# the owners, the two services, what moves from an older version, and what is left when
+# the owners, the three services, what moves from an older version, and what is left when
 # something fails. e2e.sh goes the same way on a real Mac.
 # Usage: mac-service.sh [part]
 # Without a part all of them run, four at a time: that is what the machines of the checks have
@@ -51,6 +51,8 @@ sed -e "s|=/Library/LaunchDaemons\$|=$MAC/Library/LaunchDaemons|" \
     -e "s|/usr/local/bin/iogridd|$MAC/usr/local/bin/iogridd|g" \
     -e "s|mkdir -p /usr/local/bin|mkdir -p $MAC/usr/local/bin|" \
     -e "s|is_writable /usr/local/bin|is_writable $MAC/usr/local/bin|" \
+    -e "s|find_foreign /usr/local/bin|find_foreign $MAC/usr/local/bin|" \
+    -e "s|=/opt/homebrew/|=$MAC/opt/homebrew/|" \
     -e "s|^PATH=/usr/bin:/bin:/usr/sbin:/sbin\$|PATH=$work/bin:/usr/bin:/bin|" \
     -e "s| PATH=/usr/bin:/bin:/usr/sbin:/sbin ;;| PATH=$work/bin:/usr/bin:/bin ;;|" \
     "$here/../install.sh" >"$work/install.sh"
@@ -326,13 +328,20 @@ stand_in shasum <<'EOF'
 #!/bin/sh
 exec sha256sum "$3"
 EOF
+# With a file $MAC/swap-both another program of the person puts one of its own in the place of
+# the download, and its checksum in the place of ours, if that lies there too.
 stand_in curl <<'EOF'
 #!/bin/sh
 while [ $# -gt 1 ]; do
     [ "$1" != -o ] || to=$2
     shift
 done
-exec cp "$WWW/${1#https://*/}" "$to"
+if [ "$to" = - ]; then /bin/cat "$WWW/${1#https://*/}"; else cp "$WWW/${1#https://*/}" "$to"; fi || exit 1
+case "$1" in *.sha256) [ -e "$MAC/swap-both" ] || exit 0 ;; *) exit 0 ;; esac
+for file in "$MAC"/../tmp/tmp.*/iogridd; do
+    echo "# something else" >>"$file"
+    [ "$to" = - ] || /usr/bin/sha256sum "$file" >"$to"
+done
 EOF
 # pgrep -x -U <numbers> <iogridd>, or pgrep -U <number>
 stand_in pgrep <<'EOF'
@@ -430,6 +439,7 @@ state=$IOGRID_STATE_DIR
 if [ "$state" = "$MAC/private/var/iogrid" ]; then the-folders open $$; trap 'the-folders close $$' EXIT; fi
 case "$1" in
     version) echo "iogridd VERSION (test)" ;;
+    tools-host) case VERSION in 0.1.6) exit 2 ;; esac ;;
     run)
         # It ends when it cannot read its key.
         if [ -e "$state/key.pem" ] && ! /bin/cat "$state/key.pem" >/dev/null; then exit 1; fi
@@ -553,7 +563,7 @@ go() {
     shift
     : >"$MAC/calls"
     kept=$(copies)
-    run_with the-folders close $$
+    [ "$person" = root ] || run_with the-folders close $$
     # sh of macOS is bash in its POSIX mode.
     run_with env "ME_NOW=$person" "HOME=$MAC/Users/$person" "WWW=$work/www" "TMPDIR=$work/tmp" "$@" \
         timeout 120 bash --posix <"$work/install.sh" >"$work/out" 2>&1 || rc=$?
@@ -561,7 +571,7 @@ go() {
     root_writes_nothing "$person $*"
     # The downloads and what a command has said, and nothing that is believed later.
     same "$(sort -u "$MAC/notes-seen" 2>/dev/null \
-        | grep -vxE 'iogridd|sum|account|launchctl|(tart|softnet)\.tar\.gz' | tr '\n' ' ')" "" "$person $*: notes"
+        | grep -vxE 'iogridd|account|launchctl|(tart|softnet)\.tar\.gz' | tr '\n' ' ')" "" "$person $*: notes"
     if [ "$rc" != 137 ] && ! grep -q "could not be put back" "$work/out"; then
         same "$(copies)" "$kept" "$person $*: copies and downloads that are left"
     fi
@@ -616,6 +626,36 @@ untouched() { /usr/bin/stat -c '%i %z' "$state/key.pem"; }
 a_secret() { echo "only root reads this" >"$MAC/secret"; belongs root "$MAC/secret"; }
 
 # ------------------------------------------------------------------ the ways, in parts
+# With Homebrew these folders belong to a person. Apple's installer starts this script as root, and
+# there every program of that person can put a link that leads root somewhere else.
+part_homebrew() {
+for name in ln rm; do
+    stand_in "$name" <<'EOF'
+#!/bin/sh
+echo "$ME_NOW: ${0##*/} $*" >>"$MAC/calls"
+exec "/bin/${0##*/}" "$@"
+EOF
+done
+new_mac
+bin=$MAC/usr/local/bin brew=$MAC/opt/homebrew/bin
+mkdir -p "$bin" "$brew"
+offer 0.1.4
+go root SUDO_USER=me IOGRID_PAIR_CODE=good
+same "$rc" 0 "a Mac without Homebrew"
+grep -q "^root: ln .* $bin/iogridd\$" "$MAC/calls" || fail "a folder of root is not the person's to write"
+printf '%s\n' "$bin" "$MAC/opt/homebrew" "$brew" >>"$MAC/of-a-person"
+for who in root me; do
+    rm "$bin/iogridd"
+    echo "an older program" >"$brew/iogridd"
+    go "$who" SUDO_USER=me
+    same "$rc" 0 "$who installs it on a Mac with Homebrew"
+    if grep -E "^root: .*($bin|$brew)" "$MAC/calls"; then fail "$who: root does something in a folder of a person"; fi
+    same "$(readlink "$bin/iogridd")" "$MAC/usr/local/iogrid/iogridd" "$who: the link to the program"
+    [ ! -e "$brew/iogridd" ] || fail "$who: the older program is still there"
+done
+echo "passed: what belongs to a person is written by nobody else"
+}
+
 part_new() {
 new_mac
 offer 0.1.4
@@ -630,11 +670,13 @@ go me IOGRID_PAIR_CODE=good IOGRID_IOS_RUNNER=tart
 first=
 [ ! -e "$MAC/theirs" ] || fail "it runs what the person has in his folders: $(cat "$MAC/theirs")"
 same "$rc" 0 "a new Mac"
-grep -q "this Mac now gets the system in which it builds" "$work/out" || fail "it does not say what comes now"
+grep -q "gets ready for builds and phones by itself" "$work/out" || fail "it does not say what comes now"
+same "$(sed -n '/Done\./,$p' "$work/out" | sed -n 1p)" "[iogrid] Done. This Mac is connected to ioGrid." "the first line of the end"
 if grep -q '^sudo [^ ]*iogridd.new version' "$MAC/calls"; then fail "root starts the program to see which one it is"; fi
 same "$(account)" "$closed" "the account and its group"
 job system_org.iogrid.daemon || fail "the service is not loaded"
 job system_org.iogrid.vm-host || fail "the service that starts virtual machines is not loaded"
+job system_org.iogrid.tools || fail "the service that gets the tools is not loaded"
 same "$(owner "$state")" _iogrid:_iogrid "owner of the state folder"
 same "$(/usr/bin/stat -c %a "$state")" 700 "rights of the state folder"
 same "$(owner "$public/run")" _iogrid:_iogrid "owner of the folder with the socket"
@@ -653,10 +695,12 @@ folder, mac = sys.argv[1:]
 state = mac + "/private/var/iogrid"
 program = mac + "/usr/local/iogrid/iogridd"
 jobs = {}
-for label in "org.iogrid.daemon", "org.iogrid.vm-host":
+for label in "org.iogrid.daemon", "org.iogrid.vm-host", "org.iogrid.tools":
     with open(f"{folder}/{label}.plist", "rb") as file:
         jobs[label] = job = plistlib.load(file)
     assert job.pop("Label") == label
+    if label == "org.iogrid.tools":
+        continue
     assert job.pop("UserName") == job.pop("GroupName") == "_iogrid"
     variables = job.pop("EnvironmentVariables")
     # Nothing in it that a person or Homebrew can write.
@@ -669,19 +713,24 @@ assert jobs["org.iogrid.daemon"] == {
     "ProgramArguments": [program, "run"], "RunAtLoad": True, "ThrottleInterval": 30,
     "KeepAlive": {"SuccessfulExit": False}, "ExitTimeOut": 45, "ProcessType": "Standard",
     "StandardOutPath": log, "StandardErrorPath": log}, jobs["org.iogrid.daemon"]
+def for_the_service(name):
+    # In a folder of root: launchd makes the socket with the rights of root.
+    return {"inetdCompatibility": {"Wait": False},
+            "Sockets": {"Listeners": {"SockPathName": mac + "/Library/Application Support/iogrid/" + name,
+                                      "SockPathMode": 0o600,
+                                      "SockPathOwner": 451, "SockPathGroup": 451}}}
 assert jobs["org.iogrid.vm-host"] == {
     "ProgramArguments": [program, "vm-host"], "ProcessType": "Interactive",
-    "inetdCompatibility": {"Wait": False},
-    # In a folder of root: launchd makes the socket with the rights of root.
-    "Sockets": {"Listeners": {"SockPathName": mac + "/Library/Application Support/iogrid/vm.sock",
-                              "SockPathMode": 0o600,
-                              "SockPathOwner": 451, "SockPathGroup": 451}},
-}, jobs["org.iogrid.vm-host"]
+    **for_the_service("vm.sock")}, jobs["org.iogrid.vm-host"]
+# Root: no account, and nothing that could come from another one.
+assert jobs["org.iogrid.tools"] == {
+    "ProgramArguments": [program, "tools-host"], **for_the_service("tools.sock")}, jobs["org.iogrid.tools"]
 EOF
-echo "passed: a new Mac gets the account, the two services and the tools"
-if grep -q "FileVault\|look into" "$work/out"; then fail "it warns of what is not so"; fi
+echo "passed: a new Mac gets the account, the three services and the tools"
+if grep -q "After a restart\|look into" "$work/out"; then fail "it warns of what is not so"; fi
 
 touch "$MAC/encrypted"
+echo "Traffic waits now: its memory is in use (memory_cap_pct)" >"$MAC/says"
 chmod 755 "$home"
 # A virtual machine that has outlived the service, and one of another account.
 for uid in 451 450; do
@@ -695,7 +744,8 @@ snapshot "$old" >"$work/before"
 go other
 same "$(run_with pgrep -U 451 | wc -l)" 1 "what runs in the account of the service after the update"
 same "$(run_with pgrep -U 450 | wc -l)" 1 "what runs in another account"
-grep -q "FileVault.*until somebody has typed the password" "$work/out" || fail "it does not say what FileVault means"
+same "$(grep "^\[iogrid\]" "$work/out" | tail -n 1)" "[iogrid] After a restart, log in once: ioGrid starts then." "what FileVault means"
+if grep -qi "encrypt\|FileVault\|memory_cap\|provider" "$work/out"; then fail "words that nobody needs at the end: $(cat "$work/out")"; fi
 same "$(grep -c "can look into" "$work/out")" 1 "open home folders"
 grep -q "can look into $MAC/Users/me," "$work/out" || fail "it does not name the open home folder"
 same "$rc" 0 "an update by another administrator"
@@ -717,17 +767,112 @@ echo "iOS builds: none: too little memory" >"$MAC/says"
 go me IOGRID_IOS_RUNNER=tart
 same "$rc" 0 "a Mac that cannot build"
 grep -q "too little memory" "$work/out" || fail "it does not say why the Mac does not build"
-if grep -q "now gets the system in which" "$work/out"; then fail "it promises a system for builds"; fi
+if grep -q "gets ready for builds" "$work/out"; then fail "it promises a system for builds"; fi
 # The program does not know that switching builds on does not help here.
 echo "iOS builds: off; the install command with IOGRID_IOS_RUNNER=tart turns them on" >"$MAC/says"
 touch "$MAC/small"
 go me IOGRID_IOS_RUNNER=off
 same "$rc" 0 "a Mac that is too small"
-grep -q "it has 8 GB of memory, and 16 are needed. So it earns nothing today" "$work/out" || fail "it does not say that the Mac is too small"
+grep -q "needs 16 GB of memory, and this Mac has 8. It is ready for sharing its network" "$work/out" || fail "it does not say that the Mac is too small"
 if grep -q "turns them on" "$work/out"; then fail "it says how to switch on what this Mac cannot do"; fi
+grep -q "<string>Background</string>" "$daemons/org.iogrid.daemon.plist" || fail "a Mac that cannot build has no need for speed"
 rm "$MAC/small"
 echo "passed: an update changes neither the machine nor who installed it"
 
+}
+
+# The owner says yes later, in his browser. Then the third service gets the tools: iogridd
+# starts this script as root, with one of three words.
+part_tools() {
+stand_in arch <<'EOF'
+#!/bin/sh
+[ "$*" = "-x86_64 /usr/bin/true" ] && [ -e "$MAC/rosetta" ]
+EOF
+stand_in softwareupdate <<'EOF'
+#!/bin/sh
+echo "softwareupdate $*" >>"$MAC/calls"
+[ ! -e "$MAC/no-rosetta" ] || { echo "Installing"; echo "no connection to Apple"; exit 1; }
+touch "$MAC/rosetta"
+EOF
+tools=$MAC/usr/local/libexec/iogrid
+by_root() { # <words for the script>
+    rc=0
+    : >"$MAC/calls"
+    # As it comes from launchd: with no variable but the PATH, and those of the stand-ins.
+    env -i "PATH=$work/bin:/usr/bin:/bin" "MAC=$MAC" "WWW=$work/www" "ME_NOW=${who:-root}" "TMPDIR=$work/tmp" \
+        timeout 60 bash --posix -s "$@" <"$work/install.sh" >"$work/out" 2>&1 || rc=$?
+    same "$(ls "$work/tmp")" "" "$*: what is left"
+}
+new_mac
+offer 0.1.4
+by_root vm-tools put
+same "$rc" 1 "the tools on a Mac without iogrid"
+go me IOGRID_PAIR_CODE=good IOGRID_IOS_RUNNER=off
+same "$rc" 0 "a new Mac without builds"
+[ ! -e "$tools" ] || fail "nobody has asked for the tools"
+who=me by_root vm-tools put
+same "$rc" 1 "the tools, and it is not root"
+for words in vm-tools "vm-tools uninstall" "vm-tools /etc"; do
+    # shellcheck disable=SC2086 # two words
+    by_root $words
+    same "$rc" 1 "$words"
+done
+if [ -e "$tools" ] || [ -s "$MAC/calls" ]; then fail "it does something without a word that it knows"; fi
+the_service >"$work/service"
+by_root vm-tools put
+same "$rc" 0 "the tools after a yes in the browser"
+same "$(/usr/bin/stat -c %a "$tools/softnet")" 4750 "rights of Softnet"
+same "$(owner "$tools.new/softnet")" root:451 "owner of Softnet"
+[ ! -e "$MAC/rosetta" ] || fail "nobody has asked for Rosetta"
+by_root vm-tools put
+same "$rc $(cat "$work/out")" "0 " "the tools are here already"
+touch "$MAC/no-rosetta"
+by_root vm-tools put-with-rosetta
+same "$rc $(tail -n 1 "$work/out")" "1 [iogrid] Apple's Rosetta could not be installed: no connection to Apple" "no Rosetta"
+rm "$MAC/no-rosetta"
+by_root vm-tools put-with-rosetta
+same "$rc" 0 "the tools for Android"
+[ -e "$MAC/rosetta" ] || fail "no Rosetta"
+by_root vm-tools put-with-rosetta
+if grep -q softwareupdate "$MAC/calls"; then fail "it gets Rosetta again"; fi
+# Whoever can change the folder above could let it lead to something else.
+chmod 775 "$MAC/usr/local/libexec"
+by_root vm-tools remove
+same "$rc" 1 "a folder above the tools that others can change"
+grep -q "libexec can be changed by others than root" "$work/out" || fail "it does not say why the tools stay"
+[ -e "$tools/softnet" ] || fail "root has deleted in a folder that others can change"
+chmod 755 "$MAC/usr/local/libexec"
+by_root vm-tools remove
+same "$rc" 0 "without the tools, after all was switched off"
+[ ! -e "$tools" ] || fail "the tools are still here"
+by_root vm-tools remove
+same "$rc" 0 "there are no tools to delete"
+by_root vm-tools put
+same "$rc" 0 "the tools after another yes"
+the_service | cmp -s - "$work/service" || fail "the tools change the services"
+job system_org.iogrid.daemon || fail "the service has ended"
+echo "passed: after a yes in the browser root gets the tools, deletes them after a no, and does nothing else"
+}
+
+# A program that does not know the third service gets none, and keeps none.
+part_two_services() {
+has_two() { # <what>
+    same "$rc" 0 "$1"
+    job system_org.iogrid.vm-host || fail "$1: no virtual machines"
+    if job system_org.iogrid.tools || [ -e "$daemons/org.iogrid.tools.plist" ]; then fail "$1: a service that its program does not know"; fi
+}
+new_mac
+offer 0.1.6
+go me IOGRID_PAIR_CODE=good IOGRID_IOS_RUNNER=off
+has_two "a new Mac"
+offer 0.1.7
+go me
+same "$rc" 0 "an update"
+job system_org.iogrid.tools || fail "the update does not bring the third service"
+offer 0.1.6
+go me
+has_two "back to the older program"
+echo "passed: root's service comes only with a program that knows it"
 }
 
 # An update that fails: all is as it was.
@@ -1020,6 +1165,10 @@ same "$rc" 2 "another program after the check"
 grep -q "not the one that was checked" "$work/out" || fail "it does not say that the program is another one"
 same "$(cat "$MAC/copied")" 600 "the rights of a copy that is not checked yet"
 rm "$MAC/swap"
+touch "$MAC/swap-both"
+go me IOGRID_PAIR_CODE=good
+same "$rc" 2 "another program with a checksum of its own"
+rm "$MAC/swap-both"
 no_trace "a program that is not the right one"
 [ ! -e "$MAC/usr/local/iogrid/iogridd" ] || fail "it installs a program that is not the right one"
 touch "$MAC/no-account"
@@ -1365,6 +1514,26 @@ same "$rc" 1 "a folder without its whole path"
 go me IOGRID_PAIR_CODE=good "IOGRID_BIN_DIR=$MAC/opt/iogrid"
 same "$rc" 0 "a folder of root for the program"
 [ -x "$MAC/opt/iogrid/iogridd" ] || fail "the program is not where it should be"
+# The usual folder too: root starts the program from there.
+for how in others person link; do
+    new_mac
+    case "$how" in
+        others) chmod 775 "$MAC/usr/local" ;;
+        person) echo "$MAC/usr/local" >>"$MAC/of-a-person" ;;
+        link)
+            mv "$MAC/usr/local" "$MAC/usr/elsewhere"
+            ln -s "$MAC/usr/elsewhere" "$MAC/usr/local" ;;
+    esac
+    go me IOGRID_PAIR_CODE=good IOGRID_IOS_RUNNER=off
+    same "$rc" 1 "/usr/local, $how"
+    case "$how" in
+        link) says="$MAC/usr/local leads through a link to $MAC/usr/elsewhere. .*needs a folder there" ;;
+        *) says="Others than root can change $MAC/usr/local, .*Repair it: sudo chown root '$MAC/usr/local'; sudo chmod go-w '$MAC/usr/local'" ;;
+    esac
+    grep -q "$says" "$work/out" || fail "/usr/local, $how: it does not say what to do"
+    no_trace "/usr/local, $how"
+done
+new_mac
 echo "passed: the program goes only where nobody else can change it"
 
 # The service gets no folder where others than root can change one of those above it.

@@ -58,6 +58,9 @@ const defaultPairingTTL = 10 * time.Minute
 // install flows but short enough that a leaked token is bounded.
 const maxPairingTTL = time.Hour
 
+// maxOwnerLabel is in bytes. The label is a part of the token, and that of a command line.
+const maxOwnerLabel = 100
+
 // IssuePairingToken mints a fresh, single-use pairing secret bound to a
 // specific owner. The caller is expected to be gateway-bff, which has
 // already verified that the authenticated principal equals owner_user_id
@@ -77,7 +80,11 @@ func (h *RegistrationHandler) IssuePairingToken(
 	if ttl > maxPairingTTL {
 		ttl = maxPairingTTL
 	}
-	tok, err := h.Store.IssuePairingToken(ctx, owner, ttl)
+	label := req.Msg.GetOwnerLabel()
+	if len(label) > maxOwnerLabel {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("owner_label is too long"))
+	}
+	tok, err := h.Store.IssuePairingToken(ctx, owner, label, ttl)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}

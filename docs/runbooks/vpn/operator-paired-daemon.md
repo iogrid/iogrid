@@ -19,7 +19,9 @@ curl -fsSL https://iogrid.org/install/linux | IOGRID_PAIR_CODE=<token> IOGRID_VP
 
 The installer writes the system service `iogridd` (account `iogrid`, state in
 `/var/lib/iogrid`, only the rights to manage the network), and the program keeps
-the VPN settings in its `config.toml`. Then open UDP 51820 in the firewall of the
+the VPN settings in its `config.toml`. `IOGRID_VPN=1` is also the owner's word that
+customers use his connection (`share_connection = true`). Without that line the exit
+stays closed, and `iogridd status` says so. Then open UDP 51820 in the firewall of the
 machine and of the hoster, and forward it if there is a router.
 
 If the installer finds the wrong ones, give the network interface with

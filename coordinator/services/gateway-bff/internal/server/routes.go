@@ -257,6 +257,7 @@ func Mount(deps Deps) func(chi.Router) {
 				// What an owner does with one of his machines; providers-svc
 				// checks that it is his.
 				r.Post("/machines/{id}/build-check", api.AskForBuildCheck)
+				r.Post("/machines/{id}/switch-off", api.SwitchOff)
 				r.Delete("/machines/{id}", api.RemoveMachine)
 				// The token inside the install command on /onboard, and what
 				// became of it (#859).

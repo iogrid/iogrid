@@ -8,6 +8,8 @@
 //!  * `GET  /earnings`       — today / this-week / this-month earnings summary.
 //!  * `POST /pair`           — one-time pairing token submission.
 //!  * `GET  /healthz`        — liveness probe (used by installers).
+//!  * `GET  /connect`        — the way back from the website, see [`door`]. Only where the
+//!    program has a [`Door`].
 //!
 //! Binds to `127.0.0.1:7777` by default (loopback only). The pairing
 //! endpoint enforces a one-shot token; every subsequent call to a
@@ -22,6 +24,8 @@
 
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
+
+pub mod door;
 
 use std::convert::Infallible;
 use std::sync::Arc;
@@ -42,6 +46,8 @@ use iogrid_scheduler::SchedulerHandle;
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast;
+
+pub use door::Door;
 
 /// One audit-stream event.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -187,6 +193,8 @@ pub struct BridgeState {
     /// Pairing handler — the supervisor wires this in. When `None`, POST
     /// /pair returns 503 (daemon not ready for pairing).
     pub pair_handler: Option<Arc<dyn PairHandler>>,
+    /// Lets the browser of this machine connect it. When `None`, there is no such page.
+    pub door: Option<Arc<dyn Door>>,
     /// Pairing-derived bearer token (#438). When `Some(token)`, every
     /// protected route (`/state`, `/config`, `/earnings`, `/audit/*`)
     /// requires `Authorization: Bearer <token>` and
@@ -216,6 +224,7 @@ impl Default for BridgeState {
             scheduler: None,
             filter: None,
             pair_handler: None,
+            door: None,
             bearer_token: Arc::new(Mutex::new(None)),
         }
     }
@@ -338,7 +347,7 @@ fn bearer_matches(headers: &HeaderMap, expected: &str) -> bool {
 /// channel doesn't leak the token byte-by-byte. The loop walks the
 /// longer of the two strings to keep the timing independent of where
 /// the mismatch first occurs.
-fn constant_time_eq(a: &str, b: &str) -> bool {
+pub fn constant_time_eq(a: &str, b: &str) -> bool {
     let a = a.as_bytes();
     let b = b.as_bytes();
     let max = a.len().max(b.len());
@@ -382,8 +391,13 @@ pub fn router(state: BridgeState) -> Router {
 
 /// Serve on `listener`. Loops until the task is dropped.
 pub async fn serve(listener: tokio::net::TcpListener, state: BridgeState) -> std::io::Result<()> {
-    tracing::info!(addr = ?listener.local_addr()?, "ui bridge listening");
-    axum::serve(listener, router(state))
+    let address = listener.local_addr()?;
+    tracing::info!(addr = ?address, "ui bridge listening");
+    let mut routes = router(state.clone());
+    if let Some(door) = state.door {
+        routes = routes.merge(door::router(door, &address.to_string()));
+    }
+    axum::serve(listener, routes)
         .await
         .map_err(std::io::Error::other)
 }

@@ -148,7 +148,8 @@ describe("PairedMachinesCard", () => {
     ["never heard", { ...mac, lastSeenAt: null }, report("ACTIVE"), /^Not seen yet$/, /switched on/],
     ["suspended", { ...mac, status: "PROVIDER_STATUS_SUSPENDED" }, report("ACTIVE"),
       /^Stopped by iogrid$/, /support@iogrid\.org/],
-    ["new", { ...mac, capabilities: {} }, report("ACTIVE"), /^Connected$/, /has not said yet/],
+    ["new", { ...mac, capabilities: {}, hostInfo: { platform: "PLATFORM_MACOS" } }, report("ACTIVE"),
+      /^Connected$/, /has not said yet/],
   ])("says why a machine takes nothing, and what to do: %s", (_, provider, state, label, why) => {
     const page = show(provider, state);
     expect(badge()).toHaveTextContent(label);
@@ -156,7 +157,7 @@ describe("PairedMachinesCard", () => {
     expect(page).not.toHaveTextContent(/Takes orders|Customers can use it/);
   });
 
-  // Its program offers internet traffic from the first minute on, and nobody pays for that yet.
+  // An older program offers internet traffic from the first minute on, and nobody pays for that yet.
   const lent = { supportedWorkloadTypes: ["WORKLOAD_TYPE_BANDWIDTH"] };
   const host = (more: object) => ({
     ...mac,
@@ -165,22 +166,23 @@ describe("PairedMachinesCard", () => {
   });
   it.each<[string, ProviderRef, RegExp, boolean]>([
     ["too little memory", host({ totalMemoryMib: "8192" }),
-      /it has 8 GB of memory, and 16 are needed.*Only another Mac can earn/, false],
+      /needs 16 GB of memory, and this Mac has 8\. Today it earns nothing/, false],
     ["an Intel processor", host({ architecture: "ARCHITECTURE_AMD64" }),
-      /needs a Mac with an Apple chip.*Only another Mac can earn/, false],
+      /needs an Apple chip, and this Mac has none\. Today it earns nothing/, false],
     ["an old macOS", host({ osVersion: "macOS 14.6 Sonoma" }),
-      /it has macOS 14, and 15 or newer is needed.*Update macOS/, true],
+      /needs macOS 15 or newer, and this Mac has 14\. Today it earns nothing.*update macOS/, true],
     ["a no to builds", host({}), /switched off on it.*To switch it on, run this on the Mac/, true],
     ["a no to builds, and nothing known of the Mac", { ...mac, capabilities: lent, hostInfo: { platform: "PLATFORM_MACOS" } },
       /switched off on it/, true],
-    ["no Mac", host({ platform: "PLATFORM_LINUX" }), /Today only a Mac earns/, false],
+    ["no Mac", host({ platform: "PLATFORM_LINUX" }), /needs a Mac with an Apple chip.*Today it earns nothing/, false],
   ])("never shows a machine that earns nothing as one that takes orders: %s", (_, provider, why, command) => {
     const page = show(provider);
-    expect(badge()).toHaveTextContent(/^Online, earns nothing$/);
-    expect(badge()).toHaveAttribute("data-status", "waits");
+    const small = /Today it earns/.test(why.source);
+    expect(badge()).toHaveTextContent(small ? /^Connected$/ : /^Online, earns nothing$/);
+    expect(badge()).toHaveAttribute("data-status", small ? "neutral" : "waits");
     expect(page).toHaveTextContent("Customers can use it for internet traffic, which is not paid yet.");
     expect(page).toHaveTextContent(why);
-    expect(page).not.toHaveTextContent(/Takes orders/);
+    expect(page).not.toHaveTextContent(/Takes orders|not open yet/);
     if (command) {
       expect(screen.getByTestId("install-command")).toHaveTextContent(
         `curl -fsSL ${window.location.origin}/install/mac | IOGRID_IOS_RUNNER=tart sh`,
@@ -191,11 +193,27 @@ describe("PairedMachinesCard", () => {
     }
   });
 
+  // Its program has a switch for the connection, and that is off.
+  it.each([
+    ["8192", /^Connected$/, "this Mac has 8. It is ready for sharing its network; that is not open yet"],
+    ["24576", /^Takes no orders$/, "To switch it on, click the ioGrid icon at the top of its screen."],
+  ])("says of one with the switches what it is ready for: %s MiB", (totalMemoryMib, label, text) => {
+    const page = show({ ...host({ totalMemoryMib, daemonVersion: "0.1.7" }), capabilities: {} });
+    expect(badge()).toHaveTextContent(label);
+    expect(page).toHaveTextContent(text);
+    expect(page).not.toHaveTextContent("Customers can use it");
+  });
+
   it("says so when it lends nothing at all", () => {
     const page = show({ ...mac, capabilities: lent }, report("PAUSED_BANDWIDTH_CAP"));
     expect(badge()).toHaveTextContent(/^Takes no orders$/);
-    expect(page).toHaveTextContent("Its limit for internet traffic is 0.");
+    expect(page).toHaveTextContent("Customers cannot use it: nothing is switched on.");
     expect(page).toHaveTextContent("switched off on it");
+    cleanup();
+    // One of today says that it can do nothing, once it has reported in.
+    const off = show({ ...mac, capabilities: {} }, report("ACTIVE"));
+    expect(badge()).toHaveTextContent(/^Takes no orders$/);
+    expect(off).toHaveTextContent("nothing is switched on");
   });
 
   it("shows several machines in their order, and nothing without one", () => {
@@ -220,6 +238,32 @@ describe("PairedMachinesCard", () => {
       expect(container).toBeEmptyDOMElement();
     }
   });
+});
+
+it("goes on with Android while the iPhone has no room", () => {
+  const one = { [ID]: { cannot_build: "", cannot_fetch: "too little space: 49 GB free, 123 GB needed" } };
+  const page = render(<PairedMachinesCard providers={[mac]} states={{}} macs={one} nowMs={NOW} />).container;
+  expect(badge()).toHaveTextContent("Ready for Android");
+  expect(page).toHaveTextContent("The iPhone has no room yet. It needs 123 GB free, and this Mac has 49: make 74 GB free.");
+});
+
+it("says that a Mac takes over a change", () => {
+  const one = { [ID]: { cannot_build: "it takes over your new choice when the last customer has ended", renews: true } };
+  const page = render(<PairedMachinesCard providers={[mac]} states={{}} macs={one} nowMs={NOW} />).container;
+  expect(badge()).toHaveTextContent("Takes over your change");
+  expect(page).toHaveTextContent("The last build there goes to its end, and open phones are saved.");
+  expect(page).not.toHaveTextContent("What it says");
+});
+
+it("says how much room a Mac still needs", () => {
+  const page = says("too little space: 49 GB free, 123 GB needed");
+  expect(badge()).toHaveTextContent("Needs more room");
+  expect(page).toHaveTextContent("It needs 123 GB free, and this Mac has 49: make 74 GB free.");
+  expect(page).toHaveTextContent("goes on by itself");
+  cleanup();
+  // The disk is not what it waits for.
+  says("too little space: 130 GB free, 123 GB needed");
+  expect(badge()).toHaveTextContent("Cannot take orders");
 });
 
 describe("machineName", () => {

@@ -297,9 +297,17 @@ impl Tart {
             let failed = |i: &&Image| starts.failed.contains_key(&i.name);
             here.iter().filter(failed).collect()
         };
+        // The owner who has switched on both reads why only one of them works.
+        let mut lacks = None;
+        for platform in self.images.platforms.iter().copied() {
+            if job.is_none() && !here.iter().any(|i| i.record.platform == platform) {
+                lacks = lacks.or(self.images.wanted(platform).await.err());
+            }
+        }
+        let only = || "this Mac has only these images".into();
         Ok(Offer {
             images: self.images.names_of(&here),
-            cannot_fetch: Some(job.unwrap_or_else(|| "this Mac has only these images".into())),
+            cannot_fetch: Some(job.or(lacks).unwrap_or_else(only)),
             cannot_start: self.images.names_of(failed),
             slow: here.iter().filter_map(|i| i.record.slow_words()).collect(),
         })

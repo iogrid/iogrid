@@ -215,7 +215,8 @@ impl Drop for VpnHandles {
 
 /// Spawn all VPN modules if the daemon is configured for VPN.
 /// Returns `None` when [`VpnConfig::vpn_svc_url`] is empty (VPN
-/// disabled — daemon runs pure-SOCKS5 path as before).
+/// disabled — daemon runs pure-SOCKS5 path as before), and when the
+/// owner does not share his connection.
 ///
 /// On error: logs the cause and returns `None` rather than refusing
 /// to boot the daemon — the SOCKS5 / scheduler stack should keep
@@ -230,6 +231,13 @@ pub async fn spawn_vpn_modules(
     let vpn = &config.vpn;
     if vpn.vpn_svc_url.trim().is_empty() {
         tracing::debug!("VPN modules disabled (vpn_svc_url empty)");
+        return None;
+    }
+    if !config.share_connection {
+        tracing::warn!(
+            "this machine is set up as a VPN exit, but its owner does not share the connection \
+             (share_connection in config.toml), so the exit stays closed"
+        );
         return None;
     }
     if config.provider_id.trim().is_empty() {
@@ -578,6 +586,7 @@ mod tests {
         let mut cfg = DaemonConfig::default();
         cfg.state_dir = dir.path().to_path_buf();
         cfg.provider_id = "".into(); // unpaired
+        cfg.share_connection = true;
         cfg.vpn = VpnConfig {
             vpn_svc_url: "https://api.iogrid.org".into(),
             vpn_listen_addr: "127.0.0.1:0".into(),
@@ -596,6 +605,7 @@ mod tests {
         let mut cfg = DaemonConfig::default();
         cfg.state_dir = dir.path().to_path_buf();
         cfg.provider_id = "11111111-2222-3333-4444-555555555555".into();
+        cfg.share_connection = true;
         cfg.vpn.vpn_svc_url = "http://127.0.0.1:9".into();
         // Over the kernel's limit: no TUN device, also when run as root.
         cfg.vpn.tun_ifname = "iogrid-name-too-long".into();
@@ -711,6 +721,7 @@ mod tests {
         let mut cfg = DaemonConfig::default();
         cfg.state_dir = dir.path().to_path_buf();
         cfg.provider_id = "11111111-2222-3333-4444-555555555555".into();
+        cfg.share_connection = true;
         cfg.vpn = VpnConfig {
             vpn_svc_url: base,
             vpn_listen_addr: "127.0.0.1:0".into(),
@@ -721,6 +732,10 @@ mod tests {
             // Linux too, even when the tests run as root.
             tun_ifname: "iogrid-name-too-long".into(),
         };
+        // Without the owner's yes it opens nothing and says nothing.
+        cfg.share_connection = false;
+        assert!(spawn_vpn_modules(&cfg, guard()).await.is_none());
+        cfg.share_connection = true;
         let handles = spawn_vpn_modules(&cfg, guard())
             .await
             .expect("daemon still boots");
