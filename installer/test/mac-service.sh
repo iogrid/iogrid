@@ -796,9 +796,18 @@ same "$rc" 0 "the tools for Android"
 [ -e "$MAC/rosetta" ] || fail "no Rosetta"
 by_root vm-tools put-with-rosetta
 if grep -q softwareupdate "$MAC/calls"; then fail "it gets Rosetta again"; fi
+# Whoever can change the folder above could let it lead to something else.
+chmod 775 "$MAC/usr/local/libexec"
+by_root vm-tools remove
+same "$rc" 1 "a folder above the tools that others can change"
+grep -q "libexec can be changed by others than root" "$work/out" || fail "it does not say why the tools stay"
+[ -e "$tools/softnet" ] || fail "root has deleted in a folder that others can change"
+chmod 755 "$MAC/usr/local/libexec"
 by_root vm-tools remove
 same "$rc" 0 "without the tools, after all was switched off"
 [ ! -e "$tools" ] || fail "the tools are still here"
+by_root vm-tools remove
+same "$rc" 0 "there are no tools to delete"
 by_root vm-tools put
 same "$rc" 0 "the tools after another yes"
 the_service | cmp -s - "$work/service" || fail "the tools change the services"
