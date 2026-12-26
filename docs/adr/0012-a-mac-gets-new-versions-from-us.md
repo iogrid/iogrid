@@ -61,10 +61,10 @@ name. It takes nothing but such a line:
    bring a new service. The installer keeps every choice and switches nothing on: a service that the
    settings do not name is off.
 3. **prove.** The new program has to run for a minute AND have an answer from our service that knows
-   this machine, within ten minutes. While this Mac does not reach our service at all, or our
-   service cannot answer the program (5xx, 429, or nothing in time), the clock stands still. A new version
-   that brings our service to such an answer waits there until we have repaired our side; after an hour
-   it takes orders meanwhile.
+   this machine, within ten minutes. While this Mac does not reach our service at all, or our service
+   says to the program that it cannot answer now (5xx or 429), the clock stands still. A new version that
+   brings our service to such an answer waits there until we have repaired our side; after an hour it
+   takes orders meanwhile.
 4. **go back.** Otherwise the old version is put back, and the owner and we read why. That needs no
    room on the disk: nothing is copied. A version that failed on this Mac is not tried there again,
    only a newer one.

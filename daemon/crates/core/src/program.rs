@@ -386,13 +386,10 @@ impl Program {
     async fn ask(&self, http: &reqwest::Client, url: &str, report: &Report) {
         let question = http.post(url).json(report).timeout(Duration::from_secs(20));
         let answer = question.send().await;
-        self.now.lock().away = match &answer {
-            Ok(it) => {
-                it.status().is_server_error()
-                    || it.status() == reqwest::StatusCode::TOO_MANY_REQUESTS
-            }
-            Err(e) => e.is_timeout(),
-        };
+        // No answer at all may be the fault of this version.
+        self.now.lock().away = answer.as_ref().is_ok_and(|it| {
+            it.status().is_server_error() || it.status() == reqwest::StatusCode::TOO_MANY_REQUESTS
+        });
         let answer = match answer {
             Ok(answer) => answer,
             Err(e) => return tracing::debug!(error = %e, "the service does not hear our version"),
