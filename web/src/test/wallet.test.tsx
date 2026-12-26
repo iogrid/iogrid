@@ -211,7 +211,7 @@ describe("one wallet", () => {
     await open();
     expect(top()).toHaveTextContent(/^178$/);
     expect(top().closest("a")).toHaveAttribute("href", "/balance");
-    expect(top().closest("a")).toHaveAccessibleName("178 GRID, see what came in and went out");
+    expect(top().closest("a")).toHaveAccessibleName("178 his, in GRID, see what came in and went out");
     expect(screen.getByTestId("available")).toHaveTextContent("178 GRID");
     const [first, second, ...rest] = parts();
     expect(rest).toEqual([]);
