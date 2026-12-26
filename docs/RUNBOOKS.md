@@ -1126,9 +1126,20 @@ The services can go first and the Macs days later. Until then nothing is built, 
 
 **Links for Android phones** came after that, in the same order: the image of `build-gateway`, the image of `web`, then the rule `build-iogrid-org` of the edge. Two tables and a column are added, no network policy changes. There is nothing to install while no build for Android is taken. One thing is new at the edge: the path of `/v1/install-files/<secret>/<name>.apk` is the right to fetch that file, for ten minutes, because a browser sends no key with a download. **An edge that writes down requests has to leave these paths out**, or its log holds what opens the files. Proof from outside, without a key: `curl -s -o /dev/null -w '%{http_code}\n' https://build.iogrid.org/v1/install-files/x/y.apk` prints 404 and `curl -s https://build.iogrid.org/v1/install-files/x/y.apk` says `link_unknown`; while a step is missing it says something else. The way back is the images from before: links for Android then say that they are not known, those for iPhones go on.
 
-### 7.4 Mark a Mac as trusted
+### 7.4 Check a Mac, and mark it as trusted
 
-Only for a Mac that ioGrid runs itself, or whose owner has signed for it: its owner could read customers' code and signing keys. With the login of an administrator:
+A Mac with the mark gets customers' private code, signing keys and phones, and its owner could read them. The pages call the mark "Checked by ioGrid". **We check by hand, within a day, and only Macs of people whom we have invited.** Say yes when all of this is true:
+
+| What | Where you see it |
+|---|---|
+| ioGrid runs the Mac itself, or its owner is a person whom we have invited and whom one of us knows | The console shows the owner's id. His address: `kubectl -n iogrid exec iogrid-pg-1 -c postgres -- psql -U postgres identity -Atc "SELECT email FROM identifiers WHERE user_id = '<owner id>' AND verified"`, and `invited list` ([Closed website](#closed-website)) |
+| It has 16 GB of memory or more, and the disk for the work | The console shows the memory. The program measures the disk itself, and takes no order when there is too little space |
+| It runs the newest released program | The console shows its version |
+| The owner has accepted the terms for owners: he does not look into the apps and data of customers, and keeps none of them | He does it with his question. The console shows the version of the text, and the table `build_checks` of `providers-svc` has the time and the person |
+
+**An owner asks** with "Ask for the check" on his overview. No mail goes out: look into the console every day, under Providers, where the open questions stand on top, the longest first. Yes and no both need a reason, and he reads it on his overview. After a no he can ask again. A question alone changes nothing about what the Mac gets.
+
+**Without a question**, for a Mac of our own, with the login of an administrator:
 
 ```bash
 curl -sS -X PUT "https://api.iogrid.org/api/v1/admin/providers/$PROVIDER_ID/build-trust" \
@@ -1136,7 +1147,19 @@ curl -sS -X PUT "https://api.iogrid.org/api/v1/admin/providers/$PROVIDER_ID/buil
   --data '{"trusted": true, "reason": "our own machine"}'
 ```
 
-`"trusted": false` takes the mark away: the Mac gets no further build with private code or secrets, and one that it has not begun yet is taken back. A build that already runs there goes on; cancel it if it must stop. Links for iPhones (ADR 0005) to apps that it has built, and that nobody has used yet, stop working at once. That holds for good: when the Mac is marked again, only builds from then on count. The owner of the Mac sees the change with its reason in the audit log. A Mac that is paired again with a new key has to be marked again. So has one that is paired with another account: that takes the mark from every older entry of the same machine, in the same step, and stands in their audit log. The mark goes to the id that the Mac has now.
+`"trusted": false` takes the mark away: the Mac gets no further build with private code or secrets, and one that it has not begun yet is taken back. A build that already runs there goes on; cancel it if it must stop. Links for iPhones (ADR 0005) to apps that it has built, and that nobody has used yet, stop working at once. That holds for good: when the Mac is marked again, only builds from then on count. The owner of the Mac sees the change with its reason in the audit log. A Mac that is paired again with a new key has to be marked again. So has one that is paired with another account: that takes the mark from every older entry of the same machine, in the same step, and stands in their audit log. The mark goes to the id that the Mac has now. In the console a yes is taken back in the list of the machines, under "Checked".
+
+**An owner removes his machine** on his overview, or `DELETE /api/v1/provide/machines/{id}` does it for him. From that moment nobody lets its key in:
+
+- A build goes back into the queue and begins anew on another Mac. When that happens to it for the second time, it ends and costs nothing.
+- A phone in use ends at once. Its customer reads that the Mac stopped and pays the minutes that he had; the owner gets his share of them. If `workloads-svc` does not answer at that moment, it ends with the next poll of the Mac, after some seconds, or, when the Mac is switched off, after about 15 minutes.
+- What the machine has earned stays the owner's, and is paid out as before.
+- The mark is gone. When he adds the same Mac again, it has its old id and has to be checked anew.
+- The console keeps the machine in its list, as removed by its owner.
+
+**That is no way around a stop by ioGrid.** A suspended machine that its owner removes stays suspended, and cannot be added again until an administrator has lifted that.
+
+The program stays on the Mac until somebody runs `iogridd uninstall` there. That does not tell the server: the machine then stands in the owner's list as not reachable until he removes it.
 
 ### 7.5 Limits
 

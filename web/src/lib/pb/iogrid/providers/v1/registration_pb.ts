@@ -461,6 +461,22 @@ export class Provider extends Message<Provider> {
    */
   isPrimary = false;
 
+  /**
+   * Whether ioGrid has checked the machine, and what its owner has asked.
+   *
+   * @generated from field: iogrid.providers.v1.BuildCheck build_check = 11;
+   */
+  buildCheck?: BuildCheck;
+
+  /**
+   * When its owner removed the machine from his account. Unset: he has not. It is in no
+   * list of his then, and cannot connect. The status is apart from that: it says whether
+   * ioGrid has stopped the machine.
+   *
+   * @generated from field: google.protobuf.Timestamp removed_at = 12;
+   */
+  removedAt?: Timestamp;
+
   constructor(data?: PartialMessage<Provider>) {
     super();
     proto3.util.initPartial(data, this);
@@ -479,6 +495,8 @@ export class Provider extends Message<Provider> {
     { no: 8, name: "registered_at", kind: "message", T: Timestamp },
     { no: 9, name: "last_seen_at", kind: "message", T: Timestamp },
     { no: 10, name: "is_primary", kind: "scalar", T: 8 /* ScalarType.BOOL */ },
+    { no: 11, name: "build_check", kind: "message", T: BuildCheck },
+    { no: 12, name: "removed_at", kind: "message", T: Timestamp },
   ]);
 
   static fromBinary(bytes: Uint8Array, options?: Partial<BinaryReadOptions>): Provider {
@@ -495,6 +513,80 @@ export class Provider extends Message<Provider> {
 
   static equals(a: Provider | PlainMessage<Provider> | undefined, b: Provider | PlainMessage<Provider> | undefined): boolean {
     return proto3.util.equals(Provider, a, b);
+  }
+}
+
+/**
+ * BuildCheck says whether a Mac may get private apps and phones (docs/adr/0003), and how far
+ * its owner's question for that is.
+ *
+ * @generated from message iogrid.providers.v1.BuildCheck
+ */
+export class BuildCheck extends Message<BuildCheck> {
+  /**
+   * ioGrid has checked this machine. The other fields say how it came to that.
+   *
+   * @generated from field: bool checked = 1;
+   */
+  checked = false;
+
+  /**
+   * When the owner asked last. Unset: never.
+   *
+   * @generated from field: google.protobuf.Timestamp asked_at = 2;
+   */
+  askedAt?: Timestamp;
+
+  /**
+   * The text for owners that he accepted with that question.
+   *
+   * @generated from field: string terms_version = 3;
+   */
+  termsVersion = "";
+
+  /**
+   * When that question was answered. Unset: it is open.
+   *
+   * @generated from field: google.protobuf.Timestamp answered_at = 4;
+   */
+  answeredAt?: Timestamp;
+
+  /**
+   * Why, in the words of the administrator.
+   *
+   * @generated from field: string reason = 5;
+   */
+  reason = "";
+
+  constructor(data?: PartialMessage<BuildCheck>) {
+    super();
+    proto3.util.initPartial(data, this);
+  }
+
+  static readonly runtime: typeof proto3 = proto3;
+  static readonly typeName = "iogrid.providers.v1.BuildCheck";
+  static readonly fields: FieldList = proto3.util.newFieldList(() => [
+    { no: 1, name: "checked", kind: "scalar", T: 8 /* ScalarType.BOOL */ },
+    { no: 2, name: "asked_at", kind: "message", T: Timestamp },
+    { no: 3, name: "terms_version", kind: "scalar", T: 9 /* ScalarType.STRING */ },
+    { no: 4, name: "answered_at", kind: "message", T: Timestamp },
+    { no: 5, name: "reason", kind: "scalar", T: 9 /* ScalarType.STRING */ },
+  ]);
+
+  static fromBinary(bytes: Uint8Array, options?: Partial<BinaryReadOptions>): BuildCheck {
+    return new BuildCheck().fromBinary(bytes, options);
+  }
+
+  static fromJson(jsonValue: JsonValue, options?: Partial<JsonReadOptions>): BuildCheck {
+    return new BuildCheck().fromJson(jsonValue, options);
+  }
+
+  static fromJsonString(jsonString: string, options?: Partial<JsonReadOptions>): BuildCheck {
+    return new BuildCheck().fromJsonString(jsonString, options);
+  }
+
+  static equals(a: BuildCheck | PlainMessage<BuildCheck> | undefined, b: BuildCheck | PlainMessage<BuildCheck> | undefined): boolean {
+    return proto3.util.equals(BuildCheck, a, b);
   }
 }
 

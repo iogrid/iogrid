@@ -23,7 +23,7 @@ const MAC: Row[] = [
   ],
   [
     "When it begins",
-    "After your yes the Mac prepares itself for an hour or more. Then it can get builds whose code is public. Private apps and phones come only after ioGrid has checked your Mac. We do that by hand, within a day.",
+    "After your yes the Mac prepares itself for an hour or more. Then it can get builds whose code is public. Private apps and phones come only after ioGrid has checked your Mac. You ask for that on your overview page, and we answer within a day.",
   ],
   [
     "Keep it awake",

@@ -15,10 +15,11 @@ import (
 	"github.com/iogrid/iogrid/coordinator/shared/svcauth"
 )
 
-// buildTrust is the answer of both calls. workloads-svc reads the first two fields.
+// buildTrust is the answer of both calls. workloads-svc reads the first three fields.
 type buildTrust struct {
 	Trusted     bool       `json:"trusted"`
 	OwnerUserID string     `json:"owner_user_id"`
+	Removed     bool       `json:"removed,omitempty"` // by its owner
 	TrustedAt   *time.Time `json:"trusted_at,omitempty"`
 	TrustedBy   string     `json:"trusted_by,omitempty"`
 }
@@ -57,12 +58,12 @@ func answerBuildTrust(w http.ResponseWriter, r *http.Request, p *store.Provider,
 	case errors.Is(err, store.ErrNotFound):
 		svcauth.Error(w, http.StatusNotFound, "not_found", "no such provider")
 	case errors.Is(err, store.ErrNotTrustable):
-		svcauth.Error(w, http.StatusConflict, "failed_precondition", "the provider is suspended, deactivated or not paired")
+		svcauth.Error(w, http.StatusConflict, "failed_precondition", "the provider is suspended, deactivated, removed by its owner or not paired")
 	case err != nil:
 		a := fault.New(r, err, fault.TryAgain)
 		svcauth.Error(w, a.Status, a.Code, a.Message)
 	default:
-		out := buildTrust{Trusted: p.Trusted(), OwnerUserID: p.OwnerUserID}
+		out := buildTrust{Trusted: p.Trusted(), OwnerUserID: p.OwnerUserID, Removed: p.Removed()}
 		if out.Trusted {
 			out.TrustedAt, out.TrustedBy = &p.BuildTrust.At, p.BuildTrust.By
 		}

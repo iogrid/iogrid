@@ -260,7 +260,27 @@ func providerToProto(p *store.Provider) *providersv1.Provider {
 		RegisteredAt: timestamppb.New(p.RegisteredAt),
 		LastSeenAt:   timestamppb.New(p.LastSeenAt),
 		IsPrimary:    p.IsPrimary,
+		BuildCheck:   buildCheckToProto(p),
+		RemovedAt:    tsOrNil(p.RemovedAt),
 	}
+}
+
+func buildCheckToProto(p *store.Provider) *providersv1.BuildCheck {
+	c := p.CheckNow()
+	return &providersv1.BuildCheck{
+		Checked:      p.Trusted(),
+		AskedAt:      tsOrNil(c.AskedAt),
+		TermsVersion: c.TermsVersion,
+		AnsweredAt:   tsOrNil(c.AnsweredAt),
+		Reason:       c.Reason,
+	}
+}
+
+func tsOrNil(t time.Time) *timestamppb.Timestamp {
+	if t.IsZero() {
+		return nil
+	}
+	return timestamppb.New(t)
 }
 
 func tsOrZero(t *timestamppb.Timestamp) time.Time {

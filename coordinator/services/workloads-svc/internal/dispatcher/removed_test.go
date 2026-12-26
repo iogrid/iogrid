@@ -1,0 +1,150 @@
+package dispatcher
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/iogrid/iogrid/coordinator/services/workloads-svc/internal/store"
+)
+
+func (e *buildEnv) remove(mac string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.trusted[mac] = Trust{Removed: true}
+}
+
+func TestRelease_TakesEverythingAtOnce(t *testing.T) {
+	e := newBuildEnv(t)
+	d := e.replica()
+	d.BuildsPerMac = 2
+	var told []string
+	d.Tell = func(_ context.Context, buildID, providerID, status, note string, exitCode int32) error {
+		told = append(told, buildID+" "+providerID+" "+status)
+		return errors.New("the build-gateway is away") // that keeps nothing
+	}
+	two := newMac("mac-1")
+	two.MaxBuilds = 2
+	phone, build := e.submit(d, "demo=true"), e.submit(d)
+	d.DemosWait = DemosWaitNever
+	got := e.poll(d, two)
+	if len(got) != 2 {
+		t.Fatalf("mac-1 gets %+v, want the phone and the build", got)
+	}
+	var ofPhone, ofBuild *store.Assignment
+	for _, h := range got {
+		if h.Build.ID == phone.ID {
+			ofPhone = h.Attempt
+		} else {
+			ofBuild = h.Attempt
+		}
+		e.report(d, h.Attempt, store.StatusRunning)
+	}
+	// Somebody else's phone is not touched.
+	other := e.submit(d, "demo=true")
+	e.report(d, e.take(d, "mac-2", other), store.StatusRunning)
+
+	if err := d.Release(bg, "mac-1"); !errors.Is(err, ErrNotRemoved) {
+		t.Fatalf("its owner still has it: %v", err)
+	}
+	e.want(phone, store.StatusRunning)
+	e.trustErr = errors.New("away")
+	if err := d.Release(bg, "mac-1"); err == nil || errors.Is(err, ErrNotRemoved) {
+		t.Fatalf("nobody can say whether it is removed: %v", err)
+	}
+	e.want(phone, store.StatusRunning)
+	e.trustErr = nil
+
+	e.elapsed += 7 * time.Minute
+	e.remove("mac-1")
+	if err := d.Release(bg, "mac-1"); err != nil {
+		t.Fatal(err)
+	}
+	// The phone: over, and its minutes are paid.
+	w := e.want(phone, store.StatusFailed)
+	if w.Result.Abandoned || w.StartedAt.IsZero() || w.FinishedAt.Sub(w.StartedAt) < 7*time.Minute || w.FinishedAt.Sub(w.StartedAt) > 8*time.Minute {
+		t.Errorf("the phone: %v to %v, %+v", w.StartedAt, w.FinishedAt, w.Result)
+	}
+	if last := e.attempts(phone); len(last) != 1 || last[0].ProviderID != "mac-1" || !strings.Contains(w.Result.Note, "owner") {
+		t.Errorf("who had it: %+v, %q", last, w.Result.Note)
+	}
+	if want := phone.ID + " mac-1 failed"; len(told) != 1 || told[0] != want {
+		t.Errorf("told %q, want %q", told, want)
+	}
+	// The build waits for another Mac, for the one time that it may.
+	if w := e.want(build, store.StatusQueued); w.GivenBack != 1 {
+		t.Errorf("given back %d times", w.GivenBack)
+	}
+	e.want(other, store.StatusRunning)
+
+	// What the Mac says after that changes nothing, and it gets nothing.
+	for _, a := range []*store.Assignment{ofPhone, ofBuild} {
+		if err := d.Report(bg, a.WorkloadID, a.ID, store.StatusSucceeded, "", nil); !errors.Is(err, store.ErrInvalidState) {
+			t.Errorf("a late report: %v, want ErrInvalidState", err)
+		}
+	}
+	active, handovers, err := d.Poll(bg, two)
+	if err != nil || len(active)+len(handovers) != 0 {
+		t.Errorf("its next poll: %v, %v, %v", active, handovers, err)
+	}
+	e.take(d, "mac-3", build)
+}
+
+func TestRelease_WhatHasNotBegunGoesToAnotherMac(t *testing.T) {
+	e := newBuildEnv(t)
+	d := e.replica()
+	phone := e.submit(d, "demo=true")
+	e.take(d, "mac-1", phone)
+	e.remove("mac-1")
+	// The call of gateway-bff got lost: the next poll does the same.
+	e.nothing(d, "mac-1")
+	if w := e.want(phone, store.StatusQueued); w.GivenBack != 0 || !w.StartedAt.IsZero() {
+		t.Errorf("the phone that has not begun: %+v", w)
+	}
+	e.take(d, "mac-2", phone)
+}
+
+// It came back once before. Nobody pays for a build that did not get to its end.
+func TestRelease_SecondReturnOfABuildEndsItFree(t *testing.T) {
+	e := newBuildEnv(t)
+	d := e.replica()
+	w := e.submit(d)
+	a := e.take(d, "mac-1", w)
+	e.report(d, a, store.StatusRunning)
+	e.giveBack(d, a, true)
+	a = e.take(d, "mac-2", w)
+	e.report(d, a, store.StatusRunning)
+	e.remove("mac-2")
+	if err := d.Release(bg, "mac-2"); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.want(w, store.StatusFailed); !got.Result.Abandoned {
+		t.Errorf("%+v", got.Result)
+	}
+}
+
+func TestDrop_NoNewTraffic(t *testing.T) {
+	d := newBuildEnv(t).replica()
+	old, home := &Connection{ProviderID: "mac-1"}, &Connection{ProviderID: "mac-1"}
+	d.Register(old)
+	d.Register(home)
+	d.Drop(old) // an older stream takes nothing from the newer one
+	if d.ConnectionByProviderID("mac-1") != home {
+		t.Fatal("the newer stream is gone")
+	}
+	d.Drop(home)
+	d.Drop(home)
+	for _, c := range []*Connection{old, home} {
+		select {
+		case <-c.Dropped():
+		default:
+			t.Error("a dropped stream does not know it")
+		}
+	}
+	if d.ConnectionByProviderID("mac-1") != nil {
+		t.Error("it still gets traffic")
+	}
+	d.UnregisterConn(home) // what its handler does at the end
+}

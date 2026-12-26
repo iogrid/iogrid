@@ -1,0 +1,87 @@
+package server
+
+import (
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"net/http"
+	"time"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
+
+	"github.com/iogrid/iogrid/coordinator/services/workloads-svc/internal/dispatcher"
+	"github.com/iogrid/iogrid/coordinator/shared/fault"
+	"github.com/iogrid/iogrid/coordinator/shared/svcauth"
+)
+
+// What the owner of a machine reads about it, and what happens when he removes it.
+
+// lastAnswer is what a Mac gets that its owner has removed. Its program ends a virtual machine
+// when an answer does not name it any more, and after a refusal it leaves all of them running.
+func lastAnswer(deps Deps, w http.ResponseWriter, r *http.Request, id string) {
+	if err := deps.Dispatcher.Release(r.Context(), id); err != nil {
+		// The answer is the same: what is left here ends with the next poll, or without one.
+		deps.logger().Warn("machine not released", slog.String("provider_id", id), slog.String("error", err.Error()))
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{"provider_id": id, "count": 0, "assignments": []any{}, "active": []string{}})
+}
+
+// releaseHandler is for gateway-bff, right after an owner has removed a machine.
+func releaseHandler(deps Deps) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		id, err := uuid.Parse(chi.URLParam(r, "providerID"))
+		if err != nil {
+			svcauth.Error(w, http.StatusBadRequest, "invalid_argument", "no provider id")
+			return
+		}
+		switch err := deps.Dispatcher.Release(r.Context(), id.String()); {
+		case errors.Is(err, dispatcher.ErrNotRemoved):
+			svcauth.Error(w, http.StatusConflict, "failed_precondition", "its owner has not removed this machine")
+		case err != nil:
+			a := fault.New(r, err, fault.TryAgain)
+			svcauth.Error(w, a.Status, a.Code, a.Message)
+		default:
+			w.WriteHeader(http.StatusNoContent)
+		}
+	}
+}
+
+// heardWithin is how long what a Mac has said in its poll is news. It polls every 10 seconds.
+const heardWithin = 5 * time.Minute
+
+// macsHandler tells gateway-bff what the Macs of an owner say about themselves:
+//
+//	GET /internal/v1/macs?owner=<user id>
+//	-> {"macs": [{"provider_id", "cannot_build": "preparing: ..."}]}
+//
+// An empty cannot_build: it can take a build or a phone now. One that is not there has not asked
+// for any in the last minutes.
+func macsHandler(deps Deps) http.HandlerFunc {
+	type mac struct {
+		ProviderID  string `json:"provider_id"`
+		CannotBuild string `json:"cannot_build"`
+	}
+	return func(w http.ResponseWriter, r *http.Request) {
+		owner, err := uuid.Parse(r.URL.Query().Get("owner"))
+		if err != nil {
+			svcauth.Error(w, http.StatusBadRequest, "invalid_argument", `"owner" is needed, a user id`)
+			return
+		}
+		macs, err := deps.Store.Macs(r.Context(), time.Now().Add(-heardWithin))
+		if err != nil {
+			a := fault.New(r, err, fault.TryAgain)
+			svcauth.Error(w, a.Status, a.Code, a.Message)
+			return
+		}
+		out := []mac{}
+		for _, m := range macs {
+			if m.OwnerUserID == owner.String() {
+				out = append(out, mac{m.ProviderID, m.CannotBuild})
+			}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"macs": out})
+	}
+}

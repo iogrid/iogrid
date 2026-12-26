@@ -666,6 +666,63 @@ func TestGetProviderDashboard_ProtoJSONWireShape(t *testing.T) {
 	}
 }
 
+// The owner reads what his Macs say about builds. Without workloads-svc he reads all the rest.
+func TestGetProviderDashboard_WhatTheMacsSay(t *testing.T) {
+	pid := uuid.NewString()
+	for name, c := range map[string]struct {
+		status       int
+		answer, want string
+	}{
+		"one prepares itself": {200, `{"macs":[{"provider_id":"` + pid + `","cannot_build":"preparing: it makes an image"}]}`,
+			`{"` + pid + `":{"cannot_build":"preparing: it makes an image"}}`},
+		"none has asked for work": {200, `{"macs":[]}`, `{}`},
+		"no answer":               {503, `{}`, `null`},
+		"not JSON":                {200, `x`, `null`},
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/internal/v1/macs" || r.URL.Query().Get("owner") != fakeUserID || r.Header.Get("Authorization") != "Bearer s3cret" {
+				t.Errorf("workloads-svc is asked %s with %q", r.URL, r.Header.Get("Authorization"))
+			}
+			w.WriteHeader(c.status)
+			_, _ = w.Write([]byte(c.answer))
+		}))
+		api := newAPI(t, &clients.Set{
+			WorkloadsRaw: clients.IdentityRawForwarder{BaseURL: srv.URL, ServiceToken: "s3cret", HTTPClient: srv.Client()},
+			ProvidersDashboard: &mockDashboard{
+				earningsSummary: func(context.Context, *providersv1.GetEarningsSummaryRequest) (*providersv1.GetEarningsSummaryResponse, error) {
+					return &providersv1.GetEarningsSummaryResponse{}, nil
+				},
+				listEvents: func(context.Context, *providersv1.ListAuditEventsRequest) (*providersv1.ListAuditEventsResponse, error) {
+					return &providersv1.ListAuditEventsResponse{}, nil
+				},
+			},
+			ProvidersScheduling: &mockScheduling{
+				getState: func(context.Context, *providersv1.GetCurrentStateRequest) (*providersv1.GetCurrentStateResponse, error) {
+					return &providersv1.GetCurrentStateResponse{}, nil
+				},
+			},
+			ProvidersRegistration: staticRegistration(&providersv1.Provider{
+				Id: &commonv1.UUID{Value: pid}, BuildCheck: &providersv1.BuildCheck{Checked: true},
+			}),
+		})
+		w := httptest.NewRecorder()
+		api.GetProviderDashboard(w, withAuth(httptest.NewRequest(http.MethodGet, "/api/v1/provide/dashboard", nil)))
+		srv.Close()
+		var env struct {
+			Macs      json.RawMessage `json:"macs"`
+			Providers []struct {
+				BuildCheck struct {
+					Checked bool `json:"checked"`
+				} `json:"buildCheck"`
+			} `json:"providers"`
+		}
+		mustReadJSON(t, w.Body, &env)
+		if w.Code != http.StatusOK || string(env.Macs) != c.want || len(env.Providers) != 1 || !env.Providers[0].BuildCheck.Checked {
+			t.Errorf("%s: %d, macs %s, providers %+v, want %s", name, w.Code, env.Macs, env.Providers, c.want)
+		}
+	}
+}
+
 // TestGetProviderSchedule_NoProvider_ReturnsNullConfig is the direct
 // regression test for #305: a user with zero paired providers must NOT
 // see a synthesised SchedulingConfig keyed by their user_id. They must
