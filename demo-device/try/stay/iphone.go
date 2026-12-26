@@ -210,6 +210,24 @@ func (p *iPhone) says() string {
 	return string(said)
 }
 
+// settles looks for it beside the trial. Nothing is ended for it, so this is what iOS does by itself, or at the end of the phone.
+func (p *iPhone) settles(touch int) {
+	from, file := time.Now(), filepath.Join(p.home, "Library/Preferences", keeperID+".plist")
+	go func() {
+		for ; time.Since(from) < 90*time.Second; time.Sleep(300 * time.Millisecond) {
+			said, err := command.Run(context.Background(), 10*time.Second, "", "plutil", "-extract", "touches", "raw", "-o", "-", file)
+			if _, gone := os.Stat(filepath.Dir(file)); gone != nil {
+				return // the phone before
+			}
+			if n, _ := strconv.Atoi(strings.TrimSpace(said)); err == nil && n >= touch {
+				p.t.say("the setting of touch %d is on the disk, %.1f s after it", touch, time.Since(from).Seconds())
+				return
+			}
+		}
+		p.t.say("the setting of touch %d is not on the disk after 90 s", touch)
+	}()
+}
+
 func (p *iPhone) wants(touches string) map[string]string {
 	want := map[string]string{"file": "SAME", "moment": "ok"}
 	if touches != "" {
@@ -230,8 +248,8 @@ func (p *iPhone) both() (was, is []keep.Part, err error) {
 		return nil, nil, err
 	}
 	defer func() { _ = pack.Close() }()
-	if fmt.Sprint(pack.Groups) != "["+keeperGroup+"]" {
-		return nil, nil, fmt.Errorf("the package has the shared folders %q", pack.Groups)
+	if pack.App != keeperID || fmt.Sprint(pack.Groups) != "["+keeperGroup+"]" {
+		return nil, nil, fmt.Errorf("the package has the folder of %q and the shared folders %q", pack.App, pack.Groups)
 	}
 	is = keep.IPhone(filepath.Join(p.at, "keychain"), filepath.Join(p.at, "home"), []string{filepath.Join(p.at, "group")})
 	return keep.IPhone(filepath.Join(p.data, "Library/Keychains"), p.home, []string{p.shared}), is, pack.Unpack(context.Background(), is)

@@ -32,6 +32,7 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/iogrid/iogrid/demo-device/internal/film"
+	relay "github.com/iogrid/iogrid/demo-device/internal/line/madeup"
 	browser "github.com/iogrid/iogrid/demo-device/internal/visitor"
 	"github.com/iogrid/iogrid/demo-device/internal/wire"
 )
@@ -142,6 +143,7 @@ func (v *visitor) run(app string, command []string) error {
 		return errors.New("the device does not connect")
 	}
 	go v.read()
+	go relay.Asks(v.conn)
 	v.send(`{"t":"viewer","joined":true}`) // what it does not know it leaves alone
 
 	there := make(chan bool, 1)

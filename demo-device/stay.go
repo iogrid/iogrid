@@ -26,8 +26,10 @@ type stay struct {
 	began  bool   // the service knows us
 	opened bool   // the app has run. Before that there is nothing to save
 	why    string // of the contract: why there was no phone
-	touch  atomic.Bool
-	last   atomic.Int64 // when that was, in thousandths of a second
+	// rest is how long nobody has touched the phone before a save in use. An iPhone has the newest settings in its memory only for some time.
+	rest  time.Duration
+	touch atomic.Bool
+	last  atomic.Int64 // when that was, in thousandths of a second
 }
 
 // taker makes a package in a file that is there.
@@ -43,8 +45,8 @@ var (
 // touched: the visitor has done something, so there may be something new.
 func (k *stay) touched() {
 	if k != nil {
+		k.last.Store(time.Now().UnixMilli()) // first, see rests
 		k.touch.Store(true)
-		k.last.Store(time.Now().UnixMilli())
 	}
 }
 
@@ -104,8 +106,15 @@ func (k *stay) inUse(ctx context.Context, take taker) {
 			return
 		case <-tick.C:
 		}
-		if !k.touch.Swap(false) {
+		if !k.touch.Load() {
 			continue
+		}
+		rested := k.rests(ctx)
+		if ctx.Err() != nil {
+			return
+		}
+		if !rested {
+			k.touch.Store(true) // what may be missing in this one comes with the next, also when he does not touch the phone again
 		}
 		_, err := k.save(ctx, take, time.Now().Add(every), kbpsAway)
 		if ctx.Err() != nil {
@@ -119,6 +128,23 @@ func (k *stay) inUse(ctx context.Context, take taker) {
 			}
 		}
 	}
+}
+
+// rests waits until the phone was not touched for that long, but not for ever: somebody may play without a pause. A touch after that counts
+// for the next save.
+func (k *stay) rests(ctx context.Context) bool {
+	for end := time.Now().Add(2 * k.rest); ctx.Err() == nil; {
+		k.touch.Store(false)
+		left := k.rest - time.Since(time.UnixMilli(k.last.Load()))
+		if left <= 0 {
+			return true
+		}
+		if time.Now().After(end) {
+			return false
+		}
+		wait(ctx, min(left, time.Until(end)))
+	}
+	return false
 }
 
 func (k *stay) save(ctx context.Context, take taker, until time.Time, kbps int) (why string, err error) {

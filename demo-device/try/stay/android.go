@@ -40,6 +40,8 @@ func (g *green) says() string {
 
 func (g *green) wants(string) map[string]string { return nil }
 
+func (g *green) settles(int) {} // Android keeps nothing of this app in the memory of another program
+
 // The image of a machine has data of a phone that was started once. A copy of it is laid back for each new machine.
 func prepared() string { return android.Data + ".prepared" }
 
