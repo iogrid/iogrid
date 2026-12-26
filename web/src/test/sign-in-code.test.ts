@@ -227,6 +227,11 @@ describe("whether there are codes", () => {
 });
 
 it("has its own sentence for each problem", () => {
-  const all = (["address", "digits", "many", "away", "wrong", "old", "tries", "refused", "fault"] as const).map(codeMessage);
+  const all = (["address", "digits", "many", "away", "wrong", "old", "tries", "refused", "fault"] as const).map((problem) => codeMessage(problem));
   expect(new Set(all).size).toBe(all.length);
+});
+
+it("names the ready link only while the website is closed", () => {
+  expect(codeMessage("many", true)).toContain("try again in an hour, or ask us for a ready link.");
+  expect(codeMessage("many")).toContain("try again in an hour. If you have a code");
 });

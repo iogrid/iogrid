@@ -179,17 +179,19 @@ func TestTunnels_EndToEnd_RoundTrip(t *testing.T) {
 	tun.open(context.Background(), attemptID, ln.Addr().String())
 	tun.feed(attemptID, []byte("hello"))
 
-	// Wait up to 2s for the echo + EOF cycle to materialise as frames.
-	deadline := time.Now().Add(2 * time.Second)
+	// Wait for the TunnelClose, which is the last frame: the echo comes in one
+	// piece or in two.
+	deadline := time.Now().Add(10 * time.Second)
 	for {
 		mu.Lock()
 		count := len(frames)
+		done := count > 0 && frames[count-1].GetTunnelClose() != nil
 		mu.Unlock()
-		if count >= 2 {
+		if done {
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("timed out waiting for frames; got %d", count)
+			t.Fatalf("no TunnelClose after 10 s; got %d frames", count)
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
