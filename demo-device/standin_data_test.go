@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -59,24 +60,6 @@ func (d device) asked(args []string) error {
 			return errors.New("Unable to erase contents and settings in current state: Booted")
 		}
 		return os.RemoveAll(d.data)
-	case "delete":
-		if on {
-			return errors.New("it runs")
-		}
-		return os.RemoveAll(filepath.Dir(d.data))
-	case "clone": // the copy of the phone lies beside it, and has no name that a demo takes
-		if on {
-			return errors.New("Unable to clone in current state: Booted")
-		}
-		from, to := filepath.Dir(d.data), filepath.Join(filepath.Dir(filepath.Dir(d.data)), "COPIED")
-		if args[2] == "COPIED" {
-			from, to = to, from
-		}
-		if _, err := os.Stat(to); err == nil {
-			return errors.New("there is one with this name")
-		}
-		fmt.Println(filepath.Base(to))
-		return exec.Command("cp", "-a", from, to).Run()
 	case "install":
 		if !on {
 			return errors.New("Unable to lookup in current state: Shutdown")
@@ -118,7 +101,7 @@ func (d device) boot() error {
 		return err
 	}
 	_, a := d.program(board, "/of/that/one")
-	_, b := d.program(first, iOS+"/usr/sbin/cfprefsd agent")
+	b := errors.Join(os.RemoveAll(d.beside("settings in memory")), d.keepsSettings(first))
 	_, e := d.program(other, iOS+"/System/Library/CoreServices/SpringBoard.app/SpringBoard of another phone")
 	return errors.Join(a, b, c, e, os.WriteFile(d.beside("keychain in use"), keys, 0o600), os.WriteFile(d.beside("on"), nil, 0o600))
 }
@@ -130,6 +113,62 @@ func (d device) program(parent int, command string) (pid int, err error) {
 		return 0, err
 	}
 	return waits.Process.Pid, d.lists(waits.Process.Pid, parent, command)
+}
+
+// keepsSettings starts the program that has them in its memory. What it writes down stands in settingsKeeper.
+func (d device) keepsSettings(parent int) error {
+	self, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	keeps := exec.Command(self)
+	keeps.Args[0] = "settings"
+	if out, err := keeps.StdoutPipe(); err != nil {
+		return err
+	} else if err := keeps.Start(); err != nil {
+		return err
+	} else if _, err := out.Read(make([]byte, 1)); err != nil {
+		return err
+	}
+	go func() { _ = keeps.Wait() }() // else it is still there after its end, when a test has started it
+	return d.lists(keeps.Process.Pid, parent, runtimeRoot(os.Getenv(standInFolder))+"/usr/sbin/cfprefsd agent")
+}
+
+// settingsKeeper writes the settings down when it is told to end, as the one of iOS.
+func settingsKeeper([]string) error {
+	told := make(chan os.Signal, 1)
+	signal.Notify(told, syscall.SIGTERM)
+	fmt.Print("+") // from here on it can be told
+	select {
+	case <-told:
+	case <-time.After(time.Minute):
+		return nil
+	}
+	time.Sleep(50 * time.Millisecond) // nobody may take the data before it has written
+	if os.Getenv("STAND_IN_SETTINGS") == "slow" {
+		time.Sleep(time.Minute)
+	}
+	d, _ := theDevice()
+	return d.writesSettings()
+}
+
+func (d device) writesSettings() error {
+	settings, err := os.ReadFile(d.beside("settings in memory"))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	return errors.Join(err, os.WriteFile(filepath.Join(d.home(), "Library/Preferences/com.example.shop.plist"), settings, 0o600))
+}
+
+// sets is an app that gives a setting to iOS. That starts the program for it again when there is none.
+func (d device) sets(value string) error {
+	its, _ := d.ofPhone()
+	if !slices.ContainsFunc(its, func(one process) bool { return keepsSettings(one.command) }) {
+		if err := d.keepsSettings(its[0].pid); err != nil {
+			return err
+		}
+	}
+	return os.WriteFile(d.beside("settings in memory"), []byte(value), 0o600)
 }
 
 func (d device) lists(pid, parent int, command string) error {
@@ -189,12 +228,7 @@ func ps(args []string) error {
 }
 
 func (d device) shutdown() error {
-	settings, err := os.ReadFile(d.beside("settings in memory"))
-	if err == nil {
-		err = os.WriteFile(filepath.Join(d.home(), "Library/Preferences/com.example.shop.plist"), settings, 0o600)
-	} else if errors.Is(err, os.ErrNotExist) {
-		err = nil
-	}
+	err := d.writesSettings()
 	d.kills()
 	return errors.Join(err, os.Remove(d.beside("on")))
 }
@@ -310,14 +344,14 @@ func (d device) keeper() error {
 	}
 	said += " setting=" + number(filepath.Join(home, "Library/Preferences/com.example.shop.plist"))
 	return errors.Join(os.WriteFile(filepath.Join(home, "Library/Caches/said.txt"), []byte(said+"\n"), 0o600),
-		os.WriteFile(d.beside("settings in memory"), []byte(number(filepath.Join(documents, "touches"))), 0o600))
+		d.sets(number(filepath.Join(home, "Library/Preferences/com.example.shop.plist"))))
 }
 
 func (d device) touches() error {
 	documents := filepath.Join(d.home(), "Documents")
 	raw, _ := os.ReadFile(filepath.Join(documents, "touches"))
 	n, _ := strconv.Atoi(string(raw))
-	all := os.WriteFile(d.beside("settings in memory"), []byte(strconv.Itoa(n+1)), 0o600)
+	all := d.sets(strconv.Itoa(n + 1))
 	for _, name := range []string{"touches", "note", "mapped"} {
 		all = errors.Join(all, os.WriteFile(filepath.Join(documents, name), []byte(strconv.Itoa(n+1)), 0o600))
 	}
@@ -359,7 +393,7 @@ func (d device) opens() error {
 			return err
 		}
 	}
-	return errors.Join(os.WriteFile(d.beside("settings in memory"), []byte("of-"+read(sign)), 0o600), note(said))
+	return errors.Join(d.sets("of-"+read(sign)), note(said))
 }
 
 // leaves: the app is not on the glass any more, and writes down what it has.

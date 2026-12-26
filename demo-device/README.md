@@ -188,9 +188,11 @@ their phone.
 - **Every 5 minutes while the visitor uses it** (the service says how often), if he has touched it since the last time. All is copied while the phone
   goes on, then the phone stands still and only what has changed is copied again, then it goes on and the copy is packed. That save goes out with
   at most 4 Mbit/s, so the picture keeps the line. A save in use is what a phone holds whose battery is taken out in that moment: files and
-  databases are whole, but what an app had only in its memory is not in it. On an iPhone that includes settings (`UserDefaults`) of the last moments:
-  iOS writes them down a little later.
-- **At `SIGTERM`** at once, without the time for the app and the phone to end in order: it is not known how long there is. That is like a save in use.
+  databases are whole, but what an app had only in its memory is not in it. iOS has the newest settings of an app (`UserDefaults`) in the memory of
+  one program for some seconds: that is told to end first, so it writes them down, and iOS starts it again when the app asks. An iPhone stands still
+  for a second at most: a copy that needs longer is given up, the next one may take 2 s, and one after that 4 s. After that there is only the save at the end.
+- **At `SIGTERM`** at once, without the time for the app and the phone to end in order: it is not known how long there is. That is like a save in use,
+  settings included.
 - **When the machine vanishes** the last save counts, so up to 5 minutes are lost.
 
 **What is in it for Android** (recipe `android-1`): all of `/data` with owners, rights, security labels and times, but caches and what Android makes again
@@ -227,4 +229,4 @@ versions before stay as they are, and the service decides which one is next.
 | `bash kit-android.sh --try <folder>`, then in a Debian 13 machine for arm64 `bash try.sh` | the whole demo with a small app against a stand-in for relay and visitor, and then `iogrid-phone`: start, touch to picture, text in several scripts, the edges of the glass, the ways out of the app, what the app reaches of the machine, turning, a page inside the app, pictures a second, a crash. Lines that begin with `WRONG` say what is; numbers, pictures and films are in `build/` |
 | `TRIAL=1 bash check.sh -run StayTrial .` | the next two against the made-up phones, four minutes |
 | `bash kit-android.sh --stay <folder>`, then in a Debian 13 machine for arm64 `bash stay.sh` | a phone that stays, against a stand-in for the service: an app that keeps a sign-in, a database and a count is opened, saved in use and at the end, and opened again in a phone that is new; the machine vanishes; the program is ended; the next version of the app and the one before it; data that is broken; an app without a signature. Each case prints `GOOD` or `BAD`. The phone's data lies in `out/phone.data`: beside `stay.sh` in the next machine, it is the first phone that is opened there |
-| `bash kit.sh --stay <folder>`, then on a Mac in a machine for one order `bash stay.sh` | the same cases with an iPhone. The app keeps things in the keychain, a setting, a file, a shared folder, a database and a file in its memory, and writes without a pause, so that a copy that is not of one moment is seen. For each new machine the iPhone is deleted and another one is made of a copy: only for a machine that is thrown away |
+| `bash kit.sh --stay <folder>`, then on a Mac in a machine for one order `bash stay.sh` | the same cases with an iPhone. The app keeps things in the keychain, a setting, a file, a shared folder, a database and a file in its memory, and writes without a pause, so that a copy that is not of one moment is seen. For each new machine all that was in the iPhone of the machine at first is laid back, so an opening takes as long as in a new one: only for a machine that is thrown away. `env SHORT=1 bash stay.sh`: three openings only |

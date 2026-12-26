@@ -1,7 +1,8 @@
 #!/bin/bash
 # On a Mac, in the machine of an iOS order, as its command: bash stay.sh. The results are in out/. No key, no address of ours.
 # Made by: bash kit.sh --stay <folder>
-# The simulated iPhone of the machine is deleted for it, with all that is in it, so only for a machine that is thrown away.
+# All that is in the simulated iPhone of the machine is taken away for it, so only for a machine that is thrown away.
+# env SHORT=1 bash stay.sh: three openings only, about 5 minutes.
 # A phone.data beside it (from the results of this on another Mac) is the first phone that is opened.
 cd "$(dirname "$0")" || exit 1
 mkdir -p out build work

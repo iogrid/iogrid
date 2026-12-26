@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -24,11 +25,11 @@ const (
 	keeperGroup = "group.io.iogrid.keeper"
 )
 
-// iPhone is the simulated one that a demo takes. The machine has one that was started once; that is copied before anything else, and each
-// new machine is a new phone made of the copy. The phone of the machine is deleted for it: only for a machine that is thrown away.
+// iPhone is the simulated one that a demo takes. The machine has one that was started once. All that is in it is copied before anything
+// else, and laid back for each new machine. What was in it is gone then: only for a machine that is thrown away.
 type iPhone struct {
 	t                *trial
-	copied           string // that copy
+	image            string // that copy
 	now, name, data  string
 	home, shared, at string // the folders of the app, and what has come out of a package
 }
@@ -91,11 +92,27 @@ func (p *iPhone) prepare() error {
 		return err
 	}
 	p.goesOff()
-	var err error
-	if p.copied, err = simctl("clone", p.now, "kept for the trial"); err != nil {
+	folder, err := os.MkdirTemp("", "the-image-")
+	if err != nil {
 		return err
 	}
-	return p.gone()
+	p.image = filepath.Join(folder, "data")
+	from := time.Now()
+	if err := copies(p.data, p.image); err != nil {
+		return err
+	}
+	p.t.say("the %s of this machine ran at: %s; what is in it is copied: %.1f s", p.name, cmp.Or(p.last(), "never"), time.Since(from).Seconds())
+	return nil
+}
+
+// copies copies a folder with all that belongs to it. On a Mac that takes no room and little time: both share it until one changes.
+func copies(from, to string) error {
+	how := "-Rp"
+	if runtime.GOOS == "darwin" {
+		how = "-Rpc"
+	}
+	_, err := command.Run(context.Background(), 5*time.Minute, "", "cp", how, from, to)
+	return err
 }
 
 // goesOff ends the phone, also one that somebody has left at a standstill.
@@ -134,17 +151,21 @@ func (p *iPhone) gone() error {
 		}
 		p.at = ""
 	}
-	if _, err := simctl("delete", p.now); err != nil {
+	if !p.off() {
+		return errors.New("the phone does not go off")
+	}
+	old := p.data + ".old"
+	if err := os.Rename(p.data, old); err != nil {
 		return err
 	}
-	if _, err := simctl("clone", p.copied, p.name); err != nil {
+	if err := copies(p.image, p.data); err != nil {
 		return err
 	}
-	was := p.now
-	if err := p.takes(); err != nil {
-		return err
+	if err := os.RemoveAll(old); err != nil {
+		p.t.say("not all of the phone before is gone: %v", err) // its place is free
 	}
-	p.t.say("another %s, %.1f s: %s in the place of %s; it ran at: %s", p.name, time.Since(from).Seconds(), p.now, was, cmp.Or(p.last(), "never"))
+	p.home, p.shared = "", ""
+	p.t.say("the %s is as in a new machine: %.1f s", p.name, time.Since(from).Seconds())
 	return nil
 }
 
@@ -178,13 +199,10 @@ func (p *iPhone) says() string {
 	return string(said)
 }
 
-func (p *iPhone) wants(touches string, ended bool) map[string]string {
+func (p *iPhone) wants(touches string) map[string]string {
 	want := map[string]string{"file": "SAME", "moment": "ok"}
 	if touches != "" {
-		want["mapped"] = touches
-		if ended { // iOS writes them down later. What is lost otherwise stands in the output
-			want["setting"] = touches
-		}
+		want["mapped"], want["setting"] = touches, touches
 	}
 	return want
 }

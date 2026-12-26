@@ -34,6 +34,8 @@ type belongings struct {
 
 	home   string // where iOS has put the app's folder
 	shared []shared
+
+	stands time.Duration // for a save while he uses it the phone may stand still so long
 }
 
 type shared struct{ name, folder string }
@@ -115,11 +117,16 @@ func (p *phone) moveIn(ctx context.Context) error {
 		return err
 	}
 	defer still.goOn()
+	all, err := processes(ctx)
+	if err != nil {
+		return err
+	}
+	its := p.of(all)
 	// iOS may have started a widget of the app already. That would write into folders that are gone, and iOS's own keeper of settings would
 	// go on with the empty ones that it has read for it. Both begin anew when somebody asks for them.
-	if n := still.end(func(command string) bool { return strings.HasPrefix(command, strings.TrimSpace(app)+"/") }); n > 0 {
+	if n := ends(its, func(command string) bool { return strings.HasPrefix(command, strings.TrimSpace(app)+"/") }); n > 0 {
 		b.log("iOS has started %d parts of the app already: they begin anew, with the data", n)
-		still.end(func(command string) bool { return strings.Contains(command, "/usr/sbin/cfprefsd") })
+		ends(its, keepsSettings)
 	}
 	if err := fill(b.home, filepath.Join(b.next, "home")); err != nil {
 		return err
@@ -200,8 +207,9 @@ func move(from, to string) error {
 
 // The end of a visit, and a save in it.
 
-// toLeave is for an app that has left the glass to write down what it has, and toGoOff for iOS to end. It needs 4 s. Others in tests.
-var toLeave, toGoOff = 1500 * time.Millisecond, 20 * time.Second
+// toLeave is for an app that has left the glass to write down what it has, and toGoOff for iOS to end. It needs 4 s. toWriteDown is for its
+// keeper of settings. Others in tests.
+var toLeave, toGoOff, toWriteDown = 1500 * time.Millisecond, 20 * time.Second, time.Second
 
 // off ends the phone so that its data can be taken: first the app leaves the glass, as when somebody lays his phone away, and then iOS
 // ends in order. Without the time for that all of it stands still for good, as that of a phone whose battery has died.
@@ -217,6 +225,7 @@ func (p *phone) off(ctx context.Context, quick bool) error {
 		}
 		p.keeps.log("the phone does not end by itself: %v", err)
 	}
+	p.writesDown(ctx)
 	if _, err := p.stop(ctx); !errors.Is(err, errIsOff) {
 		return err
 	}
@@ -228,8 +237,18 @@ func (p *phone) take(ctx context.Context, file string, most int64) (keep.Head, e
 	return p.pack(ctx, p.keepsNow(), file, most)
 }
 
+// A save while he uses the phone may have it stand still for the first of these. Mostly it is a small part of that. When it is not enough
+// the save is given up, and the next one may take two times as long, up to the last of them. After that there is only the save at the end.
+var shortStand, longStand = time.Second, 4 * time.Second // others in tests
+
+var errStandsLong = errors.New("the phone would stand still for too long")
+
 // takeInUse makes one of a phone that runs. The visitor sees the picture stand still for a moment.
 func (p *phone) takeInUse(ctx context.Context, file string, most int64) (keep.Head, error) {
+	stands := cmp.Or(p.keeps.stands, shortStand)
+	if stands > longStand {
+		return keep.Head{}, errStandsLong
+	}
 	to, err := os.MkdirTemp(p.keeps.work, "phone.copy-")
 	if err != nil {
 		return keep.Head{}, err
@@ -240,15 +259,20 @@ func (p *phone) takeInUse(ctx context.Context, file string, most int64) (keep.He
 		}
 	}()
 	var stood time.Duration
-	copied, _, err := keep.Copy(ctx, p.keepsNow(), to, func(do func() error) error {
-		from := time.Now()
+	copied, _, err := keep.Copy(ctx, p.keepsNow(), to, func(do func(context.Context) error) error {
+		p.writesDown(ctx)
 		still, err := p.stop(ctx)
 		if err != nil {
 			return err
 		}
-		defer func() { still.goOn(); stood = time.Since(from) }()
-		return do()
+		defer func() { still.goOn(); stood = time.Since(still.since) }()
+		ctx, cancel := context.WithDeadlineCause(ctx, still.since.Add(stands), errStandsLong)
+		defer cancel()
+		return do(ctx)
 	})
+	if errors.Is(err, errStandsLong) {
+		p.keeps.stands = 2 * stands
+	}
 	if err != nil {
 		return keep.Head{}, err
 	}
@@ -314,7 +338,12 @@ func (p *phone) of(all []process) (its []process) {
 	if first < 0 {
 		return nil
 	}
-	its = []process{all[first]}
+	return below(all, all[first])
+}
+
+// below is a program with its children, and theirs.
+func below(all []process, first process) []process {
+	its := []process{first}
 	for i := 0; i < len(its); i++ {
 		for _, one := range all {
 			if one.parent == its[i].pid && one.pid != its[i].pid {
@@ -325,52 +354,101 @@ func (p *phone) of(all []process) (its []process) {
 	return its
 }
 
+// ends ends some of them for good.
+func ends(all []process, which func(command string) bool) (n int) {
+	for _, one := range all {
+		if which(one.command) && syscall.Kill(one.pid, syscall.SIGKILL) == nil {
+			n++
+		}
+	}
+	return n
+}
+
+// keepsSettings is iOS's own keeper of settings. What an app gives to UserDefaults is in its memory only, for some seconds.
+func keepsSettings(command string) bool { return strings.Contains(command, "/usr/sbin/cfprefsd") }
+
+// writesDown has it write them to the disk. It does that before it ends, and iOS starts it again as soon as an app asks for a setting.
+func (p *phone) writesDown(ctx context.Context) {
+	from, n := time.Now(), 0
+	ctx, cancel := context.WithTimeout(ctx, toWriteDown)
+	defer cancel()
+	all, err := processes(ctx)
+	if err != nil {
+		p.keeps.log("the settings of the last seconds may not be in this save: %v", err)
+		return
+	}
+	for _, one := range p.of(all) {
+		if !keepsSettings(one.command) {
+			continue
+		}
+		for err := syscall.Kill(one.pid, syscall.SIGTERM); err == nil; err = syscall.Kill(one.pid, 0) {
+			if ctx.Err() != nil {
+				p.keeps.log("the settings of the last seconds may not be in this save: iOS needs more than %v to write them down", toWriteDown)
+				return
+			}
+			wait(ctx, 2*time.Millisecond)
+		}
+		n++
+	}
+	p.keeps.log("%d programs of iOS have written the settings of its apps down: %.2f s", n, time.Since(from).Seconds())
+}
+
 var errIsOff = errors.New("the phone is off")
 
 // still are the programs of a phone that stands still.
-type still []process
+type still struct {
+	pids  []int
+	since time.Time // before that only its launchd did, and nobody sees that
+}
 
 // stop has all programs of the phone stand still. Its launchd is the first, so no other one begins meanwhile.
 func (p *phone) stop(ctx context.Context) (s still, err error) {
 	defer func() {
 		if err != nil {
 			s.goOn()
-			s = nil
+			s = still{}
 		}
 	}()
-	for _, only := range []int{1, 0} { // its launchd, and then all that are there
-		all, err := processes(ctx)
-		if err != nil {
+	all, err := processes(ctx)
+	if err != nil {
+		return s, err
+	}
+	its := p.of(all)
+	if len(its) == 0 {
+		return s, errIsOff
+	}
+	if err := s.stops(its[0]); err != nil {
+		return s, err
+	}
+	if len(s.pids) == 0 {
+		return s, errIsOff
+	}
+	if all, err = family(ctx); err != nil {
+		return s, err
+	}
+	s.since = time.Now()
+	for _, one := range below(all, its[0])[1:] {
+		if err := s.stops(one); err != nil {
 			return s, err
-		}
-		its := p.of(all)
-		if len(its) == 0 {
-			return s, errIsOff
-		}
-		for _, one := range its[:cmp.Or(only, len(its))] {
-			if err := syscall.Kill(one.pid, syscall.SIGSTOP); errors.Is(err, syscall.ESRCH) {
-				continue // it has ended meanwhile
-			} else if err != nil {
-				return s, fmt.Errorf("a program of the phone does not stand still: %w", err)
-			}
-			s = append(s, one)
 		}
 	}
 	return s, nil
 }
 
-func (s still) goOn() {
-	for _, one := range slices.Backward(s) {
-		_ = syscall.Kill(one.pid, syscall.SIGCONT)
+func (s *still) stops(one process) error {
+	err := syscall.Kill(one.pid, syscall.SIGSTOP)
+	if errors.Is(err, syscall.ESRCH) {
+		return nil // it has ended meanwhile
 	}
+	if err != nil {
+		return fmt.Errorf("a program of the phone does not stand still: %w", err)
+	}
+	s.pids = append(s.pids, one.pid)
+	return nil
 }
 
-// end ends some of them for good.
-func (s still) end(which func(command string) bool) (n int) {
-	for _, one := range s {
-		if which(one.command) && syscall.Kill(one.pid, syscall.SIGKILL) == nil {
-			n++
-		}
+func (s still) goOn() {
+	for _, pid := range slices.Backward(s.pids) {
+		_ = syscall.Kill(pid, syscall.SIGCONT)
 	}
-	return n
 }

@@ -4,6 +4,8 @@
 // keeps the data, all on this machine, and between two openings it takes away all that the phone had here, as a new machine would.
 // The app is a small one that says at each start what it finds again. Each case is a line that begins with GOOD or BAD.
 //
+// With SHORT=1 it opens the phone three times only: used and closed, used and ended by somebody, and the next version of the app.
+//
 // The last state goes into the results as phone.data. When that file is brought along to another machine, on another Mac, the first
 // opening there is with it.
 package main
@@ -63,13 +65,13 @@ func main() {
 
 // phone is what an Android phone and an iPhone have each in their own way.
 type phone interface {
-	app(name string) string                             // the file of one of the apps: keeper, keeper-2, keeper-unsigned
-	prepare() error                                     // looks at the machine before anything has run
-	gone() error                                        // takes away all that a phone has left here, so that the machine is as new
-	says() string                                       // what the app has said since it was opened, and nothing of an earlier phone
-	off() bool                                          // no phone runs here
-	both() (was, is []keep.Part, err error)             // the data of the phone that has just ended, and what comes out of its last package
-	wants(touches string, ended bool) map[string]string // what this app has to find beside what both kinds have
+	app(name string) string                 // the file of one of the apps: keeper, keeper-2, keeper-unsigned
+	prepare() error                         // looks at the machine before anything has run
+	gone() error                            // takes away all that a phone has left here, so that the machine is as new
+	says() string                           // what the app has said since it was opened, and nothing of an earlier phone
+	off() bool                              // no phone runs here
+	both() (was, is []keep.Part, err error) // the data of the phone that has just ended, and what comes out of its last package
+	wants(touches string) map[string]string // what this app has to find beside what both kinds have
 }
 
 // phones has what is there for a machine with this system.
@@ -276,6 +278,16 @@ func (v *visit) saves(most time.Duration) bool {
 		}
 	}
 	return false
+}
+
+// used waits for a save while somebody looks at the phone. before is how long he waited for a new picture without one.
+func (v *visit) used(before time.Duration) {
+	from := time.Now()
+	saved := v.saves(time.Minute)
+	v.verdict(saved, "it is saved while it is used, %.0f s after the last touch", time.Since(from).Seconds())
+	time.Sleep(2 * time.Second)
+	during := v.gap(from)
+	v.verdict(during < 2*time.Second, "the picture goes on during a save: at most %.2f s without a new one, before that %.2f s", during.Seconds(), before.Seconds())
 }
 
 // newest puts the last state into the results.

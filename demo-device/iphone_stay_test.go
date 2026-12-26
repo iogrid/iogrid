@@ -33,9 +33,9 @@ type visitOnMac struct {
 // newIPhones is the service, with short times for iPhones, too.
 func newIPhones(t *testing.T) *depot.Service {
 	quickly(t)
-	leave, off := toLeave, toGoOff
+	leave, short, long, down := toLeave, shortStand, longStand, toWriteDown
 	toLeave = 0
-	t.Cleanup(func() { toLeave, toGoOff = leave, off })
+	t.Cleanup(func() { toLeave, shortStand, longStand, toWriteDown = leave, short, long, down })
 	t.Setenv("STAND_IN_GROUPS", "group.shop")
 	return newPhones(t)
 }
@@ -249,6 +249,10 @@ func TestIPhoneInUse(t *testing.T) {
 		if a < 2 || a != b && a != b+1 {
 			t.Errorf("the copy is not of one moment: %d in the app's folder and %d in the shared one", a, b)
 		}
+		// iOS had it in its memory only, until it was asked to write it down.
+		if !slices.Contains(all, "home/Library/Preferences/com.example.shop.plist of-"+was.id) {
+			t.Errorf("save %d has not the setting that the app has made: %q", i+1, all)
+		}
 		now, err := os.ReadFile(filepath.Join(o.home(), "Documents/count"))
 		must(t, err)
 		if n, _ := strconv.Atoi(string(now)); n <= a {
@@ -272,6 +276,7 @@ func TestIPhoneInUse(t *testing.T) {
 		t.Errorf("nobody has touched it, and there are %d versions", n)
 	}
 
+	must(t, o.sets("made-at-last"))
 	o.stop()
 	if err := o.wait(); err != nil && !errors.Is(err, context.Canceled) {
 		t.Errorf("it ends with %v", err)
@@ -294,11 +299,51 @@ func TestIPhoneInUse(t *testing.T) {
 	o.kills()
 	t.Setenv("STAND_IN_BUSY", "")
 	next := opensIPhone(t, service).opened()
-	// iOS had the settings in its memory only. That is so on a real phone, too.
-	if is := next.same(was); is.setting != "NOTHING" || is.left != "NOTHING" {
+	if is := next.same(was); is.setting != "made-at-last" || is.left != "NOTHING" {
 		t.Errorf("a phone that was cut off: %s", is.all)
 	}
 	next.end()
+}
+
+// iOS does not write the settings down in time: the save has all the rest, and the log says what may be missing.
+func TestIPhoneSlowSettings(t *testing.T) {
+	service := newIPhones(t)
+	service.Every = 1
+	toWriteDown = 100 * time.Millisecond
+	t.Setenv("STAND_IN_SETTINGS", "slow")
+	o := opensIPhone(t, service).opened()
+	o.send(`{"t":"touch","phase":"down","x":0.5,"y":0.25,"id":0}`)
+	for end := time.Now().Add(10 * time.Second); len(service.Versions()) == 0 && time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
+	}
+	if len(service.Versions()) != 1 || !strings.Contains(o.log.String(), "the settings of the last seconds may not be in this save") {
+		t.Errorf("%d versions", len(service.Versions()))
+	}
+	o.ends(`{"last_save":2}`)
+}
+
+// Whoever plays does not wait for a copy that needs too long. The next one gets more time, and at last there is only the save at the end.
+func TestIPhoneShortStand(t *testing.T) {
+	service := newIPhones(t)
+	service.Every = 1
+	shortStand, longStand = 2, 5 // so many billionths of a second
+	o := opensIPhone(t, service).opened()
+	said := "this save does not count, the one before does: " + errStandsLong.Error()
+	for _, times := range []int{1, 2, 3, 4} { // after 2, after 4, and not any more
+		o.send(`{"t":"touch","phase":"down","x":0.5,"y":0.25,"id":0}`)
+		for end := time.Now().Add(10 * time.Second); strings.Count(o.log.String(), said) < times && time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
+		}
+	}
+	if n, looks := strings.Count(o.log.String(), said), o.times("ps "); n < 4 || looks != 6 {
+		t.Errorf("it is said %d times, and the phone was stopped %d times", n, looks/3)
+	}
+	its, _ := o.ofPhone()
+	if slices.ContainsFunc(its, func(one process) bool { return stateOf(one.pid) == "T" }) {
+		t.Errorf("the phone does not go on: %v", its)
+	}
+	if n := len(service.Versions()); n != 0 {
+		t.Errorf("%d versions", n)
+	}
+	o.ends(`{"last_save":1}`)
 }
 
 // A phone that never ran, and one that has to be erased, are started more than once: the data is in the last of them.
@@ -338,20 +383,25 @@ func TestIPhoneWidget(t *testing.T) {
 		its, _ := o.ofPhone()
 		return slices.ContainsFunc(its, func(one process) bool { return strings.Contains(one.command, name) })
 	}
-	if !runs(o, "Widget.appex") || !runs(o, "cfprefsd") {
+	// iOS starts its keeper of settings again when the app asks.
+	keepers := func(o *visitOnMac) int {
+		raw, _ := os.ReadFile(o.beside("programs"))
+		return strings.Count(string(raw), "cfprefsd")
+	}
+	if !runs(o, "Widget.appex") || keepers(o) != 1 {
 		t.Error("a phone without data is not touched")
 	}
 	o.ends(`{"last_save":1}`)
 	o = opensIPhone(t, service).opened()
 	o.same(was)
-	if runs(o, "Widget.appex") || runs(o, "cfprefsd") || !runs(o, "SpringBoard") {
+	if runs(o, "Widget.appex") || keepers(o) != 2 || !runs(o, "SpringBoard") {
 		its, _ := o.ofPhone()
 		t.Errorf("there are %v", its)
 	}
 	o.ends(`{"last_save":1}`)
 	t.Setenv("STAND_IN_WIDGET", "")
 	o = opensIPhone(t, service).opened()
-	if !runs(o, "cfprefsd") {
+	if keepers(o) != 1 {
 		t.Error("without a widget iOS has read nothing for the app")
 	}
 	o.ends(`{"last_save":1}`)

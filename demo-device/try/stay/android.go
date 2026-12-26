@@ -38,7 +38,7 @@ func (g *green) says() string {
 	return said
 }
 
-func (g *green) wants(string, bool) map[string]string { return nil }
+func (g *green) wants(string) map[string]string { return nil }
 
 // The image of a machine has data of a phone that was started once. A copy of it is laid back for each new machine.
 func prepared() string { return android.Data + ".prepared" }

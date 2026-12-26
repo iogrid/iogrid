@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -16,13 +17,14 @@ import (
 type mark struct {
 	inode
 	changed time.Time
+	file    bool // and no folder or link
 }
 
 // Copy copies the parts while the phone uses them, and has the phone stand still only for what has changed meanwhile, as a machine moves
 // that runs (pre-copy). So the copy is the state of one moment: that of a phone whose battery has just died. still has to run what it is
-// given while the phone stands still. Each part gets a folder with its name in the folder to, and is not there yet: copied are these.
-// left counts what no package takes.
-func Copy(ctx context.Context, from []Part, to string, still func(func() error) error) (copied []Part, left int, err error) {
+// given while the phone stands still, with a context that says how long it may. Each part gets a folder with its name in the folder to, and
+// is not there yet: copied are these. left counts what no package takes.
+func Copy(ctx context.Context, from []Part, to string, still func(func(context.Context) error) error) (copied []Part, left int, err error) {
 	if err := os.MkdirAll(to, 0o700); err != nil {
 		return nil, 0, err
 	}
@@ -51,18 +53,26 @@ func Copy(ctx context.Context, from []Part, to string, still func(func() error) 
 			return nil, 0, err
 		}
 	}
-	err = still(func() error {
+	again := func(ctx context.Context) error {
 		left = 0
 		for i, part := range from {
-			n, err := places[i].again(ctx, part, had[i], since)
+			has, n, err := places[i].again(ctx, part, had[i], since)
 			if err != nil {
 				return err
 			}
+			had[i] = has
 			left += n
 		}
 		return nil
-	})
-	if err != nil {
+	}
+	if !tells { // all is read once more at the standstill: it has to be in the memory of this machine by then, and little of it new
+		next := time.Now().Add(-time.Second)
+		if err := again(ctx); err != nil {
+			return nil, 0, err
+		}
+		since = next
+	}
+	if err := still(again); err != nil {
 		return nil, 0, err
 	}
 	for _, p := range places {
@@ -74,11 +84,16 @@ func Copy(ctx context.Context, from []Part, to string, still func(func() error) 
 }
 
 // again makes a copy that is there the same as the part is now.
-func (p *place) again(ctx context.Context, from Part, had map[string]mark, since time.Time) (left int, err error) {
+func (p *place) again(ctx context.Context, from Part, had map[string]mark, since time.Time) (has map[string]mark, left int, err error) {
 	p.folders, p.links = nil, nil
-	has, left, err := p.copy(ctx, from, had, since)
+	if !tells {
+		if err := p.compare(ctx, from, had); err != nil {
+			return nil, 0, err
+		}
+	}
+	has, left, err = p.copy(ctx, from, had, since)
 	if err != nil {
-		return 0, err
+		return nil, 0, err
 	}
 	for name := range had {
 		if _, is := has[name]; !is {
@@ -87,7 +102,7 @@ func (p *place) again(ctx context.Context, from Part, had map[string]mark, since
 			}
 		}
 	}
-	return left, err
+	return has, left, err
 }
 
 // roomFor: a copy needs as much as there is.
@@ -124,10 +139,10 @@ func (p *place) copy(ctx context.Context, from Part, had map[string]mark, since 
 		if _, twice := has[t.path]; twice {
 			return nil // a list that changes while it is read can say a name two times
 		}
-		is := mark{inodeOf(t.info), changed(t.info)}
+		is := mark{inodeOf(t.info), changed(t.info), t.info.Mode().IsRegular()}
 		was, there := had[t.path]
 		folder := t.info.IsDir()
-		if there && t.info.Mode().IsRegular() && was == is && is.changed.Before(since) && (tells || p.has(t)) {
+		if there && is.file && was == is && is.changed.Before(since) {
 			w.first(t) // a new name of this file is a second name of the copy, too
 			has[t.path] = is
 			return nil
@@ -163,20 +178,59 @@ func (p *place) copy(ctx context.Context, from Part, had map[string]mark, since 
 	return has, w.left, err
 }
 
-// has says whether the copy has what is in the file now.
-func (p *place) has(t thing) bool {
-	is, err := t.from.root.OpenFile(t.path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+// compare takes the mark from each file of which the copy has not what is in it now, whatever its times say. That is all there is to read,
+// so several do it: the phone does not need the processors at its standstill.
+func (p *place) compare(ctx context.Context, from Part, had map[string]mark) error {
+	root, err := os.OpenRoot(from.Folder)
 	if err != nil {
-		return false // it is copied again, and that says what is wrong
+		return err
+	}
+	defer func() { _ = root.Close() }()
+	names := make(chan string)
+	var others []string
+	var mu sync.Mutex
+	var all sync.WaitGroup
+	for range 4 {
+		all.Go(func() {
+			a, b := make([]byte, 256<<10), make([]byte, 256<<10)
+			for name := range names {
+				if !p.has(ctx, root, name, a, b) {
+					mu.Lock()
+					others = append(others, name)
+					mu.Unlock()
+				}
+			}
+		})
+	}
+	for name, is := range had {
+		if is.file {
+			names <- name
+		}
+	}
+	close(names)
+	all.Wait()
+	for _, name := range others {
+		had[name] = mark{}
+	}
+	return context.Cause(ctx)
+}
+
+// has says whether the copy has what is in the file now. a and b are room for it, of one size.
+func (p *place) has(ctx context.Context, from *os.Root, name string, a, b []byte) bool {
+	is, err := from.OpenFile(name, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return false // it is gone, or it is copied again and that says what is wrong
 	}
 	defer func() { _ = is.Close() }()
-	was, err := p.root.OpenFile(t.path, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	was, err := p.root.OpenFile(name, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
 	if err != nil {
 		return false
 	}
 	defer func() { _ = was.Close() }()
-	a, b := make([]byte, 256<<10), make([]byte, 256<<10)
 	for {
+		if ctx.Err() != nil {
+			return false
+		}
 		n, over := io.ReadFull(is, a)
 		m, too := io.ReadFull(was, b)
 		if !bytes.Equal(a[:n], b[:m]) || over != too || over != nil && over != io.EOF && over != io.ErrUnexpectedEOF {

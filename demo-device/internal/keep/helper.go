@@ -88,11 +88,11 @@ func help(ctx context.Context, args []string, head Head) (told Told, err error) 
 		if err := os.RemoveAll(args[2]); err != nil { // of a copy before this one
 			return told, err
 		}
-		_, told.Left, err = Copy(ctx, []Part{Android(args[1])}, args[2], func(do func() error) error {
+		_, told.Left, err = Copy(ctx, []Part{Android(args[1])}, args[2], func(do func(context.Context) error) error {
 			from := time.Now()
 			_, err := command.Run(ctx, 20*time.Second, "", "docker", "pause", args[3])
 			if err == nil {
-				err = do()
+				err = do(ctx)
 			}
 			// Whatever has gone wrong, and also when nobody wants the copy any more.
 			_, wakes := command.Run(context.WithoutCancel(ctx), 20*time.Second, "", "docker", "unpause", args[3])

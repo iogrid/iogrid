@@ -2,6 +2,7 @@ package keep_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -43,7 +44,7 @@ func TestCopyInUse(t *testing.T) {
 	to := phone + ".copy"
 	t.Cleanup(func() { open(to) })
 	var want map[string]string
-	_, left, err := keep.Copy(t.Context(), []keep.Part{keep.Android(phone)}, to, func(do func() error) error {
+	_, left, err := keep.Copy(t.Context(), []keep.Part{keep.Android(phone)}, to, func(do func(context.Context) error) error {
 		mapped[1] = '2'
 		info, err := os.Stat(in("misc/changed back"))
 		must(t, err)
@@ -63,7 +64,7 @@ func TestCopyInUse(t *testing.T) {
 		must(t, os.WriteFile(in("misc/"+strange+".new"), nil, 0o600))
 		want = wants(t, phone)
 		want["misc/run too"] = strings.Replace(want["misc/run too"], "urwx", "-rwx", 1)
-		return do()
+		return do(t.Context())
 	})
 	must(t, err)
 	if left != 3 {
@@ -108,10 +109,10 @@ func TestCopyOfMemory(t *testing.T) {
 	}()
 	to := phone + ".copy"
 	t.Cleanup(func() { open(to) })
-	_, _, err = keep.Copy(t.Context(), []keep.Part{keep.Android(phone)}, to, func(do func() error) error {
+	_, _, err = keep.Copy(t.Context(), []keep.Part{keep.Android(phone)}, to, func(do func(context.Context) error) error {
 		close(stop)
 		<-stands
-		return do()
+		return do(t.Context())
 	})
 	must(t, err)
 	is, err := os.ReadFile(filepath.Join(to, "data/misc/in memory"))
@@ -143,15 +144,33 @@ func TestCopyThatIsNotTold(t *testing.T) {
 		must(t, err)
 		copy(mapped[600_000:], "later ")    // the first time is told here, too
 		time.Sleep(1100 * time.Millisecond) // from here on a file is old
-		copied, _, err := keep.Copy(t.Context(), []keep.Part{{Name: "home", Folder: phone}}, phone+".copy", func(do func() error) error {
+		copied, _, err := keep.Copy(t.Context(), []keep.Part{{Name: "home", Folder: phone}}, phone+".copy", func(do func(context.Context) error) error {
 			copy(mapped[600_000:], "AFTER")
-			return do()
+			return do(t.Context())
 		})
 		must(t, errors.Join(err, unix.Munmap(mapped), f.Close()))
 		is, err := os.ReadFile(filepath.Join(copied[0].Folder, "settings"))
 		must(t, err)
 		if bytes.Contains(is, []byte("AFTER")) != saysNothing {
 			t.Errorf("nothing is told: %v, and the copy has it: %v", saysNothing, !saysNothing)
+		}
+	}
+}
+
+// Nobody waits for a copy that needs too long, whether it reads or writes at that moment, and the error says whose limit it was.
+func TestCopyThatIsTooSlow(t *testing.T) {
+	for _, saysNothing := range []bool{true, false} {
+		keep.SaysNothing(saysNothing)
+		t.Cleanup(func() { keep.SaysNothing(false) })
+		phone, tooLong := t.TempDir(), errors.New("too long")
+		must(t, os.WriteFile(filepath.Join(phone, "one"), []byte("before"), 0o600))
+		_, _, err := keep.Copy(t.Context(), []keep.Part{{Name: "home", Folder: phone}}, phone+".copy", func(do func(context.Context) error) error {
+			ctx, cancel := context.WithCancelCause(t.Context())
+			cancel(tooLong)
+			return do(ctx)
+		})
+		if !errors.Is(err, tooLong) {
+			t.Errorf("it says %v", err)
 		}
 	}
 }
@@ -172,9 +191,9 @@ func TestCopyParts(t *testing.T) {
 	write("before")
 	head := keep.Head{Recipe: keep.RecipeIPhone, System: "26.5", Groups: []string{"group.one", "group.two"}}
 	parts := keep.IPhone(in("chains"), in("app"), []string{in("one"), in("two")})
-	copied, _, err := keep.Copy(t.Context(), parts, in("copy"), func(do func() error) error {
+	copied, _, err := keep.Copy(t.Context(), parts, in("copy"), func(do func(context.Context) error) error {
 		write("after")
-		return do()
+		return do(t.Context())
 	})
 	must(t, err)
 	file := filepath.Join(phone, "phone.data")
@@ -238,11 +257,11 @@ func TestCopyBesideWork(t *testing.T) {
 	for range 20 {
 		to := phone + ".copy"
 		var want map[string]string
-		_, _, err := keep.Copy(t.Context(), []keep.Part{keep.Android(phone)}, to, func(do func() error) error {
+		_, _, err := keep.Copy(t.Context(), []keep.Part{keep.Android(phone)}, to, func(do func(context.Context) error) error {
 			still.Lock()
 			defer still.Unlock()
 			want = wants(t, phone)
-			return do()
+			return do(t.Context())
 		})
 		must(t, err)
 		same(t, list(t, filepath.Join(to, "data")), want)
@@ -252,7 +271,7 @@ func TestCopyBesideWork(t *testing.T) {
 	close(stop)
 	works.Wait()
 	broken := errors.New("it does not stand still")
-	if _, _, err := keep.Copy(t.Context(), []keep.Part{keep.Android(phone)}, phone+".copy", func(func() error) error { return broken }); !errors.Is(err, broken) {
+	if _, _, err := keep.Copy(t.Context(), []keep.Part{keep.Android(phone)}, phone+".copy", func(func(context.Context) error) error { return broken }); !errors.Is(err, broken) {
 		t.Errorf("a phone that does not stand still: %v", err)
 	}
 }
@@ -266,10 +285,10 @@ func TestCopyFollowsNothing(t *testing.T) {
 	must(t, os.WriteFile(filepath.Join(phone, "misc/swapped/secret"), []byte("of the phone"), 0o600))
 	to := phone + ".copy"
 	t.Cleanup(func() { open(to) })
-	_, _, err := keep.Copy(t.Context(), []keep.Part{keep.Android(phone)}, to, func(do func() error) error {
+	_, _, err := keep.Copy(t.Context(), []keep.Part{keep.Android(phone)}, to, func(do func(context.Context) error) error {
 		must(t, errors.Join(os.RemoveAll(filepath.Join(phone, "misc/swapped")), os.Symlink(outside, filepath.Join(phone, "misc/swapped"))))
 		must(t, syscall.Mkfifo(filepath.Join(phone, "misc/another pipe"), 0o600))
-		return do()
+		return do(t.Context())
 	})
 	must(t, err)
 	if all := list(t, filepath.Join(to, "data")); all["misc/swapped"] != "" || all["misc/swapped/secret"] != "" || all["misc/another pipe"] != "" {
