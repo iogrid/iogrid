@@ -16,6 +16,10 @@ import (
 //
 // This program does not look into an app. So the file of one whose identifier ends in `.broken` does not get onto the phone. And whoever
 // types `remove <identifier>` has removed that app on the phone itself.
+//
+// Its home screen has an icon only for an app that is on the phone, and only as many as the first page of a real one has room for, in the
+// order of the list. That is what the real program was measured to do (internal/android/icons.go, iphone_icons.go), and not a
+// measurement of a phone: whether a real launcher shows them, only the trial on a Mac says, with a picture.
 type whole struct {
 	apps []listed
 	says map[string]string // what the service hears of single ones at the end
@@ -23,6 +27,9 @@ type whole struct {
 
 	home bool   // the home screen is there, and no app
 	left string // what the app showed when he left it
+
+	room  int      // icons that the first page has room for
+	icons []string // the apps that are to be seen on it
 }
 
 type listed struct {
@@ -43,7 +50,10 @@ func newWhole(home, file, first string) (*whole, error) {
 	if err != nil {
 		return nil, err
 	}
-	w := &whole{says: map[string]string{}}
+	w := &whole{says: map[string]string{}, room: 24}
+	if path.Ext(first) == ".apk" {
+		w.room = 12 // four rows of four, and in the first one is the search bar
+	}
 	if err := json.Unmarshal(raw, &w.apps); err != nil {
 		return nil, fmt.Errorf("DEMO_APPS: %w", err)
 	}
@@ -80,8 +90,12 @@ func (w *whole) begins(left string, kept map[string]int) {
 		if was || w.says[a.ID] == "" {
 			w.has[a.ID] = did
 		}
+		if w.says[a.ID] == "" && len(w.icons) < w.room {
+			w.icons = append(w.icons, a.ID)
+		}
 		log.Printf("made-up device: app %s: %s", a.ID, how)
 	}
+	log.Printf("made-up device: to be seen on the home screen: %s.", strings.Join(w.icons, ", "))
 	for _, id := range slices.Sorted(maps.Keys(kept)) {
 		if _, there := w.has[id]; !there {
 			log.Printf("made-up device: app %s: gone", id)
@@ -97,6 +111,7 @@ func (w *whole) typed(text string) {
 	}
 	w.says[id] = "removed"
 	delete(w.has, id)
+	w.icons = slices.DeleteFunc(w.icons, func(one string) bool { return one == id })
 }
 
 // goesHome leaves the app as it is now.

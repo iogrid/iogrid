@@ -52,6 +52,7 @@ func phoneWithSeveralApps(t *testing.T, w *world) {
 	})
 	p.tells("app com.example.cinema: new")
 	p.tells("app com.example.notes.broken: new, not installed")
+	p.tells("to be seen on the home screen: com.example.shop, com.example.cinema.")
 	p.types(2)
 	p.gets("Chess", "com.example.chess")
 	if names, all := p.apps(); !slices.Equal(names, []string{"Shop", "Cinema", "Notes", "Chess"}) || all[0].Waits || !all[3].Waits {
@@ -68,12 +69,14 @@ func phoneWithSeveralApps(t *testing.T, w *world) {
 	p.opens("")
 	p.tells("app com.example.cinema: goes on after 3")
 	p.tells("app com.example.chess: new")
+	p.tells("to be seen on the home screen: com.example.cinema, com.example.chess.")
 	p.types(1)
 	p.pauses()
 	w.asOwner(t, "DELETE", "/"+p.ID+"/apps/"+all[0].ID, "", 200, nil)
 	p.opens("")
 	p.tells("app com.example.chess: goes on after 4")
 	p.tells("app com.example.cinema: gone")
+	p.tells("to be seen on the home screen: com.example.chess.")
 	p.pauses()
 	if names, _ := p.apps(); !slices.Equal(names, []string{"Notes", "Chess"}) {
 		t.Errorf("%v", names)
