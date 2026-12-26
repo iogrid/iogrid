@@ -242,6 +242,8 @@ type Stand struct {
 	EndedAt   *time.Time `json:"-"`
 	// SavesUntil is there when it has ended and its machine may still save: until then at the latest.
 	SavesUntil *time.Time `json:"-"`
+	// Away: it has ended while its machine had no line, and nobody has heard of that since.
+	Away bool `json:"-"`
 }
 
 // StandOf says where these demos stand, for whoever has made sure that he may know it. One that nobody
@@ -252,14 +254,15 @@ func (s *Service) StandOf(ctx context.Context, ids []string) (map[string]Stand, 
 		return all, nil
 	}
 	rows, err := s.pool.Query(ctx, `
-SELECT id, status, reason, picture_at, ended_at, CASE WHEN `+saving+` THEN ended_at + $1::interval END
+SELECT id, status, reason, picture_at, ended_at, CASE WHEN `+saving+` THEN ended_at + $1::interval END,
+       status = 'ended' AND EXISTS (SELECT FROM build_gateway_demo_gaps g WHERE g.demo_id = d.id AND g.back_at IS NULL)
   FROM build_gateway_demos d WHERE id = ANY($2)`, s.limits.SaveWithin, ids)
 	if err != nil {
 		return nil, err
 	}
 	var id string
 	var d Stand
-	if _, err := pgx.ForEachRow(rows, []any{&id, &d.State.State, &d.Reason, &d.PictureAt, &d.EndedAt, &d.SavesUntil}, func() error {
+	if _, err := pgx.ForEachRow(rows, []any{&id, &d.State.State, &d.Reason, &d.PictureAt, &d.EndedAt, &d.SavesUntil, &d.Away}, func() error {
 		all[id] = d
 		return nil
 	}); err != nil {
