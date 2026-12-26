@@ -13,7 +13,7 @@
 import * as React from "react";
 import { toast } from "sonner";
 import { Copy, Check } from "lucide-react";
-import { truncateAddress } from "@/lib/solana/balances";
+import { truncateAddress } from "@/lib/solana/address";
 import { cn } from "@/lib/utils";
 
 export interface WalletAddressProps {

@@ -28,16 +28,14 @@ vi.mock("@/lib/api", () => ({
   browserApi: () => ({ get: apiGet, post: apiPost, del: apiDel }),
 }));
 
-// WalletConnectButton / WalletBalance / WalletBindFlow pull in
+// WalletConnectButton / GetWallet / WalletBindFlow pull in
 // @solana/wallet-adapter, which carries window-only globals that
 // jsdom does not provide. Replace them with inert stubs so the view's
 // own loading + error + list logic can be exercised in isolation.
 vi.mock("@/components/wallet/WalletConnectButton", () => ({
   WalletConnectButton: () => <button>Connect</button>,
 }));
-vi.mock("@/components/wallet/WalletBalance", () => ({
-  WalletBalance: () => <div data-testid="wallet-balance-stub" />,
-}));
+vi.mock("@/components/wallet/get-wallet", () => ({ GetWallet: () => null }));
 vi.mock("@/components/wallet/WalletBindFlow", () => ({
   WalletBindFlow: () => <button data-testid="wallet-bind-stub">Connect & bind wallet</button>,
 }));
@@ -54,6 +52,17 @@ describe("WalletsView", () => {
     apiGet.mockReset();
     apiPost.mockReset();
     apiDel.mockReset();
+  });
+
+  it("leads to the wallet for the earnings, and says nothing of a balance", async () => {
+    apiGet.mockResolvedValueOnce({ wallets: [] });
+    const { container } = render(<WalletsView />);
+    await waitFor(() => screen.getByTestId("wallets-empty"));
+    expect(screen.getByRole("link", { name: "The wallet for your earnings" })).toHaveAttribute(
+      "href",
+      "/provider/earnings#wallet",
+    );
+    expect(container).not.toHaveTextContent(/TGE|not open|balance/i);
   });
 
   it("renders the 'No wallets bound yet' empty state when GET returns an empty list", async () => {

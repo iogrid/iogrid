@@ -15,11 +15,12 @@
  */
 
 import * as React from "react";
+import Link from "next/link";
 import { toast } from "sonner";
 import { Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { WalletBalance } from "@/components/wallet/WalletBalance";
+import { GetWallet } from "@/components/wallet/get-wallet";
 import { WalletBindFlow } from "@/components/wallet/WalletBindFlow";
 import { WalletConnectButton } from "@/components/wallet/WalletConnectButton";
 import { WalletAddress } from "@/components/wallet/WalletAddress";
@@ -64,7 +65,12 @@ export function WalletsView() {
 
   return (
     <div className="space-y-6">
-      <WalletBalance />
+      <p className="text-sm">
+        <Link href="/provider/earnings#wallet" className="underline">
+          The wallet for your earnings
+        </Link>{" "}
+        is on the page Earnings. You need none here for it.
+      </p>
 
       <Card>
         <CardHeader className="flex flex-row items-start justify-between space-y-0">
@@ -127,6 +133,7 @@ export function WalletsView() {
           <div className="mt-4 border-t border-border pt-4 dark:border-border">
             <p className="mb-2 text-sm font-medium">Add a wallet</p>
             <WalletBindFlow onBound={() => void refresh()} />
+            <GetWallet />
           </div>
         </CardContent>
       </Card>

@@ -11,6 +11,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { browserApi } from "@/lib/api";
 import { buildsSince, countOf, earnedSince } from "@/lib/earnings";
+import { useFresh, useWhileSeen } from "@/lib/use-while-seen";
 import { formatLedgerGrid, formatMoment } from "@/lib/format";
 import type {
   EarningBuild,
@@ -98,29 +99,24 @@ export function ProvideOverview() {
  * arrive is a dash.
  */
 function Money({ children }: { children: React.ReactNode }) {
-  const [sums, setSums] = React.useState<OwnerEarnings | null>(null);
-  const [builds, setBuilds] = React.useState<EarningBuild[] | "failed" | null>(null);
-  const [wallet, setWallet] = React.useState<OwnerWallet | null>(null);
-  const [midnight] = React.useState(() => new Date().setHours(0, 0, 0, 0));
+  const { value: sums } = useFresh<OwnerEarnings>("/api/v1/provide/earnings");
+  const { value: wallet } = useFresh<OwnerWallet>("/api/v1/provide/earnings/wallet");
+  const [today, setToday] = React.useState<{ midnight: number; builds: EarningBuild[] } | null>(null);
+  const [failed, setFailed] = React.useState(false);
+  useWhileSeen(
+    React.useCallback(() => {
+      const midnight = new Date().setHours(0, 0, 0, 0); // of the day it is now: the page may stay open
+      buildsSince(midnight).then(
+        (builds) => {
+          setToday({ midnight, builds });
+          setFailed(false);
+        },
+        () => setFailed(true),
+      );
+    }, []),
+  );
 
-  React.useEffect(() => {
-    let cancelled = false;
-    const into =
-      <T,>(set: (value: T) => void) =>
-      (value: T) => {
-        if (!cancelled) set(value);
-      };
-    const api = browserApi();
-    api.get<OwnerEarnings>("/api/v1/provide/earnings").then(into(setSums), () => {});
-    api.get<OwnerWallet>("/api/v1/provide/earnings/wallet").then(into(setWallet), () => {});
-    buildsSince(midnight).then(into(setBuilds), () => into(setBuilds)("failed"));
-    return () => {
-      cancelled = true;
-    };
-  }, [midnight]);
-
-  const known = Array.isArray(builds) ? builds : null;
-  const today = known?.filter((b) => Date.parse(b.closed_at) > midnight).length;
+  const known = today?.builds;
   const unpaid = sums ? String(Number(sums.earned.amount) - Number(sums.paid.amount)) : null;
 
   return (
@@ -128,8 +124,12 @@ function Money({ children }: { children: React.ReactNode }) {
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <StatsCard
           label="Earned today"
-          value={known ? formatLedgerGrid(earnedSince(known, midnight)) : "—"}
-          hint={today === undefined ? undefined : countOf(today)}
+          value={today ? formatLedgerGrid(earnedSince(today.builds, today.midnight)) : "—"}
+          hint={
+            today
+              ? countOf(today.builds.filter((b) => Date.parse(b.closed_at) > today.midnight).length)
+              : undefined
+          }
         />
         <StatsCard
           label="Earned in all"
@@ -188,11 +188,11 @@ function Money({ children }: { children: React.ReactNode }) {
           ))}
           {known?.length ? null : (
             <li className="p-4 text-muted-foreground">
-              {builds === null
-                ? "Loading…"
-                : builds === "failed"
-                  ? "The server did not answer."
-                  : "Nothing yet. Each build or phone that a customer pays for is listed here, with what you earned."}
+              {!known
+                ? failed
+                  ? "The server did not answer. It is asked again by itself."
+                  : "Loading…"
+                : "Nothing yet. Each build or phone that a customer pays for is listed here, with what you earned."}
             </li>
           )}
         </ul>
@@ -210,6 +210,6 @@ function waitsFor(sums: OwnerEarnings): string {
 
 function earnedBy(b: EarningBuild): string {
   if (b.state === "refunded") return "Refunded to the customer";
-  if (b.state === "own") return "Your own build, earns nothing";
+  if (b.state === "own") return "Your own order, earns nothing";
   return `+${formatLedgerGrid(b.amount)}`;
 }

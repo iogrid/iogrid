@@ -145,7 +145,7 @@ for (const colorScheme of ["light", "dark"] as const) {
 
 const OWNER_PAGES: [path: string, loaded: string][] = [
   ["/provider", "Mac with M4"],
-  ["/provider/earnings", "Your own build, earns nothing"],
+  ["/provider/earnings", "Your own order, earns nothing"],
   ["/provider/audit", "It was added to your account."],
 ];
 for (const [path, loaded] of OWNER_PAGES) {
