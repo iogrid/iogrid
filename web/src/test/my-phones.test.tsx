@@ -515,7 +515,7 @@ describe("a phone", () => {
     expect(within(card()).getByRole("button", { name: "Open" })).toBeEnabled();
     expect(within(card()).queryByRole("button", { name: "Pause" })).toBeNull();
     await press("Delete");
-    expect(screen.getByText(/After that it is gone, with its app and all that is saved in it\./)).toBeInTheDocument();
+    expect(screen.getByText(/After that it is gone for good, with its app and all that is saved in it\./)).toBeInTheDocument();
   });
 
   it.each<[Partial<Phone>, string]>([
@@ -791,7 +791,7 @@ describe("the apps of a phone", () => {
   it("go with the phone, and the question before that says so", async () => {
     await show();
     await press("Delete", card("For Ada"));
-    expect(screen.getByRole("dialog", { name: "Delete “For Ada”?" })).toHaveTextContent("After that it is gone, with its apps.");
+    expect(screen.getByRole("dialog", { name: "Delete “For Ada”?" })).toHaveTextContent("After that it is gone for good, with its apps.");
   });
 
   it("are promised to whoever makes a phone", async () => {
@@ -860,12 +860,19 @@ describe("what the tokens are for", () => {
 });
 
 describe("an app whose file is gone", () => {
-  const says = (...apps: string[]) => stopped("app_gone", phone({ apps: apps.map((app) => ({ id: app, app, build_id: app, artifact: "a.apk" })) }));
+  const having = (...apps: string[]) => phone({ whole: true, apps: apps.map((app) => ({ id: app, app, build_id: app, artifact: "a.apk" })) });
+  const says = (...apps: string[]) => stopped("app_gone", having(...apps));
 
   it("can be added again, and removed when it is not the only one", () => {
     expect(says("Shop", "Notes")).toMatchObject({ title: "One of its apps is missing.", text: expect.stringMatching(/Add it there again, .* Or remove it: you do not need a new phone\.$/) });
     expect(says("Shop")).toMatchObject({ title: "Its app is missing.", text: expect.stringMatching(/Add the app again on the page with all your phones, .*You do not need a new phone\.$/) });
     expect(says("Shop").text).not.toMatch(/remove/);
+  });
+
+  it.each([["Shop"], ["Shop", "Notes"]])("cannot be added while its phone takes none: %s", (...apps) => {
+    const { text } = stopped("app_gone", { ...having(...apps), whole: false });
+    expect(text).toMatch(/This phone takes no app at the moment, so make a new one with yours\. What is saved in this one stays\.$/);
+    expect(text).not.toMatch(/again|remove|card/);
   });
 
   it("is named by the phone itself too, and on its card", () => {
