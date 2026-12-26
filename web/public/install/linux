@@ -1697,6 +1697,8 @@ launch_daemon() {
 # launchd listens, and starts the program for each connection. That is a virtual machine
 # then. Only the account of the service may connect, and the socket lies in a folder of
 # root. The same path is in daemon/crates/workload-ios/src/vm_host.rs.
+# SessionCreate: a security session of its own, so it sees no screen of a person. Else macOS 15
+# ends each machine at once (docs/adr/0001-ios-build-isolation.md, Addendum 15).
 vm_host() {
     launchd_file "$VM_HOST" "$(in_its_account)
   <key>ProgramArguments</key>
@@ -1705,6 +1707,7 @@ vm_host() {
     <string>vm-host</string>
   </array>
   <key>ProcessType</key><string>Interactive</string>
+  <key>SessionCreate</key><true/>
 $(for_each_connection vm.sock)"
 }
 

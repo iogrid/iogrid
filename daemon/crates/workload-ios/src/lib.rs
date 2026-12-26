@@ -39,6 +39,7 @@ mod android;
 mod api;
 mod build;
 pub mod build_poller;
+mod ended;
 pub mod image;
 mod images;
 mod logs;
@@ -264,6 +265,15 @@ pub fn host_macos_major() -> u32 {
     version
 }
 
+/// The same as people know it, for example `15.6.1`. Empty when nobody knows it.
+fn host_macos() -> String {
+    #[cfg(target_os = "macos")]
+    let version = iogrid_platform_mac::macos_version().unwrap_or_default();
+    #[cfg(not(target_os = "macos"))]
+    let version = String::new();
+    version
+}
+
 /// The runner that takes the builds of this host.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum RunnerKind {
@@ -320,6 +330,7 @@ pub struct Settings {
     host: Host,
     /// See [`host_macos_major`].
     macos: u32,
+    macos_version: String,
     outside: mac::Outside,
     tools: mac::Tools,
     starter: Arc<dyn Starter>,
@@ -372,6 +383,7 @@ impl Settings {
             min_free_gb,
             host,
             macos: host_macos_major(),
+            macos_version: host_macos(),
             // The host of a test has a home that nobody asks for.
             outside: mac::Outside::new(|| {
                 if cfg!(feature = "stand-in-mac") {
@@ -678,7 +690,9 @@ impl Runner {
         match self.kind {
             RunnerKind::Tart => {
                 let offer = self.tart.ready().await?;
-                self.tart.trouble().map_or(Ok(offer), |why| Err(why.into()))
+                let trouble = self.tart.trouble();
+                let trouble = trouble.or_else(|| self.tart.trouble_with_all());
+                trouble.map_or(Ok(offer), |why| Err(why.into()))
             }
             RunnerKind::Native => {
                 self.native.ready().await?;
@@ -845,13 +859,14 @@ impl Runner {
                 let mut place = None;
                 let mut end = {
                     let work = async {
+                        let ahead = build::Ahead::of(a, attempt, self.limits.ahead);
+                        let job = build::Job { a, attempt, ahead };
                         let start = self.tart.start(&image, size, &mut vm, logs);
                         let place = &*place.insert(start.await.map_err(End::NotBegun)?);
                         let patience = self.limits.measure;
                         let steps = async {
                             self.fetch_kit(place, a, logs).await?;
-                            build::steps(place, a, attempt, logs, &mut made, measured, patience)
-                                .await
+                            build::steps(place, job, logs, &mut made, measured, patience).await
                         };
                         tokio::select! {
                             end = self.while_there_is_space(&mut full, steps) => end,
@@ -895,8 +910,9 @@ impl Runner {
                     let work = async {
                         self.native.create(&dir).map_err(End::NotBegun)?;
                         let patience = self.limits.measure;
-                        let steps =
-                            build::steps(&place, a, attempt, logs, &mut made, measured, patience);
+                        let ahead = build::Ahead::default();
+                        let job = build::Job { a, attempt, ahead };
+                        let steps = build::steps(&place, job, logs, &mut made, measured, patience);
                         self.while_there_is_space(&mut full, steps).await
                     };
                     until_stopped(stop, work).await
