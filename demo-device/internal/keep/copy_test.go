@@ -265,6 +265,25 @@ func copyBesideWork(t *testing.T) {
 			}
 		})
 	}
+	here := make([]string, 8)
+	for n := range here {
+		here[n] = filepath.Join(phone, "misc", fmt.Sprintf("folder %d", n))
+		must(t, errors.Join(os.Mkdir(here[n], 0o755), os.WriteFile(here[n]+"/inside", []byte(here[n]), 0o600)))
+	}
+	works.Go(func() { // folders with something in them that are gone, and there again a moment later
+		for {
+			for _, name := range here {
+				select {
+				case <-stop:
+					return
+				default:
+				}
+				still.RLock()
+				_ = errors.Join(os.Rename(name, name+" away"), os.Rename(name+" away", name))
+				still.RUnlock()
+			}
+		}
+	})
 	works.Go(func() { // as iOS writes: a new file beside the old one, and then it takes its place
 		for i := 0; ; i++ {
 			select {
