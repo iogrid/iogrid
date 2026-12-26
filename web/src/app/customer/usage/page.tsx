@@ -5,15 +5,14 @@ import { UsageView } from "./view";
 export const metadata = { title: "Usage — iogrid" };
 
 /**
- * /customer/usage — bandwidth + compute usage charts. The data feeds
- * the monthly invoice on /customer/billing.
+ * /customer/usage: minutes and traffic of the last 30 days. What they cost stands on /customer/billing.
  */
 export default function CustomerUsagePage() {
   return (
     <PortalShell
       badge="Customer"
       title="Usage"
-      subtitle="Per-workload metering powering this month's invoice."
+      subtitle="What you used in the last 30 days."
       nav={CUSTOMER_NAV}
       activeHref="/customer/usage"
     >

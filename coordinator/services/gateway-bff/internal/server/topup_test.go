@@ -115,6 +115,32 @@ func TestWhoMayBuyCredit(t *testing.T) {
 		}
 	}
 
+	const cancel = "/api/v1/customer/billing/topups/" + id + "/cancel"
+	for name, c := range map[string]struct {
+		role       identityv1.Role
+		path, body string
+		want       int
+	}{
+		"the owner gives up an order":  {identityv1.Role_ROLE_OWNER, cancel, `{"workspace_id":"` + team + `"}`, 200},
+		"so does an admin":             {identityv1.Role_ROLE_ADMIN, cancel, `{"workspace_id":"` + team + `"}`, 200},
+		"who reads the bills does not": {identityv1.Role_ROLE_BILLING_ONLY, cancel, `{"workspace_id":"` + team + `"}`, 403},
+		"for another workspace":        {identityv1.Role_ROLE_OWNER, cancel, `{"workspace_id":"` + id + `"}`, 403},
+		"for no workspace":             {identityv1.Role_ROLE_OWNER, cancel, `{}`, 400},
+		"an order that is none":        {identityv1.Role_ROLE_OWNER, strings.Replace(cancel, id, "x", 1), `{"workspace_id":"` + team + `"}`, 400},
+	} {
+		h, got := till(t, member{role: c.role}, 200)
+		code := send(h, "POST", c.path, "a login", c.body)
+		if c.want == 200 && (code != 200 || len(*got) != 1 || (*got)[0].line != "POST /v1/credit/topups/"+id+"/cancel" || (*got)[0].body != c.body) {
+			t.Errorf("%s: %d, and billing-svc heard %+v", name, code, *got)
+		}
+		if c.want != 200 && (code != 400 && code != 403 || c.want == 403 && code != 403 || len(*got) != 0) {
+			t.Errorf("%s: %d, want %d, and billing-svc heard %+v", name, code, c.want, *got)
+		}
+		if code := send(h, "POST", c.path, "", c.body); code != 401 {
+			t.Errorf("%s, not signed in: %d", name, code)
+		}
+	}
+
 	h, got := till(t, member{role: identityv1.Role_ROLE_OWNER}, 200)
 	if code := send(h, "GET", list+team+"&returned="+id, "a login", ""); code != 200 || len(*got) != 1 ||
 		(*got)[0].line != "GET /v1/credit/accounts/"+team+"/topups?returned="+id {

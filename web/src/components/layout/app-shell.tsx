@@ -31,11 +31,14 @@ export function AppShell({
   persona,
   title,
   items,
+  email,
   children,
 }: {
   persona: ConsumerPersona;
   title: string;
   items: SectionNavItem[];
+  /** Who is signed in. Stands in the menu, for whoever has more than one address. */
+  email?: string | null;
   children: React.ReactNode;
 }) {
   return (
@@ -50,7 +53,7 @@ export function AppShell({
           >
             ig
           </Link>
-          <PersonaSwitcher active={persona} />
+          <PersonaSwitcher active={persona} email={email} />
         </div>
         <div className="flex items-center gap-2">
           <ThemeToggle />

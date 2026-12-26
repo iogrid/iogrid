@@ -22,11 +22,12 @@ type Balance struct {
 type Line struct {
 	ID      int64
 	At      time.Time
-	Kind    string // grant, topup, takeback, refund, or close: what a build used
-	Amount  int64  // less than nothing for what went out
-	Minutes int    // of a build
-	Phone   bool   // it was a phone in the browser and no build
-	Test    bool   // nobody paid for it
+	Kind    string     // grant, topup, takeback, refund, or close: what a build used
+	Amount  int64      // less than nothing for what went out
+	Minutes int        // of a build
+	Phone   bool       // it was a phone in the browser and no build
+	Test    bool       // nobody paid for it
+	TopUp   *uuid.UUID // the purchase that it is, when he knows it
 }
 
 // usualMinutes is what a build holds that names no limit of its own (build-gateway, DefaultTimeoutSecs).
@@ -51,7 +52,7 @@ func (l *Ledger) Balance(ctx context.Context, workspace uuid.UUID) (Balance, err
 		rows, err := tx.Query(ctx, `
 			SELECT e.id, e.created_at, e.kind, e.available + e.reserved,
 			       CASE e.kind WHEN 'close' THEN coalesce(h.charged_minutes, 0) ELSE 0 END,
-			       h.first_minutes IS NOT NULL, coalesce(m.simulated, false)
+			       h.first_minutes IS NOT NULL, coalesce(m.simulated, false), m.topup_id
 			  FROM credit_entry e
 			  LEFT JOIN credit_hold h ON e.kind IN ('close', 'refund') AND h.build_id = e.reference
 			  LEFT JOIN ping_money m ON e.kind = 'topup' AND m.id = e.reference
