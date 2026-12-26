@@ -40,7 +40,7 @@ export default function HelpPage() {
           <div>
             <Details title="A Mac of mine is silent">
               It sleeps, is off or has no internet. When it is back it goes on by itself, and what it earned is safe.{" "}
-              <Link href={door("/provider") as Route}>Look at it</Link>
+              <Link href={door(MY.macs) as Route}>Look at it</Link>
             </Details>
             <Details title="My GRID are used up">
               The phone pauses, and everything on it is kept at least 30 days for nothing.{" "}

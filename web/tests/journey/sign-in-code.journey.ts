@@ -53,7 +53,7 @@ const field = (page: Page) => page.getByLabel("Six digits from the mail");
 const not = (code: string) => (code === "000000" ? "000001" : "000000");
 
 /** From the page that somebody wants to see to the one that asks for the code; what it says. */
-async function askForCode(page: Page, email: string, wants = "/customer") {
+async function askForCode(page: Page, email: string, wants = "/home") {
   await page.goto(`${grid.webUrl}${wants}`);
   await page.getByLabel("Your mail address").fill(email);
   await page.getByRole("button", { name: "Send me the code" }).click();
@@ -124,7 +124,7 @@ test("on a phone: the code, read somewhere else, leads to the page that she want
   await phone.reload();
   await expect(phone.getByRole("status").first()).toContainText(ANN);
   await field(phone).fill(`${code.slice(0, 3)}-${code.slice(3)} `);
-  await expect(phone).toHaveURL(`${grid.webUrl}/customer/api-keys?from=phone`);
+  await expect(phone).toHaveURL(`${grid.webUrl}/builds?from=phone`);
   // The same session as after a link: her workspace is there, and a key can be made.
   expect((await session(phone)).email).toBe(ANN);
   await phone.getByLabel("Label").fill("a key");
@@ -147,12 +147,12 @@ test("who has signed out comes back in, on another replica too", async () => {
   const code = await mails.code(ANN, n);
   await phone.goto(`${grid.web2.url.replace("127.0.0.1", "localhost")}/account?callbackUrl=customer`); // a link made by hand, without the slash
   await field(phone).fill(code);
-  await expect(phone).toHaveURL(`${grid.webUrl}/customer`);
-  await expect(phone.getByTestId("customer-dashboard")).toBeVisible();
+  await expect(phone).toHaveURL(`${grid.webUrl}/home`);
+  await expect(phone.getByTestId("balance")).toBeVisible();
   expect(await workspacesOf(ANN)).toHaveLength(1);
 });
 
-test("from the home page: \"Sign in\" leads into the console, and the next time to the side used last", async () => {
+test("from the first page: \"Sign in\" leads to Home, and nobody is asked for a side", async () => {
   const page = await onPhone();
   await page.goto(grid.webUrl);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
@@ -161,18 +161,17 @@ test("from the home page: \"Sign in\" leads into the console, and the next time 
   const n = mails.sent.length;
   await page.getByRole("button", { name: "Send me the code" }).click();
   await field(page).fill(await mails.code(ANN, n));
-  await expect(page).toHaveURL(`${grid.webUrl}/welcome`);
-  await page.getByRole("link", { name: /My machines and earnings/ }).click();
+  await expect(page).toHaveURL(`${grid.webUrl}/home`);
+  await expect(page.getByTestId("balance")).toHaveText("0");
+  // The logo leads there from every page, and so does the public page: he is signed in.
+  await page.goto(`${grid.webUrl}/macs`);
   await expect(page.getByText("You have not added a machine yet.")).toBeVisible();
-  // The sign of the console leads to the console, and so does the public page: he is signed in.
-  await page.getByRole("link", { name: "ig, iogrid home" }).click();
-  await expect(page).toHaveURL(`${grid.webUrl}/provider`);
-  await page.goto(grid.webUrl);
-  await expect(page).toHaveURL(`${grid.webUrl}/provider`);
-  await page.goto(`${grid.webUrl}/customer`);
-  await expect(page.getByTestId("customer-dashboard")).toBeVisible();
-  await page.goto(`${grid.webUrl}/start`);
-  await expect(page).toHaveURL(`${grid.webUrl}/customer`);
+  await page.getByRole("link", { name: "io Grid home" }).click();
+  await expect(page).toHaveURL(`${grid.webUrl}/home`);
+  for (const other of ["/", "/start", "/customer", "/provider"]) {
+    await page.goto(`${grid.webUrl}${other}`);
+    await expect(page, other).toHaveURL(`${grid.webUrl}/home`);
+  }
 });
 
 test("a stranger reads word for word what an invited person reads, and gets no mail", async () => {
@@ -201,7 +200,7 @@ test("a stranger reads word for word what an invited person reads, and gets no m
   const next = await mails.code(BEN, n + 2);
   if (next !== code) await wrong(ben, code, /This is not the code/);
   await field(ben).fill(next);
-  await expect(ben).toHaveURL(`${grid.webUrl}/customer`);
+  await expect(ben).toHaveURL(`${grid.webUrl}/home`);
 
   // Another address begins again.
   await eve.getByText("No mail there?").click();
@@ -255,10 +254,10 @@ test("who is taken off the list does not come in with a code from before; a read
   grid.identity.run([grid.identity.command.file, "invited", "remove", ANN], CLOSED);
   await wrong(page, code, /Use the address of your invitation/);
 
-  const link = grid.web.run([process.execPath, "sign-in-link.cjs", BEN, "1", "/customer"]).trim();
+  const link = grid.web.run([process.execPath, "sign-in-link.cjs", BEN, "1", "/home"]).trim();
   const other = await onLaptop();
   await openLink(other, link);
-  await expect(other.getByTestId("customer-dashboard")).toBeVisible();
+  await expect(other.getByTestId("balance")).toBeVisible();
   expect((await session(other)).email).toBe(BEN);
 });
 

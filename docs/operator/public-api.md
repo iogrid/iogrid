@@ -155,8 +155,8 @@ else. Handlers are in
 | | `units` | whole GRID, 10 to 1,000 for one payment; the price and the amount are ours |
 | `POST /customer/billing/topups/{id}/cancel` | workspace id | owner or admin of the workspace |
 | | id of an order | only an order of that workspace that nobody has paid ends; any other id changes nothing and gets the same answer as an order that is paid |
-| `GET /customer/billing/sends` | workspace id | member of the workspace; who is not its owner or admin gets an answer that nothing can be sent. The rest is about the user himself: his last one, his limits |
-| `POST /customer/billing/sends` | workspace id | owner or admin of the workspace |
+| `GET /customer/billing/sends` | workspace id | member of the workspace; who is not its owner gets an answer that nothing can be sent, an admin with `owner_only`. The rest is about the user himself: his last one, his limits |
+| `POST /customer/billing/sends` | workspace id | the owner of the workspace; an admin gets 403 `owner_only` |
 | | `id`, made by the page | the same id is the same transfer; with another amount, by somebody else or for another workspace 409 |
 | | `amount` | at least 1 GRID, at most what is available, within the limits of the day |
 | | `wallet`, the number of the wallet that the page showed | it goes to the wallet of the login. Any other number: 409, and nothing is sent. An address is refused as an unknown field |

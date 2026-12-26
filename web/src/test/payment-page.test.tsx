@@ -8,21 +8,21 @@ import { ApiError, type ApiClient } from "@/lib/api";
 
 afterEach(cleanup);
 
-const ORDER = "/customer/billing?workspace=w&topup=0f0f0f0f-0000-4000-8000-000000000001";
+const ORDER = "/balance?workspace=w&topup=0f0f0f0f-0000-4000-8000-000000000001";
 
 describe("back from a payment without a session", () => {
   it.each([
     [{ callbackUrl: ORDER }, ORDER],
-    [{}, "/customer/billing"],
-    [{ callbackUrl: "https://other.example/" }, "/customer/billing"],
-    [{ callbackUrl: "//other.example" }, "/customer/billing"],
-    [{ callbackUrl: "/\\other.example" }, "/customer/billing"],
+    [{}, "/balance"],
+    [{ callbackUrl: "https://other.example/" }, "/balance"],
+    [{ callbackUrl: "//other.example" }, "/balance"],
+    [{ callbackUrl: "/\\other.example" }, "/balance"],
   ])("speaks about the payment and leads to the sign-in: %j", async (searchParams, back) => {
     render(await PaymentPage({ searchParams: Promise.resolve(searchParams) }));
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Thank you.");
     expect(within(screen.getByRole("main")).getByRole("link", { name: "Sign in" })).toHaveAttribute(
       "href",
-      `/account?${new URLSearchParams({ callbackUrl: back })}`,
+      `/in?${new URLSearchParams({ to: back })}`,
     );
     expect(screen.getByRole("main")).not.toHaveTextContent(/beta|invit/i);
   });
@@ -93,7 +93,7 @@ describe("back from a payment without a session", () => {
       const one = main().textContent;
       expect(one).toContain(OLD);
       expect(one).not.toMatch(/0f0f0f0f|22222222/);
-      for (const address of ["/customer/billing", ORDER, `/customer/billing?workspace=${WORKSPACE}&topup=../x`]) {
+      for (const address of ["/balance", ORDER, `/balance?workspace=${WORKSPACE}&topup=../x`]) {
         cleanup();
         await back(address);
         await passes(10_000);

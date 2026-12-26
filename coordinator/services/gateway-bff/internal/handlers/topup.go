@@ -156,3 +156,9 @@ func (a *API) CancelTopUp(w http.ResponseWriter, r *http.Request) {
 func mayBuy(role identityv1.Role) bool {
 	return role == identityv1.Role_ROLE_OWNER || role == identityv1.Role_ROLE_ADMIN
 }
+
+// maySend is true for who may take tokens out of a workspace. What its owner has earned is in its
+// balance, so an admin, who sends to a wallet of his own, may not.
+func maySend(role identityv1.Role) bool {
+	return role == identityv1.Role_ROLE_OWNER
+}

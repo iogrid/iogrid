@@ -3,13 +3,15 @@ import Link from "next/link";
 import type { Route } from "next";
 
 import { cn } from "@/lib/utils";
-import { Big, short } from "./amount";
+import { atMost, Big } from "./amount";
 import { type Tone, tone } from "./field";
 import { In, Logo, Out, Ring, Stick } from "./marks";
 import { PLACES } from "./places";
 import { initial } from "./small";
 
 export interface TopLineProps {
+  /** Where the logo leads whoever is signed in; with his workspace in the address. */
+  home?: string;
   /** Somebody is signed in: his name or address, for the initial. Without it the line is the one of the outside. */
   me?: string | null;
   /** The door: the logo alone. */
@@ -29,13 +31,13 @@ export const Skip = ({ to = "page" }: { to?: string }) => (
 );
 
 /** The line at the top of every page: the logo leads home, and at the right is help and what is mine. */
-export function TopLine({ me, bare, left, right, enter }: TopLineProps) {
+export function TopLine({ me, home = PLACES.home, bare, left, right, enter }: TopLineProps) {
   const style = { ...(left && { "--tl": left }), ...(right && { "--tr": right }) } as React.CSSProperties;
   return (
     <header className="top" style={style}>
-      <Link className="logo l" href={(me ? PLACES.home : "/") as Route} aria-label="io Grid, home">
+      <Link className="logo l" href={(me ? home : "/") as Route}>
         <Logo />
-        Grid
+        <span className="vh">io </span>Grid<span className="vh"> home</span>
       </Link>
       <div className="me">
         {bare ? null : me ? (
@@ -99,6 +101,8 @@ export function Bar({ here, macs, phones, balance, under = "GRID", away, links =
       </span>
     </>
   );
+  // It begins with what one sees, so that whoever says it aloud finds it.
+  const name = balance === null ? `Balance, ${under}` : `${atMost(balance)} ${under === "GRID" ? under : `${under}, in GRID`}, see what came in and went out`;
   return (
     <nav className="bar" aria-label="Main" data-away={away || undefined}>
       <Link href={links.macs as Route} className={cn("seg s", macs.trouble ? tone("bad") : tone("sun", macs.on))} aria-current={at("macs")}>
@@ -108,7 +112,7 @@ export function Bar({ here, macs, phones, balance, under = "GRID", away, links =
         href={links.balance as Route}
         className="seg b"
         aria-current={at("balance")}
-        aria-label={balance === null ? `Balance, ${under}` : `${short(balance)} GRID, see what came in and went out`}
+        aria-label={name}
       >
         <span className="num" data-testid="bar-balance">
           {balance === null ? "–" : <Big nano={balance} />}

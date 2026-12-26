@@ -70,7 +70,7 @@ export default async function PublicPage() {
           <h2>Your Mac earns while it rests.</h2>
           <p className="say">Other people’s phones run on it. You get {OWNER_PERCENT}{"\u00a0"}% of what they pay.</p>
           <div className="acts">
-            <ButtonLink href={closed ? ask("mac") : door(MY.macs)} about={closed ? "with my Mac" : undefined}>
+            <ButtonLink href={closed ? ask("mac") : door(MY.newMac)} about={closed ? "with my Mac" : undefined}>
               {closed ? "Ask for an invitation" : "Share my Mac"}
             </ButtonLink>
           </div>
@@ -195,7 +195,7 @@ export default async function PublicPage() {
           ) : (
             <>
               <ButtonLink href={door(MY.phones)}>Open a phone</ButtonLink>
-              <ButtonLink href={door(MY.macs)} look="line">
+              <ButtonLink href={door(MY.newMac)} look="line">
                 Share my Mac
               </ButtonLink>
             </>

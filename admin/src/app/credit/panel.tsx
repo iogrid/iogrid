@@ -17,6 +17,8 @@ type Account = {
   workspace_id: string;
   available: string;
   reserved: string;
+  /** What came in from what its owner has earned. Not from a billing-svc before that went into a balance. */
+  earned?: string;
   frozen_at?: string;
   frozen_why?: string;
   updated_at: string;
@@ -85,7 +87,7 @@ export function CreditPanel() {
             title="Balances"
             note="The frozen workspaces, then the 200 that changed last."
             empty="No workspace has had credit yet."
-            head={["Workspace", "Available", "Held by builds", "Last change", ""]}
+            head={["Workspace", "Available", "Held by builds", "Came in as earned", "Last change", ""]}
             rows={data.accounts.map((a) => ({
               key: a.workspace_id,
               cells: [
@@ -99,6 +101,7 @@ export function CreditPanel() {
                 </>,
                 formatGrid(a.available),
                 formatGrid(a.reserved),
+                formatGrid(a.earned ?? "0"),
                 formatRelativeTime(a.updated_at),
                 <Choose key="choose" what={a.workspace_id} onClick={() => setWorkspace(a.workspace_id)} />,
               ],

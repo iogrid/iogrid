@@ -1,4 +1,4 @@
-/** The tokens of a workspace on /customer/billing. */
+/** The tokens of a workspace on /balance. */
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
 import { useEffect } from "react";
@@ -10,6 +10,7 @@ import * as api from "@/lib/api";
 import { type ApiClient } from "@/lib/api";
 import { formatChange, formatGrid, formatPrice } from "@/lib/grid";
 import { useWallet, WalletProvider } from "@/lib/wallet";
+import { withHome } from "./home-answer";
 
 const WORKSPACE = "22222222-2222-4222-8222-222222222222";
 vi.mock("@/lib/use-workspace", () => ({ useWorkspace: () => ({ id: WORKSPACE, error: null, all: [] }) }));
@@ -56,7 +57,7 @@ const show = (sells = true, moved = "") => (
 const passes = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
 
 beforeEach(() => {
-  vi.spyOn(api, "browserApi").mockReturnValue({ get } as unknown as ApiClient);
+  vi.spyOn(api, "browserApi").mockReturnValue({ get: withHome(get) } as unknown as ApiClient);
   now.mockRejectedValue(new Error("503"));
 });
 afterEach(() => {
@@ -110,7 +111,7 @@ describe("the balance", () => {
     expect(lines[7]).not.toHaveTextContent("test");
     expect(screen.queryByTestId("low")).toBeNull();
     expect(screen.queryByRole("alert")).toBeNull();
-    expect(screen.getByRole("link", { name: "Open a phone" })).toHaveAttribute("href", `/customer/phones?workspace=${WORKSPACE}`);
+    expect(screen.getByRole("link", { name: "Open a phone" })).toHaveAttribute("href", `/phones?workspace=${WORKSPACE}`);
     expect(screen.queryByRole("link", { name: "Buy tokens" })).toBeNull();
   });
 

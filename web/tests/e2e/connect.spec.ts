@@ -133,7 +133,7 @@ test("a browser that does not reach the Mac finds the way", async ({ page, conte
   await page.goBack();
   await expect(page.getByText("If this browser did not reach the Mac")).toBeVisible();
   await page.getByRole("link", { name: "the command" }).click();
-  await expect(page).toHaveURL(/\/onboard#command$/);
+  await expect(page).toHaveURL(/\/macs\/new#command$/);
   await expect(page.getByRole("button", { name: "Get the command" })).toBeVisible();
 });
 

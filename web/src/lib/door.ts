@@ -10,8 +10,8 @@ export const ask = (wants?: Wants) => (wants ? `/ask?${new URLSearchParams({ for
 export type Wants = "phone" | "mac" | "vpn";
 export const isWants = (v: unknown): v is Wants => v === "phone" || v === "mac" || v === "vpn";
 
-/** His phones and his Macs, as long as the pages of today are there. */
-export const MY = { phones: "/customer/phones", macs: "/onboard", balance: "/customer/billing" } as const;
+/** What somebody wants from the outside: his phones, a Mac that he connects, his Macs, his balance. */
+export const MY = { phones: "/phones", newMac: "/macs/new", macs: "/macs", balance: "/balance" } as const;
 
 /**
  * Where the door leads on to: a page of this website, whatever stands in the address, and else
@@ -28,9 +28,9 @@ export function wanted(to: string | string[] | undefined): string {
 /** One sentence on what comes after the door. */
 export function after(to: string): string {
   const under = (...pages: string[]) => pages.some((p) => to === p || to.startsWith(`${p}/`) || to.startsWith(`${p}?`));
-  if (under("/customer/phones", "/phones", "/phone")) return "Then you are at your phones.";
-  if (under("/customer/billing", "/balance", "/provider/earnings", "/account/wallets")) return "Then you see your balance.";
+  if (under("/phones", "/phone")) return "Then you are at your phones.";
+  if (under("/balance")) return "Then you see your balance.";
   if (under("/connect")) return "Then we connect this Mac.";
-  if (under("/onboard", "/macs", "/provider")) return "Then you are at your Macs.";
+  if (under("/macs")) return "Then you are at your Macs.";
   return "";
 }

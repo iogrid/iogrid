@@ -7,7 +7,7 @@ const OTHER = "22222222-2222-4222-8222-222222222222";
 
 let address = "";
 vi.mock("next/navigation", () => ({
-  usePathname: () => "/customer/api-keys",
+  usePathname: () => "/builds",
   useSearchParams: () => new URLSearchParams(address),
 }));
 
@@ -23,17 +23,17 @@ async function open(search: string, workspaces = both) {
     Response.json({ workspace_id: OWN, workspaces }),
   );
   vi.resetModules();
-  const { useWorkspace } = await import("@/lib/use-workspace");
+  const { useWorkspace, useWorkspaceLink } = await import("@/lib/use-workspace");
   const { WorkspaceChoice } = await import("@/components/dashboard/workspace-choice");
   const { WorkspaceNotice } = await import("@/components/dashboard/workspace-notice");
-  const { PersonaSidebar } = await import("@/components/layout/persona-sidebar");
   function Page() {
     const { id, error } = useWorkspace();
     return id ? <p data-testid="shown">{id}</p> : <WorkspaceNotice error={error} />;
   }
+  const Next = () => <a href={useWorkspaceLink()("/balance/used")}>Usage</a>;
   render(
     <>
-      <PersonaSidebar title="Customer" items={[{ href: "/customer/usage", label: "Usage" }]} />
+      <Next />
       <WorkspaceChoice>
         <Page />
       </WorkspaceChoice>
@@ -56,9 +56,9 @@ describe("the workspace of the customer pages", () => {
     expect(link(/the second/)).not.toHaveAttribute("aria-current");
     expect(link(/the second/)).toHaveAttribute(
       "href",
-      `/customer/api-keys?workspace=${OTHER}`,
+      `/builds?workspace=${OTHER}`,
     );
-    expect(link(/Usage/)).toHaveAttribute("href", "/customer/usage");
+    expect(link(/Usage/)).toHaveAttribute("href", "/balance/used");
   });
 
   it("is the one in the address, also on the next page", async () => {
@@ -67,7 +67,7 @@ describe("the workspace of the customer pages", () => {
     expect(link(/the second/)).toHaveAttribute("aria-current", "true");
     expect(link(/Usage/)).toHaveAttribute(
       "href",
-      `/customer/usage?workspace=${OTHER}`,
+      `/balance/used?workspace=${OTHER}`,
     );
   });
 
@@ -75,7 +75,7 @@ describe("the workspace of the customer pages", () => {
     await open("workspace=33333333-3333-4333-8333-333333333333");
     expect(await screen.findByTestId("workspace-not-yours")).toBeVisible();
     expect(screen.queryByTestId("shown")).toBeNull();
-    expect(link(/your own workspace/)).toHaveAttribute("href", "/customer/api-keys");
+    expect(link(/your own workspace/)).toHaveAttribute("href", "/builds");
   });
 
   it("is no question for a person with one", async () => {

@@ -126,6 +126,8 @@ gateway-bff POST /api/v1/provide/schedule fault {"config":{"providerId":{"value"
 gateway-bff GET /api/v1/provide/audit/stream fault
 gateway-bff GET /api/v1/provide/earnings fault
 gateway-bff GET /api/v1/provide/earnings/builds fault
+gateway-bff GET /api/v1/provide/earnings/choice fault
+gateway-bff PUT /api/v1/provide/earnings/choice fault {"goes_to":"balance"}
 gateway-bff GET /api/v1/provide/earnings/wallet fault
 gateway-bff POST /api/v1/provide/earnings/wallet 400 {"wallet":"7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU","number":"n","signature":"s"}
 gateway-bff POST /api/v1/provide/earnings/wallet/ask fault {"wallet":"7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU"}

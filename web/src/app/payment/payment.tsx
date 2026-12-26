@@ -6,6 +6,7 @@ import Link from "next/link";
 
 import { Head } from "@/design";
 import { ApiError, browserApi } from "@/lib/api";
+import { door } from "@/lib/door";
 import { formatGrid } from "@/lib/grid";
 import { UUID } from "@/lib/uuid";
 
@@ -101,7 +102,7 @@ export function Payment({ back }: { back: string }) {
           <p className="max-w-2xl text-foreground">{then}</p>
           <div className="mt-6 flex flex-wrap gap-3">
             <Link
-              href={`/account?${new URLSearchParams({ callbackUrl: back })}` as Route}
+              href={door(back) as Route}
               className={`${BUTTON} bg-foreground text-background hover:bg-foreground/90`}
             >
               Sign in

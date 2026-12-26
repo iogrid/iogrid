@@ -20,7 +20,6 @@ type Word = string | string[] | undefined;
 /**
  * `to`: the page that he wanted. `callbackUrl`: the same, as NextAuth and older links write it.
  * `error`: why a sign-in did not work. `type=email`: NextAuth has been asked for a link by mail.
- * `out=1`: his session has ended while he was at something.
  */
 export interface DoorQuery {
   to?: Word;
@@ -28,7 +27,6 @@ export interface DoorQuery {
   error?: string;
   type?: string;
   for?: string;
-  out?: string;
 }
 
 const Frame = ({ children }: { children: ReactNode }) => (
@@ -77,8 +75,6 @@ export async function doorPage(way: "in" | "ask", query: DoorQuery) {
     redirect((/\/verify-request\b/.test(to) ? "/in?type=email" : to.replace(/^\/account\?/, "/in?")) as Route);
   }
 
-  const problem = (closed ? closedMessage(query.error) : undefined) ?? signInMessage(query.error);
-  const ended = !problem && query.out === "1";
   const byCode = await signsInByCode();
   const waiting = byCode ? await asked() : undefined;
   const organization = organizationButton();
@@ -110,8 +106,8 @@ export async function doorPage(way: "in" | "ask", query: DoorQuery) {
         after={after(next)}
         wants={isWants(query.for) ? query.for : undefined}
         sent={waiting && { email: waiting.email, at: waiting.at, ago: Math.round((Date.now() - waiting.at) / 1_000), listed: waiting.listed }}
-        message={ended ? "You were signed out. Your GRID are safe." : problem}
-        calm={ended || query.error === "HiddenAddress" || query.error === "AddressNotAtGoogle"}
+        message={(closed ? closedMessage(query.error) : undefined) ?? signInMessage(query.error)}
+        calm={["SignedOut", "HiddenAddress", "AddressNotAtGoogle"].includes(query.error ?? "")}
         sendCode={byCode ? sendCode : undefined}
         sendLink={!byCode && process.env.EMAIL_SERVER_HOST ? sendLink : undefined}
         joinList={joinList}

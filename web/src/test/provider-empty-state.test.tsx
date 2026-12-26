@@ -16,7 +16,7 @@ describe("ProviderEmptyState", () => {
       screen.getByText(/You have not added a machine yet\./),
     ).toBeInTheDocument();
     const cta = screen.getByRole("link", { name: /Add a machine/i });
-    expect(cta).toHaveAttribute("href", "/onboard");
+    expect(cta).toHaveAttribute("href", "/macs/new");
   });
 
   it("renders the supplied subtitle verbatim", () => {

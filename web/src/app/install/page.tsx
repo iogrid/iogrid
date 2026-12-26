@@ -73,7 +73,7 @@ export default function InstallPage() {
             <li>The page shows the machine as soon as it is online.</li>
           </ol>
           <Link
-            href="/onboard"
+            href="/macs/new"
             className="mt-6 inline-flex items-center justify-center rounded-md bg-foreground px-4 py-2 text-sm font-medium text-background transition-colors hover:bg-foreground/90"
           >
             Sign in and get the command

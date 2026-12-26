@@ -48,15 +48,15 @@ describe("the public page", () => {
   it("open leads to the phones and to the Macs, by way of the door", async () => {
     vi.stubEnv("IOGRID_PRIVATE_BETA", "");
     await show();
-    expect(screen.getAllByRole("link", { name: "Open a phone" })[0]).toHaveAttribute("href", "/in?to=%2Fcustomer%2Fphones");
-    expect(screen.getAllByRole("link", { name: "Share my Mac" })[0]).toHaveAttribute("href", "/in?to=%2Fonboard");
+    expect(screen.getAllByRole("link", { name: "Open a phone" })[0]).toHaveAttribute("href", "/in?to=%2Fphones");
+    expect(screen.getAllByRole("link", { name: "Share my Mac" })[0]).toHaveAttribute("href", "/in?to=%2Fmacs%2Fnew");
     expect(screen.queryByRole("link", { name: /invitation/ })).toBeNull();
   });
 
   it("is not for whoever is signed in; a session that has ended is none", async () => {
     now.cookies = [{ name: "__Secure-authjs.session-token" }];
     now.auth.mockResolvedValue({ user: { email: "ann@example.org" } });
-    await expect(show()).rejects.toThrow("to /start");
+    await expect(show()).rejects.toThrow("to /home");
     now.auth.mockResolvedValue(null);
     await show();
     expect(screen.getByRole("heading", { level: 1 })).toBeVisible();

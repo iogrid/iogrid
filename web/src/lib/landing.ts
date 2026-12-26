@@ -1,13 +1,10 @@
 import { siteUrl } from "@/lib/hosts";
 
-/** The way into the console: src/app/start/page.tsx knows to which side of it. */
-export const START = "/start";
-
-/** Which side of the console somebody used last. The browser keeps it, and only /start reads it. */
-export const SIDE_COOKIE = "iogrid-side";
+/** Where everybody begins who is signed in: what he has here, on one page. */
+export const START = "/home";
 
 /**
- * Where a sign-in leads: to the page that was wanted, else into the console. The public home
+ * Where a sign-in leads: to the page that was wanted, else to Home. The public first
  * page is for whoever does not know ioGrid yet, not for somebody who has just signed in.
  */
 export function landing(callbackUrl?: string): string {

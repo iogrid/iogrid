@@ -13,7 +13,7 @@ import { formatWhen, truncateMiddle } from "@/lib/format";
 import { encodeSignature } from "@/lib/solana/siws";
 import type { OwnerWallet, WalletAsk } from "@/lib/types";
 
-const HERE = "/provider/earnings";
+const HERE = "/balance/earned";
 
 /**
  * The wallet an owner is paid to (ADR 0009, section 5). It is one of its own,
@@ -24,11 +24,14 @@ const HERE = "/provider/earnings";
 export function PayoutWalletCard({
   mine,
   failed,
+  goesTo,
   onChange,
 }: {
   /** null: not known yet. */
   mine: OwnerWallet | null;
   failed: boolean;
+  /** Where his earnings go now. Unknown, or an older server: to the wallet. */
+  goesTo?: "balance" | "wallet";
   onChange: (mine: OwnerWallet) => void;
 }) {
   const connected = useWallet();
@@ -84,7 +87,9 @@ export function PayoutWalletCard({
       () => browserApi().post<OwnerWallet>(`${WALLET}/undo`, { id }),
       ({ wallet }) =>
         wallet
-          ? `Your earnings go to ${truncateMiddle(wallet.address, 4, 4)} again.`
+          ? goesTo === "balance"
+            ? `Your wallet is ${truncateMiddle(wallet.address, 4, 4)} again.`
+            : `Your earnings go to ${truncateMiddle(wallet.address, 4, 4)} again.`
           : "You have no wallet now.",
     );
 
@@ -105,7 +110,9 @@ export function PayoutWalletCard({
                 {truncateMiddle(wallet.address, 6, 6)}
               </span>{" "}
               <span className="text-muted-foreground">
-                {wallet.usable
+                {goesTo === "balance"
+                  ? "Your earnings go into your balance, not to this wallet. You change that on the page of your balance."
+                  : wallet.usable
                   ? "Your earnings go to this wallet."
                   : `From ${formatWhen(wallet.usable_at)} on your earnings go to this wallet. Nothing is paid before.`}
               </span>
@@ -113,7 +120,9 @@ export function PayoutWalletCard({
           ) : (
             <>
               <p className="mt-1 text-muted-foreground">
-                None yet. Nothing can be paid out to you until you connect one.
+                {goesTo === "balance"
+                  ? "None yet, and you need none: what you earn goes into your balance. Connect one only if you want to be paid there instead."
+                  : "None yet. Nothing can be paid out to you until you connect one."}
               </p>
               <GetWallet>
                 If that takes you longer than five minutes, we ask you to sign in once more before

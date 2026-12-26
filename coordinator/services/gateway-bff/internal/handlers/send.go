@@ -12,8 +12,8 @@ import (
 )
 
 // Sends handles GET /api/v1/customer/billing/sends?workspace_id=<id>: what whoever asks can send
-// from the balance to his own wallet, and what became of the last one. A member who may not send
-// sees what somebody sees where nothing can be sent.
+// from the balance to his own wallet, and what became of the last one. Only the owner sends: an
+// admin is told so, any other member sees what somebody sees where nothing can be sent.
 func (a *API) Sends(w http.ResponseWriter, r *http.Request) {
 	ws, ok := parseUUIDParam(w, r.URL.Query().Get("workspace_id"), "workspace_id")
 	if !ok {
@@ -23,8 +23,12 @@ func (a *API) Sends(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if !mayBuy(role) {
-		writeJSON(w, http.StatusOK, map[string]any{"offered": false})
+	if !maySend(role) {
+		no := map[string]any{"offered": false}
+		if mayBuy(role) {
+			no["owner_only"] = true
+		}
+		writeJSON(w, http.StatusOK, no)
 		return
 	}
 	who, _ := auth.FromContext(r.Context())
@@ -50,8 +54,8 @@ func (a *API) SendToWallet(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if !mayBuy(role) {
-		writeError(w, http.StatusForbidden, "owner_or_admin_only", "only an owner or admin of the workspace sends tokens")
+	if !maySend(role) {
+		writeError(w, http.StatusForbidden, "owner_only", "only the owner of the workspace sends its tokens to a wallet")
 		return
 	}
 	who, _ := auth.FromContext(r.Context())

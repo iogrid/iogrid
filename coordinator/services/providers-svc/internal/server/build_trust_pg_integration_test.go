@@ -67,8 +67,10 @@ func TestBuildTrust_Postgres(t *testing.T) {
 		}
 	}
 	want("paired", `"trusted":false`)
+	want("paired", `"earns":false`)
 	mark("true")
 	want("marked", `"trusted_by":"`+admin+`"`)
+	want("marked", `"earns":true`)
 	st = store.NewPostgres(pool)
 	got, err := st.GetProvider(ctx, p.ID)
 	if err != nil || !got.Trusted() || time.Since(got.BuildTrust.At).Abs() > time.Minute {
@@ -92,6 +94,7 @@ func TestBuildTrust_Postgres(t *testing.T) {
 	mark("true")
 	mark("false")
 	want("the mark was taken", `"trusted":false`)
+	want("the mark was taken", `"earns":false`)
 	if err := st.DeactivateProvider(ctx, p.ID, "test"); err != nil {
 		t.Fatal(err)
 	}

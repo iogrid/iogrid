@@ -121,11 +121,22 @@ describe("ProvideOverview", () => {
     expect(tile("Not paid out yet")).toHaveTextContent("Payouts to you are stopped");
   });
 
+  it("counts what is in his balance as his, and asks for no wallet for it", async () => {
+    earnings.goes_to = "balance";
+    earnings.credited = { builds: 3, amount: "8000000000" };
+    answers[WALLET] = { network: "devnet", wallet: null };
+    render(<ProvideOverview />);
+    await screen.findByText("15.3 GRID");
+    expect(tile("Not paid out yet")).toHaveTextContent("0.5 GRID");
+    expect(tile("Not paid out yet")).toHaveTextContent("It goes into your balance by itself, after a while.");
+    expect(screen.queryByRole("link", { name: "Connect a wallet" })).toBeNull();
+  });
+
   it("asks for a wallet only while there is none", async () => {
     render(<ProvideOverview />);
     expect(await screen.findByRole("link", { name: "Connect a wallet" })).toHaveAttribute(
       "href",
-      "/provider/earnings#wallet",
+      "/balance/earned#wallet",
     );
     for (const answer of [{ network: "devnet", wallet: { id: "1" } }, undefined]) {
       cleanup();
@@ -158,7 +169,7 @@ describe("ProvideOverview", () => {
     earnings.earned = earnings.paid = sum(0, 0);
     render(<ProvideOverview />);
     expect(await screen.findByText(/has not been seen since 12 June 2025, so it earns nothing\./)).toBeVisible();
-    expect(screen.getByRole("link", { name: "Add a machine" })).toHaveAttribute("href", "/onboard");
+    expect(screen.getByRole("link", { name: "Add a machine" })).toHaveAttribute("href", "/macs/new");
     expect(screen.getByText("You earn when somebody else's phone or build runs on a Mac of this account.")).toBeVisible();
     // One next step, and a machine that looks switched off.
     await waitFor(() => expect(tile("Earned in all")).toHaveTextContent("0 GRID"));

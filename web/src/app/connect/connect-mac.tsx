@@ -18,6 +18,7 @@ import {
   tooSmall,
 } from "@/content/products";
 import { ApiError, browserApi } from "@/lib/api";
+import { door, MY } from "@/lib/door";
 import { COUNTS_DOWN, makeRoom, tooLittle } from "@/lib/space";
 import {
   type Choice,
@@ -39,7 +40,7 @@ import { LIVE_MS, useFresh } from "@/lib/use-while-seen";
 const DASHBOARD = "/api/v1/provide/dashboard";
 
 /** The sign-in page, which leads back here. */
-const SIGN_IN = "/account?callbackUrl=%2Fconnect" as Route;
+const SIGN_IN = door("/connect") as Route;
 /** A browser that has not left the page by then does not leave it any more. */
 const LEAVES_MS = 10_000;
 
@@ -88,7 +89,7 @@ export function ConnectMac({
       if (hash) window.history.replaceState(null, "", pathname);
       keep(now);
       // The Mac has said yes to a browser that keeps nothing. The list shows the rest.
-      if (hash === "#connected" && !now) leave("/provider");
+      if (hash === "#connected" && !now) leave("/macs");
       else setVisit(now);
     };
     look();
@@ -128,7 +129,7 @@ function NoMac() {
       </p>
       <p className="mt-4 text-sm text-muted-foreground">
         Is ioGrid not on it yet?{" "}
-        <Link href="/onboard" className="underline">
+        <Link href="/macs/new" className="underline">
           Add a machine
         </Link>
       </p>
@@ -416,7 +417,7 @@ function Choose({
               <>
                 {" "}
                 If that does not help, connect it with{" "}
-                <Link href={"/onboard#command" as Route} className="underline">
+                <Link href={"/macs/new#command" as Route} className="underline">
                   the command
                 </Link>
                 .
@@ -571,7 +572,7 @@ function Done({ visit: { mac, sent } }: { visit: Visit }) {
         )}
       </section>
       <Button asChild className="mt-6">
-        <Link href="/provider">See your machines</Link>
+        <Link href="/macs">See your machines</Link>
       </Button>
     </>
   );
@@ -626,7 +627,7 @@ function Status({ watch: { machine, end, failing } }: { watch: MachineWatch }) {
     return (
       <p>
         You are signed out, so this page cannot look for the Mac.{" "}
-        <Link href={"/account?callbackUrl=%2Fprovider" as Route} className="underline">
+        <Link href={door(MY.macs) as Route} className="underline">
           Sign in again
         </Link>
         .

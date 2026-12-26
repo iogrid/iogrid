@@ -125,7 +125,7 @@ export const CLOSED = "ioGrid is closed: who is invited signs in.";
 /** Where somebody without an invitation asks for one. */
 export const ASK_FOR_INVITATION = "https://manassa.om/#contact";
 /** Where a customer with an invitation makes and opens his phones. */
-export const MY_PHONES = "/customer/phones";
+export const MY_PHONES = "/phones";
 
 /**
  * What nobody can use yet, as /soon/… and the list of what is not open yet say it: without a price

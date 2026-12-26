@@ -6,7 +6,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { asOwner, withPhantom } from "../owner";
 
-const EARNINGS = "/provider/earnings";
+const EARNINGS = "/balance/earned";
 /** 32 bytes of 7, as the stand-in has them. */
 const HIS = "US517G5965aydkZ46HS38QLi7UQiSojurfbQfKCELFx";
 const BEFORE = "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM";

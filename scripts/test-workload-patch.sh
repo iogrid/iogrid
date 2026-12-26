@@ -86,7 +86,7 @@ sed 's/serviceAccountName: web$/serviceAccountName: shop-web/' "$WORK/new.yaml" 
 rc=0; { patched "$WORK/there.yaml" "$WORK/back.yaml" --back && same "$WORK/back.yaml" "$WORK/old.yaml" 'p["serviceAccountName"] = "shop-web"'; } || rc=1
 say "back, where the installation has kept its own account: it stays" $rc
 
-manifest="$BASE/billing-svc/deployment.yaml"
+manifest="$BASE/identity-svc/deployment.yaml"
 rc=0; python3 "$SCRIPTS/workload-patch.py" "$manifest" >"$WORK/out" 2>&1 && rc=1; grep -q "no volume with a token" "$WORK/out" || rc=1
 say "a workload that shows itself to nobody" $rc
 printf '%s\n---\n%s\n' "$(cat "$BASE/web/deployment.yaml")" "$(cat "$BASE/admin/deployment.yaml")" >"$WORK/two.yaml"

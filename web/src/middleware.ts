@@ -10,8 +10,8 @@ import { isClosed } from "@/lib/closed";
 import { buildUrl } from "@/lib/hosts";
 
 /**
- * Edge-runtime middleware — protects /provider, /customer and /onboard
- * (the user-facing protected surfaces).
+ * Edge-runtime middleware — protects the pages of whoever is signed in. The old addresses below
+ * /provider, /customer and /onboard lead on to them before this runs (next.config.ts).
  *
  * Imports the **edge-safe** `authConfig` (Google + JWT only). Importing
  * from `@/lib/auth` would transitively pull `nodemailer`, which uses
@@ -34,7 +34,7 @@ import { buildUrl } from "@/lib/hosts";
  */
 const { auth } = NextAuth(authConfig);
 
-const PROTECTED_PREFIXES = ["/provider", "/customer", "/onboard", "/phone"];
+const PROTECTED_PREFIXES = ["/home", "/macs", "/phones", "/balance", "/builds", "/you", "/phone"];
 
 /**
  * The pages of the app. While the website is closed, somebody without a session gets to the door
@@ -44,12 +44,10 @@ const PROTECTED_PREFIXES = ["/provider", "/customer", "/onboard", "/phone"];
 const APP_PREFIXES = [
   ...PROTECTED_PREFIXES,
   "/account",
-  "/welcome",
-  "/vpn/upgrade",
 ];
 
 /** Where Ping leads a buyer back to (docs/adr/0004-paying-for-builds.md, section 7). */
-const BILLING = "/customer/billing";
+const BILLING = "/balance";
 
 /** It sends somebody without a session to the door by itself, with what went wrong before. */
 const ACCOUNT = "/account";
@@ -150,12 +148,13 @@ export default async function middleware(
 
 export const config = {
   matcher: [
-    "/provider/:path*",
-    "/customer/:path*",
+    "/home/:path*",
+    "/macs/:path*",
+    "/phones/:path*",
+    "/balance/:path*",
+    "/builds/:path*",
+    "/you/:path*",
     "/account/:path*",
-    "/onboard/:path*",
-    "/welcome/:path*",
-    "/vpn/upgrade/:path*",
     "/demo",
     "/connect",
     "/phone/:path*",

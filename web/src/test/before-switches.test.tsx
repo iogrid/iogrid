@@ -5,20 +5,12 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { programHasSwitches } from "@/lib/hosts";
 import ProvidersPage from "@/app/providers/page";
-import ProvideDashboardPage from "@/app/provider/page";
-import ProvideSchedulePage from "@/app/provider/schedule/page";
+import MacsPage from "@/app/(mine)/macs/page";
 import TermsPage from "@/app/terms/page";
 
-type Shell = { subtitle?: ReactNode; children: ReactNode };
-vi.mock("@/components/layout/portal-shell", () => ({
-  PortalShell: ({ subtitle, children }: Shell) => (
-    <>
-      {subtitle}
-      {children}
-    </>
-  ),
-}));
-vi.mock("@/app/provider/schedule/editor", () => ({ ScheduleEditor: () => null }));
+type Shell = { children: ReactNode };
+vi.mock("@/components/layout/frame", () => ({ Page: ({ children }: Shell) => <>{children}</> }));
+vi.mock("@/lib/signed-in", () => ({ signedIn: async () => ({ email: "person@example.com" }) }));
 vi.mock("@/app/provider/overview", () => ({
   ProvideOverview: ({ switches }: { switches: boolean }) => <p>the overview: {String(switches)}</p>,
 }));
@@ -51,26 +43,25 @@ it.each([["", "2026-12-26"], ["true", "2026-12-27"]])("the terms have one date w
 
 // While the installers fetch a program without switches, an owner has to read that customers use
 // his connection, and not that they do not.
-describe.each<[string, () => ReactNode, string, string]>([
+describe.each<[string, () => ReactNode | Promise<ReactNode>, string, string]>([
   ["/providers", ProvidersPage, "passes on customers' internet traffic as long as the program runs", "unless you switch that on"],
-  ["/provider/schedule", ProvideSchedulePage, "passes on customer traffic as long as the program on it runs", "unless you switch that on"],
   ["/terms", TermsPage, "passes on customer traffic as long as the iogrid program on it runs", "Only what you have switched on yourself"],
-  ["/provider", ProvideDashboardPage, "the overview: false", "the overview: true"],
+  ["/macs", MacsPage, "the overview: false", "the overview: true"],
 ])("%s", (_, page, before, now) => {
-  const text = (value: string) => {
+  const text = async (value: string) => {
     vi.stubEnv(SETTING, value);
-    return render(page()).container;
+    return render(await page()).container;
   };
 
-  it("says what is so with the program that the installers fetch", () => {
-    const old = text("");
+  it("says what is so with the program that the installers fetch", async () => {
+    const old = await text("");
     expect(old).toHaveTextContent(before);
     expect(old).not.toHaveTextContent(/0\.1\.7|switch that on|switched on yourself|not open yet/);
     expect(old).not.toHaveTextContent(now);
   });
 
-  it("says what is new once that program is out", () => {
-    const page = text("true");
+  it("says what is new once that program is out", async () => {
+    const page = await text("true");
     expect(page).toHaveTextContent(now);
     expect(page).not.toHaveTextContent(before);
   });

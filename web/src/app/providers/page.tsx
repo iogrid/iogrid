@@ -124,7 +124,7 @@ export default function ProvidersPage() {
         <div className="mx-auto max-w-3xl px-6 py-16 md:py-20">
           <div className="flex flex-wrap gap-3">
             <Link
-              href="/onboard"
+              href="/macs/new"
               className="inline-flex items-center justify-center rounded-md bg-foreground px-4 py-2 text-sm font-medium text-background transition-colors hover:bg-foreground/90"
             >
               I have an invitation: add a machine
@@ -276,7 +276,7 @@ export default function ProvidersPage() {
           </p>
           <div className="mt-6 flex flex-wrap gap-3">
             <Link
-              href="/onboard"
+              href="/macs/new"
               className="inline-flex items-center justify-center rounded-md bg-foreground px-4 py-2 text-sm font-medium text-background transition-colors hover:bg-foreground/90"
             >
               Add a machine

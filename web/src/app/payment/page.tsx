@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { MY } from "@/lib/door";
 import { Outside } from "@/outside/frame";
 import { Payment } from "./payment";
 
@@ -20,7 +21,7 @@ export default async function PaymentPage({
   const wanted = String((await searchParams).callbackUrl ?? "");
   return (
     <Outside>
-      <Payment back={/^\/(?![/\\])/.test(wanted) ? wanted : "/customer/billing"} />
+      <Payment back={/^\/(?![/\\])/.test(wanted) ? wanted : MY.balance} />
     </Outside>
   );
 }

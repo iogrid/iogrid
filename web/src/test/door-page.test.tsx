@@ -73,50 +73,46 @@ describe("googleSignInEnabled", () => {
 
 describe("the page that was wanted", () => {
   it.each([
-    [undefined, "/start"],
-    ["", "/start"],
-    ["/", "/start"],
-    ["/customer/phones?a=1#b", "/customer/phones?a=1#b"],
-    ["https://grid.example/onboard", "/onboard"],
+    [undefined, "/home"],
+    ["", "/home"],
+    ["/", "/home"],
+    ["/phones?a=1#b", "/phones?a=1#b"],
+    ["https://grid.example/macs/new", "/macs/new"],
     // never another website
-    ["https://other.example/x", "/start"],
-    ["//other.example/x", "/start"],
-    ["/\\other.example/x", "/start"],
-    ["https://grid.example//other.example", "/start"],
-    ["javascript:alert(1)", "/start"],
+    ["https://other.example/x", "/home"],
+    ["//other.example/x", "/home"],
+    ["/\\other.example/x", "/home"],
+    ["https://grid.example//other.example", "/home"],
+    ["javascript:alert(1)", "/home"],
     // never the door again
-    ["/in?to=/in", "/start"],
-    ["/ask", "/start"],
-    ["/account?error=x", "/start"],
-    ["/account/wallets", "/account/wallets"],
-    [["/a", "/b"], "/start"],
+    ["/in?to=/in", "/home"],
+    ["/ask", "/home"],
+    ["/account?error=x", "/home"],
+    ["/account/sign-in-keys", "/account/sign-in-keys"],
+    [["/a", "/b"], "/home"],
   ])("%j leads to %s", (to, page) => expect(wanted(to)).toBe(page));
 
   it("stands in the address, and one sentence says what comes", () => {
-    expect(door("/customer/phones?a=1")).toBe("/in?to=%2Fcustomer%2Fphones%3Fa%3D1");
+    expect(door("/phones?a=1")).toBe("/in?to=%2Fphones%3Fa%3D1");
     expect(door(undefined, "Verification")).toBe("/in?error=Verification");
     expect(door()).toBe("/in");
-    expect(after("/customer/phones")).toBe("Then you are at your phones.");
+    expect(after("/phones")).toBe("Then you are at your phones.");
     expect(after("/connect")).toBe("Then we connect this Mac.");
-    expect(after("/start")).toBe("");
+    expect(after("/home")).toBe("");
   });
 
   it("is where somebody goes who is signed in already, from both pages", async () => {
     now.user = { email: "ann@example.org" };
-    await expect(open(InPage, { to: "/customer/phones" })).rejects.toThrow("to /customer/phones");
-    await expect(open(InPage, { callbackUrl: "https://grid.example/provider" })).rejects.toThrow("to /provider");
-    await expect(open(AskPage)).rejects.toThrow("to /start");
+    await expect(open(InPage, { to: "/phones" })).rejects.toThrow("to /phones");
+    await expect(open(InPage, { callbackUrl: "https://grid.example/macs" })).rejects.toThrow("to /macs");
+    await expect(open(AskPage)).rejects.toThrow("to /home");
   });
 });
 
 describe("/in", () => {
-  it("says to somebody whose session has ended that nothing is lost, but first what went wrong", async () => {
-    await open(InPage, { to: "/start", out: "1" });
+  it("says to somebody whose session has ended that nothing is lost", async () => {
+    await open(InPage, { to: "/home", error: "SignedOut" });
     expect(screen.getByText("You were signed out. Your GRID are safe.")).toBeInTheDocument();
-    cleanup();
-    await open(InPage, { out: "1", error: "Verification" });
-    expect(screen.queryByText(/You were signed out/)).toBeNull();
-    expect(screen.getByText(/already used or is too old/)).toBeInTheDocument();
   });
 
   it("has Google, Apple and the organization below the address, each only when it works", async () => {
@@ -144,7 +140,7 @@ describe("/in", () => {
 
   it("goes on with the code when this browser has asked for one", async () => {
     now.asked = { email: "ann@example.org", at: Date.now(), browser: "secret-of-the-browser", listed: true };
-    const { container } = await open(InPage, { to: "/customer/phones" });
+    const { container } = await open(InPage, { to: "/phones" });
     expect(screen.getByLabelText("Six digits from the mail")).toBeVisible();
     expect(container.innerHTML).not.toContain("secret-of-the-browser");
   });

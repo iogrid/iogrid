@@ -4,14 +4,19 @@
 export const GRID = 1_000_000_000n;
 const CENT = GRID / 100n;
 
-/** "178", "24.2", "−0.5", "1,240". Rounded here and nowhere before. */
-export function short(nano: bigint): string {
+function words(nano: bigint, more: bigint): string {
   const minus = nano < 0n;
-  const cents = ((minus ? -nano : nano) + CENT / 2n) / CENT;
+  const cents = ((minus ? -nano : nano) + more) / CENT;
   const rest = String(cents % 100n).padStart(2, "0").replace(/0+$/, "");
   const whole = (cents / 100n).toLocaleString("en-US");
   return `${minus && cents > 0n ? "−" : ""}${whole}${rest ? `.${rest}` : ""}`;
 }
+
+/** "178", "24.2", "−0.5", "1,240". Rounded here and nowhere before. */
+export const short = (nano: bigint) => words(nano, CENT / 2n);
+
+/** The same for what somebody has: cut and not rounded, so it is never more than there is. */
+export const atMost = (nano: bigint) => words(nano, 0n);
 
 /** With its sign: "+0.43", "−10.2". */
 export const signed = (nano: bigint) => (nano > 0n ? `+${short(nano)}` : short(nano));
@@ -20,7 +25,7 @@ export const signed = (nano: bigint) => (nano > 0n ? `+${short(nano)}` : short(n
 const LONG = 10_000n * GRID;
 
 const large = (nano: bigint) => {
-  const [whole = "", rest] = short(nano).split(".");
+  const [whole = "", rest] = atMost(nano).split(".");
   return { whole, rest: nano >= LONG || nano <= -LONG ? undefined : rest };
 };
 

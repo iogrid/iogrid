@@ -3,7 +3,7 @@ import Link from "next/link";
 import type { Route } from "next";
 
 import { cn } from "@/lib/utils";
-import { Big, short, width } from "./amount";
+import { atMost, Big, short, width } from "./amount";
 import { type Tone, tone } from "./field";
 import { In } from "./marks";
 
@@ -71,6 +71,8 @@ export interface PlateProps {
   boughtWord?: string;
   /** Earned and not here yet. */
   coming?: bigint | null;
+  /** Where that goes, when it is not to here: "to your wallet". */
+  comingTo?: string;
   /** A payment that is on its way, or a part that does not answer. One or two lines. */
   children?: React.ReactNode;
   /** Buy, Send. */
@@ -82,7 +84,7 @@ export interface PlateProps {
 
 /** The balance, large. It is one number, and it says what it is made of. */
 export const Plate = React.forwardRef<HTMLElement, PlateProps>(function Plate(
-  { balance, last, loading, whose, dollars, testMoney, bought, earned, boughtWord = "bought", coming, children, actions, below, href = "/balance" },
+  { balance, last, loading, whose, dollars, testMoney, bought, earned, boughtWord = "bought", coming, comingTo, children, actions, below, href = "/balance" },
   ref,
 ) {
   const shown = balance ?? last ?? null;
@@ -90,7 +92,7 @@ export const Plate = React.forwardRef<HTMLElement, PlateProps>(function Plate(
   const parts =
     loading || balance === null || !earned || earned <= 0n || bought == null ? null : bought > 0n ? (
       <p className="eq">
-        <b>{short(bought)}</b> {boughtWord} + <b>{short(earned)}</b> earned
+        <b>{atMost(bought)}</b> {boughtWord} + <b>{atMost(earned)}</b> earned
       </p>
     ) : (
       <p className="eq">All of it earned</p>
@@ -115,7 +117,7 @@ export const Plate = React.forwardRef<HTMLElement, PlateProps>(function Plate(
                 className="num bal"
                 style={size}
                 href={href as Route}
-                aria-label={`${short(balance)} GRID, see what came in and went out`}
+                aria-label={`${atMost(balance)} GRID, see what came in and went out`}
                 data-testid="balance"
               >
                 <Big nano={balance} />
@@ -135,7 +137,7 @@ export const Plate = React.forwardRef<HTMLElement, PlateProps>(function Plate(
         <p className="way">
           <In />
           <span>
-            <b>+{short(coming)}</b> on its way
+            <b>+{short(coming)}</b> on its way{comingTo ? ` ${comingTo}` : ""}
           </span>
         </p>
       ) : null}

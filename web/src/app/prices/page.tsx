@@ -35,7 +35,7 @@ export default function PricesPage() {
               />
             </div>
             <p style={{ marginTop: 22 }}>
-              <Link href={(closed ? ask("mac") : door(MY.macs)) as Route}>
+              <Link href={(closed ? ask("mac") : door(MY.newMac)) as Route}>
                 {closed ? "Ask for an invitation with my Mac" : "Share my Mac"}
               </Link>
             </p>

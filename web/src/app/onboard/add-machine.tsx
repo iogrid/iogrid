@@ -1,12 +1,14 @@
 "use client";
 
 import * as React from "react";
+import type { Route } from "next";
 import Link from "next/link";
 import { Check, Loader2 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { CommandBox } from "@/components/ui/command-box";
 import { ApiError, browserApi } from "@/lib/api";
+import { door, MY } from "@/lib/door";
 import {
   installCommand,
   type Installation,
@@ -26,7 +28,7 @@ import { CONNECTION, CONNECTION_OF_A_MAC } from "@/content/products";
 import { Conditions } from "./conditions";
 
 /** The sign-in page, which leads back here. */
-const SIGN_IN = "/account?callbackUrl=%2Fonboard";
+const SIGN_IN = door(MY.newMac) as Route;
 
 /**
  * Add a machine: choose the system, get one command, see the machine come
@@ -192,7 +194,7 @@ export function AddMachine({
           <div className="flex flex-wrap items-center gap-3">
             {watch.end === "online" ? (
               <Button asChild>
-                <Link href="/provider">See your machines</Link>
+                <Link href="/macs">See your machines</Link>
               </Button>
             ) : null}
             <Button variant="secondary" onClick={getCommand} disabled={busy}>
@@ -284,7 +286,7 @@ function Status({
       <p>
         The command has expired. This page could not find out whether a machine
         has used it.{" "}
-        <Link href="/provider" className="underline">
+        <Link href="/macs" className="underline">
           See your machines
         </Link>
         .
