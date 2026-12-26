@@ -9,10 +9,13 @@ import {
   label,
 } from "@/content/products";
 import { MarketingShell } from "@/components/marketing/marketing-shell";
+import { MyAccount } from "@/components/marketing/my-account";
 import { Hero } from "@/components/marketing-rich/Hero";
 import { FeatureGrid, type Feature } from "@/components/marketing-rich/FeatureGrid";
 import { TransparencyDemoEmbed } from "@/components/marketing-rich/TransparencyDemoEmbed";
 import { ComparisonTable } from "@/components/marketing-rich/ComparisonTable";
+import { auth } from "@/lib/auth";
+import { hasSession } from "@/lib/has-session";
 
 const STEPS = [
   "Choose your app from your device.",
@@ -27,9 +30,12 @@ const cards = (open: boolean): Feature[] =>
     body: "price" in p ? `${p.summary} ${p.price}.` : p.summary,
   }));
 
-export default function LandingPage() {
+export default async function LandingPage() {
+  const user = (await hasSession()) ? (await auth())?.user : undefined;
+  const name = user?.name || user?.email;
   return (
     <MarketingShell>
+      {name && <MyAccount name={name} />}
       <Hero
         eyebrow="By invitation"
         title={

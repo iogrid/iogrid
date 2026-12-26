@@ -230,7 +230,7 @@ for (const on of ["computer", "mobile", "iphone"] as const) {
     const open = card(page).getByRole("button", { name: "Open", exact: true });
     await expect(open).toBeFocused();
     await expect(card(page)).toContainText("What you do in it is saved.");
-    await expect(card(page)).toContainText("0.5 GRID for each started minute, counted from the moment your phone is there. You have 100 GRID, enough for 200 minutes.");
+    await expect(card(page)).toContainText("0.5 GRID for each started minute, counted from the moment your phone is there. You have 100 GRID for phones, enough for 200 minutes.");
     await accessible(page, "the page with a phone");
     await keep(page, `${on}-4-phone`);
 
@@ -260,7 +260,7 @@ for (const on of ["computer", "mobile", "iphone"] as const) {
     } else {
       await dot(its).click();
       await expect(its.getByRole("dialog")).toBeVisible();
-      await expect(its.getByTestId("used")).toContainText("3 minutes so far: 1.5 GRID. You have 100 GRID, enough for 200 minutes.");
+      await expect(its.getByTestId("used")).toContainText("3 minutes so far: 1.5 GRID. You have 100 GRID for phones, enough for 200 minutes.");
       await keep(its, `${on}-6-menu`);
       await its.keyboard.press("Escape");
       await press(its, "Pause the phone");
@@ -366,14 +366,14 @@ for (const on of ["computer", "mobile"] as const) {
     await expect(glass(its)).toBeVisible();
 
     await dot(its).click();
-    await expect(its.getByTestId("used")).toContainText("Two phones are open: together 1 GRID a minute. You have 6.5 GRID, enough for 6 minutes.");
+    await expect(its.getByTestId("used")).toContainText("Two phones are open: together 1 GRID a minute. You have 6.5 GRID for phones, enough for 6 minutes.");
     await accessible(its, "the menu with two phones");
     await keep(its, `${on}-16-menu-of-two`);
     await its.keyboard.press("Escape");
 
     const list = on === "computer" ? page : await his.context.newPage();
     await list.goto(`${web.site}/customer/phones`);
-    await expect(list.getByText(/^Two phones are open/)).toContainText("together 1 GRID a minute. You have 6.5 GRID, enough for 6 minutes.");
+    await expect(list.getByText(/^Two phones are open/)).toContainText("together 1 GRID a minute. You have 6.5 GRID for phones, enough for 6 minutes.");
     await expect(list.getByText(/enough for/)).toHaveCount(1);
     await accessible(list, "two open phones");
     await keep(list, `${on}-17-two-phones`);

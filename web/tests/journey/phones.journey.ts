@@ -134,8 +134,9 @@ test("a new customer uses his own app on a phone until his tokens are used up", 
   expect(grant.ok, await grant.text()).toBe(true);
   const open = card.getByRole("button", { name: "Open", exact: true });
   await expect(open).toBeVisible({ timeout: 40_000 });
+  // 1.6 GRID are three whole minutes at 0.5 GRID, with or without the 0.1 GRID for what is saved.
   await expect(card).toContainText(
-    "0.5 GRID a minute for the first 20 minutes of a day, then 0.01 GRID a minute, counted from the moment your phone is there. You have 1.6 GRID, enough for 3 minutes.",
+    "0.5 GRID a minute for the first 20 minutes of a day, then 0.01 GRID a minute, counted from the moment your phone is there. You have 1.6 GRID for phones, enough for 3 minutes.",
   );
   await keep(page, "3-tokens");
 

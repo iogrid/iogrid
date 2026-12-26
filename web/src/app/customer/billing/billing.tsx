@@ -4,17 +4,19 @@ import * as React from "react";
 
 import { WALLET } from "@/components/wallet/ping-wallet";
 import { WorkspaceNotice } from "@/components/dashboard/workspace-notice";
-import type { OwnerWallet } from "@/lib/types";
+import { BUILDS } from "@/lib/earnings";
+import type { EarningBuildsPage, OwnerWallet } from "@/lib/types";
 import { useFresh } from "@/lib/use-while-seen";
 import { useWorkspace } from "@/lib/use-workspace";
-import { Balance, pricePerMinute, total, useBalance } from "./balance";
+import { pricePerMinute, sumOf, total, useWallet } from "@/lib/wallet";
+import { Balance } from "./balance";
 import { BuyTokens } from "./buy-tokens";
 import { History } from "./history";
 import { Current } from "./orders";
 import { beside, booked, cameIn, isAhead, onItsWay, useShop } from "./shop";
 import { Wallet } from "./wallet";
 
-/** The tokens of a workspace: what is there, how to buy more, and what became of them. */
+/** The wallet: what somebody has, how to buy more, how to send it to a wallet of his own, and what became of it. */
 export function Billing() {
   const { id: workspace, error } = useWorkspace();
   if (!workspace) return <WorkspaceNotice error={error} />;
@@ -33,8 +35,9 @@ function Tokens({ workspace }: { workspace: string }) {
   const orders = shop?.topups ?? [];
   // Changes when a purchase has come into the balance, or has gone out of it again.
   const moved = orders.map(cameIn).join();
-  const read = useBalance(workspace, moved);
-  const { balance } = read;
+  const read = useWallet();
+  const { balance, setMoved } = read;
+  React.useEffect(() => setMoved(moved), [setMoved, moved]);
   const lines = balance?.books.lines;
   const topups = orders
     .map((t) => (t.id === cancelled && t.state === "waiting" ? { ...t, state: "given_up" as const } : t))
@@ -56,6 +59,18 @@ function Tokens({ workspace }: { workspace: string }) {
     again();
   };
   const price = balance ? pricePerMinute(balance) : 0n;
+  const sum = sumOf(read);
+  const counted = balance && (balance.moved === moved || (current && String(booked(current, lines)) === current.added));
+  const lists = {
+    workspace,
+    topups,
+    lines: lines ?? [],
+    network: wallet.value?.network,
+    runs: balance?.now?.runs,
+    shown: current?.id,
+    sure,
+    changed,
+  };
   return (
     <div className="space-y-6">
       <p
@@ -71,13 +86,20 @@ function Tokens({ workspace }: { workspace: string }) {
           key={current.id}
           workspace={workspace}
           top={current}
-          sure={sure}
-          has={balance && (balance.moved === moved || String(booked(current, lines)) === current.added) ? total(balance) : null}
+          sure={sure.has(current.id)}
+          has={counted ? sum.all : null}
+          pays={counted ? total(balance) : null}
           worth={(amount) => (price > 0n && amount > 0n ? amount / price : 0n)}
           changed={(yes) => changed(current.id, yes)}
         />
       ) : null}
-      <Balance workspace={workspace} read={read} sells={shop?.sells ?? false} label={shop?.sells ? shop.label : undefined} />
+      <Balance
+        workspace={workspace}
+        read={read}
+        mine={wallet.value}
+        sells={shop?.sells ?? false}
+        label={shop?.sells ? shop.label : undefined}
+      />
       <BuyTokens
         workspace={workspace}
         shop={shop}
@@ -94,16 +116,13 @@ function Tokens({ workspace }: { workspace: string }) {
         available={balance?.books.available}
         moved={read.again}
       />
-      <History
-        workspace={workspace}
-        topups={topups}
-        lines={lines ?? []}
-        network={wallet.value?.network}
-        runs={balance?.now?.runs}
-        shown={current?.id}
-        sure={sure}
-        changed={changed}
-      />
+      {read.loading || sum.earned === undefined ? <History {...lists} /> : <BothHistories {...lists} payouts={read.earnings?.payouts} />}
     </div>
   );
+}
+
+/** With what he has earned: only whoever has earned something asks for it. */
+function BothHistories(lists: React.ComponentProps<typeof History>) {
+  const { value, failed } = useFresh<EarningBuildsPage>(BUILDS);
+  return <History {...lists} earned={value ?? undefined} silent={failed && !value} />;
 }

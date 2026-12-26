@@ -508,7 +508,7 @@ interface Lasts {
 
 function has({ balance, frozen }: PhoneCredit, minutes: bigint, time: (n: bigint) => string = inMinutes): string {
   if (frozen) return "Your tokens cannot be used right now.";
-  return minutes > 0n ? `You have ${formatGrid(balance)}, enough for ${time(minutes)}.` : "You have no tokens left.";
+  return minutes > 0n ? `You have ${formatGrid(balance)} for phones, enough for ${time(minutes)}.` : "You have no tokens for phones left.";
 }
 
 /** What is there for a phone alone. */

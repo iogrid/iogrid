@@ -258,6 +258,11 @@ export interface OwnerEarnings {
   payable: EarningSum;
   in_payout: EarningSum;
   paid: EarningSum;
+  /**
+   * How much of the balance of his own workspace, the first one that is his, he has earned. It is there as soon as
+   * earned tokens go into that balance and pay for phones and builds, also as "0"; what is in it is in none of the sums above.
+   */
+  in_balance?: string;
   next_payable_at?: string;
   stopped: boolean;
   /** From which amount on it is paid out, and how much time is between two payouts. None: nothing is paid out. */
