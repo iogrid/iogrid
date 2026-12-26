@@ -31,6 +31,17 @@ code=0
 SUDO_USER=$person IOGRID_PROGRAM_FILE=/usr/local/iogrid/package/iogridd \
     sh "$here/install.sh" 2>"$words" || code=$?
 cat "$words" >&2
+# Nothing stays of what Apple's installer has put here before this script. What is above it may
+# belong to a person, so it goes only from the folder itself, and never over a link.
+if cd -P /usr/local/iogrid 2>/dev/null && [ "$(pwd -P)" = /usr/local/iogrid ]; then
+    rm -rf package
+    if [ ! -e iogridd ]; then
+        cd /
+        rmdir /usr/local/iogrid 2>/dev/null || true
+        rm -rf /Applications/iogridd.app
+    fi
+fi
+cd /
 if [ "$code" != 0 ]; then
     # Apple's installer says only that it failed. So the reason, which is the last that
     # install.sh has said, comes in a window of its own.
@@ -42,7 +53,6 @@ if [ "$code" != 0 ]; then
     exit "$code"
 fi
 rm -f "$words"
-rm -rf /usr/local/iogrid/package
 
 # The menu bar app. iogrid works without it, so it never stops the installation.
 agent=$home/Library/LaunchAgents/io.iogrid.statusbar.plist

@@ -39,6 +39,10 @@ export const paidWork = ({ capabilities: can }: ProviderRef): string[] => [
   ...(can?.androidBuildEnabled ? ["builds of Android apps"] : []),
 ];
 
+/** Whether its program is from before 0.1.7, which brought a switch for each service. */
+export const isOlder = (p: ProviderRef): boolean =>
+  /^0\.(0|1\.[0-6])(?!\d)/.test(p.hostInfo?.daemonVersion ?? "");
+
 /** Whether its program says that customers use its internet connection. */
 export const sharesConnection = (p: ProviderRef): boolean =>
   !!p.capabilities?.supportedWorkloadTypes?.includes("WORKLOAD_TYPE_BANDWIDTH");

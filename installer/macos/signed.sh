@@ -56,6 +56,8 @@ make_package() {
     python3 "$here/same.py" "$work/sent" "$work/mac" || fail "these are not the programs that were sent"
     check_program "$work/mac/iogridd" org.iogrid.daemon
     check_program "$work/mac/iogridd.app" org.iogrid.statusbar
+    # Whoever releases the order for the package compares these with the programs in it.
+    (cd "$work/mac" && shasum -a 256 iogridd iogridd.app/Contents/MacOS/iogridd-statusbar)
     "$work/mac/iogridd" version | grep -F "iogridd $version " || fail "the program is of another version"
     # Else no Mac that has this version ever gets the next one by itself.
     grep -aqF "$TEAM" <(strings -a "$work/sent/iogridd") || fail "the program was built without our number at Apple"
@@ -84,7 +86,7 @@ publish_package() {
     xar -xf "$pkg" -C "$work/signed"
     xar -xf "$work/iogrid-unsigned.pkg" -C "$work/unsigned"
     [ -s "$work/unsigned/iogrid-component.pkg/Payload" ] || fail "the package that was sent is empty"
-    diff -r "$work/unsigned" "$work/signed" || fail "the signed package holds something else"
+    python3 "$here/same_package.py" "$work/unsigned" "$work/signed" || fail "the signed package holds something else"
 
     sudo installer -pkg "$pkg" -target / || { tail -n 60 /var/log/install.log; exit 1; }
     /usr/local/iogrid/iogridd status || rc=$?

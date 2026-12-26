@@ -401,11 +401,11 @@ impl DaemonConfig {
         changed
     }
 
-    /// Persist this config to `state_dir/config.toml`.
+    /// Persist this config to `state_dir/config.toml`, whole or not at all: on a full disk
+    /// the one before stays. Without it the program does not know which machine this is.
     pub fn save(&self) -> anyhow::Result<()> {
-        std::fs::create_dir_all(&self.state_dir)?;
         let body = toml::to_string_pretty(self)?;
-        std::fs::write(self.config_path(), body)?;
+        iogrid_transport::identity::write_private(&self.config_path(), body.as_bytes())?;
         Ok(())
     }
 
@@ -1875,6 +1875,30 @@ mod tests {
             let body = std::fs::read_to_string(cfg.config_path()).unwrap();
             assert!(body.contains(want), "the next save keeps {want}");
         }
+    }
+
+    #[test]
+    fn the_settings_are_replaced_and_never_written_over() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut config = DaemonConfig {
+            provider_id: "00000000-0000-0000-0000-000000000001".into(),
+            state_dir: dir.path().to_path_buf(),
+            ..DaemonConfig::default()
+        };
+        config.save().unwrap();
+        let before = std::fs::read(config.config_path()).unwrap();
+        // Another name for the same file: whatever is written into it, is seen here too.
+        let same = dir.path().join("same");
+        std::fs::hard_link(config.config_path(), &same).unwrap();
+
+        config.android_builds = true;
+        config.save().unwrap();
+        assert!(
+            std::fs::read(&same).unwrap() == before,
+            "it was written over"
+        );
+        assert!(DaemonConfig::read(dir.path()).unwrap().android_builds);
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
     }
 
     #[test]
