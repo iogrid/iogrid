@@ -57,6 +57,8 @@ make_package() {
     check_program "$work/mac/iogridd" org.iogrid.daemon
     check_program "$work/mac/iogridd.app" org.iogrid.statusbar
     "$work/mac/iogridd" version | grep -F "iogridd $version " || fail "the program is of another version"
+    # Else no Mac that has this version ever gets the next one by itself.
+    grep -aqF "$TEAM" <(strings -a "$work/sent/iogridd") || fail "the program was built without our number at Apple"
     mkdir -p "$here/dist"
     cp "$work/Mac-signed.tar.gz" "$here/dist/Mac.tar.gz"
     make -C "$here" package VERSION="$version"
