@@ -29,6 +29,8 @@ const (
 const (
 	AsViewer = "viewer"
 	AsDevice = "device"
+	// AsReturning is said between the pods alone: a device with the key to come back with.
+	AsReturning = "device-again"
 )
 
 var (
@@ -36,6 +38,8 @@ var (
 	ErrSpent   = errors.New("the demo has its device already")
 	// ErrLost: another pod has the demo by now, and this one must drop it.
 	ErrLost = errors.New("another pod has the demo")
+	// ErrField: build-gateway is one of before (it was rolled back), and does not know a field of the call.
+	ErrField = errors.New("build-gateway does not know a field of this call")
 )
 
 const errAway = fault.Away("it cannot answer just now")
@@ -51,6 +55,15 @@ type Request struct {
 	Picture   bool   `json:"picture,omitempty"`
 	End       string `json:"end,omitempty"`
 	Release   bool   `json:"release,omitempty"`
+	// These two only go to a build-gateway whose Answer has Returns.
+	AgainSHA256 string `json:"again_sha256,omitempty"`
+	Gaps        []Gap  `json:"gaps,omitempty"`
+}
+
+// Gap is demos.Gap: a time in which nobody could use the phone, because the line of its machine was broken.
+type Gap struct {
+	From  time.Time  `json:"from"`
+	Until *time.Time `json:"until,omitempty"` // nil: it is away
 }
 
 // State is where the demo stands, as the visitor reads it.
@@ -68,8 +81,11 @@ type State struct {
 	Platform string `json:"platform,omitempty"`
 }
 
-// Ended is the State of a demo that is over.
-const Ended = "ended"
+// Of State.
+const (
+	Running = "running" // it has shown its picture
+	Ended   = "ended"
+)
 
 // Answer is demos.HoldAnswer of build-gateway.
 type Answer struct {
@@ -79,6 +95,14 @@ type Answer struct {
 	State        State  `json:"state"`
 	IdleSeconds  int    `json:"idle_seconds"` // 0: nobody has to touch it
 	LeaseSeconds int    `json:"lease_seconds"`
+
+	// About a device whose line broke. An older build-gateway says none of it, and then it cannot
+	// come back.
+	Returns   bool       `json:"returns"`    // it may
+	Had       bool       `json:"had"`        // the demo has one, and build-gateway knows its second key
+	Again     bool       `json:"again"`      // this key was that one
+	Before    string     `json:"before"`     // the pod that had the demo until now
+	AwaySince *time.Time `json:"away_since"` // the device is on its way to this pod since then
 
 	// EndsInSeconds is there when build-gateway will end the phone soon, with EndsWhy as the reason.
 	EndsInSeconds *int   `json:"ends_in_seconds"`
@@ -150,6 +174,8 @@ func (c *Client) Hold(ctx context.Context, id string, req Request) (*Answer, err
 		return nil, ErrSpent
 	case "lost":
 		return nil, ErrLost
+	case "invalid_body":
+		return nil, ErrField
 	}
 	err = fmt.Errorf("build-gateway: %s %q %q", res.Status, no.Error, no.Message)
 	if res.StatusCode == http.StatusServiceUnavailable {

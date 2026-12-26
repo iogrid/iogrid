@@ -65,7 +65,7 @@ func opensAt(t *testing.T, service *depot.Service, address, phoneKey string, app
 		}
 	})
 	s := settings{url: "ws" + strings.TrimPrefix(o.relay.URL, "http"), key: key, app: phone.File(app), sources: phone.Programs(),
-		work: t.TempDir(), reports: t.TempDir(), again: 2 * time.Second}
+		work: t.TempDir(), reports: t.TempDir(), first: 2 * time.Second}
 	stopped, stop := context.WithCancel(context.Background())
 	var err error
 	s.kept, err = newStay(address, phoneKey, s.work, stopped.Done())
@@ -576,7 +576,7 @@ func TestKeysFirst(t *testing.T) {
 	before := len(service.Calls())
 	phone := madeup.New(t)
 	address, phoneKey := service.Open()
-	s := settings{url: "ws://127.0.0.1:1", key: key, app: phone.File(theApp), sources: phone.Programs(), work: t.TempDir(), reports: t.TempDir(), again: time.Second}
+	s := settings{url: "ws://127.0.0.1:1", key: key, app: phone.File(theApp), sources: phone.Programs(), work: t.TempDir(), reports: t.TempDir(), first: time.Second}
 	var err error
 	s.kept, err = newStay(address, phoneKey, s.work, nil)
 	must(t, err)

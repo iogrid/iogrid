@@ -95,7 +95,7 @@ func newWorld(t *testing.T) *world {
 		}
 	})
 	w.demo = newDemo(settings{url: "ws" + strings.TrimPrefix(w.relay.URL, "http"), key: key, app: "app.zip", sources: "swift",
-		work: t.TempDir(), reports: filepath.Join(w.folder, "build"), again: 2 * time.Second})
+		work: t.TempDir(), reports: filepath.Join(w.folder, "build"), first: 2 * time.Second})
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	t.Cleanup(cancel)
 	go func() { w.ended <- w.demo.run(ctx) }()
@@ -109,7 +109,7 @@ func standInsFor(t *testing.T) string {
 	self, err := os.Executable()
 	must(t, errors.Join(err, os.Mkdir(bin, 0o700)))
 	for name := range standIns {
-		if name != "screen" && name != "counts" && name != "settings" { // that one is compiled, and this one is no program of the Mac
+		if !slices.Contains([]string{"screen", "counts", "settings", "leaves"}, name) { // that one is compiled, and these are no programs of the Mac
 			must(t, os.Symlink(self, filepath.Join(bin, name)))
 		}
 	}

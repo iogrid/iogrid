@@ -166,30 +166,54 @@ describe("AddMachine", () => {
     await click(/get the command/i);
     states.id1 = { state: "online", name: "Desk" };
     await pass(5_000);
-    expect(screen.getByText(/also while you use the machine/)).toBeInTheDocument();
+    expect(screen.getByText("What happens now").parentElement).toHaveTextContent(
+      /also while you use the machine/,
+    );
     expect(screen.getByText("sc.exe stop iogridd")).toBeInTheDocument();
     expect(
       screen.getByText('& "$env:ProgramFiles\\iogrid\\iogridd.exe" uninstall'),
     ).toBeInTheDocument();
     expect(document.body).not.toHaveTextContent(/50 GB|5 minutes|config\.toml/);
+    // What a Mac does is nothing for him.
+    expect(document.body).toHaveTextContent(/Nothing yet: shared internet traffic is not paid yet/);
+    expect(document.body).not.toHaveTextContent(/prepares itself|virtual machine/);
   });
 
-  // installer/install.sh asks this, see ask_about_ios there.
-  it("says on a Mac what building iPhone apps for others means", async () => {
+  // installer/install.sh asks for the yes, see ask_about_ios there.
+  it("says on a Mac what its owner agrees to, before there is a command", async () => {
     render(<AddMachine initialSystem="mac" installation={IOGRID} />);
+    const box = screen.getByRole("region", { name: "Before you begin" });
+    for (const words of [
+      /Apps of people whom you do not know/,
+      /closed virtual machine/,
+      /The command asks you first, and a no leaves all of it off/,
+      /macOS 15 or newer, 16 GB of memory and 90 GB of free space; 125 GB if Xcode is not on it/,
+      /0\.425 GRID a minute\. A customer pays 0\.5 GRID per started minute, and 85% of it is yours/,
+      /test network and has no value today/,
+      /prepares itself for an hour or more/,
+      /Private apps and phones come only after ioGrid has checked your Mac/,
+      /A Mac that sleeps gets no orders.*FileVault/,
+      /It keeps 50 GB of the disk for good/,
+      /no limit on the amount or the hours yet/,
+    ]) {
+      expect(box).toHaveTextContent(words);
+    }
+    expect(screen.getByRole("link", { name: "terms for owners" })).toHaveAttribute(
+      "href",
+      "/terms#owners",
+    );
+    expect(calls).toEqual([]);
+    // One thing to do.
+    expect(screen.getAllByRole("button")).toHaveLength(1);
+
+    // With the command they fold up, and stay there to be read again.
     await click(/get the command/i);
+    expect(screen.queryByRole("region", { name: "Before you begin" })).toBeNull();
+    expect(screen.getByText("What you agreed to").closest("details")).not.toHaveAttribute("open");
+
     states.id1 = { state: "online", name: "Desk" };
     await pass(5_000);
-    for (const words of [
-      /85% of what a customer pays for a build/,
-      /Only a yes switches that on/,
-      /programs of people whom you do not know/,
-      /closed virtual machine/,
-      /16 GB of memory/,
-      /90 GB of free space, of which it keeps 50 GB/,
-    ]) {
-      expect(document.body).toHaveTextContent(words);
-    }
+    expect(document.body).toHaveTextContent(/the Mac now prepares itself/);
   });
 
   it("follows its own command when two are open", async () => {

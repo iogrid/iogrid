@@ -77,6 +77,8 @@ connections:
   - {from: identity-svc, to: iogrid-pg, port: 5432, at: "coordinator/services/identity-svc/cmd/identity-svc/main.go"}
   - {from: identity-svc, to: redis, port: 6379, at: "coordinator/services/identity-svc/cmd/identity-svc/main.go"}
   - {from: identity-svc, to: anywhere, port: 587, at: "coordinator/shared/mail/mail.go"}
+  # The notification service that mails sign-in codes is the installation's own (docs/RUNBOOKS.md,
+  # "Sign-in codes"), and so is the rule for it.
   # Sign-in with Google and Apple.
   - {from: identity-svc, to: internet, port: 443, at: "coordinator/services/identity-svc/internal/oauth/google/google.go"}
 

@@ -30,6 +30,7 @@ const (
 	DoorStepUp  Door = "step-up"
 	DoorWebsite Door = "website"
 	DoorConsole Door = "console"
+	DoorCode    Door = "code" // at the website: only its callers are counted here, the rest in the database
 )
 
 // CountMail is asked before a link is made. Who asks sees when it refuses, so

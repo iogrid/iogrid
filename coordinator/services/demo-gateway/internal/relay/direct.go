@@ -35,8 +35,8 @@ func (s *session) may(a *control.Answer) {
 // sayWays tells the visitor when he may try, or may not any more.
 func (s *session) sayWays() {
 	v := s.viewer
-	if v == nil {
-		return
+	if v == nil || s.device == nil && v.try.direct {
+		return // what he sees comes directly, also while the line of the device to here is away
 	}
 	may := s.direct && s.device != nil && s.device.direct.Load()
 	if may == v.may {
@@ -46,8 +46,10 @@ func (s *session) sayWays() {
 	s.toViewer(wire.MayTry(may, s.stun), false)
 	if d := s.device; !may && v.try.on {
 		s.over(v)
-		end := &wire.Short{Kind: wire.Way, Out: wire.ByRelay(v.try.number)}
-		go s.hand(context.Background(), d, v, end) // not here: a device may take its time
+		if d != nil {
+			end := &wire.Short{Kind: wire.Way, Out: wire.ByRelay(v.try.number)}
+			go s.hand(context.Background(), d, v, end) // not here: a device may take its time
+		}
 	}
 }
 
@@ -140,9 +142,11 @@ func (s *session) over(v *viewer) {
 type listener struct {
 	direct atomic.Bool // the device said so in its hello
 
-	mu    sync.Mutex // as long as something is written for him
-	hears *viewer
-	left  bool // he has gone
+	mu      sync.Mutex // as long as something is written for him
+	hears   *viewer
+	left    bool                // he has gone
+	fingers map[int]*wire.Short // of his that are down, as far as this connection has them
+	part    bool                // it came back, and its line broke in the middle of what he did
 }
 
 // hand gives the device something of the visitor. It returns when it is written.
@@ -154,16 +158,22 @@ func (s *session) hand(ctx context.Context, d *device, v *viewer, m *wire.Short)
 		return
 	case d.hears != v:
 		s.lets(ctx, d)
-		d.hears, d.left = v, false
+		d.hears, d.left, d.fingers = v, false, map[int]*wire.Short{}
 	}
 	if m.Kind == wire.Touch {
-		if m.Phase == "up" {
-			delete(v.fingers, m.Finger)
-		} else {
-			v.fingers[m.Finger] = m
+		switch {
+		case m.Phase == "up":
+			if d.part && d.fingers[m.Finger] == nil {
+				return
+			}
+			delete(d.fingers, m.Finger)
+		case m.Phase == "move" && d.part && d.fingers[m.Finger] == nil:
+			return // the device has lifted this finger when its line broke, and it does not come down in the middle of its way
+		default:
+			d.fingers[m.Finger] = m
 		}
 	}
-	s.toDevice(ctx, d, m.Out)
+	s.written(ctx, d, m.Out, m.At)
 }
 
 // gone tells the device that the connection of this visitor has ended.
@@ -186,7 +196,7 @@ func (s *session) lets(ctx context.Context, d *device) {
 		s.toDevice(ctx, d, wire.Simple(wire.Gone).Out)
 		return
 	}
-	for _, m := range d.hears.fingers {
+	for _, m := range d.fingers {
 		x, y := wire.Place(m)
 		s.toDevice(ctx, d, wire.Up(m.Finger, x, y))
 	}

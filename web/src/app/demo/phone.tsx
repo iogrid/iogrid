@@ -16,6 +16,8 @@ interface Props {
   tell(m: ToServer): void;
   /** The app is not there yet, and the picture is the old one. */
   opens: boolean;
+  /** The phone cannot be reached: the keys too are for nothing. */
+  locked: boolean;
   /** One pointer is two fingers. */
   two: boolean;
   /** The arrow keys and Enter are a finger. */
@@ -28,7 +30,7 @@ interface Props {
 const STAY_EVERY = 10_000;
 
 /** The screen of the phone. */
-export const Phone = React.forwardRef<HTMLCanvasElement, Props>(function Phone({ video, edges, app, tell, opens, two, keys, keysHelp }, ref) {
+export const Phone = React.forwardRef<HTMLCanvasElement, Props>(function Phone({ video, edges, app, tell, opens, locked, two, keys, keysHelp }, ref) {
   const own = React.useRef<HTMLCanvasElement>(null);
   React.useImperativeHandle(ref, () => own.current!, []);
   const surface = React.useRef<HTMLDivElement>(null);
@@ -49,7 +51,8 @@ export const Phone = React.forwardRef<HTMLCanvasElement, Props>(function Phone({
     return { fingers, keyFinger: new KeyFinger(place, fingers, moved) };
   }, [tell]);
   fingers.two = two;
-  fingers.off = opens;
+  const off = opens || locked;
+  fingers.off = off;
 
   React.useEffect(() => {
     const leave = () => fingers.liftAll();
@@ -60,8 +63,8 @@ export const Phone = React.forwardRef<HTMLCanvasElement, Props>(function Phone({
     };
   }, [fingers, keyFinger]);
   React.useEffect(() => {
-    if (opens) fingers.liftAll();
-  }, [opens, fingers]);
+    if (off) fingers.liftAll();
+  }, [off, fingers]);
   // Then the browser does nothing of its own with a touch: no loading anew, no zoom, no marked text,
   // no menu, no page before. React listens in a way that cannot forbid it.
   React.useEffect(() => {
@@ -105,13 +108,14 @@ export const Phone = React.forwardRef<HTMLCanvasElement, Props>(function Phone({
           const m = keyMessage(e.nativeEvent);
           if (!m) return;
           e.preventDefault();
+          if (locked) return;
           if (!(keys && m.t === "key" && keyFinger.press(m.key, e))) tell(m);
         }}
         onKeyUp={(e) => {
           if (e.key === "Enter") keyFinger.lift();
         }}
         onBlur={() => keyFinger.stop()}
-        onPaste={(e) => textMessages(e.clipboardData.getData("text")).forEach(tell)}
+        onPaste={(e) => !locked && textMessages(e.clipboardData.getData("text")).forEach(tell)}
       />
       {/* Never quite unseen: browsers do not start such a video, and do not say when its first picture is there. */}
       <video

@@ -1,27 +1,22 @@
 package main
 
 import (
+	"cmp"
 	"context"
-	"crypto/tls"
 	"errors"
 	"fmt"
 	"log"
-	"math"
-	"net"
-	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
-	"syscall"
 	"time"
-
-	"github.com/coder/websocket"
 
 	"github.com/iogrid/iogrid/demo-device/internal/direct"
 	"github.com/iogrid/iogrid/demo-device/internal/keep"
+	"github.com/iogrid/iogrid/demo-device/internal/line"
 	"github.com/iogrid/iogrid/demo-device/internal/wire"
 )
 
@@ -43,9 +38,12 @@ type settings struct {
 	sources  string // the folder with our programs in Swift
 	work     string // an empty folder
 	reports  string // the folder for all that the compiler says
-	// again is how long a lost connection is tried again.
-	again time.Duration
-	kept  *stay // the data of a phone that stays, or nil
+	// first is how long the first connection is tried when nobody answers at all.
+	first time.Duration
+	// silence is when a relay that sends a ping every 15 s is not there any more, whatever the system says. 0: 40 s. One that
+	// sends `clock` does so every 2 s, and has a quarter of that.
+	silence time.Duration
+	kept    *stay // the data of a phone that stays, or nil
 }
 
 type demo struct {
@@ -77,16 +75,17 @@ type demo struct {
 	screen  eye        // nil as long as the visitor sees nothing
 	number  uint32
 	did     int
-	ways    *direct.Ways // of this connection to the relay (ways.go)
+	ways    *direct.Ways // ways.go
 	goes    direct.Way   // by which of them the pictures go
 	carries int          // kbit/s of the direct one
 
 	telling sync.Mutex // so the last order to the screen about its rate or its codec is the right one
 
-	spent     chan struct{} // closed when the relay has our hello
-	spentOnce sync.Once
-	sent      atomic.Int64 // when the last message to the relay was given to the system; in the time to come while it is not
-	sign      string       // the file that says: the visitor sees the sign, not the app
+	line  *line.Line   // to the relay (line.go)
+	heard atomic.Int64 // when the relay was there
+	sent  atomic.Int64 // when the last message to it was given to the system; in the time to come while it is not
+	asked atomic.Bool  // this relay sends `clock`
+	sign  string       // the file that says: the visitor sees the sign, not the app
 
 	// Only act has these.
 	inside bool      // the last thing went in through the program inside the phone
@@ -100,7 +99,8 @@ type eye interface {
 }
 
 func newDemo(s settings) *demo {
-	d := &demo{settings: s, begun: time.Now(), pace: newPace(), hands: newHands(), letters: newLetters(), spent: make(chan struct{}), state: booting, codec: "h264",
+	s.silence = cmp.Or(s.silence, 40*time.Second)
+	d := &demo{settings: s, begun: time.Now(), pace: newPace(), hands: newHands(), letters: newLetters(), line: line.New(s.url, s.key, s.first), state: booting, codec: "h264",
 		device: wire.Device{Name: "iPhone", Scale: scale, Direct: direct.Allowed()},
 		// The size and codec that an iPhone 17 will have. The first picture brings the real ones.
 		form: wire.Form{Width: 800, Height: longestSide, Codec: "avc1.42e028"}, sign: filepath.Join(s.work, "sign-is-seen")}
@@ -291,7 +291,7 @@ func (d *demo) show(ctx context.Context) (err error) {
 		// From here on iOS may start what is in the app, and that can read the key where this program began. By then
 		// the key has to be worth nothing.
 		select {
-		case <-d.spent:
+		case <-d.line.Spent():
 			installed <- p.install(ctx, 2*time.Minute)
 		case <-ctx.Done():
 			installed <- ctx.Err()
@@ -404,7 +404,7 @@ func (d *demo) show(ctx context.Context) (err error) {
 // comesBack fetches what the phone had the last time.
 func (d *demo) comesBack(ctx context.Context, keeps *belongings, system string) error {
 	select { // what the relay has to know of us first, as for the app itself
-	case <-d.spent:
+	case <-d.line.Spent():
 	case <-ctx.Done():
 		return ctx.Err()
 	}
@@ -830,205 +830,5 @@ func wait(ctx context.Context, long time.Duration) {
 	select {
 	case <-ctx.Done():
 	case <-time.After(long):
-	}
-}
-
-// The connection.
-
-var errOver = errors.New("the demo is over")
-
-// connection holds the socket until the demo is over. The relay takes a device once: when it has said
-// hello, another try only helps when the relay itself has asked for it.
-func (d *demo) connection(ctx context.Context) error {
-	for {
-		conn, err := d.connect(ctx)
-		if errors.Is(err, errOver) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		d.log("connected")
-		err = d.serve(ctx, conn)
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		switch code := websocket.CloseStatus(err); code {
-		case websocket.StatusNormalClosure:
-			return nil
-		case -1, websocket.StatusGoingAway, websocket.StatusServiceRestart, websocket.StatusTryAgainLater, websocket.StatusInternalError:
-			d.log("the connection is lost, another try")
-		default:
-			return fmt.Errorf("the relay has ended the connection: code %d", code)
-		}
-	}
-}
-
-func (d *demo) connect(ctx context.Context) (*websocket.Conn, error) {
-	// What waits in the memory of the system cannot be dropped any more. So there is little of it.
-	dialer := &net.Dialer{Timeout: 10 * time.Second, Control: func(_, _ string, c syscall.RawConn) error {
-		var set error
-		err := c.Control(func(fd uintptr) { set = syscall.SetsockoptInt(int(fd), syscall.SOL_SOCKET, syscall.SO_SNDBUF, 128<<10) })
-		return errors.Join(err, set)
-	}}
-	client := &http.Client{
-		Transport: &http.Transport{Proxy: http.ProxyFromEnvironment, DialContext: dialer.DialContext, TLSHandshakeTimeout: 10 * time.Second,
-			ResponseHeaderTimeout: handshake},
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }, // the key is for this address only
-	}
-	end := time.Now().Add(d.again)
-	for {
-		conn, res, err := websocket.Dial(ctx, d.url, &websocket.DialOptions{HTTPClient: client, Subprotocols: []string{wire.Protocol}, OnPingReceived: d.answers,
-			HTTPHeader: http.Header{"Authorization": {"Bearer " + d.key}}})
-		if err == nil {
-			conn.SetReadLimit(wire.MaxMessage)
-			return conn, nil
-		}
-		if res != nil {
-			switch {
-			case res.StatusCode == http.StatusGone:
-				return nil, errOver
-			case res.StatusCode < 500 && res.StatusCode != http.StatusTooManyRequests:
-				return nil, fmt.Errorf("the relay does not take this device: %d", res.StatusCode)
-			}
-		}
-		if time.Now().After(end) {
-			return nil, fmt.Errorf("no connection to the relay: %s", why(err, res))
-		}
-		wait(ctx, time.Second)
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
-	}
-}
-
-// handshake is how long the relay may think about a connection.
-var handshake = 10 * time.Second // another one in tests
-
-// why is the reason without the addresses that an error of the network names: the maker of the app reads the log.
-func why(err error, res *http.Response) string {
-	var number syscall.Errno
-	var name *net.DNSError
-	var late net.Error
-	var trust *tls.CertificateVerificationError
-	switch {
-	case res != nil:
-		return res.Status
-	case errors.As(err, &trust):
-		return "its certificate is not good"
-	case errors.As(err, &name):
-		return "its name is not known"
-	case errors.As(err, &number):
-		return number.Error()
-	case errors.As(err, &late) && late.Timeout():
-		return "no answer in time"
-	}
-	return "it does not speak as it should"
-}
-
-// serve sends and reads until one of the two ends.
-func (d *demo) serve(ctx context.Context, conn *websocket.Conn) error {
-	defer func() { _ = conn.CloseNow() }()
-	d.mu.Lock()
-	d.out.restart(wire.Hello(d.form, d.device), wire.State(d.state))
-	d.mu.Unlock()
-
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	sending := make(chan struct{})
-	go func() {
-		defer close(sending)
-		defer cancel()
-		for {
-			p, err := d.out.take(ctx)
-			if err != nil {
-				return
-			}
-			kind := websocket.MessageText
-			if p.picture {
-				kind = websocket.MessageBinary
-			}
-			if err := d.send(ctx, conn, kind, p.data); err != nil {
-				return
-			}
-			d.spentOnce.Do(func() { close(d.spent) }) // the first one is our hello
-		}
-	}()
-	ways, end := d.reach()
-	err := d.read(ctx, conn, ways)
-	end()
-	cancel()
-	<-sending
-	return err
-}
-
-// pictureTime is for one message. A relay that takes a picture so slowly shows the visitor nothing any more.
-var pictureTime = 20 * time.Second // another one in tests
-
-// send gives the relay one message, a picture in parts: then a short word of the library gets in between.
-func (d *demo) send(ctx context.Context, conn *websocket.Conn, kind websocket.MessageType, data []byte) error {
-	ctx, cancel := context.WithTimeout(ctx, pictureTime)
-	defer cancel()
-	d.sent.Store(math.MaxInt64)
-	defer func() { d.sent.Store(time.Now().UnixNano()) }()
-	w, err := conn.Writer(ctx, kind)
-	if err != nil {
-		return err
-	}
-	for part := range slices.Chunk(data, 16<<10) {
-		if _, err := w.Write(part); err != nil {
-			return err
-		}
-	}
-	return w.Close()
-}
-
-// answers says whether the relay gets an answer to its ping. The library ends the connection when the answer is not on its
-// way within 5 s, and on a slow line that is full of pictures it may not be. But for the relay a device that sends is there
-// (contract, "silence"). So as long as something goes out, that is the answer.
-func (d *demo) answers(context.Context, []byte) bool {
-	d.mu.Lock()
-	ways := d.ways
-	d.mu.Unlock()
-	if ways != nil {
-		ways.Heard()
-	}
-	return time.Now().UnixNano()-d.sent.Load() > int64(5*time.Second)
-}
-
-func (d *demo) read(ctx context.Context, conn *websocket.Conn, ways *direct.Ways) error {
-	for {
-		kind, raw, err := conn.Read(ctx)
-		if err != nil {
-			return err
-		}
-		m, err := wire.Read(raw)
-		if err != nil || kind != websocket.MessageText {
-			d.log("a message that is none")
-			continue
-		}
-		if ways.Relayed(m) { // all that he does with the phone, and what is about the direct way
-			continue
-		}
-		switch m.T {
-		case "keyframe":
-			d.tell("keyframe")
-		case "quality":
-			d.mu.Lock()
-			d.did++
-			d.mu.Unlock()
-			d.pace.ask(m.Kbps)
-			d.tune()
-		case "codec":
-			if m.Want == "h264" || m.Want == "jpeg" {
-				d.mu.Lock()
-				d.did++
-				d.codec = m.Want
-				d.mu.Unlock()
-				d.paint()
-			}
-		default:
-			d.log("a message that is none")
-		}
 	}
 }

@@ -60,11 +60,12 @@ export class Service {
     }
   }
 
-  async stop() {
+  /** `SIGTERM` is what a pod gets in a roll-out. */
+  async stop(signal: NodeJS.Signals = "SIGKILL") {
     const child = this.child;
     if (!child || child.exitCode !== null || child.signalCode) return;
     const gone = new Promise((r) => child.once("exit", r));
-    child.kill("SIGKILL");
+    child.kill(signal);
     await gone;
   }
 

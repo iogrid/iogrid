@@ -1,15 +1,17 @@
 "use client";
 
 import * as React from "react";
+import Link from "next/link";
 import { formatBytes, formatProtoTimestampAbsolute } from "@/lib/format";
 import { hostInfoLines } from "@/lib/host-info";
-import { isMac, lends, machineName, machineNow, traffic, type MachineNow } from "@/lib/machine";
+import { CommandBox } from "@/components/ui/command-box";
+import { isMac, machineName, machineNow, traffic, type MachineNow } from "@/lib/machine";
 import { cn } from "@/lib/utils";
 import type { GetCurrentStateResponse, ProviderRef } from "@/lib/types";
 
 /**
- * The machines of the owner (#318): whether each takes orders now, what it lends, and
- * in small print what it is. Nothing is rendered without a machine: the way to add
+ * The machines of the owner (#318): what each can do now, what is missing, what its owner
+ * does next, and in small print what it is. Nothing is rendered without a machine: the way to add
  * one stands elsewhere (#313).
  */
 export interface PairedMachinesCardProps {
@@ -62,7 +64,6 @@ function Machine({
 }) {
   const { name, technical } = machineName(provider);
   const now = machineNow(provider, state, nowMs);
-  const what = now.why ? [] : lends(provider, state);
   const usage = now.tone === "bad" ? null : state?.usage;
   const small = [
     ...hostInfoLines(provider.hostInfo),
@@ -78,8 +79,10 @@ function Machine({
         </p>
         <NowBadge now={now} />
       </div>
+      {now.can ? <p>{now.can}</p> : null}
       {now.why ? <p>{now.why}</p> : null}
-      {what.length > 0 ? <p data-testid="paired-machine-lends">Customers use it for {listed(what)}.</p> : null}
+      {now.next ? <p>{now.next}</p> : null}
+      {now.switchOn ? <SwitchOn /> : null}
       {usage ? (
         <p className="text-muted-foreground">
           In use now: {usage.cpuPercent ?? 0} % of its processors, {usage.memoryPercent ?? 0} % of
@@ -104,9 +107,20 @@ function Machine({
   );
 }
 
-/** "a", "a and b", "a, b and c". */
-function listed(all: string[]): string {
-  return all.length < 2 ? all.join("") : `${all.slice(0, -1).join(", ")} and ${all.at(-1)}`;
+/** The installer once more, with a yes: no code is needed on a machine that is in the account. */
+function SwitchOn() {
+  return (
+    <div className="py-1">
+      <CommandBox
+        text={`curl -fsSL ${window.location.origin}/install/mac | IOGRID_IOS_RUNNER=tart sh`}
+      />
+      <p className="mt-2 text-muted-foreground">
+        <Link href="/onboard" className="underline">
+          What you agree to with it
+        </Link>
+      </p>
+    </div>
+  );
 }
 
 const DOTS: Record<MachineNow["tone"], string> = {
