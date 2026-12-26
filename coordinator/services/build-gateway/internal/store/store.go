@@ -281,6 +281,11 @@ func (s *InMemory) ListReturned(_ context.Context, workspaceID string, limit int
 	}), nil
 }
 
+// ListRunningOn implements Store.
+func (s *InMemory) ListRunningOn(_ context.Context, providerIDs []string) ([]*builds.Build, error) {
+	return s.list("", builds.StatusRunning, 0, func(b *builds.Build) bool { return slices.Contains(providerIDs, b.ProviderID) }), nil
+}
+
 // ListOpen implements Store — every build across all workspaces the reaper has
 // work with, oldest-first so it handles the longest-stuck rows first.
 func (s *InMemory) ListOpen(_ context.Context) ([]*builds.Build, error) {

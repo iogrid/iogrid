@@ -312,8 +312,15 @@ func find(t *testing.T, w *world, name, suffix, addr string) *run {
 
 // withLedger starts a billing-svc that keeps the credit of a workspace, and has build-gateway
 // ask it. It takes part in nothing else: it does not know the NATS server of build-gateway.
+// Every Mac has the same owner: a build is charged when he is known, and its usage comes after that.
 func (r *run) withLedger(t *testing.T, suffix, workspace string) {
 	t.Helper()
+	owner := uuid.NewString()
+	macs := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprintf(w, `{"trusted":true,"owner_user_id":%q}`, owner)
+	}))
+	t.Cleanup(macs.Close)
+	r.env["PROVIDERS_SVC_URL"] = macs.URL
 	const secret = "IOGRID_SERVICE_TOKEN"
 	ledger := find(t, r.w, "billing-svc", "ledger-"+suffix, freeport.Addr(t))
 	ledger.start(t, "billing-svc")

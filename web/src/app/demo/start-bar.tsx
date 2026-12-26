@@ -14,7 +14,7 @@ export function StartBar({ progress, late }: { progress?: Progress; late: boolea
   const { start } = useVoice();
   const at = progress ? STEPS.indexOf(progress.step) : -1;
   const left = progress && secondsLeft(progress);
-  const time = late ? TAKES_LONGER : at < 1 ? "The bar starts when a Mac is working for you" : timeLeft(left ?? 0);
+  const time = late ? TAKES_LONGER : at < 1 ? "The bar starts when a machine is working for you" : timeLeft(left ?? 0);
   const share = progress?.share ?? 0;
   const known = at > 0;
   return (

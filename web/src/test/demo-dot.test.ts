@@ -37,6 +37,19 @@ describe("the place of the menu button", () => {
     expect(x + 12, "and not in the round corner").toBeLessThan(390 - 47);
   });
 
+  // Measured in the picture of an iPhone 17 with its keyboard, 393 by 852 points.
+  it.each([
+    ["the smiley", 28, 798, 57, 827],
+    ["the space bar", 104, 734, 290, 776],
+    ["the search key", 295, 734, 386, 776],
+    ["the microphone", 340, 797, 361, 829],
+    ["the line of the app", 127, 837, 266, 843],
+  ])("a finger on it is on nothing of the phone's keyboard: %s", (_, left, top, right, bottom) => {
+    const { x, y } = restsAt({ width: 393, height: 852 }, IPHONE);
+    const reach = 18;
+    expect(x + reach < left || x - reach > right || y + reach < top || y - reach > bottom, `${x} ${y}`).toBe(true);
+  });
+
   it("goes to the nearest edge, and stays whole", () => {
     const room = { width: 400, height: 800 };
     expect(snaps({ x: 90, y: 300 }, room)).toEqual({ x: 20, y: 300 });

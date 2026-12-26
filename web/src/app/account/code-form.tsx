@@ -107,7 +107,7 @@ function EnterCode({ sent, sendCode, signIn, anotherAddress, invitedOnly }: { se
         {invitedOnly ? (
           <>
             {" "}
-            Still nothing? Then this address is not invited yet.{" "}
+            Still nothing? Then this address may not be invited yet.{" "}
             <Link href="/beta" className="font-medium text-foreground underline">
               Ask for an invitation
             </Link>

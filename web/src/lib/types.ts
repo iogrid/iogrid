@@ -493,6 +493,22 @@ export interface ProviderDashboard {
    * by its id. null: not known now.
    */
   macs?: Record<string, MacSays> | null;
+  /** What runs on all of his machines now. null: not known now. */
+  running?: RunningNow[] | null;
+}
+
+/** A build or a phone that runs, counted as its customer pays it. */
+export interface RunningNow {
+  /** The same as in EarningBuild. */
+  build_id: string;
+  provider_id: string;
+  phone: boolean;
+  /** With the one that has begun. 0: none counts yet. */
+  minutes: number;
+  /** What the customer pays for it so far, also what is booked already. */
+  charged: string;
+  /** The owner ordered it himself. */
+  own: boolean;
 }
 
 export interface MacSays {

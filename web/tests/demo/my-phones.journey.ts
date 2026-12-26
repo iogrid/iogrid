@@ -236,7 +236,7 @@ for (const on of ["computer", "mobile", "iphone"] as const) {
 
     if (on === "computer") {
       his.credit.balance = his.credit.available = grid(14.5);
-      await expect(card(page)).toContainText("Open for 2 minutes");
+      await expect(card(page)).toContainText("Running for 2 minutes");
       await expect(card(page).getByRole("link", { name: "Buy tokens" })).toHaveAttribute("href", `/customer/billing?workspace=${WORKSPACE}`);
       await keep(page, `${on}-6-runs`);
       const [closed] = await Promise.all([its.waitForEvent("close"), card(page).getByRole("button", { name: "Pause" }).click()]);

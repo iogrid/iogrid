@@ -187,9 +187,10 @@ func (s *Service) mayStart(ctx context.Context, b *Build) error {
 	return ErrInvalidTransition
 }
 
-// settle does what is left to do with the money of a build that has ended: billing-svc counts
-// its minutes and closes its hold. SettleDue stays set until both are done, and ReapStale
-// tries again. The second time neither changes anything there.
+// settle does what is left to do with the money of a build that has ended: billing-svc closes its
+// hold, and then counts its minutes. In this order, because the usage page has to say as many as
+// were charged. SettleDue stays set until both are done, and ReapStale tries again. The second
+// time neither changes anything there.
 func (s *Service) settle(ctx context.Context, b *Build) {
 	ctx, cancel := context.WithTimeout(ctx, settleRetry)
 	defer cancel()
@@ -197,9 +198,6 @@ func (s *Service) settle(ctx context.Context, b *Build) {
 	if err != nil {
 		s.logger.Warn("build not settled yet, will be tried again", slog.String("build_id", b.ID), slog.String("error", err.Error()))
 		return
-	}
-	if b.Hold == nil || b.Hold.End == EndCharged || b.Hold.End == EndOwn {
-		err = s.emitMetering(ctx, b)
 	}
 	var closed *credit.Hold
 	if b.HoldsCredit() || b.Hold != nil && b.Hold.ownerMissing() {
@@ -211,6 +209,15 @@ func (s *Service) settle(ctx context.Context, b *Build) {
 			closed, cerr = s.closeHold(ctx, b)
 			err = errors.Join(err, cerr)
 		}
+	}
+	if closed != nil {
+		hold, ended := *b.Hold, *b
+		hold.Hold, hold.Open = *closed, false
+		ended.Hold = &hold
+		b = &ended
+	}
+	if !b.HoldsCredit() && (b.Hold == nil || b.Hold.End == EndCharged || b.Hold.End == EndOwn) {
+		err = errors.Join(err, s.emitMetering(ctx, b))
 	}
 	if err == nil || closed != nil {
 		_, uerr := s.store.Update(ctx, b.ID, func(curr *Build) error {

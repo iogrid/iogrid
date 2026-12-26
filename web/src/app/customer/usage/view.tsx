@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { toast } from "sonner";
-import { EarningsChart } from "@/components/dashboard/earnings-chart";
+import { Days } from "@/components/dashboard/days";
 import { StatsCard } from "@/components/dashboard/stats-card";
 import { WorkspaceNotice } from "@/components/dashboard/workspace-notice";
 import { browserApi } from "@/lib/api";
@@ -64,8 +64,7 @@ export function UsageView() {
     0,
   );
 
-  // Bucket the rows by day for the chart: minutes when there is no traffic to
-  // show, bytes otherwise.
+  // Each day: minutes when there is no traffic to show, bytes otherwise.
   const inMinutes = totalBytes === 0 && totalMinutes > 0;
   const buckets = new Map<string, number>();
   for (const r of visible) {
@@ -73,9 +72,7 @@ export function UsageView() {
     const amount = Number((inMinutes ? r.buildMinutes : r.bytes) || 0);
     buckets.set(key, (buckets.get(key) ?? 0) + amount);
   }
-  const chartPoints = Array.from(buckets.entries())
-    .sort(([a], [b]) => (a < b ? -1 : 1))
-    .map(([day, amount]) => ({ bucket: day.slice(5), amount }));
+  const days = Array.from(buckets, ([day, amount]) => ({ day, amount })).sort((a, b) => (a.day < b.day ? 1 : -1));
 
   return (
     <div className="space-y-6">
@@ -120,15 +117,12 @@ export function UsageView() {
         <div className="rounded-md border border-border p-8 text-center text-sm text-muted-foreground dark:border-border">
           Loading…
         </div>
-      ) : chartPoints.length === 0 ? (
+      ) : days.length === 0 ? (
         <div className="rounded-md border border-dashed border-border-strong p-8 text-center text-sm text-muted-foreground dark:border-border-strong">
           Nothing was used in the last 30 days.
         </div>
       ) : (
-        <EarningsChart
-          data={chartPoints}
-          format={inMinutes ? formatMinutes : formatBytes}
-        />
+        <Days days={days} format={inMinutes ? formatMinutes : formatBytes} />
       )}
     </div>
   );
