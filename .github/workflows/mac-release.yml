@@ -3,7 +3,8 @@ name: mac-release
 # The package for Macs of a released version, after Apple's signature. Started by hand, twice:
 # with "package" when the signed programs lie in the release, and with "publish" when the
 # signed package does. installer/macos/signed.sh says what waits where, and checks all of it.
-# There is no key here.
+# There is no key here. The variable APPLE_TEAM_ID of the repository is the number of our account
+# at Apple; without it nothing goes on.
 
 on:
   workflow_dispatch:
@@ -32,6 +33,7 @@ jobs:
     env:
       VERSION: ${{ inputs.version }}
       STEP: ${{ inputs.step }}
+      TEAM: ${{ vars.APPLE_TEAM_ID }}
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4

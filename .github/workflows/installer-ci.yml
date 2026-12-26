@@ -76,6 +76,9 @@ jobs:
       - name: What install.sh does on Linux, and in which account, with stand-ins
         run: installer/test/linux-service.sh
 
+      - name: Only the programs that were sent come back with a signature
+        run: installer/test/same.py
+
       - name: What install.sh does on a Mac, with stand-ins
         run: installer/test/mac-service.sh
 
@@ -356,7 +359,9 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: mac-package-unsigned
-          path: installer/macos/dist/iogrid.pkg
+          path: |
+            installer/macos/dist/iogrid.pkg
+            installer/macos/dist/iogrid.pkg.order
           if-no-files-found: error
           retention-days: 14
 

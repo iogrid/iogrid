@@ -2,7 +2,9 @@
 # that makes a service of the first and starts the second for the person at the screen.
 #
 #   make programs ARM64=<iogridd file> AMD64=<iogridd file>     dist/Mac.tar.gz
-#   make package                                                dist/iogrid.pkg
+#   make package                                                dist/iogrid.pkg, and
+#                                                               dist/iogrid.pkg.order with
+#                                                               the sums of what is in it
 #
 # Two steps, because Apple's signature comes in twice, each time from a service that keeps
 # the keys: first into the two programs, then onto the package around them. So `package`
@@ -63,16 +65,22 @@ package:
 	rmdir $(MAC)
 	test "$$(plutil -extract CFBundleShortVersionString raw $(ROOT)/Applications/iogridd.app/Contents/Info.plist)" = "$(VERSION)"
 	install -m 755 scripts/postinstall ../install.sh $(SCRIPTS)/
-	cp launchagents/io.iogrid.statusbar.plist $(SCRIPTS)/
+	install -m 644 launchagents/io.iogrid.statusbar.plist $(SCRIPTS)/
+	# The signing service takes these rights and no others, and nothing that is hidden.
+	find $(ROOT) -type d -exec chmod 755 {} +
+	find $(ROOT) -type f -exec chmod 644 {} +
+	chmod 755 $(ROOT)/usr/local/iogrid/package/iogridd $(ROOT)/Applications/iogridd.app/Contents/MacOS/iogridd-statusbar
+	xattr -cr $(ROOT) $(SCRIPTS)
 	# Without this macOS would install the app over any other copy it knows.
 	pkgbuild --analyze --root $(ROOT) build/components.plist
 	plutil -replace 0.BundleIsRelocatable -bool NO build/components.plist
 	pkgbuild --root $(ROOT) --component-plist build/components.plist --scripts $(SCRIPTS) \
 		--identifier org.iogrid.daemon --version $(VERSION) --install-location / \
-		build/iogrid-component.pkg
+		--ownership recommended build/iogrid-component.pkg
 	sed -e 's/__VERSION__/$(VERSION)/g' distribution.xml > build/distribution.xml
 	productbuild --distribution build/distribution.xml --resources Resources \
-		--package-path build --version $(VERSION) $(PKG)
+		--package-path build $(PKG)
+	python3 order.py $(PKG) $(SCRIPTS) Resources build/distribution.xml | tee $(PKG).order
 
 clean:
 	rm -rf build dist statusbar/.build

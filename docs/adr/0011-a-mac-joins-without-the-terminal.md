@@ -138,9 +138,12 @@ the version:
 | 4 | the signing service | `iogrid-unsigned.pkg` | `iogrid-signed.pkg`: signed, accepted by Apple (notarization), with the ticket |
 | 5 | `mac-release.yml`, step `publish` | `iogrid-signed.pkg` | `iogrid.pkg`, for everybody |
 
-Steps 3 and 5 have no key. They check what came back (`installer/macos/signed.sh`): whose the
-signature is, that nothing else is in the package, that this Mac would open it, and that it
-installs. Whatever fails there is not published.
+Steps 3 and 5 have no key. They check what came back (`installer/macos/signed.sh`): that the
+signature is of our own account at Apple (the variable `APPLE_TEAM_ID` of the repository), that
+the programs and the package are those that were sent, apart from the signature, that this Mac
+would open it, and that it installs. Whatever fails there is not published. With the package goes
+a small file with the commit and the sums of what is in it, and the signing service signs nothing
+else.
 
 What the owner of the Apple account does, once: on developer.apple.com under *Certificates*
 he presses "+", chooses *Developer ID Application*, gives it the first request file and
