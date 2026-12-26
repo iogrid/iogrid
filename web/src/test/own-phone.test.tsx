@@ -871,7 +871,7 @@ describe("the page of a phone", () => {
 
   it("without GRID his press at the door pays, and does not ask first for what is refused", async () => {
     shop = sells();
-    more = { cost: { price_per_minute: "500000000", low_price_per_minute: "10000000", first_minutes: 20, first_minutes_left: 20, minutes: 0 } };
+    more = { cost: { price_per_minute: "500000000", low_price_per_minute: "10000000", first_minutes: 20, first_minutes_left: 20, minutes: 0, storage_per_day: "0", storage_gb: 0, gb_day: "100000000" } };
     await show();
     expect(await screen.findByRole("button", { name: "Buy for 2 dollars and open it" })).toBeVisible();
     expect(screen.queryByRole("button", { name: "Open it" })).toBeNull();
