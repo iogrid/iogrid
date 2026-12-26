@@ -193,7 +193,7 @@ already it opens nothing and asks nothing.
 5. The package for a Mac comes after that, because Apple's signature is made elsewhere. The
    release of the tag has `Mac.tar.gz`, the two programs. The signing service puts
    `Mac-signed.tar.gz` beside it, and what it says of that order as `programs.json`. Start
-   `mac-release.yml` with the version and the step `package`: it adds `iogrid-unsigned.pkg` and,
+   `mac-release.yml` with the version and the step `package`: a Mac of ioGrid makes the package, and the step adds `iogrid-unsigned.pkg` and,
    beside it, `iogrid-unsigned.pkg.order` with the commit and the sums of what is in it. The
    signing service puts three files beside it: `iogrid-signed.pkg`, its `result.json` as
    `iogrid-signed.json`, and the seal of that as `iogrid-signed.json.p7s`.
@@ -206,6 +206,10 @@ already it opens nothing and asks nothing.
    has accepted is not sent twice.
    The step `try` does the same and stops before the package is installed and published. The
    package with its ticket is then the result `mac-package` of the run, for a week.
+
+   `try` and `publish` need a Mac of GitHub. When it has none ("The job was not acquired by Runner
+   of type hosted"), press "Re-run failed jobs" at that run: what is done stays done, and a package that
+   Apple has accepted is not sent again.
 
    All steps are red without the variable `APPLE_TEAM_ID` of the repository, the team at Apple
    that has to have signed it. They run from `main` only, with the scripts on `main`, so a fault in

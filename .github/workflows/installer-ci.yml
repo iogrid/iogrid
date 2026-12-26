@@ -404,11 +404,7 @@ jobs:
             build/Mac.tar.gz
             build/iogrid.pkg
             build/iogrid.pkg.order
-          # Our own Macs, by the key with which each signs its results. One that is not ours any more
-          # goes from here.
-          signed-by: |
-            MCowBQYDK2VwAyEAfx+6svxSHgWrHLbAI/v6Ok5xLAtlk0maCQ8qyH1htfU=
-            MCowBQYDK2VwAyEAke6bNPq82O8aEqUH6BnLMEDcu52ApwcDgjfaiuenKeU=
+          signed-by: .github/our-macs.pub
           # Made for tests, public in this repository, used nowhere else.
           allow-key-files: |
             coordinator/services/identity-svc/internal/auth/fixtures/jwt_test.key

@@ -160,7 +160,7 @@ the version:
 |---|---|---|---|
 | 1 | `installer-ci.yml`, on a Mac of ioGrid | the source | `Mac.tar.gz`: both programs, unsigned |
 | 2 | the signing service | `Mac.tar.gz` | `Mac-signed.tar.gz`: hardened runtime, time stamp, no entitlements |
-| 3 | `mac-release.yml`, step `package` | `Mac-signed.tar.gz` | `iogrid-unsigned.pkg` |
+| 3 | `mac-release.yml`, step `package`, on a Mac of ioGrid | `Mac-signed.tar.gz` | `iogrid-unsigned.pkg` |
 | 4 | the signing service | `iogrid-unsigned.pkg` | `iogrid-signed.pkg`: signed, with a time stamp |
 | 5 | `mac-release.yml`, step `publish` | `iogrid-signed.pkg` | `iogrid.pkg`: accepted by Apple (notarization), with the ticket, for everybody |
 
