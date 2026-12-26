@@ -16,7 +16,7 @@ use std::time::Duration;
 use bytes::Bytes;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::process::{Child, ChildStdin, Command};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 use tokio::time::Instant;
 use uuid::Uuid;
 
@@ -25,9 +25,11 @@ use crate::mac::{self, Tools};
 
 /// The end of a script is a line of its own with a random word (`$0`) and the
 /// exit code. `tart exec` also ends with 1 when it loses the VM, so without that
-/// line nobody knows how the script ended.
+/// line nobody knows how the script ended. A script that ends its whole group (`kill 0`)
+/// must not end this shell too. The shell in brackets does not take the `trap` over.
 const VM_SHELL: &str = r#"script="$(cat)"; exec </dev/null
 mkdir -p "$HOME/build" && cd "$HOME/build" || exit 1
+trap : HUP INT TERM
 ( eval "$script" ); printf '\n%s %s\n' "$0" "$?""#;
 
 /// On the Mac itself nothing deletes what a script leaves running. So standard
@@ -46,6 +48,8 @@ const ON_THE_WAY: usize = 128 * 1024;
 const PIECE: usize = 16 * 1024;
 /// One answer of this Mac is for so much.
 const ANSWERED: usize = 16 * 1024;
+/// The command is over: so many seconds without an answer, and the VM asks whether all has come.
+const ASKS_AFTER: &str = if cfg!(test) { "0.7" } else { "10" };
 /// A file of which nothing comes for so long does not come any more.
 const STILL: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 30 });
 
@@ -116,23 +120,27 @@ impl Place {
         }
         let stdin = child.stdin.take();
         let in_vm = matches!(self, Self::Vm { .. });
-        let (came, coming) = mpsc::unbounded_channel();
+        let (came, coming) = watch::channel(0);
         let came = |n| {
             if in_vm {
-                let _ = came.send(n);
+                came.send_modify(|all| *all += n);
             }
         };
         // At the same time: a login shell may print before it reads.
-        let (code, last_words) = tokio::select! {
+        let said = tokio::select! {
             said = read_output(&mut child, in_vm, &marker, masker, came, line) => said,
             never = feed(stdin, script, coming) => match never {},
         };
         let status = tokio::time::timeout(AFTER_END, child.wait()).await;
         drop(child);
         self.end().await;
+        let (code, last_words) = said?;
+        // The last words are the customer's, so they never stand alone: that would be `LOST`.
         code.ok_or_else(|| match status {
+            // A shell that ends well has said its code before that.
+            Ok(Ok(s)) if in_vm && s.success() => LOST.into(),
             Ok(Ok(s)) => format!("{s}; {last_words}"),
-            _ => last_words,
+            _ => format!("it does not end; {last_words}"),
         })
     }
 
@@ -187,11 +195,12 @@ impl Place {
         Err(format!("{status}; {}", last_line(&said)))
     }
 
-    /// Read `file`, a fixed name in the build's folder, as a stream. When the file does not
-    /// come through whole the stream ends with an error, and `why` has it too.
+    /// Read `file`, a fixed name in the build's folder, as a stream of `size` bytes. When they
+    /// do not all come through the stream ends with an error, and `why` has it too.
     pub(crate) fn read(
         &self,
         file: &'static str,
+        size: u64,
         why: Arc<OnceLock<String>>,
     ) -> Result<mpsc::Receiver<io::Result<Bytes>>, String> {
         let mut command = match self {
@@ -210,10 +219,11 @@ impl Place {
         let mut child = spawn(command.stdout(Stdio::piped()).stderr(Stdio::null()))?;
         let mut stdout = child.stdout.take().ok_or("no output")?;
         let mut pieces = matches!(self, Self::Vm { .. }).then(Pieces::default);
-        let (came, coming) = mpsc::unbounded_channel();
+        let (came, coming) = watch::channel(0);
         let answers = child.stdin.take();
         let (tx, rx) = mpsc::channel(8);
         let pass = async move {
+            let mut left = size;
             loop {
                 let mut chunk = vec![0; 128 * 1024];
                 match tokio::time::timeout(STILL, stdout.read(&mut chunk)).await {
@@ -231,10 +241,12 @@ impl Place {
                             chunk = of_file;
                         }
                         if whole {
-                            if tx.send(Ok(Bytes::from(chunk))).await.is_err() {
+                            left = left.saturating_sub(chunk.len() as u64);
+                            // A head alone has nothing for the file.
+                            if !chunk.is_empty() && tx.send(Ok(Bytes::from(chunk))).await.is_err() {
                                 return; // the upload is over, `child` is killed on drop
                             }
-                            let _ = came.send(n);
+                            came.send_modify(|all| *all += n);
                             continue;
                         }
                         let _ = why.set(LOST.into());
@@ -245,12 +257,10 @@ impl Place {
                 let _ = tx.send(Err(io::Error::other("it broke off"))).await;
                 return;
             }
-            match child.wait().await {
-                Ok(s) if s.success() => {}
-                _ => {
-                    let _ = why.set("it broke off".into());
-                    let _ = tx.send(Err(io::Error::other("it broke off"))).await;
-                }
+            let ended_well = child.wait().await.is_ok_and(|s| s.success());
+            if !ended_well || left > 0 {
+                let _ = why.set(if ended_well { LOST } else { "it broke off" }.into());
+                let _ = tx.send(Err(io::Error::other("it broke off"))).await;
             }
         };
         tokio::spawn(async move {
@@ -291,28 +301,28 @@ fn in_build(text: &str) -> String {
 fn in_vm(tools: &Tools, home: &Path, name: &str) -> Command {
     let mut c = tools.tart_child(home);
     c.args(["exec", "-i", name, "/usr/bin/perl", "-e", FLOW]);
-    c.args([ON_THE_WAY.to_string(), ANSWERED.to_string()]);
+    c.args([ON_THE_WAY, ANSWERED].map(|n| n.to_string()));
+    c.arg(ASKS_AFTER);
     c
 }
 
-/// Hand the script over, and then say how much has come, for that is what a VM waits for. An
-/// error is not reported here: then the line with the exit code is missing. The input stays
-/// open until this is dropped.
+/// Hand the script over, and then say how much has come, for that is what a VM waits for:
+/// `coming` has the number of all bytes until now. An error is not reported here: then the line
+/// with the exit code is missing. The input stays open until this is dropped.
 async fn feed(
     stdin: Option<ChildStdin>,
     script: &str,
-    mut coming: mpsc::UnboundedReceiver<usize>,
+    mut coming: watch::Receiver<usize>,
 ) -> Infallible {
     if let Some(mut pipe) = stdin {
         // A zero byte is the end of it, so there can be none in it.
         let script: Vec<u8> = script.bytes().filter(|b| *b != 0).chain([0]).collect();
         let _ = pipe.write_all(&script).await;
-        let mut came = 0;
-        while let Some(n) = coming.recv().await {
-            came += n;
-            let answers = vec![b'+'; came / ANSWERED];
-            came %= ANSWERED;
-            let _ = pipe.write_all(&answers).await;
+        let mut said = 0;
+        while coming.changed().await.is_ok() {
+            let answers = *coming.borrow_and_update() / ANSWERED;
+            let _ = pipe.write_all(&vec![b'+'; answers - said]).await;
+            said = answers;
         }
         std::future::pending::<()>().await;
     }
@@ -377,7 +387,7 @@ pub(crate) fn spawn(command: &mut Command) -> Result<Child, String> {
 
 /// Read both streams up to the line with the exit code. Returns the code and the
 /// last line of the error stream. Of a VM both come in pieces on the first one, and
-/// the second one has only what Tart says itself.
+/// the second one has only what Tart says itself. The error is `LOST` and no other.
 async fn read_output(
     child: &mut Child,
     in_vm: bool,
@@ -385,7 +395,7 @@ async fn read_output(
     masker: &Masker,
     came: impl Fn(usize),
     line: impl FnMut(&'static str, &[u8]),
-) -> (Option<i32>, String) {
+) -> Result<(Option<i32>, String), String> {
     let (mut out, mut err) = (child.stdout.take(), child.stderr.take());
     let mut pieces = in_vm.then(Pieces::default);
     let mut out_chunk = vec![0; 16 * 1024];
@@ -409,7 +419,12 @@ async fn read_output(
                     out = None;
                 } else if let Some(pieces) = &mut pieces {
                     if !pieces.feed(chunk, |is_err, part| said.take(is_err, part)) {
-                        return (None, LOST.into());
+                        if said.code.is_none() {
+                            return Err(LOST.into());
+                        }
+                        // How the script ended came whole, and that stays so.
+                        (said.line)("stdout", LOST_AFTER_END.as_bytes());
+                        break;
                     }
                 } else {
                     said.take(false, chunk);
@@ -434,7 +449,7 @@ async fn read_output(
     if err.is_none() {
         said.ends(true);
     }
-    (said.code, said.last_words)
+    Ok((said.code, said.last_words))
 }
 
 /// What a script has said until now, on either stream.
@@ -482,8 +497,14 @@ impl<L: FnMut(&'static str, &[u8])> Said<'_, L> {
     }
 }
 
-/// Why nothing more is taken from a VM of which a piece is missing.
-const LOST: &str = "a part of what the virtual machine said was lost on the way to this Mac";
+/// Why nothing more is taken from a VM of which a piece is missing. That is never the fault of
+/// the customer.
+pub(crate) const LOST: &str =
+    "a part of what the virtual machine said was lost on the way to this Mac";
+
+/// A line for the log, when that happens to what something says that the script has left behind.
+const LOST_AFTER_END: &str =
+    "[iogrid] a part of what came after the end of the build was lost on the way to this Mac";
 
 /// Takes apart what `flow.pl` has made of the two streams of its command: pieces with a
 /// head, which has the stream, the length and a sum over all until there.
@@ -504,7 +525,7 @@ impl Pieces {
         {
             let length = u32::from_be_bytes([*l0, *l1, *l2, *l3]);
             let size = length as usize;
-            if !matches!(kind, b'o' | b'e') || size > PIECE {
+            if !matches!(kind, b'o' | b'e' | b'-') || size > PIECE {
                 return false;
             }
             let Some(bytes) = rest.get(..size) else {
@@ -515,7 +536,9 @@ impl Pieces {
             if self.sum != u32::from_be_bytes(*sum) {
                 return false;
             }
-            piece(*kind == b'e', bytes);
+            if *kind != b'-' {
+                piece(*kind == b'e', bytes);
+            }
             start += 9 + size;
         }
         self.rest.drain(..start);
@@ -703,24 +726,101 @@ mod tests {
         assert_eq!(taken(&[b"Error: something else"]), (false, String::new()));
     }
 
-    // The shell of a machine may greet before it reads, and a script may be long.
-    #[tokio::test]
-    async fn neither_side_waits_for_the_other() {
+    // What comes at last when no answer comes: nothing for anybody, but it fills what is missing.
+    #[test]
+    fn a_piece_for_the_sum_alone_shows_what_is_missing() {
+        let sent = pieces(&[(b'o', b"one"), (b'-', &[0; PIECE]), (b'e', b"two")]);
+        assert_eq!(taken(&[&sent.concat()]), (true, "o:one e:two ".into()));
+        assert_eq!(taken(&[&sent[1]]), (false, String::new()));
+        for here in 1..sent[0].len() {
+            let seen = taken(&[&sent[0][..here], &sent[1]]);
+            assert!(!seen.0, "only {here} bytes have come, and nobody sees it");
+        }
+    }
+
+    /// `flow.pl` as in a VM, with a command of bash. A build host is not ended with it.
+    fn flow(command: &str) -> Child {
         let mut perl = Command::new("/usr/bin/perl");
         perl.args(["-e", FLOW, &ON_THE_WAY.to_string(), &ANSWERED.to_string()]);
-        perl.args(["/bin/bash", "-c", "seq 1 100000; wc -c; echo end 0; exit 3"]);
+        perl.args([ASKS_AFTER, "/bin/bash", "-c", command]);
         perl.stdin(Stdio::piped()).stdout(Stdio::piped());
-        let mut perl = spawn(perl.stderr(Stdio::piped())).unwrap();
+        perl.stderr(Stdio::piped()).process_group(0);
+        spawn(&mut perl).unwrap()
+    }
+
+    // A Mac that sends a file on answers late. It is asked each time that nothing more may leave, and gets
+    // every byte and the code all the same. A command that only says nothing is not asked for.
+    #[tokio::test]
+    async fn a_slow_mac_is_asked_and_gets_every_byte() {
+        let mut perl = flow("sleep 1.6; seq 1 40000; seq 1 40000; exit 3");
+        let (mut stdin, mut stdout) = (perl.stdin.take().unwrap(), perl.stdout.take().unwrap());
+        stdin.write_all(&[0]).await.unwrap();
+        let (mut all, mut kinds, mut chunk) = (Vec::new(), Vec::new(), vec![0; 65536]);
+        let (mut at, mut answered) = (0, 0);
+        loop {
+            let n = tokio::time::timeout(Duration::from_secs(10), stdout.read(&mut chunk)).await;
+            let n = n.expect("it stands still").unwrap();
+            if n == 0 {
+                break;
+            }
+            all.extend_from_slice(&chunk[..n]);
+            while let Some(&[kind, l0, l1, l2, l3]) = all[at..].first_chunk::<5>() {
+                let next = at + 9 + u32::from_be_bytes([l0, l1, l2, l3]) as usize;
+                if next > all.len() {
+                    break;
+                }
+                at = next;
+                kinds.push(kind);
+                if kind == b'-' {
+                    let now = all.len() / ANSWERED;
+                    let answers = vec![b'+'; now - answered];
+                    stdin.write_all(&answers).await.unwrap();
+                    answered = now;
+                }
+            }
+        }
+        assert_eq!(kinds[0], b'o');
+        assert!(kinds.iter().filter(|k| **k == b'-').count() >= 3);
+        let mut said = 0;
+        assert!(Pieces::default().feed(&all, |_, part| said += part.len()));
+        assert_eq!(said, 457_788);
+        assert_eq!(perl.wait().await.unwrap().code(), Some(3));
+    }
+
+    // `trap` and `kill 0` are how some builds end what they have started.
+    #[tokio::test]
+    async fn a_command_that_ends_its_group_is_still_heard() {
+        let mut perl = flow("trap 'echo heard; echo end 4; exit 4' INT; kill -INT 0; sleep 5");
         let stdin = perl.stdin.take();
-        let script = "x".repeat(1_000_000);
-        let (came, coming) = mpsc::unbounded_channel();
-        let came = |n| came.send(n).unwrap();
+        let (came, coming) = watch::channel(0);
+        let came = |n| came.send_modify(|all| *all += n);
         let mut seen = Vec::new();
         let line = |_: &'static str, l: &[u8]| seen.push(String::from_utf8_lossy(l).into_owned());
         let masker = Masker::default();
         tokio::select! {
             said = read_output(&mut perl, true, "end", &masker, came, line) => {
-                assert_eq!(said, (Some(0), String::new()));
+                assert_eq!(said, Ok((Some(4), String::new())));
+            }
+            never = feed(stdin, "", coming) => match never {},
+        }
+        assert_eq!(perl.wait().await.unwrap().code(), Some(4));
+        assert_eq!(seen, ["heard"]);
+    }
+
+    // The shell of a machine may greet before it reads, and a script may be long.
+    #[tokio::test]
+    async fn neither_side_waits_for_the_other() {
+        let mut perl = flow("seq 1 100000; wc -c; echo end 0; exit 3");
+        let stdin = perl.stdin.take();
+        let script = "x".repeat(1_000_000);
+        let (came, coming) = watch::channel(0);
+        let came = |n| came.send_modify(|all| *all += n);
+        let mut seen = Vec::new();
+        let line = |_: &'static str, l: &[u8]| seen.push(String::from_utf8_lossy(l).into_owned());
+        let masker = Masker::default();
+        tokio::select! {
+            said = read_output(&mut perl, true, "end", &masker, came, line) => {
+                assert_eq!(said, Ok((Some(0), String::new())));
             }
             never = feed(stdin, &script, coming) => match never {},
             () = tokio::time::sleep(Duration::from_secs(20)) => panic!("both wait"),
@@ -735,12 +835,17 @@ mod tests {
         let mut cat = Command::new("/bin/cat");
         let mut cat = spawn(cat.stdin(Stdio::piped()).stdout(Stdio::piped())).unwrap();
         let mut out = cat.stdout.take().unwrap();
-        let (came, coming) = mpsc::unbounded_channel();
-        for _ in 0..10 {
-            came.send(10_000).unwrap();
-        }
+        let (came, coming) = watch::channel(0);
+        let comes = async {
+            for _ in 0..10 {
+                came.send_modify(|all| *all += 10_000);
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            std::future::pending().await
+        };
         let mut heard = [0; 8];
         tokio::select! {
+            () = comes => {}
             read = out.read_exact(&mut heard) => assert_eq!(read.unwrap(), 8),
             never = feed(cat.stdin.take(), "x", coming) => match never {},
             () = tokio::time::sleep(Duration::from_secs(10)) => {}
@@ -835,14 +940,15 @@ mod tests {
                 .await
                 .unwrap();
         }
-        let mut stream = place.read("source.tar.gz", Arc::default()).unwrap();
+        let size = data.len() as u64;
+        let mut stream = place.read("source.tar.gz", size, Arc::default()).unwrap();
         let mut back = Vec::new();
         while let Some(chunk) = stream.recv().await {
             back.extend_from_slice(&chunk.unwrap());
         }
         assert!(back == data);
         // A missing file is an error, not an empty one.
-        let mut stream = place.read("result", Arc::default()).unwrap();
+        let mut stream = place.read("result", 0, Arc::default()).unwrap();
         assert!(stream.recv().await.unwrap().is_err());
     }
 }

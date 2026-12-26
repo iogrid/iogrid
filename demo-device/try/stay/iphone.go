@@ -34,6 +34,7 @@ type iPhone struct {
 	now, name, data  string
 	home, shared, at string // the folders of the app, and what has come out of a package
 	shots            int
+	front            []string // what inFront has found, with its process and since when
 }
 
 func newIPhone(t *trial) phone { return &iPhone{t: t} }

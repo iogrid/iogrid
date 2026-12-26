@@ -97,6 +97,13 @@ type trial struct {
 	env           []string // more for the device
 }
 
+// looks is for who reads the results of a bad case. Only an iPhone has more to say.
+func (t *trial) looks(name string) {
+	if p, ok := t.phone.(interface{ looks(string) }); ok {
+		p.looks(name)
+	}
+}
+
 func (t *trial) say(format string, args ...any) {
 	fmt.Printf("%4.0f s  %s\n", time.Since(t.begun).Seconds(), fmt.Sprintf(format, args...))
 }
@@ -309,6 +316,7 @@ func (v *visit) tap(n int) {
 	for !strings.Contains(v.says()+"\n", fmt.Sprintf("touch %d\n", v.has)) {
 		if time.Since(from) > 30*time.Second {
 			v.verdict(false, "the app has not got touch %d", v.has)
+			v.looks("a-touch-is-lost")
 			return
 		}
 		time.Sleep(20 * time.Millisecond)

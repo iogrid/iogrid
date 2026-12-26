@@ -53,28 +53,50 @@ func (p *iPhone) inFront() ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	front := map[int]string{}
+	front, since := map[int]string{}, map[int]string{}
 	for line := range strings.Lines(said) {
 		var one struct {
 			Message string `json:"eventMessage"`
+			Time    string `json:"timestamp"`
 		}
 		_ = json.Unmarshal([]byte(line), &one) // some lines are no JSON
 		if m := itsState.FindStringSubmatch(one.Message); m != nil {
 			pid, _ := strconv.Atoi(m[2])
 			delete(front, pid)
 			if m[4] == "Foreground" && m[1] != "com.apple.springboard" {
-				front[pid] = m[1]
+				front[pid], since[pid] = m[1], one.Time
 			}
 		}
 	}
 	var all []string
+	p.front = nil
 	for pid, name := range front {
-		if syscall.Kill(pid, 0) == nil {
+		if syscall.Kill(pid, 0) == nil && !(strings.HasPrefix(name, "com.apple.") && neverShown(pid)) {
 			all = append(all, name)
+			p.front = append(p.front, fmt.Sprintf("%s, process %d, since %s", name, pid, since[pid]))
 		}
 	}
 	slices.Sort(all)
 	return all, nil
+}
+
+// neverShown: iOS says of the one that draws the widgets too that it is in the foreground. What it never shows to a person has a word for that
+// beside the program.
+func neverShown(pid int) bool {
+	at, err := command.Run(context.Background(), 10*time.Second, "", "ps", "-ww", "-o", "comm=", "-p", strconv.Itoa(pid))
+	if err != nil {
+		return false
+	}
+	info := filepath.Join(filepath.Dir(strings.TrimSpace(at)), "Info.plist")
+	tags, err := command.Run(context.Background(), 10*time.Second, "", "plutil", "-extract", "SBAppTags", "json", "-o", "-", info)
+	return err == nil && strings.Contains(tags, `"hidden"`)
+}
+
+// looks says what is on the glass when a case is bad, and takes a picture of it.
+func (p *iPhone) looks(name string) {
+	p.shot(name) // first: iOS's log takes a second or more
+	_, err := p.inFront()
+	p.t.say("it is %s; in front, by iOS's log: %q %v", time.Now().Format("15:04:05"), p.front, err)
 }
 
 func (p *iPhone) atHome() bool {
