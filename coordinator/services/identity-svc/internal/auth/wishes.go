@@ -14,7 +14,7 @@ const WantsIn = "invitation"
 
 var (
 	notOpenYet = []string{"vpn", "small", "box", "gpu", "home"}
-	bringsHim  = []string{"phone", "mac", "both", "vpn"}
+	bringsHim  = []string{"", "phone", "mac", "both", "vpn"} // the first: he has not said
 )
 
 // The limits of the wishes. Those of a caller are the ones of the links.

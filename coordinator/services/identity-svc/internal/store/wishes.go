@@ -23,12 +23,12 @@ type Wish struct {
 }
 
 // AddWish writes a wish down once: whoever asks again keeps his place, and only what he
-// wants is written anew. The limit counts for everybody, also for who has a row already:
+// wants is written anew, when he says it. The limit counts for everybody, also for who has a row already:
 // so nobody learns from the answer whether there is one.
 func (s *Store) AddWish(ctx context.Context, w Wish, inAnHour int) error {
 	tag, err := s.Pool.Exec(ctx, `INSERT INTO wishes (address, what, wants)
 		SELECT $1, $2, $3 WHERE (SELECT count(*) FROM wishes WHERE asked_at > now() - interval '1 hour') < $4
-		ON CONFLICT (address, what) DO UPDATE SET wants = EXCLUDED.wants`, w.Address, w.What, w.Wants, inAnHour)
+		ON CONFLICT (address, what) DO UPDATE SET wants = COALESCE(NULLIF(EXCLUDED.wants, ''), wishes.wants)`, w.Address, w.What, w.Wants, inAnHour)
 	if err == nil && tag.RowsAffected() == 0 {
 		return ErrTooManyWishes
 	}

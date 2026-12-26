@@ -71,9 +71,8 @@ func TestWishes(t *testing.T) {
 	is("nobody has asked")
 	for name, body := range map[string]string{
 		"nothing": "", "no address": wish("nobody", "invitation", "phone"), "no wish": wish(eve, "", ""),
-		"an invitation for nothing": wish(eve, "invitation", ""), "for something else": wish(eve, "invitation", "gold"),
-		"a thing that nobody makes": wish(eve, "gold", ""), "a thing with an answer": wish(eve, "vpn", "phone"),
-		"two addresses": wish("eve@example.org,ann@example.org", "vpn", ""),
+		"an invitation for something else": wish(eve, "invitation", "gold"), "a thing that nobody makes": wish(eve, "gold", ""),
+		"a thing with an answer": wish(eve, "vpn", "phone"), "two addresses": wish("eve@example.org,ann@example.org", "vpn", ""),
 	} {
 		step(name, "POST", "/wishes", body, 400)
 	}
@@ -83,6 +82,7 @@ func TestWishes(t *testing.T) {
 	var first string
 	for i, body := range []string{
 		wish(ann, "vpn", ""), wish(eve, "vpn", ""), wish(eve, "invitation", "phone"), wish("Eve@Example.org", "invitation", "both"),
+		wish(eve, "invitation", ""), // at the door, where nobody asks what for: the last word stays
 	} {
 		answer := step("a wish", "POST", "/wishes", body, 202)
 		if i == 0 {

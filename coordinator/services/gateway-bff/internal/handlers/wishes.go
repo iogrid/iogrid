@@ -19,7 +19,7 @@ type wish struct {
 // Ask is somebody who wants an invitation. The answer is the same for every address, and nothing
 // is mailed to it: a person reads the list and writes.
 //
-//	POST /api/v1/ask {"mail":"…", "wants":"phone"|"mac"|"both"|"vpn"}
+//	POST /api/v1/ask {"mail":"…", "wants":"phone"|"mac"|"both"|"vpn" or nothing}
 //	202 for whomever; 400 this is not one address, or no such wish; 429 too many were asked for
 func (a *API) Ask(w http.ResponseWriter, r *http.Request) {
 	var in struct {

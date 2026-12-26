@@ -30,7 +30,7 @@ type aboutWishes struct {
 // opens. Nothing is mailed, and the answer is the same for every address.
 //
 //	POST /internal/v1/wishes, with the X-Forwarded-For of the person's request
-//	{"mail":"…", "what":"invitation", "wants":"phone"|"mac"|"both"|"vpn"}
+//	{"mail":"…", "what":"invitation", "wants":"phone"|"mac"|"both"|"vpn" or nothing}
 //	{"mail":"…", "what":"vpn"|"small"|"box"|"gpu"|"home"}
 //	202 for whomever; 400 this is not one address, or no such wish; 429 too many were left
 func (a *API) InternalWish(serviceToken string, callers *workload.Receiver) http.HandlerFunc {

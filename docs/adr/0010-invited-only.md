@@ -140,8 +140,11 @@ A code is a one-time password that is bound to the browser that asked for it:
 
 ## Asking for an invitation
 
-Who has none leaves his address, and what he wants, at `/ask`; at a thing that is not open yet
-everybody can leave it to hear of the day. `identity-svc` keeps one row for each address and wish
+There is one door. While ioGrid is closed, whoever types an address at `/in` or `/ask` asks for a
+code and for an invitation in one step, and reads the same: "If you are invited, a code is in your
+mail. If not, you are on the list now." So nobody who has no invitation waits for a mail that never
+comes, and nobody learns who has one. At a thing that is not open yet everybody can leave an address
+to hear of the day. `identity-svc` keeps one row for each address and wish
 in `wishes`, next to the list of the invited, and the operators read it in the console.
 
 - **An address there proves nothing.** Anybody can type any address. So nothing is mailed because

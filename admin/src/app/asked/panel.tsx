@@ -30,6 +30,7 @@ interface Person {
 const PATH = "/api/v1/admin/wishes";
 
 const WANTS: Record<string, string> = {
+  "": "an invitation",
   phone: "an invitation: a phone",
   mac: "an invitation: his Mac",
   both: "an invitation: a phone and his Mac",

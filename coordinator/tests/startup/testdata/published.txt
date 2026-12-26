@@ -136,7 +136,7 @@ gateway-bff GET /api/v1/provide/earnings/wallet/connect/{id} fault
 gateway-bff POST /api/v1/provide/earnings/wallet/connect/{id} fault {}
 gateway-bff DELETE /api/v1/provide/earnings/wallet/connect/{id} fault
 gateway-bff POST /api/v1/ask fault {"mail":"a@example.org","wants":"phone"}
-gateway-bff POST /api/v1/tell-me fault {"what":"vpn","mail":"a@example.org"}
+gateway-bff POST /api/v1/tell-me fault {"what":"vpn","mail":"b@example.org"}
 gateway-bff POST /api/v1/wallet-proofs fault {"ask":"0123456789abcdefghijABCDEFGHIJ01","network":"devnet","address":"a","message":"m","signature":"s"}
 gateway-bff GET /api/v1/provide/payout-method fault
 gateway-bff PUT /api/v1/provide/payout-method fault {"kind":"PAYOUT_METHOD_KIND_FREE_VPN"}
