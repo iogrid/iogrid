@@ -1,0 +1,37 @@
+import type { Metadata, Viewport } from "next";
+import { notFound } from "next/navigation";
+
+import { VisitorPage } from "@/components/visitor-page";
+import { buildUrl } from "@/lib/hosts";
+
+import { OwnPhone } from "./own-phone";
+
+export const metadata: Metadata = {
+  title: "Your phone",
+  robots: { index: false, follow: false },
+  referrer: "no-referrer",
+  appleWebApp: { capable: true, title: "My phone", statusBarStyle: "black-translucent" },
+  other: { "apple-mobile-web-app-capable": "yes" },
+};
+
+/** As for a demo: also behind the notch and the bar at the bottom. */
+export const viewport: Viewport = { width: "device-width", initialScale: 1, viewportFit: "cover" };
+
+interface Props {
+  params: Promise<{ id: string }>;
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}
+
+/**
+ * /phone/<id>?workspace=<id>: one phone of a customer (ADR 0008), for whoever is signed in
+ * (src/middleware.ts). It is outside of /customer, whose frame has no place around a phone.
+ */
+export default async function PhonePage({ params, searchParams }: Props) {
+  const [{ id }, { workspace }] = await Promise.all([params, searchParams]);
+  if (!/^[0-9a-f]{32}$/.test(id)) notFound();
+  return (
+    <VisitorPage>
+      <OwnPhone buildUrl={buildUrl()} id={id} workspace={typeof workspace === "string" ? workspace : ""} />
+    </VisitorPage>
+  );
+}

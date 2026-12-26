@@ -568,6 +568,14 @@ func (l *Ledger) Account(ctx context.Context, workspace uuid.UUID) (Account, err
 	return a, err
 }
 
+// MinutePrices returns what a minute costs, by the platform of the build.
+func (l *Ledger) MinutePrices(ctx context.Context) (ios, android int64, err error) {
+	err = l.pool.QueryRow(ctx, `
+		SELECT COALESCE(max(amount) FILTER (WHERE item = $1), 0), COALESCE(max(amount) FILTER (WHERE item = $2), 0)
+		  FROM price`, minuteOf["ios"], minuteOf["android"]).Scan(&ios, &android)
+	return ios, android, err
+}
+
 // Accounts returns the frozen workspaces, then the 200 that changed last.
 func (l *Ledger) Accounts(ctx context.Context) ([]Account, error) {
 	rows, err := l.pool.Query(ctx, `

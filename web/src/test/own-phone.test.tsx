@@ -1,0 +1,223 @@
+/** The page of one phone for its owner, with a made-up service. From the start on it is the page of a demo (demo-page.test.tsx). */
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import "@testing-library/jest-dom/vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { OwnPhone } from "@/app/phone/[id]/own-phone";
+import type { ToServer } from "@/lib/demo/protocol";
+
+const ID = "a".repeat(32);
+const WORKSPACE = "18c9fd5d-0000-4000-8000-000000000001";
+const PLACE = `/api/v1/customer/phones/${ID}`;
+const demo = { state: "starting", app: "Shop", platform: "android", waited_seconds: 1 };
+
+class Socket {
+  static all: Socket[] = [];
+  static readonly OPEN = 1;
+  readyState = 1;
+  bufferedAmount = 0;
+  sent: ToServer[] = [];
+  onopen?: () => void;
+  onmessage?: (e: { data: string | ArrayBuffer }) => void;
+  onclose?: (e: { code: number }) => void;
+  constructor(readonly url: string) {
+    Socket.all.push(this);
+  }
+  send(m: string) {
+    this.sent.push(JSON.parse(m) as ToServer);
+  }
+  close() {}
+}
+
+let state: "paused" | "running";
+let refused: Record<string, [number, string]>;
+const fetched = vi.fn(async (url: string, init: RequestInit = {}) => {
+  const { pathname, searchParams } = new URL(url, "http://localhost");
+  expect(searchParams.get("workspace_id")).toBe(WORKSPACE);
+  const call = `${init.method ?? "GET"} ${pathname.replace(PLACE, "") || "/"}`;
+  const no = refused[call];
+  if (no) return Response.json({ error: no[1] }, { status: no[0] });
+  if (call === "POST /open") return Response.json({ id: "d1", viewer_key: "k".repeat(43), ...demo }, { status: state === "running" ? 200 : 201 });
+  return Response.json({ id: ID, name: "For Ada", app: "Shop", platform: "android", stays: true, state });
+});
+const opened = () => fetched.mock.calls.filter(([, init]) => init?.method === "POST").length;
+
+const say = (m: object) => act(async () => Socket.all.at(-1)!.onmessage!({ data: JSON.stringify(m) }));
+const show = async () => {
+  render(<OwnPhone buildUrl="https://build.example" id={ID} workspace={WORKSPACE} />);
+  await act(async () => {});
+};
+const press = async (name: string) => {
+  await act(async () => {
+    const button = screen.getByRole("button", { name });
+    button.focus();
+    fireEvent.click(button);
+  });
+};
+/** He has pressed "Open" on the page with all phones. */
+const begins = () => sessionStorage.setItem("iogrid-phone-begins", ID);
+const picture = async () => {
+  await say({ t: "demo", ...demo, state: "running" });
+  await say({ t: "hello", width: 200, height: 400, codec: "jpeg", device: "Android phone", platform: "android" });
+  const data = Uint8Array.from({ length: 20 }, (_, i) => (i === 0 ? 2 : i === 1 ? 1 : 0)).buffer;
+  await act(async () => Socket.all.at(-1)!.onmessage!({ data }));
+};
+const closed = vi.fn();
+
+beforeEach(() => {
+  sessionStorage.clear();
+  localStorage.clear();
+  window.name = "";
+  state = "paused";
+  refused = {};
+  Socket.all = [];
+  fetched.mockClear();
+  closed.mockClear();
+  vi.stubGlobal("fetch", fetched);
+  vi.stubGlobal("WebSocket", Socket);
+  vi.stubGlobal("close", closed);
+  vi.stubGlobal("matchMedia", () => ({ matches: false }));
+  vi.stubGlobal("createImageBitmap", async () => ({ close() {} }));
+  vi.stubGlobal("resizeTo", vi.fn());
+  vi.stubGlobal("moveTo", vi.fn());
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+  vi.spyOn(HTMLCanvasElement.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 200, 400));
+  Object.assign(HTMLElement.prototype, { setPointerCapture() {} });
+  Object.assign(HTMLDialogElement.prototype, {
+    showModal(this: HTMLDialogElement) {
+      this.open = true;
+    },
+    close(this: HTMLDialogElement) {
+      this.open = false;
+      this.dispatchEvent(new Event("close"));
+    },
+  });
+});
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+describe("the page of a phone", () => {
+  it("opens it at once for whoever has just pressed Open, and only once", async () => {
+    begins();
+    await show();
+    expect(opened()).toBe(1);
+    expect(Socket.all.map((s) => s.url)).toEqual(["wss://build.example/v1/demos/d1/view"]);
+    expect(sessionStorage.getItem("iogrid-phone-begins")).toBeNull();
+  });
+
+  it("spends nothing for whoever only has its address", async () => {
+    await show();
+    expect(screen.getByRole("heading", { name: "For Ada" })).toBeVisible();
+    expect(screen.getByText("It uses tokens by the minute, until you pause it.")).toBeVisible();
+    expect(opened()).toBe(0);
+    await press("Open");
+    expect(opened()).toBe(1);
+    expect(Socket.all).toHaveLength(1);
+  });
+
+  it("does not take the mark of another phone for its own", async () => {
+    sessionStorage.setItem("iogrid-phone-begins", "b".repeat(32));
+    await show();
+    expect(opened()).toBe(0);
+  });
+
+  it("goes back to a phone that runs, after it was loaded again", async () => {
+    state = "running";
+    await show();
+    await waitFor(() => expect(Socket.all).toHaveLength(1));
+  });
+
+  it("speaks to its owner, and never of a demo", async () => {
+    begins();
+    await show();
+    const all = [document.body.textContent, document.title];
+    expect(screen.getByRole("progressbar", { name: "Start of the phone" })).toBeVisible();
+    await press("Stop waiting");
+    all.push(document.body.textContent);
+    await press("Keep going");
+    await picture();
+    await press("Menu");
+    all.push(document.body.textContent, document.title);
+    expect(screen.getByText("If you only close this page, the phone goes on, and goes on using tokens.")).toBeInTheDocument();
+    await say({ t: "warning", reason: "no_credit", seconds: 300 });
+    expect(screen.getByText(/your tokens are nearly used up/)).toBeInTheDocument();
+    all.push(document.body.textContent);
+    expect(all.join(" ")).not.toMatch(/demo|maker|visitor|deleted/i);
+  });
+
+  it("is paused only after a question, and says that it is", async () => {
+    begins();
+    await show();
+    await act(async () => Socket.all[0]!.onopen!());
+    await picture();
+    await press("Menu");
+    await press("Pause the phone");
+    expect(screen.getByRole("heading", { name: "Pause the phone?" })).toBeInTheDocument();
+    const said = Socket.all[0]!.sent.map((m) => m.t);
+    expect(said).not.toContain("end");
+    await press("Pause it");
+    expect(Socket.all[0]!.sent.at(-1)).toEqual({ t: "end" });
+    await say({ t: "demo", ...demo, state: "ended", reason: "ended_by_visitor" });
+    expect(screen.getByRole("heading", { name: "Your phone is paused." })).toHaveFocus();
+    expect(screen.getByRole("link", { name: "All my phones" })).toHaveAttribute("href", `/customer/phones?workspace=${WORKSPACE}`);
+    expect(closed).not.toHaveBeenCalled();
+    await press("Open again");
+    expect(opened()).toBe(2);
+  });
+
+  it("closes its own window when it is paused, also from the page with all phones", async () => {
+    window.name = `iogrid-phone-${ID}`;
+    begins();
+    await show();
+    await picture();
+    await say({ t: "demo", ...demo, state: "ended", reason: "paused" });
+    expect(closed).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ["no_credit", "Your tokens are used up.", true],
+    ["device_lost", "The Mac stopped responding.", false],
+    ["start_failed", "The app did not start.", false],
+    ["no_machine", "No Mac was free.", false],
+    ["a_new_word", "Your phone has stopped.", false],
+  ])("says why it has stopped: %s", async (reason, title, buys) => {
+    window.name = `iogrid-phone-${ID}`;
+    begins();
+    await show();
+    await say({ t: "demo", ...demo, state: "ended", reason });
+    expect(screen.getByRole("heading", { name: title })).toHaveFocus();
+    expect(closed, "he has to read it").not.toHaveBeenCalled();
+    const link = screen.queryByRole("link", { name: "Buy tokens" });
+    if (buys) expect(link).toHaveAttribute("href", `/customer/billing?workspace=${WORKSPACE}`);
+    else expect(link).toBeNull();
+    expect(screen.getByRole("button", { name: "Open again" })).toBeEnabled();
+    await press("Close this window");
+    expect(closed).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    [404, "not_found", "This phone does not exist any more.", false],
+    [409, "phone_deleted", "This phone is deleted. Bring it back first.", false],
+    [503, "busy", "Too much is going on at the moment. Please try again in a minute.", true],
+  ])("says why it does not open: %i %s", async (status, code, text, again) => {
+    refused["POST /open"] = [status, code];
+    begins();
+    await show();
+    expect(screen.getByRole("heading", { name: "The phone does not open." })).toHaveFocus();
+    expect(screen.getByText(text)).toBeVisible();
+    expect(screen.queryAllByRole("button", { name: "Open again" })).toHaveLength(again ? 1 : 0);
+  });
+
+  it("says when somebody else's window has taken it, and takes it back", async () => {
+    begins();
+    await show();
+    await act(async () => Socket.all[0]!.onclose!({ code: 4409 }));
+    expect(screen.getByRole("heading", { name: "This phone is open in another tab or window." })).toBeVisible();
+    await press("Use it here");
+    expect(Socket.all).toHaveLength(2);
+    expect(opened(), "it is the same opening").toBe(1);
+  });
+});

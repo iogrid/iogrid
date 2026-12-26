@@ -1,0 +1,259 @@
+import { ApiError, browserApi } from "@/lib/api";
+import { isPhone } from "@/lib/demo/calls";
+import type { DemoState } from "@/lib/demo/protocol";
+import type { Voice } from "@/lib/demo/voice";
+import { VISITOR } from "@/lib/demo/voice";
+import type { Words } from "@/lib/demo/words";
+import type { Platform } from "@/lib/platform";
+
+/** The phones in the browser that belong to a workspace (docs/adr/0008-phones-that-stay.md). */
+
+export interface Phone {
+  id: string;
+  name: string;
+  app: string;
+  platform: Platform;
+  /** False: it is gone after it was open once. */
+  stays: boolean;
+  state: "paused" | "running" | "deleted";
+  /** While it runs. */
+  opening?: DemoState & { number: number; picture_at?: string };
+  /** How it was closed the last time. */
+  last?: { at: string; reason: string };
+  /** A deleted one can be brought back until then. */
+  gone_at?: string;
+}
+
+/** What a phone can be made with. */
+export interface PhoneApp {
+  build_id: string;
+  artifact: string;
+  platform: Platform;
+  git_ref?: string;
+  /** From somebody's own device. */
+  sent?: boolean;
+  built_at: string;
+}
+
+/** Amounts are whole numbers of 0.000000001 GRID in a string (grid.ts). */
+export interface PhoneCredit {
+  balance: string;
+  /** What something new can use. */
+  available: string;
+  frozen: boolean;
+  prices_per_minute: Partial<Record<Platform, string>>;
+}
+
+export interface Phones {
+  phones: Phone[];
+  platforms: Platform[];
+  /** Not there while nobody can say it. */
+  credit?: PhoneCredit;
+}
+
+const PLACE = "/api/v1/customer/phones";
+const of = (workspace: string, rest = "") => `${PLACE}${rest}?${new URLSearchParams({ workspace_id: workspace })}`;
+
+const api = () => browserApi();
+export const listPhones = (workspace: string) => api().get<Phones>(of(workspace));
+export const onePhone = (workspace: string, id: string) => api().get<Phone>(of(workspace, `/${id}`));
+export const listApps = (workspace: string) => api().get<{ apps: PhoneApp[]; most_bytes: number }>(of(workspace, "/apps"));
+export const makePhone = (workspace: string, what: { build_id: string; artifact: string; name: string; temporary: boolean }) =>
+  api().post<Phone>(PLACE, { workspace_id: workspace, ...what });
+export const renamePhone = (workspace: string, id: string, name: string) => api().patch<Phone>(of(workspace, `/${id}`), { name });
+export const deletePhone = (workspace: string, id: string) => api().del<void>(of(workspace, `/${id}`));
+export const pausePhone = (workspace: string, id: string) => api().post<void>(of(workspace, `/${id}/pause`));
+export const bringBack = (workspace: string, id: string) => api().post<Phone>(of(workspace, `/${id}/bring-back`));
+/** Opens the phone, or says how to get to the one that is open. */
+export const openPhone = (workspace: string, id: string) =>
+  api().post<DemoState & { id: string; viewer_key: string }>(of(workspace, `/${id}/open`));
+
+// ---- an app from this device ----------------------------------------------
+
+export interface Sent {
+  build_id: string;
+  artifact: string;
+}
+
+/**
+ * Sends a file straight to the service that keeps it. The permit is for this one file, and `share`
+ * hears how much of it has arrived there, from 0 to 1. After 1 the service still looks into it.
+ */
+export async function sendApp(workspace: string, file: File, share: (n: number) => void, stop: AbortSignal): Promise<Sent> {
+  const { url, permit } = await api().post<{ url: string; permit: string }>(`${PLACE}/apps`, {
+    workspace_id: workspace,
+    file_name: file.name,
+    bytes: file.size,
+  });
+  return new Promise((done, fails) => {
+    if (stop.aborted) return fails(new ApiError(0, "stopped", "stopped"));
+    // Not `fetch`: no browser says there how much of a body is on its way.
+    const x = new XMLHttpRequest();
+    x.open("PUT", url);
+    x.setRequestHeader("Authorization", `Bearer ${permit}`);
+    x.setRequestHeader("Content-Type", "application/octet-stream");
+    x.responseType = "json";
+    x.upload.onprogress = (e) => share(e.lengthComputable && e.total ? e.loaded / e.total : 0);
+    x.onload = () => {
+      const said = (x.response ?? {}) as Partial<Sent> & { error?: string };
+      if (x.status === 201 && said.build_id && said.artifact) done({ build_id: said.build_id, artifact: said.artifact });
+      else fails(new ApiError(x.status, said.error ?? "failed", ""));
+    };
+    // The browser says no more than that: the connection, or a file that has changed or gone meanwhile.
+    x.onerror = () => fails(new ApiError(0, "transfer_broke_off", ""));
+    x.onabort = () => fails(new ApiError(0, "stopped", ""));
+    stop.addEventListener("abort", () => x.abort());
+    x.send(file);
+  });
+}
+
+// ---- words ----------------------------------------------------------------
+
+/** For each no of the service one sentence that says what to do. */
+const REFUSED: Record<string, string> = {
+  wrong_file: "Choose an Android app (a file that ends with .apk), or an iPhone app for the simulator (.zip).",
+  app_is_bundle: "This file (.aab) is for the Play Store. A phone in the browser needs the .apk.",
+  app_for_real_iphone: "This package is for real iPhones. A phone in the browser needs the simulator version.",
+  no_app: "We found no app in this file. For Android it is the whole .apk. For an iPhone it is a .zip that holds the app for the simulator, such as Shop.app.",
+  package_not_an_app: "We found no app in this file. For Android it is the whole .apk. For an iPhone it is a .zip that holds the app for the simulator, such as Shop.app.",
+  package_damaged: "This file is damaged. Build or download it again.",
+  package_ambiguous: "This file is packed in a way that can be read in two ways. Pack it again.",
+  package_unsafe_path: "This file has entries that lead out of the app. Pack only the app itself.",
+  package_too_large: "This app is too large once it is unpacked.",
+  app_too_large: "This file is too large.",
+  app_wrong_processor: "This app does not fit the processor of our phones. Build it for arm64-v8a, or for all processors.",
+  app_needs_newer_android: "This app needs a newer Android than 14, which our phones have.",
+  too_much_stored: "Your workspace has no room for this file. Delete phones that you do not need, then try again.",
+  store_full: "We cannot keep files at the moment. Please try again later.",
+  store_unavailable: "We cannot keep files at the moment. Please try again later.",
+  too_large: "This file is too large.",
+  transfer_broke_off: "The connection broke while the file was on its way. Please try again.",
+  bad_permit: "That took too long, so we did not take the file. Please try again.",
+  iphone_not_open: "iPhones are not open for your workspace yet. Android phones are.",
+  android_not_open: "Android phones are switched off at the moment. An iPhone app for the simulator (.zip) works.",
+  switched_off: "Phones are switched off at the moment. Please try again later.",
+  phones_unavailable: "Phones are switched off at the moment. Please try again later.",
+  busy: "Too much is going on at the moment. Please try again in a minute.",
+  too_many_for_workspace: "Too many of your phones are open. Pause one first.",
+  too_many_phones: "You have too many phones. Delete one first.",
+  wrong_name: "A name has 1 to 60 characters.",
+  app_gone: "The app of this phone is not there any more. Make a new phone with it.",
+  phone_deleted: "This phone is deleted. Bring it back first.",
+  not_found: "This phone does not exist any more.",
+  unauthenticated: "You are signed out. Load this page again to sign in.",
+};
+
+const NO_ANSWER = "We could not reach our service. Check your connection, then try again.";
+const FAILED = "That did not work. Please try again in a minute.";
+
+export function why(e: unknown): string {
+  if (!(e instanceof ApiError)) return NO_ANSWER;
+  return REFUSED[e.code] ?? (e.status === 0 ? NO_ANSWER : FAILED);
+}
+export const wasStopped = (e: unknown) => e instanceof ApiError && e.code === "stopped";
+
+const say = (title: string, text: string, again = true): Words => ({ title, text, again });
+
+/** Said wherever somebody could think that his work is safe. It goes when a phone keeps its data. */
+export const NOT_KEPT = "What you do in a phone is not kept yet: each time you open it, its app starts fresh.";
+
+export const PAUSED = say("Your phone is paused.", `It uses no tokens now, and it is there when you want it again. ${NOT_KEPT}`);
+export const NO_TOKENS = say("Your tokens are used up.", "So your phone is paused. It is there again as soon as you have tokens.", false);
+
+/** For each reason with which a phone stops. */
+const STOPPED: Record<string, Words> = {
+  paused: PAUSED,
+  ended_by_visitor: PAUSED,
+  ended_by_maker: PAUSED,
+  no_credit: NO_TOKENS,
+  left: say("Your phone did not start.", "It was waiting for a Mac, and this page was gone for too long. Open it again, and stay on this page until the app is there."),
+  device_lost: say("The Mac stopped responding.", "We lost contact with the Mac that had your phone. That was not your fault. Please open it again."),
+  start_failed: say("The app did not start.", "It took too long for a picture to appear. You can open the phone again. If it keeps happening, the app may not work on this phone."),
+  no_machine: say("No Mac was free.", "All our Macs were busy for a long time. It cost you nothing. Please try again later."),
+  switched_off: say("Phones are switched off at the moment.", "Yours is paused. Please try again later."),
+};
+export const stopped = (reason = ""): Words =>
+  STOPPED[reason] ?? say("Your phone has stopped.", "Something went wrong on our side. Please open it again.");
+/** He knows it, or has done it himself. */
+export const isPause = (words: Words) => words === PAUSED;
+
+/** To the owner of a phone. */
+export const OWNER: Voice = {
+  ...VISITOR,
+  end: "Pause the phone",
+  question: { title: "Pause the phone?", text: `It uses no tokens then. ${NOT_KEPT}`, yes: "Pause it" },
+  untilWhen: (_, page) => `If you only close this ${page}, the phone goes on, and goes on using tokens.`,
+  start: "Start of the phone",
+  starts: "Your phone is starting",
+  looks: "We are looking for your phone.",
+  because: { no_credit: "your tokens are nearly used up" },
+  unheard: "Your phone is not paused yet: we do not reach our service. We are trying again. Leave this open until you read that it is paused.",
+  ended: ({ reason }) => stopped(reason),
+  unknown: PAUSED,
+};
+
+// ---- tokens ---------------------------------------------------------------
+
+const units = (s: string | undefined) => (s && /^-?\d+$/.test(s) ? BigInt(s) : 0n);
+
+/** Fewer minutes than this are little. */
+const LITTLE = 30n;
+
+/** What the tokens of a workspace are for a phone. Undefined: nobody can say it now. */
+export function lasts(credit: PhoneCredit | undefined, platform: Platform): { price: string; minutes: bigint; none: boolean; little: boolean } | undefined {
+  const price = units(credit?.prices_per_minute?.[platform]);
+  if (!credit || price <= 0n) return undefined;
+  const minutes = units(credit.balance) > 0n ? units(credit.balance) / price : 0n;
+  return { price: price.toString(), minutes, none: units(credit.available) < price, little: minutes < LITTLE };
+}
+
+export const billingOf = (workspace: string) => `/customer/billing?${new URLSearchParams({ workspace })}` as const;
+export const phonesOf = (workspace: string) => `/customer/phones?${new URLSearchParams({ workspace })}` as const;
+
+// ---- the phone's own page ---------------------------------------------------
+
+const BEGINS = "iogrid-phone-begins";
+
+/** The start of the name of a window with a phone: own-window.ts knows it by that. */
+const windowOf = (id: string) => `iogrid-phone-${id}`;
+const addressOf = (workspace: string, id: string) => `/phone/${id}?${new URLSearchParams({ workspace })}`;
+
+/** On its page, once: he has just pressed "Open". Whoever only has the address opens nothing by that. */
+export function takeBegins(id: string): boolean {
+  try {
+    const begins = sessionStorage.getItem(BEGINS) === id;
+    sessionStorage.removeItem(BEGINS);
+    return begins;
+  } catch {
+    return false;
+  }
+}
+
+/** Leads to the page of a phone, which opens it. Only in a click: on a computer it gets a window of its own. */
+export function goToPhone(workspace: string, id: string, runs: boolean, shape: (name: string) => Window | null): void {
+  const address = addressOf(workspace, id);
+  const mark = (there: Window) => {
+    try {
+      there.sessionStorage.setItem(BEGINS, id);
+    } catch {
+      // Then he presses "Open" there once more.
+    }
+  };
+  const own = isPhone() ? null : shape(windowOf(id));
+  if (!own || own.closed) {
+    mark(window);
+    window.location.assign(address);
+    return;
+  }
+  let there = "";
+  try {
+    there = own.location.pathname;
+  } catch {
+    // It has gone to another website.
+  }
+  if (!runs || there !== `/phone/${id}`) {
+    mark(own);
+    own.location.replace(address);
+  }
+  own.focus();
+}

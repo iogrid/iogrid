@@ -91,6 +91,7 @@
 //	                                empty keeps the in-memory store (unit
 //	                                tests / local dev).
 //	BUILD_GATEWAY_DEMOS, _DEMO_*    demos in the browser, see demos.go.
+//	BUILD_GATEWAY_PHONES_*          the phones in the browser that stay, see phones.go.
 package main
 
 import (
@@ -199,10 +200,11 @@ func main() {
 	startPurge(ctx, svc, installs, logger)
 
 	validator := buildValidator(logger)
+	callers := workload.NewReceiver(workload.BuildGateway, logger)
 
 	mount := server.New(server.Deps{
 		Service:       svc,
-		Callers:       workload.NewReceiver(workload.BuildGateway, logger),
+		Callers:       callers,
 		Validator:     validator,
 		DispatchToken: os.Getenv("BUILD_GATEWAY_DISPATCH_TOKEN"),
 		Logger:        logger,
@@ -211,13 +213,14 @@ func main() {
 		PublicBase:    publicBase(logger),
 		ServiceToken:  strings.TrimSpace(os.Getenv(svcauth.EnvVar)),
 	})
-	mountDemos := buildDemos(ctx, logger, pool, svc, validator)
+	mountDemos, demo := buildDemos(ctx, logger, pool, svc, validator)
+	mountPhones := buildPhones(ctx, logger, pool, svc, demo, callers)
 
 	err = sharedserver.Run(ctx, sharedserver.Options{
 		ServiceName: serviceName,
 		Logger:      logger,
 		Health:      hr,
-		Mount:       func(r chi.Router) { mountDemos(r); mount(r) },
+		Mount:       func(r chi.Router) { mountDemos(r); mountPhones(r); mount(r) },
 		// Files and the live log take longer than the limits for a plain request;
 		// internal/server sets its own.
 		LongLivedStreams: true,

@@ -28,8 +28,16 @@ const services = path.join(root, "coordinator/services");
 
 export type Stage = Awaited<ReturnType<typeof startStage>>;
 
+/** What is there already: a website, and what build-gateway has to know of the ledger. */
+interface Around {
+  site: string;
+  ledger: Record<string, string>;
+}
+
 /** `inner`: the direct way takes the addresses of this machine. Without it, it needs real STUN servers. */
 export const startStage = (settings: Record<string, string> = {}, inner = true) => onFreePorts(() => begin(settings, inner));
+/** Only the two services for phones, beside an installation that is there. */
+export const startPhones = (around: Around, settings: Record<string, string> = {}) => onFreePorts(() => begin(settings, true, around));
 
 /** This website as in its image. It takes `outside` for the address of the two services. */
 function website(port: number, tmp: string, outside: string) {
@@ -39,7 +47,7 @@ function website(port: number, tmp: string, outside: string) {
     HOSTNAME: "127.0.0.1",
     AUTH_URL: `http://localhost:${port}`,
     AUTH_TRUST_HOST: "true",
-    AUTH_SECRET: randomBytes(24).toString("hex"),
+    AUTH_SECRET: (process.env.AUTH_SECRET ??= randomBytes(24).toString("hex")), // a test that signs somebody in needs it too
     IOGRID_BUILD_URL: outside,
   }, "/healthz");
 }
@@ -61,7 +69,7 @@ export const startWebsite = (outside: string) =>
     return { site: `http://localhost:${port}`, log: () => web.log(), stop };
   });
 
-async function begin(settings: Record<string, string>, inner: boolean) {
+async function begin(settings: Record<string, string>, inner: boolean, around?: Around) {
   const s3 = process.env.BUILD_GATEWAY_TEST_S3_ENDPOINT;
   if (!s3) throw new Error("run this behind scripts/with-s3.sh");
   const tmp = mkdtempSync(path.join(tmpdir(), "demo-"));
@@ -100,20 +108,19 @@ async function begin(settings: Record<string, string>, inner: boolean) {
   db.pathname = "/journey_demo";
 
   const [builds, demos, pods, web, edge] = await Promise.all([freePort(), freePort(), freePort(), freePort(), freePort()]);
-  const site = `http://localhost:${web}`;
+  const site = around?.site ?? `http://localhost:${web}`;
   const outside = `http://127.0.0.1:${edge}`;
   const token = randomBytes(24).toString("hex");
   const dispatch = randomBytes(24).toString("hex");
   const apiKey = randomBytes(24).toString("hex");
-  const billing = await ledger(tmp, "journey_demo_billing", randomBytes(24).toString("hex"));
+  const billing = around ? undefined : await ledger(tmp, "journey_demo_billing", randomBytes(24).toString("hex"));
   const run = (name: string, port: number, env: Record<string, string>) =>
     new Service(name, port, { file: path.join(tmp, name), args: [], cwd: tmp }, { LISTEN_ADDR: `127.0.0.1:${port}`, DEMO_GATEWAY_TOKEN: token, ...env }, "/readyz");
   const all = {
-    billing: billing.service,
     // Without WORKLOADS_SVC_URL no Mac gets an order by itself: this test takes them.
     builds: run("build-gateway", builds, {
       DATABASE_URL: db.href,
-      ...billing.env,
+      ...(around?.ledger ?? billing!.env),
       BUILD_GATEWAY_STATIC_API_KEY: apiKey,
       BUILD_GATEWAY_DISPATCH_TOKEN: dispatch,
       BUILD_GATEWAY_SECRETS_KEY: randomBytes(32).toString("hex"),
@@ -137,7 +144,7 @@ async function begin(settings: Record<string, string>, inner: boolean) {
       BUILD_GATEWAY_URL: `http://127.0.0.1:${builds}`,
       DEMO_GATEWAY_ORIGINS: site,
     }),
-    web: website(web, tmp, outside),
+    ...(around ? {} : { billing: billing!.service, web: website(web, tmp, outside) }),
   };
   const front = await startEdge(edge, { builds, demos });
 
@@ -159,9 +166,9 @@ async function begin(settings: Record<string, string>, inner: boolean) {
     rmSync(tmp, { recursive: true, force: true });
   };
   try {
-    await billing.start();
+    await billing?.start();
     await all.builds.start();
-    await Promise.all([all.demos.start(), all.web.start()]);
+    await Promise.all([all.demos.start(), all.web?.start()]);
   } catch (err) {
     await stop();
     throw err;
@@ -176,6 +183,8 @@ async function begin(settings: Record<string, string>, inner: boolean) {
     asked: front.asked,
     /** What becomes of the visitors' connections: broken, or dead without a word to either end. */
     lines: front.lines,
+    /** The apps in it: as a build returns them. */
+    apps: { ios: results.ios.app, android: results.android.app },
     stop,
     log: () => Object.values(all).map((s) => `──── ${s.name}\n${s.log()}`).join("\n"),
 

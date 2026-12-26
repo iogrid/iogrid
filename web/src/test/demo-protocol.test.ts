@@ -302,7 +302,7 @@ describe("words", () => {
   const all = (pattern: RegExp) => [...go.matchAll(pattern)].map((m) => m[1]!);
 
   it("each reason of an end has its sentence", () => {
-    const reasons = all(/\bReason = "([a-z_]+)"/g);
+    const reasons = all(/\bReason = "([a-z_]+)"/g).filter((r) => r !== "paused"); // only an owner hears that (my-phones.test.tsx)
     expect(reasons.length).toBeGreaterThan(8);
     // The page knows this one before the service says it: it comes with the first phones that somebody pays for.
     const early = ["no_credit"].filter((r) => !reasons.includes(r));
@@ -316,7 +316,7 @@ describe("words", () => {
   });
 
   it("each refusal that a visitor can get has its sentence", () => {
-    const maker = ["no_app", "build_not_ready", "too_many_links", "one_at_a_time", "app_too_large", "app_wrong_processor", "app_needs_newer_android"];
+    const maker = ["no_app", "build_not_ready", "too_many_links", "one_at_a_time", "app_too_large", "app_for_real_iphone", "app_wrong_processor", "app_needs_newer_android"];
     const others = ["not_found", "over", "lost", "key_spent"]; // they do not answer a start
     const start = all(/&Refusal\{"([a-z_]+)"/g).filter((c) => ![...maker, ...others].includes(c));
     expect(start.length).toBeGreaterThan(7);

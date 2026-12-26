@@ -1138,6 +1138,7 @@ What they are and why: [`adr/0006-demo-in-the-browser.md`](./adr/0006-demo-in-th
 | `BUILD_GATEWAY_DEMO_KIT_ANDROID` | build-gateway | | the program for the machines that show Android apps (7.7). Without it there are no demos of those |
 | `BUILD_GATEWAY_DEMO_DIRECT` | build-gateway | on | whether a visitor and his machine may look for a direct way to each other ([ADR 0006](./adr/0006-demo-in-the-browser.md), section 12). `off`, and a restart: also the demos that run go on through `demo-gateway`, within 5 seconds. The owner of a Mac can switch it off for his machine alone (`DEMO_DIRECT=off`) |
 | `BUILD_GATEWAY_DEMO_STUN` | build-gateway | `stun.cloudflare.com:3478,stun.l.google.com:19302` | the servers that tell each side its outer address, up to four. They see both addresses, and nothing of the demo. When none answers all goes through `demo-gateway` |
+| `BUILD_GATEWAY_PHONES_IPHONE_WORKSPACES` | build-gateway | the workspace of `BUILD_GATEWAY_STATIC_WORKSPACE` | the workspaces that may have an iPhone on "My phones", as UUIDs with commas (#865). All others may have Android phones. A value that is no UUID stops the start |
 | `DEMO_GATEWAY_ORIGINS` | demo-gateway | `https://iogrid.org` | the websites whose page may connect |
 | `DEMO_GATEWAY_SOCKETS`, `_STRANGERS` | demo-gateway | 400, 100 | sockets in one pod; visitors who have not shown a key yet, and as many devices whose key is not checked yet |
 | `DEMO_GATEWAY_STOP_MINUTES` | demo-gateway | 10080 | how long a pod that stops goes on with its demos: seven days. What runs then still ends with `interrupted`. `terminationGracePeriodSeconds` is a minute more than this and the `preStop` hook |
@@ -1155,6 +1156,15 @@ were the reason. When that is repaired, this opens those of the last day again, 
 UPDATE build_gateway_demo_links SET ended_at = NULL, ended_why = '', failed_starts = 0
  WHERE ended_why = 'app_does_not_start' AND ended_at > now() - interval '1 day' AND expires_at > now();
 ```
+
+**"My phones"** (`/customer/phones`, [ADR 0008](./adr/0008-phones-that-stay.md)) is on wherever demos are, and off with them. It needs four things more:
+
+1. The edge leads `PUT https://build.iogrid.org/v1/phones/apps/<32 characters>` to `build-gateway`: a customer's browser sends its app there, past the website. The rule is in `infra/k8s/traefik/ingressroutes.yaml` and `infra/k8s/gateways/httproute-build.yaml`. Proof: `curl -sS -X PUT https://build.iogrid.org/v1/phones/apps/00000000000000000000000000000000` answers `bad_permit`, not `404 page not found`. The time limit of 7.2 holds for it: with Traefik's 60 seconds an app from a slow line never arrives, and the page says that the connection broke.
+2. `gateway-bff` and the website of the same release, after `build-gateway`.
+3. `BUILD_GATEWAY_DEMO_ORDERS` is for all customers together. **With 1 one open phone keeps every other one waiting for as long as its owner pays**, so raise it to the number of phones that the Macs carry beside the builds.
+4. Android is on (7.7). An iPhone is only for the workspaces of `BUILD_GATEWAY_PHONES_IPHONE_WORKSPACES`, so without Android nobody else can make a phone: the page then says that new phones are switched off, and asks for no file.
+
+An app that a customer sends is a finished build without a Mac in the list of his workspace. It is counted and kept like any other result (7.5), for as long as a phone has it. *Back:* the older website and `gateway-bff`. What is open goes on, and an older `build-gateway` knows the openings as demos; the table `build_gateway_phones` stays and does no harm.
 
 **After an update of `demo-gateway`** the old pod stands in `Terminating` until its last phone has ended, for seven days at most. That is right: it still has demos. A visitor who loads the page again, or comes from another network, reaches the new pod, which passes him on to the old one; the owner's `GET /v1/demos` and `DELETE /v1/demos/{id}` work as before. There are never more such pods than `BUILD_GATEWAY_DEMO_ORDERS`: a pod without a phone stops at once. The machine cannot connect a second time: a phone whose machine loses its line once ends with `device_lost`. A drain of its node waits as long: ask the owners first, or accept that their phones end. `kubectl delete pod --force` ends them with `interrupted`.
 
