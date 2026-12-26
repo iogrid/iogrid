@@ -2,12 +2,12 @@
 
 import * as React from "react";
 
-import { demoState, keepStart, recall, socketUrl } from "@/lib/demo/calls";
+import { demoState, keepAlso, recall, socketUrl } from "@/lib/demo/calls";
 import { Connection } from "@/lib/demo/connection";
 import { Edges } from "@/lib/demo/edges";
 import type { Here } from "@/lib/demo/own-window";
 import { goOn, isLate } from "@/lib/demo/progress";
-import type { DemoState, FromServer, Hello, ToServer } from "@/lib/demo/protocol";
+import { isCut, type DemoState, type FromServer, type Hello, type ToServer } from "@/lib/demo/protocol";
 import { Screen } from "@/lib/demo/screen";
 import { useVoice } from "@/lib/demo/voice";
 import { Ways, type Route } from "@/lib/demo/ways";
@@ -41,7 +41,7 @@ interface Props {
   onElsewhere(): void;
   /** He came back, and our service does not know his demo any more. */
   onGone(): void;
-  onHere(h: Pick<Here, "says" | "stays" | "note">): void;
+  onHere(h: Pick<Here, "says" | "stays" | "note" | "ending">): void;
 }
 
 /** After so many tries in a row the page asks without the socket. */
@@ -73,9 +73,9 @@ export function Player({ buildUrl, id, viewerKey, first, held, apart, end, onOve
   const [two, setTwo] = React.useState(false);
   const [keys, setKeys] = React.useState(false);
   const keysHelp = React.useId();
-  const [ending, setEnding] = React.useState(false);
-  /** He wants the end, and our service has not answered. */
-  const [unheard, setUnheard] = React.useState(false);
+  const [ending, setEnding] = React.useState(() => recall().ending === true);
+  /** That takes longer than it should. */
+  const [slow, setSlow] = React.useState(false);
   const send = React.useRef<(m: ToServer) => void>(() => {});
   const tell = React.useCallback((m: ToServer) => send.current(m), []);
   const ends = React.useRef({ onOver, onElsewhere, onGone, voice });
@@ -120,7 +120,10 @@ export function Player({ buildUrl, id, viewerKey, first, held, apart, end, onOve
     const connection = new Connection(socketUrl(buildUrl, id), viewerKey, {
       message,
       picture: (p) => screen.picture(p),
-      anew: () => ways.anew(),
+      anew() {
+        setOpen(false);
+        ways.anew();
+      },
       link(link, tries) {
         opened ||= link === "open";
         setOpen(link === "open");
@@ -179,32 +182,37 @@ export function Player({ buildUrl, id, viewerKey, first, held, apart, end, onOve
     return () => clearInterval(t);
   }, [picture, state, device]);
   React.useEffect(() => {
-    if (progress && progress.step !== recall().start?.step) keepStart(progress);
+    if (progress && progress.step !== recall().start?.step) keepAlso({ start: progress });
   }, [progress]);
 
   React.useEffect(() => {
     if (end) setEnding(true);
   }, [end]);
-  // Also when the line comes back.
-  React.useEffect(() => {
-    if (ending && open) tell({ t: "end" });
-  }, [ending, open, tell]);
-  // Nothing but this ends the phone, so he must not go before it is heard.
+  // Nothing but this ends the phone, and until then its maker pays. So each new connection says it again: the service may have
+  // another pod by then, which knows nothing of it.
   React.useEffect(() => {
     if (!ending) return;
-    const t = setTimeout(() => setUnheard(true), 3000);
+    keepAlso({ ending: true });
+    if (open) tell({ t: "end" });
+  }, [ending, open, tell]);
+  React.useEffect(() => {
+    setSlow(false);
+    if (!ending) return;
+    const t = setTimeout(() => setSlow(true), 3000);
     return () => clearTimeout(t);
-  }, [ending]);
+  }, [ending, open]);
 
   // The visitor may be in another tab while the machine starts.
   const app = state?.app ?? THE_APP;
   const idle = warning?.reason === "idle";
   const waits = state?.state === "waiting";
-  const words = idle ? "Are you still there?" : picture ? `${app} is ready` : waits ? "Waiting for a Mac" : voice.starts;
+  /** The machine has no line, and that takes long. */
+  const away = device === "away";
+  const words = ending ? voice.ending.title : idle ? "Are you still there?" : away ? "The phone has no connection" : picture ? `${app} is ready` : waits ? "Waiting for a Mac" : voice.starts;
   useTitle(words);
   const stays = state && state.away_seconds === undefined;
-  const note = unheard ? voice.unheard : undefined;
-  React.useEffect(() => onHere({ says: words, stays, note }), [words, stays, note, onHere]);
+  const note = !ending ? undefined : !slow ? voice.ending.now : open ? voice.ending.noMac : voice.ending.noService;
+  React.useEffect(() => onHere({ says: words, stays, note, ending: ending || undefined }), [words, stays, note, ending, onHere]);
   const toApp = React.useCallback(() => canvas.current?.focus({ preventScroll: true }), []);
   // The keyboard goes to the picture, unless it is in use somewhere else.
   const toPicture = React.useCallback(() => {
@@ -218,13 +226,15 @@ export function Player({ buildUrl, id, viewerKey, first, held, apart, end, onOve
     if (keys) canvas.current?.focus();
   }, [keys]);
 
-  const happens = state ? waitingFor(state, device) : voice.looks;
+  const happens = !state ? voice.looks : away ? voice.away : waitingFor(state, device);
   // Only the start can take longer. A page that is loaded again begins with a step that is long over.
-  const late = state?.state === "starting" && progress !== undefined && isLate(progress);
+  const late = !away && state?.state === "starting" && progress !== undefined && isLate(progress);
   const now = again ? "launching" : device;
-  const notThere = picture ? NOT_THERE[now ?? ""] : undefined;
+  const locked = isCut(now);
+  const notThere = !picture ? undefined : now === "away" ? voice.away : NOT_THERE[now ?? ""];
 
-  const title = picture ? app : waits ? `Waiting to start ${app}` : `${app} is starting`;
+  const runs = picture || state?.state === "running"; // the page may have been loaded again
+  const title = runs ? app : waits ? `Waiting to start ${app}` : `${app} is starting`;
   const offline =
     lost < 2
       ? undefined
@@ -263,6 +273,8 @@ export function Player({ buildUrl, id, viewerKey, first, held, apart, end, onOve
         picture={picture}
         notThere={notThere}
         stopped={now === "app_stopped"}
+        locked={locked}
+        away={away}
         lost={note ?? offline}
         warning={warning}
         question={question}
@@ -283,6 +295,7 @@ export function Player({ buildUrl, id, viewerKey, first, held, apart, end, onOve
           app={app}
           tell={tell}
           opens={picture && now === "launching"}
+          locked={locked}
           two={two}
           keys={keys}
           keysHelp={keysHelp}

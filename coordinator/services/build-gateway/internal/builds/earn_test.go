@@ -100,6 +100,42 @@ func TestEarn_WhileThePhoneRuns(t *testing.T) {
 	}
 }
 
+// Ten minutes without a line: the slices come so much later, and nobody pays them or earns them.
+func TestEarn_NotForTheTimeWithoutALine(t *testing.T) {
+	e := newRestartEnv(t)
+	e.owned(macOwner)
+	e.credit.Grant("ws-1", 100*credittest.Price)
+	id := e.phoneOf(t, buyer)
+	e.lineAway(2*time.Minute, 12*time.Minute)
+	for i, want := range []struct{ earned, reserved int }{{5, 16}, {11, 22}} {
+		e.slice(t, id)
+		if h := e.credit.Hold(id); h.EarnedMinutes != want.earned || h.ReservedMinutes != want.reserved {
+			t.Fatalf("slice %d after %s: %+v, want %+v", i+1, e.ranFor(t, id), h, want)
+		}
+	}
+	e.runs(t, id, 25*time.Minute)
+	e.report(t, id, builds.StatusSucceeded, 0)
+	e.wantCharged(t, id, 15)
+	if h := e.credit.Hold(id); h.EarnedBy(macOwner) != 15 {
+		t.Errorf("earned %+v", h.Earned)
+	}
+}
+
+// On his own Mac it costs nothing, and the limit that he has set for his link needs to know it all the same: also while
+// his credit could not be given back yet.
+func TestEarn_OnHisOwnMacWithoutALine(t *testing.T) {
+	e := newRestartEnv(t)
+	e.owned(buyer)
+	id := e.phoneOf(t, buyer)
+	e.lineAway(2*time.Minute, 10*time.Minute)
+	for _, away := range []bool{true, false} {
+		e.credit.Away(away)
+		if _, last := e.goesOn(t, id, 30*time.Minute); last != (builds.Quota{Away: 8 * time.Minute}) {
+			t.Errorf("billing-svc away: %v, %+v", away, last)
+		}
+	}
+}
+
 // A phone stops seconds before a slice is taken, and its Mac says so only afterwards. It pays what
 // one charge at the end would have taken.
 func TestEarn_StoppedJustBeforeASlice(t *testing.T) {

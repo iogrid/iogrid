@@ -1,5 +1,11 @@
 package wire
 
+import (
+	"maps"
+	"slices"
+	"time"
+)
+
 // Order puts what the visitor does into one row. While a direct way is tried or in use, the page numbers
 // each thing and sends it over both ways: directly, where it is there sooner and may be lost, and through
 // the relay, where all of it comes, in its order. So nothing is done twice, nothing is lost when the direct
@@ -10,6 +16,7 @@ package wire
 type Order struct {
 	last  uint32
 	early map[uint32]Message
+	gap   uint32     // the one that was missing at the last Skip
 	down  [2]Message // the last touch of a finger; without a T it is up
 }
 
@@ -57,15 +64,32 @@ func (o *Order) Direct(m Message) []Message {
 	return o.waiting(o.does(nil, m))
 }
 
+// Skip is for a time without the relay, which else brings what the direct way has lost. It is called again and
+// again. What is still missing at the next call is given up, and what came after it is done.
+func (o *Order) Skip() []Message {
+	if len(o.early) == 0 || o.gap != o.last+1 {
+		o.gap = o.last + 1
+		return nil
+	}
+	o.last = slices.Min(slices.Collect(maps.Keys(o.early))) - 1
+	return o.waiting(nil)
+}
+
 // Gone lifts the fingers of a visitor who is not there any more.
 func (o *Order) Gone() (now []Message) {
+	now = o.Lift()
+	o.early = nil // but not the numbers: a copy of what is done already may still be on its way
+	return now
+}
+
+// Lift is for a time in which nobody knows whether he has lifted them himself.
+func (o *Order) Lift() (now []Message) {
 	for _, m := range o.down {
 		if m.T != "" {
 			m.Phase, m.N = "up", 0
 			now = o.does(now, m)
 		}
 	}
-	o.Begin()
 	return now
 }
 
@@ -82,10 +106,15 @@ func (o *Order) waiting(now []Message) []Message {
 	}
 }
 
+// does leaves out what comes too late: he does not want it any more, and what is under his finger may be something else by now.
+// Only a finger always goes up.
 func (o *Order) does(now []Message, m Message) []Message {
+	if m.Phase != "up" && !m.Till.IsZero() && time.Now().After(m.Till) {
+		return now
+	}
 	if m.T == "touch" && m.ID >= 0 && m.ID < len(o.down) {
-		if m.Phase == "up" && o.down[m.ID].T == "" {
-			return now // it is up: the relay did not know that yet
+		if m.Phase != "down" && o.down[m.ID].T == "" {
+			return now // it is up. The relay did not know that yet, or its `down` was lost
 		}
 		if o.down[m.ID] = m; m.Phase == "up" {
 			o.down[m.ID] = Message{}

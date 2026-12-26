@@ -41,6 +41,8 @@ export interface Memory {
   begins?: true;
   /** How far its start was when the last step began, so that a page that is loaded again does not begin at zero. */
   start?: Progress;
+  /** He has pressed "End", and nobody has said yet that it is over. Whatever page finds this demo again goes on with that. */
+  ending?: true;
 }
 
 export function recall(): Memory {
@@ -91,10 +93,10 @@ export const keep = (m: Memory) => save([...kept().filter((k) => k.reference !==
 export const drop = (id: string) => save(kept().filter((k) => k.id !== id));
 
 /** Outside of the tab only where this demo is kept already: another tab can have a newer one. */
-export function keepStart(start: Progress): void {
+export function keepAlso(more: Pick<Memory, "start" | "ending">): void {
   const { id } = recall();
-  remember({ ...recall(), start });
-  save(kept().map((k) => (k.id === id ? { ...k, start } : k)));
+  remember({ ...recall(), ...more });
+  save(kept().map((k) => (k.id === id ? { ...k, ...more } : k)));
 }
 
 /**

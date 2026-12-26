@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 	"unicode"
 )
 
@@ -71,12 +72,25 @@ const (
 	Sent      Kind = "sent"      // what the device has sent directly; for the relay itself
 	Ways      Kind = "ways"      // the relay to the page: may it try?
 	Gone      Kind = "gone"      // the relay to the device: the visitor is not there
+
+	// Kept is the word of the relay to the device: from now on it comes back with its second key.
+	Kept Kind = "kept"
+	// Clock is the relay's question whether the line lives, which the device sends back. As a message it proves more than the
+	// answer to a ping: that one may come from a pod in between.
+	Clock Kind = "clock"
+)
+
+// The two states that no device says: its line broke, and it is expected back. Away: that takes long.
+const (
+	Reconnecting = `{"t":"state","state":"reconnecting"}`
+	Away         = `{"t":"state","state":"away"}`
 )
 
 // Short is a short message that may be passed on.
 type Short struct {
 	Kind Kind
-	Out  []byte // the new message; nil when it is for the relay alone
+	Out  []byte    // the new message; nil when it is for the relay alone
+	At   time.Time // when it came, from a visitor
 
 	Finger int    // of a Touch
 	Phase  string // of a Touch
@@ -86,6 +100,11 @@ type Short struct {
 	Direct          bool
 	Try             int // of all about the direct way
 	Pictures, Bytes int // of Sent
+
+	// Again and Line are of a Hello, and for the relay alone: the SHA-256 (hex) of the key with
+	// which this device comes back, and the number of its connection, from 1.
+	Again string
+	Line  int
 }
 
 type (
@@ -116,6 +135,7 @@ var (
 	phones  = []string{"ios", "android"}
 	states  = []string{"booting", "installing", "launching", "running", "app_stopped"}
 	isH264  = regexp.MustCompile(`^avc1\.[0-9A-Fa-f]{6}$`).MatchString
+	isHash  = regexp.MustCompile(`^[0-9a-f]{64}$`).MatchString
 	jpegTag = "jpeg"
 )
 
@@ -219,7 +239,11 @@ func FromDevice(raw []byte) (*Short, error) {
 		if f["direct"] != nil && !f.get("direct", &direct) {
 			return nil, ErrBroken
 		}
-		return &Short{Kind: Hello, Out: encode(m), JPEG: m.Codec == jpegTag, Direct: direct}, nil
+		hello := &Short{Kind: Hello, Out: encode(m), JPEG: m.Codec == jpegTag, Direct: direct}
+		if f["again"] != nil && (!f.get("again", &hello.Again) || !isHash(hello.Again) || !f.get("line", &hello.Line) || hello.Line < 1) {
+			return nil, ErrBroken
+		}
+		return hello, nil
 	case State:
 		return f.word(State, "state", states)
 	case Keyboard:
@@ -240,6 +264,11 @@ func FromDevice(raw []byte) (*Short, error) {
 // Simple is a message that has nothing but its kind.
 func Simple(k Kind) *Short {
 	return &Short{Kind: k, Out: []byte(`{"t":"` + string(k) + `"}`)}
+}
+
+// At puts in front of a message to the device when it came: in milliseconds since the device has connected.
+func At(out []byte, ms int64) []byte {
+	return append([]byte(`{"at":`+strconv.FormatInt(ms, 10)+`,`), out[1:]...)
 }
 
 // Up lifts a finger.

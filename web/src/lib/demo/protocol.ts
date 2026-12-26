@@ -46,7 +46,7 @@ export type FromServer =
   | ({ t: "demo" } & DemoState)
   | { t: "warning"; reason: string; seconds: number }
   | Hello
-  | { t: "state"; state: string }
+  | { t: "state"; state: string } // of the device, or of the relay about it: see isCut
   | { t: "keyboard"; shown: boolean }
   | Ways
   | ({ t: "offer"; try: number } & End)
@@ -225,3 +225,6 @@ export function typed(before: string, after: string): ToServer[] {
     ...textMessages(b.slice(same).join("")),
   ];
 }
+
+/** The relay has lost the machine for the moment, or for longer: nothing that the visitor does gets to the phone. */
+export const isCut = (device?: string): boolean => device === "reconnecting" || device === "away";

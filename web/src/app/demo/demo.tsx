@@ -42,7 +42,7 @@ export function Demo({ buildUrl, own = false }: { buildUrl: string; own?: boolea
   const [awake] = React.useState(() => new Awake(setHeld));
   /** The page that opened this window wants the end. */
   const [end, setEnd] = React.useState(false);
-  const [player, setPlayer] = React.useState<Pick<Here, "says" | "stays" | "note">>({});
+  const [player, setPlayer] = React.useState<Pick<Here, "says" | "stays" | "note" | "ending">>({});
 
   const start = React.useCallback(async () => {
     const { reference } = recall();
@@ -68,7 +68,7 @@ export function Demo({ buildUrl, own = false }: { buildUrl: string; own?: boolea
       return;
     }
     const { id, viewer_key: viewerKey, ...first } = answer.value;
-    remember({ ...recall(), id, key: viewerKey, start: undefined });
+    remember({ ...recall(), id, key: viewerKey, start: undefined, ending: undefined });
     setStage({ at: "demo", id, viewerKey, first });
   }, [buildUrl, awake]);
 
@@ -142,6 +142,7 @@ export function Demo({ buildUrl, own = false }: { buildUrl: string; own?: boolea
     const { reference, apart, id: ended } = recall();
     if (ended) drop(ended);
     remember({ reference, apart });
+    setPlayer({});
   };
   const over = (words: Words) => {
     forget();

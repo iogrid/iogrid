@@ -71,6 +71,7 @@ func TestTheAnswersOfTheLedger(t *testing.T) {
 		return `{"workspace_id":"` + ws + `","started_at":"2026-12-24T10:00:00Z","finished_at":"2026-12-24T` + end + `Z","provider_id":"` + mac +
 			`","owner_user_id":"` + mac + `","ordered_by":"` + ws + `"}`
 	}
+	idle := strings.Replace(run("10:12:01"), `","provider_id"`, `","idle_seconds":421,"provider_id"`, 1)
 	give := func(amount string) string {
 		return `{"id":"` + grant + `","workspace_id":"` + ws + `","amount":"` + amount + `","by":"op","reason":"trial"}`
 	}
@@ -146,6 +147,11 @@ func TestTheAnswersOfTheLedger(t *testing.T) {
 		{"a slice for nobody", "POST", hold("9") + "/extend", more("1", "20"), 404, map[string]any{"code": "unknown_build"}},
 		{"it was our fault", "POST", hold("a") + "/refund", `{"by":"op","reason":"our fault"}`, 200, map[string]any{"refunded": true}},
 
+		{"a phone without a line for a while", "POST", hold("c"), renewable, 200, nil},
+		{"its next slice", "POST", hold("c") + "/extend", more("1", "20"), 200, nil},
+		{"it is not charged for that", "POST", hold("c") + "/close", idle, 200, map[string]any{"charged_minutes": 5.0, "charged": "2500000000"}},
+		{"nor when it is said again", "POST", hold("c") + "/close", idle, 200, map[string]any{"charged_minutes": 5.0}},
+		{"it was our fault, too", "POST", hold("c") + "/refund", `{"by":"op","reason":"our fault"}`, 200, map[string]any{"refunded": true}},
 		{"a phone that pays while it runs", "POST", hold("b"), renewable, 200, map[string]any{"state": "open"}},
 		{"what it used is charged", "POST", hold("b") + "/extend", charged("1", "20", "7"), 200, map[string]any{
 			"state": "open", "slice": 1.0, "reserved_minutes": 20.0, "earned_minutes": 7.0}},
