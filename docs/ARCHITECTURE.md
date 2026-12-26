@@ -797,8 +797,12 @@ curl -s -o /dev/null -w '%{http_code}\n' https://api.iogrid.org/healthz   # 200;
 
 ### 11.1 Add a machine
 
-There is one flow. A signed-in person opens `https://iogrid.org/onboard`, and the page shows one command with a pairing
-token in it:
+There are two ways, and one token. On a Mac without the Terminal: the owner opens the package, and at its end his browser
+opens `/connect`. There he presses Connect, and the browser brings the token to the program on `127.0.0.1:7777`
+([ADR 0011](adr/0011-a-mac-joins-without-the-terminal.md)). From step 3 on both are the same.
+
+With a command: a signed-in person opens `https://iogrid.org/onboard`, and the page shows one command with a pairing token
+in it:
 
 ```bash
 # macOS
@@ -839,8 +843,10 @@ identity and the settings stay. On any other machine it installs nothing and say
 
 ### 11.3 Packages
 
-`https://releases.iogrid.org/latest/` serves `.pkg`, `.msi`, `.deb` and `.rpm`. They are not signed yet, so macOS and
-Windows warn about them; the command is the recommended way. A package does not pair the machine.
+`https://releases.iogrid.org/latest/` serves `.msi`, `.deb` and `.rpm`. They are not signed, so Windows warns about its
+package, and they do not pair the machine. The `.pkg` for a Mac, one for both processors, is published only with Apple's
+signature. At its end the owner's browser opens `/connect`, and there he connects the Mac
+([ADR 0011](adr/0011-a-mac-joins-without-the-terminal.md)). `IOGRID_MAC_DOWNLOAD_URL` of `web` offers it; empty, no page does.
 
 ### 11.4 Settings of a machine
 
@@ -853,11 +859,11 @@ providers-svc, but daemons do not fetch them yet.
 | Component | Mac | Linux | Windows |
 |-----------|-----|-------|---------|
 | Program | `/usr/local/iogrid/iogridd` | `/usr/local/bin/iogridd` | `C:\Program Files\iogrid\iogridd.exe` |
-| Service | LaunchDaemons `org.iogrid.daemon` and `org.iogrid.vm-host` in `/Library/LaunchDaemons`, account `_iogrid` | systemd user unit `~/.config/systemd/user/iogridd.service`; a VPN exit: system unit `iogridd.service`, account `iogrid` | Windows service `iogridd`, account LocalService |
+| Service | LaunchDaemons `org.iogrid.daemon` and `org.iogrid.vm-host` in `/Library/LaunchDaemons`, account `_iogrid`; `org.iogrid.tools`, root, only while it gets the tools | systemd user unit `~/.config/systemd/user/iogridd.service`; a VPN exit: system unit `iogridd.service`, account `iogrid` | Windows service `iogridd`, account LocalService |
 | Identity and settings | `/private/var/iogrid`, only for that account | `~/.iogrid`; a VPN exit: `/var/lib/iogrid` | `%ProgramData%\iogrid` |
 | Log | `/private/var/log/iogrid/iogridd.log` | the journal | `%ProgramData%\iogrid\iogridd.log` |
-| Only after a yes to iOS builds: tools | `/usr/local/libexec/iogrid`, owned by root | — | — |
-| Only after a yes to iOS builds: VMs and images | `/private/var/iogrid/tart`, 50 GB or more | — | — |
+| Only after a yes to builds: tools | `/usr/local/libexec/iogrid`, owned by root | — | — |
+| Only after a yes to builds: VMs and images | `/private/var/iogrid/tart`, 50 GB or more for the iPhone, 8 GB for Android | — | — |
 
 The installer does not install Docker (container work is switched off in the program). Options, exit codes and tests:
 [`installer/README.md`](../installer/README.md).

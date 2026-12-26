@@ -27,7 +27,7 @@ daemon/
     ├── workload-ios/          iOS builds, each in its own Tart VM; used on macOS only
     ├── anti-abuse/            local pre-flight filters mirroring antiabuse-svc
     ├── scheduler/             caps + calendar + idle state machine
-    ├── ui-bridge/             axum HTTP+SSE on 127.0.0.1:7777 (`/state`, `/audit`, `/config`)
+    ├── ui-bridge/             axum HTTP+SSE on 127.0.0.1:7777 (`/state`, `/audit`, `/config`; `/connect`, the way back from the browser)
     ├── platform-mac/          IOKit idle, the service of macOS and its account
     ├── platform-linux/        systemd user unit paths, XScreenSaver idle (cfg-gated)
     └── platform-windows/      Windows Service paths, GetLastInputInfo idle (cfg-gated)
@@ -56,6 +56,7 @@ cargo run -p iogrid-core --bin iogridd -- run
 | `iogridd run` | runs in the foreground; launchd, systemd and the Windows service manager start this |
 | `iogridd pair` | gets this machine its identity, with a token from <https://iogrid.org/onboard>. It asks for the token, or reads it from `IOGRID_PAIR_CODE` or the standard input: other people can read a command line. The same token again is the same machine. `--check` only asks whether the server would accept it. Exit code 5: the machine is in another account, `--change-account` moves it |
 | `iogridd status` | says whether it is up and paired, and on a Mac whether it builds iOS apps. Exit code 0: both, 3: not running, 4: running but not paired |
+| `iogridd connect` | opens the page in the browser that connects this Mac with an account, or changes what a connected one does for others ([ADR 0011](../docs/adr/0011-a-mac-joins-without-the-terminal.md)). The icon at the top of the screen does the same. `--print` only says the address, which has a secret for 30 minutes in it |
 | `iogridd pause`, `iogridd resume` | takes no new work until `resume`, also after a restart |
 | `iogridd [options] configure` | keeps the options in `config.toml`. On a Mac with `sudo` |
 | `iogridd signing-key` | prints the public key with which this Mac signs what builds return, and its fingerprint |
@@ -130,6 +131,8 @@ fresh Tart VM (`crates/workload-ios`). The contract with the coordinator is
 - launchd starts each VM, by the service `org.iogrid.vm-host`: macOS gives the keys of its
   hardware only to a VM that launchd itself has started (`crates/workload-ios/src/vm_host.rs`,
   ADR 0001, Addendum 15).
+- When the owner says yes in his browser and the tools are not here, the service
+  `org.iogrid.tools` gets them as root (`crates/workload-ios/src/tools_job.rs`, ADR 0011).
 - The VMs, the images and their downloads are in the folder `tart` below the state folder.
 - With `ios_runner = "native"` a build runs in a folder below `ios-builds` in the state
   folder instead. The Mac then gets only builds that its owner has submitted, also when it
@@ -147,6 +150,7 @@ fresh Tart VM (`crates/workload-ios`). The contract with the coordinator is
 |---|---|---|
 | `ios_runner`: `off` until the owner says yes; `auto` in older files means `off` | `--ios-runner off\|tart\|native` | `off` |
 | `android_builds`: Android apps too, see [below](#android-builds) | `--android-builds true` | `false` |
+| `web_url`: the website of another iogrid server, for `iogridd connect` | `--web-url` | `https://iogrid.org` |
 | `ios_max_builds`: how many run at the same time. Two for the iPhone only with 24 GB of memory and 10 processors; one for Android beside one for the iPhone where [the memory is left](#android-builds) | `--ios-max-builds 1\|2` | 1 |
 | `ios_keep_images`: how many VM images to keep for iOS. For Android there is always one | `--ios-keep-images` | 2 |
 | `ios_without_home_address`: build also while the home's address is not known; a build could then reach what the router has opened to the internet | `--ios-without-home-address true` | `false` |
