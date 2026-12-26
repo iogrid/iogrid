@@ -188,7 +188,7 @@ describe("AddMachine", () => {
       /closed virtual machine/,
       /The command asks you first, and a no leaves all of it off/,
       /macOS 15 or newer, 16 GB of memory and 90 GB of free space; 125 GB if Xcode is not on it/,
-      /0\.425 GRID a minute\. A customer pays 0\.5 GRID per started minute, and 85% of it is yours/,
+      /A build brings you 0\.425 GRID a minute\. A phone brings you 0\.425 GRID a minute for the first 20 minutes of its day, then 0\.0085 GRID a minute\. That is 85% of what its customer pays/,
       /A phone counts from the moment its customer sees it: its start, a minute or two, earns nothing/,
       /test network and has no value today/,
       /prepares itself for an hour or more/,

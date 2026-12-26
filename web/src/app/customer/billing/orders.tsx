@@ -8,7 +8,7 @@ import { formatGrid, formatPrice } from "@/lib/grid";
 import { phonesOf } from "@/lib/phones";
 import { cn } from "@/lib/utils";
 import { giveUp, onItsWay, type State, type TopUp } from "./shop";
-import { minutes, USES } from "./words";
+import { atLeast, minutes } from "./words";
 
 const NAMES: Record<State, string> = {
   waiting: "Not paid yet",
@@ -119,7 +119,7 @@ export function Current({
         ) : done ? (
           <>
             <p>
-              {enough > 0n ? `That is enough for ${minutes(enough)} of ${USES}.` : null} <Notes top={top} />
+              {enough > 0n ? `That is enough for ${atLeast(enough)}.` : null} <Notes top={top} />
             </p>
             <Button asChild className="w-full sm:w-auto">
               <Link href={phonesOf(workspace)}>Open a phone</Link>

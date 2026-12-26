@@ -130,7 +130,7 @@ describe("buying tokens", () => {
     expect(amount(50)).toHaveAttribute("aria-pressed", "false");
     fireEvent.change(input(), { target: { value: "37" } });
     expect(screen.getByTestId("buy-tokens")).toHaveTextContent(
-      "37 GRID for $2.96, enough for 74 minutes of an iPhone in your browser or of an iPhone build.",
+      "37 GRID for $2.96, enough for 74 minutes of an iPhone build, or at least as long for a phone in your browser.",
     );
 
     // The answer is lost once. The second press is the same order, the third a new one.
@@ -479,7 +479,9 @@ describe("coming back from the page of Ping", () => {
 
     await passes(1_000);
     expect(card().getByRole("heading")).toHaveTextContent("50 GRID were added. You have 100 GRID.");
-    expect(screen.getByTestId("returned")).toHaveTextContent("That is enough for 200 minutes of an iPhone in your browser");
+    expect(screen.getByTestId("returned")).toHaveTextContent(
+      "That is enough for 200 minutes of an iPhone build, or at least as long for a phone in your browser.",
+    );
     expect(card().getByRole("link", { name: "Open a phone" })).toHaveAttribute(
       "href",
       `/customer/phones?workspace=${WORKSPACE}`,

@@ -7,8 +7,11 @@ import robots from "@/app/robots";
 import {
   ASK_FOR_INVITATION,
   GRID_PRICE,
+  KEEPING_PRICE,
   MY_PHONES,
   OWNER_MINUTE,
+  OWNER_PHONE,
+  PHONE_EXAMPLES,
   PRODUCTS,
   label,
   type Product,
@@ -333,7 +336,8 @@ function outdated(body: Element): Finding[] {
 function isOurPrice(sentence: string, about: Key[]): boolean {
   if (about.length === 0 || !about.every(byInvitation)) return false;
   const prices = about.map(product).flatMap((p) => ("price" in p ? [p.price] : []));
-  const rest = [...prices, `${OWNER_MINUTE} for each minute`, `1 GRID costs ${GRID_PRICE}`].reduce(
+  const owners = [OWNER_PHONE, `${OWNER_MINUTE} for each minute`, `${OWNER_MINUTE} a minute`];
+  const rest = [...prices, KEEPING_PRICE, PHONE_EXAMPLES, ...owners, `1 GRID costs ${GRID_PRICE}`].reduce(
     (left, ours) => left.replace(ours, ""),
     sentence,
   );
@@ -486,7 +490,17 @@ describe("work that cannot be ordered is not sold", () => {
     const { file, route } = PUBLIC.find((page) => page.route === "/pricing")!;
     const [body] = await render(file, route);
     expect(body.textContent).toContain("Each started minute from the moment your phone is there until you press Pause");
-    expect(body.textContent).toContain("Its start costs nothing, and neither does a paused phone.");
+    expect(body.textContent).toContain("Its start costs nothing.");
+  }, 60_000);
+
+  it("and the price page says what a day is, what a day costs, and that saved data costs while a phone is paused", async () => {
+    const { file, route } = PUBLIC.find((page) => page.route === "/pricing")!;
+    const [body] = await render(file, route);
+    expect(body.textContent).toContain(PRODUCTS.phones.price);
+    expect(body.textContent).toContain("With the first minute that you pay for it, and it lasts 24 hours.");
+    expect(body.textContent).toContain(PHONE_EXAMPLES);
+    expect(body.textContent).toContain(`cost nothing while it is paused. What is saved in it costs ${KEEPING_PRICE}, open or paused.`);
+    expect(body.textContent).toContain("Nothing is deleted: the phone and what is saved in it stay for at least 30 days");
   }, 60_000);
 
   it("nor promised to a provider in the README, which has our prices and states", () => {
@@ -601,8 +615,9 @@ describe("the rules themselves", () => {
     "<h3>Residential proxy</h3><p>Not open yet</p><a href='/proxy'>Residential proxy: our plan</a>",
     "<p>A residential proxy is built and not open yet.</p>",
     "<p>Owners share their bandwidth.</p>",
-    "<h3>Phones in the browser (by invitation)</h3><p>0.5 GRID per started minute.</p>",
-    "<p>By invitation, a phone in the browser and an iOS build each cost 0.5 GRID per started minute.</p>",
+    `<h3>Phones in the browser (by invitation)</h3><p>${PRODUCTS.phones.price}.</p>`,
+    `<p>By invitation, a phone in the browser costs ${PRODUCTS.phones.price}.</p>`,
+    "<p>An iOS build, by invitation, costs 0.5 GRID per started minute.</p>",
     "<h3>Phones in the browser (by invitation)</h3><a href='/customer/phones'>I have an invitation</a>",
     "<h3>iOS builds</h3><p>By invitation</p><p>0.5 GRID per started minute</p>",
     "<h3>iOS builds, by invitation</h3><p>1 GRID costs 0.08 US dollars.</p>",

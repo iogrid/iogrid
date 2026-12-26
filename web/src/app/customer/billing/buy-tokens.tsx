@@ -5,11 +5,12 @@ import { TriangleAlert } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { PHONE_IS_CHEAPER } from "@/content/products";
 import { ApiError, browserApi } from "@/lib/api";
 import { formatGrid, formatPrice } from "@/lib/grid";
 import { cn } from "@/lib/utils";
 import { PATH, type Shop, type TopUp } from "./shop";
-import { minutes, times, USES } from "./words";
+import { atLeast, minutes, times, USES } from "./words";
 
 /** After so long without a key we say what is wrong with a number. */
 const TYPED = 600;
@@ -145,7 +146,8 @@ function Order({ workspace, shop, ordered }: { workspace: string; shop: Shop; or
     <form onSubmit={buy} noValidate className="space-y-4 text-sm">
       {shop.unit_minutes > 0 ? (
         <p>
-          GRID is what you pay with at ioGrid: {formatGrid(shop.unit)} is {minutes(shop.unit_minutes)} of {USES}.
+          GRID is what you pay with at ioGrid: {formatGrid(shop.unit)} is {minutes(shop.unit_minutes)} of {USES}.{" "}
+          {PHONE_IS_CHEAPER}
         </p>
       ) : null}
       <div className="space-y-2">
@@ -197,7 +199,7 @@ function Order({ workspace, shop, ordered }: { workspace: string; shop: Shop; or
               <strong className="font-medium text-foreground">
                 {formatGrid(times(shop.unit, units))} for {price}
               </strong>
-              {shop.unit_minutes > 0 ? `, enough for ${minutes(units * shop.unit_minutes)} of ${USES}` : ""}.
+              {shop.unit_minutes > 0 ? `, enough for ${atLeast(units * shop.unit_minutes)}` : ""}.
             </>
           ) : null}
         </p>

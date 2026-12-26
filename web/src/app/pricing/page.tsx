@@ -4,6 +4,9 @@ import {
   ALL_PRODUCTS,
   CLOSED,
   GRID_PRICE,
+  KEEPING_PRICE,
+  KEPT_DAYS,
+  PHONE_EXAMPLES,
   PRODUCTS,
   TEST_NETWORK,
   type Product,
@@ -13,7 +16,7 @@ import { PageHero } from "@/components/marketing/page-hero";
 
 export const metadata: Metadata = {
   title: "Pricing — by the minute, by invitation",
-  description: `A phone in the browser or an iOS build, by invitation: ${PRODUCTS.phones.price}. ${TEST_NETWORK}`,
+  description: `A phone in the browser, by invitation: ${PRODUCTS.phones.price}. An iOS build, by invitation: ${PRODUCTS.iosBuild.price}. ${TEST_NETWORK}`,
 };
 
 /** What each kind of work costs. What is not open has no price here (content/products.ts). */
@@ -24,11 +27,23 @@ const FAQ: { q: string; a: React.ReactNode }[] = [
   },
   {
     q: "Which minutes of a phone do I pay?",
-    a: "Each started minute from the moment your phone is there until you press Pause, also when you close the page. Its start costs nothing, and neither does a paused phone.",
+    a: "Each started minute from the moment your phone is there until you press Pause, also when you close the page. Its start costs nothing.",
+  },
+  {
+    q: "When does the day of a phone begin?",
+    a: "With the first minute that you pay for it, and it lasts 24 hours. When you pause the phone and open it again on the same day, the first minutes go on where they stopped. Each phone has its own day.",
+  },
+  {
+    q: "What does a phone in the browser (by invitation) cost in a day?",
+    a: PHONE_EXAMPLES,
+  },
+  {
+    q: "What does a paused phone cost?",
+    a: `The minutes of a phone in the browser, by invitation, cost nothing while it is paused. What is saved in it costs ${KEEPING_PRICE}, open or paused. A phone in which nothing is saved costs nothing while it is paused.`,
   },
   {
     q: "What happens when my balance is empty?",
-    a: "The phone is paused by itself. It stays, and you open it again when you have filled the balance.",
+    a: `The phone is paused by itself. Nothing is deleted: the phone and what is saved in it stay for at least ${KEPT_DAYS} days, and you open it again when you have filled the balance.`,
   },
 ];
 
