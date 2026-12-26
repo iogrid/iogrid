@@ -1,60 +1,45 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { MarketingShell } from "@/components/marketing/marketing-shell";
 import { PageHero } from "@/components/marketing/page-hero";
 
 export const metadata: Metadata = {
   title: "Security",
   description:
-    "Threat model, secrets handling, supply-chain attestation, runtime defense, and responsible-disclosure for the iogrid distributed mesh.",
+    "What ioGrid does today to protect customers' apps, the homes of people who share a machine, and accounts, and where to report a hole.",
 };
 
-// /security (Closes #464). Practitioner-facing description of how
-// iogrid earns trust to relay residential bandwidth + run customer
-// containers + ship signed binaries.
+// /security (Closes #464). Each sentence is held by a file of this repository, which
+// docs/SECURITY.md names. What nobody has built or measured does not stand here.
 
-const PILLARS = [
+const WHAT_WE_DO = [
   {
-    h: "Identity + auth",
-    body: "Every workload runs under a SPIFFE-style SVID minted per-namespace by identity-svc. JWTs are signed with an RSA-4096 keypair stored as a SealedSecret (not autogen — see #452 cutover). Refresh tokens are dual-key-rotated quarterly per docs/runbooks/jwt-keypair-rotation.md, so key rolls do NOT sign users out.",
+    h: "Builds and phones",
+    body: "By invitation, customers have iOS builds made and use phones in the browser. Each of them runs in a virtual machine of its own on a Mac. It cannot reach that Mac or the home network around it, and it is deleted afterwards.",
   },
   {
-    h: "mTLS everywhere",
-    body: "Pod-to-pod traffic is mTLS-wrapped via Cilium WireGuard at the kernel layer. Cert rotation is hands-off (every 24h). Public surfaces use Let's Encrypt ECDSA via cert-manager DNS-01 challenges.",
+    h: "The home behind a machine",
+    body: "Customers' traffic that leaves through somebody's machine reaches the public internet only: never the machine, the home network or its router. Mail servers are closed too. As long as the program does not know the home's own address, nothing leaves.",
   },
   {
-    h: "Secrets",
-    body: "OpenBao (vault-compatible, open-source) + external-secrets operator. No secret in git, ever. CI workflows mint short-lived tokens via the workflow GITHUB_TOKEN's packages:read scope; the cluster rotates its ghcr-pull credential every 45 min via .github/workflows/ghcr-pull-rotator.yml (Refs #454).",
+    h: "What comes back from a build",
+    body: "The Mac can sign what it has built. One command of our tool then checks that it is what you ordered and that nobody changed it on the way.",
   },
   {
-    h: "Supply chain",
-    body: "Every image is cosign-signed at push time + SBOM-attested (syft) + Trivy-scanned (admission gate rejects criticals). Pin-by-digest in every Deployment (no :latest, no :sha-... tags in prod). Image-pull blocks non-signed sources at admission.",
+    h: "Secrets and keys",
+    body: "A secret that you give to a build is encrypted on our side, goes to the one Mac that runs the build, and is deleted when the build ends. An API key that you make on this website is shown once. We store only its hash, and you can revoke it at any time.",
   },
   {
-    h: "Runtime defense",
-    body: "Kyverno admission policies (RuntimeDefault seccomp, runAsNonRoot, drop ALL capabilities, readOnlyRootFilesystem). Falco rules for syscall anomalies + crypto-miner signatures + container-escape attempts. Default-deny NetworkPolicies per namespace (gateway-system → svc layer only; cross-svc traffic explicitly allowed).",
+    h: "Your account",
+    body: "You sign in through your mail address, so there is no password to steal. You see where you are signed in and can end each of these sessions. The wallet that gets your $GRID can be changed only in the first five minutes after a sign-in.",
   },
   {
-    h: "Abuse layer",
-    body: "Proxy traffic checked against NCMEC PhotoDNA, Google Safe Browsing, PhishTank, IWF, OFAC-sanctioned destinations BEFORE relay. Customers can layer additional deny lists per-workload. Providers see every byte they relayed in their /provide/audit feed (transparency-by-design).",
+    h: "Our services",
+    body: "The website and the API are reached over TLS. Each of our own services runs without administrator rights, on a file system that it cannot change, and only the connections that it needs are open to it.",
   },
   {
-    h: "Observability",
-    body: "Grafana Alloy + Loki + Mimir + Tempo. OTel traces follow every request from edge ingress through to provider. Audit events stream into NATS JetStream (per-byte ledger). Public transparency report at iogrid.org/transparency rolls quarterly.",
-  },
-];
-
-const DISCLOSURE = [
-  {
-    h: "Responsible disclosure",
-    body: "Email security@iogrid.org. PGP key fingerprint: published at iogrid.org/security. We acknowledge in 24h, triage in 72h, patch coordinated-disclosure within 90 days. Bounty: $500 (low) to $25k (RCE) per the published rubric.",
-  },
-  {
-    h: "Out-of-scope",
-    body: "Denial-of-service against public endpoints (we measure SLA + auto-scale; you don't need to demonstrate it). Self-XSS. Issues requiring physical access to a provider's hardware. Findings in third-party dependencies should be reported upstream first; we credit the chain.",
-  },
-  {
-    h: "Last assessments",
-    body: "Internal red-team: ongoing, monthly. Third-party pentest: scheduled Q3 2026 (Trail of Bits — confirmed). SOC 2 Type II: roadmapped Q1 2027 contingent on enterprise customer count. ISO 27001: roadmapped 2028.",
+    h: "Software from others",
+    body: "Each change is checked for packages with known holes, and all packages are checked once a day. The installer compares the program with its published checksum before it installs it.",
   },
 ];
 
@@ -63,16 +48,16 @@ export default function SecurityPage() {
     <MarketingShell>
       <PageHero
         eyebrow="Security"
-        title="How we earn the trust to relay residential bandwidth."
-        subtitle="mTLS everywhere, default-deny NetworkPolicies, cosign-signed images, per-byte provider transparency, responsible-disclosure with PGP. Open-source bias on every layer."
+        title="What protects your app, your home and your account."
+        subtitle="This page says what we do today. The source code is public, so you can check it."
       />
       <section className="border-b border-border">
-        <div className="mx-auto max-w-5xl px-6 py-16">
+        <div className="mx-auto max-w-3xl px-6 py-16">
           <h2 className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
-            Seven pillars
+            What we do
           </h2>
           <dl className="mt-8 space-y-10">
-            {PILLARS.map((p) => (
+            {WHAT_WE_DO.map((p) => (
               <div key={p.h}>
                 <dt className="text-base font-semibold text-foreground">
                   {p.h}
@@ -83,25 +68,39 @@ export default function SecurityPage() {
               </div>
             ))}
           </dl>
+          <p className="mt-10">
+            <Link
+              href="https://github.com/iogrid/iogrid/blob/main/docs/SECURITY.md"
+              className="inline-flex items-center justify-center rounded-md border border-border bg-background px-4 py-2 text-sm font-medium text-foreground transition-colors hover:bg-muted"
+            >
+              Where it stands in the code
+            </Link>
+          </p>
         </div>
       </section>
       <section className="border-b border-border">
         <div className="mx-auto max-w-3xl px-6 py-16">
           <h2 className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
-            Responsible disclosure
+            You have found a hole?
           </h2>
-          <dl className="mt-8 space-y-8">
-            {DISCLOSURE.map((d) => (
-              <div key={d.h}>
-                <dt className="text-base font-semibold text-foreground">
-                  {d.h}
-                </dt>
-                <dd className="mt-2 text-sm leading-relaxed text-muted-foreground">
-                  {d.body}
-                </dd>
-              </div>
-            ))}
-          </dl>
+          <div className="mt-6 space-y-4 text-base leading-relaxed text-muted-foreground">
+            <p>
+              Write to{" "}
+              <a
+                href="mailto:security@iogrid.org"
+                className="text-foreground underline underline-offset-2"
+              >
+                security@iogrid.org
+              </a>{" "}
+              what you did and what happened, so that we can repeat it. Please
+              tell nobody else before it is repaired.
+            </p>
+            <p>
+              Try it with your own account and your own machine only. The
+              machines of others stand in their homes: leave them, and
+              everybody&rsquo;s data, alone. Do not try to overload the service.
+            </p>
+          </div>
         </div>
       </section>
     </MarketingShell>

@@ -1,6 +1,5 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { PRODUCTS } from "@/content/products";
 import { MarketingShell } from "@/components/marketing/marketing-shell";
 import { PageHero } from "@/components/marketing/page-hero";
 import { siteUrl } from "@/lib/hosts";
@@ -20,12 +19,12 @@ const steps = (site: string) => [
   {
     n: "2",
     title: "Mint a VPN key + connect",
-    body: `Sign in at ${site}/customer/vpn and click 'Mint VPN key'. Paste it: iogrid login --api-key=KEY --customer-id=ID. Then: iogrid vpn connect --region us-east-1. WireGuard handshake happens over an automatically-discovered direct path to a residential provider — no central proxy hop, no latency tax.`,
+    body: `Sign in at ${site}/customer/vpn and click 'Mint VPN key'. Paste it: iogrid login --api-key=KEY --customer-id=ID. Then: iogrid vpn connect --region us-east-1. WireGuard handshake happens over an automatically-discovered direct path to a residential provider.`,
   },
   {
     n: "3",
     title: "Browse — your bytes do not get sold",
-    body: "Free tier traffic comes from the same residential providers that power the proxy network. The routing log is keyed to you only as a counter, not a sellable profile. iogrid makes money on the B2B side, not by reselling your DNS. Run iogrid vpn doctor anytime for a connectivity self-check.",
+    body: "Your traffic leaves through the internet connection of somebody who shares it. The routing log is keyed to you only as a counter, not a sellable profile. iogrid makes money on the B2B side, not by reselling your DNS. Run iogrid vpn doctor anytime for a connectivity self-check.",
   },
 ];
 
@@ -82,7 +81,7 @@ const USE_CASES = [
 const FAQ: { q: string; a: React.ReactNode }[] = [
   {
     q: "How is this free? What is the catch?",
-    a: `iogrid VPN runs on the same residential mesh that enterprise customers pay ${PRODUCTS.proxy.price} to use for proxy traffic. The B2B revenue subsidises the consumer VPN. You are not the product — there is no logging or reselling of your traffic. The free tier exists to onboard providers and consumers into the same network; the bandwidth cap covers our marginal cost.`,
+    a: "iogrid VPN runs on internet connections that people share. The free tier is there so that you get to know the network, and its cap keeps our cost small. You are not the product: we do not sell your traffic.",
   },
   {
     q: "What is the difference vs Hola VPN?",
@@ -140,9 +139,8 @@ export default function VpnPage() {
             What it is
           </h2>
           <p className="mt-6 text-base leading-relaxed text-muted-foreground">
-            iogrid VPN is a consumer-facing layer on the same residential mesh
-            that powers our proxy product. Your traffic exits through an
-            opted-in home connection in the region you pick. WireGuard handles
+            With iogrid VPN your traffic exits through an opted-in home
+            connection in the region you pick. WireGuard handles
             the tunnel; the iogrid coordinator handles routing, billing, and
             the transparency log that providers and customers both see.
           </p>

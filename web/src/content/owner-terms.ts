@@ -26,10 +26,10 @@ export const OWNER_TERMS = [
   },
   {
     h: "P5. Abuse",
-    body: "Every byte you relay is logged in your transparency feed (/provider/audit). You cannot block a single destination, category, customer or country yet; to refuse them, stop the program. We default-deny NCMEC + PhishTank + Google Safe Browsing categories on your behalf. You are NOT liable for customer-initiated traffic that bypassed our default-deny.",
+    body: "What passes through your machine is listed at /provider/audit. You cannot block a single destination, category, customer or country yet; to refuse them, stop the program. The program lets customers reach the public internet only, never your machine or your home network. Customers answer for what they send, not you.",
   },
   {
     h: "P6. Termination",
-    body: "Either party can terminate at any time. You can remove a machine from your account whenever you want: it gets no more work, and what runs on it for a customer ends. What it has earned stays yours. We can suspend a provider if abuse logs show your machine was the source of a confirmed policy violation (rare; <0.01% of pairs over history).",
+    body: "Either side can end this at any time. You can remove a machine from your account whenever you want: it gets no more work, and a build or a phone that runs on it ends. What it has earned stays yours. We can shut out a machine that breaks these terms.",
   },
 ];

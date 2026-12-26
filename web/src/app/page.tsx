@@ -1,59 +1,108 @@
 import Link from "next/link";
-import { ALL_PRODUCTS, CLOSED, OWNERS_ARE_PAID, PRODUCTS, label } from "@/content/products";
+import {
+  ALL_PRODUCTS,
+  ASK_FOR_INVITATION,
+  CLOSED,
+  OWNERS_ARE_PAID,
+  PRODUCTS,
+  TEST_NETWORK,
+  label,
+} from "@/content/products";
 import { MarketingShell } from "@/components/marketing/marketing-shell";
 import { Hero } from "@/components/marketing-rich/Hero";
-import { FeatureGrid } from "@/components/marketing-rich/FeatureGrid";
+import { FeatureGrid, type Feature } from "@/components/marketing-rich/FeatureGrid";
 import { TransparencyDemoEmbed } from "@/components/marketing-rich/TransparencyDemoEmbed";
 import { ComparisonTable } from "@/components/marketing-rich/ComparisonTable";
-import { Stats } from "@/components/marketing-rich/Stats";
+
+const STEPS = [
+  "Choose your app from your device.",
+  "Open the phone. It runs on a real Mac, and you use it in your browser.",
+  "Pause it when you are done. It stays until you delete it.",
+];
+
+/** The kinds of work as cards, with the price of what can be used. */
+const cards = (open: boolean): Feature[] =>
+  ALL_PRODUCTS.filter((p) => "price" in p === open).map((p) => ({
+    title: label(p),
+    body: "price" in p ? `${p.summary} ${p.price}.` : p.summary,
+  }));
 
 export default function LandingPage() {
   return (
     <MarketingShell>
       <Hero
-        eyebrow="Transparent mesh network"
+        eyebrow="By invitation"
         title={
           <>
-            The mesh that shows you{" "}
-            <span className="text-primary-500">every byte</span>.
+            Your app on a phone,{" "}
+            <span className="text-primary-500">in your browser</span>.
           </>
         }
         subtitle={
           <>
-            Share your bandwidth. See exactly what your hardware is doing in
-            real time. {OWNERS_ARE_PAID}
+            Use your Android app, or your iPhone app made for the simulator, on
+            any computer. ioGrid builds iPhone apps on real Macs too.{" "}
+            {OWNERS_ARE_PAID}
           </>
         }
-        primaryCta={{ href: "/providers", label: "Become a provider, by invitation" }}
-        secondaryCta={{ href: "/pricing", label: "Buy services" }}
-        rightSlot={<TransparencyDemoEmbed />}
+        primaryCta={{ href: PRODUCTS.phones.page, label: "See how it works" }}
+        secondaryCta={{ href: "/providers", label: "Become a provider, by invitation" }}
+        rightSlot={
+          <ol className="card space-y-5">
+            {STEPS.map((step, i) => (
+              <li key={step} className="flex items-start gap-4 text-neutral-700">
+                <span className="font-tabular text-2xl font-bold text-primary-500">
+                  {i + 1}
+                </span>
+                <span className="pt-1">{step}</span>
+              </li>
+            ))}
+          </ol>
+        }
       />
-
-      <Stats />
 
       <FeatureGrid
-        title="Four networks. One mesh."
-        subtitle="One program on each machine. Today it shares bandwidth, and on a Mac it builds iOS apps by invitation. Containers and GPU jobs are planned."
-        features={ALL_PRODUCTS.map((p) => ({ title: label(p), body: p.summary }))}
-        columns={4}
+        title="What you can use today."
+        subtitle={`Both by invitation. You pay by the minute, from a balance that you fill in advance. ${TEST_NETWORK}`}
+        features={cards(true)}
+        columns={2}
       />
+
+      <FeatureGrid title="What comes later." features={cards(false)} columns={3} />
+
+      <section className="container-page py-16">
+        <div className="rounded-2xl border border-neutral-200 bg-neutral-50 p-8 text-center md:p-12">
+          <h2 className="h-section text-neutral-900">You have an app?</h2>
+          <p className="mx-auto mt-4 max-w-2xl text-lead">
+            {CLOSED} Tell us what your app does and whether it is for Android or
+            for the iPhone.
+          </p>
+          <div className="mt-8 flex flex-wrap justify-center gap-3">
+            <a href={ASK_FOR_INVITATION} className="btn-primary">
+              Ask for an invitation
+            </a>
+            <Link href="/pricing" className="btn-secondary">
+              See pricing
+            </Link>
+          </div>
+        </div>
+      </section>
 
       <section className="container-page py-16">
         <div className="rounded-2xl bg-primary-900 px-8 py-16 text-white">
           <div className="grid items-center gap-12 lg:grid-cols-2">
             <div>
               <span className="pill bg-primary-700/50 text-primary-100">
-                Anti-Hola moat
+                For owners of machines
               </span>
               <h2 className="h-section mt-4 text-white">
-                Radical transparency, not vague consent.
+                The mesh that shows you every byte.
               </h2>
               <p className="mt-4 text-lg text-primary-100">
-                Every byte that transits your IP is labeled, in real time, in
-                your provider dashboard. You can stop at any time; blocking a
-                single category, customer or destination is planned. The same
-                audit log is published to the coordinator for cryptographic
-                proof — what we tell you is what we tell our customers.
+                What passes through your machine is listed in your dashboard:
+                the category, the customer and the destination. You can stop at
+                any time; blocking a single category, customer or destination is
+                planned.
               </p>
               <p className="mt-4 text-sm text-primary-200">
                 We exist because Hola sold its users&rsquo; bandwidth without
@@ -64,52 +113,12 @@ export default function LandingPage() {
                 href="/providers"
                 className="btn-primary mt-8 bg-white text-primary-700 hover:bg-neutral-50"
               >
-                See the audit dashboard
+                See what a provider does
               </Link>
             </div>
             <div className="lg:justify-self-end">
               <TransparencyDemoEmbed />
             </div>
-          </div>
-        </div>
-      </section>
-
-      <ComparisonTable />
-
-      <section className="container-page py-16">
-        <div className="mx-auto max-w-4xl">
-          <div className="rounded-2xl border border-neutral-200 bg-white p-8 shadow-sm md:p-12">
-            <span className="pill bg-primary-50 text-primary-700">
-              Example
-            </span>
-            <h2 className="h-section mt-4 text-neutral-900">
-              Complete a contact card through the proxy.
-            </h2>
-            <p className="mt-4 text-lead">
-              A small Go program reads one public profile page through the
-              residential proxy and takes name, title and company from it.
-            </p>
-            <ul className="mt-6 grid gap-4 text-sm text-neutral-700 md:grid-cols-2">
-              <li className="rounded-lg bg-neutral-50 p-4">
-                <strong className="block text-neutral-900">{PRODUCTS.proxy.price}</strong>
-                Metered per byte.
-              </li>
-              <li className="rounded-lg bg-neutral-50 p-4">
-                <strong className="block text-neutral-900">Customer-controlled ToS</strong>
-                You own destination headers + posture, same model as
-                Bright Data / Oxylabs.
-              </li>
-            </ul>
-            <p className="mt-6 text-sm text-neutral-600">
-              See the runnable program at{" "}
-              <a
-                href="https://github.com/iogrid/iogrid/tree/main/examples/phase0-vcard-customer"
-                className="font-medium text-primary-700 hover:underline"
-              >
-                examples/phase0-vcard-customer
-              </a>
-              .
-            </p>
           </div>
         </div>
       </section>
@@ -134,20 +143,7 @@ export default function LandingPage() {
         </div>
       </section>
 
-      <section className="container-page py-16">
-        <div className="rounded-2xl border border-neutral-200 bg-neutral-50 p-8 text-center md:p-12">
-          <h2 className="h-section text-neutral-900">
-            Buying services? Start with the proxy.
-          </h2>
-          <p className="mx-auto mt-4 max-w-2xl text-lead">
-            No annual contract. No SDR call. Pay per byte. Bring USD, USDC, or
-            $GRID. Audit log included on every invoice.
-          </p>
-          <Link href="/pricing" className="btn-primary mt-8">
-            See pricing
-          </Link>
-        </div>
-      </section>
+      <ComparisonTable />
     </MarketingShell>
   );
 }

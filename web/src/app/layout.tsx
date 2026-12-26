@@ -34,7 +34,7 @@ export const generateMetadata = (): Metadata => ({
     template: "%s — iogrid",
   },
   description:
-    "iogrid turns idle home PCs and Macs into a shared, schedulable fleet: a residential proxy for customers, $GRID for providers, and a VPN. A product of Manassa.",
+    "By invitation: your app on a phone in your browser and iOS builds on real Macs. The Macs belong to people who share them. A product of Manassa.",
   applicationName: "iogrid",
   publisher: "Manassa Technologies",
   icons: {
