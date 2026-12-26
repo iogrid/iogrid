@@ -93,6 +93,8 @@ var parts = [][]struct {
 		{"OwnMac", ownMac},
 		{"OwnerRemovesHisMacDuringAPhone", ownerRemovesDuringPhone},
 		{"OwnerRemovesHisMacDuringABuild", ownerRemovesDuringBuild},
+		{"NewVersion", newVersion},
+		{"VersionThatMust", versionThatMust},
 		{"PhoneUsesUpItsCredit", phoneUsesUp},
 		{"PhoneWhileBillingIsAway", phoneWhileBillingIsAway},
 	},
