@@ -152,7 +152,7 @@ function Ask({ sendCode, joinList, wants }: Omit<DoorProps, "sent">) {
         </Button>
       </form>
       <p className="small soft" style={{ marginTop: 16 }}>
-        You have one? <Link href={door() as Route}>Sign in</Link>
+        Invited already? <Link href={door() as Route}>Sign in</Link>
       </p>
       <Terms />
     </>

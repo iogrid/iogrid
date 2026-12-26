@@ -125,14 +125,14 @@ ul.say {
   gap: 1.75rem;
   margin-top: 1.875rem;
 }
-.uses li > b {
+.uses > li > b {
   display: block;
   font: 600 1.3125rem/1.22 var(--fd);
   letter-spacing: -0.012em;
   margin-top: 1.125rem;
   text-wrap: balance;
 }
-.uses li > span {
+.uses > li > span {
   display: block;
   margin-top: 0.3125rem;
   color: var(--soft);

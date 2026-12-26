@@ -66,8 +66,8 @@ describe("the public page", () => {
     vi.useFakeTimers();
     await show();
     fireEvent.click(screen.getByRole("button", { name: "Watch one open" }));
-    const said = () => screen.getByText(/Shown faster than it is/);
-    expect(said()).toHaveTextContent("An Android opens. Shown faster than it is: about 40 seconds.");
+    const said = () => screen.getByText(/Shown ten times faster/);
+    expect(said()).toHaveTextContent("An Android opens. Shown ten times faster: it takes about 40 seconds.");
     expect(screen.getByText("40")).toBeInTheDocument();
     const step = () => screen.getAllByRole("listitem", { hidden: true }).find((li) => li.dataset.at === "now")?.textContent;
     expect(step()).toBe("A Mac takes it");

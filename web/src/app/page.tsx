@@ -59,7 +59,7 @@ export default async function PublicPage() {
           <p className="inv">
             {closed ? (
               <>
-                By invitation, and with test money. You have one? <Link href={door() as Route}>Sign in</Link>
+                For invited people today, with test money. <Link href={door() as Route}>Invited? Sign in</Link>
               </>
             ) : (
               "With test money today."
@@ -159,8 +159,8 @@ export default async function PublicPage() {
             Your own app, as a file. For Android it ends in .apk. For an iPhone it is a .zip that your tool builds for ioGrid: an app
             made for a real iPhone does not run here.
           </Details>
-          <Details title="Is there an App Store on it?">No, and no Play Store. You bring the app yourself.</Details>
-          <Details title="Can it call?">No. It has the internet, but no phone number and no text messages.</Details>
+          <Details title="Is there an App Store on it?">No, and no Play Store. You bring your own app as a file. One that you bought in a store does not run on it.</Details>
+          <Details title="Can it make calls?">No. It has the internet, but no phone number and no text messages.</Details>
           <Details title="What is GRID?">
             The money inside ioGrid. 1 GRID stands for 0.08 dollars. {TEST_MONEY}
           </Details>
@@ -180,6 +180,10 @@ export default async function PublicPage() {
       </Section>
 
       <section className="sec">
+        <h2 className="h1">{closed ? "Come in." : "Begin."}</h2>
+        <p className="lead" style={{ margin: "12px 0 24px" }}>
+          {closed ? "We let people in a few at a time. A person reads what you leave, and we write to you." : "No password. A code comes by mail."}
+        </p>
         <div className="row">
           {closed ? (
             <>

@@ -30,7 +30,7 @@ export default async function SoonPage(props: Props) {
     <Outside>
       <Field tone="night" className="head">
         <div className="in1 two mid">
-          <TellMe thing={key} title={closed} lead={what} mail={mail ?? undefined} tellMe={tellMe} />
+          <TellMe thing={key} title={closed} lead={key === "vpn" ? `It will hide where you are: ${what.charAt(0).toLowerCase()}${what.slice(1)}` : what} mail={mail ?? undefined} tellMe={tellMe} />
           {key === "vpn" ? (
             <div className="hide-m tall" style={{ justifySelf: "center" }}>
               <HomeDrawing large />

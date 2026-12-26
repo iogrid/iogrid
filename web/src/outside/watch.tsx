@@ -55,8 +55,8 @@ const ShoppingList = () => (
 );
 
 /**
- * The phone of the public page, with its buttons. "Watch one open" counts down on it, faster than
- * it is, and says so. `left`: seconds; 0 is its home screen, null the app.
+ * The phone of the public page, with its buttons. "Watch one open" counts down on it, ten times
+ * faster, and says so. `left`: seconds; 0 is its home screen, null the app.
  */
 export function Watch({ size, children, below }: { size: number; children: React.ReactNode; below: React.ReactNode }) {
   const [left, setLeft] = React.useState<number | null>(null);
@@ -64,7 +64,7 @@ export function Watch({ size, children, below }: { size: number; children: React
   const phone = React.useRef<HTMLDivElement>(null);
   React.useEffect(() => {
     if (left === null) return;
-    const timer = setTimeout(() => setLeft(left > 0 ? left - 1 : null), left > 0 ? 110 : 1_500);
+    const timer = setTimeout(() => setLeft(left > 0 ? left - 1 : null), left > 0 ? 100 : 1_500);
     return () => clearTimeout(timer);
   }, [left]);
   const now = STEPS.findIndex(([until]) => (left ?? 0) > until);
@@ -85,7 +85,7 @@ export function Watch({ size, children, below }: { size: number; children: React
       </div>
       {seen ? (
         <p className="faster" role="status">
-          {left === null ? "It is open." : "An Android opens."} Shown faster than it is: about {SECONDS} seconds.
+          {left === null ? "It is open." : "An Android opens."} Shown ten times faster: it takes about {SECONDS} seconds.
         </p>
       ) : null}
       {below}

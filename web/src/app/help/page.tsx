@@ -19,7 +19,7 @@ const PROTECTED: [string, string][] = [
   ],
   [
     "The home where a Mac stands",
-    "What others run there reaches the internet only: not the Mac, not the devices in the home, not the router. As long as the program on the Mac does not know the address of the home, nothing leaves. Its owner sees what passes through and can stop it at any time.",
+    "Its owner says what may run there: what he does not switch on never runs. He sees what kind of work it was, how long it took and how much data, and he can pause his Mac at any time.",
   ],
   [
     "Your account",
