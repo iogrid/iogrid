@@ -355,8 +355,8 @@ func (w *world) twoMinutesPaid(t *testing.T, m *mac) {
 }
 
 // books checks what the other tests of a part left behind: nothing is held any more, what was granted and
-// not charged is available, every customer reads the charge of his build as it stands in the
-// ledger, and there is nothing that a person must look at.
+// not charged is available, a day of what is kept for a phone is charged once, every customer reads the
+// charge of his build as it stands in the ledger, and there is nothing that a person must look at.
 func books(t *testing.T, w *world) {
 	ctx := context.Background()
 	open := ""
@@ -373,16 +373,24 @@ func books(t *testing.T, w *world) {
 		return open == ""
 	})
 	for _, id := range []string{workspace, foreignWorkspace} {
-		var available, reserved, granted, charged int64
+		var available, reserved, granted, charged, storage, days int64
 		if err := w.billing.db.QueryRow(ctx, `SELECT coalesce(sum(available), 0)::bigint, coalesce(sum(reserved), 0)::bigint,
 				(SELECT coalesce(sum(available), 0)::bigint FROM credit_entry WHERE kind = 'grant' AND workspace_id = $1),
-				(SELECT coalesce(sum(price * charged_minutes), 0)::bigint FROM credit_hold WHERE workspace_id = $1)
-			FROM credit_account WHERE workspace_id = $1`, id).Scan(&available, &reserved, &granted, &charged); err != nil {
+				(SELECT coalesce(sum(price * (charged_minutes - charged_low) + low_price * charged_low), 0)::bigint
+				   FROM credit_hold WHERE workspace_id = $1),
+				(SELECT coalesce(-sum(available), 0)::bigint FROM credit_entry WHERE kind = 'storage' AND workspace_id = $1),
+				(SELECT count(DISTINCT reference) FROM credit_entry WHERE kind = 'storage' AND workspace_id = $1)
+			FROM credit_account WHERE workspace_id = $1`, id).Scan(&available, &reserved, &granted, &charged, &storage, &days); err != nil {
 			t.Fatal(err)
 		}
 		// Not every part has a case that charges the foreign workspace.
-		if reserved != 0 || available != granted-charged || charged == 0 && id == workspace {
-			t.Errorf("workspace %s: %d available and %d reserved, after %d granted and %d charged", id, available, reserved, granted, charged)
+		if reserved != 0 || available != granted-charged-storage || charged == 0 && id == workspace {
+			t.Errorf("workspace %s: %d available and %d reserved, after %d granted, %d charged for minutes and %d for storage",
+				id, available, reserved, granted, charged, storage)
+		}
+		// The made-up devices save much less than one GB.
+		if storage != days*grid/10 {
+			t.Errorf("workspace %s: %d charged for storage, on %d days of a phone", id, storage, days)
 		}
 	}
 	rows, err := w.billing.db.Query(ctx, `SELECT build_id, charged_minutes FROM credit_hold WHERE workspace_id = $1`, workspace)
