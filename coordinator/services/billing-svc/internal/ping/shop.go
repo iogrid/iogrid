@@ -56,6 +56,9 @@ func (s *Shop) Offer(ctx context.Context, workspace uuid.UUID) (sells, broken bo
 	return sells && may, broken && may, err
 }
 
+// Test reports whether this installation takes test payments, for which nobody is charged.
+func (s *Shop) Test() bool { return s.settings.simulated }
+
 // Payable reports whether somebody may be sent to pay a top-up: we can hear and ask what
 // becomes of it.
 func (s *Shop) Payable(t ledger.TopUp) bool { return len(s.settings.filesOf(t.Shop).missing()) == 0 }
@@ -120,6 +123,29 @@ func (s *Shop) Returned(ctx context.Context, workspace, id uuid.UUID) {
 	if err != nil {
 		s.log.Warn("the payment of a buyer who came back was not read", slog.String("topup", id.String()), slog.String("error", err.Error()))
 	}
+}
+
+// Cancel gives up an order that nobody has paid, and reports whether it is given up now. It is
+// done at Ping, so that nobody pays it by mistake. Ping says no when somebody is just paying: we
+// read what became of it. Money that comes in after all counts, as for an order whose time is over.
+func (s *Shop) Cancel(ctx context.Context, workspace, id uuid.UUID) (bool, error) {
+	list, err := s.ledger.TopUps(ctx, workspace)
+	i := slices.IndexFunc(list, func(t ledger.TopUp) bool { return t.ID == id })
+	if err != nil || i < 0 {
+		return false, err
+	}
+	t := list[i]
+	if t.Status != "open" {
+		return t.State() == "given_up", nil
+	}
+	c := s.at(t.Shop)
+	p, err := c.cancel(ctx, t.PaymentID)
+	if no := (*refused)(nil); errors.As(err, &no) && (no.status == http.StatusConflict || no.unknown()) {
+		p, err = s.look(ctx, c, t.PaymentID)
+	} else {
+		err = s.heardOf(ctx, c, p, err)
+	}
+	return err == nil && p.Status == "canceled", err
 }
 
 // take gives the ledger what Ping says, and cancels a payment that nobody may pay.

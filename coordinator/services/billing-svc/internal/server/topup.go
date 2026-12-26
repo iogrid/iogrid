@@ -24,6 +24,7 @@ func (d *CreditDeps) mountTopUps(r chi.Router) {
 	r.Post("/v1/credit/ping/events", d.pingEvent)
 	r.Get("/v1/credit/accounts/{workspaceID}/topups", d.topUps)
 	r.Post("/v1/credit/topups", d.buy)
+	r.Post("/v1/credit/topups/{id}/cancel", d.cancelTopUp)
 	r.Get("/v1/credit/receipts", d.receipts)
 	r.Post("/v1/credit/receipts/{id}/book", d.bookReceipt)
 	r.Post("/v1/credit/receipts/{id}/close", d.closeReceipt)
@@ -107,8 +108,10 @@ func (d *CreditDeps) topUps(w http.ResponseWriter, r *http.Request) {
 		UnitMinutes int64       `json:"unit_minutes"`
 		MinUnits    int         `json:"min_units"`
 		MaxUnits    int         `json:"max_units"`
+		Label       string      `json:"label"` // what Ping's page calls this balance
+		Test        bool        `json:"test"`  // test payments: nobody is charged
 		TopUps      []topUpJSON `json:"topups"`
-	}{Unit: ledger.UnitAmount, MinUnits: ledger.MinUnits, TopUps: []topUpJSON{}}
+	}{Unit: ledger.UnitAmount, MinUnits: ledger.MinUnits, Label: ping.Label(workspace), Test: d.Ping.Test(), TopUps: []topUpJSON{}}
 	list, err := d.Ledger.TopUps(r.Context(), workspace)
 	if err == nil {
 		out.UnitMinutes, err = d.Ledger.UnitMinutes(r.Context())
@@ -153,6 +156,26 @@ func (d *CreditDeps) buy(w http.ResponseWriter, r *http.Request) {
 	}
 	t, err := d.Ping.Buy(ctx, in.ID, in.WorkspaceID, in.Units, in.By)
 	d.answer(w, r, d.topUpToJSON(t), err)
+}
+
+// cancelTopUp gives up an order that nobody has paid. "canceled" is false when there is no such
+// order any more: the page then reads what became of it.
+func (d *CreditDeps) cancelTopUp(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		WorkspaceID uuid.UUID `json:"workspace_id"`
+	}
+	if !read(w, r, &in) {
+		return
+	}
+	id, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil || in.WorkspaceID == uuid.Nil {
+		badRequest(w, "the id of an order and workspace_id are needed")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), d.pingTime)
+	defer cancel()
+	canceled, err := d.Ping.Cancel(ctx, in.WorkspaceID, id)
+	d.answer(w, r, map[string]bool{"canceled": canceled}, err)
 }
 
 type receiptJSON struct {

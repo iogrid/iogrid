@@ -83,6 +83,13 @@ func topUp(t *testing.T, s Settings, units int) ledger.TopUp {
 	return top
 }
 
+// The buyer compares the two places letter by letter, and whoever he sends the address to reads it too.
+func TestTheNameOfABalance(t *testing.T) {
+	if got := Label(uuid.MustParse("2ec226e6-0000-4000-8000-000000000000")); got != "ioGrid balance 2EC2-26E6" {
+		t.Errorf("%q", got)
+	}
+}
+
 func TestOurCalls(t *testing.T) {
 	gateway, s := connected(t)
 	c, top := clientOf(s), topUp(t, s, 100)
@@ -96,8 +103,8 @@ func TestOurCalls(t *testing.T) {
 	// One price, how much of it, and not a word about how it is paid or who buys.
 	want := fmt.Sprintf(`{"merchantReference":%q,"description":"100 GRID for ioGrid","quantity":100,`+
 		`"price":{"currency":"USD","listUnitMinor":8,"unitMinor":8},"expiresInSeconds":900,`+
-		`"returnUrl":"https://shop.example.com/customer/billing?workspace=%s\u0026topup=%s","buyerLabel":"workspace %s"}`,
-		top.Reference(), top.WorkspaceID, top.ID, top.WorkspaceID.String()[:8])
+		`"returnUrl":"https://shop.example.com/customer/billing?workspace=%s\u0026topup=%s","buyerLabel":%q}`,
+		top.Reference(), top.WorkspaceID, top.ID, Label(top.WorkspaceID))
 	if top.Request != want || len(top.Reference()) != 64 || gateway.Asked(made.ID).Quantity != 100 {
 		t.Errorf("we asked for\n%s, want\n%s", top.Request, want)
 	}
