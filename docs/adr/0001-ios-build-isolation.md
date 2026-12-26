@@ -783,18 +783,30 @@ Both streams leave the machine as one, in pieces of 16 KB at most. The head of e
 stream it is of, how long it is, and a sum over all until there. So only one sender is left, and the
 Mac notices at once that a piece is missing or is another one: a file is read again, and a script
 ends with that reason. What comes on the error stream of `tart exec` is Tart's own.
-MEASURED on a Mac with macOS 26, in a copy of each of our two images: 1.4 MB three times, 60 MB in 0.9 s,
-a Mac that reads slowly, and 3.4 MB on each of the two streams 30 times came whole. Without the
-repair the same machine with macOS 15 lost 1.4 MB in 3 of 3 tries.
+MEASURED on a Mac with macOS 26, in a copy of each of our three images: 60 MB, and 3.4 MB on each
+of the two streams, came whole; in the two with macOS also 1.4 MB three times and with a Mac that
+reads slowly. Without the repair the same machine with macOS 15 lost 1.4 MB in 3 of 3 tries.
+
+The command has a process group of its own. Some builds end all that they have started with a
+signal to their group, and `flow.pl` has to live on to say how they ended.
 
 It ends only when it has read the last answer. In a machine with macOS 26 the program of Tart
 (0.14.1) took an answer that came after the end of a command for a fault, `tart exec` ended with 1
 instead of the command's code (MEASURED, 1 of 7 cases), and what was not passed on yet may be lost.
 
-**When a file does not come all the same.** After 30 s without a byte, or when the connection
-breaks, or a piece is missing, the file is read again from its beginning. After three tries the order ends with a
-sentence that names the file and says that the build is not at fault. Before, it stood until its
-time limit. The checksum of the whole file is compared as before.
+**When something is lost all the same.** A piece that is missing shows as soon as the next one
+comes. After the last one none comes: so when the command is over and no answer has come for 10 s,
+`flow.pl` sends one more, for the sum alone and as long as a piece can be. It fills what is missing
+of another one, and then the sum is wrong. A Mac that is only slow, as while it sends a file on,
+takes it later and goes on; to give up after a time in the machine would have ended that upload.
+For the last 16 KB the machine waits for no answer, so there the Mac looks itself: a shell that ended
+well has said its code before, and a file has the size that was said.
+
+A loss is the fault of this Mac, also while the customer's own command runs, and he does not pay for
+it. A file is read again from its beginning, also when nothing of it comes for 30 s or the connection
+breaks. After three tries the order ends with a sentence that names the file and says that the build
+is not at fault. Before, it stood until its time limit. The checksum of the whole file is compared
+as before.
 
 *Patterns:* flow control with a window and answers, at the level of the application; retry with a
 limit; a checksum from end to end.
