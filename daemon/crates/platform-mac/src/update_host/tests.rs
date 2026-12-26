@@ -120,7 +120,7 @@ impl Test {
             test.put(&file, "old");
         }
         test.put("Library/LaunchDaemons/com.example.plist", "of somebody");
-        test.put("Applications/iogridd.app/of", "old");
+        test.put("Applications/iogridd.app/of", TEAM);
         let old = "#!/bin/sh\n#says {\"version\":\"0.1.7\",\"reached\":true,\"up\":900}\n";
         test.put_program("usr/local/iogrid/iogridd", old);
         test.put_program("usr/local/iogrid/iogrid-update", old);
@@ -254,7 +254,7 @@ impl Test {
         assert!(self
             .read("usr/local/iogrid/iogrid-update")
             .contains("0.1.7"));
-        assert_eq!(self.read("Applications/iogridd.app/of"), "old");
+        assert_eq!(self.read("Applications/iogridd.app/of"), TEAM);
         let names = self.services();
         let of = |name: &str, text: &str| (name.to_string(), text.to_string());
         let before = [
@@ -676,6 +676,20 @@ fn what_is_in_the_way_of_the_installer_may_pass() {
     });
     assert!(tries.is_some_and(|n| n >= 3), "{tries:?}");
     test.is_as_before();
+}
+
+/// Every administrator can put something else into /Applications without a password.
+#[test]
+fn root_brings_back_no_icon_of_a_stranger() {
+    let test = Test::new();
+    test.put("Applications/iogridd.app/of", "SOMEBODY22");
+    test.release("0.1.8", "0.1.8", "", &ours());
+    test.wish("fetch 0.1.8");
+    assert_eq!(test.step("install 0.1.8").0, Step::Failed);
+    assert_eq!(test.runs(), "0.1.7");
+    assert_eq!(test.read("Applications/iogridd.app/of"), "new\n");
+    let shown = "launchctl kickstart -k gui/";
+    assert!(!test.read("calls").contains(shown), "nothing has changed");
 }
 
 /// Two bad ones in turn: each is tried once.

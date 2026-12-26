@@ -960,6 +960,7 @@ same "$(cat "$app/Contents/of")" 0.1.9 "the icon"
 grep -q "launchctl kickstart -k gui/.*/io.iogrid.statusbar" "$MAC/calls" || fail "the old icon still shows"
 # An administrator can put anything into /Applications without a password.
 ! grep "^$MAC/Applications/" "$MAC/owners" || fail "root takes over what somebody has put into /Applications"
+grep -q "/iogridd.app.root:wheel\$" "$MAC/owners" || fail "the icon is not root's"
 [ -e "$programs/update/journal" ] || fail "it touches what the other service has noted"
 
 # By hand meanwhile: not two at a time. After that one by hand counts, and forgets the rest.
@@ -1000,6 +1001,20 @@ go me
 same "$rc" 3 "the command, and the program does not come up"
 [ "$updater" -ef "$programs/iogridd" ] || fail "going back leaves the program of root behind"
 job system_org.iogrid.update || fail "after going back nothing gets new versions"
+
+# Somebody is quicker, and puts a folder there. The new version works without the icon.
+stand_in rm <<'EOF'
+#!/bin/sh
+/bin/rm "$@" || exit
+for last in "$@"; do :; done
+[ "$last" != "$MAC/Applications/iogridd.app" ] || /bin/mkdir "$last"
+EOF
+fetched 0.1.12
+: >"$MAC/calls"
+by_root update "$payload"
+same "$rc" 0 "an update when somebody is quicker with the icon"
+grep -q "The icon at the top of the screen is not the new one" "$work/out" || fail "it does not say that the icon is missing"
+! grep -q "launchctl kickstart -k gui/" "$MAC/calls" || fail "it starts an icon that is not there"
 echo "passed: a new version comes without a person, and goes when it does not come up"
 }
 

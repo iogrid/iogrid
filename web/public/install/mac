@@ -2317,10 +2317,10 @@ start_updates() {
 put_app() {
     app=/Applications/iogridd.app
     if [ ! -d "$app" ] || [ ! -d "$1" ]; then return 0; fi
-    if chown -R root:wheel "$1" && rm -rf "$app" && mv "$1" "$app"; then
+    if chown -R root:wheel "$1" && rm -rf "$app" && mv "$1" "$app" && [ ! -e "$app/iogridd.app" ]; then
         launchctl kickstart -k "gui/$(stat -f %u /dev/console)/io.iogrid.statusbar" 2>/dev/null || true
     else
-        warn "The icon at the top of the screen is still the old one."
+        warn "The icon at the top of the screen is not the new one."
     fi
 }
 

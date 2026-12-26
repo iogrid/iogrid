@@ -50,6 +50,9 @@ const CODESIGN: &str = if cfg!(feature = "update-kit") {
     "/usr/bin/codesign"
 };
 
+/// The icon at the top of the screen, as it is signed.
+const ICON: &str = "org.iogrid.statusbar";
+
 /// Why something ended without the new version.
 #[derive(Debug, PartialEq, Eq)]
 enum No {
@@ -391,16 +394,9 @@ impl Host {
         }
         let all = new.join("iogrid-component.pkg/Payload");
         let program = all.join("usr/local/iogrid/package/iogridd");
-        for (file, name) in [
-            (&program, "org.iogrid.daemon"),
-            (
-                &all.join("Applications/iogridd.app"),
-                "org.iogrid.statusbar",
-            ),
-        ] {
-            let mut look = self.mac.call(CODESIGN, &["--verify", "--strict"]);
-            look.arg(format!("-R={}", only_ours(name, team))).arg(file);
-            if heard(look, self.patience.answer)?.0 != Some(0) {
+        let icon = all.join("Applications/iogridd.app");
+        for (file, name) in [(&program, "org.iogrid.daemon"), (&icon, ICON)] {
+            if !self.is_ours(file, name)? {
                 return refused(format!("{name} in it is not signed by us"));
             }
         }
@@ -416,6 +412,16 @@ impl Host {
             return refused(format!("there is another version in it: {it}"));
         }
         Ok(all)
+    }
+
+    /// Whether macOS says that this program has this name and our signature.
+    fn is_ours(&self, file: &Path, name: &str) -> io::Result<bool> {
+        let Some(team) = &self.team else {
+            return Ok(false);
+        };
+        let mut look = self.mac.call(CODESIGN, &["--verify", "--strict"]);
+        look.arg(format!("-R={}", only_ours(name, team))).arg(file);
+        Ok(heard(look, self.patience.answer)?.0 == Some(0))
     }
 
     fn install(&self, version: Version) {
@@ -659,9 +665,13 @@ impl Host {
             &self.mac.at(&self.programs).join("iogridd"),
             &old.join("iogridd"),
         )?;
-        // Every administrator can put a link there.
+        // Every administrator can put something else there, also while this copies it.
+        let icon = old.join("iogridd.app");
         if self.apps().is_dir() && !self.apps().is_symlink() {
-            self.copy(&self.apps(), &old.join("iogridd.app"))?;
+            self.copy(&self.apps(), &icon)?;
+            if !self.is_ours(&icon, ICON)? {
+                remove(&icon)?;
+            }
         }
         for service in self.mac.service_files() {
             if let Some(name) = service.file_name() {
