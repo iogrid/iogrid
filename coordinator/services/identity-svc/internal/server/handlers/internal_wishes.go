@@ -43,10 +43,10 @@ func (a *API) InternalWish(serviceToken string, callers *workload.Receiver) http
 	})
 }
 
-// InternalWishes lists them for the operators, first who waits for an invitation longest.
+// InternalWishes lists them for the operators, first who waits for an invitation, the newest on top.
 //
 //	GET /internal/v1/wishes
-//	200 {"wishes":[{"mail", "what", "wants", "asked_at", "invited"}], "all":12}
+//	200 {"wishes":[{"mail", "what", "wants", "asked_at", "invited", "account"}], "all":12}
 func (a *API) InternalWishes(serviceToken string, callers *workload.Receiver) http.HandlerFunc {
 	return a.wishes(serviceToken, callers, func(w http.ResponseWriter, r *http.Request, _ aboutWishes) error {
 		wishes, all, err := a.Store.Wishes(r.Context(), wishesShown)

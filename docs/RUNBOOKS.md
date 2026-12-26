@@ -666,7 +666,14 @@ invited list
 invited remove person@example.org       # her open session at the website ends within a minute, one at the API within 15
 ```
 
-- **Who has asked.** The page `Who asked` of the console (`admin`) lists who left an address at `/ask` or wants to hear when something opens. `Invite` there does what `invited add` does. Neither mails anything: write to the person. Anybody can type any address, so a row says nothing about who wrote it. `Delete` takes away all that was left with an address, for a person who wants that; the invitation stays.
+- **Who has asked.** The page `Who asked` of the console (`admin`) lists who left an address at `/ask` or wants to hear when something opens. `Invite` there does what `invited add` does. Neither mails anything: write to the person. Anybody can type any address, so a row says nothing about who wrote it. The newest stand on top, and 500 are shown. `Delete` takes away all that was left with an address, for a person who wants that; the invitation stays. The privacy page promises it, so press it too when somebody wants his account deleted. A row that says `Has an account, but may not sign in now` is no newcomer: `Invite` there would undo an `invited remove`.
+- **Too many addresses at once,** left by a program: see in which hours, then delete those hours. Whoever really asked meanwhile is gone too, so look at the page first and write down whom you know.
+  ```bash
+  wishes() { kubectl -n iogrid exec iogrid-pg-1 -c postgres -- psql -U postgres identity -c "$1"; }
+  wishes "SELECT date_trunc('hour', asked_at) AS hour, count(*) FROM wishes GROUP BY 1 ORDER BY 1 DESC LIMIT 48"
+  wishes "DELETE FROM wishes WHERE asked_at >= '2026-01-31 20:00+00' AND asked_at < '2026-01-31 22:00+00'"
+  ```
+- **The version before** runs on the same database, there is nothing to take back in it. Never run the `Down` of the migration `0011_wishes.sql`: it deletes everybody who has asked.
 - **Which address.** The one with which the person signs in, exactly: `name+x@example.org` is another one than `name@example.org`; capitals make no difference. With Google and Apple it is the address that they give us. Who chooses "Hide My Email" at Apple has another one there, that nobody has invited: the page tells him to sign in with the address of his invitation. A wallet alone cannot sign in while ioGrid is closed.
 - **What a removal does not end:** API keys, paired Macs, phones that run, and the links to them (each can start a new phone). So freeze her workspace in the console ([Credit](#8-credit-for-ios-builds-and-alarms)) at once: no new build, no new phone from her links, and those that run end within about 5 minutes. A token of the API is good for 15 minutes more. After them revoke her keys, in the database of `billing-svc`: `UPDATE api_key SET revoked_at = now() WHERE workspace_id = '…' AND revoked_at IS NULL`.
 - **Who is added again** is signed in again in every browser that was signed in as that address in the last 30 days.

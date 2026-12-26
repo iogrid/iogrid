@@ -23,3 +23,8 @@ data:
   # which is exactly what #648 fixes. Matches the live patched value.
   ALLOWED_RETURN_HOSTS: "iogrid.org"
   REDIS_URL: "redis://redis-client.iogrid.svc.cluster.local:6379/0"
+  # An hour, for all callers together whose address the entry in front does not pass on
+  # (infra/k8s/traefik/README.md). Whoever asks for an invitation asks for a sign-in code too, so
+  # with the 300 of the program strangers would use up the codes of the invited. What the database
+  # counts stays: 5 codes for one mailbox, 100 mailed codes and 500 new wishes in all.
+  MAGIC_LINK_UNKNOWN_IP_PER_HOUR: "3000"

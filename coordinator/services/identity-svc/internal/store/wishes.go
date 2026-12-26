@@ -20,6 +20,9 @@ type Wish struct {
 	AskedAt time.Time `json:"asked_at"`
 	// Invited: the address is on the list of the invited now.
 	Invited bool `json:"invited"`
+	// Account: somebody has signed in with the address before. Without an invitation he was taken
+	// off the list, or was never on it.
+	Account bool `json:"account"`
 }
 
 // AddWish writes a wish down once: whoever asks again keeps his place, and only what he
@@ -36,11 +39,13 @@ func (s *Store) AddWish(ctx context.Context, w Wish, inAnHour int) error {
 }
 
 // Wishes returns at most so many, and how many there are: first those of people who are not
-// invited, and of these first who has waited longest.
+// invited, and of these the newest. So whoever asks after a flood of addresses is seen.
 func (s *Store) Wishes(ctx context.Context, most int) (wishes []Wish, all int, err error) {
-	rows, err := s.Pool.Query(ctx, `SELECT w.address, w.what, w.wants, w.asked_at, i.address IS NOT NULL
+	rows, err := s.Pool.Query(ctx, `SELECT w.address, w.what, w.wants, w.asked_at, i.address IS NOT NULL,
+			EXISTS (SELECT 1 FROM identifiers a JOIN users u ON u.id = a.user_id
+				WHERE a.email = w.address::citext AND a.verified AND u.deleted_at IS NULL)
 		FROM wishes w LEFT JOIN invited_addresses i ON i.address = w.address
-		ORDER BY i.address IS NOT NULL, w.asked_at, w.address, w.what LIMIT $1`, most)
+		ORDER BY i.address IS NOT NULL, w.asked_at DESC, w.address, w.what LIMIT $1`, most)
 	if err != nil {
 		return nil, 0, err
 	}

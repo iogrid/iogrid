@@ -54,7 +54,7 @@ func (a *API) TellMe(w http.ResponseWriter, r *http.Request) {
 
 // Wishes is for the operators: who has asked, and what they do about it. To invite mails nothing.
 //
-//	GET  /api/v1/admin/wishes         200 {"wishes":[{"mail", "what", "wants", "asked_at", "invited"}], "all":12}
+//	GET  /api/v1/admin/wishes         200 {"wishes":[{"mail", "what", "wants", "asked_at", "invited", "account"}], "all":12}
 //	POST /api/v1/admin/wishes/invite  {"mail":"…"} 204: this address may sign in
 //	POST /api/v1/admin/wishes/forget  {"mail":"…"} 204: what was left with it is deleted
 func (a *API) Wishes(what string) http.HandlerFunc {
