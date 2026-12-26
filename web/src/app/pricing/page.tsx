@@ -43,14 +43,6 @@ const FAQ: { q: string; a: React.ReactNode }[] = [
     q: "How do I pay for a build?",
     a: `From a balance that you fill in advance, through Ping: 1 GRID costs ${GRID_PRICE}. ${TEST_NETWORK}`,
   },
-  {
-    q: "Do I need to KYC?",
-    a: "Fiat payments through Stripe trigger Stripe's standard AML at high volume. On-chain USDC over $10K / month triggers Sumsub. $GRID-only customers face per-wallet limits.",
-  },
-  {
-    q: "How does the $GRID 20% discount work?",
-    a: "Pay invoices in $GRID rather than USDC, and the gateway applies a 20% discount.",
-  },
 ];
 
 export default function PricingPage() {
