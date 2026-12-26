@@ -33,7 +33,7 @@ export function Wallet({
       className="rounded-md border border-border bg-card p-4 text-sm"
     >
       <h2 id="wallet" className="font-medium">
-        Your wallet
+        Send to my own wallet
       </h2>
       <p className="mt-1 text-muted-foreground">
         {wallet

@@ -4,6 +4,7 @@ import type { NavItem } from "@/components/layout/portal-shell";
 // every page renders the same tabs without re-declaring them.
 export const PROVIDER_NAV: NavItem[] = [
   { href: "/provider", label: "Overview" },
+  { href: "/customer/billing", label: "Wallet" },
   { href: "/provider/earnings", label: "Earnings" },
   { href: "/provider/audit", label: "Transparency" },
 ];

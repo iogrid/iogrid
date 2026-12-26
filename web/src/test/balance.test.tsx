@@ -1,15 +1,18 @@
 /** The tokens of a workspace on /customer/billing. */
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
+import { useEffect } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { Balance, useBalance } from "@/app/customer/billing/balance";
+import { Balance } from "@/app/customer/billing/balance";
 import { History } from "@/app/customer/billing/history";
 import * as api from "@/lib/api";
 import { type ApiClient } from "@/lib/api";
 import { formatChange, formatGrid, formatPrice } from "@/lib/grid";
+import { useWallet, WalletProvider } from "@/lib/wallet";
 
 const WORKSPACE = "22222222-2222-4222-8222-222222222222";
+vi.mock("@/lib/use-workspace", () => ({ useWorkspace: () => ({ id: WORKSPACE, error: null, all: [] }) }));
 const BOOKS = `/api/v1/customer/billing/balance?workspace_id=${WORKSPACE}`;
 const NOW = `/api/v1/customer/credit?workspace_id=${WORKSPACE}`;
 const books = vi.fn();
@@ -35,7 +38,9 @@ const running = (available: bigint, used: number) => ({
   frozen: false,
 });
 function Page({ sells, moved }: { sells: boolean; moved: string }) {
-  const read = useBalance(WORKSPACE, moved);
+  const read = useWallet();
+  const { setMoved } = read;
+  useEffect(() => setMoved(moved), [setMoved, moved]);
   return (
     <>
       <Balance workspace={WORKSPACE} read={read} sells={sells} label="ioGrid balance 2222-2222" />
@@ -43,7 +48,11 @@ function Page({ sells, moved }: { sells: boolean; moved: string }) {
     </>
   );
 }
-const show = (sells = true, moved = "") => <Page moved={moved} sells={sells} />;
+const show = (sells = true, moved = "") => (
+  <WalletProvider>
+    <Page moved={moved} sells={sells} />
+  </WalletProvider>
+);
 const passes = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
 
 beforeEach(() => {
@@ -294,7 +303,7 @@ describe("the balance", () => {
       .mockResolvedValueOnce(balance({ available: "49000000000" }))
       .mockRejectedValueOnce(new Error("Failed to fetch"))
       .mockResolvedValue(balance({ available: "99000000000" }));
-    const { rerender } = render(show(true, "a"));
+    const { rerender } = render(show());
     await passes(0);
     expect(screen.getByTestId("available")).toHaveTextContent("49.5 GRID");
     await passes(20_000);

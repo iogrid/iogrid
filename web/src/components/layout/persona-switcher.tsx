@@ -60,19 +60,20 @@ export function PersonaSwitcher({ active, email }: { active: ConsumerPersona; em
   }, [open]);
 
   return (
-    <div className="relative">
+    <div className="relative min-w-0">
       <button
         ref={buttonRef}
         type="button"
         aria-haspopup="menu"
         aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
-        className="inline-flex items-center gap-2 rounded-md border border-border bg-card px-3 py-1.5 text-sm font-medium text-foreground transition-colors hover:bg-muted"
+        className="inline-flex max-w-full items-center gap-2 rounded-md border border-border bg-card px-3 py-1.5 text-sm font-medium text-foreground transition-colors hover:bg-muted"
         data-testid="persona-switcher-trigger"
       >
-        <CurrentIcon className="h-4 w-4 text-primary-600" aria-hidden />
-        <span>{current.label}</span>
-        <ChevronDown className="h-3.5 w-3.5 text-muted-foreground" aria-hidden />
+        {/* On a phone there is room for the word alone, and on a very narrow one for the picture alone. */}
+        <CurrentIcon className="hidden h-4 w-4 shrink-0 text-primary-600 max-[359px]:block sm:block" aria-hidden />
+        <span className="truncate max-[359px]:sr-only">{current.label}</span>
+        <ChevronDown className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden />
       </button>
 
       {open ? (
