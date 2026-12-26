@@ -840,7 +840,7 @@ func (d *D) Sweep(ctx context.Context) error {
 				slog.String("workload_id", w.ID), slog.String("error", err.Error()))
 		}
 	}
-	return nil
+	return d.SayIdle(ctx)
 }
 
 // sweepBuild is Sweep for one build. sweeping is how long this replica has been

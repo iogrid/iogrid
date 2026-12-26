@@ -1,10 +1,12 @@
 package dispatcher
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strings"
 	"sync"
@@ -502,6 +504,89 @@ func TestAnyOf_AnotherMacAnotherImage(t *testing.T) {
 	e.submitWith(d, tahoe)
 	if got := e.poll(d, mac("both", tahoe, sequoia)); len(got) != 0 {
 		t.Errorf("the image that does not start there is given again: %+v", got)
+	}
+}
+
+// A Mac that says it is ready and for which nothing can come: its owner reads why, and we do, once a day.
+func TestNoOrderFor(t *testing.T) {
+	cannotStart := func(m store.Mac, images ...string) store.Mac { m.CannotStart = images; return m }
+	for _, c := range []struct {
+		name    string
+		macOS   uint32
+		mac     store.Mac
+		orders  []string // their labels, one each
+		because fit      // noMac: an order can come
+	}{
+		{"what it has is asked for", 15, macWith(sequoia), []string{anyOf}, noMac},
+		{"everybody names the other version", 15, macWith(sequoia), []string{""}, oldMacOS},
+		{"one of two kinds is for it", 15, macWith(sequoia), []string{"", anyOf}, noMac},
+		{"nobody asks for what it has", 26, macWith("another"), []string{"", anyOf}, noRoom},
+		{"it can load another one", 26, func() store.Mac { m := macWith("another"); m.CannotFetch = ""; return m }(), []string{""}, noMac},
+		{"its only image does not start", 15, cannotStart(macWith(sequoia), sequoia), []string{anyOf}, cannotBuild},
+		{"one of two does not start", 26, cannotStart(macWith(sequoia, tahoe), sequoia), []string{anyOf}, noMac},
+		{"one does not start and the other is not there", 26, cannotStart(macWith(tahoe), tahoe), []string{anyOf}, cannotBuild},
+		{"an Android order is not for it", 26, macWith("another"), []string{"android", ""}, noRoom},
+		{"both platforms, and an image for neither", 26, func() store.Mac {
+			m := macWith("another")
+			m.Platforms, m.SaysMemory, m.MemoryMiB = []string{store.PlatformIOS, store.PlatformAndroid}, true, 1<<16
+			return m
+		}(), []string{"android", ""}, noRoom},
+		{"an old program", 26, func() store.Mac { m := macWith(tahoe); m.Protocol = 1; return m }(), []string{""}, oldProgram},
+		{"it has no memory free", 26, func() store.Mac { m := macWith(tahoe); m.SaysMemory, m.MemoryMiB = true, 1; return m }(), []string{""}, noMac},
+		{"it takes no builds for the iPhone", 26, func() store.Mac { m := macWith("another"); m.Platforms = []string{}; return m }(), []string{""}, noMac},
+		{"it says it itself", 15, func() store.Mac { m := macWith("another"); m.CannotBuild = "no space"; return m }(), []string{anyOf}, noMac},
+		{"nobody has ordered anything", 15, macWith("another"), nil, noMac},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			e := newBuildEnv(t)
+			d := e.replica()
+			var log strings.Builder
+			d.Log = slog.New(slog.NewTextHandler(&log, nil))
+			if err := e.st.SetMacOS(bg, "a", c.macOS); err != nil {
+				t.Fatal(err)
+			}
+			for _, label := range c.orders {
+				if label == "android" {
+					e.android(d, 1024, nil)
+					continue
+				}
+				w := e.submitWith(d, tahoe, cmp.Or(label, "x=y"))
+				if err := e.st.CancelWorkload(bg, w.ID, "customer"); err != nil { // what is over counts too
+					t.Fatal(err)
+				}
+			}
+			says := func(lines int) {
+				t.Helper()
+				e.poll(d, c.mac)
+				e.sweep(d)
+				if got := strings.Count(log.String(), "can get none"); got != lines {
+					t.Errorf("%d lines, want %d: %s", got, lines, log.String())
+				}
+			}
+			once := 0
+			if c.because != noMac {
+				once = 1
+			}
+			says(once)
+			macs, err := d.Store.Macs(bg, d.now().Add(-time.Minute))
+			if err != nil || len(macs) != 1 {
+				t.Fatal(macs, err)
+			}
+			if why, err := d.NoOrderFor(bg, macs[0]); err != nil || why != noOrder[c.because] {
+				t.Errorf("%q, %v; want %q", why, err, noOrder[c.because])
+			}
+			e.elapsed += saidAgain - time.Minute
+			says(once)
+			e.elapsed += time.Minute
+			says(2 * once)
+			e.elapsed += saidAgain
+			e.sweep(d)
+			if got := strings.Count(log.String(), "can get none"); got != 2*once {
+				t.Errorf("%d lines about a Mac that has gone", got)
+			}
+			e.elapsed += askedWithin // orders of long ago say nothing
+			says(2 * once)
+		})
 	}
 }
 

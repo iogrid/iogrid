@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -56,7 +57,7 @@ const heardWithin = 5 * time.Minute
 //	GET /internal/v1/macs?owner=<user id>
 //	-> {"macs": [{"provider_id", "cannot_build": "preparing: ..."}]}
 //
-// An empty cannot_build: it can take a build or a phone now. One that is not there has not asked
+// An empty cannot_build: it can take a build or a phone now, and orders for it do come. One that is not there has not asked
 // for any in the last minutes.
 func macsHandler(deps Deps) http.HandlerFunc {
 	type mac struct {
@@ -77,9 +78,16 @@ func macsHandler(deps Deps) http.HandlerFunc {
 		}
 		out := []mac{}
 		for _, m := range macs {
-			if m.OwnerUserID == owner.String() {
-				out = append(out, mac{m.ProviderID, m.CannotBuild})
+			if m.OwnerUserID != owner.String() {
+				continue
 			}
+			why, err := deps.Dispatcher.NoOrderFor(r.Context(), m)
+			if err != nil {
+				a := fault.New(r, err, fault.TryAgain)
+				svcauth.Error(w, a.Status, a.Code, a.Message)
+				return
+			}
+			out = append(out, mac{m.ProviderID, cmp.Or(m.CannotBuild, why)})
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{"macs": out})

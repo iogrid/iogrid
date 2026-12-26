@@ -141,4 +141,20 @@ func TestMacsOfAnOwner(t *testing.T) {
 	ask("", svcToken, 400, "")
 	ask("?owner="+me, "", 401, "")
 	ask("?owner="+me, g.credA, 401, "")
+
+	// It says that all is right, and still nothing can come: its owner reads why.
+	if err := g.store.CreateWorkload(context.Background(), &store.Workload{
+		Type: store.TypeIOSBuild, Status: store.StatusSucceeded, SubmittedAt: time.Now(), IOSBuild: &store.IOSBuildSpec{TartImage: "x"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for query, why := range map[string]string{
+		"images=x&cannot_start=x": "no virtual machine starts on it with an image that it has; its program tries again by itself",
+		"images=x":                "",
+	} {
+		if code, body := g.call(t, "GET", "/v1/providers/"+provA+"/assigned-workloads?protocol=2&runner=tart&cannot_fetch=no%20space&"+query, g.credA, ""); code != 200 {
+			t.Fatalf("poll: %d %s", code, body)
+		}
+		ask("?owner="+me, svcToken, 200, `{"macs":[{"provider_id":"`+provA+`","cannot_build":"`+why+`"}]}`)
+	}
 }

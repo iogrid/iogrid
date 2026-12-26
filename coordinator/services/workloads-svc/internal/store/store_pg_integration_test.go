@@ -41,6 +41,7 @@ import (
 	"errors"
 	"os"
 	"reflect"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -543,6 +544,22 @@ func TestPostgres_AndroidBuild(t *testing.T) {
 	}
 	if last, err := s.LastBuildAttempts(ctx, "mac-1", 5); err != nil || len(last) != 1 || last[0].Image != "iogrid-android:1" {
 		t.Errorf("last attempts %+v, %v", last, err)
+	}
+	again := *ios
+	again.ID, again.Status = uuid.NewString(), StatusSucceeded
+	if err := s.CreateWorkload(ctx, &again); err != nil {
+		t.Fatal(err)
+	}
+	for since, want := range map[time.Time][]string{now.Add(-time.Minute): {ios.BuildImage(), "iogrid-android:1"}, now: {"iogrid-android:1"}, now.Add(time.Minute): nil} {
+		var images []string
+		kinds, err := s.KindsOfBuilds(ctx, since)
+		for _, one := range kinds {
+			images = append(images, one.BuildImage())
+		}
+		slices.Sort(images)
+		if err != nil || !slices.Equal(images, want) {
+			t.Errorf("since %v: %v, %v; want %v", since, images, err, want)
+		}
 	}
 
 	for _, m := range []Mac{
