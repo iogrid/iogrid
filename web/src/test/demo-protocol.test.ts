@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { Fingers } from "@/lib/demo/fingers";
 import { KeyFinger } from "@/lib/demo/key-finger";
-import { keyMessage, readMessage, readPicture, textMessages, typed, type DemoState, type ToServer } from "@/lib/demo/protocol";
+import { isLost, keyMessage, readMessage, readPicture, textMessages, typed, type DemoState, type ToServer } from "@/lib/demo/protocol";
 import { REASONS, REFUSALS, clock, untilWhen, waitingFor } from "@/lib/demo/words";
 
 const root = path.resolve(__dirname, "../../..");
@@ -124,6 +124,11 @@ describe("typing", () => {
       expect(key(k)).toBeNull();
     }
     expect(key({ key: "@", ctrlKey: true, getModifierState: (m: string) => m === "AltGraph" })).toEqual({ t: "text", text: "@" });
+  });
+
+  it("a letter that the browser still puts together reaches only a text field", () => {
+    expect([{ key: "Process", isComposing: false }, { key: "n", isComposing: true }].map(isLost)).toEqual([true, true]);
+    expect(["ü", "\u0634", "Shift", "Dead", "Unidentified"].map((k) => isLost({ key: k, isComposing: false }))).toEqual(Array(5).fill(false));
   });
 });
 

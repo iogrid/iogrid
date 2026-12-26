@@ -551,6 +551,22 @@ describe("on a phone the app has the whole screen", () => {
     expect(app).toHaveFocus();
   });
 
+  it("a letter that cannot reach the app: it says so once, and has the field that can", async () => {
+    const app = await begin();
+    const before = sent().length;
+    fireEvent.keyDown(app, { key: "ü" });
+    expect(sent().slice(before)).toEqual([{ t: "text", text: "ü" }]);
+    expect(screen.queryByText(/does not reach the phone/)).toBeNull();
+    fireEvent.keyDown(app, { key: "Process" });
+    expect(sent()).toHaveLength(before + 1);
+    expect(screen.getByText(/^This letter does not reach the phone from here/)).toBeVisible();
+    await press("Use your own keyboard");
+    expect(screen.getByRole("textbox")).toHaveFocus();
+    expect(screen.queryByText(/does not reach the phone/)).toBeNull();
+    await press("Close the text field");
+    expect(screen.queryByText(/does not reach the phone/)).toBeNull();
+  });
+
   it("the phone ends soon while he types: neither the message nor closing it takes his keyboard away", async () => {
     await begin();
     await choose("Use your own keyboard");

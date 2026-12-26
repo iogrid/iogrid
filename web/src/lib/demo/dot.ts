@@ -34,6 +34,22 @@ export function restsAt(room: Size, shape: number): Spot {
   return { x: room.width - FROM_CORNER, y: room.height - LOWEST };
 }
 
+/** From the middle of the button to where a finger still presses it. */
+const REACH = 18;
+
+/** While the phone shows its keyboard: on none of its keys, but at the side of what the keyboard leaves of the picture. */
+export function aboveKeys(at: Spot, room: Size, shape: number): Spot {
+  const width = Math.min(room.width, room.height * shape);
+  const height = width / shape;
+  const left = (room.width - width) / 2;
+  const top = (room.height - height) / 2;
+  /** So much of the picture is seen above it. A phone on its side has less. */
+  const free = height * (shape < 1 ? 0.55 : 0.4);
+  const { x, y } = at;
+  if (x + REACH <= left || x - REACH >= left + width || y - REACH >= top + height || y + REACH <= top + free) return at;
+  return { x: x < room.width / 2 ? left + FROM_EDGE : left + width - FROM_EDGE, y: top + free / 2 };
+}
+
 /** Where somebody lets it go, it goes on to the nearest edge. */
 export function snaps({ x, y }: Spot, { width, height }: Size): Spot {
   const inside = (v: number, all: number) => Math.min(Math.max(v, FROM_EDGE), Math.max(all - FROM_EDGE, FROM_EDGE));
