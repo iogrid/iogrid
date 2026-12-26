@@ -192,6 +192,7 @@ test("a new customer uses his own app on a phone until his tokens are used up", 
   const [again] = await Promise.all([page.waitForEvent("popup"), open.click()]);
   const next = await phones.mac();
   await expect(screenOf(again)).toBeVisible({ timeout: 60_000 });
+  await screenOf(again).click(); // on the home screen, where his apps are
   await expect.poll(async () => String(await bar(again)), "it is as he left it").toBe(left);
   expect(next.said()).toMatch(/goes on after [1-9][0-9]* events/);
   await keep(again, "6-as-he-left-it");

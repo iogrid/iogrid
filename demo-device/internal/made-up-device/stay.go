@@ -57,7 +57,7 @@ func stays(ctx context.Context, address, key string) (*stay, error) {
 		}
 	}
 	if errors.Is(err, keep.ErrUnreadable) {
-		return nil, errors.Join(err, s.Done(ctx, time.Now().Add(10*time.Second), keep.Unreadable))
+		return nil, errors.Join(err, s.Done(ctx, time.Now().Add(10*time.Second), keep.Unreadable, nil))
 	}
 	if err != nil {
 		return nil, err
