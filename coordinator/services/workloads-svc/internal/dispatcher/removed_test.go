@@ -233,6 +233,59 @@ func TestPaused_NothingNew(t *testing.T) {
 	}
 }
 
+// providers-svc does not answer, and the program of the Mac has started again, so it says nothing of a
+// pause by itself: what held the Mac back goes on to do so, and nothing else is remembered.
+func TestTrust_WhatWasSaidLast(t *testing.T) {
+	for name, back := range map[string]Trust{
+		"paused":          {Paused: true, Trusted: true, OwnerUserID: "sam"},
+		"needs a version": {MustHave: "0.1.8", Trusted: true, OwnerUserID: "sam"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newBuildEnv(t)
+			d := e.replica()
+			is := func(t Trust, err error) {
+				e.mu.Lock()
+				defer e.mu.Unlock()
+				e.trusted["mac-1"], e.trustErr = t, err
+			}
+			away := errors.New("away")
+			w := e.submit(d)
+			is(back, nil)
+			e.nothing(d, "mac-1")
+
+			is(Trust{}, away)
+			e.elapsed += 24 * time.Hour
+			e.nothing(d, "mac-1")
+			e.want(w, store.StatusQueued)
+			if stays, takesNew := d.Allowed(bg, "mac-1"); !stays || takesNew {
+				t.Errorf("a new stream stays: %v, and gets new traffic: %v", stays, takesNew)
+			}
+			if got, err := d.trust(bg, "mac-1"); err == nil || got.Trusted || got.OwnerUserID != "" {
+				t.Errorf("what lets a Mac do more is never remembered: %+v, %v", got, err)
+			}
+
+			// The first answer counts at once, and from then on it is the last one.
+			is(Trust{}, nil)
+			if _, takesNew := d.Allowed(bg, "mac-1"); !takesNew {
+				t.Error("it goes on, and gets no new traffic")
+			}
+			is(Trust{}, away)
+			if stays, takesNew := d.Allowed(bg, "mac-1"); !stays || !takesNew {
+				t.Errorf("away again: %v %v", stays, takesNew)
+			}
+			e.take(d, "mac-1", w)
+
+			// A service that has just started has heard nothing yet.
+			is(back, nil)
+			e.nothing(d, "mac-1")
+			is(Trust{}, away)
+			if _, takesNew := e.replica().Allowed(bg, "mac-1"); !takesNew {
+				t.Error("a new replica holds a machine back that it knows nothing of")
+			}
+		})
+	}
+}
+
 func TestCheck_AStreamWithNothingNew(t *testing.T) {
 	e := newBuildEnv(t)
 	d := e.replica()

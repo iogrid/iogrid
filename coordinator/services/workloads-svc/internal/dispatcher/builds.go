@@ -531,13 +531,25 @@ func (d *D) CheckTrust(ctx context.Context, w *store.Workload, providerID string
 	return err
 }
 
+// trust asks providers-svc about a machine. If that does not answer, there is an error, and with it
+// what held the machine back in the last answer (MustHave, Paused), and nothing else of it. That counts
+// until the next answer, however long it takes; a service that has just started has had no answer yet
+// and holds nothing back, so then only the pause that the program itself knows of counts.
 func (d *D) trust(ctx context.Context, providerID string) (Trust, error) {
 	if d.Trust == nil {
 		return Trust{}, nil // then nobody is trusted
 	}
 	t, err := d.Trust(ctx, providerID)
 	if err != nil {
+		if last, ok := d.heldBack.Load(providerID); ok {
+			return last.(Trust), err
+		}
 		return Trust{}, err
+	}
+	if t.nothingNew() != "" {
+		d.heldBack.Store(providerID, Trust{MustHave: t.MustHave, Paused: t.Paused})
+	} else {
+		d.heldBack.Delete(providerID)
 	}
 	return t, nil
 }
