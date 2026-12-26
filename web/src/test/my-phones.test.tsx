@@ -448,7 +448,6 @@ describe("a phone", () => {
   it.each<[Partial<Phone>, string]>([
     [{}, "Paused"],
     [{ last: { at: "2026-12-26T00:00:00Z", reason: "ended_by_visitor" } }, "Paused"],
-    [{ last: { at: "2026-12-26T00:00:00Z", reason: "no_credit" } }, "Paused. Your tokens are used up."],
     [{ last: { at: "2026-12-26T00:00:00Z", reason: "device_lost" } }, "Paused. The Mac stopped responding."],
     [{ last: { at: "2026-12-26T00:00:00Z", reason: "a_new_word" } }, "Paused. Your phone has stopped."],
     [{ state: "running", opening: { ...running, state: "waiting" } }, "Waiting for a Mac"],
@@ -456,6 +455,19 @@ describe("a phone", () => {
     [{ state: "running", opening: { ...running, picture_at: new Date(Date.now() - 12.5 * 60_000).toISOString() } }, "Open for 12 minutes"],
   ])("says how it is: %j", async (part, words) => {
     all.phones = [phone(part)];
+    await show();
+    expect(status()).toBe(words);
+  });
+
+  it.each<[string, Phones["credit"], string]>([
+    ["none", money(0), "Paused. Your tokens are used up."],
+    ["less than a minute", money(0.3), "Paused. Your tokens are used up."],
+    ["nobody knows it", undefined, "Paused. Your tokens are used up."],
+    ["bought again", money(50), "Paused"],
+    ["some that are held", money(5, 0), "Paused"],
+  ])("says that the tokens are used up only as long as they are: %s", async (_, credit, words) => {
+    all.phones = [phone({ last: { at: "2026-12-26T00:00:00Z", reason: "no_credit" } })];
+    all.credit = credit;
     await show();
     expect(status()).toBe(words);
   });
