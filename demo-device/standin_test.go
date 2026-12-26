@@ -492,7 +492,7 @@ func sudo(args []string) error {
 	case "/usr/sbin/chown":
 		return os.Chmod(folder, 0o755)
 	case "/bin/ln": // the time zone
-		return nil
+		return newZone(strings.TrimPrefix(args[3], "/var/db/timezone/zoneinfo/"))
 	}
 	return fmt.Errorf("sudo %v", args)
 }

@@ -485,8 +485,31 @@ func (d device) keeper() error {
 		said += " " + name + "=" + number(filepath.Join(documents, name))
 	}
 	said += " setting=" + number(filepath.Join(home, "Library/Preferences/com.example.shop.plist"))
-	return errors.Join(os.WriteFile(filepath.Join(home, "Library/Caches/said.txt"), []byte(said+"\n"), 0o600),
+	return errors.Join(os.WriteFile(filepath.Join(home, "Library/Caches/said.txt"), []byte(said+"\nzone "+itsZone()+"\n"), 0o600),
 		d.sets(number(filepath.Join(home, "Library/Preferences/com.example.shop.plist"))))
+}
+
+// itsZone is that of the machine, which its simulated iPhones follow, and newZone gives it another one: the app of the trial hears it at once (measured).
+func itsZone() string {
+	zone, err := os.ReadFile(filepath.Join(os.Getenv(standInFolder), "zone"))
+	if err != nil {
+		return "GMT"
+	}
+	return string(zone)
+}
+
+func newZone(name string) error {
+	err := os.WriteFile(filepath.Join(os.Getenv(standInFolder), "zone"), []byte(name), 0o600)
+	d, stays := theDevice()
+	if err != nil || !stays || d.home() == "" {
+		return err
+	}
+	file := filepath.Join(d.home(), "Library/Caches/said.txt")
+	said, err := os.ReadFile(file)
+	if err != nil {
+		return nil // it has not run yet
+	}
+	return os.WriteFile(file, fmt.Appendf(said, "zone %s\n", name), 0o600)
 }
 
 func (d device) touches() error {

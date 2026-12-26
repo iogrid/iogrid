@@ -198,6 +198,7 @@ func (t *trial) openAt(app, address, key string) (*visit, error) {
 	go func() { v.ended <- v.device.Wait(); _ = l.Close() }()
 	select {
 	case conn := <-conns:
+		v.conn.Store(conn) // so that the visitor can say something at once
 		go v.lives(conn, conns)
 	case err := <-v.ended:
 		return nil, fmt.Errorf("the device has ended before it connected: %v", err)
