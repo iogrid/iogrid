@@ -674,9 +674,18 @@ impl Host {
         self.mac.at("/Applications/iogridd.app")
     }
 
+    /// A file that nobody can delete is one in a copy too, also for root.
+    fn free(&self, copy: &Path) {
+        let mut free = self.mac.call("/usr/bin/chflags", &["-R"]);
+        free.arg("nouchg,noschg,nouappnd,nosappnd").arg(copy);
+        let _ = heard(free, self.patience.answer);
+    }
+
     /// The program, the icon and all that launchd knows of us.
     fn keep_old(&self) -> io::Result<()> {
         let old = self.file("old");
+        // Also what a Mac that went off while it saved the icon has left.
+        self.free(&old);
         remove(&old)?;
         fs::create_dir_all(old.join("services"))?;
         self.copy(
@@ -687,10 +696,7 @@ impl Host {
         let icon = old.join("iogridd.app");
         if self.apps().is_dir() && !self.apps().is_symlink() {
             let copied = self.copy(&self.apps(), &icon);
-            // A file that nobody can delete is one in the copy too, also for root.
-            let mut free = self.mac.call("/usr/bin/chflags", &["-R"]);
-            free.arg("nouchg,noschg,nouappnd,nosappnd").arg(&icon);
-            let _ = heard(free, self.patience.answer);
+            self.free(&icon);
             // Without the icon the rest works.
             if copied.is_err() || !self.is_ours(&icon, ICON)? {
                 remove(&icon)?;

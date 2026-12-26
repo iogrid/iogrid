@@ -779,6 +779,20 @@ fn an_icon_that_cannot_be_deleted_keeps_no_version_away() {
     assert_eq!(said, (Step::Done, String::new()));
 }
 
+/// The Mac went off after it had copied such an icon, and before it could free the copy.
+#[test]
+fn a_copy_that_cannot_be_deleted_keeps_no_version_away() {
+    let test = Test::new();
+    test.release_well("0.1.8");
+    test.put("usr/local/iogrid/update/old/iogridd.app/no/file", "");
+    let no = test.path("usr/local/iogrid/update/old/iogridd.app/no");
+    fs::set_permissions(&no, fs::Permissions::from_mode(0o555)).unwrap();
+    test.wish("fetch 0.1.8");
+    let said = test.step("install 0.1.8");
+    let _ = fs::set_permissions(&no, fs::Permissions::from_mode(0o755));
+    assert_eq!(said, (Step::Done, String::new()));
+}
+
 /// Two bad ones in turn: each is tried once.
 #[test]
 fn every_version_that_failed_is_remembered() {
