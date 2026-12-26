@@ -23,6 +23,8 @@ export interface Phone {
   opening?: DemoState & { number: number; picture_at?: string };
   /** How it was closed the last time. */
   last?: { at: string; reason: string; /** Its Mac had no line then. */ away?: boolean };
+  /** It has a home screen, and takes more apps. */
+  whole?: boolean;
   /** What is done in it is there again the next time. */
   keeps_data?: boolean;
   /** What is saved now, and what was saved before that. */
@@ -272,19 +274,19 @@ const STOPPED: Record<string, Words> = {
   switched_off: say("Phones are switched off at the moment.", "Yours is paused. Please try again later."),
   moving: say("The machine of your phone gets an update.", "So your phone was closed. Please open it again: it comes up on another one."),
 };
-/** The file of an app is gone. The only one cannot be removed, so that is no way out then. */
-const missing = (only: boolean): Words =>
-  say(
-    only ? "Its app is missing." : "One of its apps is missing.",
-    `We do not have its file any more, so your phone did not start. It cost you nothing. ${
-      only
+/** The file of an app is gone. The only one cannot be removed, and a phone that is no whole one now takes no other. */
+function missing({ apps, whole }: Partial<Phone> = {}): Words {
+  const only = apps?.length === 1;
+  const next =
+    whole === false
+      ? "This phone takes no app at the moment, so make a new one with yours. What is saved in this one stays."
+      : only
         ? "Add the app again on the page with all your phones, and it goes on as it was. You do not need a new phone."
-        : "Its card on the page with all your phones says which app that is. Add it there again, and it goes on as it was. Or remove it: you do not need a new phone."
-    }`,
-    false,
-  );
+        : "Its card on the page with all your phones says which app that is. Add it there again, and it goes on as it was. Or remove it: you do not need a new phone.";
+  return say(only ? "Its app is missing." : "One of its apps is missing.", `We do not have its file any more, so your phone did not start. It cost you nothing. ${next}`, false);
+}
 export const stopped = (reason = "", phone?: Phone): Words =>
-  reason === "app_gone" ? missing(phone?.apps?.length === 1) : (STOPPED[reason] ?? say("Your phone has stopped.", "Something went wrong on our side. Please open it again."));
+  reason === "app_gone" ? missing(phone) : (STOPPED[reason] ?? say("Your phone has stopped.", "Something went wrong on our side. Please open it again."));
 export const isPause = (words: Words) => words.title === PAUSED.title;
 
 /** How a phone is that was open in another place, and is not any more. */

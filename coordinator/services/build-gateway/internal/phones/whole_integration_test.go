@@ -458,12 +458,79 @@ func TestWhole_AddsTheGoneAppAgain(t *testing.T) {
 		if now.Data == nil || *now.Data != *was || len(now.Apps) != 1 || !now.Apps[0].NotInstalled {
 			t.Errorf("%s: %+v, saved is %+v", what, now.Apps, now.Data)
 		}
+		if !one[bool](e, `SELECT app_kept FROM build_gateway_phones`) {
+			t.Errorf("%s: each sweep looks for the file that is gone", what)
+		}
 	}
 	if now := e.added(p, "shop.apk", apkOf("Shop", "3")); now.Apps[0].ID != p.Apps[0].ID || now.Apps[0].NotInstalled {
 		t.Errorf("%+v", now.Apps)
 	}
 	if got := e.opened(p, base, Choice{}).fetch(); got.status != 200 || got.body != "what he has done in it" {
 		t.Errorf("it opens with %d %q", got.status, got.body)
+	}
+}
+
+// adds is the service of a phone that gets another app just when the files of all others have been looked after.
+type adds struct {
+	*demos.Service
+	app func()
+}
+
+func (a adds) KeepApps(ctx context.Context, link string) ([]string, error) {
+	seen, err := a.Service.KeepApps(ctx, link)
+	a.app()
+	return seen, err
+}
+
+// Another pod puts an app on the phone and dies before it has kept the file. Whoever looks after the files of the others at that
+// moment has not seen this one, and must not say that all are kept: the file would go with its build.
+func TestWhole_AnotherAppMeanwhile(t *testing.T) {
+	for what, lost := range map[string]bool{"the others are there": false, "their files are gone": true} {
+		t.Run(what, func(t *testing.T) {
+			e := newEnv(t)
+			p := e.android()
+			if lost {
+				e.lost(p.Apps[0].BuildID)
+			}
+			sent, err := e.send(ours, "cinema.apk", apkOf("Cinema", "1"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			due := func() {
+				e.sql(`UPDATE build_gateway_phones SET app_kept = FALSE, created_at = now() - interval '2 minutes'`)
+			}
+			due()
+			s := e.podWith(adds{e.demos(), func() {
+				e.sql(`INSERT INTO build_gateway_demo_link_apps (id, link_id, build_id, artifact, app, app_id, bytes)
+SELECT 'another', link_id, $1, 'cinema.apk', 'Cinema', 'com.example.cinema', 1 FROM build_gateway_phones`, sent.BuildID)
+				e.sql(`UPDATE build_gateway_phones SET app_kept = FALSE`)
+			}}, secret)
+			if err := s.Sweep(bg); err != nil {
+				t.Fatal(err)
+			}
+			if one[bool](e, `SELECT app_kept FROM build_gateway_phones`) {
+				t.Error("it says that all files are kept")
+			}
+			e.sweep()
+			if !one[bool](e, `SELECT app_kept FROM build_gateway_phones`) || !e.keptUntil(sent.BuildID) {
+				t.Error("the file of the other app is not kept")
+			}
+		})
+	}
+}
+
+// The page reads here whether this phone takes another app, and says so only then.
+func TestWhole_TakesAnotherApp(t *testing.T) {
+	e := newEnv(t)
+	e.whole = []string{builds.PlatformAndroid}
+	android := e.built(builds.PlatformAndroid, ours)
+	stays, iphone, temporary := e.make(ours, android, NewPhone{}), e.make(ours, e.built(builds.PlatformIOS, ours), NewPhone{}), e.make(ours, android, NewPhone{Temporary: true})
+	if !stays.Whole || iphone.Whole || temporary.Whole {
+		t.Errorf("one that stays %v, an iPhone %v, a temporary one %v", stays.Whole, iphone.Whole, temporary.Whole)
+	}
+	e.whole = nil
+	if e.get(stays).Whole {
+		t.Error("it is switched off")
 	}
 }
 

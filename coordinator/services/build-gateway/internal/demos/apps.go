@@ -357,11 +357,11 @@ func (s *Service) AppsDone(ctx context.Context, tx pgx.Tx, m *Machine, said map[
 
 // KeepApps keeps the results that the apps of an owned link are in, for as long as it needs them. It may be repeated. An app whose
 // file is gone already stays on the list, or the next opening would delete what is saved of it: its owner has to say so himself.
-// The card names it. ErrAppGone: that is so with all of them.
-func (s *Service) KeepApps(ctx context.Context, link string) error {
+// The card names it. ErrAppGone: that is so with all of them. seen are the builds that it has looked after, whatever became of them.
+func (s *Service) KeepApps(ctx context.Context, link string) (seen []string, err error) {
 	all, err := appsOf(ctx, s.pool, link)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	gone := 0
 	for _, a := range all[link] {
@@ -371,13 +371,14 @@ func (s *Service) KeepApps(ctx context.Context, link string) error {
 			err = s.missing(ctx, a.ID, a.BuildID)
 		}
 		if err != nil {
-			return err
+			return nil, err
 		}
+		seen = append(seen, a.BuildID)
 	}
 	if gone == len(all[link]) {
-		return ErrAppGone
+		return seen, ErrAppGone
 	}
-	return nil
+	return seen, nil
 }
 
 // missing says on the card that an app did not get onto the phone, unless its owner has sent another version of it meanwhile.

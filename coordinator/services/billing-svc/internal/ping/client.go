@@ -204,6 +204,10 @@ func sentence(s, key string) string {
 
 const longestSentence = 300
 
+// payWithin is how long a buyer has to pay, and it is the longest that Ping gives. Who buys with a
+// card for the first time types in who he is, and his money takes some minutes more to arrive.
+const payWithin = time.Hour
+
 // request writes the body for a top-up: what is bought, how much of it and at which price, and
 // not how it is to be paid. The workspace's name stands nowhere in it: Ping takes no personal
 // data, and a name often is an e-mail address. The way back says which top-up it was, and
@@ -214,7 +218,7 @@ func (s Settings) request(t ledger.TopUp) (string, error) {
 		Description:       fmt.Sprintf("%d GRID for ioGrid", t.Amount()/ledger.Grid),
 		Quantity:          t.Units,
 		Price:             wire.Price{Currency: t.Currency, ListUnitMinor: t.UnitPrice, UnitMinor: t.UnitPrice},
-		ExpiresInSeconds:  900,
+		ExpiresInSeconds:  int(payWithin.Seconds()),
 		ReturnURL:         s.website + "/customer/billing?workspace=" + t.WorkspaceID.String() + "&topup=" + t.ID.String(),
 		BuyerLabel:        Label(t.WorkspaceID),
 	})

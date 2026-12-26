@@ -39,7 +39,7 @@ import (
 type Demos interface {
 	CreateOwned(ctx context.Context, owner auth.Identity, buildID, artifact string, also func(pgx.Tx, *demos.Link) error) (*demos.Link, error)
 	KeepApp(ctx context.Context, buildID string) error
-	KeepApps(ctx context.Context, link string) error
+	KeepApps(ctx context.Context, link string) (seen []string, err error)
 	AppsOf(ctx context.Context, q demos.Reader, links []string) (map[string][]demos.OwnedApp, error)
 	AddApp(ctx context.Context, workspaceID, link, buildID, artifact string, also demos.Also) error
 	RemoveApp(ctx context.Context, link, id string, also demos.Also) error
@@ -91,6 +91,8 @@ type Phone struct {
 	Opening *Opening `json:"opening,omitempty"`
 	// Last is how the opening before ended.
 	Last *Last `json:"last,omitempty"`
+	// Whole: it has a home screen, and takes more apps. A temporary one takes none.
+	Whole bool `json:"whole"`
 	// Keeps: its data is kept, too, and not only the phone.
 	Keeps bool `json:"keeps_data"`
 	// Data is what is kept now, and Before the version before it. Neither is there before there is something.
@@ -370,7 +372,7 @@ func (s *Service) rows(ctx context.Context, where string, args ...any) (all []ro
 	over = map[string]bool{}
 	for i := range all {
 		p := &all[i]
-		p.State, p.Keeps, p.Apps = Paused, p.Stays && s.keeps(p.Platform), apps[p.link]
+		p.State, p.Keeps, p.Whole, p.Apps = Paused, p.Stays && s.keeps(p.Platform), p.Stays && s.demos.Whole(p.Platform), apps[p.link]
 		if p.demo != nil {
 			stand, known := stands[*p.demo] // an old one is forgotten after 90 days
 			switch {
@@ -611,10 +613,32 @@ func (s *Service) oldest(ctx context.Context, id string, kept bool) demos.Also {
 func (s *Service) keepApps(ctx context.Context, id, link string) error {
 	ctx, cancel := context.WithTimeout(ctx, sweepWait)
 	defer cancel()
-	if err := s.demos.KeepApps(ctx, link); err != nil {
+	seen, err := s.demos.KeepApps(ctx, link)
+	if err != nil && !errors.Is(err, demos.ErrAppGone) {
 		return err
 	}
-	_, err := s.pool.Exec(ctx, `UPDATE build_gateway_phones SET app_kept = TRUE WHERE id = $1`, id)
+	return errors.Join(err, s.lookedAfter(ctx, id, link, seen))
+}
+
+var errAnother = errors.New("phones: another app has come meanwhile")
+
+// lookedAfter writes down that the files of all apps were looked after, unless another app has come meanwhile: that is for whoever has
+// added it, or for the next sweep.
+func (s *Service) lookedAfter(ctx context.Context, id, link string, seen []string) error {
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		// The row before the look: AddApp writes it, too, in the same step in which the app gets on the list.
+		if _, err := tx.Exec(ctx, `UPDATE build_gateway_phones SET app_kept = TRUE WHERE id = $1`, id); err != nil {
+			return err
+		}
+		apps, err := s.demos.AppsOf(ctx, tx, []string{link})
+		if err == nil && slices.ContainsFunc(apps[link], func(a demos.OwnedApp) bool { return !slices.Contains(seen, a.BuildID) }) {
+			err = errAnother
+		}
+		return err
+	})
+	if errors.Is(err, errAnother) {
+		return nil
+	}
 	return err
 }
 
@@ -809,7 +833,7 @@ func (s *Service) keepAgain(ctx context.Context, p row) error {
 	}
 	if errors.Is(err, demos.ErrAppGone) {
 		s.log.WarnContext(ctx, "the files of all apps of a phone are gone", "phone_id", p.ID)
-		_, err = s.pool.Exec(ctx, `UPDATE build_gateway_phones SET app_kept = TRUE WHERE id = $1`, p.ID)
+		return nil
 	}
 	return err
 }

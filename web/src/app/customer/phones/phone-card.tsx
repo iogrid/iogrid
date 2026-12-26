@@ -183,7 +183,7 @@ export function PhoneCard({ workspace, phone, whole, credit, others, isNew, onCh
 
       <Question ref={deletes} title={`Delete “${name}”?`} yes="Delete it" no="Keep it" onYes={() => void close(deletePhone)}>
         {runs && "It is open, and is closed by that. "}
-        {phone.stays ? `You can bring it back for 7 days. After that it is gone, with its ${phone.apps && phone.apps.length > 1 ? "apps" : "app"}${phone.data ? " and all that is saved in it" : ""}.` : "It is temporary, so you cannot bring it back."}
+        {phone.stays ? `You can bring it back for 7 days. After that it is gone for good, with its ${phone.apps && phone.apps.length > 1 ? "apps" : "app"}${phone.data ? " and all that is saved in it" : ""}.` : "It is temporary, so you cannot bring it back."}
       </Question>
       {!phone.stays && (
         <Question ref={pauses} title={`Pause “${name}”?`} yes="Pause it" no="Keep it open" onYes={() => void close(pausePhone)}>

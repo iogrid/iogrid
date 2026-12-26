@@ -184,7 +184,8 @@ func (l *Ledger) OrderTopUp(ctx context.Context, t TopUp) (TopUp, error) {
 		if a.frozen {
 			return refuse(AccountFrozen, 0, 0), nil
 		}
-		// An order without an answer may be a payment at Ping, which stays open for 15 minutes.
+		// An order without an answer may be a payment at Ping. It counts for a while and not as long as
+		// that would stay open: nobody has its address, and its buyer shall not wait an hour for us.
 		var open, unanswered int
 		if err := tx.QueryRow(ctx, `
 			SELECT count(*), count(*) FILTER (WHERE payment_id = '') FROM topup

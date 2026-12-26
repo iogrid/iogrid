@@ -736,7 +736,12 @@ type failing struct {
 	why error
 }
 
-func (f failing) KeepApps(context.Context, string) error { return f.why }
+func (f failing) KeepApps(ctx context.Context, link string) (seen []string, err error) {
+	if f.why == demos.ErrAppGone {
+		seen, _ = f.Service.KeepApps(ctx, link)
+	}
+	return seen, f.why
+}
 
 // The app cannot be kept: then there is no phone that would be broken tomorrow.
 func TestMake_WithoutItsApp(t *testing.T) {
@@ -780,9 +785,9 @@ type opens struct {
 	open func()
 }
 
-func (o opens) KeepApps(context.Context, string) error {
+func (o opens) KeepApps(context.Context, string) ([]string, error) {
 	o.open()
-	return errors.New("the store is away")
+	return nil, errors.New("the store is away")
 }
 
 // Making it says that it did not work, and yet he uses it already: it is not taken away from him.
