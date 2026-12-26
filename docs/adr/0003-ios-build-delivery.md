@@ -142,6 +142,27 @@ that runs an attempt which is not in it stops the VM (the build was cancelled, o
 given to another Mac). A Mac that has ended an attempt which is still in it sends its
 final status again.
 
+**The question waits for its answer** (a long poll). The program asks every ten seconds. When there
+is nothing that the Mac has not heard yet, `workloads-svc` keeps the question for up to 9 seconds
+(`WORKLOADS_SVC_POLL_WAIT`) and answers as soon as a build comes into the queue, or something
+changes about a build of this Mac. So an order goes to a free Mac at once, and one that is
+cancelled ends there at once. No program on a Mac had to change: each waits 15 seconds for an
+answer. The limits on the way are longer as well: the edge has none below a minute, and the
+service none for its answers.
+
+- A question that waits holds no connection to the database. Each pod has one connection for all
+  of them, on which PostgreSQL says what the pods write (`LISTEN`, `NOTIFY` in the same transaction).
+  While that is broken nobody is woken, and an order is found by the next question, as before.
+- An order for which several Macs wait goes to one of them; the claim decides, as ever.
+- Each pod remembers what it has told a Mac last. Another answer than that is given at once, and so
+  is the one after a question whose Mac went away before it was answered.
+- When a pod is told to stop it answers all of them at once, and the Macs ask the next one.
+- What the Mac has said counts for as long as its question waits. An owner who pauses his Mac in
+  these seconds may still get an order that comes in them.
+
+*Rejected:* asking more often, because every Mac would cost the database a look each second; an open
+stream, which the edge has cut (#705), and which would need a new program on every Mac.
+
 **The source** `GET …/assigned-workloads/{attempt}/source`: the archive, with
 `Content-Length` and `X-Iogrid-Sha256`. `Range` works, so a broken download can go
 on.
@@ -498,7 +519,7 @@ upload the code.
 
 ## Patterns behind it
 
-- **Delivery to a Mac is at-least-once**, by polling: the attempt id makes it
+- **Delivery to a Mac is at-least-once**, by a long poll: the attempt id makes it
   idempotent, and only the first final report counts. A build may run twice when a
   Mac disappears; it is never paid twice.
 - **The queue prefers consistency.** Every change locks the build's row in

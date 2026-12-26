@@ -16,6 +16,7 @@ import (
 	"os/signal"
 	"strconv"
 	"syscall"
+	"time"
 
 	"github.com/iogrid/iogrid/coordinator/services/workloads-svc/internal/db"
 	"github.com/iogrid/iogrid/coordinator/services/workloads-svc/internal/dispatcher"
@@ -119,6 +120,17 @@ func main() {
 		os.Exit(1)
 	}
 
+	// WORKLOADS_SVC_POLL_WAIT is how long the question of a Mac waits for something new. The program
+	// asks every ten seconds and waits 15 for an answer, so not longer than 10. 0s: each is answered at once.
+	pollWait := 9 * time.Second
+	if v := os.Getenv("WORKLOADS_SVC_POLL_WAIT"); v != "" {
+		var err error
+		if pollWait, err = time.ParseDuration(v); err != nil || pollWait < 0 || pollWait > 10*time.Second {
+			logger.Error("WORKLOADS_SVC_POLL_WAIT must be a time from 0s to 10s", slog.String("value", v))
+			os.Exit(1)
+		}
+	}
+
 	// WORKLOADS_SVC_PROVIDER_ENDPOINT is the host:port the
 	// proxy-gateway should dial when forwarding customer bytes to any
 	// daemon connected via this workloads-svc replica. In the Phase 0
@@ -190,6 +202,7 @@ func main() {
 	disp.Trust = dispatcher.RemoteTrust(os.Getenv("PROVIDERS_SVC_URL"), serviceToken)
 	// #843: carries every unfinished iOS build over a restart of any service.
 	go disp.RunSweeper(ctx)
+	go st.Listen(untilStop, logger)
 
 	if err := sharedserver.Run(untilStop, sharedserver.Options{
 		ServiceName: serviceName,
@@ -201,6 +214,7 @@ func main() {
 			Log:                      logger,
 			ProviderEndpointTemplate: providerEndpoint,
 			BuildGateway:             buildGatewayFwd,
+			PollWait:                 pollWait,
 			Callers:                  workload.NewReceiver(workload.WorkloadsSvc, logger),
 		}, serviceToken, dispatchToken, providerKeys),
 		LongLivedStreams: true,

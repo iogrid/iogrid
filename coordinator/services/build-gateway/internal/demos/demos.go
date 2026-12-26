@@ -227,7 +227,7 @@ type Service struct {
 	whole     []string // see Options
 	page      string
 	deviceURL string
-	kits      map[string][]kitFile // by the platform of the app
+	kits      map[string][]byte // by the platform of the app, see packKit
 	direct    bool
 	stun      []string
 	limits    Limits
@@ -269,13 +269,15 @@ func New(o Options) (*Service, error) {
 	if o.KitAndroid != nil {
 		raw[builds.PlatformAndroid] = o.KitAndroid
 	}
-	s.kits = map[string][]kitFile{}
+	s.kits = map[string][]byte{}
 	for platform, r := range raw {
 		kit, err := readKit(r)
+		if err == nil {
+			s.kits[platform], err = packKit(kit)
+		}
 		if err != nil {
 			return nil, fmt.Errorf("demos: the program of the device for %s: %w", platform, err)
 		}
-		s.kits[platform] = kit
 	}
 	if o.Direct {
 		if err := checkStun(o.Stun); err != nil {
