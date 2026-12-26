@@ -9,7 +9,10 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
+
+	"github.com/google/uuid"
 
 	"github.com/iogrid/iogrid/coordinator/services/providers-svc/internal/store"
 )
@@ -32,40 +35,51 @@ func TestOrderFor(t *testing.T) {
 		return store.Program{ProviderID: "mac", Platform: store.PlatformMacOS, Word: store.ProgramWord{Version: version}}
 	}
 	order := func(version, way string, share int, machines ...string) store.ProgramOrder {
-		return store.ProgramOrder{Version: version, Way: way, Share: share, Machines: machines}
+		out := store.ProgramOrder{Version: version, Way: way, Share: share, Machines: machines}
+		if way == store.WayMust {
+			out.Due = new(time.Now())
+		}
+		return out
 	}
 	linux := mac("0.1.7")
 	linux.Platform = store.PlatformLinux
 	everywhere := order("0.1.8", store.WayOffer, 100)
 	everywhere.EverySystem = true
+	always := mac("0.1.7")
+	always.Always = true
 	all := func(o ...store.ProgramOrder) []store.ProgramOrder { return o }
 	for name, c := range map[string]struct {
 		orders []store.ProgramOrder // the newest first
 		of     store.Program
 		want   string
 	}{
-		"nothing is ordered":              {nil, mac("0.1.7"), ""},
-		"for all":                         {all(order("0.1.8", "offer", 100)), mac("0.1.7"), "0.1.8 offer"},
-		"it has it":                       {all(order("0.1.8", "must", 100)), mac("0.1.8"), ""},
-		"it has a trial of it":            {all(order("0.1.8", "must", 100)), mac("0.1.8-rc1"), ""},
-		"it has a newer one":              {all(order("0.1.8", "must", 100)), mac("0.1.9"), ""},
-		"it says no version":              {all(order("0.1.8", "must", 100)), mac(""), "0.1.8 must"},
-		"it says nonsense":                {all(order("0.1.8", "must", 100)), mac("99"), "0.1.8 must"},
-		"it is named":                     {all(order("0.1.8", "self", 0, "other", "mac")), mac("0.1.7"), "0.1.8 self"},
-		"another is named":                {all(order("0.1.8", "self", 0, "other")), mac("0.1.7"), ""},
-		"taken back":                      {all(order("0.1.8", "offer", 0), order("0.1.8", "offer", 100)), mac("0.1.7"), ""},
-		"one way taken back":              {all(order("0.1.8", "self", 0), order("0.1.8", "self", 100), order("0.1.8", "offer", 100)), mac("0.1.7"), "0.1.8 offer"},
-		"the higher one":                  {all(order("0.1.8", "offer", 100), order("0.1.9", "offer", 100)), mac("0.1.7"), "0.1.9 offer"},
-		"the stronger one first":          {all(order("0.1.9", "offer", 100), order("0.1.8", "must", 100)), mac("0.1.7"), "0.1.8 must"},
-		"then the other":                  {all(order("0.1.9", "offer", 100), order("0.1.8", "must", 100)), mac("0.1.8"), "0.1.9 offer"},
-		"Linux waits for its own yes":     {all(order("0.1.8", "offer", 100)), linux, ""},
-		"for every system":                {all(everywhere), linux, "0.1.8 offer"},
-		"a named one, whatever it is":     {all(order("0.1.8", "offer", 0, "mac")), linux, "0.1.8 offer"},
-		"a share that does not reach it":  {all(order("0.1.8", "offer", place("mac"))), mac("0.1.7"), ""},
-		"the smallest that does reach it": {all(order("0.1.8", "offer", place("mac")+1)), mac("0.1.7"), "0.1.8 offer"},
+		"nothing is ordered":     {nil, mac("0.1.7"), ""},
+		"for all":                {all(order("0.1.8", "offer", 100)), mac("0.1.7"), "0.1.8 offer"},
+		"it has it":              {all(order("0.1.8", "must", 100)), mac("0.1.8"), ""},
+		"it has a trial of it":   {all(order("0.1.8", "must", 100)), mac("0.1.8-rc1"), ""},
+		"it has a newer one":     {all(order("0.1.8", "must", 100)), mac("0.1.9"), ""},
+		"it says no version":     {all(order("0.1.8", "must", 100)), mac(""), "0.1.8 must"},
+		"it says nonsense":       {all(order("0.1.8", "must", 100)), mac("99"), "0.1.8 must"},
+		"it is named":            {all(order("0.1.8", "self", 0, "other", "mac")), mac("0.1.7"), "0.1.8 self"},
+		"another is named":       {all(order("0.1.8", "self", 0, "other")), mac("0.1.7"), ""},
+		"taken back":             {all(order("0.1.8", "offer", 0), order("0.1.8", "offer", 100)), mac("0.1.7"), ""},
+		"one way taken back":     {all(order("0.1.8", "self", 0), order("0.1.8", "self", 100), order("0.1.8", "offer", 100)), mac("0.1.7"), "0.1.8 offer"},
+		"the higher one":         {all(order("0.1.8", "offer", 100), order("0.1.9", "offer", 100)), mac("0.1.7"), "0.1.9 offer"},
+		"the stronger one first": {all(order("0.1.9", "offer", 100), order("0.1.8", "must", 100)), mac("0.1.7"), "0.1.8 must"},
+		"a repaired one, to who must have the one before": {all(order("0.1.9", "self", 100), order("0.1.8", "must", 100)), mac("0.1.7"), "0.1.9 must"},
+		"an older one does not hold it back":              {all(order("0.1.8", "must", 100), order("0.1.9", "self", 100)), mac("0.1.7"), "0.1.9 must"},
+		"it does not reach this one":                      {all(order("0.1.9", "self", 0, "other"), order("0.1.8", "must", 100)), mac("0.1.7"), "0.1.8 must"},
+		"what comes before what is offered":               {all(order("0.1.9", "offer", 100), order("0.1.8", "self", 100)), mac("0.1.7"), "0.1.8 self"},
+		"its owner wants each one":                        {all(order("0.1.9", "offer", 100), order("0.1.8", "self", 100)), always, "0.1.9 offer"},
+		"then the other":                                  {all(order("0.1.9", "offer", 100), order("0.1.8", "must", 100)), mac("0.1.8"), "0.1.9 offer"},
+		"Linux waits for its own yes":                     {all(order("0.1.8", "offer", 100)), linux, ""},
+		"for every system":                                {all(everywhere), linux, "0.1.8 offer"},
+		"a named one, whatever it is":                     {all(order("0.1.8", "offer", 0, "mac")), linux, "0.1.8 offer"},
+		"a share that does not reach it":                  {all(order("0.1.8", "offer", place("mac"))), mac("0.1.7"), ""},
+		"the smallest that does reach it":                 {all(order("0.1.8", "offer", place("mac")+1)), mac("0.1.7"), "0.1.8 offer"},
 	} {
 		got := ""
-		if o := orderFor(c.orders, c.of); o != nil {
+		if o := orderFor(c.orders, c.of, time.Now()); o != nil {
 			got = o.Version + " " + o.Way
 		}
 		if got != c.want {
@@ -88,8 +102,10 @@ func TestMustHaveAVersion(t *testing.T) {
 	now := time.Now()
 	order := func(way string, due time.Duration, atOnce bool) *store.ProgramOrder {
 		at := now.Add(due)
-		return &store.ProgramOrder{Version: "0.1.8", Way: way, Due: &at, Now: atOnce}
+		return &store.ProgramOrder{At: now.Add(-24 * time.Hour), Version: "0.1.8", Way: way, Due: &at, Now: atOnce}
 	}
+	late := order("must", -time.Hour, true)
+	late.At = now.Add(-9 * time.Minute)
 	for name, c := range map[string]struct {
 		order *store.ProgramOrder
 		must  string
@@ -101,11 +117,122 @@ func TestMustHaveAVersion(t *testing.T) {
 		"due":                {order("must", -24*time.Hour, false), "0.1.8", false},
 		"at once, it ends":   {order("must", -time.Minute, true), "0.1.8", false},
 		"at once, it stands": {order("must", -11*time.Minute, true), "0.1.8", true},
+		// Nobody has heard of it before we said so.
+		"ordered for an hour ago": {late, "0.1.8", false},
 	} {
 		if must, cut := refused(c.order, now); must != c.must || cut != c.cut {
 			t.Errorf("%s: %q %v, want %q %v", name, must, cut, c.must, c.cut)
 		}
 	}
+}
+
+// A machine that must have several versions gets the highest one, in the time of the one that is
+// due first, or that ends what runs there by now.
+func TestTheTimeOfWhatMustBeStands(t *testing.T) {
+	now := time.Now()
+	order := func(version, way string, due time.Duration, atOnce bool) store.ProgramOrder {
+		return store.ProgramOrder{At: now.Add(-24 * time.Hour), Version: version, Way: way, Share: 100, Due: new(now.Add(due)), Now: atOnce}
+	}
+	p := store.Program{ProviderID: "mac", Platform: store.PlatformMacOS, Word: store.ProgramWord{Version: "0.1.7"}}
+	for name, c := range map[string]struct {
+		orders []store.ProgramOrder
+		must   string
+		cut    bool
+	}{
+		"a repaired one comes by itself": {[]store.ProgramOrder{order("0.1.9", "self", 0, false), order("0.1.8", "must", -time.Hour, true)}, "0.1.9", true},
+		"the next one is not due yet":    {[]store.ProgramOrder{order("0.1.9", "must", time.Hour, true), order("0.1.8", "must", -time.Hour, false)}, "0.1.9", false},
+		"the older one ends what runs":   {[]store.ProgramOrder{order("0.1.9", "must", -2*time.Hour, false), order("0.1.8", "must", -time.Hour, true)}, "0.1.9", true},
+		"none of them is due":            {[]store.ProgramOrder{order("0.1.9", "must", 2*time.Hour, false), order("0.1.8", "must", time.Hour, true)}, "", false},
+	} {
+		if must, cut := refused(orderFor(c.orders, p, now), now); must != c.must || cut != c.cut {
+			t.Errorf("%s: %q %v, want %q %v", name, must, cut, c.must, c.cut)
+		}
+	}
+}
+
+// A version goes to a Mac by name, then to a few of 100, then to all. Whoever wants it otherwise
+// has to insist, and that stays in the log.
+func TestFirstOneThenAFewThenAll(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, st := context.Background(), store.NewInMemory()
+		var ids []string
+		for i := range 5 {
+			id := uuid.NewSHA1(uuid.Nil, []byte{byte(i)}).String()
+			ids = append(ids, id)
+			if err := st.CreateProvider(ctx, &store.Provider{ID: id, OwnerUserID: admin, HostInfo: store.HostInfo{Platform: store.PlatformMacOS}}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		// Each of them says once more which version it has.
+		say := func(versions ...string) {
+			t.Helper()
+			for i, version := range versions {
+				if _, err := st.ProgramSays(ctx, ids[i], store.ProgramWord{Version: version, Can: true, State: "current"}); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		say("0.1.7", "0.1.7", "0.1.7", "0.1.7", "0.1.7")
+		order := func(way string, share int, insist bool, machines ...string) error {
+			in := store.ProgramOrder{By: admin, Reason: "the plan", What: "New.", Version: "0.1.8", Way: way, Share: share, Machines: machines, Insist: insist}
+			if way == store.WayMust {
+				in.Due = new(time.Now().Add(-time.Hour))
+				in.Now = true
+			}
+			_, err := OrderProgram(ctx, st, releasedHere, in)
+			return err
+		}
+		taken := func(err error) {
+			t.Helper()
+			if err != nil {
+				t.Errorf("not taken: %v", err)
+			}
+		}
+		doubted := func(err error, words ...string) {
+			t.Helper()
+			no := NoOrder{}
+			if !errors.As(err, &no) || no.Code != "insist" || no.Status != http.StatusConflict {
+				t.Errorf("not doubted: %v", err)
+				return
+			}
+			for _, w := range words {
+				if !strings.Contains(no.Why, w) {
+					t.Errorf("%q does not say %q", no.Why, w)
+				}
+			}
+		}
+		const never, few = "no Mac has run 0.1.8", "no share has had 0.1.8"
+		for _, way := range []string{store.WayOffer, store.WaySelf, store.WayMust} {
+			doubted(order(way, 1, false), never)
+			doubted(order(way, 100, false), never, few)
+		}
+		taken(order(store.WaySelf, 0, false, ids[0]))
+		say("0.1.8")
+		time.Sleep(tried - time.Minute)
+		say("0.1.8")
+		doubted(order(store.WaySelf, 10, false, ids[0]), never) // it may go back yet
+		time.Sleep(time.Minute)
+		taken(order(store.WaySelf, 10, false, ids[0]))
+		doubted(order(store.WayMust, 100, false), few)
+		time.Sleep(tried)
+		doubted(order(store.WayMust, 100, false), never) // nobody has heard of that Mac since
+		say("0.1.8")
+		taken(order(store.WayMust, 100, false))
+
+		// For one Mac: the others would not have to have it any more.
+		doubted(order(store.WayMust, 0, false, ids[1]), "takes the place of the order for 0.1.8, must", "100 of 100 Macs", "3 machines")
+		if log, _ := st.ProgramOrders(ctx); len(log) != 3 || log[0].Insist {
+			t.Errorf("the log: %+v", log)
+		}
+		taken(order(store.WayMust, 0, true, ids[1]))
+		// Who insists where nothing is against it, is not noted. And what is stopped is stopped.
+		taken(order(store.WayMust, 0, true, ids[1], ids[2]))
+		taken(order(store.WayMust, 0, false))
+		log, _ := st.ProgramOrders(ctx)
+		if len(log) != 6 || log[0].Insist || log[1].Insist || !log[2].Insist {
+			t.Errorf("the log: %+v", log)
+		}
+	})
 }
 
 // From the offer to a Mac that has to have the version, over the calls of everybody who takes part.
@@ -215,7 +342,11 @@ func TestAVersionComesToAMac(t *testing.T) {
 		t.Errorf("he pressed the button: %v", got)
 	}
 	wants(owner, `"always":true`, http.StatusNoContent)
-	orders(`"version":"0.1.9","way":"offer","what":"More.","share":100`, http.StatusOK)
+	all100 := `"version":"0.1.9","way":"offer","what":"More.","share":100`
+	if got := orders(all100, http.StatusConflict); got["code"] != "insist" {
+		t.Errorf("all at once: %v", got)
+	}
+	orders(all100+`,"insist":true`, http.StatusOK)
 	if got := says(id, cred, quiet, http.StatusOK); got["version"] != "0.1.9" || got["go"] != true {
 		t.Errorf("he wants each one: %v", got)
 	}
@@ -235,7 +366,7 @@ func TestAVersionComesToAMac(t *testing.T) {
 		t.Errorf("after the time: %v", got)
 	}
 	orders(`"version":"0.1.9","way":"must","what":"More.","now":true,"due":"`+before+`",`+named, http.StatusOK)
-	if got := says(id, cred, `{"version":"0.1.7","can":true,"state":"waiting","wanted":"0.1.9","customers":2}`, http.StatusOK); got["now"] != true || trust()["cut"] != true {
+	if got := says(id, cred, `{"version":"0.1.7","can":true,"state":"waiting","wanted":"0.1.9","customers":2}`, http.StatusOK); got["now"] != true || trust()["cut"] != nil {
 		t.Errorf("at once: %v, %v", got, trust())
 	}
 

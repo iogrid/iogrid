@@ -40,11 +40,12 @@ func TestVersions(t *testing.T) {
 		{order("0.1.8", "-share", "ten"), 2, []string{"-share"}},
 		{order("0.1.8", "0.1.9"), 2, []string{"not known"}},
 		{order("0.1.8", "-machines", mac), 0, []string{"0.1.8, offer: 1 machines"}},
-		{order("0.1.8", "-way", "must", "-share", "100", "-due", "2026-12-26T09:00:00+04:00", "-now"), 0, []string{"0.1.8, must: 1 machines"}},
+		{order("0.1.8", "-way", "must", "-share", "100", "-due", "2026-12-26T09:00:00+04:00", "-now"), 1, []string{"not ordered: no Mac has run 0.1.8", "With -insist"}},
+		{order("0.1.8", "-way", "must", "-share", "100", "-due", "2026-12-26T09:00:00+04:00", "-now", "-insist"), 0, []string{"0.1.8, must: 1 machines"}},
 		{[]string{"versions"}, 0, []string{"0.1.8 must 2026-12-26T05:00Z", "gets no orders"}},
 		{append([]string{"versions", "stop", "-version", "0.1.8"}, who...), 0, []string{"0.1.8 is not wanted anywhere"}},
 		{[]string{"versions"}, 0, []string{"0.1.7    -       waits for 2"}},
-		{[]string{"versions", "log"}, 0, []string{operator, "a trial", "Phones start faster.", "2026-12-26T05:00Z now"}},
+		{[]string{"versions", "log"}, 0, []string{operator, "a trial", "Phones start faster.", "2026-12-26T05:00Z now", "must, insisted"}},
 	} {
 		var out strings.Builder
 		if code := versions(ctx, st, there, c.args, &out, &out); code != c.code {

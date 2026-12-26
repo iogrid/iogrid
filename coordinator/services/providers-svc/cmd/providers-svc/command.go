@@ -69,6 +69,9 @@ func versions(ctx context.Context, st store.Store, there server.Released, args [
 		for _, o := range in {
 			var reached int
 			if reached, err = server.OrderProgram(ctx, st, there, o); err != nil {
+				if no := (server.NoOrder{}); errors.As(err, &no) && no.Code == "insist" {
+					err = fmt.Errorf("not ordered: %w. With -insist it is done all the same", err)
+				}
 				break
 			}
 			if what == "order" {
@@ -112,6 +115,7 @@ func readOrder(what string, args []string, errs io.Writer) ([]store.ProgramOrder
 			return err
 		})
 		flags.BoolVar(&o.Now, "now", false, "for must: at -due it also ends what runs there")
+		flags.BoolVar(&o.Insist, "insist", false, "also when something is against it: the answer without it says what")
 		flags.BoolVar(&o.EverySystem, "every-system", false, "also Linux and Windows, where the owner reads the command")
 	}
 	if err := flags.Parse(args); err != nil {
@@ -204,8 +208,12 @@ func orders(ctx context.Context, st store.Store, out io.Writer) error {
 				due += " now"
 			}
 		}
+		way := o.Way
+		if o.Insist {
+			way += ", insisted"
+		}
 		_, _ = fmt.Fprintf(table, "%s\t%s\t%s\t%d\t%d\t%s\t%s\t%s\t%s\n",
-			minute(o.At), o.Version, o.Way, o.Share, len(o.Machines), due, o.By, oneLine(o.Reason), oneLine(o.What))
+			minute(o.At), o.Version, way, o.Share, len(o.Machines), due, o.By, oneLine(o.Reason), oneLine(o.What))
 	}
 	return table.Flush()
 }

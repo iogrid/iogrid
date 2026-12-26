@@ -147,6 +147,10 @@ func versionThatMust(t *testing.T, w *world) {
 		t.Helper()
 		due := time.Now().Add(-11 * time.Minute).Format(time.RFC3339)
 		m.order(t, http.StatusOK, "9.0.2", fmt.Sprintf(`"way":"must","due":%q,"now":%t,"machines":[%q]`, due, now, m.id))
+		// A program has ten minutes to obey, from when it could hear of it.
+		if _, err := w.providers.db.Exec(t.Context(), "UPDATE program_orders SET ordered_at = ordered_at - interval '11 minutes' WHERE version = '9.0.2'"); err != nil {
+			t.Fatal(err)
+		}
 	}
 	must(false)
 	if !m.program(t).Refused {
