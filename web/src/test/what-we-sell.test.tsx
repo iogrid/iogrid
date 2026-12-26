@@ -43,7 +43,7 @@ import {
  */
 
 vi.mock("next/font/local", () => ({ default: () => ({ variable: "" }) }));
-vi.mock("next/headers", () => ({ headers: async () => new Headers() }));
+vi.mock("next/headers", () => ({ cookies: async () => ({ getAll: () => [] }), headers: async () => new Headers() }));
 vi.stubGlobal("matchMedia", () => ({ matches: false }));
 vi.mock("@/lib/auth", () => ({ auth: async () => null }));
 vi.mock("@/lib/solana/provider", () => ({

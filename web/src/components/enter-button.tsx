@@ -1,18 +1,22 @@
 "use client";
 
 import Link from "next/link";
-import { createContext, useContext } from "react";
+import { createContext, type ReactNode, useContext } from "react";
 
 import { START } from "@/lib/landing";
 
-/** Whether this browser has a session. It may have ended: then /start leads to the sign-in. */
-export const HasSession = createContext(false);
+const Session = createContext(false);
+
+/** Tells the button whether this browser has a session. It may have ended: then /start leads to the sign-in. */
+export function HasSession({ value, children }: { value: boolean; children: ReactNode }) {
+  return <Session.Provider value={value}>{children}</Session.Provider>;
+}
 
 /** The way in, on every public page and every size of screen. */
 export function EnterButton({ className }: { className?: string }) {
   return (
     <Link href={START} prefetch={false} className={className}>
-      {useContext(HasSession) ? "Open ioGrid" : "Sign in"}
+      {useContext(Session) ? "Open ioGrid" : "Sign in"}
     </Link>
   );
 }
