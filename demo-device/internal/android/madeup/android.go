@@ -333,12 +333,11 @@ func shell(script string, root bool) error {
 		case strings.HasPrefix(line, "am get-started-user-state 0"):
 			fmt.Println(map[bool]string{true: "RUNNING_LOCKED", false: "RUNNING_UNLOCKED"}[shut()])
 		case strings.HasPrefix(line, "locksettings set-pin "), strings.HasPrefix(line, "locksettings set-password "):
-			err = errors.Join(say("lock", last), say("lock is open", "yes"))
-		case strings.HasPrefix(line, "locksettings clear --old "):
-			if last != asks("lock") {
+			if asks("lock") != "" {
 				return errors.New("Old password provided incorrectly")
 			}
-			err = say("lock", "")
+			fmt.Printf("Lock set to '%s'\n", last)
+			err = errors.Join(say("lock", last), say("lock is open", "yes"))
 		case what == "cmd connectivity airplane-mode", words[0] == "screencap", what == "am broadcast -a":
 		case words[0] == "setprop", words[0] == "settings", words[0] == "svc", words[0] == "locksettings", words[0] == "wm":
 		default:
@@ -469,6 +468,10 @@ func names(which string) (all []string) {
 
 // activities says who would open this.
 func activities(question string) {
+	if shut() && !strings.Contains(question, " --query-flags 0xC0000 ") { // all wait for the lock
+		fmt.Println("No activities found")
+		return
+	}
 	some := false
 	_, only, _ := strings.Cut(question, " -p ")
 	give := func(name, class string) {
@@ -485,7 +488,6 @@ func activities(question string) {
 		switch {
 		case strings.Contains(question, "LAUNCHER"):
 			give(one.name, one.icon)
-		case strings.Contains(question, "HOME") && shut() && !strings.Contains(question, "--query-flags 0xC0000 "):
 		case strings.Contains(question, "HOME"):
 			give(one.name, one.home)
 		case strings.Contains(question, "SETTINGS"):
