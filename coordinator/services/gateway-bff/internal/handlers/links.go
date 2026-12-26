@@ -19,7 +19,12 @@ import (
 
 // Links lists them, with what their visitors have cost.
 func (a *API) Links(w http.ResponseWriter, r *http.Request) {
-	a.links(w, r, r.URL.Query().Get("workspace_id"), "", nil)
+	a.ofMembers(w, r, r.URL.Query().Get("workspace_id"), "/links", nil)
+}
+
+// Builds handles GET /api/v1/customer/builds?workspace_id=...: what was ordered lately, what became of it and what is still here.
+func (a *API) Builds(w http.ResponseWriter, r *http.Request) {
+	a.ofMembers(w, r, r.URL.Query().Get("workspace_id"), "/builds", nil)
 }
 
 // MakeLink makes one. Who is signed in is its maker, whatever the body says.
@@ -37,7 +42,7 @@ func (a *API) MakeLink(w http.ResponseWriter, r *http.Request) {
 	}
 	body, _ := json.Marshal(map[string]any{"build_id": in.BuildID, "artifact": in.Artifact,
 		"max_minutes": in.MaxMinutes, "starts": in.Starts, "expires_at": in.ExpiresAt, "user": signedIn(r)})
-	a.links(w, r, in.WorkspaceID, "", body)
+	a.ofMembers(w, r, in.WorkspaceID, "/links", body)
 }
 
 // EndLink ends a link and the phone that runs on it, or with a visit only that phone.
@@ -47,16 +52,16 @@ func (a *API) EndLink(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "bad_request", "invalid id")
 		return
 	}
-	rest := "/" + id
+	path := "/links/" + id
 	if visit != "" {
-		rest += "/visits/" + visit
+		path += "/visits/" + visit
 	}
-	a.links(w, r, r.URL.Query().Get("workspace_id"), rest, nil)
+	a.ofMembers(w, r, r.URL.Query().Get("workspace_id"), path, nil)
 }
 
-// links passes a call on. Every member may look. Only an owner or admin makes and ends one, because its visitors spend the
-// tokens of the workspace. For everybody else the workspace is not there.
-func (a *API) links(w http.ResponseWriter, r *http.Request, workspaceID, rest string, body []byte) {
+// ofMembers passes a call on. Every member may look. Only an owner or admin makes and ends a link, because its visitors spend
+// the tokens of the workspace. For everybody else the workspace is not there.
+func (a *API) ofMembers(w http.ResponseWriter, r *http.Request, workspaceID, path string, body []byte) {
 	workspace, ok := parseUUIDParam(w, workspaceID, "workspace_id")
 	if !ok {
 		return
@@ -70,6 +75,6 @@ func (a *API) links(w http.ResponseWriter, r *http.Request, workspaceID, rest st
 	case r.Method != http.MethodGet && !mayBuy(role):
 		writeError(w, http.StatusForbidden, "owner_or_admin_only", "only an owner or admin of the workspace shows its apps to others")
 	default:
-		a.toBuilds(w, r, workspaceID, "/links"+rest, body)
+		a.toBuilds(w, r, workspaceID, path, body)
 	}
 }

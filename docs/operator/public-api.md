@@ -145,6 +145,7 @@ else. Handlers are in
 | `POST`, `GET`, `DELETE /customer/builds/{id}/install-links`, `DELETE …/{link}` | workspace id | member of the workspace |
 | `GET`, `POST /customer/phones`, `GET`, `POST …/apps`, `GET`, `PATCH`, `DELETE …/{id}`, `POST …/{id}/open`, `…/pause`, `…/bring-back`, `…/apps`, `DELETE …/{id}/apps/{app}` | workspace id | member of the workspace. Whoever opens a phone lets the workspace pay for its minutes |
 | `GET`, `POST /customer/links`, `DELETE …/{id}`, `DELETE …/{id}/visits/{visit}` | workspace id | member of the workspace to see them; its owner or an admin to make and end one, because the workspace pays for its visitors. For anybody else the workspace is not there (404). Only the answer to `POST` has the address of a link |
+| `GET /customer/builds` | workspace id | member of the workspace; for anybody else it is not there (404). Without the address of the code, the command and the settings of an order |
 | | build id, name of a result, id of a link | build-gateway answers only for builds and links of that workspace, anything else gets 404 |
 | `GET`, `POST /customer/api-keys` | workspace id | member of the workspace |
 | `DELETE /customer/api-keys/{id}` | workspace id, key id | member of the workspace, and the key is one of its newest 200 |

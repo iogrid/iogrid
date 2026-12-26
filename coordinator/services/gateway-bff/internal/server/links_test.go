@@ -29,6 +29,7 @@ func TestLinksForASignedInCustomer(t *testing.T) {
 	}))
 	defer builds.Close()
 	const path, at = "/api/v1/customer/links", "/internal/v1/workspaces/" + mine + "/links"
+	const ordered = "/api/v1/customer/builds"
 	const in, of, one = "?workspace_id=" + mine, "?workspace_id=" + other, "/" + link
 	const body, plain = `{"workspace_id":"` + mine + `","build_id":"b"}`, `{"artifact":"","build_id":"b","expires_at":null,"max_minutes":0,"starts":0,"user":"` + me + `"}`
 	for name, c := range map[string]struct {
@@ -55,6 +56,9 @@ func TestLinksForASignedInCustomer(t *testing.T) {
 		"a viewer ends":       {"viewer DELETE " + path + one + in, "", 403, ""},
 		"a viewer ends one":   {"viewer DELETE " + path + one + "/visits" + one + in, "", 403, ""},
 		"nobody is signed in": {"!GET " + path + in, "", 401, ""},
+		"the builds":          {"viewer GET " + ordered + in, "", 201, "GET /internal/v1/workspaces/" + mine + "/builds"},
+		"the builds of them":  {"GET " + ordered + of, "", 404, ""},
+		"builds for nobody":   {"!GET " + ordered + in, "", 401, ""},
 		"nobody makes one":    {"!POST " + path, body, 401, ""},
 		"nobody ends one":     {"!DELETE " + path + one + in, "", 401, ""},
 	} {

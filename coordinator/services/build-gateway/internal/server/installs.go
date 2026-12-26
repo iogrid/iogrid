@@ -89,8 +89,16 @@ func (h *handlers) mountInstalls(r chi.Router, limit func(http.Handler) http.Han
 	})
 	// For gateway-bff, which has checked that the person is a member of the workspace.
 	r.Route("/internal/v1/workspaces/{workspace}/builds", func(r chi.Router) {
-		r.Use(noStore, h.serviceTokenMiddleware, h.needInstalls)
-		h.linkRoutes(r.With(onlyIDs, limit), frontWaits, func(r *http.Request) string { return chi.URLParam(r, "workspace") })
+		r.Use(noStore, h.serviceTokenMiddleware)
+		r.With(limit).Get("/", func(w http.ResponseWriter, r *http.Request) {
+			ordered, err := h.deps.Service.Ordered(r.Context(), chi.URLParam(r, "workspace"))
+			if err != nil {
+				h.serviceError(w, r, err)
+				return
+			}
+			writeJSON(w, http.StatusOK, map[string]any{"builds": ordered})
+		})
+		h.linkRoutes(r.With(h.needInstalls, onlyIDs, limit), frontWaits, func(r *http.Request) string { return chi.URLParam(r, "workspace") })
 	})
 }
 

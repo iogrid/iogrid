@@ -546,6 +546,14 @@ SELECT record - 'env_vars', job - 'statement' - 'measured', credit FROM build_ga
  ORDER BY submitted_at DESC LIMIT $2`, workspaceID, limit)
 }
 
+// ListOrdered implements Store.
+func (s *Postgres) ListOrdered(ctx context.Context, workspaceID string, limit int) ([]*builds.Build, error) {
+	return s.query(ctx, `
+SELECT record - 'env_vars', job - 'statement' - 'measured', credit FROM build_gateway_builds
+ WHERE workspace_id = $1 AND job->>'source' IS DISTINCT FROM 'device' AND NOT job ? 'demo_id'
+ ORDER BY submitted_at DESC LIMIT $2`, workspaceID, limit)
+}
+
 // Holds implements Store.
 func (s *Postgres) Holds(ctx context.Context, workspaceID string, ids []string) (map[string]*builds.Hold, error) {
 	rows, err := s.pool.Query(ctx, `

@@ -281,6 +281,11 @@ func (s *InMemory) ListReturned(_ context.Context, workspaceID string, limit int
 	}), nil
 }
 
+// ListOrdered implements Store.
+func (s *InMemory) ListOrdered(_ context.Context, workspaceID string, limit int) ([]*builds.Build, error) {
+	return s.list(workspaceID, "", limit, func(b *builds.Build) bool { return b.DemoID == "" && b.Source != builds.SourceDevice }), nil
+}
+
 // Holds implements Store.
 func (s *InMemory) Holds(_ context.Context, workspaceID string, ids []string) (map[string]*builds.Hold, error) {
 	s.mu.RLock()
