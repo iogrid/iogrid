@@ -62,15 +62,22 @@ func (v *visit) press(x, y float64) {
 	}
 }
 
-// swipes draws a finger over the glass in a quarter of a second.
-func (v *visit) swipes(x, from, to float64) {
+// swipes draws a finger over the glass in a quarter of a second, up or down, and pulls does it to the side.
+func (v *visit) swipes(x, from, to float64) { v.draws([2]float64{x, from}, [2]float64{x, to}) }
+func (v *visit) pulls(from, to, y float64)  { v.draws([2]float64{from, y}, [2]float64{to, y}) }
+
+func (v *visit) draws(from, to [2]float64) {
 	const steps = 10
-	v.send(fmt.Sprintf(`{"t":"touch","phase":"down","x":%.4f,"y":%.4f,"id":0}`, x, from))
+	at := func(phase string, i int) {
+		part := float64(i) / steps
+		v.send(fmt.Sprintf(`{"t":"touch","phase":%q,"x":%.4f,"y":%.4f,"id":0}`, phase, from[0]+(to[0]-from[0])*part, from[1]+(to[1]-from[1])*part))
+	}
+	at("down", 0)
 	for i := 1; i <= steps; i++ {
 		time.Sleep(25 * time.Millisecond)
-		v.send(fmt.Sprintf(`{"t":"touch","phase":"move","x":%.4f,"y":%.4f,"id":0}`, x, from+(to-from)*float64(i)/steps))
+		at("move", i)
 	}
-	v.send(fmt.Sprintf(`{"t":"touch","phase":"up","x":%.4f,"y":%.4f,"id":0}`, x, to))
+	at("up", steps)
 }
 
 // soon waits a while for something.
@@ -158,7 +165,9 @@ func (t *trial) runWhole(o ofOwner) error {
 		}
 		if !v.entered(o) {
 			t.verdict(false, "a finger on its icon does not open the app")
-			return nil
+			if other, ok := o.(interface{ launches() error }); !ok || other.launches() != nil { // so that the rest is measured all the same
+				return nil
+			}
 		}
 		return v.finds(name, want)
 	}

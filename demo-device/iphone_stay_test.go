@@ -834,11 +834,18 @@ func TestIPhoneStayTrial(t *testing.T) {
 	if said, err := exec.Command("go", "build", "-race", "-o", try, "./try/stay").CombinedOutput(); err != nil {
 		t.Fatalf("%v: %s", err, said)
 	}
-	for _, name := range []string{"keeper.zip", "keeper-2.zip", "keeper-unsigned.zip"} {
-		must(t, os.WriteFile(filepath.Join(apps, name), nil, 0o600))
+	for name, id := range map[string]string{"keeper": "io.iogrid.keeper", "keeper-2": "io.iogrid.keeper", "keeper-unsigned": "io.iogrid.keeper", "second": "io.iogrid.second"} {
+		must(t, os.WriteFile(filepath.Join(apps, name+".zip"), []byte(id), 0o600))
 	}
 	t.Setenv("STAND_IN_GROUPS", "group.shop")
 	t.Setenv("STAND_IN_KEEPER", "yes")
+	t.Run("locked", func(t *testing.T) { iPhoneTrial(t, try, apps) })
+	t.Setenv("STAND_IN_OWNER", "yes")
+	t.Run("whole", func(t *testing.T) { iPhoneTrial(t, try, apps, "WHOLE=1") })
+}
+
+func iPhoneTrial(t *testing.T, try, apps string, more ...string) {
+	_ = os.Remove(filepath.Join(apps, "phone.data")) // each begins with a new one
 	for _, name := range []string{"the first Mac", "another one"} {
 		folder := standInsFor(t)
 		d, out := device{filepath.Join(folder, "Devices/SEVENTEEN/data")}, t.TempDir()
@@ -846,8 +853,8 @@ func TestIPhoneStayTrial(t *testing.T) {
 		must(t, errors.Join(os.MkdirAll(d.data, 0o700), os.Mkdir(filepath.Join(out, "build"), 0o700)))
 		cmd := exec.Command(try, apps, out, self(t))
 		cmd.Dir = out
-		cmd.Env = append(os.Environ(), "STAY_PHONE=darwin", "STAY_APP=com.example.shop", "STAND_IN_DATA="+d.data, "AS_DEMO_IPHONE="+folder)
-		if name == "another one" { // the first real Mac had its phone after 49 s, and a line on which nobody says anything is given up after 40
+		cmd.Env = append(append(os.Environ(), more...), "STAY_PHONE=darwin", "STAND_IN_DATA="+d.data, "AS_DEMO_IPHONE="+folder)
+		if name == "another one" && more == nil { // the first real Mac had its phone after 49 s, and a line on which nobody says anything is given up after 40
 			cmd.Env = append(cmd.Env, "STAND_IN_BOOTS=45s", "SHORT=1")
 		}
 		said, err := cmd.CombinedOutput()

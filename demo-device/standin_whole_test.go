@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -19,6 +20,26 @@ import (
 func isOwners() bool { return os.Getenv("STAND_IN_OWNER") != "" }
 
 const oneOfThem = "com.example.shop"
+
+// isTrial: it is the phone of the trial for a real Mac (try/stay), whose app does more, and whose fingers have to find it.
+func isTrial() bool { return isOwners() && os.Getenv("STAND_IN_KEEPER") != "" }
+
+// lockedApp is the one that a locked phone has, and that says what it finds.
+func lockedApp() string {
+	if isTrial() {
+		return "io.iogrid.keeper"
+	}
+	return oneOfThem
+}
+
+// pages is the home screen: ours come behind what iOS has there itself.
+func (d device) pages() [][]any {
+	second := []any{"com.apple.Fitness", map[string]any{"displayName": "Utilities"}, "com.apple.Preview"}
+	for _, id := range d.installed() {
+		second = append(second, id)
+	}
+	return [][]any{{"com.apple.mobilecal", "com.apple.Maps"}, second}
+}
 
 // idOf is the app in a folder.
 func idOf(app string) string {
@@ -99,8 +120,24 @@ func (d device) ofOwner(args []string) (others bool, err error) {
 		}
 		fmt.Println(map[string]string{"data": home, "app": d.programOf(id), "groups": "group.shop\t" + d.folderOf("Shared/AppGroup", "group.shop")}[kind])
 		return false, nil
+	case "uninstall":
+		return false, d.removes(args[3])
+	case "ui":
+		look := filepath.Join(d.data, "Library/Preferences/look.plist")
+		if len(args) > 4 {
+			return false, os.WriteFile(look, []byte(args[4]), 0o600)
+		}
+		is, err := os.ReadFile(look)
+		if err != nil {
+			is = []byte("light")
+		}
+		fmt.Println(string(is))
+		return false, nil
 	case "launch":
-		if id := args[len(args)-1]; id != homeScreen {
+		if id := args[len(args)-1]; id != homeScreen && isTrial() {
+			// Locked to it. One that runs only comes to the front.
+			return id != lockedApp() || !slices.ContainsFunc(d.programs(), func(one process) bool { return one.command == itsProgram() }), nil
+		} else if id != homeScreen {
 			return false, fmt.Errorf("nobody but its owner opens %s", id)
 		}
 		if os.Getenv("STAND_IN_HOMESCREEN") == "later" && os.Mkdir(d.beside("tried"), 0o700) == nil {
@@ -167,6 +204,9 @@ func (d device) comes(id string) error {
 
 // finds is what an app does when it is opened: it signs in when nobody has, and says what there was.
 func (d device) finds(id string) error {
+	if isTrial() && id == lockedApp() {
+		return d.keeper()
+	}
 	home, shares := d.folderOf("Data/Application", id), filepath.Join(d.folderOf("Shared/AppGroup", "group.shop"), "shares")
 	read := func(file string) string {
 		raw, err := os.ReadFile(file)
@@ -212,11 +252,22 @@ func rests(args []string) error {
 	if os.Getenv("STAND_IN_SAFARI") == "app ends" {
 		return syscall.Kill(pid, syscall.SIGKILL)
 	}
-	return errors.Join(os.WriteFile(filepath.Join(d.folderOf("Data/Application", args[0]), "Documents/left"), []byte("in-order"), 0o600), saysIOS("[app<%s((null))>:%d] Suspending task.", args[0], pid))
+	what, documents := []byte("in-order"), filepath.Join(d.folderOf("Data/Application", args[0]), "Documents")
+	var all error
+	if isTrial() {
+		if what, all = os.ReadFile(filepath.Join(documents, "touches")); all != nil { // nobody has touched it
+			return saysIOS("[app<%s((null))>:%d] Suspending task.", args[0], pid)
+		}
+		all = os.WriteFile(filepath.Join(documents, "asked"), what, 0o600)
+	}
+	return errors.Join(all, os.WriteFile(filepath.Join(documents, "left"), what, 0o600), saysIOS("[app<%s((null))>:%d] Suspending task.", args[0], pid))
 }
 
 // ordered is an order for the screen program.
 func (d device) ordered(order string) error {
+	if isTrial() {
+		return d.touched(order)
+	}
 	switch {
 	case order == "home":
 		return d.goesHome()
@@ -229,6 +280,54 @@ func (d device) ordered(order string) error {
 			return nil
 		}
 		return errors.Join(os.Remove(d.beside("under the finger")), d.comes(string(icon)))
+	}
+	return nil
+}
+
+// touched is ordered in the trial: where the finger is counts.
+func (d device) touched(order string) error {
+	var phase string
+	var id int
+	var x, y, fromX, fromY float64
+	page, _ := os.ReadFile(d.beside("page"))
+	turns := func(to string) error { return os.WriteFile(d.beside("page"), []byte(to), 0o600) }
+	if order == "home" {
+		if front, _ := d.front(); front != "" {
+			return d.goesHome()
+		}
+		return turns("0")
+	}
+	if n, _ := fmt.Sscanf(order, "touch %s %d %f %f", &phase, &id, &x, &y); n != 4 {
+		return nil
+	}
+	if phase == "down" {
+		return os.WriteFile(d.beside("finger"), fmt.Appendf(nil, "%f %f", x, y), 0o600)
+	}
+	if phase != "up" {
+		return nil
+	}
+	from, _ := os.ReadFile(d.beside("finger"))
+	_, _ = fmt.Sscan(string(from), &fromX, &fromY)
+	locked := slices.ContainsFunc(d.programs(), func(one process) bool { return one.command == itsProgram() })
+	front, _ := d.front()
+	switch {
+	case locked || front == lockedApp() && (fromY < 0.98 || y > 0.8):
+		return d.touches()
+	case front != "" && fromY >= 0.98:
+		return d.goesHome()
+	case front != "":
+		return nil
+	case fromX-x > 0.5:
+		return turns("1")
+	case string(page) != "1":
+		return nil
+	}
+	column, row := (x-0.155)/0.2298, (y-0.14)/0.1143
+	at := int(math.Round(row))*4 + int(math.Round(column))
+	if all := d.pages()[1]; at >= 0 && at < len(all) {
+		if app, ok := all[at].(string); ok && slices.Contains(d.installed(), app) {
+			return d.comes(app)
+		}
 	}
 	return nil
 }

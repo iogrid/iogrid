@@ -3,6 +3,7 @@
 # Made by: bash kit.sh --stay <folder>
 # All that is in the simulated iPhone of the machine is taken away for it, so only for a machine that is thrown away.
 # env SHORT=1 bash stay.sh: three openings only, about 5 minutes.
+# env WHOLE=1 bash stay.sh: the phone of its owner, with two apps and its home screen, about 8 minutes.
 # A phone.data beside it (from the results of this on another Mac) is the first phone that is opened.
 cd "$(dirname "$0")" || exit 1
 mkdir -p out build work
@@ -19,7 +20,11 @@ apps() {
   cp work/keeper/Keeper.app/Keeper work/keeper-2/Keeper.app/Keeper
   compile work/keeper-unsigned/Keeper.app/Keeper || return 1
   codesign --force --sign - --timestamp=none work/keeper/Keeper.app && codesign --force --sign - --timestamp=none work/keeper-2/Keeper.app || return 1
-  for name in keeper keeper-2 keeper-unsigned; do
+  # The second app of a whole phone: the same under another name.
+  mkdir -p work/second && cp -R work/keeper/Keeper.app work/second/ || return 1
+  plutil -replace CFBundleIdentifier -string io.iogrid.second work/second/Keeper.app/Info.plist && plutil -replace CFBundleName -string Second work/second/Keeper.app/Info.plist || return 1
+  codesign --force --sign - --timestamp=none work/second/Keeper.app || return 1
+  for name in keeper keeper-2 keeper-unsigned second; do
     ditto -c -k --keepParent "work/$name/Keeper.app" "$name.zip" || return 1
   done
 }
@@ -40,6 +45,7 @@ compile() { # <program> <more for the compiler...>
   fi
 } 2>&1 | tee out/log.txt
 cp build/closed.txt out/ 2> /dev/null
+[ ! -d out/pictures ] || (cd out && zip -q -r -m pictures.zip pictures) # an order returns 50 files at most
 echo "=== the cases"
 grep -E '^(GOOD|BAD )' out/log.txt
 tail -2 out/log.txt

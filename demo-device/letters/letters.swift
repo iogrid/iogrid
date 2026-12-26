@@ -7,8 +7,8 @@
 // around what is pasted beside a word, and some fields refuse it.
 //
 // Standard input, a line for each: "text <its UTF-8 as hexadecimal digits>" or "key <number in the HID table 7>" for
-// enter, delete and the like. Standard output: "ready <its process number>", then "done" for each line; "no: ..." and an end when it cannot
-// type. The end of standard input ends it. It never says what it types.
+// enter, delete and the like, or "glass" for a phone that has lost its keyboard of glass. Standard output: "ready <its process number>", then
+// "done" for each line; "no: ..." and an end when it cannot type. The end of standard input ends it. It never says what it types.
 // The service for input events is made as tapflow (MIT) does it: THIRD_PARTY.md.
 
 import Foundation
@@ -134,6 +134,8 @@ while let line = readLine() {
         write(text)
     } else if words.count == 2, words[0] == "key", let key = UInt32(words[1]) {
         press(key)
+    } else if line == "glass" {
+        keepGlass()
     } else {
         fail("a line that says nothing")
     }

@@ -142,6 +142,14 @@ func xcrun(args []string) error {
 		if filepath.Base(args[3]) == "letters" {
 			return fakeLetters()
 		}
+		if args[3] == "log" && args[4] == "show" {
+			said, err := os.ReadFile(filepath.Join(os.Getenv(standInFolder), "log of iOS at rest"))
+			fmt.Printf("Filtering the log data using ...\n%s", said)
+			if errors.Is(err, os.ErrNotExist) {
+				return nil
+			}
+			return err
+		}
 		if args[3] == "log" {
 			return fakeLog(strings.Contains(args[len(args)-1], "Suspending"))
 		}
@@ -213,6 +221,11 @@ func xcrun(args []string) error {
 			its, _ := d.ofPhone()
 			if err := d.lists(app.Process.Pid, its[0].pid, "/the/program/of "+args[len(args)-1]); err != nil {
 				return err
+			}
+			if isTrial() {
+				if err := saysIOS("Application process state changed for %s: <SBApplicationProcessState: 0x600000c0; pid: %d; taskState: Running; visibility: Foreground>", args[len(args)-1], app.Process.Pid); err != nil {
+					return err
+				}
 			}
 		}
 		fmt.Printf("%s: %d\n", args[len(args)-1], app.Process.Pid)
@@ -353,6 +366,10 @@ func tiny(processor uint32) []byte {
 }
 
 func plutil(args []string) error {
+	if args[0] == "-convert" && isTrial() && filepath.Base(args[len(args)-1]) == "IconState.plist" {
+		d, _ := theDevice()
+		return json.NewEncoder(os.Stdout).Encode(map[string]any{"iconLists": d.pages()})
+	}
 	if args[0] == "-convert" {
 		if args[len(args)-1] == "-" {
 			_, err := io.Copy(os.Stdout, os.Stdin)

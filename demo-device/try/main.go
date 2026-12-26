@@ -153,7 +153,7 @@ func (v *visitor) run(app string, command []string) error {
 	}()
 
 	device := exec.Command(command[0], command[1:]...)
-	device.Env = append(os.Environ(), "DEMO_ID=try", "DEMO_URL=ws://"+l.Addr().String()+"/device", "DEMO_DEVICE_KEY="+key, "DEMO_APP="+app, "DEMO_SECONDS=1500")
+	device.Env = append(os.Environ(), "DEMO_ID=try", "DEMO_URL=ws://"+l.Addr().String()+"/device", "DEMO_DEVICE_KEY="+key, "DEMO_APP="+app, "DEMO_SECONDS=3300") // all parts need more than 26 minutes
 	device.Stdout, device.Stderr = os.Stderr, os.Stderr
 	v.from = time.Now()
 	fmt.Fprintf(os.Stderr, "try: begins at %s\n", v.from.Format(time.TimeOnly))
@@ -206,7 +206,10 @@ func (v *visitor) run(app string, command []string) error {
 			{"moving", v.moving}, {"direct", v.direct}, {"slow_visitor", v.slow}, {"encoder", v.encoder}, {"jpeg", v.jpeg},
 			{"start_again", v.again}, {"app_ends", v.appEnds}, {"ten_minutes", v.tenMinutes}, {"slow_line", v.slowLine}}...)
 	}
-	if only := strings.Fields(os.Getenv("PARTS")); len(only) > 0 {
+	parts = append(parts, part{"glass", v.glassStays}) // only by name
+	if only := strings.Fields(os.Getenv("PARTS")); len(only) == 0 {
+		parts = parts[:len(parts)-1]
+	} else {
 		parts = slices.DeleteFunc(parts, func(p part) bool { return !slices.Contains(only, p.name) })
 		slices.SortFunc(parts, func(a, b part) int { return slices.Index(only, a.name) - slices.Index(only, b.name) })
 	}

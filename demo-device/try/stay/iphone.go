@@ -33,6 +33,7 @@ type iPhone struct {
 	ran              string // when a phone ran here, as it was when all was as new
 	now, name, data  string
 	home, shared, at string // the folders of the app, and what has come out of a package
+	shots            int
 }
 
 func newIPhone(t *trial) phone { return &iPhone{t: t} }

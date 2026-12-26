@@ -89,7 +89,7 @@ func (d device) asked(args []string) error {
 		return d.beginsToLeave()
 	case "terminate":
 		for _, one := range d.programs() {
-			if strings.HasPrefix(one.command, itsProgram) {
+			if strings.HasPrefix(one.command, itsProgram()) {
 				_ = syscall.Kill(one.pid, syscall.SIGKILL)
 			}
 		}
@@ -270,6 +270,12 @@ func (d device) shutdown() error {
 
 // containers are the folders that iOS has given: the name in its list says to whom.
 func (d device) containers() (home string, groups [][2]string) {
+	if isOwners() {
+		if folder := d.folderOf("Shared/AppGroup", "group.shop"); folder != "" {
+			groups = [][2]string{{"group.shop", folder}}
+		}
+		return d.folderOf("Data/Application", lockedApp()), groups
+	}
 	all, _ := filepath.Glob(filepath.Join(d.data, "Containers/*/*/*", containerList))
 	for _, list := range all {
 		folder := filepath.Dir(list)
@@ -437,7 +443,7 @@ func (d device) opens() error {
 }
 
 // itsProgram is what belongs to the app, for ps.
-const itsProgram = "/the/program/of com.example.shop"
+func itsProgram() string { return "/the/program/of " + lockedApp() }
 
 // hasApp: it is open.
 func (d device) hasApp() bool {
@@ -460,7 +466,7 @@ func (d device) beginsToLeave() error {
 		return err
 	}
 	its, _ := d.ofPhone()
-	return d.lists(tells.Process.Pid, its[0].pid, itsProgram+" is told")
+	return d.lists(tells.Process.Pid, its[0].pid, itsProgram()+" is told")
 }
 
 // leaves is the app, which is not on the glass any more and writes down what it has. It asks iOS for more time and writes once more, and then
@@ -478,7 +484,7 @@ func leaves([]string) error {
 	}
 	app, what := 0, []byte("it has left")
 	for _, one := range d.programs() {
-		if one.command == itsProgram {
+		if one.command == itsProgram() {
 			app = one.pid
 		}
 	}
