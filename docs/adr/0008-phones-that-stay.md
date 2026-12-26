@@ -141,17 +141,18 @@ the writer. What may be lost is what came after the last save (recovery point), 
 ### 3. Money
 
 **Three things can have a price, and each is a row in `price` that only a migration changes** (as in ADR 0004): a minute of a running iPhone and a
-minute of a running Android phone, which cost 0.5 GRID each, and a day of a kept gibibyte. **Kept data costs nothing for now**, and the page
-does not speak of it.
+minute of a running Android phone, and a day of a kept GB. A minute costs 0.5 GRID for the first 20 minutes of the phone's day and 0.01 GRID after that, and what is saved 0.1 GRID a day for
+each started GB, whether the phone is open or paused (since 26 December 2026; the rule and its reasons: [ADR 0004](./0004-paying-for-builds.md), section 5). The page says all of it before a phone is opened.
 
 - **Running time, built.** Each opening is an order. It holds a **slice** of its price ahead, and `build-gateway` renews the slice before it is used up
   (**quota renewal**, as in prepaid credit control, RFC 8506); what was used is charged, the rest goes back at the end. The slice is an inner step
   and never an end that somebody sees. The workspace of the phone pays. Charged are the started minutes from its first picture until somebody ends it, or something
   else does ([ADR 0004](./0004-paying-for-builds.md), section 4). So the start, putting the data in and the last save are ours, and so is waiting for a Mac that had no line at the end.
-- **Kept data, when it gets a price.** Once a day `build-gateway` tells `billing-svc` the size of each phone's current version. It books once per phone and day
-  (`unique (kind, reference)`, reference = phone and date). The version before and the backups are ours. That needs a new kind of entry.
+- **Kept data, built.** Once a day `build-gateway` tells `billing-svc` the size of each phone's current version. It books once per phone and day
+  (`unique (kind, reference)`, reference = phone and date). The version before and the backups are ours, and so is a deleted phone in its 7 days. `stored_on` in the row of the phone
+  only saves the question: any pod may ask, and a day on which none was there is a gift.
 - **The owner's limit:** minutes a day and an amount a month, for all phones and for each one. Guests use the same limit.
-- **Temporary phones** cost the same minutes and no storage. Whoever makes the link pays, as today.
+- **Temporary phones** cost the same minutes and no storage. Whoever makes the link pays, as today: 0.5 GRID for each minute, for every guest gets a new phone.
 
 **When the credit ends, the phone is not deleted, it is paused:**
 
@@ -160,10 +161,10 @@ does not speak of it.
 | credit for less than some days of storage, or less than an hour of use (to be set) | a line on "My phones" and a mail |
 | the balance pays for 10 and for 2 more minutes | a warning in the open phone, with the way to fill up |
 | used up | an orderly pause, saved like every other. No new opening |
-| storage cannot be paid | the phone is kept **without charge** for a number of days (to be set, not below 30), nothing is owed for them. Mails at the beginning, at half, 7 days and 1 day before the end |
+| storage cannot be paid | **built:** the phone is kept **without charge**, for 30 days at least, and nothing is owed for them; its card says so, with the day until which that is promised. As soon as there is credit, the current day is charged. **Not built:** mails at the beginning, at half, 7 days and 1 day before the end |
 | end of these days | `deleted`, and from there 7 more days to bring it back |
 
-Without proof that the mails were sent there is no deletion, and the days stand still.
+Without proof that the mails were sent there is no deletion, and the days stand still. Today there is no such mail, and **no code that deletes a phone because of its balance.**
 
 **What is there** (READ ADR 0004, "Work"): the ledger, the holds and their renewal, and the end with `no_credit`. The balance is in GRID of a test
 chain; real money is a decision of its own. So phones are open to every workspace, and the balance is the limit. Of the table above only
