@@ -91,6 +91,7 @@ test("a new customer uses his own app on a phone until his tokens are used up", 
     {
       BUILD_GATEWAY_PHONES_IPHONE_WORKSPACES: randomUUID(),
       BUILD_GATEWAY_PHONES_KEY: randomBytes(32).toString("hex"),
+      BUILD_GATEWAY_PHONES_WHOLE: "android",
       BUILD_GATEWAY_DEMO_DIRECT: "off",
     },
   );

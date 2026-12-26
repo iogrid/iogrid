@@ -266,7 +266,12 @@ func (s *Service) filesOf(ctx context.Context, c claimed) ([]sourceFile, error) 
 	for i, a := range c.apps {
 		f, err := app(a.Build, a.Artifact, pathOf(c.platform, i))
 		if err != nil {
-			return nil, err
+			return nil, goneIs(a, err)
+		}
+		open := f.open
+		f.open = func() (io.ReadCloser, error) {
+			r, err := open()
+			return r, goneIs(a, err)
 		}
 		files, list = append(files, f), append(list, entry{File: f.name, ID: a.AppID, Name: a.App})
 	}

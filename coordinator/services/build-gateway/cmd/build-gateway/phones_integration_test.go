@@ -11,6 +11,19 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
+// Whole phones are there only when somebody has named them: an image that comes before its setting changes no phone.
+func TestPhones_WholeOnlyByName(t *testing.T) {
+	for value, says := range map[string]string{"": `"whole_phones":null`, "off": `"whole_phones":null`, "android": `"whole_phones":["android"]`} {
+		p := startPods(t, 1, "BUILD_GATEWAY_PHONES_WHOLE="+value)[0]
+		if err := p.stop(); err != nil {
+			t.Errorf("%q: it ends with %v", value, err)
+		}
+		if !strings.Contains(p.log.String(), says) {
+			t.Errorf("%q: it does not say %s:\n%s", value, says, p.log)
+		}
+	}
+}
+
 // It starts with a key that does not open what was saved last: builds and demos go on, and nothing is saved with that key.
 func TestPhones_AKeyThatDoesNotFit(t *testing.T) {
 	start := func(what, says string, also ...string) {

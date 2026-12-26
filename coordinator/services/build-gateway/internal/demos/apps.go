@@ -30,7 +30,8 @@ type OwnedApp struct {
 	AddedAt  time.Time `json:"added_at"`
 	// Waits: the phone is open without it, or with an older build of it. It is there at the next opening.
 	Waits bool `json:"waits,omitempty"`
-	// NotInstalled: it did not get onto the phone at the last opening. What was saved of it is still there.
+	// NotInstalled: it did not get onto the phone at the last opening, or its file is not there any more. What was saved of it
+	// is still there.
 	NotInstalled bool `json:"not_installed,omitempty"`
 
 	appID string // see theApp
@@ -40,10 +41,12 @@ type OwnedApp struct {
 var (
 	ErrOtherPhone = &Refusal{"other_phone", "this app is for the other kind of phone"}
 	ErrManyApps   = &Refusal{"too_many_apps", fmt.Sprintf("a phone has at most %d apps; remove one first", mostApps)}
-	ErrAppsLarge  = &Refusal{"apps_too_large", "the apps of this phone are too large together; remove one first"}
+	ErrAppsLarge  = &Refusal{"apps_too_large", "the apps of this phone are too large together; remove one first, or make a new phone for this one"}
 	ErrLastApp    = &Refusal{"last_app", "it is the only app of this phone; delete the phone instead"}
 	ErrNoName     = &Refusal{ErrNoApp.Code, "the app does not say what it is called: its Info.plist has no CFBundleIdentifier"}
 	ErrNoSuchApp  = &Refusal{"no_such_app", "this phone has no such app"}
+	// The order could name only the other one, and the machine would take the first for one that he has removed, with its data.
+	ErrNameless = &Refusal{"app_without_name", "the app of this phone does not say what it is called, so there can be no other one beside it"}
 )
 
 // mostApps of one phone: each has to be fetched and installed before the phone is there.
@@ -137,7 +140,9 @@ func (s *Service) AddApp(ctx context.Context, workspaceID, link, buildID, artifa
 	if app.id == "" {
 		return ErrNoName
 	}
-	if err := s.adopt(ctx, workspaceID, link); err != nil {
+	if err := s.adopt(ctx, workspaceID, link); unreadable(err) {
+		return ErrNameless
+	} else if err != nil {
 		return err
 	}
 	now := OwnedApp{ID: newID(), App: app.name, BuildID: b.ID, Artifact: found.Name, Bytes: found.SizeBytes, appID: app.id}
@@ -149,18 +154,22 @@ func (s *Service) AddApp(ctx context.Context, workspaceID, link, buildID, artifa
 		if !s.Whole(platform) {
 			return ErrOff
 		}
-		bytes := now.Bytes
-		if i := slices.IndexFunc(apps, func(a OwnedApp) bool { return a.appID != "" && a.appID == now.appID }); i >= 0 {
+		if slices.ContainsFunc(apps, func(a OwnedApp) bool { return a.appID == "" }) {
+			return ErrNameless
+		}
+		bytes, more := now.Bytes, len(apps) > 0
+		if i := slices.IndexFunc(apps, func(a OwnedApp) bool { return a.appID == now.appID }); i >= 0 {
 			now.ID, was = apps[i].ID, &apps[i]
 			bytes -= was.Bytes
+			more = len(apps) > 1
 		} else if len(apps) >= mostApps {
 			return ErrManyApps
 		}
 		for _, a := range apps {
 			bytes += a.Bytes
 		}
-		if bytes > s.limits.Apps {
-			return &Refusal{ErrAppsLarge.Code, fmt.Sprintf("the apps of one phone may have %d MB together; remove one first", s.limits.Apps>>20)}
+		if more && bytes > s.limits.Apps {
+			return &Refusal{ErrAppsLarge.Code, fmt.Sprintf("the apps of one phone may have %d MB together; remove one first, or make a new phone for this one", s.limits.Apps>>20)}
 		}
 		return insertApp(ctx, tx, link, now)
 	}, also)
@@ -228,6 +237,12 @@ SELECT build_id, artifact FROM build_gateway_demo_links l
 	return s.enlist(ctx, link, app.id, found.SizeBytes)
 }
 
+// unreadable: nobody can say what the app of a phone is called, today or later.
+func unreadable(err error) bool {
+	var no *Refusal
+	return errors.As(err, &no) && no != ErrOff || errors.Is(err, builds.ErrNoSuchFile) || errors.Is(err, builds.ErrNotFound)
+}
+
 func (s *Service) enlist(ctx context.Context, link, appID string, bytes int64) error {
 	_, err := s.pool.Exec(ctx, `
 INSERT INTO build_gateway_demo_link_apps (id, link_id, build_id, artifact, app, app_id, bytes, added_at)
@@ -252,8 +267,7 @@ SELECT id, workspace_id FROM build_gateway_demo_links l
 	var failed error
 	for _, l := range due {
 		err := s.adopt(ctx, l.Workspace, l.ID)
-		var no *Refusal
-		if errors.As(err, &no) && no != ErrOff || errors.Is(err, builds.ErrNoSuchFile) || errors.Is(err, builds.ErrNotFound) {
+		if unreadable(err) {
 			err = s.enlist(ctx, l.ID, "", 0)
 		}
 		failed = errors.Join(failed, err)
@@ -344,24 +358,44 @@ func (s *Service) AppsDone(ctx context.Context, tx pgx.Tx, m *Machine, said map[
 }
 
 // KeepApps keeps the results that the apps of an owned link are in, for as long as it needs them. It may be repeated. An app whose
-// file is gone already goes from the list. ErrAppGone: it was the only one.
-func (s *Service) KeepApps(ctx context.Context, link string, also Also) error {
+// file is gone already stays on the list, or the next opening would delete what is saved of it: its owner has to say so himself.
+// ErrAppGone: that is so with all of them.
+func (s *Service) KeepApps(ctx context.Context, link string) error {
 	all, err := s.AppsOf(ctx, []string{link})
 	if err != nil {
 		return err
 	}
+	var gone []string
 	for _, a := range all[link] {
-		err := s.KeepApp(ctx, a.BuildID)
-		if errors.Is(err, ErrAppGone) {
-			if err = s.RemoveApp(ctx, link, a.ID, also); errors.Is(err, ErrLastApp) {
-				err = ErrAppGone
-			}
-		}
-		if err != nil {
+		if err := s.KeepApp(ctx, a.BuildID); errors.Is(err, ErrAppGone) {
+			gone = append(gone, a.ID)
+		} else if err != nil {
 			return err
 		}
 	}
-	return nil
+	if len(gone) == len(all[link]) {
+		return ErrAppGone
+	}
+	return s.missing(ctx, gone...)
+}
+
+// missing says on the card which apps did not get onto the phone.
+func (s *Service) missing(ctx context.Context, apps ...string) error {
+	_, err := s.pool.Exec(ctx, `UPDATE build_gateway_demo_link_apps SET not_installed = TRUE WHERE id = ANY($1)`, apps)
+	return err
+}
+
+// goneApp is the error of an order that has no file for one of the apps of a whole phone.
+type goneApp struct{ id, app string }
+
+func (g goneApp) Error() string { return "the file of " + g.app + " is gone" }
+
+// goneIs names the app when that is what err says.
+func goneIs(a listedApp, err error) error {
+	if errors.Is(err, ErrAppGone) || errors.Is(err, builds.ErrNotFound) {
+		return goneApp{a.ID, a.App}
+	}
+	return err
 }
 
 // unneeded lets the results of a build go, if nothing else needs them. It has no error: the link does not have them any more.

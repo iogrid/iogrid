@@ -74,6 +74,7 @@ const (
 	NoMachine      Reason = "no_machine"     // no Mac took the order in time
 	NoCredit       Reason = "no_credit"      // the maker of the link cannot pay for the machine
 	NoRoom         Reason = "no_room"        // the files of whoever pays take up all of his room
+	AppGone        Reason = "app_gone"       // the file of an app of a whole phone is not there any more
 	LinkEnded      Reason = "link_ended"     // by the maker of the app
 	SwitchedOff    Reason = "switched_off"   // by an operator, for all
 	Interrupted    Reason = "interrupted"    // no pod has the session any more, and the device cannot come back
@@ -146,7 +147,7 @@ type Limits struct {
 	Orders          int           // at a time
 	Calls           int           // of visitors that use the database at a time, in one pod
 	App             int64         // bytes of the app
-	Apps            int64         // bytes of all apps of one phone
+	Apps            int64         // bytes of all apps of one phone together, when it has several: with Android they are in each save of its data
 	WaitFor         time.Duration // for a turn and a Mac
 	StartWithin     time.Duration // from the begin on the Mac to the first picture
 	FreeStarts      time.Duration // in 24 hours, of a workspace, and also of a person: see freeStarts
@@ -162,7 +163,7 @@ type Limits struct {
 func (l Limits) orDefaults() Limits {
 	return Limits{
 		LinksPerBuild: cmp.Or(l.LinksPerBuild, 5), OpenPerSpace: cmp.Or(l.OpenPerSpace, 2),
-		Open: cmp.Or(l.Open, 20), OwnedPerSpace: cmp.Or(l.OwnedPerSpace, max(1, l.Orders-1)), Orders: cmp.Or(l.Orders, 1), Calls: cmp.Or(l.Calls, 4), App: cmp.Or(l.App, 250<<20), Apps: cmp.Or(l.Apps, 600<<20),
+		Open: cmp.Or(l.Open, 20), OwnedPerSpace: cmp.Or(l.OwnedPerSpace, max(1, l.Orders-1)), Orders: cmp.Or(l.Orders, 1), Calls: cmp.Or(l.Calls, 4), App: cmp.Or(l.App, 250<<20), Apps: cmp.Or(l.Apps, 150<<20),
 		WaitFor: cmp.Or(l.WaitFor, 30*time.Minute), StartWithin: cmp.Or(l.StartWithin, 15*time.Minute), FreeStarts: cmp.Or(l.FreeStarts, time.Hour),
 		VisitorAway: cmp.Or(l.VisitorAway, 5*time.Minute), Lease: cmp.Or(l.Lease, 30*time.Second),
 		SaveWithin:     cmp.Or(l.SaveWithin, 10*time.Minute),

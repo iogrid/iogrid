@@ -18,10 +18,12 @@ interface Props {
 }
 
 /** What to know of an app, when it is not simply there. */
-function says(app: AppOnPhone): string | undefined {
+function says(app: AppOnPhone, platform: Phone["platform"]): string | undefined {
   if (app.waits) return "There the next time you open the phone.";
-  if (app.not_installed)
-    return "It could not be installed the last time. The file may be damaged, or made for a newer phone: send another version of it. What is saved in it is still there.";
+  if (app.not_installed) {
+    const why = platform === "android" ? "signed with another key than the version before, damaged, gone, or made for a newer Android" : "damaged, gone, or made for a newer iPhone";
+    return `It could not be installed the last time. Its file may be ${why}. Add another version of it. What is saved in it is still there.`;
+  }
   return undefined;
 }
 
@@ -31,6 +33,7 @@ export function Apps({ workspace, phone, busy, onChanged, onRemove }: Props) {
   const [adds, setAdds] = React.useState(false);
   const [added, setAdded] = React.useState<string>();
   const add = React.useRef<HTMLButtonElement>(null);
+  const list = React.useRef<HTMLUListElement>(null);
   const was = React.useRef(false);
   React.useEffect(() => {
     if (was.current && !adds) add.current?.focus();
@@ -41,9 +44,21 @@ export function Apps({ workspace, phone, busy, onChanged, onRemove }: Props) {
       <p aria-hidden="true" className="text-sm text-muted-foreground">
         Apps
       </p>
-      <ul aria-label={`Apps of ${name}`} className="divide-y divide-border">
+      <ul ref={list} tabIndex={-1} aria-label={`Apps of ${name}`} className="divide-y divide-border outline-none">
         {apps.map((app) => (
-          <One key={app.id} app={app} phone={phone} busy={busy} only={apps.length === 1} onRemove={() => (setAdded(undefined), onRemove(app))} />
+          <One
+            key={app.id}
+            app={app}
+            phone={phone}
+            busy={busy}
+            only={apps.length === 1}
+            onRemove={() => {
+              setAdded(undefined);
+              // Its button goes with it, and the keys would begin at the top of the page again.
+              (add.current ?? list.current)!.focus();
+              onRemove(app);
+            }}
+          />
         ))}
       </ul>
       {/* Said to a screen reader too. The state of the phone is the one "status" of its card. */}
@@ -61,7 +76,8 @@ export function Apps({ workspace, phone, busy, onChanged, onRemove }: Props) {
             fits={(a) => a.platform === platform && !apps.some((has) => has.build_id === a.build_id && has.artifact === a.artifact)}
             about={
               <p className="text-sm text-muted-foreground">
-                {state === "running" && "Your phone is open. The app is there the next time you open it. "}A newer version of an app that you have takes its place, and what is saved in it stays.
+                {state === "running" && "Your phone is open. The app is there the next time you open it. "}A newer version of an app that you have takes its place, and what is saved in it stays. Together the apps of a
+                phone can have 150 MB.
               </p>
             }
             submit="Add it"
@@ -95,7 +111,7 @@ export function Apps({ workspace, phone, busy, onChanged, onRemove }: Props) {
 
 function One({ app, phone, busy, only, onRemove }: { app: AppOnPhone; phone: Phone; busy: boolean; only: boolean; onRemove(): void }) {
   const asks = React.useRef<HTMLDialogElement>(null);
-  const note = says(app);
+  const note = says(app, phone.platform);
   return (
     <li className="flex min-h-11 items-center justify-between gap-4 py-1 text-sm">
       <span className="min-w-0">

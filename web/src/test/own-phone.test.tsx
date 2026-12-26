@@ -519,6 +519,7 @@ describe("the page of a phone", () => {
     ["device_lost", "The machine stopped responding.", false],
     ["start_failed", "The app did not start.", false],
     ["no_room", "There is no room to open it.", false],
+    ["app_gone", "One of its apps is missing.", false],
     ["no_machine", "No machine was free.", false],
     ["a_new_word", "Your phone has stopped.", false],
   ])("says why it has stopped: %s", async (reason, title, buys) => {
@@ -531,7 +532,9 @@ describe("the page of a phone", () => {
     const link = screen.queryByRole("link", { name: "Buy tokens" });
     if (buys) expect(link).toHaveAttribute("href", `/customer/billing?workspace=${WORKSPACE}`);
     else expect(link).toBeNull();
-    expect(screen.getByRole("button", { name: "Open again" })).toBeEnabled();
+    // With a missing app it would end the same way again: first he has to do something on its card.
+    if (reason === "app_gone") expect(screen.queryByRole("button", { name: "Open again" })).toBeNull();
+    else expect(screen.getByRole("button", { name: "Open again" })).toBeEnabled();
     await press("Close this window");
     expect(closed).toHaveBeenCalledOnce();
   });

@@ -462,6 +462,12 @@ describe("the tokens on a card", () => {
   });
 });
 
+/** Two apps on one phone. */
+const [SHOP, NOTES] = [
+  { id: "1".repeat(32), app: "Shop", build_id: "8".repeat(32), artifact: "Shop.apk" },
+  { id: "2".repeat(32), app: "Notes", build_id: "9".repeat(32), artifact: "Notes.apk" },
+] as const;
+
 describe("a phone", () => {
   const status = () => within(card()).getByRole("status").textContent;
 
@@ -480,7 +486,9 @@ describe("a phone", () => {
     ["he has closed it while its Mac had no line", { state: "saving", data, last: { at: today.toISOString(), reason: "paused", away: true } }, `If its machine comes back in the next minutes, it saves what you did last. If not, the phone opens as it was ${at}.`],
     ["its Mac has gone", { trouble: "cut_off", data }, `It opens as it was ${at}. Anything you did after that is lost: the machine stopped before it could save it.`],
     ["its Mac has gone at once", { trouble: "cut_off" }, "Anything you did in it is lost: the machine stopped before it could save it."],
-    ["too much in it", { trouble: "too_large", data }, `It opens as it was ${at}. Anything you did after that is lost: there is more in it than we can save. Delete large files in it, such as downloads.`],
+    ["too much in it", { trouble: "too_large", data }, `It opens as it was ${at}. Anything you did after that is lost: there is more in it than we can save, and its app counts too. Delete large files in it, such as downloads.`],
+    ["too much in it, with several apps", { trouble: "too_large", data, apps: [SHOP, NOTES] }, `It opens as it was ${at}. Anything you did after that is lost: there is more in it than we can save, and its apps count too. Remove one that you do not need, or delete large files in it, such as downloads.`],
+    ["too much in an iPhone, which is saved without its apps", { platform: "ios", trouble: "too_large", data, apps: [SHOP, NOTES] }, `It opens as it was ${at}. Anything you did after that is lost: there is more in it than we can save. Delete large files in it, such as downloads.`],
     ["the store was away", { trouble: "not_sent", data }, `It opens as it was ${at}. Anything you did after that is lost: it could not be saved. That was our fault.`],
     ["does not start with it", { trouble: "unreadable", data }, `It did not start with what was saved ${at}. Open it, and choose how it goes on.`],
     ["a Mac with an older system", { trouble: "other_system", data }, "The machine did not fit what is saved in it. Nothing is lost. Please try again later."],
@@ -664,10 +672,6 @@ describe("a phone", () => {
 });
 
 describe("the apps of a phone", () => {
-  const [SHOP, NOTES] = [
-    { id: "1".repeat(32), app: "Shop", build_id: "8".repeat(32), artifact: "Shop.apk" },
-    { id: "2".repeat(32), app: "Notes", build_id: "9".repeat(32), artifact: "Notes.apk" },
-  ];
   beforeEach(() => {
     all.whole = ["android"];
     all.phones = [phone({ name: "For Ada", apps: [SHOP, NOTES] })];
@@ -752,6 +756,7 @@ describe("the apps of a phone", () => {
     expect(calls("DELETE")).toEqual([[`/${ONE}/apps/${NOTES.id}`, undefined]]);
     await waitFor(() => expect(rows()).toEqual(["Shop"]));
     expect(its().queryByRole("button", { name: /^Remove/ }), "a phone has one app at least").toBeNull();
+    expect(its().getByRole("button", { name: "Add an app" }), "the keys go on from here").toHaveFocus();
   });
 
   it("says why one was not removed", async () => {
@@ -765,7 +770,7 @@ describe("the apps of a phone", () => {
   it("says of an open phone that the change is there the next time, and which app was not installed", async () => {
     Object.assign(all.phones[0]!, { state: "running", opening: running, apps: [{ ...SHOP, not_installed: true }, { ...NOTES, waits: true, not_installed: true }] });
     await show();
-    expect(its().getByText(/^It could not be installed the last time\..*What is saved in it is still there\.$/)).toBeVisible();
+    expect(its().getByText(/^It could not be installed the last time\. Its file may be signed with another key than the version before, .*What is saved in it is still there\.$/)).toBeVisible();
     expect(its().getByText("There the next time you open the phone.")).toBeVisible();
     await press("Add an app", card("For Ada"));
     expect(its().getByText(/^Your phone is open\. The app is there the next time you open it\./)).toBeVisible();
@@ -847,7 +852,7 @@ describe("words", () => {
       ...["too_large", "too_much_stored", "store_full", "store_unavailable", "transfer_broke_off", "busy"].filter((c) => read("server/routes.go").includes(`"${c}"`)),
       ...["NotAnApp", "UnsafePath", "Ambiguous", "TooLarge", "Damaged"].map((n) => all("archive/archive.go", new RegExp(`\\b${n} += "([a-z_]+)"`, "g"))[0]!),
     ];
-    expect(new Set(codes).size).toBe(39);
+    expect(new Set(codes).size).toBe(40);
     expect(codes.filter((c) => why(new ApiError(422, c, "")) === unknown)).toEqual([]);
   });
 

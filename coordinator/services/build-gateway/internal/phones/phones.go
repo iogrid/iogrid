@@ -40,7 +40,7 @@ import (
 type Demos interface {
 	CreateOwned(ctx context.Context, owner auth.Identity, buildID, artifact string, also func(pgx.Tx, *demos.Link) error) (*demos.Link, error)
 	KeepApp(ctx context.Context, buildID string) error
-	KeepApps(ctx context.Context, link string, also demos.Also) error
+	KeepApps(ctx context.Context, link string) error
 	AppsOf(ctx context.Context, links []string) (map[string][]demos.OwnedApp, error)
 	AddApp(ctx context.Context, workspaceID, link, buildID, artifact string, also demos.Also) error
 	RemoveApp(ctx context.Context, link, id string, also demos.Also) error
@@ -588,7 +588,7 @@ func (s *Service) oldest(ctx context.Context, id string, kept bool) demos.Also {
 func (s *Service) keepApps(ctx context.Context, id, link string) error {
 	ctx, cancel := context.WithTimeout(ctx, sweepWait)
 	defer cancel()
-	if err := s.demos.KeepApps(ctx, link, s.oldest(ctx, id, true)); err != nil {
+	if err := s.demos.KeepApps(ctx, link); err != nil {
 		return err
 	}
 	_, err := s.pool.Exec(ctx, `UPDATE build_gateway_phones SET app_kept = TRUE WHERE id = $1`, id)
