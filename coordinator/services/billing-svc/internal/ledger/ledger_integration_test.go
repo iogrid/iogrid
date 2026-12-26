@@ -141,7 +141,8 @@ func checkSums(t *testing.T, pool *pgxpool.Pool) {
 		"receipts with other credit taken back than their entries say": `ping_money m WHERE m.taken_back <> coalesce((SELECT -sum(e.available) FROM credit_entry e
 			WHERE e.kind = 'takeback' AND e.workspace_id = m.workspace_id AND e.reference LIKE m.id || ' %'), 0)`,
 		"accounts with other credit taken back than their entries say": `credit_account a WHERE a.taken_back <> coalesce((SELECT -sum(e.available) FROM credit_entry e
-			WHERE e.kind = 'takeback' AND e.workspace_id = a.workspace_id), 0)`,
+			WHERE e.kind = 'takeback' AND e.workspace_id = a.workspace_id), 0)
+			AND NOT EXISTS (SELECT 1 FROM credit_entry e WHERE e.workspace_id = a.workspace_id AND e.why = 'lost in a restore')`, // 10.4 of the runbook
 		"tokens whose lines are not what was counted": `(SELECT token, decimals, sum(transfers) AS n, sum(amount) AS s FROM ping_money WHERE day IS NOT NULL GROUP BY 1, 2) l
 			FULL JOIN (SELECT token, decimals, sum(transfers) AS n, sum(amount) AS s FROM ping_small GROUP BY 1, 2) c USING (token, decimals)
 			WHERE l.n IS DISTINCT FROM c.n OR l.s IS DISTINCT FROM c.s`,

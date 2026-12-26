@@ -386,19 +386,24 @@ second signer and no second transfer path, so what ADR 0009 says of attempts, lo
    7 days (`IOGRID_SEND_AGE`; on the test network 10 minutes, as `IOGRID_EARNING_AGE`): a payment can still turn out wrong, and a
    transfer cannot be taken back. What was spent since then counts as older credit.
 4. **Limits.** Those of the payouts, counted together: what a person gets in 24 hours, as an owner and as a customer, stays below
-   the limit of a person, and all of it below the limit for all. One transfer of a person at a time, and ten in 24 hours.
+   the limit of a person, and all of it below the limit for all. One transfer of a person at a time, and ten in 24 hours. All sends
+   together take at most **half** of the limit for all, and half of the fees that `payout-svc` may spend in a day: whoever sends has
+   only to press a button, and an owner who has earned something does not wait because others send so much.
 5. **It comes back once, and only when it is known.** A transfer that the chain refuses, or that no longer can arrive, is returned as
    for an owner, and a trigger books the amount back (entry `send_back`) in the same transaction, whoever returns it. While nobody
    can say how it ended, it is on its way and not in the balance.
-6. **What stops it.** A frozen workspace, a stop of the person, a changed or disconnected wallet: what is not signed yet comes back at
-   once, what is signed runs to its end. `payout-svc` looks at the workspace, the entry and the wallet again before it signs, and
-   the database refuses an attempt that does not fit.
+6. **What stops it.** A frozen workspace or a stop of the person: what is not signed yet comes back at once. A changed or disconnected
+   wallet: it comes back when `payout-svc` looks the next time, within a minute while that one runs. What is signed runs to its end.
+   `payout-svc` looks at the workspace, the entry and the wallet again before it signs, and the database refuses an attempt that does
+   not fit.
+7. **Who sees it.** The list of the balance names a send to every member of the workspace. To which wallet, with which transfer, and
+   why it came back sees only an owner or admin: the wallet is one person's own, and all that it does can be looked up with these.
 
 | What goes wrong | What happens |
 |---|---|
 | He presses twice, or in two tabs | the same id: one transfer. Two ids: the second one hears that something is on its way |
 | `billing-svc` ends before the commit | nothing has happened; the same id sends it |
-| It ends after the commit, or the answer is lost | the same id tells what became of it |
+| It ends after the commit, or the answer is lost | the same id tells what became of it. The page keeps the id until the ledger has answered for it, also when he closes the form or something on the way refuses the call, and looks by itself whether it has arrived |
 | `payout-svc` ends before or after signing, or after sending | the attempt is stored before it is sent, and only its bytes are sent again (ADR 0009) |
 | The chain cannot be reached | it stays on its way. It never comes back on a guess |
 | The wallet changes in between | not signed: it comes back. Signed: it goes to the wallet that he had |
@@ -407,7 +412,15 @@ second signer and no second transfer path, so what ADR 0009 says of attempts, lo
 *Rejected:* a transfer that `billing-svc` signs (it holds no key that can pay); an address in the call (one stolen session could
 send it anywhere); holding the amount until the chain is sure (`reserved` belongs to the builds, and its daily comparison with the open holds).
 
-Credit that ioGrid gave can be sent too: it is one balance. Before real money that needs an answer of its own.
+**Before real money** each of these needs an answer of its own, beside those of [ADR 0009](./0009-providers-earn.md#before-real-money). On the
+test network they cost nobody anything.
+
+- Who may send: only the owner of the workspace, or a mail to him about each send and the name of the sender in the list.
+- A sign-in of the last minutes before a send, and a mail to whoever sent.
+- Credit that ioGrid gave, and tokens of a test payment, kept apart from bought ones: today it is one balance. And a wait as long as a
+  payment can still be disputed.
+- Limits of a day of their own for sends, and a least amount that is worth the fee of a first transfer to a wallet.
+- The approval of a send by something that `billing-svc` does not write, as for an earning.
 
 ## Before payouts are switched on: a record of its own
 

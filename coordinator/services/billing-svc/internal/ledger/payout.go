@@ -158,10 +158,10 @@ func lockPayouts(ctx context.Context, tx pgx.Tx) error {
 	return err
 }
 
-// ofDay is what is paid today: to one owner, and to all.
+// ofDay is what is paid today: to one owner, to all, and of that what customers sent.
 type ofDay struct {
-	today    time.Time
-	own, all int64
+	today          time.Time
+	own, all, sent int64
 }
 
 // paidToday adds it up. payout-svc counts a payout on the day on which it signs it. So it counts
@@ -170,11 +170,12 @@ type ofDay struct {
 func (l *Ledger) paidToday(ctx context.Context, tx pgx.Tx, owner uuid.UUID) (d ofDay, err error) {
 	err = tx.QueryRow(ctx, `
 		SELECT d.today, coalesce(sum(p.amount) FILTER (WHERE p.owner_user_id = $1), 0)::bigint,
-		       coalesce(sum(p.amount), 0)::bigint
+		       coalesce(sum(p.amount), 0)::bigint, coalesce(sum(p.amount) FILTER (WHERE s.id IS NOT NULL), 0)::bigint
 		  FROM (SELECT (now() AT TIME ZONE 'UTC')::date AS today) d
 		  LEFT JOIN owner_payout p ON p.returned_at IS NULL AND (p.day = d.today OR p.paid_at IS NULL OR EXISTS (
 		       SELECT 1 FROM payout_attempt a WHERE a.payout_id = p.id AND a.day = d.today AND a.outcome IN ('', 'paid')))
-		 GROUP BY d.today`, owner).Scan(&d.today, &d.own, &d.all)
+		  LEFT JOIN wallet_send s ON s.payout_id = p.id
+		 GROUP BY d.today`, owner).Scan(&d.today, &d.own, &d.all, &d.sent)
 	return d, err
 }
 

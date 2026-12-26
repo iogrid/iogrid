@@ -3,6 +3,7 @@
 package ledger
 
 import (
+	"fmt"
 	"os"
 	"slices"
 	"strings"
@@ -79,10 +80,17 @@ func TestTheRunbookEntersLostPayouts(t *testing.T) {
 	}
 }
 
-// What a customer sent is lost in the same way, and he has it in his balance a second time.
+// What a customer sent is lost in the same way, and he has it in his balance a second time. When
+// he has spent of it since, the balance goes below zero, as when a payment is given back.
 func TestTheRunbookEntersALostSend(t *testing.T) {
+	for _, c := range []struct{ had, left, takenBack int64 }{{100, 60, 0}, {40, 0, 0}, {10, -30, 30}} {
+		t.Run(fmt.Sprintf("of %d", c.had), func(t *testing.T) { lostSend(t, c.had, c.left, c.takenBack) })
+	}
+}
+
+func lostSend(t *testing.T, had, left, takenBack int64) {
 	l := sending(t, 1000, 10_000)
-	ws, by, w := l.someone(t, 100)
+	ws, by, w := l.someone(t, had)
 	filled := strings.NewReplacer(
 		"<owner>", by.String(),
 		"<workspace>", ws.String(),
@@ -95,8 +103,15 @@ func TestTheRunbookEntersALostSend(t *testing.T) {
 		t.Fatalf("the runbook has a blank that this test does not fill:\n%s", filled)
 	}
 	l.exec(t, filled)
-	l.left(t, ws, 60)
-	last := l.can(t, ws, by).Last
+	l.left(t, ws, left)
+	if n := l.count(t, `credit_account WHERE workspace_id = $1 AND taken_back = $2`, ws, takenBack*Grid); n != 1 {
+		t.Errorf("not %d GRID count as taken back", takenBack)
+	}
+	can := l.can(t, ws, by)
+	if can.Most != max(left, 0)*Grid {
+		t.Errorf("he can send %+v", can)
+	}
+	last := can.Last
 	if last == nil || last.State != SendArrived || last.Amount != 40*Grid || last.Signature == nil || *last.Signature != "the-lost-one" {
 		t.Errorf("entered: %+v", last)
 	}
@@ -110,5 +125,5 @@ func TestTheRunbookEntersALostSend(t *testing.T) {
 	if _, err := l.pool.Exec(t.Context(), `SELECT payout_return(payout_id, 'x') FROM wallet_send`); err == nil {
 		t.Error("it can be given back")
 	}
-	l.left(t, ws, 60)
+	l.left(t, ws, left)
 }

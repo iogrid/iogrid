@@ -100,7 +100,8 @@ func (l *Ledger) boughtLately(ctx context.Context, tx pgx.Tx, workspace uuid.UUI
 }
 
 // roomToSend is what the limits of today leave for this person: those of the payouts, which count
-// what he and all others were paid too.
+// what he and all others were paid too. All sends together take at most half of the day, so that
+// owners get what they have earned, however much is sent.
 func (l *Ledger) roomToSend(ctx context.Context, tx pgx.Tx, by uuid.UUID) (int64, error) {
 	var sends int
 	if err := tx.QueryRow(ctx, `SELECT count(*) FROM wallet_send s JOIN owner_payout p ON p.id = s.payout_id
@@ -108,7 +109,7 @@ func (l *Ledger) roomToSend(ctx context.Context, tx pgx.Tx, by uuid.UUID) (int64
 		return 0, err
 	}
 	d, err := l.paidToday(ctx, tx, by)
-	return max(min(l.limits.PayoutOwnerPerDay-d.own, l.limits.PayoutAllPerDay-d.all), 0), err
+	return max(min(l.limits.PayoutOwnerPerDay-d.own, l.limits.PayoutAllPerDay-d.all, l.limits.PayoutAllPerDay/2-d.sent), 0), err
 }
 
 // Send takes an amount off the balance of a workspace and approves its way to the wallet of the

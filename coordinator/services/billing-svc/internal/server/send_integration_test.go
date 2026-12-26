@@ -97,16 +97,32 @@ func TestACustomerSendsToHisWallet(t *testing.T) {
 	now := call(200, "GET", look, "")
 	is(now, "most", "34500000000", "today", "34500000000")
 	is(now["last"].(map[string]any), "id", id, "state", "on_its_way")
+	balance := "/v1/credit/accounts/" + ws.String() + "/balance"
 	line := func() map[string]any {
-		return call(200, "GET", "/v1/credit/accounts/"+ws.String()+"/balance", "")["lines"].([]any)[0].(map[string]any)
+		return call(200, "GET", balance+"?wallets=true", "")["lines"].([]any)[0].(map[string]any)
+	}
+	// Without ?wallets=true the same line names no wallet, no transfer and no reason.
+	hidden := func(want ...string) {
+		t.Helper()
+		is(call(200, "GET", balance, "")["lines"].([]any)[0].(map[string]any), append(want, "ends_in", "<nil>", "signature", "<nil>", "reason", "<nil>")...)
 	}
 	is(line(), "kind", "send", "amount", "-25500000000", "ends_in", endsIn, "state", "on_its_way", "signature", "<nil>")
+	hidden("kind", "send", "amount", "-25500000000", "state", "on_its_way")
 
 	if _, err := pool.Exec(t.Context(), `SELECT payout_return(payout_id, 'you changed your wallet') FROM wallet_send WHERE id = $1`, id); err != nil {
 		t.Fatal(err)
 	}
 	is(call(200, "GET", look, "")["last"].(map[string]any), "state", "came_back", "reason", "you changed your wallet")
 	is(line(), "kind", "send_back", "amount", "25500000000", "ends_in", endsIn, "reason", "you changed your wallet")
+	hidden("kind", "send_back", "amount", "25500000000")
+
+	id = uuid.NewString()
+	call(200, "POST", sends, order(id, "1000000000", wallet.ID))
+	if _, err := pool.Exec(t.Context(), `SELECT payout_seen('the-transfer', payout_id, 'a test') FROM wallet_send WHERE id = $1`, id); err != nil {
+		t.Fatal(err)
+	}
+	is(line(), "kind", "send", "ends_in", endsIn, "state", "arrived", "signature", "the-transfer")
+	hidden("kind", "send", "amount", "-1000000000", "state", "arrived")
 
 	d.Ledger = ledger.New(pool, ledger.Limits{})
 	is(call(200, "GET", look, ""), "offered", "false")

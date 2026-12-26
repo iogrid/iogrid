@@ -140,7 +140,7 @@ else. Handlers are in
 | | build id, name of a result, id of a link | build-gateway answers only for builds and links of that workspace, anything else gets 404 |
 | `GET`, `POST /customer/api-keys` | workspace id | member of the workspace |
 | `DELETE /customer/api-keys/{id}` | workspace id, key id | member of the workspace, and the key is one of its newest 200 |
-| `GET /customer/credit`, `/customer/billing/balance` | workspace id | member of the workspace |
+| `GET /customer/credit`, `/customer/billing/balance` | workspace id | member of the workspace; to which wallet something was sent, with which transfer and why it came back only its owner or admin |
 | `GET /customer/billing/topups` | workspace id | member of the workspace; who is not its owner or admin gets an answer that nothing is sold |
 | | `returned`, the id of an order | only an order of that workspace is read again; any other id changes nothing and shows nothing |
 | `GET /payments/{id}`, open | id of an order and workspace id, both out of the address a buyer comes back to | the two belong together, else 404; the answer is the state and the number of tokens, nothing else |

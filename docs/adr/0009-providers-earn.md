@@ -244,7 +244,7 @@ a wallet app may receive the test token and neither list it nor send it on, and 
 ## Before real money
 
 None of this is built, and the service refuses the main network until a new record answers it: bought and given credit apart · a proof build before a Mac's first paid one, and the question whether the owner belongs to the customer's workspace · `payout-svc` asks `build-gateway` for the builds, so that the ledger alone cannot invent one ·
-a person's approval above an amount · a wallet with more than one signature · who may be paid at all (identity, countries, tax) · a price of GRID in money.
+a person's approval above an amount · a wallet with more than one signature · who may be paid at all (identity, countries, tax) · a price of GRID in money · the whole address of a Ping wallet, on both sides, where a person says that it is his, and a web address as the link to Ping · a way for an operator to free a wallet from the account that it belongs to.
 
 ## Work
 

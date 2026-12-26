@@ -342,8 +342,35 @@ func TestSendsCountWithThePayouts(t *testing.T) {
 	all := l.payouts(t, by)
 	l.pay(t, all[len(all)-1])
 	l.tomorrow(t)
-	if s := l.can(t, ws, by); s.Today != 60*Grid-0 && s.Today != 100*Grid-anHour-15*Grid {
+	if s := l.can(t, ws, by); s.Today != 50*Grid-15*Grid {
 		t.Errorf("tomorrow: %+v", s) // what is still on its way counts on every day
+	}
+}
+
+// However much is sent, half of the day is left for those who have earned it.
+func TestSendsLeaveHalfOfTheDayToOwners(t *testing.T) {
+	l := sending(t, 60, 110)
+	for range 2 {
+		ws, by, w := l.someone(t, 100)
+		l.sends(t, ws, by, 25, w)
+	}
+	ws, by, w := l.someone(t, 10_000)
+	if s := l.can(t, ws, by); s.Today != 5*Grid || s.Most != 5*Grid {
+		t.Errorf("beside 50 of 55: %+v", s)
+	}
+	_, err := l.Send(t.Context(), uuid.New(), ws, by, 5*Grid+1, w.ID)
+	refused(t, err, DailyLimitReached, "")
+	l.sends(t, ws, by, 5, w)
+
+	owners := []uuid.UUID{l.someoneEarns(t, ws, 1), l.someoneEarns(t, ws, 1)}
+	l.day(t)
+	for _, owner := range owners {
+		if p := l.one(t, owner); p.Amount != anHour {
+			t.Errorf("an owner gets %+v", p)
+		}
+	}
+	if n := l.count(t, `alarm`); n != 0 {
+		t.Errorf("%d alarms", n)
 	}
 }
 

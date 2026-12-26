@@ -982,6 +982,27 @@ func TestTheLimitsOfADay(t *testing.T) {
 		w.must(second, "open")
 		w.sent(1)
 	})
+	// What customers send takes half of them and no more: the owners are still paid.
+	t.Run("of the fees, by what customers send", func(t *testing.T) {
+		w := fresh(t)
+		w.set.LamportsPerDay = 2*fakechain.Rent + 4*fakechain.Fee
+		send := func() uuid.UUID {
+			owner := uuid.New()
+			payout, _ := w.sends(owner, w.wallet(owner))
+			return payout
+		}
+		first, second := send(), send()
+		w.until(w.worker(nil), func() bool { return w.alarms() != "" })
+		earned, _, _ := w.one()
+		w.until(w.worker(nil), func() bool {
+			return w.text(`SELECT coalesce(paid_at::text, '') FROM owner_payout WHERE id = $1`, earned) != ""
+		})
+		w.alarmed("fees of sends")
+		w.must(first, "paid: paid")
+		w.must(second, "open")
+		w.must(earned, "paid: paid")
+		w.sent(2)
+	})
 	// What the chain refused counts as well, and as if it had opened the account.
 	t.Run("of the fees, by refused ones", func(t *testing.T) {
 		w := fresh(t)

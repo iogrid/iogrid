@@ -94,7 +94,9 @@ func mountCredit(r chi.Router, d *CreditDeps, callers *workload.Receiver) {
 	})
 }
 
-// balance is what a customer sees of the credit of his workspace.
+// balance is what a customer sees of the credit of his workspace. With ?wallets=true the lines of
+// what was sent say where it went, how and why not: a wallet is one person's own, and everything
+// that it does can be looked up with these.
 func (d *CreditDeps) balance(w http.ResponseWriter, r *http.Request) {
 	workspace, err := uuid.Parse(chi.URLParam(r, "workspaceID"))
 	if err != nil {
@@ -124,7 +126,11 @@ func (d *CreditDeps) balance(w http.ResponseWriter, r *http.Request) {
 		Low       bool   `json:"low"`
 		Lines     []line `json:"lines"`
 	}{b.Available, b.Reserved, b.Frozen, b.Price, b.Low, make([]line, len(b.Lines))}
+	wallets := r.URL.Query().Get("wallets") == "true"
 	for i, one := range b.Lines {
+		if !wallets {
+			one.EndsIn, one.Sent, one.Reason = "", nil, ""
+		}
 		out.Lines[i] = line(one)
 	}
 	d.answer(w, r, out, err)
