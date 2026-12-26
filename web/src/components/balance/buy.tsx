@@ -78,7 +78,7 @@ function Shelf({ workspace, units }: { workspace: string; units?: number }) {
         // Nobody pays for what he cannot use.
         <p role="status" className="lead">
           Your GRID cannot be used right now, and more of them could not be used either. So nothing is sold here until that is
-          over. Write to us, and we tell you why.
+          over. <Link href={"/help" as Route}>Write to us</Link>, and we tell you why.
         </p>
       ) : shop?.sells ? (
         <Order workspace={workspace} shop={shop} first={units} ordered={again} />

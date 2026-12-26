@@ -193,7 +193,7 @@ function Has({
   const sells = !!shop && (shop.sells || shop.broken);
   const stopped = !!balance && isStopped(balance);
   const buys = (sells || (!shop && failed)) && !stopped;
-  const sends = !!mine && !!(mine.wallet || mine.connects_ping) && all !== null && all > 0n;
+  const sends = !!mine && !!(mine.wallet || mine.connects_ping) && all !== null && all > 0n && !stopped;
   // Nobody sends away what his open phone needs in the next minutes: then more of it comes first.
   const onlyEarns = !!earned && !both && ready && !(buys && balance && runs(balance).low);
   const usd = all !== null && all > 0n ? worth(all, shop) : null;
@@ -306,7 +306,7 @@ function Says({
   if (isStopped(balance)) {
     says.push(
       <p key="frozen" role="alert" className="needs bad">
-        Your GRID cannot be used right now. Write to us, and we tell you why.
+        Your GRID cannot be used right now. <Link href={"/help" as Route}>Write to us</Link>, and we tell you why.
       </p>,
     );
   }

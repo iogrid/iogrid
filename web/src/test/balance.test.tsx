@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { Balance } from "@/components/balance/balance";
 import type { TopUp } from "@/components/balance/shop";
+import { WALLET } from "@/components/wallet/ping-wallet";
 import * as api from "@/lib/api";
 import { type ApiClient } from "@/lib/api";
 import { formatChange, formatGrid, formatPrice } from "@/lib/grid";
@@ -24,6 +25,8 @@ const books = vi.fn();
 const now = vi.fn();
 let sells: boolean;
 let topups: TopUp[];
+/** He can connect a wallet, so what he has can be sent there. */
+let connects: boolean;
 const shop = () => ({
   sells,
   broken: false,
@@ -38,7 +41,9 @@ const shop = () => ({
   topups,
 });
 const get = vi.fn(async (path: string) =>
-  path === BOOKS ? books() : path === NOW ? now() : path.startsWith(SHOP) ? shop() : Promise.reject(new Error(path)),
+  path === BOOKS ? books() : path === NOW ? now() : path.startsWith(SHOP) ? shop()
+  : path === WALLET && connects ? { network: "mainnet-beta", wallet: null, connects_ping: true }
+  : Promise.reject(new Error(path)),
 );
 const at = "2026-12-25T10:00:00Z";
 const GRID = 1_000_000_000n;
@@ -77,6 +82,7 @@ beforeEach(() => {
   now.mockRejectedValue(new Error("503"));
   sells = true;
   topups = [];
+  connects = false;
 });
 afterEach(() => {
   cleanup();
@@ -260,11 +266,23 @@ describe("the balance", () => {
   });
 
   it("says when nothing can be used", async () => {
+    connects = true;
+    books.mockResolvedValue(balance());
+    const { unmount } = render(show());
+    expect(await screen.findByRole("link", { name: /^Send/ })).toBeInTheDocument();
+    unmount();
+
+    get.mockClear();
     books.mockResolvedValue(balance({ frozen: true, low: true }));
     render(show());
     expect(await screen.findByRole("alert")).toHaveTextContent("Your GRID cannot be used right now. Write to us, and we tell you why.");
+    expect(screen.getByRole("link", { name: "Write to us" })).toHaveAttribute("href", "/help");
     expect(screen.queryByTestId("low")).toBeNull();
     expect(screen.queryByRole("link", { name: "Buy GRID" })).toBeNull();
+    // Nor does a way lead to a sending that is refused, once his wallet has answered too.
+    await waitFor(() => expect(get).toHaveBeenCalledWith(WALLET));
+    await act(async () => {});
+    expect(screen.queryByRole("link", { name: /^Send/ })).toBeNull();
     expect(document.body).not.toHaveTextContent("yours to use");
   });
 
