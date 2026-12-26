@@ -13,9 +13,10 @@ import { setTimeout as sleep } from "node:timers/promises";
 import AxeBuilder from "@axe-core/playwright";
 import { chromium, devices, expect, test, type Browser, type BrowserContext, type Page } from "@playwright/test";
 
-import { when, type Phone, type PhoneCredit } from "../../src/lib/phones";
+import { when, type AppOnPhone, type Phone, type PhoneCredit } from "../../src/lib/phones";
+import type { Platform } from "../../src/lib/platform";
 import { signIn } from "../session";
-import { dot, press } from "./pages";
+import { dot, lines, press } from "./pages";
 import { PretendPhone } from "./pretend-phone";
 import { startWebsite } from "./stage";
 
@@ -89,17 +90,20 @@ const DEVICES = {
   iphone: { ...devices["iPhone 13"], defaultBrowserType: undefined },
 } as const;
 
+const onPhone = (n: number, name: string, waits?: boolean): AppOnPhone => ({ id: id(700 + n), app: name, build_id: id(800 + n), artifact: `${name}.apk`, waits });
+
 /** Somebody who is signed in, and the services as far as he sees them. */
-async function customer(browser: Browser, on: keyof typeof DEVICES, tokens = 100) {
+async function customer(browser: Browser, on: keyof typeof DEVICES, tokens = 100, kind: Platform = "android") {
   const context: BrowserContext = await browser.newContext(DEVICES[on]);
   await signIn(context, { id: "11111111-1111-4111-8111-111111111111", email: "ada@example.org" });
-  const device = await PretendPhone.start(browser, "android");
+  const device = await PretendPhone.start(browser, kind);
   const phones: Phone[] = [];
   const credit = { balance: grid(tokens), available: grid(tokens), reserved: "0", used: "0", frozen: false, prices_per_minute: { ios: grid(0.5), android: grid(0.5) } } satisfies PhoneCredit & Record<string, unknown>;
   const said: string[] = [];
   const chosen: unknown[] = [];
   const wrong: string[] = [];
   let openings = 0;
+  let sent = "";
   let refuses: [number, string] | undefined;
   context.on("weberror", (e) => wrong.push(`error: ${e.error().message}`));
   context.on("console", (m) => {
@@ -120,7 +124,7 @@ async function customer(browser: Browser, on: keyof typeof DEVICES, tokens = 100
     if (pathname === "/api/customer/workspaces/init") return route.fulfill({ json: { workspace_id: WORKSPACE, workspaces: [{ id: WORKSPACE, name: "Ada" }] } });
     if (!pathname.startsWith("/api/v1/customer/phones")) return route.fallback();
     const body = (request.postDataJSON() ?? {}) as Record<string, string | boolean>;
-    const [, which, step] = pathname.replace("/api/v1/customer/phones", "").split("/");
+    const [, which, step, third] = pathname.replace("/api/v1/customer/phones", "").split("/");
     const about = phones.find((p) => p.id === which);
     const method = request.method();
     if (method !== "GET") said.push(`${method} ${[which === about?.id && about ? about.name : which, step].filter(Boolean).join("/")}`);
@@ -132,10 +136,11 @@ async function customer(browser: Browser, on: keyof typeof DEVICES, tokens = 100
     }
     if (which === "apps") {
       if (method === "GET") return route.fulfill({ json: { apps: [], most_bytes: 250 << 20 } });
+      sent = (body.file_name as string).replace(/\.\w+$/, "").replaceAll("-", " ");
       return route.fulfill({ status: 201, json: { url: `${store.url}/v1/phones/apps/${id(900)}`, permit: "a.permit" } });
     }
     if (!which) {
-      if (method === "GET") return route.fulfill({ json: { phones, platforms: ["android"], keeps_data: ["android"], credit } });
+      if (method === "GET") return route.fulfill({ json: { phones: phones.map((p, i) => ({ apps: [onPhone(i, p.app)], ...p })), platforms: [kind], keeps_data: [kind], whole: true, credit } });
       const made: Phone = { id: id(phones.length + 1), name: (body.name as string) || "Corner shop", app: "Corner shop", platform: "android", stays: !body.temporary, keeps_data: !body.temporary, state: "paused" };
       phones.push(made);
       return route.fulfill({ status: 201, json: made });
@@ -146,12 +151,19 @@ async function customer(browser: Browser, on: keyof typeof DEVICES, tokens = 100
       pause(about, "paused");
       Object.assign(about, { state: "deleted", gone_at: "2027-01-02T10:00:00Z" });
     }
+    if (step === "apps") {
+      about.apps ??= [onPhone(0, about.app)];
+      if (method === "DELETE") about.apps = about.apps.filter((a) => a.id !== third);
+      else about.apps = [...about.apps, { ...onPhone(about.apps.length + 1, sent, about.state === "running"), build_id: body.build_id as string, artifact: body.artifact as string }];
+      return route.fulfill({ json: about });
+    }
     if (step === "pause") pause(about, "paused");
     if (step === "bring-back") Object.assign(about, { state: "paused", gone_at: undefined });
     if (step === "open") {
       const fresh = about.state !== "running";
       if (fresh) {
         openings += 1;
+        await device.whole((about.apps ?? [about]).map((a) => a.app));
         Object.assign(about, { state: "running", opening: { ...device.now, number: openings, state: "running", picture_at: new Date(Date.now() - 125_000).toISOString() } });
       }
       return route.fulfill({ status: fresh ? 201 : 200, json: { id: `d${openings}`, viewer_key: "k".repeat(43), ...device.now } });
@@ -183,7 +195,7 @@ async function customer(browser: Browser, on: keyof typeof DEVICES, tokens = 100
 }
 
 const card = (page: Page, name = "Corner shop") => page.getByRole("article", { name });
-const glass = (page: Page) => page.getByRole("application", { name: "Screen of Corner shop" });
+const glass = (page: Page, name = "Corner shop") => page.getByRole("application", { name: `Screen of ${name}` });
 const app = (megabytes: number, name = "Corner-shop.apk") => ({ name, mimeType: "application/octet-stream", buffer: Buffer.alloc(megabytes << 20, 7) });
 const field = (page: Page) => page.getByLabel("File with the app");
 
@@ -377,6 +389,77 @@ for (const on of ["computer", "mobile"] as const) {
     await expect(its.getByRole("heading", { name: "This phone was temporary and is gone." })).toBeVisible();
     await accessible(its, "the end of a temporary phone");
     await keep(its, `${on}-20-gone`);
+    await his.end();
+    await browser.close();
+  });
+}
+
+for (const [on, kind] of [["computer", "ios"], ["mobile", "android"], ["iphone", "ios"]] as const) {
+  test(`${on}: his phone begins at its home screen, and has as many apps as he puts on it`, async () => {
+    const browser = await chromium.launch({ channel: "chromium" });
+    const his = await customer(browser, on, 100, kind);
+    const { page, phones } = his;
+    phones.push({ id: id(1), name: "For Ada", app: "Corner shop", platform: kind, stays: true, keeps_data: true, state: "paused", apps: [onPhone(1, "Corner shop"), onPhone(2, "Notes")] });
+    await page.reload();
+    const hers = (list: Page) => card(list, "For Ada");
+    const rows = (list: Page) => hers(list).getByRole("list", { name: "Apps of For Ada" }).getByRole("listitem");
+    await expect(rows(page)).toHaveCount(2);
+    await accessible(page, "the apps of a phone");
+
+    // One more, from his device.
+    await hers(page).getByRole("button", { name: "Add an app" }).click();
+    await field(page).setInputFiles(app(1, kind === "ios" ? "Cinema.zip" : "Cinema.apk"));
+    await accessible(page, "one more app");
+    await keep(page, `${on}-21-add`);
+    await hers(page).getByRole("button", { name: "Add it" }).click();
+    await expect(rows(page)).toHaveCount(3);
+    await expect(hers(page)).toContainText("“Cinema” is added. It is there the next time you open the phone.");
+    await expect(hers(page).getByRole("button", { name: "Add an app" })).toBeFocused();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), "nothing is wider than the page").toBe(true);
+    await accessible(page, "it is added");
+    await keep(page, `${on}-22-apps`);
+
+    // His home screen, one of the apps, and home again.
+    const open = hers(page).getByRole("button", { name: "Open", exact: true });
+    const its = on === "computer" ? (await Promise.all([page.waitForEvent("popup"), open.click()]))[0] : (await open.click(), page);
+    const picture = glass(its, "For Ada");
+    await expect(picture).toBeVisible();
+    await expect(its).toHaveTitle(/^For Ada is ready/);
+    await its.waitForTimeout(1_000);
+    await keep(its, `${on}-23-home-screen`);
+    const at = (await picture.boundingBox())!;
+    await its.mouse.click(at.x + at.width * 0.62, at.y + 72 * (at.width / his.device.size.width) * 2 + 20);
+    await its.waitForTimeout(700);
+    await keep(its, `${on}-24-an-app`);
+    await dot(its).click();
+    await expect(lines(its).first()).toHaveText("Home");
+    expect((await lines(its).allInnerTexts()).includes("Back")).toBe(kind === "android");
+    await expect(its.getByRole("button", { name: "Start the app again" })).toHaveCount(0);
+    await accessible(its, "the menu of a whole phone");
+    await keep(its, `${on}-25-menu`);
+    await its.getByRole("button", { name: "Home", exact: true }).click();
+    await expect.poll(() => his.device.said.filter((m) => m.t === "button")).toEqual([expect.objectContaining({ name: "home" })]);
+    await expect(picture).toBeFocused();
+
+    // While it is open, on the page with all phones.
+    const list = on === "computer" ? page : await his.context.newPage();
+    if (on !== "computer") await list.goto(`${web.site}/customer/phones`);
+    await hers(list).getByRole("button", { name: "Add an app" }).click();
+    await expect(hers(list)).toContainText("Your phone is open. The app is there the next time you open it.");
+    await field(list).setInputFiles(app(1, kind === "ios" ? "Books.zip" : "Books.apk"));
+    await hers(list).getByRole("button", { name: "Add it" }).click();
+    await expect(rows(list).nth(3)).toContainText("There the next time you open the phone.");
+    Object.assign(phones[0]!.apps![1]!, { not_installed: true });
+    await expect(rows(list).nth(1)).toContainText("It could not be installed the last time.", { timeout: 10_000 });
+    await rows(list).nth(0).getByRole("button", { name: "Remove Corner shop" }).click();
+    await expect(list.getByRole("dialog", { name: "Remove “Corner shop”?" })).toContainText("with all that is saved in it");
+    await accessible(list, "the question before an app goes");
+    await keep(list, `${on}-26-remove`);
+    await list.getByRole("button", { name: "Remove it" }).click();
+    await expect(rows(list)).toHaveCount(3);
+    await accessible(list, "what is there the next time, and what was not installed");
+    await keep(list, `${on}-27-open`);
+    expect(his.said.filter((s) => s.includes("apps"))).toEqual(["POST apps", "POST For Ada/apps", "POST apps", "POST For Ada/apps", "DELETE For Ada/apps"]);
     await his.end();
     await browser.close();
   });

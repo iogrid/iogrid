@@ -40,7 +40,13 @@ export interface Hello {
   device: string;
   /** Read it with `platformOf`. */
   platform?: string;
+  /** Only the phone of its owner has it: a whole phone with a home screen, and these are its buttons. */
+  buttons?: string[];
 }
+
+/** The buttons of a phone that this page can show. */
+export const BUTTONS = ["home", "back"] as const;
+export type PhoneButton = (typeof BUTTONS)[number];
 
 export type FromServer =
   | ({ t: "demo" } & DemoState)
@@ -86,7 +92,7 @@ export type Does = (
   | { t: "touch"; phase: Phase; x: number; y: number; id: 0 | 1 }
   | { t: "text"; text: string }
   | { t: "key"; key: string }
-  | { t: "button"; name: "home" | "back" }
+  | { t: "button"; name: PhoneButton }
   | { t: "rotate"; to: "portrait" | "landscape" }
   | { t: "restart" }
 ) & { n?: number };
@@ -112,7 +118,7 @@ const number = (v: unknown): v is number => typeof v === "number" && Number.isFi
 const known: Record<string, (m: Fields) => boolean> = {
   demo: isDemoState,
   warning: (m) => text(m.reason) && number(m.seconds),
-  hello: (m) => number(m.width) && number(m.height) && m.width > 0 && m.height > 0 && text(m.codec) && text(m.device) && platformOf(m) !== undefined,
+  hello: (m) => number(m.width) && number(m.height) && m.width > 0 && m.height > 0 && text(m.codec) && text(m.device) && platformOf(m) !== undefined && (m.buttons === undefined || (Array.isArray(m.buttons) && m.buttons.every(text))),
   state: (m) => text(m.state),
   keyboard: (m) => typeof m.shown === "boolean",
   line: () => true,

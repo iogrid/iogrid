@@ -9,6 +9,10 @@ import { ENDS_BECAUSE, UNKNOWN, ended, untilWhen, type Words } from "./words";
  * on the page is the same for both, and stands in words.ts.
  */
 export interface Voice {
+  /** What stands over it all. A visitor has the app of somebody else, and its owner a phone with a name. */
+  name?: string;
+  /** While more than one app is being installed. */
+  installs?: string;
   /** The button that stops the phone, and the question behind it. */
   end: string;
   question: { title: string; text: string; yes: string };

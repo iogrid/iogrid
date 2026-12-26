@@ -97,6 +97,7 @@ function List({ workspace }: { workspace: string }) {
           workspace={workspace}
           platforms={all.platforms}
           keeps={all.platforms.every((p) => all.keeps_data?.includes(p))}
+          whole={!!all.whole}
           credit={all.credit}
           onMade={(phone) => {
             setMaking(false);
@@ -135,6 +136,7 @@ function List({ workspace }: { workspace: string }) {
                 <PhoneCard
                   workspace={workspace}
                   phone={p}
+                  whole={!!all.whole}
                   credit={all.credit}
                   others={open.some((o) => o.id !== p.id)}
                   isNew={p.id === made}

@@ -214,7 +214,7 @@ export function Player({ buildUrl, id, viewerKey, first, held, apart, end, onOve
   }, [open]);
 
   // The visitor may be in another tab while the machine starts.
-  const app = state?.app ?? THE_APP;
+  const app = voice.name ?? state?.app ?? THE_APP;
   const idle = warning?.reason === "idle";
   const waits = state?.state === "waiting";
   /** The picture stands still, for want of a line to this page. Before the first one the page tells about the start, which goes on without it. */
@@ -251,7 +251,8 @@ export function Player({ buildUrl, id, viewerKey, first, held, apart, end, onOve
     if (keys) canvas.current?.focus();
   }, [keys]);
 
-  const happens = !state ? voice.looks : away ? voice.away : waitingFor(state, device);
+  const installs = device === "installing" ? voice.installs : undefined;
+  const happens = !state ? voice.looks : away ? voice.away : (installs ?? waitingFor(state, device));
   // Only the start can take longer. A page that is loaded again begins with a step that is long over.
   const late = !away && state?.state === "starting" && progress !== undefined && isLate(progress);
   const now = again ? "launching" : device;

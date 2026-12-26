@@ -1,11 +1,11 @@
 "use client";
 
 import * as React from "react";
-import { ArrowLeft, Hand, Keyboard, Maximize, Move, Pointer, RefreshCw, RotateCw, type LucideIcon } from "lucide-react";
+import { ArrowLeft, Hand, House, Keyboard, Maximize, Move, Pointer, RefreshCw, RotateCw, type LucideIcon } from "lucide-react";
 
 import { isPhone } from "@/lib/demo/calls";
 import { isOwnWindow } from "@/lib/demo/own-window";
-import type { DemoState } from "@/lib/demo/protocol";
+import type { DemoState, PhoneButton } from "@/lib/demo/protocol";
 import { useVoice } from "@/lib/demo/voice";
 import type { Route } from "@/lib/demo/ways";
 import { NOT_IN_THE_ANDROID_PHONE } from "@/lib/demo/words";
@@ -19,21 +19,29 @@ export interface MenuProps {
   state?: DemoState & { at: number };
   route: Route;
   android: boolean;
+  /** Those of the phone itself. */
+  buttons: readonly PhoneButton[];
   /** The phone cannot be reached. */
   locked: boolean;
   two: boolean;
   keys: boolean;
   /** Not there where the browser gives no full screen, or already has. */
   onFull?(): void;
-  onBack(): void;
+  onButton(name: PhoneButton): void;
   onTurn(): void;
   onType(): void;
-  onRestart(): void;
+  /** Not there where the phone has a home screen. */
+  onRestart?(): void;
   onMove(): void;
   onTwo(on: boolean): void;
   onKeys(on: boolean): void;
   onEnd(): void;
 }
+
+const ON_THE_PHONE: Record<PhoneButton, { icon: LucideIcon; name: string; line: string }> = {
+  home: { icon: House, name: "Home", line: "To the home screen, with all its apps." },
+  back: { icon: ArrowLeft, name: "Back", line: "To the page before, in the app." },
+};
 
 /** All that one can do with the phone beside touching it. A sheet from below, over the picture. */
 export const Menu = React.forwardRef<HTMLDialogElement, MenuProps>(function Menu(props, ref) {
@@ -72,11 +80,13 @@ export const Menu = React.forwardRef<HTMLDialogElement, MenuProps>(function Menu
       }
     >
       <div className="mt-1">
-        {android && <Entry icon={ArrowLeft} name="Back" line="To the page before, in the app." off={locked} onClick={then(props.onBack)} />}
+        {props.buttons.map((b) => (
+          <Entry key={b} {...ON_THE_PHONE[b]} off={locked} onClick={then(() => props.onButton(b))} />
+        ))}
         <Entry icon={RotateCw} name="Turn" line="Turns the simulated phone. Some apps stay as they are." off={locked} onClick={then(props.onTurn)} />
         {props.onFull && <Entry icon={Maximize} name="Full screen" line="Hides the browser around the app." onClick={then(props.onFull)} />}
         {phone && type}
-        <Entry icon={RefreshCw} name="Start the app again" line="If the app hangs or has closed." off={locked} onClick={then(props.onRestart)} />
+        {props.onRestart && <Entry icon={RefreshCw} name="Start the app again" line="If the app hangs or has closed." off={locked} onClick={then(props.onRestart)} />}
         {phone && move}
         <details className="group/more">
           <summary className={cn(press, "flex min-h-11 cursor-pointer list-none items-center px-3 text-sm text-muted-foreground underline underline-offset-4 [&::-webkit-details-marker]:hidden")}>
