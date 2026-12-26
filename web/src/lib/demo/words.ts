@@ -89,10 +89,6 @@ export const REFUSALS: Record<string, Words> = {
 /** The demo that this tab had is not known any more. */
 export const UNKNOWN = say("This demo no longer exists.", "It has ended, and its machine is deleted.");
 
-/** He pressed "End", and our service does not answer. */
-export const NOT_ENDED =
-  "The demo has not ended yet: we do not reach our service. We are trying again. Leave this open until you read that the demo is over.";
-
 /** Until the service has said the name. */
 export const THE_APP = "The app";
 
@@ -104,18 +100,21 @@ const phoneOf = (m?: { platform?: string }): string => PHONES[platformOf(m ?? {}
 export const NOT_IN_THE_ANDROID_PHONE =
   "This Android phone has no Google services: signing in with Google, Google Maps and purchases do not work here. A video inside the app can stay black. That is because of this phone, not of the app.";
 
-/** The states of the device while there is no picture. */
+/** The states of the device while there is no picture. For `away` see voice.ts. */
 const DEVICE: Record<string, string> = {
   installing: "The app is being installed.",
   launching: "The app is opening.",
   running: "The first picture is on its way.",
   app_stopped: "The first picture is on its way.",
+  reconnecting: "The connection to the phone was lost for a moment. We are restoring it.",
 };
 
 /** Said over the picture while it is not the app's: after a restart the old one stays until the app is there again. */
 export const NOT_THERE: Record<string, string> = {
   launching: DEVICE.launching!,
   app_stopped: "The app has stopped. Press “Start the app again”.",
+  // Said by the relay. What he does now gets nowhere, so the page takes nothing: see isCut.
+  reconnecting: "We are restoring the connection to the phone. It keeps running, with everything in it. Please wait before you touch it or type.",
 };
 
 /** Beside the field for text, which takes nothing while the phone cannot be reached. */

@@ -17,6 +17,7 @@ import (
 
 	"github.com/coder/websocket"
 
+	"github.com/iogrid/iogrid/demo-device/internal/line"
 	"github.com/iogrid/iogrid/demo-device/internal/wire"
 )
 
@@ -50,7 +51,7 @@ func TestNoIsNo(t *testing.T) {
 	for _, status := range []int{http.StatusUnauthorized, http.StatusConflict, http.StatusNotFound} {
 		asked := 0
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { asked++; w.WriteHeader(status) }))
-		d := newDemo(settings{url: "ws" + strings.TrimPrefix(server.URL, "http"), key: key, again: 1500 * time.Millisecond})
+		d := newDemo(settings{url: "ws" + strings.TrimPrefix(server.URL, "http"), key: key, first: 1500 * time.Millisecond})
 		if _, err := d.connect(t.Context()); err == nil || asked != 1 {
 			t.Errorf("%d: asked %d times: %v", status, asked, err)
 		}
@@ -258,9 +259,9 @@ func TestPingWhileNothingMoves(t *testing.T) {
 
 // Somebody takes the connection and says nothing. That must not last as long as the whole demo.
 func TestHandshakeHasALimit(t *testing.T) {
-	before := handshake
-	handshake = 100 * time.Millisecond
-	defer func() { handshake = before }()
+	before := line.Handshake
+	line.Handshake = 100 * time.Millisecond
+	defer func() { line.Handshake = before }()
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	must(t, err)
 	defer func() { _ = l.Close() }()
@@ -293,7 +294,7 @@ func TestNoAppBeforeTheKeyIsUsedUp(t *testing.T) {
 	defer func() { _ = l.Close() }()
 	folder := standInsFor(t)
 	d := newDemo(settings{url: "ws://" + l.Addr().String() + "/x", key: key, app: "app.zip", sources: "swift",
-		work: t.TempDir(), reports: filepath.Join(folder, "build"), again: time.Minute})
+		work: t.TempDir(), reports: filepath.Join(folder, "build"), first: time.Minute})
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 	defer cancel()
 	_ = d.run(ctx)

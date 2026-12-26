@@ -1,7 +1,7 @@
 import * as React from "react";
 
 import type { DemoState } from "./protocol";
-import { ENDS_BECAUSE, NOT_ENDED, UNKNOWN, ended, untilWhen, type Words } from "./words";
+import { ENDS_BECAUSE, UNKNOWN, ended, untilWhen, type Words } from "./words";
 
 /**
  * To whom the page of a phone speaks. A visitor has the link of somebody else, and his demo is
@@ -30,12 +30,28 @@ export interface Voice {
   used?: React.ReactNode;
   /** Over the picture that stands still: the page has lost its line, and the phone goes on. */
   cut: string;
-  /** The end was wanted, and nobody has heard it. */
-  unheard: string;
+  /** The end was wanted. It is over when the service says so, and until then the phone runs and somebody pays. */
+  ending: {
+    /** The title of the tab. */
+    title: string;
+    now: string;
+    /** That takes long: the machine has no line, or this page has none. */
+    noMac: string;
+    noService: string;
+  };
+  /** The relay says it after two minutes without the machine. How long it takes nobody knows, so there is no time in it. */
+  away: string;
   ended(state: Pick<DemoState, "reason" | "idle_seconds">): Words;
   /** The service does not know it any more. */
   unknown: Words;
 }
+
+/** The same for both, but for what one can do about it. */
+export const away = (or: string) =>
+  `The Mac that has this phone has lost its connection. The phone goes on by itself, with everything in it, and comes back here when the connection does. You can wait, or ${or}.`;
+/** What is not over yet, and until when to stay. */
+export const notYet = (what: string, whom: string, until: string) =>
+  `${what} yet: we do not reach ${whom}. We are trying again. Leave this open until you read that ${until}.`;
 
 export const VISITOR: Voice = {
   end: "End the demo",
@@ -50,7 +66,13 @@ export const VISITOR: Voice = {
   looks: "We are looking for your demo.",
   because: ENDS_BECAUSE,
   cut: "No connection. The demo goes on, and we are trying again.",
-  unheard: NOT_ENDED,
+  ending: {
+    title: "Ending the demo",
+    now: "We are ending the demo.",
+    noMac: notYet("The demo has not ended", "its Mac", "the demo is over"),
+    noService: notYet("The demo has not ended", "our service", "the demo is over"),
+  },
+  away: away("end it"),
   ended,
   unknown: UNKNOWN,
 };

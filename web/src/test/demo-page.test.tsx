@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { Demo } from "@/app/demo/demo";
 import type { ToServer } from "@/lib/demo/protocol";
-import { NOT_ENDED } from "@/lib/demo/words";
+import { VISITOR } from "@/lib/demo/voice";
 
 const REFERENCE = "r".repeat(43);
 const demo = { state: "waiting", app: "Shop", place: 2, waited_seconds: 5 };
@@ -165,6 +165,20 @@ describe("a link to a demo", () => {
     open("");
     expect(Socket.all).toHaveLength(1);
     expect(fetched).not.toHaveBeenCalled();
+  });
+
+  it("a reload while the Mac has no connection says how it stands, and how to end it", async () => {
+    sessionStorage.setItem("iogrid-demo", JSON.stringify({ reference: REFERENCE, id: "d1", key: "k" }));
+    open("");
+    say({ t: "demo", ...demo, state: "running" });
+    expect(screen.getByRole("progressbar")).toBeVisible();
+    say({ t: "state", state: "away" });
+    expect(screen.getByRole("heading", { level: 1 }), "it runs").toHaveTextContent(/^Shop$/);
+    expect(screen.getByRole("status")).toHaveTextContent(/^The Mac that has this phone has lost its connection\. The phone goes on by itself/);
+    expect(screen.queryByRole("progressbar"), "nobody knows how long it takes").toBeNull();
+    await press("End the demo");
+    await press("End it");
+    expect(Socket.all[0]!.sent.at(-1)).toEqual({ t: "end" });
   });
 
   it("another link in the same tab is another app", async () => {
@@ -594,6 +608,55 @@ describe("on a phone the app has the whole screen", () => {
     type = "portrait-primary";
     act(() => void turns.dispatchEvent(new Event("change")));
     expect(turned()).toHaveLength(2);
+    say({ t: "hello", width: 200, height: 400, codec: "jpeg", device: "iPhone" });
+
+    // There and back, before the phone has said that it has turned.
+    for (type of ["landscape-primary", "portrait-primary"]) act(() => void turns.dispatchEvent(new Event("change")));
+    expect(turned().slice(2)).toEqual([{ t: "rotate", to: "landscape" }, { t: "rotate", to: "portrait" }]);
+  });
+
+  it("while the phone cannot be reached he is told, can end it, and nothing that he does gets lost", async () => {
+    let type = "portrait-primary";
+    const turns = new EventTarget();
+    Object.defineProperty(turns, "type", { get: () => type });
+    vi.stubGlobal("screen", { orientation: turns });
+    const app = await begin({ platform: "android", device: "Android" });
+    await press("Menu");
+    await press("Use your own keyboard");
+    const field = screen.getByRole("textbox");
+    fireEvent.input(field, { target: { value: "half" } });
+    const was = sent().length;
+
+    say({ t: "state", state: "away" });
+    expect(screen.getAllByText(/^The Mac that has this phone has lost its connection\./), "over the picture, and for a screen reader").toHaveLength(2);
+    expect(field, "and what is in it stays").toHaveValue("half");
+    expect(field).toHaveAttribute("readonly");
+    expect(field).toHaveAccessibleDescription("You can type again when the phone is back.");
+    fireEvent.keyDown(field, { key: "Enter" });
+    fireEvent.keyDown(app, { key: "a" });
+    fireEvent.paste(app, { clipboardData: { getData: () => "from elsewhere" } });
+    for (const name of ["Back", "Turn", "Start the app again", "Delete", "Enter"]) expect(screen.getByRole("button", { name, hidden: true })).toBeDisabled();
+    type = "landscape-primary";
+    act(() => void turns.dispatchEvent(new Event("change")));
+    expect([sent().length, (field as HTMLInputElement).value]).toEqual([was, "half"]);
+    await press("End it");
+    expect(screen.getByRole("heading", { name: "End the demo?" })).toBeVisible();
+    await press("Keep going");
+
+    say({ t: "state", state: "running" });
+    expect(screen.queryByText(/lost its connection/)).toBeNull();
+    expect(sent().slice(was), "his phone was turned meanwhile").toEqual([{ t: "rotate", to: "landscape" }]);
+    expect(field).not.toHaveAttribute("readonly");
+    fireEvent.input(field, { target: { value: "half." } });
+    expect(sent().at(-1)).toEqual({ t: "text", text: "." });
+
+    // And he turns the simulated one alone: a line that breaks after that turns nothing back.
+    await press("Menu");
+    await press("Turn");
+    const now = sent().length;
+    say({ t: "state", state: "reconnecting" });
+    say({ t: "state", state: "running" });
+    expect(sent()).toHaveLength(now);
   });
 
   it("no clock: a phone has no time that runs out", async () => {
@@ -1155,24 +1218,71 @@ describe("a demo", () => {
     expect(screen.getByText("The machine is being deleted, along with everything you typed.")).toBeVisible();
   });
 
-  it("says it when the line comes back, and until then that nothing has ended yet", async () => {
+  it("says it again in each new connection, and that it is over when it is", async () => {
+    vi.useFakeTimers();
+    const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+    act(() => Socket.all[0]!.onclose!({ code: 1006 }));
+    await press("Stop waiting");
+    await press("End it");
+    for (const n of [1, 2]) {
+      await wait(1000);
+      expect(Socket.all).toHaveLength(n + 1);
+      expect(Socket.all[n]!.sent).toEqual([]);
+      say({ t: "demo", ...demo });
+      expect(Socket.all[n]!.sent).toEqual([{ t: "end" }]);
+      await wait(5_000); // the service hears it, and reaches neither the machine nor whoever keeps the demos
+      expect(screen.queryByRole("heading", { name: "You have ended the demo." })).toBeNull();
+      expect(screen.getAllByText(VISITOR.ending.noMac)).toHaveLength(2);
+      if (n === 1) act(() => Socket.all[1]!.onclose!({ code: 1012 })); // another pod has it now
+    }
+    say({ t: "demo", ...demo, state: "ended", reason: "ended_by_visitor" });
+    expect(screen.getByRole("heading", { name: "You have ended the demo." })).toBeVisible();
+    expect(sessionStorage.getItem("iogrid-demo"), "the next demo does not end by itself").not.toContain("ending");
+  });
+
+  it("an end that nobody has heard goes on when the page is loaded again, and in a phone's next tab", async () => {
+    isPhone();
+    cleanup();
+    open("");
+    await press("Stop waiting");
+    await press("End it");
+    expect(screen.getAllByText(VISITOR.ending.now)).toHaveLength(2);
+    expect(document.title).toMatch(/^Ending the demo/);
+    for (const reload of [() => {}, () => sessionStorage.clear()]) {
+      cleanup();
+      reload();
+      open("");
+      say({ t: "demo", ...demo, state: "running" });
+      expect(Socket.all.at(-1)!.sent).toEqual([{ t: "end" }]);
+      expect(screen.getAllByText(VISITOR.ending.now)).toHaveLength(2);
+    }
+    say({ t: "demo", ...demo, state: "ended", reason: "ended_by_visitor" });
+    expect(localStorage.getItem("iogrid-demo")).toBeNull();
+  });
+
+  it("an end that nobody can hear yet is no end, however long that takes", async () => {
     vi.useFakeTimers();
     act(() => Socket.all[0]!.onclose!({ code: 1006 }));
     await press("Stop waiting");
     await press("End it");
-    await act(async () => void (await vi.advanceTimersByTimeAsync(1000)));
-    expect(Socket.all).toHaveLength(2);
-    expect(Socket.all[1]!.sent).toEqual([]);
+    await act(async () => void (await vi.advanceTimersByTimeAsync(2900)));
+    expect(screen.getAllByText(VISITOR.ending.now), "that is no long time yet").toHaveLength(2);
+    await act(async () => void (await vi.advanceTimersByTimeAsync(200)));
+    expect(screen.getAllByText(VISITOR.ending.noService)).toHaveLength(2);
+    for (let i = 0; i < 6; i++) {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10_000);
+        if (Socket.all.at(-1)!.onclose) Socket.all.at(-1)!.onclose!({ code: 1006 });
+      });
+    }
+    expect(screen.queryByRole("heading", { name: "You have ended the demo." })).toBeNull();
+    expect(sessionStorage.getItem("iogrid-demo"), "after a reload he can still end it").toContain('"key"');
+    await act(async () => void (await vi.advanceTimersByTimeAsync(10_000)));
     say({ t: "demo", ...demo });
-    expect(Socket.all[1]!.sent).toEqual([{ t: "end" }]);
-    await act(async () => void (await vi.advanceTimersByTimeAsync(1900)));
-    expect(screen.queryByText(NOT_ENDED), "that is no long time yet").toBeNull();
-    await act(async () => void (await vi.advanceTimersByTimeAsync(1100)));
-    expect(screen.getAllByText(NOT_ENDED)[0]).toBeVisible();
-    expect(screen.queryByRole("heading", { name: "You have ended the demo." }), "nobody knows that yet").toBeNull();
+    expect(Socket.all.at(-1)!.sent).toEqual([{ t: "end" }]);
+    expect(screen.queryByText(/has not ended yet/)).toBeNull();
     say({ t: "demo", ...demo, state: "ended", reason: "ended_by_visitor" });
-    expect(screen.getByRole("heading", { name: "You have ended the demo." })).toBeVisible();
-    expect(screen.queryByText(NOT_ENDED)).toBeNull();
+    expect(screen.getByText("The machine is being deleted, along with everything you typed.")).toBeVisible();
   });
 
   it("open in another tab: here or there", async () => {
@@ -1335,6 +1445,48 @@ describe("an app that starts again", () => {
     finger("down");
     finger("up");
     expect(touches(), "the next one is one again").toEqual([...tap, ...tap]);
+  });
+
+  it("while the machine's own line is away he reads that, and no touch gets lost without a word", () => {
+    const finger = (what: string) => fireEvent(canvas, new MouseEvent(`pointer${what}`, { button: 0, clientX: 50, clientY: 100, bubbles: true }));
+    is("reconnecting");
+    expect(says()).toEqual(both(expect.stringMatching(/^We are restoring the connection to the phone\. It keeps running/)));
+    finger("down");
+    finger("up");
+    expect(touches()).toEqual([]);
+    is("running");
+    expect(says()).toEqual(nothing);
+    finger("down");
+    finger("up");
+    expect(touches()).toHaveLength(2);
+  });
+
+  it("when that takes long he reads why, without a clock, and may end it", async () => {
+    const sent = () => Socket.all.at(-1)!.sent;
+    await choose("Use a text field");
+    is("reconnecting");
+    expect(screen.queryByRole("button", { name: "End it" }), "a moment is no reason to end it").toBeNull();
+    const was = sent().length;
+    is("away");
+    const words = screen.getAllByRole("status")[0]!.textContent!;
+    expect(words).toMatch(/has lost its connection\. The phone goes on by itself, with everything in it, and comes back here when the connection does\./);
+    expect(words, "nobody knows how long").not.toMatch(/\d|minute|soon/);
+    expect(document.title).toMatch(/^The phone has no connection/);
+    const field = screen.getByRole("textbox");
+    expect(field).toHaveAttribute("readonly");
+    expect(field).toHaveAccessibleDescription("You can type again when the phone is back.");
+    fireEvent.keyDown(canvas, { key: "a" });
+    fireEvent.keyDown(field, { key: "Backspace" });
+    for (const name of ["Turn", "Start the app again", "Delete", "Enter"]) expect(screen.getByRole("button", { name, hidden: true })).toBeDisabled();
+    expect(sent()).toHaveLength(was);
+    is("running");
+    expect(says()).toEqual(nothing);
+    for (const name of ["Turn", "Start the app again", "Delete", "Enter"]) expect(screen.getByRole("button", { name, hidden: true })).toBeEnabled();
+    is("away");
+    await press("End it");
+    const question = screen.getByRole("dialog", { name: "End the demo?" });
+    await act(async () => fireEvent.click(within(question).getByRole("button", { name: "End it" })));
+    expect(sent().at(-1)).toEqual({ t: "end" });
   });
 
   it("from the press on, also when the device is still at something else", async () => {

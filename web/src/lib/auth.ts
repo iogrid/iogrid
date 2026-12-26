@@ -1,4 +1,5 @@
 import NextAuth from "next-auth";
+import Credentials from "next-auth/providers/credentials";
 import Google from "next-auth/providers/google";
 import Nodemailer from "next-auth/providers/nodemailer";
 
@@ -12,7 +13,14 @@ import { whileInvited } from "@/lib/invited";
 import { mailLink, withLinks } from "@/lib/link-mail";
 import { mailServer } from "@/lib/mail-server";
 import { organizationProviders } from "@/lib/organization";
+import { CodeRefused, redeemCode } from "@/lib/sign-in-code";
 import { mayMailLink } from "@/lib/sign-in-mail";
+
+/** A code comes by mail as a link does, and proves the same. */
+const asLink = (account?: { provider: string } | null) =>
+  account?.provider === "code" ? { provider: "nodemailer" } : account;
+
+const adapter = db ? withLinks(signInAdapter(db)) : undefined;
 
 /**
  * iogrid identity — NextAuth.js v5 (node-only configuration).
@@ -37,7 +45,7 @@ import { mayMailLink } from "@/lib/sign-in-mail";
  */
 export const { handlers, signIn, signOut, auth } = NextAuth({
   ...authConfig,
-  adapter: db ? withLinks(signInAdapter(db)) : undefined,
+  adapter,
   providers: [
     Google({
       clientId: process.env.GOOGLE_CLIENT_ID,
@@ -53,6 +61,18 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
       normalizeIdentifier: plainAddress,
       sendVerificationRequest: mailLink("website"),
     }),
+    // The code of a mail, typed in the browser that has asked for it. It proves the
+    // address as a link does, and all that follows is the same.
+    Credentials({
+      id: "code",
+      credentials: { code: {} },
+      async authorize({ code }) {
+        const used = await redeemCode(String(code ?? ""));
+        if ("problem" in used) throw new CodeRefused(used.problem);
+        const { email } = used;
+        return (await adapter!.getUserByEmail!(email)) ?? adapter!.createUser!({ id: "", email, emailVerified: new Date() });
+      },
+    }),
   ],
   callbacks: {
     ...authConfig.callbacks,
@@ -61,11 +81,11 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
     signIn: ({ account, profile, email }) =>
       email?.verificationRequest
         ? mayMailLink(account!.providerAccountId, "website")
-        : addressIsProven({ account, profile }),
+        : addressIsProven({ account: asLink(account), profile }),
     async jwt({ token, user, account, profile }) {
       if (!user || !account) return whileInvited(keepSession(token));
       const google = account.provider === "google";
-      const person = provenPerson({ account, profile, user });
+      const person = provenPerson({ account: asLink(account), profile, user });
       const uid = await signInAtIdentity({
         ...person,
         // An address that the organization's issuer has verified is as good as

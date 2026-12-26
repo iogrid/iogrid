@@ -101,7 +101,7 @@ export function newBrowser(base) {
  * A stand-in for identity-svc that knows everybody, by the website's id. It
  * answers `mayMail` before a sign-in link is made, after `wait`, and `leaves` when
  * it is asked again. It counts no mail of the console before that. `invited` is
- * the list for a website that is closed.
+ * the list for a website that is closed. It has no sign-in codes.
  */
 export async function startIdentity() {
   const state = {
@@ -121,6 +121,11 @@ export async function startIdentity() {
   const server = http.createServer(async (req, res) => {
     let body = "";
     for await (const d of req) body += d;
+    if (req.url?.startsWith("/internal/v1/sign-in-codes")) {
+      res.statusCode = 404;
+      res.end();
+      return;
+    }
     const { authorization, "x-forwarded-for": forwardedFor } = req.headers;
     const question = { path: req.url, authorization, ...JSON.parse(body) };
     const mail = req.url?.match(/^\/internal\/v1\/sign-in-mails(|\/leaves|\/failed)$/);

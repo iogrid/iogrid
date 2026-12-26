@@ -1224,16 +1224,30 @@ func TestLeaseLost(t *testing.T) {
 		t.Errorf("it learned that the demo is another pod's after %d questions", asked)
 	}
 
-	// Nobody answers for as long as the lease lasts.
+	// The other pod says it, and build-gateway does not answer here.
 	e = newEnv(t)
-	v, d := e.running(e.pod(), e.pod())
-	begin := time.Now()
+	b := e.pod()
+	v, d := e.running(b, b)
 	e.gate.do(func() { e.gate.away = true })
+	begin := time.Now()
+	for _, c := range []struct {
+		token, epoch string
+		want         int
+	}{{"", "9", 401}, {"token-of-the-pods", "nine", 400}, {"token-of-the-pods", "1", 204}} {
+		r, _ := http.NewRequest("POST", "http://"+b.Self+"/internal/v1/demos/"+demoID+"/moved?epoch="+c.epoch, nil)
+		r.Header.Set("Authorization", "Bearer "+c.token)
+		if res, err := http.DefaultClient.Do(r); err != nil || res.StatusCode != c.want {
+			t.Errorf("%+v: %v, %v", c, res, err)
+		}
+	}
+	time.Sleep(20*second - time.Since(begin)) // the lease is 15
+	if err := d.show(2, false, 10); err != nil {
+		t.Fatal(err)
+	}
+	e.eventually("a call that is not for this session ends nothing, and no answer neither", v.saw(2))
+	e.pod().tellMoved(b.Self, demoID, 2)
 	v.closes("the visitor", websocket.StatusServiceRestart)
 	d.closes("the device", websocket.StatusServiceRestart)
-	if took := time.Since(begin); took < 5*second || took > 25*second {
-		t.Errorf("dropped after %d seconds, the lease is 15", took/second)
-	}
 }
 
 // silentGate is build-gateway behind a line that takes a question and never answers.
@@ -1241,45 +1255,52 @@ type silentGate struct {
 	*gateway
 	mu     sync.Mutex
 	silent bool
-	asked  time.Time     // the last question that had an answer
-	late   time.Duration // after that, until when the pod waits for another one
+	long   time.Duration // the longest time that it had for an answer
 }
 
 func (g *silentGate) Hold(ctx context.Context, id string, r control.Request) (*control.Answer, error) {
-	begin := time.Now()
 	g.mu.Lock()
 	silent := g.silent
 	if till, ok := ctx.Deadline(); silent && ok {
-		g.late = max(g.late, till.Sub(g.asked))
+		g.long = max(g.long, time.Until(till))
 	}
 	g.mu.Unlock()
 	if silent {
 		<-ctx.Done()
 		return nil, ctx.Err()
 	}
-	a, err := g.gateway.Hold(ctx, id, r)
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	g.asked = begin
-	return a, err
+	return g.gateway.Hold(ctx, id, r)
 }
 
-// A question that hangs does not outlive the lease: the demo may be another pod's by then.
-func TestLease_NoQuestionOutlivesIt(t *testing.T) {
-	const lease = 13 // the questions begin every 5 and hang for 5, so one of them would go past it
+// A question that hangs has its end, also long after the lease: else nobody would hear that
+// build-gateway is there again. And who ends his demo meanwhile hears that it is over when it is.
+func TestLease_QuestionsThatHang(t *testing.T) {
 	e := newEnv(t)
-	e.gate.answer.LeaseSeconds = lease
 	g := &silentGate{gateway: e.gate}
 	v := e.visitor(e.pod(func(o *Options) { o.Control = g }))
 	e.eventually("the state", v.has("demo"))
-	g.mu.Lock()
-	g.silent = true
-	g.mu.Unlock()
-	v.closes("the visitor", websocket.StatusServiceRestart)
+	hangs := func(yes bool) { g.mu.Lock(); defer g.mu.Unlock(); g.silent = yes }
+	hangs(true)
+	time.Sleep(25 * second)
+	hangs(false)
+	asked := 0
+	e.gate.do(func() { asked = e.gate.calls })
+	e.eventually("it asks again", func() (yes bool) { e.gate.do(func() { yes = e.gate.calls > asked }); return })
+	hangs(true)
+	v.send(`{"t":"end"}`)
+	time.Sleep(25 * second)
+	if v.has("ended")() {
+		t.Error("nobody knows that he has ended it")
+	}
+	hangs(false)
+	v.closes("he ends it", websocket.StatusNormalClosure)
+	if !v.has(`"reason":"ended_by_visitor"`)() {
+		t.Error(v.all())
+	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if g.late == 0 || g.late > lease*second {
-		t.Errorf("it waits for an answer up to %.1f s after the last one, the lease is %d", float64(g.late)/float64(second), lease)
+	if g.long == 0 || g.long > renewEvery*second {
+		t.Errorf("it waits up to %.1f s for an answer", float64(g.long)/float64(second))
 	}
 }
 

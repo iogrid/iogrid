@@ -7,11 +7,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -19,6 +21,13 @@ import (
 )
 
 const website = "https://iogrid.org"
+
+// The databases are away for much longer than a lease (30 s), and after it long enough for a renewal and a few rounds of
+// build-gateway, which could end the phone.
+const (
+	databasesAway = 2 * time.Minute
+	databasesBack = 15 * time.Second
+)
 
 // kit makes what BUILD_GATEWAY_DEMO_KIT names: here the made-up device, which plays a
 // recording (demo-device/internal/made-up-device).
@@ -98,6 +107,7 @@ func demo(t *testing.T, w *world) {
 type visit struct {
 	t             *testing.T
 	ctx           context.Context
+	client        *http.Client
 	conn          *websocket.Conn
 	address       string
 	ID, ViewerKey string
@@ -113,20 +123,27 @@ func (w *world) visit(t *testing.T, reference string) *visit {
 	if code, body := w.ofVisitor(t, "", "", `{"reference":"`+reference+`"}`, &started); code != 201 {
 		t.Fatalf("start: %d %s", code, body)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 9*time.Minute)
 	t.Cleanup(cancel)
-	v := &visit{t: t, ctx: ctx, ID: started.ID, ViewerKey: started.ViewerKey,
+	v := &visit{t: t, ctx: ctx, client: w.client, ID: started.ID, ViewerKey: started.ViewerKey,
 		address: strings.Replace(w.front.build, "https://", "wss://", 1) + "/v1/demos/" + started.ID}
-	var err error
-	v.conn, _, err = websocket.Dial(ctx, v.address+"/view", &websocket.DialOptions{
-		HTTPClient: w.client, HTTPHeader: http.Header{"Origin": {website}}, Subprotocols: []string{"iogrid-demo.v1"}})
-	if err != nil {
+	if err := v.comes(); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = v.conn.CloseNow() })
-	v.conn.SetReadLimit(2 << 20)
-	v.say(map[string]any{"t": "view", "key": v.ViewerKey})
 	return v
+}
+
+// comes connects the page to its phone, also again.
+func (v *visit) comes() error {
+	conn, _, err := websocket.Dial(v.ctx, v.address+"/view", &websocket.DialOptions{
+		HTTPClient: v.client, HTTPHeader: http.Header{"Origin": {website}}, Subprotocols: []string{"iogrid-demo.v1"}})
+	if err != nil {
+		return err
+	}
+	conn.SetReadLimit(2 << 20)
+	v.conn = conn
+	return conn.Write(v.ctx, websocket.MessageText, []byte(`{"t":"view","key":"`+v.ViewerKey+`"}`))
 }
 
 func (v *visit) say(message map[string]any) {
@@ -255,9 +272,86 @@ func shows(t *testing.T, w *world, m *mac, id, platform string) {
 	until("the answer to the touch", func(_ bool, m map[string]any) bool { return m["t"] == "keyboard" && m["shown"] == true })
 	say(map[string]any{"t": "text", "text": typed})
 	say(map[string]any{"t": "rotate", "to": "landscape"})
-	until("the wide picture", func(_ bool, m map[string]any) bool {
+	isWide := func(_ bool, m map[string]any) bool {
 		return m["t"] == "hello" && m["width"].(float64) > m["height"].(float64)
-	})
+	}
+	until("the wide picture", isWide)
+
+	if platform == "ios" { // the relay does the same for both
+		// The phone is in its machine. A new version of the relay, one that falls over and a build-gateway that is away
+		// for longer than its lease change nothing in it: it is still on its side, and answers.
+		keyboard := true
+		answers := func(when string) {
+			t.Helper()
+			keyboard = !keyboard
+			y := map[bool]float64{true: 0.8, false: 0.2}[keyboard]
+			for _, phase := range []string{"down", "up"} {
+				say(map[string]any{"t": "touch", "phase": phase, "x": 0.5, "y": y, "id": 0})
+			}
+			until("the answer to a touch "+when, func(_ bool, m map[string]any) bool { return m["t"] == "keyboard" && m["shown"] == keyboard })
+			say(map[string]any{"t": "rotate", "to": "landscape"})
+			until("the wide picture "+when, isWide)
+		}
+		for _, end := range []struct {
+			name   string
+			signal syscall.Signal
+			within time.Duration
+		}{{"after a roll-out", syscall.SIGTERM, 15 * time.Second}, {"after a crash", syscall.SIGKILL, 5 * time.Second}} {
+			from := time.Now()
+			_ = w.demos.cmd.Process.Signal(end.signal)
+			_ = w.demos.cmd.Wait()
+			if took := time.Since(from); took > end.within {
+				t.Errorf("%s: the relay needed %s to end", end.name, took)
+			}
+			w.demos.start(t, w.bin)
+			eventually(t, "the visitor "+end.name, func() bool {
+				if visit.comes() != nil {
+					return false
+				}
+				_, raw, err := visit.conn.Read(visit.ctx)
+				return err == nil && strings.Contains(string(raw), `"state":"running"`)
+			})
+			until("the phone as it was "+end.name, isWide)
+			answers(end.name)
+			t.Logf("%s: the phone was back after %s", end.name, time.Since(from).Round(100*time.Millisecond))
+		}
+
+		w.gateway.kill()
+		from := time.Now()
+		until("pictures without build-gateway", func(picture bool, _ map[string]any) bool { return picture && time.Since(from) > 40*time.Second })
+		answers("without build-gateway")
+		w.gateway.start(t, w.bin)
+		from = time.Now()
+		until("pictures with a new build-gateway", func(picture bool, _ map[string]any) bool { return picture && time.Since(from) > 15*time.Second })
+		answers("with a new build-gateway")
+
+		// The one server that has the databases of all services starts anew, and takes its time. Nobody can renew a lease.
+		back := w.databasesAway(t)
+		from = time.Now()
+		until("pictures without the databases", func(picture bool, _ map[string]any) bool { return picture && time.Since(from) > databasesAway })
+		if _, err := w.gateway.db.Exec(visit.ctx, "SELECT 1"); err == nil {
+			t.Error("the database was there all the time")
+		}
+		answers("without the databases")
+		back()
+		from = time.Now()
+		until("pictures with the databases again", func(picture bool, _ map[string]any) bool { return picture && time.Since(from) > databasesBack })
+		answers("with the databases again")
+		if err := visit.comes(); err != nil { // his page is loaded again
+			t.Fatal(err)
+		}
+		until("the phone as it was, with the databases again", isWide)
+		answers("in the page that was loaded again")
+		var status string
+		var pods int64
+		if err := w.gateway.db.QueryRow(visit.ctx, "SELECT status, epoch FROM build_gateway_demos WHERE id = $1 AND lease_until > now()", visit.ID).Scan(&status, &pods); err != nil || status != "running" {
+			t.Errorf("the phone in the database: %q, %v", status, err)
+		}
+		t.Logf("after %s without the databases: the phone goes on, in its pod number %d", databasesAway, pods)
+		if vms := m.vms(t); len(vms) != 1 {
+			t.Fatalf("virtual machines: %v", vms)
+		}
+	}
 
 	say(map[string]any{"t": "end"})
 	if reason := visit.ends(); reason != "ended_by_visitor" {
@@ -265,11 +359,47 @@ func shows(t *testing.T, w *world, m *mac, id, platform string) {
 	}
 	eventually(t, "the end of the order", func() bool { s := w.build(t, order).Status; return s == "succeeded" || s == "cancelled" })
 	w.paid(t, order, m) // by the maker, like each build
+	var ran float64
+	var away int
+	if err := w.gateway.db.QueryRow(visit.ctx, `
+SELECT EXTRACT(EPOCH FROM (record->>'finished_at')::timestamptz - (record->>'started_at')::timestamptz)::float8, (credit->>'away_seconds')::int
+  FROM build_gateway_builds WHERE id = $1`, order).Scan(&ran, &away); err != nil {
+		t.Fatal(err)
+	}
+	c := w.charge(t, order)
+	if want := int(math.Ceil((ran - float64(away)) / 60)); c.minutes != want || platform == "ios" && away < 25 {
+		t.Errorf("the maker pays %d minutes for %.1f s, %d of them without a line, want %d", c.minutes, ran, away, want)
+	}
+	t.Logf("%.1f s, %d of them without a line: %d minutes are paid", ran, away, c.minutes)
 
 	// Its key is worth nothing after the end, for the device too.
 	if _, resp, err := websocket.Dial(visit.ctx, visit.address+"/device", &websocket.DialOptions{
 		HTTPClient: w.client, HTTPHeader: http.Header{"Authorization": {"Bearer " + visit.ViewerKey}}, Subprotocols: []string{"iogrid-demo.v1"}}); err == nil || resp == nil || resp.StatusCode != 401 {
 		t.Errorf("a device after the end: %v %v", resp, err)
+	}
+	if platform == "ios" { // The Mac loses its power, and with it the phone. A build begins anew. A phone does not: it would be another one.
+		visit = w.visit(t, reference)
+		until = visit.until
+		until("the second phone", func(picture bool, _ map[string]any) bool { return picture })
+		until("that it runs", func(_ bool, m map[string]any) bool { return m["t"] == "demo" && m["state"] == "running" })
+		_, body = w.ask(t, w.apiKey, "GET", "", "")
+		if err := json.Unmarshal([]byte(body), &list); err != nil || list.Builds[0].ID == order || list.Builds[0].Status != "running" {
+			t.Fatalf("builds of the maker: %s", body)
+		}
+		order, begun := list.Builds[0].ID, m.begun(t)
+		m.switchOff()
+		until("that the line of the phone is away", func(_ bool, m map[string]any) bool { return m["t"] == "state" && m["state"] == "reconnecting" })
+		m.start(t)
+		from := time.Now()
+		until("the end", func(_ bool, m map[string]any) bool {
+			return m["t"] == "demo" && m["state"] == "ended" && m["reason"] == "device_lost"
+		})
+		t.Logf("after a power cut: the phone ended %s after the Mac was back", time.Since(from).Round(100*time.Millisecond))
+		eventually(t, "the end of its order", func() bool { return w.build(t, order).Status == "cancelled" })
+		if n := m.begun(t); n != begun {
+			t.Errorf("another machine was made for a phone that is over: %d", n-begun)
+		}
+		w.paid(t, order, m) // what it ran
 	}
 	if code, body := w.ask(t, w.apiKey, "DELETE", "/"+id+"/demo-links/"+link.ID, ""); code != 204 {
 		t.Errorf("DELETE of the link: %d %s", code, body)
@@ -288,6 +418,6 @@ func shows(t *testing.T, w *world, m *mac, id, platform string) {
 		}
 	}
 	if errors.Is(visit.ctx.Err(), context.DeadlineExceeded) {
-		t.Error("it took more than five minutes")
+		t.Error("it took too long")
 	}
 }

@@ -194,7 +194,11 @@ func (s *Service) mayStart(ctx context.Context, b *Build) error {
 func (s *Service) settle(ctx context.Context, b *Build) {
 	ctx, cancel := context.WithTimeout(ctx, settleRetry)
 	defer cancel()
-	var err error
+	b, err := s.countAway(ctx, b)
+	if err != nil {
+		s.logger.Warn("build not settled yet, will be tried again", slog.String("build_id", b.ID), slog.String("error", err.Error()))
+		return
+	}
 	var closed *credit.Hold
 	if b.HoldsCredit() || b.Hold != nil && b.Hold.ownerMissing() {
 		var oerr, cerr error
@@ -232,6 +236,29 @@ func (s *Service) settle(ctx context.Context, b *Build) {
 		s.logger.Warn("build not settled yet, will be tried again",
 			slog.String("build_id", b.ID), slog.String("error", err.Error()))
 	}
+}
+
+// countAway takes down how long nobody could use a phone that has ended, before anybody is told what
+// it ran. It may be known better later, but it is not said again.
+func (s *Service) countAway(ctx context.Context, b *Build) (*Build, error) {
+	if !b.HoldsCredit() || !b.endless() || b.StartedAt == nil || b.FinishedAt == nil || b.Hold.AwaySeconds != nil {
+		return b, nil
+	}
+	away, err := s.awayFor(ctx, b, *b.FinishedAt)
+	if err != nil {
+		return b, err
+	}
+	seconds := int(away / time.Second)
+	counted, err := s.store.Update(ctx, b.ID, func(curr *Build) error {
+		if curr.Hold.AwaySeconds == nil {
+			curr.Hold.AwaySeconds = &seconds
+		}
+		return nil
+	})
+	if err != nil {
+		return b, fmt.Errorf("the time without a line: %w", err)
+	}
+	return counted, nil
 }
 
 // nameOwner finds out whose Mac ran b, because he is paid from its charge. Whoever uses his own
@@ -294,7 +321,10 @@ func (s *Service) closeHold(ctx context.Context, b *Build) (*credit.Hold, error)
 		if run.Finished.Before(run.Started) {
 			run.Finished = run.Started
 		}
-		if err := s.lastSlice(ctx, b, startedMinutes(run.Finished.Sub(run.Started))); err != nil {
+		if b.Hold.AwaySeconds != nil {
+			run.IdleSeconds = *b.Hold.AwaySeconds
+		}
+		if err := s.lastSlice(ctx, b, startedMinutes(run.Finished.Sub(run.Started)-time.Duration(run.IdleSeconds)*time.Second)); err != nil {
 			return nil, err
 		}
 	}

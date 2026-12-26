@@ -402,6 +402,78 @@ func TestDirect_NoWay(t *testing.T) {
 	})
 }
 
+// The connection to the relay is lost. A visitor who sees the picture directly goes on; when his way ends
+// meanwhile, the relay hears that later. Everybody else begins anew.
+func TestDirect_Lost(t *testing.T) {
+	t.Run("he sees it", func(t *testing.T) {
+		d := begun(t)
+		d.direct()
+		d.phone.note(func() { d.phone.did, d.phone.said = nil, nil })
+		d.ways.Lost()
+		_ = d.him.Hand(`{"t":"key","key":"tab","n":1}`)
+		d.phone.has(t, "a key", func() bool { return slices.Equal(d.phone.did, []string{"keytab"}) })
+		// Two get lost on the way, and one of them is a finger that comes down.
+		_ = d.him.Hand(`{"t":"touch","phase":"move","x":0.5,"y":0.5,"id":0,"n":4}`)
+		_ = d.him.Hand(`{"t":"key","key":"enter","n":5}`)
+		d.phone.has(t, "what comes behind a gap", func() bool { return slices.Equal(d.phone.did, []string{"keytab", "keyenter"}) })
+		d.ways.Back()
+		d.relay(`{"t":"key","key":"tab","n":2}`) // too late
+		_ = d.him.Hand(`{"t":"key","key":"tab","n":7}`)
+		time.Sleep(3 * aliveEvery)
+		d.phone.note(func() {
+			if len(d.phone.did) != 2 {
+				t.Errorf("with the relay a gap waits for that: %q", d.phone.did)
+			}
+		})
+		d.phone.note(func() {
+			if len(d.phone.said) != 0 {
+				t.Errorf("said %q", d.phone.said)
+			}
+		})
+		d.ways.Lost()
+		_ = d.him.Hand(`{"t":"touch","phase":"down","x":0.5,"y":0.5,"id":0,"n":8}`)
+		d.phone.has(t, "his finger", func() bool { return strings.Contains(strings.Join(d.phone.did, " "), "down") })
+		d.him.Close()
+		d.back()
+		// Both ways to him are gone. A finger that stays down would hold on to what is under it until one of them is back.
+		d.phone.has(t, "the finger goes up", func() bool { return strings.Contains(d.phone.did[len(d.phone.did)-1], "up") })
+		d.phone.note(func() { d.phone.said = nil })
+		d.ways.Back()
+		d.ways.Back()
+		d.phone.note(func() {
+			if !slices.Equal(d.phone.said, []string{`{"t":"way","try":1,"way":"relay"}`}) {
+				t.Errorf("said %q", d.phone.said)
+			}
+		})
+		d.ways.Close()
+	})
+	t.Run("he does not see it yet", func(t *testing.T) {
+		d := begun(t)
+		d.opens()
+		d.ways.Lost()
+		d.why("the connection to the relay is gone")
+		d.back()
+		d.phone.note(func() { d.phone.said, d.phone.out = nil, func([]byte) {} })
+		d.relay(`{"t":"direct","try":1,"stun":[]}`) // the page counts anew
+		d.phone.has(t, "an offer", func() bool { return len(d.phone.said) > 0 && strings.Contains(d.phone.said[0], `"t":"offer"`) })
+		d.ways.Close()
+	})
+}
+
+// One is lost on the direct way, and the line of the relay stands still just then. What came after it does not wait for ever.
+func TestDirect_WaitsTooLong(t *testing.T) {
+	d := begun(t)
+	d.direct()
+	d.phone.note(func() { d.phone.did = nil })
+	_ = d.him.Hand(`{"t":"key","key":"enter","n":2}`)
+	time.Sleep(ofUse + 200*time.Millisecond)
+	_ = d.him.Hand(`{"t":"key","key":"escape","n":3}`)
+	time.Sleep(200 * time.Millisecond)
+	d.relay(`{"t":"key","key":"tab","n":1}`)
+	d.phone.has(t, "what is not too late", func() bool { return slices.Equal(d.phone.did, []string{"keytab", "keyescape"}) })
+	d.ways.Close()
+}
+
 // Addresses inside of the house stay there. The machines of the tests have no others.
 func TestDirect_InnerAddresses(t *testing.T) {
 	defer func(d time.Duration) { wire.InnerToo, tryFor = true, d }(tryFor)

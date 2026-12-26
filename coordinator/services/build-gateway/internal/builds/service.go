@@ -48,6 +48,8 @@ type Store interface {
 	ForgetOrders(ctx context.Context) error
 	// CountOpen says how many builds of the workspace have not ended and return something.
 	CountOpen(ctx context.Context, workspaceID string) (int, error)
+	// AwayBefore sums up Hold.AwaySeconds of the workspace's orders that ended between two moments.
+	AwayBefore(ctx context.Context, workspaceID string, from, to time.Time) (time.Duration, error)
 	Get(ctx context.Context, workspaceID, id string) (*Build, error)
 	GetByIDInternal(ctx context.Context, id string) (*Build, error)
 	// Update frees the Idempotency-Key of a build that goes from awaiting_credit to rejected:
@@ -188,6 +190,18 @@ type Service struct {
 	checks      chan struct{} // see parallelChecks
 	onTheirWay  sync.Map      // the keys of the files that this process takes in, see begin
 	leases      leases
+	notAnew     func(ctx context.Context, id string) (bool, error)
+	noLine      func(ctx context.Context, id string, from, to time.Time) (time.Duration, error)
+}
+
+// NotAnew is for builds that cannot begin a second time: no Mac gets one for which this says yes. It has to be
+// set before the first request.
+func (s *Service) NotAnew(used func(ctx context.Context, id string) (bool, error)) { s.notAnew = used }
+
+// NoLine is for phones, which run on when their machine has no line: how much of the time between two moments that was.
+// Who pays for a phone does not pay for it. It has to be set before the first request, too.
+func (s *Service) NoLine(lost func(ctx context.Context, id string, from, to time.Time) (time.Duration, error)) {
+	s.noLine = lost
 }
 
 // Options bundles dependencies for NewService.
@@ -1082,7 +1096,14 @@ var errNotDue = errors.New("builds: settlement not due")
 // takeBack records that workloads-svc took the build from its Mac, or got it back from
 // there: what that one did neither counts nor costs anything. A phone that ran is the exception.
 func (s *Service) takeBack(ctx context.Context, b *Build, givenBack int) (*Build, error) {
-	if b.endless() && b.StartedAt != nil {
+	lives := b.endless() && b.StartedAt != nil
+	if lives && s.notAnew != nil { // not when its machine never came: the next Mac makes the first one, like for a build
+		var err error
+		if lives, err = s.notAnew(ctx, b.ID); err != nil {
+			return nil, err
+		}
+	}
+	if lives {
 		// No other Mac can go on with a phone: it has ended, and the minutes that it ran are paid.
 		ended, err := s.applyStatus(ctx, b.ID, statusUpdate{
 			next: StatusCancelled, note: "the " + b.Host() + " of this phone stopped", exitCode: -1, withdraw: true,
