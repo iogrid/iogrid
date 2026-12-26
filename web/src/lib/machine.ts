@@ -1,4 +1,4 @@
-import { MAC_NEEDS, OWNER_MINUTE } from "@/content/products";
+import { MAC_NEEDS, OWNER_MINUTE, OWNER_PHONE } from "@/content/products";
 import { formatSince, protoTimestampToMillis } from "@/lib/format";
 import { schedulerStateShortName } from "@/lib/proto-enum";
 import type { GetCurrentStateResponse, MacSays, ProviderRef } from "@/lib/types";
@@ -195,7 +195,9 @@ export function machineNow(
       tone: checked ? "good" : "waits",
       ready: checked,
       can,
-      why: `Each minute that a customer pays for earns you ${OWNER_MINUTE}.`,
+      why: checked
+        ? `A build earns you ${OWNER_MINUTE} a minute. A phone earns you ${OWNER_PHONE}.`
+        : `A build earns you ${OWNER_MINUTE} a minute.`,
     };
   }
   const nothing = lends

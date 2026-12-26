@@ -149,6 +149,8 @@ func (h HTTP) list(w http.ResponseWriter, r *http.Request) {
 	}
 	// The phones are there without billing-svc as well. Then the page says nothing about credit.
 	if credit, err := h.Service.builds.Balance(r.Context(), workspace); err == nil {
+		// It sets the cost of each phone in all, too.
+		answer["new_phone"], answer["together"] = costs(all, h.Service.Platforms(workspace), credit, time.Now())
 		answer["credit"] = credit
 	}
 	writeJSON(w, http.StatusOK, answer)

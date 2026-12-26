@@ -155,10 +155,12 @@ func (d restartDispatcher) Cancel(ctx context.Context, id, reason string) error 
 
 func newRestartEnv(t *testing.T) *restartEnv {
 	clock := newClock(time.Date(2026, 6, 24, 14, 0, 0, 0, time.UTC))
+	ledger := credittest.New()
+	ledger.Clock(clock.Now)
 	return &restartEnv{
 		clock: clock, store: newRestartStore(t, clock.Now),
 		disp: workloadclient.NewInMemory(clock.Now), meter: metering.NewInMemory(), files: s3artifact.NewInMemory(),
-		credit: credittest.New(),
+		credit: ledger,
 		limits: builds.Limits{Source: 1 << 20, Result: 1 << 20},
 	}
 }

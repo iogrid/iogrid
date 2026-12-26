@@ -2,6 +2,7 @@ import {
   ALL_PRODUCTS,
   CLOSED,
   GRID_PRICE,
+  KEEPING_PRICE,
   OWNERS_ARE_PAID,
   PRODUCTS,
   TEST_NETWORK,
@@ -21,7 +22,8 @@ const TEXT = `# iogrid
 
 - Company: iogrid is a product of Manassa (Manassa Technologies LLC, Muscat, Oman).
 - Status: ${CLOSED} ${TEST_NETWORK} The website and the prices are public.
-- Price of a phone in the browser and of an iOS build, by invitation: ${PRODUCTS.phones.price}, from a balance filled in advance. 1 GRID costs ${GRID_PRICE}, through Ping. What is not open has no price.
+- Price of a phone in the browser, by invitation: ${PRODUCTS.phones.price}. A day is the 24 hours from the first paid minute of the phone. What is saved in it costs ${KEEPING_PRICE}, open or paused.
+- Price of an iOS build, by invitation: ${PRODUCTS.iosBuild.price}. You pay for both from a balance filled in advance: 1 GRID costs ${GRID_PRICE}, through Ping. What is not open has no price.
 - Transparency: a provider sees the category, the customer and the destination of what passes through the machine.
 - Source code: https://github.com/iogrid
 

@@ -92,6 +92,7 @@ func TestSubmit_NoCredit(t *testing.T) {
 }
 
 // The customer reads on the build what it costs; the name of his key is ours.
+// What is left, 70 GRID, is a phone that is never closed for 2 days at 24.2 GRID, and for 20 and 1160 minutes of the third.
 func TestCredit_OfTheCustomer(t *testing.T) {
 	ts, hooks := newTestServer(t)
 	hooks.credit.Grant("ws-pro", 100*credit.Grid)
@@ -99,7 +100,7 @@ func TestCredit_OfTheCustomer(t *testing.T) {
 	reserved := 100*credit.Grid - hooks.credit.Available("ws-pro")
 	resp := doReq(t, ts, http.MethodGet, "/v1/builds/credit", "api-key-pro", "", nil)
 	raw, err := io.ReadAll(resp.Body)
-	want := fmt.Sprintf(`{"balance":"100000000000","available":"%d","reserved":"%d","used":"0","frozen":false,"prices_per_minute":{"ios":"500000000","android":"500000000"}}`, 100*credit.Grid-reserved, reserved)
+	want := fmt.Sprintf(`{"balance":"100000000000","available":"%d","reserved":"%d","used":"0","frozen":false,"prices_per_minute":{"ios":"500000000","android":"500000000"},"minutes":{"phone":4060}}`, 100*credit.Grid-reserved, reserved)
 	if err != nil || resp.StatusCode != http.StatusOK || strings.TrimSpace(string(raw)) != want || resp.Header.Get("Cache-Control") != "no-store" || reserved == 0 {
 		t.Errorf("%d %s, %v; want %s", resp.StatusCode, raw, err, want)
 	}

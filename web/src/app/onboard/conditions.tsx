@@ -1,7 +1,7 @@
 import * as React from "react";
 import Link from "next/link";
 
-import { MAC_NEEDS, NO_LIMIT, OWNER_MINUTE, OWNER_SHARE, PRODUCTS } from "@/content/products";
+import { MAC_NEEDS, NO_LIMIT, OWNER_MINUTE, OWNER_PHONE, OWNER_SHARE } from "@/content/products";
 import type { SystemId } from "@/lib/pairing";
 
 type Row = [what: string, text: string];
@@ -19,7 +19,7 @@ const MAC: Row[] = [
   ],
   [
     "What you earn",
-    `${OWNER_MINUTE} a minute. A customer pays ${PRODUCTS.iosBuild.price}, and ${OWNER_SHARE} of it is yours. A phone counts from the moment its customer sees it: its start, a minute or two, earns nothing. GRID is on a test network and has no value today.`,
+    `A build brings you ${OWNER_MINUTE} a minute. A phone brings you ${OWNER_PHONE}. That is ${OWNER_SHARE} of what its customer pays for the minutes. A phone counts from the moment its customer sees it: its start, a minute or two, earns nothing. GRID is on a test network and has no value today.`,
   ],
   [
     "When it begins",

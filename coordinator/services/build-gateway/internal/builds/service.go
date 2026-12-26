@@ -27,6 +27,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/credit"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/metering"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/s3artifact"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/webhook"
@@ -154,6 +155,8 @@ type SubmitRequest struct {
 	Nonce string `json:",omitzero"`
 	// DemoID is Job.DemoID. No customer can set it.
 	DemoID string `json:",omitzero"`
+	// PhoneID is the phone of "My phones" that this opens, see credit.Order. No customer can set it.
+	PhoneID string `json:",omitzero"`
 	// WebhookURL and WebhookSecret are optional; if either is set the
 	// other must also be set (we'll refuse partial config).
 	WebhookURL    string `json:",omitzero"`
@@ -352,7 +355,7 @@ func (s *Service) Submit(ctx context.Context, workspaceID, userID, plan string, 
 		EnvVars:           req.EnvVars,
 		Status:            StatusAwaitingCredit,
 		SubmittedAt:       now,
-		Hold:              &Hold{Open: true, APIKey: req.APIKey, AskedAt: now},
+		Hold:              &Hold{Open: true, Hold: credit.Hold{PhoneID: req.PhoneID}, APIKey: req.APIKey, AskedAt: now},
 		Job: Job{Platform: platform, Source: req.Source, TimeoutSecs: req.TimeoutSecs, LeaseSecs: req.LeaseSecs, Nonce: req.Nonce,
 			ArtifactPaths: req.ArtifactPaths, ArtifactPathsOnFailure: req.ArtifactPathsOnFailure, Order: order},
 	}

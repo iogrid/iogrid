@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { OWNER_TERMS, OWNER_TERMS_VERSION } from "@/content/owner-terms";
-import { PRODUCTS } from "@/content/products";
+import { KEEPING_PRICE, KEPT_DAYS, PRODUCTS } from "@/content/products";
 import { MarketingShell } from "@/components/marketing/marketing-shell";
 import { PageHero } from "@/components/marketing/page-hero";
 
@@ -21,7 +21,7 @@ const CUSTOMER_TOS = [
   },
   {
     h: "C2. Billing",
-    body: `By invitation, a phone in the browser and an iOS build each cost ${PRODUCTS.phones.price}. We take it from a balance that you fill in advance, through Ping. The $GRID is on a test network and has no value.`,
+    body: `A phone in the browser, by invitation, costs ${PRODUCTS.phones.price}. A day is the 24 hours from the first minute that you pay for this phone. What is saved in a phone costs ${KEEPING_PRICE}, open or paused. An iOS build, by invitation, costs ${PRODUCTS.iosBuild.price}. We take all of it from a balance that you fill in advance, through Ping. With an empty balance the phone is paused, and what is saved in it stays for at least ${KEPT_DAYS} days. The $GRID is on a test network and has no value.`,
   },
   {
     h: "C3. Availability",
