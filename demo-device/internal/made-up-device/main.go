@@ -10,6 +10,8 @@
 //
 // With an .apk for its app it is a phone with Android: Back leads to `start`, and Home does nothing.
 //
+// A phone that stays goes on with the part that it showed at its last save (stay.go).
+//
 // A restart takes its time, as on a Mac: the old part goes on until the app is there again, and
 // what the visitor does meanwhile is done after it.
 //
@@ -106,6 +108,8 @@ type device struct {
 	did   int
 	types bool // the keyboard is there
 
+	stay    *stay            // nil when nothing of it is kept
+	saves   <-chan time.Time // something was done since the last save
 	opened  <-chan time.Time // the app starts again, and is there then
 	visitor row              // what he does, one after the other
 	between row              // what the two ways have to say
@@ -207,6 +211,10 @@ func run() error {
 	if err != nil {
 		return errors.New("DEMO_SECONDS is not a number")
 	}
+	address, phoneKey := os.Getenv("PHONE_DATA_URL"), os.Getenv("PHONE_KEY")
+	if err := os.Unsetenv("PHONE_KEY"); err != nil {
+		return err
+	}
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 	defer cancel()
 	ctx, cancelTime := context.WithTimeout(ctx, time.Duration(seconds+60)*time.Second)
@@ -221,6 +229,21 @@ func run() error {
 	}
 	defer func() { _ = d.conn.CloseNow() }()
 	log.Print("made-up device: connected")
+	if d.stay, err = stays(ctx, address, phoneKey); err != nil {
+		return err
+	}
+	if d.stay == nil {
+		return d.plays(ctx)
+	}
+	if d.parts[d.stay.data.Shows+" "+d.kind] != nil {
+		d.name = d.stay.data.Shows
+	}
+	// Whatever ends it, it is saved.
+	return errors.Join(d.plays(ctx), d.stay.end(context.WithoutCancel(ctx), d))
+}
+
+// plays until the visit is over.
+func (d *device) plays(ctx context.Context) error {
 	if err := errors.Join(d.hello(ctx), d.say(ctx, wire.State("running"))); err != nil {
 		return err
 	}
@@ -257,7 +280,15 @@ func run() error {
 			}
 			return err
 		case <-does:
-			err = d.visitor.do(ctx)
+			before := d.did
+			if err = d.visitor.do(ctx); d.stay != nil && d.did > before {
+				d.saves = time.After(saveAfter)
+			}
+		case <-d.saves:
+			d.saves = nil
+			if err := d.stay.save(ctx, d, time.Now().Add(5*time.Second)); err != nil {
+				log.Printf("made-up device: not saved: %v", err) // the next one, or the one at the end
+			}
 		case <-d.between.more:
 			err = d.between.do(ctx)
 		case <-d.opened:

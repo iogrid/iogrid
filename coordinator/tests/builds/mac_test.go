@@ -162,11 +162,20 @@ func (m *mac) start(t *testing.T) {
 	eventually(t, "iogridd to run", func() bool { return m.command("status").Run() == nil })
 }
 
-// switchOff ends everything on the Mac without a word.
+// switchOff ends everything on the Mac without a word, also in its virtual machines.
 func (m *mac) switchOff() {
 	_ = syscall.Kill(-m.cmd.Process.Pid, syscall.SIGKILL)
 	_ = m.cmd.Wait()
 	m.cmd = nil
+	// Tart, and what runs in a machine, are in groups of their own. All have the folder of this Mac in their environment.
+	all, _ := filepath.Glob("/proc/[0-9]*/environ")
+	for _, file := range all {
+		if env, err := os.ReadFile(file); err == nil && bytes.Contains(env, []byte(m.dir+"/")) {
+			if pid, err := strconv.Atoi(filepath.Base(filepath.Dir(file))); err == nil {
+				_ = syscall.Kill(pid, syscall.SIGKILL)
+			}
+		}
+	}
 }
 
 // call is a call with the credential of this Mac.
@@ -178,15 +187,17 @@ func (m *mac) call(t *testing.T, method, path, body string) (int, string) {
 // trust marks the Mac as trusted until the end of the test.
 func (m *mac) trust(t *testing.T) {
 	t.Helper()
-	set := func(trusted bool) {
-		code, body := call(t, http.DefaultClient, "PUT", m.w.providers.url()+"/internal/v1/providers/"+m.id+"/build-trust", m.w.serviceToken,
-			fmt.Sprintf(`{"trusted":%v,"by":"%s","reason":"test"}`, trusted, admin))
-		if code != 200 {
-			t.Fatalf("trust: %d %s", code, body)
-		}
+	m.trusted(t, true)
+	t.Cleanup(func() { m.trusted(t, false) })
+}
+
+func (m *mac) trusted(t *testing.T, is bool) {
+	t.Helper()
+	code, body := call(t, http.DefaultClient, "PUT", m.w.providers.url()+"/internal/v1/providers/"+m.id+"/build-trust", m.w.serviceToken,
+		fmt.Sprintf(`{"trusted":%v,"by":"%s","reason":"test"}`, is, admin))
+	if code != 200 {
+		t.Fatalf("trust: %d %s", code, body)
 	}
-	set(true)
-	t.Cleanup(func() { set(false) })
 }
 
 // ofABuild is a call that makes the virtual machine of a build. An image gets copies too, when

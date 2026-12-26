@@ -82,6 +82,7 @@ var parts = [][]struct {
 		{"AndroidTestsThatFail", androidTestsFail},
 		{"AndroidDemoInTheBrowser", androidDemo},
 		{"PhoneWhileBillingIsAway", phoneWhileBillingIsAway},
+		{"PhoneKeepsItsData", phoneKeepsItsData},
 	},
 	{
 		{"NoCredit", noCredit}, // before anybody gives the foreign workspace credit

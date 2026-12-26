@@ -113,10 +113,16 @@ func (w *world) visit(t *testing.T, reference string) *visit {
 	if code, body := w.ofVisitor(t, "", "", `{"reference":"`+reference+`"}`, &started); code != 201 {
 		t.Fatalf("start: %d %s", code, body)
 	}
+	return w.watch(t, started.ID, started.ViewerKey)
+}
+
+// watch connects a page to a phone with the key for it.
+func (w *world) watch(t *testing.T, id, key string) *visit {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	t.Cleanup(cancel)
-	v := &visit{t: t, ctx: ctx, ID: started.ID, ViewerKey: started.ViewerKey,
-		address: strings.Replace(w.front.build, "https://", "wss://", 1) + "/v1/demos/" + started.ID}
+	v := &visit{t: t, ctx: ctx, ID: id, ViewerKey: key,
+		address: strings.Replace(w.front.build, "https://", "wss://", 1) + "/v1/demos/" + id}
 	var err error
 	v.conn, _, err = websocket.Dial(ctx, v.address+"/view", &websocket.DialOptions{
 		HTTPClient: w.client, HTTPHeader: http.Header{"Origin": {website}}, Subprotocols: []string{"iogrid-demo.v1"}})

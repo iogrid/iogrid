@@ -1,13 +1,14 @@
 /**
  * Somebody who comes for the first time and has nothing but an app on his device: he signs in, makes a
- * phone with that app, gets tokens, uses it, and his balance goes down until nothing is left. With the
+ * phone with that app, gets tokens, uses it, closes it, finds it as he left it on another machine, and his
+ * balance goes down until nothing is left. With the
  * real services and a real browser. The Mac is this test (tests/demo/stage.ts), and an administrator's
  * grant stands for the purchase.
  *
  * It needs what services.ts needs, and scripts/with-s3.sh around it.
  */
 import { execFileSync } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -80,7 +81,11 @@ test("a new customer uses his own app on a phone until his tokens are used up", 
   // Only now is it known for whom the Mac of this test works. His workspace may not have iPhones.
   phones = await startPhones(
     { site: grid.webUrl, ledger: { BILLING_SVC_URL: grid.billing.url, IOGRID_SERVICE_TOKEN: grid.token, BUILD_GATEWAY_STATIC_WORKSPACE: workspace } },
-    { BUILD_GATEWAY_PHONES_IPHONE_WORKSPACES: randomUUID(), BUILD_GATEWAY_DEMO_DIRECT: "off" },
+    {
+      BUILD_GATEWAY_PHONES_IPHONE_WORKSPACES: randomUUID(),
+      BUILD_GATEWAY_PHONES_KEY: randomBytes(32).toString("hex"),
+      BUILD_GATEWAY_DEMO_DIRECT: "off",
+    },
   );
   await Promise.all([grid.web.stop(), grid.gateway.stop()]);
   await Promise.all([grid.web.start({ IOGRID_BUILD_URL: phones.outside }), grid.gateway.start({ BUILD_GATEWAY_URL: phones.builds.url })]);
@@ -109,45 +114,62 @@ test("a new customer uses his own app on a phone until his tokens are used up", 
   await expect(card.getByRole("link", { name: "Buy tokens to open it" })).toHaveAttribute("href", `/customer/billing?workspace=${workspace}`);
   await keep(page, "2-no-tokens");
 
-  // Enough for two minutes. The page sees it by itself.
+  // Enough for three minutes. The page sees it by itself.
   const grant = await fetch(`${grid.billing.url}/v1/credit/grants`, {
     method: "POST",
     headers: { Authorization: `Bearer ${grid.token}` },
-    body: JSON.stringify({ id: randomUUID(), workspace_id: workspace, amount: "1000000000", by: "a test", reason: "instead of a purchase" }),
+    body: JSON.stringify({ id: randomUUID(), workspace_id: workspace, amount: "1500000000", by: "a test", reason: "instead of a purchase" }),
   });
   expect(grant.ok, await grant.text()).toBe(true);
   const open = card.getByRole("button", { name: "Open", exact: true });
   await expect(open).toBeVisible({ timeout: 40_000 });
-  await expect(card).toContainText("0.5 GRID a minute while it is open. You have 1 GRID, enough for 2 minutes.");
+  await expect(card).toContainText("0.5 GRID a minute while it is open. You have 1.5 GRID, enough for 3 minutes.");
   await keep(page, "3-tokens");
 
   const [phone] = await Promise.all([page.waitForEvent("popup"), open.click()]);
   await expect(phone.getByRole("progressbar", { name: "Start of the phone" })).toBeVisible();
   await keep(phone, "4-waits");
   const mac = await phones.mac();
-  const screen = phone.getByRole("application", { name: "Screen of Shop" });
+  const screenOf = (of: Page) => of.getByRole("application", { name: "Screen of Shop" });
+  const screen = screenOf(phone);
   await expect(screen).toBeVisible({ timeout: 60_000 });
-  const bar = () =>
-    screen.evaluate((c: HTMLCanvasElement) => [...c.getContext("2d", { willReadFrequently: true })!.getImageData(8, 8, 1, 1).data].slice(0, 3));
+  const bar = (of: Page = phone) =>
+    screenOf(of).evaluate((c: HTMLCanvasElement) => [...c.getContext("2d", { willReadFrequently: true })!.getImageData(8, 8, 1, 1).data].slice(0, 3));
   const before = await bar();
   await screen.click();
   await expect.poll(async () => String(await bar()), "a tap changes the picture").not.toBe(String(before));
   await keep(phone, "5-open");
 
-  // The balance goes down while he looks at it.
+  // It is saved while he uses it, and once more when he pauses it. The balance has gone down.
+  const left = String(await bar());
   await expect(card.getByRole("status")).toHaveText(/^Open/);
-  await expect(card).toContainText("You have 0.5 GRID", { timeout: 90_000 });
-  await keep(page, "6-goes-down");
+  await expect(card).toContainText("What you do in it is saved every five minutes, and when you pause it. Saved last at ", { timeout: 40_000 });
+  await card.getByRole("button", { name: "Pause", exact: true }).click();
+  await expect(card).toContainText("It opens as you left it.", { timeout: 40_000 });
+  expect(await mac.ended, "it has saved, and the Mac is free again").toBe(0);
+  expect(mac.said()).toContain("a new phone");
+  await expect(card).toContainText(/You have (1|0\.5) GRID/, { timeout: 40_000 });
+  await keep(page, "6-saved");
+
+  // Another machine, and nobody has touched anything: he sees what he left.
+  const [again] = await Promise.all([page.waitForEvent("popup"), open.click()]);
+  const next = await phones.mac();
+  await expect(screenOf(again)).toBeVisible({ timeout: 60_000 });
+  await expect.poll(async () => String(await bar(again)), "it is as he left it").toBe(left);
+  expect(next.said()).toMatch(/goes on after [1-9][0-9]* events/);
+  await keep(again, "6-as-he-left-it");
 
   // Nothing left: the phone is paused, and the way goes on to buying.
-  await expect(card.getByRole("status")).toHaveText("Paused. Your tokens are used up.", { timeout: 150_000 });
-  if (!phone.isClosed()) {
-    await expect(phone.getByRole("heading", { name: "Your tokens are used up." })).toBeVisible();
-    await keep(phone, "7-used-up");
+  await expect(card.getByRole("status")).toHaveText("Paused. Your tokens are used up.", { timeout: 200_000 });
+  if (!again.isClosed()) {
+    await expect(again.getByRole("heading", { name: "Your tokens are used up." })).toBeVisible();
+    await expect(again.getByText(/^Saved at .*\. It opens as you left it\.$/)).toBeVisible({ timeout: 20_000 });
+    await keep(again, "7-used-up");
   }
+  await expect(card, "also what he did last").toContainText("It opens as you left it.");
   await expect(card.getByRole("link", { name: "Buy tokens to open it" })).toBeVisible();
   await keep(page, "8-used-up");
-  expect(await mac.ended, "the Mac is free again").toBe(0);
+  expect(await next.ended, "the Mac is free again").toBe(0);
 
   // The app stays with him, for the next phone too.
   await page.getByRole("button", { name: "New phone" }).click();
