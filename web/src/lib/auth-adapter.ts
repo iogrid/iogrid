@@ -4,7 +4,7 @@ import type { Adapter, AdapterUser } from "next-auth/adapters";
 import type { db as database } from "@/db/client";
 import { accounts, sessions, users, verificationTokens } from "@/db/schema";
 import { findByAddress } from "@/lib/find-by-address";
-import { signInAtIdentity } from "@/lib/identity";
+import { SignInRefused, signInAtIdentity } from "@/lib/identity";
 
 /**
  * The website's own tables for NextAuth, with three differences from the stock
@@ -48,7 +48,9 @@ export function signInAdapter(db: typeof database): Adapter {
       } catch (err) {
         // The link in the mail keeps working for the next attempt.
         await base.createVerificationToken!(link);
-        throw err;
+        // NextAuth would call every error of an adapter a fault. A no is asked for
+        // again in `lib/auth.ts`, before there is a session, and shown as a no.
+        if (!(err instanceof SignInRefused)) throw err;
       }
       return link;
     },

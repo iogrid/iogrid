@@ -149,7 +149,8 @@ controller is.
 `integration` build tag against a real Postgres (`scripts/go-integration.sh`).
 New ones are found automatically, and a skipped one fails the job. Only
 `coordinator/tests/builds`, the whole way of an iOS build, has its own workflow
-(`ios-builds-ci.yml`), because it also builds the daemon.
+(`ios-builds-ci.yml`), because it also builds the daemon. It runs in parts, all at once: a new
+case goes into the part that takes the least time.
 
 A separate `.github/workflows/k8s-validate.yml` provides the off-prod
 runtime-validation gate (it must be green in CI).

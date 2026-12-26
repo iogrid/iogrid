@@ -37,6 +37,8 @@ COPY --from=build /app/.next/static ./.next/static
 COPY --from=build /app/settings-from-files.cjs ./
 # Gives every request a size and a time, below the app.
 COPY --from=build /app/request-size.cjs /app/larger-bodies.cjs ./
+# For the operator: makes a ready sign-in link (docs/RUNBOOKS.md, "Closed website").
+COPY --from=build /app/sign-in-link.cjs ./
 
 USER iogrid
 EXPOSE 3000

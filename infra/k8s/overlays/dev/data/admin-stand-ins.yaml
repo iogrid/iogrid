@@ -30,6 +30,14 @@ stringData:
   username: dev
   password: dev
   from_address: noreply@iogrid.local
+  # The same for billing-svc and web, by the names of their settings.
+  SMTP_HOST: smtp.invalid
+  SMTP_PORT: "1025"
+  SMTP_USERNAME: dev
+  SMTP_PASSWORD: dev
+  SMTP_FROM: noreply@iogrid.local
+  EMAIL_SERVER_USER: dev
+  EMAIL_SERVER_PASSWORD: dev
 ---
 # Without a database web and admin never get ready.
 apiVersion: v1

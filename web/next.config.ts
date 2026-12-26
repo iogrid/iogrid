@@ -21,6 +21,8 @@ const nextConfig: NextConfig = {
   // See: src/middleware.ts and src/i18n/config.ts.
   output: "standalone",
   outputFileTracingRoot: __dirname,
+  // Stays a package of its own in the image, for sign-in-link.cjs.
+  serverExternalPackages: ["postgres"],
   // The Solana wallet-adapter family ships ESM-only modules that
   // depend on each other through bare `*.mjs` entrypoints. Next.js 15
   // transpiles them when listed here, otherwise the standalone build

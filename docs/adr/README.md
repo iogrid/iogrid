@@ -21,3 +21,4 @@
 - [0006 — Trying an app in the browser: a relay of its own, a link that is a capability](./0006-demo-in-the-browser.md)
 - [0007 — Android: a Linux machine per order, and the same order, queue, bill and link](./0007-android-builds-and-demos.md)
 - [0009 — Providers earn: a share of every charged build, paid by a service that can do nothing else](./0009-providers-earn.md)
+- [0010 — While ioGrid is closed, identity-svc lets in the people on a list](./0010-invited-only.md)

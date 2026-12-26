@@ -59,6 +59,9 @@ func (s *Service) SignInUser(ctx context.Context, in SignIn) (*store.User, bool,
 	}
 	var found signedIn
 	err := s.Store.WithTx(ctx, func(tx pgx.Tx) (err error) {
+		if err := s.mayEnter(ctx, tx, in.Email); err != nil {
+			return err
+		}
 		if found, err = s.userForSignIn(ctx, tx, in); err != nil {
 			return err
 		}
