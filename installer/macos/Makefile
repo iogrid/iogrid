@@ -80,7 +80,9 @@ package:
 	sed -e 's/__VERSION__/$(VERSION)/g' distribution.xml > build/distribution.xml
 	productbuild --distribution build/distribution.xml --resources Resources \
 		--package-path build $(PKG)
-	python3 order.py $(PKG) $(SCRIPTS) Resources build/distribution.xml | tee $(PKG).order
+	# No pipe: make would not notice that the first part of it has failed.
+	python3 order.py $(PKG) $(SCRIPTS) Resources build/distribution.xml > $(PKG).order
+	cat $(PKG).order
 
 clean:
 	rm -rf build dist statusbar/.build
