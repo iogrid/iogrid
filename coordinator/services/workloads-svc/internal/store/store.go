@@ -10,6 +10,7 @@ package store
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"slices"
 	"sort"
 	"strconv"
@@ -454,6 +455,12 @@ type Store interface {
 	// ListLiveBuilds returns every build that is not terminal, in the order
 	// of the queue: what the dispatcher has to look after (#843).
 	ListLiveBuilds(ctx context.Context) ([]*Workload, error)
+	// Watch is for the question of a Mac that waits: the channel says that a build has come into the
+	// queue, or that something has changed about a build of this Mac, whichever pod has done it. It
+	// says no more than that somebody has to look again. The second value ends it.
+	Watch(providerID string) (<-chan struct{}, func())
+	// Listen hears what the other pods say for Watch, until ctx ends.
+	Listen(ctx context.Context, log *slog.Logger)
 
 	AppendEvent(ctx context.Context, e Event) error
 	SubscribeWorkloadEvents(workloadID string) (<-chan Event, func())
@@ -467,6 +474,7 @@ type memStore struct {
 	assignments map[string]*Assignment
 	macs        map[string]Mac
 	events      []Event
+	watchers    watchers
 
 	subsMu sync.Mutex
 	subs   map[string][]chan Event
@@ -498,6 +506,7 @@ func (m *memStore) CreateWorkload(_ context.Context, w *Workload) error {
 	}
 	cp := *w
 	m.workloads[w.ID] = &cp
+	m.tell(concerned(w, nil))
 	return nil
 }
 
@@ -787,6 +796,7 @@ func (m *memStore) SwitchOff(_ context.Context, providerID, ownerUserID string, 
 	}
 	mac.switchOff(platforms)
 	m.macs[providerID] = mac
+	m.tell([]string{providerID})
 	return nil
 }
 
@@ -842,6 +852,7 @@ func (m *memStore) UpdateAttempt(_ context.Context, workloadID, attemptID string
 		cp := *next
 		m.assignments[next.ID] = &cp
 	}
+	m.tell(concerned(&wc, next))
 	return nil
 }
 

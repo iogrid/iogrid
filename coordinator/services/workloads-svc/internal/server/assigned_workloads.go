@@ -2,6 +2,7 @@ package server
 
 import (
 	"cmp"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -125,15 +126,11 @@ func shortened(s string, limit int) string {
 func assignedWorkloadsHandler(deps Deps) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		m := macFromQuery(chi.URLParam(r, "providerID"), r.URL.Query())
-		known, err := deps.Store.Mac(r.Context(), m.ProviderID)
-		if err != nil && !errors.Is(err, store.ErrNotFound) {
-			fault.Text(w, r, http.StatusInternalServerError, fmt.Errorf("poll of %s: %w", m.ProviderID, err))
-			return
-		}
-		known.OffDone = max(known.OffDone, m.OffDone)
-		order, off := known.Off()
-		m.Renews = m.Renews || order > 0
-		active, handovers, err := deps.Dispatcher.Poll(r.Context(), m)
+		until, stop := sharedserver.UntilStop(r.Context())
+		defer stop()
+		until, cancel := context.WithTimeout(until, deps.PollWait)
+		defer cancel()
+		active, handovers, off, err := deps.Dispatcher.Ask(r.Context(), until, m)
 		if err != nil {
 			fault.Text(w, r, http.StatusInternalServerError, fmt.Errorf("poll of %s: %w", m.ProviderID, err))
 			return
@@ -148,8 +145,8 @@ func assignedWorkloadsHandler(deps Deps) http.HandlerFunc {
 		if m.Protocol >= 2 {
 			body["active"] = append([]string{}, active...)
 		}
-		if order > 0 {
-			body["switch_off"] = map[string]any{"order": order, "platforms": off}
+		if off.Order > 0 {
+			body["switch_off"] = map[string]any{"order": off.Order, "platforms": off.Platforms}
 		}
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Cache-Control", "no-store") // it may hold secrets

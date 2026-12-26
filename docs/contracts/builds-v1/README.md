@@ -59,6 +59,9 @@ in events and in the daemon, and `android_build` in the table of `workloads-svc`
 
 `max_builds`, `cannot_build`, `cannot_start`, `cannot_fetch`, `protocol` stay, and count for both platforms together.
 
+The answer may take up to 10 seconds when there is nothing new for this provider, and comes at once when there is (ADR 0003, section 3). A provider gives
+an answer 15 seconds.
+
 An Android order goes to a provider only when **all** of these hold (section `choices`): `android` is in `platforms`; `runner` is not `native`; the
 provider is trusted, or the order has `any_owner`; `images` has its image and `cannot_start` has not; `cannot_build` is empty; its `memory_mib`
 is not more than the poll's; there is room in `max_builds`. An iPhone order needs 8192, and a poll with `memory_mib` that says less gets none. The memory of
