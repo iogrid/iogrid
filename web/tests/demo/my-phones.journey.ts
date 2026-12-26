@@ -682,8 +682,7 @@ for (const [on, width, height] of [["computer", 1280, 800], ["mobile", 390, 844]
     };
     /** The second press on what stands there then. Nobody can say where that is with other words, or larger letters. */
     const twice = async (first: Locator, then: Locator) => {
-      await first.scrollIntoViewIfNeeded();
-      await tap(first);
+      await (on === "computer" ? first.click() : first.tap()); // as soon as it stands still
       await sleep(QUICK);
       await tap(then);
       await sleep(400);
