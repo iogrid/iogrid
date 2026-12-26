@@ -612,7 +612,7 @@ kubectl -n iogrid patch deploy/web --patch-file /dev/shm/sign-in.yaml && kubectl
 
 - **Who somebody is.** The number that Google or Apple has for the person (`sub`), not the address, which may change. Somebody new with an address that Google or Apple calls verified gets the user who has already proven that address here. A second account of the same provider with an address of the first is refused: the page says to use another way.
 - **Which accounts at Google.** Those whose mailbox Google runs: gmail.com, googlemail.com, or a company's (`hd` in the token). Of any other address Google knows who had it on the day the account was made, so the page asks that person to sign in with a mail ([ADR 0010](adr/0010-invited-only.md#whose-address-it-is-at-google-and-apple)).
-- **An account that somebody removes** on `/account/identifiers` stays removed: the next sign-in with it is refused, on the website and in the iPhone app. He cannot take that back himself. When he asks for it, in the database `identity`: `DELETE FROM removed_sign_ins WHERE user_id = '…'`, and then he signs in with it once.
+- **An account that somebody removes** on `/you` stays removed: the next sign-in with it is refused, on the website and in the iPhone app. He cannot take that back himself. When he asks for it, in the database `identity`: `DELETE FROM removed_sign_ins WHERE user_id = '…'`, and then he signs in with it once.
 - **The wallet for the earnings** can be changed in the first five minutes after a sign-in with a code or a link, not after one with Google or Apple. The page says so and offers it.
 - **Closed website.** Only an [invited](#closed-website) address signs in, also here.
 - **"Hide My Email".** Apple then gives us an address at `privaterelay.appleid.com`. While ioGrid is closed the page asks for the invited address instead. When it is open such a person has an account, but our mails reach nobody there until the address that we send from is registered: Apple Developer, Services, Sign in with Apple for Email Communication.
@@ -1092,7 +1092,7 @@ The count lives in the pod. After a rollout of one of the five receivers it says
 
 | Caller and receiver | One call on purpose |
 |---|---|
-| `web` to `identity-svc` and `gateway-bff`; `gateway-bff` to `identity-svc` | Sign in at the website and open `/account/identifiers` |
+| `web` to `identity-svc` and `gateway-bff`; `gateway-bff` to `identity-svc` | Sign in at the website and open `/you` |
 | `admin` to `identity-svc` | Ask for a sign-in link at `admin`, for any address |
 | `admin` to `gateway-bff`; `gateway-bff` to `billing-svc` | Open `/credit` in `admin`. Refunds, grants, a freeze and the keys of customers go the same way with the same token |
 | `build-gateway` to `workloads-svc` and back; `build-gateway` to `billing-svc` | One iOS build. The last call reserves its credit, so without it there is no order |
