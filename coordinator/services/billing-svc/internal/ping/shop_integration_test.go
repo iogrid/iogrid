@@ -290,6 +290,58 @@ func TestABuyerIsBack(t *testing.T) {
 	}
 }
 
+// A buyer gives up an order: nobody can pay it any more by mistake, and money that comes in all
+// the same is his.
+func TestABuyerGivesUp(t *testing.T) {
+	m := open(t)
+	cancel := func(workspace, id uuid.UUID, want bool) {
+		t.Helper()
+		if got, err := m.shop.Cancel(t.Context(), workspace, id); got != want || err != nil {
+			t.Errorf("canceled: %v, %v, want %v", got, err, want)
+		}
+	}
+	top, pay := m.buy(10)
+	cancel(uuid.New(), top.ID, false)
+	cancel(m.ws, uuid.New(), false)
+	if m.gateway.Get(pay).Status != "open" {
+		t.Error("somebody else has given up the order")
+	}
+
+	// Ping is away: the order stays what it is, and he can try again.
+	m.gateway.Instead(func(w http.ResponseWriter, _ *http.Request) bool { w.WriteHeader(http.StatusBadGateway); return true })
+	if got, err := m.shop.Cancel(t.Context(), m.ws, top.ID); got || err == nil {
+		t.Errorf("without Ping: %v, %v", got, err)
+	}
+	m.gateway.Instead(nil)
+	m.state("waiting")
+
+	cancel(m.ws, top.ID, true)
+	cancel(m.ws, top.ID, true) // the button pressed twice
+	if m.gateway.Get(pay).Status != "canceled" {
+		t.Error("the order is still open at Ping")
+	}
+	m.state("given_up")
+	m.credit(0)
+	m.must(m.send(m.gateway.Pay(pay)))
+	m.state("added")
+	m.credit(10 * unit)
+	cancel(m.ws, top.ID, false)
+
+	// Somebody is just paying: the order goes on.
+	top, pay = m.buy(20)
+	m.gateway.Change(pay, func(p *pingtest.Payment) { p.Status = "processing" })
+	cancel(m.ws, top.ID, false)
+	m.state("checking")
+	top, pay = m.buy(30)
+	m.gateway.Pay(pay)
+	cancel(m.ws, top.ID, false)
+	m.state("added")
+	m.credit(40 * unit)
+	if n := m.alarms("ping_answer"); n != 0 {
+		t.Errorf("%d alarms about orders that went well", n)
+	}
+}
+
 // What stands in a message is no money. Only what Ping says when we ask counts.
 func TestAMessageAloneIsNoCredit(t *testing.T) {
 	m := open(t)

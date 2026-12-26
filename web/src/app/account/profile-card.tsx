@@ -48,7 +48,7 @@ export function ProfileCard({
         </div>
         <Button
           variant="outline"
-          onClick={() => signOut({ callbackUrl: "/" })}
+          onClick={() => signOut({ callbackUrl: "/signed-out" })}
           aria-label="Sign out"
         >
           Sign out

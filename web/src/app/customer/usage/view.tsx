@@ -81,25 +81,24 @@ export function UsageView() {
     <div className="space-y-6">
       <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
         <StatsCard
-          label="Bytes (last 30 days)"
+          label="Data (last 30 days)"
           value={formatBytes(totalBytes)}
         />
         <StatsCard
-          label="Build minutes (last 30 days)"
+          label="Minutes (last 30 days)"
           value={formatMinutes(totalMinutes)}
-          hint="Builds and phones in the browser. What they cost stands on the Billing page."
+          hint="Phones in the browser and builds. What they cost stands on the Billing page."
         />
         {totalCost > 0 ? (
           <StatsCard
-            label="Cost without builds (last 30 days)"
+            label="Cost of data (last 30 days)"
             value={formatMoney(totalCost / 1_000_000)}
           />
         ) : null}
-        <StatsCard label="Records" value={visible.length} />
       </div>
 
       <div className="flex items-center gap-2 text-sm">
-        <label htmlFor="usage-type">Workload type:</label>
+        <label htmlFor="usage-type">Show:</label>
         <select
           id="usage-type"
           value={selectedType}
@@ -109,11 +108,11 @@ export function UsageView() {
           className="h-8 rounded-md border border-border-strong bg-transparent px-2 text-sm dark:border-border-strong"
         >
           <option value="all">All</option>
-          <option value="WORKLOAD_TYPE_BANDWIDTH">Bandwidth</option>
-          <option value="WORKLOAD_TYPE_DOCKER">Docker</option>
+          <option value="WORKLOAD_TYPE_BANDWIDTH">Residential proxy</option>
+          <option value="WORKLOAD_TYPE_DOCKER">Containers</option>
           <option value="WORKLOAD_TYPE_GPU">GPU</option>
-          <option value="WORKLOAD_TYPE_IOS_BUILD">iOS build</option>
-          <option value="WORKLOAD_TYPE_ANDROID_BUILD">Android build</option>
+          <option value="WORKLOAD_TYPE_IOS_BUILD">iPhone</option>
+          <option value="WORKLOAD_TYPE_ANDROID_BUILD">Android</option>
         </select>
       </div>
 
@@ -123,7 +122,7 @@ export function UsageView() {
         </div>
       ) : chartPoints.length === 0 ? (
         <div className="rounded-md border border-dashed border-border-strong p-8 text-center text-sm text-muted-foreground dark:border-border-strong">
-          No usage in this window.
+          Nothing was used in the last 30 days.
         </div>
       ) : (
         <EarningsChart
