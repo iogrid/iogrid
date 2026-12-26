@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -207,21 +208,70 @@ func move(from, to string) error {
 
 // The end of a visit, and a save in it.
 
-// toLeave is for an app that has left the glass to write down what it has, and toGoOff for iOS to end. It needs 4 s. Others in tests.
-var toLeave, toGoOff = 1500 * time.Millisecond, 20 * time.Second
+// toRest is for an app that leaves the glass, toListen for iOS's log to begin, and toGoOff for iOS to end. That needs 4 s. Others in tests.
+var toRest, toListen, toGoOff = time.Minute, 10 * time.Second, 20 * time.Second
 
 // toWriteDown is for its keeper of settings while the phone is used, where nobody notices, and atTheEnd when the phone ends. On a real Mac it
 // needed 1.5 s at most, but one that iOS had started only 5 s before was still there after 2 s. Others in tests.
 var toWriteDown, atTheEnd = 5 * time.Second, 30 * time.Second
 
-// off ends the phone so that its data can be taken: first the app leaves the glass, as when somebody lays his phone away, and then iOS
-// ends in order. That alone does not write down what an app has set in the last seconds, so its keeper of settings ends before, and before
-// that the app, which could set more. If iOS does not end, all of it stands still for good, as that of a phone whose battery has died.
-func (p *phone) off(ctx context.Context) error {
-	if _, err := p.open(ctx, 10*time.Second, p.udid, safari); err != nil {
-		p.keeps.log("the app does not leave the glass: %v", err)
+// resting is what iOS writes into its log when it puts an app to rest.
+const resting = `process == "runningboardd" AND eventMessage ENDSWITH "Suspending task."`
+
+// leaves takes the app off the glass, as when somebody lays his phone away: many apps write only then what was done last. It returns when iOS
+// has put the app to rest, for before that it may still write. On a busy Mac iOS told an app that it has left only 5 s after the other
+// program was there, and one that asks iOS for more time gets up to half a minute. app is its process. One that has ended writes nothing.
+func (p *phone) leaves(ctx context.Context, app int) error {
+	if !alive(app) {
+		return nil
 	}
-	wait(ctx, toLeave)
+	var all sync.WaitGroup
+	defer all.Wait()
+	ctx, cancel := context.WithTimeout(ctx, toRest)
+	defer cancel()
+	from, listens, rests := time.Now(), make(chan struct{}), make(chan struct{})
+	all.Go(func() {
+		begun, over := sync.OnceFunc(func() { close(listens) }), sync.OnceFunc(func() { close(rests) })
+		err := p.hears(ctx, resting, func(message string) {
+			begun()
+			if strings.Contains(message, fmt.Sprintf(">:%d] ", app)) {
+				over()
+			}
+		})
+		if ctx.Err() == nil {
+			p.keeps.log("iOS does not say when the app is at rest: %v", err)
+		}
+	})
+	select {
+	case <-listens:
+	case <-time.After(toListen):
+	case <-ctx.Done():
+	}
+	_, err := p.open(ctx, toRest, p.udid, safari)
+	for err != nil && ctx.Err() == nil && alive(app) {
+		wait(ctx, time.Second)
+		_, err = p.open(ctx, toRest, p.udid, safari)
+	}
+	for alive(app) {
+		select {
+		case <-rests:
+			p.keeps.log("the app is at rest after %.1f s", time.Since(from).Seconds())
+			return nil
+		case <-ctx.Done():
+			return fmt.Errorf("iOS has not put it to rest in %.0f s: %w", time.Since(from).Seconds(), cmp.Or(err, ctx.Err()))
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+	return nil
+}
+
+// off ends the phone so that its data can be taken: first the app leaves the glass, and then iOS ends in order. On a busy Mac that was off
+// before it had written down what the app had set 5 s earlier. So its keeper of settings ends before, and we wait for that; and before it
+// the app, which could set more. If iOS does not end, all of it stands still for good, as that of a phone whose battery has died.
+func (p *phone) off(ctx context.Context, app int) error {
+	if err := p.leaves(ctx, app); err != nil {
+		p.keeps.log("what the app writes when it leaves the glass may not be in this save: %v", err)
+	}
 	p.end(ctx)
 	p.writesDown(ctx, atTheEnd)
 	_, err := simctl(ctx, toGoOff, "shutdown", p.udid)

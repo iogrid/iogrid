@@ -159,7 +159,7 @@ func (r *robot) comesBack(ctx context.Context) (fetched bool, err error) {
 	}
 	// The apps in the data begin with Android, so both keys have to be worth nothing before that.
 	select {
-	case <-r.spent:
+	case <-r.line.Spent():
 	case <-ctx.Done():
 		return false, ctx.Err()
 	}
@@ -180,7 +180,7 @@ func (r *robot) comesBack(ctx context.Context) (fetched bool, err error) {
 // it still has in its memory when it ends. When it does not end by itself the data is that of a phone whose battery has died.
 func (r *robot) off(ctx context.Context) error {
 	if err := r.phone.Leave(ctx); err != nil {
-		r.log("the app does not leave the glass: %v", err)
+		r.log("what the app writes when it leaves the glass may not be in this save: %v", err)
 	}
 	err := r.phone.Stop(ctx, true)
 	if err == nil {

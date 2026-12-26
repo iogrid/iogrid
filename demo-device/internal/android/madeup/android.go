@@ -115,6 +115,35 @@ func opens(app string) error {
 	return errors.Join(note("the app: sign-in %s %s, typed %q", says, asks(signIn), asks("files of "+app+"/files/typed")), say("files of "+app+"/cache/picture", "made again"))
 }
 
+// leaves: an app that is not on the glass any more writes down what it has a moment later, and then Android says that it has stopped.
+func leaves() (stopped bool) {
+	at, err := strconv.ParseInt(asks("left at"), 10, 64)
+	if err != nil {
+		return true
+	}
+	if long, _ := time.ParseDuration(cmp.Or(asks("leaves"), "50ms")); time.Since(time.UnixMilli(at)) < long {
+		return false
+	}
+	_ = errors.Join(opens("org.iogrid.phone"), say("left at", ""))
+	return true
+}
+
+// itsActivities is Android's list of what is open, as grep leaves it.
+func itsActivities() {
+	home, app := "STOPPED", "RESUMED"
+	if asks("front") == "org.iogrid.phone/org.iogrid.phone.Home" {
+		home, app = "RESUMED", "PAUSED"
+		if leaves() {
+			app = "STOPPED"
+		}
+	}
+	const one = "    * Hist  #0: ActivityRecord{4c077b8 u0 %s t11}\n      state=%s delayedResume=false finishing=false\n"
+	fmt.Printf(one, "org.iogrid.phone/.Home", home)
+	if runs := asks("runs"); runs != "" {
+		fmt.Printf(one, runs+"/.Main", app)
+	}
+}
+
 // shell does the few things that this program asks of Android's shell. root: they come from docker exec.
 func shell(script string, root bool) error {
 	if root && asks("off") == "" && asks("rest") == "stays" {
@@ -175,6 +204,10 @@ func shell(script string, root bool) error {
 			fmt.Println("    signatures=PackageSignatures{8d1c0ae version:3, signatures:[a11ad401], past signatures:[]}")
 		case strings.HasPrefix(what, "dumpsys package "):
 			fmt.Printf("    signatures=PackageSignatures{1f2e3d4 version:2, %s}\n", asks("keys of "+words[2]))
+		case what == "dumpsys activity activities":
+			if asks("activities") != "no" {
+				itsActivities()
+			}
 		case what == "dumpsys statusbar":
 			fmt.Printf("  mDisplayId=0\n    mDisabled1=0x%s\n    mDisabled2=0x0\n", asks("bar"))
 		case strings.HasPrefix(what, "wm user-rotation"):
@@ -224,10 +257,11 @@ func start(activity string) error {
 		}
 	}
 	front := say("front", name+"/"+class)
+	leaves() // the one before, if it had the time
 	if name == "org.iogrid.phone" {
-		return errors.Join(front, opens(name)) // over the app, which runs on
+		return errors.Join(front, say("left at", strconv.FormatInt(time.Now().UnixMilli(), 10))) // over the app, which runs on
 	}
-	return errors.Join(front, opens(name), say("runs", name))
+	return errors.Join(front, say("left at", ""), opens(name), say("runs", name))
 }
 
 func names(which string) (all []string) {
@@ -387,6 +421,7 @@ func eye() error {
 					name := "files of " + keeper + "/files/touches"
 					n, _ := strconv.Atoi(asks(name))
 					_ = say(name, strconv.Itoa(n+1))
+					_ = say("keeper", fmt.Sprintf("%s\ntouch %d\n", asks("keeper"), n+1))
 				}
 			case "key":
 				now.number++

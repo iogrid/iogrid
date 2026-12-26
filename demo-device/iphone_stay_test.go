@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -33,11 +34,15 @@ type visitOnMac struct {
 // newIPhones is the service, with short times for iPhones, too.
 func newIPhones(t *testing.T) *depot.Service {
 	quickly(t)
-	leave, short, long, down, end := toLeave, shortStand, longStand, toWriteDown, atTheEnd
-	toLeave = 0
-	t.Cleanup(func() { toLeave, shortStand, longStand, toWriteDown, atTheEnd = leave, short, long, down, end })
+	rest, listen, short, long, down, end := toRest, toListen, shortStand, longStand, toWriteDown, atTheEnd
+	toRest = 5 * time.Second
+	t.Cleanup(func() {
+		toRest, toListen, shortStand, longStand, toWriteDown, atTheEnd = rest, listen, short, long, down, end
+	})
 	t.Setenv("STAND_IN_GROUPS", "group.shop")
-	return newPhones(t)
+	service := newPhones(t)
+	service.Ends = 30 // a build host can stand still for some seconds
+	return service
 }
 
 func opensIPhone(t *testing.T, service *depot.Service, before ...func(*visitOnMac)) *visitOnMac {
@@ -59,7 +64,7 @@ func opensIPhone(t *testing.T, service *depot.Service, before ...func(*visitOnMa
 		does(o)
 	}
 	s := settings{url: "ws" + strings.TrimPrefix(o.relay.URL, "http"), key: key, app: "app.zip", sources: "swift",
-		work: t.TempDir(), reports: filepath.Join(o.folder, "build"), again: 2 * time.Second}
+		work: t.TempDir(), reports: filepath.Join(o.folder, "build"), first: 2 * time.Second}
 	stopped, stop := context.WithCancel(context.Background())
 	var err error
 	s.kept, err = newStay(address, phoneKey, s.work, stopped.Done())
@@ -184,6 +189,9 @@ func TestIPhoneStays(t *testing.T) {
 		t.Errorf("%d versions", n)
 	}
 	for _, o := range []*visitOnMac{first, second} {
+		if said := o.log.String(); strings.Contains(said, "may not be in this save") || !strings.Contains(said, "the app is at rest after 0.") {
+			t.Error("the end was not in order, or nothing says when the app was at rest")
+		}
 		for _, secret := range []string{"THE KEY", "typed at last", was.id, was.keys, "openings/"} {
 			if strings.Contains(o.log.String(), secret) || secret == "THE KEY" && strings.Contains(strings.Join(o.calls(), "\n"), secret) {
 				t.Errorf("%q is where it should not be", secret)
@@ -308,7 +316,9 @@ func TestIPhoneInUse(t *testing.T) {
 	if a, b := number(all, "home/Documents/count"), number(all, "group-1/count"); a != b && a != b+1 {
 		t.Errorf("the save at once is not of one moment: %d in the app's folder and %d in the shared one", a, b)
 	}
-	if slices.ContainsFunc(all, func(one string) bool { return strings.HasPrefix(one, "home/Documents/left") }) {
+	if slices.ContainsFunc(all, func(one string) bool {
+		return strings.HasPrefix(one, "home/Documents/left") || strings.HasPrefix(one, "home/Documents/asked")
+	}) {
 		t.Error("the save at once has waited for the app")
 	}
 	t.Setenv("STAND_IN_BUSY", "")
@@ -317,6 +327,145 @@ func TestIPhoneInUse(t *testing.T) {
 		t.Errorf("after the stop signal: %s", is.all)
 	}
 	next.end()
+}
+
+// An app that needs its time on leaving gets it, and one that ends then is not waited for.
+func TestIPhoneLeaves(t *testing.T) {
+	const missing = "what the app writes when it leaves the glass may not be in this save: "
+	for name, one := range map[string]struct {
+		env  [2]string
+		want string // what the app finds the next time
+		said string // in the log
+	}{
+		"slow":         {[2]string{"STAND_IN_LEAVES", "700ms"}, "it has left", "the app is at rest after 1."},
+		"ends then":    {[2]string{"STAND_IN_SAFARI", "app ends"}, "it has left", ""},
+		"never":        {[2]string{"STAND_IN_LEAVES", "1m"}, "NOTHING", missing + "iOS has not put it to rest in 2 s"},
+		"no Safari":    {[2]string{"STAND_IN_SAFARI", "no"}, "NOTHING", missing + "iOS has not put it to rest in 2 s: xcrun simctl launch: "},
+		"Safari later": {[2]string{"STAND_IN_SAFARI", "later"}, "it has left", "the app is at rest after 1."},
+		"no log":       {[2]string{"STAND_IN_LOG", "no"}, "it has left", "iOS does not say when the app is at rest: "},
+	} {
+		t.Run(name, func(t *testing.T) {
+			service, missed := newIPhones(t), one.want == "NOTHING" || name == "no log"
+			if missed {
+				toRest = 2 * time.Second
+			}
+			toListen = 500 * time.Millisecond
+			t.Setenv(one.env[0], one.env[1])
+			o := opensIPhone(t, service).opened()
+			was, from := o.app(), time.Now()
+			o.ends(`{"last_save":1}`)
+			if long := time.Since(from); long > 4*time.Second {
+				t.Errorf("the end needs %v", long)
+			}
+			if said := o.log.String(); !strings.Contains(said, one.said) || strings.Contains(said, missing) != missed {
+				t.Errorf("it does not say %q", one.said)
+			}
+			t.Setenv(one.env[0], "")
+			next := opensIPhone(t, service).opened()
+			if is := next.same(was); is.left != one.want {
+				t.Errorf("on leaving the app wrote %q and not %q", is.left, one.want)
+			}
+			next.end()
+		})
+	}
+}
+
+// What he touches and then closes the phone gets a moment to reach the app, and only that.
+func TestLastTouchArrives(t *testing.T) {
+	service := newIPhones(t)
+	toArrive = time.Second // newPhones takes it back
+	o := opensIPhone(t, service).opened()
+	before := o.times("xcrun simctl launch SEVENTEEN " + safari)
+	from := time.Now()
+	o.send(`{"t":"touch","phase":"down","x":0.5,"y":0.25,"id":0}`)
+	o.has("screen: touch down")
+	over := make(chan error, 1)
+	go func() { over <- o.end() }()
+	for o.times("xcrun simctl launch SEVENTEEN "+safari) == before && time.Since(from) < 10*time.Second {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if long := time.Since(from); long < time.Second {
+		t.Errorf("the app is taken off the glass %v after the touch", long)
+	}
+	must(t, <-over)
+	toArrive = time.Hour // nobody has touched the next one
+	next := opensIPhone(t, service).opened()
+	next.ends(`{"last_save":1}`)
+}
+
+// The line to the relay breaks beside the data, which has a way of its own to the service: while a save goes out, after the relay has said that
+// the visit is over, and so that the relay can say it only when this side comes back. Each time the phone is saved, and once in order.
+func TestIPhoneLineBreaks(t *testing.T) {
+	service := newIPhones(t)
+	service.Every = 1
+	service.Fails("PUT /data", depot.Fault{After: time.Second})
+	o := opensIPhone(t, service).opened()
+	was := o.app()
+	o.send(`{"t":"touch","phase":"down","x":0.5,"y":0.25,"id":0}`)
+	const packs = "the phone stood still for "
+	for end := time.Now().Add(10 * time.Second); !strings.Contains(o.log.String(), packs) && time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+	}
+	time.Sleep(200 * time.Millisecond) // it goes out now, and the service takes a second for it
+	_ = o.conn.CloseNow()
+	if n := len(service.Versions()); n != 0 || !strings.Contains(o.log.String(), packs) {
+		t.Errorf("no save is on its way: %d versions", n)
+	}
+	o.opened() // it comes back, with the phone as it is
+	for end := time.Now().Add(10 * time.Second); len(service.Versions()) == 0 && time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+	}
+	if n := len(service.Versions()); n != 1 || o.times("xcrun simctl shutdown") != 0 || o.times("xcrun simctl boot SEVENTEEN") != 1 {
+		t.Errorf("%d versions after a line that broke during a save", n)
+	}
+	// Now the line breaks and the visitor closes the phone: the relay can say so only when this side asks.
+	o.relay.say(http.StatusServiceUnavailable)
+	_ = o.conn.CloseNow()
+	must(t, o.sets("without-a-line"))
+	time.Sleep(700 * time.Millisecond)
+	if n := o.times("xcrun simctl shutdown"); n != 0 {
+		t.Error("the phone ends because its line has broken")
+	}
+	o.relay.say(http.StatusGone)
+	if err := o.wait(); err != nil {
+		t.Errorf("the end: %v", err)
+	}
+	// The finger that the broken line has lifted is a touch, too, so there may be a save for it.
+	if n := len(service.Versions()); n < 2 || n > 3 {
+		t.Errorf("%d versions at the end", n)
+	}
+	o.last(fmt.Sprintf(`{"last_save":%d}`, len(service.Versions())))
+
+	// The relay says that it is over, and is away before the phone is saved.
+	service.Every = 0
+	next := opensIPhone(t, service).opened()
+	if is := next.same(was); is.setting != "without-a-line" || is.left != "it has left" {
+		t.Errorf("after the line broke: %s", is.all)
+	}
+	must(t, next.sets("at-the-end"))
+	must(t, next.end())
+	next.last(`{"last_save":1}`)
+	if n := strings.Count(next.log.String(), "connected"); n != 1 {
+		t.Errorf("it connects %d times: nothing is left to say to the relay at the end", n)
+	}
+
+	// Somebody ends the program while it has no line.
+	last := opensIPhone(t, service).opened()
+	if is := last.same(was); is.setting != "at-the-end" {
+		t.Errorf("the next time: %s", is.all)
+	}
+	last.relay.say(http.StatusServiceUnavailable)
+	_ = last.conn.CloseNow()
+	must(t, last.sets("stopped-without-a-line"))
+	time.Sleep(200 * time.Millisecond)
+	last.stop()
+	if err := last.wait(); err != nil && !errors.Is(err, context.Canceled) {
+		t.Errorf("it ends with %v", err)
+	}
+	last.last(`{"last_save":2}`)
+	again := opensIPhone(t, service).opened()
+	if is := again.same(was); is.setting != "stopped-without-a-line" {
+		t.Errorf("after the stop signal: %s", is.all)
+	}
+	again.end()
 }
 
 // The program has only time for the save at once: that one counts, and the service hears that the end is not in it.
@@ -596,7 +745,7 @@ func TestIPhoneKeysFirst(t *testing.T) {
 	service.Keep(depot.Version{Recipe: "iphone-1", System: "26.5", Package: []byte("something")})
 	folder := standInsFor(t)
 	t.Setenv("STAND_IN_DATA", filepath.Join(folder, "Devices/SEVENTEEN/data"))
-	s := settings{url: "ws://127.0.0.1:1", key: key, app: "app.zip", sources: "swift", work: t.TempDir(), reports: t.TempDir(), again: time.Second}
+	s := settings{url: "ws://127.0.0.1:1", key: key, app: "app.zip", sources: "swift", work: t.TempDir(), reports: t.TempDir(), first: time.Second}
 	var err error
 	s.kept, err = newStay(address, phoneKey, s.work, nil)
 	must(t, err)

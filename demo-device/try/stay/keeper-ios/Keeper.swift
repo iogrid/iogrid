@@ -96,7 +96,7 @@ enum Keep {
         touches = Int(one("SELECT count(*) FROM touches")) ?? -1
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "none"
         return "found sign-in=\(sign) shared=\(file(shared)) file=\(file(documents)) database=\(fine) moment=\(moment()) phone=\(phone) version=\(version)"
-            + " touches=\(touches) note=\(number("note.txt")) mapped=\(map()) left=\(number("left.txt")) setting=\(UserDefaults.standard.integer(forKey: "touches"))"
+            + " touches=\(touches) note=\(number("note.txt")) mapped=\(map()) left=\(left()) setting=\(UserDefaults.standard.integer(forKey: "touches"))"
             + " cookie=\(cookie())"
     }
 
@@ -117,6 +117,8 @@ enum Keep {
         mapped?.pointee = Int64(touches)
         UserDefaults.standard.set(touches, forKey: "touches")
         keepCookie()
+        let file = caches.appendingPathComponent("said.txt")
+        write((read(file) ?? "") + "touch \(touches)\n", file)
     }
 
     static func beat() {
@@ -126,7 +128,23 @@ enum Keep {
         if let shared { write("\(beats)", shared.appendingPathComponent("beat.txt")) }
     }
 
-    static func left() { write("\(touches)", documents.appendingPathComponent("left.txt")) }
+    static var asks = UIBackgroundTaskIdentifier.invalid
+
+    /// It asks iOS for more time and writes once more, as an app does that sends something first.
+    static func leaves(_ app: UIApplication) {
+        write("\(touches)", documents.appendingPathComponent("left.txt"))
+        asks = app.beginBackgroundTask { UIApplication.shared.endBackgroundTask(asks) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+            write("\(touches)", documents.appendingPathComponent("asked.txt"))
+            UIApplication.shared.endBackgroundTask(asks)
+        }
+    }
+
+    /// One number, when both are the same.
+    static func left() -> String {
+        let one = number("left.txt"), two = number("asked.txt")
+        return one == two ? "\(one)" : "\(one)-and-\(two)"
+    }
 }
 
 final class Glass: UILabel {
@@ -162,5 +180,5 @@ final class Keeper: UIResponder, UIApplicationDelegate {
         glass.text = "\(said)\n\n\(Keep.touches) touches, \(Keep.beats) beats"
     }
 
-    func applicationDidEnterBackground(_: UIApplication) { Keep.left() }
+    func applicationDidEnterBackground(_ app: UIApplication) { Keep.leaves(app) }
 }

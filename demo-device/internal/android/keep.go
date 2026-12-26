@@ -2,6 +2,7 @@ package android
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -9,6 +10,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strconv"
 	"time"
 
@@ -98,12 +101,47 @@ func asRoot(ctx context.Context, first []byte, args ...string) (told keep.Told, 
 	return told, json.Unmarshal(out.Bytes(), &told)
 }
 
-// ToWrite is for an app that has left the glass to write down what it has: Android tells it so within a second. Another one in tests.
-var ToWrite = 1500 * time.Millisecond
+// ToStop is for an app that leaves the glass, until Android says that it has stopped, and ToWrite for what it began then beside that. The
+// first needed 0.7 s. Others in tests.
+var ToStop, ToWrite = 30 * time.Second, 1500 * time.Millisecond
 
-// Leave takes the app off the glass, as when somebody lays his phone away: many apps write only then what was done last.
+// An activity in Android's list of them, and its state.
+var activity = regexp.MustCompile(`Hist +#\d+: ActivityRecord\{\S+ \S+ (\S+/\S+) [^}]*\}\s+state=(\w+)`)
+
+// Leave takes the app off the glass, as when somebody lays his phone away: many apps write only then what was done last. It returns when all
+// but our empty home screen has stopped: that is said when an app has done what it does on leaving, and its settings are on the disk.
 func (p *Phone) Leave(ctx context.Context) error {
-	_, err := adb(ctx, 10*time.Second, "shell", "am start -W -n "+home)
+	from := time.Now()
+	inTime, cancel := context.WithTimeout(ctx, ToStop)
+	defer cancel()
+	if _, err := adb(inTime, ToStop, "shell", "am start -W -n "+home); err != nil {
+		return err
+	}
+	for {
+		said, err := adb(inTime, ToStop, "shell", "dumpsys activity activities | grep -E ' Hist |^ *state='")
+		if err == nil && stopped(said) {
+			break
+		}
+		if inTime.Err() != nil {
+			return fmt.Errorf("Android does not say in %.0f s that it has stopped: %w", time.Since(from).Seconds(), cmp.Or(err, inTime.Err()))
+		}
+		wait(inTime, 100*time.Millisecond)
+	}
+	p.Log("the app has stopped after %.1f s", time.Since(from).Seconds())
 	wait(ctx, ToWrite)
-	return err
+	return nil
+}
+
+// stopped: our home screen is in front, and nothing else has the glass, or is on its way from it.
+func stopped(list string) bool {
+	inFront := false
+	for _, one := range activity.FindAllStringSubmatch(list, -1) {
+		switch {
+		case one[1] == home:
+			inFront = one[2] == "RESUMED"
+		case slices.Contains([]string{"STARTED", "RESUMED", "PAUSING", "PAUSED", "STOPPING"}, one[2]):
+			return false
+		}
+	}
+	return inFront
 }

@@ -235,6 +235,9 @@ func docker(args []string) error {
 		}
 		fmt.Printf("true 4242 %s %s\n", asks("container"), address)
 	case "rm", "stop":
+		if args[0] == "stop" {
+			leaves()
+		}
 		return errors.Join(say("container", ""), say("cable", ""), say("runs", ""), say("stands still", ""))
 	case "pause", "unpause":
 		still := map[string]string{"pause": "yes"}[args[0]]
