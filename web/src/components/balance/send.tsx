@@ -158,7 +158,7 @@ function Mine({ workspace, person, setTitle }: { workspace: string; person: stri
             <p className="lead">A wallet is a purse for GRID outside of ioGrid. Only you can open it, not even we.</p>
             {mine.connects_ping ? (
               <div style={{ marginTop: 20 }}>
-                <PingWallet first mine={mine} onChange={changed} here="/balance/send" />
+                <PingWallet first heading="h2" mine={mine} onChange={changed} here="/balance/send" />
               </div>
             ) : (
               <p className="soft" style={{ marginTop: 14 }}>
@@ -193,10 +193,12 @@ function Mine({ workspace, person, setTitle }: { workspace: string; person: stri
         moved={read.again}
         setTitle={step}
       />
-      {read.own && read.earnings ? <Always earnings={read.earnings} wallet={wallet} again={read.again} /> : null}
-      <Details title={mine.connects_ping ? "Another wallet, or none" : "Disconnect this wallet"} open={connecting}>
-        <PingWallet mine={mine} onChange={changed} here="/balance/send" />
-      </Details>
+      <div className="besides">
+        {read.own && read.earnings ? <Always earnings={read.earnings} wallet={wallet} again={read.again} /> : null}
+        <Details title={mine.connects_ping ? "Another wallet, or none" : "Disconnect this wallet"} open={connecting}>
+          <PingWallet heading="h2" mine={mine} onChange={changed} here="/balance/send" />
+        </Details>
+      </div>
     </div>
   );
 }

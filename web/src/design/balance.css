@@ -248,6 +248,11 @@
     padding-left: 0;
     padding-right: 0;
   }
+  /* While he looks at a sending once more there is nothing else to do. */
+  div:has(> .two [data-step]) > .besides {
+    display: none;
+  }
+
   /* What needs a look, on the page itself and not in a field. */
   .tell {
     max-width: 38rem;

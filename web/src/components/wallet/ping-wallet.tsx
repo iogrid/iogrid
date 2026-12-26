@@ -28,6 +28,7 @@ export function PingWallet({
   onChange,
   here,
   first = false,
+  heading = "h3",
 }: {
   mine: OwnerWallet;
   onChange: (mine: OwnerWallet) => void;
@@ -35,6 +36,8 @@ export function PingWallet({
   here: string;
   /** Connecting is the first thing to do here. */
   first?: boolean;
+  /** Its place among the headings of the page. */
+  heading?: "h2" | "h3";
 }) {
   const [asked, setAsked] = React.useState<PingAsk | null>(null);
   const [silent, setSilent] = React.useState(false);
@@ -168,6 +171,7 @@ export function PingWallet({
       </p>
       {asked ? (
         <Asked
+          heading={heading}
           asked={asked}
           silent={silent}
           busy={busy}
@@ -205,8 +209,10 @@ function Asked({
   onYes,
   onNo,
   onAgain,
+  heading: Heading,
 }: {
   asked: PingAsk;
+  heading: "h2" | "h3";
   silent: boolean;
   busy: boolean;
   replaces?: string;
@@ -228,9 +234,9 @@ function Asked({
     state === "proven" ? `Connect the wallet that starts with ${starts_with} and ends in ${ends_in}?` : state === "too_old" ? "This code is no longer good." : "Connect your Ping wallet";
   return (
     <div ref={box} role="group" aria-labelledby={id} className="rounded-md border border-border-strong p-4">
-      <h3 id={id} ref={head} tabIndex={-1} className="font-medium">
+      <Heading id={id} ref={head} tabIndex={-1} className="font-medium">
         {title}
-      </h3>
+      </Heading>
       <p role="status" className="sr-only">
         {state === "waiting" ? "" : title}
       </p>
