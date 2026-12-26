@@ -52,7 +52,8 @@ func (e *env) closed(p *Phone, base, content string) {
 	m.gone()
 }
 
-// cancelled says whether the Mac was told to stop.
+// cancelled says whether the order of the phone was ended. A Mac that has it is told to stop, and says itself when it has. As long as the
+// source is on its way no Mac has it, and it is over at once.
 func (m *machine) cancelled() bool {
 	m.e.t.Helper()
 	if err := m.e.demos().Round(bg); err != nil {
@@ -62,7 +63,7 @@ func (m *machine) cancelled() bool {
 	if err != nil {
 		m.e.t.Fatal(err)
 	}
-	return strings.HasPrefix(b.StatusNote, "cancel requested")
+	return b.Status == builds.StatusCancelled || strings.HasPrefix(b.StatusNote, "cancel requested")
 }
 
 func (e *env) current(p *Phone) string {
@@ -905,21 +906,36 @@ func TestData_TheSettingsFit(t *testing.T) {
 
 // A temporary phone, and the demo of a link, have nothing to do with all this.
 func TestData_NotOfATemporaryPhone(t *testing.T) {
-	e := newEnv(t)
-	p := e.make(ours, e.built(builds.PlatformAndroid, ours), NewPhone{Temporary: true})
-	if p.Keeps {
-		t.Error("it says that it keeps its data")
-	}
-	d := e.open(p)
-	e.hold(d, demos.HoldRequest{As: demos.AsViewer, KeySHA256: hashOf(d.ViewerKey)})
-	e.round(d)
-	if env, secrets := e.job(d); env["PHONE_DATA_URL"] != "" || secrets["PHONE_KEY"] != "" || len(secrets) != 1 {
-		t.Errorf("%v", env)
-	}
-	m := &machine{e: e, demo: d, order: one[string](e, `SELECT order_id FROM build_gateway_demos WHERE id = $1`, d.ID)}
-	m.over()
-	if !m.cancelled() {
-		t.Error("its machine goes on")
+	for _, sent := range []bool{true, false} {
+		t.Run(fmt.Sprintf("its source is there %v", sent), func(t *testing.T) {
+			e := newEnv(t)
+			p := e.make(ours, e.built(builds.PlatformAndroid, ours), NewPhone{Temporary: true})
+			if p.Keeps {
+				t.Error("it says that it keeps its data")
+			}
+			d := e.open(p)
+			e.come(d)
+			if !sent {
+				e.files.FailPuts(errors.New("the store is away"))
+			}
+			_ = e.demos().Round(bg) // without a store it says so
+			e.eventually("the order", func() bool {
+				return one[bool](e, `SELECT CASE WHEN $2 THEN ordered_at IS NOT NULL ELSE order_id IS NOT NULL AND claimed_until < now() + interval '11 seconds' END FROM build_gateway_demos WHERE id = $1`, d.ID, sent)
+			})
+			e.files.FailPuts(nil)
+			if env, secrets := e.job(d); env["PHONE_DATA_URL"] != "" || secrets["PHONE_KEY"] != "" || len(secrets) != 1 {
+				t.Errorf("%v", env)
+			}
+			m := &machine{e: e, demo: d, order: one[string](e, `SELECT order_id FROM build_gateway_demos WHERE id = $1`, d.ID)}
+			m.over()
+			if !m.cancelled() {
+				t.Error("its machine goes on")
+			}
+			b, err := e.builds.Get(bg, ours, m.order)
+			if err != nil || (b.Status == builds.StatusCancelled) == sent {
+				t.Errorf("%+v, %v", b, err)
+			}
+		})
 	}
 }
 
