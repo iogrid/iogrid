@@ -214,41 +214,77 @@ func TestThereAndBack(t *testing.T) {
 	}
 }
 
-// Something writes while the package is made. What the caller hears says that a moment later it can be good.
+// Something writes while the package is made. What the caller hears says that a moment later it can be good. "b" is large: some of the
+// package is written before all of it is read, and by then "a" is read and "c" is not.
 func TestChanged(t *testing.T) {
-	add := func(file string) error { return os.WriteFile(file+".new", nil, 0o600) }
-	longer := func(file string) error { return os.WriteFile(file, make([]byte, 5<<20), 0o600) }
-	shorter := func(file string) error { return os.Truncate(file, 0) }
+	const most = 4 << 20
+	add := func(folder string) error { return os.WriteFile(filepath.Join(folder, "d"), nil, 0o600) }
+	away := func(folder string) error { return os.Remove(filepath.Join(folder, "b")) }
+	sized := func(size int64) func(string) error {
+		return func(folder string) error { return os.Truncate(filepath.Join(folder, "b"), size) }
+	}
+	other := func(names ...string) func(string) error { // another content, with the size and the time of before
+		return func(folder string) error {
+			for _, name := range names {
+				file := filepath.Join(folder, name)
+				was, err := os.Stat(file)
+				if err := errors.Join(err, os.WriteFile(file, []byte("NEW"), 0o600)); err != nil {
+					return err
+				}
+				if err := os.Chtimes(file, was.ModTime(), was.ModTime()); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+	}
+	swapped := func(folder string) error { // as many programs write: beside it, and then in its place
+		next := filepath.Join(folder, "next")
+		return errors.Join(os.WriteFile(next, []byte("NEW"), 0o600), os.Rename(next, filepath.Join(folder, "a")))
+	}
+	const reads = 0
 	for name, one := range map[string]struct {
-		look   int // at which of the two: the first one counts, the second one reads
-		change func(file string) error
+		look   int // at which one: the first counts, the second one reads, the third one compares
+		change func(folder string) error
+		good   bool
 	}{
-		"a file more":                       {1, add},
-		"a file is away":                    {1, os.Remove},
-		"a file is away before it is read":  {2, os.Remove},
-		"a file is longer":                  {1, longer},
-		"a file is shorter":                 {1, shorter},
-		"a file gets shorter while we read": {0, shorter},
+		"nothing":                            {reads, func(string) error { return nil }, true},
+		"a file more":                        {1, add, false},
+		"a file more at last":                {reads, add, false},
+		"a file is away":                     {1, away, false},
+		"a file is away before it is read":   {2, away, false},
+		"a file is away after the last look": {3, away, true},
+		"a file is longer":                   {1, sized(most + 1), false},
+		"a file is shorter":                  {1, sized(1), false},
+		"a file gets shorter while we read":  {reads, sized(0), false},
+		"one that is read, another that is not, as a database and its log": {reads, other("a", "c"), false},
+		"only one that is read already":                                    {reads, other("a"), false},
+		"another file with the same name":                                  {reads, swapped, false},
+		"what an app may do with a file":                                   {reads, func(folder string) error { return os.Chmod(filepath.Join(folder, "a"), 0o400) }, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			folder, looks := t.TempDir(), 0
-			file := filepath.Join(folder, "b")
-			content := make([]byte, 4<<20)
-			_, _ = rand.Read(content) // so that some of it is written before all of it is read
-			must(t, os.WriteFile(file, content, 0o600))
+			content := make([]byte, most)
+			_, _ = rand.Read(content)
+			for name, content := range map[string][]byte{"a": []byte("old"), "b": content, "c": []byte("old")} {
+				must(t, os.WriteFile(filepath.Join(folder, name), content, 0o600))
+			}
 			part := keep.Part{Name: "home", Folder: folder, Leaves: func(path string) bool {
-				if looks++; path == "b" && looks == one.look {
-					must(t, one.change(file))
+				if path != "b" {
+					return false
+				}
+				if looks++; looks == one.look {
+					must(t, one.change(folder))
 				}
 				return false
 			}}
 			to := first(func() {
-				if one.look == 0 {
-					must(t, one.change(file))
+				if one.look == reads {
+					must(t, one.change(folder))
 				}
 			})
 			_, err := keep.Pack(t.Context(), to, 1<<30, keep.Head{Recipe: keep.RecipeIPhone, System: "26.5"}, []keep.Part{part})
-			if !errors.Is(err, keep.ErrChanged) {
+			if one.good && err != nil || !one.good && !errors.Is(err, keep.ErrChanged) {
 				t.Errorf("%v", err)
 			}
 		})
@@ -256,6 +292,9 @@ func TestChanged(t *testing.T) {
 	_, err := keep.Pack(t.Context(), io.Discard, 1<<20, keep.Head{}, []keep.Part{{Name: "home", Folder: filepath.Join(t.TempDir(), "none")}})
 	if err == nil || errors.Is(err, keep.ErrChanged) {
 		t.Errorf("a folder that is not there will not come: %v", err)
+	}
+	if err := keep.Errors(6, errors.New("it says so")); !errors.Is(err, keep.ErrChanged) {
+		t.Errorf("what the second program says: %v", err)
 	}
 }
 
