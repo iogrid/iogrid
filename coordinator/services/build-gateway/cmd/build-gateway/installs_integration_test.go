@@ -31,6 +31,7 @@ import (
 const (
 	apiKey, serviceToken, dispatchToken = "an-api-key-with-many-characters", "the-service-token", "the-dispatch-token"
 	mac                                 = "00000000-0000-4000-8000-000000000001"
+	workspace                           = "00000000-0000-4000-8000-000000000002" // it pays, so it is a UUID
 )
 
 // pod is a process of this program as in production.
@@ -42,8 +43,24 @@ type pod struct {
 	stop func() error // returns how it ended
 }
 
-// startPods starts them with a PostgreSQL and an S3 server. Only what knows the Macs is a
-// stand-in.
+// ledger is billing-svc for a customer who can pay: each hold is good, and is charged one minute.
+func ledger(w http.ResponseWriter, r *http.Request) {
+	const hold = `{"price_per_minute":"500000000","reserved":"%d","reserved_minutes":%d,"charged":"%d","charged_minutes":%d}`
+	of, ok := strings.CutPrefix(r.URL.Path, "/v1/credit/holds/")
+	switch _, step, _ := strings.Cut(of, "/"); {
+	case !ok || r.Header.Get("Authorization") != "Bearer "+serviceToken:
+		http.NotFound(w, r)
+	case r.Method == http.MethodGet:
+		_, _ = io.WriteString(w, `{"good":true}`)
+	case step == "close":
+		_, _ = fmt.Fprintf(w, hold, 0, 0, 500_000_000, 1)
+	default:
+		_, _ = fmt.Fprintf(w, hold, 5_000_000_000, 10, 0, 0)
+	}
+}
+
+// startPods starts them with a PostgreSQL and an S3 server. Only what knows the Macs and the
+// ledger are stand-ins.
 func startPods(t *testing.T, number int, env ...string) []pod {
 	t.Helper()
 	dsn, s3 := os.Getenv("BUILD_GATEWAY_TEST_DATABASE_URL"), os.Getenv("BUILD_GATEWAY_TEST_S3_ENDPOINT")
@@ -58,6 +75,8 @@ func startPods(t *testing.T, number int, env ...string) []pod {
 		_, _ = io.WriteString(w, `{"trusted":true,"owner_user_id":"x","trusted_at":"2026-01-02T03:04:05.678901Z","trusted_by":"y"}`)
 	}))
 	t.Cleanup(macs.Close)
+	billing := httptest.NewServer(http.HandlerFunc(ledger))
+	t.Cleanup(billing.Close)
 	program := filepath.Join(t.TempDir(), "build-gateway")
 	args := []string{"build", "-o", program}
 	if raceEnabled {
@@ -80,8 +99,8 @@ func startPods(t *testing.T, number int, env ...string) []pod {
 		cmd.Env = append([]string{"PATH=" + os.Getenv("PATH"), "HOME=" + os.Getenv("HOME"), "LISTEN_ADDR=" + address, "DATABASE_URL=" + dsn, "GOMEMLIMIT=400MiB",
 			"BUILD_GATEWAY_S3_ENDPOINT=" + s3, "BUILD_GATEWAY_S3_REGION=us-east-1", "BUILD_GATEWAY_S3_BUCKET=builds",
 			"BUILD_GATEWAY_S3_ACCESS_KEY_ID=test", "BUILD_GATEWAY_S3_SECRET_ACCESS_KEY=test-secret",
-			"BUILD_GATEWAY_STATIC_API_KEY=" + apiKey, "BUILD_GATEWAY_STATIC_WORKSPACE=ada", "BUILD_GATEWAY_DISPATCH_TOKEN=" + dispatchToken,
-			"IOGRID_SERVICE_TOKEN=" + serviceToken, "PROVIDERS_SVC_URL=" + macs.URL, "BILLING_SVC_URL=" + macs.URL, "BUILD_GATEWAY_INSTALL_BASE_URL=https://example.org",
+			"BUILD_GATEWAY_STATIC_API_KEY=" + apiKey, "BUILD_GATEWAY_STATIC_WORKSPACE=" + workspace, "BUILD_GATEWAY_DISPATCH_TOKEN=" + dispatchToken,
+			"IOGRID_SERVICE_TOKEN=" + serviceToken, "PROVIDERS_SVC_URL=" + macs.URL, "BILLING_SVC_URL=" + billing.URL, "BUILD_GATEWAY_INSTALL_BASE_URL=https://example.org",
 			"GORACE=halt_on_error=1"}, env...)
 		if err := cmd.Start(); err != nil {
 			t.Fatal(err)
