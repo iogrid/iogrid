@@ -38,7 +38,9 @@ type Deps struct {
 	GeoIP geoip.Lookuper
 	// CarrierNAT are the addresses that many homes may stand under.
 	CarrierNAT homeaddr.Known
-	Log        *slog.Logger
+	// Released answers whether there is a signed package of a version.
+	Released Released
+	Log      *slog.Logger
 }
 
 // LargerBodies are the services that count each message themselves: see limit in Mount.

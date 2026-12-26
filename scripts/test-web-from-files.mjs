@@ -313,7 +313,7 @@ async function main() {
   await eventually("the servers to be ready", async () => (await answers(s)) === YES && (await answers(other)) === YES).catch(() => {});
   check("both are ready then", (await answers(s)) === YES && (await answers(other)) === YES, `${await answers(s)}; ${await answers(other)}`);
 
-  const page = app === "web" ? "/provider" : "/providers";
+  const page = app === "web" ? "/home" : "/providers";
   const anonymous = await fetch(base + page, { redirect: "manual" });
   check(`${page} needs a sign-in`, anonymous.status === 307, `${anonymous.status}`);
   const first = await signIn(base);

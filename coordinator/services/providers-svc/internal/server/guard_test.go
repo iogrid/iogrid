@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -50,7 +51,7 @@ func startGuarded(t *testing.T, serviceToken string, before ...func(http.Handler
 	r := chi.NewRouter()
 	r.Use(before...)
 	r.Use(sharedserver.BodySize(LargerBodies))
-	MountGuarded(Deps{Store: st, CA: authority}, serviceToken)(r)
+	MountGuarded(Deps{Store: st, CA: authority, Released: releasedHere, Log: slog.New(slog.DiscardHandler)}, serviceToken)(r)
 	srv := httptest.NewServer(h2c.NewHandler(r, &http2.Server{}))
 	t.Cleanup(srv.Close)
 	return srv.URL, st

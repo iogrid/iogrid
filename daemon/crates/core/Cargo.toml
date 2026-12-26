@@ -17,6 +17,8 @@ name = "iogridd"
 path = "src/main.rs"
 
 [features]
+# For the trial of updates on a Mac that is thrown away, see iogrid-platform-mac.
+update-kit = ["iogrid-platform-mac/update-kit"]
 # For coordinator/tests/builds: a stand-in for the Mac, and a certificate
 # authority of the test (IOGRID_TEST_CA). It does not compile into a release.
 stand-in-mac = ["iogrid-workload-ios/stand-in-mac"]
@@ -35,15 +37,8 @@ toml = { workspace = true }
 chrono = { workspace = true }
 uuid = { workspace = true }
 parking_lot = { workspace = true }
-# Auto-update — Ed25519 manifest signature + per-binary signature, plus
-# SHA-256 integrity, base64 wire encoding, semver-aware version pick,
-# ureq for sync HTTP (the worker runs fetches inside spawn_blocking).
-# Pinned to security-supported releases as of 2026-05-19.
-ed25519-dalek = { version = "2.1", default-features = false, features = ["std"] }
 sha2 = "0.10"
 base64 = "0.22"
-semver = { version = "1", features = ["serde"] }
-ureq = { version = "2.10", default-features = false, features = ["tls"] }
 # rustls — main.rs calls CryptoProvider::install_default() at startup
 # to avoid the "Could not automatically determine the process-level
 # CryptoProvider from Rustls crate features" panic.
@@ -72,6 +67,9 @@ iogrid-routing = { workspace = true, features = ["routing-real", "routing-tun-fo
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 boringtun = { git = "https://github.com/cloudflare/boringtun", rev = "253f7afb2b", default-features = false }
 iogrid-anti-abuse = { workspace = true }
+# Which version is wanted, and what the service of root says about it. Linux and Windows have
+# no such service, and the same words.
+iogrid-platform-mac = { workspace = true }
 iogrid-scheduler = { workspace = true }
 iogrid-ui-bridge = { workspace = true }
 iogrid-workload-docker = { workspace = true }
@@ -83,11 +81,9 @@ futures = { workspace = true }
 sysinfo = "0.32"
 
 [dev-dependencies]
+axum = { workspace = true }
 tempfile = "3"
 tokio = { workspace = true, features = ["test-util"] }
-
-[target.'cfg(target_os = "macos")'.dependencies]
-iogrid-platform-mac = { workspace = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 iogrid-platform-linux = { workspace = true }

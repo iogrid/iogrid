@@ -119,6 +119,9 @@ export interface MachineNow {
   switchOn?: boolean;
 }
 
+/** What a Mac says when it takes nothing new because of a new version (renewal.rs). */
+export const UPDATES = "it updates itself when the last customer has ended";
+
 const NOT_PAID = "internet traffic, which is not paid yet";
 
 /**
@@ -207,6 +210,14 @@ export function machineNow(
         tone: "waits",
         why: "The last build there goes to its end, and open phones are saved. Until then it gets nothing new.",
         next: "Then the program starts again with what you have chosen.",
+      };
+    }
+    if (says.cannot_build === UPDATES) {
+      return {
+        state: "starts",
+        label: "Updates itself",
+        tone: "waits",
+        why: "What runs there goes to its end. Until then it gets nothing new.",
       };
     }
     const space = tooLittle(says.cannot_build);
