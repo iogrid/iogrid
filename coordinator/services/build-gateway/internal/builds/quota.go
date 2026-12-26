@@ -207,7 +207,7 @@ func (s *Service) nextSlice(ctx context.Context, b *Build, now time.Time, c *cou
 		return s.giveBack(ctx, b, owner, now)
 	}
 	ask, cancel := context.WithTimeout(ctx, billingWait)
-	got, err := s.credit.Extend(ask, b.ID, b.WorkspaceID, slice, startedMinutes(ran)+sliceMinutes, b.use(owner, fullMinutes(ran)))
+	got, err := s.credit.Extend(ask, b.ID, b.WorkspaceID, slice, startedMinutes(ran)+sliceMinutes, b.use(owner, c))
 	cancel()
 	if err != nil && ctx.Err() != nil {
 		return nil, ctx.Err() // we stop; that says nothing about billing-svc
@@ -279,12 +279,20 @@ func (s *Service) giveBack(ctx context.Context, b *Build, owner string, now time
 	return stored.Hold, nil
 }
 
-// use is what the next slice charges: nothing as long as the owner is not known.
-func (b *Build) use(owner string, minutes int) *credit.Use {
-	if owner == "" || owner == NoOwner {
+// use is what the next slice charges, which is nothing as long as the owner is not known, and since
+// when a phone runs whose price changes in the course of its day.
+func (b *Build) use(owner string, c *counted) *credit.Use {
+	var use credit.Use
+	if owner != "" && owner != NoOwner {
+		use = credit.Use{Minutes: fullMinutes(c.ran()), ProviderID: b.ProviderID, OwnerID: owner, OrderedBy: b.SubmittedByUserID}
+	}
+	if b.Hold.LowPrice > 0 {
+		use.Started, use.IdleSeconds = c.from, int(c.away/time.Second)
+	}
+	if use == (credit.Use{}) {
 		return nil
 	}
-	return &credit.Use{Minutes: minutes, ProviderID: b.ProviderID, OwnerID: owner, OrderedBy: b.SubmittedByUserID}
+	return &use
 }
 
 // refusedBy splits the outcome of a question to billing-svc: the code of its "no", and whether it
@@ -302,16 +310,16 @@ func refusedBy(err error) (code string, answered bool) {
 // lastSlice lets the hold of a phone that has ended cover the minutes that it ran, because a
 // charge is never more than the hold. They are fewer when billing-svc did not answer in the last
 // minutes. What there is no credit for is not charged.
-func (s *Service) lastSlice(ctx context.Context, b *Build, minutes int) error {
+func (s *Service) lastSlice(ctx context.Context, b *Build, c *counted) error {
 	if !b.HoldsCredit() || !b.endless() {
 		return nil
 	}
-	have := b.Hold.ReservedMinutes
+	minutes, have := startedMinutes(c.ran()), b.Hold.ReservedMinutes
 	// Two, because the answer to the first one may have been lost before: then its number is
 	// used up, and stands for fewer minutes.
 	for slice := b.Hold.Slice + 1; have < minutes && slice <= b.Hold.Slice+2; slice++ {
 		ask, cancel := context.WithTimeout(ctx, billingWait)
-		got, err := s.credit.Extend(ask, b.ID, b.WorkspaceID, slice, minutes, nil) // Close says whose Mac it was
+		got, err := s.credit.Extend(ask, b.ID, b.WorkspaceID, slice, minutes, b.use("", c)) // Close says whose Mac it was
 		cancel()
 		if refused, answered := refusedBy(err); !answered {
 			return fmt.Errorf("hold the last minutes: %w", err)

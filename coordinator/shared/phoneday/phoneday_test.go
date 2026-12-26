@@ -2,6 +2,9 @@ package phoneday
 
 import (
 	"math"
+	"math/rand/v2"
+	"reflect"
+	"slices"
 	"testing"
 	"time"
 )
@@ -109,11 +112,91 @@ func TestPays(t *testing.T) {
 	}
 }
 
+// Count goes over the low minutes of a day in one step. It says the same as one that asks for
+// each minute by itself.
+func TestCountIsTheSumOfItsMinutes(t *testing.T) {
+	random := rand.New(rand.NewPCG(1, 2))
+	for range 3000 {
+		var days Days
+		for begins := noon.Add(-30 * time.Hour); random.IntN(3) > 0; {
+			begins = begins.Add(time.Duration(random.IntN(30*3600)) * time.Second)
+			days = append(days, Day{Begins: begins, Full: 1 + random.IntN(First)})
+			begins = begins.Add(Length)
+		}
+		from := noon.Add(time.Duration(random.IntN(3600)) * time.Second)
+		minutes, full := random.IntN(4000), random.IntN(100)
+		if random.IntN(2) == 0 {
+			full = math.MaxInt
+		}
+		low, after := days.Count(from, minutes, full)
+
+		wantLow, want := oneByOne(days, from, minutes, full)
+		if low != wantLow || !reflect.DeepEqual(after, want) {
+			t.Fatalf("%d minutes from %s, %d of them at the full price, days %+v:\n%d low, days %+v\nwant %d, days %+v", minutes, from, full, days, low, after, wantLow, want)
+		}
+	}
+}
+
+// oneByOne is Count as it is said: each minute alone.
+func oneByOne(days Days, from time.Time, minutes, full int) (low int, after Days) {
+	after = slices.Clone(days)
+	for i := range minutes {
+		begins := from.Add(time.Duration(i) * time.Minute)
+		day := slices.IndexFunc(after, func(d Day) bool {
+			return begins.Before(d.Begins.Add(Length)) && d.Begins.Before(begins.Add(Length))
+		})
+		switch {
+		case full == 0 || day >= 0 && after[day].Full >= First:
+			low++
+			continue
+		case day >= 0:
+			after[day].Full++
+		default:
+			after = append(after, Day{Begins: begins, Full: 1})
+			slices.SortFunc(after, func(a, b Day) int { return a.Begins.Compare(b.Begins) })
+		}
+		full--
+	}
+	return low, after
+}
+
+func TestStartedGB(t *testing.T) {
+	for bytes, want := range map[int64]int64{0: 0, 1: 1, 1<<30 - 1: 1, 1 << 30: 1, 1<<30 + 1: 2, 5 << 30: 5} {
+		if got := StartedGB(bytes); got != want {
+			t.Errorf("%d bytes: %d GB, want %d", bytes, got, want)
+		}
+	}
+}
+
+// Phones that run side by side are paid from one credit.
+func TestTogether(t *testing.T) {
+	fresh := Phone{Price: price, From: noon}
+	used := Phone{Price: price, From: noon, Days: Days{{Begins: noon.Add(-time.Hour), Full: First}}}
+	flat := Phone{Price: Price{Full: grid / 2, Low: grid / 2}, From: noon}
+	for name, c := range map[string]struct {
+		phones []Phone
+		amount int64
+		want   int
+	}{
+		"no phone":                         {nil, 0, 5000},
+		"two new ones":                     {[]Phone{fresh, fresh}, 20 * grid, 20},
+		"two new ones, and after that":     {[]Phone{fresh, fresh}, 20*grid + grid/10, 25},
+		"half a minute of both is nothing": {[]Phone{fresh, fresh}, grid - 1, 0},
+		"a new one and one that goes on":   {[]Phone{fresh, used}, 10*grid + 2*grid/10 + 40*2*grid/100, 60},
+		"one with one price":               {[]Phone{flat}, 60 * grid, 120},
+		"at most so many":                  {[]Phone{fresh, flat}, 1e6 * grid, 5000},
+	} {
+		if got := Together(c.phones, 5000, c.amount); got != c.want {
+			t.Errorf("%s: %d minutes, want %d", name, got, c.want)
+		}
+	}
+}
+
 // What Pays says is what Count charges, at every amount and from every day.
 func TestPaysIsWhatCountCharges(t *testing.T) {
 	for _, days := range []Days{nil, {{noon.Add(-23 * time.Hour), 3}}, {{noon.Add(-time.Hour), First}, {noon.Add(24 * time.Hour), 4}}} {
 		for amount := int64(0); amount < 80*grid; amount += 7*grid/10 + 3 {
-			n := days.Pays(price, noon, math.MaxInt32, amount)
+			n := days.Pays(price, noon, 1<<18, amount)
 			low, _ := days.Count(noon, n, math.MaxInt)
 			more, _ := days.Count(noon, n+1, math.MaxInt)
 			if price.Of(n, low) > amount || price.Of(n+1, more) <= amount {

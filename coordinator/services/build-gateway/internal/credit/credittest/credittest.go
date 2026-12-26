@@ -9,14 +9,20 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/credit"
+	"github.com/iogrid/iogrid/coordinator/shared/phoneday"
 )
 
-// Price is what a minute costs.
-const Price = credit.Grid / 2
+// What a minute costs, what one of a phone after the first 20 of its day does, and a day of a GB.
+const (
+	Price    = credit.Grid / 2
+	LowPrice = credit.Grid / 100
+	GBDay    = credit.Grid / 10
+)
 
 // The steps, as Lose names them.
 const (
@@ -26,6 +32,7 @@ const (
 	Close   = "close"
 	Alarm   = "alarm"
 	Account = "account"
+	Storage = "storage"
 )
 
 // Hold is what the ledger has for one build.
@@ -47,12 +54,16 @@ type Hold struct {
 	Changes int
 	// Earned is who gets what of the charge, in the order it was written.
 	Earned []Part
+	// Began is when its first minute did, as far as the ledger was told.
+	Began time.Time
 }
 
 // Part is what one slice charged, or with number 0 what the end did.
 type Part struct {
 	Slice, Minutes int
-	OwnerID        string
+	// Low of them have the low price.
+	Low     int
+	OwnerID string
 }
 
 // EarnedBy are the minutes that this user's Mac has earned.
@@ -76,6 +87,10 @@ type Ledger struct {
 	calls   map[string]int
 	alarms  []string
 	lose    func(step, build string, done bool) error
+	now     func() time.Time
+	// days are those of each phone, stored what its data has cost, by phone and day.
+	days   map[string]phoneday.Days
+	stored map[string]credit.Amount
 }
 
 // New returns a ledger without a hold.
@@ -83,7 +98,28 @@ func New() *Ledger {
 	return &Ledger{
 		credit: map[string]credit.Amount{}, frozen: map[string]bool{}, revoked: map[string]bool{},
 		refuse: map[string]*credit.Refusal{}, holds: map[string]*Hold{}, calls: map[string]int{},
+		now: time.Now, days: map[string]phoneday.Days{}, stored: map[string]credit.Amount{},
 	}
+}
+
+// Clock tells the ledger the time.
+func (l *Ledger) Clock(now func() time.Time) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.now = now
+}
+
+// Stored is what the data of a phone has cost, by the day.
+func (l *Ledger) Stored(phone string) map[string]credit.Amount {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	out := map[string]credit.Amount{}
+	for key, cost := range l.stored {
+		if day, ok := strings.CutPrefix(key, phone+"/"); ok {
+			out[day] = cost
+		}
+	}
+	return out
 }
 
 // Grant sets what a workspace has. From then on it has a limit.
@@ -231,11 +267,17 @@ func (l *Ledger) Reserve(ctx context.Context, o credit.Order) (out *credit.Hold,
 			out = &got
 			return nil
 		}
-		h := &Hold{WorkspaceID: o.WorkspaceID, APIKey: o.APIKey, Platform: o.Platform, Renewable: o.Renewable}
-		if o.Renewable {
-			minutes = max(l.pays(o.WorkspaceID, minutes), 1)
+		h := &Hold{WorkspaceID: o.WorkspaceID, APIKey: o.APIKey, Platform: o.Platform, Renewable: o.Renewable, Began: l.now()}
+		h.Price = Price
+		if o.Renewable && o.PhoneID != "" {
+			h.PhoneID, h.LowPrice = o.PhoneID, LowPrice
 		}
-		h.Price, h.ReservedMinutes, h.Reserved = Price, minutes, Price*credit.Amount(minutes)
+		if o.Renewable {
+			minutes = max(l.pays(h, minutes, 0), 1)
+		}
+		h.ReservedMinutes = minutes
+		h.ReservedLow, _ = l.count(h, minutes)
+		h.Reserved = cost(h, minutes, h.ReservedLow)
 		var no *credit.Refusal
 		switch {
 		case l.frozen[o.WorkspaceID]:
@@ -263,12 +305,41 @@ func (l *Ledger) Reserve(ctx context.Context, o credit.Order) (out *credit.Hold,
 	return out, nil
 }
 
-// pays says how many of so many minutes the workspace has credit for.
-func (l *Ledger) pays(workspace string, minutes int) int {
-	if have, limited := l.credit[workspace]; limited {
-		return min(int(have/Price), minutes)
+func cost(h *Hold, minutes, low int) credit.Amount {
+	return h.Price*credit.Amount(minutes-low) + h.LowPrice*credit.Amount(low)
+}
+
+// next is when the first minute of h begins that is not charged yet.
+func next(h *Hold) time.Time { return h.Began.Add(time.Duration(h.EarnedMinutes) * time.Minute) }
+
+// count says how many of the next minutes of h have the low price, and the days of its phone after them.
+func (l *Ledger) count(h *Hold, minutes int) (low int, after phoneday.Days) {
+	if h.LowPrice == 0 {
+		return 0, nil
 	}
-	return minutes
+	return l.days[h.PhoneID].Count(next(h), minutes, minutes)
+}
+
+// pays says for how many of the next minutes of h the workspace has credit, with what is held already.
+func (l *Ledger) pays(h *Hold, minutes int, held credit.Amount) int {
+	have, limited := l.credit[h.WorkspaceID]
+	switch {
+	case !limited:
+		return minutes
+	case h.LowPrice == 0:
+		return min(int((have+held)/h.Price), minutes)
+	}
+	return l.days[h.PhoneID].Pays(phoneday.Price{Full: int64(h.Price), Low: int64(h.LowPrice)}, next(h), minutes, int64(have+held))
+}
+
+// earn charges the next minutes of h.
+func (l *Ledger) earn(h *Hold, slice, minutes int, owner string) {
+	low, days := l.count(h, minutes)
+	if h.LowPrice > 0 {
+		l.days[h.PhoneID] = days
+	}
+	h.Earned = append(h.Earned, Part{Slice: slice, Minutes: minutes, Low: low, OwnerID: owner})
+	h.EarnedMinutes, h.EarnedLow = h.EarnedMinutes+minutes, h.EarnedLow+low
 }
 
 // Extend is builds.Credit.
@@ -290,23 +361,29 @@ func (l *Ledger) Extend(ctx context.Context, build, workspace string, slice, min
 		case slice > h.Slice && l.revoked[h.APIKey]:
 			return &credit.Refusal{Code: credit.KeyRevoked, Message: "the key of this build was revoked"}
 		case slice > h.Slice:
-			more := max(minutes-h.ReservedMinutes, 0)
-			pays := l.pays(workspace, more)
-			if pays == 0 && more > 0 {
-				return &credit.Refusal{Code: credit.Insufficient, Message: "not enough credit",
-					Needed: Price * credit.Amount(more), Available: l.credit[workspace]}
+			if use != nil && !use.Started.IsZero() {
+				h.Began = use.Started.Add(time.Duration(use.IdleSeconds) * time.Second)
 			}
-			h.Slice = slice
-			h.ReservedMinutes += pays
-			h.Reserved += Price * credit.Amount(pays)
-			l.move(workspace, -Price*credit.Amount(pays))
-			if use == nil || use.OwnerID == use.OrderedBy {
+			ahead, left := h.ReservedMinutes-h.EarnedMinutes, h.Reserved-cost(h, h.EarnedMinutes, h.EarnedLow)
+			if wanted := minutes - h.EarnedMinutes; wanted > ahead {
+				pays := l.pays(h, wanted, left)
+				if pays <= ahead {
+					low, _ := l.count(h, wanted)
+					return &credit.Refusal{Code: credit.Insufficient, Message: "not enough credit",
+						Needed: cost(h, wanted, low) - left, Available: l.credit[workspace]}
+				}
+				ahead = pays
+			}
+			low, _ := l.count(h, ahead)
+			held := cost(h, h.EarnedMinutes+ahead, h.EarnedLow+low)
+			l.move(workspace, h.Reserved-held)
+			h.Slice, h.ReservedMinutes, h.ReservedLow, h.Reserved = slice, h.EarnedMinutes+ahead, h.EarnedLow+low, held
+			if use == nil || use.OwnerID == "" || use.OwnerID == use.OrderedBy {
 				break
 			}
 			if now := min(use.Minutes, h.ReservedMinutes); now > h.EarnedMinutes {
-				h.Earned = append(h.Earned, Part{Slice: slice, Minutes: now - h.EarnedMinutes, OwnerID: use.OwnerID})
-				h.EarnedMinutes, h.ProviderID = now, use.ProviderID
-				h.OwnerID, h.OrderedBy = use.OwnerID, use.OrderedBy
+				l.earn(h, slice, now-h.EarnedMinutes, use.OwnerID)
+				h.ProviderID, h.OwnerID, h.OrderedBy = use.ProviderID, use.OwnerID, use.OrderedBy
 			}
 		}
 		got := h.Hold
@@ -386,13 +463,17 @@ func (l *Ledger) Close(ctx context.Context, build, workspace string, run *credit
 			out = &got
 			return nil
 		}
+		h.ChargedLow = h.EarnedLow
 		if run != nil && !otherMac {
 			h.OwnerID, h.OrderedBy = run.OwnerID, run.OrderedBy
 			if rest := minutes - h.EarnedMinutes; rest > 0 {
-				h.Earned = append(h.Earned, Part{Minutes: rest, OwnerID: run.OwnerID})
+				h.Began = run.Started.Add(time.Duration(run.IdleSeconds) * time.Second)
+				earned, earnedLow := h.EarnedMinutes, h.EarnedLow
+				l.earn(h, 0, rest, run.OwnerID)
+				h.ChargedLow, h.EarnedMinutes, h.EarnedLow = h.EarnedLow, earned, earnedLow
 			}
 		}
-		h.Open, h.ProviderID, h.ChargedMinutes, h.Charged = false, provider, minutes, h.Price*credit.Amount(minutes)
+		h.Open, h.ProviderID, h.ChargedMinutes, h.Charged = false, provider, minutes, cost(h, minutes, h.ChargedLow)
 		h.Changes++
 		l.move(h.WorkspaceID, h.Reserved-h.Charged)
 		if otherMac {
@@ -412,7 +493,13 @@ func (l *Ledger) Close(ctx context.Context, build, workspace string, run *credit
 // Account is builds.Credit.
 func (l *Ledger) Account(ctx context.Context, workspace string) (out credit.Account, err error) {
 	err = l.step(ctx, Account, workspace, func() error {
-		out = credit.Account{Available: l.credit[workspace], Frozen: l.frozen[workspace], Prices: credit.Prices{IOS: Price, Android: Price}}
+		out = credit.Account{Available: l.credit[workspace], Frozen: l.frozen[workspace], Prices: credit.Prices{IOS: Price, Android: Price},
+			Phones: credit.Phones{LowPrice: LowPrice, GBDay: GBDay}}
+		for _, phone := range slices.Sorted(maps.Keys(l.days)) {
+			for _, d := range l.days[phone] {
+				out.Phones.Days = append(out.Phones.Days, credit.PhoneDay{PhoneID: phone, Begins: d.Begins, Minutes: d.Full})
+			}
+		}
 		for _, h := range l.holds {
 			if h.Open && h.WorkspaceID == workspace {
 				out.Reserved += h.Reserved
@@ -421,6 +508,26 @@ func (l *Ledger) Account(ctx context.Context, workspace string) (out credit.Acco
 		return nil
 	})
 	return out, err
+}
+
+// Storage is phones.Ledger.
+func (l *Ledger) Storage(ctx context.Context, workspace, phone, day string, bytes int64) error {
+	return l.step(ctx, Storage, phone, func() error {
+		key := phone + "/" + day
+		if _, done := l.stored[key]; done {
+			return nil
+		}
+		price := GBDay * credit.Amount(phoneday.StartedGB(bytes))
+		switch {
+		case l.frozen[workspace]:
+			return &credit.Refusal{Code: credit.Frozen, Message: "an operator has frozen this workspace"}
+		case !l.has(workspace, price):
+			return &credit.Refusal{Code: credit.Insufficient, Message: "not enough credit", Needed: price, Available: l.credit[workspace]}
+		}
+		l.move(workspace, -price)
+		l.stored[key] = price
+		return nil
+	})
 }
 
 // Alarm is builds.Credit.

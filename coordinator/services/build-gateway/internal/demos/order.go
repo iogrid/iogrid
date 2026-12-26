@@ -143,7 +143,7 @@ func writeSource(w io.Writer, kit []kitFile, files []sourceFile) error {
 
 // claimed is a demo that this pod makes the order for.
 type claimed struct {
-	id, link, workspace, user, key, build, artifact, platform, order, dataURL string
+	id, link, workspace, user, key, build, artifact, platform, order, dataURL, phone string
 	// apps are those of the phone of its owner. A demo without any shows the one of its link, and nothing else of the phone.
 	apps []listedApp
 }
@@ -177,12 +177,12 @@ SELECT count(*) FROM build_gateway_demos
 			return err
 		}
 		err := tx.QueryRow(ctx, `
-SELECT d.id, d.link_id, d.workspace_id, `+orderer+`, `+payer+`, l.build_id, l.artifact, l.platform, COALESCE(d.order_id, ''), d.data_url, d.apps, l.owned
+SELECT d.id, d.link_id, d.workspace_id, `+orderer+`, `+payer+`, l.build_id, l.artifact, l.platform, COALESCE(d.order_id, ''), d.data_url, d.phone_id, d.apps, l.owned
   FROM build_gateway_demos d JOIN build_gateway_demo_links l ON l.id = d.link_id, `+turn+`
  WHERE d.status = 'waiting' AND d.ordered_at IS NULL AND d.claimed_until < now()
    AND (d.order_id IS NOT NULL OR $1 AND d.viewer_seen_at + $2::interval > now())
  ORDER BY d.order_id IS NULL, d.refused_at, t.round, t.served, d.created_at, d.id LIMIT 1`, busy < s.limits.Orders, s.limits.Lease).
-			Scan(&c.id, &c.link, &c.workspace, &c.user, &c.key, &c.build, &c.artifact, &c.platform, &c.order, &c.dataURL, &c.apps, &owned)
+			Scan(&c.id, &c.link, &c.workspace, &c.user, &c.key, &c.build, &c.artifact, &c.platform, &c.order, &c.dataURL, &c.phone, &c.apps, &owned)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
@@ -326,7 +326,7 @@ func (s *Service) submit(ctx context.Context, c claimed) (string, error) {
 		secrets[secretData], dataHash = newKey()
 	}
 	b, err := s.builds.Submit(ctx, c.workspace, c.user, "", builds.SubmitRequest{
-		Platform: c.platform, Source: builds.SourceUpload, BuildCommand: command, XcodeVersion: version, DemoID: c.id, APIKey: c.key,
+		Platform: c.platform, Source: builds.SourceUpload, BuildCommand: command, XcodeVersion: version, DemoID: c.id, APIKey: c.key, PhoneID: c.phone,
 		EnvVars:       env,
 		Secrets:       secrets,
 		ArtifactPaths: []string{},

@@ -500,6 +500,24 @@ func TestTheDataOfAPhoneFromManySides(t *testing.T) {
 	l.spent(t, ws, 100*Grid, 4*gbDay)
 }
 
+// Whoever keeps phones for months still sees what he bought.
+func TestTheDataOfPhonesDoesNotHideTheRest(t *testing.T) {
+	l := fresh(t, wide)
+	ws := l.funded(t, 200)
+	for i := range 60 {
+		if _, err := l.Storage(t.Context(), ws, fmt.Sprint("phone ", i), today(), 1); err != nil {
+			t.Fatal(err)
+		}
+	}
+	b, err := l.Balance(t.Context(), ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := len(b.Lines); n != 51 || b.Lines[49].Kind != "storage" || b.Lines[50].Kind != "grant" {
+		t.Errorf("%d lines, the last is %+v", n, b.Lines[n-1])
+	}
+}
+
 func TestTheDataOfAPhoneWithoutCredit(t *testing.T) {
 	l := fresh(t, wide)
 	ws := uuid.New()

@@ -21,7 +21,20 @@ func (e *restartEnv) balance(t *testing.T) builds.Balance {
 }
 
 // prices are what the stand-in of billing-svc says with each balance.
-var prices = credit.Prices{IOS: credittest.Price, Android: credittest.Price}
+var (
+	prices      = credit.Prices{IOS: credittest.Price, Android: credittest.Price}
+	phonePrices = credit.Phones{LowPrice: credittest.LowPrice, GBDay: credittest.GBDay}
+)
+
+// onePhone is how long an amount is enough for one phone that never goes off: 24.2 GRID for each whole day.
+func onePhone(has credit.Amount) builds.Lasting {
+	const first, further = 20 * credittest.Price, (24*60 - 20) * credittest.LowPrice
+	days, rest := int(has/(first+further)), has%(first+further)
+	if rest < first {
+		return builds.Lasting{Phone: days*24*60 + int(rest/credittest.Price)}
+	}
+	return builds.Lasting{Phone: days*24*60 + 20 + int((rest-first)/credittest.LowPrice)}
+}
 
 // The balance goes down by the price of a minute with every minute that a phone runs, not in the
 // steps of the slices, and it does not jump when the phone ends.
@@ -29,7 +42,7 @@ func TestBalance_GoesDownWhileAPhoneRuns(t *testing.T) {
 	e := newRestartEnv(t)
 	const have = 100 * credit.Grid
 	e.credit.Grant("ws-1", have)
-	if got, want := e.balance(t), (builds.Balance{Balance: have, Available: have, Prices: prices}); !reflect.DeepEqual(got, want) {
+	if got, want := e.balance(t), (builds.Balance{Balance: have, Available: have, Prices: prices, Phones: phonePrices, Minutes: onePhone(have)}); !reflect.DeepEqual(got, want) {
 		t.Fatalf("before: %+v, want %+v", got, want)
 	}
 	id := e.phone(t)
@@ -59,7 +72,7 @@ func TestBalance_GoesDownWhileAPhoneRuns(t *testing.T) {
 	e.credit.Lose(nil)
 	e.clock.Advance(2 * time.Minute)
 	e.reconcile(t, id)
-	if got, want := e.balance(t), (builds.Balance{Balance: left, Available: left, Prices: prices}); !reflect.DeepEqual(got, want) {
+	if got, want := e.balance(t), (builds.Balance{Balance: left, Available: left, Prices: prices, Phones: phonePrices, Minutes: onePhone(left)}); !reflect.DeepEqual(got, want) {
 		t.Errorf("booked: %+v, want %+v", got, want)
 	}
 }
@@ -69,7 +82,7 @@ func TestBalance_OfTheWorkspaceOnly(t *testing.T) {
 	e.credit.Grant("ws-1", 100*credit.Grid)
 	e.phone(t)
 	e.credit.Freeze("ws-2", true)
-	if got, err := e.gateway().Balance(bg, "ws-2"); err != nil || !reflect.DeepEqual(got, builds.Balance{Frozen: true, Prices: prices}) {
+	if got, err := e.gateway().Balance(bg, "ws-2"); err != nil || !reflect.DeepEqual(got, builds.Balance{Frozen: true, Prices: prices, Phones: phonePrices}) {
 		t.Errorf("another workspace: %+v, %v", got, err)
 	}
 	e.credit.Away(true)

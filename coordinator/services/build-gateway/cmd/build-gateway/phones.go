@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/builds"
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/credit"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/demos"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/phones"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/s3artifact"
@@ -38,7 +39,7 @@ import (
 //	                                 lies beside the files of builds (BUILD_GATEWAY_S3_*), under phones/.
 //	BUILD_GATEWAY_DEMO_DEVICE_URL    see demos.go: a browser sends an app to the same host, and a machine the data.
 //	BUILD_GATEWAY_DEMO_PAGE_URL      see demos.go: its website is the only one whose pages may do that.
-func buildPhones(ctx context.Context, logger *slog.Logger, pool *pgxpool.Pool, svc *builds.Service, demo *demos.Service, storage s3artifact.Storage, callers *workload.Receiver) func(chi.Router) {
+func buildPhones(ctx context.Context, logger *slog.Logger, pool *pgxpool.Pool, svc *builds.Service, demo *demos.Service, storage s3artifact.Storage, ledger *credit.Client, callers *workload.Receiver) func(chi.Router) {
 	h := phones.HTTP{Token: strings.TrimSpace(os.Getenv(svcauth.EnvVar)), Callers: callers}
 	// The host that the machines of demos connect to is this service for everybody outside: wss is https there.
 	h.Base = "http" + strings.TrimRight(strings.TrimPrefix(os.Getenv("BUILD_GATEWAY_DEMO_DEVICE_URL"), "ws"), "/")
@@ -54,6 +55,9 @@ func buildPhones(ctx context.Context, logger *slog.Logger, pool *pgxpool.Pool, s
 		refuse(logger, "BUILD_GATEWAY_PHONES_IPHONE_WORKSPACES: "+err.Error())
 	}
 	o := phones.Options{Pool: pool, Demos: demo, Builds: svc, Secret: secret, IPhones: iphones, Logger: logger}
+	if ledger != nil {
+		o.Ledger = ledger
+	}
 	if o.Data, err = phoneData(logger, storage, h.Base); err != nil {
 		refuse(logger, err.Error())
 	}

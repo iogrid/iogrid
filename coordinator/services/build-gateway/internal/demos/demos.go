@@ -299,7 +299,8 @@ func (s *Service) EnsureSchema(ctx context.Context) error {
 	_, err = s.pool.Exec(ctx, `ALTER TABLE IF EXISTS build_gateway_demos ADD COLUMN IF NOT EXISTS ends_at TIMESTAMPTZ,
   ADD COLUMN IF NOT EXISTS ends_why TEXT NOT NULL DEFAULT '', ADD COLUMN IF NOT EXISTS data_url TEXT NOT NULL DEFAULT '',
   ADD COLUMN IF NOT EXISTS data_key_sha256 BYTEA, ADD COLUMN IF NOT EXISTS saves BOOLEAN NOT NULL DEFAULT FALSE,
-  ADD COLUMN IF NOT EXISTS again_key_sha256 BYTEA, ADD COLUMN IF NOT EXISTS apps JSONB`)
+  ADD COLUMN IF NOT EXISTS again_key_sha256 BYTEA, ADD COLUMN IF NOT EXISTS apps JSONB,
+  ADD COLUMN IF NOT EXISTS phone_id TEXT NOT NULL DEFAULT ''`)
 	if err != nil {
 		return fmt.Errorf("demos: ensure schema: %w", err)
 	}
@@ -369,6 +370,7 @@ CREATE TABLE IF NOT EXISTS build_gateway_demos (
     ends_why           TEXT NOT NULL DEFAULT '',
     apps               JSONB, -- of the phone of its owner, as its order has them. NULL: one for visitors, or it has no order yet
     -- For a phone that keeps its data, see owned.go.
+    phone_id           TEXT NOT NULL DEFAULT '', -- the phone of its owner that this opens: its day decides the price. '': none
     data_url           TEXT NOT NULL DEFAULT '', -- where its machine fetches and saves it. '': it does not
     data_key_sha256    BYTEA,                    -- of the key for that in its order
     saves              BOOLEAN NOT NULL DEFAULT FALSE, -- the machine has the data, and has not said yet that all is saved

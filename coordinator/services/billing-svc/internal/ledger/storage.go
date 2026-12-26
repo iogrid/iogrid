@@ -8,13 +8,9 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+
+	"github.com/iogrid/iogrid/coordinator/shared/phoneday"
 )
-
-// gigabyte is what a page calls one GB.
-const gigabyte = 1 << 30
-
-// StartedGB is how many GB began in so many bytes.
-func StartedGB(bytes int64) int64 { return (bytes + gigabyte - 1) / gigabyte }
 
 // ErrOtherDay says that a day is not around the present one by the clock of the ledger.
 var ErrOtherDay = errors.New("the day must be today, by UTC, or the one before or after it")
@@ -53,7 +49,7 @@ func (l *Ledger) Storage(ctx context.Context, workspace uuid.UUID, phone string,
 		if !near {
 			return nil, ErrOtherDay
 		}
-		gb := StartedGB(bytes)
+		gb := phoneday.StartedGB(bytes)
 		cost = *price * gb
 		switch {
 		case a.frozen:

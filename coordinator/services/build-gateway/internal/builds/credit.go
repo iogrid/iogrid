@@ -62,6 +62,7 @@ func (s *Service) takeCredit(ctx context.Context, b *Build, again bool) (*Build,
 		TimeoutSecs: cmp.Or(b.TimeoutSecs, DefaultTimeoutSecs), Platform: b.Platform,
 	}
 	if b.endless() {
+		o.PhoneID = b.Hold.PhoneID
 		o.TimeoutSecs, o.Renewable = sliceMinutes*60, true
 	}
 	ask, cancel := context.WithTimeout(ctx, billingWait)
@@ -325,7 +326,7 @@ func (s *Service) closeHold(ctx context.Context, b *Build) (*credit.Hold, error)
 		}
 		run = &credit.Run{Started: c.from, Finished: c.until, IdleSeconds: int(c.away / time.Second), ProviderID: b.ProviderID,
 			OwnerID: b.Hold.Owner, OrderedBy: b.SubmittedByUserID}
-		if err := s.lastSlice(ctx, b, startedMinutes(c.ran())); err != nil {
+		if err := s.lastSlice(ctx, b, c); err != nil {
 			return nil, err
 		}
 	}

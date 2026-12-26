@@ -8,6 +8,7 @@ package credit
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -16,11 +17,14 @@ import (
 	"maps"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
+
+	"github.com/iogrid/iogrid/coordinator/shared/phoneday"
 )
 
 // What the ledger refuses, by its code.
@@ -89,6 +93,9 @@ type Order struct {
 	// Renewable: it runs without a time limit. TimeoutSecs is its first slice, Extend asks for
 	// the next ones.
 	Renewable bool
+	// PhoneID is the phone of "My phones" that is opened: only the first minutes of its day have the
+	// full price. Empty for every other order: each minute has it.
+	PhoneID string
 }
 
 // Hold is what the ledger holds for a build, or took for it.
@@ -102,6 +109,42 @@ type Hold struct {
 	EarnedMinutes int `json:"earned_minutes,omitempty"`
 	// RefundedAmount is what the customer got back of Charged.
 	RefundedAmount Amount `json:"refunded_amount,string,omitempty"`
+	// PhoneID, LowPrice and the low minutes, which are among those above, are there for a phone of
+	// "My phones" only, and only when billing-svc knows its price: else each minute costs Price.
+	PhoneID     string `json:"phone_id,omitempty"`
+	LowPrice    Amount `json:"low_price_per_minute,string,omitempty"`
+	ReservedLow int    `json:"reserved_low_minutes,omitempty"`
+	ChargedLow  int    `json:"charged_low_minutes,omitempty"`
+	EarnedLow   int    `json:"earned_low_minutes,omitempty"`
+}
+
+// Used is what the first so many minutes of the hold cost. began is when the first one did, and days
+// are those of its phone: what its slices have charged already is in them.
+func (h Hold) Used(minutes int, began time.Time, days phoneday.Days) (Amount, phoneday.Days) {
+	low, after := 0, days
+	if h.LowPrice > 0 {
+		rest := max(minutes-h.EarnedMinutes, 0)
+		low, after = days.Count(began.Add(time.Duration(h.EarnedMinutes)*time.Minute), rest, rest)
+		low += h.EarnedLow
+	}
+	return Amount(h.Prices().Of(minutes, low)), after
+}
+
+// Prices are those of its minutes: the same twice for all but a phone of "My phones".
+func (h Hold) Prices() phoneday.Price {
+	return phoneday.Price{Full: int64(h.Price), Low: int64(cmp.Or(h.LowPrice, h.Price))}
+}
+
+// Charge is Used for who does not know the days of the phone. The minutes at the full price that are
+// held ahead are taken to be the next ones. That is wrong only while a day of the phone ends, for the
+// few minutes until its next slice.
+func (h Hold) Charge(minutes int) Amount {
+	full := h.ReservedMinutes - h.EarnedMinutes - (h.ReservedLow - h.EarnedLow)
+	low := h.EarnedLow + max(minutes-h.EarnedMinutes-full, 0)
+	if h.LowPrice == 0 {
+		low = 0
+	}
+	return Amount(h.Prices().Of(minutes, low))
 }
 
 // Use is what a phone has used until now. With its slice that is charged, and earned by the owner
@@ -111,6 +154,10 @@ type Use struct {
 	// comes twice or never makes no difference to the sum.
 	Minutes                        int
 	ProviderID, OwnerID, OrderedBy string
+	// Started is when its first minute began, and IdleSeconds how long nobody could use it since: the
+	// day of the phone counts from there. Zero: billing-svc is not told, for the price is the same.
+	Started     time.Time
+	IdleSeconds int
 }
 
 // Run is the time a build is charged for, and the Mac that ran it. Both times come from
@@ -166,8 +213,17 @@ func (c *Client) Reserve(ctx context.Context, o Order) (*Hold, error) {
 	if o.Renewable {
 		in["renewable"] = true
 	}
+	path := "/v1/credit/holds/" + o.BuildID
 	var h Hold
-	return &h, c.call(ctx, http.MethodPost, "/v1/credit/holds/"+o.BuildID, in, &h)
+	if o.Renewable && o.PhoneID != "" {
+		with := maps.Clone(in)
+		with["phone_id"] = o.PhoneID
+		// A billing-svc from before the price by the day: see Extend. Its phone costs the same each minute.
+		if err := c.call(ctx, http.MethodPost, path, with, &h); !errors.Is(err, errBadRequest) {
+			return &h, err
+		}
+	}
+	return &h, c.call(ctx, http.MethodPost, path, in, &h)
 }
 
 // Extend lets the hold of a build without a time limit cover so many minutes in all, or as many
@@ -178,11 +234,16 @@ func (c *Client) Extend(ctx context.Context, buildID, workspaceID string, slice,
 	path := "/v1/credit/holds/" + buildID + "/extend"
 	in := map[string]any{"workspace_id": workspaceID, "slice": slice, "minutes": minutes}
 	var h Hold
+	with := maps.Clone(in)
 	if use != nil && isUUID(use.ProviderID) && isUUID(use.OwnerID) && isUUID(use.OrderedBy) {
-		with := maps.Clone(in)
 		with["used_minutes"], with["provider_id"] = use.Minutes, use.ProviderID
 		with["owner_user_id"], with["ordered_by"] = use.OwnerID, use.OrderedBy
-		// A billing-svc that does not know these four refuses the whole request, and has done
+	}
+	if use != nil && !use.Started.IsZero() {
+		with["started_at"], with["idle_seconds"] = use.Started, use.IdleSeconds
+	}
+	if len(with) > len(in) {
+		// A billing-svc that does not know these fields refuses the whole request, and has done
 		// nothing. No phone may end because of that.
 		if err := c.call(ctx, http.MethodPost, path, with, &h); !errors.Is(err, errBadRequest) {
 			return &h, err
@@ -239,6 +300,48 @@ type Account struct {
 	Reserved Amount `json:"reserved,string"`
 	Frozen   bool   `json:"frozen"`
 	Prices   Prices `json:"prices_per_minute"`
+	Phones   Phones `json:"phones"`
+}
+
+// Phones is what the phones of "My phones" cost, and the days of them that have not ended. LowPrice
+// is 0 when billing-svc does not say it: then each minute has the full price.
+type Phones struct {
+	LowPrice Amount     `json:"low_price_per_minute,string"`
+	GBDay    Amount     `json:"gb_day,string"`
+	Days     []PhoneDay `json:"days"`
+}
+
+// PhoneDay is one day of one phone, and how many of its minutes had the full price.
+type PhoneDay struct {
+	PhoneID string    `json:"phone_id"`
+	Begins  time.Time `json:"begins_at"`
+	Minutes int       `json:"minutes"`
+}
+
+// Of are the days of one phone, the oldest first.
+func (p Phones) Of(phone string) (days phoneday.Days) {
+	if phone == "" {
+		return nil
+	}
+	for _, d := range p.Days {
+		if d.PhoneID == phone {
+			days = append(days, phoneday.Day{Begins: d.Begins, Full: d.Minutes})
+		}
+	}
+	slices.SortFunc(days, func(a, b phoneday.Day) int { return a.Begins.Compare(b.Begins) })
+	return days
+}
+
+// With is p with other days of one phone.
+func (p Phones) With(phone string, days phoneday.Days) Phones {
+	if phone == "" {
+		return p
+	}
+	p.Days = slices.DeleteFunc(slices.Clone(p.Days), func(d PhoneDay) bool { return d.PhoneID == phone })
+	for _, d := range days {
+		p.Days = append(p.Days, PhoneDay{PhoneID: phone, Begins: d.Begins, Minutes: d.Full})
+	}
+	return p
 }
 
 // Prices are what a started minute costs, by the platform. 0: billing-svc does not say it.
@@ -257,13 +360,20 @@ func (c *Client) Account(ctx context.Context, workspaceID string) (Account, erro
 	return a, err
 }
 
+// Storage charges one day (2026-12-31, by UTC) of the data that is kept for a phone. The day of a phone
+// is charged once, however often and by whomever it is asked for.
+func (c *Client) Storage(ctx context.Context, workspaceID, phoneID, day string, bytes int64) error {
+	return c.call(ctx, http.MethodPost, "/v1/credit/storage",
+		map[string]any{"workspace_id": workspaceID, "phone_id": phoneID, "day": day, "bytes": bytes}, nil)
+}
+
 // Alarm tells the operators, by mail. The same kind and reference is one alarm.
 func (c *Client) Alarm(ctx context.Context, kind, reference, text string) error {
 	return c.call(ctx, http.MethodPost, "/v1/alarms", map[string]any{"kind": kind, "reference": reference, "text": text}, nil)
 }
 
-// maxAnswer is far more than any answer has.
-const maxAnswer = 64 << 10
+// maxAnswer is far more than any answer has: the longest names the days of all phones of a workspace.
+const maxAnswer = 1 << 20
 
 // errBadRequest: billing-svc does not understand the request, so it has done nothing.
 var errBadRequest = errors.New("credit: billing-svc answers 400")

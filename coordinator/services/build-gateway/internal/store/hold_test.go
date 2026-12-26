@@ -19,6 +19,7 @@ func TestEncode_WhatTheChargeNeedsSurvives(t *testing.T) {
 		Hold: credit.Hold{
 			Price: credit.Grid / 2, Reserved: 5 * credit.Grid, ReservedMinutes: 10, Charged: credit.Grid, ChargedMinutes: 2,
 			EarnedMinutes: 1, RefundedAmount: credit.Grid / 4,
+			PhoneID: "phone-1", LowPrice: credit.Grid / 100, ReservedLow: 4, ChargedLow: 1, EarnedLow: 1,
 		},
 		APIKey: "key-1", AskedAt: due, End: builds.EndCharged,
 		Slice: 3, NoAnswerSince: &due, Refused: credit.Insufficient, CountsFrom: &due, CountsUntil: &done, AwaySeconds: new(90), Owner: "owner-1",

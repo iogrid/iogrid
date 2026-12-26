@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/credit"
+	"github.com/iogrid/iogrid/coordinator/shared/phoneday"
 )
 
 const (
@@ -73,6 +75,29 @@ func TestRequests(t *testing.T) {
 			func(c *credit.Client) (*credit.Hold, error) { return c.Reserve(context.Background(), order()) }, aHold,
 			asked{"POST", path, map[string]any{"workspace_id": workspace, "api_key": "settings:ws/user", "timeout_secs": 3600., "platform": "ios"}},
 		},
+		"reserve for a phone of its own": {
+			func(c *credit.Client) (*credit.Hold, error) {
+				o := order()
+				o.Renewable, o.PhoneID = true, mac
+				return c.Reserve(context.Background(), o)
+			}, aHold,
+			asked{"POST", path, map[string]any{"workspace_id": workspace, "api_key": "settings:ws/user", "timeout_secs": 3600., "platform": "ios", "renewable": true, "phone_id": mac}},
+		},
+		// Only an order that goes on has slices, and with them a day.
+		"reserve for a build that names a phone": {
+			func(c *credit.Client) (*credit.Hold, error) {
+				o := order()
+				o.PhoneID = mac
+				return c.Reserve(context.Background(), o)
+			}, aHold,
+			asked{"POST", path, map[string]any{"workspace_id": workspace, "api_key": "settings:ws/user", "timeout_secs": 3600., "platform": "ios"}},
+		},
+		"storage": {
+			func(c *credit.Client) (*credit.Hold, error) {
+				return &want, c.Storage(context.Background(), workspace, mac, "2026-12-26", 1<<30)
+			}, `{"charged":"100000000"}`,
+			asked{"POST", "/v1/credit/storage", map[string]any{"workspace_id": workspace, "phone_id": mac, "day": "2026-12-26", "bytes": float64(1 << 30)}},
+		},
 		"close with nothing": {
 			func(c *credit.Client) (*credit.Hold, error) {
 				return c.Close(context.Background(), build, workspace, nil)
@@ -129,6 +154,12 @@ func TestExtend(t *testing.T) {
 	none := map[string]any{"workspace_id": workspace, "slice": 2., "minutes": 23.}
 	all := map[string]any{"workspace_id": workspace, "slice": 2., "minutes": 23.,
 		"used_minutes": 13., "provider_id": mac, "owner_user_id": owner, "ordered_by": buyer}
+	began := time.Date(2026, 12, 26, 9, 0, 0, 0, time.UTC)
+	// When its first minute was, is said also for a phone whose owner nobody knows: its day counts all the same.
+	day, allAndDay := maps.Clone(none), maps.Clone(all)
+	for _, m := range []map[string]any{day, allAndDay} {
+		m["started_at"], m["idle_seconds"] = "2026-12-26T09:00:00Z", 40.
+	}
 	for name, c := range map[string]struct {
 		use  *credit.Use
 		want map[string]any
@@ -139,6 +170,9 @@ func TestExtend(t *testing.T) {
 		"ordered by a key": {&credit.Use{Minutes: 13, ProviderID: mac, OwnerID: owner, OrderedBy: "key-1"}, none},
 		"no Mac": {&credit.Use{Minutes: 13, ProviderID: "00000000-0000-0000-0000-000000000000",
 			OwnerID: owner, OrderedBy: buyer}, none},
+		"a phone with a day": {&credit.Use{Minutes: 13, ProviderID: mac, OwnerID: owner, OrderedBy: buyer,
+			Started: began, IdleSeconds: 40}, allAndDay},
+		"a phone with a day, no owner": {&credit.Use{Minutes: 13, Started: began, IdleSeconds: 40}, day},
 	} {
 		t.Run(name, func(t *testing.T) {
 			client, got := ledger(t, http.StatusOK, strings.Replace(aHold, `"charged"`, `"earned_minutes":13,"refunded_amount":"500000000","charged"`, 1))
@@ -200,10 +234,87 @@ func TestExtend_BesideAnOlderBillingSvc(t *testing.T) {
 	}
 }
 
+// The release of billing-svc before the price by the day does not know phone_id. A phone opens
+// beside it all the same, and costs the same each minute, as before.
+func TestReserve_BesideAnOlderBillingSvc(t *testing.T) {
+	for name, c := range map[string]struct {
+		status, asked int
+	}{
+		"older":           {http.StatusBadRequest, 2},
+		"no answer":       {http.StatusServiceUnavailable, 1}, // perhaps it did reserve: the same is asked again later
+		"too little":      {http.StatusPaymentRequired, 1},
+		"another content": {http.StatusConflict, 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			asked := 0
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				asked++
+				var body map[string]any
+				if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+					t.Error(err)
+				}
+				if body["phone_id"] != nil {
+					w.WriteHeader(c.status)
+					_, _ = io.WriteString(w, `{"code":"no","message":"no"}`)
+					return
+				}
+				_, _ = io.WriteString(w, aHold)
+			}))
+			t.Cleanup(srv.Close)
+			client, err := credit.New(srv.URL, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			o := order()
+			o.Renewable, o.PhoneID = true, mac
+			hold, err := client.Reserve(context.Background(), o)
+			if asked != c.asked || (err == nil) != (c.asked == 2) || err == nil && (hold.LowPrice != 0 || hold.ReservedMinutes != 60) {
+				t.Fatalf("asked %d times: %+v, %v", asked, hold, err)
+			}
+		})
+	}
+}
+
+// 20 minutes of a phone's day have the full price and the rest the low one.
+func TestHold_TwoPrices(t *testing.T) {
+	const full, low = credit.Grid / 2, credit.Grid / 100
+	began := time.Date(2026, 12, 26, 9, 0, 0, 0, time.UTC)
+	// 23 minutes are charged, 3 of them at the low price, and 11 more are held.
+	first := credit.Hold{PhoneID: mac, Price: full, LowPrice: low, ReservedMinutes: 34, ReservedLow: 14, EarnedMinutes: 23, EarnedLow: 3}
+	day := phoneday.Days{{Begins: began, Full: 20}}
+	for name, c := range map[string]struct {
+		hold         credit.Hold
+		began        time.Time
+		days         phoneday.Days
+		minutes      int
+		used, charge credit.Amount
+	}{
+		"each minute the same":     {credit.Hold{Price: full, ReservedMinutes: 60}, began, day, 30, 30 * full, 30 * full},
+		"nothing":                  {credit.Hold{Price: full, LowPrice: low, ReservedMinutes: 10}, began, nil, 0, 0, 0},
+		"its first minutes":        {credit.Hold{Price: full, LowPrice: low, ReservedMinutes: 10}, began, nil, 7, 7 * full, 7 * full},
+		"as far as it is charged":  {first, began, day, 23, 20*full + 3*low, 20*full + 3*low},
+		"on from there":            {first, began, day, 30, 20*full + 10*low, 20*full + 10*low},
+		"opened later in the day":  {credit.Hold{Price: full, LowPrice: low, ReservedMinutes: 10, ReservedLow: 5}, began.Add(time.Hour), phoneday.Days{{Begins: began, Full: 15}}, 8, 5*full + 3*low, 5*full + 3*low},
+		"opened when all is there": {credit.Hold{Price: full, LowPrice: low, ReservedMinutes: 10, ReservedLow: 10}, began.Add(time.Hour), day, 8, 8 * low, 8 * low},
+		// Its day ends after 5 of the 10 minutes ahead: 5 low ones, then a new day. Who does not know
+		// the day takes the full ones to be the next.
+		"over the end of its day": {credit.Hold{Price: full, LowPrice: low, ReservedMinutes: 10, ReservedLow: 5}, began.Add(24*time.Hour - 5*time.Minute), day, 7, 2*full + 5*low, 5*full + 2*low},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got, _ := c.hold.Used(c.minutes, c.began, c.days); got != c.used {
+				t.Errorf("used %s, want %s", got, c.used)
+			}
+			if got := c.hold.Charge(c.minutes); got != c.charge {
+				t.Errorf("charge %s, want %s", got, c.charge)
+			}
+		})
+	}
+}
+
 func TestAccount(t *testing.T) {
 	client, got := ledger(t, http.StatusOK, `{"workspace_id":"`+workspace+`","available":"1500000000","reserved":"5000000000","frozen":true}`)
 	a, err := client.Account(context.Background(), workspace)
-	if want := (credit.Account{Available: 3 * credit.Grid / 2, Reserved: 5 * credit.Grid, Frozen: true}); err != nil || a != want {
+	if want := (credit.Account{Available: 3 * credit.Grid / 2, Reserved: 5 * credit.Grid, Frozen: true}); err != nil || !reflect.DeepEqual(a, want) {
 		t.Errorf("%+v, %v; want %+v", a, err, want)
 	}
 	if want := (asked{"GET", "/v1/credit/accounts/" + workspace, nil}); !reflect.DeepEqual(*got, want) {
@@ -211,6 +322,23 @@ func TestAccount(t *testing.T) {
 	}
 	if _, err := client.Account(context.Background(), "../alarms"); err == nil || got.path != "/v1/credit/accounts/"+workspace {
 		t.Errorf("a workspace that is none: %v, asked %+v", err, *got)
+	}
+}
+
+func TestAccount_DaysOfItsPhones(t *testing.T) {
+	client, _ := ledger(t, http.StatusOK, `{"available":"1","reserved":"0","phones":{"low_price_per_minute":"10000000","gb_day":"100000000","first_minutes":20,"day_seconds":86400,
+		"days":[{"phone_id":"b","begins_at":"2026-12-26T09:00:00Z","minutes":20},{"phone_id":"a","begins_at":"2026-12-26T08:00:00Z","minutes":3},{"phone_id":"b","begins_at":"2026-12-25T09:00:00Z","minutes":7}]}}`)
+	a, err := client.Account(context.Background(), workspace)
+	if err != nil || a.Phones.LowPrice != credit.Grid/100 || a.Phones.GBDay != credit.Grid/10 {
+		t.Fatalf("%+v, %v", a, err)
+	}
+	at := time.Date(2026, 12, 26, 9, 0, 0, 0, time.UTC)
+	want := phoneday.Days{{Begins: at.Add(-24 * time.Hour), Full: 7}, {Begins: at, Full: 20}}
+	if got := a.Phones.Of("b"); !reflect.DeepEqual(got, want) {
+		t.Errorf("%+v, want %+v", got, want)
+	}
+	if got := a.Phones.Of("c"); got != nil {
+		t.Errorf("a phone without a day: %+v", got)
 	}
 }
 
