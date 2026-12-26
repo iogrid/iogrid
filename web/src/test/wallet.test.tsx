@@ -17,9 +17,10 @@ import { sumOf, WalletProvider } from "@/lib/wallet";
 
 const HIS = "22222222-2222-4222-8222-222222222222";
 const COMPANY = "33333333-3333-4333-8333-333333333333";
+const PERSON = "11111111-1111-4111-8111-111111111111";
 let chosen = HIS;
 vi.mock("@/lib/use-workspace", () => ({
-  useWorkspace: () => ({ id: chosen, error: null, all: [{ id: HIS, name: "his", own: true }, { id: COMPANY, name: "a company" }] }),
+  useWorkspace: () => ({ id: chosen, error: null, person: PERSON, all: [{ id: HIS, name: "his", own: true }, { id: COMPANY, name: "a company" }] }),
   useWorkspaceLink: () => (href: string) => (chosen === HIS ? href : `${href}?workspace=${chosen}`),
 }));
 vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams(), usePathname: () => "/customer/billing" }));
@@ -67,6 +68,7 @@ let answers: Record<string, unknown>;
 const get = vi.fn(async (path: string) => {
   const answer = answers[path.split("?")[0]!];
   if (answer === undefined) throw no;
+  if (answer instanceof Error) throw answer;
   return answer;
 });
 const BALANCE = "/api/v1/customer/billing/balance";
@@ -123,7 +125,7 @@ describe("one wallet", () => {
     expect(second).toContain("Connect your own wallet, and they are paid out to it by themselves. They do not pay for phones and builds yet.");
     expect(screen.getByRole("heading", { name: "Send to my own wallet" })).toBeVisible();
     // One reading for all of them.
-    expect(get.mock.calls.filter(([path]) => path === EARNED)).toHaveLength(1);
+    expect(get.mock.calls.filter(([path]) => path === `${EARNED}?person=${PERSON}`)).toHaveLength(1);
   });
 
   it("says that earned tokens pay for phones as soon as the server says so, and counts none twice", async () => {
@@ -158,6 +160,59 @@ describe("one wallet", () => {
     expect(screen.queryByTestId("available")).toBeNull();
     expect(screen.getByRole("alert")).toHaveTextContent("Your balance cannot be read right now. Your tokens are not lost.");
     expect(parts()).toEqual([expect.stringMatching(/^Earned with your Mac78 GRID/)]);
+  });
+
+  it("shows an old number only where it says that it is one", async () => {
+    await open();
+    delete answers[BALANCE];
+    await passes(20_000);
+    expect(screen.getByTestId("available")).toHaveTextContent("178 GRID");
+    expect(screen.getByTestId("balance")).toHaveTextContent("These numbers are not the newest");
+    expect(top()).toHaveAccessibleName("Wallet");
+    expect(screen.getByTestId("start")).toHaveTextContent("Your balance cannot be read right now. Your tokens are not lost.");
+    expect(screen.getByTestId("start")).not.toHaveTextContent("GRID");
+    answers[BALANCE] = bought();
+    await passes(20_000);
+    expect(top()).toHaveAccessibleName("Wallet 178 GRID");
+    expect(screen.getByTestId("tokens")).toHaveTextContent("178 GRID");
+  });
+
+  it.each([401, 403, 404])("keeps nothing of the last person when somebody else has signed in: %i", async (status) => {
+    await open();
+    // The balance is not for the new one, and his earnings do not come to a page that asks for those of another.
+    answers[BALANCE] = new ApiError(status, "no", "");
+    answers[EARNED] = new ApiError(403, "other_person", "");
+    await passes(20_000);
+    expect(top()).toHaveAccessibleName("Wallet");
+    expect(screen.queryByTestId("available")).toBeNull();
+    expect(document.body).not.toHaveTextContent(/178|78 GRID/);
+    // A member of the same workspace may read its balance. That alone is no sum.
+    answers[BALANCE] = bought();
+    await passes(20_000);
+    expect(top()).toHaveAccessibleName("Wallet");
+    expect(screen.queryByTestId("available")).toBeNull();
+    expect(parts()).toEqual([expect.stringMatching(/^In your balance100 GRID/), "Earned with your MacNot known right now"]);
+  });
+
+  it("does not keep that somebody never earned for the next one who signs in", async () => {
+    answers[EARNED] = earnings({ earned: sum(0, 0), waiting: sum(0, 0), payable: sum(0, 0) });
+    await open();
+    expect(top()).toHaveAccessibleName("Wallet 100 GRID");
+    answers[EARNED] = new ApiError(403, "other_person", "");
+    await passes(20_000);
+    expect(top()).toHaveAccessibleName("Wallet");
+  });
+
+  it.each([
+    [999.9996, "999.999"],
+    [1000, "1,000"],
+    [1234.567, "1,234"],
+    [-1.5, "−1.5"],
+  ])("says %d at the narrow top as %s GRID, never more than there is", async (has, says) => {
+    chosen = COMPANY;
+    answers[BALANCE] = bought({ available: String(Math.round(has * 1e9)) });
+    await open();
+    expect(top()).toHaveAccessibleName(`Wallet ${says} GRID`);
   });
 
   it("does not take an answer for a sum that is none", async () => {

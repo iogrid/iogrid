@@ -4,7 +4,7 @@ import Link from "next/link";
 
 import { formatGrid } from "@/lib/grid";
 import { useWorkspaceLink } from "@/lib/use-workspace";
-import { missing, sumOf, useWallet, WALLET_PAGE, WalletProvider } from "@/lib/wallet";
+import { missing, sumNow, useWallet, WALLET_PAGE, WalletProvider } from "@/lib/wallet";
 
 /** The first thing on the home page for whoever is signed in: who he is here, what he has, and how to get more. */
 export function MyAccount({ name }: { name: string }) {
@@ -30,7 +30,7 @@ export function MyAccount({ name }: { name: string }) {
 
 function Tokens({ href }: { href: string }) {
   const read = useWallet();
-  const sum = sumOf(read);
+  const sum = sumNow(read);
   if (read.loading) return "Loading your balance…";
   if (sum.all === null) return missing(sum);
   return (

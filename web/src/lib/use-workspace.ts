@@ -10,7 +10,7 @@ export type Workspace = {
   /** The one that is the person's own: what he earns belongs there. At most one. */
   own?: boolean;
 };
-type Mine = { first: string; all: Workspace[] };
+type Mine = { person?: string; first: string; all: Workspace[] };
 
 /** What the hook says when the address names a workspace of somebody else. */
 export const NOT_YOURS = "This workspace is not one of yours.";
@@ -26,6 +26,7 @@ function askForWorkspaces(): Promise<Mine> {
   asked ??= (async () => {
     const res = await fetch("/api/customer/workspaces/init", { method: "POST" });
     const body = (await res.json().catch(() => ({}))) as {
+      person?: string;
       workspace_id?: string;
       workspaces?: Workspace[];
       message?: string;
@@ -33,7 +34,7 @@ function askForWorkspaces(): Promise<Mine> {
     if (!res.ok || !body.workspace_id) {
       throw new Error(body.message ?? `HTTP ${res.status}`);
     }
-    return { first: body.workspace_id, all: body.workspaces ?? [] };
+    return { person: body.person, first: body.workspace_id, all: body.workspaces ?? [] };
   })();
   asked.catch(() => (asked = undefined));
   return asked;
@@ -61,6 +62,8 @@ export function useWorkspace(): {
   id: string | null;
   error: string | null;
   all: Workspace[];
+  /** Whose they are. Somebody else can sign in later in this browser, in another tab. */
+  person?: string;
 } {
   const chosen = useChosenWorkspace();
   const [mine, setMine] = React.useState<Mine | null>(null);
@@ -79,5 +82,5 @@ export function useWorkspace(): {
   if (chosen && !mine.all.some((w) => w.id === chosen)) {
     return { id: null, error: NOT_YOURS, all: mine.all };
   }
-  return { id: chosen || mine.first, error: null, all: mine.all };
+  return { id: chosen || mine.first, error: null, all: mine.all, person: mine.person };
 }

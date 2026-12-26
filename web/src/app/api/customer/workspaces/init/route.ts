@@ -9,7 +9,7 @@ import { workloadHeader } from "@/lib/workload";
  * (#232), and the one to begin with. identity-svc makes one at the first
  * sign-in; a person who has none any more gets a new one here.
  *
- *   200 {workspace_id, name, created, workspaces: [{id, name, created_at, own?}]}
+ *   200 {person, workspace_id, name, created, workspaces: [{id, name, created_at, own?}]}
  *   503 when web has no service token, 502 when identity-svc does not answer
  */
 export async function POST() {
@@ -90,6 +90,7 @@ export async function POST() {
     const own = existing.findLast((w) => w.owner_user_id === userId);
     const w = own ?? existing[0]!;
     return NextResponse.json({
+      person: userId,
       workspace_id: w.id,
       name: w.name,
       created: false,
@@ -127,6 +128,7 @@ export async function POST() {
   }
   const created = (await createRes.json()) as Workspace;
   return NextResponse.json({
+    person: userId,
     workspace_id: created.id,
     name: created.name,
     created: true,

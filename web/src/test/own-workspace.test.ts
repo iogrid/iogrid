@@ -1,11 +1,14 @@
 // @vitest-environment node
-/** What somebody earns is added in one workspace, the first one that is his own. The website says which. */
+/** What somebody earns is added in one workspace, the first one that is his own, and only to what is his. The website says which. */
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 vi.mock("@/lib/auth", () => ({ auth: vi.fn() }));
 vi.mock("next/server", async (original) => ({ ...(await original<object>()), after: () => {} }));
 
+import { NextRequest } from "next/server";
+
 import { POST as init } from "@/app/api/customer/workspaces/init/route";
+import { GET as earnings } from "@/app/api/v1/provide/earnings/route";
 import { auth } from "@/lib/auth";
 
 const HIM = "11111111-1111-4111-8111-111111111111";
@@ -48,4 +51,18 @@ it("is the one that is made for him, and nobody hears who owns what", async () =
   list = [];
   expect(await answer()).toEqual(["new", ["new own"]]);
   expect(await (await init()).text()).not.toContain("owner_user_id");
+});
+
+it("the earnings come only to a page that is about whoever is signed in now", async () => {
+  list = [];
+  expect((await (await init()).json()).person).toBe(HIM);
+  const gateway = vi.fn(async () => Response.json({ share: 85 }));
+  vi.stubGlobal("fetch", gateway);
+  const ask = (query: string) => earnings(new NextRequest(`http://localhost/api/v1/provide/earnings${query}`));
+  const refused = await ask(`?person=${HER}`);
+  expect(refused.status).toBe(403);
+  expect(await refused.json()).toMatchObject({ code: "other_person" });
+  expect(gateway).not.toHaveBeenCalled();
+  expect((await ask(`?person=${HIM}`)).status).toBe(200);
+  expect((await ask("")).status, "the page of the earnings is about whoever it is").toBe(200);
 });

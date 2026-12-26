@@ -1,6 +1,6 @@
 /** The home page for whoever is signed in: his name, his tokens and the way to more of them. A visitor sees nothing of it. */
 import "@testing-library/jest-dom/vitest";
-import { render, screen, within } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 
 import LandingPage from "@/app/page";
@@ -60,6 +60,17 @@ it("shows no number that it does not know", async () => {
   expect(other.account().getByRole("status")).toHaveTextContent("Your balance cannot be read right now.");
   expect(other.account().getByRole("link", { name: "Buy tokens" })).toHaveAttribute("href", "/customer/billing");
   expect(screen.getByRole("region", { name: "Your account" })).not.toHaveTextContent("GRID");
+});
+
+it("does not leave an old number there as if it were today's", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const { account } = await show();
+  await account().findByText("249 GRID");
+  now.get.mockRejectedValue(new ApiError(503, "unavailable", ""));
+  await act(() => vi.advanceTimersByTimeAsync(20_000));
+  expect(account().getByRole("status")).toHaveTextContent("Your balance cannot be read right now. Your tokens are not lost.");
+  expect(account().queryByText(/GRID/)).toBeNull();
+  vi.useRealTimers();
 });
 
 it("shows nothing of it to a visitor, or when the session has ended", async () => {

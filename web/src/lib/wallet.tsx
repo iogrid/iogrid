@@ -2,7 +2,7 @@
 
 import * as React from "react";
 
-import { browserApi } from "@/lib/api";
+import { ApiError, browserApi } from "@/lib/api";
 import { inTime } from "@/lib/in-time";
 import type { CustomerBalance, CustomerCredit, OwnerEarnings } from "@/lib/types";
 import { useWorkspace } from "@/lib/use-workspace";
@@ -75,7 +75,15 @@ interface Answers {
   earnings: OwnerEarnings | null;
 }
 
-function useAnswers(workspace: string | null, moved: string) {
+/** The answer, else the last one. But not after a refusal: then somebody else has signed in here, or nobody is, and the last one is not for him. */
+function orLast<T>(answer: PromiseSettledResult<T>, last: T | null | undefined): T | null {
+  if (answer.status === "fulfilled") return answer.value;
+  const refused = answer.reason instanceof ApiError && [401, 403, 404].includes(answer.reason.status);
+  return refused ? null : (last ?? null);
+}
+
+/** `person`: whose earnings they shall be. Those of somebody else do not come. */
+function useAnswers(workspace: string | null, person: string | undefined, moved: string) {
   const [answers, setAnswers] = React.useState<Answers | null>(null);
   const [asked, again] = React.useReducer((n: number) => n + 1, 0);
   React.useEffect(() => {
@@ -86,19 +94,19 @@ function useAnswers(workspace: string | null, moved: string) {
       clearTimeout(timer);
       if (document.visibilityState !== "hidden") {
         // Together: what goes from one to the other in between would be in both, or in none.
-        const [balance, earnings] = await Promise.all([
-          inTime(read(workspace, moved)).catch(() => null),
-          inTime(browserApi().get<OwnerEarnings>(EARNINGS)).then(rightEarnings).catch(() => null),
+        const [balance, earnings] = await Promise.allSettled([
+          inTime(read(workspace, moved)),
+          inTime(browserApi().get<OwnerEarnings>(`${EARNINGS}${person ? `?person=${person}` : ""}`)).then(rightEarnings),
         ]);
         if (gone) return;
         setAnswers((before) => {
           const last = before?.workspace === workspace ? before : null;
           return {
             workspace,
-            balance: balance ?? last?.balance ?? null,
-            failed: !balance,
+            balance: orLast(balance, last?.balance),
+            failed: balance.status === "rejected",
             // Whoever has never earned anything misses nothing when this one answer does not come.
-            earnings: earnings ?? (last?.earnings?.earned.builds === 0 ? last.earnings : null),
+            earnings: orLast(earnings, last?.earnings?.earned.builds === 0 ? last.earnings : null),
           };
         });
       }
@@ -121,7 +129,7 @@ function useAnswers(workspace: string | null, moved: string) {
       document.removeEventListener("visibilitychange", seen);
       window.removeEventListener("pageshow", kept);
     };
-  }, [workspace, moved, asked]);
+  }, [workspace, person, moved, asked]);
   return { answers: answers?.workspace === workspace ? answers : null, again };
 }
 
@@ -143,9 +151,9 @@ const Context = React.createContext<Wallet | null>(null);
 
 /** Reads it once for all that is inside, for the workspace that the page is about. */
 export function WalletProvider({ children }: { children: React.ReactNode }) {
-  const { id, error, all } = useWorkspace();
+  const { id, error, all, person } = useWorkspace();
   const [moved, setMoved] = React.useState("");
-  const { answers, again } = useAnswers(id, moved);
+  const { answers, again } = useAnswers(id, person, moved);
   const own = all.some((w) => w.id === id && w.own === true);
   const wallet = React.useMemo<Wallet>(
     () => ({
@@ -208,9 +216,12 @@ export function sumOf({ balance, earnings, own }: Pick<Wallet, "balance" | "earn
     all: has === null ? null : has + comes,
     bought: has === null ? null : has - inside,
     earned: comes + inside,
-    usable: earnings.in_balance !== undefined,
+    usable: earnings.in_balance != null,
   };
 }
+
+/** The sum for a place that does not say that a number is an old one: there an old one is none. */
+export const sumNow = (read: Wallet): Sum => sumOf(read.failed ? { ...read, balance: null } : read);
 
 /** What to say when there is no sum. */
 export const missing = ({ bought }: Sum) =>

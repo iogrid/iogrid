@@ -6,7 +6,7 @@ import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { formatGrid } from "@/lib/grid";
 import { billingOf, listPhones, phonesOf, type Phone } from "@/lib/phones";
-import { missing, opens, pricePerMinute, sumOf, total, useWallet } from "@/lib/wallet";
+import { missing, opens, pricePerMinute, sumNow, total, useWallet } from "@/lib/wallet";
 import { minutes, USES } from "./billing/words";
 
 const count = (n: number) => `${n} ${n === 1 ? "phone" : "phones"}`;
@@ -15,7 +15,7 @@ const count = (n: number) => `${n} ${n === 1 ? "phone" : "phones"}`;
 export function Start({ workspace }: { workspace: string }) {
   const read = useWallet();
   const { balance, loading } = read;
-  const sum = sumOf(read);
+  const sum = sumNow(read);
   const [phones, setPhones] = React.useState<Phone[] | null | undefined>(undefined);
   React.useEffect(() => {
     listPhones(workspace)

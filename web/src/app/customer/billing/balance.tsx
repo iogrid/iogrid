@@ -225,5 +225,5 @@ function whereTo({ paying_out: open }: OwnerEarnings, mine?: OwnerWallet | null)
   if (!mine) return "They are paid out to your own wallet.";
   if (!mine.wallet) return "They wait here for you. Connect your own wallet, and they are paid out to it by themselves.";
   if (!mine.wallet.usable) return `They are paid out to your own wallet by themselves, from ${formatWhen(mine.wallet.usable_at)} on.`;
-  return "They are paid out to your own wallet by themselves.";
+  return `They are paid out to your own wallet by themselves, as soon as there is ${formatGrid(open.from)} or more.`;
 }
