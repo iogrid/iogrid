@@ -116,7 +116,7 @@ func (p *iPhone) copies(from, to string) error {
 	if err != nil {
 		p.t.say("not all is copied: %v", err)
 	}
-	_, there := os.Stat(filepath.Join(to, "Library"))
+	_, there := os.Stat(to)
 	return there
 }
 
