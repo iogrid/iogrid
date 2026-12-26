@@ -251,6 +251,16 @@ func inside(t *testing.T, raw []byte, groups ...string) (all []string) {
 	return all
 }
 
+// becomes waits for it, on a busy machine also long.
+func becomes(t *testing.T, what string, is func() bool) {
+	t.Helper()
+	for end := time.Now().Add(20 * time.Second); !is(); time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatalf("never: %s", what)
+		}
+	}
+}
+
 // While he uses it the phone stands still for a moment, with all its programs, and goes on. Then somebody ends the program: what there is, is
 // saved at once, and then all of it, in order.
 func TestIPhoneInUse(t *testing.T) {
@@ -270,20 +280,10 @@ func TestIPhoneInUse(t *testing.T) {
 		t.Fatalf("no %s in the package: %q", name, all)
 		return 0
 	}
-	stood := make(chan bool, 1)
-	go func() { // is there a moment in which all of them stand still?
-		for end := time.Now().Add(20 * time.Second); time.Now().Before(end); time.Sleep(time.Millisecond) {
-			its, _ := o.ofPhone()
-			if len(its) > 4 && !slices.ContainsFunc(its, func(one process) bool { return stateOf(one.pid) != "T" }) {
-				stood <- true
-				return
-			}
-		}
-		stood <- false
-	}()
 	for i := range 3 {
 		setting := fmt.Sprintf("made-by-touch-%d", i+1)
 		must(t, o.sets(setting))
+		before := o.times(goesOn)
 		o.send(`{"t":"touch","phase":"down","x":0.5,"y":0.25,"id":0}`)
 		for end := time.Now().Add(10 * time.Second); len(service.Versions()) == i && time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
 		}
@@ -299,23 +299,20 @@ func TestIPhoneInUse(t *testing.T) {
 		if !slices.Contains(all, "home/Library/Preferences/com.example.shop.plist "+setting) {
 			t.Errorf("save %d has not the setting that the app has made: %q", i+1, all)
 		}
+		becomes(t, "the app notes that it stood still and goes on", func() bool { return o.times(goesOn) > before })
 		now, err := os.ReadFile(filepath.Join(o.home(), "Documents/count"))
 		must(t, err)
 		if n, _ := strconv.Atoi(string(now)); n <= a {
 			t.Errorf("the phone does not go on: %d after %d", n, a)
 		}
 	}
-	if !<-stood {
-		t.Error("they never stood still, all at once")
-	}
 	its, others := o.ofPhone()
 	if len(its) < 6 || len(others) != 2 {
 		t.Fatalf("the programs: %v and %v", its, others)
 	}
-	for _, one := range append(its, others...) {
-		if s := stateOf(one.pid); s == "T" {
-			t.Errorf("it stands still: %s", one.command)
-		}
+	stands := func(one process) bool { return stateOf(one.pid) == "T" }
+	if slices.ContainsFunc(its, stands) || slices.ContainsFunc(others, stands) {
+		t.Errorf("something stands still after a save: %v and %v", its, others)
 	}
 	if strings.Contains(o.log.String(), "written the settings") {
 		t.Error("iOS's keeper of settings was ended while the app runs")
@@ -327,6 +324,17 @@ func TestIPhoneInUse(t *testing.T) {
 	if n := len(service.Versions()); n != 3 {
 		t.Errorf("nobody has touched it, and there are %d versions", n)
 	}
+	// The same without a save: from the moment that it says so all of them stand still, and nothing else does.
+	still, err := (&phone{udid: filepath.Base(filepath.Dir(o.data))}).stop(t.Context())
+	must(t, err)
+	if left, err := moving(still.pids); err != nil || len(left) > 0 || len(still.pids) != len(its) {
+		t.Errorf("of %d programs %v stand still, and %v of them do not: %v", len(its), still.pids, left, err)
+	}
+	if slices.ContainsFunc(its, func(one process) bool { return !stands(one) }) || slices.ContainsFunc(others, stands) {
+		t.Errorf("one goes on, or one of another phone stands still: %v and %v", its, others)
+	}
+	still.goOn()
+	becomes(t, "they go on", func() bool { return !slices.ContainsFunc(its, stands) })
 
 	must(t, o.sets("made-at-last"))
 	o.stop()
@@ -834,11 +842,18 @@ func TestIPhoneStayTrial(t *testing.T) {
 	if said, err := exec.Command("go", "build", "-race", "-o", try, "./try/stay").CombinedOutput(); err != nil {
 		t.Fatalf("%v: %s", err, said)
 	}
-	for _, name := range []string{"keeper.zip", "keeper-2.zip", "keeper-unsigned.zip"} {
-		must(t, os.WriteFile(filepath.Join(apps, name), nil, 0o600))
+	for name, id := range map[string]string{"keeper": "io.iogrid.keeper", "keeper-2": "io.iogrid.keeper", "keeper-unsigned": "io.iogrid.keeper", "second": "io.iogrid.second"} {
+		must(t, os.WriteFile(filepath.Join(apps, name+".zip"), []byte(id), 0o600))
 	}
 	t.Setenv("STAND_IN_GROUPS", "group.shop")
 	t.Setenv("STAND_IN_KEEPER", "yes")
+	t.Run("locked", func(t *testing.T) { iPhoneTrial(t, try, apps) })
+	t.Setenv("STAND_IN_OWNER", "yes")
+	t.Run("whole", func(t *testing.T) { iPhoneTrial(t, try, apps, "WHOLE=1") })
+}
+
+func iPhoneTrial(t *testing.T, try, apps string, more ...string) {
+	_ = os.Remove(filepath.Join(apps, "phone.data")) // each begins with a new one
 	for _, name := range []string{"the first Mac", "another one"} {
 		folder := standInsFor(t)
 		d, out := device{filepath.Join(folder, "Devices/SEVENTEEN/data")}, t.TempDir()
@@ -846,8 +861,8 @@ func TestIPhoneStayTrial(t *testing.T) {
 		must(t, errors.Join(os.MkdirAll(d.data, 0o700), os.Mkdir(filepath.Join(out, "build"), 0o700)))
 		cmd := exec.Command(try, apps, out, self(t))
 		cmd.Dir = out
-		cmd.Env = append(os.Environ(), "STAY_PHONE=darwin", "STAY_APP=com.example.shop", "STAND_IN_DATA="+d.data, "AS_DEMO_IPHONE="+folder)
-		if name == "another one" { // the first real Mac had its phone after 49 s, and a line on which nobody says anything is given up after 40
+		cmd.Env = append(append(os.Environ(), more...), "STAY_PHONE=darwin", "STAND_IN_DATA="+d.data, "AS_DEMO_IPHONE="+folder)
+		if name == "another one" && more == nil { // the first real Mac had its phone after 49 s, and a line on which nobody says anything is given up after 40
 			cmd.Env = append(cmd.Env, "STAND_IN_BOOTS=45s", "SHORT=1")
 		}
 		said, err := cmd.CombinedOutput()

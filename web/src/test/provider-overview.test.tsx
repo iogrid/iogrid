@@ -202,6 +202,10 @@ describe("ProvideOverview", () => {
         expect(screen.getByText(`In use now: a phone in the browser, for ${minutes} minute${minutes > 1 ? "s" : ""}.`)).toBeVisible();
         expect(container).toHaveTextContent(`${earned} so far. It is booked every few minutes.`);
         expect(tile("Earned today, so far")).toHaveTextContent(`${earned}1 build or phone, ${earned} of it not booked yet`);
+        // All that he has earned holds it too, or today would be more than all. And what runs stands first.
+        expect(tile("Earned in all")).toHaveTextContent(`${minutes === 1 ? "15.725" : "17.425"} GRID9 builds and phones, and ${earned} not booked yet`);
+        const words = container.textContent!;
+        expect(words.indexOf("Running now")).toBeLessThan(words.indexOf("Earned today"));
       }
       // Its first slice is booked.
       await later([run("phone", 6)], [phone(5)]);
@@ -211,6 +215,7 @@ describe("ProvideOverview", () => {
       // Its end, all of it booked.
       await later([], [phone(7, false)]);
       expect(tile("Earned today")).toHaveTextContent(/^Earned today2\.975 GRID1 build or phone$/);
+      expect(tile("Earned in all")).toHaveTextContent(/^Earned in all15\.3 GRID9 builds and phones$/);
       expect(container).not.toHaveTextContent(/In use now|Running now|so far/);
     });
 

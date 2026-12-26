@@ -94,7 +94,8 @@ func TestDemo(t *testing.T) {
 			sent := []string{
 				`{"id":0,"y":0.25392,"x":0.5,"more":1,"phase":"down","t":"touch"}`, `{"t":"shell"}`,
 				`{"t":"touch","phase":"up","x":0.5,"y":0.25392,"id":0}`, `{"t":"text","text":"a secret word"}`, `{"t":"key","key":"enter"}`,
-				`{"t":"button","name":"home"}`, `{"t":"button","name":"back"}`, `{"t":"rotate","to":"landscape"}`, `{"t":"quality","kbps":1500}`, `{"t":"restart"}`}
+				`{"t":"button","name":"home"}`, `{"t":"button","name":"back"}`, `{"t":"rotate","to":"landscape"}`, `{"t":"quality","kbps":1500}`,
+				`{"t":"link","id":1,"link":"example://pay?to='$(id)'&ask=\"b\";c"}`, `{"t":"restart"}`}
 			for _, m := range sent {
 				v.send(m)
 			}

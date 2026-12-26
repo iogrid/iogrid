@@ -112,4 +112,6 @@ fi
 if grep -q 'the visitor has the phone' build/log.txt && [ -f own.app.tar.gz ] && { [ -z "${ONCE:-}" ] || [ -n "${OWN:-}" ]; }; then
   own
 fi
+# An order returns 50 files at most: what was said stays as it is, and all the rest, as the pictures, goes into one.
+find build -type f ! -name results.json ! -name 'log*.txt' ! -name machine.txt ! -name closed.txt | zip -q -m -@ work/pictures.zip && mv work/pictures.zip build/
 exit "$wrong"

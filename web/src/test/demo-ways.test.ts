@@ -215,10 +215,12 @@ describe("both ways", () => {
     peer().hands.bufferedAmount = 0;
     ways.send({ t: "stay" });
     ways.send({ t: "restart" });
+    ways.send({ t: "link", id: 1, link: "example:a" });
     expect(said.filter((m) => !["direct", "answer", "candidate"].includes(m.t))).toEqual([
       touch, { ...touch, n: 1 }, { t: "text", text: "a", n: 2 }, { t: "key", key: "enter", n: 3 }, { t: "stay" }, { t: "restart", n: 4 },
+      { t: "link", id: 1, link: "example:a", n: 5 },
     ]);
-    expect(peer().hands.sent).toEqual(['{"t":"text","text":"a","n":2}', '{"t":"restart","n":4}']);
+    expect(peer().hands.sent).toEqual(['{"t":"text","text":"a","n":2}', '{"t":"restart","n":4}', '{"t":"link","id":1,"link":"example:a","n":5}']);
   });
 
   it("goes over when the first picture is seen, and back when it hears nothing for 1.2 s", async () => {

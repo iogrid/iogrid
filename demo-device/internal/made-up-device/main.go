@@ -495,6 +495,15 @@ func (d *device) answer(ctx context.Context, m wire.Message) error {
 		}
 		d.opened = time.After(opensFor)
 		return errors.Join(d.says(ctx, "launching"), d.keyboard(ctx, false))
+	case "link":
+		// Its app has the links of one scheme, and it goes to another screen with each.
+		if wire.SchemeOf(m.Link) != "example" {
+			return d.say(ctx, wire.Linked(m.ID, wire.NotOfThisApp))
+		}
+		if d.whole != nil {
+			d.whole.home = false
+		}
+		return errors.Join(d.to(ctx, "tapped"), d.say(ctx, wire.Linked(m.ID, wire.Opened)))
 	case "rotate":
 		if m.To == "landscape" {
 			return d.to(ctx, "wide")

@@ -149,7 +149,7 @@ func FromVisitor(raw []byte) (*Short, error) {
 		return nil, err
 	}
 	switch kind {
-	case Touch, Text, Key, Button, Rotate, Restart:
+	case Touch, Text, Key, Button, Rotate, Restart, Link:
 		m, err := f.does(kind)
 		if err != nil || m == nil {
 			return nil, err
@@ -203,6 +203,8 @@ func (f fields) does(kind Kind) (*Short, error) {
 		return f.word(Button, "name", buttons)
 	case Rotate:
 		return f.word(Rotate, "to", turns)
+	case Link:
+		return f.link()
 	}
 	return Simple(kind), nil
 }
@@ -266,6 +268,8 @@ func FromDevice(raw []byte) (*Short, error) {
 			T     Kind `json:"t"`
 			Shown bool `json:"shown"`
 		}{Keyboard, shown})}, nil
+	case Link:
+		return f.linked()
 	case Offer, Candidate, Way, Sent:
 		return f.direct(kind)
 	}

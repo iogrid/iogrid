@@ -7,7 +7,7 @@ import { Connection } from "@/lib/demo/connection";
 import { Edges } from "@/lib/demo/edges";
 import type { Here } from "@/lib/demo/own-window";
 import { goOn, isLate } from "@/lib/demo/progress";
-import { isCut, type DemoState, type FromServer, type Hello, type ToServer } from "@/lib/demo/protocol";
+import { isCut, type DemoState, type FromServer, type Hello, type Linked, type ToServer } from "@/lib/demo/protocol";
 import { Screen } from "@/lib/demo/screen";
 import { useVoice } from "@/lib/demo/voice";
 import { Ways, type Route } from "@/lib/demo/ways";
@@ -69,6 +69,7 @@ export function Player({ buildUrl, id, viewerKey, first, held, apart, end, onOve
   const [keyboard, setKeyboard] = React.useState(false);
   /** He has typed a letter that only a text field can take. */
   const [letter, setLetter] = React.useState(false);
+  const [linked, setLinked] = React.useState<Linked>();
   const [warning, setWarning] = React.useState<Warned>();
   const [picture, setPicture] = React.useState(false);
   const [route, setRoute] = React.useState<Route>("relay");
@@ -118,6 +119,8 @@ export function Player({ buildUrl, id, viewerKey, first, held, apart, end, onOve
           return setDevice(m.state);
         case "keyboard":
           return setKeyboard(m.shown);
+        case "link":
+          return setLinked(m);
         case "warning":
           return setWarning(m.reason === "none" ? undefined : { ...m, at: Date.now() });
         default:
@@ -318,6 +321,7 @@ export function Player({ buildUrl, id, viewerKey, first, held, apart, end, onOve
         wanted={keyboard}
         letter={letter}
         onLetter={setLetter}
+        linked={linked}
         tell={tell}
         onRestart={restart}
         toApp={toApp}

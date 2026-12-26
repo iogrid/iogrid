@@ -122,6 +122,10 @@ func (a *API) askLedger(w http.ResponseWriter, r *http.Request, method, path str
 		return
 	}
 	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode/100 == 3 { // whoever asks us hears our answer, and is sent nowhere else
+		writeError(w, http.StatusBadGateway, "unavailable", "billing-svc gave no answer")
+		return
+	}
 	if resp.StatusCode != http.StatusNoContent {
 		w.Header().Set("Content-Type", "application/json")
 	}

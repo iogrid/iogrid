@@ -1665,6 +1665,8 @@ Each step can stay as it is for as long as you like. Nothing is sent before the 
 6. **`payout-svc`:** `replicas: 1` in its manifest. It becomes ready, its log says `the paying wallet` with the address of step 2, and no alarm stands on the first page of `admin`.
 7. **`IOGRID_PAYOUTS: devnet`** in `billing-svc-config`, and restart `billing-svc`. The first payouts are approved within minutes. The proof is one of them with its transaction on the owner's page, and the same transaction in the public explorer.
 
+**A Ping wallet.** `IOGRID_PING_CONNECT` in `billing-svc-config` is the link that opens Ping, up to its question mark (`cash://connect`). With it, Earnings and Billing offer "Connect my Ping wallet"; empty, they do not, and wallets that are connected stay so. A change needs a restart of `billing-svc`. Ping sends its proofs to `https://<our API>/api/v1/wallet-proofs`. A person writes that Ping says "That didn't work": the host of `WEB_BASE_URL` has to be the one that Ping writes into its text.
+
 ### 10.2 Alarms
 
 They stand on the first page of `admin` ([section 8](#8-credit-for-ios-builds-and-alarms)). `payout-svc` raises each one again on the next day while the reason lasts. While it raises one that begins with "Nothing goes out", no payout is lost: they wait.

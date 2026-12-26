@@ -407,6 +407,8 @@ func (r *robot) act(ctx context.Context) {
 				continue
 			}
 			r.restart(ctx)
+		case "link":
+			r.openLink(ctx, m)
 		}
 	}
 }

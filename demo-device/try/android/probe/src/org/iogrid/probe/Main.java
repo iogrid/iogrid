@@ -93,6 +93,9 @@ public final class Main extends Activity {
     }
 
     private void does(Intent intent) {
+        if (Intent.ACTION_VIEW.equals(intent.getAction())) {
+            say("link " + intent.getDataString());
+        }
         String way = intent.getStringExtra("way");
         if (way == null) {
             return;

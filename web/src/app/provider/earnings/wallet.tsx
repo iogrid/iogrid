@@ -1,18 +1,18 @@
 "use client";
 
 import * as React from "react";
-import { signOut } from "next-auth/react";
 import { useWallet } from "@solana/wallet-adapter-react";
 import { useWalletModal } from "@solana/wallet-adapter-react-ui";
 import { toast } from "sonner";
 import { GetWallet } from "@/components/wallet/get-wallet";
+import { WALLET, PingWallet, hasPing } from "@/components/wallet/ping-wallet";
+import { WalletProblem, type Problem } from "@/components/wallet/problem";
 import { Button } from "@/components/ui/button";
 import { ApiError, browserApi } from "@/lib/api";
 import { formatWhen, truncateMiddle } from "@/lib/format";
 import { encodeSignature } from "@/lib/solana/siws";
 import type { OwnerWallet, WalletAsk } from "@/lib/types";
 
-const WALLET = "/api/v1/provide/earnings/wallet";
 const HERE = "/provider/earnings";
 
 /**
@@ -34,8 +34,7 @@ export function PayoutWalletCard({
   const connected = useWallet();
   const { setVisible } = useWalletModal();
   const [busy, setBusy] = React.useState(false);
-  // What went wrong stays until he does something.
-  const [problem, setProblem] = React.useState<{ text: string; signIn?: boolean } | null>(null);
+  const [problem, setProblem] = React.useState<Problem | null>(null);
 
   const wallet = mine?.wallet;
   const address = connected.publicKey?.toBase58();
@@ -148,7 +147,8 @@ export function PayoutWalletCard({
             >
               {address || wallet ? "Connect another wallet" : "Connect a wallet"}
             </Button>
-            {wallet && !wallet.usable ? (
+            {/* Without one before it, Disconnect says the same of a Ping wallet. */}
+            {wallet && !wallet.usable && (!wallet.ping || wallet.before) ? (
               <Button
                 type="button"
                 variant="outline"
@@ -164,25 +164,11 @@ export function PayoutWalletCard({
           {another && !connected.signMessage ? (
             <p className="mt-2 text-muted-foreground">This wallet cannot sign a text. Use another one.</p>
           ) : null}
+          {hasPing(mine) ? <PingWallet mine={mine} onChange={onChange} here={HERE} /> : null}
         </>
       )}
 
-      {problem ? (
-        <div role="alert" className="mt-3 rounded-md border border-border-strong p-3">
-          <p>{problem.text}</p>
-          {problem.signIn ? (
-            <Button
-              type="button"
-              className="mt-2"
-              onClick={() =>
-                signOut({ callbackUrl: `/account?callbackUrl=${encodeURIComponent(HERE)}` })
-              }
-            >
-              Sign in again
-            </Button>
-          ) : null}
-        </div>
-      ) : null}
+      <WalletProblem problem={problem} here={HERE} />
     </section>
   );
 }

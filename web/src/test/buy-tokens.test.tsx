@@ -71,6 +71,7 @@ beforeEach(() => {
   });
   const get = (path: string) => {
     if (path.includes("/customer/credit")) return Promise.reject(new ApiError(503, "unavailable", "no answer"));
+    if (path.endsWith("/earnings/wallet")) return Promise.resolve({ network: "devnet", wallet: null });
     return path.includes("/billing/balance") ? balance(path) : topups(path);
   };
   vi.spyOn(api, "browserApi").mockReturnValue({ get, post } as unknown as ApiClient);

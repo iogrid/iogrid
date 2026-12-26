@@ -36,6 +36,7 @@ type Message struct {
 	Key   string  `json:"key"`
 	Name  string  `json:"name"` // button: home, back
 	To    string  `json:"to"`   // rotate: portrait, landscape
+	Link  string  `json:"link"` // link: with the number ID. It can hold a secret: never into a log
 	Want  string  `json:"want"` // codec: h264, jpeg
 	Kbps  int     `json:"kbps"`
 	// N is the number of a thing that the visitor does (Order), 0 when the page gives none.

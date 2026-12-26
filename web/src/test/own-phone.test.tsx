@@ -255,6 +255,19 @@ describe("the page of a phone", () => {
       expect(document.body).not.toHaveTextContent("wings");
     });
 
+    it("a link is for one of its apps", async () => {
+      begins();
+      await show();
+      await picture(HERS);
+      await press("Menu");
+      await press("Open a link in an app");
+      fireEvent.input(screen.getByRole("textbox", { name: /^A link of one of your apps/ }), { target: { value: "example://connect" } });
+      await press("Open the link");
+      expect(Socket.all.at(-1)!.sent.at(-1)).toMatchObject({ t: "link", id: 1, link: "example://connect" });
+      await say({ t: "link", id: 1, is: "not_of_this_app" });
+      expect(screen.getByText(/^No app on this phone opens this link\./)).toBeVisible();
+    });
+
     it("gets no press while it cannot be reached", async () => {
       begins();
       await show();

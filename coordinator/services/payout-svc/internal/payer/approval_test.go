@@ -29,6 +29,47 @@ func good(t *testing.T) approval {
 		builds: []build{hour, minute}}
 }
 
+// throughPing is the same approval to a wallet that was connected with Ping.
+func throughPing(t *testing.T) approval {
+	t.Helper()
+	pub, key, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := good(t)
+	a.wallet = payoutwallet.Base58(pub)
+	a.now.address, a.now.number = a.wallet, "0123456789abcdefghijABCDEFGHIJ01"
+	a.now.message = payoutwallet.PingText(site, a.wallet, "devnet", a.now.number, "2026-12-26T06:00:00Z", "2026-12-26T06:10:00Z")
+	a.now.signature = payoutwallet.Base58(ed25519.Sign(key, []byte(a.now.message)))
+	return a
+}
+
+func TestAWalletThatPingHasProven(t *testing.T) {
+	no := verdict{wrong: "its owner did not sign for the wallet"}
+	for name, c := range map[string]struct {
+		change func(*approval)
+		want   verdict
+	}{
+		"as the ledger writes it":  {func(*approval) {}, verdict{}},
+		"another wallet since":     {func(a *approval) { a.now.address = good(t).wallet }, verdict{back: "you changed your wallet"}},
+		"disconnected":             {func(a *approval) { a.now = wallet{} }, verdict{back: "you changed your wallet"}},
+		"signed by another":        {func(a *approval) { a.now.signature = throughPing(t).now.signature }, no},
+		"signed for another ask":   {func(a *approval) { a.now.number = "1123456789abcdefghijABCDEFGHIJ01" }, no},
+		"another text":             {func(a *approval) { a.now.message += "\n" }, no},
+		"without its text":         {func(a *approval) { a.now.message = "" }, no},
+		"a text beside the signed": {func(a *approval) { *a = good(t); a.now.message = "x" }, no},
+	} {
+		a := throughPing(t)
+		c.change(&a)
+		if got := a.check(site); got != c.want {
+			t.Errorf("%s: it says %+v, want %+v", name, got, c.want)
+		}
+	}
+	if got := throughPing(t).check("another.test"); got != no {
+		t.Errorf("signed for another site: %+v", got)
+	}
+}
+
 func TestAnApprovalIsReadAgain(t *testing.T) {
 	for name, c := range map[string]struct {
 		change func(*approval)

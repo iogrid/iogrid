@@ -15,6 +15,7 @@ import (
 	"time"
 
 	depot "github.com/iogrid/iogrid/demo-device/internal/keep/madeup"
+	"github.com/iogrid/iogrid/demo-device/internal/wire"
 )
 
 const (
@@ -411,4 +412,24 @@ func TestAwake(t *testing.T) {
 	if left := a.names(false); left != nil {
 		t.Errorf("we wait for %q", left)
 	}
+}
+
+// A link reaches each app of the owner that has declared it, and none that only a program of iOS takes. When both do, iOS chooses: all of
+// the phone is his.
+func TestWholeIPhoneLink(t *testing.T) {
+	service := newIPhones(t)
+	o := homeOn(t, service, zips(t, theShop, theFilms))
+	info := "<plist><dict>" + strings.ReplaceAll(appLinks, "Shop-App", "films") + "</dict></plist>"
+	must(t, os.WriteFile(filepath.Join(o.programOf(theFilms), "Info.plist"), []byte(info), 0o600))
+	must(t, os.WriteFile(filepath.Join(o.programOf(theShop), "Info.plist"), []byte("<plist><dict></dict></plist>"), 0o600))
+	o.send(linkMessage(1, "films://one?of=them"))
+	o.until("the second app has it", isLinked(1, wire.Opened))
+	for i, link := range []string{"shop-app://nobody", "maps://of-iOS", "https://example.org"} {
+		o.send(linkMessage(i+2, link))
+		o.until("nobody gets it", isLinked(i+2, wire.NotOfThisApp))
+	}
+	if got := opened(o.calls()); !slices.Equal(got, []string{"films://one?of=them"}) {
+		t.Errorf("iOS got %q", got)
+	}
+	o.ends(`{"last_save":1}`)
 }

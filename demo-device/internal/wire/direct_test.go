@@ -13,7 +13,7 @@ import (
 
 var (
 	deviceEnd = End{Ufrag: "dEv1", Pwd: "deviceDeviceDevice1234", Fingerprint: strings.TrimSuffix(strings.Repeat("0A:", 32), ":")}
-	direct    = map[string]bool{"touch": true, "text": true, "key": true, "button": true, "rotate": true, "restart": true}
+	direct    = map[string]bool{"touch": true, "text": true, "key": true, "button": true, "rotate": true, "restart": true, "link": true}
 )
 
 // What comes over the direct way is understood exactly as if the relay had read it.

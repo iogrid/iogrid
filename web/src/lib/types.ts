@@ -274,11 +274,27 @@ export interface PayoutWallet {
   usable: boolean;
   /** The wallet that an undo brings back. */
   before?: string;
+  /** It was connected with Ping. */
+  ping?: boolean;
 }
 
 export interface OwnerWallet {
   network: string;
   wallet: PayoutWallet | null;
+  /** He can connect a Ping wallet. */
+  connects_ping?: boolean;
+}
+
+/** One try to connect a Ping wallet. Only the browser that began it knows its id. */
+export interface PingAsk {
+  id: string;
+  state: "waiting" | "proven" | "connected" | "too_old";
+  /** What opens Ping, while it waits. */
+  link?: string;
+  /** The first four characters of the wallet that has answered, and the last four. */
+  starts_with?: string;
+  ends_in?: string;
+  good_until?: string;
 }
 
 /** What the wallet signs, once and until `good_until`. */

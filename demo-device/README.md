@@ -46,6 +46,9 @@ program of the phone (`closed.go`).
 - **What he sees:** the button Home, a link that leads out of the app, "open in Safari" show a dark page: "This leads out of the
   app. In a demo you can use only the app itself. You will be back in it in a moment." After three seconds the app is back,
   as he left it. The page can leave the button Home away.
+- **A link that he opens himself** (the menu of the page) reaches this app and no other: on the iPhone only when the app has declared
+  its first part and no program of iOS takes it (`link.go`), on Android because the link goes to the app's package
+  (`android_link.go`). It can hold a secret, so no log has it. The part `link` of both trials below shows it.
 - **The phone is at Apple's head office,** the place that Xcode itself offers. An app that asks where it is hears that, and no demo
   begins without it. Where the line of the Mac ends in the internet, an app can find out like every page can: a map that is told
   no place begins with the country of that line.
