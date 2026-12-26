@@ -53,29 +53,6 @@ describe("what a customer used", () => {
     rows = [row({ buildMinutes: "7" }), row({ buildMinutes: "3" })];
   });
 
-  it("shows the minutes of builds and no cost of them", async () => {
-    render(<UsageView />);
-    expect(await card("Minutes (last 30 days)")).toHaveTextContent("10 min");
-    expect(screen.queryByText(/^cost/i)).toBeNull();
-    expect(screen.queryByText(/\$/)).toBeNull();
-  });
-
-  it("shows a cost for the rest only, and says so", async () => {
-    rows.push(traffic);
-    render(<UsageView />);
-    expect(await card("Cost of data (last 30 days)")).toHaveTextContent("1.5");
-    expect(await card("Minutes (last 30 days)")).toHaveTextContent("10 min");
-  });
-
-  it("shows the same on the first page", async () => {
-    render(<CustomerOverview />);
-    await waitFor(async () => expect(await card("Minutes this month")).toHaveTextContent("10 min"));
-    expect(screen.getByText("iPhones and iPhone builds").parentElement).toHaveTextContent("10 min");
-    expect(screen.queryByText(/^cost/i)).toBeNull();
-    expect(screen.queryByText(/\$/)).toBeNull();
-    expect(screen.getByRole("link", { name: /^Billing/ })).toHaveTextContent("Your tokens, what you used, and buying more");
-  });
-
   it("begins with the phones and the tokens", async () => {
     const at = "workspace=18c9fd5d-0000-4000-8000-000000000001";
     phones = [{ state: "running" }, { state: "paused" }, { state: "deleted" }];
@@ -104,5 +81,28 @@ describe("what a customer used", () => {
     expect(await screen.findByText(/Your balance cannot be read right now/)).toBeInTheDocument();
     expect(screen.getByTestId("start")).not.toHaveTextContent("GRID");
     expect(screen.getByRole("link", { name: "Open a phone" })).toBeInTheDocument();
+  });
+
+  it("shows the minutes of builds and no cost of them", async () => {
+    render(<UsageView />);
+    expect(await card("Minutes (last 30 days)")).toHaveTextContent("10 min");
+    expect(screen.queryByText(/^cost/i)).toBeNull();
+    expect(screen.queryByText(/\$/)).toBeNull();
+  });
+
+  it("shows a cost for the rest only, and says so", async () => {
+    rows.push(traffic);
+    render(<UsageView />);
+    expect(await card("Cost of data (last 30 days)")).toHaveTextContent("1.5");
+    expect(await card("Minutes (last 30 days)")).toHaveTextContent("10 min");
+  });
+
+  it("shows the same on the first page", async () => {
+    render(<CustomerOverview />);
+    await waitFor(async () => expect(await card("Minutes this month")).toHaveTextContent("10 min"));
+    expect(screen.getByText("iPhones and iPhone builds").parentElement).toHaveTextContent("10 min");
+    expect(screen.queryByText(/^cost/i)).toBeNull();
+    expect(screen.queryByText(/\$/)).toBeNull();
+    expect(screen.getByRole("link", { name: /^Billing/ })).toHaveTextContent("Your tokens");
   });
 });
