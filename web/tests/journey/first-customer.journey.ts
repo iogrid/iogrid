@@ -1144,11 +1144,11 @@ test("whoever earns with his Mac and buys tokens too has one wallet, the same on
     await expect(top, path).toHaveAccessibleName("Wallet 117 GRID");
     await fitsAPhone(page);
   }
+  // The public page is for strangers: it leads him inside, to the same number.
   await page.goto(grid.webUrl);
-  const mine = page.getByRole("region", { name: "Your account" });
-  await expect(mine).toContainText(HAS_A_MAC);
-  await expect(mine.getByRole("link", { name: "Your wallet: 117 GRID" })).toBeVisible();
-  await mine.getByRole("link", { name: "Buy tokens" }).click();
+  await expect(page).not.toHaveURL(`${grid.webUrl}/`);
+  await expect(top).toHaveAccessibleName("Wallet 117 GRID");
+  await page.goto(billingPage());
   await expect(page.getByTestId("buy-tokens")).toBeVisible();
 
   // In the workspace of somebody else there is what that has, and no word of what he earned but where it is.
