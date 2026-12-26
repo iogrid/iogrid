@@ -101,6 +101,9 @@ func TestContract(t *testing.T) {
 		if v.From == "visitor" {
 			raw := []byte(cmp.Or(v.Out, v.Text))
 			m, err := Read(raw)
+			if err == nil && m.T == "line" {
+				continue // the relay answers it itself, and it never comes to the device
+			}
 			if err != nil || !strings.Contains(known, " "+m.T+" ") {
 				t.Errorf("%s: %+v, %v", v.Name, m, err)
 			}
