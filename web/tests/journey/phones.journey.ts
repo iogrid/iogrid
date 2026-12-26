@@ -20,6 +20,9 @@ import { type Installation, openLink, startInstallation } from "./services";
 const EMAIL = `phone.owner.${Date.now().toString(36)}@example.org`;
 const LINK = /http:\/\/localhost:\d+\/api\/auth\/callback\/nodemailer\?[^\s"<>]+/;
 
+/** The bar at the top of each part of the recording (tests/demo/record.mjs). */
+const COLOURS = { home: [31, 41, 55], start: [66, 87, 245], tapped: [18, 128, 92] };
+
 let grid: Installation;
 let phones: Stage;
 let browser: Browser;
@@ -141,21 +144,21 @@ test("a new customer uses his own app on a phone until his tokens are used up", 
   const screenOf = (of: Page) => of.getByRole("application", { name: "Screen of My Android phone" });
   const screen = screenOf(phone);
   await expect(screen).toBeVisible({ timeout: 60_000 });
-  const bar = (of: Page = phone) =>
-    screenOf(of).evaluate((c: HTMLCanvasElement) => [...c.getContext("2d", { willReadFrequently: true })!.getImageData(8, 8, 1, 1).data].slice(0, 3));
-  /** The home screen can be seen and touched. Before the first picture the glass has no colour, and that one would pass for an answer to a tap. */
-  const isThere = async (of: Page) => {
-    await expect(of.getByRole("status").first()).toHaveText("My Android phone is running.");
-    await expect.poll(async () => String(await bar(of)), "the first picture").not.toBe("0,0,0");
+  /** Which part of the recording is on the glass. The first picture of a part is a little off, so the same digits do not come twice. */
+  const shows = async (of: Page, part: keyof typeof COLOURS, why: string) => {
+    const bar = () =>
+      screenOf(of).evaluate((c: HTMLCanvasElement) => [...c.getContext("2d", { willReadFrequently: true })!.getImageData(8, 8, 1, 1).data].slice(0, 3));
+    await expect.poll(async () => (await bar()).every((v, i) => Math.abs(v - COLOURS[part][i]!) < 12), `${why}: "${part}"`).toBe(true);
   };
-  await isThere(phone);
-  const before = await bar();
+  await expect(phone.getByRole("status").first()).toHaveText("My Android phone is running.");
+  await shows(phone, "home", "the home screen comes first");
   await screen.click();
-  await expect.poll(async () => String(await bar()), "a tap changes the picture").not.toBe(String(before));
+  await shows(phone, "start", "his app opens from there");
+  await screen.click();
+  await shows(phone, "tapped", "he does something in it");
   await keep(phone, "5-open");
 
   // It is saved while he uses it, and once more when he pauses it. The balance has gone down.
-  const left = String(await bar());
   await expect(card.getByRole("status")).toHaveText(/^Running/);
   await expect(card).toContainText("What you do in it is saved every five minutes, and when you pause it. Saved last at ", { timeout: 40_000 });
   await expect(card).toContainText("You have 1 GRID", { timeout: 40_000 });
@@ -199,10 +202,10 @@ test("a new customer uses his own app on a phone until his tokens are used up", 
   const [again] = await Promise.all([page.waitForEvent("popup"), open.click()]);
   const next = await phones.mac();
   await expect(screenOf(again)).toBeVisible({ timeout: 60_000 });
-  await isThere(again);
-  expect(String(await bar(again)), "the home screen comes first").toBe(String(before));
-  await screenOf(again).click(); // on the home screen, where his apps are
-  await expect.poll(async () => String(await bar(again)), "it is as he left it").toBe(left);
+  await expect(again.getByRole("status").first()).toHaveText("My Android phone is running.");
+  await shows(again, "home", "the home screen comes first");
+  await screenOf(again).click(); // where his apps are
+  await shows(again, "tapped", "the app is as he left it");
   expect(next.said()).toMatch(/goes on after [1-9][0-9]* events/);
   await keep(again, "6-as-he-left-it");
 
