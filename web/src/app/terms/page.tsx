@@ -51,7 +51,7 @@ const CUSTOMER_TOS = [
   },
   {
     h: "C4. Data",
-    body: "Your source, your apps and your results stay yours. We use them for your builds and phones only. We keep the files of a build for 3 days after its end, and the app of a phone as long as the phone, and 7 days after you delete it.",
+    body: "Your source, your apps and your results stay yours. We use them for your builds and phones only. How long we keep them stands at /privacy.",
   },
   {
     h: "C5. Termination",

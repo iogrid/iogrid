@@ -36,11 +36,11 @@ const SECTIONS = [
   },
   {
     h: "6. Third-party processors",
-    body: "Ping (the payment when you buy $GRID), Solana ($GRID is sent there, and that ledger is public by design), Google and Cloudflare (public STUN servers: they see your IP address when you use a demo of an app, unless you send everything through iogrid; when your Mac runs such a demo; and when you run the command iogrid vpn doctor, which asks them whether UDP gets through. They can see it while you run the provider daemon, which needs the address of your home so that customers cannot reach it: it asks our own servers first, and these two only when ours cannot see the address). Mails go out through a mail server of our own, and the files of builds and phones lie in a store of our own.",
+    body: "Ping (the payment when you buy $GRID), Stripe (when you pay for a VPN plan by card), Solana ($GRID is sent there, and that ledger is public by design), Google and Cloudflare (public STUN servers: they see your IP address when you use a demo of an app, unless you send everything through iogrid; when your Mac runs such a demo; and when you run the command iogrid vpn doctor, which asks them whether UDP gets through. They can see it while you run the provider daemon, which needs the address of your home so that customers cannot reach it: it asks our own servers first, and these two only when ours cannot see the address). Mails go out through a mail server of our own, and the files of builds and phones lie in a store of our own.",
   },
   {
     h: "7. Retention",
-    body: "Your account: until you ask us to delete it. The files of a build: 3 days after its end. The app of a phone: as long as the phone, and 7 days after you delete it. Records of checked and refused connections: 90 days. Backups of the database: 30 days. Records of payments stay as long as the law asks for.",
+    body: "Your account: until you ask us to delete it. The files of a build: 3 days after its end, and an app to which you have made a link as long as the link is good. The app of a phone: as long as the phone, and 7 days after you delete it. Records of checked and refused connections: 90 days. Backups of the database: 30 days. Records of payments stay as long as the law asks for.",
   },
   {
     h: "8. Your rights (GDPR / CCPA / KVKK)",
