@@ -677,14 +677,13 @@ ask_about_vpn() {
 }
 
 # The code of strangers runs on a Mac only after its owner has said yes. This asks once,
-# where somebody can answer. Everybody else gets a line that says how to switch it on, or
-# what this Mac is ready for when it is too small for that.
+# where somebody can answer. Everybody else gets a line at the end, see ios_hint.
 ask_about_ios() {
     IOS_HINT=
     CANNOT=
     [ "$OS" = darwin ] || return 0
     CANNOT=$(why_no_builds)
-    [ -z "$CANNOT" ] || IOS_HINT="Building apps and running phones needs $CANNOT. It is ready for sharing its network; that is not open yet, and you switch it on yourself when it is. Until then it earns nothing."
+    [ -z "$CANNOT" ] || IOS_HINT=small
     [ "$ARCH" = arm64 ] || return 0
     runner=${IOGRID_IOS_RUNNER:-}
     if [ -z "$runner" ]; then
@@ -693,7 +692,7 @@ ask_about_ios() {
     fi
     case "$runner" in
         native)
-            IOS_HINT="This Mac builds your own iPhone apps without a virtual machine (ios_runner is native). The program runs in the account $SERVICE_USER, which has none of the certificates in your keychain: a build that signs with them fails there. To build in virtual machines: IOGRID_IOS_RUNNER=tart in front of 'sh'."
+            IOS_HINT=native
             return 0
             ;;
         off) return 0 ;;
@@ -709,7 +708,7 @@ ask_about_ios() {
     # nobody. The new one does that for nobody who has not chosen it.
     IOGRID_IOS_RUNNER=off
     [ -z "$CANNOT" ] || return 0
-    IOS_HINT="It does nothing for others yet, so it earns nothing. To choose what it may do: iogridd connect"
+    IOS_HINT=off
     can_answer || return 0
     if has_own_xcode; then
         needed=90
@@ -749,6 +748,18 @@ Build iPhone apps for others on this Mac? [y/N] "
             IOGRID_IOS_RUNNER=tart
             IOS_HINT=
             ;;
+    esac
+}
+
+# The line for a Mac that builds nothing for others: why that is so, or how to switch it on.
+# 'iogridd connect' and the switch for the network came with the service that gets the tools.
+ios_hint() {
+    case "${IOS_HINT:-}-$KNOWS_TOOLS" in
+        small-1) echo "Building apps and running phones needs $CANNOT. It is ready for sharing its network; that is not open yet, and you switch it on yourself when it is. Until then it earns nothing." ;;
+        small-0) echo "Building apps and running phones needs $CANNOT. Today it earns nothing." ;;
+        off-1) echo "It does nothing for others yet, so it earns nothing. To choose what it may do: iogridd connect" ;;
+        off-0) echo "This Mac builds no iPhone apps for others, so it earns nothing today. To switch that on: IOGRID_IOS_RUNNER=tart in front of 'sh'." ;;
+        native-*) echo "This Mac builds your own iPhone apps without a virtual machine (ios_runner is native). The program runs in the account $SERVICE_USER, which has none of the certificates in your keychain: a build that signs with them fails there. To build in virtual machines: IOGRID_IOS_RUNNER=tart in front of 'sh'." ;;
     esac
 }
 
@@ -2316,7 +2327,7 @@ the_end() {
         none=$(printf '%s\n' "$STATUS" | sed -n '/^[a-zA-Z]* builds: none/p')
         tell "${none:-It now gets ready for builds and phones by itself, for an hour or more. Leave it switched on and awake.}"
     fi
-    tell "${IOS_HINT:-}"
+    tell "$(ios_hint)"
     if [ "$OS" = darwin ] && fdesetup status 2>/dev/null | grep -q "FileVault is On"; then
         tell "After a restart, log in once: ioGrid starts then."
     fi
