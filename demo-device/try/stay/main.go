@@ -11,6 +11,7 @@
 package main
 
 import (
+	"bufio"
 	"cmp"
 	"context"
 	"encoding/json"
@@ -27,6 +28,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -118,6 +120,7 @@ type visit struct {
 	conn   *websocket.Conn
 	from   time.Time
 
+	late     atomic.Int32
 	mu       sync.Mutex
 	states   []string
 	pictures []time.Time
@@ -155,10 +158,16 @@ func (t *trial) openAt(app, address, key string) (*visit, error) {
 	v := &visit{trial: t, device: exec.Command(t.command[0], t.command[1:]...), ended: make(chan error, 1), from: time.Now()}
 	v.device.Env = append(os.Environ(), "DEMO_ID=try", "DEMO_URL=ws://"+l.Addr().String()+"/device", "DEMO_DEVICE_KEY="+relayKey, "DEMO_APP="+app,
 		"DEMO_SECONDS=1500", "PHONE_DATA_URL="+address, "PHONE_KEY="+key)
-	v.device.Stdout, v.device.Stderr = os.Stdout, os.Stdout
+	out, in, err := os.Pipe() // a file, so nobody waits for the programs that the device has started
+	if err != nil {
+		return nil, err
+	}
+	v.device.Stdout, v.device.Stderr = in, in
 	if err := v.device.Start(); err != nil {
 		return nil, err
 	}
+	_ = in.Close()
+	go v.hear(out)
 	go func() { v.ended <- v.device.Wait(); _ = l.Close() }()
 	select {
 	case v.conn = <-conns:
@@ -169,6 +178,28 @@ func (t *trial) openAt(app, address, key string) (*visit, error) {
 	}
 	go v.read()
 	return v, nil
+}
+
+// tooLate is what the device says when a save may lack settings. An app that finds them all the same was lucky.
+const tooLate = "may not be in this save"
+
+// hear passes on what the device says.
+func (v *visit) hear(out *os.File) {
+	for lines := bufio.NewScanner(out); lines.Scan(); {
+		fmt.Println(lines.Text())
+		if strings.Contains(lines.Text(), tooLate) {
+			v.late.Add(1)
+		}
+	}
+	_ = out.Close()
+}
+
+// inTime is said of a visit that is over.
+func (v *visit) inTime() {
+	time.Sleep(200 * time.Millisecond) // for the last lines
+	if n := v.late.Load(); n > 0 {
+		v.verdict(false, "iOS was too late with the settings for %d saves", n)
+	}
 }
 
 func (v *visit) read() {
@@ -241,6 +272,7 @@ func (v *visit) over(since time.Time) error {
 	select {
 	case err := <-v.ended:
 		v.say("the program has ended %.1f s after that: %v; its last word: %s", time.Since(since).Seconds(), err, v.service.Done())
+		v.inTime()
 		return err
 	case <-time.After(time.Duration(v.service.Ends) * time.Second):
 		_ = v.device.Process.Kill()
@@ -259,6 +291,7 @@ func (v *visit) close() error {
 func (v *visit) vanish() {
 	_ = v.device.Process.Kill()
 	<-v.ended
+	v.inTime()
 }
 
 func (v *visit) term() error {
