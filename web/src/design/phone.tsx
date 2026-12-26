@@ -7,8 +7,8 @@ export type PhoneKind = "ios" | "android";
 
 export interface PhoneProps {
   kind?: PhoneKind;
-  /** One em of it in px: a phone is 39 em wide and 80 em high. 3 on Home, 2.8 on a mobile. */
-  size: number;
+  /** One em of it in px: a phone is 39 em wide and 80 em high. 3 on Home, 2.8 on a mobile. Left out where the page's own rule says it. */
+  size?: number;
   /** `open`: as it is. `paused`: dimmed. `starts`: dark, with our sign. `new`: only its outline and a plus. */
   state?: "open" | "paused" | "starts" | "new";
   /** The names of the apps on it, for its drawn home screen. */
@@ -69,10 +69,10 @@ const HomeScreen = ({ kind, apps }: { kind: PhoneKind; apps: string[] }) => (
 export function Phone({ kind = "ios", size, state = "open", apps = [], children, className }: PhoneProps) {
   const fresh = state === "new";
   return (
-    <div className={cn("ph", state === "paused" && "dim", fresh && "ghost", className)} style={{ fontSize: size }} aria-hidden="true">
+    <div className={cn("ph", state === "paused" && "dim", fresh && "ghost", className)} style={size === undefined ? undefined : { fontSize: size }} aria-hidden="true">
       <div className="scr">
         {fresh ? (
-          <svg viewBox="0 0 24 24" width={size * 11} fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round">
+          <svg viewBox="0 0 24 24" width={(size ?? 3) * 11} fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round">
             <path d="M12 4v16M4 12h16" />
           </svg>
         ) : state === "starts" ? (
