@@ -29,6 +29,7 @@ const SECOND = `second.${run}@example.org`;
 const AT_THE_API = `from.the.api.${run}@example.org`;
 const OTHER_ADDRESS = `first.elsewhere.${run}@example.org`;
 const WITH_PING = `with.ping.${run}@example.org`;
+const SENDS = `sends.${run}@example.org`;
 const ADMINISTRATOR = `administrator.${run}@example.org`;
 const FORMER_ADMINISTRATOR = `former.administrator.${run}@example.org`;
 
@@ -971,6 +972,90 @@ test("a customer connects his Ping wallet with a code, and only his own yes coun
   for (const service of [grid.gateway, grid.billing, grid.web]) {
     expect(service.log(100_000), service.name).not.toContain(link.slice(-32));
   }
+  await context.close();
+});
+
+test("a customer sends GRID from his balance to his wallet, and the balance is right at each step", async () => {
+  const context = await browser.newContext();
+  const page = await signIn(context, SENDS);
+  const ws = await workspace(page);
+  const granted = await fetch(`${grid.billing.url}/v1/credit/grants`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${grid.token}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ id: crypto.randomUUID(), workspace_id: ws, amount: "100000000000", by: "a test", reason: "to send" }),
+  });
+  expect(granted.status, await granted.text()).toBe(200);
+
+  // Without a wallet there is nothing to send to.
+  await page.goto(billingPage());
+  const card = page.getByTestId("wallet");
+  await expect(page.getByTestId("available")).toHaveText("100 GRID");
+  await expect(card.getByRole("button", { name: "Send GRID to my wallet" })).toHaveCount(0);
+  await card.getByRole("button", { name: "Connect my Ping wallet" }).click();
+  const his = pingWallet();
+  expect(await his.answers((await card.getByRole("link", { name: "Ping is on this device" }).getAttribute("href"))!)).toBe(200);
+  await card.getByRole("button", { name: "Yes" }).click();
+  await expect(card).toContainText(`Your Ping wallet that ends in ${his.last} is connected.`);
+  await page.waitForTimeout(1_100); // a new wallet waits
+  await page.reload();
+
+  const open = card.getByRole("button", { name: "Send GRID to my wallet" });
+  await open.click();
+  const amount = card.getByLabel(/How many GRID/);
+  await expect(amount).toBeFocused();
+  await amount.fill("100.5");
+  await expect(card.getByRole("alert").filter({ hasText: "The most is 100 GRID right now." })).toBeVisible();
+  await forCustomers(page, ["[data-testid=wallet]"]);
+  await amount.fill("25");
+  await card.getByRole("button", { name: "Send 25 GRID" }).click();
+  await expect(card).toContainText(`25 GRID on the way to your wallet that ends in ${his.last}.`);
+  await expect(page.getByTestId("available")).toHaveText("75 GRID");
+  await expect(newest(page)).toContainText("On its way");
+  await expect(open).toHaveCount(0);
+  await forCustomers(page, ["[data-testid=wallet]", "[data-testid=history]"]);
+  expect(await credit(ws)).toBe(75);
+
+  // Whoever sends from another tab meanwhile, or names another wallet, sends nothing.
+  const id = await userId(page);
+  const [wallet] = await inside("billing", (sql) => sql`SELECT id FROM payout_wallet WHERE owner_user_id = ${id}`);
+  const again = (more: object) =>
+    ask(page, "POST", "/api/v1/customer/billing/sends", {
+      id: crypto.randomUUID(), workspace_id: ws, amount: "1000000000", wallet: Number(wallet!.id), ...more,
+    });
+  hasStatus(409, await again({}));
+  hasStatus(400, await again({ address: pingWallet().address }));
+  hasStatus(403, await again({ workspace_id: first.workspace }));
+  expect(await credit(ws)).toBe(75);
+
+  // The chain did not take it. No payout-svc runs here, so this is what it would write.
+  const underway = () =>
+    inside("billing", async (sql) => {
+      const all = await sql`SELECT id, wallet, amount FROM owner_payout WHERE owner_user_id = ${id} AND paid_at IS NULL AND returned_at IS NULL`;
+      expect(all).toHaveLength(1);
+      expect(all[0]!.wallet).toBe(his.address);
+      return all[0]!;
+    });
+  const failed = await underway();
+  await inside("billing", (sql) => sql`SELECT payout_return(${failed.id}, 'your wallet cannot take the token')`);
+  await expect(card).toContainText("25 GRID did not arrive and went back to your balance: your wallet cannot take the token.", { timeout: 40_000 });
+  await expect(page.getByTestId("available")).toHaveText("100 GRID");
+  await expect(newest(page)).toContainText("Your wallet cannot take the token");
+
+  // All of it, and it arrives.
+  await open.click();
+  await card.getByRole("button", { name: "All of it" }).click();
+  await card.getByRole("button", { name: "Send 100 GRID" }).click();
+  await expect(page.getByTestId("available")).toHaveText("0 GRID");
+  const sent = await underway();
+  expect(String(sent.amount)).toBe("100000000000");
+  const transfer = base58(new Uint8Array(64).fill(7));
+  await inside("billing", (sql) => sql`SELECT payout_seen(${transfer}, ${sent.id}, 'a test')`);
+  await expect(card).toContainText(`100 GRID arrived in your wallet that ends in ${his.last}.`, { timeout: 40_000 });
+  for (const where of [card, newest(page)]) {
+    await expect(where.getByRole("link", { name: /^See the transfer/ })).toHaveAttribute("href", new RegExp(transfer));
+  }
+  await forCustomers(page, ["[data-testid=wallet]", "[data-testid=history]"]);
+  expect(await credit(ws)).toBe(0);
   await context.close();
 });
 

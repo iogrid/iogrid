@@ -70,7 +70,7 @@ func TestGridIsSent(t *testing.T) {
 		t.Errorf("before: %+v", s)
 	}
 	s := l.sends(t, ws, by, 40, w)
-	if s.State != SendUnderway || s.Amount != 40*Grid || s.EndsIn != last4(w.Address) || s.Signature != nil || s.Reason != "" {
+	if s.State != SendUnderway || s.Amount != 40*Grid || s.EndsIn != w.Address[len(w.Address)-4:] || s.Signature != nil || s.Reason != "" {
 		t.Errorf("on its way: %+v", s)
 	}
 	l.left(t, ws, 60) // before anything is signed
