@@ -120,7 +120,8 @@ fresh Tart VM (`crates/workload-ios`). The contract with the coordinator is
 [ADR 0001](../docs/adr/0001-ios-build-isolation.md).
 
 - The source, settings and secrets go into the VM over standard input, the results come
-  out as a stream. On the Mac they are in no file and in no command line.
+  out as a stream. On the Mac they are in no file and in no command line. The source is
+  fetched while the VM starts: up to 64 MB of it wait in the memory of the program.
 - The VM is deleted after success, failure, time limit and cancellation, and when the
   program ends. After a crash or a restart of the Mac, the next start does it. Only VMs
   and folders named `iogridd-ios-<attempt id>` or `iogridd-android-<attempt id>` are ever
@@ -315,40 +316,13 @@ network look into the VM of a build. It is one of a public app with the command
 | 29 | Send an Android build with `npm ci && cd android && ./gradlew assembleRelease` of a public app with React Native, and one with `npm install bufferutil && ls node_modules/bufferutil/build/Release/*.node` | the first ends with an `.apk`, and the log has no "OS not recognized"; the second names `bufferutil.node`, which was compiled there |
 | 30 | `iogridd uninstall`, then `id _iogrid` | it names what it removed and what stays; `no such user`, or over `ssh` the line that deletes the account in the Terminal; `/usr/local/libexec/iogrid` and `/private/var/iogrid` are gone, a Tart of the owner is untouched |
 
-## Auto-update (issue #59)
+## New versions
 
-Not working yet and off by default: the program trusts only a placeholder key, and no
-signed manifest is published. `installer/auto-update/README.md` says what is missing.
-People update with the install command.
-
-CLI:
+A Mac gets them by itself or with one button, steered by our service: `installer/auto-update/README.md`.
 
 ```bash
-iogridd update --check     # poll once, print JSON outcome
-iogridd update --apply     # rename .new over current binary
-iogridd update --rollback  # restore .old binary
-```
-
-Config (in `config.toml` in the state folder):
-
-```toml
-[updater]
-manifest_url       = "https://updates.iogrid.org/manifest.json"
-channel            = "stable"   # or beta / edge
-disabled           = true       # default: opt-in
-poll_interval_secs = 21600      # 6h, override for tests
-```
-
-Module layout:
-
-```
-daemon/crates/core/src/updater/
-├── mod.rs        — public re-exports
-├── types.rs      — UpdateConfig + manifest wire types
-├── manifest.rs   — JSON parse + schema validation
-├── verify.rs     — Ed25519 manifest sig + SHA-256 / per-binary Ed25519 sig
-├── binary.rs     — atomic-replace + rollback on disk
-└── worker.rs     — polling loop + Fetcher trait + UpdateHandle
+iogridd status   # the version, whether there is a newer one, and what it waits for
+iogridd update   # get the newer one, when the last customer has ended
 ```
 
 ## Adding a new crate

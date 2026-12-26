@@ -5,8 +5,8 @@ import { Machine, PROVIDERS } from "../machine";
 import { signIn } from "../session";
 
 /**
- * E2E — what an owner does with his Mac (ADR 0003, docs/RUNBOOKS.md 7.4): he asks ioGrid to check
- * it, reads the answer, removes it and adds it again. Against a real gateway-bff and
+ * E2E — what an owner does with his Mac (ADR 0003, docs/RUNBOOKS.md 7.4): he asks ioGrid to look
+ * at it, reads the answer, pauses it, takes it out and connects it again. Against a real gateway-bff and
  * providers-svc, started by with-backend.sh. workloads-svc is not there, so the page has to do
  * without what the Mac says about its orders, and the removal has to stand without it.
  */
@@ -22,7 +22,7 @@ const MAC = {
   cpu_logical_cores: 10,
 };
 
-test("an owner asks for the check of his Mac, reads the answer, and removes it", async ({
+test("an owner asks for our look at his Mac, reads the answer, pauses it, and takes it out", async ({
   page,
   context,
 }, testInfo) => {
@@ -30,8 +30,8 @@ test("an owner asks for the check of his Mac, reads the answer, and removes it",
   test.slow();
   await signIn(context, { id: randomUUID(), email: "alice@example.com" });
   const command = async () => {
-    await page.goto("/onboard");
-    await page.getByRole("button", { name: "Get the command" }).click();
+    await page.goto("/macs/new/get?system=mac");
+    await page.getByRole("button", { name: "Get the line" }).click();
     const text = await page.getByTestId("install-command").innerText();
     return /IOGRID_PAIR_CODE='?([^\s']+)/.exec(text)![1]!;
   };
@@ -46,28 +46,42 @@ test("an owner asks for the check of his Mac, reads the answer, and removes it",
   expect(await mac.pair(await command())).toBe(200);
   await mac.reportIn(MAC);
 
-  await page.goto("/provider");
-  const card = page.getByTestId("paired-machines-card");
-  const check = page.getByTestId("build-check");
-  await expect(check).toContainText("Not checked yet. Private apps and phones come only after ioGrid has checked it.");
-  await check.getByRole("button", { name: "Ask for the check" }).click();
-  await expect(check).toContainText("You asked for the check on");
-  await expect(check.getByRole("button")).toHaveCount(0);
+  await page.goto("/macs");
+  const main = page.getByRole("main");
+  const check = page.getByTestId("ask-us");
+  await expect(main).toContainText("Phones and private apps come only to a Mac that ioGrid has looked at.");
+  await check.getByRole("button", { name: /^Ask us to look/ }).click();
+  await expect(check).toHaveCount(0);
 
   await answer(false, "The disk is nearly full.");
   await page.reload();
-  await expect(check).toContainText("ioGrid has looked at it and said no: The disk is nearly full.");
-  await check.getByRole("button", { name: "Ask again" }).click();
-  await expect(check).toContainText("You asked for the check on");
+  // workloads-svc does not say what it does now, so the answer stands in the small print of its card.
+  await check.getByRole("button", { name: /^Ask us to look again/ }).click();
+  await expect(check).toHaveCount(0);
   await answer(true, "Fine now.");
   await page.reload();
-  await expect(check).toContainText("Checked by ioGrid.");
+  await page.getByText("What this Mac is").click();
+  await expect(main).toContainText("phones and private apps may run on it");
 
-  await card.getByRole("button", { name: "Remove this machine: Studio Mac" }).click();
-  await expect(card.getByRole("heading", { name: "Remove Studio Mac from your account?" })).toBeFocused();
-  await card.getByRole("button", { name: "Remove it" }).click();
-  await expect(card).toHaveCount(0);
-  await expect(page.getByText("What it has earned stays yours.")).toBeVisible();
+  // A pause holds for every device, and only the website takes back what the website has set.
+  await page.getByRole("button", { name: "Pause Studio Mac" }).click();
+  const headline = page.getByRole("heading", { level: 1 });
+  await expect(headline).toHaveText("Studio Mac is paused.");
+  await expect(page.getByRole("button", { name: "Pause Studio Mac" })).toHaveCount(0);
+  await page.reload();
+  await expect(headline).toHaveText("Studio Mac is paused.");
+  await expect(main).toContainText("You paused it");
+  await page.getByRole("button", { name: "Go on Studio Mac" }).click();
+  await expect(headline).not.toHaveText("Studio Mac is paused.");
+  await page.reload();
+  await expect(page.getByRole("button", { name: "Pause Studio Mac" })).toBeVisible();
+
+  await page.getByRole("button", { name: "Take it out Studio Mac" }).click();
+  const question = page.getByRole("dialog", { name: "Take Studio Mac out of ioGrid?" });
+  await expect(question.getByRole("button", { name: "Keep it" })).toBeFocused();
+  await question.getByRole("button", { name: "Take it out" }).click();
+  await expect(page.getByText("What it earned stays yours.")).toBeVisible();
+  await expect(page).toHaveURL(/\/home$/);
   // Its program still runs, and nobody lets it in.
   expect([401, 410]).toContain(await mac.reports(MAC));
 
@@ -75,7 +89,6 @@ test("an owner asks for the check of his Mac, reads the answer, and removes it",
   expect(await mac.pair(await command())).toBe(200);
   expect(mac.id, "it is the same machine").toBe(id);
   await mac.reportIn(MAC);
-  await page.goto("/provider");
-  await expect(check, "nobody has checked it since").toContainText("Not checked yet.");
-  await expect(check.getByRole("button", { name: "Ask for the check" })).toBeVisible();
+  await page.goto("/macs");
+  await expect(check.getByRole("button", { name: /^Ask us to look/ }), "nobody has looked at it since").toBeVisible();
 });

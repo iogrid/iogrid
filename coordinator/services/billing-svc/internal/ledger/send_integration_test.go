@@ -684,7 +684,11 @@ func TestCutConnectionsSendOnce(t *testing.T) {
 func TestTheVersionBeforeBooksWhileSendsCome(t *testing.T) {
 	l := migrated(t, wide, upTo(t, "0021"))
 	ws, owner := l.funded(t, 1_000_000), uuid.New()
-	l.setUsable(t, owner, newWallet())
+	l.limits.WalletWait = 0
+	// Only to set the wallet: this version reads the choice for its mail, the one before did not.
+	l.exec(t, `CREATE TABLE earning_choice (id bigint, owner_user_id uuid, goes_to text)`)
+	l.set(t, owner, newWallet())
+	l.exec(t, `DROP TABLE earning_choice`)
 	old := func(ctx context.Context) error { // the approval of the version before, and its look at the statement
 		return pgx.BeginFunc(ctx, l.pool, func(tx pgx.Tx) error {
 			for _, sql := range []string{

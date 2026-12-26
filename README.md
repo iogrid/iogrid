@@ -40,7 +40,7 @@ Free unlimited VPN. No subscription required, no ads, no data sale. We make mone
 
 ```bash
 curl -fsSL https://iogrid.org/install-cli.sh | sh         # 1. install
-# Mint a key at https://iogrid.org/customer/vpn, then:
+# Make a key at https://iogrid.org/builds, then:
 iogrid login --api-key=iog_YOUR_KEY --customer-id=YOUR_ID  # 2. login
 iogrid vpn regions                                         # 3. pick a region
 iogrid vpn run --region us-east-1                          # 4. tunnel up (Ctrl-C to exit)
@@ -51,7 +51,7 @@ curl ifconfig.me                                           # 5. verify exit IP c
 This CLI works on Linux only so far: on macOS and Windows it cannot send the traffic through the tunnel yet.
 The iOS app is in a closed beta test; the phone apps are not in the App Store or the Play Store yet.
 
-To share a machine as a provider instead, sign in, open [iogrid.org/onboard](https://iogrid.org/onboard) and run the
+To share a machine as a provider instead, sign in, open [iogrid.org/macs/new](https://iogrid.org/macs/new) and run the
 one command it shows on that machine ([iogrid.org/install](https://iogrid.org/install) explains it).
 
 `iogrid vpn doctor` runs a connectivity self-check; paste the output to a GitHub issue
@@ -121,7 +121,7 @@ iogrid/
 │                   build-gateway, vpn-svc, vpn-gateway.
 ├── web/            Next.js 15 management plane — providers + customers + VPN.
 │                   The apex iogrid.org serves this single app (route-segmented
-│                   /provide, /customer, /account, /vpn). TypeScript, shadcn/ui,
+│                   /home, /macs, /phones, /balance, /builds, /you). TypeScript,
 │                   Tailwind 4, real-time SSE.
 ├── mobile/ios/     Expo React Native consumer VPN app — Sign in with Apple,
 │                   $GRID via Phantom/Ping, native PacketTunnelProvider with

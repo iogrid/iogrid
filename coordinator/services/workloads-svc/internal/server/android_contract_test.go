@@ -116,7 +116,7 @@ func TestAssignment_IsForTheImageThatTheMacHas(t *testing.T) {
 			Labels: map[string]string{store.LabelAnyOf: `[{"version":"26.5","image":"` + newer + `"},{"version":"26.6","image":"` + older + `"}]`},
 		}
 		job := map[string]json.RawMessage{"xcode_version": json.RawMessage(`"26.5"`), "source": json.RawMessage(`"git"`)}
-		got := onePoll(t, w, job, false, url.Values{"protocol": {"2"}, "runner": {"tart"}, "max_builds": {"1"}, "images": {c.has}, "cannot_fetch": {"no space"}}.Encode())
+		got := onePoll(t, w, job, false, url.Values{"protocol": {"2"}, "runner": {"tart"}, "max_builds": {"1"}, "images": {c.has}, "cannot_fetch": {"no space"}, "off_done": {"0"}}.Encode())
 		if len(got) != 1 {
 			t.Fatalf("a Mac with %s gets %v", c.has, got)
 		}

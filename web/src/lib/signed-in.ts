@@ -1,6 +1,8 @@
+import type { Route } from "next";
 import { redirect } from "next/navigation";
 
 import { auth } from "@/lib/auth";
+import { door } from "@/lib/door";
 
 /**
  * Sends somebody to the sign-in, and back to `page` afterwards, whose browser still has the
@@ -8,6 +10,6 @@ import { auth } from "@/lib/auth";
  */
 export async function signedIn(page: string) {
   const session = await auth();
-  if (!session?.user) redirect(`/account?${new URLSearchParams({ callbackUrl: page })}`);
+  if (!session?.user) redirect(door(page) as Route);
   return session.user;
 }

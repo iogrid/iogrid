@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"time"
 
@@ -20,6 +21,10 @@ var ErrNotTrustable = errors.New("store: a provider that cannot connect cannot b
 // had paired it. Who has the machine can sign for each entry with its key, so a yes for the old
 // entry would be one for somebody whom nobody has checked.
 var ErrPairedAway = errors.New("store: the machine was paired with another account since")
+
+// byPairing stands in an audit entry where else the administrator stands: the machine was paired
+// with another account.
+const byPairing = "pairing"
 
 // BuildTrust is an administrator's mark that a Mac may get builds with private
 // code or secrets. The zero value: there is none.
@@ -43,6 +48,62 @@ func (p *Provider) canConnect() bool {
 // removing the machine and adding it again.
 func (p *Provider) Stopped() bool {
 	return p.Status == StatusSuspended || p.Status == StatusDeactivated
+}
+
+// earns decides Earns. words are the audit entries of p's mark, the newest first.
+func earns(p *Provider, words []AuditEvent) bool {
+	if p.Stopped() {
+		return false
+	}
+	left := p.Removed()
+	for _, w := range words {
+		if w.Metadata["by"] != byPairing {
+			return p.Trusted() || left && w.Metadata["trusted"] == "true"
+		}
+		left = true
+	}
+	return p.Trusted()
+}
+
+func (m *memStore) Earns(_ context.Context, p *Provider) (bool, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	var words []AuditEvent
+	for _, e := range slices.Backward(m.audits) {
+		if e.ProviderID == p.ID && e.Metadata["transition"] == "build_trust" {
+			words = append(words, e)
+		}
+	}
+	return earns(p, words), nil
+}
+
+func (p *pgStore) Earns(ctx context.Context, q *Provider) (bool, error) {
+	id, err := parseUUID("id", q.ID)
+	if err != nil {
+		return false, ErrNotFound
+	}
+	// Nothing but the newest word of an administrator counts, and whether a pairing came after it.
+	rows, err := p.pool.Query(ctx, `
+		(SELECT occurred_at, metadata FROM audit_events
+		  WHERE provider_id = $1 AND metadata->>'transition' = 'build_trust' AND metadata->>'by' <> $2
+		  ORDER BY occurred_at DESC, id DESC LIMIT 1)
+		UNION ALL
+		(SELECT occurred_at, metadata FROM audit_events
+		  WHERE provider_id = $1 AND metadata->>'transition' = 'build_trust' AND metadata->>'by' = $2
+		  ORDER BY occurred_at DESC, id DESC LIMIT 1)
+		ORDER BY occurred_at DESC`, id, byPairing)
+	if err != nil {
+		return false, fmt.Errorf("read who trusted the machine: %w", err)
+	}
+	words, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (AuditEvent, error) {
+		var e AuditEvent
+		err := row.Scan(&e.OccurredAt, &e.Metadata)
+		return e, err
+	})
+	if err != nil {
+		return false, fmt.Errorf("read who trusted the machine: %w", err)
+	}
+	return earns(q, words), nil
 }
 
 // markTrust changes the mark on p and returns the audit entry for that.
@@ -206,7 +267,7 @@ func (m *memStore) pairedElsewhere(p *Provider) bool {
 
 // pairedAway takes the mark from q, whose machine has another owner now.
 func pairedAway(q *Provider) AuditEvent {
-	event, _ := markTrust(q, false, "pairing", "the machine was paired with another account")
+	event, _ := markTrust(q, false, byPairing, "the machine was paired with another account")
 	return event
 }
 

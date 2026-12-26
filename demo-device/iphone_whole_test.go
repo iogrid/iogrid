@@ -104,6 +104,9 @@ func TestWholeIPhone(t *testing.T) {
 	if buttons, _ := first.hello["buttons"].([]any); !slices.Equal(buttons, []any{"home"}) {
 		t.Errorf("the buttons are %v", first.hello["buttons"])
 	}
+	if first.hello["browser"] != true {
+		t.Error("the page does not hear that this phone opens pages of the web")
+	}
 	first.has("screen: connect", "screen: whole", "screen: show")
 	if is := first.installed(); len(is) != 2 {
 		t.Errorf("the phone has %q", is)
@@ -183,6 +186,145 @@ func TestWholeIPhone(t *testing.T) {
 }
 
 // icons is what iOS has read when it started.
+// Somebody asks iOS for the settings of an app, of a shared folder and of the browser before the data is there. Its keeper of settings must not
+// go on with these: at the end it is asked for all, also for an app that nobody has opened.
+func TestSettingsOfAnAppThatNobodyOpens(t *testing.T) {
+	service := newIPhones(t)
+	files := func(o *visitOnMac) map[string]string {
+		all := map[string]string{}
+		for name, kind := range map[string]string{theShop: "Data/Application", theFilms: "Data/Application", safari: "Data/Application", "group.shop": "Shared/AppGroup"} {
+			all[name] = filepath.Join(o.folderOf(kind, name), "Library/Preferences", name+".plist")
+		}
+		return all
+	}
+	first := homeOn(t, service, zips(t, theShop, theFilms))
+	shop := first.opensApp(theShop)
+	for name, file := range files(first) {
+		must(t, errors.Join(os.MkdirAll(filepath.Dir(file), 0o755), os.WriteFile(file, []byte("the saved ones of "+name), 0o600)))
+	}
+	first.ends(`{"last_save":1}`)
+	t.Setenv("STAND_IN_ASKED", strings.Join([]string{theShop, theFilms, "group.shop", safari}, " "))
+	second := homeOn(t, service, zips(t, theShop, theFilms))
+	if is := second.opensApp(theShop); is.id != shop.id {
+		t.Errorf("the shop has found %v, and it was %v", is, shop)
+	}
+	second.ends(`{"last_save":1}`)
+	if n := second.asksForSettings(); n != 4 {
+		t.Errorf("iOS is asked for %d", n)
+	}
+	if strings.Contains(second.log.String(), "they are put in") {
+		t.Error("settings of a new phone go over the saved ones")
+	}
+	t.Setenv("STAND_IN_ASKED", "")
+	third := homeOn(t, service, zips(t, theShop, theFilms))
+	for name, file := range files(third) {
+		if is, _ := os.ReadFile(file); string(is) != "the saved ones of "+name {
+			t.Errorf("%s has %q", name, is)
+		}
+	}
+	third.ends(`{"last_save":1}`)
+}
+
+// The iPhone before has gone off by itself on this Mac, and its programs live on. None of them writes into what comes now.
+func TestWhatAPhoneBeforeHasLeft(t *testing.T) {
+	service := newIPhones(t)
+	first := homeOn(t, service, zips(t, theShop))
+	look := "Library/Preferences/look.plist"
+	must(t, os.WriteFile(first.ofPhoneItself(look), []byte("dark"), 0o600))
+	first.ends(`{"last_save":1}`)
+	var old, another int
+	next := homeOn(t, service, zips(t, theShop), func(o *visitOnMac) {
+		root := runtimeRoot(o.folder)
+		over, err := o.program(1, "/iOS/launchd_sim /Devices/SIXTEEN/data/var/run/launchd_bootstrap.plist")
+		must(t, err)
+		another, err = o.program(over, root+"/usr/sbin/cfprefsd agent")
+		must(t, err)
+		old, err = o.hasLeft()
+		must(t, err)
+		o.until2("what the phone before writes", func() bool { _, err := os.Stat(o.ofPhoneItself(look)); return err == nil })
+	})
+	if is, err := os.ReadFile(next.ofPhoneItself(look)); string(is) != "dark" {
+		t.Errorf("the phone looks %q: %v", is, err)
+	}
+	if s := stateOf(old); s != "" && s != "Z" {
+		t.Error("a program of the phone before still runs")
+	}
+	if s := stateOf(another); s == "" || s == "Z" {
+		t.Error("a program of another phone was ended")
+	}
+	if !strings.Contains(next.log.String(), "1 programs of a phone before still run here, and are ended: cfprefsd") {
+		t.Error("the log does not say it")
+	}
+	next.ends(`{"last_save":1}`)
+}
+
+// One that nobody can end is the end of this opening: else it would write into the data of somebody else.
+func TestWhatDoesNotEnd(t *testing.T) {
+	folder, long := standInsFor(t), toBeGone
+	t.Cleanup(func() { toBeGone = long })
+	toBeGone = 200 * time.Millisecond
+	p := &phone{udid: "SEVENTEEN", root: runtimeRoot(folder), data: filepath.Join(folder, "data"), keeps: &belongings{log: t.Logf}}
+	t.Setenv("STAND_IN_PS", "    1     0 /sbin/launchd\n999999999 1 "+p.root+"/usr/libexec/backboardd")
+	if err := p.alone(t.Context()); err == nil || !strings.Contains(err.Error(), "do not end: backboardd") {
+		t.Errorf("%v", err)
+	}
+	t.Setenv("STAND_IN_PS", "    1     0 /sbin/launchd\n999999999 1 /usr/bin/update --for "+p.root+"/usr/lib")
+	if err := p.alone(t.Context()); err != nil {
+		t.Errorf("a program of the Mac that only speaks of iOS: %v", err)
+	}
+}
+
+// Whoever writes there meanwhile does not hinder it for long, and what was there before is not in it.
+func TestInstead(t *testing.T) {
+	work, home := t.TempDir(), t.TempDir()
+	of := filepath.Join(home, "Library/Preferences")
+	comes := func() string {
+		folder := filepath.Join(work, "comes")
+		must(t, errors.Join(os.Mkdir(folder, 0o700), os.WriteFile(filepath.Join(folder, "new"), []byte("new"), 0o600)))
+		return folder
+	}
+	is := func(when string) {
+		t.Helper()
+		if raw, err := os.ReadFile(filepath.Join(of, "new")); string(raw) != "new" {
+			t.Errorf("%s: %q, %v", when, raw, err)
+		}
+	}
+	must(t, instead(of, comes(), work))
+	is("where nothing was")
+	must(t, errors.Join(os.WriteFile(filepath.Join(of, "old"), nil, 0o600), os.Chmod(of, 0o500)))
+	must(t, instead(of, comes(), work))
+	is("where nobody may write")
+	if _, err := os.Stat(filepath.Join(of, "old")); err == nil {
+		t.Error("what was there before is still there")
+	}
+	// Somebody has a folder of his own ready, and gives it that name as soon as there is none.
+	stop, stopped := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(stopped)
+		for his := filepath.Join(home, "his"); ; {
+			_ = errors.Join(os.MkdirAll(his, 0o700), os.WriteFile(filepath.Join(his, "old"), nil, 0o600))
+			for os.Rename(his, of) != nil {
+				select {
+				case <-stop:
+					return
+				default:
+				}
+			}
+		}
+	}()
+	aside := func() int { all, _ := filepath.Glob(filepath.Join(work, "phone.before-*")); return len(all) }
+	calls, before := 0, aside()
+	for end := time.Now().Add(20 * time.Second); aside()-before <= calls && time.Now().Before(end); calls++ {
+		must(t, instead(of, comes(), work))
+		is("while somebody writes")
+	}
+	if aside()-before <= calls {
+		t.Errorf("in %d times he was never faster", calls)
+	}
+	close(stop)
+	<-stopped
+}
+
 func (o *visitOnMac) icons() (dock, first, others []any) {
 	o.t.Helper()
 	var is struct {
@@ -501,7 +643,7 @@ func TestAwake(t *testing.T) {
 }
 
 // A link reaches each app of the owner that has declared it, and none that only a program of iOS takes. When both do, iOS chooses: all of
-// the phone is his.
+// the phone is his. So the address of a web page is for iOS, too.
 func TestWholeIPhoneLink(t *testing.T) {
 	service := newIPhones(t)
 	o := homeOn(t, service, zips(t, theShop, theFilms))
@@ -510,12 +652,20 @@ func TestWholeIPhoneLink(t *testing.T) {
 	must(t, os.WriteFile(filepath.Join(o.programOf(theShop), "Info.plist"), []byte("<plist><dict></dict></plist>"), 0o600))
 	o.send(linkMessage(1, "films://one?of=them"))
 	o.until("the second app has it", isLinked(1, wire.Opened))
-	for i, link := range []string{"shop-app://nobody", "maps://of-iOS", "https://example.org"} {
+	for i, link := range []string{"shop-app://nobody", "maps://of-iOS", "https://", "file:///etc/hosts", "x-apple.systempreferences:a"} {
 		o.send(linkMessage(i+2, link))
 		o.until("nobody gets it", isLinked(i+2, wire.NotOfThisApp))
 	}
-	if got := opened(o.calls()); !slices.Equal(got, []string{"films://one?of=them"}) {
+	const page = "https://example.org/a?secret=b&c=$(id)#d"
+	o.send(linkMessage(11, page))
+	o.until("the browser has it", isLinked(11, wire.Opened))
+	o.send(linkMessage(12, "HTTP://example.org"))
+	o.until("the browser has it, too", isLinked(12, wire.Opened))
+	if got := opened(o.calls()); !slices.Equal(got, []string{"films://one?of=them", page, "HTTP://example.org"}) {
 		t.Errorf("iOS got %q", got)
+	}
+	if strings.Contains(o.log.String(), "secret") {
+		t.Errorf("the log: %s", o.log.String())
 	}
 	o.ends(`{"last_save":1}`)
 }

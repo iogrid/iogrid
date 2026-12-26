@@ -16,14 +16,15 @@ import (
 	"github.com/iogrid/iogrid/coordinator/shared/svcauth"
 )
 
-var capabilitiesRe = regexp.MustCompile(`^/api/v1/providers/([^/]+)/capabilities$`)
+// ownRe is what a program tells and asks about its own machine.
+var ownRe = regexp.MustCompile(`^/api/v1/providers/([^/]+)/(?:capabilities|program)$`)
 
 // MountGuarded is Mount with access control in front; main uses only this one.
 //
 //   - Pairing is open to anybody who has a pairing token.
 //   - Anybody may ask for the address he is seen under himself.
-//   - A daemon's own two calls (capability report, heartbeat stream) need that
-//     provider's credential.
+//   - A daemon's own calls (capability report, its version, heartbeat stream) need
+//     that provider's credential.
 //   - Everything else is for coordinator services and needs the service token.
 //     That includes every route added later.
 func MountGuarded(deps Deps, serviceToken string) func(chi.Router) {
@@ -31,7 +32,7 @@ func MountGuarded(deps Deps, serviceToken string) func(chi.Router) {
 	guard := func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			path := r.URL.Path
-			own := capabilitiesRe.FindStringSubmatch(path)
+			own := ownRe.FindStringSubmatch(path)
 			switch {
 			case r.URL.RawPath != "":
 				// chi routes on RawPath, the rules below read Path.
@@ -63,6 +64,11 @@ func MountGuarded(deps Deps, serviceToken string) func(chi.Router) {
 			r.Put("/internal/v1/providers/{id}/build-trust", putBuildTrust(deps.Store))
 			r.Post("/internal/v1/providers/{id}/build-check", askForCheck(deps.Store))
 			r.Post("/internal/v1/providers/{id}/removal", removeProvider(deps.Store))
+			r.Post("/internal/v1/providers/{id}/pause", pauseProvider(deps.Store))
+			r.Post("/api/v1/providers/{id}/program", tellVersion(deps.Store))
+			r.Post("/internal/v1/providers/{id}/program", ownerProgram(deps.Store))
+			r.Get("/internal/v1/programs", programs(deps.Store))
+			r.Post("/internal/v1/programs/orders", orderProgram(deps.Store, deps.Released, deps.Log))
 			// The other services check provider credentials with this key.
 			r.Get("/internal/v1/providers/{id}/public-key", func(w http.ResponseWriter, r *http.Request) {
 				p, err := deps.Store.GetProvider(r.Context(), chi.URLParam(r, "id"))

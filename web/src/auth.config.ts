@@ -35,9 +35,9 @@ export const authConfig = {
   logger: authLogger,
   session: { strategy: "jwt" },
   pages: {
-    signIn: "/account",
-    error: "/account",
-    verifyRequest: "/account/verify-request",
+    signIn: "/in",
+    error: "/in",
+    verifyRequest: "/in", // with "type=email" behind it
   },
   callbacks: {
     /**

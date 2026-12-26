@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
-# The package for Macs with Apple's signature. .github/workflows/mac-release.yml runs it on a
-# Mac, twice for each version. It needs gh with GH_TOKEN and GITHUB_REPOSITORY, and no key:
-# the keys never leave the signing service, which gets files and gives signed files back.
+# The package for Macs with Apple's signature. .github/workflows/mac-release.yml runs it,
+# twice for each version. The keys that sign never leave the signing service, which gets
+# files and gives signed files back. The one key here is for App Store Connect. It has wide
+# rights in our account at Apple and is lent to the step "notarize" alone. A key with fewer
+# rights is better: that step needs no more than the role Developer.
 # TEAM is the number of our account at Apple, from the variable APPLE_TEAM_ID of the
 # repository. Whoever can change a file of a release may have an account there too, so
 # nothing goes on that another one has signed.
@@ -9,20 +11,51 @@
 #
 #   Mac.tar.gz              installer-ci.yml: the two programs, unsigned
 #   Mac-signed.tar.gz       the signing service made it of that
-#   iogrid-unsigned.pkg     signed.sh package <version>: the package around the signed programs
+#   programs.json           and what it says of that order
+#   iogrid-unsigned.pkg     the package around the signed programs
 #   iogrid-unsigned.pkg.order   and the sums of all that went into it
-#   iogrid-signed.pkg       the signing service: signed, and accepted by Apple, with the ticket
-#   iogrid.pkg              signed.sh publish <version>: the same file, for everybody
+#   iogrid-signed.pkg       the signing service made it of that
+#   iogrid-signed.json      and what it says of that order, with its seal, iogrid-signed.json.p7s
+#   iogrid.pkg              the same with Apple's ticket behind it, for everybody
 #
-# Whatever is not signed as macOS wants it stops here, and nobody gets it.
+# This script runs as it is on main. SOURCE is another folder, with the source of the release:
+# "order" takes it from there, and "check" compares with it. A tag can be put on any commit and moved,
+# so both refuse one that is not on main, before they touch anything in there.
+#
+# The package around the programs takes three calls, because a Mac of ioGrid makes it:
+#
+#   signed.sh order <version>      puts all that the Mac needs into the folder OUT: the programs, the
+#                                  source of the release, and this script. Needs gh
+#   signed.sh package <version>    in that folder, on the Mac: are these the programs that were sent,
+#                                  and signed by us? Then it makes the package. Needs no gh
+#   signed.sh add <version>        puts what came back to OUT into the release. Needs gh
+#
+# The last file takes three calls. They hand it on in the folder OUT:
+#
+#   signed.sh check <version>      is it the package that was ordered? SHA256 is its sum in the
+#                                  log of the signing service. Needs gh
+#   signed.sh notarize <version>   Apple looks at it, and its ticket goes behind it. Needs
+#                                  APP_STORE_CONNECT_KEY_ID, _ISSUER_ID and _PRIVATE_KEY, the
+#                                  .p8 file as base64. Gives the sum of iogrid.pkg to the
+#                                  workflow as sha256
+#   signed.sh publish <version>    installs it here, and gives it to everybody. SHA256 is the
+#                                  sum that "notarize" gave. Needs gh
+#
+# gh needs GH_TOKEN and GITHUB_REPOSITORY. Whatever is not signed as macOS wants it stops here,
+# and nobody gets it.
 set -euo pipefail
+
+# Before anything else is started: no other program gets it with its settings.
+secret=${APP_STORE_CONNECT_PRIVATE_KEY:-}
+unset APP_STORE_CONNECT_PRIVATE_KEY
 
 step=${1:-}
 version=${2:-}
 tag=provider-v$version
-repo=$GITHUB_REPOSITORY
+repo=${GITHUB_REPOSITORY:-}
 here=$(cd "$(dirname "$0")" && pwd)
-work=$(mktemp -d)
+# The workflow removes this folder once more, for a job that is cut off: the key may be in it.
+work=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/signed.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 
 fail() {
@@ -30,6 +63,14 @@ fail() {
     exit 1
 }
 get() { gh release download "$tag" --repo "$repo" --dir "$work" --pattern "$1"; }
+
+sum_of() { shasum -a 256 "$1" | cut -c1-64; }
+
+release_is_on_main() {
+    local commit
+    commit=$(git -C "$SOURCE" rev-parse HEAD)
+    git -C "$here" merge-base --is-ancestor "$commit" HEAD || fail "$tag is $commit, and that is not on main"
+}
 
 # One program: whose it is, for both kinds of Mac, as notarization wants it.
 check_program() { # <file> <identifier>
@@ -47,51 +88,150 @@ check_program() { # <file> <identifier>
     done
 }
 
-make_package() {
+make_order() {
+    release_is_on_main
     get Mac.tar.gz
     get Mac-signed.tar.gz
+    mkdir -p "$OUT/macos" "$OUT/release"
+    mv "$work/Mac.tar.gz" "$work/Mac-signed.tar.gz" "$OUT/"
+    cp "$here/signed.sh" "$here/same.py" "$OUT/macos/"
+    git -C "$SOURCE" rev-parse HEAD >"$OUT/commit"
+    git -C "$SOURCE" archive HEAD installer | tar -xf - -C "$OUT/release"
+}
+
+make_package() {
+    local order=${here%/macos}
+    local its=$order/release/installer/macos
     mkdir "$work/sent" "$work/mac"
-    tar -xzf "$work/Mac.tar.gz" -C "$work/sent"
-    tar -xzf "$work/Mac-signed.tar.gz" -C "$work/mac"
+    tar -xzf "$order/Mac.tar.gz" -C "$work/sent"
+    tar -xzf "$order/Mac-signed.tar.gz" -C "$work/mac"
     python3 "$here/same.py" "$work/sent" "$work/mac" || fail "these are not the programs that were sent"
     check_program "$work/mac/iogridd" org.iogrid.daemon
     check_program "$work/mac/iogridd.app" org.iogrid.statusbar
     # Whoever releases the order for the package compares these with the programs in it.
     (cd "$work/mac" && shasum -a 256 iogridd iogridd.app/Contents/MacOS/iogridd-statusbar)
     "$work/mac/iogridd" version | grep -F "iogridd $version " || fail "the program is of another version"
-    mkdir -p "$here/dist"
-    cp "$work/Mac-signed.tar.gz" "$here/dist/Mac.tar.gz"
-    make -C "$here" package VERSION="$version"
-    cp "$here/dist/iogrid.pkg" "$work/iogrid-unsigned.pkg"
-    cp "$here/dist/iogrid.pkg.order" "$work/iogrid-unsigned.pkg.order"
-    gh release upload "$tag" "$work/iogrid-unsigned.pkg" "$work/iogrid-unsigned.pkg.order" --repo "$repo" --clobber
+    # Else no Mac that has this version ever gets the next one by itself.
+    grep -aqF "$TEAM" <(strings -a "$work/sent/iogridd") || fail "the program was built without our number at Apple"
+    mkdir -p "$its/dist"
+    cp "$order/Mac-signed.tar.gz" "$its/dist/Mac.tar.gz"
+    make -C "$its" package VERSION="$version" COMMIT="$(cat "$order/commit")"
+    cp "$its/dist/iogrid.pkg" "$order/iogrid-unsigned.pkg"
+    cp "$its/dist/iogrid.pkg.order" "$order/iogrid-unsigned.pkg.order"
+}
+
+add_package() {
+    gh release upload "$tag" "$OUT/iogrid-unsigned.pkg" "$OUT/iogrid-unsigned.pkg.order" --repo "$repo" --clobber
     echo "signed.sh: iogrid-unsigned.pkg is in $tag, for the signing service"
 }
 
-publish_package() {
-    local pkg=$work/iogrid-signed.pkg said rc=0
-    get iogrid-signed.pkg
-    get iogrid-unsigned.pkg
-    said=$(pkgutil --check-signature "$pkg") || fail "the package is not signed: $said"
+signed_by_us() { # <package>
+    local said
+    said=$(pkgutil --check-signature "$1") || fail "the package is not signed: $said"
+    grep -q '^ *Status: signed by a developer certificate issued by Apple' <<<"$said" || fail "macOS does not trust the certificate: $said"
     grep -q "^ *1\. Developer ID Installer: .* ($TEAM)\$" <<<"$said" || fail "the package is not signed by us: $said"
-    xcrun stapler validate "$pkg"
-    # What macOS asks itself before it opens a downloaded package.
-    said=$(spctl --assess --type install -vv "$pkg" 2>&1) || fail "macOS would refuse it: $said"
+}
+
+# What macOS asks itself before it opens a downloaded package.
+would_open() { # <package>
+    local said
+    xcrun stapler validate "$1" || fail "Apple's ticket is not behind it"
+    said=$(spctl --assess --type install -vv "$1" 2>&1) || fail "macOS would refuse it: $said"
     grep -q 'source=Notarized Developer ID' <<<"$said" || fail "Apple has not accepted it: $said"
-    # It is the package that was sent, and nothing else. Not unpacked any further: owners and
-    # rights are in these files too.
+    signed_by_us "$1"
+}
+
+check_package() {
+    local one pkg=$work/iogrid-signed.pkg
+    release_is_on_main
+    for one in iogrid-signed.pkg iogrid-signed.json iogrid-signed.json.p7s iogrid-unsigned.pkg programs.json; do
+        get "$one"
+    done
+    signed_by_us "$pkg"
+    python3 "$here/sealed.py" "$work" "$SOURCE" "${SHA256:-}" || fail "this is not the package that was ordered"
+    # It holds what was sent, and nothing else. Not unpacked any further: owners and rights are in
+    # these files too.
     mkdir "$work/signed" "$work/unsigned"
     xar -xf "$pkg" -C "$work/signed"
     xar -xf "$work/iogrid-unsigned.pkg" -C "$work/unsigned"
     [ -s "$work/unsigned/iogrid-component.pkg/Payload" ] || fail "the package that was sent is empty"
     python3 "$here/same_package.py" "$work/unsigned" "$work/signed" || fail "the signed package holds something else"
+    mkdir -p "$OUT"
+    mv "$pkg" "$OUT/iogrid-signed.pkg"
+}
 
+# Puts Apple's ticket behind a copy. Apple gives one out only for a package that it has accepted.
+staple() {
+    cp "$OUT/iogrid-signed.pkg" "$work/iogrid.pkg"
+    xcrun stapler staple "$work/iogrid.pkg"
+}
+
+notary() { xcrun notarytool "$@" --key "$work/key.p8" --key-id "$APP_STORE_CONNECT_KEY_ID" --issuer "$APP_STORE_CONNECT_ISSUER_ID"; }
+
+ask_apple() {
+    local said id status
+    # A program that prints takes no argument here: printf belongs to the shell.
+    (umask 077 && printf '%s' "$secret" | base64 --decode >"$work/key.p8" 2>/dev/null) || true
+    secret=
+    grep -q '^-----BEGIN PRIVATE KEY-----' "$work/key.p8" ||
+        fail "the secret APP_STORE_CONNECT_PRIVATE_KEY is not the .p8 file as base64. Nothing was sent"
+    said=$(notary submit "$OUT/iogrid-signed.pkg" --output-format json) || fail "Apple has not taken the package: $said"
+    id=$(jq -r '.id // empty' <<<"$said")
+    [[ "$id" =~ ^[0-9A-Fa-f-]{36}$ ]] || fail "Apple gives no number for it: $said"
+    echo "signed.sh: Apple looks at the package, under the number $id"
+    # This one only waits, and may lose the line. What counts is what Apple says then.
+    notary wait "$id" --timeout 60m || true
+    said=$(notary info "$id" --output-format json) || fail "Apple does not say how it stands: $said"
+    status=$(jq -r '.status // empty' <<<"$said")
+    case "$status" in
+        Accepted) echo "signed.sh: Apple has accepted it" ;;
+        "In Progress") fail "Apple is still looking. Start this step again later: once Apple has accepted the package, it is not sent again" ;;
+        *)
+            notary log "$id" "$OUT/notary-log.json" && cat "$OUT/notary-log.json"
+            fail "Apple has not accepted it: ${status:-$said}"
+            ;;
+    esac
+    rm -f "$work/key.p8"
+}
+
+notarize_package() {
+    local pkg=$OUT/iogrid-signed.pkg new=$work/iogrid.pkg size pause sum
+    rm -f "$OUT/iogrid.pkg" "$OUT/notary-log.json"
+    signed_by_us "$pkg"
+    # After a trial, or after a run that was cut off while Apple was looking, the ticket is there.
+    echo "signed.sh: is there a ticket for it already? If not, this says an error, and that is right:"
+    if staple; then
+        echo "signed.sh: Apple has accepted this package before, so it is not sent again"
+    else
+        ask_apple
+        # The ticket can come a little later than the word.
+        for pause in 10 30 60 120 0; do
+            if staple; then break; fi
+            [ "$pause" != 0 ] || fail "Apple has accepted the package, and gives no ticket for it. Start this step again later"
+            sleep "$pause"
+        done
+    fi
+    # The ticket lies behind the package, and the package is still the one that was signed.
+    size=$(($(wc -c <"$pkg")))
+    [ "$(($(wc -c <"$new")))" -gt "$size" ] || fail "there is nothing behind the package"
+    head -c "$size" "$new" | cmp - "$pkg" || fail "the package with the ticket is another one"
+    would_open "$new"
+    mv "$new" "$OUT/iogrid.pkg"
+    sum=$(sum_of "$OUT/iogrid.pkg")
+    echo "signed.sh: iogrid.pkg with the ticket has the SHA-256 $sum"
+    echo "sha256=$sum" >>"${GITHUB_OUTPUT:-/dev/null}"
+}
+
+publish_package() {
+    local pkg=$OUT/iogrid.pkg rc=0
+    [ "$(sum_of "$pkg")" = "${SHA256:-}" ] || fail "this is not the package that Apple's ticket was put on: '${SHA256:-}'"
+    would_open "$pkg"
     sudo installer -pkg "$pkg" -target / || { tail -n 60 /var/log/install.log; exit 1; }
     /usr/local/iogrid/iogridd status || rc=$?
     [ "$rc" = 4 ] || fail "the installed program does not run: $rc" # 4: it runs and is not paired
 
     mkdir "$work/files"
-    mv "$pkg" "$work/files/iogrid.pkg"
+    cp "$pkg" "$work/files/iogrid.pkg"
     (cd "$work/files" && shasum -a 256 iogrid.pkg >iogrid.pkg.sha256)
     "$here/../publish.sh" "$version" "$work/files"
 }
@@ -99,10 +239,14 @@ publish_package() {
 [ -n "$version" ] || step=
 [[ -z "$step" || "${TEAM:-}" =~ ^[A-Z0-9]{10}$ ]] || fail "the variable APPLE_TEAM_ID of the repository does not say whose the signature has to be"
 case "$step" in
+    order) make_order ;;
     package) make_package ;;
+    add) add_package ;;
+    check) check_package ;;
+    notarize) notarize_package ;;
     publish) publish_package ;;
     *)
-        echo "usage: signed.sh package|publish <version>" >&2
+        echo "usage: signed.sh order|package|add|check|notarize|publish <version>" >&2
         exit 2
         ;;
 esac

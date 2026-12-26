@@ -54,7 +54,7 @@ func (d *demo) forAndroid() error {
 		d.kept.rest = android.AtRest
 	}
 	if d.whole != nil {
-		d.device.Buttons = []string{"back", "home"}
+		d.device.Buttons, d.device.Browser = []string{"back", "home"}, true
 		r.phone.Listed = d.whole.ids()
 	}
 	return nil
@@ -85,7 +85,7 @@ func (r *robot) show(ctx context.Context) (err error) {
 		}
 		stop(nil)
 		beside.Wait()
-		if lost := r.kept.end(ctx, r.phone.TakeInUse, r.off, r.phone.Take); lost != nil {
+		if lost := r.kept.end(ctx, r.phone.TakeAtOnce, r.off, r.phone.Take); lost != nil {
 			err = lost
 		}
 		// The machine is there for this one demo, so nobody needs what Android has not written down yet.
@@ -272,7 +272,7 @@ func (r *robot) off(ctx context.Context) error {
 		r.log("what the app writes when it leaves the glass may not be in this save: %v", err)
 	}
 	r.kept.still(ctx)
-	r.phone.Writes(ctx)
+	r.phone.Writes(ctx, android.ToOrder)
 	err := r.phone.Stop(ctx, true)
 	if err == nil {
 		return nil

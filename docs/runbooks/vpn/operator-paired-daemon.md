@@ -10,7 +10,7 @@ provider's exit IP.
 ## Install a VPN exit (Linux)
 
 A VPN exit is a Linux machine that the internet reaches on UDP port 51820. Its
-owner signs in at `https://iogrid.org/onboard`, copies the command for Linux and
+owner signs in at `https://iogrid.org/macs/new/get`, copies the command for Linux and
 adds `IOGRID_VPN=1`:
 
 ```bash
@@ -38,7 +38,7 @@ same by hand, for a program built from source.
 ## Getting a pairing token
 
 A host must be paired before the coordinator accepts anything from it. The user who will own the host signs in, opens
-`https://iogrid.org/onboard` and copies the token out of the command (the value of `IOGRID_PAIR_CODE`). It works for one
+`https://iogrid.org/macs/new/get` and copies the token out of the command (the value of `IOGRID_PAIR_CODE`). It works for one
 machine, for 30 minutes. `iogridd pair` asks for it.
 
 Pairing a host again keeps its provider id as long as `key.pem` in its state
@@ -93,7 +93,7 @@ set. The addresses of the machine inside its own network are not published.
 
 ## Residential install (home PC or Mac, behind NAT)
 
-The owner opens `https://iogrid.org/onboard`, signs in and runs the command shown there on the machine. It installs the
+The owner opens `https://iogrid.org/macs/new/get`, signs in and runs the command shown there on the machine. It installs the
 program, pairs it and starts the service; the page shows the machine as soon as it is online. The command without the
 token updates the program later.
 

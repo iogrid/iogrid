@@ -58,9 +58,6 @@ func (l *Ledger) SetWallet(ctx context.Context, owner uuid.UUID, wallet, number,
 		return badWallet(err)
 	}
 	return l.wallet(ctx, owner, func(tx pgx.Tx, now Wallet) (*Refusal, error) {
-		if now.Address == wallet {
-			return nil, nil // it keeps the wait that it has stood
-		}
 		asked, err := tx.Exec(ctx, `
 			DELETE FROM payout_wallet_ask
 			 WHERE owner_user_id = $1 AND wallet = $2 AND number = $3 AND made_at > now() - $4::interval`,
@@ -69,6 +66,9 @@ func (l *Ledger) SetWallet(ctx context.Context, owner uuid.UUID, wallet, number,
 			return nil, err
 		}
 		if asked.RowsAffected() == 0 {
+			if now.Address == wallet {
+				return nil, nil // the same call again, also after he has chosen something else
+			}
 			return &Refusal{Code: NumberExpired, Message: "this text is no longer good. Sign a new one"}, nil
 		}
 		return l.put(ctx, tx, now, owner, wallet, number, signature, "", mailTo)
@@ -76,10 +76,14 @@ func (l *Ledger) SetWallet(ctx context.Context, owner uuid.UUID, wallet, number,
 }
 
 // put makes a wallet that has proven itself the one of an owner, and writes to him. The lock of
-// his wallet is held. A Ping wallet comes with the message that it has signed.
+// his wallet is held. A Ping wallet comes with the message that it has signed. Without one the wallet
+// has signed the text of the ledger, that the earnings are to be paid to it: that is his choice too.
 func (l *Ledger) put(ctx context.Context, tx pgx.Tx, now Wallet, owner uuid.UUID, wallet, number, signature, message, mailTo string) (*Refusal, error) {
-	if now.Address == wallet {
-		return nil, nil // it keeps the wait that it has stood
+	if now.Address == wallet { // it keeps the wait that it has stood
+		if message == "" {
+			return nil, choose(ctx, tx, owner, ToWallet)
+		}
+		return nil, nil
 	}
 	var of uuid.UUID
 	if _, err := tx.Exec(ctx,
@@ -106,19 +110,30 @@ func (l *Ledger) put(ctx context.Context, tx pgx.Tx, now Wallet, owner uuid.UUID
 		return nil, err
 	}
 	if message != "" {
+		sends, err := sendsToWallet(ctx, tx, owner)
+		if err != nil {
+			return nil, err
+		}
+		then := "What you earn at ioGrid stays in your balance there until you send it to a wallet."
+		if sends {
+			then = "From then on what you earn at ioGrid goes to it."
+		}
 		if _, err := tx.Exec(ctx, `INSERT INTO payout_wallet_message (wallet_id, message) VALUES ($1, $2)`, id, message); err != nil {
 			return nil, err
 		}
 		return nil, writeTo(ctx, tx, mailTo, "ioGrid: your Ping wallet is connected", fmt.Sprintf(
 			"This Ping wallet was connected to your account at ioGrid:\r\n\r\n%s\r\n\r\n"+
-				"Nothing is sent to it until %s. From then on what you earn at ioGrid goes to it. Nothing can be taken from it.\r\n\r\n"+
-				"If this was not you, sign in to ioGrid, open the page Billing and press Disconnect before that time. "+
+				"Nothing is sent to it until %s. %s Nothing can be taken from it.\r\n\r\n"+
+				"If this was not you, sign in to ioGrid, open the page Wallet and press Disconnect before that time. "+
 				"Then change how you sign in: somebody else has used your account.\r\n",
-			wallet, usable.UTC().Format("2 January 2006, 15:04 UTC")))
+			wallet, usable.UTC().Format("2 January 2006, 15:04 UTC"), then))
+	}
+	if err := choose(ctx, tx, owner, ToWallet); err != nil {
+		return nil, err
 	}
 	return nil, writeTo(ctx, tx, mailTo, "ioGrid: a new wallet for your earnings", fmt.Sprintf(
 		"Your account at ioGrid has a new wallet for its earnings:\r\n\r\n%s\r\n\r\n"+
-			"Nothing is paid until %s. From then on your earnings go to this wallet.\r\n\r\n"+
+			"Nothing is paid to it until %s. From then on your earnings go to this wallet.\r\n\r\n"+
 			"If this was not you, sign in to ioGrid, open the page Earnings and press Undo or Disconnect before that time. "+
 			"Then change how you sign in: somebody else has used your account.\r\n",
 		wallet, usable.UTC().Format("2 January 2006, 15:04 UTC")))
@@ -142,9 +157,16 @@ func (l *Ledger) UndoWallet(ctx context.Context, owner uuid.UUID, id int64, mail
 		if err := undo(ctx, tx, id, "undone"); err != nil {
 			return nil, err
 		}
-		to := "Your account has no wallet for its earnings now, and nothing is paid until you set one."
-		if now.Before != "" {
+		sends, err := sendsToWallet(ctx, tx, owner)
+		if err != nil {
+			return nil, err
+		}
+		to := "Your account has no wallet now. What you earn stays in your balance at ioGrid."
+		switch {
+		case now.Before != "" && sends:
 			to = "Your earnings go to the wallet before it again:\r\n\r\n" + now.Before
+		case now.Before != "":
+			to = "The wallet before it counts again:\r\n\r\n" + now.Before
 		}
 		return nil, writeTo(ctx, tx, mailTo, "ioGrid: the new wallet for your earnings was undone", fmt.Sprintf(
 			"This wallet was taken off your account at ioGrid:\r\n\r\n%s\r\n\r\n%s\r\n\r\n"+

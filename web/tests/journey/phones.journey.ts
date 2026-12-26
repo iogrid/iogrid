@@ -64,13 +64,13 @@ test("a new customer uses his own app on a phone until his tokens are used up", 
   const wrong: string[] = [];
   context.on("weberror", (e) => wrong.push(e.error().message));
   const page = await context.newPage();
-  const phonesPage = `${grid.webUrl}/customer/phones`;
+  const phonesPage = `${grid.webUrl}/phones`;
 
   // He is asked who he is, and comes back to where he was going.
   await page.goto(phonesPage);
-  await page.getByLabel("Email").fill(EMAIL);
-  await page.getByRole("button", { name: "Send magic link" }).click();
-  await page.waitForURL(/verify-request/);
+  await page.getByLabel("Your mail address").fill(EMAIL);
+  await page.getByRole("button", { name: "Send me the link" }).click();
+  await page.waitForURL(/\/in\?.*type=email/);
   const link = await grid.link(EMAIL, LINK);
   await openLink(page, link);
   await expect(page).toHaveURL(phonesPage);
@@ -122,7 +122,7 @@ test("a new customer uses his own app on a phone until his tokens are used up", 
   const card = page.getByRole("article", { name: "My Android phone" });
   await expect(card).toBeVisible();
   expect(phones.asked.filter((a) => a.startsWith("PUT ")).at(-1)).toMatch(/^PUT \/v1\/phones\/apps\/[0-9a-f-]+$/);
-  await expect(card.getByRole("link", { name: "Buy tokens to open it" })).toHaveAttribute("href", `/customer/billing?workspace=${workspace}`);
+  await expect(card.getByRole("link", { name: "Buy tokens to open it" })).toHaveAttribute("href", `/balance?workspace=${workspace}`);
   await keep(page, "2-no-tokens");
 
   // Enough for three minutes, and for a day of what is saved in it. The page sees it by itself.
@@ -134,8 +134,9 @@ test("a new customer uses his own app on a phone until his tokens are used up", 
   expect(grant.ok, await grant.text()).toBe(true);
   const open = card.getByRole("button", { name: "Open", exact: true });
   await expect(open).toBeVisible({ timeout: 40_000 });
+  // 1.6 GRID are three whole minutes at 0.5 GRID, with or without the 0.1 GRID for what is saved.
   await expect(card).toContainText(
-    "0.5 GRID a minute for the first 20 minutes of a day, then 0.01 GRID a minute, counted from the moment your phone is there. You have 1.6 GRID, enough for 3 minutes.",
+    "0.5 GRID a minute for the first 20 minutes of a day, then 0.01 GRID a minute, counted from the moment your phone is there. You have 1.6 GRID for phones, enough for 3 minutes.",
   );
   await keep(page, "3-tokens");
 
@@ -168,7 +169,7 @@ test("a new customer uses his own app on a phone until his tokens are used up", 
   await keep(page, "6-goes-down");
   // And the statement says why: what was given, less the line of the phone that runs.
   const billing = await page.context().newPage();
-  await billing.goto(`${new URL(page.url()).origin}/customer/billing?workspace=${workspace}`);
+  await billing.goto(`${new URL(page.url()).origin}/balance?workspace=${workspace}`);
   await expect(billing.getByTestId("available")).toHaveText(/^(1\.1|1) GRID$/);
   await expect(billing.getByTestId("runs")).toContainText(/Phone in the browser, runs since .*1 minute so far/);
   await expect(billing.getByTestId("runs")).toContainText("−0.5 GRID");
@@ -228,7 +229,7 @@ test("a new customer uses his own app on a phone until his tokens are used up", 
   const paid = await page.context().newPage();
   const stored = paid.getByTestId("line").filter({ hasText: /What is saved in (a phone, kept for a day, 1 GB|your phones, kept for 2 days)/ });
   await expect(async () => {
-    await paid.goto(`${new URL(page.url()).origin}/customer/billing?workspace=${workspace}`);
+    await paid.goto(`${new URL(page.url()).origin}/balance?workspace=${workspace}`);
     await expect(stored).toContainText(/−0\.[12] GRID/, { timeout: 5_000 });
   }).toPass({ timeout: 90_000 });
   await keep(paid, "9-saved-data");

@@ -1,28 +1,30 @@
 "use client";
 
 import { createContext, type ReactNode, useContext } from "react";
+import Link from "next/link";
 
+import { door } from "@/lib/door";
 import { START } from "@/lib/landing";
+import type { Route } from "next";
 
 const Session = createContext(false);
 
-/** Tells the button whether this browser has a session. It may have ended: then /start leads to the sign-in. */
+/** Tells the public pages whether this browser has a session. It may have ended: then Home leads to the sign-in. */
 export function HasSession({ value, children }: { value: boolean; children: ReactNode }) {
   return <Session.Provider value={value}>{children}</Session.Provider>;
 }
 
-/** Only for whoever has no session here: a person who is in needs no "Get started". */
-export function Visitor({ children }: { children: ReactNode }) {
-  return useContext(Session) ? null : children;
-}
-
-/** The way in, on every public page and every size of screen. */
-export function EnterButton({ className }: { className?: string }) {
-  return (
-    // Not a <Link>: START only sends on, and that would show an empty page on the way.
+/** The way in, at the right of the top line of every public page. */
+export function EnterWord() {
+  return useContext(Session) ? (
+    // Not a <Link>: the session may have ended, and then the server leads to the sign-in.
     // eslint-disable-next-line @next/next/no-html-link-for-pages
-    <a href={START} className={className}>
-      {useContext(Session) ? "Open ioGrid" : "Sign in"}
+    <a className="t" href={START}>
+      Open ioGrid
     </a>
+  ) : (
+    <Link className="t" href={door() as Route}>
+      Sign in
+    </Link>
   );
 }

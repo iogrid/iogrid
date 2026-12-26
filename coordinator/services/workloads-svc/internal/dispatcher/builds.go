@@ -97,6 +97,22 @@ type Trust struct {
 	Trusted     bool   `json:"trusted"`
 	OwnerUserID string `json:"owner_user_id"`
 	Removed     bool   `json:"removed"` // by its owner
+	// MustHave is a version of iogridd without which it gets nothing new, and Cut: it also loses
+	// what it has (docs/adr/0012).
+	MustHave string `json:"must_have"`
+	Cut      bool   `json:"cut"`
+	Paused   bool   `json:"paused"` // by its owner on the website
+}
+
+// nothingNew says why a machine gets nothing new, or nothing. What runs there goes to its end.
+func (t Trust) nothingNew() string {
+	switch {
+	case t.MustHave != "":
+		return preparingWord + "it needs version " + t.MustHave + " of ioGrid's program first"
+	case t.Paused:
+		return "you have paused this machine on the website"
+	}
+	return ""
 }
 
 // Handover is an attempt in the answer to a poll.
@@ -236,6 +252,11 @@ func (d *D) fitsWith(m store.Mac, w *store.Workload, image string) fit {
 	if f := entrusted(m, w); f != fits {
 		return f
 	}
+	// Before 0.1.7 the end of a long answer out of a machine with such an image could be lost, and nobody noticed. A program that
+	// hears the switches is new enough.
+	if v := needs.RequiredMacosVersion; w.Type == store.TypeIOSBuild && 0 < v && v < 26 && !m.Native && !m.Hears() {
+		return oldProgram
+	}
 	if slices.Contains(m.CannotStart, image) {
 		return cannotBuild
 	}
@@ -327,7 +348,13 @@ func (d *D) Poll(ctx context.Context, m store.Mac) (active []string, handovers [
 			slog.String("provider_id", m.ProviderID), slog.String("error", trustErr.Error()))
 	}
 	if t.Removed {
-		return nil, nil, d.release(ctx, m.ProviderID)
+		return nil, nil, d.release(ctx, m.ProviderID, "the owner of the %s has taken it out of ioGrid")
+	}
+	if t.Cut {
+		return nil, nil, d.release(ctx, m.ProviderID, "the %s had to get an urgent new version of ioGrid's program")
+	}
+	if why := t.nothingNew(); why != "" {
+		m.CannotBuild = why // whatever its program says of itself
 	}
 	m.Trusted, m.OwnerUserID = t.Trusted, t.OwnerUserID
 	now := d.now()
@@ -358,6 +385,10 @@ func (d *D) Poll(ctx context.Context, m store.Mac) (active []string, handovers [
 			active = append(active, a.ID)
 			has(w)
 			begun += w.BuildMemoryMiB()
+			continue
+		}
+		if t.nothingNew() != "" {
+			d.takeAway(ctx, a, waitingFor(w, preparing))
 			continue
 		}
 		if f := entrusted(m, w); f != fits && trustErr == nil {
@@ -527,13 +558,25 @@ func (d *D) CheckTrust(ctx context.Context, w *store.Workload, providerID string
 	return err
 }
 
+// trust asks providers-svc about a machine. If that does not answer, there is an error, and with it
+// what held the machine back in the last answer (MustHave, Paused), and nothing else of it. That counts
+// until the next answer, however long it takes; a service that has just started has had no answer yet
+// and holds nothing back, so then only the pause that the program itself knows of counts.
 func (d *D) trust(ctx context.Context, providerID string) (Trust, error) {
 	if d.Trust == nil {
 		return Trust{}, nil // then nobody is trusted
 	}
 	t, err := d.Trust(ctx, providerID)
 	if err != nil {
+		if last, ok := d.heldBack.Load(providerID); ok {
+			return last.(Trust), err
+		}
 		return Trust{}, err
+	}
+	if t.nothingNew() != "" {
+		d.heldBack.Store(providerID, Trust{MustHave: t.MustHave, Paused: t.Paused})
+	} else {
+		d.heldBack.Delete(providerID)
 	}
 	return t, nil
 }
@@ -848,7 +891,7 @@ func (d *D) Sweep(ctx context.Context) error {
 				slog.String("workload_id", w.ID), slog.String("error", err.Error()))
 		}
 	}
-	return nil
+	return d.SayIdle(ctx)
 }
 
 // sweepBuild is Sweep for one build. sweeping is how long this replica has been

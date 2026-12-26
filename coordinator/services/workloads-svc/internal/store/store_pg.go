@@ -440,6 +440,20 @@ func (p *pgStore) ClaimBuild(ctx context.Context, a *Assignment, max int) error 
 // saysNoMemory is the memory_mib of a Mac that did not say it.
 const saysNoMemory = -1
 
+func (p *pgStore) KindsOfBuilds(ctx context.Context, since time.Time) ([]*Workload, error) {
+	rows, err := p.pool.Query(ctx, `
+		SELECT DISTINCT type, COALESCE(ios_build_spec->>'TartImage', android_build_spec->>'Image', ''), COALESCE(labels->>'`+LabelAnyOf+`', '')
+		  FROM workloads WHERE type IN ('ios_build', 'android_build') AND submitted_at >= $1`, since)
+	if err != nil {
+		return nil, fmt.Errorf("query kinds of builds: %w", err)
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (*Workload, error) {
+		var typ, image, anyOf string
+		err := row.Scan(&typ, &image, &anyOf)
+		return kindOf(typ, image, anyOf), err
+	})
+}
+
 func (p *pgStore) SaveMac(ctx context.Context, m *Mac) error {
 	mib := m.MemoryMiB
 	if !m.SaysMemory {

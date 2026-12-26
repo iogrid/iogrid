@@ -148,3 +148,170 @@ func TestDrop_NoNewTraffic(t *testing.T) {
 	}
 	d.UnregisterConn(home) // what its handler does at the end
 }
+
+func (e *buildEnv) mustHave(mac string, cut bool) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.trusted[mac] = Trust{MustHave: "0.1.8", Cut: cut}
+}
+
+// Without the version that it has to have a Mac gets nothing, whatever its program says.
+func TestMustHave_NothingNew(t *testing.T) {
+	e := newBuildEnv(t)
+	d := e.replica()
+	two := newMac("mac-1")
+	two.MaxBuilds, d.BuildsPerMac = 2, 2
+	runs, begins := e.submit(d), e.submit(d)
+	for _, h := range e.poll(d, two) {
+		if h.Build.ID == runs.ID {
+			e.report(d, h.Attempt, store.StatusRunning)
+		}
+	}
+	later := e.submit(d)
+	e.mustHave("mac-1", false)
+	e.nothing(d, "mac-1")
+	e.want(runs, store.StatusRunning) // its customer is not cut off
+	if w := e.want(begins, store.StatusQueued); w.GivenBack != 0 {
+		t.Errorf("the one that has not begun: %+v", w)
+	}
+	if _, why, err := d.Waiting(bg, later); err != nil || !strings.Contains(why, "being prepared") {
+		t.Errorf("a customer reads %q, %v", why, err)
+	}
+	e.take(d, "mac-2", begins)
+
+	// At once: then also what runs goes to another Mac.
+	e.mustHave("mac-1", true)
+	e.nothing(d, "mac-1")
+	if w := e.want(runs, store.StatusQueued); w.GivenBack != 1 {
+		t.Errorf("the one that ran: %+v", w)
+	}
+}
+
+// A Mac that its owner has paused on the website gets nothing new, whatever its program says, and
+// what runs there goes to its end. A version that it must have at once stands above that.
+func TestPaused_NothingNew(t *testing.T) {
+	e := newBuildEnv(t)
+	d := e.replica()
+	two := newMac("mac-1")
+	two.MaxBuilds, d.BuildsPerMac = 2, 2
+	runs, begins := e.submit(d), e.submit(d)
+	for _, h := range e.poll(d, two) {
+		if h.Build.ID == runs.ID {
+			e.report(d, h.Attempt, store.StatusRunning)
+		}
+	}
+	home := &Connection{ProviderID: "mac-1"}
+	d.Register(home)
+	is := func(t Trust) {
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		e.trusted["mac-1"] = t
+	}
+	is(Trust{Paused: true})
+	e.nothing(d, "mac-1")
+	e.want(runs, store.StatusRunning) // its customer is not cut off
+	if w := e.want(begins, store.StatusQueued); w.GivenBack != 0 {
+		t.Errorf("the one that has not begun: %+v", w)
+	}
+	if macs, err := d.Store.Macs(bg, d.now().Add(-time.Hour)); err != nil || len(macs) != 1 || !strings.HasPrefix(macs[0].CannotBuild, "you have paused") {
+		t.Errorf("its owner reads %+v, %v", macs, err)
+	}
+	if stays := d.Check(bg, home); !stays || !home.NothingNew {
+		t.Errorf("its stream stays: %v, and gets nothing new: %v", stays, home.NothingNew)
+	}
+	if stays, takesNew := d.Allowed(bg, "mac-1"); !stays || takesNew {
+		t.Errorf("a new stream: %v %v", stays, takesNew)
+	}
+	is(Trust{Paused: true, MustHave: "0.1.8", Cut: true})
+	e.nothing(d, "mac-1")
+	if w := e.want(runs, store.StatusQueued); w.GivenBack != 1 {
+		t.Errorf("the one that ran, with a version that comes at once: %+v", w)
+	}
+	is(Trust{})
+	if got := e.poll(d, two); len(got) != 2 {
+		t.Errorf("it goes on: %+v", got)
+	}
+}
+
+// providers-svc does not answer, and the program of the Mac has started again, so it says nothing of a
+// pause by itself: what held the Mac back goes on to do so, and nothing else is remembered.
+func TestTrust_WhatWasSaidLast(t *testing.T) {
+	for name, back := range map[string]Trust{
+		"paused":          {Paused: true, Trusted: true, OwnerUserID: "sam"},
+		"needs a version": {MustHave: "0.1.8", Trusted: true, OwnerUserID: "sam"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newBuildEnv(t)
+			d := e.replica()
+			is := func(t Trust, err error) {
+				e.mu.Lock()
+				defer e.mu.Unlock()
+				e.trusted["mac-1"], e.trustErr = t, err
+			}
+			away := errors.New("away")
+			w := e.submit(d)
+			is(back, nil)
+			e.nothing(d, "mac-1")
+
+			is(Trust{}, away)
+			e.elapsed += 24 * time.Hour
+			e.nothing(d, "mac-1")
+			e.want(w, store.StatusQueued)
+			if stays, takesNew := d.Allowed(bg, "mac-1"); !stays || takesNew {
+				t.Errorf("a new stream stays: %v, and gets new traffic: %v", stays, takesNew)
+			}
+			if got, err := d.trust(bg, "mac-1"); err == nil || got.Trusted || got.OwnerUserID != "" {
+				t.Errorf("what lets a Mac do more is never remembered: %+v, %v", got, err)
+			}
+
+			// The first answer counts at once, and from then on it is the last one.
+			is(Trust{}, nil)
+			if _, takesNew := d.Allowed(bg, "mac-1"); !takesNew {
+				t.Error("it goes on, and gets no new traffic")
+			}
+			is(Trust{}, away)
+			if stays, takesNew := d.Allowed(bg, "mac-1"); !stays || !takesNew {
+				t.Errorf("away again: %v %v", stays, takesNew)
+			}
+			e.take(d, "mac-1", w)
+
+			// A service that has just started has heard nothing yet.
+			is(back, nil)
+			e.nothing(d, "mac-1")
+			is(Trust{}, away)
+			if _, takesNew := e.replica().Allowed(bg, "mac-1"); !takesNew {
+				t.Error("a new replica holds a machine back that it knows nothing of")
+			}
+		})
+	}
+}
+
+func TestCheck_AStreamWithNothingNew(t *testing.T) {
+	e := newBuildEnv(t)
+	d := e.replica()
+	home := &Connection{ProviderID: "mac-1"}
+	d.Register(home)
+	see := func(when string, stays, candidate bool) {
+		t.Helper()
+		if got := d.Check(bg, home); got != stays {
+			t.Errorf("%s: it stays: %v", when, got)
+		}
+		if got := len(d.SnapshotAll()) == 1; got != candidate {
+			t.Errorf("%s: it gets new traffic: %v", when, got)
+		}
+	}
+	see("as always", true, true)
+	e.mustHave("mac-1", false)
+	see("it needs a version", true, false)
+	if d.ConnectionByProviderID("mac-1") != home {
+		t.Error("its open tunnels have no way back")
+	}
+	if stays, takesNew := d.Allowed(bg, "mac-1"); !stays || takesNew {
+		t.Errorf("a new stream: %v %v", stays, takesNew)
+	}
+	e.trustErr = errors.New("away")
+	see("nobody can say it", true, false)
+	e.trustErr = nil
+	e.mustHave("mac-1", true)
+	see("at once", false, false)
+}

@@ -174,7 +174,7 @@ async function customer(browser: Browser, on: keyof typeof DEVICES, tokens = 100
     device.meet(socket);
   });
   const page = await context.newPage();
-  await page.goto(`${web.site}/customer/phones`);
+  await page.goto(`${web.site}/phones`);
   return {
     context,
     page,
@@ -230,7 +230,7 @@ for (const on of ["computer", "mobile", "iphone"] as const) {
     const open = card(page).getByRole("button", { name: "Open", exact: true });
     await expect(open).toBeFocused();
     await expect(card(page)).toContainText("What you do in it is saved.");
-    await expect(card(page)).toContainText("0.5 GRID for each started minute, counted from the moment your phone is there. You have 100 GRID, enough for 200 minutes.");
+    await expect(card(page)).toContainText("0.5 GRID for each started minute, counted from the moment your phone is there. You have 100 GRID for phones, enough for 200 minutes.");
     await accessible(page, "the page with a phone");
     await keep(page, `${on}-4-phone`);
 
@@ -253,14 +253,14 @@ for (const on of ["computer", "mobile", "iphone"] as const) {
     if (on === "computer") {
       his.credit.balance = his.credit.available = grid(14.5);
       await expect(card(page)).toContainText("Running for 2 minutes");
-      await expect(card(page).getByRole("link", { name: "Buy tokens" })).toHaveAttribute("href", `/customer/billing?workspace=${WORKSPACE}`);
+      await expect(card(page).getByRole("link", { name: "Buy tokens" })).toHaveAttribute("href", `/balance?workspace=${WORKSPACE}`);
       await keep(page, `${on}-6-runs`);
       const [closed] = await Promise.all([its.waitForEvent("close"), card(page).getByRole("button", { name: "Pause" }).click()]);
       expect(closed).toBe(its);
     } else {
       await dot(its).click();
       await expect(its.getByRole("dialog")).toBeVisible();
-      await expect(its.getByTestId("used")).toContainText("3 minutes so far: 1.5 GRID. You have 100 GRID, enough for 200 minutes.");
+      await expect(its.getByTestId("used")).toContainText("3 minutes so far: 1.5 GRID. You have 100 GRID for phones, enough for 200 minutes.");
       await keep(its, `${on}-6-menu`);
       await its.keyboard.press("Escape");
       await press(its, "Pause the phone");
@@ -361,19 +361,19 @@ for (const on of ["computer", "mobile"] as const) {
     await keep(its, `${on}-15-warning`);
     // Billing opens beside the phone, and that stays.
     const [billing] = await Promise.all([his.context.waitForEvent("page"), its.getByRole("link", { name: "Buy tokens" }).filter({ visible: true }).click()]);
-    await expect(billing).toHaveURL(new RegExp(`/customer/billing\\?workspace=${WORKSPACE}$`));
+    await expect(billing).toHaveURL(new RegExp(`/balance\\?workspace=${WORKSPACE}$`));
     await billing.close();
     await expect(glass(its)).toBeVisible();
 
     await dot(its).click();
-    await expect(its.getByTestId("used")).toContainText("Two phones are open: together 1 GRID a minute. You have 6.5 GRID, enough for 6 minutes.");
+    await expect(its.getByTestId("used")).toContainText("Two phones are open: together 1 GRID a minute. You have 6.5 GRID for phones, enough for 6 minutes.");
     await accessible(its, "the menu with two phones");
     await keep(its, `${on}-16-menu-of-two`);
     await its.keyboard.press("Escape");
 
     const list = on === "computer" ? page : await his.context.newPage();
-    await list.goto(`${web.site}/customer/phones`);
-    await expect(list.getByText(/^Two phones are open/)).toContainText("together 1 GRID a minute. You have 6.5 GRID, enough for 6 minutes.");
+    await list.goto(`${web.site}/phones`);
+    await expect(list.getByText(/^Two phones are open/)).toContainText("together 1 GRID a minute. You have 6.5 GRID for phones, enough for 6 minutes.");
     await expect(list.getByText(/enough for/)).toHaveCount(1);
     await accessible(list, "two open phones");
     await keep(list, `${on}-17-two-phones`);
@@ -441,9 +441,33 @@ for (const [on, kind] of [["computer", "ios"], ["mobile", "android"], ["iphone",
     await expect.poll(() => his.device.said.filter((m) => m.t === "button")).toEqual([expect.objectContaining({ name: "home" })]);
     await expect(picture).toBeFocused();
 
+    // What he has copied on his own device: with the keys of a computer, and by the menu.
+    const long = `https://example.org/${"long/".repeat(100)}?end`;
+    const typed = () => his.device.said.flatMap((m) => (m.t === "text" ? [m.text] : [])).join("");
+    await his.context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: web.site });
+    await its.evaluate((text) => navigator.clipboard.writeText(text), long);
+    if (on === "computer") {
+      // On the picture, and on the button that has the focus after the menu was open: there it used to be lost.
+      for (const has of [picture, its.getByRole("button", { name: "Menu", exact: true })]) {
+        await has.press("ControlOrMeta+v");
+        await expect.poll(typed).toBe(long);
+        his.device.said.length = 0;
+      }
+    }
+    await press(its, "Paste text");
+    await expect.poll(typed).toBe(long);
+    await his.context.clearPermissions();
+    await press(its, "Open a link");
+    await its.getByRole("dialog").getByRole("textbox").fill("example.org");
+    await accessible(its, "the field for a link or a page");
+    await keep(its, `${on}-28-link`);
+    await its.getByRole("button", { name: "Open the link" }).click();
+    await expect.poll(() => his.device.said.at(-1)).toEqual(expect.objectContaining({ t: "link", link: "https://example.org/" }));
+    await expect(its.getByText(/^The link is open\./)).toBeInViewport({ ratio: 1 });
+
     // While it is open, on the page with all phones.
     const list = on === "computer" ? page : await his.context.newPage();
-    if (on !== "computer") await list.goto(`${web.site}/customer/phones`);
+    if (on !== "computer") await list.goto(`${web.site}/phones`);
     await hers(list).getByRole("button", { name: "Add an app" }).click();
     await expect(hers(list)).toContainText("Your phone is open. The app is there the next time you open it.");
     await field(list).setInputFiles(app(1, kind === "ios" ? "Books.zip" : "Books.apk"));
@@ -478,7 +502,7 @@ test("the address of a phone alone opens nothing, and nobody sees it who is not 
   expect(his.openings()).toBe(0);
   await his.context.clearCookies();
   await his.page.goto(address);
-  await expect(his.page).toHaveURL(new RegExp(`/account\\?callbackUrl=${encodeURIComponent(`/phone/${id(1)}?workspace=${WORKSPACE}`)}$`));
+  await expect(his.page).toHaveURL(new RegExp(`/in\\?to=${encodeURIComponent(`/phone/${id(1)}?workspace=${WORKSPACE}`)}$`));
   await his.end();
   await browser.close();
 });
@@ -491,7 +515,7 @@ test("without tokens the button leads to buying; rename, delete and bring back",
     his.phones.push({ id: id(1), name: "Corner shop", app: "Corner shop", platform: "android", stays: true, state: "paused", last: { at: "2026-12-26T00:00:00Z", reason: "no_credit" } });
     his.phones.push({ id: id(2), name: "Second", app: "Corner shop", platform: "android", stays: true, state: "paused" });
     await page.reload();
-    await expect(card(page).getByRole("link", { name: "Buy tokens to open it" })).toHaveAttribute("href", `/customer/billing?workspace=${WORKSPACE}`);
+    await expect(card(page).getByRole("link", { name: "Buy tokens to open it" })).toHaveAttribute("href", `/balance?workspace=${WORKSPACE}`);
     await expect(card(page).getByRole("status")).toHaveText("Paused. Your tokens are used up.");
     await accessible(page, "without tokens");
     await keep(page, `${on}-10-no-tokens`);

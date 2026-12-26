@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log"
 	"os"
 	"path/filepath"
@@ -107,7 +108,7 @@ func newDemo(s settings) *demo {
 		form: wire.Form{Width: 800, Height: longestSide, Codec: "avc1.42e028"}, sign: filepath.Join(s.work, "sign-is-seen")}
 	d.visit = d.show
 	if d.whole != nil {
-		d.device.Buttons = []string{"home"}
+		d.device.Buttons, d.device.Browser = []string{"home"}, true
 	}
 	if d.kept != nil {
 		d.kept.log, d.kept.whole = d.log, d.whole
@@ -183,6 +184,14 @@ func (d *demo) show(ctx context.Context) (err error) {
 	beside.Go(func() {
 		defer close(compiled)
 		from := time.Now()
+		err := takeReady(ctx, d.sources, d.work)
+		if err == nil {
+			d.log("our programs came ready-made: %.1f s", time.Since(from).Seconds())
+			return
+		}
+		if !errors.Is(err, fs.ErrNotExist) && ctx.Err() == nil {
+			d.log("our ready-made programs are not for this machine: %v", err)
+		}
 		var three sync.WaitGroup
 		for _, s := range sources {
 			three.Go(func() {

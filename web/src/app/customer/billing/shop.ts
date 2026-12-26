@@ -4,9 +4,10 @@ import * as React from "react";
 import { useSearchParams } from "next/navigation";
 
 import { ApiError, browserApi } from "@/lib/api";
+import { inTime } from "@/lib/in-time";
 import type { BalanceLine } from "@/lib/types";
 import { UUID } from "@/lib/uuid";
-import type { Shown } from "./balance";
+import type { Shown } from "@/lib/wallet";
 
 export type State =
   | "waiting"
@@ -79,6 +80,11 @@ export function booked({ id }: TopUp, lines: BalanceLine[] = []): bigint | undef
 export const isAhead = (t: TopUp, lines?: BalanceLine[]) =>
   t.added === "0" && t.taken_back === "0" && t.state !== "help" && t.state !== "closed" && booked(t, lines) !== undefined;
 
+/** So many lines the balance has at most. */
+const LINES = 50;
+/** Whether the lines reach back to a purchase, so that it has one as soon as it is in the balance. */
+const reach = (lines: BalanceLine[], { created_at: at }: TopUp) => lines.length < LINES || Date.parse(at) > Date.parse(lines.at(-1)!.at);
+
 /**
  * A purchase beside the balance. The two are two answers, and either can be the newer one: the one that
  * knows first of a payment takes the other along. So nobody sees his new balance beside an order that still
@@ -89,8 +95,8 @@ export function beside(t: TopUp, balance: Shown | null, failed: boolean): TopUp 
   if (isAhead(t, balance?.books.lines)) {
     return sum! > 0n ? { ...t, state: "added", added: String(sum) } : { ...t, state: "taken_back", taken_back: t.amount };
   }
-  // That balance was read for the orders as they were before, and the next one is on its way.
-  const before = balance?.moved && !balance.moved.split(",").includes(cameIn(t));
+  // That balance was read for the orders as they were before, or before they were here. The next one is on its way.
+  const before = balance && reach(balance.books.lines, t) && !balance.moved.split(",").includes(cameIn(t));
   return t.state === "added" && sum === undefined && before && !failed ? { ...t, state: "checking" } : t;
 }
 
@@ -135,6 +141,8 @@ const seen = {
   },
 };
 
+const NONE: ReadonlySet<string> = new Set();
+
 /**
  * What our own service says about buying tokens, and again while a payment is on its way.
  *
@@ -143,42 +151,56 @@ const seen = {
  * our service reads that payment itself, and tells it only about a purchase of this
  * workspace. An id of somebody else, or an invented one, finds nothing.
  *
- * Somebody can pay in another tab, too. So when this page is in front again our service reads the
- * payment of the open order, and until it has answered the page is not `sure` that nobody has paid.
+ * Somebody can pay in another tab, too, or on his phone. So our service reads the payment of each open
+ * order once when this page is loaded and when it is in front again. `sure` are those for which it has
+ * answered: of the others the page does not know that nobody has paid.
  */
 export function useShop(workspace: string) {
   const named = useSearchParams()?.get("topup") ?? "";
   const back = UUID.test(named) ? named.toLowerCase() : "";
   const [shop, setShop] = React.useState<Shop | null>(null);
   const [failed, setFailed] = React.useState(false);
-  const [sure, setSure] = React.useState(false);
-  const open = React.useRef("");
+  const [sure, setSure] = React.useState(NONE);
+  const open = React.useRef<string[]>([]);
   const [asked, again] = React.useReducer((n: number) => n + 1, 0);
   React.useEffect(() => {
     let gone = false;
     let looks = 0;
     let wait = SOON;
-    let read = open.current || back; // the payment that our service shall read
+    const follows = open.current[0] ?? back; // read again and again in the first minute
+    let read = follows; // the payment that our service shall read
+    const done = new Set<string>();
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const look = async () => {
+    const look = async (): Promise<void> => {
       let more = true;
       try {
-        const now = await browserApi().get<Shop>(
-          `${PATH}?workspace_id=${workspace}${read && `&returned=${read}`}`,
+        const now = await inTime(
+          browserApi().get<Shop>(`${PATH}?workspace_id=${workspace}${read && `&returned=${read}`}`),
         );
         if (gone) return;
+        const looked = document.visibilityState === "visible";
+        if (read) done.add(read);
         setShop(now);
         setFailed(false);
-        setSure(document.visibilityState === "visible");
-        open.current = now.topups.find((t) => t.state === "waiting")?.id ?? "";
+        setSure(looked ? new Set(done) : NONE);
+        open.current = now.topups.filter((t) => t.state === "waiting").map((t) => t.id);
         seen.write(workspace, something(now));
-        if (!now.topups.some((t) => t.id === read && onItsWay(t))) read = "";
+        const next = looked && open.current.find((id) => !done.has(id));
+        if (next) {
+          read = next;
+          return look();
+        }
+        read = now.topups.some((t) => t.id === follows && onItsWay(t)) ? follows : "";
         more = now.topups.some(onItsWay);
       } catch (e) {
         if (gone) return;
-        setSure(false);
-        // 404: there is nothing to buy here, not even a question about it.
-        more = !(e instanceof ApiError && e.status === 404);
+        setSure(NONE);
+        done.clear();
+        // 404: there is nothing to buy here, not even a question about it. But the way to pay an order that
+        // stood here is shut now, and opens only with an answer.
+        const none = e instanceof ApiError && e.status === 404;
+        more = !none || open.current.length > 0;
+        if (none) wait = SEEN;
         setFailed(more && seen.read(workspace));
       }
       looks++;
@@ -187,7 +209,7 @@ export function useShop(workspace: string) {
     };
     void look();
     const turned = () => {
-      setSure(false);
+      setSure(NONE);
       if (document.visibilityState === "visible") again();
     };
     // The browser has kept this page while he was on the page of Ping, and shows it as it was.

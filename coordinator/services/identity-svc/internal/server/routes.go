@@ -93,6 +93,7 @@ func MountFunc(cfg MountConfig) func(r chi.Router) {
 		// the parent OUTSIDE the bearer Group above — these are reached by
 		// trusted services, not user sessions.
 		r.Post("/internal/v1/users/sign-in", cfg.API.InternalSignIn(cfg.ServiceToken, cfg.Callers))
+		r.Get("/internal/v1/users/{id}/workspace", cfg.API.InternalFirstWorkspace(cfg.ServiceToken, cfg.Callers))
 		r.Post("/internal/v1/invited", cfg.API.InternalInvited(cfg.ServiceToken, cfg.Callers))
 		r.Post("/internal/v1/sign-in-mails", cfg.API.InternalSignInMail(cfg.ServiceToken, cfg.Callers))
 		r.Post("/internal/v1/sign-in-mails/leaves", cfg.API.InternalSignInMailLeaves(cfg.ServiceToken, cfg.Callers))
@@ -100,5 +101,9 @@ func MountFunc(cfg MountConfig) func(r chi.Router) {
 		r.Get("/internal/v1/sign-in-codes", cfg.API.InternalSignInCodes(cfg.ServiceToken, cfg.Callers))
 		r.Post("/internal/v1/sign-in-codes", cfg.API.InternalAskForCode(cfg.ServiceToken, cfg.Callers))
 		r.Post("/internal/v1/sign-in-codes/use", cfg.API.InternalUseCode(cfg.ServiceToken, cfg.Callers))
+		r.Post("/internal/v1/wishes", cfg.API.InternalWish(cfg.ServiceToken, cfg.Callers))
+		r.Get("/internal/v1/wishes", cfg.API.InternalWishes(cfg.ServiceToken, cfg.Callers))
+		r.Post("/internal/v1/wishes/invite", cfg.API.InternalInvite(cfg.ServiceToken, cfg.Callers))
+		r.Post("/internal/v1/wishes/forget", cfg.API.InternalForgetWishes(cfg.ServiceToken, cfg.Callers))
 	}
 }

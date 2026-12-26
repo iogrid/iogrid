@@ -32,7 +32,19 @@ function says(app: AppOnPhone, platform: Phone["platform"]): string | undefined 
 export function Apps({ workspace, phone, busy, onChanged, onRemove }: Props) {
   const { id, name, apps = [], platform, state } = phone;
   const [adds, setAdds] = React.useState(false);
-  const [added, setAdded] = React.useState<string>();
+  /** The app that he has just added, in which opening that was, or how the one before had ended. */
+  const [added, setAdded] = React.useState<{ app: string; during?: number; after?: string }>();
+  const number = phone.opening?.number;
+  const ended = phone.last?.at;
+  // Once the phone was opened again it is there. This page looks only while somebody sees it, so it may hear of that when it is over.
+  React.useEffect(() => {
+    setAdded((was) => {
+      if (!was) return was;
+      if (number !== undefined) return number === was.during ? was : undefined;
+      if (was.during !== undefined) return { app: was.app, after: ended }; // that was the opening without it
+      return ended === was.after ? was : undefined;
+    });
+  }, [number, ended]);
   const add = React.useRef<HTMLButtonElement>(null);
   const list = React.useRef<HTMLUListElement>(null);
   const was = React.useRef(false);
@@ -64,7 +76,7 @@ export function Apps({ workspace, phone, busy, onChanged, onRemove }: Props) {
       </ul>
       {/* Said to a screen reader too. The state of the phone is the one "status" of its card. */}
       <p aria-live="polite" className={added ? "mt-2 text-sm" : "sr-only"}>
-        {added && `“${added}” is added. It is there the next time you open the phone.`}
+        {added && `“${added.app}” is added. It is there the next time you open the phone.`}
       </p>
       {adds ? (
         <div className="mt-3">
@@ -85,7 +97,8 @@ export function Apps({ workspace, phone, busy, onChanged, onRemove }: Props) {
             doing="Adding the app"
             onApp={async (app) => {
               const now = await addApp(workspace, id, app);
-              setAdded(now.apps?.find((a) => a.build_id === app.build_id && a.artifact === app.artifact)?.app);
+              const its = now.apps?.find((a) => a.build_id === app.build_id && a.artifact === app.artifact);
+              setAdded(its && { app: its.app, during: now.opening?.number, after: now.last?.at });
               setAdds(false);
               onChanged();
             }}

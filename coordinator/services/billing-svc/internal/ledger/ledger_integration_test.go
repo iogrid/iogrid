@@ -101,7 +101,7 @@ func checkSums(t *testing.T, pool *pgxpool.Pool) {
 		SELECT a.workspace_id::text, a.available, a.reserved,
 		       coalesce((SELECT sum(e.available) FROM credit_entry e WHERE e.workspace_id = a.workspace_id), 0)::bigint,
 		       coalesce((SELECT sum(e.reserved) FROM credit_entry e WHERE e.workspace_id = a.workspace_id), 0)::bigint,
-		       coalesce((SELECT sum(e.available) FROM credit_entry e WHERE e.workspace_id = a.workspace_id AND e.kind IN ('grant', 'topup', 'takeback', 'send', 'send_back', 'storage')), 0)::bigint,
+		       coalesce((SELECT sum(e.available) FROM credit_entry e WHERE e.workspace_id = a.workspace_id AND e.kind IN ('grant', 'topup', 'takeback', 'send', 'send_back', 'storage', 'earned')), 0)::bigint,
 		       coalesce((SELECT sum(minutes_cost(h.price, h.low_price, h.reserved_minutes, h.reserved_low) - minutes_cost(h.price, h.low_price, h.first_minutes, h.first_low)) FROM credit_hold h
 		                  WHERE h.workspace_id = a.workspace_id AND h.closed_at IS NULL), 0)::bigint,
 		       coalesce((SELECT sum(minutes_cost(h.price, h.low_price, h.reserved_minutes, h.reserved_low)) FROM credit_hold h

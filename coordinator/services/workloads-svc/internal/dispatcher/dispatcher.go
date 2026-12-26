@@ -67,6 +67,8 @@ type Connection struct {
 	leaving chan struct{}
 	// dropped is closed by Drop.
 	dropped chan struct{}
+	// NothingNew: the machine is not a candidate, see Allowed. Under the lock once it is registered.
+	NothingNew bool
 }
 
 // Assignment is what we push down the stream. The dispatcher.D registers
@@ -112,6 +114,8 @@ type D struct {
 	DemosWait    DemosWait
 	// Trust says whether an administrator marked a provider as trusted; nil: none is.
 	Trust func(ctx context.Context, providerID string) (Trust, error)
+	// heldBack has the machines that get nothing new, by the last answer of Trust: see trust.
+	heldBack sync.Map // of Trust, by provider
 	// Job returns what a Mac needs for a build besides the fields of the workload
 	// (ErrNoJob, or store.ErrInvalidState if the build has ended). nil: nothing.
 	Job func(ctx context.Context, buildID string) (map[string]json.RawMessage, error)
@@ -128,12 +132,18 @@ type D struct {
 	toldMu sync.Mutex
 	told   map[string]told // by Mac, see Ask
 
+	askedMu sync.Mutex // see NoOrderFor
+	asked   []*store.Workload
+	askedAt time.Time
+
 	attemptTimeout time.Duration
 
 	now func() time.Time
 	// sweepingSince is when this replica started to sweep without an error;
 	// only the sweeper goroutine touches it (see Sweep).
 	sweepingSince time.Time
+	// saidIdle is by Mac, and only of the sweeper goroutine too (see SayIdle).
+	saidIdle map[string]time.Time
 }
 
 // New builds a dispatcher with sensible defaults.
@@ -148,6 +158,7 @@ func New(s store.Store, log *slog.Logger) *D {
 		connections:    make(map[string]*Connection),
 		tunnels:        make(map[string]tunnel),
 		told:           make(map[string]told),
+		saidIdle:       make(map[string]time.Time),
 		attemptTimeout: DefaultAttemptTimeout,
 		BuildsPerMac:   1,
 		DemosWait:      DemosWaitOneMac,
@@ -387,7 +398,9 @@ func (d *D) SnapshotAll() []scheduler.ProviderSnapshot {
 	defer d.mu.RUnlock()
 	out := make([]scheduler.ProviderSnapshot, 0, len(d.connections))
 	for _, c := range d.connections {
-		out = append(out, c.Snapshot)
+		if !c.NothingNew {
+			out = append(out, c.Snapshot)
+		}
 	}
 	return out
 }

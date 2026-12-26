@@ -1,28 +1,42 @@
 import type { Metadata } from "next";
 import localFont from "next/font/local";
-import { cookies, headers } from "next/headers";
+import { headers } from "next/headers";
 import { HasSession } from "@/components/enter-button";
 import { SiteProviders } from "@/components/site-providers";
 import { ThemeProvider } from "@/components/theme-provider";
+import { hasSession } from "@/lib/has-session";
 import { siteUrl } from "@/lib/hosts";
-import { OWNERS_ARE_PAID } from "@/content/products";
+import { OWNERS_ARE_PAID, TEST_MONEY } from "@/content/products";
 import "./globals.css";
 
 /**
- * Single sans typeface for the entire surface — Inter, VENDORED as a local
- * woff2 (next/font/local) so the build makes ZERO calls to
- * fonts.googleapis.com. Previously used next/font/google, which fetches the
- * font at BUILD time and flaked the CI Docker build whenever Google Fonts was
- * unreachable/rate-limited (#649 — broke #644/#643 deploys). The variable
- * form gives the full 100-900 weight range; exposed as the `--font-inter` CSS
- * variable so the L1 `--font-sans` token can prefer Inter and fall back to
- * system-ui otherwise.
+ * Funnel Display for headings, numbers and buttons, Funnel Sans for everything else. The files lie
+ * beside this one with their licence (OFL), so neither a build nor a visitor asks another server.
+ * The letters with marks (Turkish, Polish ...) are files of their own, loaded where one is used:
+ * they stand first in the list of names (`--fd`, `--fs` in src/styles/design-tokens.css) and only
+ * answer for their own letters.
  */
-const inter = localFont({
-  src: "./fonts/InterVariable.woff2",
+const display = localFont({ src: "./fonts/funnel-display-latin.woff2", weight: "300 800", display: "swap", variable: "--font-display-file" });
+const text = localFont({ src: "./fonts/funnel-sans-latin.woff2", weight: "300 800", display: "swap", variable: "--font-text-file" });
+const displayMore = localFont({
+  src: "./fonts/funnel-display-latin-ext.woff2",
+  weight: "300 800",
   display: "swap",
-  variable: "--font-inter",
+  variable: "--font-display-more",
+  preload: false,
+  adjustFontFallback: false,
+  declarations: [{ prop: "unicode-range", value: "U+0100-02BA, U+1E00-1E9F, U+1EF2-1EFF" }],
 });
+const textMore = localFont({
+  src: "./fonts/funnel-sans-latin-ext.woff2",
+  weight: "300 800",
+  display: "swap",
+  variable: "--font-text-more",
+  preload: false,
+  adjustFontFallback: false,
+  declarations: [{ prop: "unicode-range", value: "U+0100-02BA, U+1E00-1E9F, U+1EF2-1EFF" }],
+});
+const fonts = [display, text, displayMore, textMore].map((font) => font.variable).join(" ");
 
 // Every page is rendered when it is asked for, never at build time: pages show
 // the addresses of this installation, and the image is built once for all.
@@ -31,12 +45,12 @@ export const dynamic = "force-dynamic";
 export const generateMetadata = (): Metadata => ({
   metadataBase: new URL(siteUrl()),
   title: {
-    default: "iogrid — Distributed compute mesh",
-    template: "%s — iogrid",
+    default: "ioGrid: a phone in your browser, and a Mac that earns",
+    template: "%s — ioGrid",
   },
   description:
-    "By invitation: your app on a phone in your browser and iOS builds on real Macs. The Macs belong to people who share them. A product of Manassa.",
-  applicationName: "iogrid",
+    `By invitation: an iPhone or Android in your browser, with the app you bring. It runs on the Mac of somebody who earns with it. ${TEST_MONEY} A product of Manassa.`,
+  applicationName: "ioGrid",
   publisher: "Manassa Technologies",
   icons: {
     icon: [
@@ -47,9 +61,9 @@ export const generateMetadata = (): Metadata => ({
   },
   openGraph: {
     type: "website",
-    siteName: "iogrid",
+    siteName: "ioGrid",
     locale: "en_US",
-    images: [{ url: "/og.png", width: 1200, height: 630, alt: "iogrid — idle machines, turned into a shared compute fleet" }],
+    images: [{ url: "/og.png", width: 1200, height: 630, alt: "ioGrid" }],
   },
   twitter: {
     card: "summary_large_image",
@@ -72,7 +86,7 @@ const structuredData = (site: string) => ({
       url: site,
       logo: { "@type": "ImageObject", url: `${site}/logo.png`, width: 512, height: 512 },
       description:
-        "A distributed compute and bandwidth mesh that turns idle machines into a shared, schedulable fleet.",
+        `By invitation, people open an iPhone or Android in the browser, and others earn with the Mac that it runs on. ${TEST_MONEY}`,
       sameAs: ["https://github.com/iogrid"],
       parentOrganization: {
         "@type": "Organization",
@@ -86,19 +100,19 @@ const structuredData = (site: string) => ({
       "@type": "WebSite",
       "@id": `${site}/#website`,
       url: site,
-      name: "iogrid",
+      name: "ioGrid",
       inLanguage: "en",
       publisher: { "@id": `${site}/#organization` },
     },
     {
       "@type": "SoftwareApplication",
       "@id": `${site}/#app`,
-      name: "iogrid",
+      name: "ioGrid",
       applicationCategory: "UtilitiesApplication",
       operatingSystem: "macOS, Windows, Linux",
       url: `${site}/install`,
       description:
-        `Provider program: share the bandwidth of a Mac, Linux or Windows machine. ${OWNERS_ARE_PAID}`,
+        `By invitation: the program that connects a Mac, Linux or Windows machine. ${OWNERS_ARE_PAID}`,
       offers: { "@type": "Offer", price: 0, priceCurrency: "USD" },
       publisher: { "@id": `${site}/#organization` },
     },
@@ -113,13 +127,12 @@ export default async function RootLayout({
   // Only the pages for whoever has a link have it (src/middleware.ts). Their policy is strict,
   // and nothing runs there that they do not need: no statistics, no wallet, no toasts.
   const nonce = (await headers()).get("x-nonce") ?? undefined;
-  const hasSession = (await cookies()).getAll().some(({ name }) => /^(__Secure-)?authjs\.session-token/.test(name));
   return (
     // `suppressHydrationWarning` is required by next-themes — the
     // provider mutates `<html class="...">` and `style.colorScheme`
     // before React hydrates so the first paint already matches the
     // resolved theme (system preference or persisted choice).
-    <html lang="en" className={inter.variable} suppressHydrationWarning>
+    <html lang="en" className={fonts} suppressHydrationWarning>
       <body className="min-h-screen bg-background text-foreground antialiased">
         {/* Umami web analytics (Manassa): cookie-free, served first-party at
             /_m (Traefik routes it to Umami; only iogrid.org has that route).
@@ -153,7 +166,7 @@ export default async function RootLayout({
           {nonce ? (
             children
           ) : (
-            <HasSession value={hasSession}>
+            <HasSession value={await hasSession()}>
               <SiteProviders>{children}</SiteProviders>
             </HasSession>
           )}

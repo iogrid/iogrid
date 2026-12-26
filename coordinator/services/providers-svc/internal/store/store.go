@@ -119,6 +119,8 @@ type Provider struct {
 	BuildTrust BuildTrust
 	Check      BuildCheck
 	RemovedAt  time.Time
+	// PausedAt is changed by SetPaused, and a removal ends it. See Paused.
+	PausedAt time.Time
 }
 
 // SchedulingConfig is the persisted desired-state for a single provider.
@@ -206,12 +208,19 @@ type Store interface {
 	// writes an audit entry with it. by is the administrator's user id. It is also the
 	// answer to the question of AskForCheck.
 	SetBuildTrust(ctx context.Context, id string, trusted bool, by, reason string) (*Provider, error)
+	// Earns reports whether what p has earned is its owner's to have: ioGrid has not stopped it,
+	// and it is trusted, or was until he removed it or paired it with another account. The last
+	// word of an administrator counts, also on a machine that is gone.
+	Earns(ctx context.Context, p *Provider) (bool, error)
 	// UpdateLastSeen bumps providers.last_seen_at for one row. Called on
 	// every heartbeat (#311) so /admin/providers can render a real
 	// "last seen N seconds ago" recency signal. Returns ErrNotFound if
 	// the id doesn't exist (which after pairing should not happen and is
-	// surfaced as a warning by the caller).
-	UpdateLastSeen(ctx context.Context, id string, at time.Time) error
+	// surfaced as a warning by the caller). paused is Provider.Paused, for the answer.
+	UpdateLastSeen(ctx context.Context, id string, at time.Time) (paused bool, err error)
+	// SetPaused is for Provider.Paused. Only the owner of the machine can: for anybody else it
+	// is ErrNotFound.
+	SetPaused(ctx context.Context, id, owner string, on bool) error
 	// CountOwnersAt returns how many owners have an active provider that is
 	// seen under this address and was heard after since.
 	CountOwnersAt(ctx context.Context, address string, since time.Time) (int, error)
@@ -275,6 +284,19 @@ type Store interface {
 	SubscribeAuditEvents(providerID string) (<-chan AuditEvent, func())
 	CreditEarnings(ctx context.Context, e EarningsEntry) error
 	SumEarnings(ctx context.Context, providerID string, from, to time.Time) (total int64, byType map[string]int64, currency string, err error)
+
+	// The versions of iogridd (docs/adr/0012) ---------------------------
+	AddProgramOrder(ctx context.Context, o ProgramOrder) error
+	// ProgramOrders returns every order there ever was, the newest first.
+	ProgramOrders(ctx context.Context) ([]ProgramOrder, error)
+	// ProgramSays keeps the last word of a machine about its program.
+	ProgramSays(ctx context.Context, id string, w ProgramWord) (Program, error)
+	// ProgramWanted keeps what an owner wants for his machine; nil leaves it. ErrNotFound: it is
+	// not his.
+	ProgramWanted(ctx context.Context, id, owner string, version *string, always *bool) error
+	Program(ctx context.Context, id string) (Program, error)
+	// Programs returns the machines of one owner, or of all: those that nobody has removed.
+	Programs(ctx context.Context, owner string) ([]Program, error)
 }
 
 // ListOptions parameterises ListProviders.
@@ -306,6 +328,9 @@ type memStore struct {
 	audits    []AuditEvent
 	earnings  []EarningsEntry
 
+	programOrders []ProgramOrder // the newest first
+	programs      map[string]Program
+
 	subsMu sync.Mutex
 	subs   map[string][]chan AuditEvent
 }
@@ -316,6 +341,7 @@ func NewInMemory() Store {
 		providers: make(map[string]*Provider),
 		configs:   make(map[string]*SchedulingConfig),
 		tokens:    make(map[string]*PairingToken),
+		programs:  make(map[string]Program),
 		subs:      make(map[string][]chan AuditEvent),
 	}
 }
@@ -367,7 +393,7 @@ func (m *memStore) UpdateProvider(_ context.Context, p *Provider) error {
 	}
 	copy := *p
 	was := m.providers[p.ID]
-	copy.BuildTrust, copy.Check, copy.RemovedAt = was.BuildTrust, was.Check, was.RemovedAt
+	copy.BuildTrust, copy.Check, copy.RemovedAt, copy.PausedAt = was.BuildTrust, was.Check, was.RemovedAt, was.PausedAt
 	m.providers[p.ID] = &copy
 	return nil
 }
@@ -376,15 +402,15 @@ func (m *memStore) UpdateProvider(_ context.Context, p *Provider) error {
 // Hot path: invoked on every heartbeat tick (~5s per paired daemon), so
 // it intentionally does NOT take the full Provider struct or rewrite all
 // columns — just the recency stamp.
-func (m *memStore) UpdateLastSeen(_ context.Context, id string, at time.Time) error {
+func (m *memStore) UpdateLastSeen(_ context.Context, id string, at time.Time) (bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	p, ok := m.providers[id]
 	if !ok {
-		return ErrNotFound
+		return false, ErrNotFound
 	}
 	p.LastSeenAt = at
-	return nil
+	return p.Paused(), nil
 }
 
 func (m *memStore) CountOwnersAt(_ context.Context, address string, since time.Time) (int, error) {

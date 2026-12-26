@@ -251,13 +251,22 @@ export interface OwnerEarnings {
   network: string;
   /** Percent of what the customer paid. */
   share: number;
-  /** The sum of the five states below. */
+  /** The sum of the states below. */
   earned: EarningSum;
   held: EarningSum;
   waiting: EarningSum;
   payable: EarningSum;
   in_payout: EarningSum;
   paid: EarningSum;
+  /** All that ever went into the balance of his own workspace, also what he has used since. */
+  credited?: EarningSum;
+  /**
+   * How much of the balance of his own workspace, the first one that is his, he has earned. It is there as soon as
+   * earned tokens go into that balance and pay for phones and builds, also as "0"; what is in it is in none of the sums above.
+   */
+  in_balance?: string;
+  /** Where it goes: into that balance, or to his own wallet. He chooses it. */
+  goes_to?: "balance" | "wallet";
   next_payable_at?: string;
   stopped: boolean;
   /** From which amount on it is paid out, and how much time is between two payouts. None: nothing is paid out. */
@@ -309,6 +318,8 @@ export type EarningState =
   | "payable"
   | "in_payout"
   | "paid"
+  /** In the balance of his own workspace. */
+  | "credited"
   | "held"
   | "refunded"
   | "own"
@@ -319,6 +330,8 @@ export type EarningState =
 export interface EarningBuild {
   build_id: string;
   provider_id: string;
+  /** It was a phone, and no app that was built. Not from a billing-svc before December 27. */
+  phone?: boolean;
   /** When its minutes ran. This and what is optional below: not from a billing-svc before December 26. */
   from?: string;
   to?: string;
@@ -327,8 +340,10 @@ export interface EarningBuild {
   charged?: string;
   /** The owner's share of it. */
   amount: string;
-  /** Of the amount, as the next three; what is left is held back. */
+  /** Of the amount, as the next four; what is left is held back. */
   paid: string;
+  /** What is in his balance. Not from a billing-svc before it went there. */
+  credited?: string;
   in_payout?: string;
   payable?: string;
   waiting?: string;
@@ -509,6 +524,8 @@ export interface ProviderDashboard {
    * by its id. null: not known now.
    */
   macs?: Record<string, MacSays> | null;
+  /** Which version of the program each machine has, by its id. null: not known now. */
+  programs?: Record<string, MachineProgram> | null;
   /** What runs on all of his machines now. null: not known now. */
   running?: RunningNow[] | null;
 }
@@ -525,6 +542,38 @@ export interface RunningNow {
   charged: string;
   /** The owner ordered it himself. */
   own: boolean;
+}
+
+/** Which version of the program a machine has, and which one it should have (docs/adr/0012). */
+export interface MachineProgram {
+  version: string;
+  /** "macos", "linux" or "windows". */
+  platform: string;
+  /** What it said last. "old": it is from before this question. */
+  state: "current" | "offered" | "fetching" | "waiting" | "installing" | "failed" | "old";
+  customers: number;
+  /** Why the newer one does not come. */
+  why?: string;
+  /** It can take a new version without its owner in front of it. */
+  can: boolean;
+  /** Its owner wants each one by itself. */
+  always: boolean;
+  /** None: there is no newer one for it. */
+  wanted?: {
+    version: string;
+    /** It comes without a yes, or its owner has said yes. */
+    go: boolean;
+    /** Customers are not waited for. */
+    now: boolean;
+    /** From then on it gets no orders without it. */
+    by?: string;
+    /** What is new, in one line. */
+    what?: string;
+  };
+  /** That time is over. */
+  refused: boolean;
+  /** Since when its owner has paused the machine on the website. Only that can be taken back there. */
+  paused_at?: string;
 }
 
 export interface MacSays {
@@ -647,6 +696,8 @@ export interface Send {
 /** What he can send to his wallet now (GET /api/v1/customer/billing/sends). */
 export interface Sending {
   offered: boolean;
+  /** It is an admin who asks: only the owner of the workspace sends. */
+  owner_only?: boolean;
   least: string;
   most: string;
   /** Of the balance: bought too lately. */

@@ -2,7 +2,7 @@ import { browserApi } from "@/lib/api";
 import { formatLedgerGrid, formatWhen } from "@/lib/format";
 import type { EarningBuild, EarningBuildsPage, EarningState } from "@/lib/types";
 
-const BUILDS = "/api/v1/provide/earnings/builds";
+export const BUILDS = "/api/v1/provide/earnings/builds";
 
 /** Which builds and phones of the owner: all of them, those of one state, or of one payout. */
 export interface Which {
@@ -69,6 +69,8 @@ export function stateOf(b: EarningBuild): string {
       return "On its way";
     case "paid":
       return "Paid";
+    case "credited":
+      return "In your balance";
     case "held":
       return "Held back while an account is looked at";
     case "refunded":
@@ -92,13 +94,15 @@ function partsOf(b: EarningBuild): string {
   const waiting = Number(b.waiting);
   const onItsWay = Number(b.in_payout);
   const paid = Number(b.paid);
+  const credited = Number(b.credited ?? "0");
   const from = b.waits_until ? ` from ${formatWhen(b.waits_until)}` : "";
   const parts: [amount: number, where: string][] = [
     [paid, "paid"],
+    [credited, "in your balance"],
     [onItsWay, "on its way"],
     [payable, "can be paid out"],
     [waiting, payable > 0 ? from.trim() : `can be paid out${from}`],
-    [Number(b.amount) - paid - onItsWay - payable - waiting, "held back"],
+    [Number(b.amount) - paid - credited - onItsWay - payable - waiting, "held back"],
   ];
   return parts
     .filter(([amount]) => amount > 0)

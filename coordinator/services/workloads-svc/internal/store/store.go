@@ -466,6 +466,9 @@ type Store interface {
 	// not in the queue any more or the provider has max live builds already. Any
 	// number of replicas may try at the same time.
 	ClaimBuild(ctx context.Context, a *Assignment, max int) error
+	// KindsOfBuilds returns a build for each different demand among those that were
+	// submitted since then: only its type, its image and LabelAnyOf.
+	KindsOfBuilds(ctx context.Context, since time.Time) ([]*Workload, error)
 	// SaveMac records a poll and fills in what the poll does not say: MacOS, OffOrder and
 	// OffPlatforms. OffDone never goes back: a Mac whose settings are new has done them all.
 	SaveMac(ctx context.Context, m *Mac) error
@@ -797,6 +800,29 @@ func (m *memStore) ClaimBuild(_ context.Context, a *Assignment, max int) error {
 	cp := *a
 	m.assignments[a.ID] = &cp
 	return nil
+}
+
+func (m *memStore) KindsOfBuilds(_ context.Context, since time.Time) ([]*Workload, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	seen, out := map[[3]string]bool{}, []*Workload{}
+	for _, w := range m.workloads {
+		if kind := [3]string{w.Type, w.BuildImage(), w.Labels[LabelAnyOf]}; w.IsBuild() && !w.SubmittedAt.Before(since) && !seen[kind] {
+			seen[kind] = true
+			out = append(out, kindOf(kind[0], kind[1], kind[2]))
+		}
+	}
+	return out, nil
+}
+
+func kindOf(typ, image, anyOf string) *Workload {
+	w := &Workload{Type: typ, Labels: map[string]string{LabelAnyOf: anyOf}}
+	if typ == TypeAndroidBuild {
+		w.AndroidBuild = &AndroidBuildSpec{Image: image, AnyOwner: true}
+	} else {
+		w.IOSBuild = &IOSBuildSpec{TartImage: image}
+	}
+	return w
 }
 
 func (m *memStore) SaveMac(_ context.Context, mac *Mac) error {

@@ -86,5 +86,10 @@ data:
   IOGRID_PING_WALLET: ""
   IOGRID_PING_SIMULATED: "false"
 
+  # Whose workspace an earning goes into, and whether the Mac behind it is good: both are asked
+  # before what a Mac earned is put into its owner's balance (ADR 0009, section 11).
+  IDENTITY_SVC_URL: "http://identity-svc.iogrid.svc.cluster.local:8080"
+  PROVIDERS_SVC_URL: "http://providers-svc.iogrid.svc.cluster.local:8080"
+
   # ---- NATS — internal mesh ----
   NATS_URL: "nats://nats.iogrid.svc.cluster.local:4222"

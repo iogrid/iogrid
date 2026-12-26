@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
 import { ApiError } from "@/lib/api";
+import { formatWhen } from "@/lib/format";
 import type { OwnerWallet, PingAsk } from "@/lib/types";
 import { useFresh } from "@/lib/use-while-seen";
 
@@ -39,7 +40,7 @@ const press = async (name: string | RegExp) => {
   fireEvent.click(button(name));
   await later(0);
 };
-/** As the Billing page has it. What can be sent is in send.test.tsx. */
+/** As the page Wallet has it. What can be sent is in send.test.tsx. */
 function Card() {
   const { value, set } = useFresh<OwnerWallet>(PATH);
   return <Wallet mine={value} set={set} workspace="w-1" moved={() => {}} />;
@@ -74,7 +75,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe("a Ping wallet on the Billing page", () => {
+describe("a Ping wallet on the page Wallet", () => {
   it("is not spoken of without the setting", async () => {
     mine = { network: "devnet", wallet: null };
     const { container } = await show();
@@ -250,7 +251,7 @@ describe("a Ping wallet on the Billing page", () => {
     await press("Connect my Ping wallet");
     expect(screen.getByRole("alert")).toHaveTextContent("Sign in again first.");
     await press("Sign in again");
-    expect(signOut).toHaveBeenCalledWith({ callbackUrl: "/account?callbackUrl=%2Fcustomer%2Fbilling" });
+    expect(signOut).toHaveBeenCalledWith({ callbackUrl: "/in?to=%2Fbalance" });
   });
 
   it("says when there is no answer, and goes on", async () => {
@@ -294,9 +295,12 @@ describe("a Ping wallet on the Billing page", () => {
   });
 
   it("says from when on a new wallet can be used, and lets go of it without the setting", async () => {
-    mine = { ...has(HIS, { usable: false, usable_at: new Date(Date.now() + 600_000).toISOString() }), connects_ping: undefined };
+    const from = new Date(Date.now() + 600_000).toISOString();
+    mine = { ...has(HIS, { usable: false, usable_at: from }), connects_ping: undefined };
     await show();
-    expect(screen.getByText(/is connected\. For your safety a new wallet waits a little: from \d.* on tokens can be sent to it\. Nothing can be taken from it\.$/)).toBeVisible();
+    // After midnight it names the day too: the words of the page itself are asked for.
+    const waits = `is connected. For your safety a new wallet waits until ${formatWhen(from)} before it is used. Nothing can be taken from it.`;
+    expect(screen.getByText((text) => text.endsWith(waits))).toBeVisible();
     await press(/^Disconnect/);
     expect(post).toHaveBeenCalledWith(`${PATH}/disconnect`, { id: "7" });
   });

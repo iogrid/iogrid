@@ -39,6 +39,7 @@ mod android;
 mod api;
 mod build;
 pub mod build_poller;
+mod ended;
 pub mod image;
 mod images;
 mod logs;
@@ -264,6 +265,15 @@ pub fn host_macos_major() -> u32 {
     version
 }
 
+/// The same as people know it, for example `15.6.1`. Empty when nobody knows it.
+fn host_macos() -> String {
+    #[cfg(target_os = "macos")]
+    let version = iogrid_platform_mac::macos_version().unwrap_or_default();
+    #[cfg(not(target_os = "macos"))]
+    let version = String::new();
+    version
+}
+
 /// The runner that takes the builds of this host.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum RunnerKind {
@@ -320,6 +330,7 @@ pub struct Settings {
     host: Host,
     /// See [`host_macos_major`].
     macos: u32,
+    macos_version: String,
     outside: mac::Outside,
     tools: mac::Tools,
     starter: Arc<dyn Starter>,
@@ -372,6 +383,7 @@ impl Settings {
             min_free_gb,
             host,
             macos: host_macos_major(),
+            macos_version: host_macos(),
             // The host of a test has a home that nobody asks for.
             outside: mac::Outside::new(|| {
                 if cfg!(feature = "stand-in-mac") {
@@ -484,11 +496,13 @@ pub fn tools_host() {
 /// Says why the owner wants no builds now, if he does.
 type Pause = Box<dyn Fn() -> Option<String> + Send + Sync>;
 
-/// What the owner of this Mac changes while builds run.
+/// What changes while builds run: the choice of the owner, or the version of this program.
 pub trait Changes: Send + Sync {
-    /// The program starts again for something new as soon as no customer works here. It takes
-    /// nothing until then, and the service opens the phones that are here on other Macs.
-    fn wait(&self) -> bool;
+    /// The program ends for something new as soon as no customer works here, and takes nothing
+    /// until then. This says why.
+    fn why_none(&self) -> Option<String>;
+    /// The service opens the phones that are here on other Macs meanwhile.
+    fn moves(&self) -> bool;
     /// The last [`SwitchOff`] that is in the settings, or 0.
     fn last_order(&self) -> u64;
     /// He has switched something off on the website. The service says it again until
@@ -514,7 +528,10 @@ pub struct SwitchOff {
 struct Never;
 
 impl Changes for Never {
-    fn wait(&self) -> bool {
+    fn why_none(&self) -> Option<String> {
+        None
+    }
+    fn moves(&self) -> bool {
         false
     }
     fn last_order(&self) -> u64 {
@@ -658,15 +675,24 @@ impl Runner {
         self.limits.poll
     }
 
+    /// Why this Mac takes nothing, whatever it could do.
+    fn why_none(&self) -> Option<NotReady> {
+        let paused = (self.paused)().map(NotReady::Trouble);
+        // The customers read that this Mac is being prepared: it goes on by itself.
+        paused.or_else(|| self.changes.why_none().map(NotReady::Preparing))
+    }
+
     /// What this Mac can take. An error says why it cannot build now.
     async fn ready(&self) -> Result<Offer, NotReady> {
-        if let Some(why) = (self.paused)() {
-            return Err(why.into());
+        if let Some(why) = self.why_none() {
+            return Err(why);
         }
         match self.kind {
             RunnerKind::Tart => {
                 let offer = self.tart.ready().await?;
-                self.tart.trouble().map_or(Ok(offer), |why| Err(why.into()))
+                let trouble = self.tart.trouble();
+                let trouble = trouble.or_else(|| self.tart.trouble_with_all());
+                trouble.map_or(Ok(offer), |why| Err(why.into()))
             }
             RunnerKind::Native => {
                 self.native.ready().await?;
@@ -833,13 +859,14 @@ impl Runner {
                 let mut place = None;
                 let mut end = {
                     let work = async {
+                        let ahead = build::Ahead::of(a, attempt, self.limits.ahead);
+                        let job = build::Job { a, attempt, ahead };
                         let start = self.tart.start(&image, size, &mut vm, logs);
                         let place = &*place.insert(start.await.map_err(End::NotBegun)?);
                         let patience = self.limits.measure;
                         let steps = async {
                             self.fetch_kit(place, a, logs).await?;
-                            build::steps(place, a, attempt, logs, &mut made, measured, patience)
-                                .await
+                            build::steps(place, job, logs, &mut made, measured, patience).await
                         };
                         tokio::select! {
                             end = self.while_there_is_space(&mut full, steps) => end,
@@ -883,8 +910,9 @@ impl Runner {
                     let work = async {
                         self.native.create(&dir).map_err(End::NotBegun)?;
                         let patience = self.limits.measure;
-                        let steps =
-                            build::steps(&place, a, attempt, logs, &mut made, measured, patience);
+                        let ahead = build::Ahead::default();
+                        let job = build::Job { a, attempt, ahead };
+                        let steps = build::steps(&place, job, logs, &mut made, measured, patience);
                         self.while_there_is_space(&mut full, steps).await
                     };
                     until_stopped(stop, work).await

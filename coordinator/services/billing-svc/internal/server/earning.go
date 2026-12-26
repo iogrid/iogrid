@@ -22,12 +22,15 @@ type sumJSON struct {
 type earningsJSON struct {
 	Network     string       `json:"network"`
 	Share       int          `json:"share"`
-	Earned      sumJSON      `json:"earned"` // the sum of the five below
+	Earned      sumJSON      `json:"earned"` // the sum of the six below
 	Held        sumJSON      `json:"held"`
 	Waiting     sumJSON      `json:"waiting"`
 	Payable     sumJSON      `json:"payable"`
 	InPayout    sumJSON      `json:"in_payout"`
 	Paid        sumJSON      `json:"paid"`
+	Credited    sumJSON      `json:"credited"`          // went into his balance
+	InBalance   int64        `json:"in_balance,string"` // so much of it is still there
+	GoesTo      string       `json:"goes_to"`           // "balance" or "wallet"
 	NextPayable *time.Time   `json:"next_payable_at,omitempty"`
 	Stopped     bool         `json:"stopped"`
 	PayingOut   *ruleJSON    `json:"paying_out,omitempty"` // none: nothing is paid out
@@ -60,10 +63,12 @@ type earningJSON struct {
 	Charged     int64      `json:"charged,string"`
 	Amount      int64      `json:"amount,string"`
 	Paid        int64      `json:"paid,string"`
+	Credited    int64      `json:"credited,string"`
 	InPayout    int64      `json:"in_payout,string"`
 	Payable     int64      `json:"payable,string"`
 	Waiting     int64      `json:"waiting,string"`
 	State       string     `json:"state"`
+	Phone       bool       `json:"phone"`
 	Running     bool       `json:"running"`
 	ClosedAt    time.Time  `json:"closed_at"`
 	PayableFrom time.Time  `json:"payable_from"`
@@ -97,6 +102,7 @@ func (d *CreditDeps) earnings(w http.ResponseWriter, r *http.Request) {
 		Network: ledger.Network, Share: ledger.Share, Earned: sumJSON(e.Earned),
 		Held: sumJSON(e.States[ledger.Held]), Waiting: sumJSON(e.States[ledger.Waiting]), Payable: sumJSON(e.States[ledger.Payable]),
 		InPayout: sumJSON(e.States[ledger.InPayout]), Paid: sumJSON(e.States[ledger.Paid]),
+		Credited: sumJSON(e.States[ledger.Credited]), InBalance: e.InBalance, GoesTo: e.GoesTo,
 		NextPayable: e.NextPayable, Stopped: e.Stopped, Payouts: []payoutJSON{},
 	}
 	if open, from, every := d.Ledger.PayingOut(); open {
@@ -138,6 +144,45 @@ func (d *CreditDeps) earningBuilds(w http.ResponseWriter, r *http.Request) {
 		out.Builds = append(out.Builds, earningJSON(b))
 	}
 	d.answer(w, r, out, err)
+}
+
+type choiceJSON struct {
+	GoesTo string `json:"goes_to"` // "balance" or "wallet"
+	Wallet bool   `json:"wallet"`  // he has one
+}
+
+// earningChoice tells where the earnings of an owner go.
+func (d *CreditDeps) earningChoice(w http.ResponseWriter, r *http.Request) {
+	owner, ok := ownerID(w, r)
+	if !ok {
+		return
+	}
+	d.tellChoice(w, r, owner)
+}
+
+func (d *CreditDeps) tellChoice(w http.ResponseWriter, r *http.Request, owner uuid.UUID) {
+	to, wallet, err := d.Ledger.GoesTo(r.Context(), owner)
+	d.answer(w, r, choiceJSON{GoesTo: to, Wallet: wallet}, err)
+}
+
+// chooseEarnings changes where they go. The gateway asks for the owner himself only.
+func (d *CreditDeps) chooseEarnings(w http.ResponseWriter, r *http.Request) {
+	owner, ok := ownerID(w, r)
+	var in struct {
+		GoesTo string `json:"goes_to"`
+	}
+	if !ok || !read(w, r, &in) {
+		return
+	}
+	if in.GoesTo != ledger.ToBalance && in.GoesTo != ledger.ToWallet {
+		badRequest(w, `"goes_to" is "balance" or "wallet"`)
+		return
+	}
+	if err := d.Ledger.Choose(r.Context(), owner, in.GoesTo); err != nil {
+		d.answer(w, r, nil, err)
+		return
+	}
+	d.tellChoice(w, r, owner)
 }
 
 // stopPayouts keeps an owner from being paid, or ends that.

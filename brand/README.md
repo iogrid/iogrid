@@ -2,7 +2,7 @@
 
 The single source of truth for iogrid's **brand expression** — logo, voice, and palette intent. Everything that ships under the iogrid name — landing site, web management plane, daemon installer screens, App Store assets — aligns to this folder.
 
-> **Implementation note.** The *live, code-enforced* design tokens (colors, type, spacing, radius, motion) live in [`web/src/styles/design-tokens.css`](../web/src/styles/design-tokens.css) and are documented in [`docs/design-system.md`](../docs/design-system.md) — the canonical authority for the Linear/Notion/Vercel surface aesthetic. The palette here mirrors those tokens (indigo `primary` + minty-green `accent` + warm neutral ramp). When the two ever diverge, `design-tokens.css` wins for anything that renders in the product; this folder governs brand-asset usage (logo, voice, clearspace).
+> **Implementation note.** The *live, code-enforced* design tokens (colors, type, spacing, radius, motion) live in [`web/src/styles/design-tokens.css`](../web/src/styles/design-tokens.css) and are documented in [`docs/design-system.md`](../docs/design-system.md) — the canonical authority. Since December 2026 the website has other colours and letters than the palette in this folder: `design-tokens.css` wins for anything that renders in the product; this folder governs brand-asset usage (logo, voice, clearspace).
 
 ## Contents
 

@@ -216,6 +216,11 @@ func Mount(deps Deps) func(chi.Router) {
 				})
 			})
 
+			// What somebody leaves who has no invitation, and who may be anybody: identity-svc
+			// limits it by the address and the caller, and mails nothing.
+			r.Post("/ask", api.Ask)
+			r.Post("/tell-me", api.TellMe)
+
 			// /onboard ----------------------------------------------------
 			// /customer is the self-service B2B customer signup endpoint —
 			// docs/ROADMAP.md Phase 0 deliverable B. Reserves a workspace
@@ -234,6 +239,9 @@ func Mount(deps Deps) func(chi.Router) {
 				// What he earned with all his Macs, from the ledger (ADR 0009).
 				r.Get("/earnings", api.Earnings(""))
 				r.Get("/earnings/builds", api.Earnings("/builds"))
+				// Where it goes: his balance or his wallet.
+				r.Get("/earnings/choice", api.Earnings("/choice"))
+				r.Put("/earnings/choice", api.ChooseEarnings)
 				// The wallet his share is paid to.
 				r.Get("/earnings/wallet", api.Earnings("/wallet"))
 				r.Post("/earnings/wallet", api.SetWallet)
@@ -258,6 +266,8 @@ func Mount(deps Deps) func(chi.Router) {
 				// checks that it is his.
 				r.Post("/machines/{id}/build-check", api.AskForBuildCheck)
 				r.Post("/machines/{id}/switch-off", api.SwitchOff)
+				r.Post("/machines/{id}/pause", api.PauseMachine)
+				r.Post("/machines/{id}/program", api.WantProgram)
 				r.Delete("/machines/{id}", api.RemoveMachine)
 				// The token inside the install command on /onboard, and what
 				// became of it (#859).
@@ -330,6 +340,9 @@ func Mount(deps Deps) func(chi.Router) {
 				// (ADR 0003). Only here: its owner cannot change it.
 				r.Get("/providers/{id}/build-trust", api.BuildTrust)
 				r.Put("/providers/{id}/build-trust", api.BuildTrust)
+				// Which version of iogridd the machines have and should have.
+				r.Get("/programs", api.Programs)
+				r.Post("/programs/orders", api.Programs)
 				// The ledger of billing-svc (ADR 0004).
 				r.Get("/credit", api.Ledger("/v1/credit"))
 				r.Post("/credit/grants", api.Ledger("/v1/credit/grants"))
@@ -348,6 +361,10 @@ func Mount(deps Deps) func(chi.Router) {
 				r.Get("/earnings/{id}", api.Ledger("/v1/earnings/{id}"))
 				r.Get("/earnings/{id}/builds", api.Ledger("/v1/earnings/{id}/builds"))
 				r.Post("/earnings/{id}/stop", api.Ledger("/v1/earnings/{id}/stop"))
+				// Who has asked for an invitation, or wants to hear when something opens.
+				r.Get("/wishes", api.Wishes(""))
+				r.Post("/wishes/invite", api.Wishes("/invite"))
+				r.Post("/wishes/forget", api.Wishes("/forget"))
 			})
 
 			// /transparency ----------------------------------------------

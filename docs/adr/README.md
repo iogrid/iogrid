@@ -24,3 +24,4 @@
 - [0009 — Providers earn: a share of every charged build, paid by a service that can do nothing else](./0009-providers-earn.md)
 - [0010 — While ioGrid is closed, identity-svc lets in the people on a list](./0010-invited-only.md)
 - [0011 — A Mac joins without the Terminal, over its owner's browser](./0011-a-mac-joins-without-the-terminal.md)
+- [0012 — A Mac gets new versions from us, and we choose how firmly](./0012-a-mac-gets-new-versions-from-us.md)

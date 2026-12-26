@@ -73,7 +73,7 @@ func TestMemStore_UpdateLastSeen(t *testing.T) {
 
 	// Sleep a small slice so the timestamp comparison is unambiguous.
 	target := originalLastSeen.Add(42 * time.Second)
-	if err := s.UpdateLastSeen(ctx, p.ID, target); err != nil {
+	if _, err := s.UpdateLastSeen(ctx, p.ID, target); err != nil {
 		t.Fatalf("update last_seen: %v", err)
 	}
 
@@ -89,7 +89,7 @@ func TestMemStore_UpdateLastSeen(t *testing.T) {
 			after.DisplayName, originalDisplayName)
 	}
 
-	if err := s.UpdateLastSeen(ctx, "no-such-provider", target); err == nil {
+	if _, err := s.UpdateLastSeen(ctx, "no-such-provider", target); err == nil {
 		t.Fatalf("expected ErrNotFound for unknown id")
 	}
 }

@@ -1,128 +1,160 @@
 /*
- * iogrid design tokens — single source of truth.
+ * The values of ioGrid: colour, type, space, motion. One place for all of them.
  *
- * Restored to the marketing-site brand palette per founder direction
- * 2026-05-22: the consumer surfaces (provider/customer/vpn/account)
- * should look as polished as the marketing landing. Same palette,
- * same warmth, same indigo accent. No Linear/Notion thin variant.
+ * Colour says one thing only: this runs now. "sun" is what comes in (a Mac earns), "night" is what goes
+ * out (something of mine is open), "bad" is trouble. Nothing is coloured to look nice.
  *
- * Layered system:
- *   - L1 brand palette : indigo `primary-*` + warm `neutral-*` + accent green + semantics.
- *   - L2 semantic role : background / foreground / muted / border / primary / accent.
- *   - L3 component     : shadcn-compatible aliases.
+ * Every value has a light and a dark one. The parts in src/design read these names; inside a field
+ * (`.field` in src/design/design.css) four of them are set anew, so no part needs a variant.
  *
- * Two themes (light + dark) flip via `.dark` on <html>.
- *
- * HSL triplets stored without the wrapper so callers compose alpha via
- * `hsl(var(--foreground) / 0.6)`.
- *
- * Source colors at brand/tokens/colors.json — that file is the
- * authoritative palette. This file mirrors those values into HSL for
- * Tailwind 4 + shadcn consumption.
+ * The names below "Until every page is rebuilt" are the old ones on the new values, so a page that has
+ * not been rebuilt already looks like the rest. They go when no page uses them any more.
  */
 
 @layer base {
   :root {
-    /* ----- L1: brand palette (mirrors brand/tokens/colors.json) ----- */
+    --paper: #f4f7f7;       /* ground */
+    --card: #ffffff;        /* cards, inputs */
+    --plate: #ffffff;       /* the balance: its plate, and the middle of the bar */
+    --ink: #0e1a1e;         /* text, full buttons */
+    --soft: #4c5d62;        /* second text */
+    --line: #d7e0e1;        /* lines, 1 px */
+    --edge: #74868b;        /* borders of controls, 1.5 px */
 
-    /* Primary — indigo. Used on primary CTAs, focus ring, active states. */
-    --primary-50:  232 100% 97%;   /* #EEF0FF */
-    --primary-100: 232 100% 93%;   /* #D9DEFF */
-    --primary-200: 232 100% 85%;   /* #B3BCFF */
-    --primary-300: 232 100% 77%;   /* #8C99FF */
-    --primary-400: 232 100% 70%;   /* #6577FF */
-    --primary-500: 232  90% 61%;   /* #4257F5 — canonical brand */
-    --primary-600: 232  62% 49%;   /* #2F3FC9 */
-    --primary-700: 231  64% 37%;   /* #22309C */
-    --primary-800: 231  64% 26%;   /* #19236E */
-    --primary-900: 232  64% 18%;   /* #10174A */
+    --sun: #ffb133;         /* a Mac earns now */
+    --sun-pale: #fcedd0;    /* the same place, nothing runs */
+    --night: #0b3b47;       /* something of mine is open now */
+    --night-pale: #dbe9ec;  /* the same place, nothing runs */
+    --bad-pale: #fadfd9;    /* trouble: the field */
+    --bad: #a3261a;         /* trouble: a word */
 
-    /* Accent — minty green. Sparingly: success states, secondary CTAs. */
-    --accent-300: 154 60% 68%;   /* #7BE0B7 */
-    --accent-500: 154 62% 48%;   /* #2EC78B */
-    --accent-700: 154 75% 24%;   /* #0F7351 — darkened so text-white clears 4.5:1 */
+    --i: #c96a00;           /* the mark "came in" */
+    --o: #0b7c8f;           /* the mark "went out", and the focus */
+    --in: #8f4b00;          /* an amount that came in */
+    --out: #0a6b7c;         /* an amount that went out */
 
-    /* Neutral — warm gray ramp. Page bg, text, borders. */
-    --neutral-0:   0   0% 100%;  /* #FFFFFF */
-    --neutral-50:  60  9% 98%;   /* #FAFAF9 */
-    --neutral-100: 40 13% 94%;   /* #F2F1EE */
-    --neutral-200: 40 13% 88%;   /* #E5E3DE */
-    --neutral-300: 40 11% 77%;   /* #C9C6BE */
-    --neutral-400: 40  7% 61%;   /* #A29E94 */
-    --neutral-500: 40  7% 45%;   /* #7B776D */
-    --neutral-600: 38  8% 31%;   /* #56524A */
-    --neutral-700: 33  9% 21%;   /* #3A3731 */
-    --neutral-800: 36 10% 12%;   /* #23211D */
-    --neutral-900: 45 17%  7%;   /* #15140F */
+    --edge-thin: rgba(14, 26, 30, 0.16);  /* around the bar */
+    --edge-phone: rgba(14, 26, 30, 0.28); /* around a phone */
+    --edge-plate: transparent;            /* around the plate: on dark ground only */
 
-    /* Semantic — used only when the meaning is unmistakable. */
-    --success-500: 154 62% 48%;  /* #2EC78B (== accent-500) */
-    --warning-500:  35 78% 56%;  /* #E6A23C */
-    --danger-500:    1 76% 59%;  /* #E5484D */
-    --info-500:    232 90% 61%;  /* #4257F5 (== primary-500) */
+    /* The files come from src/app/layout.tsx. The second file of each holds the letters with marks. */
+    --fd: var(--font-display-more), var(--font-display-file), system-ui, sans-serif;
+    --fs: var(--font-text-more), var(--font-text-file), system-ui, sans-serif;
 
-    /* ----- L2: semantic role tokens (light theme) ----- */
-    --background:        var(--neutral-0);
-    --foreground:        var(--neutral-700);
-    --muted:             var(--neutral-100);
-    --muted-foreground:  var(--neutral-600);
-    --border:            var(--neutral-200);
-    --input:             var(--neutral-200);
-    --ring:              var(--primary-500);
-
-    --card:              var(--neutral-0);
-    --card-foreground:   var(--neutral-700);
-    --popover:           var(--neutral-0);
-    --popover-foreground:var(--neutral-700);
-
-    /* ----- L3: shadcn-compatible aliases ----- */
-    --primary:               var(--primary-500);
-    --primary-foreground:    var(--neutral-0);
-    --secondary:             var(--neutral-100);
-    --secondary-foreground:  var(--neutral-700);
-    --accent:                var(--primary-50);
-    --accent-foreground:     var(--primary-700);
-    --destructive:           var(--danger-500);
-    --destructive-foreground:var(--neutral-0);
-    --success:               var(--success-500);
-    --success-foreground:    var(--neutral-0);
-    --warning:               var(--warning-500);
-    --warning-foreground:    var(--neutral-900);
-
-    /* Type */
-    --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI",
-      Roboto, "Helvetica Neue", Arial, sans-serif;
-    --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo,
-      Consolas, "Liberation Mono", monospace;
-
-    /* Radius */
-    --radius-sm: 0.375rem;  /* 6px */
-    --radius-md: 0.5rem;    /* 8px */
-    --radius-lg: 0.75rem;   /* 12px */
-    --radius-xl: 1rem;      /* 16px */
-    --radius:    var(--radius-md);
+    --pad: max(clamp(20px, 4.4vw, 56px), calc((100vw - 1168px) / 2));
+    --move: cubic-bezier(0.3, 0, 0.1, 1);
   }
 
   .dark,
   :root.dark {
-    --background:        var(--neutral-900);
-    --foreground:        var(--neutral-50);
-    --muted:             var(--neutral-800);
-    --muted-foreground:  var(--neutral-300);
-    --border:            var(--neutral-700);
-    --input:             var(--neutral-700);
-    --ring:              var(--primary-400);
+    --paper: #091316;
+    --card: #122226;
+    --plate: #16282d;
+    --ink: #edf5f6;
+    --soft: #a3b7bc;
+    --line: #22363b;
+    --edge: #6e858b;
 
-    --card:              var(--neutral-800);
-    --card-foreground:   var(--neutral-50);
-    --popover:           var(--neutral-800);
-    --popover-foreground:var(--neutral-50);
+    --sun: #f3a52a;
+    --sun-pale: #231b0d;
+    --night: #115062;
+    --night-pale: #0e2127;
+    --bad-pale: #3b1814;
+    --bad: #ffa396;
 
-    --primary:               var(--primary-400);
-    --primary-foreground:    var(--neutral-900);
-    --secondary:             var(--neutral-800);
-    --secondary-foreground:  var(--neutral-50);
-    --accent:                var(--primary-900);
-    --accent-foreground:     var(--primary-200);
+    --i: #ffb133;
+    --o: #6fd0e0;
+    --in: #ffc062;
+    --out: #7fd6e5;
+
+    --edge-thin: rgba(255, 255, 255, 0.18);
+    --edge-phone: rgba(255, 255, 255, 0.34);
+    --edge-plate: rgba(255, 255, 255, 0.12);
+  }
+
+  @media (max-width: 860px) {
+    :root {
+      --pad: 20px;
+    }
+  }
+
+  h1,
+  h2,
+  h3 {
+    font-family: var(--fd);
+  }
+
+  /* ---------- Until every page is rebuilt: the old names on the new values. ---------- */
+  :root {
+    --background: var(--paper);
+    --foreground: var(--ink);
+    --card-foreground: var(--ink);
+    --popover: var(--card);
+    --popover-foreground: var(--ink);
+    --muted: #e9efef;
+    --muted-foreground: var(--soft);
+    --border: var(--line);
+    --input: var(--edge);
+    --ring: var(--o);
+
+    --primary: var(--ink);
+    --primary-foreground: var(--paper);
+    --secondary: var(--muted);
+    --secondary-foreground: var(--ink);
+    --accent: var(--night-pale);
+    --accent-foreground: var(--ink);
+    --destructive: var(--bad);
+    --destructive-foreground: #ffffff;
+    --success: #0b7a50;
+    --success-foreground: #ffffff;
+    --warning: #e6a23c;
+    --warning-foreground: #0e1a1e;
+
+    /* The two scales. What was indigo is petrol, the warm greys are the greys of the ground. */
+    --primary-50: #e6f1f4;
+    --primary-100: #cfe5ea;
+    --primary-200: #a9d6df;
+    --primary-300: #6fd0e0;
+    --primary-400: #3fa9bc;
+    --primary-500: #0b7c8f;
+    --primary-600: #0a6b7c;
+    --primary-700: #0b4f5f;
+    --primary-800: #0b3b47;
+    --primary-900: #0e2a33;
+
+    --accent-300: #7be0b7;
+    --accent-500: #2ec78b;
+    --accent-700: #0f7351;
+
+    --neutral-0: #ffffff;
+    --neutral-50: #f4f7f7;
+    --neutral-100: #e9efef;
+    --neutral-200: #d7e0e1;
+    --neutral-300: #a9babe;
+    --neutral-400: #82959a;
+    --neutral-500: #5d7177;
+    --neutral-600: #4c5d62;
+    --neutral-700: #22363b;
+    --neutral-800: #122226;
+    --neutral-900: #091316;
+
+    --warning-500: #e6a23c;
+
+    --font-sans: var(--fs);
+    --font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+
+    --radius-sm: 8px;
+    --radius-md: 16px;
+    --radius-lg: 22px;
+    --radius-xl: 22px;
+    --radius: var(--radius-md);
+  }
+
+  .dark,
+  :root.dark {
+    --muted: #1b2f35;
+    --destructive-foreground: #3b1814;
+    --success: #5fd3a0;
+    --success-foreground: #0e1a1e;
   }
 }

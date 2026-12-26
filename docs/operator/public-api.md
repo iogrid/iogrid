@@ -77,6 +77,7 @@ for such words in the answers.
 | `POST /api/v1/providers/pair` | daemon `transport/src/identity.rs` | pairing token (single use, at most 1 h) |
 | `GET /api/v1/providers/address` | daemon `routing/src/egress.rs` | open: the address the caller is seen under |
 | `POST /api/v1/providers/{id}/capabilities` | daemon `core/src/capability_report.rs` | that provider |
+| `POST /api/v1/providers/{id}/program` | daemon `core/src/program.rs` | that provider |
 | `SchedulingService/StreamHeartbeats` (stream) | daemon `transport/src/lib.rs` | provider credential, own heartbeats |
 | **vpn-svc** (`/v1/vpn`) | | `internal/server/guard.go` |
 | `GET /regions` | iOS app, CLI | open: region names and counts |
@@ -90,7 +91,13 @@ for such words in the answers.
 | **identity-svc** | | `internal/server/handlers/handlers.go` |
 | `/v1/auth/magic-link/request`, `/complete` | user, from the e-mailed link | open; so many mails an hour for an address, apart from those of the website and of the admin console; single-use token. While ioGrid is closed only an [invited](../RUNBOOKS.md#closed-website) address gets a mail and a session; the answer is the same for all, and so many questions an hour from one caller |
 | `/v1/auth/refresh`, `/sign-out` | holder of a refresh token | refresh token in the body; while ioGrid is closed only of an invited address |
-| **gateway-bff** (`/healthz`, `/api/v1/*`, `/status/*`) | web, API users | `/api/v1/*` needs a login; ids and maps in a request: [next section](#gateway-bff-what-a-login-may-reach). `internal/server/anonymous_test.go` lists the exceptions: sign-in, sign-out, `offramp/providers`, `webhooks/offramp` (partner signature), `webhooks/ping`, `payments/{id}`, `wallet-proofs`. `/healthz`, `/status/*` are open. Only where `BUILDS_OFF` is set, the paths of `build-gateway` answer 403 `builds_off` to everybody |
+| **gateway-bff** (`/healthz`, `/api/v1/*`, `/status/*`) | web, API users | `/api/v1/*` needs a login; ids and maps in a request: [next section](#gateway-bff-what-a-login-may-reach). `internal/server/anonymous_test.go` lists the exceptions: sign-in, sign-out, `offramp/providers`, `webhooks/offramp` (partner signature), `webhooks/ping`, `payments/{id}`, `wallet-proofs`, `ask`, `tell-me`. `/healthz`, `/status/*` are open. Only where `BUILDS_OFF` is set, the paths of `build-gateway` answer 403 `builds_off` to everybody |
+
+`POST /api/v1/ask` and `/tell-me` take a mail address and what its owner wants: an invitation, or one
+mail on the day something opens. Anybody can type any address, so the answer is the same for all, a
+row proves nothing, and nothing is mailed. identity-svc counts: 30 an hour for a caller (the limit
+of the sign-in links), 20 for a mailbox, 500 new ones in all. The operators read the list
+([Closed website](../RUNBOOKS.md#closed-website)).
 
 `POST /api/v1/wallet-proofs` takes the proof that a Ping wallet has signed an ask of ours: at most
 4 KB, 60 for a caller in 10 minutes and 10 for an ask in a minute, on each replica. billing-svc
@@ -149,8 +156,8 @@ else. Handlers are in
 | | `units` | whole GRID, 10 to 1,000 for one payment; the price and the amount are ours |
 | `POST /customer/billing/topups/{id}/cancel` | workspace id | owner or admin of the workspace |
 | | id of an order | only an order of that workspace that nobody has paid ends; any other id changes nothing and gets the same answer as an order that is paid |
-| `GET /customer/billing/sends` | workspace id | member of the workspace; who is not its owner or admin gets an answer that nothing can be sent. The rest is about the user himself: his last one, his limits |
-| `POST /customer/billing/sends` | workspace id | owner or admin of the workspace |
+| `GET /customer/billing/sends` | workspace id | member of the workspace; who is not its owner gets an answer that nothing can be sent, an admin with `owner_only`. The rest is about the user himself: his last one, his limits |
+| `POST /customer/billing/sends` | workspace id | the owner of the workspace; an admin gets 403 `owner_only` |
 | | `id`, made by the page | the same id is the same transfer; with another amount, by somebody else or for another workspace 409 |
 | | `amount` | at least 1 GRID, at most what is available, within the limits of the day |
 | | `wallet`, the number of the wallet that the page showed | it goes to the wallet of the login. Any other number: 409, and nothing is sent. An address is refused as an unknown field |
@@ -165,6 +172,8 @@ else. Handlers are in
 | `GET /provide/pairing-tokens/{id}` | id of a token, not the token | providers-svc answers only its owner (`GetPairing`), anybody else gets 404 |
 | `PUT /provide/primary-provider` | provider id | providers-svc changes it only for its owner (`SetPrimaryProvider`) |
 | `POST /provide/machines/{id}/build-check` | provider id, version of the terms | providers-svc stores the question only for the owner of the machine (`AskForCheck`), anybody else gets 404. It changes nothing about what the machine may get: only an administrator answers |
+| `POST /provide/machines/{id}/pause` | provider id, `on` true or false | providers-svc keeps it only for the owner of the machine (`SetPaused`), anybody else gets 404. The machine gets nothing new until he takes it back; what runs goes to its end. It ends no pause that somebody has made at the machine itself, and no stop by ioGrid |
+| `POST /provide/machines/{id}/program` | provider id, a version or `always` | providers-svc keeps it only for the owner of the machine (`ProgramWanted`), anybody else gets 404. The machine takes only a version that ioGrid wants there, signed and newer than its own |
 | `POST /provide/machines/{id}/switch-off` | provider id, `ios` or `android` | workloads-svc notes it only for the owner of the machine (`SwitchOff`), anybody else gets 404. There is no route that switches something on: only the Mac can |
 | `DELETE /provide/machines/{id}` | provider id | providers-svc removes it only for its owner (`RemoveProvider`), anybody else gets 404. A machine that ioGrid has stopped stays stopped |
 | `/workspaces/{id}`, `/workspaces/{id}/members`, `…/{userID}` | workspace id, user id | identity-svc `workspace.go`: member to read, ADMIN to change, OWNER to delete |
@@ -180,6 +189,7 @@ else. Handlers are in
 | `POST /admin/credit/money`, `…/{id}/book`, `…/{id}/close` | signature of a transaction, amount, sender; number of an entry, workspace id; `reason` | ADMIN role. billing-svc takes a transaction once and one decision about it; the workspace must have had credit before |
 | `POST /admin/credit/takebacks` | `id`, made by the page; workspace id, amount, `reason` | ADMIN role. Once per id, and never more than the workspace was given |
 | `POST /admin/credit/receipts/{id}/book`, `/close` | number of a receipt, workspace id, `reason` | ADMIN role. billing-svc books a receipt once, and refuses what no person may decide |
+| `GET /admin/programs`, `POST /admin/programs/orders` | version, way, share, machine ids | ADMIN role. Each order is stored with the administrator's id, and refused for a version without a signed package |
 | `GET`, `PUT /admin/providers/{id}/build-trust` | any id; `trusted`, `reason` | ADMIN role. The change is in the provider's audit log, with the administrator's id |
 | `GET /admin/earnings/{id}`, `/builds`, `POST /admin/earnings/{id}/stop` | any user id; `stopped`, `reason` | ADMIN role. The stop is stored with the administrator's id |
 

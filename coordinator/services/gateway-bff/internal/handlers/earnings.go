@@ -2,6 +2,8 @@
 //
 //	GET  /api/v1/provide/earnings          → the ledger of billing-svc
 //	GET  /api/v1/provide/earnings/builds   → the ledger of billing-svc
+//	GET  /api/v1/provide/earnings/choice   → the ledger of billing-svc
+//	PUT  /api/v1/provide/earnings/choice   → the ledger of billing-svc
 //	GET  /api/v1/provide/payout-method     → billing-svc.GetPayoutMethod
 //	PUT  /api/v1/provide/payout-method     → billing-svc.SetPayoutMethod
 //
@@ -25,6 +27,7 @@ import (
 //
 //	GET /api/v1/provide/earnings                            the sums and his payouts
 //	GET /api/v1/provide/earnings/builds?state=&payout=&before=
+//	GET /api/v1/provide/earnings/choice                     where they go: his balance or his wallet
 func (a *API) Earnings(part string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		claims, ok := auth.FromContext(r.Context())
@@ -34,6 +37,25 @@ func (a *API) Earnings(part string) http.HandlerFunc {
 		}
 		a.toLedger(w, r, "/v1/earnings/"+claims.UserID().String()+part, nil)
 	}
+}
+
+// ChooseEarnings changes where they go from now on. It needs no new sign-in: both places are his
+// own, and the wallet is the one that he has proven.
+//
+//	PUT /api/v1/provide/earnings/choice {"goes_to": "balance"} or "wallet"
+func (a *API) ChooseEarnings(w http.ResponseWriter, r *http.Request) {
+	claims, ok := auth.FromContext(r.Context())
+	if !ok {
+		writeError(w, http.StatusUnauthorized, "unauthenticated", "valid Bearer token required")
+		return
+	}
+	var in struct {
+		GoesTo string `json:"goes_to"`
+	}
+	if !readBody(w, r, &in) {
+		return
+	}
+	a.ownWallet(w, r, claims, "/choice", map[string]any{"goes_to": in.GoesTo})
 }
 
 // GetProviderPayoutMethod returns the caller's saved election.

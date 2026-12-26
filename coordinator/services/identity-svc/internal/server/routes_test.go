@@ -42,18 +42,24 @@ func TestInternalSignInIsGuarded(t *testing.T) {
 	}
 }
 
-// Who may sign in is for the website alone.
+// Who may sign in, and who has asked, is for our own services alone.
 func TestInternalInvitedIsGuarded(t *testing.T) {
 	const token = "the-service-token"
-	for authorization, want := range map[string]int{"": 401, "Bearer other": 401, "Bearer " + token: 400} {
-		r := chi.NewRouter()
-		MountFunc(MountConfig{API: handlers.New(nil, nil, nil), ServiceToken: token})(r)
-		req := httptest.NewRequest("POST", "/internal/v1/invited", strings.NewReader(""))
-		req.Header.Set("Authorization", authorization)
-		w := httptest.NewRecorder()
-		r.ServeHTTP(w, req)
-		if w.Code != want {
-			t.Errorf("%q: %d %s, want %d", authorization, w.Code, w.Body, want)
+	for _, route := range []string{"POST /invited", "POST /wishes", "GET /wishes", "POST /wishes/invite", "POST /wishes/forget"} {
+		for authorization, want := range map[string]int{"": 401, "Bearer other": 401, "Bearer " + token: 400} {
+			method, path, _ := strings.Cut(route, " ")
+			if method == "GET" && want == 400 {
+				continue // there is nothing in it to refuse
+			}
+			r := chi.NewRouter()
+			MountFunc(MountConfig{API: handlers.New(nil, nil, nil), ServiceToken: token})(r)
+			req := httptest.NewRequest(method, "/internal/v1"+path, strings.NewReader(""))
+			req.Header.Set("Authorization", authorization)
+			w := httptest.NewRecorder()
+			r.ServeHTTP(w, req)
+			if w.Code != want {
+				t.Errorf("%s, %q: %d %s, want %d", route, authorization, w.Code, w.Body, want)
+			}
 		}
 	}
 }

@@ -13,12 +13,15 @@ export function Wallet({
   mine,
   set,
   workspace,
+  person,
   available,
   moved,
 }: {
   mine: OwnerWallet | null;
   set: (mine: OwnerWallet) => void;
   workspace: string;
+  /** The id of whoever is signed in. */
+  person?: string;
   /** What is in the balance. */
   available?: string;
   /** The balance is another one now. */
@@ -33,18 +36,18 @@ export function Wallet({
       className="rounded-md border border-border bg-card p-4 text-sm"
     >
       <h2 id="wallet" className="font-medium">
-        Your wallet
+        Send to my own wallet
       </h2>
       <p className="mt-1 text-muted-foreground">
         {wallet
           ? `Your ${wallet.ping ? "Ping " : ""}wallet that ends in ${lastFour(wallet.address)} is connected.${
-              wallet.usable ? "" : ` For your safety a new wallet waits a little: from ${formatWhen(wallet.usable_at)} on tokens can be sent to it.`
+              wallet.usable ? "" : ` For your safety a new wallet waits until ${formatWhen(wallet.usable_at)} before it is used.`
             } Nothing can be taken from it.`
           : "Your tokens are kept for you here. If you have Ping, you can connect its wallet too."}
       </p>
-      <PingWallet mine={mine} onChange={set} here="/customer/billing" />
+      <PingWallet mine={mine} onChange={set} here="/balance" />
       {wallet ? (
-        <SendToWallet workspace={workspace} wallet={wallet} network={mine.network} available={available} moved={moved} />
+        <SendToWallet workspace={workspace} person={person} wallet={wallet} network={mine.network} available={available} moved={moved} />
       ) : null}
     </section>
   );

@@ -12,11 +12,20 @@ description = "iogridd platform-mac — IOKit idle detection, the service of mac
 name = "iogrid_platform_mac"
 path = "src/lib.rs"
 
+[features]
+# For the trial on a Mac that is thrown away: what stands for Apple's signature there, and
+# the address of its versions (src/update_host.rs). It does not compile into a release.
+update-kit = []
+
 [dependencies]
 anyhow = { workspace = true }
 thiserror = { workspace = true }
 tracing = { workspace = true }
 serde = { workspace = true }
+serde_json = { workspace = true }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
 
 [dev-dependencies]
 tempfile = "3"

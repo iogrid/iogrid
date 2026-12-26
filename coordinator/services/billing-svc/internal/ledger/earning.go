@@ -26,14 +26,20 @@ const (
 	Payable  = "payable"   // goes into the next payout
 	InPayout = "in_payout" // approved, on its way
 	Paid     = "paid"      // final on the chain
+	Credited = "credited"  // went into the balance of the owner
 )
+
+// earningNow is the view with that last state of its own. In the view it is a paid one, so that the
+// version before this one takes it for what it is: nothing more is to be paid for it.
+const earningNow = `(SELECT build_id, part, provider_id, owner_user_id, minutes, charged, amount, closed_at, payable_from,
+	       payout_id, paid_at, signature, CASE WHEN credited THEN 'credited' ELSE state END AS state FROM earning_now) n`
 
 // Several is the state of a build whose parts are in more than one.
 const Several = "several"
 
 // States are all that an earning can be in; his are those of what the owner has earned.
 var (
-	his    = []string{Held, Waiting, Payable, InPayout, Paid}
+	his    = []string{Held, Waiting, Payable, InPayout, Paid, Credited}
 	States = append([]string{Refunded, Unknown, OwnBuild}, his...)
 )
 
@@ -132,12 +138,14 @@ type Sum struct {
 }
 
 // Earnings is what one owner earned. Earned is all that is his: what is held, waits, is
-// payable, is on its way and was paid.
+// payable, is on its way, was paid and went into his balance.
 type Earnings struct {
 	Earned      Sum
 	States      map[string]Sum // by the state of an earning
 	NextPayable *time.Time     // when the next build that waits becomes payable
 	Stopped     bool           // an operator stopped the payouts
+	InBalance   int64          // how much of the balance of his workspace he earned
+	GoesTo      string         // ToBalance or ToWallet
 }
 
 // EarningsOf adds up what an owner earned with all his Macs.
@@ -149,6 +157,13 @@ func (l *Ledger) EarningsOf(ctx context.Context, owner uuid.UUID) (Earnings, err
 	err = l.pool.QueryRow(ctx, `
 		SELECT coalesce((SELECT stopped FROM owner_payout_stop WHERE owner_user_id = $1 ORDER BY id DESC LIMIT 1), false)`,
 		owner).Scan(&e.Stopped)
+	if err != nil {
+		return Earnings{}, err
+	}
+	if e.InBalance, err = l.inBalance(ctx, owner); err != nil {
+		return Earnings{}, err
+	}
+	e.GoesTo, _, err = l.GoesTo(ctx, owner)
 	return e, err
 }
 
@@ -167,7 +182,7 @@ func (l *Ledger) earnings(ctx context.Context, column string, id uuid.UUID) (Ear
 	// A phone has parts in several states: it is one build of each of them, and one of all.
 	rows, err := l.pool.Query(ctx, `
 		SELECT state, his, count(DISTINCT build_id), sum(amount)::bigint, min(payable_from)
-		  FROM (SELECT *, state = ANY ($2) AS his FROM earning_now WHERE `+column+` = $1) e
+		  FROM (SELECT *, state = ANY ($2) AS his FROM `+earningNow+` WHERE `+column+` = $1) e
 		 GROUP BY GROUPING SETS ((state), (his))`, id, his)
 	if err != nil {
 		return Earnings{}, err
@@ -204,11 +219,13 @@ type Earning struct {
 	Minutes     int
 	Charged     int64 // what the customer paid for them
 	Amount      int64 // the owner's share of it
-	Paid        int64 // of the amount, as the next three; what is left is held back
+	Paid        int64 // of the amount, as the next four; what is left is held back
+	Credited    int64
 	InPayout    int64
 	Payable     int64
 	Waiting     int64
 	State       string     // or Several
+	Phone       bool       // else an app was built
 	Running     bool       // a phone that goes on earning
 	ClosedAt    time.Time  // when it was charged the last time
 	PayableFrom time.Time  // the first of its parts
@@ -230,15 +247,16 @@ func (l *Ledger) EarningBuilds(ctx context.Context, owner uuid.UUID, which Which
 	rows, err := l.pool.Query(ctx, `
 		WITH e AS (
 		    SELECT *, max(closed_at) OVER build AS last, bool_and(state = 'refunded') OVER build AS all_refunded
-		      FROM earning_now WHERE owner_user_id = $1 WINDOW build AS (PARTITION BY build_id))
+		      FROM `+earningNow+` WHERE owner_user_id = $1 WINDOW build AS (PARTITION BY build_id))
 		SELECT e.build_id, e.provider_id,
 		       min(greatest(e.closed_at - make_interval(mins => e.minutes), h.created_at)), max(e.closed_at),
 		       sum(e.minutes), sum(e.charged)::bigint, sum(e.amount)::bigint,
 		       coalesce(sum(e.amount) FILTER (WHERE e.state = 'paid'), 0)::bigint,
+		       coalesce(sum(e.amount) FILTER (WHERE e.state = 'credited'), 0)::bigint,
 		       coalesce(sum(e.amount) FILTER (WHERE e.state = 'in_payout'), 0)::bigint,
 		       coalesce(sum(e.amount) FILTER (WHERE e.state = 'payable'), 0)::bigint,
 		       coalesce(sum(e.amount) FILTER (WHERE e.state = 'waiting'), 0)::bigint,
-		       CASE count(DISTINCT e.state) WHEN 1 THEN min(e.state) ELSE $6 END, h.closed_at IS NULL,
+		       CASE count(DISTINCT e.state) WHEN 1 THEN min(e.state) ELSE $6 END, h.first_minutes IS NOT NULL, h.closed_at IS NULL,
 		       e.last, min(e.payable_from), max(e.payable_from) FILTER (WHERE e.state = 'waiting'), max(e.paid_at),
 		       CASE count(DISTINCT e.payout_id) WHEN 1 THEN min(e.signature) END
 		  FROM e JOIN credit_hold h ON h.build_id = e.build_id
@@ -246,7 +264,7 @@ func (l *Ledger) EarningBuilds(ctx context.Context, owner uuid.UUID, which Which
 		   AND ($3 = '' OR (e.last, e.build_id) <
 		        (SELECT max(closed_at), $3 FROM earning WHERE build_id = $3 AND owner_user_id = $1))
 		   AND ($4::uuid IS NULL OR e.payout_id = $4)
-		 GROUP BY e.build_id, e.provider_id, e.last, h.closed_at
+		 GROUP BY e.build_id, e.provider_id, e.last, h.first_minutes, h.closed_at
 		 ORDER BY e.last DESC, e.build_id DESC LIMIT $5`,
 		owner, which.State, which.Before, which.Payout, which.Limit, Several)
 	if err != nil {
@@ -255,7 +273,7 @@ func (l *Ledger) EarningBuilds(ctx context.Context, owner uuid.UUID, which Which
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (Earning, error) {
 		var e Earning
 		err := row.Scan(&e.BuildID, &e.ProviderID, &e.From, &e.To, &e.Minutes, &e.Charged, &e.Amount,
-			&e.Paid, &e.InPayout, &e.Payable, &e.Waiting, &e.State, &e.Running,
+			&e.Paid, &e.Credited, &e.InPayout, &e.Payable, &e.Waiting, &e.State, &e.Phone, &e.Running,
 			&e.ClosedAt, &e.PayableFrom, &e.WaitsUntil, &e.PaidAt, &e.Signature)
 		return e, err
 	})
@@ -274,7 +292,7 @@ type Payout struct {
 	ReturnReason string
 }
 
-// PayoutsOf returns the 100 newest payouts of what an owner earned.
+// PayoutsOf returns the 100 newest payouts to the wallets of an owner of what he earned.
 func (l *Ledger) PayoutsOf(ctx context.Context, owner uuid.UUID) ([]Payout, error) {
 	rows, err := l.pool.Query(ctx, `
 		SELECT p.id, p.wallet, (SELECT count(DISTINCT build_id) FROM owner_payout_item i WHERE i.payout_id = p.id), p.amount, p.created_at,
@@ -323,10 +341,17 @@ func (l *Ledger) checkBooks(ctx context.Context) error {
 		    UNION ALL
 		    SELECT p.id::text, 'Payout ' || p.id || ' does not fit its builds.'
 		      FROM owner_payout p
-		     WHERE `+earned+` AND (EXISTS (SELECT 1 FROM owner_payout_item i JOIN earning e ON e.build_id = i.build_id AND e.part = i.part
+		     WHERE `+noSend+` AND (EXISTS (SELECT 1 FROM owner_payout_item i JOIN earning e ON e.build_id = i.build_id AND e.part = i.part
 		                    WHERE i.payout_id = p.id AND (i.amount <> e.amount OR e.owner_user_id IS DISTINCT FROM p.owner_user_id
 		                       OR i.held <> (p.returned_at IS NULL) OR (i.held AND e.reversed_at IS NOT NULL)))
 		        OR p.amount IS DISTINCT FROM (SELECT sum(i.amount) FROM owner_payout_item i WHERE i.payout_id = p.id))
+		    UNION ALL
+		    -- What went into a balance is what the parts of the builds earned, and came in once.
+		    SELECT id, 'What went into a balance, ' || id || ', does not fit what was earned.'
+		      FROM (SELECT id::text FROM owner_payout WHERE wallet = 'balance'
+		            UNION SELECT payout_id::text FROM earning_credit
+		            UNION SELECT reference FROM credit_entry WHERE kind = 'earned') c
+		     WHERE CASE WHEN id ~ '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$' THEN NOT earning_credit_fits(id::uuid) ELSE true END
 		    UNION ALL
 		    -- What was sent left the balance once, and is back in it when its payout is returned.
 		    SELECT coalesce(s.id::text, e.reference), 'What was sent to a wallet, ' || coalesce(s.id::text, e.reference) || ', does not fit its entries.'

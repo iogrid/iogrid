@@ -56,6 +56,8 @@ pub(crate) struct Tools {
     pub(crate) rosetta: PathBuf,
     /// The Mac's own Xcode.
     pub(crate) xcode: PathBuf,
+    /// See [`crate::ended::REPORTS`].
+    pub(crate) reports: PathBuf,
     /// The user who has to own the tools: root. `None` asks for nothing.
     pub(crate) owner: Option<u32>,
 }
@@ -87,6 +89,7 @@ impl Default for Tools {
             arch: program("/usr/bin", "arch"),
             rosetta: "/Library/Apple/usr/libexec/oah/RosettaLinux/rosetta".into(),
             xcode: XCODE.into(),
+            reports: crate::ended::REPORTS.into(),
             owner: (!stand_in).then_some(0),
         }
     }

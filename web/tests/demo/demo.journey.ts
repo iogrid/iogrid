@@ -437,7 +437,7 @@ for (const [name, options] of Object.entries<BrowserContextOptions>({
     await isLive(page);
     await keep(page, `${name}-21-android-app`);
     await dot(page).click();
-    if (!options.isMobile) await expect(lines(page), "few, and first what he needs most").toHaveText(["Back", "Turn", "Start the app again", "Open a link in the app"]);
+    if (!options.isMobile) await expect(lines(page), "few, and first what he needs most").toHaveText(["Back", "Turn", "Paste text", "Start the app again", "Open a link in the app"]);
     await expect(lacks).toBeVisible();
     expect(await page.getByRole("main").innerText()).not.toMatch(/iPhone/);
     await accessible(page, "while an Android phone runs");
@@ -685,9 +685,9 @@ test("a link that cannot work", async ({ browser }) => {
   }
   // The answer of 404 is written into the console by the browser itself.
   expect(wrong.filter((w) => !w.includes("404"))).toEqual([]);
-  // The other pages have nothing of this one, and nothing leads to it yet.
+  // The other pages have nothing of this one, and nothing leads to it yet: the public page only draws such a link.
   const home = await page.goto(`${stage.site}/`);
   expect(home!.headers()["content-security-policy"]).toBeUndefined();
-  expect(await page.content()).not.toContain("/demo");
+  await expect(page.locator('[href*="/demo"]')).toHaveCount(0);
   await context.close();
 });

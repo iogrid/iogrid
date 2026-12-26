@@ -551,7 +551,9 @@ than 3 s that it has not ended yet, why, and that the page has to stay open.
 - `demo-gateway` has no pod and the switch is off until a demo has worked on a real Mac. The page `/demo` exists; nothing links to it.
 - The program for the device (`demo-device/`, 4.5 MB packed) is built into the image of `build-gateway`, so the two always fit together, and a
   new version is a new image. A ConfigMap was the first choice and holds 1 MiB at most. The image grows by those 4.5 MB (2.7 before the direct way). The program
-  itself needs a Mac only to run: its Swift part is compiled in the machine by the Xcode that is there.
+  itself needs a Mac only to run. What only Apple's compiler makes can lie in it ready-made: an order of our own makes it once, `demo-device/programs.lock` names it by
+  its checksum, and a machine takes it only for the same sources and flags on a macOS that is not older. Else the machine compiles it with the Xcode that is there, which
+  takes 5 to 13 s of each opening (measured). *Rejected:* keeping it on the Macs of others, where a stranger's app has run; a Mac in our own build of the image, which has none.
 - One more service to run: 32 MiB at rest, one replica. It stops within seconds, and phones go on in the next pod.
 - While demos are the only work of a Mac, a build that comes in waits for a VM slot if one Mac has only one: until the phone is ended.
 - The time from "Start" to the picture is that of a fresh VM, and then the start of the simulated iPhone. Measured on a real Mac, from

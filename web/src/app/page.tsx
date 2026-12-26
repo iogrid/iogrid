@@ -1,149 +1,207 @@
+import type { Metadata, Route } from "next";
 import Link from "next/link";
-import {
-  ALL_PRODUCTS,
-  ASK_FOR_INVITATION,
-  CLOSED,
-  OWNERS_ARE_PAID,
-  PRODUCTS,
-  TEST_NETWORK,
-  label,
-} from "@/content/products";
-import { MarketingShell } from "@/components/marketing/marketing-shell";
-import { Hero } from "@/components/marketing-rich/Hero";
-import { FeatureGrid, type Feature } from "@/components/marketing-rich/FeatureGrid";
-import { TransparencyDemoEmbed } from "@/components/marketing-rich/TransparencyDemoEmbed";
-import { ComparisonTable } from "@/components/marketing-rich/ComparisonTable";
+import { redirect } from "next/navigation";
 
-const STEPS = [
-  "Choose your app from your device.",
-  "Open the phone. It runs on a real Mac, and you use it in your browser.",
-  "Pause it when you are done. It stays until you delete it.",
-];
+import { OWNER_PERCENT, TEST_MONEY } from "@/content/products";
+import { ButtonLink, Details, Field, Flow, MacDrawing, Row, Rows, Section } from "@/design";
+import { auth } from "@/lib/auth";
+import { isClosed } from "@/lib/closed";
+import { ask, door, MY } from "@/lib/door";
+import { hasSession } from "@/lib/has-session";
+import { START } from "@/lib/landing";
+import { Outside } from "@/outside/frame";
+import { WhatAPhoneCosts, WhatWorksToday } from "@/outside/sections";
+import { Uses } from "@/outside/uses";
+import { SmallPhone, Watch } from "@/outside/watch";
 
-/** The kinds of work as cards, with the price of what can be used. */
-const cards = (open: boolean): Feature[] =>
-  ALL_PRODUCTS.filter((p) => "price" in p === open).map((p) => ({
-    title: label(p),
-    body: "price" in p ? `${p.summary} ${p.price}.` : p.summary,
-  }));
+export const metadata: Metadata = {
+  title: { absolute: "ioGrid: a phone in your browser, and a Mac that earns" },
+  description:
+    "By invitation: an iPhone or Android in your browser, with the app you bring. It runs on the Mac of somebody who earns with it. Test money today.",
+};
 
-export default function LandingPage() {
+/** What somebody wants a second phone for. */
+const USES = ["Try your app on an iPhone you do not own.", "Show it to a friend with a link.", "Keep a second phone."];
+
+/**
+ * The public page: a Mac that earns, a phone in the browser, the price between them. While ioGrid
+ * is closed its button asks for an invitation, for every other one would end at a shut door.
+ */
+export default async function PublicPage() {
+  if ((await hasSession()) && (await auth())?.user) redirect(START as Route);
+  const closed = isClosed();
   return (
-    <MarketingShell>
-      <Hero
-        eyebrow="By invitation"
-        title={
-          <>
-            Your app on a phone,{" "}
-            <span className="text-primary-500">in your browser</span>.
-          </>
-        }
-        subtitle={
-          <>
-            Use your Android app, or your iPhone app made for the simulator, on
-            any computer. ioGrid builds iPhone apps on real Macs too.{" "}
-            {OWNERS_ARE_PAID}
-          </>
-        }
-        primaryCta={{ href: PRODUCTS.phones.page, label: "See how it works" }}
-        secondaryCta={{ href: "/providers", label: "Become a provider, by invitation" }}
-        rightSlot={
-          <ol className="card space-y-5">
-            {STEPS.map((step, i) => (
-              <li key={step} className="flex items-start gap-4 text-neutral-700">
-                <span className="font-tabular text-2xl font-bold text-primary-500">
-                  {i + 1}
-                </span>
-                <span className="pt-1">{step}</span>
-              </li>
+    <Outside left="var(--public-left)" right="#fff">
+      <div className="stage pub">
+        <Field tone="night" on aria-label="A phone in your browser">
+          <h1>A phone in your browser.</h1>
+          <ul className="say">
+            {USES.map((use) => (
+              <li key={use}>{use}</li>
             ))}
-          </ol>
-        }
-      />
-
-      <FeatureGrid
-        title="What you can use today."
-        subtitle={`Both by invitation. You pay by the minute, from a balance that you fill in advance. ${TEST_NETWORK}`}
-        features={cards(true)}
-        columns={2}
-      />
-
-      <FeatureGrid title="What comes later." features={cards(false)} columns={3} />
-
-      <section className="container-page py-16">
-        <div className="rounded-2xl border border-neutral-200 bg-neutral-50 p-8 text-center md:p-12">
-          <h2 className="h-section text-neutral-900">You have an app?</h2>
-          <p className="mx-auto mt-4 max-w-2xl text-lead">
-            {CLOSED} Tell us what your app does and whether it is for Android or
-            for the iPhone.
+          </ul>
+          <Watch
+            size={6.5}
+            below={<p className="pr">0.5 GRID, 4 cents, for each of the first 20 minutes of a day. Then nearly nothing.</p>}
+          >
+            {closed ? (
+              <ButtonLink href={ask("phone")}>Ask for an invitation</ButtonLink>
+            ) : (
+              <ButtonLink href={door(MY.phones)}>Open a phone</ButtonLink>
+            )}
+          </Watch>
+        </Field>
+        <div className="plate">
+          <p className="cost">
+            <b className="num">0.5</b>
+            <span>GRID, 4 cents, for each of the first 20 minutes of a day. Then nearly nothing.</span>
           </p>
-          <div className="mt-8 flex flex-wrap justify-center gap-3">
-            <a href={ASK_FOR_INVITATION} className="btn-primary">
-              Ask for an invitation
-            </a>
-            <Link href="/pricing" className="btn-secondary">
-              See pricing
-            </Link>
-          </div>
-        </div>
-      </section>
-
-      <section className="container-page py-16">
-        <div className="rounded-2xl bg-primary-900 px-8 py-16 text-white">
-          <div className="grid items-center gap-12 lg:grid-cols-2">
-            <div>
-              <span className="pill bg-primary-700/50 text-primary-100">
-                For owners of machines
-              </span>
-              <h2 className="h-section mt-4 text-white">
-                The mesh that shows you every byte.
-              </h2>
-              <p className="mt-4 text-lg text-primary-100">
-                What passes through your machine is listed in your dashboard:
-                the category, the customer and the destination. You can stop at
-                any time; blocking a single category, customer or destination is
-                planned.
-              </p>
-              <p className="mt-4 text-sm text-primary-200">
-                We exist because Hola sold its users&rsquo; bandwidth without
-                meaningful consent in 2015. The whole industry inherited that
-                opacity. We&rsquo;re building the opposite.
-              </p>
-              <Link
-                href="/providers"
-                className="btn-primary mt-8 bg-white text-primary-700 hover:bg-neutral-50"
-              >
-                See what a provider does
-              </Link>
-            </div>
-            <div className="lg:justify-self-end">
-              <TransparencyDemoEmbed />
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <section className="container-page py-16">
-        <div className="mx-auto max-w-3xl text-center">
-          <h2 className="h-section text-neutral-900">
-            Add a machine with one command.
-          </h2>
-          <p className="mt-4 text-lead">
-            {CLOSED} Then copy the command and run it on your Mac, Linux or
-            Windows machine. The page shows the machine as soon as it is online.
+          <p className="inv">
+            {closed ? (
+              <>
+                For invited people today, with test money. <Link href={door() as Route}>Invited? Sign in</Link>
+              </>
+            ) : (
+              "With test money today."
+            )}
           </p>
-          <div className="mt-8 flex flex-wrap justify-center gap-3">
-            <Link href="/onboard" className="btn-primary">
-              Add a machine
-            </Link>
-            <Link href="/install" className="btn-secondary">
-              How it works
-            </Link>
+        </div>
+        <Field tone="sun" on aria-label="Your Mac earns">
+          <h2>Your Mac earns while it rests.</h2>
+          <p className="say">Other people’s phones run on it. You get {OWNER_PERCENT}{"\u00a0"}% of what they pay.</p>
+          <div className="acts">
+            <ButtonLink href={closed ? ask("mac") : MY.newMac} about={closed ? "with my Mac" : undefined}>
+              {closed ? "Ask for an invitation" : "Share my Mac"}
+            </ButtonLink>
+          </div>
+          <div className="macp">
+            <MacDrawing width={312} lit />
+          </div>
+        </Field>
+        <div className="lk a field night on">
+          <Flow kind="o" on />
+        </div>
+        <div className="lk b field sun on">
+          <Flow kind="i" on />
+        </div>
+      </div>
+
+      <section className="sec">
+        <p style={{ marginBottom: 40 }}>
+          Came for the VPN? <Link href="/soon/vpn">It is not open yet</Link>
+        </p>
+        <Uses />
+      </section>
+
+      <section className="sec">
+        <div className="two mid">
+          <div>
+            <h2 className="h1">Do both. It is one balance.</h2>
+            <p className="lead" style={{ marginTop: 16 }}>
+              What your Mac earns opens your phones. You see it on one page, and you never change sides.
+            </p>
+          </div>
+          <div
+            className="trio"
+            role="img"
+            aria-label="What the Mac earns and what the phone costs meet in one balance"
+          >
+            <Field as="div" tone="sun" on>
+              <MacDrawing width={104} lit />
+              <b>+0.43</b>
+              <span>a minute</span>
+            </Field>
+            <div className="c">
+              <b className="num">178</b>
+              <span>GRID</span>
+            </div>
+            <Field as="div" tone="night" on>
+              <SmallPhone size={2.1} />
+              <b>−0.5</b>
+              <span>a minute</span>
+            </Field>
           </div>
         </div>
       </section>
 
-      <ComparisonTable />
-    </MarketingShell>
+      <WhatAPhoneCosts />
+
+      <section className="sec">
+        <div className="two">
+          <div>
+            <h2 className="h1">Your Mac stays yours.</h2>
+            <div style={{ marginTop: 30, color: "var(--i)" }}>
+              <MacDrawing look="studio" width={210} lit />
+            </div>
+          </div>
+          <Rows>
+            <Row
+              title="You choose what runs on it"
+              more="We look at each piece of work before it runs, and what you do not switch on never runs."
+            />
+            <Row title="You can pause it" more="From any device, whenever you like. It takes no work when its disk is nearly full." />
+            <Row title="You see all of it" more="What kind of work, how long, how much data, what it earned." />
+          </Rows>
+        </div>
+      </section>
+
+      <WhatWorksToday />
+
+      <Section title="Asked often">
+        <div style={{ marginTop: 16 }}>
+          {closed ? (
+            <Details title="Who may come in?">
+              Today people with an invitation. <Link href={ask() as Route}>Ask for yours</Link>: a person reads it, and we write to
+              you.
+            </Details>
+          ) : null}
+          <Details title="Which apps can I bring?">
+            Your own app, as a file. For Android it ends in .apk. For an iPhone it is a .zip that your tool builds for ioGrid: an app
+            made for a real iPhone does not run here.
+          </Details>
+          <Details title="Is there an App Store on it?">No, and no Play Store. You bring your own app as a file. One that you bought in a store does not run on it.</Details>
+          <Details title="Can it make calls?">No. It has the internet, but no phone number and no text messages.</Details>
+          <Details title="What is GRID?">
+            The money inside ioGrid. 1 GRID stands for 0.08 dollars. {TEST_MONEY}
+          </Details>
+          <Details title="Why do the first 20 minutes cost more?">
+            To start a phone is the hard part for a Mac. Once it runs, it costs next to nothing to leave it on. Each phone has a day of
+            its own: 24 hours from its first minute. The next day begins with 20 dear minutes again.
+          </Details>
+          <Details title="Can the owner of the Mac look into my phone?">
+            We look at each Mac before others may use it. Still, it is somebody’s computer: someone who tries hard could look in. Use no
+            passwords there that matter elsewhere.
+          </Details>
+          <Details title="Which Macs can earn today?">
+            Macs with an Apple chip and 16 GB of memory. Free on the disk: 48 GB for Android, 90 to 125 GB for the iPhone. Smaller ones
+            are welcome: they connect today, and their work comes later.
+          </Details>
+        </div>
+      </Section>
+
+      <section className="sec">
+        <h2 className="h1">{closed ? "Come in." : "Begin."}</h2>
+        <p className="lead" style={{ margin: "12px 0 24px" }}>
+          {closed ? "We let people in a few at a time. A person reads what you leave, and we write to you." : "No password. A code comes by mail."}
+        </p>
+        <div className="row">
+          {closed ? (
+            <>
+              <ButtonLink href={ask()}>Ask for an invitation</ButtonLink>
+              <ButtonLink href={door()} look="line">
+                Sign in
+              </ButtonLink>
+            </>
+          ) : (
+            <>
+              <ButtonLink href={door(MY.phones)}>Open a phone</ButtonLink>
+              <ButtonLink href={MY.newMac} look="line">
+                Share my Mac
+              </ButtonLink>
+            </>
+          )}
+        </div>
+      </section>
+    </Outside>
   );
 }

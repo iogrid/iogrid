@@ -158,13 +158,13 @@ the version:
 
 | Step | Who | From | To |
 |---|---|---|---|
-| 1 | `installer-ci.yml` | the source | `Mac.tar.gz`: both programs, unsigned |
+| 1 | `installer-ci.yml`, on a Mac of ioGrid | the source | `Mac.tar.gz`: both programs, unsigned |
 | 2 | the signing service | `Mac.tar.gz` | `Mac-signed.tar.gz`: hardened runtime, time stamp, no entitlements |
-| 3 | `mac-release.yml`, step `package` | `Mac-signed.tar.gz` | `iogrid-unsigned.pkg` |
-| 4 | the signing service | `iogrid-unsigned.pkg` | `iogrid-signed.pkg`: signed, accepted by Apple (notarization), with the ticket |
-| 5 | `mac-release.yml`, step `publish` | `iogrid-signed.pkg` | `iogrid.pkg`, for everybody |
+| 3 | `mac-release.yml`, step `package`, on a Mac of ioGrid | `Mac-signed.tar.gz` | `iogrid-unsigned.pkg` |
+| 4 | the signing service | `iogrid-unsigned.pkg` | `iogrid-signed.pkg`: signed, with a time stamp |
+| 5 | `mac-release.yml`, step `publish` | `iogrid-signed.pkg` | `iogrid.pkg`: accepted by Apple (notarization), with the ticket, for everybody |
 
-Steps 3 and 5 have no key. They check what came back (`installer/macos/signed.sh`): that the
+Steps 3 and 5 have no key that signs. They check what came back (`installer/macos/signed.sh`): that the
 signature is of our own account at Apple (the variable `APPLE_TEAM_ID` of the repository), that
 the programs and the package are those that were sent, apart from the signature, that this Mac
 would open it, and that it installs. The service writes `Distribution` and `PackageInfo` anew, so
@@ -177,8 +177,34 @@ the commit on GitHub.
 What the owner of the Apple account does, once: on developer.apple.com under *Certificates*
 he presses "+", chooses *Developer ID Application*, gives it the first request file and
 downloads the certificate; then the same with *Developer ID Installer* and the second file. Both
-downloads are public. Notarization needs a key of App Store Connect with the role
-*Developer*, which lies in the signing service too.
+downloads are public.
+
+Apple's look at the package (notarization) is asked for by our release and not by the signing
+service. It needs a key for App Store Connect. The repository has one already, for the app on the
+iPhone, so nobody has to make or carry another before the first release. That key has wide rights in
+our account at Apple, more than this needs, and is lent to one step of one job. A key with fewer
+rights is better: the role *Developer* is enough here, and with such a key only the three secrets
+that the step reads have to change.
+
+The step has the key in a file for its own account alone, which is gone when the step ends. The job
+runs only by hand and from `main`, cannot write into the repository, and has no action of somebody
+else in it. What runs is the script on `main`. A tag can be put on any commit and moved, so the tag
+of a release gives only the source that is built and compared, in a folder of its own, and it is
+refused if it is not on `main`. That also means that a fault in a script needs no new tag and no
+new signatures. We use no environment of GitHub: the secret belongs to the repository, other
+workflows use it, and so a rule on an environment would keep nobody from it who can write here.
+
+Apple's own `notarytool` and `stapler` do it, on a Mac of GitHub. The questions that macOS asks
+before it opens a package can only be asked on a Mac, so the job is there anyway, and no program
+of anybody else gets near the key. `rcodesign` would do it on Linux, but it would be one more
+program to trust with the key, and the Mac would still be needed.
+
+Before the package goes to Apple, it is compared with the order: its SHA-256 comes by another way,
+from the log of the signing service; the seal of the service has to be of the key that has signed
+the package; and the commit, the package sent, the programs and every text in it have to be those of
+the release (`installer/macos/sealed.py`). Apple's ticket lies behind the package, so afterwards the
+file has to begin with the signed package, byte by byte. Only `Accepted` goes on, and the job that
+publishes gets the sum of that file and takes no other.
 
 ## What we rejected
 

@@ -2,7 +2,7 @@
 
 > **WHAT:** What ioGrid does to protect customers, the homes of people who share a machine, accounts and its own services.
 > **AUTHORITY:** Canon. Each line names the file that does it. A line without a file does not belong here, and neither does a plan.
-> **POINTER:** Threats per kind of work: [`ARCHITECTURE.md`](./ARCHITECTURE.md) §9. Legal risk and acceptable use: [`BUSINESS-STRATEGY.md`](./BUSINESS-STRATEGY.md) §6. The same in short for everybody: `/security` on the website.
+> **POINTER:** Threats per kind of work: [`ARCHITECTURE.md`](./ARCHITECTURE.md) §9. Legal risk and acceptable use: [`BUSINESS-STRATEGY.md`](./BUSINESS-STRATEGY.md) §6. The same in short for everybody: `/help` on the website.
 
 Read in the code on 26 December 2026. Whoever changes one of these files changes the line here in the same pull request.
 
@@ -28,7 +28,7 @@ Read in the code on 26 December 2026. Whoever changes one of these files changes
 | As long as the program does not know the home's own address, nothing leaves | the same file |
 | The ports of protocols that home routers take part in, and the port of mail servers, are closed | the same file |
 | A name is looked up once, and the address that was checked is the one that is connected to | the same file |
-| The owner sees what passes through the machine and can stop the program at any time | `/provider/audit` |
+| The owner sees what passes through the machine and can stop the program at any time | `/macs/reports` |
 
 ## 3. Accounts and keys
 
@@ -37,7 +37,7 @@ Read in the code on 26 December 2026. Whoever changes one of these files changes
 | Signing in goes through the mail address or through an organization's own sign-in. ioGrid stores no password | [`identity-svc`](../coordinator/services/identity-svc/internal/auth/service.go) |
 | An access token is good for 15 minutes. It is signed with Ed25519 or RS256, and whoever checks it takes the algorithm from the key, never from the token. Changing the key: [runbook](./runbooks/jwt-keypair-rotation.md) | [`tokens.go`](../coordinator/services/identity-svc/internal/tokens/tokens.go) |
 | A refresh token is good for 30 days and for one use. Only its SHA-256 is stored | [`service.go`](../coordinator/services/identity-svc/internal/auth/service.go) |
-| Everybody sees where he is signed in and can end each other sign-in | `/account/sessions` |
+| Everybody sees where he is signed in and can end each other sign-in | `/you#sessions` |
 | The wallet that gets the $GRID can be changed only in the first five minutes after a sign-in with a code or a link by mail, not after one with Google or Apple | [`earnings_wallet.go`](../coordinator/services/gateway-bff/internal/handlers/earnings_wallet.go) |
 | What Google and Apple give us for the sign-in is typed in by one person whom the operator has named, in the first five minutes after a sign-in by mail. It is stored sealed and never shown again, and the page is gone when both are stored | [`sign-in-keys.ts`](../web/src/lib/sign-in-keys.ts), [ADR 0010](./adr/0010-invited-only.md#who-stores-what-google-and-apple-give-us) |
 | An API key made on the website is shown once. Only its SHA-256 is stored, and its owner can revoke it | [`api_keys.go`](../coordinator/services/billing-svc/internal/server/api_keys.go) |

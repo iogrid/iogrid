@@ -26,7 +26,7 @@ func TestWhoMaySendToHisWallet(t *testing.T) {
 		get, send int
 	}{
 		{"owner", member{role: identityv1.Role_ROLE_OWNER}, 200, 200},
-		{"admin", member{role: identityv1.Role_ROLE_ADMIN}, 200, 200},
+		{"admin", member{role: identityv1.Role_ROLE_ADMIN}, 200, 403}, // what the owner has earned is in there
 		{"who reads the bills", member{role: identityv1.Role_ROLE_BILLING_ONLY}, 200, 403},
 		{"who reads", member{role: identityv1.Role_ROLE_READ_ONLY}, 200, 403},
 		{"no role that we know", member{}, 200, 403},
@@ -45,7 +45,11 @@ func TestWhoMaySendToHisWallet(t *testing.T) {
 			if len(*got) != 0 {
 				t.Errorf("%s: billing-svc heard %+v", c.name, *got)
 			}
-			if c.get == 200 && w.Body.String() != "{\"offered\":false}\n" {
+			hears := "{\"offered\":false}\n"
+			if c.m.role == identityv1.Role_ROLE_ADMIN {
+				hears = "{\"offered\":false,\"owner_only\":true}\n"
+			}
+			if c.get == 200 && w.Body.String() != hears {
 				t.Errorf("%s: %s", c.name, w.Body)
 			}
 			continue

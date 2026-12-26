@@ -1,33 +1,28 @@
 import "@testing-library/jest-dom/vitest";
-import { act, cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import PaymentPage from "@/app/payment/page";
-import SignedOutPage from "@/app/signed-out/page";
 import * as api from "@/lib/api";
 import { ApiError, type ApiClient } from "@/lib/api";
 
-vi.mock("@/components/marketing/marketing-shell", () => ({
-  MarketingShell: ({ children }: { children: React.ReactNode }) => <main>{children}</main>,
-}));
-
 afterEach(cleanup);
 
-const ORDER = "/customer/billing?workspace=w&topup=0f0f0f0f-0000-4000-8000-000000000001";
+const ORDER = "/balance?workspace=w&topup=0f0f0f0f-0000-4000-8000-000000000001";
 
 describe("back from a payment without a session", () => {
   it.each([
     [{ callbackUrl: ORDER }, ORDER],
-    [{}, "/customer/billing"],
-    [{ callbackUrl: "https://other.example/" }, "/customer/billing"],
-    [{ callbackUrl: "//other.example" }, "/customer/billing"],
-    [{ callbackUrl: "/\\other.example" }, "/customer/billing"],
+    [{}, "/balance"],
+    [{ callbackUrl: "https://other.example/" }, "/balance"],
+    [{ callbackUrl: "//other.example" }, "/balance"],
+    [{ callbackUrl: "/\\other.example" }, "/balance"],
   ])("speaks about the payment and leads to the sign-in: %j", async (searchParams, back) => {
     render(await PaymentPage({ searchParams: Promise.resolve(searchParams) }));
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Thank you.");
-    expect(screen.getByRole("link", { name: "Sign in" })).toHaveAttribute(
+    expect(within(screen.getByRole("main")).getByRole("link", { name: "Sign in" })).toHaveAttribute(
       "href",
-      `/account?${new URLSearchParams({ callbackUrl: back })}`,
+      `/in?${new URLSearchParams({ to: back })}`,
     );
     expect(screen.getByRole("main")).not.toHaveTextContent(/beta|invit/i);
   });
@@ -98,7 +93,7 @@ describe("back from a payment without a session", () => {
       const one = main().textContent;
       expect(one).toContain(OLD);
       expect(one).not.toMatch(/0f0f0f0f|22222222/);
-      for (const address of ["/customer/billing", ORDER, `/customer/billing?workspace=${WORKSPACE}&topup=../x`]) {
+      for (const address of ["/balance", ORDER, `/balance?workspace=${WORKSPACE}&topup=../x`]) {
         cleanup();
         await back(address);
         await passes(10_000);
@@ -107,11 +102,4 @@ describe("back from a payment without a session", () => {
       expect(get).toHaveBeenCalledTimes(1);
     });
   });
-});
-
-it("after the sign-out it says so, and leads back in", () => {
-  render(<SignedOutPage />);
-  expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("You are signed out.");
-  expect(screen.getByRole("link", { name: "Sign in again" })).toHaveAttribute("href", "/account");
-  expect(screen.getByRole("main")).not.toHaveTextContent(/beta|invit/i);
 });
