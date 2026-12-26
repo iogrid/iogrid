@@ -486,6 +486,9 @@ func TestBuild_GivenBackOnceWhenTheMacIsGone(t *testing.T) {
 			a := e.take(d, mac, w)
 			if running {
 				e.report(d, a, store.StatusRunning)
+			} else {
+				e.elapsed += time.Second
+				e.seen(d, a) // it has asked again
 			}
 			e.sweep(d)
 			for range int(ProviderSilentLimit/time.Minute) - 1 {
@@ -521,6 +524,64 @@ func TestBuild_GivenBackOnceWhenTheMacIsGone(t *testing.T) {
 			t.Fatalf("result %+v", got.Result)
 		}
 		e.take(d, "mac-1", later) // that one may go on with something else
+	}
+}
+
+// A Mac has gone while its question was open: the build is handed over, and nobody hears it. The next Mac gets it soon.
+func TestBuild_HandedToAMacThatHasGone(t *testing.T) {
+	e := newBuildEnv(t)
+	d := e.replica()
+	e.sweep(d)
+	e.elapsed = time.Hour
+	w := e.submit(d)
+	lost := e.take(d, "mac-1", w)
+	e.elapsed += AskAgainWithin - time.Second
+	e.sweep(d)
+	if got := e.attempts(w); got[len(got)-1].LatestStatus.Terminal() {
+		t.Fatal("taken away too early")
+	}
+	e.elapsed += time.Second
+	e.sweep(e.replica()) // that one has only just begun: perhaps nobody could ask
+	e.want(w, store.StatusDispatched)
+	e.sweep(d)
+	if got := e.want(w, store.StatusQueued); got.NotBegun != 1 || got.GivenBack != 0 {
+		t.Errorf("not begun %d times, given back %d", got.NotBegun, got.GivenBack)
+	}
+	a := e.take(d, "mac-2", w)
+	// The first one is there again, with an answer that came late. It is told to stop.
+	if err := d.Report(bg, w.ID, lost.ID, store.StatusRunning, "", nil); !errors.Is(err, store.ErrInvalidState) {
+		t.Errorf("late report: %v, want ErrInvalidState", err)
+	}
+	if active, _, err := d.Poll(bg, newMac("mac-1")); err != nil || len(active) != 0 {
+		t.Errorf("mac-1 has %v, %v", active, err)
+	}
+	// One that asks again has it, however long it needs to begin.
+	e.elapsed += 10 * time.Second
+	e.seen(d, a)
+	e.elapsed += 10 * AskAgainWithin
+	e.sweep(d)
+	if got := e.attempts(w); got[len(got)-1].ID != a.ID || got[len(got)-1].LatestStatus.Terminal() {
+		t.Error("taken from a Mac that is there")
+	}
+}
+
+// Macs that take a build and are never heard of again do not pass it round for ever: after some of them the old limit holds.
+func TestBuild_HandedToMacsThatGoEachTime(t *testing.T) {
+	e := newBuildEnv(t)
+	d := e.replica()
+	e.sweep(d)
+	e.elapsed = time.Hour
+	w := e.submit(d)
+	for i := range maxNotBegun + 1 {
+		e.take(d, fmt.Sprintf("mac-%d", i), w)
+		e.elapsed += AskAgainWithin
+		e.sweep(d)
+	}
+	e.want(w, store.StatusDispatched)
+	e.elapsed += ProviderSilentLimit
+	e.sweep(d)
+	if got := e.want(w, store.StatusFailed); !got.Result.Abandoned {
+		t.Errorf("result %+v", got.Result)
 	}
 }
 
@@ -993,7 +1054,9 @@ func TestBuild_PlacedByThePreviousRelease(t *testing.T) {
 		}
 		return w
 	}
-	e.take(d, "mac-1", placed("mac-1"))
+	here := e.take(d, "mac-1", placed("mac-1"))
+	e.elapsed = time.Second
+	e.seen(d, here)
 	w := placed("mac-gone")
 	e.sweep(d)
 	e.nothing(d, "mac-2")
