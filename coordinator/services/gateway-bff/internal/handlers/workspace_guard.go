@@ -30,15 +30,22 @@ import (
 //	503, 500 — identity-svc did not answer, or could not tell (fail
 //	    CLOSED: an authz check that can't run must deny)
 func (a *API) requireWorkspaceAccess(w http.ResponseWriter, r *http.Request, wsID uuid.UUID) bool {
+	_, ok := a.workspaceRole(w, r, wsID)
+	return ok
+}
+
+// workspaceRole is requireWorkspaceAccess for a call that not every member may make: it also
+// returns the role of the caller.
+func (a *API) workspaceRole(w http.ResponseWriter, r *http.Request, wsID uuid.UUID) (identityv1.Role, bool) {
 	if a.Workspaces == nil {
 		writeError(w, http.StatusServiceUnavailable, "workspace_guard_unavailable", "workspace membership check unavailable")
-		return false
+		return 0, false
 	}
-	_, err := a.Workspaces.GetWorkspace(r.Context(), &identityv1.GetWorkspaceRequest{
+	resp, err := a.Workspaces.GetWorkspace(r.Context(), &identityv1.GetWorkspaceRequest{
 		Id: &commonv1.UUID{Value: wsID.String()},
 	})
 	if err == nil {
-		return true
+		return resp.GetCallerRole(), true
 	}
 	switch connect.CodeOf(err) {
 	case connect.CodePermissionDenied:
@@ -50,5 +57,5 @@ func (a *API) requireWorkspaceAccess(w http.ResponseWriter, r *http.Request, wsI
 		// that can't run must deny, not wave through.
 		writeFault(w, r, err)
 	}
-	return false
+	return 0, false
 }

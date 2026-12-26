@@ -28,7 +28,8 @@ func TestBodies_HowLarge(t *testing.T) {
 	defer billing.Close()
 	r := chi.NewRouter()
 	r.Use(sharedserver.BodySize(LargerBodies))
-	Mount(Deps{Config: &config.Config{ServiceToken: "s3cret"}, Clients: &clients.Set{}, Verifier: noJWT{},
+	Mount(Deps{Config: &config.Config{ServiceToken: "s3cret"}, Clients: &clients.Set{
+		BillingRaw: clients.IdentityRawForwarder{BaseURL: billing.URL, ServiceToken: "s3cret", HTTPClient: billing.Client()}}, Verifier: noJWT{},
 		OffRamp: handlers.NewOffRampProxy(billing.URL, nil)})(r)
 	for _, c := range []struct {
 		path string
@@ -38,6 +39,8 @@ func TestBodies_HowLarge(t *testing.T) {
 	}{
 		{"/api/v1/webhooks/offramp/moonpay", 1 << 20, http.StatusOK, "billing-svc got 1048576"},
 		{"/api/v1/webhooks/offramp/moonpay", 1<<20 + 1, http.StatusRequestEntityTooLarge, "larger than 1024 KB"},
+		{"/api/v1/webhooks/ping", 1 << 20, http.StatusOK, "billing-svc got 1048576"},
+		{"/api/v1/webhooks/ping", 1<<20 + 1, http.StatusRequestEntityTooLarge, "larger than 1024 KB"},
 		{"/api/v1/account/sign-in/magic", 64<<10 + 1, http.StatusRequestEntityTooLarge, "larger than 64 KB"},
 		{"/api/v1/transparency/publish", 64<<10 + 1, http.StatusRequestEntityTooLarge, "larger than 64 KB"},
 		{"/api/v1/customer/builds/b/install-links", 64<<10 + 1, http.StatusRequestEntityTooLarge, "larger than 64 KB"},

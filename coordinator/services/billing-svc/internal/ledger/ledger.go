@@ -3,7 +3,8 @@
 //
 // Each posting locks the row of the workspace, checks, and writes the entry, the
 // balance and the hold in one transaction. A call may come twice, late or in the
-// wrong order: the id of the build or of the grant makes it work once.
+// wrong order: the id of the build or of the grant, the number of the receipt, or the transaction
+// on the chain that brought the money, makes it work once.
 package ledger
 
 import (
@@ -33,6 +34,12 @@ const (
 	UnknownAlarm       = "unknown_alarm"
 	GrantTooLarge      = "grant_too_large"
 	GrantsUsedUp       = "grants_used_up"
+	UnknownMoney       = "unknown_money"
+	UnknownWorkspace   = "unknown_workspace"
+	AlreadyHandled     = "already_handled"
+	NotPossible        = "not_possible"
+	NotChecked         = "not_checked"
+	BookingsUsedUp     = "bookings_used_up"
 	AlreadyPaidOut     = "already_paid_out"
 	BadWallet          = "bad_wallet"
 	BadSignature       = "bad_signature"
@@ -75,6 +82,7 @@ type Limits struct {
 	WorkspaceOpenBuilds int
 	GrantMax            int64
 	GrantsPerDay        int64 // of all workspaces, in 24 hours
+	BookedPerDay        int64 // the same, of money from our wallet
 
 	EarningAge time.Duration // from the close of a build until what it earned is payable
 	WalletWait time.Duration // from the day a wallet is set until it can be paid to
@@ -87,7 +95,7 @@ type Limits struct {
 	PayoutAllPerDay   int64 // of all owners together, at least what one may have
 }
 
-// Ledger is the only writer of the tables of the migrations 0011, 0013, 0014 and 0016, but for
+// Ledger is the only writer of the tables of the migrations 0011, 0013, 0014 and 0016 to 0018, but for
 // payout_attempt of 0015, which payout-svc writes.
 type Ledger struct {
 	pool   *pgxpool.Pool
@@ -476,19 +484,10 @@ func (l *Ledger) Refund(ctx context.Context, build, who, why string) (Hold, erro
 // Grant gives credit to a workspace, once per id.
 func (l *Ledger) Grant(ctx context.Context, id, workspace uuid.UUID, amount int64, who, why string) error {
 	return l.locked(ctx, workspace, func(tx pgx.Tx, _ account) (*Refusal, error) {
-		var same bool
-		err := tx.QueryRow(ctx,
-			`SELECT workspace_id = $2 AND available = $3 AND why = $4 FROM credit_entry WHERE kind = 'grant' AND reference = $1`,
-			id.String(), workspace, amount, why).Scan(&same)
-		switch {
-		case err == nil && same:
-			return nil, nil
-		case err == nil:
-			return &Refusal{Code: OtherContent, Message: "this grant was made with other content"}, nil
-		case !errors.Is(err, pgx.ErrNoRows):
-			return nil, err
+		e := entry{workspace, "grant", id.String(), amount, 0, who, why}
+		if there, no, err := repeated(ctx, tx, e); there || err != nil {
+			return no, err
 		}
-
 		if amount > l.limits.GrantMax {
 			return &Refusal{Code: GrantTooLarge, Message: "one grant may not be that large"}, nil
 		}
@@ -506,8 +505,24 @@ func (l *Ledger) Grant(ctx context.Context, id, workspace uuid.UUID, amount int6
 		if !inLimit {
 			return &Refusal{Code: GrantsUsedUp, Message: "the grants of the last 24 hours reach the limit"}, nil
 		}
-		return nil, post(ctx, tx, entry{workspace, "grant", id.String(), amount, 0, who, why})
+		return nil, post(ctx, tx, e)
 	})
+}
+
+// repeated reports whether an entry of this kind has the reference already, and refuses it when
+// the content is another one.
+func repeated(ctx context.Context, tx pgx.Tx, e entry) (there bool, no *Refusal, err error) {
+	var same bool
+	err = tx.QueryRow(ctx,
+		`SELECT workspace_id = $3 AND available = $4 AND why = $5 FROM credit_entry WHERE kind = $1 AND reference = $2`,
+		e.kind, e.reference, e.workspace, e.available, e.why).Scan(&same)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return false, nil, nil
+	case err == nil && !same:
+		no = &Refusal{Code: OtherContent, Message: "this " + e.kind + " was made with other content"}
+	}
+	return err == nil, no, err
 }
 
 // Freeze stops a workspace from getting builds accepted or handed out, or ends that.

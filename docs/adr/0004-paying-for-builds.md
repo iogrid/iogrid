@@ -4,7 +4,7 @@
 
 Date: 2026-12-24. Issue #868. Builds on [ADR 0001](./0001-ios-build-isolation.md) and
 [ADR 0003](./0003-ios-build-delivery.md) (what a build is). **One thing only:** a workspace pays for its iOS builds from a
-prepaid balance, first with test credit from an operator, then with test credit bought through Ping. Payouts to the
+prepaid balance of tokens on the test network, which an operator gave or somebody bought through Ping. Payouts to the
 owners of Macs are off and stay off; what matters only once money leaves us is a list of questions near the end.
 
 **Marks.** READ = seen in code: `B:` = `coordinator/services/billing-svc/` on `main` at 222d2b22; `G:`, `W:` =
@@ -16,7 +16,9 @@ ASSUMED = not checked. The rest is decided, not built, except what the next line
 installation that ran before applies both by hand ([RUNBOOKS](../RUNBOOKS.md#11-bringing-the-removal-to-a-running-system)).
 The server half of ADR 0003 is merged (#887); the finished program for the Macs follows in a pull request of its own.
 Piece 4 came with the pull request that brought this record. Piece 2 is built; an installation that ran before gives its pods the
-volumes by hand ([RUNBOOKS](../RUNBOOKS.md#61-which-service-calls)), and the count begins there.
+volumes by hand ([RUNBOOKS](../RUNBOOKS.md#61-which-service-calls)), and the count begins there. Of piece 5 an order of a build
+and a phone in the browser take their price from the balance. Piece 8 is built. It works once an installation has Ping's address,
+key and wallet ([RUNBOOKS](../RUNBOOKS.md#82-buying-credit-through-ping)).
 
 ## Context
 
@@ -38,15 +40,19 @@ migration changes, so a reviewed pull request. It is copied into the hold at sub
 
 | Table | Content | Guard in the database |
 |---|---|---|
-| `credit_account` | workspace, currency, `available`, `reserved`, frozen or not | one row per workspace; both amounts >= 0 |
+| `credit_account` | workspace, currency, `available`, `reserved`, `taken_back`, frozen or not | one row per workspace; `reserved` >= 0; `available` >= 0, and below that only by what was taken back |
 | `credit_entry` | kind, reference, change of both amounts, who, why | **unique (kind, reference)**; never changed or removed (trigger); the database sets the time |
 | `credit_hold` | build, workspace, API key, price, reserved minutes, state, charged minutes, id of the Mac | the build id is the key |
-| `price`, `topup` | section 1; what was asked of Ping | the top-up's id is the reference for Ping |
+| `credit_money` | money that came to our wallet, and what became of it (section 7) | one row per transaction on the chain; booked only with a workspace |
+| `price`, `topup` | sections 1 and 7; what somebody ordered, at which price | a whole number of cents; the order's id makes the call to Ping repeatable |
+| `ping_shop` | each shop that we had at Ping: its address, our wallet, the end of the last list | one row per address and wallet; each order names its own |
+| `ping_money`, `ping_small` | what Ping named and what became of it: a row for each receipt, **one line per buyer and day for all transfers below the price**; what of a payment is in such a line already | the id is the key, so a receipt is credit once; wrong money of one transaction goes back once; one line per buyer, token and day |
 
-- `grant` (once per id, which the operator's form makes when it opens) and `topup` (once per receipt of Ping) add to
-  `available`. Once per build each: `reserve` moves credit to `reserved`, `close` moves it back less the charge, `refund`
-  gives the whole charge back; on an open hold, `refund` is a `close` with nothing. An id with other content: `409`. `freeze`
-  and `unfreeze` move nothing and keep who and why.
+- `grant` (once per id, which the operator's form makes when it opens) and `topup` (once per receipt of Ping, or once for the money
+  of a transaction that a person wrote down) add to `available`; `takeback` (once per id, or for what Ping gave back to the buyer)
+  takes from it, also below zero. Once per build each: `reserve` moves credit to `reserved`, `close` moves it back less the charge,
+  `refund` gives the whole charge back; on an open hold, `refund` is a `close` with nothing. An id with other content: `409`.
+  `freeze` and `unfreeze` move nothing and keep who and why.
 - **Two builds, one last credit.** Each posting locks the row of the workspace, checks, and writes entry and balance in one
   transaction; the second build waits a moment and gets "not enough credit".
 - *Rejected:* double entry (its other side would always be ioGrid); the balance on the chain; a sum over the usage events.
@@ -145,24 +151,125 @@ exactly this time**, source and results included (#887).
 **From an operator:** a grant with workspace, amount and reason, at most 1,000 GRID each and 10,000 a day in all (settings).
 No wallet and no chain, so a CI job works the same day. The open faucet is gone (#879). *Rejected:* credit for every new account.
 
-**Through Ping**, by its contract (READ, draft 7; not frozen, and no service answers yet):
+**Taken back by an operator** (built): `takeback`, once per id, at most what the workspace was given, and also when it is spent.
+The balance is below zero then, and new builds wait until it is filled up; a build that runs goes on. The entry before it is never
+changed. *Rejected:* a grant below zero, for it would make room in the limits of the day.
 
-1. An owner or admin chooses 1 to 100 units of 100 GRID. The workspace must have had a grant: that is the invitation Ping
-   asks for on a test website (`buyerHasPing`, `buyerLabel`). We store the top-up, then create the payment: the top-up's id
-   is the `Idempotency-Key`, workspace and top-up together the `merchantReference` (64 characters, so without dashes). If
-   `payTo` is not the wallet in our settings, we cancel the payment and raise an alarm.
-2. The signed event arrives at a public path of `gateway-bff`, which passes it on unchanged. `billing-svc` checks
-   signature and time, **then reads the payment at Ping with its own token.** Only that answer makes credit.
-3. **A receipt, also a late or double one, is credit once, and only if `payerCheck` is `clear` and it is not `simulated`.**
-   `unchecked`: shown as "being checked", looked at again with each event and list. `restricted`: an alarm, nothing goes back.
-4. Then we answer `204`. Ping or the database away: `503`, and Ping repeats for three days. Once a day we read Ping's list of
-   changed payments, from the end of the last list to two minutes ago (under one it refuses), and apply rule 3.
-5. Wrong amount or token (`unmatched`): no credit but an alarm. An operator sends it back by hand, once, only if `clear`.
-   A receipt for a top-up we do not know: an alarm. An operator picks the workspace, which the `merchantReference` names;
-   the entry is a `topup` with the receipt's id and Ping's amount, so it too happens once and is outside the limits of grants.
+**From money that came to our wallet** (built). Who has test GRID can send it there. An operator looks at the transaction on the
+chain and writes it down: signature, amount, sender, what he knows. The signature is the key, so a transaction is one entry with
+all that it brought, also when two operators see it at the same moment. The entry stands on his page until a person ends it, once:
 
-ASSUMED, as answers to Ping: 100 to 10,000 GRID per payment (200 to 20,000 minutes), shown as "ioGrid", test credit is not
-paid back. The wallet that receives cannot mint, and its key lies in no service. If Ping never comes, grants go on.
+- **book** it into a workspace: a `topup` with the signature and that amount, outside the limits of grants. It has a limit of its
+  own, 10,000 GRID a day in all (a setting; as much as may be granted), and above the size of one grant it is an alarm;
+- **send it back**: the entry says so first, and only then somebody sends it by hand, so it goes back once and is never booked too;
+- **close** it, when it is neither.
+
+**The service asks the chain itself** when it is told our token and our wallet (settings): did the transaction succeed, and did it
+bring this amount of our own token to our wallet? What the chain denies is never written down. When it gives no answer, or does not
+know the transaction, the operator has to say that he has looked himself, the entry shows it, and the chain is asked again before it
+is booked. A signature that was copied with a letter lost or wrong still begins or ends like the right one, and such a second entry
+is refused, by the database too.
+Who wrote it down, who booked it and why stays with the entry and cannot be changed in the database either; a mistake is put right
+with a `takeback`. *Rejected:* a grant for such money, for nothing would stop a second one; credit by itself for what the chain
+confirms, for the chain does not say which workspace it is for.
+
+**Through Ping**, the payment service. Built, against a stand-in of our own (`B:internal/ping/pingtest`). Its interface is a
+draft and may change, so `B:internal/ping` is the only place that knows its words, and in it `wire` the words of its messages.
+
+1. **One order, one price.** An owner or admin of a workspace types any whole number of GRID from 10 to 1,000, or takes one of
+   three suggestions, and may order as often as he wants. Nobody has to give the workspace anything before. ioGrid names what one
+   GRID costs, in US dollars; **how it is paid is Ping's alone**, so our code, pages and tests know no way to pay. The price is a
+   row of `price`, as in section 1: 0.08 dollars on the test network, so a minute of a build costs 0.04. It is a whole number of
+   cents: the database refuses another one, so that nothing is rounded without a word. An order keeps the price that it was made at.
+   The most of one order, 1,000 GRID, stands in the same row. The page says both numbers before the press, and `billing-svc`
+   refuses the rest in our own words, before anything is stored or Ping is asked.
+   *Rejected:* packs of 100 GRID, which make the smallest purchase 200 minutes; an invitation, which lets nobody in by himself.
+2. **The order is stored first, with the exact body of the call** (a reservation), then the payment is made. The order's id makes
+   the call repeatable, so one without an answer is repeated and stays one payment; workspace and order together are the reference
+   that Ping gives back to us. Ping gets the workspace's id and shows its first 8 characters, and never its name, which is often an
+   address. When Ping refuses, the buyer reads that he cannot buy right now and that nothing was charged, an alarm has the reason,
+   and no order stays that would hang: the next press is a new one. When an answer names a wallet that is not ours, nobody gets
+   its address, we call it off, and an alarm says so. Ten orders of a workspace can wait for their money at once, each for 16
+   minutes: this protects what all share at Ping, and is no limit on buying.
+3. The signed event arrives at `POST /api/v1/webhooks/ping` of `gateway-bff`, which passes on its bytes and the three headers
+   of the signature and nothing else. `billing-svc` checks signature and time on these bytes, **then reads the payment at Ping
+   with its own key.** Only that answer makes credit, so nothing is kept about handled events: to read once more is always right.
+4. **The buyer comes back, and that says nothing about his payment.** The address names the workspace and the order, and whatever
+   else is in it is not looked at. The page shows that order of ours, if it is one of this workspace, else nothing at all. While it
+   is open, the server reads its payment, at most every four seconds for all who look, so the page changes by itself also when the
+   event is late. Each end has a sentence and a next step: added, being checked, not paid in time, given up, late, paid twice,
+   another amount, taken back. A payment that did not work is still open and can be paid: one order, one payment, one credit.
+5. **A receipt, also a late or double one, is credit once**, and only if its payer is clear or it was not paid from a wallet, the payment is one
+   of the test environment and names no wallet but ours, and its number of units is the one of the order. **How much it adds comes
+   from the order and never from the message.** Once means: per id of the receipt. Its mark at the outside, for example a
+   transaction on the chain, stands beside the id, and is compared over all payments, under a lock on it. It is unique for a
+   transaction and not for the money in it, for one transaction can pay several times. So several receipts of one transaction are
+   credit each, as long as Ping names them. A new one whose transaction is credit already, under an id that Ping names no more, in
+   whichever payment, may be the same money: it waits for a person. **Wrong money**, which pays for nothing, and a receipt of the
+   same transaction may be the same money too: the receipt counts, and the wrong money goes back only if nothing else of that
+   transaction is credit, was sent back or closed, or waits. It is no credit by itself, even when it is exactly the price, and a
+   person sends it back once its payer is clear. Every value that we do not know is a "no" with an alarm. A payer who is still
+   checked is shown as "being checked" and read again, with an alarm after two days. One who is `restricted`: an alarm, no
+   credit, and nothing goes back.
+   **A test payment, for which nobody was charged, is credit only where an installation says that it is one for tests**
+   (`IOGRID_PING_SIMULATED`, off unless set; the start is refused when the chain is the main one). The entry of the ledger, the page
+   of the customer and the one of the operator say that it was one. Elsewhere it waits for a person, with an alarm.
+6. Then we answer `204`. Ping or the database away: `503`, and Ping sends it again. A payment that is still open when its time is
+   over is read by its id right then and once more a quarter of an hour later. After that we ask no more: money that still comes
+   stands on Ping's list, and a late receipt is credit like any other. **A payment that its buyer has approved, and Ping does not
+   know yet what became of it, is "being checked" and never "expired"**, for who orders again would pay twice. We go on asking,
+   less and less often, and after two days an alarm tells a person. Once a day we read the list of changed payments, page by
+   page, from the end of the last list to two minutes ago, and apply rule 5. The list ends only where Ping says so, not at a page
+   that is short or empty, and the end moves on only past what could be read. A list that is two days old is an alarm. All
+   replicas together make at most ten calls a second to one shop, one after another through its row in the database, and when Ping
+   says that there were too many, all of them wait as long as it says; orders wait by themselves, for the others end them.
+7. Everything that arrived and is no credit stands on the operator's page with an alarm, until a person ends it, once, also when
+   two press at the same moment: **book** it into a workspace, which the reference names (a receipt whose order we do not know,
+   or of another number of units; the entry is a `topup` with the receipt's id, outside the limits of grants), or **close** it, and
+   say whether the money goes back. One of another price is never booked. The page refuses to send back what is not clear, and what
+   shares its transaction with an entry that was handled or a receipt that waits. The sending itself is done by hand. **Transfers
+   below the price** cost a sender next to nothing, so they are counted: one line per buyer and day with their number and sum. The
+   page comes in parts, the first entry of every buyer before the second one of any, so nobody can hide the money of another. A
+   transfer that nobody reports to us lies in our wallet: such a buyer writes to us with its signature, and the runbook says how it
+   is found and sent back.
+   **What a person wrote down and what Ping names** is one transaction once: the page refuses to write down what came through
+   Ping; an entry that still waits when Ping names its transaction ends by itself; and when a person had booked it, sent it back
+   or closed it before, what Ping names waits for a person.
+8. **What is credit stays credit.** A receipt that was clear is money that arrived. When Ping later says something else about it,
+   does not name it any more, or does not know the payment, an alarm tells a person and nothing is taken back; an id that was
+   handled is never handled again. One exception: what Ping has given back **to the buyer** is taken back, by an entry of its own
+   (`takeback`), for nobody keeps the money and the credit. The first entry is never changed. When it is spent already, the
+   balance goes below zero and new builds wait until it is filled up, also with an alarm. When giving back turns out to have
+   failed, nothing is added by itself, and each change is an alarm, for somebody may have given a grant in between.
+   **When Ping does not know orders of ours any more**, each of them can be repeated with the same key and the same body, which we
+   keep, and brings a payment back; the runbook has one command for all of them. Money that is credit may then have another number:
+   the credit stays, nothing goes back, and a person ends the entry. *Rejected:* to take credit back a day after its payment is
+   gone. The usual reasons for that, a lost record or a wrong key, are no fault of the buyer.
+9. **Each payment keeps the shop at Ping where it was opened**, an address and a wallet, and is asked for there until it has
+   ended. Settings that name another shop while payments are open: an alarm, and the old ones stay readable with files of their own.
+
+**Patterns.** Across the two systems no common commit: an order that is repeated until it is known (reservation, at least once with a
+key), an event that is only a sign, and a reconciliation once a day for what no event told us. Credit is effectively once, by the
+unique key of the entry. In CAP terms consistency: without the ledger nothing is credited, and Ping sends its event again.
+`B:internal/ping` is the anti-corruption layer: the ledger knows receipts and orders of ours, and no message of Ping.
+
+**The balance** on the customer's page: tokens now, what is held for what runs, and the 50 newest lines of what came in and went
+out, in plain words. It warns when less is left than a build of an hour holds. Every member may look, an owner or admin buys.
+
+**A Ping wallet of his own**, to keep the tokens there and pay from there, comes later and in a record of its own. Its place is here, in
+the ledger: money that comes from such a wallet is a line like the others, once per transaction, and reserve, close and refund stay
+as they are, for a build must be sure of its credit before it starts. Until then the balance at ioGrid is the only place, and the
+page offers nothing else.
+
+The connection is five things: `IOGRID_PING_URL`, `IOGRID_PING_WALLET`, `WEB_BASE_URL` to come back to, and two mounted files,
+`token` and `events`. The files and what stands in them are read at each use and once a minute, so a key is replaced without a
+restart, and two event secrets count while one is replaced. Without address and wallet this installation is not connected: nothing
+is sold, the page of the customer shows nothing about it, and grants go on. That is a missing connection and no switch. **With both
+of them, and a file that is missing or wrong, the connection is broken:** nothing is sold either, the page says so, and there is an
+alarm every day until it is whole again, and one more as long as a payment is open that we cannot ask about. A setting of a wrong
+form stops the start.
+
+ASSUMED: test credit is not paid back in dollars. The wallet that receives cannot mint, and its key lies in no service.
 
 ### 8. Who may call, what people see, restore
 
@@ -181,7 +288,7 @@ changes them every week makes wrong; a service that hands them out, which all ot
 | Call | Only from |
 |---|---|
 | reserve, close, "is the hold good" at `billing-svc`, until piece 5 the end of a build there; an iOS build at `workloads-svc` | `build-gateway` |
-| grant, refund, freeze, top-up, balance, making and revoking keys at `billing-svc` | `gateway-bff` |
+| grant, takeback, money from our wallet, refund, freeze, top-up, balance, making and revoking keys at `billing-svc` | `gateway-bff` |
 | a user id in a header, at `gateway-bff` and at `identity-svc`, which knows who is owner or admin | the website, never with the role `ADMIN`; the admin site; at `identity-svc` also `gateway-bff` |
 | whether a mail with a sign-in link may leave, at `identity-svc` | the website and the admin site |
 | status, job and files of a build at `build-gateway` (today a static token) | `workloads-svc` |
@@ -191,8 +298,9 @@ changes them every week makes wrong; a service that hands them out, which all ot
 - The pod of `billing-svc` holds no key that can pay. The workspace always comes from the checked key or login. Before real
   money the website shows the user's own signed login instead of a user id.
 - **What people see.** API: the price of a build, reserved, charged, minutes; `GET /v1/builds/credit`: the balance, less each
-  started minute of what runs. Website: balance and history, with the id,
-  minutes and charge of each build; the tool shows the rest. Operator: balances, old holds, grant, refund, freeze.
+  started minute of what runs. Website: the same number, which goes down while a build or a phone runs, and history, with the
+  id, minutes and charge of each build; the tool shows the rest. Operator: balances, old holds, grant, takeback, money from
+  our wallet, refund, freeze.
 - **Every day** `billing-svc` compares entries with balances, and `reserved` with the open holds; a difference is an alarm.
 - **An alarm** is a row at the top of the operator's page until somebody closes it, and a mail to the operators' address
   (setting). The daily report is the same mail. A line in the log is no alarm: nobody reads it.
@@ -201,7 +309,8 @@ changes them every week makes wrong; a service that hands them out, which all ot
   keeps `build-gateway` stopped and revokes the keys with `may_order_builds` (a revoked one would live again; builds that
   waited then end free), **never another key**: the accounts of VPN phones are rows of the same table, and a revoked one can
   never register again (READ `B:internal/server/api_keys.go:330-376`, `B:internal/store/store.go:746-756`). He freezes and
-  grants again by hand, starts it, and tells the teams. Payments of the lost time raise the alarm of section 7.
+  grants again by hand, starts it, and tells the teams. Money of the lost time is written down again, after a look at what has
+  left our wallet since then.
 
 ## Before payouts are switched on: a record of its own
 
@@ -230,19 +339,20 @@ status `awaiting_credit`.
 
 ## Work, one pull request each, released in this order
 
-Pieces 1 and 4 are done, 2 and 5 are built, and what the others need of ADR 0003 is on `main`. After 7 a team pays with test credit; 8
-waits for Ping. `billing-svc` is released before `build-gateway`. No switch makes builds free. **F** = fault test.
+Pieces 1 and 4 are done, 2, 5 and 8 are built, and what the others need of ADR 0003 is on `main`. After 7 a team pays with test
+credit; the customer's part of 8 works once an installation has a key of Ping. `billing-svc` is released before
+`build-gateway`. No switch makes builds free. **F** = fault test.
 
 | | What, and files | Test |
 |---|---|---|
-| 1 | **Merged, #879. Close what can pay out, and the second door.** Gone from `B:`: `/v1/payouts/*`, `/v1/solana/*`, `/v1/devnet/faucet`, the daily loop, `internal/solana`, `cmd/settlement-worker` with its cron, store, Deployment and lines in the Dockerfile, the mounted key and every use of its Secret; `/v1/grid/balance` answers `503` until 7, as today without a mint. Stays: `/v1/grid/build-end` until 5 (nobody pays from its rows), `session-end` (a record), subscriptions, Stripe webhook, off-ramp and tax (they pay nothing out), the Connect services. **Also stays, untouched:** the test chain (`infra/k8s/base/solana-validator`) with its Job, `gitops/`, and the Secret itself, perhaps the only copy of a key that mints test GRID. Network policy. Also `infra/k8s/{base,overlays}`, the chart, `scripts/*reroll*`, `docs/RUNBOOKS.md`. Second door: `gateway-bff` handler, `internal/server/guard.go` of `workloads-svc`, the website's workloads form and its iOS page, `docs/operator/public-api.md` | an iOS build at `/customer/workloads`, or at `workloads-svc` without the proof of `build-gateway`, is refused and reaches no Mac; a removed route: `404`; no manifest of a service names the Secret or the worker. **Done only when applied to the running system and seen there**: a merge does not do that (READ `infra/k8s/base/billing-svc/configmap.yaml:41-43`) |
+| 1 | **Merged, #879. Close what can pay out, and the second door.** Gone from `B:`: `/v1/payouts/*`, `/v1/solana/*`, `/v1/devnet/faucet`, the daily loop, `internal/solana`, `cmd/settlement-worker` with its cron, store, Deployment and lines in the Dockerfile, the mounted key and every use of its Secret; `/v1/grid/balance` stays until 8, whose balance takes its place. Stays: `/v1/grid/build-end` until 5 (nobody pays from its rows), `session-end` (a record), subscriptions, Stripe webhook, off-ramp and tax (they pay nothing out), the Connect services. **Also stays, untouched:** the test chain (`infra/k8s/base/solana-validator`) with its Job, `gitops/`, and the Secret itself, perhaps the only copy of a key that mints test GRID. Network policy. Also `infra/k8s/{base,overlays}`, the chart, `scripts/*reroll*`, `docs/RUNBOOKS.md`. Second door: `gateway-bff` handler, `internal/server/guard.go` of `workloads-svc`, the website's workloads form and its iOS page, `docs/operator/public-api.md` | an iOS build at `/customer/workloads`, or at `workloads-svc` without the proof of `build-gateway`, is refused and reaches no Mac; a removed route: `404`; no manifest of a service names the Secret or the worker. **Done only when applied to the running system and seen there**: a merge does not do that (READ `infra/k8s/base/billing-svc/configmap.yaml:41-43`) |
 | 2 | **Built. Services show who they are.** New `coordinator/shared/workload`; the website, the admin site, `gateway-bff`, `build-gateway`, `workloads-svc` and the transparency job send the token; receivers check and count, and refuse nobody | a call without it works and is counted. **F** keys unreadable: counted, calls go on; the API server away: the old keys count for an hour, as `stale` |
 | 3 | **Only known callers** (table in 8), once `scripts/workload-calls.py` has ended with 0: in one day each caller has shown itself to each of its receivers, and nothing else was counted. That no bad call was counted is not enough, for a caller may have been silent. `stale` is let in. A receiver is ready only when it has read the keys, and never when its `IOGRID_WORKLOAD_ACCOUNTS` gives two callers one account: it takes that account for neither, so both would be refused. A rollout then stops at its first new pod, and the old ones go on. A call between these services that is not in the table yet gets its row first. The static token between `build-gateway` and `workloads-svc` goes | wrong audience, account or issuer, expired: refused; a caller or a role that the table does not list: refused; a new pod refuses no good call; two callers with one account: the new pod never gets ready, the old one answers. **F** keys unreadable: refused, not open |
 | 4 | **Done. Ledger and holds.** Migration, new `B:internal/ledger`: reserve, close, "is the hold good", limits, grant, refund, freeze with a form in `admin/`; the alarms, on its first page and by mail | 50 at once for credit of 10: exactly 10; close twice, before reserve, with other numbers; a late reserve after a "no"; refund twice, and on an open hold; one grant sent twice, and with another amount; USD refused by the database; random steps keep every sum. An alarm stays until it is closed, also when no mail can be sent. **F** killed before and after the commit, then repeated: one entry |
 | 5 | **Built. The saga**, still with the keys from the settings. `G:internal/builds`, `G:internal/store`, new `G:internal/credit`; `gridsettle`, the wallet lookups and `/v1/grid/build-end` go. The usage event keeps the minutes only, without the Mac's id and without a cost: today the owner's page adds it up as "Pending payout" (READ `B:internal/store/earnings.go:138-187`) and the usage page shows it as "Cost". The usage page shows minutes, the charge stands on the billing page | each row of the tables in 4 and 5, among them slow results, a lost connection, a Mac silent just before its time is over, a Mac that never begins; frozen while it waits: never handed out; after a charged build the page of the Mac's owner is unchanged. **F** `billing-svc` stopped at submission, hand-over and end; `build-gateway` killed after each step |
 | 6 | **Customers' keys work for builds**, with the mark and the limits per key. Migration, `proto/iogrid/billing/v1/api_keys.proto`, `B:internal/server/api_keys.go` (mark, id and maker of the key are missing), `gateway-bff` (owner or admin for the mark), `web/src/app/customer/api-keys`, `G:internal/auth`, `docs/operator/public-api.md`, the statement for a restore in `docs/RUNBOOKS.md`; keys in settings go | a marked key orders a build; revoked: its waiting builds never start; a key from before the release, a `vpn:` key and the number of a VPN account: `403`; a member without the role: no marked key, but a VPN key as before; the statement revokes marked keys only. **F** `billing-svc` stopped: log and cancelling work, an unknown key gets `503` |
-| 7 | **The customer's side.** `cmd/iogrid`, `.github/actions/ios-build`, the how-to, `web/src/app/customer/billing` (credit in place of the wallet's balance, whose route goes), daily check and report | exit code 126 with a clear text; four jobs with credit for three: the fourth waits and runs; a changed balance raises the alarm |
-| 8 | **Fill up through Ping.** New `B:internal/ping`, its token and secret as mounted files; webhook path in `gateway-bff`, `scripts/check-public-routes.py`, the page, daily comparison | against a stand-in for Ping, for Ping's own test steps make only `simulated` receipts. Wrong signature, old time, other amount, not confirmed by Ping, `simulated`, `restricted`: no credit; `unchecked`, then `clear`: credit once; `unchecked`, then `restricted`: none; twice, late, double: once per receipt, also when two operators book one whose top-up is lost; other `payTo`: cancelled. **F** event never sent: the comparison credits; killed before the commit: Ping's next try credits |
+| 7 | **The customer's side.** `cmd/iogrid`, `.github/actions/ios-build`, the how-to, daily check and report | exit code 126 with a clear text; four jobs with credit for three: the fourth waits and runs; a changed balance raises the alarm |
+| 8 | **Money for credit.** Built. *The operator's part:* migration, `B:internal/ledger/operator.go`, `gateway-bff`, the page in `admin/`: money from our wallet, and credit that is taken back. *Through Ping:* New `B:internal/ping`, its token and secret as mounted files; `B:internal/ledger/topup.go` with the migration; webhook path in `gateway-bff`, `scripts/check-public-routes.py`, the page, the operator's page, daily comparison | *Operator:* one transaction written down by many at once: one entry; booked by twenty at once into two workspaces: once; booked and sent back at the same moment: one of both; no more taken back than was given; below zero no build is accepted; random steps with cut connections: the balance is the sum of the entries. **F** killed before and after the commit, then repeated: once. *Ping,* against a stand-in of our own. Wrong signature, old time, other amount, not confirmed by Ping, a test payment where that is not allowed, a restricted payer: no credit; did not work and paid afterwards: one payment, credit once; back with the id of somebody else's order: nothing is shown and nobody is asked; a payer who is checked, then clear: credit once; checked, then restricted: none; twice, late, double: once per receipt, also when two operators book one whose order is lost; one transaction in two payments at the same moment: once; another wallet: cancelled; an order without an answer, repeated: one payment; a key replaced in between; given back after it was credit and spent: taken back once, below zero, with an alarm; failed and given back again: an alarm for each; approved and long over: never "expired"; corrected, gone or not found after it was credit: it stays, with an alarm; orders that Ping does not know any more: each repeated once, and no credit twice; two replicas and a thousand messages: one pace; thousands of small transfers: one line, and the next buyer's receipt on the first page; another shop while payments are open: both are asked; a file with something else in it: nothing sold, an alarm; random steps with cut connections: the balance is the sum of the entries. **F** event never sent: the comparison credits; killed before the commit: Ping's next try credits |
 
 ## Consequences
 

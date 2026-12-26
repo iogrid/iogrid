@@ -33,14 +33,14 @@ export function PersonaSidebar({
       aria-label={`${title} navigation`}
       // h-full not h-screen — AppShell now puts a top header (h-14) above
       // this aside, so h-screen would overflow the parent flex. Refs #470.
-      className="flex h-full w-56 flex-col border-r border-border bg-card"
+      className="flex flex-col border-b border-border bg-card md:h-full md:w-56 md:border-b-0 md:border-r"
     >
-      <div className="border-b border-border px-5 py-4">
+      <div className="hidden border-b border-border px-5 py-4 md:block">
         <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
           {title}
         </p>
       </div>
-      <ul className="flex flex-1 flex-col gap-1 p-3">
+      <ul className="flex flex-1 flex-wrap gap-1 p-2 md:flex-col md:flex-nowrap md:p-3">
         {items.map((it) => {
           const isActive =
             pathname === it.href ||

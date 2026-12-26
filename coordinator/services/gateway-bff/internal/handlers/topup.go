@@ -1,0 +1,105 @@
+package handlers
+
+import (
+	"bytes"
+	"encoding/json"
+	"io"
+	"net/http"
+
+	"github.com/google/uuid"
+
+	identityv1 "github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/identity/v1"
+	"github.com/iogrid/iogrid/coordinator/services/gateway-bff/internal/auth"
+	"github.com/iogrid/iogrid/coordinator/shared/server"
+)
+
+// PingEvent handles POST /api/v1/webhooks/ping, the address for the messages of Ping, the
+// payment service. Ping has no login here, so the path is public. billing-svc checks the
+// signature on exactly these bytes, and then asks Ping itself.
+func (a *API) PingEvent(w http.ResponseWriter, r *http.Request) {
+	body, err := io.ReadAll(r.Body)
+	if err != nil {
+		writeFailure(w, r, server.BodyStatus(err), "bad_request", err)
+		return
+	}
+	header := http.Header{}
+	for _, name := range []string{"webhook-id", "webhook-timestamp", "webhook-signature"} {
+		header[http.CanonicalHeaderKey(name)] = r.Header.Values(name)
+	}
+	a.askLedger(w, r, http.MethodPost, "/v1/credit/ping/events", header, bytes.NewReader(body))
+}
+
+// Balance handles GET /api/v1/customer/billing/balance?workspace_id=<id>, for every member.
+func (a *API) Balance(w http.ResponseWriter, r *http.Request) {
+	ws, ok := parseUUIDParam(w, r.URL.Query().Get("workspace_id"), "workspace_id")
+	if !ok {
+		return
+	}
+	if _, ok := a.workspaceRole(w, r, ws); !ok {
+		return
+	}
+	a.askLedger(w, r, http.MethodGet, "/v1/credit/accounts/"+ws.String()+"/balance", nil, nil)
+}
+
+// TopUps handles GET /api/v1/customer/billing/topups?workspace_id=<id>: whether tokens can be
+// bought here, and what became of the last top-ups. &returned=<top-up> is the one whose buyer
+// has just come back from Ping: billing-svc asks about it first, if it is one of the workspace.
+// A member who may not buy sees what somebody sees whom nothing is sold.
+func (a *API) TopUps(w http.ResponseWriter, r *http.Request) {
+	ws, ok := parseUUIDParam(w, r.URL.Query().Get("workspace_id"), "workspace_id")
+	if !ok {
+		return
+	}
+	role, ok := a.workspaceRole(w, r, ws)
+	if !ok {
+		return
+	}
+	if !mayBuy(role) {
+		writeJSON(w, http.StatusOK, map[string]any{"sells": false, "broken": false, "topups": []any{}})
+		return
+	}
+	path := "/v1/credit/accounts/" + ws.String() + "/topups"
+	if back := r.URL.Query().Get("returned"); back != "" {
+		id, ok := parseUUIDParam(w, back, "returned")
+		if !ok {
+			return
+		}
+		path += "?returned=" + id.String()
+	}
+	a.askLedger(w, r, http.MethodGet, path, nil, nil)
+}
+
+// BuyTopUp handles POST /api/v1/customer/billing/topups {"id", "workspace_id", "units"}. The
+// page makes the id, so the same press of the button is one payment however often it arrives.
+func (a *API) BuyTopUp(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		ID          uuid.UUID `json:"id"`
+		WorkspaceID uuid.UUID `json:"workspace_id"`
+		Units       int       `json:"units"`
+	}
+	if err := decodeJSON(r, &in); err != nil {
+		writeError(w, http.StatusBadRequest, "bad_request", "id, workspace_id and units are needed")
+		return
+	}
+	role, ok := a.workspaceRole(w, r, in.WorkspaceID)
+	if !ok {
+		return
+	}
+	if !mayBuy(role) {
+		writeError(w, http.StatusForbidden, "owner_or_admin_only", "only an owner or admin of the workspace buys tokens")
+		return
+	}
+	buyer, _ := auth.FromContext(r.Context())
+	body, err := json.Marshal(map[string]any{
+		"id": in.ID, "workspace_id": in.WorkspaceID, "units": in.Units, "by": buyer.UserID().String(),
+	})
+	if err != nil {
+		writeFault(w, r, err)
+		return
+	}
+	a.askLedger(w, r, http.MethodPost, "/v1/credit/topups", nil, bytes.NewReader(body))
+}
+
+func mayBuy(role identityv1.Role) bool {
+	return role == identityv1.Role_ROLE_OWNER || role == identityv1.Role_ROLE_ADMIN
+}

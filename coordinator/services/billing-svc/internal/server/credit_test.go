@@ -10,13 +10,17 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/iogrid/iogrid/coordinator/services/billing-svc/internal/ledger"
+	"github.com/iogrid/iogrid/coordinator/services/billing-svc/internal/ping"
 	"github.com/iogrid/iogrid/coordinator/shared/svcauth"
 )
 
 const (
-	aBuild     = "0123456789abcdef0123456789abcdef"
-	aWorkspace = "22222222-2222-4222-8222-222222222222"
-	aHold      = "/v1/credit/holds/" + aBuild
+	aBuild = "0123456789abcdef0123456789abcdef"
+	// The form of a signature on the chain.
+	aSignature     = "5555555555555555555555555555555555555555555555555555555555555555555555555555555555555555"
+	otherSignature = "4444444444444444444444444444444444444444444444444444444444444444444444444444444444444444"
+	aWorkspace     = "22222222-2222-4222-8222-222222222222"
+	aHold          = "/v1/credit/holds/" + aBuild
 )
 
 // asService calls the routes of the ledger with the token of the services.
@@ -36,7 +40,8 @@ func asService(d *CreditDeps, method, path, body string, header ...string) *http
 // The ledger here has no database, so a call that got past the check would panic.
 func TestTheLedgerAnswersOnlyServices(t *testing.T) {
 	routes := chi.NewRouter()
-	mountCredit(routes, &CreditDeps{}, nil)
+	shop := ping.NewShop(ping.Settings{}, nil, nil)
+	mountCredit(routes, &CreditDeps{Ping: shop}, nil)
 	n := 0
 	if err := chi.Walk(routes, func(method, path string, _ http.Handler, _ ...func(http.Handler) http.Handler) error {
 		n++
@@ -51,7 +56,7 @@ func TestTheLedgerAnswersOnlyServices(t *testing.T) {
 			"from outside":       {"token", []string{svcauth.OutsideHeader, "1"}, http.StatusUnauthorized},
 			"none is configured": {"", nil, http.StatusServiceUnavailable},
 		} {
-			if w := asService(&CreditDeps{ServiceToken: c.token}, method, path, "{}", c.header...); w.Code != c.want {
+			if w := asService(&CreditDeps{ServiceToken: c.token, Ping: shop}, method, path, "{}", c.header...); w.Code != c.want {
 				t.Errorf("%s %s, %s: %d, want %d", method, path, name, w.Code, c.want)
 			}
 		}
@@ -59,14 +64,14 @@ func TestTheLedgerAnswersOnlyServices(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if n != 19 {
-		t.Errorf("%d routes were tried, want 19", n)
+	if n != 31 {
+		t.Errorf("%d routes were tried, want 31", n)
 	}
 }
 
 // The database refuses some of these texts and a mail server others, however often they come.
 func TestTheLedgerTakesOnlyPlainTexts(t *testing.T) {
-	d := &CreditDeps{ServiceToken: "token", Ledger: ledger.New(nil, ledger.Limits{})}
+	d := &CreditDeps{ServiceToken: "token", Ledger: ledger.New(nil, ledger.Limits{}), Ping: ping.NewShop(ping.Settings{}, nil, nil)}
 	const ws = `"workspace_id":"` + aWorkspace + `"`
 	for _, c := range []struct {
 		path, body string // %s: the text
@@ -83,6 +88,15 @@ func TestTheLedgerTakesOnlyPlainTexts(t *testing.T) {
 		{"/v1/alarms", `{"kind":"x","reference":"%s","text":"x"}`, 200},
 		{"/v1/alarms", `{"kind":"x","reference":"x","text":"%s"}`, 2000},
 		{"/v1/alarms/7/close", `{"by":"%s"}`, 200},
+		{"/v1/credit/money", `{"transaction":"` + aSignature + `","amount":"1","by":"%s","reason":"x"}`, 200},
+		{"/v1/credit/money", `{"transaction":"` + aSignature + `","amount":"1","by":"x","reason":"%s"}`, 2000},
+		{"/v1/credit/money/7/book", `{` + ws + `,"by":"x","reason":"%s"}`, 2000},
+		{"/v1/credit/money/7/close", `{"sent_back":true,"by":"x","reason":"%s"}`, 2000},
+		{"/v1/credit/takebacks", `{"id":"` + aWorkspace + `",` + ws + `,"amount":"1","by":"x","reason":"%s"}`, 2000},
+		{"/v1/credit/topups", `{"id":"` + aWorkspace + `",` + ws + `,"units":1,"by":"%s"}`, 200},
+		{"/v1/credit/receipts/7/book", `{` + ws + `,"by":"%s","reason":"x"}`, 200},
+		{"/v1/credit/receipts/7/book", `{` + ws + `,"by":"x","reason":"%s"}`, 2000},
+		{"/v1/credit/receipts/7/close", `{"sent_back":true,"transfers":1,"by":"x","reason":"%s"}`, 2000},
 	} {
 		for name, text := range map[string]string{
 			"a NUL": `a\u0000b`, "a new line": `a\nb`, "only spaces": "  ", "too long": strings.Repeat("ä", c.longest+1),
@@ -95,7 +109,7 @@ func TestTheLedgerTakesOnlyPlainTexts(t *testing.T) {
 }
 
 func TestTheLedgerRefusesHalfARequest(t *testing.T) {
-	d := &CreditDeps{ServiceToken: "token", Ledger: ledger.New(nil, ledger.Limits{})}
+	d := &CreditDeps{ServiceToken: "token", Ledger: ledger.New(nil, ledger.Limits{}), Ping: ping.NewShop(ping.Settings{}, nil, nil)}
 	const ws, id = `"workspace_id":"` + aWorkspace + `"`, `"id":"` + aWorkspace + `"`
 	const run = `"started_at":"2026-12-24T10:00:00Z","finished_at":"2026-12-24T10:05:00Z","provider_id":"` + aWorkspace + `"`
 	for _, c := range []struct{ path, body string }{
@@ -145,6 +159,32 @@ func TestTheLedgerRefusesHalfARequest(t *testing.T) {
 		{"/v1/alarms", `{"kind":"x","reference":"x"}`},
 		{"/v1/alarms/x/close", `{"by":"x"}`},
 		{"/v1/alarms/7/close", `{}`},
+		{"/v1/credit/money", `{"amount":"1","by":"x","reason":"x"}`},
+		{"/v1/credit/money", `{"transaction":"` + aSignature[1:] + `0","amount":"1","by":"x","reason":"x"}`},
+		{"/v1/credit/money", `{"transaction":" ` + aSignature + `","amount":"1","by":"x","reason":"x"}`},
+		{"/v1/credit/money", `{"transaction":"` + aSignature + `5","amount":"1","by":"x","reason":"x"}`},
+		{"/v1/credit/money", `{"transaction":"` + aSignature + `","by":"x","reason":"x"}`},
+		{"/v1/credit/money", `{"transaction":"` + aSignature + `","amount":"-1","by":"x","reason":"x"}`},
+		{"/v1/credit/money", `{"transaction":"` + aSignature + `","amount":"1","sender":"somebody","by":"x","reason":"x"}`},
+		{"/v1/credit/money", `{"transaction":"` + aSignature + `","amount":"1","by":"x"}`},
+		{"/v1/credit/money/x/book", `{` + ws + `,"by":"x","reason":"x"}`},
+		{"/v1/credit/money/7/book", `{"by":"x","reason":"x"}`},
+		{"/v1/credit/money/7/book", `{` + ws + `,"by":"x"}`},
+		{"/v1/credit/money/7/close", `{"by":"x","reason":"x"}`},
+		{"/v1/credit/money/7/close", `{"sent_back":true,"by":"x"}`},
+		{"/v1/credit/takebacks", `{` + id + `,` + ws + `,"amount":"0","by":"x","reason":"x"}`},
+		{"/v1/credit/takebacks", `{` + id + `,"amount":"1","by":"x","reason":"x"}`},
+		{"/v1/credit/takebacks", `{` + ws + `,"amount":"1","by":"x","reason":"x"}`},
+		{"/v1/credit/topups", `{` + id + `,` + ws + `,"units":10.5,"by":"x"}`},
+		{"/v1/credit/topups", `{` + id + `,` + ws + `,"units":10}`},
+		{"/v1/credit/topups", `{` + id + `,"units":10,"by":"x"}`},
+		{"/v1/credit/topups", `{` + ws + `,"units":10,"by":"x"}`},
+		{"/v1/credit/receipts/x/book", `{` + ws + `,"by":"x","reason":"x"}`},
+		{"/v1/credit/receipts/7/book", `{"by":"x","reason":"x"}`},
+		{"/v1/credit/receipts/7/book", `{` + ws + `,"by":"x"}`},
+		{"/v1/credit/receipts/7/close", `{"transfers":1,"by":"x","reason":"x"}`},
+		{"/v1/credit/receipts/7/close", `{"transfers":1,"sent_back":true,"by":"x"}`},
+		{"/v1/credit/receipts/7/close", `{"sent_back":true,"by":"x","reason":"x"}`},
 	} {
 		if w := asService(d, http.MethodPost, c.path, c.body); w.Code != http.StatusBadRequest {
 			t.Errorf("%s %s: %d %s", c.path, c.body, w.Code, w.Body)

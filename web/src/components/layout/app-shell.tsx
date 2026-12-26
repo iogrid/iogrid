@@ -23,6 +23,9 @@ export type { ConsumerPersona };
  * Founder picked Option A (#470): persona switch in the header
  * dropdown, single left pane for section sub-nav. Pattern: Linear
  * workspace switcher / Vercel project switcher.
+ *
+ * On a phone the sub-nav stands above the content, which has the
+ * whole width.
  */
 export function AppShell({
   persona,
@@ -52,7 +55,7 @@ export function AppShell({
           <ThemeToggle />
         </div>
       </header>
-      <div className="flex flex-1 overflow-hidden">
+      <div className="flex flex-1 flex-col overflow-hidden md:flex-row">
         <PersonaSidebar title={title} items={items} />
         <main className="flex-1 overflow-y-auto">{children}</main>
       </div>

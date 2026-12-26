@@ -10,7 +10,7 @@ This document is the **canonical procedural catalog**. Each section is a self-co
 
 ## 1. $GRID: nothing pays out
 
-Nothing pays out tokens or money until somebody switches on what [section 10](#10-paying-the-owners-of-macs) describes: `payout-svc`, which sends the owners of Macs what they earned, with a key of its own in the Secret `payout-svc-key`. No other service holds a key that could. `billing-svc` has no payout route, no daily loop and no `settlement-worker` any more. `GET /v1/grid/balance` always answers `503`, and the website shows "Balance temporarily unavailable".
+Nothing pays out tokens or money until somebody switches on what [section 10](#10-paying-the-owners-of-macs) describes: `payout-svc`, which sends the owners of Macs what they earned, with a key of its own in the Secret `payout-svc-key`. No other service holds a key that could. `billing-svc` has no payout route, no daily loop and no `settlement-worker` any more. `GET /v1/grid/balance` is gone: what the website shows is the balance of the workspace in our own ledger.
 
 What is still there:
 
@@ -58,7 +58,7 @@ python3 scripts/check-public-routes.py /dev/shm/live.yaml
 # The routes.
 kubectl -n iogrid port-forward deploy/billing-svc 18080:8080 &
 curl -s -o /dev/null -w '%{http_code}\n' localhost:18080/v1/solana/wallet    # 404
-curl -s -o /dev/null -w '%{http_code}\n' localhost:18080/v1/grid/balance     # 503
+curl -s -o /dev/null -w '%{http_code}\n' localhost:18080/v1/grid/balance     # 404
 
 # Who gets in: section 6, steps 2 and 3, with billing-svc.
 
@@ -470,8 +470,13 @@ The cure is a **canonical name per logical config item**, documented here, and a
 | Public address of the builds | `IOGRID_BUILD_URL` | `web`: where the page `/demo` starts a demo and connects to, and where `/install/b` and `/install/i` ask about their link; the only other address that the content policy of these pages allows | Default `https://build.iogrid.org`. The address of the website has to be in `DEMO_GATEWAY_ORIGINS` and `BUILD_GATEWAY_DEMO_PAGE_URL` (7.6). |
 | Public address of the proxy | `PROXY_ENDPOINT` | `web`: host and port in the commands of `/proxy`; `gateway-bff`: the same in the answer to a new customer | Default `proxy.iogrid.org:443`. Empty: this installation has no proxy, and the page says so. |
 | providers-svc base URL (server-side dial) | `IOGRID_PROVIDERS_RPC_URL` | `admin`: `/api/v1/providers/list` only | Default in-cluster value: `http://providers-svc.iogrid.svc.cluster.local:8080`. |
-| Limits of the credit for iOS builds | `IOGRID_CREDIT_MINUTES_PER_DAY`, `IOGRID_CREDIT_OPEN_BUILDS`, `IOGRID_CREDIT_BUILDS_PER_HOUR`, `IOGRID_CREDIT_WORKSPACE_OPEN_BUILDS`, `IOGRID_CREDIT_GRANT_MAX`, `IOGRID_CREDIT_GRANTS_PER_DAY` | `billing-svc` | [Section 8](#8-credit-for-ios-builds-and-alarms). The defaults are the values of `infra/k8s/base/billing-svc/configmap.yaml`. |
+| Limits of the credit for iOS builds | `IOGRID_CREDIT_MINUTES_PER_DAY`, `IOGRID_CREDIT_OPEN_BUILDS`, `IOGRID_CREDIT_BUILDS_PER_HOUR`, `IOGRID_CREDIT_WORKSPACE_OPEN_BUILDS`, `IOGRID_CREDIT_GRANT_MAX`, `IOGRID_CREDIT_GRANTS_PER_DAY`, `IOGRID_CREDIT_BOOKED_PER_DAY` | `billing-svc` | [Section 8](#8-credit-for-ios-builds-and-alarms). The defaults are the values of `infra/k8s/base/billing-svc/configmap.yaml`. |
+| Our token and our wallet on the chain | `GRID_TOKEN_MINT_ADDRESS`, `IOGRID_GRID_WALLET`, `SOLANA_RPC_URL` | `billing-svc` | With the first two, what an operator writes down is checked against the chain ([section 8.1](#81-money-that-came-to-our-wallet)). Neither: it is not. Only one, or a wrong one: it is not either, and the log says so at the start. The third is the node, by default the public one of the test network; `billing-svc` may leave the cluster only on port 443. |
 | Address of the operators for alarms | `IOGRID_ALARM_MAIL_TO` | `billing-svc` | Empty: no mail, the alarm stands on the first page of `admin` alone. |
+| Address of Ping, the payment service | `IOGRID_PING_URL` | `billing-svc` | Empty: tokens cannot be bought here ([section 8.2](#82-buying-credit-through-ping)). |
+| Wallet that receives what is paid through Ping | `IOGRID_PING_WALLET` | `billing-svc` | Its public address. A payment to any other one is cancelled. |
+| Whether a test payment through Ping gives tokens | `IOGRID_PING_SIMULATED` | `billing-svc` | `true` on the test network only, anything else is no. `billing-svc` does not start with it and a main network in `SOLANA_RPC_URL`. |
+| Folder with the two files of Ping, `token` and `events` | `IOGRID_PING_DIR` | `billing-svc` | Default `/var/run/secrets/iogrid-ping`, from the Secret `iogrid-ping`. Only ever files, read at each use: they have no `X_FILE`. |
 | Folder with the tokens that show who this service is, one file per receiver, named like it | `IOGRID_WORKLOAD_DIR` | `web`, `admin`, `gateway-bff`, `build-gateway`, `workloads-svc`, antiabuse-svc transparency-report | Default `/var/run/secrets/iogrid-workload`. No secret to seal: a projected volume of the pod ([section 6.1](#61-which-service-calls)). Read for every call. Without a file the call goes on without, and one line an hour says so. |
 | Service accounts that are not called like their service | `IOGRID_WORKLOAD_ACCOUNTS` | the five that check who calls: `billing-svc`, `identity-svc`, `gateway-bff`, `build-gateway`, `workloads-svc` | `web=shop-web admin=shop-admin`, all in the namespace of the receiver. Not needed with `infra/k8s`; the chart fills it in. |
 | Folder with the pod's own account | `IOGRID_KUBERNETES_DIR` | the same five | Default `/var/run/secrets/kubernetes.io/serviceaccount`, where Kubernetes puts `ca.crt`, `token` and `namespace`. |
@@ -514,6 +519,7 @@ Every secret can come from a mounted file instead of an environment variable. Th
 |---|---|
 | `password` in `DATABASE_BINDING_DIR` | Yes: every new connection reads it. Open connections stay open. |
 | `NATS_CREDENTIALS_FILE` with a credentials file | Yes: every new connection reads it, and a refused one is tried again until the file has arrived. |
+| The two files of Ping | Yes: read at each use. |
 | Everything else, also a NATS password, the Valkey password and the other files of the database folder | No: read once at the start. Restart the workload. |
 
 ### The database and the mail server of web and admin
@@ -1183,7 +1189,10 @@ A workspace pays its iOS builds from a balance in test GRID ([ADR 0004](./adr/00
 | Give credit | Workspace, amount in GRID, reason. At most 1,000 at once and 10,000 in 24 hours for all workspaces. After a lost connection press the button again: the form books once |
 | Give the charge of a build back | The 32 characters of the build, and a reason. The whole charge, once. On a hold that is still open it ends the hold, and the build costs nothing |
 | Stop a workspace | Freeze, with a reason: no build of it is accepted or handed to a Mac. A build that runs goes on and is charged; a phone in the browser ends within about 5 minutes and is charged for what it ran. Unfreeze on the same form. Who did it and why stays, as entries of 0 in `credit_entry` |
+| Take credit back | Workspace, amount, reason: after a grant by mistake, for example. At most what the workspace was given, also when it is spent. The balance is below zero then, and no new build is accepted until a grant or money fills it up. After a lost connection press the button again: the form books once |
+| Make credit of money that came to our wallet | [Section 8.1](#81-money-that-came-to-our-wallet) |
 | See what waits | The open holds, the oldest first |
+| Decide about a payment that is no credit | [Section 8.2](#82-buying-credit-through-ping). It stands on top of the page while there is one |
 
 Nothing checks that a workspace exists: a grant to a mistyped id stays there. The form shows the balance that an id has, or that it has none yet.
 
@@ -1195,6 +1204,7 @@ Nothing checks that a workspace exists: a grant to a mistyped id stays there. Th
 | Build … was charged … A later call said something else | The first numbers stay. Compare start and end of the build. When it was charged too much: refund |
 | Build … has held credit … for more than three days | Nobody closed the hold. Look at the build, then end the hold with a refund. A phone may run that long: when `GET /v1/demos` of its owner has it, leave it |
 | The build ended at …, but its hold could not be closed | From `build-gateway`, an hour after the end. It goes on trying every minute. The log says why; when it cannot work, end the hold with a refund |
+| … has booked … from our wallet into workspace …, more than one grant may be | Somebody else than he who booked it looks at the transaction and at the workspace ([section 8.1](#81-money-that-came-to-our-wallet)). When it is wrong: take the credit back |
 | … could not use an event of … and has put it aside | A [dead letter](#9-dead-letters) |
 | … has not stored an event of … | An [event that waits](#9-dead-letters) for more than an hour |
 
@@ -1204,7 +1214,7 @@ Nothing checks that a workspace exists: a grant to a mistyped id stays there. Th
 
 1. `billing-svc`, until all its pods are new. An older one does not know the calls of the new `build-gateway`.
 2. Who orders? `build-gateway` names the workspace of each key at its start, never the key: `kubectl -n iogrid logs deploy/build-gateway | grep 'static api key registered'`. Links to a phone are paid by the workspace of their maker: `SELECT DISTINCT workspace_id FROM build_gateway_demo_links WHERE ended_at IS NULL AND expires_at > now()`. Each must be a UUID, as in `BUILD_GATEWAY_STATIC_WORKSPACE` of `build-gateway-config` and the lines of `BUILD_GATEWAY_STATIC_API_KEYS`.
-3. Credit for each of these workspaces, on `/credit`. 100 GRID are 200 minutes; one build with the default `timeout_secs` needs 30 to start. A phone that runs day and night uses 720 GRID a day.
+3. Credit for each of these workspaces: a grant on `/credit`, or bought ([8.2](#82-buying-credit-through-ping)). 100 GRID are 200 minutes; one build with the default `timeout_secs` needs 30 to start. A phone that runs day and night uses 720 GRID a day.
 4. `demo-gateway`, then `build-gateway` with its `configmap.yaml` and `deployment.yaml`, then `gateway-bff` and the website. Its log must not say `the orders of an api key will all be refused`: the workspace of that key is no UUID (step 2).
 5. The proof, with a key of our own: `curl -H "Authorization: Bearer $KEY" https://build.iogrid.org/v1/builds/credit` shows the balance, a build of a minute takes 0.5 or 1 GRID from it, and `/credit` shows no open hold afterwards.
 
@@ -1241,6 +1251,150 @@ kubectl -n iogrid get secret identity-svc-secrets -o jsonpath='{.data.IOGRID_SER
 ```
 
 **The way back** is the image before: it does not know the new tables, and they stay as they are. Never run the migration backwards on a system with credit, it removes the ledger.
+
+### 8.1 Money that came to our wallet
+
+Somebody has sent test GRID to the wallet of this installation. It becomes credit when an operator says so, on `/credit` of `admin`, once.
+
+1. **Look at the transaction on the chain**, never at a letter alone: everybody can read signatures there. An explorer set to devnet shows it, or `solana confirm -v <signature> --url devnet --output json`: without `--output json` the command names neither token nor amount. It must have succeeded, and among its token balances our wallet must have more than before **of our own token, by its mint address** ([SOLANA-ADDRESSES](./SOLANA-ADDRESSES.md)): everybody can make another one and call it GRID. Note that difference, and the sender.
+2. **Write it down**: signature, amount, sender, what you know. Copy the signature, never type it. When the settings name our token and our wallet, the service asks the chain too. What the chain denies is refused, whatever you say: the transaction has failed, has brought another amount, or nothing of our own token to our wallet. When the chain gives no answer or does not know the transaction, the page asks you to say that you have looked yourself, and the entry shows it: "Confirmed by the chain: no". The chain is then asked once more before the entry is booked. A transaction is taken once, with all that it brought. When somebody was first, the page says what became of it. Write no name and no e-mail address into any field here, nor into a reason: what stands in the ledger can never be removed.
+3. **Decide.** It stands on the page until somebody does, and the page takes one decision, also when two press at the same moment.
+
+| It is | What to do |
+|---|---|
+| for a workspace | Book it there. The workspace must have had credit before: that keeps out a mistyped id. The limits of grants do not count for it, it has one of its own (below) |
+| for nobody whom we know, or not wanted | Close it with "Yes", **then** send it back by hand, once, to the wallet that it came from and never to an address in a letter. When the sender is an exchange, ask the person for a wallet of his own first. After a "No" of the page send nothing: somebody else has decided already |
+| no money for us, for example a trial of our own | Close it with "No" |
+
+**The amount or the signature is wrong and nobody has booked it yet:** close it with "No", then give the right amount as a grant with the right signature in the reason. Once a wrong copy of a signature is written down, the right one is refused too, also when the copy is closed.
+
+**A wrong amount or a wrong workspace was booked:** first look whether somebody has put it right already, for nothing stops a second one: `SELECT created_at, kind, available, who, why FROM credit_entry WHERE workspace_id = '<id>' AND kind IN ('grant', 'topup', 'takeback') ORDER BY id;` Then take the credit back there, and give the right one as a grant, in parts when it is more than one grant may be, both with the signature in the reason. The entry stays as it was, and so does who booked it.
+
+**The limit of what is booked** is 10,000 GRID in 24 hours for all workspaces, `IOGRID_CREDIT_BOOKED_PER_DAY`. That is as much as operators may grant in a day: a stolen login or a slipped digit makes no more credit this way than by grants. When more has really come, raise it, restart `billing-svc`, book, and set it back. A booking above the size of one grant is an alarm as well, and with it a mail.
+
+**Money that came to a wallet that we had before** is unknown to the check, for it asks about the wallet of today. Close it with "No" and give a grant, with the signature in the reason.
+
+**What went back by hand** stands in our own list and nowhere else, with who, when and why. Look there when somebody asks twice: `SELECT transaction, sender, amount, done_at, done_by, done_why FROM credit_money WHERE state = 'sent_back' ORDER BY done_at;` The list says that somebody was about to send it. Only our wallet says that it has left.
+
+**When somebody else may have the key of our wallet**, book nothing that arrives from then on: he can pay in, get credit, and take the money out again. Make a new wallet first.
+
+**With Ping** ([section 8.2](#82-buying-credit-through-ping)) write down only what did not come through Ping. The page refuses a transaction that did. When one that still waits here comes through Ping as well, its entry ends by itself, and the one from Ping goes on.
+
+**After a restore** from a backup the entries since then are gone, and what a person did with them as well. Look at what has left our wallet since the time of the backup before you book or send anything again.
+
+### 8.2 Buying credit through Ping
+
+An owner or admin of a workspace buys tokens on `/customer/billing`: any number from 10 to 1,000 GRID at once, as often as he wants. He pays on the page of Ping, the payment service, and the tokens are in the balance of his workspace ([ADR 0004, section 7](./adr/0004-paying-for-builds.md#7-filling-the-balance)). Nobody has to let him in first, and how he pays is not ours to know.
+
+**The connection** is five things, and one decision.
+
+| What | Where |
+|---|---|
+| Address of Ping | `IOGRID_PING_URL` in the ConfigMap `billing-svc-config`, only https: `https://payments.example.com` |
+| Our wallet, its public address | `IOGRID_PING_WALLET`, the same one that our shop has at Ping |
+| Our website, where the buyer comes back | `WEB_BASE_URL`, only https. Without it, or with a wrong one, nothing is sold |
+| Key for calls to Ping | key `token` of the Secret `iogrid-ping` |
+| Secret that Ping signs its messages with | key `events` of the same Secret |
+| Whether a **test payment**, which nobody was charged for, gives tokens | `IOGRID_PING_SIMULATED` in the ConfigMap. `true` only on the test network: the entry in the ledger is then marked as test credit that nobody paid. Anything else is no, and a test payment waits on `/credit` instead. `billing-svc` does not start with `true` and a main network in `SOLANA_RPC_URL` |
+
+Without address or wallet nothing is sold, the page of the customer shows nothing about it, and operators give credit as before. With both, and one of the others missing or wrong, nothing is sold either, and the page says that we know about it. `billing-svc` looks once a minute, also at what stands in the two files. An address or a wallet of a wrong form stops the start, and the pod before it goes on.
+
+Tell Ping where its messages go, `https://<our API>/api/v1/webhooks/ping`, and the host of `WEB_BASE_URL`.
+
+**Order of a roll-out.** All from one release: `billing-svc` first, then `gateway-bff`, then `web` and `admin`. Then the Secret, the ConfigMap, and the Deployment with the volume. `billing-svc` reads the ConfigMap at its start only: when nothing else changes, restart it with `kubectl -n iogrid rollout restart deploy/billing-svc`. The network policy already lets it reach public addresses on port 443. When the Secret comes later, no restart is needed: the kubelet brings the files within a minute or two. Until then an alarm says that nobody can buy, and the page of the customers says it too.
+
+```yaml
+  - target: {kind: ConfigMap, name: billing-svc-config}
+    patch: |-
+      - {op: replace, path: /data/IOGRID_PING_URL, value: https://payments.example.com}
+      - {op: replace, path: /data/IOGRID_PING_WALLET, value: <the public address of the wallet>}
+      - {op: replace, path: /data/IOGRID_PING_SIMULATED, value: "true"}   # the test network only
+```
+
+**Is the shop connected?** No key is needed to see it, and none is shown:
+
+```bash
+kubectl -n iogrid logs deploy/billing-svc | grep "connected to Ping" | tail -n 1
+```
+
+- `connected to Ping: tokens can be bought`: `/customer/billing` now has the button "Buy tokens".
+- `not connected to Ping: no tokens can be bought, everything else goes on`: `missing` in the same line names the settings and files that are missing or cannot be used, never what stands in them.
+- `connected to Ping, and it does not answer as it should`: everything is there, but Ping cannot be reached or does not take our key. `error` in the same line has its answer, and when it is a refusal there is an alarm too. It is tried again once a minute.
+
+It is one line at the start and one at each change. For the first of them `billing-svc` asks Ping once what has changed, so a wrong key shows here and not with the first buyer. A key that stops working later shows with the next order, or with the list that is read once a day: the buyer reads that nothing was charged, and an alarm has the reason.
+
+**The proof:** open `/customer/billing` as the owner of a workspace, choose 10 GRID, pay, and come back. The page says that the payment is being confirmed and changes by itself to "10 GRID are in your balance". `/credit` of `admin` shows the same balance.
+
+**The price** of a token is a row: `price` with the unit `grid`, in whole cents: of 8.5 the database makes 9 without a word. A migration changes it. An order keeps the price that it was made with. `most` in the same row is the highest number of GRID in one order, 1,000 today. Agree on a higher one with Ping first: Ping has a highest number of its own, and refuses what is above it. The least, 10, is `MinUnits` in the code.
+
+**Replacing a key.** `token` holds exactly one key: put the new one there while both count, and let Ping drop the old one a few minutes later. `events` may hold two, one per line: write the new one beside the old one first, then let Ping sign with it, then take the old one out. No restart.
+
+**Another wallet or another address** is another shop, with another `token` and `events`. Orders that are open stay at the old shop, and `billing-svc` asks for them there until they have ended, with files of their own:
+
+1. Add the old key and the old secret to the Secret `iogrid-ping` once more, under the names `token-<old wallet>` and `events-<old wallet>`. Nothing changes by that.
+2. Write the new ones to `token` and `events`, and right after it the new settings to the ConfigMap, then restart `billing-svc`. In the minutes between, nothing can be bought and one alarm may rise. Nothing is lost.
+3. An alarm every day says how many payments of the old shop are not finished. Leave the two old files there for a month: money can arrive late. Then take them out.
+
+Only the address is another one, and wallet, key and secret stay: that is the same shop. Right before the restart write the new address to it as well, `UPDATE ping_shop SET address = '<new address>' WHERE address = '<old address>' AND wallet = '<wallet>';`.
+
+**The key of our wallet is lost, or somebody else may have it.** At once:
+
+1. Take `IOGRID_PING_URL` out and restart `billing-svc`: nobody can buy any more.
+2. Take the file `token` away: no payment is read any more, so nothing that still arrives becomes credit. An alarm says every day that open payments cannot be asked about. That is right for now.
+3. Tell Ping. Give nothing and send nothing back for money that came after the loss until it is clear whose it was.
+4. Go on with another wallet, as above. Bring the old key back, as `token-<old wallet>`, only after that. What should not have become credit, take back with "Take credit back".
+
+**Ping does not know our newest orders any more,** for example after a restore there. No credit is lost here and none is given twice. Send the orders since that time once more, each with the same key and the same words; put the time into the command. A few too many do no harm.
+
+```bash
+kubectl -n iogrid exec iogrid-pg-1 -c postgres -- psql -U postgres billing -c "UPDATE topup SET again = true, lost_at = NULL, looked_at = NULL WHERE payment_id <> '' AND asked_at > timestamptz '2026-12-25 02:00+00' - interval '5 minutes'"
+```
+
+`billing-svc` sends up to 600 of them a minute, and removes the mark of each one whose payment is there again: `SELECT count(*) FROM topup WHERE again` goes to 0. One that is refused keeps its mark and is sent again every few minutes; an alarm says why. Money that is credit already can then come once more under another number: it stands on `/credit` with "Money of the same transaction is credit", and the page lets nobody book it or send it back.
+
+**Our own database has gone back to a backup.** The daily list brings the payments since then again: an order that the backup has becomes credit by itself, and one that it does not have stands on `/credit` with "We know no top-up for it". What a person has done since then is gone as well. So before you send money back or give a grant for an entry, look at what has left our wallet since the time of the backup, and ask who worked here.
+
+An old shop is gone for good: compare its open payments with `/credit` by hand, then end the alarms with `UPDATE topup SET lost_at = now() WHERE lost_at IS NULL AND shop = (SELECT number FROM ping_shop WHERE wallet = '<old wallet>' AND address = '<old address>');`
+
+**A payment that is no credit** has an alarm and stands on top of `/credit` with everything that we know about it. The first entry of each workspace comes before the second one of any; "Show more" brings the rest.
+
+| What the page says | What to do |
+|---|---|
+| We know no top-up for it | Expected after a restore. The reference names the workspace: look at it, then book it there |
+| It pays for another number of GRID than the top-up asks for | Compare the two numbers. Book what was paid |
+| It was not paid at the price of the top-up | Ask Ping. Then close it, and give what the buyer should have as a grant with the number of the entry in the reason |
+| It does not pay for the payment | Find the money in our own wallet first and compare amount and sender. Then close it with "Yes" and send it back by hand, once, to where it came from. After a "No" of the page send nothing |
+| … transfers of one buyer in one day | Nothing goes back from this page. When they make up a price, find each of them in our own wallet, leave out what is credit already or was written down by hand, and give the sum as a grant with the number of the entry in the reason. Then close the line; what comes later that day opens a new one |
+| Ping's check of the payer says restricted | No credit, and nothing goes back. Ask Ping |
+| It was given back, as a whole or in part | When a part is left for the buyer, give it as a grant with the number in the reason. Then close it with "No" |
+| Money of the same transaction is credit, or it was sent back or closed before: through Ping, or by hand ([8.1](#81-money-that-came-to-our-wallet)) | One transaction can pay several times, so this is the same money under another number, or other money. Look at the transaction on the chain. Only when it brought more than what is credit, went back or was given already, give the rest as a grant with the number in the reason. Then close this one with "No" |
+| It is a test payment | This installation gives no tokens for those (`IOGRID_PING_SIMULATED`). Close it with "No" |
+| Anything else | Ask Ping, with the number of the payment. Close it when it is clear what it was |
+
+**A buyer writes that he has paid, and neither his page nor `/credit` shows it.** Ask him for the number of the payment or of the transaction, and look for the money in our own wallet, as [8.1](#81-money-that-came-to-our-wallet) says. Write it down there: when it came through Ping, the page says so, go on with that entry. Give no credit because of a letter: everybody can read a transaction on the chain.
+
+| Alarm | What it means, and what to do |
+|---|---|
+| … was credit. Ping has given … of it back to the buyer | The ledger has taken that much back by an entry of its own: nobody takes it back by hand as well. With a balance below zero the workspace gets no new build until it buys tokens or gets a grant |
+| … now Ping counts less of it as given back | Nothing is added by itself. Ask whether the buyer has his money, and give a grant only when he will not get it |
+| … Before that Ping had failed to give it back … | The buyer has his money now. When somebody gave a grant after the alarm before this one, take that grant back with "Take credit back" |
+| … is credit, and Ping says something else about it now; Ping does not name … any more | It stays credit. Ask Ping |
+| Ping does not know payment … any more | Credit that it gave stays. Look whether `token` is the key of this shop: a key of another one gives the same answer. Then see "Ping does not know our newest orders" above |
+| Payments at Ping that are open … and that cannot be asked about | The alarm says what the connection lacks: bring it back. The payments are then read by themselves, and what was paid becomes credit |
+| The settings name another shop at Ping now | See "Another wallet" above. Nothing to do when you have changed it and the old files are there |
+| Ping's payment … names a wallet that is not the one in our settings | It is cancelled, and nobody got its address. Compare `IOGRID_PING_WALLET` with our shop at Ping before anything else |
+| Payment … was paid, and no message of Ping told us in time | The credit is there, but late. Ping has a wrong address for its messages, or `events` is not its secret. The log counts messages that were refused |
+| Ping has checked the payer of … for more than two days | Ask Ping. The credit comes by itself once the payer is clear |
+| Payment … was approved by its buyer, and Ping has not known for two days what became of it | Ask Ping. The buyer reads that his payment is being confirmed. The credit comes by itself, or the payment ends as expired |
+| Nobody can buy tokens, for the connection to Ping lacks … | Bring what it names. The alarm comes again every day until then |
+| The list of changed payments at Ping was last read until … | `billing-svc` could not read it for two days, or one payment on it. The log says why. Nothing is lost: the next good list begins where the last one ended |
+| Something is wrong between us and Ping … | The key, the address or what Ping sends has changed. The alarm has the code of its answer, and its words |
+| Ping did not take an order of ours … | Its words say why. When it is the amount, only that buyer is stopped: he read that nothing was charged, and can try another amount. Else nobody can buy: ask Ping. As soon as it is right the next buyer can pay, nothing has to be done here |
+| … arrived for payment …, which does not pay for it | One alarm for each buyer and day. See the line on the page |
+| Ping names …, which belongs to payment …, in payment … too, or gave back what we have sent back by hand | Ask Ping before anything else is done with it |
+| Ping sent us a message about payment … and does not know it when we ask | Somebody else's secret, or a payment of another shop. No credit came of it |
+
+**The way back** is to take `IOGRID_PING_URL` out and to leave wallet and files: nothing more is sold, the page shows only the orders that are there, and what is open is still asked for and becomes credit. The image before this one works with the new tables, but it does not know what came through Ping: as long as it runs, write no money down. Never run the migration backwards on a system with credit.
 
 ---
 

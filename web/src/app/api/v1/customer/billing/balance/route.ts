@@ -1,10 +1,6 @@
 /**
- * GET /api/v1/customer/billing/balance — same-origin BFF proxy (#632).
- *
- * Returns the calling customer's prepaid $GRID balance + grace-overage
- * arrears for the /customer/billing surface. Backed by gateway-bff
- * GetCustomerBalance, which resolves the bound wallet and reads
- * billing-svc /v1/grid/balance.
+ * GET /api/v1/customer/billing/balance?workspace_id=<id>, passed on to gateway-bff: the
+ * tokens of a workspace, for everybody who belongs to it.
  */
 import { NextRequest } from "next/server";
 
