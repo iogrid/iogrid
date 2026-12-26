@@ -85,7 +85,7 @@ for such words in the answers.
 | `/providers/{id}/register`, `candidates`, `health`, `offline`, `assigned-sessions`, `bound-sessions` | daemon `routing/src/{health,ice,peer_binder}.rs` | that provider |
 | `GET /customers/{id}/sessions`, `POST …/terminate-all` | CLI | that customer |
 | **identity-svc** | | `internal/server/handlers/handlers.go` |
-| `/v1/auth/magic-link/request`, `/complete` | user, from the e-mailed link | open; so many mails an hour for an address, apart from those of the website and of the admin console; single-use token. While ioGrid is closed only an [invited](../RUNBOOKS.md#closed-website) address gets a mail and a session; the answer is the same for all |
+| `/v1/auth/magic-link/request`, `/complete` | user, from the e-mailed link | open; so many mails an hour for an address, apart from those of the website and of the admin console; single-use token. While ioGrid is closed only an [invited](../RUNBOOKS.md#closed-website) address gets a mail and a session; the answer is the same for all, and so many questions an hour from one caller |
 | `/v1/auth/refresh`, `/sign-out` | holder of a refresh token | refresh token in the body; while ioGrid is closed only of an invited address |
 | **gateway-bff** (`/healthz`, `/api/v1/*`, `/status/*`) | web, API users | `/api/v1/*` needs a login; ids and maps in a request: [next section](#gateway-bff-what-a-login-may-reach). `internal/server/anonymous_test.go` lists the exceptions: sign-in, sign-out, `offramp/providers`, `webhooks/offramp` (partner signature). `/healthz`, `/status/*` are open. Only where `BUILDS_OFF` is set, the paths of `build-gateway` answer 403 `builds_off` to everybody |
 

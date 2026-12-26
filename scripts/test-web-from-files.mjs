@@ -356,6 +356,7 @@ async function main() {
     const through = made.link ? await browser(base).open(made.link) : {};
     check("a ready link signs a person in, with the settings and the database of the server", made.code === 0 && through.user?.email === "person@example.org" && through.problem?.endsWith(`to ${site}/provider?tab=1`), `${made.says}; ${through.problem}`);
     check("beside the link it says only until when", /^good once, until 20\S+Z$/.test(made.says), made.says);
+    check("and that is the time that was asked for", Math.abs(Date.parse(made.says.split(" ").at(-1)) - Date.now() - 168 * 3_600_000) < 60_000, made.says);
     for (const [what, args, why] of [
       ["an address that is not invited", ["stranger@example.org", "1", "/customer"], "not invited"],
       ["more than seven days", ["person@example.org", "169", "/customer"], "usage"],

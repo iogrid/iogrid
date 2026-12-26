@@ -43,7 +43,8 @@ ends after 15 minutes at most, and `Refresh` gives no new one.
 stays shut when that one was forgotten.
 
 **The page never says who is invited.** Everybody gets the same answer to the question for
-a link. The decision comes after it, when the mail would leave.
+a link. The decision comes after it, when the mail would leave. Who asks too often is
+refused before it, and that counts the caller alone, whichever address he names.
 
 **A link is used up by a button, not by loading it.** Programs that check mails and show
 previews load every link in them, and before this the first one of them used it up. `GET`
@@ -67,8 +68,10 @@ and the lock is asked, as for any other link. There is no second kind of token.
 
 - `web` needs `identity-svc` for its signed-in pages: without it for more than 5 minutes
   they lead to the sign-in, while ioGrid is closed.
-- An API key and a paired Mac are no session. They go on working after their owner is
-  taken off the list, until they are removed themselves.
+- An API key, a paired Mac, and a link to a phone are no session. They go on working after
+  their owner is taken off the list, until they are removed themselves. The same is true of
+  keys from before the closing.
+- The VPN of the iPhone app has accounts of its own and does not use this sign-in.
 - The console (`admin`) has its own list, `IOGRID_ADMIN_EMAILS`, and is not touched.
 - Whoever is invited again after a removal has her old session back, if it is younger than
   30 days.

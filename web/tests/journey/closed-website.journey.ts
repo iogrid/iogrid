@@ -75,8 +75,10 @@ const signedOut = async (page: Page) => {
   expect(await session(page)).toBeUndefined();
   const own = await page.request.post(`${grid.webUrl}/api/customer/workspaces/init`);
   expect(own.status(), await own.text()).toBe(401);
-  await page.goto(`${grid.webUrl}/customer`);
-  await expect(page).toHaveURL(/\/(account|beta)\?callbackUrl=%2Fcustomer$/);
+  for (const at of ["provider", "onboard", "customer"]) {
+    await page.goto(`${grid.webUrl}/${at}`);
+    await expect(page).toHaveURL(new RegExp(`/(account|beta)\\?callbackUrl=%2F${at}$`));
+  }
 };
 const mailsAfter = (n: number) => grid.mail.mails.slice(n).map((m) => m.to);
 
@@ -163,10 +165,18 @@ test("a ready link signs an agent in, once, with a workspace, whatever has loade
   expect(readFileSync(path.join(tmp, "calls"), "utf8")).toContain("-n iogrid exec deploy/web -c web -- node sign-in-link.cjs");
 
   // A scanner, a preview, and the button of somebody else's website.
-  for (const [method, from] of [["HEAD"], ["GET"], ["GET", "none"], ["POST", "cross-site"], ["POST", "same-site"]]) {
-    const headers: Record<string, string> = from ? { "sec-fetch-site": from } : {};
+  const others: [string, Record<string, string>][] = [
+    ["HEAD", {}],
+    ["GET", {}],
+    ["GET", { "sec-fetch-site": "none" }],
+    ["POST", { "sec-fetch-site": "cross-site" }],
+    ["POST", { "sec-fetch-site": "same-site" }],
+    ["POST", { origin: "https://other.example" }],
+    ["POST", { origin: "null" }],
+  ];
+  for (const [method, headers] of others) {
     const res = await fetch(made.link!, { method, headers, redirect: "manual" });
-    expect(res.status, method).toBe(200);
+    expect(res.status, `${method} ${JSON.stringify(headers)}`).toBe(200);
     expect(res.headers.getSetCookie().join()).not.toContain("session-token");
   }
 
@@ -214,8 +224,17 @@ test("a link leads to no other website, and there is none for a stranger, or int
   const elsewhere = new URL(link!);
   elsewhere.searchParams.set("callbackUrl", "https://other.example/");
   const page = await newPage();
+  // Another address in front of the real one: the page names the person who gets signed in.
+  await page.goto(elsewhere.href.replace("?", `?email=${encodeURIComponent(ANN)}&`));
+  await expect(page.locator("strong")).toHaveText(BEN);
+  const pressed = page.waitForRequest((r) => r.method() === "POST" && r.url() === elsewhere.href);
+  const landed = page.waitForRequest((r) => r.isNavigationRequest() && !r.url().includes("/api/auth/"));
   await openLink(page, elsewhere.href);
   expect(new URL(page.url()).origin).toBe(grid.webUrl);
+  // The button names this website, and the page after it does not get the link.
+  expect(await (await pressed).allHeaders()).toMatchObject({ origin: grid.webUrl, referer: `${grid.webUrl}/` });
+  expect((await (await landed).allHeaders()).referer ?? "").not.toContain("token");
+  expect(await page.evaluate(() => document.referrer)).not.toContain("token");
   expect((await session(page)).email).toBe(BEN);
 
   expect(readyLink(BEN, "1", "/customer", file)).toMatchObject({ code: 1, link });

@@ -20,7 +20,8 @@ import (
 //	{"email":"…", "console":false}
 //	204 make the link, its mail is counted and leaves
 //	202 make the link, and ask after the answer whether its mail leaves
-//	400 when this is not one address, 429 when it has had its mails: make none
+//	400 when this is not one address, 429 when it has had its mails or, while the
+//	installation is closed, the caller has asked too often: make none
 func (a *API) InternalSignInMail(serviceToken string, callers *workload.Receiver) http.HandlerFunc {
 	return aboutMail(serviceToken, callers, func(r *http.Request, about signInMail) (int, error) {
 		caller := server.ClientIP(r.Header, r.RemoteAddr)

@@ -16,7 +16,7 @@ import (
 )
 
 // ErrTooManyMails refuses a mail with a sign-in link. It is the same for every
-// address, so it tells nobody who has an account.
+// address, so it tells nobody who has an account or is invited.
 var ErrTooManyMails = errors.New("too many sign-in links were asked for; please try again in an hour")
 
 // Door is a place where somebody asks for a mail with a sign-in link. Each has
@@ -34,7 +34,8 @@ const (
 
 // CountMail is asked before a link is made. Who asks sees when it refuses, so
 // nothing here depends on whether the address has an account. It refuses only
-// when this very address has had its mails of the hour at this door.
+// when this very address has had its mails of the hour at this door; while the
+// installation is closed, when the caller has asked too often, for whomever.
 //
 // A mail that it has counted leaves, for every address, or comes back with
 // MailFailed. It does not count one when the caller, or the mailbox behind
@@ -45,8 +46,14 @@ func (s *Service) CountMail(ctx context.Context, door Door, email, sourceIP stri
 	if err != nil {
 		return false, err
 	}
-	if door == DoorConsole || s.InvitedOnly {
-		return false, nil // it mails only to its administrators, or to the invited, and nobody is to see to whom
+	if door == DoorConsole {
+		return false, nil // it mails only to its administrators, and nobody is to see to whom
+	}
+	if s.InvitedOnly { // only to the invited, and MailLeaves asks for them
+		if s.reached(ctx, s.perCaller(door, sourceIP)) != "" {
+			return false, ErrTooManyMails
+		}
+		return false, nil
 	}
 	limits := s.beforeTheAnswer(door, email, sourceIP)
 	switch s.reached(ctx, limits...) {
@@ -117,7 +124,8 @@ func (s *Service) afterTheAnswer(door Door, email string) ratelimit.Limit {
 }
 
 // perCaller counts every mail, also those to addresses with an account, or its
-// state would say who has one. Only the others wait for it.
+// state would say who has one. Only the others wait for it; while the installation
+// is closed it counts every question, and everybody waits.
 func (s *Service) perCaller(door Door, sourceIP string) ratelimit.Limit {
 	key := "ml:" + string(door) + ":"
 	if caller := server.Caller(sourceIP); caller != "" {

@@ -9,11 +9,17 @@ export const LINK_PATH = "/api/auth/callback/nodemailer";
  * Whether this request may use the link up: only the button on the page below, or
  * a program that posts by itself. Many read a link before the person does, a mail
  * scanner or the preview of a chat, and they read with GET. A page of somebody
- * else could post a link of its own, to sign the person in as another one.
+ * else could post a link of its own, to sign the person in as another one. A
+ * browser says where a request comes from; one from before 2023 only names the
+ * website, in `Origin`, and a program names none.
  */
 export function mayUseLink(request: Request): boolean {
-  const from = request.headers.get("sec-fetch-site") ?? "none";
-  return request.method === "POST" && ["none", "same-origin"].includes(from);
+  if (request.method !== "POST") return false;
+  const from = request.headers.get("sec-fetch-site");
+  if (from) return from === "none" || from === "same-origin";
+  const origin = request.headers.get("origin");
+  const host = request.headers.get("host");
+  return !origin || origin === `https://${host}` || origin === `http://${host}`;
 }
 
 /**
@@ -23,7 +29,9 @@ export function mayUseLink(request: Request): boolean {
  * link is good either: only the button asks.
  */
 export function linkPage(url: URL): Response {
-  const email = url.searchParams.get("email") ?? "";
+  // Of two addresses in one link NextAuth takes the last. The page must name the same one, or
+  // somebody could be signed in to the account of another person under her own name.
+  const email = url.searchParams.getAll("email").at(-1) ?? "";
   const nonce = randomBytes(18).toString("base64");
   const who = isPlainAddress(email) ? ` as <strong>${escaped(email)}</strong>` : "";
   return new Response(
@@ -65,7 +73,9 @@ addEventListener("pageshow", () => { sent = false; });
         "content-type": "text/html; charset=utf-8",
         "cache-control": "no-store",
         "content-security-policy": `default-src 'none'; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'`,
-        "referrer-policy": "no-referrer",
+        // The button has to name this website, and nobody is to get the link: "no-referrer"
+        // hides the first, and "same-origin" gives the second to the page after it.
+        "referrer-policy": "strict-origin",
         "x-content-type-options": "nosniff",
       },
     },

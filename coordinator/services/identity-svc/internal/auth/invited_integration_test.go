@@ -16,6 +16,7 @@ import (
 
 	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/oauth/google"
 	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/store"
+	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/tokens"
 )
 
 const ann = "ann@example.org"
@@ -242,11 +243,8 @@ func TestClosed_AnotherWayRound(t *testing.T) {
 	if err := p.svc.Store.CreateIdentifier(ctx, nil, &store.Identifier{UserID: owner.ID, Kind: store.KindMagicLink, Email: "second@example.org", Verified: true}); err != nil {
 		t.Fatal(err)
 	}
-	old, err := p.svc.CompleteMagicLink(ctx, p.mailTo(ann), request())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := p.db.Exec(ctx, `UPDATE sessions SET address = '' WHERE user_id = $1`, owner.ID); err != nil {
+	// What the version before writes, which runs beside this one while it is rolled out.
+	if _, err := p.db.Exec(ctx, `INSERT INTO sessions (user_id, refresh_token_hash, expires_at) VALUES ($1, $2, now() + interval '1 day')`, owner.ID, tokens.SHA256Hex("old")); err != nil {
 		t.Fatal(err)
 	}
 
@@ -257,7 +255,7 @@ func TestClosed_AnotherWayRound(t *testing.T) {
 	}
 	p.staysOutside("a session from before", p.refresh(session.RefreshToken))
 	p.staysOutside("a link from before", func() error { _, err := p.svc.CompleteMagicLink(ctx, link, request()); return err })
-	p.staysOutside("a session that names no address", p.refresh(old.RefreshToken))
+	p.staysOutside("a session that names no address", p.refresh("old"))
 	p.staysOutside("an invited address in the profile", p.atWebsite(SignIn{Kind: store.KindMagicLink, Email: "stranger@example.org", WebID: stranger.ID}))
 	p.staysOutside("the id of an invited person", p.atWebsite(SignIn{Kind: store.KindMagicLink, Email: "third@example.org", WebID: owner.ID}))
 	p.staysOutside("the second address of an invited person", p.atWebsite(SignIn{Kind: store.KindMagicLink, Email: "second@example.org"}))
@@ -287,6 +285,7 @@ func TestClosed_Apple(t *testing.T) {
 	if err := with("3", ann)(); err != nil {
 		t.Error(err)
 	}
+	p.staysOutside("a known person whose token has another address now", with("3", "moved@example.org"))
 	p.uninvite(ann)
 	p.staysOutside("a removed person", with("3", ann))
 }

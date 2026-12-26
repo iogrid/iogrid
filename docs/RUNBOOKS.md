@@ -562,8 +562,9 @@ invited remove person@example.org       # her open session at the website ends w
 ```
 
 - **Which address.** The one with which the person signs in, exactly: `name+x@example.org` is another one than `name@example.org`; capitals make no difference. With Google it is the address of the Google account. A wallet alone cannot sign in while ioGrid is closed.
-- **What a removal does not end:** API keys and paired Macs of that person. Revoke them as well.
-- **A person says that no link comes.** The page tells everybody the same. Look at `invited list` first, then at the 3 mails an hour for one address, then at the mail server.
+- **What a removal does not end:** API keys, paired Macs, phones that run, and the links to them (each can start a new phone). A token of the API is good for 15 minutes more. So wait these 15 minutes, then freeze her workspace in the console (Credit), which stops builds, and revoke her keys, in the database of `billing-svc`: `UPDATE api_key SET revoked_at = now() WHERE workspace_id = '…' AND revoked_at IS NULL`.
+- **Who is added again** is signed in again in every browser that was signed in as that address in the last 30 days.
+- **A person says that no link comes.** The page tells everybody the same. Look at `invited list` first, then at the 3 mails an hour for one address, then at the mail server. When she reads that too many links were asked for, it is the 30 questions an hour from one internet address: a [ready link](#closed-website) does not wait for them.
 
 **A ready link**, for a person or a program without a mailbox. It signs in as that address, once, and leads to the page that you name:
 
@@ -572,22 +573,25 @@ invited add agent@agents.example.org
 scripts/sign-in-link.sh agent@agents.example.org 24 /customer ~/link.txt   # good for 24 hours, 168 at most
 ```
 
-The file has mode 600 and the link is not shown. **Until it is used, the link is a login:** hand it over like a password and remove the file. Loading it uses nothing up, only the button on its page does, so it can go through a messenger that shows previews. A program opens it in a browser and presses `Sign in`. A link that went to the wrong person: `invited remove` stops it at once. After the time that it is good for, the address can be added again.
+The file has mode 600 and the link is not shown. **Until it is used, the link is a login:** hand it over like a password and remove the file. Loading it uses nothing up, only the button on its page does, so it can go through a messenger that shows previews. It also means that a link that was only loaded is still good: switch on no access log at the edge that writes the query of `/api/auth/callback/nodemailer`. A program opens it in a browser and presses `Sign in`. A link that went to the wrong person: `invited remove` stops it at once, and signs him out if he has used it. The address can be added again after the time that the link is good for, but only if it was not used: otherwise his browser is signed in again. Then invite another address of the right person, or wait 30 days.
 
 **To close an installation that runs:**
 
-1. Bring the new `identity-svc` and `web`. The reroll does it by itself after the merge, in any order: the website asks for the list, and an empty list or an older `identity-svc` lets in nobody.
-2. Set the switch where it is not set yet. The reroll brings images and no settings:
+1. Set the switch where it is not set yet, before the new images come. The reroll brings images and no settings. An older `identity-svc` takes no notice of it, and the new one is closed from its first second:
    ```bash
    kubectl -n iogrid set env deploy/identity-svc deploy/web IOGRID_PRIVATE_BETA=true
-   kubectl -n iogrid logs deploy/identity-svc | grep 'only the invited'   # it says so when it starts
    ```
-3. `invited add` for each address, then `invited list`. From here on these people can come in with a ready link.
-4. For links by mail, the login at the mail server and the way to it. The policy of `web` is applied as [section 6](#6-network-policies-one-at-a-time) says, with the mail server of the installation:
+2. Bring the new `identity-svc` and `web`. The reroll does it by itself after the merge, in any order: the website asks for the list, and an empty list or an older `identity-svc` lets in nobody. `identity-svc` says that it is closed when it starts:
+   ```bash
+   kubectl -n iogrid logs deploy/identity-svc | grep 'only the invited'
+   ```
+3. API keys from before go on working. 15 minutes after the new `identity-svc` runs look at them, in the database of `billing-svc`: `SELECT id, workspace_id, label, created_at, last_used_at FROM api_key WHERE revoked_at IS NULL AND label <> 'consumer:self-registered'`. Revoke those that belong to nobody whom you invite. The query leaves out the accounts of the iPhone app.
+4. `invited add` for each address, then `invited list`. From here on these people can come in with a ready link.
+5. For links by mail, the login at the mail server and the way to it. The policy of `web` is applied as [section 6](#6-network-policies-one-at-a-time) says, with the mail server of the installation:
    ```bash
    kubectl -n iogrid set env deploy/web --from=secret/iogrid-smtp --keys=EMAIL_SERVER_USER,EMAIL_SERVER_PASSWORD
    ```
-5. Try it. Ask for a link for an address that is not on the list: the page says that a link is on its way, and no mail comes. Make a ready link for one that is, open it, press the button: `/customer` opens.
+6. Try it. Ask for a link for an address that is not on the list: the page says that a link is on its way, and no mail comes. Make a ready link for one that is, open it, press the button: `/customer` opens.
 
 **Way back.** `invited remove` for everybody: nobody signs in, and the public pages go on. If the website itself is broken, revert the merge; an older `identity-svc` works with the new table. **To open ioGrid to everybody** set the variable to `false` in both. The list stays and has no effect then.
 
