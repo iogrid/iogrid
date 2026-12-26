@@ -169,6 +169,13 @@ for processors, memory and traffic. A build takes more than those limits by itse
 stop itself. Whoever wants no builds while he works at the Mac pauses the program or sets
 `ios_runner = "off"`.
 
+**Its owner can switch it off from anywhere, and on only at the Mac.** What he switches off
+under "Your machines" on the website comes with the answer to the next poll (`switch_off`). The
+program writes it into `config.toml` with its number (`last_switch_off`), takes nothing new, lets
+builds end, and starts again. Then it deletes the images and downloads of what is off
+(`give_space_back`), and Tart and Softnet when both are off. `ios_runner = "native"` is never
+changed that way ([ADR 0011](../docs/adr/0011-a-mac-joins-without-the-terminal.md)).
+
 **What the owner of a Mac could still see.** While a build runs, the code, the secrets
 and a signing key are in a VM on the owner's machine. The program does not show them, but
 a determined owner can copy the VM's disk or memory and read them. Nothing on Apple

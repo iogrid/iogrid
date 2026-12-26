@@ -127,8 +127,8 @@ Good to know:
   the numbers in `install.sh` and Addendum 14 of the ADR.
 - **After a yes in the browser** nobody runs the installer again. The service `org.iogrid.tools`
   is root and does nothing until iogridd asks it over its socket; then it runs the part
-  `vm-tools` of the `install.sh` that is in the program. It knows two words, `put` and
-  `put-with-rosetta` ([ADR 0011](../docs/adr/0011-a-mac-joins-without-the-terminal.md)).
+  `vm-tools` of the `install.sh` that is in the program. It knows three words, `put`,
+  `put-with-rosetta` and `remove` ([ADR 0011](../docs/adr/0011-a-mac-joins-without-the-terminal.md)).
 - `iogridd status` says whether the Mac builds, and if not, why: too little space or
   memory, no protection of the network, or an image that is still being made.
 - **`iogridd uninstall`** on a Mac asks for the password and removes its services, the build

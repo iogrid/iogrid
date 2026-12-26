@@ -59,15 +59,35 @@ holds them against each other. A switch exists only for what works: containers a
 internet have a line and no switch. A choice that the owner has made in another way
 (`ios_runner = "native"`) is shown and never changed.
 
-**Only the Mac can switch something on.** The switches come with the secret, so whoever sits
+**On only at the Mac, off from everywhere.** The switches come with the secret, so whoever sits
 at the Mac has set them. No server of ours can switch anything on, and a stolen account
-cannot either. That is why a fresh sign-in is not asked for.
+cannot either. That is why a fresh sign-in is not asked for. Later the owner changes them at
+the Mac with the same page (the icon says "Choose what this Mac does for others"). Switching
+off needs no Mac: "Your machines" shows both, and "Switch off" works on any device. The worst
+that somebody with a stolen account can do is that a Mac does nothing.
 
-**Large parts only after a yes.** The package has the program and the icon. Tart, Softnet and,
-for Android, Apple's Rosetta belong to root, and the program is not root. A third service of
-launchd, `org.iogrid.tools`, runs as root only while the program asks it. It knows two words,
-`put` and `put-with-rosetta`, and what it does is the part `vm-tools` of `install.sh`, which the
-program carries with it: fixed versions, fixed checksums, one place for both.
+**How the Mac hears that.** It asks `workloads-svc` for work every ten seconds, and the answer
+says "switched off: iPhone, order 3" until the Mac says that order 3 is done. This is the only
+order that a Mac takes from us, and the program has no word for "on". It writes the change into
+its settings together with the number, so each order counts once: what the owner switches on
+again at the Mac later stays on. An older program does not know it, and the page then has no switch.
+
+**A customer who works there is not cut off.** After a change, on or off, the Mac takes nothing
+new (`renews` in its poll). A build goes to its end. An open phone is saved and closed, and its
+customer opens it again on another Mac: a phone may stay open for weeks, and the program would
+wait as long. Then the program starts again with the new settings.
+
+**Large parts only after a yes, and gone after a no.** The package has the program and the icon.
+Tart, Softnet and, for Android, Apple's Rosetta belong to root, and the program is not root. A
+third service of launchd, `org.iogrid.tools`, runs as root only while the program asks it. It
+knows three words, `put`, `put-with-rosetta` and `remove`, and what it does is the part
+`vm-tools` of `install.sh`, which the program carries with it: fixed versions, fixed checksums,
+one place for both. After a no the program deletes the images and downloads of that switch, and
+without any switch the two tools too. Rosetta stays: other programs may need it.
+
+**Too little space is no reason for grey.** The switch says how much is free, how much is needed
+and how much is to be made free. The page cannot ask the Mac again before it is connected, so it
+counts down after Connect, with what the Mac says to the server once a minute.
 
 ### What somebody could try
 
@@ -78,7 +98,8 @@ program carries with it: fixed versions, fixed checksums, one place for both.
 | A website asks the port with a script, or lets its own name lead there | The program answers only to the host `127.0.0.1:7777`, takes a POST only from its own page, and lets no page put it into a frame |
 | Text in a link ("call this number") | The link has numbers and the name of the Mac, cut to 64 letters. Every sentence is the page's own |
 | Another person with an account on the same Mac | Only an administrator, or who has installed it, gets an address; the kernel says who asks. The secret is on no command line and in no log |
-| Whoever breaks into the account of the service wants root | The socket of the root service takes one of two words, and both fetch the same files with the same checksums |
+| Whoever breaks into the account of the service wants root | The socket of the root service takes one of three words: two fetch the same files with the same checksums, and one deletes that folder |
+| Somebody with the owner's account, or one of our servers, wants to let programs run on his Mac | There is no such order. They can switch off, and then the Mac earns nothing until its owner is there |
 
 What is left: whoever controls our website could draw the switches wrongly while an owner has
 them open at his Mac.
@@ -89,6 +110,7 @@ them open at his Mac.
 |---|---|
 | The Mac | the owner's yes for each switch, in its own settings; the secret in memory only |
 | `providers-svc` | the hash of the pairing token, as before |
+| `workloads-svc` | in the row of the Mac: the number of the last order to switch off, what it was about, and the last one that the Mac has done. Also whether the Mac waits for a new start |
 | The browser | the secret and the facts of the Mac, until it is connected, at most 30 minutes |
 
 ## Apple's signature

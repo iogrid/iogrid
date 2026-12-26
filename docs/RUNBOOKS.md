@@ -1431,7 +1431,7 @@ UPDATE build_gateway_phone_openings SET why = '' WHERE phone_id = '<id of the ph
 
 4. Update it, then `iogridd resume`.
 
-An owner who switches off his Mac without this costs his customers those minutes. They read from when on.
+An owner who switches off his Mac without this costs his customers those minutes. They read from when on. Nothing of this is needed when he only changes what his Mac does for others, at the Mac or under "Your machines": the Mac says so in its poll (`renews`), the phones on it end as `moving`, and the program starts again when nothing runs there ([ADR 0011](adr/0011-a-mac-joins-without-the-terminal.md)).
 
 **After an update of `demo-gateway`** the old pod is gone within seconds. Its log says `demo released, the pod stops` for each phone, the one of the new pod `demo taken` and `the device of a demo is back`. The visitor sees a still picture for a moment. The same holds for a drain of its node. A pod that crashes, or `kubectl delete pod --force`: the phones are back as soon as the old lease is over, 30 seconds at most.
 
