@@ -176,7 +176,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     await expect(page.getByRole("link", { name: "terms for owners" })).toBeFocused();
     await page.keyboard.press("Tab");
     await page.keyboard.press("Enter");
-    await page.waitForURL(/chrome-error|127\.0\.0\.1:7777/);
+    await expect.poll(() => page.url()).toMatch(/chrome-error/);
 
     await page.goto("/connect#connected");
     await page.reload();

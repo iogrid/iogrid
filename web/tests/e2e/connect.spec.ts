@@ -108,7 +108,7 @@ test("a browser that does not reach the Mac finds the way", async ({ page, conte
   await context.route("http://127.0.0.1:7777/**", (route) => route.abort("connectionrefused"));
   await page.goto(`/connect#${FACTS}`);
   await page.getByRole("button", { name: "Connect" }).click();
-  await page.waitForURL(/chrome-error|127\.0\.0\.1:7777/);
+  await expect.poll(() => page.url()).toMatch(/chrome-error/);
   await page.goBack();
   await expect(page.getByText("If this browser did not reach the Mac")).toBeVisible();
   await page.getByRole("link", { name: "the command" }).click();
