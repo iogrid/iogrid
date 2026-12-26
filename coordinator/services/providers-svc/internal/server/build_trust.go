@@ -15,7 +15,8 @@ import (
 	"github.com/iogrid/iogrid/coordinator/shared/svcauth"
 )
 
-// buildTrust is the answer of both calls. workloads-svc reads all but the last two fields.
+// buildTrust is the answer of both calls. billing-svc reads Earns, and workloads-svc the fields
+// before it.
 type buildTrust struct {
 	Trusted     bool   `json:"trusted"`
 	OwnerUserID string `json:"owner_user_id"`
@@ -24,6 +25,7 @@ type buildTrust struct {
 	// those that it has (docs/adr/0012).
 	MustHave  string     `json:"must_have,omitempty"`
 	Cut       bool       `json:"cut,omitempty"`
+	Earns     bool       `json:"earns"` // store.Store.Earns
 	TrustedAt *time.Time `json:"trusted_at,omitempty"`
 	TrustedBy string     `json:"trusted_by,omitempty"`
 }
@@ -37,7 +39,7 @@ func getBuildTrust(st store.Store) http.HandlerFunc {
 		if err == nil {
 			must, cut, err = mustHave(r.Context(), st, p.ID)
 		}
-		answerBuildTrust(w, r, p, must, cut, err)
+		answerBuildTrust(w, r, st, p, must, cut, err)
 	}
 }
 
@@ -58,11 +60,15 @@ func putBuildTrust(st store.Store) http.HandlerFunc {
 			return
 		}
 		p, err := st.SetBuildTrust(r.Context(), chi.URLParam(r, "id"), *in.Trusted, in.By, in.Reason)
-		answerBuildTrust(w, r, p, "", false, err)
+		answerBuildTrust(w, r, st, p, "", false, err)
 	}
 }
 
-func answerBuildTrust(w http.ResponseWriter, r *http.Request, p *store.Provider, must string, cut bool, err error) {
+func answerBuildTrust(w http.ResponseWriter, r *http.Request, st store.Store, p *store.Provider, must string, cut bool, err error) {
+	var earns bool
+	if err == nil {
+		earns, err = st.Earns(r.Context(), p)
+	}
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 		svcauth.Error(w, http.StatusNotFound, "not_found", "no such provider")
@@ -74,7 +80,7 @@ func answerBuildTrust(w http.ResponseWriter, r *http.Request, p *store.Provider,
 		a := fault.New(r, err, fault.TryAgain)
 		svcauth.Error(w, a.Status, a.Code, a.Message)
 	default:
-		out := buildTrust{Trusted: p.Trusted(), OwnerUserID: p.OwnerUserID, Removed: p.Removed(), MustHave: must, Cut: cut}
+		out := buildTrust{Trusted: p.Trusted(), OwnerUserID: p.OwnerUserID, Removed: p.Removed(), MustHave: must, Cut: cut, Earns: earns}
 		if out.Trusted {
 			out.TrustedAt, out.TrustedBy = &p.BuildTrust.At, p.BuildTrust.By
 		}

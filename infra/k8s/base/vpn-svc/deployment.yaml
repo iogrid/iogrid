@@ -31,7 +31,7 @@ spec:
         # Bumped by .github/workflows/coordinator-ci.yml on every push to
         # main so the rolling update fires even when the image digest is
         # cache-identical.
-        kubectl.kubernetes.io/restartedAt: "2026-12-26T15:18:14Z"
+        kubectl.kubernetes.io/restartedAt: "2026-12-26T17:26:48Z"
     spec:
       # The 10 s of the hook below, and up to 25 s for the calls that are under way.
       terminationGracePeriodSeconds: 45
@@ -47,7 +47,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: vpn-svc
-          image: harbor.openova.io/iogrid/vpn-svc@sha256:b45d6e602d0f2e42da3039c3099933448930c2103341c302ff56df94e10440e1
+          image: harbor.openova.io/iogrid/vpn-svc@sha256:30881b1cf4f34651a2ced76970a6ab546448249580efc1136bdbdd5f9f72569e
           imagePullPolicy: Always
           ports:
             - name: http

@@ -83,13 +83,13 @@ services:
     image:
       repository: identity-svc
       tag: latest
-    allowFrom: [ingress, web, admin, gateway-bff]
+    allowFrom: [ingress, web, admin, gateway-bff, billing-svc]
     allowTo: [postgres, valkey, smtp, internet, kubernetes-api]
   providers-svc:
     image:
       repository: providers-svc
       tag: latest
-    allowFrom: [ingress, admin, gateway-bff, workloads-svc, vpn-svc, build-gateway]
+    allowFrom: [ingress, admin, gateway-bff, workloads-svc, vpn-svc, build-gateway, billing-svc]
     allowTo: [postgres, nats, internet]
   workloads-svc:
     image:
@@ -115,7 +115,8 @@ services:
       repository: billing-svc
       tag: latest
     allowFrom: [gateway-bff, build-gateway, proxy-gateway, vpn-svc]
-    allowTo: [postgres, nats, smtp, internet, kubernetes-api]
+    allowTo: [postgres, nats, identity-svc, providers-svc, smtp, internet, kubernetes-api]
+    showsItselfTo: [identity-svc]
   telemetry-svc:
     image:
       repository: telemetry-svc

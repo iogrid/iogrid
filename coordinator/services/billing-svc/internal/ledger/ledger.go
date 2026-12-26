@@ -60,6 +60,7 @@ const (
 	WalletWaits        = "wallet_waits"
 	SendOpen           = "send_open"
 	TokensTooNew       = "tokens_too_new"
+	NoWallet           = "no_wallet"
 )
 
 // What a customer waits for when the answer is TryAgainLater: it fits once the
@@ -112,11 +113,12 @@ type Limits struct {
 	PayoutAllPerDay   int64 // of all owners together, at least what one may have
 }
 
-// Ledger is the only writer of the tables of the migrations 0011, 0013, 0014 and 0016 to 0022, but for
+// Ledger is the only writer of the tables of the migrations 0011, 0013, 0014 and 0016 to 0023, but for
 // payout_attempt of 0015, which payout-svc writes.
 type Ledger struct {
-	pool   *pgxpool.Pool
-	limits Limits
+	pool    *pgxpool.Pool
+	limits  Limits
+	outside Outside // nil: what is earned goes into no balance
 }
 
 func New(pool *pgxpool.Pool, limits Limits) *Ledger { return &Ledger{pool: pool, limits: limits} }
@@ -668,18 +670,22 @@ func (l *Ledger) Freeze(ctx context.Context, workspace uuid.UUID, frozen bool, w
 type Account struct {
 	WorkspaceID         uuid.UUID
 	Available, Reserved int64
+	Earned              int64 // of all that ever came in, what its owner earned
 	FrozenAt            *time.Time
 	FrozenWhy           string
 	UpdatedAt           time.Time
 }
 
+// everEarned is what of the credit of an account a its owner earned.
+const everEarned = `coalesce((SELECT sum(e.available) FROM credit_entry e WHERE e.workspace_id = a.workspace_id AND e.kind = 'earned'), 0)::bigint`
+
 // Account returns the credit of one workspace, zero for one that never had any.
 func (l *Ledger) Account(ctx context.Context, workspace uuid.UUID) (Account, error) {
 	a := Account{WorkspaceID: workspace}
 	err := l.pool.QueryRow(ctx, `
-		SELECT available, reserved, frozen_at, frozen_why, updated_at
-		  FROM credit_account WHERE workspace_id = $1`, workspace).
-		Scan(&a.Available, &a.Reserved, &a.FrozenAt, &a.FrozenWhy, &a.UpdatedAt)
+		SELECT available, reserved, `+everEarned+`, frozen_at, frozen_why, updated_at
+		  FROM credit_account a WHERE workspace_id = $1`, workspace).
+		Scan(&a.Available, &a.Reserved, &a.Earned, &a.FrozenAt, &a.FrozenWhy, &a.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return a, nil
 	}
@@ -697,14 +703,14 @@ func (l *Ledger) MinutePrices(ctx context.Context) (ios, android int64, err erro
 // Accounts returns the frozen workspaces, then the 200 that changed last.
 func (l *Ledger) Accounts(ctx context.Context) ([]Account, error) {
 	rows, err := l.pool.Query(ctx, `
-		SELECT workspace_id, available, reserved, frozen_at, frozen_why, updated_at
-		  FROM credit_account ORDER BY frozen_at IS NULL, updated_at DESC LIMIT 200`)
+		SELECT workspace_id, available, reserved, `+everEarned+`, frozen_at, frozen_why, updated_at
+		  FROM credit_account a ORDER BY frozen_at IS NULL, updated_at DESC LIMIT 200`)
 	if err != nil {
 		return nil, err
 	}
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (Account, error) {
 		var a Account
-		err := row.Scan(&a.WorkspaceID, &a.Available, &a.Reserved, &a.FrozenAt, &a.FrozenWhy, &a.UpdatedAt)
+		err := row.Scan(&a.WorkspaceID, &a.Available, &a.Reserved, &a.Earned, &a.FrozenAt, &a.FrozenWhy, &a.UpdatedAt)
 		return a, err
 	})
 }
