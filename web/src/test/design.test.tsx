@@ -68,6 +68,11 @@ describe("the bar", () => {
     expect(c).not.toHaveAttribute("aria-current");
   });
 
+  it("is called what one sees, also for the balance of a team", () => {
+    render(<Bar macs={macs} phones={phones} balance={g(178)} under="The team" />);
+    expect(screen.getByRole("link", { name: "178 The team, in GRID, see what came in and went out" })).toHaveTextContent("178 The team");
+  });
+
   it("shows no number when none is known", () => {
     render(<Bar macs={{ ...macs, trouble: true, on: false, says: "is silent" }} phones={phones} balance={null} under="GRID" />);
     expect(screen.getByTestId("bar-balance")).toHaveTextContent("–");

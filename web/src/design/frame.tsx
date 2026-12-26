@@ -33,9 +33,9 @@ export function TopLine({ me, home = PLACES.home, bare, left, right }: TopLinePr
   const style = { ...(left && { "--tl": left }), ...(right && { "--tr": right }) } as React.CSSProperties;
   return (
     <header className="top" style={style}>
-      <Link className="logo l" href={(me ? home : "/") as Route} aria-label="io Grid, home">
+      <Link className="logo l" href={(me ? home : "/") as Route}>
         <Logo />
-        Grid
+        <span className="vh">io </span>Grid<span className="vh"> home</span>
       </Link>
       <div className="me">
         {bare ? null : me ? (
@@ -97,6 +97,8 @@ export function Bar({ here, macs, phones, balance, under = "GRID", away, links =
       </span>
     </>
   );
+  // It begins with what one sees, so that whoever says it aloud finds it.
+  const name = balance === null ? `Balance, ${under}` : `${atMost(balance)} ${under === "GRID" ? under : `${under}, in GRID`}, see what came in and went out`;
   return (
     <nav className="bar" aria-label="Main" data-away={away || undefined}>
       <Link href={links.macs as Route} className={cn("seg s", macs.trouble ? tone("bad") : tone("sun", macs.on))} aria-current={at("macs")}>
@@ -106,7 +108,7 @@ export function Bar({ here, macs, phones, balance, under = "GRID", away, links =
         href={links.balance as Route}
         className="seg b"
         aria-current={at("balance")}
-        aria-label={balance === null ? `Balance, ${under}` : `${atMost(balance)} GRID, see what came in and went out`}
+        aria-label={name}
       >
         <span className="num" data-testid="bar-balance">
           {balance === null ? "–" : <Big nano={balance} />}

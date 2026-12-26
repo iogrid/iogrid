@@ -380,7 +380,7 @@ test("the scripts for a person with two users join them", async () => {
   await expect(again).toHaveURL(keysPage(theirs));
   await expect(list).toContainText("a key of the other user");
   await expect(list).not.toContainText("the first key");
-  await again.getByRole("link", { name: "io Grid, home" }).click();
+  await again.getByRole("link", { name: "io Grid home" }).click();
   await expect(again.getByTestId("balance")).toBeVisible();
   await expect(again).toHaveURL(`${grid.webUrl}/home?workspace=${theirs}`);
 
