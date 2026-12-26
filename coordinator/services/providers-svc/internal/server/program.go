@@ -31,8 +31,12 @@ const cutAfter = 10 * time.Minute
 // minutes at most for that.
 const tried = 15 * time.Minute
 
-// firstShare: so many of 100 Macs get a version before the others.
-const firstShare = 10
+// firstShare: so many of 100 Macs get a version before the others. byName: an order for more
+// machines than these by name counts as one for a share.
+const (
+	firstShare = 10
+	byName     = 3
+)
 
 // silentAfter: a machine speaks once a minute.
 const silentAfter = 5 * time.Minute
@@ -51,6 +55,9 @@ func place(id string) int {
 	return int(binary.BigEndian.Uint64(sum[:8]) % 100)
 }
 
+// off says that an order is for nobody: it takes the one before back.
+func off(o store.ProgramOrder) bool { return o.Share == 0 && len(o.Machines) == 0 }
+
 // inForce takes the newest order of each version and way. orders begin with the newest.
 func inForce(orders []store.ProgramOrder) []store.ProgramOrder {
 	var out []store.ProgramOrder
@@ -59,7 +66,7 @@ func inForce(orders []store.ProgramOrder) []store.ProgramOrder {
 			out = append(out, o)
 		}
 	}
-	return slices.DeleteFunc(out, func(o store.ProgramOrder) bool { return o.Share == 0 && len(o.Machines) == 0 })
+	return slices.DeleteFunc(out, off)
 }
 
 // reaches says whether an order is for this machine, which has an older version.
@@ -335,20 +342,50 @@ type NoOrder struct {
 func (e NoOrder) Error() string { return e.Why }
 
 // doubts are why an order is taken only from somebody who insists: a version goes to machines by
-// name first, then to a few of 100, then to all, and no order ends another one unseen.
+// name first, then to a few of 100, then to all, one that is bad to nobody more, and no order ends
+// another one unseen.
 func doubts(in store.ProgramOrder, orders []store.ProgramOrder, all []store.Program, now time.Time) []string {
 	var out []string
-	runs := func(p store.Program) bool {
-		return p.Platform == store.PlatformMacOS && p.Word.Version == in.Version &&
-			now.Sub(p.SaidAt) <= silentAfter && now.Sub(p.ChangedAt) >= tried
+	macs, runs, failed := 0, 0, 0
+	for _, p := range all {
+		if p.Platform != store.PlatformMacOS {
+			continue
+		}
+		macs++
+		if p.Word.Version == in.Version && now.Sub(p.SaidAt) <= silentAfter && now.Sub(p.ChangedAt) >= tried {
+			runs++
+		}
+		if p.Word.State == "failed" && p.Word.Wanted == in.Version {
+			failed++
+		}
 	}
-	few := func(o store.ProgramOrder) bool {
-		return o.Version == in.Version && o.Share > 0 && o.Share <= firstShare && now.Sub(o.At) >= tried
+	share := in.Share
+	if named := len(in.Machines); named > byName {
+		share = max(share, 100*named/max(macs, named), 1)
 	}
-	if in.Share > 0 && !slices.ContainsFunc(all, runs) {
-		out = append(out, fmt.Sprintf("no Mac has run %s for %.0f minutes yet: give it to one or a few by name first", in.Version, tried.Minutes()))
+	// What was before a stop counts no more.
+	var stopped *store.ProgramOrder
+	few := false
+	for _, o := range orders {
+		if o.Version != in.Version {
+			continue
+		}
+		if off(o) {
+			stopped = &o
+			break
+		}
+		few = few || o.Share > 0 && o.Share <= firstShare && now.Sub(o.At) >= tried
 	}
-	if in.Share > firstShare && !slices.ContainsFunc(orders, few) {
+	if share > 0 && runs == 0 {
+		out = append(out, fmt.Sprintf("no Mac has run %s for %.0f minutes yet: give it to up to %d by name first", in.Version, tried.Minutes(), byName))
+	}
+	if share > 0 && failed > 0 {
+		out = append(out, fmt.Sprintf("it has failed on %d Macs, and runs on %d", failed, runs))
+	}
+	if share > 0 && stopped != nil && !few {
+		out = append(out, fmt.Sprintf("it was stopped on %s because: %s", stopped.At.UTC().Format("2 January, 15:04 UTC"), stopped.Reason))
+	}
+	if share > firstShare && !few {
 		out = append(out, fmt.Sprintf("no share has had %s for %.0f minutes yet: give it to up to %d of 100 Macs first", in.Version, tried.Minutes(), firstShare))
 	}
 	for _, o := range inForce(orders) {
@@ -376,7 +413,6 @@ func OrderProgram(ctx context.Context, st store.Store, released Released, in sto
 	in.Reason, in.What = strings.TrimSpace(in.Reason), strings.TrimSpace(in.What)
 	by, err := uuid.Parse(in.By)
 	_, known := store.ParseVersion(in.Version)
-	off := in.Share == 0 && len(in.Machines) == 0
 	switch {
 	case err != nil || in.Reason == "" || len(in.Reason) > 1000:
 		return no(`"by", the user id of an administrator, and a "reason" of up to 1000 bytes are needed`)
@@ -388,9 +424,9 @@ func OrderProgram(ctx context.Context, st store.Store, released Released, in sto
 		return no(`"share" is a number from 0 to 100`)
 	case in.Way != store.WayMust && (in.Due != nil || in.Now):
 		return no(`"due" and "now" are for the way "must"`)
-	case in.Way == store.WayMust && in.Due == nil && !off:
+	case in.Way == store.WayMust && in.Due == nil && !off(in):
 		return no(`"must" needs the time from which on a machine gets no orders without it, in "due"`)
-	case in.What == "" && !off || len(in.What) > 300 || strings.ContainsAny(in.What, "\r\n"):
+	case in.What == "" && !off(in) || len(in.What) > 300 || strings.ContainsAny(in.What, "\r\n"):
 		return no(`"what" says to the owner what is new, in one line of up to 300 bytes`)
 	}
 	for i, id := range in.Machines {
@@ -405,32 +441,32 @@ func OrderProgram(ctx context.Context, st store.Store, released Released, in sto
 			return 0, err
 		}
 	}
+	insists := in.Insist
+	in.By, in.Insist = by.String(), false
+	if off(in) {
+		// A stop waits for nothing and asks nobody.
+		return 0, st.AddProgramOrder(ctx, in)
+	}
+	switch there, err := released(ctx, in.Version); {
+	case err != nil:
+		return 0, NoOrder{http.StatusServiceUnavailable, "unavailable", "not known whether this version is released: " + err.Error()}
+	case !there:
+		return 0, NoOrder{http.StatusConflict, "not_released", "there is no signed package of " + in.Version + " for Macs, so no machine could take it"}
+	}
 	all, err := st.Programs(ctx, "")
 	if err != nil {
 		return 0, err
 	}
-	insists := in.Insist
-	in.Insist = false
-	// Whatever is stopped, is stopped at once.
-	if !off {
-		switch there, err := released(ctx, in.Version); {
-		case err != nil:
-			return 0, NoOrder{http.StatusServiceUnavailable, "unavailable", "not known whether this version is released: " + err.Error()}
-		case !there:
-			return 0, NoOrder{http.StatusConflict, "not_released", "there is no signed package of " + in.Version + " for Macs, so no machine could take it"}
-		}
-		orders, err := st.ProgramOrders(ctx)
-		if err != nil {
-			return 0, err
-		}
-		if why := doubts(in, orders, all, time.Now()); len(why) > 0 {
-			if !insists {
-				return 0, NoOrder{http.StatusConflict, "insist", strings.Join(why, "; ")}
-			}
-			in.Insist = true
-		}
+	orders, err := st.ProgramOrders(ctx)
+	if err != nil {
+		return 0, err
 	}
-	in.By = by.String()
+	if why := doubts(in, orders, all, time.Now()); len(why) > 0 {
+		if !insists {
+			return 0, NoOrder{http.StatusConflict, "insist", strings.Join(why, "; ")}
+		}
+		in.Insist = true
+	}
 	if err := st.AddProgramOrder(ctx, in); err != nil {
 		return 0, err
 	}
