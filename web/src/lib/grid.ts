@@ -18,6 +18,12 @@ export function formatChange(units: string): string {
   return units.startsWith("-") ? formatGrid(units) : `+${formatGrid(units)}`;
 }
 
+/** What somebody wrote, "1000.5", as the number that crosses the wire. Null: that is no amount. */
+export function gridUnits(text: string): bigint | null {
+  const [, whole, fraction = ""] = /^(\d{1,12})(?:\.(\d{1,9}))?$/.exec(text.trim()) ?? [];
+  return whole === undefined ? null : BigInt(whole + fraction.padEnd(DECIMALS, "0"));
+}
+
 /** A price in the smallest unit of its currency: 80 → "$0.80". */
 export function formatPrice(minor: number, currency: string): string {
   return (minor / 100).toLocaleString("en-US", { style: "currency", currency });

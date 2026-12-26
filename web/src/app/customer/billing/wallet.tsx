@@ -1,17 +1,30 @@
 "use client";
 
-import { WALLET, PingWallet, hasPing, lastFour } from "@/components/wallet/ping-wallet";
+import { PingWallet, hasPing, lastFour } from "@/components/wallet/ping-wallet";
 import { formatWhen } from "@/lib/format";
 import type { OwnerWallet } from "@/lib/types";
-import { useFresh } from "@/lib/use-while-seen";
+import { SendToWallet } from "./send";
 
 /**
  * The wallet of whoever is signed in, a choice and nothing more: his tokens are good here
  * without one. It is the same wallet that an owner of machines is paid to.
  */
-export function Wallet() {
-  const { value: mine, set } = useFresh<OwnerWallet>(WALLET);
-  if (!mine || !hasPing(mine)) return null;
+export function Wallet({
+  mine,
+  set,
+  workspace,
+  available,
+  moved,
+}: {
+  mine: OwnerWallet | null;
+  set: (mine: OwnerWallet) => void;
+  workspace: string;
+  /** What is in the balance. */
+  available?: string;
+  /** The balance is another one now. */
+  moved: () => void;
+}) {
+  if (!mine || !(hasPing(mine) || mine.wallet)) return null;
   const { wallet } = mine;
   return (
     <section
@@ -30,6 +43,9 @@ export function Wallet() {
           : "Your tokens are kept for you here. If you have Ping, you can connect its wallet too."}
       </p>
       <PingWallet mine={mine} onChange={set} here="/customer/billing" />
+      {wallet ? (
+        <SendToWallet workspace={workspace} wallet={wallet} network={mine.network} available={available} moved={moved} />
+      ) : null}
     </section>
   );
 }

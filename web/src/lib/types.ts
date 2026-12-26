@@ -563,7 +563,7 @@ export interface CheckoutSessionResponse {
 export interface BalanceLine {
   id: number;
   at: string;
-  kind: "grant" | "topup" | "takeback" | "close" | "refund" | (string & {});
+  kind: "grant" | "topup" | "takeback" | "close" | "refund" | "send" | "send_back" | (string & {});
   /** With its sign. */
   amount: string;
   /** What was used, for a build. */
@@ -574,6 +574,39 @@ export interface BalanceLine {
   test?: boolean;
   /** The purchase that it came from. */
   topup?: string;
+  /** Of a send, and of what came back: the last four characters of the wallet. */
+  ends_in?: string;
+  /** Of a send: how far it is. */
+  state?: SendState;
+  /** Of one that has arrived: its transfer. */
+  signature?: string;
+  /** Why it came back. */
+  reason?: string;
+}
+
+export type SendState = "on_its_way" | "arrived" | "came_back";
+
+/** Tokens that somebody sent from the balance to his wallet. */
+export interface Send {
+  id: string;
+  amount: string;
+  ends_in: string;
+  state: SendState;
+  at: string;
+  signature?: string;
+  reason?: string;
+}
+
+/** What he can send to his wallet now (GET /api/v1/customer/billing/sends). */
+export interface Sending {
+  offered: boolean;
+  least: string;
+  most: string;
+  /** Of the balance: bought too lately. */
+  waits: string;
+  /** The room that is left today. */
+  today: string;
+  last?: Send;
 }
 
 /**
