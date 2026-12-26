@@ -406,7 +406,16 @@ func TestWhole_TheWordOfTheMachine(t *testing.T) {
 	}
 	m.gone()
 
-	// The next time all are there, and he removes every one of them: the last one stays.
+	// The next time all are there, and the card says no more that one was missing.
+	m = e.opened(p, base, Choice{})
+	e.pause(p)
+	m.done(0, "").must(t, "done", 204, "")
+	if now := e.get(p); len(now.Apps) != 5 || slices.ContainsFunc(now.Apps, func(a demos.OwnedApp) bool { return a.NotInstalled }) {
+		t.Errorf("%+v", now.Apps)
+	}
+	m.gone()
+
+	// He removes every one of them: the last one stays.
 	m = e.opened(p, base, Choice{})
 	e.pause(p)
 	m.post("/done", m.own, `{"last_save":0,"apps":{"com.example.shop":"removed","com.example.chess":"removed","com.example.notes":"removed","com.example.maps":"removed","com.example.cinema":"removed"}}`).must(t, "done", 204, "")
