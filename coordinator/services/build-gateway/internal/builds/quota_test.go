@@ -499,7 +499,7 @@ func TestQuota_NothingForTheTimeWithoutALine(t *testing.T) {
 		t.Errorf("used: %+v, %v", b, err)
 	}
 	_, last := e.goesOn(t, id, 3*time.Hour)
-	if want := started.Add((23 + 18) * time.Minute); !last.Over || last.NoAnswer || !last.Until.Equal(want) {
+	if want := started.Add((23 + 18) * time.Minute); !last.Over || last.NoAnswer || !last.Until.Equal(want) || last.Away != 18*time.Minute {
 		t.Fatalf("the end: %+v, want it at %s", last, want)
 	}
 	e.report(t, id, builds.StatusSucceeded, 0)
@@ -539,6 +539,7 @@ func TestQuota_HowMuchIsFree(t *testing.T) {
 		{1000 * time.Minute, 960 * time.Minute, 70 * time.Minute},
 		{1000 * time.Minute, 69 * time.Minute, 69 * time.Minute},
 		{40 * 24 * time.Hour, 48 * time.Hour, 48 * time.Hour},
+		{90*time.Second + 400*time.Millisecond, time.Hour, 90 * time.Second}, // never more than it ran
 	} {
 		t.Run(fmt.Sprintf("%s of %s", c.away, c.ran), func(t *testing.T) {
 			e := newRestartEnv(t)
