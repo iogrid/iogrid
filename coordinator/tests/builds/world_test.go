@@ -338,6 +338,44 @@ func (s *service) database(t *testing.T) {
 	t.Cleanup(func() { _ = s.db.Close(ctx) })
 }
 
+// databasesAway cuts all services off from their databases, as a server does that starts anew: live, all of them are on
+// one. back brings them back, and nothing before that can.
+func (w *world) databasesAway(t *testing.T) (back func()) {
+	t.Helper()
+	ctx := context.Background()
+	server, err := pgx.Connect(ctx, os.Getenv("DATABASE_URL"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	allow := func(yes bool) {
+		t.Helper()
+		for _, s := range w.services() {
+			name := s.db.Config().Database
+			if _, err := server.Exec(ctx, fmt.Sprintf("ALTER DATABASE %s WITH ALLOW_CONNECTIONS %t", pgx.Identifier{name}.Sanitize(), yes)); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := server.Exec(ctx, "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = $1", name); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	var once sync.Once
+	back = func() {
+		once.Do(func() {
+			defer server.Close(ctx)
+			allow(true)
+			for _, s := range w.services() {
+				if s.db, err = pgx.Connect(ctx, s.db.Config().ConnString()); err != nil {
+					t.Fatal(err)
+				}
+			}
+		})
+	}
+	t.Cleanup(back) // for the tests after a red one
+	allow(false)
+	return back
+}
+
 func (s *service) start(t *testing.T, bin string) {
 	t.Helper()
 	s.cmd = exec.Command(filepath.Join(bin, s.name))

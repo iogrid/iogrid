@@ -21,6 +21,13 @@ import (
 
 const website = "https://iogrid.org"
 
+// The databases are away for much longer than a lease (30 s), and after it long enough for a renewal and a few rounds of
+// build-gateway, which could end the phone.
+const (
+	databasesAway = 2 * time.Minute
+	databasesBack = 15 * time.Second
+)
+
 // kit makes what BUILD_GATEWAY_DEMO_KIT names: here the made-up device, which plays a
 // recording (demo-device/internal/made-up-device).
 func (w *world) kit(t *testing.T) string {
@@ -131,7 +138,7 @@ func shows(t *testing.T, w *world, m *mac, id, platform string) {
 	if code, body := w.ofVisitor(t, "", "", `{"reference":"`+reference+`"}`, &visit); code != 201 {
 		t.Fatalf("start: %d %s", code, body)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Minute)
 	defer cancel()
 	address := strings.Replace(w.front.build, "https://", "wss://", 1) + "/v1/demos/" + visit.ID
 	var conn *websocket.Conn
@@ -276,6 +283,30 @@ func shows(t *testing.T, w *world, m *mac, id, platform string) {
 		from = time.Now()
 		until("pictures with a new build-gateway", func(picture bool, _ map[string]any) bool { return picture && time.Since(from) > 15*time.Second })
 		answers("with a new build-gateway")
+
+		// The one server that has the databases of all services starts anew, and takes its time. Nobody can renew a lease.
+		back := w.databasesAway(t)
+		from = time.Now()
+		until("pictures without the databases", func(picture bool, _ map[string]any) bool { return picture && time.Since(from) > databasesAway })
+		if _, err := w.gateway.db.Exec(ctx, "SELECT 1"); err == nil {
+			t.Error("the database was there all the time")
+		}
+		answers("without the databases")
+		back()
+		from = time.Now()
+		until("pictures with the databases again", func(picture bool, _ map[string]any) bool { return picture && time.Since(from) > databasesBack })
+		answers("with the databases again")
+		if err := comes(); err != nil { // his page is loaded again
+			t.Fatal(err)
+		}
+		until("the phone as it was, with the databases again", isWide)
+		answers("in the page that was loaded again")
+		var status string
+		var pods int64
+		if err := w.gateway.db.QueryRow(ctx, "SELECT status, epoch FROM build_gateway_demos WHERE id = $1 AND lease_until > now()", visit.ID).Scan(&status, &pods); err != nil || status != "running" {
+			t.Errorf("the phone in the database: %q, %v", status, err)
+		}
+		t.Logf("after %s without the databases: the phone goes on, in its pod number %d", databasesAway, pods)
 		if vms := m.vms(t); len(vms) != 1 {
 			t.Fatalf("virtual machines: %v", vms)
 		}
@@ -354,6 +385,6 @@ func shows(t *testing.T, w *world, m *mac, id, platform string) {
 		}
 	}
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		t.Error("it took more than five minutes")
+		t.Error("it took too long")
 	}
 }
