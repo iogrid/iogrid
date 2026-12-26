@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -146,6 +147,31 @@ func leaves() (stopped bool) {
 	return true
 }
 
+// shut: the owner has set a screen lock, and has not opened it since the start.
+func shut() bool { return asks("lock") != "" && asks("lock is open") == "" }
+
+// number is a finger on the pad of the lock.
+func number(x, y float64) {
+	row, column := int(math.Round((y-0.349)/0.145)), int(math.Round((x-0.22)/0.28))
+	if row < 0 || row > 3 || column < 0 || column > 2 {
+		return
+	}
+	switch is := []string{"123", "456", "789", "<0>"}[row][column]; is {
+	case '>':
+		unlock()
+	default:
+		_ = say("numbers", asks("numbers")+string(is))
+	}
+}
+
+// unlock is the last key of the lock: the arrow on its pad, or Enter.
+func unlock() {
+	if asks("numbers") == asks("lock") {
+		_ = errors.Join(say("lock is open", "yes"), say("front", homeOf()))
+	}
+	_ = say("numbers", "")
+}
+
 // homeOf is what is in front when no app is.
 func homeOf() string {
 	if slices.Contains(strings.Fields(asks("off")), theirs[0].name) {
@@ -186,6 +212,11 @@ func shell(script string, root bool) error {
 		return say("front", "com.android.settings/.Page")
 	}
 	if root && strings.Contains(script, "sqlite3 ") {
+		// As on a real Android 14: docker exec does not have what the first process gives to all that it starts.
+		if !strings.Contains(script, "export \"$name=$value\"; done < /init.environ.rc\n") {
+			fmt.Fprintln(os.Stderr, "Aborted (core dumped)")
+			os.Exit(134)
+		}
 		return itsIcons(script)
 	}
 	if root && asks("off") == "" && asks("rest") == "stays" {
@@ -299,6 +330,15 @@ func shell(script string, root bool) error {
 			err = say("adb is off", "yes")
 		case line == "input keyevent HOME":
 			err = start(homeOf())
+		case strings.HasPrefix(line, "am get-started-user-state 0"):
+			fmt.Println(map[bool]string{true: "RUNNING_LOCKED", false: "RUNNING_UNLOCKED"}[shut()])
+		case strings.HasPrefix(line, "locksettings set-pin "), strings.HasPrefix(line, "locksettings set-password "):
+			err = errors.Join(say("lock", last), say("lock is open", "yes"))
+		case strings.HasPrefix(line, "locksettings clear --old "):
+			if last != asks("lock") {
+				return errors.New("Old password provided incorrectly")
+			}
+			err = say("lock", "")
 		case what == "cmd connectivity airplane-mode", words[0] == "screencap", what == "am broadcast -a":
 		case words[0] == "setprop", words[0] == "settings", words[0] == "svc", words[0] == "locksettings", words[0] == "wm":
 		default:
@@ -362,6 +402,9 @@ func face(at time.Time) string {
 func view(script string) error {
 	_, link, _ := strings.Cut(script, " -d ")
 	fmt.Printf("Starting: Intent { act=android.intent.action.VIEW dat=%s }\n", link)
+	if shut() {
+		return fmt.Errorf("Error: Activity not started, unable to resolve Intent { act=android.intent.action.VIEW dat=%s flg=0x10000000 }", link)
+	}
 	if one, is := strings.CutPrefix(asks("link"), "only "); is { // this app has declared it
 		if strings.HasSuffix(link, " -p '"+one+"'") {
 			return errors.Join(say("runs", one), say("front", one+"/.Link"))
@@ -384,6 +427,9 @@ func view(script string) error {
 }
 
 func start(activity string) error {
+	if shut() {
+		return fmt.Errorf("Error type 3\nError: Activity class {%s} does not exist.", activity)
+	}
 	if asks("start") == "fails" {
 		fmt.Println("Error: Activity class {" + activity + "} does not exist.")
 		return errors.New("exit 1")
@@ -439,6 +485,7 @@ func activities(question string) {
 		switch {
 		case strings.Contains(question, "LAUNCHER"):
 			give(one.name, one.icon)
+		case strings.Contains(question, "HOME") && shut() && !strings.Contains(question, "--query-flags 0xC0000 "):
 		case strings.Contains(question, "HOME"):
 			give(one.name, one.home)
 		case strings.Contains(question, "SETTINGS"):
@@ -559,7 +606,9 @@ func eye() error {
 					now.fingers[finger] = [2]float64{}
 				}
 				_ = note("eye: %s", lines.Text())
-				if icon := asks("under the finger"); icon != "" && words[1] == "up" && strings.HasPrefix(asks("front"), theirs[0].name) {
+				if words[1] == "up" && shut() {
+					number(x, y)
+				} else if icon := asks("under the finger"); icon != "" && words[1] == "up" && strings.HasPrefix(asks("front"), theirs[0].name) {
 					_ = errors.Join(say("under the finger", ""), start(icon)) // an icon of the home screen
 				}
 				if app == probe {
@@ -574,6 +623,13 @@ func eye() error {
 			case "key":
 				now.number++
 				_ = note("eye: %s", lines.Text())
+				if shut() {
+					if words[1] == "66" {
+						unlock()
+					}
+					mu.Unlock()
+					continue
+				}
 				if app == probe {
 					switch words[1] {
 					case "66":
@@ -592,7 +648,13 @@ func eye() error {
 			case "text":
 				now.number++
 				text, _ := hex.DecodeString(words[1])
-				_ = errors.Join(note("eye: text %s", text), say("typed", asks("typed")+string(text)))
+				_ = note("eye: text %s", text)
+				if shut() {
+					_ = say("numbers", asks("numbers")+string(text))
+					mu.Unlock()
+					continue
+				}
+				_ = say("typed", asks("typed")+string(text))
 				if app == probe {
 					written += string(text)
 					_ = probeSays("text %s", written)

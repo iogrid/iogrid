@@ -132,6 +132,7 @@ func (t *trial) runWhole(o ofOwner) error {
 	defer t.anew()
 	first, other := o.names()
 	keeper, second := wanted{t.app("keeper"), first, "Keeper"}, wanted{t.app("second"), other, "Second"}
+	var unlocks func(*visit) // what he does until he is at his home screen
 	// opens is one opening in a machine as new, up to the home screen.
 	opens := func(all ...wanted) (*visit, error) {
 		t.anew()
@@ -145,6 +146,9 @@ func (t *trial) runWhole(o ofOwner) error {
 		if err := v.ready(); err != nil {
 			return nil, err
 		}
+		if unlocks != nil {
+			unlocks(v)
+		}
 		if len(all) > 0 {
 			want := []string{first}
 			for _, one := range all[1:] {
@@ -157,6 +161,7 @@ func (t *trial) runWhole(o ofOwner) error {
 			t.verdict(slices.Equal(has, want), "it has the apps %q", has)
 			var sees []string
 			t.verdict(soon(15*time.Second, func() bool { sees = o.inView(); return slices.Equal(sees, want) }), "he sees them on the first page of his home screen: %q", sees)
+			o.shot("the-first-page")
 		}
 		return v, nil
 	}
@@ -292,12 +297,17 @@ func (t *trial) runWhole(o ofOwner) error {
 		if err := v.close(); err != nil {
 			v.say("the phone has ended by itself: %v", err)
 		}
-		if v, err = opens(keeper); err != nil {
+		unlocks = one.first
+		v, err = opens(keeper)
+		unlocks = nil
+		if err != nil {
 			t.verdict(false, "his phone opens after that: %v", err)
 			if one.last {
 				return nil
 			}
-			return err
+			t.fresh() // so that the next one is tried all the same, in a new phone
+			touches = "0"
+			continue
 		}
 		t.verdict(true, "his phone opens after that")
 		if one.is != nil {
@@ -315,10 +325,11 @@ func (t *trial) runWhole(o ofOwner) error {
 	return nil
 }
 
-// oneSwitch is one thing in the settings that could shut the phone. last: his data may be gone with it.
+// oneSwitch is one thing in the settings that could shut the phone.
 type oneSwitch struct {
-	what string
-	does func(*trial) error
-	is   func() string
-	last bool
+	what  string
+	does  func(*trial) error
+	first func(*visit) // what he has to do in the next opening before he is at his home screen
+	is    func() string
+	last  bool // his data may be gone with it
 }

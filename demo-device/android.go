@@ -196,9 +196,11 @@ func (r *robot) brings(ctx context.Context) error {
 			}
 		}
 	}
-	var icons []string // of an app that he had before, he has decided himself whether it has one
+	// An app that is in this phone and has got its icon gets no second one: where it is, or that he has taken it away, he has decided himself.
+	r.phone.Placed = slices.DeleteFunc(r.phone.Placed, func(app string) bool { return !r.whole.has(app) || !slices.Contains(is, app) })
+	var icons []string
 	for _, one := range r.whole.apps {
-		if r.phone.WasLocked || !slices.Contains(is, one.ID) {
+		if !slices.Contains(r.phone.Placed, one.ID) {
 			icons = append(icons, one.ID)
 		}
 		if err := r.phone.Bring(ctx, one.ID, one.File, r.work); err != nil {
@@ -215,6 +217,12 @@ func (r *robot) brings(ctx context.Context) error {
 	}
 	r.log("the phone has its apps: %.1f s", time.Since(from).Seconds())
 	r.say(launching)
+	if shut, err := r.phone.Shut(ctx); err != nil {
+		return err
+	} else if shut {
+		r.log("its owner has set a screen lock, and opens it himself")
+		return nil
+	}
 	return r.phone.Home(ctx)
 }
 
@@ -234,7 +242,7 @@ func (r *robot) comesBack(ctx context.Context) (fetched bool, err error) {
 		return false, err
 	}
 	from := time.Now()
-	r.phone.Signer, r.before = head.Signer, head.Apps
+	r.phone.Signer, r.phone.Placed, r.before = head.Signer, head.Placed, head.Apps
 	if err := r.phone.Put(ctx, r.kept.file); err != nil {
 		return false, r.kept.because(err)
 	}
@@ -255,7 +263,9 @@ func (r *robot) off(ctx context.Context) error {
 			r.whole.gone(is)
 		}
 	}
-	if err := r.phone.Leave(ctx); err != nil {
+	if shut, err := r.phone.Shut(ctx); err == nil && shut {
+		r.log("its owner has not opened his screen lock, so no app of his has begun")
+	} else if err := r.phone.Leave(ctx); err != nil {
 		r.log("what the app writes when it leaves the glass may not be in this save: %v", err)
 	}
 	err := r.phone.Stop(ctx, true)
