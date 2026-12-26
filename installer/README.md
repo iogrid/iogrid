@@ -164,7 +164,7 @@ and so does the one that the installer took the identity from.
 | `windows/` | the `.msi` (`build.ps1`) and the WinGet manifests |
 | `linux/` | the `.deb` and `.rpm` (`build.sh`, nfpm) |
 | `publish.sh` | puts the files of one version on GitHub |
-| `test/` | `e2e.sh` and `e2e.ps1`: the real installer against a real providers-svc; with stand-ins on Linux: `linux-service.sh` and `mac-service.sh`, the ways on Linux and on a Mac and which account does what, and `vm-tools.sh`, what it sets up for iOS builds |
+| `test/` | `e2e.sh` and `e2e.ps1`: the real installer against a real providers-svc; with stand-ins on Linux: `linux-service.sh` and `mac-service.sh`, the ways on Linux and on a Mac and which account does what, `vm-tools.sh`, what it sets up for iOS builds, and `signed.py`, the way of the signed package through Apple to everybody |
 | `auto-update/` | a plan that does not work yet, see its README |
 | `install-cli.sh` | another program: the VPN command-line tool `iogrid` |
 
@@ -187,12 +187,25 @@ already it opens nothing and asks nothing.
 4. For WinGet, start `winget-submit.yml` by hand with the version.
 5. The package for a Mac comes after that, because Apple's signature is made elsewhere. The
    release of the tag has `Mac.tar.gz`, the two programs. The signing service puts
-   `Mac-signed.tar.gz` beside it. Start `mac-release.yml` with the version and the step
-   `package`: it adds `iogrid-unsigned.pkg` and, beside it, `iogrid-unsigned.pkg.order` with the
-   commit and the sums of what is in it. The signing service puts `iogrid-signed.pkg` beside
-   it. Start it again with the step `publish`: it checks that file, installs it, and publishes
-   it as `iogrid.pkg`. Both steps are red without the variable `APPLE_TEAM_ID` of the repository,
-   the team at Apple that has to have signed it.
+   `Mac-signed.tar.gz` beside it, and what it says of that order as `programs.json`. Start
+   `mac-release.yml` with the version and the step `package`: it adds `iogrid-unsigned.pkg` and,
+   beside it, `iogrid-unsigned.pkg.order` with the commit and the sums of what is in it. The
+   signing service puts three files beside it: `iogrid-signed.pkg`, its `result.json` as
+   `iogrid-signed.json`, and the seal of that as `iogrid-signed.json.p7s`.
+6. Start `mac-release.yml` again with the step `publish` and with the SHA-256 of the signed
+   package. That is `archive_sha256` in the log of the signing service, of its last step before it
+   hands the package out. Never take it from the release. The run compares the package with the order, sends it to Apple, and waits up to an hour for the word.
+   Only if Apple says `Accepted` it puts Apple's ticket behind the package, installs it on a Mac,
+   and publishes it as `iogrid.pkg`. Otherwise nothing goes out, and `notary-log` among the results
+   of the run is Apple's answer. If Apple needs longer, start the step again: a package that Apple
+   has accepted is not sent twice.
+   The step `try` does the same and stops before the package is installed and published. The
+   package with its ticket is then the result `mac-package` of the run, for a week.
+
+   All steps are red without the variable `APPLE_TEAM_ID` of the repository, the team at Apple
+   that has to have signed it. They run from `main` only, with the scripts on `main`, so a fault in
+   a script needs no new tag. The tag gives the source of the release, and it has to be on `main`.
+   `publish` and `try` use the secrets `APP_STORE_CONNECT_KEY_ID`, `_ISSUER_ID` and `_PRIVATE_KEY`.
 
 `https://releases.iogrid.org/latest/<file>` leads to `provider-latest`, and
 `https://releases.iogrid.org/v<version>/<file>` to that version. Both are redirects in
@@ -201,8 +214,8 @@ already it opens nothing and asks nothing.
 
 The package for Windows is signed only where the signing secrets exist
 (`windows/build.ps1`). Without them Windows warns about an unknown publisher; the command from
-the website does not run into that. No key for a Mac is in GitHub, and an unsigned `.pkg` is
-never published: the build keeps it for two weeks as `mac-package-unsigned`, for our own trials.
+the website does not run into that. No key that signs for a Mac is in GitHub, and an unsigned
+`.pkg` is never published: the build keeps it for two weeks as `mac-package-unsigned`, for our own trials.
 
 ## Tests
 
