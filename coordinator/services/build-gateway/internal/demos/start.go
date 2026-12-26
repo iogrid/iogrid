@@ -83,6 +83,8 @@ SELECT workspace_id, `+person+`, platform, ended_at IS NULL AND expires_at > now
 			return err
 		case why == ErrNoStart.Code:
 			return ErrNoStart
+		case why == ErrLinkUsedUp.Code:
+			return ErrLinkUsedUp
 		case !live:
 			return ErrLinkExpired
 		case open > 0:
