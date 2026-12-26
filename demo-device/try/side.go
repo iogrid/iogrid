@@ -94,6 +94,34 @@ func (v *visitor) sides() (any, error) {
 	return answers, wrong
 }
 
+// glassKeyboard: once somebody has typed as if through a cable, iOS leaves the keyboard of glass away until the next letter (seen on a
+// real Mac: height 0 after a tap on the field, 308 after a letter). So one is typed and rubbed out on the glass itself: the field is empty
+// again, and the keyboard stays.
+func (v *visitor) glassKeyboard() error {
+	time.Sleep(700 * time.Millisecond) // it moves
+	var height float64
+	if v.last("keyboard", &height); height > 0 {
+		return nil
+	}
+	at := v.send(`{"t":"text","text":"x"}`)
+	if _, there := v.hears(at, "text", 5*time.Second); !there {
+		return errors.New("a letter does not arrive")
+	}
+	time.Sleep(700 * time.Millisecond)
+	if v.last("keyboard", &height); height == 0 {
+		return errors.New("iOS shows no keyboard on the glass, also after a letter")
+	}
+	at = v.tap(0.93, 0.823) // the key with the cross: a picture of iOS 26.5
+	if _, there := v.hears(at, "text", 5*time.Second); !there {
+		return errors.New("the letter cannot be rubbed out on the glass")
+	}
+	var text string
+	if v.last("text", &text); text != "" {
+		return fmt.Errorf("the field is not empty: %q", text)
+	}
+	return nil
+}
+
 // shows starts the app afresh and brings it to one of its pages, or into its field with the keyboard on the glass.
 func (v *visitor) shows(way string) error {
 	if err := v.fresh(); err != nil {
@@ -110,6 +138,7 @@ func (v *visitor) shows(way string) error {
 		if err := v.begin(map[string]any{}); err != nil {
 			return err
 		}
+		return v.glassKeyboard()
 	default:
 		v.ask(way)
 		if _, ok := v.hears(at, "sheet", 6*time.Second); !ok {

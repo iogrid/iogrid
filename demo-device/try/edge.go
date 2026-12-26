@@ -484,7 +484,7 @@ func (v *visitor) edges() (any, error) {
 
 // turnsInCode: the app names upright positions only and turns itself all the same. Then iOS may come from a long side: from the one
 // that is the app's upper edge its messages and switches, from the one that is its lower edge the home screen, for a finger there
-// says that it came in over the edge. The first touch has to take it away.
+// says that it came in over the edge. The first touch has to take it away. In an app that names them those sides are closed.
 func (v *visitor) turnsInCode() (any, error) {
 	seen, end := v.windows("code")
 	defer end()
@@ -563,10 +563,16 @@ func (v *visitor) turnsInCode() (any, error) {
 			fmt.Fprintf(os.Stderr, "VERDICT: LOOK: %s and turned itself, what came from its %s edge: %s\n", p, edge, strings.Join(all[edge], "; "))
 		}
 	}
-	if times == 0 {
+	what := "an app that turns itself and does not name it"
+	if !v.upright { // it names positions on its side, so its long sides are closed, and nothing may come
+		what = "an app that names it and turns itself"
+		if times > 0 {
+			wrong = errors.Join(wrong, fmt.Errorf("iOS came after %d of the fingers, and the long sides are closed", times))
+		}
+	} else if times == 0 {
 		wrong = errors.Join(wrong, errors.New("NOT TRIED: iOS came after none of the fingers"))
 	}
-	v.verdict(wrong == nil, "an app that turns itself and does not name it: %d fingers from its long sides, iOS came after %d of them", len(answers), times)
+	v.verdict(wrong == nil, "%s: %d fingers from its long sides, iOS came after %d of them", what, len(answers), times)
 	return answers, wrong
 }
 
