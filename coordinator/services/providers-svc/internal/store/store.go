@@ -205,6 +205,10 @@ type Store interface {
 	// writes an audit entry with it. by is the administrator's user id. It is also the
 	// answer to the question of AskForCheck.
 	SetBuildTrust(ctx context.Context, id string, trusted bool, by, reason string) (*Provider, error)
+	// Earns reports whether what p has earned is its owner's to have: ioGrid has not stopped it,
+	// and it is trusted, or was until he removed it or paired it with another account. The last
+	// word of an administrator counts, also on a machine that is gone.
+	Earns(ctx context.Context, p *Provider) (bool, error)
 	// UpdateLastSeen bumps providers.last_seen_at for one row. Called on
 	// every heartbeat (#311) so /admin/providers can render a real
 	// "last seen N seconds ago" recency signal. Returns ErrNotFound if

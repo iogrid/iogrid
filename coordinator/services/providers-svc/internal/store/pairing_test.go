@@ -137,6 +137,15 @@ func testPairing(t *testing.T, s Store) {
 		events, stop := s.SubscribeAuditEvents(mac.ID)
 		defer stop()
 		sold := pair(t, uuid.NewString(), key, "mac")
+		for _, c := range []struct {
+			what string
+			p    *Provider
+			want bool
+		}{{"what its first owner has earned", mac, true}, {"its new owner, whom nobody has checked", sold, false}, {"another Mac", other, true}} {
+			if got, err := s.Earns(ctx, get(t, c.p.ID)); err != nil || got != c.want {
+				t.Errorf("%s: earns %v, %v", c.what, got, err)
+			}
+		}
 		if get(t, mac.ID).Trusted() || get(t, sold.ID).Trusted() || !get(t, other.ID).Trusted() {
 			t.Errorf("trusted: old row %v, new row %v, another Mac %v",
 				get(t, mac.ID).Trusted(), get(t, sold.ID).Trusted(), get(t, other.ID).Trusted())
