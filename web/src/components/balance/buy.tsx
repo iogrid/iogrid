@@ -8,6 +8,7 @@ import { WorkspaceNotice } from "@/components/dashboard/workspace-notice";
 import { atMost, Button, Decide, Foot, Head, short } from "@/design";
 import { ApiError, browserApi } from "@/lib/api";
 import { formatPrice } from "@/lib/grid";
+import { useCameBack } from "@/lib/pay-and-open";
 import { howLong } from "@/lib/phones";
 import { useLate } from "@/lib/use-late";
 import { useWorkspace, useWorkspaceLink } from "@/lib/use-workspace";
@@ -107,6 +108,7 @@ function Order({ workspace, shop, first, ordered }: { workspace: string; shop: S
   const [id, setId] = React.useState(() => crypto.randomUUID());
   const [text, setText] = React.useState(() => String(Math.min(Math.max(first ?? FIRST, shop.min_units), shop.max_units)));
   const [busy, setBusy] = React.useState(false);
+  useCameBack(() => setBusy(false));
   // What our service said about the last press.
   const [error, setError] = React.useState("");
   // What is wrong with the number is said when he has stopped typing, not at his first key.
@@ -149,8 +151,11 @@ function Order({ workspace, shop, first, ordered }: { workspace: string; shop: S
       const top = await browserApi().post<TopUp>(PATH, { id, workspace_id: workspace, units });
       setId(crypto.randomUUID());
       ordered();
-      if (top.pay_at) window.location.assign(top.pay_at);
+      if (!top.pay_at) return setBusy(false);
+      // Busy until he has left: while the page of Ping loads, one more press would be a second order.
+      window.location.assign(top.pay_at);
     } catch (e) {
+      setBusy(false);
       if (!(e instanceof ApiError) || e.status >= 500) {
         setError("There is no answer right now. Nothing was charged. Try again in a moment: it stays one purchase.");
         return;
@@ -162,9 +167,6 @@ function Order({ workspace, shop, first, ordered }: { workspace: string; shop: S
           ? "Your last try has arrived after all, with the number that stood here then. You find it on the page Balance."
           : `${e.message}.`.replace(/\.\.$/, "."),
       );
-    } finally {
-      // Also when the page of Ping opens: the browser may bring this one back as it was.
-      setBusy(false);
     }
   }
 

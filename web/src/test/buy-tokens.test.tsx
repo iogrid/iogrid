@@ -118,6 +118,8 @@ const amount = (n: number) => screen.getByRole("button", { name: `${n} GRID` });
 /** The price of the number, or what is wrong with it. */
 const said = () => document.getElementById("tokens-sum")!;
 const panel = () => screen.queryByTestId("returned");
+/** The browser brings the page back as he has left it. */
+const back = () => act(() => void window.dispatchEvent(Object.assign(new Event("pageshow"), { persisted: true })));
 const passes = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
 /** The step that the payment is at, or nothing when all are done. */
 const step = () => panel()!.querySelector('[aria-current="step"]')?.textContent ?? "";
@@ -174,13 +176,14 @@ describe("buying GRID", () => {
     // What he has then is his balance and the new ones.
     expect(screen.getByTestId("buy-tokens")).toHaveTextContent("Then you have 137 GRID.");
 
-    // The answer is lost once. The second press is the same order, the third a new one.
+    // The answer is lost once. The second press is the same order. Back from the page of Ping, the next one is a new one.
     post.mockRejectedValueOnce(new Error("Failed to fetch")).mockResolvedValue(waiting());
     fireEvent.click(await button());
     expect(await screen.findByText(/There is no answer right now/)).toBeInTheDocument();
     expect(go).not.toHaveBeenCalled();
     fireEvent.click(await button());
     await waitFor(() => expect(go).toHaveBeenCalledWith(PAY));
+    back();
     fireEvent.click(await button());
     await waitFor(() => expect(post).toHaveBeenCalledTimes(3));
     const sent = post.mock.calls.map(([path, body]) => {
@@ -223,6 +226,25 @@ describe("buying GRID", () => {
     fireEvent.click(b);
     expect(post).toHaveBeenCalledTimes(1);
     expect(b).toHaveTextContent("One moment");
+  });
+
+  it("sends no second order while the page of Ping loads, and a new one after \"Back\"", async () => {
+    topups.mockResolvedValue(shop());
+    post.mockResolvedValue(waiting());
+    render(<Shelf />);
+    const b = await button();
+    fireEvent.click(b);
+    await waitFor(() => expect(go).toHaveBeenCalledWith(PAY));
+    expect(b).toHaveTextContent("One moment");
+    fireEvent.click(b);
+    fireEvent.submit(b.closest("form")!);
+    expect(post).toHaveBeenCalledTimes(1);
+
+    back();
+    expect(b).toHaveTextContent(/^Pay \$/);
+    fireEvent.click(b);
+    expect(post).toHaveBeenCalledTimes(2);
+    expect(post.mock.calls[1]![1].id).not.toBe(post.mock.calls[0]![1].id);
   });
 
   it("sends nothing that is no whole number from 10 to 1,000, and says what is wrong", async () => {
