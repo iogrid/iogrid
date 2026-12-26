@@ -51,6 +51,28 @@ func TestRunningOn_APhoneMinuteByMinute(t *testing.T) {
 	}
 }
 
+// A phone that has not shown its first picture yet runs on his Mac, and no minute of it counts.
+func TestRunningOn_BeforeTheFirstPicture(t *testing.T) {
+	e := newRestartEnv(t)
+	e.owned(macOwner)
+	e.credit.Grant("ws-1", 100*credittest.Price)
+	id := e.phoneOf(t, buyer)
+	var first *time.Time
+	e.shown = func() (from, until *time.Time) { return first, nil }
+	e.clock.Advance(90 * time.Second)
+	want := builds.Running{BuildID: id, ProviderID: "mac-1", Phone: true}
+	if got := e.runningOn(t, macOwner, "mac-1"); !reflect.DeepEqual(got, []builds.Running{want}) {
+		t.Fatalf("before it: %+v, want %+v", got, want)
+	}
+	now := e.clock.Now()
+	first = &now
+	e.clock.Advance(90 * time.Second)
+	want.Minutes, want.Charged = 2, 2*credittest.Price
+	if got := e.runningOn(t, macOwner, "mac-1"); !reflect.DeepEqual(got, []builds.Running{want}) {
+		t.Fatalf("after it: %+v, want %+v", got, want)
+	}
+}
+
 // What he orders himself runs for nothing, before and after the first slice has learned that.
 func TestRunningOn_HisOwnMac(t *testing.T) {
 	e := newRestartEnv(t)

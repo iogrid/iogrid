@@ -31,15 +31,15 @@ func (s *Service) RunningOn(ctx context.Context, owner string, macs []string) ([
 	out := make([]Running, 0, len(found))
 	for _, b := range found {
 		r := Running{BuildID: b.ID, ProviderID: b.ProviderID, Phone: b.DemoID != "", Own: b.orderedBy(owner)}
-		if b.StartedAt != nil {
-			away, err := s.awayFor(ctx, b, now)
-			if err != nil {
-				return nil, err
-			}
-			r.Minutes = startedMinutes(now.Sub(*b.StartedAt) - away)
-			if !r.Own { // the hold does not know the owner in the first minutes
-				r.Charged = b.used(now, away)
-			}
+		c, err := s.counts(ctx, b, now)
+		if err != nil {
+			return nil, err
+		}
+		if c != nil {
+			r.Minutes = startedMinutes(c.ran())
+		}
+		if !r.Own && b.HoldsCredit() { // the hold does not know the owner in the first minutes
+			r.Charged = b.Hold.Price * credit.Amount(b.used(c))
 		}
 		out = append(out, r)
 	}
