@@ -4,6 +4,9 @@ import "@testing-library/jest-dom/vitest";
 
 import { PersonaSwitcher } from "@/components/layout/persona-switcher";
 
+const { signOut } = vi.hoisted(() => ({ signOut: vi.fn() }));
+vi.mock("next-auth/react", () => ({ signOut }));
+
 // next/navigation mock — PersonaSwitcher uses Link only, not useRouter,
 // but vitest's jsdom needs the next/link router context.
 vi.mock("next/navigation", () => ({
@@ -70,10 +73,15 @@ describe("PersonaSwitcher (#470 header dropdown)", () => {
       "href",
       "/account",
     );
-    expect(screen.getByTestId("persona-switcher-signout")).toHaveAttribute(
-      "href",
-      "/api/auth/signout",
-    );
+  });
+
+  it("signs out at once, and leads to the page that says so", () => {
+    render(<PersonaSwitcher active="customer" email="buyer@example.com" />);
+    expect(screen.queryByText(/buyer@example/)).toBeNull();
+    fireEvent.click(screen.getByTestId("persona-switcher-trigger"));
+    expect(screen.getByTestId("signed-in-as")).toHaveTextContent("Signed in as buyer@example.com");
+    fireEvent.click(screen.getByRole("menuitem", { name: "Sign out" }));
+    expect(signOut).toHaveBeenCalledWith({ callbackUrl: "/signed-out" });
   });
 
   it("Escape key closes the menu", () => {
@@ -109,8 +117,8 @@ describe("PersonaSwitcher (#470 header dropdown)", () => {
     render(<PersonaSwitcher active="provider" />);
     fireEvent.click(screen.getByTestId("persona-switcher-trigger"));
     expect(screen.getByText(/Share idle hardware/i)).toBeInTheDocument();
-    expect(screen.getByText(/Buy residential proxy/i)).toBeInTheDocument();
+    expect(screen.getByText(/Phones in the browser/i)).toBeInTheDocument();
     expect(screen.getByText(/Unmetered private routing/i)).toBeInTheDocument();
-    expect(screen.getByText(/Profile, billing/i)).toBeInTheDocument();
+    expect(screen.getByText(/^Profile, sign out$/)).toBeInTheDocument();
   });
 });

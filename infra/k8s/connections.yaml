@@ -143,8 +143,6 @@ connections:
   - {from: iogrid-pg, to: iogrid-minio, port: 9000, at: "infra/k8s/base/data/postgres.yaml"}
   - {from: cnpg-operator, to: iogrid-pg, port: 5432, at: "infra/k8s/base/data/postgres.yaml"}
   - {from: cnpg-operator, to: iogrid-pg, port: 8000, at: "infra/k8s/base/data/postgres.yaml"}
-  - {from: redis, to: redis, port: 6379, at: "infra/k8s/base/data/redis.yaml"}
-  - {from: redis, to: redis, port: 16379, at: "infra/k8s/base/data/redis.yaml"}
 
   # The API of Kubernetes, which no selector can name: every address on port 6443 (k3s, kubeadm).
   # `kubernetesApi` in the file of an installation puts its own addresses and port here.

@@ -1,11 +1,14 @@
 "use client";
 
 import * as React from "react";
+import Link from "next/link";
 
 import { Button } from "@/components/ui/button";
 import { browserApi } from "@/lib/api";
-import { formatChange, formatGrid } from "@/lib/grid";
-import type { BalanceLine, CustomerBalance, CustomerCredit } from "@/lib/types";
+import { formatGrid } from "@/lib/grid";
+import { LITTLE, phonesOf } from "@/lib/phones";
+import type { CustomerBalance, CustomerCredit } from "@/lib/types";
+import { minutes, USES } from "./words";
 
 /** How often the numbers are read again while somebody looks at them. */
 const AGAIN = 20_000;
@@ -25,27 +28,33 @@ function right(b: CustomerBalance): CustomerBalance {
 /**
  * What the page shows. `now` counts the minutes of what runs now, and comes from the service
  * that starts builds. The books know them only when it has ended; without that service they
- * still say everything else, so the page stands on them.
+ * still say everything else, so the page stands on them. `moved` is what the purchases were
+ * when it was read.
  */
-interface Shown {
+export interface Shown {
   books: CustomerBalance;
   now: CustomerCredit | null;
+  moved: string;
 }
 
-async function read(workspace: string): Promise<Shown> {
+async function read(workspace: string, moved: string): Promise<Shown> {
   const api = browserApi();
   const [books, now] = await Promise.all([
     api.get<CustomerBalance>(`/api/v1/customer/billing/balance?workspace_id=${workspace}`),
     api.get<CustomerCredit>(`/api/v1/customer/credit?workspace_id=${workspace}`).catch(() => null),
   ]);
-  return { books: right(books), now: now && AMOUNT.test(now.balance) && AMOUNT.test(now.available) ? now : null };
+  return {
+    books: right(books),
+    now: now && AMOUNT.test(now.balance) && AMOUNT.test(now.available) ? now : null,
+    moved,
+  };
 }
 
 /**
  * The tokens of a workspace. `moved` is anything that changes when a purchase has changed
  * them: then they are read again at once.
  */
-function useBalance(workspace: string, moved: string) {
+export function useBalance(workspace: string, moved: string) {
   const [balance, setBalance] = React.useState<Shown | null>(null);
   const [failed, setFailed] = React.useState(false);
   const [asked, again] = React.useReducer((n: number) => n + 1, 0);
@@ -55,7 +64,7 @@ function useBalance(workspace: string, moved: string) {
     const look = async () => {
       if (document.visibilityState !== "hidden") {
         try {
-          const now = await read(workspace);
+          const now = await read(workspace, moved);
           if (gone) return;
           setBalance(now);
           setFailed(false);
@@ -75,28 +84,33 @@ function useBalance(workspace: string, moved: string) {
   return { balance, failed, again };
 }
 
-const minutes = (n: number | bigint) => `${n.toLocaleString("en-US")} ${String(n) === "1" ? "minute" : "minutes"}`;
+/** All of it, with what is held for what runs now. */
+export const total = ({ books, now }: Shown) =>
+  now ? BigInt(now.balance) : BigInt(books.available) + BigInt(books.reserved);
 
-function name(line: BalanceLine): string {
-  switch (line.kind) {
-    case "grant":
-      return "Credit from ioGrid";
-    case "topup":
-      return line.test ? "Tokens bought with a test payment" : "Tokens bought";
-    case "takeback":
-      return "Payment given back to you";
-    case "refund":
-      return line.phone ? "Given back for a phone in the browser" : "Given back for a build";
-    case "close":
-      return `${line.phone ? "Phone in the browser" : "Build"}, ${minutes(line.minutes ?? 0)}`;
-    default:
-      return "Changed";
-  }
+/** What a minute costs, 0 when nobody can say it. */
+export const pricePerMinute = ({ books }: Shown) =>
+  WHOLE.test(books.price_per_minute) ? BigInt(books.price_per_minute) : 0n;
+
+/** Whether it is enough to open a phone or to start a build. */
+export function opens(balance: Shown): boolean {
+  const has = total(balance);
+  return has > 0n && has >= pricePerMinute(balance) && !balance.books.frozen && !balance.now?.frozen;
 }
 
-/** What a workspace has, what is held for running builds, and what came in and went out. */
-export function Balance({ workspace, moved, sells }: { workspace: string; moved: string; sells: boolean }) {
-  const { balance, failed, again } = useBalance(workspace, moved);
+/** What a workspace has, for how long that is enough, and what is held for what runs now. */
+export function Balance({
+  workspace,
+  read: { balance, failed, again },
+  sells,
+  label,
+}: {
+  workspace: string;
+  read: ReturnType<typeof useBalance>;
+  sells: boolean;
+  /** What the page of Ping calls this balance. */
+  label?: string;
+}) {
   if (!balance) {
     return (
       <section
@@ -118,10 +132,12 @@ export function Balance({ workspace, moved, sells }: { workspace: string; moved:
     );
   }
   const { books, now } = balance;
-  const has = now ? BigInt(now.balance) : BigInt(books.available) + BigInt(books.reserved);
+  const has = total(balance);
   const held = has - BigInt((now ?? books).available); // what runs now can still use it
-  const price = WHOLE.test(books.price_per_minute) ? BigInt(books.price_per_minute) : 0n;
+  const price = pricePerMinute(balance);
   const never = has === 0n && held === 0n && books.lines.length === 0;
+  const frozen = books.frozen || now?.frozen;
+  const buys = sells && !frozen;
   return (
     <section
       data-testid="balance"
@@ -142,11 +158,20 @@ export function Balance({ workspace, moved, sells }: { workspace: string; moved:
               : has < 0n
                 ? "A payment was given back after its tokens were used. The next tokens you buy fill this up first."
                 : price > 0n
-                  ? `Enough for ${minutes(has / price)} of an iPhone build or an iPhone in the browser.`
+                  ? `Enough for ${minutes(has / price)} of ${USES}.`
                   : null}
           </p>
+          {label ? (
+            <p data-testid="sign" className="mt-1 text-xs text-muted-foreground">
+              {label}
+            </p>
+          ) : null}
         </div>
-        {sells ? (
+        {opens(balance) ? (
+          <Button asChild className="w-full sm:w-auto">
+            <Link href={phonesOf(workspace)}>Open a phone</Link>
+          </Button>
+        ) : buys ? (
           <Button asChild className="w-full sm:w-auto">
             <a href="#buy">Buy tokens</a>
           </Button>
@@ -159,44 +184,27 @@ export function Balance({ workspace, moved, sells }: { workspace: string; moved:
           {now ? null : " Those minutes are not taken off yet: they cannot be read right now."}
         </p>
       ) : null}
-      {books.frozen || now?.frozen ? (
+      {frozen ? (
         <p role="alert" className="rounded-md border border-warning p-3 text-sm">
           These tokens cannot be used right now. Write to us, and we tell you why.
         </p>
-      ) : books.low && !never && has >= 0n ? (
+      ) : held > 0n && price > 0n && has / price < LITTLE ? (
         <p role="status" data-testid="low" className="rounded-md border border-warning p-3 text-sm">
-          {held > 0n
-            ? "Little of it is free for something new. A build that could need more than that does not start."
-            : "Only a little is left. A build that could need more than you have does not start."}
+          {has < price ? "Your tokens are nearly used up." : `Your tokens are enough for ${minutes(has / price)} more.`} A phone
+          is paused when they are used up, and goes on when you have bought more.
+          {buys ? (
+            <>
+              {" "}
+              <a href="#buy" className="font-medium underline underline-offset-4">
+                Buy tokens
+              </a>
+            </>
+          ) : null}
         </p>
       ) : null}
-      {books.lines.length ? <Lines list={books.lines} /> : null}
       <p role="status" className={failed ? "text-xs text-muted-foreground" : "sr-only"}>
         {failed ? "These numbers are not the newest: there is no answer right now. This page keeps trying." : ""}
       </p>
     </section>
-  );
-}
-
-function Lines({ list }: { list: BalanceLine[] }) {
-  return (
-    <div>
-      <h3 id="lines" className="text-sm font-medium">
-        What came in and went out
-      </h3>
-      <ul aria-labelledby="lines" className="mt-2 divide-y divide-border rounded-md border border-border">
-        {list.map((l) => (
-          <li key={l.id} data-testid="line" className="flex items-baseline justify-between gap-4 p-3 text-sm">
-            <span>
-              {name(l)}
-              <time dateTime={l.at} className="block text-xs text-muted-foreground">
-                {new Date(l.at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}
-              </time>
-            </span>
-            <span className="shrink-0 font-medium tabular-nums">{formatChange(l.amount)}</span>
-          </li>
-        ))}
-      </ul>
-    </div>
   );
 }

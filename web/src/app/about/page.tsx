@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { OWNERS_ARE_PAID } from "@/content/products";
 import { MarketingShell } from "@/components/marketing/marketing-shell";
 import { PageHero } from "@/components/marketing/page-hero";
 
@@ -61,10 +62,8 @@ export default function AboutPage() {
               <strong className="text-foreground">
                 3. Several ways to be paid (planned).
               </strong>{" "}
-              A provider&rsquo;s share of each job is recorded and shown, in
-              $GRID on a test network, without value. Paying out is not open
-              yet. In $GRID, cash, a free VPN or a donation: all four are
-              planned, so that nobody is forced into a currency we control.
+              {OWNERS_ARE_PAID} Cash, a free VPN and a donation are planned, so
+              that nobody is forced into a currency we control.
             </li>
             <li>
               <strong className="text-foreground">

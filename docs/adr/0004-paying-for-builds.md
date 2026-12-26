@@ -51,7 +51,8 @@ migration changes, so a reviewed pull request. It is copied into the hold at sub
 - `grant` (once per id, which the operator's form makes when it opens) and `topup` (once per receipt of Ping, or once for the money
   of a transaction that a person wrote down) add to `available`; `takeback` (once per id, or for what Ping gave back to the buyer)
   takes from it, also below zero. Once per build each: `reserve` moves credit to `reserved`, `close` moves it back less the charge,
-  `refund` gives the whole charge back; on an open hold, `refund` is a `close` with nothing. An id with other content: `409`.
+  `refund` gives the whole charge back (of a phone only what its owner was not paid yet, [ADR 0009](./0009-providers-earn.md));
+  on an open hold, `refund` is a `close` with nothing. An id with other content: `409`.
   `freeze` and `unfreeze` move nothing and keep who and why.
 - **Two builds, one last credit.** Each posting locks the row of the workspace, checks, and writes entry and balance in one
   transaction; the second build waits a moment and gets "not enough credit".
@@ -88,10 +89,16 @@ the slice is never visible as a limit.
 - **Once:** each slice has a number, and `billing-svc` answers a repeated one with the hold as it stands. `minutes` in the call is
   what the hold covers in all, so a lost answer adds nothing twice. A number that is left out is refused.
 - **Few rows:** the hold grows. The ledger has two entries for a phone, `reserve` and `close`, however long it ran.
+- **What a slice charges:** the full minutes until then, for the owner of the Mac earns them while the phone runs
+  ([ADR 0009, section 10](./0009-providers-earn.md#10-a-phone-that-runs-for-days-an-earning-for-every-slice)). The end charges the
+  rest, so that all together are the started minutes of section 5.
 - **The balance ends:** the ledger gives the minutes that it still pays for. The page is told about 5 minutes ahead, the phone ends
   with `no_credit`, and what it used is charged. Credit that comes in between goes on with the phone. A start without any credit is refused.
-- **No answer:** the phone goes on for 15 minutes beyond what is reserved, longer than a release with its way back or a failover of the
-  database. Then it ends with `interrupted`. Its minutes are booked with the next slice or at the end, so what is at risk is 7.5 GRID.
+- **No answer:** the phone goes on for 24 hours beyond what is reserved: nothing ends a phone but its owner or an empty balance, and a
+  fault of our own service is neither. Then it ends with `interrupted`. Its minutes are booked with the next slice or at the end, so at
+  risk is only what there is no credit for by then, at most 720 GRID a phone. A **new** phone without an answer is refused, as any order.
+- **On the customer's own Mac** a phone costs nothing ([ADR 0009](./0009-providers-earn.md)), so it holds nothing either: its first slice,
+  about 5 minutes after its begin, closes the hold with nothing. From then on it takes no slices and cannot run out of credit.
 - **Frozen, or the key revoked:** the next slice is refused, so the phone ends within about 5 minutes.
 - *Rejected:* an entry a minute (1,440 rows a day for each phone); a reservation of a day ahead (nobody has that much).
 
@@ -111,10 +118,12 @@ exactly this time**, source and results included (#887).
 | How the build ends | The customer pays |
 |---|---|
 | never `running`: refused, cancelled before, no Mac in 24 hours, the VM did not start, or not within 8 hours | nothing |
-| the Mac was silent for 15 minutes, or its program says with `retry` that it was stopped | nothing for this attempt (READ `G:internal/builds/service.go:876-898`). Another Mac starts anew, once, on the same hold; if it ends in the same way there, the build is free |
-| cancelled after `running` | until the last sign of life of the Mac |
+| the Mac was silent for 15 minutes, or its program says with `retry` that it was stopped | nothing for this attempt (READ `G:internal/builds/service.go:876-898`). Another Mac starts anew, once, on the same hold; if it ends in the same way there, the build is free. A phone starts nowhere else: see the next two rows |
+| the same silence, for a phone | what its slices have charged stays charged: the full minutes until the last slice, of the silent time too. What came after that slice is free. An operator can give back the slices too (`refund`, for the parts that are in no payout yet) |
+| the program says that it was stopped, for a phone | every started minute until then: that is the end of the phone |
+| cancelled after `running` | until the last sign of life of the Mac. A phone at least what its slices have charged: when the program of the Mac had been silent for some minutes before, up to 14 minutes more |
 | **everything else:** the command ended, time over, `exit_code` -1 | every started minute |
-| the Mac belongs to the one who has ordered ([ADR 0009](./0009-providers-earn.md)) | nothing, and he earns nothing. The credit is reserved all the same, for the Mac is not known at the order |
+| the Mac belongs to the one who has ordered ([ADR 0009](./0009-providers-earn.md)) | nothing, and he earns nothing. The credit is reserved all the same, for the Mac is not known at the order. A phone gives it back at its first slice (section 4) |
 
 - The customer's command rules the VM and can bring about each end in the last row (READ `D:tests.rs:567-585`). **Our own
   faults there are charged too; an operator gives the charge back (`refund`).** One is free by itself since #887: a build that
@@ -123,7 +132,7 @@ exactly this time**, source and results included (#887).
   *Rejected:* "-1 is free": a sender slow on purpose looks like a failed store (READ `G:internal/builds/files.go:107-133`).
 - **The Mac ends the time; `workloads-svc` steps in later**, with `timed_out`. Before `running`: 8 hours after the hand-over,
   as today, for an image may take 3 hours to load (READ `D:tart.rs:24`); free. From `running` on: 20 minutes after
-  `timeout_secs`; charged. A report that comes in between counts. A silent Mac is found earlier, by the second row.
+  `timeout_secs`; charged. A report that comes in between counts. A silent Mac is found earlier, by the second and third row.
 - Without a VM the command could stop the program that reports, so such a Mac gets only builds of its owner.
 
 ### 6. Answers, limits, keys
@@ -186,8 +195,9 @@ draft and may change, so `B:internal/ping` is the only place that knows its word
    *Rejected:* packs of 100 GRID, which make the smallest purchase 200 minutes; an invitation, which lets nobody in by himself.
 2. **The order is stored first, with the exact body of the call** (a reservation), then the payment is made. The order's id makes
    the call repeatable, so one without an answer is repeated and stays one payment; workspace and order together are the reference
-   that Ping gives back to us. Ping gets the workspace's id and shows its first 8 characters, and never its name, which is often an
-   address. When Ping refuses, the buyer reads that he cannot buy right now and that nothing was charged, an alarm has the reason,
+   that Ping gives back to us. Ping gets the workspace's id and shows its first 8 characters as a sign, "ioGrid balance 2EC2-26E6",
+   and never its name, which is often an address and which its owner writes himself. Our page shows the same sign beside the balance
+   and at the press, so a buyer can compare. It never says "your": a way to a payment can be passed on. When Ping refuses, the buyer reads that he cannot buy right now and that nothing was charged, an alarm has the reason,
    and no order stays that would hang: the next press is a new one. When an answer names a wallet that is not ours, nobody gets
    its address, we call it off, and an alarm says so. Ten orders of a workspace can wait for their money at once, each for 16
    minutes: this protects what all share at Ping, and is no limit on buying.
@@ -199,6 +209,10 @@ draft and may change, so `B:internal/ping` is the only place that knows its word
    is open, the server reads its payment, at most every four seconds for all who look, so the page changes by itself also when the
    event is late. Each end has a sentence and a next step: added, being checked, not paid in time, given up, late, paid twice,
    another amount, taken back. A payment that did not work is still open and can be paid: one order, one payment, one credit.
+   "Being confirmed" stands there only when Ping says that the money is on its way; before that it is "not paid yet", with the way
+   to the payment. An owner or admin cancels an order that nobody has paid: Ping ends the payment first, and only then the page
+   stops showing it. Money that comes after all is credit like any late one. **On a device without a session** the way back leads to
+   `/payment`: it thanks, offers the sign-in, and is the same for every address, so it tells nobody whether an order exists.
 5. **A receipt, also a late or double one, is credit once**, and only if its payer is clear or it was not paid from a wallet, the payment is one
    of the test environment and names no wallet but ours, and its number of units is the one of the order. **How much it adds comes
    from the order and never from the message.** Once means: per id of the receipt. Its mark at the outside, for example a
@@ -254,7 +268,8 @@ unique key of the entry. In CAP terms consistency: without the ledger nothing is
 `B:internal/ping` is the anti-corruption layer: the ledger knows receipts and orders of ours, and no message of Ping.
 
 **The balance** on the customer's page: tokens now, what is held for what runs, and the 50 newest lines of what came in and went
-out, in plain words. It warns when less is left than a build of an hour holds. Every member may look, an owner or admin buys.
+out, in plain words, each purchase once and orders that are open first. It warns when a phone or build that runs has little time left,
+or when nothing more can be started. Every member may look, an owner or admin buys.
 
 **A Ping wallet of his own**, to keep the tokens there and pay from there, comes later and in a record of its own. Its place is here, in
 the ledger: money that comes from such a wallet is a line like the others, once per transaction, and reserve, close and refund stay

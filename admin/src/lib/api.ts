@@ -102,6 +102,11 @@ export class ApiClient {
     return this.request<T>("PUT", path, body, init);
   }
 
+  /** PATCH changes what the body names, and nothing else. */
+  async patch<T>(path: string, body?: unknown, init?: RequestInit): Promise<T> {
+    return this.request<T>("PATCH", path, body, init);
+  }
+
   async del<T>(path: string, init?: RequestInit): Promise<T> {
     return this.request<T>("DELETE", path, undefined, init);
   }
@@ -135,7 +140,8 @@ export class ApiClient {
       }
     }
     if (!res.ok) {
-      const e = parsed as { code?: string; message?: string } | undefined;
+      // build-gateway, whose answers come through as they are, calls its word `error`.
+      const e = parsed as { code?: string; error?: string; message?: string } | undefined;
       // Phase 0 backends deliberately return HTTP 501 +
       // `{code:"unimplemented"}` for RPCs that have no concrete binding
       // yet (see gateway-bff writeUpstreamError → CodeUnimplemented).
@@ -155,7 +161,7 @@ export class ApiClient {
       }
       throw new ApiError(
         res.status,
-        e?.code ?? "http_error",
+        e?.code ?? e?.error ?? "http_error",
         e?.message ?? res.statusText,
       );
     }

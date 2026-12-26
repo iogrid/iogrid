@@ -128,6 +128,7 @@ else. Handlers are in
 | `GET /customer/workloads`, `/customer/usage` | workspace id | member of the workspace |
 | `GET /customer/workloads/{id}/events` | workload id | member of the workload's workspace |
 | `POST`, `GET`, `DELETE /customer/builds/{id}/install-links`, `DELETE …/{link}` | workspace id | member of the workspace |
+| `GET`, `POST /customer/phones`, `GET`, `POST …/apps`, `GET`, `PATCH`, `DELETE …/{id}`, `POST …/{id}/open`, `…/pause`, `…/bring-back` | workspace id | member of the workspace. Whoever opens a phone lets the workspace pay for its minutes |
 | | build id, name of a result, id of a link | build-gateway answers only for builds and links of that workspace, anything else gets 404 |
 | `GET`, `POST /customer/api-keys` | workspace id | member of the workspace |
 | `DELETE /customer/api-keys/{id}` | workspace id, key id | member of the workspace, and the key is one of its newest 200 |
@@ -137,6 +138,8 @@ else. Handlers are in
 | `POST /customer/billing/topups` | workspace id | owner or admin of the workspace |
 | | `id`, made by the page | the same id is the same order; with other content or for another workspace 409 |
 | | `units` | whole GRID, 10 to 1,000 for one payment; the price and the amount are ours |
+| `POST /customer/billing/topups/{id}/cancel` | workspace id | owner or admin of the workspace |
+| | id of an order | only an order of that workspace that nobody has paid ends; any other id changes nothing and gets the same answer as an order that is paid |
 | `GET /vpn/account`, `POST /vpn/upgrade` | workspace id | member of the workspace |
 | `GET /vpn/config-for-platform` | customer id | the user himself, or member of that workspace |
 | `GET /provide/dashboard`, `/schedule`, `/audit/stream` | provider id | one of the user's own providers |
@@ -186,6 +189,7 @@ else. Handlers are in
 | | `POST /v1/demos/{id}/state` | the key that the start gave to this visitor |
 | | WebSocket `/v1/demos/{id}/view` (demo-gateway) | the same key in the first message, within 5 s, and the `Origin` of the website |
 | | WebSocket `/v1/demos/{id}/device` (demo-gateway) | the key of the device, once; no `Origin` |
+| | `PUT /v1/phones/apps/{id}` | a permit that gateway-bff gave to somebody who is signed in: for one file of this size, in his workspace, good for 15 minutes. From a web page only the website's own, by its `Origin` ([ADR 0008](../adr/0008-phones-that-stay.md)) |
 | | `POST`, `GET`, `DELETE /v1/builds/{id}/install-links`, `DELETE …/{link}` | the same API key, builds and links of its workspace only |
 | | `PUT /v1/builds/{id}/signed/{result}` | the same API key. The body has to be the result of that build with a signature added, else 422 ([the contract](../contracts/builds-v1/README.md#7-the-install-link)) |
 | | `POST /v1/install-links/download` | no account: the reference of a link for an Android app, in the body, as in the next row. It gives five addresses in 24 hours. Only the origin of the website may read the answer in a browser |

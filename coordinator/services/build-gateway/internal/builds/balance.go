@@ -19,6 +19,8 @@ type Balance struct {
 	// Used is what they have used of Reserved so far. It is charged when they end.
 	Used   credit.Amount `json:"used,string"`
 	Frozen bool          `json:"frozen"`
+	// Prices are for a started minute of a build, or of a phone in the browser.
+	Prices credit.Prices `json:"prices_per_minute,omitzero"`
 }
 
 // Balance returns the credit of a workspace. It goes down with each minute that a build or a
@@ -50,17 +52,22 @@ func (s *Service) Balance(ctx context.Context, workspaceID string) (Balance, err
 	used = min(used, account.Reserved) // a charge that was booked in between
 	return Balance{
 		Balance: account.Available + account.Reserved - used, Available: account.Available,
-		Reserved: account.Reserved, Used: used, Frozen: account.Frozen,
+		Reserved: account.Reserved, Used: used, Frozen: account.Frozen, Prices: account.Prices,
 	}, nil
 }
 
-// used is what an open hold is charged if b ends now, or for b as it ended.
+// used is what an open hold is charged if b ends now, or for b as it ended. That is never less than
+// what the slices of a phone have charged, and nothing more on somebody's own Mac.
 func (b *Build) used(now time.Time) credit.Amount {
-	if !b.HoldsCredit() || b.StartedAt == nil || b.Hold.End != "" && b.Hold.End != EndCharged {
+	if !b.HoldsCredit() {
 		return 0
 	}
-	if b.FinishedAt != nil {
-		now = *b.FinishedAt
+	minutes := b.Hold.EarnedMinutes
+	if b.StartedAt != nil && !b.onOwnMac() && (b.Hold.End == "" || b.Hold.End == EndCharged) {
+		if b.FinishedAt != nil {
+			now = *b.FinishedAt
+		}
+		minutes = max(minutes, min(startedMinutes(now.Sub(*b.StartedAt)), b.Hold.ReservedMinutes))
 	}
-	return b.Hold.Price * credit.Amount(min(startedMinutes(now.Sub(*b.StartedAt)), b.Hold.ReservedMinutes))
+	return b.Hold.Price * credit.Amount(minutes)
 }

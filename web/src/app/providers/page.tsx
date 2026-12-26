@@ -1,25 +1,24 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { PRODUCTS } from "@/content/products";
+import { CLOSED, OWNERS_ARE_PAID, PRODUCTS } from "@/content/products";
 import { MarketingShell } from "@/components/marketing/marketing-shell";
 import { PageHero } from "@/components/marketing/page-hero";
 
 export const metadata: Metadata = {
   title: "For providers — share the bandwidth of your machine",
-  description:
-    "One command on a Mac, Linux or Windows machine. Your share of each job is recorded in $GRID; paying out is not open yet. Per-byte transparency.",
+  description: `One command on a Mac, Linux or Windows machine. ${OWNERS_ARE_PAID} Per-byte transparency.`,
 };
 
 const STEPS = [
   {
     n: "1",
     title: "Run one command",
-    body: "Sign in, copy the command, run it on the machine: macOS and Linux on Intel and ARM, Windows on x64. The program passes on customer traffic as long as it runs, also while you use the machine.",
+    body: `${CLOSED} Copy the command and run it on the machine: macOS and Linux on Intel and ARM, Windows on x64. The program passes on customer traffic as long as it runs, also while you use the machine.`,
   },
   {
     n: "2",
-    title: "Your share is recorded",
-    body: "Your share of each job is recorded and shown in your account, in $GRID on a test network, without value. Paying out is not open yet.",
+    title: "Your Mac earns",
+    body: `Only with your yes, a Mac also builds iOS apps, by invitation. ${OWNERS_ARE_PAID} Builds of your own earn nothing, and shared bandwidth is recorded but not paid yet.`,
   },
   {
     n: "3",
@@ -43,7 +42,8 @@ const PAYOUTS = [
   },
   {
     tier: "$GRID",
-    detail: "Planned: the token of iogrid, sent to your Solana wallet.",
+    detail:
+      "Sent to your Solana wallet, on a test network and without value. You connect the wallet on your earnings page.",
   },
 ];
 
@@ -54,7 +54,7 @@ const HARDWARE = [
   },
   {
     title: "Apple Silicon Mac",
-    body: "Shares its bandwidth. iOS builds are in preparation.",
+    body: "Shares its bandwidth, and with your yes it builds iOS apps, by invitation.",
   },
   {
     title: "Homelab / always-on box",
@@ -106,7 +106,7 @@ export default function ProvidersPage() {
       <PageHero
         eyebrow="Providers"
         title="Share the bandwidth of hardware you own."
-        subtitle="One command on a Mac, Linux or Windows machine. Your share of each job is recorded in $GRID; paying out is not open yet. Per-byte transparency."
+        subtitle={`One command on a Mac, Linux or Windows machine. ${OWNERS_ARE_PAID}`}
       />
 
       <section className="border-b border-border">
@@ -172,7 +172,7 @@ export default function ProvidersPage() {
       <section className="border-b border-border">
         <div className="mx-auto max-w-4xl px-6 py-16">
           <h2 className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
-            How we plan to pay out
+            What you earn
           </h2>
           <div className="mt-6 overflow-hidden rounded-lg border border-border">
             <table className="w-full text-left text-sm">

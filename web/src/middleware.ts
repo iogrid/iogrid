@@ -34,7 +34,7 @@ import { buildUrl } from "@/lib/hosts";
  */
 const { auth } = NextAuth(authConfig);
 
-const PROTECTED_PREFIXES = ["/provider", "/customer", "/onboard"];
+const PROTECTED_PREFIXES = ["/provider", "/customer", "/onboard", "/phone"];
 
 /**
  * The pages of the app. While the website is closed, somebody without a session
@@ -49,6 +49,9 @@ const APP_PREFIXES = [
   "/vpn/upgrade",
 ];
 
+/** Where Ping leads a buyer back to (docs/adr/0004-paying-for-builds.md, section 7). */
+const BILLING = "/customer/billing";
+
 /** Where somebody signs in, also while the website is closed. */
 const SIGN_IN_PAGES = ["/account", "/account/verify-request"];
 
@@ -58,6 +61,16 @@ const matches = (pathname: string, prefixes: string[]) =>
 // The type of the second argument tells `auth` that this is a middleware.
 const gate = auth(function gate(req, _event: NextFetchEvent) {
   const { pathname, search } = req.nextUrl;
+
+  // He has paid on a device where he is not signed in. That page speaks of the payment, and the
+  // same words come for every order, for we do not know who asks.
+  if (!req.auth?.user && pathname === BILLING && req.nextUrl.searchParams.has("topup")) {
+    const url = req.nextUrl.clone();
+    url.pathname = "/payment";
+    url.search = "";
+    url.searchParams.set("callbackUrl", pathname + search);
+    return NextResponse.redirect(url);
+  }
 
   if (
     isClosed() &&
@@ -90,15 +103,16 @@ const gate = auth(function gate(req, _event: NextFetchEvent) {
 });
 
 /**
- * What a page may do that somebody opens with a link: a demo (ADR 0006), and an app for an
- * iPhone (ADR 0005). He is a stranger to us, and so is the app. The page has a secret, the
+ * What a page may do that shows an app of somebody: a demo (ADR 0006), a phone of a customer
+ * (ADR 0008), and an app for an iPhone (ADR 0005). Visitors are strangers to us, and so is the app. The page has a secret, the
  * reference of the link or the keys to a machine. So it runs only our own scripts, which carry a
- * number that is new for each answer, and it speaks to build-gateway only.
+ * number that is new for each answer, and it speaks to build-gateway only. `own`: whoever has the
+ * phone is signed in, so the page also asks this website.
  */
-function visitorPage(request: NextRequest): NextResponse {
+function visitorPage(request: NextRequest, own = false): NextResponse {
   const nonce = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(18))));
   const { origin, protocol, host } = new URL(buildUrl());
-  const socket = request.nextUrl.pathname === "/demo" ? ` ${protocol === "https:" ? "wss" : "ws"}://${host}` : "";
+  const socket = own || request.nextUrl.pathname === "/demo" ? ` ${protocol === "https:" ? "wss" : "ws"}://${host}` : "";
   // `next dev` compiles in the browser, and puts styles into the page.
   const [evaluate, inline] =
     process.env.NODE_ENV === "development" ? [" 'unsafe-eval'", "'unsafe-inline'"] : ["", `'nonce-${nonce}'`];
@@ -110,7 +124,7 @@ function visitorPage(request: NextRequest): NextResponse {
     "img-src 'self'",
     "font-src 'self'",
     "manifest-src 'self'",
-    `connect-src ${origin}${socket}`,
+    `connect-src ${own ? "'self' " : ""}${origin}${socket}`,
     "base-uri 'none'",
     "form-action 'none'",
     "frame-ancestors 'none'",
@@ -122,7 +136,8 @@ function visitorPage(request: NextRequest): NextResponse {
   answer.headers.set("content-security-policy", policy);
   answer.headers.set("referrer-policy", "no-referrer");
   answer.headers.set("x-content-type-options", "nosniff");
-  answer.headers.set("cross-origin-opener-policy", "same-origin");
+  // The page with all phones opens the window of one, and finds it again by its name.
+  if (!own) answer.headers.set("cross-origin-opener-policy", "same-origin");
   answer.headers.set("permissions-policy", "camera=(), microphone=(), geolocation=(), payment=(), usb=()");
   return answer;
 }
@@ -142,6 +157,8 @@ export default async function middleware(
   if (pathname === "/demo" || pathname.startsWith("/install/")) return visitorPage(request);
   const answer = await gate(request, event);
   answer?.headers.delete("set-cookie");
+  // Only for whoever is signed in; the others are on their way to do that.
+  if (pathname.startsWith("/phone/") && answer?.headers.get("x-middleware-next")) return visitorPage(request, true);
   return answer;
 }
 
@@ -154,6 +171,7 @@ export const config = {
     "/welcome/:path*",
     "/vpn/upgrade/:path*",
     "/demo",
+    "/phone/:path*",
     "/install/:path+",
   ],
 };

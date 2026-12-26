@@ -53,7 +53,7 @@ func (w *world) balance(t *testing.T, key string) (b balance) {
 	return b
 }
 
-// charge is what the ledger holds about one build.
+// charge is what the ledger holds about one build. The earning of a phone has parts.
 type charge struct {
 	closed              bool
 	minutes, closes     int
@@ -66,8 +66,9 @@ func (w *world) charge(t *testing.T, build string) (c charge) {
 	if err := w.billing.db.QueryRow(context.Background(), `
 		SELECT h.closed_at IS NOT NULL, h.charged_minutes, h.price * h.charged_minutes, coalesce(h.provider_id::text, ''),
 			(SELECT count(*) FROM credit_entry WHERE kind = 'close' AND reference = h.build_id),
-			coalesce(e.owner_user_id::text, ''), coalesce(e.ordered_by::text, ''), coalesce(e.amount, 0)
-		FROM credit_hold h LEFT JOIN earning e USING (build_id) WHERE h.build_id = $1`, build).
+			coalesce(string_agg(DISTINCT e.owner_user_id::text, ' '), ''), coalesce(string_agg(DISTINCT e.ordered_by::text, ' '), ''),
+			coalesce(sum(e.amount), 0)::bigint
+		FROM credit_hold h LEFT JOIN earning e USING (build_id) WHERE h.build_id = $1 GROUP BY h.build_id`, build).
 		Scan(&c.closed, &c.minutes, &c.amount, &c.mac, &c.closes, &c.owner, &c.orderer, &c.earned); err != nil {
 		t.Fatalf("the hold of %s: %v", build, err)
 	}
@@ -308,25 +309,32 @@ func phoneWhileBillingIsAway(t *testing.T, w *world) {
 func (w *world) lastTwoMinutes(t *testing.T, m *mac) (reference string) {
 	t.Helper()
 	w.grant(t, foreignWorkspace, 3*minute-w.balance(t, w.foreignKey).Balance)
-	dir := t.TempDir()
-	write(t, dir, "Shop/main.swift", "the app")
-	r := w.tool(t, dir, []string{"IOGRID_API_KEY=" + w.foreignKey}, "--timeout", "1m", "--result", "build/*.app", "--command",
-		"mkdir -p build/Shop.app; echo '<plist>iPhoneSimulator</plist>' > build/Shop.app/Info.plist; echo app > build/Shop.app/Shop")
-	r.exits(t, 0)
-	app := r.id(t)
+	app, reference := w.app(t, w.foreignKey)
 	if c := w.paidBy(t, w.foreigner, app, m); c.minutes != 1 {
 		t.Fatalf("a build of at most one minute was charged %+v", c)
 	}
 	if got := w.balance(t, w.foreignKey); got != (balance{Balance: 2 * minute, Available: 2 * minute}) {
 		t.Fatalf("before the phone: %+v", got)
 	}
+	return reference
+}
+
+// app builds one with the key of a customer in at most a minute, and gives its link.
+func (w *world) app(t *testing.T, key string) (id, reference string) {
+	t.Helper()
+	dir := t.TempDir()
+	write(t, dir, "Shop/main.swift", "the app")
+	r := w.tool(t, dir, []string{"IOGRID_API_KEY=" + key}, "--timeout", "1m", "--result", "build/*.app", "--command",
+		"mkdir -p build/Shop.app; echo '<plist>iPhoneSimulator</plist>' > build/Shop.app/Info.plist; echo app > build/Shop.app/Shop")
+	r.exits(t, 0)
+	id = r.id(t)
 	var link struct{ URL string }
-	code, body := w.ask(t, w.foreignKey, "POST", "/"+app+"/demo-links", "")
+	code, body := w.ask(t, key, "POST", "/"+id+"/demo-links", "")
 	if err := json.Unmarshal([]byte(body), &link); code != 201 || err != nil {
 		t.Fatalf("link: %d %s", code, body)
 	}
 	_, reference, _ = strings.Cut(link.URL, "#")
-	return reference
+	return id, reference
 }
 
 // twoMinutesPaid checks that the last order was charged those two minutes and nothing is left.

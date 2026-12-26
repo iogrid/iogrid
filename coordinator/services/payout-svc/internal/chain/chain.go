@@ -1,7 +1,8 @@
 // Package chain is what payout-svc does on Solana: it reads, and it signs one kind of
 // transaction, a transfer of GRID out of its own wallet (docs/adr/0009-providers-earn.md,
-// sections 7 and 8). It repeats nothing and remembers nothing; that is the work of package
-// payer. What does not count as an answer is an error, never a guess.
+// sections 7 and 8). It remembers nothing; that is the work of package payer. It repeats a
+// question only when the node was too busy to hear it. What does not count as an answer is an
+// error, never a guess.
 package chain
 
 import (
@@ -17,6 +18,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"strconv"
 	"time"
 
 	"github.com/blocto/solana-go-sdk/common"
@@ -49,6 +51,14 @@ const (
 	// minutes. A real one drops its oldest blocks all the time, and names one as its first that
 	// it then refuses to speak about: "Block 7 cleaned up, does not exist on node".
 	edge = 1000
+
+	// again is how often a question is repeated that the node was too busy to hear (429), and
+	// longest is the longest wait before that, whatever the node asks for. A round has a dozen
+	// questions, and a public node counts everybody behind our address together: without this
+	// one refusal in ten lets nearly every round fail. All the waits for one question together
+	// stay under the minute for which a signed transaction is good.
+	again   = 3
+	longest = 15 * time.Second
 
 	// Behind is how old the newest final block of a node may be.
 	Behind = 10 * time.Minute
@@ -131,9 +141,33 @@ func (c *Client) ask(ctx context.Context, method string, params []any) (json.Raw
 	if err != nil {
 		return nil, err
 	}
+	for n := 0; ; n++ {
+		answer, wait, err := c.once(ctx, body)
+		if !errors.Is(err, errBusy) || n == again {
+			return answer, err
+		}
+		// Also a transfer is sent again: it has not been heard, and the chain takes a signature once.
+		if wait < 0 {
+			wait = time.Second << n
+		}
+		timer := time.NewTimer(min(wait, longest))
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return nil, ctx.Err()
+		case <-timer.C:
+		}
+	}
+}
+
+// errBusy is a node that has not heard the question.
+var errBusy = errors.New("the node answers with status 429: too many questions from our address")
+
+// once asks one time. A busy node says how long to wait; below zero it does not say.
+func (c *Client) once(ctx context.Context, body []byte) (result json.RawMessage, wait time.Duration, err error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.node, bytes.NewReader(body))
 	if err != nil {
-		return nil, errors.New("SOLANA_RPC_URL is not an address")
+		return nil, 0, errors.New("SOLANA_RPC_URL is not an address")
 	}
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := c.http.Do(req)
@@ -142,11 +176,18 @@ func (c *Client) ask(ctx context.Context, method string, params []any) (json.Raw
 		if errors.As(err, &withAddress) {
 			err = withAddress.Err
 		}
-		return nil, err
+		return nil, 0, err
 	}
 	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode == http.StatusTooManyRequests {
+		seconds, err := strconv.ParseUint(resp.Header.Get("Retry-After"), 10, 16)
+		if err != nil {
+			return nil, -1, errBusy
+		}
+		return nil, time.Duration(seconds) * time.Second, errBusy
+	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("the node answers with status %d", resp.StatusCode)
+		return nil, 0, fmt.Errorf("the node answers with status %d", resp.StatusCode)
 	}
 	var answer struct {
 		Result json.RawMessage `json:"result"`
@@ -156,15 +197,15 @@ func (c *Client) ask(ctx context.Context, method string, params []any) (json.Raw
 		} `json:"error"`
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 64<<20)).Decode(&answer); err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	if answer.Error != nil {
-		return nil, refusal(fmt.Sprintf("%s (%d)", answer.Error.Message, answer.Error.Code))
+		return nil, 0, refusal(fmt.Sprintf("%s (%d)", answer.Error.Message, answer.Error.Code))
 	}
 	if len(answer.Result) == 0 || string(answer.Result) == "null" {
-		return nil, errors.New("no answer")
+		return nil, 0, errors.New("no answer")
 	}
-	return answer.Result, nil
+	return answer.Result, 0, nil
 }
 
 // refusal is what the node says instead of an answer.

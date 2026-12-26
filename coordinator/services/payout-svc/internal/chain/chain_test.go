@@ -1,15 +1,18 @@
 package chain_test
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/iogrid/iogrid/coordinator/services/payout-svc/internal/chain"
 	"github.com/iogrid/iogrid/coordinator/services/payout-svc/internal/fakechain"
@@ -112,6 +115,76 @@ func TestTheAnswerIsTheTransactionThatWasAskedFor(t *testing.T) {
 	}
 }
 
+// A node that is too busy has not heard the question. It is asked again after the time that it
+// names, a few times and not for ever, and the question is the same one each time.
+func TestABusyNodeIsAskedAgain(t *testing.T) {
+	net := fakechain.New(t, 1, 1)
+	for name, c := range map[string]struct {
+		busy, asked int
+		after       string
+		atLeast     time.Duration
+		fine        bool
+	}{
+		"at once":              {0, 1, "0", 0, true},
+		"twice busy":           {2, 3, "0", 0, true},
+		"it names a second":    {1, 2, "1", time.Second, true},
+		"it does not say":      {1, 2, "", time.Second, true},
+		"it says it in a date": {1, 2, "Sat, 26 Dec 2026 02:43:34 GMT", time.Second, true},
+		"busy all the time":    {99, 4, "0", 0, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			var questions []string
+			node := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				b, _ := io.ReadAll(r.Body)
+				if questions = append(questions, string(b)); len(questions) <= c.busy {
+					if c.after != "" {
+						w.Header().Set("Retry-After", c.after)
+					}
+					w.WriteHeader(http.StatusTooManyRequests)
+					return
+				}
+				_ = json.NewEncoder(w).Encode(map[string]any{"result": "the signature"})
+			}))
+			defer node.Close()
+			client, err := chain.New(node.URL, net.Genesis(), net.Mint, net.Key)
+			if err != nil {
+				t.Fatal(err)
+			}
+			began := time.Now()
+			err = client.Send(t.Context(), []byte("a signed transfer"))
+			if (err == nil) != c.fine || len(questions) != c.asked || time.Since(began) < c.atLeast {
+				t.Errorf("%v after %d questions and %s", err, len(questions), time.Since(began))
+			}
+			for _, q := range questions {
+				if q != questions[0] {
+					t.Errorf("another question: %s, first %s", q, questions[0])
+				}
+			}
+		})
+	}
+}
+
+// Who stops the service does not wait for the node.
+func TestTheWaitForABusyNodeEndsWithTheService(t *testing.T) {
+	net := fakechain.New(t, 1, 1)
+	node := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Retry-After", "10")
+		w.WriteHeader(http.StatusTooManyRequests)
+	}))
+	defer node.Close()
+	client, err := chain.New(node.URL, net.Genesis(), net.Mint, net.Key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, stop := context.WithTimeout(t.Context(), 200*time.Millisecond)
+	defer stop()
+	began := time.Now()
+	if err := client.Check(ctx); !errors.Is(err, context.DeadlineExceeded) || time.Since(began) > 5*time.Second {
+		t.Errorf("%v after %s", err, time.Since(began))
+	}
+}
+
 // What does not count as an answer is an error, and no error names the node: its address can
 // hold an API key.
 func TestABadAnswerIsAnError(t *testing.T) {
@@ -126,6 +199,7 @@ func TestABadAnswerIsAnError(t *testing.T) {
 			_, _ = w.Write([]byte(`{"error":{"code":-1,"message":"no"}}`))
 		},
 		"too many": func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Retry-After", "0")
 			w.WriteHeader(http.StatusTooManyRequests)
 			_, _ = w.Write([]byte(`{"result":"x"}`))
 		},

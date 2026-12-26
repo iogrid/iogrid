@@ -273,6 +273,7 @@ func Mount(deps Deps) func(chi.Router) {
 				// owner or admin of the workspace.
 				r.Get("/billing/topups", api.TopUps)
 				r.Post("/billing/topups", api.BuyTopUp)
+				r.Post("/billing/topups/{id}/cancel", api.CancelTopUp)
 				// The prepaid credit that builds and phones draw on (ADR 0004).
 				r.Get("/credit", api.CustomerCredit)
 				// The links that install the app of a build on an iPhone (ADR 0005).
@@ -280,6 +281,16 @@ func Mount(deps Deps) func(chi.Router) {
 				r.Get("/builds/{id}/install-links", api.InstallLinks)
 				r.Delete("/builds/{id}/install-links", api.InstallLinks)
 				r.Delete("/builds/{id}/install-links/{link}", api.WithdrawInstallLink)
+				r.Get("/phones", api.Phones)
+				r.Post("/phones", api.MakePhone)
+				r.Get("/phones/apps", api.PhoneApps)
+				r.Post("/phones/apps", api.SendPhoneApp)
+				r.Get("/phones/{id}", api.Phone)
+				r.Patch("/phones/{id}", api.RenamePhone)
+				r.Delete("/phones/{id}", api.Phone)
+				r.Post("/phones/{id}/open", api.PhoneStep("open"))
+				r.Post("/phones/{id}/pause", api.PhoneStep("pause"))
+				r.Post("/phones/{id}/bring-back", api.PhoneStep("bring-back"))
 			})
 
 			// /admin ------------------------------------------------------

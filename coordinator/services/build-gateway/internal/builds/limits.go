@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"time"
 )
 
@@ -21,6 +22,10 @@ type Limits struct {
 	// CustomerBytes is what is kept for one customer, and StoredBytes for all together:
 	// sources and results, those on their way included.
 	CustomerBytes, StoredBytes int64
+	// CustomerApps and StoredApps are the part of these two that apps from people's own devices may take. Such an app
+	// stays for as long as its phone, costs nothing and needs no build. So it has a share, as a bulkhead: with all of the
+	// room taken for good no build, no link and no phone would find any for its order.
+	CustomerApps, StoredApps int64
 	// OpenBuilds is how many builds of a customer may be under way or in the queue.
 	OpenBuilds int
 	// LogReaders is how many connections of a customer may follow a log.
@@ -37,10 +42,14 @@ var DefaultLimits = Limits{
 
 func (l Limits) orDefaults() Limits {
 	d := DefaultLimits
+	result, customer, stored := cmp.Or(l.Result, d.Result), cmp.Or(l.CustomerBytes, d.CustomerBytes), cmp.Or(l.StoredBytes, d.StoredBytes)
+	// Two fifths, and always so much less than all that one result finds room.
+	share := func(all int64) int64 { return max(0, min(all/5*2, all-result)) }
 	return Limits{
-		Source: cmp.Or(l.Source, d.Source), Result: cmp.Or(l.Result, d.Result),
+		CustomerApps: cmp.Or(l.CustomerApps, share(customer)), StoredApps: cmp.Or(l.StoredApps, share(stored)),
+		Source: cmp.Or(l.Source, d.Source), Result: result,
 		BuildBytes: cmp.Or(l.BuildBytes, d.BuildBytes), BuildFiles: cmp.Or(l.BuildFiles, d.BuildFiles),
-		CustomerBytes: cmp.Or(l.CustomerBytes, d.CustomerBytes), StoredBytes: cmp.Or(l.StoredBytes, d.StoredBytes),
+		CustomerBytes: customer, StoredBytes: stored,
 		OpenBuilds: cmp.Or(l.OpenBuilds, d.OpenBuilds), LogReaders: cmp.Or(l.LogReaders, d.LogReaders),
 		List: cmp.Or(l.List, d.List),
 	}
@@ -53,6 +62,10 @@ func (l Limits) Check() error {
 		return errors.New("one result may be larger than all that is kept for a customer")
 	case l.Result > l.StoredBytes:
 		return errors.New("one result may be larger than all that is kept")
+	case l.CustomerApps > l.CustomerBytes-l.Result:
+		return errors.New("the apps from a customer's devices may leave no room for one result of his")
+	case l.StoredApps > l.StoredBytes-l.Result:
+		return errors.New("the apps from devices may leave no room for one result")
 	}
 	return nil
 }
@@ -77,7 +90,19 @@ var (
 
 // Usage is what the object store holds, and what is on its way there. Of a file that was
 // sent more than once it has the largest try.
-type Usage struct{ Customer, All int64 }
+type Usage struct {
+	Customer, All int64
+	// CustomerApps and AllApps are the part of it that came from people's own devices.
+	CustomerApps, AllApps int64
+}
+
+// Add counts a file of the customer.
+func (u *Usage) Add(f StoredFile) {
+	u.Customer, u.All = u.Customer+f.Bytes, u.All+f.Bytes
+	if f.fromDevice() {
+		u.CustomerApps, u.AllApps = u.CustomerApps+f.Bytes, u.AllApps+f.Bytes
+	}
+}
 
 // StoredFile is one entry of the count behind Usage.
 type StoredFile struct {
@@ -89,6 +114,25 @@ type StoredFile struct {
 }
 
 const placeSource = "source"
+
+// PlaceDevice begins the StoredFile.Place of an app from somebody's own device.
+const PlaceDevice = "device/"
+
+func (f StoredFile) fromDevice() bool { return strings.HasPrefix(f.Place, PlaceDevice) }
+
+// roomForApp is room for an app from somebody's own device.
+func (s *Service) roomForApp(u Usage) error {
+	switch err := s.room(u); {
+	case err != nil:
+		return err
+	case u.CustomerApps > s.limits.CustomerApps:
+		return fmt.Errorf("%w: apps from your devices may have %s together; the room of a deleted phone comes back after 7 days",
+			ErrTooMuchStored, megabytes(s.limits.CustomerApps))
+	case u.AllApps > s.limits.StoredApps:
+		return ErrStoreFull
+	}
+	return nil
+}
 
 // room says whether there is room for u. The customer's own limit comes first: nobody
 // else can do anything about that.

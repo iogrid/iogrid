@@ -5,6 +5,7 @@ package payer
 import (
 	"context"
 	"errors"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -857,6 +858,64 @@ func TestTheLimitsOfADay(t *testing.T) {
 	})
 }
 
+// A phone runs on while its owner is paid: each slice reaches him once.
+func TestAPhoneIsPaidWhileItRuns(t *testing.T) {
+	w := fresh(t)
+	owner := uuid.New()
+	wallet := w.wallet(owner)
+	phone := w.phone(owner, 4)
+	first := w.parts(owner, wallet, phone, 1, 2)
+	w.ends()
+	w.must(first, "paid: paid")
+	second := w.parts(owner, wallet, phone, 3, 4)
+	w.ends()
+	w.must(second, "paid: paid")
+	w.got(wallet, 2*slice, 2*slice)
+	w.alarmed("")
+}
+
+// The books say that a phone earned more than it was charged for: nothing of it goes out.
+func TestThePartsAreMoreThanTheWhole(t *testing.T) {
+	w := fresh(t)
+	owner := uuid.New()
+	wallet := w.wallet(owner)
+	phone := w.phone(owner, 4)
+	w.around(`UPDATE credit_hold SET earned_minutes = 30 WHERE build_id = $1`, phone)
+	payout := w.parts(owner, wallet, phone, 1)
+	w.rounds(w.worker(nil), 25)
+	w.must(payout, "open")
+	w.sent(0)
+	w.alarmed("payout " + payout.String())
+}
+
+// What docs/RUNBOOKS.md (10.4) tells an operator to run when a restore lost a payout with some
+// parts of a phone: these parts are paid and the others are still owed.
+func TestTheRunbookEntersAPayoutWithPartsOfAPhone(t *testing.T) {
+	text, err := os.ReadFile("../../../../../docs/RUNBOOKS.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, sql, found := strings.Cut(string(text), "```sql\n   BEGIN;")
+	sql, _, end := strings.Cut(sql, "COMMIT;")
+	if !found || !end {
+		t.Fatal("the runbook has no such lines")
+	}
+	w := fresh(t)
+	owner := uuid.New()
+	wallet := w.wallet(owner)
+	phone := w.phone(owner, 5)
+	for _, statement := range strings.Split(strings.NewReplacer("<owner>", owner.String(), "<wallet>", wallet,
+		"<amount>", strconv.Itoa(3*slice), "<day>", "2026-12-26", "<transaction>", "a transaction", "<your name>", "a test").Replace(sql), ";\n") {
+		if strings.TrimSpace(statement) != "" {
+			w.do(statement)
+		}
+	}
+	if is := w.text(`
+		SELECT string_agg(part || ' ' || state, ', ' ORDER BY part) FROM earning_now WHERE build_id = $1`, phone); is != "1 paid, 2 paid, 3 paid, 4 payable, 5 payable" {
+		t.Errorf("the parts are %s", is)
+	}
+}
+
 func TestWhatChangedSinceItWasApproved(t *testing.T) {
 	for name, c := range map[string]struct {
 		change func(w *world, payout, owner uuid.UUID)
@@ -915,5 +974,43 @@ func TestTheGenesisIsAskedBeforeEverySignature(t *testing.T) {
 	}
 	if _, err := chain.New(w.net.URL, chain.MainNetwork, w.net.Mint, w.net.Key); err == nil {
 		t.Error("the main network is not refused")
+	}
+}
+
+// The clock of the database was ahead when the history was last read, and is right again. Then
+// the books lose a payout. The history is read from the last look that can be true.
+func TestALookFromTheFutureHidesNothing(t *testing.T) {
+	for _, ahead := range []string{"0 hours", "59 minutes", "5 hours"} {
+		t.Run(ahead, func(t *testing.T) {
+			w := fresh(t)
+			payout, wallet, _ := w.one()
+			w.ends()
+			w.around(`UPDATE payout_look SET at = at + $1::interval`, ahead)
+			w.around(`DELETE FROM payout_attempt; UPDATE owner_payout SET paid_at = NULL, signature = NULL`)
+			w.until(w.worker(nil), func() bool { return w.alarms() != "" || w.is(payout) != "open" })
+			w.net.Advance(400)
+			w.alarmed("history")
+			if n := len(w.net.Got(wallet)); n != 1 {
+				t.Errorf("paid %d times", n)
+			}
+		})
+	}
+}
+
+// What is kept of a look is the time of the block up to which it went, which is in whole
+// seconds, and not what the clock of the database says.
+func TestALookKeepsTheTimeOfTheBlock(t *testing.T) {
+	w := fresh(t)
+	w.one()
+	w.ends()
+	if of := w.text(`SELECT bool_and(at = date_trunc('second', at))::text FROM payout_look`); of != "true" {
+		t.Error("the time of a look is not that of a block")
+	}
+	// A look from the future does not keep the next one out.
+	w.around(`UPDATE payout_look SET at = at + interval '5 hours'`)
+	w.one()
+	w.ends()
+	if n := w.text(`SELECT count(*)::text FROM payout_look WHERE at <= now()`); n != "1" {
+		t.Errorf("%s looks since the clock is right, want one", n)
 	}
 }

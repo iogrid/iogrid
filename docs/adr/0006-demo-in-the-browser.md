@@ -124,16 +124,18 @@ to have a new program first. `workloads-svc` takes the number for demos only.
 |---|---|
 | `ended_by_visitor` | he pressed "End" |
 | `ended_by_maker` | the one who pays has ended it from the list of his phones |
+| `paused` | its owner has paused or deleted it on "My phones" ([ADR 0008](./0008-phones-that-stay.md)). Never for the phone of a link |
 | `left` | he was away for more than 5 minutes while he waited in the line, or half a minute after he had closed the page there. With a Mac: only when he has not come once within 5 minutes of "Start" |
 | `idle` | only when the maker has set it for this link: so long without a touch or a key. The warning, 30 s before, has a button "I am still here" (WCAG 2.2.1) |
 | `device_lost` | the device's socket or its order ended |
 | `start_failed` | the order ended before a picture came, or none came within 15 minutes of the begin on the Mac |
+| `no_room` | the files of the one who pays take up all the room that his workspace has, so his order was not taken |
 | `no_machine` | no Mac took the order within 30 minutes of "Start", the line included |
 | `link_ended` | the maker ended the link |
 | `switched_off` | an operator switched demos off |
 | `no_credit` | the one who pays has no credit for more: his balance is used up, his workspace is frozen or his key revoked ([ADR 0004](./0004-paying-for-builds.md), section 4). The page is told about 5 minutes ahead |
 | `time_over` | only when the maker has set it for this link: so many minutes for one phone. The page is told a minute ahead |
-| `interrupted` | the pod with the session is gone, or nobody could say for 15 minutes whether there is credit |
+| `interrupted` | the pod with the session is gone, or nobody could say for a day whether there is credit |
 
 `build-gateway` writes the reason once; later ones change nothing. The order is cancelled in the same round and again until
 it has ended, so a failure leaves a machine running for the lease of the demo and the round after it, not longer. The link gets its start back when

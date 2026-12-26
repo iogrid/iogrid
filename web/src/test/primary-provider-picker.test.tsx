@@ -140,6 +140,6 @@ describe("PrimaryProviderPicker", () => {
       />,
     );
     // Slice(0,8) → "abcdef12".
-    expect(screen.getByText(/daemon abcdef12/)).toBeInTheDocument();
+    expect(screen.getByText(/Machine abcdef12/)).toBeInTheDocument();
   });
 });

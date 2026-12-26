@@ -15,7 +15,7 @@ it("offers and sends the residential proxy only: nothing else can be ordered", a
   vi.stubGlobal("fetch", fetch);
   const { container } = render(<WorkloadsPanel />);
 
-  const submit = await screen.findByRole("button", { name: "Submit workload" });
+  const submit = await screen.findByRole("button", { name: "Send the request" });
   const form = container.querySelector("form")!;
   expect(form.textContent).not.toMatch(/docker|container|gpu|ios/i);
   expect(form.querySelectorAll("select")).toHaveLength(0);

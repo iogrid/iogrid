@@ -24,8 +24,8 @@ validator pod (which carries the solana CLI). Steps:
 
 Re-runnable: the Job's first guard is `if Secret already exists → exit 0`, so subsequent applies are no-ops.
 
-No service reads that Secret, and none pays out
-([RUNBOOKS §1](../RUNBOOKS.md#1-grid-nothing-pays-out)). The chain and the Secret
+No service reads that Secret, and none pays out from this chain
+([RUNBOOKS §1](../RUNBOOKS.md#1-grid-who-pays-out)). The chain and the Secret
 stay because they hold the test token.
 
 ## Cluster capacity note

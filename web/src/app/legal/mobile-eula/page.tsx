@@ -15,7 +15,7 @@ export const metadata: Metadata = {
  */
 export default function MobileEulaPage() {
   return (
-    <LegalPage title="iogrid mobile — EULA" lastUpdated="2026-06-02">
+    <LegalPage title="iogrid mobile — EULA" lastUpdated="2026-12-26">
       <h2>Baseline: Apple&apos;s Standard EULA</h2>
       <p>
         Except where this document explicitly overrides a clause, your use of
@@ -57,9 +57,9 @@ export default function MobileEulaPage() {
       <h3>2. $GRID token payments</h3>
       <ul>
         <li>
-          $GRID is an SPL token on the Solana blockchain. You can buy $GRID
-          via Phantom/Ping (USDC or Apple Pay) or transfer it from another
-          wallet.
+          $GRID is an SPL token on the Solana blockchain, today on a test
+          network and without value. You can buy $GRID via Phantom/Ping (USDC
+          or Apple Pay) or transfer it from another wallet.
         </li>
         <li>
           $GRID is burned at a metered rate proportional to bytes consumed
@@ -113,7 +113,7 @@ export default function MobileEulaPage() {
       <p>
         Material changes to this EULA will be announced in-app via a modal
         you must acknowledge before continuing to use the VPN. Last
-        updated: 2026-06-02.
+        updated: 2026-12-26.
       </p>
 
       <h2>Contact</h2>

@@ -29,7 +29,7 @@ spec:
       annotations:
         # Bumped by .github/workflows/coordinator-ci.yml on every push to main, like the digest
         # of the image. Do not edit it by hand unless you mean to restart the pod. Refs #335.
-        kubectl.kubernetes.io/restartedAt: "2026-12-26T01:23:58Z"
+        kubectl.kubernetes.io/restartedAt: "2026-12-26T03:33:31Z"
     spec:
       serviceAccountName: payout-svc
       automountServiceAccountToken: false
@@ -44,7 +44,7 @@ spec:
       containers:
         - name: payout-svc
           # The first build of main puts its digest here.
-          image: harbor.openova.io/iogrid/payout-svc@sha256:1393ac92daf45fe9d02d3cadf36d9bdbdea76e62a2f8464a7146c19963e87add
+          image: harbor.openova.io/iogrid/payout-svc@sha256:4ae7a682cd3839c60da424e960093543f45743440c09f36d73e7d856b325bc60
           imagePullPolicy: Always
           ports:
             - name: http
@@ -77,9 +77,9 @@ spec:
             # Its own limits, in whole GRID. The ledger has the same two (billing-svc-config),
             # and the lower ones count.
             - name: IOGRID_PAYOUT_OWNER_PER_DAY
-              value: "1000"
+              value: "5000"
             - name: IOGRID_PAYOUT_ALL_PER_DAY
-              value: "10000"
+              value: "50000"
           volumeMounts:
             - name: payout
               mountPath: /var/run/secrets/iogrid-payout

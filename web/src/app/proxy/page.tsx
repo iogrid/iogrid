@@ -63,7 +63,7 @@ const FAQ: { q: string; a: React.ReactNode }[] = [
   },
   {
     q: "How is this different from Bright Data or Honeygain?",
-    a: "Same architecture, but providers see every category, customer and destination that uses their connection, and can stop at any time. Bright Data asks $5–20/GB retail. Each provider's share is recorded in $GRID; paying out is not open yet.",
+    a: "Same architecture, but providers see every category, customer and destination that uses their connection, and can stop at any time. Bright Data asks $5–20/GB retail. Each provider's share is recorded in $GRID; it is not paid out yet.",
   },
   {
     q: "Will my IPs get banned?",

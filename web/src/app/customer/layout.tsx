@@ -9,16 +9,17 @@ export const metadata: Metadata = {
 
 const ITEMS = [
   { href: "/customer",           label: "Overview" },
-  { href: "/customer/workloads", label: "Workloads" },
-  { href: "/customer/api-keys",  label: "API keys" },
+  { href: "/customer/phones",    label: "My phones" },
   { href: "/customer/billing",   label: "Billing" },
   { href: "/customer/usage",     label: "Usage" },
+  { href: "/customer/api-keys",  label: "API keys",  group: "For developers" },
+  { href: "/customer/workloads", label: "Workloads", group: "For developers" },
 ];
 
 export default async function CustomerLayout({ children }: { children: React.ReactNode }) {
-  await signedIn("/customer");
+  const { email } = await signedIn("/customer");
   return (
-    <AppShell persona="customer" title="Customer" items={ITEMS}>
+    <AppShell persona="customer" title="Customer" items={ITEMS} email={email}>
       <WorkspaceChoice>{children}</WorkspaceChoice>
     </AppShell>
   );

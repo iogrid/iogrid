@@ -506,7 +506,8 @@ UPDATE build_gateway_builds
 
 // List implements Store — newest-first, optionally filtered by status.
 func (s *Postgres) List(ctx context.Context, workspaceID string, status builds.Status, limit int) ([]*builds.Build, error) {
-	q := `SELECT record - 'env_vars', job - 'statement' - 'measured', credit FROM build_gateway_builds WHERE ($1 = '' OR workspace_id = $1)`
+	q := `SELECT record - 'env_vars', job - 'statement' - 'measured', credit FROM build_gateway_builds
+ WHERE ($1 = '' OR workspace_id = $1) AND job->>'source' IS DISTINCT FROM 'device'`
 	args := []any{workspaceID}
 	if status != "" {
 		q += ` AND status = $2`
@@ -517,6 +518,15 @@ func (s *Postgres) List(ctx context.Context, workspaceID string, status builds.S
 		q += fmt.Sprintf(` LIMIT %d`, limit)
 	}
 	return s.query(ctx, q, args...)
+}
+
+// ListReturned implements Store.
+func (s *Postgres) ListReturned(ctx context.Context, workspaceID string, limit int) ([]*builds.Build, error) {
+	return s.query(ctx, `
+SELECT record - 'env_vars', job - 'statement' - 'measured', credit FROM build_gateway_builds
+ WHERE workspace_id = $1 AND status = 'succeeded' AND job ? 'artifacts'
+   AND NOT job ?| ARRAY['demo_id', 'purging', 'purged_at']
+ ORDER BY submitted_at DESC LIMIT $2`, workspaceID, limit)
 }
 
 func (s *Postgres) query(ctx context.Context, q string, args ...any) ([]*builds.Build, error) {
@@ -655,8 +665,7 @@ func (s *Postgres) Reserve(ctx context.Context, f builds.StoredFile, may func(bu
 		if err != nil {
 			return err
 		}
-		with.Customer += f.Bytes
-		with.All += f.Bytes
+		with.Add(f)
 		if refused = may(with); refused != nil {
 			return refused
 		}
@@ -682,10 +691,12 @@ var noFile builds.StoredFile
 func usage(ctx context.Context, q queryRower, workspaceID string, except builds.StoredFile) (u builds.Usage, err error) {
 	err = q.QueryRow(ctx, `
 SELECT COALESCE(sum(bytes) FILTER (WHERE workspace_id = $1), 0)::bigint,
-       (COALESCE(sum(bytes), 0) + (SELECT COALESCE(sum(bytes), 0) FROM build_gateway_install_files))::bigint
-  FROM (SELECT workspace_id, max(bytes) AS bytes FROM build_gateway_files
+       (COALESCE(sum(bytes), 0) + (SELECT COALESCE(sum(bytes), 0) FROM build_gateway_install_files))::bigint,
+       COALESCE(sum(bytes) FILTER (WHERE workspace_id = $1 AND starts_with(place, $4)), 0)::bigint,
+       COALESCE(sum(bytes) FILTER (WHERE starts_with(place, $4)), 0)::bigint
+  FROM (SELECT workspace_id, place, max(bytes) AS bytes FROM build_gateway_files
          WHERE NOT (build_id = $2 AND place = $3) GROUP BY workspace_id, build_id, place) AS each_file`,
-		workspaceID, except.BuildID, except.Place).Scan(&u.Customer, &u.All)
+		workspaceID, except.BuildID, except.Place, builds.PlaceDevice).Scan(&u.Customer, &u.All, &u.CustomerApps, &u.AllApps)
 	return u, err
 }
 

@@ -63,8 +63,8 @@ func Load() (*Config, error) {
 		NodeURL:        required("SOLANA_RPC_URL"),
 		Mint:           required("GRID_TOKEN_MINT_ADDRESS"),
 		Genesis:        required("IOGRID_PAYOUT_GENESIS"),
-		OwnerPerDay:    number("IOGRID_PAYOUT_OWNER_PER_DAY", 1_000) * grid,
-		AllPerDay:      number("IOGRID_PAYOUT_ALL_PER_DAY", 10_000) * grid,
+		OwnerPerDay:    number("IOGRID_PAYOUT_OWNER_PER_DAY", 5_000) * grid,
+		AllPerDay:      number("IOGRID_PAYOUT_ALL_PER_DAY", 50_000) * grid,
 		LamportsPerDay: lamportsPerDay,
 	}
 	if c.Listen == "" {

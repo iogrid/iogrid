@@ -216,7 +216,7 @@ export function ScheduleEditor() {
         await browserApi().put("/api/v1/provide/primary-provider", {
           provider_id: providerId,
         });
-        toast.success("Primary daemon updated.");
+        toast.success("Primary machine updated.");
         // Re-fetch the providers list (the is_primary flags moved);
         // preserve the operator's current selection so we don't yank
         // the form they're mid-edit on.

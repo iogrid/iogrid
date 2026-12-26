@@ -94,13 +94,14 @@ func (d *CreditDeps) balance(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	type line struct {
-		ID      int64     `json:"id"`
-		At      time.Time `json:"at"`
-		Kind    string    `json:"kind"`
-		Amount  int64     `json:"amount,string"`
-		Minutes int       `json:"minutes,omitempty"`
-		Phone   bool      `json:"phone,omitempty"`
-		Test    bool      `json:"test,omitempty"`
+		ID      int64      `json:"id"`
+		At      time.Time  `json:"at"`
+		Kind    string     `json:"kind"`
+		Amount  int64      `json:"amount,string"`
+		Minutes int        `json:"minutes,omitempty"`
+		Phone   bool       `json:"phone,omitempty"`
+		Test    bool       `json:"test,omitempty"`
+		TopUp   *uuid.UUID `json:"topup,omitempty"`
 	}
 	b, err := d.Ledger.Balance(r.Context(), workspace)
 	out := struct {
@@ -127,7 +128,9 @@ type holdJSON struct {
 	ChargedMinutes  int        `json:"charged_minutes"`
 	Charged         int64      `json:"charged,string"`
 	Refunded        bool       `json:"refunded"`
-	Slice           int        `json:"slice,omitempty"` // the last one that a renewed hold grew by
+	RefundedAmount  int64      `json:"refunded_amount,string"`   // less than charged when an owner was paid a part of it
+	Slice           int        `json:"slice,omitempty"`          // the last one that a renewed hold grew by
+	EarnedMinutes   int        `json:"earned_minutes,omitempty"` // what its slices have charged so far
 	CreatedAt       time.Time  `json:"created_at"`
 	ClosedAt        *time.Time `json:"closed_at,omitempty"`
 }
@@ -141,7 +144,8 @@ func toJSON(h ledger.Hold) holdJSON {
 		BuildID: h.BuildID, WorkspaceID: h.WorkspaceID, State: state, PricePerMinute: h.Price,
 		ReservedMinutes: h.ReservedMinutes, Reserved: h.Reserved(),
 		ChargedMinutes: h.ChargedMinutes, Charged: h.Charged(), Refunded: h.Refunded,
-		Slice: h.Slice, CreatedAt: h.CreatedAt, ClosedAt: h.ClosedAt,
+		RefundedAmount: h.RefundedAmount, Slice: h.Slice, EarnedMinutes: h.EarnedMinutes,
+		CreatedAt: h.CreatedAt, ClosedAt: h.ClosedAt,
 	}
 }
 
@@ -288,6 +292,11 @@ func (d *CreditDeps) extend(w http.ResponseWriter, r *http.Request) {
 		WorkspaceID uuid.UUID `json:"workspace_id"`
 		Slice       int       `json:"slice"`
 		Minutes     int       `json:"minutes"`
+		// What was used until now and who earns it. Without these four the slice only holds.
+		Used       *int       `json:"used_minutes"`
+		ProviderID *uuid.UUID `json:"provider_id"`
+		OwnerID    *uuid.UUID `json:"owner_user_id"`
+		OrderedBy  *uuid.UUID `json:"ordered_by"`
 	}
 	if !ok || !read(w, r, &in) {
 		return
@@ -296,7 +305,16 @@ func (d *CreditDeps) extend(w http.ResponseWriter, r *http.Request) {
 		badRequest(w, "workspace_id, slice (from 1) and minutes (what the hold shall cover in all) are needed")
 		return
 	}
-	h, err := d.Ledger.Extend(r.Context(), id, in.WorkspaceID, in.Slice, in.Minutes)
+	var use *ledger.Use
+	if in.Used != nil || in.ProviderID != nil || in.OwnerID != nil || in.OrderedBy != nil {
+		if in.Used == nil || *in.Used < 0 || *in.Used > longestHold ||
+			!known(in.ProviderID) || !known(in.OwnerID) || !known(in.OrderedBy) {
+			badRequest(w, "used_minutes (in all, from 0), provider_id, owner_user_id and ordered_by belong together: give all or none")
+			return
+		}
+		use = &ledger.Use{Minutes: *in.Used, ProviderID: *in.ProviderID, OwnerID: *in.OwnerID, OrderedBy: *in.OrderedBy}
+	}
+	h, err := d.Ledger.Extend(r.Context(), id, in.WorkspaceID, in.Slice, in.Minutes, use)
 	d.answer(w, r, toJSON(h), err)
 }
 
@@ -358,6 +376,8 @@ func (d *CreditDeps) closeHold(w http.ResponseWriter, r *http.Request) {
 	h, err := d.Ledger.Close(r.Context(), id, in.WorkspaceID, run)
 	d.answer(w, r, toJSON(h), err)
 }
+
+func known(id *uuid.UUID) bool { return id != nil && *id != uuid.Nil }
 
 // said is what an operator gives with everything he changes.
 type said struct {
@@ -437,12 +457,23 @@ func (d *CreditDeps) account(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a, err := d.Ledger.Account(r.Context(), workspace)
+	var prices pricesJSON
+	if err == nil {
+		prices.IOS, prices.Android, err = d.Ledger.MinutePrices(r.Context())
+	}
 	d.answer(w, r, struct {
-		WorkspaceID uuid.UUID `json:"workspace_id"`
-		Available   int64     `json:"available,string"`
-		Reserved    int64     `json:"reserved,string"`
-		Frozen      bool      `json:"frozen"`
-	}{a.WorkspaceID, a.Available, a.Reserved, a.FrozenAt != nil}, err)
+		WorkspaceID uuid.UUID  `json:"workspace_id"`
+		Available   int64      `json:"available,string"`
+		Reserved    int64      `json:"reserved,string"`
+		Frozen      bool       `json:"frozen"`
+		Prices      pricesJSON `json:"prices_per_minute"`
+	}{a.WorkspaceID, a.Available, a.Reserved, a.FrozenAt != nil, prices}, err)
+}
+
+// pricesJSON is what a minute of a build or of a phone in the browser costs now. One without a price has none.
+type pricesJSON struct {
+	IOS     int64 `json:"ios,omitempty,string"`
+	Android int64 `json:"android,omitempty,string"`
 }
 
 type accountJSON struct {

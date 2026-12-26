@@ -83,6 +83,10 @@ const signedOut = async (page: Page) => {
     await page.goto(`${grid.webUrl}/${at}`);
     await expect(page).toHaveURL(new RegExp(`/(account|beta)\\?callbackUrl=%2F${at}$`));
   }
+  // The window of a phone stands outside of all three.
+  const phone = `/phone/${"a".repeat(32)}?workspace=11111111-1111-4111-8111-111111111111`;
+  await page.goto(`${grid.webUrl}${phone}`);
+  await expect(page).toHaveURL((url) => ["/account", "/beta"].includes(url.pathname) && url.searchParams.get("callbackUrl") === phone);
   // Nor does he buy without the page, at the website or behind it.
   const [some] = await inside("identity", (sql) => sql`SELECT id FROM workspaces LIMIT 1`);
   const data = { id: crypto.randomUUID(), workspace_id: some!.id, units: 10 };
@@ -229,11 +233,36 @@ test("who is invited buys tokens, with nothing but the ready link", async () => 
   await agent.keyboard.press("Enter");
   await agent.waitForURL(`${grid.ping.url}/pay/*`);
   await agent.getByRole("button", { name: "Pay", exact: true }).click();
-  await expect(agent.getByTestId("returned")).toContainText("10 GRID are in your balance");
+  await expect(agent.getByTestId("returned")).toContainText("10 GRID were added");
   await expect(agent.getByTestId("available")).toHaveText("10 GRID");
   expect(await inside("billing", (sql) => sql`SELECT workspace_id FROM topup`)).toEqual(
     (await workspacesOf(AGENT)).map(({ id }) => ({ workspace_id: id })),
   );
+
+  // He paid on another device. Nobody is signed in there, and the page is not the one for strangers.
+  const elsewhere = await (await browser.newContext()).newPage();
+  await elsewhere.goto(agent.url());
+  await expect(elsewhere).toHaveURL(/\/payment\?callbackUrl=/);
+  await expect(elsewhere.getByRole("heading", { name: "Thank you." })).toBeVisible();
+  await elsewhere.locator("main").getByRole("link", { name: "Sign in" }).click();
+  await expect(elsewhere).toHaveURL(/\/account\?callbackUrl=/);
+  await expect(elsewhere.getByLabel("Email")).toBeVisible();
+  await elsewhere.context().close();
+});
+
+test("he signs out at once, and the page says so", async () => {
+  const page = await (await browser.newContext({ storageState: await agent.context().storageState() })).newPage();
+  await page.goto(`${grid.webUrl}/customer/billing`);
+  await page.getByTestId("persona-switcher-trigger").click();
+  await expect(page.getByText(AGENT)).toBeVisible();
+  await page.getByRole("menuitem", { name: "Sign out", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "You are signed out." })).toBeVisible();
+  await expect(page).toHaveURL(/\/signed-out$/);
+  expect(await session(page)).toBeUndefined();
+  await page.locator("main").getByRole("link", { name: "Sign in again" }).click();
+  await expect(page).toHaveURL(/\/account$/);
+  await expect(page.getByLabel("Email")).toBeVisible();
+  await page.context().close();
 });
 
 test("two browsers at the same moment: one gets in, and there is one workspace", async () => {

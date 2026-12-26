@@ -222,20 +222,25 @@ var statusOf = map[*Refusal]int{
 	ErrLinkExpired: http.StatusGone, ErrNoStart: http.StatusGone, ErrLinkUsedUp: http.StatusGone, ErrAppGone: http.StatusGone, ErrOver: http.StatusGone,
 	ErrWorkspace: http.StatusTooManyRequests, ErrOneLink: http.StatusTooManyRequests,
 	ErrNoApp: http.StatusUnprocessableEntity, ErrTooLarge: http.StatusUnprocessableEntity,
-	ErrWrongProcessor: http.StatusUnprocessableEntity, ErrNeedsNewer: http.StatusUnprocessableEntity,
+	ErrRealIPhone: http.StatusUnprocessableEntity, ErrWrongProcessor: http.StatusUnprocessableEntity, ErrNeedsNewer: http.StatusUnprocessableEntity,
 }
 
-// fail answers with the code of a Refusal. All those that are not in statusOf are 409.
+// StatusOf is the status of the answer with a Refusal. All those that are not in statusOf are 409.
+func StatusOf(no *Refusal) int {
+	for known, status := range statusOf {
+		if known.Code == no.Code {
+			return status
+		}
+	}
+	return http.StatusConflict
+}
+
+// fail answers with the code of a Refusal.
 func (h HTTP) fail(w http.ResponseWriter, r *http.Request, err error) {
 	var no *Refusal
 	switch {
 	case errors.As(err, &no):
-		status := http.StatusConflict
-		for known, s := range statusOf {
-			if known.Code == no.Code {
-				status = s
-			}
-		}
+		status := StatusOf(no)
 		if status == http.StatusServiceUnavailable || status == http.StatusTooManyRequests {
 			w.Header().Set("Retry-After", "60")
 		}

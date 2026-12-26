@@ -17,8 +17,8 @@ For Android the order is nearly the same: [Build an Android app, and install it 
 
 ## The API key
 
-iOS builds cannot be ordered yet. Only our own projects have a key for them: the operator
-adds it to the settings of build-gateway. A key made on the website, also the one that
+iOS builds can be ordered by invitation. You get the key for them from us: the operator adds
+it to the settings of build-gateway. A key made on the website, also the one that
 `iogrid login` stores, does not work here and gets `401 invalid_api_key` (#868).
 
 Give the key to the tool in the environment variable `IOGRID_API_KEY`, and in GitHub
@@ -423,6 +423,10 @@ simply waits on.
 
 ## What it costs
 
+A started minute costs 0.5 GRID, from a balance that you fill in advance. An owner or admin of
+the workspace buys GRID through Ping on the page **Billing**. It is a token on a test network,
+without value.
+
 You pay for the time from `started_at` to `finished_at`: fetching the source, your command
 and returning the results, or the files that you want when it fails. Every minute that began
 counts, at least one, and never more than `timeout_secs`. A build that you cancel costs what
@@ -531,7 +535,8 @@ comes back when it ends. A build that never ran costs nothing, and neither does 
 | `503 billing_unavailable` | nobody could say whether there is credit. Send the order again with the same `Idempotency-Key` after `Retry-After` |
 
 `credit` in a build has `price_per_minute`, `reserved`, `reserved_minutes`, `charged`, `charged_minutes`, and `open` as long as it is
-not settled. `GET /v1/builds/credit` has `balance`: your credit, less each minute that your builds and phones have begun, so it goes down
+not settled. A phone also has `earned_minutes` while it runs: the minutes that are already sure for the owner of the Mac. `refunded_amount` is
+what was given back later. `GET /v1/builds/credit` has `balance`: your credit, less each minute that your builds and phones have begun, so it goes down
 while they run. `available` is what a new order can use, `reserved` what is set aside, `used` what of that is used already. All amounts
 are texts with whole numbers of 0.000000001 GRID: `"500000000"` is 0.5 GRID.
 

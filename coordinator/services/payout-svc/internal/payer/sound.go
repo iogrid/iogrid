@@ -59,9 +59,11 @@ func (t *turn) sound(ctx context.Context, final chain.Tip, waiting int64) (bool,
 // signed. What others sent to the wallet is noted and does no harm.
 func (t *turn) history(ctx context.Context, final chain.Tip) (bool, error) {
 	// The node may be a few minutes behind, and its clock is not ours: an hour is read twice.
+	// A look from later than that is not true: it would hide what lies before it.
 	var since time.Time
 	err := t.db.QueryRow(ctx, `
-		SELECT coalesce((SELECT max(at) FROM payout_look), (SELECT min(closed_at) FROM earning), now()) - interval '1 hour'`).
+		SELECT coalesce((SELECT max(at) FROM payout_look WHERE at <= $1::timestamptz + interval '1 hour'),
+		                (SELECT min(closed_at) FROM earning), now()) - interval '1 hour'`, final.Made).
 		Scan(&since)
 	if err != nil {
 		return false, err
@@ -139,7 +141,10 @@ func (t *turn) history(ctx context.Context, final chain.Tip) (bool, error) {
 		return false, fmt.Errorf("transactions that name the paying wallet cannot be read (%w). Whose they are the public explorer shows; "+
 			"how to go on: docs/RUNBOOKS.md, section 10.2, \"unread\". They are: %s", why, strings.Join(unread[:min(len(unread), 20)], ", "))
 	}
+	// The time is that of the block, not of the clock of the database, which may be wrong.
 	return true, t.exec(ctx, `
-		INSERT INTO payout_look (slot)
-		SELECT $1::bigint WHERE NOT EXISTS (SELECT FROM payout_look WHERE at > now() - interval '10 minutes')`, int64(final.Slot))
+		INSERT INTO payout_look (slot, at)
+		SELECT $1::bigint, $2::timestamptz
+		 WHERE NOT EXISTS (SELECT FROM payout_look WHERE at > $2::timestamptz - interval '10 minutes'
+		                                             AND at <= $2::timestamptz + interval '1 hour')`, int64(final.Slot), final.Made)
 }

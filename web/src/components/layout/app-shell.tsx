@@ -31,11 +31,14 @@ export function AppShell({
   persona,
   title,
   items,
+  email,
   children,
 }: {
   persona: ConsumerPersona;
   title: string;
   items: SectionNavItem[];
+  /** Who is signed in. Stands in the menu, for whoever has more than one address. */
+  email?: string | null;
   children: React.ReactNode;
 }) {
   return (
@@ -44,12 +47,13 @@ export function AppShell({
         <div className="flex items-center gap-3">
           <Link
             href="/"
-            aria-label="iogrid home"
+            // Begins with what is seen: who speaks to his computer says that.
+            aria-label="ig, iogrid home"
             className="flex h-8 w-8 items-center justify-center rounded-md bg-primary-500 text-sm font-bold text-white transition hover:bg-primary-600"
           >
             ig
           </Link>
-          <PersonaSwitcher active={persona} />
+          <PersonaSwitcher active={persona} email={email} />
         </div>
         <div className="flex items-center gap-2">
           <ThemeToggle />
