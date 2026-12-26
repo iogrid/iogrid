@@ -2,8 +2,8 @@
 #
 # No pod until demos are switched on (docs/RUNBOOKS.md, 7.6): without the Secret
 # demo-gateway-secrets one would not start. Then an installation sets `replicas: 1`.
-# One is enough for a hundred demos. There is no autoscaler: each pod that is taken away
-# is a still picture for a moment in all of its demos.
+# One is enough for a hundred demos. There is no autoscaler: a pod that is taken away
+# would first go on for as long as its demos last.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -43,10 +43,10 @@ spec:
     spec:
       serviceAccountName: demo-gateway
       automountServiceAccountToken: false
-      # A pod that stops gives its demos to the next one, within seconds. It needs more only
-      # while build-gateway does not answer: a minute more than the preStop hook and
-      # DEMO_GATEWAY_STOP_MINUTES (5).
-      terminationGracePeriodSeconds: 370
+      # A pod that stops goes on with the demos it has, and a phone has no time limit: seven
+      # days, a minute more than the preStop hook and DEMO_GATEWAY_STOP_MINUTES (10080). It is
+      # gone as soon as its last demo has ended.
+      terminationGracePeriodSeconds: 604870
       securityContext:
         runAsNonRoot: true
         runAsUser: 65532
