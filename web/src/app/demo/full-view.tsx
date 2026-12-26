@@ -19,7 +19,7 @@ import { cn } from "@/lib/utils";
 
 import { Dot } from "./dot";
 import { Menu } from "./menu";
-import { End, EndIt, Notice, TypeField, Waiting, Warning, type WaitingProps } from "./parts";
+import { End, EndIt, EndsSoon, Notice, TypeField, Waiting, Warning, type WaitingProps, type Warned } from "./parts";
 
 /**
  * The whole screen, and nothing of a website (globals.css, visitor-page.tsx). Without `of` it only
@@ -94,7 +94,7 @@ interface Props extends WaitingProps {
   locked: boolean;
   /** Why there is no line, once it has lasted a while. */
   lost?: string;
-  warning?: { reason: string; seconds: number; at: number };
+  warning?: Warned;
   question: React.RefObject<HTMLDialogElement>;
   two: boolean;
   onTwo(on: boolean): void;
@@ -243,6 +243,7 @@ export function FullView(props: Props) {
           </Notice>
         )}
         {asked !== undefined && <Warning key={asked} seconds={warning!.seconds} at={asked} onStay={chosen(() => tell({ t: "stay" }))} />}
+        {picture && <EndsSoon warned={asked === undefined ? warning : undefined} toApp={toApp} />}
       </div>
       <Menu
         ref={menu}

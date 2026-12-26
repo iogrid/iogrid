@@ -5,7 +5,7 @@ import * as React from "react";
 import { Button } from "@/components/ui/button";
 import { Message } from "@/components/visitor-message";
 import { Awake } from "@/lib/demo/awake";
-import { drop, isPhone, keep, lostOne, recall, remember, startDemo, takeReference } from "@/lib/demo/calls";
+import { drop, find, isPhone, keep, recall, remember, startDemo, takeReference } from "@/lib/demo/calls";
 import { goFull, isApple, leaveFull } from "@/lib/demo/full-screen";
 import { fit, isOwnWindow, openOwn, sayTo, useHere, type Here } from "@/lib/demo/own-window";
 import type { DemoState } from "@/lib/demo/protocol";
@@ -54,6 +54,12 @@ export function Demo({ buildUrl, own = false }: { buildUrl: string; own?: boolea
     awake.on();
     if (isPhone() && !isApple()) void goFull();
     setEnd(false);
+    const { id: there, key, apart: aside } = find();
+    if (there && key) {
+      setApart(aside ?? false);
+      setStage({ at: "demo", id: there, viewerKey: key });
+      return;
+    }
     setStage({ at: "intro", asking: true });
     const answer = await startDemo(buildUrl, reference);
     if (recall().reference !== reference) return; // another link was opened meanwhile
@@ -85,11 +91,11 @@ export function Demo({ buildUrl, own = false }: { buildUrl: string; own?: boolea
           return void start();
         }
       }
-      const lost = m.id ? undefined : lostOne(m.reference);
-      if (lost) remember((m = { ...lost, apart: m.apart ?? lost.apart }));
+      const known = m.id;
+      m = find();
       setApart(m.apart ?? false);
       if (!m.reference) setStage({ at: "message", words: REFUSALS.link_incomplete! });
-      else if (m.own) setStage({ at: "own", name: m.own, isNew: false, far: lost !== undefined });
+      else if (m.own) setStage({ at: "own", name: m.own, isNew: false, far: m.id !== known });
       // This tab has a demo and was loaded again, or he comes back to one that goes on.
       else if (m.id && m.key) setStage({ at: "demo", id: m.id, viewerKey: m.key });
       else setStage({ at: "intro", asking: false });
@@ -119,7 +125,7 @@ export function Demo({ buildUrl, own = false }: { buildUrl: string; own?: boolea
 
   /** In the click. The window has a copy of what this tab knows in this moment: so that comes first. */
   const open = () => {
-    const { own: before, begins: _, ...m } = recall();
+    const { own: before, begins: _, ...m } = find();
     if (!m.reference) return void start();
     setEnd(false);
     if (before) sayTo(before, "close");
@@ -128,7 +134,6 @@ export function Demo({ buildUrl, own = false }: { buildUrl: string; own?: boolea
     remember({ ...m, own: name });
     if (name) setStage({ at: "own", name, isNew: true });
     // The browser opens none: then the phone is here, and has all of this page.
-    else if (m.id && m.key) setStage({ at: "demo", id: m.id, viewerKey: m.key });
     else void start();
   };
   const begin = () => (isPhone() || isOwnWindow() ? void start() : open());
@@ -198,6 +203,10 @@ export function Demo({ buildUrl, own = false }: { buildUrl: string; own?: boolea
             setStage({ at: "demo", id: ending, viewerKey });
           }}
           onOver={over}
+          onMoved={(there) => {
+            remember({ ...there, apart: recall().apart ?? there.apart });
+            setStage({ at: "own", name: there.own!, isNew: false, far: true });
+          }}
           onIntro={toIntro}
         />
       );

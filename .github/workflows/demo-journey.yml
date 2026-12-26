@@ -46,7 +46,14 @@ concurrency:
 
 jobs:
   journey:
-    name: A visitor of a demo, with the real services
+    name: A visitor of a demo, with the real services (${{ matrix.part }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { part: "1 of 3", run: "test:demo --shard=1/2" }
+          - { part: "2 of 3", run: "test:demo --shard=2/2" }
+          - { part: "3 of 3, install links", run: "test:install" }
     # Pinned, because Playwright has browsers for named releases only.
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -103,19 +110,14 @@ jobs:
         run: pnpm exec playwright install --with-deps chromium
         working-directory: web
 
-      - name: The journey
-        run: bash ../scripts/with-s3.sh pnpm test:demo
-        working-directory: web
-
-      - name: The journey of an install link
-        if: success() || failure()
-        run: bash ../scripts/with-s3.sh pnpm test:install
+      - name: The journeys of this part
+        run: bash ../scripts/with-s3.sh pnpm ${{ matrix.run }}
         working-directory: web
 
       - name: Keep the trace of a failure
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: demo-journey-trace
+          name: demo-journey-trace-${{ strategy.job-index }}
           path: web/test-results
           retention-days: 7

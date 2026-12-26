@@ -186,6 +186,13 @@ describe("the page that opens the window", () => {
     expect(heading()).toBe(OPEN);
   });
 
+  it("has no other start where the phone says that it would end at once", async () => {
+    await isOpen();
+    tell({ at: "over", words: { title: "This phone is not paid for any more.", text: "Please tell the person who gave you the link.", again: false } });
+    expect(heading()).toBe("This phone is not paid for any more.");
+    expect(screen.queryByRole("button", { name: "Start again" })).toBeNull();
+  });
+
   it("leaves the window there when the demo ended by itself: he looks at that one", async () => {
     await isOpen();
     tell({ at: "over", words: { title: "The time is over.", text: "Three hours.", again: true } });
@@ -193,7 +200,17 @@ describe("the page that opens the window", () => {
     expect(heard).not.toContainEqual({ t: "close" });
   });
 
-  const states = (answers: () => Response) => (answer = answers);
+  /** A window that is there and answers. */
+  const answers = (name: string, more: object = {}) => {
+    other = new Channel(name);
+    other.onmessage = ({ data }) => {
+      if ((data as { t: string }).t === "there") other.postMessage({ t: "here", here: { at: "open", id: "d1", key: "k", ...more } });
+    };
+  };
+  /** What a page of this browser has left in its memory. */
+  const wasHere = (own?: string, id = "d1") =>
+    localStorage.setItem("iogrid-demo", JSON.stringify([{ reference: REFERENCE, id, key: "k", own }]));
+  const states = (says: () => Response) => (answer = says);
   const lives = (more: object = {}) => () => new Response(JSON.stringify({ ...started, state: "running", ...more }), { status: 200 });
   const isClosed = async () => {
     other.close();
@@ -208,7 +225,7 @@ describe("the page that opens the window", () => {
     tell({ at: "open", id: "d1", key: "k", stays: false });
     await isClosed();
     expect(heading()).toBe(CLOSED);
-    expect(screen.getByText("You can open it again and go on. If you do not, the demo ends soon.")).toBeVisible();
+    expect(screen.getByText("You can open it again and go on. If you do not, the demo ends soon, unless a Mac becomes free before that.")).toBeVisible();
     await press("Open it again");
     expect(copied, "the same demo, and no second start").toEqual({ reference: REFERENCE, id: "d1", key: "k" });
     expect(opened.mock.calls[1]![1]).not.toBe(opened.mock.calls[0]![1]);
@@ -230,7 +247,44 @@ describe("the page that opens the window", () => {
   it("says that it ends soon where our service has said that", async () => {
     await isOpen();
     tell({ at: "open", id: "d1", key: "k", stays: false });
-    expect(screen.getByText(/After you close that window, the demo ends soon\./)).toBeVisible();
+    expect(screen.getByText(/After you close that window, the demo ends soon, unless a Mac becomes free before that\.$/)).toBeVisible();
+  });
+
+  it("asks again while it is closed: a Mac can become free", async () => {
+    await isOpen();
+    states(lives({ away_seconds: 300 }));
+    await isClosed();
+    expect(screen.getByText(/the demo ends soon/)).toBeVisible();
+    states(() => new Response("", { status: 502 }));
+    await pass(5);
+    states(lives());
+    await pass(5);
+    expect(screen.getByText("The phone goes on without it. You can open it again, or end the demo.")).toBeVisible();
+    const asked = fetched.mock.calls.length;
+    await pass(60);
+    expect(fetched, "from there on it goes on").toHaveBeenCalledTimes(asked);
+  });
+
+  it("asks no more when the window is there again", async () => {
+    await isOpen();
+    states(lives({ away_seconds: 300 }));
+    await isClosed();
+    answers(opened.mock.calls[0]![1], { stays: false });
+    await pass(1);
+    const asked = fetched.mock.calls.length;
+    await pass(60);
+    expect(heading()).toBe(OPEN);
+    expect(fetched).toHaveBeenCalledTimes(asked);
+  });
+
+  it("says why, when the demo ends while the window is closed", async () => {
+    await isOpen();
+    states(lives({ away_seconds: 300 }));
+    await isClosed();
+    states(lives({ state: "ended", reason: "left" }));
+    await pass(5);
+    expect(heading()).not.toBe(CLOSED);
+    expect(stored()).toEqual({ reference: REFERENCE });
   });
 
   it("promises nothing when our service does not answer", async () => {
@@ -324,10 +378,7 @@ describe("the page that opens the window", () => {
 
   it("finds it after it was loaded again itself", async () => {
     sessionStorage.setItem("iogrid-demo", JSON.stringify({ reference: REFERENCE, own: "iogrid-phone-1", id: "d1", key: "k" }));
-    other = new Channel("iogrid-phone-1");
-    other.onmessage = ({ data }) => {
-      if ((data as { t: string }).t === "there") other.postMessage({ t: "here", here: { at: "open", id: "d1", key: "k", says: "Shop is ready" } });
-    };
+    answers("iogrid-phone-1", { says: "Shop is ready" });
     come();
     await pass(5);
     expect(heading()).toBe(OPEN);
@@ -337,15 +388,9 @@ describe("the page that opens the window", () => {
   });
 
   describe("comes back with the same link after every page was closed", () => {
-    const wasHere = (own?: string) =>
-      localStorage.setItem("iogrid-demo", JSON.stringify([{ reference: REFERENCE, id: "d1", key: "k", own }]));
-
     it("and the window is still there", async () => {
       wasHere("iogrid-phone-1");
-      other = new Channel("iogrid-phone-1");
-      other.onmessage = ({ data }) => {
-        if ((data as { t: string }).t === "there") other.postMessage({ t: "here", here: { at: "open", id: "d1", key: "k", stays: true } });
-      };
+      answers("iogrid-phone-1", { stays: true });
       come(`#${REFERENCE}`);
       await pass(3);
       expect(heading()).toBe(OPEN);
@@ -380,6 +425,75 @@ describe("the page that opens the window", () => {
       come(`#${REFERENCE}`);
       expect(Socket.all).toHaveLength(1);
       expect(fetched).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("is not the only page with this link", () => {
+    it("Open opens the phone that another one has started meanwhile", async () => {
+      come(`#${REFERENCE}`);
+      wasHere("iogrid-phone-1");
+      const old = new Channel("iogrid-phone-1");
+      const toOld: unknown[] = [];
+      old.onmessage = ({ data }) => toOld.push(data);
+      await press("Open");
+      expect(copied, "that one, and no second start").toEqual({ reference: REFERENCE, id: "d1", key: "k" });
+      expect(toOld, "there is one window with it").toEqual([{ t: "close" }]);
+      expect(heading()).toBe(OPEN);
+      expect(fetched).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["on a phone", () => vi.stubGlobal("matchMedia", (query: string) => ({ matches: query === "(pointer: coarse)" }))],
+      ["where the browser opens no window", () => opened.mockReturnValueOnce(null)],
+    ])("and %s it is here then", async (_, where) => {
+      where();
+      come(`#${REFERENCE}`);
+      wasHere();
+      await press("Open");
+      expect(Socket.all).toHaveLength(1);
+      expect(Socket.all[0]!.url).toContain("/v1/demos/d1/view");
+      expect(fetched).not.toHaveBeenCalled();
+    });
+
+    it("follows the phone into the window of another one", async () => {
+      await isOpen();
+      wasHere("iogrid-phone-2");
+      await isClosed();
+      expect(heading(), "that one does not answer either").toBe("One moment.");
+      states(lives());
+      await pass(1);
+      expect(heading()).toBe(CLOSED);
+      wasHere("iogrid-phone-3"); // and that is opened later
+      answers("iogrid-phone-3", { says: "Shop is ready" });
+      await pass(5);
+      expect(heading()).toBe(OPEN);
+      expect(document.title).toBe("Shop is ready — iogrid");
+      expect(screen.getByRole("button", { name: "Open it in a new window" }), "the browser would not let it").toBeVisible();
+      expect(stored()).toEqual({ reference: REFERENCE, id: "d1", key: "k", own: "iogrid-phone-3" });
+    });
+
+    it("tells of the new demo of the other one, not of the one it knew", async () => {
+      await isOpen();
+      wasHere("iogrid-phone-2", "d2");
+      states(lives());
+      await isClosed();
+      await pass(1);
+      expect(heading()).toBe(CLOSED);
+      expect(fetched.mock.lastCall![0]).toBe("https://build.example/v1/demos/d2/state");
+      await press("Open it again");
+      expect(copied).toEqual({ reference: REFERENCE, id: "d2", key: "k" });
+    });
+
+    it("still has the demo when its window did not have it any more", async () => {
+      await isOpen();
+      tell({ at: "open" }); // the phone is on another page now, and this window says so
+      wasHere();
+      states(lives());
+      await isClosed();
+      expect(heading()).toBe(CLOSED);
+      expect(screen.getByRole("button", { name: "End the demo" })).toBeVisible();
+      await press("Open it again");
+      expect(copied).toEqual({ reference: REFERENCE, id: "d1", key: "k" });
     });
   });
 });
@@ -424,8 +538,11 @@ describe("the window", () => {
     cleanup();
     come();
     expect(fetched).toHaveBeenCalledOnce();
+    // The first start has got through: this browser never heard which demo it is.
+    answer = () => new Response(JSON.stringify({ error: "already_running" }), { status: 409 });
     await press("Open");
     expect(fetched).toHaveBeenCalledTimes(2);
+    expect(heading()).toBe("Someone is using this link right now.");
     expect(opened, "it is in its window already").not.toHaveBeenCalled();
   });
 
@@ -452,6 +569,25 @@ describe("the window", () => {
     const closes = vi.spyOn(window, "close").mockImplementation(() => {});
     act(() => page.postMessage({ t: "close" }));
     expect(closes).toHaveBeenCalledOnce();
+  });
+
+  it("tells the page behind that the demo has not ended yet, when the end does not get through", async () => {
+    begins();
+    come();
+    await pass(0);
+    say({ ...demo, state: "starting" });
+    act(() => page.postMessage({ t: "end" }));
+    expect(heard.at(-1)!.here!.note).toBe("We are ending the demo.");
+    await pass(4);
+    expect(heard.at(-1)!.here!.note).toMatch(/^The demo has not ended yet: /);
+  });
+
+  it("without credit the page behind says why too, and offers no other start", async () => {
+    begins();
+    come();
+    await pass(0);
+    say({ ...demo, state: "ended", reason: "no_credit" });
+    expect(heard.at(-1)!.here).toMatchObject({ at: "over", mine: false, words: { title: "This phone is not paid for any more.", again: false } });
   });
 
   it("does not say it was he when it was not", async () => {

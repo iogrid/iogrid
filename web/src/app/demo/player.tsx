@@ -26,7 +26,7 @@ import {
 import { useTitle } from "@/lib/use-title";
 
 import { FullView } from "./full-view";
-import { Question } from "./parts";
+import { Question, type Warned } from "./parts";
 import { Phone } from "./phone";
 
 interface Props {
@@ -67,7 +67,7 @@ export function Player({ buildUrl, id, viewerKey, first, held, apart, end, onOve
   /** He wants the app started again, and the device has not answered yet: it may be at something else. */
   const [again, setAgain] = React.useState(false);
   const [keyboard, setKeyboard] = React.useState(false);
-  const [warning, setWarning] = React.useState<{ reason: string; seconds: number; at: number }>();
+  const [warning, setWarning] = React.useState<Warned>();
   const [picture, setPicture] = React.useState(false);
   const [route, setRoute] = React.useState<Route>("relay");
   const [open, setOpen] = React.useState(false);
@@ -216,11 +216,12 @@ export function Player({ buildUrl, id, viewerKey, first, held, apart, end, onOve
   const stays = state && state.away_seconds === undefined;
   const note = !ending ? undefined : !slow ? ENDING : open ? STILL_ENDING : NOT_ENDED;
   React.useEffect(() => onHere({ says: words, stays, note, ending: ending || undefined }), [words, stays, note, ending, onHere]);
+  const toApp = React.useCallback(() => canvas.current?.focus({ preventScroll: true }), []);
   // The keyboard goes to the picture, unless it is in use somewhere else.
   const toPicture = React.useCallback(() => {
     const now = document.activeElement;
-    if (!now || now === document.body || now.tagName === "H1") canvas.current?.focus({ preventScroll: true });
-  }, []);
+    if (!now || now === document.body || now.tagName === "H1") toApp();
+  }, [toApp]);
   React.useEffect(() => {
     if (picture) toPicture();
   }, [picture, toPicture]);
@@ -288,7 +289,7 @@ export function Player({ buildUrl, id, viewerKey, first, held, apart, end, onOve
         wanted={keyboard}
         tell={tell}
         onRestart={restart}
-        toApp={() => canvas.current?.focus({ preventScroll: true })}
+        toApp={toApp}
       >
         <Phone
           ref={canvas}
@@ -304,7 +305,7 @@ export function Player({ buildUrl, id, viewerKey, first, held, apart, end, onOve
         />
       </FullView>
       {/* Here, so that it stays open when the picture comes. The button that opened it may be gone then. */}
-      <Question ref={question} onEnd={() => setEnding(true)} onClose={toPicture} />
+      <Question ref={question} onEnd={() => setEnding(true)} onGoOn={toApp} onClose={toPicture} />
     </>
   );
 }
