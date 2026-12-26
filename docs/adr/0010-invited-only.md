@@ -4,13 +4,11 @@ Date: 2026-12-26
 
 ## Context
 
-ioGrid opens to people one by one. `IOGRID_PRIVATE_BETA` of `web` hid the pages of the
-app, and `/api/auth` still signed in whoever called it. Somebody who signs in gets a
-workspace and can buy, so a hidden page is no lock.
+ioGrid opens to people one by one. Somebody who signs in gets a workspace and can buy. So
+who is invited has to be decided where people sign in, and not by the pages that are shown.
 
 There are several ways in: a link by e-mail, Google and the organization's issuer at
-`web`; a second link by e-mail at `identity-svc`, which the internet reaches; Apple and a
-Solana wallet there, which it does not reach today.
+`web`; a link by e-mail, Apple and a Solana wallet at `identity-svc`.
 
 ## Decision
 
@@ -57,8 +55,8 @@ and the lock is asked, as for any other link. There is no second kind of token.
 
 ## Considered
 
-- **A list in `web`** (the `signIn` callback of NextAuth): smaller, and the mail link of
-  `identity-svc` goes past it.
+- **A list in `web`** (the `signIn` callback of NextAuth): smaller, but `identity-svc` has
+  ways to sign in of its own, so there would have to be two locks.
 - **A login in front of the website, at the edge**: everybody shares one, it does not say
   who came in, and the phones and Macs would need it too.
 - **Sessions in a table of `web`** instead of a cookie, to delete them: a change of every
@@ -69,8 +67,7 @@ and the lock is asked, as for any other link. There is no second kind of token.
 - `web` needs `identity-svc` for its signed-in pages: without it for more than 5 minutes
   they lead to the sign-in, while ioGrid is closed.
 - An API key, a paired Mac, and a link to a phone are no session. They go on working after
-  their owner is taken off the list, until they are removed themselves. The same is true of
-  keys from before the closing.
+  their owner is taken off the list, until they are removed themselves.
 - The VPN of the iPhone app has accounts of its own and does not use this sign-in.
 - The console (`admin`) has its own list, `IOGRID_ADMIN_EMAILS`, and is not touched.
 - Whoever is invited again after a removal has her old session back, if it is younger than

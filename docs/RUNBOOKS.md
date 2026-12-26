@@ -577,7 +577,7 @@ The file has mode 600 and the link is not shown. **Until it is used, the link is
 
 **To close an installation that runs:**
 
-1. Set the switch where it is not set yet, before the new images come. The reroll brings images and no settings. An older `identity-svc` takes no notice of it, and the new one is closed from its first second:
+1. Set the switch where it is not set yet, before the new images come. The reroll brings images and no settings. So the new `identity-svc` is closed from its first second:
    ```bash
    kubectl -n iogrid set env deploy/identity-svc deploy/web IOGRID_PRIVATE_BETA=true
    ```
