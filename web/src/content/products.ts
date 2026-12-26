@@ -156,7 +156,7 @@ export const SOON = {
   },
   box: {
     name: "Containers",
-    what: "Your own server programs, on other people’s Macs.",
+    what: "Your own server programs, day and night, on other people’s Macs.",
     closed: "Containers are not open yet.",
     opens: "containers open",
     more: [

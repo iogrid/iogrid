@@ -23,12 +23,12 @@ export default function PricesPage() {
         <div className="two">
           <h2 className="h1">What a Mac earns</h2>
           <div>
-            <p className="lead">{OWNER_PERCENT} % of what people pay for it, by invitation. When nobody needs it, nothing.</p>
+            <p className="lead">{OWNER_PERCENT}{"\u00a0"}% of what people pay for it, by invitation. When nobody needs it, nothing.</p>
             <div style={{ marginTop: 14 }}>
               <Receipt
                 facts={[
-                  { name: "Somebody’s phone, one hour", value: `${ownerDay(60)} GRID` },
-                  { name: "The same phone, all day", value: `${ownerDay(24 * 60)} GRID` },
+                  { name: "One person, one hour", value: `${ownerDay(60)} GRID` },
+                  { name: "One person, all day", value: `${ownerDay(24 * 60)} GRID` },
                   { name: "An app build, each minute", value: "0.43 GRID" },
                   { name: "What a paused phone keeps", value: "nothing, it is not on your Mac" },
                 ]}

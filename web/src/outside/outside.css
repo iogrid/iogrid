@@ -4,6 +4,9 @@
  */
 
 /* the public page: a Mac that earns, a phone in the browser, and the price between them */
+.io {
+  --public-left: #0e1a1e; /* the logo lies on the full sun, in the dark too */
+}
 .stage.pub {
   grid-template-columns: 1fr 1fr;
   min-height: max(700px, min(100svh - 34px, 820px));
@@ -113,6 +116,60 @@ ul.say {
   right: calc(50% + 186px);
   left: calc(var(--pad) + 306px);
   --bg: var(--sun);
+}
+
+/* what it is good for: three pictures */
+.uses {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 1.75rem;
+  margin-top: 1.875rem;
+}
+.uses li > b {
+  display: block;
+  font: 600 1.3125rem/1.22 var(--fd);
+  letter-spacing: -0.012em;
+  margin-top: 1.125rem;
+  text-wrap: balance;
+}
+.uses li > span {
+  display: block;
+  margin-top: 0.3125rem;
+  color: var(--soft);
+}
+.upic {
+  position: relative;
+  height: 248px;
+  min-height: 0;
+  padding: 0;
+  border-radius: 26px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: row;
+  justify-content: center;
+  align-items: flex-end;
+  gap: 22px;
+}
+.upic .cp {
+  height: 212px;
+  padding: 3px 3px 0;
+  overflow: hidden;
+}
+.upic:has(.linkb) .cp {
+  height: 152px;
+}
+.linkb {
+  position: absolute;
+  z-index: 2;
+  left: 50%;
+  top: 24px;
+  translate: -50% 0;
+  padding: 12px 18px;
+  border-radius: 22px;
+  background: #fff;
+  color: #0e1a1e;
+  font: 600 1.0625rem/1 var(--fd);
+  white-space: nowrap;
 }
 
 /* "Watch one open": in the upper half of the phone, for on a mobile the rest is cut off */
@@ -242,7 +299,7 @@ ul.say {
 /* both sides are one balance */
 .trio {
   display: grid;
-  grid-template-columns: 1fr auto 1fr;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   border-radius: 30px;
   overflow: hidden;
 }
@@ -294,6 +351,9 @@ ul.say {
   background: var(--o);
   opacity: 0.7;
 }
+.two > * {
+  min-width: 0;
+}
 .pbox .stepper {
   justify-content: space-between;
 }
@@ -304,6 +364,7 @@ ul.say {
 }
 .pbox .sum {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
   gap: 14px;
   margin-top: 24px;
@@ -327,9 +388,10 @@ ul.say {
 .tell .lab {
   flex: 1 1 240px;
 }
-.vpnh.lg.tall {
+.tall .vpnh {
   width: 300px;
-  margin: 0;
+  height: auto;
+  color: var(--o);
 }
 
 /* pages that begin without a field */
@@ -403,8 +465,15 @@ ul.say {
   margin: 96px 0 40px;
   padding: 38px 36px 34px;
 }
-.stage.door > .field {
-  grid-row: 1;
+.stage.door > .field.sun {
+  grid-area: 1 / 1;
+}
+.stage.door > .field.night {
+  grid-area: 1 / 2;
+}
+.door .lab + details,
+.door form + details {
+  margin-top: 22px;
 }
 .door h1 {
   font-size: 2.5rem;
@@ -465,7 +534,20 @@ ul.say {
   outline-offset: 3px;
 }
 
+/* the buttons of the pages that are not rebuilt yet */
+a.inline-flex {
+  text-decoration: none;
+}
+
 @media (max-width: 860px) {
+  .io {
+    --public-left: #fff; /* on a mobile the night is on top */
+  }
+  .uses {
+    grid-template-columns: 1fr;
+    gap: 1.875rem;
+    margin-top: 1.25rem;
+  }
   .stage.pub {
     display: flex;
     flex-direction: column;
@@ -566,15 +648,22 @@ ul.say {
   .stage.pub > .lk {
     display: none;
   }
+  /* a part of the picture: it grows with the reader's text only as far as there is room */
   .trio > .c {
     padding: 14px;
+  }
+  .trio > .c > b {
+    font-size: min(3.125rem, 17vw);
   }
   .trio > div {
     padding: 20px 8px 18px;
     min-height: 176px;
   }
   .trio > div:not(.c) > b {
-    font-size: 1.3125rem;
+    font-size: min(1.3125rem, 7vw);
+  }
+  .trio > div > span {
+    font-size: min(0.9688rem, 6vw);
   }
   .trio > div > svg {
     width: 84px;

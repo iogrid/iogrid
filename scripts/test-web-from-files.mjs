@@ -401,8 +401,8 @@ async function main() {
   abouts = id.mails.slice(from);
   check("without a proxy it hears the address of the peer", abouts.length > 0 && abouts.every((a) => /^(::ffff:)?127\.0\.0\.1$/.test(a.forwardedFor)), abouts.map((a) => a.forwardedFor).join("; "));
   const program = { "x-auth-return-redirect": "1" };
-  // Next.js writes localhost for 127.0.0.1.
-  const saysWhy = (answer, error) => answer.status === 302 && /^http:\/\/(127\.0\.0\.1|localhost):\d+$/.test(answer.to.replace(`/account?error=${error}`, ""));
+  // Next.js writes localhost for 127.0.0.1. The door of the website is /in, and /account leads there.
+  const saysWhy = (answer, error) => answer.status === 302 && /^http:\/\/(127\.0\.0\.1|localhost):\d+$/.test(answer.to.replace(`${atConsole || answer.to.includes("/account?") ? "/account" : "/in"}?error=${error}`, ""));
 
   id.mayMail = 202;
   from = id.mails.length;
@@ -482,7 +482,7 @@ async function main() {
   // The image is built once for every installation.
   const shown = async (p) => (await fetch(base + p)).text();
   if (app === "web") {
-    check("/proxy says that it is not open yet", (await shown("/proxy")).includes("Residential proxy (not open yet)"));
+    check("/proxy says that it is not open yet", (await shown("/proxy")).includes("Internet for companies is not open yet."));
     check("/robots.txt shows the address of this installation", (await shown("/robots.txt")).includes(`${base}/sitemap.xml`));
     // Only iogrid.org has the server behind this script.
     const count = "/_m/script.js";

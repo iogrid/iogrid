@@ -19,7 +19,7 @@ export const WhatAPhoneCosts = ({ page }: { page?: boolean }) => (
       <div>
         <Title page={page}>What a phone costs</Title>
         <p className="lead" style={{ marginTop: 14 }}>
-          0.5 GRID a minute for the first 20 minutes of its day, then 0.01. By invitation.
+          0.5 GRID for each of the first 20 minutes of its day, then 0.01. By invitation.
         </p>
         <div className="rings" aria-hidden="true">
           {Array.from({ length: 20 }, (_, i) => (
@@ -28,7 +28,7 @@ export const WhatAPhoneCosts = ({ page }: { page?: boolean }) => (
           <i className="rest" />
         </div>
         <p className="small soft" style={{ marginTop: 12 }}>
-          Its day lasts 24 hours, from the first minute that you pay.{" "}
+          Each ring is a minute for 0.5. Its day lasts 24 hours, from the first minute that you pay. Then it begins anew.{" "}
           <b style={{ color: "var(--ink)" }}>Never more than {MAX_DAY} GRID a day.</b>
         </p>
       </div>

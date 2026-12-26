@@ -549,7 +549,7 @@ describe("work that cannot be ordered is not sold", () => {
     const { file, route } = PUBLIC.find((page) => page.route === "/prices")!;
     const [body] = await render(file, route);
     for (const part of [
-      "0.5 GRID a minute for the first 20 minutes of its day, then 0.01.",
+      "0.5 GRID for each of the first 20 minutes of its day, then 0.01.",
       "Its start costs nothing. You pay from the minute it is there until you press Pause.",
       "Its day lasts 24 hours, from the first minute that you pay.",
       `Never more than ${MAX_DAY} GRID a day.`,

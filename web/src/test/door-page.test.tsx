@@ -110,6 +110,15 @@ describe("the page that was wanted", () => {
 });
 
 describe("/in", () => {
+  it("says to somebody whose session has ended that nothing is lost, but first what went wrong", async () => {
+    await open(InPage, { to: "/start", out: "1" });
+    expect(screen.getByText("You were signed out. Your GRID are safe.")).toBeInTheDocument();
+    cleanup();
+    await open(InPage, { out: "1", error: "Verification" });
+    expect(screen.queryByText(/You were signed out/)).toBeNull();
+    expect(screen.getByText(/already used or is too old/)).toBeInTheDocument();
+  });
+
   it("has Google, Apple and the organization below the address, each only when it works", async () => {
     await open(InPage);
     expect(screen.queryByRole("button", { name: /Google|Apple|Example/ })).toBeNull();

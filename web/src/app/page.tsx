@@ -11,6 +11,7 @@ import { hasSession } from "@/lib/has-session";
 import { START } from "@/lib/landing";
 import { Outside } from "@/outside/frame";
 import { WhatAPhoneCosts, WhatWorksToday } from "@/outside/sections";
+import { Uses } from "@/outside/uses";
 import { SmallPhone, Watch } from "@/outside/watch";
 
 export const metadata: Metadata = {
@@ -67,7 +68,7 @@ export default async function PublicPage() {
         </div>
         <Field tone="sun" on aria-label="Your Mac earns">
           <h2>Your Mac earns while it rests.</h2>
-          <p className="say">Other people’s phones run on it. You get {OWNER_PERCENT} % of what they pay.</p>
+          <p className="say">Other people’s phones run on it. You get {OWNER_PERCENT}{"\u00a0"}% of what they pay.</p>
           <div className="acts">
             <ButtonLink href={closed ? ask("mac") : door(MY.macs)} about={closed ? "with my Mac" : undefined}>
               {closed ? "Ask for an invitation" : "Share my Mac"}
@@ -89,6 +90,10 @@ export default async function PublicPage() {
         <p style={{ marginBottom: 40 }}>
           Came for the VPN? <Link href="/soon/vpn">It is not open yet</Link>
         </p>
+        <Uses />
+      </section>
+
+      <section className="sec">
         <div className="two mid">
           <div>
             <h2 className="h1">Do both. It is one balance.</h2>
@@ -161,7 +166,7 @@ export default async function PublicPage() {
           </Details>
           <Details title="Why do the first 20 minutes cost more?">
             To start a phone is the hard part for a Mac. Once it runs, it costs next to nothing to leave it on. Each phone has a day of
-            its own: 24 hours from its first minute.
+            its own: 24 hours from its first minute. The next day begins with 20 dear minutes again.
           </Details>
           <Details title="Can the owner of the Mac look into my phone?">
             We look at each Mac before others may use it. Still, it is somebody’s computer: someone who tries hard could look in. Use no
