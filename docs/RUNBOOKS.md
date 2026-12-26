@@ -1854,6 +1854,8 @@ If the customer should have the rest as well, give him credit by hand: that cost
 
 A Mac gets a new version from us when we say so, and we choose how firmly ([ADR 0012](adr/0012-a-mac-gets-new-versions-from-us.md)). Publishing a release gives it to nobody who has the program already.
 
+The page "Versions" of the admin console shows and does what this section says. The same without a browser:
+
 ```bash
 versions() { kubectl -n iogrid exec deploy/providers-svc -- /usr/local/bin/providers-svc versions "$@"; }
 versions                      # each machine: version, what is wanted there, how far it is, and why it failed
