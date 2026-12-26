@@ -41,7 +41,7 @@ it("says who is signed in and what he has, and leads to more of it", async () =>
   expect(account().getByText("Signed in as Ada Lovelace")).toBeVisible();
   expect(account().getByRole("status")).toHaveTextContent("Loading your balance…");
   expect(await account().findByRole("link", { name: "Your wallet: 249 GRID" })).toHaveAttribute("href", "/balance");
-  expect(account().getByRole("link", { name: "Buy tokens" })).toHaveAttribute("href", "/balance");
+  expect(account().getByRole("link", { name: "Buy tokens" })).toHaveAttribute("href", "/balance/buy");
 });
 
 it("has the address of whoever has given no name", async () => {
@@ -59,7 +59,7 @@ it("shows no number that it does not know", async () => {
   now.workspace = { id: null, error: "HTTP 503" };
   const other = await show();
   expect(other.account().getByRole("status")).toHaveTextContent("Your balance cannot be read right now.");
-  expect(other.account().getByRole("link", { name: "Buy tokens" })).toHaveAttribute("href", "/balance");
+  expect(other.account().getByRole("link", { name: "Buy tokens" })).toHaveAttribute("href", "/balance/buy");
   expect(screen.getByRole("region", { name: "Your account" })).not.toHaveTextContent("GRID");
 });
 

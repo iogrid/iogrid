@@ -630,10 +630,11 @@ async function accessible(page: Page, include: string[], schemes: ("light" | "da
   for (const colorScheme of schemes) {
     await page.emulateMedia({ colorScheme });
     await expect(page.locator("html.dark")).toHaveCount(colorScheme === "dark" ? 1 : 0);
-    // A button fades from one scheme to the other. Halfway its colours are nobody's.
-    await page.evaluate(() =>
-      Promise.allSettled(document.getAnimations().filter((a) => a instanceof CSSTransition).map((a) => a.finished)),
-    );
+    // A button fades from one scheme to the other. Halfway its colours are nobody's. It is asked how far each one is:
+    // the promise `finished` never comes for what lies in a closed `details`, because the browser draws nothing there.
+    const fading = () =>
+      document.getAnimations().filter((a) => a instanceof CSSTransition && a.playState === "running").length;
+    await expect.poll(() => page.evaluate(fading)).toBe(0);
     const axe = new AxeBuilder({ page });
     for (const part of include) axe.include(part);
     const { violations } = await axe

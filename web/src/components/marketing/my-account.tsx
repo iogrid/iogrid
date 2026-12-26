@@ -20,7 +20,7 @@ export function MyAccount({ name }: { name: string }) {
             </WalletProvider>
           </div>
         </div>
-        <Link href={link(WALLET_PAGE)} prefetch={false} className="btn-primary">
+        <Link href={link("/balance/buy")} prefetch={false} className="btn-primary">
           Buy tokens
         </Link>
       </div>
