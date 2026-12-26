@@ -77,6 +77,7 @@ for such words in the answers.
 | `POST /api/v1/providers/pair` | daemon `transport/src/identity.rs` | pairing token (single use, at most 1 h) |
 | `GET /api/v1/providers/address` | daemon `routing/src/egress.rs` | open: the address the caller is seen under |
 | `POST /api/v1/providers/{id}/capabilities` | daemon `core/src/capability_report.rs` | that provider |
+| `POST /api/v1/providers/{id}/program` | daemon `core/src/program.rs` | that provider |
 | `SchedulingService/StreamHeartbeats` (stream) | daemon `transport/src/lib.rs` | provider credential, own heartbeats |
 | **vpn-svc** (`/v1/vpn`) | | `internal/server/guard.go` |
 | `GET /regions` | iOS app, CLI | open: region names and counts |
@@ -165,6 +166,7 @@ else. Handlers are in
 | `GET /provide/pairing-tokens/{id}` | id of a token, not the token | providers-svc answers only its owner (`GetPairing`), anybody else gets 404 |
 | `PUT /provide/primary-provider` | provider id | providers-svc changes it only for its owner (`SetPrimaryProvider`) |
 | `POST /provide/machines/{id}/build-check` | provider id, version of the terms | providers-svc stores the question only for the owner of the machine (`AskForCheck`), anybody else gets 404. It changes nothing about what the machine may get: only an administrator answers |
+| `POST /provide/machines/{id}/program` | provider id, a version or `always` | providers-svc keeps it only for the owner of the machine (`ProgramWanted`), anybody else gets 404. The machine takes only a version that ioGrid wants there, signed and newer than its own |
 | `POST /provide/machines/{id}/switch-off` | provider id, `ios` or `android` | workloads-svc notes it only for the owner of the machine (`SwitchOff`), anybody else gets 404. There is no route that switches something on: only the Mac can |
 | `DELETE /provide/machines/{id}` | provider id | providers-svc removes it only for its owner (`RemoveProvider`), anybody else gets 404. A machine that ioGrid has stopped stays stopped |
 | `/workspaces/{id}`, `/workspaces/{id}/members`, `…/{userID}` | workspace id, user id | identity-svc `workspace.go`: member to read, ADMIN to change, OWNER to delete |
@@ -180,6 +182,7 @@ else. Handlers are in
 | `POST /admin/credit/money`, `…/{id}/book`, `…/{id}/close` | signature of a transaction, amount, sender; number of an entry, workspace id; `reason` | ADMIN role. billing-svc takes a transaction once and one decision about it; the workspace must have had credit before |
 | `POST /admin/credit/takebacks` | `id`, made by the page; workspace id, amount, `reason` | ADMIN role. Once per id, and never more than the workspace was given |
 | `POST /admin/credit/receipts/{id}/book`, `/close` | number of a receipt, workspace id, `reason` | ADMIN role. billing-svc books a receipt once, and refuses what no person may decide |
+| `GET /admin/programs`, `POST /admin/programs/orders` | version, way, share, machine ids | ADMIN role. Each order is stored with the administrator's id, and refused for a version without a signed package |
 | `GET`, `PUT /admin/providers/{id}/build-trust` | any id; `trusted`, `reason` | ADMIN role. The change is in the provider's audit log, with the administrator's id |
 | `GET /admin/earnings/{id}`, `/builds`, `POST /admin/earnings/{id}/stop` | any user id; `stopped`, `reason` | ADMIN role. The stop is stored with the administrator's id |
 

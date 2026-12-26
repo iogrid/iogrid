@@ -102,7 +102,8 @@ Tests hold the last three. A change of our team at Apple needs a version in betw
 
 - People run the install command once more, for the first version with this. Programs before it never
   ask, and stand in our view as "needs the command once".
-- A release is not over when it is published: we give it to one Mac, to some, to all.
+- A release is not over when it is published: we give it to one Mac, to some, to all
+  ([RUNBOOKS 11](../RUNBOOKS.md#11-new-versions-of-the-provider-program)).
 - **Linux and Windows** ask and show the same, and the owner gets the command to run. For "by itself"
   two things are missing there: a signature that needs no second key, because there is no Apple, and a
   service of root.

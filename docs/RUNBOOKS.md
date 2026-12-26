@@ -1846,3 +1846,71 @@ The image of `billing-svc` from before `0019` cannot close a charged build on th
 
 A phone earns while it runs, a part for every 10 minutes, and its owner is paid for them long before it ends. A refund ([section 8](#8-credit-for-ios-builds-and-alarms)) gives the customer the charge of the parts that are in no payout yet. What is in a payout stays with the owner and stays charged. The answer says how much came back (`refunded_amount`).
 If the customer should have the rest as well, give him credit by hand: that costs us, not the owner. Is the phone still running, the refund ends its hold first; the phone gets no more time and ends within about a quarter of an hour, and these last minutes are free. A second refund of the same phone is refused.
+
+---
+
+## 11. New versions of the provider program
+
+A Mac gets a new version from us when we say so, and we choose how firmly ([ADR 0012](adr/0012-a-mac-gets-new-versions-from-us.md)). Publishing a release gives it to nobody who has the program already.
+
+```bash
+versions() { kubectl -n iogrid exec deploy/providers-svc -- /usr/local/bin/providers-svc versions "$@"; }
+versions                      # each machine: version, what is wanted there, how far it is, and why it failed
+versions log                  # who has ordered what, when and why
+versions order -h             # every flag
+ME=<your user id>             # it stands in the log
+```
+
+Each order is a new row in `program_orders` with who, when and why. **The newest order for a version and a way counts**, so the next one for the same version and way takes its place. A Mac hears it within a minute, and one that is off when it is back. `providers-svc` takes no version whose `iogrid.pkg` is not in our releases: only the step after Apple's signature puts it there.
+
+| Way | What happens |
+|---|---|
+| `offer` | Its owner reads "Version X is there", what is new, and has one button. Nothing happens until he presses it, or has chosen "always update by itself" |
+| `self` | It comes when nobody uses the Mac |
+| `must` with `-due` | Until then as `self`. From then on the Mac gets no new order until it has the version: `workloads-svc` gives it none, whatever its program says |
+| `must` with `-due` and `-now` | Only for a real danger. At that time what runs there ends: phones are saved and move, builds go to another Mac. A program that does not obey loses its orders ten minutes later |
+
+Of several orders that reach a Mac the strongest way counts, and in it the highest version.
+
+### 11.1 To one Mac, to some, to all
+
+Say in `-what` what is new, in one or two sentences: the owner reads it as it stands.
+
+```bash
+# 1. Our own Mac first, by itself.
+versions order -by $ME -version 0.1.8 -way self -machines <machine id> -what "Phones start faster." -reason "first Mac"
+# 2. One Mac in ten; the first one stays named.
+versions order -by $ME -version 0.1.8 -way self -share 10 -machines <machine id> -what "Phones start faster." -reason "10 %"
+# 3. Everybody hears of it. With -way self instead, everybody gets it.
+versions order -by $ME -version 0.1.8 -way offer -share 100 -what "Phones start faster." -reason "all"
+```
+
+After each step wait until `versions` shows the version on these Macs, state `current`, and that they have taken orders. The same share is always the same Macs, and a larger one holds the smaller one. Named Macs come on top. `-every-system` includes Linux and Windows, where the owner reads the command: nothing comes by itself there.
+
+### 11.2 To stop it
+
+```bash
+versions stop -by $ME -version 0.1.8 -reason "it loses the network after an hour"
+```
+
+Within a minute no Mac begins any more. One that is in the middle of the change ends it, or goes back by itself. **A Mac never goes to an older version from here:** repair it and give out a higher number. What a bad version does to a Mac that has it is stopped in the usual ways (sections 7.4 and 7.6).
+
+### 11.3 Who has not got it
+
+| `versions` says | What it means |
+|---|---|
+| `needs the command once` | A program from before 0.1.7. It never asks: its owner runs the install command once more |
+| `offered` | Its owner has not said yes |
+| `waits for 2` | So many customers are there. No new ones come. After 24 hours the log has the warning `provider.update_waits`. A phone may stay for weeks: name this Mac in an order with `-way must -now` if it cannot wait |
+| `fetching` with a reason | It tries again every ten minutes: no room on the disk (1000 MB are needed), or the download broke off |
+| `failed` with a reason | The new version did not work there and the old one is back; the log has `provider.update_failed`. It is not tried again on this Mac: give out a higher number. "Not signed by us" is tried again after an hour. **If several Macs say that, somebody may serve another file at `releases.iogrid.org`:** stop the order and look |
+| `gets no orders` | `must`, and the time has come |
+| `not there` | It has said nothing for five minutes |
+
+The version is what the program says of itself. Nothing proves what runs on somebody else's computer.
+
+On the Mac itself `iogridd status` says the same, and `/private/var/log/iogrid/iogridd.log` what the job of root did.
+
+### 11.4 Settings
+
+`PROGRAM_RELEASES` at `providers-svc` is the beginning of the address of our releases, only for a trial: without it `https://github.com/iogrid/iogrid/releases/download/provider-v`. The Macs load from `https://releases.iogrid.org/v<version>/iogrid.pkg`, which is built into the program.

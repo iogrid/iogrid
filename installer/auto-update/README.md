@@ -1,6 +1,7 @@
 # How a machine gets a new version
 
 Why it is so, and what somebody could do: [ADR 0012](../../docs/adr/0012-a-mac-gets-new-versions-from-us.md).
+How we give a version to one Mac, to some and to all: [RUNBOOKS 11](../../docs/RUNBOOKS.md#11-new-versions-of-the-provider-program).
 
 | | Mac | Linux, Windows |
 |---|---|---|
