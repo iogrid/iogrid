@@ -200,6 +200,24 @@ func TestThePayouts(t *testing.T) {
 	}
 }
 
+// Without the link nobody is asked to connect a Ping wallet.
+func TestTheLinkThatOpensPing(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://localhost/billing")
+	for _, good := range []string{"", "cash://connect", "https://ping.example/connect"} {
+		t.Setenv("IOGRID_PING_CONNECT", good)
+		if cfg, err := Load(); err != nil || cfg.CreditLimits.PingConnect != good {
+			t.Errorf("%q: %+v, %v", good, cfg, err)
+		}
+	}
+	for _, bad := range []string{"connect", "http://ping.example/connect", "javascript://connect", "cash:connect", "cash://connect?to=iogrid",
+		"cash://connect#", "https://ping.example/" + strings.Repeat("x", 30)} {
+		t.Setenv("IOGRID_PING_CONNECT", bad)
+		if _, err := Load(); err == nil || !strings.Contains(err.Error(), "IOGRID_PING_CONNECT") {
+			t.Errorf("%q was accepted: %v", bad, err)
+		}
+	}
+}
+
 // A day for all that is smaller than the day of one owner could hold up his large builds for ever.
 func TestTheLimitsOfPayoutsFit(t *testing.T) {
 	t.Setenv("DATABASE_URL", "postgres://localhost/billing")

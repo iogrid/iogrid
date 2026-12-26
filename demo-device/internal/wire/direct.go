@@ -177,6 +177,11 @@ func ReadDirect(raw []byte) (m Message, ok bool, err error) {
 		ok, err = word("name", &m.Name, "home", "back")
 	case "rotate":
 		ok, err = word("to", &m.To, "portrait", "landscape")
+	case "link":
+		if !f.get("id", &m.ID) || !f.get("link", &m.Link) || m.ID < 1 {
+			return m, false, errBroken
+		}
+		ok = isLink(m.Link)
 	default:
 		return m, false, nil
 	}

@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -159,6 +160,14 @@ func Load() (*Config, error) {
 			bad = append(bad, fmt.Errorf("%s=%q is not a time such as 90m", name, os.Getenv(name)))
 		}
 		return d
+	}
+	if v := os.Getenv("IOGRID_PING_CONNECT"); v != "" {
+		// With the rest of the link it has to fit into the code that the page draws.
+		link, err := url.Parse(v)
+		if err != nil || !slices.Contains([]string{"cash", "https"}, link.Scheme) || link.Host == "" || strings.ContainsAny(v, "?#") || len(v) > 50 {
+			bad = append(bad, fmt.Errorf("IOGRID_PING_CONNECT=%q is not the beginning of a link such as cash://connect", v))
+		}
+		cfg.CreditLimits.PingConnect = v
 	}
 	cfg.EventTooLong = duration("IOGRID_ALARM_EVENT_WAITS", "1h")
 	cfg.CreditLimits.EarningAge = duration("IOGRID_EARNING_AGE", "168h")

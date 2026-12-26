@@ -1,6 +1,6 @@
 import * as React from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
 import { ApiError } from "@/lib/api";
 import type { OwnerWallet, PayoutWallet } from "@/lib/types";
@@ -103,6 +103,27 @@ describe("the wallet an owner is paid to", () => {
     show(wallet());
     expect(screen.getByText("Your earnings go to this wallet.")).toBeVisible();
     expect(screen.queryByRole("button", { name: /^(Use|Undo)/ })).toBeNull();
+  });
+
+  it("offers his Ping wallet only where that is set, and lets go of one that is connected", async () => {
+    show(none);
+    expect(screen.queryByRole("button", { name: /Ping/ })).toBeNull();
+    cleanup();
+    show({ ...none, connects_ping: true });
+    expect(await button("Connect my Ping wallet")).toBeVisible();
+    cleanup();
+
+    // Without a wallet before it, Undo and Disconnect would be the same.
+    show(waits({ ping: true }));
+    expect(screen.queryByRole("button", { name: /^Undo/ })).toBeNull();
+    post.mockResolvedValue(none);
+    await press(/^Disconnect/);
+    expect(await screen.findByText(/^None yet/)).toBeVisible();
+    expect(post).toHaveBeenCalledWith(`${PATH}/disconnect`, { id: "w-1" });
+    cleanup();
+    show(waits({ ping: true, before: SECOND }));
+    expect(await button(/^Undo, back to 9WzD/)).toBeVisible();
+    expect(await button(/^Disconnect/)).toBeVisible();
   });
 
   it("undoes a change while the new wallet waits, and names the one that comes back", async () => {

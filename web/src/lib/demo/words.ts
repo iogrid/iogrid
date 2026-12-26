@@ -31,6 +31,7 @@ export const REASONS: Record<string, Words> = {
   link_ended: say("This link has been closed.", "The app's maker has closed it. Ask for a new one.", false),
   switched_off: say("Demos are switched off at the moment.", "This is not because of your link. Please try again later."),
   interrupted: say("The demo was interrupted.", "Something went wrong on our side. Please start again."),
+  moving: say("The demo has ended.", "The machine that was running the app gets an update. Please start again: the app comes up on another one."),
 };
 
 /** Why it is over, in the words of the server. */

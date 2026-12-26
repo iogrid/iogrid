@@ -57,6 +57,7 @@ describe("the contract", () => {
     { t: "direct", try: 1 }, { t: "candidate", try: 1, ip: "198.51.100.9", port: 61000 },
     { t: "answer", try: 1, ufrag: "ViS/", pwd: "visitor+Visitor/123456", fingerprint: Array(32).fill("B1").join(":") },
     { t: "way", try: 1, way: "direct" }, { t: "way", try: 1, way: "relay" }, { t: "button", name: "back" },
+    { t: "link", id: 3, link: "example://connect?to=a&ask=b" }, { t: "link", id: 5, link: "example://a?b='\"$(id)`id`;&|<>\\*~#" },
   ];
   it.each(sent)("the relay passes on: %j", (m) => {
     const same = vectors.filter((v) => v.from === "visitor" && v.does === "pass" && !v.out && v.text)
@@ -74,7 +75,8 @@ describe("the contract", () => {
   it("the page drops what it does not know", () => {
     for (const raw of ["", "x", "null", "[]", "1", '{"t":"run"}', '{"t":"toString"}', '{"t":"keyboard"}', '{"t":"demo","state":"running"}',
       '{"t":"hello","width":0,"height":1,"codec":"jpeg","device":""}', '{"t":"ways"}', '{"t":"ways","direct":true}',
-      '{"t":"ways","direct":true,"stun":[1]}', '{"t":"offer","try":1}', '{"t":"way","try":1,"way":"x"}', '{"t":"candidate","try":1,"ip":"x"}']) {
+      '{"t":"ways","direct":true,"stun":[1]}', '{"t":"offer","try":1}', '{"t":"way","try":1,"way":"x"}', '{"t":"candidate","try":1,"ip":"x"}',
+      '{"t":"link","id":1}', '{"t":"link","id":1,"is":"example://a"}']) {
       expect(readMessage(raw), raw).toBeNull();
     }
     expect(readPicture(new ArrayBuffer(16))).toBeNull();
@@ -322,7 +324,7 @@ describe("words", () => {
 
   it("each refusal that a visitor can get has its sentence", () => {
     const maker = ["no_app", "build_not_ready", "too_many_links", "one_at_a_time", "app_too_large", "app_for_real_iphone", "app_wrong_processor", "app_needs_newer_android"];
-    const others = ["not_found", "over", "lost", "key_spent"]; // they do not answer a start
+    const others = ["not_found", "over", "lost", "key_spent", "saving"]; // they do not answer a start
     const start = all(/&Refusal\{"([a-z_]+)"/g).filter((c) => ![...maker, ...others].includes(c));
     expect(start.length).toBeGreaterThan(7);
     // The routes themselves say it, not demos.go.

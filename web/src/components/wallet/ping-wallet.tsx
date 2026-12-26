@@ -1,0 +1,321 @@
+"use client";
+
+import * as React from "react";
+import { isPhone } from "@/components/wallet/get-wallet";
+import { WalletProblem, type Problem } from "@/components/wallet/problem";
+import { Button } from "@/components/ui/button";
+import { ApiError, browserApi } from "@/lib/api";
+import { formatWhen } from "@/lib/format";
+import { SIZE, qrPath } from "@/lib/install/qr";
+import type { OwnerWallet, PingAsk } from "@/lib/types";
+
+export const WALLET = "/api/v1/provide/earnings/wallet";
+const CONNECT = `${WALLET}/connect`;
+/** Where this tab keeps its ask, for a reload and for the way back from Ping. */
+const ASKED = "iogrid.connects-ping";
+/** How often the page looks whether Ping has answered. */
+const AGAIN = 2_000;
+
+export const lastFour = (address: string) => address.slice(-4);
+
+/** Whether there is anything to do here: he can connect a Ping wallet, or he has one. */
+export const hasPing = (mine: OwnerWallet | null) => Boolean(mine?.connects_ping || mine?.wallet?.ping);
+
+/**
+ * Connects a Ping wallet, and disconnects it (ADR 0009, section 5.1). Ping answers a code, and
+ * whoever sees the code can answer it with a wallet of his own. So the wallet is his only when
+ * he says yes here, in the browser that made the code.
+ */
+export function PingWallet({
+  mine,
+  onChange,
+  here,
+}: {
+  mine: OwnerWallet;
+  onChange: (mine: OwnerWallet) => void;
+  /** This page, for a new sign-in. */
+  here: string;
+}) {
+  const [asked, setAsked] = React.useState<PingAsk | null>(null);
+  const [silent, setSilent] = React.useState(false);
+  const [busy, setBusy] = React.useState(false);
+  const [problem, setProblem] = React.useState<Problem | null>(null);
+  const [done, setDone] = React.useState("");
+  const news = React.useRef<HTMLParagraphElement>(null);
+  const change = React.useRef(onChange);
+  change.current = onChange;
+
+  // The button that he pressed is gone.
+  React.useEffect(() => {
+    if (done) news.current?.focus();
+  }, [done]);
+
+  const show = React.useCallback((next: PingAsk | null) => {
+    remember(next?.id);
+    setAsked(next);
+    setSilent(false);
+  }, []);
+  const connected = React.useCallback(
+    (now: OwnerWallet) => {
+      show(null);
+      change.current(now);
+      if (now.wallet) setDone(`The wallet that ends in ${lastFour(now.wallet.address)} is connected.`);
+    },
+    [show],
+  );
+
+  // After a reload the ask of this tab goes on.
+  React.useEffect(() => {
+    const id = remembered();
+    if (!id) return;
+    let gone = false;
+    browserApi()
+      .get<PingAsk>(`${CONNECT}/${id}`)
+      .then(
+        (now) => {
+          if (!gone) show(now.state === "waiting" || now.state === "proven" ? now : null);
+        },
+        () => {}, // he can press the button again
+      );
+    return () => {
+      gone = true;
+    };
+  }, [show]);
+
+  const waits = asked?.state === "waiting" ? asked.id : undefined;
+  React.useEffect(() => {
+    if (!waits) return;
+    let gone = false;
+    let asking = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const look = async () => {
+      if (asking || document.hidden) return;
+      clearTimeout(timer);
+      asking = true;
+      try {
+        const now = await browserApi().get<PingAsk>(`${CONNECT}/${waits}`);
+        // He has said yes in another tab.
+        const wallet = now.state === "connected" ? await browserApi().get<OwnerWallet>(WALLET) : null;
+        if (gone) return;
+        if (wallet) connected(wallet);
+        else {
+          setAsked(now);
+          setSilent(false);
+        }
+      } catch {
+        if (!gone) setSilent(true);
+      }
+      asking = false;
+      if (!gone) timer = setTimeout(look, AGAIN);
+    };
+    timer = setTimeout(look, AGAIN);
+    document.addEventListener("visibilitychange", look);
+    return () => {
+      gone = true;
+      clearTimeout(timer);
+      document.removeEventListener("visibilitychange", look);
+    };
+  }, [waits, connected]);
+
+  async function step(what: () => Promise<void>) {
+    setBusy(true);
+    setProblem(null);
+    setDone("");
+    try {
+      await what();
+    } catch (err) {
+      const code = err instanceof ApiError ? err.code : "";
+      if (code === "ask_expired" && asked) show({ id: asked.id, state: "too_old" });
+      else if (code === "wallet_taken" || code === "bad_wallet") show(null);
+      if (code !== "ask_expired") setProblem({ text: inPlainWords(err), signIn: code === "sign_in_again" });
+    } finally {
+      setBusy(false);
+    }
+  }
+  const ask = () => step(async () => show(await browserApi().post<PingAsk>(CONNECT, {})));
+  const yes = (id: string) => step(async () => connected(await browserApi().post<OwnerWallet>(`${CONNECT}/${id}`, {})));
+  const no = (id: string, words: string) => {
+    // Without his yes it is worth nothing, also when this does not arrive.
+    browserApi().del(`${CONNECT}/${id}`).catch(() => {});
+    show(null);
+    setProblem(null);
+    setDone(words);
+  };
+  const disconnect = (id: string) =>
+    step(async () => {
+      change.current(await browserApi().post<OwnerWallet>(`${WALLET}/disconnect`, { id }));
+      setDone("Your wallet is disconnected. Nothing more is sent to it.");
+    });
+
+  const { wallet } = mine;
+  return (
+    <div className="mt-3 text-sm">
+      <p ref={news} tabIndex={-1} role="status" className={done ? "mb-3" : "sr-only"}>
+        {done}
+      </p>
+      {asked ? (
+        <Asked
+          asked={asked}
+          silent={silent}
+          busy={busy}
+          replaces={wallet?.address}
+          onYes={() => yes(asked.id)}
+          onNo={(words) => no(asked.id, words)}
+          onAgain={ask}
+        />
+      ) : wallet?.ping ? (
+        <Button type="button" variant="outline" disabled={busy} onClick={() => disconnect(wallet.id)}>
+          Disconnect
+          <span className="sr-only"> the wallet that ends in {lastFour(wallet.address)}</span>
+        </Button>
+      ) : mine.connects_ping ? (
+        <Button type="button" variant="outline" disabled={busy} onClick={ask}>
+          Connect my Ping wallet
+        </Button>
+      ) : null}
+      <WalletProblem problem={problem} here={here} />
+    </div>
+  );
+}
+
+/** One ask, from the code to his yes. */
+function Asked({
+  asked: { state, link, starts_with, ends_in, good_until },
+  silent,
+  busy,
+  replaces,
+  onYes,
+  onNo,
+  onAgain,
+}: {
+  asked: PingAsk;
+  silent: boolean;
+  busy: boolean;
+  replaces?: string;
+  onYes: () => void;
+  onNo: (words: string) => void;
+  onAgain: () => void;
+}) {
+  const id = React.useId();
+  const box = React.useRef<HTMLDivElement>(null);
+  const head = React.useRef<HTMLHeadingElement>(null);
+  // The next step begins at its question, but not while he does something else on this page.
+  React.useEffect(() => {
+    const on = document.activeElement;
+    if (!on || on === document.body || box.current?.contains(on)) head.current?.focus();
+  }, [state]);
+
+  const code = link && qrPath(link);
+  const title =
+    state === "proven" ? `Connect the wallet that starts with ${starts_with} and ends in ${ends_in}?` : state === "too_old" ? "This code is no longer good." : "Connect your Ping wallet";
+  return (
+    <div ref={box} role="group" aria-labelledby={id} className="rounded-md border border-border-strong p-4">
+      <h3 id={id} ref={head} tabIndex={-1} className="font-medium">
+        {title}
+      </h3>
+      <p role="status" className="sr-only">
+        {state === "waiting" ? "" : title}
+      </p>
+
+      {state === "proven" ? (
+        <>
+          <p className="mt-1 text-muted-foreground">
+            Ping shows you the same eight characters. Tokens can be sent to this wallet, nothing can be taken from it.
+            {replaces && !(replaces.startsWith(starts_with ?? "") && lastFour(replaces) === ends_in)
+              ? ` It takes the place of the one that starts with ${replaces.slice(0, 4)} and ends in ${lastFour(replaces)}.`
+              : ""}
+          </p>
+          <div className="mt-3 flex flex-wrap gap-2">
+            <Button type="button" disabled={busy} onClick={onYes}>
+              Yes
+            </Button>
+            <Button type="button" variant="outline" disabled={busy} onClick={() => onNo("Nothing was connected.")}>
+              No, this is not my wallet
+            </Button>
+          </div>
+        </>
+      ) : state === "too_old" ? (
+        <div className="mt-3 flex flex-wrap gap-2">
+          <Button type="button" disabled={busy} onClick={onAgain}>
+            Get a new one
+          </Button>
+          <Button type="button" variant="outline" disabled={busy} onClick={() => onNo("")}>
+            Cancel
+          </Button>
+        </div>
+      ) : (
+        <>
+          {/* This part comes after a press, so there is a navigator. */}
+          {isPhone() ? (
+            <>
+              <p className="mt-1 text-muted-foreground">Ping asks you once. Then come back to this page.</p>
+              <Button asChild size="lg" className="mt-3 w-full sm:w-auto">
+                <a href={link}>Open Ping</a>
+              </Button>
+            </>
+          ) : (
+            <>
+              <p className="mt-1 text-muted-foreground">
+                {code ? "Point the camera of your phone at this code. Ping asks you once." : "Open this page on your phone."}
+              </p>
+              {code ? (
+                // Black on white in the dark too: not every camera reads it the other way round.
+                <svg viewBox={`-4 -4 ${SIZE + 8} ${SIZE + 8}`} className="mt-3 size-56 max-w-full rounded" role="img" aria-label="QR code that opens Ping">
+                  <path d={`M-4-4h${SIZE + 8}v${SIZE + 8}h-${SIZE + 8}z`} fill="#fff" />
+                  <path d={code} fill="#000" shapeRendering="crispEdges" />
+                </svg>
+              ) : null}
+              <p className="mt-3">
+                <a href={link} className="underline underline-offset-4">
+                  Ping is on this device
+                </a>
+              </p>
+            </>
+          )}
+          <p className="mt-3 text-muted-foreground">
+            This page goes on by itself.{good_until ? ` The code is good until ${formatWhen(good_until)}.` : ""}
+          </p>
+          <p role="status" className={silent ? "mt-1 text-muted-foreground" : "sr-only"}>
+            {silent ? "There is no answer right now. This page keeps trying." : ""}
+          </p>
+          <Button type="button" variant="outline" className="mt-3" onClick={() => onNo("Nothing was connected.")}>
+            Cancel
+          </Button>
+        </>
+      )}
+    </div>
+  );
+}
+
+/** What went wrong, and what he can do now. */
+function inPlainWords(err: unknown): string {
+  if (!(err instanceof ApiError)) return "No connection. Please try again.";
+  switch (err.code) {
+    case "sign_in_again":
+      return err.message;
+    case "wallet_taken":
+      return "This wallet belongs to another ioGrid account. Nothing was changed.";
+    case "bad_wallet":
+      return "Nothing can be sent to this wallet. Nothing was changed.";
+    case "nothing_to_undo":
+      return "This is not your wallet any more. Load this page again.";
+    default:
+      return "That did not work. Please try again in a moment.";
+  }
+}
+
+// A browser can refuse to store anything. Then a reload begins anew.
+function remember(id?: string) {
+  try {
+    if (id) sessionStorage.setItem(ASKED, id);
+    else sessionStorage.removeItem(ASKED);
+  } catch {}
+}
+
+function remembered(): string | null {
+  try {
+    return sessionStorage.getItem(ASKED);
+  } catch {
+    return null;
+  }
+}

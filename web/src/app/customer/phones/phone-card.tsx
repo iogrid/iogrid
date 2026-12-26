@@ -20,6 +20,8 @@ import {
   NO_TOKENS,
   pausePhone,
   renamePhone,
+  isLost,
+  saved,
   stopped,
   why,
   type Phone,
@@ -29,7 +31,9 @@ import {
 const KIND = { android: "Android", ios: "iPhone" } as const;
 
 /** What the phone does now, in one line. */
-function doesNow({ opening, last, state }: Phone, hasTokens: boolean): string {
+function doesNow(phone: Phone, hasTokens: boolean): string {
+  const { opening, last, state } = phone;
+  if (state === "saving" && !isLost(phone)) return "Paused, and being saved";
   if (state !== "running") {
     const words = last && stopped(last.reason);
     // Why it ended is of no use to him once he has bought more: it reads as if they were gone already.
@@ -124,6 +128,7 @@ export function PhoneCard({ workspace, phone, credit, others, isNew, onChanged, 
           <p role="status" className="mt-1 text-sm font-medium">
             {doesNow(phone, tokens !== undefined && tokens.minutes > 0n)}
           </p>
+          <p className="mt-1 text-sm text-muted-foreground">{saved(phone)}</p>
         </div>
       </div>
 
@@ -165,7 +170,7 @@ export function PhoneCard({ workspace, phone, credit, others, isNew, onChanged, 
 
       <Question ref={deletes} title={`Delete “${name}”?`} yes="Delete it" no="Keep it" onYes={() => void close(deletePhone)}>
         {runs && "It is open, and is closed by that. "}
-        {phone.stays ? "You can bring it back for 7 days. After that it is gone, with its app." : "It is temporary, so you cannot bring it back."}
+        {phone.stays ? `You can bring it back for 7 days. After that it is gone, with its app${phone.data ? " and all that is saved in it" : ""}.` : "It is temporary, so you cannot bring it back."}
       </Question>
       {!phone.stays && (
         <Question ref={pauses} title={`Pause “${name}”?`} yes="Pause it" no="Keep it open" onYes={() => void close(pausePhone)}>

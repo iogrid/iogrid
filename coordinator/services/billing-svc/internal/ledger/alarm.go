@@ -114,6 +114,9 @@ func (l *Ledger) Watch(ctx context.Context, mail Mail, owners MailTo, log *slog.
 		if err := l.mailOwners(ctx, owners); err != nil {
 			log.Error("the owners of the Macs could not be mailed", slog.String("error", err.Error()))
 		}
+		if err := l.forgetAsks(ctx); err != nil {
+			log.Error("the old asks for a Ping wallet could not be deleted", slog.String("error", err.Error()))
+		}
 		select {
 		case <-ctx.Done():
 			tick.Stop()

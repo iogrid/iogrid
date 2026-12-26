@@ -3,6 +3,7 @@ package demos
 import (
 	"archive/zip"
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"io"
@@ -24,6 +25,13 @@ import (
 //
 // The phone is a row of package phones in the same database. What concerns both is done in one
 // transaction: that is what the functions called also are for.
+//
+// The machine of a phone that keeps its data fetches it before the phone starts, and saves it once
+// more after the end (docs/contracts/phones-v1). So its order is not cancelled at the end like every
+// other: Round waits until package phones says that all is saved, Limits.SaveWithin at the most.
+
+// saving says of a demo d that its machine may still save the data of its phone. $1 is Limits.SaveWithin.
+const saving = `(d.status = 'ended' AND d.saves AND NOT d.order_done AND d.ended_at > now() - $1::interval)`
 
 // CreateOwned makes such a link to the app that a build returned, and does also with it. KeepApp comes
 // next: until then the app is deleted with its build.
@@ -60,10 +68,22 @@ func (s *Service) KeepApp(ctx context.Context, buildID string) error {
 	return nil
 }
 
-// StartOwned opens the phone of an owned link, and does also with the new demo. A phone that is open
-// already stays as it is: then the answer is that demo, and fresh is false. key says what the
-// viewer's key of a demo is, so that its owner gets the same one again in another browser.
-func (s *Service) StartOwned(ctx context.Context, link string, key func(demo string) string, also func(tx pgx.Tx, demo string) error) (d *Started, fresh bool, err error) {
+// Opening says how StartOwned opens a phone.
+type Opening struct {
+	// Person is who opens it: his orders and his open phones are counted for him, and a Mac of his own costs nothing. ""
+	// is the maker of the phone.
+	Person string
+	// Key says what the viewer's key of a demo is, so that the owner gets the same one again in another browser.
+	Key func(demo string) string
+	// Also is done with the new demo. It returns where the machine finds the data of the phone; "" for one whose data is not kept.
+	Also func(tx pgx.Tx, demo string) (dataURL string, err error)
+	// Now: do not wait for the machine before, which may still save. Also has to see to it that this counts no more.
+	Now bool
+}
+
+// StartOwned opens the phone of an owned link. A phone that is open already stays as it is: then the answer is that demo,
+// and fresh is false. ErrSaving: the machine of the opening before may still save the data.
+func (s *Service) StartOwned(ctx context.Context, link string, o Opening) (d *Started, fresh bool, err error) {
 	if !s.on {
 		return nil, false, ErrOff
 	}
@@ -74,7 +94,7 @@ func (s *Service) StartOwned(ctx context.Context, link string, key func(demo str
 		err := tx.QueryRow(ctx, `
 SELECT id, viewer_key_sha256 FROM build_gateway_demos WHERE link_id = $1 AND status <> 'ended' FOR UPDATE`, link).Scan(&id, &viewer)
 		if err == nil {
-			d = &Started{ID: id, ViewerKey: key(id)}
+			d = &Started{ID: id, ViewerKey: o.Key(id)}
 			if bytes.Equal(viewer, hashOf(d.ViewerKey)) {
 				return nil
 			}
@@ -86,9 +106,11 @@ SELECT id, viewer_key_sha256 FROM build_gateway_demos WHERE link_id = $1 AND sta
 			return err
 		}
 		var workspace, who, platform string
+		var saves bool
 		err = tx.QueryRow(ctx, `
-SELECT workspace_id, `+person+`, platform FROM build_gateway_demo_links WHERE id = $1 AND owned AND ended_at IS NULL FOR UPDATE`, link).
-			Scan(&workspace, &who, &platform)
+SELECT workspace_id, `+person+`, platform, EXISTS (SELECT 1 FROM build_gateway_demos d WHERE d.link_id = l.id AND `+saving+`)
+  FROM build_gateway_demo_links l WHERE id = $2 AND owned AND ended_at IS NULL FOR UPDATE`, s.limits.SaveWithin, link).
+			Scan(&workspace, &who, &platform, &saves)
 		switch {
 		case errors.Is(err, pgx.ErrNoRows):
 			return ErrNoLink
@@ -96,7 +118,10 @@ SELECT workspace_id, `+person+`, platform FROM build_gateway_demo_links WHERE id
 			return err
 		case s.kits[platform] == nil:
 			return ErrOff
+		case saves && !o.Now:
+			return ErrSaving
 		}
+		who = cmp.Or(o.Person, who)
 		// Such a phone keeps its place for as long as it is paid. So his phones leave one for others.
 		var open int
 		if err := tx.QueryRow(ctx, `
@@ -111,13 +136,20 @@ SELECT GREATEST(count(*) FILTER (WHERE d.workspace_id = $1), count(*) FILTER (WH
 			return err
 		}
 		d, fresh = &Started{ID: newID()}, true
-		d.ViewerKey = key(d.ID)
-		if _, err := tx.Exec(ctx, `
-INSERT INTO build_gateway_demos (id, link_id, workspace_id, person, viewer_key_sha256) VALUES ($1, $2, $3, $4, $5)`,
-			d.ID, link, workspace, who, hashOf(d.ViewerKey)); err != nil {
+		d.ViewerKey = o.Key(d.ID)
+		// Nobody waits for the machines before any more. This comes before Also, which locks the phone: WithMachine locks a demo
+		// first too, and the other way round the two would stop each other.
+		if _, err := tx.Exec(ctx, `UPDATE build_gateway_demos SET saves = FALSE WHERE link_id = $1 AND saves`, link); err != nil {
 			return err
 		}
-		return also(tx, d.ID)
+		data, err := o.Also(tx, d.ID)
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, `
+INSERT INTO build_gateway_demos (id, link_id, workspace_id, person, viewer_key_sha256, data_url) VALUES ($1, $2, $3, $4, $5, $6)`,
+			d.ID, link, workspace, who, hashOf(d.ViewerKey), data)
+		return err
 	})
 	if err != nil {
 		return nil, false, err
@@ -139,10 +171,14 @@ func (s *Service) PauseOwned(ctx context.Context, link string, also func(pgx.Tx)
 	return s.oneAtATime(ctx, func(tx pgx.Tx) error { return s.pause(ctx, tx, link, also) })
 }
 
-// EndOwned is PauseOwned for good: the link is over, and nothing keeps the app for it any more.
+// EndOwned is PauseOwned for good: the link is over, nobody waits for a last save, and nothing keeps the app for it any more.
 func (s *Service) EndOwned(ctx context.Context, link string, also func(pgx.Tx) error) error {
 	var build string
 	err := s.oneAtATime(ctx, func(tx pgx.Tx) error {
+		// Before pause, which locks the phone: see StartOwned.
+		if _, err := tx.Exec(ctx, `UPDATE build_gateway_demos SET saves = FALSE WHERE link_id = $1 AND saves`, link); err != nil {
+			return err
+		}
 		if err := s.pause(ctx, tx, link, also); err != nil {
 			return err
 		}
@@ -173,12 +209,49 @@ func (s *Service) pause(ctx context.Context, tx pgx.Tx, link string, also func(p
 	return also(tx)
 }
 
+// Machine is what package phones has to know of the machine of an opening, for the data of the phone.
+type Machine struct {
+	// Key is the SHA-256 of the key for the data in its order, nil before there is one.
+	Key []byte
+	// Ended: the visit is over.
+	Ended bool
+	// Saves: it has the data, so its order goes on after the end of the visit until it says that all is saved.
+	Saves bool
+}
+
+// WithMachine does f with the machine of a demo while nobody else changes the two, and keeps what f has made of Saves.
+func (s *Service) WithMachine(ctx context.Context, demo string, f func(pgx.Tx, *Machine) error) error {
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		var m Machine
+		err := tx.QueryRow(ctx, `
+SELECT data_key_sha256, status = 'ended', saves FROM build_gateway_demos WHERE id = $1 FOR UPDATE`, demo).Scan(&m.Key, &m.Ended, &m.Saves)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNoDemo
+		}
+		if err != nil {
+			return err
+		}
+		if err := f(tx, &m); err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, `UPDATE build_gateway_demos SET saves = $2 WHERE id = $1 AND saves <> $2`, demo, m.Saves)
+		return err
+	})
+}
+
+// SaveWithin is how long after the end the machine of a phone may take to save its data.
+func (s *Service) SaveWithin() time.Duration { return s.limits.SaveWithin }
+
 // Stand is a demo as the list of its owner shows it.
 type Stand struct {
 	State
 	// PictureAt is when it showed its first picture.
 	PictureAt *time.Time `json:"picture_at,omitempty"`
 	EndedAt   *time.Time `json:"-"`
+	// SavesUntil is there when it has ended and its machine may still save: until then at the latest.
+	SavesUntil *time.Time `json:"-"`
+	// Away: it has ended while its machine had no line, and nobody has heard of that since.
+	Away bool `json:"-"`
 }
 
 // StandOf says where these demos stand, for whoever has made sure that he may know it. One that nobody
@@ -189,13 +262,15 @@ func (s *Service) StandOf(ctx context.Context, ids []string) (map[string]Stand, 
 		return all, nil
 	}
 	rows, err := s.pool.Query(ctx, `
-SELECT id, status, reason, picture_at, ended_at FROM build_gateway_demos WHERE id = ANY($1)`, ids)
+SELECT id, status, reason, picture_at, ended_at, CASE WHEN `+saving+` THEN ended_at + $1::interval END,
+       status = 'ended' AND EXISTS (SELECT FROM build_gateway_demo_gaps g WHERE g.demo_id = d.id AND g.back_at IS NULL)
+  FROM build_gateway_demos d WHERE id = ANY($2)`, s.limits.SaveWithin, ids)
 	if err != nil {
 		return nil, err
 	}
 	var id string
 	var d Stand
-	if _, err := pgx.ForEachRow(rows, []any{&id, &d.State.State, &d.Reason, &d.PictureAt, &d.EndedAt}, func() error {
+	if _, err := pgx.ForEachRow(rows, []any{&id, &d.State.State, &d.Reason, &d.PictureAt, &d.EndedAt, &d.SavesUntil, &d.Away}, func() error {
 		all[id] = d
 		return nil
 	}); err != nil {

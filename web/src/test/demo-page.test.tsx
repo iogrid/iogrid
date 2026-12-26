@@ -512,7 +512,7 @@ describe("on a phone the app has the whole screen", () => {
     expect(menu.open).toBe(true);
     expect(menu, "no clock").toHaveTextContent(/^ShopConnection: through iogrid/);
     expect(buttons()).toEqual([
-      "Menu", "Close the menu", "Turn", "Use your own keyboard", "Start the app again", "Move the menu button",
+      "Menu", "Close the menu", "Turn", "Use your own keyboard", "Start the app again", "Open a link in the app", "Move the menu button",
       "Two fingers", "Tap with keys", "End the demo",
     ]);
     const more = screen.getByText("Without a touch screen").closest("details")!;
@@ -535,6 +535,93 @@ describe("on a phone the app has the whole screen", () => {
     expect(menu.open).toBe(false);
     await press("End it");
     expect(sent().at(-1)).toEqual({ t: "end" });
+  });
+
+  describe("a link for the app", () => {
+    const over = () => screen.queryByText(/^(The phone opens the link|The link is open|The app does not open|The phone could not open|Nothing came back)/);
+    const link = "example://connect?to=a&ask=b";
+    const ask = async (typed = link) => {
+      await press("Menu");
+      await press("Open a link in the app");
+      const field = screen.getByRole("textbox", { name: /^A link of the app itself/ });
+      fireEvent.input(field, { target: { value: typed } });
+      await press("Open the link");
+      return field as HTMLInputElement;
+    };
+
+    it("goes to the phone as it is, and nowhere else", async () => {
+      const app = await begin();
+      const at = window.location.href;
+      const field = await ask(` ${link}\n`);
+      expect(sent().at(-1)).toEqual({ t: "link", id: 1, link });
+      expect(field.closest("dialog")!.open, "the app is under it").toBe(false);
+      expect(app).toHaveFocus();
+      expect(over()).toHaveTextContent("The phone opens the link.");
+      say({ t: "link", id: 7, is: "failed" });
+      expect(over(), "the answer to another").toHaveTextContent("The phone opens the link.");
+      say({ t: "link", id: 1, is: "opened" });
+      expect(over()).toHaveTextContent("The link is open. If the phone asks first, tap Open there.");
+      expect(field, "it can hold a secret").toHaveValue("");
+      expect([window.location.href, JSON.stringify([{ ...localStorage }, { ...sessionStorage }])]).toEqual([at, expect.not.stringContaining("example:")]);
+      await ask("example:again");
+      expect(sent().at(-1)).toEqual({ t: "link", id: 2, link: "example:again" });
+    });
+
+    it.each([
+      ["", /^Please put in a link first/],
+      ["https://example.com/a", /^This is the address of a web page/],
+      ["example.com/a", /^A link of an app begins with its own word and a colon/],
+      ["example://a b", /^A link has no spaces/],
+      ["example://é", /^A link has no spaces/],
+      ["example:" + "a".repeat(2041), /^This link is too long/],
+      ["example:" + '"'.repeat(2000), /^This link is too long/],
+    ])("%.30j is none, and he reads why", async (typed, why) => {
+      await begin();
+      const before = sent().length;
+      const field = await ask(typed);
+      expect(sent()).toHaveLength(before);
+      expect(field).toHaveFocus();
+      expect(field).toBeInvalid();
+      expect(field).toHaveAccessibleDescription(why);
+      fireEvent.input(field, { target: { value: "example:" + "a".repeat(2040) } });
+      expect(field).toBeValid();
+      await press("Open the link");
+      expect(sent()).toHaveLength(before + 1);
+    });
+
+    it("that is not one of the app, or that fails: he can change it", async () => {
+      const app = await begin();
+      const field = await ask();
+      say({ t: "link", id: 1, is: "not_of_this_app" });
+      expect(over()).toHaveTextContent(/^The app does not open this link\./);
+      await press("Change the link");
+      expect(field.closest("dialog")!.open).toBe(true);
+      expect(field).toHaveValue(link);
+      await press("Open the link");
+      say({ t: "link", id: 2, is: "failed" });
+      expect(over()).toHaveTextContent(/^The phone could not open the link\./);
+      await press("Close");
+      expect(over()).toBeNull();
+      expect(app).toHaveFocus();
+    });
+
+    it("that no phone answers, because it does not know it yet", async () => {
+      await begin();
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      try {
+        await ask();
+        act(() => void vi.advanceTimersByTime(14_000));
+        expect(over()).toHaveTextContent("The phone opens the link.");
+        act(() => void vi.advanceTimersByTime(1_000));
+        expect(over()).toHaveTextContent(/^Nothing came back about the link\. This phone may not be able to open links yet\./);
+        say({ t: "link", id: 1, is: "opened" });
+        expect(over(), "a late answer counts").toHaveTextContent(/^The link is open\./);
+        act(() => void vi.advanceTimersByTime(8_000));
+        expect(over()).toBeNull();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
   });
 
   it("his own keyboard, only when he asks for it", async () => {
@@ -651,7 +738,7 @@ describe("on a phone the app has the whole screen", () => {
     fireEvent.keyDown(field, { key: "Enter" });
     fireEvent.keyDown(app, { key: "a" });
     fireEvent.paste(app, { clipboardData: { getData: () => "from elsewhere" } });
-    for (const name of ["Back", "Turn", "Start the app again", "Delete", "Enter"]) expect(screen.getByRole("button", { name, hidden: true })).toBeDisabled();
+    for (const name of ["Back", "Turn", "Start the app again", "Open a link in the app", "Open the link", "Delete", "Enter"]) expect(screen.getByRole("button", { name, hidden: true })).toBeDisabled();
     type = "landscape-primary";
     act(() => void turns.dispatchEvent(new Event("change")));
     expect([sent().length, (field as HTMLInputElement).value]).toEqual([was, "half"]);

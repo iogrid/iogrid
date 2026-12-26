@@ -94,6 +94,38 @@ func (v *visitor) sides() (any, error) {
 	return answers, wrong
 }
 
+// glassKeyboard: after a tap on a field it has to be there, for somebody on a mobile has no other one at hand. letters.swift asks iOS for
+// that, and in one trial on a real Mac it was not there all the same. That is WRONG by itself. What comes next is about something else and needs
+// it, so a letter is typed, which brings it, and rubbed out on the glass.
+func (v *visitor) glassKeyboard() error {
+	time.Sleep(700 * time.Millisecond) // it moves
+	var height float64
+	if v.last("keyboard", &height); height > 0 {
+		return nil
+	}
+	v.shot("no-keyboard")
+	const what = "a tap on a field brings no keyboard on the glass (picture no-keyboard.png)"
+	v.verdict(false, what)
+	v.wrong = append(v.wrong, what)
+	at := v.send(`{"t":"text","text":"x"}`)
+	if _, there := v.hears(at, "text", 5*time.Second); !there {
+		return errors.New("a letter does not arrive")
+	}
+	time.Sleep(700 * time.Millisecond)
+	if v.last("keyboard", &height); height == 0 {
+		return errors.New("iOS shows no keyboard on the glass, also after a letter")
+	}
+	at = v.tap(0.93, 0.823) // the key with the cross: a picture of iOS 26.5
+	if _, there := v.hears(at, "text", 5*time.Second); !there {
+		return errors.New("the letter cannot be rubbed out on the glass")
+	}
+	var text string
+	if v.last("text", &text); text != "" {
+		return fmt.Errorf("the field is not empty: %q", text)
+	}
+	return nil
+}
+
 // shows starts the app afresh and brings it to one of its pages, or into its field with the keyboard on the glass.
 func (v *visitor) shows(way string) error {
 	if err := v.fresh(); err != nil {
@@ -110,6 +142,7 @@ func (v *visitor) shows(way string) error {
 		if err := v.begin(map[string]any{}); err != nil {
 			return err
 		}
+		return v.glassKeyboard()
 	default:
 		v.ask(way)
 		if _, ok := v.hears(at, "sheet", 6*time.Second); !ok {

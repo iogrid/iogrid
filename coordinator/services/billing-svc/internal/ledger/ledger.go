@@ -46,6 +46,12 @@ const (
 	NumberExpired      = "number_expired"
 	WalletTaken        = "wallet_taken"
 	NothingToUndo      = "nothing_to_undo"
+	NotOffered         = "not_offered"
+	UnknownAsk         = "unknown_ask"
+	AskExpired         = "ask_expired"
+	AskAnswered        = "ask_answered"
+	BadProof           = "bad_proof"
+	NotProven          = "not_proven"
 )
 
 // What a customer waits for when the answer is TryAgainLater: it fits once the
@@ -87,6 +93,8 @@ type Limits struct {
 	EarningAge time.Duration // from the close of a build until what it earned is payable
 	WalletWait time.Duration // from the day a wallet is set until it can be paid to
 	Site       string        // its name stands in the text that an owner signs for his wallet
+	// PingConnect is the link that opens Ping, up to its question mark. Empty: nobody connects a Ping wallet.
+	PingConnect string
 
 	Payouts           bool          // false: no payout is approved
 	PayoutEvery       time.Duration // from one payout of an owner to his next
@@ -95,7 +103,7 @@ type Limits struct {
 	PayoutAllPerDay   int64 // of all owners together, at least what one may have
 }
 
-// Ledger is the only writer of the tables of the migrations 0011, 0013, 0014 and 0016 to 0019, but for
+// Ledger is the only writer of the tables of the migrations 0011, 0013, 0014 and 0016 to 0020, but for
 // payout_attempt of 0015, which payout-svc writes.
 type Ledger struct {
 	pool   *pgxpool.Pool

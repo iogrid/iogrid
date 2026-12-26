@@ -6,7 +6,7 @@ import { Plus } from "lucide-react";
 
 import { WorkspaceNotice } from "@/components/dashboard/workspace-notice";
 import { Button } from "@/components/ui/button";
-import { billingOf, bringBack, listPhones, NOT_KEPT, together, wasTemporary, why, type Phone, type Phones } from "@/lib/phones";
+import { billingOf, bringBack, listPhones, together, wasTemporary, why, type Phone, type Phones } from "@/lib/phones";
 import { useWorkspace } from "@/lib/use-workspace";
 
 import { NewPhone } from "./new-phone";
@@ -96,6 +96,7 @@ function List({ workspace }: { workspace: string }) {
         <NewPhone
           workspace={workspace}
           platforms={all.platforms}
+          keeps={all.platforms.every((p) => all.keeps_data?.includes(p))}
           credit={all.credit}
           onMade={(phone) => {
             setMaking(false);
@@ -115,7 +116,6 @@ function List({ workspace }: { workspace: string }) {
       </p>
       {there.length > 0 && (
         <>
-          <p className="text-sm text-muted-foreground">{NOT_KEPT}</p>
           {all_open && (
             <p className="rounded-md border border-border bg-card p-4 text-sm">
               {all_open.text}

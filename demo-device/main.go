@@ -3,7 +3,8 @@
 // H.264 and gives the visitor's touches and keys to the phone. The other end is demo-gateway; the
 // contract is docs/contracts/demo-v1.
 //
-// It takes everything from the environment: DEMO_URL, DEMO_DEVICE_KEY, DEMO_APP, DEMO_SECONDS.
+// It takes everything from the environment: DEMO_URL, DEMO_DEVICE_KEY, DEMO_APP, DEMO_SECONDS, and for a phone that stays
+// PHONE_DATA_URL and PHONE_KEY (docs/contracts/phones-v1).
 // The maker of the app can read what it logs, so it never logs what a visitor does.
 package main
 
@@ -21,6 +22,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/iogrid/iogrid/demo-device/internal/keep"
 )
 
 // grace is how much longer than the demo this program can run.
@@ -30,6 +33,9 @@ var grace = 60 * time.Second // another one in tests
 var besides string
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == keep.Word { // as root, for the data of a phone
+		os.Exit(keep.Helper(os.Args[2:]))
+	}
 	log.SetFlags(0)
 	log.SetPrefix("demo ")
 	if err := start(); err != nil {
@@ -38,6 +44,10 @@ func main() {
 }
 
 func start() error {
+	address, phoneKey := os.Getenv("PHONE_DATA_URL"), os.Getenv("PHONE_KEY")
+	if err := os.Unsetenv("PHONE_KEY"); err != nil { // as the other key
+		return err
+	}
 	s, seconds, err := fromEnvironment()
 	if err != nil {
 		return err
@@ -49,6 +59,9 @@ func start() error {
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 	defer stop()
+	if s.kept, err = newStay(address, phoneKey, s.work, ctx.Done()); err != nil {
+		return err
+	}
 	ctx, cancel := context.WithTimeout(ctx, until(seconds))
 	defer cancel()
 	d := newDemo(s)
