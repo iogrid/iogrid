@@ -706,7 +706,7 @@ mod tests {
     // The shell of a machine may greet before it reads, and a script may be long.
     #[tokio::test]
     async fn neither_side_waits_for_the_other() {
-        let mut perl = Command::new("perl");
+        let mut perl = Command::new("/usr/bin/perl");
         perl.args(["-e", FLOW, &ON_THE_WAY.to_string(), &ANSWERED.to_string()]);
         perl.args(["/bin/bash", "-c", "seq 1 100000; wc -c; echo end 0; exit 3"]);
         perl.stdin(Stdio::piped()).stdout(Stdio::piped());
@@ -732,7 +732,7 @@ mod tests {
 
     #[tokio::test]
     async fn each_byte_that_came_counts_for_an_answer() {
-        let mut cat = Command::new("cat");
+        let mut cat = Command::new("/bin/cat");
         let mut cat = spawn(cat.stdin(Stdio::piped()).stdout(Stdio::piped())).unwrap();
         let mut out = cat.stdout.take().unwrap();
         let (came, coming) = mpsc::unbounded_channel();
