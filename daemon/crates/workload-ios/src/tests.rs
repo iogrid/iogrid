@@ -1475,8 +1475,10 @@ async fn a_trial_start_ends_with_the_program() {
 #[tokio::test]
 async fn a_vm_that_does_not_start_is_the_fault_of_the_mac() {
     let limit = "The number of VMs exceeds the maximum supported number of active virtual machines";
+    let of_tart = "The number of VMs exceeds the system limit (other running VMs: one, two)";
     for (fault, text, expected) in [
         ("fail-run", limit, "two virtual machines"),
+        ("fail-run", of_tart, "two virtual machines"),
         (
             "fail-run",
             "Failed to create new HostKey",
@@ -3016,6 +3018,30 @@ async fn an_iphone_that_does_not_start_costs_a_ready_made_image_nothing() {
     assert!(list[1].starts_with(words), "{list:?}");
     service.give(vec![build(ONE, "true")]);
     assert_eq!(service.end_of(ONE).await["status"], "succeeded");
+}
+
+// The owner may run machines of his own, and a Mac carries two.
+#[tokio::test]
+async fn a_full_mac_keeps_the_first_start_only_from_beginning() {
+    let (mac, settings) = a_mac_with_a_cold_image(1, &[]);
+    let images = Images::new(&settings);
+    let full = "The number of VMs exceeds the system limit (other running VMs: one, two)";
+    mac.write("fail-run", full);
+    for _ in 0..4 {
+        let job = images.to_better().await.unwrap();
+        assert!(matches!(job, Job::Warm(_)), "{job:?}");
+        let broken = images.run(&job, |_| {}).await.unwrap_err();
+        assert!(matches!(&broken, Broken::Off(why) if why.contains("two virtual machines run")));
+        assert_eq!((mac.images(), mac.left()), (vec![HAS.into()], vec![]));
+        // Soon again, however often it was so.
+        assert_eq!(images.pause_left(&job).as_secs().div_ceil(60), 1);
+        assert!(images.to_better().await.is_none());
+        mac.end_the_pause();
+    }
+    std::fs::remove_file(mac.path("fail-run")).unwrap();
+    let job = images.to_better().await.unwrap();
+    images.run(&job, |_| {}).await.unwrap();
+    assert!(is_warm(&images));
 }
 
 #[tokio::test]

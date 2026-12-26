@@ -956,6 +956,8 @@ impl Images {
         let further = steps > last.steps || (steps == 0 && bytes > last.bytes);
         let (times, for_good) = match broken {
             Broken::Off(_) if further => (1, 0),
+            // Nobody has tried anything, so this is no try.
+            Broken::Off(why) if why.contains(crate::tart::FULL) => (last.times, last.for_good),
             Broken::Off(_) => (last.times + 1, last.for_good),
             Broken::ForGood(_) => (0, last.for_good + 1),
         };
