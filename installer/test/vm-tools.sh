@@ -63,7 +63,7 @@ chmod +x "$work"/stand-in/*
 
 tools=$work/usr/local/libexec/iogrid
 
-xcode='' group=450 free=500
+xcode='' group=450 free=500 knows=1
 # run <os-arch> <macOS> <GB of memory> <ios_runner in the settings, or nothing> <answer, or -:
 # nobody is there> <IOGRID_IOS_RUNNER, or nothing>. $said and $calls become what happened.
 run() {
@@ -75,7 +75,7 @@ run() {
     cat >"$work/run.sh" <<EOF
 set -eu
 OS=${1%-*} ARCH=${1#*-} STATE=$work/state ADOPT= WORK=$work/tmp TOOLS=$tools
-ME=me PERSON=me SERVICE_USER=_iogrid IOGRID_IOS_RUNNER=$6
+ME=me PERSON=me SERVICE_USER=_iogrid IOGRID_IOS_RUNNER=$6 KNOWS_TOOLS=$knows
 say() { echo "\$*" >>"$work/said"; }
 warn() { echo "warning: \$*" >>"$work/said"; }
 die() { exit 1; }
@@ -105,7 +105,8 @@ ask_about_ios
 # What "configure" does with the answer.
 [ -z "\$IOGRID_IOS_RUNNER" ] || echo "ios_runner = \"\$IOGRID_IOS_RUNNER\"" >"\$STATE/config.toml"
 get_vm_tools
-[ -z "\$IOS_HINT" ] || say "\$IOS_HINT"
+hint=\$(ios_hint)
+[ -z "\$hint" ] || say "\$hint"
 EOF
     rm -f "$work/question"
     # As "curl | sh" runs it: the shell of the system, not bash.
@@ -115,11 +116,11 @@ EOF
     choice=$(sed -n 's/^ios_runner = "\(.*\)"$/\1/p' "$work/state/config.toml" 2>/dev/null || true)
 }
 nothing_new() { [ -z "$calls" ] || fail "$1: $calls"; }
-# earns_nothing <why>: and not how to switch on what this Mac cannot do.
-earns_nothing() {
+# is_ready <what it lacks>: and not how to switch on what this Mac cannot do.
+is_ready() {
     case "$said" in
-        *IOGRID_IOS_RUNNER*) fail "it names a setting that does not help: $said" ;;
-        *"$1. So it earns nothing today"*) ;;
+        *IOGRID_IOS_RUNNER* | *"iogridd connect"*) fail "it names a setting that does not help: $said" ;;
+        *"Building apps and running phones needs $1. It is ready for sharing its network"*) ;;
         *) fail "it does not say '$1': $said" ;;
     esac
 }
@@ -131,19 +132,19 @@ if [ -e "$work/question" ] || [ -n "$choice" ]; then fail "it asks on Linux"; fi
 nothing_new "Linux"
 run darwin-amd64 15 64 "" y ""
 [ ! -e "$work/question" ] || fail "it asks on a Mac with an Intel processor"
-earns_nothing "needs a Mac with an Apple chip"
+is_ready "an Apple chip, and this Mac has none"
 while read -r major memory why; do
     run darwin-arm64 "$major" "$memory" "" y ""
     [ ! -e "$work/question" ] || fail "it asks on a Mac that cannot build: $why"
     [ "$choice" = off ] || fail "a Mac that cannot build: $why"
-    earns_nothing "$why"
+    is_ready "$why"
     # The next installation finds the choice, and it is still too small.
     run darwin-arm64 "$major" "$memory" off - ""
-    earns_nothing "$why"
+    is_ready "$why"
 done <<'EOF'
-26 8 it has 8 GB of memory, and 16 are needed
-14 8 it has 8 GB of memory, and 16 are needed
-14 64 it has macOS 14, and 15 or newer is needed
+26 8 16 GB of memory, and this Mac has 8
+14 8 16 GB of memory, and this Mac has 8
+14 64 macOS 15 or newer, and this Mac has 14
 EOF
 run darwin-arm64 26 16 off - ""
 [ -z "$said" ] || fail "a Mac whose owner said no hears again of it: $said"
@@ -159,7 +160,21 @@ for word in "do not know" "8 GB of memory" "closed virtual machine" "administrat
     grep -q "$word" "$work/question" || fail "the question does not name: $word"
 done
 if grep -q 'Nobody can order\|GB free' "$work/question"; then fail "the question: $(cat "$work/question")"; fi
-case "$said" in *"earns nothing today"*"IOGRID_IOS_RUNNER=tart"*) ;; *) fail "it does not say how to switch them on" ;; esac
+case "$said" in *"so it earns nothing"*"iogridd connect"*) ;; *) fail "it does not say how to switch them on" ;; esac
+# A program without the third service has neither that word nor a switch for the network.
+knows=0
+run darwin-arm64 26 16 "" n ""
+case "$said" in
+    *"iogridd connect"*) fail "it names a command that its program does not have" ;;
+    *"so it earns nothing"*"IOGRID_IOS_RUNNER=tart"*) ;;
+    *) fail "it does not say how to switch them on: $said" ;;
+esac
+run darwin-arm64 26 8 "" - ""
+case "$said" in
+    *"needs 16 GB of memory, and this Mac has 8. Today it earns nothing."*) ;;
+    *) fail "a program without the switch: $said" ;;
+esac
+knows=1
 run darwin-arm64 26 16 "" - ""
 [ "$choice" = off ] || fail "nobody was there to say yes"
 nothing_new "nobody was there"
@@ -249,28 +264,33 @@ echo "passed: each macOS gets the Softnet that it can run"
 # failure <label> <what it says>
 failure() {
     run darwin-arm64 26 16 tart - ""
-    case "$said" in *"$2"*"iOS builds stay off"*) ;; *) fail "$1: it says $said" ;; esac
+    case "$said" in *"$2"*"iOS builds stay off"*"tries it again"*) ;; *) fail "$1: it says $said" ;; esac
     [ ! -e "$tools.new/softnet" ] || [ ! -u "$tools.new/softnet" ] || fail "$1: rights for something unknown"
 }
 rm -rf "${work:?}/usr"
 touch "$work/offline"
-failure "no network" "The download failed, so"
+failure "no network" "The download of Tart and Softnet failed."
+# An older program does not get them later.
+knows=0
+run darwin-arm64 26 16 tart - ""
+case "$said" in *"iOS builds stay off. Run this installer again."*) ;; *) fail "an older program: it says $said" ;; esac
+knows=1
 rm "$work/offline"
 touch "$work/no-sudo"
-failure "sudo refuses" "That failed, so"
+failure "sudo refuses" "could not be put into $tools"
 rm "$work/no-sudo"
 export SUM_IS_WRONG=0000
-failure "another file" "That failed, so"
+failure "another file" "could not be put into $tools"
 unset SUM_IS_WRONG
 no_tools "failures"
 # The folder above is the person's own: he could put another program there.
 mkdir -p "$work/usr/local/libexec"
 chmod 775 "$work/usr/local"
-failure "a folder that others can change" "That failed, so"
+failure "a folder that others can change" "could not be put into $tools"
 no_tools "a folder that others can change"
 chmod 755 "$work/usr/local"
 chmod 775 "$work/usr/local/libexec"
-failure "a folder that others can change, right above" "That failed, so"
+failure "a folder that others can change, right above" "could not be put into $tools"
 no_tools "a folder that others can change, right above"
 chmod 755 "$work/usr/local/libexec"
 echo "passed: without the right files, or a safe place, builds stay off"

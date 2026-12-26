@@ -140,6 +140,7 @@ gateway-bff GET /api/v1/provide/payout-method fault
 gateway-bff PUT /api/v1/provide/payout-method fault {"kind":"PAYOUT_METHOD_KIND_FREE_VPN"}
 gateway-bff PUT /api/v1/provide/primary-provider fault {"provider_id":"11111111-1111-4111-8111-111111111111"}
 gateway-bff POST /api/v1/provide/machines/{id}/build-check fault {"terms":"2026-12-26"}
+gateway-bff POST /api/v1/provide/machines/{id}/switch-off fault {"platforms":["ios"]}
 gateway-bff DELETE /api/v1/provide/machines/{id} fault
 gateway-bff POST /api/v1/provide/pairing-tokens fault|429 {}
 gateway-bff GET /api/v1/provide/pairing-tokens/{id} fault

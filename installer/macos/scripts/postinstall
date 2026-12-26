@@ -19,12 +19,40 @@ if [ -z "$person" ]; then
     exit 1
 fi
 
-SUDO_USER=$person IOGRID_PROGRAM_FILE=/usr/local/iogrid/package/iogridd sh "$here/install.sh"
-rm -rf /usr/local/iogrid/package
-
 home=$(dscl . -read "/Users/$person" NFSHomeDirectory | sed 's/^NFSHomeDirectory: //')
-domain=gui/$(id -u "$person")
+number=$(id -u "$person")
+domain=gui/$number
 as_person() { sudo -u "$person" -H -- "$@"; }
+# In the session of the person at the screen: only there is his browser.
+at_screen() { launchctl asuser "$number" sudo -u "$person" -H -- "$@"; }
+
+words=$(mktemp)
+code=0
+SUDO_USER=$person IOGRID_PROGRAM_FILE=/usr/local/iogrid/package/iogridd \
+    sh "$here/install.sh" 2>"$words" || code=$?
+cat "$words" >&2
+# Nothing stays of what Apple's installer has put here before this script. What is above it may
+# belong to a person, so it goes only from the folder itself, and never over a link.
+if cd -P /usr/local/iogrid 2>/dev/null && [ "$(pwd -P)" = /usr/local/iogrid ]; then
+    rm -rf package
+    if [ ! -e iogridd ]; then
+        cd /
+        rmdir /usr/local/iogrid 2>/dev/null || true
+        rm -rf /Applications/iogridd.app
+    fi
+fi
+cd /
+if [ "$code" != 0 ]; then
+    # Apple's installer says only that it failed. So the reason, which is the last that
+    # install.sh has said, comes in a window of its own.
+    why=$(awk '/^\[iogrid\]/ { sub(/^\[iogrid\] */, ""); why = "" } { why = why $0 "\n" } END { printf "%s", why }' "$words")
+    at_screen osascript -e 'on run why' \
+        -e 'display dialog (item 1 of why) with title "ioGrid was not installed" buttons {"OK"} default button 1 giving up after 120' \
+        -e 'end run' "$why" >/dev/null || true
+    rm -f "$words"
+    exit "$code"
+fi
+rm -f "$words"
 
 # The menu bar app. iogrid works without it, so it never stops the installation.
 agent=$home/Library/LaunchAgents/io.iogrid.statusbar.plist
@@ -35,6 +63,10 @@ sleep 1
 as_person launchctl bootstrap "$domain" "$agent" \
     || echo "[iogrid] The menu bar icon appears at the next login."
 
+# A Mac that is in an account already stays there, and nobody is asked anything. Any other one
+# opens the page that connects it. If that fails, its icon at the top of the screen does it.
 if ! test -s /private/var/iogrid/cert.pem; then
-    as_person open https://iogrid.org/onboard || true
+    at_screen /usr/local/iogrid/iogridd connect \
+        || at_screen open https://iogrid.org/connect \
+        || echo "[iogrid] No browser opened. The ioGrid icon at the top of the screen connects this Mac."
 fi

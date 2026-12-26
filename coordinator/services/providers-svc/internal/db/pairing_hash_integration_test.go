@@ -70,7 +70,7 @@ func TestPairingTokensAreHashed(t *testing.T) {
 		}
 		return nil
 	}
-	fresh, err := s.IssuePairingToken(ctx, owner, time.Minute)
+	fresh, err := s.IssuePairingToken(ctx, owner, "", time.Minute)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -111,7 +111,7 @@ func TestPairingTokensAreHashed(t *testing.T) {
 	}
 
 	// Going back must not turn an open hash into a token.
-	open, err := s.IssuePairingToken(ctx, owner, time.Minute)
+	open, err := s.IssuePairingToken(ctx, owner, "", time.Minute)
 	if err != nil {
 		t.Fatal(err)
 	}

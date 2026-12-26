@@ -592,6 +592,63 @@ func TestPostgres_AndroidBuild(t *testing.T) {
 	}
 }
 
+func TestPostgres_SwitchOff(t *testing.T) {
+	pool, cleanup := newPostgresPool(t)
+	defer cleanup()
+	wipeAndMigrate(t, pool)
+	s, ctx := NewPostgres(pool), context.Background()
+	if err := s.SetMacOS(ctx, "mac-1", 26); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Mac(ctx, "mac-1"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("%v before its first poll", err)
+	}
+	poll := func(done int64) Mac {
+		t.Helper()
+		before, err := s.Mac(ctx, "mac-1")
+		if errors.Is(err, ErrNotFound) {
+			before.OffDone = -1
+		}
+		m := Mac{ProviderID: "mac-1", OwnerUserID: "me", LastPollAt: time.Now().UTC().Truncate(time.Microsecond), OffDone: done, Renews: done == 1}
+		if err := s.SaveMac(ctx, &m); err != nil {
+			t.Fatal(err)
+		}
+		kept, err := s.Mac(ctx, "mac-1")
+		if err != nil || kept.MacOS != 26 || kept.OffDone != m.OffDone || m.OffDone < max(done, before.OffDone) || kept.Renews != m.Renews || kept.OffOrder != m.OffOrder || !slices.Equal(kept.OffPlatforms, m.OffPlatforms) {
+			t.Errorf("kept %+v, %v, want %+v", kept, err, m)
+		}
+		return m
+	}
+	want := func(m Mac, order int64, platforms ...string) {
+		t.Helper()
+		if got, off := m.Off(); got != order || !slices.Equal(off, platforms) {
+			t.Errorf("%d %v, want %d %v", got, off, order, platforms)
+		}
+	}
+	off := func(who string, platforms ...string) error { return s.SwitchOff(ctx, "mac-1", who, platforms) }
+	want(poll(-1), 0)
+	if err := off("me", PlatformIOS); !errors.Is(err, ErrInvalidState) {
+		t.Errorf("a program that does not know it: %v", err)
+	}
+	want(poll(0), 0)
+	if err := off("somebody", PlatformIOS); !errors.Is(err, ErrNotFound) {
+		t.Errorf("somebody else: %v", err)
+	}
+	if err := errors.Join(off("me", PlatformIOS), off("me", PlatformIOS, PlatformAndroid)); err != nil {
+		t.Fatal(err)
+	}
+	want(poll(0), 2, PlatformAndroid, PlatformIOS)
+	want(poll(1), 2, PlatformAndroid, PlatformIOS)
+	want(poll(2), 0)
+	want(poll(0), 0) // new settings on the same Mac
+	// The database was set back: the Mac has done more than it knows.
+	want(poll(7), 0)
+	if err := off("me", PlatformIOS); err != nil {
+		t.Fatal(err)
+	}
+	want(poll(7), 8, PlatformIOS)
+}
+
 // TestPostgres_UpdateAttempt pins the SQL behind a build's transitions.
 func TestPostgres_UpdateAttempt(t *testing.T) {
 	pool, cleanup := newPostgresPool(t)

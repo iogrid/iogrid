@@ -48,7 +48,9 @@ const START: MachineWatch = {
  * most every five seconds, not while the page is hidden, and not for ever after
  * the command has expired.
  */
-export function useMachineWatch(issued: IssuedCommand | null): MachineWatch {
+export function useMachineWatch(
+  issued: Pick<IssuedCommand, "id" | "deadline"> | null,
+): MachineWatch {
   const [state, setState] = React.useState({ issued, watch: START });
 
   React.useEffect(() => {

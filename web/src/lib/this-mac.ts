@@ -1,0 +1,137 @@
+import { MAC_NEEDS } from "@/content/products";
+
+/**
+ * A Mac that joins without the Terminal (docs/adr/0011-a-mac-joins-without-the-terminal.md).
+ * The program on it has opened /connect with this behind the "#": a secret, and what the Mac
+ * is. A server never sees either. No DOM here but the storage of the browser.
+ */
+export interface ThisMac {
+  /** Only the Mac that made it knows it. Without it nobody is let in there. */
+  secret: string;
+  name: string;
+  appleChip: boolean;
+  macos: number;
+  memory: number;
+  processors: number;
+  /** Free space in GB, if the Mac could tell. */
+  free: number | null;
+  /** Whether it has an Xcode with which it can make its image itself. */
+  xcode: boolean;
+  /** "own": its owner has set another way himself, and no page changes that. */
+  iphone: "on" | "off" | "own";
+  android: "on" | "off";
+  /** Its id, if it is in an account already. */
+  machine: string | null;
+}
+
+/** Reads what stands behind the "#" of an address. null: it is not from the program. */
+export function readThisMac(hash: string): ThisMac | null {
+  const part = new URLSearchParams(hash.replace(/^#/, ""));
+  const text = (name: string) => part.get(name) ?? "";
+  const number = (name: string) => (/^\d{1,6}$/.test(text(name)) ? Number(text(name)) : null);
+  const one = <T extends string>(name: string, ...of: T[]) => of.find((v) => v === text(name));
+
+  // Somebody else may have made the link: his words are never more than a name.
+  // A Mac may have none.
+  const name = text("name").replace(/[\p{C}\p{Z}\s]+/gu, " ").trim().slice(0, 64) || "Mac";
+  const macos = number("macos");
+  const memory = number("memory");
+  const processors = number("cpus");
+  const iphone = one("iphone", "on", "off", "own");
+  const android = one("android", "on", "off");
+  if (text("v") !== "1" || !/^[0-9a-f]{64}$/.test(text("s"))) return null;
+  if (macos === null || memory === null || processors === null || !iphone || !android) return null;
+  return {
+    secret: text("s"),
+    name,
+    appleChip: text("apple") === "1",
+    macos,
+    memory,
+    processors,
+    free: number("free"),
+    xcode: text("xcode") === "1",
+    iphone,
+    android,
+    machine: /^[0-9a-f-]{36}$/.test(text("machine")) ? text("machine") : null,
+  };
+}
+
+/**
+ * Whether this browser runs on a Mac. On another device the way over 127.0.0.1 leads to whatever
+ * listens there, so nobody gets a token. An iPad says that it is a Mac, but no Mac has a touch
+ * screen.
+ */
+export const onAMac = () => /^Mac/.test(navigator.platform) && !(navigator.maxTouchPoints > 1);
+
+/** What this Mac lacks for builds and phones, or null. The program has the same limits. */
+export function whatItLacks(mac: ThisMac): string | null {
+  const { macos, memory, processors } = MAC_NEEDS;
+  if (!mac.appleChip) return "an Apple chip, and this Mac has none";
+  if (mac.memory < memory) return `${memory} GB of memory, and this Mac has ${mac.memory}`;
+  if (mac.macos < macos) return `macOS ${macos} or newer, and this Mac has ${mac.macos}`;
+  if (mac.processors < processors) return `${processors} processors, and this Mac has ${mac.processors}`;
+  return null;
+}
+
+/** What the owner lets it do. */
+export interface Choice {
+  iphone: boolean;
+  android: boolean;
+}
+
+/** Only this program listens there, and only on the Mac itself. */
+const DOOR = "http://127.0.0.1:7777/connect";
+
+/**
+ * Where the browser goes with the owner's word: to the Mac at which he sits. All of it stands
+ * behind the "#", so that it is in no log. `token` is empty for a Mac that is in an account.
+ */
+export function doorOf(mac: ThisMac, choice: Choice, token: string): string {
+  const part = new URLSearchParams({ s: mac.secret, token });
+  if (mac.iphone !== "own") part.set("iphone", choice.iphone ? "on" : "off");
+  part.set("android", choice.android ? "on" : "off");
+  return `${DOOR}#${part}`;
+}
+
+/** What the page has to know again after the sign-in, and after the way over the Mac. */
+export interface Visit {
+  mac: ThisMac;
+  /** When it is over, on this browser's clock. */
+  until: number;
+  /**
+   * He has pressed the button. `id` names the token, `deadline` says how long it is good, and
+   * `account` whose it is, by the mail address, or "" if there is none. The last is not there
+   * if the page could not find out.
+   */
+  sent?: { id: string; deadline: number; choice: Choice; account?: string };
+  /** The Mac has said yes. */
+  done?: boolean;
+}
+
+const KEY = "iogrid-this-mac";
+/** So long the program waits for its secret. */
+export const VISIT_MS = 30 * 60_000;
+
+/**
+ * Not the storage of the tab: a sign-in by mail goes on in another one. A browser that keeps
+ * nothing works too, for somebody who is signed in.
+ */
+export function keep(visit: Visit | null): void {
+  try {
+    if (visit) localStorage.setItem(KEY, JSON.stringify(visit));
+    else localStorage.removeItem(KEY);
+  } catch {
+    // It has no storage, or it is full.
+  }
+}
+
+export function kept(): Visit | null {
+  try {
+    const visit = JSON.parse(localStorage.getItem(KEY) ?? "null") as Visit | null;
+    if (visit && visit.until > Date.now()) return visit;
+  } catch {
+    // The same, or it is from another version of this page.
+  }
+  keep(null);
+  return null;
+}

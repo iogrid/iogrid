@@ -52,8 +52,6 @@ test.describe("/install + proxy onboarding surface", () => {
         links.map((l) => (l as HTMLAnchorElement).href.split("/").pop()),
       );
     expect(files.sort()).toEqual([
-      "iogrid-darwin-amd64.pkg",
-      "iogrid-darwin-arm64.pkg",
       "iogrid-linux-aarch64.rpm",
       "iogrid-linux-amd64.deb",
       "iogrid-linux-arm64.deb",

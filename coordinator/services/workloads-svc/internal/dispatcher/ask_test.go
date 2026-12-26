@@ -2,6 +2,7 @@ package dispatcher
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"slices"
 	"testing"
@@ -19,6 +20,7 @@ const (
 type heard struct {
 	active []string
 	got    []Handover
+	off    Off
 	err    error
 	took   time.Duration
 }
@@ -31,7 +33,7 @@ func asks(ctx context.Context, d *D, m store.Mac, most time.Duration) <-chan hea
 		until, cancel := context.WithTimeout(ctx, most)
 		defer cancel()
 		var h heard
-		h.active, h.got, h.err = d.Ask(ctx, until, m)
+		h.active, h.got, h.off, h.err = d.Ask(ctx, until, m)
 		h.took = time.Since(begun)
 		answer <- h
 	}()
@@ -94,6 +96,45 @@ func TestAsk_AnOrderIsAnsweredAtOnce(t *testing.T) {
 	if !slices.Equal(h.active, []string{h.got[0].Attempt.ID}) {
 		t.Errorf("active %v", h.active)
 	}
+}
+
+// Its owner switches the iPhones off while its question waits: it hears that at once and with each question until it has done it, and
+// gets no order meanwhile.
+func TestAsk_SwitchedOff(t *testing.T) {
+	const owner = "33333333-3333-4333-8333-333333333333"
+	e := newBuildEnv(t)
+	d := e.listening()
+	d.Trust = func(context.Context, string) (Trust, error) { return Trust{OwnerUserID: owner}, nil }
+	e.first(d, newMac("mac-1"))
+	answer := asks(bg, d, newMac("mac-1"), long)
+	waits(t, answer)
+	if err := e.st.SwitchOff(bg, "mac-1", owner, []string{store.PlatformIOS}); err != nil { // at another replica
+		t.Fatal(err)
+	}
+	says := func(when string, h heard) {
+		t.Helper()
+		if h.err != nil || h.took > atOnce || h.off.Order != 1 || !slices.Equal(h.off.Platforms, []string{store.PlatformIOS}) || len(h.got) != 0 {
+			t.Errorf("%s it hears %+v, want the order to switch off at once", when, h)
+		}
+	}
+	says("while it waits", <-answer)
+	w := e.submit(d)
+	says("before it has done it", <-asks(bg, d, newMac("mac-1"), long))
+	done := newMac("mac-1")
+	done.OffDone = 1
+	if h := <-asks(bg, d, done, long); h.err != nil || h.off.Order != 0 || len(h.got) != 1 || h.got[0].Build.ID != w.ID {
+		t.Errorf("after it has done it: %+v, want build %s", h, w.ID)
+	}
+	d.Store = macUnknown{d.Store}
+	if h := <-asks(bg, d, done, long); h.err == nil || h.took > atOnce {
+		t.Errorf("nobody knows what is switched off: %+v, want an error", h)
+	}
+}
+
+type macUnknown struct{ store.Store }
+
+func (macUnknown) Mac(context.Context, string) (store.Mac, error) {
+	return store.Mac{}, errors.New("the database is away")
 }
 
 // The look has read the queue already when the order comes, and the wait has not begun yet.

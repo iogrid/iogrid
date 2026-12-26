@@ -25,9 +25,14 @@ func TestOwnMachine(t *testing.T) {
 	stub := func(name string, says *int) clients.IdentityRawForwarder {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			raw, _ := io.ReadAll(r.Body)
-			var body map[string]string
+			var body struct {
+				By        string   `json:"by"`
+				Terms     string   `json:"terms_version"`
+				Platforms []string `json:"platforms"`
+			}
 			_ = json.Unmarshal(raw, &body)
-			calls = append(calls, strings.TrimSpace(strings.Join([]string{name, r.Method, strings.TrimPrefix(r.URL.Path, "/internal/v1/providers/"+mac), body["by"], body["terms_version"]}, " ")))
+			words := append([]string{name, r.Method, strings.TrimPrefix(r.URL.Path, "/internal/v1/providers/"+mac), body.By, body.Terms}, body.Platforms...)
+			calls = append(calls, strings.Join(slices.DeleteFunc(words, func(s string) bool { return s == "" }), " "))
 			if r.Header.Get("Authorization") != "Bearer s3cret" {
 				t.Errorf("%s: without the service token", name)
 			}
@@ -49,6 +54,7 @@ func TestOwnMachine(t *testing.T) {
 
 	const path = "/api/v1/provide/machines/" + mac
 	asks, removes := "providers POST /build-check "+owner+" 2026-12-26", "providers POST /removal "+owner
+	off := "workloads POST /switch-off " + owner + " ios android"
 	for _, c := range []struct {
 		name, method, path, login, body string
 		providers, workloads, want      int
@@ -60,6 +66,10 @@ func TestOwnMachine(t *testing.T) {
 		{"without a body", "POST", path + "/build-check", "x", ``, 204, 204, 400, nil},
 		{"it is not his", "POST", path + "/build-check", "x", `{"terms":"2026-12-26"}`, 404, 204, 404, []string{asks}},
 		{"it takes no builds", "POST", path + "/build-check", "x", `{"terms":"2026-12-26"}`, 409, 204, 409, []string{asks}},
+		{"he switches off", "POST", path + "/switch-off", "x", `{"platforms":["ios","android"]}`, 204, 204, 204, []string{off}},
+		{"nobody switches off", "POST", path + "/switch-off", "", `{"platforms":["ios","android"]}`, 204, 204, 401, nil},
+		{"he switches off one that is not his", "POST", path + "/switch-off", "x", `{"platforms":["ios","android"]}`, 204, 404, 404, []string{off}},
+		{"he switches on", "POST", path + "/switch-on", "x", `{"platforms":["ios"]}`, 204, 204, 404, nil},
 		{"he removes it", "DELETE", path, "x", "", 204, 204, 204, []string{removes, "workloads POST /release"}},
 		{"nobody removes it", "DELETE", path, "", "", 204, 204, 401, nil},
 		{"no id", "DELETE", "/api/v1/provide/machines/x", "x", "", 204, 204, 400, nil},
