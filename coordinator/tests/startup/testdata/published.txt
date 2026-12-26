@@ -21,6 +21,7 @@ identity-svc POST /v1/auth/sign-out fault {"refresh_token":"t"}
 providers-svc POST /api/v1/providers/pair fault {"pairing_token":"t","daemon_public_key_b64":"{key}"}
 providers-svc GET /api/v1/providers/address fault
 providers-svc POST /api/v1/providers/{id}/capabilities fault {}
+providers-svc POST /api/v1/providers/{id}/program fault {"version":"0.1.7","state":"current"}
 providers-svc POST /iogrid.providers.v1.SchedulingService/StreamHeartbeats fault {}
 
 # 200 when the key of the provider was confirmed in the last 15 minutes: it still counts while providers-svc is away.
@@ -126,6 +127,8 @@ gateway-bff POST /api/v1/provide/schedule fault {"config":{"providerId":{"value"
 gateway-bff GET /api/v1/provide/audit/stream fault
 gateway-bff GET /api/v1/provide/earnings fault
 gateway-bff GET /api/v1/provide/earnings/builds fault
+gateway-bff GET /api/v1/provide/earnings/choice fault
+gateway-bff PUT /api/v1/provide/earnings/choice fault {"goes_to":"balance"}
 gateway-bff GET /api/v1/provide/earnings/wallet fault
 gateway-bff POST /api/v1/provide/earnings/wallet 400 {"wallet":"7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU","number":"n","signature":"s"}
 gateway-bff POST /api/v1/provide/earnings/wallet/ask fault {"wallet":"7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU"}
@@ -141,6 +144,7 @@ gateway-bff PUT /api/v1/provide/payout-method fault {"kind":"PAYOUT_METHOD_KIND_
 gateway-bff PUT /api/v1/provide/primary-provider fault {"provider_id":"11111111-1111-4111-8111-111111111111"}
 gateway-bff POST /api/v1/provide/machines/{id}/build-check fault {"terms":"2026-12-26"}
 gateway-bff POST /api/v1/provide/machines/{id}/switch-off fault {"platforms":["ios"]}
+gateway-bff POST /api/v1/provide/machines/{id}/program fault {"version":"0.1.8"}
 gateway-bff DELETE /api/v1/provide/machines/{id} fault
 gateway-bff POST /api/v1/provide/pairing-tokens fault|429 {}
 gateway-bff GET /api/v1/provide/pairing-tokens/{id} fault
@@ -180,6 +184,8 @@ gateway-bff GET /api/v1/admin/providers/{id}/earnings fault
 gateway-bff GET /api/v1/admin/providers/{id}/audit/stream stream
 gateway-bff GET /api/v1/admin/providers/{id}/build-trust fault
 gateway-bff PUT /api/v1/admin/providers/{id}/build-trust fault {"trusted":true,"reason":"r"}
+gateway-bff GET /api/v1/admin/programs fault
+gateway-bff POST /api/v1/admin/programs/orders fault {"version":"0.1.8","way":"offer","what":"w","reason":"r"}
 gateway-bff GET /api/v1/admin/credit?workspace_id=11111111-1111-4111-8111-111111111111 fault
 gateway-bff POST /api/v1/admin/credit/grants fault {"id":"11111111-1111-4111-8111-111111111111","workspace_id":"11111111-1111-4111-8111-111111111111","amount":"1","reason":"r"}
 gateway-bff POST /api/v1/admin/credit/holds/{id}/refund fault {"reason":"r"}

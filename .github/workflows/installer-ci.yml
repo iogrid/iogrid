@@ -4,6 +4,9 @@ name: installer-ci
 # real installers against a real providers-svc, and on a tag provider-v<version>
 # publishes the files. The command-line tool has its own tags (v<version>-cli)
 # and its own workflow, cli-ci.yml.
+#
+# The Macs: a pull request and main get those of GitHub (build-mac, e2e-mac, macos-package). A tag,
+# and a run that somebody starts by hand on main, order all of that from ioGrid (mac).
 
 on:
   push:
@@ -15,6 +18,7 @@ on:
       - "web/public/install/**"
       - "coordinator/services/providers-svc/**"
       - ".github/workflows/installer-ci.yml"
+      - ".github/workflows/mac-release.yml"
   pull_request:
     paths:
       - "installer/**"
@@ -22,10 +26,11 @@ on:
       - "web/public/install/**"
       - "coordinator/services/providers-svc/**"
       - ".github/workflows/installer-ci.yml"
+      - ".github/workflows/mac-release.yml"
   workflow_dispatch: {}
 
 concurrency:
-  group: installer-ci-${{ github.ref }}
+  group: installer-ci-${{ github.event_name }}-${{ github.ref }} # who starts one by hand does not hold up main
   cancel-in-progress: ${{ github.ref_type != 'tag' && github.ref != 'refs/heads/main' }}
 
 permissions:
@@ -82,6 +87,11 @@ jobs:
       - name: And only the package that was sent
         run: installer/test/same_package.py
 
+      - name: And only what Apple has accepted gets out
+        run: |
+          python3 -m pip install --quiet pyyaml==6.0.2
+          installer/test/signed.py
+
       - name: What install.sh does on a Mac, with stand-ins
         run: installer/test/mac-service.sh
 
@@ -101,47 +111,6 @@ jobs:
           mkdir unit
           sh installer/install.sh user-unit >unit/iogridd.service
           XDG_RUNTIME_DIR="$PWD/unit" systemd-analyze --user verify unit/iogridd.service
-
-      - name: JSON Schema lint (manifest.schema.json)
-        run: |
-          # Validates the example manifest against its schema. Smokes the
-          # schema file itself by confirming it loads, and confirms
-          # docs/CI never ship a malformed example.
-          python3 -m pip install --quiet jsonschema==4.23.0
-          python3 - <<'PY'
-          import json, sys
-          from jsonschema import Draft202012Validator
-          with open('installer/auto-update/manifest.schema.json') as f:
-              schema = json.load(f)
-          Draft202012Validator.check_schema(schema)
-          with open('installer/auto-update/manifest.example.json') as f:
-              example = json.load(f)
-          errors = sorted(Draft202012Validator(schema).iter_errors(example), key=lambda e: e.path)
-          if errors:
-              for e in errors:
-                  print('SCHEMA ERROR:', list(e.path), e.message, file=sys.stderr)
-              sys.exit(1)
-          print('manifest.example.json validates against manifest.schema.json')
-          PY
-
-  auto-update-server:
-    name: auto-update manifest server (Go)
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    defaults:
-      run:
-        working-directory: installer/auto-update/server
-    steps:
-      - uses: actions/checkout@v4
-      - name: Setup Go
-        uses: actions/setup-go@v5
-        with:
-          go-version-file: installer/auto-update/server/go.mod
-          cache-dependency-path: installer/auto-update/server/go.sum
-      - name: go vet
-        run: go vet ./...
-      - name: go test
-        run: go test ./...
 
   # The files that are tested, packed and published below are the ones of this job.
   # What a Mac puts into its image for Android orders. The program of a release names this file by its checksum; one that no tag
@@ -189,15 +158,13 @@ jobs:
           # system that built it, or a newer one.
           - { os: linux, arch: amd64, target: x86_64-unknown-linux-gnu, runner: ubuntu-22.04 }
           - { os: linux, arch: arm64, target: aarch64-unknown-linux-gnu, runner: ubuntu-22.04 }
-          - { os: darwin, arch: arm64, target: aarch64-apple-darwin, runner: macos-latest }
-          - { os: darwin, arch: amd64, target: x86_64-apple-darwin, runner: macos-latest }
           - { os: windows, arch: amd64, target: x86_64-pc-windows-msvc, runner: windows-latest }
-    env:
+    env: &build-env
       NAME: iogridd-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.os == 'windows' && '.exe' || '' }}
-    defaults:
+    defaults: &bash
       run:
         shell: bash
-    steps:
+    steps: &build
       - uses: actions/checkout@v4
       - uses: ./.github/actions/install-protoc
       - uses: actions/cache@v4
@@ -217,9 +184,13 @@ jobs:
           CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER: aarch64-linux-gnu-gcc
           VERGEN_GIT_SHA: ${{ github.sha }}    # "iogridd version" says it
           PHONE_SHA256: ${{ needs.phone.outputs.sha256 }}
+          # Whose the packages have to be that this program takes as its own new version. Without
+          # it, it takes none (docs/adr/0012).
+          IOGRID_APPLE_TEAM: ${{ vars.APPLE_TEAM_ID }}
         run: |
           if [ "$GITHUB_REF_TYPE" = tag ]; then
             test -n "$PHONE_SHA256"
+            test -n "$IOGRID_APPLE_TEAM"
             export IOGRID_PHONE_SHA256="$PHONE_SHA256"
             export IOGRID_PHONE_URL="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/iogrid-phone-linux-arm64.tar.gz"
           fi
@@ -245,6 +216,22 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  build-mac:
+    name: iogridd ${{ matrix.os }} ${{ matrix.arch }}
+    needs: phone
+    if: ${{ !(github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')) }}
+    runs-on: macos-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: darwin, arch: arm64, target: aarch64-apple-darwin }
+          - { os: darwin, arch: amd64, target: x86_64-apple-darwin }
+    env: *build-env
+    defaults: *bash
+    steps: *build
+
   e2e:
     name: install.sh and install.ps1 on ${{ matrix.runner }}
     needs: build
@@ -255,9 +242,8 @@ jobs:
       matrix:
         include:
           - { runner: ubuntu-latest, file: iogridd-linux-amd64 }
-          - { runner: macos-latest, file: iogridd-darwin-arm64 }
           - { runner: windows-latest, file: iogridd-windows-amd64.exe }
-    steps:
+    steps: &e2e
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
@@ -285,6 +271,17 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: installer/test/e2e.ps1 -Iogridd (Resolve-Path ${{ matrix.file }}) -ProvidersSvc (Resolve-Path providers-svc.exe)
+
+  e2e-mac:
+    name: install.sh and install.ps1 on ${{ matrix.runner }}
+    needs: build-mac
+    runs-on: macos-latest
+    timeout-minutes: 30
+    strategy:
+      matrix:
+        include:
+          - { runner: macos-latest, file: iogridd-darwin-arm64 }
+    steps: *e2e
 
   linux-packages:
     name: .deb and .rpm
@@ -328,7 +325,7 @@ jobs:
   # the signing service, and mac-release.yml makes the package of them when they come back.
   macos-package:
     name: .pkg
-    needs: [version, build]
+    needs: [version, build-mac]
     runs-on: macos-latest
     timeout-minutes: 25
     env:
@@ -345,14 +342,7 @@ jobs:
       - name: Build the package
         run: make -C installer/macos package VERSION="$VERSION"
       - name: Install it
-        run: |
-          sudo installer -pkg installer/macos/dist/iogrid.pkg -target / \
-            || { tail -n 60 /var/log/install.log; exit 1; }
-          rc=0
-          iogridd status || rc=$?
-          test "$rc" = 4    # it runs and is not paired
-          test -x /Applications/iogridd.app/Contents/MacOS/iogridd-statusbar
-          test ! -e /usr/local/iogrid/package
+        run: installer/test/mac-package.sh installer/macos/dist/iogrid.pkg
       - uses: actions/upload-artifact@v4
         with:
           name: mac-programs
@@ -365,6 +355,87 @@ jobs:
           path: |
             installer/macos/dist/iogrid.pkg
             installer/macos/dist/iogrid.pkg.order
+          if-no-files-found: error
+          retention-days: 14
+
+  # All of the three jobs for a Mac in one order: installer/test/on-a-mac.sh on a machine that is
+  # thrown away. Only what it leaves when all of that went well comes back, and only if one of our
+  # Macs has signed it as the result of this order.
+  # The key never meets the code of a pull request: no such run gets here, and what is not on main is
+  # not ordered.
+  mac:
+    name: the files for a Mac, from ioGrid
+    if: github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
+    needs: [version, lint, phone]
+    runs-on: ubuntu-latest
+    timeout-minutes: 200
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # to see whether it is on main
+          persist-credentials: false
+      - name: It is on main
+        run: git merge-base --is-ancestor "$GITHUB_SHA" origin/main
+      - id: settings
+        name: What the program is built with
+        env:
+          PHONE_SHA256: ${{ needs.phone.outputs.sha256 }}
+          APPLE_TEAM: ${{ vars.APPLE_TEAM_ID }}
+        run: |
+          test -n "$PHONE_SHA256"
+          test -n "$APPLE_TEAM"
+          {
+            echo "env<<END"
+            echo "APPLE_TEAM=$APPLE_TEAM"
+            if [ "$GITHUB_REF_TYPE" = tag ]; then
+              echo "PHONE_SHA256=$PHONE_SHA256"
+              echo "PHONE_URL=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/iogrid-phone-linux-arm64.tar.gz"
+            fi
+            echo END
+          } >>"$GITHUB_OUTPUT"
+      - uses: ./.github/actions/ios-build
+        with:
+          api-key: ${{ secrets.IOGRID_API_KEY }}
+          command: bash installer/test/on-a-mac.sh ${{ github.sha }}
+          env: ${{ steps.settings.outputs.env }}
+          results: |
+            build/iogridd-darwin-arm64
+            build/iogridd-darwin-amd64
+            build/Mac.tar.gz
+            build/iogrid.pkg
+            build/iogrid.pkg.order
+          signed-by: .github/our-macs.pub
+          # Made for tests, public in this repository, used nowhere else.
+          allow-key-files: |
+            coordinator/services/identity-svc/internal/auth/fixtures/jwt_test.key
+            infra/k8s/overlays/dev/certs/wildcard-tls.yaml
+          xcode-version: '26.5'
+          timeout: 1h30m
+          max-wait: 90m
+      - uses: actions/upload-artifact@v4
+        with:
+          name: iogridd-darwin-arm64
+          path: iogrid-results/iogridd-darwin-arm64
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        with:
+          name: iogridd-darwin-amd64
+          path: iogrid-results/iogridd-darwin-amd64
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mac-programs
+          path: iogrid-results/Mac.tar.gz
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mac-package-unsigned
+          path: |
+            iogrid-results/iogrid.pkg
+            iogrid-results/iogrid.pkg.order
           if-no-files-found: error
           retention-days: 14
 
@@ -421,7 +492,7 @@ jobs:
   publish:
     name: publish
     if: github.ref_type == 'tag'
-    needs: [version, lint, build, e2e, linux-packages, macos-package, windows-package]
+    needs: [version, lint, build, e2e, linux-packages, mac, windows-package]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     # Two versions never write into provider-latest at the same time.

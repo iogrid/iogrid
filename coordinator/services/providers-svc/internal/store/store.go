@@ -206,6 +206,10 @@ type Store interface {
 	// writes an audit entry with it. by is the administrator's user id. It is also the
 	// answer to the question of AskForCheck.
 	SetBuildTrust(ctx context.Context, id string, trusted bool, by, reason string) (*Provider, error)
+	// Earns reports whether what p has earned is its owner's to have: ioGrid has not stopped it,
+	// and it is trusted, or was until he removed it or paired it with another account. The last
+	// word of an administrator counts, also on a machine that is gone.
+	Earns(ctx context.Context, p *Provider) (bool, error)
 	// UpdateLastSeen bumps providers.last_seen_at for one row. Called on
 	// every heartbeat (#311) so /admin/providers can render a real
 	// "last seen N seconds ago" recency signal. Returns ErrNotFound if
@@ -275,6 +279,19 @@ type Store interface {
 	SubscribeAuditEvents(providerID string) (<-chan AuditEvent, func())
 	CreditEarnings(ctx context.Context, e EarningsEntry) error
 	SumEarnings(ctx context.Context, providerID string, from, to time.Time) (total int64, byType map[string]int64, currency string, err error)
+
+	// The versions of iogridd (docs/adr/0012) ---------------------------
+	AddProgramOrder(ctx context.Context, o ProgramOrder) error
+	// ProgramOrders returns every order there ever was, the newest first.
+	ProgramOrders(ctx context.Context) ([]ProgramOrder, error)
+	// ProgramSays keeps the last word of a machine about its program.
+	ProgramSays(ctx context.Context, id string, w ProgramWord) (Program, error)
+	// ProgramWanted keeps what an owner wants for his machine; nil leaves it. ErrNotFound: it is
+	// not his.
+	ProgramWanted(ctx context.Context, id, owner string, version *string, always *bool) error
+	Program(ctx context.Context, id string) (Program, error)
+	// Programs returns the machines of one owner, or of all: those that nobody has removed.
+	Programs(ctx context.Context, owner string) ([]Program, error)
 }
 
 // ListOptions parameterises ListProviders.
@@ -306,6 +323,9 @@ type memStore struct {
 	audits    []AuditEvent
 	earnings  []EarningsEntry
 
+	programOrders []ProgramOrder // the newest first
+	programs      map[string]Program
+
 	subsMu sync.Mutex
 	subs   map[string][]chan AuditEvent
 }
@@ -316,6 +336,7 @@ func NewInMemory() Store {
 		providers: make(map[string]*Provider),
 		configs:   make(map[string]*SchedulingConfig),
 		tokens:    make(map[string]*PairingToken),
+		programs:  make(map[string]Program),
 		subs:      make(map[string][]chan AuditEvent),
 	}
 }

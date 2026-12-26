@@ -52,8 +52,10 @@ pub struct BuildPollerConfig {
 pub struct Now {
     /// A short text for the owner.
     pub state: String,
+    /// So many builds and phones run here.
+    pub customers: usize,
     /// The last build has ended, and the service knows that this Mac takes none: its owner
-    /// has paused it, or the program wants to start again.
+    /// has paused it, or the program ends for something new.
     pub at_rest: bool,
 }
 
@@ -74,6 +76,9 @@ pub fn spawn_build_poller(
     let poller = Poller::new(http, url, runner);
     tokio::spawn(poller.run(on_state, shutdown))
 }
+
+/// How often the program looks for that while a question waits.
+const LOOKS_FOR_A_PAUSE: Duration = Duration::from_millis(250);
 
 struct Poller {
     http: reqwest::Client,
@@ -99,7 +104,7 @@ struct Poller {
     gives_way: Option<Stop>,
     /// Whether this Mac can do what its owner allows for Android. `None`: he does not.
     android: Option<Result<(), String>>,
-    /// Why the owner wants no builds now.
+    /// Why this Mac takes nothing now, see [`Runner::why_none`].
     paused: Option<String>,
     /// See [`crate::mac::Outside::for_a_build`].
     home_known: bool,
@@ -225,8 +230,18 @@ impl Poller {
                 answer = async {
                     ticker.tick().await;
                     self.check().await;
-                    self.poll().await
+                    tokio::select! {
+                        biased;
+                        answer = self.poll() => Some(answer),
+                        () = self.is_paused_or_goes_on() => None,
+                    }
                 } => answer,
+            };
+            // The service has to hear that now. Should an order have been on its way, the next
+            // answer has it again.
+            let Some(answer) = answer else {
+                ticker.reset_immediately();
+                continue;
             };
             match answer {
                 Ok(answer) => self.take(answer),
@@ -234,6 +249,7 @@ impl Poller {
             }
             let now = Now {
                 state: self.state(),
+                customers: self.running.len(),
                 // The poll above has said the same to the service.
                 at_rest: self.paused.is_some() && self.running.is_empty(),
             };
@@ -282,7 +298,7 @@ impl Poller {
             }
             self.check_at = Instant::now();
         }
-        let paused = (self.runner.paused)();
+        let paused = self.runner.why_none().map(String::from);
         let home_known = self.runner.tart.images.outside.for_a_build().is_ok();
         if (&paused, home_known) != (&self.paused, self.home_known) {
             (self.paused, self.home_known) = (paused, home_known);
@@ -372,7 +388,7 @@ impl Poller {
         };
         // Also 0: so the service knows that this program hears what its owner switches off.
         let mut query = vec![("off_done", self.runner.changes.last_order().to_string())];
-        if self.runner.changes.wait() {
+        if self.runner.changes.moves() {
             query.push(("renews", "true".into()));
         }
         query.extend([
@@ -407,6 +423,15 @@ impl Poller {
             query.push(("cannot_start", self.offer.cannot_start.join(",")));
         }
         query
+    }
+
+    /// Ends when this Mac takes nothing any more, or takes something again. The service keeps
+    /// a question open for some seconds when it has nothing for this Mac, and would give it an
+    /// order meanwhile.
+    async fn is_paused_or_goes_on(&self) {
+        while self.runner.why_none().is_some() == self.paused.is_some() {
+            tokio::time::sleep(LOOKS_FOR_A_PAUSE).await;
+        }
     }
 
     async fn poll(&self) -> Result<Assignments, String> {

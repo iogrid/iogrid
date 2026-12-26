@@ -68,8 +68,8 @@ top of [`install.sh`](./install.sh) and [`install.ps1`](./install.ps1).
 | | macOS | Linux | Linux, `IOGRID_VPN=1` | Windows |
 |---|---|---|---|---|
 | Program | `/usr/local/iogrid/iogridd` | `/usr/local/bin/iogridd` | the same | `%ProgramFiles%\iogrid\iogridd.exe` |
-| Service | LaunchDaemons `org.iogrid.daemon`, `org.iogrid.vm-host` and `org.iogrid.tools` | systemd user unit `iogridd` | systemd system unit `iogridd` | service `iogridd` |
-| Runs as | account `_iogrid`, without a password; the third one as root | the person | account `iogrid`, may manage the network | LocalService |
+| Service | LaunchDaemons `org.iogrid.daemon`, `org.iogrid.vm-host`, `org.iogrid.tools` and `org.iogrid.update` | systemd user unit `iogridd` | systemd system unit `iogridd` | service `iogridd` |
+| Runs as | account `_iogrid`, without a password; the last two as root | the person | account `iogrid`, may manage the network | LocalService |
 | State folder | `/private/var/iogrid` | `~/.iogrid` | `/var/lib/iogrid` | `%ProgramData%\iogrid` |
 | Log | `/private/var/log/iogrid/iogridd.log` | `journalctl --user -u iogridd` | `journalctl -u iogridd` | `iogridd.log` in the state folder |
 
@@ -129,6 +129,9 @@ Good to know:
   is root and does nothing until iogridd asks it over its socket; then it runs the part
   `vm-tools` of the `install.sh` that is in the program. It knows three words, `put`,
   `put-with-rosetta` and `remove` ([ADR 0011](../docs/adr/0011-a-mac-joins-without-the-terminal.md)).
+- **New versions on a Mac** come without the installer, too. The service `org.iogrid.update` is root,
+  starts when iogridd wants one, and runs `install.sh update <folder>` of the new, signed program
+  ([auto-update/](./auto-update/README.md)).
 - `iogridd status` says whether the Mac builds, and if not, why: too little space or
   memory, no protection of the network, or an image that is still being made.
 - **`iogridd uninstall`** on a Mac asks for the password and removes its services, the build
@@ -164,8 +167,8 @@ and so does the one that the installer took the identity from.
 | `windows/` | the `.msi` (`build.ps1`) and the WinGet manifests |
 | `linux/` | the `.deb` and `.rpm` (`build.sh`, nfpm) |
 | `publish.sh` | puts the files of one version on GitHub |
-| `test/` | `e2e.sh` and `e2e.ps1`: the real installer against a real providers-svc; with stand-ins on Linux: `linux-service.sh` and `mac-service.sh`, the ways on Linux and on a Mac and which account does what, and `vm-tools.sh`, what it sets up for iOS builds |
-| `auto-update/` | a plan that does not work yet, see its README |
+| `test/` | `e2e.sh` and `e2e.ps1`: the real installer against a real providers-svc; with stand-ins on Linux: `linux-service.sh` and `mac-service.sh`, the ways on Linux and on a Mac and which account does what, `vm-tools.sh`, what it sets up for iOS builds, and `signed.py`, the way of the signed package through Apple to everybody; `on-a-mac.sh`: all that a release needs from a Mac, on one that is thrown away |
+| `auto-update/` | how a machine gets a new version without all this |
 | `install-cli.sh` | another program: the VPN command-line tool `iogrid` |
 
 The packages for Windows and Linux install the program and the service and point to
@@ -178,7 +181,9 @@ already it opens nothing and asks nothing.
 
 1. Raise `version` in `daemon/Cargo.toml` and merge it.
 2. Push the tag `provider-v<version>`. `installer-ci.yml` refuses a tag that differs
-   from that version.
+   from that version. All that needs a Mac is one order to ioGrid
+   (`test/on-a-mac.sh`), with the key in the secret `IOGRID_API_KEY`; a commit that is not on `main` is not ordered. To see
+   before the tag whether all of it goes well, start `installer-ci.yml` by hand on `main`: it does the same and publishes nothing.
 3. When all its jobs are green, it publishes the programs, the packages, the phone
    for Android orders (`iogrid-phone-linux-arm64.tar.gz`, which the program for a Mac
    names by its checksum), a
@@ -187,12 +192,29 @@ already it opens nothing and asks nothing.
 4. For WinGet, start `winget-submit.yml` by hand with the version.
 5. The package for a Mac comes after that, because Apple's signature is made elsewhere. The
    release of the tag has `Mac.tar.gz`, the two programs. The signing service puts
-   `Mac-signed.tar.gz` beside it. Start `mac-release.yml` with the version and the step
-   `package`: it adds `iogrid-unsigned.pkg` and, beside it, `iogrid-unsigned.pkg.order` with the
-   commit and the sums of what is in it. The signing service puts `iogrid-signed.pkg` beside
-   it. Start it again with the step `publish`: it checks that file, installs it, and publishes
-   it as `iogrid.pkg`. Both steps are red without the variable `APPLE_TEAM_ID` of the repository,
-   the team at Apple that has to have signed it.
+   `Mac-signed.tar.gz` beside it, and what it says of that order as `programs.json`. Start
+   `mac-release.yml` with the version and the step `package`: a Mac of ioGrid makes the package, and the step adds `iogrid-unsigned.pkg` and,
+   beside it, `iogrid-unsigned.pkg.order` with the commit and the sums of what is in it. The
+   signing service puts three files beside it: `iogrid-signed.pkg`, its `result.json` as
+   `iogrid-signed.json`, and the seal of that as `iogrid-signed.json.p7s`.
+6. Start `mac-release.yml` again with the step `publish` and with the SHA-256 of the signed
+   package. That is `archive_sha256` in the log of the signing service, of its last step before it
+   hands the package out. Never take it from the release. The run compares the package with the order, sends it to Apple, and waits up to an hour for the word.
+   Only if Apple says `Accepted` it puts Apple's ticket behind the package, installs it on a Mac,
+   and publishes it as `iogrid.pkg`. Otherwise nothing goes out, and `notary-log` among the results
+   of the run is Apple's answer. If Apple needs longer, start the step again: a package that Apple
+   has accepted is not sent twice.
+   The step `try` does the same and stops before the package is installed and published. The
+   package with its ticket is then the result `mac-package` of the run, for a week.
+
+   `try` and `publish` need a Mac of GitHub. When it has none ("The job was not acquired by Runner
+   of type hosted"), press "Re-run failed jobs" at that run: what is done stays done, and a package that
+   Apple has accepted is not sent again.
+
+   All steps are red without the variable `APPLE_TEAM_ID` of the repository, the team at Apple
+   that has to have signed it. They run from `main` only, with the scripts on `main`, so a fault in
+   a script needs no new tag. The tag gives the source of the release, and it has to be on `main`.
+   `publish` and `try` use the secrets `APP_STORE_CONNECT_KEY_ID`, `_ISSUER_ID` and `_PRIVATE_KEY`.
 
 `https://releases.iogrid.org/latest/<file>` leads to `provider-latest`, and
 `https://releases.iogrid.org/v<version>/<file>` to that version. Both are redirects in
@@ -201,12 +223,13 @@ already it opens nothing and asks nothing.
 
 The package for Windows is signed only where the signing secrets exist
 (`windows/build.ps1`). Without them Windows warns about an unknown publisher; the command from
-the website does not run into that. No key for a Mac is in GitHub, and an unsigned `.pkg` is
-never published: the build keeps it for two weeks as `mac-package-unsigned`, for our own trials.
+the website does not run into that. No key that signs for a Mac is in GitHub, and an unsigned
+`.pkg` is never published: the build keeps it for two weeks as `mac-package-unsigned`, for our own trials.
 
 ## Tests
 
-`installer-ci.yml` runs `test/e2e.sh` on Ubuntu and macOS and `test/e2e.ps1` on Windows,
+`installer-ci.yml` runs `test/e2e.sh` on Ubuntu and macOS (a Mac of GitHub for a pull request and
+for `main`, of ioGrid for a release) and `test/e2e.ps1` on Windows,
 with the program built in the same run, a local download server and the real
 providers-svc. It checks the first installation, a restart, an update, a wrong
 checksum, a program that does not come up, a `sudo` that refuses, Ctrl-C at the moments

@@ -5,12 +5,17 @@
 //!    we don't need IOKit FFI / `unsafe` blocks in the static binary.
 //!  * The service that `installer/install.sh` sets up, and how it is taken away again
 //!    ([`service`]).
+//!  * How a Mac gets a new version by itself ([`update`]), and the job of root for that
+//!    (`update_host`).
 //!  * macOS version and Xcode detection for the iOS-build runner.
 
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
 
 pub mod service;
+pub mod update;
+#[cfg(unix)]
+pub mod update_host;
 
 /// Return the number of seconds the user has been idle (no HID activity).
 ///
@@ -67,6 +72,11 @@ pub const fn is_supported() -> bool {
 /// Used by the iOS-build workload runner (Tart requires Sequoia or newer)
 /// and by the supervisor's eligible-workload-types advertisement.
 pub fn macos_major_version() -> Option<u32> {
+    macos_version()?.split('.').next()?.parse().ok()
+}
+
+/// The same as people know it, for example `15.6.1`.
+pub fn macos_version() -> Option<String> {
     #[cfg(target_os = "macos")]
     {
         let out = std::process::Command::new("/usr/bin/sw_vers")
@@ -76,9 +86,7 @@ pub fn macos_major_version() -> Option<u32> {
         if !out.status.success() {
             return None;
         }
-        let s = String::from_utf8_lossy(&out.stdout);
-        let first = s.trim().split('.').next()?;
-        first.parse::<u32>().ok()
+        Some(String::from_utf8_lossy(&out.stdout).trim().to_string())
     }
     #[cfg(not(target_os = "macos"))]
     {

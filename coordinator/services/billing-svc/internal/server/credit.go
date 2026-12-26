@@ -74,6 +74,8 @@ func mountCredit(r chi.Router, d *CreditDeps, callers *workload.Receiver) {
 		operators.Get("/v1/earnings/{ownerID}", d.earnings)
 		operators.Get("/v1/earnings/{ownerID}/builds", d.earningBuilds)
 		operators.Post("/v1/earnings/{ownerID}/stop", d.stopPayouts)
+		operators.Get("/v1/earnings/{ownerID}/choice", d.earningChoice)
+		operators.Put("/v1/earnings/{ownerID}/choice", d.chooseEarnings)
 		operators.Get("/v1/earnings/{ownerID}/wallet", d.wallet)
 		operators.Post("/v1/earnings/{ownerID}/wallet", d.walletSet)
 		operators.Post("/v1/earnings/{ownerID}/wallet/ask", d.walletAsk)
@@ -118,6 +120,8 @@ func (d *CreditDeps) balance(w http.ResponseWriter, r *http.Request) {
 		State   string     `json:"state,omitempty"`
 		Sent    *string    `json:"signature,omitempty"`
 		Reason  string     `json:"reason,omitempty"`
+		Builds  int        `json:"builds,omitempty"` // what was earned came from so many builds
+		Phones  int        `json:"phones,omitempty"` // and from so many openings of a phone
 	}
 	b, err := d.Ledger.Balance(r.Context(), workspace)
 	out := struct {
@@ -201,6 +205,7 @@ var statusOf = map[string]int{
 	ledger.PayoutsStopped:     http.StatusForbidden,
 	ledger.WalletChanged:      http.StatusConflict,
 	ledger.WalletWaits:        http.StatusConflict,
+	ledger.NoWallet:           http.StatusConflict,
 	ledger.SendOpen:           http.StatusConflict,
 	ledger.TokensTooNew:       http.StatusConflict,
 	ledger.UnknownBuild:       http.StatusNotFound,
@@ -603,6 +608,7 @@ type accountJSON struct {
 	WorkspaceID uuid.UUID  `json:"workspace_id"`
 	Available   int64      `json:"available,string"`
 	Reserved    int64      `json:"reserved,string"`
+	Earned      int64      `json:"earned,string"` // came in so far from what its owner has earned
 	FrozenAt    *time.Time `json:"frozen_at,omitempty"`
 	FrozenWhy   string     `json:"frozen_why,omitempty"`
 	UpdatedAt   time.Time  `json:"updated_at"`

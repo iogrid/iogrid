@@ -29,6 +29,7 @@ import (
 	"github.com/iogrid/iogrid/coordinator/services/billing-svc/internal/offramp"
 	"github.com/iogrid/iogrid/coordinator/services/billing-svc/internal/offramp/moonpay"
 	"github.com/iogrid/iogrid/coordinator/services/billing-svc/internal/offramp/sociable_cash"
+	"github.com/iogrid/iogrid/coordinator/services/billing-svc/internal/outside"
 	"github.com/iogrid/iogrid/coordinator/services/billing-svc/internal/ping"
 	"github.com/iogrid/iogrid/coordinator/services/billing-svc/internal/server"
 	"github.com/iogrid/iogrid/coordinator/services/billing-svc/internal/store"
@@ -166,6 +167,8 @@ func main() {
 // startCredit starts the ledger and the shop at Ping, with what both do without being asked.
 func startCredit(ctx context.Context, cfg *config.Config, pool *pgxpool.Pool, logger *slog.Logger) *server.CreditDeps {
 	credit := ledger.New(pool, cfg.CreditLimits)
+	serviceToken := svcauth.FromEnv(logger)
+	credit.Credits(outside.New(cfg.IdentityURL, cfg.ProvidersURL, serviceToken))
 	operators, owners := mails(cfg, logger)
 	go credit.Watch(ctx, operators, owners, logger)
 	switch {
@@ -176,7 +179,7 @@ func startCredit(ctx context.Context, cfg *config.Config, pool *pgxpool.Pool, lo
 	}
 	shop := ping.NewShop(cfg.Ping, credit, logger.With(slog.String("subsystem", "ping")))
 	go shop.Run(ctx)
-	return &server.CreditDeps{Ledger: credit, Chain: cfg.Chain, Ping: shop, ServiceToken: svcauth.FromEnv(logger), Logger: logger}
+	return &server.CreditDeps{Ledger: credit, Chain: cfg.Chain, Ping: shop, ServiceToken: serviceToken, Logger: logger}
 }
 
 // mails returns what writes to the operators and what writes to an owner of Macs. Both are

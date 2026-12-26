@@ -54,10 +54,10 @@ function connected(address: string | null, signMessage = vi.fn(async () => new U
 }
 
 /** The page around it: it knows what the ledger says. */
-function show(first: OwnerWallet | null, failed = false) {
+function show(first: OwnerWallet | null, failed = false, goesTo?: "balance" | "wallet") {
   function Page() {
     const [mine, setMine] = React.useState(first);
-    return <PayoutWalletCard mine={mine} failed={failed} onChange={setMine} />;
+    return <PayoutWalletCard mine={mine} failed={failed} goesTo={goesTo} onChange={setMine} />;
   }
   return render(<Page />);
 }
@@ -71,6 +71,17 @@ beforeEach(() => {
 });
 
 describe("the wallet an owner is paid to", () => {
+  it("says that his earnings go into his balance, with a wallet and without one", async () => {
+    show(none, false, "balance");
+    expect(await screen.findByText(/^None yet, and you need none: what you earn goes into your balance\./)).toBeVisible();
+    cleanup();
+    show(wallet(), false, "balance");
+    expect(await screen.findByText(/^Your earnings go into your balance, not to this wallet\./)).toBeVisible();
+    cleanup();
+    show(wallet(), false, "wallet");
+    expect(await screen.findByText("Your earnings go to this wallet.")).toBeVisible();
+  });
+
   it("says that nothing is paid without one, and lets him connect one", async () => {
     show(none);
     expect(screen.getByText(/Nothing can be paid out to you until you connect one/)).toBeVisible();
@@ -168,7 +179,7 @@ describe("the wallet an owner is paid to", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("Sign in again first.");
     await press("Sign in again");
     expect(signOut).toHaveBeenCalledWith({
-      callbackUrl: "/account?callbackUrl=%2Fprovider%2Fearnings",
+      callbackUrl: "/account?callbackUrl=%2Fbalance%2Fearned",
     });
     expect(sign).not.toHaveBeenCalled();
     expect(screen.getByText("Your earnings go to this wallet.")).toBeVisible();

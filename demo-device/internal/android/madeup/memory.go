@@ -117,6 +117,9 @@ func choosing(line string, root bool) (is bool, err error) {
 	words := strings.Fields(line)
 	switch {
 	case line == "cmd appops write-settings":
+		if asks("writes") == "hangs" {
+			time.Sleep(time.Hour)
+		}
 		if asks("writes") == "no" {
 			return true, errors.New("cmd: Can't find service: appops")
 		}

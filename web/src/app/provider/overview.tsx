@@ -101,6 +101,7 @@ export function ProvideOverview({ switches = false }: { switches?: boolean }) {
           providers={machines.dash.providers}
           states={machines.states}
           macs={machines.dash.macs}
+          programs={machines.dash.programs}
           running={running}
           onChange={changed}
           switches={switches}
@@ -164,7 +165,10 @@ function Money({
     today && earned === 0 && running.every((r) => r.own)
       ? whyNot(today.builds.filter((b) => Date.parse(b.closed_at) > today.midnight))
       : undefined;
-  const unpaid = sums ? String(Number(sums.earned.amount) - Number(sums.paid.amount)) : null;
+  const unpaid = sums
+    ? String(Number(sums.earned.amount) - Number(sums.paid.amount) - Number(sums.credited?.amount ?? "0"))
+    : null;
+  const intoBalance = sums?.goes_to === "balance";
 
   return (
     <>
@@ -213,7 +217,7 @@ function Money({
             </p>
             {nothing.step === "add" ? (
               <Button asChild>
-                <Link href="/onboard">Add a machine</Link>
+                <Link href="/macs/new">Add a machine</Link>
               </Button>
             ) : null}
           </div>
@@ -221,15 +225,16 @@ function Money({
         <p className="text-muted-foreground">{WHEN_YOU_EARN}</p>
       </section>
 
-      {/* One next step: a wallet is it only when a Mac can earn, or when money waits for one. */}
-      {wallet && !wallet.wallet && !(nothing?.step && Number(unpaid) === 0) ? (
+      {/* One next step: a wallet is it only when a Mac can earn, or when money waits for one. What goes
+          into his balance needs none. */}
+      {wallet && !wallet.wallet && !intoBalance && !(nothing?.step && Number(unpaid) === 0) ? (
         <section className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-border-strong bg-muted p-4 text-sm">
           <p>
             <span className="font-medium">Your next step: connect a wallet.</span>{" "}
             Without one, nothing can be paid out to you.
           </p>
           <Button asChild>
-            <Link href="/provider/earnings#wallet">Connect a wallet</Link>
+            <Link href="/balance/earned#wallet">Connect a wallet</Link>
           </Button>
         </section>
       ) : null}
@@ -239,7 +244,7 @@ function Money({
       <section>
         <div className="flex flex-wrap items-center justify-between gap-x-4">
           <h2 className="text-lg font-semibold">What ran last</h2>
-          <Link href="/provider/earnings" className="py-2 text-sm underline">
+          <Link href="/balance/earned" className="py-2 text-sm underline">
             All builds and phones
           </Link>
         </div>
@@ -284,6 +289,7 @@ function ranToday({ midnight, builds, running }: { midnight: number; builds: Ear
 
 function waitsFor(sums: OwnerEarnings): string {
   if (sums.stopped) return "Payouts to you are stopped while we look at your account.";
+  if (sums.goes_to === "balance") return "It goes into your balance by itself, after a while.";
   return sums.paying_out
     ? "It is paid to your wallet by itself."
     : "Paying out is not open yet. It is kept for you.";

@@ -391,7 +391,7 @@ describe("the tokens on a card", () => {
     all.credit = money(14.5);
     await show();
     expect(cost()).toContain("You have 14.5 GRID for phones, enough for 29 minutes.");
-    expect(buys()).toHaveAttribute("href", `/customer/billing?workspace=${WORKSPACE}`);
+    expect(buys()).toHaveAttribute("href", `/balance?workspace=${WORKSPACE}`);
     expect(within(card()).getByRole("button", { name: "Open" })).toBeEnabled();
   });
 
@@ -407,7 +407,7 @@ describe("the tokens on a card", () => {
     all.credit = money(5, 0);
     await show();
     expect(within(card()).queryByRole("button", { name: "Open" })).toBeNull();
-    expect(within(card()).getByRole("link", { name: "Buy more tokens" })).toHaveAttribute("href", `/customer/billing?workspace=${WORKSPACE}`);
+    expect(within(card()).getByRole("link", { name: "Buy more tokens" })).toHaveAttribute("href", `/balance?workspace=${WORKSPACE}`);
     expect(cost()).toContain("You have 5 GRID for phones, and they are reserved for what runs now or has just ended. What is not used comes back when that is counted.");
     expect(cost()).not.toMatch(/enough for|no tokens for phones left/);
   });

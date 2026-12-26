@@ -7,6 +7,7 @@
 #   vms/<name>   leads to the VM of that name, `home` in it is the guest's home folder
 #   free-gb      the free space; what was fetched takes the GB in its file `taken`
 #   looks        a line for each look at it
+#   loses        what stands between a machine and the Mac then (socket.pl)
 #   <a fault>    makes it fail or hang
 # The VMs and images themselves are where the real tart has them, below TART_HOME.
 here="$(dirname "$0")"
@@ -160,6 +161,7 @@ case "$verb" in
     done ;;
   run)
     if has fail-run; then die "$(cat "$here/fail-run")"; fi
+    if has run-ends; then . "$here/run-ends"; fi
     vm="$tart/vms/${*: -1}"
     [ -e "$vm/config.json" ] || die "no such VM"
     if has fail-image && grep -qxF -- "$(cat "$vm/config.json")" "$here/fail-image"; then die "a broken image"; fi
@@ -182,7 +184,9 @@ case "$verb" in
     shift
     [ -e "$vm/ready" ] || die "Failed to connect to the VM"
     if [ -z "$interactive" ]; then exec < /dev/null; fi
-    env -i HOME="$vm/home" PATH="$vm/home/bin:/usr/bin:/bin" TART_EXEC=$$ "$@" ;;
+    set -- env -i HOME="$vm/home" PATH="$vm/home/bin:/usr/bin:/bin" TART_EXEC=$$ "$@"
+    if has loses; then set -- perl "$here/loses" "$@"; fi
+    "$@" ;;
   stop)
     vm="$tart/vms/$1"
     [ -e "$vm/pid" ] || die "$1 is not running"

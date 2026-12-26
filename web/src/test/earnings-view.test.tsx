@@ -131,6 +131,25 @@ describe("EarningsView", () => {
     expect(screen.getByText(below)).toBeVisible();
   });
 
+  it("shows what went into his balance, and says that the rest goes there too", async () => {
+    earnings.goes_to = "balance";
+    earnings.credited = sum(4, 104);
+    earnings.paying_out = { from: "1000000000", every_seconds: 600 };
+    answers[WALLET] = { network: "devnet", wallet: null };
+    const { container } = render(<EarningsView />);
+    expect(await screen.findByText("104 GRID")).toBeVisible();
+    expect(screen.getByRole("heading", { name: "In your balance" })).toBeVisible();
+    expect(container).toHaveTextContent("What you earn goes into your balance by itself, after a while.");
+    expect(container).toHaveTextContent("If it stays here for more than an hour, we are looking at the Mac it comes from.");
+    expect(container).not.toHaveTextContent(/Connect a wallet below|As soon as you have a wallet|kept for you here/);
+  });
+
+  it("shows no balance of earnings while the server knows none", async () => {
+    render(<EarningsView />);
+    await screen.findByText("15.3 GRID");
+    expect(screen.queryByRole("heading", { name: "In your balance" })).toBeNull();
+  });
+
   it("says nothing about paying out while it does not know", async () => {
     delete answers[EARNINGS];
     const { container } = render(<EarningsView />);
@@ -192,6 +211,9 @@ describe("EarningsView", () => {
         { ...parts({ paid: "2125000000", waiting: "1700000000", waits_until: new Date().toISOString() }), build_id: "p2" },
         { ...parts({ paid: "850000000", in_payout: "1275000000", payable: "1700000000" }), build_id: "p3" },
         { ...parts({ paid: "850000000" }), build_id: "p4" },
+        { ...parts({ paid: "850000000", credited: "1275000000", waiting: "1700000000" }), build_id: "p5" },
+        { ...parts({ credited: "1275000000" }), build_id: "p6" },
+        { ...parts({ state: "credited", credited: "3825000000" }), build_id: "p7" },
       ],
       more: false,
     };
@@ -201,6 +223,9 @@ describe("EarningsView", () => {
     expect(line("p2")).toHaveTextContent(/2\.125 GRID paid, 1\.7 GRID can be paid out from \d{1,2}:\d{2}( [AP]M)?p2$/);
     expect(line("p3")).toHaveTextContent(/0\.85 GRID paid, 1\.275 GRID on its way, 1\.7 GRID can be paid outp3$/);
     expect(line("p4")).toHaveTextContent(/0\.85 GRID paid, 2\.975 GRID held backp4$/);
+    expect(line("p5")).toHaveTextContent(/0\.85 GRID paid, 1\.275 GRID in your balance, 1\.7 GRID can be paid outp5$/);
+    expect(line("p6")).toHaveTextContent(/1\.275 GRID in your balance, 2\.55 GRID held backp6$/);
+    expect(line("p7")).toHaveTextContent(/In your balancep7$/);
     expect(container).not.toHaveTextContent("Being checked");
   });
 

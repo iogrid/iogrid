@@ -182,7 +182,7 @@ describe("the page of a phone", () => {
     const menu = within(screen.getByRole("dialog", { name: "For Ada" }));
     expect(menu.getByTestId("used")).toHaveTextContent("12 minutes so far: 6 GRID. You have 23 GRID for phones, enough for 46 minutes.");
     const buy = menu.getByRole("link", { name: "Buy tokens" });
-    expect(buy).toHaveAttribute("href", `/customer/billing?workspace=${WORKSPACE}`);
+    expect(buy).toHaveAttribute("href", `/balance?workspace=${WORKSPACE}`);
     expect(buy, "the phone stays").toHaveAttribute("target", "_blank");
     // He has bought some in the other tab.
     credit.balance = String(33 * GRID);
@@ -209,7 +209,7 @@ describe("the page of a phone", () => {
     const warning = screen.getByText(/your tokens are nearly used up/).closest("[role=status]")!;
     expect(warning).toHaveTextContent("Buying keeps this phone open.");
     const buy = within(warning.parentElement!).getByRole("link", { name: "Buy tokens" });
-    expect(buy).toHaveAttribute("href", `/customer/billing?workspace=${WORKSPACE}`);
+    expect(buy).toHaveAttribute("href", `/balance?workspace=${WORKSPACE}`);
     expect(buy).toHaveAttribute("target", "_blank");
   });
 
@@ -502,7 +502,7 @@ describe("the page of a phone", () => {
     expect(Socket.all[0]!.sent.at(-1)).toEqual({ t: "end" });
     await say({ t: "demo", ...demo, state: "ended", reason: "ended_by_visitor" });
     expect(screen.getByRole("heading", { name: "Your phone is paused." })).toHaveFocus();
-    expect(screen.getByRole("link", { name: "All my phones" })).toHaveAttribute("href", `/customer/phones?workspace=${WORKSPACE}`);
+    expect(screen.getByRole("link", { name: "All my phones" })).toHaveAttribute("href", `/phones?workspace=${WORKSPACE}`);
     expect(closed).not.toHaveBeenCalled();
     await press("Open again");
     expect(opened()).toBe(2);
@@ -620,7 +620,7 @@ describe("the page of a phone", () => {
     expect(screen.getByRole("heading", { name: title })).toHaveFocus();
     expect(closed, "he has to read it").not.toHaveBeenCalled();
     const link = screen.queryByRole("link", { name: "Buy tokens" });
-    if (buys) expect(link).toHaveAttribute("href", `/customer/billing?workspace=${WORKSPACE}`);
+    if (buys) expect(link).toHaveAttribute("href", `/balance?workspace=${WORKSPACE}`);
     else expect(link).toBeNull();
     // With a missing app it would end the same way again: first he has to do something on its card.
     if (reason === "app_gone") expect(screen.queryByRole("button", { name: "Open again" })).toBeNull();

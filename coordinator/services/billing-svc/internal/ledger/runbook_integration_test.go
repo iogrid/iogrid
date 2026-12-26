@@ -146,6 +146,44 @@ func TestTheRunbookTellsAFalseAlarm(t *testing.T) {
 	books()
 }
 
+// Whoever connects a wallet while an older billing-svc runs is paid to it and leaves no choice. The
+// runbook writes it before the newer one comes back; this runs those very lines.
+func TestTheRunbookWritesTheChoice(t *testing.T) {
+	text, err := os.ReadFile("../../../../../docs/RUNBOOKS.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, part, _ := strings.Cut(string(text), "\n### 10.8 Earnings go into the balance\n")
+	_, part, _ = strings.Cut(part, "```sql\n")
+	lines, _, _ := strings.Cut(part, "```")
+	if strings.Count(lines, "'<since>'") != 1 {
+		t.Fatalf("section 10.8 of the runbook has other lines:\n%s", lines)
+	}
+
+	// A wallet through Ping leaves no choice, as every wallet did with the version before.
+	l := connecting(t)
+	before, during, chose := uuid.New(), uuid.New(), uuid.New()
+	l.connects(t, before, newWallet())
+	var since string
+	if err := l.pool.QueryRow(t.Context(), `SELECT clock_timestamp()::text`).Scan(&since); err != nil {
+		t.Fatal(err)
+	}
+	l.connects(t, during, newWallet())
+	l.connects(t, chose, newWallet())
+	l.chooses(t, chose, ToBalance)
+	for range 2 {
+		l.exec(t, strings.Replace(lines, "<since>", since, 1))
+	}
+	for owner, want := range map[uuid.UUID]string{before: ToBalance, during: ToWallet, chose: ToBalance} {
+		if to, _, err := l.GoesTo(t.Context(), owner); err != nil || to != want {
+			t.Errorf("the earnings go to %q, %v; want %q", to, err, want)
+		}
+	}
+	if n := l.count(t, `earning_choice`); n != 2 {
+		t.Errorf("%d choices, want 2", n)
+	}
+}
+
 // After a restore the chain knows of payouts that the books have lost. The runbook says how a
 // person enters them; this runs those very lines, because nobody tries them before that day.
 func TestTheRunbookEntersLostPayouts(t *testing.T) {

@@ -60,7 +60,7 @@ describe("WalletsView", () => {
     await waitFor(() => screen.getByTestId("wallets-empty"));
     expect(screen.getByRole("link", { name: "The wallet for your earnings" })).toHaveAttribute(
       "href",
-      "/provider/earnings#wallet",
+      "/balance/earned#wallet",
     );
     expect(container).not.toHaveTextContent(/TGE|not open|balance/i);
   });

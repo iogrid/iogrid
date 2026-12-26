@@ -215,6 +215,9 @@ export async function startInstallation(administrators: string[]) {
         IOGRID_PAYOUTS: "devnet", // approved here; no payout-svc runs, so a test says what the chain did
         IOGRID_WALLET_WAIT: "1s",
         IOGRID_SEND_AGE: "1s",
+        IDENTITY_SVC_URL: at("identity-svc"),
+        PROVIDERS_SVC_URL: at("providers-svc"),
+        IOGRID_EARNING_AGE: "1s",
       }),
       workloads: service("workloads-svc", {
         DATABASE_URL: db("workloads"),

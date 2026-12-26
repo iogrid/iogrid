@@ -41,7 +41,7 @@ const ask = async (path: string, cookie?: string) => {
 
 describe("the middleware", () => {
   // Such an answer may arrive after the one to a sign-out.
-  it.each(["/customer", "/account", "/account/wallets"])(
+  it.each(["/home", "/account", "/balance/wallets"])(
     "lets a signed-in person see %s and gives no new session",
     async (path) => {
       expect(await ask(path, await session("identity-svc"))).toEqual({
@@ -58,9 +58,9 @@ describe("the middleware", () => {
     ["a cookie that is no session", async () => "x"],
   ])("sends a person with %s to the sign-in", async (_name, cookie) => {
     vi.spyOn(console, "error").mockImplementation(() => {});
-    expect(await ask("/customer", await cookie())).toEqual({
+    expect(await ask("/home", await cookie())).toEqual({
       passes: false,
-      leadsTo: "http://localhost:3000/account?callbackUrl=%2Fcustomer",
+      leadsTo: "http://localhost:3000/account?callbackUrl=%2Fhome",
       cookies: [],
     });
   });
@@ -70,7 +70,7 @@ describe("the middleware of a closed website", () => {
   beforeEach(() => vi.stubEnv("IOGRID_PRIVATE_BETA", "true"));
   afterEach(() => vi.unstubAllEnvs());
 
-  it.each(["/customer", "/provider/earnings", "/onboard", "/account/wallets", "/welcome", "/vpn/upgrade", `/phone/${"a".repeat(32)}`])(
+  it.each(["/home", "/macs", "/macs/new", "/phones", "/balance/earned", "/builds", "/you", `/phone/${"a".repeat(32)}`])(
     "sends a person without a session from %s to the page about the beta, and keeps the way back",
     async (path) => {
       expect((await ask(`${path}?a=1`)).leadsTo).toBe(
@@ -84,27 +84,27 @@ describe("the middleware of a closed website", () => {
   });
 
   it("lets a person with a session go on, for the page to ask whether she is still invited", async () => {
-    expect((await ask("/customer", await session("identity-svc"))).passes).toBe(true);
+    expect((await ask("/home", await session("identity-svc"))).passes).toBe(true);
   });
 
   it.each([["", false], ["false", false], ["true", true], ["1", true], ["True", true]])(
     "is closed or open by the setting: %j",
     async (value, closed) => {
       vi.stubEnv("IOGRID_PRIVATE_BETA", value);
-      expect((await ask("/customer")).leadsTo).toContain(closed ? "/beta" : "/account");
+      expect((await ask("/home")).leadsTo).toContain(closed ? "/beta" : "/account");
     },
   );
 });
 
 describe("the way back from a payment", () => {
-  const BACK = "/customer/billing?workspace=w&topup=0f0f0f0f-0000-4000-8000-000000000001";
+  const BACK = "/balance?workspace=w&topup=0f0f0f0f-0000-4000-8000-000000000001";
   afterEach(() => vi.unstubAllEnvs());
 
   it.each(["true", "false"])("leads to the page about the payment without a session (closed: %s)", async (closed) => {
     vi.stubEnv("IOGRID_PRIVATE_BETA", closed);
     expect((await ask(BACK)).leadsTo).toBe(`http://localhost:3000/payment?callbackUrl=${encodeURIComponent(BACK)}`);
     expect((await ask(BACK, await session("identity-svc"))).passes).toBe(true);
-    expect((await ask("/customer/billing?workspace=w")).leadsTo).toContain(closed === "true" ? "/beta?" : "/account?");
+    expect((await ask("/balance?workspace=w")).leadsTo).toContain(closed === "true" ? "/beta?" : "/account?");
   });
 });
 
@@ -214,10 +214,10 @@ describe("the page of an install link", () => {
 
   it("is open while the rest of the website is closed", async () => {
     vi.stubEnv("IOGRID_PRIVATE_BETA", "true");
-    const [link, closed] = [await get("/install/b"), await get("/customer")];
+    const [link, closed] = [await get("/install/b"), await get("/home")];
     vi.unstubAllEnvs();
     expect([link.status, link.headers.get("location")]).toEqual([200, null]);
-    expect(closed.headers.get("location")).toBe("http://localhost:3000/beta?callbackUrl=%2Fcustomer");
+    expect(closed.headers.get("location")).toBe("http://localhost:3000/beta?callbackUrl=%2Fhome");
   });
 
   it("is one that Next.js brings here", () => {

@@ -42,7 +42,7 @@ export const startStage = (settings: Record<string, string> = {}, inner = true) 
 export const startPhones = (around: Around, settings: Record<string, string> = {}) => onFreePorts(() => begin(settings, true, around));
 
 /** This website as in its image. It takes `outside` for the address of the two services. */
-function website(port: number, tmp: string, outside: string) {
+function website(port: number, tmp: string, outside: string, settings: Record<string, string> = {}) {
   const { site: cwd, args } = layOut(path.join(root, "web"), path.join(tmp, "web"));
   return new Service("web", port, { file: process.execPath, args, cwd }, {
     PORT: String(port),
@@ -52,15 +52,16 @@ function website(port: number, tmp: string, outside: string) {
     AUTH_SECRET: (process.env.AUTH_SECRET ??= randomBytes(24).toString("hex")), // a test that signs somebody in needs it too
     DATABASE_URL: "postgres://nobody@127.0.0.1:9/none", // a page of a signed-in person needs the settings, and here never the database
     IOGRID_BUILD_URL: outside,
+    ...settings,
   }, "/healthz");
 }
 
 /** Only the website, for a test that stands in for all the rest. It needs `pnpm build`, and nothing else. */
-export const startWebsite = (outside: string) =>
+export const startWebsite = (outside: string, settings: Record<string, string> = {}) =>
   onFreePorts(async () => {
     const tmp = mkdtempSync(path.join(tmpdir(), "demo-"));
     const port = await freePort();
-    const web = website(port, tmp, outside);
+    const web = website(port, tmp, outside, settings);
     const stop = async () => {
       await web.stop();
       rmSync(tmp, { recursive: true, force: true });

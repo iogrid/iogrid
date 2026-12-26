@@ -174,7 +174,7 @@ async function customer(browser: Browser, on: keyof typeof DEVICES, tokens = 100
     device.meet(socket);
   });
   const page = await context.newPage();
-  await page.goto(`${web.site}/customer/phones`);
+  await page.goto(`${web.site}/phones`);
   return {
     context,
     page,
@@ -253,7 +253,7 @@ for (const on of ["computer", "mobile", "iphone"] as const) {
     if (on === "computer") {
       his.credit.balance = his.credit.available = grid(14.5);
       await expect(card(page)).toContainText("Running for 2 minutes");
-      await expect(card(page).getByRole("link", { name: "Buy tokens" })).toHaveAttribute("href", `/customer/billing?workspace=${WORKSPACE}`);
+      await expect(card(page).getByRole("link", { name: "Buy tokens" })).toHaveAttribute("href", `/balance?workspace=${WORKSPACE}`);
       await keep(page, `${on}-6-runs`);
       const [closed] = await Promise.all([its.waitForEvent("close"), card(page).getByRole("button", { name: "Pause" }).click()]);
       expect(closed).toBe(its);
@@ -361,7 +361,7 @@ for (const on of ["computer", "mobile"] as const) {
     await keep(its, `${on}-15-warning`);
     // Billing opens beside the phone, and that stays.
     const [billing] = await Promise.all([his.context.waitForEvent("page"), its.getByRole("link", { name: "Buy tokens" }).filter({ visible: true }).click()]);
-    await expect(billing).toHaveURL(new RegExp(`/customer/billing\\?workspace=${WORKSPACE}$`));
+    await expect(billing).toHaveURL(new RegExp(`/balance\\?workspace=${WORKSPACE}$`));
     await billing.close();
     await expect(glass(its)).toBeVisible();
 
@@ -372,7 +372,7 @@ for (const on of ["computer", "mobile"] as const) {
     await its.keyboard.press("Escape");
 
     const list = on === "computer" ? page : await his.context.newPage();
-    await list.goto(`${web.site}/customer/phones`);
+    await list.goto(`${web.site}/phones`);
     await expect(list.getByText(/^Two phones are open/)).toContainText("together 1 GRID a minute. You have 6.5 GRID for phones, enough for 6 minutes.");
     await expect(list.getByText(/enough for/)).toHaveCount(1);
     await accessible(list, "two open phones");
@@ -467,7 +467,7 @@ for (const [on, kind] of [["computer", "ios"], ["mobile", "android"], ["iphone",
 
     // While it is open, on the page with all phones.
     const list = on === "computer" ? page : await his.context.newPage();
-    if (on !== "computer") await list.goto(`${web.site}/customer/phones`);
+    if (on !== "computer") await list.goto(`${web.site}/phones`);
     await hers(list).getByRole("button", { name: "Add an app" }).click();
     await expect(hers(list)).toContainText("Your phone is open. The app is there the next time you open it.");
     await field(list).setInputFiles(app(1, kind === "ios" ? "Books.zip" : "Books.apk"));
@@ -515,7 +515,7 @@ test("without tokens the button leads to buying; rename, delete and bring back",
     his.phones.push({ id: id(1), name: "Corner shop", app: "Corner shop", platform: "android", stays: true, state: "paused", last: { at: "2026-12-26T00:00:00Z", reason: "no_credit" } });
     his.phones.push({ id: id(2), name: "Second", app: "Corner shop", platform: "android", stays: true, state: "paused" });
     await page.reload();
-    await expect(card(page).getByRole("link", { name: "Buy tokens to open it" })).toHaveAttribute("href", `/customer/billing?workspace=${WORKSPACE}`);
+    await expect(card(page).getByRole("link", { name: "Buy tokens to open it" })).toHaveAttribute("href", `/balance?workspace=${WORKSPACE}`);
     await expect(card(page).getByRole("status")).toHaveText("Paused. Your tokens are used up.");
     await accessible(page, "without tokens");
     await keep(page, `${on}-10-no-tokens`);

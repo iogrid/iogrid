@@ -49,7 +49,8 @@ import {
 vi.mock("next/font/local", () => ({ default: () => ({ variable: "" }) }));
 vi.mock("next/headers", () => ({ cookies: async () => ({ getAll: () => [] }), headers: async () => new Headers() }));
 vi.stubGlobal("matchMedia", () => ({ matches: false }));
-vi.mock("@/lib/auth", () => ({ auth: async () => null }));
+const who = vi.hoisted(() => ({ user: null as { id: string; email: string } | null }));
+vi.mock("@/lib/auth", () => ({ auth: async () => (who.user ? { user: who.user } : null) }));
 vi.mock("@/lib/solana/provider", () => ({
   SolanaWalletProvider: ({ children }: { children: React.ReactNode }) => children,
 }));
@@ -352,9 +353,10 @@ const under = (route: string, areas: string[]) =>
   areas.some((a) => route === a || route.startsWith(`${a}/`));
 
 /** Adding a machine is no order; everything else behind the sign-in is one. */
-const PROVIDER_AREAS = ["/provider", "/onboard"];
+const PROVIDER_AREAS = ["/macs", "/provider", "/onboard"];
 const ORDER_AREAS = [
   "/vpn/upgrade",
+  "/customer",
   ...([robots().rules].flat()[0].disallow as string[]).filter(
     (area) => !PROVIDER_AREAS.includes(area),
   ),
@@ -381,11 +383,11 @@ const isMyPhones = (href: string, text: string, about: Key[]) =>
 const SRC = path.resolve(__dirname, "..");
 const APP = path.join(SRC, "app");
 
-/** An area behind the sign-in is a folder whose layout is the app shell. */
+/** An area behind the sign-in is a folder whose layout has the frame of whoever is signed in. */
 function isBehindSignIn(dir: string): boolean {
   for (let d = dir; d !== APP; d = path.dirname(d)) {
     const layout = path.join(d, "layout.tsx");
-    if (fs.existsSync(layout) && /\bAppShell\b/.test(fs.readFileSync(layout, "utf8"))) {
+    if (fs.existsSync(layout) && /<Frame\b/.test(fs.readFileSync(layout, "utf8"))) {
       return true;
     }
   }
@@ -405,7 +407,7 @@ const PAGES = files(APP, /(?:^|\/)page\.[jt]sx?$/).map(({ name, file }) => ({
 const PUBLIC = PAGES.filter(({ file }) => !isBehindSignIn(path.dirname(file)));
 /** What a provider sees after signing in, before the numbers arrive. */
 const SIGNED_IN = PAGES.filter(
-  (p) => !PUBLIC.includes(p) && /^\/(?:provider|account)\b/.test(p.route),
+  (p) => !PUBLIC.includes(p) && /^\/(?:macs|balance\/|you)\b/.test(p.route),
 );
 
 const parse = (html: string) =>
@@ -430,6 +432,7 @@ const markdown = (text: string) =>
   );
 
 async function render(file: string, route: string): Promise<Element[]> {
+  who.user = isBehindSignIn(path.dirname(file)) ? { id: "11111111-1111-4111-8111-111111111111", email: "person@example.com" } : null;
   const mod = await import(file);
   const params = Object.fromEntries(
     [...route.matchAll(/\[(\w+)\]/g)].map((m) => [m[1], "x"]),
@@ -558,7 +561,7 @@ describe("work that cannot be ordered is not sold", () => {
 
   it("finds the pages", () => {
     expect(SIGNED_IN.map((p) => p.route)).toEqual(
-      expect.arrayContaining(["/provider", "/provider/earnings", "/account/wallets"]),
+      expect.arrayContaining(["/macs", "/balance/earned", "/balance/wallets", "/you"]),
     );
     expect(PUBLIC.map((p) => p.route)).toEqual(
       expect.arrayContaining(["/", ...KEYS.map((k) => product(k).page)]),
@@ -610,7 +613,7 @@ describe("the rules themselves", () => {
     "<p>Traffic by the byte: $0.40 per GB.</p>",
     "<h3>Residential proxy (not open yet)</h3><p>Get a key today.</p>",
     "<h3>Residential proxy (not open yet)</h3><p>10% discount from $500 a month.</p>",
-    "<h3>Residential proxy (not open yet)</h3><a href='/customer/phones'>I have an invitation</a>",
+    "<h3>Residential proxy (not open yet)</h3><a href='/phones'>I have an invitation</a>",
     "<h3>Residential proxy (not open yet)</h3><pre>curl -x proxy.example:443</pre>",
     // Protections that nobody has built.
     "<p>Every image is cosign-signed at push time.</p>",
@@ -634,7 +637,7 @@ describe("the rules themselves", () => {
     `<h3>Phones in the browser (by invitation)</h3><p>${PRODUCTS.phones.price}.</p>`,
     `<p>By invitation, a phone in the browser costs ${PRODUCTS.phones.price}.</p>`,
     "<p>An iOS build, by invitation, costs 0.5 GRID per started minute.</p>",
-    "<h3>Phones in the browser (by invitation)</h3><a href='/customer/phones'>I have an invitation</a>",
+    "<h3>Phones in the browser (by invitation)</h3><a href='/phones'>I have an invitation</a>",
     "<h3>iOS builds</h3><p>By invitation</p><p>0.5 GRID per started minute</p>",
     "<h3>iOS builds, by invitation</h3><p>1 GRID costs 0.08 US dollars.</p>",
     "<p>0.425 GRID for each minute of an iOS build, by invitation.</p>",

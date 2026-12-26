@@ -250,7 +250,7 @@ describe("a Ping wallet on the page Wallet", () => {
     await press("Connect my Ping wallet");
     expect(screen.getByRole("alert")).toHaveTextContent("Sign in again first.");
     await press("Sign in again");
-    expect(signOut).toHaveBeenCalledWith({ callbackUrl: "/account?callbackUrl=%2Fcustomer%2Fbilling" });
+    expect(signOut).toHaveBeenCalledWith({ callbackUrl: "/account?callbackUrl=%2Fbalance" });
   });
 
   it("says when there is no answer, and goes on", async () => {

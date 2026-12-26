@@ -65,7 +65,7 @@ const lacking = (p: ProviderRef, needs: string) =>
 function small(p: ProviderRef): Omit<MachineNow, "can"> | undefined {
   const host = p.hostInfo;
   const { memory, macos } = MAC_NEEDS;
-  const it = { label: "Connected", tone: "neutral" } as const;
+  const it = { state: "small", label: "Connected", tone: "neutral" } as const;
   if (host?.architecture === "ARCHITECTURE_AMD64") {
     return { ...it, why: lacking(p, "an Apple chip, and this Mac has none"), other: true };
   }
@@ -81,6 +81,7 @@ function small(p: ProviderRef): Omit<MachineNow, "can"> | undefined {
   if (version < macos) {
     return {
       ...it,
+      state: "off",
       why: lacking(p, `macOS ${macos} or newer, and this Mac has ${version}`),
       next: "To let it build apps: update macOS, then run this on the Mac:",
       switchOn: true,
@@ -92,7 +93,14 @@ function small(p: ProviderRef): Omit<MachineNow, "can"> | undefined {
 export const traffic = (state?: GetCurrentStateResponse | null) =>
   Number(state?.usage?.bandwidthUsedBytesThisMonth ?? 0);
 
+/**
+ * The same in one word, for the places that show it in a few: the bar, Home and the list.
+ * "off": the work that is paid is switched off on it. "starts": it has not said enough yet.
+ */
+export type MacState = "refused" | "silent" | "paused" | "starts" | "prepares" | "checked" | "waits" | "small" | "off";
+
 export interface MachineNow {
+  state: MacState;
   label: string;
   tone: "good" | "waits" | "bad" | "neutral";
   /** It does not report: switched off, asleep, offline or gone. */
@@ -110,6 +118,9 @@ export interface MachineNow {
   /** The next step is to run the installer with a yes to builds. */
   switchOn?: boolean;
 }
+
+/** What a Mac says when it takes nothing new because of a new version (renewal.rs). */
+export const UPDATES = "it updates itself when the last customer has ended";
 
 const NOT_PAID = "internet traffic, which is not paid yet";
 
@@ -130,6 +141,7 @@ export function machineNow(
 ): MachineNow {
   if (isStopped(p)) {
     return {
+      state: "refused",
       label: "Stopped by iogrid",
       tone: "bad",
       why: "It gets no orders. Please write to support@iogrid.org.",
@@ -138,6 +150,7 @@ export function machineNow(
   const heard = protoTimestampToMillis(p.lastSeenAt);
   if (heard === null || nowMs - heard > SILENT_MS) {
     return {
+      state: "silent",
       label: heard === null ? "Not seen yet" : `Off or offline since ${formatSince(heard, nowMs)}`,
       tone: "neutral",
       off: true,
@@ -149,6 +162,7 @@ export function machineNow(
   }
   if (state && (schedulerStateShortName(state.state) ?? "UNSPECIFIED") === "UNSPECIFIED") {
     return {
+      state: "paused",
       label: "Paused",
       tone: "waits",
       why: "It was paused on the machine itself. To go on, run there: iogridd resume",
@@ -157,6 +171,7 @@ export function machineNow(
   // One that has reported in and can do nothing has nothing switched on.
   if (!p.capabilities?.supportedWorkloadTypes?.length && !p.hostInfo?.daemonVersion) {
     return {
+      state: "starts",
       label: "Connected",
       tone: "neutral",
       why: "The program on it has not said yet what it can do. That takes about a minute.",
@@ -171,6 +186,7 @@ export function machineNow(
     const can = `Customers can use it for ${work}${lends ? `, and for ${NOT_PAID}` : ""}.`;
     if (says === undefined) {
       return {
+        state: "starts",
         label: "Online",
         tone: "good",
         can,
@@ -180,6 +196,7 @@ export function machineNow(
     }
     if (says === null) {
       return {
+        state: "starts",
         label: "Online, takes no orders yet",
         tone: "waits",
         why: "It has not asked for work in the last minutes. After a start that takes about a minute.",
@@ -188,19 +205,29 @@ export function machineNow(
     }
     if (says.renews) {
       return {
+        state: "starts",
         label: "Takes over your change",
         tone: "waits",
         why: "The last build there goes to its end, and open phones are saved. Until then it gets nothing new.",
         next: "Then the program starts again with what you have chosen.",
       };
     }
+    if (says.cannot_build === UPDATES) {
+      return {
+        state: "starts",
+        label: "Updates itself",
+        tone: "waits",
+        why: "What runs there goes to its end. Until then it gets nothing new.",
+      };
+    }
     const space = tooLittle(says.cannot_build);
     if (space) {
-      return { label: "Needs more room", tone: "waits", why: makeRoom(space), next: COUNTS_DOWN };
+      return { state: "refused", label: "Needs more room", tone: "waits", why: makeRoom(space), next: COUNTS_DOWN };
     }
     const preparing = /^preparing: (.*)/s.exec(says.cannot_build)?.[1];
     if (preparing) {
       return {
+        state: "prepares",
         label: "Prepares itself",
         tone: "waits",
         why: "It gets ready for its first orders by itself. That takes an hour or more. Leave it switched on and awake.",
@@ -209,6 +236,7 @@ export function machineNow(
     }
     if (says.cannot_build) {
       return {
+        state: says.cannot_build.startsWith("you have paused") ? "paused" : "refused",
         label: "Cannot take orders",
         tone: "bad",
         why: `What it says: ${says.cannot_build}`,
@@ -219,6 +247,7 @@ export function machineNow(
     const waits = tooLittle(says.cannot_fetch);
     if (waits) {
       return {
+        state: checked ? "waits" : "checked",
         label: checked ? "Ready for Android" : "Ready for public builds",
         tone: checked ? "good" : "waits",
         ready: checked,
@@ -227,6 +256,7 @@ export function machineNow(
       };
     }
     return {
+      state: checked ? "waits" : "checked",
       label: checked ? "Ready for orders" : "Ready for public builds",
       tone: checked ? "good" : "waits",
       ready: checked,
@@ -240,6 +270,7 @@ export function machineNow(
   const can = lends ? `Customers can use it for ${NOT_PAID}.` : undefined;
   if (!isMac(p)) {
     return {
+      state: "small",
       label: "Connected",
       tone: "neutral",
       can,
@@ -250,6 +281,7 @@ export function machineNow(
   const tooLittleOfAMac = small(p);
   if (tooLittleOfAMac) return { can, ...tooLittleOfAMac };
   return {
+    state: "off",
     label: lends ? "Online, earns nothing" : "Takes no orders",
     can: can ?? "Customers cannot use it: nothing is switched on.",
     tone: "waits",

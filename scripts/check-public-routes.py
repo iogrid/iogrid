@@ -73,6 +73,7 @@ PUBLISHED = {
         "/api/v1/providers/pair",
         "/api/v1/providers/address",
         "/api/v1/providers/{id}/capabilities",
+        "/api/v1/providers/{id}/program",
         "/iogrid.providers.v1.SchedulingService/StreamHeartbeats",
     ],
     (API, "workloads-svc"): [

@@ -67,6 +67,8 @@ type Connection struct {
 	leaving chan struct{}
 	// dropped is closed by Drop.
 	dropped chan struct{}
+	// NothingNew: the machine is not a candidate, see Allowed. Under the lock once it is registered.
+	NothingNew bool
 }
 
 // Assignment is what we push down the stream. The dispatcher.D registers
@@ -394,7 +396,9 @@ func (d *D) SnapshotAll() []scheduler.ProviderSnapshot {
 	defer d.mu.RUnlock()
 	out := make([]scheduler.ProviderSnapshot, 0, len(d.connections))
 	for _, c := range d.connections {
-		out = append(out, c.Snapshot)
+		if !c.NothingNew {
+			out = append(out, c.Snapshot)
+		}
 	}
 	return out
 }

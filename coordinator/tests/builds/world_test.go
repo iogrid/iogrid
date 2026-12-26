@@ -148,7 +148,8 @@ func newWorld(t *testing.T) *world {
 		// No address, so it keeps its sign-ins in memory. For one that does not answer it would wait 30 s.
 		"GOOGLE_CLIENT_ID=test", "GOOGLE_CLIENT_SECRET=test", "REDIS_URL=none",
 	}, common...)
-	w.providers.env, w.billing.env = common, common
+	w.billing.env = common
+	w.providers.env = append([]string{"PROGRAM_RELEASES=" + releases(t)}, common...)
 	w.workloads.env = append([]string{
 		"PROVIDERS_SVC_URL=" + w.providers.url(), "BUILD_GATEWAY_INTERNAL_URL=" + w.gateway.url(), "FORWARDER_LISTEN_ADDR=127.0.0.1:0",
 		"WORKLOADS_SVC_BUILDS_PER_MAC=2",

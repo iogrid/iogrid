@@ -4,7 +4,8 @@
 // Mac is connected with an account, and opens the page that does it, today or next week: each
 // time with a new secret of the service (docs/adr/0011). It shows whose the Mac is and what it
 // does for others, and says when that is not what the person has seen here the last time:
-// another program in his account can have changed it. "Quit" asks the service to stop and
+// another program in his account can have changed it. When there is a new version of iogrid, it
+// says so and lets him take it (docs/adr/0012). "Quit" asks the service to stop and
 // then ends this app. launchd starts the app again at the next login, and the service when the
 // Mac starts.
 //
@@ -37,9 +38,11 @@ final class IogriddStatusbarAppDelegate: NSObject, NSApplicationDelegate, NSMenu
     private var accountItem: NSMenuItem!
     private var servicesItem: NSMenuItem!
     private var pageItem: NSMenuItem!
+    private var updateItem: NSMenuItem!
     private var connection = Connection.unknown
     /// The account and what is on, as `IogriddIPC.Reply.machine`. Empty: this Mac is not connected.
     private var machine: [String]?
+    private var update: IogriddIPC.Update?
     /// What of that the person has seen in this menu.
     private var seen: [String]? {
         get { UserDefaults.standard.stringArray(forKey: "seen") }
@@ -90,6 +93,10 @@ final class IogriddStatusbarAppDelegate: NSObject, NSApplicationDelegate, NSMenu
         pageItem = NSMenuItem(title: "", action: #selector(openPage(_:)), keyEquivalent: "")
         pageItem.target = self
         menu.addItem(pageItem)
+
+        updateItem = NSMenuItem(title: "", action: #selector(takeUpdate(_:)), keyEquivalent: "")
+        updateItem.target = self
+        menu.addItem(updateItem)
 
         let openItem = NSMenuItem(
             title: "Open iogrid.org",
@@ -144,7 +151,15 @@ final class IogriddStatusbarAppDelegate: NSObject, NSApplicationDelegate, NSMenu
         let changed = machine != nil && seen != nil && machine != seen
         changedItem?.isHidden = !changed
 
-        var beside = changed ? "Changed" : ""
+        updateItem?.isHidden = update == nil
+        if let update = update {
+            let words = update.words.count > 90 ? update.words.prefix(88) + "…" : update.words[...]
+            updateItem?.title = update.can ? "Update iogrid to \(update.version) now" : String(words)
+            updateItem?.toolTip = update.words
+            updateItem?.isEnabled = update.can
+        }
+
+        var beside = changed ? "Changed" : update?.can == true ? "Update" : ""
         if case .missing = connection { beside = "Connect" }
         if let button = statusItem?.button {
             button.title = button.image == nil && beside.isEmpty ? "io" : beside
@@ -156,18 +171,21 @@ final class IogriddStatusbarAppDelegate: NSObject, NSApplicationDelegate, NSMenu
         service.async { [weak self] in
             var now = Connection.stopped
             var machine: [String]?
+            var update: IogriddIPC.Update?
             if case .success(let reply) = IogriddIPC.ask("status") {
                 // The exit codes of `iogridd status`.
+                update = reply.update
                 switch reply.code {
                 case 0: (now, machine) = (.there, reply.machine)
                 case 4: (now, machine) = (.missing, [])
                 default: break
                 }
             }
-            DispatchQueue.main.async { [now, machine] in
+            DispatchQueue.main.async { [now, machine, update] in
                 guard let self = self else { return }
                 self.connection = now
                 self.machine = machine
+                self.update = update
                 // The first time there is nothing to compare it with.
                 if self.seen == nil { self.seen = machine }
                 self.show()
@@ -198,19 +216,32 @@ final class IogriddStatusbarAppDelegate: NSObject, NSApplicationDelegate, NSMenu
                     {
                         NSWorkspace.shared.open(address)
                     } else {
-                        Self.say("iogridd did not answer with a page of iogrid.org.")
+                        Self.say("The page does not open", "iogridd did not answer with a page of iogrid.org.")
                     }
                 case .failure(let why):
-                    Self.say("\(why)")
+                    Self.say("The page does not open", "\(why)")
                 }
             }
         }
     }
 
-    private static func say(_ why: String) {
+    @objc private func takeUpdate(_ sender: Any?) {
+        service.async { [weak self] in
+            let answer = IogriddIPC.ask("update")
+            DispatchQueue.main.async {
+                switch answer {
+                case .success(let reply): Self.say("Update iogrid", reply.said.joined(separator: "\n"))
+                case .failure(let why): Self.say("iogrid does not update", "\(why)")
+                }
+                self?.look()
+            }
+        }
+    }
+
+    private static func say(_ what: String, _ more: String) {
         let alert = NSAlert()
-        alert.messageText = "The page does not open"
-        alert.informativeText = why
+        alert.messageText = what
+        alert.informativeText = more
         NSApp.activate(ignoringOtherApps: true)
         alert.runModal()
     }

@@ -612,7 +612,7 @@ kubectl -n iogrid patch deploy/web --patch-file /dev/shm/sign-in.yaml && kubectl
 
 - **Who somebody is.** The number that Google or Apple has for the person (`sub`), not the address, which may change. Somebody new with an address that Google or Apple calls verified gets the user who has already proven that address here. A second account of the same provider with an address of the first is refused: the page says to use another way.
 - **Which accounts at Google.** Those whose mailbox Google runs: gmail.com, googlemail.com, or a company's (`hd` in the token). Of any other address Google knows who had it on the day the account was made, so the page asks that person to sign in with a mail ([ADR 0010](adr/0010-invited-only.md#whose-address-it-is-at-google-and-apple)).
-- **An account that somebody removes** on `/account/identifiers` stays removed: the next sign-in with it is refused, on the website and in the iPhone app. He cannot take that back himself. When he asks for it, in the database `identity`: `DELETE FROM removed_sign_ins WHERE user_id = '…'`, and then he signs in with it once.
+- **An account that somebody removes** on `/you` stays removed: the next sign-in with it is refused, on the website and in the iPhone app. He cannot take that back himself. When he asks for it, in the database `identity`: `DELETE FROM removed_sign_ins WHERE user_id = '…'`, and then he signs in with it once.
 - **The wallet for the earnings** can be changed in the first five minutes after a sign-in with a code or a link, not after one with Google or Apple. The page says so and offers it.
 - **Closed website.** Only an [invited](#closed-website) address signs in, also here.
 - **"Hide My Email".** Apple then gives us an address at `privaterelay.appleid.com`. While ioGrid is closed the page asks for the invited address instead. When it is open such a person has an account, but our mails reach nobody there until the address that we send from is registered: Apple Developer, Services, Sign in with Apple for Email Communication.
@@ -1060,7 +1060,7 @@ preview() {   # <manifest> [--back]: the patch, and what it would change here. N
 m=infra/k8s/base/build-gateway/deployment.yaml
 preview $m     # the difference: the volume, its mount and the number `generation`, and nothing else
 kubectl patch -f $m --patch-file /dev/shm/patch.yaml && kubectl rollout status -f $m --timeout=3m
-# then so for workloads-svc, gateway-bff and admin
+# then so for workloads-svc, gateway-bff, billing-svc and admin
 
 # The report. It had the account of antiabuse-svc, so its own one comes first. The difference shows `serviceAccountName` and
 # `automountServiceAccountToken` too. There is no rollout: its next run has it. Do it before that one, or it counts as `missing`.
@@ -1077,7 +1077,7 @@ kubectl -n iogrid get deployment,statefulset,daemonset,job,cronjob,pod,serviceac
 python3 scripts/check-workload-identity.py /dev/shm/pods.yaml     # 0 wrong
 ```
 
-When the difference of one of the four shows a service account too, its pods run under another one now. To keep that one, take the two lines about it out of `/dev/shm/patch.yaml` and name it in `IOGRID_WORKLOAD_ACCOUNTS` of the receivers (section 5). Else the one of the manifest must be there first. Who applies a whole overlay instead writes into it first what runs here, until `kubectl diff` shows only what `preview` shows.
+When the difference of one of the five shows a service account too, its pods run under another one now. To keep that one, take the two lines about it out of `/dev/shm/patch.yaml` and name it in `IOGRID_WORKLOAD_ACCOUNTS` of the receivers (section 5). Else the one of the manifest must be there first. Who applies a whole overlay instead writes into it first what runs here, until `kubectl diff` shows only what `preview` shows.
 
 `web`, and whatever else is applied from another repository, needs it there: `serviceAccountName`, the volume `workload` and its mount, as in `infra/k8s/base/web/deployment.yaml`. Applied by hand here, that repository takes it back.
 
@@ -1092,10 +1092,11 @@ The count lives in the pod. After a rollout of one of the five receivers it says
 
 | Caller and receiver | One call on purpose |
 |---|---|
-| `web` to `identity-svc` and `gateway-bff`; `gateway-bff` to `identity-svc` | Sign in at the website and open `/account/identifiers` |
+| `web` to `identity-svc` and `gateway-bff`; `gateway-bff` to `identity-svc` | Sign in at the website and open `/you` |
 | `admin` to `identity-svc` | Ask for a sign-in link at `admin`, for any address |
 | `admin` to `gateway-bff`; `gateway-bff` to `billing-svc` | Open `/credit` in `admin`. Refunds, grants, a freeze and the keys of customers go the same way with the same token |
 | `build-gateway` to `workloads-svc` and back; `build-gateway` to `billing-svc` | One iOS build. The last call reserves its credit, so without it there is no order |
+| `billing-svc` to `identity-svc` | An earning that becomes payable: it goes into the balance within a minute (section 10.8), and for that `billing-svc` asks for the owner's workspace |
 | `gateway-bff` to `build-gateway` | `GET /api/v1/customer/builds/<id>/install-links?workspace_id=<uuid>` with the login of a person who may see this workspace. It makes no link |
 | the report to `gateway-bff` | `kubectl -n iogrid create job report-once --from=cronjob/antiabuse-svc-transparency-report`. By itself it runs once a quarter. It publishes the report of the last full quarter, as that run does |
 
@@ -1401,7 +1402,7 @@ UPDATE build_gateway_demo_links SET ended_at = NULL, ended_why = '', failed_star
  WHERE ended_why = 'app_does_not_start' AND ended_at > now() - interval '1 day' AND expires_at > now();
 ```
 
-**"My phones"** (`/customer/phones`, [ADR 0008](./adr/0008-phones-that-stay.md)) is on wherever demos are, and off with them. It needs four things more:
+**"My phones"** (`/phones`, [ADR 0008](./adr/0008-phones-that-stay.md)) is on wherever demos are, and off with them. It needs four things more:
 
 1. The edge leads `PUT https://build.iogrid.org/v1/phones/apps/<32 characters>` to `build-gateway`: a customer's browser sends its app there, past the website. The rule is in `infra/k8s/traefik/ingressroutes.yaml` and `infra/k8s/gateways/httproute-build.yaml`. Proof: `curl -sS -X PUT https://build.iogrid.org/v1/phones/apps/00000000000000000000000000000000` answers `bad_permit`, not `404 page not found`. The time limit of 7.2 holds for it: with Traefik's 60 seconds an app from a slow line never arrives, and the page says that the connection broke.
 2. `gateway-bff` and the website of the same release, after `build-gateway`.
@@ -1624,7 +1625,7 @@ Somebody has sent test GRID to the wallet of this installation. It becomes credi
 
 ### 8.2 Buying credit through Ping
 
-An owner or admin of a workspace buys tokens on `/customer/billing`: any number from 10 to 1,000 GRID at once, as often as he wants. He pays on the page of Ping, the payment service, and the tokens are in the balance of his workspace ([ADR 0004, section 7](./adr/0004-paying-for-builds.md#7-filling-the-balance)). Nobody has to let him in first, and how he pays is not ours to know.
+An owner or admin of a workspace buys tokens on `/balance`: any number from 10 to 1,000 GRID at once, as often as he wants. He pays on the page of Ping, the payment service, and the tokens are in the balance of his workspace ([ADR 0004, section 7](./adr/0004-paying-for-builds.md#7-filling-the-balance)). Nobody has to let him in first, and how he pays is not ours to know.
 
 **The connection** is five things, and one decision.
 
@@ -1657,13 +1658,13 @@ Tell Ping where its messages go, `https://<our API>/api/v1/webhooks/ping`, and t
 kubectl -n iogrid logs deploy/billing-svc | grep "connected to Ping" | tail -n 1
 ```
 
-- `connected to Ping: tokens can be bought`: `/customer/billing` now has the button "Buy tokens".
+- `connected to Ping: tokens can be bought`: `/balance` now has the button "Buy tokens".
 - `not connected to Ping: no tokens can be bought, everything else goes on`: `missing` in the same line names the settings and files that are missing or cannot be used, never what stands in them.
 - `connected to Ping, and it does not answer as it should`: everything is there, but Ping cannot be reached or does not take our key. `error` in the same line has its answer, and when it is a refusal there is an alarm too. It is tried again once a minute.
 
 It is one line at the start and one at each change. For the first of them `billing-svc` asks Ping once what has changed, so a wrong key shows here and not with the first buyer. A key that stops working later shows with the next order, or with the list that is read once a day: the buyer reads that nothing was charged, and an alarm has the reason.
 
-**The proof:** open `/customer/billing` as the owner of a workspace, choose 10 GRID, pay, and come back. The page says "10 GRID were added. You have ...", at once or after "Your payment is being confirmed", and changes by itself. When you come back without paying it says "Not paid yet", with "Continue to the payment" and "Cancel this order". On a device where nobody is signed in it leads to `/payment`, which names no order. While `IOGRID_PING_SIMULATED` is `true` the page says before the press "This is a test: no real money moves." `/credit` of `admin` shows the same balance.
+**The proof:** open `/balance` as the owner of a workspace, choose 10 GRID, pay, and come back. The page says "10 GRID were added. You have ...", at once or after "Your payment is being confirmed", and changes by itself. When you come back without paying it says "Not paid yet", with "Continue to the payment" and "Cancel this order". On a device where nobody is signed in it leads to `/payment`, which names no order. While `IOGRID_PING_SIMULATED` is `true` the page says before the press "This is a test: no real money moves." `/credit` of `admin` shows the same balance.
 
 **The price** of a token is a row: `price` with the unit `grid`, in whole cents: of 8.5 the database makes 9 without a word. A migration changes it. An order keeps the price that it was made with. `most` in the same row is the highest number of GRID in one order, 1,000 today. Agree on a higher one with Ping first: Ping has a highest number of its own, and refuses what is above it. The least, 10, is `MinUnits` in the code.
 
@@ -1829,6 +1830,8 @@ They stand on the first page of `admin` ([section 8](#8-credit-for-ios-builds-an
 | The payouts of … have reached the limit … for all owners | The rest is paid on the next day. If so much is right, raise the limit in both services; if not, stop the owners |
 | The share of build … is more than an owner gets in a day | More was charged at once than one Mac can do in four days with two machines: a phone is charged every 10 minutes, so it is never the reason while `build-gateway` renews it. The other builds of the owner are paid. Look at the build. If it is right, raise `IOGRID_PAYOUT_OWNER_PER_DAY` in both services; if not, refund it |
 | Build … runs on Mac … by its first slices. Slice … named Mac … · The slices of build … ran on Mac …, but its close named Mac … | `build-gateway` says that a running phone is on another Mac than before. Nothing more was charged and nobody earned it. A phone does not move, so look for the reason in the log of `build-gateway` |
+| Mac … is stopped or not trusted. What it has earned does not go into the balance … | Is it the owner's own Mac and in order, trust it on the page of the Macs, and the amount goes in within a minute. If not, refund the builds: that is possible as long as nothing was credited |
+| What owner … has earned with his Macs has been payable for more than a day and is not in his balance: … | The alarm says why. A service that does not answer: look at `identity-svc` or `providers-svc`, and at the policies between them and `billing-svc`. He owns no workspace: the amount waits until he does. A frozen workspace makes no alarm |
 | Payout … was approved more than a day ago and is not paid | `payout-svc` is off, or waits for one of the reasons above |
 | … owner(s) of Macs have earned enough for a payout for more than a day and got none | Nothing was approved for them. Is the limit of the day for all used up every day, raise it in both services. If not, the log of `billing-svc` says why its run fails |
 
@@ -1892,10 +1895,129 @@ The books went back and the chain did not. Payouts of the lost time look unpaid,
 
 ### 10.6 The way back
 
-`replicas: 0`, `IOGRID_PAYOUTS: "off"`, and the images before. The tables stay. Never run the migrations `0013` to `0015` backwards on a system with earnings: they are the only record of what the owners are owed and of what was paid. `0019` refuses to go back: two parts of a phone cannot become one row again.
+`replicas: 0`, `IOGRID_PAYOUTS: "off"`, and the images before. The tables stay. Never run the migrations `0013` to `0015` backwards on a system with earnings: they are the only record of what the owners are owed and of what was paid. `0019` refuses to go back: two parts of a phone cannot become one row again. `0023` refuses too: what was earned is in the balances ([10.8](#108-earnings-go-into-the-balance)).
 The image of `billing-svc` from before `0019` cannot close a charged build on the tables after it: `build-gateway` tries again until the newer one is back, and nothing is lost. So go back with `build-gateway` first, and with `billing-svc` only when it must be.
 
 ### 10.7 A refund of a phone
 
 A phone earns while it runs, a part for every 10 minutes, and its owner is paid for them long before it ends. A refund ([section 8](#8-credit-for-ios-builds-and-alarms)) gives the customer the charge of the parts that are in no payout yet. What is in a payout stays with the owner and stays charged. The answer says how much came back (`refunded_amount`).
 If the customer should have the rest as well, give him credit by hand: that costs us, not the owner. Is the phone still running, the refund ends its hold first; the phone gets no more time and ends within about a quarter of an hour, and these last minutes are free. A second refund of the same phone is refused.
+
+### 10.8 Earnings go into the balance
+
+From migration 0023 on, what a Mac earned goes into the balance of its owner ([ADR 0009, section 11](./adr/0009-providers-earn.md#11-earnings-go-into-the-balance)). It needs no payouts and no `payout-svc`.
+
+**The order:** `identity-svc` and `providers-svc`; the network policies and `billing-svc-config` with its two new addresses; `billing-svc`, which brings the migration, and its volume `workload` (section 6.1, step 5: from now on it shows `identity-svc` who it is); `gateway-bff`; the website and the admin site. With an older `identity-svc` or `providers-svc` nothing goes in and nothing is lost.
+
+**What changes, and for whom.** Whoever has no wallet for his earnings gets everything that is payable in the first minutes, also what was earned in the weeks before. Whoever has one keeps the payouts and can change that himself. While an older pod of `billing-svc` still runs, it sends what is payable to those with a wallet, also to one who chose the balance a minute before: to his own wallet, and never a second time.
+
+**Does it work?**
+
+```bash
+sql "SELECT count(*), sum(available) / 1e9 AS grid, max(created_at) FROM credit_entry WHERE kind = 'earned'"
+# Payable for more than an hour, and not on its way to a wallet: nobody, or his workspace is frozen, or an alarm of 10.2 says why.
+sql "SELECT e.owner_user_id, sum(e.amount) / 1e9 AS grid FROM earning_now e
+      WHERE e.state = 'payable' AND e.payable_from < now() - interval '1 hour'
+        AND NOT EXISTS (SELECT 1 FROM payout_wallet_now w WHERE w.owner_user_id = e.owner_user_id) GROUP BY 1"
+```
+
+On the page **Credit** of the admin site the column "Came in as earned" shows it for each workspace.
+
+**Back:** the older website and `gateway-bff`, then the older `billing-svc`. The migration stays: it refuses to go back, because the credits are in the balances. The older `billing-svc` works on it: what is in a balance stays there and can be spent, and it lists each credit as a payout to `balance` that is paid. It puts nothing more in: what is payable then waits, or goes to a wallet where there is one. When the newer one comes back, it goes on where it stopped. The older `gateway-bff` lets an admin send from the workspace again, also what its owner has earned.
+
+Two things to know while the older `billing-svc` runs, also for the minutes of a roll-out in which an older pod is the one that pays:
+
+- It counts what went into balances as payouts of the day. The first round credits weeks at once, so after it payouts and sends of everybody may stand still until midnight UTC, with the alarm `payout_limit`. Nothing is lost, it comes later.
+- Whoever connects a wallet in that time is paid to it, and no choice is kept. When the newer one comes back, his earnings go into the balance without a word to him. So write the choice for them before it starts, with the time at which the older one went in; twice does no harm:
+
+```sql
+INSERT INTO earning_choice (owner_user_id, goes_to)
+SELECT w.owner_user_id, 'wallet' FROM payout_wallet_now w
+ WHERE w.set_at >= '<since>'
+   AND NOT EXISTS (SELECT FROM earning_choice c WHERE c.owner_user_id = w.owner_user_id AND c.at > w.set_at)
+RETURNING owner_user_id;
+```
+
+**A workspace that was deleted** takes its balance with it, also what its owner earned. No page deletes one; the API of `identity-svc` does, and it does not ask for a balance yet. The balance is still in the ledger: read it on the page **Credit** of the admin site, give the owner the same amount in another workspace of his with "Give credit" and the id of the old one as the reason, and freeze the old one, so that it is there only once.
+
+**An earning that was wrong and is in a balance** cannot be taken back, as one that was paid out cannot: the refund of the build is refused, and "Take credit back" takes at most what the workspace was granted or has bought. Stop the owner and the Mac, so that no more comes in, and freeze the workspace ([section 8](#8-credit-for-ios-builds-and-alarms)), so that nothing leaves it.
+
+---
+
+## 11. New versions of the provider program
+
+A Mac gets a new version from us when we say so, and we choose how firmly ([ADR 0012](adr/0012-a-mac-gets-new-versions-from-us.md)). Publishing a release gives it to nobody who has the program already.
+
+The page "Versions" of the admin console shows and does what this section says. The same without a browser:
+
+```bash
+versions() { kubectl -n iogrid exec deploy/providers-svc -- /usr/local/bin/providers-svc versions "$@"; }
+versions                      # each machine: version, what is wanted there, how far it is, and why it failed
+versions log                  # who has ordered what, when and why
+versions order -h             # every flag
+ME=<your user id>             # it stands in the log
+```
+
+Each order is a new row in `program_orders` with who, when and why. **The newest order for a version and a way counts**, so the next one for the same version and way takes its place, also when it is for one Mac and the one before was for all. A Mac hears it within a minute, and one that is off when it is back. `providers-svc` takes no version whose `iogrid.pkg` is not in our releases: only the step after Apple's signature puts it there.
+
+| Way | What happens |
+|---|---|
+| `offer` | Its owner reads "Version X is there", what is new, and has one button. Nothing happens until he presses it, or has chosen "always update by itself" |
+| `self` | It comes when nobody uses the Mac |
+| `must` with `-due` | Until then as `self`. From then on the Mac gets no new order until it has the version: `workloads-svc` gives it none, whatever its program says |
+| `must` with `-due` and `-now` | Only for a real danger. At that time what runs there ends: phones are saved and move, builds go to another Mac. A program that does not obey loses its orders ten minutes later. When `-due` is past already, all this counts from the order: phones always have their three minutes, also on a Mac where the new version is not there yet or has failed |
+
+Of several orders that reach a Mac the highest version that comes by itself counts (`self`, `must`, or an offer to which its owner has said yes), and only when there is none, the highest that is offered. The time of a `must` stands: a repaired version, given out with `self`, reaches the Macs that must have the one before, and they work again when they have it.
+
+### 11.1 To one Mac, to some, to all
+
+Say in `-what` what is new, in one or two sentences: the owner reads it as it stands.
+
+```bash
+# 1. Our own Mac first, by itself.
+versions order -by $ME -version 0.1.8 -way self -machines <machine id> -what "Phones start faster." -reason "first Mac"
+# 2. One Mac in ten; the first one stays named.
+versions order -by $ME -version 0.1.8 -way self -share 10 -machines <machine id> -what "Phones start faster." -reason "10 %"
+# 3. Everybody hears of it. With -way self instead, everybody gets it.
+versions order -by $ME -version 0.1.8 -way offer -share 100 -what "Phones start faster." -reason "all"
+```
+
+`providers-svc` holds us to these steps. It says what is against an order, and takes it only with `-insist` (on the page: "Do it all the same"), when
+
+- it is for a share, and no Mac has run this version for 15 minutes and still speaks to us;
+- it is for more than 10 of 100 Macs, and no Mac of a share of up to 10 has run this version for 15 minutes: it says how many of ours are in such a share. When that is none, insist;
+- it is for a share, and the version has failed on a Mac, or a Mac began to install it and has said nothing for 5 minutes: it says on how many, and on how many it runs;
+- it is for a share, and the version was stopped: it says when and why, until a share has had it again;
+- it takes the place of another order, and machines that still need the version would not get it any more.
+
+More than three Macs by name count as a share. The log keeps who has insisted. To stop is never refused.
+
+After each step wait until `versions` shows the version on these Macs, state `current`, and that they have taken orders. The same share is always the same Macs, and a larger one holds the smaller one. Named Macs come on top. `-every-system` includes Linux and Windows, where the owner reads the command: nothing comes by itself there.
+
+### 11.2 To stop it
+
+```bash
+versions stop -by $ME -version 0.1.8 -reason "it loses the network after an hour"
+```
+
+Within a minute no Mac begins any more. One that is in the middle of the change ends it, or goes back by itself. **A Mac never goes to an older version from here:** repair it and give out a higher number. What a bad version does to a Mac that has it is stopped in the usual ways (sections 7.4 and 7.6).
+
+### 11.3 Who has not got it
+
+| `versions` says | What it means |
+|---|---|
+| `needs the command once` | A program from before 0.1.7. It never asks: its owner runs the install command once more |
+| `offered` | Its owner has not said yes |
+| `waits for 2` | So many customers are there. No new ones come. After 24 hours the log has the warning `provider.update_waits`. A phone may stay for weeks: name this Mac in an order with `-way must -now` if it cannot wait. If others must have the same version, that order would take the place of theirs, and says so: name them too, or wait until they have it |
+| `fetching` with a reason | It tries again after ten minutes: no room on the disk (1000 MB are needed), or the download broke off. When the reason is what the installer says, something on that Mac is in its way (a port in use, for example): it tries twelve times, with longer pauses |
+| `failed` with a reason | The new version did not work there and the old one is back; the log has `provider.update_failed`. It is not tried again on this Mac: give out a higher number. If a lower one would do there, stop this one: it hides the lower one, also one with `must`, and the Mac gets no orders. "Not signed by us" is tried again after an hour, and then after longer pauses. "Not all of the old version is back" with a reason: a service of iogridd does not start there; it tries that again by itself, and a restart of the Mac helps. Until then no other version comes there; if it stays so, its owner runs the install command. **If several Macs say that, somebody may serve another file at `releases.iogrid.org`:** stop the order and look |
+| `gets no orders` | `must`, and the time has come |
+| `not there` | It has said nothing for five minutes |
+
+The version is what the program says of itself. Nothing proves what runs on somebody else's computer.
+
+On the Mac itself `iogridd status` says the same, and `/private/var/log/iogrid/iogridd.log` what the job of root did.
+
+### 11.4 Settings
+
+`PROGRAM_RELEASES` at `providers-svc` is the beginning of the address of our releases, only for a trial: without it `https://github.com/iogrid/iogrid/releases/download/provider-v`. The Macs load from `https://releases.iogrid.org/v<version>/iogrid.pkg`, which is built into the program.

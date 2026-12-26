@@ -150,7 +150,21 @@ still for a moment (`docker pause`, `SIGSTOP`; MEASURED above), so no snapshot o
 A package is of one state, or it is none: name, size, place on the disk and both times of each thing are compared before the first read and after the
 last. Counting them was not enough, for a database and its log can be rewritten with the same sizes. If something still writes when the last package is made,
 as when an iPhone goes off by itself, it is made again, for up to a minute (launchd gives a program 20 s to end). Before, one such file cost what
-its owner had done since the save before, up to five minutes. What a program writes by way of its memory a Mac shows only when it writes that down.
+its owner had done since the save before, up to five minutes. What no package takes may change meanwhile, as the caches of an app. What a program writes by way of its memory a Mac shows only when it writes that down.
+
+**Nothing of the phone may run while the data comes.** A simulated iPhone whose `launchd_sim` is killed leaves its programs behind, and they still know their folders
+by name (MEASURED on a real Mac: files changed up to 2.6 s after it, and a folder that was emptied file by file got a new one meanwhile, so the opening ended). Before the
+data goes in, each program out of this iOS that no other phone's launchd stands over is ended, and it is waited until they are gone, 10 s at most. After that a folder is
+not emptied: the old one gets another name and the new one its place, which is one step each. A program that cannot be ended ends the opening, and nothing is saved from it.
+The folders of the apps are filled while the phone runs, and stands still. By then iOS's keeper of settings may have read those of any app or shared folder, for whoever asked,
+and it goes on with them. So it is ended before the data comes, each time, and iOS starts it again: else its answer at the end (below) would go over the saved settings of an app
+that nobody has opened (READ in the code by a second reader; not seen on a Mac).
+
+**The last setting is asked for, not hoped for.** iOS keeps the newest settings of an app in the memory of one program, `cfprefsd`, and that writes them when it is told to
+end. Not always: on real Macs it ended without writing twice, once in a trial of a whole phone and once in 94 rounds of a trial of its own (MEASURED; why is not known).
+So it is asked before its end for the settings of each app and shared folder (`defaults export`, all together 5 s at most), and when the phone is off, a file that is still
+as it was and lacks the answer gets it. A file that has changed since is iOS's own and newer. An empty answer changes nothing, for it may only mean that iOS did not find them.
+*Rejected:* waiting until iOS writes by itself (up to 14 s at each end, and no sign when it is done).
 
 *Rejected:* A or B as the default (table). Copying whole machines between Macs (40 to 46 GB each, READ ADR 0001). A network disk under
 the running phone (each write over a home's line; a broken line is a broken disk). Saving only what differs from the image's phone (binds the

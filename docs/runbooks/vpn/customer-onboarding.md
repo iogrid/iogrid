@@ -47,7 +47,7 @@ without sudo), then prints the next-steps banner.
 RPC the API key is sent as bearer token to billing-svc.ValidateApiKey
 via vpn-svc.
 
-**Where to get the key:** https://iogrid.org/customer/vpn — sign in,
+**Where to get the key:** https://iogrid.org/builds — sign in,
 click "Mint VPN key", copy `iog_…` plus the displayed customer UUID.
 
 **Common failures**
@@ -55,7 +55,7 @@ click "Mint VPN key", copy `iog_…` plus the displayed customer UUID.
 | Symptom | Likely cause | Fix |
 |---|---|---|
 | `ERROR: --api-key and --customer-id are required` | Both flags missing | Re-run with `--api-key` AND `--customer-id` |
-| `vpn connect: api key rejected` | Key revoked, never minted, or vpn-svc auth mis-wired | (a) Mint a fresh key at iogrid.org/customer/vpn. (b) Check `kubectl -n iogrid logs deploy/vpn-svc | grep "api key validation"` — must say "enabled", not "disabled". If disabled, BILLING_SVC_URL env was stripped (see #561). |
+| `vpn connect: api key rejected` | Key revoked, never minted, or vpn-svc auth mis-wired | (a) Make a new key at iogrid.org/builds. (b) Check `kubectl -n iogrid logs deploy/vpn-svc | grep "api key validation"` — must say "enabled", not "disabled". If disabled, BILLING_SVC_URL env was stripped (see #561). |
 
 ---
 

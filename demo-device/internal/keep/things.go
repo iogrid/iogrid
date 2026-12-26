@@ -93,6 +93,11 @@ func inodeOf(info fs.FileInfo) inode {
 	return inode{uint64(s.Dev), uint64(s.Ino)}
 }
 
+// empty says that no package takes anything of what lies in this folder.
+func (p Part) empty(folder string) bool {
+	return p.Leaves != nil && p.Leaves(path.Join(folder, "a file of any name"))
+}
+
 func newWalk(part Part) (*walk, error) {
 	root, err := os.OpenRoot(part.Folder)
 	return &walk{part: part, root: root, names: map[inode]string{}}, err

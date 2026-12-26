@@ -115,7 +115,7 @@ export const CLOSED = "ioGrid is closed: who is invited signs in.";
 /** Where somebody without an invitation asks for one. */
 export const ASK_FOR_INVITATION = "https://manassa.om/#contact";
 /** Where a customer with an invitation makes and opens his phones. */
-export const MY_PHONES = "/customer/phones";
+export const MY_PHONES = "/phones";
 
 /**
  * What a Mac needs to build apps and to run phones for customers, in GB. The program has

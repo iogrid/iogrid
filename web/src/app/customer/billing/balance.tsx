@@ -6,6 +6,7 @@ import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { formatWhen } from "@/lib/format";
 import { formatGrid } from "@/lib/grid";
+import { goes } from "@/lib/home/keep";
 import { howLong, LITTLE, phonesOf } from "@/lib/phones";
 import type { BalanceLine, OwnerEarnings, OwnerWallet } from "@/lib/types";
 import { missing, pricePerMinute, sumOf, total, useOpens, WALLET_PAGE, type Wallet } from "@/lib/wallet";
@@ -34,7 +35,7 @@ export function Balance({
   const { balance, failed, earnings, again } = read;
   const opens = useOpens(workspace, balance);
   const sum = sumOf(read);
-  const earned = <Earned sum={sum.earned} usable={sum.usable} earnings={earnings} mine={mine} />;
+  const earned = <Earned sum={sum.earned} coming={sum.coming} usable={sum.usable} earnings={earnings} mine={mine} again={again} />;
   if (!balance) {
     return (
       <section
@@ -121,7 +122,7 @@ export function Balance({
           {earned}
         </ul>
       ) : null}
-      {!read.own && earnings && sumOf({ ...read, own: true }).earned ? (
+      {!read.own && earnings && hasEarned(read) ? (
         <p data-testid="elsewhere" className="text-sm">
           What you earned with your Mac is yours alone, so it is not in the wallet of this workspace.{" "}
           <Link href={WALLET_PAGE} className="font-medium underline underline-offset-4">
@@ -163,6 +164,12 @@ export function Balance({
   );
 }
 
+/** Something of his is in his own wallet, or on its way there. */
+function hasEarned(read: Pick<Wallet, "balance" | "earnings" | "own">): boolean {
+  const { earned, coming } = sumOf({ ...read, own: true });
+  return !!earned || coming > 0n;
+}
+
 /** What came into the balance, by its newest lines. Undefined: nothing that they know of. */
 function whereFrom(lines: BalanceLine[]): string | undefined {
   const bought = lines.some((l) => l.kind === "topup");
@@ -187,39 +194,78 @@ function Part({ name, amount, children }: { name: string; amount: bigint | null;
 
 function Earned({
   sum,
+  coming,
   usable,
   earnings,
   mine,
+  again,
 }: {
   sum: bigint | null | undefined;
+  /** Earned too, and not in the balance yet. */
+  coming: bigint;
   usable: boolean;
   earnings: OwnerEarnings | null;
   mine?: OwnerWallet | null;
+  again: () => void;
 }) {
   if (sum === undefined) return null;
   if (sum === null || !earnings) return <Part name="Earned with your Mac" amount={null}>{null}</Part>;
-  const { waiting, in_payout: leaves, paid, held } = earnings;
+  const { waiting, payable, in_payout: leaves, paid, held } = earnings;
   return (
     <Part name="Earned with your Mac" amount={sum}>
-      {sum > 0n ? <p>{usable ? forPhones(waiting.amount) : `${whereTo(earnings, mine)} They do not pay for phones and builds yet.`}</p> : null}
+      {usable && sum > 0n ? <p>They pay for phones and builds, like bought ones.</p> : null}
+      {!usable && sum + coming > 0n ? (
+        <p>
+          {coming > 0n ? `${formatGrid(String(coming))} more are not paid out yet. ` : ""}
+          {whereTo(earnings, mine)} They do not pay for phones and builds{earnings.goes_to ? "" : " yet"}.
+        </p>
+      ) : null}
+      {usable && waiting.amount !== "0" ? (
+        <p>{formatGrid(waiting.amount)} more are on their way. They wait a little first, in case a customer gets his money back.</p>
+      ) : null}
+      {usable && payable.amount !== "0" ? (
+        <p>
+          {formatGrid(payable.amount)} more are not in your balance yet. They come by themselves; if that takes more than an hour, we are looking at the
+          Mac they come from.
+        </p>
+      ) : null}
       {leaves.amount !== "0" ? <p>{formatGrid(leaves.amount)} more are on their way to your own wallet.</p> : null}
       {paid.amount !== "0" ? <p>{formatGrid(paid.amount)} more have arrived in your own wallet, so they are not in the sum.</p> : null}
       {held.amount !== "0" ? (
         <p>{formatGrid(held.amount)} more are held back while an account is looked at. They are not in the sum.</p>
       ) : null}
       <p>
-        <Link href="/provider/earnings" className="font-medium text-foreground underline underline-offset-4">
+        <Link href="/balance/earned" className="font-medium text-foreground underline underline-offset-4">
           See each build and phone
         </Link>
       </p>
+      {earnings.goes_to && mine?.wallet ? <Choice now={earnings.goes_to} again={again} /> : null}
     </Part>
   );
 }
 
-const forPhones = (waits: string) =>
-  `They pay for phones and builds, like bought ones.${
-    waits === "0" ? "" : ` ${formatGrid(waits)} of them wait a little first, in case a customer gets his money back.`
-  }`;
+/** Whoever has a wallet of his own chooses where what he earns goes from now on. */
+function Choice({ now, again }: { now: "balance" | "wallet"; again: () => void }) {
+  const [state, setState] = React.useState<"" | "busy" | "failed">("");
+  const choose = async () => {
+    setState("busy");
+    try {
+      await goes(now === "wallet" ? "balance" : "wallet");
+      setState("");
+      again();
+    } catch {
+      setState("failed");
+    }
+  };
+  return (
+    <div className="space-y-1 pt-1">
+      <Button variant="outline" size="sm" disabled={state === "busy"} onClick={choose}>
+        {now === "wallet" ? "Use what I earn for phones and builds" : "Pay out what I earn next to my own wallet"}
+      </Button>
+      {state === "failed" ? <p role="alert">That did not work. Please try again.</p> : null}
+    </div>
+  );
+}
 
 /** What becomes of earned tokens, as his wallet is now. */
 function whereTo({ paying_out: open }: OwnerEarnings, mine?: OwnerWallet | null): string {

@@ -3,8 +3,10 @@
 import * as React from "react";
 
 import { ApiError, browserApi } from "@/lib/api";
+import { WHOLE, type HomeAnswer, type HomeMac, type Missing, type Part } from "@/lib/home/answer";
 import { inTime } from "@/lib/in-time";
-import { listPhones, opensOne } from "@/lib/phones";
+import { listPhones, opensOne, type Phones } from "@/lib/phones";
+import { signedOut } from "@/lib/signed-out";
 import type { CustomerBalance, CustomerCredit, OwnerEarnings } from "@/lib/types";
 import { useWorkspace } from "@/lib/use-workspace";
 
@@ -14,31 +16,11 @@ import { useWorkspace } from "@/lib/use-workspace";
  * the page and the page never say two different amounts.
  */
 
-export const WALLET_PAGE = "/customer/billing";
-const EARNINGS = "/api/v1/provide/earnings";
+export const WALLET_PAGE = "/balance";
+const HOME = "/api/home";
 
 /** How often the numbers are read again while somebody looks at them. */
 const AGAIN = 20_000;
-
-/** Less than nothing is possible: a payment was given back after its tokens were used. */
-const AMOUNT = /^-?\d+$/;
-const WHOLE = /^\d+$/;
-
-/** An answer that is not a balance is a mistake to show, never "0 GRID". */
-function right(b: CustomerBalance): CustomerBalance {
-  if (!AMOUNT.test(b?.available) || !WHOLE.test(b.reserved) || !Array.isArray(b.lines)) {
-    throw new Error("not a balance");
-  }
-  return b;
-}
-
-function rightEarnings(e: OwnerEarnings): OwnerEarnings {
-  const sums = [e?.waiting, e?.payable, e?.held, e?.in_payout, e?.paid].map((sum) => sum?.amount);
-  if (!sums.every((amount) => WHOLE.test(amount)) || !WHOLE.test(e.in_balance ?? "0") || typeof e.earned?.builds !== "number") {
-    throw new Error("not earnings");
-  }
-  return e;
-}
 
 /**
  * The balance of a workspace. `now` counts the minutes of what runs now, and comes from the service
@@ -52,21 +34,6 @@ export interface Shown {
   moved: string;
 }
 
-/** What the lines of the books come to, for each of the two. */
-const booked = (b: CustomerBalance | CustomerCredit) => BigInt(b.available) + BigInt(b.reserved);
-
-async function read(workspace: string, moved: string, once = false): Promise<Shown> {
-  const api = browserApi();
-  const [books, now] = await Promise.all([
-    api.get<CustomerBalance>(`/api/v1/customer/billing/balance?workspace_id=${workspace}`),
-    api.get<CustomerCredit>(`/api/v1/customer/credit?workspace_id=${workspace}`).catch(() => null),
-  ]);
-  if (!now || !AMOUNT.test(now.balance) || !AMOUNT.test(now.available)) return { books: right(books), now: null, moved };
-  // Something was booked between the two answers: a phone would have two lines, or none.
-  if (!once && WHOLE.test(now.reserved) && booked(right(books)) !== booked(now)) return read(workspace, moved, true);
-  return { books: right(books), now, moved };
-}
-
 /** Null: that cannot be read. */
 interface Answers {
   workspace: string;
@@ -74,14 +41,16 @@ interface Answers {
   /** The balance is an older one, or none: the last answer did not come. */
   failed: boolean;
   earnings: OwnerEarnings | null;
+  macs: HomeMac[] | null;
+  phones: Phones | null;
+  /** What did not answer the last time. */
+  missing: Missing;
+  /** When it came. */
+  at: string;
 }
 
-/** The answer, else the last one. But not after a refusal: then somebody else has signed in here, or nobody is, and the last one is not for him. */
-function orLast<T>(answer: PromiseSettledResult<T>, last: T | null | undefined): T | null {
-  if (answer.status === "fulfilled") return answer.value;
-  const refused = answer.reason instanceof ApiError && [401, 403, 404].includes(answer.reason.status);
-  return refused ? null : (last ?? null);
-}
+const NOTHING: Missing = { balance: "silent", earnings: "silent", macs: "silent", phones: "silent" };
+const refused = (e: unknown) => e instanceof ApiError && [401, 403, 404].includes(e.status);
 
 /** `person`: whose earnings they shall be. Those of somebody else do not come. */
 function useAnswers(workspace: string | null, person: string | undefined, moved: string) {
@@ -94,20 +63,34 @@ function useAnswers(workspace: string | null, person: string | undefined, moved:
     const look = async () => {
       clearTimeout(timer);
       if (document.visibilityState !== "hidden") {
-        // Together: what goes from one to the other in between would be in both, or in none.
-        const [balance, earnings] = await Promise.allSettled([
-          inTime(read(workspace, moved)),
-          inTime(browserApi().get<OwnerEarnings>(`${EARNINGS}${person ? `?person=${person}` : ""}`)).then(rightEarnings),
-        ]);
+        const query = new URLSearchParams({ workspace_id: workspace, ...(person && { person }) });
+        let came: HomeAnswer | null = null;
+        let missing = NOTHING;
+        try {
+          came = await inTime(browserApi().get<HomeAnswer>(`${HOME}?${query}`));
+          missing = came.missing;
+        } catch (e) {
+          if (gone) return;
+          if (e instanceof ApiError && e.status === 401) signedOut();
+          if (refused(e)) missing = { balance: "refused", earnings: "refused", macs: "refused", phones: "refused" };
+        }
         if (gone) return;
         setAnswers((before) => {
           const last = before?.workspace === workspace ? before : null;
+          // The answer, else the last one. But not after a refusal: then somebody else has signed in here, or nobody is, and the last one is not for him.
+          const orLast = <T,>(part: Part, now: T | null | undefined, was: T | null | undefined): T | null =>
+            now ?? (missing[part] === "refused" ? null : (was ?? null));
           return {
             workspace,
-            balance: orLast(balance, last?.balance),
-            failed: balance.status === "rejected",
-            // Whoever has never earned anything misses nothing when this one answer does not come.
-            earnings: orLast(earnings, last?.earnings?.earned.builds === 0 ? last.earnings : null),
+            balance: orLast("balance", came?.balance && { ...came.balance, moved }, last?.balance),
+            failed: !came?.balance,
+            // Beside a new balance old earnings make no sum. Beside the old one they do: the last one that was known.
+            // And whoever has never earned anything misses nothing when this one answer does not come.
+            earnings: orLast("earnings", came?.earnings, !came?.balance || last?.earnings?.earned.builds === 0 ? last?.earnings : null),
+            macs: orLast("macs", came?.macs, last?.macs),
+            phones: orLast("phones", came?.phones, last?.phones),
+            missing,
+            at: came?.balance ? came.as_of : (last?.at ?? ""),
           };
         });
       }
@@ -141,6 +124,12 @@ export interface Wallet {
   failed: boolean;
   /** What the person has earned, whatever workspace the page shows. */
   earnings: OwnerEarnings | null;
+  /** All of his Macs, and the phones of the workspace. Null: they are not known. */
+  macs: HomeMac[] | null;
+  phones: Phones | null;
+  missing: Missing;
+  /** When the balance came, as a time. Empty: never. */
+  at: string;
   /** The workspace is the person's own, so what he has earned belongs to this wallet. */
   own: boolean;
   again: () => void;
@@ -162,6 +151,10 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
       balance: answers?.balance ?? null,
       failed: answers ? answers.failed : error !== null,
       earnings: answers?.earnings ?? null,
+      macs: answers?.macs ?? null,
+      phones: answers?.phones ?? null,
+      missing: answers?.missing ?? {},
+      at: answers?.at ?? "",
       own,
       again,
       setMoved,
@@ -212,6 +205,8 @@ export function useOpens(workspace: string, balance: Shown | null): boolean {
 export interface Sum {
   /** All of it. Null: a part of it cannot be read, and then there is no sum. */
   all: bigint | null;
+  /** Earned, and not in the balance yet: it stands apart from the sum. 0 as long as the sum still has it in it. */
+  coming: bigint;
   /** What was bought or given. */
   bought: bigint | null;
   /** What he has earned and what has not left. Undefined: there is nothing of that kind here. */
@@ -221,22 +216,23 @@ export interface Sum {
 }
 
 /**
- * The two parts and their sum. What he has earned and what goes to his own wallet some day is no part of
- * the balance, until the server says how much of the balance it is (`in_balance`). From then on it can be
- * used like bought tokens, and only what still waits comes on top. What is held back is in no sum.
+ * The two parts and their sum. As long as what he has earned is no part of the balance, it is counted on top.
+ * As soon as the server says how much of the balance it is (`in_balance`), it can be used like bought tokens:
+ * then the sum is what has arrived, and what still waits stands apart. What is held back is in no sum.
+ * Whoever is paid to his own wallet has only that apart: it does not come here (`goes_to`).
+ * What runs now is off the balance before it is off `in_balance`, so never more is earned than there is, and never less than nothing.
  */
 export function sumOf({ balance, earnings, own }: Pick<Wallet, "balance" | "earnings" | "own">): Sum {
   const has = balance ? total(balance) : null;
-  if (!own || earnings?.earned.builds === 0) return { all: has, bought: has, earned: undefined, usable: false };
-  if (!earnings) return { all: null, bought: has, earned: null, usable: false };
+  if (!own || earnings?.earned.builds === 0) return { all: has, coming: 0n, bought: has, earned: undefined, usable: false };
+  if (!earnings) return { all: null, coming: 0n, bought: has, earned: null, usable: false };
   const comes = BigInt(earnings.waiting.amount) + BigInt(earnings.payable.amount);
-  const inside = BigInt(earnings.in_balance ?? "0");
-  return {
-    all: has === null ? null : has + comes,
-    bought: has === null ? null : has - inside,
-    earned: comes + inside,
-    usable: earnings.in_balance != null,
-  };
+  if (earnings.in_balance == null) {
+    return { all: has === null ? null : has + comes, coming: 0n, bought: has, earned: comes, usable: false };
+  }
+  const said = BigInt(earnings.in_balance);
+  const inside = has === null || said <= has ? said : has > 0n ? has : 0n;
+  return { all: has, coming: comes, bought: has === null ? null : has - inside, earned: inside, usable: earnings.goes_to !== "wallet" };
 }
 
 /** The sum for a place that does not say that a number is an old one: there an old one is none. */
