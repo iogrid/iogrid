@@ -194,13 +194,19 @@ type entry struct {
 
 // post writes an entry and the balance after it. The row of the workspace is locked.
 func post(ctx context.Context, tx pgx.Tx, e entry) error {
-	if _, err := tx.Exec(ctx,
-		`INSERT INTO credit_entry (workspace_id, kind, reference, available, reserved, who, why)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-		e.workspace, e.kind, e.reference, e.available, e.reserved, e.who, e.why); err != nil {
+	if err := write(ctx, tx, e); err != nil {
 		return err
 	}
 	return move(ctx, tx, e.workspace, e.available, e.reserved)
+}
+
+// write is the entry alone, for the one that has to move the balance by another sum.
+func write(ctx context.Context, tx pgx.Tx, e entry) error {
+	_, err := tx.Exec(ctx,
+		`INSERT INTO credit_entry (workspace_id, kind, reference, available, reserved, who, why)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+		e.workspace, e.kind, e.reference, e.available, e.reserved, e.who, e.why)
+	return err
 }
 
 // move changes the balance of a workspace whose row is locked.
@@ -503,8 +509,8 @@ func (l *Ledger) Close(ctx context.Context, build string, workspace uuid.UUID, r
 }
 
 // end closes an open hold and charges the minutes, those of a phone from began on for its day.
-// What a hold grew by was never an entry: it goes back first, and the entry 'close' says what
-// the build cost more, or less, than the entry 'reserve' has booked.
+// What a hold grew by was never an entry: it goes back, and the entry 'close' says what the build
+// cost more, or less, than the entry 'reserve' has booked.
 func end(ctx context.Context, tx pgx.Tx, h Hold, minutes int, began time.Time, mac *uuid.UUID, who, why string) (*Hold, error) {
 	low := h.EarnedLow
 	if rest := minutes - h.EarnedMinutes; rest > 0 {
@@ -526,11 +532,15 @@ func end(ctx context.Context, tx pgx.Tx, h Hold, minutes int, began time.Time, m
 		h.BuildID, minutes, mac, low); err != nil {
 		return nil, err
 	}
-	if err := move(ctx, tx, h.WorkspaceID, h.grown(), -h.grown()); err != nil {
+	grown := h.grown()
+	booked := h.Reserved() - grown
+	e := entry{h.WorkspaceID, "close", h.BuildID, booked - h.prices().Of(minutes, low), -booked, who, why}
+	if err := write(ctx, tx, e); err != nil {
 		return nil, err
 	}
-	booked := h.Reserved() - h.grown()
-	if err := post(ctx, tx, entry{h.WorkspaceID, "close", h.BuildID, booked - h.prices().Of(minutes, low), -booked, who, why}); err != nil {
+	// The balance moves once: below zero, what the hold grew by went back before and may be spent.
+	// A step for it alone would leave less than nothing, and the database refuses that.
+	if err := move(ctx, tx, h.WorkspaceID, e.available+grown, e.reserved-grown); err != nil {
 		return nil, err
 	}
 	return find(ctx, tx, h.BuildID)

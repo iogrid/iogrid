@@ -56,14 +56,22 @@ func (o owned) ran(minutes int) *Run {
 	return &Run{Started: o.began, Finished: o.began.Add(time.Duration(minutes) * time.Minute), ProviderID: o.mac, OwnerID: &o.owner, OrderedBy: &o.customer}
 }
 
-// runs lets the phone run so many minutes: its slices as build-gateway asks for them, and the close.
-func (l *Ledger) runs(t *testing.T, o owned, minutes int) Hold {
+// goesOn lets the phone run so many minutes: its slices as build-gateway asks for them.
+func (l *Ledger) goesOn(t *testing.T, o owned, minutes int) (h Hold) {
 	t.Helper()
 	for slice := 1; slice*10 < minutes; slice++ {
-		if _, err := l.Extend(t.Context(), o.id, o.ws, slice, slice*10+10, o.used(slice*10-5)); err != nil {
+		var err error
+		if h, err = l.Extend(t.Context(), o.id, o.ws, slice, slice*10+10, o.used(slice*10-5)); err != nil {
 			t.Fatalf("slice %d: %v", slice, err)
 		}
 	}
+	return h
+}
+
+// runs is goesOn and the close.
+func (l *Ledger) runs(t *testing.T, o owned, minutes int) Hold {
+	t.Helper()
+	l.goesOn(t, o, minutes)
 	h, err := l.Close(t.Context(), o.id, o.ws, o.ran(minutes))
 	if err != nil || h.ChargedMinutes != minutes {
 		t.Fatalf("closed with %d minutes, %v; want %d", h.ChargedMinutes, err, minutes)
