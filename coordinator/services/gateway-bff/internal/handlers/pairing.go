@@ -36,7 +36,7 @@ const (
 // token is a secret, so it is neither cached nor logged. The id is not one, it
 // names the token in PairingState.
 //
-//	POST /api/v1/provide/pairing-tokens, also with { "account": "<mail address on the page>" }
+//	POST /api/v1/provide/pairing-tokens, also with { "account_id": "<of the page>" }
 //	  → 201 { "id": "...", "token": "...", "expires_at": "<RFC 3339>", "expires_in": <seconds> }
 //	  → 409 { "code": "another_account" }: the caller is signed in with another one
 //
@@ -47,17 +47,17 @@ func (a *API) IssuePairingToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in struct {
-		Account string `json:"account"`
+		AccountID string `json:"account_id"`
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, 4<<10)).Decode(&in); err != nil && !errors.Is(err, io.EOF) {
 		writeFailure(w, r, http.StatusBadRequest, "bad_request", err)
 		return
 	}
-	claims, _ := auth.FromContext(r.Context())
-	if in.Account != "" && !strings.EqualFold(in.Account, claims.PrimaryEmail) {
+	if in.AccountID != "" && !strings.EqualFold(in.AccountID, owner) {
 		writeError(w, http.StatusConflict, "another_account", "you are signed in with another account now")
 		return
 	}
+	claims, _ := auth.FromContext(r.Context())
 	resp, err := a.Clients.ProvidersRegistration.IssuePairingToken(r.Context(), &providersv1.IssuePairingTokenRequest{
 		OwnerUserId: &commonv1.UUID{Value: owner},
 		TtlSeconds:  uint32((pairingStartTime + pairingInstallTime) / time.Second),

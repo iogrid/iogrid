@@ -100,7 +100,8 @@ export interface Visit {
   until: number;
   /**
    * He has pressed the button. `id` names the token, `deadline` says how long it is good, and
-   * `account` whose it is. The last is not there if the page could not find out.
+   * `account` whose it is, by the mail address, or "" if there is none. The last is not there
+   * if the page could not find out.
    */
   sent?: { id: string; deadline: number; choice: Choice; account?: string };
   /** The Mac has said yes. */

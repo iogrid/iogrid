@@ -51,7 +51,7 @@ program -> browser: https://iogrid.org/connect#connected
   command.
 - The command stays, as the second way on a Mac and the only one on Linux. Its code is the
   owner's own, counts once and for 30 minutes.
-- **The account is the one on the page.** The page sends the address that it has shown, and
+- **The account is the one on the page.** The page says whose account it has shown, and
   the server gives no token when somebody has signed in with another one since. The token
   carries a hint of the address (`al…@example.com`), covered by the hash that the server has of
   it, so the Mac can say whose it is and no server keeps anything new.

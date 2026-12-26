@@ -23,7 +23,7 @@ export default async function ConnectPage() {
       <div className="flex justify-end">
         <ThemeToggle />
       </div>
-      <ConnectMac account={user ? (user.email ?? "your account") : null} />
+      <ConnectMac account={user ? { id: user.id ?? "", email: user.email ?? "" } : null} />
     </main>
   );
 }

@@ -39,6 +39,14 @@ const LEAVES_MS = 10_000;
 const title = "mt-6 break-words text-3xl font-bold focus:outline-none";
 const box = "rounded-md border border-border bg-card p-4 text-sm";
 
+/** Who is signed in. `email` may be "". */
+interface Account {
+  id: string;
+  email: string;
+}
+
+const isIn = (email: string) => `It is in your account${email ? ` ${email}` : ""}.`;
+
 /**
  * Connects the Mac at which somebody sits with his account, and asks what it may do for
  * others. The answer goes to the Mac itself, over his browser (lib/this-mac.ts): a link that
@@ -49,7 +57,7 @@ export function ConnectMac({
   leave = (address) => window.location.assign(address),
 }: {
   /** Whose session this is, or null. */
-  account: string | null;
+  account: Account | null;
   leave?: (address: string) => void;
 }) {
   /** undefined: not looked yet, for the server sees nothing of it. */
@@ -169,7 +177,7 @@ function SignInFirst({ mac }: { mac: ThisMac }) {
 
 interface Choosing {
   visit: Visit;
-  account: string;
+  account: Account;
   onSent: (sent: NonNullable<Visit["sent"]>, mac: ThisMac) => void;
   leave: (address: string) => void;
 }
@@ -194,7 +202,7 @@ function WhoseMac(props: Choosing) {
     return () => {
       here = false;
     };
-  }, [machine, props.account]);
+  }, [machine, props.account.id]);
 
   if (has === "looking") return <h1 className={title}>One moment</h1>;
   const mac = has === "no" ? { ...props.visit.mac, machine: null } : props.visit.mac;
@@ -217,6 +225,7 @@ function Choose({
   known: boolean;
 }) {
   const router = useRouter();
+  const named = account.email || "your account";
   const [choice, setChoice] = React.useState<Choice>(
     sent?.choice ?? { iphone: mac.iphone === "on", android: mac.android === "on" },
   );
@@ -239,11 +248,11 @@ function Choose({
       let deadline = Date.now();
       if (!mac.machine) {
         // Somebody may have signed in with another account in the meantime.
-        const issued = await browserApi().post<PairingToken>(PAIRING_PATH, { account });
+        const issued = await browserApi().post<PairingToken>(PAIRING_PATH, { account_id: account.id });
         ({ token, id } = issued);
         deadline += issued.expires_in * 1000;
       }
-      onSent({ id, deadline, choice, account: known ? account : undefined }, mac);
+      onSent({ id, deadline, choice, account: known ? account.email : undefined }, mac);
       leave(doorOf(mac, choice, token));
       setTimeout(() => setBusy(false), LEAVES_MS);
     } catch (err) {
@@ -267,11 +276,11 @@ function Choose({
   return (
     <>
       <h1 className={title}>
-        {mac.machine ? `What may ${mac.name} do for others?` : `Connect this Mac to ${account}?`}
+        {mac.machine ? `What may ${mac.name} do for others?` : `Connect this Mac to ${named}?`}
       </h1>
       {mac.machine ? (
         known ? (
-          <p className="mt-2 break-words text-sm text-muted-foreground">It is in your account {account}.</p>
+          <p className="mt-2 break-words text-sm text-muted-foreground">{isIn(account.email)}</p>
         ) : null
       ) : (
         <p className="mt-2 text-sm text-muted-foreground">
@@ -378,9 +387,9 @@ function Choose({
           <p className="rounded-md border border-destructive/50 bg-destructive/10 p-4 text-sm text-foreground">
             {error === "another" ? (
               <>
-                You are signed in as <span className="break-words font-medium">{account}</span> now,
+                You are signed in as <span className="break-words font-medium">{named}</span> now,
                 and this page was made for another account. Nothing was connected. Press “Connect”
-                only if this Mac is to go to {account}.
+                only if this Mac is to go to {named}.
               </>
             ) : (
               error
@@ -503,8 +512,8 @@ function Done({ visit: { mac, sent } }: { visit: Visit }) {
       <h1 ref={heading} tabIndex={-1} className={title}>
         {mac.machine ? "Saved" : `${watch.machine?.name ?? mac.name} is connected`}
       </h1>
-      {sent?.account ? (
-        <p className="mt-2 break-words text-muted-foreground">It is in your account {sent.account}.</p>
+      {sent?.account !== undefined ? (
+        <p className="mt-2 break-words text-muted-foreground">{isIn(sent.account)}</p>
       ) : null}
       {stops && mac.machine ? <LastCustomers machine={mac.machine} /> : null}
       {sent?.id ? (

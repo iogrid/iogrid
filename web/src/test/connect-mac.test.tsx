@@ -45,6 +45,8 @@ let runs = 0;
 let cannotBuild: string | undefined;
 const leave = vi.fn();
 
+const of = (email: string) => ({ id: `id of ${email}`, email });
+
 /** The device of the browser. */
 const on = (platform: string, fingers = 0) => {
   vi.stubGlobal("navigator", { platform, maxTouchPoints: fingers });
@@ -53,7 +55,7 @@ const on = (platform: string, fingers = 0) => {
 const open = async (hash: string, account: string | null = "a@example.org") => {
   cleanup();
   window.history.replaceState(null, "", `/connect${hash}`);
-  render(<ConnectMac account={account} leave={leave} />);
+  render(<ConnectMac account={account === null ? null : of(account)} leave={leave} />);
   await act(async () => {});
 };
 const press = async (name: string) => {
@@ -168,7 +170,7 @@ describe("/connect", () => {
 
     await press("Connect");
     expect(posts).toBe(1);
-    expect(asked).toEqual({ account: "a@example.org" });
+    expect(asked).toEqual({ account_id: "id of a@example.org" });
     expect(wentTo()).toEqual({
       door: "http://127.0.0.1:7777/connect",
       part: { s: SECRET, token: "token1", iphone: "off", android: "off" },
@@ -321,6 +323,14 @@ describe("/connect", () => {
     expect(heading()).toBe("Mac mini is connected");
   });
 
+  it("has no address to show for some accounts", async () => {
+    await open(facts(), "");
+    expect(heading()).toBe("Connect this Mac to your account?");
+    await press("Connect");
+    await open("#connected", "");
+    expect(document.body).toHaveTextContent("It is in your account.");
+  });
+
   it("changes a Mac also when the server does not say whose it is", async () => {
     machines = null;
     await open(facts({ machine: MACHINE }));
@@ -340,17 +350,17 @@ describe("/connect", () => {
     expect(refresh).toHaveBeenCalledTimes(1);
     // What the server says then.
     cleanup();
-    const { rerender } = render(<ConnectMac account="a@example.org" leave={leave} />);
+    const { rerender } = render(<ConnectMac account={of("a@example.org")} leave={leave} />);
     await act(async () => {});
     await press("Connect");
-    rerender(<ConnectMac account="b@example.org" leave={leave} />);
+    rerender(<ConnectMac account={of("b@example.org")} leave={leave} />);
     expect(heading()).toBe("Connect this Mac to b@example.org?");
     expect(screen.getByRole("alert")).toHaveTextContent(
       "You are signed in as b@example.org now, and this page was made for another account. Nothing was connected.",
     );
     status = 201;
     await press("Connect");
-    expect(asked).toEqual({ account: "b@example.org" });
+    expect(asked).toEqual({ account_id: "id of b@example.org" });
     expect(leave).toHaveBeenCalledTimes(1);
   });
 
@@ -389,7 +399,7 @@ describe("/connect", () => {
     await open(facts());
     vi.useFakeTimers({ now: Date.now() + 31 * 60_000 });
     cleanup();
-    render(<ConnectMac account="a@example.org" leave={leave} />);
+    render(<ConnectMac account={of("a@example.org")} leave={leave} />);
     expect(heading()).toBe("Connect a Mac");
     vi.useRealTimers();
     await open(facts());

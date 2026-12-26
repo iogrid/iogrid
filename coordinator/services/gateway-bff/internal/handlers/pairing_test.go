@@ -93,12 +93,12 @@ func TestIssuePairingToken_ForTheSignedInUserOnly(t *testing.T) {
 // The page says which account it has shown. Another one gets no token.
 func TestIssuePairingToken_OnlyForTheAccountOnThePage(t *testing.T) {
 	for body, want := range map[string]int{
-		"":                                http.StatusCreated,
-		"{}":                              http.StatusCreated,
-		`{"account":"alice@example.com"}`: http.StatusCreated,
-		`{"account":"Alice@Example.com"}`: http.StatusCreated,
-		`{"account":"bob@example.com"}`:   http.StatusConflict,
-		`{"account":`:                     http.StatusBadRequest,
+		"":                                     http.StatusCreated,
+		"{}":                                   http.StatusCreated,
+		`{"account_id":""}`:                    http.StatusCreated,
+		`{"account_id":"` + fakeUserID + `"}`:  http.StatusCreated,
+		`{"account_id":"` + otherUserID + `"}`: http.StatusConflict,
+		`{"account_id":`:                       http.StatusBadRequest,
 	} {
 		w, asked, _ := issuePairingWith(t, fakeUserID, body, nil)
 		if w.Code != want || (len(asked) == 1) != (want == http.StatusCreated) {
