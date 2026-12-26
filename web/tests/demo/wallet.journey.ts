@@ -208,6 +208,6 @@ test("whoever was signed out meanwhile reads that nothing is lost, and never a 0
   await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
   await expect(page).toHaveURL(/error=SignedOut/);
   await expect(page.getByText("You were signed out. Your GRID are safe.")).toBeVisible();
-  expect(new URL(page.url()).searchParams.get("callbackUrl")).toBe(`/phones?workspace=${WORKSPACE}`);
+  expect(new URL(page.url()).searchParams.get("to")).toBe(`/phones?workspace=${WORKSPACE}`);
   await context.close();
 });
