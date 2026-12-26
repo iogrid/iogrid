@@ -213,7 +213,7 @@ for (const on of ["computer", "mobile", "iphone"] as const) {
     expect(store.got).toEqual([{ url: `/v1/phones/apps/${id(900)}`, permit: "Bearer a.permit", bytes: 24 << 20 }]);
     const open = card(page).getByRole("button", { name: "Open", exact: true });
     await expect(open).toBeFocused();
-    await expect(card(page)).toContainText("0.5 GRID a minute while it is open. You have 100 GRID, enough for 200 minutes.");
+    await expect(card(page)).toContainText("0.5 GRID for each started minute while it is open. You have 100 GRID, enough for 200 minutes.");
     await accessible(page, "the page with a phone");
     await keep(page, `${on}-4-phone`);
 
@@ -263,6 +263,59 @@ for (const on of ["computer", "mobile", "iphone"] as const) {
     const again = on === "computer" ? (await Promise.all([page.waitForEvent("popup"), open.click()]))[0] : (await open.click(), page);
     await expect(glass(again)).toBeVisible();
     expect(his.openings()).toBe(2);
+    await his.end();
+    await browser.close();
+  });
+}
+
+for (const on of ["computer", "mobile"] as const) {
+  test(`${on}: the network is gone while the phone is open`, async () => {
+    const CUT = "No connection. Your phone goes on and uses tokens.";
+    const browser = await chromium.launch({ channel: "chromium" });
+    const his = await customer(browser, on);
+    his.phones.push({ id: id(1), name: "Corner shop", app: "Corner shop", platform: "android", stays: true, state: "paused" });
+    await his.page.reload();
+    const open = card(his.page).getByRole("button", { name: "Open", exact: true });
+    const its = on === "computer" ? (await Promise.all([his.page.waitForEvent("popup"), open.click()]))[0] : (await open.click(), his.page);
+    await expect(glass(its)).toBeVisible();
+    await expect(its).toHaveTitle(/^Corner shop is ready/);
+    const says = its.getByText(CUT).filter({ visible: true });
+    const touches = () => his.device.said.filter((m) => m.t === "touch").length;
+    const tap = async () => {
+      const at = (await glass(its).boundingBox())!;
+      await its.mouse.click(at.x + at.width / 2, at.y + at.height / 2);
+    };
+    // The page finds it out by itself: here no browser tells it that the network is gone.
+    await expect.poll(async () => (await tap(), touches())).toBeGreaterThan(0);
+    await its.waitForTimeout(2_000);
+
+    his.device.quiet = true;
+    await expect(says).toBeVisible({ timeout: 7_000 });
+    await expect(its).toHaveTitle(/^No connection/);
+    await accessible(its, "without a network");
+    await keep(its, `${on}-13-no-network`);
+    const before = touches();
+    await tap();
+
+    his.device.quiet = false;
+    await expect(says).toHaveCount(0, { timeout: 20_000 });
+    await expect(its).toHaveTitle(/^Corner shop is ready/);
+    expect(touches(), "what he tapped meanwhile does not arrive later").toBe(before);
+    await tap();
+    await expect.poll(touches).toBe(before + 2);
+
+    his.device.quiet = true;
+    await expect(says).toBeVisible({ timeout: 7_000 });
+    await its.getByRole("button", { name: "Pause it" }).click();
+    await its.getByRole("dialog").getByRole("button", { name: "Pause it" }).click();
+    await expect(its.getByText(/^Your phone is not paused yet/).filter({ visible: true })).toBeVisible();
+    await keep(its, `${on}-14-pause-not-heard`);
+    his.device.quiet = false;
+    await expect.poll(() => his.device.said.some((m) => m.t === "end"), { timeout: 20_000 }).toBe(true);
+    const gone = on === "computer" ? its.waitForEvent("close") : undefined;
+    his.pause(his.phones[0]!, "ended_by_visitor");
+    if (on === "mobile") await expect(its.getByRole("heading", { name: "Your phone is paused." })).toBeVisible();
+    await gone;
     await his.end();
     await browser.close();
   });

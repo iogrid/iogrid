@@ -47,7 +47,12 @@ function usePhones(workspace: string) {
       window.removeEventListener("focus", back);
     };
   }, [workspace, asked]);
-  return { all, failed, again };
+  /** It is there at once, not only when the next answer is. */
+  const add = (made: Phone) => {
+    setAll((was) => was && { ...was, phones: [made, ...was.phones.filter((p) => p.id !== made.id)] });
+    again();
+  };
+  return { all, failed, again, add };
 }
 
 export function MyPhones() {
@@ -56,7 +61,7 @@ export function MyPhones() {
 }
 
 function List({ workspace }: { workspace: string }) {
-  const { all, failed, again } = usePhones(workspace);
+  const { all, failed, again, add } = usePhones(workspace);
   const [making, setMaking] = React.useState(false);
   const [made, setMade] = React.useState<string>();
   if (!all) {
@@ -86,10 +91,11 @@ function List({ workspace }: { workspace: string }) {
         <NewPhone
           workspace={workspace}
           platforms={all.platforms}
+          credit={all.credit}
           onMade={(phone) => {
             setMaking(false);
             setMade(phone.id);
-            again();
+            add(phone);
           }}
           onClose={there.length ? () => setMaking(false) : undefined}
         />

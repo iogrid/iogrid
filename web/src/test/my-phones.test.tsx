@@ -303,6 +303,40 @@ describe("a new phone", () => {
     expect(screen.queryByText(/Android app/)).toBeNull();
   });
 
+  it("says what it will cost before he chooses an app", async () => {
+    const cost = () => screen.queryByText(/for each started minute/)?.textContent;
+    await show();
+    expect(cost()).toBe("While it is open, it costs 0.5 GRID for each started minute. Paused, it costs nothing.");
+    expect(screen.getByRole("button", { name: "Make the phone" })).toHaveAccessibleDescription(cost());
+    cleanup();
+    all.platforms = ["android", "ios"];
+    await show();
+    expect(cost()).toBe("While it is open, it costs 0.5 GRID for each started minute. Paused, it costs nothing.");
+    cleanup();
+    all.credit!.prices_per_minute.ios = grid(1);
+    await show();
+    expect(cost()).toBe("While it is open, an Android phone costs 0.5 GRID and an iPhone 1 GRID for each started minute. Paused, it costs nothing.");
+    cleanup();
+    all.credit!.prices_per_minute = { android: grid(0.5) };
+    await show();
+    expect(cost(), "half a price list is none").toBeUndefined();
+    cleanup();
+    delete all.credit;
+    await show();
+    expect(cost()).toBeUndefined();
+  });
+
+  it("is in the list as soon as it is made, and the empty form does not come back", async () => {
+    await show();
+    await choose();
+    await press("Make the phone");
+    const x = await upload();
+    refused["GET /"] = [503, "busy"]; // the list itself answers later
+    await x.answers(201, SENT);
+    await waitFor(() => expect(within(card()).getByRole("button", { name: "Open" })).toHaveFocus());
+    expect(screen.queryByRole("heading", { name: "New phone" })).toBeNull();
+  });
+
   it("asks for no file when no kind of phone is open", async () => {
     all.platforms = [];
     all.phones = [phone()];
@@ -319,12 +353,12 @@ describe("a new phone", () => {
 });
 
 describe("the tokens on a card", () => {
-  const cost = () => within(card()).getByText(/a minute|by the minute/).textContent;
+  const cost = () => within(card()).getByText(/started minute|by the minute/).textContent;
   const buys = () => within(card()).queryByRole("link", { name: /Buy tokens/ });
 
   it("shows the price, what there is, and how long that lasts", async () => {
     await show();
-    expect(cost()).toBe("0.5 GRID a minute while it is open. You have 100 GRID, enough for 200 minutes.");
+    expect(cost()).toBe("0.5 GRID for each started minute while it is open. You have 100 GRID, enough for 200 minutes.");
     expect(buys()).toBeNull();
   });
 
