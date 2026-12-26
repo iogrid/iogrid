@@ -91,6 +91,7 @@ var errUnchanged = errors.New("dispatcher: nothing to change")
 type Trust struct {
 	Trusted     bool   `json:"trusted"`
 	OwnerUserID string `json:"owner_user_id"`
+	Removed     bool   `json:"removed"` // by its owner
 }
 
 // Handover is an attempt in the answer to a poll.
@@ -298,6 +299,9 @@ func (d *D) Poll(ctx context.Context, m store.Mac) (active []string, handovers [
 	if trustErr != nil {
 		d.Log.Warn("not known whether the Mac is trusted",
 			slog.String("provider_id", m.ProviderID), slog.String("error", trustErr.Error()))
+	}
+	if t.Removed {
+		return nil, nil, d.release(ctx, m.ProviderID)
 	}
 	m.Trusted, m.OwnerUserID = t.Trusted, t.OwnerUserID
 	now := d.now()

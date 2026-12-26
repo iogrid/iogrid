@@ -133,6 +133,8 @@ gateway-bff POST /api/v1/provide/earnings/wallet/undo fault {"id":1}
 gateway-bff GET /api/v1/provide/payout-method fault
 gateway-bff PUT /api/v1/provide/payout-method fault {"kind":"PAYOUT_METHOD_KIND_FREE_VPN"}
 gateway-bff PUT /api/v1/provide/primary-provider fault {"provider_id":"11111111-1111-4111-8111-111111111111"}
+gateway-bff POST /api/v1/provide/machines/{id}/build-check fault {"terms":"2026-12-26"}
+gateway-bff DELETE /api/v1/provide/machines/{id} fault
 gateway-bff POST /api/v1/provide/pairing-tokens fault|429 {}
 gateway-bff GET /api/v1/provide/pairing-tokens/{id} fault
 gateway-bff POST /api/v1/customer/api-keys fault {"workspace_id":"11111111-1111-4111-8111-111111111111","label":"l"}
@@ -199,6 +201,7 @@ gateway-bff POST /api/v1/offramp/start fault {"provider_name":"moonpay","wallet_
 gateway-bff GET /api/v1/offramp/status/{requestID} fault
 gateway-bff POST /api/v1/webhooks/offramp/{providerName} 401 {}
 gateway-bff POST /api/v1/webhooks/ping 404 {}
+gateway-bff GET /api/v1/payments/{id}?workspace_id=11111111-1111-4111-8111-111111111111 fault
 gateway-bff GET /api/v1/vpn/account?workspace_id=11111111-1111-4111-8111-111111111111 fault
 gateway-bff POST /api/v1/vpn/upgrade fault {"workspace_id":"11111111-1111-4111-8111-111111111111","tier":"SUBSCRIPTION_TIER_STARTER","success_url":"https://iogrid.org/","cancel_url":"https://iogrid.org/"}
 gateway-bff GET /api/v1/vpn/config-for-platform?customer_id=11111111-1111-4111-8111-111111111111&platform=linux 503

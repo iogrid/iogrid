@@ -1,7 +1,7 @@
-import { MAC_NEEDS } from "@/content/products";
-import { formatMoment, protoTimestampToMillis } from "@/lib/format";
+import { MAC_NEEDS, OWNER_MINUTE } from "@/content/products";
+import { formatSince, protoTimestampToMillis } from "@/lib/format";
 import { schedulerStateShortName } from "@/lib/proto-enum";
-import type { GetCurrentStateResponse, ProviderRef } from "@/lib/types";
+import type { GetCurrentStateResponse, MacSays, ProviderRef } from "@/lib/types";
 
 /** The program reports every 5 seconds. providers-svc waits as long (homeaddr.HeardWithin). */
 const SILENT_MS = 5 * 60_000;
@@ -28,6 +28,10 @@ export function machineName(p: ProviderRef): { name: string; technical?: string 
   return { name: chip ? `${kind} with ${chip}` : kind, technical: reported || undefined };
 }
 
+/** ioGrid has stopped it. Its owner cannot undo that. */
+export const isStopped = (p: ProviderRef) =>
+  p.status === "PROVIDER_STATUS_SUSPENDED" || p.status === "PROVIDER_STATUS_DEACTIVATED";
+
 /** The work that is paid and that the owner has switched on. */
 export const paidWork = ({ capabilities: can }: ProviderRef): string[] => [
   ...(can?.iosBuildEnabled ? ["builds of iPhone apps", "phones in the browser"] : []),
@@ -48,17 +52,18 @@ export function lendsTraffic(p: ProviderRef, state?: GetCurrentStateResponse | n
 /** Why this Mac cannot build apps, or nothing. The installer says the same. */
 function cannotBuild({
   hostInfo: host,
-}: ProviderRef): Pick<MachineNow, "why" | "next" | "switchOn"> | undefined {
+}: ProviderRef): Pick<MachineNow, "why" | "next" | "switchOn" | "other"> | undefined {
   const { memory, macos } = MAC_NEEDS;
   const other = `Only another Mac can earn, with an Apple chip and ${memory} GB of memory or more.`;
   if (host?.architecture === "ARCHITECTURE_AMD64") {
-    return { why: "It cannot build apps: that needs a Mac with an Apple chip.", next: other };
+    return { why: "It cannot build apps: that needs a Mac with an Apple chip.", next: other, other: true };
   }
   const mib = Number(host?.totalMemoryMib ?? 0);
   if (mib > 0 && mib < memory * 1024) {
     return {
       why: `It cannot build apps: it has ${Math.floor(mib / 1024)} GB of memory, and ${memory} are needed.`,
       next: other,
+      other: true,
     };
   }
   const version = Number(/^macOS (\d+)/.exec(host?.osVersion ?? "")?.[1] ?? macos);
@@ -78,12 +83,18 @@ export const traffic = (state?: GetCurrentStateResponse | null) =>
 export interface MachineNow {
   label: string;
   tone: "good" | "waits" | "bad" | "neutral";
+  /** It does not report: switched off, asleep, offline or gone. */
+  off?: boolean;
+  /** Customers can use it now for all that it does. */
+  ready?: boolean;
   /** What customers can use it for now. */
   can?: string;
   /** What is missing: why it takes nothing, or earns nothing. */
   why?: string;
   /** What its owner does next. */
   next?: string;
+  /** Only another machine can earn. */
+  other?: boolean;
   /** The next step is to run the installer with a yes to builds. */
   switchOn?: boolean;
 }
@@ -95,13 +106,17 @@ const NOT_PAID = "internet traffic, which is not paid yet";
  * memory, hours, somebody at the machine) hold back no build and no phone, so they are no
  * pause here (why_paused in daemon/crates/core/src/lib.rs). Only a pause that somebody has
  * set is one, and it arrives as UNSPECIFIED: the enum has no value for it.
+ *
+ * `says` is what a Mac said when it last asked for work: null when it has not asked, undefined
+ * when that is not known.
  */
 export function machineNow(
   p: ProviderRef,
   state: GetCurrentStateResponse | null | undefined,
   nowMs = Date.now(),
+  says?: MacSays | null,
 ): MachineNow {
-  if (p.status === "PROVIDER_STATUS_SUSPENDED" || p.status === "PROVIDER_STATUS_DEACTIVATED") {
+  if (isStopped(p)) {
     return {
       label: "Stopped by iogrid",
       tone: "bad",
@@ -111,14 +126,13 @@ export function machineNow(
   const heard = protoTimestampToMillis(p.lastSeenAt);
   if (heard === null || nowMs - heard > SILENT_MS) {
     return {
-      label: heard === null
-        ? "Not reachable"
-        : `Not reachable since ${formatMoment(new Date(heard).toISOString())}`,
-      tone: "bad",
+      label: heard === null ? "Not seen yet" : `Off or offline since ${formatSince(heard, nowMs)}`,
+      tone: "neutral",
+      off: true,
       why: "It gets no orders. Is it switched on, awake and online?",
       next: isMac(p)
-        ? "The program starts by itself with the Mac. If FileVault is on, somebody has to type the password first. If you have removed the program, there is nothing to do."
-        : "The program starts by itself with the machine. If you have removed it, there is nothing to do.",
+        ? "The program starts by itself with the Mac. If FileVault is on, somebody has to type the password first. If you have removed the program, remove the machine here too."
+        : "The program starts by itself with the machine. If you have removed it, remove the machine here too.",
     };
   }
   if (state && (schedulerStateShortName(state.state) ?? "UNSPECIFIED") === "UNSPECIFIED") {
@@ -138,13 +152,50 @@ export function machineNow(
   const paid = paidWork(p);
   const lends = lendsTraffic(p, state);
   if (paid.length > 0) {
+    // Before ioGrid has checked it, it gets neither private apps nor phones.
+    const checked = p.buildCheck?.checked || !p.buildCheck;
+    const work = checked ? listed(paid) : "builds of apps whose code is public";
+    const can = `Customers can use it for ${work}${lends ? `, and for ${NOT_PAID}` : ""}.`;
+    if (says === undefined) {
+      return {
+        label: "Online",
+        tone: "good",
+        can,
+        why: "After your yes it prepares itself for an hour or more, and gets no order before that.",
+        next: "To see how far it is, run there: iogridd status",
+      };
+    }
+    if (says === null) {
+      return {
+        label: "Online, takes no orders yet",
+        tone: "waits",
+        why: "It has not asked for work in the last minutes. After a start that takes about a minute.",
+        next: "If it stays so, run there: iogridd status",
+      };
+    }
+    const preparing = /^preparing: (.*)/s.exec(says.cannot_build)?.[1];
+    if (preparing) {
+      return {
+        label: "Prepares itself",
+        tone: "waits",
+        why: "It gets ready for its first orders by itself. That takes an hour or more. Leave it switched on and awake.",
+        next: `What it says now: ${preparing}`,
+      };
+    }
+    if (says.cannot_build) {
+      return {
+        label: "Cannot take orders",
+        tone: "bad",
+        why: `What it says: ${says.cannot_build}`,
+        next: "It tries again by itself. To read more, run there: iogridd status",
+      };
+    }
     return {
-      label: "Online",
-      tone: "good",
-      can: `Customers can use it for ${listed(paid)}${lends ? `, and for ${NOT_PAID}` : ""}.`,
-      // The server does not say here how far it is, nor whether it has been checked.
-      why: "After your yes it prepares itself for an hour or more, and gets no order before that. Private apps and phones come only after ioGrid has checked it.",
-      next: "To see how far it is, run there: iogridd status",
+      label: checked ? "Ready for orders" : "Ready for public builds",
+      tone: checked ? "good" : "waits",
+      ready: checked,
+      can,
+      why: `Each minute that a customer pays for earns you ${OWNER_MINUTE}.`,
     };
   }
   const nothing = lends
@@ -155,6 +206,7 @@ export function machineNow(
       ...nothing,
       tone: "waits",
       why: `Today only a Mac earns, with an Apple chip and ${MAC_NEEDS.memory} GB of memory or more.`,
+      other: true,
     };
   }
   return {
@@ -169,6 +221,6 @@ export function machineNow(
 }
 
 /** "a", "a and b", "a, b and c". */
-function listed(all: string[]): string {
+export function listed(all: string[]): string {
   return all.length < 2 ? all.join("") : `${all.slice(0, -1).join(", ")} and ${all.at(-1)}`;
 }

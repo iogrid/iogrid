@@ -16,8 +16,8 @@ import {
   truncateMiddle,
 } from "@/lib/format";
 import { transactionUrl } from "@/lib/solana/explorer";
-import { useProviderOwnership } from "@/lib/use-provider-ownership";
-import { useFresh, useWhileSeen } from "@/lib/use-while-seen";
+import { NOTHING_RUNS, runningNow } from "@/lib/running";
+import { LIVE_MS, useFresh, useWhileSeen } from "@/lib/use-while-seen";
 import { cn } from "@/lib/utils";
 import { PayoutWalletCard } from "./wallet";
 import type {
@@ -28,6 +28,7 @@ import type {
   OwnerEarnings,
   OwnerPayout,
   OwnerWallet,
+  ProviderDashboard,
 } from "@/lib/types";
 
 /**
@@ -36,8 +37,8 @@ import type {
  * while the page is open. A number that did not arrive is a dash.
  */
 export function EarningsView() {
-  // null while it loads: ask at once.
-  const hasNoMachine = useProviderOwnership().hasProvider === false;
+  const machines = useFresh<ProviderDashboard>("/api/v1/provide/dashboard", LIVE_MS);
+  const hasNoMachine = machines.value?.has_provider === false;
   const { value: sums, failed } = useFresh<OwnerEarnings>("/api/v1/provide/earnings");
   const mine = useFresh<OwnerWallet>("/api/v1/provide/earnings/wallet");
   const [which, setWhich] = React.useState<Which>({});
@@ -47,6 +48,8 @@ export function EarningsView() {
     return <ProviderEmptyState subtitle={PROVIDER_EMPTY_EARNINGS_SUBTITLE} />;
   }
 
+  // An answer from before says nothing about now.
+  const line = runningNow((!machines.failed && machines.value?.running) || NOTHING_RUNS, sums?.share);
   const held = sums && sums.held.builds > 0 ? sums.held : null;
 
   return (
@@ -82,6 +85,8 @@ export function EarningsView() {
         <SumCard label="Paid" sum={sums?.paid} hint="In your wallet." />
         {held ? <SumCard label="Held back" sum={held} hint="While an account is looked at." /> : null}
       </div>
+
+      {line ? <p className="rounded-md border border-border p-4 text-sm font-medium">{line}</p> : null}
 
       <PayoutWalletCard mine={mine.value} failed={mine.failed} onChange={mine.set} />
 

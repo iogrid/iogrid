@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import localFont from "next/font/local";
-import { headers } from "next/headers";
+import { cookies, headers } from "next/headers";
+import { HasSession } from "@/components/enter-button";
 import { SiteProviders } from "@/components/site-providers";
 import { ThemeProvider } from "@/components/theme-provider";
 import { siteUrl } from "@/lib/hosts";
@@ -112,6 +113,7 @@ export default async function RootLayout({
   // Only the pages for whoever has a link have it (src/middleware.ts). Their policy is strict,
   // and nothing runs there that they do not need: no statistics, no wallet, no toasts.
   const nonce = (await headers()).get("x-nonce") ?? undefined;
+  const hasSession = (await cookies()).getAll().some(({ name }) => /^(__Secure-)?authjs\.session-token/.test(name));
   return (
     // `suppressHydrationWarning` is required by next-themes — the
     // provider mutates `<html class="...">` and `style.colorScheme`
@@ -151,7 +153,9 @@ export default async function RootLayout({
           {nonce ? (
             children
           ) : (
-            <SiteProviders>{children}</SiteProviders>
+            <HasSession value={hasSession}>
+              <SiteProviders>{children}</SiteProviders>
+            </HasSession>
           )}
         </ThemeProvider>
       </body>

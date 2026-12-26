@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { OwnPhone } from "@/app/phone/[id]/own-phone";
 import type { ToServer } from "@/lib/demo/protocol";
-import { clock, OWNER, when, type Phone, type PhoneCredit } from "@/lib/phones";
+import { clock, OWNER, pausesHere, when, type Phone, type PhoneCredit } from "@/lib/phones";
 
 const ID = "a".repeat(32);
 const WORKSPACE = "18c9fd5d-0000-4000-8000-000000000001";
@@ -46,7 +46,8 @@ const fetched = vi.fn(async (url: string, init: RequestInit = {}) => {
   const no = refused[call];
   if (no) return Response.json({ error: no[1] }, { status: no[0] });
   if (call === "POST /open") return Response.json({ id: "d1", viewer_key: "k".repeat(43), ...demo }, { status: state === "running" ? 200 : 201 });
-  const phone = { id: ID, name: "For Ada", app: "Shop", platform: "android", stays, state, ...more };
+  const last = state === "paused" ? { last: { at: "2026-12-26T00:00:00Z", reason: "paused" } } : {};
+  const phone = { id: ID, name: "For Ada", app: "Shop", platform: "android", stays, state, ...last, ...more };
   if (call === "GET /api/v1/customer/phones") return Response.json({ phones: [{ ...phone, opening: { number: 1, ...demo, picture_at } }], credit });
   return Response.json(phone);
 });
@@ -178,7 +179,7 @@ describe("the page of a phone", () => {
     await show();
     await picture();
     await press("Menu");
-    const menu = within(screen.getByRole("dialog", { name: "Shop" }));
+    const menu = within(screen.getByRole("dialog", { name: "For Ada" }));
     expect(menu.getByTestId("used")).toHaveTextContent("12 minutes so far: 6 GRID. You have 23 GRID, enough for 46 minutes.");
     const buy = menu.getByRole("link", { name: "Buy tokens" });
     expect(buy).toHaveAttribute("href", `/customer/billing?workspace=${WORKSPACE}`);
@@ -286,7 +287,7 @@ describe("the page of a phone", () => {
   });
 
   it.each<[Partial<Phone>, string]>([
-    [{ keeps_data: true }, "You can wait, or pause it and open it on another Mac, as it was saved last."],
+    [{ keeps_data: true }, "You can wait, or pause it and open it on another machine, as it was saved last."],
     [{ keeps_data: false }, "You can wait, or pause it."],
   ])("says what he can do when its Mac has no line: %j", async (part, words) => {
     more = part;
@@ -400,21 +401,45 @@ describe("the page of a phone", () => {
     });
   });
 
-  it("closes its own window when it is paused, also from the page with all phones", async () => {
+  it.each([
+    ["in the window itself", "ended_by_visitor", false],
+    ["on the page with all phones", "paused", true],
+  ])("closes its own window when it is paused %s", async (_, reason, onTheOtherPage) => {
+    window.name = `iogrid-phone-${ID}`;
+    begins();
+    await show();
+    await picture();
+    if (onTheOtherPage) pausesHere(ID);
+    await say({ t: "demo", ...demo, state: "ended", reason });
+    await waitFor(() => expect(closed).toHaveBeenCalledOnce());
+  });
+
+  it("leaves its own window with a word when it is paused on another device", async () => {
+    pausesHere(ID); // the last time, and that is over
     window.name = `iogrid-phone-${ID}`;
     begins();
     await show();
     await picture();
     await say({ t: "demo", ...demo, state: "ended", reason: "paused" });
-    await waitFor(() => expect(closed).toHaveBeenCalledOnce());
+    expect(screen.getByRole("heading", { name: "Your phone is paused." })).toHaveFocus();
+    expect(closed).not.toHaveBeenCalled();
+  });
+
+  it("has the name that its owner gave it, not the one of its app", async () => {
+    begins();
+    await show();
+    await say({ t: "demo", ...demo, state: "waiting", place: 1 });
+    expect(screen.getByRole("heading", { name: /^Waiting to start For Ada/ })).toBeVisible();
+    await picture();
+    expect(document.title).toMatch(/^For Ada is ready/);
   });
 
   it.each([
     ["no_credit", "Your tokens are used up.", true],
-    ["device_lost", "The Mac stopped responding.", false],
+    ["device_lost", "The machine stopped responding.", false],
     ["start_failed", "The app did not start.", false],
     ["no_room", "There is no room to open it.", false],
-    ["no_machine", "No Mac was free.", false],
+    ["no_machine", "No machine was free.", false],
     ["a_new_word", "Your phone has stopped.", false],
   ])("says why it has stopped: %s", async (reason, title, buys) => {
     window.name = `iogrid-phone-${ID}`;
@@ -481,7 +506,7 @@ describe("the page of a phone", () => {
     await later(ms);
     expect(screen.queryByText(/is being saved/) === null, "nobody knows that of a Mac that has gone").toBe(ms === 0);
     expect(screen.getByRole("button", { name: button })).toHaveAccessibleDescription(
-      `We wait for the Mac at the longest until ${clock(until)}. If you open the phone now, everything that the Mac has not saved yet is lost.`,
+      `We wait for the machine at the longest until ${clock(until)}. If you open the phone now, everything that the machine has not saved yet is lost.`,
     );
     refused = {};
     await press(button);
@@ -524,7 +549,7 @@ describe("the page of a phone", () => {
     await picture();
     state = "saving";
     await say({ t: "demo", ...demo, state: "ended", reason: "moving" });
-    expect(screen.getByRole("heading", { name: "The Mac of your phone gets an update." })).toBeVisible();
+    expect(screen.getByRole("heading", { name: "The machine of your phone gets an update." })).toBeVisible();
     expect(screen.getByRole("status")).toHaveTextContent("What you did in it is being saved.");
     state = "paused";
     more = { keeps_data: true, data };
@@ -550,6 +575,7 @@ describe("the page of a phone", () => {
   });
 
   it("says when somebody else's window has taken it, and takes it back", async () => {
+    state = "running";
     begins();
     await show();
     await act(async () => Socket.all[0]!.onclose!({ code: 4409 }));
@@ -557,5 +583,22 @@ describe("the page of a phone", () => {
     await press("Use it here");
     expect(Socket.all).toHaveLength(2);
     expect(opened(), "it is the same opening").toBe(1);
+  });
+
+  it.each([
+    ["paused", true, "Your phone is paused."],
+    ["paused", false, "This phone was temporary and is gone."],
+    ["deleted", true, "This phone is deleted."],
+  ] as const)("does not say that it is open elsewhere once it is not: %s, stays: %s", async (then, always, title) => {
+    stays = always;
+    state = "running";
+    begins();
+    await show();
+    await act(async () => Socket.all[0]!.onclose!({ code: 4409 }));
+    expect(screen.getByRole("heading", { name: "This phone is open in another tab or window." })).toBeVisible();
+    state = then;
+    await act(async () => void document.dispatchEvent(new Event("visibilitychange")));
+    expect(await screen.findByRole("heading", { name: title })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Use it here" })).toBeNull();
   });
 });

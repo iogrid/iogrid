@@ -150,7 +150,7 @@ test("a new customer uses his own app on a phone until his tokens are used up", 
 
   // It is saved while he uses it, and once more when he pauses it. The balance has gone down.
   const left = String(await bar());
-  await expect(card.getByRole("status")).toHaveText(/^Open/);
+  await expect(card.getByRole("status")).toHaveText(/^Running/);
   await expect(card).toContainText("What you do in it is saved every five minutes, and when you pause it. Saved last at ", { timeout: 40_000 });
   await expect(card).toContainText("You have 1 GRID", { timeout: 40_000 });
   await keep(page, "6-goes-down");

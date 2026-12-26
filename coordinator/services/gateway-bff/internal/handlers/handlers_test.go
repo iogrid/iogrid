@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -663,6 +664,120 @@ func TestGetProviderDashboard_ProtoJSONWireShape(t *testing.T) {
 	}
 	if got := resp.GetSummary().GetTotalEarned().GetMicros(); got != 4_200_000 {
 		t.Fatalf("totalEarned.micros = %d, want 4200000: %s", got, env.Earnings)
+	}
+}
+
+// The owner reads what his Macs say about builds. Without workloads-svc he reads all the rest.
+func TestGetProviderDashboard_WhatTheMacsSay(t *testing.T) {
+	pid := uuid.NewString()
+	for name, c := range map[string]struct {
+		status       int
+		answer, want string
+	}{
+		"one prepares itself": {200, `{"macs":[{"provider_id":"` + pid + `","cannot_build":"preparing: it makes an image"}]}`,
+			`{"` + pid + `":{"cannot_build":"preparing: it makes an image"}}`},
+		"none has asked for work": {200, `{"macs":[]}`, `{}`},
+		"no answer":               {503, `{}`, `null`},
+		"not JSON":                {200, `x`, `null`},
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/internal/v1/macs" || r.URL.Query().Get("owner") != fakeUserID || r.Header.Get("Authorization") != "Bearer s3cret" {
+				t.Errorf("workloads-svc is asked %s with %q", r.URL, r.Header.Get("Authorization"))
+			}
+			w.WriteHeader(c.status)
+			_, _ = w.Write([]byte(c.answer))
+		}))
+		api := newAPI(t, &clients.Set{
+			WorkloadsRaw: clients.IdentityRawForwarder{BaseURL: srv.URL, ServiceToken: "s3cret", HTTPClient: srv.Client()},
+			ProvidersDashboard: &mockDashboard{
+				earningsSummary: func(context.Context, *providersv1.GetEarningsSummaryRequest) (*providersv1.GetEarningsSummaryResponse, error) {
+					return &providersv1.GetEarningsSummaryResponse{}, nil
+				},
+				listEvents: func(context.Context, *providersv1.ListAuditEventsRequest) (*providersv1.ListAuditEventsResponse, error) {
+					return &providersv1.ListAuditEventsResponse{}, nil
+				},
+			},
+			ProvidersScheduling: &mockScheduling{
+				getState: func(context.Context, *providersv1.GetCurrentStateRequest) (*providersv1.GetCurrentStateResponse, error) {
+					return &providersv1.GetCurrentStateResponse{}, nil
+				},
+			},
+			ProvidersRegistration: staticRegistration(&providersv1.Provider{
+				Id: &commonv1.UUID{Value: pid}, BuildCheck: &providersv1.BuildCheck{Checked: true},
+			}),
+		})
+		w := httptest.NewRecorder()
+		api.GetProviderDashboard(w, withAuth(httptest.NewRequest(http.MethodGet, "/api/v1/provide/dashboard", nil)))
+		srv.Close()
+		var env struct {
+			Macs      json.RawMessage `json:"macs"`
+			Providers []struct {
+				BuildCheck struct {
+					Checked bool `json:"checked"`
+				} `json:"buildCheck"`
+			} `json:"providers"`
+		}
+		mustReadJSON(t, w.Body, &env)
+		if w.Code != http.StatusOK || string(env.Macs) != c.want || len(env.Providers) != 1 || !env.Providers[0].BuildCheck.Checked {
+			t.Errorf("%s: %d, macs %s, providers %+v, want %s", name, w.Code, env.Macs, env.Providers, c.want)
+		}
+	}
+}
+
+// The owner reads what runs on his Macs, and nothing about who ordered it. Without build-gateway,
+// or with an older one, he reads all the rest.
+func TestGetProviderDashboard_WhatRuns(t *testing.T) {
+	one, two := uuid.NewString(), uuid.NewString()
+	const phone = `{"build_id":"b1","provider_id":"p1","phone":true,"minutes":3,"charged":"1500000000","own":false`
+	for name, c := range map[string]struct {
+		status       int
+		answer, want string
+	}{
+		"a phone":     {200, `{"running":[` + phone + `,"workspace_id":"w1","app":"Secret"}]}`, `[` + phone + `}]`},
+		"nothing":     {200, `{"running":[]}`, `[]`},
+		"an old one":  {404, `404 page not found`, `null`},
+		"in trouble":  {503, `{}`, `null`},
+		"not JSON":    {200, `x`, `null`},
+		"other words": {200, `{}`, `null`},
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			macs := r.URL.Query()["provider"]
+			if r.URL.Path != "/internal/v1/owners/"+fakeUserID+"/running" || len(macs) != 2 || !slices.Contains(macs, one) || !slices.Contains(macs, two) ||
+				r.Header.Get("Authorization") != "Bearer s3cret" {
+				t.Errorf("build-gateway is asked %s with %q", r.URL, r.Header.Get("Authorization"))
+			}
+			w.WriteHeader(c.status)
+			_, _ = w.Write([]byte(c.answer))
+		}))
+		api := newAPI(t, &clients.Set{
+			BuildsRaw: clients.IdentityRawForwarder{BaseURL: srv.URL, ServiceToken: "s3cret", HTTPClient: srv.Client()},
+			ProvidersDashboard: &mockDashboard{
+				earningsSummary: func(context.Context, *providersv1.GetEarningsSummaryRequest) (*providersv1.GetEarningsSummaryResponse, error) {
+					return &providersv1.GetEarningsSummaryResponse{}, nil
+				},
+				listEvents: func(context.Context, *providersv1.ListAuditEventsRequest) (*providersv1.ListAuditEventsResponse, error) {
+					return &providersv1.ListAuditEventsResponse{}, nil
+				},
+			},
+			ProvidersScheduling: &mockScheduling{
+				getState: func(context.Context, *providersv1.GetCurrentStateRequest) (*providersv1.GetCurrentStateResponse, error) {
+					return &providersv1.GetCurrentStateResponse{}, nil
+				},
+			},
+			ProvidersRegistration: staticRegistration(
+				&providersv1.Provider{Id: &commonv1.UUID{Value: one}}, &providersv1.Provider{Id: &commonv1.UUID{Value: two}}),
+		})
+		w := httptest.NewRecorder()
+		api.GetProviderDashboard(w, withAuth(httptest.NewRequest(http.MethodGet, "/api/v1/provide/dashboard", nil)))
+		srv.Close()
+		var env struct {
+			Running   json.RawMessage   `json:"running"`
+			Providers []json.RawMessage `json:"providers"`
+		}
+		mustReadJSON(t, w.Body, &env)
+		if w.Code != http.StatusOK || string(env.Running) != c.want || len(env.Providers) != 2 {
+			t.Errorf("%s: %d, running %s, %d machines, want %s", name, w.Code, env.Running, len(env.Providers), c.want)
+		}
 	}
 }
 

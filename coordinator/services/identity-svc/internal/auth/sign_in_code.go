@@ -25,12 +25,14 @@ type Notices interface {
 }
 
 // The rules of a sign-in code (docs/adr/0010-invited-only.md).
+var (
+	codesAnHour = store.CodesAnHour{Mailbox: 5, MailboxAll: 20, InAll: 100}
+	codeTries   = store.CodeTries{GoodFor: CodeGoodFor, Wrong: 5, ADay: 25}
+)
+
 const (
-	CodeGoodFor     = 10 * time.Minute
-	codeWrongTries  = 5
-	codesPerMailbox = 5   // in an hour
-	codesInAll      = 100 // in an hour
-	browserSecret   = 32  // characters at least
+	CodeGoodFor   = 10 * time.Minute
+	browserSecret = 32 // characters at least
 
 	// ErrNoMail: no mail can leave now, for whomever.
 	ErrNoMail = fault.Away("auth: a sign-in code cannot be mailed just now")
@@ -67,7 +69,7 @@ func (s *Service) AskForCode(ctx context.Context, email, secret, sourceIP string
 	}
 	id, err := s.Store.CountCodeQuestion(ctx, store.CodeQuestion{
 		Address: email, Mailbox: mailbox(email), Browser: tokens.SHA256Hex(secret),
-	}, codesPerMailbox, codesInAll)
+	}, codesAnHour)
 	if err != nil {
 		return err
 	}
@@ -89,7 +91,7 @@ func (s *Service) mailCode(ctx context.Context, id int64, email, secret string) 
 		code, err = newCode()
 	}
 	if err == nil {
-		err = s.Store.SetCode(ctx, id, codeHash(secret, email, code), codesInAll)
+		err = s.Store.SetCode(ctx, id, codeHash(secret, email, code), codesAnHour.InAll)
 	}
 	if err == nil {
 		err = s.Notices.SendCode(ctx, email, code, CodeGoodFor)
@@ -111,7 +113,7 @@ func (s *Service) UseCode(ctx context.Context, email, secret, code string) error
 	if len(secret) < browserSecret {
 		return ErrNoBrowser
 	}
-	return s.Store.UseCode(ctx, email, tokens.SHA256Hex(secret), codeHash(secret, email, code), CodeGoodFor, codeWrongTries)
+	return s.Store.UseCode(ctx, email, tokens.SHA256Hex(secret), codeHash(secret, email, code), codeTries)
 }
 
 // newCode returns six digits, each of the million as likely as the others.

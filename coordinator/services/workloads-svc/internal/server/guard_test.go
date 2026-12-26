@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -66,13 +67,15 @@ type guarded struct {
 	disp         *dispatcher.D
 	fwd          *lockedForwarder
 	credA, credB string
+	// cached: the key of a removed machine counts for a minute more, as in providerauth.RemoteKeys.
+	cached *atomic.Bool
 }
 
 // startGuarded runs the service with one build assigned to each of two paired
 // providers.
 func startGuarded(t *testing.T, serviceToken string, before ...func(http.Handler) http.Handler) guarded {
 	t.Helper()
-	g := guarded{store: store.NewInMemory(), fwd: &lockedForwarder{}}
+	g := guarded{store: store.NewInMemory(), fwd: &lockedForwarder{}, cached: &atomic.Bool{}}
 	ctx, keys := context.Background(), map[string][]byte{}
 	for _, p := range []struct{ id, work, att, build string }{
 		{provA, workA, attA, "build-a"}, {provB, workB, attB, "build-b"},
@@ -110,11 +113,15 @@ func startGuarded(t *testing.T, serviceToken string, before ...func(http.Handler
 	r.Use(before...)
 	r.Use(sharedserver.BodySize(LargerBodies))
 	MountGuarded(Deps{Store: g.store, Dispatcher: g.disp, BuildGateway: g.fwd}, serviceToken, dspToken,
-		func(_ context.Context, id string) ([]byte, error) {
-			if k, ok := keys[id]; ok {
-				return k, nil
+		func(ctx context.Context, id string) ([]byte, error) {
+			k, ok := keys[id]
+			switch {
+			case !ok:
+				return nil, providerauth.ErrInvalid
+			case g.disp.Removed(ctx, id) && !g.cached.Load():
+				return nil, &providerauth.RemovedError{Key: k}
 			}
-			return nil, providerauth.ErrInvalid
+			return k, nil
 		})(r)
 	srv := httptest.NewServer(h2c.NewHandler(r, &http2.Server{}))
 	t.Cleanup(srv.Close)

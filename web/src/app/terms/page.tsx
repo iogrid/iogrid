@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
-import { OWNERS_ARE_PAID, PRODUCTS } from "@/content/products";
+import { OWNER_TERMS, OWNER_TERMS_VERSION } from "@/content/owner-terms";
+import { PRODUCTS } from "@/content/products";
 import { MarketingShell } from "@/components/marketing/marketing-shell";
 import { PageHero } from "@/components/marketing/page-hero";
 
@@ -12,29 +13,6 @@ export const metadata: Metadata = {
 // /terms (Closes #463): the one page with the terms. /legal/tos and /legal/aup lead here.
 
 const LAST_UPDATED = "2026-12-26";
-
-const PROVIDER_TOS = [
-  {
-    h: "P1. Eligibility",
-    body: "You can pair the iogrid daemon if you are 18+, legally responsible for the network connection you're sharing, and not located in an OFAC-sanctioned jurisdiction. You can run the daemon on hardware you own or have explicit permission to use.",
-  },
-  {
-    h: "P2. What you're providing",
-    body: "Bandwidth, measured in bytes. There is no cap yet: a machine passes on customer traffic as long as the iogrid program on it runs, and you can stop the program at any time. Idle computing time as well: CPU and GPU cycles for containers, which are planned, and iOS builds on a Mac, by invitation and only with your yes. Such a build, or a phone that a customer uses in the browser, runs in a virtual machine of its own, which is deleted afterwards. Private apps and phones come only to a Mac that ioGrid has checked. These terms apply to such work from its first job on, trials included. We never bill you.",
-  },
-  {
-    h: "P3. Your share",
-    body: `${OWNERS_ARE_PAID} It is sent to the Solana wallet that you connect on your earnings page. Builds of your own earn nothing. Shared bandwidth is recorded in your account and not paid yet. Cash, a free VPN and a donation to a charity are planned.`,
-  },
-  {
-    h: "P4. Abuse",
-    body: "What passes through your machine is listed at /provider/audit. You cannot block a single destination, category, customer or country yet; to refuse them, stop the program. The program lets customers reach the public internet only, never your machine or your home network. Customers answer for what they send, not you.",
-  },
-  {
-    h: "P5. Termination",
-    body: "Either side can end this at any time. What is recorded for you stays recorded when you leave. We can shut out a machine that breaks these terms.",
-  },
-];
 
 const CUSTOMER_TOS = [
   {
@@ -87,8 +65,9 @@ export default function TermsPage() {
           <h2 className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
             Terms for owners of machines
           </h2>
+          <p className="mt-2 text-sm text-muted-foreground">Version of {OWNER_TERMS_VERSION}</p>
           <dl className="mt-8 space-y-8">
-            {PROVIDER_TOS.map((row) => (
+            {OWNER_TERMS.map((row) => (
               <div key={row.h}>
                 <dt className="text-base font-semibold text-foreground">
                   {row.h}

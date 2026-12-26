@@ -8,12 +8,18 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 )
 
-// ErrNotTrustable is returned for a provider that has no key, is suspended or was
-// deactivated.
+// ErrNotTrustable is returned for a provider that has no key, is suspended, or was
+// deactivated or removed.
 var ErrNotTrustable = errors.New("store: a provider that cannot connect cannot be trusted")
+
+// ErrPairedAway is returned for a machine that was paired with another account after its owner
+// had paired it. Who has the machine can sign for each entry with its key, so a yes for the old
+// entry would be one for somebody whom nobody has checked.
+var ErrPairedAway = errors.New("store: the machine was paired with another account since")
 
 // BuildTrust is an administrator's mark that a Mac may get builds with private
 // code or secrets. The zero value: there is none.
@@ -30,12 +36,18 @@ func (p *Provider) Trusted() bool {
 }
 
 func (p *Provider) canConnect() bool {
-	return len(p.PublicKey) > 0 && p.Status != StatusSuspended && p.Status != StatusDeactivated
+	return len(p.PublicKey) > 0 && !p.Stopped() && !p.Removed()
+}
+
+// Stopped reports whether ioGrid has stopped the machine. Its owner cannot undo that, also not by
+// removing the machine and adding it again.
+func (p *Provider) Stopped() bool {
+	return p.Status == StatusSuspended || p.Status == StatusDeactivated
 }
 
 // markTrust changes the mark on p and returns the audit entry for that.
 func markTrust(p *Provider, trusted bool, by, reason string) (AuditEvent, error) {
-	now := time.Now().UTC()
+	now := time.Now().UTC().Truncate(time.Microsecond)
 	if trusted && !p.canConnect() {
 		return AuditEvent{}, ErrNotTrustable
 	}
@@ -43,6 +55,7 @@ func markTrust(p *Provider, trusted bool, by, reason string) (AuditEvent, error)
 	if trusted {
 		p.BuildTrust = BuildTrust{At: now, By: by, Key: p.PublicKey}
 	}
+	answerCheck(p, trusted, reason, now)
 	return AuditEvent{
 		ProviderID: p.ID,
 		Kind:       "EVENT_KIND_SCHEDULER_TRANSITION",
@@ -59,6 +72,10 @@ func (m *memStore) SetBuildTrust(ctx context.Context, id string, trusted bool, b
 	if !ok {
 		m.mu.Unlock()
 		return nil, ErrNotFound
+	}
+	if trusted && p.canConnect() && m.pairedElsewhere(p) {
+		m.mu.Unlock()
+		return nil, ErrPairedAway
 	}
 	event, err := markTrust(p, trusted, by, reason)
 	out := *p
@@ -79,13 +96,17 @@ func (p *pgStore) SetBuildTrust(ctx context.Context, idStr string, trusted bool,
 	// No mark without its audit entry.
 	err = pgx.BeginFunc(ctx, p.pool, func(tx pgx.Tx) error {
 		var err error
-		out, err = scanProvider(tx.QueryRow(ctx, `SELECT `+selectProviderCols+` FROM providers WHERE id = $1 FOR UPDATE`, id))
-		if errors.Is(err, pgx.ErrNoRows) {
-			return ErrNotFound
-		}
-		if err != nil {
+		if out, err = lockProvider(ctx, tx, id); err != nil {
 			return err
 		}
+		if trusted && out.canConnect() {
+			if elsewhere, err := pairedElsewhere(ctx, tx, out); err != nil {
+				return err
+			} else if elsewhere {
+				return ErrPairedAway
+			}
+		}
+		before := out.Check
 		if event, err = markTrust(out, trusted, by, reason); err != nil {
 			return err
 		}
@@ -95,10 +116,15 @@ func (p *pgStore) SetBuildTrust(ctx context.Context, idStr string, trusted bool,
 			id, nullTime(t.At), nullUUID(t.By), t.Key); err != nil {
 			return err
 		}
+		if out.Check != before {
+			if err := saveAnswer(ctx, tx, out, by); err != nil {
+				return err
+			}
+		}
 		_, err = insertAuditEvent(ctx, tx, &event)
 		return err
 	})
-	if errors.Is(err, ErrNotFound) || errors.Is(err, ErrNotTrustable) {
+	if errors.Is(err, ErrNotFound) || errors.Is(err, ErrNotTrustable) || errors.Is(err, ErrPairedAway) {
 		return nil, err
 	}
 	if err != nil {
@@ -109,30 +135,73 @@ func (p *pgStore) SetBuildTrust(ctx context.Context, idStr string, trusted bool,
 }
 
 // endOthersTrust takes the mark from every row that another owner has of the machine
-// which p pairs now. Who has the key of a machine can sign for each row with that key, so
-// the new owner could ask for builds as the old, trusted one. It returns what is to be
-// published once tx is committed.
+// which p pairs now, and answers a question that waits there. Who has the key of a machine
+// can sign for each row with that key, so the new owner could ask for builds as the old,
+// trusted one. It returns what is to be published once tx is committed.
 func endOthersTrust(ctx context.Context, tx pgx.Tx, p *Provider) ([]AuditEvent, error) {
+	// All of them, not only the trusted ones: a yes that is given at this moment holds the lock
+	// of its row, and one that comes later waits for ours and then sees this pairing.
 	rows, err := tx.Query(ctx, `
-		UPDATE providers
-		   SET build_trusted_at = NULL, build_trusted_by = NULL, build_trusted_key = NULL
-		 WHERE public_key = $1 AND owner_user_id <> $2 AND build_trusted_at IS NOT NULL
-		RETURNING id::text`, p.PublicKey, p.OwnerUserID)
+		SELECT id FROM providers WHERE public_key = $1 AND owner_user_id <> $2 ORDER BY id FOR UPDATE`, p.PublicKey, p.OwnerUserID)
 	if err != nil {
 		return nil, fmt.Errorf("end the trust of the previous owner: %w", err)
 	}
-	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
 	if err != nil {
 		return nil, fmt.Errorf("end the trust of the previous owner: %w", err)
 	}
-	events := make([]AuditEvent, len(ids))
-	for i, id := range ids {
-		events[i] = pairedAway(&Provider{ID: id})
-		if _, err := insertAuditEvent(ctx, tx, &events[i]); err != nil {
+	var events []AuditEvent
+	for _, id := range ids {
+		q, err := lockProvider(ctx, tx, id)
+		if err != nil {
+			return nil, fmt.Errorf("end the trust of the previous owner: %w", err)
+		}
+		if q.BuildTrust.At.IsZero() && !q.Check.Open() {
+			continue
+		}
+		before := q.Check
+		event := pairedAway(q)
+		if _, err := tx.Exec(ctx, `
+			UPDATE providers SET build_trusted_at = NULL, build_trusted_by = NULL, build_trusted_key = NULL WHERE id = $1`, id); err != nil {
+			return nil, fmt.Errorf("end the trust of the previous owner: %w", err)
+		}
+		if q.Check != before {
+			if err := saveAnswer(ctx, tx, q, ""); err != nil {
+				return nil, fmt.Errorf("answer the previous owner: %w", err)
+			}
+		}
+		if _, err := insertAuditEvent(ctx, tx, &event); err != nil {
 			return nil, fmt.Errorf("audit the end of the trust: %w", err)
 		}
+		events = append(events, event)
 	}
 	return events, nil
+}
+
+// pairedElsewhere reports whether the last pairing of p's machine was with another account.
+func pairedElsewhere(ctx context.Context, tx pgx.Tx, p *Provider) (elsewhere bool, err error) {
+	err = tx.QueryRow(ctx, `
+		SELECT COALESCE((SELECT o.owner_user_id <> $2
+		                   FROM pairing_tokens t JOIN providers o ON o.id = t.consumed_by
+		                  WHERE o.public_key = $1
+		                  ORDER BY t.consumed_at DESC LIMIT 1), FALSE)`, p.PublicKey, p.OwnerUserID).Scan(&elsewhere)
+	if err != nil {
+		return false, fmt.Errorf("who paired the machine last: %w", err)
+	}
+	return elsewhere, nil
+}
+
+// pairedElsewhere is the same here. The caller holds the lock.
+func (m *memStore) pairedElsewhere(p *Provider) bool {
+	var last time.Time
+	owner := p.OwnerUserID
+	for _, t := range m.tokens {
+		q := m.providers[t.ConsumedBy]
+		if q != nil && t.ConsumedAt != nil && t.ConsumedAt.After(last) && bytes.Equal(q.PublicKey, p.PublicKey) {
+			last, owner = *t.ConsumedAt, q.OwnerUserID
+		}
+	}
+	return owner != p.OwnerUserID
 }
 
 // pairedAway takes the mark from q, whose machine has another owner now.

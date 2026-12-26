@@ -142,7 +142,7 @@ func insertProvider(ctx context.Context, tx pgx.Tx, pr *Provider) error {
 		// specific value. Lets future call sites (admin import, etc.)
 		// preserve their intent.
 		var count int
-		if err := tx.QueryRow(ctx, `SELECT COUNT(*) FROM providers WHERE owner_user_id = $1`, owner).Scan(&count); err != nil {
+		if err := tx.QueryRow(ctx, `SELECT COUNT(*) FROM providers WHERE owner_user_id = $1 AND removed_at IS NULL`, owner).Scan(&count); err != nil {
 			return fmt.Errorf("count owner providers: %w", err)
 		}
 		if count == 0 {
@@ -215,7 +215,7 @@ func (p *pgStore) CountOwnersAt(ctx context.Context, address string, since time.
 	var owners int
 	err := p.pool.QueryRow(ctx, `
 		SELECT COUNT(DISTINCT owner_user_id) FROM providers
-		WHERE public_ip = $1::text::inet AND status = 'active' AND last_seen_at > $2`,
+		WHERE public_ip = $1::text::inet AND status = 'active' AND removed_at IS NULL AND last_seen_at > $2`,
 		address, since).Scan(&owners)
 	if err != nil {
 		return 0, fmt.Errorf("count owners at an address: %w", err)
@@ -300,6 +300,8 @@ func scanProvider(row pgx.Row) (*Provider, error) {
 		trustedAt            *time.Time
 		trustedBy            *uuid.UUID
 		trust                BuildTrust
+		removedAt            *time.Time
+		check                []byte
 	)
 	if err := row.Scan(
 		&id, &owner, &displayName, &status,
@@ -311,8 +313,12 @@ func scanProvider(row pgx.Row) (*Provider, error) {
 		&supportedTypes, &gpuEnabled, &iosBuild,
 		&publicKey, &registeredAt, &lastSeenAt,
 		&isPrimary, &hostMacosVersion, &androidBuild,
-		&trustedAt, &trustedBy, &trust.Key,
+		&trustedAt, &trustedBy, &trust.Key, &removedAt, &check,
 	); err != nil {
+		return nil, err
+	}
+	asked, err := scanCheck(check)
+	if err != nil {
 		return nil, err
 	}
 	if trustedAt != nil && trustedBy != nil {
@@ -328,6 +334,7 @@ func scanProvider(row pgx.Row) (*Provider, error) {
 		LastSeenAt:   lastSeenAt,
 		IsPrimary:    isPrimary,
 		BuildTrust:   trust,
+		Check:        asked,
 		HostInfo: HostInfo{
 			Platform:        Platform(strPtr(platform)),
 			Architecture:    strPtr(arch),
@@ -359,6 +366,9 @@ func scanProvider(row pgx.Row) (*Provider, error) {
 			AndroidBuildEnabled: androidBuild,
 		},
 	}
+	if removedAt != nil {
+		p.RemovedAt = removedAt.UTC()
+	}
 	return p, nil
 }
 
@@ -372,7 +382,7 @@ const selectProviderCols = `
 	supported_types, gpu_enabled, ios_build_enabled,
 	public_key, registered_at, last_seen_at,
 	is_primary, host_macos_version, android_build_enabled,
-	build_trusted_at, build_trusted_by, build_trusted_key`
+	build_trusted_at, build_trusted_by, build_trusted_key, removed_at, ` + selectCheck
 
 func (p *pgStore) GetProvider(ctx context.Context, idStr string) (*Provider, error) {
 	id, err := parseUUID("id", idStr)
@@ -406,6 +416,9 @@ func (p *pgStore) ListProviders(ctx context.Context, opts ListOptions) ([]*Provi
 	if opts.Status != StatusUnspecified {
 		args = append(args, string(opts.Status))
 		where = append(where, fmt.Sprintf("status = $%d", len(args)))
+	}
+	if !opts.Removed {
+		where = append(where, "removed_at IS NULL")
 	}
 	if opts.PageToken != "" {
 		args = append(args, opts.PageToken)
@@ -495,7 +508,8 @@ func (p *pgStore) SetPrimaryProvider(ctx context.Context, ownerUserID, providerI
 		UPDATE providers
 		   SET is_primary = TRUE
 		 WHERE id = $1
-		   AND owner_user_id = $2`, pid, owner)
+		   AND owner_user_id = $2
+		   AND removed_at IS NULL`, pid, owner)
 	if err != nil {
 		return nil, fmt.Errorf("set primary: %w", err)
 	}
@@ -536,6 +550,7 @@ func (p *pgStore) SelectProviderForOwner(ctx context.Context, ownerUserID string
 		SELECT `+selectProviderCols+`
 		  FROM providers
 		 WHERE owner_user_id = $1
+		   AND removed_at IS NULL
 		 ORDER BY is_primary DESC,
 		          last_seen_at DESC NULLS LAST,
 		          registered_at DESC,
@@ -623,8 +638,17 @@ func (p *pgStore) Pair(ctx context.Context, token string, pr *Provider) error {
 
 	// One pairing of an owner at a time: name and primary flag depend on the
 	// machines that are there.
-	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, owner.String()); err != nil {
-		return fmt.Errorf("lock the owner's pairings: %w", err)
+	if err := lockOwner(ctx, tx, owner); err != nil {
+		return err
+	}
+	// The same machine with two accounts at once: each changes the entry of the other.
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended(encode($1, 'hex'), 0))`, pr.PublicKey); err != nil {
+		return fmt.Errorf("lock the machine: %w", err)
+	}
+	// Only a providers-svc from before migration 0009 makes a removed machine the primary one.
+	if _, err := tx.Exec(ctx, `
+		UPDATE providers SET is_primary = FALSE WHERE owner_user_id = $1 AND is_primary AND removed_at IS NOT NULL`, owner); err != nil {
+		return fmt.Errorf("clear a removed primary: %w", err)
 	}
 	rows, err := tx.Query(ctx, `SELECT `+selectProviderCols+` FROM providers WHERE owner_user_id = $1`, owner)
 	if err != nil {
@@ -645,7 +669,9 @@ func (p *pgStore) Pair(ctx context.Context, token string, pr *Provider) error {
 		return err
 	}
 	if known {
-		err = updateProvider(ctx, tx, pr, now)
+		if err = updateProvider(ctx, tx, pr, now); err == nil {
+			err = comeBack(ctx, tx, pr)
+		}
 	} else {
 		err = insertProvider(ctx, tx, pr)
 	}
@@ -678,7 +704,7 @@ func (p *pgStore) PairingOwner(ctx context.Context, token string, publicKey []by
 		  FROM pairing_tokens t
 		  LEFT JOIN providers u ON u.id = t.consumed_by
 		 WHERE t.token = $1
-		   AND ((t.consumed_at IS NULL AND t.expires_at > $2) OR u.public_key = $3)`,
+		   AND ((t.consumed_at IS NULL AND t.expires_at > $2) OR (u.public_key = $3 AND u.removed_at IS NULL))`,
 		PairingID(token), time.Now().UTC(), publicKey).Scan(&owner)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", ErrTokenInvalid

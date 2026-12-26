@@ -22,6 +22,8 @@ import { cn } from "@/lib/utils";
  * API: title / subtitle / nav / activeHref / badge / actions / children.
  * Kept stable from the Phase-1 horizontal-tab variant so per-route
  * pages don't churn during the visual revamp.
+ *
+ * On a phone the rail and the sidebar stand above the page, so that it has the whole width.
  */
 
 export interface AdminNavItem {
@@ -53,13 +55,13 @@ export async function AdminShell({
   const email = session?.user?.email ?? null;
 
   return (
-    <div className="flex min-h-screen bg-background text-foreground">
+    <div className="flex min-h-screen flex-col bg-background text-foreground md:flex-row">
       {/* Leftmost rail — single fixed column with the admin logo + a
           sign-out anchor. No persona switcher (admin is a single
           operator context per the founder directive). */}
       <nav
         aria-label="Admin"
-        className="flex h-screen w-16 flex-col items-center justify-between border-r border-border bg-card py-4"
+        className="flex items-center justify-between border-b border-border bg-card px-4 py-2 md:h-screen md:w-16 md:flex-col md:border-b-0 md:border-r md:px-0 md:py-4"
       >
         <Link
           href="/"
@@ -69,7 +71,7 @@ export async function AdminShell({
           <ShieldCheck className="h-5 w-5" aria-hidden />
         </Link>
 
-        <div className="flex flex-col items-center border-t border-border pt-4">
+        <div className="flex flex-col items-center border-border md:border-t md:pt-4">
           <Link
             href="/api/auth/signout"
             title="Sign out"
@@ -85,7 +87,7 @@ export async function AdminShell({
       {nav.length > 0 ? (
         <aside
           aria-label="Section navigation"
-          className="flex h-screen w-56 flex-col border-r border-border bg-card"
+          className="flex flex-col border-b border-border bg-card md:h-screen md:w-56 md:border-b-0 md:border-r"
         >
           <div className="border-b border-border px-5 py-4">
             <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
@@ -101,7 +103,7 @@ export async function AdminShell({
               </p>
             ) : null}
           </div>
-          <ul className="flex flex-1 flex-col gap-1 p-3">
+          <ul className="flex flex-wrap gap-1 p-3 md:flex-1 md:flex-col md:flex-nowrap">
             {nav.map((item) => {
               const isActive = activeHref === item.href;
               return (
@@ -126,9 +128,9 @@ export async function AdminShell({
       ) : null}
 
       {/* Page content — header band + main content. */}
-      <main className="flex-1 overflow-y-auto">
+      <main className="min-w-0 flex-1 md:overflow-y-auto">
         <header className="border-b border-border bg-card">
-          <div className="px-8 py-6">
+          <div className="px-4 py-6 md:px-8">
             <div className="flex items-start justify-between gap-6">
               <div>
                 {badge ? <p className="pill mb-3">{badge}</p> : null}
@@ -147,7 +149,7 @@ export async function AdminShell({
             </div>
           </div>
         </header>
-        <div className="px-8 py-8">{children}</div>
+        <div className="px-4 py-8 md:px-8">{children}</div>
       </main>
     </div>
   );

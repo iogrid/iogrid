@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { Fingers } from "@/lib/demo/fingers";
 import { KeyFinger } from "@/lib/demo/key-finger";
-import { keyMessage, readMessage, readPicture, textMessages, typed, type DemoState, type ToServer } from "@/lib/demo/protocol";
+import { isLost, keyMessage, readMessage, readPicture, textMessages, typed, type DemoState, type ToServer } from "@/lib/demo/protocol";
 import { REASONS, REFUSALS, clock, untilWhen, waitingFor } from "@/lib/demo/words";
 
 const root = path.resolve(__dirname, "../../..");
@@ -124,6 +124,11 @@ describe("typing", () => {
       expect(key(k)).toBeNull();
     }
     expect(key({ key: "@", ctrlKey: true, getModifierState: (m: string) => m === "AltGraph" })).toEqual({ t: "text", text: "@" });
+  });
+
+  it("a letter that the browser still puts together reaches only a text field", () => {
+    expect([{ key: "Process", isComposing: false }, { key: "n", isComposing: true }].map(isLost)).toEqual([true, true]);
+    expect(["ü", "\u0634", "Shift", "Dead", "Unidentified"].map((k) => isLost({ key: k, isComposing: false }))).toEqual(Array(5).fill(false));
   });
 });
 
@@ -338,17 +343,18 @@ describe("words", () => {
 
   it("the state while waiting says only what was measured", () => {
     const s = { state: "waiting", app: "Shop", waited_seconds: 3 } as const;
-    expect(waitingFor({ ...s, place: 3 })).toBe("You are number 3 in line.");
+    expect(waitingFor({ ...s, place: 3 })).toBe("2 others are before you.");
     expect(waitingFor({ ...s, place: 1 })).toBe("You are next in line.");
-    expect(waitingFor({ ...s, place: 2, builds_before: 4 })).toBe("You are number 2 in line. 4 builds are ahead of you too.");
-    expect(waitingFor({ ...s, place: 2, builds_before: 0 })).toBe("You are number 2 in line.");
+    expect(waitingFor({ ...s, place: 2, builds_before: 4 })).toBe("4 others are before you.");
+    expect(waitingFor({ ...s, place: 3, builds_before: 2 }), "the two before him are in both numbers").toBe("2 others are before you.");
+    expect(waitingFor({ ...s, place: 2, builds_before: 0 })).toBe("1 other is before you.");
     const turn = { ...s, place: 1, machine: true };
-    expect(waitingFor({ ...turn, builds_before: 3 })).toBe("3 builds are ahead of you.");
-    expect(waitingFor({ ...turn, builds_before: 1 })).toBe("1 build is ahead of you.");
-    expect(waitingFor({ ...turn, builds_before: 0 })).toBe("It is your turn. We are waiting for a free Mac.");
-    expect(waitingFor(turn), "nobody knows whether it is his turn").toBe("We are waiting for a free Mac.");
+    expect(waitingFor({ ...turn, builds_before: 3 })).toBe("3 others are before you.");
+    expect(waitingFor({ ...turn, builds_before: 1 })).toBe("1 other is before you.");
+    expect(waitingFor({ ...turn, builds_before: 0 })).toBe("It is your turn. We are waiting for a free machine.");
+    expect(waitingFor(turn), "nobody knows whether it is his turn").toBe("We are waiting for a free machine.");
     const starting = { ...s, state: "starting" } as const;
-    expect(waitingFor(starting)).toBe("A Mac is preparing a fresh machine for you.");
+    expect(waitingFor(starting)).toBe("A fresh machine is being prepared for you.");
     expect(waitingFor(starting, "booting")).toBe("The simulated iPhone is starting up.");
     expect(waitingFor({ ...starting, platform: "android" }, "booting")).toBe("The simulated Android phone is starting up.");
     expect(waitingFor({ ...starting, platform: "watch" }, "booting"), "an unknown word is no iPhone").toBe("The simulated phone is starting up.");

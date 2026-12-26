@@ -190,24 +190,33 @@ const say = (title: string, text: string, again = true): Words => ({ title, text
 export const PAUSED = say("Your phone is paused.", "It uses no tokens now, and it is there when you want it again.");
 export const NO_TOKENS = say("Your tokens are used up.", "So your phone is paused. It is there again as soon as you have tokens.", false);
 
+/** The same, and not in the phone's own page: on the page with all phones, or on another device. */
+const PAUSED_THERE = say(PAUSED.title, PAUSED.text);
+
 /** For each reason with which a phone stops. */
 const STOPPED: Record<string, Words> = {
-  paused: PAUSED,
+  paused: PAUSED_THERE,
   ended_by_visitor: PAUSED,
-  ended_by_maker: PAUSED,
+  ended_by_maker: PAUSED_THERE,
   no_credit: NO_TOKENS,
-  left: say("Your phone did not start.", "It was waiting for a Mac, and this page was gone for too long. Open it again, and stay on this page until the app is there."),
-  device_lost: say("The Mac stopped responding.", "We lost contact with the Mac that had your phone. That was not your fault. Please open it again."),
+  left: say("Your phone did not start.", "It was waiting for a free machine, and this page was gone for too long. Open it again, and stay on this page until the app is there."),
+  device_lost: say("The machine stopped responding.", "We lost contact with the machine that had your phone. That was not your fault. Please open it again."),
   start_failed: say("The app did not start.", "It took too long for a picture to appear. You can open the phone again. If it keeps happening, the app may not work on this phone."),
   no_room: say("There is no room to open it.", "Your apps and the files of your builds take up all the room you have. It cost you nothing. Files of a build go 3 days after its end, and the app of a deleted phone after 7 days."),
-  no_machine: say("No Mac was free.", "All our Macs were busy for a long time. It cost you nothing. Please try again later."),
+  no_machine: say("No machine was free.", "All our machines were busy for a long time. It cost you nothing. Please try again later."),
   switched_off: say("Phones are switched off at the moment.", "Yours is paused. Please try again later."),
-  moving: say("The Mac of your phone gets an update.", "So your phone was closed. Please open it again: it comes up on another Mac."),
+  moving: say("The machine of your phone gets an update.", "So your phone was closed. Please open it again: it comes up on another one."),
 };
 export const stopped = (reason = ""): Words =>
   STOPPED[reason] ?? say("Your phone has stopped.", "Something went wrong on our side. Please open it again.");
-/** He knows it, or has done it himself. */
-export const isPause = (words: Words) => words === PAUSED;
+export const isPause = (words: Words) => words.title === PAUSED.title;
+
+/** How a phone is that was open in another place, and is not any more. */
+export function noLonger(p: Phone): Words {
+  if (p.state === "deleted") return DELETED;
+  const words = ownerOf(p).ended({ reason: p.last?.reason });
+  return isPause(words) ? PAUSED_THERE : words;
+}
 
 // ---- what is saved ----------------------------------------------------------
 
@@ -236,10 +245,10 @@ export function saved(phone: Phone): string | undefined {
   if (state === "running") return `What you do in it is saved every five minutes, and when you pause it.${at ? ` Saved last ${at}.` : ""}`;
   if (state === "saving") {
     if (!isLost(phone)) return "What you did in it is being saved.";
-    return `If its Mac comes back in the next minutes, it saves what you did last. ${at ? `If not, the phone opens as it was ${at}.` : "If not, that is lost."}`;
+    return `If its machine comes back in the next minutes, it saves what you did last. ${at ? `If not, the phone opens as it was ${at}.` : "If not, that is lost."}`;
   }
   if (trouble === "unreadable" && at) return `It did not start with what was saved ${at}. Open it, and choose how it goes on.`;
-  if (trouble === "other_system") return "The Mac did not fit what is saved in it. Nothing is lost. Please try again later.";
+  if (trouble === "other_system") return "The machine did not fit what is saved in it. Nothing is lost. Please try again later.";
   if (trouble) {
     const lost = at ? `It opens as it was ${at}. Anything you did after that is lost` : "Anything you did in it is lost";
     return `${lost}: ${NOT_SAVED[trouble] ?? "it could not be saved. That was our fault."}`;
@@ -247,7 +256,7 @@ export function saved(phone: Phone): string | undefined {
   return at ? `Saved ${at}. It opens as you left it.` : "What you do in it is saved.";
 }
 const NOT_SAVED: Record<string, string> = {
-  cut_off: "the Mac stopped before it could save it.",
+  cut_off: "the machine stopped before it could save it.",
   too_large: "there is more in it than we can save. Delete large files in it, such as downloads.",
 };
 
@@ -270,7 +279,7 @@ export const OWNER: Voice = {
   },
   away: away("pause it"),
   ended: ({ reason }) => stopped(reason),
-  unknown: PAUSED,
+  unknown: PAUSED_THERE,
 };
 
 /** The app outlives its phone: he finds it where he makes a new one. */
@@ -289,7 +298,7 @@ export function ownerOf(phone?: Phone): Voice {
     return {
       ...OWNER,
       question: { ...OWNER.question, text: `${OWNER.question.text} ${phone.keeps_data ? "What you did in it is saved." : NOT_KEPT}` },
-      ...(phone.keeps_data && { away: away("pause it and open it on another Mac, as it was saved last") }),
+      ...(phone.keeps_data && { away: away("pause it and open it on another machine, as it was saved last") }),
     };
   return {
     ...OWNER,
@@ -372,6 +381,28 @@ export function takeBegins(id: string): boolean {
     const begins = sessionStorage.getItem(BEGINS) === id;
     sessionStorage.removeItem(BEGINS);
     return begins;
+  } catch {
+    return false;
+  }
+}
+
+const PAUSES = "iogrid-phone-pauses";
+
+/** On the page with all phones, before it pauses one. */
+export function pausesHere(id: string): void {
+  try {
+    localStorage.setItem(PAUSES, id);
+  } catch {
+    // Then the phone's window stays, and says that it is paused.
+  }
+}
+
+/** On the page of a phone, once: it was paused on the other page in this same browser. */
+export function wasPausedHere(id: string): boolean {
+  try {
+    const here = localStorage.getItem(PAUSES) === id;
+    if (here) localStorage.removeItem(PAUSES);
+    return here;
   } catch {
     return false;
   }

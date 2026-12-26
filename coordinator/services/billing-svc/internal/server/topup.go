@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"slices"
 	"strconv"
 	"time"
 
@@ -18,11 +19,12 @@ import (
 )
 
 // mountTopUps attaches what a workspace buys through Ping. All of it comes from
-// gateway-bff: the messages of Ping, which it takes at a public path; the owner or admin
-// of a workspace, whom it has checked; and the operators.
+// gateway-bff: the messages of Ping, and the question of a buyer who is not signed in, which it
+// takes at public paths; the owner or admin of a workspace, whom it has checked; and the operators.
 func (d *CreditDeps) mountTopUps(r chi.Router) {
 	r.Post("/v1/credit/ping/events", d.pingEvent)
 	r.Get("/v1/credit/accounts/{workspaceID}/topups", d.topUps)
+	r.Get("/v1/credit/accounts/{workspaceID}/topups/{id}", d.payment)
 	r.Post("/v1/credit/topups", d.buy)
 	r.Post("/v1/credit/topups/{id}/cancel", d.cancelTopUp)
 	r.Get("/v1/credit/receipts", d.receipts)
@@ -67,6 +69,7 @@ type topUpJSON struct {
 	Twice     bool       `json:"twice,omitempty"`   // it was paid more than once, and each time counts
 	Test      bool       `json:"test,omitempty"`    // a test payment: nobody was charged
 	PayAt     string     `json:"pay_at,omitempty"`  // only while somebody can pay there
+	Receipt   string     `json:"receipt,omitempty"` // the page of Ping where the buyer finds his receipt
 	ExpiresAt *time.Time `json:"expires_at,omitempty"`
 	CreatedAt time.Time  `json:"created_at"`
 }
@@ -76,6 +79,9 @@ func (d *CreditDeps) topUpToJSON(t ledger.TopUp) topUpJSON {
 		Added: t.Added, TakenBack: t.TakenBack, Wrong: t.Wrong, Late: t.Late, Twice: t.Twice, Test: t.Test, ExpiresAt: t.ExpiresAt, CreatedAt: t.CreatedAt}
 	if out.State == "waiting" && t.ExpiresAt != nil && t.ExpiresAt.After(time.Now()) && d.Ping.Payable(t) {
 		out.PayAt = t.PayAt
+	}
+	if t.Added > 0 || t.TakenBack > 0 {
+		out.Receipt = t.PayAt
 	}
 	return out
 }
@@ -128,6 +134,44 @@ func (d *CreditDeps) topUps(w http.ResponseWriter, r *http.Request) {
 		out.TopUps = append(out.TopUps, d.topUpToJSON(t))
 	}
 	d.answer(w, r, out, err)
+}
+
+// payment is what became of one order, for the buyer whom Ping has sent back to a device where
+// nobody is signed in. Whoever has the two ids of that address hears the state and the number of
+// tokens, and nothing else of the order or of the workspace.
+func (d *CreditDeps) payment(w http.ResponseWriter, r *http.Request) {
+	workspace, err := uuid.Parse(chi.URLParam(r, "workspaceID"))
+	if err != nil {
+		badRequest(w, "invalid workspace id")
+		return
+	}
+	id, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		badRequest(w, "invalid top-up id")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), d.pingTime)
+	d.Ping.Returned(ctx, workspace, id)
+	cancel()
+	list, err := d.Ledger.TopUps(r.Context(), workspace)
+	if err != nil {
+		d.answer(w, r, nil, err)
+		return
+	}
+	at := slices.IndexFunc(list, func(t ledger.TopUp) bool { return t.ID == id })
+	if at < 0 {
+		svcauth.Error(w, http.StatusNotFound, "not_found", "there is no such payment")
+		return
+	}
+	t := list[at]
+	amount := t.Amount()
+	if t.Added > 0 {
+		amount = t.Added
+	}
+	d.answer(w, r, struct {
+		State  string `json:"state"`
+		Amount int64  `json:"amount,string"`
+	}{t.State(), amount}, nil)
 }
 
 func (d *CreditDeps) buy(w http.ResponseWriter, r *http.Request) {
