@@ -309,7 +309,7 @@ func processes(ctx context.Context) (all []process, err error) {
 // of are the programs of this phone, its launchd first. There are none when it is off.
 func (p *phone) of(all []process) (its []process) {
 	first := slices.IndexFunc(all, func(one process) bool {
-		return strings.Contains(one.command, "launchd_sim ") && strings.Contains(one.command, "/"+p.udid+"/")
+		return strings.Contains(one.command, "launchd_sim ") && strings.Contains(one.command, p.udid)
 	})
 	if first < 0 {
 		return nil

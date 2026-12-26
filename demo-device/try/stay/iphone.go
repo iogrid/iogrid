@@ -110,7 +110,7 @@ func (p *iPhone) goesOff() {
 			}
 			pid, _ := strconv.Atoi(words[0])
 			parent, _ := strconv.Atoi(words[1])
-			if first == 0 && strings.Contains(line, "launchd_sim ") && strings.Contains(line, "/"+p.now+"/") {
+			if first == 0 && strings.Contains(line, "launchd_sim ") && strings.Contains(line, p.now) {
 				first = pid
 			}
 			if first > 0 && (pid == first || parent == first) {
