@@ -309,6 +309,8 @@ export type EarningState =
   | "payable"
   | "in_payout"
   | "paid"
+  /** In the balance of his own workspace. */
+  | "credited"
   | "held"
   | "refunded"
   | "own"
@@ -327,8 +329,10 @@ export interface EarningBuild {
   charged?: string;
   /** The owner's share of it. */
   amount: string;
-  /** Of the amount, as the next three; what is left is held back. */
+  /** Of the amount, as the next four; what is left is held back. */
   paid: string;
+  /** What is in his balance. Not from a billing-svc before it went there. */
+  credited?: string;
   in_payout?: string;
   payable?: string;
   waiting?: string;

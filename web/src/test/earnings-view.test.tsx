@@ -192,6 +192,9 @@ describe("EarningsView", () => {
         { ...parts({ paid: "2125000000", waiting: "1700000000", waits_until: new Date().toISOString() }), build_id: "p2" },
         { ...parts({ paid: "850000000", in_payout: "1275000000", payable: "1700000000" }), build_id: "p3" },
         { ...parts({ paid: "850000000" }), build_id: "p4" },
+        { ...parts({ paid: "850000000", credited: "1275000000", waiting: "1700000000" }), build_id: "p5" },
+        { ...parts({ credited: "1275000000" }), build_id: "p6" },
+        { ...parts({ state: "credited", credited: "3825000000" }), build_id: "p7" },
       ],
       more: false,
     };
@@ -201,6 +204,9 @@ describe("EarningsView", () => {
     expect(line("p2")).toHaveTextContent(/2\.125 GRID paid, 1\.7 GRID can be paid out from \d{1,2}:\d{2}( [AP]M)?p2$/);
     expect(line("p3")).toHaveTextContent(/0\.85 GRID paid, 1\.275 GRID on its way, 1\.7 GRID can be paid outp3$/);
     expect(line("p4")).toHaveTextContent(/0\.85 GRID paid, 2\.975 GRID held backp4$/);
+    expect(line("p5")).toHaveTextContent(/0\.85 GRID paid, 1\.275 GRID in your balance, 1\.7 GRID can be paid outp5$/);
+    expect(line("p6")).toHaveTextContent(/1\.275 GRID in your balance, 2\.55 GRID held backp6$/);
+    expect(line("p7")).toHaveTextContent(/In your balancep7$/);
     expect(container).not.toHaveTextContent("Being checked");
   });
 
