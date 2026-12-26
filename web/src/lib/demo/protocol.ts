@@ -48,6 +48,7 @@ export type FromServer =
   | Hello
   | { t: "state"; state: string } // of the device, or of the relay about it: see isCut
   | { t: "keyboard"; shown: boolean }
+  | { t: "line" } // the relay has read ours
   | Ways
   | ({ t: "offer"; try: number } & End)
   | Candidate
@@ -100,6 +101,7 @@ export type ToServer =
   | { t: "quality"; kbps: number }
   | { t: "codec"; want: "h264" | "jpeg" }
   | { t: "keyframe" }
+  | { t: "line" }
   | { t: "stay" }
   | { t: "end" };
 
@@ -113,6 +115,7 @@ const known: Record<string, (m: Fields) => boolean> = {
   hello: (m) => number(m.width) && number(m.height) && m.width > 0 && m.height > 0 && text(m.codec) && text(m.device) && platformOf(m) !== undefined,
   state: (m) => text(m.state),
   keyboard: (m) => typeof m.shown === "boolean",
+  line: () => true,
   ways: (m) => m.direct === false || (m.direct === true && Array.isArray(m.stun) && m.stun.every(text)),
   offer: (m) => number(m.try) && text(m.ufrag) && text(m.pwd) && text(m.fingerprint),
   candidate: (m) => number(m.try) && text(m.ip) && number(m.port),

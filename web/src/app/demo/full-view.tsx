@@ -94,6 +94,8 @@ interface Props extends WaitingProps {
   locked: boolean;
   /** Why there is no line, once it has lasted a while. */
   lost?: string;
+  /** Nobody knows for how long there is none: he may want the end. */
+  cut: boolean;
   warning?: Warned;
   question: React.RefObject<HTMLDialogElement>;
   two: boolean;
@@ -112,7 +114,7 @@ interface Props extends WaitingProps {
 
 /** The app on the whole screen of a phone, as if it ran there, or in all of its own window on a computer. */
 export function FullView(props: Props) {
-  const { app, title, state, hello, route, picture, notThere, stopped, locked, away, lost, warning, question, two, keys, tell, toApp } = props;
+  const { app, title, state, hello, route, picture, notThere, stopped, locked, away, lost, cut, warning, question, two, keys, tell, toApp } = props;
   const menu = React.useRef<HTMLDialogElement>(null);
   const [typing, setTyping] = React.useState(false);
   const [spot, setSpot] = React.useState<Spot>();
@@ -230,7 +232,12 @@ export function FullView(props: Props) {
             </Button>
           </div>
         )}
-        {lost && <Notice>{lost}</Notice>}
+        {lost && (
+          <Notice>
+            {lost}
+            {cut && <EndIt onClick={ask} />}
+          </Notice>
+        )}
         {!lost && notThere && (
           <Notice>
             {notThere}

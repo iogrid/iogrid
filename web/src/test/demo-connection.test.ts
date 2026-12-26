@@ -120,6 +120,111 @@ describe("the connection of a visitor", () => {
     expect(on.link).toHaveBeenCalledOnce();
   });
 
+  describe("a line that breaks without a word", () => {
+    const line = { data: '{"t":"line"}' };
+    const asked = () => last().sent.filter((m) => m === line.data).length;
+    const states = () => on.link.mock.calls.map(([is]) => is as string);
+    const seen = (now: boolean) => vi.spyOn(document, "visibilityState", "get").mockReturnValue(now ? "visible" : "hidden");
+    beforeEach(() => {
+      seen(true);
+      vi.spyOn(Math, "random").mockReturnValue(1);
+      last().onopen!();
+    });
+    afterEach(() => void vi.restoreAllMocks());
+
+    it("asks from the first word on, and keeps the answers to itself", () => {
+      vi.advanceTimersByTime(6_000);
+      expect(asked(), "nobody has let it in yet").toBe(0);
+      last().onmessage!(state);
+      on.message.mockClear();
+      for (let i = 0; i < 40; i++) {
+        vi.advanceTimersByTime(1_500);
+        last().onmessage!(line);
+      }
+      expect([asked(), states(), on.message.mock.calls]).toEqual([40, ["open"], []]);
+    });
+
+    it("says it within five seconds, and connects anew when nothing comes", () => {
+      last().onmessage!(state);
+      vi.advanceTimersByTime(1_500);
+      last().onmessage!(line);
+      vi.advanceTimersByTime(3_000);
+      expect(states()).toEqual(["open"]);
+      vi.advanceTimersByTime(1_500);
+      expect(states()).toEqual(["open", "quiet"]);
+      vi.advanceTimersByTime(3_000);
+      expect(states()).toEqual(["open", "quiet", "lost"]);
+      vi.advanceTimersByTime(500);
+      expect(Socket.all).toHaveLength(2);
+    });
+
+    it("is there again with the first word, also with a picture", () => {
+      last().onmessage!(state);
+      last().onmessage!(line);
+      vi.advanceTimersByTime(4_500);
+      expect(states()).toEqual(["open", "quiet"]);
+      last().onmessage!({ data: new ArrayBuffer(3) });
+      expect(states()).toEqual(["open", "quiet", "open"]);
+      vi.advanceTimersByTime(3_000);
+      expect(states()).toHaveLength(3);
+    });
+
+    it("an older relay does not answer, and is there all the same", () => {
+      last().onmessage!(state);
+      vi.advanceTimersByTime(60_000);
+      expect([states(), Socket.all.length]).toEqual([["open"], 1]);
+    });
+
+    it("says it as soon when the line breaks again before the first answer", () => {
+      last().onmessage!(state);
+      last().onmessage!(line);
+      vi.advanceTimersByTime(7_500 + 500);
+      expect([states(), Socket.all.length]).toEqual([["open", "quiet", "lost"], 2]);
+      last().onopen!();
+      last().onmessage!(state);
+      vi.advanceTimersByTime(4_500);
+      expect(states().slice(3)).toEqual(["open", "quiet"]);
+    });
+
+    it("comes to rest at an older relay after one that answers", () => {
+      last().onmessage!(state);
+      last().onmessage!(line);
+      last().onclose!({ code: 1006 });
+      for (let i = 2; i < 4; i++) {
+        vi.advanceTimersByTime(500);
+        expect(Socket.all).toHaveLength(i);
+        last().onopen!();
+        last().onmessage!(state);
+        vi.advanceTimersByTime(7_500);
+      }
+      vi.advanceTimersByTime(60_000);
+      expect([states().at(-1), Socket.all.length]).toEqual(["open", 3]);
+    });
+
+    it("whoever comes back to the page is not told so for what was missed meanwhile", () => {
+      last().onmessage!(state);
+      last().onmessage!(line);
+      vi.advanceTimersByTime(3_000);
+      seen(false);
+      vi.advanceTimersByTime(15_000);
+      seen(true);
+      vi.advanceTimersByTime(3_000);
+      expect([states(), Socket.all.length]).toEqual([["open"], 1]);
+    });
+
+    it("believes the browser at once when it has no network, and is back by itself", () => {
+      last().onmessage!(state);
+      window.dispatchEvent(new Event("offline"));
+      expect(states()).toEqual(["open", "lost"]);
+      last().onclose!({ code: 1006 }); // minutes later
+      expect(states()).toHaveLength(2);
+      window.dispatchEvent(new Event("online"));
+      expect(Socket.all).toHaveLength(2);
+      last().onmessage!(state);
+      expect(states()).toEqual(["open", "lost", "open"]);
+    });
+  });
+
   it.each([[1000, "over"], [4401, "unknown"], [4409, "elsewhere"]])("after %i it stays closed: %s", (code, why) => {
     last().onclose!({ code });
     expect(on.closed).toHaveBeenCalledWith(why);
