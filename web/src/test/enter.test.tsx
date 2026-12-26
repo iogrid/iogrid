@@ -28,10 +28,12 @@ afterEach(() => vi.unstubAllEnvs());
 it("the home page has the way to the sign-in, and says so when somebody is signed in", () => {
   const { unmount } = render(<Nav />);
   expect(screen.getByRole("link", { name: "Sign in" })).toHaveAttribute("href", "/start");
+  expect(screen.getByRole("link", { name: "Get started" })).toHaveAttribute("href", "/welcome");
+  expect(screen.getByRole("link", { name: "Become a provider" })).toHaveAttribute("href", "/providers");
   unmount();
   render(<HasSession value={true}><Nav /></HasSession>);
   expect(screen.getByRole("link", { name: "Open ioGrid" })).toHaveAttribute("href", "/start");
-  expect(screen.queryByRole("link", { name: "Sign in" })).toBeNull();
+  for (const name of ["Sign in", "Get started", "Become a provider"]) expect(screen.queryByRole("link", { name })).toBeNull();
 });
 
 it.each([
