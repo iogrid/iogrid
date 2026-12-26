@@ -138,6 +138,8 @@ else. Handlers are in
 | `POST /customer/billing/topups` | workspace id | owner or admin of the workspace |
 | | `id`, made by the page | the same id is the same order; with other content or for another workspace 409 |
 | | `units` | whole GRID, 10 to 1,000 for one payment; the price and the amount are ours |
+| `POST /customer/billing/topups/{id}/cancel` | workspace id | owner or admin of the workspace |
+| | id of an order | only an order of that workspace that nobody has paid ends; any other id changes nothing and gets the same answer as an order that is paid |
 | `GET /vpn/account`, `POST /vpn/upgrade` | workspace id | member of the workspace |
 | `GET /vpn/config-for-platform` | customer id | the user himself, or member of that workspace |
 | `GET /provide/dashboard`, `/schedule`, `/audit/stream` | provider id | one of the user's own providers |

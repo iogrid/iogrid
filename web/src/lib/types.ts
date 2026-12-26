@@ -546,6 +546,8 @@ export interface BalanceLine {
   phone?: boolean;
   /** From a test payment: nobody was charged. */
   test?: boolean;
+  /** The purchase that it came from. */
+  topup?: string;
 }
 
 /**

@@ -17,6 +17,8 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/google/uuid"
+
 	"github.com/iogrid/iogrid/coordinator/services/billing-svc/internal/ledger"
 	"github.com/iogrid/iogrid/coordinator/services/billing-svc/internal/ping/wire"
 )
@@ -214,9 +216,17 @@ func (s Settings) request(t ledger.TopUp) (string, error) {
 		Price:             wire.Price{Currency: t.Currency, ListUnitMinor: t.UnitPrice, UnitMinor: t.UnitPrice},
 		ExpiresInSeconds:  900,
 		ReturnURL:         s.website + "/customer/billing?workspace=" + t.WorkspaceID.String() + "&topup=" + t.ID.String(),
-		BuyerLabel:        "workspace " + t.WorkspaceID.String()[:8],
+		BuyerLabel:        Label(t.WorkspaceID),
 	})
 	return string(raw), err
+}
+
+// Label says on Ping's page and on our Billing page which balance a payment is for, in the same
+// words, so that a buyer can compare. Never "your": he may send the address to somebody else.
+// And never the workspace's name: its owner writes that himself.
+func Label(workspace uuid.UUID) string {
+	id := strings.ToUpper(workspace.String())
+	return "ioGrid balance " + id[:4] + "-" + id[4:8]
 }
 
 // create asks for the payment of a top-up. Ping answers the same id with the same payment.
