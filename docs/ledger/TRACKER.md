@@ -48,7 +48,7 @@ running service; walks of that kind are recorded in [TRUST.md](./TRUST.md).
 | A failed iOS build that a program can read and repair | Machine-readable reasons of a failure | [#869](https://github.com/iogrid/iogrid/issues/869) |
 | A Mac that joins without a person at its screen | A way that needs no desktop session, for iOS builds only | [#863](https://github.com/iogrid/iogrid/issues/863) |
 | VPN app for iPhone (closed beta test) | Proof that a phone's traffic goes through the tunnel; renewal of an old key. In the code since 24 December: the app says "Connected" only while answers come back through the VPN | [#895](https://github.com/iogrid/iogrid/pull/895), [#813](https://github.com/iogrid/iogrid/issues/813), [#815](https://github.com/iogrid/iogrid/issues/815), [#789](https://github.com/iogrid/iogrid/issues/789) |
-| Website texts | Some sentences on speed and links are not true yet | [#872](https://github.com/iogrid/iogrid/issues/872) |
+| Website texts | What the website sells and what it says about security follow the code since 26 December, and a test holds both. Not yet: paying by card on `/vpn`, the plans on `/token`, the documentation site and the examples of the SDKs | [#872](https://github.com/iogrid/iogrid/issues/872) |
 | New images of the website | They are brought to the running website by hand | [#876](https://github.com/iogrid/iogrid/issues/876) |
 
 ## Planned

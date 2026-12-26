@@ -241,9 +241,10 @@ func phoneUsesUp(t *testing.T, w *world) {
 	page := w.visit(t, reference)
 	page.until("the app", func(_ bool, m map[string]any) bool { return m["t"] == "hello" })
 	began := time.Now()
-	if got := w.balance(t, w.foreignKey); got.Balance != minute || got.Used != minute {
-		t.Errorf("in its first minute: %+v", got)
-	}
+	eventually(t, "its first minute", func() bool { // it counts as soon as the relay has told that there is a picture
+		got := w.balance(t, w.foreignKey)
+		return got.Balance == minute && got.Used == minute
+	})
 	page.until("the warning", func(_ bool, m map[string]any) bool {
 		if m["t"] != "warning" {
 			return false

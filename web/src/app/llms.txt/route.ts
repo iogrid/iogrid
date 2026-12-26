@@ -17,13 +17,12 @@ const products = ALL_PRODUCTS.map(
 /** The summary of the site for AI assistants (llmstxt.org). */
 const TEXT = `# iogrid
 
-> iogrid (ioGrid) is a distributed compute and bandwidth mesh that turns idle home PCs and Macs into a shared, schedulable fleet. Customers buy the residential proxy; iOS builds run by invitation, containers and GPU jobs are planned. ${OWNERS_ARE_PAID} iogrid is a product of Manassa (https://manassa.om), an Omani technology company.
+> iogrid (ioGrid) is a distributed compute and bandwidth mesh that turns idle home PCs and Macs into a shared, schedulable fleet. By invitation, customers use their Android or iPhone app on a phone in the browser and have iOS builds made on real Macs. A residential proxy is built and not open yet; containers and GPU jobs are planned. ${OWNERS_ARE_PAID} iogrid is a product of Manassa (https://manassa.om), an Omani technology company.
 
 - Company: iogrid is a product of Manassa (Manassa Technologies LLC, Muscat, Oman).
 - Status: ${CLOSED} ${TEST_NETWORK} The website and the prices are public.
-- Pricing (USD, USDC or $GRID): ${PRODUCTS.proxy.price} for the residential proxy.
-- iOS builds, by invitation: ${PRODUCTS.iosBuild.price}, from a balance filled in advance. 1 GRID costs ${GRID_PRICE}, through Ping.
-- Transparency: per-byte audit for customers and providers; quarterly transparency reports.
+- Price of a phone in the browser and of an iOS build, by invitation: ${PRODUCTS.phones.price}, from a balance filled in advance. 1 GRID costs ${GRID_PRICE}, through Ping. What is not open has no price.
+- Transparency: a provider sees the category, the customer and the destination of what passes through the machine.
 - Source code: https://github.com/iogrid
 
 ## Products
@@ -34,11 +33,11 @@ ${products}
 
 ## Pages
 
-- [For customers](https://iogrid.org/customers): what is on sale, what runs by invitation, how to start.
+- [For customers](https://iogrid.org/customers): phones in the browser and iOS builds, both by invitation: how they work, what they cost, how to ask for an invitation.
 - [For providers](https://iogrid.org/providers): one command on a Mac, Linux or Windows machine; what you are paid for and what is planned.
 - [Pricing](https://iogrid.org/pricing)
 - [Install](https://iogrid.org/install): the install command for Mac, Linux and Windows and how to get one after signing in.
-- [Security](https://iogrid.org/security): threat model, secrets, supply-chain attestation, runtime defence, responsible disclosure.
+- [Security](https://iogrid.org/security): how builds, phones, homes and accounts are protected, and where to report a hole.
 - [Transparency](https://iogrid.org/transparency) · [About](https://iogrid.org/about) · [Docs](https://iogrid.org/docs)
 
 ## Related

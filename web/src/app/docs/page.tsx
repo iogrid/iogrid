@@ -44,9 +44,9 @@ export default function DocsPage() {
                 href="https://github.com/iogrid/iogrid/tree/main/sdks/typescript"
                 className="text-foreground underline-offset-2 hover:underline"
               >
-                @iogrid/sdk on GitHub
-              </Link>{" "}
-              &mdash; README has end-to-end examples for every workload type.
+                sdks/typescript on GitHub
+              </Link>
+              .
             </li>
             <li>
               <span className="font-semibold text-foreground">Python SDK:</span>{" "}
@@ -54,7 +54,7 @@ export default function DocsPage() {
                 href="https://github.com/iogrid/iogrid/tree/main/sdks/python"
                 className="text-foreground underline-offset-2 hover:underline"
               >
-                iogrid on PyPI
+                sdks/python on GitHub
               </Link>{" "}
               &mdash; async-first, httpx-based, Python 3.10+.
             </li>
@@ -64,7 +64,7 @@ export default function DocsPage() {
                 href="https://github.com/iogrid/iogrid/tree/main/sdks/go"
                 className="text-foreground underline-offset-2 hover:underline"
               >
-                go.iogrid.org/sdk
+                sdks/go on GitHub
               </Link>{" "}
               &mdash; idiomatic Go client, context-aware.
             </li>
@@ -74,7 +74,7 @@ export default function DocsPage() {
                 href="https://github.com/iogrid/iogrid/tree/main/sdks/java"
                 className="text-foreground underline-offset-2 hover:underline"
               >
-                org.iogrid:sdk on Maven Central
+                sdks/java on GitHub
               </Link>{" "}
               &mdash; Java 17+, GraalVM-friendly.
             </li>

@@ -2,6 +2,7 @@ package builds_test
 
 import (
 	"errors"
+	"reflect"
 	"testing"
 	"time"
 
@@ -28,7 +29,7 @@ func TestBalance_GoesDownWhileAPhoneRuns(t *testing.T) {
 	e := newRestartEnv(t)
 	const have = 100 * credit.Grid
 	e.credit.Grant("ws-1", have)
-	if got, want := e.balance(t), (builds.Balance{Balance: have, Available: have, Prices: prices}); got != want {
+	if got, want := e.balance(t), (builds.Balance{Balance: have, Available: have, Prices: prices}); !reflect.DeepEqual(got, want) {
 		t.Fatalf("before: %+v, want %+v", got, want)
 	}
 	id := e.phone(t)
@@ -58,7 +59,7 @@ func TestBalance_GoesDownWhileAPhoneRuns(t *testing.T) {
 	e.credit.Lose(nil)
 	e.clock.Advance(2 * time.Minute)
 	e.reconcile(t, id)
-	if got, want := e.balance(t), (builds.Balance{Balance: left, Available: left, Prices: prices}); got != want {
+	if got, want := e.balance(t), (builds.Balance{Balance: left, Available: left, Prices: prices}); !reflect.DeepEqual(got, want) {
 		t.Errorf("booked: %+v, want %+v", got, want)
 	}
 }
@@ -68,12 +69,98 @@ func TestBalance_OfTheWorkspaceOnly(t *testing.T) {
 	e.credit.Grant("ws-1", 100*credit.Grid)
 	e.phone(t)
 	e.credit.Freeze("ws-2", true)
-	if got, err := e.gateway().Balance(bg, "ws-2"); err != nil || got != (builds.Balance{Frozen: true, Prices: prices}) {
+	if got, err := e.gateway().Balance(bg, "ws-2"); err != nil || !reflect.DeepEqual(got, builds.Balance{Frozen: true, Prices: prices}) {
 		t.Errorf("another workspace: %+v, %v", got, err)
 	}
 	e.credit.Away(true)
 	if got, err := e.gateway().Balance(bg, "ws-1"); !errors.Is(err, builds.ErrBillingUnavailable) {
 		t.Errorf("without an answer: %+v, %v", got, err)
+	}
+}
+
+// The ledger has an entry for a phone or a build only when it has ended. Until then it is one of the runs, so the entries and the
+// runs come to the balance at every moment.
+func TestBalance_WhatRunsNow(t *testing.T) {
+	e := newRestartEnv(t)
+	const have = 200 * credit.Grid
+	e.credit.Grant("ws-1", have)
+	begun := e.clock.Now()
+	first := e.phone(t)
+	there := map[string]time.Time{first: begun.Add(2 * time.Minute)}
+	e.shownOf = func(id string) (from, until *time.Time) {
+		if at, ok := there[id]; ok && !e.clock.Now().Before(at) {
+			return &at, nil
+		}
+		return nil, nil
+	}
+	if got := e.balance(t); got.Runs != nil || got.Balance != have {
+		t.Errorf("while the phone starts: %+v", got)
+	}
+	e.clock.Advance(5 * time.Minute)
+	build := e.submit(t).ID
+	e.report(t, build, builds.StatusRunning, 0)
+	e.phone(t) // this one is not there yet
+	e.clock.Advance(90 * time.Second)
+
+	got := e.balance(t)
+	want := []builds.Run{
+		{BuildID: build, Since: begun.Add(5 * time.Minute), Minutes: 2, Amount: 2 * credittest.Price},
+		{BuildID: first, Phone: true, Since: begun.Add(2 * time.Minute), Minutes: 5, Amount: 5 * credittest.Price},
+	}
+	if !reflect.DeepEqual(got.Runs, want) || got.Used != 7*credittest.Price || got.Balance != have-got.Used {
+		t.Errorf("%+v\nwant the runs %+v", got, want)
+	}
+
+	// It has ended and is not booked yet: it stands there until the ledger has its entry.
+	e.credit.Away(true)
+	e.report(t, build, builds.StatusSucceeded, 0)
+	e.credit.Away(false)
+	if got := e.balance(t); !reflect.DeepEqual(got.Runs, want) {
+		t.Errorf("before it is booked: %+v", got.Runs)
+	}
+	e.clock.Advance(2 * time.Minute)
+	e.reconcile(t, build)
+	got = e.balance(t)
+	if len(got.Runs) != 1 || got.Runs[0].BuildID != first || got.Balance != have-2*credittest.Price-got.Runs[0].Amount {
+		t.Errorf("after it: %+v", got)
+	}
+}
+
+// The ledger has booked it while the balance was put together. Then no run is named: it would be there twice.
+func TestBalance_BookedInBetween(t *testing.T) {
+	e := newRestartEnv(t)
+	e.credit.Grant("ws-1", 100*credit.Grid)
+	id := e.phone(t)
+	e.clock.Advance(90 * time.Second)
+	if _, err := e.credit.Close(bg, id, "ws-1", nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.balance(t); got.Runs != nil || got.Used != 0 || got.Balance != 100*credit.Grid {
+		t.Errorf("%+v", got)
+	}
+}
+
+// A pod of the release before has charged a slice while a phone started for more than five minutes. Then its Mac gave it back, and it
+// waits for another one. What is charged is shown, although there is no begin of a machine.
+func TestBalance_AnOldSliceAndNoMac(t *testing.T) {
+	e := newRestartEnv(t)
+	const have = 100 * credittest.Price
+	e.credit.Grant("ws-1", have)
+	id, _ := e.opened(t, 20*time.Minute)
+	knows, begun := e.shown, e.stored(t, id).StartedAt
+	e.shown = func() (from, until *time.Time) { return begun, nil } // as that pod counts
+	e.passes(t, id, 5*time.Minute+10*time.Second)
+	e.shown = knows
+	if _, err := e.store.Update(bg, id, func(b *builds.Build) error { // as takeBack does it
+		b.StartedAt, b.ProviderID, b.Status = nil, "", builds.StatusDispatched
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	got := e.balance(t)
+	want := []builds.Run{{BuildID: id, Phone: true, Since: e.stored(t, id).SubmittedAt, Minutes: 5, Amount: 5 * credittest.Price}}
+	if !reflect.DeepEqual(got.Runs, want) || got.Balance != have-5*credittest.Price {
+		t.Errorf("%+v, want the runs %+v", got, want)
 	}
 }
 

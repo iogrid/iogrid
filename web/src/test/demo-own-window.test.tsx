@@ -35,7 +35,8 @@ class Socket {
     Socket.all.push(this);
   }
   send(text: string) {
-    this.sent.push(JSON.parse(text) as object);
+    const said = JSON.parse(text) as { t: string };
+    if (said.t !== "line") this.sent.push(said);
   }
   close() {}
 }

@@ -220,7 +220,7 @@ var statusOf = map[*Refusal]int{
 	ErrOff:       http.StatusServiceUnavailable, ErrBusy: http.StatusServiceUnavailable,
 	ErrNoLink: http.StatusNotFound, ErrNoDemo: http.StatusNotFound,
 	ErrLinkExpired: http.StatusGone, ErrNoStart: http.StatusGone, ErrLinkUsedUp: http.StatusGone, ErrAppGone: http.StatusGone, ErrOver: http.StatusGone,
-	ErrWorkspace: http.StatusTooManyRequests, ErrOneLink: http.StatusTooManyRequests,
+	ErrWorkspace: http.StatusTooManyRequests, ErrManyStarts: http.StatusTooManyRequests, ErrOneLink: http.StatusTooManyRequests,
 	ErrNoApp: http.StatusUnprocessableEntity, ErrTooLarge: http.StatusUnprocessableEntity,
 	ErrRealIPhone: http.StatusUnprocessableEntity, ErrWrongProcessor: http.StatusUnprocessableEntity, ErrNeedsNewer: http.StatusUnprocessableEntity,
 }

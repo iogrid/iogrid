@@ -2,8 +2,8 @@
 #
 # No pod until demos are switched on (docs/RUNBOOKS.md, 7.6): without the Secret
 # demo-gateway-secrets one would not start. Then an installation sets `replicas: 1`.
-# One is enough for a hundred demos. There is no autoscaler: a pod that is taken away
-# would first go on for as long as its demos last.
+# One is enough for a hundred demos. There is no autoscaler: each pod that is taken away
+# is a still picture for a moment in all of its demos.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -37,16 +37,16 @@ spec:
         # image digest is cache-identical. Treated as an opaque
         # ISO-8601 string by the deploy-bot — do not hand-edit
         # unless you intend to roll the pods. Refs #335.
-        kubectl.kubernetes.io/restartedAt: "2026-12-26T04:42:38Z"
+        kubectl.kubernetes.io/restartedAt: "2026-12-26T05:31:36Z"
         prometheus.io/port: "8080"
         prometheus.io/path: "/metrics"
     spec:
       serviceAccountName: demo-gateway
       automountServiceAccountToken: false
-      # A pod that stops goes on with the demos it has, and a phone has no time limit: seven
-      # days, a minute more than the preStop hook and DEMO_GATEWAY_STOP_MINUTES (10080). It is
-      # gone as soon as its last demo has ended.
-      terminationGracePeriodSeconds: 604870
+      # A pod that stops gives its demos to the next one, within seconds. It needs more only
+      # while build-gateway does not answer: a minute more than the preStop hook and
+      # DEMO_GATEWAY_STOP_MINUTES (5).
+      terminationGracePeriodSeconds: 370
       securityContext:
         runAsNonRoot: true
         runAsUser: 65532
@@ -56,7 +56,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: demo-gateway
-          image: harbor.openova.io/iogrid/demo-gateway@sha256:148c0ee203e40dae7342a0c0fdcc474615240155399466c9fb81200c4ff980a4
+          image: harbor.openova.io/iogrid/demo-gateway@sha256:50eace9ad079b680ab1b42d92d948ff39d8a1546504b531295178a4721c37dcd
           imagePullPolicy: Always
           ports:
             - name: http

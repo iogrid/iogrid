@@ -132,6 +132,9 @@ SELECT GREATEST(count(*) FILTER (WHERE d.workspace_id = $1), count(*) FILTER (WH
 		if open >= s.limits.OwnedPerSpace {
 			return ErrWorkspace
 		}
+		if err := s.freeStarts(ctx, tx, workspace, who, true); err != nil {
+			return err
+		}
 		d, fresh = &Started{ID: newID()}, true
 		d.ViewerKey = o.Key(d.ID)
 		// Nobody waits for the machines before any more. This comes before Also, which locks the phone: WithMachine locks a demo

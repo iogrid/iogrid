@@ -62,6 +62,8 @@ export class PretendPhone {
   now: DemoState;
   /** An app for upright phones only stays as it is. */
   turns = true;
+  /** There is no network between the two, and nobody tells them. */
+  quiet = false;
 
   private socket?: WebSocketRoute;
   private readonly fingers = new Map<number, { x: number; y: number; id: number }>();
@@ -102,13 +104,14 @@ export class PretendPhone {
 
   tell(m: FromServer): void {
     if (m.t === "demo") this.now = m;
-    this.socket?.send(JSON.stringify(m));
+    if (!this.quiet) this.socket?.send(JSON.stringify(m));
   }
 
   /** The visitor connects. */
   meet(socket: WebSocketRoute): void {
+    if (this.quiet) return void socket.close({ code: 1012 });
     this.socket = socket;
-    socket.onMessage((raw) => void this.hears(JSON.parse(String(raw)) as ToServer));
+    socket.onMessage((raw) => void (this.quiet || this.hears(JSON.parse(String(raw)) as ToServer)));
     socket.onClose(() => {
       if (this.socket === socket) this.socket = undefined;
       void socket.close();
@@ -116,6 +119,7 @@ export class PretendPhone {
   }
 
   private async hears(m: ToServer): Promise<void> {
+    if (m.t === "line") return this.tell(m);
     this.said.push({ ...m, at: performance.timeOrigin + performance.now() });
     if (m.t === "view") {
       this.tell({ ...this.now, t: "demo" });
@@ -165,7 +169,7 @@ export class PretendPhone {
       head[1] = 1;
       head.writeUInt32BE(this.pictures++, 4);
       head.writeBigUInt64BE(BigInt(Math.round(performance.now() * 1000)), 8);
-      this.socket?.send(Buffer.concat([head, data]));
+      if (!this.quiet) this.socket?.send(Buffer.concat([head, data]));
     }
   }
 }
