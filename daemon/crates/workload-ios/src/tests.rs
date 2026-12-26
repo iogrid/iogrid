@@ -89,6 +89,7 @@ fn tools_in(mac: &Path) -> mac::Tools {
         arch: program("arch"),
         rosetta: mac.join("rosetta-for-linux"),
         xcode: mac.join("Xcode.app"),
+        reports: mac.join("reports"),
         owner: Some(std::fs::metadata(mac.join("tools")).unwrap().uid()),
     }
 }
@@ -283,6 +284,7 @@ impl Mac {
         settings.host = host;
         settings.outside = Outside::new(|| Ok(vec![]));
         settings.macos = 26;
+        settings.macos_version = "26.1".into();
         settings.catalog = IMAGES;
         settings.guest = images::Guest {
             apps: self.path("apps").to_str().unwrap().into(),
@@ -313,6 +315,7 @@ impl Mac {
             statement: Duration::from_secs(30),
             files: Duration::from_secs(60),
             measure: Duration::from_secs(20),
+            ahead: 1 << 20,
         };
         settings
     }
@@ -383,6 +386,8 @@ struct Seen {
     /// What the owner has switched off on the website.
     switch_off: Option<Value>,
     polls: Vec<String>,
+    /// So long a question stays open.
+    poll_takes: Duration,
     /// Attempt and body of each report that was taken.
     statuses: Vec<(String, Value)>,
     status_answers: VecDeque<u16>,
@@ -392,6 +397,8 @@ struct Seen {
     source: Vec<u8>,
     /// Break the first download off after so many bytes.
     source_breaks_at: Option<usize>,
+    /// The first download has nothing in it and goes on for ever.
+    source_never_ends: Option<tokio::sync::mpsc::Receiver<io::Result<Bytes>>>,
     source_answer: u16,
     source_ranges: Vec<String>,
     results: BTreeMap<String, Vec<u8>>,
@@ -530,8 +537,13 @@ impl Service {
 }
 
 async fn answer_poll(State(s): State<Service>, RawQuery(query): RawQuery) -> Json<Value> {
-    let mut seen = s.seen();
-    seen.polls.push(query.unwrap_or_default());
+    let takes = {
+        let mut seen = s.seen();
+        seen.polls.push(query.unwrap_or_default());
+        seen.poll_takes
+    };
+    tokio::time::sleep(takes).await;
+    let seen = s.seen();
     let mut answer = json!({ "assignments": seen.assignments, "active": seen.active });
     if let Some(off) = &seen.switch_off {
         answer["switch_off"] = off.clone();
@@ -606,6 +618,10 @@ async fn give_source(State(s): State<Service>, headers: HeaderMap) -> Response {
         .header("Retry-After", "0")
         .header("X-Iogrid-Sha256", sha256(&seen.source))
         .header("Content-Length", rest.len());
+    if let Some(rx) = seen.source_never_ends.take() {
+        let body = Body::new(api::Content(rx, api::Through::default()));
+        return Response::new(body);
+    }
     let body = match seen.source_breaks_at.take() {
         None => Body::from(rest),
         Some(n) => {
@@ -1316,6 +1332,83 @@ async fn a_broken_image_stops_only_its_own_builds() {
     }
 }
 
+// Tart says nothing when it is killed or crashes, and only on its standard output why a
+// machine has stopped by itself. The reason is all that anybody hears from that Mac.
+#[tokio::test]
+async fn a_vm_that_ends_without_a_word_says_how() {
+    let report = r#"{"app_name":"tart"}
+        {"procName":"tart","exception":{"type":"EXC_CRASH"},"asi":{"x":["abort() called"]},
+         "threads":[{"triggered":true,"frames":[{"symbol":"abort"},{"symbol":"_RegisterApplication"}]}]}"#;
+    let stopped = "echo 'guest has stopped the virtual machine due to error: it is gone'; exit 0";
+    for (ends, report, expected) in [
+        ("kill -ABRT $$", "", "it said nothing (SIGABRT; macOS 26.1)"),
+        (
+            "kill -ABRT $$",
+            report,
+            "it said nothing (SIGABRT; macOS 26.1; tart, EXC_CRASH, abort() called, _RegisterApplication)",
+        ),
+        ("kill -KILL $$", "", "it said nothing (SIGKILL; macOS 26.1)"),
+        ("exit 0", "", "it said nothing (exit code 0; macOS 26.1)"),
+        ("exit 7", "", "it said nothing (exit code 7; macOS 26.1)"),
+        (
+            stopped,
+            "",
+            "guest has stopped the virtual machine due to error: it is gone (exit code 0; macOS 26.1)",
+        ),
+        (
+            "echo 'the network is gone'; die 'softnet: no rights'",
+            "",
+            "the protection of the home network did not start: softnet: no rights (exit code 1; macOS 26.1)",
+        ),
+        ("die \"$(printf 'x%.0s' {1..900})\"", "", "xx (exit code 1; macOS 26.1)"),
+    ] {
+        let mac = Mac::new();
+        // It is written after the end.
+        if !report.is_empty() {
+            std::fs::create_dir(mac.path("reports")).unwrap();
+            mac.write("report", report);
+        }
+        let copy = "( sleep 0.4; cp \"$here/report\" \"$here/reports/tart-1.ips\" ) > /dev/null 2>&1 &";
+        let copy = if report.is_empty() { "" } else { copy };
+        mac.write("run-ends", &format!("{copy}\n{ends}"));
+        let service = Service::new(vec![build(ONE, "true")]).await;
+        let program = mac.start(RunnerKind::Tart, &service);
+        let end = service.end_of(ONE).await;
+        let note = end["note"].as_str().unwrap();
+        assert!(note.contains(expected), "{note}");
+        assert!(note.contains("did not start: "), "{note}");
+        assert!(note.chars().count() < 330, "{note}");
+        assert_eq!(end["retry"], true);
+        // It is the only image, so no order can begin here, and nobody calls that ready.
+        let says = || service.last_poll().contains("&cannot_build=the+");
+        wait_for("the reason in the question", says).await;
+        assert!(!service.last_poll().contains("&images="));
+        program.says("cannot build: the ").await;
+    }
+}
+
+// The trials go on, and the first one that works makes it ready.
+#[tokio::test]
+async fn a_mac_whose_only_image_starts_again_is_ready() {
+    let mac = Mac::new();
+    mac.write("run-ends", "kill -SEGV $$");
+    let service = Service::new(vec![build(ONE, "true")]).await;
+    let mut settings = mac.settings();
+    settings.limits.again = Duration::from_millis(300);
+    let _program = mac.start_with(RunnerKind::Tart, &settings, &service);
+    service.end_of(ONE).await;
+    let cannot = || service.last_poll().contains("&cannot_build=");
+    wait_for("the reason in the question", cannot).await;
+    let clones = mac.count("clone");
+    wait_for("trials", || mac.count("clone") >= clones + 2).await;
+    assert!(cannot());
+    std::fs::remove_file(mac.path("run-ends")).unwrap();
+    wait_for("a trial that works", || !cannot()).await;
+    assert!(!service.last_poll().contains("cannot_start"));
+    service.give(vec![build(TWO, "true")]);
+    assert_eq!(service.end_of(TWO).await["status"], "succeeded");
+}
+
 #[tokio::test]
 async fn a_new_mac_goes_on_after_a_broken_image() {
     let mac = Mac::without_image();
@@ -1331,7 +1424,7 @@ async fn a_new_mac_goes_on_after_a_broken_image() {
     service.give(vec![bad]);
     let end = service.end_of(TWO).await;
     let note = end["note"].as_str().unwrap();
-    assert!(note.contains("cannot build with ghcr.io/"), "{note}");
+    assert!(note.contains("did not start: a broken image"), "{note}");
     assert_eq!((&end["retry"], mac.clones(HAS_OTHER)), (&json!(true), 1));
 
     mac.has("26.5", IMAGE);
@@ -1382,8 +1475,10 @@ async fn a_trial_start_ends_with_the_program() {
 #[tokio::test]
 async fn a_vm_that_does_not_start_is_the_fault_of_the_mac() {
     let limit = "The number of VMs exceeds the maximum supported number of active virtual machines";
+    let of_tart = "The number of VMs exceeds the system limit (other running VMs: one, two)";
     for (fault, text, expected) in [
         ("fail-run", limit, "two virtual machines"),
+        ("fail-run", of_tart, "two virtual machines"),
         (
             "fail-run",
             "Failed to create new HostKey",
@@ -1592,6 +1687,88 @@ async fn a_broken_download_goes_on_where_it_stopped() {
     assert_eq!(service.seen().source_ranges, ["", "bytes=100000-"]);
 }
 
+/// The machine of this Mac for a build answers from now on.
+fn answers(mac: &Mac) {
+    let vms = mac.folders("state/tart/vms");
+    let vm = vms.iter().find(|n| n.starts_with("iogridd-ios-")).unwrap();
+    mac.write(&format!("state/tart/vms/{vm}/ready"), "");
+}
+
+#[tokio::test]
+async fn the_source_comes_while_the_machine_starts() {
+    // Something that does not get small in the archive.
+    let noise = |size| {
+        let mut noise = vec![0; size];
+        getrandom::getrandom(&mut noise).unwrap();
+        noise
+    };
+    let (small, large) = (noise(600_000), noise(40 << 20));
+    // All of it, one that goes into the machine in two parts, a part of it, one that broke
+    // off before the machine was there, and none.
+    for (noise, most, breaks_at, answer, after) in [
+        (&small, 1 << 20, None, 200, None),
+        (&large, 64 << 20, None, 200, None),
+        (&small, 1, None, 200, Some("bytes=")),
+        (&small, 1 << 20, Some(100_000), 200, Some("bytes=100000-")),
+        (&small, 1 << 20, None, 503, Some("")),
+    ] {
+        let mac = Mac::new();
+        mac.write("hang-boot", "");
+        let command = format!("[ \"$(shasum < noise)\" = '{}  -' ]", sha256(noise));
+        let service = Service::new(vec![upload(ONE, &command)]).await;
+        {
+            let mut seen = service.seen();
+            seen.source = archive(&[("noise", noise)]);
+            seen.source_breaks_at = breaks_at;
+            seen.source_answer = answer;
+        }
+        let mut settings = mac.settings();
+        settings.limits.ahead = most;
+        let _program = mac.start_with(RunnerKind::Tart, &settings, &service);
+        let runs = || mac.path("calls").exists() && mac.read("calls").contains("run ");
+        wait_for("the start of the machine", runs).await;
+        wait_for("the question", || !service.seen().source_ranges.is_empty()).await;
+        tokio::time::sleep(Duration::from_millis(600)).await; // longer than the one that breaks off
+        assert_eq!(service.seen().source_ranges, [""]);
+        assert!(service.seen().statuses.is_empty(), "nobody pays for this");
+        service.seen().source_answer = 200;
+        answers(&mac);
+
+        assert_eq!(service.end_of(ONE).await["status"], "succeeded");
+        let asked = service.seen().source_ranges.get(1).cloned();
+        assert_eq!(service.seen().source_ranges.len(), 1 + after.iter().len());
+        assert!(
+            asked.iter().zip(after).all(|(a, b)| a.starts_with(b)),
+            "{asked:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_build_that_nobody_wants_any_more_fetches_nothing_more() {
+    let mac = Mac::new();
+    mac.write("hang-boot", "");
+    let service = Service::new(vec![upload(ONE, "true")]).await;
+    let gone = {
+        let mut seen = service.seen();
+        seen.source = archive(&[("hello.txt", b"hi\n")]);
+        let (tx, rx) = tokio::sync::mpsc::channel::<io::Result<Bytes>>(1);
+        seen.source_never_ends = Some(rx);
+        tx
+    };
+    let _program = mac.start(RunnerKind::Tart, &service);
+    wait_for("the question", || !service.seen().source_ranges.is_empty()).await;
+    let runs = || mac.path("calls").exists() && mac.read("calls").contains("run ");
+    wait_for("the start of the machine", runs).await;
+    assert!(!gone.is_closed());
+    service.seen().active = Some(vec![]);
+    let from = Instant::now();
+    wait_for("the end of the download", || gone.is_closed()).await;
+    // By itself it would end too, after a minute of silence.
+    assert!(from.elapsed() < Duration::from_secs(30));
+    wait_for("the clean-up", || mac.left().is_empty()).await;
+}
+
 #[tokio::test]
 async fn a_source_that_may_not_be_had_or_is_wrong_ends_the_build() {
     for (answer, source, exit_code, expected) in [
@@ -1625,6 +1802,67 @@ async fn a_damaged_source_is_not_built() {
     assert_eq!(end["exit_code"], -1);
     let note = end["note"].as_str().unwrap();
     assert!(note.contains("did not arrive whole"), "{note}");
+}
+
+// A machine with macOS 15 loses what this Mac has not taken yet, from 256 KB on, and says nothing.
+#[tokio::test]
+async fn nothing_that_a_machine_says_is_lost() {
+    let mac = Mac::new();
+    mac.write("loses", include_str!("../stand-in/socket.pl"));
+    // Of the log more than 20,000 lines never wait, so these are few and long.
+    let command = "seq 1 200000 > numbers.txt; seq -f 'out %0100.0f' 1 8000 &
+seq -f 'err %0100.0f' 1 8000 >&2; wait; echo over";
+    let mut a = upload(ONE, command);
+    a["artifact_paths"] = json!(["numbers.txt"]);
+    let service = Service::new(vec![a]).await;
+    service.seen().source = archive(&[("hello.txt", b"hi\n")]);
+    let _program = mac.start(RunnerKind::Tart, &service);
+    let end = service.end_of(ONE).await;
+    assert_eq!(end["status"], "succeeded", "{end}");
+    let seen = service.seen();
+    let numbers: Vec<u8> = (1..=200_000)
+        .flat_map(|n| format!("{n}\n").into_bytes())
+        .collect();
+    assert!(numbers.len() > 1_000_000);
+    assert!(
+        seen.results["numbers.txt"] == numbers,
+        "the file is another one"
+    );
+    assert_eq!(seen.result_tries, 1);
+    assert!(seen.log.contains("stdout: over\n"));
+    for of in ["stdout: out ", "stderr: err "] {
+        let lines = seen.log.lines().filter_map(|l| l.strip_prefix(of));
+        let numbers: Vec<u32> = lines.map(|n| n.parse().unwrap()).collect();
+        assert!(
+            numbers.into_iter().eq(1..=8000),
+            "a line of {of} is missing"
+        );
+    }
+    assert!(!seen.log.contains("Error"), "an answer came too late");
+}
+
+#[tokio::test]
+async fn a_result_that_does_not_come_out_ends_the_order() {
+    let mac = Mac::new();
+    // The file is there, and from then on nobody can read it to its end.
+    let command = "echo the-app > App.ipa
+printf '#!/bin/bash\\n[ \"$1\" = result ] || exec /bin/cat \"$@\"\\nhead -c 3 result; HOW\\n' > \"$HOME/bin/cat\"; chmod +x \"$HOME/bin/cat\"";
+    for (how, why) in [
+        ("exec sleep 20", "in 3 tries: nothing came for 2 s."),
+        ("exit 1", "in 3 tries: it broke off."),
+    ] {
+        let mut a = build(ONE, &command.replace("HOW", how));
+        a["artifact_paths"] = json!(["*.ipa"]);
+        let service = Service::new(vec![a]).await;
+        let program = mac.start(RunnerKind::Tart, &service);
+        let end = service.end_of(ONE).await;
+        let note = end["note"].as_str().unwrap();
+        assert!(note.contains("App.ipa could not be read"), "{end}");
+        assert!(note.contains(why), "{end}");
+        assert_eq!(end["failure"], "results", "{end}");
+        assert!(service.seen().results.is_empty());
+        program.end().await;
+    }
 }
 
 #[tokio::test]
@@ -2843,6 +3081,30 @@ async fn an_iphone_that_does_not_start_costs_a_ready_made_image_nothing() {
     assert_eq!(service.end_of(ONE).await["status"], "succeeded");
 }
 
+// The owner may run machines of his own, and a Mac carries two.
+#[tokio::test]
+async fn a_full_mac_keeps_the_first_start_only_from_beginning() {
+    let (mac, settings) = a_mac_with_a_cold_image(1, &[]);
+    let images = Images::new(&settings);
+    let full = "The number of VMs exceeds the system limit (other running VMs: one, two)";
+    mac.write("fail-run", full);
+    for _ in 0..4 {
+        let job = images.to_better().await.unwrap();
+        assert!(matches!(job, Job::Warm(_)), "{job:?}");
+        let broken = images.run(&job, |_| {}).await.unwrap_err();
+        assert!(matches!(&broken, Broken::Off(why) if why.contains("two virtual machines run")));
+        assert_eq!((mac.images(), mac.left()), (vec![HAS.into()], vec![]));
+        // Soon again, however often it was so.
+        assert_eq!(images.pause_left(&job).as_secs().div_ceil(60), 1);
+        assert!(images.to_better().await.is_none());
+        mac.end_the_pause();
+    }
+    std::fs::remove_file(mac.path("fail-run")).unwrap();
+    let job = images.to_better().await.unwrap();
+    images.run(&job, |_| {}).await.unwrap();
+    assert!(is_warm(&images));
+}
+
 #[tokio::test]
 async fn an_image_whose_iphone_does_not_start_holds_up_no_other_one() {
     let (mac, settings) = a_mac_with_a_cold_image(1, &["no-iphone-in-a-copy"]);
@@ -2976,6 +3238,53 @@ async fn an_owner_who_pauses_his_mac_ends_the_first_start_too() {
     let clones = mac.count("clone");
     service.more_polls(5).await;
     assert_eq!((mac.count("clone"), mac.left()), (clones, vec![]));
+}
+
+// The service answers a question after some seconds when it has nothing. Nobody waits for that
+// when he pauses his Mac, or lets it go on.
+#[tokio::test]
+async fn a_pause_ends_the_question_that_waits() {
+    let mac = Mac::new();
+    let paused = mac.path("paused");
+    let why = move || paused.exists().then(|| "the owner has paused it".into());
+    let runner = Runner::new(RunnerKind::Tart, &mac.settings()).pause_when(why);
+    let service = Service::new(vec![]).await;
+    let _program = mac.start_runner(runner, &service);
+    service.more_polls(2).await;
+    service.seen().poll_takes = Duration::from_secs(12);
+    service.more_polls(1).await;
+    assert!(!service.last_poll().contains("cannot_build"));
+    let begun = Instant::now();
+    mac.write("paused", "");
+    let says = || service.last_poll().contains("&cannot_build=");
+    wait_for("the pause", says).await;
+    std::fs::remove_file(mac.path("paused")).unwrap();
+    wait_for("the end of the pause", || !says()).await;
+    let took = begun.elapsed();
+    assert!(took < Duration::from_secs(8), "{took:?}");
+    // And while nothing changes the question stays open.
+    let polls = service.seen().polls.len();
+    tokio::time::sleep(Duration::from_millis(900)).await;
+    assert_eq!(service.seen().polls.len(), polls);
+}
+
+// He pauses it while an order is already on its way to it.
+#[tokio::test]
+async fn an_order_for_a_mac_that_was_just_paused_goes_back() {
+    let mac = Mac::new();
+    let service = Service::new(vec![build(ONE, "true")]).await;
+    let asked = service.clone();
+    let why = move || (!asked.seen().polls.is_empty()).then(|| "the owner has paused it".into());
+    let runner = Runner::new(RunnerKind::Tart, &mac.settings()).pause_when(why);
+    let _program = mac.start_runner(runner, &service);
+    let end = service.end_of(ONE).await;
+    assert!(!service.seen().polls[0].contains("cannot_build"));
+    assert_eq!(
+        (&end["status"], &end["retry"]),
+        (&json!("failed"), &json!(true)),
+        "{end}"
+    );
+    assert_eq!(mac.count("clone"), 0, "{}", mac.read("calls"));
 }
 
 #[tokio::test]
