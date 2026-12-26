@@ -162,8 +162,8 @@ func answerJSON(w http.ResponseWriter, out any) {
 	_ = json.NewEncoder(w).Encode(out)
 }
 
-// machineProgram is a machine as its owner and the administrators read it.
-type machineProgram struct {
+// MachineProgram is a machine as its owner and the administrators read it.
+type MachineProgram struct {
 	ProviderID string `json:"provider_id"`
 	Name       string `json:"name"`
 	OwnerID    string `json:"owner_user_id"`
@@ -184,8 +184,8 @@ type machineProgram struct {
 	Refused bool           `json:"refused"`
 }
 
-func viewOf(orders []store.ProgramOrder, p store.Program, now time.Time) machineProgram {
-	out := machineProgram{
+func viewOf(orders []store.ProgramOrder, p store.Program, now time.Time) MachineProgram {
+	out := MachineProgram{
 		ProviderID: p.ProviderID, Name: p.Name, OwnerID: p.OwnerUserID, Platform: string(p.Platform), Version: p.Word.Version,
 		State: p.Word.State, Customers: p.Word.Customers, Why: p.Word.Why, Can: p.Word.Can, SeenAt: p.SeenAt, Always: p.Always,
 	}
@@ -208,12 +208,38 @@ func viewOf(orders []store.ProgramOrder, p store.Program, now time.Time) machine
 	return out
 }
 
-// programs is the view of all machines, or of those of one owner:
-//
-//	GET /internal/v1/programs[?owner=<user id>]
-//	-> {"machines": [...], "orders": [in force], "log": [each change, the newest first], "versions": {"0.1.7": 3}}
-//
-// An owner reads his machines only.
+// ProgramsView is what an administrator sees of all machines. An owner reads his machines only.
+type ProgramsView struct {
+	Machines []MachineProgram `json:"machines"`
+	// Orders in force, and Log: each change, the newest first.
+	Orders   []store.ProgramOrder `json:"orders,omitempty"`
+	Log      []store.ProgramOrder `json:"log,omitempty"`
+	Versions map[string]int       `json:"versions,omitempty"`
+}
+
+// ViewPrograms reads it, for all machines or for those of one owner.
+func ViewPrograms(ctx context.Context, st store.Store, owner string) (ProgramsView, error) {
+	out := ProgramsView{Machines: []MachineProgram{}}
+	orders, err := st.ProgramOrders(ctx)
+	if err != nil {
+		return out, err
+	}
+	all, err := st.Programs(ctx, owner)
+	if err != nil {
+		return out, err
+	}
+	versions := map[string]int{}
+	for _, p := range all {
+		out.Machines = append(out.Machines, viewOf(orders, p, time.Now()))
+		versions[p.Word.Version]++
+	}
+	if owner == "" {
+		out.Orders, out.Log, out.Versions = inForce(orders), orders[:min(len(orders), 100)], versions
+	}
+	return out, nil
+}
+
+// programs answers GET /internal/v1/programs[?owner=<user id>] with a ProgramsView.
 func programs(st store.Store) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		owner := r.URL.Query().Get("owner")
@@ -221,29 +247,10 @@ func programs(st store.Store) http.HandlerFunc {
 			svcauth.Error(w, http.StatusBadRequest, "invalid_argument", `"owner" is no user id`)
 			return
 		}
-		orders, err := st.ProgramOrders(r.Context())
+		out, err := ViewPrograms(r.Context(), st, owner)
 		if err != nil {
 			answerOwner(w, r, err)
 			return
-		}
-		all, err := st.Programs(r.Context(), owner)
-		if err != nil {
-			answerOwner(w, r, err)
-			return
-		}
-		out := struct {
-			Machines []machineProgram     `json:"machines"`
-			Orders   []store.ProgramOrder `json:"orders,omitempty"`
-			Log      []store.ProgramOrder `json:"log,omitempty"`
-			Versions map[string]int       `json:"versions,omitempty"`
-		}{Machines: []machineProgram{}}
-		versions := map[string]int{}
-		for _, p := range all {
-			out.Machines = append(out.Machines, viewOf(orders, p, time.Now()))
-			versions[p.Word.Version]++
-		}
-		if owner == "" {
-			out.Orders, out.Log, out.Versions = inForce(orders), orders[:min(len(orders), 100)], versions
 		}
 		answerJSON(w, out)
 	}
@@ -281,88 +288,99 @@ func ReleasedAt(base string) Released {
 	}
 }
 
-// orderProgram says which machines should have a version, and how. gateway-bff calls it for an
-// administrator:
+// NoOrder is why an order is not taken.
+type NoOrder struct {
+	Status int // of HTTP
+	Code   string
+	Why    string
+}
+
+func (e NoOrder) Error() string { return e.Why }
+
+// OrderProgram says which machines should have a version, and how, and returns how many machines
+// this order reaches. It takes the place of the order before for this version and way.
+func OrderProgram(ctx context.Context, st store.Store, released Released, in store.ProgramOrder) (int, error) {
+	no := func(why string) (int, error) { return 0, NoOrder{http.StatusBadRequest, "invalid_argument", why} }
+	in.Reason, in.What = strings.TrimSpace(in.Reason), strings.TrimSpace(in.What)
+	by, err := uuid.Parse(in.By)
+	_, known := store.ParseVersion(in.Version)
+	off := in.Share == 0 && len(in.Machines) == 0
+	switch {
+	case err != nil || in.Reason == "" || len(in.Reason) > 1000:
+		return no(`"by", the user id of an administrator, and a "reason" of up to 1000 bytes are needed`)
+	case !known:
+		return no(`"version" is three numbers, like 0.1.8`)
+	case in.Way != store.WayOffer && in.Way != store.WaySelf && in.Way != store.WayMust:
+		return no(`"way" is offer, self or must`)
+	case in.Share < 0 || in.Share > 100:
+		return no(`"share" is a number from 0 to 100`)
+	case in.Way != store.WayMust && (in.Due != nil || in.Now):
+		return no(`"due" and "now" are for the way "must"`)
+	case in.Way == store.WayMust && in.Due == nil && !off:
+		return no(`"must" needs the time from which on a machine gets no orders without it, in "due"`)
+	case in.What == "" && !off || len(in.What) > 300 || strings.ContainsAny(in.What, "\r\n"):
+		return no(`"what" says to the owner what is new, in one line of up to 300 bytes`)
+	}
+	for i, id := range in.Machines {
+		machine, err := uuid.Parse(id)
+		if err != nil {
+			return no(fmt.Sprintf("there is no machine %q", id))
+		}
+		in.Machines[i] = machine.String()
+		if _, err := st.Program(ctx, in.Machines[i]); errors.Is(err, store.ErrNotFound) {
+			return no(fmt.Sprintf("there is no machine %q", id))
+		} else if err != nil {
+			return 0, err
+		}
+	}
+	if !off {
+		switch there, err := released(ctx, in.Version); {
+		case err != nil:
+			return 0, NoOrder{http.StatusServiceUnavailable, "unavailable", "not known whether this version is released: " + err.Error()}
+		case !there:
+			return 0, NoOrder{http.StatusConflict, "not_released", "there is no signed package of " + in.Version + " for Macs, so no machine could take it"}
+		}
+	}
+	in.By = by.String()
+	if err := st.AddProgramOrder(ctx, in); err != nil {
+		return 0, err
+	}
+	all, err := st.Programs(ctx, "")
+	if err != nil {
+		return 0, err
+	}
+	reached := 0
+	for _, p := range all {
+		if o := orderFor([]store.ProgramOrder{in}, p); o != nil {
+			reached++
+		}
+	}
+	return reached, nil
+}
+
+// orderProgram is OrderProgram for gateway-bff, which calls it for an administrator:
 //
 //	POST /internal/v1/programs/orders {"by": "<user id>", "reason": "...", "version": "0.1.8", "way": "self", "share": 10, ...}
-//	-> {"machines": 12}    so many get it with this order
-//
-// It takes the place of the order before for this version and way.
+//	-> {"machines": 12}
 func orderProgram(st store.Store, released Released, log *slog.Logger) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var in store.ProgramOrder
-		no := func(why string) { svcauth.Error(w, http.StatusBadRequest, "invalid_argument", why) }
 		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
-			no("this is no order: " + err.Error())
+			svcauth.Error(w, http.StatusBadRequest, "invalid_argument", "this is no order: "+err.Error())
 			return
 		}
-		in.Reason, in.What = strings.TrimSpace(in.Reason), strings.TrimSpace(in.What)
-		by, err := uuid.Parse(in.By)
-		_, known := store.ParseVersion(in.Version)
-		off := in.Share == 0 && len(in.Machines) == 0
-		switch {
-		case err != nil || in.Reason == "" || len(in.Reason) > 1000:
-			no(`"by" and a "reason" of up to 1000 bytes are needed`)
-			return
-		case !known:
-			no(`"version" is three numbers, like 0.1.8`)
-			return
-		case in.Way != store.WayOffer && in.Way != store.WaySelf && in.Way != store.WayMust:
-			no(`"way" is offer, self or must`)
-			return
-		case in.Share < 0 || in.Share > 100:
-			no(`"share" is a number from 0 to 100`)
-			return
-		case in.Way != store.WayMust && (in.Due != nil || in.Now):
-			no(`"due" and "now" are for the way "must"`)
-			return
-		case in.Way == store.WayMust && in.Due == nil && !off:
-			no(`"must" needs the time from which on a machine gets no orders without it, in "due"`)
-			return
-		case in.What == "" && !off || len(in.What) > 300 || strings.ContainsAny(in.What, "\r\n"):
-			no(`"what" says to the owner what is new, in one line of up to 300 bytes`)
+		reached, err := OrderProgram(r.Context(), st, released, in)
+		if no := (NoOrder{}); errors.As(err, &no) {
+			svcauth.Error(w, no.Status, no.Code, no.Why)
 			return
 		}
-		for i, id := range in.Machines {
-			machine, err := uuid.Parse(id)
-			if err == nil {
-				_, err = st.Program(r.Context(), machine.String())
-			}
-			if err != nil {
-				no(fmt.Sprintf("there is no machine %q", id))
-				return
-			}
-			in.Machines[i] = machine.String()
-		}
-		if !off {
-			switch there, err := released(r.Context(), in.Version); {
-			case err != nil:
-				svcauth.Error(w, http.StatusServiceUnavailable, "unavailable", "not known whether this version is released: "+err.Error())
-				return
-			case !there:
-				svcauth.Error(w, http.StatusConflict, "not_released", "there is no signed package of "+in.Version+" for Macs, so no machine could take it")
-				return
-			}
-		}
-		in.By = by.String()
-		if err := st.AddProgramOrder(r.Context(), in); err != nil {
+		if err != nil {
 			answerOwner(w, r, err)
 			return
 		}
 		log.InfoContext(r.Context(), "a version was ordered", slog.String("version", in.Version), slog.String("way", in.Way),
 			slog.Int("share", in.Share), slog.Int("named", len(in.Machines)), slog.Bool("now", in.Now),
 			slog.String("by", in.By), slog.String("reason", in.Reason))
-		all, err := st.Programs(r.Context(), "")
-		if err != nil {
-			answerOwner(w, r, err)
-			return
-		}
-		reached := 0
-		for _, p := range all {
-			if o := orderFor([]store.ProgramOrder{in}, p); o != nil {
-				reached++
-			}
-		}
 		answerJSON(w, map[string]int{"machines": reached})
 	}
 }
