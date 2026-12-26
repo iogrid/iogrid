@@ -335,8 +335,13 @@ impl Program {
         }
     }
 
+    /// Whether root listens here.
+    fn can(&self) -> bool {
+        self.files.lock().is_some()
+    }
+
     fn report(&self) -> Report {
-        let can = self.files.lock().is_some();
+        let can = self.can();
         let now = self.now.lock();
         Report {
             version: env!("CARGO_PKG_VERSION"),
@@ -412,7 +417,7 @@ impl Program {
 
     /// The owner says yes at this machine. Returns what he reads.
     pub fn press(&self) -> String {
-        let can = self.files.lock().is_some();
+        let can = self.can();
         let mut now = self.now.lock();
         let Some(offer) = &now.offer else {
             return format!(
@@ -436,7 +441,7 @@ impl Program {
 
     /// The line for the owner, or nothing.
     pub fn words(&self) -> String {
-        let can = self.files.lock().is_some();
+        let can = self.can();
         let now = self.now.lock();
         let Some(offer) = &now.offer else {
             return String::new();
@@ -465,7 +470,7 @@ impl Program {
                     now.why
                 )
             }
-            State::Waiting if customers > 0 => format!(
+            State::Waiting if customers > 0 && !offer.now => format!(
                 "Version {version} is here. It takes over when nobody uses this machine; now \
                  {customers} do."
             ),
@@ -476,6 +481,9 @@ impl Program {
             ),
         };
         if let Some(by) = offer.by.filter(|_| now.state != State::Installing) {
+            if !offer.what.is_empty() && now.state != State::Offered {
+                words += &format!(" {}", offer.what);
+            }
             let by = by.with_timezone(&Local).format("%-d %B, %H:%M");
             words += &format!(" Without it this machine gets no work from {by} on.");
         }
@@ -484,7 +492,8 @@ impl Program {
 
     /// What it says of itself on the control socket.
     pub fn itself(&self) -> Itself {
-        let (can, words) = (self.files.lock().is_some(), self.words());
+        let words = self.words();
+        let can = self.can();
         let now = self.now.lock();
         Itself {
             version: env!("CARGO_PKG_VERSION").into(),
@@ -752,10 +761,17 @@ mod tests {
             .contains(" Without it this machine gets no work from "));
         mac.program.renewal.set_work(2, false);
         mac.root_says(Step::Ready, "");
-        let answer = serde_json::json!({"version": "9.0.1", "go": true, "by": by, "now": true});
+        let answer = serde_json::json!({
+            "version": "9.0.1", "go": true, "by": by, "now": true, "what": "A fault is repaired."
+        });
         mac.hears(200, answer).await;
         assert!(mac.program.renewal.moves());
-        assert_eq!(mac.wish(), "fetch 9.0.1\n");
+        assert_eq!(mac.wish(), "");
+        let words = mac.program.words();
+        assert!(
+            words.starts_with("Version 9.0.1 takes over now. A fault"),
+            "{words}"
+        );
         mac.program.now.lock().held_since = Instant::now().checked_sub(GRACE);
         mac.program.go_on();
         assert_eq!(mac.wish(), "install 9.0.1\n");

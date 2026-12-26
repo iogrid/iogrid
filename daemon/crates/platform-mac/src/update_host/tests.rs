@@ -252,7 +252,7 @@ fn ours() -> String {
 fn a_new_version_comes_by_itself() {
     let test = Test::new();
     test.release_well("0.1.8");
-    assert_eq!(test.step("fetch 0.1.8\n"), (Step::Ready, String::new()));
+    assert_eq!(test.step("fetch 0.1.8"), (Step::Ready, String::new()));
     // The customers go on, and only root sees what has come.
     test.is_as_before();
     let calls = test.read("calls");
@@ -264,10 +264,10 @@ fn a_new_version_comes_by_itself() {
     let folder = test.path("usr/local/iogrid/update").metadata().unwrap();
     assert_eq!(folder.permissions().mode() & 0o777, 0o700);
     // It is here, so it is not fetched again.
-    assert_eq!(test.step("fetch 0.1.8\n").0, Step::Ready);
+    assert_eq!(test.step("fetch 0.1.8").0, Step::Ready);
     assert_eq!(test.read("calls").matches("curl -fsSL").count(), 1);
 
-    assert_eq!(test.step("install 0.1.8\n"), (Step::Done, String::new()));
+    assert_eq!(test.step("install 0.1.8"), (Step::Done, String::new()));
     assert_eq!(test.runs(), "0.1.8");
     // With the service that only the new one has, and the new one updates from now on.
     let services = test.services();
@@ -347,7 +347,7 @@ fn never_an_older_one_and_never_without_our_number() {
         }
     }
     test.release_well("0.1.8");
-    test.put("private/var/iogrid/update-wanted", "fetch 0.1.8");
+    test.put("private/var/iogrid/update-wanted", "fetch 0.1.8\n");
     let mut host = test.host();
     host.team = None;
     host.run();
@@ -428,7 +428,7 @@ fn what_is_saved_stays_until_the_old_one_is_back() {
     test.put("no-start", "");
     let mut host = test.host();
     host.patience.proof = Duration::from_millis(20);
-    test.put("private/var/iogrid/update-wanted", "install 0.1.8");
+    test.put("private/var/iogrid/update-wanted", "install 0.1.8\n");
     host.run();
     let why = test.said().unwrap().why;
     assert!(
@@ -474,7 +474,7 @@ fn after_a_power_cut_the_old_one_is_back_and_it_tries_again() {
     let test = Test::new();
     test.release_well("0.1.8");
     test.wish("fetch 0.1.8");
-    test.put("private/var/iogrid/update-wanted", "install 0.1.8");
+    test.put("private/var/iogrid/update-wanted", "install 0.1.8\n");
     cut_the_power(&test);
     assert!(test.read("usr/local/iogrid/iogridd").contains("0.1.8"));
     // First without the wish, to see what is there then.
@@ -494,7 +494,7 @@ fn after_a_power_cut_the_old_one_is_back_and_it_tries_again() {
     let test = Test::new();
     test.release_well("0.1.8");
     test.wish("fetch 0.1.8");
-    test.put("private/var/iogrid/update-wanted", "install 0.1.8");
+    test.put("private/var/iogrid/update-wanted", "install 0.1.8\n");
     for _ in 0..3 {
         cut_the_power(&test);
     }

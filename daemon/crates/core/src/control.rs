@@ -471,6 +471,7 @@ mod tests {
             Ask::Resume,
             Ask::Quit,
             Ask::Connect,
+            Ask::Update,
             Ask::IosImage { what: image },
         ] {
             let Answer::No(why) = service.ask(ask.clone()).await.0 else {
@@ -487,8 +488,16 @@ mod tests {
         assert!(said[0].contains("does not run"), "{said:?}");
         // The menu bar app reads this too.
         let answer = service.raw("{\"cmd\":\"status\"}\n").await;
-        let machine = r#""code":3,"machine":{"account":"al…@example.com","iphone":false,"android":true,"connection":false}}"#;
-        assert!(answer.trim_end().ends_with(machine), "{answer}");
+        let machine = r#""code":3,"machine":{"account":"al…@example.com","iphone":false,"android":true,"connection":false,"#;
+        assert!(answer.contains(machine), "{answer}");
+        // So does the job of root that has put this version here, and it may be an older one: these
+        // names stay for ever (docs/adr/0012).
+        let last: serde_json::Value = serde_json::from_str(answer.lines().last().unwrap()).unwrap();
+        assert_eq!(last["ok"], true);
+        let program: iogrid_platform_mac::update_host::Program =
+            serde_json::from_value(last["machine"].clone()).unwrap();
+        assert_eq!(program.version, env!("CARGO_PKG_VERSION"));
+        assert!(!program.reached && program.up < 60);
         // The key itself stays in the folder of the service.
         let (answer, said) = service.ask(Ask::SigningKey).await;
         assert_eq!(answer, Answer::Done(0));
