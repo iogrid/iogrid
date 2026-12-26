@@ -73,6 +73,8 @@ async function wrong(page: Page, code: string, says: RegExp) {
   await field(page).fill(code);
   await signIn(page).click();
   await expect(page.getByRole("alert").filter({ hasText: says })).toBeVisible();
+  // The sentence is there a moment before the button has its own word again.
+  await expect(page.getByRole("button", { name: "Signing in…" })).toHaveCount(0);
   expect(await session(page)).toBeUndefined();
 }
 
