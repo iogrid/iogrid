@@ -561,7 +561,7 @@ invited remove person@example.org       # her open session at the website ends w
 ```
 
 - **Which address.** The one with which the person signs in, exactly: `name+x@example.org` is another one than `name@example.org`; capitals make no difference. With Google it is the address of the Google account. A wallet alone cannot sign in while ioGrid is closed.
-- **What a removal does not end:** API keys, paired Macs, phones that run, and the links to them (each can start a new phone). A token of the API is good for 15 minutes more. So wait these 15 minutes, then freeze her workspace in the console (Credit), which stops builds, and revoke her keys, in the database of `billing-svc`: `UPDATE api_key SET revoked_at = now() WHERE workspace_id = '…' AND revoked_at IS NULL`.
+- **What a removal does not end:** API keys, paired Macs, phones that run, and the links to them (each can start a new phone). So freeze her workspace in the console ([Credit](#8-credit-for-ios-builds-and-alarms)) at once: no new build, no new phone from her links, and those that run end within about 5 minutes. A token of the API is good for 15 minutes more. After them revoke her keys, in the database of `billing-svc`: `UPDATE api_key SET revoked_at = now() WHERE workspace_id = '…' AND revoked_at IS NULL`.
 - **Who is added again** is signed in again in every browser that was signed in as that address in the last 30 days.
 - **A person says that no link comes.** The page tells everybody the same. Look at `invited list` first, then at the 3 mails an hour for one address, then at the mail server. When she reads that too many links were asked for, it is the 30 questions an hour from one internet address: a [ready link](#closed-website) does not wait for them.
 
