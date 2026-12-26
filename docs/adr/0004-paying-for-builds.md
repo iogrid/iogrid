@@ -422,8 +422,10 @@ second signer and no second transfer path, so what ADR 0009 says of attempts, lo
    payout and the row of the send. Before that commit nothing can be signed, after it nobody can spend the amount again. The table
    that `payout-svc` reads is the outbox. The page makes the id, so a second press, a second tab with the same press or a repeated
    call is the same transfer, and hears what became of it.
-2. **Who, and where to.** The owner or an admin of the workspace, and only to **his own** wallet that has stood its wait: the call
-   names no address. It names the number of the wallet that the page showed; is it another one by now, nothing is sent.
+2. **Who, and where to.** The owner of the workspace, and only to **his own** wallet that has stood its wait: the call
+   names no address. It names the number of the wallet that the page showed; is it another one by now, nothing is sent. An admin
+   buys and uses, but does not send: what the owner has earned is in the same balance
+   ([ADR 0009, section 11](./0009-providers-earn.md#11-earnings-go-into-the-balance)), and he would send it to a wallet of his own.
 3. **How much.** At least 1 GRID, at most what is available: never what runs now holds. Not the tokens that were bought in the last
    7 days (`IOGRID_SEND_AGE`; on the test network 10 minutes, as `IOGRID_EARNING_AGE`): a payment can still turn out wrong, and a
    transfer cannot be taken back. What was spent since then counts as older credit.

@@ -1923,6 +1923,21 @@ sql "SELECT e.owner_user_id, sum(e.amount) / 1e9 AS grid FROM earning_now e
 
 On the page **Credit** of the admin site the column "Came in as earned" shows it for each workspace.
 
-**Back:** the older website and `gateway-bff`, then the older `billing-svc`. The migration stays: it refuses to go back, because the credits are in the balances. The older `billing-svc` works on it: what is in a balance stays there and can be spent, and it lists each credit as a payout to `balance` that is paid. It puts nothing more in: what is payable then waits, or goes to a wallet where there is one. When the newer one comes back, it goes on where it stopped.
+**Back:** the older website and `gateway-bff`, then the older `billing-svc`. The migration stays: it refuses to go back, because the credits are in the balances. The older `billing-svc` works on it: what is in a balance stays there and can be spent, and it lists each credit as a payout to `balance` that is paid. It puts nothing more in: what is payable then waits, or goes to a wallet where there is one. When the newer one comes back, it goes on where it stopped. The older `gateway-bff` lets an admin send from the workspace again, also what its owner has earned.
+
+Two things to know while the older `billing-svc` runs, also for the minutes of a roll-out in which an older pod is the one that pays:
+
+- It counts what went into balances as payouts of the day. The first round credits weeks at once, so after it payouts and sends of everybody may stand still until midnight UTC, with the alarm `payout_limit`. Nothing is lost, it comes later.
+- Whoever connects a wallet in that time is paid to it, and no choice is kept. When the newer one comes back, his earnings go into the balance without a word to him. So write the choice for them before it starts, with the time at which the older one went in; twice does no harm:
+
+```sql
+INSERT INTO earning_choice (owner_user_id, goes_to)
+SELECT w.owner_user_id, 'wallet' FROM payout_wallet_now w
+ WHERE w.set_at >= '<since>'
+   AND NOT EXISTS (SELECT FROM earning_choice c WHERE c.owner_user_id = w.owner_user_id AND c.at > w.set_at)
+RETURNING owner_user_id;
+```
+
+**A workspace that was deleted** takes its balance with it, also what its owner earned. No page deletes one; the API of `identity-svc` does, and it does not ask for a balance yet. The balance is still in the ledger: read it on the page **Credit** of the admin site, give the owner the same amount in another workspace of his with "Give credit" and the id of the old one as the reason, and freeze the old one, so that it is there only once.
 
 **An earning that was wrong and is in a balance** cannot be taken back, as one that was paid out cannot: the refund of the build is refused, and "Take credit back" takes at most what the workspace was granted or has bought. Stop the owner and the Mac, so that no more comes in, and freeze the workspace ([section 8](#8-credit-for-ios-builds-and-alarms)), so that nothing leaves it.

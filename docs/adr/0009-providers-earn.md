@@ -218,7 +218,9 @@ Whoever lends a Mac and also uses phones has one sum, not two: what his Mac earn
 
 | Question | Answer |
 |---|---|
-| Whose earnings | those of everybody who has no wallet for them. Whoever had one when migration 0023 ran keeps the payout of section 6 until he chooses the balance (`PUT /api/v1/provide/earnings/choice`: `balance` or `wallet`). `earning_choice` keeps every choice; the newest one counts |
+| Whose earnings | those of everybody who has no wallet for them. Whoever had one when migration 0023 ran keeps the payout of section 6 until he chooses the balance (`PUT /api/v1/provide/earnings/choice`: `balance` or `wallet`). `earning_choice` keeps every choice; the newest one counts. Whoever signs on the page Earnings that he wants to be paid to a wallet has chosen `wallet` with it. A wallet that is connected through Ping changes no choice: it may be there only to send to |
+| Who takes them out | only the owner of the workspace sends from its balance ([ADR 0004](./0004-paying-for-builds.md)). An admin spends them on phones and builds, as he spends what was bought |
+| A workspace that is deleted | its balance goes with it, also what was earned. `identity-svc` does not ask the ledger yet. No page deletes a workspace, only the API does; before one can, the deletion is refused as long as there is a balance |
 | Which part | the one that a payout would take: `payable`. What is held back, waits, or belongs to a frozen customer or a stopped owner stays where it is |
 | Which Mac | one that ioGrid trusts with builds. The earnings of a stopped Mac, or of one whose trust was taken away or is not given again yet, stay payable, with an alarm for the operators. **The payout to a wallet does not ask this:** it is as it was, with its two alarms and the wait after a change of the wallet |
 | Into which workspace | the oldest one that he owns and that is not deleted. `identity-svc` says which. When it is frozen, nothing goes in |
@@ -278,7 +280,7 @@ An owner is often a customer too, and asks where all of his tokens are. So **one
 - `GET /v1/earnings/{owner}` has the field **`in_balance`**: the part of that workspace's balance that he has earned. What is in it is in none of the other sums, so nothing is counted twice. The page says that earned tokens pay for phones and builds when that field is there and `goes_to` is not `wallet`. So it is right with an older `billing-svc` too, and for an owner whose earnings go to his own wallet.
 - Whoever has a wallet of his own finds the choice there, as one button: "Use what I earn for phones and builds", or "Pay out what I earn next to my own wallet".
 
-The reading, the sum and the failures are in one file, `web/src/lib/wallet.tsx`.
+The reading, the sum and the failures are in one file, `web/src/lib/wallet.tsx`. Every page takes the sum and its two parts from `sumOf` there: while a phone or a build runs, its tokens are off the balance and still in `in_balance`, so the earned part is never more than the balance.
 
 ## Books, checked every day
 
