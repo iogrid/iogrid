@@ -325,8 +325,8 @@ const payer = `COALESCE(NULLIF(l.made_with, ''), 'demo-links:' || l.workspace_id
 // ended meanwhile. The maker of the link pays for it, by the way of every build.
 //
 // The version of Xcode is ours, not that of the app: an order for one that no trusted Mac has
-// would wait half an hour for it, with the place that others wait for. And it is the one with
-// which the program of the device was tried.
+// would wait half an hour for it, with the place that others wait for. The program of the device
+// was tried with each that we take (xcode.ForNone).
 func (s *Service) submit(ctx context.Context, c claimed) (string, error) {
 	key, hash := newKey()
 	version := xcode.DefaultVersion

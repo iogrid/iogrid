@@ -114,6 +114,8 @@ it saves like every other phone.
 | `iphone-1` | the app's data folder, its shared folders with their names, and the simulator's keychain. Not the app: it comes with the order | small, and it goes into a phone with a newer iOS as after an update of the system. Not kept: photos, Safari, the settings of iOS, and what the app was allowed (camera, notifications): it asks again |
 | `iphone-2`, later | the device folder of the simulator as a whole | keeps everything. To be used when its size is measured: 1 GB needs 400 s at 20 Mbit/s of a home's line |
 
+A kept iPhone is opened only on a Mac with the image of the default Xcode, which most Macs have, while a phone behind a link takes any that
+we accept (ADR 0006): once saved with the iOS of a rarer image it could be opened only there.
 An older recipe stays readable for as long as one phone has it (**tolerant reader**). Data goes to the same or a newer system, never to an
 older one: `workloads-svc` hands such an opening only to a Mac with a fitting image, and an image is taken away only when no phone needs it.
 
