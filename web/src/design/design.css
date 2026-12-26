@@ -1462,6 +1462,12 @@
   .sheet::backdrop {
     background: rgba(3, 16, 20, 0.6);
   }
+  .still .btn {
+    transition: opacity 0.2s;
+  }
+  .still[aria-disabled="true"] .btn {
+    opacity: 0.5;
+  }
   .sheet h2 {
     font-size: 1.875rem;
     margin-bottom: 10px;
