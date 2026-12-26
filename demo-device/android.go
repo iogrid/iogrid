@@ -336,6 +336,8 @@ func (r *robot) act(ctx context.Context) {
 			}
 		case "restart":
 			r.restart(ctx)
+		case "link":
+			r.openLink(ctx, m)
 		}
 	}
 }

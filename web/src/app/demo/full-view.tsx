@@ -11,13 +11,14 @@ import { isPhone } from "@/lib/demo/calls";
 import { snaps, restsAt, type Spot } from "@/lib/demo/dot";
 import { fromHomeScreen, goFull, hold, isApple, mayBeFull, useFull, useSideways } from "@/lib/demo/full-screen";
 import { fit, isOwnWindow } from "@/lib/demo/own-window";
-import type { DemoState, Hello, ToServer } from "@/lib/demo/protocol";
+import type { DemoState, Hello, Linked, ToServer } from "@/lib/demo/protocol";
 import type { Route } from "@/lib/demo/ways";
 import { THE_APP } from "@/lib/demo/words";
 import { platformOf } from "@/lib/platform";
 import { cn } from "@/lib/utils";
 
 import { Dot } from "./dot";
+import { AppLink } from "./link";
 import { Menu } from "./menu";
 import { End, EndIt, EndsSoon, Notice, TypeField, Waiting, Warning, type WaitingProps, type Warned } from "./parts";
 
@@ -108,6 +109,8 @@ interface Props extends WaitingProps {
   /** He has typed a letter that only a text field can take. */
   letter: boolean;
   onLetter(lost: boolean): void;
+  /** What became of the last link. */
+  linked?: Linked;
   tell(m: ToServer): void;
   onRestart(): void;
   /** Gives the keys to the app. */
@@ -119,6 +122,7 @@ interface Props extends WaitingProps {
 export function FullView(props: Props) {
   const { app, title, state, hello, route, picture, notThere, stopped, locked, away, lost, cut, warning, question, two, keys, tell, toApp } = props;
   const menu = React.useRef<HTMLDialogElement>(null);
+  const link = React.useRef<HTMLDialogElement>(null);
   const [typing, setTyping] = React.useState(false);
   const [spot, setSpot] = React.useState<Spot>();
   const full = useFull();
@@ -131,6 +135,7 @@ export function FullView(props: Props) {
   const back = React.useRef(() => {});
   back.current = () => {
     if (menu.current!.open) menu.current!.close();
+    else if (link.current!.open) link.current!.close();
     else if (question.current!.open) question.current!.close();
     else if (typing) setTyping(false);
     else if (!picture) ask();
@@ -155,7 +160,7 @@ export function FullView(props: Props) {
   // The full screen lies over all that was open before it, which could then be touched and not seen: that comes on top again.
   React.useLayoutEffect(() => {
     if (!full) return;
-    for (const dialog of [menu.current, question.current]) {
+    for (const dialog of [menu.current, link.current, question.current]) {
       if (!dialog?.open) continue; // the first time the question is not even there
       dialog.close();
       dialog.showModal();
@@ -188,6 +193,7 @@ export function FullView(props: Props) {
   React.useLayoutEffect(() => {
     if (asked === undefined) return;
     if (menu.current!.open) menu.current!.close();
+    if (link.current!.open) link.current!.close();
     if (question.current?.open) question.current.close();
   }, [asked, question]);
 
@@ -266,6 +272,7 @@ export function FullView(props: Props) {
             </Button>
           </Notice>
         )}
+        <AppLink ref={link} android={android} locked={locked} linked={props.linked} tell={tell} toApp={toApp} />
         {asked !== undefined && <Warning key={asked} seconds={warning!.seconds} at={asked} onStay={chosen(() => tell({ t: "stay" }))} />}
         {picture && <EndsSoon warned={asked === undefined ? warning : undefined} toApp={toApp} />}
       </div>
@@ -283,6 +290,7 @@ export function FullView(props: Props) {
         onTurn={chosen(turn)}
         onType={type}
         onRestart={chosen(props.onRestart)}
+        onLink={() => link.current!.showModal()}
         onMove={chosen(move)}
         onTwo={chosen(() => props.onTwo(!two))}
         onKeys={chosen(() => props.onKeys(!keys))}

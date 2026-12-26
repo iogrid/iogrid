@@ -23,6 +23,15 @@ func probeSays(format string, args ...any) error {
 	return err
 }
 
+// probeOpens reads the link as a shell does, and tells it.
+func probeOpens(words string) error {
+	link := strings.ReplaceAll(strings.TrimSuffix(strings.TrimPrefix(words, "'"), "' -p '"+probe+"'"), `'\''`, "'")
+	if !strings.HasPrefix(link, "iogrid-probe:") {
+		return errors.New("Error: Activity not started, unable to resolve Intent { act=android.intent.action.VIEW }")
+	}
+	return probeSays("link %s", link)
+}
+
 // probeDoes is am start --es way WHAT.
 func probeDoes(way string, line string) error {
 	if err := probeSays("did %s", way); err != nil {
