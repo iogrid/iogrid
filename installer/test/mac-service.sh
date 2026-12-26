@@ -430,6 +430,7 @@ state=$IOGRID_STATE_DIR
 if [ "$state" = "$MAC/private/var/iogrid" ]; then the-folders open $$; trap 'the-folders close $$' EXIT; fi
 case "$1" in
     version) echo "iogridd VERSION (test)" ;;
+    tools-host) case VERSION in 0.1.6) exit 2 ;; esac ;;
     run)
         # It ends when it cannot read its key.
         if [ -e "$state/key.pem" ] && ! /bin/cat "$state/key.pem" >/dev/null; then exit 1; fi
@@ -800,6 +801,27 @@ same "$rc" 0 "the tools after another yes"
 the_service | cmp -s - "$work/service" || fail "the tools change the services"
 job system_org.iogrid.daemon || fail "the service has ended"
 echo "passed: after a yes in the browser root gets the tools, deletes them after a no, and does nothing else"
+}
+
+# A program that does not know the third service gets none, and keeps none.
+part_two_services() {
+has_two() { # <what>
+    same "$rc" 0 "$1"
+    job system_org.iogrid.vm-host || fail "$1: no virtual machines"
+    if job system_org.iogrid.tools || [ -e "$daemons/org.iogrid.tools.plist" ]; then fail "$1: a service that its program does not know"; fi
+}
+new_mac
+offer 0.1.6
+go me IOGRID_PAIR_CODE=good IOGRID_IOS_RUNNER=off
+has_two "a new Mac"
+offer 0.1.7
+go me
+same "$rc" 0 "an update"
+job system_org.iogrid.tools || fail "the update does not bring the third service"
+offer 0.1.6
+go me
+has_two "back to the older program"
+echo "passed: root's service comes only with a program that knows it"
 }
 
 # An update that fails: all is as it was.
@@ -1437,6 +1459,26 @@ same "$rc" 1 "a folder without its whole path"
 go me IOGRID_PAIR_CODE=good "IOGRID_BIN_DIR=$MAC/opt/iogrid"
 same "$rc" 0 "a folder of root for the program"
 [ -x "$MAC/opt/iogrid/iogridd" ] || fail "the program is not where it should be"
+# The usual folder too: root starts the program from there.
+for how in others person link; do
+    new_mac
+    case "$how" in
+        others) chmod 775 "$MAC/usr/local" ;;
+        person) echo "$MAC/usr/local" >>"$MAC/of-a-person" ;;
+        link)
+            mv "$MAC/usr/local" "$MAC/usr/elsewhere"
+            ln -s "$MAC/usr/elsewhere" "$MAC/usr/local" ;;
+    esac
+    go me IOGRID_PAIR_CODE=good IOGRID_IOS_RUNNER=off
+    same "$rc" 1 "/usr/local, $how"
+    case "$how" in
+        link) says="$MAC/usr/local leads through a link to $MAC/usr/elsewhere. .*needs a folder there" ;;
+        *) says="Others than root can change $MAC/usr/local, .*Repair it: sudo chown root '$MAC/usr/local'; sudo chmod go-w '$MAC/usr/local'" ;;
+    esac
+    grep -q "$says" "$work/out" || fail "/usr/local, $how: it does not say what to do"
+    no_trace "/usr/local, $how"
+done
+new_mac
 echo "passed: the program goes only where nobody else can change it"
 
 # The service gets no folder where others than root can change one of those above it.

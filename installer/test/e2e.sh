@@ -783,6 +783,7 @@ elif [ "$os" = linux ]; then
     install_with
     same "$rc" 0 "exit code"
     systemctl cat iogridd | grep -q '^AmbientCapabilities=CAP_NET_ADMIN' || fail "the update made an ordinary provider of it"
+    # shellcheck disable=SC2024 # what it says goes into a file of this account
     sudo "$program" --state-dir $state status >"$work/out" || fail "status"
     if grep "VPN exit: closed" "$work/out"; then fail "the update has closed the exit"; fi
 

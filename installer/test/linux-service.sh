@@ -619,12 +619,13 @@ runs_as iogrid "after that"
 echo "passed: a service of the system comes back as it was"
 
 # The connection of a machine is its owner's own word, and no command without it brings one.
+settings() { find "$L" -name config.toml -exec cat {} +; }
 new_machine
 offer 0.1.4
-go me
+go me IOGRID_PAIR_CODE=good
 same "$rc" 0 "a machine without options"
-[ ! -e "$state/config.toml" ] || fail "it says something about the connection by itself"
+same "$(settings)" "" "the settings that nobody has asked for"
 go me IOGRID_VPN=0
 same "$rc" 0 "a machine that is no VPN exit"
-grep -qx 'share_connection = "no"' "$state/config.toml" || fail "IOGRID_VPN=0 does not stop sharing the connection"
+settings | grep -qx 'share_connection = "no"' || fail "IOGRID_VPN=0 does not stop sharing the connection"
 echo "passed: only its owner shares the connection of a machine"

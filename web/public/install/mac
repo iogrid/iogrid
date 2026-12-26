@@ -556,7 +556,7 @@ check_service() {
     check_state
     if [ "$OS" = darwin ]; then
         [ "$WANT_VPN" != 1 ] || die 1 "A VPN exit needs Linux."
-        [ -z "${IOGRID_BIN_DIR:-}" ] || check_folder "$(dirname "$PROGRAM")"
+        check_folder "$(dirname "$PROGRAM")"
         repair="Repair it"
         for folder in "$PUBLIC" "$(dirname "$LOG")"; do check_above "$folder" "$repair"; done
         for folder in "$STATE" "$(dirname "$PROGRAM")"; do
@@ -601,10 +601,16 @@ check_folder() {
     case "$1" in /*) ;; *) die 1 "IOGRID_BIN_DIR must begin with a /." ;; esac
     folder=$(nearest "$1")
     real=$(cd "$folder" && pwd -P)
-    [ "$real" = "$folder" ] || die 1 "$folder leads through a link to $real. Nothing was changed. Give IOGRID_BIN_DIR without links."
+    if [ "$real" != "$folder" ]; then
+        repair="Give IOGRID_BIN_DIR without links."
+        [ -n "${IOGRID_BIN_DIR:-}" ] || repair="The program needs a folder there, not a link."
+        die 1 "$folder leads through a link to $real. Nothing was changed. $repair"
+    fi
     find_foreign "$folder"
-    [ -z "$foreign" ] \
-        || die 1 "Others than root can change $foreign, so the program is not safe in $1. Nothing was changed. Leave IOGRID_BIN_DIR out."
+    [ -n "$foreign" ] || return 0
+    repair="Leave IOGRID_BIN_DIR out."
+    [ -n "${IOGRID_BIN_DIR:-}" ] || repair="Repair it: sudo chown root '$foreign'; sudo chmod go-w '$foreign'"
+    die 1 "Others than root can change $foreign, so the program is not safe in $1. Nothing was changed. $repair"
 }
 
 # check_above <folder> <what to do>: root makes this folder for the service, and gives it or
@@ -1074,7 +1080,10 @@ mv "$new" "$folder"'
 # Before the old program stops: a download may need minutes, and sudo a new password.
 get_vm_tools() {
     wants_vms || return 0
-    fetch_vm_tools || warn "So iOS builds stay off. iogridd tries it again by itself."
+    fetch_vm_tools && return 0
+    again="iogridd tries it again by itself."
+    [ "$KNOWS_TOOLS" = 1 ] || again="Run this installer again."
+    warn "So iOS builds stay off. $again"
 }
 
 # It says why when it does not work.
@@ -1204,6 +1213,8 @@ fetch() {
     version=$(as_user "$PERSON" "$NEW" version 2>&1) \
         || die 2 "The program does not run on this system. Nothing was changed. It says: $version"
     say "Got $version"
+    # Up to 0.1.6 it does not know the service of root that gets the tools.
+    if [ "$OS" = darwin ] && as_user "$PERSON" "$NEW" tools-host --help >/dev/null 2>&1; then KNOWS_TOOLS=1; fi
 }
 
 # ---------------------------------------------------------------------------
@@ -1932,10 +1943,14 @@ start_new() {
         make_public
         launch_daemon | write_file "$service"
         vm_host | write_file "$DAEMONS/$VM_HOST.plist"
-        tools_host | write_file "$DAEMONS/$TOOLS_HOST.plist"
+        if [ "$KNOWS_TOOLS" = 1 ]; then
+            tools_host | write_file "$DAEMONS/$TOOLS_HOST.plist"
+        else
+            remove_file "$DAEMONS/$TOOLS_HOST.plist"
+        fi
         old_service_files | while read -r file; do remove_file "$file" </dev/null; done
         launch "$DAEMONS/$VM_HOST.plist"
-        launch "$DAEMONS/$TOOLS_HOST.plist"
+        [ "$KNOWS_TOOLS" = 0 ] || launch "$DAEMONS/$TOOLS_HOST.plist"
         launch "$service"
     elif [ "$SYSTEM" = 1 ]; then
         if ! id "$SERVICE_USER" >/dev/null 2>&1; then
@@ -2228,6 +2243,7 @@ main() {
     LOST=0       # the state folder could not be put back
     DONE=0
     RAN=0        # a program ran before
+    KNOWS_TOOLS=0 # the new program has the service that gets the tools
     MADE_PUBLIC=0 # the folder for everybody is new
     MADE_LOG=0    # the folder with the log is new
     LOGS=         # where the services that were here wrote their log

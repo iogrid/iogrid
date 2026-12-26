@@ -63,7 +63,7 @@ chmod +x "$work"/stand-in/*
 
 tools=$work/usr/local/libexec/iogrid
 
-xcode='' group=450 free=500
+xcode='' group=450 free=500 knows=1
 # run <os-arch> <macOS> <GB of memory> <ios_runner in the settings, or nothing> <answer, or -:
 # nobody is there> <IOGRID_IOS_RUNNER, or nothing>. $said and $calls become what happened.
 run() {
@@ -75,7 +75,7 @@ run() {
     cat >"$work/run.sh" <<EOF
 set -eu
 OS=${1%-*} ARCH=${1#*-} STATE=$work/state ADOPT= WORK=$work/tmp TOOLS=$tools
-ME=me PERSON=me SERVICE_USER=_iogrid IOGRID_IOS_RUNNER=$6
+ME=me PERSON=me SERVICE_USER=_iogrid IOGRID_IOS_RUNNER=$6 KNOWS_TOOLS=$knows
 say() { echo "\$*" >>"$work/said"; }
 warn() { echo "warning: \$*" >>"$work/said"; }
 die() { exit 1; }
@@ -255,6 +255,11 @@ failure() {
 rm -rf "${work:?}/usr"
 touch "$work/offline"
 failure "no network" "The download of Tart and Softnet failed."
+# An older program does not get them later.
+knows=0
+run darwin-arm64 26 16 tart - ""
+case "$said" in *"iOS builds stay off. Run this installer again."*) ;; *) fail "an older program: it says $said" ;; esac
+knows=1
 rm "$work/offline"
 touch "$work/no-sudo"
 failure "sudo refuses" "could not be put into $tools"
