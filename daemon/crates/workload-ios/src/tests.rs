@@ -384,6 +384,8 @@ struct Seen {
     /// What the owner has switched off on the website.
     switch_off: Option<Value>,
     polls: Vec<String>,
+    /// So long a question stays open.
+    poll_takes: Duration,
     /// Attempt and body of each report that was taken.
     statuses: Vec<(String, Value)>,
     status_answers: VecDeque<u16>,
@@ -533,8 +535,13 @@ impl Service {
 }
 
 async fn answer_poll(State(s): State<Service>, RawQuery(query): RawQuery) -> Json<Value> {
-    let mut seen = s.seen();
-    seen.polls.push(query.unwrap_or_default());
+    let takes = {
+        let mut seen = s.seen();
+        seen.polls.push(query.unwrap_or_default());
+        seen.poll_takes
+    };
+    tokio::time::sleep(takes).await;
+    let seen = s.seen();
     let mut answer = json!({ "assignments": seen.assignments, "active": seen.active });
     if let Some(off) = &seen.switch_off {
         answer["switch_off"] = off.clone();
@@ -3065,6 +3072,53 @@ async fn an_owner_who_pauses_his_mac_ends_the_first_start_too() {
     let clones = mac.count("clone");
     service.more_polls(5).await;
     assert_eq!((mac.count("clone"), mac.left()), (clones, vec![]));
+}
+
+// The service answers a question after some seconds when it has nothing. Nobody waits for that
+// when he pauses his Mac, or lets it go on.
+#[tokio::test]
+async fn a_pause_ends_the_question_that_waits() {
+    let mac = Mac::new();
+    let paused = mac.path("paused");
+    let why = move || paused.exists().then(|| "the owner has paused it".into());
+    let runner = Runner::new(RunnerKind::Tart, &mac.settings()).pause_when(why);
+    let service = Service::new(vec![]).await;
+    let _program = mac.start_runner(runner, &service);
+    service.more_polls(2).await;
+    service.seen().poll_takes = Duration::from_secs(12);
+    service.more_polls(1).await;
+    assert!(!service.last_poll().contains("cannot_build"));
+    let begun = Instant::now();
+    mac.write("paused", "");
+    let says = || service.last_poll().contains("&cannot_build=");
+    wait_for("the pause", says).await;
+    std::fs::remove_file(mac.path("paused")).unwrap();
+    wait_for("the end of the pause", || !says()).await;
+    let took = begun.elapsed();
+    assert!(took < Duration::from_secs(8), "{took:?}");
+    // And while nothing changes the question stays open.
+    let polls = service.seen().polls.len();
+    tokio::time::sleep(Duration::from_millis(900)).await;
+    assert_eq!(service.seen().polls.len(), polls);
+}
+
+// He pauses it while an order is already on its way to it.
+#[tokio::test]
+async fn an_order_for_a_mac_that_was_just_paused_goes_back() {
+    let mac = Mac::new();
+    let service = Service::new(vec![build(ONE, "true")]).await;
+    let asked = service.clone();
+    let why = move || (!asked.seen().polls.is_empty()).then(|| "the owner has paused it".into());
+    let runner = Runner::new(RunnerKind::Tart, &mac.settings()).pause_when(why);
+    let _program = mac.start_runner(runner, &service);
+    let end = service.end_of(ONE).await;
+    assert!(!service.seen().polls[0].contains("cannot_build"));
+    assert_eq!(
+        (&end["status"], &end["retry"]),
+        (&json!("failed"), &json!(true)),
+        "{end}"
+    );
+    assert_eq!(mac.count("clone"), 0, "{}", mac.read("calls"));
 }
 
 #[tokio::test]

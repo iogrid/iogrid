@@ -125,15 +125,15 @@ func TestAsk_SwitchedOff(t *testing.T) {
 	if h := <-asks(bg, d, done, long); h.err != nil || h.off.Order != 0 || len(h.got) != 1 || h.got[0].Build.ID != w.ID {
 		t.Errorf("after it has done it: %+v, want build %s", h, w.ID)
 	}
-	d.Store = noMac{d.Store}
+	d.Store = macUnknown{d.Store}
 	if h := <-asks(bg, d, done, long); h.err == nil || h.took > atOnce {
 		t.Errorf("nobody knows what is switched off: %+v, want an error", h)
 	}
 }
 
-type noMac struct{ store.Store }
+type macUnknown struct{ store.Store }
 
-func (noMac) Mac(context.Context, string) (store.Mac, error) {
+func (macUnknown) Mac(context.Context, string) (store.Mac, error) {
 	return store.Mac{}, errors.New("the database is away")
 }
 
