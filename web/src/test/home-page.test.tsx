@@ -147,6 +147,28 @@ describe("home", () => {
     expect(plate()).not.toHaveTextContent("smaller");
   });
 
+  it("says it too to whoever knows the number from the pages with two sides", async () => {
+    document.cookie = "iogrid-side=customer; path=/";
+    try {
+      answers[EARNED] = earnings({ payable: sum(0, 0), in_balance: grid(70) });
+      await open();
+      expect(plate()).toHaveTextContent("+8 on its way");
+      expect(plate()).toHaveTextContent("the number is smaller. Nothing is lost.");
+      cleanup();
+      window.localStorage.clear();
+      // Nothing was on its way when he came: his number has not changed, and does not later.
+      answers[EARNED] = earnings({ waiting: sum(0, 0), payable: sum(0, 0), in_balance: grid(70) });
+      await open();
+      cleanup();
+      answers[EARNED] = earnings({ payable: sum(0, 0), in_balance: grid(70) });
+      await open();
+      expect(plate()).toHaveTextContent("+8 on its way");
+      expect(plate()).not.toHaveTextContent("smaller");
+    } finally {
+      document.cookie = "iogrid-side=; path=/; max-age=0";
+    }
+  });
+
   it("does not speak of a smaller number to whoever never saw the larger one", async () => {
     answers[EARNED] = earnings({ payable: sum(0, 0), in_balance: grid(70) });
     await open();
