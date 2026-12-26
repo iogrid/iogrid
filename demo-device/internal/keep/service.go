@@ -213,11 +213,13 @@ func (s *Service) Save(ctx context.Context, m Made, until time.Time, kbps int) e
 var errLate = errors.New("there is no more time for it")
 
 // Done says that nothing more comes. The service takes the machine away at once.
-func (s *Service) Done(ctx context.Context, until time.Time, why string) error {
+// apps is what there is to say of single ones.
+func (s *Service) Done(ctx context.Context, until time.Time, why string, apps map[string]string) error {
 	body, err := json.Marshal(struct {
-		Last int    `json:"last_save"`
-		Why  string `json:"why,omitempty"`
-	}{s.counts, why})
+		Last int               `json:"last_save"`
+		Why  string            `json:"why,omitempty"`
+		Apps map[string]string `json:"apps,omitempty"`
+	}{s.counts, why, apps})
 	if err != nil {
 		return err
 	}

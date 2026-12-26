@@ -9,6 +9,13 @@
     {"name": "an empty platform", "from": "device", "text": "{\"t\":\"hello\",\"width\":720,\"height\":1280,\"scale\":2,\"codec\":\"jpeg\",\"device\":\"x\",\"platform\":\"\"}", "does": "close"},
     {"name": "a platform that is no word", "from": "device", "text": "{\"t\":\"hello\",\"width\":720,\"height\":1280,\"scale\":2,\"codec\":\"jpeg\",\"device\":\"x\",\"platform\":2}", "does": "close"},
     {"name": "back", "from": "visitor", "text": "{\"t\":\"button\",\"name\":\"back\"}", "does": "pass"},
-    {"name": "the list of all apps", "from": "visitor", "text": "{\"t\":\"button\",\"name\":\"overview\"}", "does": "drop"}
+    {"name": "the list of all apps", "from": "visitor", "text": "{\"t\":\"button\",\"name\":\"overview\"}", "does": "drop"},
+    {"name": "home, in the phone of its owner", "from": "visitor", "text": "{\"t\":\"button\",\"name\":\"home\"}", "does": "pass"},
+    {"name": "hello of an Android phone for its owner", "from": "device", "text": "{\"t\":\"hello\",\"width\":720,\"height\":1280,\"scale\":2,\"codec\":\"jpeg\",\"device\":\"Android 14\",\"platform\":\"android\",\"buttons\":[\"back\",\"home\"]}", "does": "pass"},
+    {"name": "hello of an iPhone for its owner", "from": "device", "text": "{\"t\":\"hello\",\"width\":1206,\"height\":2622,\"scale\":3,\"codec\":\"jpeg\",\"device\":\"iPhone 17\",\"platform\":\"ios\",\"buttons\":[\"home\"]}", "does": "pass"},
+    {"name": "a button that this relay does not know is left out", "from": "device", "text": "{\"t\":\"hello\",\"width\":1206,\"height\":2622,\"scale\":3,\"codec\":\"jpeg\",\"device\":\"iPhone 17\",\"platform\":\"ios\",\"buttons\":[\"home\",\"action\"]}", "does": "pass", "out": "{\"t\":\"hello\",\"width\":1206,\"height\":2622,\"scale\":3,\"codec\":\"jpeg\",\"device\":\"iPhone 17\",\"platform\":\"ios\",\"buttons\":[\"home\"]}"},
+    {"name": "only such buttons", "from": "device", "text": "{\"t\":\"hello\",\"width\":1206,\"height\":2622,\"scale\":3,\"codec\":\"jpeg\",\"device\":\"iPhone 17\",\"platform\":\"ios\",\"buttons\":[\"action\"]}", "does": "pass", "out": "{\"t\":\"hello\",\"width\":1206,\"height\":2622,\"scale\":3,\"codec\":\"jpeg\",\"device\":\"iPhone 17\",\"platform\":\"ios\"}"},
+    {"name": "buttons that are no list", "from": "device", "text": "{\"t\":\"hello\",\"width\":1206,\"height\":2622,\"scale\":3,\"codec\":\"jpeg\",\"device\":\"iPhone 17\",\"platform\":\"ios\",\"buttons\":\"home\"}", "does": "close"},
+    {"name": "a button that is no word", "from": "device", "text": "{\"t\":\"hello\",\"width\":1206,\"height\":2622,\"scale\":3,\"codec\":\"jpeg\",\"device\":\"iPhone 17\",\"platform\":\"ios\",\"buttons\":[1]}", "does": "close"}
   ]
 }

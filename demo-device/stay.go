@@ -20,7 +20,8 @@ import (
 type stay struct {
 	*keep.Service
 	log     func(format string, args ...any)
-	file    string          // where a package lies, the one that came and each that goes
+	file    string // where a package lies, the one that came and each that goes
+	whole   *whole
 	stopped <-chan struct{} // closed when somebody ends this program: from then on nobody says how much time is left
 
 	began  bool   // the service knows us
@@ -50,7 +51,7 @@ func (k *stay) touched() {
 
 // fetch says to the service who we are, and brings the package into the file. It is nil when this phone was never saved. Nothing that
 // is not ours may have run on this machine.
-func (k *stay) fetch(ctx context.Context, recipe, system string) (*keep.Head, error) {
+func (k *stay) fetch(ctx context.Context, system string, recipes ...string) (*keep.Head, error) {
 	if err := k.Begin(ctx); err != nil {
 		return nil, err
 	}
@@ -60,7 +61,7 @@ func (k *stay) fetch(ctx context.Context, recipe, system string) (*keep.Head, er
 		k.log("this phone has no data yet: it begins empty")
 		return nil, nil
 	}
-	if err := keep.Fits(data.Recipe, data.System, recipe, system); err != nil {
+	if err := keep.Fits(data.Recipe, data.System, system, recipes...); err != nil {
 		return nil, k.because(err)
 	}
 	from := time.Now()
@@ -72,7 +73,7 @@ func (k *stay) fetch(ctx context.Context, recipe, system string) (*keep.Head, er
 		return nil, k.because(err)
 	}
 	defer func() { _ = p.Close() }()
-	if err := keep.Fits(p.Recipe, p.System, recipe, system); err != nil {
+	if err := keep.Fits(p.Recipe, p.System, system, recipes...); err != nil {
 		return nil, k.because(err)
 	}
 	k.log("the data of the phone is here: version %d, %.1f MB, %.1f s", data.Version, float64(data.Size)/1e6, time.Since(from).Seconds())
@@ -182,7 +183,7 @@ func (k *stay) end(ctx context.Context, atOnce taker, off func(ctx context.Conte
 			err = fmt.Errorf("the phone is not as it was at the end the next time: %v", err) // not %w: what has ended the visit is no error, this is
 		}
 	}
-	if said := k.Done(ctx, over, why); said != nil {
+	if said := k.Done(ctx, over, why, k.whole.words()); said != nil {
 		err = errors.Join(err, fmt.Errorf("the service does not hear that this phone is over: %v", said))
 	}
 	return err

@@ -71,6 +71,7 @@ case "$1" in
     export SOURCES="$here/try/stay/keeper" KEY="$work/key-of-the-trial"
     UNSIGNED="$to/keeper-unsigned.apk" bash "$here/android/apk.sh" "$to/keeper.apk"
     VERSION=2 bash "$here/android/apk.sh" "$to/keeper-2.apk"
+    SOURCES="$here/try/android/probe" bash "$here/android/apk.sh" "$to/second.apk"
     install -m 0755 "$here/try/stay/stay.sh" "$to/stay.sh"
     ;;
   -*) sed -n '2,6p' "$0" >&2; exit 2 ;;

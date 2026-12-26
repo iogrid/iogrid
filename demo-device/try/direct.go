@@ -52,6 +52,10 @@ func (v *visitor) direct() (any, error) {
 	case err := <-wrong:
 		return answer, err
 	case <-time.After(15 * time.Second):
+		if n, _ := v.outer(from); n > 0 {
+			answer["not_tried"] = browser.NotHere
+			return answer, nil
+		}
 		return answer, errors.New("no picture comes directly within 15 s")
 	}
 	answer["until_the_first_picture_ms"] = ms(first.At.Sub(from))

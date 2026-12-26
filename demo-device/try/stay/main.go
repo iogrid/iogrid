@@ -58,7 +58,11 @@ func main() {
 	}
 	t.phone = phones[kind](t)
 	t.fresh()
-	if err := t.run(); err != nil {
+	run := t.run
+	if os.Getenv("WHOLE") != "" {
+		run = func() error { return t.runWhole(t.phone.(ofOwner)) }
+	}
+	if err := run(); err != nil {
 		t.verdict(false, "%v", err)
 	}
 	fmt.Printf("%d cases are GOOD, %d are BAD\n", t.good, t.bad)
@@ -88,6 +92,7 @@ type trial struct {
 	begun         time.Time
 	service       *madeup.Service
 	good, bad     int
+	list          string // the apps of a whole phone
 }
 
 func (t *trial) say(format string, args ...any) {
@@ -126,8 +131,11 @@ type visit struct {
 	late     atomic.Int32
 	mu       sync.Mutex
 	states   []string
+	keys     []string // that the page shall show
 	pictures []time.Time
 }
+
+func (v *visit) buttons() []string { v.mu.Lock(); defer v.mu.Unlock(); return v.keys }
 
 const relayKey = "key-of-the-trial"
 
@@ -161,6 +169,9 @@ func (t *trial) openAt(app, address, key string) (*visit, error) {
 	v := &visit{trial: t, device: exec.Command(t.command[0], t.command[1:]...), ended: make(chan error, 1), from: time.Now()}
 	v.device.Env = append(os.Environ(), "DEMO_ID=try", "DEMO_URL=ws://"+l.Addr().String()+"/device", "DEMO_DEVICE_KEY="+relayKey, "DEMO_APP="+app,
 		"DEMO_SECONDS=1500", "PHONE_DATA_URL="+address, "PHONE_KEY="+key)
+	if t.list != "" {
+		v.device.Env = append(v.device.Env, "DEMO_HOME=1", "DEMO_APPS="+t.list)
+	}
 	out, in, err := os.Pipe() // a file, so nobody waits for the programs that the device has started
 	if err != nil {
 		return nil, err
@@ -228,9 +239,15 @@ func (v *visit) read(conn *websocket.Conn) error {
 		if kind == websocket.MessageBinary {
 			v.pictures = append(v.pictures, time.Now())
 		} else {
-			var m struct{ T, State string }
-			if _ = json.Unmarshal(raw, &m); m.T == "state" {
+			var m struct {
+				T, State string
+				Buttons  []string
+			}
+			switch _ = json.Unmarshal(raw, &m); m.T {
+			case "state":
 				v.states = append(v.states, m.State)
+			case "hello":
+				v.keys = m.Buttons
 			}
 		}
 		v.mu.Unlock()

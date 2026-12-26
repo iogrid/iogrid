@@ -56,7 +56,7 @@ func TestOpenings(t *testing.T) {
 	}
 	must(t, s.Save(t.Context(), s.Number(aPackage(t, "one"), its), soon(), 0))
 	must(t, s.Save(t.Context(), s.Number(aPackage(t, "two"), its), soon(), 100_000))
-	must(t, s.Done(t.Context(), soon(), ""))
+	must(t, s.Done(t.Context(), soon(), "", nil))
 	if service.Done() != `{"last_save":2}` {
 		t.Errorf("the last word: %s", service.Done())
 	}
@@ -70,7 +70,7 @@ func TestOpenings(t *testing.T) {
 	if raw, err := os.ReadFile(to); err != nil || string(raw) != "two" {
 		t.Errorf("it gets %q, %v", raw, err)
 	}
-	must(t, s.Done(t.Context(), soon(), keep.Unreadable))
+	must(t, s.Done(t.Context(), soon(), keep.Unreadable, nil))
 	if service.Done() != `{"last_save":0,"why":"unreadable"}` {
 		t.Errorf("the last word: %s", service.Done())
 	}
@@ -99,7 +99,7 @@ func TestTriesAgain(t *testing.T) {
 				t.Errorf("it gets %q", raw)
 			}
 			must(t, s.Save(t.Context(), s.Number(aPackage(t, strings.Repeat("after", 9999)), its), time.Now().Add(5*time.Second), 0))
-			must(t, s.Done(t.Context(), time.Now().Add(5*time.Second), ""))
+			must(t, s.Done(t.Context(), time.Now().Add(5*time.Second), "", nil))
 			if all := service.Versions(); len(all) != 2 || !bytes.HasPrefix(all[1].Package, []byte("after")) || service.Done() != `{"last_save":1}` {
 				t.Errorf("%d versions, %s", len(all), service.Done())
 			}
@@ -153,7 +153,7 @@ func TestOldOpening(t *testing.T) {
 	if err := old.Save(t.Context(), late, soon(), 0); !errors.As(err, &refused) || refused.Code != "not_newest" {
 		t.Errorf("the old one saves: %v", err)
 	}
-	if err := old.Done(t.Context(), soon(), ""); err == nil {
+	if err := old.Done(t.Context(), soon(), "", nil); err == nil {
 		t.Error("the old one ends the new one")
 	}
 	if all := service.Versions(); len(all) != 2 || string(all[1].Package) != "new" {

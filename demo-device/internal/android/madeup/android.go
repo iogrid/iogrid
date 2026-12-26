@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"cmp"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -86,7 +87,11 @@ func install(file string) error {
 		return fmt.Errorf("adb: failed to install %s: Failure [INSTALL_FAILED_UPDATE_INCOMPATIBLE: Existing package %s signatures do not match newer version; ignoring!]", file, a.Package)
 	}
 	fmt.Println("Performing Streamed Install\nSuccess")
-	return errors.Join(add("apps", a.Package), say("icon of "+a.Package, a.Start), say("version of "+a.Package, strconv.Itoa(max(a.Version, 1))), say("keys of "+a.Package, keys),
+	raw, err := os.ReadFile(file)
+	if err != nil {
+		return err
+	}
+	return errors.Join(say("sum of "+a.Package, fmt.Sprintf("%x", sha256.Sum256(raw))), add("apps", a.Package), say("icon of "+a.Package, a.Start), say("version of "+a.Package, strconv.Itoa(max(a.Version, 1))), say("keys of "+a.Package, keys),
 		say("path of "+a.Package, fmt.Sprintf("/data/app/~~%s==/%s-%s==/base.apk", rand.Text(), a.Package, rand.Text())))
 }
 
@@ -128,17 +133,28 @@ func leaves() (stopped bool) {
 	return true
 }
 
+// homeOf is what is in front when no app is.
+func homeOf() string {
+	if slices.Contains(strings.Fields(asks("off")), theirs[0].name) {
+		return "org.iogrid.phone/org.iogrid.phone.Home"
+	}
+	return theirs[0].name + "/" + theirs[0].home
+}
+
 // itsActivities is Android's list of what is open, as grep leaves it.
 func itsActivities() {
-	home, app := "STOPPED", "RESUMED"
-	if asks("front") == "org.iogrid.phone/org.iogrid.phone.Home" {
+	home, app, screen := "STOPPED", "RESUMED", "org.iogrid.phone/.Home"
+	if strings.HasPrefix(asks("front"), theirs[0].name) {
+		screen = theirs[0].name + "/.Launcher"
+	}
+	if asks("front") == "org.iogrid.phone/org.iogrid.phone.Home" || screen != "org.iogrid.phone/.Home" {
 		home, app = "RESUMED", "PAUSED"
 		if leaves() {
 			app = "STOPPED"
 		}
 	}
 	const one = "    * Hist  #0: ActivityRecord{4c077b8 u0 %s t11}\n      state=%s delayedResume=false finishing=false\n"
-	fmt.Printf(one, "org.iogrid.phone/.Home", home)
+	fmt.Printf(one, screen, home)
 	if runs := asks("runs"); runs != "" {
 		fmt.Printf(one, runs+"/.Main", app)
 	}
@@ -182,6 +198,25 @@ func shell(script string, root bool) error {
 			for _, name := range names("-3") {
 				fmt.Printf("package:%s=%s\n", asks("path of "+name), name)
 			}
+		case what == "cmd package list" && last == "-d":
+			for _, name := range append(strings.Fields(asks("off")), "com.android.off.since.it.was.built") {
+				fmt.Println("package:" + name)
+			}
+		case what == "cmd package list" && last == "packages":
+			if asks("list") == "cut" {
+				continue
+			}
+			for _, name := range slices.Concat([]string{"android"}, names("-3"), names("-s"), strings.Fields(asks("off"))) {
+				fmt.Println("package:" + name)
+			}
+		case strings.HasPrefix(what, "pm default-state"):
+			err = say("off", strings.Join(slices.DeleteFunc(strings.Fields(asks("off")), func(one string) bool { return one == last }), " "))
+		case words[0] == "sha256sum":
+			for _, name := range names("-3") {
+				if strings.Trim(last, "'") == asks("path of "+name) {
+					fmt.Println(asks("sum of "+name) + "  " + strings.Trim(last, "'"))
+				}
+			}
 		case what == "cmd package list":
 			for _, name := range names(last) {
 				fmt.Println("package:" + name)
@@ -203,7 +238,12 @@ func shell(script string, root bool) error {
 		case what == "dumpsys package android":
 			fmt.Println("    signatures=PackageSignatures{8d1c0ae version:3, signatures:[a11ad401], past signatures:[]}")
 		case strings.HasPrefix(what, "dumpsys package "):
-			fmt.Printf("    signatures=PackageSignatures{1f2e3d4 version:2, %s}\n", asks("keys of "+words[2]))
+			state := 2
+			if slices.Contains(strings.Fields(asks("off")), words[2]) {
+				state = 3
+			}
+			fmt.Printf("    signatures=PackageSignatures{1f2e3d4 version:2, %s}\n    User 0: ceDataInode=655 installed=true hidden=false stopped=false notLaunched=false enabled=%d instant=false\n",
+				asks("keys of "+words[2]), state)
 		case what == "dumpsys activity activities":
 			if asks("activities") != "no" {
 				itsActivities()
@@ -212,6 +252,14 @@ func shell(script string, root bool) error {
 			fmt.Printf("  mDisplayId=0\n    mDisabled1=0x%s\n    mDisabled2=0x0\n", asks("bar"))
 		case strings.HasPrefix(what, "wm user-rotation"):
 			err = say("wide", map[string]string{"0": "", "1": "yes"}[last])
+		case what == "settings put system" && len(words) == 5:
+			err = say("setting of "+words[3], words[4])
+		case what == "settings get system":
+			fmt.Println(asks("setting of " + last))
+		case words[0] == "uiautomator":
+		case line == " cat /data/local/tmp/glass.xml": // where everything is on the glass: here the icon of the trial's app
+			fmt.Printf("<node index=\"0\" text=\"Keeper\" resource-id=\"\" bounds=\"[80,300][240,460]\" />\n")
+			err = say("under the finger", keeper+"/.Main")
 		case words[0] == "settings", words[0] == "svc", words[0] == "locksettings", words[0] == "wm":
 		default:
 			return fmt.Errorf("sh: %s: not found", line)
@@ -258,7 +306,7 @@ func start(activity string) error {
 	}
 	front := say("front", name+"/"+class)
 	leaves() // the one before, if it had the time
-	if name == "org.iogrid.phone" {
+	if name == "org.iogrid.phone" || name == theirs[0].name {
 		return errors.Join(front, say("left at", strconv.FormatInt(time.Now().UnixMilli(), 10))) // over the app, which runs on
 	}
 	return errors.Join(front, say("left at", ""), opens(name), say("runs", name))
@@ -414,10 +462,13 @@ func eye() error {
 					now.fingers[finger] = [2]float64{}
 				}
 				_ = note("eye: %s", lines.Text())
+				if icon := asks("under the finger"); icon != "" && words[1] == "up" && strings.HasPrefix(asks("front"), theirs[0].name) {
+					_ = errors.Join(say("under the finger", ""), start(icon)) // an icon of the home screen
+				}
 				if app == probe {
 					_ = probeSays("%s %d %v %v", words[1], finger, x, y)
 				}
-				if app == keeper && words[1] == "down" {
+				if words[1] == "down" && (app == keeper || strings.HasPrefix(asks("front"), keeper+"/")) {
 					name := "files of " + keeper + "/files/touches"
 					n, _ := strconv.Atoi(asks(name))
 					_ = say(name, strconv.Itoa(n+1))
@@ -435,8 +486,11 @@ func eye() error {
 					}
 					_ = errors.Join(probeSays("key %s", words[1]), probeSays("text %s", written))
 				}
+				if words[1] == "3" {
+					_ = start(theirs[0].name + "/" + theirs[0].home)
+				}
 				if words[1] == "4" && asks("deep") == "" {
-					_ = say("front", "org.iogrid.phone/org.iogrid.phone.Home")
+					_ = say("front", homeOf())
 				}
 			case "text":
 				now.number++

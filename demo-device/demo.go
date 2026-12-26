@@ -43,7 +43,8 @@ type settings struct {
 	// silence is when a relay that sends a ping every 15 s is not there any more, whatever the system says. 0: 40 s. One that
 	// sends `clock` does so every 2 s, and has a quarter of that.
 	silence time.Duration
-	kept    *stay // the data of a phone that stays, or nil
+	kept    *stay  // the data of a phone that stays, or nil
+	whole   *whole // the phone of its owner, or nil for one that is locked to its app
 }
 
 type demo struct {
@@ -106,7 +107,7 @@ func newDemo(s settings) *demo {
 		form: wire.Form{Width: 800, Height: longestSide, Codec: "avc1.42e028"}, sign: filepath.Join(s.work, "sign-is-seen")}
 	d.visit = d.show
 	if d.kept != nil {
-		d.kept.log = d.log
+		d.kept.log, d.kept.whole = d.log, d.whole
 	}
 	d.out = newOutbox(d.slower, func() { d.tell("keyframe") })
 	return d
@@ -408,7 +409,7 @@ func (d *demo) comesBack(ctx context.Context, keeps *belongings, system string) 
 	case <-ctx.Done():
 		return ctx.Err()
 	}
-	head, err := d.kept.fetch(ctx, keep.RecipeIPhone, system)
+	head, err := d.kept.fetch(ctx, system, keep.RecipeIPhone)
 	if err != nil || head == nil {
 		return err
 	}
