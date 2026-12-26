@@ -15,7 +15,7 @@ import type { AuditEvent } from "@/lib/types";
 /** Range chip choices. Filtering happens client-side for simplicity. */
 const FILTERS = [
   { key: "all", label: "All" },
-  { key: "active", label: "Active" },
+  { key: "active", label: "Last 30 min" },
   { key: "24h", label: "Last 24h" },
   { key: "7d", label: "Last 7d" },
 ] as const;
@@ -47,7 +47,7 @@ export function AuditFeed() {
   // We pass `paused` to useSSE so it never spawns the EventSource
   // until ownership resolves true (#313).
   const sseSuppressed = ownership.hasProvider !== true;
-  const { events: liveEvents, status, clear } = useSSE<FeedEvent>({
+  const { events: liveEvents, status } = useSSE<FeedEvent>({
     url: SSE_URL,
     paused: paused || sseSuppressed,
     parse: (raw) => {
@@ -65,12 +65,7 @@ export function AuditFeed() {
         if (parsed && (parsed.kind === "EVENT_KIND_KEEPALIVE" || parsed.kind === 7)) {
           return null;
         }
-        return {
-          ...parsed,
-          occurredAtMs: parsed.occurredAt
-            ? Date.parse(parsed.occurredAt)
-            : Date.now(),
-        };
+        return withTime(parsed);
       } catch {
         return null;
       }
@@ -79,15 +74,20 @@ export function AuditFeed() {
 
   const filtered = React.useMemo(() => {
     const cut = filterCutoff(filter, nowMs);
-    return liveEvents
-      .filter((e) => e.occurredAtMs >= cut)
-      .slice()
-      .reverse(); // newest first
-  }, [liveEvents, filter, nowMs]);
+    const seen = new Set<string>();
+    // The stream begins now; what was before came with the dashboard.
+    return [...liveEvents, ...(ownership.recentEvents ?? []).map(withTime)]
+      .filter((e) => {
+        const id = e.id?.value;
+        if (e.occurredAtMs < cut || (id && seen.has(id))) return false;
+        if (id) seen.add(id);
+        return true;
+      })
+      .sort((a, b) => b.occurredAtMs - a.occurredAtMs); // newest first
+  }, [liveEvents, ownership.recentEvents, filter, nowMs]);
 
   // Gate on ownership BEFORE rendering the SSE controls (#313). The
-  // transparency feed is meaningless without a paired daemon producing
-  // events; show the "Install daemon" CTA so the user knows what to do.
+  // feed is empty without a machine: show how to add one.
   if (ownership.hasProvider === false) {
     return <ProviderEmptyState subtitle={PROVIDER_EMPTY_AUDIT_SUBTITLE} />;
   }
@@ -95,7 +95,7 @@ export function AuditFeed() {
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div role="tablist" aria-label="Filter" className="flex gap-1">
+        <div role="tablist" aria-label="Filter" className="flex flex-wrap gap-1">
           {FILTERS.map((f) => (
             <button
               key={f.key}
@@ -104,7 +104,7 @@ export function AuditFeed() {
               aria-selected={filter === f.key}
               onClick={() => setFilter(f.key)}
               className={cn(
-                "rounded-full px-3 py-1 text-xs font-medium transition-colors",
+                "rounded-full px-3 py-2 text-xs font-medium transition-colors sm:py-1",
                 filter === f.key
                   ? "bg-foreground text-background dark:bg-foreground dark:text-background"
                   : "bg-muted text-foreground hover:bg-muted dark:bg-muted dark:text-muted-foreground dark:hover:bg-muted",
@@ -114,7 +114,7 @@ export function AuditFeed() {
             </button>
           ))}
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <StatusPill status={status} />
           <Button
             size="sm"
@@ -122,15 +122,7 @@ export function AuditFeed() {
             onClick={() => setPaused((p) => !p)}
             aria-pressed={paused}
           >
-            {paused ? "Resume stream" : "Pause stream"}
-          </Button>
-          <Button
-            size="sm"
-            variant="ghost"
-            onClick={() => clear()}
-            aria-label="Clear feed"
-          >
-            Clear
+            {paused ? "Go on" : "Hold the list"}
           </Button>
           <a
             href={exportCsvUrl(filtered)}
@@ -144,15 +136,13 @@ export function AuditFeed() {
 
       <ul
         aria-live="polite"
-        aria-label="Audit events"
+        aria-label="Events"
         data-testid="audit-list"
         className="space-y-2"
       >
         {filtered.length === 0 ? (
           <li className="rounded-md border border-dashed border-border-strong p-6 text-center text-sm text-muted-foreground dark:border-border-strong">
-            {status === "open"
-              ? "Listening for events… your machine is connected but hasn't received any workloads in this window yet."
-              : "Connecting to the transparency stream…"}
+            {status === "connecting" ? "Connecting…" : "Nothing in this time."}
           </li>
         ) : (
           filtered.map((ev, idx) => (
@@ -165,6 +155,11 @@ export function AuditFeed() {
     </div>
   );
 }
+
+const withTime = (e: AuditEvent): FeedEvent => ({
+  ...e,
+  occurredAtMs: e.occurredAt ? Date.parse(e.occurredAt) : Date.now(),
+});
 
 function StatusPill({
   status,

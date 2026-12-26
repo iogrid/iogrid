@@ -8,7 +8,7 @@ import {
   formatBytes,
   formatRelativeTime,
 } from "@/lib/format";
-import { EventKindNames, protoEnumName } from "@/lib/proto-enum";
+import { EventKindNames, protoEnumName, schedulerStateShortName } from "@/lib/proto-enum";
 import { cn } from "@/lib/utils";
 import type { AuditEvent } from "@/lib/types";
 
@@ -133,31 +133,17 @@ function AuditEventBody({
 
 /**
  * CustomerEventBody renders the canonical customer → destination row
- * for workload + earnings + abuse events. When the customer name is
- * missing on a customer-bearing kind we surface "(unknown customer)"
- * with a warning glyph instead of the previous "Customer-X" fake.
- * That's a real diagnostic, not a placeholder.
+ * for workload + earnings + abuse events. A provider never learns who the
+ * customer is, so an event without a name says "A customer".
  */
 function CustomerEventBody({ event }: { event: AuditEvent }) {
-  const hasCustomer = Boolean(event.customerDisplayName);
   return (
     <>
       <p
-        className="mt-1 truncate text-foreground dark:text-muted-foreground"
+        className="mt-1 break-words text-foreground dark:text-muted-foreground"
         data-testid="audit-event-body"
       >
-        {hasCustomer ? (
-          <span className="font-medium">{event.customerDisplayName}</span>
-        ) : (
-          <span
-            className="inline-flex items-center gap-1 text-warning dark:text-warning"
-            data-testid="audit-unknown-customer"
-            title="Upstream event arrived without a customer display name"
-          >
-            <span aria-hidden>⚠</span>
-            <span className="italic">(unknown customer)</span>
-          </span>
-        )}
+        <span className="font-medium">{event.customerDisplayName || "A customer"}</span>
         {event.destinationSummary ? (
           <>
             <span className="mx-1.5 text-muted-foreground">→</span>
@@ -174,37 +160,41 @@ function CustomerEventBody({ event }: { event: AuditEvent }) {
   );
 }
 
-/**
- * SchedulerTransitionBody renders the human reason for a scheduler
- * state change. The metadata bag carries the from/to states (see
- * providers-svc's transparency projector) but we fall back to a
- * generic phrase if the projector didn't fill them in.
- */
+/** What the program says when a limit of its owner is reached. None of them stops a build. */
+const LIMITS: Record<string, string> = {
+  PAUSED_BANDWIDTH_CAP: "Its limit for internet traffic in a month is reached",
+  PAUSED_CPU_CAP: "Its processors are busy",
+  PAUSED_MEMORY_CAP: "Much of its memory is in use",
+  PAUSED_OUTSIDE_CALENDAR: "It is outside the hours that are set on it",
+  PAUSED_USER_ACTIVE: "Somebody uses it",
+};
+
+/** What happened to the machine, in one sentence. */
+function machineSentence(md: Record<string, string>): string {
+  switch (md["transition"]) {
+    case "paired":
+      return "It was added to your account.";
+    case "deactivated":
+      return "iogrid has stopped it.";
+    case "build_trust":
+      return md["trusted"] === "true"
+        ? "iogrid lets it build private apps too."
+        : "iogrid does not let it build private apps any more.";
+  }
+  const to = schedulerStateShortName(md["to"] ?? md["to_state"]);
+  if (to === undefined) return "It has reported a change.";
+  if (to === "ACTIVE") return "None of its limits is reached.";
+  if (to in LIMITS) return `${LIMITS[to]}. That does not hold back builds and phones.`;
+  return "It was paused on the machine itself.";
+}
+
 function SchedulerTransitionBody({ event }: { event: AuditEvent }) {
-  const md = event.metadata ?? {};
-  const from = md["from"] ?? md["from_state"];
-  const to = md["to"] ?? md["to_state"];
-  const reason = md["reason"];
   return (
     <p
-      className="mt-1 truncate text-foreground dark:text-muted-foreground"
+      className="mt-1 break-words text-foreground dark:text-muted-foreground"
       data-testid="audit-event-body"
     >
-      {from && to ? (
-        <>
-          Scheduler moved from{" "}
-          <span className="font-mono text-xs">{from}</span> to{" "}
-          <span className="font-mono text-xs">{to}</span>
-        </>
-      ) : (
-        <span className="italic text-muted-foreground">scheduler state changed</span>
-      )}
-      {reason ? (
-        <>
-          <span className="mx-1.5 text-muted-foreground">•</span>
-          <span className="text-xs text-muted-foreground">{reason}</span>
-        </>
-      ) : null}
+      {machineSentence(event.metadata ?? {})}
     </p>
   );
 }

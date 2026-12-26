@@ -71,7 +71,7 @@ export function PayoutWalletCard() {
     change(() => browserApi().post<OwnerWallet>(`${WALLET}/undo`, { id }), "The change is undone.");
 
   return (
-    <section className="rounded-md border border-border p-4 text-sm">
+    <section id="wallet" className="rounded-md border border-border p-4 text-sm">
       <h2 className="text-lg font-semibold">Your wallet for earnings</h2>
       {failed ? (
         <p className="mt-1 text-muted-foreground">Your wallet could not be loaded. Please reload.</p>

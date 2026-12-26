@@ -2,51 +2,46 @@
 
 import * as React from "react";
 import Link from "next/link";
-import { AuditEventCard } from "@/components/dashboard/audit-event-card";
 import { PairedMachinesCard } from "@/components/dashboard/paired-machines-card";
 import { StatsCard } from "@/components/dashboard/stats-card";
 import {
   ProviderEmptyState,
   PROVIDER_EMPTY_OVERVIEW_SUBTITLE,
 } from "@/components/dashboard/provider-empty-state";
+import { Button } from "@/components/ui/button";
 import { browserApi } from "@/lib/api";
-import { formatBytes, formatLedgerGrid } from "@/lib/format";
-import { schedulerStateShortName } from "@/lib/proto-enum";
-import { cn } from "@/lib/utils";
+import { buildsSince, countOf, earnedSince } from "@/lib/earnings";
+import { formatLedgerGrid, formatMoment } from "@/lib/format";
 import type {
+  EarningBuild,
+  GetCurrentStateResponse,
   OwnerEarnings,
+  OwnerWallet,
   ProviderDashboard,
 } from "@/lib/types";
 
-/**
- * Read a numeric field that may arrive on the wire under either its
- * canonical proto3-JSON camelCase name OR the stdlib `encoding/json`
- * snake_case name. gateway-bff serialises Connect-Go structs via
- * `encoding/json`, which honours the proto-gen struct tags
- * (`json:"cpu_percent,omitempty"`) and emits snake_case. Older
- * browser builds saw camelCase from a previous direct-Connect path.
- * Returns 0 when neither key is present (avoids `.toFixed()` on
- * `undefined` which crashes the entire panel — surfaced by the EPIC
- * #309 walk on 2026-05-21).
- */
-function pickNum(
-  obj: object,
-  canonical: string,
-  snake: string,
-): number {
-  const bag = obj as Record<string, unknown>;
-  const v =
-    (bag[canonical] as number | undefined) ??
-    (bag[snake] as number | undefined) ??
-    0;
-  return typeof v === "number" && Number.isFinite(v) ? v : 0;
+const DASHBOARD = "/api/v1/provide/dashboard";
+
+type States = Record<string, GetCurrentStateResponse | null | undefined>;
+
+/** The dashboard has the state of the first machine; each other one is asked for. */
+async function loadMachines(): Promise<{ dash: ProviderDashboard; states: States }> {
+  const dash = await browserApi().get<ProviderDashboard>(DASHBOARD);
+  const [first, ...others] = (dash.providers ?? []).map((p) => p.id?.value ?? "");
+  const states: States = { [first]: dash.state };
+  await Promise.all(
+    others.map(async (id) => {
+      const one = await browserApi()
+        .get<ProviderDashboard>(`${DASHBOARD}?provider_id=${encodeURIComponent(id)}`)
+        .catch(() => null);
+      states[id] = one?.state;
+    }),
+  );
+  return { dash, states };
 }
 
 export function ProvideOverview() {
-  const [dash, setDash] = React.useState<ProviderDashboard | null>(null);
-  // The same call as /provider/earnings: the dashboard above knows no ledger.
-  const [earnings, setEarnings] = React.useState<OwnerEarnings | null>(null);
-  const [loading, setLoading] = React.useState(true);
+  const [machines, setMachines] = React.useState<Awaited<ReturnType<typeof loadMachines>> | null>(null);
   const [err, setErr] = React.useState<string | null>(null);
 
   React.useEffect(() => {
@@ -54,24 +49,16 @@ export function ProvideOverview() {
     let timerId: ReturnType<typeof setInterval> | null = null;
     const load = async () => {
       try {
-        const res = await browserApi().get<ProviderDashboard>(
-          "/api/v1/provide/dashboard",
-        );
-        if (!cancelled) {
-          setDash(res);
-          // Stop polling once we know the caller owns zero providers —
-          // the empty-state CTA is static, no point re-fetching every
-          // 15s (#313). Polling resumes on a full page navigation
-          // after the operator installs the daemon.
-          if (res.has_provider === false && timerId !== null) {
-            clearInterval(timerId);
-            timerId = null;
-          }
+        const res = await loadMachines();
+        if (cancelled) return;
+        setMachines(res);
+        // Without a machine the page stays as it is until it is opened again (#313).
+        if (res.dash.has_provider === false && timerId !== null) {
+          clearInterval(timerId);
+          timerId = null;
         }
       } catch (e) {
         if (!cancelled) setErr((e as Error).message);
-      } finally {
-        if (!cancelled) setLoading(false);
       }
     };
     void load();
@@ -82,214 +69,146 @@ export function ProvideOverview() {
     };
   }, []);
 
+  if (!machines) {
+    return err ? (
+      <div className="rounded-md border border-destructive/30 bg-destructive/10 p-4 text-sm text-destructive">
+        This page could not be loaded: {err}. It tries again by itself.
+      </div>
+    ) : (
+      <div className="rounded-md border border-border p-8 text-center text-sm text-muted-foreground">
+        Loading…
+      </div>
+    );
+  }
+  if (machines.dash.has_provider === false) {
+    return <ProviderEmptyState subtitle={PROVIDER_EMPTY_OVERVIEW_SUBTITLE} />;
+  }
+  return (
+    <div className="space-y-6">
+      <Money>
+        <PairedMachinesCard providers={machines.dash.providers} states={machines.states} />
+      </Money>
+    </div>
+  );
+}
+
+/**
+ * What the ledger has for the owner (ADR 0009), the same calls as /provider/earnings: his
+ * sums and his next step, then the machines, then what ran last. A number that did not
+ * arrive is a dash.
+ */
+function Money({ children }: { children: React.ReactNode }) {
+  const [sums, setSums] = React.useState<OwnerEarnings | null>(null);
+  const [builds, setBuilds] = React.useState<EarningBuild[] | "failed" | null>(null);
+  const [wallet, setWallet] = React.useState<OwnerWallet | null>(null);
+  const [midnight] = React.useState(() => new Date().setHours(0, 0, 0, 0));
+
   React.useEffect(() => {
     let cancelled = false;
-    browserApi()
-      .get<OwnerEarnings>("/api/v1/provide/earnings")
-      .then((res) => {
-        if (!cancelled) setEarnings(res);
-      })
-      .catch(() => {
-        // The card keeps its dash; the rest of the page is unaffected.
-      });
+    const into =
+      <T,>(set: (value: T) => void) =>
+      (value: T) => {
+        if (!cancelled) set(value);
+      };
+    const api = browserApi();
+    api.get<OwnerEarnings>("/api/v1/provide/earnings").then(into(setSums), () => {});
+    api.get<OwnerWallet>("/api/v1/provide/earnings/wallet").then(into(setWallet), () => {});
+    buildsSince(midnight).then(into(setBuilds), () => into(setBuilds)("failed"));
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [midnight]);
 
-  if (loading && !dash) {
-    return (
-      <div className="rounded-md border border-border p-8 text-center text-sm text-muted-foreground dark:border-border">
-        Loading dashboard…
-      </div>
-    );
-  }
-  if (err && !dash) {
-    return (
-      <div className="rounded-md border border-destructive/30 bg-destructive/10 p-4 text-sm text-destructive dark:border-destructive/40 dark:bg-destructive/15 dark:text-destructive">
-        Couldn&apos;t load the dashboard: {err}. Make sure the iogrid daemon is
-        running and pointing at this account.
-      </div>
-    );
-  }
-
-  // Gate on has_provider BEFORE rendering the StatsCard grid — per #313
-  // an operator with zero paired daemons must be pointed at /install,
-  // never handed the em-dash skeleton (which falsely implies their
-  // machine is up but idle). Backend contract: gateway-bff returns
-  // {has_provider: false, providers: null, ...} for this case (#305).
-  if (dash?.has_provider === false) {
-    return <ProviderEmptyState subtitle={PROVIDER_EMPTY_OVERVIEW_SUBTITLE} />;
-  }
-
-  // gateway-bff serialises proto enums via Go's encoding/json, which
-  // emits the numeric tag (e.g. `{"state": 1}`). Map back to the short
-  // canonical name (`"ACTIVE"`) so the switch in StatusPill keeps working.
-  // See #314.
-  const state = schedulerStateShortName(dash?.state?.state) ?? "UNSPECIFIED";
-  const usage = dash?.state?.usage;
-  const reason = dash?.state?.reason;
-  const recent = dash?.recent_events ?? [];
-  const providers = dash?.providers ?? [];
+  const known = Array.isArray(builds) ? builds : null;
+  const today = known?.filter((b) => Date.parse(b.closed_at) > midnight).length;
+  const unpaid = sums ? String(Number(sums.earned.amount) - Number(sums.paid.amount)) : null;
 
   return (
-    <div className="space-y-6">
-      {/*
-       * "Paired machines" panel — #318. Shows display_name / status /
-       * last-seen / registered for every daemon the caller owns. Hidden
-       * when the BFF returns zero providers; the empty-state CTA on the
-       * not-yet-paired path is handled by ProviderEmptyState (#313 /
-       * PR #316) so we do NOT render anything here in that case to
-       * avoid double empty-state UI.
-       */}
-      <PairedMachinesCard providers={providers} />
-
-      <div className="grid grid-cols-1 gap-4 md:grid-cols-4">
+    <>
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <StatsCard
-          label="Scheduler"
-          value={<StatusPill state={state} />}
-          hint={reason || stateHint(state)}
+          label="Earned today"
+          value={known ? formatLedgerGrid(earnedSince(known, midnight)) : "—"}
+          hint={today === undefined ? undefined : countOf(today)}
         />
         <StatsCard
-          label="Earned"
-          value={earnings ? formatLedgerGrid(earnings.earned.amount) : "—"}
-          hint={
-            earnings && !earnings.paying_out
-              ? "Your share of the builds. Paying out is not open yet."
-              : "Your share of the builds."
-          }
+          label="Earned in all"
+          value={sums ? formatLedgerGrid(sums.earned.amount) : "—"}
+          hint={sums ? countOf(sums.earned.builds) : undefined}
         />
         <StatsCard
-          label="Bandwidth used"
-          value={formatBytes(usage?.bandwidthUsedBytesThisMonth ?? "0")}
-          hint="This month"
+          label="Not paid out yet"
+          value={unpaid ? formatLedgerGrid(unpaid) : "—"}
+          hint={!sums ? undefined : waitsFor(sums)}
         />
         <StatsCard
-          label="CPU / Memory"
-          value={
-            usage
-              ? `${(pickNum(usage, "cpuPercent", "cpu_percent")).toFixed(0)}% / ${(pickNum(usage, "memoryPercent", "memory_percent")).toFixed(0)}%`
-              : "—"
-          }
-          hint="Current load"
+          label="Paid out"
+          value={sums ? formatLedgerGrid(sums.paid.amount) : "—"}
+          hint={sums ? countOf(sums.paid.builds) : undefined}
         />
       </div>
 
-      <BandwidthThisMonth
-        usedBytes={usage?.bandwidthUsedBytesThisMonth ?? "0"}
-      />
+      {wallet && !wallet.wallet ? (
+        <section className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-border-strong bg-muted p-4 text-sm">
+          <p>
+            <span className="font-medium">Your next step: connect a wallet.</span>{" "}
+            Without one, nothing can be paid out to you.
+          </p>
+          <Button asChild>
+            <Link href="/provider/earnings#wallet">Connect a wallet</Link>
+          </Button>
+        </section>
+      ) : null}
+
+      {children}
 
       <section>
-        <div className="flex items-center justify-between">
-          <h2 className="text-lg font-semibold">Recent activity</h2>
-          <Link
-            href="/provider/audit"
-            className="text-sm text-muted-foreground hover:underline dark:text-muted-foreground"
-          >
-            Open transparency feed →
+        <div className="flex flex-wrap items-center justify-between gap-x-4">
+          <h2 className="text-lg font-semibold">What ran last</h2>
+          <Link href="/provider/earnings" className="py-2 text-sm underline">
+            All builds and phones
           </Link>
         </div>
-        <ul className="mt-3 space-y-2">
-          {recent.length === 0 ? (
-            <li className="rounded-md border border-dashed border-border-strong p-4 text-center text-sm text-muted-foreground dark:border-border-strong">
-              No audit events recorded yet. Once your daemon connects and
-              starts accepting workloads, the live feed will populate here.
+        <ul className="mt-2 divide-y divide-border rounded-md border border-border text-sm">
+          {known?.slice(0, 5).map((b) => (
+            <li
+              key={b.build_id}
+              data-testid="latest-build"
+              className="flex flex-wrap items-baseline justify-between gap-x-4 p-3"
+            >
+              <span>
+                Build or phone, {b.minutes} minute{b.minutes === 1 ? "" : "s"}
+                <span className="block text-xs text-muted-foreground">
+                  {formatMoment(b.closed_at)}
+                </span>
+              </span>
+              <span>{earnedBy(b)}</span>
             </li>
-          ) : (
-            recent.slice(0, 5).map((ev, i) => (
-              <li key={ev.id?.value ?? i}>
-                <AuditEventCard event={ev} />
-              </li>
-            ))
+          ))}
+          {known?.length ? null : (
+            <li className="p-4 text-muted-foreground">
+              {builds === null
+                ? "Loading…"
+                : builds === "failed"
+                  ? "The server did not answer."
+                  : "Nothing yet. Each build or phone that a customer pays for is listed here, with what you earned."}
+            </li>
           )}
         </ul>
       </section>
-
-      <section className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-        <QuickLink href="/provider/audit" label="Transparency feed" description="Live events" />
-        <QuickLink href="/provider/schedule" label="Edit schedule" description="Saved, not applied to the machines yet" />
-        <QuickLink href="/provider/earnings" label="Earnings" description="Your share of each build" />
-      </section>
-    </div>
+    </>
   );
 }
 
-function QuickLink({
-  href,
-  label,
-  description,
-}: {
-  href: string;
-  label: string;
-  description: string;
-}) {
-  return (
-    <Link
-      href={href}
-      className="rounded-md border border-border bg-card p-4 transition-colors hover:border-foreground/40 dark:border-border"
-    >
-      <p className="text-sm font-medium">{label}</p>
-      <p className="mt-0.5 text-xs text-muted-foreground">{description}</p>
-    </Link>
-  );
+function waitsFor(sums: OwnerEarnings): string {
+  if (sums.stopped) return "Payouts to you are stopped while we look at your account.";
+  return sums.paying_out
+    ? "It is paid to your wallet by itself."
+    : "Paying out is not open yet. It is kept for you.";
 }
 
-function StatusPill({ state }: { state: string }) {
-  const active = state === "ACTIVE";
-  return (
-    <span
-      data-testid="provider-status"
-      data-state={state}
-      className={cn(
-        "inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-semibold",
-        active
-          ? "bg-success/15 text-success dark:bg-success/15 dark:text-success"
-          : "bg-warning/15 text-warning dark:bg-warning/15 dark:text-warning",
-      )}
-    >
-      <span
-        className={cn(
-          "h-1.5 w-1.5 rounded-full",
-          active ? "bg-success" : "bg-warning",
-        )}
-        aria-hidden
-      />
-      {humanState(state)}
-    </span>
-  );
-}
-
-function humanState(s: string): string {
-  switch (s) {
-    case "ACTIVE":
-      return "Active";
-    case "PAUSED_BANDWIDTH_CAP":
-      return "Paused — bandwidth cap";
-    case "PAUSED_CPU_CAP":
-      return "Paused — CPU cap";
-    case "PAUSED_MEMORY_CAP":
-      return "Paused — memory cap";
-    case "PAUSED_OUTSIDE_CALENDAR":
-      return "Paused — outside calendar";
-    case "PAUSED_USER_ACTIVE":
-      return "Paused — user active";
-    case "PAUSED_OPERATIONS":
-      return "Paused — ops";
-    default:
-      return "Unknown";
-  }
-}
-
-function stateHint(s: string): string {
-  if (s === "ACTIVE") return "Accepting workloads";
-  return "Will resume automatically when conditions clear";
-}
-
-function BandwidthThisMonth({ usedBytes }: { usedBytes: string }) {
-  return (
-    <div className="flex items-baseline justify-between rounded-md border border-border bg-card p-4 dark:border-border">
-      <p className="text-sm font-medium">Bandwidth this month</p>
-      <p className="text-sm">{formatBytes(Number(usedBytes))}</p>
-    </div>
-  );
+function earnedBy(b: EarningBuild): string {
+  if (b.state === "refunded") return "Refunded to the customer";
+  if (b.state === "own") return "Your own build, earns nothing";
+  return `+${formatLedgerGrid(b.amount)}`;
 }

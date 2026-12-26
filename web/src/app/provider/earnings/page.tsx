@@ -15,7 +15,7 @@ export default function ProvideEarningsPage() {
     <PortalShell
       badge="Provider"
       title="Earnings"
-      subtitle="Your share of each build."
+      subtitle="Your share of each build and of each phone in the browser."
       nav={PROVIDER_NAV}
       activeHref="/provider/earnings"
     >

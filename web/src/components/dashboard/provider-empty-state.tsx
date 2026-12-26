@@ -35,7 +35,7 @@ export function ProviderEmptyState({
       className="rounded-md border border-dashed border-border-strong bg-muted p-8 text-center dark:border-border-strong dark:bg-card"
     >
       <p className="text-base font-semibold text-foreground dark:text-foreground">
-        You don&apos;t have any provider machines paired yet.
+        You have not added a machine yet.
       </p>
       <p className="mx-auto mt-2 max-w-prose text-sm text-muted-foreground dark:text-muted-foreground">
         {subtitle}
@@ -59,12 +59,12 @@ export const PROVIDER_EMPTY_OVERVIEW_SUBTITLE =
 
 /** Canonical subtitle for /provider/earnings (issue #313). */
 export const PROVIDER_EMPTY_EARNINGS_SUBTITLE =
-  "Earnings will appear here once a provider is paired and runs workloads.";
+  "What your machines earn is shown here.";
 
 /** Canonical subtitle for /provider/schedule (issue #313). */
 export const PROVIDER_EMPTY_SCHEDULE_SUBTITLE =
-  "Pair a provider first to configure its caps, calendar, and category opt-ins.";
+  "Add a machine first.";
 
 /** Canonical subtitle for /provider/audit (issue #313). */
 export const PROVIDER_EMPTY_AUDIT_SUBTITLE =
-  "Audit events will appear here once a provider is paired and starts accepting workloads.";
+  "What your machine reports is shown here.";
