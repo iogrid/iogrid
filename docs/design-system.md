@@ -10,7 +10,7 @@ Canonical for everything that one sees on the website. Since 26 December 2026.
 | File | What |
 |---|---|
 | [`web/src/styles/design-tokens.css`](../web/src/styles/design-tokens.css) | The values: colour, type, space, motion, light and dark. With a line on each |
-| [`web/src/design/`](../web/src/design) | The parts, one import: `@/design`. Their style is `design.css`, below the class `.io` |
+| [`web/src/design/`](../web/src/design) | The parts, one import: `@/design`. Their style is `design.css`, below the class `.io`, and `mac.css` for the pages of a Mac: `Head` with a `picture`, and the class `one` for a page that decides one thing (a mobile then shows no bar and no foot) |
 | [`web/src/components/layout/frame.tsx`](../web/src/components/layout/frame.tsx) | `Frame` and `Page`: what stands around each page of somebody who is signed in |
 | [`web/src/app/fonts/`](../web/src/app/fonts) | Funnel Display and Funnel Sans with their licence (OFL). Never from another server |
 | `/parts` | All parts on one page, with `IOGRID_PARTS_PAGE=1` or `next dev`. Not there in production |

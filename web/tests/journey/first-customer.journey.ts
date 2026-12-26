@@ -1135,6 +1135,8 @@ test("whoever earns with his Mac and buys tokens too has one wallet, the same on
   // It stands in the bar of the page with his Macs, and leads to the balance. Nothing is bought yet.
   await page.goto(`${grid.webUrl}/macs`);
   await expect(bar).toHaveText("17");
+  await expect(page.getByTestId("earned")).toContainText("17 GRID");
+  await expect(page.getByRole("list", { name: "What ran on it" }).getByRole("listitem")).toHaveText([/An app was built.*, 40 minutes\+17$/]);
   await bar.click();
   await expect(page).toHaveURL(billingPage());
   await expect(page.getByRole("heading", { name: "My balance", level: 1 })).toBeVisible();
