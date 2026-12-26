@@ -23,6 +23,14 @@ const secondID = "io.iogrid.second"
 func (p *iPhone) names() (keeper, second string) { return keeperID, secondID }
 func (p *iPhone) buttons() []string              { return []string{"home"} }
 
+// The iPhone has the net of this machine. The line is in the middle of the bar below, not measured yet: the pictures show whether a finger meets it.
+func (p *iPhone) reaches(int) error           { return nil }
+func (p *iPhone) addressLine() (x, y float64) { return 0.5, 0.94 }
+func (p *iPhone) hasBrowser() (string, bool) {
+	front, err := p.inFront()
+	return fmt.Sprintf("%q %v", front, err), slices.Contains(front, "com.apple.mobilesafari")
+}
+
 // shot is a picture of the whole glass, for somebody to look at.
 func (p *iPhone) shot(name string) {
 	folder := filepath.Join(p.t.results, "pictures")

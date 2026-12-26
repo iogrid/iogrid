@@ -19,6 +19,7 @@ import {
   pausesHere,
   lasts,
   minutePrice,
+  needsTokens,
   NO_TOKENS,
   pausePhone,
   removeApp,
@@ -84,7 +85,7 @@ export function PhoneCard({ workspace, phone, whole, credit, others, isNew, onCh
   // Whatever is added is there at the next opening, and a temporary phone has none.
   const lists = whole && phone.stays;
   const tokens = lasts(credit, platform, phone.cost);
-  const buys = !runs && (tokens?.none || credit?.frozen);
+  const buys = needsTokens(phone, credit);
   /** There are some, but they are held for something else. */
   const more = !credit?.frozen && !!tokens?.held;
   const keeping = credit && !credit.frozen && keepingCosts(phone, credit);
@@ -210,7 +211,7 @@ function Cost({ tokens, credit, phone: { platform, cost }, workspace, runs, othe
   // How long the tokens last stands once for all open phones: on the card of the only one, or above the list.
   const elsewhere = others && (runs || !tokens.none);
   const have = held
-    ? `You have ${formatGrid(credit.balance)}, and they are reserved for what runs now or has just ended. What is not used comes back when that is counted. Then you can open it.`
+    ? `You have ${formatGrid(credit.balance)} for phones, and they are reserved for what runs now or has just ended. What is not used comes back when that is counted. Then you can open it.`
     : enough(credit, platform, cost);
   return (
     <>

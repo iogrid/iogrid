@@ -54,7 +54,7 @@ func (d *demo) forAndroid() error {
 		d.kept.rest = android.AtRest
 	}
 	if d.whole != nil {
-		d.device.Buttons = []string{"back", "home"}
+		d.device.Buttons, d.device.Browser = []string{"back", "home"}, true
 		r.phone.Listed = d.whole.ids()
 	}
 	return nil

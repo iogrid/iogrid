@@ -383,14 +383,14 @@ describe("the tokens on a card", () => {
 
   it("shows the price, what there is, and how long that lasts", async () => {
     await show();
-    expect(cost()).toBe("0.5 GRID for each started minute, counted from the moment your phone is there. You have 100 GRID, enough for 200 minutes.");
+    expect(cost()).toBe("0.5 GRID for each started minute, counted from the moment your phone is there. You have 100 GRID for phones, enough for 200 minutes.");
     expect(buys()).toBeNull();
   });
 
   it("leads to buying while a little is left", async () => {
     all.credit = money(14.5);
     await show();
-    expect(cost()).toContain("You have 14.5 GRID, enough for 29 minutes.");
+    expect(cost()).toContain("You have 14.5 GRID for phones, enough for 29 minutes.");
     expect(buys()).toHaveAttribute("href", `/customer/billing?workspace=${WORKSPACE}`);
     expect(within(card()).getByRole("button", { name: "Open" })).toBeEnabled();
   });
@@ -400,7 +400,7 @@ describe("the tokens on a card", () => {
     await show();
     expect(within(card()).queryByRole("button", { name: "Open" })).toBeNull();
     expect(buys()).toHaveTextContent("Buy tokens to open it");
-    expect(cost()).toContain("You have no tokens left.");
+    expect(cost()).toContain("You have no tokens for phones left.");
   });
 
   it("does not promise minutes that are held for something else", async () => {
@@ -408,8 +408,8 @@ describe("the tokens on a card", () => {
     await show();
     expect(within(card()).queryByRole("button", { name: "Open" })).toBeNull();
     expect(within(card()).getByRole("link", { name: "Buy more tokens" })).toHaveAttribute("href", `/customer/billing?workspace=${WORKSPACE}`);
-    expect(cost()).toContain("You have 5 GRID, and they are reserved for what runs now or has just ended. What is not used comes back when that is counted.");
-    expect(cost()).not.toMatch(/enough for|no tokens left/);
+    expect(cost()).toContain("You have 5 GRID for phones, and they are reserved for what runs now or has just ended. What is not used comes back when that is counted.");
+    expect(cost()).not.toMatch(/enough for|no tokens for phones left/);
   });
 
   it("says once for all open phones how long the tokens last", async () => {
@@ -417,7 +417,7 @@ describe("the tokens on a card", () => {
     all.credit = money(6.5, 1);
     await show();
     expect(screen.getByText(/^Two phones are open/)).toHaveTextContent(
-      "Two phones are open: together 1 GRID a minute. You have 6.5 GRID, enough for 6 minutes. Buy tokens",
+      "Two phones are open: together 1 GRID a minute. You have 6.5 GRID for phones, enough for 6 minutes. Buy tokens",
     );
     expect(screen.getAllByText(/enough for/)).toHaveLength(1);
     expect(screen.getAllByRole("link", { name: "Buy tokens" })).toHaveLength(1);
@@ -432,7 +432,7 @@ describe("the tokens on a card", () => {
     all.phones = [phone({ state: "running", opening: running }), phone({ id: TWO, name: "Other" })];
     all.credit = money(10, 5);
     await show();
-    expect(cost()).toContain("You have 10 GRID, enough for 20 minutes.");
+    expect(cost()).toContain("You have 10 GRID for phones, enough for 20 minutes.");
     expect(within(card("Other")).getByText(/started minute/).textContent).toBe("0.5 GRID for each started minute, counted from the moment your phone is there.");
     expect(within(card("Other")).getByRole("button", { name: "Open" })).toBeEnabled();
     expect(screen.queryByText(/phones are open/)).toBeNull();
@@ -723,6 +723,51 @@ describe("the apps of a phone", () => {
     expect(its().queryByLabelText("File with the app")).toBeNull();
   });
 
+  describe("the line that one is there the next time", () => {
+    const line = () => its().queryByText("“Cinema” is added. It is there the next time you open the phone.");
+    const adds = async () => {
+      await show();
+      await press("Add an app", card("For Ada"));
+      await choose(new File(["an app"], "Cinema.apk"));
+      await press("Add it");
+      await (await upload()).answers(201, { ...SENT, artifact: "Cinema.apk" });
+      await waitFor(() => expect(line()).toBeVisible());
+    };
+    /** The page looks again. */
+    const looks = async (now: Partial<Phone>) => {
+      Object.assign(all.phones[0]!, now);
+      await act(async () => void window.dispatchEvent(new Event("focus")));
+    };
+    const over = (at: string) => ({ state: "paused", opening: undefined, last: { at, reason: "paused" } }) as const;
+
+    it("goes when he opens it", async () => {
+      await adds();
+      await looks({});
+      expect(line()).toBeVisible();
+      await looks({ state: "running", opening: running });
+      expect(line()).toBeNull();
+      await looks(over("2026-12-26T10:00:00Z"));
+      expect(line()).toBeNull();
+    });
+
+    it("goes when he has opened it and paused it before this page looks again", async () => {
+      await adds();
+      await looks(over("2026-12-26T10:00:00Z"));
+      expect(line()).toBeNull();
+    });
+
+    it("stays while the phone is open without it, and until he opens it again", async () => {
+      Object.assign(all.phones[0]!, { state: "running", opening: running });
+      await adds();
+      await looks({ state: "running", opening: { ...running } });
+      expect(line()).toBeVisible();
+      await looks(over("2026-12-26T10:00:00Z"));
+      expect(line()).toBeVisible();
+      await looks({ state: "running", opening: { ...running, number: running.number + 1 } });
+      expect(line()).toBeNull();
+    });
+  });
+
   it("get one that is here already, for this kind of phone, and not one that it has", async () => {
     const [here, other] = ["d".repeat(32), "e".repeat(32)];
     apps = [
@@ -850,9 +895,9 @@ describe("what the tokens are for", () => {
 
   it("is one sum for all open phones", () => {
     const open = [since(1), since(1), since(1)];
-    expect(together(open, money(100))).toEqual({ text: "Three phones are open: together 1.5 GRID a minute. You have 100 GRID, enough for 66 minutes.", little: false });
-    expect(together(open.slice(1), money(1))).toEqual({ text: "Two phones are open: together 1 GRID a minute. You have 1 GRID, enough for 1 minute.", little: true });
-    expect(together(open.slice(1), money(0.5))?.text).toBe("Two phones are open: together 1 GRID a minute. You have no tokens left.");
+    expect(together(open, money(100))).toEqual({ text: "Three phones are open: together 1.5 GRID a minute. You have 100 GRID for phones, enough for 66 minutes.", little: false });
+    expect(together(open.slice(1), money(1))).toEqual({ text: "Two phones are open: together 1 GRID a minute. You have 1 GRID for phones, enough for 1 minute.", little: true });
+    expect(together(open.slice(1), money(0.5))?.text).toBe("Two phones are open: together 1 GRID a minute. You have no tokens for phones left.");
     expect(together(open.slice(2), money(100))).toBeUndefined();
     expect(together(open, undefined)).toBeUndefined();
     expect(together(open, { ...money(100), prices_per_minute: {} })).toBeUndefined();

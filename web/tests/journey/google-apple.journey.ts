@@ -358,7 +358,10 @@ test.describe("the page for the keys", () => {
   /** What a page says to somebody for whom it is not there: the status and all of its words. */
   async function sees(page: Page, path = KEYS) {
     const answer = await page.goto(`${grid.webUrl}${path}`);
-    return [answer!.status(), await page.locator("body").innerText()];
+    const body = page.locator("body");
+    // The answer can be there before its words are.
+    await expect(body).toHaveText(/\S/, { useInnerText: true });
+    return [answer!.status(), await body.innerText()];
   }
   let none: Awaited<ReturnType<typeof sees>>;
 

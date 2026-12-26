@@ -158,7 +158,7 @@ test.describe("customer dashboard — first-login auto workspace (#232)", () => 
       page.getByRole("link", { name: /workloads/i }).first(),
     ).toBeVisible();
     await expect(
-      page.getByRole("link", { name: /billing/i }).first(),
+      page.getByTestId("customer-dashboard").getByRole("link", { name: /wallet/i }),
     ).toBeVisible();
   });
 });

@@ -104,6 +104,9 @@ func TestWholeIPhone(t *testing.T) {
 	if buttons, _ := first.hello["buttons"].([]any); !slices.Equal(buttons, []any{"home"}) {
 		t.Errorf("the buttons are %v", first.hello["buttons"])
 	}
+	if first.hello["browser"] != true {
+		t.Error("the page does not hear that this phone opens pages of the web")
+	}
 	first.has("screen: connect", "screen: whole", "screen: show")
 	if is := first.installed(); len(is) != 2 {
 		t.Errorf("the phone has %q", is)
@@ -501,7 +504,7 @@ func TestAwake(t *testing.T) {
 }
 
 // A link reaches each app of the owner that has declared it, and none that only a program of iOS takes. When both do, iOS chooses: all of
-// the phone is his.
+// the phone is his. So the address of a web page is for iOS, too.
 func TestWholeIPhoneLink(t *testing.T) {
 	service := newIPhones(t)
 	o := homeOn(t, service, zips(t, theShop, theFilms))
@@ -510,12 +513,20 @@ func TestWholeIPhoneLink(t *testing.T) {
 	must(t, os.WriteFile(filepath.Join(o.programOf(theShop), "Info.plist"), []byte("<plist><dict></dict></plist>"), 0o600))
 	o.send(linkMessage(1, "films://one?of=them"))
 	o.until("the second app has it", isLinked(1, wire.Opened))
-	for i, link := range []string{"shop-app://nobody", "maps://of-iOS", "https://example.org"} {
+	for i, link := range []string{"shop-app://nobody", "maps://of-iOS", "https://", "file:///etc/hosts", "x-apple.systempreferences:a"} {
 		o.send(linkMessage(i+2, link))
 		o.until("nobody gets it", isLinked(i+2, wire.NotOfThisApp))
 	}
-	if got := opened(o.calls()); !slices.Equal(got, []string{"films://one?of=them"}) {
+	const page = "https://example.org/a?secret=b&c=$(id)#d"
+	o.send(linkMessage(11, page))
+	o.until("the browser has it", isLinked(11, wire.Opened))
+	o.send(linkMessage(12, "HTTP://example.org"))
+	o.until("the browser has it, too", isLinked(12, wire.Opened))
+	if got := opened(o.calls()); !slices.Equal(got, []string{"films://one?of=them", page, "HTTP://example.org"}) {
 		t.Errorf("iOS got %q", got)
+	}
+	if strings.Contains(o.log.String(), "secret") {
+		t.Errorf("the log: %s", o.log.String())
 	}
 	o.ends(`{"last_save":1}`)
 }

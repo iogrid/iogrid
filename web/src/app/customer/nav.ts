@@ -7,5 +7,5 @@ export const CUSTOMER_NAV: NavItem[] = [
   { href: "/customer/vpn", label: "VPN" },
   { href: "/customer/workloads", label: "Workloads" },
   { href: "/customer/usage", label: "Usage" },
-  { href: "/customer/billing", label: "Billing" },
+  { href: "/customer/billing", label: "Wallet" },
 ];

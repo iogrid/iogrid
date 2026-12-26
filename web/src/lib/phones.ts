@@ -275,7 +275,8 @@ const STOPPED: Record<string, Words> = {
   moving: say("The machine of your phone gets an update.", "So your phone was closed. Please open it again: it comes up on another one."),
 };
 /** The file of an app is gone. The only one cannot be removed, and a phone that is no whole one now takes no other. */
-function missing({ apps, whole }: Partial<Phone> = {}): Words {
+function missing({ apps, whole, stays }: Partial<Phone> = {}): Words {
+  if (stays === false) return say("Its app is missing.", "We do not have its file any more, so your phone did not start. It cost you nothing. It was temporary and is gone: make a new phone with your app.", false);
   const only = apps?.length === 1;
   const next =
     whole === false
@@ -394,6 +395,7 @@ export function ownerOf(phone?: Phone): Voice {
     question: { ...OWNER.question, text: `It uses no tokens then. ${FOR_GOOD}` },
     ended: ({ reason }) => {
       const words = stopped(reason, phone);
+      if (reason === "app_gone") return words; // its app is not here either
       return isPause(words) ? GONE : say(words.title, wasTemporary("This phone"), false);
     },
     unknown: GONE,
@@ -495,6 +497,14 @@ export function lasts(
   return { price: price.toString(), minutes, none, held: none && balance >= price, little: !cost?.free && minutes < LITTLE };
 }
 
+/** He has to buy tokens before he can open this phone. One on its low price needs fewer than another, and one on his own Mac none. */
+export const needsTokens = ({ state, platform, cost }: Phone, credit: PhoneCredit | undefined): boolean =>
+  state !== "running" && (!!credit?.frozen || !!lasts(credit, platform, cost)?.none);
+
+/** He can open one of them with the tokens that he has. */
+export const opensOne = ({ phones, credit }: Phones): boolean =>
+  credit !== undefined && phones.some((p) => p.state !== "deleted" && !needsTokens(p, credit));
+
 interface Lasts {
   /** Of the next minute. */
   price: string;
@@ -508,7 +518,7 @@ interface Lasts {
 
 function has({ balance, frozen }: PhoneCredit, minutes: bigint, time: (n: bigint) => string = inMinutes): string {
   if (frozen) return "Your tokens cannot be used right now.";
-  return minutes > 0n ? `You have ${formatGrid(balance)}, enough for ${time(minutes)}.` : "You have no tokens left.";
+  return minutes > 0n ? `You have ${formatGrid(balance)} for phones, enough for ${time(minutes)}.` : "You have no tokens for phones left.";
 }
 
 /** What is there for a phone alone. */
