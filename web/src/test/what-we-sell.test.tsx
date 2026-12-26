@@ -23,7 +23,8 @@ import { GRID_PRICE, PRODUCTS, type Product } from "@/content/products";
  * blocking a customer, a category or a destination, cash, a day on which we pay,
  * or more for locking tokens up. Whoever names one of these says in the same place
  * that it is planned. Being paid in $GRID is there, on a test network: the sentence
- * says so, and a page that speaks of earning says that $GRID has no value.
+ * says so, and a page that speaks of earning or of a price in GRID says that it
+ * has no value.
  *
  * And no page says of what is there that it is still to come.
  */
@@ -104,7 +105,8 @@ const ON_A_TEST_NETWORK = /\btest network\b/i;
 const MORE_THAN_THAT =
   /[$€£]\s?\d|\b(?:cash|bank|dollars?|euros?|USDC?|EUR|daily|weekly|monthly|every)\b/i;
 
-/** Whoever speaks of earning says where, and what it is worth. */
+/** Whoever speaks of earning, or names a number of GRID, says where, and what it is worth. */
+const SO_MUCH_GRID = /\d \$?GRID\b/i;
 const EARNING = /\bearnings\b|\bearn(?:s|ed|ing)?\b(?! (?:the trust|trust|a per-destination ban))/i;
 const NO_VALUE = /\b(?:no|without) value\b/i;
 
@@ -274,10 +276,10 @@ function emptyPromises(body: Element): Finding[] {
   );
 }
 
-/** A page that speaks of earning without saying that $GRID has no value today. */
-function silentEarnings(bodies: Element[]): Finding[] {
+/** A page that speaks of earning or of a price in GRID without saying that GRID has no value today. */
+function silentAboutGrid(bodies: Element[]): Finding[] {
   const page = bodies.map(textOf).join(" ");
-  const said = EARNING.exec(page);
+  const said = EARNING.exec(page) ?? SO_MUCH_GRID.exec(page);
   return said && !(ON_A_TEST_NETWORK.test(page) && NO_VALUE.test(page))
     ? [{ text: said[0], why: "does not say that $GRID is on a test network, without value" }]
     : [];
@@ -407,7 +409,7 @@ async function render(file: string, route: string): Promise<Element[]> {
 function expectHonest(where: string, bodies: Element[]) {
   // The privacy policy names all that we may store, also for what is planned.
   const promises =
-    where === "/privacy" ? [] : [...bodies.flatMap(emptyPromises), ...silentEarnings(bodies)];
+    where === "/privacy" ? [] : [...bodies.flatMap(emptyPromises), ...silentAboutGrid(bodies)];
   expect(
     [...bodies.flatMap((b) => findings(b, where)), ...promises, ...bodies.flatMap(outdated)],
     where,
@@ -441,12 +443,13 @@ describe("work that cannot be ordered is not sold", () => {
     expectHonest(`/${name}`, markdown(fs.readFileSync(file, "utf8")));
   });
 
-  it("nor promised to a provider in the README", () => {
+  it("nor promised to a provider in the README, which has our price", () => {
     const readme = fs.readFileSync(path.resolve(SRC, "../../README.md"), "utf8");
     const lines = markdown(readme);
+    expect(readme).toContain(`by invitation, ${PRODUCTS.iosBuild.price}`);
     expect([
       ...lines.flatMap(emptyPromises),
-      ...silentEarnings(lines),
+      ...silentAboutGrid(lines),
       ...lines.flatMap(outdated),
     ]).toEqual([]);
   });
@@ -556,14 +559,19 @@ describe("the rules themselves", () => {
     expect(emptyPromises(parse(html))).toEqual([]);
   });
 
-  it("find a page that speaks of earning only", () => {
-    const earn = "<p>It shares bandwidth and earns $GRID.</p>";
-    expect(silentEarnings([parse(earn)])).not.toEqual([]);
-    expect(silentEarnings([parse(`${earn}<p>It is on a test network.</p>`)])).not.toEqual([]);
+  it.each([
+    "<p>It shares bandwidth and earns $GRID.</p>",
+    "<p>A build costs 0.5 GRID per started minute.</p>",
+  ])("find %s without the test network and its value", (earn) => {
+    expect(silentAboutGrid([parse(earn)])).not.toEqual([]);
+    expect(silentAboutGrid([parse(`${earn}<p>It is on a test network.</p>`)])).not.toEqual([]);
     expect(
-      silentEarnings([parse(`${earn}<p>It is on a test network and has no value.</p>`)]),
+      silentAboutGrid([parse(`${earn}<p>It is on a test network and has no value.</p>`)]),
     ).toEqual([]);
-    expect(silentEarnings([parse("<p>How we earn the trust.</p>")])).toEqual([]);
+  });
+
+  it("leave a page alone that speaks of trust only", () => {
+    expect(silentAboutGrid([parse("<p>How we earn the trust.</p>")])).toEqual([]);
   });
 
   it.each([
