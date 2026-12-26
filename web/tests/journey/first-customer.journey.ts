@@ -938,9 +938,9 @@ test("a customer connects his Ping wallet with a code, and only his own yes coun
   await expect(card.getByRole("img", { name: "QR code that opens Ping" })).toBeVisible();
   await forCustomers(page, ["[data-testid=wallet]"]);
   expect(await stranger.answers(link)).toBe(200);
-  await expect(card.getByRole("heading", { name: `Connect the wallet that ends in ${stranger.last}?` })).toBeVisible();
+  await expect(card.getByRole("heading", { name: `Connect the wallet that starts with ${stranger.address.slice(0, 4)} and ends in ${stranger.last}?` })).toBeVisible();
   expect(await his.answers(link)).toBe(409);
-  await card.getByRole("button", { name: "No" }).click();
+  await card.getByRole("button", { name: "No, this is not my wallet" }).click();
   await expect(card).toContainText("Nothing was connected.");
   await expect.poll(() => stranger.answers(link)).toBe(404);
 
@@ -948,18 +948,20 @@ test("a customer connects his Ping wallet with a code, and only his own yes coun
   link = await code();
   expect(await his.answers(link)).toBe(200);
   expect(await his.answers(link)).toBe(200);
-  const question = card.getByRole("heading", { name: `Connect the wallet that ends in ${his.last}?` });
+  const question = card.getByRole("heading", { name: `Connect the wallet that starts with ${his.address.slice(0, 4)} and ends in ${his.last}?` });
   await expect(question).toBeVisible();
   await page.reload();
   await expect(question).toBeVisible();
   await forCustomers(page, ["[data-testid=wallet]"]);
   expect(await wallets()).toHaveLength(0);
 
-  const before = grid.mail.mails.length;
   await card.getByRole("button", { name: "Yes" }).click();
   await expect(card).toContainText(`Your Ping wallet that ends in ${his.last} is connected.`);
   expect((await wallets()).map((w) => w.wallet)).toEqual([his.address]);
-  expect(await grid.link(WITH_PING, new RegExp(his.address), before)).toBe(his.address);
+  // billing-svc has no mail server here, so what it would send him stays where it wrote it.
+  const mails = await inside("billing", (sql) => sql`SELECT text FROM payout_wallet_mail WHERE address = ${WITH_PING}`);
+  expect(mails).toHaveLength(1);
+  expect(mails[0].text).toContain(his.address);
   await forCustomers(page, ["[data-testid=wallet]"]);
 
   await card.getByRole("button", { name: /^Disconnect/ }).click();

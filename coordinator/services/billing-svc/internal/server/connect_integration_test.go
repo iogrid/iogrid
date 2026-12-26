@@ -89,7 +89,7 @@ func TestAPingWalletIsConnected(t *testing.T) {
 	pub, key, _ = ed25519.GenerateKey(nil)
 	call(409, "ask_answered", "POST", proofs, proof(ask, "devnet"))
 
-	if now := call(200, "", "GET", one, nil); now.State != "proven" || now.EndsIn != first[len(first)-4:] || now.Link != "" {
+	if now := call(200, "", "GET", one, nil); now.State != "proven" || now.StartsWith != first[:4] || now.EndsIn != first[len(first)-4:] || now.Link != "" {
 		t.Errorf("%+v", now)
 	}
 	call(400, "bad_request", "POST", one, map[string]string{"mail_to": "Ada <ada@example.org>"})

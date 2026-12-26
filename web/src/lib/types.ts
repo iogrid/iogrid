@@ -291,7 +291,8 @@ export interface PingAsk {
   state: "waiting" | "proven" | "connected" | "too_old";
   /** What opens Ping, while it waits. */
   link?: string;
-  /** The last four characters of the wallet that has answered. */
+  /** The first four characters of the wallet that has answered, and the last four. */
+  starts_with?: string;
   ends_in?: string;
   good_until?: string;
 }
