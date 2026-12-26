@@ -1381,6 +1381,10 @@
     background: currentColor;
     border-radius: 5px;
   }
+  /* Without motion it is full and pale, so that it looks like no share. */
+  .pbar.moves i {
+    opacity: 0.35;
+  }
   details {
     border-top: 1px solid var(--line);
   }
@@ -2306,6 +2310,11 @@
     .btn[aria-busy="true"]::after {
       animation: turn 0.9s linear infinite;
     }
+    .pbar.moves i {
+      width: 30%;
+      opacity: 1;
+      animation: pass 1.8s ease-in-out infinite;
+    }
     .ringwrap circle.fill {
       animation: minute-ring 60s linear infinite;
     }
@@ -2360,6 +2369,15 @@
   }
   to {
     transform: scaleY(1);
+  }
+}
+
+@keyframes pass {
+  from {
+    translate: -100%;
+  }
+  to {
+    translate: 334%;
   }
 }
 

@@ -6,6 +6,7 @@ import { useSay } from "@/design";
 import { ApiError, browserApi } from "@/lib/api";
 import type { HomeMac } from "@/lib/home/answer";
 import { count } from "@/lib/home/macs";
+import { GOES_ON } from "@/lib/machine";
 import { signedOut } from "@/lib/signed-out";
 import type { Wallet } from "@/lib/wallet";
 
@@ -24,12 +25,29 @@ export const onMachine = {
   remove: (id: string) => browserApi().del(at(id)),
 };
 
+interface Pressed {
+  on: boolean;
+  at: string;
+}
+
+/**
+ * The machine hears of "Go on" with a heartbeat, and the next one has its new state. So long the old state
+ * may be that of the pause that has just ended.
+ */
+const HEARS_MS = 30_000;
+/** By then it has asked for work again, and says so. */
+const ASKS_MS = 8_000;
+
+/** Whether what was pressed here still counts, and not yet the answer. */
+const counts = (m: HomeMac, { on, at }: Pressed) =>
+  !!m.paused?.here !== on || (!on && !!m.paused?.unnamed && Date.now() - Date.parse(at) < HEARS_MS);
+
 /** A Mac as it will be when the server has heard of what was pressed. */
-function as(m: HomeMac, on: boolean, since: string): HomeMac {
-  const there = !!m.paused?.there;
+function as(m: HomeMac, { on, at: since }: Pressed): HomeMac {
+  const there = !!m.paused?.there && !m.paused.unnamed;
   if (on) return { ...m, state: "paused", paused: { here: true, at: since, there } };
   if (there) return { ...m, paused: { here: false, there } };
-  return { ...m, state: "starts", paused: undefined, why: "In a moment it takes work again." };
+  return { ...m, state: "starts", paused: undefined, why: GOES_ON };
 }
 
 export interface Pauses {
@@ -47,14 +65,14 @@ export interface Pauses {
  */
 export function usePauses({ macs, again }: Pick<Wallet, "macs" | "again">): Pauses {
   const say = useSay();
-  const [pressed, setPressed] = React.useState<Record<string, { on: boolean; at: string }>>({});
+  const [pressed, setPressed] = React.useState<Record<string, Pressed>>({});
   const [busy, setBusy] = React.useState<string[]>([]);
 
   // The answer has it now: from then on it counts, and not what was pressed here.
   React.useEffect(() => {
     if (!macs) return;
     setPressed((was) => {
-      const open = Object.entries(was).filter(([id, { on }]) => macs.some((m) => m.id === id && !!m.paused?.here !== on));
+      const open = Object.entries(was).filter(([id, now]) => macs.some((m) => m.id === id && counts(m, now)));
       return open.length === Object.keys(was).length ? was : Object.fromEntries(open);
     });
   }, [macs]);
@@ -78,10 +96,11 @@ export function usePauses({ macs, again }: Pick<Wallet, "macs" | "again">): Paus
           : `${name} ${which.length === 1 ? "goes" : "go"} on.`,
     );
     again();
+    if (!on && failed.length < ids.length) setTimeout(again, ASKS_MS);
   };
 
   return {
-    macs: macs?.map((m) => (pressed[m.id] && pressed[m.id]!.on !== !!m.paused?.here ? as(m, pressed[m.id]!.on, pressed[m.id]!.at) : m)) ?? null,
+    macs: macs?.map((m) => (pressed[m.id] && counts(m, pressed[m.id]!) ? as(m, pressed[m.id]!) : m)) ?? null,
     busy,
     press: (which, on) => void press(which, on),
   };

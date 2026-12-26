@@ -2,6 +2,8 @@
  * My Macs: what each does now and why, what it earned, and what its owner can do with it from any device. The
  * answers are those of today's services, put together as the server of the website does it.
  */
+import fs from "node:fs";
+import path from "node:path";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -11,7 +13,7 @@ import { Macs } from "@/components/macs/macs";
 import { ownerTermsVersion } from "@/content/owner-terms";
 import * as api from "@/lib/api";
 import { ApiError, type ApiClient } from "@/lib/api";
-import { machineName, PAUSED_HERE, UPDATES } from "@/lib/machine";
+import { CHANGES, machineName, PAUSED_HERE, UPDATES } from "@/lib/machine";
 import type { EarningBuild, MachineProgram, ProviderRef } from "@/lib/types";
 import { withHome } from "./home-answer";
 import { settles } from "./settles";
@@ -47,6 +49,8 @@ const mac = (more: Partial<ProviderRef> = {}): ProviderRef => ({
   buildCheck: { checked: true },
   ...more,
 });
+/** So a Mac begins that has nothing ready yet (without_image in tart.rs). */
+const FIRST = "preparing: this Mac has no image yet: ";
 const small = { hostInfo: { ...mac().hostInfo, totalMemoryMib: "8192" }, capabilities: {} };
 const program = (more: Partial<MachineProgram> = {}): MachineProgram => ({
   version: "0.1.7", platform: "macos", state: "current", customers: 0, can: true, always: false, refused: false, ...more,
@@ -175,8 +179,19 @@ describe("one Mac", () => {
 describe("what a Mac says of itself", () => {
   const linux = { hostInfo: { platform: "PLATFORM_LINUX" }, capabilities: { supportedWorkloadTypes: ["WORKLOAD_TYPE_BANDWIDTH"] } };
   it.each<[string, Partial<ProviderRef>, object | undefined, string, RegExp]>([
-    ["getting ready", {}, { cannot_build: "preparing: this Mac has no image yet: fetching macOS, 34 %" }, "Mac mini is getting ready.",
-      /an hour or more\. Leave it switched on and awake\..*Now: fetching macOS, 34 %.*Connected.*It gets ready.*ioGrid looks at it/],
+    ["getting ready", { buildCheck: {} }, { cannot_build: `${FIRST}fetching the image for Xcode 26.6 (34%)` }, "Mac mini is getting ready.",
+      /an hour or more\. Leave it switched on and awake\..*Now: It loads macOS and Xcode, 34 %.*Connected, done.*It gets ready.*ioGrid looks at it, a day at most.*It earns/],
+    ["getting ready when we have looked at it", {}, { cannot_build: `${FIRST}the image: Preparing to unpack .../124-default-jre_2%3a1.21-76_arm64.deb ...` },
+      "Mac mini is getting ready.", /Now: It is setting itself up\s*Connected, done\s*ioGrid has looked at it, done\s*It gets ready\s*It earns/],
+    ["getting ready for Android alone", { capabilities: { supportedWorkloadTypes: ["WORKLOAD_TYPE_IOS_BUILD"], androidBuildEnabled: true } },
+      { cannot_build: `${FIRST}making the image for Android` }, "Mac mini is getting ready.", /That takes ten minutes or more\..*Now: It sets up Android/],
+    ["getting Android ready beside the iPhone, before the machine of its image starts", {}, { cannot_build: "", cannot_fetch: "fetching the base with Debian (12%)" },
+      "Mac mini is ready.", /It starts by itself\. Android is being made ready\./],
+    ["getting Android ready beside the iPhone", {}, { cannot_build: "preparing: the image: Android from its open sources" }, "Mac mini sets up more.",
+      /What it could do before is ready\. Nothing new comes to it until this is done, in ten minutes or more\..*Now: It loads Android/],
+    ["trying again", {}, { cannot_build: "this Mac has no image yet: the packages of Debian failed: E: Unable to fetch some archives; the next try is at 09:12" },
+      "Mac mini cannot work right now.", /Something went wrong while it got ready\. It tries again at 09:12, by its own clock\./],
+    ["too old for new work", {}, { cannot_build: "preparing: it needs version 0.1.8 of ioGrid's program first" }, "Mac mini needs its new version.", /until it has version 0\.1\.8/],
     ["with too little room", {}, { cannot_build: "too little space: 49 GB free, 123 GB needed" }, "Mac mini has too little room.", /49 GB are free, and it needs 123/],
     ["with room for Android alone", {}, { cannot_build: "", cannot_fetch: "too little space: 49 GB free, 123 GB needed" }, "Mac mini is ready.", /The iPhone has no room yet\..*make 74 GB free/],
     ["with a fault of its own", {}, { cannot_build: "the disk is read-only" }, "Mac mini cannot work right now.", /It says: the disk is read-only\. It tries again by itself/],
@@ -186,6 +201,7 @@ describe("what a Mac says of itself", () => {
     ["with everything off", { capabilities: {} }, undefined, "Mac mini is switched off.", /Only you can switch that on, at the Mac itself/],
     ["changing over", {}, { cannot_build: "", renews: true }, "Mac mini is changing over.", /The last work there goes to its end/],
     ["taking a new version", {}, { cannot_build: UPDATES }, "Mac mini is changing over.", /Then it takes its new version/],
+    ["taking over a new choice", {}, { cannot_build: CHANGES }, "Mac mini is changing over.", /with what you have chosen/],
     ["no Mac", linux, undefined, "Mac mini is connected.", /need a Mac with an Apple chip, and this computer is none.*This computer/],
   ])("%s", async (_, more, says, words, text) => {
     providers = [mac(more)];
@@ -193,6 +209,18 @@ describe("what a Mac says of itself", () => {
     await open();
     expect(headline()).toBe(words);
     expect(page()).toHaveTextContent(text);
+    expect(document.body).not.toHaveTextContent(/arm64|Unable to fetch|the image/);
+  });
+
+  it("shows a share only where it is known, and else a bar that moves", async () => {
+    const bar = () => screen.getByRole("progressbar", { name: "Mac mini gets ready, this step" });
+    macs = { [MAC]: { cannot_build: `${FIRST}fetching the image for Xcode 26.6 (34%)`, hears: true } };
+    await open();
+    expect(bar()).toHaveAttribute("aria-valuenow", "34");
+    macs = { [MAC]: { cannot_build: `${FIRST}the image: Unpacking libc6 (2%3a1.21) ...`, hears: true } };
+    await passes(20_000);
+    expect(bar()).not.toHaveAttribute("aria-valuenow");
+    expect(bar()).toHaveClass("moves");
   });
 
   it("a small one hears one friendly sentence, and nothing that sounds as if it was for nothing", async () => {
@@ -238,10 +266,13 @@ describe("a pause", () => {
   });
 
   // On only at the Mac, off from any device.
-  it.each([["by the words of the program", "you have paused this machine", {}], ["by its state", "", { [MAC]: { usage: {} } }]])(
+  it.each<[string, Record<string, object>, Record<string, object>]>([
+    ["by the words of the program", { [MAC]: { cannot_build: "you have paused this machine", hears: true } }, {}],
+    ["by its state, where it does not ask for work", {}, { [MAC]: { usage: {} } }],
+  ])(
     "that was made at the Mac itself ends only there: %s",
     async (_, says, state) => {
-      macs = { [MAC]: { cannot_build: says, hears: true } };
+      macs = says;
       states = state;
       await open();
       expect(headline()).toBe("Mac mini is paused.");
@@ -269,6 +300,135 @@ describe("a pause", () => {
   });
 });
 
+/** What the program of this repository sends and says for a reason, read from its code. */
+function ofProgram(reason: "ManuallyPaused" | "OperationsPause") {
+  const read = (file: string) => fs.readFileSync(path.resolve(__dirname, "../../../daemon/crates", file), "utf8");
+  const word = new RegExp(`PauseReason::${reason} => "(\\w+)"`).exec(read("scheduler/src/lib.rs"))![1]!;
+  const value = new RegExp(`"paused_${word}" => S::(\\w+)`).exec(read("transport/src/convert.rs"))?.[1] ?? "Unspecified";
+  const says = new RegExp(`PauseReason::${reason}\\) => (?:\\{\\s*)?Some\\("([^"]+)"`).exec(read("core/src/lib.rs"))![1]!;
+  return { state: `SCHEDULER_STATE_${value.replace(/(?<=[a-z])(?=[A-Z])/g, "_").toUpperCase()}`, says };
+}
+const UNSPECIFIED = "SCHEDULER_STATE_UNSPECIFIED";
+
+// The order in which it comes from a real Mac: the page, the heartbeat, the question for work.
+describe.each([
+  ["0.1.6 and 0.1.7", { here: UNSPECIFIED, there: UNSPECIFIED }],
+  ["the program of this repository", { here: ofProgram("OperationsPause").state, there: ofProgram("ManuallyPaused").state }],
+])("a pause as %s sends it", (_, sends) => {
+  const AT_THE_MACHINE = /paused at the|iogridd resume/;
+  // An answer leaves out a value of 0.
+  const beats = (state: string) => (states = { [MAC]: { usage: {}, ...(state !== UNSPECIFIED && { state }) } });
+  const asks = (cannot_build: string) => (macs = { [MAC]: { cannot_build, hears: true } });
+  const pausedHere = (at?: string) => (programs = { [MAC]: program({ paused_at: at }) });
+  const isPausedHere = () => {
+    expect(headline()).toBe("Mac mini is paused.");
+    expect(page()).toHaveTextContent(/You paused it at \S+( [AP]M)?\. It takes no work until you say so\./);
+    expect(document.body).not.toHaveTextContent(AT_THE_MACHINE);
+    expect(button("Go on Mac mini")).toBeEnabled();
+  };
+  const goesOn = () => {
+    expect(headline()).toBe("Mac mini is connected.");
+    expect(page()).toHaveTextContent("It goes on in a few seconds.");
+    expect(document.body).not.toHaveTextContent(AT_THE_MACHINE);
+    expect(button("Pause Mac mini")).toBeEnabled();
+  };
+
+  it.each([
+    ["in the words of workloads-svc", PAUSED_HERE],
+    ["in its own words", ofProgram("OperationsPause").says],
+  ])("of the website is the website's from the press to the next work, %s", async (_, words) => {
+    pausedHere();
+    beats("SCHEDULER_STATE_ACTIVE");
+    await open();
+    post.mockImplementation(async (_, { on }) => pausedHere(on ? new Date().toISOString() : undefined));
+    await press("Pause Mac mini");
+    isPausedHere();
+    beats(sends.here);
+    await passes(20_000);
+    isPausedHere();
+    asks(words);
+    await passes(20_000);
+    isPausedHere();
+    await open(); // on another device
+    isPausedHere();
+
+    await press("Go on Mac mini");
+    goesOn();
+    await passes(20_000);
+    goesOn();
+    await open();
+    goesOn();
+    beats("SCHEDULER_STATE_ACTIVE");
+    asks("");
+    await passes(20_000);
+    expect(headline()).toBe("Mac mini is ready.");
+  });
+
+  it("is seen to be over soon after the press", async () => {
+    pausedHere(new Date().toISOString());
+    beats(sends.here);
+    asks(PAUSED_HERE);
+    await open();
+    post.mockImplementation(async () => pausedHere());
+    await press("Go on Mac mini");
+    beats("SCHEDULER_STATE_ACTIVE");
+    asks("");
+    await passes(8_000);
+    expect(headline()).toBe("Mac mini is ready.");
+  });
+
+  it("keeps its button when the website did not end it", async () => {
+    pausedHere(new Date().toISOString());
+    beats(sends.here);
+    asks(PAUSED_HERE);
+    await open();
+    post.mockRejectedValueOnce(new ApiError(503, "unavailable", ""));
+    await press("Go on Mac mini");
+    isPausedHere();
+  });
+
+  it("at the Mac itself is said to be that, also below one of the website", async () => {
+    pausedHere();
+    beats(sends.there);
+    asks(ofProgram("ManuallyPaused").says);
+    await open();
+    expect(page()).toHaveTextContent("It was paused at the Mac itself. It goes on only there");
+    expect(screen.queryByRole("button", { name: /Pause|Go on/ })).toBeNull();
+    // It was paused on the website too, and that one has ended.
+    pausedHere(new Date().toISOString());
+    beats(sends.here);
+    asks(PAUSED_HERE);
+    await open();
+    post.mockImplementation(async () => pausedHere());
+    await press("Go on Mac mini");
+    beats(sends.there);
+    asks(ofProgram("ManuallyPaused").says);
+    await passes(20_000);
+    expect(headline()).toBe("Mac mini is paused.");
+    expect(page()).toHaveTextContent("It was paused at the Mac itself. It goes on only there");
+  });
+
+  it("of a computer that never asks for work ends without a word of the other one", async () => {
+    providers = [mac({ hostInfo: { platform: "PLATFORM_LINUX", daemonVersion: "0.1.7" }, capabilities: { supportedWorkloadTypes: ["WORKLOAD_TYPE_BANDWIDTH"] } })];
+    macs = {};
+    pausedHere(new Date().toISOString());
+    beats(sends.here);
+    await open();
+    isPausedHere();
+    post.mockImplementation(async () => pausedHere());
+    await press("Go on Mac mini");
+    await passes(8_000);
+    expect(headline()).not.toBe("Mac mini is paused.");
+    expect(document.body).not.toHaveTextContent(AT_THE_MACHINE);
+    beats("SCHEDULER_STATE_ACTIVE");
+    await passes(40_000);
+    expect(headline()).toBe("Mac mini is connected.");
+    beats(sends.there);
+    await passes(20_000);
+    expect(page()).toHaveTextContent("It was paused at the computer itself.");
+  });
+});
+
 describe("what it may do", () => {
   const box = () => screen.getByTestId("may");
   const does = (iphone: boolean, android: boolean) => ({ supportedWorkloadTypes: ["WORKLOAD_TYPE_IOS_BUILD"], iosBuildEnabled: iphone, androidBuildEnabled: android });
@@ -290,6 +450,7 @@ describe("what it may do", () => {
     expect(screen.getByRole("switch", { name: "iPhones and builds" })).toBeDisabled();
     expect(box()).toHaveTextContent("Goes off when the last one on it has ended.");
     expect(screen.getByRole("switch", { name: "Android phones and builds" })).toBeChecked();
+    expect(screen.getByRole("heading", { name: "What it may do" })).toHaveFocus();
 
     providers = [mac({ capabilities: does(false, true) })];
     await passes(20_000);
@@ -348,7 +509,7 @@ describe("our look at it", () => {
 
   it("can be asked for while it still gets ready", async () => {
     providers = [mac({ buildCheck: {} })];
-    macs = { [MAC]: { cannot_build: "preparing: 40 of 80 GB", hears: true } };
+    macs = { [MAC]: { cannot_build: `${FIRST}it begins to get one`, hears: true } };
     await open();
     expect(headline()).toBe("Mac mini is getting ready.");
     expect(button(/^Ask us to look/)).toBeEnabled();
