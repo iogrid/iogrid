@@ -30,6 +30,14 @@ func (r *robot) follow(ctx context.Context, link string) string {
 			return wire.Failed
 		}
 	}
+	if r.whole != nil { // before he has opened his screen lock Android says of every app that it has no such link
+		if shut, err := r.phone.Shut(ctx); shut || err != nil {
+			if err != nil && ctx.Err() == nil {
+				r.log("%v", err)
+			}
+			return wire.Failed
+		}
+	}
 	for _, app := range r.linkApps() {
 		err := r.phone.View(ctx, app, link)
 		if errors.Is(err, android.ErrNoActivity) {

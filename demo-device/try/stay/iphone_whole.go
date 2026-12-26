@@ -101,7 +101,6 @@ func (p *iPhone) inView() (all []string) {
 			all = append(all, app)
 		}
 	}
-	p.shot("the-first-page")
 	return all
 }
 

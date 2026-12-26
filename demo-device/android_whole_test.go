@@ -201,7 +201,7 @@ func TestIconsOfHis(t *testing.T) {
 	if is := first.phone.Asks("icon list"); is != shop+film+note {
 		t.Errorf("the icons are\n%s", is)
 	}
-	first.phone.Has("docker exec iogrid-phone /system/bin/sh -c export PATH=/system/bin; sqlite3 -cmd '.timeout 5000' ", "adb shell am start -W -n '"+launcher+"'")
+	first.phone.Has("docker exec iogrid-phone /system/bin/sh -c export PATH=/system/bin; while read -r what name value; do [ \"$what\" = export ] && export \"$name=$value\"; done < /init.environ.rc; sqlite3 -cmd '.timeout 5000' ", "adb shell am start -W -n '"+launcher+"'")
 	// He has one app without an icon, and another one where he likes it.
 	first.phone.Say("icon list", "org.example.films/.Main 0 3 2\n"+shop)
 	first.ends(`{"last_save":1}`)
@@ -219,7 +219,7 @@ func TestIconsOfHis(t *testing.T) {
 		t.Errorf("the icons are\n%s", is)
 	}
 	third.ends(`{"last_save":1}`)
-	// Locked for a while, and whole again: what has an icon gets no second one.
+	// Locked for a while, and whole again: what has an icon gets no second one, and what he has taken away does not come back.
 	opens(t, service, theApp).opened().ends(`{"last_save":1}`)
 	fourth := home(t, service, apps(theApp, later, another))
 	if is := fourth.phone.Asks("icon list"); is != want {
@@ -254,14 +254,81 @@ func TestManyIcons(t *testing.T) {
 	o.ends(`{"last_save":1}`)
 }
 
+// He has removed an app on the phone, and it is on the list still, or again: it is a new one, with an icon.
+func TestIconOfAnAppThatComesBack(t *testing.T) {
+	service := newPhones(t)
+	first := home(t, service, apps(theApp, films))
+	first.phone.Say("apps", "com.example.shop")
+	first.phone.Say("icon list", "com.example.shop/.Main 0 0 1\n")
+	first.ends(`{"last_save":1,"apps":{"org.example.films":"removed"}}`)
+	second := home(t, service, apps(theApp, films))
+	if is := second.phone.Asks("icon list"); is != "com.example.shop/.Main 0 0 1\norg.example.films/.Main 0 1 1\n" {
+		t.Errorf("the icons are\n%s", is)
+	}
+	second.ends(`{"last_save":1}`)
+}
+
+// An icon can be there although nobody has noted it: the launcher did not begin anew after it, for one.
+func TestIconThatIsThere(t *testing.T) {
+	service := newPhones(t)
+	first := home(t, service, apps(theApp), func(p *madeup.Phone) { p.Say("icon list", "broken") })
+	const his = "com.example.shop/.Main 0 2 2\n"
+	first.phone.Say("icon list", his)
+	first.ends(`{"last_save":1}`)
+	second := home(t, service, apps(theApp))
+	if is := second.phone.Asks("icon list"); is != his {
+		t.Errorf("the icons are\n%s", is)
+	}
+	second.ends(`{"last_save":1}`)
+}
+
+// Its owner has set a screen lock. His phone opens at that lock, with all that it had, and he opens it with his numbers.
+func TestScreenLock(t *testing.T) {
+	service := newPhones(t)
+	first := home(t, service, apps(theApp))
+	first.phone.Say("lock", "1234")
+	first.phone.Say("lock is open", "yes")
+	first.ends(`{"last_save":1}`)
+	second := home(t, service, apps(theApp, films))
+	if !strings.Contains(second.log.String(), "its owner has set a screen lock") || has(second.phone, "am start") {
+		t.Error("the program tries to get past the lock")
+	}
+	if is := second.phone.Asks("apps"); is != "com.example.shop org.example.films" {
+		t.Errorf("the phone has %q", is)
+	}
+	second.send(linkMessage(1, badLink))
+	second.until("a link has to wait for him", isLinked(1, wire.Failed))
+	if asked := views(second.phone); len(asked) > 0 {
+		t.Errorf("Android was asked for %q", asked)
+	}
+	second.ends(`{"last_save":1}`) // he has not opened it at all
+	if said := second.log.String(); strings.Contains(said, "may not be in this save") {
+		t.Error("nothing of his has begun, so nothing is missing in the save")
+	}
+	third := home(t, service, apps(theApp, films))
+	third.phone.Say("lock is open", "yes")
+	third.send(`{"t":"button","name":"home"}`)
+	third.ends(`{"last_save":1}`)
+	if !strings.Contains(third.log.String(), "the app has stopped") {
+		t.Error("his apps are not told to write what they have")
+	}
+}
+
 // Without icons his apps are in the list of all apps, so nothing else changes.
 func TestNoListOfIcons(t *testing.T) {
-	o := home(t, newPhones(t), apps(theApp), func(p *madeup.Phone) { p.Say("icon list", "broken") })
+	service := newPhones(t)
+	o := home(t, service, apps(theApp), func(p *madeup.Phone) { p.Say("icon list", "broken") })
 	if !strings.Contains(o.log.String(), "his apps are not on the home screen: the launcher has no list of its icons") {
 		t.Error("the log does not say so")
 	}
 	o.phone.Say("icon list", "")
 	o.ends(`{"last_save":1}`)
+	// The next time it is tried again, although the app is no new one any more.
+	next := home(t, service, apps(theApp))
+	if is := next.phone.Asks("icon list"); is != "com.example.shop/.Main 0 0 1\n" {
+		t.Errorf("the icons are\n%s", is)
+	}
+	next.ends(`{"last_save":1}`)
 }
 
 // What is refused only after it was put in is not in the phone, nor in its data. One that was there before stays, with what it had.

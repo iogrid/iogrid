@@ -62,8 +62,8 @@ type Phone struct {
 	// Listed are the names of the apps that the phone of an owner shall have. They go with its data.
 	Listed []string
 
-	// WasLocked: until now this phone was locked to one app. Whole says it.
-	WasLocked bool
+	// Placed are those of them that have got their icon. That goes with the data, too.
+	Placed []string
 
 	home    string // the home screen that is in front when no app is
 	address string // of the container

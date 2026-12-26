@@ -85,7 +85,6 @@ func (g *green) inView() (all []string) {
 	if another.MatchString(said) {
 		all = append(all, second)
 	}
-	g.shot("the-home-screen")
 	return all
 }
 
@@ -178,8 +177,22 @@ func opensSetting(t *trial, what, order string) {
 	_, _ = adb("shell", "input keyevent HOME")
 }
 
+// unlocks opens the lock at which his phone begins.
+func (g *green) unlocks(picture string, opens func(*visit)) func(*visit) {
+	state := func() string { said, _ := adb("shell", "am get-started-user-state 0"); return strings.TrimSpace(said) }
+	return func(v *visit) {
+		v.swipes(0.5, 0.8, 0.2)
+		time.Sleep(2 * time.Second)
+		g.shot(picture)
+		shut := state()
+		opens(v)
+		open := soon(20*time.Second, func() bool { return state() == "RUNNING_UNLOCKED" && g.atHome() })
+		g.t.verdict(shut == "RUNNING_LOCKED" && open, "his phone opens at the lock (%s), and he opens it (%s)", shut, state())
+	}
+}
+
 func (g *green) switches() []oneSwitch {
-	const pin = "1234"
+	const pin, letters = "1234", "Walk4me"
 	shell := func(order string) func(*trial) error {
 		return func(*trial) error { _, err := adb("shell", order); return err }
 	}
@@ -195,11 +208,19 @@ func (g *green) switches() []oneSwitch {
 			return err
 		}, is: is("cmd connectivity airplane-mode; settings get global airplane_mode_on")},
 		{what: "he switches \"USB debugging\" off", does: shell("settings put global adb_enabled 0"), is: is("settings get global adb_enabled")},
-		{what: "he sets a screen lock", does: shell("locksettings set-pin " + pin), is: func() string {
-			g.shot("with-a-screen-lock")
-			said, err := inRoot("dumpsys window | grep -E 'mCurrentFocus|isKeyguardShowing' ; locksettings clear --old " + pin)
-			return fmt.Sprintf("%.300q %v", said, err)
-		}},
+		{what: "he sets a screen lock with numbers", does: shell("locksettings set-pin " + pin), first: g.unlocks("with-a-screen-lock", func(v *visit) {
+			for _, at := range [][2]float64{{0.22, 0.349}, {0.5, 0.349}, {0.78, 0.349}, {0.22, 0.494}, {0.78, 0.783}} { // 1 2 3 4 and the arrow, measured on a picture
+				v.press(at[0], at[1])
+				time.Sleep(300 * time.Millisecond)
+			}
+		}), is: is("locksettings clear --old " + pin)},
+		{what: "he sets a screen lock with letters, and types them on his computer", does: shell("locksettings set-password " + letters),
+			first: g.unlocks("with-letters", func(v *visit) {
+				v.send(fmt.Sprintf(`{"t":"text","text":%q}`, letters))
+				time.Sleep(time.Second)
+				g.shot("the-letters-are-typed")
+				v.send(`{"t":"key","key":"enter"}`)
+			}), is: is("locksettings clear --old " + letters)},
 		{what: "he erases all data", last: true, does: func(*trial) error {
 			_, err := inRoot("am broadcast -a android.intent.action.FACTORY_RESET -p android --receiver-foreground")
 			return err

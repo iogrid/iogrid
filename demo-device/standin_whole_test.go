@@ -73,10 +73,19 @@ func iconsBy(args []string) error {
 	return os.WriteFile(file, raw, 0o600)
 }
 
-// icons is the home screen: what has no place in the list comes onto the second page, behind what iOS has there itself.
+// icons is the home screen: what has no place in the list comes onto the second page, behind what iOS has there itself. While iOS is on, an app
+// that is not in the phone has no icon, and gets the place that it has in the list when it comes.
 func (d device) icons(raw []byte) map[string]any {
 	var list map[string]any
 	_ = json.Unmarshal(raw, &list)
+	if there := d.installed(); d.isOn() {
+		for i, page := range list["iconLists"].([]any) {
+			list["iconLists"].([]any)[i] = slices.DeleteFunc(page.([]any), func(icon any) bool {
+				app, is := icon.(string)
+				return is && !strings.HasPrefix(app, "com.apple.") && !slices.Contains(there, app)
+			})
+		}
+	}
 	second := []any{"com.apple.Fitness", map[string]any{"displayName": "Utilities"}, "com.apple.Preview"}
 	for _, id := range d.installed() {
 		if !strings.Contains(string(raw), `"`+id+`"`) {
