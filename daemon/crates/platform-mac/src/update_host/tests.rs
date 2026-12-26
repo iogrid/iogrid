@@ -51,6 +51,9 @@ case "$name $1" in
         sed -n 's/^#says \(..*\)/\1/p' "$root/usr/local/iogrid/iogridd" >"$root/answer" ;; esac ;;
   "sh "*) exec /bin/sh "$@" ;;
   "stat -f") echo 501 ;;
+  "df -Pk")
+    echo "Filesystem 1024-blocks Used Available Capacity Mounted on"
+    echo "/dev/disk3s5 482797652 300000000 $(cat "$root/free" 2>/dev/null || echo 90000000) 77% /System/Volumes/Data" ;;
   "pgrep "*) exit 1 ;;
 esac
 "##;
@@ -88,6 +91,7 @@ impl Test {
             "usr/bin/ditto",
             "usr/bin/dscl",
             "usr/bin/stat",
+            "bin/df",
             "bin/launchctl",
             "bin/sh",
         ] {
@@ -189,7 +193,7 @@ impl Test {
 
     /// What iogridd wants, and what root says at the end.
     fn wish(&self, wish: &str) -> Option<Said> {
-        self.put("private/var/iogrid/update-wanted", wish);
+        self.put("private/var/iogrid/update-wanted", &format!("{wish}\n"));
         self.host().run();
         self.said()
     }
@@ -533,6 +537,42 @@ fn a_power_cut_after_the_swap_leaves_the_new_one_to_prove_itself() {
 }
 
 #[test]
+fn nothing_begins_on_a_full_disk() {
+    let test = Test::new();
+    test.release_well("0.1.8");
+    test.put("free", "400000");
+    let why = "not enough room on the disk: 1000 MB are needed, and 400 MB are free";
+    assert_eq!(test.step("fetch 0.1.8"), (Step::Later, why.into()));
+    assert!(!test.read("calls").contains("curl -fsSL"));
+    test.put("free", "2000000");
+    assert_eq!(test.step("fetch 0.1.8").0, Step::Ready);
+    // It has become full while customers were here.
+    test.put("free", "400000");
+    assert_eq!(test.step("install 0.1.8"), (Step::Later, why.into()));
+    assert!(!test.read("calls").contains("bootout"));
+    test.is_as_before();
+}
+
+/// The way back writes nothing that needs room: ditto is what copies.
+#[test]
+fn going_back_needs_no_room() {
+    let test = Test::new();
+    test.release("0.1.8", "0.1.8", "", &ours());
+    test.wish("fetch 0.1.8");
+    assert_eq!(test.step("install 0.1.8").0, Step::Failed);
+    let calls = test.read("calls");
+    let (before, after) = calls.split_once("sh ").unwrap();
+    assert!(
+        before.contains("ditto ") && !after.contains("ditto "),
+        "{after}"
+    );
+    test.is_as_before();
+    // Nothing of the saved copy is left to share the file with.
+    let program = test.path("usr/local/iogrid/iogridd").metadata().unwrap();
+    assert!(std::os::unix::fs::MetadataExt::nlink(&program) >= 1);
+}
+
+#[test]
 fn a_line_that_breaks_costs_only_what_is_missing() {
     let test = Test::new();
     test.release_well("0.1.8");
@@ -574,10 +614,14 @@ fn root_takes_two_words_from_a_plain_file() {
     ] {
         assert_eq!(test.wish(text), None, "{text}");
     }
-    // Not the file of somebody else, and nothing that never ends.
+    // The disk became full in the middle of 0.1.81.
     let file = test.path("private/var/iogrid/update-wanted");
+    fs::write(&file, "fetch 0.1.8").unwrap();
+    test.host().run();
+    assert_eq!(test.said(), None);
+    // Not the file of somebody else, and nothing that never ends.
     fs::remove_file(&file).unwrap();
-    test.put("secret", "fetch 0.1.8");
+    test.put("secret", "fetch 0.1.8\n");
     symlink(test.path("secret"), &file).unwrap();
     test.host().run();
     assert_eq!(test.said(), None);

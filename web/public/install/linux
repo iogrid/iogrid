@@ -1795,7 +1795,11 @@ as_owner_of() {
         *) as_root "$@" ;;
     esac
 }
-write_file() { as_owner_of "$1" tee "$1" >/dev/null; }
+# Beside it first: a full disk or a power cut leaves the one that was there.
+# shellcheck disable=SC2016 # expanded by the shell that writes
+write_file() {
+    as_owner_of "$1" sh -c 'cat >"$1.new" && mv -f "$1.new" "$1" || { rm -f "$1.new"; exit 1; }' - "$1"
+}
 remove_file() { [ ! -f "$1" ] || as_owner_of "$1" rm -f "$1"; }
 
 # ---------------------------------------------------------------------------
