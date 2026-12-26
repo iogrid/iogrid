@@ -17,8 +17,8 @@ For Android the order is nearly the same: [Build an Android app, and install it 
 
 ## The API key
 
-iOS builds cannot be ordered yet. Only our own projects have a key for them: the operator
-adds it to the settings of build-gateway. A key made on the website, also the one that
+iOS builds can be ordered by invitation. You get the key for them from us: the operator adds
+it to the settings of build-gateway. A key made on the website, also the one that
 `iogrid login` stores, does not work here and gets `401 invalid_api_key` (#868).
 
 Give the key to the tool in the environment variable `IOGRID_API_KEY`, and in GitHub
@@ -422,6 +422,10 @@ a running build, another one starts it anew, once. If a Mac cannot even begin it
 simply waits on.
 
 ## What it costs
+
+A started minute costs 0.5 GRID, from a balance that you fill in advance. An owner or admin of
+the workspace buys GRID through Ping on the page **Billing**. It is a token on a test network,
+without value.
 
 You pay for the time from `started_at` to `finished_at`: fetching the source, your command
 and returning the results, or the files that you want when it fails. Every minute that began

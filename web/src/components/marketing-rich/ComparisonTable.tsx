@@ -18,7 +18,7 @@ const rows: Array<{
 }> = [
   {
     player: "iogrid",
-    cells: ["yes", "planned", "planned", "preparation", "yes", "yes", "planned"],
+    cells: ["yes", "planned", "planned", "invited", "yes", "yes", "planned"],
   },
   {
     player: "Bright Data",
@@ -54,7 +54,7 @@ const cellBadge = {
   yes: { label: "Yes", classes: "bg-accent-700 text-white" },
   no: { label: "—", classes: "bg-neutral-200 text-neutral-700" },
   planned: { label: "Planned", classes: "bg-warning-500 text-neutral-900" },
-  preparation: { label: "In preparation", classes: "bg-warning-500 text-neutral-900" },
+  invited: { label: "By invitation", classes: "bg-warning-500 text-neutral-900" },
   partial: { label: "Partial", classes: "bg-warning-500 text-neutral-900" },
 };
 
