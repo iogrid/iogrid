@@ -35,7 +35,26 @@ func (a *API) AskForBuildCheck(w http.ResponseWriter, r *http.Request) {
 		writeFailure(w, r, http.StatusBadRequest, "bad_request", err)
 		return
 	}
-	if _, ok := a.changeOwnMachine(w, r, "/build-check", map[string]string{"terms_version": in.Terms}); ok {
+	if _, ok := a.changeOwnMachine(w, r, a.Clients.ProvidersRaw, "/build-check", map[string]any{"terms_version": in.Terms}); ok {
+		w.WriteHeader(http.StatusNoContent)
+	}
+}
+
+// SwitchOff switches off what the owner of a Mac lets it do for others:
+//
+//	POST /api/v1/provide/machines/{id}/switch-off {"platforms": ["ios"]}    ios, android
+//	-> 204; the Mac does it as soon as nothing of a customer runs there
+//
+// There is no route that switches something on: only the Mac itself can (ADR 0011).
+func (a *API) SwitchOff(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Platforms []string `json:"platforms"`
+	}
+	if err := decodeJSON(r, &in); err != nil {
+		writeFailure(w, r, http.StatusBadRequest, "bad_request", err)
+		return
+	}
+	if _, ok := a.changeOwnMachine(w, r, a.Clients.WorkloadsRaw, "/switch-off", map[string]any{"platforms": in.Platforms}); ok {
 		w.WriteHeader(http.StatusNoContent)
 	}
 }
@@ -49,7 +68,7 @@ func (a *API) AskForBuildCheck(w http.ResponseWriter, r *http.Request) {
 // workloads-svc then ends what runs there. If that call fails, the machine's next poll does the
 // same, so the removal stands.
 func (a *API) RemoveMachine(w http.ResponseWriter, r *http.Request) {
-	id, ok := a.changeOwnMachine(w, r, "/removal", map[string]string{})
+	id, ok := a.changeOwnMachine(w, r, a.Clients.ProvidersRaw, "/removal", map[string]any{})
 	if !ok {
 		return
 	}
@@ -69,9 +88,9 @@ func (a *API) RemoveMachine(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// changeOwnMachine sends what a person wants of the machine in the path to providers-svc, which
-// holds "by" against its owner. Unless that has worked it answers the request itself.
-func (a *API) changeOwnMachine(w http.ResponseWriter, r *http.Request, what string, body map[string]string) (id string, ok bool) {
+// changeOwnMachine sends what a person wants of the machine in the path to the service that keeps
+// it, which holds "by" against its owner. Unless that has worked it answers the request itself.
+func (a *API) changeOwnMachine(w http.ResponseWriter, r *http.Request, to clients.IdentityRawForwarder, what string, body map[string]any) (id string, ok bool) {
 	claims, ok := auth.FromContext(r.Context())
 	if !ok {
 		writeError(w, http.StatusUnauthorized, "unauthenticated", "valid Bearer token required")
@@ -82,7 +101,7 @@ func (a *API) changeOwnMachine(w http.ResponseWriter, r *http.Request, what stri
 		return "", false
 	}
 	body["by"] = claims.UserID().String()
-	resp, err := callService(r.Context(), a.Clients.ProvidersRaw, http.MethodPost, "/internal/v1/providers/"+machine.String()+what, body)
+	resp, err := callService(r.Context(), to, http.MethodPost, "/internal/v1/providers/"+machine.String()+what, body)
 	if err != nil {
 		writeFault(w, r, err)
 		return "", false
@@ -102,6 +121,13 @@ type macSays struct {
 	// CannotBuild is empty when it can take one now. "preparing: " comes first when that passes
 	// by itself, for example while it makes its image.
 	CannotBuild string `json:"cannot_build"`
+	// CannotFetch says why it cannot get another image than it has.
+	CannotFetch string `json:"cannot_fetch,omitempty"`
+	// Renews: its owner has changed what it does, and it takes that over when nothing runs there.
+	Renews bool `json:"renews,omitempty"`
+	// Hears: he can switch that off here. Not for an older program, nor for a Mac that he has set
+	// up by hand to build without a virtual machine.
+	Hears bool `json:"hears,omitempty"`
 }
 
 // macsOf asks workloads-svc what the Macs of an owner say, by their id. It returns nil when it
