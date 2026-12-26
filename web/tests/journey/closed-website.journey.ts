@@ -75,9 +75,13 @@ const signedOut = async (page: Page) => {
   expect(await session(page)).toBeUndefined();
   const own = await page.request.post(`${grid.webUrl}/api/customer/workspaces/init`);
   expect(own.status(), await own.text()).toBe(401);
-  for (const at of ["provider", "onboard", "customer/billing", "customer"]) {
+  // With a cookie from before, the layout of /customer leads away, and names itself.
+  await page.goto(`${grid.webUrl}/customer/billing`);
+  await expect(page).toHaveURL(/\/(account|beta)\?callbackUrl=%2Fcustomer(%2Fbilling)?$/);
+  await expect(page.getByTestId("buy-tokens")).toHaveCount(0);
+  for (const at of ["provider", "onboard", "customer"]) {
     await page.goto(`${grid.webUrl}/${at}`);
-    await expect(page).toHaveURL(new RegExp(`/(account|beta)\\?callbackUrl=${encodeURIComponent(`/${at}`)}$`));
+    await expect(page).toHaveURL(new RegExp(`/(account|beta)\\?callbackUrl=%2F${at}$`));
   }
   // Nor does he buy without the page, at the website or behind it.
   const [some] = await inside("identity", (sql) => sql`SELECT id FROM workspaces LIMIT 1`);
