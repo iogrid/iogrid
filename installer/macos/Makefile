@@ -46,6 +46,7 @@ programs:
 	plutil -lint $(APP)/Info.plist
 	lipo $(MAC)/iogridd -verify_arch arm64 x86_64
 	lipo $(APP)/MacOS/iogridd-statusbar -verify_arch arm64 x86_64
+	./oldest.sh $(MAC)/iogridd $(APP)/MacOS/iogridd-statusbar
 	chmod 755 $(MAC)/iogridd $(APP)/MacOS/iogridd-statusbar
 	# For whoever releases the order to sign them: not only from the archive itself.
 	shasum -a 256 $(MAC)/iogridd $(APP)/MacOS/iogridd-statusbar

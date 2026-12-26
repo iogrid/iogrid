@@ -167,7 +167,7 @@ and so does the one that the installer took the identity from.
 | `windows/` | the `.msi` (`build.ps1`) and the WinGet manifests |
 | `linux/` | the `.deb` and `.rpm` (`build.sh`, nfpm) |
 | `publish.sh` | puts the files of one version on GitHub |
-| `test/` | `e2e.sh` and `e2e.ps1`: the real installer against a real providers-svc; with stand-ins on Linux: `linux-service.sh` and `mac-service.sh`, the ways on Linux and on a Mac and which account does what, `vm-tools.sh`, what it sets up for iOS builds, and `signed.py`, the way of the signed package through Apple to everybody |
+| `test/` | `e2e.sh` and `e2e.ps1`: the real installer against a real providers-svc; with stand-ins on Linux: `linux-service.sh` and `mac-service.sh`, the ways on Linux and on a Mac and which account does what, `vm-tools.sh`, what it sets up for iOS builds, and `signed.py`, the way of the signed package through Apple to everybody; `on-a-mac.sh`: all that a release needs from a Mac, on one that is thrown away |
 | `auto-update/` | how a machine gets a new version without all this |
 | `install-cli.sh` | another program: the VPN command-line tool `iogrid` |
 
@@ -181,7 +181,9 @@ already it opens nothing and asks nothing.
 
 1. Raise `version` in `daemon/Cargo.toml` and merge it.
 2. Push the tag `provider-v<version>`. `installer-ci.yml` refuses a tag that differs
-   from that version.
+   from that version. All that needs a Mac is one order to ioGrid
+   (`test/on-a-mac.sh`), with the key in the secret `IOGRID_API_KEY`; a commit that is not on `main` is not ordered. To see
+   before the tag whether all of it goes well, start `installer-ci.yml` by hand on `main`: it does the same and publishes nothing.
 3. When all its jobs are green, it publishes the programs, the packages, the phone
    for Android orders (`iogrid-phone-linux-arm64.tar.gz`, which the program for a Mac
    names by its checksum), a
@@ -222,7 +224,8 @@ the website does not run into that. No key that signs for a Mac is in GitHub, an
 
 ## Tests
 
-`installer-ci.yml` runs `test/e2e.sh` on Ubuntu and macOS and `test/e2e.ps1` on Windows,
+`installer-ci.yml` runs `test/e2e.sh` on Ubuntu and macOS (a Mac of GitHub for a pull request and
+for `main`, of ioGrid for a release) and `test/e2e.ps1` on Windows,
 with the program built in the same run, a local download server and the real
 providers-svc. It checks the first installation, a restart, an update, a wrong
 checksum, a program that does not come up, a `sudo` that refuses, Ctrl-C at the moments

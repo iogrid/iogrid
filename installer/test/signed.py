@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """The way of a signed package to everybody: installer/macos/signed.sh, and mac-release.yml in
-.github/workflows around it. No Mac, no network, no key of anybody: gh and Apple's tools are
+.github/workflows around it, and before that who builds for a Mac in installer-ci.yml. No Mac, no network, no key of anybody: gh and Apple's tools are
 stand-ins, and the certificates are made here. git, openssl and jq are real.
 Usage: signed.py. Needs PyYAML."""
 
@@ -16,6 +16,7 @@ import tarfile
 import tempfile
 import zlib
 from pathlib import Path
+from types import SimpleNamespace
 
 import yaml
 
@@ -495,6 +496,48 @@ def workflow():
     print("passed: mac-release.yml runs the scripts of main, keeps the key to one step, and a trial publishes nothing")
 
 
+def builders():
+    """installer-ci.yml: the Macs of GitHub for a pull request and for main, one order to ioGrid for a release."""
+    jobs = yaml.safe_load((ROOT / ".github/workflows/installer-ci.yml").read_text())["jobs"]
+
+    def runs(name, event, ref):
+        says = jobs[name]["if"].removeprefix("${{").removesuffix("}}").strip()
+        says = says.replace("||", "or").replace("&&", "and").replace("!(", "not (")
+        kind = "tag" if ref.startswith("refs/tags/") else "branch"
+        return eval(says, {"github": SimpleNamespace(event_name=event, ref=ref, ref_type=kind)})
+
+    for event, ref, release in (
+        ("push", "refs/tags/provider-v0.1.7", True),
+        ("workflow_dispatch", "refs/heads/main", True),
+        ("workflow_dispatch", "refs/heads/other", False),
+        ("push", "refs/heads/main", False),
+        ("pull_request", "refs/pull/1/merge", False),
+    ):
+        assert runs("mac", event, ref) == release, f"{event} of {ref} and the key"
+        assert runs("build-mac", event, ref) != release
+        assert runs("publish", event, ref) == ref.startswith("refs/tags/")
+    assert [name for name, job in jobs.items() if "IOGRID_API_KEY" in json.dumps(job)] == ["mac"]
+    # With a job that did not run, nothing would be published; and what is red stops it.
+    assert "mac" in jobs["publish"]["needs"] and not {"build-mac", "e2e-mac", "macos-package"} & set(jobs["publish"]["needs"])
+    steps = jobs["mac"]["steps"]
+    order = next(i for i, step in enumerate(steps) if step.get("uses") == "./.github/actions/ios-build")
+    assert any("--is-ancestor" in step.get("run", "") for step in steps[:order]), "what is not on main gets the key"
+    assert steps[0]["with"] == {"fetch-depth": 0, "persist-credentials": False}
+    assert steps[order]["with"]["signed-by"].strip(), "whoever has built it"
+
+    def gives(steps):
+        kept = [step["with"] for step in steps if step.get("uses", "").startswith("actions/upload-artifact@")]
+        return {one["name"]: {Path(line).name for line in one["path"].split()} for one in kept}
+
+    # The jobs after it, and the signing service, find the same files.
+    given = gives(steps)
+    programs = {name: {name} for name in ("iogridd-darwin-arm64", "iogridd-darwin-amd64")}
+    assert given == programs | gives(jobs["macos-package"]["steps"])
+    back = {Path(line).name for line in steps[order]["with"]["results"].split()}
+    assert back == set().union(*given.values())
+    print("passed: installer-ci.yml orders the files of a release, and none for a pull request")
+
+
 def main():
     with tempfile.TemporaryDirectory() as name:
         folder, keys = Path(name), {}
@@ -513,6 +556,7 @@ def main():
         notarizes(new)
         publishes(new)
     workflow()
+    builders()
 
 
 main()
