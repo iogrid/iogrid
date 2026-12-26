@@ -91,9 +91,9 @@ test("the wallet from before comes back with Undo alone", async ({ page, context
     },
   });
   await page.goto(EARNINGS);
-  await page.getByRole("button", { name: "Connect a wallet" }).click();
+  await page.getByRole("button", { name: "Connect another wallet" }).click();
   await list(page).getByRole("button", { name: /Phantom/ }).click();
-  await expect(page.getByRole("button", { name: "Connect another wallet" })).toBeVisible();
+  await page.waitForFunction(() => (window as unknown as { phantom: { solana: { isConnected: boolean } } }).phantom.solana.isConnected);
   await expect(page.getByRole("button", { name: /^Undo, back to US51/ })).toBeVisible();
   await expect(page.getByRole("button", { name: /^Use / })).toHaveCount(0);
 });

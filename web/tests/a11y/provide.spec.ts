@@ -147,6 +147,8 @@ const OWNER_PAGES: [path: string, loaded: string][] = [
   ["/provider", "Mac with M4"],
   ["/provider/earnings", "Your own order, earns nothing"],
   ["/provider/audit", "It was added to your account."],
+  ["/account/wallets", "The wallet for your earnings is on the page Earnings."],
+  ["/account/notifications", "You get no mail"],
 ];
 for (const [path, loaded] of OWNER_PAGES) {
   test(`WCAG 2.2 AA — ${path}`, async ({ page, context }) => {

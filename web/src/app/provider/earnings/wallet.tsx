@@ -146,7 +146,7 @@ export function PayoutWalletCard({
                 setVisible(true);
               }}
             >
-              {address ? "Connect another wallet" : "Connect a wallet"}
+              {address || wallet ? "Connect another wallet" : "Connect a wallet"}
             </Button>
             {wallet && !wallet.usable ? (
               <Button

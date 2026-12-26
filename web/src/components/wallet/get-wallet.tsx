@@ -35,7 +35,7 @@ export function GetWallet({ children }: { children?: React.ReactNode }) {
   if (has || phone === null) return null;
   const here = window.location;
   return (
-    <div className="mt-3 space-y-2 rounded-md border border-border-strong bg-muted p-3">
+    <div className="mt-3 space-y-2 rounded-md border border-border-strong bg-muted p-3 text-sm">
       <p>
         <span className="font-medium">A wallet is a free app that holds your GRID.</span>{" "}
         {phone
