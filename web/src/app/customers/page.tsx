@@ -1,6 +1,13 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { ALL_PRODUCTS, PRODUCTS, label, type Product } from "@/content/products";
+import {
+  ALL_PRODUCTS,
+  CLOSED,
+  PRODUCTS,
+  TEST_NETWORK,
+  label,
+  type Product,
+} from "@/content/products";
 import { MarketingShell } from "@/components/marketing/marketing-shell";
 import { PageHero } from "@/components/marketing/page-hero";
 
@@ -18,7 +25,7 @@ export const metadata: Metadata = {
 const STEPS = [
   {
     title: "Mint an API key",
-    body: "Sign in, name your workspace, mint a key.",
+    body: `${CLOSED} Name your workspace, mint a key.`,
   },
   {
     title: "Wire one of four SDKs",
@@ -68,10 +75,22 @@ export default function CustomersPage() {
       <section className="border-b border-border">
         <div className="mx-auto max-w-5xl px-6 py-16">
           <h2 className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
+            By invitation
+          </h2>
+          <ProductList
+            products={ALL_PRODUCTS.filter((p) => p.state === "by invitation")}
+          />
+          <p className="mt-6 text-sm text-muted-foreground">{TEST_NETWORK}</p>
+        </div>
+      </section>
+
+      <section className="border-b border-border">
+        <div className="mx-auto max-w-5xl px-6 py-16">
+          <h2 className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
             What we are working on
           </h2>
           <ProductList
-            products={ALL_PRODUCTS.filter((p) => p.state !== "available")}
+            products={ALL_PRODUCTS.filter((p) => p.state === "planned")}
           />
         </div>
       </section>
@@ -145,7 +164,7 @@ function ProductList({ products }: { products: Product[] }) {
           </h3>
           <p className="text-sm leading-relaxed text-muted-foreground">
             {p.summary}
-            {p.state === "available" ? ` ${p.price}.` : null}
+            {p.state === "planned" ? null : ` ${p.price}.`}
           </p>
         </div>
       ))}

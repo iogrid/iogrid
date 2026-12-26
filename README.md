@@ -2,7 +2,7 @@
 
 **Distributed compute + bandwidth mesh for the post-cloud era.**
 
-iogrid is a peer-to-peer network where home PC and Mac owners share their bandwidth with paying enterprise customers. A provider's share of each job is recorded in $GRID; paying out is not open yet. For customers, a residential-IP proxy is built but not switched on yet; iOS builds on real Macs are in preparation, containers and GPU jobs are planned. [What works today](./docs/ledger/TRACKER.md) is one page.
+iogrid is a peer-to-peer network where home PC and Mac owners share their bandwidth with paying enterprise customers. iOS builds on real Macs can be ordered by invitation, and the owner of the Mac gets 85 % of what the customer pays, in $GRID on a test network, without value. A residential-IP proxy is built but not switched on yet; containers and GPU jobs are planned. ioGrid is closed: who is invited signs in. [What works today](./docs/ledger/TRACKER.md) is one page.
 
 Mobile users (iOS / Android) are VPN consumers only — they never share resources, only consume them.
 
@@ -12,7 +12,7 @@ Mobile users (iOS / Android) are VPN consumers only — they never share resourc
 
 ### To providers — home PC and Mac owners
 
-One command adds your always-on home device to the network. Your share of each job is recorded and shown, in $GRID on a test network, without value. Paying out is not open yet: in $GRID, cash, a free VPN or a donation to a charity, all four are planned.
+One command adds your always-on home device to the network. When it is a Mac and a customer's build runs on it, you get 85 % of what he pays, in $GRID to your wallet, on a test network and without value. Shared bandwidth is recorded and not paid yet. Cash, a free VPN or a donation to a charity instead of $GRID are planned.
 
 You see every byte flowing through your IP in real-time, categorized. The machine passes on customer traffic as long as the program on it runs; you can stop or uninstall it any time. Blocking a single category, destination, or customer is planned.
 
@@ -23,7 +23,7 @@ Mobile devices cannot be providers (iOS / Android platform policy prohibits back
 | Workload | Use cases | State |
 |----------|-----------|-------|
 | **Residential proxy** | E-commerce monitoring, SEO tracking, ad verification | built, not switched on yet, planned price $0.40 per GB |
-| **iOS builds** | Xcode CI on real Mac hardware | in preparation, planned price $0.04 per minute |
+| **iOS builds** | Xcode CI on real Mac hardware | by invitation, 0.5 GRID per started minute |
 | **Containers** | Batch processing, internal jobs | planned |
 | **GPU jobs** | LLM serving, vision models | planned |
 
@@ -104,8 +104,8 @@ Existing distributed-compute networks focus narrowly on GPUs for gamers or crypt
 iogrid bundles both into one platform with three explicit differentiators:
 
 1. **Radical transparency** — providers see every byte flowing through their IP, categorized, in real-time, in a dashboard.
-2. **Several ways to be paid** (planned) — $GRID, cash, a free VPN, or a donation to a charity.
-3. **First-class iOS-build workload** (in preparation) — solving a real CI/CD pain point for the world's iOS developers, at half the going rate.
+2. **Several ways to be paid** — $GRID on a test network, without value; cash, a free VPN or a donation to a charity are planned.
+3. **First-class iOS-build workload** (by invitation) — solving a real CI/CD pain point for the world's iOS developers.
 
 ---
 
