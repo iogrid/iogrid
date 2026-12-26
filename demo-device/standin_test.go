@@ -167,6 +167,9 @@ func xcrun(args []string) error {
 			}
 			return err
 		}
+		if args[3] == "defaults" && args[4] == "export" && args[6] == "-" {
+			return d.saysSettings(args[5])
+		}
 		if args[3] == "log" {
 			return fakeLog(strings.Contains(args[len(args)-1], "Suspending"))
 		}

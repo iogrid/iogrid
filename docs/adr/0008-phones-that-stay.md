@@ -157,6 +157,12 @@ by name (MEASURED on a real Mac: files changed up to 2.6 s after it, and a folde
 data goes in, each program out of this iOS that no other phone's launchd stands over is ended, and it is waited until they are gone, 10 s at most. After that a folder is
 not emptied: the old one gets another name and the new one its place, which is one step each. A program that cannot be ended ends the opening, and nothing is saved from it.
 
+**The last setting is asked for, not hoped for.** iOS keeps the newest settings of an app in the memory of one program, `cfprefsd`, and that writes them when it is told to
+end. Not always: on real Macs it ended without writing twice, once in a trial of a whole phone and once in 94 rounds of a trial of its own (MEASURED; why is not known).
+So it is asked before its end for the settings of each app and shared folder (`defaults export`, all together 5 s at most), and when the phone is off, a file that is still
+as it was and lacks the answer gets it. A file that has changed since is iOS's own and newer. An empty answer changes nothing, for it may only mean that iOS did not find them.
+*Rejected:* waiting until iOS writes by itself (up to 14 s at each end, and no sign when it is done).
+
 *Rejected:* A or B as the default (table). Copying whole machines between Macs (40 to 46 GB each, READ ADR 0001). A network disk under
 the running phone (each write over a home's line; a broken line is a broken disk). Saving only what differs from the image's phone (binds the
 data to one image for good).

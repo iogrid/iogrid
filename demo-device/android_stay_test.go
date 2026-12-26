@@ -604,7 +604,7 @@ func TestKeysFirst(t *testing.T) {
 // The whole program with the names that the order gives, and somebody ends it: it saves first, and does without what only takes time.
 func TestStopSignal(t *testing.T) {
 	service := newPhones(t)
-	service.Every = 0
+	service.Every, service.Ends = 0, 30 // it is a program of its own, with the real pauses, and a build host can stand still for some seconds
 	phone := madeup.New(t)
 	r := newRelay(t)
 	address, phoneKey := service.Open()
