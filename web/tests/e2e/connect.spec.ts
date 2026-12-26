@@ -4,7 +4,7 @@ import path from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 
 import { Machine, PROVIDERS } from "../machine";
-import { signIn } from "../session";
+import { onAMac, signIn } from "../session";
 
 /**
  * E2E — a Mac joins without the Terminal (docs/adr/0011-a-mac-joins-without-the-terminal.md).
@@ -16,6 +16,8 @@ const SECRET = "0123456789abcdef".repeat(4);
 const FACTS = `v=1&s=${SECRET}&name=Mac+mini&apple=1&macos=26&memory=16&cpus=10&xcode=0&iphone=off&android=off&free=212`;
 const page_of = (kind: string) =>
   readFileSync(path.resolve(__dirname, "../../../daemon/crates/ui-bridge/src/door", `connect.${kind}`), "utf8");
+
+test.beforeEach(({ context }) => onAMac(context));
 
 interface Order {
   secret: string;
@@ -65,6 +67,7 @@ test("a person connects his Mac by its installer, signing in on the way", async 
   await page.getByRole("button", { name: "Connect" }).click();
 
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Mac mini is connected", { timeout: 10_000 });
+  await expect(page.getByText("It is in your account alice@example.com.")).toBeVisible();
   expect(orders).toEqual([{ secret: SECRET, token: expect.any(String), iphone: false, android: true }]);
   await machine.reportIn();
   await expect(page.getByTestId("machine-status")).toHaveText("Mac mini is online.", { timeout: 15_000 });
@@ -95,11 +98,29 @@ test("the Mac says no, and the person tries again", async ({ page, context, base
   });
   await page.goto(`/connect#${FACTS}`);
   await page.getByRole("button", { name: "Connect" }).click();
-  await expect(page.getByRole("heading", { name: "This Mac is not connected" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "It did not work" })).toBeVisible();
   await expect(page.getByText("ioGrid did not answer.")).toBeVisible();
   await page.getByRole("link", { name: "Try again" }).click();
   await page.getByRole("button", { name: "Connect" }).click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Mac mini is connected", { timeout: 10_000 });
+});
+
+test("the Mac goes only to the account that the page has shown", async ({ page, context }) => {
+  test.skip(!PROVIDERS, "needs the services of with-backend.sh");
+  const orders: Order[] = [];
+  await aMac(page, async (order) => {
+    orders.push(order);
+    return { ok: false, words: "", next: "" };
+  });
+  await signIn(context, { id: randomUUID(), email: "alice@example.com" });
+  await page.goto(`/connect#${FACTS}`);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Connect this Mac to alice@example.com?");
+  // In another tab.
+  await signIn(context, { id: randomUUID(), email: "bob@example.com" });
+  await page.getByRole("button", { name: "Connect" }).click();
+  await expect(page.getByRole("alert").filter({ hasText: "Nothing was connected" })).toContainText("You are signed in as bob@example.com now");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Connect this Mac to bob@example.com?");
+  expect(orders).toEqual([]);
 });
 
 test("a browser that does not reach the Mac finds the way", async ({ page, context }) => {

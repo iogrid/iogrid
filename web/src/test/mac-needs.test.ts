@@ -3,7 +3,7 @@ import path from "node:path";
 import { expect, it } from "vitest";
 
 import { ANDROID_TAKES, iphoneTakes, NO_VALUE_TODAY, OWNER_YES } from "@/content/owner-yes";
-import { CONNECTION_OF_A_MAC, MAC_NEEDS, OWNER_MINUTE, OWNER_SHARE } from "@/content/products";
+import { CONNECTION_OF_A_MAC, MAC_NEEDS, MAC_NEEDS_WORDS, OWNER_MINUTE, OWNER_SHARE } from "@/content/products";
 import { tooLittle } from "@/lib/space";
 
 const read = (file: string) => fs.readFileSync(path.resolve(__dirname, "../../..", file), "utf8");
@@ -36,15 +36,13 @@ it("reads what a Mac says about its disk", () => {
 
 // Apple's installer says it before it asks for the password.
 it("the package for a Mac names the same needs", () => {
-  const { macos, memory, withXcode, withoutXcode } = MAC_NEEDS;
+  const { macos, memory } = MAC_NEEDS;
   const script = read("installer/macos/distribution.xml");
   expect(script).toContain(`memory < ${memory})`);
   expect(script).toContain(`major < ${macos})`);
   const welcome = read("installer/macos/Resources/Welcome.html");
   expect(welcome).toContain(CONNECTION_OF_A_MAC);
-  expect(welcome).toContain(
-    `an Apple chip, macOS ${macos} or newer, ${memory} GB of memory and ${withXcode.free} GB of free space; ${withoutXcode.free} GB if Xcode is not on it.`,
-  );
+  expect(welcome).toContain(MAC_NEEDS_WORDS);
 });
 
 // Whoever connects his Mac in the browser says yes to the same thing (/connect).

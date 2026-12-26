@@ -22,4 +22,4 @@ export function iphoneTakes(xcode: boolean): string {
     : `It takes up to ${taken} GB of the disk for good, ${free} GB have to be free now, and up to ${loaded} GB are downloaded once.`;
 }
 
-export const ANDROID_TAKES = `It takes ${MAC_NEEDS.android.taken} GB of the disk for good, and ${MAC_NEEDS.android.free} GB have to be free now. Apple's Rosetta is installed for it.`;
+export const ANDROID_TAKES = `It takes ${MAC_NEEDS.android.taken} GB of the disk for good, and ${MAC_NEEDS.android.free} GB have to be free now. Apple's Rosetta is installed with it, under Apple's licence.`;

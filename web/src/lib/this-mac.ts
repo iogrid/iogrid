@@ -32,13 +32,14 @@ export function readThisMac(hash: string): ThisMac | null {
   const one = <T extends string>(name: string, ...of: T[]) => of.find((v) => v === text(name));
 
   // Somebody else may have made the link: his words are never more than a name.
-  const name = text("name").replace(/[\p{C}\p{Z}\s]+/gu, " ").trim().slice(0, 64);
+  // A Mac may have none.
+  const name = text("name").replace(/[\p{C}\p{Z}\s]+/gu, " ").trim().slice(0, 64) || "Mac";
   const macos = number("macos");
   const memory = number("memory");
   const processors = number("cpus");
   const iphone = one("iphone", "on", "off", "own");
   const android = one("android", "on", "off");
-  if (text("v") !== "1" || !/^[0-9a-f]{64}$/.test(text("s")) || !name) return null;
+  if (text("v") !== "1" || !/^[0-9a-f]{64}$/.test(text("s"))) return null;
   if (macos === null || memory === null || processors === null || !iphone || !android) return null;
   return {
     secret: text("s"),
@@ -54,6 +55,13 @@ export function readThisMac(hash: string): ThisMac | null {
     machine: /^[0-9a-f-]{36}$/.test(text("machine")) ? text("machine") : null,
   };
 }
+
+/**
+ * Whether this browser runs on a Mac. On another device the way over 127.0.0.1 leads to whatever
+ * listens there, so nobody gets a token. An iPad says that it is a Mac, but no Mac has a touch
+ * screen.
+ */
+export const onAMac = () => /^Mac/.test(navigator.platform) && !(navigator.maxTouchPoints > 1);
 
 /** Why this Mac can never run anything for others, or null. The program has the same limits. */
 export function whyNever(mac: ThisMac): string | null {
@@ -90,8 +98,11 @@ export interface Visit {
   mac: ThisMac;
   /** When it is over, on this browser's clock. */
   until: number;
-  /** He has pressed the button. `id` names the token, `deadline` says how long it is good. */
-  sent?: { id: string; deadline: number; choice: Choice };
+  /**
+   * He has pressed the button. `id` names the token, `deadline` says how long it is good, and
+   * `account` whose it is. The last is not there if the page could not find out.
+   */
+  sent?: { id: string; deadline: number; choice: Choice; account?: string };
   /** The Mac has said yes. */
   done?: boolean;
 }

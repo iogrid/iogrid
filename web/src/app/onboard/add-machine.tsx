@@ -117,8 +117,8 @@ export function AddMachine({
             <li>At its end your browser opens ioGrid. Choose there what the Mac may do, and press “Connect”.</li>
           </ol>
           <p className="text-sm text-muted-foreground">
-            You can do the second step on another day too: click the ioGrid icon at the top of the
-            screen.
+            You can do the second step on another day too: click the ioGrid icon that is at the top
+            of the screen then.
           </p>
         </section>
       ) : null}

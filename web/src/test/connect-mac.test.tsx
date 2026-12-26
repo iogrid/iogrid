@@ -5,9 +5,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ConnectMac } from "@/app/connect/connect-mac";
 import { macDownloadUrl } from "@/lib/hosts";
-import { kept, readThisMac, whyNever } from "@/lib/this-mac";
+import { kept, onAMac, readThisMac, whyNever } from "@/lib/this-mac";
 
+const refresh = vi.hoisted(() => vi.fn());
 vi.mock("next-auth/react", () => ({ signOut: vi.fn() }));
+vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh }) }));
 
 const SECRET = "ab".repeat(32);
 const MACHINE = "11111111-1111-4111-8111-111111111111";
@@ -31,10 +33,22 @@ const facts = (change: Record<string, string> = {}) =>
   })}`;
 
 let status = 201;
+let code = "x";
 let posts = 0;
+/** What the page has sent for a token. */
+let asked: unknown;
+/** The machines of the account, or null: the server does not say. */
+let machines: string[] | null;
+/** How many builds and phones run on MACHINE. */
+let runs = 0;
 /** What the Mac says to the server, once it has said something. */
 let cannotBuild: string | undefined;
 const leave = vi.fn();
+
+/** The device of the browser. */
+const on = (platform: string, fingers = 0) => {
+  vi.stubGlobal("navigator", { platform, maxTouchPoints: fingers });
+};
 
 const open = async (hash: string, account: string | null = "a@example.org") => {
   cleanup();
@@ -56,28 +70,40 @@ const wentTo = () => {
 beforeEach(() => {
   localStorage.clear();
   status = 201;
+  code = "x";
   posts = 0;
+  machines = [MACHINE];
+  runs = 0;
   cannotBuild = undefined;
   leave.mockClear();
+  refresh.mockClear();
+  on("MacIntel");
   // The browser client keeps the first one that it has seen.
   if (!vi.isMockFunction(globalThis.fetch)) {
     globalThis.fetch = vi.fn(async (path: RequestInfo | URL, init?: RequestInit) => {
       if (String(path).endsWith("/dashboard")) {
-        return Response.json({ macs: cannotBuild === undefined ? {} : { [MACHINE]: { cannot_build: cannotBuild } } });
+        if (!machines) return Response.json({ code: "x", message: "y" }, { status: 503 });
+        return Response.json({
+          providers: machines.map((value) => ({ id: { value } })),
+          macs: cannotBuild === undefined ? {} : { [MACHINE]: { cannot_build: cannotBuild } },
+          running: Array.from({ length: runs }, () => ({ provider_id: MACHINE })),
+        });
       }
       if (init?.method !== "POST") {
         return Response.json({ state: "online", machine: { id: MACHINE, name: "Mac mini (2)" } });
       }
       posts += 1;
+      asked = JSON.parse(String(init.body));
       return status === 201
         ? Response.json({ id: "id1", token: "token1", expires_in: 1800 }, { status })
-        : Response.json({ code: "x", message: "y" }, { status });
+        : Response.json({ code, message: "y" }, { status });
     }) as unknown as typeof fetch;
   }
 });
 afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
 });
 
 describe("what stands behind the #", () => {
@@ -98,7 +124,7 @@ describe("what stands behind the #", () => {
   });
 
   it("is nothing if it is from somewhere else", () => {
-    const changes: Record<string, string>[] = [{ v: "2" }, { s: "short" }, { name: " " }, { memory: "much" }, { iphone: "yes" }];
+    const changes: Record<string, string>[] = [{ v: "2" }, { s: "short" }, { memory: "much" }, { iphone: "yes" }];
     for (const change of changes) {
       expect(readThisMac(facts(change)), JSON.stringify(change)).toBeNull();
     }
@@ -108,6 +134,7 @@ describe("what stands behind the #", () => {
     expect(mac!.name).toMatch(/^call this number 9+$/);
     expect(mac!.name).toHaveLength(64);
     expect(readThisMac(facts({ machine: "../admin" }))!.machine).toBeNull();
+    expect(readThisMac(facts({ name: " " }))!.name, "one without a name joins too").toBe("Mac");
   });
 
   it.each([
@@ -141,6 +168,7 @@ describe("/connect", () => {
 
     await press("Connect");
     expect(posts).toBe(1);
+    expect(asked).toEqual({ account: "a@example.org" });
     expect(wentTo()).toEqual({
       door: "http://127.0.0.1:7777/connect",
       part: { s: SECRET, token: "token1", iphone: "off", android: "off" },
@@ -148,7 +176,9 @@ describe("/connect", () => {
 
     await open("#connected");
     expect(heading()).toBe("Mac mini is connected");
-    expect(document.body).toHaveTextContent("It does nothing for others, so it earns nothing.");
+    expect(document.body).toHaveTextContent("It is in your account a@example.org.");
+    expect(document.body).toHaveTextContent(/It does nothing for others, so it earns nothing\..*iogridd connect/);
+    expect(screen.queryByTestId("last-customers")).toBeNull();
     expect(kept()!.mac.secret, "it has done its work").toBe("");
   });
 
@@ -243,17 +273,101 @@ describe("/connect", () => {
     expect(wentTo().part).toEqual({ s: SECRET, token: "token1", android: "off" });
   });
 
-  it("changes a Mac that is connected without an account and without a token", async () => {
+  it("changes a Mac that is connected without a token", async () => {
     await open(facts({ machine: MACHINE, iphone: "on", android: "on", free: "20" }), null);
+    expect(heading()).toBe("Sign in to change Mac mini");
+    await open("");
     expect(heading()).toBe("What may Mac mini do for others?");
+    expect(document.body).toHaveTextContent("It is in your account a@example.org.");
     expect(document.body, "its images are there").not.toHaveTextContent("20 GB free");
     fireEvent.click(screen.getByRole("switch", { name: "Android" }));
     await press("Save");
     expect(posts).toBe(0);
     expect(wentTo().part).toEqual({ s: SECRET, token: "", iphone: "on", android: "off" });
-    await open("#connected", null);
+    runs = 2;
+    await open("#connected");
     expect(heading()).toBe("Saved");
+    expect(document.body).toHaveTextContent("It is in your account a@example.org.");
     expect(screen.queryByTestId("machine-status")).toBeNull();
+    // What he has switched off is not off yet.
+    expect(screen.getByTestId("last-customers")).toHaveTextContent(
+      /It stops when the last customer has ended\. ?2 builds or phones are still on\./,
+    );
+  });
+
+  it("says when the last customer has ended", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    runs = 1;
+    await open(facts({ machine: MACHINE, iphone: "on" }));
+    fireEvent.click(screen.getByRole("switch", { name: "iPhone" }));
+    await press("Save");
+    await open("#connected");
+    expect(screen.getByTestId("last-customers")).toHaveTextContent("1 build or phone is still on.");
+    expect(document.body).toHaveTextContent("After that it does nothing for others");
+    runs = 0;
+    await act(async () => void (await vi.advanceTimersByTimeAsync(15_000)));
+    expect(screen.getByTestId("last-customers")).toHaveTextContent("Nobody works on it now.");
+  });
+
+  it("connects a Mac again that is in no account, or not in this one", async () => {
+    machines = ["22222222-2222-4222-8222-222222222222"];
+    await open(facts({ machine: MACHINE, iphone: "on" }));
+    expect(heading()).toBe("Connect this Mac to a@example.org?");
+    expect(document.body).toHaveTextContent("It was connected before, but it is not among your machines now.");
+    await press("Connect");
+    expect(posts).toBe(1);
+    expect(wentTo().part).toMatchObject({ token: "token1", iphone: "on" });
+    await open("#connected");
+    expect(heading()).toBe("Mac mini is connected");
+  });
+
+  it("changes a Mac also when the server does not say whose it is", async () => {
+    machines = null;
+    await open(facts({ machine: MACHINE }));
+    expect(heading()).toBe("What may Mac mini do for others?");
+    expect(document.body).not.toHaveTextContent("a@example.org");
+    await press("Save");
+    expect(posts).toBe(0);
+    await open("#connected");
+    expect(document.body).not.toHaveTextContent("a@example.org");
+  });
+
+  it("connects nothing to another account than the one on the page", async () => {
+    await open(facts());
+    [status, code] = [409, "another_account"];
+    await press("Connect");
+    expect(leave).not.toHaveBeenCalled();
+    expect(refresh).toHaveBeenCalledTimes(1);
+    // What the server says then.
+    cleanup();
+    const { rerender } = render(<ConnectMac account="a@example.org" leave={leave} />);
+    await act(async () => {});
+    await press("Connect");
+    rerender(<ConnectMac account="b@example.org" leave={leave} />);
+    expect(heading()).toBe("Connect this Mac to b@example.org?");
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "You are signed in as b@example.org now, and this page was made for another account. Nothing was connected.",
+    );
+    status = 201;
+    await press("Connect");
+    expect(asked).toEqual({ account: "b@example.org" });
+    expect(leave).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["Windows", "Win32", 0],
+    ["a telephone", "iPhone", 5],
+    ["an iPad, which says that it is a Mac", "MacIntel", 5],
+  ])("connects nothing on %s", async (_, platform, fingers) => {
+    on(platform, fingers);
+    expect(onAMac()).toBe(false);
+    await open(facts());
+    expect(heading()).toBe("Open this on the Mac itself");
+    expect(document.body.innerHTML).not.toContain(SECRET);
+    expect(document.body).not.toHaveTextContent("Mac mini");
+    expect(window.location.hash).toBe("");
+    expect(kept()).toBeNull();
+    expect(screen.queryByRole("button")).toBeNull();
   });
 
   it("signs in first, and has the Mac when he is back", async () => {
@@ -269,7 +383,7 @@ describe("/connect", () => {
   it("without a Mac says how one gets here, at any time", async () => {
     await open("");
     expect(heading()).toBe("Connect a Mac");
-    expect(document.body).toHaveTextContent(/click the ioGrid icon at the top of the screen.*any other day/);
+    expect(document.body).toHaveTextContent(/click the ioGrid icon at the top of the screen.*iogridd connect.*any other day/);
 
     // Half an hour is over. The same words, and the icon brings a new secret.
     await open(facts());
@@ -289,7 +403,7 @@ describe("/connect", () => {
     expect(screen.queryByText(/did not reach the Mac/)).toBeNull();
     // Back from the error page of the browser.
     await open("");
-    expect(screen.getByRole("alert")).toHaveTextContent(/did not reach the Mac.*with the ioGrid icon/);
+    expect(screen.getByRole("alert")).toHaveTextContent(/did not reach the Mac.*click the ioGrid icon/);
     expect(screen.getByRole("link", { name: "the command" })).toHaveAttribute("href", "/onboard#command");
     expect(screen.getByRole("switch", { name: "Android" }), "what he has chosen").toBeChecked();
     expect(screen.getByRole("button", { name: "Connect" })).toBeEnabled();

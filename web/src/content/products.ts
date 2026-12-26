@@ -112,6 +112,9 @@ export const MAC_NEEDS = {
   android: { free: 48, taken: 8 },
 } as const;
 
+/** The same in words. The installer for Macs says them too. */
+export const MAC_NEEDS_WORDS = `an Apple chip, macOS ${MAC_NEEDS.macos} or newer and ${MAC_NEEDS.memory} GB of memory. Free space: ${MAC_NEEDS.android.free} GB for Android, ${MAC_NEEDS.withXcode.free} GB for the iPhone, or ${MAC_NEEDS.withoutXcode.free} GB if Xcode is not on it. A Mac that has less earns nothing today.`;
+
 const UNLESS = "carries nobody's traffic unless you switch that on, and that is not open yet.";
 /** The one sentence on the internet connection of an owner. */
 export const CONNECTION = `Your internet connection ${UNLESS}`;

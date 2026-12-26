@@ -115,7 +115,7 @@ function Machine({
       {now.next ? <p>{now.next}</p> : null}
       {now.switchOn ? <SwitchOn /> : null}
       {now.off || isStopped(provider) ? null : (
-        <MachineServices provider={provider} name={name} says={says} onChange={onChange} />
+        <MachineServices provider={provider} name={name} says={says} running={running.length} onChange={onChange} />
       )}
       {now.off ? null : <BuildCheck provider={provider} onChange={onChange} />}
       {usage ? (

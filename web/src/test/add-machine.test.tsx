@@ -187,14 +187,15 @@ describe("AddMachine", () => {
       /Apps of people whom you do not know/,
       /closed virtual machine/,
       /You are asked first, and a no leaves all of it off/,
-      /macOS 15 or newer, 16 GB of memory and 90 GB of free space; 125 GB if Xcode is not on it/,
+      /macOS 15 or newer and 16 GB of memory\. Free space: 48 GB for Android, 90 GB for the iPhone, or 125 GB if Xcode is not on it/,
       /0\.425 GRID a minute\. A customer pays 0\.5 GRID per started minute, and 85% of it is yours/,
       /A phone counts from the moment its customer sees it: its start, a minute or two, earns nothing/,
       /test network and has no value today/,
       /prepares itself for an hour or more/,
       /Private apps and phones come only after ioGrid has checked your Mac/,
       /A Mac that sleeps gets no orders.*FileVault/,
-      /It keeps 50 GB of the disk for good/,
+      /It keeps 50 GB of the disk for good for the iPhone, up to 85 GB if Xcode is not on the Mac, and 8 GB for Android/,
+      /Apple's Rosetta is installed too, under Apple's licence/,
       /Apart from the builds and phones that you allow, your internet connection carries nobody's traffic unless you switch that on, and that is not open yet/,
     ]) {
       expect(box).toHaveTextContent(words);
@@ -224,7 +225,7 @@ describe("AddMachine", () => {
     expect(document.body).toHaveTextContent(/your browser opens ioGrid.*press “Connect”.*on another day too/);
     expect(document.body).toHaveTextContent("With the download or the command you accept");
     // What a Mac needs stands above it.
-    const needs = screen.getByText(/A smaller Mac earns nothing today/);
+    const needs = screen.getByText(/A Mac that has less earns nothing today/);
     const link = screen.getByRole("link", { name: "Download for Mac" });
     expect(needs.compareDocumentPosition(link)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
 

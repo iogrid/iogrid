@@ -37,3 +37,7 @@ export async function signIn(
     },
   ]);
 }
+
+/** The page connects a Mac only in a browser on it. */
+export const onAMac = (context: BrowserContext) =>
+  context.addInitScript(() => Object.defineProperty(navigator, "platform", { get: () => "MacIntel" }));

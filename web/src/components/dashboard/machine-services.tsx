@@ -6,6 +6,7 @@ import { AskFirst } from "@/components/dashboard/ask-first";
 import { MAC_NEEDS } from "@/content/products";
 import { browserApi } from "@/lib/api";
 import { sharesConnection } from "@/lib/machine";
+import { stillOn } from "@/lib/running";
 import type { MacSays, ProviderRef } from "@/lib/types";
 
 const SERVICES = [
@@ -35,11 +36,14 @@ export function MachineServices({
   provider,
   name,
   says,
+  running,
   onChange,
 }: {
   provider: ProviderRef;
   name: string;
   says?: MacSays | null;
+  /** So many builds and phones run on it now. */
+  running: number;
   onChange: () => void;
 }) {
   const heading = React.useId();
@@ -110,6 +114,9 @@ export function MachineServices({
           </span>
         </li>
       </ul>
+      {says.renews ? (
+        <p>It takes over what you have changed when the last customer has ended. {stillOn(running)}</p>
+      ) : null}
       {SERVICES.every(({ on }) => on(provider)) ? null : (
         <p className="text-muted-foreground">
           You switch on only at the Mac itself, so that nobody who has got into your account can let

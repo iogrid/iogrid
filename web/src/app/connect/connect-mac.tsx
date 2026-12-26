@@ -3,6 +3,7 @@
 import * as React from "react";
 import type { Route } from "next";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { Check, Loader2 } from "lucide-react";
 import { signOut } from "next-auth/react";
 
@@ -16,15 +17,19 @@ import {
   doorOf,
   keep,
   kept,
+  onAMac,
   readThisMac,
   type ThisMac,
   type Visit,
   VISIT_MS,
   whyNever,
 } from "@/lib/this-mac";
+import { stillOn } from "@/lib/running";
 import type { PairingToken, ProviderDashboard } from "@/lib/types";
 import { type MachineWatch, PAIRING_PATH, useMachineWatch } from "@/lib/use-machine-watch";
 import { LIVE_MS, useFresh } from "@/lib/use-while-seen";
+
+const DASHBOARD = "/api/v1/provide/dashboard";
 
 /** The sign-in page, which leads back here. */
 const SIGN_IN = "/account?callbackUrl=%2Fconnect" as Route;
@@ -48,12 +53,17 @@ export function ConnectMac({
   leave?: (address: string) => void;
 }) {
   /** undefined: not looked yet, for the server sees nothing of it. */
-  const [visit, setVisit] = React.useState<Visit | null | undefined>();
+  const [visit, setVisit] = React.useState<Visit | "elsewhere" | null | undefined>();
 
   React.useEffect(() => {
     const look = () => {
       const { hash, pathname } = window.location;
       const mac = readThisMac(hash);
+      if (mac && !onAMac()) {
+        window.history.replaceState(null, "", pathname);
+        setVisit("elsewhere");
+        return;
+      }
       let now = kept();
       if (mac) now = { mac, until: Date.now() + VISIT_MS };
       if (hash === "#connected" && now?.sent) {
@@ -75,16 +85,17 @@ export function ConnectMac({
 
   if (visit === undefined) return <h1 className={title}>One moment</h1>;
   if (!visit) return <NoMac />;
+  if (visit === "elsewhere") return <Elsewhere />;
   if (visit.done) return <Done visit={visit} />;
-  if (!account && !visit.mac.machine) return <SignInFirst name={visit.mac.name} />;
+  if (!account) return <SignInFirst mac={visit.mac} />;
   return (
-    <Choose
+    <WhoseMac
       // A Mac that has looked at itself again starts with what it is now.
       key={visit.until}
       visit={visit}
       account={account}
-      onSent={(sent) => {
-        const next = { ...visit, sent };
+      onSent={(sent, mac) => {
+        const next = { ...visit, mac, sent };
         keep(next);
         setVisit(next);
       }}
@@ -98,8 +109,7 @@ function NoMac() {
     <>
       <h1 className={title}>Connect a Mac</h1>
       <p className="mt-4">
-        On the Mac, click the ioGrid icon at the top of the screen and choose “Connect this Mac”.
-        That opens this page again, today or any other day.
+        <TheIcon /> That opens this page again, today or any other day.
       </p>
       <p className="mt-4 text-sm text-muted-foreground">
         Is ioGrid not on it yet?{" "}
@@ -111,10 +121,38 @@ function NoMac() {
   );
 }
 
-function SignInFirst({ name }: { name: string }) {
+/** How an owner gets to this page at any time. A Mac that was added with the command has no icon. */
+function TheIcon() {
   return (
     <>
-      <h1 className={title}>Sign in to connect {name}</h1>
+      On the Mac, click the ioGrid icon at the top of the screen. If there is none, run this in its
+      Terminal: <code className="font-mono text-sm">iogridd connect</code>.
+    </>
+  );
+}
+
+/** Somebody has sent him the address, or he has copied it. */
+function Elsewhere() {
+  return (
+    <>
+      <h1 className={title}>Open this on the Mac itself</h1>
+      <p className="mt-4">
+        A Mac is connected only in a browser on that Mac, and this is another device. Nothing was
+        connected.
+      </p>
+      <p className="mt-4">
+        <TheIcon />
+      </p>
+    </>
+  );
+}
+
+function SignInFirst({ mac }: { mac: ThisMac }) {
+  return (
+    <>
+      <h1 className={title}>
+        {mac.machine ? `Sign in to change ${mac.name}` : `Sign in to connect ${mac.name}`}
+      </h1>
       <p className="mt-4">Then you come back to this page.</p>
       <Button asChild size="lg" className="mt-6">
         <Link href={SIGN_IN}>Sign in</Link>
@@ -129,17 +167,56 @@ function SignInFirst({ name }: { name: string }) {
   );
 }
 
+interface Choosing {
+  visit: Visit;
+  account: string;
+  onSent: (sent: NonNullable<Visit["sent"]>, mac: ThisMac) => void;
+  leave: (address: string) => void;
+}
+
+/**
+ * The Mac says only that it was in an account at some time. Its owner may have removed it since,
+ * or it is somebody else's. Then it goes the way of a new one, and the server decides.
+ */
+function WhoseMac(props: Choosing) {
+  const { machine } = props.visit.mac;
+  const [has, setHas] = React.useState<"looking" | "yes" | "no" | "unknown">(machine ? "looking" : "no");
+  React.useEffect(() => {
+    if (!machine) return;
+    let here = true;
+    browserApi()
+      .get<ProviderDashboard>(DASHBOARD)
+      .then(
+        ({ providers }) => (providers?.some((p) => p.id?.value === machine) ? "yes" : "no") as "yes" | "no",
+        () => "unknown" as const,
+      )
+      .then((answer) => here && setHas(answer));
+    return () => {
+      here = false;
+    };
+  }, [machine, props.account]);
+
+  if (has === "looking") return <h1 className={title}>One moment</h1>;
+  const mac = has === "no" ? { ...props.visit.mac, machine: null } : props.visit.mac;
+  return <Choose {...props} mac={mac} before={!!machine && has === "no"} known={has !== "unknown"} />;
+}
+
 function Choose({
-  visit: { mac, sent },
+  visit: { sent },
+  mac,
+  before,
+  known,
   account,
   onSent,
   leave,
-}: {
-  visit: Visit;
-  account: string | null;
-  onSent: (sent: NonNullable<Visit["sent"]>) => void;
-  leave: (address: string) => void;
+}: Choosing & {
+  mac: ThisMac;
+  /** It was in an account, and it is not in this one. */
+  before: boolean;
+  /** Whether it is known in which account it is. */
+  known: boolean;
 }) {
+  const router = useRouter();
   const [choice, setChoice] = React.useState<Choice>(
     sent?.choice ?? { iphone: mac.iphone === "on", android: mac.android === "on" },
   );
@@ -161,15 +238,18 @@ function Choose({
       let id = "";
       let deadline = Date.now();
       if (!mac.machine) {
-        const issued = await browserApi().post<PairingToken>(PAIRING_PATH);
+        // Somebody may have signed in with another account in the meantime.
+        const issued = await browserApi().post<PairingToken>(PAIRING_PATH, { account });
         ({ token, id } = issued);
         deadline += issued.expires_in * 1000;
       }
-      onSent({ id, deadline, choice });
+      onSent({ id, deadline, choice, account: known ? account : undefined }, mac);
       leave(doorOf(mac, choice, token));
       setTimeout(() => setBusy(false), LEAVES_MS);
     } catch (err) {
-      setError(errorText(err));
+      const another = err instanceof ApiError && err.code === "another_account";
+      if (another) router.refresh();
+      setError(another ? "another" : errorText(err));
       setBusy(false);
     }
   };
@@ -189,7 +269,11 @@ function Choose({
       <h1 className={title}>
         {mac.machine ? `What may ${mac.name} do for others?` : `Connect this Mac to ${account}?`}
       </h1>
-      {mac.machine ? null : (
+      {mac.machine ? (
+        known ? (
+          <p className="mt-2 break-words text-sm text-muted-foreground">It is in your account {account}.</p>
+        ) : null
+      ) : (
         <p className="mt-2 text-sm text-muted-foreground">
           It is the Mac at which you sit now:{" "}
           <span className="break-words font-medium text-foreground">{mac.name}</span>.{" "}
@@ -200,6 +284,7 @@ function Choose({
           >
             Use another account
           </button>
+          {before ? " It was connected before, but it is not among your machines now." : null}
         </p>
       )}
 
@@ -215,8 +300,7 @@ function Choose({
         )}
         <p className="text-sm text-muted-foreground">
           {mac.machine ? "" : "Nothing of this runs until you switch it on. "}You can change it at any
-          time: click the ioGrid icon at the top of this Mac’s screen. Off also works under “Your
-          machines”, from any device.
+          time. <TheIcon /> Off also works under “Your machines”, from any device.
         </p>
         {mac.iphone === "own" ? (
           <div className={box}>
@@ -292,12 +376,19 @@ function Choose({
       <div role="alert" className="mt-6">
         {error ? (
           <p className="rounded-md border border-destructive/50 bg-destructive/10 p-4 text-sm text-foreground">
-            {error}
+            {error === "another" ? (
+              <>
+                You are signed in as <span className="break-words font-medium">{account}</span> now,
+                and this page was made for another account. Nothing was connected. Press “Connect”
+                only if this Mac is to go to {account}.
+              </>
+            ) : (
+              error
+            )}
           </p>
         ) : sent && !busy ? (
           <p className="rounded-md border border-destructive/50 bg-destructive/10 p-4 text-sm text-foreground">
-            If this browser did not reach the Mac: open the page on the Mac itself, with the ioGrid
-            icon at the top of its screen.
+            If this browser did not reach the Mac: open the page again. <TheIcon />
             {mac.machine ? null : (
               <>
                 {" "}
@@ -404,12 +495,18 @@ function Done({ visit: { mac, sent } }: { visit: Visit }) {
   const some = (sent?.choice.iphone && mac.iphone !== "own") || sent?.choice.android;
   const ready = (mac.iphone === "on" || !sent?.choice.iphone) && (mac.android === "on" || !sent?.choice.android);
   const machine = mac.machine ?? (watch.end === "online" ? watch.machine?.id : undefined);
+  const stops =
+    (mac.iphone === "on" && !sent?.choice.iphone) || (mac.android === "on" && !sent?.choice.android);
 
   return (
     <>
       <h1 ref={heading} tabIndex={-1} className={title}>
         {mac.machine ? "Saved" : `${watch.machine?.name ?? mac.name} is connected`}
       </h1>
+      {sent?.account ? (
+        <p className="mt-2 break-words text-muted-foreground">It is in your account {sent.account}.</p>
+      ) : null}
+      {stops && mac.machine ? <LastCustomers machine={mac.machine} /> : null}
       {sent?.id ? (
         <div
           role="status"
@@ -439,9 +536,14 @@ function Done({ visit: { mac, sent } }: { visit: Visit }) {
           </ol>
         ) : (
           <p className="mt-2 text-muted-foreground">
-            {some
-              ? "The Mac goes on with what you have chosen."
-              : "It does nothing for others, so it earns nothing. If you change your mind, click the ioGrid icon at the top of the Mac’s screen."}
+            {some ? (
+              "The Mac goes on with what you have chosen."
+            ) : (
+              <>
+                {stops ? "After that it" : "It"} does nothing for others, so it earns nothing. You can
+                change your mind at any time. <TheIcon />
+              </>
+            )}
           </p>
         )}
       </section>
@@ -452,9 +554,23 @@ function Done({ visit: { mac, sent } }: { visit: Visit }) {
   );
 }
 
+/** What he has switched off goes off when nobody works with it any more. */
+function LastCustomers({ machine }: { machine: string }) {
+  const { value } = useFresh<ProviderDashboard>(DASHBOARD, LIVE_MS);
+  const left = value?.running?.filter((r) => r.provider_id === machine).length;
+  return (
+    <div role="status" data-testid="last-customers" className={`${box} mt-4`}>
+      <p className="text-base font-semibold">It stops when the last customer has ended.</p>
+      {left === undefined ? null : (
+        <p className="mt-1 text-muted-foreground">{stillOn(left)}</p>
+      )}
+    </div>
+  );
+}
+
 /** Counts down while he makes room. The Mac says it to the server: this page cannot ask it. */
 function Room({ machine }: { machine: string }) {
-  const { value } = useFresh<ProviderDashboard>("/api/v1/provide/dashboard", LIVE_MS);
+  const { value } = useFresh<ProviderDashboard>(DASHBOARD, LIVE_MS);
   const [was, setWas] = React.useState(false);
   const says = value?.macs?.[machine];
   const space = tooLittle(says?.cannot_build) ?? tooLittle(says?.cannot_fetch);

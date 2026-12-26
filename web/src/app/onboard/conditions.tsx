@@ -5,6 +5,7 @@ import {
   CONNECTION,
   CONNECTION_OF_A_MAC,
   MAC_NEEDS,
+  MAC_NEEDS_WORDS,
   OWNER_MINUTE,
   OWNER_SHARE,
   PRODUCTS,
@@ -13,7 +14,7 @@ import type { SystemId } from "@/lib/pairing";
 
 type Row = [what: string, text: string];
 
-const { macos, memory, memoryInUse, withXcode, withoutXcode } = MAC_NEEDS;
+const { memory, memoryInUse, withXcode, withoutXcode, android } = MAC_NEEDS;
 
 const MAC: Row[] = [
   [
@@ -22,7 +23,7 @@ const MAC: Row[] = [
   ],
   [
     "What it needs",
-    `An Apple chip, macOS ${macos} or newer, ${memory} GB of memory and ${withXcode.free} GB of free space; ${withoutXcode.free} GB if Xcode is not on it. A smaller Mac earns nothing today.`,
+    `It needs ${MAC_NEEDS_WORDS}`,
   ],
   [
     "What you earn",
@@ -40,9 +41,9 @@ const MAC: Row[] = [
 
 const MAC_DETAILS = [
   `While a build or a phone runs, it takes ${memoryInUse} GB of memory and most of the processors.`,
-  `It keeps ${withXcode.taken} GB of the disk for good, up to ${withoutXcode.taken} GB if Xcode is not on the Mac.`,
+  `It keeps ${withXcode.taken} GB of the disk for good for the iPhone, up to ${withoutXcode.taken} GB if Xcode is not on the Mac, and ${android.taken} GB for Android.`,
   "The work uses your internet line, but it reaches neither your Mac nor the other devices in your home.",
-  "Two tools are installed for it, Tart and Softnet. Softnet, which keeps the work away from your home network, gets administrator rights.",
+  "Two tools are installed for it, Tart and Softnet. Softnet, which keeps the work away from your home network, gets administrator rights. For Android, Apple's Rosetta is installed too, under Apple's licence.",
   CONNECTION_OF_A_MAC,
 ];
 

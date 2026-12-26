@@ -128,6 +128,7 @@ describe("what a Mac does for others", () => {
 
     rerender(card({ cannot_build: "", hears: true, renews: true }, { capabilities: both }));
     expect(section()).toHaveTextContent(/iPhone is on and goes off.*Android is on/);
+    expect(section()).toHaveTextContent("when the last customer has ended. Nobody works on it now.");
     expect(screen.queryByRole("button", { name: /^Switch off iPhone/ })).toBeNull();
     expect(button("Switch off Android on Studio-Mac")).toBeEnabled();
 

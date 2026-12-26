@@ -2,7 +2,7 @@ import { test, expect, type Page } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 
 import { asOwner } from "../owner";
-import { signIn } from "../session";
+import { onAMac, signIn } from "../session";
 
 /**
  * Accessibility — WCAG 2.2 AA scan of the publicly-reachable surfaces.
@@ -150,6 +150,10 @@ for (const colorScheme of ["light", "dark"] as const) {
   test(`WCAG 2.2 AA — /connect, ${colorScheme}`, async ({ page, context }) => {
     const mac = `v=1&s=${"0f".repeat(32)}&name=Mac+mini&apple=1&macos=26&memory=16&cpus=10&xcode=0&iphone=off&android=off&free=60`;
     await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
+    await page.goto(`/connect#${mac}`);
+    await expect(page.getByRole("heading", { name: "Open this on the Mac itself" })).toBeVisible();
+    await scan(page, `connect on another device, ${colorScheme}`);
+    await onAMac(context);
     await page.goto("/connect");
     await scan(page, `connect without a Mac, ${colorScheme}`);
     await page.goto(`/connect#${mac}`);

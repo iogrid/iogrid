@@ -4,7 +4,7 @@ import {
   ASK_FOR_INVITATION,
   CLOSED,
   CONNECTION_OF_A_MAC,
-  MAC_NEEDS,
+  MAC_NEEDS_WORDS,
   OWNER_MINUTE,
   OWNER_SHARE,
   OWNERS_ARE_PAID,
@@ -58,7 +58,7 @@ const PAYOUTS = [
 const HARDWARE = [
   {
     title: "Mac with an Apple chip",
-    body: `With your yes it builds iOS apps, by invitation. That needs macOS ${MAC_NEEDS.macos} or newer, ${MAC_NEEDS.memory} GB of memory and ${MAC_NEEDS.withXcode.free} GB of free space. A smaller Mac earns nothing today.`,
+    body: `With your yes it builds apps and runs phones for customers, by invitation. It needs ${MAC_NEEDS_WORDS}`,
   },
   {
     title: "Home Linux / Windows PC",

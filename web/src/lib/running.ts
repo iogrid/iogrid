@@ -33,6 +33,12 @@ export function inUse(running: RunningNow[]): string | undefined {
   return `In use now: ${listed(each)}.`;
 }
 
+/** While something goes off that its owner has switched off. */
+export const stillOn = (n: number) =>
+  n === 0
+    ? "Nobody works on it now."
+    : `${n} build${n === 1 ? " or phone is" : "s or phones are"} still on.`;
+
 /** "Running now: 3 minutes, 1.275 GRID so far. It is booked every few minutes." */
 export function runningNow(running: RunningNow[], percent?: number): string | undefined {
   if (running.length === 0) return undefined;
