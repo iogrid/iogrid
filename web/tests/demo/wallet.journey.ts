@@ -101,6 +101,7 @@ test("every address of the two sides leads on, with what stands behind it", asyn
     ["/customer/usage", "/balance/used"],
     ["/customer/api-keys", "/builds"],
     ["/customer/workloads", "/builds/addresses"],
+    ["/customer/vpn", "/builds"],
     ["/provider/earnings#wallet", "/balance/earned#wallet"],
     ["/provide/earnings", "/balance/earned"],
     ["/provider/audit", "/macs/reports"],
@@ -115,6 +116,9 @@ test("every address of the two sides leads on, with what stands behind it", asyn
     await page.goto(`${web.site}${old}`);
     await expect(page, old).toHaveURL(`${web.site}${now}`);
   }
+  // The key for the VPN's program is made where all keys are, and the rest of its line stands there.
+  await page.goto(`${web.site}/customer/vpn`);
+  await expect(page.getByText(`iogrid login --api-key=KEY --customer-id=${WORKSPACE}`)).toBeVisible();
   const lost = await page.goto(`${web.site}/no-such-page`);
   expect(lost?.status()).toBe(404);
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("This page is not here.");

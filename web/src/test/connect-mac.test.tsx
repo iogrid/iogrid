@@ -424,7 +424,7 @@ describe("/connect", () => {
     // Back from the error page of the browser.
     await open("");
     expect(screen.getByRole("alert")).toHaveTextContent(/did not reach the Mac.*click the ioGrid icon/);
-    expect(screen.getByRole("link", { name: "the command" })).toHaveAttribute("href", "/onboard#command");
+    expect(screen.getByRole("link", { name: "the command" })).toHaveAttribute("href", "/macs/new#command");
     expect(screen.getByRole("switch", { name: "Android" }), "what he has chosen").toBeChecked();
     expect(screen.getByRole("button", { name: "Connect" })).toBeEnabled();
   });
@@ -457,7 +457,7 @@ describe("/connect", () => {
     expect(wentTo().part.token).toBe("token1");
     leave.mockClear();
     await open("#connected");
-    expect(leave).toHaveBeenCalledWith("/provider");
+    expect(leave).toHaveBeenCalledWith("/macs");
     spies.forEach((s) => s.mockRestore());
   });
 });

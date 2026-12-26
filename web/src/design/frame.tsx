@@ -10,6 +10,8 @@ import { PLACES } from "./places";
 import { initial } from "./small";
 
 export interface TopLineProps {
+  /** Where the logo leads whoever is signed in; with his workspace in the address. */
+  home?: string;
   /** Somebody is signed in: his name or address, for the initial. Without it the line is the one of the outside. */
   me?: string | null;
   /** The door: the logo alone. */
@@ -27,11 +29,11 @@ export const Skip = ({ to = "page" }: { to?: string }) => (
 );
 
 /** The line at the top of every page: the logo leads home, and at the right is help and what is mine. */
-export function TopLine({ me, bare, left, right }: TopLineProps) {
+export function TopLine({ me, home = PLACES.home, bare, left, right }: TopLineProps) {
   const style = { ...(left && { "--tl": left }), ...(right && { "--tr": right }) } as React.CSSProperties;
   return (
     <header className="top" style={style}>
-      <Link className="logo l" href={(me ? PLACES.home : "/") as Route} aria-label="io Grid, home">
+      <Link className="logo l" href={(me ? home : "/") as Route} aria-label="io Grid, home">
         <Logo />
         Grid
       </Link>

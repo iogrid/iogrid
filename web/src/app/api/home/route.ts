@@ -6,10 +6,9 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 
-import { ApiError } from "@/lib/api";
 import { auth } from "@/lib/auth";
-import { proxyToBff } from "@/lib/bff-proxy";
-import { homeOf, type Ask } from "@/lib/home/answer";
+import { homeOf } from "@/lib/home/answer";
+import { askAs } from "@/lib/home/ask";
 
 export const dynamic = "force-dynamic";
 
@@ -24,10 +23,5 @@ export async function GET(req: NextRequest) {
   const workspace = req.nextUrl.searchParams.get("workspace_id") ?? "";
   if (!ID.test(workspace)) return no(400, "no_workspace", "workspace_id is missing");
 
-  const ask: Ask = async <T>(path: string) => {
-    const answer = await proxyToBff(new NextRequest(new URL(path, req.url), { headers: { accept: "application/json" } }));
-    if (!answer.ok) throw new ApiError(answer.status, "refused", path);
-    return (await answer.json()) as T;
-  };
-  return NextResponse.json(await homeOf(ask, workspace, me), { headers: { "cache-control": "no-store" } });
+  return NextResponse.json(await homeOf(askAs(req), workspace, me), { headers: { "cache-control": "no-store" } });
 }

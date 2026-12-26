@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 
 import { ApiKeysPanel } from "@/app/customer/api-keys/panel";
+import { VpnLogin } from "@/app/customer/api-keys/vpn-login";
 import { Page } from "@/components/layout/frame";
 import { ButtonLink } from "@/design";
 import { signedIn } from "@/lib/signed-in";
@@ -24,6 +25,7 @@ export default async function BuildsPage() {
       }
     >
       <ApiKeysPanel />
+      <VpnLogin />
     </Page>
   );
 }

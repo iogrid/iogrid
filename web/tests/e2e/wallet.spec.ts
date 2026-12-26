@@ -61,7 +61,7 @@ for (const [kind, old] of [["a browser of today", false], ["a browser without cr
     if (old) await page.addInitScript(() => Object.defineProperty(Crypto.prototype, "randomUUID", { value: undefined }));
     const seen = await standIns(page);
     await signIn(context, { id: "00000000-0000-4000-8000-000000000001", email: "wallet@iogrid.test" });
-    await page.goto("/account/wallets");
+    await page.goto("/balance/wallets");
     await page.getByTestId("wallet-connect-button").click();
     await page.getByRole("button", { name: /Solflare/ }).click();
 

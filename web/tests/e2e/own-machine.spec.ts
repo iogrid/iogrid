@@ -30,7 +30,7 @@ test("an owner asks for the check of his Mac, reads the answer, and removes it",
   test.slow();
   await signIn(context, { id: randomUUID(), email: "alice@example.com" });
   const command = async () => {
-    await page.goto("/onboard");
+    await page.goto("/macs/new");
     await page.getByRole("button", { name: "Get the command" }).click();
     const text = await page.getByTestId("install-command").innerText();
     return /IOGRID_PAIR_CODE='?([^\s']+)/.exec(text)![1]!;
@@ -46,7 +46,7 @@ test("an owner asks for the check of his Mac, reads the answer, and removes it",
   expect(await mac.pair(await command())).toBe(200);
   await mac.reportIn(MAC);
 
-  await page.goto("/provider");
+  await page.goto("/macs");
   const card = page.getByTestId("paired-machines-card");
   const check = page.getByTestId("build-check");
   await expect(check).toContainText("Not checked yet. Private apps and phones come only after ioGrid has checked it.");
@@ -75,7 +75,7 @@ test("an owner asks for the check of his Mac, reads the answer, and removes it",
   expect(await mac.pair(await command())).toBe(200);
   expect(mac.id, "it is the same machine").toBe(id);
   await mac.reportIn(MAC);
-  await page.goto("/provider");
+  await page.goto("/macs");
   await expect(check, "nobody has checked it since").toContainText("Not checked yet.");
   await expect(check.getByRole("button", { name: "Ask for the check" })).toBeVisible();
 });

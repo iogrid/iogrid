@@ -37,6 +37,7 @@ export function Frame({ me, children }: { me: string; children: React.ReactNode 
   const [away, setAway] = React.useState(false);
   const mine = React.useMemo(() => ({ me, setAway }), [me]);
   const home = usePathname() === PLACES.home;
+  const link = useWorkspaceLink();
   return (
     <WalletProvider>
       <Mine.Provider value={mine}>
@@ -44,7 +45,7 @@ export function Frame({ me, children }: { me: string; children: React.ReactNode 
           <div className="io">
             <Skip />
             {/* Home stands on two colours, so it has a line of its own. */}
-            {home ? null : <TopLine me={me} />}
+            {home ? null : <TopLine me={me} home={link(PLACES.home)} />}
           </div>
           {children}
           <MyBar away={home && away} />

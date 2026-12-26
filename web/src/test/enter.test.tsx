@@ -15,7 +15,7 @@ afterEach(() => vi.unstubAllEnvs());
 
 it("the home page has the way to the sign-in, and says so when somebody is signed in", () => {
   const { unmount } = render(<Nav />);
-  expect(screen.getByRole("link", { name: "Sign in" })).toHaveAttribute("href", "/home");
+  expect(screen.getByRole("link", { name: "Sign in" })).toHaveAttribute("href", "/account?callbackUrl=%2Fhome");
   expect(screen.getByRole("link", { name: "Get started" })).toHaveAttribute("href", "/welcome");
   expect(screen.getByRole("link", { name: "Become a provider" })).toHaveAttribute("href", "/providers");
   unmount();

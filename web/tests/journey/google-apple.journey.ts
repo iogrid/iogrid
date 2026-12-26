@@ -66,7 +66,7 @@ const users = async () => (await inside("identity", (sql) => sql`SELECT count(*)
 /** Presses the button on our page, and the one on theirs. */
 async function signIn(page: Page, whose: Whose, answer: Answer) {
   issuers.next = answer;
-  await page.goto(`${grid.webUrl}/account?callbackUrl=/customer/api-keys`);
+  await page.goto(`${grid.webUrl}/account?callbackUrl=/builds`);
   await buttonOf(page, whose).click();
   await page.waitForURL(whose === "Google" ? "https://accounts.google.com/**" : "https://appleid.apple.com/**");
   await goOn(page);
@@ -77,7 +77,7 @@ async function goOn(page: Page) {
 }
 /** Somebody is signed in, on the page where he wanted to go, and nothing was wrong on the way. */
 async function isIn(page: Page, email: string) {
-  await expect(page).toHaveURL(`${grid.webUrl}/customer/api-keys`);
+  await expect(page).toHaveURL(`${grid.webUrl}/builds`);
   await expect(page.getByLabel("Label")).toBeVisible();
   expect(issuers.problems).toEqual([]);
   const user = await session(page);
@@ -90,7 +90,7 @@ async function isOut(page: Page, error: string) {
 }
 async function withLink(page: Page, email: string) {
   const n = grid.mail.mails.length;
-  await page.goto(`${grid.webUrl}/account?callbackUrl=/customer/api-keys`);
+  await page.goto(`${grid.webUrl}/account?callbackUrl=/builds`);
   await page.getByLabel("Email").fill(email);
   await page.getByRole("button", { name: "Send magic link" }).click();
   await page.waitForURL(/verify-request/);
@@ -205,7 +205,7 @@ test("an account that somebody has removed does not come back by its address", a
   await withLink(page, sue.email);
   expect((await isIn(page, sue.email)).id).toBe(id);
   await page.goto(`${grid.webUrl}/account/identifiers`);
-  const google = page.getByRole("listitem").filter({ hasText: /google/i });
+  const google = page.getByRole("region", { name: "How you sign in" }).getByRole("listitem").filter({ hasText: /google/i });
   await google.getByRole("button", { name: "Remove" }).click();
   await expect(google).toHaveCount(0);
 
@@ -505,6 +505,6 @@ test.describe("the page for the keys", () => {
     await ben.reload();
     await expect(ben.getByRole("status")).toHaveCount(0);
     await ben.goto(`${grid.webUrl}/account`);
-    await expect(ben.getByRole("heading", { name: "Profile" })).toBeVisible();
+    await expect(ben.getByRole("heading", { name: "You", level: 1 })).toBeVisible();
   });
 });

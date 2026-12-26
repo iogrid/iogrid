@@ -121,7 +121,7 @@ const sessionsOf = (workspace: string) =>
   `${grid.vpn.url}/v1/vpn/customers/${workspace}/sessions`;
 
 const keysPage = (workspace?: string) =>
-  `${grid.webUrl}/customer/api-keys${workspace ? `?workspace=${workspace}` : ""}`;
+  `${grid.webUrl}/builds${workspace ? `?workspace=${workspace}` : ""}`;
 
 async function createKey(page: Page, label: string) {
   await page.goto(keysPage());
@@ -136,9 +136,9 @@ async function createKey(page: Page, label: string) {
 /** From the page that needs a sign-in to the dashboard, with a mail between. */
 async function signIn(context: BrowserContext, email: string) {
   const page = await context.newPage();
-  await openLink(page, await askForLink(page, `${grid.webUrl}/customer`, email));
-  await expect(page).toHaveURL(`${grid.webUrl}/customer`);
-  await expect(page.getByTestId("customer-dashboard")).toBeVisible();
+  await openLink(page, await askForLink(page, `${grid.webUrl}/home`, email));
+  await expect(page).toHaveURL(`${grid.webUrl}/home`);
+  await expect(page.getByTestId("balance")).toBeVisible();
   await expect(page.getByText("Couldn't load")).toHaveCount(0);
   return page;
 }
@@ -283,22 +283,22 @@ test("a domain with letters outside ASCII is one person, as every browser sends 
   const asDNS = `kate.${run}@xn--bcher-kva.example`;
   const page = await (await browser.newContext()).newPage();
   const before = grid.mail.mails.length;
-  await page.goto(`${grid.webUrl}/customer`);
+  await page.goto(`${grid.webUrl}/home`);
   await page.getByLabel("Email").pressSequentially(letters);
   expect(await page.getByLabel("Email").inputValue()).toBe(asDNS);
   await page.getByRole("button", { name: "Send magic link" }).click();
   await page.waitForURL(/verify-request/);
   await expect(page.getByRole("heading", { name: "Check your mail" })).toBeVisible();
   await openLink(page, await grid.link(asDNS, WEB_LINK, before));
-  await expect(page.getByTestId("customer-dashboard")).toBeVisible();
+  await expect(page.getByTestId("balance")).toBeVisible();
   const id = await userId(page);
 
   const again = grid.mail.mails.length;
   expect(await askAsAProgram(grid.web.url, letters)).toBe(200);
   const other = await (await browser.newContext()).newPage();
   await openLink(other, await grid.link(asDNS, WEB_LINK, again));
-  await other.goto(`${grid.webUrl}/customer`);
-  await expect(other.getByTestId("customer-dashboard")).toBeVisible();
+  await other.goto(`${grid.webUrl}/home`);
+  await expect(other.getByTestId("balance")).toBeVisible();
   expect(await userId(other)).toBe(id);
   expect(await workspace(other)).toBe(await workspace(page));
   const kept = await inside("identity", (sql) => sql`SELECT email::text FROM identifiers WHERE user_id = ${id}`);
@@ -315,11 +315,11 @@ test("a sign-in says what is wrong, and the link works later", async () => {
   }
   grid.mail.full = false;
 
-  const link = await askForLink(page, `${grid.webUrl}/customer`, FIRST);
+  const link = await askForLink(page, `${grid.webUrl}/home`, FIRST);
   await grid.identity.stop();
   // Nobody could sign in with another link now, so there is none.
   const mails = grid.mail.mails.length;
-  await page.goto(`${grid.webUrl}/customer`);
+  await page.goto(`${grid.webUrl}/home`);
   await fillIn(page, FIRST);
   await expect(page.getByText("could not send you a sign-in link")).toBeVisible();
   expect(grid.mail.mails).toHaveLength(mails);
@@ -329,7 +329,7 @@ test("a sign-in says what is wrong, and the link works later", async () => {
 
   await grid.identity.start();
   await openLink(page, link);
-  await expect(page.getByTestId("customer-dashboard")).toBeVisible();
+  await expect(page.getByTestId("balance")).toBeVisible();
   expect(await userId(page)).toBe(first.id);
 
   // Once only.
@@ -379,9 +379,9 @@ test("the scripts for a person with two users join them", async () => {
   await expect(again).toHaveURL(keysPage(theirs));
   await expect(list).toContainText("a key of the other user");
   await expect(list).not.toContainText("the first key");
-  await again.getByRole("link", { name: "Overview" }).click();
-  await expect(again.getByTestId("customer-dashboard")).toBeVisible();
-  await expect(again).toHaveURL(`${grid.webUrl}/customer?workspace=${theirs}`);
+  await again.getByRole("link", { name: "io Grid, home" }).click();
+  await expect(again.getByTestId("balance")).toBeVisible();
+  await expect(again).toHaveURL(`${grid.webUrl}/home?workspace=${theirs}`);
 
   // The choice is in the address, and stays there when a sign-in comes between.
   const linked = await (await browser.newContext()).newPage();
@@ -452,7 +452,7 @@ test("an address gets so many links an hour at each door, and none uses up anoth
 
   // A person reads why, each time anew, and can go on with another address.
   const page = await (await browser.newContext()).newPage();
-  await page.goto(`${grid.webUrl}/customer`);
+  await page.goto(`${grid.webUrl}/home`);
   const alert = page.getByRole("alert").filter({ hasText: "Too many sign-in links" });
   await fillIn(page, ADMINISTRATOR);
   await expect(alert).toBeVisible();
@@ -542,7 +542,7 @@ test("an administrator on the list signs in to admin, nobody else", async () => 
   }
 });
 
-const billingPage = () => `${grid.webUrl}/customer/billing`;
+const billingPage = () => `${grid.webUrl}/balance`;
 /** The newest line of the balance, and the first order that is not in it. */
 const newest = (page: Page) => page.getByTestId("line").first();
 const newestOrder = (page: Page) => page.getByTestId("top-up").first();
@@ -708,7 +708,7 @@ test("an owner buys tokens through Ping, and a build uses them", async () => {
   expect([...back.searchParams.keys()].sort()).toEqual(["payment", "topup", "workspace"]);
   await expect(balance).toHaveText("212.5 GRID");
   await expect(returned).toContainText("It was a test payment: nobody was charged.");
-  await expect(returned.getByRole("link", { name: "Open a phone" })).toHaveAttribute("href", `/customer/phones?workspace=${ws}`);
+  await expect(returned.getByRole("link", { name: "Open a phone" })).toHaveAttribute("href", `/phones?workspace=${ws}`);
   await expect(page.getByTestId("top-up")).toHaveCount(0);
   await expect(page.getByTestId("line").filter({ hasText: "Tokens bought" })).toHaveCount(1);
   await expect(newest(page)).toContainText("Tokens bought with a test payment for $16.00");
@@ -868,7 +868,7 @@ test("back on a device without a session, the page says what became of the payme
     [some!.id, "10 GRID are in your balance."],
     [crypto.randomUUID(), "If you have paid, your payment is with Ping."],
   ]) {
-    const way = `/customer/billing?workspace=${first.workspace}&topup=${topup}&payment=made-up`;
+    const way = `/balance?workspace=${first.workspace}&topup=${topup}&payment=made-up`;
     await page.goto(`${grid.webUrl}${way}`);
     await expect(page).toHaveURL((url) => url.pathname === "/payment" && url.searchParams.get("callbackUrl") === way);
     await expect(page.getByRole("heading", { name: "Thank you." })).toBeVisible();
@@ -1085,8 +1085,8 @@ test("whoever earns with his Mac and buys tokens too has one wallet, the same on
   const context = await browser.newContext();
   const page = await signIn(context, HAS_A_MAC);
   const [id, ws] = [await userId(page), await workspace(page)];
-  const top = page.getByTestId("wallet-link");
-  await expect(top).toHaveAccessibleName("Wallet 0 GRID");
+  const bar = page.getByTestId("bar-balance");
+  await expect(page.getByTestId("balance")).toHaveText("0");
 
   // Somebody else has a build of 40 minutes on his Mac: he earns 85 % of 20 GRID.
   const theirs = crypto.randomUUID();
@@ -1108,24 +1108,24 @@ test("whoever earns with his Mac and buys tokens too has one wallet, the same on
     ordered_by: first.id,
   });
 
-  // It stands at the top of the pages of his Mac, and leads to the wallet. Nothing is bought yet.
-  await page.goto(`${grid.webUrl}/provider`);
-  await expect(top).toHaveAccessibleName("Wallet 17 GRID");
-  await top.click();
+  // It stands in the bar of the page with his Macs, and leads to the balance. Nothing is bought yet.
+  await page.goto(`${grid.webUrl}/macs`);
+  await expect(bar).toHaveText("17");
+  await bar.click();
   await expect(page).toHaveURL(billingPage());
-  await expect(page.getByRole("heading", { name: "Wallet", level: 1 })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "My balance", level: 1 })).toBeVisible();
   const parts = page.getByTestId("part");
   await expect(parts).toHaveCount(1);
   await expect(parts).toContainText(/Earned with your Mac\s*17 GRID/);
   await expect(parts).toContainText("They do not pay for phones and builds yet.");
   await expect(page.getByTestId("available")).toHaveText("17 GRID");
 
-  // He buys. The page and its top say the new sum, and what of it pays for phones.
+  // He buys. The page and its bar say the new sum, and what of it pays for phones.
   await order(page, 100);
   await page.getByRole("button", { name: "Pay", exact: true }).click();
   await expect(page.getByTestId("returned")).toContainText("100 GRID were added. You have 117 GRID.");
   await expect(page.getByTestId("returned")).toContainText("100 GRID of them pay for phones and builds: enough for 200 minutes");
-  await expect(top).toHaveAccessibleName("Wallet 117 GRID");
+  await expect(bar).toHaveText("117");
   await expect(page.getByTestId("available")).toHaveText("117 GRID");
   await expect(parts).toHaveCount(2);
   await expect(parts.first()).toContainText(/Bought\s*100 GRID/);
@@ -1136,9 +1136,9 @@ test("whoever earns with his Mac and buys tokens too has one wallet, the same on
   await forCustomers(page, ["header", ...MONEY]);
   expect(await credit(ws)).toBe(100);
 
-  for (const path of ["/customer", "/customer/phones", "/provider/earnings", "/account"]) {
+  for (const path of ["/home", "/phones", "/balance/earned", "/you"]) {
     await page.goto(`${grid.webUrl}${path}`);
-    await expect(top, path).toHaveAccessibleName("Wallet 117 GRID");
+    await expect(path === "/home" ? page.getByTestId("balance") : bar, path).toHaveText("117");
     await fitsAPhone(page);
   }
   await page.goto(grid.webUrl);

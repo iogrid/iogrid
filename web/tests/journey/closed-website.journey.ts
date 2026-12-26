@@ -49,7 +49,7 @@ const newPage = async (context?: BrowserContext) => (context ?? (await browser.n
 const invited = (...args: string[]) => grid.identity.run([grid.identity.command.file, "invited", ...args], CLOSED);
 
 /** What the operator types; the link is in the file. */
-function readyLink(address: string, hours = "24", landing = "/customer", file = path.join(tmp, `${Math.random()}.txt`)) {
+function readyLink(address: string, hours = "24", landing = "/home", file = path.join(tmp, `${Math.random()}.txt`)) {
   const { cwd } = grid.web.command;
   const r = spawnSync(path.resolve(__dirname, "../../../scripts/sign-in-link.sh"), [address, hours, landing, file], {
     env: { ...grid.web.env, PATH: `${tmp}:${process.env.PATH}`, SITE: cwd, CALLS: path.join(tmp, "calls") },
@@ -59,9 +59,9 @@ function readyLink(address: string, hours = "24", landing = "/customer", file = 
   return { code: r.status, said: r.stdout + r.stderr, link, file };
 }
 
-/** Asks for a link by mail on the page where somebody lands who opens /customer. */
+/** Asks for a link by mail on the page where somebody lands who opens /home. */
 async function askForLink(page: Page, email: string) {
-  await page.goto(`${grid.webUrl}/customer`);
+  await page.goto(`${grid.webUrl}/home`);
   if (page.url().includes("/beta")) await page.getByRole("link", { name: "I have an invitation: sign in" }).click();
   await page.getByLabel("Email").fill(email);
   await page.getByRole("button", { name: "Send magic link" }).click();
@@ -75,15 +75,15 @@ const signedOut = async (page: Page) => {
   expect(await session(page)).toBeUndefined();
   const own = await page.request.post(`${grid.webUrl}/api/customer/workspaces/init`);
   expect(own.status(), await own.text()).toBe(401);
-  // With a cookie from before, the layout of /customer leads away, and names itself.
-  await page.goto(`${grid.webUrl}/customer/billing`);
-  await expect(page).toHaveURL(/\/(account|beta)\?callbackUrl=%2Fcustomer(%2Fbilling)?$/);
+  // With a cookie from before, the page itself leads away, and names itself.
+  await page.goto(`${grid.webUrl}/balance`);
+  await expect(page).toHaveURL(/\/(account|beta)\?callbackUrl=%2Fbalance$/);
   await expect(page.getByTestId("buy-tokens")).toHaveCount(0);
-  for (const at of ["provider", "onboard", "customer"]) {
+  for (const at of ["home", "macs", "macs/new", "phones", "builds", "you"]) {
     await page.goto(`${grid.webUrl}/${at}`);
-    await expect(page).toHaveURL(new RegExp(`/(account|beta)\\?callbackUrl=%2F${at}$`));
+    await expect(page).toHaveURL(new RegExp(`/(account|beta)\\?callbackUrl=%2F${at.replace("/", "%2F")}$`));
   }
-  // The window of a phone stands outside of all three.
+  // The window of a phone stands outside of them all.
   const phone = `/phone/${"a".repeat(32)}?workspace=11111111-1111-4111-8111-111111111111`;
   await page.goto(`${grid.webUrl}${phone}`);
   await expect(page).toHaveURL((url) => ["/account", "/beta"].includes(url.pathname) && url.searchParams.get("callbackUrl") === phone);
@@ -125,7 +125,7 @@ test("before: everybody signs in, and a link in a mail survives the programs tha
   const link = await grid.link(STRANGER, LINK);
   for (const method of ["HEAD", "GET", "GET"]) expect((await fetch(link, { method, redirect: "manual" })).status).toBe(200);
   await openLink(page, link);
-  await expect(page.getByTestId("customer-dashboard")).toBeVisible();
+  await expect(page.getByTestId("balance")).toBeVisible();
 
   const n = grid.mail.mails.length;
   await atTheApi("magic-link/request", { email: STRANGER });
@@ -167,7 +167,7 @@ test("a stranger and an invited person read the same, and only one of them gets 
   expect(mailsAfter(n)).toEqual([ANN]);
 
   await openLink(ann, link);
-  await expect(ann.getByTestId("customer-dashboard")).toBeVisible();
+  await expect(ann.getByTestId("balance")).toBeVisible();
   expect((await session(ann)).email).toBe(ANN);
 });
 
@@ -214,7 +214,7 @@ test("a ready link signs an agent in, once, with a workspace, whatever has loade
     button.click();
     setTimeout(() => button.click(), 300);
   });
-  await expect(agent).toHaveURL(`${grid.webUrl}/customer/api-keys?from=link`);
+  await expect(agent).toHaveURL(`${grid.webUrl}/builds?from=link`);
   expect(posts).toBe(1);
   await agent.unrouteAll();
   await agent.getByLabel("Label").fill("a key");
@@ -228,7 +228,7 @@ test("a ready link signs an agent in, once, with a workspace, whatever has loade
 });
 
 test("who is invited buys tokens, with nothing but the ready link", async () => {
-  await agent.goto(`${grid.webUrl}/customer/billing`);
+  await agent.goto(`${grid.webUrl}/balance`);
   await agent.getByLabel(/How many GRID/).fill("10");
   await agent.keyboard.press("Enter");
   await agent.waitForURL(`${grid.ping.url}/pay/*`);
@@ -253,10 +253,10 @@ test("who is invited buys tokens, with nothing but the ready link", async () => 
 
 test("he signs out at once, and the page says so", async () => {
   const page = await (await browser.newContext({ storageState: await agent.context().storageState() })).newPage();
-  await page.goto(`${grid.webUrl}/customer/billing`);
-  await page.getByTestId("persona-switcher-trigger").click();
+  await page.goto(`${grid.webUrl}/balance`);
+  await page.getByRole("link", { name: /^You, / }).click();
   await expect(page.getByText(AGENT)).toBeVisible();
-  await page.getByRole("menuitem", { name: "Sign out", exact: true }).click();
+  await page.getByRole("button", { name: "Sign out", exact: true }).click();
   await expect(page.getByRole("heading", { name: "You are signed out." })).toBeVisible();
   await expect(page).toHaveURL(/\/signed-out$/);
   expect(await session(page)).toBeUndefined();
@@ -292,8 +292,8 @@ test("a link leads to no other website, and there is none for a stranger, or int
   expect(await page.evaluate(() => document.referrer)).not.toContain("token");
   expect((await session(page)).email).toBe(BEN);
 
-  expect(readyLink(BEN, "1", "/customer", file)).toMatchObject({ code: 1, link });
-  for (const [address, hours, landing] of [[STRANGER, "1", "/customer"], [BEN, "169", "/customer"], [BEN, "1", "//other.example/"]]) {
+  expect(readyLink(BEN, "1", "/home", file)).toMatchObject({ code: 1, link });
+  for (const [address, hours, landing] of [[STRANGER, "1", "/home"], [BEN, "169", "/home"], [BEN, "1", "//other.example/"]]) {
     const none = readyLink(address!, hours, landing);
     expect(none.code, none.said).toBe(1);
     expect(existsSync(none.file)).toBe(false);

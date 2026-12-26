@@ -17,7 +17,6 @@ const nextConfig: NextConfig = {
         "/customer/usage": "/balance/used",
         "/customer/api-keys": "/builds",
         "/customer/workloads": "/builds/addresses",
-        "/customer/vpn": "/vpn",
         "/vpn/upgrade": "/vpn",
         "/:side(provide|provider)": "/home",
         "/:side(provide|provider)/earnings": "/balance/earned",
@@ -30,6 +29,8 @@ const nextConfig: NextConfig = {
         "/account/notifications": "/you#mails",
         "/account/danger-zone": "/you#delete",
       }).map(([source, destination]) => ({ source, destination, permanent: true })),
+      // Its keys are made where all keys are. Not for good: the VPN gets a page of its own when it opens.
+      { source: "/customer/vpn", destination: "/builds", permanent: false },
       // Placeholders of May 2026 that said other things than these pages.
       { source: "/legal/tos", destination: "/terms", permanent: true },
       { source: "/legal/aup", destination: "/terms#use", permanent: true },
