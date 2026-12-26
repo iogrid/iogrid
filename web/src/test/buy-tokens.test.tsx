@@ -1,12 +1,14 @@
 /**
- * Buying tokens on /balance. What the person sees comes from our own service alone,
+ * Buying GRID on /balance/buy, and what /balance says of an order. What the person sees comes from our own service alone,
  * on every load of the page, and never from the address he comes back to.
  */
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { Billing as Page } from "@/app/customer/billing/billing";
+import { Balance as Page } from "@/components/balance/balance";
+import { Buy } from "@/components/balance/buy";
+import { ReceiptPage } from "@/components/balance/receipt";
 import * as api from "@/lib/api";
 import { ApiError, type ApiClient } from "@/lib/api";
 import { WalletProvider } from "@/lib/wallet";
@@ -16,8 +18,12 @@ const WORKSPACE = "22222222-2222-4222-8222-222222222222";
 const OWN = "44444444-4444-4444-8444-444444444444";
 let chosen: string | null = WORKSPACE;
 let address = "";
-vi.mock("@/lib/use-workspace", () => ({ useWorkspace: () => ({ id: chosen, error: null, all: [] }) }));
+vi.mock("@/lib/use-workspace", () => ({
+  useWorkspace: () => ({ id: chosen, error: null, all: [] }),
+  useWorkspaceLink: () => (path: string) => path,
+}));
 vi.mock("next/navigation", () => ({
+  useRouter: () => ({ replace: vi.fn(), push: vi.fn() }),
   useSearchParams: () => new URLSearchParams(address),
   usePathname: () => "/balance",
 }));
@@ -25,6 +31,16 @@ vi.mock("next/navigation", () => ({
 const Billing = () => (
   <WalletProvider>
     <Page />
+  </WalletProvider>
+);
+const Shelf = (props: { units?: number }) => (
+  <WalletProvider>
+    <Buy {...props} />
+  </WalletProvider>
+);
+const Paper = () => (
+  <WalletProvider>
+    <ReceiptPage id={OWN} />
   </WalletProvider>
 );
 const topups = vi.fn();
@@ -97,41 +113,55 @@ afterEach(() => {
 
 const button = () => screen.findByRole("button", { name: /^(Pay|One moment)/ });
 const input = () => screen.getByLabelText(/How many GRID/);
-/** The button of an amount, with its price. */
-const amount = (n: number) => screen.getByRole("button", { name: new RegExp(`^${n} GRID `) });
-/** What is said about the number itself. */
-const mistake = () => document.getElementById("tokens-error")!;
+/** The button of an amount. */
+const amount = (n: number) => screen.getByRole("button", { name: `${n} GRID` });
+/** The price of the number, or what is wrong with it. */
+const said = () => document.getElementById("tokens-sum")!;
 const panel = () => screen.queryByTestId("returned");
 const passes = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
-const steps = () => screen.getByRole("progressbar", { name: "From your order to your balance" });
+/** The step that the payment is at, or nothing when all are done. */
+const step = () => panel()!.querySelector('[aria-current="step"]')?.textContent ?? "";
 
-describe("buying tokens", () => {
-  it("shows no word of it where nothing is sold", async () => {
+describe("buying GRID", () => {
+  it("shows no way to it where nothing is sold", async () => {
     topups.mockResolvedValueOnce(shop([], false));
-    const { rerender } = render(<Billing />);
+    const { rerender, unmount } = render(<Billing />);
     await waitFor(() => expect(topups).toHaveBeenCalledWith(`/api/v1/customer/billing/topups?workspace_id=${WORKSPACE}`));
     await screen.findByTestId("available");
-    expect(screen.queryByTestId("buy-tokens")).toBeNull();
-    expect(screen.queryByText(/Buy tokens/)).toBeNull();
+    expect(screen.queryByRole("link", { name: "Buy GRID" })).toBeNull();
 
-    // A service from before this page, though this browser has seen tokens on sale here.
+    // A service from before this page, though this browser has seen GRID on sale here.
     topups.mockRejectedValueOnce(new ApiError(404, "not_found", "x"));
     chosen = "33333333-3333-4333-8333-333333333333";
     window.localStorage.setItem(`iogrid.buys-tokens.${chosen}`, "1");
     rerender(<Billing />);
     await waitFor(() => expect(topups).toHaveBeenCalledTimes(2));
     await screen.findByTestId("available");
-    expect(screen.queryByTestId("buy-tokens")).toBeNull();
+    expect(screen.queryByRole("link", { name: "Buy GRID" })).toBeNull();
 
     chosen = null;
     rerender(<Billing />);
-    expect(screen.queryByTestId("balance")).toBeNull();
+    expect(screen.queryByTestId("available")).toBeNull();
     expect(topups).toHaveBeenCalledTimes(2);
+    unmount();
+
+    // Whoever has the address of the page that sells reads why there is nothing.
+    chosen = WORKSPACE;
+    topups.mockResolvedValue(shop([], false));
+    render(<Shelf />);
+    expect(await screen.findByText(/There is nothing to buy here/)).toBeInTheDocument();
+    expect(screen.queryByRole("button")).toBeNull();
+  });
+
+  it("has one button to it on the page Balance where it is sold", async () => {
+    topups.mockResolvedValue(shop());
+    render(<Billing />);
+    expect(await screen.findByRole("link", { name: "Buy GRID" })).toHaveAttribute("href", "/balance/buy");
   });
 
   it("says what it costs, sends the order and opens the page of Ping", async () => {
     topups.mockResolvedValue(shop());
-    render(<Billing />);
+    render(<Shelf />);
     await button();
     fireEvent.click(amount(250));
     expect(await button()).toHaveTextContent("Pay $20.00");
@@ -139,9 +169,10 @@ describe("buying tokens", () => {
     expect(amount(250)).toHaveAttribute("aria-pressed", "true");
     expect(amount(50)).toHaveAttribute("aria-pressed", "false");
     fireEvent.change(input(), { target: { value: "37" } });
-    expect(screen.getByTestId("buy-tokens")).toHaveTextContent(
-      "37 GRID for $2.96, enough for 74 minutes of an iPhone build, or at least as long for a phone in your browser.",
-    );
+    expect(await button()).toHaveTextContent("Pay $2.96");
+    expect(screen.getByTestId("buy-tokens")).toHaveTextContent("Enough for at least 74 minutes with a phone.");
+    // What he has then is his balance and the new ones.
+    expect(screen.getByTestId("buy-tokens")).toHaveTextContent("Then you have 137 GRID.");
 
     // The answer is lost once. The second press is the same order, the third a new one.
     post.mockRejectedValueOnce(new Error("Failed to fetch")).mockResolvedValue(waiting());
@@ -150,8 +181,6 @@ describe("buying tokens", () => {
     expect(go).not.toHaveBeenCalled();
     fireEvent.click(await button());
     await waitFor(() => expect(go).toHaveBeenCalledWith(PAY));
-    expect(input()).toHaveValue("");
-    fireEvent.change(input(), { target: { value: "37" } });
     fireEvent.click(await button());
     await waitFor(() => expect(post).toHaveBeenCalledTimes(3));
     const sent = post.mock.calls.map(([path, body]) => {
@@ -163,33 +192,31 @@ describe("buying tokens", () => {
     expect(sent[2]).not.toBe(sent[0]);
   });
 
-  it.each([
-    ["has bought", [top("added", { added: String(50 * GRID) })]],
-    ["buys for the first time", []],
-  ])("offers four amounts with their price, suggests one and chooses none for somebody who %s", async (_, before) => {
-    topups.mockResolvedValue(shop(before));
-    render(<Billing />);
-    expect(await button()).toHaveTextContent(/^Pay$/);
-    expect(input()).toHaveValue("");
-    const offered = screen.getAllByRole("button", { name: /GRID \$/ });
-    expect(offered.map((b) => b.textContent)).toEqual([
-      "50 GRID $4.00",
-      "100 GRID $8.00",
-      "250 GRID $20.00, suggested",
-      "500 GRID $40.00",
-    ]);
-    for (const b of offered) expect(b).toHaveAttribute("aria-pressed", "false");
-    expect(mistake()).toHaveTextContent(/^$/);
-    fireEvent.click(await button());
-    expect(mistake()).toHaveTextContent("Write how many GRID you want, from 10 GRID to 1,000 GRID.");
-    expect(input()).toHaveFocus();
+  it("offers four amounts, begins with 100, and keeps to what an address asks for", async () => {
+    topups.mockResolvedValue(shop());
+    const { unmount } = render(<Shelf />);
+    expect(await button()).toHaveTextContent("Pay $8.00");
+    expect(input()).toHaveValue("100");
+    expect([25, 50, 100, 250].map((n) => amount(n).getAttribute("aria-pressed"))).toEqual(["false", "false", "true", "false"]);
+    expect(input()).toHaveAttribute("aria-invalid", "false");
     expect(post).not.toHaveBeenCalled();
+    unmount();
+    for (const [units, value] of [
+      [60, "60"],
+      [3, "10"],
+      [5000, "1000"],
+    ] as const) {
+      const { unmount: leave } = render(<Shelf units={units} />);
+      await button();
+      expect(input(), String(units)).toHaveValue(value);
+      leave();
+    }
   });
 
   it("sends one order when somebody presses twice", async () => {
     topups.mockResolvedValue(shop());
     post.mockReturnValue(new Promise(() => {}));
-    render(<Billing />);
+    render(<Shelf />);
     const b = await button();
     fireEvent.click(amount(50));
     fireEvent.click(b);
@@ -200,23 +227,23 @@ describe("buying tokens", () => {
 
   it("sends nothing that is no whole number from 10 to 1,000, and says what is wrong", async () => {
     topups.mockResolvedValue(shop());
-    render(<Billing />);
+    render(<Shelf />);
     await button();
     for (const [value, says] of [
-      ["", "Write how many GRID you want, from 10 GRID to 1,000 GRID."],
-      ["0", "The least is 10 GRID."],
-      ["9", "The least is 10 GRID."],
-      ["1001", "The most at a time is 1,000 GRID."],
-      ["10.5", "Write a whole number, like 50."],
-      ["1,5", "Write a whole number, like 50."],
-      ["-10", "Write a whole number, like 50."],
-      ["1e2", "Write a whole number, like 50."],
-      ["fifty", "Write a whole number, like 50."],
+      ["", "Write a number from 10 to 1,000."],
+      ["0", "From 10 GRID on."],
+      ["9", "From 10 GRID on."],
+      ["1001", "1,000 GRID at a time. You can buy as often as you like."],
+      ["10.5", "Write a number from 10 to 1,000."],
+      ["1,5", "Write a number from 10 to 1,000."],
+      ["-10", "Write a number from 10 to 1,000."],
+      ["1e2", "Write a number from 10 to 1,000."],
+      ["fifty", "Write a number from 10 to 1,000."],
     ] as const) {
       fireEvent.change(input(), { target: { value } });
-      expect(screen.queryByText(/enough for/i, { selector: "#tokens-sum" }), value).toBeNull();
+      expect(screen.queryByText(/Enough for/), value).toBeNull();
       fireEvent.click(await button());
-      expect(mistake(), value).toHaveTextContent(says);
+      expect(said(), value).toHaveTextContent(says);
       expect(input()).toHaveAttribute("aria-invalid", "true");
       expect(input()).toHaveFocus();
     }
@@ -226,38 +253,38 @@ describe("buying tokens", () => {
   it("names a wrong number while it is written, but not at the first key", async () => {
     vi.useFakeTimers();
     topups.mockResolvedValue(shop());
-    render(<Billing />);
+    render(<Shelf />);
     await passes(0);
     fireEvent.change(input(), { target: { value: "5" } });
-    expect(mistake()).toBeEmptyDOMElement(); // perhaps it becomes 500
+    expect(input()).toHaveAttribute("aria-invalid", "false"); // perhaps it becomes 500
     fireEvent.change(input(), { target: { value: "5000" } });
     await passes(700);
-    expect(mistake()).toHaveTextContent("The most at a time is 1,000 GRID.");
+    expect(said()).toHaveTextContent("1,000 GRID at a time.");
     expect(input()).toHaveAttribute("aria-invalid", "true");
     fireEvent.change(input(), { target: { value: "500" } });
-    expect(mistake()).toBeEmptyDOMElement();
+    expect(said()).toHaveTextContent("$40.00");
     expect(input()).toHaveAttribute("aria-invalid", "false");
     fireEvent.change(input(), { target: { value: "" } });
     await passes(700);
-    expect(mistake()).toBeEmptyDOMElement(); // he has emptied it to write another one
+    expect(input()).toHaveAttribute("aria-invalid", "false"); // he has emptied it to write another one
   });
 
   it("takes a number as people write it", async () => {
     topups.mockResolvedValue(shop());
-    render(<Billing />);
+    render(<Shelf />);
     await button();
     for (const [value, price] of [
-      ["10", "$0.80"],
-      ["1000", "$80.00"],
-      ["1,000", "$80.00"],
-      ["1 000", "$80.00"],
-      ["1\u00a0000", "$80.00"],
-      [" 25 ", "$2.00"],
-      ["0010", "$0.80"],
+      ["10", "0.80"],
+      ["1000", "80.00"],
+      ["1,000", "80.00"],
+      ["1 000", "80.00"],
+      ["1\u00a0000", "80.00"],
+      [" 25 ", "2.00"],
+      ["0010", "0.80"],
     ] as const) {
       fireEvent.change(input(), { target: { value } });
-      expect(await button(), value).toHaveTextContent(`Pay ${price}`);
-      expect(mistake()).toBeEmptyDOMElement();
+      expect(await button(), value).toHaveTextContent(`Pay $${price}`);
+      expect(input()).toHaveAttribute("aria-invalid", "false");
     }
     fireEvent.change(input(), { target: { value: "1,000" } });
     post.mockResolvedValue(waiting());
@@ -267,15 +294,14 @@ describe("buying tokens", () => {
 
   it("says before the press whether real money moves, and what the page of Ping will say", async () => {
     topups.mockResolvedValue({ ...shop(), test: true });
-    const { unmount } = render(<Billing />);
+    const { unmount } = render(<Shelf />);
     await button();
-    expect(screen.getByTestId("only-a-test")).toHaveTextContent("This is a test: no real money moves.");
-    expect(screen.getByTestId("buy-tokens")).toHaveTextContent(`Ping's page will say: ${LABEL}.`);
-    expect(screen.getByTestId("sign")).toHaveTextContent(LABEL);
+    expect(screen.getByTestId("only-a-test")).toHaveTextContent("Today it is a test: no real money moves.");
+    expect(screen.getByTestId("buy-tokens")).toHaveTextContent(`Its page says: ${LABEL}.`);
     unmount();
 
     topups.mockResolvedValue(shop());
-    render(<Billing />);
+    render(<Shelf />);
     await button();
     expect(screen.queryByTestId("only-a-test")).toBeNull();
     expect(screen.queryByText(/no real money/)).toBeNull();
@@ -283,10 +309,10 @@ describe("buying tokens", () => {
 
   it("says why there is no order, nothing opens, and the next press is a new one", async () => {
     topups.mockResolvedValue(shop());
-    render(<Billing />);
+    render(<Shelf />);
     await button();
     fireEvent.click(amount(50));
-    const no = "Buying tokens is not possible right now. Nothing was charged, and we know about it.";
+    const no = "Buying GRID is not possible right now. Nothing was charged, and we know about it.";
     for (const [error, text] of [
       [new ApiError(409, "not_possible", no), no],
       [new ApiError(409, "too_many_topups", "too many payments are not finished"), "too many payments are not finished."],
@@ -301,7 +327,7 @@ describe("buying tokens", () => {
     post.mockResolvedValueOnce(top("help"));
     topups.mockResolvedValue(shop([top("help")]));
     fireEvent.click(await button());
-    expect(await screen.findByTestId("top-up")).toHaveTextContent("We look at it");
+    expect(await screen.findByTestId("open-order")).toHaveTextContent("One of us looks at your order of 50 GRID. Do not pay for it again.");
     expect(go).not.toHaveBeenCalled();
     const ids = post.mock.calls.map(([, body]) => body.id);
     expect(new Set(ids.slice(0, 3)).size).toBe(3); // a refusal ends the order
@@ -309,7 +335,14 @@ describe("buying tokens", () => {
     expect(ids[4]).not.toBe(ids[3]); // that number belongs to another one
   });
 
-  it("tells every state once, the open ones first, also where nothing is sold any more", async () => {
+  it("names an order that is still open, so that nobody buys twice what he has not paid", async () => {
+    topups.mockResolvedValue(shop([waiting()]));
+    render(<Shelf />);
+    expect(await screen.findByTestId("open-order")).toHaveTextContent("You have an order of 50 GRID that is not paid yet.");
+    expect(within(screen.getByTestId("open-order")).getByRole("link", { name: "See it" })).toHaveAttribute("href", "/balance");
+  });
+
+  it("tells every state once, the open ones above, also where nothing is sold any more", async () => {
     topups.mockResolvedValue(
       shop(
         [
@@ -323,65 +356,114 @@ describe("buying tokens", () => {
           top("help", { id: "wrong", wrong: true }),
           top("closed"),
           top("something new"),
-          top("added", { id: "part", added: String(30 * GRID), taken_back: String(20 * GRID) }),
-          top("taken_back", { taken_back: String(50 * GRID) }),
-          top("added", { id: "twice", added: String(100 * GRID), twice: true }),
-          top("added", { id: "late", added: String(50 * GRID), late: true, test: true }),
         ],
         false,
       ),
     );
     render(<Billing />);
-    const rows = await screen.findAllByTestId("top-up");
-    const said: [string, string][] = [
-      ["Not paid yet", "The time to pay is over. If you have paid just before, the tokens come by themselves."],
-      ["Being confirmed", "Please do not pay for it again."],
-      ["We look at it", "Please do not pay again. If it takes long, write to us with the number id of the one that is help."],
+    await screen.findByTestId("unpaid"); // the history comes with the balance
+    const rows = [...screen.getAllByTestId("top-up"), ...screen.getAllByTestId("unpaid-order")];
+    const expected: [string, string][] = [
+      ["Not paid yet", "The time to pay is over. If you have paid just before, your GRID come by themselves."],
+      ["On its way to you", "Do not pay for them again."],
+      ["We look at it", "Do not pay again. If it takes long, write to us with the number id of the one that is help."],
       ["We look at it", "Another amount than the price has arrived."],
       ["We look at it", "Your money is not lost."],
-      ["In your balance", "50.5 GRID were added to your balance."],
-      ["Not paid in time", "If you have paid this one after all, do not pay again: the tokens come by themselves."],
-      ["Closed", "write to us with the number id of the one that is closed"],
-      ["In your balance", "30 GRID were added to your balance. 20 GRID were taken out again, for you got that money back."],
-      ["Taken back", "You got your money back, so 50 GRID were taken out of your balance."],
-      ["In your balance", "100 GRID were added to your balance. You have paid more than once, so you have got the tokens for each payment."],
-      ["In your balance", "Your payment came after its time, and it counts all the same. It was a test payment: nobody was charged."],
+      ["not paid in time", "If you have paid this one after all, do not pay again: your GRID come by themselves."],
+      ["cancelled", "Nothing was charged."],
+      ["closed", "write to us with the number id of the one that is closed"],
     ];
-    expect(rows).toHaveLength(said.length); // the newest one stands above, and a cancelled one was nothing
+    expect(rows).toHaveLength(expected.length); // the newest one stands above them, and what was added is in the history
     rows.forEach((row, i) => {
-      expect(row).toHaveTextContent("50 GRID for $4.00");
-      for (const text of said[i]!) expect(row, String(i)).toHaveTextContent(text);
+      expect(row).toHaveTextContent("50 GRID");
+      for (const text of expected[i]!) expect(row, String(i)).toHaveTextContent(text);
     });
-    for (const word of ["taken out", "more than once", "test payment", "after its time"]) {
-      expect(rows[5]).not.toHaveTextContent(word);
-    }
+    expect(within(screen.getByTestId("history")).getByText("Bought")).toBeInTheDocument();
     expect(panel()).toHaveAttribute("data-state", "waiting");
     expect(screen.getByRole("link", { name: "Continue to the payment" })).toHaveAttribute("href", PAY);
-    expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual(["Cancel this order"]);
+    const buttons = screen.getAllByRole("button").map((b) => b.textContent ?? "");
+    expect(buttons.filter((b) => !b.startsWith("Save as a file"))).toEqual(["Cancel this order"]);
     expect(screen.getAllByRole("progressbar")).toHaveLength(1);
   });
 
-  it("shows a purchase once, and older ones when they are asked for", async () => {
+  it.each([
+    [{ added: "50500000000" }, "50.5 GRID went into your balance."],
+    [
+      { added: String(30 * GRID), taken_back: String(20 * GRID) },
+      "30 GRID went into your balance. 20 GRID were taken out again, for you got that money back.",
+    ],
+    [{ added: String(100 * GRID), twice: true }, "You have paid more than once, so you have got the GRID of each payment."],
+    [
+      { added: String(50 * GRID), late: true, test: true },
+      "Your payment came after its time, and it counts all the same. It was a test payment: nobody was charged.",
+    ],
+  ])("says on the receipt what there is to know about a purchase: %#", async (more, says) => {
+    topups.mockResolvedValue(shop([top("added", { id: OWN, ...more, receipt: PAY })]));
+    render(<Paper />);
+    const receipt = await screen.findByTestId("receipt");
+    for (const part of says.split(/(?<=[a-z]\.) /)) expect(receipt).toHaveTextContent(part);
+    const link = screen.getByRole("link", { name: /^Ping.s own receipt/ });
+    expect(link).toHaveAttribute("href", PAY);
+    expect(link).toHaveAttribute("rel", expect.stringContaining("noreferrer"));
+    for (const word of ["taken out", "more than once", "test payment", "after its time"]) {
+      if (!says.includes(word)) expect(receipt).not.toHaveTextContent(word);
+    }
+  });
+
+  it("shows the receipt of a purchase after which twenty orders came to nothing", async () => {
+    const later = Array.from({ length: 20 }, (_, i) => top("given_up", { id: `later ${i}` }));
+    topups.mockResolvedValue(shop([...later, top("added", { id: OWN, added: String(50 * GRID), receipt: PAY })]));
+    render(<Paper />);
+    expect(await screen.findByRole("link", { name: /^Ping.s own receipt/ })).toHaveAttribute("href", PAY);
+  });
+
+  it("sells nothing to an account that has been stopped, and says why", async () => {
+    balance.mockResolvedValue({ available: String(100 * GRID), reserved: "0", frozen: true, price_per_minute: String(GRID / 2), low: false, lines: [] });
+    topups.mockResolvedValue(shop());
+    render(<Shelf />);
+    expect(await screen.findByText(/^Your GRID cannot be used right now/)).toHaveTextContent(
+      "So nothing is sold here until that is over. Write to us, and we tell you why.",
+    );
+    expect(screen.queryByRole("button")).toBeNull();
+  });
+
+  it("says at each press what is wrong with the number", async () => {
+    topups.mockResolvedValue(shop());
+    render(<Shelf />);
+    const pay = await button();
+    fireEvent.change(input(), { target: { value: "5" } });
+    fireEvent.click(pay);
+    const once = said();
+    expect(once).toHaveAttribute("role", "alert");
+    expect(input()).toHaveFocus();
+    fireEvent.click(pay);
+    // Another element with the same words: that is what is read out once more.
+    expect(said()).not.toBe(once);
+    expect(said()).toHaveTextContent(once.textContent!);
+    fireEvent.change(input(), { target: { value: "50" } });
+    expect(said()).toHaveAttribute("role", "status");
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it("shows a purchase once with its receipt, and what was never paid apart from it", async () => {
     balance.mockResolvedValue({
       available: String(50 * GRID),
       reserved: "0",
       frozen: false,
       price_per_minute: String(GRID / 2),
       low: false,
-      lines: [{ id: "l1", kind: "topup", amount: String(50 * GRID), at: "2026-12-25T11:00:00Z", topup: "bought" }],
+      lines: [{ id: "l1", kind: "topup", amount: String(50 * GRID), at: "2026-12-25T11:00:00Z", topup: OWN }],
     });
     const old = Array.from({ length: 12 }, (_, i) => top("expired", { id: `old ${i}` }));
-    topups.mockResolvedValue(shop([top("added", { id: "bought", added: String(50 * GRID), receipt: PAY }), ...old]));
+    topups.mockResolvedValue(shop([top("added", { id: OWN, added: String(50 * GRID), receipt: PAY }), ...old]));
     render(<Billing />);
-    expect(await screen.findByTestId("line")).toHaveTextContent("Tokens bought for $4.00");
-    const receipt = await screen.findByRole("link", { name: /^Receipt for 50 GRID, .*2026.*, opens in a new tab$/ });
-    expect(receipt).toHaveAttribute("href", PAY);
-    expect(receipt).toHaveAttribute("rel", "noopener noreferrer");
-    await waitFor(() => expect(screen.getAllByTestId("top-up")).toHaveLength(9));
-    expect(screen.queryByText("In your balance", { selector: "strong" })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Show older ones" }));
-    expect(screen.getAllByTestId("top-up")).toHaveLength(12);
-    expect(screen.queryByRole("button", { name: "Show older ones" })).toBeNull();
+    const history = within(await screen.findByTestId("history"));
+    await waitFor(() => expect(history.getAllByText("Bought")).toHaveLength(1));
+    expect(history.getByText(/4\.00 dollars, paid with Ping\./)).toBeInTheDocument();
+    expect(history.getByRole("link", { name: "receipt" })).toHaveAttribute("href", `/balance/receipt/${OWN}`);
+    const never = await screen.findAllByTestId("unpaid-order");
+    expect(never).toHaveLength(12);
+    for (const row of never) expect(row).toHaveTextContent("not paid in time");
   });
 
   it("asks again while a payment is on its way, and no longer", async () => {
@@ -400,12 +482,12 @@ describe("buying tokens", () => {
     expect(screen.getByText(/Your purchases cannot be read right now/)).toBeInTheDocument();
     expect(panel()).toHaveTextContent("Not paid yet");
     await passes(8_000);
-    expect(panel()).toHaveTextContent("Your payment is being confirmed");
+    expect(panel()).toHaveTextContent("50 GRID are on their way.");
     expect(screen.queryByText(/cannot be read right now/)).toBeNull();
     const before = balance.mock.calls.length;
     await passes(9_000);
     expect(panel()).toBeNull(); // he did not come back from the page of Ping here
-    expect(screen.getByTestId("top-up")).toHaveTextContent("In your balance");
+    expect(within(screen.getByTestId("history")).getByText("Bought")).toBeInTheDocument();
     expect(balance.mock.calls.length).toBeGreaterThan(before); // at once, not at its own next time
     await passes(600_000);
     expect(topups).toHaveBeenCalledTimes(5);
@@ -422,40 +504,42 @@ describe("buying tokens", () => {
       const { unmount } = render(<Billing />);
       await waitFor(() => expect(topups).toHaveBeenCalled());
       await screen.findByTestId("available");
-      const text = screen.queryByTestId("buy-tokens")?.textContent ?? "";
-      const buttons = screen.queryAllByRole("button").length;
+      await act(async () => {});
+      const says = screen.queryByText(/Your purchases cannot be read right now/) !== null;
       unmount();
-      return { text, buttons };
+      return says;
     };
     away();
-    expect((await look()).text).toBe("");
+    expect(await look()).toBe(false);
 
     for (const before of [shop(), shop([], false, true), shop([top("added")], false)]) {
       window.localStorage.clear();
       topups.mockResolvedValue(before);
       await look();
       away();
-      expect(await look()).toEqual({ text: expect.stringContaining("cannot be read right now"), buttons: 0 });
+      expect(await look()).toBe(true);
     }
     topups.mockResolvedValue(shop([], false)); // it is not sold any more
     await look();
     away();
-    expect((await look()).text).toBe("");
+    expect(await look()).toBe(false);
 
     vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
       throw new Error("not in this window");
     });
-    expect((await look()).text).toContain("cannot be read right now");
+    expect(await look()).toBe(true);
   });
 
   it("says that nothing can be bought while our connection is broken", async () => {
     topups.mockResolvedValue(shop([top("waiting")], false, true));
+    const { unmount } = render(<Shelf />);
+    expect(await screen.findByText(/GRID cannot be bought right now/)).toHaveTextContent("is not lost");
+    expect(screen.queryByRole("button")).toBeNull();
+    unmount();
     render(<Billing />);
-    expect(await screen.findByText(/Tokens cannot be bought right now/)).toHaveTextContent("is not lost");
-    expect(panel()).toHaveTextContent("Not paid yet");
+    expect(await screen.findByTestId("returned")).toHaveTextContent("Not paid yet");
     expect(panel()).toHaveTextContent("The time to pay is over.");
     expect(screen.queryByRole("button")).toBeNull();
-    expect(screen.getAllByRole("link").map((a) => a.textContent)).toEqual(["Open a phone"]);
   });
 });
 
@@ -475,29 +559,26 @@ describe("coming back from the page of Ping", () => {
     const card = () => within(screen.getByTestId("returned"));
     // Only Ping knows that a payment is on its way: that he is here again says nothing.
     expect(card().getByRole("heading")).toHaveTextContent("Not paid yet");
-    expect(screen.queryByText(/is being confirmed/)).toBeNull();
-    expect(screen.queryByText(/were added/)).toBeNull();
+    expect(screen.queryByText(/are on their way/)).toBeNull();
+    expect(screen.queryByText(/are here/)).toBeNull();
 
     await passes(4_000);
-    expect(card().getByRole("heading")).toHaveTextContent("Your payment is being confirmed");
+    expect(card().getByRole("heading")).toHaveTextContent("50 GRID are on their way.");
     expect(screen.getByTestId("returned")).toHaveAttribute("data-state", "checking");
     expect(card().queryByRole("link")).toBeNull(); // nobody shall pay for it a second time
     expect(card().queryByRole("button")).toBeNull();
-    const first = Number(steps().getAttribute("aria-valuenow"));
-    expect(first).toBeGreaterThanOrEqual(33);
+    expect(step()).toContain("On its way to you");
     await passes(3_000);
-    expect(Number(steps().getAttribute("aria-valuenow"))).toBeGreaterThan(first);
+    expect(step()).toContain("On its way to you");
 
     await passes(1_000);
-    expect(card().getByRole("heading")).toHaveTextContent("50 GRID were added. You have 100 GRID.");
-    expect(screen.getByTestId("returned")).toHaveTextContent(
-      "That is enough for 200 minutes of an iPhone build, or at least as long for a phone in your browser.",
-    );
+    expect(card().getByRole("heading")).toHaveTextContent("50 GRID are here.");
+    expect(screen.getByTestId("returned")).toHaveTextContent("You have 100 GRID.");
     expect(card().getByRole("link", { name: "Open a phone" })).toHaveAttribute(
       "href",
       `/phones?workspace=${WORKSPACE}`,
     );
-    expect(steps()).toHaveAttribute("aria-valuenow", "100");
+    expect(step()).toBe("");
     expect(sent()).toEqual([OWN, OWN, OWN]);
     await passes(600_000);
     expect(topups).toHaveBeenCalledTimes(3);
@@ -514,14 +595,14 @@ describe("coming back from the page of Ping", () => {
     expect(card.getByRole("heading")).toHaveTextContent("Not paid yet");
     expect(card.getByRole("link", { name: "Continue to the payment" })).toHaveAttribute("href", PAY);
     expect(card.getByRole("button", { name: "Cancel this order" })).toBeInTheDocument();
-    expect(card.getByText(/We have no payment for 50 GRID for \$4\.00 yet/)).toBeInTheDocument();
-    expect(card.queryByRole("progressbar", { name: "From your order to your balance" })).toBeNull();
-    expect(screen.queryByText(/being confirmed|were added|takes longer/)).toBeNull();
+    expect(card.getByText(/We have no payment for 50 GRID, 4\.00 dollars, yet/)).toBeInTheDocument();
+    expect(card.queryByRole("list")).toBeNull();
+    expect(screen.queryByText(/on their way|are here|takes longer/)).toBeNull();
 
     // He pays the same one after all: one payment, one credit.
     topups.mockResolvedValue(shop([top("added", { id: OWN, added: String(50 * GRID) })]));
     await passes(60_000);
-    expect(card.getByRole("heading")).toHaveTextContent("50 GRID were added. You have 100 GRID.");
+    expect(card.getByRole("heading")).toHaveTextContent("50 GRID are here.");
     expect(screen.queryByTestId("top-up")).toBeNull();
     expect(post).not.toHaveBeenCalled();
   });
@@ -532,10 +613,10 @@ describe("coming back from the page of Ping", () => {
     topups.mockResolvedValue(shop([top("checking", { id: OWN })]));
     render(<Billing />);
     await passes(0);
-    expect(panel()).toHaveTextContent("This page changes by itself.");
+    expect(panel()).toHaveTextContent("About a minute. You may leave this page.");
     await passes(120_000);
-    expect(panel()).toHaveTextContent("It takes longer than usual. Your tokens come by themselves");
-    expect(Number(steps().getAttribute("aria-valuenow"))).toBeLessThan(100);
+    expect(panel()).toHaveTextContent("It takes longer than the usual minute. It cannot get lost");
+    expect(step()).toContain("On its way to you");
   });
 
   it("leaves the message of an older order when a new one is open", async () => {
@@ -544,7 +625,7 @@ describe("coming back from the page of Ping", () => {
     topups.mockResolvedValue(shop([waiting({ id: other }), top("added", { id: OWN, added: String(50 * GRID) })]));
     render(<Billing />);
     expect(await screen.findByTestId("returned")).toHaveTextContent("Not paid yet");
-    expect(screen.queryByText(/50 GRID were added\. You have/)).toBeNull();
+    expect(screen.queryByText(/50 GRID are here/)).toBeNull();
     expect(screen.getAllByTestId("top-up")).toHaveLength(1);
   });
 
@@ -552,7 +633,7 @@ describe("coming back from the page of Ping", () => {
     address = `topup=${OWN.toUpperCase()}`;
     for (const [state, title, text] of [
       ["expired", "Not paid in time", "You can buy again."],
-      ["help", "We look at it", "Please do not pay again."],
+      ["help", "We look at it", "Do not pay again."],
       ["taken_back", "Taken back", "You got your money back"],
       ["closed", "Closed", `write to us with the number ${OWN}`],
     ]) {
@@ -572,9 +653,9 @@ describe("coming back from the page of Ping", () => {
       topups.mockClear();
       address = `topup=${id}&payment=pay_1`;
       const { container, unmount } = render(<Billing />);
-      await screen.findByTestId("top-up");
+      await screen.findByText("Bought");
       expect(screen.queryByTestId("returned"), id).toBeNull();
-      expect(container.textContent).not.toContain(id || "being confirmed");
+      expect(container.textContent).not.toContain(id || "are on their way");
       expect(sent()).toEqual([id === OWN ? OWN : null]);
       unmount();
     }
@@ -631,9 +712,9 @@ describe("an order that is paid in another tab", () => {
     topups.mockReturnValue(list.answer);
     balance.mockResolvedValue(books(150, [LINE]));
     await passes(20_000);
-    expect(stood).toEqual(["100 GRID, waiting", "150 GRID, no open order"]);
+    expect(stood).toEqual(["100, waiting", "150, no open order"]);
     expect(way()).toBeNull();
-    expect(screen.getAllByTestId("line")).toHaveLength(1);
+    expect(within(screen.getByTestId("history")).getAllByText("Bought")).toHaveLength(1);
     expect(screen.queryByTestId("top-up")).toBeNull();
     await list.comes(shop([added()]));
     await passes(0);
@@ -650,12 +731,12 @@ describe("an order that is paid in another tab", () => {
     topups.mockReturnValue(list.answer);
     await passes(1_000);
     expect(topups).toHaveBeenCalled();
-    expect(panel()).toHaveTextContent("50 GRID were added. You have 150 GRID.");
+    expect(panel()).toHaveTextContent(/50 GRID are here\.\s*You have 150 GRID\./);
     await list.comes(shop([{ ...added(), test: true }]));
     await passes(0);
-    expect(panel()).toHaveTextContent("50 GRID were added. You have 150 GRID.");
+    expect(panel()).toHaveTextContent(/50 GRID are here\.\s*You have 150 GRID\./);
     expect(panel()).toHaveTextContent("It was a test payment");
-    expect(stood).toEqual(["100 GRID, waiting", "150 GRID, added"]);
+    expect(stood).toEqual(["100, waiting", "150, added"]);
   });
 
   it("is not called added before the balance has its tokens, and nobody can pay it again meanwhile", async () => {
@@ -664,10 +745,10 @@ describe("an order that is paid in another tab", () => {
     balance.mockReturnValue(money.answer);
     topups.mockResolvedValue(shop([added()]));
     await passes(6_000);
-    expect(panel()).toHaveTextContent("Your payment is being confirmed");
+    expect(panel()).toHaveTextContent("50 GRID are on their way.");
     expect(way()).toBeNull();
     await money.comes(books(150, [LINE]));
-    expect(stood).toEqual(["100 GRID, waiting", "100 GRID, checking", "150 GRID, no open order"]);
+    expect(stood).toEqual(["100, waiting", "100, checking", "150, no open order"]);
   });
 
   it("is called added when the balance cannot be read", async () => {
@@ -676,9 +757,9 @@ describe("an order that is paid in another tab", () => {
     balance.mockRejectedValue(new ApiError(503, "unavailable", ""));
     topups.mockResolvedValue(shop([added()]));
     await passes(6_000);
-    expect(panel()).toHaveTextContent("50 GRID were added.");
+    expect(panel()).toHaveTextContent("50 GRID are here.");
     expect(panel()).not.toHaveTextContent("You have");
-    expect(screen.getByText(/These numbers are not the newest/)).toBeInTheDocument();
+    expect(screen.getByText(/We cannot reach ioGrid right now, and try again/)).toBeInTheDocument();
   });
 
   it("does not take an old purchase for a new one when its line is too old to be listed", async () => {
@@ -691,7 +772,7 @@ describe("an order that is paid in another tab", () => {
     balance.mockReturnValue(money.answer);
     topups.mockResolvedValue(shop([added(), old]));
     await passes(6_000);
-    expect(screen.getByTestId("top-up")).toHaveTextContent("In your balance");
+    expect(within(screen.getByTestId("history")).getAllByText("Bought")).toHaveLength(1);
     expect(panel()).toHaveAttribute("data-state", "checking");
   });
 
@@ -713,11 +794,11 @@ describe("an order that is paid in another tab", () => {
     expect(balance).toHaveBeenCalledOnce();
     expect(way()).toHaveAttribute("aria-disabled", "true");
     expect(way()).not.toHaveAttribute("href");
-    expect(panel()).toHaveTextContent("please do not pay again");
+    expect(panel()).toHaveTextContent("do not pay again");
     await list.comes(shop([waiting()]));
     expect(way()).toHaveAttribute("href", PAY);
     expect(way()).toHaveAttribute("aria-disabled", "false");
-    expect(panel()).toHaveTextContent("We have no payment for 50 GRID for $4.00 yet.");
+    expect(panel()).toHaveTextContent("We have no payment for 50 GRID, 4.00 dollars, yet.");
   });
 
   it.each([
@@ -755,11 +836,11 @@ describe("an order that is paid in another tab", () => {
     expect(within(below()).getByRole("status")).toHaveTextContent("One moment: we are looking whether it is paid already.");
     await mine.comes(shop([waiting(), older]));
     expect(ways()).toEqual([PAY, null]);
-    expect(within(panel()!).getByRole("status")).toHaveTextContent("We have no payment for 50 GRID for $4.00 yet.");
+    expect(within(panel()!).getByRole("status")).toHaveTextContent("We have no payment for 50 GRID, 4.00 dollars, yet.");
     // The older one is paid: its message had not come.
     await its.comes(shop([waiting(), top("checking", { id: "older" })]));
     expect(ways()).toEqual([PAY]);
-    expect(below()).toHaveTextContent("Being confirmed");
+    expect(below()).toHaveTextContent("On its way to you");
   });
 
   it("is not added beside the balance of before, when that is read first", async () => {
@@ -770,11 +851,11 @@ describe("an order that is paid in another tab", () => {
     balance.mockResolvedValueOnce(books(100)).mockReturnValue(money.answer);
     render(<Billing />);
     await passes(0);
-    expect(screen.getByTestId("available")).toHaveTextContent("100 GRID");
+    expect(screen.getByTestId("available")).toHaveTextContent("100");
     await list.comes(shop([added()]));
-    expect(panel()).toHaveTextContent("Your payment is being confirmed");
+    expect(panel()).toHaveTextContent("50 GRID are on their way.");
     await money.comes(books(150, [LINE]));
-    expect(panel()).toHaveTextContent("50 GRID were added. You have 150 GRID.");
+    expect(panel()).toHaveTextContent(/50 GRID are here\.\s*You have 150 GRID\./);
   });
 
   it("is added at once when the lines do not reach back to it", async () => {
@@ -807,12 +888,13 @@ describe("an order that is not wanted any more", () => {
     const notice = screen.getByText("The order is cancelled. Nothing was charged.");
     expect(notice).toHaveFocus();
     expect(panel()).toBeNull();
-    expect(screen.queryByTestId("top-up")).toBeNull();
+    expect(screen.getAllByTestId("unpaid-order")).toHaveLength(1); // only among those that were never paid
+    expect(screen.getByTestId("unpaid")).toHaveTextContent("50 GRID, cancelled");
 
     topups.mockResolvedValue(shop([top("added", { id: OWN, added: String(50 * GRID), late: true })]));
     await act(async () => void document.dispatchEvent(new Event("visibilitychange")));
     await passes(0);
-    expect(panel()).toHaveTextContent("50 GRID were added. You have 100 GRID.");
+    expect(panel()).toHaveTextContent(/50 GRID are here\.\s*You have 100 GRID\./);
     expect(panel()).toHaveTextContent("Your payment came after its time, and it counts all the same.");
     expect(screen.queryByText(/The order is cancelled/)).toBeNull();
   });
@@ -822,7 +904,7 @@ describe("an order that is not wanted any more", () => {
     post.mockResolvedValue({ canceled: false });
     render(<Billing />);
     await cancel();
-    expect(await screen.findByText("Your payment is being confirmed")).toBeInTheDocument();
+    expect(await screen.findByText("50 GRID are on their way.")).toBeInTheDocument();
     expect(screen.queryByText(/The order is cancelled/)).toBeNull();
   });
 
@@ -842,6 +924,6 @@ describe("an order that is not wanted any more", () => {
     render(<Billing />);
     expect(await screen.findByText("The order is cancelled. Nothing was charged.")).toBeInTheDocument();
     expect(panel()).toBeNull();
-    expect(screen.queryByTestId("top-up")).toBeNull();
+    expect(await screen.findByTestId("unpaid")).toHaveTextContent("50 GRID, cancelled");
   });
 });

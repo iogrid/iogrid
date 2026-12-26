@@ -4,9 +4,9 @@ import * as React from "react";
 import Link from "next/link";
 import type { Route } from "next";
 
-import { lineName, lineTitle } from "@/app/customer/billing/history";
 import { WorkspaceNotice } from "@/components/dashboard/workspace-notice";
 import { useInSight, useMe } from "@/components/layout/frame";
+import { title } from "@/components/balance/lines";
 import {
   atMost, Button, ButtonLink, Flow, Foot, Ledger, Name, News, Phone, PhoneCard, PLACES, Plate, Rate, Section, Shelf, Stage, TopLine, useSay,
   type LedgerLine, type StageSide,
@@ -20,6 +20,7 @@ import { inOrder, isOpen, phoneSays } from "@/lib/home/words";
 import { useApart } from "@/lib/home/apart";
 import { goes as earnedGoes, useAsks } from "@/lib/home/keep";
 import { clock, goToPhone, minutePrice, needsTokens, pausePhone, pausesHere, when, why, type Phone as MyPhone } from "@/lib/phones";
+import { useLate } from "@/lib/use-late";
 import { useWorkspace, useWorkspaceLink } from "@/lib/use-workspace";
 import { sumOf, total, useWallet, type Wallet } from "@/lib/wallet";
 
@@ -123,10 +124,10 @@ const Have = React.forwardRef<HTMLElement, { read: Wallet; whose?: React.ReactNo
       comingTo={read.earnings?.goes_to === "wallet" ? "to your wallet" : undefined}
       actions={
         <>
-          <ButtonLink look="line" small href={`${link(PLACES.balance)}#buy`}>
+          <ButtonLink look="line" small href={link("/balance/buy")}>
             Buy
           </ButtonLink>
-          <ButtonLink look="line" small href={`${link(PLACES.balance)}#wallet`}>
+          <ButtonLink look="line" small href={link("/balance/send")}>
             Send
           </ButtonLink>
         </>
@@ -200,15 +201,6 @@ function Keep({ macs, leave, again }: { macs: number; leave: () => void; again: 
 }
 
 /** After 8 seconds without an answer that is said. */
-function useLate(loading: boolean): boolean {
-  const [late, setLate] = React.useState(false);
-  React.useEffect(() => {
-    if (!loading) return setLate(false);
-    const timer = setTimeout(() => setLate(true), 8_000);
-    return () => clearTimeout(timer);
-  }, [loading]);
-  return late;
-}
 
 /** Whoever has more than one balance: my own, and the one of each team. */
 function Whose({ workspace }: { workspace: string }) {
@@ -458,7 +450,7 @@ function goes({ read, phones, workspace, none, link }: { read: Wallet; phones: M
           <Shelf label="My phones">
             {shown.map((p, i) => (
               <OnePhone key={p.id} phone={p} apart={i === 0}>
-                <GoIn phone={p} workspace={workspace} read={read} buy={link(PLACES.balance)} />
+                <GoIn phone={p} workspace={workspace} read={read} buy={link("/balance/buy")} />
               </OnePhone>
             ))}
           </Shelf>
@@ -466,7 +458,7 @@ function goes({ read, phones, workspace, none, link }: { read: Wallet; phones: M
         {price > 0n && cost ? <Rate nano={-price}>{minutePrice(cost)}.</Rate> : null}
         <div className="acts row under">
           <span className="only-m">
-            <GoIn phone={first} workspace={workspace} read={read} buy={link(PLACES.balance)} />
+            <GoIn phone={first} workspace={workspace} read={read} buy={link("/balance/buy")} />
           </span>
           {open.length === 1 && first.stays ? (
             <Button look="line" small about={first.name} busy={phones.busy} onClick={() => phones.pause([first])}>
@@ -503,7 +495,7 @@ function GoIn({ phone, workspace, read, buy }: { phone: MyPhone; workspace: stri
   const open = isOpen(phone);
   if (!open && needsTokens(phone, read.phones?.credit)) {
     return (
-      <ButtonLink small href={`${buy}#buy`} about={name}>
+      <ButtonLink small href={buy} about={name}>
         Buy to open
       </ButtonLink>
     );
@@ -547,14 +539,10 @@ const Together = () => (
 function Last({ read, href }: { read: Wallet; href: string }) {
   const lines = read.balance?.books.lines ?? [];
   if (lines.length === 0) return null;
-  const shown: LedgerLine[] = lines.slice(0, 5).map((l) => ({
-    id: String(l.id),
-    amount: BigInt(l.amount),
-    then: null,
-    title: lineTitle(l),
-    more: lineName(l),
-    when: when(l.at),
-  }));
+  const shown: LedgerLine[] = lines.slice(0, 5).map((l) => {
+    const [name, more] = title(l);
+    return { id: String(l.id), amount: BigInt(l.amount), then: null, title: name, more, when: when(l.at) };
+  });
   return (
     <Section
       title="In and out"
