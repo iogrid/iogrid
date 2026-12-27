@@ -4,6 +4,8 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import PublicPage from "@/app/page";
+import PhonesPage from "@/app/use/phones/page";
+import { SERVICES } from "@/content/services";
 import { MAX_DAY, ownerDay, phoneDay } from "@/content/products";
 import { PriceBox } from "@/outside/price-box";
 import { TellMe } from "@/outside/tell-me";
@@ -34,23 +36,44 @@ const show = async () => render(await PublicPage());
 const side = (name: string) => within(screen.getByRole("region", { name }));
 
 describe("the public page", () => {
-  it("while ioGrid is closed asks a stranger for no more than an invitation, and leads nobody to a shut door", async () => {
+  it("says what one can share and what one can use, and how far each of it is", async () => {
     await show();
-    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("A phone in your browser.");
-    expect(side("A phone in your browser").getByRole("link", { name: "Ask for an invitation" })).toHaveAttribute("href", "/ask?for=phone");
-    expect(side("Your Mac earns").getByRole("link", { name: /^Ask for an invitation/ })).toHaveAttribute("href", "/ask?for=mac");
-    expect(screen.queryByRole("link", { name: /Open a phone|Share my Mac/ })).toBeNull();
-    for (const link of screen.getAllByRole("link", { name: "Sign in" })) expect(link).toHaveAttribute("href", "/in");
-    expect(screen.getByRole("link", { name: "It is not open yet" })).toHaveAttribute("href", "/soon/vpn");
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Share your computer.");
+    const share = side("Share your computer");
+    for (const system of ["Windows", "Linux", "Mac"]) expect(share.getByText(system)).toBeVisible();
+    expect(share.getByRole("link", { name: "Share my computer" })).toHaveAttribute("href", "/macs/new");
+    const net = side("One network");
+    expect(net.getAllByRole("link").map((a) => a.textContent)).toEqual([
+      "Computers Your program runs on them Coming",
+      "AI models Answers and speech Coming",
+      "VPN Hide where you are Coming",
+      "Phones A phone in your browser Today",
+      "App builds Your code as a finished app Today",
+    ]);
+    expect(net.getByText("Two run today, by invitation.")).toBeVisible();
+    expect(net.getByText(/Three are coming\./)).toBeVisible();
+    expect(side("Use what others share").getByRole("link", { name: "See all five" })).toHaveAttribute("href", "/use");
     expect(now.auth, "a stranger costs no question").not.toHaveBeenCalled();
   });
 
-  it("open leads to the phones by way of the door, and to the Macs", async () => {
+  it("while ioGrid is closed asks for an invitation, and open leads in", async () => {
+    await show();
+    expect(screen.getByRole("link", { name: "Ask for an invitation" })).toHaveAttribute("href", "/ask");
+    for (const link of screen.getAllByRole("link", { name: "Sign in" })) expect(link).toHaveAttribute("href", "/in");
+    cleanup();
     vi.stubEnv("IOGRID_PRIVATE_BETA", "");
     await show();
-    expect(screen.getAllByRole("link", { name: "Open a phone" })[0]).toHaveAttribute("href", "/in?to=%2Fphones");
-    expect(screen.getAllByRole("link", { name: "Share my Mac" })[0]).toHaveAttribute("href", "/macs/new");
     expect(screen.queryByRole("link", { name: /invitation/ })).toBeNull();
+  });
+
+  it("has a card for each service, and one that is coming has neither a price nor a way to order it", async () => {
+    await show();
+    for (const s of SERVICES) {
+      const card = screen.getByRole("heading", { level: 3, name: s.name }).closest("li")!;
+      expect(within(card).getByRole("link")).toHaveAttribute("href", s.page);
+      expect(card).toHaveTextContent(s.mark === "today" ? "Today" : "Coming");
+      if (s.mark === "coming") expect(card).not.toHaveTextContent(/\d|GRID/);
+    }
   });
 
   it("is not for whoever is signed in; a session that has ended is none", async () => {
@@ -61,10 +84,31 @@ describe("the public page", () => {
     await show();
     expect(screen.getByRole("heading", { level: 1 })).toBeVisible();
   });
+});
+
+describe("the page of the phones", () => {
+  const show = () => render(<PhonesPage />);
+
+  it("while ioGrid is closed asks a stranger for no more than an invitation, and leads nobody to a shut door", () => {
+    show();
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("A phone in your browser.");
+    expect(side("A phone in your browser").getByRole("link", { name: "Ask for an invitation" })).toHaveAttribute("href", "/ask?for=phone");
+    expect(side("Your Mac earns").getByRole("link", { name: /^Ask for an invitation/ })).toHaveAttribute("href", "/ask?for=mac");
+    expect(screen.queryByRole("link", { name: /Open a phone|Share my Mac/ })).toBeNull();
+    for (const link of screen.getAllByRole("link", { name: "Sign in" })) expect(link).toHaveAttribute("href", "/in");
+  });
+
+  it("open leads to the phones by way of the door, and to the Macs", () => {
+    vi.stubEnv("IOGRID_PRIVATE_BETA", "");
+    show();
+    expect(screen.getAllByRole("link", { name: "Open a phone" })[0]).toHaveAttribute("href", "/in?to=%2Fphones");
+    expect(screen.getAllByRole("link", { name: "Share my Mac" })[0]).toHaveAttribute("href", "/macs/new");
+    expect(screen.queryByRole("link", { name: /invitation/ })).toBeNull();
+  });
 
   it("shows how a phone opens, with the seconds and the steps, and says that it is shown faster", async () => {
     vi.useFakeTimers();
-    await show();
+    show();
     fireEvent.click(screen.getByRole("button", { name: "Watch one open" }));
     const said = () => screen.getByText(/Shown ten times faster/);
     expect(said()).toHaveTextContent("An Android opens. Shown ten times faster: it takes about 40 seconds.");

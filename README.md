@@ -2,7 +2,7 @@
 
 **Distributed compute + bandwidth mesh for the post-cloud era.**
 
-iogrid is a peer-to-peer network where home PC and Mac owners share what their machines can do. By invitation, customers use their app on a phone in the browser and have iOS builds made on real Macs, and the owner of the Mac gets 85 % of what the customer pays, in $GRID on a test network, without value. A residential-IP proxy is built but not switched on yet; containers and GPU jobs are planned. ioGrid is closed: who is invited signs in. [What works today](./docs/ledger/TRACKER.md) is one page.
+iogrid is a peer-to-peer network where home PC and Mac owners share what their machines can do. By invitation, customers use their app on a phone in the browser and have iOS builds made on real Macs, and the owner of the Mac gets 85 % of what the customer pays, in $GRID on a test network, without value. Not open yet: programs (containers) of customers on Windows, Linux and Mac computers, AI models on graphics cards, and a residential-IP proxy. ioGrid is closed: who is invited signs in. [What works today](./docs/ledger/TRACKER.md) is one page.
 
 Mobile users (iOS / Android) are VPN consumers only — they never share resources, only consume them.
 
@@ -25,8 +25,8 @@ Mobile devices cannot be providers (iOS / Android platform policy prohibits back
 | **Phones in the browser** | Use and show an Android app, or an iPhone app made for the simulator | by invitation, 0.5 GRID a minute for the first 20 minutes of a day, then 0.01 GRID a minute; when others open it by a link, always 0.5 GRID a minute |
 | **iOS builds** | Xcode CI on real Mac hardware | by invitation, 0.5 GRID per started minute |
 | **Residential proxy** | E-commerce monitoring, SEO tracking, ad verification | built, not open yet |
-| **Containers** | Batch processing, internal jobs | planned |
-| **GPU jobs** | LLM serving, vision models | planned |
+| **Computers** | An own program, packed as a container, on somebody's computer: Windows, Linux or Mac | not open yet |
+| **AI models** | Answers and speech to text, on people's graphics cards | not open yet |
 
 ### To consumers — a VPN
 

@@ -191,7 +191,7 @@ test("from the first page: \"Sign in\" leads to Home, and nobody is asked for a 
   await expect(page.getByTestId("balance")).toHaveText("0");
   // The logo leads there from every page, and so does the public page: he is signed in.
   await page.goto(`${grid.webUrl}/macs`);
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Which Mac is it?");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Which computer is it?");
   await page.getByRole("link", { name: "io Grid home" }).click();
   await expect(page).toHaveURL(`${grid.webUrl}/home`);
   for (const other of ["/", "/start", "/customer", "/provider"]) {

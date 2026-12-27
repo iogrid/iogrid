@@ -231,6 +231,7 @@
     }
     .bigopt .bm svg {
       width: 6.5rem;
+      max-height: 100%;
     }
     .bigopt b {
       font-size: 1.25rem;

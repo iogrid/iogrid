@@ -18,15 +18,16 @@ export function Headline({ mac }: { mac: HomeMac }) {
   );
 }
 
-/** Which Mac it looks like. The program does not tell the model, so its name has to. */
-export const lookOf = (name: string, chip = ""): MacLook => {
+/** Which Mac it looks like. The program does not tell the model, so its name has to. `system`: of a computer that is no Mac. */
+export const lookOf = (name: string, chip = "", system?: string): MacLook => {
+  if (system !== undefined) return /win/i.test(system) ? "tower" : "linux";
   if (/book/i.test(name)) return "book";
   if (/imac/i.test(name)) return "imac";
   return /studio/i.test(name) || /(Max|Ultra)$/.test(chip) ? "studio" : "mini";
 };
 
 export const Picture = ({ mac, width }: { mac: HomeMac; width: number }) => (
-  <MacDrawing look={lookOf(mac.name, mac.about.chip)} width={width} lit={earns(mac)} gone={mac.state === "silent"} />
+  <MacDrawing look={lookOf(mac.name, mac.about.chip, mac.mac ? undefined : (mac.about.system ?? ""))} width={width} lit={earns(mac)} gone={mac.state === "silent"} />
 );
 
 /** "Pause", or "Go on" where it is this website that has paused it. */

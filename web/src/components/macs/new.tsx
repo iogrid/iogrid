@@ -5,6 +5,7 @@ import type { Route } from "next";
 import { ButtonLink, Details, Foot, Head, MacDrawing, PLACES, Row, Rows, Section } from "@/design";
 import { BEFORE } from "@/content/before-switches";
 import { MAC_NEEDS, OWNER_PHONE } from "@/content/products";
+import { LINE_IS_YOURS } from "@/content/services";
 import { ask } from "@/lib/door";
 import { Gives } from "./gives";
 
@@ -13,6 +14,7 @@ export const NEW = {
   which: `${PLACES.macs}/new`,
   gets: `${PLACES.macs}/new/gets`,
   small: `${PLACES.macs}/new/small`,
+  pc: `${PLACES.macs}/new/pc`,
   get: `${PLACES.macs}/new/get`,
 } as const;
 
@@ -48,10 +50,12 @@ export function WhichMac({ switches }: Pick<Visitor, "switches">) {
   );
   return (
     <Page>
-      <Head tone="sun" title="Which Mac is it?">
+      <Head tone="sun" title="Which computer is it?">
         <ul className="bigopts">
-          {option(NEW.gets, <MacDrawing look="mini" width={168} lit />, `${memory} GB of memory or more`, "Can earn today")}
-          {option(NEW.small, <MacDrawing look="book" width={128} />, `${phones.memory} GB of memory`, switches ? "Can earn today, with Android phones" : "Welcome today, earns later")}
+          {option(NEW.gets, <MacDrawing look="mini" width={168} lit />, `A Mac with ${memory} GB of memory or more`, "Can earn today")}
+          {option(NEW.small, <MacDrawing look="book" width={128} />, `A Mac with ${phones.memory} GB of memory`, switches ? "Can earn today, with Android phones" : "Welcome today, earns later")}
+          {option(`${NEW.pc}?on=windows`, <MacDrawing look="tower" width={84} />, "A Windows PC", "Welcome today, earns later")}
+          {option(`${NEW.pc}?on=linux`, <MacDrawing look="linux" width={140} />, "A Linux computer", "Welcome today, earns later")}
         </ul>
         <div className="mt-7 max-w-[40rem]">
           <Details title="I do not know">
@@ -60,9 +64,7 @@ export function WhichMac({ switches }: Pick<Visitor, "switches">) {
           </Details>
         </div>
         <p className="small soft mt-5 max-w-[40rem]">
-          To earn, it needs an Apple chip (M1 or newer) and macOS {macos} or newer. A computer with{" "}
-          <Link href={`${NEW.get}?system=win` as Route}>Windows</Link> or <Link href={`${NEW.get}?system=linux` as Route}>Linux</Link> can be connected too, and
-          earns nothing yet.
+          To earn, a Mac needs an Apple chip (M1 or newer) and macOS {macos} or newer. Windows and Linux computers can be connected too, and earn nothing yet.
         </p>
       </Head>
       <Foot />
@@ -70,10 +72,10 @@ export function WhichMac({ switches }: Pick<Visitor, "switches">) {
   );
 }
 
-function Go({ signedIn, closed, word = "Connect my Mac" }: Omit<Visitor, "switches"> & { word?: string }) {
+function Go({ signedIn, closed, word = "Connect my Mac", to = NEW.get }: Omit<Visitor, "switches"> & { word?: string; to?: string }) {
   if (signedIn || !closed) {
     return (
-      <ButtonLink className="wide-m" href={NEW.get}>
+      <ButtonLink className="wide-m" href={to}>
         {word}
       </ButtonLink>
     );
@@ -83,7 +85,7 @@ function Go({ signedIn, closed, word = "Connect my Mac" }: Omit<Visitor, "switch
       <ButtonLink className="wide-m" href={ask("mac")}>
         Ask for an invitation
       </ButtonLink>
-      <ButtonLink look="word" href={NEW.get}>
+      <ButtonLink look="word" href={to}>
         I have one
       </ButtonLink>
     </>
@@ -168,6 +170,46 @@ export function SmallMac(visitor: Visitor) {
         </div>
         <p className="small soft mt-4">{BEFORE.macConnection}</p>
       </Head>
+      <Foot />
+    </Page>
+  );
+}
+
+/** /macs/new/pc: a Windows PC or a Linux computer. It can be connected, and nothing runs on it yet. */
+export function Pc({ on, ...visitor }: Visitor & { on: "windows" | "linux" }) {
+  const windows = on === "windows";
+  const it = windows ? "Windows PC" : "Linux computer";
+  return (
+    <Page>
+      <Head
+        tone="sun"
+        title={`Welcome, ${it}.`}
+        back={{ href: NEW.which, word: "Another computer" }}
+        picture={<MacDrawing look={windows ? "tower" : "linux"} width={windows ? 190 : 260} />}
+        lead="Nothing runs on it yet, so it earns nothing today. Connect it now, and it is there on the day the first work comes."
+      >
+        <div className="row acts1">
+          <Go {...visitor} word={`Connect my ${it}`} to={`${NEW.get}?system=${windows ? "win" : "linux"}`} />
+          <ButtonLink look="word" href="/soon/box">
+            Tell me when it can earn
+          </ButtonLink>
+        </div>
+      </Head>
+      <Section title="What it will do">
+        <Rows>
+          <Row title="Programs of others" more="Not open yet. Each one runs in a locked part of the computer, which is deleted afterwards." />
+          <Row title="AI models" more="Not open yet, and only with a graphics card that is strong enough." />
+          <Row title="Your internet line" more={`Not open yet, and it asks for a yes of its own. ${LINE_IS_YOURS}`} />
+          <Row title="Never iPhones" more="Apple allows them only on a Mac." />
+        </Rows>
+      </Section>
+      <Section title="One switch, and it stays yours">
+        <Rows>
+          <Row title="You do not choose between kinds of work" more="You share the computer, and ioGrid brings it the work that it can do." />
+          <Row title="You pause it with one press" more="From any device." />
+          <Row title="You can stop at any time" more="Take it out here, and remove the program with one line." />
+        </Rows>
+      </Section>
       <Foot />
     </Page>
   );

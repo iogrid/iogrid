@@ -57,7 +57,7 @@ test.describe("middleware — protected route gate (no edge crash)", () => {
   }
 
   test("everybody may read what it takes to share a Mac, and what it brings", async ({ page }) => {
-    for (const [target, title] of [["/macs/new", "Which Mac is it?"], ["/macs/new/gets", "What it would bring"], ["/macs/new/small", "Welcome, small Mac."]] as const) {
+    for (const [target, title] of [["/macs/new", "Which computer is it?"], ["/macs/new/gets", "What it would bring"], ["/macs/new/small", "Welcome, small Mac."], ["/macs/new/pc", "Welcome, Windows PC."]] as const) {
       await page.goto(target);
       await expect(page).toHaveURL(new RegExp(`${target}$`));
       await expect(page.getByRole("heading", { level: 1 })).toHaveText(title);

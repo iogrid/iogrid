@@ -13,6 +13,8 @@ vi.mock("@/lib/auth", () => ({
 }));
 
 import { auth } from "@/lib/auth";
+import { GET as programLog } from "@/app/api/v1/customer/programs/[id]/logs/route";
+import { POST as startProgram } from "@/app/api/v1/customer/programs/route";
 import { proxyToBff } from "@/lib/bff-proxy";
 
 type AuthFn = () => Promise<unknown>;
@@ -22,6 +24,38 @@ function setSession(user: unknown | null) {
     user ? { user } : null,
   );
 }
+
+describe("what the routes of the programs pass on besides", () => {
+  it("the word for one order goes on, where the log goes on comes back, and nothing else", async () => {
+    process.env.IOGRID_GATEWAY_BFF_URL = "http://upstream.test:8080";
+    process.env.IOGRID_SERVICE_TOKEN = "svc-secret";
+    setSession({ id: "u1" });
+    const real = globalThis.fetch;
+    const asked = vi.fn(async (_url: string, _init: RequestInit) => new Response("log", { headers: { "iogrid-next": "3", "x-inside": "no" } }));
+    globalThis.fetch = asked as unknown as typeof fetch;
+    try {
+      const req = {
+        url: "http://app.test/api/v1/customer/programs",
+        method: "GET",
+        headers: new Headers({ "idempotency-key": "once", "x-other": "no" }),
+        text: async () => "",
+      } as unknown as import("next/server").NextRequest;
+      const log = await programLog(req);
+      expect(log.headers.get("iogrid-next")).toBe("3");
+      expect(log.headers.get("x-inside")).toBeNull();
+      await startProgram(req);
+      const sent = new Headers(asked.mock.calls[1]![1].headers);
+      expect(sent.get("idempotency-key")).toBe("once");
+      expect(sent.get("x-other")).toBeNull();
+      await proxyToBff(req);
+      expect(new Headers(asked.mock.calls[2]![1].headers).get("idempotency-key")).toBeNull();
+    } finally {
+      globalThis.fetch = real;
+      delete process.env.IOGRID_GATEWAY_BFF_URL;
+      delete process.env.IOGRID_SERVICE_TOKEN;
+    }
+  });
+});
 
 describe("proxyToBff (#237)", () => {
   const realFetch = globalThis.fetch;

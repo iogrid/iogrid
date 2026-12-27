@@ -62,7 +62,7 @@ test.describe("/install + proxy onboarding surface", () => {
 
   test("the public page says that the VPN is not open yet, and leads to the page about it", async ({ page }) => {
     await page.goto("/", { waitUntil: "domcontentloaded" });
-    await page.getByRole("link", { name: "It is not open yet" }).click();
+    await page.getByRole("region", { name: "One network" }).getByRole("link", { name: /^VPN .* Coming$/ }).click();
     await expect(page).toHaveURL(/\/soon\/vpn$/);
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("The VPN is not open yet.");
   });

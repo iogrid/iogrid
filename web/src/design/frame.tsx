@@ -51,6 +51,12 @@ export function TopLine({ me, home = PLACES.home, bare, left, right, enter }: To
           </>
         ) : (
           <>
+            <Link className="t" href={PLACES.use as Route}>
+              Use
+            </Link>
+            <Link className="t" href={PLACES.share as Route}>
+              Share
+            </Link>
             <Link className="t hide-m" href={PLACES.prices as Route}>
               Prices
             </Link>
@@ -206,6 +212,8 @@ export function Section({ id, title, more, className, children }: SectionProps) 
 }
 
 const FOOT: [string, string][] = [
+  [PLACES.use, "What you can use"],
+  [PLACES.share, "Share a computer"],
   [PLACES.prices, "Prices"],
   [PLACES.today, "What works today"],
   [PLACES.help, "Help"],
