@@ -51,7 +51,10 @@ const wallet = (usable: boolean): OwnerWallet => ({
 
 let earnings: OwnerEarnings;
 
+afterEach(() => vi.useRealTimers());
+
 beforeEach(() => {
+  vi.setSystemTime(new Date(2026, 11, 27, 12)); // the page says "Today" for the day itself
   asked.length = 0;
   earnings = {
     network: "devnet",
