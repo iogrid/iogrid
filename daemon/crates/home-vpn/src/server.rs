@@ -24,7 +24,7 @@ pub const PROTOCOL: &str = "iogrid-vpn-1";
 const PING: Duration = Duration::from_secs(15);
 const SILENT: Duration = Duration::from_secs(40);
 const CONNECT: Duration = Duration::from_secs(15);
-const LONGEST_WAIT: Duration = Duration::from_secs(60);
+const LONGEST_WAIT: Duration = Duration::from_secs(30);
 /// Bytes that wait for the line to our server. More would only make everything late.
 const MOST_WAIT: usize = 256 << 10;
 /// The most in one message.

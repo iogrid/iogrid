@@ -254,7 +254,11 @@ type scene struct {
 	clocks   chan map[string]step
 	toDevice *far
 	cfg      way.Config
+	owned    atomic.Pointer[ownhome.Computer]
 }
+
+// computer says whose the home's computer is from now on, and where.
+func (s *scene) computer(is ownhome.Computer) { s.owned.Store(&is) }
 
 type told struct {
 	Status struct {
@@ -295,11 +299,12 @@ func setUp(t testing.TB, w *world, home *network, toServer time.Duration) *scene
 		stun = append(stun, "127.0.0.1:9")
 	}
 	log := slog.New(slog.DiscardHandler)
+	s := &scene{t: t, w: w, clocks: make(chan map[string]step, 1)}
+	s.computer(ownhome.Computer{Owner: "ann", Country: "DE"})
 	hub := server.New(server.Config{Store: &server.Memory{}, ServiceToken: serviceToken, STUN: stun, Log: log,
-		Home: func(_ context.Context, credential string) (string, error) { return credential, nil },
-		Computer: func(context.Context, string) (ownhome.Computer, error) {
-			return ownhome.Computer{Owner: "ann", Country: "DE"}, nil
-		}})
+		NotOfferedIn: []string{"OM"}, Recheck: 500 * time.Millisecond,
+		Home:     func(_ context.Context, credential string) (string, error) { return credential, nil },
+		Computer: func(context.Context, string) (ownhome.Computer, error) { return *s.owned.Load(), nil }})
 	r := chi.NewRouter()
 	hub.Mount(r)
 	srv := httptest.NewServer(r)
@@ -314,7 +319,7 @@ func setUp(t testing.TB, w *world, home *network, toServer time.Duration) *scene
 		settings["through"], settings["addresses"] = through, home.addresses()
 	}
 	text, _ := json.Marshal(settings)
-	s := &scene{t: t, w: w, server: srv.URL, clocks: make(chan map[string]step, 1), toDevice: newFar(t, srv.Listener.Addr().String(), toServer)}
+	s.server, s.toDevice = srv.URL, newFar(t, srv.Listener.Addr().String(), toServer)
 	s.home = exec.Command(program, string(text))
 	s.home.Env = append(os.Environ(), "RUST_LOG="+os.Getenv("HOME_LOG"))
 	s.home.Stderr = os.Stderr
@@ -391,6 +396,9 @@ func (s *scene) call(method, path string, body any) map[string]any {
 	}
 	defer func() { _ = resp.Body.Close() }()
 	var answer map[string]any
+	if resp.StatusCode == http.StatusNoContent {
+		return nil
+	}
 	if err := json.NewDecoder(resp.Body).Decode(&answer); err != nil || resp.StatusCode >= 300 {
 		s.t.Fatalf("%s: %d %v %v", path, resp.StatusCode, answer, err)
 	}
@@ -413,7 +421,7 @@ func (s *scene) device(p *phone) *device {
 	}
 	cfg := s.cfg
 	if p != nil {
-		cfg.Sockets, cfg.Addresses = p, p.addresses
+		cfg.Sockets, cfg.Addresses, cfg.LeavesFrom = p, p.addresses, p.leavesFrom
 		cfg.More = func() (net.PacketConn, error) { return p.open(0), nil }
 	}
 	d := &device{net: n, began: time.Now()}

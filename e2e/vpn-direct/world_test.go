@@ -44,7 +44,9 @@ type world struct {
 	kick   chan struct{}
 	ended  chan struct{}
 	owners map[netip.Addr]func(from, to netip.AddrPort, data []byte)
-	last   byte
+	// way is asked for each packet in the internet whether it goes on.
+	way  func(from, to netip.AddrPort, data []byte) bool
+	last byte
 }
 
 func newWorld() *world {
@@ -110,12 +112,19 @@ func (w *world) owns(at netip.Addr, owner func(from, to netip.AddrPort, data []b
 	w.owners[at] = owner
 }
 
+// onTheWay: somebody who sees each packet, and says whether it goes on.
+func (w *world) onTheWay(way func(from, to netip.AddrPort, data []byte) bool) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.way = way
+}
+
 // internet brings a packet to whoever has the address.
 func (w *world) internet(from, to netip.AddrPort, data []byte) {
 	w.mu.Lock()
-	owner := w.owners[to.Addr()]
+	owner, way := w.owners[to.Addr()], w.way
 	w.mu.Unlock()
-	if owner != nil {
+	if owner != nil && (way == nil || way(from, to, data)) {
 		owner(from, to, data)
 	}
 }
@@ -425,6 +434,7 @@ type phone struct {
 	n     *network
 	ports map[uint16]*socket
 	main  *socket
+	also  []netip.Addr
 }
 
 func newPhone(n *network) *phone {
@@ -459,7 +469,27 @@ func (p *phone) network() *network {
 	return p.n
 }
 
-func (p *phone) addresses() []netip.Addr { return p.network().addresses() }
+func (p *phone) addresses() []netip.Addr {
+	all := p.network().addresses()
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return append(all, p.also...)
+}
+
+// alsoHas: another program has given these addresses to this computer.
+func (p *phone) alsoHas(all ...netip.Addr) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.also = all
+}
+
+func (p *phone) leavesFrom(to netip.AddrPort) netip.Addr {
+	if n := p.network(); to.Addr().Is4() {
+		return n.v4
+	} else {
+		return n.v6
+	}
+}
 
 func (p *phone) open(port uint16) *socket {
 	p.mu.Lock()

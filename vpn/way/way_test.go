@@ -52,8 +52,8 @@ func TestSealsAsTheContractSays(t *testing.T) {
 	}
 	q := question{1, 2, 3, 4, 5, 6, 7, 8}
 	all := map[string]words{
-		"ask":                     {kind: kindAsk, question: q, since: 1_800_000_000},
-		"ask, long":               {kind: kindAsk, question: q, since: 1_800_000_000},
+		"ask":                     {kind: kindAsk, question: q, since: 1_800_000_000, number: 258},
+		"ask, long":               {kind: kindAsk, question: q, since: 1_800_000_000, number: 258},
 		"yes":                     {kind: kindYes, question: q, seen: at("203.0.113.9:41641")},
 		"yes, through the server": {kind: kindYes, question: q},
 		"here":                    {kind: kindHere, since: 1_800_000_001, number: 7, hard: true, addresses: []netip.AddrPort{at("192.0.2.44:51820"), at("[2001:db8::7]:4242")}},
@@ -71,6 +71,9 @@ func TestSealsAsTheContractSays(t *testing.T) {
 		sealed := h(m.Sealed)
 		if got := from.sealWith(all[m.Name], m.Long, h(m.Nonce)); !slices.Equal(got, sealed) {
 			t.Errorf("%s: %x", m.Name, got)
+		}
+		if size := map[string]int{"ask": askSize, "yes": yesSize}[m.Name]; size > 0 && size != len(sealed) {
+			t.Errorf("%s: %d bytes", m.Name, len(sealed))
 		}
 		if got, ok := to.open(sealed); !ok || !reflect.DeepEqual(got, all[m.Name]) {
 			t.Errorf("%s: %+v", m.Name, got)
@@ -242,7 +245,7 @@ func TestWhoHasMovedGetsTheNextPacketInTheNewNetwork(t *testing.T) {
 	before, after := place{at: at("198.51.100.7:1000")}, place{at: at("192.0.2.8:2000")}
 	p.theyAreAt(now, 1, false, false, []netip.AddrPort{before.at})
 	play(p, &now, time.Second, func(place) time.Duration { return 30 * ms })
-	p.wasAsked(now, after)
+	p.wasAsked(now, after, long)
 	if r := p.way(now); r.to != before {
 		t.Fatalf("%+v", r)
 	}
@@ -270,6 +273,94 @@ func TestWhoHasMovedGetsTheNextPacketInTheNewNetwork(t *testing.T) {
 	}
 	if first := p.tick(now); len(first) == 0 {
 		t.Fatal(first)
+	}
+}
+
+func TestEachQuestionCountsOnce(t *testing.T) {
+	var o once
+	is := func(want bool, all ...uint32) {
+		t.Helper()
+		for _, n := range all {
+			if o.isNew(n) != want {
+				t.Errorf("%d: %v", n, !want)
+			}
+		}
+	}
+	is(true, 1, 5, 3, 4, 2, 70, 69, 4000) // in any order
+	is(false, 1, 5, 3, 4, 2, 70, 69, 4000)
+	for n := uint32(71); n < 4000; n++ {
+		is(true, n)
+	}
+	// And not again when many have come since then.
+	is(true, 6000)
+	is(false, 1, 70, 1903, 1904, 1905, 3999, 4000, 6000)
+	is(true, 4001, 5999, 1<<32-1)
+	is(false, 6001, 1<<32-1, 1<<32-4097)
+	is(true, 1<<32-4096)
+}
+
+// The question of a socket that only guesses is a short one. So the first one back is short as well, and when it is
+// answered a long one follows.
+func TestAShortQuestionIsEnoughToFindEachOther(t *testing.T) {
+	now := ms
+	p := newPaths(now)
+	there := place{at: at("198.51.100.77:1234")}
+	p.wasAsked(now, there, askSize)
+	// What the other end says about its addresses in the meantime does not make it forgotten.
+	p.theyAreAt(now, 1, true, true, []netip.AddrPort{at("198.51.100.77:99")})
+	var asked []bool
+	for _, do := range play(p, &now, 70*ms, func(to place) time.Duration {
+		if to == there {
+			return 30 * ms
+		}
+		return 0
+	}) {
+		if do.to == there {
+			asked = append(asked, do.long)
+		}
+	}
+	if r := p.way(now); r.to != there || !slices.Equal(asked, []bool{false, true}) {
+		t.Fatal(r, asked)
+	}
+}
+
+// Somebody on the way sends the questions of the other end from other people's addresses.
+func TestAFalseAddressWinsNothingAndTakesNoWayFromAnybody(t *testing.T) {
+	for _, c := range []struct{ size, every int }{{askSize, 1}, {askSize, 10}, {askSize, 100}, {long, 5}} {
+		now := ms
+		p := newPaths(now)
+		ours, theirs := at("203.0.113.9:4000"), at("198.51.100.66:53")
+		every := time.Duration(c.every) * ms
+		open := func(to place) time.Duration {
+			if to.at == ours {
+				return every / 2
+			}
+			return 0
+		}
+		p.theyAreAt(now, 1, false, false, []netip.AddrPort{ours})
+		play(p, &now, 100*ms, open)
+		came, went := 0, 0
+		for i := range 10_000 / c.every {
+			p.busy(now)
+			// One address, and many of them.
+			for _, from := range []netip.AddrPort{theirs, netip.AddrPortFrom(theirs.Addr(), uint16(1000+i))} {
+				p.wasAsked(now, place{at: from}, c.size)
+				came, went = came+c.size, went+yesSize
+			}
+			for _, do := range play(p, &now, every, open) {
+				if do.ask && do.to.at != ours {
+					if went += askSize; do.long {
+						went += long - askSize
+					}
+				}
+			}
+			if r := p.way(now); r.to.at != ours {
+				t.Fatalf("%+v", r)
+			}
+		}
+		if went > 3*came {
+			t.Errorf("%d bytes every %v: %d came, %d went", c.size, every, came, went)
+		}
 	}
 }
 

@@ -5,6 +5,7 @@ go 1.26.12
 require (
 	github.com/go-chi/chi/v5 v5.5.0
 	github.com/iogrid/iogrid/coordinator/services/vpn-svc v0.0.0
+	github.com/iogrid/iogrid/coordinator/shared v0.1.0
 	github.com/iogrid/iogrid/vpn v0.0.0
 	golang.org/x/net v0.64.0
 	golang.zx2c4.com/wireguard v0.0.0-20260522210424-ecfc5a8d5446
@@ -20,7 +21,6 @@ require (
 	github.com/go-logr/stdr v1.2.2 // indirect
 	github.com/google/btree v1.1.2 // indirect
 	github.com/google/uuid v1.6.0 // indirect
-	github.com/iogrid/iogrid/coordinator/shared v0.1.0 // indirect
 	github.com/jackc/pgpassfile v1.0.0 // indirect
 	github.com/jackc/pgservicefile v0.0.0-20240606120523-5a60cdf6a761 // indirect
 	github.com/jackc/pgx/v5 v5.9.2 // indirect

@@ -31,6 +31,9 @@ const (
 	guessesAtOnce = 30
 	guessEvery    = 50 * time.Millisecond
 	guessAgain    = 20 * time.Second
+	// atMost: a place from which only a question seems to come gets at most so many times the bytes that came from there,
+	// as in RFC 9000, section 8.1. Whoever sends a question of the other end from a false address wins nothing by it.
+	atMost = 3
 )
 
 // tries are the moments at which an address is asked in a round. The first question often only opens the router on the
@@ -51,9 +54,15 @@ type asked struct {
 }
 
 type path struct {
-	place      place
-	asked      []asked
+	place place
+	asked []asked
+	// sure: the other end has named this place, or answered from it. room is how many bytes may still go there while that
+	// is not so.
+	sure bool
+	room int
+	// tries is how often it has been asked in this round, which began at roundAt.
 	tries      int
+	roundAt    time.Duration
 	askedAt    time.Duration
 	answered   bool
 	answeredAt time.Duration
@@ -61,6 +70,9 @@ type path struct {
 	wide bool
 	rtt  time.Duration
 }
+
+// isOpen: packets of every size have come through and an answer back.
+func (p *path) isOpen() bool { return p.answered && p.wide }
 
 // todo is something for the caller to seal and send: a question to a place, or, without one, our addresses.
 type todo struct {
@@ -83,7 +95,6 @@ type paths struct {
 	used           *path
 	theirNumber    int64
 	theirHard      bool
-	roundAt        time.Duration
 	nextRound      time.Duration // 0: none
 	nextWait       time.Duration
 	busySince      time.Duration
@@ -94,7 +105,7 @@ type paths struct {
 }
 
 func newPaths(now time.Duration) *paths {
-	return &paths{theirNumber: -1, roundAt: now, busySince: now, busyUntil: now + busy}
+	return &paths{theirNumber: -1, busySince: now, busyUntil: now + busy}
 }
 
 func (p *paths) find(at place) *path {
@@ -106,25 +117,36 @@ func (p *paths) find(at place) *path {
 	return nil
 }
 
-func (p *paths) known(at place) *path {
+func (p *paths) known(now time.Duration, at place) *path {
 	if one := p.find(at); one != nil {
 		return one
 	}
 	if len(p.all) >= mostPaths {
-		if i := slices.IndexFunc(p.all, func(o *path) bool { return o != p.used && !o.answered }); i >= 0 {
+		// First one that nobody has named.
+		i := slices.IndexFunc(p.all, func(o *path) bool { return o != p.used && !o.answered && !o.sure })
+		if i < 0 {
+			i = slices.IndexFunc(p.all, func(o *path) bool { return o != p.used && !o.answered })
+		}
+		if i >= 0 {
 			p.all = slices.Delete(p.all, i, i+1)
 		}
 	}
-	one := &path{place: at}
+	one := &path{place: at, roundAt: now}
 	p.all = append(p.all, one)
 	return one
 }
 
 // round asks everybody again from the beginning.
 func (p *paths) round(now time.Duration) {
-	p.roundAt = now
 	for _, one := range p.all {
-		one.tries = 0
+		one.tries, one.roundAt = 0, now
+	}
+}
+
+// lookAgain: we have one more address, or another router in front of us. Perhaps there is a way now.
+func (p *paths) lookAgain(now time.Duration) {
+	if p.used == nil {
+		p.round(now)
 	}
 }
 
@@ -139,14 +161,14 @@ func (p *paths) theyAreAt(now time.Duration, number uint32, hard, many bool, add
 	}
 	p.theirNumber = int64(number)
 	p.all = slices.DeleteFunc(p.all, func(o *path) bool {
-		return o != p.used && !o.answered && !slices.Contains(addresses, o.place.at)
+		isTried := !o.sure && o.tries < len(tries)
+		return o != p.used && !o.answered && !isTried && !slices.Contains(addresses, o.place.at)
 	})
 	news := false
 	for _, at := range addresses {
-		if p.find(place{at: at}) == nil {
-			p.known(place{at: at})
-			news = true
-		}
+		one := p.known(now, place{at: at})
+		news = news || !one.sure
+		one.sure = true
 	}
 	p.theirHard = hard
 	if many && p.used == nil && now >= p.guessNotBefore {
@@ -177,8 +199,8 @@ func (p *paths) theyHaveMoved(now time.Duration) {
 // take: the other end has moved and asks from there. It is taken at its word, since only it can have sealed that, and the
 // next packet already goes there.
 func (p *paths) take(now time.Duration, from place) {
-	one := p.known(from)
-	one.answered, one.answeredAt, one.wide, one.askedAt, one.rtt = true, now, true, 0, 0
+	one := p.known(now, from)
+	one.answered, one.answeredAt, one.wide, one.askedAt, one.rtt, one.sure = true, now, true, 0, 0, true
 	p.used, p.nextRound = one, 0
 }
 
@@ -202,22 +224,15 @@ func (p *paths) closed(but int) {
 	p.all = slices.DeleteFunc(p.all, func(o *path) bool { return o != p.used && o.place.socket != 0 && o.place.socket != but })
 }
 
-// wasAsked: a question of the other end has come from there.
-func (p *paths) wasAsked(now time.Duration, from place) {
-	one := p.known(from)
+// wasAsked: a question of the other end has come from there, size bytes long, and is answered.
+func (p *paths) wasAsked(now time.Duration, from place, size int) {
+	one := p.known(now, from)
+	one.room = max(one.room+atMost*size-yesSize, 0)
 	if one.answered || one.askedAt+20*time.Millisecond > now && one.askedAt > 0 {
 		return
 	}
 	// Its router is open for us now: this is the best moment.
-	one.tries = 0
-	if now > p.roundAt+tries[1] {
-		p.roundAt = now
-		for _, o := range p.all {
-			if o != one {
-				o.tries = len(tries)
-			}
-		}
-	}
+	one.tries, one.roundAt = 0, now
 }
 
 // wasAnswered counts only when the question went to that place.
@@ -236,7 +251,11 @@ func (p *paths) wasAnswered(now time.Duration, from place, q question) {
 	if one.answered && one.rtt > 0 {
 		took = (3*one.rtt + took) / 4
 	}
-	one.rtt, one.answered, one.answeredAt = took, true, now
+	if !one.answered && !a.long {
+		// The other end is there. Now the question whether large packets come through as well.
+		one.tries, one.roundAt = 0, now
+	}
+	one.rtt, one.answered, one.answeredAt, one.sure = took, true, now, true
 	one.wide = one.wide || a.long
 	p.choose(now)
 }
@@ -311,14 +330,25 @@ func (p *paths) tick(now time.Duration) (all []todo) {
 	}
 	for _, one := range p.all {
 		ask := one.answered && now >= one.askedAt+p.every(one, now)
-		for one.tries < len(tries) && now >= p.roundAt+tries[one.tries] {
+		for one.tries < len(tries) && now >= one.roundAt+tries[one.tries] {
 			one.tries++
-			ask = ask || !one.answered
+			ask = ask || !one.isOpen()
 		}
 		if !ask {
 			continue
 		}
 		t := todo{ask: true, to: one.place, question: newQuestion(), long: !one.wide}
+		if !one.sure {
+			t.long = t.long && one.room >= long
+			size := askSize
+			if t.long {
+				size = long
+			}
+			if one.room < size {
+				continue
+			}
+			one.room -= size
+		}
 		one.askedAt = max(now, 1)
 		one.asked = append(one.asked, asked{t.question, now, t.long})
 		if len(one.asked) > 8 {
@@ -350,8 +380,9 @@ func (p *paths) wakes(now time.Duration) time.Duration {
 	for _, one := range p.all {
 		if one.answered {
 			at = min(at, one.askedAt+p.every(one, now))
-		} else if one.tries < len(tries) {
-			at = min(at, p.roundAt+tries[one.tries])
+		}
+		if one.tries < len(tries) && !one.isOpen() {
+			at = min(at, one.roundAt+tries[one.tries])
 		}
 	}
 	if p.nextRound > 0 && p.used == nil && inUse {

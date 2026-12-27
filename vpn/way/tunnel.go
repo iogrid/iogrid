@@ -35,8 +35,8 @@ const (
 	watchEvery = 2 * time.Second
 	// waits is how long a packet waits for some way, for example while the phone changes its network.
 	waits = 2 * time.Second
-	// fans is how many sockets help behind a router that gives each other end a new port; the home then tries 600
-	// ports, and one of them meets one of these with 9 in 10.
+	// fans is how many sockets help behind a router that gives each other end a new port; the home then tries 1200
+	// ports, and one of them meets one of these 99 times in 100.
 	fans      = 256
 	fanAfter  = 700 * time.Millisecond
 	fanHolds  = 12 * time.Second
@@ -73,7 +73,9 @@ type Config struct {
 	Sockets   conn.Bind
 	More      func() (net.PacketConn, error)
 	Addresses func() []netip.Addr
-	HTTP      *http.Client
+	// LeavesFrom is the address of this device from which packets leave for there.
+	LeavesFrom func(to netip.AddrPort) netip.Addr
+	HTTP       *http.Client
 }
 
 // Status is how it is now.
@@ -99,8 +101,15 @@ type intro struct {
 	keys    *keys
 	paths   *paths
 	greeted atomic.Bool
-	// answered are the questions that have been, against an old one that a stranger sends again.
-	answered []question
+	// asked is the number of our last question, and came are those of the home that have come.
+	asked uint32
+	came  once
+}
+
+// ask seals the next question, with it since when this device is in its network.
+func (in *intro) ask(q question, since uint32, size int) []byte {
+	in.asked++
+	return in.keys.seal(words{kind: kindAsk, question: q, since: since, number: in.asked}, size)
 }
 
 // routes is what Send needs, ready at each moment without a lock.
@@ -169,7 +178,10 @@ type Tunnel struct {
 	fanAt     time.Duration
 	fanEnds   time.Duration
 	ends      map[netip.AddrPort]conn.Endpoint
-	status    Status
+	// usedTo is where the packets go directly, and usedFrom the address of this device from which they leave.
+	usedTo   netip.AddrPort
+	usedFrom netip.Addr
+	status   Status
 }
 
 // Start opens the tunnel for what comes out of t. It returns at once; the way follows.
@@ -188,6 +200,9 @@ func Start(cfg Config, t tun.Device) (*Tunnel, error) {
 	}
 	if cfg.Addresses == nil {
 		cfg.Addresses = ownAddresses
+	}
+	if cfg.LeavesFrom == nil {
+		cfg.LeavesFrom = leavesFrom
 	}
 	w := &Tunnel{cfg: cfg, began: time.Now().Add(-time.Second), inner: cfg.Sockets, kick: make(chan struct{}, 1), came: make(chan []byte, 512),
 		replied: make(chan struct{}, 1), ready: make(chan struct{}),
@@ -298,9 +313,23 @@ func (t *Tunnel) watch() {
 func (t *Tunnel) look() {
 	is := t.cfg.Addresses()
 	t.mu.Lock()
-	moved := !slices.Equal(is, t.inside)
+	if slices.Equal(is, t.inside) {
+		t.mu.Unlock()
+		return
+	}
+	// One more address, of another program's network for example, changes nothing for packets that leave as before.
+	asBefore := t.usedTo.IsValid() && t.usedFrom.IsValid() && t.cfg.LeavesFrom(t.usedTo) == t.usedFrom
+	if asBefore {
+		now := t.now()
+		t.inside = is
+		for _, in := range t.intros() {
+			in.paths.lookAgain(now)
+		}
+		t.lookWhere()
+		t.wake()
+	}
 	t.mu.Unlock()
-	if moved {
+	if !asBefore {
 		t.Moved()
 	}
 }
@@ -517,10 +546,13 @@ func (t *Tunnel) sealed(from place, id uint32, message []byte) {
 		if !ok {
 			continue
 		}
+		if w.kind == kindAsk && !in.came.isNew(w.number) {
+			return // somebody has kept it and sends it again
+		}
 		if w.kind == kindAsk || w.kind == kindHere {
 			t.homeIsThereSince(now, in, w.since, from, len(message) >= long)
 		}
-		t.heard(now, in, from, w)
+		t.heard(now, in, from, w, len(message))
 		t.settle(now)
 		t.wake()
 		return
@@ -545,7 +577,7 @@ func (t *Tunnel) homeIsThereSince(now time.Duration, in *intro, since uint32, fr
 	}
 }
 
-func (t *Tunnel) heard(now time.Duration, in *intro, from place, w words) {
+func (t *Tunnel) heard(now time.Duration, in *intro, from place, w words, size int) {
 	byServer := !from.at.IsValid()
 	switch w.kind {
 	case kindAsk:
@@ -554,14 +586,7 @@ func (t *Tunnel) heard(now time.Duration, in *intro, from place, w words) {
 			t.line.put(in.conn, [][]byte{in.keys.seal(answer, 0)})
 			return
 		}
-		if slices.Contains(in.answered, w.question) {
-			return // somebody has kept it and sends it again
-		}
-		in.answered = append(in.answered, w.question)
-		if len(in.answered) > 256 {
-			in.answered = in.answered[1:]
-		}
-		in.paths.wasAsked(now, from)
+		in.paths.wasAsked(now, from, size)
 		_ = t.send(from, in.keys.seal(answer, 0))
 	case kindYes:
 		if byServer {
@@ -817,7 +842,7 @@ func (t *Tunnel) workFan(now time.Duration) {
 		go t.listen(number, socket)
 		// It only opens our router for the home. What meets it is asked in earnest.
 		for _, a := range to {
-			_, _ = socket.WriteTo(in.keys.seal(words{kind: kindAsk, question: newQuestion(), since: t.since}, 0), net.UDPAddrFromAddrPort(a))
+			_, _ = socket.WriteTo(in.ask(newQuestion(), t.since, 0), net.UDPAddrFromAddrPort(a))
 		}
 	}
 	t.cfg.Log.Debug("our router has a new port for everybody: many sockets try together", slog.Int("sockets", len(t.fan)))
@@ -921,7 +946,7 @@ func (t *Tunnel) work(now time.Duration) (wakes time.Duration) {
 			if do.guess {
 				// No place of these is worth remembering.
 				if ep, err := t.inner.ParseEndpoint(do.to.at.String()); err == nil {
-					_ = t.inner.Send([][]byte{in.keys.seal(words{kind: kindAsk, question: do.question, since: t.since}, 0)}, ep)
+					_ = t.inner.Send([][]byte{in.ask(do.question, t.since, 0)}, ep)
 				}
 				continue
 			}
@@ -929,7 +954,7 @@ func (t *Tunnel) work(now time.Duration) (wakes time.Duration) {
 			if do.long {
 				size = long
 			}
-			if err := t.send(do.to, in.keys.seal(words{kind: kindAsk, question: do.question, since: t.since}, size)); err != nil {
+			if err := t.send(do.to, in.ask(do.question, t.since, size)); err != nil {
 				in.paths.failed(now, do.to)
 			}
 		}
@@ -968,6 +993,16 @@ func (t *Tunnel) settle(now time.Duration) {
 		}
 	}
 	direct := is.direct != nil || is.fan != nil
+	to := netip.AddrPort{}
+	if direct {
+		to = t.cur.paths.used.place.at
+	}
+	if to != t.usedTo {
+		t.usedTo, t.usedFrom = to, netip.Addr{}
+		if direct {
+			t.usedFrom = t.cfg.LeavesFrom(to)
+		}
+	}
 	if is.conn != was.conn || is.direct != was.direct || is.fan != was.fan || is.doubtAt != was.doubtAt || is.newest != was.newest {
 		is.changed = make(chan struct{})
 		t.route.Store(&is)
@@ -1002,6 +1037,23 @@ func (t *Tunnel) traffic(size int) {
 	}
 }
 
+// leavesFrom asks the system. Nothing is sent.
+func leavesFrom(to netip.AddrPort) netip.Addr {
+	c, err := net.DialUDP("udp", nil, net.UDPAddrFromAddrPort(to))
+	if err != nil {
+		return netip.Addr{}
+	}
+	defer func() { _ = c.Close() }()
+	return c.LocalAddr().(*net.UDPAddr).AddrPort().Addr().Unmap()
+}
+
+// isInside: networks inside one computer, of containers and of virtual machines, and other tunnels. Nobody outside
+// reaches it there. The home's end has the same list.
+func isInside(name string) bool {
+	return slices.ContainsFunc([]string{"docker", "br-", "veth", "virbr", "vmnet", "vboxnet", "vEthernet", "cni", "flannel", "cali", "podman", "lxdbr", "bridge", "utun"},
+		func(begin string) bool { return strings.HasPrefix(name, begin) })
+}
+
 func ownAddresses() []netip.Addr {
 	var all []netip.Addr
 	interfaces, err := net.Interfaces()
@@ -1009,7 +1061,7 @@ func ownAddresses() []netip.Addr {
 		return nil
 	}
 	for _, i := range interfaces {
-		if i.Flags&net.FlagUp == 0 || i.Flags&net.FlagLoopback != 0 {
+		if i.Flags&net.FlagUp == 0 || i.Flags&net.FlagLoopback != 0 || isInside(i.Name) {
 			continue
 		}
 		found, _ := i.Addrs()

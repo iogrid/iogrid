@@ -77,6 +77,7 @@ async fn main() {
     let settings = std::env::args().nth(1).expect("the settings");
     let s: Settings = serde_json::from_str(&settings).expect("settings that can be read");
     let credential = s.credential;
+    let (moves, addresses) = tokio::sync::watch::channel(s.addresses);
     let config = Config {
         server: s.server,
         credential: Arc::new(move || Some(credential.clone())),
@@ -88,7 +89,7 @@ async fn main() {
         clock: Clock::default(),
         pretend: (!s.through.is_empty()).then_some(Pretend {
             through: s.through,
-            addresses: s.addresses,
+            addresses,
         }),
     };
     let (switch, on) = tokio::sync::watch::channel(true);
@@ -106,7 +107,8 @@ async fn main() {
                 Some("on") => _ = switch.send(true),
                 Some("off") => _ = switch.send(false),
                 Some("clock") => println!("{}", iogrid_home_vpn::clock_table()),
-                Some(_) => {}
+                // The addresses that this computer has from now on.
+                Some(all) => _ = moves.send(serde_json::from_str(all).expect("addresses")),
                 None => return,
             },
             _ = every.tick() => {

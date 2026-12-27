@@ -17,9 +17,8 @@ use tokio::sync::{mpsc, watch, Notify};
 
 use crate::clock::{took, Step};
 use crate::outside::{flow, Ports, Shared};
-use crate::packet;
-use crate::paths::{Do, Paths, Place, Way};
-use crate::seal::{is_sealed, question, End, Keys, Words, AROUND, MOST_ADDRESSES};
+use crate::paths::{Do, Paths, Place, Way, LONG};
+use crate::seal::{is_sealed, question, End, Keys, Once, Question, Words, MOST_ADDRESSES};
 use crate::server::{self, Access, Event, FromServer, Line, MESSAGE};
 use crate::socket::{Received, Sender, Socket};
 use crate::stack::{Came, Stack};
@@ -30,8 +29,6 @@ use crate::{Clock, Config, DeviceStatus, Status};
 
 const MS: Time = 1000;
 const S: Time = 1000 * MS;
-/// The largest packet of WireGuard with one of ours in it: a question of this length shows that all come through.
-const LONG: usize = packet::MTU + 32;
 /// An introduction that a newer one has replaced still takes what was on the way.
 const OLD: Time = 10 * S;
 /// How long a device's connections wait for it when it is gone.
@@ -69,9 +66,23 @@ struct Conn {
     paths: Paths,
     look_at: Time,
     help_at: Time,
-    /// Questions that have been answered, against an old one that a stranger sends again.
-    questions: VecDeque<crate::seal::Question>,
+    /// The number of our last question, and those of the device that have come.
+    asked: u32,
+    came: Once,
     message: Vec<u8>,
+}
+
+impl Conn {
+    /// Seals the next question, since when this home is in its network with it.
+    fn ask(&mut self, question: Question, since: u32, long: bool) -> Vec<u8> {
+        self.asked += 1;
+        let words = Words::Ask {
+            question,
+            since,
+            number: self.asked,
+        };
+        self.keys.seal(&words, if long { LONG } else { 0 })
+    }
 }
 
 struct Device {
@@ -86,6 +97,8 @@ struct Device {
     since: Option<u32>,
     /// The way that its connections and our server know of.
     told: (u32, Option<Place>),
+    /// The address of this computer from which the packets leave that go directly.
+    from: Option<IpAddr>,
     alone_since: Time,
     bytes: u64,
 }
@@ -306,6 +319,8 @@ impl Engine {
                 self.alone_since = None;
                 if let Some(devices) = devices {
                     self.part_if(now, |conn| !devices.contains(&conn.device));
+                    self.state
+                        .keep(|device| devices.iter().any(|d| d == device));
                 }
             }
             Event::Said(FromServer::Meet {
@@ -323,6 +338,7 @@ impl Engine {
             Event::Said(FromServer::Gone { conn }) => self.part(now, conn),
             Event::Said(FromServer::Removed { device }) => {
                 self.part_if(now, |conn| conn.device == device);
+                self.state.keep(|d| d != device);
             }
             Event::Said(FromServer::Other) => {}
             Event::Packets(message) => self.message(&message),
@@ -378,7 +394,8 @@ impl Engine {
             paths: Paths::new(now),
             look_at: now,
             help_at: now + HELP_AFTER,
-            questions: VecDeque::new(),
+            asked: 0,
+            came: Once::default(),
             message: Vec::new(),
         };
         self.by_slot.insert(slot, id);
@@ -398,6 +415,7 @@ impl Engine {
             newest: id,
             since: None,
             told: (0, None),
+            from: None,
             alone_since: now,
             bytes: 0,
         });
@@ -560,10 +578,22 @@ impl Engine {
         if inner == self.inner {
             return;
         }
-        let first = self.inner.is_empty();
         self.inner = inner;
-        if !first {
-            tracing::info!("this computer has other addresses: looking for the direct way again");
+        // One more address, of another program's network for example, changes nothing for packets that leave as before.
+        let mut direct = self
+            .devices
+            .values()
+            .filter_map(|d| Some((used(&self.conns, d)?.0, d.from)))
+            .peekable();
+        let as_before = direct.peek().is_some()
+            && direct.all(|(to, from)| from.is_some() && self.config.leaves_from(to.at) == from);
+        if as_before {
+            for conn in self.conns.values_mut() {
+                conn.paths.look_again(now);
+                conn.look_at = now;
+            }
+        } else {
+            tracing::info!("this computer is in another network: looking for the direct way again");
             self.observed.clear();
             self.stun.seen.clear();
             self.since = seconds().max(self.since + 1);
@@ -648,29 +678,27 @@ impl Engine {
         };
         let Some((id, words)) = found else { return };
         let conn = self.conns.get_mut(&id).expect("it was just found");
+        if let Words::Ask { number, .. } = words {
+            if !conn.came.is_new(number) {
+                return; // somebody has kept it and sends it again
+            }
+        }
         conn.heard_at = now;
         conn.look_at = now;
-        if let Words::Ask(_, since) | Words::Here { since, .. } = words {
+        if let Words::Ask { since, .. } | Words::Here { since, .. } = words {
             let long = message.len() >= LONG;
             self.they_are_there_since(now, id, since, from.filter(|_| long));
         }
         let conn = self.conns.get_mut(&id).expect("it was just found");
         match words {
-            Words::Ask(question, _) => {
+            Words::Ask { question, .. } => {
                 let answer = conn.keys.seal(&Words::Yes(question, from.map(|f| f.at)), 0);
                 let Some(from) = from else {
                     server::put(&mut conn.message, id, &answer);
                     return;
                 };
-                if conn.questions.contains(&question) {
-                    return; // somebody has kept it and sends it again
-                }
-                conn.questions.push_back(question);
-                if conn.questions.len() > 256 {
-                    conn.questions.pop_front();
-                }
                 self.by_place.insert(from, id);
-                conn.paths.was_asked(now, from);
+                conn.paths.was_asked(now, from, message.len());
                 self.sender.put(from, answer.len(), |to| {
                     to.copy_from_slice(&answer);
                     answer.len()
@@ -970,9 +998,11 @@ impl Engine {
             }
             // It only opens our router for the device. What meets it is asked in earnest.
             for id in &wants {
-                let conn = &self.conns[id];
+                let Some(conn) = self.conns.get_mut(id) else {
+                    continue;
+                };
                 for at in conn.paths.outside() {
-                    let sealed = conn.keys.seal(&Words::Ask(question(), self.since), 0);
+                    let sealed = conn.ask(question(), self.since, false);
                     let to = Place {
                         socket: i as u16 + 1,
                         at,
@@ -1024,8 +1054,7 @@ impl Engine {
             for todo in conn.paths.tick(now) {
                 match todo {
                     Do::Ask { to, question, long } => {
-                        let long = if long { LONG } else { AROUND };
-                        let sealed = conn.keys.seal(&Words::Ask(question, self.since), long);
+                        let sealed = conn.ask(question, self.since, long);
                         self.sender.put(to, sealed.len(), |space| {
                             space.copy_from_slice(&sealed);
                             sealed.len()
@@ -1054,6 +1083,7 @@ impl Engine {
             }
             if is.1 != device.told.1 {
                 stack.another_way(now);
+                device.from = is.1.and_then(|to| self.config.leaves_from(to.at));
             }
             device.told = is;
             changed.push((is.0, used.is_some()));

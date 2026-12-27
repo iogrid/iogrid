@@ -28,9 +28,7 @@ mod state;
 mod stun;
 mod tcp;
 
-#[cfg(feature = "pretend")]
-use std::net::SocketAddr;
-use std::net::{IpAddr, Ipv4Addr, SocketAddrV4};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4, UdpSocket};
 use std::num::NonZeroU16;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -97,9 +95,28 @@ pub const RESOLVERS: [SocketAddrV4; 2] = [
 pub struct Pretend {
     /// Where every datagram goes, for IPv4 and for IPv6.
     pub through: Vec<SocketAddr>,
-    /// The addresses that this computer seems to have.
-    pub addresses: Vec<IpAddr>,
+    /// The addresses that this computer seems to have; the first one of each kind is the one that packets leave from.
+    pub addresses: watch::Receiver<Vec<IpAddr>>,
 }
+
+/// Networks inside one computer, of containers and of virtual machines, and other tunnels: nobody outside reaches it
+/// there. The Go end has the same list.
+const INSIDE: [&str; 14] = [
+    "docker",
+    "br-",
+    "veth",
+    "virbr",
+    "vmnet",
+    "vboxnet",
+    "vEthernet",
+    "cni",
+    "flannel",
+    "cali",
+    "podman",
+    "lxdbr",
+    "bridge",
+    "utun",
+];
 
 impl Config {
     fn sockets(&self, port: u16) -> std::io::Result<Vec<Socket>> {
@@ -147,13 +164,14 @@ impl Config {
     fn own_addresses(&self) -> Vec<IpAddr> {
         #[cfg(feature = "pretend")]
         if let Some(pretend) = &self.pretend {
-            return pretend.addresses.clone();
+            return pretend.addresses.borrow().clone();
         }
         let Ok(interfaces) = if_addrs::get_if_addrs() else {
             return Vec::new();
         };
         let mut all: Vec<_> = interfaces
             .iter()
+            .filter(|i| !INSIDE.iter().any(|begin| i.name.starts_with(begin)))
             .filter(|i| !i.is_loopback() && !i.is_link_local())
             .map(|i| i.ip())
             .filter(|ip| !ip.is_unspecified() && !ip.is_multicast())
@@ -162,6 +180,22 @@ impl Config {
         all.dedup();
         all.truncate(16);
         all
+    }
+
+    /// The address of this computer from which packets leave for there. The system is asked, and nothing is sent.
+    fn leaves_from(&self, to: SocketAddr) -> Option<IpAddr> {
+        #[cfg(feature = "pretend")]
+        if let Some(pretend) = &self.pretend {
+            let all = pretend.addresses.borrow();
+            return all.iter().find(|ip| ip.is_ipv4() == to.is_ipv4()).copied();
+        }
+        let any: IpAddr = match to {
+            SocketAddr::V4(_) => Ipv4Addr::UNSPECIFIED.into(),
+            SocketAddr::V6(_) => Ipv6Addr::UNSPECIFIED.into(),
+        };
+        let socket = UdpSocket::bind((any, 0)).ok()?;
+        socket.connect(to).ok()?;
+        socket.local_addr().ok().map(|a| a.ip())
     }
 }
 

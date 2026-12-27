@@ -17,6 +17,9 @@ const NONCE: usize = 24;
 const HEAD: usize = 4 + TAG + NONCE;
 /// What a sealed message has beside its words.
 pub const AROUND: usize = HEAD + 16;
+/// The length of a question with nothing behind it, and of the answer.
+pub const QUESTION: usize = AROUND + 17;
+pub const ANSWER: usize = AROUND + 27;
 /// The most addresses in one message.
 pub const MOST_ADDRESSES: usize = 32;
 
@@ -34,8 +37,13 @@ pub type Question = [u8; 8];
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Words {
     /// Is this way open? As long as the largest packet, the first times. The number says since when this end is in its
-    /// network: with a newer one all that was known of it is gone, and it is where this comes from.
-    Ask(Question, u32),
+    /// network: with a newer one all that was known of it is gone, and it is where this comes from. `number` rises with
+    /// each question of this introduction.
+    Ask {
+        question: Question,
+        since: u32,
+        number: u32,
+    },
     /// Yes. The address that the question came from, or nothing on the way through our server.
     Yes(Question, Option<SocketAddr>),
     /// All addresses under which this end may be reached; a higher number is newer. `hard`: its router gives a new
@@ -73,10 +81,15 @@ impl Words {
     fn write(&self) -> Vec<u8> {
         let mut to = Vec::with_capacity(32);
         match self {
-            Self::Ask(q, since) => {
+            Self::Ask {
+                question,
+                since,
+                number,
+            } => {
                 to.push(1);
-                to.extend(q);
+                to.extend(question);
                 to.extend(since.to_be_bytes());
+                to.extend(number.to_be_bytes());
             }
             Self::Yes(q, seen) => {
                 to.push(2);
@@ -109,10 +122,11 @@ impl Words {
     fn read(from: &[u8]) -> Option<Self> {
         match from {
             // Behind a question there may be zeros, to make it long.
-            [1, rest @ ..] => Some(Self::Ask(
-                rest.get(..8)?.try_into().ok()?,
-                u32::from_be_bytes(rest.get(8..12)?.try_into().ok()?),
-            )),
+            [1, rest @ ..] => Some(Self::Ask {
+                question: rest.get(..8)?.try_into().ok()?,
+                since: u32::from_be_bytes(rest.get(8..12)?.try_into().ok()?),
+                number: u32::from_be_bytes(rest.get(12..16)?.try_into().ok()?),
+            }),
             [2, rest @ ..] if rest.len() >= 26 => {
                 Some(Self::Yes(rest[..8].try_into().ok()?, get(&rest[8..26])))
             }
@@ -131,6 +145,44 @@ impl Words {
             }
             [4, ..] => Some(Self::Bye),
             _ => None,
+        }
+    }
+}
+
+/// The questions of one introduction that have come. Each counts once, however often a stranger who has kept it sends it
+/// again. All that an end asks within some seconds has room, in whatever order it comes; what is older is an old one.
+#[derive(Debug)]
+pub struct Once {
+    highest: u32,
+    seen: [u64; Self::ROOM as usize / 64],
+}
+
+impl Once {
+    const ROOM: u32 = 4096;
+
+    pub fn is_new(&mut self, number: u32) -> bool {
+        let at = |n: u32| ((n % Self::ROOM / 64) as usize, 1 << (n % 64));
+        if number > self.highest {
+            for n in number.saturating_sub(Self::ROOM - 1).max(self.highest + 1)..=number {
+                let (word, bit) = at(n);
+                self.seen[word] &= !bit;
+            }
+            self.highest = number;
+        } else if self.highest - number >= Self::ROOM {
+            return false;
+        }
+        let (word, bit) = at(number);
+        let new = self.seen[word] & bit == 0;
+        self.seen[word] |= bit;
+        new
+    }
+}
+
+impl Default for Once {
+    fn default() -> Self {
+        Self {
+            highest: 0,
+            seen: [0; Self::ROOM as usize / 64],
         }
     }
 }
@@ -286,7 +338,11 @@ mod tests {
     fn words(name: &str) -> Words {
         let q = [1, 2, 3, 4, 5, 6, 7, 8];
         match name {
-            "ask" | "ask, long" => Words::Ask(q, 1_800_000_000),
+            "ask" | "ask, long" => Words::Ask {
+                question: q,
+                since: 1_800_000_000,
+                number: 258,
+            },
             "yes" => Words::Yes(q, Some("203.0.113.9:41641".parse().unwrap())),
             "yes, through the server" => Words::Yes(q, None),
             "here" | "here, many sockets" => Words::Here {
@@ -321,6 +377,11 @@ mod tests {
             };
             let nonce = hex(&m.nonce).try_into().unwrap();
             let sealed = from.seal_with(&words(&m.name), m.long, nonce);
+            match m.name.as_str() {
+                "ask" => assert_eq!(sealed.len(), QUESTION),
+                "yes" => assert_eq!(sealed.len(), ANSWER),
+                _ => {}
+            }
             assert_eq!(sealed, hex(&m.sealed), "{}", m.name);
             assert_eq!(to.open(&sealed), Some(words(&m.name)), "{}", m.name);
             // Neither from the end that wrote it, nor with one bit changed, nor cut.
@@ -334,6 +395,27 @@ mod tests {
                 assert_eq!(to.open(&sealed[..i]), None);
             }
         }
+    }
+
+    #[test]
+    fn each_question_counts_once() {
+        let mut once = Once::default();
+        // In any order.
+        for n in [1, 5, 3, 4, 2, 70, 69, 4000] {
+            assert!(once.is_new(n), "{n}");
+            assert!(!once.is_new(n), "{n}");
+        }
+        for n in 71..4000 {
+            assert!(once.is_new(n), "{n}");
+        }
+        // And not again when many have come since then.
+        assert!(once.is_new(6000));
+        for n in [1, 70, 1903, 1904, 1905, 3999, 4000, 6000] {
+            assert!(!once.is_new(n), "{n}");
+        }
+        assert!(once.is_new(4001) && once.is_new(5999));
+        assert!(once.is_new(u32::MAX) && !once.is_new(6001) && once.is_new(u32::MAX - 4095));
+        assert!(!once.is_new(u32::MAX) && !once.is_new(u32::MAX - 4096));
     }
 
     #[test]

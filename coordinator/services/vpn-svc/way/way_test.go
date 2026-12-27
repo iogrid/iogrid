@@ -374,7 +374,7 @@ func TestADeviceThatIsRemovedWhileAnEndComesIn(t *testing.T) {
 // Another process of ours has removed it, or a person at the database.
 func TestADeviceThatIsRemovedSomewhereElse(t *testing.T) {
 	store := &Memory{}
-	w := newWorld(t, store, func(c *Config) { c.recheck = 100 * time.Millisecond })
+	w := newWorld(t, store, func(c *Config) { c.Recheck = 100 * time.Millisecond })
 	phone, credential := w.device("ann", "phone", 1)
 	home := w.home("pc-1", "ann", 9)
 	home.next("welcome")
@@ -395,7 +395,7 @@ func TestADeviceThatIsRemovedSomewhereElse(t *testing.T) {
 
 // Where a computer stands and whose it is counts as long as its line is open, and also for what goes straight to it.
 func TestAComputerThatMayNotBeUsed(t *testing.T) {
-	w := newWorld(t, &Memory{}, func(c *Config) { c.recheck = 100 * time.Millisecond })
+	w := newWorld(t, &Memory{}, func(c *Config) { c.Recheck = 100 * time.Millisecond })
 	phone, credential := w.device("ann", "phone", 1)
 	home := w.home("pc-1", "ann", 9)
 	if welcome := home.next("welcome"); len(*welcome.Devices) != 1 {
@@ -455,7 +455,7 @@ func TestAComputerThatMayNotBeUsed(t *testing.T) {
 func TestNobodyIsPutOutWhenNobodyAnswers(t *testing.T) {
 	var away atomic.Bool
 	w := newWorld(t, &Memory{}, func(c *Config) {
-		c.recheck = 20 * time.Millisecond
+		c.Recheck = 20 * time.Millisecond
 		computer := c.Computer
 		c.Computer = func(ctx context.Context, id string) (ownhome.Computer, error) {
 			if away.Load() {

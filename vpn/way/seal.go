@@ -24,6 +24,9 @@ const (
 	around        = sealedHead + chacha20poly1305.Overhead
 	addressSize   = 18
 	mostAddresses = 32
+	// The length of a question with nothing behind it, and of the answer.
+	askSize = around + 17
+	yesSize = around + 27
 )
 
 type question [8]byte
@@ -47,9 +50,10 @@ type words struct {
 	// ask, here: since when this end is in its network. With a newer number all that was known of it is gone, and it is
 	// where the question comes from.
 	since uint32
-	seen  netip.AddrPort // yes: where the question came from; none on the way through our server
+	// ask: rises with each question of this introduction. here: a higher one is newer.
+	number uint32
+	seen   netip.AddrPort // yes: where the question came from; none on the way through our server
 	// here
-	number    uint32
 	hard      bool // its router gives a new port for each other end
 	many      bool // it has many sockets open for the other end now, which guesses one of them
 	addresses []netip.AddrPort
@@ -73,7 +77,7 @@ func (w words) bytes() []byte {
 	b := []byte{w.kind}
 	switch w.kind {
 	case kindAsk:
-		b = binary.BigEndian.AppendUint32(append(b, w.question[:]...), w.since)
+		b = binary.BigEndian.AppendUint32(binary.BigEndian.AppendUint32(append(b, w.question[:]...), w.since), w.number)
 	case kindYes:
 		b = putAddress(append(b, w.question[:]...), w.seen)
 	case kindHere:
@@ -102,10 +106,10 @@ func readWords(b []byte) (w words, ok bool) {
 	switch w.kind {
 	case kindAsk:
 		// Behind it there may be zeros, to make it long.
-		if copy(w.question[:], b) != len(w.question) || len(b) < 12 {
+		if copy(w.question[:], b) != len(w.question) || len(b) < 16 {
 			return w, false
 		}
-		w.since = binary.BigEndian.Uint32(b[8:])
+		w.since, w.number = binary.BigEndian.Uint32(b[8:]), binary.BigEndian.Uint32(b[12:])
 		return w, true
 	case kindYes:
 		if copy(w.question[:], b) != len(w.question) || len(b) < 8+addressSize {
@@ -134,6 +138,33 @@ func readWords(b []byte) (w words, ok bool) {
 		return w, true
 	}
 	return w, false
+}
+
+// once are the questions of one introduction that have come. Each counts once, however often a stranger who has kept it
+// sends it again. All that an end asks within some seconds has room, in whatever order it comes; what is older is an old
+// one.
+type once struct {
+	highest uint32
+	seen    [onceRoom / 64]uint64
+}
+
+const onceRoom = 4096
+
+func (o *once) isNew(number uint32) bool {
+	at := func(n uint32) (*uint64, uint64) { return &o.seen[n%onceRoom/64], 1 << (n % 64) }
+	if number > o.highest {
+		for i := range min(number-o.highest, onceRoom) {
+			word, bit := at(number - i)
+			*word &^= bit
+		}
+		o.highest = number
+	} else if o.highest-number >= onceRoom {
+		return false
+	}
+	word, bit := at(number)
+	is := *word&bit == 0
+	*word |= bit
+	return is
 }
 
 // keys are those of one introduction, for both directions.

@@ -60,7 +60,9 @@ type Config struct {
 	Log                *slog.Logger
 	Metrics            prometheus.Registerer
 
-	recheck time.Duration // shorter in tests
+	// Recheck is how often it is asked again whose a computer is, where it is, and which devices an account has; 0: a
+	// minute.
+	Recheck time.Duration
 }
 
 // Hub holds the lines of all homes and devices.
@@ -124,8 +126,8 @@ func New(cfg Config) *Hub {
 	if cfg.AllRate == 0 {
 		cfg.AllRate = 400_000_000 / 8
 	}
-	if cfg.recheck == 0 {
-		cfg.recheck = recheck
+	if cfg.Recheck == 0 {
+		cfg.Recheck = recheck
 	}
 	h := &Hub{
 		cfg: cfg, all: rate.NewLimiter(rate.Limit(cfg.AllRate), max(cfg.AllRate/4, mostMessage)),
@@ -281,7 +283,7 @@ func (h *Hub) check(ctx context.Context, l *line, known []string) error {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-time.After(h.cfg.recheck):
+		case <-time.After(h.cfg.Recheck):
 		}
 		if l.home {
 			if is, err := h.cfg.Computer(ctx, l.id); err == nil && (is.Owner != l.account || h.bars(l.account, is) != l.barred) {

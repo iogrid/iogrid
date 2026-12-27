@@ -16,10 +16,15 @@ Why it is so: [ADR 0017](../adr/0017-the-vpn-on-the-direct-way.md). The tests of
 |---|---|---|
 | `POST /internal/v1/vpn/accounts/{account}/device-codes` | our own services, for the owner's page | `201 {"code","expires_at"}`: works once, for 10 minutes |
 | `POST /v1/vpn/devices` with `{"code","name","public_key"}` | the device | `201 {"device","name","credential"}`; `404`: no such code; `409`: ten devices already |
-| `GET /internal/v1/vpn/accounts/{account}/devices` | our own services | name, last seen, here or not, directly or not |
+| `GET /internal/v1/vpn/accounts/{account}/devices` | our own services | `devices`: name, last seen, here or not, directly or not; `homes`: the computers that are here; `not_offered_in`: countries |
 | `DELETE /internal/v1/vpn/accounts/{account}/devices/{id}` | our own services | `204`; everything of the device ends at once |
+| `DELETE /internal/v1/vpn/accounts/{account}` | our own services, when somebody leaves | `204`; all devices and codes of the account end at once. This route is there also while the rest is switched off |
 
 The device makes its WireGuard key itself; the private half never leaves it. We keep the credential as a hash.
+
+**Whose computer, and where.** A device is only ever brought to a computer of its own account, and to none in AE, BY, CN, IQ, IR, KP, MM, OM, RU or TM, or in a country that we do not know. `coordinator/shared/ownhome` decides that for this way and for that of [`vpn-v1`](./vpn-v1.md). It is asked when a home comes and once a minute after that, as is the list of devices. When a computer has moved to another account or into such a country, everything that goes through it ends. When nobody can answer, all stays as it is.
+
+**Switched on** with `VPN_DIRECT=on` at vpn-svc; it is off. `VPN_DIRECT_STUN` names other STUN servers, `VPN_NOT_OFFERED_IN` other countries. The lines lie in the memory of the service, so it runs as exactly one pod.
 
 ## 2. The line to our server
 
@@ -38,11 +43,11 @@ Authorization: Bearer <the computer's credential as for its other calls, or that
 |---|---|---|---|
 | `home` | home | `v` = 1, `key`, `version` | Its first words. `key` is its public WireGuard key |
 | `device` | device | `v` = 1 | Its first words |
-| `welcome` | us | `stun`; to a home `devices`, to a device `homes` | `devices`: the ids of all that may come in. `homes`: `[{"id","line"}]`, the computers that are here; `line` is another number for each new line of that computer |
+| `welcome` | us | `stun`; to a home `devices`, to a device `homes` | `devices`: the ids of all that may come in; whoever is not among them is out at once, also directly. It may come again at any time. `homes`: `[{"id","line"}]`, the computers that are here; `line` is another number for each new line of that computer |
 | `homes` | us → device | `homes` | It has changed |
 | `connect` | device | `home`; without it the only one | Introduce me. It may come right behind the first words |
 | `meet` | us → both | `conn`, `key`, `psk`; to the home `device` and `name`, to the device `home` | The introduction, section 3 |
-| `no` | us → device | `why`: `home_away`, `refused` | |
+| `no` | us → device | `why`: `home_away`, `refused`, `not_offered` | `not_offered`: the computer stands in one of the countries above |
 | `no` | home | `conn`, `why` | It does not let this one in |
 | `way` | home | `conn`, `direct` | For the owner's page |
 | `removed` | us → home | `device` | Its owner has removed it: end all of it |
@@ -50,7 +55,7 @@ Authorization: Bearer <the computer's credential as for its other calls, or that
 
 **Binary** is packets for the other end of an introduction: `conn` (4 bytes), then for each packet its length (2 bytes) and the packet; all numbers with the high byte first; at most 64 KB. We pass a message on only between the two ends of `conn`. Who sends more than 25 Mbit/s waits; nothing is thrown away for that. When 256 KB wait for a slow end, what comes then is lost, as on any line that is full.
 
-A line that breaks says nothing about the direct way, which goes on without us. An end that comes back asks for a new introduction. A home lets the tunnel go on for 15 minutes without us, no longer: then a device that has been removed is out as well.
+A line that breaks says nothing about the direct way, which goes on without us. An end that comes back asks for a new introduction. A home lets the tunnel go on for 15 minutes without us, no longer: then a device that has been removed is out as well. A device that has been removed is also forgotten: a home remembers the keys of 500.
 
 ## 3. An introduction
 
@@ -74,7 +79,7 @@ Beside WireGuard's packets, on the same socket or through us, each one sealed:
 
 | Words | Bytes |
 |---|---|
-| Is this way open? | `1`, question (8 random bytes), since (4); then zeros up to the wanted length |
+| Is this way open? | `1`, question (8 random bytes), since (4), number (4); then zeros up to the wanted length |
 | Yes | `2`, question, the address the question came from |
 | Here I am | `3`, since (4), number (4), flags (1; bit 0: hard, bit 1: many), count (1), that many addresses, 32 at most |
 | Goodbye | `4` |
@@ -82,7 +87,8 @@ Beside WireGuard's packets, on the same socket or through us, each one sealed:
 An address is 16 bytes, IPv4 as `::ffff:a.b.c.d`, and 2 bytes of port. No address: port 0.
 
 - **since** is the second since 1970 in which this end came into its network. A higher one than before says: all that was known of me is gone, and I am where this comes from. The other end sends its next packet there already.
-- **number** grows with each message; an older one that comes late is left out.
+- **number** of a question grows with each question of this introduction. Each one counts once, in whatever order they come; one that is 4096 behind the highest is an old one. So a question that somebody on the way has kept does nothing when it is sent again.
+- **number** of the addresses grows with each message; an older one that comes late is left out.
 - **hard**: two STUN servers see two different ports, so the router gives a new one for each other end. **many**: this end has many sockets open for the other one now.
 - A question is answered once, to where it came from.
 
@@ -92,15 +98,19 @@ Each end decides for itself what it sends. Each question to an address is a rand
 
 | | |
 |---|---|
-| Which addresses | all of the computer's own, IPv4 and IPv6; a port that the router has opened (PCP, NAT-PMP, UPnP; the home); those that two STUN servers see (RFC 8489); those that the other end sees |
+| Which addresses | the computer's own, IPv4 and IPv6, without those of networks inside it (containers, virtual machines, other tunnels); a port that the router has opened (PCP, NAT-PMP, UPnP; the home); those that two STUN servers see (RFC 8489); those that the other end sees |
 | A round | each address is asked at 0, 50, 150, 350, 750, 1550 and 3150 ms. A question from an unknown place is asked back at once |
+| An unknown place | gets no more than three times the bytes that came from there, until it has answered (RFC 9000, section 8.1). So the first question back is a short one when a short one came. Whoever sends a question from a false address wins nothing by it |
 | Taken | the quickest one through which a packet of full size comes. Later one that is a fifth and 10 ms quicker |
 | In use | asked every 500 ms while packets go, else every 20 s |
 | 1.2 s without an answer | packets go directly **and** through us; WireGuard drops the second copy |
 | 3 s without an answer | only through us. A new round begins at once, then after 5, 10, 20, 40, 60 s |
 | The device's network has changed | everything known is asked from there at once, a new line to us is opened; packets wait up to 2 s for a way |
+| Only the list of addresses has changed | the way in use stays as long as the system sends its packets from the same address as before. Otherwise the network has changed |
 | One end is hard, the other is not | after 0.7 s the hard one opens 256 sockets (at most a quarter of what the program may open), asks from all and says `many`; the other one then asks 1200 random ports of its address, 600 a second. They meet with 99 in 100. Again after 60 s |
 | Both are hard, without IPv6; or a network without UDP | through us |
+
+**Direct is not always the faster way.** We take it whenever it is open, and do not compare it with the way through us. Mostly it is quicker. When the two providers have a bad way between them it can be longer, and when that way loses packets, what the device sends is slower than through us: with 40 ms and 1 packet in 100 lost we measured 2.7 Mbit/s against 19.8 ([ADR 0017](../adr/0017-the-vpn-on-the-direct-way.md)). It stays the rule all the same: what goes directly passes no computer of ours, and does not end when we do.
 
 ## 6. What an owner is told
 

@@ -47,6 +47,15 @@ impl State {
         true
     }
 
+    /// Forgets the devices that are not here any more, so that they take no place.
+    pub fn keep(&mut self, is_here: impl Fn(&str) -> bool) {
+        let before = self.devices.len();
+        self.devices.retain(|device, _| is_here(device));
+        if self.devices.len() != before {
+            self.save();
+        }
+    }
+
     pub fn set_port(&mut self, port: u16) {
         if self.port != port {
             self.port = port;
@@ -82,6 +91,20 @@ mod tests {
         assert_eq!(again.port, 4711);
         assert!(!again.is_known("phone", &[2; 32]));
         assert!(again.is_known("phone", &[1; 32]) && again.is_known("laptop", &[2; 32]));
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_device_that_is_removed_takes_no_place() {
+        let folder = std::env::temp_dir().join(format!("home-vpn-places-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let path = folder.join("devices.json");
+        let mut s = State::open(path.clone());
+        for i in 0..2 * MOST {
+            assert!(s.is_known(&format!("phone {i}"), &[1; 32]), "{i}");
+            s.keep(|device| device == format!("phone {i}"));
+        }
+        assert_eq!(State::open(path).devices.len(), 1);
         std::fs::remove_dir_all(folder).unwrap();
     }
 }

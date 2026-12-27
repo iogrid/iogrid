@@ -17,7 +17,9 @@ Somebody travels and wants to be in the internet as if at home. A way in which e
 5. **That TCP is ours** (`tcp.rs`, about 1,000 lines, and BBR beside it), with selective acknowledgements and RACK-TLP. The finished one for Rust, smoltcp, repairs one lost packet per round trip, which on a mobile network is a standstill.
 6. **The device uses wireguard-go unchanged**, with our way as the network under it. The same package serves a computer and the iPhone.
 7. **A change of the network keeps the session.** The first question from the new network says since when it is there; the other end believes it, because only the right one can have sealed it, and sends its next packet there.
-8. **Only one's own devices, off by a switch.** A device joins with a code from its owner's page and is out at once when it is removed. Without our server the tunnel goes on for 15 minutes, no longer.
+8. **Only one's own devices through one's own computer, off by a switch.** A device joins with a code from its owner's page and is out at once when it is removed. Without our server the tunnel goes on for 15 minutes, no longer. Whose computer it is and in which country it stands is decided in the same place as for the way through our server ([ADR 0020](./0020-the-vpn-through-ones-own-home.md), points 1 and 8), and the owner's one yes at the computer counts for both.
+9. **Direct whenever it is open**, not whenever it is faster. The relay is for those who have no direct way: that is what makes the VPN cheap for us and independent of us. The price is written down below.
+10. **What a stranger can send does nothing.** Each sealed question has a number and counts once. A place that nobody but a question has named gets no more than three times what came from there (the rule of QUIC, RFC 9000, 8.1). One thing is left, as in WireGuard itself: somebody on the way who holds back the first question after a change of the network and sends it from a false address gets the next packets sent there, until the first answer is missing: 3 s at most.
 
 For CAP: a tunnel that stands prefers availability, for those 15 minutes; a new introduction needs us, so there it is consistency.
 
@@ -37,7 +39,7 @@ In `e2e/vpn-direct`: both real programs, made-up routers and lines, 40 ms betwee
 | The same, from the device | 36, 2.4 and 1.5 Mbit/s |
 | One core at home | 4 Gbit/s, both ends on one Linux computer |
 
-From the device to the home the device's own TCP decides, and with losses that is as slow as without a VPN.
+From the device to the home the device's own TCP decides, and with losses that is as slow as without a VPN. **When only the direct way loses packets, the way through our server would be faster for it**: 4 MB up in 19.8 Mbit/s through us, directly in 2.7, 2.0 and 1.3 Mbit/s with 1, 2 and 5 packets lost in 100. The stack inside `iogrid-vpn` (gVisor) has only Reno and CUBIC, both of which take a loss for a full line, and on a phone the system's own TCP sends. The repair would be to send lost packets again below TCP, between the two ends of the direct way, for both directions and every device. That is not done yet.
 
 ## Rejected
 
