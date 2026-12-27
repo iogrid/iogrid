@@ -89,7 +89,9 @@ A `POST /open` without a target asks only whether the yes stands. `refused` mean
 | Our door, through one computer | 96, all devices of its owner together. What is left to 128 is for the question whether the yes stands, and for a connection that ends at the computer a moment later than at our door |
 | One device | 128, open and waiting together |
 
-**Full means wait, not stall.** A connection that finds no place waits for one at our door, up to 10 s, and whoever waits longest gets the next. After that it is `503` with `connection_limit_reached` and `Retry-After: 1`. The same answer comes when the line or the computer says that it is full. Nothing waits in the line itself, where nobody would see it.
+**No device keeps all places.** Alone it may have them all. When another device of the same person comes and none is free, the device with the most gives one up, until both have the same number: the connection through which nothing has gone for the longest time ends, as if it had been cut.
+
+**Full means wait, not stall.** A connection that finds no place waits for one at our door, up to 10 s. The next one goes to the device that has the fewest, and there to the connection that has waited longest. After that it is `503` with `connection_limit_reached` and `Retry-After: 1`. The same answer comes when the line or the computer says that it is full. Nothing waits in the line itself, where nobody would see it.
 
 What the two share is the width of the home's internet: places keep a customer's request from being refused, not from being slower while the owner loads a film.
 
@@ -115,12 +117,12 @@ At program-gateway, with the service token. gateway-bff says who asks.
 |---|---|
 | `GET /internal/v1/owners/{owner}/vpn?computer=…` | `on`, `not_offered_in`, `gb_a_day`; `lines`: which of these computers have said yes and are there; `devices` |
 | `POST /internal/v1/owners/{owner}/vpn/devices` | `{"computer", "computer_name", "name"}`: `201` and the settings file, once. Whose the computer is and where it stands we ask providers-svc ourselves |
-| `DELETE /internal/v1/owners/{owner}/vpn/devices/{id}` | `204`, or `404 not_found`. What is open ends at once, and nothing of the device is kept |
-| `DELETE /internal/v1/owners/{owner}/vpn` | `204`: all devices of somebody who deletes the account, and what they have open. It may be called again, and also where the VPN is off |
+| `DELETE /internal/v1/owners/{owner}/vpn/devices/{id}` | `204`, or `404 not_found`. What is open ends at once, and nothing of the device is kept but the number of bytes that it has used that day, until the day is over |
+| `DELETE /internal/v1/owners/{owner}/vpn` | `204`: all devices of somebody who deletes the account, what they have open, and those numbers. It may be called again, and also where the VPN is off |
 
 Refusals: `503 vpn_off`, `403 not_offered` (the law of the country), `403 not_yours`, `409 no_line` (no yes yet, or asleep), `409 too_many` (10 devices), `400 bad_request`.
 
-A device has 10 GB a day, both directions together, until midnight UTC. After that it has no internet at all, for it must not go out through our server instead. The page says so before it gives the file, and when it has happened: until which hour, and how to take the settings away.
+A device has 10 GB a day, both directions together, until midnight UTC. **Ending and adding one gives no new amount:** a device that is added after another one was ended the same day goes on with what that one had left, and what still arrives for the one that was ended counts there as well. After that it has no internet at all, for it must not go out through our server instead. The page says so before it gives the file, and when it has happened: until which hour, and how to take the settings away.
 
 ## 7. What an installation sets
 

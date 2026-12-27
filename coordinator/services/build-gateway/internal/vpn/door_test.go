@@ -245,7 +245,7 @@ func TestTheAmountOfADay(t *testing.T) {
 	d, pass := w.device(t)
 	conn := w.phone(pass).mustConnect(t, "shop.example:443")
 	conn.says(t, "hello")
-	if _, err := w.Passes.Count(t.Context(), d.ID, w.limit()-20); err != nil {
+	if _, err := w.Passes.Count(t.Context(), d.ID, d.Amount, w.limit()-20); err != nil {
 		t.Fatal(err)
 	}
 	w.count(t.Context())
@@ -261,6 +261,44 @@ func TestTheAmountOfADay(t *testing.T) {
 	w.table.mu.Unlock()
 	w.devices[pass].good = time.Time{}
 	w.phone(pass).mustConnect(t, "shop.example:443").says(t, "good morning")
+}
+
+// Whoever ends a device and adds it again has the amount of the first one, up to the last byte of it.
+func TestANewDeviceGivesNoNewAmount(t *testing.T) {
+	w := newWorld(t)
+	w.its.connect(t, w.line)
+	d, pass := w.device(t)
+	conn := w.phone(pass).mustConnect(t, "shop.example:443")
+	conn.says(t, "hello")
+	if err := w.Passes.End(t.Context(), owner, d.ID); err != nil {
+		t.Fatal(err)
+	}
+	next, nextPass := w.device(t)
+	w.End(d.ID)
+	conn.breaksOff(t)
+	eventually(t, "the last bytes of the first one count", func() bool {
+		w.table.fails = errors.New("the database is away")
+		w.count(t.Context()) // that is no reason to forget them
+		w.table.fails = nil
+		w.count(t.Context())
+		return w.table.today(next.ID) == 12
+	})
+	if _, err := w.Passes.Count(t.Context(), next.ID, next.Amount, w.limit()); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if status, why := w.phone(nextPass).refusal(t, "shop.example:443"); status != 403 || why != "iogrid; error=http_request_denied" {
+			t.Error(status, why)
+		}
+		if err := w.Passes.End(t.Context(), owner, next.ID); err != nil {
+			t.Fatal(err)
+		}
+		w.End(next.ID)
+		next, nextPass = w.device(t)
+	}
+	// A device beside it has its own.
+	_, besides := w.device(t)
+	w.phone(besides).mustConnect(t, "shop.example:443").says(t, "hello")
 }
 
 func TestWhatCannotBeCountedIsCountedLater(t *testing.T) {

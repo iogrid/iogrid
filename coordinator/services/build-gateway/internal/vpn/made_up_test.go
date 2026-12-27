@@ -264,6 +264,7 @@ func (c *computer) hasAsked() []string {
 type inMemory struct {
 	mu    sync.Mutex
 	has   map[string]*Device // by the pass
+	ended map[string]*Device // by the amount
 	fails error
 }
 
@@ -273,7 +274,13 @@ func (m *inMemory) Make(_ context.Context, owner, computer, computerName, name s
 	if len(m.has) >= maxDevices {
 		return Device{}, "", ErrTooMany
 	}
-	d := Device{ID: uuid.NewString(), Owner: owner, Computer: computer, ComputerName: computerName, Name: name, MadeAt: time.Now()}
+	d := Device{ID: uuid.NewString(), Owner: owner, Computer: computer, ComputerName: computerName, Name: name, MadeAt: time.Now(), Amount: uuid.NewString()}
+	for amount, was := range m.ended {
+		if was.Owner == owner && was.Today >= d.Today {
+			d.Amount, d.Today = amount, was.Today
+		}
+	}
+	delete(m.ended, d.Amount)
 	raw := make([]byte, passLetters)
 	_, _ = rand.Read(raw)
 	for i := range raw {
@@ -304,6 +311,10 @@ func (m *inMemory) End(_ context.Context, owner, id string) error {
 	for pass, d := range m.has {
 		if d.ID == id && d.Owner == owner {
 			delete(m.has, pass)
+			if m.ended == nil {
+				m.ended = map[string]*Device{}
+			}
+			m.ended[d.Amount] = d
 			return m.fails
 		}
 	}
@@ -313,7 +324,9 @@ func (m *inMemory) End(_ context.Context, owner, id string) error {
 func (m *inMemory) EndAll(_ context.Context, owner string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	maps.DeleteFunc(m.has, func(_ string, d *Device) bool { return d.Owner == owner })
+	its := func(_ string, d *Device) bool { return d.Owner == owner }
+	maps.DeleteFunc(m.has, its)
+	maps.DeleteFunc(m.ended, its)
 	return m.fails
 }
 
@@ -327,24 +340,37 @@ func (m *inMemory) Find(_ context.Context, pass string) (Device, error) {
 	return *d, m.fails
 }
 
-func (m *inMemory) Count(_ context.Context, id string, bytes int64) (int64, error) {
+func (m *inMemory) Tidy(context.Context) error { return nil }
+
+func (m *inMemory) Count(_ context.Context, id, amount string, bytes int64) (int64, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.fails != nil {
 		return 0, m.fails
 	}
 	for _, d := range m.has {
-		if d.ID == id {
+		if d.Amount == amount {
 			d.Today += bytes
-			return d.Today, nil
+			if d.ID == id {
+				return d.Today, nil
+			}
 		}
+	}
+	if d := m.ended[amount]; d != nil {
+		d.Today += bytes
 	}
 	return 0, ErrNone
 }
 
 func (m *inMemory) today(id string) int64 {
-	n, _ := m.Count(context.Background(), id, 0)
-	return n
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, d := range m.has {
+		if d.ID == id {
+			return d.Today
+		}
+	}
+	return 0
 }
 
 // world is a door with everything around it.

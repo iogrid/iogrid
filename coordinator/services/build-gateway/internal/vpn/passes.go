@@ -29,20 +29,23 @@ const (
 
 // Passes are the devices that may go out through a computer. The pass itself is nowhere, only its hash.
 type Passes interface {
-	// Make lets a new device through a computer and returns its pass, once. ErrTooMany after maxDevices.
+	// Make lets a new device through a computer and returns its pass, once. ErrTooMany after maxDevices. After one
+	// that was ended today it goes on with the amount of that one: nobody gets a new one by ending and adding.
 	Make(ctx context.Context, owner, computer, computerName, name string) (Device, string, error)
 	// Of returns the devices of a person, the newest first.
 	Of(ctx context.Context, owner string) ([]Device, error)
-	// End takes the pass of a device back, and nothing of the device stays. A device that is not this person's
-	// is ErrNone.
+	// End takes the pass of a device back. Nothing of the device stays but, until the day is over, the number of
+	// bytes that it has used. A device that is not this person's is ErrNone.
 	End(ctx context.Context, owner, id string) error
 	// EndAll does it for all devices of a person. None is no error.
 	EndAll(ctx context.Context, owner string) error
 	// Find returns the device that has this pass.
 	Find(ctx context.Context, pass string) (Device, error)
-	// Count adds what went through a device and returns what that makes today. A pass that was taken back
-	// is ErrNone.
-	Count(ctx context.Context, id string, bytes int64) (today int64, err error)
+	// Count adds what went through a device to its amount and returns what that makes today. When the pass was
+	// taken back it is ErrNone, and counted all the same.
+	Count(ctx context.Context, id, amount string, bytes int64) (today int64, err error)
+	// Tidy forgets what devices that were ended have used on the days before.
+	Tidy(ctx context.Context) error
 }
 
 // Table has them in PostgreSQL.
@@ -63,11 +66,19 @@ CREATE TABLE IF NOT EXISTS vpn_devices (
     pass_hash     BYTEA NOT NULL UNIQUE,  -- SHA-256
     made_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
     used_at       TIMESTAMPTZ,            -- when something went through last
-    day           DATE,                   -- the day of day_bytes, in UTC
-    day_bytes     BIGINT NOT NULL DEFAULT 0,
     all_bytes     BIGINT NOT NULL DEFAULT 0
 );
-CREATE INDEX IF NOT EXISTS vpn_devices_owner ON vpn_devices (owner_id);`)
+CREATE INDEX IF NOT EXISTS vpn_devices_owner ON vpn_devices (owner_id);
+-- What may go through in a day. It outlives its device until the day is over, and the next device of the same
+-- person has it then.
+CREATE TABLE IF NOT EXISTS vpn_amounts (
+    id        TEXT PRIMARY KEY,
+    owner_id  TEXT NOT NULL,
+    device_id TEXT UNIQUE,              -- who has it now
+    day       DATE NOT NULL,            -- of the bytes, in UTC
+    bytes     BIGINT NOT NULL DEFAULT 0 -- both ways
+);
+CREATE INDEX IF NOT EXISTS vpn_amounts_owner ON vpn_amounts (owner_id);`)
 	if err != nil {
 		return fmt.Errorf("vpn: ensure schema: %w", err)
 	}
@@ -83,6 +94,8 @@ type Device struct {
 	Name         string     `json:"name"`
 	MadeAt       time.Time  `json:"made_at"`
 	UsedAt       *time.Time `json:"used_at"`
+	// Amount is the id of what it may use in a day.
+	Amount string `json:"-"`
 	// Today is what went through today, both ways, in bytes.
 	Today int64 `json:"today"`
 }
@@ -93,11 +106,25 @@ var ErrTooMany = errors.New("vpn: too many devices")
 // ErrNone says that there is no such pass or device, or no more.
 var ErrNone = errors.New("vpn: no such device")
 
-const columns = `id, owner_id, provider_id, computer_name, name, made_at, used_at,
-CASE WHEN day = (now() AT TIME ZONE 'UTC')::date THEN day_bytes ELSE 0 END`
+const thisDay = `(now() AT TIME ZONE 'UTC')::date`
+
+const columns = `d.id, d.owner_id, d.provider_id, d.computer_name, d.name, d.made_at, d.used_at, a.id,
+CASE WHEN a.day = ` + thisDay + ` THEN a.bytes ELSE 0 END`
+
+const withAmounts = ` FROM vpn_devices d JOIN vpn_amounts a ON a.device_id = d.id `
 
 func (d *Device) fields() []any {
-	return []any{&d.ID, &d.Owner, &d.Computer, &d.ComputerName, &d.Name, &d.MadeAt, &d.UsedAt, &d.Today}
+	return []any{&d.ID, &d.Owner, &d.Computer, &d.ComputerName, &d.Name, &d.MadeAt, &d.UsedAt, &d.Amount, &d.Today}
+}
+
+// alone does something with the devices of one person while nobody else does.
+func (p *Table) alone(ctx context.Context, owner string, do func(tx pgx.Tx) error) error {
+	return pgx.BeginFunc(ctx, p.pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('vpn-devices ' || $1::text, 0))`, owner); err != nil {
+			return err
+		}
+		return do(tx)
+	})
 }
 
 func (p *Table) Make(ctx context.Context, owner, computer, computerName, name string) (d Device, pass string, err error) {
@@ -105,11 +132,7 @@ func (p *Table) Make(ctx context.Context, owner, computer, computerName, name st
 	_, _ = rand.Read(raw) // it never returns an error
 	pass = base64.RawURLEncoding.EncodeToString(raw)
 	hash := sha256.Sum256([]byte(pass))
-	err = pgx.BeginFunc(ctx, p.pool, func(tx pgx.Tx) error {
-		// One after the other for each person, so that the count is right.
-		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('vpn-devices ' || $1::text, 0))`, owner); err != nil {
-			return err
-		}
+	err = p.alone(ctx, owner, func(tx pgx.Tx) error {
 		var have int
 		if err := tx.QueryRow(ctx, `SELECT count(*) FROM vpn_devices WHERE owner_id = $1`, owner).Scan(&have); err != nil {
 			return err
@@ -117,8 +140,19 @@ func (p *Table) Make(ctx context.Context, owner, computer, computerName, name st
 		if have >= maxDevices {
 			return ErrTooMany
 		}
-		return tx.QueryRow(ctx, `INSERT INTO vpn_devices (id, owner_id, provider_id, computer_name, name, pass_hash)
-VALUES ($1, $2, $3, $4, $5, $6) RETURNING `+columns, uuid.NewString(), owner, computer, computerName, name, hash[:]).Scan(d.fields()...)
+		id := uuid.NewString()
+		if _, err := tx.Exec(ctx, `INSERT INTO vpn_devices (id, owner_id, provider_id, computer_name, name, pass_hash)
+VALUES ($1, $2, $3, $4, $5, $6)`, id, owner, computer, computerName, name, hash[:]); err != nil {
+			return err
+		}
+		// It goes on with the amount of a device that was ended today, the one of which the least is left.
+		if _, err := tx.Exec(ctx, `INSERT INTO vpn_amounts AS a (id, owner_id, device_id, day)
+VALUES (coalesce((SELECT id FROM vpn_amounts WHERE owner_id = $2 AND device_id IS NULL AND day = `+thisDay+`
+    ORDER BY bytes DESC, id LIMIT 1), $3), $2, $1, `+thisDay+`)
+ON CONFLICT (id) DO UPDATE SET device_id = excluded.device_id`, id, owner, uuid.NewString()); err != nil {
+			return err
+		}
+		return tx.QueryRow(ctx, `SELECT `+columns+withAmounts+`WHERE d.id = $1`, id).Scan(d.fields()...)
 	})
 	if err != nil {
 		return Device{}, "", fmt.Errorf("vpn: make: %w", err)
@@ -127,7 +161,7 @@ VALUES ($1, $2, $3, $4, $5, $6) RETURNING `+columns, uuid.NewString(), owner, co
 }
 
 func (p *Table) Of(ctx context.Context, owner string) ([]Device, error) {
-	rows, err := p.pool.Query(ctx, `SELECT `+columns+` FROM vpn_devices WHERE owner_id = $1 ORDER BY made_at DESC, id`, owner)
+	rows, err := p.pool.Query(ctx, `SELECT `+columns+withAmounts+`WHERE d.owner_id = $1 ORDER BY d.made_at DESC, d.id`, owner)
 	if err != nil {
 		return nil, fmt.Errorf("vpn: devices: %w", err)
 	}
@@ -139,19 +173,30 @@ func (p *Table) Of(ctx context.Context, owner string) ([]Device, error) {
 }
 
 func (p *Table) End(ctx context.Context, owner, id string) error {
-	tag, err := p.pool.Exec(ctx, `DELETE FROM vpn_devices WHERE id = $1 AND owner_id = $2`, id, owner)
+	err := p.alone(ctx, owner, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, `DELETE FROM vpn_devices WHERE id = $1 AND owner_id = $2`, id, owner)
+		if err == nil && tag.RowsAffected() == 0 {
+			return ErrNone
+		}
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, `UPDATE vpn_amounts SET device_id = NULL WHERE device_id = $1`, id)
+		return err
+	})
 	if err != nil {
 		return fmt.Errorf("vpn: end: %w", err)
-	}
-	if tag.RowsAffected() == 0 {
-		return ErrNone
 	}
 	return nil
 }
 
 // EndAll works also where the VPN was never switched on, and there is no table.
 func (p *Table) EndAll(ctx context.Context, owner string) error {
-	_, err := p.pool.Exec(ctx, `DELETE FROM vpn_devices WHERE owner_id = $1`, owner)
+	err := p.alone(ctx, owner, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `WITH devices AS (DELETE FROM vpn_devices WHERE owner_id = $1)
+DELETE FROM vpn_amounts WHERE owner_id = $1`, owner)
+		return err
+	})
 	if no, ok := errors.AsType[*pgconn.PgError](err); ok && no.Code == "42P01" {
 		return nil // undefined_table
 	}
@@ -161,9 +206,16 @@ func (p *Table) EndAll(ctx context.Context, owner string) error {
 	return nil
 }
 
+func (p *Table) Tidy(ctx context.Context) error {
+	if _, err := p.pool.Exec(ctx, `DELETE FROM vpn_amounts WHERE device_id IS NULL AND day < `+thisDay); err != nil {
+		return fmt.Errorf("vpn: tidy: %w", err)
+	}
+	return nil
+}
+
 func (p *Table) Find(ctx context.Context, pass string) (d Device, err error) {
 	hash := sha256.Sum256([]byte(pass))
-	err = p.pool.QueryRow(ctx, `SELECT `+columns+` FROM vpn_devices WHERE pass_hash = $1`, hash[:]).Scan(d.fields()...)
+	err = p.pool.QueryRow(ctx, `SELECT `+columns+withAmounts+`WHERE d.pass_hash = $1`, hash[:]).Scan(d.fields()...)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return d, ErrNone
 	}
@@ -173,18 +225,18 @@ func (p *Table) Find(ctx context.Context, pass string) (d Device, err error) {
 	return d, nil
 }
 
-func (p *Table) Count(ctx context.Context, id string, bytes int64) (today int64, err error) {
-	err = p.pool.QueryRow(ctx, `UPDATE vpn_devices SET
-    day_bytes = CASE WHEN day = (now() AT TIME ZONE 'UTC')::date THEN day_bytes ELSE 0 END + $2,
-    day = (now() AT TIME ZONE 'UTC')::date,
-    all_bytes = all_bytes + $2,
-    used_at = CASE WHEN $2 > 0 THEN now() ELSE used_at END
-WHERE id = $1 RETURNING day_bytes`, id, bytes).Scan(&today)
-	if errors.Is(err, pgx.ErrNoRows) {
+func (p *Table) Count(ctx context.Context, id, amount string, bytes int64) (sum int64, err error) {
+	var there bool
+	err = p.pool.QueryRow(ctx, `WITH device AS (
+    UPDATE vpn_devices SET all_bytes = all_bytes + $3, used_at = CASE WHEN $3 > 0 THEN now() ELSE used_at END
+    WHERE id = $1 RETURNING 1)
+UPDATE vpn_amounts SET bytes = CASE WHEN day = `+thisDay+` THEN bytes ELSE 0 END + $3, day = `+thisDay+`
+WHERE id = $2 RETURNING bytes, EXISTS (SELECT 1 FROM device)`, id, amount, bytes).Scan(&sum, &there)
+	if errors.Is(err, pgx.ErrNoRows) || err == nil && !there {
 		return 0, ErrNone
 	}
 	if err != nil {
 		return 0, fmt.Errorf("vpn: count: %w", err)
 	}
-	return today, nil
+	return sum, nil
 }

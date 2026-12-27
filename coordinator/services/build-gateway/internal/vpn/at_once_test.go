@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"maps"
 	"math/rand/v2"
 	"net/http"
 	"net/http/httptest"
@@ -246,7 +247,6 @@ func TestThePlacesOfAComputer(t *testing.T) {
 	w := newWorld(t)
 	w.its.connect(t, w.line)
 	_, pass := w.device(t)
-	_, otherPass := w.device(t)
 	p := w.phone(pass)
 	var first *tunnel
 	for range places {
@@ -267,10 +267,10 @@ func TestThePlacesOfAComputer(t *testing.T) {
 	}
 	_ = resp.Body.Close()
 
-	// The other device waits, and gets the first place that is free.
+	// One more waits, and gets the first place that is free.
 	came := make(chan *tunnel, 1)
 	go func() {
-		conn, err := w.phone(otherPass).connect(t.Context(), "shop.example:443")
+		conn, err := p.connect(t.Context(), "shop.example:443")
 		if err != nil {
 			t.Error(err)
 		}
@@ -294,18 +294,141 @@ func TestThePlacesOfAComputer(t *testing.T) {
 	}
 }
 
+// One device has every place when the second one comes: what has been silent for the longest time gives way.
+func TestNoDeviceKeepsAllPlaces(t *testing.T) {
+	w := newWorld(t)
+	w.its.connect(t, w.line)
+	_, pass := w.device(t)
+	_, otherPass := w.device(t)
+	p := w.phone(pass)
+	var its []*tunnel
+	for range places {
+		conn := p.mustConnect(t, "shop.example:443")
+		conn.says(t, "hello")
+		its = append(its, conn)
+	}
+	its[0].says(t, "I am still in use")
+	began := time.Now()
+	other := w.phone(otherPass).mustConnect(t, "shop.example:443")
+	if other.resp.StatusCode != http.StatusOK {
+		t.Fatalf("the other device gets %s, %s", other.resp.Status, other.resp.Header.Get("Proxy-Status"))
+	}
+	other.says(t, "me too")
+	if took := time.Since(began); took > waitsFor/2 {
+		t.Errorf("it waited for %v", took)
+	}
+	its[1].breaksOff(t)
+	its[0].says(t, "and it goes on")
+	for _, conn := range its[2:] {
+		conn.says(t, "nobody else noticed")
+	}
+}
+
+// asker is one connection at the places of a computer, without the rest of the door.
+type asker struct {
+	*claim
+	free  func()
+	err   error
+	ended error // what it was told
+}
+
+func (d *Door) ask(ctx context.Context, dev *device) *asker {
+	ctx, end := context.WithCancelCause(ctx)
+	a := &asker{}
+	go func() {
+		a.claim, a.free, a.err = d.place(ctx, home, dev, end)
+		if a.err != nil {
+			return
+		}
+		<-ctx.Done()
+		if a.ended = context.Cause(ctx); errors.Is(a.ended, errGiveWay) {
+			a.free()
+		}
+	}()
+	return a
+}
+
+func TestThePlacesAreSharedEqually(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		d, phone, tablet, laptop := &Door{}, &device{}, &device{}, &device{}
+		ctx, over := context.WithCancel(t.Context())
+		defer over()
+		all := map[*device][]*asker{}
+		ask := func(dev *device, n int) {
+			for range n {
+				all[dev] = append(all[dev], d.ask(ctx, dev))
+				synctest.Wait()
+				time.Sleep(time.Millisecond)
+			}
+		}
+		have := func(want map[*device]int) {
+			t.Helper()
+			synctest.Wait()
+			d.mu.Lock()
+			defer d.mu.Unlock()
+			got, sum := map[*device]int{}, 0
+			for _, c := range d.ways[home].has {
+				got[c.dev]++
+				sum++
+			}
+			if !maps.Equal(got, want) || sum > places {
+				t.Fatalf("phone %d, tablet %d, laptop %d", got[phone], got[tablet], got[laptop])
+			}
+		}
+		// Alone it may have them all, and one more of its own waits in vain.
+		ask(phone, places+1)
+		have(map[*device]int{phone: places})
+		time.Sleep(waitsFor)
+		have(map[*device]int{phone: places})
+		if last := all[phone][places]; !errors.Is(last.err, errMany) {
+			t.Error(last.err)
+		}
+		// Whoever wants little gets it, and nobody loses more than that.
+		all[phone][0].use()
+		ask(tablet, 3)
+		have(map[*device]int{phone: places - 3, tablet: 3})
+		if all[phone][0].ended != nil || all[phone][1].ended == nil || all[phone][3].ended == nil || all[phone][4].ended != nil {
+			t.Error("others than those that were silent the longest had to go")
+		}
+		ask(tablet, places)
+		have(map[*device]int{phone: places / 2, tablet: places / 2})
+		ask(laptop, places)
+		have(map[*device]int{phone: places / 3, tablet: places / 3, laptop: places / 3})
+		time.Sleep(waitsFor)
+		have(map[*device]int{phone: places / 3, tablet: places / 3, laptop: places / 3})
+		// What is free goes to whoever waits.
+		ask(phone, 1)
+		all[laptop][0].free()
+		have(map[*device]int{phone: places/3 + 1, tablet: places / 3, laptop: places/3 - 1})
+		for _, its := range all {
+			for _, a := range its {
+				if a.err == nil && a.ended == nil {
+					a.free()
+				}
+			}
+		}
+		if len(d.ways) != 0 {
+			t.Error("the way of a computer that nobody uses is kept")
+		}
+	})
+}
+
 func TestWhoWaitsLongestGetsThePlace(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		d := &Door{}
+		d, dev := &Door{}, &device{}
+		place := func(ctx context.Context, computer string) (func(), error) {
+			_, free, err := d.place(ctx, computer, dev, func(error) { t.Error("it is told to go") })
+			return free, err
+		}
 		all := make([]func(), places)
 		for i := range all {
 			var err error
-			if all[i], err = d.place(t.Context(), home); err != nil {
+			if all[i], err = place(t.Context(), home); err != nil {
 				t.Fatal(err)
 			}
 		}
 		// Each computer has its own.
-		if free, err := d.place(t.Context(), "another"); err != nil {
+		if free, err := place(t.Context(), "another"); err != nil {
 			t.Error(err)
 		} else {
 			free()
@@ -319,7 +442,7 @@ func TestWhoWaitsLongestGetsThePlace(t *testing.T) {
 		ctx, hangUp := context.WithCancel(t.Context())
 		for who, ctx := range []context.Context{t.Context(), ctx, t.Context(), t.Context()} {
 			go func() {
-				free, err := d.place(ctx, home)
+				free, err := place(ctx, home)
 				came <- got{who, free, err}
 			}()
 			synctest.Wait()

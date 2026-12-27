@@ -334,7 +334,7 @@ const GoodToKnow = ({ most }: { most: number }) => (
         <p>Then the device has no internet. Wake the computer, or {TAKE_AWAY}.</p>
       </Details>
       <Details title={`What if the ${most} GB of a day are used up?`}>
-        <p>Then the device has no internet until a new day begins, at {newDay()}. To have it before that, {TAKE_AWAY}.</p>
+        <p>Then the device has no internet until a new day begins, at {newDay()}. To have it before that, {TAKE_AWAY}. A device that you add after you have ended another one today goes on with what that one had left.</p>
       </Details>
       <Details title="What goes through it?">
         <p>Websites and most apps. Some calls and games need a way that it does not have yet, and may not work.</p>

@@ -226,6 +226,7 @@ describe("the page", () => {
     await says("Study is ready.");
     expect(document.body).toHaveTextContent(`Each device has 10 GB a day. When they are used up, it has no internet until a new day begins at ${midnight()}.`);
     expect(document.body).toHaveTextContent("What if the 10 GB of a day are used up?");
+    expect(document.body).toHaveTextContent("A device that you add after you have ended another one today goes on with what that one had left.");
     cleanup();
     home!.devices = [phone({ id: "x", name: "iPad", used_at: new Date().toISOString() }), phone({ used_at: BEFORE, today: 10e9 })];
     render(<ThroughHome />);

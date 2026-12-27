@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -29,11 +30,20 @@ func realPool(t *testing.T) *pgxpool.Pool {
 	return pool
 }
 
+// inOneDay waits when a new day is about to begin: these tests count what was used today.
+func inOneDay() {
+	now := time.Now().UTC()
+	if left := now.Truncate(24 * time.Hour).Add(24 * time.Hour).Sub(now); left < 20*time.Second {
+		time.Sleep(left + time.Second)
+	}
+}
+
 func TestTheTable(t *testing.T) {
+	inOneDay()
 	ctx, pool := t.Context(), realPool(t)
 	table := NewTable(pool)
 	// Where the VPN was never on there is no table, and whoever leaves has nothing in it.
-	if _, err := pool.Exec(ctx, `DROP TABLE IF EXISTS vpn_devices`); err != nil {
+	if _, err := pool.Exec(ctx, `DROP TABLE IF EXISTS vpn_devices, vpn_amounts`); err != nil {
 		t.Fatal(err)
 	}
 	if err := table.EndAll(ctx, "somebody"); err != nil {
@@ -50,7 +60,9 @@ func TestTheTable(t *testing.T) {
 	all.Wait()
 	const me, other = "me-of-the-vpn-test", "another-of-the-vpn-test"
 	clean := func(ctx context.Context) {
-		_, _ = pool.Exec(ctx, `DELETE FROM vpn_devices WHERE owner_id IN ($1, $2)`, me, other)
+		for _, who := range []string{me, other} {
+			_ = table.EndAll(ctx, who)
+		}
 	}
 	clean(ctx)
 	t.Cleanup(func() { clean(context.WithoutCancel(ctx)) })
@@ -76,20 +88,20 @@ func TestTheTable(t *testing.T) {
 	}
 
 	for want := int64(700); want <= 1400; want += 700 {
-		if today, err := table.Count(ctx, made.ID, 700); err != nil || today != want {
+		if today, err := table.Count(ctx, made.ID, made.Amount, 700); err != nil || today != want {
 			t.Errorf("%d, %v", today, err)
 		}
 	}
 	if found, _ = table.Find(ctx, pass); found.Today != 1400 || found.UsedAt == nil {
 		t.Errorf("%+v", found)
 	}
-	if _, err := pool.Exec(ctx, `UPDATE vpn_devices SET day = day - 1 WHERE id = $1`, made.ID); err != nil {
+	if _, err := pool.Exec(ctx, `UPDATE vpn_amounts SET day = day - 1 WHERE device_id = $1`, made.ID); err != nil {
 		t.Fatal(err)
 	}
 	if found, _ = table.Find(ctx, pass); found.Today != 0 {
 		t.Errorf("yesterday counts today: %+v", found)
 	}
-	if today, err := table.Count(ctx, made.ID, 5); err != nil || today != 5 {
+	if today, err := table.Count(ctx, made.ID, made.Amount, 5); err != nil || today != 5 {
 		t.Errorf("%d, %v", today, err)
 	}
 	var whole int64
@@ -134,30 +146,120 @@ func TestTheTable(t *testing.T) {
 	if _, err := table.Find(ctx, pass); !errors.Is(err, ErrNone) {
 		t.Error(err)
 	}
-	if _, err := table.Count(ctx, made.ID, 5); !errors.Is(err, ErrNone) {
+	if _, err := table.Count(ctx, made.ID, made.Amount, 5); !errors.Is(err, ErrNone) {
 		t.Error(err)
 	}
-	if _, err := table.Count(ctx, "none", 5); !errors.Is(err, ErrNone) {
+	if _, err := table.Count(ctx, "none", "none", 5); !errors.Is(err, ErrNone) {
 		t.Error(err)
 	}
-	// Nothing of a device that was ended stays, and nothing of a person who leaves.
+	// Nothing of a person who leaves stays.
 	if _, _, err := table.Make(ctx, other, "computer", "Study", "iPad"); err != nil {
 		t.Fatal(err)
 	}
 	left := func(who string, want int) {
 		t.Helper()
-		if err := pool.QueryRow(ctx, `SELECT count(*) FROM vpn_devices WHERE owner_id = $1`, who).Scan(&rows); err != nil || rows != want {
+		if err := pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM vpn_devices WHERE owner_id = $1) + (SELECT count(*) FROM vpn_amounts WHERE owner_id = $1)`, who).Scan(&rows); err != nil || rows != want {
 			t.Errorf("%s: %d rows, %v", who, rows, err)
 		}
 	}
-	left(me, maxDevices-1)
+	left(me, 2*maxDevices-1) // and what the one has used until the day is over
 	for range 2 {
 		if err := table.EndAll(ctx, me); err != nil {
 			t.Error(err)
 		}
 	}
 	left(me, 0)
-	left(other, 1)
+	left(other, 2)
+}
+
+// What may go through in a day outlives its device, and the next one has it.
+func TestTheAmountOutlivesItsDevice(t *testing.T) {
+	inOneDay()
+	ctx, table := t.Context(), NewTable(realPool(t))
+	if err := table.EnsureSchema(ctx); err != nil {
+		t.Fatal(err)
+	}
+	who := uuid.NewString()
+	t.Cleanup(func() { _ = table.EndAll(context.WithoutCancel(ctx), who) })
+	add := func(want int64) Device {
+		t.Helper()
+		d, pass, err := table.Make(ctx, who, "computer", "Study", "iPhone")
+		if err != nil || d.Today != want {
+			t.Errorf("it begins with %d and not with %d, %v", d.Today, want, err)
+		}
+		if found, err := table.Find(ctx, pass); err != nil || found.Amount != d.Amount || found.Today != want {
+			t.Errorf("%+v, %v", found, err)
+		}
+		return d
+	}
+	uses := func(d Device, bytes int64) {
+		t.Helper()
+		if _, err := table.Count(ctx, d.ID, d.Amount, bytes); err != nil {
+			t.Error(err)
+		}
+	}
+	end := func(d Device) {
+		t.Helper()
+		if err := table.End(ctx, who, d.ID); err != nil {
+			t.Error(err)
+		}
+	}
+	one, two, three := add(0), add(0), add(0)
+	uses(one, 5)
+	uses(two, 9)
+	uses(three, 7)
+	end(one)
+	end(two)
+	// What still arrives for a device that is gone counts, and its pass is gone all the same.
+	if _, err := table.Count(ctx, two.ID, two.Amount, 100); !errors.Is(err, ErrNone) {
+		t.Error(err)
+	}
+	next := add(109)
+	if _, err := table.Count(ctx, two.ID, two.Amount, 1); !errors.Is(err, ErrNone) {
+		t.Error(err)
+	}
+	if of, err := table.Of(ctx, who); err != nil || len(of) != 2 || of[0].ID != next.ID || of[0].Today != 110 || of[1].Today != 7 {
+		t.Errorf("%+v, %v", of, err)
+	}
+	add(5)
+	fourth := add(0) // nobody has ended any more than those
+	// Two at the same moment do not get the same one.
+	uses(fourth, 3)
+	end(fourth)
+	end(three)
+	var both [2]Device
+	var all sync.WaitGroup
+	for i := range both {
+		all.Go(func() {
+			var err error
+			if both[i], _, err = table.Make(ctx, who, "computer", "Study", "iPhone"); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	all.Wait()
+	if both[0].Amount == both[1].Amount || both[0].Today+both[1].Today != 10 {
+		t.Errorf("%+v", both)
+	}
+
+	// The next day everybody begins anew, and what has no device is forgotten.
+	end(both[0])
+	if _, err := table.pool.Exec(ctx, `UPDATE vpn_amounts SET day = day - 1 WHERE owner_id = $1`, who); err != nil {
+		t.Fatal(err)
+	}
+	add(0)
+	amounts := func(want int) {
+		t.Helper()
+		var rows int
+		if err := table.pool.QueryRow(ctx, `SELECT count(*) FROM vpn_amounts WHERE owner_id = $1`, who).Scan(&rows); err != nil || rows != want {
+			t.Errorf("%d amounts and not %d, %v", rows, want, err)
+		}
+	}
+	amounts(5)
+	if err := table.Tidy(ctx); err != nil {
+		t.Error(err)
+	}
+	amounts(4)
 }
 
 // A pass is taken back while forty connections come at once, half of them given up within 2 ms: none goes on.
