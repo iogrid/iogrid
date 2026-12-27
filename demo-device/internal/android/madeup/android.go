@@ -711,6 +711,10 @@ func eye() error {
 				if words[1] == "4" && asks("deep") == "" {
 					_ = say("front", homeOf())
 				}
+			case "texts":
+				if is := asks("texts"); is != "never" {
+					fmt.Printf("texts %s %s\n", words[1], is)
+				}
 			case "text":
 				now.number++
 				text, _ := hex.DecodeString(words[1])

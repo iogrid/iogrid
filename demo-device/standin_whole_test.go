@@ -232,7 +232,18 @@ func (d device) ofOwner(args []string) (others bool, err error) {
 			// Locked to it. One that runs only comes to the front.
 			return id != lockedApp() || !slices.ContainsFunc(d.programs(), func(one process) bool { return one.command == itsProgram() }), nil
 		} else if id != homeScreen {
-			return false, fmt.Errorf("nobody but its owner opens %s", id)
+			if _, err := os.Stat(d.beside("asked for")); err != nil {
+				return false, fmt.Errorf("nobody but its owner opens %s", id)
+			}
+			if _, err := os.Stat(d.programOf(id)); err != nil {
+				return false, errors.New("An error was encountered processing the command (domain=FBSOpenApplicationServiceErrorDomain, code=4)")
+			}
+			if err := d.comes(id); err != nil {
+				return false, err
+			}
+			_, pid := d.front()
+			fmt.Printf("%s: %d\n", id, pid)
+			return false, nil
 		}
 		if os.Getenv("STAND_IN_HOMESCREEN") == "later" && os.Mkdir(d.beside("tried"), 0o700) == nil {
 			return false, errors.New("not yet")

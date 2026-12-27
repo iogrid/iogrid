@@ -9,6 +9,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image"
+	"image/draw"
 	"io"
 	"io/fs"
 	"os"
@@ -23,6 +25,7 @@ import (
 
 	"github.com/iogrid/iogrid/demo-device/internal/android"
 	"github.com/iogrid/iogrid/demo-device/internal/android/madeup"
+	"github.com/iogrid/iogrid/demo-device/internal/paint"
 	"github.com/iogrid/iogrid/demo-device/internal/wire"
 )
 
@@ -252,6 +255,15 @@ func xcrun(args []string) error {
 			}
 		}
 		fmt.Printf("%s: %d\n", args[len(args)-1], app.Process.Pid)
+	case "io": // screenshot: white, with a dark corner at the top left
+		if os.Getenv("STAND_IN_PICTURE") == "fails" {
+			return errors.New("no picture")
+		}
+		glass := image.NewRGBA(image.Rect(0, 0, 1206, 2622))
+		draw.Draw(glass, glass.Rect, image.White, image.Point{}, draw.Src)
+		draw.Draw(glass, image.Rect(0, 0, 300, 300), image.Black, image.Point{}, draw.Src)
+		data, err := paint.JPEG(glass, 80)
+		return errors.Join(err, os.WriteFile(args[len(args)-1], data, 0o600))
 	case "openurl":
 		if os.Getenv("STAND_IN_LINK") == "fails" {
 			return errors.New("Simulator device failed to open " + args[len(args)-1])

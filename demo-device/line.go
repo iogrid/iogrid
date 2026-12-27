@@ -67,7 +67,7 @@ func (d *demo) serve(ctx context.Context, conn *websocket.Conn, ways *direct.Way
 				return
 			}
 			kind := websocket.MessageText
-			if p.picture {
+			if p.picture || p.still {
 				kind = websocket.MessageBinary
 			}
 			if err := d.send(context.WithoutCancel(ctx), conn, kind, p.data); err != nil {
