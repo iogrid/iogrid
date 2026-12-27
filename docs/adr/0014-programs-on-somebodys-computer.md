@@ -44,11 +44,11 @@ Work queue with pull and leases (at least once until `ready`, then never twice f
 - What a program writes on its disk is gone with its run. A copy of the data is a later step.
 - A computer that has IPv6 only gets no image, and a registry on another port than 443 is not reached.
 - The place asks ioGrid's server which address its home has. While that server is away, a computer that has just started begins no program; those that run go on.
-- The computer of an owner asks any public https address that a customer names, from his home's address. What he says yes to has to say so.
+- The computer of an owner asks any public https address that a customer names, from the home's address. What the owner agrees to has to say so.
 - What is wrong with a computer is not blamed on the image: a full or broken disk, or a registry that refuses this one address (403, 429). Then another computer tries it. An image that needs more space than the order allows is at fault itself, for it does so everywhere.
 - The version of ioGrid on an owner's computer has to be new, and he has to say yes anew: his yes was to builds.
 - What a computer says of the end of a run is only its word. So it never ends a program that stays: the copy goes on elsewhere, until three computers could not run it.
-- `ready`, too, is only its word. With a port we see it ourselves, by requests down the line, and charge only the time with answers; the time in which program-gateway is away is then paid by nobody and earned by nobody. It does not prove that the right program answers: only its customer knows that. Without a port there is nothing to see, so a customer who does not trust a stranger's word orders `checked`, and reads that where he orders.
+- `ready`, too, is only its word. With a port we see it ourselves, by requests down the line, and charge only the time with answers; the time in which program-gateway is away is then paid by nobody and earned by nobody. It does not prove that the right program answers: only its customer knows that. Without a port there is nothing to see, so a customer who does not trust a stranger's word orders `checked`, and reads that at the order.
 
 ## Open points
 

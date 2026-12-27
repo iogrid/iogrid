@@ -37,7 +37,7 @@ impl Group {
     pub(super) fn make(&self, order: &Order) -> io::Result<()> {
         fs::create_dir_all(&self.folder)?;
         // Above what was ordered the kernel first slows a program down, and makes it write to the disk what waits
-        // for that. Whoever writes a lot would else be ended for what the kernel keeps for him. A program that
+        // for that. Who writes a lot would else be ended for what the kernel keeps meanwhile. A program that
         // really wants more has ended a moment later.
         let memory = u64::from(order.memory_mib) << 20;
         let end = memory + (u64::from((order.memory_mib / 32).clamp(16, 256)) << 20);

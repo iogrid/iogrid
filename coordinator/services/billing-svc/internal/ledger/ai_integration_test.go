@@ -55,7 +55,7 @@ func (l *Ledger) ages(t *testing.T, by time.Duration) {
 	}
 }
 
-// A loop of a customer cannot use up all of his credit in an hour: the calls of a workspace have a limit for a day,
+// A loop of a customer cannot use up all of its credit in an hour: the calls of a workspace have a limit for a day,
 // whichever key and model they have. What is open counts with the most that it may cost.
 func TestCallsForAIHaveALimitForADay(t *testing.T) {
 	limits := wide
