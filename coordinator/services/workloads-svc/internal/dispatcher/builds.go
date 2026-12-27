@@ -527,6 +527,7 @@ func (d *D) resting(ctx context.Context, providerID string, now time.Time) ([]st
 // othersFirst reports whether a build that came back waits for another Mac than m: as
 // long as one is connected that could run it and has not had it, also if it is busy with
 // builds. Nobody knows when a demo ends, so a Mac on which only demos are in the way is none.
+// A demo that came back waits only for a Mac that has room for it now.
 func (d *D) othersFirst(ctx context.Context, m store.Mac, w *store.Workload) (bool, error) {
 	attempts, err := d.Store.AssignmentsForWorkload(ctx, w.ID)
 	if err != nil {
@@ -541,6 +542,10 @@ func (d *D) othersFirst(ctx context.Context, m store.Mac, w *store.Workload) (bo
 	}
 	macs, loads, err := d.connected(ctx)
 	return slices.ContainsFunc(macs, func(o store.Mac) bool {
+		// Builds may go before a demo there, one after the other, while m is free.
+		if w.Demo() && d.roomFor(o, loads[o.ProviderID], w) == 0 {
+			return false
+		}
 		return !had[o.ProviderID] && d.fitsAfterBuilds(o, loads[o.ProviderID], w) == fits
 	}), err
 }
@@ -715,20 +720,34 @@ func (d *D) BuildsBefore(ctx context.Context, w *store.Workload) (before, next i
 	macs = slices.DeleteFunc(macs, func(m store.Mac) bool { return d.fits(m, w) != fits })
 	before = d.buildsInTheWay(macs, loads, w)
 	next = before
-	// One that has room takes the demo now, whatever builds wait that only the others can run.
-	if free := slices.DeleteFunc(slices.Clone(macs), func(m store.Mac) bool {
-		return d.roomFor(m, loads[m.ProviderID], w) == 0
-	}); len(free) > 0 {
-		macs = free
-	}
 	place := slices.IndexFunc(queue, func(q *store.Workload) bool { return q.ID == w.ID })
+	// One that has room takes the demo now, whatever builds wait that only the others can run.
+	forIt, forNext, room := macs, macs, 0
+	for _, m := range macs {
+		room += d.roomFor(m, loads[m.ProviderID], w)
+	}
+	free := slices.DeleteFunc(slices.Clone(macs), func(m store.Mac) bool { return d.roomFor(m, loads[m.ProviderID], w) == 0 })
+	if room > 0 {
+		forIt = free
+	}
+	if place >= 0 {
+		room-- // w takes it, if it has no Mac yet, and the next one finds what is left
+	}
+	if room > 0 {
+		forNext = free
+	}
+	// While there is no Mac for demos, nobody knows what the next one can run.
+	runs := func(macs []store.Mac, q *store.Workload) bool {
+		return len(macs) == 0 || slices.ContainsFunc(macs, func(m store.Mac) bool { return d.fits(m, q) == fits })
+	}
 	for i, q := range queue {
-		// While there is no Mac for demos, nobody knows what the next one can run.
-		if q.Demo() || len(macs) > 0 && !slices.ContainsFunc(macs, func(m store.Mac) bool { return d.fits(m, q) == fits }) {
+		if q.Demo() {
 			continue
 		}
-		next++
-		if i < place {
+		if runs(forNext, q) {
+			next++
+		}
+		if i < place && runs(forIt, q) {
 			before++
 		}
 	}

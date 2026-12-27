@@ -168,6 +168,23 @@ func TestQueue_TwoLargeMacsBesideASmallOne(t *testing.T) {
 	e.gets(d, large("b"), build)
 }
 
+// A small Mac gives a phone back when macOS is short of memory at that moment. Later it takes it again, and
+// does not leave it to the large one, where builds go first, one after the other.
+func TestQueue_ASmallMacTakesAgainWhatItGaveBack(t *testing.T) {
+	e := newBuildEnv(t)
+	d := e.replica()
+	d.DemosWait = DemosWaitOneMac
+	large := e.androidMac("large", 1, 12288)
+	large.MachinesMiB = 12288
+	e.report(d, e.gets(d, large, e.submit(d))[0], store.StatusRunning)
+	large.MemoryMiB -= 8192
+	phone := e.android(d, 4096, demo)
+	e.giveBack(d, e.gets(d, e.smallMac(4096), phone)[0], true)
+	e.submit(d)
+	e.gets(d, large)
+	e.gets(d, e.smallMac(4096), phone)
+}
+
 // What the visitor of a phone reads: a small Mac that is free takes the phone at once, whatever builds
 // wait. One that has a phone already is no help, and then the builds of the large one count.
 func TestBuildsBefore_WithASmallMac(t *testing.T) {
@@ -190,9 +207,17 @@ func TestBuildsBefore_WithASmallMac(t *testing.T) {
 			t.Errorf("before it %d and before the next one %d, want %d and %d (%v)", got, next, want, wantNext, err)
 		}
 	}
-	before(phone, 0, 0)
+	before(phone, 0, 1) // the next one finds the small Mac taken, and waits for the large one
 	e.report(d, e.gets(d, e.smallMac(4096), phone)[0], store.StatusRunning)
 	e.gets(d, e.smallMac(0))
+	// The phone has its place, so another small Mac that is free is there for the next visitor.
+	other := e.smallMac(4096)
+	other.ProviderID = "small-2"
+	e.trusted[other.ProviderID] = Trust{Trusted: true}
+	e.gets(d, other)
+	before(e.want(phone, store.StatusRunning), 0, 0)
+	other.MemoryMiB = 0
+	e.gets(d, other)
 	before(e.android(d, 4096, demo), 2, 2)
 }
 
