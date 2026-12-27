@@ -81,6 +81,9 @@ func Mount(deps Deps) func(chi.Router) {
 		})
 
 		r.Post("/internal/v1/providers/{providerID}/release", releaseHandler(deps))
+		if closer, ok := deps.Store.(store.Closer); ok {
+			r.Delete("/internal/v1/workspaces/{workspace}", CloseWorkspace(closer))
+		}
 		r.Post("/internal/v1/providers/{providerID}/switch-off", switchOffHandler(deps))
 		r.Get("/internal/v1/macs", macsHandler(deps))
 

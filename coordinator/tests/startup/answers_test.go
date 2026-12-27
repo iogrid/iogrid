@@ -122,7 +122,8 @@ const (
 	other    = "22222222-2222-4222-8222-222222222222"
 )
 
-func startAll(t *testing.T, w *world) *all {
+// Each test that starts them has a name of its own, for its databases.
+func startAll(t *testing.T, w *world, as string) *all {
 	a := &all{w: w, runs: map[string]*run{}, doors: map[string]map[string]*door{"database": {}, "Valkey": {}, "NATS": {}},
 		// Of nobody in particular: the words of the drivers, of the system and of Go.
 		inner: map[string]string{}}
@@ -136,7 +137,7 @@ func startAll(t *testing.T, w *world) *all {
 			s.secrets = []string{"IOGRID_SERVICE_TOKEN"}
 		}
 		name := s.name
-		s.name += "-answers"
+		s.name += "-" + as
 		r := newRun(t, w, s)
 		a.runs[name] = r
 		way := func(kind, to string) string {
@@ -539,7 +540,7 @@ var numbered = regexp.MustCompile(`this did not work just now, and it is not you
 // work, with a number, and the log of the service says the rest with the same number.
 func TestNoAnswerSaysWhatIsInside(t *testing.T) {
 	t.Parallel()
-	a := startAll(t, newWorld(t))
+	a := startAll(t, newWorld(t), "answers")
 	routes, connects := published(t), methods()
 	numbers := map[string]string{}
 

@@ -50,6 +50,16 @@ export default async function YouPage() {
                   Look
                 </ButtonLink>
               </Row>
+              <Row title="My team" more="Others use your balance with you, or you use theirs.">
+                <ButtonLink look="line" small href="/you/team" about="at my team">
+                  Look
+                </ButtonLink>
+              </Row>
+              <Row title="Delete my account" more="It goes in seven days, and until then you can keep it.">
+                <ButtonLink look="line" small href="/you/leave" about="at deleting my account">
+                  Look
+                </ButtonLink>
+              </Row>
             </Rows>
           </div>
         </div>

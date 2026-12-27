@@ -120,6 +120,7 @@ func Mount(d Deps) func(chi.Router) {
 		// the helper attaches via the outer r).
 		mountGrid(r, d.Grid)
 		mountCredit(r, d.Credit, d.Callers)
+		MountLeaving(r, d.Store, d.Credit, d.Callers)
 	}
 }
 
