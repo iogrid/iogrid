@@ -13,6 +13,8 @@ vi.mock("@/lib/auth", () => ({
 }));
 
 import { auth } from "@/lib/auth";
+import { GET as programLog } from "@/app/api/v1/customer/programs/[id]/logs/route";
+import { POST as startProgram } from "@/app/api/v1/customer/programs/route";
 import { proxyToBff } from "@/lib/bff-proxy";
 
 type AuthFn = () => Promise<unknown>;
@@ -23,8 +25,8 @@ function setSession(user: unknown | null) {
   );
 }
 
-describe("what a route may pass on besides", () => {
-  it("only the named headers, in both directions", async () => {
+describe("what the routes of the programs pass on besides", () => {
+  it("the word for one order goes on, where the log goes on comes back, and nothing else", async () => {
     process.env.IOGRID_GATEWAY_BFF_URL = "http://upstream.test:8080";
     process.env.IOGRID_SERVICE_TOKEN = "svc-secret";
     setSession({ id: "u1" });
@@ -38,14 +40,15 @@ describe("what a route may pass on besides", () => {
         headers: new Headers({ "idempotency-key": "once", "x-other": "no" }),
         text: async () => "",
       } as unknown as import("next/server").NextRequest;
-      const answer = await proxyToBff(req, { pass: ["idempotency-key"], back: ["iogrid-next"] });
-      expect(answer.headers.get("iogrid-next")).toBe("3");
-      expect(answer.headers.get("x-inside")).toBeNull();
-      const sent = new Headers(asked.mock.calls[0]![1].headers);
+      const log = await programLog(req);
+      expect(log.headers.get("iogrid-next")).toBe("3");
+      expect(log.headers.get("x-inside")).toBeNull();
+      await startProgram(req);
+      const sent = new Headers(asked.mock.calls[1]![1].headers);
       expect(sent.get("idempotency-key")).toBe("once");
       expect(sent.get("x-other")).toBeNull();
       await proxyToBff(req);
-      expect(new Headers(asked.mock.calls[1]![1].headers).get("idempotency-key")).toBeNull();
+      expect(new Headers(asked.mock.calls[2]![1].headers).get("idempotency-key")).toBeNull();
     } finally {
       globalThis.fetch = real;
       delete process.env.IOGRID_GATEWAY_BFF_URL;

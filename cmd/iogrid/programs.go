@@ -594,7 +594,8 @@ type programLog struct {
 	run    string
 }
 
-// next returns what is new, and waits up to so many seconds for it.
+// next returns what is new, and waits up to so many seconds for it. What it returns is read, also beside an error: ctx may
+// have ended just then, and nobody gives that text again.
 func (l *programLog) next(ctx context.Context, wait int) (text []byte, err error) {
 	err = l.c.retry(ctx, "reading the log", func(func()) error {
 		ctx, cancel := context.WithTimeout(ctx, time.Minute)
@@ -617,9 +618,11 @@ func (l *programLog) next(ctx context.Context, wait int) (text []byte, err error
 			return err
 		}
 		defer resp.Body.Close()
-		if text, err = io.ReadAll(io.LimitReader(resp.Body, 4<<20)); err != nil {
+		got, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+		if err != nil {
 			return err
 		}
+		text = got
 		run, from := resp.Header.Get("Iogrid-Run"), l.from
 		if l.run != "" && run != l.run && from > 0 {
 			// Its computer went away, and it writes anew on another one.
@@ -640,10 +643,10 @@ func (l *programLog) next(ctx context.Context, wait int) (text []byte, err error
 func (l *programLog) follow(ctx context.Context, out io.Writer) error {
 	for {
 		text, err := l.next(ctx, 20)
-		if err != nil {
+		if _, err := out.Write(text); err != nil {
 			return err
 		}
-		if _, err := out.Write(text); err != nil {
+		if err != nil {
 			return err
 		}
 		if len(text) > 0 {
@@ -662,10 +665,10 @@ func (l *programLog) rest(ctx context.Context, out io.Writer) error {
 	for {
 		run := l.run
 		text, err := l.next(ctx, 0)
-		if err != nil {
+		if _, err := out.Write(text); err != nil {
 			return err
 		}
-		if _, err := out.Write(text); err != nil {
+		if err != nil {
 			return err
 		}
 		if len(text) == 0 && (run == "" || run == l.run) {
