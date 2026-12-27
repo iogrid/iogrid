@@ -16,14 +16,12 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-	"time"
 	"unicode"
 	"unicode/utf8"
 )
 
 const (
 	maxSound = 26 << 20
-	longest  = time.Hour // of one sound
 	perSec   = 16000 * 2 // bytes of a second of what whisper wants: one channel, 16 kHz, 16 bits
 	// maxPrompt is more than any model takes of the words before.
 	maxPrompt = 8 << 10
@@ -115,8 +113,8 @@ func (t *transcriber) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		refuse(w, http.StatusBadRequest, "The file has no sound that this model can read.")
 		return
 	}
-	if len(pcm) > int(longest/time.Second)*perSec {
-		refuse(w, http.StatusBadRequest, "A sound may be one hour long. Please send it in parts.")
+	if len(pcm) > int(t.longest.Seconds()*perSec) {
+		refuse(w, http.StatusBadRequest, fmt.Sprintf("A sound may be %g minutes long. Please send it in parts.", t.longest.Minutes()))
 		return
 	}
 	a, err := t.hear(ctx, server, q, pcm)
@@ -163,10 +161,12 @@ func readForm(r *http.Request) (*asked, error) {
 				return nil, errors.New("prompt may be 8 KiB of text.") //nolint:staticcheck // it is for people
 			}
 		case "temperature":
-			q.temperature = string(value)
-			if n, err := strconv.ParseFloat(q.temperature, 32); err != nil || !(n >= 0 && n <= 1) {
+			n, err := strconv.ParseFloat(string(value), 32)
+			if err != nil || !(n >= 0 && n <= 1) {
 				return nil, errors.New("temperature must be 0 to 1.") //nolint:staticcheck // it is for people
 			}
+			// As we have read it: whisper fails at a number like 1e-40.
+			q.temperature = strconv.FormatFloat(n, 'f', 2, 64)
 		}
 	}
 }
@@ -183,7 +183,7 @@ func (t *transcriber) plain(ctx context.Context, sound []byte) ([]byte, error) {
 		return nil, err
 	}
 	cmd := command(ctx, t.ffmpeg, "-nostdin", "-v", "quiet", "-protocol_whitelist", "file", "-format_whitelist", formats,
-		"-i", "file:"+file, "-map", "0:a:0", "-t", strconv.Itoa(int(longest/time.Second)+1), "-ac", "1", "-ar", "16000", "-f", "s16le", "-protocol_whitelist", "pipe", "pipe:1")
+		"-i", "file:"+file, "-map", "0:a:0", "-t", strconv.Itoa(int(t.longest.Seconds())+1), "-ac", "1", "-ar", "16000", "-f", "s16le", "-protocol_whitelist", "pipe", "pipe:1")
 	out, err := cmd.Output()
 	if no := (*exec.ExitError)(nil); err != nil && !errors.As(err, &no) {
 		return nil, err

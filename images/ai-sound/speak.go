@@ -238,6 +238,13 @@ func (s *speaker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		refuse(w, http.StatusBadRequest, "The body must be a JSON object.")
 		return
 	}
+	// Letters without a meaning, which fonts use for pictures. ZONOS3 uses two of them for itself.
+	q.Input = strings.Map(func(r rune) rune {
+		if unicode.Is(unicode.Co, r) {
+			return ' '
+		}
+		return r
+	}, q.Input)
 	free, codec := s.free[q.Voice], codecs[q.Format]
 	if len(sentences(q.Input)) == 0 || free == nil || codec == nil || !(q.Speed >= 0.25 && q.Speed <= 4) {
 		refuse(w, http.StatusBadRequest, "input is empty, or voice, response_format or speed is not known here.")

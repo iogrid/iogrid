@@ -39,6 +39,7 @@ type options struct {
 	rate    int               // samples in a second of what that server speaks
 	engine  []string          // the program behind, and its arguments
 	fit     bool              // listen only as long as the sound is
+	longest time.Duration     // of one sound
 	warm    string            // a sound of ours, written down once before the first call
 	timeout time.Duration
 }
@@ -68,6 +69,7 @@ func run(args []string) error {
 	flags.StringVar(&o.scratch, "scratch", "/dev/shm", "folder in memory for the sound of a call")
 	flags.StringVar(&o.ffmpeg, "ffmpeg", "ffmpeg", "the program that reads and writes the forms of sound")
 	flags.BoolVar(&o.fit, "fit", false, "a short sound is heard as a short one, and not as 30 seconds: faster, and not for a model with a half for the Neural Engine")
+	flags.DurationVar(&o.longest, "longest", time.Hour, "of one sound: the program behind keeps all of it in memory")
 	flags.StringVar(&o.warm, "warm", "", "a sound that is written down once before the first call")
 	flags.StringVar(&o.voiceAs, "voice-as", "", "the program behind is a server with OpenAI's call for speech, and gets the file of a voice as this option")
 	flags.IntVar(&o.rate, "rate", 24000, "samples in a second of what that server speaks")
@@ -90,6 +92,10 @@ func run(args []string) error {
 		return fmt.Errorf("%q is neither transcribe nor speak", args[0])
 	}
 
+	// The first of its process group, as on a Mac: then all of the group is ours.
+	if syscall.Getpgrp() == os.Getpid() {
+		go withParent(os.Getppid(), func() { _ = syscall.Kill(0, syscall.SIGKILL) })
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 	defer stop()
 	network, address := "tcp", *listen
@@ -118,6 +124,15 @@ func run(args []string) error {
 	last, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
 	return server.Shutdown(last)
+}
+
+// withParent ends everything when the process that started this one is gone. On a Mac that is the keeper of iogridd,
+// and it may have been killed before it could end us. Nobody waits for an answer then.
+func withParent(parent int, end func()) {
+	for os.Getppid() == parent {
+		time.Sleep(time.Second)
+	}
+	end()
 }
 
 func withHealth(e http.Handler) http.Handler {

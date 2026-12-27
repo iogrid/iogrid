@@ -19,6 +19,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -36,6 +37,13 @@ func TestMain(m *testing.M) {
 		case "pretend-piper":
 			pretendPiper()
 			return
+		case "pretend-keeper":
+			pretendKeeper()
+			return
+		case "ai-sound":
+			os.Args = os.Args[1:]
+			main()
+			return
 		}
 	}
 	if strings.HasSuffix(os.Args[0], "ffmpeg") {
@@ -43,6 +51,18 @@ func TestMain(m *testing.M) {
 		return
 	}
 	os.Exit(m.Run())
+}
+
+// pretendKeeper starts ai-sound as the keeper of iogridd does, says its number, and never ends it.
+func pretendKeeper() {
+	cmd := exec.Command(os.Args[0], append([]string{"ai-sound"}, os.Args[2:]...)...)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Stderr = os.Stderr
+	if err := cmd.Start(); err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(cmd.Process.Pid)
+	_ = cmd.Wait()
 }
 
 // pretendWhisper says how long the sound is and what stands in the fields, in the form of whisper-server.
@@ -177,7 +197,7 @@ func pretended(t *testing.T) options {
 	if real, err := exec.LookPath("ffmpeg"); err == nil {
 		ffmpeg = real
 	}
-	return options{atOnce: 2, scratch: t.TempDir(), ffmpeg: ffmpeg, timeout: time.Minute, engine: []string{me}}
+	return options{atOnce: 2, scratch: t.TempDir(), ffmpeg: ffmpeg, longest: time.Minute, timeout: time.Minute, engine: []string{me}}
 }
 
 func opened(t *testing.T, start func(context.Context, options) (engine, error), o options) (string, engine) {
@@ -263,9 +283,12 @@ func TestTranscribe(t *testing.T) {
 			_ = resp.Body.Close()
 		}
 	}
-	hour := make([]byte, 3601*perSec)
-	if status, body := hear(t, url, append(wavHead(16000, len(hour)), hour...)); status != http.StatusBadRequest {
-		t.Errorf("more than an hour: %d %s", status, body)
+	for seconds, want := range map[int]int{60: http.StatusOK, 61: http.StatusBadRequest} {
+		long := make([]byte, seconds*perSec)
+		status, body := hear(t, url, append(wavHead(16000, len(long)), long...))
+		if status != want || (want != http.StatusOK && !strings.Contains(body, "may be 1 minutes long")) {
+			t.Errorf("%d seconds of 60: %d %s", seconds, status, body)
+		}
 	}
 	clean(t, o.scratch)
 
@@ -288,6 +311,44 @@ func speak(t *testing.T, url, body string) (int, []byte, error) {
 	defer func() { _ = resp.Body.Close() }()
 	sound, err := io.ReadAll(resp.Body)
 	return resp.StatusCode, sound, err
+}
+
+// The keeper is killed and can end nobody any more.
+func TestItEndsWithItsParent(t *testing.T) {
+	scratch := t.TempDir()
+	keeper := exec.Command(os.Args[0], "pretend-keeper", "transcribe", "-listen", "unix:"+filepath.Join(scratch, "ai.sock"),
+		"-scratch", scratch, "--", os.Args[0], "pretend-whisper", "{port}")
+	out, err := keeper.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	says, err := keeper.StderrPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := keeper.Start(); err != nil {
+		t.Fatal(err)
+	}
+	var group int
+	if _, err := fmt.Fscan(out, &group); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = syscall.Kill(-group, syscall.SIGKILL) }()
+	var ready string
+	if _, err := fmt.Fscan(says, &ready); err != nil || ready != "ready" {
+		t.Fatalf("%q, %v", ready, err)
+	}
+	time.Sleep(1500 * time.Millisecond)
+	if err := syscall.Kill(-group, 0); err != nil {
+		t.Fatalf("it has ended with its keeper still there: %v", err)
+	}
+	_ = keeper.Process.Kill()
+	for began := time.Now(); syscall.Kill(-group, 0) == nil; time.Sleep(50 * time.Millisecond) {
+		if time.Since(began) > 10*time.Second {
+			t.Fatal("ai-sound or its engine lives on")
+		}
+	}
+	_ = keeper.Wait()
 }
 
 // On a Mac nothing of it has a port, and the first call is our own.
