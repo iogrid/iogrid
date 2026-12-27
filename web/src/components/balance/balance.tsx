@@ -119,12 +119,12 @@ function Mine({ workspace, team }: { workspace: string; team?: string }) {
     <Main>
       <section className="head">
         <div className="in1">
-          <p ref={notice} tabIndex={-1} role="status" className={gone ? "key outline-none" : "vh"}>
+          <p ref={notice} tabIndex={-1} role="status" className={gone ? "key mb-4 outline-none" : "vh"}>
             {gone ? "The order is cancelled. Nothing was charged." : ""}
             {/* Ping's page of it can still be there, and takes a payment. Whoever has cancelled it there has left it. */}
             {gone && cancelled ? " If the payment tab is still open, close it." : ""}
           </p>
-          <p role="status" className={failed ? "key" : "vh"}>
+          <p role="status" className={failed ? "key mb-4" : "vh"}>
             {failed ? "Your purchases cannot be read right now. Nothing is lost, and this page keeps trying." : ""}
           </p>
           {current ? (

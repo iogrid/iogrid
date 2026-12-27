@@ -56,7 +56,7 @@ export function Books({
     <div className="sec" style={{ paddingTop: "1.25rem" }} data-testid="history">
       {!balance ? null : many === 0 ? (
         <Section title="What came and went">
-          <p className="soft" style={{ marginTop: "0.625rem" }}>
+          <p className="soft" style={{ margin: "0.625rem 0 1.25rem" }}>
             Nothing yet. The first line comes when you buy GRID, or when a Mac of yours earns.
           </p>
         </Section>
