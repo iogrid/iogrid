@@ -4,6 +4,7 @@ import { notFound } from "next/navigation";
 import { buildUrl } from "@/lib/hosts";
 import { signedIn } from "@/lib/signed-in";
 
+import { ItsWorkspace } from "./its-workspace";
 import { OwnPhone } from "./own-phone";
 
 export const metadata: Metadata = {
@@ -30,11 +31,11 @@ export default async function PhonePage({ params, searchParams }: Props) {
   const [{ id }, query] = await Promise.all([params, searchParams]);
   if (!/^[0-9a-f]{32}$/.test(id)) notFound();
   const workspace = typeof query.workspace === "string" ? query.workspace : "";
-  await signedIn(`/phone/${id}?${new URLSearchParams({ workspace })}`);
+  await signedIn(`/phone/${id}${workspace && `?${new URLSearchParams({ workspace })}`}`);
   return (
     // Nothing of a website stands around it: it is the phone, or one thing that he has to know.
     <main id="page" className="io own1">
-      <OwnPhone buildUrl={buildUrl()} id={id} workspace={workspace} />
+      {workspace ? <OwnPhone buildUrl={buildUrl()} id={id} workspace={workspace} /> : <ItsWorkspace buildUrl={buildUrl()} id={id} />}
     </main>
   );
 }

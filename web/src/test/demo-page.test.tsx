@@ -791,6 +791,45 @@ describe("on a phone the app has the whole screen", () => {
     expect(turned().slice(2)).toEqual([{ t: "rotate", to: "landscape" }, { t: "rotate", to: "portrait" }]);
   });
 
+  it("a turn that nothing on the phone has shown is taken back, so that the next app does not open lying on its side", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    await begin({ platform: "android", device: "Android" });
+    await act(async () => Socket.all[0]!.onopen!());
+    const turned = () => sent().flatMap((m) => (m.t === "rotate" ? [m.to] : []));
+    // The relay answers the page all the while: its line does not break.
+    const passes = async (ms: number) => {
+      for (let i = 0; i < ms; i += 100) {
+        say({ t: "line" });
+        await act(async () => void (await vi.advanceTimersByTimeAsync(100)));
+      }
+    };
+    const shows = (wide: boolean) => say({ t: "hello", width: wide ? 400 : 200, height: wide ? 200 : 400, codec: "jpeg", platform: "android", device: "Android" });
+    // Its home screen stays as it is.
+    await choose("Turn");
+    await passes(2_600);
+    expect(screen.getAllByText("What is open now does not turn.")[0]).toBeInTheDocument();
+    expect(turned(), "a slow one can still come").toEqual(["landscape"]);
+    await passes(5_100);
+    expect(turned()).toEqual(["landscape", "portrait"]);
+    expect(screen.queryByText("What is open now does not turn.")).toBeNull();
+
+    // An app turns, and then he leaves it for the home screen: the phone lies on its side, and he has seen that.
+    await choose("Turn");
+    shows(true);
+    await passes(10_000);
+    shows(false);
+    await passes(10_000);
+    expect(turned().slice(2)).toEqual(["landscape"]);
+    await choose("Turn");
+    await passes(10_000);
+    expect(turned().slice(3), "it lies as before").toEqual(["landscape"]);
+    shows(true);
+    await choose("Turn");
+    shows(false);
+    await passes(10_000);
+    expect(turned().slice(4)).toEqual(["portrait"]);
+  });
+
   it("while the phone cannot be reached he is told, can end it, and nothing that he does gets lost", async () => {
     let type = "portrait-primary";
     const turns = new EventTarget();
