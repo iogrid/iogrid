@@ -175,8 +175,9 @@ pub async fn run(
     };
     let keeps =
         tokio::task::spawn_local(server::keep(access, Rc::clone(&line), events, wake.clone()));
-    let router = config.router(&sender);
-    let mut mapped = router.as_ref().map(|r| r.watch_external_address());
+    // The router is asked for a port when our server is there for the first time: without it nobody would use one.
+    let mut router = None;
+    let mut mapped = None;
 
     let mut engine = Engine {
         clock: config.clock,
@@ -225,6 +226,10 @@ pub async fn run(
             Some(event) = said.recv() => {
                 if let Event::Said(FromServer::Welcome { stun, .. }) = &event {
                     look_up(&mut stun_servers, stun);
+                    if router.is_none() {
+                        router = engine.config.router(&engine.sender);
+                        mapped = router.as_ref().map(|r| r.watch_external_address());
+                    }
                 }
                 engine.event(event);
                 while let Ok(event) = said.try_recv() {

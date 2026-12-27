@@ -34,6 +34,7 @@ pub mod renewal;
 mod run_ai;
 pub mod run_programs;
 pub mod status;
+mod the_line;
 pub mod tunnel;
 pub mod vpn_wiring;
 pub mod workloads;
@@ -996,6 +997,18 @@ impl Supervisor {
                 // runs them. Only spawned on a host that can actually build
                 // iOS (advertises the type); this branch has a provider id.
                 let runner = self.ios.take().map(Arc::new);
+                // The owner's own devices and customers' programs share the one line of this computer.
+                let (line, keeps) =
+                    the_line::of_this_computer(&self.config, guard.clone(), self.scheduler.clone());
+                tasks.spawn(async move {
+                    keeps.await;
+                    Ok(())
+                });
+                let (config, own) = (self.config.clone(), guard.clone());
+                tasks.spawn(async move {
+                    the_line::direct_way(config, own).await;
+                    Ok(())
+                });
                 #[cfg(target_os = "macos")]
                 if run_programs::is_on(&self.config) {
                     let view = self.bridge.view.clone();
@@ -1005,6 +1018,7 @@ impl Supervisor {
                         runner.clone(),
                         self.scheduler.clone(),
                         self.renewal.clone(),
+                        line.clone(),
                         move |words| view.lock().programs = words,
                     ));
                 } else {
@@ -1042,6 +1056,7 @@ impl Supervisor {
                         coordinator_http(&self.config),
                         self.scheduler.clone(),
                         self.renewal.clone(),
+                        line.clone(),
                         move |words| view.lock().programs = words,
                     ));
                 }
@@ -1167,6 +1182,8 @@ impl Supervisor {
         // see the cancellation token.
         wait_for_shutdown(self.shutdown.clone()).await;
         tracing::info!("iogridd shutdown requested");
+        // Their devices hear at once that this computer is gone.
+        self.guard.let_own_devices(false);
         for (cancel, _) in self.build_poller.iter().chain(&self.programs) {
             let _ = cancel.send(true);
         }

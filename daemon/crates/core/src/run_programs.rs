@@ -141,6 +141,7 @@ pub(crate) fn spawn(
     http: reqwest::Client,
     scheduler: iogrid_scheduler::SchedulerHandle,
     renewal: std::sync::Arc<Renewal>,
+    line: iogrid_line::Share,
     tell: impl Fn(String) + Send + Sync + 'static,
 ) -> (
     tokio::sync::watch::Sender<bool>,
@@ -150,9 +151,10 @@ pub(crate) fn spawn(
     #[cfg(feature = "stand-in-mac")]
     if is_a_test() {
         let place = iogrid_workload_program::made_up::MadeUp::new(Duration::from_millis(500));
-        return spawn_in(place, config, http, scheduler, renewal, tell);
+        return spawn_in(place, config, http, scheduler, renewal, line, tell);
     }
-    spawn_in(Remote::new(SOCKET), config, http, scheduler, renewal, tell)
+    let place = Remote::new(SOCKET);
+    spawn_in(place, config, http, scheduler, renewal, line, tell)
 }
 
 #[cfg(target_os = "linux")]
@@ -162,6 +164,7 @@ fn spawn_in(
     http: reqwest::Client,
     scheduler: iogrid_scheduler::SchedulerHandle,
     renewal: std::sync::Arc<Renewal>,
+    the_line: iogrid_line::Share,
     tell: impl Fn(String) + Send + Sync + 'static,
 ) -> (
     tokio::sync::watch::Sender<bool>,
@@ -174,11 +177,7 @@ fn spawn_in(
     let (end, ends) = watch::channel(false);
     let (state_dir, internet) = (config.state_dir.clone(), config.share_connection);
     let service = Service::new(http, &config.coordinator_url, &config.provider_id);
-    let base_url = config.coordinator_url.clone();
-    // Without one nothing of this works, and the log has said so.
-    let credential = crate::provider_token(config).unwrap_or_default();
     let task = tokio::spawn(async move {
-        let (up, line) = watch::channel(false);
         let yes = Arc::new(AtomicBool::new(true));
         let place = Arc::new(place);
         let (says, now) = (Arc::clone(&yes), Arc::clone(&renewal));
@@ -190,17 +189,11 @@ fn spawn_in(
                 internet,
             )
         };
-        let worker = Worker::new(place, service, allows, line);
+        let worker = Worker::new(place, service, allows, the_line.stands());
         // Requests to the programs come in through the line (docs/contracts/line-v1.md). It stays open until
         // the last program has ended, and while it does not stand this computer takes none.
         let (end_line, line_ends) = watch::channel(false);
-        let door = worker.door();
-        let line = async {
-            match reqwest::header::HeaderValue::try_from(format!("Bearer {credential}")) {
-                Ok(it) => iogrid_line::keep_open(base_url, it, door, up, line_ends).await,
-                Err(_) => tracing::error!("the credential of this computer is not one"),
-            }
-        };
+        let line = the_line.serves(worker.door(), line_ends);
         let cards = cards().await.unwrap_or_default();
         renewal.set_work(Work::Programs, 0, false);
         let work = worker.run(

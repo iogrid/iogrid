@@ -576,6 +576,7 @@ pub(crate) fn spawn(
     runner: Option<Arc<iogrid_workload_ios::Runner>>,
     scheduler: iogrid_scheduler::SchedulerHandle,
     renewal: Arc<crate::renewal::Renewal>,
+    the_line: iogrid_line::Share,
     tell: impl Fn(String) + Send + Sync + 'static,
 ) -> (
     tokio::sync::watch::Sender<bool>,
@@ -632,10 +633,9 @@ pub(crate) fn spawn(
             })
         };
         let words = Arc::new(Words::new(tell));
-        let (up, line) = tokio::sync::watch::channel(false);
         let service = Service::new(http.clone(), &config.coordinator_url, &config.provider_id);
         let asks = Arc::clone(&allows);
-        let worker = Worker::new(place, service, move || asks(), line);
+        let worker = Worker::new(place, service, move || asks(), the_line.stands());
         let base = config.coordinator_url.trim_end_matches('/');
         let ready = GetReady {
             files,
@@ -655,12 +655,7 @@ pub(crate) fn spawn(
         let door = worker.door();
         // The line stays open until the last call here is over.
         let (end_line, line_ends) = tokio::sync::watch::channel(false);
-        let line = async {
-            if let Some(authorization) = crate::authorization(&config) {
-                let base = config.coordinator_url.clone();
-                iogrid_line::keep_open(base, authorization, door, up, line_ends).await;
-            }
-        };
+        let line = the_line.serves(door, line_ends);
         let worker_ends = ends.clone();
         let work = worker.run(
             |now| {

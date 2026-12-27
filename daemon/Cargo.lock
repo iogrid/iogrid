@@ -1416,6 +1416,7 @@ dependencies = [
  "clap",
  "futures",
  "iogrid-anti-abuse",
+ "iogrid-home-vpn",
  "iogrid-line",
  "iogrid-platform-linux",
  "iogrid-platform-mac",

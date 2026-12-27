@@ -546,6 +546,11 @@ impl EgressGuard {
         self.own_devices.send_replace(yes);
     }
 
+    /// Whether they may, now and later.
+    pub fn own_devices(&self) -> watch::Receiver<bool> {
+        self.own_devices.subscribe()
+    }
+
     /// Whether they may now.
     pub fn lets_own_devices(&self) -> bool {
         *self.own_devices.borrow()
@@ -711,6 +716,24 @@ impl EgressGuard {
     /// The kernel applies an ICMP error to the connection of the packet it
     /// quotes. So that packet must have been one to this sender.
     pub fn check_outgoing(&self, packet: &[u8], tunnel: Range) -> Result<(), &'static str> {
+        self.check_outgoing_for(For::Customers, packet, tunnel)
+    }
+
+    /// The same for one of the owner's own devices.
+    pub fn check_outgoing_own_device(
+        &self,
+        packet: &[u8],
+        tunnel: Range,
+    ) -> Result<(), &'static str> {
+        self.check_outgoing_for(For::OwnDevices, packet, tunnel)
+    }
+
+    fn check_outgoing_for(
+        &self,
+        whose: For,
+        packet: &[u8],
+        tunnel: Range,
+    ) -> Result<(), &'static str> {
         let (sender, destination) = ipv4_addresses(packet).ok_or("not_plain_ipv4")?;
         if !within(sender, tunnel) || sender == tunnel.0 {
             return Err("foreign_sender");
@@ -724,7 +747,8 @@ impl EgressGuard {
         if to_refused_port(packet) {
             return Err("refused_port");
         }
-        self.refusal(destination.into()).map_or(Ok(()), Err)
+        self.refusal_for(whose, destination.into())
+            .map_or(Ok(()), Err)
     }
 
     /// Whether a packet from the network may go into a customer's tunnel: from
@@ -2220,6 +2244,29 @@ mod tests {
         p[12..16].copy_from_slice(&sender.octets());
         p[16..20].copy_from_slice(&destination.octets());
         p
+    }
+
+    #[test]
+    fn packets_of_own_devices_have_a_yes_of_their_own() {
+        let (_, guard) = home();
+        let public = packet("10.66.42.3", "1.1.1.1");
+        for (customers, own) in [(true, false), (false, true), (true, true), (false, false)] {
+            guard.share(customers);
+            guard.let_own_devices(own);
+            assert_eq!(guard.check_outgoing(&public, TUNNEL).is_ok(), customers);
+            assert_eq!(
+                guard.check_outgoing_own_device(&public, TUNNEL).is_ok(),
+                own
+            );
+        }
+        guard.let_own_devices(true);
+        for home in ["192.168.1.1", "10.66.42.4", "127.0.0.1", "169.254.169.254"] {
+            let packet = packet("10.66.42.3", home);
+            assert!(
+                guard.check_outgoing_own_device(&packet, TUNNEL).is_err(),
+                "{home}"
+            );
+        }
     }
 
     #[test]

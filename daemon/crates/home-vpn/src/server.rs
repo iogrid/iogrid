@@ -17,6 +17,7 @@ use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::http::header::{
     HeaderValue, AUTHORIZATION, SEC_WEBSOCKET_PROTOCOL,
 };
+use tokio_tungstenite::tungstenite::http::StatusCode;
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 use tokio_tungstenite::tungstenite::{Error, Message};
 
@@ -25,6 +26,8 @@ const PING: Duration = Duration::from_secs(15);
 const SILENT: Duration = Duration::from_secs(40);
 const CONNECT: Duration = Duration::from_secs(15);
 const LONGEST_WAIT: Duration = Duration::from_secs(30);
+/// While our server has no such way, because it is not switched on there.
+const NOT_THERE: Duration = Duration::from_secs(300);
 /// Bytes that wait for the line to our server. More would only make everything late.
 const MOST_WAIT: usize = 256 << 10;
 /// The most in one message.
@@ -114,16 +117,21 @@ pub async fn keep(
         if line.borrow_mut().take().is_some() {
             let _ = events.send(Event::Lost);
         }
+        let mut not_there = false;
         match ended {
             Ok(()) => tracing::debug!("the line for the VPN has ended"),
-            Err(error) => tracing::debug!(%error, "no line for the VPN"),
+            Err(error) => {
+                not_there = matches!(error.downcast_ref(), Some(Error::Http(r)) if r.status() == StatusCode::NOT_FOUND);
+                tracing::debug!(%error, "no line for the VPN");
+            }
         }
         if began.elapsed() > LONGEST_WAIT {
             wait = Duration::from_millis(500);
         }
         // Not all homes at the same moment after our server was away.
         let part = rand::thread_rng().gen_range(0.5..1.0);
-        tokio::time::sleep(wait.mul_f64(part)).await;
+        let now = if not_there { NOT_THERE } else { wait };
+        tokio::time::sleep(now.mul_f64(part)).await;
         wait = (2 * wait).min(LONGEST_WAIT);
     }
 }
@@ -179,23 +187,23 @@ async fn once(
         let mut ping = tokio::time::interval_at(Instant::now() + PING, PING);
         loop {
             tokio::select! {
-                            message = from.recv() => {
-                                let Some(message) = message else {
-             return Ok::<(), Error>(());
-            };
-                                let length = message.len();
-                                let packets = message.is_binary();
-                                out.send(message).await?;
-                                if packets {
-                                    let was_full = waiting.get() >= MOST_WAIT;
-                                    waiting.set(waiting.get() - length);
-                                    if was_full {
-                                        wake.notify_one();
-                                    }
-                                }
-                            }
-                            _ = ping.tick() => out.send(Message::Ping(Bytes::new())).await?,
+                message = from.recv() => {
+                    let Some(message) = message else {
+                        return Ok::<(), Error>(());
+                    };
+                    let length = message.len();
+                    let packets = message.is_binary();
+                    out.send(message).await?;
+                    if packets {
+                        let was_full = waiting.get() >= MOST_WAIT;
+                        waiting.set(waiting.get() - length);
+                        if was_full {
+                            wake.notify_one();
                         }
+                    }
+                }
+                _ = ping.tick() => out.send(Message::Ping(Bytes::new())).await?,
+            }
         }
     };
     let reads = async {

@@ -95,7 +95,7 @@ pub async fn keep<L, F>(
     L: Fn(Arc<dyn Door>, watch::Receiver<bool>) -> F,
     F: Future<Output = ()> + Send + 'static,
 {
-    let (door, want) = others.map_or((None, None), |o| (Some(o.door), Some(o.want)));
+    let (door, mut want) = others.map_or((None, None), |o| (Some(o.door), Some(o.want)));
     let door = Arc::new(Doors {
         own: OwnDevices::new(guard.clone()),
         others: door,
@@ -125,7 +125,19 @@ pub async fn keep<L, F>(
                 task.abort();
             }
         }
-        tokio::time::sleep(LOOKS_EVERY).await;
+        let others_say = async {
+            let said = match want.as_mut() {
+                Some(want) => want.changed().await.is_ok(),
+                None => false,
+            };
+            if !said {
+                std::future::pending::<()>().await;
+            }
+        };
+        tokio::select! {
+            () = tokio::time::sleep(LOOKS_EVERY) => {}
+            () = others_say => {}
+        }
     }
 }
 

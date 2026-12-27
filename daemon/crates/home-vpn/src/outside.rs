@@ -34,26 +34,18 @@ pub trait Outside: Send + Sync {
     fn datagram(&self, packet: &[u8], to: SocketAddrV4) -> Option<SocketAddr>;
 }
 
-/// Ports over which a mail program hands in its mail: a program that sends mail behind its owner's back would bring
-/// the home onto the block lists. Port 25 and everything inside of the home the guard refuses by itself.
-const HAND_IN_MAIL: [u16; 3] = [465, 587, 2525];
-
-/// The same guard that customers' traffic passes. It is an instance of its own: the owner says yes to their own devices
-/// apart from sharing with others.
+/// The one guard of this computer, with the owner's yes to their own devices. The way through our server asks it the same.
 impl Outside for EgressGuard {
     fn connect(&self, to: SocketAddrV4) -> Dial<'_> {
         Box::pin(async move {
-            if HAND_IN_MAIL.contains(&to.port()) {
-                return Err(io::ErrorKind::PermissionDenied.into());
-            }
-            EgressGuard::connect(self, &to.to_string())
+            self.connect_own_device(&to.to_string())
                 .await
                 .map_err(io::Error::other)
         })
     }
 
     fn datagram(&self, packet: &[u8], to: SocketAddrV4) -> Option<SocketAddr> {
-        self.check_outgoing(packet, (HOME, 30)).ok()?;
+        self.check_outgoing_own_device(packet, (HOME, 30)).ok()?;
         Some(to.into())
     }
 }
@@ -491,6 +483,19 @@ mod tests {
         q.extend(kind.to_be_bytes());
         q.extend([0, 1]);
         q
+    }
+
+    /// The yes to customers is none to one's own devices, and the other way round.
+    #[tokio::test]
+    async fn the_owners_yes_to_own_devices_counts() {
+        let guard = EgressGuard::new("http://127.0.0.1:1", None);
+        let to: SocketAddrV4 = "192.0.2.1:443".parse().unwrap();
+        for own in [false, true] {
+            guard.share(!own);
+            guard.let_own_devices(own);
+            let why = Outside::connect(&guard, to).await.unwrap_err().to_string();
+            assert_eq!(why.contains("not_for_own_devices"), !own, "{why}");
+        }
     }
 
     #[test]
