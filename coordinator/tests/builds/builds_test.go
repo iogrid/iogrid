@@ -104,6 +104,7 @@ var parts = [][]struct {
 		{"ProgramThatNobodyCanRun", programNobodyCanRun},
 		{"ProgramAllTheWay", wholeWay},
 		{"AIAllTheWay", wholeWayAI},
+		{"ProgramsOfAnAccountThatGoes", programsOfAnAccountThatGoes}, // the last: the foreign workspace is closed then
 	},
 }
 

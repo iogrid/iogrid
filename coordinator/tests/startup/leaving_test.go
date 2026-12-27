@@ -164,6 +164,16 @@ func TestAnAccountIsGoneForGood(t *testing.T) {
 		t.Fatalf("the status page: %d %s", status, answer)
 	}
 
+	// A program of theirs that is over. Here programs are switched off, as after a way back, and it goes all the same.
+	p.runs["build-gateway"].query(t, `INSERT INTO programs (id, workspace_id, user_id, key_name, spec, port, state, ended_at)
+		VALUES ('mark-of-a-program', $1, $1, 'k', '{}', 0, 'stopped', now())`, somebody)
+	p.runs["build-gateway"].query(t, `INSERT INTO program_runs (id, program_id, copy, state, settled, ended_at) VALUES ('mark-of-a-program run', 'mark-of-a-program', 1, 'stopped', true, now())`)
+	p.runs["build-gateway"].query(t, `INSERT INTO program_logs (run_id, begins, text) VALUES ('mark-of-a-program run', 0, 'it says')`)
+	// What their computer has said about itself, and where it was.
+	p.runs["providers-svc"].query(t, `INSERT INTO ai_computers (provider_id, version, said_at, report) VALUES ($1, '1', now(), '{"missing": ["mark-of-a-computer"]}')`, somebody)
+	p.runs["workloads-svc"].query(t, `INSERT INTO build_macs (provider_id, last_poll_at, address) VALUES ($1, now(), 'mark-of-a-home')
+		ON CONFLICT (provider_id) DO UPDATE SET address = EXCLUDED.address`, somebody)
+
 	// The owner asks, changes their mind, and asks again.
 	p.as(t, somebody, "POST", "/api/v1/me/leaving", `{"gives_up":"0"}`, 201)
 	p.as(t, somebody, "DELETE", "/api/v1/me/leaving", "", 204)
@@ -171,7 +181,7 @@ func TestAnAccountIsGoneForGood(t *testing.T) {
 	if !p.opens(t, own) {
 		t.Fatal("nothing changes for seven days")
 	}
-	marks := []string{mailOf(somebody), "mark-of-a-workspace", "mark-of-a-computer", "mark-of-a-key"}
+	marks := []string{mailOf(somebody), "mark-of-a-workspace", "mark-of-a-computer", "mark-of-a-key", "mark-of-a-program", "mark-of-a-home"}
 	for _, mark := range marks {
 		if len(p.traces(t, mark)) == 0 {
 			t.Fatalf("%s stands nowhere, so this proves nothing", mark)

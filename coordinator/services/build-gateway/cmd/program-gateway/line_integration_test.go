@@ -626,6 +626,13 @@ func TestBothEndsOfALine(t *testing.T) {
 	second.hasEnded(t)
 	h.want("after the program has ended", mine, program, http.StatusServiceUnavailable, "computer_gone")
 
+	// The owner of the workspace deletes the account. Its key is a setting here, and there still. This pod runs
+	// without build-gateway, and has made the table itself.
+	h.exec(`INSERT INTO build_gateway_closed_workspaces (workspace_id, closed_at) VALUES ($1, now())`, mySpace)
+	t.Cleanup(func() { h.exec(`DELETE FROM build_gateway_closed_workspaces WHERE workspace_id = $1`, mySpace) })
+	h.want("a key of a closed workspace", mine, program, http.StatusUnauthorized, "invalid_api_key")
+	h.want("the key of an open one", his, program, http.StatusNotFound, "not_found")
+
 	_ = pod.cmd.Process.Signal(syscall.SIGTERM)
 	pod.hasEnded(t)
 	for _, not := range []string{secretBit, mine, his, token, h.credential, "DATA RACE"} {
