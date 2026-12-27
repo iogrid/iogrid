@@ -6,6 +6,7 @@
 use std::time::Duration;
 
 use iogrid_transport::identity::IdentityBundle;
+use iogrid_workload_ios::RunnerChoice;
 
 use crate::{DaemonConfig, DaemonStateView};
 
@@ -46,6 +47,18 @@ pub fn is_paired(cfg: &DaemonConfig) -> bool {
     !cfg.provider_id.trim().is_empty() && IdentityBundle::load(&cfg.state_dir).is_ok()
 }
 
+/// What the line about builds speaks of. The installer looks for these words. `small`: this Mac
+/// has the memory for Android phones alone.
+fn what_runs(runner: RunnerChoice, android: bool, small: bool) -> &'static str {
+    match runner {
+        // The owner's own apps, without a virtual machine: the memory is no limit there.
+        RunnerChoice::Native => "iOS builds",
+        _ if small => "Android phones",
+        RunnerChoice::Off if android => "Android builds",
+        _ => "iOS builds",
+    }
+}
+
 /// What a person reads after `iogridd status`, and the exit code.
 pub async fn report(cfg: &DaemonConfig) -> (String, i32) {
     let health = check(cfg).await;
@@ -71,17 +84,8 @@ pub async fn report(cfg: &DaemonConfig) -> (String, i32) {
                           switch that on, run the install command with IOGRID_VPN=1";
             }
             if !view.ios_builds.is_empty() {
-                use iogrid_workload_ios::RunnerChoice;
-                let only_android = cfg.android_builds && cfg.ios_runner == RunnerChoice::Off;
-                let own = cfg.ios_runner == RunnerChoice::Native;
-                // The installer looks for the words before the colon.
-                let what = if !own && cfg.ios_settings().is_for_phones_only() {
-                    "Android phones"
-                } else if only_android {
-                    "Android builds"
-                } else {
-                    "iOS builds"
-                };
+                let small = cfg.ios_settings().is_for_phones_only();
+                let what = what_runs(cfg.ios_runner, cfg.android_builds, small);
                 words += &format!("\n{what}: {}", view.ios_builds);
             }
             if let Some(key) = iogrid_workload_ios::key_in_use(&cfg.state_dir) {
@@ -284,6 +288,24 @@ mod tests {
         let (words, _) = report(&cfg).await;
         let line = format!("\nkey under the results of builds: {key}");
         assert!(words.ends_with(&line), "{words}");
+    }
+
+    #[test]
+    fn a_small_mac_speaks_of_phones_unless_it_builds_for_its_owner() {
+        use RunnerChoice::{Native, Off, Tart};
+        for (runner, android, small, what) in [
+            (Tart, true, true, "Android phones"),
+            (Tart, false, true, "Android phones"),
+            (Off, true, true, "Android phones"),
+            (Native, false, true, "iOS builds"),
+            (Native, true, true, "iOS builds"),
+            (Tart, true, false, "iOS builds"),
+            (Off, true, false, "Android builds"),
+            (Native, false, false, "iOS builds"),
+        ] {
+            let case = format!("{runner:?}, Android {android}, small {small}");
+            assert_eq!(what_runs(runner, android, small), what, "{case}");
+        }
     }
 
     #[tokio::test]
