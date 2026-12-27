@@ -88,7 +88,11 @@ func (p *phoneTool) writes(ctx context.Context, l *phoneLine, text string, clear
 			return "", nil, err
 		}
 	}
-	return done, func(after *screen) (string, error) { return arrived(text, before, after, l.pass.Phone) }, l.types(ctx, text)
+	types := l.types
+	if before.field() == nil {
+		types = l.keys
+	}
+	return done, func(after *screen) (string, error) { return arrived(text, before, after, l.pass.Phone) }, types(ctx, text)
 }
 
 func noClear() error {
@@ -138,7 +142,12 @@ func arrived(text string, before, after *screen, phone string) (string, error) {
 	case after.failed("texts"):
 		return fmt.Sprintf("sent %d characters. The app did not say this time whether they are there: look at the screen", n), nil
 	case is == nil:
-		return fmt.Sprintf("sent %d characters. No field with a cursor says whether they are there: look at the screen", n), nil
+		said := fmt.Sprintf("sent %d characters. No field with a cursor says whether they are there: look at the screen", n)
+		if i := strings.IndexFunc(text, func(r rune) bool { return !hasKey(r) }); i >= 0 {
+			r, _ := utf8.DecodeRuneInString(text[i:])
+			said += fmt.Sprintf(". Android has no key for %q and pastes it, and an app without a text field may not take that", r)
+		}
+		return said, nil
 	case is.Secret:
 		return fmt.Sprintf("typed %d characters. It is a field for a password, which never says what is in it", n), nil
 	case was != nil && !is.same(was):

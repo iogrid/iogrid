@@ -272,6 +272,9 @@ func (d *device) lives(ctx context.Context, address, phoneKey string) (err error
 		if d.whole != nil && d.whole.has == nil {
 			if d.stay != nil {
 				d.whole.begins(d.stay.data.Shows, d.stay.data.Apps)
+				if err := d.stay.Came(ctx, d.whole.refused()); err != nil {
+					return err
+				}
 			} else {
 				d.whole.begins("", nil)
 			}

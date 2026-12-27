@@ -120,7 +120,7 @@ PUBLISHED = {
         "/v1/phones", "/v1/phones/apps", *(f"/v1/phones/{{link}}{m}" for m in ("", "/apps", "/open", "/pause")),
         "/v1/phones/apps/{link}", # an app from somebody's own device, with a permit for this one file (ADR 0008)
         # the data of a phone, for the machine of one opening and with its key
-        *(f"/v1/phones/{{link}}/openings/{{number}}/{m}" for m in ("begin", "data", "done")),
+        *(f"/v1/phones/{{link}}/openings/{{number}}/{m}" for m in ("begin", "data", "apps", "done")),
     ],
     (BUILD, "demo-gateway"): ["/v1/demos/{id}/view", "/v1/demos/{id}/device"],
 }

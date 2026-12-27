@@ -234,6 +234,7 @@ func (r *robot) brings(ctx context.Context) error {
 		}
 	}
 	r.all = true
+	r.kept.came(ctx)
 	if err := r.phone.Icons(ctx, icons); ctx.Err() != nil {
 		return ctx.Err()
 	} else if err != nil { // they are in the list of all apps

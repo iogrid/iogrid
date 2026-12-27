@@ -393,6 +393,10 @@ func TestPhone_FromTheFirstCallToTheLast(t *testing.T) {
 	is("a text that nobody sees", `{"t":"text","text":"secret word"}`)
 	k.does(0, "typed 2 characters", "type", aPhone, "--", "-5")
 	is("a text with a dash", `{"t":"text","text":"-5"}`)
+	k.does(0, "typed 6 characters", "type", "--look", "-", "--", aPhone, "-rf /x")
+	is("a text with a dash and an option before it", `{"t":"text","text":"-rf /x"}`)
+	k.does(2, `there is no option "-rf /x" here. What begins with a dash and is none goes behind --, as in: iogrid phone type PHONE -- "-5"`, "type", aPhone, "-rf /x")
+	is("a dash without the two others")
 	k.does(0, "pressed back", "key", aPhone, "back")
 	k.does(0, "pressed enter", "key", aPhone, "enter")
 	is("keys", `{"name":"back","t":"button"}`, `{"key":"enter","t":"key"}`)
@@ -410,7 +414,7 @@ func TestPhone_FromTheFirstCallToTheLast(t *testing.T) {
 	}
 
 	k.key = theKey
-	k.does(0, "from its next opening on", "bring", aPhone, second)
+	k.does(0, "gets the app at its next opening", "bring", aPhone, second)
 	all = k.does(0, `"Test phone" is paused`, "pause", "test phone")
 	for _, one := range []string{"cost nothing from now on", "Its apps and their files stay", "Open apps are closed", "had not saved itself is gone", "begins at the Home screen"} {
 		if !strings.Contains(all, one) {
@@ -581,6 +585,59 @@ func TestPhone_TypesIntoAField(t *testing.T) {
 	k.does(0, "typed 5 characters\n", "type", aPhone, "hello")
 }
 
+// A terminal takes keys, but it is no text field: it throws away what Android pastes, and Android pastes a long text and a letter without a key.
+func TestPhone_TypesIntoATerminal(t *testing.T) {
+	c, k := newCloud(t)
+	k.does(0, "", "open", aPhone)
+	c.set(func() {
+		c.texts = nil
+		c.about2 = map[string]any{"cursor": true, "keyboard": thing{X: 0.5, Y: 0.8, W: 1, H: 0.4}}
+	})
+	got := func() (pieces []string) {
+		for _, one := range c.touched() {
+			var m struct{ Text string }
+			if err := json.Unmarshal([]byte(one), &m); err != nil {
+				t.Fatal(err)
+			}
+			pieces = append(pieces, m.Text)
+		}
+		return pieces
+	}
+	c.touched()
+	long := strings.Repeat("echo 'one more' >> a\n", 20) // 420 letters
+	if all := k.does(0, "sent 420 characters. No field with a cursor says", "type", aPhone, long); strings.Contains(all, "pastes") {
+		t.Errorf("it says\n%s", all)
+	}
+	if is := got(); len(is) != 3 || len(is[0]) != byKeys || len(is[1]) != byKeys || strings.Join(is, "") != long {
+		t.Errorf("the phone got %q", is)
+	}
+	k.does(0, "Android has no key for 'ä' and pastes it, and an app without a text field may not take that", "type", aPhone, "ls Gerät/ö")
+	if is := got(); !slices.Equal(is, []string{"ls Ger", "ä", "t/", "ö"}) {
+		t.Errorf("the phone got %q", is)
+	}
+	// The phone is lost in the middle: how much of it is there is said.
+	asked := 0
+	c.set(func() {
+		c.still = func(_ map[string]any, conn *websocket.Conn) bool {
+			if asked++; asked < 3 { // the first question is whether something has the cursor
+				return false
+			}
+			_ = conn.CloseNow()
+			return true
+		}
+	})
+	k.does(125, "400 of 420 characters were typed, and the last of them perhaps not: the line to the phone has ended", "type", aPhone, long)
+	got()
+	c.set(func() {
+		c.still = nil
+		c.texts, c.about2 = []thing{{Kind: "field", Focus: true}}, nil
+	})
+	k.does(0, "", "type", aPhone, long[:300]) // a field takes it at once
+	if is := got(); len(is) != 1 {
+		t.Errorf("the phone got %q", is)
+	}
+}
+
 // What lies over other things, and what is open: a program sees it only when it is said.
 func TestPhone_KeyboardAndWhatIsCovered(t *testing.T) {
 	c, k := newCloud(t)
@@ -685,7 +742,7 @@ func TestPhone_SaysThatAnOlderBuildRuns(t *testing.T) {
 	is(phone(`,"waits":true,"at":"2026-12-27T13:05:12+04:00","runs":{"build_id":"b-1","artifact":"app.apk","at":"2026-12-27T08:43:00Z"}`))
 	const line = `Shop is on the open phone as an older build, app.apk of 2026-12-27 08:43:00 UTC. The newer one, app.apk of 2026-12-27 09:05:12 UTC, waits: ` +
 		`"iogrid phone pause ` + aPhone + `", then "iogrid phone open ` + aPhone + `" gets it` + "\n"
-	k.does(0, "from its next opening on\n"+line, "bring", aPhone, app)
+	k.does(0, "says it when the phone does not take it\n"+line, "bring", aPhone, app)
 	k.does(0, "started org.example.shop. "+line, "start", aPhone, "org.example.shop")
 	k.does(0, "started Shop (org.example.shop). "+line, "start", aPhone, "shop", "--look", "-")
 	k.does(0, "apps: Shop (org.example.shop, a newer build waits), Notes (org.example.notes)\n    "+line, "list")
@@ -716,11 +773,48 @@ func TestPhone_SaysThatAnOlderBuildRuns(t *testing.T) {
 	k.does(0, "started org.example.shop. Shop is on the open phone as an older build. The newer one, app.apk, waits: ", "start", aPhone, "org.example.shop")
 	// Nobody says it: the app is open all the same.
 	k.key = "iog_wrong"
-	k.does(0, "started org.example.shop; the service did not say whether a newer build of an app waits\n", "start", aPhone, "org.example.shop")
+	k.does(0, "started org.example.shop; the service did not say whether a newer build of an app waits, or one did not get onto the phone\n", "start", aPhone, "org.example.shop")
 	k.does(0, "the service did not say whether a newer build", "look", aPhone)
 	k.key = ""
 	k.does(0, "started org.example.shop; without IOGRID_API_KEY nobody can say here", "start", aPhone, "org.example.shop")
 	k.does(0, "without IOGRID_API_KEY nobody can say here", "look", aPhone)
+}
+
+// An app that the phone has not taken is no app of it, and whoever has sent it hears why.
+func TestPhone_SaysThatAnAppIsNotThere(t *testing.T) {
+	c, k := newCloud(t)
+	k.does(0, "", "open", aPhone)
+	is := func(state, more string) {
+		c.set(func() {
+			c.phones = `[{"id":"` + aPhone + `","name":"Test phone","platform":"android","state":"` + state + `","apps":[{"app":"Shop","app_id":"org.example.shop"},` +
+				`{"app":"Notes","app_id":"org.example.notes","not_installed":true` + more + `}]}]`
+			c.answer = func(m map[string]any) string {
+				if m["app"] == "org.example.notes" {
+					return "not_there"
+				}
+				return "opened"
+			}
+		})
+	}
+	is("paused", `,"why":"this app needs a newer Android\nINSTALL_FAILED_OLDER_SDK"`)
+	const line = `Notes did not get onto the phone: "this app needs a newer Android INSTALL_FAILED_OLDER_SDK"`
+	k.does(0, "does it at once\n"+line+"\n", "open", aPhone)
+	is("running", `,"why":"this app needs a newer Android\nINSTALL_FAILED_OLDER_SDK"`)
+	k.does(0, "does it at once\n"+line+"\n", "open", aPhone)
+	k.does(0, line+"\n", "open", aPhone, "--look", "-")
+	k.does(0, "apps: Shop (org.example.shop), Notes (org.example.notes, did not get onto the phone)\n    "+line+"\n", "list")
+	k.does(0, line+"\n", "look", aPhone)
+	for _, app := range []string{"org.example.notes", "notes"} {
+		k.does(7, line+`. So there is nothing to open. Bring another build of it ("iogrid phone bring `+aPhone+` FILE")`, "start", aPhone, app)
+	}
+	k.does(0, "started org.example.shop\n", "start", aPhone, "org.example.shop")
+	is("running", "") // a service or a phone from before says no reason
+	k.does(0, "Notes did not get onto the phone\n", "look", aPhone)
+	k.does(7, "Notes did not get onto the phone. So there is nothing to open", "start", aPhone, "Notes")
+
+	m := k.client()
+	m.does(true, "Notes did not get onto the phone\n", "phone_look", `{"phone":"Test phone"}`)
+	m.does(false, `Bring another build of it ("phone_bring `+aPhone+` FILE")`, "phone_start", `{"phone":"Test phone","app":"Notes"}`)
 }
 
 // The words for a state are the same in every command, and a price is one that somebody can add up.

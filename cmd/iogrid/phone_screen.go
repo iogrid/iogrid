@@ -108,7 +108,7 @@ func (p *phoneTool) looks(ctx context.Context, l *phoneLine, out string) error {
 	if phone, err := asked(); err != nil {
 		fmt.Fprintln(p.out, p.unknown())
 	} else {
-		for _, line := range phone.older() {
+		for _, line := range phone.notes() {
 			fmt.Fprintln(p.out, line)
 		}
 	}

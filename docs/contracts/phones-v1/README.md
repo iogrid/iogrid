@@ -19,7 +19,7 @@ Beside what demo-v1 says, only for a phone whose data is kept:
 One without the other is a fault of the order: the program ends before it starts a phone.
 The app comes with every order, as before (`DEMO_APP`), also when the data has it already. A phone without any app is saved and comes back like every other one.
 
-## The four calls
+## The five calls
 
 Each is `PHONE_DATA_URL` and what stands here, with `Authorization: Bearer <key>`. Answers and errors are JSON, but for the data itself.
 
@@ -37,7 +37,7 @@ letters, and shows `PHONE_KEY` with it, once:
 ```
 
 - **`data` is `null`: nothing was ever saved.** The phone starts empty. Only then: whatever else goes wrong with the data, no phone starts.
-- From here on the other three calls take the program's own key only. It stays in the memory of the program: in no file, no environment and on no
+- From here on the other calls take the program's own key only. It stays in the memory of the program: in no file, no environment and on no
   command line, for an app in the phone may be able to read those. So `begin` comes **before any program runs that is not ours**.
 - The answer was lost: the same call with the same sum gives the same answer. With another sum: `409 key_spent`.
 - `save_every_seconds`: how often to save while somebody uses the phone. `0`: only at the end.
@@ -64,7 +64,16 @@ this opening has saved.
 it cannot be read. The service never looks into a package: what is in it, and how it is protected against a broken one, is up to the
 program (`demo-device/internal/keep`).
 
-### 4. `POST /done`: the phone has saved
+### 4. `POST /apps`: the apps are on the phone, or not
+
+Only from a phone with several apps (demo-v1, `DEMO_APPS`), once, when it has tried to install all of them and before its owner gets it. It says which of them the phone
+did not take, by the package or `CFBundleIdentifier`, each with the reason in one line, up to 400 characters: what our program says about it, and the system's own words where there are some.
+`{"not_installed":{"org.example.notes":"this app needs a newer Android than 14 (its minSdk is above 34) (INSTALL_FAILED_OLDER_SDK)"}}` gives `204`, and `{"not_installed":{}}` says that all of them are there.
+
+So whoever opens the phone hears it at once. An app that was not in the list of this opening, or of which there is another build in it by now, changes nothing. The same again: `204`.
+The program waits for the answer 3 seconds at most and goes on without it: a service from before has no such call (`404`), and hears of these apps with `done`, without a reason.
+
+### 5. `POST /done`: the phone has saved
 
 `{"last_save":3}` gives `204`. It says: the phone is off, the last save that counts is this one, and nothing more comes. **The service takes the machine
 away at once and the owner can open the phone again,** so it is the last thing that the program does before it ends with 0. `last_save` is 0
@@ -86,7 +95,7 @@ A phone with several apps (demo-v1, `DEMO_APPS`) says here what happened to one 
 | | |
 |---|---|
 | `removed` | its owner has removed it on the phone itself. The service takes it out of the list, unless he has put another build of it there meanwhile. That may be the last one: the phone stays, without any app |
-| `not_installed` | it did not get onto the phone in this opening. What was saved of it is carried along, and the card of the phone says so. The reason stands in the log of the order |
+| `not_installed` | it did not get onto the phone in this opening. What was saved of it is carried along, and the card of the phone says so. The reason came with `apps` |
 
 Another word, or an app that was not in the list of this opening, changes nothing.
 

@@ -134,6 +134,21 @@ func phoneOfAProgram(t *testing.T, w *world) {
 	}
 	a.does(0, "tap", id[1], "--text", "Shop")
 	a.says(a.does(0, "look", id[1]), `"Part tapped"`) // where it was
+
+	// An app that the phone does not take: nobody knows it before the phone, and then each command says it, and why.
+	if out, err := exec.Command(filepath.Join(w.bin, "make-apk"), a.folder, "Notes", "com.example.notes.broken", "1.0.0", "0").CombinedOutput(); err != nil { // see whole.go of the made-up device
+		t.Fatalf("make-apk: %v\n%s", err, out)
+	}
+	a.says(a.does(0, "bring", id[1], "unsigned.apk"), "gets the app at its next opening")
+	a.does(0, "pause", id[1])
+	const refused = `Notes did not get onto the phone: "Android cannot read this APK (INSTALL_PARSE_FAILED: it is broken)"`
+	for _, command := range [][]string{{"open", id[1], "--idle", "1h"}, {"look", id[1]}, {"list"}} {
+		a.says(a.does(0, command...), refused)
+	}
+	for _, app := range []string{"notes", "com.example.notes.broken"} {
+		a.says(a.does(7, "start", id[1], app), refused)
+	}
+	a.does(0, "start", id[1], "shop")
 	w.asOwner(t, "POST", "/"+id[1]+"/pause", "", 204, nil)
 	a.says(a.does(4, "look", id[1]), "paused")
 	eventually(t, "all to be saved", func() bool {

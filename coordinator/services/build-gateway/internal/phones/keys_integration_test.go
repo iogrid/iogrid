@@ -209,6 +209,77 @@ func TestKeys_WhatItHasCostToday(t *testing.T) {
 	}
 }
 
+// An app that the phone does not take is told as soon as the phone knows it, with the reason, and not only when it is paused.
+func TestKeys_AnAppThatThePhoneDoesNotTake(t *testing.T) {
+	e := newEnv(t)
+	_, first, _, _ := e.programs()
+	e.credit.Grant(ours, 100*credittest.Price)
+	p := first.make(`{"platform":"android"}`)
+	e.added(p, "books.apk", apkOf("Books", "1"))
+	base := e.serve(e.pod())
+	m := e.opened(p, base, Choice{})
+	listed := func(what string) demos.OwnedApp {
+		t.Helper()
+		var answer struct{ Phones []Phone }
+		if err := json.Unmarshal([]byte(first.call("GET", "/v1/phones", "").must(t, "the list", 200, "").body), &answer); err != nil || len(answer.Phones) != 1 || len(answer.Phones[0].Apps) == 0 {
+			t.Fatalf("%s: %v %+v", what, err, answer)
+		}
+		return answer.Phones[0].Apps[0]
+	}
+	const reason = "Android does not take this app (INSTALL_FAILED_INVALID_APK: code is missing)"
+	says := func(key, more string) reply {
+		return m.post("/apps", key, `{"not_installed":{"com.example.books":"`+reason+more+`","com.example.other":"nobody has sent it"}}`)
+	}
+	says(m.key, "").must(t, "with the key of the order", 401, "bad_key")
+	says(p.ID, "").must(t, "with no key of ours", 401, "bad_key")
+	m.post("/apps", m.own, `[]`).must(t, "no list", 400, "invalid_body")
+	if a := listed("before"); a.NotInstalled || a.Why != "" {
+		t.Errorf("before: %+v", a)
+	}
+	says(m.own, `\n`+strings.Repeat("x", 1000)).must(t, "the word", 204, "")
+	if a := listed("a long one"); !a.NotInstalled || !strings.HasPrefix(a.Why, reason+" xx") || len([]rune(a.Why)) > 400 {
+		t.Errorf("a long reason: %+v", a)
+	}
+	says(m.own, "").must(t, "the word", 204, "")
+	if a := listed("open"); !a.NotInstalled || a.Why != reason || a.Waits {
+		t.Errorf("open: %+v", a)
+	}
+	// Its next build waits, and no older one of it runs. The word about the one before does not touch it.
+	next := func(what string, now demos.OwnedApp) {
+		t.Helper()
+		if now.NotInstalled || now.Why != "" || !now.Waits || now.Runs != nil {
+			t.Errorf("%s: %+v", what, now)
+		}
+	}
+	next("the next build", e.added(p, "books.apk", apkOf("Books", "2")).Apps[0])
+	says(m.own, "").must(t, "once more", 204, "")
+	next("after another word", listed("another word"))
+	m.save(1, "his notes").must(t, "save", 200, "")
+	first.call("POST", "/v1/phones/"+p.ID+"/pause", "").must(t, "pause", 204, "")
+	m.post("/done", m.own, `{"last_save":1,"apps":{"com.example.books":"not_installed"}}`).must(t, "done", 204, "")
+	m.gone()
+	says(m.own, "").must(t, "after the end", 401, "bad_key")
+	if a := listed("paused"); a.NotInstalled || a.Waits {
+		t.Errorf("paused: %+v", a)
+	}
+
+	// This one is refused as well, and with the end its reason stays. When the phone has taken it there is none.
+	m = e.opened(p, base, Choice{})
+	says(m.own, "").must(t, "the word", 204, "")
+	m.save(1, "his notes").must(t, "save", 200, "")
+	first.call("POST", "/v1/phones/"+p.ID+"/pause", "").must(t, "pause", 204, "")
+	m.post("/done", m.own, `{"last_save":1,"apps":{"com.example.books":"not_installed"}}`).must(t, "done", 204, "")
+	m.gone()
+	if a := listed("paused"); !a.NotInstalled || a.Why != reason {
+		t.Errorf("paused after it was refused: %+v", a)
+	}
+	m = e.opened(p, base, Choice{})
+	m.post("/apps", m.own, `{"not_installed":{}}`).must(t, "all are there", 204, "")
+	if a := listed("open again"); a.NotInstalled || a.Why != "" {
+		t.Errorf("it is there now: %+v", a)
+	}
+}
+
 // The open phone goes on with the build that it was opened with. Whoever has sent a newer one reads which of them runs, and since when both are
 // there, for their files have the same name.
 func TestKeys_AnOlderBuildRuns(t *testing.T) {

@@ -61,6 +61,9 @@ After each touch the tool waits until the screen is quiet, so no `sleep` is need
 space at the beginning, and on the Home screen the first letter opens the search. The tool shows the fields that are there. After typing it compares what the field reads:
 `typed 14 characters` means that all of them are in it. When the field has made something else of them, as spaces in the number of a card, it says what it reads now.
 An iPhone does not say what is in a field: look at the picture.
+An app that takes keys without a text field, such as a terminal, does not say either what has arrived: type with `--anyway` and look at the screen.
+Letters for which an American keyboard has no key, such as `ä`, may be missing there, and the tool says so.
+A text that begins with a dash goes behind two dashes: `type PHONE -- "-5"`.
 
 ## All commands
 
@@ -90,6 +93,9 @@ is in the field · 125 ioGrid could not do its part · 130 cancelled. With each 
   and the next opening begins at the Home screen. So let your agent save in the app before it pauses.
 - **An older build can run.** `bring` does not change an open phone. Until you pause it and open it again, `start`, `look`, `list` and `open` say which build
   runs and which one waits, with the name of the file and the time when you sent it.
+- **An app can be refused.** What its file shows is refused when you bring it: no code for `arm64-v8a`, made for a newer Android, no code at all, no icon that opens it.
+  An app that nobody has signed is fine: the phone signs it. The rest only the phone knows, such as another signature than the build before, or a lower version. Then `open`, `look`
+  and `list` say so, with Android's own reason, and `start` ends with 7. Bring a repaired build; the data of the app stays.
 - **It pauses by itself** when no command has come for 10 minutes. `--idle` sets 1 minute to 2 hours.
   That stays so when a person looks at it on the website; the time begins again when that page is closed.
   Pause it yourself when you are done: until then each minute is charged, at the [price of every phone](./show-an-app-in-the-browser.md#a-phone-of-your-own-without-a-link).

@@ -219,7 +219,7 @@ func TestMCP_FromTheFirstCallToTheLast(t *testing.T) {
 			t.Errorf("%s %s: the phone got %s", one.tool, one.arguments, got)
 		}
 	}
-	m.does(true, "from its next opening on", "phone_bring", `{"phone":"Test phone","file":`+string(app)+`}`)
+	m.does(true, "gets the app at its next opening", "phone_bring", `{"phone":"Test phone","file":`+string(app)+`}`)
 	c.set(func() {
 		c.phones = strings.Replace(c.phones, `"org.example.shop"`, `"org.example.shop","artifact":"two.apk","waits":true,"runs":{"artifact":"one.apk"}`, 1)
 	})

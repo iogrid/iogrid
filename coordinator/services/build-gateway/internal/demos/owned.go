@@ -262,6 +262,7 @@ type Machine struct {
 	// Saves: it has the data, so its order goes on after the end of the visit until it says that all is saved.
 	Saves bool
 
+	demo string
 	link string
 	apps []listedApp // of the phone of its owner, nil for one that is locked to its app
 }
@@ -269,7 +270,7 @@ type Machine struct {
 // WithMachine does f with the machine of a demo while nobody else changes the two, and keeps what f has made of Saves.
 func (s *Service) WithMachine(ctx context.Context, demo string, f func(pgx.Tx, *Machine) error) error {
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		var m Machine
+		m := Machine{demo: demo}
 		err := tx.QueryRow(ctx, `
 SELECT data_key_sha256, status = 'ended', saves, link_id, apps FROM build_gateway_demos WHERE id = $1 FOR UPDATE`, demo).Scan(&m.Key, &m.Ended, &m.Saves, &m.link, &m.apps)
 		if errors.Is(err, pgx.ErrNoRows) {

@@ -10,6 +10,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/archive"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/builds"
 )
 
@@ -41,6 +42,8 @@ type OwnedApp struct {
 	// NotInstalled: it did not get onto the phone at the last opening, or its file is not there any more. What was saved of it
 	// is still there.
 	NotInstalled bool `json:"not_installed,omitempty"`
+	// Why it is not installed, in the words of the phone. Not there: nobody has said it.
+	Why string `json:"why,omitempty"`
 }
 
 // OlderBuild is a build of an app that is on an open phone, while a newer one waits for the next opening.
@@ -68,9 +71,9 @@ var (
 const mostApps = 20
 
 const ownedApps = `
-SELECT link_id, id, app, build_id, artifact, bytes, added_at, app_id, not_installed FROM build_gateway_demo_link_apps WHERE link_id = ANY($1) AND build_id <> ''
+SELECT link_id, id, app, build_id, artifact, bytes, added_at, app_id, not_installed, why FROM build_gateway_demo_link_apps WHERE link_id = ANY($1) AND build_id <> ''
 UNION ALL
-SELECT id, id, app, build_id, artifact, 0, created_at, '', FALSE FROM build_gateway_demo_links l
+SELECT id, id, app, build_id, artifact, 0, created_at, '', FALSE, '' FROM build_gateway_demo_links l
  WHERE id = ANY($1) AND owned AND build_id <> '' AND NOT EXISTS (SELECT FROM build_gateway_demo_link_apps a WHERE a.link_id = l.id)
  ORDER BY 7, 2`
 
@@ -90,7 +93,7 @@ func appsOf(ctx context.Context, q Reader, links ...string) (map[string][]OwnedA
 	all := map[string][]OwnedApp{}
 	var link string
 	var a OwnedApp
-	_, err = pgx.ForEachRow(rows, []any{&link, &a.ID, &a.App, &a.BuildID, &a.Artifact, &a.Bytes, &a.AddedAt, &a.AppID, &a.NotInstalled}, func() error {
+	_, err = pgx.ForEachRow(rows, []any{&link, &a.ID, &a.App, &a.BuildID, &a.Artifact, &a.Bytes, &a.AddedAt, &a.AppID, &a.NotInstalled, &a.Why}, func() error {
 		all[link] = append(all[link], a)
 		return nil
 	})
@@ -100,7 +103,7 @@ func appsOf(ctx context.Context, q Reader, links ...string) (map[string][]OwnedA
 func insertApp(ctx context.Context, tx pgx.Tx, link string, a OwnedApp) error {
 	_, err := tx.Exec(ctx, `
 INSERT INTO build_gateway_demo_link_apps (id, link_id, build_id, artifact, app, app_id, bytes) VALUES ($1, $2, $3, $4, $5, $6, $7)
-ON CONFLICT (id) DO UPDATE SET build_id = excluded.build_id, artifact = excluded.artifact, app = excluded.app, app_id = excluded.app_id, bytes = excluded.bytes, not_installed = FALSE`,
+ON CONFLICT (id) DO UPDATE SET build_id = excluded.build_id, artifact = excluded.artifact, app = excluded.app, app_id = excluded.app_id, bytes = excluded.bytes, not_installed = FALSE, why = ''`,
 		a.ID, link, a.BuildID, a.Artifact, a.App, a.AppID, a.Bytes)
 	return err
 }
@@ -315,6 +318,8 @@ type listedApp struct {
 	Artifact string `json:"artifact"`
 	App      string `json:"app"`
 	AppID    string `json:"app_id"`
+	// Refused: the phone has it in its order, but did not take it.
+	Refused bool `json:"refused,omitempty"`
 }
 
 func (l listedApp) is(a OwnedApp) bool {
@@ -358,7 +363,7 @@ func (d Stand) Waits(a OwnedApp) bool {
 // Runs is the build of an app that waits which the open phone has, if it has one. An app that was taken off and sent again is the same one.
 func (d Stand) Runs(a OwnedApp) *OlderBuild {
 	i := slices.IndexFunc(d.apps, func(l listedApp) bool { return l.ID == a.ID || l.AppID != "" && l.AppID == a.AppID })
-	if i < 0 {
+	if i < 0 || d.apps[i].Refused {
 		return nil
 	}
 	return &OlderBuild{BuildID: d.apps[i].Build, Artifact: d.apps[i].Artifact}
@@ -369,6 +374,37 @@ const (
 	appRemoved      = "removed"       // its owner has removed it on the phone itself
 	appNotInstalled = "not_installed" // it did not get onto the phone
 )
+
+// longestWhy is how much of the reason we keep.
+const longestWhy = 400
+
+// AppsCame takes the word of the machine about the apps of its order as soon as they are on the phone, inside of WithMachine: refused has those that the
+// phone did not take, by what they call themselves, with the reason. For an app that its owner has sent anew meanwhile it says nothing.
+func (s *Service) AppsCame(ctx context.Context, tx pgx.Tx, m *Machine, refused map[string]string, also Also) error {
+	if len(m.apps) == 0 {
+		return nil
+	}
+	list := slices.Clone(m.apps)
+	err := changeIn(ctx, tx, m.link, func(tx pgx.Tx, _ string, apps []OwnedApp) error {
+		for i := range list {
+			l := &list[i]
+			var why string
+			if why, l.Refused = refused[l.AppID]; !slices.ContainsFunc(apps, l.is) {
+				continue
+			}
+			if _, err := tx.Exec(ctx, `UPDATE build_gateway_demo_link_apps SET not_installed = $3, why = $4 WHERE link_id = $1 AND id = $2`,
+				m.link, l.ID, l.Refused, archive.OneLine(why, longestWhy)); err != nil {
+				return err
+			}
+		}
+		_, err := tx.Exec(ctx, `UPDATE build_gateway_demos SET apps = $2 WHERE id = $1`, m.demo, list)
+		return err
+	}, also)
+	if errors.Is(err, ErrNoLink) { // the phone is gone for good
+		err = nil
+	}
+	return err
+}
 
 // AppsDone takes the word of the machine about the apps that it had, inside of WithMachine. said has them by what they call
 // themselves. Whatever its owner has changed on the page since then counts more. The files of the builds in let may go
@@ -393,7 +429,8 @@ func (s *Service) AppsDone(ctx context.Context, tx pgx.Tx, m *Machine, said map[
 		if err := takeOff(ctx, tx, m.link, removed...); err != nil {
 			return err
 		}
-		_, err := tx.Exec(ctx, `UPDATE build_gateway_demo_link_apps SET not_installed = COALESCE(id = ANY($2), FALSE) WHERE link_id = $1`, m.link, missing)
+		_, err := tx.Exec(ctx, `
+UPDATE build_gateway_demo_link_apps SET not_installed = COALESCE(id = ANY($2), FALSE), why = CASE WHEN id = ANY($2) THEN why ELSE '' END WHERE link_id = $1`, m.link, missing)
 		return err
 	}, also)
 	if errors.Is(err, ErrNoLink) { // the phone is gone for good
@@ -431,7 +468,7 @@ func (s *Service) KeepApps(ctx context.Context, link string) (seen []string, err
 
 // missing says on the card that an app did not get onto the phone, unless its owner has sent another version of it meanwhile.
 func (s *Service) missing(ctx context.Context, app, build string) error {
-	_, err := s.pool.Exec(ctx, `UPDATE build_gateway_demo_link_apps SET not_installed = TRUE WHERE id = $1 AND build_id = $2`, app, build)
+	_, err := s.pool.Exec(ctx, `UPDATE build_gateway_demo_link_apps SET not_installed = TRUE, why = 'its file is not kept any more' WHERE id = $1 AND build_id = $2`, app, build)
 	return err
 }
 

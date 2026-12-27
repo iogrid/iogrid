@@ -111,7 +111,7 @@ var mcpTools = []mcpTool{
 		mcpLook}, nil},
 	{"key", "Presses a key. clear empties the field that has the cursor. An iPhone has no back and no clear.", []mcpArg{mcpPhone, {name: "key", is: "string", one: phoneKeys, must: true}, mcpLook}, nil},
 	{"link", "Opens a page of the web in the browser of the phone, or a link of an app in that app.", []mcpArg{mcpPhone, {name: "url", is: "string", must: true}, mcpLook}, nil},
-	{"start", "Opens an app that is on the phone.", []mcpArg{mcpPhone,
+	{"start", "Opens an app that is on the phone. When the phone did not take the app, the answer says why.", []mcpArg{mcpPhone,
 		{name: "app", about: "its package name, on an iPhone its bundle identifier, such as org.example.shop, or the name that people see of an app in phone_list", is: "string", must: true}, mcpLook}, nil},
 	{"bring", "Puts one more app on a phone, or the next build of one that it has: the data stays. It is there from the next opening on: pause an open phone and open it again, else the older build goes on.", []mcpArg{mcpPhone,
 		{name: "file", about: "a file on this computer, as a whole path: " + mcpApp, is: "string", must: true}}, mcpKeeps},

@@ -25,6 +25,7 @@ type phoneApp struct {
 	AppID        string `json:"app_id"` // the one that the phone opens it by
 	Waits        bool   `json:"waits"`
 	NotInstalled bool   `json:"not_installed"`
+	Why          string `json:"why"` // it is not installed: in the words of the phone
 
 	appBuild           // the one that was sent last
 	Runs     *appBuild `json:"runs"` // an older one, which is on the open phone while the other one waits
@@ -54,10 +55,22 @@ func (a phoneApp) older(phone string) string {
 		printable(a.App), runs, &a.appBuild, phone, phone)
 }
 
-// older are the lines for all apps of a phone of which that is so.
-func (v *phoneView) older() (lines []string) {
+// refused says of an app that it is not on the phone, and why. The words are those of the phone, about a file that can be anybody's.
+func (a phoneApp) refused() string {
+	text := printable(a.App) + " did not get onto the phone"
+	if a.Why != "" {
+		text += ": " + quote(a.Why)
+	}
+	return text
+}
+
+// notes are the lines for the apps of a phone that are not there as they were sent.
+func (v *phoneView) notes() (lines []string) {
 	for _, a := range v.Apps {
-		if a.Runs != nil {
+		switch {
+		case a.NotInstalled:
+			lines = append(lines, a.refused())
+		case a.Runs != nil:
 			lines = append(lines, a.older(printable(v.ID)))
 		}
 	}
@@ -194,7 +207,7 @@ func (p *phoneTool) list(ctx context.Context) error {
 		if len(one.Apps) > 0 {
 			fmt.Fprintf(p.out, "    apps: %s\n", one.apps())
 		}
-		for _, line := range one.older() {
+		for _, line := range one.notes() {
 			fmt.Fprintf(p.out, "    %s\n", line)
 		}
 		if one.Cost != nil {
@@ -207,7 +220,7 @@ func (p *phoneTool) list(ctx context.Context) error {
 // askWithin is how long the service may take to say what it has for a phone, from the moment on when something begins on that phone.
 const askWithin = 5 * time.Second
 
-// asks asks the service about a phone, while something is done on it: the phone itself does not know of a build that waits.
+// asks asks the service about a phone, while something is done on it: the phone itself does not know of a build that waits, or of an app that it did not take.
 func (p *phoneTool) asks(ctx context.Context, id string) (answer func() (*phoneView, error)) {
 	var phone *phoneView
 	var err error
@@ -227,9 +240,9 @@ func (p *phoneTool) asks(ctx context.Context, id string) (answer func() (*phoneV
 // unknown is for a phone that was used while the service did not say what waits for it.
 func (p *phoneTool) unknown() string {
 	if p.c.apiKey == "" {
-		return "without IOGRID_API_KEY nobody can say here whether a newer build of an app waits"
+		return "without IOGRID_API_KEY nobody can say here whether a newer build of an app waits, or one did not get onto the phone"
 	}
-	return "the service did not say whether a newer build of an app waits"
+	return "the service did not say whether a newer build of an app waits, or one did not get onto the phone"
 }
 
 // starts opens an app by the name that the phone knows it by, or by the one that people see.
@@ -278,6 +291,9 @@ func (p *phoneTool) starts(ctx context.Context, l *phoneLine, app string) (strin
 		} else if is {
 			return started(printable(found[0].App)+" ("+printable(found[0].AppID)+")", found[0].AppID), nil
 		}
+	}
+	if len(found) == 1 && found[0].NotInstalled {
+		return "", refuse(exitPhone, "%s. So there is nothing to open. Bring another build of it (\"iogrid phone bring %s FILE\"): it is there from the next opening on", found[0].refused(), l.pass.Phone)
 	}
 	text := fmt.Sprintf("the phone has no app %s that can be opened.", quote(app))
 	if len(phone.Apps) > 0 {

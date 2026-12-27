@@ -45,6 +45,7 @@ type Demos interface {
 	AppsOf(ctx context.Context, q demos.Reader, links []string) (map[string][]demos.OwnedApp, error)
 	AddApp(ctx context.Context, workspaceID, link, buildID, artifact string, also demos.Also) error
 	RemoveApp(ctx context.Context, link, id string, also demos.Also) error
+	AppsCame(ctx context.Context, tx pgx.Tx, m *demos.Machine, refused map[string]string, also demos.Also) error
 	AppsDone(ctx context.Context, tx pgx.Tx, m *demos.Machine, said map[string]string, also demos.Also) (let []string, err error)
 	Whole(platform string) bool
 	StartOwned(ctx context.Context, link string, o demos.Opening) (*demos.Started, bool, error)

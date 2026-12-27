@@ -41,6 +41,7 @@ Usage:
   iogrid phone tap PHONE X Y | --text TEXT | --n NUMBER   [--hold 1s] [--look FILE]
   iogrid phone swipe PHONE up|down|left|right | X1 Y1 X2 Y2   [--look FILE]
   iogrid phone type PHONE TEXT      [--clear] [--look FILE]     TEXT - reads standard input
+  iogrid phone type PHONE [--clear] [--look FILE] -- "-5"       a text that begins with a dash
   iogrid phone key PHONE KEY        [--look FILE]     back, home, enter, delete, tab, escape,
                                                       arrow-up, arrow-down, arrow-left, arrow-right,
                                                       clear (Android): empties the field with the cursor
@@ -70,15 +71,16 @@ numbers are shown.
 
 "type" goes into the field that has the cursor: tap it first. When none has it nothing is typed,
 because Android would lose letters. --clear empties the field first, and --anyway types without a
-field, for an app that takes keys without one. Then it says what the field reads, if that is not
-the same.
+field, for an app that takes keys without one, such as a terminal. Then it says what the field
+reads, if that is not the same. What begins with a dash is an option, but not behind --.
 
 Pause: the apps of a phone and what they have saved stay. Open apps are closed, and what an app
 has not saved itself is gone. The next opening begins at the Home screen. A phone that has got no
 command for 10 minutes pauses itself; --idle sets another time, from 1m to 2h.
 
 A build that you bring while the phone is open is on it from its next opening on. Until then "start"
-opens the older one, and "start", "look" and "list" say so.
+opens the older one, and "start", "look" and "list" say so. They also say when the phone did not take
+an app, and why; "start" ends with 7 then.
 
 While it is open each minute is charged, and its saved files cost a little each day: "list" shows it.
 
@@ -327,7 +329,7 @@ func (p *phoneTool) command(ctx context.Context, args []string) error {
 		}
 	case "type":
 		if len(rest) != 1 {
-			return usagef("it goes: iogrid phone type PHONE \"TEXT\"; one that begins with a dash goes behind --")
+			return usagef("it goes: iogrid phone type PHONE \"TEXT\"; one that begins with a dash goes behind --, and options before that")
 		}
 		text = rest[0]
 		if text == "-" {
@@ -397,6 +399,9 @@ func mixed(fs *flag.FlagSet, args []string) (words []string, err error) {
 			if is, does := fs.Lookup(name).Value.(interface{ IsBoolFlag() bool }); !does || !is.IsBoolFlag() {
 				n = 2 // its value is the next word
 			}
+		}
+		if name, _, _ := strings.Cut(strings.TrimLeft(args[0], "-"), "="); fs.Lookup(name) == nil && name != "h" && name != "help" {
+			return nil, usagef("there is no option %s here. What begins with a dash and is none goes behind --, as in: iogrid phone type PHONE -- \"-5\"", quote(printable(args[0])))
 		}
 		if err := fs.Parse(args[:min(n, len(args))]); err != nil {
 			return nil, usageError{err}
@@ -537,12 +542,15 @@ func (p *phoneTool) bring(ctx context.Context, who, file string) error {
 	if err := p.call(ctx, true, http.MethodPost, phonePath(phone.ID)+"/apps", sent, &now); err != nil {
 		return err
 	}
-	fmt.Fprintf(p.out, "%s has the app from its next opening on\n", quote(phone.Name))
-	if older := now.older(); len(older) > 0 {
-		for _, line := range older {
-			fmt.Fprintln(p.out, line)
+	fmt.Fprintf(p.out, "%s gets the app at its next opening, and \"iogrid phone open %s\" says it when the phone does not take it\n", quote(phone.Name), phone.ID)
+	waits := false
+	for _, a := range now.Apps {
+		if a.Runs != nil {
+			waits = true
+			fmt.Fprintln(p.out, a.older(phone.ID))
 		}
-	} else if phone.State == "running" {
+	}
+	if !waits && phone.State == "running" {
 		fmt.Fprintf(p.out, "it is open now: \"iogrid phone pause %s\", then \"iogrid phone open %s\"\n", phone.ID, phone.ID)
 	}
 	return nil
@@ -628,10 +636,14 @@ func (p *phoneTool) open(ctx context.Context, who string, idle, most time.Durati
 	if look != "" {
 		return p.looks(whole, l, look)
 	}
-	if !fresh { // it goes on with the apps that it was opened with
-		for _, line := range phone.older() {
-			fmt.Fprintln(p.out, line)
+	if fresh { // before that nobody could say which apps the phone takes
+		if phone, err = p.asks(whole, phone.ID)(); err != nil {
+			fmt.Fprintln(p.out, p.unknown())
+			return nil
 		}
+	}
+	for _, line := range phone.notes() {
+		fmt.Fprintln(p.out, line)
 	}
 	return nil
 }

@@ -404,6 +404,41 @@ func (l *phoneLine) finger(ctx context.Context, hold time.Duration, places ...[2
 	return errors.Join(err, touch("up", at))
 }
 
+// byKeys is how much of a text an Android phone types with keys. A longer one, and one with a letter for which an American keyboard has no key, it
+// pastes, because that is quick and stays together. But only a text field takes that: a terminal is none, and Android tells nobody that it threw the text away.
+const byKeys = 200
+
+// hasKey says whether Android has a key for a letter.
+func hasKey(r rune) bool { return r < 0x7f }
+
+// keys types a text into something that is no text field: all of it with keys but the letters that have none. It waits for each piece, because Android throws
+// a key away that has waited for ten seconds.
+func (l *phoneLine) keys(ctx context.Context, text string) error {
+	all := []rune(text)
+	for from := 0; from < len(all); {
+		to := from + 1
+		for to < len(all) && to-from < byKeys && hasKey(all[to]) == hasKey(all[from]) {
+			to++
+		}
+		err := l.send(ctx, map[string]any{"t": "text", "text": string(all[from:to])})
+		if err != nil {
+			err = lineEnded(err)
+		} else if to < len(all) {
+			_, err = l.still(ctx)
+		}
+		if err != nil {
+			said := fmt.Sprintf("%d of %d characters were typed, and the last of them perhaps not: %v", to, len(all), err)
+			var no *phoneError
+			if errors.As(err, &no) {
+				return refuse(no.code, "%s", said)
+			}
+			return errors.New(said)
+		}
+		from = to
+	}
+	return nil
+}
+
 // types sends a text in pieces that fit into a message of 4 KiB.
 func (l *phoneLine) types(ctx context.Context, text string) error {
 	for text != "" {

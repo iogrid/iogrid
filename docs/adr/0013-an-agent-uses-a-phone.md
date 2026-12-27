@@ -68,6 +68,10 @@ ends nothing when one goes.
   `--anyway` is for apps that take keys without a field. *Rejected:* the phone puts the text into the field by itself (`ACTION_SET_TEXT`): no app would get a key, and a test would not test it.
 - **An open phone keeps the builds that it was opened with.** `bring` changes the next opening. So `start` and `look` ask the service beside the phone, and say it when an older build runs; that is the only
   question to the service on an open phone, and without its answer the command counts all the same.
+- **The phone says at once which app it did not take, and why.** Until now the service heard it only at the end of an opening, without a reason. Now the program of the device tells it as soon as
+  it has tried all apps (`POST /apps` in phones-v1), before anybody gets the phone. *Rejected:* a word of the relay to the tool; the list and the website would not have it.
+- **Without a text field all is typed with keys, in pieces of 200 letters.** Android pastes a longer text, and one with a letter that has no key, because a field takes that quickly and as one. A terminal
+  throws a paste away (`KEYCODE_PASTE` is a key without a letter for it), and nobody hears of it. So the tool sends letters without a key by themselves there, and says that they may be missing.
 - Only what can be repeated without harm is repeated. When the line breaks after a touch, the tool says that nobody knows what became of it.
 
 **4. Nobody forgets an open phone.** Few machines run phones for everybody. A phone that a program has opened pauses 10 minutes after the last command, saved like at each
