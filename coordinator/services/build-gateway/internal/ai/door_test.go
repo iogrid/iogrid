@@ -33,6 +33,8 @@ const (
 	aKey       = "a-key-of-a-customer-for-tests"
 	secretWord = "wombat" // what a customer says: in no log
 	workspace  = "22222222-2222-4222-8222-222222222222"
+	otherKey   = "a-key-of-another-customer-for-tests"
+	other      = "33333333-3333-4333-8333-333333333333"
 )
 
 // home is a computer with one copy of a model, which a test pretends.
@@ -156,6 +158,7 @@ func newWorld(t *testing.T, model string, answers ...http.HandlerFunc) *world {
 	}
 	customers := auth.NewStaticValidator()
 	customers.Add(aKey, auth.Identity{WorkspaceID: workspace, UserID: "u", KeyName: "ci"})
+	customers.Add(otherKey, auth.Identity{WorkspaceID: other, UserID: "v", KeyName: "ci"})
 	d := New(Options{
 		Logger: slog.New(slog.NewTextHandler(&lockedWriter{w}, nil)), Customers: customers, Directory: w, Lines: w, Ledger: w,
 		Computer: func(_ context.Context, id string) (Computer, error) {
@@ -174,8 +177,11 @@ func newWorld(t *testing.T, model string, answers ...http.HandlerFunc) *world {
 		// nothing, so settled does not wait for it.
 		for end := time.Now().Add(10 * time.Second); ; time.Sleep(5 * time.Millisecond) {
 			d.mu.Lock()
-			left := fmt.Sprintf("%v open calls and %d bytes", d.open, d.bytes)
-			over := len(d.open) == 0 && d.bytes == 0
+			open := 0
+			for _, s := range d.seats {
+				open += s.calls()
+			}
+			left, over := fmt.Sprintf("%d open calls and %d bytes", open, d.bytes), open == 0 && d.bytes == 0
 			d.mu.Unlock()
 			if over {
 				break
@@ -237,12 +243,17 @@ func (w *world) costs(want ...int) {
 
 func (w *world) post(path, contentType string, body io.Reader) *http.Response {
 	w.t.Helper()
+	return w.postAs(aKey, path, contentType, body)
+}
+
+func (w *world) postAs(key, path, contentType string, body io.Reader) *http.Response {
+	w.t.Helper()
 	req, err := http.NewRequestWithContext(w.t.Context(), http.MethodPost, w.url+path, body)
 	if err != nil {
 		w.t.Fatal(err)
 	}
 	req.Header.Set("Content-Type", contentType)
-	req.Header.Set("Authorization", "Bearer "+aKey)
+	req.Header.Set("Authorization", "Bearer "+key)
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		w.t.Fatal(err)
@@ -253,7 +264,12 @@ func (w *world) post(path, contentType string, body io.Reader) *http.Response {
 
 func (w *world) ask(more string) *http.Response {
 	w.t.Helper()
-	return w.post("/v1/ai/chat/completions", "application/json",
+	return w.askAs(aKey, more)
+}
+
+func (w *world) askAs(key, more string) *http.Response {
+	w.t.Helper()
+	return w.postAs(key, "/v1/ai/chat/completions", "application/json",
 		strings.NewReader(`{"model":"gpt-oss-20b","messages":[{"role":"user","content":"`+secretWord+`"}]`+more+`}`))
 }
 
@@ -450,6 +466,115 @@ func TestTheCallsGoToTheFreeCopies(t *testing.T) {
 	}
 	w.homes[0].gone, w.homes[1].gone = true, true
 	says(t, w.ask(""), http.StatusServiceUnavailable, "model_not_ready")
+}
+
+// A copy on a Mac begins anew for another customer. So a workspace stays where it was, and takes one that nobody has.
+func TestAWorkspaceStaysWithItsCopy(t *testing.T) {
+	var at, marks []string
+	var w *world
+	copyAt := func(name string) http.HandlerFunc {
+		return func(rw http.ResponseWriter, r *http.Request) {
+			w.mu.Lock()
+			at, marks = append(at, name), append(marks, r.Header.Get(forWhom))
+			w.mu.Unlock()
+			answers(rw, r)
+		}
+	}
+	w = newWorld(t, "gpt-oss-20b", copyAt("one"), copyAt("two"))
+	for _, key := range []string{aKey, aKey, otherKey, aKey, otherKey, otherKey, aKey, aKey} {
+		if resp := w.askAs(key, ""); resp.StatusCode != http.StatusOK {
+			t.Fatal(resp.StatusCode)
+		}
+		w.settled()
+	}
+	mine, theirs := at[0], at[2]
+	if want := []string{mine, mine, theirs, mine, theirs, theirs, mine, mine}; mine == theirs || !slices.Equal(at, want) {
+		t.Errorf("they were at %v, want %v", at, want)
+	}
+	if marks[0] != marks[7] || marks[2] != marks[5] || marks[0] == marks[2] || len(marks[0]) != 32 {
+		t.Errorf("the marks of two workspaces: %v", marks)
+	}
+	// It has gone: the other copy is better than none, and nobody sees there that it is the same workspace.
+	for _, h := range w.homes {
+		h.gone = h.run.ID == map[string]string{"one": w.homes[0].run.ID, "two": w.homes[1].run.ID}[mine]
+	}
+	if resp := w.ask(""); resp.StatusCode != http.StatusOK || at[8] != theirs || slices.Contains(marks[:8], marks[8]) {
+		t.Errorf("%d at %s with %s", resp.StatusCode, at[8], marks[8])
+	}
+	// After a quiet minute it is nobody's, and the door forgets it.
+	w.settled()
+	w.door.mu.Lock()
+	for id, s := range w.door.seats {
+		s.at = s.at.Add(-quiet)
+		w.door.seats[id] = s
+		if r := s.rank("somebody"); r[0] != 0 {
+			t.Errorf("%s is still of %s: %v", id, s.last, r)
+		}
+	}
+	w.door.mu.Unlock()
+	w.ask("")
+	w.settled()
+	w.door.mu.Lock()
+	defer w.door.mu.Unlock()
+	if len(w.door.seats) != 1 {
+		t.Errorf("the door knows of %v", w.door.seats)
+	}
+}
+
+// Whoever was at a copy that breaks goes to another one first, and does not come back to it each time.
+func TestNobodyStaysWithACopyThatFails(t *testing.T) {
+	for name, fails := range map[string]http.HandlerFunc{
+		"it goes away": func(http.ResponseWriter, *http.Request) { panic(http.ErrAbortHandler) },
+		"it breaks":    func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusBadGateway) },
+	} {
+		w := newWorld(t, "gpt-oss-20b", fails, answers)
+		for range 12 {
+			if resp := w.ask(""); resp.StatusCode != http.StatusOK {
+				t.Errorf("%s: %d", name, resp.StatusCode)
+			}
+			w.settled()
+		}
+		if asked := w.homes[0].asked; asked > 1 {
+			t.Errorf("%s: it was asked %d times", name, asked)
+		}
+	}
+}
+
+// One customer has so many calls at the only copy that it is full. Another one waits in line there all the same.
+func TestNobodyIsKeptOutByAnother(t *testing.T) {
+	come, end := make(chan string, 9), make(chan struct{})
+	w := newWorld(t, "gpt-oss-20b", func(rw http.ResponseWriter, r *http.Request) {
+		come <- r.Header.Get(forWhom)
+		<-end
+		answers(rw, r)
+	})
+	var all sync.WaitGroup
+	asks := func(key string, status int) {
+		all.Go(func() {
+			if resp := w.askAs(key, ""); resp.StatusCode != status {
+				t.Errorf("%d, want %d", resp.StatusCode, status)
+			}
+		})
+	}
+	for range 4 { // as many as AtOnce
+		asks(aKey, http.StatusOK)
+	}
+	for range 4 {
+		<-come
+	}
+	says(t, w.ask(""), http.StatusServiceUnavailable, "model_busy")
+	asks(otherKey, http.StatusOK)
+	select {
+	case whose := <-come:
+		if whose != mark(w.homes[0].run.ID, other) {
+			t.Errorf("it is of %s", whose)
+		}
+	case <-time.After(10 * time.Second):
+		t.Error("it is kept out")
+	}
+	says(t, w.askAs(otherKey, ""), http.StatusServiceUnavailable, "model_busy")
+	close(end)
+	all.Wait()
 }
 
 // A workspace that is bound to computers never reaches another one, also when its own ones are gone, at work, or fail
@@ -745,6 +870,10 @@ func TestASoundThatIsTooLongForAComputer(t *testing.T) {
 			}
 		}
 		for w.homes[0].asked == 0 || w.homes[1].asked == 0 { // each has said by then how long it may be
+			w.settled()
+			w.door.mu.Lock()
+			clear(w.door.seats) // or it stays with the one that has answered
+			w.door.mu.Unlock()
 			_ = send(w, packed)
 		}
 		asked := w.homes[0].asked + w.homes[1].asked

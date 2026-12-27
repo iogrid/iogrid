@@ -54,8 +54,8 @@ type Options struct {
 type Door struct {
 	Options
 	mu        sync.Mutex
-	open      map[string]int // calls that a run has now
-	bytes     int64          // of the bodies in memory
+	seats     map[string]seat // by run
+	bytes     int64           // of the bodies in memory
 	computers map[string]known
 	longest   map[string]takes // by computer and model
 }
@@ -72,7 +72,7 @@ type takes struct {
 }
 
 func New(o Options) *Door {
-	return &Door{Options: o, open: map[string]int{}, computers: map[string]known{}, longest: map[string]takes{}}
+	return &Door{Options: o, seats: map[string]seat{}, computers: map[string]known{}, longest: map[string]takes{}}
 }
 
 // Mount attaches the three routes. Whoever sends or takes nothing for idle is not waited for.
@@ -164,7 +164,7 @@ type answer struct {
 	end func(units int)
 }
 
-// ask sends the call to the copy with the fewest open ones.
+// ask sends the call to the copy that suits the workspace best, see seat.
 func (d *Door) ask(ctx context.Context, c call) (*answer, *failure) {
 	tried := map[string]bool{}
 	var last *failure
@@ -245,27 +245,12 @@ func (d *Door) pick(ctx context.Context, c call, tried map[string]bool) (program
 		}
 		return programs.Run{}, "", nobody
 	}
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	best := programs.Run{}
-	for _, run := range runs {
-		if owners[run.ID] != "" && d.open[run.ID] < m.AtOnce && (best.ID == "" || d.open[run.ID] < d.open[best.ID]) {
-			best = run
-		}
-	}
-	if best.ID == "" {
+	runs = slices.DeleteFunc(runs, func(r programs.Run) bool { return owners[r.ID] == "" })
+	best, ok := d.sit(c.who.WorkspaceID, m.AtOnce, runs)
+	if !ok {
 		return best, "", full
 	}
-	d.open[best.ID]++
 	return best, owners[best.ID], nil
-}
-
-func (d *Door) release(run string) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	if d.open[run]--; d.open[run] <= 0 {
-		delete(d.open, run)
-	}
 }
 
 // says keeps what a computer says about the longest sound that it takes, and returns it. A computer that takes
@@ -325,7 +310,7 @@ func (d *Door) try(ctx context.Context, c call, run programs.Run, owner string) 
 		Run: run.ID, Provider: run.ProviderID, Owner: owner, Units: c.units,
 	})
 	if err != nil {
-		d.release(run.ID)
+		d.leave(run.ID, c.who.WorkspaceID, false)
 		if no := (*credit.Refusal)(nil); !errors.As(err, &no) {
 			d.Logger.ErrorContext(ctx, "the ledger does not answer, so there is no answer either", "call", id, "error", err.Error())
 			// It may have heard the question. Then this gives the credit back.
@@ -335,11 +320,13 @@ func (d *Door) try(ctx context.Context, c call, run programs.Run, owner string) 
 	}
 	began := time.Now()
 	within, cancel := context.WithTimeout(ctx, c.within)
+	var resp *http.Response
 	var once sync.Once
 	finish := func(units int, how string) {
 		once.Do(func() {
 			cancel()
-			d.release(run.ID)
+			// A customer who has gone is no fault of the copy.
+			d.leave(run.ID, c.who.WorkspaceID, ctx.Err() == nil && (resp == nil || resp.StatusCode >= http.StatusInternalServerError))
 			if !free {
 				d.charge(ctx, id, c.who.WorkspaceID, units)
 			}
@@ -353,7 +340,8 @@ func (d *Door) try(ctx context.Context, c call, run programs.Run, owner string) 
 		return nil, broken, false
 	}
 	req.Header.Set("Content-Type", c.contentType)
-	resp, err := d.Lines.Do(within, run.ProviderID, run.ID, req)
+	req.Header.Set(forWhom, mark(run.ID, c.who.WorkspaceID))
+	resp, err = d.Lines.Do(within, run.ProviderID, run.ID, req)
 	if err != nil {
 		finish(0, "gone")
 		switch {
