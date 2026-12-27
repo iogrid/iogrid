@@ -42,7 +42,12 @@
 #                               by gVisor and without any network. Installs two
 #                               system services and about 300 MB of tools in
 #                               /usr/local/lib/iogrid-programs; the owner's own Docker
-#                               is not touched. 0 ends it and removes all of that
+#                               is not touched. 0 ends it and removes all of that.
+#                               Mac with an Apple chip: answer with ioGrid's own AI
+#                               models on its graphics chip, each program in a
+#                               sandbox, and where it builds apps, run programs of
+#                               customers in virtual machines too. The program
+#                               fetches the models itself, for which there is room
 #   IOGRID_STATE_DIR            state folder, normally ~/.iogrid, on a Mac
 #                               /private/var/iogrid; an update finds the one that
 #                               the service uses
@@ -583,7 +588,9 @@ check_service() {
     PROGRAMS=0
     check_state
     if [ "$OS" = darwin ]; then
-        [ "$WANT_PROGRAMS" != 1 ] || die 1 "Programs of customers need a computer with Linux."
+        CANNOT=$(why_nothing)
+        [ "$WANT_PROGRAMS" != 1 ] || [ -z "$CANNOT" ] \
+            || die 1 "Programs and AI models need $CANNOT. Nothing was changed. To go on without them: IOGRID_PROGRAMS=0"
         [ "$WANT_VPN" != 1 ] || die 1 "A VPN exit needs Linux."
         check_folder "$(dirname "$PROGRAM")"
         repair="Repair it"
@@ -847,6 +854,8 @@ Run Android phones for others on this Mac? [y/N] "
 # 'iogridd connect' and the switch for the network came with the service that gets the tools.
 ios_hint() {
     hint=${IOS_HINT:-}
+    # With these it does something.
+    if [ "$WANT_PROGRAMS" = 1 ]; then case "$hint" in off | phones) hint= ;; esac; fi
     if [ "$KNOWS_PHONES" = 0 ] && { [ "$hint" = phones ] || [ -n "$ANDROID" ]; }; then hint=old; fi
     case "$hint-$KNOWS_TOOLS" in
         old-*) echo "This Mac has $memory GB: it runs Android phones, from version 0.1.9 of the program on. This one is older, so it earns nothing yet." ;;
@@ -1485,6 +1494,9 @@ fetch() {
         die 1 "This version of the program does not run programs of customers. Nothing was changed. To go on without them: IOGRID_PROGRAMS=0"
     fi
     [ "$OS" = darwin ] || return 0
+    if [ "$WANT_PROGRAMS" = 1 ] && ! as_user "$PERSON" "$NEW" ai-host --help >/dev/null 2>&1; then
+        die 1 "This version of the program has no AI models for a Mac. Nothing was changed. To go on without them: IOGRID_PROGRAMS=0"
+    fi
     # Up to 0.1.6 it does not know the two services of root.
     if as_user "$PERSON" "$NEW" tools-host --help >/dev/null 2>&1; then KNOWS_TOOLS=1; fi
     if as_user "$PERSON" "$NEW" update-host --help >/dev/null 2>&1; then KNOWS_UPDATES=1; fi
@@ -2769,6 +2781,8 @@ the_end() {
         card=$(iogridd_with "$PROGRAM" status 2>/dev/null | sed -n '/^graphics card: /p' | sed -n 1p) || true
         tell "Programs of customers can run here, each one locked in. How it is: sudo iogridd status. To end it: IOGRID_PROGRAMS=0 in front of 'sh'."
         tell "$card"
+    elif [ "$WANT_PROGRAMS" = 1 ]; then
+        tell "It now fetches ioGrid's AI models by itself and measures how fast it is with them, for up to an hour. How it is: iogridd status. To end it: IOGRID_PROGRAMS=0 in front of 'sh'."
     fi
     if [ -n "$ANDROID" ] || { [ "$OS" = darwin ] && [ "${IOGRID_IOS_RUNNER:-}" = tart ] && [ "$IOS_HINT" != phones ]; }; then
         none=$(printf '%s\n' "$STATUS" | sed -n -e '/^[a-zA-Z]* builds: none/p' -e '/^Android phones: none/p')

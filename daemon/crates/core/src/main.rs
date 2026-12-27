@@ -183,9 +183,9 @@ enum Cmd {
         /// no website can switch it on. Off counts at once, on with the next start.
         #[arg(long, env = "IOGRID_SHARE_CONNECTION", value_parser = BoolishValueParser::new())]
         share_connection: Option<bool>,
-        /// Whether customers' own programs run on this computer, each locked in (true or false). Normally
-        /// not. Only here, for the same reason. They need the install command with IOGRID_PROGRAMS=1. Off
-        /// counts at once, on with the next start.
+        /// Whether customers' own programs run on this computer, each locked in (true or false), and on a Mac
+        /// ioGrid's own AI models, on its graphics chip. Normally not. Only here, for the same reason. They need
+        /// the install command with IOGRID_PROGRAMS=1. Off counts at once, on with the next start.
         #[arg(long, env = "IOGRID_PROGRAMS", value_parser = BoolishValueParser::new())]
         programs: Option<bool>,
     },
