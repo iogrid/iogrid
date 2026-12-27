@@ -56,6 +56,9 @@ apple-says.txt
 *adhoc-plan*.json
 /cmd/adhoc/adhoc
 /cmd/onecert/onecert
+/cmd/testflight/testflight
+*testflight-plan*.json
+*.ipa.bin
 
 # Tart / VM images (large, don't commit)
 *.qcow2
