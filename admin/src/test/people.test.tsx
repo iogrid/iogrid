@@ -88,7 +88,7 @@ describe("a person", () => {
     await look(MAIL);
     expect(await screen.findByRole("heading", { name: "Nobody with this address" })).toBeInTheDocument();
     fireEvent.click(button("Invite"));
-    expect(await screen.findByText(`${MAIL} can sign in now with this address.`)).toBeInTheDocument();
+    expect(await screen.findByText(/^Can sign in now/)).toBeInTheDocument();
     expect(screen.getByText(/No mail has left/)).toBeInTheDocument();
     expect(post).toHaveBeenCalledWith("/api/v1/admin/wishes/invite", { mail: MAIL });
   });

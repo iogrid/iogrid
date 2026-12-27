@@ -30,7 +30,7 @@ let height: number;
 beforeEach(() => {
   vi.useFakeTimers();
   [wishes, alarms, macs, height] = [["ann", "bob", "cid"].map((name, i) => wish(name, i + 1)), [], [], 120];
-  vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockImplementation(() => height);
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(() => new DOMRect(0, 0, 300, height));
   const get = async (path: string) => {
     if (path.endsWith("/wishes")) return { wishes, all: wishes.length };
     if (path.endsWith("/alarms")) return { alarms };
@@ -95,14 +95,14 @@ describe.each([
     }
     expect(invited()).toEqual(["bob", "ann", "cid"]);
     expect(rows()).toEqual(["ann done", "bob done", "cid done"]);
-    expect(screen.getAllByText(/can sign in now with this address/)).toHaveLength(3);
+    expect(screen.getAllByText(/Can sign in now/)).toHaveLength(3);
   });
 
   it("keeps the height of the row, so that the next one can be invited at once", async () => {
     await open();
     fireEvent.click(button("Invite ann@example.org"));
     await pass(50);
-    expect(screen.getByText(/ann@example.org can sign in/).closest("li")).toHaveStyle({ minHeight: "120px" });
+    expect(screen.getByText("ann@example.org").closest("li")).toHaveStyle({ minHeight: "120px" });
     fireEvent.click(button("Invite bob@example.org"));
     await pass(50);
     expect(invited()).toEqual(["ann", "bob"]);
@@ -135,7 +135,7 @@ describe.each([
     wishes = [{ ...wishes[0]!, invited: true }, wishes[1]!, wishes[2]!];
     await pass(30_000);
     expect(rows()).toEqual(["ann done", "bob", "cid"]);
-    expect(screen.getByRole("status")).toHaveTextContent("ann@example.org can sign in now with this address.");
+    expect(screen.getByRole("status")).toHaveTextContent("ann@example.org Can sign in now.");
     expect(screen.getByRole("status")).not.toHaveFocus();
   });
 });

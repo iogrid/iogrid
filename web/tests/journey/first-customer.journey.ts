@@ -542,7 +542,7 @@ test("an administrator on the list signs in to admin, nobody else", async () => 
   await page.mouse.click(x + width / 2, y + height / 2);
   await page.waitForTimeout(400);
   await page.mouse.click(x + width / 2, y + height / 2);
-  await expect(middle.getByRole("status")).toContainText(`${address} can sign in now with this address.`);
+  await expect(middle.getByRole("status")).toContainText(`${address} Can sign in now.`);
   const list = await inside("identity", (sql) => sql`SELECT address FROM invited_addresses WHERE address = ANY(${asks})`);
   expect(list.map((row) => row.address)).toEqual([address]);
 

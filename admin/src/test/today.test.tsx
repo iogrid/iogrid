@@ -137,7 +137,7 @@ describe("who asks to come in", () => {
     fireEvent.click(button("Invite a@example.org"));
     await title("Nothing needs you.");
     expect(post).toHaveBeenCalledWith("/api/v1/admin/wishes/invite", { mail: "a@example.org" });
-    expect(screen.getByRole("status")).toHaveTextContent("a@example.org can sign in now with this address. No mail has left. Write to them");
+    expect(screen.getByRole("status")).toHaveTextContent("a@example.org Can sign in now. No mail has left. Write to them");
     expect(screen.queryByRole("button", { name: /^Invite/ })).toBeNull();
   });
 });

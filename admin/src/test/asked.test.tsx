@@ -66,7 +66,7 @@ it("says of a guest who was taken off the list that this is no newcomer, and whi
 it("invites, and says that no mail has left", async () => {
   render(<AskedPanel />);
   fireEvent.click(await screen.findByRole("button", { name: "Invite a@example.org" }));
-  await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("a@example.org can sign in now with this address. No mail has left. Write to them"));
+  await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("a@example.org Can sign in now. No mail has left. Write to them"));
   expect(post.mock.calls).toEqual([["/api/v1/admin/wishes/invite", { mail: "a@example.org" }]]);
   expect(get).toHaveBeenCalledTimes(2);
 });

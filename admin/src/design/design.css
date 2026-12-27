@@ -948,6 +948,9 @@
   .done {
     align-items: flex-start;
   }
+  .card.was {
+    background: none;
+  }
   .done .i {
     height: 1.25rem;
     margin-top: 0.125rem;

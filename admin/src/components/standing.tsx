@@ -11,6 +11,7 @@ import * as React from "react";
 import { Still } from "@/design/still";
 import type { Look } from "@/lib/look";
 import { useSettled } from "@/lib/use-settled";
+import { cn } from "@/lib/utils";
 import { numberWord } from "@/lib/words";
 
 import { Done } from "./cases";
@@ -223,20 +224,20 @@ export function PlaceRow<T>({ place, className, testId, children }: PlaceRowProp
     const row = ref.current!;
     if (waits) {
       // One that somebody has opened would leave a large hole: there the page moves, and says so.
-      height.current = row.querySelector("details[open]") ? 0 : row.offsetHeight;
+      height.current = row.querySelector("details[open]") ? 0 : row.getBoundingClientRect().height;
       if (kept === null) return;
       setKept(null);
       moved();
     } else if (kept === null) {
       setKept(height.current);
-      if (!height.current || row.offsetHeight > height.current) moved();
+      if (!height.current || row.getBoundingClientRect().height > height.current) moved();
     }
   });
 
   return (
     <li
       ref={ref}
-      className={className}
+      className={cn(className, !waits && "was")}
       data-testid={waits ? testId : undefined}
       data-new={place.turn === turn && turn > 0 ? "" : undefined}
       tabIndex={place.turn === turn && turn > 0 ? -1 : undefined}
