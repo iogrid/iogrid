@@ -51,10 +51,9 @@ fn is_usable4(ip: &Ipv4Addr) -> bool {
 /// Asks the system which address it would take for the internet. Nothing is sent.
 fn outgoing6() -> Option<Ipv6Addr> {
     let socket = UdpSocket::bind((Ipv6Addr::UNSPECIFIED, 0)).ok()?;
-    // Any address of the internet does; this one is of a root server for names (a.root-servers.net).
-    socket
-        .connect(("2001:503:ba3e::2:30".parse::<Ipv6Addr>().ok()?, 53))
-        .ok()?;
+    // Any address outside does. This one is nobody's (RFC 3849), and takes the way that all others take.
+    let outside = Ipv6Addr::new(0x2001, 0xdb8, 0, 0, 0, 0, 0, 1);
+    socket.connect((outside, 53)).ok()?;
     match socket.local_addr().ok()? {
         SocketAddr::V6(a) if is_global6(a.ip()) => Some(*a.ip()),
         _ => None,
