@@ -346,16 +346,17 @@ fn main() -> Result<()> {
         use std::io::Write;
         return Ok(std::io::stdout().write_all(INSTALLER.as_bytes())?);
     }
-    #[cfg(windows)]
-    if matches!(cli.command, None | Some(Cmd::Run)) && windows_service::run_as_service()? {
-        return Ok(());
-    }
+    // Before the service of Windows, which runs all of its life in the next lines.
     if !goes_on_after_a_fault(cli.command.as_ref()) {
         let say = std::panic::take_hook();
         std::panic::set_hook(Box::new(move |fault| {
             say(fault);
             std::process::abort();
         }));
+    }
+    #[cfg(windows)]
+    if matches!(cli.command, None | Some(Cmd::Run)) && windows_service::run_as_service()? {
+        return Ok(());
     }
     init_tracing(matches!(cli.command, Some(Cmd::SigningKey)));
     tracing::debug!(version = env!("CARGO_PKG_VERSION"), "iogridd begins");
