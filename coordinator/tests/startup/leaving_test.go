@@ -13,153 +13,240 @@ import (
 	"time"
 )
 
+// people are somebody, who owns a workspace of the world, and other, who comes into its team, with
+// the real programs around them.
+type people struct {
+	*all
+	identity, bff *run
+	databases     []string
+}
+
+func mailOf(person string) string { return person + "@example.org" }
+
+func startPeople(t *testing.T, name string) people {
+	a := startAll(t, newWorld(t), name)
+	p := people{all: a, identity: a.runs["identity-svc"], bff: a.runs["gateway-bff"]}
+	for name := range a.runs {
+		if a.runs[name].db != nil {
+			p.databases = append(p.databases, name)
+		}
+	}
+	for _, id := range []string{somebody, other} {
+		p.identity.query(t, `INSERT INTO identifiers (user_id, kind, email, verified) VALUES ($1, 'magic_link', $2, true)`, id, mailOf(id))
+	}
+	p.identity.query(t, `UPDATE workspaces SET name = 'mark-of-a-workspace' WHERE id = $1`, somebody)
+	a.runs["providers-svc"].query(t, `UPDATE providers SET display_name = 'mark-of-a-computer' WHERE id = $1`, somebody)
+	return p
+}
+
+// as asks gateway-bff for a person who has just signed in.
+func (p people) as(t *testing.T, person, method, path, body string, want int) []byte {
+	t.Helper()
+	req, err := http.NewRequestWithContext(t.Context(), method, "http://"+p.bff.health+path, strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, value := range map[string]string{"Authorization": "Bearer " + p.identity.value["IOGRID_SERVICE_TOKEN"], "Content-Type": "application/json",
+		"X-Iogrid-User-Id": person, "X-Iogrid-User-Email": mailOf(person), "X-Iogrid-Signed-In-At": time.Now().UTC().Format(time.RFC3339)} {
+		req.Header.Set(name, value)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	answer, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != want {
+		t.Fatalf("%s %s: %d, want %d: %s", method, path, resp.StatusCode, want, answer)
+	}
+	return answer
+}
+
+func into(t *testing.T, answer []byte, to any) {
+	t.Helper()
+	if err := json.Unmarshal(answer, to); err != nil {
+		t.Fatalf("%v: %s", err, answer)
+	}
+}
+
+// joins brings other into the team of somebody.
+func (p people) joins(t *testing.T) {
+	t.Helper()
+	p.as(t, somebody, "POST", "/api/v1/workspaces/"+somebody+"/invitations", `{"user_email":"`+mailOf(other)+`","role":"ADMIN"}`, 201)
+	var asked struct{ Invitations []struct{ ID string } }
+	into(t, p.as(t, other, "GET", "/api/v1/invitations", "", 200), &asked)
+	if len(asked.Invitations) != 1 {
+		t.Fatalf("the colleague was asked %d times", len(asked.Invitations))
+	}
+	p.as(t, other, "POST", "/api/v1/invitations/"+asked.Invitations[0].ID, "", 204)
+}
+
+// key makes one for the workspace of somebody.
+func (p people) key(t *testing.T, person string) string {
+	t.Helper()
+	var made struct{ Plaintext string }
+	into(t, p.as(t, person, "POST", "/api/v1/customer/api-keys", `{"workspace_id":"`+somebody+`","label":"mark-of-a-key"}`, 201), &made)
+	return made.Plaintext
+}
+
+func (p people) opens(t *testing.T, key string) bool {
+	t.Helper()
+	_, answer := p.ask(t, call{service: "billing-svc", method: "POST", path: "/iogrid.billing.v1.ApiKeyService/ValidateApiKey", body: `{"apiKey":"` + key + `"}`})
+	var said struct{ Valid bool }
+	if err := json.NewDecoder(strings.NewReader(answer)).Decode(&said); err != nil { // the headers come after it
+		t.Fatalf("%v: %s", err, answer)
+	}
+	return said.Valid
+}
+
+// traces names every table of every service in which a row has one of the words.
+func (p people) traces(t *testing.T, words ...string) (found []string) {
+	t.Helper()
+	for _, name := range p.databases {
+		for _, row := range p.runs[name].query(t, `SELECT format('%I.%I', schemaname, tablename) FROM pg_tables WHERE schemaname NOT IN ('pg_catalog', 'information_schema')`) {
+			for _, word := range words {
+				if n := p.runs[name].query(t, fmt.Sprintf(`SELECT count(*) FROM %s r WHERE r::text ILIKE '%%' || $1 || '%%'`, row[0]), word)[0][0].(int64); n > 0 {
+					found = append(found, fmt.Sprintf("%s %s: %d rows with %s", name, row[0], n, word))
+				}
+			}
+		}
+	}
+	slices.Sort(found)
+	return found
+}
+
+// round lets the time come, and gateway-bff look: it does when it starts.
+func (p people) round(t *testing.T, until string) {
+	t.Helper()
+	p.bff.stop(t)
+	p.identity.query(t, `UPDATE leavings SET ends_at = now() - interval '1 minute', next_at = now() - interval '1 minute'`)
+	p.bff.start(t, "gateway-bff")
+	p.bff.ready(t)
+	for end := time.Now().Add(time.Minute); ; time.Sleep(200 * time.Millisecond) {
+		if len(p.identity.query(t, `SELECT 1 FROM leavings WHERE `+until)) == 0 {
+			return
+		}
+		if time.Now().After(end) {
+			t.Fatalf("still there: %v\n%s", p.identity.query(t, `SELECT held, begun_at, erased_at FROM leavings`), &p.bff.out)
+		}
+	}
+}
+
 // TestAnAccountIsGoneForGood goes the whole way with the real programs: a colleague comes into a
 // team and is taken out again, and the owner deletes the account. Afterwards no database of any
 // service has a word of them.
 func TestAnAccountIsGoneForGood(t *testing.T) {
 	t.Parallel()
-	a := startAll(t, newWorld(t), "leaving")
-	identity, bff := a.runs["identity-svc"], a.runs["gateway-bff"]
-	mail := func(id string) string { return id + "@example.org" }
-
-	// as asks gateway-bff for a person who has just signed in.
-	as := func(person, method, path, body string, want int) []byte {
-		t.Helper()
-		req, err := http.NewRequestWithContext(t.Context(), method, "http://"+bff.health+path, strings.NewReader(body))
-		if err != nil {
-			t.Fatal(err)
-		}
-		for name, value := range map[string]string{"Authorization": "Bearer " + identity.value["IOGRID_SERVICE_TOKEN"], "Content-Type": "application/json",
-			"X-Iogrid-User-Id": person, "X-Iogrid-User-Email": mail(person), "X-Iogrid-Signed-In-At": time.Now().UTC().Format(time.RFC3339)} {
-			req.Header.Set(name, value)
-		}
-		resp, err := http.DefaultClient.Do(req)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer func() { _ = resp.Body.Close() }()
-		answer, _ := io.ReadAll(resp.Body)
-		if resp.StatusCode != want {
-			t.Fatalf("%s %s: %d, want %d: %s", method, path, resp.StatusCode, want, answer)
-		}
-		return answer
-	}
-	into := func(answer []byte, to any) {
-		t.Helper()
-		if err := json.Unmarshal(answer, to); err != nil {
-			t.Fatalf("%v: %s", err, answer)
-		}
-	}
-	key := func(person string) string {
-		t.Helper()
-		var made struct{ Plaintext string }
-		into(as(person, "POST", "/api/v1/customer/api-keys", `{"workspace_id":"`+somebody+`","label":"mark-of-a-key"}`, 201), &made)
-		return made.Plaintext
-	}
-	opens := func(key string) bool {
-		t.Helper()
-		_, answer := a.ask(t, call{service: "billing-svc", method: "POST", path: "/iogrid.billing.v1.ApiKeyService/ValidateApiKey", body: `{"apiKey":"` + key + `"}`})
-		var said struct{ Valid bool }
-		if err := json.NewDecoder(strings.NewReader(answer)).Decode(&said); err != nil { // the headers come after it
-			t.Fatalf("%v: %s", err, answer)
-		}
-		return said.Valid
-	}
-	// traces names every table of every service in which a row has one of the words.
-	databases := slices.DeleteFunc(slices.Collect(func(yield func(string) bool) {
-		for name := range a.runs {
-			if !yield(name) {
-				return
-			}
-		}
-	}), func(name string) bool { return a.runs[name].db == nil })
-	traces := func(words ...string) (found []string) {
-		t.Helper()
-		for _, name := range databases {
-			for _, row := range a.runs[name].query(t, `SELECT format('%I.%I', schemaname, tablename) FROM pg_tables WHERE schemaname NOT IN ('pg_catalog', 'information_schema')`) {
-				for _, word := range words {
-					if n := a.runs[name].query(t, fmt.Sprintf(`SELECT count(*) FROM %s r WHERE r::text ILIKE '%%' || $1 || '%%'`, row[0]), word)[0][0].(int64); n > 0 {
-						found = append(found, fmt.Sprintf("%s %s: %d rows with %s", name, row[0], n, word))
-					}
-				}
-			}
-		}
-		return found
-	}
-
-	for _, id := range []string{somebody, other} {
-		identity.query(t, `INSERT INTO identifiers (user_id, kind, email, verified) VALUES ($1, 'magic_link', $2, true)`, id, mail(id))
-	}
-	identity.query(t, `UPDATE workspaces SET name = 'mark-of-a-workspace' WHERE id = $1`, somebody)
-	a.runs["providers-svc"].query(t, `UPDATE providers SET display_name = 'mark-of-a-computer' WHERE id = $1`, somebody)
+	p := startPeople(t, "leaving")
+	team := "/api/v1/workspaces/" + somebody
 
 	// A colleague comes in, makes a key, and is taken out: the key ends in the same call.
-	team := "/api/v1/workspaces/" + somebody
-	as(somebody, "POST", team+"/invitations", `{"user_email":"`+mail(other)+`","role":"ADMIN"}`, 201)
-	var asked struct{ Invitations []struct{ ID string } }
-	into(as(other, "GET", "/api/v1/invitations", "", 200), &asked)
-	if len(asked.Invitations) != 1 {
-		t.Fatalf("the colleague was asked %d times", len(asked.Invitations))
-	}
-	as(other, "POST", "/api/v1/invitations/"+asked.Invitations[0].ID, "", 204)
-	theirs, own := key(other), key(somebody)
-	if !opens(theirs) || !opens(own) {
+	p.joins(t)
+	theirs, own := p.key(t, other), p.key(t, somebody)
+	if !p.opens(t, theirs) || !p.opens(t, own) {
 		t.Fatal("a key opens nothing, so this proves nothing")
 	}
-	if answer := as(somebody, "POST", "/api/v1/me/leaving", `{"gives_up":"0"}`, 409); !strings.Contains(string(answer), "others_in_team") {
+	if answer := p.as(t, somebody, "POST", "/api/v1/me/leaving", `{"gives_up":"0"}`, 409); !strings.Contains(string(answer), "others_in_team") {
 		t.Fatalf("others are in the team: %s", answer)
 	}
-	as(somebody, "DELETE", team+"/members/"+other, "", 204)
-	if opens(theirs) || !opens(own) {
+	p.as(t, somebody, "DELETE", team+"/members/"+other, "", 204)
+	if p.opens(t, theirs) || !p.opens(t, own) {
 		t.Fatal("the key of the colleague ends, and only that one")
 	}
-	as(other, "GET", team, "", 403)
+	p.as(t, other, "GET", team, "", 403)
+
+	// The old call deletes nothing and names the new one.
+	if answer := p.as(t, somebody, "DELETE", "/api/v1/me", "", 410); !strings.Contains(string(answer), "/api/v1/me/leaving") {
+		t.Fatalf("the old call: %s", answer)
+	}
+	// They want to hear when something does not work.
+	if status, answer := p.ask(t, call{service: "telemetry-svc", method: "POST", path: "/status/subscribe", body: `{"email":"` + mailOf(somebody) + `","services_filter":["web"]}`}); status != 202 {
+		t.Fatalf("the status page: %d %s", status, answer)
+	}
 
 	// The owner asks, changes their mind, and asks again.
-	as(somebody, "POST", "/api/v1/me/leaving", `{"gives_up":"0"}`, 201)
-	as(somebody, "DELETE", "/api/v1/me/leaving", "", 204)
-	as(somebody, "POST", "/api/v1/me/leaving", `{"gives_up":"0"}`, 201)
-	if !opens(own) {
+	p.as(t, somebody, "POST", "/api/v1/me/leaving", `{"gives_up":"0"}`, 201)
+	p.as(t, somebody, "DELETE", "/api/v1/me/leaving", "", 204)
+	p.as(t, somebody, "POST", "/api/v1/me/leaving", `{"gives_up":"0"}`, 201)
+	if !p.opens(t, own) {
 		t.Fatal("nothing changes for seven days")
 	}
-	marks := []string{mail(somebody), "mark-of-a-workspace", "mark-of-a-computer", "mark-of-a-key"}
+	marks := []string{mailOf(somebody), "mark-of-a-workspace", "mark-of-a-computer", "mark-of-a-key"}
 	for _, mark := range marks {
-		if len(traces(mark)) == 0 {
+		if len(p.traces(t, mark)) == 0 {
 			t.Fatalf("%s stands nowhere, so this proves nothing", mark)
 		}
 	}
-
-	// round lets the time come, and gateway-bff look: it does when it starts.
-	round := func(until string) {
-		t.Helper()
-		bff.stop(t)
-		identity.query(t, `UPDATE leavings SET ends_at = now() - interval '1 minute', next_at = now() - interval '1 minute'`)
-		bff.start(t, "gateway-bff")
-		bff.ready(t)
-		for end := time.Now().Add(time.Minute); ; time.Sleep(200 * time.Millisecond) {
-			if len(identity.query(t, `SELECT 1 FROM leavings WHERE `+until)) == 0 {
-				return
-			}
-			if time.Now().After(end) {
-				t.Fatalf("still there: %v\n%s", identity.query(t, `SELECT held, begun_at, erased_at FROM leavings`), &bff.out)
-			}
-		}
+	if found := strings.Join(p.traces(t, mailOf(somebody)), "\n"); !strings.Contains(found, "telemetry-svc ") {
+		t.Fatalf("the status page does not know them, so this proves nothing:\n%s", found)
 	}
-	round("erased_at IS NULL")
-	if opens(own) {
+
+	p.round(t, "erased_at IS NULL")
+	if p.opens(t, own) {
 		t.Error("the key of an account that is gone")
 	}
-	if found := traces(marks...); len(found) > 0 {
+	if found := p.traces(t, marks...); len(found) > 0 {
 		t.Errorf("still known:\n%s", strings.Join(found, "\n"))
 	}
-	if n := len(a.runs["providers-svc"].query(t, `SELECT 1 FROM providers WHERE owner_user_id = $1 AND removed_at IS NULL`, somebody)); n > 0 {
+	if n := len(p.runs["providers-svc"].query(t, `SELECT 1 FROM providers WHERE owner_user_id = $1 AND removed_at IS NULL`, somebody)); n > 0 {
 		t.Errorf("%d computers still work for them", n)
 	}
-	if n := len(a.runs["build-gateway"].query(t, `SELECT 1 FROM build_gateway_closed_workspaces WHERE workspace_id = $1`, somebody)); n != 1 {
+	if n := len(p.runs["build-gateway"].query(t, `SELECT 1 FROM build_gateway_closed_workspaces WHERE workspace_id = $1`, somebody)); n != 1 {
 		t.Error("the workspace is still open for builds and phones")
 	}
-	if len(traces(mail(other))) == 0 {
+	if len(p.traces(t, mailOf(other))) == 0 {
 		t.Error("the colleague is gone too")
 	}
-	round("true") // the last look, and nothing is left of the wish itself
+	p.round(t, "true") // the last look, and nothing is left of the wish itself
+}
+
+// TestAColleagueIsGoneForGood deletes the account of somebody who works in the team of another: more
+// keys than a list has, and a session that is still open afterwards. Nothing opens any more, and
+// nothing is written for that number again.
+func TestAColleagueIsGoneForGood(t *testing.T) {
+	t.Parallel()
+	p := startPeople(t, "colleague")
+	p.joins(t)
+	own := p.key(t, somebody)
+	const many = 520 // the list of the keys of a workspace has 200, and one of all of them had 500
+	for range many {
+		p.key(t, other)
+	}
+	first := p.runs["billing-svc"]
+	alive := func() int64 {
+		return first.query(t, `SELECT count(*) FROM api_key WHERE workspace_id = $1 AND revoked_at IS NULL AND label = 'mark-of-a-key'`, somebody)[0][0].(int64)
+	}
+	if n := alive(); n != many+1 {
+		t.Fatalf("%d keys, so this proves nothing", n)
+	}
+
+	p.as(t, other, "POST", "/api/v1/me/leaving", `{"gives_up":"900000000000000"}`, 201)
+	p.round(t, "erased_at IS NULL")
+	if n := alive(); n != 1 || !p.opens(t, own) {
+		t.Errorf("%d keys are left, want the one of the owner alone", n)
+	}
+	if n := p.identity.query(t, `SELECT count(*) FROM key_makers WHERE user_id = $1`, other)[0][0].(int64); n != 0 {
+		t.Errorf("%d keys are still written down for them", n)
+	}
+
+	// The session at the website, and one that was opened with the API, end with the account.
+	for _, c := range []struct{ method, path, body string }{
+		{"GET", "/api/v1/me", ""},
+		{"POST", "/api/v1/provide/pairing-tokens", `{}`},
+		{"PUT", "/api/v1/provide/payout-method", `{"kind":"FREE_VPN","destination_address":"` + mailOf(other) + `"}`},
+		{"POST", "/api/v1/customer/api-keys", `{"workspace_id":"` + somebody + `","label":"mark-of-a-key"}`},
+	} {
+		if answer := p.as(t, other, c.method, c.path, c.body, 401); !strings.Contains(string(answer), "account_deleted") {
+			t.Errorf("%s %s: %s", c.method, c.path, answer)
+		}
+	}
+	p.round(t, "true")
+	if found := p.traces(t, mailOf(other)); len(found) > 0 {
+		t.Errorf("still known:\n%s", strings.Join(found, "\n"))
+	}
+	for name, sql := range map[string]string{"providers-svc": `SELECT count(*) FROM pairing_tokens WHERE owner_user_id = $1`, "billing-svc": `SELECT count(*) FROM payout_methods WHERE user_id = $1`} {
+		if n := p.runs[name].query(t, sql, other)[0][0].(int64); n > 0 {
+			t.Errorf("%s has %d new rows of an account that is gone for good", name, n)
+		}
+	}
 }
