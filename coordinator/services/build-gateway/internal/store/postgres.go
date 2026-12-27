@@ -65,8 +65,8 @@ type persistedBuild struct {
 	WithdrawDue       bool              `json:"withdraw_due,omitempty"`
 }
 
-// persistedJob is the shape of the column `job`. Keys that ListOpen and
-// ListExpired ask for are left out when not set.
+// persistedJob is the shape of the column `job`. Keys that ListOpen, ListExpired and
+// ListUnclosed ask for are left out when not set.
 type persistedJob struct {
 	// Platform is missing in what was stored before there were builds for Android.
 	Platform      string              `json:"platform,omitempty"`
@@ -99,6 +99,7 @@ type persistedJob struct {
 	GivenBack              int                 `json:"given_back,omitempty"`
 	Purging                bool                `json:"purging,omitempty"`
 	PurgedAt               *time.Time          `json:"purged_at,omitempty"`
+	OwnerGone              bool                `json:"owner_gone,omitempty"`
 }
 
 type persistedArtifact struct {
@@ -120,7 +121,7 @@ func toPersistedJob(j *builds.Job) *persistedJob {
 		SourceSeenAt: j.SourceSeenAt, QueuedAt: j.QueuedAt, TimeoutSecs: j.TimeoutSecs,
 		LeaseSecs: j.LeaseSecs, SeenAt: j.SeenAt, Nonce: j.Nonce,
 		ArtifactPaths: j.ArtifactPaths, ResultsNote: j.ResultsNote, Statement: j.Statement,
-		HasSecrets: j.HasSecrets, NeedsVM: j.NeedsVM, AnyXcode: j.AnyXcode, DemoID: j.DemoID, KeepUntil: j.KeepUntil, StoreFailed: j.StoreFailed, GivenBack: j.GivenBack, Purging: j.Purging, PurgedAt: j.PurgedAt,
+		HasSecrets: j.HasSecrets, NeedsVM: j.NeedsVM, AnyXcode: j.AnyXcode, DemoID: j.DemoID, KeepUntil: j.KeepUntil, StoreFailed: j.StoreFailed, GivenBack: j.GivenBack, Purging: j.Purging, PurgedAt: j.PurgedAt, OwnerGone: j.OwnerGone,
 		ArtifactPathsOnFailure: j.ArtifactPathsOnFailure, Failure: j.Failure, Measured: j.Measured,
 	}
 	for _, a := range j.Artifacts {
@@ -138,7 +139,7 @@ func (p *persistedJob) toJob() builds.Job {
 		SourceSeenAt: p.SourceSeenAt, QueuedAt: p.QueuedAt, TimeoutSecs: p.TimeoutSecs,
 		LeaseSecs: p.LeaseSecs, SeenAt: p.SeenAt, Nonce: p.Nonce,
 		ArtifactPaths: p.ArtifactPaths, ResultsNote: p.ResultsNote, Statement: p.Statement,
-		HasSecrets: p.HasSecrets, NeedsVM: p.NeedsVM, AnyXcode: p.AnyXcode, DemoID: p.DemoID, KeepUntil: p.KeepUntil, StoreFailed: p.StoreFailed, GivenBack: p.GivenBack, Purging: p.Purging, PurgedAt: p.PurgedAt,
+		HasSecrets: p.HasSecrets, NeedsVM: p.NeedsVM, AnyXcode: p.AnyXcode, DemoID: p.DemoID, KeepUntil: p.KeepUntil, StoreFailed: p.StoreFailed, GivenBack: p.GivenBack, Purging: p.Purging, PurgedAt: p.PurgedAt, OwnerGone: p.OwnerGone,
 		ArtifactPathsOnFailure: p.ArtifactPathsOnFailure, Failure: p.Failure, Measured: p.Measured,
 	}
 	for _, a := range p.Artifacts {
@@ -284,6 +285,12 @@ CREATE TABLE IF NOT EXISTS build_gateway_orders (
     ordered_at    TIMESTAMPTZ NOT NULL,
     PRIMARY KEY (workspace_id, key)
 );
+
+-- The workspaces whose owners have deleted their accounts. A row stays: an id is not used twice.
+CREATE TABLE IF NOT EXISTS build_gateway_closed_workspaces (
+    workspace_id  TEXT PRIMARY KEY,
+    closed_at     TIMESTAMPTZ NOT NULL
+);
 ` + installSchema
 	if _, err := s.pool.Exec(ctx, ddl); err != nil {
 		return fmt.Errorf("build-gateway: ensure schema: %w", err)
@@ -312,6 +319,9 @@ func (s *Postgres) Create(ctx context.Context, b *builds.Build, maxOpen int) err
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		// One new build of a customer at a time, or two of them would both be the last.
 		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('build-open:' || $1::text, 0))`, b.WorkspaceID); err != nil {
+			return err
+		}
+		if err := mayBegin(ctx, tx, b.WorkspaceID); err != nil {
 			return err
 		}
 		if b.Order != nil {
@@ -635,11 +645,61 @@ const terminalStatuses = `('succeeded','failed','timed_out','cancelled','rejecte
 func (s *Postgres) ListExpired(ctx context.Context, before time.Time, limit int) ([]*builds.Build, error) {
 	return s.query(ctx, `
 SELECT record - 'env_vars', job - 'statement' - 'measured', credit FROM build_gateway_builds
- WHERE status IN `+terminalStatuses+` AND submitted_at < $1
-   AND (record->>'finished_at')::timestamptz < $1
+ WHERE status IN `+terminalStatuses+`
    AND NOT COALESCE(job ? 'purged_at', FALSE) AND NOT COALESCE(credit ? 'open', FALSE)
-   AND COALESCE((job->>'keep_until')::timestamptz < $3, TRUE)
+   AND (COALESCE(job ? 'owner_gone', FALSE)
+        OR submitted_at < $1 AND (record->>'finished_at')::timestamptz < $1
+           AND COALESCE((job->>'keep_until')::timestamptz < $3, TRUE))
  ORDER BY submitted_at ASC LIMIT $2`, before, limit, s.now())
+}
+
+// Close implements Store. What begins in the workspace holds the same lock (Create, AddLink):
+// it is there when Close returns, for its caller to end, or it finds the mark.
+func (s *Postgres) Close(ctx context.Context, workspaceID string) error {
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('build-open:' || $1::text, 0))`, workspaceID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `
+INSERT INTO build_gateway_closed_workspaces (workspace_id, closed_at) VALUES ($1, $2) ON CONFLICT (workspace_id) DO NOTHING`, workspaceID, s.now()); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `DELETE FROM build_gateway_orders WHERE workspace_id = $1`, workspaceID)
+		return err
+	})
+	if err != nil {
+		return fmt.Errorf("build: close a workspace: %w", err)
+	}
+	return nil
+}
+
+// Closed implements Store.
+func (s *Postgres) Closed(ctx context.Context, workspaceID string) (bool, error) {
+	err := mayBegin(ctx, s.pool, workspaceID)
+	if errors.Is(err, builds.ErrWorkspaceClosed) {
+		return true, nil
+	}
+	return false, err
+}
+
+// mayBegin returns builds.ErrWorkspaceClosed for a closed workspace.
+func mayBegin(ctx context.Context, q queryRower, workspaceID string) error {
+	var closed bool
+	if err := q.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM build_gateway_closed_workspaces WHERE workspace_id = $1)`, workspaceID).Scan(&closed); err != nil {
+		return fmt.Errorf("build: is a workspace closed: %w", err)
+	}
+	if closed {
+		return builds.ErrWorkspaceClosed
+	}
+	return nil
+}
+
+// ListUnclosed implements Store.
+func (s *Postgres) ListUnclosed(ctx context.Context, workspaceID string, limit int) ([]*builds.Build, error) {
+	return s.query(ctx, `
+SELECT record - 'env_vars', job - 'statement' - 'measured', credit FROM build_gateway_builds
+ WHERE workspace_id = $1 AND NOT COALESCE(job ? 'owner_gone', FALSE)
+ ORDER BY submitted_at DESC LIMIT $2`, workspaceID, limit)
 }
 
 // Secrets implements Store.

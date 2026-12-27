@@ -1,0 +1,30 @@
+//go:build integration
+
+package store
+
+import (
+	"testing"
+
+	"github.com/iogrid/iogrid/coordinator/shared/erasetest"
+)
+
+// What every column that can hold words is for, and what becomes of it when a person leaves.
+func TestPostgres_EveryColumnWithWordsIsThoughtAbout(t *testing.T) {
+	pool, cleanup := newPostgresPool(t)
+	defer cleanup()
+	wipeAndMigrate(t, pool)
+	erasetest.Words(t, pool, map[string]string{
+		"goes: CloseWorkspace leaves only what stays names": `
+			workload_assignments.rejection_reason workloads.android_build_spec workloads.bandwidth_spec workloads.docker_spec workloads.gpu_spec
+			workloads.ios_build_spec workloads.labels workloads.result
+		`,
+		"stays: a word of ours, out of a list, or a number without a name": `
+			workload_assignments.image workload_assignments.latest_status workload_assignments.provider_id workloads.priority workloads.status
+			workloads.submitted_by_user_id workloads.type workloads.workspace_id
+		`,
+		"stays: what a computer can do, under its number": `
+			build_macs.cannot_build build_macs.cannot_fetch build_macs.cannot_start build_macs.images build_macs.off_platforms build_macs.owner_user_id
+			build_macs.platforms build_macs.provider_id
+		`,
+	})
+}

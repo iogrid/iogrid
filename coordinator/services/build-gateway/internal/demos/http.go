@@ -44,7 +44,7 @@ type HTTP struct {
 func (h HTTP) Mount(r chi.Router) {
 	limit := middleware.Timeout(time.Minute)
 	r.Group(func(r chi.Router) {
-		r.Use(limit, auth.Middleware(h.Validator, writeError), onlyText)
+		r.Use(limit, auth.Middleware(auth.WhileOpen(h.Validator, h.Service.builds.Closed), writeError), onlyText)
 		r.Post("/v1/builds/{id}/demo-links", h.createLink)
 		r.Get("/v1/builds/{id}/demo-links", h.listLinks)
 		r.Put("/v1/builds/{id}/demo-links/{link}", h.setLimits)

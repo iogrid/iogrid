@@ -54,6 +54,29 @@ func (c call) to(h http.Handler) (int, map[string]any, http.Header) {
 
 func bearer(key string) map[string]string { return map[string]string{"Authorization": "Bearer " + key} }
 
+// The keys of a closed workspace are refused here as at the other routes.
+func TestHTTP_ClosedWorkspace(t *testing.T) {
+	e := newEnv(t)
+	h := e.api()
+	b := e.built(maker, "Shop.app.zip", appZip("iPhoneSimulator"))
+	links := call{method: "POST", path: "/v1/builds/" + b.ID + "/demo-links", header: bearer("key-of-maker")}
+	if status, answer, _ := links.to(h); status != http.StatusCreated {
+		t.Fatalf("before: %d %v", status, answer)
+	}
+	if err := e.builds.CloseWorkspace(t.Context(), other, nil); err != nil {
+		t.Fatal(err)
+	}
+	if status, answer, _ := links.to(h); status != http.StatusCreated {
+		t.Errorf("somebody else's workspace is closed: %d %v", status, answer)
+	}
+	if err := e.builds.CloseWorkspace(t.Context(), maker, nil); err != nil {
+		t.Fatal(err)
+	}
+	if status, answer, _ := links.to(h); status != http.StatusUnauthorized || answer["error"] != "invalid_api_key" {
+		t.Errorf("closed: %d %v", status, answer)
+	}
+}
+
 func TestHTTP(t *testing.T) {
 	e := newEnv(t)
 	h := e.api()

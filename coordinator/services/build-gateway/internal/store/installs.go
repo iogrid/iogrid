@@ -483,6 +483,12 @@ func (s *Postgres) ReadyFiles(ctx context.Context, buildID string) ([]*install.F
 // link is there to be seen.
 func (s *Postgres) AddLink(ctx context.Context, l install.Link, fileID string, mark install.Secret, most int) error {
 	return failed("add a link", pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock_shared(hashtextextended('build-open:' || $1::text, 0))`, l.MakerID); err != nil {
+			return err
+		}
+		if err := mayBegin(ctx, tx, l.MakerID); err != nil {
+			return err
+		}
 		if _, err := tx.Exec(ctx, `
 INSERT INTO build_gateway_makers (workspace_id, mark, created_at) VALUES ($1, $2, $3) ON CONFLICT (workspace_id) DO NOTHING`,
 			l.MakerID, mark.Reveal(), l.CreatedAt); err != nil {
@@ -828,10 +834,13 @@ UPDATE build_gateway_install_files SET state = 'gone', bytes = 0, touched_at = $
 	return failed("mark a file as deleted", err)
 }
 
+// ofClosed holds for the rows of a workspace whose owner has deleted the account.
+const ofClosed = `workspace_id IN (SELECT workspace_id FROM build_gateway_closed_workspaces)`
+
 // Drop implements install.Store. With a file its links change as well, so they are locked first
 // here too.
 func (s *Postgres) Drop(ctx context.Context, before time.Time) error {
-	const old = `SELECT id FROM build_gateway_install_files WHERE state = 'gone' AND bytes = 0 AND touched_at < $1`
+	const old = `SELECT id FROM build_gateway_install_files WHERE state = 'gone' AND bytes = 0 AND (touched_at < $1 OR ` + ofClosed + `)`
 	return failed("forget the files that are deleted", pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `
 SELECT 1 FROM build_gateway_install_links WHERE file_id IN (`+old+`) ORDER BY reference_hash FOR UPDATE`, before); err != nil {
@@ -855,6 +864,13 @@ DELETE FROM build_gateway_install_links WHERE reference_hash IN (
 	if _, err := s.pool.Exec(ctx, `DELETE FROM build_gateway_app_certificates WHERE seen_at < $1`, before); err != nil {
 		return failed("forget old certificates", err)
 	}
-	_, err := s.pool.Exec(ctx, `DELETE FROM build_gateway_installations WHERE last_seen_at < $1`, before)
-	return failed("forget old installations", err)
+	if _, err := s.pool.Exec(ctx, `DELETE FROM build_gateway_installations WHERE last_seen_at < $1`, before); err != nil {
+		return failed("forget old installations", err)
+	}
+	// With the maker go the links and what they have installed: the closing has ended them.
+	_, err := s.pool.Exec(ctx, `
+WITH certificates AS (DELETE FROM build_gateway_app_certificates WHERE `+ofClosed+`)
+DELETE FROM build_gateway_makers WHERE `+ofClosed+`
+   AND NOT EXISTS (SELECT 1 FROM build_gateway_installations i WHERE i.maker_id = workspace_id AND i.ended_at IS NULL)`)
+	return failed("forget the makers whose accounts are deleted", err)
 }

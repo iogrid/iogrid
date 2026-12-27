@@ -20,9 +20,12 @@ func (s *Store) Invited(ctx context.Context, q Querier, address string) (is bool
 	return is, err
 }
 
-// Invite puts a plain address on the list and reports whether it is new there.
+// Invite puts a plain address on the list and reports whether it is new there. It stays there from
+// now on, also when a team that has asked it in takes that back.
 func (s *Store) Invite(ctx context.Context, address string) (bool, error) {
-	tag, err := s.Pool.Exec(ctx, `INSERT INTO invited_addresses (address) VALUES ($1) ON CONFLICT DO NOTHING`, address)
+	tag, err := s.Pool.Exec(ctx, `
+		WITH ours AS (UPDATE workspace_invites SET opened_door = FALSE WHERE invitee_email = $1::text::citext AND opened_door)
+		INSERT INTO invited_addresses (address) VALUES ($1) ON CONFLICT DO NOTHING`, address)
 	return tag.RowsAffected() > 0, err
 }
 

@@ -39,6 +39,7 @@ import (
 
 // Builds is what this package needs of builds.Service.
 type Builds interface {
+	Closed(ctx context.Context, workspaceID string) (bool, error)
 	Get(ctx context.Context, workspaceID, id string) (*builds.Build, error)
 	Views(ctx context.Context, bs ...*builds.Build) []*builds.View
 	OpenResult(ctx context.Context, workspaceID, id, name string) (*builds.Artifact, io.ReadSeekCloser, error)

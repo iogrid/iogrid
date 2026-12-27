@@ -120,7 +120,12 @@ func (s *BillingAPIKeyStore) Delete(ctx context.Context, workspaceID, id uuid.UU
 	if !slices.ContainsFunc(keys, func(k *billingv1.ApiKey) bool { return k.GetId().GetValue() == id.String() }) {
 		return ErrAPIKeyNotFound
 	}
-	_, err = s.client.RevokeApiKey(ctx, connect.NewRequest(&billingv1.RevokeApiKeyRequest{
+	return s.End(ctx, id)
+}
+
+// End proxies to billing-svc.RevokeApiKey, which takes a key that has ended already too.
+func (s *BillingAPIKeyStore) End(ctx context.Context, id uuid.UUID) error {
+	_, err := s.client.RevokeApiKey(ctx, connect.NewRequest(&billingv1.RevokeApiKeyRequest{
 		Id: &commonv1.UUID{Value: id.String()},
 	}))
 	if err == nil {

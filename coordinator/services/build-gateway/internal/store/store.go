@@ -28,6 +28,7 @@ type InMemory struct {
 	logSize map[string]int64
 	files   map[string]storedFile
 	orders  map[orderKey]order
+	closed  map[string]bool
 	now     func() time.Time
 }
 
@@ -58,6 +59,7 @@ func NewInMemory(now func() time.Time) *InMemory {
 		logSize: make(map[string]int64),
 		files:   make(map[string]storedFile),
 		orders:  make(map[orderKey]order),
+		closed:  make(map[string]bool),
 		now:     now,
 	}
 }
@@ -101,6 +103,9 @@ func (s *InMemory) Create(_ context.Context, b *builds.Build, maxOpen int) error
 	defer s.mu.Unlock()
 	if _, exists := s.items[b.ID]; exists {
 		return errors.New("build: id collision")
+	}
+	if s.closed[b.WorkspaceID] {
+		return builds.ErrWorkspaceClosed
 	}
 	if b.Order != nil {
 		if before := s.ordered(b.WorkspaceID, b.Order.Key); before != nil {
@@ -334,7 +339,37 @@ func (s *InMemory) ListExpired(_ context.Context, before time.Time, limit int) (
 	var out []*builds.Build
 	for _, b := range s.items {
 		kept := b.KeepUntil != nil && b.KeepUntil.After(s.now())
-		if b.Status.Terminal() && b.PurgedAt == nil && !b.HoldsCredit() && !kept && b.FinishedAt != nil && b.FinishedAt.Before(before) && len(out) < limit {
+		due := b.OwnerGone || !kept && b.FinishedAt != nil && b.FinishedAt.Before(before)
+		if b.Status.Terminal() && b.PurgedAt == nil && !b.HoldsCredit() && due && len(out) < limit {
+			out = append(out, forList(b))
+		}
+	}
+	return out, nil
+}
+
+// Close implements Store.
+func (s *InMemory) Close(_ context.Context, workspaceID string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.closed[workspaceID] = true
+	maps.DeleteFunc(s.orders, func(k orderKey, _ order) bool { return k.workspaceID == workspaceID })
+	return nil
+}
+
+// Closed implements Store.
+func (s *InMemory) Closed(_ context.Context, workspaceID string) (bool, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.closed[workspaceID], nil
+}
+
+// ListUnclosed implements Store.
+func (s *InMemory) ListUnclosed(_ context.Context, workspaceID string, limit int) ([]*builds.Build, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	var out []*builds.Build
+	for _, b := range s.items {
+		if b.WorkspaceID == workspaceID && !b.OwnerGone && len(out) < limit {
 			out = append(out, forList(b))
 		}
 	}

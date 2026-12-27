@@ -227,6 +227,7 @@ func startAll(t *testing.T, w *world) *all {
 		t.Fatalf("no API key: %s", answer)
 	}
 	a.names["{apiKey}"] = made.PlaintextKey
+	a.names["{invitation}"] = other
 	return a
 }
 

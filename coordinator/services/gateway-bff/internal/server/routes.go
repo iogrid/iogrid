@@ -168,6 +168,9 @@ func Mount(deps Deps) func(chi.Router) {
 			// verified from the body, so only the web's server may call it.
 			r.With(serviceTokenOnly(deps.Config.ServiceToken)).Post("/me/identifiers", api.EnsureMyIdentifier)
 			r.Delete("/me/identifiers/{id}", api.RemoveMyIdentifier)
+			for _, method := range []string{http.MethodGet, http.MethodPost, http.MethodDelete} {
+				r.Method(method, "/me/leaving", http.HandlerFunc(api.Leaving))
+			}
 			// PUT /me/preferred-landing-role — EPIC #422 /welcome
 			// picker. JSON forward to identity-svc's chi route via the
 			// service-token shim. Identity-svc owns the enum-cast
@@ -399,7 +402,13 @@ func Mount(deps Deps) func(chi.Router) {
 				r.Post("/{id}/members", api.AddMember)
 				r.Patch("/{id}/members/{userID}", api.UpdateMemberRole)
 				r.Delete("/{id}/members/{userID}", api.RemoveMember)
+				r.Get("/{id}/invitations", api.Invitations)
+				r.Post("/{id}/invitations", api.Invitations)
+				r.Delete("/{id}/invitations/{invitation}", api.Invitations)
 			})
+			r.Get("/invitations", api.Invitations)
+			r.Post("/invitations/{invitation}", api.Invitations)
+			r.Delete("/invitations/{invitation}", api.Invitations)
 
 			// /offramp ----------------------------------------------------
 			// Off-ramp adapter surface (issue #167 / #169 / #170).

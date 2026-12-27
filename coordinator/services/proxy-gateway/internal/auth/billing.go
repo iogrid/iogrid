@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
-	"sync"
 	"time"
 
 	"connectrpc.com/connect"
@@ -15,21 +14,11 @@ import (
 	"github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/billing/v1/billingv1connect"
 )
 
-const cacheTTL = 60 * time.Second
-
-// Connect is a Validator backed by billing-svc's ValidateApiKey RPC.
-// Positive results are cached locally for cacheTTL (60s) to keep the
-// hot path off the upstream on every SOCKS5 USERPASS handshake.
+// Connect is a Validator backed by billing-svc's ValidateApiKey RPC. It asks at every new
+// connection and remembers no key: a key that is revoked, or whose account is deleted, opens
+// none from that moment on.
 type Connect struct {
 	client billingv1connect.ApiKeyServiceClient
-
-	mu    sync.Mutex
-	cache map[string]cacheEntry
-}
-
-type cacheEntry struct {
-	customer Customer
-	expiry   time.Time
 }
 
 // NewConnect creates a Connect Validator dialling billing-svc at baseURL.
@@ -40,22 +29,16 @@ func NewConnect(baseURL string, httpClient connect.HTTPClient) *Connect {
 	}
 	return &Connect{
 		client: billingv1connect.NewApiKeyServiceClient(httpClient, baseURL),
-		cache:  make(map[string]cacheEntry),
 	}
 }
 
-// Validate resolves the API key against billing-svc, with a 60s local
-// cache on positive results. Unknown or revoked keys return ErrInvalidKey;
+// Validate resolves the API key against billing-svc. Unknown or revoked keys return ErrInvalidKey;
 // suspended workspaces return ErrSuspended. While billing-svc does not say,
 // no key lets traffic through, but that is another error: the key may be good.
 func (c *Connect) Validate(ctx context.Context, apiKey string) (*Customer, error) {
 	apiKey = strings.TrimSpace(apiKey)
 	if apiKey == "" {
 		return nil, ErrInvalidKey
-	}
-
-	if cust, ok := c.lookup(apiKey); ok {
-		return cust, nil
 	}
 
 	resp, err := c.client.ValidateApiKey(ctx, connect.NewRequest(&billingv1.ValidateApiKeyRequest{
@@ -73,7 +56,7 @@ func (c *Connect) Validate(ctx context.Context, apiKey string) (*Customer, error
 		return nil, ErrSuspended
 	}
 
-	cust := Customer{
+	return &Customer{
 		WorkspaceID:       uuidValue(r.GetWorkspaceId()),
 		CustomerID:        uuidValue(r.GetCustomerId()),
 		Tier:              tierString(r.GetTier()),
@@ -81,27 +64,7 @@ func (c *Connect) Validate(ctx context.Context, apiKey string) (*Customer, error
 		GeoTarget:         r.GetGeoTarget(),
 		KYCVerified:       r.GetKycVerified(),
 		ResolvedAt:        time.Now(),
-	}
-	c.store(apiKey, cust)
-	return &cust, nil
-}
-
-func (c *Connect) lookup(apiKey string) (*Customer, bool) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	e, ok := c.cache[apiKey]
-	if !ok || time.Now().After(e.expiry) {
-		delete(c.cache, apiKey)
-		return nil, false
-	}
-	out := e.customer
-	return &out, true
-}
-
-func (c *Connect) store(apiKey string, cust Customer) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.cache[apiKey] = cacheEntry{customer: cust, expiry: time.Now().Add(cacheTTL)}
+	}, nil
 }
 
 // uuidValue safely dereferences a *commonv1.UUID, returning "" for nil.

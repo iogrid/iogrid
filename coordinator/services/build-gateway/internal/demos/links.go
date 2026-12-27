@@ -387,6 +387,29 @@ UPDATE build_gateway_demo_links SET ended_at = COALESCE(ended_at, now()), ended_
 	return nil
 }
 
+// EndWorkspace ends all links of a workspace and the demos that run on them, because its owner
+// deletes the account. The rows go in the next hour, see tidy. Those of its phones are not here:
+// phones.EraseWorkspace ends them.
+func (s *Service) EndWorkspace(ctx context.Context, workspaceID string) error {
+	rows, err := s.pool.Query(ctx, `
+SELECT id, build_id FROM build_gateway_demo_links l WHERE workspace_id = $1 AND (ended_at IS NULL
+    OR EXISTS (SELECT FROM build_gateway_demos d WHERE d.link_id = l.id AND d.status <> 'ended'))`, workspaceID)
+	if err != nil {
+		return err
+	}
+	type link struct{ ID, BuildID string }
+	links, err := pgx.CollectRows(rows, pgx.RowToStructByPos[link])
+	if err != nil {
+		return err
+	}
+	for _, l := range links {
+		if err := s.EndLink(ctx, workspaceID, l.BuildID, l.ID); err != nil && !errors.Is(err, ErrNoLink) {
+			return err
+		}
+	}
+	return nil
+}
+
 // findApp returns the result that is an app for the phone of a demo, and the name of the app.
 func (s *Service) findApp(ctx context.Context, b *builds.Build, artifact string) (*builds.Artifact, theApp, error) {
 	no := func(why error) (*builds.Artifact, theApp, error) { return nil, theApp{}, why }

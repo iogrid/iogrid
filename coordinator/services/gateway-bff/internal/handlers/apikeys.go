@@ -36,6 +36,8 @@ type APIKeyStore interface {
 	Create(ctx context.Context, workspaceID uuid.UUID, label string) (APIKey, error)
 	List(ctx context.Context, workspaceID uuid.UUID) ([]APIKey, error)
 	Delete(ctx context.Context, workspaceID, id uuid.UUID) error
+	// End ends a key by its id alone, for this service itself and not for a person who names one.
+	End(ctx context.Context, id uuid.UUID) error
 }
 
 // ErrAPIKeyNotFound is returned when an id does not match a stored key.
@@ -112,4 +114,15 @@ func (s *MemoryAPIKeyStore) Delete(_ context.Context, workspaceID, id uuid.UUID)
 func stripped(k APIKey) APIKey {
 	k.Plaintext = ""
 	return k
+}
+
+// End removes a key, whichever workspace it is for.
+func (s *MemoryAPIKeyStore) End(_ context.Context, id uuid.UUID) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.keys[id]; !ok {
+		return ErrAPIKeyNotFound
+	}
+	delete(s.keys, id)
+	return nil
 }

@@ -33,7 +33,8 @@ import (
 //	  { workspace_id, label }
 //	-> 201 { id, workspace_id, label, prefix, created_at, plaintext }
 func (a *API) CreateAPIKey(w http.ResponseWriter, r *http.Request) {
-	if _, ok := auth.FromContext(r.Context()); !ok {
+	claims, ok := auth.FromContext(r.Context())
+	if !ok {
 		writeError(w, http.StatusUnauthorized, "unauthenticated", "valid Bearer token required")
 		return
 	}
@@ -49,12 +50,16 @@ func (a *API) CreateAPIKey(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if !a.requireWorkspaceAccess(w, r, wsID) { // #688 IDOR guard
+	if !a.mayHaveKeys(w, r, wsID) {
 		return
 	}
 	k, err := a.APIKeyStore.Create(r.Context(), wsID, body.Label)
 	if err != nil {
 		writeFault(w, r, err)
+		return
+	}
+	if err := a.noteKey(r.Context(), madeKey{k.ID, wsID}, claims.UserID()); err != nil {
+		writeTold(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusCreated, k)
@@ -99,7 +104,7 @@ func (a *API) DeleteAPIKey(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if !a.requireWorkspaceAccess(w, r, wsID) { // #688 IDOR guard
+	if !a.mayHaveKeys(w, r, wsID) {
 		return
 	}
 	if err := a.APIKeyStore.Delete(r.Context(), wsID, id); err != nil {
@@ -111,6 +116,17 @@ func (a *API) DeleteAPIKey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// mayHaveKeys lets only an owner or admin make and end a key, because it spends the balance of the
+// workspace. The others see that there are some.
+func (a *API) mayHaveKeys(w http.ResponseWriter, r *http.Request, workspace uuid.UUID) bool {
+	role, ok := a.workspaceRole(w, r, workspace)
+	if ok && !mayBuy(role) {
+		writeError(w, http.StatusForbidden, "owner_or_admin_only", "only an owner or admin of the workspace makes and ends its keys")
+		return false
+	}
+	return ok
 }
 
 // usageRow is the /customer/usage wire shape the web client consumes

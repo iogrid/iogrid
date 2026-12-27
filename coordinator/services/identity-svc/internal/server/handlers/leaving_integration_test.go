@@ -1,0 +1,292 @@
+//go:build integration
+
+package handlers
+
+import (
+	"net/http/httptest"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
+
+	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/store"
+	"github.com/iogrid/iogrid/coordinator/shared/erasetest"
+)
+
+// sevenDaysLater is when the time of everybody has come.
+func (e *aTeam) sevenDaysLater() {
+	e.Helper()
+	if _, err := e.pool.Exec(e.Context(), `UPDATE leavings SET ends_at = now() - interval '1 second', next_at = now() - interval '1 second'`); err != nil {
+		e.Fatal(err)
+	}
+}
+
+// The way of somebody who leaves, step by step, and each step a second time.
+func TestLeaving(t *testing.T) {
+	e := newTeam(t)
+	ctx := t.Context()
+	leave := func(user uuid.UUID) error {
+		_, err := e.st.Leave(ctx, user, LeavingAfter, 7)
+		return err
+	}
+	due := func() *store.Due {
+		t.Helper()
+		d, err := e.st.TakeDue(ctx, time.Minute)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return d
+	}
+	e.is("ann has a team", leave(e.ann), store.ErrOthersInTeam)
+	e.is("nobody", leave(uuid.New()), store.ErrNotFound)
+	e.is("bob keeps what he never gave up", e.st.Keep(ctx, e.bob), nil)
+
+	e.is("bob asks", leave(e.bob), nil)
+	l, _, err := e.st.LeavingOf(ctx, e.bob)
+	if err != nil || l == nil || l.GivesUp != 7 || l.Begun || l.EndsAt.Sub(l.AskedAt) != LeavingAfter {
+		t.Fatalf("%+v, %v", l, err)
+	}
+	e.is("bob asks again", leave(e.bob), nil)
+	if again, _, _ := e.st.LeavingOf(ctx, e.bob); !again.EndsAt.Equal(l.EndsAt) {
+		t.Errorf("the seven days began again: %v, %v", again.EndsAt, l.EndsAt)
+	}
+	if d := due(); d != nil {
+		t.Errorf("%+v on the first day", d)
+	}
+	e.is("too early", e.st.Begin(ctx, e.bob), store.ErrNotFound)
+	if e.count(`users WHERE deleted_at IS NOT NULL`) != 0 || e.count(`workspace_members WHERE user_id = $1`, e.bob) != 1 {
+		t.Error("something was ended before its time")
+	}
+	e.is("bob changes his mind", e.st.Keep(ctx, e.bob), nil)
+	e.sevenDaysLater()
+	if d := due(); d != nil {
+		t.Errorf("%+v, and he has kept it", d)
+	}
+	e.is("begin after he kept it", e.st.Begin(ctx, e.bob), store.ErrNotFound)
+
+	// This time for good. Of two who look at the same moment one gets it.
+	own := e.workspace(e.bob)
+	e.is("bob asks a third time", leave(e.bob), nil)
+	e.sevenDaysLater()
+	var mu sync.Mutex
+	var got []*store.Due
+	var all sync.WaitGroup
+	for range 8 {
+		all.Go(func() {
+			d, err := e.st.TakeDue(ctx, time.Minute)
+			mu.Lock()
+			defer mu.Unlock()
+			if err != nil {
+				t.Error(err)
+			} else if d != nil {
+				got = append(got, d)
+			}
+		})
+	}
+	all.Wait()
+	if len(got) != 1 || got[0].UserID != e.bob || got[0].GivesUp != 7 || len(got[0].Workspaces) != 1 || got[0].Workspaces[0].ID != own {
+		t.Fatalf("%+v", got)
+	}
+	e.is("something is in the way", e.st.Hold(ctx, e.bob, "balance", time.Hour), nil)
+	if l, _, _ := e.st.LeavingOf(ctx, e.bob); l.Held != "balance" {
+		t.Errorf("%+v", l)
+	}
+	e.is("erase before it has begun", e.st.Erase(ctx, e.bob), store.ErrNotFound)
+
+	// Somebody joins his workspace on the last day.
+	e.join(own, e.bob, e.carol, "carol", store.RoleReadOnly)
+	e.is("begin", e.st.Begin(ctx, e.bob), store.ErrOthersInTeam)
+	e.is("carol goes", e.st.TakeOut(ctx, own, e.bob, e.carol), nil)
+	for range 2 {
+		e.is("begin", e.st.Begin(ctx, e.bob), nil)
+	}
+	e.is("too late", e.st.Keep(ctx, e.bob), store.ErrBegun)
+	e.is("hold, too late", e.st.Hold(ctx, e.bob, "balance", time.Hour), store.ErrNotFound)
+	if e.count(`workspace_members WHERE user_id = $1`, e.bob)+e.count(`workspaces WHERE owner_user_id = $1 AND deleted_at IS NULL`, e.bob) != 0 {
+		t.Error("bob is still somewhere")
+	}
+	e.is("a workspace for nobody", e.st.CreateWorkspace(ctx, nil, &store.Workspace{OwnerUserID: e.bob, Name: "again"}), store.ErrNotFound)
+	for range 2 {
+		e.is("erase", e.st.Erase(ctx, e.bob), nil)
+	}
+	e.sevenDaysLater()
+	if d := due(); d == nil || !d.Erased || len(d.Workspaces) != 1 {
+		t.Errorf("the last look: %+v", d)
+	}
+	e.is("gone", e.st.Gone(ctx, e.bob), nil)
+	e.sevenDaysLater()
+	if d := due(); d != nil {
+		t.Errorf("%+v after the end", d)
+	}
+}
+
+// While an owner leaves for good somebody says yes to an invitation, 30 times: either she is in the
+// team and it stays, or it is closed and she is in no team that nobody owns.
+func TestLeaving_WhileSomebodyJoins(t *testing.T) {
+	e := newTeam(t)
+	ctx := t.Context()
+	both := map[bool]int{}
+	for range 30 {
+		if _, err := e.pool.Exec(ctx, `DELETE FROM leavings; UPDATE users SET deleted_at = NULL; DELETE FROM workspace_invites;
+			DELETE FROM workspace_members; UPDATE workspaces SET deleted_at = now()`); err != nil {
+			t.Fatal(err)
+		}
+		own := e.workspace(e.bob)
+		id, err := e.ask(own, e.bob, "carol", store.RoleReadOnly)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := e.st.Leave(ctx, e.bob, LeavingAfter, 0); err != nil {
+			t.Fatal(err)
+		}
+		e.sevenDaysLater()
+		var yes, begun error
+		var all sync.WaitGroup
+		all.Go(func() { yes = e.st.Answer(ctx, e.carol, id, true) })
+		all.Go(func() { begun = e.st.Begin(ctx, e.bob) })
+		all.Wait()
+		if (yes == nil) == (begun == nil) {
+			t.Fatalf("she joins: %v, he goes: %v", yes, begun)
+		}
+		if n := e.count(`workspace_members m JOIN workspaces w ON w.id = m.workspace_id WHERE m.user_id = $1 AND w.deleted_at IS NOT NULL`, e.carol); n != 0 {
+			t.Fatal("she is in a team that is closed")
+		}
+		both[yes == nil]++
+	}
+	t.Logf("she was first %d times, he %d times", both[true], both[false])
+}
+
+// Every table of this service that knows a person is empty of them at the end. A table that comes
+// later fails here until somebody has thought about it.
+func TestLeaving_NothingStays(t *testing.T) {
+	e := newTeam(t)
+	ctx := t.Context()
+	const name, wallet, subject = "Zoe Example", "ZoeWa11et", "zoes-id-at-google"
+	zoe := &store.User{PrimaryEmail: "zoe@example.org", DisplayName: name, PictureURL: "https://example.org/zoe.png"}
+	if err := e.st.CreateUser(ctx, nil, zoe); err != nil {
+		t.Fatal(err)
+	}
+	id := zoe.ID
+	own := e.workspace(id)
+	for sql, args := range map[string][]any{
+		`INSERT INTO identifiers (user_id, kind, subject, email, verified) VALUES ($1, 'google', $2, 'zoe@example.org', true), ($1, 'magic_link', '', 'zoe.b@example.org', true)`: {id, subject},
+		`INSERT INTO sessions (user_id, refresh_token_hash, ip, user_agent, expires_at, address) VALUES ($1, 'h', '192.0.2.7', $2, now() + interval '1 day', 'zoe@example.org')`:  {id, name},
+		`INSERT INTO magic_link_tokens (token_hash, email, intent, expires_at) VALUES ('t', 'Zoe@example.org', 'signin', now())`:                                                  nil,
+		`INSERT INTO merge_audit (primary_user_id, reason, matched_email, matched_via) VALUES ($1, 'r', 'zoe@example.org', 'v')`:                                                  {id},
+		`INSERT INTO customer_wallet_bindings (user_id, wallet_address, wallet_provider) VALUES ($1, $2, 'phantom')`:                                                              {id, wallet},
+		`INSERT INTO invited_addresses (address) VALUES ('zoe@example.org'), ('zoe.b@example.org')`:                                                                               nil,
+		`INSERT INTO sign_in_codes (address, mailbox, browser) VALUES ('zoe+x@example.org', 'zoe@example.org', 'b')`:                                                              nil,
+		`INSERT INTO removed_sign_ins (user_id, kind, subject) VALUES ($1, 'apple', $2)`:                                                                                          {id, subject},
+		`INSERT INTO wishes (address, what) VALUES ('zoe.b@example.org', 'vpn')`:                                                                                                  nil,
+		`INSERT INTO key_makers (key_id, workspace_id, user_id) VALUES (gen_random_uuid(), $2, $1)`:                                                                               {id, own},
+		`UPDATE workspaces SET name = $2 WHERE id = $1`:                                                                                                                           {own, name + " — Personal"},
+		`UPDATE users SET apple_sub_hash = '\x00', notification_prefs = '{"to":"zoe@example.org"}' WHERE id = $1`:                                                                 {id},
+	} {
+		if _, err := e.pool.Exec(ctx, sql, args...); err != nil {
+			t.Fatalf("%s: %v", sql, err)
+		}
+	}
+	e.join(e.ws, e.ann, id, "zoe", store.RoleAdmin)
+	if _, err := e.ask(e.ws, id, "yan", store.RoleReadOnly); err == nil { // zoe's address was invited before
+		if _, err = e.ask(own, id, "xiu", store.RoleReadOnly); err != nil {
+			t.Fatal(err)
+		}
+	} else {
+		t.Fatal(err)
+	}
+	if _, err := e.ask(e.workspace(e.carol), e.carol, "zoe.b", store.RoleReadOnly); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.st.Leave(ctx, id, LeavingAfter, 0); err != nil {
+		t.Fatal(err)
+	}
+	marks := []string{id.String(), name, "zoe", wallet, subject, "192.0.2.7", "xiu@", "yan@"}
+	erasetest.Knows(t, e.pool, nil, marks...)
+
+	e.sevenDaysLater()
+	if err := e.st.Begin(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.st.Erase(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.st.Gone(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	erasetest.Forgotten(t, e.pool, map[string]string{
+		"users":      id.String() + " records of payments name it, and it must never be somebody else's",
+		"workspaces": id.String() + " the same, for what the workspace has paid",
+	}, marks...)
+	if n := e.count(`workspace_members`); n != 4 { // ann, bob and carol, and carol in her own
+		t.Errorf("%d memberships of the others", n)
+	}
+
+	unknown, err := e.st.Unknown(ctx, []string{"zoe@example.org", "ann@example.org", "nobody@example.org", "BOB@example.org"})
+	slices.Sort(unknown)
+	if err != nil || !slices.Equal(unknown, []string{"nobody@example.org", "zoe@example.org"}) {
+		t.Errorf("unknown: %q, %v", unknown, err)
+	}
+	// The same mailbox is a new person here.
+	again := e.person("zoe")
+	if again == id {
+		t.Error("the id was given to somebody again")
+	}
+}
+
+// The doors, for gateway-bff and the website alone.
+func TestLeaving_TheDoors(t *testing.T) {
+	e := newTeam(t)
+	const token = "the-service-token"
+	r := chi.NewRouter()
+	New(nil, e.st, nil).MountLeaving(r, token, nil)
+	call := func(method, path, body, bearer string) (int, string) {
+		req := httptest.NewRequest(method, "/internal/v1"+path, strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+bearer)
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		return w.Code, w.Body.String()
+	}
+	bob := "/users/" + e.bob.String() + "/leaving"
+	his := "/leavings/" + e.bob.String()
+	for _, c := range []struct {
+		method, path, body string
+		status             int
+		has                string
+	}{
+		{"GET", bob, "", 200, `"leaving":null`},
+		{"POST", bob, `{"gives_up":-1}`, 400, "invalid_argument"},
+		{"POST", "/users/" + e.ann.String() + "/leaving", `{"gives_up":0}`, 409, "others_in_team"},
+		{"POST", bob, `{"gives_up":3}`, 201, `"gives_up":3`},
+		{"POST", "/leavings/take", "", 204, ""},
+		{"POST", his + "/begin", "", 404, "not_found"},
+		{"POST", his + "/hold", `{"why":"A sentence."}`, 400, "invalid_argument"},
+		{"POST", his + "/hold", `{"why":"order"}`, 204, ""},
+		{"GET", bob, "", 200, `"held":"order"`},
+		{"DELETE", bob, "", 204, ""},
+		{"GET", "/users/x/leaving", "", 400, "invalid_argument"},
+		{"POST", "/people/unknown", `{"mails":["ann@example.org","x@example.org"]}`, 200, `{"unknown":["x@example.org"]}`},
+	} {
+		if status, _ := call(c.method, c.path, c.body, "another"); status != 401 {
+			t.Errorf("%s %s without the token: %d", c.method, c.path, status)
+		}
+		if status, body := call(c.method, c.path, c.body, token); status != c.status || !strings.Contains(body, c.has) {
+			t.Errorf("%s %s: %d %s, want %d with %s", c.method, c.path, status, body, c.status, c.has)
+		}
+	}
+	if status, _ := call("POST", bob, `{"gives_up":0}`, token); status != 201 {
+		t.Fatal(status)
+	}
+	e.sevenDaysLater()
+	for _, c := range [][3]string{{"POST", "/leavings/take", `"user_id":"` + e.bob.String()}, {"POST", his + "/begin", ""}, {"DELETE", bob, "has_begun"}, {"POST", his + "/erase", ""}, {"DELETE", his, ""}} {
+		if status, body := call(c[0], c[1], "", token); !strings.Contains(body, c[2]) || status >= 400 && c[2] != "has_begun" {
+			t.Errorf("%s %s: %d %s", c[0], c[1], status, body)
+		}
+	}
+	if status, _ := call("GET", bob, "", token); status != 404 {
+		t.Errorf("bob is still here: %d", status)
+	}
+}

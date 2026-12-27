@@ -122,6 +122,20 @@ func emptied(t *testing.T, dsn string) (*pgxpool.Pool, func()) {
 	return pool, pool.Close
 }
 
+// joins says yes to every team that has asked this person in.
+func joins(t *testing.T, st *store.Store, user uuid.UUID) {
+	t.Helper()
+	to, err := st.InvitationsTo(t.Context(), user)
+	if err != nil || len(to) == 0 {
+		t.Fatalf("the invitations: %v, %v", to, err)
+	}
+	for _, i := range to {
+		if err := st.Answer(t.Context(), user, i.ID, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 // seedUser is a tiny helper that mints a verified magic-link user for
 // the test. Returns its id.
 func seedUser(t *testing.T, ctx context.Context, st *store.Store, email string) uuid.UUID {
@@ -248,9 +262,10 @@ func TestWorkspace_AddMember_RoleEnforcement(t *testing.T) {
 	if err != nil {
 		t.Fatalf("alice AddMember bob: %v", err)
 	}
-	if addResp.Msg.GetPending() {
-		t.Errorf("bob exists; should not be pending")
+	if !addResp.Msg.GetPending() {
+		t.Errorf("bob has an account: he has to say yes first")
 	}
+	joins(t, st, bob)
 
 	// Bob (READ_ONLY) attempts to add Carol → PermissionDenied.
 	_, err = h.AddMember(authmw.WithAuthedUser(ctx, bob), connect.NewRequest(&identityv1.AddMemberRequest{
@@ -281,7 +296,7 @@ func TestWorkspace_AddMember_RoleEnforcement(t *testing.T) {
 	})); err != nil {
 		t.Fatalf("bob (now ADMIN) AddMember carol: %v", err)
 	}
-	_ = carol
+	joins(t, st, carol)
 
 	// ListMembers returns 3 rows (alice OWNER, bob ADMIN, carol READ_ONLY).
 	listResp, err := h.ListMembers(authmw.WithAuthedUser(ctx, alice),
@@ -316,6 +331,7 @@ func TestWorkspace_DeleteRequiresOwner(t *testing.T) {
 		UserEmail:   "bob@example.com",
 		Role:        identityv1.Role_ROLE_ADMIN,
 	}))
+	joins(t, st, bob)
 
 	// Bob (ADMIN) tries to delete → PermissionDenied.
 	_, err := h.DeleteWorkspace(authmw.WithAuthedUser(ctx, bob),

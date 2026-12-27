@@ -90,6 +90,9 @@ func main() {
 			slog.String("impact", "sessions are LOST on pod restart; set DATABASE_URL for prod"))
 	}
 
+	// The network addresses of a computer that no longer reports are not kept.
+	go store.CleanCandidates(ctx, st, store.CandidatesEvery, logger)
+
 	// --- STUN server setup (RFC 5389) ----------------------------------------
 	stunAddr := os.Getenv("STUN_LISTEN_ADDR")
 	if stunAddr == "" {
@@ -111,8 +114,8 @@ func main() {
 
 	// --- API key validator (#531) ------------------------------------------
 	// When BILLING_SVC_URL is set, every POST /v1/vpn/sessions must carry
-	// a valid api_key (validated against billing-svc.ValidateApiKey with a
-	// 60s positive cache). Unset = no customer can connect.
+	// a valid api_key (validated against billing-svc.ValidateApiKey at every
+	// request). Unset = no customer can connect.
 	//
 	// PROVIDERS_SVC_URL is where the keys of paired daemons are looked up;
 	// without it (or without IOGRID_SERVICE_TOKEN) no provider can connect.

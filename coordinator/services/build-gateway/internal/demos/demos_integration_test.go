@@ -979,6 +979,61 @@ func TestEndLink(t *testing.T) {
 	}
 }
 
+func TestEndWorkspace(t *testing.T) {
+	e := newEnv(t)
+	_, reference := e.link(maker)
+	d := e.start(reference)
+	_, unused := e.link(maker)
+	_, others := e.link(other)
+	for range 2 {
+		if err := e.pod().EndWorkspace(bg, maker); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e.ended(d, LinkEnded)
+	for _, r := range []string{reference, unused} {
+		_, err := e.pod().Start(bg, r)
+		refused(t, "a link of the workspace", err, ErrLinkExpired)
+	}
+	e.start(others)
+}
+
+// A phone runs until its owner ends it. When his workspace is closed he can end nothing any more,
+// so the closing does it, however long the phone runs; the phone of somebody else goes on.
+func TestEndWorkspace_APhoneWithoutAnEnd(t *testing.T) {
+	e := newEnv(t)
+	e.limits.Orders = 2
+	_, reference := e.link(maker)
+	_, foreign := e.link(other)
+	his := e.start(reference)
+	e.running(his)
+	theirs := e.start(foreign)
+	epoch := e.running(theirs)
+	theirsGoesOn := func() {
+		t.Helper()
+		a := e.hold(theirs.ID, HoldRequest{Relay: "a:1", Epoch: epoch, Device: true, Picture: true})
+		if a.State.State != Running {
+			t.Errorf("the phone of another workspace: %+v", a.State)
+		}
+	}
+	for _, d := range []*Started{his, theirs} {
+		e.ago(d.ID, 400*24*time.Hour)
+	}
+	theirsGoesOn()
+	if err := e.pod().EndWorkspace(bg, maker); err != nil {
+		t.Fatal(err)
+	}
+	e.ended(his, LinkEnded)
+	e.round()
+	if c := e.macs.Cancels(); len(c) != 1 || c[0] != e.order(his.ID) {
+		t.Errorf("cancelled: %v", c)
+	}
+	if left := one[int](e, `SELECT count(*) FROM build_gateway_demo_links WHERE workspace_id = $1 AND ended_at IS NULL`, maker); left != 0 {
+		t.Errorf("%d links have no end", left)
+	}
+	theirsGoesOn()
+}
+
 // The pod with the session hears only with its next call that the maker has ended the link. That
 // call must not bring the demo back, or his DELETE would last for 5 s.
 func TestEndLink_NoCallOfThePodUndoesIt(t *testing.T) {

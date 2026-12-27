@@ -30,7 +30,11 @@
 //
 // All of the first group but the last require a customer API key. The routes under /internal/v1 take
 // the dispatch token (dispatchTokenMiddleware); workloads-svc calls them, also on
-// behalf of the Macs. docs/adr/0003-ios-build-delivery.md is the contract, and
+// behalf of the Macs. Those under /internal/v1/workspaces take the token of gateway-bff:
+//
+//	DELETE /internal/v1/workspaces/{workspace}  its owner deletes his account (close_workspace.go)
+//
+// docs/adr/0003-ios-build-delivery.md is the contract, and
 // docs/contracts/builds-v1 what Android adds to it.
 package server
 
@@ -138,7 +142,7 @@ func (h *handlers) mount(r chi.Router) {
 
 	// Customer-facing subtree under /v1/builds — wraps the auth middleware.
 	r.Route("/v1/builds", func(r chi.Router) {
-		r.Use(noStoreForLinks, auth.Middleware(h.deps.Validator, writeError))
+		r.Use(noStoreForLinks, auth.Middleware(auth.WhileOpen(h.deps.Validator, h.deps.Service.Closed), writeError))
 		r.With(limit).Post("/", h.submitBuild)
 		r.With(limit).Get("/", h.listBuilds)
 		r.With(limit).Get("/credit", func(w http.ResponseWriter, r *http.Request) {
@@ -167,6 +171,7 @@ func (h *handlers) mount(r chi.Router) {
 		})
 	})
 	h.mountInstalls(r, limit, idle)
+	r.With(noStore, h.serviceTokenMiddleware, limit).Delete("/internal/v1/workspaces/{workspace}", h.closeWorkspace)
 
 	// Internal provider/runner-facing subtree — dispatch-token guarded, NEVER
 	// a customer API key. This is the path the daemon's build progress reaches
@@ -641,6 +646,8 @@ func Fail(w http.ResponseWriter, r *http.Request, err error) {
 		writeError(w, http.StatusUnprocessableEntity, problem.Code, problem.Error())
 	case errors.Is(err, store.ErrNotFound):
 		notFound(w)
+	case errors.Is(err, builds.ErrWorkspaceClosed): // while this request was on its way
+		writeError(w, http.StatusGone, "workspace_closed", "this workspace is closed, its owner has deleted the account")
 	case errors.Is(err, builds.ErrNoSuchFile):
 		writeError(w, http.StatusNotFound, "no_such_file", err.Error())
 	case errors.Is(err, builds.ErrInvalidTransition):

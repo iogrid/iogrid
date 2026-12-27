@@ -113,6 +113,7 @@ func buildDemos(ctx context.Context, logger *slog.Logger, pool *pgxpool.Pool, sv
 	if u, err := url.Parse(page); err == nil && u.Host != "" {
 		h.Origins = []string{u.Scheme + "://" + u.Host}
 	}
+	svc.EndsWith(d.EndWorkspace)
 	return h.Mount, d
 }
 
