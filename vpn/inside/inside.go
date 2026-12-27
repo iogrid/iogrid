@@ -64,9 +64,11 @@ func New(own, names netip.Addr, mtu int) (*Net, error) {
 	receive := tcpip.TCPReceiveBufferSizeRangeOption{Min: tcp.MinBufferSize, Default: 1 << 20, Max: window}
 	send := tcpip.TCPSendBufferSizeRangeOption{Min: tcp.MinBufferSize, Default: 1 << 20, Max: window}
 	grow := tcpip.TCPModerateReceiveBufferOption(true)
-	// Not its CUBIC: with that and 5 of 100 packets lost an upload stands still (measured with e2e/vpn-direct).
+	// Not its CUBIC: an upload is slower with it where packets are lost (measured with e2e/vpn-direct).
 	control := tcpip.CongestionControlOption("reno")
-	recovery := tcpip.TCPRACKLossDetection
+	// What is lost is found as RFC 6675 says, not by gVisor's usual way (RACK): with that one, after a gap that ended in a
+	// timeout, only two packets go out for each further timeout, and each of those takes twice as long (gap_test.go).
+	recovery := tcpip.TCPRecovery(0)
 	for _, option := range []tcpip.SettableTransportProtocolOption{&sack, &receive, &send, &grow, &control, &recovery} {
 		if err := n.stack.SetTransportProtocolOption(tcp.ProtocolNumber, option); err != nil {
 			return nil, fmt.Errorf("inside: %T: %s", option, err)
