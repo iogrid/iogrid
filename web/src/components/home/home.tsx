@@ -8,22 +8,23 @@ import { WorkspaceNotice } from "@/components/dashboard/workspace-notice";
 import { KINDS } from "@/components/home/kinds";
 import { Services } from "@/components/home/services";
 import { useInSight, useMe } from "@/components/layout/frame";
-import { title } from "@/components/balance/lines";
+import { title, whenLine } from "@/components/balance/lines";
 import {
-  atMost, Button, ButtonLink, Foot, Ledger, MacDrawing, Name, News, Phone, PhoneCard, PLACES, Plate, Rate, Section, Shelf, signed, Stage, TopLine, useSay,
+  atMost, Button, ButtonLink, Foot, Ledger, Name, News, OsSign, PhoneCard, PLACES, Plate, Rate, Section, Shelf, signed, Stage, TopLine, useSay,
   type LedgerLine, type StageSide,
 } from "@/design";
 import { PlusSign } from "@/design/icons";
 import { phoneWindow } from "@/lib/demo/own-window";
-import { computerLook, Headline, PauseButton } from "@/components/macs/parts";
+import { Headline, PauseButton, Picture } from "@/components/macs/parts";
 import type { HomeMac } from "@/lib/home/answer";
 import { addedThisMonth } from "@/lib/home/came";
-import { allMacs, brief, count, earns, inTrouble, macSays, macsSay, shareOf } from "@/lib/home/macs";
+import { brief, count, earns, inTrouble, macSays, macsSay, shareOf } from "@/lib/home/macs";
+import { useRoom } from "@/lib/home/room";
 import { usePauses, type Pauses } from "@/lib/home/use-pauses";
 import { inOrder, isOpen, phoneSays } from "@/lib/home/words";
 import { useApart } from "@/lib/home/apart";
 import { goes as earnedGoes, useAsks } from "@/lib/home/keep";
-import { aboutOf, clock, goToPhone, howLongSo, KIND, namesOn, needsTokens, pausePhone, pausesHere, when, why, type Phone as MyPhone } from "@/lib/phones";
+import { aboutOf, clock, goToPhone, howLongSo, KIND, needsTokens, pausePhone, pausesHere, why, type Phone as MyPhone } from "@/lib/phones";
 import { useLate } from "@/lib/use-late";
 import { useWorkspace, useWorkspaceLink } from "@/lib/use-workspace";
 import { isStopped, sumOf, total, useWallet, type Wallet } from "@/lib/wallet";
@@ -66,6 +67,7 @@ function Mine({ workspace, tellMe }: { workspace: string; tellMe: TellMe }) {
   const first = pauses.macs?.length === 0 && phones.list?.length === 0;
   const left = comes({ ...read, macs: pauses.macs }, on > 1 ? null : pauses, first);
   const right = goes({ read, phones, workspace, link, first });
+  const { side, room } = useRoom(!!pauses.macs);
   const pauseAll = () => {
     if (open.length) phones.pause(open);
     if (working.length) pauses.press(working, true);
@@ -75,7 +77,7 @@ function Mine({ workspace, tellMe }: { workspace: string; tellMe: TellMe }) {
       <h1 className="sr-only">Home</h1>
       <TopLine me={me} left={ink(left)} right={ink(right)} />
       <Stage
-        in={left}
+        in={{ ...left, ref: side, room }}
         out={right}
         busy={read.loading}
         lines={<Services macs={pauses.macs} phones={phones.list} left={left} right={right} link={link} tellMe={tellMe} />}
@@ -124,6 +126,7 @@ const Have = React.forwardRef<HTMLElement, { read: Wallet; whose?: React.ReactNo
   const given = lines.some((l) => l.kind === "grant") || lines.filter((l) => l.kind !== "earned" && l.kind !== "storage").length >= 50;
   const test = lines.some((l) => l.test) || (read.earnings !== null && read.earnings.network !== "mainnet-beta");
   const has = read.balance ? total(read.balance) : null;
+  const stopped = !!read.balance && isStopped(read.balance);
   return (
     <Plate
       ref={ref}
@@ -138,17 +141,24 @@ const Have = React.forwardRef<HTMLElement, { read: Wallet; whose?: React.ReactNo
       coming={sum.coming}
       comingTo={read.earnings?.goes_to === "wallet" ? "to your wallet" : undefined}
       actions={
-        <>
-          <ButtonLink look="line" small href={link("/balance/buy")}>
-            Buy
-          </ButtonLink>
-          <ButtonLink look="line" small href={link("/balance/send")}>
-            Send
-          </ButtonLink>
-        </>
+        stopped ? undefined : (
+          <>
+            <ButtonLink look="line" small href={link("/balance/buy")}>
+              Buy
+            </ButtonLink>
+            <ButtonLink look="line" small href={link("/balance/send")}>
+              Send
+            </ButtonLink>
+          </>
+        )
       }
       below={asks ? <Keep macs={read.macs?.length ?? 0} leave={leave} again={read.again} /> : below}
     >
+      {stopped ? (
+        <p className="eq" role="status">
+          Your GRID cannot be used right now. <Link href={PLACES.help as Route}>Write to us</Link>, and we tell you why.
+        </p>
+      ) : null}
       {read.loading ? (
         late ? <p className="eq">We cannot reach ioGrid. We try again by ourselves.</p> : null
       ) : has === null ? (
@@ -161,18 +171,14 @@ const Have = React.forwardRef<HTMLElement, { read: Wallet; whose?: React.ReactNo
             <b>{atMost(has)}</b> bought
           </p>
           <p className="eq" role="status">
-            What your Mac earned does not answer right now, so there is no sum. Nothing of it is lost, and we ask again.
+            What you earned does not answer right now, so there is no sum. Nothing of it is lost, and we ask again.
           </p>
         </>
       ) : read.failed && read.at ? (
         <p className="eq" role="status">
           This was so at {clock(read.at)}. We cannot reach ioGrid right now, and try again.
         </p>
-      ) : read.balance && isStopped(read.balance) ? (
-        <p className="eq" role="status">
-          Your GRID cannot be used right now. <Link href={PLACES.help as Route}>Write to us</Link>, and we tell you why.
-        </p>
-      ) : sum.all === 0n ? (
+      ) : stopped ? null : sum.all === 0n ? (
         <p className="eq">Nothing yet. It grows when I share, and I use it here.</p>
       ) : apart && !asks ? (
         <p className="eq">What is on its way stands apart from now on, so the number is smaller. Nothing is lost.</p>
@@ -198,7 +204,7 @@ function Keep({ macs, leave, again }: { macs: number; leave: () => void; again: 
   return (
     <div className="askp">
       <p>
-        <b>{macs > 1 ? "Your Macs’ GRID go to your wallet." : "Your Mac’s GRID go to your wallet."}</b> Keep them here, so that you can use them?
+        <b>{macs > 1 ? "Your computers’ GRID go to your wallet." : "Your Mac’s GRID go to your wallet."}</b> Keep them here, so that you can use them?
       </p>
       <div className="row">
         <Button small busy={state === "busy"} onClick={keep}>
@@ -256,11 +262,11 @@ function Computers({ macs }: { macs: HomeMac[] }) {
   if (macs.length === 0) {
     return (
       <ul className="comps" aria-label="Computers you can share">
-        {KINDS.map(({ look, name, says, earns, width, href }) => (
+        {KINDS.map(({ system, name, says, href }) => (
           <li key={name}>
             <Link href={href as Route}>
               <span className="pic">
-                <MacDrawing look={look} width={width} lit={earns} />
+                <OsSign os={system} />
               </span>
               <b>{name}</b> <small>{says}</small>
             </Link>
@@ -277,7 +283,7 @@ function Computers({ macs }: { macs: HomeMac[] }) {
         <li key={m.id} className={inTrouble(m) ? "bad" : undefined}>
           <Link href={`${PLACES.macs}/${m.id}` as Route}>
             <span className="pic">
-              <MacDrawing look={computerLook(m)} width={m.mac ? 96 : 78} lit={earns(m)} />
+              <Picture mac={m} />
             </span>
             <b>{m.name}</b> <small>{macSays(m).short}</small>
           </Link>
@@ -286,9 +292,9 @@ function Computers({ macs }: { macs: HomeMac[] }) {
       <li className="add">
         <Link href={NEW_MAC as Route}>
           <span className="pic">
-            <MacDrawing look="tower" width={36} />
-            <MacDrawing look="linux" width={52} />
-            {macs.length < SHOWN ? <MacDrawing look="mini" width={62} /> : null}
+            {KINDS.map(({ system }) => (
+              <OsSign key={system} os={system} />
+            ))}
             <PlusSign />
           </span>
           <b>Add a computer</b> <small>Windows, Linux or Mac</small>
@@ -367,7 +373,7 @@ function comes(read: Wallet, pauses: Pauses | null, first: boolean): StageSide {
           <News long>Share a computer.</News>
           <Computers macs={macs} />
           <div className="says">
-            <p className="what">A Mac earns with an Apple chip and 16 GB.</p>
+            <p className="what">A Mac earns with an Apple chip, from 8 GB on.</p>
             <ButtonLink small href={NEW_MAC}>
               Add a computer
             </ButtonLink>
@@ -398,7 +404,7 @@ function comes(read: Wallet, pauses: Pauses | null, first: boolean): StageSide {
           <div className="acts row">
             {!one ? (
               macs.length >= SHOWN ? (
-                <ButtonLink look="line" small className={macs.length > SHOWN ? "hide-m" : "only-mid"} href={PLACES.macs} about={allMacs(macs) ? "Macs" : "computers"}>
+                <ButtonLink look="line" small className={macs.length > SHOWN ? "hide-m" : "only-mid"} href={PLACES.macs} about="computers">
                   See all {macs.length}
                 </ButtonLink>
               ) : null
@@ -489,11 +495,18 @@ function goes({ read, phones, workspace, link, first }: { read: Wallet; phones: 
         <>
           <Take />
           <News long>Use what others share.</News>
-          <Shelf label="Phones you can open">
+          <ul className="comps" aria-label="Phones you can open">
             {(["ios", "android"] as const).map((kind) => (
-              <PhoneCard key={kind} name={KIND[kind]} says="in my browser" picture={<Phone kind={kind} size={1.45} state="open" apps={["Shop", "Notes"]} />} />
+              <li key={kind}>
+                <div className="c">
+                  <span className="pic">
+                    <OsSign os={kind} />
+                  </span>
+                  <b>{KIND[kind]}</b> <small>in my browser</small>
+                </div>
+              </li>
             ))}
-          </Shelf>
+          </ul>
           <div className="says">
             <p className="what">A phone is the first thing to try.</p>
             <ButtonLink small href={all}>
@@ -580,7 +593,7 @@ function OnePhone({ phone, children }: { phone: MyPhone; children: React.ReactNo
     <PhoneCard
       name={name}
       says={phoneSays(phone)}
-      picture={<Phone kind={platform === "android" ? "android" : "ios"} size={1.45} state={isOpen(phone) ? "open" : "paused"} apps={namesOn(phone)} />}
+      picture={<OsSign os={platform === "android" ? "android" : "ios"} mark={isOpen(phone) ? undefined : "paused"} />}
     >
       {children}
     </PhoneCard>
@@ -615,7 +628,7 @@ function Last({ read, href }: { read: Wallet; href: string }) {
   if (lines.length === 0) return null;
   const shown: LedgerLine[] = lines.slice(0, 5).map((l) => {
     const [name, more] = title(l);
-    return { id: String(l.id), amount: BigInt(l.amount), then: null, title: name, more, when: when(l.at) };
+    return { id: String(l.id), amount: BigInt(l.amount), then: null, title: name, more, when: whenLine(l) };
   });
   return (
     <Section

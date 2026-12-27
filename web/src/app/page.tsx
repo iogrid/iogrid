@@ -3,18 +3,17 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 
 import { OWNER_PERCENT, TEST_MONEY } from "@/content/products";
-import { ButtonLink, Details, Field, Flow, MacDrawing, Row, Rows, Section } from "@/design";
-import { auth } from "@/lib/auth";
+import { ButtonLink, Details, Field, Flow, OsSign, Row, Rows, Section } from "@/design";
 import { isClosed } from "@/lib/closed";
 import { ask, door, MY } from "@/lib/door";
-import { hasSession } from "@/lib/has-session";
+import { whoIsHere } from "@/lib/has-session";
 import { START } from "@/lib/landing";
 import { FirstLook } from "@/outside/first-look";
 import { Outside } from "@/outside/frame";
 import { WhatAPhoneCosts, WhatWorksToday } from "@/outside/sections";
 import { SHOWN } from "@/outside/shown";
 import { Uses } from "@/outside/uses";
-import { SmallPhone, Watch } from "@/outside/watch";
+import { Watch } from "@/outside/watch";
 
 export const metadata: Metadata = {
   title: { absolute: "ioGrid: share your computer, use what others share" },
@@ -30,7 +29,7 @@ const USES = ["Try your app on an iPhone you do not own.", "Show it to a friend 
  * ioGrid is closed its button asks for an invitation, for every other one would end at a shut door.
  */
 export default async function PublicPage() {
-  if ((await hasSession()) && (await auth())?.user) redirect(START as Route);
+  if (await whoIsHere()) redirect(START as Route);
   const closed = isClosed();
   return (
     <Outside left="var(--public-left)" right="#fff">
@@ -76,7 +75,7 @@ export default async function PublicPage() {
             </ButtonLink>
           </div>
           <div className="macp">
-            <MacDrawing width={312} lit />
+            <OsSign os="mac" />
           </div>
         </Field>
         <div className="lk a field night on">
@@ -105,7 +104,7 @@ export default async function PublicPage() {
             aria-label="What the Mac earns and what the phone costs meet in one balance"
           >
             <Field as="div" tone="sun" on>
-              <MacDrawing width={104} lit />
+              <OsSign os="mac" />
               <b>+0.43</b>
               <span>a minute</span>
             </Field>
@@ -114,7 +113,7 @@ export default async function PublicPage() {
               <span>GRID</span>
             </div>
             <Field as="div" tone="night" on>
-              <SmallPhone size={2.1} />
+              <OsSign os="android" />
               <b>−0.5</b>
               <span>a minute</span>
             </Field>
@@ -128,8 +127,8 @@ export default async function PublicPage() {
         <div className="two">
           <div>
             <h2 className="h1">Your Mac stays yours.</h2>
-            <div style={{ marginTop: 30, color: "var(--i)" }}>
-              <MacDrawing look="studio" width={210} lit />
+            <div className="yours">
+              <OsSign os="mac" />
             </div>
           </div>
           <Rows>
@@ -174,6 +173,7 @@ export default async function PublicPage() {
             Macs with an Apple chip and 16 GB of memory. One with 8 GB runs Android phones, one at a time, and neither iPhones nor app
             builds. Free on the disk: 48 GB for Android, 90 to 125 GB for the iPhone.
           </Details>
+          <Details title="I have Windows or Linux">They connect today, and earn nothing yet: their work is coming.</Details>
         </div>
       </Section>
 

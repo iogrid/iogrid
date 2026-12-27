@@ -40,7 +40,7 @@ it("shows each person once, with all that was asked for", async () => {
   render(<AskedPanel />);
   await screen.findByRole("link", { name: "a@example.org" });
   expect(group("They ask to come in").getAllByRole("listitem")).toHaveLength(1);
-  expect(group("They ask to come in").getByText(/when the VPN opens, to add a Mac/)).toBeInTheDocument();
+  expect(group("They ask to come in").getByText(/when the VPN opens, to share a computer/)).toBeInTheDocument();
   expect(group("Want to hear when something opens").getByRole("link", { name: "b@example.org" })).toBeInTheDocument();
   expect(group("Are invited").getByRole("link", { name: "c@example.org" })).toBeInTheDocument();
   expect(group("Are invited").queryByRole("button", { name: /^Invite/ })).toBeNull();

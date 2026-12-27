@@ -70,7 +70,7 @@ const answer = async (question: RegExp, name: string) => {
   await new Promise((done) => setTimeout(done, 1_050));
   fireEvent.click(within(sheet).getByRole("button", { name }));
 };
-const OF_HIS = "What your Macs earn goes to it.";
+const OF_HIS = "What your computers earn goes to it.";
 
 beforeEach(() => {
   for (const mock of [useWallet, setVisible, post, put, signOut]) mock.mockReset();
@@ -81,10 +81,10 @@ beforeEach(() => {
 describe("the wallet an owner is paid to", () => {
   it("says that his earnings go into his balance, with a wallet and without one", async () => {
     show(none, false, "balance");
-    expect(await screen.findByText(/^You have none here, and you need none: what your Macs earn comes into your balance\./)).toBeVisible();
+    expect(await screen.findByText(/^You have none here, and you need none: what your computers earn comes into your balance\./)).toBeVisible();
     cleanup();
     show(wallet(), false, "balance");
-    expect(await screen.findByText(/^What your Macs earn comes into your balance, and from there you can send GRID/)).toBeVisible();
+    expect(await screen.findByText(/^What your computers earn comes into your balance, and from there you can send GRID/)).toBeVisible();
     expect(screen.getByRole("link", { name: "Send GRID to it" })).toHaveAttribute("href", "/balance/send");
     cleanup();
     show(wallet(), false, "wallet");
@@ -94,16 +94,16 @@ describe("the wallet an owner is paid to", () => {
   it("does not say where they go before it knows", async () => {
     const { container } = show(wallet(), false, null);
     expect(await screen.findByText(/^It ends in/)).toBeVisible();
-    expect(container).not.toHaveTextContent(/What your Macs earn (goes|comes)/);
+    expect(container).not.toHaveTextContent(/What your computers earn (goes|comes)/);
     cleanup();
     const second = show(waits(), false, null);
     expect(await screen.findByText(/^Nothing is sent to it before .*\d{1,2}:\d{2}.*\.$/)).toBeVisible();
-    expect(second.container).not.toHaveTextContent(/What your Macs earn (goes|comes)/);
+    expect(second.container).not.toHaveTextContent(/What your computers earn (goes|comes)/);
   });
 
   it("says beside the button what a new wallet changes, and where he changes that", async () => {
     const CHANGES =
-      "From then on what your Macs earn goes to that wallet, not into your balance. " +
+      "From then on what your computers earn goes to that wallet, not into your balance. " +
       "You change that under Send to my wallet, with “Keep it here”.";
     const PING = "With a Ping wallet it keeps coming into your balance.";
     connected(SECOND);
@@ -139,7 +139,7 @@ describe("the wallet an owner is paid to", () => {
     show(none);
     await press("Use the one that ends in kxXy");
 
-    expect(await screen.findByText(/^What your Macs earn goes to it from .*\d{1,2}:\d{2}.* on\. Nothing is sent before\.$/)).toBeVisible();
+    expect(await screen.findByText(/^What your computers earn goes to it from .*\d{1,2}:\d{2}.* on\. Nothing is sent before\.$/)).toBeVisible();
     expect(screen.getByText(/^This wallet is used from .* on\.$/)).toBeVisible();
     expect(post.mock.calls).toEqual([
       [`${PATH}/ask`, { wallet: FIRST }],

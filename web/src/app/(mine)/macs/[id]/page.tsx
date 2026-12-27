@@ -4,7 +4,7 @@ import { Macs } from "@/components/macs/macs";
 import { programHasSwitches } from "@/lib/hosts";
 import { signedIn } from "@/lib/signed-in";
 
-export const metadata: Metadata = { title: "My Mac" };
+export const metadata: Metadata = { title: "My computer" };
 
 /** /macs/<id>: one Mac of several. */
 export default async function MacPage({ params }: { params: Promise<{ id: string }> }) {

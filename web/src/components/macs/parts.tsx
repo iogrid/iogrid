@@ -2,9 +2,9 @@
 
 import * as React from "react";
 
-import { Button, CodeLine, MacDrawing, Name, Sheet, useSay, type ComputerLook, type MacLook } from "@/design";
+import { Button, CodeLine, Name, OsSign, Sheet, useSay } from "@/design";
 import type { HomeMac } from "@/lib/home/answer";
-import { earns, macSays, press } from "@/lib/home/macs";
+import { macSays, markOf, osOf, press } from "@/lib/home/macs";
 import { whyNot, type Pauses } from "@/lib/home/use-pauses";
 
 /** "Mac mini is earning.", "We look at Mac mini." */
@@ -18,20 +18,8 @@ export function Headline({ mac }: { mac: HomeMac }) {
   );
 }
 
-/** Which Mac it looks like. The program does not tell the model, so its name has to. */
-export const lookOf = (name: string, chip = ""): MacLook => {
-  if (/book/i.test(name)) return "book";
-  if (/imac/i.test(name)) return "imac";
-  return /studio/i.test(name) || /(Max|Ultra)$/.test(chip) ? "studio" : "mini";
-};
-
-/** The same for each computer: with Windows it is a PC, with Linux a screen and its box. */
-export const computerLook = (m: HomeMac): ComputerLook =>
-  m.mac ? lookOf(m.name, m.about.chip) : /windows/i.test(`${m.about.system ?? ""} ${m.about.program?.platform ?? ""}`) ? "tower" : "linux";
-
-export const Picture = ({ mac, width }: { mac: HomeMac; width: number }) => (
-  <MacDrawing look={computerLook(mac)} width={width} lit={earns(mac)} gone={mac.state === "silent"} />
-);
+/** Its sign, and on it whether it is paused or silent. */
+export const Picture = ({ mac }: { mac: HomeMac }) => <OsSign os={osOf(mac)} mark={markOf(mac)} />;
 
 /** "Pause", or "Go on" where it is this website that has paused it. */
 export function PauseButton({ mac, pauses, look, small }: { mac: HomeMac; pauses: Pauses; look?: "line"; small?: boolean }) {

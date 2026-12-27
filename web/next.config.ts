@@ -36,7 +36,7 @@ const nextConfig: NextConfig = {
         "/signed-out": "/",
         "/pricing": "/prices",
         "/beta": "/ask",
-        "/status": "/help",
+        "/status/:rest*": "/help",
         "/security": "/help#security",
         "/:old(docs|blog|token|transparency|about)": "/today",
         "/account/verify-request": "/in?type=email",
@@ -50,14 +50,17 @@ const nextConfig: NextConfig = {
         // It is open: such a Mac runs Android phones.
         "/soon/small": "/macs/new/small",
       }).map(([source, destination]) => ({ source, destination, permanent: false })),
-      // Short enough to type at the Mac, for whoever has the page on his phone.
-      { source: "/mac", destination: "/macs/new/get", permanent: false },
+      // Short enough to type at the computer, for whoever has the page on his phone.
+      { source: "/:at(mac|pc)", destination: "/macs/new/get", permanent: false },
       // Its keys are made where all keys are. Not for good: the VPN gets a page of its own when it opens.
       { source: "/customer/vpn", destination: "/builds", permanent: false },
       // Placeholders of May 2026 that said other things than these pages.
       { source: "/legal/tos", destination: "/terms", permanent: true },
       { source: "/legal/aup", destination: "/terms#use", permanent: true },
       { source: "/legal/privacy", destination: "/privacy", permanent: true },
+      { source: "/legal", destination: "/terms", permanent: true },
+      // The program for the iPhone opens this one.
+      { source: "/legal/mobile-terms", destination: "/legal/mobile-eula", permanent: true },
     ];
   },
   // i18n is configured at the routing layer via the App Router middleware

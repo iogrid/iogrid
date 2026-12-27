@@ -456,7 +456,7 @@ func TestPgStore_SurvivesReconnect(t *testing.T) {
 	owner := uuid.NewString()
 	p := &Provider{
 		OwnerUserID: owner,
-		DisplayName: "haticeyildiz-mac",
+		DisplayName: "sam-mac",
 		HostInfo:    HostInfo{Platform: PlatformMacOS},
 	}
 
@@ -482,7 +482,7 @@ func TestPgStore_SurvivesReconnect(t *testing.T) {
 	if err != nil {
 		t.Fatalf("get after reconnect: %v", err)
 	}
-	if got.DisplayName != "haticeyildiz-mac" {
+	if got.DisplayName != "sam-mac" {
 		t.Fatalf("provider did not survive reconnect: %+v", got)
 	}
 }
@@ -543,7 +543,7 @@ func TestPgStore_CreateProvider_SecondNotPrimary(t *testing.T) {
 }
 
 // TestPgStore_SetPrimaryProvider_AtomicSwap exercises the canonical
-// promote-second-daemon flow Hatice (multi-machine owner) needs.
+// promote-second-daemon flow that the owner of several machines needs.
 func TestPgStore_SetPrimaryProvider_AtomicSwap(t *testing.T) {
 	pool, _, cleanup := pgFixture(t)
 	defer cleanup()

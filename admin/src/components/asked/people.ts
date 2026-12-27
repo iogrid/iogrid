@@ -33,8 +33,8 @@ const PATH = "/api/v1/admin/wishes";
 const WANTS: Record<string, string> = {
   "": "to come in",
   phone: "a phone",
-  mac: "to add a Mac",
-  both: "a phone, and to add a Mac",
+  mac: "to share a computer",
+  both: "a phone, and to share a computer",
   vpn: "the VPN",
 };
 const OPENS: Record<string, string> = {

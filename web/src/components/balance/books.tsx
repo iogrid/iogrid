@@ -127,7 +127,7 @@ export function Books({
       ) : null}
       <nav aria-label="More about your balance" className="row" style={{ marginTop: 28 }}>
         <ButtonLink look="word" href="/balance/earned">
-          What my Macs earned
+          What my computers earned
         </ButtonLink>
         <ButtonLink look="word" href="/balance/earned#wallet">
           My wallet

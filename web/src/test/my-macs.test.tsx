@@ -1,5 +1,5 @@
 /**
- * My Macs: what each does now and why, what it earned, and what its owner can do with it from any device. The
+ * My computers: what each does now and why, what it earned, and what its owner can do with it from any device. The
  * answers are those of today's services, put together as the server of the website does it.
  */
 import fs from "node:fs";
@@ -197,6 +197,12 @@ describe("what a Mac says of itself", () => {
     ["with too little room", {}, { cannot_build: "too little space: 49 GB free, 123 GB needed" }, "Mac mini has too little room.", /49 GB are free, and it needs 123/],
     ["with room for Android alone", {}, { cannot_build: "", cannot_fetch: "too little space: 49 GB free, 123 GB needed" }, "Mac mini is ready.", /The iPhone has no room yet\..*make 74 GB free/],
     ["with a fault of its own", {}, { cannot_build: "the disk is read-only" }, "Mac mini cannot work right now.", /It says: the disk is read-only\. It tries again by itself/],
+    ["that waits for a new version", {}, { cannot_build: "this Mac has no image yet: it knows no kit; it waits for a new version of iogridd" }, "Mac mini cannot work right now.",
+      /it waits for a new version of iogridd\.(?! It tries)/],
+    ["whose owner has to bring something", {}, { cannot_build: "Apple's Rosetta is not on this Mac; `softwareupdate --install-rosetta` brings it" }, "Mac mini cannot work right now.",
+      /brings it\. Type that in the Terminal of the Mac\. Then it goes on by itself\./],
+    ["that needs its memory", {}, { cannot_build: "this Mac needs its memory for itself now; it goes on by itself when that is over" }, "Mac mini cannot work right now.",
+      /when that is over\.(?! It tries)/],
     ["silent", { lastSeenAt: "2026-12-26T06:00:00Z" }, { cannot_build: "" }, "Mac mini is silent.", /No sign since.*What it earned is safe.*Wake it.*Look at its internet.*Sign in on it once/],
     ["stopped by us", { status: "PROVIDER_STATUS_SUSPENDED" }, { cannot_build: "" }, "Mac mini takes no work.", /ioGrid has stopped it\. Write to us/],
     ["of another kind", intel, undefined, "Mac mini is connected.", /need an Apple chip, and this Mac has none\. Its turn comes with the VPN/],
@@ -330,7 +336,7 @@ describe("a pause", () => {
     programs = { [MAC]: program({ paused_at: new Date().toISOString() }) };
     macs = { [MAC]: { cannot_build: "you have paused this machine", hears: true } };
     await open();
-    expect(page()).toHaveTextContent(/You paused it at \S+( PM)?, and it was paused at the Mac itself too\. That one ends only there/);
+    expect(page()).toHaveTextContent(/You paused it at \S+( PM)?, and it was paused at the Mac itself too: that one ends only there, with “iogridd resume”/);
     await press("Go on Mac mini");
     expect(headline()).toBe("Mac mini is paused.");
     expect(page()).toHaveTextContent("It was paused at the Mac itself. It goes on only there");
@@ -738,7 +744,7 @@ describe("several Macs", () => {
     running = [order()];
     builds = [ran()];
     await open();
-    expect(headline()).toBe("One of two Macs earns.");
+    expect(headline()).toBe("One of two computers earns.");
     expect(page()).toHaveTextContent("+5.95 so far with what runs on them now.");
     const rows = within(screen.getByRole("list", { name: "Two of them" })).getAllByRole("listitem");
     expect(within(rows[0]!).getByRole("link", { name: "Studio is silent." })).toHaveAttribute("href", `/macs/${OTHER}`);
@@ -765,7 +771,7 @@ describe("several Macs", () => {
     expect(headline()).toBe("Studio is ready.");
     expect(screen.getByRole("link", { name: "All of them" })).toHaveAttribute("href", "/macs");
     await open({ id: "55555555-5555-4555-8555-555555555555" });
-    expect(headline()).toBe("This Mac is not in your account.");
+    expect(headline()).toBe("This computer is not in your account.");
   });
 });
 
@@ -785,7 +791,7 @@ it("shows them also while his workspaces do not answer: they are the person's", 
 it("without an answer it says so, and no number", async () => {
   get.mockRejectedValue(new ApiError(503, "unavailable", ""));
   await open();
-  expect(headline()).toBe("Your Macs do not answer right now.");
+  expect(headline()).toBe("Your computers do not answer right now.");
   expect(page()).not.toHaveTextContent(/\d/);
 });
 

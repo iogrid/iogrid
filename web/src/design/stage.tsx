@@ -15,6 +15,9 @@ export interface StageSide {
   /** Nothing yet, and an offer. */
   fresh?: boolean;
   children?: React.ReactNode;
+  ref?: React.Ref<HTMLElement>;
+  /** So high it is at least, in pixels, before its answer is there. */
+  room?: number;
 }
 
 export interface StageProps {
@@ -30,8 +33,10 @@ export interface StageProps {
 /** In, balance, out: always in this order. On a computer from left to right, on a mobile from top to bottom. */
 export function Stage({ in: comes, out: goes, children, busy, lines }: StageProps) {
   const seam = comes.folded ? "30%" : goes.folded ? "70%" : "50%";
-  const side = (at: "in" | "out", { tone: of, on, folded, fresh, children: inside }: StageSide) => (
+  const side = (at: "in" | "out", { tone: of, on, folded, fresh, children: inside, ref, room }: StageSide) => (
     <section
+      ref={ref}
+      style={room ? { minHeight: room } : undefined}
       className={cn(tone(of, on), at, folded && "fold", fresh && "fresh")}
       aria-label={at === "in" ? "What comes in" : "What goes out"}
     >
