@@ -37,7 +37,7 @@ export function TopLine({ me, home = PLACES.home, bare, left, right, enter }: To
     <header className="top" style={style}>
       <Link className="logo l" href={(me ? home : "/") as Route}>
         <Logo />
-        <span className="vh">io </span>Grid<span className="vh"> home</span>
+        <span className="vh">io Grid home</span>
       </Link>
       <div className="me">
         {bare ? null : me ? (
