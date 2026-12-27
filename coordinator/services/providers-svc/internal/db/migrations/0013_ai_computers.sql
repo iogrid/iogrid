@@ -1,0 +1,20 @@
+-- +goose Up
+-- +goose StatementBegin
+-- What a computer that runs ioGrid's own programs for AI natively says about itself (docs/adr/0019):
+-- its graphics chip, and how long it needed for a few calls of our own. One row for each version of
+-- iogridd, so that a version which is slower shows. The report is the JSON of store.AIReport.
+--
+-- IF NOT EXISTS: two replicas may start at the same time.
+CREATE TABLE IF NOT EXISTS ai_computers (
+    provider_id    UUID NOT NULL REFERENCES providers(id) ON DELETE CASCADE,
+    version        TEXT NOT NULL,
+    said_at        TIMESTAMPTZ NOT NULL,
+    report         JSONB NOT NULL,
+    PRIMARY KEY (provider_id, version)
+);
+-- +goose StatementEnd
+
+-- +goose Down
+-- +goose StatementBegin
+DROP TABLE IF EXISTS ai_computers;
+-- +goose StatementEnd

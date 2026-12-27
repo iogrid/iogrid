@@ -1,0 +1,63 @@
+package store
+
+import (
+	"context"
+	"errors"
+	"reflect"
+	"testing"
+
+	"github.com/google/uuid"
+)
+
+func TestMemStore_AI(t *testing.T) { testAI(t, NewInMemory()) }
+
+// testAI is the contract of the store about native AI. The Postgres store runs it too, see
+// store_pg_test.go.
+func testAI(t *testing.T, s Store) {
+	ctx := context.Background()
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	mac := &Provider{OwnerUserID: uuid.NewString(), DisplayName: "mac", HostInfo: HostInfo{Platform: PlatformMacOS}}
+	check(s.CreateProvider(ctx, mac))
+	of := func() (out []AIComputer) {
+		all, err := s.AIComputers(ctx)
+		check(err)
+		for _, c := range all {
+			if c.ProviderID == mac.ID {
+				out = append(out, c)
+			}
+		}
+		return out
+	}
+
+	first := AIReport{
+		Version: "0.1.9", Chip: "Apple M1", MacOS: "15.7", Cores: 8, FastCores: 4, GraphicsCores: 8, MemoryMiB: 8192, GraphicsMiB: 5461,
+		Models: []string{"whisper-small.en"}, Missing: []string{"a sentence"},
+		Measured: []AIMeasured{
+			{Model: "whisper-small.en", LoadedMS: 900, MiddleMS: 700, SlowMS: 800, FirstMS: 690, Work: 20000, WrongPercent: new(0)},
+			{Model: "whisper-small.en", Neural: true, Why: "a reason"},
+		},
+	}
+	check(s.AISays(ctx, mac.ID, first))
+	second := first
+	second.Version, second.Measured = "0.1.10", nil
+	check(s.AISays(ctx, mac.ID, second))
+	second.Models = nil
+	check(s.AISays(ctx, mac.ID, second)) // again: one row for each version
+	all := of()
+	if len(all) != 2 || all[0].Name != "mac" || all[0].SaidAt.IsZero() ||
+		!reflect.DeepEqual(all[0].AIReport, second) || !reflect.DeepEqual(all[1].AIReport, first) {
+		t.Errorf("%+v", all)
+	}
+
+	if err := s.AISays(ctx, uuid.NewString(), first); !errors.Is(err, ErrNotFound) {
+		t.Errorf("of nobody: %v", err)
+	}
+	if err := s.AISays(ctx, "no id", first); !errors.Is(err, ErrNotFound) {
+		t.Errorf("no id: %v", err)
+	}
+}

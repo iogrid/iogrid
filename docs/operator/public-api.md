@@ -78,6 +78,7 @@ for such words in the answers.
 | `GET /api/v1/providers/address` | daemon `routing/src/egress.rs` | open: the address the caller is seen under |
 | `POST /api/v1/providers/{id}/capabilities` | daemon `core/src/capability_report.rs` | that provider |
 | `POST /api/v1/providers/{id}/program` | daemon `core/src/program.rs` | that provider |
+| `POST /api/v1/providers/{id}/ai` | daemon `core/src/run_ai.rs` | that provider |
 | `SchedulingService/StreamHeartbeats` (stream) | daemon `transport/src/lib.rs` | provider credential, own heartbeats |
 | **program-gateway** | | build-gateway `cmd/program-gateway` |
 | WebSocket `GET /v1/line` | daemon `line/src/lib.rs` | provider credential, in the `Authorization` of the upgrade. Then the line carries only our requests to the programs that run there ([the contract](../contracts/line-v1.md)). 503 while programs are off |

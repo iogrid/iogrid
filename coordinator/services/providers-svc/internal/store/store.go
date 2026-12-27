@@ -297,6 +297,13 @@ type Store interface {
 	Program(ctx context.Context, id string) (Program, error)
 	// Programs returns the machines of one owner, or of all: those that nobody has removed.
 	Programs(ctx context.Context, owner string) ([]Program, error)
+
+	// Our own programs for AI, natively (docs/adr/0019) -----------------
+	// AISays keeps the last report of a machine for a version of iogridd.
+	AISays(ctx context.Context, id string, r AIReport) error
+	// AIComputers returns every report of the machines that nobody has removed, the newest of
+	// each machine first.
+	AIComputers(ctx context.Context) ([]AIComputer, error)
 }
 
 // ListOptions parameterises ListProviders.
@@ -330,6 +337,7 @@ type memStore struct {
 
 	programOrders []ProgramOrder // the newest first
 	programs      map[string]Program
+	ai            []AIComputer
 
 	subsMu sync.Mutex
 	subs   map[string][]chan AuditEvent
