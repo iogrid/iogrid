@@ -2,9 +2,16 @@
 //! open port at home (docs/adr/0015, docs/contracts/line-v1.md). Here are its words; the tests of the service
 //! read the same `vectors.json`.
 
+#[cfg(test)]
+mod far;
+mod keep;
+mod serve;
+
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
+
+pub use keep::keep_open;
 
 /// Where the line goes to, at the host that this program knows for its other calls.
 pub const PATH: &str = "/v1/line";

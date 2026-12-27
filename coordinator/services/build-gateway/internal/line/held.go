@@ -1,0 +1,267 @@
+package line
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"sync"
+	"time"
+
+	"github.com/coder/websocket"
+	"golang.org/x/net/http2"
+)
+
+// held is one line of one computer.
+type held struct {
+	s      *Server
+	id     string // of the computer
+	number uint64
+	ws     *websocket.Conn
+	log    *slog.Logger
+	since  time.Time
+	silent *time.Timer // ends the line when nothing has come for GoneAfter
+	piece  io.Reader   // the rest of a binary message; only pipe.Read has it
+
+	once sync.Once
+	gone chan struct{} // closed when the line is over
+
+	mu       sync.Mutex
+	requests *http2.ClientConn
+	all      int
+	runs     map[string]int // the requests that are open, by run
+	draining bool           // it gets no new ones
+}
+
+// say sends a text message.
+func (l *held) say(m Message) error { return write(l.ws, m, writeWithin) }
+
+func write(ws *websocket.Conn, m Message, within time.Duration) error {
+	raw, err := json.Marshal(m)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), within)
+	defer cancel()
+	return ws.Write(ctx, websocket.MessageText, raw)
+}
+
+// end ends the line: with a bye if there is a why, else without a word. What is open on it fails at once.
+func (l *held) end(why, because string) {
+	l.once.Do(func() {
+		close(l.gone)
+		l.silent.Stop()
+		l.s.drop(l)
+		l.log.Info("the line of a computer is over", slog.String("because", because), slog.Duration("after", time.Since(l.since)))
+		go func() {
+			l.mu.Lock()
+			requests := l.requests
+			l.mu.Unlock()
+			if requests != nil {
+				_ = requests.Close()
+			}
+			if why != "" {
+				l.s.bye(l.ws, why)
+			}
+			_ = l.ws.CloseNow()
+		}()
+	})
+}
+
+// drain lets no new request in and ends the line with the last one that is open.
+func (l *held) drain() {
+	l.s.drop(l)
+	l.mu.Lock()
+	l.draining = true
+	idle := l.all == 0
+	l.mu.Unlock()
+	if idle {
+		l.end(ByeReplaced, "a newer one is at another pod")
+	}
+}
+
+// take counts one more request of a run. Who gets in calls the function that it returns when it is over.
+func (l *held) take(runID string) (free func(), err error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.draining || l.requests == nil {
+		return nil, ErrGone
+	}
+	if l.all >= mostOnLine || l.runs[runID] >= AtOnce {
+		return nil, ErrBusy
+	}
+	l.all++
+	l.runs[runID]++
+	return sync.OnceFunc(func() {
+		l.mu.Lock()
+		l.all--
+		if l.runs[runID]--; l.runs[runID] == 0 {
+			delete(l.runs, runID)
+		}
+		last := l.draining && l.all == 0
+		l.mu.Unlock()
+		if last {
+			l.end(ByeReplaced, "a newer one is at another pod")
+		}
+	}), nil
+}
+
+func (l *held) do(ctx context.Context, runID string, r *http.Request) (*http.Response, error) {
+	free, err := l.take(runID)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := l.requests.RoundTrip(onLine(ctx, runID, r))
+	if err != nil {
+		free()
+		return nil, l.reason(ctx, err)
+	}
+	switch say := resp.Header.Get(sayHeader); say {
+	case "":
+		resp.Body = &answer{resp.Body, free}
+		return resp, nil
+	case "no-run":
+		err = ErrNoRun
+	default:
+		err = ErrProgram
+	}
+	_ = resp.Body.Close()
+	free()
+	return nil, err
+}
+
+// reason says why a request has no answer.
+func (l *held) reason(ctx context.Context, err error) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	select {
+	case <-l.gone:
+		return ErrGone
+	default:
+	}
+	if !l.requests.CanTakeNewRequest() {
+		l.end("", "it takes no requests any more")
+		return ErrGone
+	}
+	if reset := (http2.StreamError{}); errors.As(err, &reset) {
+		return ErrProgram
+	}
+	return err // of the body of the request
+}
+
+// answer is the body of an answer. Read to its end, broken or closed it frees the place of the request.
+type answer struct {
+	io.ReadCloser
+	free func()
+}
+
+func (a *answer) Read(p []byte) (int, error) {
+	n, err := a.ReadCloser.Read(p)
+	if err != nil {
+		a.free()
+	}
+	return n, err
+}
+
+func (a *answer) Close() error {
+	defer a.free()
+	return a.ReadCloser.Close()
+}
+
+// pipe is a line as the connection of HTTP/2. Whoever reads from it hears the text messages on the way.
+type pipe struct{ *held }
+
+func (p pipe) Read(b []byte) (int, error) {
+	for {
+		p.silent.Reset(p.s.of(GoneAfter))
+		n, err := p.next(b)
+		// What we do with it is no silence of the computer.
+		p.silent.Stop()
+		if err != nil {
+			return 0, err
+		}
+		if n > 0 {
+			return n, nil
+		}
+	}
+}
+
+// next reads what is there of one message. It may be nothing for HTTP/2.
+func (l *held) next(b []byte) (int, error) {
+	select {
+	case <-l.gone:
+		return 0, net.ErrClosed
+	default:
+	}
+	if l.piece != nil {
+		n, err := l.piece.Read(b)
+		if errors.Is(err, io.EOF) {
+			l.piece, err = nil, nil
+		}
+		if err != nil {
+			l.end("", "it is cut")
+		}
+		return n, err
+	}
+	kind, piece, err := l.ws.Reader(context.Background())
+	if err != nil {
+		l.end("", "it is cut")
+		return 0, err
+	}
+	if kind == websocket.MessageBinary {
+		l.piece = piece
+		return 0, nil
+	}
+	raw, err := io.ReadAll(piece)
+	if err != nil {
+		l.end("", "it is cut")
+		return 0, err
+	}
+	if m, err := Read(raw); err != nil || m.Kind != Alive {
+		l.end(ByeWords, "a message that is not in the contract")
+		return 0, net.ErrClosed
+	}
+	return 0, nil
+}
+
+func (p pipe) Write(b []byte) (int, error) {
+	done := 0
+	for done < len(b) {
+		select {
+		case <-p.gone:
+			return done, net.ErrClosed
+		default:
+		}
+		piece := b[done:min(len(b), done+MaxBinary)]
+		ctx, cancel := context.WithTimeout(context.Background(), writeWithin)
+		err := p.ws.Write(ctx, websocket.MessageBinary, piece)
+		cancel()
+		if err != nil {
+			p.end("", "it is cut")
+			return done, err
+		}
+		done += len(piece)
+	}
+	return done, nil
+}
+
+// Close is called by HTTP/2 when it is at its end.
+func (p pipe) Close() error {
+	p.end("", "HTTP/2 has ended")
+	return nil
+}
+
+func (pipe) LocalAddr() net.Addr              { return onLineAddr{} }
+func (pipe) RemoteAddr() net.Addr             { return onLineAddr{} }
+func (pipe) SetDeadline(time.Time) error      { return nil }
+func (pipe) SetReadDeadline(time.Time) error  { return nil }
+func (pipe) SetWriteDeadline(time.Time) error { return nil }
+
+type onLineAddr struct{}
+
+func (onLineAddr) Network() string { return "line" }
+func (onLineAddr) String() string  { return "line" }
