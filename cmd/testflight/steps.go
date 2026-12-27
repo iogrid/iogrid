@@ -220,6 +220,15 @@ func (j *job) look(ctx context.Context) error {
 	); err != nil {
 		return err
 	}
+	newest, err := j.some(ctx, "/v1/builds", url.Values{"filter[app]": {app.ID}, "sort": {"-uploadedDate"}}, "1")
+	if err != nil {
+		return err
+	}
+	for _, b := range newest {
+		if err := j.stands(ctx, b.ID); err != nil {
+			return err
+		}
+	}
 	groups, err := j.groups(ctx, app.ID)
 	if err != nil {
 		return err
