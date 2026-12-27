@@ -117,7 +117,7 @@ A refusal is `{"code": …, "message": …}`. **Only these codes are final**; ev
 | `404 no_run` | closes the room: the run is over, or belongs to another computer |
 | `409 other_room` | closes the room: this run has a room with another key or level |
 | `410 room_over` | closes the room: it was not renewed in time |
-| any other (`401`, `503`), or no answer | asks again, until its pass is over |
+| any other, or no answer | asks again, until its pass is over. Also after `409 old_challenge` (it was used, or is older than 2 minutes), with a new challenge; `401`; `503` |
 
 **Renewal.** *Pattern: lease.* The room asks again with the same key when half of the time is over, and after a failure every 10 s with a random part. When the pass has ended and no new one is there, **the room closes: it wipes its key and ends the work.** It counts the time on a clock of its own that also runs while the computer sleeps, and from the moment at which it sent the question. Changing the time of the computer changes nothing. A run whose room was closed gets a new one only as a new run.
 
