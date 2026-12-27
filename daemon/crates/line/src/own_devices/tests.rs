@@ -178,16 +178,8 @@ async fn nothing_goes_into_the_home_to_the_router_to_us_or_to_a_mail_server() {
     let door = OwnDevices::new(guard);
     let v = vectors();
     let mut never = words(&v["private"]);
-    // The computer and its neighbours, the home from outside and its neighbours, and our server.
-    never.extend(
-        [
-            "192.168.1.9",
-            "192.168.1.1",
-            "93.184.215.1",
-            "93.184.215.255",
-        ]
-        .map(String::from),
-    );
+    // The computer and its neighbour, two of a documentation range, the home from outside and our server.
+    never.extend(["192.168.1.9", "192.168.1.1", "203.0.113.1", "203.0.113.255"].map(String::from));
     never.extend([OUTSIDE.to_string(), SERVER.to_string()]);
     // IPv6 that is on the internet: a router answers on such an address from the inside.
     never.push("2606:4700:4700::1111".into());

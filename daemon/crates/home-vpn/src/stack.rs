@@ -167,7 +167,7 @@ impl Stack {
         Came::Open(id, key.1)
     }
 
-    /// "There is no such connection" (RFC 9293, 3.10.7.1).
+    /// "There is no such connection" (RFC 9293, §3.10.7.1).
     fn reset(&mut self, key: Key, s: &Segment, length: usize) {
         let mut answer = Segment {
             flags: RST,
