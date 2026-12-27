@@ -1,6 +1,6 @@
 //! The service of root that has the place on Linux (`iogridd place-host`): it starts our containerd, makes the
-//! network that leads nowhere, and answers the program of ioGrid over a socket. It takes nothing from the
-//! internet itself.
+//! network that leads nowhere, and answers the program of ioGrid over a socket. On the internet it asks only
+//! the registries that the images are in.
 
 use std::fs;
 use std::io;
@@ -127,7 +127,7 @@ impl Host {
         why
     }
 
-    fn containerd(&self) -> io::Result<Child> {
+    pub(crate) fn containerd(&self) -> io::Result<Child> {
         let config = self.run.join("containerd.toml");
         fs::write(&config, CONTAINERD)?;
         let _ = fs::remove_file(self.run.join("containerd.sock"));

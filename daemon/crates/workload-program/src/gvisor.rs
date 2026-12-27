@@ -1,7 +1,8 @@
 //! The place on Linux: gVisor, which answers the calls of a program itself, so that the kernel of the owner's
 //! computer never sees them.
 //!
-//! A containerd of our own fetches the images and unpacks them; nothing here knows the owner's Docker. A run
+//! The images are fetched here ([`registry`]), and a containerd of our own unpacks them; neither it nor its
+//! tool asks anybody on the internet, and nothing here knows the owner's Docker. A run
 //! is started by gVisor directly: containerd would write the settings of the customer into its database on
 //! the disk. So they are in memory only, below [`Settings::run`].
 //!
@@ -34,11 +35,13 @@ mod card;
 mod command;
 mod group;
 mod image;
+mod registry;
 
 pub use card::Card;
-use command::{ask, command, must};
+use command::{ask, command, feed, must};
 use group::Group;
 pub use group::{make_room, own_group};
+use registry::{Broken, Internet, Registry};
 
 /// All space for programs on this computer: images, and what programs write.
 const SPACE_MIB: u32 = 60 * 1024;
@@ -46,6 +49,8 @@ const SPACE_MIB: u32 = 60 * 1024;
 const LEAST_MEMORY_MIB: u32 = 512;
 /// The part of a log that is kept.
 const LOG_KEPT: usize = 1 << 20;
+/// When somebody else fills the disk during a fetch, the size of the image is looked at again after so much more.
+const LOOK_AGAIN_MIB: u32 = 1024;
 /// For everything that takes a moment.
 const SOON: Duration = Duration::from_secs(60);
 /// To fetch and to unpack an image. A computer on a slow line gives up after that.
@@ -122,6 +127,7 @@ impl Settings {
 /// See the top of this file.
 pub struct Gvisor {
     settings: Settings,
+    internet: Internet,
     processor: Processor,
     runs: Mutex<HashMap<RunId, Arc<Run>>>,
     /// One image at a time, so that each one knows how much space it takes.
@@ -257,6 +263,10 @@ fn remove_folder(at: &Path) -> io::Result<()> {
 impl Gvisor {
     /// The place, with nothing in it. An error is a sentence for the owner.
     pub fn new(settings: Settings) -> Result<Self, String> {
+        Self::with(settings, Internet::new()?)
+    }
+
+    fn with(settings: Settings, internet: Internet) -> Result<Self, String> {
         let processor = Processor::of_this_computer()
             .ok_or("ioGrid has no programs for the processor of this computer.")?;
         for part in [settings.disk.join("runs"), settings.run.join("runs")] {
@@ -265,6 +275,7 @@ impl Gvisor {
         let used = size_mib(&settings.disk);
         Ok(Self {
             settings,
+            internet,
             processor,
             runs: Mutex::default(),
             fetching: tokio::sync::Mutex::default(),
@@ -372,6 +383,26 @@ impl Gvisor {
         Ok(())
     }
 
+    /// The parts of all images that are here. An image has some of them in common with others.
+    async fn parts_here(&self) -> Result<HashSet<String>, String> {
+        let all = must(&mut self.ctr(&["content", "ls", "-q"]), SOON).await?;
+        Ok(all.text().lines().map(|l| l.trim().into()).collect())
+    }
+
+    /// What containerd has on the disk, packed and unpacked. Only a fetch makes it more: what programs write is
+    /// elsewhere. The other folders there are places where it mounts the same files once more.
+    async fn in_images_mib(&self) -> u32 {
+        let all = self.settings.disk.join("containerd");
+        let size = tokio::task::spawn_blocking(move || {
+            let parts = fs::read_dir(all).into_iter().flatten().flatten();
+            let of_a_plugin = |name: &str| name.starts_with("io.containerd.");
+            parts
+                .filter(|p| p.file_name().to_str().is_some_and(of_a_plugin))
+                .fold(0u32, |all, p| all.saturating_add(size_mib(&p.path())))
+        });
+        size.await.unwrap_or(0)
+    }
+
     async fn images_here(&self) -> Result<Vec<String>, String> {
         let all = must(&mut self.ctr(&["images", "ls", "-q"]), SOON).await?;
         Ok(all
@@ -393,37 +424,50 @@ impl Gvisor {
             return Err(here("there is not enough space for this image"));
         }
         // Others may write meanwhile what they were promised.
-        let most = self
+        let mut most = self
             .runs
             .lock()
             .values()
             .fold(0u32, |all, r| all.saturating_add(r.disk_mib));
         let platform = format!("linux/{}", self.processor.word());
-        let words = [
-            "images",
-            "pull",
-            "--local",
-            "--platform",
-            &platform,
-            &order.image,
-        ];
-        let mut pull = self.ctr(&words);
-        let pull = ask(&mut pull, FETCH);
-        tokio::pin!(pull);
+        let registry = Registry::of(&self.internet, &order.image)?;
+        let there = self.parts_here().await.map_err(here)?;
+        let in_images = self.in_images_mib().await;
+        let mut import = self.ctr(&["images", "import", "--local", "--platform", &platform, "-"]);
+        let import = feed(&mut import, FETCH, |mut its| async move {
+            let done = registry.copy(&order.image, self.processor, &there, &mut its);
+            done.await
+        });
+        tokio::pin!(import);
         // An image can be larger than anybody has said, above all unpacked.
         let mut look = tokio::time::interval(Duration::from_secs(1));
-        let answer = loop {
+        let (written, answer) = loop {
             tokio::select! {
-                answer = &mut pull => break answer.map_err(here)?,
+                done = &mut import => break done.map_err(here)?,
                 _ = look.tick() => {
                     let free = free_mib(&self.settings.disk).map_err(here)?;
-                    if before.saturating_sub(free) > most || free < keep / 2 {
-                        // The owner may have filled his disk himself, so the image is not blamed.
-                        return Err(here("the image takes more space than was free for it"));
+                    let gone = before.saturating_sub(free);
+                    if gone <= most && free >= keep / 2 {
+                        continue;
                     }
+                    let its = self.in_images_mib().await.saturating_sub(in_images);
+                    // A file with two names counts twice there. It is as large on every other computer.
+                    if its.min(gone) > need {
+                        return Err(Trouble::Image(format!(
+                            "unpacked it needs more than {need} MB, which is the most for an image of its size"
+                        )));
+                    }
+                    // Something else has filled the disk, so the image is not blamed.
+                    if free < keep / 2 {
+                        return Err(here("the disk of this computer became full"));
+                    }
+                    most = gone.saturating_add(LOOK_AGAIN_MIB);
                 }
             }
         };
+        if let Err(Broken::Trouble(why)) = written {
+            return Err(why);
+        }
         if answer.code == 0 {
             return Ok(());
         }
@@ -755,24 +799,32 @@ impl Gvisor {
     }
 }
 
-/// Whether another computer would hear the same from the registry.
+/// Whether another computer could not unpack it either. Its bytes are the right ones, so that is only what is
+/// wrong inside of them. A disk that is full or broken says "failed to extract layer" as well; what is not known
+/// is not blamed on the image, for then another computer tries it.
 fn is_of_the_image(words: &str) -> bool {
     let words = words.to_ascii_lowercase();
-    [
-        "not found",
+    let has = |all: &[&str]| all.iter().any(|w| words.contains(w));
+    let of_the_disk = [
+        "no space left",
+        "input/output error",
+        "quota exceeded",
+        "read-only file system",
+        "structure needs cleaning",
+    ];
+    let of_the_image = [
         "no match for platform",
-        "insufficient_scope",
-        "authorization failed",
-        "pull access denied",
-        "401 unauthorized",
-        "403 forbidden",
         "unexpected media type",
-        "failed to extract layer",
-        "failed size validation",
-        "unexpected commit digest",
-    ]
-    .iter()
-    .any(|w| words.contains(w))
+        "no processor for media-type",
+        "wrong diff id",
+        "mismatched image rootfs",
+        "number of layers and diffids",
+        "archive/tar: ",
+        "gzip: invalid",
+        "flate: corrupt",
+        "magic number mismatch",
+    ];
+    !has(&of_the_disk) && has(&of_the_image)
 }
 
 /// Whether the command of the image is at fault.

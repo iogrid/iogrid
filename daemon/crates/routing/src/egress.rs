@@ -3,7 +3,9 @@
 //! Traffic of a customer (proxy or VPN) that leaves through this machine
 //! reaches the public internet only: never this machine, never the network it
 //! stands in, never another private or special address. Every path that opens
-//! a connection or forwards a packet for a customer asks [`EgressGuard`].
+//! a connection or forwards a packet for a customer asks [`EgressGuard`]. What
+//! this machine fetches itself because a customer has named it, the image of a
+//! program, goes to [`public_addresses`] only.
 //!
 //! - **Only when the owner shares his connection.** That is off until
 //!   [`EgressGuard::share`] says otherwise, and off again at once: what is open
@@ -193,6 +195,62 @@ fn special(ip: Ipv4Addr) -> Option<&'static str> {
         .map(|(_, _, name)| *name)
 }
 
+/// The IPv4 addresses of this machine's interfaces, each with its prefix length.
+fn interfaces() -> io::Result<Vec<Range>> {
+    Ok(if_addrs::get_if_addrs()?
+        .into_iter()
+        .filter_map(|interface| match interface.addr {
+            if_addrs::IfAddr::V4(a) => Some((a.ip, a.prefixlen)),
+            if_addrs::IfAddr::V6(_) => None,
+        })
+        .collect())
+}
+
+/// Why this machine does not go to `ip` when it fetches something itself that a
+/// customer has named, such as the image of a program; `None` when it does.
+///
+/// No traffic of customers leaves through the home then, so the connection need
+/// not be shared and the home's address not be known: no [`EgressGuard`] is
+/// asked. The rest is as there: IPv4 only, so also no form of IPv6 that carries
+/// an IPv4 address; no range of [`NOT_PUBLIC`]; no network of this machine.
+pub fn not_public(ip: IpAddr) -> Option<&'static str> {
+    let IpAddr::V4(ip) = ip else {
+        return Some("ipv6");
+    };
+    if let Some(range) = special(ip) {
+        return Some(range);
+    }
+    let Ok(own) = interfaces() else {
+        return Some("own_address_unknown");
+    };
+    // Length 0 must not stand for the whole internet.
+    let is_in = |(own, len): Range| within(ip, (own, if len == 0 { 32 } else { len }));
+    own.into_iter().any(is_in).then_some("own_network")
+}
+
+/// Looks `target` (`host:port`) up, once, and returns the addresses that
+/// [`not_public`] has nothing against. Whoever calls this connects to these and
+/// does not look the name up again.
+pub async fn public_addresses(target: &str) -> Result<Vec<SocketAddr>, EgressError> {
+    if only_known_at_home(target) {
+        return Err(EgressError::Blocked("local_name"));
+    }
+    let answers = tokio::net::lookup_host(target).await;
+    let mut refused = None;
+    let mut public = Vec::new();
+    for addr in answers.map_err(EgressError::Resolve)? {
+        match not_public(addr.ip()) {
+            None => public.push(addr),
+            reason => refused = reason,
+        }
+    }
+    match refused {
+        _ if !public.is_empty() => Ok(public),
+        Some(reason) => Err(EgressError::Blocked(reason)),
+        None => Err(EgressError::Resolve(io::Error::other("no addresses"))),
+    }
+}
+
 /// Whether `address` can be the one that a home is seen under. When it is not,
 /// a gateway in front of our `server` has put its own address there.
 fn is_outside(address: Ipv4Addr, server: Ipv4Addr) -> bool {
@@ -275,13 +333,7 @@ impl Network for SystemNetwork {
     }
 
     fn interfaces(&self) -> io::Result<Vec<(Ipv4Addr, u8)>> {
-        Ok(if_addrs::get_if_addrs()?
-            .into_iter()
-            .filter_map(|interface| match interface.addr {
-                if_addrs::IfAddr::V4(a) => Some((a.ip, a.prefixlen)),
-                if_addrs::IfAddr::V6(_) => None,
-            })
-            .collect())
+        interfaces()
     }
 
     fn source(&self, to: Ipv4Addr) -> io::Result<Ipv4Addr> {
@@ -1154,6 +1206,40 @@ mod tests {
             for address in [[block, 0, 0, 0], [block, 255, 255, 255]] {
                 assert_eq!(guard.refusal(address.into()), Some("inside_carrier"));
             }
+        }
+    }
+
+    /// What this machine fetches itself for a customer: the same ranges, and this
+    /// machine's own networks.
+    #[tokio::test]
+    async fn what_a_customer_names_is_fetched_from_public_addresses_only() {
+        for (address, reason) in [
+            ("127.0.0.1", "loopback"),
+            ("10.0.0.7", "private"),
+            ("192.168.1.1", "private"),
+            ("169.254.169.254", "link_local"),
+            ("0.0.0.0", "this_host"),
+            ("::1", "ipv6"),
+            ("fe80::1", "ipv6"),
+            ("::ffff:10.0.0.7", "ipv6"),
+            ("2606:4700::1111", "ipv6"),
+        ] {
+            assert_eq!(not_public(ip(address)), Some(reason), "{address}");
+            let target = SocketAddr::new(ip(address), 443).to_string();
+            let found = public_addresses(&target).await;
+            let refused = matches!(found, Err(EgressError::Blocked(r)) if r == reason);
+            assert!(refused, "{address}: {found:?}");
+        }
+        for (own, len) in interfaces().unwrap() {
+            assert!(not_public(own.into()).is_some(), "{own}/{len}");
+        }
+        assert_eq!(not_public(ip(PUBLIC)), None);
+        let found = public_addresses(&format!("{PUBLIC}:443")).await.unwrap();
+        assert_eq!(found, [format!("{PUBLIC}:443").parse().unwrap()]);
+        for name in ["localhost:443", "router:443", "printer.local:443"] {
+            let found = public_addresses(name).await;
+            let refused = matches!(found, Err(EgressError::Blocked("local_name")));
+            assert!(refused, "{name}: {found:?}");
         }
     }
 

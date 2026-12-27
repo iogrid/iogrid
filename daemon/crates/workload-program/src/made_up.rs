@@ -11,6 +11,8 @@
 //!
 //! For the door for AI it answers two paths as a model does: `POST /v1/chat/completions` with the last message
 //! as the answer, also as a stream, and `POST /v1/audio/transcriptions` with a sound of 14 seconds.
+//!
+//! `/headers/<n>` has n KB of headers in its answer, as HTTP/2 counts them, in pieces of 4 KB.
 
 use std::collections::HashMap;
 use std::convert::Infallible;
@@ -199,6 +201,12 @@ async fn answer(run: Run, r: Request<Incoming>) -> Result<Response<Full<Bytes>>,
             Response::new(Full::new(text.freeze()))
         }
     };
+    let large = path.strip_prefix("/headers/").map(str::parse::<usize>);
+    for _ in 0..large.and_then(Result::ok).unwrap_or(0) / 4 {
+        let value = "x".repeat(4096 - 32 - "x-large".len());
+        let headers = answer.headers_mut();
+        headers.append("x-large", value.parse().expect("only letters"));
+    }
     if !ready {
         *answer.status_mut() = hyper::StatusCode::SERVICE_UNAVAILABLE;
     }
