@@ -183,7 +183,7 @@ func TestPgStore_OwnerTermsFromBefore(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	raw, err := pdb.Migrations.ReadFile("migrations/0014_owner_terms.sql")
+	raw, err := pdb.Migrations.ReadFile("migrations/0015_owner_terms.sql")
 	if err != nil {
 		t.Fatal(err)
 	}
