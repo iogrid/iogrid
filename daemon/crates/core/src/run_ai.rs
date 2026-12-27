@@ -1062,6 +1062,8 @@ mod tests {
             "{says}"
         );
         assert!(kept.measured.is_empty() && ready.kept(&chip).measured.is_empty());
+        // Nor does the owner read that it is ready.
+        assert!(ready.keepers.measured.lock().is_empty());
         tokio::time::advance(Duration::from_secs(3600)).await;
         // Now it may be measured, and no customer gets it before that.
         assert_eq!(ready.rests(model, &mut kept), None);
