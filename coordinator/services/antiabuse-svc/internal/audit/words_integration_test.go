@@ -17,12 +17,12 @@ func TestEveryColumnWithWordsIsThoughtAbout(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer handle.Close()
+	defer func() { _ = handle.Close() }()
 	db, err := pgx.Connect(t.Context(), dsn())
 	if err != nil {
 		t.Skipf("no PostgreSQL: %v", err)
 	}
-	defer db.Close(t.Context())
+	defer func() { _ = db.Close(t.Context()) }()
 	if err := NewPruner(PrunerOptions{DB: handle}).EnsureIndex(t.Context()); err != nil {
 		t.Fatal(err)
 	}
