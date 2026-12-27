@@ -5,6 +5,7 @@ go 1.26.12
 require (
 	connectrpc.com/connect v1.18.1
 	filippo.io/edwards25519 v1.1.1
+	github.com/coder/websocket v1.8.17
 	github.com/go-chi/chi/v5 v5.5.0
 	github.com/google/uuid v1.6.0
 	github.com/iogrid/iogrid/coordinator/internal/pb v0.1.0
@@ -13,6 +14,7 @@ require (
 	github.com/mr-tron/base58 v1.3.0
 	github.com/pressly/goose/v3 v3.22.1
 	github.com/prometheus/client_golang v1.20.5
+	golang.org/x/time v0.16.0
 )
 
 require (
