@@ -573,6 +573,9 @@ func TestNoAnswerSaysWhatIsInside(t *testing.T) {
 					numbers[found[1]] = state + ", " + c.String()
 					faults++
 				}
+				if strings.Contains(answer, `"account_deleted"`) { // then this test sees only the gate
+					t.Errorf("%s: %s: the account of everybody here is gone", state, c)
+				}
 				low := strings.ToLower(numbered.ReplaceAllString(answer, ""))
 				for word, what := range a.inner {
 					if has(low, strings.ToLower(word)) {
@@ -580,7 +583,16 @@ func TestNoAnswerSaysWhatIsInside(t *testing.T) {
 					}
 				}
 				if want := judge(c, status, answer); want != "" {
-					t.Errorf("%s: %s: %d, want %s:\n%s", state, c, status, want, answer)
+					why := ""
+					if found := numbered.FindStringSubmatch(answer); found != nil {
+						time.Sleep(300 * time.Millisecond) // the log comes through a pipe
+						for line := range strings.Lines(everyLog(a)) {
+							if strings.Contains(line, found[1]) {
+								why += line
+							}
+						}
+					}
+					t.Errorf("%s: %s: %d, want %s:\n%s\n%s", state, c, status, want, answer, why)
 				}
 			})
 		}
@@ -695,4 +707,13 @@ func btoi(b bool) int {
 		return 1
 	}
 	return 0
+}
+
+// everyLog is what all services have written so far: a fault of one passes through another.
+func everyLog(a *all) string {
+	var text strings.Builder
+	for _, r := range a.runs {
+		text.WriteString(r.out.String())
+	}
+	return text.String()
 }
