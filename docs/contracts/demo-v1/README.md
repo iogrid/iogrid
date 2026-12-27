@@ -48,9 +48,19 @@ A picture before `hello`, or of another kind than its `codec` says, is dropped.
 | `{"t":"link","id":3,"link":"example://connect?to=a&ask=b"}` | [a link](#a-link-of-the-app) for the app, or on [the phone of its owner](#the-phone-of-its-owner) the address of a web page, 1 to 2048 characters of printable ASCII without a space. `id` is a number from 1 that the page gives it |
 | `{"t":"quality","kbps":1500}` | 200 to 6000 |
 | `{"t":"codec","want":"jpeg"}` | or `h264`: the browser cannot show the other one. The device answers with a new `hello` and a key frame |
+| `{"t":"zone","name":"Asia/Muscat"}` | the time zone of the visitor, as his browser names it: [the phone shows his time](#the-time-of-the-visitor) |
 | `{"t":"keyframe"}` | also from the relay itself: a visitor has come, or was too slow. Once a second at most. The answer is a key frame, also when nothing has moved |
 
 `touch`, `text`, `key`, `button`, `rotate`, `restart` and `link` can have a number, `"n":17`: see [the direct way](#one-row-of-fingers-over-two-ways).
+
+## The time of the visitor
+
+The page says its time zone with each connection, right behind its key. The relay keeps the last one and gives it to a device as soon as that has said
+`hello`: mostly long before the phone starts. It passes on a name of the time zone database by its form alone (letters, digits, `/ _ + -`, 64 characters),
+and drops everything else. The device takes a zone only when it knows it, and says nothing to one that it does not know. It is no touch: it keeps no phone
+open. It tells roughly where the visitor is, so neither the relay nor the device writes it into a log; the app in the phone sees it, as on every phone.
+
+A page, a relay or a device from before this section does not have it, and the phone shows the time of its machine (UTC), as before.
 
 ## A link of the app
 

@@ -112,6 +112,7 @@ export type ToServer =
   | ({ t: "answer"; try: number } & End)
   | Candidate
   | Way
+  | { t: "zone"; name: string }
   | { t: "quality"; kbps: number }
   | { t: "codec"; want: "h264" | "jpeg" }
   | { t: "keyframe" }

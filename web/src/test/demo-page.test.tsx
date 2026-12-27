@@ -7,6 +7,9 @@ import { Demo } from "@/app/demo/demo";
 import type { ToServer } from "@/lib/demo/protocol";
 import { VISITOR } from "@/lib/demo/voice";
 
+/** The time zone of this machine, which the page says behind its key. */
+const itsZone = { t: "zone", name: expect.any(String) };
+
 const REFERENCE = "r".repeat(43);
 const demo = { state: "waiting", app: "Shop", place: 2, waited_seconds: 5 };
 const started = { id: "d1", viewer_key: "k".repeat(43), ...demo };
@@ -904,7 +907,7 @@ describe("a phone that was away", () => {
       thrownAway();
       open(hash);
       Socket.all.at(-1)!.onopen!();
-      expect(Socket.all.at(-1)!.sent).toEqual([{ t: "view", key: started.viewer_key }]);
+      expect(Socket.all.at(-1)!.sent).toEqual([{ t: "view", key: started.viewer_key }, itsZone]);
     }
     expect(fetched).toHaveBeenCalledOnce();
     // Another link is another app, and the demo of the first tab stays where it is.
@@ -938,7 +941,7 @@ describe("a phone that was away", () => {
     localStorage.setItem("iogrid-demo", JSON.stringify({ reference: REFERENCE, id: "d9", key: "k9", at: Date.now() }));
     open("");
     Socket.all.at(-1)!.onopen!();
-    expect(Socket.all.at(-1)!.sent).toEqual([{ t: "view", key: "k9" }]);
+    expect(Socket.all.at(-1)!.sent).toEqual([{ t: "view", key: "k9" }, itsZone]);
   });
 
   it("has two links: each finds its own phone, and without a link comes the newest", async () => {
@@ -951,7 +954,7 @@ describe("a phone that was away", () => {
       thrownAway();
       open(hash);
       Socket.all.at(-1)!.onopen!();
-      expect(Socket.all.at(-1)!.sent).toEqual([{ t: "view", key }]);
+      expect(Socket.all.at(-1)!.sent).toEqual([{ t: "view", key }, itsZone]);
     }
     say({ t: "demo", ...demo, state: "ended", reason: "ended_by_visitor" });
     expect(kept(), "the other one goes on").toContain("k9");
@@ -968,7 +971,7 @@ describe("a phone that was away", () => {
     thrownAway();
     open(`#${REFERENCE}`);
     Socket.all.at(-1)!.onopen!();
-    expect(Socket.all.at(-1)!.sent).toEqual([{ t: "view", key: started.viewer_key }]);
+    expect(Socket.all.at(-1)!.sent).toEqual([{ t: "view", key: started.viewer_key }, itsZone]);
     expect(fetched).toHaveBeenCalledOnce();
   });
 

@@ -127,21 +127,30 @@ func (s *session) enters(ctx context.Context, d *device, m *wire.Short) websocke
 	if v != nil {
 		v.misses = ""
 	}
-	if !d.again {
-		s.log.Info("the device of a demo is there")
-		return 0
-	}
-	s.log.Info("the device of a demo is back", slog.Int("line", m.Line))
-	s.hub.count.lines.WithLabelValues("back").Inc()
-	if v != nil && v == s.heard && v.try.direct {
-		d.hears, d.fingers = v, map[int]*wire.Short{} // he has seen the phone all the time
+	var first [][]byte // nothing of a visitor comes before these
+	if d.again {
+		s.log.Info("the device of a demo is back", slog.Int("line", m.Line))
+		s.hub.count.lines.WithLabelValues("back").Inc()
+		if v != nil && v == s.heard && v.try.direct {
+			d.hears, d.fingers = v, map[int]*wire.Short{} // he has seen the phone all the time
+		} else {
+			// Whoever it has heard before is not there any more, or begins anew.
+			d.part = true
+			first = append(first, wire.Simple(wire.Gone).Out)
+		}
 	} else {
-		// Whoever it has heard before is not there any more, or begins anew. Nothing of him comes before that.
-		d.part = true
+		s.log.Info("the device of a demo is there")
+	}
+	if s.zone != nil { // the visitor has mostly said it before there was a device
+		first = append(first, s.zone)
+	}
+	if len(first) > 0 {
 		d.mu.Lock()
 		go func() {
 			defer d.mu.Unlock()
-			s.toDevice(ctx, d, wire.Simple(wire.Gone).Out)
+			for _, m := range first {
+				s.toDevice(ctx, d, m)
+			}
 		}()
 	}
 	return 0

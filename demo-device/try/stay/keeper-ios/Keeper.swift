@@ -117,9 +117,15 @@ enum Keep {
         mapped?.pointee = Int64(touches)
         UserDefaults.standard.set(touches, forKey: "touches")
         keepCookie()
-        let file = caches.appendingPathComponent("said.txt")
-        write((read(file) ?? "") + "touch \(touches)\n", file)
+        say("touch \(touches)")
     }
+
+    static func say(_ line: String) {
+        let file = caches.appendingPathComponent("said.txt")
+        write((read(file) ?? "") + line + "\n", file)
+    }
+
+    static func zone() { say("zone \(TimeZone.current.identifier)") }
 
     static func beat() {
         beats += 1
@@ -172,6 +178,8 @@ final class Keeper: UIResponder, UIApplicationDelegate {
         self.window = window
         Timer.scheduledTimer(timeInterval: 0.02, target: self, selector: #selector(beat), userInfo: nil, repeats: true)
         Keep.write(said + "\n", Keep.caches.appendingPathComponent("said.txt"))
+        Keep.zone()
+        NotificationCenter.default.addObserver(forName: .NSSystemTimeZoneDidChange, object: nil, queue: .main) { _ in Keep.zone() }
         return true
     }
 

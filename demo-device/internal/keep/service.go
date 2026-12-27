@@ -260,10 +260,11 @@ func (s *Service) again(ctx context.Context, until time.Time, call func() (pause
 func (s *Service) call(ctx context.Context, method, path, key string, headers http.Header, body io.Reader, size int64, take func(*http.Response) error) (pause time.Duration, err error) {
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
-	late := time.AfterFunc(Silence, func() { cancel(errors.New("nothing moves any more")) })
+	silence, answer := Silence, Answer // the line may still read the end of a package when this call is over
+	late := time.AfterFunc(silence, func() { cancel(errors.New("nothing moves any more")) })
 	defer late.Stop()
 	if body != nil {
-		body = io.NopCloser(moving{body, late})
+		body = io.NopCloser(moving{body, late, silence, answer})
 	}
 	req, err := http.NewRequestWithContext(ctx, method, s.url+path, body)
 	if err != nil {
@@ -290,11 +291,11 @@ func (s *Service) call(ctx context.Context, method, path, key string, headers ht
 		return 0, fmt.Errorf("no answer of the service for the data of phones: %w", plain(err))
 	}
 	defer func() { _ = res.Body.Close() }()
-	late.Reset(Silence)
+	late.Reset(silence)
 	res.Body = struct {
 		io.Reader
 		io.Closer
-	}{moving{res.Body, late}, res.Body}
+	}{moving{res.Body, late, silence, answer}, res.Body}
 	if res.StatusCode >= 200 && res.StatusCode < 300 {
 		if take == nil {
 			return 0, nil
@@ -346,15 +347,16 @@ func word(text string) string {
 // moving gives a call its time anew with each part that goes or comes.
 type moving struct {
 	io.Reader
-	late *time.Timer
+	late            *time.Timer
+	silence, answer time.Duration
 }
 
 func (m moving) Read(b []byte) (int, error) {
 	n, err := m.Reader.Read(b)
 	if err == io.EOF {
-		m.late.Reset(Answer)
+		m.late.Reset(m.answer)
 	} else if n > 0 {
-		m.late.Reset(Silence)
+		m.late.Reset(m.silence)
 	}
 	return n, err
 }

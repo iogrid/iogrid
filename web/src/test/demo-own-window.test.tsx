@@ -6,6 +6,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Demo } from "@/app/demo/demo";
 import { fit } from "@/lib/demo/own-window";
 
+/** The time zone of this machine, which the page says behind its key. */
+const itsZone = { t: "zone", name: expect.any(String) };
+
 const REFERENCE = "r".repeat(43);
 const demo = { t: "demo", state: "waiting", app: "Shop", place: 1, waited_seconds: 0 };
 const started = { ...demo, id: "d1", viewer_key: "k" };
@@ -325,7 +328,7 @@ describe("the page that opens the window", () => {
     await press("End it");
     expect(Socket.all).toHaveLength(1);
     act(() => Socket.all[0]!.onopen!());
-    expect(Socket.all[0]!.sent).toEqual([{ t: "view", key: "k" }]);
+    expect(Socket.all[0]!.sent).toEqual([{ t: "view", key: "k" }, itsZone]);
     act(() => Socket.all[0]!.onmessage!({ data: JSON.stringify({ ...demo, t: "demo", state: "running" }) }));
     expect(Socket.all[0]!.sent).toContainEqual({ t: "end" });
     act(() => Socket.all[0]!.onmessage!({ data: JSON.stringify({ ...demo, t: "demo", state: "ended", reason: "ended_by_visitor" }) }));
@@ -347,7 +350,7 @@ describe("the page that opens the window", () => {
     expect(screen.queryByRole("heading", { name: CLOSED }), "nothing to ask him").toBeNull();
     act(() => Socket.all[0]!.onopen!());
     act(() => Socket.all[0]!.onmessage!({ data: JSON.stringify({ ...demo, t: "demo", state: "running" }) }));
-    expect(Socket.all[0]!.sent).toEqual([{ t: "view", key: "k" }, { t: "end" }]);
+    expect(Socket.all[0]!.sent).toEqual([{ t: "view", key: "k" }, itsZone, { t: "end" }]);
   });
 
   it("waits longer for one that is still loading, and then has the page with Open", async () => {

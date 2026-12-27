@@ -93,6 +93,9 @@ type demo struct {
 	inside bool      // the last thing went in through the program inside the phone
 	last   time.Time // when that was
 	pasted bool      // it is in the log that this program does not run
+
+	zone  string      // the last time zone that the page has said; only the one who reads from the relay has it
+	zones chan string // the same, until the phone has it (zone.go)
 }
 
 // eye makes the pictures. The orders for it: show, keyframe, kbps, codec, and those that only the iPhone's has.
@@ -102,7 +105,7 @@ type eye interface {
 
 func newDemo(s settings) *demo {
 	s.silence = cmp.Or(s.silence, 40*time.Second)
-	d := &demo{settings: s, begun: time.Now(), pace: newPace(), hands: newHands(), letters: newLetters(), line: line.New(s.url, s.key, s.first), state: booting, codec: "h264",
+	d := &demo{settings: s, begun: time.Now(), pace: newPace(), hands: newHands(), letters: newLetters(), line: line.New(s.url, s.key, s.first), zones: make(chan string, 1), state: booting, codec: "h264",
 		device: wire.Device{Name: "iPhone", Scale: scale, Direct: direct.Allowed()},
 		// The size and codec that an iPhone 17 will have. The first picture brings the real ones.
 		form: wire.Form{Width: 800, Height: longestSide, Codec: "avc1.42e028"}, sign: filepath.Join(s.work, "sign-is-seen")}
@@ -268,6 +271,8 @@ func (d *demo) show(ctx context.Context) (err error) {
 		return err
 	}
 	p.keeps = keeps // each start from here on begins with the data
+	d.hasTime(ctx, p.zone)
+	beside.Go(func() { d.followsTime(ctx, p.zone) })
 	from = time.Now()
 	if err := p.begin(ctx); err != nil {
 		return d.kept.because(err)

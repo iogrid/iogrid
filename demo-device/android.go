@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	_ "time/tzdata" // a machine can have no zone files, or not the old names that browsers still say, as Asia/Calcutta
 
 	"github.com/iogrid/iogrid/demo-device/internal/android"
 	"github.com/iogrid/iogrid/demo-device/internal/direct"
@@ -106,6 +107,8 @@ func (r *robot) show(ctx context.Context) (err error) {
 		}
 		return err
 	}
+	r.hasTime(ctx, r.phone.Zone)
+	beside.Go(func() { r.followsTime(ctx, r.phone.Zone) })
 	if r.whole != nil {
 		err = r.phone.Whole(ctx)
 	} else if err = r.phone.Ours(ctx); err == nil {
