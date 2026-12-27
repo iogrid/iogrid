@@ -72,7 +72,7 @@ export const WhatWorksToday = ({ page }: { page?: boolean }) => (
           <Row mark="in" title="Building iPhone and Android apps" more="On a Mac of the network, ordered by your tool.">
             {page ? <How to="submit-ios-build" about="to order a build" /> : null}
           </Row>
-          <Row mark="in" title="Earning with a Mac" more="With an Apple chip and 16 GB of memory or more, or 8 GB for Android phones alone." />
+          <Row mark="in" title="Earning with a Mac" more="With an Apple chip and 16 GB of memory or more." />
         </Rows>
         <p className="soft small" style={{ marginTop: 16 }}>
           All of it by invitation. {TEST_MONEY}

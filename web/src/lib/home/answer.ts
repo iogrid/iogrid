@@ -1,6 +1,6 @@
 import { ApiError } from "@/lib/api";
 import { protoTimestampToMillis } from "@/lib/format";
-import { doesPhones, isMac, isOlder, machineName, machineNow, phonesAlone, sharesConnection, traffic, type MachineNow, type MacState } from "@/lib/machine";
+import { doesPhones, isMac, isOlder, machineName, machineNow, sharesConnection, traffic, type MachineNow, type MacState } from "@/lib/machine";
 import type { Phones } from "@/lib/phones";
 import type {
   CustomerBalance,
@@ -53,8 +53,6 @@ export interface MacFacts {
   does: { iphone: boolean; android: boolean; connection: boolean };
   /** It hears what its owner switches off here. */
   hears: boolean;
-  /** See phonesAlone() in lib/machine.ts. */
-  phonesAlone?: "today" | "newer";
   /** Its program is from before the switches. */
   older: boolean;
   /** In percent. */
@@ -160,7 +158,6 @@ function oneMac(p: ProviderRef, state: GetCurrentStateResponse | null | undefine
       added: p.registeredAt ?? undefined,
       does: { ...doesPhones(p), connection: sharesConnection(p, state) },
       hears: !!says?.hears,
-      phonesAlone: phonesAlone(p),
       older: isOlder(p),
       load: usage && { processors: usage.cpuPercent ?? 0, memory: usage.memoryPercent ?? 0 },
       traffic: traffic(state),
