@@ -39,11 +39,12 @@ pub enum Words {
     /// Yes. The address that the question came from, or nothing on the way through our server.
     Yes(Question, Option<SocketAddr>),
     /// All addresses under which this end may be reached; a higher number is newer. `hard`: its router gives a new
-    /// port for each other end.
+    /// port for each other end. `many`: it has many sockets open for the other end now, which guesses one of them.
     Here {
         since: u32,
         number: u32,
         hard: bool,
+        many: bool,
         addresses: Vec<SocketAddr>,
     },
     /// It is over.
@@ -86,13 +87,14 @@ impl Words {
                 since,
                 number,
                 hard,
+                many,
                 addresses,
             } => {
                 let addresses = &addresses[..addresses.len().min(MOST_ADDRESSES)];
                 to.push(3);
                 to.extend(since.to_be_bytes());
                 to.extend(number.to_be_bytes());
-                to.push(u8::from(*hard));
+                to.push(u8::from(*hard) | u8::from(*many) << 1);
                 to.push(addresses.len() as u8);
                 for a in addresses {
                     put(&mut to, Some(*a));
@@ -114,7 +116,7 @@ impl Words {
             [2, rest @ ..] if rest.len() >= 26 => {
                 Some(Self::Yes(rest[..8].try_into().ok()?, get(&rest[8..26])))
             }
-            [3, s0, s1, s2, s3, n0, n1, n2, n3, hard, count, rest @ ..] => {
+            [3, s0, s1, s2, s3, n0, n1, n2, n3, flags, count, rest @ ..] => {
                 let count = usize::from(*count);
                 if count > MOST_ADDRESSES || rest.len() < count * 18 {
                     return None;
@@ -122,7 +124,8 @@ impl Words {
                 Some(Self::Here {
                     since: u32::from_be_bytes([*s0, *s1, *s2, *s3]),
                     number: u32::from_be_bytes([*n0, *n1, *n2, *n3]),
-                    hard: hard & 1 != 0,
+                    hard: flags & 1 != 0,
+                    many: flags & 2 != 0,
                     addresses: rest.chunks_exact(18).take(count).filter_map(get).collect(),
                 })
             }
@@ -286,10 +289,11 @@ mod tests {
             "ask" | "ask, long" => Words::Ask(q, 1_800_000_000),
             "yes" => Words::Yes(q, Some("203.0.113.9:41641".parse().unwrap())),
             "yes, through the server" => Words::Yes(q, None),
-            "here" => Words::Here {
+            "here" | "here, many sockets" => Words::Here {
                 since: 1_800_000_001,
                 number: 7,
                 hard: true,
+                many: name != "here",
                 addresses: vec![
                     "192.0.2.44:51820".parse().unwrap(),
                     "[2001:db8::7]:4242".parse().unwrap(),

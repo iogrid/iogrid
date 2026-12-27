@@ -183,6 +183,9 @@ func Start(cfg Config, t tun.Device) (*Tunnel, error) {
 	if cfg.More == nil {
 		cfg.More = func() (net.PacketConn, error) { return net.ListenPacket("udp4", ":0") }
 	}
+	if cfg.HTTP == nil {
+		cfg.HTTP = ourClient()
+	}
 	if cfg.Addresses == nil {
 		cfg.Addresses = ownAddresses
 	}
@@ -570,7 +573,7 @@ func (t *Tunnel) heard(now time.Duration, in *intro, from place, w words) {
 			t.lookWhere()
 		}
 	case kindHere:
-		in.paths.theyAreAt(now, w.number, w.hard, w.addresses)
+		in.paths.theyAreAt(now, w.number, w.hard, w.many, w.addresses)
 		if w.hard {
 			return
 		}
@@ -724,7 +727,7 @@ func (t *Tunnel) sayWhere(in *intro) {
 	hard, all := t.addresses()
 	t.wasHere = fmt.Sprint(hard, all)
 	t.number++
-	t.toHome(in, words{kind: kindHere, since: t.since, number: t.number, hard: hard, addresses: all}, 0)
+	t.toHome(in, words{kind: kindHere, since: t.since, number: t.number, hard: hard, many: len(t.fan) > 0 && in.paths.used == nil, addresses: all}, 0)
 }
 
 // toHome sends words by all ways there are.
@@ -783,7 +786,9 @@ func (t *Tunnel) workFan(now time.Duration) {
 	if len(t.fan) > 0 {
 		if in == nil || now > t.fanEnds || in.paths.used != nil {
 			t.closeFan()
-			t.fanAt = now + fanAgain
+			if t.fanAt = now + fanAgain; in != nil && in.paths.used != nil {
+				t.fanAt = now + fanAfter // when it is lost
+			}
 		}
 		return
 	}
@@ -816,7 +821,7 @@ func (t *Tunnel) workFan(now time.Duration) {
 		}
 	}
 	t.cfg.Log.Debug("our router has a new port for everybody: many sockets try together", slog.Int("sockets", len(t.fan)))
-	// The home hears it again, and tries many ports.
+	// The home hears of it and guesses.
 	t.sayWhere(in)
 }
 
@@ -911,6 +916,13 @@ func (t *Tunnel) work(now time.Duration) (wakes time.Duration) {
 					t.askSTUN(now)
 				}
 				t.sayWhere(in)
+				continue
+			}
+			if do.guess {
+				// No place of these is worth remembering.
+				if ep, err := t.inner.ParseEndpoint(do.to.at.String()); err == nil {
+					_ = t.inner.Send([][]byte{in.keys.seal(words{kind: kindAsk, question: do.question, since: t.since}, 0)}, ep)
+				}
 				continue
 			}
 			size := 0

@@ -4,6 +4,7 @@
 use std::collections::VecDeque;
 use std::io::{self, IoSliceMut};
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::task::Poll;
 
 use quinn_udp::{RecvMeta, Transmit, UdpSocketState};
 use socket2::{Domain, Protocol, Socket as Raw, Type};
@@ -11,6 +12,7 @@ use tokio::io::Interest;
 use tokio::net::UdpSocket;
 
 use crate::clock::{took, Step};
+use crate::paths::Place;
 
 /// The most in one call: the length field of UDP ends at 65535.
 const CALL: usize = 65_000;
@@ -78,11 +80,6 @@ impl Socket {
         self.io.local_addr().map_or(0, |a| a.port())
     }
 
-    pub async fn readable(&self) {
-        // An error shows in the next call.
-        let _ = self.io.readable().await;
-    }
-
     pub async fn writable(&self) {
         let _ = self.io.writable().await;
     }
@@ -108,8 +105,11 @@ impl Socket {
     fn send(&self, to: SocketAddr, each: usize, bytes: &[u8]) -> io::Result<()> {
         #[cfg(feature = "pretend")]
         if let Some(through) = self.through {
-            for one in bytes.chunks(each) {
-                let _ = self.io.try_send_to(&pretend::put_on(to, one), through);
+            for (i, one) in bytes.chunks(each).enumerate() {
+                match self.io.try_send_to(&pretend::put_on(to, one), through) {
+                    Err(e) if i == 0 => return Err(e), // the caller tries again
+                    _ => {}
+                }
             }
             return Ok(());
         }
@@ -159,8 +159,7 @@ impl Received {
 }
 
 struct Call {
-    socket: usize,
-    to: SocketAddr,
+    to: Place,
     each: usize,
     bytes: Vec<u8>,
     count: usize,
@@ -171,7 +170,10 @@ struct Call {
 /// What waits to go out by the sockets.
 #[derive(Default)]
 pub struct Sender {
+    /// For everything: IPv4 and, if there is one, IPv6.
     pub sockets: Vec<Socket>,
+    /// Those that only help behind a router that gives each other end a new port. The first one is `Place::socket` 1.
+    pub helpers: Vec<Option<Socket>>,
     calls: VecDeque<Call>,
     spare: Vec<Vec<u8>>,
 }
@@ -183,28 +185,45 @@ impl Sender {
     }
 
     /// Which socket reaches there.
-    pub fn socket_for(&self, to: &SocketAddr) -> usize {
-        usize::from(to.is_ipv6()).min(self.sockets.len().saturating_sub(1))
+    fn socket_for(&self, to: Place) -> Option<&Socket> {
+        if to.socket > 0 {
+            return self.helpers.get(usize::from(to.socket) - 1)?.as_ref();
+        }
+        let v6 = usize::from(to.at.is_ipv6());
+        self.sockets.get(v6).or_else(|| self.sockets.first())
+    }
+
+    /// All of them, with the number that `Place` has for them.
+    pub fn all(&self) -> impl Iterator<Item = (u16, &Socket)> {
+        let main = self.sockets.iter().map(|s| (0, s));
+        let helpers = self.helpers.iter().zip(1..);
+        main.chain(helpers.filter_map(|(s, i)| Some((i, s.as_ref()?))))
+    }
+
+    /// Until something has come to one of them: its place in [`Sender::all`].
+    pub async fn readable(&self) -> usize {
+        std::future::poll_fn(|cx| {
+            // An error shows in the next call.
+            let ready = |(_, s): (u16, &Socket)| s.io.poll_recv_ready(cx).is_ready();
+            self.all()
+                .position(ready)
+                .map_or(Poll::Pending, Poll::Ready)
+        })
+        .await
     }
 
     /// `write` puts one datagram into the place that it gets, `most` bytes long, and says how long it is.
-    pub fn put(&mut self, to: SocketAddr, most: usize, write: impl FnOnce(&mut [u8]) -> usize) {
-        let socket = self.socket_for(&to);
-        let Some(at_once) = self.sockets.get(socket).map(Socket::at_once) else {
+    pub fn put(&mut self, to: Place, most: usize, write: impl FnOnce(&mut [u8]) -> usize) {
+        let Some(at_once) = self.socket_for(to).map(Socket::at_once) else {
             return;
         };
         let joins = self.calls.back().is_some_and(|c| {
-            !c.closed
-                && c.to == to
-                && c.socket == socket
-                && c.count < at_once
-                && c.bytes.len() + most <= CALL
+            !c.closed && c.to == to && c.count < at_once && c.bytes.len() + most <= CALL
         });
         if !joins {
             let mut bytes = self.spare.pop().unwrap_or_else(|| Vec::with_capacity(CALL));
             bytes.clear();
             self.calls.push_back(Call {
-                socket,
                 to,
                 each: 0,
                 bytes,
@@ -234,7 +253,6 @@ impl Sender {
             call.count -= 1;
             call.closed = true;
             self.calls.push_back(Call {
-                socket,
                 to,
                 each: length,
                 bytes: longer,
@@ -245,10 +263,11 @@ impl Sender {
     }
 
     /// Hands to the system what it takes. The addresses that cannot be reached at all go into `failed`.
-    pub fn flush(&mut self, failed: &mut Vec<SocketAddr>) {
+    pub fn flush(&mut self, failed: &mut Vec<Place>) {
         while let Some(call) = self.calls.front() {
-            let socket = &self.sockets[call.socket];
-            match socket.send(call.to, call.each, &call.bytes) {
+            // One that has been closed since takes its packets along.
+            let socket = self.socket_for(call.to);
+            match socket.map_or(Ok(()), |s| s.send(call.to.at, call.each, &call.bytes)) {
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => return,
                 Err(e) if is_no_way(&e) => failed.push(call.to),
                 // Any other error is about this one call, for example a packet longer than the next network takes.
@@ -263,8 +282,9 @@ impl Sender {
 
     /// Until the system takes more again.
     pub async fn writable(&self) {
-        match self.calls.front() {
-            Some(call) => self.sockets[call.socket].writable().await,
+        match self.calls.front().map(|call| self.socket_for(call.to)) {
+            Some(Some(socket)) => socket.writable().await,
+            Some(None) => {}
             None => std::future::pending().await,
         }
     }

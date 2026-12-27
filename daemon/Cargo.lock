@@ -1423,6 +1423,7 @@ dependencies = [
  "futures",
  "if-addrs",
  "iogrid-routing",
+ "nix",
  "portmapper",
  "quinn-udp 0.6.3",
  "rand 0.8.6",

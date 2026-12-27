@@ -103,6 +103,13 @@ func (w *world) outside() netip.Addr {
 	return netip.AddrFrom4([4]byte{198, 51, 100, w.last})
 }
 
+// owns: what comes for the address goes to owner.
+func (w *world) owns(at netip.Addr, owner func(from, to netip.AddrPort, data []byte)) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.owners[at] = owner
+}
+
 // internet brings a packet to whoever has the address.
 func (w *world) internet(from, to netip.AddrPort, data []byte) {
 	w.mu.Lock()
@@ -116,7 +123,7 @@ func (w *world) internet(from, to netip.AddrPort, data []byte) {
 // stun is a server that says from where it is asked (RFC 8489).
 func (w *world) stun() netip.AddrPort {
 	own := netip.AddrPortFrom(w.outside(), 3478)
-	w.owners[own.Addr()] = func(from, to netip.AddrPort, data []byte) {
+	w.owns(own.Addr(), func(from, to netip.AddrPort, data []byte) {
 		if len(data) < 20 || to != own || data[0] != 0 || data[1] != 1 {
 			return
 		}
@@ -126,7 +133,7 @@ func (w *world) stun() netip.AddrPort {
 		ip := from.Addr().As4()
 		answer = binary.BigEndian.AppendUint32(answer, binary.BigEndian.Uint32(ip[:])^0x2112a442)
 		w.internet(own, from, answer)
-	}
+	})
 	return own
 }
 
@@ -171,7 +178,6 @@ type (
 		mu   sync.Mutex
 		out  map[[2]netip.AddrPort]*opened
 		in   map[uint16]*opened
-		back func(from, to netip.AddrPort, data []byte)
 	}
 	opened struct {
 		inner netip.AddrPort
@@ -250,15 +256,15 @@ func (w *world) network(up, down *pipe, v6 bool, routers ...*router) *network {
 	n.v4 = netip.AddrFrom4([4]byte{192, 168, byte(rand.IntN(256)), byte(2 + rand.IntN(250))})
 	if len(routers) == 0 {
 		n.v4 = w.outside()
-		w.owners[n.v4] = n.arrives
+		w.owns(n.v4, n.arrives)
 	} else {
-		w.owners[routers[len(routers)-1].outer] = n.arrives
+		w.owns(routers[len(routers)-1].outer, n.arrives)
 	}
 	if v6 {
 		ip := [16]byte{0x20, 1, 0xd, 0xb8}
 		binary.BigEndian.PutUint64(ip[8:], rand.Uint64())
 		n.v6 = netip.AddrFrom16(ip)
-		w.owners[n.v6] = n.arrives
+		w.owns(n.v6, n.arrives)
 	}
 	return n
 }
@@ -529,7 +535,9 @@ func (p *phone) BatchSize() int       { return conn.IdealBatchSize }
 
 func (p *phone) Open(port uint16) ([]conn.ReceiveFunc, uint16, error) {
 	s := p.open(port)
+	p.mu.Lock()
 	p.main = s
+	p.mu.Unlock()
 	return []conn.ReceiveFunc{func(into [][]byte, sizes []int, eps []conn.Endpoint) (int, error) {
 		var c come
 		select {
@@ -552,16 +560,22 @@ func (p *phone) Open(port uint16) ([]conn.ReceiveFunc, uint16, error) {
 	}}, s.port, nil
 }
 
+func (p *phone) mainSocket() *socket {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.main
+}
+
 func (p *phone) Close() error {
-	if p.main != nil {
-		return p.main.Close()
+	if s := p.mainSocket(); s != nil {
+		return s.Close()
 	}
 	return nil
 }
 
 func (p *phone) Send(all [][]byte, to conn.Endpoint) error {
 	for _, b := range all {
-		if err := p.network().leaves(p.main.port, to.(there).AddrPort, append([]byte(nil), b...)); err != nil {
+		if err := p.network().leaves(p.mainSocket().port, to.(there).AddrPort, append([]byte(nil), b...)); err != nil {
 			return err
 		}
 	}

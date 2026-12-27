@@ -147,6 +147,10 @@ func TestRouters(t *testing.T) {
 			if d < 3 && h < 3 && r.direct != r.runs {
 				t.Errorf("%s, %s: only %d of %d directly", homes[h].name, devices[d].name, r.direct, r.runs)
 			}
+			// These find each other by guessing, 99 times in 100.
+			if (d == 3 && h < 3 || d == 0 && h == 3) && r.direct*5 < r.runs*4 {
+				t.Errorf("%s, %s: only %d of %d directly", homes[h].name, devices[d].name, r.direct, r.runs)
+			}
 		}
 	}
 	t.Log("\n" + out.String())
@@ -291,8 +295,7 @@ func TestSpeed(t *testing.T) {
 	s.until(10*time.Second, "a direct way", func() bool { return d.Status().Direct })
 	s.get(d, 20<<20, nil)
 	for _, what := range []string{"down", "up"} {
-		_, _ = s.stdin.Write([]byte("clock\n"))
-		<-s.tells
+		s.clock()
 		time.Sleep(600 * time.Millisecond)
 		before := s.says().Processor
 		const n = 1 << 30
@@ -315,9 +318,12 @@ func TestSpeed(t *testing.T) {
 		}
 		time.Sleep(1100 * time.Millisecond)
 		used := time.Duration(s.says().Processor-before) * time.Millisecond
-		_, _ = s.stdin.Write([]byte("clock\n"))
-		t.Logf("%s: %.0f Mbit/s; the home's program took %v of the processor in %v: %.0f Mbit/s with one core\n%s",
-			what, mbit(n, took), used, round(took), mbit(n, used), <-s.tells)
+		var steps strings.Builder
+		for name, step := range s.clock() {
+			fmt.Fprintf(&steps, " %s %.0f ms (%d);", name, step.MS, step.Calls)
+		}
+		t.Logf("%s: %.0f Mbit/s; the home's program took %v of the processor in %v: %.0f Mbit/s with one core;%s",
+			what, mbit(n, took), used, round(took), mbit(n, used), steps.String())
 	}
 	t.Logf("there and back through all of it on one computer: %v", s.echoes(d, 300))
 }

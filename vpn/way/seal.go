@@ -50,7 +50,8 @@ type words struct {
 	seen  netip.AddrPort // yes: where the question came from; none on the way through our server
 	// here
 	number    uint32
-	hard      bool
+	hard      bool // its router gives a new port for each other end
+	many      bool // it has many sockets open for the other end now, which guesses one of them
 	addresses []netip.AddrPort
 }
 
@@ -77,12 +78,15 @@ func (w words) bytes() []byte {
 		b = putAddress(append(b, w.question[:]...), w.seen)
 	case kindHere:
 		b = binary.BigEndian.AppendUint32(binary.BigEndian.AppendUint32(b, w.since), w.number)
-		hard := byte(0)
+		flags := byte(0)
 		if w.hard {
-			hard = 1
+			flags = 1
+		}
+		if w.many {
+			flags |= 2
 		}
 		all := w.addresses[:min(len(w.addresses), mostAddresses)]
-		b = append(b, hard, byte(len(all)))
+		b = append(b, flags, byte(len(all)))
 		for _, a := range all {
 			b = putAddress(b, a)
 		}
@@ -115,7 +119,7 @@ func readWords(b []byte) (w words, ok bool) {
 		if len(b) < 10 {
 			return w, false
 		}
-		w.since, w.number, w.hard = binary.BigEndian.Uint32(b), binary.BigEndian.Uint32(b[4:]), b[8]&1 != 0
+		w.since, w.number, w.hard, w.many = binary.BigEndian.Uint32(b), binary.BigEndian.Uint32(b[4:]), b[8]&1 != 0, b[8]&2 != 0
 		count, rest := int(b[9]), b[10:]
 		if count > mostAddresses || len(rest) < count*addressSize {
 			return w, false

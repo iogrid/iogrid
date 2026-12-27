@@ -157,6 +157,9 @@ pub struct Tcp {
     ack_now: bool,
     ack_at: Option<Time>,
     unacked: usize,
+    /// One acknowledgement for each segment behind a gap, as it was at that moment (RFC 5681, 4.2). Many segments come
+    /// together, and the other end counts these before it sends again what was lost.
+    gaps: VecDeque<Segment>,
     /// Ask whether their window is still closed.
     ask: bool,
     // Timers.
@@ -169,6 +172,9 @@ pub struct Tcp {
     ended_at: Option<Time>,
     news: News,
 }
+
+/// More of them than any sender counts.
+const MOST_GAPS: usize = 64;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Timer {
@@ -241,6 +247,7 @@ impl Tcp {
             window_since: (now, 0),
             ack_now: true,
             ack_at: None,
+            gaps: VecDeque::new(),
             unacked: 0,
             ask: false,
             syn_sent: 0,
@@ -483,7 +490,11 @@ impl Tcp {
             }
         } else {
             self.early_piece(from, to);
-            self.ack_now = true;
+            if self.gaps.len() == MOST_GAPS {
+                self.gaps.pop_front();
+            }
+            let answer = self.header(self.nxt);
+            self.gaps.push_back(answer);
         }
         self.end_reached();
     }
@@ -777,7 +788,7 @@ impl Tcp {
         if !self.open {
             return Some(self.syn_again());
         }
-        let ack = if self.ack_now || self.ask {
+        let ack = if self.ack_now || self.ask || !self.gaps.is_empty() {
             Some(now)
         } else {
             self.ack_at
@@ -950,6 +961,9 @@ impl Tcp {
                 ..Default::default()
             };
             return Some((s, (&[], &[])));
+        }
+        if let Some(answer) = self.gaps.pop_front() {
+            return Some((answer, (&[], &[])));
         }
         if self.wants_to_send() {
             self.refill(now);

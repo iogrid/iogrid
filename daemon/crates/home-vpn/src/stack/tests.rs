@@ -463,6 +463,42 @@ fn a_short_answer_waits_for_nothing() {
     assert!(first < 81_000, "{first} us");
 }
 
+/// The other end counts these answers, also when the segments come all together.
+#[test]
+fn each_segment_behind_a_gap_has_its_answer() {
+    use crate::tcp::{Segment, Tcp, ACK, SYN};
+    let first = Segment {
+        seq: 99,
+        flags: SYN,
+        window: 60_000,
+        mss: Some(1000),
+        sack_ok: true,
+        ..Default::default()
+    };
+    let mut tcp = Tcp::answer(1, &first, 1000, 5000, None);
+    assert!(tcp.next(1).is_some());
+    let at = |place: u32| Segment {
+        seq: 100 + place,
+        ack: 5001,
+        flags: ACK,
+        window: 60_000,
+        ..Default::default()
+    };
+    tcp.came(2, &at(0), &[]);
+    while tcp.next(2).is_some() {}
+    for place in [1000, 2000, 3000, 4000] {
+        tcp.came(3, &at(place), &[1; 1000]);
+    }
+    for end in [2100, 3100, 4100, 5100] {
+        let (s, _) = tcp.next(3).unwrap();
+        assert_eq!((s.ack, s.sack_count, s.sacks[0]), (100, 1, (1100, end)));
+    }
+    assert!(tcp.next(3).is_none());
+    tcp.came(4, &at(0), &[1; 1000]);
+    assert_eq!(tcp.next(4).unwrap().0.ack, 5100);
+    assert!(tcp.next(4).is_none());
+}
+
 #[test]
 fn a_reader_that_stops_holds_the_sender_back() {
     let mut w = World::new(

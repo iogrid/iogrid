@@ -117,6 +117,15 @@ impl Config {
         Ok(all)
     }
 
+    /// One more, for behind a router that gives each other end a new port.
+    fn helper(&self) -> std::io::Result<Socket> {
+        #[cfg(feature = "pretend")]
+        if let Some(pretend) = &self.pretend {
+            return Socket::pretend(pretend.through[0]);
+        }
+        Socket::open(false, 0)
+    }
+
     fn router(&self, sender: &Sender) -> Option<portmapper::Client> {
         #[cfg(feature = "pretend")]
         if self.pretend.is_some() {
@@ -154,6 +163,19 @@ impl Config {
         all.truncate(16);
         all
     }
+}
+
+/// How many sockets may help: at most a quarter of what this program may open, since the rest of it needs some, too. A
+/// program that macOS has started may open 256.
+fn helpers(wanted: usize) -> usize {
+    #[cfg(unix)]
+    {
+        use nix::sys::resource::{getrlimit, Resource};
+        let most = getrlimit(Resource::RLIMIT_NOFILE).map_or(64, |(soft, _)| soft / 4);
+        wanted.min(usize::try_from(most).unwrap_or(usize::MAX))
+    }
+    #[cfg(not(unix))]
+    wanted
 }
 
 /// What the owner's page shows.

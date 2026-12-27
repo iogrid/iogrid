@@ -57,6 +57,7 @@ func TestSealsAsTheContractSays(t *testing.T) {
 		"yes":                     {kind: kindYes, question: q, seen: at("203.0.113.9:41641")},
 		"yes, through the server": {kind: kindYes, question: q},
 		"here":                    {kind: kindHere, since: 1_800_000_001, number: 7, hard: true, addresses: []netip.AddrPort{at("192.0.2.44:51820"), at("[2001:db8::7]:4242")}},
+		"here, many sockets":      {kind: kindHere, since: 1_800_000_001, number: 7, hard: true, many: true, addresses: []netip.AddrPort{at("192.0.2.44:51820"), at("[2001:db8::7]:4242")}},
 		"bye":                     {kind: kindBye},
 	}
 	if len(v.Messages) != len(all) {
@@ -163,7 +164,7 @@ func TestTheQuickestOpenWayIsTaken(t *testing.T) {
 		t.Fatal(r)
 	}
 	inner, outer, six := at("192.168.1.5:4000"), at("203.0.113.9:4000"), at("[2001:db8::5]:4000")
-	p.theyAreAt(now, 1, false, []netip.AddrPort{inner, outer, six})
+	p.theyAreAt(now, 1, false, false, []netip.AddrPort{inner, outer, six})
 	open := func(to place) time.Duration {
 		return map[netip.AddrPort]time.Duration{outer: 40 * ms, six: 25 * ms}[to.at]
 	}
@@ -184,7 +185,7 @@ func TestAWayThatDiesIsLeftInTimeAndNeverWithoutTheOtherOne(t *testing.T) {
 	now := ms
 	p := newPaths(now)
 	outer := at("203.0.113.9:4000")
-	p.theyAreAt(now, 1, false, []netip.AddrPort{outer})
+	p.theyAreAt(now, 1, false, false, []netip.AddrPort{outer})
 	open := func(place) time.Duration { return 30 * ms }
 	for range 50 {
 		p.busy(now)
@@ -219,7 +220,7 @@ func TestAWayThatDiesIsLeftInTimeAndNeverWithoutTheOtherOne(t *testing.T) {
 func TestAfterARestTheFirstPacketsGoBothWays(t *testing.T) {
 	now := ms
 	p := newPaths(now)
-	p.theyAreAt(now, 1, false, []netip.AddrPort{at("203.0.113.9:4000")})
+	p.theyAreAt(now, 1, false, false, []netip.AddrPort{at("203.0.113.9:4000")})
 	open := func(place) time.Duration { return 30 * ms }
 	if asked := len(play(p, &now, 100*time.Second, open)); asked >= 14 {
 		t.Errorf("%d questions in 100 s in which nothing goes", asked)
@@ -239,7 +240,7 @@ func TestWhoHasMovedGetsTheNextPacketInTheNewNetwork(t *testing.T) {
 	now := ms
 	p := newPaths(now)
 	before, after := place{at: at("198.51.100.7:1000")}, place{at: at("192.0.2.8:2000")}
-	p.theyAreAt(now, 1, false, []netip.AddrPort{before.at})
+	p.theyAreAt(now, 1, false, false, []netip.AddrPort{before.at})
 	play(p, &now, time.Second, func(place) time.Duration { return 30 * ms })
 	p.wasAsked(now, after)
 	if r := p.way(now); r.to != before {
@@ -276,7 +277,7 @@ func TestAnAnswerThatNobodyAskedForMeansNothing(t *testing.T) {
 	now := ms
 	p := newPaths(now)
 	there := place{at: at("198.51.100.77:1234")}
-	p.theyAreAt(now, 1, false, []netip.AddrPort{there.at})
+	p.theyAreAt(now, 1, false, false, []netip.AddrPort{there.at})
 	do := p.tick(now)[0]
 	p.wasAnswered(now+5*ms, there, question{})
 	p.wasAnswered(now+5*ms, place{at: at("198.51.100.78:1234")}, do.question)
@@ -284,9 +285,39 @@ func TestAnAnswerThatNobodyAskedForMeansNothing(t *testing.T) {
 	if p.way(now).direct {
 		t.Fatal("believed")
 	}
-	p.theyAreAt(now, 1, false, []netip.AddrPort{at("198.51.100.79:1")})
-	p.theyAreAt(now, 0, false, []netip.AddrPort{at("198.51.100.79:1")})
+	p.theyAreAt(now, 1, false, false, []netip.AddrPort{at("198.51.100.79:1")})
+	p.theyAreAt(now, 0, false, false, []netip.AddrPort{at("198.51.100.79:1")})
 	if len(p.all) != 1 || !do.long {
 		t.Fatalf("%+v", p.all)
+	}
+}
+
+func TestARouterWithANewPortForEverybodyIsGuessedAt(t *testing.T) {
+	now := ms
+	p := newPaths(now)
+	theirs := []netip.AddrPort{at("10.0.0.7:4000"), at("203.0.113.9:4000")}
+	count := func(d time.Duration) (n int) {
+		for _, do := range play(p, &now, d, func(place) time.Duration { return 0 }) {
+			if do.guess {
+				n++
+				if do.to.at.Addr() != theirs[1].Addr() || do.to.at.Port() < 1024 {
+					t.Fatal(do.to)
+				}
+			}
+		}
+		return n
+	}
+	p.theyAreAt(now, 1, true, false, theirs)
+	if n := count(time.Second); n != 0 {
+		t.Fatal("nothing is open there yet: ", n)
+	}
+	p.theyAreAt(now, 2, true, true, theirs)
+	if n := count(3 * time.Second); n != guesses {
+		t.Fatal(n)
+	}
+	// Whoever says it again and again does not make this end send all the time.
+	p.theyAreAt(now, 3, true, true, theirs)
+	if n := count(time.Second); n != 0 {
+		t.Fatal(n)
 	}
 }

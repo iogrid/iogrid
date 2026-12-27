@@ -1,6 +1,7 @@
 package way
 
 import (
+	"math/rand/v2"
 	"net/netip"
 	"slices"
 	"time"
@@ -24,6 +25,12 @@ const (
 	again       = 5 * time.Second
 	againAtMost = time.Minute
 	mostPaths   = 64
+	// guesses is how many random ports are asked when the other end's router gives each other end a new one and it has many
+	// sockets open; guessesAtOnce every guessEvery, and not again before guessAgain.
+	guesses       = 1200
+	guessesAtOnce = 30
+	guessEvery    = 50 * time.Millisecond
+	guessAgain    = 20 * time.Second
 )
 
 // tries are the moments at which an address is asked in a round. The first question often only opens the router on the
@@ -58,6 +65,7 @@ type path struct {
 // todo is something for the caller to seal and send: a question to a place, or, without one, our addresses.
 type todo struct {
 	ask      bool
+	guess    bool // nobody may be there
 	to       place
 	question question
 	long     bool
@@ -71,15 +79,18 @@ type route struct {
 }
 
 type paths struct {
-	all         []*path
-	used        *path
-	theirNumber int64
-	theirHard   bool
-	roundAt     time.Duration
-	nextRound   time.Duration // 0: none
-	nextWait    time.Duration
-	busySince   time.Duration
-	busyUntil   time.Duration
+	all            []*path
+	used           *path
+	theirNumber    int64
+	theirHard      bool
+	roundAt        time.Duration
+	nextRound      time.Duration // 0: none
+	nextWait       time.Duration
+	busySince      time.Duration
+	busyUntil      time.Duration
+	guesses        int
+	guessAt        time.Duration
+	guessNotBefore time.Duration
 }
 
 func newPaths(now time.Duration) *paths {
@@ -122,7 +133,7 @@ func (p *paths) later(now, wait time.Duration) {
 }
 
 // theyAreAt: the other end has said where it is. The numbers begin again with a new introduction.
-func (p *paths) theyAreAt(now time.Duration, number uint32, hard bool, addresses []netip.AddrPort) {
+func (p *paths) theyAreAt(now time.Duration, number uint32, hard, many bool, addresses []netip.AddrPort) {
 	if int64(number) <= p.theirNumber {
 		return
 	}
@@ -138,6 +149,9 @@ func (p *paths) theyAreAt(now time.Duration, number uint32, hard bool, addresses
 		}
 	}
 	p.theirHard = hard
+	if many && p.used == nil && now >= p.guessNotBefore {
+		p.guesses, p.guessAt, p.guessNotBefore = guesses, now, now+guessAgain
+	}
 	if news || p.used == nil {
 		p.round(now)
 	}
@@ -312,6 +326,20 @@ func (p *paths) tick(now time.Duration) (all []todo) {
 		}
 		all = append(all, t)
 	}
+	if p.guesses == 0 || p.guessAt > now || p.used != nil {
+		return all
+	}
+	outside := slices.IndexFunc(p.all, func(o *path) bool { return o.place.at.Addr().Is4() && isOutside(o.place.at.Addr()) })
+	if outside < 0 {
+		return all
+	}
+	p.guessAt = now + guessEvery
+	for range min(guessesAtOnce, p.guesses) {
+		p.guesses--
+		// What it finds asks us back, and that question names the place. So nothing is kept here.
+		port := uint16(1024 + rand.IntN(1<<16-1024))
+		all = append(all, todo{ask: true, guess: true, to: place{at: netip.AddrPortFrom(p.all[outside].place.at.Addr(), port)}, question: newQuestion()})
+	}
 	return all
 }
 
@@ -328,6 +356,9 @@ func (p *paths) wakes(now time.Duration) time.Duration {
 	}
 	if p.nextRound > 0 && p.used == nil && inUse {
 		at = min(at, p.nextRound)
+	}
+	if p.guesses > 0 && p.used == nil {
+		at = min(at, p.guessAt)
 	}
 	if p.used != nil && inUse {
 		at = min(at, max(p.used.answeredAt, p.busySince)+gone+1)

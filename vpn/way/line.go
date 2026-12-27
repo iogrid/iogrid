@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"math/rand/v2"
+	"net"
 	"net/http"
 	"strings"
 	"sync"
@@ -68,6 +69,13 @@ type line struct {
 	ready   chan struct{}
 	// room is closed when something may be added again.
 	room chan struct{}
+}
+
+// ourClient is the usual one, but with little that waits.
+func ourClient() *http.Client {
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.DialContext = (&net.Dialer{Timeout: 10 * time.Second, Control: littleWaits}).DialContext
+	return &http.Client{Transport: transport}
 }
 
 func newLine(server, credential, home string, client *http.Client, on events) *line {

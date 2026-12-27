@@ -48,6 +48,10 @@ tokio-tungstenite = { version = "0.28", default-features = false, features = ["c
 # A port that the home's router opens: PCP, NAT-PMP and UPnP (MIT or Apache-2.0).
 portmapper = { version = "0.20", default-features = false }
 
+# How many files this program may open.
+[target.'cfg(unix)'.dependencies]
+nix = { version = "0.31", default-features = false, features = ["resource"] }
+
 [dev-dependencies]
 tokio = { workspace = true, features = ["test-util"] }
 async-trait = { workspace = true }
