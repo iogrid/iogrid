@@ -39,7 +39,7 @@ export const exact = (amount: string) => (amount.startsWith("-") ? `−${formatG
 const FULL = 50;
 const kindOf = (l: BalanceLine) => (l.kind === "earned" || l.kind === "storage" ? l.kind : "usual");
 
-/** What a line is, for one of us: the words are those of web/src/components/balance/lines.ts, about him and not to him. */
+/** What a line is, for one of us: the words are those of web/src/components/balance/lines.ts, but not said to its owner. */
 export function wordsOf(l: BalanceLine): [title: string, more?: string] {
   const minutes = count(l.minutes ?? 0, "minute");
   switch (l.kind) {

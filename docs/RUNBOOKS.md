@@ -1224,7 +1224,7 @@ A Mac with the mark gets customers' private code, signing keys and phones, and i
 | It runs the newest released program | The console shows its version |
 | The owner has accepted the terms for owners: he does not look into the apps and data of customers, and keeps none of them | He does it with his question. The console shows the version of the text, and the table `build_checks` of `providers-svc` has the time and the person |
 
-**An owner asks** with "Ask us to look" on the page of his Mac (`/macs`). No mail goes out: look into the console every day: the open questions stand on `Today`, the longest first. Yes and no both need a reason, and he reads it there. After a no he can ask again. A question alone changes nothing about what the Mac gets.
+**An owner asks** with "Ask us to look" on the page of the Mac (`/macs`). No mail goes out: look into the console every day: the open questions stand on `Today`, the longest first. Yes and no both need a reason, and the owner reads it there. After a no the owner can ask again. A question alone changes nothing about what the Mac gets.
 
 **Without a question**, for a Mac of our own, with the login of an administrator:
 
@@ -1529,7 +1529,7 @@ For demos of such apps also 7.6, and the program for their phone in the image of
 
 ## 8. Credit for iOS builds, and alarms
 
-A workspace pays its iOS builds from a balance in test GRID ([ADR 0004](./adr/0004-paying-for-builds.md)). `billing-svc` keeps it, and operators work in `admin`: `Today` shows what waits for a decision, and under `People` each person has a page with his balance and what one can do with it. `People` finds a person by his whole address, and a balance by the id of its workspace, which is the number of the balance there; `Balances` lists them. `build-gateway` asks for a hold with every order; a phone in the browser is an order too, and renews its hold every 10 minutes.
+A workspace pays its iOS builds from a balance in test GRID ([ADR 0004](./adr/0004-paying-for-builds.md)). `billing-svc` keeps it, and operators work in `admin`: `Today` shows what waits for a decision, and under `People` each person has a page with the balance and what one can do with it. `People` finds a person by the whole address, and a balance by the id of its workspace, which is the number of the balance there; `Balances` lists them. `build-gateway` asks for a hold with every order; a phone in the browser is an order too, and renews its hold every 10 minutes.
 
 | To do | How |
 |---|---|

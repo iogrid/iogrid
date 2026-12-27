@@ -102,12 +102,12 @@ export function WriteDown({ onDone }: { onDone?: () => void }) {
   const [amount, setAmount] = React.useState("");
   const [note, setNote] = React.useState("");
   const [mistake, setMistake] = React.useState(0);
-  // Why the chain has not confirmed it. Then a person has to say that he has looked himself.
+  // Why the chain has not confirmed it. Then a person has to say: I have looked myself.
   const [why, setWhy] = React.useState("");
   const [looked, setLooked] = React.useState(false);
   const { busy, send } = useSend();
 
-  /** What he said about one transaction does not hold for another. */
+  /** What was said about one transaction does not hold for another. */
   const change = (set: (v: string) => void) => (v: string) => {
     set(v);
     setWhy("");

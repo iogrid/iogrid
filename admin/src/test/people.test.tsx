@@ -127,7 +127,7 @@ describe("a Mac, a balance or a payment", () => {
     expect(post.mock.calls.some(([path]) => path === "/api/v1/admin/people/find")).toBe(false);
   });
 
-  it("names the owner of a Mac by his number", async () => {
+  it("names the owner of a Mac by a number", async () => {
     await look(id(9));
     expect(await hits()).toEqual(["The owner of a Mac"]);
   });

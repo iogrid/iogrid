@@ -36,17 +36,17 @@ afterEach(() => {
 
 const group = (name: string) => within(screen.getByRole("region", { name }));
 
-it("shows each person once, with all that he asked for", async () => {
+it("shows each person once, with all that was asked for", async () => {
   render(<AskedPanel />);
   await screen.findByRole("link", { name: "a@example.org" });
   expect(group("They ask to come in").getAllByRole("listitem")).toHaveLength(1);
-  expect(group("They ask to come in").getByText(/when the VPN opens, to add his Mac/)).toBeInTheDocument();
+  expect(group("They ask to come in").getByText(/when the VPN opens, to add a Mac/)).toBeInTheDocument();
   expect(group("Want to hear when something opens").getByRole("link", { name: "b@example.org" })).toBeInTheDocument();
   expect(group("Are invited").getByRole("link", { name: "c@example.org" })).toBeInTheDocument();
   expect(group("Are invited").queryByRole("button", { name: /^Invite/ })).toBeNull();
 });
 
-it("says of a guest who was taken off the list that he is no newcomer, and which wishes it shows", async () => {
+it("says of a guest who was taken off the list that this is no newcomer, and which wishes it shows", async () => {
   const before = /may not sign in now: was taken off the list/;
   wishes = [
     { mail: "gone@example.org", what: "invitation", asked_at: at, invited: false, account: true },

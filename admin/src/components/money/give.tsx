@@ -103,7 +103,7 @@ function Amount({ entry, typed, balance, onDone, onNot, children }: AmountProps)
 
 export const Give = (props: Common) => <Amount entry={GIVE} typed={useEntry()} {...props} />;
 
-/** It costs him something, so it asks on a sheet of its own and says what it means. What was typed outlives the sheet. */
+/** It costs somebody something, so it asks on a sheet of its own and says what it means. What was typed outlives the sheet. */
 export function TakeBack({ onDone, ...common }: Common) {
   const [open, setOpen] = React.useState(false);
   const typed = useEntry();
@@ -114,7 +114,7 @@ export function TakeBack({ onDone, ...common }: Common) {
       </Button>
       <Sheet open={open} title="Take GRID back?" onClose={() => setOpen(false)}>
         <p className="soft">
-          At most what he was given. When it is spent already, the balance goes below zero, and nothing new starts until it is filled up.
+          At most what was given. When it is spent already, the balance goes below zero, and nothing new starts until it is filled up.
         </p>
         <Amount
           entry={TAKE}

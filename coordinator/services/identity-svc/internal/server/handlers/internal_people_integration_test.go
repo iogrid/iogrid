@@ -92,7 +92,7 @@ func TestFindPerson(t *testing.T) {
 	}
 	is("taken off the list", "ann@example.org", strings.Replace(want, "true", "false", 1))
 
-	for _, part := range []string{"an@example.org", "ann@example.or", "nn@example.org", "ann+x@example.org", "ann%@example.org", "___@example.org"} {
+	for _, part := range []string{"an@example.org", strings.TrimSuffix("ann@example.org", "g"), "nn@example.org", "ann+x@example.org", "ann%@example.org", "___@example.org"} {
 		is("no part of an address: "+part, part, nobody)
 	}
 	for _, no := range []string{"", "ann", "@example.org", "ann@example.org,bob@example.org", "%"} {

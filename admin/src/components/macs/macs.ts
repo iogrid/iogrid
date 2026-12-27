@@ -21,7 +21,7 @@ export type Mac = {
     answeredAt?: string;
     reason?: string;
   };
-  /** Its owner has removed it from his account. */
+  /** Its owner has removed it from the account. */
   removedAt?: string;
 };
 

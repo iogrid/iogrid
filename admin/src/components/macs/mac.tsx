@@ -72,7 +72,7 @@ export function OneMac({ id }: { id: string }) {
                   <b style={state!.bad ? { color: "var(--bad)" } : undefined}>{sentence(state!.says)}</b>{" "}
                   <span className="soft">
                     {check?.answeredAt ? `Answered ${when(check.answeredAt)}.` : check?.askedAt ? `Its owner asked ${when(check.askedAt)}.` : "Its owner has not asked."}
-                    {check?.checked && check.reason ? ` He reads: ${check.reason}` : ""}
+                    {check?.checked && check.reason ? ` Its owner reads: ${check.reason}` : ""}
                   </span>
                 </p>
                 <div className="row" style={{ marginTop: 16 }}>

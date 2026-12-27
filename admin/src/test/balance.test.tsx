@@ -1,4 +1,4 @@
-/** The page of a person with his balance, and the page of all balances: what one of us can do there, and what is sent. */
+/** The page of a person with the balance, and the page of all balances: what one of us can do there, and what is sent. */
 import "@testing-library/jest-dom/vitest";
 
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -97,13 +97,13 @@ describe("amounts", () => {
   });
 });
 
-describe("a person with his balance", () => {
+describe("a person with a balance", () => {
   async function open(props: Partial<React.ComponentProps<typeof Person>> = { balance: BALANCE }) {
     render(<Person {...props} />);
     if (props.balance) await screen.findByTestId("balance");
   }
 
-  it("shows what he has, what is held and what happened, and his Macs", async () => {
+  it("shows what is there, what is held, what happened, and the Macs", async () => {
     await open({ user: USER, balance: BALANCE });
     expect(screen.getByRole("heading", { level: 1, name: "A person" })).toBeInTheDocument();
     expect(screen.getByTestId("balance")).toHaveTextContent("1.5 GRID");
@@ -226,7 +226,7 @@ describe("a person with his balance", () => {
     ]);
   });
 
-  it("gives back what holds his GRID", async () => {
+  it("gives back what holds GRID", async () => {
     await open();
     fireEvent.click(await screen.findByRole("button", { name: `Give the GRID back of ${BUILD}` }));
     type("Give the GRID of a build back", "Why, for our record", "our store was away");

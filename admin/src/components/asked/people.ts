@@ -7,7 +7,7 @@ export interface Wish {
   mail: string;
   /** "invitation", or the thing that is not open yet. */
   what: string;
-  /** What brings him, with an invitation. */
+  /** What somebody wants to do here, with an invitation. */
   wants?: string;
   asked_at: string;
   invited: boolean;
@@ -20,11 +20,11 @@ export interface Person {
   mail: string;
   invited: boolean;
   account: boolean;
-  /** The first time that he asked for anything. */
+  /** The first time that this person asked for anything. */
   since: string;
-  /** What he asks for, in words. */
+  /** What this person asks for, in words. */
   asks: string[];
-  /** He asks to come in, and not only to hear when something opens. */
+  /** Asks to come in, and not only to hear when something opens. */
   wantsIn: boolean;
 }
 
@@ -33,8 +33,8 @@ const PATH = "/api/v1/admin/wishes";
 const WANTS: Record<string, string> = {
   "": "to come in",
   phone: "a phone",
-  mac: "to add his Mac",
-  both: "a phone, and to add his Mac",
+  mac: "to add a Mac",
+  both: "a phone, and to add a Mac",
   vpn: "the VPN",
 };
 const OPENS: Record<string, string> = {

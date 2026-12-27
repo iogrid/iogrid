@@ -5,7 +5,7 @@ import * as React from "react";
 import { Button } from "@/design/button";
 import { initial } from "@/design/small";
 
-/** The initial of who is signed in; behind it his address and the way out. It opens without JavaScript too. */
+/** The initial of who is signed in; behind it the address and the way out. It opens without JavaScript too. */
 export function Mine({ address, leave }: { address: string; leave: () => Promise<void> }) {
   const ref = React.useRef<HTMLDetailsElement>(null);
   const close = () => ref.current?.removeAttribute("open");

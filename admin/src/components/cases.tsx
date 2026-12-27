@@ -47,7 +47,7 @@ export interface DoneList {
   hides: (key: string) => boolean;
 }
 
-/** What somebody has done in a list. It stays as one line until he leaves the page. `at`: when the list was read. */
+/** What somebody has done in a list. It stays as one line as long as the page is open. `at`: when the list was read. */
 export function useDone(at: number | null): DoneList {
   const [lines, setLines] = React.useState<Line[]>([]);
   return {

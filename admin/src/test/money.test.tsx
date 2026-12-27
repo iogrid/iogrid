@@ -96,7 +96,7 @@ describe("money that is in no balance", () => {
     expect(within(screen.getByRole("form", { name: form, hidden: true })).getByLabelText("How many GRID")).toHaveValue("");
   });
 
-  it("asks a person whether he has looked, when the chain has not confirmed it", async () => {
+  it("asks whether somebody has looked, when the chain has not confirmed it", async () => {
     await open();
     const form = "Write money down";
     const box = () => within(screen.getByRole("form", { name: form, hidden: true })).queryByRole("checkbox");
@@ -109,7 +109,7 @@ describe("money that is in no balance", () => {
     expect(box()).not.toBeChecked();
     expect(screen.getByText("The service has not checked: the chain gives no answer.")).toBeInTheDocument();
 
-    // What he says holds for this transaction and this amount, not for the next.
+    // What was said holds for this transaction and this amount, not for the next.
     for (const [label, value] of [["Signature of the transaction", "two"], ["How many GRID", "400"]] as const) {
       fireEvent.click(box()!);
       type(form, label, value);
@@ -150,14 +150,14 @@ describe("money that is in no balance", () => {
     expect(screen.getAllByTestId("money")[1]).toHaveTextContent("not known");
     expect(screen.getAllByTestId("money")[1]).toHaveTextContent("only who wrote it down has looked");
     type(form, "The number of the balance", ` ${WORKSPACE.toUpperCase()} `);
-    type(form, "Why, for our record", "he wrote to us");
+    type(form, "Why, for our record", "a letter came");
     post.mockRejectedValueOnce(new ApiError(409, "already_handled", "it was already sent back")).mockResolvedValue({});
     submit(form);
     await waitFor(() => expect(toast.info).toHaveBeenCalledWith("Somebody has done it already: it was already sent back"));
     money = [];
     submit(form);
     await waitFor(() => expect(screen.queryByTestId("money")).toBeNull());
-    expect(post.mock.calls[1]).toEqual(["/api/v1/admin/credit/money/7/book", { workspace_id: WORKSPACE, reason: "he wrote to us" }]);
+    expect(post.mock.calls[1]).toEqual(["/api/v1/admin/credit/money/7/book", { workspace_id: WORKSPACE, reason: "a letter came" }]);
   });
 
   it("closes money without credit, and says whether it goes back", async () => {
@@ -173,12 +173,12 @@ describe("money that is in no balance", () => {
     // It is done, so nobody can do it a second time from here.
     expect(screen.queryByRole("form", { name: form, hidden: true })).toBeNull();
     fireEvent.click(within(screen.getByRole("form", { name: other, hidden: true })).getByLabelText(/^Yes/));
-    type(other, "Why, for our record", "his money");
+    type(other, "Why, for our record", "not ours");
     submit(other);
     await waitFor(() => expect(screen.getByText("Ended. Now send 300 GRID to the wallet of a customer, by hand and once.")).toBeInTheDocument());
     expect(post.mock.calls).toEqual([
       ["/api/v1/admin/credit/money/7/close", { sent_back: false, reason: "a play" }],
-      ["/api/v1/admin/credit/money/8/close", { sent_back: true, reason: "his money" }],
+      ["/api/v1/admin/credit/money/8/close", { sent_back: true, reason: "not ours" }],
     ]);
   });
 
@@ -248,12 +248,12 @@ describe("money that is in no balance", () => {
     submit(form);
     await waitFor(() => expect(screen.getByText("Ended without GRID.")).toBeInTheDocument());
     fireEvent.click(within(screen.getByRole("form", { name: other, hidden: true })).getByLabelText(/^Yes/));
-    type(other, "Why, for our record", "his money");
+    type(other, "Why, for our record", "not ours");
     submit(other);
     await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
     expect(post.mock.calls).toEqual([
       ["/api/v1/admin/credit/receipts/7/close", { sent_back: false, transfers: 1, reason: "a play" }],
-      ["/api/v1/admin/credit/receipts/9/close", { sent_back: true, transfers: 1, reason: "his money" }],
+      ["/api/v1/admin/credit/receipts/9/close", { sent_back: true, transfers: 1, reason: "not ours" }],
     ]);
   });
 

@@ -20,32 +20,32 @@ import { Happened, type History } from "../money/happened";
 import { RefundSheet } from "../money/refund";
 import { pageOfMac, recall } from "./find";
 
-/** Whose history somebody opens is written down, so this looks once and after what he does, and not every half a minute. */
+/** Whose history somebody opens is written down, so this looks once and after each step, and not every half a minute. */
 const NEVER = 2 ** 31 - 1;
 
 /**
- * A person: his balance, what happened, what he has, and what one of us can do about it. His address is known here only
- * right after somebody has found him by it: this page has only his numbers in its address.
+ * A person: the balance, what happened, the Macs, and what one of us can do about it. The mail address is known here
+ * only right after somebody has searched for it: the address of this page has only numbers.
  */
 export function Person({ user, balance }: { user?: string; balance?: string }) {
-  const [him, setHim] = React.useState<ReturnType<typeof recall>>();
-  React.useEffect(() => setHim(recall(user, balance)), [user, balance]);
-  const title = him?.mail ?? (user ? "A person" : "A balance");
+  const [known, setKnown] = React.useState<ReturnType<typeof recall>>();
+  React.useEffect(() => setKnown(recall(user, balance)), [user, balance]);
+  const title = known?.mail ?? (user ? "A person" : "A balance");
   return (
     <>
       <Head
         title={title}
         lead={
-          him
-            ? `${him.user ? `Here since ${when(him.since)}. ` : ""}${him.invited ? "Is invited." : "Is not on the list of the invited."}`
+          known
+            ? `${known.user ? `Here since ${when(known.since)}. ` : ""}${known.invited ? "Is invited." : "Is not on the list of the invited."}`
             : user
-              ? "To see his address, look for it: it is kept nowhere on this page."
-              : "Whose it is does not stand here. Look for his address, and his page has it."
+              ? "To see the address, search for it: this page does not keep it."
+              : "Whose it is does not stand here. Search for the address of its owner: that page has the balance too."
         }
         back={{ href: "/people", word: "People" }}
       >
-        {him ? (
-          <a className="btn line" href={writeTo(him.mail)}>
+        {known ? (
+          <a className="btn line" href={writeTo(known.mail)}>
             Write to them
           </a>
         ) : null}
@@ -169,17 +169,17 @@ function Balance({ balance, user }: { balance: string; user?: string }) {
   );
 }
 
-/** What he has with us, as far as one of us can see it: never what is on a phone. */
+/** What somebody has with us, as far as one of us can see it: never what is on a phone. */
 function Macs({ user, alone }: { user: string; alone?: boolean }) {
   const look = useMacs();
-  const his = look.data?.macs.filter((m) => m.ownerUserId?.value === user);
+  const owned = look.data?.macs.filter((m) => m.ownerUserId?.value === user);
   return (
     <>
-      <Section title="His Macs">
-        {look.error ? <Trouble>His Macs could not be loaded: {look.error}</Trouble> : null}
-        {his?.length === 0 ? <p className="soft none">He has none{look.data?.more ? " among those that can be named at once" : ""}.</p> : null}
+      <Section title="Macs">
+        {look.error ? <Trouble>The Macs could not be loaded: {look.error}</Trouble> : null}
+        {owned?.length === 0 ? <p className="soft none">None{look.data?.more ? " among those that can be named at once" : ""}.</p> : null}
         <ul className="list">
-          {his?.map((mac) => (
+          {owned?.map((mac) => (
             <li key={idOf(mac)} className="stk1">
               <div className="w">
                 <b>
@@ -196,8 +196,8 @@ function Macs({ user, alone }: { user: string; alone?: boolean }) {
       </Section>
       {alone ? (
         <>
-          <Section title="His balance">
-            <p className="soft none">A Mac names its owner by a number, and his balance has another one. Look for his address: then both stand on one page.</p>
+          <Section title="Balance">
+            <p className="soft none">A Mac names its owner by a number, and the balance has another one. Search for the address: then both stand on one page.</p>
           </Section>
           <Facts className="numbers" facts={[{ name: "Number of the person", value: user }]} />
         </>

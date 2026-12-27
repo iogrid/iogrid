@@ -21,7 +21,7 @@ function parse(raw: string): AuditEvent | null {
   }
 }
 
-/** What a machine is given to do, live. The stream names its owner's customers, so it is only for us and for him. */
+/** What a machine is given to do, live. The stream names its owner's customers, so it is only for us and for that owner. */
 export function Happens({ id }: { id: string }) {
   const url = `${browserApi().baseUrl}/api/v1/admin/providers/${encodeURIComponent(id)}/audit/stream`;
   const { events, status } = useSSE<AuditEvent>({ url, parse });

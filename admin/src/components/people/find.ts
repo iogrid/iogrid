@@ -6,11 +6,11 @@ import { answer } from "@/lib/look";
 /** Who is behind an address, as identity-svc says it: each only where it is so, nothing for one that is not known. */
 export interface Found {
   user?: string;
-  /** The oldest workspace of his own, whose balance is his. */
+  /** The oldest workspace of this person's own, with the balance. */
   workspace?: string;
   /** This address may sign in while ioGrid is closed. */
   invited?: boolean;
-  /** When his account was made; without one, when he was invited. */
+  /** When the account was made; without one, when the invitation was. */
   since?: string;
 }
 

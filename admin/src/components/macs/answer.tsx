@@ -11,7 +11,7 @@ import { idOf, type Mac, nameOf, readMacs, waits } from "./macs";
 /** `yes` and `no` answer its owner, who has asked. `back` takes a yes back. */
 export type Kind = "yes" | "no" | "back";
 
-/** Somebody else has answered since the page was read. Then his answer stands, and nothing is sent. */
+/** Somebody else has answered since the page was read. Then that answer stands, and nothing is sent. */
 function already(kind: Kind, mac: Mac | undefined): string | null {
   if (!mac) return null;
   const check = mac.buildCheck;
@@ -91,7 +91,7 @@ function Answer({ mac, kind, onClose, onDone }: { mac: Mac; kind: Kind; onClose:
         <>
           <p className="soft">It gets the private apps and the secrets of people, and its owner could read them. So only when all of this is true:</p>
           <ul className="rules">
-            <li>We have invited its owner, and one of us knows him.</li>
+            <li>One of us knows its owner, and we have invited them.</li>
             <li>It has 16 GB of memory or more.</li>
             <li>It runs the newest version of ioGrid that is released.</li>
           </ul>
@@ -102,7 +102,7 @@ function Answer({ mac, kind, onClose, onDone }: { mac: Mac; kind: Kind; onClose:
           good.
         </p>
       ) : (
-        <p className="soft">It stays as it is, and he can ask again.</p>
+        <p className="soft">It stays as it is. Whoever owns it can ask again.</p>
       )}
       <form className="form" noValidate onSubmit={submit}>
         <Sentence

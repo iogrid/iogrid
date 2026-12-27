@@ -68,7 +68,7 @@ export const amountOf = (r: Receipt) =>
 
 /**
  * Money that came through Ping and is in no balance: what is wrong with each, everything that a person needs to
- * decide, and what he can do. Nothing to see while nothing waits.
+ * decide, and what can be done. Nothing to see while nothing waits.
  */
 export function Receipts({ look, more, now }: { look: Look<ReceiptPage>; more: () => Promise<void>; now: number }) {
   const done = useDone(look.at);

@@ -198,8 +198,8 @@ function hitsOf(text: string, { macs, balances, receipts, money }: Omit<FoundPro
   ];
   const owners = new Set(all.map((m) => m.ownerUserId?.value).filter((id): id is string => has(text, id)));
   for (const user of owners) {
-    const his = all.filter((m) => m.ownerUserId?.value === user && !m.removedAt);
-    hits.push({ key: user, title: "The owner of a Mac", more: `Has ${count(his.length, "Mac")} here. ${user}`, to: pageOf({ user }), about: `the owner ${user}` });
+    const owned = all.filter((m) => m.ownerUserId?.value === user && !m.removedAt);
+    hits.push({ key: user, title: "The owner of a Mac", more: `Has ${count(owned.length, "Mac")} here. ${user}`, to: pageOf({ user }), about: `the owner ${user}` });
   }
   // The lists have the newest only. A whole number is opened also when it stands in none.
   if (uuid && !hits.some((h) => h.key === text)) {

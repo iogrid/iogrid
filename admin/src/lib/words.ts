@@ -8,7 +8,7 @@ export const numberWord = (n: number) => NUMBERS[n] ?? n.toLocaleString("en-US")
 /** "1 Mac", "3 Macs", "1,200 people". */
 export const count = (n: number, one: string, more = `${one}s`) => `${n.toLocaleString("en-US")} ${n === 1 ? one : more}`;
 
-/** Makes a sentence of what somebody has written, who may have ended it himself. */
+/** Makes a sentence of what somebody has written, which may have its end already. */
 export const sentence = (text: string) => (/[.!?…]\s*$/.test(text) ? text.trimEnd() : `${text}.`);
 
 const STEPS: [seconds: number, below: number, name: string][] = [

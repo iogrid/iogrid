@@ -56,7 +56,7 @@ export function PersonRow({ person: p, now, done, again, whole }: Props) {
         ) : null}
       </div>
       {whole ? (
-        <Sheet open={asks} title="Delete what he has asked for?" onClose={() => setAsks(false)}>
+        <Sheet open={asks} title="Delete what was asked for?" onClose={() => setAsks(false)}>
           <p className="soft" style={{ overflowWrap: "anywhere" }}>
             All that was left with {p.mail}. An invitation stays.
           </p>
