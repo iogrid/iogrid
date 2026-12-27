@@ -291,6 +291,21 @@ describe("the last lines", () => {
   });
 });
 
+it("keeps the room that what comes in had the last time, until the answer is there", async () => {
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 390, 515));
+  await open();
+  expect(comes().style.minHeight, "now it is as high as what it says").toBe("");
+  cleanup();
+  answers[BALANCE] = new Promise(() => {});
+  await open();
+  expect(comes().style.minHeight).toBe("515px");
+  cleanup();
+  vi.stubGlobal("innerWidth", window.innerWidth + 1);
+  await open();
+  expect(comes().style.minHeight, "a window of another width has other lines").toBe("");
+  vi.unstubAllGlobals();
+});
+
 describe("an account that is stopped", () => {
   it("is offered nothing to buy and nothing to send, and reads whom to write to", async () => {
     answers[BALANCE] = books(100, { frozen: true });

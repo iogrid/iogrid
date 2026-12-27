@@ -19,6 +19,7 @@ import { computerLook, Headline, PauseButton } from "@/components/macs/parts";
 import type { HomeMac } from "@/lib/home/answer";
 import { addedThisMonth } from "@/lib/home/came";
 import { allMacs, brief, count, earns, inTrouble, macSays, macsSay, shareOf } from "@/lib/home/macs";
+import { useRoom } from "@/lib/home/room";
 import { usePauses, type Pauses } from "@/lib/home/use-pauses";
 import { inOrder, isOpen, phoneSays } from "@/lib/home/words";
 import { useApart } from "@/lib/home/apart";
@@ -66,6 +67,7 @@ function Mine({ workspace, tellMe }: { workspace: string; tellMe: TellMe }) {
   const first = pauses.macs?.length === 0 && phones.list?.length === 0;
   const left = comes({ ...read, macs: pauses.macs }, on > 1 ? null : pauses, first);
   const right = goes({ read, phones, workspace, link, first });
+  const { side, room } = useRoom(!!pauses.macs);
   const pauseAll = () => {
     if (open.length) phones.pause(open);
     if (working.length) pauses.press(working, true);
@@ -75,7 +77,7 @@ function Mine({ workspace, tellMe }: { workspace: string; tellMe: TellMe }) {
       <h1 className="sr-only">Home</h1>
       <TopLine me={me} left={ink(left)} right={ink(right)} />
       <Stage
-        in={left}
+        in={{ ...left, ref: side, room }}
         out={right}
         busy={read.loading}
         lines={<Services macs={pauses.macs} phones={phones.list} left={left} right={right} link={link} tellMe={tellMe} />}
