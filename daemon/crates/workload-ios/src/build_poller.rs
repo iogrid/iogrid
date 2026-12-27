@@ -535,6 +535,9 @@ impl Poller {
     /// Why this Mac gives a build back before anything of it has begun.
     fn refusal(&self, a: &Assignment) -> Option<String> {
         let refusal = a.refusal(self.runner.platforms());
+        // Whatever memory such an order names.
+        let small = self.runner.only_phones.clone();
+        let refusal = refusal.or(small.filter(|_| !a.is_a_demo()));
         // One that fits only when another build is over waits for that, as for a place: the
         // service knows of that end a moment before this program does.
         let (needed, most) = (a.memory(), self.runner.memory);
@@ -580,8 +583,14 @@ impl Poller {
     }
 
     fn state(&self) -> String {
+        let phones = self.runner.only_phones.as_ref();
         if !self.running.is_empty() {
-            let mut building = format!("building ({} at the moment)", self.running.len());
+            let what = if phones.is_some() {
+                "in use"
+            } else {
+                "building"
+            };
+            let mut building = format!("{what} ({} at the moment)", self.running.len());
             // It may wait for these orders, and a phone can run for days.
             if let Some(job) = self.runner.tart.images.job() {
                 building += &format!("; {job}");
@@ -589,15 +598,19 @@ impl Poller {
             return building;
         }
         match (&self.problem, self.runner.kind) {
+            (Some(problem), _) if phones.is_some() => format!("not now: {}", problem.why()),
             (Some(problem), _) => format!("cannot build: {}", problem.why()),
             (None, RunnerKind::Tart) => {
                 let mut ready = "ready, each build in its own virtual machine".to_string();
+                if let Some(why) = phones {
+                    ready = format!("ready, each in its own virtual machine; {why}");
+                }
                 if let Some(job) = self.runner.tart.images.job() {
                     ready += &format!("; {job}");
                 }
                 match &self.android {
                     Some(Err(why)) => ready += &format!("; no Android builds: {why}"),
-                    Some(Ok(())) if self.runner.tart.images.has_android() => {
+                    Some(Ok(())) if phones.is_none() && self.runner.tart.images.has_android() => {
                         ready += "; also for Android";
                     }
                     _ => {}
@@ -712,15 +725,20 @@ mod tests {
     fn a_poll_says_what_the_contract_wants() {
         let cases = contract("polls");
         let mut seen = 0;
-        for (name, platforms) in [
-            ("a program of today", vec![Platform::Ios]),
-            ("both platforms", vec![Platform::Ios, Platform::Android]),
-            ("only android", vec![Platform::Android]),
+        for (name, memory_gb, platforms) in [
+            ("a program of today", 16, vec![Platform::Ios]),
+            ("both platforms", 16, vec![Platform::Ios, Platform::Android]),
+            ("only android", 16, vec![Platform::Android]),
+            (
+                "only phones, on a Mac with 8 GB",
+                8,
+                vec![Platform::Android],
+            ),
         ] {
             let case = cases.iter().find(|c| c["name"] == name).expect(name);
             let expected = case["query"].as_str().unwrap();
             let host = Host {
-                memory_gb: 16,
+                memory_gb,
                 cpus: 10,
             };
             let mut settings = Settings::new("/nonexistent".into(), 1, 2, 40, host);
@@ -752,6 +770,6 @@ mod tests {
             );
             seen += 1;
         }
-        assert_eq!(seen, 3);
+        assert_eq!(seen, 4);
     }
 }

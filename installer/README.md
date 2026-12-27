@@ -117,6 +117,10 @@ Good to know:
   own apps straight on the Mac, without isolation
   ([ADR 0001](../docs/adr/0001-ios-build-isolation.md)). The account of the service has none of
   the certificates in the owner's keychain, and the installer says so.
+- **A Mac with less than 16 GB of memory, and at least 8,** runs Android phones and nothing else.
+  The installer asks for them alone, and a yes switches on `android_builds`. An update by hand does
+  not ask again: it says that `iogridd connect` switches them on. That needs version 0.1.9 of the
+  program; with an older one the installer says so.
 - **The tools for that,** Tart and Softnet, come from the releases of their maker, after
   the token was accepted and before the old program stops. Version and SHA-256 are fixed in
   `install.sh`; root checks its own copies again and puts them into
