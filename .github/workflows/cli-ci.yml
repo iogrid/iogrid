@@ -25,6 +25,7 @@ on:
       - '.github/workflows/one-certificate.yml'
       - 'docs/how-to/sign-ad-hoc.md'
       - 'sdks/go/vpn/**'
+      - 'coordinator/direct/**'
       - '.github/workflows/cli-ci.yml'
   pull_request:
     paths:
@@ -40,6 +41,7 @@ on:
       - '.github/workflows/one-certificate.yml'
       - 'docs/how-to/sign-ad-hoc.md'
       - 'sdks/go/vpn/**'
+      - 'coordinator/direct/**'
       - '.github/workflows/cli-ci.yml'
   workflow_dispatch: {}
 

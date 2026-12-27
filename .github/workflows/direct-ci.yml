@@ -1,0 +1,58 @@
+name: direct-ci
+
+# The direct way (docs/contracts/direct-v1.md): the customer's end in Go against the real end of the home in
+# Rust, in an internet that the tests make up. daemon-ci has the unit tests of the home's end.
+
+on:
+  push:
+    branches: [main]
+    paths: &paths
+      - 'coordinator/direct/**'
+      - 'daemon/crates/direct/**'
+      - 'daemon/crates/workload-program/**'
+      - 'daemon/Cargo.lock'
+      - 'docs/contracts/direct-v1/**'
+      - '.github/workflows/direct-ci.yml'
+  pull_request:
+    paths: *paths
+
+permissions:
+  contents: read
+
+concurrency:
+  group: direct-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  both-ends:
+    name: Both ends of the direct way
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      GOWORK: 'off'
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: coordinator/direct/go.mod
+          cache-dependency-path: coordinator/direct/go.sum
+
+      - name: Install protoc
+        uses: ./.github/actions/install-protoc
+
+      - name: Build the home
+        working-directory: daemon
+        run: cargo build --release --locked -p iogrid-direct --features made-up --example made_up_home
+
+      - name: Vet
+        working-directory: coordinator/direct
+        run: go vet ./... && GOOS=windows go vet ./... && GOOS=darwin go vet ./...
+
+      - name: Test
+        working-directory: coordinator/direct
+        env:
+          # Without it these tests skip themselves.
+          IOGRID_MADE_UP_HOME: ${{ github.workspace }}/daemon/target/release/examples/made_up_home
+        run: go test -race -count=1 -timeout 5m ./...

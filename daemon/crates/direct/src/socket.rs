@@ -448,6 +448,44 @@ impl Way {
 mod tests {
     use super::*;
 
+    /// A real socket, for both kinds of addresses: a stranger is not heard, and who has proven himself is
+    /// heard and answered from the port that he knows.
+    #[tokio::test]
+    async fn it_is_silent_to_strangers_on_both_kinds_of_addresses() {
+        let socket = Socket::open().unwrap();
+        for way in &socket.ways {
+            let port = way.local().unwrap().port();
+            let here: IpAddr = match way.local().unwrap() {
+                SocketAddr::V4(_) => Ipv4Addr::LOCALHOST.into(),
+                SocketAddr::V6(_) => Ipv6Addr::LOCALHOST.into(),
+            };
+            let other = tokio::net::UdpSocket::bind((here, 0)).await.unwrap();
+            let who = other.local_addr().unwrap();
+            let hear = || async {
+                let (mut buf, mut meta) = ([0; 100], [RecvMeta::default()]);
+                let one = std::future::poll_fn(|cx| {
+                    socket.poll_recv(cx, &mut [IoSliceMut::new(&mut buf)], &mut meta)
+                });
+                let within = tokio::time::timeout(std::time::Duration::from_millis(200), one);
+                let n = within.await.ok()?.unwrap();
+                assert_eq!(n, 1);
+                Some((meta[0].addr, buf[..meta[0].len].to_vec()))
+            };
+            other.send_to(b"hello", (here, port)).await.unwrap();
+            assert_eq!(hear().await, None, "a stranger is heard at {here}");
+            socket.let_in(who);
+            other.send_to(b"hello", (here, port)).await.unwrap();
+            assert_eq!(hear().await, Some((who, b"hello".to_vec())));
+            socket.send(None, who, b"yes");
+            let mut buf = [0; 100];
+            let (n, from) = other.recv_from(&mut buf).await.unwrap();
+            assert_eq!((&buf[..n], from.port()), (&b"yes"[..], port));
+            socket.shut_out(&who);
+        }
+        // This computer may have no IPv6 at all.
+        println!("{} kinds of addresses", socket.ways.len());
+    }
+
     #[test]
     fn made_up_addresses_are_told_apart() {
         assert_ne!(made_up(1), made_up(1 << 20));

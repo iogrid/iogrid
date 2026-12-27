@@ -192,9 +192,11 @@ func measureSpeed(t *testing.T) {
 			take("plain connection", &http.Client{Transport: &http.Transport{DialContext: dial}}, "http://"+w.programs[w.runs[0].ProviderID])
 		}
 		end := w.connect(nil)
-		if _, now := w.waitFor(end, direct.ByDirect, 10*time.Second); now == nil {
+		_, now := w.waitFor(end, direct.ByDirect, 10*time.Second)
+		if now == nil {
 			t.Skip("NOT RUN: this computer has no address that it can reach itself at")
 		}
+		t.Logf("the way is %s, IPv6: %v", now.Type, now.IPv6)
 		take(fmt.Sprintf("direct, rate %q", rate), http.DefaultClient, w.local(end).URL)
 	}
 }

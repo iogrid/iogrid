@@ -43,6 +43,7 @@ var (
 type Now struct {
 	Way  string        // ByDirect or ByRelay
 	Type string        // of a direct way, the kind of the home's address: host, srflx or prflx
+	IPv6 bool          // of a direct way
 	Time time.Duration // there and back
 	Open int           // connections to the program
 }
@@ -349,6 +350,9 @@ func (w *ways) tell(way string) {
 	now := &Now{Way: way}
 	if way == ByDirect {
 		now.Type = w.kind
+		if at := w.at.Load(); at != nil {
+			now.IPv6 = at.IP.To4() == nil
+		}
 	}
 	w.s.way.Store(now)
 	w.s.say(Message{Kind: Way, Way: way, Type: now.Type})

@@ -243,10 +243,11 @@ pub(crate) fn transport(rate: Rate) -> Arc<quinn::TransportConfig> {
     t.max_concurrent_bidi_streams(VarInt::from_u32(STREAMS))
         .max_concurrent_uni_streams(VarInt::from_u32(0))
         .max_idle_timeout(IDLE.try_into().ok())
-        // 100 ms at 1 Gbit/s.
-        .stream_receive_window(VarInt::from_u32(12 << 20))
-        .receive_window(VarInt::from_u32(16 << 20))
-        .send_window(16 << 20)
+        // 100 ms at 300 and at 600 Mbit/s. It is memory of the owner's computer: with `MOST_OF_RUN` of these a
+        // customer who does not read what he asked for holds 400 MB at most.
+        .stream_receive_window(VarInt::from_u32(4 << 20))
+        .receive_window(VarInt::from_u32(4 << 20))
+        .send_window(8 << 20)
         // The other end asks for a sign of life with a datagram. Nobody reads it, the answer is what counts.
         .datagram_receive_buffer_size(Some(4 << 10));
     match rate {

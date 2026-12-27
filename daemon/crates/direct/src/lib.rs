@@ -75,6 +75,8 @@ impl Default for Config {
 
 /// How many customers' ends may be connected at once.
 const MOST: usize = 256;
+/// And to one run.
+const MOST_OF_RUN: usize = 32;
 /// How long the first word may take.
 const FIRST_WITHIN: Duration = Duration::from_secs(5);
 /// How often this end looks whether its addresses are others now.
@@ -267,8 +269,9 @@ impl Inner {
         if let Some(session) = sessions.get(&key) {
             return (session.counted == counted).then(|| session.clone());
         }
-        if sessions.len() >= MOST {
-            return None;
+        let of_run = sessions.keys().filter(|(other, _)| other == run).count();
+        if sessions.len() >= MOST || of_run >= MOST_OF_RUN {
+            return None; // the others go through the door
         }
         let (socket, transport) = (self.socket.clone(), self.transport.clone());
         let session = Session::new(key.0.clone(), key.1.clone(), counted, socket, transport)
