@@ -53,7 +53,7 @@ describe("the public page", () => {
     const five = within(screen.getByRole("list", { name: "The five services" })).getAllByRole("listitem");
     expect(five.map((li) => text(li.querySelector(".mid")!))).toEqual([
       "Phones An iPhone or Android in your browser", "App builds Your code becomes a finished app", "Computers Coming A website, a bot, your AI assistant",
-      "AI models Coming Answers, pictures, speech", "VPN Coming The internet through your home",
+      "AI models Coming Answers, pictures, speech", "VPN Coming Internet through another home",
     ]);
     expect(five.map((li) => within(li).getByRole("link").getAttribute("href"))).toEqual(["#phone", "/prices", "/soon/box", "/soon/gpu", "/soon/vpn"]);
     for (const li of five.slice(2)) expect(li).not.toHaveTextContent(/GRID|\d|\$/);

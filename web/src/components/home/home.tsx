@@ -23,7 +23,7 @@ import { usePauses, type Pauses } from "@/lib/home/use-pauses";
 import { inOrder, isOpen, phoneSays } from "@/lib/home/words";
 import { useApart } from "@/lib/home/apart";
 import { goes as earnedGoes, useAsks } from "@/lib/home/keep";
-import { aboutOf, clock, goToPhone, KIND, minutePrice, namesOn, needsTokens, pausePhone, pausesHere, when, why, type Phone as MyPhone } from "@/lib/phones";
+import { aboutOf, clock, goToPhone, howLongSo, KIND, namesOn, needsTokens, pausePhone, pausesHere, when, why, type Phone as MyPhone } from "@/lib/phones";
 import { useLate } from "@/lib/use-late";
 import { useWorkspace, useWorkspaceLink } from "@/lib/use-workspace";
 import { isStopped, sumOf, total, useWallet, type Wallet } from "@/lib/wallet";
@@ -120,7 +120,8 @@ const Have = React.forwardRef<HTMLElement, { read: Wallet; whose?: React.ReactNo
   const [asks, leave] = useAsks(sum.earned === undefined || read.failed ? undefined : read.earnings?.goes_to);
   const late = useLate(read.loading);
   const lines = read.balance?.books.lines ?? [];
-  const given = lines.some((l) => l.kind === "grant");
+  // The books have the last 50 of these lines: a present can be older.
+  const given = lines.some((l) => l.kind === "grant") || lines.filter((l) => l.kind !== "earned" && l.kind !== "storage").length >= 50;
   const test = lines.some((l) => l.test) || (read.earnings !== null && read.earnings.network !== "mainnet-beta");
   const has = read.balance ? total(read.balance) : null;
   return (
@@ -255,20 +256,21 @@ function Computers({ macs }: { macs: HomeMac[] }) {
   if (macs.length === 0) {
     return (
       <ul className="comps" aria-label="Computers you can share">
-        {KINDS.map(({ look, name, earns, width, href }) => (
+        {KINDS.map(({ look, name, says, earns, width, href }) => (
           <li key={name}>
             <Link href={href as Route}>
               <span className="pic">
                 <MacDrawing look={look} width={width} lit={earns} />
               </span>
-              <b>{name}</b> <small>{earns ? "earns today" : "can connect"}</small>
+              <b>{name}</b> <small>{says}</small>
             </Link>
           </li>
         ))}
       </ul>
     );
   }
-  const first = [...macs.filter(earns), ...macs.filter((m) => !earns(m) && inTrouble(m)), ...macs.filter((m) => !earns(m) && !inTrouble(m))];
+  // What needs him comes first: only the first ones are shown.
+  const first = [...macs.filter(inTrouble), ...macs.filter(earns), ...macs.filter((m) => !earns(m) && !inTrouble(m))];
   return (
     <ul className="comps" aria-label="My computers">
       {first.slice(0, SHOWN).map((m) => (
@@ -297,15 +299,17 @@ function Computers({ macs }: { macs: HomeMac[] }) {
 }
 
 /**
- * What is being earned now, which is in no sum yet, and what this month has added to the balance. That one is part
- * of "earned" in the middle: where some of it is spent already it would read as a mistake, and is not shown.
+ * What the orders that run now have brought since they began, and what this month has added to the balance. The two
+ * are never added up: of a longer order the first parts are booked already, and stand in the balance or on their
+ * way as well. The month is part of "earned" in the middle: where some of that is spent already it would read as a
+ * mistake, and is not shown.
  */
 function Came({ now, read }: { now: bigint; read: Wallet }) {
   const { earned } = sumOf(read);
   const added = read.own ? addedThisMonth(read.balance?.books.lines ?? []) : undefined;
   const month = added && earned && added <= earned ? added : undefined;
   const name = new Date().toLocaleDateString("en-GB", { month: "long", timeZone: "UTC" });
-  const all: [bigint | undefined, string][] = [[now, "earning now"], [month, `added in ${name}`]];
+  const all: [bigint | undefined, string][] = [[now, "so far"], [month, `added in ${name}`]];
   const there = all.filter((one): one is [bigint, string] => !!one[0] && one[0] > 0n);
   if (there.length === 0) return null;
   return (
@@ -363,7 +367,7 @@ function comes(read: Wallet, pauses: Pauses | null, first: boolean): StageSide {
           <News long>Share a computer.</News>
           <Computers macs={macs} />
           <div className="says">
-            <p className="what">Work for Windows and Linux is coming.</p>
+            <p className="what">A Mac earns with an Apple chip and 16 GB.</p>
             <ButtonLink small href={NEW_MAC}>
               Add a computer
             </ButtonLink>
@@ -393,8 +397,8 @@ function comes(read: Wallet, pauses: Pauses | null, first: boolean): StageSide {
           </div>
           <div className="acts row">
             {!one ? (
-              macs.length > SHOWN ? (
-                <ButtonLink look="line" small className="hide-m" href={PLACES.macs} about={allMacs(macs) ? "Macs" : "computers"}>
+              macs.length >= SHOWN ? (
+                <ButtonLink look="line" small className={macs.length > SHOWN ? "hide-m" : "only-mid"} href={PLACES.macs} about={allMacs(macs) ? "Macs" : "computers"}>
                   See all {macs.length}
                 </ButtonLink>
               ) : null
@@ -533,9 +537,16 @@ function goes({ read, phones, workspace, link, first }: { read: Wallet; phones: 
           </div>
           <div className="acts row">
             {open.length === 1 && top.stays ? (
-              <Button look="line" small about={top.name} busy={phones.busy} onClick={() => phones.pause([top])}>
-                Pause
-              </Button>
+              <>
+                {list.length > shown.length ? (
+                  <ButtonLink look="word" small href={all} about="phones">
+                    All {list.length}
+                  </ButtonLink>
+                ) : null}
+                <Button look="line" small about={top.name} busy={phones.busy} onClick={() => phones.pause([top])}>
+                  Pause
+                </Button>
+              </>
             ) : list.length > shown.length ? (
               <ButtonLink look="line" small href={all}>
                 All {list.length} phones
@@ -559,7 +570,7 @@ function Costs({ phones }: { phones: MyPhone[] }) {
   const costs = open.flatMap((p) => p.cost ?? []);
   if (costs.length < open.length) return null;
   const now = costs.reduce((sum, c) => (c.free ? sum : sum + BigInt(c.first_minutes_left > 0 ? c.price_per_minute : c.low_price_per_minute)), 0n);
-  const why = open.length > 1 ? `${open.length === 2 ? "Both" : "All of them"} together.` : `${minutePrice(costs[0]!)}.`;
+  const why = open.length > 1 ? `${open.length === 2 ? "Both" : "All of them"} together.` : howLongSo(costs[0]!);
   return now > 0n ? <Rate nano={-now}>{why}</Rate> : <p className="what">{open.length > 1 ? "On my own Macs, so their minutes cost nothing." : why}</p>;
 }
 

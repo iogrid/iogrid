@@ -28,18 +28,19 @@ export const FirstLook = ({ closed }: { closed: boolean }) => (
       </p>
       <h2>Share your computer.</h2>
       <ul className="comps" aria-label="Computers you can share">
-        {KINDS.map(({ look, name, width, earns }) => (
+        {KINDS.map(({ look, name, says, width, earns }) => (
           <li key={name}>
             <div className="c">
               <span className="pic">
                 <MacDrawing look={look} width={width} lit={earns} />
               </span>
-              <b>{name}</b> <small>{earns ? "earns today" : "work is coming"}</small>
+              <b>{name}</b> <small>{says}</small>
             </div>
           </li>
         ))}
       </ul>
       <div className="says">
+        <p className="what">A Mac earns with an Apple chip and 16 GB.</p>
         <ButtonLink small href={closed ? ask("mac") : MY.newMac} about={closed ? "with my computer" : undefined}>
           {closed ? "Ask for an invitation" : "Add a computer"}
         </ButtonLink>
@@ -74,6 +75,7 @@ export const FirstLook = ({ closed }: { closed: boolean }) => (
         ))}
       </Shelf>
       <div className="says">
+        <p className="what">A phone is the first thing to try.</p>
         <ButtonLink small href={closed ? ask("phone") : door(MY.phones)} about={closed ? "with a phone" : undefined}>
           {closed ? "Ask for an invitation" : "Open a phone"}
         </ButtonLink>

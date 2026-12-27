@@ -245,6 +245,7 @@
   .came div {
     display: flex;
     flex-direction: column-reverse;
+    justify-content: flex-end;
   }
   .came dt {
     font-size: 0.875rem;
@@ -262,6 +263,7 @@
   }
   .five .what {
     margin: 0;
+    text-wrap: balance;
     font-size: 1rem;
     line-height: 1.35;
   }
@@ -479,11 +481,36 @@
       --plw: 344px;
       --in: 20px;
     }
-    .five .pcard:nth-child(n + 2) {
-      display: none;
+    /* Two phones stand below each other: the top of its picture, its name, and the button at the end of the line. */
+    .five .shelf:has(> :nth-child(2)) {
+      flex-direction: column;
+      gap: 10px;
     }
-    .field:not(.fresh) > .comps > li:nth-last-child(3) {
-      display: none;
+    .five .pcard:not(:only-child) {
+      flex: none;
+      width: 100%;
+      grid-template-columns: auto minmax(0, 1fr) auto;
+      grid-template-rows: 1fr 1fr;
+    }
+    .five .pcard:not(:only-child) > .n {
+      grid-column: 2;
+      align-self: end;
+      margin: 0;
+    }
+    .five .pcard:not(:only-child) > .s {
+      grid-column: 2;
+    }
+    .five .pcard:not(:only-child) .pic {
+      grid-row: 1/3;
+      height: 64px;
+      overflow: hidden;
+    }
+    .five .pcard:not(:only-child) > .btn {
+      grid-area: 1/3/3/4;
+      align-self: center;
+      margin: 0;
+      max-width: 5.75rem;
+      white-space: normal;
     }
     /* Windows, Linux and Mac stay beside each other, only smaller. */
     .five .fresh .comps {
@@ -501,12 +528,34 @@
     .five .fresh .comps li:nth-child(3) svg {
       width: 82px;
     }
-    .comps .add .pic svg:nth-child(3):not(:last-child) {
+    .five .fresh .comps b {
+      font-size: 0.9375rem;
+    }
+    /* Of his own the first stays, which is the one in trouble. The way to all of them is in the last line then. */
+    .comps > li:nth-child(2):has(+ .add) {
       display: none;
     }
+    .comps .add b {
+      white-space: normal;
+    }
+    .comps .add .pic {
+      gap: 4px;
+    }
+    .comps .add .pic svg {
+      flex: 0 1 auto;
+      min-width: 0;
+    }
+    .comps .add .pic svg:nth-child(1) {
+      width: 24px;
+    }
+    .comps .add .pic svg:nth-child(2) {
+      width: 36px;
+    }
+    .comps .add .pic svg:nth-child(3):not(:last-child) {
+      width: 40px;
+    }
     .five .says {
-      flex-direction: column;
-      align-items: flex-start;
+      flex-wrap: wrap;
     }
     .svcs .mid small {
       font-size: 0.8438rem;
@@ -616,6 +665,13 @@
     }
     .svcs .gt .wire {
       display: none;
+    }
+  }
+
+  /* It leads to what only the middle width leaves out. */
+  @media (max-width: 860px), (min-width: 1161px) {
+    .only-mid {
+      display: none !important;
     }
   }
 

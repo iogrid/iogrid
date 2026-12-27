@@ -27,7 +27,10 @@ const when = (iso: string) => `${today(iso) ? "at" : "on"} ${onThatDay(iso)}`;
 
 const nano = (amount: string) => (/^\d+$/.test(amount) ? BigInt(amount) : 0n);
 
-/** What is paid for these, and how much of it is their owner's, in the unit of the ledger. */
+/**
+ * What was paid for these since each began, and how much of it is their owner's, in the unit of the ledger. A part
+ * of it may be booked already: this is never added to a sum of the books.
+ */
 export const shareOf = (now: RunningNow[], share: number | undefined): bigint =>
   share === undefined ? 0n : (now.filter((r) => !r.own).reduce((sum, r) => sum + nano(r.charged), 0n) * BigInt(Math.round(share))) / 100n;
 
@@ -65,12 +68,12 @@ function whatRuns(paid: RunningNow[]): string {
   return `Somebody’s phone, ${inMinutes(minutes)} so far.${cheaper ? ` A phone brings most in the first ${FIRST_MINUTES} minutes of its day.` : ""}`;
 }
 
-/** Two lines of it, in whole sentences, for Home: the page of the computer has the rest. */
+/** Two or three lines of it, in whole sentences, for Home: the page of the computer has the rest. */
 export function brief(text: string): string {
   const [first = text, ...rest] = text.match(/.+?[.!?](?=\s+[A-Z“]|$)\s*/gs) ?? [text];
   let said = first;
   for (const one of rest) {
-    if ((said + one).trim().length > 92) break;
+    if ((said + one).trim().length > 100) break;
     said += one;
   }
   return said.trim();
