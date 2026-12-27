@@ -89,12 +89,16 @@ Before it: the services of this version run with every switch below off (tables 
 
 ```bash
 cd <folder> && shasum -a 256 -c SHA256SUMS
-gh release create ai-mac-1 --repo iogrid/iogrid --target main --latest=false \
+gh release create ai-mac-1 --repo iogrid/iogrid --target main --draft \
   --title "AI on a Mac: programs and models 1" --notes-file LICENCES.txt $(ls | grep -v KEEP)
+gh api repos/iogrid/iogrid/releases --jq '.[] | select(.tag_name == "ai-mac-1") | .id'
+gh api -X PATCH repos/iogrid/iogrid/releases/<id> -F draft=false -f make_latest=false
 curl -sSfL https://releases.iogrid.org/ai-mac-1/SHA256SUMS | diff - SHA256SUMS && echo the same
 ```
 
-*Back:* delete the release. A Mac that has the files keeps on working, another one says in one sentence what it cannot fetch.
+The last but one makes it public. `make_latest=false`, because "latest" of the repository is the tool for orders.
+
+*Back:* the same line with `draft=true`. A Mac that has the files keeps on working, another one says in one sentence what it cannot fetch.
 
 **2. Which listener, if not the usual one** (a second).
 
