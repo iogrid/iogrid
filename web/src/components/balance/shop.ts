@@ -67,8 +67,12 @@ export const PATH = "/api/v1/customer/billing/topups";
 /** Whether something can still happen to a purchase by itself. */
 export const onItsWay = (t: TopUp) => t.state === "waiting" || t.state === "checking";
 
-/** The time to pay it is over. Our service says so a moment later than the clock does. */
-export const isOver = (t: TopUp) => t.state === "expired" || (t.state === "waiting" && !t.pay_at);
+/**
+ * The time to pay it is over. Our service says so a moment later than the clock does. An order that still has
+ * time but no address to pay it at is not over: it can be paid again once Ping answers us.
+ */
+export const isOver = (t: TopUp) =>
+  t.state === "expired" || (t.state === "waiting" && !t.pay_at && !(Date.parse(t.expires_at ?? "") > Date.now()));
 
 /** For so long an order that was not paid in time is spoken of by itself; then it is among those without a payment. */
 const DAY = 86_400_000;
@@ -186,7 +190,8 @@ const NONE: ReadonlySet<string> = new Set();
  * answered: of the others the page does not know that nobody has paid.
  *
  * An order can be paid when its time is over, too: Ping takes such a payment a little later, and tells our service.
- * So the page goes on asking about an order whose time has run out, and speaks of it until somebody closes it.
+ * So the page goes on asking about an order whose time has run out, for a day at most, and speaks of it until
+ * somebody closes it.
  * `over` are those of which it has spoken: what becomes of them is news.
  */
 export function useShop(workspace: string) {
@@ -233,7 +238,9 @@ export function useShop(workspace: string) {
         }
         read = now.topups.some((t) => t.id === follows && onItsWay(t)) ? follows : "";
         const no = closed.read();
-        more = now.topups.some((t) => onItsWay(t) || (isOver(t) && spoken.current.has(t.id) && !no.includes(t.id)));
+        more = now.topups.some(
+          (t) => onItsWay(t) || (isOver(t) && isRecent(t) && spoken.current.has(t.id) && !no.includes(t.id)),
+        );
       } catch (e) {
         if (gone) return;
         setSure(NONE);

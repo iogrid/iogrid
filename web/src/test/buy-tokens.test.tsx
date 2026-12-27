@@ -1044,6 +1044,39 @@ describe("an order whose time is over", () => {
     expect(topups).toHaveBeenCalledTimes(asked);
   });
 
+  it("is not over as long as it has time, though it cannot be paid right now", async () => {
+    vi.useFakeTimers();
+    topups.mockResolvedValue(shop([top("waiting", { id: OWN, created_at: ago(5), expires_at: ago(-55) })]));
+    render(<Billing />);
+    await passes(0);
+    expect(panel()).toHaveTextContent("Not paid yet");
+    expect(panel()).toHaveTextContent("It cannot be paid right now. We look again by ourselves.");
+    expect(screen.queryByText(/Time is over/)).toBeNull();
+    const way = () => screen.getByRole("link", { name: "Continue to the payment" });
+    expect(way()).toHaveAttribute("aria-disabled", "true");
+    expect(way()).not.toHaveAttribute("href");
+
+    topups.mockResolvedValue(shop([waiting({ created_at: ago(5), expires_at: ago(-55) })]));
+    await passes(61_000);
+    expect(panel()).not.toHaveTextContent("It cannot be paid right now");
+    expect(way()).toHaveAttribute("href", PAY);
+  });
+
+  it("is not asked about any more after a day", async () => {
+    vi.useFakeTimers();
+    topups.mockResolvedValue(shop([run({ created_at: ago(24 * 60 + 58), expires_at: ago(24 * 60 - 2) })]));
+    render(<Billing />);
+    await passes(0);
+    expect(panel()).toHaveTextContent("Time is over for this order.");
+    const first = topups.mock.calls.length;
+    await passes(65_000);
+    expect(topups.mock.calls.length, "it still looks").toBeGreaterThan(first);
+    await passes(180_000);
+    const asked = topups.mock.calls.length;
+    await passes(600_000);
+    expect(topups).toHaveBeenCalledTimes(asked);
+  });
+
   it("goes when it is closed, for good, and says it all the same when its GRID come after that", async () => {
     vi.useFakeTimers();
     topups.mockResolvedValue(shop([run()]));

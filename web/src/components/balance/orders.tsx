@@ -149,13 +149,14 @@ function NotPaid({ workspace, top, sure, changed }: OrderProps) {
       {top.expires_at ? <TimeLeft from={top.created_at} until={top.expires_at} /> : null}
       <div className="row" style={{ marginTop: 16 }}>
         {/* Without its address it leads nowhere, also not in a new tab, and keeps its place and the focus. */}
-        <a className="btn" href={sure ? top.pay_at : undefined} role="link" tabIndex={0} aria-disabled={!sure}>
+        <a className="btn" href={sure ? top.pay_at : undefined} role="link" tabIndex={0} aria-disabled={!sure || !top.pay_at}>
           Continue to the payment
         </a>
         <Button look="word" busy={busy} onClick={cancel}>
           Cancel this order
         </Button>
       </div>
+      {top.pay_at ? null : <p className="soft small">It cannot be paid right now. We look again by ourselves.</p>}
       <p role="alert" className={failed ? "mistake" : "vh"}>
         {failed ? "The order could not be cancelled right now, and nothing has changed. Try again in a moment." : ""}
       </p>
