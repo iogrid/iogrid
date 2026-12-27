@@ -92,6 +92,25 @@ describe("the stripes beside the picture", () => {
     expect(taken(high.drawImage)).toEqual([[0, 0, 800, 2], [0, 1742, 800, 2]]);
   });
 
+  it("a phone in its body turns in the same step, and is not seen until its window has turned too", () => {
+    const { box, edges } = setup(390, 664);
+    const animate = vi.fn();
+    Object.assign(box, { animate });
+    box.dataset.held = "ios";
+    const is = (width: number, height: number) => {
+      edges.shape(width, height);
+      return [box.style.getPropertyValue("--shape") === String(width / height), box.hasAttribute("data-wide"), animate.mock.calls.length];
+    };
+    expect(is(1744, 800), "it is there at once").toEqual([true, true, 0]);
+    expect(is(800, 1744)).toEqual([true, false, 1]);
+    expect(is(400, 872), "only smaller").toEqual([true, false, 1]);
+    vi.stubGlobal("matchMedia", (what: string) => ({ matches: what === "(prefers-reduced-motion: reduce)" }));
+    expect(is(1744, 800), "somebody wants no movement").toEqual([true, true, 1]);
+    vi.unstubAllGlobals();
+    delete box.dataset.held;
+    expect(is(800, 1744), "on a mobile it has no body").toEqual([true, false, 1]);
+  });
+
   it("not with each picture, and the last one is never left out", () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
     vi.advanceTimersByTime(1000);

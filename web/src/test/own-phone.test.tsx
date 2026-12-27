@@ -93,6 +93,8 @@ const picture = async (hello: object = {}) => {
   await act(async () => Socket.all.at(-1)!.onmessage!({ data }));
 };
 const closed = vi.fn();
+/** It is used with a finger. Else it is a computer: there the phone lies in its body, and what one can do stands above it. */
+const mobile = () => vi.stubGlobal("matchMedia", (q: string) => ({ matches: q === "(pointer: coarse)" }));
 
 // Some of these press thirty buttons one after another, or wait through minutes: on a busy machine that is more than 5 seconds.
 vi.setConfig({ testTimeout: 20_000 });
@@ -185,9 +187,9 @@ describe("the page of a phone", () => {
     await say({ t: "demo", ...demo, state: "waiting", place: 3 });
     all.push(document.body.textContent, document.title);
     await picture();
-    await press("Menu");
+    await press("More");
     all.push(document.body.textContent, document.title);
-    expect(screen.getByText("If you only close this page, it stays open and goes on costing.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Pause" })).toHaveAccessibleDescription("If you only close this page, it stays open and goes on costing.");
     await say({ t: "warning", reason: "no_credit", seconds: 300 });
     all.push(document.body.textContent);
     expect(all.join(" ")).not.toMatch(/demo|maker|visitor|deleted|token|machine|workspace/i);
@@ -267,29 +269,31 @@ describe("the page of a phone", () => {
   });
 
   it("shows in its menu what it has used and what is left", async () => {
+    mobile();
     picture_at = new Date(Date.now() - 11.5 * 60_000).toISOString();
     begins();
     await show();
     await picture();
     await press("Menu");
     const menu = within(screen.getByRole("dialog", { name: "For Ada" }));
-    expect(menu.getByTestId("used")).toHaveTextContent("6 GRID so far23 GRID left, enough for 46 minutes");
+    expect(menu.getByTestId("used")).toHaveTextContent("6 GRID so far 23 left");
+    expect(menu.getByTitle("23 GRID left, enough for 46 minutes"), "how long that is, for whoever asks").toBeVisible();
     const buy = menu.getByRole("link", { name: "Buy GRID" });
     expect(buy).toHaveAttribute("href", `/balance?workspace=${WORKSPACE}`);
     expect(buy, "the phone stays").toHaveAttribute("target", "_blank");
     // He has bought some in the other tab.
     credit.balance = String(33 * GRID);
     await act(async () => void window.dispatchEvent(new Event("focus")));
-    expect(menu.getByTestId("used")).toHaveTextContent("33 GRID left, enough for 66 minutes");
+    expect(menu.getByTestId("used")).toHaveTextContent("33 left");
     // The menu opens again: a second look.
     await press("Close the menu");
     credit.balance = String(13 * GRID);
     await press("Menu");
-    expect(menu.getByTestId("used")).toHaveTextContent("13 GRID left, enough for 26 minutes");
+    expect(menu.getByTestId("used")).toHaveTextContent("13 left");
     // No answer: the last numbers stay.
     refused["GET /api/v1/customer/phones"] = [503, "busy"];
     await act(async () => void window.dispatchEvent(new Event("focus")));
-    expect(menu.getByTestId("used")).toHaveTextContent("13 GRID left");
+    expect(menu.getByTestId("used")).toHaveTextContent("13 left");
   });
 
   it("leads to buying when the GRID run out, beside the phone", async () => {
@@ -336,18 +340,18 @@ describe("the page of a phone", () => {
       expect(screen.queryByRole("button", { name: "Menu" }), "nothing lies on the picture").toBeNull();
       expect(screen.getByRole("heading", { level: 1, name: "For Ada" })).toBeVisible();
       expect(screen.getByTestId("used")).toHaveTextContent("3.5 GRID so far0.5 a minute for 13 more minutes, then 0.01. Never more than 24.2 a day.23 GRID left, enough for 7 full days");
-      expect(screen.getByText("It keeps everything. If you only close this page, it stays open and goes on costing.")).toBeVisible();
-      await press("All its apps");
+      expect(screen.getByRole("button", { name: "Pause" })).toHaveAccessibleDescription("It keeps everything. If you only close this page, it stays open and goes on costing.");
+      await press("Home");
       await press("Back");
-      await press("Turn it");
+      await press("Turn");
       expect(sent().slice(-3)).toEqual([{ t: "button", name: "home" }, { t: "button", name: "back" }, { t: "rotate", to: "landscape" }]);
       expect(screen.getByRole("application"), "the keys go to the phone").toHaveFocus();
-      const bring = screen.getByRole("link", { name: "Bring an app" });
+      const bring = screen.getByRole("link", { name: "Add app" });
       expect(bring).toHaveAttribute("href", `/phones/${ID}?workspace=${WORKSPACE}&bring=1`);
       expect(bring, "the phone stays").toHaveAttribute("target", "_blank");
       await press("More");
       const names = [...screen.getByRole("dialog", { name: "More" }).querySelectorAll("button")].map((b) => b.textContent);
-      expect(names, "what stands beside the phone is not in it a second time").toEqual(["", "Paste text", "Open a link", "Use a text field", "Two fingers", "Tap with keys"]);
+      expect(names, "what stands beside the phone is not in it a second time").toEqual(["", "Keyboard", "Two fingers", "Tap with keys"]);
       await press("Close the menu");
       await press("Pause");
       expect(sent().at(-1), "nothing is lost, so nobody is asked").toEqual({ t: "end" });
@@ -377,6 +381,7 @@ describe("the page of a phone", () => {
     });
 
     it("a mobile keeps the picture as large as it can be, and only what is left holds a line", async () => {
+      mobile();
       begins();
       more = { cost: COST };
       await show();
@@ -385,10 +390,12 @@ describe("the page of a phone", () => {
       expect(document.querySelector(".thin")).toBeNull();
       // He turns the phone, and holds his own upright: there is room below.
       await say({ t: "hello", width: 400, height: 200, codec: "jpeg", device: "Android phone", platform: "android" });
-      expect(screen.queryByRole("button", { name: "Menu" })).toBeNull();
-      expect(document.querySelector(".thin")).toHaveTextContent("3.5 GRID so far23 leftMorePause");
+      await waitFor(() => expect(screen.queryByRole("button", { name: "Menu" })).toBeNull());
+      const line = document.querySelector<HTMLElement>(".thin")!;
+      expect(line).toHaveTextContent(/3\.5 GRID so far23 left/);
+      expect(within(line).getAllByRole("button").map((b) => b.textContent)).toEqual(["More", "Pause"]);
       await press("More");
-      expect(screen.getByRole("dialog", { name: "For Ada" }).querySelector(".foot1")).toHaveTextContent("Pause");
+      expect(within(screen.getByRole("dialog", { name: "For Ada" })).getByRole("button", { name: "Pause" })).toBeVisible();
     });
   });
 
@@ -594,7 +601,6 @@ describe("the page of a phone", () => {
       await show();
       await act(async () => Socket.all.at(-1)!.onopen!());
       await picture();
-      await press("Menu");
       await press("Pause");
       await tooSoon("Pause it");
       expect(screen.getByRole("dialog", { name: "Pause For Ada?" })).toHaveTextContent("It was made for one time, so it goes for good.");
@@ -611,7 +617,7 @@ describe("the page of a phone", () => {
         window.dispatchEvent(new PopStateEvent("popstate"));
       });
     const ends = () => Socket.all.flatMap((s) => s.sent).filter((m) => m.t === "end").length;
-    beforeEach(() => vi.stubGlobal("matchMedia", (q: string) => ({ matches: q === "(pointer: coarse)" })));
+    beforeEach(mobile);
     afterEach(async () => {
       cleanup(); // the page takes its own entry out of the history, and that is heard a little later
       await new Promise((r) => setTimeout(r, 50));
@@ -645,6 +651,7 @@ describe("the page of a phone", () => {
   });
 
   describe("that is a whole one", () => {
+    beforeEach(mobile);
     const HERS = { buttons: ["back", "home"] };
     const pressed = () => Socket.all.at(-1)!.sent.filter((m) => m.t === "button");
     const entries = () => [...screen.getByRole("dialog", { name: "For Ada" }).querySelectorAll("button")].map((b) => b.textContent);
@@ -675,9 +682,9 @@ describe("the page of a phone", () => {
       await show();
       await picture(HERS);
       await press("Menu");
-      expect(entries().slice(0, 4)).toEqual(["", "All its apps", "Back", "Turn it"]);
-      expect(screen.queryByRole("button", { name: "Start the app again" })).toBeNull();
-      await press("All its apps");
+      expect(entries().slice(0, 4)).toEqual(["", "Home", "Back", "Turn"]);
+      expect(screen.queryByRole("button", { name: "Restart app" })).toBeNull();
+      await press("Home");
       await press("Menu");
       await press("Back");
       expect(pressed()).toEqual([{ t: "button", name: "home" }, { t: "button", name: "back" }]);
@@ -689,7 +696,7 @@ describe("the page of a phone", () => {
       await show();
       await picture(HERS);
       await press("Menu");
-      expect(screen.getByText(/^Have you set a screen lock and forgotten how to open it\? .* Only one thing helps: delete it on the page with all your phones, and make a new one\.$/)).toBeVisible();
+      expect(screen.getByText(/^Have you set a screen lock and forgotten how to open it\? .* Only one thing helps: delete it on the page with all your phones, and make a new one\.$/)).toBeInTheDocument();
       cleanup();
       begins();
       await show();
@@ -703,7 +710,7 @@ describe("the page of a phone", () => {
       await show();
       await picture({ platform: "ios", device: "iPhone", buttons: ["home", "wings"] });
       await press("Menu");
-      expect(entries().slice(0, 3)).toEqual(["", "All its apps", "Turn it"]);
+      expect(entries().slice(0, 3)).toEqual(["", "Home", "Turn"]);
       expect(document.body).not.toHaveTextContent("wings");
       expect(screen.queryByText(/screen lock/)).toBeNull();
     });
@@ -713,7 +720,7 @@ describe("the page of a phone", () => {
       await show();
       await picture(HERS);
       await press("Menu");
-      await press("Open a link");
+      await press("Open link");
       fireEvent.input(screen.getByRole("textbox", { name: /^A link of one of your apps/ }), { target: { value: "example://connect" } });
       await press("Open the link");
       expect(Socket.all.at(-1)!.sent.at(-1)).toMatchObject({ t: "link", id: 1, link: "example://connect" });
@@ -732,8 +739,8 @@ describe("the page of a phone", () => {
       const links = () => Socket.all.at(-1)!.sent.flatMap((m) => (m.t === "link" ? [m.link] : []));
       const opens = async (typed: string) => {
         await press("Menu");
-        expect(screen.getByRole("button", { name: "Open a link" })).toHaveAccessibleDescription("A web page, or a link of one of your apps.");
-        await press("Open a link");
+        expect(screen.getByRole("button", { name: "Open link" })).toHaveAccessibleDescription("A web page, or a link of one of your apps.");
+        await press("Open link");
         const field = screen.getByRole("textbox", { name: "The address of a web page, or a link of one of your apps. It is sent to the phone and not kept." });
         fireEvent.input(field, { target: { value: typed } });
         await press("Open the link");
@@ -770,7 +777,7 @@ describe("the page of a phone", () => {
       await show();
       await picture(HERS);
       await press("Menu");
-      await press("Open a link");
+      await press("Open link");
       const field = screen.getByRole("textbox", { name: /^A link of one of your apps/ });
       for (const [typed, why] of [["https://example.org", /^This is the address of a web page\. Only links of the app itself work here/], ["example.org", /^A link of an app begins with its own word and a colon/]] as const) {
         fireEvent.input(field, { target: { value: typed } });
@@ -786,7 +793,7 @@ describe("the page of a phone", () => {
       await picture(HERS);
       await say({ t: "state", state: "reconnecting" });
       await press("Menu");
-      expect(screen.getByRole("button", { name: "All its apps" })).toBeDisabled();
+      expect(screen.getByRole("button", { name: "Home" })).toBeDisabled();
     });
 
     it("without the word of its hello it is the one of a visitor: one app, as before", async () => {
@@ -794,7 +801,7 @@ describe("the page of a phone", () => {
       await show();
       await picture();
       await press("Menu");
-      expect(entries().slice(0, 6)).toEqual(["", "Back", "Turn it", "Paste text", "Start the app again", "Open a link"]);
+      expect(entries().slice(0, 8)).toEqual(["", "Back", "Turn", "Keyboard", "Paste", "Open link", "Restart app", "More"]);
     });
 
     it("a hello that makes no sense is none", async () => {
@@ -816,7 +823,6 @@ describe("the page of a phone", () => {
       await show();
       await act(async () => Socket.all[0]!.onopen!());
       await picture();
-      await press("Menu");
       await press("Pause");
       expect(screen.getByText("It was made for one time, so it goes for good. Its app is still here.")).toBeInTheDocument();
       await press("Pause it");
@@ -842,7 +848,6 @@ describe("the page of a phone", () => {
       await act(async () => Socket.all[0]!.onopen!());
       expect(screen.getAllByRole("listitem").map((li) => li.textContent)).toContain("It gets ready");
       await picture();
-      await press("Menu");
       await press("Pause");
       expect(screen.getByText("It was made for one time, so it goes for good.")).toBeInTheDocument();
       await press("Pause it");
@@ -942,7 +947,6 @@ describe("the page of a phone", () => {
     await show();
     await act(async () => Socket.all[0]!.onopen!());
     await picture();
-    await press("Menu");
     await press("Pause");
     expect(Socket.all[0]!.sent.at(-1)).toEqual({ t: "end" });
     await say({ t: "demo", ...demo, state: "ended", reason: "ended_by_visitor" });
@@ -963,13 +967,11 @@ describe("the page of a phone", () => {
     await show();
     await act(async () => Socket.all[0]!.onopen!());
     await picture();
-    await press("Menu");
     await press("Pause");
     expect(screen.getByRole("dialog", { name: "Pause For Ada?" })).toHaveTextContent(words);
     expect(Socket.all[0]!.sent.map((m) => m.t)).not.toContain("end");
     await press("Keep it open");
     expect(screen.getByRole("application")).toHaveFocus();
-    await press("Menu");
     await press("Pause");
     await press("Pause it");
     expect(Socket.all[0]!.sent.at(-1)).toEqual({ t: "end" });
@@ -999,8 +1001,8 @@ describe("the page of a phone", () => {
     });
 
     it("says that the phone goes on and costs, takes nothing, and is back by itself", async () => {
-      await press("Menu");
-      fireEvent.click(screen.getByText("Use a text field"));
+      await press("More");
+      await press("Keyboard");
       await network("offline");
       tap();
       expect(touches(), "it would arrive much later").toBe(0);

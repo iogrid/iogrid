@@ -212,11 +212,24 @@ for (const [name, platform, options] of PHONES) {
     const menu = page.getByRole("dialog", { name: "Corner shop" });
     await expect(page.getByRole("timer"), "no clock").toHaveCount(0);
     await expect(menu.getByRole("button", { name: "End the demo" }), "found without a search").toBeInViewport({ ratio: 1 });
-    await expect(menu.getByText("If you only close this page, the phone goes on: open the same link in this browser to come back.")).toBeInViewport({ ratio: 1 });
     await expect(menu.getByRole("button", { name: "Full screen" }), "it is there already, or never").toHaveCount(0);
     await page.waitForTimeout(400); // it slides in
+    const signs = menu.getByRole("listitem").filter({ visible: true });
+    await expect(signs, "each is a sign and one or two words").toHaveText([...(platform === "android" ? ["Back"] : []), "Turn", "Keyboard", "Paste", "Open link", "Restart app", "More"].map((w) => new RegExp(`^${w}`)));
+    for (const sign of await signs.getByRole("button").all()) {
+      const { width, height } = (await sign.boundingBox())!;
+      expect(Math.min(width, height), "large enough for a finger").toBeGreaterThanOrEqual(44);
+      await expect(sign).toBeInViewport({ ratio: 1 });
+      expect((await sign.innerText()).trim().split(/\s+/).length).toBeLessThanOrEqual(2);
+    }
+    if (height >= 640) expect(await menu.evaluate((d) => d.scrollHeight - d.clientHeight), "nothing to scroll").toBe(0);
     await keep(page, `${name}-4-menu`);
     await accessible(page, "the menu");
+    await menu.getByRole("button", { name: "More" }).tap();
+    await expect(menu.getByRole("button", { name: "Move button" })).toBeVisible();
+    await menu.getByText("Good to know", { exact: true }).tap();
+    await expect(menu.getByText("If you only close this page, the phone goes on: open the same link in this browser to come back.")).toBeVisible();
+    await accessible(page, "all of the menu");
     await end();
   });
 }
@@ -313,7 +326,7 @@ test("he types with the keyboard in the picture, and his own comes only when he 
   await page.waitForTimeout(600);
   await keep(page, "keyboard-in-the-picture");
   await dot(page).tap();
-  await page.getByRole("button", { name: "Use your own keyboard" }).tap();
+  await page.getByRole("button", { name: "Keyboard", exact: true }).tap();
   const field = page.getByLabel("Type into the app");
   await expect(field).toBeFocused();
   await field.pressSequentially("hi");
@@ -383,6 +396,7 @@ test("the page is loaded again, and what his first touch opens can be seen", asy
   await onTheApp();
   await expect.poll(() => wholeScreen(page), "his first touch on the app gives it the whole screen").toBe(true);
   await dot(page).tap();
+  await page.waitForTimeout(500); // it slides in
   expect(await onTop(page), "the menu in the full screen").toBe(true);
 
   await again();
@@ -464,7 +478,7 @@ test("the phone ends soon, and then there is credit again: a line over the app, 
   await finger(cdp, "touchStart", { x: screen.x + 50, y: over.y + over.height + 20 });
   await finger(cdp, "touchEnd");
   await expect.poll(() => phone.said.at(-1), "right under it the app has his finger").toMatchObject({ t: "touch", phase: "up" });
-  await press(page, "Use your own keyboard");
+  await press(page, "Keyboard");
   await expect(page.getByRole("textbox")).toBeFocused();
   await expect(page.getByRole("textbox")).toBeInViewport({ ratio: 1 });
   await expect(line).toBeInViewport({ ratio: 1 });
