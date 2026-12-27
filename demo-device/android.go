@@ -47,7 +47,7 @@ type robot struct {
 
 func (d *demo) forAndroid() error {
 	form := android.Usual
-	r := &robot{demo: d, news: make(chan struct{}, 1), phone: &android.Phone{Form: form, Programs: d.sources, Log: d.log}}
+	r := &robot{demo: d, news: make(chan struct{}, 1), phone: &android.Phone{Form: form, Style: android.CleanBar, Programs: d.sources, Log: d.log}}
 	r.paint = &paint.Painter{New: encoder(d.sources), Picture: d.picture, Form: func(f wire.Form) { d.said(heard{Form: f}) }}
 	r.paint.Start(d.pace.kbps())
 	d.device = wire.Device{Name: "Android 14", Scale: float64(form.DPI) / 160, Direct: direct.Allowed(), Platform: wire.Android}
@@ -60,7 +60,7 @@ func (d *demo) forAndroid() error {
 		d.device.Buttons, d.device.Browser = []string{"back", "home"}, true
 		d.glance = glance{since: r.paint.Since, picture: r.now, texts: r.says}
 		d.device.Still = d.glance.can()
-		r.phone.Listed = d.whole.ids()
+		r.phone.Style, r.phone.Listed = android.Modern, d.whole.ids()
 	}
 	return nil
 }
