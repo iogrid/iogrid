@@ -202,6 +202,12 @@ What keeps an app from the machine (adb, its services, the sockets) is the same 
   it on the phone, is `removed`. A phone that ends before each app has had its turn reports none: what is not there yet nobody has removed.
 - **A phone that was locked** in its last opening has programs of Android switched off in its data. Our own app in it is the sign for that: then all that we have switched off is
   switched on again, and our app goes last, so a phone that is cut off in the middle does the same at its next opening. What its owner switches off himself stays so.
+- **How an Android looks** is `android/look`: round icons of one kind, a wallpaper that `Wallpaper.java` draws, the time and the date where a bar for searching was, full
+  battery and the usual sign for the internet, home and back with a finger from the edges. No program is changed or added for it, and none can be asked for it: `look.sh` makes a
+  small file for each program of Android that looks different, with pictures, names and numbers that Android lays over those of its own (runtime resource overlays), and `style.go`
+  puts them among the files of its system before it starts. So a phone that is kept has the look at its next opening, and nothing in its data changes for it, but the icon of the
+  camera, which leads nowhere: `icons.go` says what comes in its place, and leaves alone what its owner has moved. He can choose the three buttons again in the settings, and that
+  stays. A visitor who sees one app gets only the clean signs at the top, and the phone of a customer's test (`iogrid-phone`) nothing of all this.
 - **An iPhone** has no covers over the programs of iOS, no page that something was closed, and no closed edge: what an earlier phone on this machine has laid over
   them is taken away first. The program never opens an app in it, also not after a restart: what it has in front is the home screen. When its owner switches it off,
   the visit ends in order. This was tried with a made-up iPhone only (26 December 2026); the trial for a Mac is `WHOLE=1` of `try/stay`.

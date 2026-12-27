@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- What is not in the list of all apps. Nobody can use it here: there is no camera in this phone, the search looks nowhere, and the last one
+         is the way in which a keyboard introduces itself. The programs stay as they are, for whatever asks for them. -->
+    <string-array name="filtered_components" translatable="false">
+        <item>com.android.camera2/com.android.camera.CameraLauncher</item>
+        <item>com.android.quicksearchbox/com.android.quicksearchbox.SearchActivity</item>
+        <item>com.android.inputmethod.latin/com.android.inputmethod.latin.setup.SetupActivity</item>
+    </string-array>
+</resources>

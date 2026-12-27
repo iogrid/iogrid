@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Browser</string>
+    <string name="title_activity_browser">Browser</string>
+    <string name="load_url">Open</string>
+    <string name="menu_about">More</string>
+    <string name="menu_clear_cache">Forget pages</string>
+</resources>

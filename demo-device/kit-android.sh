@@ -45,6 +45,7 @@ pack() { # <folder> <file> <what in the folder>...
 demo() { # <folder>: what the machine of the demo gets as demo/
   fill "$1" . demo-device
   install -m 0755 "$here/run.sh" "$1/run.sh"
+  bash "$here/android/look/look.sh" "$1/look"
 }
 
 case "$1" in
@@ -73,11 +74,12 @@ case "$1" in
     UNSIGNED="$to/keeper-unsigned.apk" bash "$here/android/apk.sh" "$to/keeper.apk"
     VERSION=2 bash "$here/android/apk.sh" "$to/keeper-2.apk"
     SOURCES="$here/try/android/probe" bash "$here/android/apk.sh" "$to/second.apk"
+    bash "$here/android/look/look.sh" "$to/demo/look-of-the-next-kit" # each kit has files with other names and another key
     install -m 0755 "$here/try/stay/stay.sh" "$to/stay.sh"
     ;;
   -*) sed -n '2,6p' "$0" >&2; exit 2 ;;
   *)
     demo "$work/demo"
-    pack "$work/demo" "$1" run.sh demo-device inside phone.apk libopenh264.so.8 THIRD_PARTY.md licenses
+    pack "$work/demo" "$1" run.sh demo-device inside phone.apk look libopenh264.so.8 THIRD_PARTY.md licenses
     ;;
 esac
