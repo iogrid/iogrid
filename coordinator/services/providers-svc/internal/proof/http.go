@@ -124,7 +124,8 @@ func refuse(w http.ResponseWriter, r *http.Request, err error) {
 		{ErrRoomOver, http.StatusGone, "room_over"},
 	} {
 		if errors.Is(err, known.err) {
-			svcauth.Error(w, known.status, known.code, known.err.Error())
+			a := fault.Of(r, known.status, known.code, known.err)
+			svcauth.Error(w, a.Status, a.Code, a.Message)
 			return
 		}
 	}
