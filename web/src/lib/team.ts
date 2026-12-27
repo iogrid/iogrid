@@ -55,13 +55,19 @@ export interface Invitation {
 const ROLES: Record<number, string> = { 1: "ROLE_OWNER", 2: "ROLE_ADMIN", 3: "ROLE_BILLING_ONLY", 4: "ROLE_READ_ONLY" };
 const RANK: Record<TeamRole, number> = { OWNER: 3, ADMIN: 2, BILLING_ONLY: 1, READ_ONLY: 1 };
 
-/** The owner first, then the admins, then the members, each by address. */
-export function peopleOf(answer: TeamAnswer): Person[] {
+/**
+ * The owner first, then the admins, then the members, each by address. Who only looks gets the addresses of the
+ * owner, the admins and their own: whom to ask, not who else is there.
+ */
+export function peopleOf(answer: TeamAnswer, me: string): Person[] {
+  const roleOf = (role?: number | string) => (protoEnumName(role, ROLES) ?? "").replace("ROLE_", "") as TeamRole;
+  const mine = answer.members?.find((m) => m.membership?.user_id?.value === me);
+  const nobody = mine && !runs(roleOf(mine.membership?.role)) ? "Another member" : "Somebody without an address";
   return (answer.members ?? [])
     .map((m) => ({
       id: m.membership?.user_id?.value ?? "",
-      mail: m.primary_email || m.display_name || "Somebody without an address",
-      role: (protoEnumName(m.membership?.role, ROLES) ?? "").replace("ROLE_", "") as TeamRole,
+      mail: m.primary_email || m.display_name || nobody,
+      role: roleOf(m.membership?.role),
     }))
     .sort((a, b) => (RANK[b.role] ?? 0) - (RANK[a.role] ?? 0) || a.mail.localeCompare(b.mail));
 }
@@ -76,7 +82,7 @@ export const WORD: Record<TeamRole, string> = { OWNER: "Owner", ADMIN: "Admin", 
 
 export const MAY = {
   ADMIN: "Uses this balance: opens phones, orders builds, starts programs, makes keys, buys GRID. Brings members in and takes them out.",
-  READ_ONLY: "Sees the balance, the phones, the builds and the programs. A member cannot open, order or start one yet.",
+  READ_ONLY: "Sees the balance, the list of phones, the builds, and the programs with what they write. A member cannot open, order or start one yet.",
 };
 
 /** For the code `owner_or_admin_only`, whatever it was that a member has tried. */

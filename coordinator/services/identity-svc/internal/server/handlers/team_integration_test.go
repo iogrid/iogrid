@@ -16,11 +16,14 @@ import (
 	"testing"
 	"time"
 
+	"connectrpc.com/connect"
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	commonv1 "github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/common/v1"
+	identityv1 "github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/identity/v1"
 	authmw "github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/server/middleware"
 	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/store"
 )
@@ -437,6 +440,45 @@ func TestTeam_TheLimitHoldsAtOnce(t *testing.T) {
 	all.Wait()
 	if in.Load() != 10 || no.Load() != 10 {
 		t.Errorf("%d were asked in and %d were not", in.Load(), no.Load())
+	}
+}
+
+// Who only looks reads whom to ask. The address of another member is for who runs the team, by both doors.
+func TestTeam_WhoOnlyLooksReadsNoOtherMember(t *testing.T) {
+	e := newTeam(t)
+	dan := e.person("dan")
+	e.join(e.ws, e.ann, dan, "dan", store.RoleReadOnly)
+	if _, err := e.pool.Exec(t.Context(), `UPDATE users SET display_name = 'called ' || primary_email WHERE primary_email IS NOT NULL`); err != nil {
+		t.Fatal(err)
+	}
+	h := NewWorkspaceHandler(e.st)
+	r := chi.NewRouter()
+	r.Route("/v1", h.MountWorkspaceJSON)
+	all := []string{"ann", "bob", "carol", "dan"}
+	for who, c := range map[string]struct {
+		id    uuid.UUID
+		reads []string
+	}{
+		"the owner": {e.ann, all}, "an admin": {e.bob, all},
+		"carol": {e.carol, []string{"ann", "bob", "carol"}}, "dan": {dan, []string{"ann", "bob", "dan"}},
+	} {
+		ctx := authmw.WithAuthedUser(t.Context(), c.id)
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest("GET", "/v1/workspaces/"+e.ws.String()+"/members", nil).WithContext(ctx))
+		answer, err := h.ListMembers(ctx, connect.NewRequest(&identityv1.ListMembersRequest{WorkspaceId: &commonv1.UUID{Value: e.ws.String()}}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n := len(answer.Msg.GetMembers()); n != len(all) {
+			t.Errorf("%s reads of %d people, want %d", who, n, len(all))
+		}
+		for door, text := range map[string]string{"JSON": w.Body.String(), "Connect": answer.Msg.String()} {
+			for _, name := range all {
+				if reads := strings.Contains(text, name+"@example.org"); reads != slices.Contains(c.reads, name) {
+					t.Errorf("%s reads who %s is, by %s: %t", who, name, door, reads)
+				}
+			}
+		}
 	}
 }
 

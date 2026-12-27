@@ -39,7 +39,7 @@ export function TeamPage() {
 /** `name` is empty for the balance that is the reader's own. */
 function Team({ id, name, me }: { id: string; name: string; me: string }) {
   const { value, failed, ask } = useFresh<TeamAnswer>(`/api/v1/workspaces/${id}/members`);
-  const people = value ? peopleOf(value) : [];
+  const people = value ? peopleOf(value, me) : [];
   const mine = people.find((p) => p.id === me);
   const [turn, setTurn] = React.useState(0);
 

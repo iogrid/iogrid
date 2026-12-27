@@ -411,6 +411,20 @@ func (h *WorkspaceHandler) RemoveMember(
 
 // --- Connect handler: ListMembers ---------------------------------------
 
+// shownTo takes the addresses and names of the other members out for a reader who only looks. Who the owner and
+// the admins are stays, because they are the ones to ask, and that the others are there. Who runs a team sees all.
+func shownTo(reader uuid.UUID, role store.Role, team []store.WorkspaceMemberDetail) []store.WorkspaceMemberDetail {
+	if role.Rank() >= store.RoleAdmin.Rank() {
+		return team
+	}
+	for i := range team {
+		if d := &team[i]; d.Member.UserID != reader && d.Member.Role.Rank() < store.RoleAdmin.Rank() {
+			d.PrimaryEmail, d.DisplayName = "", ""
+		}
+	}
+	return team
+}
+
 func (h *WorkspaceHandler) ListMembers(
 	ctx context.Context,
 	req *connect.Request[identityv1.ListMembersRequest],
@@ -419,7 +433,8 @@ func (h *WorkspaceHandler) ListMembers(
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, err)
 	}
-	if _, _, err := h.requireMembership(ctx, wsID); err != nil {
+	reader, role, err := h.requireMembership(ctx, wsID)
+	if err != nil {
 		return nil, err
 	}
 	limit := int(req.Msg.GetPage().GetPageSize())
@@ -434,7 +449,7 @@ func (h *WorkspaceHandler) ListMembers(
 		Members: make([]*identityv1.MemberDetail, 0, len(rows)),
 		Page:    &commonv1.PageResponse{NextPageToken: ""},
 	}
-	for _, d := range rows {
+	for _, d := range shownTo(reader, role, rows) {
 		out.Members = append(out.Members, &identityv1.MemberDetail{
 			Membership:   membershipToProto(d.Member),
 			PrimaryEmail: d.PrimaryEmail,
@@ -724,7 +739,8 @@ func (h *WorkspaceHandler) jsonListMembers(w http.ResponseWriter, r *http.Reques
 		writeError(w, http.StatusUnauthorized, "unauthenticated", "missing bearer token")
 		return
 	}
-	if _, ok := h.jsonMembership(w, r, id, userID); !ok {
+	me, ok := h.jsonMembership(w, r, id, userID)
+	if !ok {
 		return
 	}
 	rows, err := h.Store.ListMembers(r.Context(), nil, id, 50, 0)
@@ -733,7 +749,7 @@ func (h *WorkspaceHandler) jsonListMembers(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	out := make([]map[string]any, 0, len(rows))
-	for _, d := range rows {
+	for _, d := range shownTo(userID, me.Role, rows) {
 		out = append(out, memberDetailToJSON(d))
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"members": out})

@@ -17,6 +17,10 @@ row of the workspace first. Only an owner or admin changes something in a worksp
 the role in every call that is no question, and a test walks all of its routes as somebody who only looks, so
 that a new route is found on the day it is added.
 
+**A member reads whom to ask.** Who only looks gets the addresses of the owner and the admins, and of the others only that they are there:
+a team can be people who do not know each other. Who runs the team sees all. The wallets of the balance and the open invitations are for the
+owner and the admins too. Nobody reads who has opened a phone.
+
 **Nobody is put into a team.** An address is asked in. Whoever has no account comes in with the first
 sign-in; whoever has one says yes first, and nobody hears whether an address has an account. An
 invitation counts as one to ioGrid as well, with limits: 20 people in a team, 10 invitations in 30

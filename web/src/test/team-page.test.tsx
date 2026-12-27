@@ -94,6 +94,19 @@ describe("the page of a team", () => {
     await waitFor(() => expect(assign).toHaveBeenCalledWith("/you/team"));
   });
 
+  it("does not call another member of a team by address for who only looks", async () => {
+    members = [MEMBER, OWNER, ADMIN, member("d", "", 4)];
+    await show("m");
+    expect(row("Another member")).toHaveTextContent("Another memberMember");
+    expect(row("ann@")).toHaveTextContent("Owner");
+  });
+
+  it("says so when somebody has no address, to who runs the team", async () => {
+    members = [OWNER, member("d", "", 4)];
+    await show("o");
+    expect(row("Somebody without an address")).toHaveTextContent("Member");
+  });
+
   it("takes somebody out after one question, and says when that did not work", async () => {
     await show("o");
     fireEvent.click(within(row("carol@")).getByRole("button", { name: /^Take out/ }));
