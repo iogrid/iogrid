@@ -130,12 +130,13 @@ describe("a session while the website is open", () => {
     expect(asked).toHaveBeenCalledTimes(2);
   });
 
-  it("goes on while identity-svc is away, for as long as that takes", async () => {
+  it("goes on while identity-svc is away, for as long as that takes, and not every page asks", async () => {
     away();
-    for (const s of [0, 3_600]) {
+    for (const s of [0, 29, 3_600]) {
       seconds(s);
       expect(await whileInvited(zoe)).toBe(zoe);
     }
+    expect(asked).toHaveBeenCalledTimes(2);
   });
 
   it("is not asked about when nobody knows the person", async () => {

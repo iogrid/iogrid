@@ -49,7 +49,9 @@ export async function whileInvited(session: JWT | null): Promise<JWT | null> {
     return session;
   } catch (cause) {
     authLogger.error(new Error("identity-svc does not say who is invited", { cause }));
-    return !closed || age < GRACE_MS ? session : null;
+    if (closed) return age < GRACE_MS ? session : null;
+    yes.set(who, Date.now()); // not every page waits for a service that is away
+    return session;
   }
 }
 
