@@ -124,7 +124,7 @@ func (r *Registry) Find(ctx context.Context, image, processor string) (Image, er
 	}
 	bytes := int64(0)
 	for _, l := range m.Layers {
-		if l.Size < 0 || l.Size > 1<<40 {
+		if l.Size < 0 || l.Size > 1<<40 || !digestForm.MatchString(l.Digest) {
 			return Image{}, &Fault{"image", "is no image that a computer can run"}
 		}
 		bytes += l.Size

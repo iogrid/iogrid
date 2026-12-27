@@ -203,6 +203,10 @@ impl Registry {
                 }
             }
         };
+        // Before the first byte: a digest is the name of a file in the archive, and a stranger wrote it.
+        for blob in &blobs {
+            check(&blob.digest)?;
+        }
 
         file(to, "oci-layout", br#"{"imageLayoutVersion":"1.0.0"}"#).await?;
         file(to, "index.json", index.to_string().as_bytes()).await?;

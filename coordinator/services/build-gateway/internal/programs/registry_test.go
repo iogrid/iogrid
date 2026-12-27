@@ -70,7 +70,7 @@ func registryAt(t *testing.T, a http.Handler) *Registry {
 
 func TestAnImageGetsItsDigest(t *testing.T) {
 	config := `{"architecture":"arm64","os":"linux"}`
-	one := fmt.Sprintf(`{"config":{"digest":"%s","size":30},"layers":[{"digest":"x","size":1048576},{"digest":"y","size":1}]}`, digestOf(config))
+	one := fmt.Sprintf(`{"config":{"digest":"%s","size":30},"layers":[{"digest":"%s","size":1048576},{"digest":"%s","size":1}]}`, digestOf(config), digestOf("x"), digestOf("y"))
 	list := fmt.Sprintf(`{"manifests":[{"digest":"%s","platform":{"os":"linux","architecture":"arm64"}},{"digest":"%s","platform":{"os":"linux","architecture":"amd64"}}]}`,
 		digestOf("other"), digestOf(one))
 	a := &aRegistry{what: map[string]string{

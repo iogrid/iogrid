@@ -36,6 +36,10 @@ const MAX_HEADERS: u32 = 64 << 10;
 /// is for it a fault of the whole line and not of one request: then all programs here would lose theirs. So
 /// this stays safely below. What comes after a body has 16 KB at most, by hyper.
 const MAX_ANSWER_HEADERS: usize = 48 << 10;
+/// The most that the name or the value of one of them has. HTTP/2 packs a letter that is rare into up to 28 bits
+/// (RFC 7541, appendix B), hyper always packs, and a text that is packed longer than 64 KB is for our end a
+/// fault of the whole line too.
+const MAX_ANSWER_HEADER: usize = 16 << 10;
 
 /// Where this computer says that an answer is its own and not the program's.
 const SAY: HeaderName = HeaderName::from_static("iogrid-line");
@@ -186,7 +190,7 @@ async fn answer(door: &dyn Door, request: Request<Incoming>) -> Response<Body> {
             end_to_end(answer.headers_mut());
             answer.headers_mut().remove(SAY);
             let size = size_of(answer.headers());
-            if size > MAX_ANSWER_HEADERS {
+            if size > MAX_ANSWER_HEADERS || has_a_long_one(answer.headers()) {
                 tracing::debug!(%run, size, "the headers of an answer are too large");
                 return own(StatusCode::BAD_GATEWAY, "program");
             }
@@ -227,6 +231,11 @@ fn size_of(headers: &HeaderMap) -> usize {
     let each = headers.iter();
     let each = each.map(|(name, value)| name.as_str().len() + value.len() + 32);
     each.sum::<usize>() + ":status200".len() + 32
+}
+
+fn has_a_long_one(headers: &HeaderMap) -> bool {
+    let mut all = headers.iter();
+    all.any(|(name, value)| name.as_str().len().max(value.len()) > MAX_ANSWER_HEADER)
 }
 
 /// Takes out the headers that end at each hop (RFC 9110, 7.6.1).
@@ -316,6 +325,20 @@ mod tests {
         h.append("x-a", HeaderValue::from_static("12345"));
         h.append("x-a", HeaderValue::from_static(""));
         assert_eq!(size_of(&h), 42 + 40 + 35);
+    }
+
+    #[test]
+    fn one_header_is_never_long() {
+        let has = |name: usize, value: usize| {
+            let mut h = HeaderMap::new();
+            h.append("x-a", HeaderValue::from_static("1"));
+            let name = HeaderName::from_bytes(&vec![b'`'; name]).unwrap();
+            h.append(name, HeaderValue::from_bytes(&vec![0xf9; value]).unwrap());
+            has_a_long_one(&h)
+        };
+        assert!(!has(MAX_ANSWER_HEADER, MAX_ANSWER_HEADER));
+        assert!(has(1, MAX_ANSWER_HEADER + 1));
+        assert!(has(MAX_ANSWER_HEADER + 1, 1));
     }
 
     #[test]

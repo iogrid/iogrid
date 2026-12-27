@@ -414,6 +414,39 @@ async fn what_the_registry_says_is_of_the_image_or_of_this_computer() {
     }
 }
 
+/// Ours ends as a whole when a part of it panics, with the programs of all customers.
+#[tokio::test]
+async fn a_part_whose_digest_is_none_is_of_the_image() {
+    let config = br#"{"config": {"Cmd": ["/serve"]}}"#.to_vec();
+    for digest in [
+        "",
+        "sha256:",
+        "../../x",
+        &"a".repeat(600),
+        &"a".repeat(1 << 20),
+    ] {
+        let manifest = json!({"layers": [{"digest": digest, "size": 5}],
+            "config": {"digest": digest_of(&config), "size": config.len()}});
+        let manifest = manifest.to_string().into_bytes();
+        let name = format!("registry.example/web@{}", digest_of(&manifest));
+        let config = config.clone();
+        let shop = Shop::new(move |_, path, _| match path {
+            path if path.contains("/manifests/") => (200, vec![], manifest.clone()),
+            _ => (200, vec![], config.clone()),
+        });
+        let registry = Registry::of(&shop.internet, &name).unwrap();
+        let own = Processor::of_this_computer().unwrap();
+        let (nothing, mut archive) = (HashSet::new(), Vec::new());
+        let done = registry.copy(&name, own, &nothing, &mut archive).await;
+        let is_the_image = matches!(done, Err(Broken::Trouble(Trouble::Image(_))));
+        assert!(
+            is_the_image && archive.is_empty(),
+            "{} letters",
+            digest.len()
+        );
+    }
+}
+
 #[test]
 fn a_challenge_is_taken_apart() {
     let said = r#"Bearer realm="https://a.example/t?x=1", service="a,b",scope="repository:x:pull""#;
