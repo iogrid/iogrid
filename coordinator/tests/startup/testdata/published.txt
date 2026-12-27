@@ -235,7 +235,7 @@ gateway-bff GET /api/v1/workspaces/{id} fault
 gateway-bff PATCH /api/v1/workspaces/{id} fault {"name":"n"}
 gateway-bff DELETE /api/v1/workspaces/{id} fault {}
 gateway-bff GET /api/v1/workspaces/{id}/members fault
-gateway-bff POST /api/v1/workspaces/{id}/members fault {"user_email":"kate@example.org","role":"MEMBER"}
+gateway-bff POST /api/v1/workspaces/{id}/members fault {"user_email":"kate@example.org","role":"ADMIN"}
 gateway-bff PATCH /api/v1/workspaces/{id}/members/{userID} fault {"role":"ADMIN"}
 gateway-bff DELETE /api/v1/workspaces/{id}/members/{userID} fault
 gateway-bff GET /api/v1/workspaces/{id}/invitations fault

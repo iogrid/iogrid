@@ -647,7 +647,7 @@ func Fail(w http.ResponseWriter, r *http.Request, err error) {
 	case errors.Is(err, store.ErrNotFound):
 		notFound(w)
 	case errors.Is(err, builds.ErrWorkspaceClosed): // while this request was on its way
-		writeError(w, http.StatusGone, "workspace_closed", err.Error())
+		writeError(w, http.StatusGone, "workspace_closed", "this workspace is closed, its owner has deleted the account")
 	case errors.Is(err, builds.ErrNoSuchFile):
 		writeError(w, http.StatusNotFound, "no_such_file", err.Error())
 	case errors.Is(err, builds.ErrInvalidTransition):
