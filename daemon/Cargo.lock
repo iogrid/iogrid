@@ -1193,6 +1193,7 @@ dependencies = [
  "clap",
  "futures",
  "iogrid-anti-abuse",
+ "iogrid-line",
  "iogrid-platform-linux",
  "iogrid-platform-mac",
  "iogrid-platform-windows",

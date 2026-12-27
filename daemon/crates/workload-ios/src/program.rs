@@ -647,6 +647,7 @@ impl Place for TartPlace {
             card_memory_mib: 0,
             disk_mib: free.min(self.most.disk_mib),
             internet: true,
+            ai: Vec::new(),
         })
     }
 

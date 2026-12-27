@@ -450,6 +450,7 @@ func validateAndroidBuild(w *store.Workload, in *workloadsv1.AndroidBuildRequest
 func validateProgram(w *store.Workload, in *workloadsv1.ProgramRequest) error {
 	p := w.Program
 	_, digest, pinned := strings.Cut(in.GetImage(), "@sha256:")
+	model, ours := strings.CutPrefix(in.GetImage(), store.OwnAI)
 	switch {
 	case w.Type != store.TypeProgram:
 		return nil
@@ -457,7 +458,9 @@ func validateProgram(w *store.Workload, in *workloadsv1.ProgramRequest) error {
 		return errors.New("program.program_id and the label build_id required")
 	case p.Copy == 0 || p.Copy > p.Copies || p.Copies > maxCopies:
 		return fmt.Errorf("program.copy must be one of its copies, at most %d", maxCopies)
-	case !pinned || len(digest) != 64 || strings.Trim(digest, "0123456789abcdef") != "":
+	case ours && (model == "" || strings.Trim(model, "abcdefghijklmnopqrstuvwxyz0123456789.-") != ""):
+		return errors.New("program.image must have the name of a model")
+	case !ours && (!pinned || len(digest) != 64 || strings.Trim(digest, "0123456789abcdef") != ""):
 		return errors.New("program.image must have its digest")
 	case p.Processor == "":
 		return errors.New("program.processor required")

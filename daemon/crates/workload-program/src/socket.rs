@@ -150,6 +150,7 @@ async fn answer<P: WithCards>(stream: UnixStream, place: &P) -> io::Result<()> {
                 Ok(o) => json!({
                     "processor": o.processor, "cpus": o.cpus, "memory_mib": o.memory_mib,
                     "card_memory_mib": o.card_memory_mib, "disk_mib": o.disk_mib, "internet": o.internet,
+                    "ai": o.ai,
                 }),
                 Err(why) => return Err(Trouble::Here(why)),
             },

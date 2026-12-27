@@ -1,0 +1,648 @@
+//! ioGrid's own programs for AI on this Mac (docs/adr/0019), and beside them the place for customers' programs.
+//!
+//! The owner has one switch for both, `programs` in the settings ([`crate::run_programs`]). When it is on, this
+//! part fetches what the Mac has room for, measures each model once after an update of iogridd or of macOS, and
+//! tells the service and the owner how it is. **Nothing is offered that this Mac has not measured itself**: a
+//! program that the sandbox, the driver or the chip does not let work never gets a customer.
+
+use std::collections::BTreeMap;
+use std::io;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+
+use async_trait::async_trait;
+use iogrid_workload_ai::files::Files;
+use iogrid_workload_ai::list::{Kind, Model, MODELS};
+use iogrid_workload_ai::look::{self, Chip};
+use iogrid_workload_ai::measure::Measured;
+use iogrid_workload_ai::place::{room_mib, AiPlace, Keepers, Mac, Stay};
+use iogrid_workload_ios::{Whole, WholeMac};
+use iogrid_workload_program::worker::Allowed;
+use parking_lot::Mutex;
+use serde::{Deserialize, Serialize};
+
+/// Before the next try when something else has this Mac, or its owner has paused it.
+const SOON: Duration = Duration::from_secs(60);
+/// Before the next try when something is missing: space on the disk, or our releases do not answer.
+const LATER: Duration = Duration::from_secs(3600);
+/// How often it looks whether the owner still allows it.
+const LOOK: Duration = Duration::from_secs(1);
+/// Of 100 words that were said, more wrong ones than this are no transcript but a fault of this Mac.
+const TOO_MANY_WRONG: u32 = 20;
+
+/// All of this Mac, beside its builds and phones.
+pub(crate) struct Beside(pub WholeMac);
+
+struct Ours(Whole);
+
+impl Mac for Beside {
+    fn enter(&self) -> Option<Arc<dyn Stay>> {
+        self.0.enter().map(|whole| Arc::new(Ours(whole)) as _)
+    }
+    fn is_free(&self) -> bool {
+        self.0.is_free()
+    }
+}
+
+#[async_trait]
+impl Stay for Ours {
+    async fn leaves(&self) {
+        self.0.leaves().await;
+    }
+}
+
+// ---- what the owner reads ----
+
+/// Sentences for `iogridd status`, put together from what each part says.
+pub(crate) struct Words {
+    parts: Mutex<Parts>,
+    tell: Box<dyn Fn(String) + Send + Sync>,
+}
+
+#[derive(Default)]
+struct Parts {
+    /// Of the programs that run.
+    state: String,
+    /// Of our own ones, how many models are ready.
+    ready: usize,
+    /// What is done at this moment.
+    now: String,
+    missing: Vec<String>,
+}
+
+impl Words {
+    pub(crate) fn new(tell: impl Fn(String) + Send + Sync + 'static) -> Self {
+        Self {
+            parts: Mutex::default(),
+            tell: Box::new(tell),
+        }
+    }
+
+    fn change(&self, what: impl FnOnce(&mut Parts)) {
+        let mut parts = self.parts.lock();
+        let before = parts.text();
+        what(&mut parts);
+        let now = parts.text();
+        drop(parts);
+        if now != before {
+            (self.tell)(now);
+        }
+    }
+
+    pub(crate) fn state(&self, state: String) {
+        self.change(|p| p.state = state);
+    }
+}
+
+impl Parts {
+    fn text(&self) -> String {
+        let mut text = self.state.clone();
+        text += &match self.ready {
+            0 => "\nAI models on the graphics chip: none is ready yet".to_string(),
+            1 => "\nAI models on the graphics chip: 1 is ready".to_string(),
+            n => format!("\nAI models on the graphics chip: {n} are ready"),
+        };
+        if !self.now.is_empty() {
+            text += &format!("; {}", self.now);
+        }
+        for missing in &self.missing {
+            text += &format!("\nAI models: {missing}");
+        }
+        text
+    }
+}
+
+// ---- what this Mac has measured ----
+
+/// `measured.json` in the folder of the models: what this Mac needs with this version of iogridd and of macOS.
+/// Another version of one of them measures again.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+struct Kept {
+    version: String,
+    chip: Chip,
+    measured: Vec<Measured>,
+}
+
+/// What the service hears (`AIReport` in providers-svc).
+#[derive(Debug, Serialize)]
+struct Report<'a> {
+    version: &'a str,
+    #[serde(flatten)]
+    chip: &'a Chip,
+    models: Vec<&'static str>,
+    missing: &'a [String],
+    measured: Vec<Said<'a>>,
+}
+
+#[derive(Debug, Serialize)]
+struct Said<'a> {
+    #[serde(flatten)]
+    numbers: &'a Measured,
+    #[serde(skip_serializing_if = "str::is_empty")]
+    why: &'a str,
+}
+
+/// Of the two ways to run a model the one that is to be used, `true` for the Neural Engine; `None`: neither.
+/// The slowest call counts first, because a customer waits for each one and not for the middle of five.
+fn faster(all: &[Measured], model: &str) -> Option<bool> {
+    let ways = all.iter().filter(|m| m.model == model && right(m));
+    ways.min_by_key(|m| (m.slowest_ms, m.middle_ms, m.neural))
+        .map(|m| m.neural)
+}
+
+/// Whether it writes down what was said. A fault of a chip or of its driver can also be words that nobody said.
+fn right(m: &Measured) -> bool {
+    m.wrong_percent.unwrap_or(0) <= TOO_MANY_WRONG
+}
+
+fn nothing(model: &Model, neural: bool) -> Measured {
+    Measured {
+        model: model.name.into(),
+        kind: model.kind,
+        neural,
+        loaded_ms: 0,
+        middle_ms: 0,
+        slowest_ms: 0,
+        first_ms: 0,
+        work: 0,
+        wrong_percent: None,
+    }
+}
+
+// ---- getting ready ----
+
+/// What was possible in one go.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Went {
+    /// Every model for which there is room is ready, or cannot work here.
+    Ready,
+    /// Something else has this Mac.
+    Busy,
+    /// Something is missing that may come by itself.
+    Missing,
+}
+
+/// Brings the models of this Mac here and lets them in once they are measured.
+pub(crate) struct GetReady {
+    pub files: Files,
+    pub keepers: Arc<Keepers>,
+    pub place: Arc<AiPlace>,
+    /// The client for the service, with the credential of this Mac, and the address of the report.
+    pub service: (reqwest::Client, String),
+    pub words: Arc<Words>,
+    pub allowed: Arc<dyn Fn() -> Allowed + Send + Sync>,
+}
+
+impl GetReady {
+    /// Goes on for as long as this program runs.
+    pub(crate) async fn run(self) {
+        self.files.tidy();
+        // Why a model does not work here. It is tried again with the next start.
+        let mut faults = BTreeMap::new();
+        loop {
+            let went = tokio::select! {
+                biased;
+                () = self.until(false) => Went::Busy,
+                went = self.once(&mut faults) => went,
+            };
+            self.words.change(|p| p.now.clear());
+            tokio::time::sleep(match went {
+                Went::Busy => SOON,
+                Went::Ready | Went::Missing => LATER,
+            })
+            .await;
+            self.until(true).await;
+        }
+    }
+
+    /// Returns when the owner allows something new, or no longer.
+    async fn until(&self, allows: bool) {
+        while (self.allowed)().nothing_new.is_none() != allows {
+            tokio::time::sleep(LOOK).await;
+        }
+    }
+
+    async fn once(&self, faults: &mut BTreeMap<(&'static str, bool), String>) -> Went {
+        let words = Arc::clone(&self.words);
+        let says = move |now: String| words.change(|p| p.now = now);
+        let mut missing = Vec::new();
+        let mut chip = look::chip().await;
+        let graphics = async {
+            self.files.fetch_pack(&says).await?;
+            let mib = look::graphics_mib(&self.files).await;
+            mib.map_err(|e| format!("this Mac does not let them use its graphics chip: {e}"))
+        };
+        match graphics.await {
+            Ok(mib) => chip.graphics_mib = mib,
+            Err(why) => {
+                self.say(&chip, &[], &[], &BTreeMap::new(), &[why]).await;
+                return Went::Missing;
+            }
+        }
+        let room = room_mib(chip.memory_mib, chip.graphics_mib);
+        self.place.set_room(room);
+        let mut kept = self.kept(&chip);
+        let fits: Vec<&'static Model> = MODELS.iter().filter(|m| m.memory_mib <= room).collect();
+        let mut busy = false;
+        for model in &fits {
+            if let Err(why) = self.files.fetch_model(model, false, &says).await {
+                missing.push(why);
+                continue;
+            }
+            // Without its other half it runs on the graphics chip alone.
+            let both = match &model.neural {
+                Some(_) => self.files.fetch_model(model, true, &says).await,
+                None => Err(String::new()),
+            };
+            for neural in [false, true] {
+                let done = kept.measured.iter().any(|m| {
+                    // What was measured counts for this one: the list says what the numbers are of.
+                    m.model == model.name && m.neural == neural
+                });
+                if done || (neural && both.is_err()) || faults.contains_key(&(model.name, neural)) {
+                    continue;
+                }
+                says(format!(
+                    "measuring how fast this Mac is with {}",
+                    model.name
+                ));
+                let sample = self.files.pack();
+                match self.place.measure(model, neural, &sample).await {
+                    None => busy = true,
+                    Some(Ok(m)) => {
+                        tracing::info!(measured = ?m, "this Mac has measured a model");
+                        kept.measured.push(m);
+                        if let Err(e) = self.keep(&kept) {
+                            tracing::warn!(error = %e, "what this Mac has measured is not kept");
+                        }
+                    }
+                    Some(Err(why)) => {
+                        tracing::warn!(model = model.name, neural, %why, "a model does not work on this Mac");
+                        faults.insert((model.name, neural), why);
+                    }
+                }
+            }
+            match faster(&kept.measured, model.name) {
+                Some(neural) => {
+                    self.keepers.measured.lock().insert(model.name, neural);
+                }
+                None if !busy => missing.push(no_good(model, &kept.measured, faults)),
+                None => {}
+            }
+            self.say(&chip, &fits, &kept.measured, faults, &missing)
+                .await;
+        }
+        match (busy, missing.is_empty()) {
+            (true, _) => Went::Busy,
+            (_, true) => Went::Ready,
+            (_, false) => Went::Missing,
+        }
+    }
+
+    /// Tells the owner and the service how it is.
+    async fn say(
+        &self,
+        chip: &Chip,
+        fits: &[&'static Model],
+        measured: &[Measured],
+        faults: &BTreeMap<(&'static str, bool), String>,
+        missing: &[String],
+    ) {
+        let ready = self.keepers.measured.lock().clone();
+        self.words.change(|p| {
+            p.ready = ready.len();
+            p.missing = missing.to_vec();
+        });
+        let failed: Vec<(Measured, &str)> = faults
+            .iter()
+            .filter_map(|((name, neural), why)| {
+                let model = fits.iter().find(|m| m.name == *name)?;
+                Some((nothing(model, *neural), why.as_str()))
+            })
+            .collect();
+        let right = measured.iter().map(|m| Said {
+            numbers: m,
+            why: "",
+        });
+        let wrong = failed.iter().map(|(m, why)| Said { numbers: m, why });
+        let report = Report {
+            version: env!("CARGO_PKG_VERSION"),
+            chip,
+            models: ready.keys().copied().collect(),
+            missing,
+            measured: right.chain(wrong).collect(),
+        };
+        let (http, url) = &self.service;
+        let sent = http.post(url).json(&report).send().await;
+        if let Err(e) = sent.and_then(reqwest::Response::error_for_status) {
+            tracing::warn!(error = %e.without_url(), "the service has not heard how fast this Mac is");
+        }
+    }
+
+    fn place_of_kept(&self) -> PathBuf {
+        self.files.folder().join("measured.json")
+    }
+
+    /// What was measured with this version on this system.
+    fn kept(&self, chip: &Chip) -> Kept {
+        let new = Kept {
+            version: env!("CARGO_PKG_VERSION").into(),
+            chip: chip.clone(),
+            measured: Vec::new(),
+        };
+        let old = std::fs::read(self.place_of_kept()).ok();
+        let old = old.and_then(|text| serde_json::from_slice::<Kept>(&text).ok());
+        old.filter(|k| (&k.version, &k.chip) == (&new.version, &new.chip))
+            .unwrap_or(new)
+    }
+
+    fn keep(&self, kept: &Kept) -> io::Result<()> {
+        std::fs::create_dir_all(self.files.folder())?;
+        std::fs::write(self.place_of_kept(), serde_json::to_vec_pretty(kept)?)
+    }
+}
+
+/// Why a model that is here gets no customers, in one sentence for the owner.
+fn no_good(
+    model: &Model,
+    measured: &[Measured],
+    faults: &BTreeMap<(&'static str, bool), String>,
+) -> String {
+    let name = model.name;
+    let heard = measured.iter().find(|m| m.model == name && !right(m));
+    if let (Kind::Transcription, Some(m)) = (model.kind, heard) {
+        return format!(
+            "{name} is not used: of 100 words it writes down {} wrong on this Mac",
+            m.wrong_percent.unwrap_or_default()
+        );
+    }
+    let why = [false, true]
+        .iter()
+        .find_map(|neural| faults.get(&(name, *neural)));
+    let why = why.map_or("it says no reason", String::as_str);
+    format!("{name} does not work on this Mac: {why}")
+}
+
+// ---- all of it together ----
+
+/// Begins to get the models ready and to ask for programs. It ends, with everything that runs here, when `true`
+/// is sent.
+pub(crate) fn spawn(
+    config: &crate::DaemonConfig,
+    http: reqwest::Client,
+    runner: Option<Arc<iogrid_workload_ios::Runner>>,
+    scheduler: iogrid_scheduler::SchedulerHandle,
+    renewal: Arc<crate::renewal::Renewal>,
+    tell: impl Fn(String) + Send + Sync + 'static,
+) -> (
+    tokio::sync::watch::Sender<bool>,
+    tokio::task::JoinHandle<()>,
+) {
+    use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+
+    use iogrid_workload_ai::both::Both;
+    use iogrid_workload_ai::place::Alone;
+    use iogrid_workload_program::{poll::Service, worker::Worker, Place};
+
+    use crate::renewal::Work;
+    use crate::run_programs::{allowed, watch_the_yes};
+
+    let (end, ends) = tokio::sync::watch::channel(false);
+    let config = config.clone();
+    let task = tokio::spawn(async move {
+        // Not that of the service: our releases lie somewhere else, and must not see the credential of this Mac.
+        let plain = reqwest::Client::builder()
+            .user_agent(format!("iogridd/{}", env!("CARGO_PKG_VERSION")))
+            .build()
+            .unwrap_or_default();
+        let files = Files::new(config.state_dir.join("ai"), plain);
+        let iogridd = std::env::current_exe().unwrap_or_else(|_| "iogridd".into());
+        let keepers = Arc::new(Keepers {
+            iogridd,
+            files: files.clone(),
+            measured: Mutex::default(),
+        });
+        let mac: Arc<dyn Mac> = match &runner {
+            Some(runner) => Arc::new(Beside(WholeMac::beside(runner))),
+            None => Arc::new(Alone),
+        };
+        // Without room until it is known how much the graphics chip may use.
+        let ai = Arc::new(AiPlace::new(keepers.clone(), mac, 0));
+        let machines = runner.as_ref().and_then(|runner| {
+            let place = iogrid_workload_ios::TartPlace::beside(runner);
+            let no = |why: &String| tracing::info!(%why, "no programs of customers on this Mac");
+            place.inspect_err(no).ok()
+        });
+        let machines = machines.map(|m| Arc::new(m) as Arc<dyn Place>);
+        let place = Arc::new(Both::new(ai.clone(), machines));
+
+        let yes = Arc::new(AtomicBool::new(true));
+        let allows: Arc<dyn Fn() -> Allowed + Send + Sync> = {
+            let (yes, renewal, internet) = (yes.clone(), renewal.clone(), config.share_connection);
+            Arc::new(move || {
+                let paused = crate::why_paused(&scheduler);
+                allowed(yes.load(Relaxed), paused, &renewal, internet)
+            })
+        };
+        let words = Arc::new(Words::new(tell));
+        let (up, line) = tokio::sync::watch::channel(false);
+        let service = Service::new(http.clone(), &config.coordinator_url, &config.provider_id);
+        let asks = Arc::clone(&allows);
+        let worker = Worker::new(place, service, move || asks(), line);
+        let base = config.coordinator_url.trim_end_matches('/');
+        let ready = GetReady {
+            files,
+            keepers,
+            place: ai,
+            service: (
+                http,
+                format!("{base}/api/v1/providers/{}/ai", config.provider_id),
+            ),
+            words: words.clone(),
+            allowed: allows,
+        };
+        renewal.set_work(Work::Programs, 0, false);
+        let door = worker.door();
+        let line_ends = ends.clone();
+        let line = async {
+            if let Some(authorization) = crate::authorization(&config) {
+                let base = config.coordinator_url.clone();
+                iogrid_line::keep_open(base, authorization, door, up, line_ends).await;
+            }
+        };
+        let work = worker.run(
+            |now| {
+                words.state(now.state);
+                renewal.set_work(Work::Programs, now.running, now.at_rest);
+            },
+            ends,
+        );
+        let watch = watch_the_yes(&config.state_dir, &yes);
+        let beside = async {
+            tokio::join!(line, watch, ready.run());
+        };
+        tokio::select! {
+            () = work => {}
+            () = beside => {}
+        }
+    });
+    (end, task)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn numbers(model: &str, neural: bool, middle_ms: u32, slowest_ms: u32, wrong: u32) -> Measured {
+        Measured {
+            model: model.into(),
+            kind: Kind::Transcription,
+            neural,
+            loaded_ms: 900,
+            middle_ms,
+            slowest_ms,
+            first_ms: middle_ms,
+            work: 20_000,
+            wrong_percent: Some(wrong),
+        }
+    }
+
+    #[test]
+    fn the_faster_way_is_kept_and_a_wrong_one_is_none() {
+        let graphics = numbers("w", false, 500, 900, 0);
+        let other = numbers("x", true, 1, 1, 0);
+        for (neural, want) in [
+            (numbers("w", true, 450, 700, 2), Some(true)),
+            // The middle one is shorter, and somebody waits longer.
+            (numbers("w", true, 400, 1200, 0), Some(false)),
+            (numbers("w", true, 500, 900, 0), Some(false)),
+            // Fast, and not what was said.
+            (numbers("w", true, 20, 30, 80), Some(false)),
+        ] {
+            assert_eq!(
+                faster(&[other.clone(), graphics.clone(), neural], "w"),
+                want
+            );
+        }
+        assert_eq!(faster(&[numbers("w", false, 9, 9, 90)], "w"), None);
+        assert_eq!(faster(&[other], "w"), None);
+    }
+
+    #[test]
+    fn one_plain_sentence_for_each_thing() {
+        let told = Arc::new(Mutex::new(Vec::new()));
+        let hears = Arc::clone(&told);
+        let words = Words::new(move |text| hears.lock().push(text));
+        words.state("ready".into());
+        words.state("ready".into());
+        words.change(|p| p.now = "fetching a model: 3 %".into());
+        words.change(|p| {
+            p.now.clear();
+            p.ready = 2;
+            p.missing = vec!["there is not enough space on the disk".into()];
+        });
+        assert_eq!(
+            *told.lock(),
+            [
+                "ready\nAI models on the graphics chip: none is ready yet",
+                "ready\nAI models on the graphics chip: none is ready yet; fetching a model: 3 %",
+                "ready\nAI models on the graphics chip: 2 are ready\nAI models: there is not enough space on the disk",
+            ]
+        );
+    }
+
+    #[test]
+    fn why_a_model_is_not_used() {
+        let model = iogrid_workload_ai::list::find("whisper-small.en").unwrap();
+        let deaf = [numbers(model.name, false, 9, 9, 90)];
+        let mut faults = BTreeMap::new();
+        assert!(no_good(model, &deaf, &faults).contains("of 100 words it writes down 90 wrong"));
+        faults.insert((model.name, true), "no such device".to_string());
+        assert_eq!(
+            no_good(model, &[], &faults),
+            "whisper-small.en does not work on this Mac: no such device"
+        );
+    }
+
+    /// The names of the fields are those that providers-svc reads.
+    #[test]
+    fn the_report_has_the_words_of_the_service() {
+        let numbers = numbers("w", true, 500, 900, 1);
+        let failed = nothing(iogrid_workload_ai::list::find("piper").unwrap(), false);
+        let report = Report {
+            version: "1.2.3",
+            chip: &Chip {
+                chip: "Apple M1".into(),
+                macos: "15.7".into(),
+                cores: 8,
+                fast_cores: 4,
+                graphics_cores: 8,
+                memory_mib: 8192,
+                graphics_mib: 5461,
+            },
+            models: vec!["w"],
+            missing: &["space".into()],
+            measured: vec![
+                Said {
+                    numbers: &numbers,
+                    why: "",
+                },
+                Said {
+                    numbers: &failed,
+                    why: "no such device",
+                },
+            ],
+        };
+        assert_eq!(
+            serde_json::to_value(&report).unwrap(),
+            serde_json::json!({
+                "version": "1.2.3", "chip": "Apple M1", "macos": "15.7", "cores": 8, "fast_cores": 4,
+                "graphics_cores": 8, "memory_mib": 8192, "graphics_mib": 5461, "models": ["w"], "missing": ["space"],
+                "measured": [
+                    {"model": "w", "kind": "transcription", "neural": true, "loaded_ms": 900, "middle_ms": 500,
+                     "slowest_ms": 900, "first_ms": 500, "work": 20000, "wrong_percent": 1},
+                    {"model": "piper", "kind": "speech", "neural": false, "loaded_ms": 0, "middle_ms": 0,
+                     "slowest_ms": 0, "first_ms": 0, "work": 0, "wrong_percent": null, "why": "no such device"},
+                ],
+            })
+        );
+    }
+
+    /// Another version of iogridd or of macOS measures again.
+    #[test]
+    fn what_was_measured_counts_for_one_version() {
+        let folder = tempfile::tempdir().unwrap();
+        let files = Files::new(folder.path().join("ai"), reqwest::Client::new());
+        let keepers = Arc::new(Keepers {
+            iogridd: "iogridd".into(),
+            files: files.clone(),
+            measured: Mutex::default(),
+        });
+        let mac = Arc::new(iogrid_workload_ai::place::Alone);
+        let ready = GetReady {
+            files,
+            keepers: keepers.clone(),
+            place: Arc::new(AiPlace::new(keepers, mac, 0)),
+            service: (reqwest::Client::new(), String::new()),
+            words: Arc::new(Words::new(|_| {})),
+            allowed: Arc::new(Allowed::default),
+        };
+        let chip = Chip {
+            macos: "15.7".into(),
+            ..Chip::default()
+        };
+        let mut kept = ready.kept(&chip);
+        assert!(kept.measured.is_empty());
+        kept.measured.push(numbers("w", false, 1, 2, 0));
+        ready.keep(&kept).unwrap();
+        assert_eq!(ready.kept(&chip), kept);
+        let newer = Chip {
+            macos: "15.8".into(),
+            ..chip
+        };
+        assert!(ready.kept(&newer).measured.is_empty());
+        std::fs::write(ready.place_of_kept(), "{").unwrap();
+        assert!(ready.kept(&newer).measured.is_empty());
+    }
+}

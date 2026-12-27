@@ -2,7 +2,8 @@
 //!
 //! `programs` in the settings is false until the owner has said yes, and a yes to builds is none to these.
 //! The place that locks a program in is a service of root of its own (`iogridd place-host`); this program
-//! asks it over a socket and keeps no rights. Only Linux has such a place today.
+//! asks it over a socket and keeps no rights. That is Linux; on a Mac the place is a virtual machine, and
+//! ioGrid's own programs for AI run beside it (`crate::run_ai`).
 #![cfg_attr(not(target_os = "linux"), allow(dead_code))]
 
 use std::path::Path;
@@ -23,7 +24,11 @@ const NOT_HERE: &str = "not on this system yet";
 
 /// Whether this computer takes programs: the owner's yes, and a system with a place for them.
 pub fn is_on(config: &DaemonConfig) -> bool {
-    config.programs && cfg!(target_os = "linux")
+    config.programs
+        && cfg!(any(
+            target_os = "linux",
+            all(target_os = "macos", target_arch = "aarch64")
+        ))
 }
 
 /// What the owner reads before anything is known; empty without his yes.
@@ -37,7 +42,12 @@ pub(crate) fn first_words(config: &DaemonConfig) -> String {
 
 /// What the owner allows at this moment. A program can stay for months, so unlike a build it ends when he
 /// pauses his computer, and its copy goes on elsewhere.
-fn allowed(yes: bool, paused: Option<String>, renewal: &Renewal, internet: bool) -> Allowed {
+pub(crate) fn allowed(
+    yes: bool,
+    paused: Option<String>,
+    renewal: &Renewal,
+    internet: bool,
+) -> Allowed {
     let off = (!yes).then(|| "you have switched programs off".to_string());
     Allowed {
         nothing_at_all: off.is_some() || paused.is_some() || renewal.moves(),
@@ -48,7 +58,7 @@ fn allowed(yes: bool, paused: Option<String>, renewal: &Renewal, internet: bool)
 
 /// True until the owner switches programs off. Also when his settings cannot be read, if that is no moment in
 /// which somebody writes them.
-async fn watch_the_yes(state_dir: &Path, yes: &AtomicBool) {
+pub(crate) async fn watch_the_yes(state_dir: &Path, yes: &AtomicBool) {
     let mut unreadable = 0;
     while unreadable < 3 {
         tokio::time::sleep(LOOK).await;
@@ -127,6 +137,7 @@ pub(crate) fn spawn(
     tokio::sync::watch::Sender<bool>,
     tokio::task::JoinHandle<()>,
 ) {
+    use crate::renewal::Work;
     use iogrid_workload_program::{host::SOCKET, poll::Service, socket::Remote, worker::Worker};
     use std::sync::Arc;
     let (end, ends) = tokio::sync::watch::channel(false);
@@ -151,11 +162,11 @@ pub(crate) fn spawn(
         };
         let worker = Worker::new(place, service, allows, line);
         let cards = cards().await.unwrap_or_default();
-        renewal.set_work(0, false);
+        renewal.set_work(Work::Programs, 0, false);
         let work = worker.run(
             move |now| {
                 tell(words(&now.state, &cards));
-                renewal.set_work(now.running, now.at_rest);
+                renewal.set_work(Work::Programs, now.running, now.at_rest);
             },
             ends,
         );

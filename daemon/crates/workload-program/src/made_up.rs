@@ -82,6 +82,7 @@ impl Place for MadeUp {
             card_memory_mib: 0,
             disk_mib: 20_000,
             internet: true,
+            ai: Vec::new(),
         })
     }
 

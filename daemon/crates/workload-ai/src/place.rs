@@ -6,9 +6,10 @@
 //! or a customer's own program has the Mac nothing begins here, and when one comes the call that is worked on
 //! gets its end, then all of this leaves, and the copies go on elsewhere or wait in the queue of the service.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 
@@ -59,7 +60,7 @@ impl Mac for Alone {
 
 /// Starts the programs.
 pub trait Host: Send + Sync + 'static {
-    /// Whether the programs and all files of the model are on this Mac.
+    /// Whether the programs and all files of the model are on this Mac, and it has shown that they work.
     fn has(&self, model: &Model) -> bool;
     /// Starts the program of a model in a new folder `scratch`, where its socket will be. `words` gets what it
     /// says.
@@ -93,13 +94,16 @@ pub struct Keepers {
     pub iogridd: PathBuf,
     /// The files on this Mac.
     pub files: Files,
-    /// The models that are faster with their half for the Neural Engine, as this Mac has measured.
-    pub neural: Mutex<Vec<&'static str>>,
+    /// The models that this Mac has measured: only they are offered. `true`: it is faster with its half for the
+    /// Neural Engine.
+    pub measured: Mutex<BTreeMap<&'static str, bool>>,
 }
 
 impl Host for Keepers {
     fn has(&self, model: &Model) -> bool {
-        self.files.has_pack() && (model.files.is_empty() || self.files.has(model, false))
+        self.measured.lock().contains_key(model.name)
+            && self.files.has_pack()
+            && (model.files.is_empty() || self.files.has(model, false))
     }
 
     fn begin(
@@ -109,7 +113,8 @@ impl Host for Keepers {
         run: &str,
         words: Words,
     ) -> Result<Box<dyn Program>, String> {
-        let faster = || self.neural.lock().contains(&model.name) && self.files.has(model, true);
+        let faster =
+            || self.measured.lock().get(model.name) == Some(&true) && self.files.has(model, true);
         let neural = neural.unwrap_or_else(faster);
         let kept = Kept::start(&self.iogridd, &self.files, model, neural, run, words)?;
         Ok(Box::new(kept))
@@ -143,7 +148,7 @@ pub struct AiPlace {
     pub(crate) host: Arc<dyn Host>,
     mac: Arc<dyn Mac>,
     /// Memory for models, in MiB.
-    room_mib: u32,
+    room_mib: AtomicU32,
     pub(crate) turn: Turn,
     runs: Mutex<HashMap<RunId, Arc<Run>>>,
     stay: Shared,
@@ -171,11 +176,16 @@ impl AiPlace {
         Self {
             host,
             mac,
-            room_mib,
+            room_mib: room_mib.into(),
             turn: Arc::new(Semaphore::new(1)),
             runs: Mutex::default(),
             stay: Arc::default(),
         }
+    }
+
+    /// So much memory may models take from now on. What runs stays.
+    pub fn set_room(&self, room_mib: u32) {
+        self.room_mib.store(room_mib, Relaxed);
     }
 
     /// The models that it could begin with now. A poll names them, and gets no other.
@@ -193,7 +203,7 @@ impl AiPlace {
             return Some(format!("{} runs here already", model.name));
         }
         let taken: u32 = runs.values().map(|r| r.model.memory_mib).sum();
-        if taken + model.memory_mib > self.room_mib {
+        if taken + model.memory_mib > self.room_mib.load(Relaxed) {
             return Some(format!("there is no memory left for {}", model.name));
         }
         (!self.host.has(model)).then(|| format!("the files of {} are not here yet", model.name))
@@ -256,9 +266,10 @@ impl Place for AiPlace {
         "native"
     }
 
-    /// Nothing for customers' own programs: what can run here is what [`AiPlace::could_take`] says.
+    /// Nothing for customers' own programs.
     async fn offer(&self) -> Result<Offer, String> {
-        if self.could_take().is_empty() {
+        let ai: Vec<String> = self.could_take().iter().map(|m| (*m).into()).collect();
+        if ai.is_empty() {
             return Err(TAKEN.into());
         }
         Ok(Offer {
@@ -268,6 +279,7 @@ impl Place for AiPlace {
             card_memory_mib: 0,
             disk_mib: 0,
             internet: false,
+            ai,
         })
     }
 

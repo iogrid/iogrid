@@ -390,3 +390,27 @@ async fn lines_wait_for_their_end_but_not_long() {
         [LONG_LINE]
     );
 }
+
+/// What the numbers of an order for one of our own models say does not matter, and its name does.
+#[test]
+fn our_own_models_go_by_their_name() {
+    let order = |image: &str| -> Order {
+        serde_json::from_value(order(
+            "a",
+            image,
+            json!({"processor": "arm64", "cpus": 4, "arguments": []}),
+        ))
+        .unwrap()
+    };
+    let mut offer = nothing();
+    offer.ai = vec!["piper".into()];
+    assert!(fits(&order("iogrid.org/ai/piper"), &offer));
+    for no in [
+        "iogrid.org/ai/pip",
+        "iogrid.org/ai/",
+        "iogrid.org/ai/piper/x",
+        "piper",
+    ] {
+        assert!(!fits(&order(no), &offer), "{no}");
+    }
+}

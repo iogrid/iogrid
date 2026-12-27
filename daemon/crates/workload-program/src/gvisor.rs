@@ -855,6 +855,7 @@ impl Place for Gvisor {
             disk_mib: self.space_mib().map_err(trouble)?,
             // Not before it is shown on a real computer that a program reaches neither it nor its home.
             internet: false,
+            ai: Vec::new(),
         })
     }
 

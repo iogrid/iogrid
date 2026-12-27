@@ -21,7 +21,7 @@ pub mod poll;
 pub mod socket;
 pub mod worker;
 
-pub use order::{End, Failure, Hidden, Offer, Order, Processor, Report, RunId, Stage};
+pub use order::{End, Failure, Hidden, Offer, Order, Processor, Report, RunId, Stage, OWN_AI};
 pub use place::{Exit, Log, OpenDoor, Place, PortOf, Stream, Trouble};
 
 use async_trait::async_trait;

@@ -11,7 +11,8 @@
 //!    sandbox `native.sb`, looks at its memory, and ends it when iogridd is gone.
 //! 3. [`place::AiPlace`] gives the calls to the programs, one at a time on this Mac, and leaves when a build
 //!    or a phone needs it.
-//! 4. [`look`] and [`measure`] say what this Mac is and how fast it is, so that nobody has to log in to it.
+//! 4. [`both::Both`] is that place and the one for customers' own programs together, for a Mac that has both.
+//! 5. [`look`] and [`measure`] say what this Mac is and how fast it is, so that nobody has to log in to it.
 //!
 //! [`Place`]: iogrid_workload_program::Place
 
@@ -19,6 +20,7 @@
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
 
+pub mod both;
 pub mod files;
 mod front;
 pub mod keeper;

@@ -388,7 +388,11 @@ async fn a_mac_takes_what_fits_and_what_it_has() {
     assert!(!set.place.could_take().contains(&"piper"));
     let why = set.place.prepare(&order("piper", 2)).await;
     assert!(matches!(why, Err(Trouble::Here(w)) if w.contains("not here yet")));
-    assert_eq!(set.place.offer().await.unwrap().cpus, 0);
+    set.place.set_room(1000);
+    assert!(set.place.could_take().is_empty());
+    set.place.set_room(4000);
+    let offer = set.place.offer().await.unwrap();
+    assert!(offer.cpus == 0 && offer.ai == set.place.could_take());
 
     let busy = super::tests::set(4000);
     busy.taken.store(true, SeqCst);

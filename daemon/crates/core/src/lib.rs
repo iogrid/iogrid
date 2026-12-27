@@ -29,6 +29,9 @@ mod log_file;
 pub mod pair;
 pub mod program;
 pub mod renewal;
+#[cfg(unix)]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+mod run_ai;
 pub mod run_programs;
 pub mod status;
 pub mod tunnel;
@@ -51,6 +54,8 @@ pub use iogrid_ui_bridge::{
     AuditEvent, BridgeState, DaemonStateView, EarningsView, PairHandler, PairRequest, PairResponse,
 };
 pub use workloads::WorkloadRouter;
+
+use renewal::Work;
 
 pub mod pair_handler;
 
@@ -990,10 +995,23 @@ impl Supervisor {
                 // GET (which traverses the edge, like the VPN binder) and
                 // runs them. Only spawned on a host that can actually build
                 // iOS (advertises the type); this branch has a provider id.
-                if let Some(runner) = self.ios.take() {
+                let runner = self.ios.take().map(Arc::new);
+                #[cfg(target_os = "macos")]
+                if run_programs::is_on(&self.config) {
+                    let view = self.bridge.view.clone();
+                    self.programs = Some(run_ai::spawn(
+                        &self.config,
+                        coordinator_http(&self.config),
+                        runner.clone(),
+                        self.scheduler.clone(),
+                        self.renewal.clone(),
+                        move |words| view.lock().programs = words,
+                    ));
+                }
+                if let Some(runner) = runner {
                     let (tx, rx) = tokio::sync::watch::channel(false);
                     let (view, renewal) = (self.bridge.view.clone(), self.renewal.clone());
-                    renewal.set_work(0, false);
+                    renewal.set_work(Work::Builds, 0, false);
                     let task = iogrid_workload_ios::build_poller::spawn_build_poller(
                         iogrid_workload_ios::build_poller::BuildPollerConfig {
                             provider_id: self.config.provider_id.clone(),
@@ -1003,7 +1021,7 @@ impl Supervisor {
                         runner,
                         move |now| {
                             view.lock().ios_builds = now.state;
-                            renewal.set_work(now.customers, now.at_rest);
+                            renewal.set_work(Work::Builds, now.customers, now.at_rest);
                         },
                         rx,
                     );
@@ -1244,16 +1262,21 @@ fn provider_token(cfg: &DaemonConfig) -> Option<String> {
     }
 }
 
+/// The header with the credential of this host.
+pub(crate) fn authorization(cfg: &DaemonConfig) -> Option<reqwest::header::HeaderValue> {
+    let token = provider_token(cfg)?;
+    let mut value = reqwest::header::HeaderValue::from_str(&format!("Bearer {token}")).ok()?;
+    value.set_sensitive(true);
+    Some(value)
+}
+
 /// HTTP client for the coordinator. It sends the provider credential with
 /// every request, so it must not be used for any other server.
 pub(crate) fn coordinator_http(cfg: &DaemonConfig) -> reqwest::Client {
-    use reqwest::header::{HeaderMap, HeaderValue, AUTHORIZATION};
+    use reqwest::header::{HeaderMap, AUTHORIZATION};
     let mut headers = HeaderMap::new();
-    if let Some(token) = provider_token(cfg) {
-        if let Ok(mut value) = HeaderValue::from_str(&format!("Bearer {token}")) {
-            value.set_sensitive(true);
-            headers.insert(AUTHORIZATION, value);
-        }
+    if let Some(value) = authorization(cfg) {
+        headers.insert(AUTHORIZATION, value);
     }
     let mut client = reqwest::Client::builder()
         .user_agent(format!("iogridd/{}", env!("CARGO_PKG_VERSION")))

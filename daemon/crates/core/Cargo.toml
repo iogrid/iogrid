@@ -74,6 +74,7 @@ iogrid-scheduler = { workspace = true }
 iogrid-ui-bridge = { workspace = true }
 iogrid-workload-ai = { workspace = true }
 iogrid-workload-ios = { workspace = true }
+iogrid-line = { workspace = true }
 iogrid-workload-program = { workspace = true }
 clap = { version = "4", features = ["derive", "env"] }
 futures = { workspace = true }

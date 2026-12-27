@@ -6,6 +6,8 @@
 use std::path::Path;
 use std::time::Duration;
 
+use iogrid_workload_program::OWN_AI;
+
 /// A file of our releases.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct File {
@@ -110,7 +112,7 @@ impl Model {
 
     /// How an order names it.
     pub fn image(&self) -> String {
-        format!("{IMAGE}{}", self.name)
+        format!("{OWN_AI}{}", self.name)
     }
 
     /// The command, with the folders of this Mac in it. The half for the Neural Engine always listens to 30
@@ -128,8 +130,6 @@ impl Model {
     }
 }
 
-/// How the name of an image begins that is none: a model of this list. No registry has this name.
-pub const IMAGE: &str = "iogrid.org/ai/";
 /// The port and the path for ready of every order for a model, as the images have them.
 pub const PORT: u16 = 8080;
 /// See [`PORT`].
@@ -139,7 +139,7 @@ pub const SOCKET: &str = "ai.sock";
 
 /// The model of an order, by the name of its image.
 pub fn of_image(image: &str) -> Option<&'static Model> {
-    find(image.strip_prefix(IMAGE)?)
+    find(image.strip_prefix(OWN_AI)?)
 }
 
 /// The model with this name.

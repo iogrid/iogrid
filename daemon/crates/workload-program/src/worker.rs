@@ -350,10 +350,14 @@ fn nothing() -> Offer {
         card_memory_mib: 0,
         disk_mib: 0,
         internet: false,
+        ai: Vec::new(),
     }
 }
 
 fn fits(order: &Order, offer: &Offer) -> bool {
+    if let Some(model) = order.own_ai() {
+        return offer.ai.iter().any(|m| m == model);
+    }
     order.processor == offer.processor
         && (1..=offer.cpus).contains(&order.cpus)
         && (1..=offer.memory_mib).contains(&order.memory_mib)
