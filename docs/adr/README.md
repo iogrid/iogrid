@@ -27,3 +27,4 @@
 - [0012 — A Mac gets new versions from us, and we choose how firmly](./0012-a-mac-gets-new-versions-from-us.md)
 - [0014 — A customer's own program runs on somebody's computer](./0014-programs-on-somebodys-computer.md)
 - [0015 — The line: a computer connects outwards, and requests come back over it](./0015-the-line.md)
+- [0017 — The VPN on the direct way: WireGuard straight to one's own computer](./0017-the-vpn-on-the-direct-way.md)
