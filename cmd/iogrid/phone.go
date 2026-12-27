@@ -650,6 +650,12 @@ func (p *phoneTool) open(ctx context.Context, who string, idle, most time.Durati
 		return tooLong(whole, ctx, most, err)
 	}
 	defer l.close()
+	if look == "" && l.can("picture") {
+		// A question is a touch, and to come is none: the time that the next line names begins now.
+		if _, err := l.still(whole); err != nil {
+			return err
+		}
+	}
 	fmt.Fprintf(p.out, "%s is open. It pauses itself after %s without a command, and \"iogrid phone pause %s\" does it at once\n", quote(phone.Name), short(idle), phone.ID)
 	if look == "" {
 		return nil

@@ -48,7 +48,7 @@ The two numbers are the middle of each thing, from 0 to 1. So there are three wa
 | | |
 |---|---|
 | `tap PHONE --text "Sign in"` | the thing with this text. When it is there twice, or not at all, nothing is tapped and the tool says so |
-| `tap PHONE --n 4` | number 4 of the last look |
+| `tap PHONE --n 4` | number 4 of the list that you have seen last. When it is not there any more, or nobody can say which one it is now, nothing is tapped |
 | `tap PHONE 0.5 0.8` | a place. Larger numbers are points of the last picture: `tap PHONE 281 800` |
 
 After each touch the tool waits until the screen is quiet, so no `sleep` is needed.
@@ -77,13 +77,16 @@ could not do its part · 130 cancelled. With each comes one sentence that says w
 ## Good to know
 
 - **It pauses by itself** when no command has come for 10 minutes, and loses nothing. `--idle` sets 1 minute to 2 hours.
+  That stays so when a person looks at it on the website; the time begins again when that page is closed.
   Pause it yourself when you are done: until then each minute is charged, at the [price of every phone](./show-an-app-in-the-browser.md#a-phone-of-your-own-without-a-link).
 - **Two phones of a workspace can be open** at the same time, those of people included.
 - **An app for Android** is an `.apk` for `arm64-v8a`. **One for the iPhone** is the `.app` of a build for the simulator in a `.zip`;
   iPhones are there for the workspaces that have been given them.
 - **An iPhone gives only its picture.** `--text` and `--n` do not work there: look at the picture and tap at its points.
-- **A key never reaches a phone that a person made** on the website. An owner or admin of the workspace sees the phones of the key
+- **A key never reaches a phone that a person made** on the website, not as a build or a demo either. An owner or admin of the workspace sees the phones of the key
   there and can open them, also to watch or to help: whoever comes last has the phone, and the other one is told.
+- **A password can come out as text.** What is in a password field is left out of the texts. But when an app shows a password in clear, the
+  phone cannot always tell, and in the picture it stands anyway.
 - **Use test accounts only.** The Mac under the phone belongs to a member of ioGrid. We have checked it, but its owner could look into an open phone.
 
 ## What to tell your agent

@@ -97,8 +97,8 @@ A link can hold a secret. It stands in no log and no error, neither of the relay
 - `{"t":"state","state":"away"}`: the same, and it has taken two minutes. That is no limit, only another word: this may take a while. Whoever
   opens the page then gets it at once.
 
-From the visitor to the relay itself: `{"t":"stay"}`, he is still here and the time without a touch begins again, and
-`{"t":"end"}`: he wants it to end. It is over with the state `ended`, and that comes when the device or `build-gateway` has heard it. Until then the page
+From the visitor to the relay itself: `{"t":"stay"}`, he is still here and the time without a touch begins again (as it does when the page of a phone that
+answers `still`, its owner's, is closed), and `{"t":"end"}`: he wants it to end. It is over with the state `ended`, and that comes when the device or `build-gateway` has heard it. Until then the page
 says that it is not over yet, and sends `end` again in each new connection: another pod may have the demo by then. The device cannot send any of these, and never gets one.
 
 ## A line that breaks
@@ -314,7 +314,7 @@ looks at the number.
 |---|---|
 | `quiet` | `false`: it was still moving after 2.5 s |
 | `picture`, `width`, `height` | only with a picture: upright as somebody sees it, at most 1000 points on its longer side |
-| `texts` | only when they were asked for, and `[]` when there are none. Of each: `text`, one line of up to 300 characters; `kind`: `text`, `button`, `field`, `checkbox`, `switch`, `choice` or `image`; the middle `x`, `y` and the size `w`, `h` as parts of the picture. When they are so: `press` it can be pressed, `focus` it has the cursor, `on` true or false for what can be on, `disabled`, `secret` a field for a password, **whose content is never there**, `hint` what an empty field asks for, `name` the app's own name of a thing without any text |
+| `texts` | only when they were asked for, and `[]` when there are none. Of each: `text`, one line of up to 300 characters; `kind`: `text`, `button`, `field`, `checkbox`, `switch`, `choice` or `image`; the middle `x`, `y` and the size `w`, `h` as parts of the picture. When they are so: `press` it can be pressed, `focus` it has the cursor, `on` true or false for what can be on, `disabled`, `secret` a field for a password, **whose content is never there** (an app that shows it in clear and gives the field another keyboard for that says no more that it is one: then it is a text), `hint` what an empty field asks for, `name` the app's own name of a thing without any text |
 | `cut` | `true`: there are more texts than these 400 |
 | `failed` | what was asked for and could not be had: `picture`, `texts` |
 

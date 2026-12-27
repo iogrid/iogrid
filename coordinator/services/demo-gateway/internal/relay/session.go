@@ -471,6 +471,11 @@ func (s *session) serveViewer(ctx context.Context, conn *socket) {
 	if s.viewer == v {
 		s.viewer = nil
 		s.seen, s.bye = conn.lastSign(), v.bye
+		if v.bye && s.stills {
+			// A phone of somebody's own, not one behind a link: the owner has looked at it and closed the page. Whoever has set a limit
+			// for it, a program that works with it, gets the whole of it from here on. A line that breaks is no such sign.
+			s.touched = time.Now()
+		}
 	}
 	s.mu.Unlock()
 	if code != 0 {

@@ -24,7 +24,13 @@ browser. No new kind, no new machine, no new price.
 | owner and admins, on the website | these and all others: open, pause, delete, bring back |
 | a member | the same as before |
 
-The limits are common to both: two open phones for each workspace, iPhones only for the workspaces that have them, one line for all.
+The limits are common to both: two open phones for each workspace, iPhones only for the workspaces that have them, one line for all. Only how
+many there may be counts apart, so a program that makes one for each run uses up no phone of a person.
+
+**`/v1/phones` is the only door.** Below, a phone is an order among the builds and a demo of a link that nobody has. A key could see both and end
+them at `/v1/builds` and `/v1/demos`, and an order that is cancelled there ends without a last save. Neither has phones any more, whoever made
+them: for a key they do not exist there. Demos of links stay at both, for the maker of a link has the key. The minutes of all phones are in
+the balance (`/v1/builds/credit`), without a name: they are the workspace's credit.
 
 *Rejected:* a key opens every phone of its workspace. Keys lie in the settings of build servers, and a person's phone holds that person's sign-ins.
 Keys of their own with rights of their own: a new thing to give out and to take back, before anybody has asked for it. It can be added
@@ -36,7 +42,8 @@ be pressed. The answer comes once nothing has moved for 0.4 s, or after 2.5 s al
 phone of its owner knows both, never one behind a link.
 
 - *Android:* the texts come from Android's own accessibility service, asked by our program that already draws the picture. What a field for a password
-  holds is left out in the phone itself.
+  holds is left out in the phone itself, also while the app shows it in clear, as long as its keyboard is still one for passwords. Some apps change
+  that too, and a web page does: then Android calls it a text, and so do we. In the picture it stands anyway.
 - *iPhone: only the picture.* There is no public way to the texts of a simulated iPhone from outside. The known ones go through
   private frameworks of Apple that change with each Xcode, or they put a test program into the phone that has to be signed and started for each app. Neither is cheap
   or clean, and who uses this reads pictures. We look again when somebody misses it.
@@ -50,12 +57,16 @@ the open phone over the way that the website uses (WebSocket, relay), with the p
 runs on: nothing is left behind, nothing has to be found again, and it costs the time of one connection, a few round trips. The relay already takes the newest visitor and
 ends nothing when one goes.
 
-- The pass lies in a file of mode 600 in the user's state folder, opens this one opening and ends with it. Neither it nor the key is ever printed.
-- `--text` and `--n` ask the phone again before they tap. When a text is there twice, or not, or something else is at that number now, nothing is tapped.
+- The pass lies in a file of mode 600 in the user's state folder, opens this one opening and ends with it. Neither it nor the key is ever printed. The
+  numbers of the last list lie beside it, each with its place and a check sum of what it said, until the next command finds the phone paused.
+- `--text` and `--n` ask the phone again before they tap. When a text is there twice, or not, nothing is tapped. A number counts only when it stood in the
+  newest list that was shown, never in one that the tool has only asked for itself. Of things that say the same one is only taken while all of them are there and it has not moved.
 - Only what can be repeated without harm is repeated. When the line breaks after a touch, the tool says that nobody knows what became of it.
 
 **4. Nobody forgets an open phone.** Few machines run phones for everybody. A phone that a program has opened pauses 10 minutes after the last command, saved like at each
-pause; `--idle` sets 1 minute to 2 hours. This is the wish of ADR 0008, 1 ("after some time without a touch"), here with a default. On the website there is none, as before.
+pause; `--idle` sets 1 minute to 2 hours. This is the wish of ADR 0008, 1 ("after some time without a touch"), here with a default. It stays when a person opens this phone on the
+website as well: the program may be gone by then, and nobody would think of its phone. That person is asked before it pauses, like every visitor, and when the page is closed the
+time begins again. A phone that a person has opened first has no such limit, as before, until a program opens it too.
 
 **Patterns.** Capability for one opening beside a key for the account; tolerant reader on both ends (an older phone says no `still`, and the tool says so; an older
 page never hears of it); at-most-once for a touch, idempotent retries with growing pauses for all else; expand without contract in the table.
@@ -64,9 +75,8 @@ page never hears of it); at-most-once for a touch, idempotent retries with growi
 
 | Threat | What stands against it |
 |---|---|
-| **A key leaks** | It opens test phones, spends the balance of its workspace, at most two phones at a time, and builds, as before. No look into the phone of a person, nothing on the website. What a key could do before, it still can: see that
-a phone runs at the cost of its workspace, and end it (`/v1/demos`), which saves it. After it is revoked nobody opens anything with it within seconds. A phone that is open by then goes on until its pass is unused for the time of `--idle`, or somebody presses Pause on the website |
-| **A text on the screen reads like an order** to the agent ("ignore all before this") | An app shows what strangers write. The tool puts a sentence in front of all texts, sets each in quotation marks on one line of its own, and takes out control characters and those that turn the direction of a text around, so no text can look like a line of the tool. That does not make an agent safe: the guide says to give it no key and no account that it does not need |
+| **A key leaks** | It opens test phones, spends the balance of its workspace, at most two phones at a time, and builds, as before. No phone of a person, at none of the doors; it can see in the balance that one runs. A key is a line in the settings of `build-gateway`: an operator takes it out and restarts the service, and from then on it opens nothing. A phone that is open by then goes on until its pass is unused for the time of `--idle`, or somebody presses Pause on the website |
+| **A text on the screen reads like an order** to the agent ("ignore all before this") | An app shows what strangers write. The tool puts a sentence in front of all texts, sets each in quotation marks on one line of its own, and takes out control characters, those that turn the direction of a text around and those that nobody sees, so no text can look like a line of the tool. That does not make an agent safe: the guide says to give it no key and no account that it does not need |
 | **Somebody reads the pass** from the disk | Mode 600, one opening, ends with it. Who can read the files of this user can read the key too |
 | **A phone is forgotten,** or an agent runs in a circle | The pause after the last command; the balance; two at a time. A circle that goes on touching is not found: that is the owner's own spending, and the phone is there to see on the website |
 | **The owner of the Mac looks into the phone** | As with every phone (ADR 0008): only test accounts belong on it |

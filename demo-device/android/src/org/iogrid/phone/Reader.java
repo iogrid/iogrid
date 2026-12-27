@@ -4,6 +4,7 @@ import android.annotation.SuppressLint;
 import android.app.UiAutomation;
 import android.graphics.Rect;
 import android.os.Looper;
+import android.text.InputType;
 import android.view.accessibility.AccessibilityNodeInfo;
 
 import org.json.JSONArray;
@@ -75,10 +76,10 @@ final class Reader {
         if (!node.isVisibleToUser() || !box.intersect(glass)) {
             return true;
         }
+        boolean secret = node.isPassword() || forPassword(node.getInputType());
         StringBuilder is = new StringBuilder();
         is.append(node.isClickable() || node.isLongClickable() ? "p" : "").append(node.isEditable() ? "e" : "").append(node.isCheckable() ? "c" : "");
-        is.append(node.isChecked() ? "o" : "").append(node.isFocused() ? "f" : "").append(node.isPassword() ? "s" : "").append(node.isEnabled() ? "" : "d");
-        boolean secret = node.isPassword();
+        is.append(node.isChecked() ? "o" : "").append(node.isFocused() ? "f" : "").append(secret ? "s" : "").append(node.isEnabled() ? "" : "d");
         JSONObject one = new JSONObject().put("p", in).put("c", text(node.getClassName())).put("i", is.toString());
         one.put("b", new JSONArray().put(box.left).put(box.top).put(box.right).put(box.bottom));
         put(one, "t", secret || node.isShowingHintText() ? null : node.getText());
@@ -93,6 +94,14 @@ final class Reader {
             whole = child == null || add(all, child, here, deep + 1, glass);
         }
         return whole;
+    }
+
+    /** Many apps have an eye beside the field that shows what is in it. Then it is a password no more for Android, but its keyboard is still one for that. */
+    private static boolean forPassword(int type) {
+        int is = type & (InputType.TYPE_MASK_CLASS | InputType.TYPE_MASK_VARIATION);
+        return is == (InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD)
+                || is == (InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD)
+                || is == (InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD);
     }
 
     private static void put(JSONObject one, String name, CharSequence text) throws JSONException {

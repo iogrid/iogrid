@@ -104,8 +104,10 @@ type Opening struct {
 	Also func(tx pgx.Tx, demo string) (dataURL string, err error)
 	// Now: do not wait for the machine before, which may still save. Also has to see to it that this counts no more.
 	Now bool
-	// IdleSeconds is how long it may stand untouched, 0 for ever. It counts for a phone that is open already, too.
+	// IdleSeconds is how long it may stand untouched, 0 for ever. It counts for a phone that is open already, too, unless KeepIdle: then
+	// what was said for this opening goes on.
 	IdleSeconds int
+	KeepIdle    bool
 }
 
 // StartOwned opens the phone of an owned link. A phone that is open already stays as it is: then the answer is that demo,
@@ -122,8 +124,13 @@ func (s *Service) StartOwned(ctx context.Context, link string, o Opening) (d *St
 SELECT id, viewer_key_sha256 FROM build_gateway_demos WHERE link_id = $1 AND status <> 'ended' FOR UPDATE`, link).Scan(&id, &viewer)
 		if err == nil {
 			d = &Started{ID: id, ViewerKey: o.Key(id)}
-			if err := idleFor(ctx, tx, link, o.IdleSeconds); err != nil || bytes.Equal(viewer, hashOf(d.ViewerKey)) {
-				return err
+			if !o.KeepIdle {
+				if err := idleFor(ctx, tx, link, o.IdleSeconds); err != nil {
+					return err
+				}
+			}
+			if bytes.Equal(viewer, hashOf(d.ViewerKey)) {
+				return nil
 			}
 			// The setting that the keys are made from is another one now.
 			_, err = tx.Exec(ctx, `UPDATE build_gateway_demos SET viewer_key_sha256 = $2 WHERE id = $1`, id, hashOf(d.ViewerKey))

@@ -701,7 +701,7 @@ func (s *Service) Open(ctx context.Context, workspaceID, id string, c Choice) (d
 	case p.State != Running && p.Platform == builds.PlatformIOS && !s.iphones[workspaceID]:
 		return nil, false, ErrIPhone
 	}
-	d, fresh, err = s.demos.StartOwned(ctx, p.link, demos.Opening{Phone: id, Key: s.viewerKey, Person: c.User, Now: c.Now, IdleSeconds: c.IdleSeconds, Also: func(tx pgx.Tx, demo string) (string, error) {
+	d, fresh, err = s.demos.StartOwned(ctx, p.link, demos.Opening{Phone: id, Key: s.viewerKey, Person: c.User, Now: c.Now, IdleSeconds: c.IdleSeconds, KeepIdle: p.WithKey && !s.ofKeys, Also: func(tx pgx.Tx, demo string) (string, error) {
 		return s.begin(ctx, tx, id, demo, c)
 	}})
 	if fresh {
@@ -767,11 +767,12 @@ UPDATE build_gateway_phones SET deleted_at = NULL WHERE id = $1 AND workspace_id
 }
 
 // many refuses one more phone. Whoever deletes one has room for another at once: a deleted one does not count, but there is
-// an end to them too.
+// an end to them too. The phones of programs and those of people count apart: a program that makes one for each run and deletes it uses up
+// nobody else's.
 func (s *Service) many(ctx context.Context, tx pgx.Tx, workspaceID string) error {
 	var there, all int
 	if err := tx.QueryRow(ctx, `
-SELECT count(*) FILTER (WHERE deleted_at IS NULL), count(*) FROM build_gateway_phones WHERE workspace_id = $1`, workspaceID).Scan(&there, &all); err != nil {
+SELECT count(*) FILTER (WHERE deleted_at IS NULL), count(*) FROM build_gateway_phones WHERE workspace_id = $1 AND with_key = $2`, workspaceID, s.ofKeys).Scan(&there, &all); err != nil {
 		return err
 	}
 	if there > mostPhones || all > 5*mostPhones {

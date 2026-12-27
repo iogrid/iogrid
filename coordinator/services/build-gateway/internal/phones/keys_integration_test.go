@@ -5,6 +5,7 @@ package phones
 import (
 	"encoding/json"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -17,6 +18,7 @@ import (
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/builds"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/credit"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/demos"
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/server"
 )
 
 // program is one that shows a key of a workspace.
@@ -34,6 +36,8 @@ func (e *env) programs() (keyring *auth.StaticValidator, first, second, foreign 
 	keyring.Add("iog_second", auth.Identity{WorkspaceID: ours, UserID: "colleague", KeyName: "settings:second"})
 	keyring.Add("iog_foreign", auth.Identity{WorkspaceID: theirs, UserID: "stranger", KeyName: "settings:foreign"})
 	r := chi.NewRouter()
+	server.New(server.Deps{Service: e.builds, Validator: keyring, Logger: slog.New(slog.DiscardHandler)})(r)
+	demos.HTTP{Service: e.demos(), Validator: keyring}.Mount(r)
 	HTTP{Service: e.pod(), Token: "the token of gateway-bff", Keys: keyring, Base: "https://builds.example"}.Mount(r)
 	web := httptest.NewServer(r)
 	e.t.Cleanup(web.Close)
@@ -53,7 +57,7 @@ func (p program) call(method, path, body string) reply {
 	}
 	defer func() { _ = res.Body.Close() }()
 	got, err := io.ReadAll(res.Body)
-	if res.Header.Get("Cache-Control") != "no-store" {
+	if strings.HasPrefix(path, "/v1/phones") && res.Header.Get("Cache-Control") != "no-store" {
 		p.e.t.Errorf("%s %s may be stored on the way", method, path)
 	}
 	return reply{res.StatusCode, string(got), res.Header, err}
@@ -194,12 +198,12 @@ func TestKeys_AForgottenPhonePauses(t *testing.T) {
 		t.Errorf("the pod hears %d seconds", a.IdleSeconds)
 	}
 
-	// Then a person opens it on the website.
+	// Then a person looks at it on the website. The program may be gone by then, and nobody would think of its phone.
 	if _, fresh, err := e.pod().Open(bg, ours, p.ID, Choice{User: "owner"}); err != nil || fresh {
 		t.Errorf("fresh %v, %v", fresh, err)
 	}
-	if is := idle(); is != nil {
-		t.Errorf("a person has a limit of %d s", *is)
+	if is := idle(); is == nil || *is != 1800 {
+		t.Errorf("after a look on the website it stands untouched for %v", is)
 	}
 	first.call("POST", "/v1/phones/"+p.ID+"/pause", "").must(t, "pause", 204, "")
 	if now := e.get(p); now.State == Running {
@@ -213,6 +217,63 @@ func TestKeys_AForgottenPhonePauses(t *testing.T) {
 	if back, err := e.pod().BringBack(bg, ours, p.ID); err != nil || !back.WithKey {
 		t.Errorf("a person brings it back: %+v, %v", back, err)
 	}
+}
+
+// The doors from before know nothing of whose phone it is: a phone runs there as an order among the builds, and as a demo. The phone of a
+// person is not there for a key, and nothing that a key says there reaches it. A demo of a link is there as always, for its maker has the key.
+func TestKeys_NoPhoneAtTheOlderDoors(t *testing.T) {
+	e := newEnv(t)
+	_, first, _, _ := e.programs()
+	persons, err := e.pod().Make(bg, ours, NewPhone{Platform: builds.PlatformAndroid, Name: "With my sign-ins", User: "maker"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := e.opened(persons, e.serve(e.pod()), Choice{User: "maker"})
+	m.save(1, "the first minutes").must(t, "save", 200, "")
+	e.sql(`UPDATE build_gateway_demos SET status = 'running', picture_at = now(), device_at = now() WHERE id = $1`, m.demo.ID)
+	built := e.built(builds.PlatformAndroid, ours)
+
+	for _, path := range []string{"/v1/builds", "/v1/builds?status=running", "/v1/demos"} {
+		if list := first.call("GET", path, "").must(t, path, 200, ""); strings.Contains(list.body, m.order) || strings.Contains(list.body, m.demo.ID) {
+			t.Errorf("GET %s has the phone of a person: %s", path, list.body)
+		}
+	}
+	if list := first.call("GET", "/v1/builds?limit=1", ""); !strings.Contains(list.body, built) {
+		t.Errorf("the newest build is not the only one: %s", list.body)
+	}
+	for _, c := range []struct{ method, path string }{
+		{"GET", "/v1/builds/" + m.order}, {"GET", "/v1/builds/" + m.order + "/logs"}, {"DELETE", "/v1/builds/" + m.order},
+		{"DELETE", "/v1/builds/" + m.order + "/lease"}, {"GET", "/v1/builds/" + m.order + "/artifacts/app.apk"}, {"PUT", "/v1/builds/" + m.order + "/source"},
+		{"DELETE", "/v1/demos/" + m.demo.ID},
+	} {
+		if is := first.call(c.method, c.path, ""); is.status != 404 {
+			t.Errorf("%s %s: %d %s", c.method, c.path, is.status, is.body)
+		}
+	}
+	first.call("GET", "/v1/builds/"+built, "").must(t, "a build", 200, "")
+	if err := e.demos().Round(bg); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := e.builds.Get(bg, ours, m.order); err != nil || b.Status != builds.StatusRunning {
+		t.Errorf("the machine of the phone: %+v, %v", b, err)
+	}
+	if now := e.get(persons); now.State != Running {
+		t.Errorf("the phone: %+v", now)
+	}
+	// His minutes are in the balance all the same: they are the workspace's credit.
+	if b := first.call("GET", "/v1/builds/credit", "").must(t, "the balance", 200, ""); !strings.Contains(b.body, `"phone":true`) {
+		t.Errorf("the balance: %s", b.body)
+	}
+}
+
+// A program that makes a phone for each run and deletes it uses up no phone of a person.
+func TestKeys_CountApart(t *testing.T) {
+	e := newEnv(t)
+	_, first, _, _ := e.programs()
+	e.sql(`INSERT INTO build_gateway_phones (id, workspace_id, name, app, platform, build_id, link_id, stays, with_key, deleted_at)
+SELECT lpad(n::text, 32, '0'), $1, 'run ' || n, '', 'android', '', 'none' || n, TRUE, TRUE, now() FROM generate_series(1, $2) n`, ours, 5*mostPhones)
+	first.call("POST", "/v1/phones", `{"platform":"android"}`).must(t, "one more of a program", 409, ErrMany.Code)
+	e.bare(builds.PlatformAndroid)
 }
 
 // Programs and people of a workspace share its limits and its credit.

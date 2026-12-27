@@ -123,3 +123,39 @@ func TestStill_IsATouch(t *testing.T) {
 	}
 	e.endsWith(control.Idle)
 }
+
+// The owner looks at the phone of a program on the website and goes: the program gets its whole time from there on. A visitor of a link gets
+// none by going, and neither does a line that breaks.
+func TestIdle_BeginsWhenTheOwnerHasGone(t *testing.T) {
+	for _, c := range []struct {
+		name, hello string
+		closes      bool
+		stays       bool
+	}{
+		{"the owner closes the page", helloStill, true, true},
+		{"the line of the owner breaks", helloStill, false, false},
+		{"a visitor of a link closes the page", hello, true, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			e := newEnv(t)
+			e.gate.answer.IdleSeconds = 40
+			p := e.pod()
+			v, d := e.running(p, p)
+			d.send(c.hello)
+			v.send(`{"t":"key","key":"enter"}`)
+			e.eventually("his last touch", d.has(`"enter"`))
+			last := time.Now()
+			time.Sleep(25 * second)
+			if c.closes {
+				_ = v.conn.Close(websocket.StatusGoingAway, "")
+			} else {
+				_ = v.conn.CloseNow()
+			}
+			e.endsWith(control.Idle)
+			if after := time.Since(last); (after > 60*second) != c.stays {
+				t.Errorf("it ended %.0f s after his last touch", after.Seconds()/second.Seconds())
+			}
+		})
+	}
+}

@@ -393,26 +393,31 @@ func books(t *testing.T, w *world) {
 			t.Errorf("workspace %s: %d charged for storage, on %d days of a phone", id, storage, days)
 		}
 	}
-	rows, err := w.billing.db.Query(ctx, `SELECT build_id, charged_minutes FROM credit_hold WHERE workspace_id = $1`, workspace)
+	rows, err := w.billing.db.Query(ctx, `SELECT build_id, charged_minutes, phone_id <> '' FROM credit_hold WHERE workspace_id = $1`, workspace)
 	if err != nil {
 		t.Fatal(err)
 	}
-	charged := map[string]int{}
+	charged, phones := map[string]int{}, map[string]bool{}
 	for rows.Next() {
 		var id string
 		var minutes int
-		if err := rows.Scan(&id, &minutes); err != nil {
+		var phone bool
+		if err := rows.Scan(&id, &minutes, &phone); err != nil {
 			t.Fatal(err)
 		}
-		charged[id] = minutes
+		charged[id], phones[id] = minutes, phone
 	}
 	if err := rows.Err(); err != nil {
 		t.Fatal(err)
 	}
 	for id, minutes := range charged {
 		// build-gateway writes it down after the ledger.
+		see := w.build
+		if phones[id] {
+			see = w.opening
+		}
 		eventually(t, "the charge of "+id+" in the customer's view", func() bool {
-			c := w.build(t, id).Credit
+			c := see(t, id).Credit
 			return !c.Open && c.ChargedMinutes == minutes
 		})
 	}
