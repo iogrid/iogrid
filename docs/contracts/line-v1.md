@@ -70,7 +70,7 @@ Whatever comes counts as a sign of life. After **6 s with nothing** an end close
 `<run>` has 32 hex digits. The computer cuts off what is in front of the program's own path and passes the rest on as HTTP/1.1.
 
 - **Headers.** Ours are the customer's, without his ioGrid key, without the headers that end at each hop (RFC 9110, 7.6.1) and without what our edge has put in. `Host` is `localhost`.
-- **The headers of an answer** have at most 48 KB, counted as HTTP/2 does (name, value and 32 bytes for each). With more, the computer answers this one request with `502` and `Iogrid-Line: program`. Our end takes 64 KB; far more than that would end the whole line, with the requests of all others on it.
+- **The headers of an answer** have at most 48 KB, counted as HTTP/2 does (name, value and 32 bytes for each), and the name and the value of each one at most 16 KB: HTTP/2 packs rare letters into up to 28 bits, and our end takes no text that is longer than 64 KB when packed. With more, the computer answers this one request with `502` and `Iogrid-Line: program`. Our end takes 64 KB; far more than that would end the whole line, with the requests of all others on it.
 - **Bodies** flow both ways as they come. HTTP/2 slows the sender down when the other end does not read.
 - **At most 16** requests at once for each run, 128 on a line.
 - `404` with the header `Iogrid-Line: no-run`: this run is not here, or takes no requests now. We answer `503`. The customer's program cannot send this header: the computer takes it out of its answers.
