@@ -114,7 +114,7 @@ services:
     image:
       repository: billing-svc
       tag: latest
-    allowFrom: [gateway-bff, build-gateway, proxy-gateway, vpn-svc]
+    allowFrom: [gateway-bff, build-gateway, program-gateway, proxy-gateway, vpn-svc]
     allowTo: [postgres, nats, identity-svc, providers-svc, smtp, internet, kubernetes-api]
     showsItselfTo: [identity-svc]
   telemetry-svc:
@@ -183,14 +183,17 @@ services:
       tag: latest
     command: ["/usr/local/bin/program-gateway"]
     allowFrom: [ingress]
-    allowTo: [postgres, providers-svc]
+    allowTo: [postgres, providers-svc, billing-svc]
+    showsItselfTo: [billing-svc]
     replicaCount: 0
     terminationGracePeriodSeconds: 45
     env:
-      # Set this to the Service of providers-svc in this release. DATABASE_URL, IOGRID_SERVICE_TOKEN and
-      # the keys BUILD_GATEWAY_STATIC_* are those of build-gateway.
+      # Set these two to the Services in this release. DATABASE_URL, IOGRID_SERVICE_TOKEN and the keys
+      # BUILD_GATEWAY_STATIC_* are those of build-gateway.
       - name: PROVIDERS_SVC_URL
         value: http://iogrid-providers-svc:8080
+      - name: BILLING_SVC_URL
+        value: http://iogrid-billing-svc:8080
   # payout-svc is not here: this chart gives each service a Service and more than one pod at a
   # time, and that one may have neither (infra/k8s/base/payout-svc, docs/adr/0009-providers-earn.md).
 

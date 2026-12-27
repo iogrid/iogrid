@@ -63,6 +63,7 @@ func mountCredit(r chi.Router, d *CreditDeps, callers *workload.Receiver) {
 		builds.Post("/v1/credit/holds/{buildID}/close", d.closeHold)
 		builds.Post("/v1/credit/storage", d.storage)
 		builds.Get("/v1/credit/accounts/{workspaceID}", d.account)
+		d.mountAI(r.With(callers.From(workload.ProgramGateway)))
 
 		operators := r.With(callers.From(workload.GatewayBFF))
 		operators.Post("/v1/credit/holds/{buildID}/refund", d.refund)
@@ -214,6 +215,7 @@ var statusOf = map[string]int{
 	ledger.SendOpen:           http.StatusConflict,
 	ledger.TokensTooNew:       http.StatusConflict,
 	ledger.UnknownBuild:       http.StatusNotFound,
+	ledger.UnknownCall:        http.StatusNotFound,
 	ledger.UnknownAlarm:       http.StatusNotFound,
 	ledger.TooManyTopUps:      http.StatusConflict,
 	ledger.AmountNotSold:      http.StatusBadRequest,
