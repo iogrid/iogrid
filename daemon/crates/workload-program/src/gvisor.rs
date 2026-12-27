@@ -110,6 +110,8 @@ pub struct Settings {
     pub patience: Duration,
     /// How many files can still be made on a disk, and how many it can have.
     pub files: fn(&Path) -> io::Result<(u64, u64)>,
+    /// How many processors the computer has.
+    pub cpus: fn() -> usize,
 }
 
 impl Settings {
@@ -134,6 +136,7 @@ impl Settings {
             keep_free_mib: 10 * 1024,
             patience: PATIENCE,
             files: files_of,
+            cpus: || std::thread::available_parallelism().map_or(1, usize::from),
         }
     }
 }
@@ -471,8 +474,7 @@ impl Gvisor {
     /// What is left beside these runs. A quarter of the processors and of the memory stays with the owner.
     fn left(&self, runs: &[Arc<Run>]) -> Result<Left, String> {
         let sum = |of: fn(&Run) -> u32| runs.iter().map(|r| i64::from(of(r))).sum::<i64>();
-        let cpus = std::thread::available_parallelism().map_or(1, usize::from);
-        let cpus = i64::try_from(cpus).unwrap_or(i64::MAX);
+        let cpus = i64::try_from((self.settings.cpus)()).unwrap_or(i64::MAX);
         let cpus = cpus - (cpus / 4).max(1).min(cpus - 1);
 
         let text = fs::read_to_string(self.settings.proc.join("meminfo"));

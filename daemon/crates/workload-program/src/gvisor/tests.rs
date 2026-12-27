@@ -186,6 +186,7 @@ impl Computer {
             keep_free_mib: 0,
             patience: PATIENCE,
             files: files_beside,
+            cpus: || 16,
         };
         Self {
             _containerd: UnixListener::bind(&settings.containerd).unwrap(),
@@ -344,7 +345,7 @@ async fn a_program_from_its_image_to_the_last_trace() {
     // A quarter of 16 GB stays with the owner, and 12 GB are free, of which 1 GB stays free.
     assert_eq!(first.memory_mib, 11264);
     assert!(
-        first.cpus >= 1 && first.card_memory_mib == 0 && !first.internet,
+        first.cpus == 12 && first.card_memory_mib == 0 && !first.internet,
         "{first:?}"
     );
 

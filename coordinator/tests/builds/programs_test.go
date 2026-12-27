@@ -148,7 +148,8 @@ func (w *world) programsBy(t *testing.T, key, method, path, body string, want in
 	return p
 }
 
-// readySince says that a run was ready so long ago, and has answered since then if it has a port.
+// readySince says that a run was ready so long ago, and has answered since then if it has a port. The first hold of one
+// that stays comes soon after its first answer, and only then it can be long ago.
 func (w *world) readySince(t *testing.T, run string, ago time.Duration) {
 	t.Helper()
 	if _, err := w.workloads.db.Exec(t.Context(), `UPDATE workloads SET started_at = now() - $2::interval WHERE labels->>'build_id' = $1`, run, ago); err != nil {
@@ -157,7 +158,7 @@ func (w *world) readySince(t *testing.T, run string, ago time.Duration) {
 	eventually(t, "a moment in which nobody looks at the run", func() bool {
 		tag, err := w.gateway.db.Exec(context.Background(), `UPDATE program_runs r SET ready_at = now() - $2::interval, poked = true,
 			       answers_from = CASE WHEN p.port > 0 THEN now() - $2::interval END
-			  FROM programs p WHERE r.id = $1 AND p.id = r.program_id AND r.ready_at IS NOT NULL AND r.busy_until IS NULL
+			  FROM programs p WHERE r.id = $1 AND p.id = r.program_id AND r.ready_at IS NOT NULL AND r.busy_until IS NULL AND r.hold <> ''
 			   AND (p.port = 0 OR r.answers_from IS NOT NULL)`, run, ago)
 		if err != nil {
 			t.Fatal(err)
@@ -296,9 +297,16 @@ func programNobodyCanRun(t *testing.T, w *world) {
 	}
 }
 
-// costs waits for the charge of a run, and compares it with what it has to be.
+// costs waits for the charge of a run, and compares it with what it has to be. A run that stays asks for its hold
+// when it has answered. One that is stopped at that moment gets it at its end.
 func (w *world) costs(t *testing.T, run string, by *computer, minutes int) {
 	t.Helper()
+	eventually(t, "the hold of a run", func() (held bool) {
+		if err := w.billing.db.QueryRow(t.Context(), `SELECT EXISTS (SELECT FROM credit_hold WHERE build_id = $1)`, run).Scan(&held); err != nil {
+			t.Fatal(err)
+		}
+		return held
+	})
 	var c charge
 	eventually(t, "the charge of a run", func() bool { c = w.charge(t, run); return c.closed })
 	amount := int64(minutes) * programMinute
