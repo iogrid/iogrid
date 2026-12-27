@@ -54,7 +54,7 @@ pub async fn host(folder: &Path, model: &str, neural: bool, run: &str) -> Result
     }
     let scratch = files.scratch(run);
     let command = in_sandbox(
-        &model.command(&files.pack(), &own, &scratch),
+        &model.command(&files.pack(), &own, &scratch, neural),
         |name| match name {
             "PACK" => files.pack(),
             "MODEL" => own.clone(),

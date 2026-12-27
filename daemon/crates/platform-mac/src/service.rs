@@ -50,7 +50,7 @@ const FILES: [&str; 10] = [
 const FOLDERS: [&str; 2] = ["run", "ios-builds"];
 /// What else the service has in its state folder. That is also the home of its account, and
 /// the last two are what macOS puts there. `installer/install.sh` has all these names too.
-const OF_THE_SERVICE: [&str; 9] = [
+const OF_THE_SERVICE: [&str; 10] = [
     "connect.json",
     "iogridd.log",
     "update-wanted",
@@ -58,6 +58,8 @@ const OF_THE_SERVICE: [&str; 9] = [
     "ios-image",
     "tart",
     "tart-incoming",
+    // Our own programs for AI and their models (the crate workload-ai).
+    "ai",
     "Library",
     ".CFUserTextEncoding",
 ];

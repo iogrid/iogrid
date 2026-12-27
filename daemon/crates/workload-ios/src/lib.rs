@@ -83,7 +83,7 @@ use measured::Measured;
 use native::Native;
 use place::Place;
 use platform::{Platform, IPHONE_MIB, PHONE_MIB};
-pub use program::TartPlace;
+pub use program::{TartPlace, Whole, WholeMac};
 pub use statement::{key_in_use, public_key, KEY_FILE};
 use statement::{Failed, Made};
 use tart::{Limits, NotReady, Offer, Size, Tart, FEWEST_CPUS};

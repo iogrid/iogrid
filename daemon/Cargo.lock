@@ -1150,6 +1150,7 @@ dependencies = [
  "iogrid-scheduler",
  "iogrid-transport",
  "iogrid-ui-bridge",
+ "iogrid-workload-ai",
  "iogrid-workload-ios",
  "parking_lot",
  "rcgen",

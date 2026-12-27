@@ -126,6 +126,8 @@ pub(crate) struct Room {
     memory: Arc<Semaphore>,
     /// All of the memory, in MiB.
     most: u32,
+    /// All of the places.
+    count: u32,
 }
 
 /// A place, and the memory for one machine in it. Both are free again when it is dropped.
@@ -138,6 +140,7 @@ impl Room {
             places: Arc::new(Semaphore::new(places)),
             memory: Arc::new(Semaphore::new(most as usize)),
             most,
+            count: u32::try_from(places).unwrap_or(u32::MAX),
         }
     }
 
@@ -156,6 +159,19 @@ impl Room {
         let place = Arc::clone(&self.places).try_acquire_owned().ok()?;
         let memory = Arc::clone(&self.memory).try_acquire_many_owned(self.part(mib));
         Some([place, memory.ok()?])
+    }
+
+    /// Everything that there is, or nothing.
+    pub(crate) fn try_all(&self) -> Option<InRoom> {
+        let places = Arc::clone(&self.places).try_acquire_many_owned(self.count);
+        let memory = Arc::clone(&self.memory).try_acquire_many_owned(self.most);
+        Some([places.ok()?, memory.ok()?])
+    }
+
+    /// Whether [`Room::try_all`] would give it now.
+    pub(crate) fn is_empty(&self) -> bool {
+        let (places, memory) = self.free();
+        places >= self.count as usize && memory >= u64::from(self.most)
     }
 
     /// Wait for both.

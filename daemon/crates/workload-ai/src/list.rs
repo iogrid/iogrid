@@ -112,8 +112,9 @@ impl Model {
         format!("{IMAGE}{}", self.name)
     }
 
-    /// The command, with the folders of this Mac in it.
-    pub fn command(&self, pack: &Path, model: &Path, scratch: &Path) -> Vec<String> {
+    /// The command, with the folders of this Mac in it. The half for the Neural Engine always listens to 30
+    /// seconds, and whisper.cpp would write past the end of its memory if it were told less: no `-fit` with it.
+    pub fn command(&self, pack: &Path, model: &Path, scratch: &Path, neural: bool) -> Vec<String> {
         let folder = |p: &Path| p.to_string_lossy().into_owned();
         let (pack, model, scratch) = (folder(pack), folder(model), folder(scratch));
         let fill = |a: &&str| {
@@ -121,7 +122,8 @@ impl Model {
                 .replace("{model}", &model)
                 .replace("{scratch}", &scratch)
         };
-        self.command.iter().map(fill).collect()
+        let fits = |a: &&&str| !(neural && **a == "-fit");
+        self.command.iter().filter(fits).map(fill).collect()
     }
 }
 
@@ -170,16 +172,32 @@ pub static MODELS: &[Model] = &[
             "{scratch}",
             "-ffmpeg",
             "{pack}/bin/ffmpeg",
+            "-fit",
+            "-warm",
+            "{pack}/sample.wav",
             "--",
             "{pack}/bin/whisper-server",
             "--model",
             "{model}/ggml-small.en.bin",
             "--host",
             "{socket}",
+            "--language",
+            "en",
             "--beam-size",
             "5",
             "--best-of",
             "5",
+            "--no-fallback",
+            // Only the parts in which somebody speaks, and with a wide margin.
+            "--vad",
+            "--vad-model",
+            "{pack}/bin/silero.bin",
+            "--vad-min-silence-duration-ms",
+            "500",
+            "--vad-min-speech-duration-ms",
+            "0",
+            "--vad-speech-pad-ms",
+            "400",
         ],
         speaks: true,
         memory_mib: 1200,
@@ -236,6 +254,8 @@ pub static MODELS: &[Model] = &[
             "{scratch}",
             "-ffmpeg",
             "{pack}/bin/ffmpeg",
+            "-warm",
+            "{pack}/sample.wav",
             "--",
             "{pack}/bin/whisper-server",
             "--model",
@@ -348,7 +368,9 @@ mod tests {
                 assert!(names.insert(f.name), "{} is there twice", f.name);
             }
             let (pack, model, scratch) = ("/p".as_ref(), "/m".as_ref(), "/s".as_ref());
-            let command = m.command(pack, model, scratch);
+            let command = m.command(pack, model, scratch, false);
+            let neural = m.command(pack, model, scratch, true);
+            assert!(!neural.contains(&"-fit".to_string()));
             assert!(command[0].starts_with("/p/"), "{command:?}");
             // `{socket}` is for ai-sound.
             let gaps = command

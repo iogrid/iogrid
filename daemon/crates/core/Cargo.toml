@@ -72,6 +72,7 @@ iogrid-anti-abuse = { workspace = true }
 iogrid-platform-mac = { workspace = true }
 iogrid-scheduler = { workspace = true }
 iogrid-ui-bridge = { workspace = true }
+iogrid-workload-ai = { workspace = true }
 iogrid-workload-ios = { workspace = true }
 clap = { version = "4", features = ["derive", "env"] }
 futures = { workspace = true }

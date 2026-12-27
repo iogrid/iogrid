@@ -230,6 +230,24 @@ enum Cmd {
     #[cfg(unix)]
     #[command(hide = true)]
     ToolsHost,
+    /// What iogridd starts for each of its own programs for AI on a Mac: it locks the program in and ends it
+    /// when iogridd is gone, see docs/adr/0019.
+    #[cfg(unix)]
+    #[command(hide = true)]
+    AiHost {
+        /// The folder with the programs and the models.
+        #[arg(long)]
+        folder: PathBuf,
+        /// A model of the list in iogridd.
+        #[arg(long)]
+        model: String,
+        /// With its half for the Neural Engine.
+        #[arg(long)]
+        neural: bool,
+        /// The run, which has a folder of its own.
+        #[arg(long)]
+        run: String,
+    },
     /// What launchd starts as root to get a new version of iogridd, see docs/adr/0012.
     #[cfg(unix)]
     #[command(hide = true)]
@@ -283,6 +301,18 @@ fn main() -> Result<()> {
     if matches!(cli.command, Some(Cmd::ToolsHost)) {
         iogrid_workload_ios::tools_host();
         return Ok(());
+    }
+    #[cfg(unix)]
+    if let Some(Cmd::AiHost {
+        folder,
+        model,
+        neural,
+        run,
+    }) = &cli.command
+    {
+        let host = iogrid_workload_ai::keeper::host(folder, model, *neural, run);
+        let code = runtime()?.block_on(host).map_err(anyhow::Error::msg)?;
+        std::process::exit(code);
     }
     #[cfg(unix)]
     if matches!(cli.command, Some(Cmd::UpdateHost)) {
@@ -361,7 +391,9 @@ async fn dispatch(cli: Cli) -> Result<()> {
             None => run_stop().await,
         },
         #[cfg(unix)]
-        Some(Cmd::VmHost | Cmd::ToolsHost | Cmd::UpdateHost) => unreachable!("main does it"),
+        Some(Cmd::VmHost | Cmd::ToolsHost | Cmd::UpdateHost | Cmd::AiHost { .. }) => {
+            unreachable!("main does it")
+        }
         Some(Cmd::Installer) => unreachable!("main does it"),
         Some(Cmd::Connect { print }) => run_connect(&state_dir, print).await,
         Some(Cmd::Uninstall) => run_uninstall(cli.state_dir).await,

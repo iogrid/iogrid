@@ -290,7 +290,7 @@ impl Programs {
             }
             program.leaves = true;
             ask(&program.asked, Ask::GiveWay);
-            (places, memory) = (places + 1, memory + program.memory_mib);
+            (places, memory) = (places + 1, memory.saturating_add(program.memory_mib));
         }
     }
 
@@ -302,6 +302,55 @@ impl Programs {
     /// Space that they may still fill.
     fn disk_mib(&self) -> u32 {
         lock(&self.0).iter().map(|p| p.disk_mib).sum()
+    }
+}
+
+// ---- all of this Mac ----
+
+/// This Mac for something that is no virtual machine: ioGrid's own programs for AI, which run natively
+/// (docs/adr/0019). They have all of it or nothing, and like the programs of customers they go when a build,
+/// a phone or the making of an image needs it.
+#[derive(Clone)]
+pub struct WholeMac(Arc<Runner>);
+
+/// It, as long as this value is there.
+pub struct Whole {
+    asked: Asked,
+    _listed: Listed,
+    _room: InRoom,
+}
+
+impl WholeMac {
+    /// Beside the builds and phones of this runner.
+    pub fn beside(runner: &Arc<Runner>) -> Self {
+        Self(Arc::clone(runner))
+    }
+
+    /// Whether [`WholeMac::enter`] would give it now.
+    pub fn is_free(&self) -> bool {
+        self.0.why_none().is_none() && self.0.tart.images.job().is_none() && self.0.room.is_empty()
+    }
+
+    /// Takes it, or gives `None` while something else has a part of it.
+    pub fn enter(&self) -> Option<Whole> {
+        if !self.is_free() {
+            return None;
+        }
+        let room = self.0.room.try_all()?;
+        let asked = Asked::new(None);
+        let programs = &self.0.tart.images.programs;
+        Some(Whole {
+            _listed: programs.enter(&asked, u64::MAX, 0),
+            asked,
+            _room: room,
+        })
+    }
+}
+
+impl Whole {
+    /// Returns when something that comes first waits for it.
+    pub async fn leaves(&self) {
+        let _ = self.asked.subscribe().wait_for(Option::is_some).await;
     }
 }
 

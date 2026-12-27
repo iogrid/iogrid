@@ -77,6 +77,10 @@ whisper() {
     quietly whisper cmake --build "$WORK/b-whisper" --target whisper-server -j "$JOBS"
     cp "$WORK/b-whisper/bin/whisper-server" "$PACK/bin/"
     cp "$WORK/whisper.cpp/LICENSE" "$PACK/licences/whisper.cpp.txt"
+    # Tells where somebody speaks (MIT).
+    fetch https://huggingface.co/ggml-org/whisper-vad/resolve/main/ggml-silero-v5.1.2.bin \
+        29940d98d42b91fbd05ce489f3ecf7c72f0a42f027e4875919a28fb4c04ea2cf silero.bin
+    cp "$WORK/silero.bin" "$PACK/bin/silero.bin"
 }
 
 llama() {
