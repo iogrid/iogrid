@@ -265,6 +265,35 @@ func programs(t *testing.T, w *world) {
 	}
 }
 
+// programNobodyCanRun: each computer hands it back in the words of the ioGrid program. After three of them it is
+// over, and has cost nothing.
+func programNobodyCanRun(t *testing.T, w *world) {
+	before := w.balance(t, w.apiKey)
+	p := w.programs(t, "POST", "", `{"image":"`+someImage+`","stays":true}`, 201)
+	for i := range 3 {
+		c := &computer{w.mac(t, 1), fmt.Sprintf("192.0.2.%d", 11+i)}
+		run := c.gets(t)
+		if run.ProgramID != p.ID {
+			t.Fatalf("computer %d got %+v", i, run)
+		}
+		c.reports(t, run, `{"status":"running","stage":"fetching"}`)
+		c.reports(t, run, `{"status":"failed","exit_code":-1,"failure":"owner","retry":true}`)
+		if got := c.polls(t, takesPrograms); len(got) != 0 {
+			t.Fatalf("the computer that has handed it back got %+v", got)
+		}
+	}
+	eventually(t, "the end", func() bool {
+		p = w.programs(t, "GET", "/"+p.ID, "", 200)
+		return p.State == "failed"
+	})
+	if p.Reason != "3 computers have tried it. Its computer gave it back." || p.Charged != "0" || p.Copies[0].Runs != 3 {
+		t.Errorf("the customer reads %+v", p)
+	}
+	if now := w.balance(t, w.apiKey); now != before {
+		t.Errorf("the balance was %+v and is %+v", before, now)
+	}
+}
+
 // costs waits for the charge of a run, and compares it with what it has to be.
 func (w *world) costs(t *testing.T, run string, by *computer, minutes int) {
 	t.Helper()

@@ -37,7 +37,7 @@ ALTER TABLE program_runs
     ADD COLUMN IF NOT EXISTS charged          BIGINT  NOT NULL DEFAULT 0, -- once its hold is closed
     ADD COLUMN IF NOT EXISTS refused          TEXT    NOT NULL DEFAULT '', -- why billing-svc gives no more
     ADD COLUMN IF NOT EXISTS unanswered_since TIMESTAMPTZ,             -- by billing-svc
-    ADD COLUMN IF NOT EXISTS retry            BOOLEAN NOT NULL DEFAULT false, -- its computer could not, another one may
+    ADD COLUMN IF NOT EXISTS retry            BOOLEAN NOT NULL DEFAULT false, -- its computer could not, or did not go on with it
     ADD COLUMN IF NOT EXISTS settled          BOOLEAN NOT NULL DEFAULT false, -- over, and its hold is closed
     ADD COLUMN IF NOT EXISTS next_at          TIMESTAMPTZ NOT NULL DEFAULT now(), -- when somebody looks at it again
     ADD COLUMN IF NOT EXISTS poked            BOOLEAN NOT NULL DEFAULT false, -- something has changed: look at once
@@ -70,6 +70,8 @@ type program struct {
 	Price                            int64
 	Ours                             bool
 	LastsUntil                       *time.Time
+	// WasReady: a copy of it was ready on some computer, so it can be done. Only one fills it in.
+	WasReady bool
 }
 
 const programColumns = `p.id, p.workspace_id, p.user_id, p.key_name, p.spec, p.state, p.reason, p.created_at, p.stop_at, p.ended_at,
@@ -142,8 +144,10 @@ UPDATE program_runs SET busy_until = $2, poked = false WHERE id IN (
 func (s *Service) one(ctx context.Context, runID string) (*program, *run, error) {
 	var p program
 	var r run
-	err := s.pool.QueryRow(ctx, `SELECT `+programColumns+`, `+runColumns+` FROM program_runs r JOIN programs p ON p.id = r.program_id WHERE r.id = $1`,
-		runID).Scan(append(p.columns(), r.columns()...)...)
+	err := s.pool.QueryRow(ctx, `
+SELECT `+programColumns+`, `+runColumns+`, EXISTS (SELECT FROM program_runs w WHERE w.program_id = p.id AND w.ready_at IS NOT NULL)
+  FROM program_runs r JOIN programs p ON p.id = r.program_id WHERE r.id = $1`,
+		runID).Scan(append(append(p.columns(), r.columns()...), &p.WasReady)...)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil, ErrNotFound
 	}

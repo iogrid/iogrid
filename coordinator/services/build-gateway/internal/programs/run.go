@@ -45,9 +45,14 @@ const (
 	ownerWait = 10 * time.Minute
 	// alarmAfter is how long after its end a run may stay without its charge until a person has to look.
 	alarmAfter = time.Hour
-	// computers is how many may try before a program has failed: they could not start it, or one that ends
-	// lost them in the middle.
+	// computers is how many different ones may try before a copy has failed: they could not run it, or one that
+	// ends lost them in the middle. A run that was ready for as long as worked has shown that it can be done, and
+	// what was before it counts no more. workloads-svc judges computers by the same time.
 	computers = 3
+	worked    = 10 * time.Minute
+	// tries is how many runs a copy has in all without that. Computers go away or are taken back, which says little
+	// about the program, and there may be a single one that could run it.
+	tries = 10
 	// warnAhead is how long before the end of his GRID a customer reads of it.
 	warnAhead = 24 * time.Hour
 	// atOnce is how many runs one pod looks at beside each other.
@@ -167,7 +172,7 @@ func (s *Service) live(ctx context.Context, p *program, r *run, now time.Time) (
 	if r.State != Ready || p.Ours {
 		return nil, nil
 	}
-	over, err := s.charge(ctx, p, r, now)
+	over, err := s.charge(ctx, p, r, st.LastSeen, now)
 	if over {
 		return nil, errors.Join(err, s.stop(ctx, p, r, now))
 	}
@@ -216,6 +221,9 @@ var couldNot = map[string]string{
 	"start":  "It could not be started.",
 	"ready":  "It was not ready in time.",
 	"memory": "It needed more memory than it had ordered.",
+	"gone":   "Its computer went away.",
+	// The owner wants it for himself, or it has a fault. It does not say which.
+	"owner": "Its computer gave it back.",
 }
 
 // whyStopped says why there is no credit, by the word of billing-svc.
@@ -235,36 +243,49 @@ func whyStopped(refused string) string {
 	return "The GRID for it are no longer reserved. Order it again."
 }
 
-// end is the end of a run as the queue tells it.
+// end is the end of a run as the queue tells it, which has it from the computer. The program is over if its
+// customer has stopped it, if there is no credit, if it was to end and has, or if it could not begin because of
+// itself. Everything else sends the copy to another computer. So no computer ends one that stays: once it was
+// ready somewhere, what a computer says of its end is no reason to give it up. tried has the limits.
 func (s *Service) end(p *program, r *run, st workloadclient.ProgramState, now time.Time) *run {
 	at := cmp.Or(st.FinishedAt, now).Truncate(time.Microsecond)
 	if r.ReadyAt != nil && at.Before(*r.ReadyAt) {
 		at = *r.ReadyAt
 	}
 	r.EndedAt, r.NextAt = &at, now
-	code := int(st.ExitCode)
+	ready := r.ReadyAt != nil
+	goesOn := p.Order.Stays && (ready || p.WasReady)
+	byItself := st.Status == "succeeded" || st.Status == "failed" && st.Failure == "program"
+	if byItself {
+		code := int(st.ExitCode)
+		r.ExitCode = &code
+	}
 	switch {
-	case st.Status == "succeeded", st.Status == "failed" && st.Failure == "program":
-		r.State, r.ExitCode = Ended, &code
+	case byItself && (!goesOn || p.StopAt != nil || r.Refused != ""):
+		r.State = Ended
+		return nil
 	case p.StopAt != nil:
 		r.State, r.Reason = Stopped, "You stopped it."
-	case r.Refused != "", st.Status == "cancelled":
-		r.State, r.Reason = Stopped, cmp.Or(whyStopped(r.Refused), "It was stopped.")
-	case st.Status == "timed_out":
+		return nil
+	case r.Refused != "":
+		r.State, r.Reason = Stopped, whyStopped(r.Refused)
+		return nil
+	case st.Status == "timed_out" && ready && !p.Order.Stays:
 		r.State, r.Reason = Stopped, "Its time was up."
-	case st.Status == "failed" && (st.Failure == "gone" || st.Failure == "owner"):
-		r.State, r.Reason = Gone, "Its computer went away."
-		if st.Failure == "owner" {
-			r.Reason = "The owner of its computer took it back."
-		}
-		return s.after(p, r, now)
-	case st.Status == "failed" && st.Retry && r.ReadyAt == nil:
-		r.State, r.Reason, r.Retry = Gone, cmp.Or(couldNot[st.Failure], couldNot["start"]), true
-		return s.after(p, r, now)
+		return nil
+	case byItself:
+		r.Reason = fmt.Sprintf("It ended by itself with the exit code %d.", *r.ExitCode)
+	case st.Status == "cancelled", st.Status == "timed_out":
+		r.Reason = "Its computer stopped it."
 	default:
-		r.State, r.Reason = Failed, cmp.Or(couldNot[st.Failure], sentence(st.Note), couldNot["start"])
+		r.Reason = cmp.Or(couldNot[st.Failure], sentence(st.Note), couldNot["start"])
+		if !goesOn && !st.Retry && st.Failure != "gone" && st.Failure != "owner" {
+			r.State = Failed
+			return nil
+		}
 	}
-	return nil
+	r.State, r.Retry = Gone, st.Failure != "gone" && (st.Failure != "owner" || !ready)
+	return s.after(p, r, now)
 }
 
 // after is the next run of the copy of r.
@@ -309,24 +330,26 @@ func (s *Service) hand(ctx context.Context, p *program, r *run, now time.Time) (
 	return nil, nil
 }
 
-// tried says why a copy gets no further computer: "" while it does. One that stays may lose as many as it
-// likes, for each of them has worked.
+// tried says why a copy gets no further computer: "" while it does. One that stays may have as many as it likes,
+// as long as it works for a while on one of them now and then.
 func (s *Service) tried(ctx context.Context, p *program, r *run) (string, error) {
-	var could, lost int
+	var could, all, begun int
 	var why string
 	if err := s.pool.QueryRow(ctx, `
-WITH had AS (SELECT * FROM program_runs WHERE program_id = $1 AND copy = $2 AND id <> $3)
-SELECT count(*) FILTER (WHERE retry AND created_at > coalesce((SELECT max(created_at) FROM had WHERE ready_at IS NOT NULL), '-infinity')),
-       count(*) FILTER (WHERE ready_at IS NOT NULL),
-       coalesce((array_agg(reason ORDER BY created_at DESC) FILTER (WHERE retry))[1], '')
-  FROM had`, p.ID, r.Copy, r.ID).Scan(&could, &lost, &why); err != nil {
+WITH had AS (SELECT * FROM program_runs WHERE program_id = $1 AND copy = $2 AND id <> $3),
+     since AS (SELECT * FROM had WHERE created_at > coalesce((SELECT max(created_at) FROM had WHERE ended_at - ready_at >= $4::interval), '-infinity'))
+SELECT (SELECT count(DISTINCT provider_id) FROM since WHERE retry), (SELECT count(*) FROM since),
+       (SELECT count(*) FROM had WHERE ready_at IS NOT NULL),
+       coalesce((SELECT reason FROM had ORDER BY created_at DESC LIMIT 1), '')`, p.ID, r.Copy, r.ID, worked).Scan(&could, &all, &begun, &why); err != nil {
 		return "", fmt.Errorf("programs: the computers of a copy: %w", err)
 	}
 	switch {
 	case could >= computers:
 		return fmt.Sprintf("%d computers have tried it. %s", could, why), nil
-	case !p.Order.Stays && lost >= computers:
-		return fmt.Sprintf("%d computers went away while it ran.", lost), nil
+	case all >= tries:
+		return fmt.Sprintf("It was tried %d times. %s", all, why), nil
+	case !p.Order.Stays && begun >= computers:
+		return fmt.Sprintf("It was begun %d times and never got to its end. %s", begun, why), nil
 	}
 	return "", nil
 }
@@ -447,8 +470,9 @@ func (r *run) onOwnComputer(p *program) bool {
 	return r.OwnerID != "" && strings.EqualFold(r.OwnerID, p.UserID)
 }
 
-// charge keeps the hold of a run that is ready ahead of its time. over: it must end now.
-func (s *Service) charge(ctx context.Context, p *program, r *run, now time.Time) (over bool, err error) {
+// charge keeps the hold of a run that is ready ahead of its time. over: it must end now. seen is the last sign of
+// life of its computer. Nothing after it is charged: if there is no other, the run has ended there.
+func (s *Service) charge(ctx context.Context, p *program, r *run, seen, now time.Time) (over bool, err error) {
 	if r.Hold == holdClosed {
 		return false, nil // on his own computer, which costs nothing
 	}
@@ -462,14 +486,16 @@ func (s *Service) charge(ctx context.Context, p *program, r *run, now time.Time)
 	if !p.Order.Stays {
 		return false, nil // all of its time is held
 	}
-	ran := now.Sub(*r.ReadyAt)
+	if seen.IsZero() || seen.After(now) {
+		seen = now
+	}
 	paid := r.ReadyAt.Add(time.Duration(r.ReservedMinutes) * time.Minute)
 	if paid.Sub(now) > renewAhead {
 		r.NextAt = earlier(r.NextAt, paid.Add(-renewAhead))
 		return false, nil
 	}
 	ask, cancel := context.WithTimeout(ctx, billingWait)
-	h, refused, err := s.slice(ask, p, r, startedMinutes(ran)+sliceMinutes, r.use(p, ran))
+	h, refused, err := s.slice(ask, p, r, startedMinutes(now.Sub(*r.ReadyAt))+sliceMinutes, r.use(p, seen.Sub(*r.ReadyAt)))
 	cancel()
 	if err != nil && ctx.Err() != nil {
 		return false, ctx.Err() // we stop; that says nothing about billing-svc

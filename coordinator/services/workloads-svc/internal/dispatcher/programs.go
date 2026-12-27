@@ -32,15 +32,22 @@ const (
 	// betterFirst it waits for one that was there longer than the one that asks; then it takes what there is.
 	steadyHours = int(store.SteadyFor/time.Hour) / 2
 	betterFirst = time.Minute
-	// A computer that has given back programRests different programs within programRest gets none for so long.
-	// It also does not get the same program again within that time.
+	// A computer that could not run the programs of programRests customers within programRest, which others could,
+	// gets none for so long. It also does not get a program again within that time that it has handed back.
 	programRests = 3
 	programRest  = 30 * time.Minute
+	// programWorked is how long a program has to run until its end says nothing any more against its computer.
+	// build-gateway counts by the same time.
+	programWorked = 10 * time.Minute
 	// programDiskMiB is what a program needs on the disk beside three times its image.
 	programDiskMiB = 2048
 	// failureGone: its computer went away, or the owner has taken it out. The other failures are the
 	// computer's own words (docs/contracts/programs-v1.md, section 4).
 	failureGone = "gone"
+	// failureOwner: its owner has taken the computer back, or it has a fault of its own.
+	failureOwner = "owner"
+	// failureProgram: it ended by itself, with an exit code.
+	failureProgram = "program"
 )
 
 // LabelIncome is what the owner gets for a minute of the program, in nanoGRID. build-gateway knows it.
@@ -53,10 +60,11 @@ const (
 	noInternet
 	noCard
 	sameHome
+	handedBack
 )
 
 // programFits are the answers of programFit, the one that is farthest from yes first.
-var programFits = []fit{noMac, notOffered, oldProgram, wrongProcessor, wrongCountry, notTrusted, noInternet, noCard, noMemory, noRoom, sameHome, fits}
+var programFits = []fit{noMac, notOffered, oldProgram, wrongProcessor, wrongCountry, notTrusted, noInternet, noCard, noMemory, noRoom, sameHome, handedBack, fits}
 
 var waitingForProgram = map[fit]string{
 	noMac:          "no computer is connected",
@@ -70,6 +78,7 @@ var waitingForProgram = map[fit]string{
 	noMemory:       "no connected computer has so many processors and so much memory free",
 	noRoom:         "the computers that could run it have no space for its image",
 	sameHome:       "it waits for a computer of another owner in another home than its other copies",
+	handedBack:     "the computers that could run it have handed it back a moment ago; it waits for another one",
 	fits:           "it waits for a free computer",
 	preparing:      "its computer takes nothing new at the moment",
 }
@@ -104,18 +113,23 @@ func programFit(m store.Mac, w *store.Workload) fit {
 // apart reports whether m may have w beside the other copies of the program: never at the same owner,
 // and never behind the same address. What is not known counts as the same.
 func apart(m store.Mac, w *store.Workload, runs []store.ProgramRun) bool {
-	if w.Program.Copies > 1 && m.Address == "" {
+	if w.Program.Copies > 1 && (m.Address == "" || m.OwnerUserID == "") {
 		return false
 	}
 	return !slices.ContainsFunc(runs, func(r store.ProgramRun) bool {
 		return r.Live && r.WorkloadID != w.ID &&
-			(r.ProviderID == m.ProviderID || r.OwnerUserID == m.OwnerUserID || r.Address == m.Address)
+			(r.ProviderID == m.ProviderID || store.MaybeSame(r.OwnerUserID, m.OwnerUserID) || store.MaybeSame(r.Address, m.Address))
 	})
 }
 
-// hadIt: the computer has given back this program a moment ago.
+// hadIt: the computer has handed back this program a moment ago.
 func hadIt(m store.Mac, runs []store.ProgramRun) bool {
 	return slices.ContainsFunc(runs, func(r store.ProgramRun) bool { return r.HandedBack && r.ProviderID == m.ProviderID })
+}
+
+// lostIt: the program has ended on this computer a moment ago, for whatever reason.
+func lostIt(m store.Mac, runs []store.ProgramRun) bool {
+	return slices.ContainsFunc(runs, func(r store.ProgramRun) bool { return !r.Live && r.ProviderID == m.ProviderID })
 }
 
 // queuedPrograms returns the programs that wait for a computer, the oldest first.
@@ -203,7 +217,7 @@ func (d *D) programFor(ctx context.Context, m store.Mac) (*Handover, error) {
 }
 
 // betterFor reports whether w, a program that stays, waits for another computer than m: one that could
-// take it now and has been there for more hours.
+// take it now, if it has just ended on m, or if that one has been there for more hours.
 func (d *D) betterFor(ctx context.Context, m store.Mac, w *store.Workload, runs []store.ProgramRun, now time.Time) (bool, error) {
 	if w.Program.EndsAfterSecs > 0 || w.SubmittedByUserID == m.OwnerUserID || now.Sub(w.SubmittedAt) >= betterFirst {
 		return false, nil
@@ -217,6 +231,9 @@ func (d *D) betterFor(ctx context.Context, m store.Mac, w *store.Workload, runs 
 		if o.ProviderID != m.ProviderID && programFit(o, w) == fits && apart(o, w, runs) && !hadIt(o, runs) {
 			ids = append(ids, o.ProviderID)
 		}
+	}
+	if len(ids) > 1 && lostIt(m, runs) {
+		return true, nil
 	}
 	hours, err := d.Store.HoursThere(ctx, ids, now.Add(-store.SteadyFor))
 	if err != nil {
@@ -237,15 +254,18 @@ func (d *D) waitingProgram(ctx context.Context, w *store.Workload) (place int, r
 	if err != nil {
 		return 0, "", err
 	}
-	runs, err := d.Store.ProgramRuns(ctx, w.Program.ProgramID, d.now())
+	runs, err := d.Store.ProgramRuns(ctx, w.Program.ProgramID, d.now().Add(-programRest))
 	if err != nil {
 		return 0, "", err
 	}
 	best := 0
 	for _, m := range macs {
 		f := programFit(m, w)
-		if f == fits && !apart(m, w, runs) {
+		switch {
+		case f == fits && !apart(m, w, runs):
 			f = sameHome
+		case f == fits && hadIt(m, runs):
+			f = handedBack
 		}
 		best = max(best, slices.Index(programFits, f))
 	}
@@ -275,6 +295,9 @@ func KnownStage(s string) bool { return s != "" && slices.Contains(stages, s) }
 // about a run that ended differently, or was given up, returns store.ErrInvalidState.
 func (d *D) ReportProgram(ctx context.Context, workloadID, attemptID string, r ProgramReport) error {
 	now := d.now()
+	if r.Failure == failureGone {
+		r.Failure = failureOwner // only this service says that nothing is heard of a computer
+	}
 	err := d.Store.UpdateAttempt(ctx, workloadID, attemptID, func(w *store.Workload, a *store.Assignment) (*store.Assignment, error) {
 		if a == nil {
 			return nil, store.ErrNotFound
@@ -302,8 +325,16 @@ func (d *D) ReportProgram(ctx context.Context, workloadID, attemptID string, r P
 		}
 		// A computer that says after "ready" that another one should do it means the same as one whose
 		// owner takes it back: the copy goes on elsewhere either way.
-		retry := r.Retry && r.Status == store.StatusFailed && w.StartedAt.IsZero()
-		endProgram(w, a, r.Status, now, now, store.Result{ExitCode: r.ExitCode, Failure: r.Failure, Note: r.Note, Retry: retry})
+		wasReady := !w.StartedAt.IsZero()
+		retry := r.Retry && r.Status == store.StatusFailed && !wasReady
+		// Whatever it says, it does not get again at once what it has not kept for long. But one whose owner has taken
+		// it back for a moment, or whose ioGrid has begun anew, may go on with a program that was ready there. And a
+		// program that ends has ended.
+		back := !wasReady || r.Failure != failureOwner && now.Sub(w.StartedAt) < programWorked
+		if byItself := r.Status == store.StatusSucceeded || r.Failure == failureProgram; byItself && w.Program.EndsAfterSecs > 0 {
+			back = false
+		}
+		endProgram(w, a, r.Status, now, now, store.Result{ExitCode: r.ExitCode, Failure: r.Failure, Note: r.Note, Retry: retry, HandedBack: back})
 		return a, nil
 	})
 	if errors.Is(err, errUnchanged) {
@@ -366,7 +397,7 @@ func sweepProgram(w *store.Workload, a *store.Assignment, now time.Time, sweepin
 	case silent >= ProgramSilentLimit:
 		loseProgram(w, a, "its computer went away", now)
 	case w.StartedAt.IsZero() && now.Sub(a.DeliveredAt) >= programReadyWithin:
-		endProgram(w, a, store.StatusFailed, now, now, store.Result{ExitCode: -1, Failure: "ready", Abandoned: true, Retry: true,
+		endProgram(w, a, store.StatusFailed, now, now, store.Result{ExitCode: -1, Failure: "ready", Abandoned: true, Retry: true, HandedBack: true,
 			Note: "the program was not ready on its computer within 3 hours"})
 	case !w.StartedAt.IsZero() && w.Program.EndsAfterSecs > 0 && ran >= w.Program.Ends()+programEndsWithin:
 		endProgram(w, a, store.StatusTimedOut, w.StartedAt.Add(w.Program.Ends()), now, store.Result{ExitCode: -1, Failure: "time", Abandoned: true,

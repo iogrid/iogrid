@@ -550,7 +550,7 @@ func TestAProgramThatEnds(t *testing.T) {
 	}
 	last = w.program(p.ID)
 	w.isAt(last, Failed, Failed)
-	if last.Reason != "3 computers went away while it ran." || last.Copies[0].Runs != 3 {
+	if last.Reason != "It was begun 3 times and never got to its end. Its computer gave it back." || last.Copies[0].Runs != 3 {
 		t.Errorf("%+v", last)
 	}
 	if left, want := w.ledger.Available(home), 100*credit.Grid-8*ends; left != want {
@@ -559,26 +559,165 @@ func TestAProgramThatEnds(t *testing.T) {
 	w.quiet()
 }
 
-// A computer that could not start it is no reason to give up, three are.
+// A computer that could not run it is no reason to give up, three are: a program that no computer can take does not
+// go from one to the next for ever.
 func TestThreeComputersTry(t *testing.T) {
+	for _, o := range []Order{{Image: "app", Stays: true}, {Image: "app", EndsAfterSecs: 3600}} {
+		w := newWorld(t)
+		p := w.orders(o)
+		for i := range computers {
+			w.isAt(w.program(p.ID), Waiting, Waiting)
+			run := w.newestRun(p.ID, 1)
+			w.comesTo(run, fmt.Sprint("a", i), "starting")
+			w.ends(run, "failed", "owner", true)
+			w.goes(time.Minute)
+		}
+		last := w.program(p.ID)
+		w.isAt(last, Failed, Failed)
+		if last.Reason != "3 computers have tried it. Its computer gave it back." || last.Charged != "0" || last.Copies[0].Runs != computers {
+			t.Errorf("%+v", last)
+		}
+		w.quiet()
+	}
+}
+
+// A single computer that tries it again and again says less than three, and those that only go away say little. But
+// there is an end to that, too, unless it works in between.
+func TestItIsNotTriedForEver(t *testing.T) {
+	for _, c := range []struct {
+		stage, failure string
+		retry          bool
+		says           string
+	}{
+		{"starting", "owner", true, "Its computer gave it back."},
+		{"fetching", "gone", false, "Its computer went away."},
+		{"ready", "owner", false, "Its computer gave it back."},
+	} {
+		w := newWorld(t)
+		p := w.orders(Order{Image: "app", Stays: true})
+		lose := func(times int) {
+			for range times {
+				w.isAt(w.program(p.ID), Waiting, Waiting)
+				run := w.newestRun(p.ID, 1)
+				w.comesTo(run, "a", c.stage)
+				w.goes(time.Minute)
+				w.ends(run, "failed", c.failure, c.retry)
+			}
+		}
+		lose(tries - 1)
+		run := w.newestRun(p.ID, 1)
+		w.comesTo(run, "b", "ready")
+		w.goes(worked)
+		w.ends(run, "failed", "gone", false)
+		lose(tries)
+		last := w.program(p.ID)
+		w.isAt(last, Failed, Failed)
+		if last.Reason != "It was tried 10 times. "+c.says {
+			t.Errorf("%s while %s: %+v", c.failure, c.stage, last)
+		}
+		w.quiet()
+	}
+}
+
+// What the program of a computer says of the end of a run, and what that makes of the copy: the words of the
+// contract, which the queue passes on as they are.
+func TestWhatAComputerSaysOfTheEnd(t *testing.T) {
+	raw, err := os.ReadFile("../../../../../docs/contracts/programs-v1/vectors.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var v struct {
+		Ends []struct {
+			Why                  string
+			Stays, Ready, Before bool
+			Body                 struct {
+				Status, Failure string
+				Exit_code       int32
+				Retry           bool
+			}
+			Copy   State
+			Counts bool
+		}
+	}
+	if err := json.Unmarshal(raw, &v); err != nil || len(v.Ends) == 0 {
+		t.Fatalf("%d ends, %v", len(v.Ends), err)
+	}
+	for _, c := range v.Ends {
+		t.Run(fmt.Sprintf("%s (%s %s, stays %v)", c.Why, c.Body.Status, c.Body.Failure, c.Stays), func(t *testing.T) {
+			w := newWorld(t)
+			o := Order{Image: "app", Stays: c.Stays}
+			if !c.Stays {
+				o.EndsAfterSecs = 3600
+			}
+			p := w.orders(o)
+			if c.Before {
+				run := w.newestRun(p.ID, 1)
+				w.comesTo(run, "before", "ready")
+				w.goes(2 * time.Hour)
+				w.ends(run, "failed", "gone", false)
+			}
+			run := w.newestRun(p.ID, 1)
+			stage := map[bool]string{true: "ready", false: "starting"}[c.Ready]
+			w.comesTo(run, "a", stage)
+			w.goes(time.Minute)
+			w.says(run, func(st *workloadclient.ProgramState) {
+				st.Status, st.Failure, st.ExitCode, st.Retry, st.FinishedAt = c.Body.Status, c.Body.Failure, c.Body.Exit_code, c.Body.Retry, w.now()
+			})
+			w.goes(time.Minute)
+			w.isAt(w.program(p.ID), c.Copy, c.Copy)
+			var counts bool
+			var reason string
+			if err := w.pool.QueryRow(t.Context(), `SELECT retry, reason FROM program_runs WHERE id = $1`, run).Scan(&counts, &reason); err != nil {
+				t.Fatal(err)
+			}
+			if counts != c.Counts || reason == "" && c.Copy != Ended {
+				t.Errorf("it counts: %v, %q", counts, reason)
+			}
+			w.quiet()
+		})
+	}
+}
+
+// The customer has stopped it, or has no credit: then it is over, whatever its computer says at that moment.
+func TestAStopIsAStop(t *testing.T) {
+	for _, status := range []string{"cancelled", "timed_out", "failed"} {
+		w := newWorld(t)
+		p := w.orders(Order{Image: "app", Stays: true})
+		run := w.newestRun(p.ID, 1)
+		w.comesTo(run, "a", "ready")
+		w.goes(time.Minute)
+		if _, err := w.s.Stop(t.Context(), home, p.ID); err != nil {
+			t.Fatal(err)
+		}
+		w.ends(run, status, "ready", false)
+		last := w.program(p.ID)
+		w.isAt(last, Stopped, Stopped)
+		if last.Reason != "You stopped it." || len(w.queue.ofCopy(p.ID, 1)) != 1 {
+			t.Errorf("%s: %+v", status, last)
+		}
+		w.quiet()
+	}
+}
+
+// The computer is cut off 4 minutes and 10 seconds after ready. The slice that is due before the queue takes the run
+// away charges nothing after that.
+func TestNothingIsChargedAfterTheLastSignOfLife(t *testing.T) {
 	w := newWorld(t)
 	p := w.orders(Order{Image: "app", Stays: true})
-	for i := range computers {
-		run := w.newestRun(p.ID, 1)
-		w.comesTo(run, fmt.Sprint("a", i), "starting")
-		w.ends(run, "failed", "ready", true)
-	}
-	last := w.program(p.ID)
-	w.isAt(last, Failed, Failed)
-	if last.Reason != "3 computers have tried it. It was not ready in time." || last.Charged != "0" {
-		t.Errorf("%+v", last)
-	}
-	// What is wrong with the program itself is wrong everywhere.
-	p = w.orders(Order{Image: "app", Stays: true})
 	run := w.newestRun(p.ID, 1)
-	w.comesTo(run, "a", "starting")
-	w.ends(run, "failed", "memory", false)
-	w.isAt(w.program(p.ID), Failed, Failed)
+	w.comesTo(run, "a", "ready")
+	w.goes(4*time.Minute + 10*time.Second)
+	seen := w.now()
+	w.queue.mu.Lock()
+	w.queue.runs[run].LastSeen = seen
+	w.queue.mu.Unlock()
+	w.goes(119 * time.Second)
+	if h := w.ledger.Hold(run); h.EarnedMinutes != 4 || h.ReservedMinutes <= 10 {
+		t.Errorf("with the slice: %+v", h)
+	}
+	w.says(run, func(st *workloadclient.ProgramState) { st.Status, st.Failure, st.FinishedAt = "failed", "gone", seen })
+	w.goes(time.Minute)
+	w.charged(run, 5, stays, "owner of a")
 	w.quiet()
 }
 
@@ -906,7 +1045,7 @@ func TestWhatIsSecretIsNowhere(t *testing.T) {
 
 func TestLogs(t *testing.T) {
 	w := newWorld(t)
-	p := w.orders(Order{Image: "app", Stays: true})
+	p := w.orders(Order{Image: "app", EndsAfterSecs: 3600})
 	run := w.newestRun(p.ID, 1)
 	w.comesTo(run, "a", "ready")
 	at := func(n uint64) *uint64 { return &n }
