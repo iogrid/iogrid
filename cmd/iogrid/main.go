@@ -66,6 +66,8 @@ func main() {
 		cmdLogin(os.Args[2:])
 	case "logout":
 		cmdLogout(os.Args[2:])
+	case "connect":
+		os.Exit(cmdConnect(os.Args[2:]))
 	case "vpn":
 		if len(os.Args) < 3 {
 			fmt.Fprintln(os.Stderr, "usage: iogrid vpn <connect|disconnect|status>")
@@ -113,6 +115,7 @@ Usage:
   iogrid vpn status
   iogrid vpn doctor       # connectivity self-check
   iogrid logout
+  iogrid connect PROGRAM | ai     # your program, or AI models, at an address here ("iogrid connect --help")
   iogrid version
   iogrid help
 
