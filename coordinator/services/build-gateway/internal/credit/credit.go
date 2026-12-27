@@ -309,6 +309,8 @@ type Account struct {
 	Phones   Phones `json:"phones"`
 	// Programs is what a minute of a customer's program costs. Zero from a billing-svc from before them.
 	Programs ProgramPrices `json:"program_prices"`
+	// ProgramsUsed is what the programs that run have been charged so far. It is a part of Reserved.
+	ProgramsUsed Amount `json:"programs_used,string"`
 }
 
 // ProgramPrices are the three prices of programs. Minute is what one minute of one copy costs, 0 when

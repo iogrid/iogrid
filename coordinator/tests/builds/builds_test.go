@@ -97,6 +97,7 @@ var parts = [][]struct {
 		{"VersionThatMust", versionThatMust},
 		{"PhoneUsesUpItsCredit", phoneUsesUp},
 		{"PhoneWhileBillingIsAway", phoneWhileBillingIsAway},
+		{"Programs", programs},
 	},
 }
 

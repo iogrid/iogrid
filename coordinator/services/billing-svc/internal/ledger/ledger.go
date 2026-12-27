@@ -706,18 +706,25 @@ type Account struct {
 	FrozenAt            *time.Time
 	FrozenWhy           string
 	UpdatedAt           time.Time
+	// ProgramsUsed is what the programs that run have been charged so far. It is still in Reserved: a hold is
+	// taken off the account at its end, and that of a program that stays may be weeks away.
+	ProgramsUsed int64
 }
 
 // everEarned is what of the credit of an account a its owner earned.
 const everEarned = `coalesce((SELECT sum(e.available) FROM credit_entry e WHERE e.workspace_id = a.workspace_id AND e.kind = 'earned'), 0)::bigint`
 
+// usedByPrograms is ProgramsUsed of an account a.
+const usedByPrograms = `(SELECT coalesce(sum(h.price * h.earned_minutes), 0)::bigint FROM credit_hold h
+	WHERE h.workspace_id = a.workspace_id AND h.closed_at IS NULL AND h.kind = 'program')`
+
 // Account returns the credit of one workspace, zero for one that never had any.
 func (l *Ledger) Account(ctx context.Context, workspace uuid.UUID) (Account, error) {
 	a := Account{WorkspaceID: workspace}
 	err := l.pool.QueryRow(ctx, `
-		SELECT available, reserved, `+everEarned+`, frozen_at, frozen_why, updated_at
+		SELECT available, reserved, `+everEarned+`, frozen_at, frozen_why, updated_at, `+usedByPrograms+`
 		  FROM credit_account a WHERE workspace_id = $1`, workspace).
-		Scan(&a.Available, &a.Reserved, &a.Earned, &a.FrozenAt, &a.FrozenWhy, &a.UpdatedAt)
+		Scan(&a.Available, &a.Reserved, &a.Earned, &a.FrozenAt, &a.FrozenWhy, &a.UpdatedAt, &a.ProgramsUsed)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return a, nil
 	}
@@ -735,14 +742,14 @@ func (l *Ledger) MinutePrices(ctx context.Context) (ios, android int64, err erro
 // Accounts returns the frozen workspaces, then the 200 that changed last.
 func (l *Ledger) Accounts(ctx context.Context) ([]Account, error) {
 	rows, err := l.pool.Query(ctx, `
-		SELECT workspace_id, available, reserved, `+everEarned+`, frozen_at, frozen_why, updated_at
+		SELECT workspace_id, available, reserved, `+everEarned+`, frozen_at, frozen_why, updated_at, `+usedByPrograms+`
 		  FROM credit_account a ORDER BY frozen_at IS NULL, updated_at DESC LIMIT 200`)
 	if err != nil {
 		return nil, err
 	}
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (Account, error) {
 		var a Account
-		err := row.Scan(&a.WorkspaceID, &a.Available, &a.Reserved, &a.Earned, &a.FrozenAt, &a.FrozenWhy, &a.UpdatedAt)
+		err := row.Scan(&a.WorkspaceID, &a.Available, &a.Reserved, &a.Earned, &a.FrozenAt, &a.FrozenWhy, &a.UpdatedAt, &a.ProgramsUsed)
 		return a, err
 	})
 }

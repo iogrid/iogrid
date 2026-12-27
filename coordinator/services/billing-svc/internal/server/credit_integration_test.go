@@ -146,7 +146,7 @@ func TestTheAnswersOfTheLedger(t *testing.T) {
 			map[string]any{"code": "not_possible"}},
 
 		{"the prices of programs", "GET", "/v1/credit/accounts/" + ws, "", 200, map[string]any{
-			"program_prices": map[string]any{"ends": "20000000", "stays": "2000000", "card": "30000000"}}},
+			"program_prices": map[string]any{"ends": "20000000", "stays": "2000000", "card": "30000000"}, "programs_used": "0"}},
 		{"a program", "POST", hold("e"), program(renewable, `{"cpus":3,"memory_mib":2048,"stays":true}`), 200, map[string]any{
 			"kind": "program", "state": "open", "price_per_minute": "6000000", "reserved": "60000000"}},
 		{"a program without a size", "POST", hold("f"), program(renewable, `{"stays":true}`), 400, nil},

@@ -121,12 +121,20 @@ func TestAProgramThatStays(t *testing.T) {
 	if got := l.earnedBy(t, owner); got != 150*milli*85/100 {
 		t.Errorf("while it runs the owner has earned %d", got)
 	}
+	usedNow := func(want int64) {
+		t.Helper()
+		if a, err := l.Account(t.Context(), ws); err != nil || a.ProgramsUsed != want {
+			t.Errorf("the account says %d are used, %v, want %d", a.ProgramsUsed, err, want)
+		}
+	}
+	usedNow(150 * milli)
 	_, err = l.Extend(t.Context(), o.BuildID, ws, 2, 26, used(15))
 	refused(t, err, InsufficientCredit, "")
 	if h, err := l.Close(t.Context(), o.BuildID, ws, ranFor(16*time.Minute+5*time.Second, mac, owner, customer)); err != nil || h.ChargedMinutes != 16 {
 		t.Errorf("closed: %+v, %v", h, err)
 	}
 	l.thousandths(t, ws, 20, 0)
+	usedNow(0) // it is off the account now
 	if got := l.earnedBy(t, owner); got != 480*milli*85/100 {
 		t.Errorf("at the end the owner has earned %d", got)
 	}

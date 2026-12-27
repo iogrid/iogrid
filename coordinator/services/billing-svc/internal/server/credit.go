@@ -598,8 +598,10 @@ func (d *CreditDeps) account(w http.ResponseWriter, r *http.Request) {
 		Phones      phonesJSON `json:"phones"`
 		// What a minute of a program costs, by its size (shared/programprice).
 		Programs programPricesJSON `json:"program_prices"`
+		// What the programs that run have been charged so far. It is a part of Reserved.
+		ProgramsUsed int64 `json:"programs_used,string"`
 	}{a.WorkspaceID, a.Available, a.Reserved, a.FrozenAt != nil, prices, toPhonesJSON(phones),
-		programPricesJSON{programs.Ends, programs.Stays, programs.Card}}, err)
+		programPricesJSON{programs.Ends, programs.Stays, programs.Card}, a.ProgramsUsed}, err)
 }
 
 type programPricesJSON struct {
@@ -647,6 +649,8 @@ type accountJSON struct {
 	FrozenAt    *time.Time `json:"frozen_at,omitempty"`
 	FrozenWhy   string     `json:"frozen_why,omitempty"`
 	UpdatedAt   time.Time  `json:"updated_at"`
+	// What the programs that run have been charged so far, a part of Reserved.
+	ProgramsUsed int64 `json:"programs_used,string"`
 }
 
 // overview is what an operator sees: the balances and the open holds, oldest first.

@@ -48,6 +48,7 @@ type Hold struct {
 	// OwnerID and OrderedBy are whom the charge names.
 	OwnerID, OrderedBy string
 	Open               bool
+	program            bool
 	// Renewable holds grow, Slice is the last step.
 	Renewable bool
 	Slice     int
@@ -270,7 +271,7 @@ func (l *Ledger) Reserve(ctx context.Context, o credit.Order) (out *credit.Hold,
 			out = &got
 			return nil
 		}
-		h := &Hold{WorkspaceID: o.WorkspaceID, APIKey: o.APIKey, Platform: o.Platform, Renewable: o.Renewable, Began: l.now()}
+		h := &Hold{WorkspaceID: o.WorkspaceID, APIKey: o.APIKey, Platform: o.Platform, Renewable: o.Renewable, Began: l.now(), program: o.Program != nil}
 		h.Price = priceOf(o)
 		if o.Renewable && o.PhoneID != "" {
 			h.PhoneID, h.LowPrice = o.PhoneID, LowPrice
@@ -511,6 +512,9 @@ func (l *Ledger) Account(ctx context.Context, workspace string) (out credit.Acco
 				continue
 			}
 			out.Reserved += h.Reserved
+			if h.program {
+				out.ProgramsUsed += cost(h, h.EarnedMinutes, 0)
+			}
 			if from := h.Began.Add(-phoneday.Length); h.PhoneID != "" && from.Before(told) {
 				told = from
 			}
