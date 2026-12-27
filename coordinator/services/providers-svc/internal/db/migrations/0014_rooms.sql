@@ -1,7 +1,7 @@
 -- +goose Up
 -- +goose StatementBegin
 -- What a computer has shown of itself, and the rooms that got a pass for it (docs/contracts/room-v1.md,
--- docs/adr/0021). Nothing writes here yet. 0014 is taken on another branch.
+-- docs/adr/0021). Nothing writes here yet.
 --
 -- The last good proof of a computer, and the last one that was refused. This may help to choose a computer. It
 -- never opens a key: that needs a pass, which is made from a proof of the same minute.

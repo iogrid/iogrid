@@ -12,7 +12,7 @@ import (
 	"github.com/iogrid/iogrid/coordinator/shared/room"
 )
 
-// Records is what is kept: migration 0015.
+// Records is what is kept: migration 0014.
 type Records interface {
 	// Challenge keeps the SHA-256 of a challenge, in the place of an earlier one for this run.
 	Challenge(ctx context.Context, providerID, run string, sum [32]byte, now time.Time) error
