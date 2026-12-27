@@ -31,7 +31,7 @@ The files under [`images/`](../../images) name each file with its version and it
 | `gemma-4-e2b` (Mac) | `google/gemma-4-E2B-it-qat-q4_0-gguf`, 4 bits | llama.cpp, MIT |
 | `whisper-small.en` (Mac) | `ggerganov/whisper.cpp`, with the half for the Neural Engine | whisper.cpp, MIT; ffmpeg, LGPL |
 | `zonos3-mini` (Mac) | `Zyphra/ZONOS3-Mini`, folder `gguf`; voices `savannah` (female) and `wyatt` (male) | audio.cpp, Apache-2.0; ffmpeg, LGPL |
-| `piper` | `rhasspy/piper-voices`: `ljspeech` and `norman`, both English | Piper, MIT, with espeak-ng, GPL-3.0; ffmpeg |
+| `piper` (not on a Mac) | `rhasspy/piper-voices`: `ljspeech` and `norman`, both English | Piper, MIT, with espeak-ng, GPL-3.0; ffmpeg |
 
 - **A new model** needs a licence that lets everybody sell its answers. For a voice, read its `MODEL_CARD` too: the licence of the recordings, and that of the voice it was trained on. Many voices of Piper come from recordings for research only and are not allowed here. The newer free ones, also the German ones, need Piper 1.5, which has the GPL-3.0; this image has the last one under the MIT licence.
 - Whoever gives an image with espeak-ng or ffmpeg to others owes them the source of these programs.

@@ -329,7 +329,7 @@ func howLong(to, from http.Header) {
 		}
 	}
 	switch on := from.Get("Iogrid-Computed-On"); on {
-	case "graphics", "neural-engine", "processor":
+	case "graphics", "neural-engine":
 		to.Set("Iogrid-Computed-On", on)
 	}
 }

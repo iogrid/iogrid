@@ -35,10 +35,10 @@ pub const PACK: Pack = Pack {
     name: "ai-mac-1",
     archive: File {
         name: "ai-mac-1.tar.gz",
-        bytes: 201_824_787,
-        sha256: "bbc0be10a5284f084b8c8f9444a711b29057cad75f3938d1dcafc442266af19d",
+        bytes: 22_541_042,
+        sha256: "868194200cb93b40f93730a35903659865a9d48ae7882c4391695f9bfba16837",
     },
-    files_sha256: "e253d40bcd25e44e9ccc1073e2cbda02dbabf8d9d087722e6c58c8b25a61fd8d",
+    files_sha256: "9a012b07307824ffb7a9b5703eb1658bc9151c8afae76251f91f3ec0a06228b8",
 };
 
 /// What a model does. Each kind takes calls at one address.
@@ -100,8 +100,6 @@ pub struct Model {
     pub speaks: bool,
     /// Memory while it is loaded, in MiB: what the graphics chip and the processor share.
     pub memory_mib: u32,
-    /// It works on the processor alone.
-    pub no_graphics: bool,
     /// Its voices, the usual one first.
     pub voices: &'static [&'static str],
 }
@@ -110,10 +108,10 @@ impl Model {
     /// What it works on here, as the answers of the door say it (docs/contracts/programs-v1.md, 6). It is how we
     /// start the program, and no proof of what the driver does.
     pub fn works_on(&self, neural: bool) -> &'static str {
-        match (self.no_graphics, neural) {
-            (true, _) => "processor",
-            (_, true) => "neural-engine",
-            (_, false) => "graphics",
+        if neural {
+            "neural-engine"
+        } else {
+            "graphics"
         }
     }
 
@@ -213,7 +211,6 @@ pub static MODELS: &[Model] = &[
             "400",
         ],
         speaks: true,
-        no_graphics: false,
         memory_mib: 1200,
         voices: &[],
     },
@@ -286,39 +283,10 @@ pub static MODELS: &[Model] = &[
             "unix:{socket}",
         ],
         speaks: true,
-        no_graphics: false,
         memory_mib: 2200,
         voices: &["savannah", "wyatt"],
     },
     // The smallest one, for a Mac that has no room for another voice: it works on the processor.
-    Model {
-        name: "piper",
-        kind: Kind::Speech,
-        files: &[],
-        neural: None,
-        command: &[
-            "{pack}/bin/ai-sound",
-            "speak",
-            "-listen",
-            "unix:{scratch}/ai.sock",
-            "-at-once",
-            "1",
-            "-scratch",
-            "{scratch}",
-            "-ffmpeg",
-            "{pack}/bin/ffmpeg",
-            "-voice",
-            "ljspeech={pack}/voices/ljspeech.onnx",
-            "-voice",
-            "norman={pack}/voices/norman.onnx",
-            "--",
-            "{pack}/piper/piper",
-        ],
-        speaks: true,
-        no_graphics: true,
-        memory_mib: 800,
-        voices: &["ljspeech", "norman"],
-    },
     Model {
         name: "whisper-large-v3-turbo",
         kind: Kind::Transcription,
@@ -353,7 +321,6 @@ pub static MODELS: &[Model] = &[
             "{socket}",
         ],
         speaks: true,
-        no_graphics: false,
         memory_mib: 2600,
         voices: &[],
     },
@@ -389,7 +356,6 @@ pub static MODELS: &[Model] = &[
             "--no-webui",
         ],
         speaks: false,
-        no_graphics: false,
         memory_mib: 4000,
         voices: &[],
     },
@@ -425,7 +391,6 @@ pub static MODELS: &[Model] = &[
             "--no-webui",
         ],
         speaks: false,
-        no_graphics: false,
         memory_mib: 9000,
         voices: &[],
     },
@@ -445,9 +410,9 @@ mod tests {
             "iogrid.org/ai/whisper",
             "iogrid.org/ai/whisper-small.en/..",
             "iogrid.org/ai/whisper-small.en --model /etc/passwd",
-            "IOGRID.org/ai/piper",
+            "IOGRID.org/ai/zonos3-mini",
             "docker.io/library/busybox@sha256:00",
-            "piper",
+            "zonos3-mini",
             "",
         ] {
             assert!(of_image(image).is_none(), "{image}");

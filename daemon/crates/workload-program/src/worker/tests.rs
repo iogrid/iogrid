@@ -416,13 +416,13 @@ fn our_own_models_go_by_their_name() {
         .unwrap()
     };
     let mut offer = nothing();
-    offer.ai = vec!["piper".into()];
-    assert!(fits(&order("iogrid.org/ai/piper"), &offer));
+    offer.ai = vec!["zonos3-mini".into()];
+    assert!(fits(&order("iogrid.org/ai/zonos3-mini"), &offer));
     for no in [
         "iogrid.org/ai/pip",
         "iogrid.org/ai/",
-        "iogrid.org/ai/piper/x",
-        "piper",
+        "iogrid.org/ai/zonos3-mini/x",
+        "zonos3-mini",
     ] {
         assert!(!fits(&order(no), &offer), "{no}");
     }

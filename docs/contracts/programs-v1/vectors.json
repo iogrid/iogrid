@@ -64,8 +64,8 @@
       "query": "protocol=2&platforms=program&processor=arm64&program_cpus=0&program_memory_mib=0&program_card_memory_mib=0&program_disk_mib=0&program_internet=false"
     },
     {
-      "offer": {"processor": "arm64", "cpus": 0, "memory_mib": 0, "card_memory_mib": 0, "disk_mib": 0, "internet": false, "ai": ["whisper-small.en", "piper"]},
-      "query": "protocol=2&platforms=program&processor=arm64&program_cpus=0&program_memory_mib=0&program_card_memory_mib=0&program_disk_mib=0&program_internet=false&ai=whisper-small.en,piper"
+      "offer": {"processor": "arm64", "cpus": 0, "memory_mib": 0, "card_memory_mib": 0, "disk_mib": 0, "internet": false, "ai": ["whisper-small.en", "zonos3-mini"]},
+      "query": "protocol=2&platforms=program&processor=arm64&program_cpus=0&program_memory_mib=0&program_card_memory_mib=0&program_disk_mib=0&program_internet=false&ai=whisper-small.en,zonos3-mini"
     }
   ],
   "reports": [

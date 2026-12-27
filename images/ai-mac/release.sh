@@ -41,15 +41,13 @@ while read -r name bytes sum; do
     echo "$name is there"
 done < <(awk -F'"' '/^ *name: /{n=$2} /^ *bytes: /{gsub(/[^0-9]/, ""); b=$0} /^ *sha256: /{print n, b, $2}' "$LIST")
 [ $bad = 0 ] || exit 1
-# FFmpeg and LAME are under the LGPL: whoever gets the program from here gets its source here too. The third file
-# belongs to ONNX Runtime, which has parts of many others in it.
+# FFmpeg and LAME are under the LGPL: whoever gets the program from here gets its source here too.
 while read -r name sum from; do
     [ -f "$name" ] || curl -sSfL --retry 9 --retry-all-errors -o "$name" "$from"
     echo "$sum  $name" | shasum -a 256 -c -
 done <<'END'
 ffmpeg-9.1.tar.xz 1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433 https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz
 lame-4.1.tar.gz 9e429838b6f7d222c1c8b13aba22adf51a3dbb5e85ef835a1a9dc3d17967bb11 https://downloads.sourceforge.net/project/lame/lame/4.1/lame-4.1.tar.gz
-onnxruntime-ThirdPartyNotices.txt cc63920441c5681cfb1663caf1de1858349b517fc1bed9ca669a85bc526cd13e https://raw.githubusercontent.com/microsoft/onnxruntime/v1.14.1/ThirdPartyNotices.txt
 END
 cp "$HERE/licences.txt" LICENCES.txt
 rm -f ./*.done

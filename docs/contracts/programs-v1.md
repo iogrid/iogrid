@@ -85,7 +85,7 @@ protocol=2&platforms=program&processor=amd64&program_cpus=6&program_memory_mib=1
 
 A card is given to one run at a time: while one has it, `program_card_memory_mib=0`.
 
-**Our own models without an image** ([ADR 0019](../adr/0019-ai-on-a-macs-own-chip.md)): a Mac names those that it could begin with now, `&ai=whisper-small.en,piper`. Then `image` is `iogrid.org/ai/<model>`, which is in no registry and has no digest, and only ioGrid's own workspaces may order it. Such an order is for `arm64` with port 8080 and ready path `/health`, without arguments, settings and internet; its processors, memory and disk say nothing. A computer that names models and gives 0 of everything else gets nothing but those.
+**Our own models without an image** ([ADR 0019](../adr/0019-ai-on-a-macs-own-chip.md)): a Mac names those that it could begin with now, `&ai=whisper-small.en,zonos3-mini`. Then `image` is `iogrid.org/ai/<model>`, which is in no registry and has no digest, and only ioGrid's own workspaces may order it. Such an order is for `arm64` with port 8080 and ready path `/health`, without arguments, settings and internet; its processors, memory and disk say nothing. A computer that names models and gives 0 of everything else gets nothing but those.
 
 **The assignment** has `platform`, `attempt_id`, `run_id`, `program_id`, `copy`, `image` (with a digest), `image_mib`, `processor`, `cpus`, `memory_mib`, `card_memory_mib`, `ends_after_secs` (0: it stays), `port`, `ready`, `internet`, and from build-gateway `arguments` and `settings`. **Nothing of `arguments` and `settings` is ever written to a log or a disk outside the place** (in Rust: `Hidden`).
 
@@ -132,7 +132,7 @@ The form of OpenAI's API, so that their libraries work with another address and 
 - Behind each model stands one of **our own** programs, which stays, on checked computers only. Which model is which program is a list in the settings of program-gateway: name, kind, id of the program.
 - Refusals here have OpenAI's form: `{"error": {"message", "type", "code"}}`. An unknown model is `404 model_not_found`.
 - Texts and sounds are in no log and in no table.
-- **How long the computer itself took** says a Mac in the headers of an answer, without the way and without the calls before it: `Iogrid-Compute-Ms` for a transcription, `Iogrid-First-Sound-Ms` for speech (the headers leave with the first sound). `Iogrid-Computed-On` is `graphics`, `neural-engine` (its first half there, the rest on the graphics chip) or `processor`: how the program was started. An answer without them comes from a computer that does not say it.
+- **How long the computer itself took** says a Mac in the headers of an answer, without the way and without the calls before it: `Iogrid-Compute-Ms` for a transcription, `Iogrid-First-Sound-Ms` for speech (the headers leave with the first sound). `Iogrid-Computed-On` is `graphics` or `neural-engine` (its first half there, the rest on the graphics chip): how the program was started. An answer without them comes from a computer that does not say it.
 
 ## 7. What it costs
 

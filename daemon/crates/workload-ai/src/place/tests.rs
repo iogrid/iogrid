@@ -281,7 +281,7 @@ async fn a_model_answers_like_any_program() {
 async fn an_answer_says_how_long_this_mac_has_worked_on_it() {
     let set = set(8000);
     let sound = set.begin("whisper-small.en", 1).await;
-    let voice = set.begin("piper", 2).await;
+    let voice = set.begin("zonos3-mini", 2).await;
     let first = set.call(&sound, "first");
     set.until(1).await;
     let place = Arc::clone(&set.place);
@@ -302,7 +302,7 @@ async fn an_answer_says_how_long_this_mac_has_worked_on_it() {
             .get(name)
             .map(|v| v.to_str().unwrap().to_owned())
     };
-    assert_eq!(says("iogrid-computed-on").as_deref(), Some("processor"));
+    assert_eq!(says("iogrid-computed-on").as_deref(), Some("graphics"));
     let took: u128 = says("iogrid-first-sound-ms").unwrap().parse().unwrap();
     assert!(
         took < waits.as_millis() / 2,
@@ -315,7 +315,7 @@ async fn an_answer_says_how_long_this_mac_has_worked_on_it() {
 async fn one_call_at_a_time_and_the_next_waits_in_line() {
     let set = set(8000);
     let sound = set.begin("whisper-small.en", 1).await;
-    let voice = set.begin("piper", 2).await;
+    let voice = set.begin("zonos3-mini", 2).await;
     let mut calls = Vec::new();
     for n in 0..6 {
         let to = if n % 2 == 0 { &sound } else { &voice };
@@ -355,7 +355,7 @@ async fn whoever_has_gone_does_not_hold_up_the_next_one() {
 async fn a_build_waits_for_one_call_and_no_more() {
     let set = set(8000);
     let sound = set.begin("whisper-small.en", 1).await;
-    let voice = set.begin("piper", 2).await;
+    let voice = set.begin("zonos3-mini", 2).await;
     let works = set.call(&sound, "works");
     set.until(1).await;
     let waits = set.call(&voice, "waits");
@@ -382,7 +382,7 @@ async fn a_build_waits_for_one_call_and_no_more() {
 async fn an_order_brings_nothing_but_a_name() {
     let set = set(8000);
     let with = |change: &dyn Fn(&mut Order)| {
-        let mut order = order("piper", 1);
+        let mut order = order("zonos3-mini", 1);
         change(&mut order);
         order
     };
@@ -413,17 +413,16 @@ async fn a_mac_takes_what_fits_and_what_it_has() {
     let small = [
         "whisper-small.en",
         "zonos3-mini",
-        "piper",
         "whisper-large-v3-turbo",
         "gemma-4-e2b",
     ];
     assert_eq!(set.place.could_take(), small);
     let _sound = set.begin("whisper-small.en", 1).await;
     // Not a second copy of one program, and not more than fits beside it.
-    assert_eq!(set.place.could_take(), small[1..4]);
-    set.engine.has.lock().retain(|m| *m != "piper");
-    assert!(!set.place.could_take().contains(&"piper"));
-    let why = set.place.prepare(&order("piper", 2)).await;
+    assert_eq!(set.place.could_take(), small[1..3]);
+    set.engine.has.lock().retain(|m| *m != "zonos3-mini");
+    assert!(!set.place.could_take().contains(&"zonos3-mini"));
+    let why = set.place.prepare(&order("zonos3-mini", 2)).await;
     assert!(matches!(why, Err(Trouble::Here(w)) if w.contains("not here yet")));
     set.place.set_room(1000);
     assert!(set.place.could_take().is_empty());
@@ -434,16 +433,16 @@ async fn a_mac_takes_what_fits_and_what_it_has() {
     let busy = super::tests::set(4000);
     busy.taken.store(true, SeqCst);
     assert!(busy.place.could_take().is_empty() && busy.place.offer().await.is_err());
-    assert!(busy.place.prepare(&order("piper", 1)).await.is_err());
+    assert!(busy.place.prepare(&order("zonos3-mini", 1)).await.is_err());
 }
 
 #[tokio::test]
 async fn a_program_that_ends_by_itself_goes_elsewhere() {
     let set = set(8000);
-    let voice = set.begin("piper", 1).await;
+    let voice = set.begin("zonos3-mini", 1).await;
     set.exits.lock()[0].send_replace(Some(0));
     let over = set.place.ended(&voice.run_id).await;
-    assert!(matches!(over, Err(Trouble::Here(w)) if w == "piper has ended by itself with 0"));
+    assert!(matches!(over, Err(Trouble::Here(w)) if w == "zonos3-mini has ended by itself with 0"));
     assert!(!set.taken.load(SeqCst));
 }
 

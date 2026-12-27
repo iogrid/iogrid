@@ -1,22 +1,23 @@
 #!/bin/bash
-# Builds the programs that iogridd starts natively on a Mac: whisper.cpp, llama.cpp and audio.cpp with Metal, Piper with two
-# voices, ffmpeg with only the forms of sound that ai-sound names, and ai-sound itself.
+# Builds the programs that iogridd starts natively on a Mac: whisper.cpp, llama.cpp and audio.cpp with Metal,
+# ffmpeg with only the forms of sound that ai-sound names, and ai-sound itself.
 #
 # It runs on a Mac with Apple's compiler, in an ordinary order of ioGrid: images/README.md says how. Every source
 # is pinned here, by its commit or its SHA-256. What comes out is out/ai-mac-<version>.tar.gz, and its SHA-256 goes
 # into daemon/crates/workload-ai/src/list.rs.
 #
-#   build.sh <version> <folder with ai-sound> [part ...]     parts: whisper llama audio ffmpeg sound piper voices pack
+#   build.sh <version> <folder with ai-sound> [part ...]     parts: whisper llama audio ffmpeg sound pack
 set -euo pipefail
 
 VERSION=${1:?the version of the pack}
 SOUND=$(cd "${2:?the folder with ai-sound}" && pwd)
+HERE=$(cd "$(dirname "$0")" && pwd)
 shift 2
-[ $# -gt 0 ] || set -- whisper llama audio ffmpeg sound piper voices pack
+[ $# -gt 0 ] || set -- whisper llama audio ffmpeg sound pack
 mkdir -p work out
 WORK=$PWD/work OUT=$PWD/out
 PACK=$WORK/ai-mac-$VERSION
-mkdir -p "$PACK/bin" "$PACK/piper" "$PACK/voices" "$PACK/licences"
+mkdir -p "$PACK/bin" "$PACK/licences"
 JOBS=$(sysctl -n hw.ncpu)
 export MACOSX_DEPLOYMENT_TARGET=14.0
 export SOURCE_DATE_EPOCH=1700000000 ZERO_AR_DATE=1
@@ -152,83 +153,16 @@ sound() {
         quietly sound "$WORK/go/bin/go" build -trimpath -ldflags="-s -w" -o "$PACK/bin/ai-sound" .)
 }
 
-piper() {
-    need_cmake
-    source_of rhasspy/piper 38917ffd8c0e219c6581d73e07b30ef1d572fce1 piper # 2023.11.14-2
-    source_of rhasspy/piper-phonemize fccd4f335aa68ac0b72600822f34d84363daa2bf piper-phonemize
-    source_of rhasspy/espeak-ng 0f65aa301e0d6bae5e172cc74197d32a6182200f espeak-ng
-    source_of fmtlib/fmt a0b8a92e3d1532361c2f7feb63babc5c18d00ef2 fmt      # 10.0.0
-    source_of gabime/spdlog 7e635fca68d014934b4af8a1cf874f63989352b7 spdlog # v1.12.0
-    fetch https://github.com/microsoft/onnxruntime/releases/download/v1.14.1/onnxruntime-osx-arm64-1.14.1.tgz \
-        ed75ab93a7950cece7f9f3b2d97507479c359a083f67772ee527c94d0e5cd83c onnxruntime.tgz
-    [ -d "$WORK/onnxruntime-osx-arm64-1.14.1" ] || tar -xf "$WORK/onnxruntime.tgz" -C "$WORK"
-    local onnx="$WORK/onnxruntime-osx-arm64-1.14.1" own="$WORK/own-piper"
-    quietly piper cmake -S "$WORK/espeak-ng" -B "$WORK/b-espeak" "${MAC[@]}" -DCMAKE_INSTALL_PREFIX="$own" \
-        -DUSE_ASYNC=OFF -DBUILD_SHARED_LIBS=ON -DUSE_MBROLA=OFF -DUSE_LIBSONIC=OFF -DUSE_LIBPCAUDIO=OFF -DUSE_KLATT=OFF \
-        -DUSE_SPEECHPLAYER=OFF -DEXTRA_cmn=ON -DEXTRA_ru=ON
-    # The data of the languages is made by several programs that write the same files: one after the other.
-    quietly piper cmake --build "$WORK/b-espeak"
-    quietly piper cmake --install "$WORK/b-espeak"
-    quietly piper cmake -S "$WORK/piper-phonemize" -B "$WORK/b-phonemize" "${MAC[@]}" -DCMAKE_INSTALL_PREFIX="$own" \
-        -DONNXRUNTIME_DIR="$onnx" -DESPEAK_NG_DIR="$own"
-    quietly piper cmake --build "$WORK/b-phonemize" --target piper_phonemize -j "$JOBS"
-    mkdir -p "$own/include/piper-phonemize"
-    cp "$WORK"/piper-phonemize/src/*.hpp "$own/include/piper-phonemize/"
-    cp -a "$WORK"/b-phonemize/libpiper_phonemize*.dylib "$onnx"/lib/*.dylib "$own/lib/"
-    cp -a "$onnx"/include/* "$own/include/"
-    quietly piper cmake -S "$WORK/fmt" -B "$WORK/b-fmt" "${MAC[@]}" -DCMAKE_INSTALL_PREFIX="$own" -DFMT_TEST=OFF
-    quietly piper cmake --build "$WORK/b-fmt" -j "$JOBS" --target install
-    quietly piper cmake -S "$WORK/spdlog" -B "$WORK/b-spdlog" "${MAC[@]}" -DCMAKE_INSTALL_PREFIX="$own"
-    quietly piper cmake --build "$WORK/b-spdlog" -j "$JOBS" --target install
-    quietly piper cmake -S "$WORK/piper" -B "$WORK/b-piper" "${MAC[@]}" -DFMT_DIR="$own" -DSPDLOG_DIR="$own" -DPIPER_PHONEMIZE_DIR="$own"
-    quietly piper cmake --build "$WORK/b-piper" --target piper -j "$JOBS"
-    # Every library lies beside the program, under the name that it is asked for.
-    cp "$WORK/b-piper/piper" "$PACK/piper/"
-    cp -R "$own/share/espeak-ng-data" "$PACK/piper/"
-    local again=1 file name from
-    while [ "$again" = 1 ]; do
-        again=0
-        for file in "$PACK"/piper/piper "$PACK"/piper/*.dylib; do
-            [ -f "$file" ] || continue
-            otool -L "$file" | awk 'NR > 1 { print $1 }' | grep -vE '^(/usr/lib|/System/Library)/' >"$WORK/needs" || true
-            while read -r from; do
-                name=$(basename "$from")
-                [ -f "$PACK/piper/$name" ] || { cp -L "$own/lib/$name" "$PACK/piper/$name" && again=1; }
-                [ "$from" = "@loader_path/$name" ] || install_name_tool -change "$from" "@loader_path/$name" "$file" 2>/dev/null
-            done <"$WORK/needs"
-        done
-    done
-    for file in "$PACK"/piper/*.dylib; do install_name_tool -id "@loader_path/$(basename "$file")" "$file" 2>/dev/null; done
-    cp "$WORK/piper/LICENSE.md" "$PACK/licences/piper.txt"
-    cp "$WORK/piper-phonemize/LICENSE.md" "$PACK/licences/piper-phonemize.txt"
-    cp "$WORK/espeak-ng/COPYING" "$PACK/licences/espeak-ng.txt"
-    cp "$onnx/LICENSE" "$PACK/licences/onnxruntime.txt"
-}
-
-voices() {
-    local from=https://huggingface.co/rhasspy/piper-voices/resolve/6992629d6fdfcf57cbf19cae34e747a532a390f6/en/en_US
-    fetch $from/ljspeech/high/en_US-ljspeech-high.onnx 5d4f08ba6a2a48c44592eed3ce56bf85e9de3dd4e20df90541ae68a8310c029a ljspeech.onnx
-    fetch $from/ljspeech/high/en_US-ljspeech-high.onnx.json 7e1f4634af596d83cca997fb7a931ba80b70f8a316a2655ee69c55365e0ace14 ljspeech.onnx.json
-    fetch $from/norman/medium/en_US-norman-medium.onnx b9739443232a80a59c7d18810dd856899bf16a7964725f5ab81ea49b1351cb71 norman.onnx
-    fetch $from/norman/medium/en_US-norman-medium.onnx.json 6c2db7f558a4a8deb9fe822583c1c5105f6c4e834dd0f9de8ad17a888ee9fe1d norman.onnx.json
-    cp "$WORK"/ljspeech.onnx* "$WORK"/norman.onnx* "$PACK/voices/"
-}
-
-# What a Mac measures itself with: about 20 seconds that our own voice says, so nobody is in it.
-sample() {
-    [ ! -f "$PACK/sample.wav" ] || return 0
-    printf '%s\n' "The old lighthouse stands on a cliff above the bay, and every evening the keeper climbs one hundred and forty steps to light the lamp. When the fog comes in from the sea, he rings a bell twice in every minute. The boats that are still outside turn slowly toward the sound, and their crews count the seconds until they can see the yellow light between the rocks." >"$PACK/sample.txt"
-    # It ends in silence, as the sound of somebody who has finished: only then -fit listens to less than 30 seconds.
-    "$PACK/piper/piper" --model "$PACK/voices/norman.onnx" --sentence_silence 0.7 --output_file "$WORK/said.wav" --quiet <"$PACK/sample.txt" >/dev/null
-    "$PACK/bin/ffmpeg" -nostdin -v error -i "$WORK/said.wav" -ac 1 -ar 16000 -c:a pcm_s16le -f wav "$PACK/sample.wav"
-}
+# What a Mac measures itself with: 20 seconds that a machine has said, with the silence at its end. Only then -fit
+# listens to less than 30 seconds.
+sample() { cp "$HERE/sample.wav" "$HERE/sample.txt" "$PACK/"; }
 
 pack() {
-    strip -x "$PACK"/bin/whisper-server "$PACK"/bin/llama-server "$PACK"/bin/audiocpp_server "$PACK"/bin/ffmpeg "$PACK"/piper/piper 2>/dev/null
-    codesign -s - -f "$PACK"/bin/* "$PACK"/piper/piper "$PACK"/piper/*.dylib 2>/dev/null
+    strip -x "$PACK"/bin/whisper-server "$PACK"/bin/llama-server "$PACK"/bin/audiocpp_server "$PACK"/bin/ffmpeg 2>/dev/null
+    codesign -s - -f "$PACK"/bin/* 2>/dev/null
     sample
     echo "== libraries that are not Apple's and not in the pack (none is right)"
-    otool -L "$PACK"/bin/* "$PACK"/piper/piper "$PACK"/piper/*.dylib | grep -vE '^\s+(/usr/lib|/System/Library|@loader_path)/|:$|silero.bin' || true
+    otool -L "$PACK"/bin/* | grep -vE '^\s+(/usr/lib|/System/Library|@loader_path)/|:$|silero.bin' || true
     chmod -R u=rwX,go=rX "$PACK"
     # The list of every file goes first: iogridd compares each one with it before it starts anything.
     (cd "$PACK" && find . -type f ! -name files.sha256 | sed 's,^\./,,' | LC_ALL=C sort | tr '\n' '\0' | xargs -0 shasum -a 256 >files.sha256)
@@ -236,7 +170,7 @@ pack() {
         tar --uid 0 --gid 0 --no-mac-metadata -cf - -T pack.list | gzip -9n >"$OUT/ai-mac-$VERSION.tar.gz")
     (cd "$OUT" && shasum -a 256 "ai-mac-$VERSION.tar.gz" | tee "ai-mac-$VERSION.tar.gz.sha256")
     shasum -a 256 "$PACK/files.sha256"
-    ls -l "$OUT/ai-mac-$VERSION.tar.gz" "$PACK"/bin "$PACK"/piper
+    ls -l "$OUT/ai-mac-$VERSION.tar.gz" "$PACK"/bin
 }
 
 for part in "$@"; do

@@ -197,12 +197,12 @@ mod tests {
     #[tokio::test]
     async fn each_order_goes_to_its_own_place() {
         let (ai, tart) = (
-            Named::new("native", Ok(offer(0, &["piper"]))),
+            Named::new("native", Ok(offer(0, &["zonos3-mini"]))),
             Named::new("tart", Ok(offer(2, &[]))),
         );
         let both = Both::new(ai.clone(), Some(tart.clone()));
         let (ours, theirs) = (
-            order(2, &format!("{OWN_AI}piper")),
+            order(2, &format!("{OWN_AI}zonos3-mini")),
             order(3, "docker.io/x/y"),
         );
         for o in [&ours, &theirs] {
@@ -231,14 +231,14 @@ mod tests {
         let no = |why: &str| Err::<Offer, _>(why.to_string());
         for (ai, tart, both) in [
             (
-                Ok(offer(0, &["piper"])),
+                Ok(offer(0, &["zonos3-mini"])),
                 Some(Ok(offer(2, &[]))),
-                Ok(offer(2, &["piper"])),
+                Ok(offer(2, &["zonos3-mini"])),
             ),
             (
-                Ok(offer(0, &["piper"])),
+                Ok(offer(0, &["zonos3-mini"])),
                 Some(no("a build")),
-                Ok(offer(0, &["piper"])),
+                Ok(offer(0, &["zonos3-mini"])),
             ),
             (
                 no("nothing here"),
@@ -256,7 +256,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_mac_without_machines_takes_no_program_of_a_customer() {
-        let both = Both::new(Named::new("native", Ok(offer(0, &["piper"]))), None);
+        let both = Both::new(Named::new("native", Ok(offer(0, &["zonos3-mini"]))), None);
         let order = order(3, "docker.io/x/y");
         assert!(matches!(both.prepare(&order).await, Err(Trouble::Here(_))));
         assert!(matches!(both.start(&order).await, Err(Trouble::Gone)));

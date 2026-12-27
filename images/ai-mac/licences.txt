@@ -21,8 +21,7 @@ backbone-ptq.gguf, zac-keep2.gguf, spk-encoder.gguf, zonos3-savannah.codes.npy, 
 Programs (ai-mac-1.tar.gz)
 --------------------------
 
-Built by images/ai-mac/build.sh in https://github.com/iogrid/iogrid from sources that it pins. None of them is changed;
-only Piper's programs were told to look for their libraries beside them.
+Built by images/ai-mac/build.sh in https://github.com/iogrid/iogrid from sources that it pins. None of them is changed.
 Most licences lie in the folder "licences" of the archive as well.
 
 bin/ai-sound            ioGrid. Contains the run-time library of Go: BSD 3-clause
@@ -34,34 +33,19 @@ bin/audiocpp_server     audio.cpp 0.9.9: Apache License 2.0. Contains ggml, cJSO
                         LZ4: BSD 2-clause; SentencePiece: Apache License 2.0
 bin/ffmpeg              FFmpeg 9.1: LGPL 2.1 or later, built without its GPL parts. Contains LAME 4.1: LGPL 2 or later;
                         Opus 1.6.1: BSD 3-clause
-piper/                  Piper 2023.11.14-2, piper-phonemize, {fmt} 10.0.0, spdlog 1.12.0, ONNX Runtime 1.14.1: MIT;
-                        eSpeak NG with its data: GPL 3.0 or later. So this folder as a whole is given on under the
-                        GPL 3.0. The other programs do not contain it; it is started as a program of its own.
-voices/ljspeech.onnx    Piper's voice "ljspeech, high": MIT, from the LJ Speech recordings: public domain
-voices/norman.onnx      Piper's voice "norman, medium": MIT, from recordings of LibriVox: public domain
-                        https://huggingface.co/rhasspy/piper-voices at 6992629d6fdfcf57cbf19cae34e747a532a390f6
-sample.wav              About 20 seconds that Piper's voice "norman" says: ioGrid
+sample.wav              About 20 seconds that a machine says, with which a Mac measures itself: ioGrid
 
 Sources
 -------
 
 FFmpeg and LAME (LGPL): ffmpeg-9.1.tar.xz and lame-4.1.tar.gz lie in this release.
 
-eSpeak NG (GPL) and the programs that are linked with it, at the commits from which they were built:
-    https://github.com/rhasspy/espeak-ng        0f65aa301e0d6bae5e172cc74197d32a6182200f
-    https://github.com/rhasspy/piper            38917ffd8c0e219c6581d73e07b30ef1d572fce1
-    https://github.com/rhasspy/piper-phonemize  fccd4f335aa68ac0b72600822f34d84363daa2bf
-    https://github.com/fmtlib/fmt               a0b8a92e3d1532361c2f7feb63babc5c18d00ef2
-    https://github.com/gabime/spdlog            7e635fca68d014934b4af8a1cf874f63989352b7
-    https://github.com/microsoft/onnxruntime    v1.14.1
-
 The commands that build all of it, with their switches: images/ai-mac/build.sh in https://github.com/iogrid/iogrid
 
 Licence texts
 =============
 
-Those of the other programs lie in the folder "licences" of ai-mac-1.tar.gz, and what others have in ONNX Runtime is in
-onnxruntime-ThirdPartyNotices.txt in this release.
+Those of the other programs lie in the folder "licences" of ai-mac-1.tar.gz.
 
 Whisper
 -------
@@ -220,66 +204,6 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
-
-{fmt}
------
-
-Copyright (c) 2012 - present, Victor Zverovich and {fmt} contributors
-
-Permission is hereby granted, free of charge, to any person obtaining
-a copy of this software and associated documentation files (the
-"Software"), to deal in the Software without restriction, including
-without limitation the rights to use, copy, modify, merge, publish,
-distribute, sublicense, and/or sell copies of the Software, and to
-permit persons to whom the Software is furnished to do so, subject to
-the following conditions:
-
-The above copyright notice and this permission notice shall be
-included in all copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
-EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
-MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
-NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE
-LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
-WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-
---- Optional exception to the license ---
-
-As an exception, if, as a result of your compiling your source code, portions
-of this Software are embedded into a machine-executable object form of such
-source code, you may redistribute such embedded portions in such object form
-without including the above copyright and permission notices.
-
-spdlog
-------
-
-The MIT License (MIT)
-
-Copyright (c) 2016 Gabi Melman.
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in
-all copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.  IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
-THE SOFTWARE.
-
--- NOTE: Third party dependency used by this software --
-This software depends on the fmt lib (MIT License),
-and users must comply to its license: https://github.com/fmtlib/fmt/blob/master/LICENSE.rst
 
 Apache License 2.0 (ZONOS3-Mini, audio.cpp, SentencePiece)
 ----------------------------------------------------------

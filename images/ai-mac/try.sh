@@ -34,7 +34,7 @@ tools() {
 # The parts of the repository that do not depend on the pack are built beside it.
 pack() {
     (cd daemon && CARGO_BUILD_JOBS=2 cargo build --locked -p iogrid-core --bin iogridd >"$R/out/first.log" 2>&1) &
-    for part in whisper llama audio ffmpeg sound piper voices pack; do
+    for part in whisper llama audio ffmpeg sound pack; do
         bash images/ai-mac/build.sh "${NAME##*-}" images/ai-sound "$part" || return 1
     done
     wait
