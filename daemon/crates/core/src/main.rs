@@ -1371,8 +1371,8 @@ mod cli_tests {
             "core",
             "platform-mac",
             "transport",
-            "workload-gpu",
             "workload-ios",
+            "workload-program",
         ] {
             look(&crates.join(name).join("src"), &mut found);
         }

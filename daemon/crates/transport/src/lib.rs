@@ -274,14 +274,12 @@ pub enum DispatchFrame {
         workload_id: String,
         /// Per-attempt id.
         attempt_id: String,
-        /// Workload type ("BANDWIDTH"/"DOCKER"/"GPU"/"IOS_BUILD").
+        /// Workload type ("BANDWIDTH"/"IOS_BUILD"/"ANDROID_BUILD"/"PROGRAM").
         workload_type: String,
         /// Deadline timestamp.
         deadline_rfc3339: String,
         /// Dispatch JWT.
         dispatch_token: String,
-        /// Type-specific JSON payload.
-        payload_json: String,
     },
     /// Daemon → coordinator: status of an attempt.
     Update {

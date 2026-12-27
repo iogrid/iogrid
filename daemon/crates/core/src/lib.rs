@@ -49,7 +49,7 @@ pub use iogrid_transport::DispatchFrame;
 pub use iogrid_ui_bridge::{
     AuditEvent, BridgeState, DaemonStateView, EarningsView, PairHandler, PairRequest, PairResponse,
 };
-pub use workloads::{ActiveAssignment, ActiveRegistry, WorkloadRouter, WorkloadRouterRunners};
+pub use workloads::WorkloadRouter;
 
 pub mod pair_handler;
 
@@ -465,7 +465,6 @@ pub struct Supervisor {
     /// exit and the virtual machines of builds.
     guard: Arc<iogrid_routing::EgressGuard>,
     bridge: BridgeState,
-    runners: WorkloadRouterRunners,
     /// The runner for builds, until the poller takes it.
     ios: Option<iogrid_workload_ios::Runner>,
     /// What it builds, as workload types.
@@ -515,7 +514,6 @@ impl Supervisor {
             Err(why) => format!("none: {why}"),
             Ok(_) => "not asked for any yet".into(),
         };
-        let runners = WorkloadRouterRunners::scaffold();
         let scheduler = SchedulerHandle::new(config.scheduler());
         scheduler.keep_manual_pause_in(config.state_dir.join("paused"));
         let shutdown = Arc::new(tokio::sync::Notify::new());
@@ -574,7 +572,6 @@ impl Supervisor {
             filter,
             guard,
             bridge,
-            runners,
             ios,
             builds: builds.unwrap_or_default(),
             shutdown,
@@ -1048,7 +1045,6 @@ impl Supervisor {
             tokio::spawn(async move { connector.give_space_back().await });
         }
         let router = Arc::new(WorkloadRouter::new(
-            self.runners.clone(),
             daemon_side.tx.clone(),
             self.scheduler.clone(),
         ));
@@ -1066,7 +1062,7 @@ impl Supervisor {
         ));
         tasks.spawn(route_frames(
             daemon_side.rx,
-            router.clone(),
+            router,
             tunnel_manager.clone(),
             guard.clone(),
         ));
@@ -1089,11 +1085,8 @@ impl Supervisor {
             });
         }
 
-        // Scheduler-pause watcher — if scheduler flips to Paused, revoke
-        // every in-flight assignment (the supervisor's contract per
-        // docs/TECH.md § Workload acceptance).
+        // The scheduler looks at its sensors only when somebody asks it to.
         let scheduler_for_watch = self.scheduler.clone();
-        let router_for_watch = router.clone();
         tasks.spawn(async move {
             let mut last_active = matches!(
                 scheduler_for_watch.refresh(),
@@ -1107,8 +1100,7 @@ impl Supervisor {
                     iogrid_scheduler::State::Active
                 );
                 if last_active && !now_active {
-                    tracing::info!("scheduler flipped to paused — revoking active workloads");
-                    router_for_watch.revoke_all("scheduler_paused").await;
+                    tracing::info!("scheduler flipped to paused");
                 }
                 last_active = now_active;
             }
@@ -1126,8 +1118,6 @@ impl Supervisor {
         // see the cancellation token.
         wait_for_shutdown(self.shutdown.clone()).await;
         tracing::info!("iogridd shutdown requested");
-        // Best-effort: cancel everything still in-flight.
-        router.revoke_all("daemon_shutdown").await;
         if let Some((cancel, _)) = &self.build_poller {
             let _ = cancel.send(true);
         }
@@ -1317,8 +1307,6 @@ async fn route_frames(
     tunnels: Arc<tunnel::TunnelManager>,
     guard: Arc<iogrid_routing::EgressGuard>,
 ) -> anyhow::Result<()> {
-    // Registry for TunnelOpen → workload_id attribution (#490).
-    let registry = router.registry();
     while let Some(frame) = frames.recv().await {
         guard.heard();
         match frame {
@@ -1326,16 +1314,10 @@ async fn route_frames(
                 attempt_id,
                 target_host_port,
             } => {
-                // Look up the workload_id for this attempt so the pump
-                // can emit bytes_in/bytes_out in its Update on close.
-                // Falls back to empty string if the assignment is gone
-                // (race with Cancel/Drain — billing-svc matches on
-                // attempt_id anyway).
-                let workload_id = registry
-                    .workload_id_for_attempt(&attempt_id)
-                    .unwrap_or_default();
+                // The id of the workload is not known here: billing-svc matches the bytes on
+                // the attempt.
                 tunnels
-                    .open(workload_id, attempt_id, target_host_port)
+                    .open(String::new(), attempt_id, target_host_port)
                     .await;
             }
             DispatchFrame::TunnelData {
@@ -1811,7 +1793,7 @@ mod tests {
         let (out, _out_rx) = tokio::sync::mpsc::channel(8);
         let sup = Supervisor::new(DaemonConfig::default());
         let filter = sup.filter.clone();
-        let router = WorkloadRouter::new(sup.runners.clone(), out.clone(), sup.scheduler.clone());
+        let router = WorkloadRouter::new(out.clone(), sup.scheduler.clone());
         let tunnels = tunnel::TunnelManager::new(out, 4, filter, guard.clone());
         let route = route_frames(rx, Arc::new(router), Arc::new(tunnels), guard.clone());
         let route = tokio::spawn(route);
