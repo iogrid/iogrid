@@ -6,7 +6,7 @@ import { whenOf } from "@/components/balance/words";
 import { Whose } from "@/components/phones/place";
 import { Button, Choice, Choices, Head, Input, Row, Rows, Section, Sheet, useSay } from "@/design";
 import { browserApi } from "@/lib/api";
-import { above, type Asked, type Invitation, MAY, peopleOf, type Person, runs, type TeamAnswer, type TeamRole, teamTrouble, WORD } from "@/lib/team";
+import { above, type Asked, type AskedAnswer, type Invitation, MAY, peopleOf, type Person, runs, type TeamAnswer, type TeamKey, type TeamRole, teamTrouble, WORD } from "@/lib/team";
 import { useFresh } from "@/lib/use-while-seen";
 import { useWorkspace } from "@/lib/use-workspace";
 
@@ -156,20 +156,36 @@ function People({ id, name, people, mine, onChange }: { id: string; name: string
           </>
         ) : null}
       </Sheet>
-      {people.length > 1 && runs(mine?.role) ? (
-        <p className="soft small" style={{ marginTop: 14, maxWidth: "62ch" }}>
-          Whoever goes takes nothing along. Keys from before 28 December 2026 do not say who made them: look at them yourself under Builds and keys when
-          somebody goes.
-        </p>
-      ) : null}
+      {people.length > 1 && runs(mine?.role) ? <OldKeys id={id} /> : null}
     </>
   );
 }
 
+/** The keys that do not end with whoever made them, because nobody knows who that was. */
+function OldKeys({ id }: { id: string }) {
+  const { value } = useFresh<{ keys?: TeamKey[] }>(`/api/v1/customer/api-keys?workspace_id=${id}`);
+  const old = (value?.keys ?? []).filter((k) => k.no_maker && !k.revoked_at);
+  const last = old.map((k) => k.created_at).sort().at(-1);
+  return (
+    <p className="soft small" style={{ marginTop: 14, maxWidth: "62ch" }}>
+      Whoever goes takes nothing along.{" "}
+      {last ? (
+        <>
+          {old.length === 1 ? "One key here does" : `${old.length} keys here do`} not say who made {old.length === 1 ? "it" : "them"}
+          {`, ${old.length === 1 ? "from" : "the last from"} ${dayOf(last)}`}. {old.length === 1 ? "It does" : "They do"} not stop when somebody goes: look at{" "}
+          {old.length === 1 ? "it" : "them"} yourself under <a href="/builds">Builds and keys</a>.
+        </>
+      ) : null}
+    </p>
+  );
+}
+
+const dayOf = (at: string) => new Date(at).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" });
+
 /** Asks somebody in, and shows who was asked and has not come yet. */
 function AskIn({ id, mine }: { id: string; mine: TeamRole }) {
   const path = `/api/v1/workspaces/${id}/invitations`;
-  const { value, ask } = useFresh<{ invitations?: Asked[] }>(path);
+  const { value, ask } = useFresh<AskedAnswer>(path);
   const say = useSay();
   const [address, setAddress] = React.useState("");
   const [role, setRole] = React.useState<"ADMIN" | "READ_ONLY">("READ_ONLY");
@@ -215,6 +231,8 @@ function AskIn({ id, mine }: { id: string; mine: TeamRole }) {
   };
 
   const open = value?.invitations ?? [];
+  // A team whose owner came by a team lets nobody new into ioGrid. Whether this address is new is not said.
+  const opens = value?.opens !== false;
   return (
     <>
       {open.length > 0 ? (
@@ -266,12 +284,15 @@ function AskIn({ id, mine }: { id: string; mine: TeamRole }) {
           {told ? (
             <p className="needs" style={{ marginTop: 18, maxWidth: 560 }}>
               <b className="break-all">{told}</b> is asked in. We do not write to them: tell them yourself to sign in here with exactly this address.
+              {opens ? null : " They need an account here, or an invitation to ioGrid of their own. We cannot tell you whether they have one."}
             </p>
           ) : null}
         </div>
         <p className="soft small" style={{ marginTop: 14, maxWidth: "62ch" }}>
-          Whoever has no account yet is in your team with the first sign-in. Whoever has one says yes first, on this same page. Nobody but the owner sends
-          GRID out, and your computers stay yours alone.
+          {opens
+            ? "Whoever has no account yet is in your team with the first sign-in. Whoever has one says yes first, on this same page."
+            : "ioGrid is open by invitation, and the owner of this team came by a team. So you can ask in only people who can sign in here already. They say yes first, on this same page."}{" "}
+          Nobody but the owner sends GRID out, and your computers stay yours alone.
         </p>
       </Section>
     </>

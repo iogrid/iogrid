@@ -120,10 +120,11 @@ func TestNews(t *testing.T) {
 		}
 	}
 
-	for range 2 {
-		if code, text := post("/invite", token, `{"mail":"eve@example.org"}`); code != 204 {
-			t.Errorf("an invitation: %d %s", code, text)
-		}
+	if code, text := post("/invite", token, `{"mail":"eve@example.org"}`); code != 200 || text != `{"mailed":true}` {
+		t.Errorf("an invitation: %d %s", code, text)
+	}
+	if code, text := post("/invite", token, `{"mail":"eve@example.org"}`); code != 204 {
+		t.Errorf("the same once more: %d %s", code, text)
 	}
 	if code, _ := post("/invite", token, `{"mail":"ann@example.org"}`); code != 204 {
 		t.Errorf("who was invited before: %d", code)

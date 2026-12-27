@@ -19,6 +19,8 @@ const ADMIN = member("a", "bob@example.org", 2);
 const MEMBER = member("m", "carol@example.org", 4);
 let members: object[];
 let invitations: object[];
+let opens: boolean;
+let keys: object[];
 let toMe: object[];
 
 const show = async (me: string) => {
@@ -40,10 +42,12 @@ const inSheet = async (name: string) => {
 beforeEach(() => {
   members = [MEMBER, OWNER, ADMIN];
   invitations = [];
+  opens = true;
+  keys = [];
   toMe = [];
   Object.values(api).forEach((f) => f.mockReset().mockResolvedValue(undefined));
   api.get.mockImplementation(async (path: string) =>
-    path.endsWith("/members") ? { members } : path === "/api/v1/invitations" ? { invitations: toMe } : { invitations },
+    path.endsWith("/members") ? { members } : path === "/api/v1/invitations" ? { invitations: toMe } : path.includes("/api-keys") ? { keys } : { invitations, opens },
   );
 });
 afterEach(() => vi.unstubAllGlobals());
@@ -121,13 +125,38 @@ describe("the page of a team", () => {
       ["already_exists", /in this team already/],
       ["team_full", /at most 20 people/],
       ["too_many_asked", /ten people in within 30 days/],
-      ["not_open", /open by invitation/],
     ] as const) {
       api.post.mockRejectedValue(new ApiError(409, code, "English for programs"));
       send("dan@example.org");
       expect(await screen.findByText(words)).toBeInTheDocument();
       expect(screen.queryByText(/English for programs/)).toBeNull();
     }
+  });
+
+  it("says before and after asking that a team of a guest lets nobody new in, whoever the address is of", async () => {
+    opens = false;
+    await show("o");
+    expect(await screen.findByText(/the owner of this team came by a team/)).toBeInTheDocument();
+    for (const to of ["dan@example.org", "nobody@example.org"]) {
+      fireEvent.change(screen.getByLabelText("Their mail address"), { target: { value: to } });
+      fireEvent.click(button(/^Ask them in/));
+      expect((await screen.findByText(to)).closest("p")).toHaveTextContent(`${to} is asked in. We do not write to them: tell them yourself to sign in here with exactly this address. They need an account here, or an invitation to ioGrid of their own. We cannot tell you whether they have one.`);
+    }
+  });
+
+  it("names the keys that nobody made, with the day of the last one, and only those that still open something", async () => {
+    const key = (created_at: string, more: object = {}) => ({ created_at, no_maker: true, ...more });
+    keys = [key("2026-01-02T12:00:00Z"), key("2026-03-04T12:00:00Z"), key("2026-05-06T12:00:00Z", { revoked_at: "2026-05-07T12:00:00Z" }), key("2026-07-08T12:00:00Z", { no_maker: false })];
+    await show("o");
+    expect(await screen.findByText(/2 keys here do not say who made them, the last from 4 March 2026\./)).toHaveTextContent("Whoever goes takes nothing along.");
+    expect(api.get).toHaveBeenCalledWith(`/api/v1/customer/api-keys?workspace_id=${WS}`);
+  });
+
+  it("says nothing of keys when each has a maker", async () => {
+    keys = [{ created_at: "2026-07-08T12:00:00Z" }];
+    await show("a");
+    await waitFor(() => expect(api.get).toHaveBeenCalledWith(`/api/v1/customer/api-keys?workspace_id=${WS}`));
+    expect(screen.getByText(/Whoever goes takes nothing along/)).toHaveTextContent(/along\.$/);
   });
 
   it("asks the reader before a team has them", async () => {

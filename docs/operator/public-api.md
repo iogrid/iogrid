@@ -183,7 +183,7 @@ else. Handlers are in
 | `DELETE /me/identifiers/{id}` | identifier id | identity-svc: one of the user's own |
 | `DELETE /account/sessions/{id}` | session id | identity-svc: one of the user's own |
 | `POST /account/wallets`, `/wallets/challenge`, `DELETE /wallets/{address}` | wallet address | the wallet's signature; to remove one, bound to the user |
-| `POST /account/notifications` | map `prefs` | none needed: stored for the user, given back to him, no service reads its keys |
+| `POST /account/notifications` | map `prefs` | none needed: stored for the user, given back to him. identity-svc reads `email` of the four kinds of mail that can be switched off, and nothing else |
 | `POST /onboard/customer` | workspace handle | not taken by another user |
 | `POST /offramp/start` | wallet address, return URL | passed on to the partner; the request is stored for the user from the login |
 | `GET /offramp/status/{id}` | request id | started by the user |

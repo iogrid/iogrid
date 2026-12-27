@@ -28,6 +28,21 @@ export interface Asked {
   asked_at: string;
 }
 
+/** What GET /api/v1/workspaces/{id}/invitations answers. */
+export interface AskedAnswer {
+  invitations?: Asked[];
+  /** Whether an invitation to this team lets somebody into ioGrid who may not sign in yet. */
+  opens?: boolean;
+}
+
+/** A key of the workspace, as GET /api/v1/customer/api-keys lists it. */
+export interface TeamKey {
+  created_at: string;
+  revoked_at?: string | null;
+  /** Nobody has written down who made it, so it does not end when that person goes. */
+  no_maker?: boolean;
+}
+
 /** What somebody else has asked the reader. */
 export interface Invitation {
   id: string;
@@ -76,8 +91,6 @@ export function teamTrouble(err: unknown): string {
       return "A team has at most 20 people, with those who are asked in. Take somebody out first.";
     case "too_many_asked":
       return "You have asked ten people in within 30 days. That is the most for now.";
-    case "not_open":
-      return "ioGrid is open by invitation, and this address has none. You came by a team yourself, so you can only ask in people who are here already.";
     case "failed_precondition":
       return "The owner cannot leave: the balance is theirs.";
     case "permission_denied":

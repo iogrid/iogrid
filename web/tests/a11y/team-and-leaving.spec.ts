@@ -50,7 +50,32 @@ const STATES: Record<string, State> = {
     says: "4 people use my balance.",
     answers: {
       [`/api/v1/workspaces/${OWN}/members`]: { members: five },
-      [`/api/v1/workspaces/${OWN}/invitations`]: { invitations: [{ id: "i", address: "erin@example.com", role: "READ_ONLY", asked_at: at(-2) }] },
+      [`/api/v1/workspaces/${OWN}/invitations`]: { invitations: [{ id: "i", address: "erin@example.com", role: "READ_ONLY", asked_at: at(-2) }], opens: true },
+      "/api/v1/customer/api-keys": { keys: [{ id: "k", label: "ci", created_at: at(-40), no_maker: true }, { id: "l", label: "mine", created_at: at(-3) }] },
+    },
+    then: async (page) => {
+      await expect(page.getByText(/One key here does not say who made it/)).toBeVisible();
+    },
+  },
+  "team-of-a-guest": {
+    path: "/you/team",
+    says: "Only you use your balance.",
+    answers: {
+      [`/api/v1/workspaces/${OWN}/members`]: { members: alone },
+      [`/api/v1/workspaces/${OWN}/invitations`]: { invitations: [], opens: false },
+    },
+    then: async (page) => {
+      await page.getByLabel("Their mail address").fill("erin@example.com");
+      await page.getByRole("button", { name: "Ask them in" }).click();
+      await expect(page.getByText(/They need an account here/)).toBeVisible();
+    },
+  },
+  "you-mails": {
+    path: "/you",
+    says: "Alice",
+    answers: { "/api/v1/account/notifications": { prefs: { grid_low: { email: false } }, mails: true } },
+    then: async (page) => {
+      await expect(page.getByRole("switch", { name: "My GRID are nearly used up" })).toHaveAttribute("aria-checked", "false");
     },
   },
   "team-asked-me": {
@@ -134,7 +159,7 @@ for (const [name, state] of Object.entries(STATES)) {
         const { violations } = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa", "best-practice"]).analyze();
         expect(violations.filter((v) => v.impact === "serious" || v.impact === "critical").map((v) => `${v.id}: ${v.nodes.map((n) => n.target).join(" ")}`)).toEqual([]);
         if (process.env.PICTURES) {
-          await page.screenshot({ path: `${process.env.PICTURES}/${name}-${size}-${colorScheme}.jpg`, type: "jpeg", quality: 60, fullPage: !state.then });
+          await page.screenshot({ path: `${process.env.PICTURES}/${name}-${size}-${colorScheme}.jpg`, type: "jpeg", quality: 60, fullPage: !(await page.getByRole("dialog").isVisible()) });
         }
       });
     }

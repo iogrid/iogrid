@@ -628,7 +628,7 @@ func (a *API) getNotificationPrefs(w http.ResponseWriter, r *http.Request) {
 	if user.NotificationPrefs != nil && *user.NotificationPrefs != "" {
 		prefs = json.RawMessage(*user.NotificationPrefs)
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"prefs": prefs})
+	writeJSON(w, http.StatusOK, map[string]any{"prefs": prefs, "mails": a.Mails.On()})
 }
 
 // setNotificationPrefs persists the caller's notification preferences.

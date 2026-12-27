@@ -63,7 +63,8 @@ func (a *API) InternalWishes(serviceToken string, callers *workload.Receiver) ht
 // writes to the person.
 //
 //	POST /internal/v1/wishes/invite {"mail":"…", "by":"<user id>"}
-//	204, also when it was on the list; 400 this is not one address
+//	200 {"mailed":true} when a mail says it to the person, 204 when none does, also when it was on
+//	the list; 400 this is not one address
 func (a *API) InternalInvite(serviceToken string, callers *workload.Receiver) http.HandlerFunc {
 	return a.wishes(serviceToken, callers, func(w http.ResponseWriter, r *http.Request, in aboutWishes) error {
 		isNew, err := a.Auth.InviteAndWrite(r.Context(), in.Mail)
@@ -71,6 +72,10 @@ func (a *API) InternalInvite(serviceToken string, callers *workload.Receiver) ht
 			return err
 		}
 		a.Auth.Logger.Info("an operator has invited an address", slog.String("by", in.By), slog.Bool("new", isNew))
+		if isNew && a.Mails.On() {
+			writeJSON(w, http.StatusOK, map[string]bool{"mailed": true})
+			return nil
+		}
 		w.WriteHeader(http.StatusNoContent)
 		return nil
 	})

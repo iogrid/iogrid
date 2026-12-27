@@ -20,7 +20,7 @@ const MAILS = [
 
 /** The mails that somebody can do without, each with its switch. The others are about money or about getting in. */
 export function MailSwitches() {
-  const { value, failed, set } = useFresh<{ prefs: Prefs | null }>(PATH);
+  const { value, failed, set } = useFresh<{ prefs: Prefs | null; mails?: boolean }>(PATH);
   const [busy, setBusy] = React.useState(false);
   const say = useSay();
   // Saving writes all of them, so nothing can be saved before they are known.
@@ -30,12 +30,12 @@ export function MailSwitches() {
     if (!prefs || busy) return;
     const next = { ...prefs, [key]: { ...prefs[key], email } };
     setBusy(true);
-    set({ prefs: next });
+    set({ ...value, prefs: next });
     try {
       await browserApi().post(PATH, { prefs: next });
-      set({ prefs: next });
+      set({ ...value, prefs: next });
     } catch {
-      set({ prefs });
+      set({ ...value, prefs });
       say("That did not work. Try it again.");
     } finally {
       setBusy(false);
@@ -54,7 +54,9 @@ export function MailSwitches() {
       <p className="soft small" style={{ marginTop: 14 }}>
         {failed && !prefs
           ? "What you have chosen cannot be read just now."
-          : "We also write when a payment took longer, and when your GRID are used up while a phone keeps something."}
+          : value && !value.mails
+            ? "We send none of these yet. What you choose counts from the first one."
+            : "We also write when a payment took longer, and when your GRID are used up while a phone keeps something."}
       </p>
     </>
   );

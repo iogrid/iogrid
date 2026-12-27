@@ -13,10 +13,10 @@ vi.stubGlobal("fetch", async (_url: string, init?: RequestInit) => answer(init))
 afterEach(cleanup);
 
 /** Stands in for the server, and returns what was saved. Without prefs it does not answer. */
-function server(prefs: unknown, save: () => Response) {
+function server(prefs: unknown, save: () => Response, mails = true) {
   const saved: unknown[] = [];
   answer = (init) => {
-    if (init?.method !== "POST") return prefs === undefined ? json({}, 500) : json({ prefs });
+    if (init?.method !== "POST") return prefs === undefined ? json({}, 500) : json({ prefs, mails });
     saved.push(JSON.parse(String(init.body)));
     return save();
   };
@@ -42,6 +42,15 @@ it("goes back when it could not be saved", async () => {
   fireEvent.click(silent());
   await waitFor(() => expect(saved).toHaveLength(1));
   await waitFor(() => expect(silent()).toHaveAttribute("aria-checked", "true"));
+});
+
+it("does not say that mails come while the installation sends none", async () => {
+  server(null, () => new Response(null, { status: 204 }), false);
+  render(<MailSwitches />);
+  await screen.findByText("We send none of these yet. What you choose counts from the first one.");
+  fireEvent.click(silent());
+  await waitFor(() => expect(silent()).toHaveAttribute("aria-checked", "false"));
+  expect(screen.queryByText(/We also write/)).toBeNull();
 });
 
 it("has no switch while nobody knows what was chosen", async () => {

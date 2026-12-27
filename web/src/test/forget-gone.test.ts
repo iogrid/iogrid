@@ -53,6 +53,13 @@ describe.skipIf(!server)("the website's own row of somebody who has deleted the 
     return found;
   };
 
+  it("has no table that nobody has thought about", async () => {
+    const tables = await sql<{ name: string }[]>`
+      SELECT table_name AS name FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE' ORDER BY 1`;
+    // Whoever adds one puts the person into it in beforeEach, and sees here that it goes with them.
+    expect(tables.map((t) => t.name)).toEqual(["account", "session", "user", "verificationToken"]);
+  });
+
   it("goes at the second look, with all that hangs on it, and nobody else's does", async () => {
     const all = ["account", "session", "user", "verificationToken"];
     const first = await forgetGone(sql, new Set());

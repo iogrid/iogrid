@@ -9,8 +9,7 @@ import { EVERYBODY, Invited, PersonRow } from "./row";
 
 /**
  * Who has left an address at the website. Anybody can type any address there, so a row proves
- * nothing. "Invite" puts it on the list of who may sign in, as the command of identity-svc does,
- * and mails nothing.
+ * nothing. "Invite" puts it on the list of who may sign in, as the command of identity-svc does.
  */
 export const AskedPanel = () => (
   <Steady>

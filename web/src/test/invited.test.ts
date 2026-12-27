@@ -7,12 +7,13 @@ const seconds = (n: number) => vi.setSystemTime(now + n * 1_000);
 let whileInvited: typeof import("@/lib/invited").whileInvited;
 let answer: () => Response;
 const asked = vi.fn(async (_url: string, _init: RequestInit) => answer());
-const says = (status: number) => (answer = () => new Response(null, { status }));
+const says = (status: number, code?: string) => (answer = () => new Response(code ? JSON.stringify({ code }) : null, { status }));
 const away = () =>
   (answer = () => {
     throw new TypeError("fetch failed");
   });
 
+const zoe = { email: "zoe@example.org", uid: "11111111-1111-4111-8111-111111111111", idp: "identity-svc" };
 const ann = { email: "ann@example.org", uid: "1", idp: "identity-svc" };
 
 vi.mock("next/headers", () => ({ headers: async () => new Headers() }));
@@ -95,12 +96,52 @@ describe("a session while the website is closed", () => {
   );
 });
 
-it("nobody is asked about while the website is open, or without a session", async () => {
-  says(403);
-  expect(await whileInvited(null)).toBeNull();
-  for (const open of ["false", ""]) {
-    vi.stubEnv("IOGRID_PRIVATE_BETA", open);
+describe.each([["closed", "true"], ["open", "false"], ["open without a word", ""]])("a session whose account is deleted, while the website is %s", (_how, beta) => {
+  beforeEach(() => vi.stubEnv("IOGRID_PRIVATE_BETA", beta));
+
+  it("ends within half a minute, and nothing brings it back", async () => {
+    says(204);
+    expect(await whileInvited(zoe)).toBe(zoe);
+    expect(asked.mock.calls[0]![1].body).toBe(JSON.stringify({ email: zoe.email, user: zoe.uid }));
+    seconds(29);
+    says(403, "gone");
+    expect(await whileInvited(zoe)).toBe(zoe);
+    seconds(31);
+    expect(await whileInvited(zoe)).toBeNull();
+    for (const later of [away, () => says(204)]) {
+      later();
+      expect(await whileInvited(zoe)).toBeNull();
+    }
+    // Invited anew, the same address has another account.
+    const anew = { ...zoe, uid: "22222222-2222-4222-8222-222222222222" };
+    expect(await whileInvited(anew)).toBe(anew);
+  });
+});
+
+describe("a session while the website is open", () => {
+  beforeEach(() => vi.stubEnv("IOGRID_PRIVATE_BETA", ""));
+
+  it("needs no invitation, and is asked about twice a minute", async () => {
+    says(403, "permission_denied");
+    for (const s of [0, 29, 31]) {
+      seconds(s);
+      expect(await whileInvited(zoe)).toBe(zoe);
+    }
+    expect(asked).toHaveBeenCalledTimes(2);
+  });
+
+  it("goes on while identity-svc is away, for as long as that takes", async () => {
+    away();
+    for (const s of [0, 3_600]) {
+      seconds(s);
+      expect(await whileInvited(zoe)).toBe(zoe);
+    }
+  });
+
+  it("is not asked about when nobody knows the person", async () => {
+    says(403);
+    expect(await whileInvited(null)).toBeNull();
     expect(await whileInvited(ann)).toBe(ann);
-  }
-  expect(asked).not.toHaveBeenCalled();
+    expect(asked).not.toHaveBeenCalled();
+  });
 });
