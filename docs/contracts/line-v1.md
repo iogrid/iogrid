@@ -71,7 +71,7 @@ Whatever comes counts as a sign of life. After **6 s with nothing** an end close
 
 - **Headers.** Ours are the customer's, without his ioGrid key, without the headers that end at each hop (RFC 9110, 7.6.1) and without what our edge has put in. `Host` is `localhost`.
 - **Bodies** flow both ways as they come. HTTP/2 slows the sender down when the other end does not read.
-- **At most 16** requests at once for each run, 128 on a line.
+- **At most 16** requests at once for each run, 128 on a line. The run of the owner's own devices has places of its own beside these ([vpn-v1](./vpn-v1.md), section 4).
 - `404` with the header `Iogrid-Line: no-run`: this run is not here, or takes no requests now. We answer `503`. The customer's program cannot send this header: the computer takes it out of its answers.
 - `502` with `Iogrid-Line: program`: the program did not answer. We answer `502` and `program_failed`.
 - No CONNECT, no WebSocket, no push in version 1.

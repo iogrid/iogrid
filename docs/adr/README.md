@@ -28,4 +28,4 @@
 - [0013 — A program uses a phone with the key of its workspace, one command at a time](./0013-an-agent-uses-a-phone.md)
 - [0014 — A customer's own program runs on somebody's computer](./0014-programs-on-somebodys-computer.md)
 - [0015 — The line: a computer connects outwards, and requests come back over it](./0015-the-line.md)
-- [0016 — The VPN through one's own home](./0016-the-vpn-through-ones-own-home.md)
+- [0020 — The VPN through one's own home](./0020-the-vpn-through-ones-own-home.md)
