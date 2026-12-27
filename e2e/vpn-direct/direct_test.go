@@ -74,6 +74,12 @@ const (
 	toServer = 15 * time.Millisecond
 )
 
+// byGuessing: no router opens a port, one end has a new one for everybody, and there is no IPv6 at both ends. They find
+// each other 99 times in 100, within 3 s.
+func byGuessing(home, device int) bool {
+	return home == 1 && device >= 2 && device <= 3 || home == 2 && device == 3 || home == 3 && device == 0
+}
+
 // Which ends reach each other directly, and how soon.
 func TestRouters(t *testing.T) {
 	runs := 5
@@ -91,8 +97,8 @@ func TestRouters(t *testing.T) {
 				r := &row{home: h, device: d}
 				rows[[2]int{h, d}] = r
 				times, wait := runs, 3*time.Second
-				if d == 3 && (h == 0 || h == 1) || h == 3 {
-					times, wait = 20, 6*time.Second // some of these depend on chance
+				if byGuessing(h, d) {
+					times, wait = 20, 6*time.Second
 				}
 				for i := range times {
 					t.Run(fmt.Sprintf("%d-%d-%d", h, d, i), func(t *testing.T) {
@@ -144,11 +150,14 @@ func TestRouters(t *testing.T) {
 		for d := range devices {
 			r := rows[[2]int{h, d}]
 			fmt.Fprintf(&out, "%-28s %-32s %4d/%-3d %12v %12v\n", homes[h].name, devices[d].name, r.direct, r.runs, round(median(r.first)), round(median(r.open)))
-			if d < 3 && h < 3 && r.direct != r.runs {
-				t.Errorf("%s, %s: only %d of %d directly", homes[h].name, devices[d].name, r.direct, r.runs)
+			least := r.runs
+			switch {
+			case byGuessing(h, d):
+				least = r.runs * 4 / 5
+			case d == 4, h == 3 && d != 1:
+				least = 0 // there is no direct way
 			}
-			// These find each other by guessing, 99 times in 100.
-			if (d == 3 && h < 3 || d == 0 && h == 3) && r.direct*5 < r.runs*4 {
+			if r.direct < least {
 				t.Errorf("%s, %s: only %d of %d directly", homes[h].name, devices[d].name, r.direct, r.runs)
 			}
 		}
