@@ -1220,7 +1220,7 @@ A Mac with the mark gets customers' private code, signing keys and phones, and i
 | What | Where you see it |
 |---|---|
 | ioGrid runs the Mac itself, or its owner is a person whom we have invited and whom one of us knows | The console shows the owner's id. His address: `kubectl -n iogrid exec iogrid-pg-1 -c postgres -- psql -U postgres identity -Atc "SELECT email FROM identifiers WHERE user_id = '<owner id>' AND verified"`, and `invited list` ([Closed website](#closed-website)) |
-| It has 16 GB of memory or more, and the disk for the work | The console shows the memory. The program measures the disk itself, and takes no order when there is too little space |
+| It has 16 GB of memory or more, or 8 GB and then it runs Android phones alone, and the disk for the work | The console shows the memory. The program measures the disk itself, and takes no order when there is too little space |
 | It runs the newest released program | The console shows its version |
 | The owner has accepted the terms for owners: he does not look into the apps and data of customers, and keeps none of them | He does it with his question. The console shows the version of the text, and the table `build_checks` of `providers-svc` has the time and the person |
 

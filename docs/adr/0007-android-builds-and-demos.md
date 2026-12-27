@@ -88,6 +88,12 @@ the iPhone and a demo, or an Android build alone. It counts that itself and neve
 An iPhone order needs its 8 GB like any other: a provider that has less free gets none, and the order goes to another one or stays in the line. A program that says nothing about its memory
 is one for the iPhone alone and gets its orders as ever.
 
+**A Mac below 16 GB runs phones and nothing else** (from version 0.1.9 of the program on; before, it was refused as too small). With 8 GB, 4 are left beside the owner: one demo.
+A build for Android takes 12, and a machine with macOS 8, so it says `platforms=android` alone, and the service needs no rule of its own for it. It makes the same image, in a machine of
+4 GB instead of 8. A second image without what only builds need (Java, Node, the compilers) would be about 1 GB smaller (INFERRED) and a second recipe to keep, so there is none.
+The owner's yes is one of its own: neither an update nor an older yes to iPhone builds switches the phones on. On such a Mac no phone and no making of the image begins
+while macOS itself reports memory pressure (`kern.memorystatus_vm_pressure_level` above 1); what runs goes on.
+
 **The processors are divided.** Where two machines may run, each gets half of what the owner leaves (all but two), and at least four: 4 and 4 of 8 or 10, 5 and 5 of 12. So both together never have
 more than the provider. An order that names a number gets that many, at least four and at most this half: 4 for one that names 6 on 8 processors. How many a machine has is fixed when it starts, and
 nobody knows then what comes beside it. *The price:* with two places every iPhone build on 8 processors has 4 instead of 6, also when nothing runs beside it, and on 8 the owner's two are not kept free
@@ -178,6 +184,8 @@ M1 runs no 32-bit code.
 ## Not met yet
 
 - **An M1 with 16 GB:** the trial ran on an M4 with 24 GB. The times above are its times. How an iPhone build and a demo do beside each other on 16 GB and 8 processors, 4 for each, is not measured.
+- **A Mac with 8 GB:** nothing of it has run on a real one. How long it makes its image, whether macOS moves memory to the disk while a phone runs, how the owner's programs feel
+  beside it, and how often macOS reports memory pressure, only such a Mac shows.
 - **No Google services in the phone:** no push, no sign-in with Google, no maps, no purchases. Video inside an app may stay black (READ redroid-doc, pull request 939).
 - `registered` says `unknown` until we have a key for Google's question about it.
 - Whether a service that builds for others is covered by Google's words "to develop applications" has no sentence in the licence, and no lawyer has been asked.

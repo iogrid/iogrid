@@ -5959,7 +5959,7 @@ fn a_mac_below_16_gb_carries_phones_and_nothing_else() {
     }
 }
 
-// The owner's yes counts for what he has said yes to, also where only one of them is possible.
+// The owner's yes counts for what it was given for, also where only one of them is possible.
 #[test]
 fn a_small_mac_does_only_what_its_owner_has_switched_on() {
     use RunnerChoice::{Native, Off, Tart};
@@ -5989,7 +5989,7 @@ fn a_small_mac_does_only_what_its_owner_has_switched_on() {
              switch the phones on: iogridd connect"
         );
     }
-    // His own builds need no virtual machine.
+    // The owner's own builds need no virtual machine.
     let own = Ok((RunnerKind::Native, vec![Platform::Ios]));
     assert_eq!(plan(small, false, Native, mac), own);
     // What no Mac can do without, this one cannot either.

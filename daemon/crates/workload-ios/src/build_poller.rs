@@ -725,15 +725,20 @@ mod tests {
     fn a_poll_says_what_the_contract_wants() {
         let cases = contract("polls");
         let mut seen = 0;
-        for (name, platforms) in [
-            ("a program of today", vec![Platform::Ios]),
-            ("both platforms", vec![Platform::Ios, Platform::Android]),
-            ("only android", vec![Platform::Android]),
+        for (name, memory_gb, platforms) in [
+            ("a program of today", 16, vec![Platform::Ios]),
+            ("both platforms", 16, vec![Platform::Ios, Platform::Android]),
+            ("only android", 16, vec![Platform::Android]),
+            (
+                "only phones, on a Mac with 8 GB",
+                8,
+                vec![Platform::Android],
+            ),
         ] {
             let case = cases.iter().find(|c| c["name"] == name).expect(name);
             let expected = case["query"].as_str().unwrap();
             let host = Host {
-                memory_gb: 16,
+                memory_gb,
                 cpus: 10,
             };
             let mut settings = Settings::new("/nonexistent".into(), 1, 2, 40, host);
@@ -765,6 +770,6 @@ mod tests {
             );
             seen += 1;
         }
-        assert_eq!(seen, 3);
+        assert_eq!(seen, 4);
     }
 }

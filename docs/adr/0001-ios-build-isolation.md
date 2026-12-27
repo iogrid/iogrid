@@ -596,6 +596,7 @@ so do the libraries of Homebrew that Ruby is linked against.
 is passed on. Addendum 4 has the open question about macOS VMs for others.
 
 **Which Macs can build.** Apple Silicon, macOS 15 or newer and at least 16 GB of memory.
+From 8 GB on a Mac runs Android phones and nothing else (ADR 0007, section 4).
 One build at a time, or two if the owner wants two and both fit. Two for the iPhone need
 24 GB of memory and 10 processors. One for Android runs beside one for the iPhone where the
 memory is left for it ([ADR 0007](./0007-android-builds-and-demos.md), section 4): with 16 GB

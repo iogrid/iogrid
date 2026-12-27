@@ -47,7 +47,7 @@ impl Settings {
     }
 
     /// Why this Mac can never run what its owner wants: something for the `iphone`, or else for
-    /// Android alone. Too little space is no such reason: he can make room.
+    /// Android alone. Too little space is no such reason: the owner can make room.
     pub fn why_never(&self, iphone: bool) -> Option<String> {
         let kind = RunnerChoice::Tart.resolve(HostTools::detect());
         let kind = kind.map_err(String::from);

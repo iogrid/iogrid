@@ -1548,7 +1548,7 @@ const ONLY_PHONES: &str =
 #[tokio::test]
 async fn a_mac_with_8_gb_makes_its_image_and_runs_one_phone() {
     let (mac, mut settings) = a_small_mac();
-    // It does not help that he asks for two.
+    // It does not help to ask for two.
     settings.max_builds = 2;
     // Google's kit is for builds, so this Mac fetches none.
     std::fs::remove_file(mac.path("internet/list.xml")).unwrap();
@@ -1681,7 +1681,7 @@ async fn no_phone_begins_while_the_owner_needs_the_memory() {
     program.end().await;
 }
 
-// What the owner reads while his Mac makes its image is that, though the making takes memory.
+// What the owner reads while the Mac makes its image is that, though the making takes memory.
 #[tokio::test]
 async fn an_owner_of_a_small_mac_reads_how_far_its_image_is() {
     let (mac, settings) = a_small_mac();

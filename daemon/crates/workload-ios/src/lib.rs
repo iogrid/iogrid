@@ -467,7 +467,7 @@ impl Settings {
             if self.android {
                 return Ok((RunnerKind::Tart, vec![Platform::Android]));
             }
-            // His yes to the iPhone, if there was one, is no yes to these.
+            // A yes to the iPhone, if there was one, is no yes to these.
             let what = self.host.only_phones();
             return Err(format!("{what}. To switch the phones on: iogridd connect"));
         }
