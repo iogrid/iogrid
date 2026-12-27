@@ -109,6 +109,14 @@ function look(m: HomeMac): Says {
   };
 }
 
+/** What comes after the reason of a computer that cannot work. Some reasons say themselves what they wait for, and one waits for its owner. */
+function goesOn(m: HomeMac): string {
+  const why = m.why ?? "";
+  if (/; it (waits for a new version of iogridd|goes on by itself when that is over)$/.test(why)) return "";
+  if (/`softwareupdate [^`]+` brings it$/.test(why)) return ` Type that in the Terminal of the ${kind(m)}. Then it goes on by itself.`;
+  return " It tries again by itself.";
+}
+
 const sentence = (text: string) => (/[.?]$/.test(text.trim()) ? text.trim() : `${text.trim()}.`);
 
 export function macSays(m: HomeMac): Says {
@@ -156,7 +164,7 @@ export function macSays(m: HomeMac): Says {
     case "refused": {
       // What went wrong is a line of a tool here.
       const again = /; the next try is at (.+)$/s.exec(m.why ?? "")?.[1];
-      const text = again ? `Something went wrong while it got ready. It tries again at ${again}, by its own clock.` : `It says: ${sentence(m.why ?? "")} It tries again by itself.`;
+      const text = again ? `Something went wrong while it got ready. It tries again at ${again}, by its own clock.` : `It says: ${sentence(m.why ?? "")}${goesOn(m)}`;
       return { is: "cannot work right now.", text, short: "not now" };
     }
     case "stopped":
