@@ -11,7 +11,7 @@ import { read, useNow } from "@/lib/look";
 import { ago, count, sentence } from "@/lib/words";
 
 import { pageOfMac } from "../people/find";
-import { type About, Steady, useStanding } from "../standing";
+import { type About, Nothing, Steady, useStanding } from "../standing";
 import { idOf, type Mac, type MacList, MOST_MACS, nameOf, useMacs, waits } from "./macs";
 import { NEW_MACS, NewMacs } from "./new-macs";
 
@@ -83,7 +83,7 @@ function Everything() {
   return (
     <>
       <Section title="Wait for a yes">
-        {wait.places?.length === 0 ? <p className="soft none">Nobody waits for a yes.</p> : null}
+        <Nothing in={[wait]}>Nobody waits for a yes.</Nothing>
         <NewMacs list={wait} now={now} />
       </Section>
       <Section title="All of them" more={look.data ? <span className="soft">{count(macs.length, "machine")}{look.data.more ? " or more" : ""}</span> : null}>

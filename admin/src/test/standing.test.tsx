@@ -16,6 +16,11 @@ const wish = (name: string, hours: number, more: object = {}) => ({
   mail: `${name}@example.org`, what: "invitation", wants: "mac", asked_at: at(hours), invited: false, ...more,
 });
 const alarm = (id: number) => ({ id, text: `Number ${id} is late.`, created_at: at(1) });
+const receipt = (id: number) => ({
+  id, state: "operator", text: "We know no top-up for it.", may_book: true, may_close: true, may_send_back: false, transfers: 1, receipt: true,
+  credit: "30000000000", test: false, token: "USD", decimals: 2, amount: `${id}00`, payer_check: "clear", received_at: at(1), ping_id: `rcpt_${id}`,
+  payment_id: `pay_${id}`, reference: "", workspace_id: "2222abcd-2222-4222-8222-222222222222", topup_known: false,
+});
 const mac = (n: number, buildCheck: object = { askedAt: at(n) }) => ({
   id: { value: `${n}1111111-0000-4000-8000-000000000001` }, ownerUserId: { value: "9" }, displayName: `Mac ${n}`, buildCheck,
 });
@@ -23,18 +28,23 @@ const mac = (n: number, buildCheck: object = { askedAt: at(n) }) => ({
 let wishes: ReturnType<typeof wish>[];
 let alarms: object[];
 let macs: object[];
+let receipts: { id: number }[];
+let next: string;
 const post = vi.fn();
-/** Every row is this high in a browser: jsdom draws nothing. */
+/** Every row is this high in a browser, and 300 more with something open in it: jsdom draws nothing. */
 let height: number;
 
 beforeEach(() => {
   vi.useFakeTimers();
   [wishes, alarms, macs, height] = [["ann", "bob", "cid"].map((name, i) => wish(name, i + 1)), [], [], 120];
-  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(() => new DOMRect(0, 0, 300, height));
+  [receipts, next] = [[], ""];
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+    return new DOMRect(0, 0, 300, this.querySelector("details[open]") ? height + 300 : height);
+  });
   const get = async (path: string) => {
     if (path.endsWith("/wishes")) return { wishes, all: wishes.length };
     if (path.endsWith("/alarms")) return { alarms };
-    if (path.endsWith("/receipts")) return { receipts: [], all: 0, next: "" };
+    if (path.endsWith("/receipts")) return { receipts, all: next ? 150 : receipts.length, next };
     if (path.endsWith("/money")) return { money: [], all: 0 };
     if (path.endsWith("/programs")) return { machines: [] };
     return { accounts: [], open_holds: [] };
@@ -43,6 +53,7 @@ beforeEach(() => {
     if (path.endsWith("/providers/list")) return { providers: macs };
     if (path.endsWith("/invite")) wishes = wishes.map((w) => (w.mail === body.mail ? { ...w, invited: true } : w));
     if (path.endsWith("/forget")) wishes = wishes.filter((w) => w.mail !== body.mail);
+    if (path.endsWith("/book")) receipts = receipts.filter((r) => !path.includes(`/${r.id}/`));
     if (path.endsWith("/close")) alarms = alarms.filter((a) => !path.includes(`/${(a as { id: number }).id}/`));
     return undefined;
   });
@@ -161,7 +172,8 @@ describe("Today", () => {
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Four things need you.");
     expect(screen.queryByTestId("alarm")).toBeNull();
     expect(screen.queryByTestId("new-mac")).toBeNull();
-    expect(screen.getByText("No alarm, and no money that waits.")).toBeInTheDocument();
+    expect(screen.getAllByText("What has come is not shown yet.")).toHaveLength(2);
+    expect(screen.queryByText("No alarm, and no money that waits.")).toBeNull();
     fireEvent.click(button("Three more have come. Show them"));
     expect(screen.getAllByTestId("alarm")).toHaveLength(2);
     expect(screen.getByTestId("new-mac")).toBeInTheDocument();
@@ -212,4 +224,102 @@ describe("Today", () => {
     await pass(50);
     expect(invited()).toEqual(["ann", "bob"]);
   });
+});
+
+describe("the rare ways in which a press could meet somebody else", () => {
+  /** Until this is so, or a minute has gone. */
+  async function until(is: () => boolean) {
+    for (let i = 0; i < 1_200 && !is(); i++) await pass(50);
+    expect(is()).toBe(true);
+  }
+  /** Right after something has moved, and once more when it has stood there for a moment. */
+  async function onlyTheSecondPressCounts(name: string) {
+    const before = invited();
+    press(name);
+    await pass(50);
+    expect(invited()).toEqual(before);
+    await pass(1_100);
+    press(name);
+    await pass(50);
+    expect(invited()).toEqual([...before, name]);
+  }
+  const press = (name: string) => fireEvent.click(button(`Invite ${name}@example.org`));
+
+  it("Today shows the next who ask, also when all that stand there are answered", async () => {
+    wishes = ["a", "b", "c", "d", "e", "f", "g", "h"].map((name, i) => wish(name, i + 1));
+    render(<Today />);
+    await pass(1_100);
+    for (const name of ["a", "b", "c", "d", "e", "f"]) {
+      press(name);
+      await pass(100);
+    }
+    expect(invited()).toHaveLength(6);
+    expect(screen.queryByRole("button", { name: /^Invite/ })).toBeNull();
+    expect(screen.getByRole("link", { name: "Two people ask to come in" })).toBeInTheDocument();
+    fireEvent.click(button("Show more who ask"));
+    expect(document.activeElement).toHaveTextContent("g@example.org");
+    expect(rows().slice(0, 3)).toEqual(["g", "h", "a done"]);
+    expect(screen.queryByRole("button", { name: "Show more who ask" })).toBeNull();
+    await onlyTheSecondPressCounts("g");
+  });
+
+  it("shows more also while the first ones still wait, and leaves them where they are", async () => {
+    wishes = ["a", "b", "c", "d", "e", "f", "g"].map((name, i) => wish(name, i + 1));
+    render(<Today />);
+    await pass(1_100);
+    expect(screen.getByRole("link", { name: "All 7 who ask" })).toBeInTheDocument();
+    fireEvent.click(button("Show more who ask"));
+    expect(rows()).toEqual(["a", "b", "c", "d", "e", "f", "g"]);
+  });
+
+  it("a payment is booked right after its question was opened, and all below it comes up", async () => {
+    receipts = [receipt(1), receipt(2)];
+    render(<Today />);
+    await pass(1_100);
+    const form = screen.getAllByRole("form", { name: /^Put 30 GRID into a balance/, hidden: true })[0]!;
+    form.closest("details")!.open = true;
+    await pass(200);
+    fireEvent.change(within(form).getByLabelText("Why, for our record"), { target: { value: "it was lost" } });
+    fireEvent.submit(form);
+    await until(() => !!screen.queryByText("30 GRID put into the balance."));
+    expect(screen.getByText("30 GRID put into the balance.").closest("li")!.style.minHeight).toBe("");
+    await onlyTheSecondPressCounts("bob");
+  });
+
+  it("the button that lies over the page goes by itself", async () => {
+    render(<Today />);
+    await pass(1_100);
+    const floats = () => !!screen.queryByRole("button", { name: "One more has come. Show it" });
+    wishes = [wish("stranger", 0), ...wishes];
+    await until(floats);
+    await pass(1_100);
+    wishes = wishes.slice(1);
+    await until(() => !floats());
+    await onlyTheSecondPressCounts("bob");
+  });
+
+  it("an open question goes, because somebody else has invited that person", async () => {
+    render(<AskedPanel />);
+    await pass(1_100);
+    fireEvent.click(button("Delete ann@example.org"));
+    await pass(1_100);
+    const stands = () => !!document.querySelector("dialog[open]");
+    expect(stands()).toBe(true);
+    wishes = wishes.map((w) => (w.mail.startsWith("ann") ? { ...w, invited: true } : w));
+    await until(() => !stands());
+    await onlyTheSecondPressCounts("bob");
+  });
+});
+
+it("does not say that a payment is settled which only stands on the next page now", async () => {
+  [receipts, next] = [[receipt(1), receipt(2)], "x"];
+  render(<Today />);
+  await pass(1_100);
+  receipts = [receipt(3), receipt(1)];
+  await pass(30_000);
+  expect(screen.getByText("2 USD through Ping: it does not stand in this part of the list any more.")).toBeInTheDocument();
+  // Without a next page it is.
+  next = "";
+  await pass(30_000);
+  expect(screen.getByText("2 USD through Ping: it does not wait any more.")).toBeInTheDocument();
 });

@@ -4,7 +4,7 @@ import * as React from "react";
 import { useRouter } from "next/navigation";
 import type { Route } from "next";
 
-import { ButtonLink, Head, Section, Trouble } from "@/design";
+import { Button, ButtonLink, Head, Section, Trouble } from "@/design";
 import { useNow } from "@/lib/look";
 import { ago, numberWord } from "@/lib/words";
 
@@ -18,10 +18,10 @@ import { Receipts, RECEIPTS, useReceipts } from "../money/receipts";
 import { MONEY, useWaitingMoney, WaitingMoney } from "../money/waiting-money";
 import { search } from "../people/find";
 import { Find } from "../people/search";
-import { Steady, useStanding } from "../standing";
+import { Nothing, Steady, useStanding, useSteady } from "../standing";
 import { Now, version, VersionNow } from "./now";
 
-/** So many who ask stand here; all of them on their own page. */
+/** So many who ask stand here, and so many more with each press; all of them on their own page. */
 const FIRST = 6;
 
 /** What needs a person, by what each look has found. Null: that one has not worked yet. */
@@ -58,6 +58,8 @@ function Parts() {
   const sent = useStanding(money, MONEY);
   const added = useStanding(macs, NEW_MACS);
   const ask = useStanding(wishes, ASKING);
+  const { show } = useSteady();
+  const [most, setMost] = React.useState(FIRST);
 
   const everybody = wishes.data && people(wishes.data.wishes);
   const looks = [alarms, receipts, money, macs, wishes];
@@ -74,7 +76,6 @@ function Parts() {
   );
   const times = looks.map((look) => look.at);
   const at = times.includes(null) ? null : Math.min(...(times as number[]));
-  const quiet = !trouble && [alarmed, paid, sent].every((list) => list.places?.length === 0);
   const newest = programs.data && version(programs.data).newest;
 
   return (
@@ -107,30 +108,43 @@ function Parts() {
         <div className="two rg">
           <div>
             <Section title="Before people notice">
-              {quiet ? <p className="soft none">No alarm, and no money that waits.</p> : null}
+              {trouble ? null : <Nothing in={[alarmed, paid, sent]}>No alarm, and no money that waits.</Nothing>}
               <Alarms list={alarmed} now={now} />
               <Receipts list={paid} more={more} now={now} />
               <WaitingMoney list={sent} now={now} />
             </Section>
             <Section title="New Macs">
-              {added.places?.length === 0 ? <p className="soft none">Nobody waits for a yes.</p> : null}
+              <Nothing in={[added]}>Nobody waits for a yes.</Nothing>
               <NewMacs list={added} programs={programs.data?.machines} now={now} />
             </Section>
           </div>
           <div>
             <Section id="ask" title="They ask to come in">
               {wishes.error ? <Trouble>Who asks could not be loaded: {wishes.error}</Trouble> : null}
-              {ask.places?.length === 0 ? <p className="soft none">Nobody asks.</p> : null}
+              <Nothing in={[ask]}>Nobody asks.</Nothing>
               <ul className="list">
-                {ask.places?.slice(0, FIRST).map((p) => (
+                {ask.places?.slice(0, most).map((p) => (
                   <PersonRow key={p.key} place={p} now={now} list={ask} />
                 ))}
               </ul>
-              <p style={{ marginTop: 12 }}>
+              <div className="row" style={{ marginTop: 12 }}>
+                {/* An answered row keeps its place, so the next ones do not come up by themselves. */}
+                {ask.places?.slice(most).some((p) => p.line === null) ? (
+                  <Button
+                    small
+                    look="line"
+                    onClick={() => {
+                      setMost((n) => n + FIRST);
+                      show();
+                    }}
+                  >
+                    Show more who ask
+                  </Button>
+                ) : null}
                 <ButtonLink href="/people/asked" look="word">
-                  {ask.open > FIRST ? `All ${ask.open} who ask` : "All who left an address"}
+                  {ask.open > most ? `All ${ask.open} who ask` : "All who left an address"}
                 </ButtonLink>
-              </p>
+              </div>
             </Section>
             <Section title="Now">
               <Now programs={programs} macs={macs} balances={balances} everybody={everybody} />

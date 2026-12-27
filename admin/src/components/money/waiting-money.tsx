@@ -36,7 +36,7 @@ const keyOf = (m: Entry) => `money-${m.id}`;
 export const MONEY: About<Waiting, Entry> = {
   rows: ({ money }) => money,
   key: keyOf,
-  gone: (m) => `${formatGrid(m.amount)} in our wallet: they do not wait any more.`,
+  gone: (m, { money, all }) => `${formatGrid(m.amount)} in our wallet: they do not ${all > money.length ? "stand in this part of the list" : "wait"} any more.`,
 };
 
 /** Each waits here until a person has put it into a balance, or has ended it without. */

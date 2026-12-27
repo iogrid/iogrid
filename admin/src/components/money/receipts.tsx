@@ -71,7 +71,8 @@ const keyOf = (r: Receipt) => `ping-${r.id}`;
 export const RECEIPTS: About<ReceiptPage, Receipt> = {
   rows: ({ receipts }) => receipts,
   key: keyOf,
-  gone: (r) => `${amountOf(r)} through Ping: it does not wait any more.`,
+  // One of a new buyer comes before the second ones of all others, and moves the last of a full page to the next one.
+  gone: (r, { next }) => `${amountOf(r)} through Ping: it does not ${next ? "stand in this part of the list" : "wait"} any more.`,
 };
 
 /**

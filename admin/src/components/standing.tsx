@@ -26,7 +26,7 @@ interface Page {
   /** Grows each time that the lists take in what is new. */
   turn: number;
   tell: (list: string, has: Has | null) => void;
-  /** Takes in what is new, now. */
+  /** Takes in what is new, because somebody wants to see it: the keys go to the first row that comes. */
   show: () => void;
   /** Something moves. */
   moved: () => void;
@@ -53,24 +53,29 @@ export function Steady({ children }: { children: React.ReactNode }) {
   const pressed = React.useRef(false);
   const ready = useSettled(`${turn} ${moves}`);
 
-  const page = React.useMemo<Page>(
-    () => ({
-      turn,
-      tell: (list, has) =>
-        setLists(({ [list]: _, ...others }) => (has ? { ...others, [list]: has } : others)),
-      show: () => setTurn((n) => n + 1),
-      moved: () => setMoves((n) => n + 1),
-    }),
-    [turn],
+  const tell = React.useCallback<Page["tell"]>(
+    (list, has) => setLists(({ [list]: _, ...others }) => (has ? { ...others, [list]: has } : others)),
+    [],
   );
+  const show = React.useCallback(() => {
+    pressed.current = true;
+    setTurn((n) => n + 1);
+  }, []);
+  const moved = React.useCallback(() => setMoves((n) => n + 1), []);
+  const page = React.useMemo<Page>(() => ({ turn, tell, show, moved }), [turn, tell, show, moved]);
   const fresh = new Set(Object.values(lists).flatMap((has) => has.fresh)).size;
   const open = Object.values(lists).reduce((sum, has) => sum + has.open, 0);
 
   // Where nothing waits for a press, nothing can move away from under one.
-  const { show, moved } = page;
   React.useEffect(() => {
-    if (fresh && !open) show();
-  }, [fresh, open, show]);
+    if (fresh && !open) setTurn((n) => n + 1);
+  }, [fresh, open]);
+
+  // The button below lies over the page. When it goes by itself, a press on its way to it falls on what lies behind.
+  const floats = fresh > 0 && open > 0;
+  useBeforeSeen(() => {
+    if (!floats) moved();
+  }, [floats, moved]);
 
   // What stood behind a question comes under the finger that has just answered it.
   React.useEffect(() => {
@@ -91,15 +96,8 @@ export function Steady({ children }: { children: React.ReactNode }) {
         <Still ready={ready}>{children}</Still>
       </div>
       <div aria-live="polite">
-        {fresh && open ? (
-          <button
-            type="button"
-            className="said"
-            onClick={() => {
-              pressed.current = true;
-              show();
-            }}
-          >
+        {floats ? (
+          <button type="button" className="said" onClick={show}>
             {fresh === 1 ? "One more has come." : `${numberWord(fresh)} more have come.`} <u>{fresh === 1 ? "Show it" : "Show them"}</u>
           </button>
         ) : null}
@@ -124,8 +122,6 @@ interface Kept<T> {
   row: T;
   /** As it was when it came. */
   first: T;
-  /** With which turn it came. */
-  turn: number;
   /** The newest look has it. */
   waits: boolean;
 }
@@ -164,7 +160,7 @@ export function useStanding<D, T>(look: Look<D>, about: About<D, T>): Standing<D
   const { data } = look;
   if (data !== null && (data !== seen.data || turn !== seen.turn)) {
     const rows = new Map(about.rows(data).map((row) => [about.key(row), row]));
-    const old = new Map(seen.places.map((p) => [p.key, p]));
+    const old = new Set(seen.places.map((p) => p.key));
     const standing = seen.places.map((p) => ({ ...p, row: rows.get(p.key) ?? p.row, waits: rows.has(p.key) }));
     const all = seen.data === null || turn !== seen.turn;
     now = all
@@ -172,7 +168,7 @@ export function useStanding<D, T>(look: Look<D>, about: About<D, T>): Standing<D
           data,
           turn,
           places: [
-            ...[...rows].map(([key, row]) => ({ key, row, first: row, turn: old.get(key)?.turn ?? turn, waits: true })),
+            ...[...rows].map(([key, row]) => ({ key, row, first: row, waits: true })),
             ...standing.filter((p) => !p.waits),
           ],
           fresh: [],
@@ -219,18 +215,32 @@ export function PlaceRow<T>({ place, className, testId, children }: PlaceRowProp
   const [kept, setKept] = React.useState<number | null>(null);
   const waits = place.line === null;
   const ready = useSettled(waits);
+  const [born] = React.useState(turn);
+  const isNew = turn > 0 && born === turn;
+
+  /** How high it is, and 0 while something in it is open: a line that high would be a large hole, so there the page moves. */
+  const measure = React.useCallback(() => {
+    const row = ref.current!;
+    height.current = row.querySelector("details[open]") ? 0 : row.getBoundingClientRect().height;
+  }, []);
+  // The browser opens it by itself, and nothing here is drawn anew by that.
+  React.useEffect(() => {
+    if (!waits) return;
+    const row = ref.current!;
+    row.addEventListener("toggle", measure, true);
+    return () => row.removeEventListener("toggle", measure, true);
+  }, [waits, measure]);
 
   useBeforeSeen(() => {
-    const row = ref.current!;
     if (waits) {
-      // One that somebody has opened would leave a large hole: there the page moves, and says so.
-      height.current = row.querySelector("details[open]") ? 0 : row.getBoundingClientRect().height;
+      measure();
       if (kept === null) return;
       setKept(null);
       moved();
     } else if (kept === null) {
       setKept(height.current);
-      if (!height.current || row.getBoundingClientRect().height > height.current) moved();
+      // Answered by somebody else: a question that stood open over it has gone with it, and nobody has pressed for that.
+      if (!place.mine || !height.current || ref.current!.getBoundingClientRect().height > height.current) moved();
     }
   });
 
@@ -239,8 +249,8 @@ export function PlaceRow<T>({ place, className, testId, children }: PlaceRowProp
       ref={ref}
       className={cn(className, !waits && "was")}
       data-testid={waits ? testId : undefined}
-      data-new={place.turn === turn && turn > 0 ? "" : undefined}
-      tabIndex={place.turn === turn && turn > 0 ? -1 : undefined}
+      data-new={isNew ? "" : undefined}
+      tabIndex={isNew ? -1 : undefined}
       style={kept ? { minHeight: kept } : undefined}
     >
       {waits ? (
@@ -252,6 +262,15 @@ export function PlaceRow<T>({ place, className, testId, children }: PlaceRowProp
       )}
     </li>
   );
+}
+
+/**
+ * What stands where nothing waits. As high, and true, when something has come that is not shown yet: the button that shows it
+ * lies over the page.
+ */
+export function Nothing({ in: lists, children }: { in: Pick<Standing<unknown, unknown>, "places" | "open">[]; children: React.ReactNode }) {
+  if (!lists.every((list) => list.places?.length === 0)) return null;
+  return <p className="soft none">{lists.some((list) => list.open) ? "What has come is not shown yet." : children}</p>;
 }
 
 /** Things to decide, one card each. */

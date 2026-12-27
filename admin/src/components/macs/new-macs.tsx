@@ -19,7 +19,8 @@ const MEMORY = 16 * 1024;
 export const NEW_MACS: About<MacList, Mac> = {
   rows: ({ macs }) => waiting(macs),
   key: idOf,
-  gone: (mac, { macs }) => already("yes", macs.find((m) => idOf(m) === idOf(mac))) ?? `${nameOf(mac)} does not wait any more.`,
+  gone: (mac, { macs, more }) =>
+    already("yes", macs.find((m) => idOf(m) === idOf(mac))) ?? `${nameOf(mac)} does not ${more ? "stand in this part of the list" : "wait"} any more.`,
 };
 
 export function NewMacs({ list, programs, now }: { list: Standing<MacList, Mac>; programs?: Program[]; now: number }) {

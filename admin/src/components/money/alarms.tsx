@@ -47,7 +47,7 @@ const keyOf = (alarm: Alarm) => `alarm-${alarm.id}`;
 export const ALARMS: About<Alarmed, Alarm> = {
   rows: ({ alarms }) => alarms,
   key: keyOf,
-  gone: ({ kind }) => `Somebody has closed it already: ${about(kind)}.`,
+  gone: ({ kind }, { alarms }) => (alarms.length < MOST ? `Somebody has closed it already: ${about(kind)}.` : `${about(kind)}: it is not one of the ${MOST} newest any more.`),
 };
 
 /** The open alarms. Each stays until somebody closes it, also when no mail about it could be sent. */
