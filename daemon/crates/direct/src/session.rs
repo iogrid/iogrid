@@ -41,7 +41,7 @@ const IDLE: Duration = Duration::from_secs(60);
 const WITHOUT_SERVICE: Duration = Duration::from_secs(15 * 60);
 /// How many looks for a way one customer's end gets: so many at once, and then one in this time. Each sends packets
 /// to addresses that the other end has named.
-const LOOKS: (u32, Duration) = (8, Duration::from_secs(5));
+pub(crate) const LOOKS: (u32, Duration) = (8, Duration::from_secs(5));
 /// Connections to the program at once. The other end takes another copy long before.
 const STREAMS: u32 = 128;
 /// How long a program may take to take a connection.

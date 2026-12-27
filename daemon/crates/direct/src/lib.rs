@@ -495,6 +495,27 @@ mod tests {
                 }
             }
         }
+
+        /// The home ends the pipe.
+        async fn ends(&mut self) {
+            let end = async { while self.hears().await.is_some() {} };
+            let within = Duration::from_secs(5);
+            let ended = tokio::time::timeout(within, end).await;
+            ended.expect("the pipe goes on");
+        }
+
+        /// Asks for so many looks, with time for each, and says how many it got.
+        async fn looks(&mut self, times: usize) -> usize {
+            let mut got = 0;
+            for _ in 0..times {
+                self.say(&look("user"));
+                let wait = Duration::from_millis(5);
+                while let Ok(Some(m)) = tokio::time::timeout(wait, self.hears()).await {
+                    got += usize::from(m.kind == TRY);
+                }
+            }
+            got
+        }
     }
 
     fn look(user: &str) -> Message {
@@ -510,22 +531,25 @@ mod tests {
         Home::start(Arc::new(Nothing), Config { ask_router: false }).unwrap()
     }
 
-    /// Every look sends packets to addresses that somebody else has named, so there are not as many as one wants.
+    /// Every look sends packets to addresses that somebody else has named, so there are not as many as one wants:
+    /// neither for one customer nor for all together.
     #[tokio::test]
     async fn looks_come_at_a_measured_pace() {
+        let begin = std::time::Instant::now();
+        let most = |(at_once, every): (u32, Duration)| {
+            at_once as usize + (begin.elapsed().as_millis() / every.as_millis()) as usize
+        };
         let (home, tool) = (home(), Key::new().unwrap());
         let mut service = Service::open(&home, &tool, "a").await;
-        for _ in 0..200 {
-            service.say(&look("user"));
+        let one = service.looks(100).await;
+        assert!((1..=most(session::LOOKS)).contains(&one), "{one} looks");
+
+        let mut all = one;
+        for n in 0..16 {
+            let mut service = Service::open(&home, &tool, &n.to_string()).await;
+            all += service.looks(session::LOOKS.0 as usize).await;
         }
-        let mut looks = 0;
-        let count = async {
-            while let Some(m) = service.hears().await {
-                looks += u32::from(m.kind == TRY);
-            }
-        };
-        let _ = tokio::time::timeout(Duration::from_secs(2), count).await;
-        assert!((1..=8).contains(&looks), "{looks} looks");
+        assert!((one + 1..=most(LOOKS)).contains(&all), "{all} looks");
     }
 
     /// The longest names that are let in fit into a packet, and a longer one ends its pipe and nothing else.
@@ -545,7 +569,7 @@ mod tests {
         });
         tokio::time::sleep(Duration::from_millis(500)).await;
         service.say(&look(&"u".repeat(2000)));
-        while service.hears().await.is_some() {}
+        service.ends().await;
         Service::open(&home, &tool, "a").await;
     }
 
@@ -557,7 +581,7 @@ mod tests {
         let session = home.0.sessions.lock().values().next().unwrap().clone();
         assert!(!session.is_over());
         service.say(&Message::new(END));
-        while service.hears().await.is_some() {}
+        service.ends().await;
         tokio::time::timeout(Duration::from_secs(5), async {
             while !home.0.sessions.lock().is_empty() {
                 tokio::time::sleep(Duration::from_millis(10)).await;

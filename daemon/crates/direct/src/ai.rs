@@ -334,7 +334,63 @@ fn to_model(fields: &impl serde::Serialize) -> Bytes {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::keys::Key;
+    use crate::session::transport;
+    use crate::socket::Socket;
+    use crate::Rate;
+    use iogrid_workload_program::{Door, Stream, Trouble};
     use serde_json::{json, Value};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    struct NoModel;
+
+    #[async_trait::async_trait]
+    impl Door for NoModel {
+        async fn request(&self, _: &RunId, _: Request<Body>) -> Result<Response<Body>, Trouble> {
+            Err(Trouble::Gone)
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl Port for NoModel {
+        async fn connect(&self, _: &RunId) -> Result<Box<dyn Stream>, Trouble> {
+            Err(Trouble::Gone)
+        }
+    }
+
+    /// What a home with so many KB for all questions says to one of 100 KB whose last byte never comes.
+    async fn half_a_question(room: usize) -> String {
+        let session = Session::new(
+            RunId::try_from("0123456789abcdef0123456789abcdef".to_owned()).unwrap(),
+            Key::new().unwrap().cert.to_vec(),
+            true,
+            Socket::open().unwrap(),
+            transport(Rate::Measured),
+            Arc::new(Semaphore::new(room)),
+        )
+        .unwrap();
+        session.tally.budget(100);
+        let (mut customer, home) = tokio::io::duplex(1 << 20);
+        let served = tokio::spawn(serve(Arc::new(session), Arc::new(NoModel), home));
+        let head = format!(
+            "POST {CHAT} HTTP/1.1\r\nHost: home\r\nIogrid-Call: 1\r\nContent-Length: 102400\r\n\r\n{{"
+        );
+        customer.write_all(head.as_bytes()).await.unwrap();
+        let mut said = String::new();
+        let answer = customer.read_to_string(&mut said);
+        let _ = tokio::time::timeout(2 * ARRIVES, answer).await;
+        served.abort();
+        said
+    }
+
+    /// A question has its part of the memory before it comes, and does not hold it for ever.
+    #[tokio::test(start_paused = true)]
+    async fn half_a_question_does_not_stay() {
+        let said = half_a_question(99).await;
+        assert!(said.contains("iogrid-direct: room"), "{said}");
+        let said = half_a_question(100).await;
+        assert!(said.contains("iogrid-direct: slow"), "{said}");
+    }
 
     fn chat(more: Value) -> Option<Value> {
         let mut q = json!({"model": "m", "messages": [{"role": "user", "content": "hello"}]});
