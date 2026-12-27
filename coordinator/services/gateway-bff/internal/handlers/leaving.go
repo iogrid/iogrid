@@ -30,7 +30,7 @@ import (
 
 // open is what somebody still has at ioGrid, as billing-svc says it.
 type open struct {
-	Orders       int   `json:"orders"`       // builds and phones that run now
+	Orders       int   `json:"orders"`       // builds, phones and programs that run now
 	TopUps       int   `json:"topups"`       // payments on their way in
 	Payouts      int   `json:"payouts"`      // on their way out
 	Subscription bool  `json:"subscription"` // a card that is charged each month
@@ -329,8 +329,8 @@ func (a *API) stopAll(ctx context.Context, who due) error {
 			return err
 		}
 	}
-	// What they have begun in teams of others: a link that shows an app, a phone, an order. The team pays
-	// for it, and nobody there knows of it.
+	// What they have begun in teams of others: a link that shows an app, a phone, a build, a program. The team
+	// pays for it, and nobody there may know of it.
 	theirs := "/internal/v1/people/" + user.String()
 	if !a.BuildsOff {
 		if err := tell(ctx, "build-gateway", a.Clients.BuildsRaw, http.MethodDelete, theirs, nil, nil); err != nil {

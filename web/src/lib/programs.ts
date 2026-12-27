@@ -1,4 +1,5 @@
 import { ApiError, browserApi } from "@/lib/api";
+import { NOT_A_MEMBER } from "@/lib/team";
 
 /**
  * A customer's own program on somebody's computer (docs/contracts/programs-v1.md): the words of its service, what it
@@ -89,7 +90,8 @@ export function why(e: unknown): string {
   if (!(e instanceof ApiError) || e.status === 0) return "We cannot reach ioGrid. Look at your internet, then try again.";
   if (isOff(e)) return OFF;
   if (e.code === "insufficient_credit") return "You do not have enough GRID for it. Buy some, then start it.";
-  if (["bad_order", "too_many", "idempotency_conflict", "owner_or_admin_only"].includes(e.code) && e.message) {
+  if (e.code === "owner_or_admin_only") return NOT_A_MEMBER;
+  if (["bad_order", "too_many", "idempotency_conflict", "workspace_closed"].includes(e.code) && e.message) {
     const text = e.message.charAt(0).toUpperCase() + e.message.slice(1);
     return /[.!?]$/.test(text) ? text : `${text}.`;
   }

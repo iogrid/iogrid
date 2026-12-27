@@ -247,6 +247,20 @@ describe("one program", () => {
     expect(del).toHaveBeenCalledWith(`${AT}/${ID}?workspace_id=${W}`);
   });
 
+  it("a member of a team reads that they may neither stop nor start one", async () => {
+    const no = new ApiError(403, "owner_or_admin_only", "only an owner or admin of the workspace may do that");
+    mine = [program()];
+    del.mockRejectedValueOnce(no);
+    await show(<OneProgram id={ID} />);
+    await press("Stop it");
+    const asks = screen.getByRole("dialog", { name: "Stop speech?" });
+    const yes = within(asks).getByRole("button", { name: "Stop it" });
+    await settles(yes);
+    await act(async () => void fireEvent.click(yes));
+    expect(within(asks).getByRole("alert")).toHaveTextContent("Only an owner or an admin of the team can do this. Ask one of them.");
+    expect(why(no)).toBe("Only an owner or an admin of the team can do this. Ask one of them.");
+  });
+
   it("is over: why, what it cost, and no button any more", async () => {
     mine = [program({ state: "stopped", reason: "Your GRID are used up.", ended_at: new Date().toISOString() })];
     await show(<OneProgram id={ID} />);

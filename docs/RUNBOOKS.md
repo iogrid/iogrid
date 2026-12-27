@@ -665,7 +665,7 @@ What it does and why stands in [ADR 0016](adr/0016-a-team-and-leaving.md). It ha
 
 1. The network policies, the ConfigMaps and the token volume of `build-gateway`. `providers-svc` and `build-gateway` get `IDENTITY_SVC_URL`; `billing-svc` has it.
 2. `identity-svc`. In its database `SELECT max(version_id) FROM goose_db_version WHERE is_applied;` says 14.
-3. `billing-svc`, `providers-svc`, `workloads-svc`, `build-gateway`, `telemetry-svc`, `vpn-svc`: each gets the calls by which it forgets somebody. `gateway-bff` looks only whether they are ready, not whether they know these calls, and an older one would stop a deletion in the middle until it is replaced. With the first release nothing is due for seven days, so there these may also come after `gateway-bff`.
+3. `billing-svc`, `providers-svc`, `workloads-svc`, `build-gateway`, `telemetry-svc`, `vpn-svc`: each gets the calls by which it forgets somebody. `program-gateway` has the image of `build-gateway` and follows it, before or after: it refuses the keys of a closed workspace, and makes the table for that itself. `gateway-bff` looks only whether they are ready, not whether they know these calls, and an older one would stop a deletion in the middle until it is replaced. With the first release nothing is due for seven days, so there these may also come after `gateway-bff`.
 4. `gateway-bff`. From here on whoever only looks changes nothing any more, `DELETE /api/v1/me` answers 410, and every two minutes it looks for accounts whose seven days are over.
 5. `web` and `admin`.
 
@@ -683,7 +683,7 @@ SELECT count(*) FROM users u WHERE deleted_at IS NOT NULL
    AND NOT EXISTS (SELECT 1 FROM leavings l WHERE l.user_id = u.id);
 ```
 
-**What becomes of a deletion:** `SELECT user_id, ends_at, held, begun_at, erased_at, next_at FROM leavings ORDER BY next_at;` in the database of `identity-svc`. `held` is what stands in the way, and the person reads it on the page. A row with `begun_at` and no `erased_at` for longer than some minutes: the log of `gateway-bff` names the service that does not answer. It goes on by itself when that service is back. A row with `erased_at` goes ten minutes later.
+**What becomes of a deletion:** `SELECT user_id, ends_at, held, begun_at, erased_at, next_at FROM leavings ORDER BY next_at;` in the database of `identity-svc`. `held` is what stands in the way, and the person reads it on the page. A row with `begun_at` and no `erased_at` for longer than some minutes: the log of `gateway-bff` names the service that does not answer. It goes on by itself when that service is back. In the log of `build-gateway`, `runs are not over yet, or not charged` means that `workloads-svc`, `providers-svc` or `billing-svc` does not answer it; and `Programs have to be switched on for that` means that programs were switched off while some still ran: set `BUILD_GATEWAY_PROGRAMS=on` again until the row is gone. A row with `erased_at` goes ten minutes later.
 
 **Way back,** the last one first: `web` and `admin`, `gateway-bff`, then the others in any order. The images before are enough: leave the tables. While an account is on its way out (`begun_at` is set) keep `gateway-bff` until the row is gone, or nobody goes on with it. An account whose row has `erased_at` cannot be brought back by any image, only by a backup. Never run `0013` backwards: it takes the names of who made which key, and the wishes to go.
 

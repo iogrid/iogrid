@@ -51,6 +51,12 @@ one replica at a time has an account, for ten minutes. It begins only while all 
 the account: the next round goes on. A two-phase commit over seven databases was the other way, and none of
 them would answer while one is away.
 
+**A program is over only when it is paid.** A build ends by itself; a program that stays runs until somebody stops
+it. `build-gateway` leads its runs (ADR 0014), so it ends them itself, before `workloads-svc` empties its orders: a run
+that only the queue has ended would look for another computer. It answers when each run is over and its hold is closed,
+and only then forgets the program. Until that the answer is an error, and the next round asks again. While programs are
+switched off it forgets those that are over, and refuses to forget one that is not.
+
 **An old session writes nothing.** The cookie of the website is good for 30 days and a token of the API for
 15 minutes, and both name the number. `gateway-bff` asks `identity-svc` for each person whether the account is
 gone, and keeps the answer for 30 seconds; the website asks the same for its session. Then the answer is 401
@@ -68,10 +74,10 @@ and files as they were. It answers 410 `moved` and names `POST /api/v1/me/leavin
 
 | Service | What it does | What stays, under a number and with no name |
 |---|---|---|
-| `billing-svc` | ends the keys, stops payouts, forgets the open asks for a wallet | what was charged, earned and paid, with its wallets: the law wants it |
-| `build-gateway` | ends phones, builds and links, deletes files, logs, settings. In the teams of others: the builds that they ordered and the links that they made | what a build cost; a phone of a team, which is the team's |
-| `workloads-svc` | cancels what runs, also what they ordered in the teams of others, empties the orders | how much, how long, on what kind of computer |
-| `providers-svc` | gives the computers back, forgets names, addresses, places, hours | which computer it was |
+| `billing-svc` | ends the keys, stops payouts, forgets the open asks for a wallet. A hold for calls to AI ends by itself ten minutes after the last one, and pays the owner of the computer | what was charged, earned and paid, with its wallets: the law wants it |
+| `build-gateway` | ends phones, builds, programs and links, deletes files, logs, settings. In the teams of others: the builds and programs that they ordered and the links that they made. `program-gateway` has the same database, and refuses the keys of a workspace that is closed | what a build cost; a phone of a team, which is the team's |
+| `workloads-svc` | cancels what runs, also what they ordered in the teams of others, empties the orders; of their computers it forgets the address of the home, the country and the hours in which they were there | how much, how long, on what kind of computer |
+| `providers-svc` | gives the computers back, forgets names, addresses, places, hours, and what a computer said about itself for AI | which computer it was |
 | `vpn-svc` | ends the connections | how much went through |
 | `identity-svc` | deletes the person | the number, so that it is never somebody else's |
 | `telemetry-svc` | forgets that their address wants news of the status page | nothing |

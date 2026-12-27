@@ -56,7 +56,7 @@ At the host for builds, with the same API key, in `Authorization: Bearer` or `X-
 
 **The values of `settings` and the `arguments`** are encrypted in the tables of build-gateway and go only to the computer that runs the program. The queue, the answers and the logs have the names of the settings and nothing else.
 
-**A refusal** is `{"error": code, "message": one sentence, "field": …}`: `400 bad_order` with its field, `401 invalid_api_key`, `402 insufficient_credit`, `404 not_found`, `409 idempotency_conflict`, `429 too_many`, `503 programs_off`; and `503 registry_unavailable` or `billing_unavailable`: the image could not be looked up, or the credit not be held, so try again. An `Idempotency-Key` makes that safe.
+**A refusal** is `{"error": code, "message": one sentence, "field": …}`: `400 bad_order` with its field, `401 invalid_api_key`, `402 insufficient_credit`, `404 not_found`, `409 idempotency_conflict`, `410 workspace_closed` (its owner is deleting the account; from then on its keys are `401` as unknown ones are), `429 too_many`, `503 programs_off`; and `503 registry_unavailable` or `billing_unavailable`: the image could not be looked up, or the credit not be held, so try again. An `Idempotency-Key` makes that safe.
 
 **For our pages** gateway-bff has checked who asks, and then uses the same routes at `/internal/v1/workspaces/{workspace}/programs…` with the service token. Bodies and answers are the same.
 

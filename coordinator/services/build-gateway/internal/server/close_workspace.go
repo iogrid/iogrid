@@ -10,7 +10,7 @@ import (
 )
 
 // closeWorkspace is DELETE /internal/v1/workspaces/{workspace}. gateway-bff calls it when the owner
-// of the workspace deletes the account: from here on its API keys are refused, its phones, links and
+// of the workspace deletes the account: from here on its API keys are refused, its phones, programs, links and
 // builds end, the apps on the phones of its testers are taken back, and the files go with the next
 // round of Purge. 204, also for a workspace without a build and for one that is closed. After 503
 // the same call goes on where this one stopped.

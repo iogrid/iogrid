@@ -81,7 +81,7 @@ describe("deleting the account", () => {
       ["subscription", undefined],
     ]);
     show({ open: { ...nothing.open, orders: 2 } });
-    expect(await screen.findByRole("list", { name: "What has to end first" })).toHaveTextContent("2 phones or builds run for you now");
+    expect(await screen.findByRole("list", { name: "What has to end first" })).toHaveTextContent("2 phones, builds or programs run for you now");
     expect(await button("Delete my account")).toBeDisabled();
   });
 

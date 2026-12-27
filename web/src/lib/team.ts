@@ -75,9 +75,12 @@ export const above = (mine: TeamRole | undefined, theirs: TeamRole) => mine !== 
 export const WORD: Record<TeamRole, string> = { OWNER: "Owner", ADMIN: "Admin", BILLING_ONLY: "Member", READ_ONLY: "Member" };
 
 export const MAY = {
-  ADMIN: "Uses this balance: opens phones, orders builds, makes keys, buys GRID. Brings members in and takes them out.",
-  READ_ONLY: "Sees the balance, the phones and the builds. A member cannot open a phone or order a build yet.",
+  ADMIN: "Uses this balance: opens phones, orders builds, starts programs, makes keys, buys GRID. Brings members in and takes them out.",
+  READ_ONLY: "Sees the balance, the phones, the builds and the programs. A member cannot open, order or start one yet.",
 };
+
+/** For the code `owner_or_admin_only`, whatever it was that a member has tried. */
+export const NOT_A_MEMBER = "Only an owner or an admin of the team can do this. Ask one of them.";
 
 /** What went wrong with a team, and what one can do now. */
 export function teamTrouble(err: unknown): string {

@@ -38,8 +38,8 @@ export function inTheWay({ workspaces, open }: LeavingAnswer): InTheWay[] {
   if (open.orders > 0)
     all.push({
       key: "orders",
-      title: open.orders === 1 ? "A phone or a build runs for you now" : `${open.orders} phones or builds run for you now`,
-      more: "Pause the phone. A build ends by itself, or you stop it.",
+      title: open.orders === 1 ? "A phone, a build or a program runs for you now" : `${open.orders} phones, builds or programs run for you now`,
+      more: "Pause the phone, and stop the program. A build ends by itself, or you stop it.",
       way: { href: "/home", word: "Look" },
     });
   if (open.topups > 0)
@@ -168,7 +168,7 @@ export function LeavePage() {
             <Rows label="What goes">
               <Row title="You" more="Your address, your ways to sign in, where you are signed in, and the teams that you are in." />
               <Row title="Your phones" more="With everything that is saved on them, and the links that show them to others." />
-              <Row title="Your builds and keys" more="The apps, the files, the settings, and every key: what works with one stops." />
+              <Row title="Your builds, programs and keys" more="The apps, the files, the settings, what a program wrote, and every key: what works with one stops." />
               <Row title="Your computers" more="They are given back and work for nobody any more. Take the program off them yourself." />
             </Rows>
           </div>
