@@ -328,6 +328,11 @@ at its top. It has two gzip members, `demo/` packed and the apps as they are: th
 `DEMO_DEVICE_KEY`. The maker of the app can read the log of the order: no touch, no key and no text of the visitor goes there, and no
 address of the direct way.
 
+**An Android phone has a size:** `DEMO_SIZE` is `small`, `normal`, `large` or `tablet`, and [`sizes.json`](sizes.json) has the width, the height and the density behind each word.
+The program of the device alone turns the word into a form. Without the word, or with one that it does not know, the phone is
+small, as every phone was before there were sizes, and it starts all the same: `hello` says the form that it really has, and the page of its owner tells him in one sentence
+when that is not the size that he has chosen. An iPhone has one form, and its order no such word.
+
 **The phone of its owner** has two more words, always both: `DEMO_HOME=1`, and `DEMO_APPS`, a file beside the apps with all that the phone shall have, the oldest first:
 `[{"file":"app/1.apk","id":"org.example.shop","name":"Shop"}]`, at most 20 of them. `DEMO_APP` is the file of the first one. The list may be empty, `[]`: the phone has its home
 screen, its browser, its settings and what else the system brings, and no app of its owner. Then there is no file with the name in `DEMO_APP`, and only its ending counts:

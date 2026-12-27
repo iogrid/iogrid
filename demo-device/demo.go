@@ -36,6 +36,7 @@ const scale = 2
 type settings struct {
 	url, key string
 	app      string // the zip
+	size     string // of an Android phone, as the order says it
 	sources  string // the folder with our programs in Swift
 	work     string // an empty folder
 	reports  string // the folder for all that the compiler says

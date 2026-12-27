@@ -59,14 +59,16 @@ func adb(args []string) error {
 			return errors.New("Failure [DELETE_FAILED_DEVICE_POLICY_MANAGER]")
 		}
 		apps := slices.DeleteFunc(strings.Fields(asks("apps")), func(one string) bool { return one == args[1] })
-		var list string
-		for line := range strings.Lines(asks("icon list")) {
-			if !strings.HasPrefix(line, args[1]+"/") {
-				list += line
+		for _, grid := range []string{"4_by_4", "5_by_5", "6_by_5"} {
+			var list string
+			for line := range strings.Lines(asks(iconsOf(grid))) {
+				if !strings.HasPrefix(line, args[1]+"/") {
+					list += line
+				}
 			}
-		}
-		if err := say("icon list", list); err != nil {
-			return err
+			if err := say(iconsOf(grid), list); err != nil {
+				return err
+			}
 		}
 		// With all that it had, in its own folder and in the one that it has on the shared storage.
 		gone := os.RemoveAll(at(os.Getenv(folderName), "files of "+args[1]))
@@ -229,6 +231,10 @@ func shell(script string, root bool) error {
 			os.Exit(134)
 		}
 		return itsIcons(script)
+	}
+	if root && strings.Contains(script, "idp_grid_name") {
+		fmt.Println(divided())
+		return say("grid", divided())
 	}
 	if root && asks("off") == "" && asks("rest") == "stays" {
 		return nil // Android has taken it, and nothing has changed
@@ -420,14 +426,42 @@ func itsTexts(written string) string {
 	return `{"w":720,"h":1280,"all":[` + strings.Join(all, ",") + "]}"
 }
 
+// divided is how the launcher divides its pages: as it began, but a tablet has a division of its own, and a phone that was one begins anew.
+func divided() string {
+	width, height, density := form()
+	across, was := min(width, height)*160/density, asks("grid")
+	switch {
+	case across >= 600:
+		return "6_by_5"
+	case was != "" && was != "6_by_5":
+		return was
+	case across > (359+406)/2: // the nearest of the two that it knows for a phone
+		return "5_by_5"
+	}
+	return "4_by_4"
+}
+
+// iconsOf is what a test calls the list of a division. Each has its own.
+func iconsOf(grid string) string {
+	if grid == "4_by_4" {
+		return "icon list"
+	}
+	return "icon list of " + grid
+}
+
 // itsIcons is the launcher's list. Those of the apps stand in "icon list", each as "component page x y".
 func itsIcons(script string) error {
-	if asks("icon list") == "broken" {
+	grid := divided()
+	list := iconsOf(grid)
+	if !strings.Contains(script, "/databases/"+map[string]string{"4_by_4": "launcher_4_by_4.db", "5_by_5": "launcher.db", "6_by_5": "launcher_6_by_5.db"}[grid]+" ") {
+		return errors.New("exit 1")
+	}
+	if asks(list) == "broken" {
 		return errors.New("Error: file is not a database")
 	}
 	if strings.Contains(script, "select container") {
 		fmt.Print(ownIcons)
-		for line := range strings.Lines(asks("icon list")) {
+		for line := range strings.Lines(asks(list)) {
 			words := strings.Fields(line)
 			fmt.Printf("-100|%s|%s|%s|1|1|#Intent;package=its;component=%s;end\n", words[1], words[2], words[3], words[0])
 		}
@@ -436,11 +470,11 @@ func itsIcons(script string) error {
 	if !strings.HasSuffix(script, " && am force-stop com.android.launcher3") {
 		return errors.New("the launcher does not see it")
 	}
-	list := asks("icon list")
+	all := asks(list)
 	for _, one := range newIcon.FindAllStringSubmatch(script, -1) {
-		list += fmt.Sprintf("%s %s %s %s\n", one[2], one[3], one[4], one[5])
+		all += fmt.Sprintf("%s %s %s %s\n", one[2], one[3], one[4], one[5])
 	}
-	return say("icon list", list)
+	return say(list, all)
 }
 
 // When the home app is off the interface of the real one ends too, a moment later, and is back after another one.
@@ -598,6 +632,15 @@ const (
 	room          = 64 // bytes behind each row
 )
 
+// form is that of the phone that runs, or of the usual one.
+func form() (width, height, density int) {
+	var fps int
+	if n, _ := fmt.Sscanf(asks("container"), "%dx%dx%dx%d", &width, &height, &density, &fps); n != 4 {
+		return Width, Height, 320
+	}
+	return width, height, density
+}
+
 type glass struct {
 	wide    bool
 	front   string
@@ -606,9 +649,9 @@ type glass struct {
 }
 
 func (g glass) paint() (width, height, stride int, pixels []byte) {
-	width, height = Width, Height
+	width, height, _ = form()
 	if g.wide {
-		width, height = Height, Width
+		width, height = height, width
 	}
 	stride = 4*width + room
 	pixels = make([]byte, stride*height)

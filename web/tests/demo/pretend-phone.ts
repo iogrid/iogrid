@@ -9,6 +9,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import type { Browser, BrowserContext, CDPSession, Page, WebSocketRoute } from "@playwright/test";
 
 import type { DemoState, FromServer, ToServer } from "../../src/lib/demo/protocol";
+import { POINTS, type PhoneSize } from "../../src/lib/phone-size";
 
 /** As the two devices are: the picture is so large, and the app sees half of it. */
 const DEVICES = {
@@ -87,6 +88,7 @@ export class PretendPhone {
 
   private constructor(
     readonly platform: Platform,
+    private readonly points: { width: number; height: number },
     private readonly context: BrowserContext,
     private readonly page: Page,
     private readonly cdp: CDPSession,
@@ -94,12 +96,13 @@ export class PretendPhone {
     this.now = { state: "starting", app: "Corner shop", platform, waited_seconds: 1, start_up_to_seconds: 240 };
   }
 
-  static async start(browser: Browser, platform: Platform): Promise<PretendPhone> {
-    const { width, height } = DEVICES[platform];
+  /** `size`: of an Android. Without it, it is a small one. */
+  static async start(browser: Browser, platform: Platform, size?: PhoneSize): Promise<PretendPhone> {
+    const { width, height } = size ? { width: POINTS[size][0], height: POINTS[size][1] } : DEVICES[platform];
     const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 2, hasTouch: true });
     const page = await context.newPage();
     await page.setContent(app(platform === "android"));
-    const phone = new PretendPhone(platform, context, page, await context.newCDPSession(page));
+    const phone = new PretendPhone(platform, { width, height }, context, page, await context.newCDPSession(page));
     void phone.film();
     return phone;
   }
@@ -116,7 +119,7 @@ export class PretendPhone {
   }
 
   get size() {
-    const { width, height } = DEVICES[this.platform];
+    const { width, height } = this.points;
     return this.wide ? { width: height * 2, height: width * 2 } : { width: width * 2, height: height * 2 };
   }
 
@@ -168,7 +171,7 @@ export class PretendPhone {
   }
 
   private greet(): void {
-    this.tell({ t: "hello", ...this.size, codec: "jpeg", device: DEVICES[this.platform].device, platform: this.platform, ...(this.buttons && { buttons: this.buttons, browser: true }) });
+    this.tell({ t: "hello", ...this.size, scale: 2, codec: "jpeg", device: DEVICES[this.platform].device, platform: this.platform, ...(this.buttons && { buttons: this.buttons, browser: true }) });
     this.moves = Date.now() + 500;
   }
 

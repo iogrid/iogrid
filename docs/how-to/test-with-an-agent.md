@@ -57,7 +57,7 @@ After each touch the tool waits until the screen is quiet, so no `sleep` is need
 
 | | |
 |---|---|
-| `new [--platform android\|ios] [--name NAME] [--app FILE]...` | makes a phone, with or without apps. It starts nothing and costs nothing yet |
+| `new [--platform android\|ios] [--size SIZE] [--name NAME] [--app FILE]...` | makes a phone, with or without apps. It starts nothing and costs nothing yet. `SIZE` is `small`, `normal`, `large` or `tablet`, for Android; without it a phone is `normal` |
 | `list` | the phones of your workspace that were made with a key |
 | `open PHONE [--idle 30m]` | starts it, or comes back to it |
 | `look PHONE [--out FILE]` | the texts, and the picture as `.jpg` or `.png` |
@@ -69,6 +69,9 @@ After each touch the tool waits until the screen is quiet, so no `sleep` is need
 | `delete PHONE` | for 7 days an owner can bring it back on the website |
 
 `PHONE` is its name or its id.
+
+**Does your app fit every screen?** Make one phone of each size and give all of them the same app. For the app they are 360 by 640, 411 by 914, 448 by 996
+and 800 by 1280 points.
 
 **Exit codes:** 0 done · 2 wrong use · 3 no such phone · 4 the phone is not open · 5 the text is not on the screen, or
 twice, and nothing was touched · 6 the service says no, for example without credit · 7 the phone cannot do it · 125 ioGrid

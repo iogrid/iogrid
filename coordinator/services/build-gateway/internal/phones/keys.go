@@ -99,7 +99,7 @@ func (h HTTP) listOfKeys(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"phones": all, "platforms": h.Service.Platforms(workspace)})
+	writeJSON(w, http.StatusOK, map[string]any{"phones": all, "platforms": h.Service.Platforms(workspace), "sizes": demos.Sizes})
 }
 
 func (h HTTP) openWithKey(w http.ResponseWriter, r *http.Request) {

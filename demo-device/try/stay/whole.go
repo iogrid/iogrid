@@ -227,6 +227,9 @@ func (t *trial) runWhole(o ofOwner) error {
 	if os.Getenv("SHORT") == "agent" {
 		return t.agent(o, &owned{opens: opens, finds: finds, first: keeper, second: second})
 	}
+	if g, ok := o.(interface{ sizes(*owned) error }); ok && os.Getenv("SHORT") == "sizes" {
+		return g.sizes(&owned{opens: opens, finds: finds, first: keeper, second: second})
+	}
 	if g, ok := o.(interface{ early(*owned) error }); ok && os.Getenv("SHORT") == "early" {
 		return g.early(&owned{opens: opens, finds: finds, first: keeper, second: second})
 	}

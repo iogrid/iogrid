@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -34,7 +35,7 @@ const (
 const phoneUsage = `iogrid phone — a phone in the cloud for a program: it sees the screen, taps, types, and finds the phone the next time as it was
 
 Usage:
-  iogrid phone new [--platform android|ios] [--name NAME] [--app FILE]...
+  iogrid phone new [--platform android|ios] [--size SIZE] [--name NAME] [--app FILE]...
   iogrid phone list
   iogrid phone open PHONE [--idle 10m] [--max-wait 30m] [--look FILE]
   iogrid phone look PHONE [--out FILE]
@@ -51,6 +52,8 @@ Usage:
 
 PHONE is the name of a phone or its id. Only phones that were made with an API key are here,
 never one that a person made on the website.
+
+SIZE is small, normal, large or tablet, for an Android phone; without it a new phone is normal.
 
 An app is an .apk for Android, and for an iPhone the .app of a build for the simulator in a .zip.
 
@@ -162,12 +165,13 @@ func (p *phoneTool) command(ctx context.Context, args []string) error {
 		fs.StringVar(&o.look, "look", "", "")
 	}
 	var apps listFlag
-	var platform, called, text, out string
+	var platform, size, called, text, out string
 	var n int
 	idle, most := 10*time.Minute, 30*time.Minute
 	switch name {
 	case "new":
 		fs.StringVar(&platform, "platform", "", "")
+		fs.StringVar(&size, "size", "", "")
 		fs.StringVar(&called, "name", "", "")
 		fs.Var(&apps, "app", "")
 	case "open":
@@ -207,10 +211,10 @@ func (p *phoneTool) command(ctx context.Context, args []string) error {
 		}
 		return p.list(ctx)
 	case "new":
-		if err := wants(0, "[--platform android|ios] [--name NAME] [--app FILE]..."); err != nil {
+		if err := wants(0, "[--platform android|ios] [--size small|normal|large|tablet] [--name NAME] [--app FILE]..."); err != nil {
 			return err
 		}
-		return p.make(ctx, platform, called, apps)
+		return p.make(ctx, platform, size, called, apps)
 	case "open":
 		if err := wants(1, "PHONE"); err != nil {
 			return err
@@ -384,6 +388,7 @@ type phoneView struct {
 	ID       string `json:"id"`
 	Name     string `json:"name"`
 	Platform string `json:"platform"`
+	Size     string `json:"size"`  // for its next opening, where there is a choice
 	State    string `json:"state"` // paused, running, saving, deleted
 	Apps     []struct {
 		App          string `json:"app"`
@@ -420,10 +425,33 @@ func wait(ctx context.Context, long time.Duration) {
 }
 
 func (p *phoneTool) phones(ctx context.Context) ([]phoneView, error) {
-	var all struct {
-		Phones []phoneView `json:"phones"`
+	all, err := p.all(ctx)
+	return all.Phones, err
+}
+
+type phonesView struct {
+	Phones []phoneView         `json:"phones"`
+	Sizes  map[string][]string `json:"sizes"` // for each platform where there is a choice
+}
+
+func (p *phoneTool) all(ctx context.Context) (all phonesView, err error) {
+	return all, p.call(ctx, true, http.MethodGet, "/v1/phones", nil, &all)
+}
+
+// sized asks the service whether it has such phones of this size, before anything is sent or made.
+func (p *phoneTool) sized(ctx context.Context, platform, size string) error {
+	all, err := p.all(ctx)
+	if err != nil {
+		return err
 	}
-	return all.Phones, p.call(ctx, true, http.MethodGet, "/v1/phones", nil, &all)
+	has := all.Sizes[platform]
+	if len(has) == 0 {
+		return refuse(exitRefused, "the service has one size of phone for %s: leave --size out", platform)
+	}
+	if !slices.Contains(has, size) {
+		return usagef("--size is one of %s", strings.Join(has, ", "))
+	}
+	return nil
 }
 
 // phone finds the one that is meant: by its id, or by its name.
@@ -479,6 +507,9 @@ func (p *phoneTool) list(ctx context.Context) error {
 			state = printable(one.State)
 		}
 		fmt.Fprintf(p.out, "%s  %-8s %-8s %s", printable(one.ID), printable(one.Platform), state, quote(one.Name))
+		if one.Size != "" {
+			fmt.Fprintf(p.out, "  size: %s", printable(one.Size))
+		}
 		if len(apps) > 0 {
 			fmt.Fprintf(p.out, "  apps: %s", strings.Join(apps, ", "))
 		}
@@ -518,7 +549,7 @@ func (p *phoneTool) send(ctx context.Context, file string) (a appSent, err error
 	return a, err
 }
 
-func (p *phoneTool) make(ctx context.Context, platform, name string, files []string) error {
+func (p *phoneTool) make(ctx context.Context, platform, size, name string, files []string) error {
 	for _, file := range files {
 		is := map[string]string{".apk": "android", ".zip": "ios"}[strings.ToLower(filepath.Ext(file))]
 		if platform == "" {
@@ -535,6 +566,11 @@ func (p *phoneTool) make(ctx context.Context, platform, name string, files []str
 	default:
 		return usagef("--platform is android or ios")
 	}
+	if size != "" {
+		if err := p.sized(ctx, platform, size); err != nil {
+			return err
+		}
+	}
 	var sent []appSent
 	for _, file := range files {
 		one, err := p.send(ctx, file)
@@ -544,6 +580,9 @@ func (p *phoneTool) make(ctx context.Context, platform, name string, files []str
 		sent = append(sent, one)
 	}
 	order := map[string]any{"platform": platform, "name": name}
+	if size != "" {
+		order["size"] = size
+	}
 	if len(sent) > 0 {
 		order["build_id"], order["artifact"] = sent[0].BuildID, sent[0].Artifact
 	}
@@ -551,7 +590,11 @@ func (p *phoneTool) make(ctx context.Context, platform, name string, files []str
 	if err := p.call(ctx, false, http.MethodPost, "/v1/phones", order, &made); err != nil {
 		return err
 	}
-	fmt.Fprintf(p.out, "made %s, %s, id %s\n", quote(made.Name), printable(made.Platform), printable(made.ID))
+	kind := printable(made.Platform)
+	if made.Size != "" {
+		kind += " " + printable(made.Size)
+	}
+	fmt.Fprintf(p.out, "made %s, %s, id %s\n", quote(made.Name), kind, printable(made.ID))
 	for i, one := range sent[min(1, len(sent)):] {
 		if err := p.call(ctx, true, http.MethodPost, phonePath(made.ID)+"/apps", one, nil); err != nil {
 			return fmt.Errorf("the phone is there, but without %s and what comes after it (\"iogrid phone bring\" adds it): %w", files[i+1], err)

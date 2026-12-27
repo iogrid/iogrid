@@ -46,7 +46,7 @@ type robot struct {
 }
 
 func (d *demo) forAndroid() error {
-	form := android.Usual
+	form := android.Sized(d.size)
 	r := &robot{demo: d, news: make(chan struct{}, 1), phone: &android.Phone{Form: form, Programs: d.sources, Log: d.log}}
 	r.paint = &paint.Painter{New: encoder(d.sources), Picture: d.picture, Form: func(f wire.Form) { d.said(heard{Form: f}) }}
 	r.paint.Start(d.pace.kbps())
@@ -207,13 +207,11 @@ func (r *robot) brings(ctx context.Context) error {
 			}
 		}
 	}
-	// An app that is in this phone and has got its icon gets no second one: where it is, or that he has taken it away, he has decided himself.
+	// An app that has gone since then gets a new icon when it comes back.
 	r.phone.Placed = slices.DeleteFunc(r.phone.Placed, func(app string) bool { return !r.whole.has(app) || !slices.Contains(is, app) })
 	var icons []string
 	for _, one := range r.whole.apps {
-		if !slices.Contains(r.phone.Placed, one.ID) {
-			icons = append(icons, one.ID)
-		}
+		icons = append(icons, one.ID)
 		if err := r.phone.Bring(ctx, one.ID, one.File, r.work); err != nil {
 			if ctx.Err() != nil {
 				return ctx.Err()
@@ -254,7 +252,7 @@ func (r *robot) comesBack(ctx context.Context) (fetched bool, err error) {
 		return false, err
 	}
 	from := time.Now()
-	r.phone.Signer, r.phone.Placed, r.before = head.Signer, head.Placed, head.Apps
+	r.phone.Signer, r.phone.Placed, r.phone.Grid, r.before = head.Signer, head.Placed, android.Grid(head.Grid), head.Apps
 	if err := r.phone.Put(ctx, r.kept.file); err != nil {
 		return false, r.kept.because(err)
 	}

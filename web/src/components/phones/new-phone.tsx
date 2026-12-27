@@ -24,12 +24,14 @@ import {
   type Sent,
 } from "@/lib/phones";
 import { inCents, payAndOpen, useCameBack, useOffer, type Offer } from "@/lib/pay-and-open";
+import type { PhoneSize } from "@/lib/phone-size";
 import type { Platform } from "@/lib/platform";
 import { useWorkspace } from "@/lib/use-workspace";
 import { useWallet } from "@/lib/wallet";
 
 import { ChooseApp, noBefore, OnItsWay, useSend, type App } from "./app-form";
 import { Place, Whose } from "./place";
+import { Sizes } from "./sizes";
 import { usePhones } from "./use-phones";
 
 /** As measured on 25 December 2026, from the press to the picture (lib/demo/progress.ts). */
@@ -92,6 +94,7 @@ function Form({ workspace, all, has, from }: { workspace: string; all: Phones; h
   const [kind, setKind] = React.useState<Platform>(platforms.includes("android") ? "android" : (platforms[0] ?? "android"));
   const [app, setApp] = React.useState<App>();
   const [name, setName] = React.useState("");
+  const [size, setSize] = React.useState<PhoneSize>("normal");
   const [temporary, setTemporary] = React.useState(false);
   const [asked, setAsked] = React.useState(false);
   const [paying, setPaying] = React.useState(false);
@@ -123,6 +126,7 @@ function Form({ workspace, all, has, from }: { workspace: string; all: Phones; h
   const whole = !!all.whole?.includes(kind);
   /** The phone opens without an app of his, too. */
   const bare = !!all.without_app?.includes(kind);
+  const sizes = all.sizes?.[kind];
   const mac = wallet.macs?.find((m) => m.mac && (m.state === "waits" || m.state === "works"));
 
   const choose = (next?: App) => {
@@ -151,7 +155,7 @@ function Form({ workspace, all, has, from }: { workspace: string; all: Phones; h
     if (made.current) return enter(made.current);
     if (no?.file || (!app && !bare)) return setAsked(true);
     await send.send(app, async (sent) => {
-      made.current = await makePhone(workspace, { ...(sent ?? { platform: kind }), name: name.trim(), temporary });
+      made.current = await makePhone(workspace, { ...(sent ?? { platform: kind }), name: name.trim(), temporary, ...(sizes && { size }) });
     });
     if (made.current) await enter(made.current);
   };
@@ -186,34 +190,37 @@ function Form({ workspace, all, has, from }: { workspace: string; all: Phones; h
               if (!busy) void go();
             }}
           >
-            <fieldset className="kinds" disabled={busy || !!made.current}>
-              <legend className="vh">Which phone?</legend>
-              {BOTH.map((k) => {
-                const open = platforms.includes(k);
-                return (
-                  <label key={k} className="kind">
-                    <input
-                      type="radio"
-                      name="kind"
-                      value={k}
-                      checked={kind === k}
-                      disabled={!open}
-                      onChange={() => {
-                        setKind(k);
-                        send.setNo(undefined);
-                      }}
-                    />
-                    <span>
-                      <span className="kp">
-                        <Drawn kind={k} state={open ? "open" : "paused"} apps={app && kind === k && !no ? [name.trim() || nameOf(app)] : []} />
+            <div className="npl">
+              <fieldset className="kinds" disabled={busy || !!made.current}>
+                <legend className="vh">Which phone?</legend>
+                {BOTH.map((k) => {
+                  const open = platforms.includes(k);
+                  return (
+                    <label key={k} className="kind">
+                      <input
+                        type="radio"
+                        name="kind"
+                        value={k}
+                        checked={kind === k}
+                        disabled={!open}
+                        onChange={() => {
+                          setKind(k);
+                          send.setNo(undefined);
+                        }}
+                      />
+                      <span>
+                        <span className="kp">
+                          <Drawn kind={k} state={open ? "open" : "paused"} apps={app && kind === k && !no ? [name.trim() || nameOf(app)] : []} />
+                        </span>
+                        <b>{KIND[k]}</b>
+                        <small>{open ? OPENS[k] : k === "ios" ? "Not open for you yet" : "Closed for a moment"}</small>
                       </span>
-                      <b>{KIND[k]}</b>
-                      <small>{open ? OPENS[k] : k === "ios" ? "Not open for you yet" : "Closed for a moment"}</small>
-                    </span>
-                  </label>
-                );
-              })}
-            </fieldset>
+                    </label>
+                  );
+                })}
+              </fieldset>
+              {sizes ? <Sizes all={sizes} now={size} disabled={busy || !!made.current} onPick={setSize} /> : null}
+            </div>
             <div className="npr">
               {platforms.includes("ios") ? null : (
                 <div className="refuse" style={{ boxShadow: "none" }}>

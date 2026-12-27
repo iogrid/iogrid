@@ -54,6 +54,8 @@ type NewLink struct {
 	BuildID string `json:"build_id"`
 	// Artifact names the result with the app. It may be empty if there is only one.
 	Artifact string `json:"artifact"`
+	// Size is that of its phones. Empty: the usual one.
+	Size demos.Size `json:"size"`
 	// User is who makes it. A Mac of his own costs him nothing.
 	User string `json:"user"`
 	demos.OwnLimits
@@ -70,7 +72,7 @@ func (s *Service) MakeLink(ctx context.Context, workspaceID string, n NewLink) (
 	}
 	// Its orders count for this name in billing-svc: whoever is signed in has no key.
 	maker := auth.Identity{WorkspaceID: workspaceID, UserID: n.User, KeyName: "demo-links:" + workspaceID}
-	return s.demos.CreateLink(ctx, maker, n.BuildID, n.Artifact, n.OwnLimits)
+	return s.demos.CreateLink(ctx, maker, n.BuildID, n.Artifact, n.Size, n.OwnLimits)
 }
 
 const insideLinks = "/internal/v1/workspaces/{workspace}/links"
@@ -121,6 +123,8 @@ func (h HTTP) links(w http.ResponseWriter, r *http.Request) {
 		"links": links,
 		// A visit that ended earlier is in no number.
 		"counted_days": int(h.Service.demos.CountsFor() / (24 * time.Hour)),
+		// What a new one can say, see list.
+		"sizes": demos.Sizes,
 	})
 }
 

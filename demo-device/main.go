@@ -3,8 +3,8 @@
 // H.264 and gives the visitor's touches and keys to the phone. The other end is demo-gateway; the
 // contract is docs/contracts/demo-v1.
 //
-// It takes everything from the environment: DEMO_URL, DEMO_DEVICE_KEY, DEMO_APP, DEMO_SECONDS, and for a phone that stays
-// PHONE_DATA_URL and PHONE_KEY (docs/contracts/phones-v1).
+// It takes everything from the environment: DEMO_URL, DEMO_DEVICE_KEY, DEMO_APP, DEMO_SECONDS, for an Android phone
+// DEMO_SIZE, and for a phone that stays PHONE_DATA_URL and PHONE_KEY (docs/contracts/phones-v1).
 // The maker of the app can read what it logs, so it never logs what a visitor does.
 package main
 
@@ -86,7 +86,7 @@ func start() error {
 func until(seconds int) time.Duration { return time.Duration(seconds)*time.Second + grace }
 
 func fromEnvironment() (settings, int, error) {
-	s := settings{url: os.Getenv("DEMO_URL"), key: os.Getenv("DEMO_DEVICE_KEY"), app: os.Getenv("DEMO_APP"),
+	s := settings{url: os.Getenv("DEMO_URL"), key: os.Getenv("DEMO_DEVICE_KEY"), app: os.Getenv("DEMO_APP"), size: os.Getenv("DEMO_SIZE"),
 		first: 20 * time.Second}
 	// No program that is started from here gets the key.
 	if err := os.Unsetenv("DEMO_DEVICE_KEY"); err != nil {

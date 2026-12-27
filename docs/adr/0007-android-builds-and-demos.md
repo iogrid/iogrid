@@ -88,6 +88,9 @@ the iPhone and a demo, or an Android build alone. It counts that itself and neve
 An iPhone order needs its 8 GB like any other: a provider that has less free gets none, and the order goes to another one or stays in the line. A program that says nothing about its memory
 is one for the iPhone alone and gets its orders as ever.
 
+**A tablet fits where a phone fits.** MEASURED on 27 December 2026 on a machine that had 3.9 GB in all: with a tablet of 1000 by 1600, web pages and the settings open, 2.0 GB
+stayed free and Android ended no app for want of memory. A large phone takes as much. So each size asks for the same 4 GB, a Mac with 8 GB can hold a tablet, and no size waits longer than another.
+
 **A Mac below 16 GB runs phones and nothing else** (from version 0.1.9 of the program on; before, it was refused as too small). With 8 GB, 4 are left beside the owner: one demo.
 A build for Android takes 12, and a machine with macOS 8, so it says `platforms=android` alone, and the service gives it nothing else. With `WORKLOADS_SVC_DEMOS_WAIT=one-mac`
 it is no second Mac: there only those count that could also run one of the builds that wait. It makes the same image, in a machine of

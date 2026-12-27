@@ -481,7 +481,7 @@ function OnePhone({ phone, apart, children }: { phone: MyPhone; apart: boolean; 
     <PhoneCard
       name={name}
       says={phoneSays(phone)}
-      picture={<Phone kind={platform === "android" ? "android" : "ios"} size={3} state={isOpen(phone) ? "open" : "paused"} apps={namesOn(phone)} />}
+      picture={<Phone kind={platform === "android" ? "android" : "ios"} form={phone.size} size={3} state={isOpen(phone) ? "open" : "paused"} apps={namesOn(phone)} />}
     >
       {apart ? <span className="hide-m grid">{children}</span> : children}
     </PhoneCard>

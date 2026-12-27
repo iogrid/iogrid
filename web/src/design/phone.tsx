@@ -4,9 +4,12 @@ import { cn } from "@/lib/utils";
 import { LogoSign } from "./marks";
 
 export type PhoneKind = "ios" | "android";
+/** How large it is. Without a word it is drawn as every phone was before there was a choice. */
+export type PhoneForm = "small" | "normal" | "large" | "tablet";
 
 export interface PhoneProps {
   kind?: PhoneKind;
+  form?: PhoneForm;
   /** One em of it in px: a phone is 39 em wide and 80 em high. 3 on Home, 2.8 on a mobile. Left out where the page's own rule says it. */
   size?: number;
   /** `open`: as it is. `paused`: dimmed. `starts`: dark, with our sign. `new`: only its outline and a plus. */
@@ -66,10 +69,10 @@ const HomeScreen = ({ kind, apps }: { kind: PhoneKind; apps: string[] }) => (
 );
 
 /** One drawing at every size. Its name and what it does stand beside it in words. */
-export function Phone({ kind = "ios", size, state = "open", apps = [], children, className }: PhoneProps) {
+export function Phone({ kind = "ios", form, size, state = "open", apps = [], children, className }: PhoneProps) {
   const fresh = state === "new";
   return (
-    <div className={cn("ph", state === "paused" && "dim", fresh && "ghost", className)} style={size === undefined ? undefined : { fontSize: size }} aria-hidden="true">
+    <div className={cn("ph", form && `f-${form}`, state === "paused" && "dim", fresh && "ghost", className)} style={size === undefined ? undefined : { fontSize: form ? `calc(${size}px * var(--fit, 1))` : size }} aria-hidden="true">
       <div className="scr">
         {fresh ? (
           <svg viewBox="0 0 24 24" width={(size ?? 3) * 11} fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round">
