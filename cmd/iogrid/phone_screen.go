@@ -30,7 +30,9 @@ type thing struct {
 	W        float64 `json:"w"`
 	H        float64 `json:"h"`
 	Press    bool    `json:"press,omitempty"`
+	Covered  bool    `json:"covered,omitempty"` // something else of the app lies over it
 	Focus    bool    `json:"focus,omitempty"`
+	Selected string  `json:"selected,omitempty"`
 	On       *bool   `json:"on,omitempty"`
 	Disabled bool    `json:"disabled,omitempty"`
 	Secret   bool    `json:"secret,omitempty"`
@@ -48,6 +50,10 @@ type screen struct {
 	Cut     bool     `json:"cut"`
 	Failed  []string `json:"failed"`
 
+	Cursor   *bool  `json:"cursor"`   // something takes what is typed. An older phone does not say it
+	Keyboard *thing `json:"keyboard"` // where it is, while it is open
+	App      string `json:"app"`      // in front
+
 	data []byte // the picture
 }
 
@@ -61,7 +67,7 @@ func (s *screen) failed(what string) bool {
 }
 
 func (t thing) String() string {
-	line := fmt.Sprintf("%-8s %.3f %.3f  %s", printable(t.Kind), t.X, t.Y, quote(t.Text))
+	line := fmt.Sprintf("%-8s %.3f %.3f  %s", printable(t.Kind), t.X, t.Y, onScreen(t.Text))
 	var more []string
 	add := func(is bool, text string) {
 		if is {
@@ -74,6 +80,9 @@ func (t thing) String() string {
 	add(t.On != nil && *t.On, "on")
 	add(t.On != nil && !*t.On, "off")
 	add(t.Focus, "has the cursor")
+	add(t.Selected != "" && t.Selected == t.Text, "all of it is selected")
+	add(t.Selected != "" && t.Selected != t.Text, "selected: "+onScreen(t.Selected))
+	add(t.Covered, "covered by something else, so a tap does not reach it")
 	add(t.Disabled, "cannot be pressed now")
 	if len(more) > 0 {
 		line += "  (" + strings.Join(more, ", ") + ")"
@@ -91,9 +100,17 @@ func (p *phoneTool) looks(ctx context.Context, l *phoneLine, out string) error {
 	if !l.can("texts") && !picture {
 		return refuse(exitPhone, "this phone gives no texts, only its picture: \"iogrid phone look %s --out FILE.jpg\"", l.pass.Phone)
 	}
+	asked := p.asks(ctx, l.pass.Phone)
 	s, err := l.still(ctx, of...)
 	if err != nil {
 		return err
+	}
+	if phone, err := asked(); err != nil {
+		fmt.Fprintln(p.out, p.unknown())
+	} else {
+		for _, line := range phone.notes() {
+			fmt.Fprintln(p.out, line)
+		}
 	}
 	return p.shows(l, s, out, picture)
 }
@@ -167,7 +184,14 @@ func (p *phoneTool) shows(l *phoneLine, s *screen, out string, picture bool) err
 	case s.failed("texts"):
 		fmt.Fprintln(p.out, "the app did not say its texts this time: look again, or take the picture")
 		return nil
-	case len(s.Texts) == 0:
+	}
+	if isPhoneApp(s.App) {
+		fmt.Fprintf(p.out, "in front: %s\n", s.App)
+	}
+	if s.Keyboard != nil {
+		fmt.Fprintf(p.out, "the keyboard is open, from %.3f down: \"iogrid phone key %s back\" closes it\n", max(0, s.Keyboard.Y-s.Keyboard.H/2), l.pass.Phone)
+	}
+	if len(s.Texts) == 0 {
 		fmt.Fprintln(p.out, "there are no texts on the screen")
 		return nil
 	}
@@ -181,14 +205,14 @@ func (p *phoneTool) shows(l *phoneLine, s *screen, out string, picture bool) err
 	return nil
 }
 
-// after waits until the screen is quiet, and says what was done.
-func (p *phoneTool) after(ctx context.Context, l *phoneLine, done, look string) error {
+// after waits until the screen is quiet, and says what was done. check, when there is one, says it by what is on the screen then.
+func (p *phoneTool) after(ctx context.Context, l *phoneLine, done, look string, check func(*screen) (string, error)) error {
 	of := []string{}
 	picture := look != "" && look != "-"
 	if picture {
 		of = append(of, "picture")
 	}
-	if look != "" && l.can("texts") {
+	if (look != "" || check != nil) && l.can("texts") {
 		of = append(of, "texts")
 	}
 	if look == "-" && len(of) == 0 {
@@ -198,14 +222,20 @@ func (p *phoneTool) after(ctx context.Context, l *phoneLine, done, look string) 
 	if err != nil {
 		return fmt.Errorf("%s, and then: %w", done, err)
 	}
+	var no error
+	if check != nil {
+		done, no = check(s)
+	}
 	fmt.Fprintln(p.out, done)
 	if look != "" {
-		return p.shows(l, s, look, picture)
-	}
-	if !s.Quiet {
+		err = p.shows(l, s, look, picture)
+	} else if !s.Quiet {
 		fmt.Fprintln(p.out, "the screen has not stopped moving")
 	}
-	return nil
+	if no != nil {
+		return no
+	}
+	return err
 }
 
 // part makes a place of what somebody has written: parts of the screen, or points of the last picture.
@@ -259,9 +289,14 @@ func (p *phoneTool) place(ctx context.Context, l *phoneLine, at []float64, text 
 	switch {
 	case len(found) == 1:
 		t := s.Texts[found[0]]
-		return t.X, t.Y, fmt.Sprintf("%s (%s) at %.3f %.3f", quote(t.words()), printable(t.Kind), t.X, t.Y), nil
+		if t.Covered {
+			return 0, 0, "", refuse(exitNotThere, "%s is covered by something else on the screen, so nothing was tapped: \"iogrid phone look %s\" shows what is there", onScreen(t.words()), l.pass.Phone)
+		}
+		return t.X, t.Y, fmt.Sprintf("%s (%s) at %.3f %.3f", onScreen(t.words()), printable(t.Kind), t.X, t.Y), nil
 	case text == "":
 		return 0, 0, "", refuse(exitNotThere, "the screen has changed since the last look, and nobody can say where number %d is now, so nothing was tapped: look again", n)
+	case len(found) == 0 && s.Keyboard != nil:
+		return 0, 0, "", refuse(exitNotThere, "%s is not to be seen, so nothing was tapped. The keyboard is open and may lie over it: \"iogrid phone key %s back\" closes it", quote(text), l.pass.Phone)
 	case len(found) == 0:
 		return 0, 0, "", refuse(exitNotThere, "%s is not on the screen, so nothing was tapped: \"iogrid phone look %s\" shows what is", quote(text), l.pass.Phone)
 	}
@@ -287,25 +322,42 @@ func (t thing) words() string {
 }
 
 // named finds a text: as it is, and when there is none, in a longer one. A title often says the same as the button below it, and then the
-// one that can be pressed is meant.
-func named(all []thing, text string) (found []int) {
-	text = strings.ToLower(printable(text))
+// one that can be pressed is meant. Capitals count only when there are still several.
+func named(all []thing, exact string) (found []int) {
+	exact = printable(exact)
+	text := strings.ToLower(exact)
 	for _, is := range []func(string) bool{
 		func(one string) bool { return one == text },
 		func(one string) bool { return strings.Contains(one, text) },
 	} {
-		var pressed []int
+		var pressed, free, capitals []int
 		for i, t := range all {
 			if text == "" || !is(strings.ToLower(printable(t.Text))) && !is(strings.ToLower(printable(t.Hint))) {
 				continue
 			}
 			found = append(found, i)
-			if t.Press || t.On != nil || t.Kind == "field" {
+			if t.Press || t.Covered || t.On != nil || t.Kind == "field" {
 				pressed = append(pressed, i)
 			}
 		}
 		if len(pressed) > 0 {
-			return pressed
+			found = pressed
+		}
+		for _, i := range found {
+			if !all[i].Covered {
+				free = append(free, i)
+			}
+		}
+		if len(free) > 0 {
+			found = free
+		}
+		for _, i := range found {
+			if strings.Contains(printable(all[i].Text), exact) || strings.Contains(printable(all[i].Hint), exact) {
+				capitals = append(capitals, i)
+			}
+		}
+		if len(found) > 1 && len(capitals) > 0 {
+			found = capitals
 		}
 		if len(found) > 0 {
 			return found
@@ -316,7 +368,7 @@ func named(all []thing, text string) (found []int) {
 
 // mark tells one thing from another, without what it says.
 func (t thing) mark() string {
-	sum := sha256.Sum256(fmt.Appendf(nil, "%q %q %q %q", t.Text, t.Kind, t.Hint, t.Name))
+	sum := sha256.Sum256(fmt.Appendf(nil, "%q %q %q %q", printable(t.Text), t.Kind, t.Hint, t.Name))
 	return hex.EncodeToString(sum[:12])
 }
 
@@ -383,11 +435,13 @@ func savePicture(file string, data []byte) error {
 	return writeWhole(file, data)
 }
 
-// printable is a text as one line, without what nobody sees: an escape for a terminal, a sign that turns the direction of writing, or one
-// in which somebody can hide words from a person and not from a program.
-func printable(s string) string {
-	return strings.Join(strings.Fields(strings.Map(func(r rune) rune {
+// visible is a text without what nobody sees: an escape for a terminal, a sign that turns the direction of writing, or one in which somebody can
+// hide words from a person and not from a program.
+func visible(s string) string {
+	return strings.Map(func(r rune) rune {
 		switch {
+		case r == '\n':
+			return r
 		case unicode.IsSpace(r):
 			return ' '
 		case !unicode.IsGraphic(r), r == unicode.ReplacementChar, r == '\u2800',
@@ -395,10 +449,16 @@ func printable(s string) string {
 			return -1
 		}
 		return r
-	}, s)), " ")
+	}, s)
 }
+
+// printable is it as one line, without spaces that say nothing.
+func printable(s string) string { return strings.Join(strings.Fields(visible(s)), " ") }
 
 func quote(s string) string { return strconv.QuoteToGraphic(printable(s)) }
 
+// onScreen is a text of the screen with each space of it. The end of a line stands there as \n, so all of it is one line of ours.
+func onScreen(s string) string { return strconv.QuoteToGraphic(visible(s)) }
+
 // oneLine is a sentence of ours that can have a text of somebody else in it.
-func oneLine(s string) string { return printable(s) }
+func oneLine(s string) string { return strings.ReplaceAll(visible(s), "\n", " ") }

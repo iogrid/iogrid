@@ -213,7 +213,9 @@ What keeps an app from the machine (adb, its services, the sockets) is the same 
 
 - **What is on the glass now** (`still.go`; [the contract](../docs/contracts/demo-v1/README.md#what-is-on-the-glass-now)) is for a program that uses the phone. On Android the picture is
   the newest one of the film, before it is packed (`internal/paint/still.go`); of an iPhone it is a screenshot by `simctl`. Both are made smaller here. The texts of an Android come from `Reader.java` through Android's own
-  accessibility service, and `internal/android/texts.go` makes of them what a person would read and press. One question at a time, beside the film and the fingers.
+  accessibility service, and `internal/android/texts.go` makes of them what a person would read and press. It hands on all windows that lie above the app, and `covers.go` leaves out what they or the keyboard
+  hide. One question at a time, beside the film and the fingers.
+- **The key `clear`** is Ctrl+A and Delete, as from a keyboard on a cable: only on Android, and only a program sends it.
 
 ## A phone that stays
 

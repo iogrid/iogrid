@@ -42,7 +42,7 @@ A picture before `hello`, or of another kind than its `codec` says, is dropped.
 |---|---|
 | `{"t":"touch","phase":"down","x":0.5,"y":0.25,"id":0}` | `down`, `move`, `up`; the place as a part of the picture as it is shown; `id` 0 or 1. When the visitor's connection ends, the relay lifts the fingers that are down |
 | `{"t":"text","text":"hello"}` | up to 1000 characters |
-| `{"t":"key","key":"enter"}` | `enter`, `delete`, `tab`, `escape`, `arrow-up`, `arrow-down`, `arrow-left`, `arrow-right` |
+| `{"t":"key","key":"enter"}` | `enter`, `delete`, `tab`, `escape`, `arrow-up`, `arrow-down`, `arrow-left`, `arrow-right`. And `clear`, which our page never sends: it empties the field that has the cursor. Only an Android phone does it, and whoever asks looks first whether a field has the cursor. A relay or a device from before drops the word |
 | `{"t":"button","name":"home"}` | our page sends it only to [the phone of its owner](#the-phone-of-its-owner): a visitor gets the app, and nothing else of the phone |
 | `{"t":"rotate","to":"landscape"}` | or `portrait` |
 | `{"t":"restart"}` | end the app and start it again. What comes before the app is there is done after that, one thing after the other. So our page sends no touch from `restart` until `running` or `app_stopped`: it was meant for the old picture |
@@ -83,7 +83,8 @@ A link can hold a secret. It stands in no log and no error, neither of the relay
   knows. `start_up_to_seconds`, until the first picture: how long a start can take, from the begin on a Mac. All but one of the
   last ten took no longer, and until there are ten it is at least 240. `away_seconds`, only while he waits in the line: so long his page
   may be away, and he does not lose his place; 30 s when it closes the connection itself with 1000 or 1001. Without that field a closed
-  page ends nothing: a Mac works for him, and the demo runs until somebody ends it. The same comes from `POST /v1/demos/{id}/state`.
+  page ends nothing: a Mac works for him, and the demo runs until somebody ends it. `idle_seconds`: after so long without a touch it ends by itself, and without that
+  field it does not. The same comes from `POST /v1/demos/{id}/state`.
 - `{"t":"warning","reason":"idle","seconds":30}`: it ends soon, because nobody has touched it for as long as the maker of the link has
   set. Without such a setting the message never comes. `none`: it does not end any more.
 - The same message with `no_credit`: the credit of the one who pays lasts for `seconds` more, at most about 300. With `time_over`: so many
@@ -307,15 +308,19 @@ looks at the number.
 
 ```json
 {"quiet": true, "picture": "jpeg", "width": 562, "height": 1000,
- "texts": [{"text": "Sign in", "kind": "button", "x": 0.5, "y": 0.8, "w": 0.9, "h": 0.06, "press": true}]}
+ "texts": [{"text": "Sign in", "kind": "button", "x": 0.5, "y": 0.3, "w": 0.9, "h": 0.06, "press": true}],
+ "cursor": true, "keyboard": {"x": 0.5, "y": 0.72, "w": 1, "h": 0.41}, "app": "org.example.shop"}
 ```
 
 | Field | |
 |---|---|
 | `quiet` | `false`: it was still moving after 2.5 s |
 | `picture`, `width`, `height` | only with a picture: upright as somebody sees it, at most 1000 points on its longer side |
-| `texts` | only when they were asked for, and `[]` when there are none. Of each: `text`, one line of up to 300 characters; `kind`: `text`, `button`, `field`, `checkbox`, `switch`, `choice` or `image`; the middle `x`, `y` and the size `w`, `h` as parts of the picture. When they are so: `press` it can be pressed, `focus` it has the cursor, `on` true or false for what can be on, `disabled`, `secret` a field for a password, **whose content is never there** (an app that shows it in clear and gives the field another keyboard for that says no more that it is one: then it is a text), `hint` what an empty field asks for, `name` the app's own name of a thing without any text |
+| `texts` | only when they were asked for, and `[]` when there are none. Of each: `text`, up to 300 characters, with `\n` at the end of each line, and in a field with each space that is there; `kind`: `text`, `button`, `field`, `checkbox`, `switch`, `choice` or `image`; the middle `x`, `y` and the size `w`, `h`, as parts of the picture, of what can be seen of it: what lies wholly below the keyboard or another window is not in the list. When they are so: `press` it can be pressed, `covered` it could be pressed if nothing else of the app lay over its middle, `focus` it has the cursor, `selected` the part of its text that is selected, `on` true or false for what can be on, `disabled`, `secret` a field for a password, **whose content is never there** (an app that shows it in clear and gives the field another keyboard for that says no more that it is one: then it is a text), `hint` what an empty field asks for, `name` the app's own name of a thing without any text |
 | `cut` | `true`: there are more texts than these 400 |
+| `cursor` | only with `texts`: whether something takes what is typed now. `true`: a field has the cursor, or the keyboard is open. `false`: **Android itself throws away a part of what is typed**, a space at the beginning and what comes while an app opens its search, so nobody should type. Not there: a device from before |
+| `keyboard` | only with `texts`, and only while the one of glass is open: where it is. Its keys are not in the list |
+| `app` | only with `texts`: the package name of the app in front, as `start` takes it |
 | `failed` | what was asked for and could not be had: `picture`, `texts` |
 
 A text is what the app shows, so whatever a stranger has written there. The device takes out what cannot be seen, and the asker must not take any of it for a word of ours.

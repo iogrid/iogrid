@@ -4,6 +4,7 @@ package main
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -243,7 +244,33 @@ func TestAppThatIsNotTaken(t *testing.T) {
 	if !strings.Contains(o.log.String(), `"The app" (org.example.films) is not on the phone: this phone has a later version`) {
 		t.Error("the log does not say which app, and why")
 	}
+	// The service has heard it before the phone was there.
+	want := map[string]string{"org.example.films": "this phone has a later version of the app, and Android does not go back to an earlier one. Give the app at least that versionCode, or open it on a new phone (INSTALL_FAILED_VERSION_DOWNGRADE: and why)"}
+	if is := service.Refused(); !maps.Equal(is, want) {
+		t.Errorf("the service has heard %q", is)
+	}
 	o.ends(`{"last_save":1,"apps":{"org.example.films":"not_installed"}}`)
+	bad.Refused = "INSTALL_FAILED_INVALID_APK" // one that we have no words for
+	home(t, service, apps(theApp, bad)).ends(`{"last_save":1,"apps":{"org.example.films":"not_installed"}}`)
+	if is := service.Refused()["org.example.films"]; is != "the phone does not take this app (INSTALL_FAILED_INVALID_APK: and why)" {
+		t.Errorf("the service has heard %q", is)
+	}
+	// A service from before has no such call, and one that does not answer keeps nobody waiting.
+	was := toSay
+	toSay = 200 * time.Millisecond
+	t.Cleanup(func() { toSay = was })
+	for _, fault := range []depot.Fault{{Status: 404}, {After: time.Minute}} {
+		service.Fails("POST /apps", fault)
+		o = home(t, service, apps(theApp, bad))
+		if !strings.Contains(o.log.String(), "the service hears only at the end which apps are not on the phone") {
+			t.Error("the log does not say that nobody has heard of the app")
+		}
+		o.ends(`{"last_save":1,"apps":{"org.example.films":"not_installed"}}`)
+	}
+	home(t, service, apps(theApp, films)).ends(`{"last_save":1}`)
+	if is := service.Refused(); is == nil || len(is) != 0 {
+		t.Errorf("the service has heard %q of a phone that has all its apps", is)
+	}
 
 	// The file has another app than the list says.
 	wrong := func(p *madeup.Phone) *whole {

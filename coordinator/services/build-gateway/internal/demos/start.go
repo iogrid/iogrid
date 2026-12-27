@@ -33,6 +33,8 @@ type State struct {
 	// Away is how long the visitor may be away and keeps his place. It is there as long as he has
 	// none of a phone: from its order on a closed page ends nothing.
 	Away int `json:"away_seconds,omitempty"`
+	// Idle is after how long without a touch it ends by itself, as its maker has set it. Not there: it goes on until somebody ends it.
+	Idle int `json:"idle_seconds,omitempty"`
 }
 
 // Started is the answer to a visitor who has pressed "Start".
@@ -224,9 +226,9 @@ SELECT d.status, d.reason, l.app, l.platform, d.order_id IS NOT NULL, d.ordered_
        CASE WHEN d.status <> 'waiting' THEN NULL WHEN d.ordered_at IS NOT NULL THEN d.builds_before
             ELSE (SELECT o.builds_before_next FROM build_gateway_demos o
                    WHERE o.status <> 'ended' AND o.ordered_at IS NOT NULL ORDER BY o.ordered_at DESC LIMIT 1) END,
-       extract(epoch FROM COALESCE(d.picture_at, d.ended_at, now()) - d.created_at)::int
+       extract(epoch FROM COALESCE(d.picture_at, d.ended_at, now()) - d.created_at)::int, COALESCE(l.idle_seconds, 0)
   FROM me d JOIN build_gateway_demo_links l ON l.id = d.link_id`, id).
-		Scan(&st.State, &st.Reason, &st.App, &st.Platform, &ordered, &st.Machine, &before, &st.Builds, &st.Waited)
+		Scan(&st.State, &st.Reason, &st.App, &st.Platform, &ordered, &st.Machine, &before, &st.Builds, &st.Waited, &st.Idle)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNoDemo
 	}

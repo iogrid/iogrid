@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"time"
 )
 
 // The phone of its owner is a whole phone (docs/contracts/demo-v1, "The phone of its owner"): it begins at the home screen with all his apps,
@@ -22,6 +24,7 @@ type whole struct {
 
 	mu   sync.Mutex
 	said map[string]string // what the service hears at the end of an app: removed, notInstalled
+	why  map[string]string // and as soon as they are all on the phone: those that it did not take, with the reason
 }
 
 // wanted is an app that the phone shall have.
@@ -116,8 +119,36 @@ func (w *whole) say(id, what string) {
 
 // refused says of an app that it did not get onto the phone. The name comes from the owner, so it is cut and has no line of its own.
 func (w *whole) refused(one wanted, log func(string, ...any), why error) {
+	text := strings.Join(strings.Fields(why.Error()), " ")
 	w.say(one.ID, notInstalled)
-	log("%.60q (%s) is not on the phone: %s", one.Name, one.ID, strings.ReplaceAll(why.Error(), "\n", " "))
+	w.mu.Lock()
+	if w.why == nil {
+		w.why = map[string]string{}
+	}
+	w.why[one.ID] = fmt.Sprintf("%.*s", longestWhy, text)
+	w.mu.Unlock()
+	log("%.60q (%s) is not on the phone: %s", one.Name, one.ID, text)
+}
+
+// longestWhy is how much of a reason the service keeps (phones-v1).
+const longestWhy = 400
+
+// toSay is how long the phone waits for the service to hear about its apps. Another one in tests.
+var toSay = 3 * time.Second
+
+// came tells the service which apps the phone did not take, so whoever opens it hears that at once and not only when it is over.
+func (k *stay) came(ctx context.Context) {
+	if k == nil || !k.began || k.whole == nil || len(k.whole.apps) == 0 {
+		return
+	}
+	k.whole.mu.Lock()
+	why := maps.Clone(k.whole.why)
+	k.whole.mu.Unlock()
+	soon, cancel := context.WithTimeout(ctx, toSay)
+	defer cancel()
+	if err := k.Came(soon, why); err != nil && ctx.Err() == nil && len(why) > 0 {
+		k.log("the service hears only at the end which apps are not on the phone: %v", err)
+	}
 }
 
 // gone says of each app that was on the phone and is not any more that its owner has removed it. Only for a phone on which each has had its turn.

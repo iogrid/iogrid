@@ -11,6 +11,7 @@
     {"name": "text without control characters", "from": "visitor", "text": "{\"t\":\"text\",\"text\":\"a\\u0000b\\u001b[31mc\\nd\"}", "does": "pass", "out": "{\"t\":\"text\",\"text\":\"ab[31mc\\nd\"}"},
     {"name": "empty text", "from": "visitor", "text": "{\"t\":\"text\",\"text\":\"\"}", "does": "drop"},
     {"name": "key", "from": "visitor", "text": "{\"t\":\"key\",\"key\":\"enter\"}", "does": "pass"},
+    {"name": "the key that empties a field", "from": "visitor", "text": "{\"t\":\"key\",\"key\":\"clear\"}", "does": "pass"},
     {"name": "arrow key", "from": "visitor", "text": "{\"t\":\"key\",\"key\":\"arrow-left\"}", "does": "pass"},
     {"name": "a key that is not on the list", "from": "visitor", "text": "{\"t\":\"key\",\"key\":\"f13\"}", "does": "drop"},
     {"name": "home", "from": "visitor", "text": "{\"t\":\"button\",\"name\":\"home\"}", "does": "pass"},

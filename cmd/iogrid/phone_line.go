@@ -11,6 +11,7 @@ import (
 	"math/rand/v2"
 	"net/http"
 	"os"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -199,15 +200,15 @@ func (l *phoneLine) says(format string, args ...any) {
 
 // Why an opening is over, when somebody can do something with that.
 var overBecause = map[string]string{
-	"idle":           "no command came for as long as --idle says, so the phone has paused itself, and all is saved",
-	"paused":         "the phone was paused, and all is saved",
-	"no_credit":      "the credit of the workspace is used up, so the phone is paused, and all is saved. Add credit first, and then",
+	"idle":           "no command came for as long as --idle says, so the phone has paused itself. Its apps and their files stay, open apps are closed",
+	"paused":         "the phone was paused. Its apps and their files stay, open apps are closed",
+	"no_credit":      "the credit of the workspace is used up, so the phone is paused. Its apps and their files stay. Add credit first, and then",
 	"no_room":        "the files of the workspace take up all of its room. Delete some builds first, and then",
 	"start_failed":   "the phone did not start",
 	"no_machine":     "no machine was free for the phone",
 	"device_lost":    "the machine of the phone is gone. The phone goes on from its last save",
 	"interrupted":    "the machine of the phone is gone. The phone goes on from its last save",
-	"moving":         "the machine of the phone is needed, so it is paused, and all is saved",
+	"moving":         "the machine of the phone is needed, so it is paused. Its apps and their files stay, open apps are closed",
 	"app_gone":       "the file of an app of this phone is not there any more: \"iogrid phone bring\" sends it again, and then",
 	"left":           "nobody waited for the phone any more",
 	"ended_by_maker": "somebody has ended the phone",
@@ -378,9 +379,6 @@ func (l *phoneLine) still(ctx context.Context, of ...string) (*screen, error) {
 	if err != nil {
 		return nil, err
 	}
-	for i := range m.about.Texts {
-		m.about.Texts[i].Text = printable(m.about.Texts[i].Text)
-	}
 	return m.about, nil
 }
 
@@ -406,6 +404,41 @@ func (l *phoneLine) finger(ctx context.Context, hold time.Duration, places ...[2
 	return errors.Join(err, touch("up", at))
 }
 
+// byKeys is how much of a text an Android phone types with keys. A longer one, and one with a letter for which an American keyboard has no key, it
+// pastes, because that is quick and stays together. But only a text field takes that: a terminal is none, and Android tells nobody that it threw the text away.
+const byKeys = 200
+
+// hasKey says whether Android has a key for a letter.
+func hasKey(r rune) bool { return r < 0x7f }
+
+// keys types a text into something that is no text field: all of it with keys but the letters that have none. It waits for each piece, because Android throws
+// a key away that has waited for ten seconds.
+func (l *phoneLine) keys(ctx context.Context, text string) error {
+	all := []rune(text)
+	for from := 0; from < len(all); {
+		to := from + 1
+		for to < len(all) && to-from < byKeys && hasKey(all[to]) == hasKey(all[from]) {
+			to++
+		}
+		err := l.send(ctx, map[string]any{"t": "text", "text": string(all[from:to])})
+		if err != nil {
+			err = lineEnded(err)
+		} else if to < len(all) {
+			_, err = l.still(ctx)
+		}
+		if err != nil {
+			said := fmt.Sprintf("%d of %d characters were typed, and the last of them perhaps not: %v", to, len(all), err)
+			var no *phoneError
+			if errors.As(err, &no) {
+				return refuse(no.code, "%s", said)
+			}
+			return errors.New(said)
+		}
+		from = to
+	}
+	return nil
+}
+
 // types sends a text in pieces that fit into a message of 4 KiB.
 func (l *phoneLine) types(ctx context.Context, text string) error {
 	for text != "" {
@@ -422,7 +455,7 @@ func (l *phoneLine) types(ctx context.Context, text string) error {
 	return nil
 }
 
-var phoneKeys = []string{"back", "home", "enter", "delete", "tab", "escape", "arrow-up", "arrow-down", "arrow-left", "arrow-right"}
+var phoneKeys = []string{"back", "home", "enter", "delete", "tab", "escape", "arrow-up", "arrow-down", "arrow-left", "arrow-right", "clear"}
 
 func isPhoneKey(name string) bool { return slices.Contains(phoneKeys, name) }
 
@@ -453,16 +486,20 @@ func (l *phoneLine) link(ctx context.Context, link string) error {
 	return refuse(exitPhone, "the phone could not open the link: look at its screen")
 }
 
-func (l *phoneLine) start(ctx context.Context, app string) error {
+// isPhoneApp reports whether it can be the package name of an app, or its bundle identifier. The relay drops everything else.
+var isPhoneApp = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9._-]{0,199}$`).MatchString
+
+// start opens an app by that name. false: the phone does not have it.
+func (l *phoneLine) start(ctx context.Context, app string) (bool, error) {
 	switch is, err := l.asks(ctx, "start", map[string]any{"app": app}); {
 	case err != nil:
-		return err
+		return false, err
 	case is == "opened":
-		return nil
+		return true, nil
 	case is == "not_there":
-		return refuse(exitPhone, "the phone has no app %s that can be opened. It wants the package name of the app or its bundle identifier, such as org.example.shop", quote(app))
+		return false, nil
 	}
-	return refuse(exitPhone, "the app does not open: look at the screen of the phone")
+	return false, refuse(exitPhone, "the app does not open: look at the screen of the phone")
 }
 
 // asks for something that the phone answers with a word.

@@ -32,7 +32,7 @@ spec:
             # phone, which the machine of an opening fetches and saves with the key of that opening. They may have
             # hundreds of megabytes, so nothing on the way may keep them or give them a time limit of its own.
             type: RegularExpression
-            value: "^/v1/phones(/apps(/[0-9a-f]{32})?|/[0-9a-f]{32}(/(apps|open|pause)|/openings/[0-9]{1,18}/(begin|data|done))?)?$"
+            value: "^/v1/phones(/apps(/[0-9a-f]{32})?|/[0-9a-f]{32}(/(apps|open|pause)|/openings/[0-9]{1,18}/(begin|data|apps|done))?)?$"
         - path:
             type: Exact
             value: /v1/xcode-versions

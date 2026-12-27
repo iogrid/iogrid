@@ -112,6 +112,8 @@ func TestReadChangedAfterSigning(t *testing.T) {
 }
 
 func TestReadRefuses(t *testing.T) {
+	silent := apktest.Shop
+	silent.NoCode = true
 	change := func(how func(*apktest.App)) []byte {
 		a := apktest.Shop
 		how(&a)
@@ -135,6 +137,20 @@ func TestReadRefuses(t *testing.T) {
 	}
 	// A shrunk app has files whose names differ only in the size of the letters.
 	read(t, apktest.Shop.Unsigned(apktest.File{Name: "res/aB.xml"}, apktest.File{Name: "res/ab.xml"}))
+	for what, c := range map[string]struct {
+		app           []byte
+		opens, noCode bool
+	}{
+		"an app":                             {apktest.Shop.Unsigned(), true, false},
+		"no icon":                            {change(func(a *apktest.App) { a.NoIcon = true }), false, false},
+		"no code":                            {apktest.Archive(apktest.File{Name: "AndroidManifest.xml", Content: apktest.Shop.Manifest()}), true, true},
+		"no code, and it says so":            {apktest.Archive(apktest.File{Name: "AndroidManifest.xml", Content: silent.Manifest()}), true, false},
+		"code, although it says it has none": {silent.Unsigned(), true, false},
+	} {
+		if a := read(t, c.app); a.Opens != c.opens || a.NoCode != c.noCode {
+			t.Errorf("%s: opens %v, no code %v", what, a.Opens, a.NoCode)
+		}
+	}
 	if a := read(t, change(func(a *apktest.App) { a.Split = "config.de" })); !a.Part {
 		t.Error("a part of an app is not seen")
 	}
