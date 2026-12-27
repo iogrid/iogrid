@@ -187,7 +187,7 @@ func read(folder, name string) string {
 // at is where something stands. What the phone still knows after it was off is in its data: the apps, and which programs are off.
 func at(folder, name string) string {
 	kind, _, _ := strings.Cut(name, " of ")
-	if slices.Contains([]string{"apps", "off", "home", "icon", "icon list", "own icons", "grid", "adb is off", "lock", "no erasing", "keys", "path", "setting", "sum", "version", "broken",
+	if slices.Contains([]string{"apps", "off", "home", "icon", "icon list", "own icons", "grid", "lesson", "adb is off", "lock", "no erasing", "keys", "path", "setting", "sum", "version", "broken",
 		"modes", "used", "battery", "rights", "shut", "browser"}, kind) {
 		return filepath.Join(folder, "data", "system", name)
 	}

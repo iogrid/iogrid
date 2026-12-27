@@ -45,7 +45,15 @@ var grids = map[Grid]division{ // READ in its device_profiles.xml
 // tablet is where Android begins to call it one.
 func (f Form) tablet() bool { return min(f.Width, f.Height)*160/f.DPI >= 600 }
 
-const ofLauncher = "/data/data/" + launcher
+const (
+	ofLauncher = "/data/data/" + launcher
+	itsWords   = ofLauncher + "/shared_prefs/" + launcher + ".prefs.xml"
+)
+
+// taught is for a tablet. A finger from below brings the launcher's lowest row over an app there, and the launcher lays a lesson on that over the
+// first app that opens (SEEN in the trial of 27 December 2026). Nothing of the phone shall lie over an app, so it is told that both steps have been.
+const taught = `said=$(sed '/launcher.taskbar_edu_tooltip_step/d; s|</map>|<int name="launcher.taskbar_edu_tooltip_step" value="2" /></map>|' ` + itsWords +
+	`) && [ -n "$said" ] && printf '%s\n' "$said" > ` + itsWords
 
 // LauncherTakes is how long the launcher may need after Android's start until it says how it divides its pages. Shorter in tests.
 var LauncherTakes = 10 * time.Second
@@ -53,7 +61,7 @@ var LauncherTakes = 10 * time.Second
 // divides asks the launcher. What it says from before counts only when it can be for this phone: the word is changed when the launcher begins.
 func (p *Phone) divides(ctx context.Context) (is Grid, err error) {
 	for from := time.Now(); ; wait(ctx, 200*time.Millisecond) {
-		said, wrong := p.Root(ctx, time.Minute, `sed -n 's/.*name="idp_grid_name">\([^<]*\)<.*/\1/p' `+ofLauncher+"/shared_prefs/"+launcher+".prefs.xml")
+		said, wrong := p.Root(ctx, time.Minute, `sed -n 's/.*name="idp_grid_name">\([^<]*\)<.*/\1/p' `+itsWords)
 		is = Grid(strings.TrimSpace(said))
 		if _, known := grids[is]; wrong == nil && known && (is == tabletGrid) == p.tablet() {
 			return is, nil
@@ -199,9 +207,15 @@ func (p *Phone) Icons(ctx context.Context, apps []string) error {
 		done = append(done, app)
 		script += adds(starts[0], desktop, at)
 	}
+	var orders []string
+	if now == tabletGrid && now != p.Grid {
+		orders = append(orders, taught)
+	}
 	if script != "" {
-		_, err = p.Root(ctx, time.Minute, asInit+"sqlite3 -cmd '.timeout 5000' "+is.list+" '"+strings.ReplaceAll("begin immediate;"+script+"commit;", "'", `'\''`)+"' && am force-stop "+launcher)
-		if err != nil {
+		orders = append(orders, "sqlite3 -cmd '.timeout 5000' "+is.list+" '"+strings.ReplaceAll("begin immediate;"+script+"commit;", "'", `'\''`)+"'")
+	}
+	if len(orders) > 0 { // the launcher sees it when it begins anew
+		if _, err := p.Root(ctx, time.Minute, asInit+strings.Join(append(orders, "am force-stop "+launcher), " && ")); err != nil {
 			return errors.Join(errors.New("the icons are not on the home screen"), err)
 		}
 	}

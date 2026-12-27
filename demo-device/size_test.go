@@ -66,9 +66,18 @@ func TestSizes(t *testing.T) {
 			if first != row {
 				t.Errorf("%d icons in the first row, want %d:\n%s", first, row, icons)
 			}
+			if is := o.phone.Asks("lesson"); (is != "") != (f.Size == "tablet") {
+				t.Errorf("the launcher's lesson on the lowest row of a tablet: %q", is)
+			}
 			o.ends(`{"last_save":1}`)
 		})
 	}
+	ofSize = "tablet"
+	bare := home(t, newPhones(t), apps())
+	if bare.phone.Asks("lesson") == "" || !has(bare.phone, "force-stop com.android.launcher3") {
+		t.Error("without any app the lesson lies over the first page that is opened")
+	}
+	bare.ends(`{"last_save":1}`)
 }
 
 // The launcher decides on the division, so one that takes the third of its table has the icons there.

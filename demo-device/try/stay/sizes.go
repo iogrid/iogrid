@@ -8,6 +8,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/iogrid/iogrid/demo-device/internal/android"
@@ -26,7 +27,7 @@ func (g *green) sizes(its *owned) error {
 	row := map[string]string{"org.chromium.webview_shell": "-101|0|0|0", "com.android.gallery3d": "-101|1|1|0", "com.android.documentsui": "-101|2|2|0", "com.android.settings": "-101|3|3|0"}
 	ofTablet := map[string]string{"org.chromium.webview_shell": "-101|1|1|0", "com.android.gallery3d": "-101|2|2|0", "com.android.documentsui": "-101|3|3|0", "com.android.settings": "-101|4|4|0"}
 
-	listed := map[string]bool{}
+	listed, had := map[string]bool{}, false
 	// one opens the phone in a size, and says what is there.
 	one := func(name, size, at string, more ...string) error {
 		fmt.Printf("--- %s, as %q\n", name, size)
@@ -46,6 +47,9 @@ func (g *green) sizes(its *owned) error {
 		t.verdict(err == nil && hello.Width == g.form.Width && hello.Height == g.form.Height && hello.Scale == float64(g.form.DPI)/160, "the page hears of the form: %+v", hello)
 		division, _ := root("docker", "exec", "iogrid-phone", "/system/bin/sed", "-n", "/idp_grid_name/p", "/data/data/com.android.launcher3/shared_prefs/com.android.launcher3.prefs.xml")
 		t.say("the launcher divides its pages: %s", division)
+		lesson, _ := root("docker", "exec", "iogrid-phone", "/system/bin/sed", "-n", "/taskbar_edu/p", "/data/data/com.android.launcher3/shared_prefs/com.android.launcher3.prefs.xml")
+		t.verdict(strings.Contains(lesson, `value="2"`) == (size == "tablet" || had), "the launcher has no lesson for a tablet left: %q", strings.TrimSpace(lesson))
+		had = had || size == "tablet"
 		want := maps.Clone(row)
 		if size == "tablet" {
 			want = maps.Clone(ofTablet)
@@ -105,6 +109,7 @@ func (g *green) sizes(its *owned) error {
 	}
 	for _, size := range []string{"normal", "large"} {
 		t.fresh()
+		had = false
 		if err := one("a new phone", size, first, isEmpty...); err != nil {
 			return err
 		}

@@ -225,6 +225,11 @@ func shell(script string, root bool) error {
 	if strings.HasPrefix(script, "am start -a android.settings.") {
 		return say("front", "com.android.settings/.Page")
 	}
+	if root && strings.Contains(script, "launcher.taskbar_edu_tooltip_step") {
+		if err := say("lesson", "was"); err != nil || !strings.Contains(script, "sqlite3 ") {
+			return err
+		}
+	}
 	if root && strings.Contains(script, "sqlite3 ") {
 		// As on a real Android 14: docker exec does not have what the first process gives to all that it starts.
 		if !strings.Contains(script, "export \"$name=$value\"; done < /init.environ.rc\n") {
