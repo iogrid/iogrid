@@ -1,4 +1,5 @@
 import { PRODUCTS, SOON, type SoonKey } from "@/content/products";
+import { VPN_PAGE } from "@/lib/vpn";
 
 /**
  * The five services: one list, one order, one name for each. Home and the public page draw it as lines from what
@@ -32,6 +33,12 @@ export const SERVICES: readonly Service[] = [
   { key: "models", name: "AI models", use: "Answers, pictures, speech", gives: ["Runs an AI model", "on a graphics chip"], ...soon("gpu") },
   { key: "vpn", name: "VPN", use: "Internet through another home", gives: ["Shares its internet", "only if I say yes"], ...soon("vpn") },
 ];
+
+/** The line of the VPN for whoever is signed in, once the way through one's own home is open. Others get nothing of it. */
+export const throughMyHome = (s: Service): Service =>
+  s.key === "vpn"
+    ? { ...s, runs: true, soon: undefined, page: VPN_PAGE, use: "My iPhone, through my own home", gives: ["Lets my iPhone out", "only if I say yes"] }
+    : s;
 
 /** The same words said to a stranger: "my browser" is his. */
 export const toYou = (text: string) => text.replace(/\bmy\b/g, "your").replace(/\bMy\b/g, "Your").replace(/\bI say\b/, "you say");

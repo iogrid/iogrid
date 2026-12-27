@@ -36,6 +36,7 @@ export function after(to: string): string {
   if (under("/phones", "/phone")) return "Then you are at your phones.";
   if (under("/programs")) return "Then you are at your programs.";
   if (under("/show")) return "Then you show your app to others.";
+  if (under("/use/vpn")) return "Then your iPhone gets its way through your own home.";
   if (under("/balance")) return "Then you see your balance.";
   if (under("/connect")) return "Then we connect this Mac.";
   if (under("/macs/new/get")) return `Then you get ioGrid for your ${/[?&]system=mac\b/.test(to) ? "Mac" : "computer"}.`;

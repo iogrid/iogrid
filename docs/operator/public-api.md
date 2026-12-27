@@ -170,6 +170,10 @@ else. Handlers are in
 | | `wallet`, the number of the wallet that the page showed | it goes to the wallet of the login. Any other number: 409, and nothing is sent. An address is refused as an unknown field |
 | `GET /vpn/account`, `POST /vpn/upgrade` | workspace id | member of the workspace |
 | `GET /vpn/config-for-platform` | customer id | the user himself, or member of that workspace |
+| `GET /vpn/home` | nothing | the user from the login: his computers, as providers-svc knows them, and his devices at program-gateway. `{"on": false}` while it is switched off |
+| `POST /vpn/home/devices` | `computer`, a provider id | one of the user's own providers, else 404. program-gateway asks providers-svc again whose it is and in which country, and the computer itself whether its owner has said yes. The answer is the settings file with the pass, once |
+| | `name` | one line of at most 64 letters, shown to the user alone |
+| `DELETE /vpn/home/devices/{id}` | id of a device | program-gateway ends it only for its owner, anybody else gets 404 |
 | `GET /provide/dashboard`, `/schedule`, `/audit/stream` | provider id | one of the user's own providers |
 | `GET /provide/earnings`, `/earnings/builds` | state, payout id, build id to go on from | the owner is the user from the login; billing-svc answers only with his earnings |
 | `GET`, `POST /provide/earnings/wallet`, `POST /provide/earnings/wallet/ask`, `/undo` | wallet, number, signature; id of the change | the owner is the user from the login, and the mail about a change goes to his address. Asking needs a sign-in of the last five minutes; setting needs the signature of the wallet over the text of billing-svc |

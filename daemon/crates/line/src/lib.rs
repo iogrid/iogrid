@@ -5,6 +5,7 @@
 #[cfg(test)]
 mod far;
 mod keep;
+pub mod own_devices;
 mod serve;
 
 use std::time::Duration;

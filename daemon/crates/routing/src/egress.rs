@@ -10,6 +10,10 @@
 //! - **Only when the owner shares his connection.** That is off until
 //!   [`EgressGuard::share`] says otherwise, and off again at once: what is open
 //!   then ends ([`EgressGuard::unshared`]).
+//! - **The owner's own devices** (`iogrid_line::own_devices`) are no customers and have a
+//!   yes of their own, [`EgressGuard::let_own_devices`]: neither yes stands for
+//!   the other. All that is refused to customers is refused to them, and every
+//!   port for mail and our own server as well.
 //! - **Refused unless public.** Every range of [`NOT_PUBLIC`].
 //! - **IPv4 only.** A home router also has IPv6 addresses of its own on the
 //!   line, often from another block than the home's, and answers on them from
@@ -177,6 +181,11 @@ const REFUSED_PORTS: [u16; 19] = [
 /// lists of the others, and this one is the home's. The gateways refuse it too.
 const MAIL_PORT: u16 = 25;
 
+/// Ports over which a mail program hands in its mail. Refused to the owner's own
+/// devices as well: a program on a phone that sends mail behind its owner's
+/// back would bring the home onto the block lists.
+const HAND_IN_MAIL_PORTS: [u16; 3] = [465, 587, 2525];
+
 fn refused_port(port: u16) -> bool {
     port == MAIL_PORT || REFUSED_PORTS.contains(&port)
 }
@@ -259,6 +268,19 @@ fn is_outside(address: Ipv4Addr, server: Ipv4Addr) -> bool {
 
 /// The reason while the owner does not share his connection.
 pub const NOT_SHARED: &str = "not_shared";
+
+/// The reason before it is known what belongs to this home.
+pub const ADDRESS_UNKNOWN: &str = "own_address_unknown";
+
+/// The reason while the owner's own devices may not use it.
+pub const NOT_FOR_OWN_DEVICES: &str = "not_for_own_devices";
+
+/// For whom a connection is opened. The owner says yes to each of them apart.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum For {
+    Customers,
+    OwnDevices,
+}
 
 /// How this home is seen from outside.
 #[derive(Debug, Clone)]
@@ -405,7 +427,10 @@ pub enum EgressError {
 /// and [`EgressGuard::dial`] takes nothing else, so an unchecked address or a
 /// second lookup cannot get in between.
 #[derive(Debug)]
-pub struct PublicAddrs(Vec<SocketAddr>);
+pub struct PublicAddrs {
+    checked: Vec<SocketAddr>,
+    whose: For,
+}
 
 /// What is known about this home.
 #[derive(Default)]
@@ -457,6 +482,8 @@ pub struct EgressGuard {
     network: Arc<dyn Network>,
     /// Whether the owner shares this connection with customers.
     shared: watch::Sender<bool>,
+    /// Whether the owner's own devices use it.
+    own_devices: watch::Sender<bool>,
     /// An address of the home that the operator has set. It is refused too,
     /// but it does not stand for the answer of our server: a line changes.
     by_hand: Option<Ipv4Addr>,
@@ -486,6 +513,7 @@ impl EgressGuard {
         let guard = Self {
             network,
             shared: watch::Sender::new(false),
+            own_devices: watch::Sender::new(false),
             by_hand,
             home: RwLock::default(),
             ways: RwLock::default(),
@@ -513,11 +541,39 @@ impl EgressGuard {
         let _ = self.shared().wait_for(|shared| !shared).await;
     }
 
+    /// Let the owner's own devices use this connection, or no longer.
+    pub fn let_own_devices(&self, yes: bool) {
+        self.own_devices.send_replace(yes);
+    }
+
+    /// Whether they may now.
+    pub fn lets_own_devices(&self) -> bool {
+        *self.own_devices.borrow()
+    }
+
+    /// Comes back when they may not. What is open for one ends then.
+    pub async fn no_own_devices(&self) {
+        let _ = self.own_devices.subscribe().wait_for(|yes| !yes).await;
+    }
+
+    /// Why nobody of this kind may use the connection now.
+    fn no_yes(&self, whose: For) -> Option<&'static str> {
+        let (yes, reason) = match whose {
+            For::Customers => (&self.shared, NOT_SHARED),
+            For::OwnDevices => (&self.own_devices, NOT_FOR_OWN_DEVICES),
+        };
+        (!*yes.borrow()).then_some(reason)
+    }
+
     /// Why customers may not reach `ip`; `None` when they may. The VPN asks
     /// this for every packet.
     pub fn refusal(&self, ip: IpAddr) -> Option<&'static str> {
-        if !*self.shared.borrow() {
-            return Some(NOT_SHARED);
+        self.refusal_for(For::Customers, ip)
+    }
+
+    fn refusal_for(&self, whose: For, ip: IpAddr) -> Option<&'static str> {
+        if let Some(reason) = self.no_yes(whose) {
+            return Some(reason);
         }
         let IpAddr::V4(ip) = ip else {
             return Some("ipv6");
@@ -527,11 +583,14 @@ impl EgressGuard {
         }
         let way = {
             let home = self.home.read().unwrap_or_else(PoisonError::into_inner);
-            let (Some(interfaces), Some(_), Some(Answered { way, .. })) =
+            let (Some(interfaces), Some(_), Some(Answered { server, way, .. })) =
                 (&home.interfaces, home.address(), home.answered)
             else {
-                return Some("own_address_unknown");
+                return Some(ADDRESS_UNKNOWN);
             };
+            if whose == For::OwnDevices && ip == server {
+                return Some("our_server");
+            }
             if interfaces.iter().any(|range| within(ip, *range)) {
                 return Some("own_network");
             }
@@ -563,9 +622,13 @@ impl EgressGuard {
     /// Look `target` (`host:port`) up, once, and keep the answers customers
     /// may reach.
     pub async fn resolve(&self, target: &str) -> Result<PublicAddrs, EgressError> {
+        self.resolve_for(For::Customers, target).await
+    }
+
+    async fn resolve_for(&self, whose: For, target: &str) -> Result<PublicAddrs, EgressError> {
         // Before a name is looked up, which is traffic too.
-        if !*self.shared.borrow() {
-            return Err(EgressError::Blocked(NOT_SHARED));
+        if let Some(reason) = self.no_yes(whose) {
+            return Err(EgressError::Blocked(reason));
         }
         if only_known_at_home(target) {
             return Err(EgressError::Blocked("local_name"));
@@ -582,10 +645,11 @@ impl EgressGuard {
         let mut refused = None;
         let mut public = Vec::with_capacity(answers.len());
         for addr in answers {
-            let reason = if refused_port(addr.port()) {
+            let mail = whose == For::OwnDevices && HAND_IN_MAIL_PORTS.contains(&addr.port());
+            let reason = if refused_port(addr.port()) || mail {
                 Some("refused_port")
             } else {
-                self.refusal(addr.ip())
+                self.refusal_for(whose, addr.ip())
             };
             match reason {
                 None => public.push(addr),
@@ -593,7 +657,10 @@ impl EgressGuard {
             }
         }
         if !public.is_empty() {
-            return Ok(PublicAddrs(public));
+            return Ok(PublicAddrs {
+                checked: public,
+                whose,
+            });
         }
         Err(match refused {
             Some(reason) => EgressError::Blocked(reason),
@@ -605,8 +672,8 @@ impl EgressGuard {
     /// have taken long, so each is checked again.
     pub async fn dial(&self, addrs: &PublicAddrs) -> Result<TcpStream, EgressError> {
         let mut failure = EgressError::Dial(io::Error::other("no addresses"));
-        for addr in &addrs.0 {
-            if let Some(reason) = self.refusal(addr.ip()) {
+        for addr in &addrs.checked {
+            if let Some(reason) = self.refusal_for(addrs.whose, addr.ip()) {
                 failure = EgressError::Blocked(reason);
                 continue;
             }
@@ -621,6 +688,12 @@ impl EgressGuard {
     /// [`EgressGuard::resolve`] and [`EgressGuard::dial`] in one step.
     pub async fn connect(&self, target: &str) -> Result<TcpStream, EgressError> {
         self.dial(&self.resolve(target).await?).await
+    }
+
+    /// The same for one of the owner's own devices.
+    pub async fn connect_own_device(&self, target: &str) -> Result<TcpStream, EgressError> {
+        self.dial(&self.resolve_for(For::OwnDevices, target).await?)
+            .await
     }
 
     /// Whether a packet out of a customer's tunnel may go on. `tunnel` is this
@@ -976,12 +1049,13 @@ fn ipv4_addresses(packet: &[u8]) -> Option<(Ipv4Addr, Ipv4Addr)> {
 }
 
 /// A world in memory for tests.
-#[cfg(test)]
-pub(crate) mod fake {
+#[cfg(any(test, feature = "made-up"))]
+#[allow(missing_docs)]
+pub mod fake {
     use super::*;
 
     #[derive(Default)]
-    pub(crate) struct FakeNetwork {
+    pub struct FakeNetwork {
         /// Per name the answers of each lookup in turn; the last one stays.
         pub names: std::sync::Mutex<HashMap<String, Vec<Vec<IpAddr>>>>,
         /// Public addresses, and the listener of the test that plays them.
@@ -1078,26 +1152,26 @@ pub(crate) mod fake {
         }
     }
 
-    pub(crate) fn ip(s: &str) -> IpAddr {
+    pub fn ip(s: &str) -> IpAddr {
         s.parse().unwrap()
     }
 
     /// This machine in the home's network, and our server.
-    pub(crate) const LOCAL: Ipv4Addr = Ipv4Addr::new(192, 168, 1, 9);
-    pub(crate) const SERVER: Ipv4Addr = Ipv4Addr::new(93, 184, 220, 1);
+    pub const LOCAL: Ipv4Addr = Ipv4Addr::new(192, 168, 1, 9);
+    pub const SERVER: Ipv4Addr = Ipv4Addr::new(93, 184, 220, 1);
 
     /// The outside address of the home in these tests.
-    pub(crate) const OUTSIDE: Ipv4Addr = Ipv4Addr::new(93, 184, 215, 14);
+    pub const OUTSIDE: Ipv4Addr = Ipv4Addr::new(93, 184, 215, 14);
 
     /// The guard of a home whose owner shares his connection.
-    pub(crate) fn sharing(network: &Arc<FakeNetwork>, by_hand: Option<Ipv4Addr>) -> EgressGuard {
+    pub fn sharing(network: &Arc<FakeNetwork>, by_hand: Option<Ipv4Addr>) -> EgressGuard {
         let guard = EgressGuard::with_network(network.clone(), by_hand);
         guard.share(true);
         guard
     }
 
     /// One that also knows the home's address.
-    pub(crate) fn guard(network: &Arc<FakeNetwork>) -> EgressGuard {
+    pub fn guard(network: &Arc<FakeNetwork>) -> EgressGuard {
         *network.outside.lock().unwrap() = Some(OUTSIDE);
         let guard = sharing(network, None);
         let seen = Seen {

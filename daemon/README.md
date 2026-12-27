@@ -58,7 +58,8 @@ cargo run -p iogrid-core --bin iogridd -- run
 | `iogridd status` | says whether it is up and paired, and on a Mac whether it builds iOS apps. Exit code 0: both, 3: not running, 4: running but not paired |
 | `iogridd connect` | opens the page in the browser that connects this Mac with an account, or changes what a connected one does for others ([ADR 0011](../docs/adr/0011-a-mac-joins-without-the-terminal.md)). The icon at the top of the screen does the same. `--print` only says the address, which has a secret for 30 minutes in it |
 | `iogridd pause`, `iogridd resume` | takes no new work until `resume`, also after a restart |
-| `iogridd [options] configure` | keeps the options in `config.toml`. On a Mac with `sudo` |
+| `iogridd [options] configure` | keeps the options in `config.toml`, those of the service that runs here. On a Mac and for a Linux system service with `sudo`, on Windows as administrator |
+| `iogridd configure --own-devices yes` | lets the owner's own iPhone, iPad and Mac into the internet through this computer ([ADR 0020](../docs/adr/0020-the-vpn-through-ones-own-home.md)); `no` ends it at once. It is a file of its own, not a line in `config.toml`, and goes when the computer joins another account. On a Mac the page of `iogridd connect` does the same |
 | `iogridd signing-key` | prints the public key with which this Mac signs what builds return, and its fingerprint |
 | `iogridd uninstall` | removes the service, the identity and the settings, from the state folder that the service uses. A Linux system service: with `sudo`. On a Mac it asks for the password, and removes the VMs, the images, the tools and the account too |
 

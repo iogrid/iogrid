@@ -30,3 +30,4 @@
 - [0015 — The line: a computer connects outwards, and requests come back over it](./0015-the-line.md)
 - [0017 — The VPN on the direct way: WireGuard straight to one's own computer](./0017-the-vpn-on-the-direct-way.md)
 - [0019 — AI on a Mac's own graphics chip](./0019-ai-on-a-macs-own-chip.md)
+- [0020 — The VPN through one's own home](./0020-the-vpn-through-ones-own-home.md)

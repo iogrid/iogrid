@@ -439,6 +439,7 @@ func Mount(deps Deps) func(chi.Router) {
 				// the per-platform artefact (.conf | .mobileconfig | QR
 				// payload) straight to the browser.
 				r.Get("/config-for-platform", api.GetVPNConfigForPlatform)
+				api.MountVPNHome(r)
 			})
 		})
 	}
