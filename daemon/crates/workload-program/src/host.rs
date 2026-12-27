@@ -153,11 +153,14 @@ fn person(name: &str) -> Option<(u32, u32)> {
     Some((part.get(2)?.parse().ok()?, part.get(3)?.parse().ok()?))
 }
 
+/// Of the package iproute2; the same path on every system that has systemd.
+pub const IP: &str = "/sbin/ip";
+
 /// Makes the network that leads nowhere: its own loopback and no more. Without that one gVisor would take no
 /// request in.
 async fn no_network() -> Result<(), String> {
     let ip = |words: &'static [&'static str]| async move {
-        let done = Command::new("ip")
+        let done = Command::new(IP)
             .args(words)
             .stdin(Stdio::null())
             .output()

@@ -1151,6 +1151,7 @@ dependencies = [
  "iogrid-transport",
  "iogrid-ui-bridge",
  "iogrid-workload-ios",
+ "iogrid-workload-program",
  "parking_lot",
  "rcgen",
  "reqwest",

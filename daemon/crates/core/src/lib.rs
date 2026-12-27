@@ -29,6 +29,7 @@ mod log_file;
 pub mod pair;
 pub mod program;
 pub mod renewal;
+pub mod run_programs;
 pub mod status;
 pub mod tunnel;
 pub mod vpn_wiring;
@@ -134,6 +135,11 @@ pub struct DaemonConfig {
     /// Linux. The owner's yes to iOS builds is none to these, and it works without those.
     #[serde(default)]
     pub android_builds: bool,
+    /// Whether customers' own programs run on this computer, each locked in. The owner's yes to builds is none
+    /// to these. Only `iogridd configure` on the computer itself switches it on, for the next start; off counts
+    /// at once ([`run_programs`]).
+    #[serde(default)]
+    pub programs: bool,
     /// The last order of the owner on the website to switch something off that is in these
     /// settings (`iogrid_workload_ios::SwitchOff`).
     #[serde(default)]
@@ -264,6 +270,7 @@ impl Default for DaemonConfig {
             filter_refresh_secs: 300,
             ios_runner: iogrid_workload_ios::RunnerChoice::default(),
             android_builds: false,
+            programs: false,
             last_switch_off: 0,
             give_space_back: false,
             ios_max_builds: default_ios_max_builds(),
@@ -482,6 +489,11 @@ pub struct Supervisor {
         tokio::sync::watch::Sender<bool>,
         tokio::task::JoinHandle<()>,
     )>,
+    /// The same for customers' programs.
+    programs: Option<(
+        tokio::sync::watch::Sender<bool>,
+        tokio::task::JoinHandle<()>,
+    )>,
 }
 
 impl std::fmt::Debug for Supervisor {
@@ -563,6 +575,7 @@ impl Supervisor {
             provider_id: config.provider_id.clone(),
             coordinator_url: config.coordinator_url.clone(),
             ios_builds,
+            programs: run_programs::first_words(&config),
             ..Default::default()
         });
         Self {
@@ -580,6 +593,7 @@ impl Supervisor {
             connector,
             dispatch_cancel: None,
             build_poller: None,
+            programs: None,
         }
     }
 
@@ -948,15 +962,18 @@ impl Supervisor {
                 // forget on a detached task so a cold edge never blocks
                 // boot; best-effort, retried next startup.
                 if !self.config.provider_id.trim().is_empty() {
-                    let report = capability_report::CapabilityReport {
+                    let mut report = capability_report::CapabilityReport {
                         coordinator_base_url: self.config.coordinator_url.clone(),
                         provider_id: self.config.provider_id.clone(),
                         supported_types: eligible_workload_types(shares, &self.builds),
                         host_macos_version: host_macos_major(),
                         host: host::HostFacts::read(),
+                        programs: None,
                     };
                     let http = coordinator_http(&self.config);
+                    let config = self.config.clone();
                     tokio::spawn(async move {
+                        report.programs = run_programs::report(&config).await;
                         if let Err(e) = capability_report::report_capabilities(&report, &http).await
                         {
                             tracing::warn!(
@@ -995,6 +1012,17 @@ impl Supervisor {
                         provider_id = %self.config.provider_id,
                         "iOS-build poller spawned (#705 poll-based dispatch)"
                     );
+                }
+                #[cfg(target_os = "linux")]
+                if run_programs::is_on(&self.config) {
+                    let view = self.bridge.view.clone();
+                    self.programs = Some(run_programs::spawn(
+                        &self.config,
+                        coordinator_http(&self.config),
+                        self.scheduler.clone(),
+                        self.renewal.clone(),
+                        move |words| view.lock().programs = words,
+                    ));
                 }
                 // Keep `cancel_tx` alive on the supervisor stack for the
                 // lifetime of the daemon. Dropping the watch sender closes
@@ -1118,7 +1146,7 @@ impl Supervisor {
         // see the cancellation token.
         wait_for_shutdown(self.shutdown.clone()).await;
         tracing::info!("iogridd shutdown requested");
-        if let Some((cancel, _)) = &self.build_poller {
+        for (cancel, _) in self.build_poller.iter().chain(&self.programs) {
             let _ = cancel.send(true);
         }
         // Signal the VPN modules to exit; the BoringTun pump and all
@@ -1131,7 +1159,12 @@ impl Supervisor {
             // below catches any straggler the tokio runtime tracks.
         }
         // Its running builds delete their VMs; it has its own time limit.
-        if let Some((_, task)) = self.build_poller.take() {
+        for (_, task) in self
+            .build_poller
+            .take()
+            .into_iter()
+            .chain(self.programs.take())
+        {
             let _ = task.await;
         }
         tasks.shutdown().await;
