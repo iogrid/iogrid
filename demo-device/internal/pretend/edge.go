@@ -52,10 +52,13 @@ func (l *Line) copies(to, from net.Conn, p *pipe, holds int, first int) {
 	go func() {
 		defer close(sent)
 		defer close(way.all)
-		var last time.Time
+		var (
+			last time.Time
+			its  talk
+		)
 		for s := range segments {
 			for {
-				at, wait := p.stream(len(s), time.Now(), l.round())
+				at, wait := its.takes(p, len(s), time.Now(), l.round())
 				if wait > 0 {
 					time.Sleep(wait)
 					continue

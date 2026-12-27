@@ -58,16 +58,17 @@ func TestContract(t *testing.T) {
 		"hello of a device that can come back": func() []byte {
 			return FirstHello(Form{800, 1744, "avc1.42e028"}, Device{Name: "iPhone 17", Scale: 2, Direct: true}, Line{Again: strings.Repeat("0a", 32), Number: 2})
 		},
-		"offer":                   func() []byte { return Offer(1, deviceEnd) },
-		"candidate of the device": func() []byte { return Candidate(1, netip.MustParseAddrPort("203.0.113.7:50000")) },
-		"back to the relay":       func() []byte { return ByRelay(1) },
-		"what went directly":      func() []byte { return Sent(1, 150, 1250000) },
-		"hello with JPEG":         func() []byte { return Hello(Form{402, 874, "jpeg"}, Device{Name: "iPhone 17", Scale: 1}) },
-		"state":                   func() []byte { return State("launching") },
-		"keyboard":                func() []byte { return Keyboard(true) },
-		"a link, opened":          func() []byte { return Linked(3, Opened) },
-		"a link of another app":   func() []byte { return Linked(4, NotOfThisApp) },
-		"a link that failed":      func() []byte { return Linked(5, Failed) },
+		"offer":                        func() []byte { return Offer(1, 0, deviceEnd) },
+		"offer of a line that goes on": func() []byte { return Offer(2, 1, deviceEnd) },
+		"candidate of the device":      func() []byte { return Candidate(1, netip.MustParseAddrPort("203.0.113.7:50000")) },
+		"back to the relay":            func() []byte { return ByRelay(1) },
+		"what went directly":           func() []byte { return Sent(1, 150, 1250000) },
+		"hello with JPEG":              func() []byte { return Hello(Form{402, 874, "jpeg"}, Device{Name: "iPhone 17", Scale: 1}) },
+		"state":                        func() []byte { return State("launching") },
+		"keyboard":                     func() []byte { return Keyboard(true) },
+		"a link, opened":               func() []byte { return Linked(3, Opened) },
+		"a link of another app":        func() []byte { return Linked(4, NotOfThisApp) },
+		"a link that failed":           func() []byte { return Linked(5, Failed) },
 		"a key frame of H.264": func() []byte {
 			return Picture(H264, true, 7, 10_000_000, []byte{0, 0, 0, 1, 0x67, 0x42})
 		},

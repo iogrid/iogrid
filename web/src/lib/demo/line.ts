@@ -1,8 +1,11 @@
 import { endOf, lineOf, offerOf, placeOf } from "./description";
 import type { Candidate, End, ToServer } from "./protocol";
 
-/** Whoever has heard nothing for so long gives the line up. ICE itself notices it after 5 s and more. */
-const SILENT = 1_200;
+/**
+ * Whoever has heard nothing for so long takes the relay. The device says something five times a second, and ICE itself notices it after 5 s
+ * and more. A line that was only gone for a moment is no loss: it goes on where it was, and the relay brings the picture meanwhile.
+ */
+const SILENT = 700;
 
 /** So many places of one end count in a try. */
 const PLACES = 8;
@@ -19,24 +22,26 @@ export interface LineEvents {
 
 /**
  * One line straight to the device: WebRTC, with a picture for the video and one channel for
- * the fingers (docs/contracts/demo-v1, "The direct way"). It is made for the offer of one try,
- * and used once.
+ * the fingers (docs/contracts/demo-v1, "The direct way"). It is made for the offer of one try.
+ * When its way breaks it can rest, and go on over another way: the two ends know each other.
  */
 export class Line {
   private readonly pc: RTCPeerConnection;
   private readonly hands: RTCDataChannel;
   /** Our end is on its way to the device. Not sooner do places count, on either side. */
-  private readonly answered: Promise<boolean>;
+  private answered: Promise<boolean>;
+  private places = 0;
   private silence?: ReturnType<typeof setTimeout>;
   private closed = false;
+  private rests = false;
 
   constructor(
-    private readonly id: number,
+    private id: number,
     offer: End,
     stun: string[],
     private readonly video: HTMLVideoElement,
     private readonly relay: (m: ToServer) => void,
-    private readonly on: LineEvents,
+    private on: LineEvents,
   ) {
     const pc = new RTCPeerConnection({
       iceServers: stun.length > 0 ? [{ urls: stun.map((s) => `stun:${s}`) }] : [],
@@ -49,16 +54,34 @@ export class Line {
     this.hands.onmessage = (e: MessageEvent<unknown>) => this.message(e.data);
     this.hands.onclose = () => this.fails();
     pc.onconnectionstatechange = () => {
-      if (pc.connectionState === "failed") this.fails();
+      if (pc.connectionState === "failed" && !this.rests) this.fails();
     };
     pc.ontrack = (e) => this.shows(e);
-    let places = 0;
     pc.onicecandidate = ({ candidate }) => {
       const place = candidate && placeOf(candidate.candidate);
-      if (!place || ++places > PLACES) return;
-      void this.answered.then((yes) => yes && !this.closed && relay({ t: "candidate", try: id, ...place }));
+      if (!place || ++this.places > PLACES) return;
+      const { id, answered } = this;
+      void answered.then((yes) => yes && !this.closed && this.id === id && relay({ t: "candidate", try: id, ...place }));
     };
-    this.answered = this.answer(offer).catch(() => {
+    this.answered = this.begins(offer);
+  }
+
+  /** Its way is gone. Nothing of it counts until it goes on. */
+  rest(): void {
+    this.rests = true;
+    clearTimeout(this.silence);
+  }
+
+  /** The two ends look for another way (an ICE restart). All that is slow is done already: who they are, and the decoder. */
+  goOn(id: number, offer: End, on: LineEvents): void {
+    [this.id, this.on, this.places, this.rests] = [id, on, 0, false];
+    this.answered = this.begins(offer);
+    this.waits();
+    this.play();
+  }
+
+  private begins(offer: End): Promise<boolean> {
+    return this.answer(offer).catch(() => {
       this.fails();
       return false;
     });
@@ -88,17 +111,17 @@ export class Line {
   }
 
   private async answer(offer: End): Promise<boolean> {
-    const { pc } = this;
+    const { pc, id } = this;
     await pc.setRemoteDescription({ type: "offer", sdp: offerOf(offer) });
     await pc.setLocalDescription(await pc.createAnswer());
-    if (this.closed) return false;
+    if (this.closed || this.id !== id) return false;
     const end = endOf(pc.localDescription?.sdp ?? "");
     // A browser without this kind of H.264 says no to the picture, and yes to the rest.
     if (!end || pc.getTransceivers()[0]?.currentDirection !== "recvonly") {
       this.fails(true);
       return false;
     }
-    this.relay({ t: "answer", try: this.id, ...end });
+    this.relay({ t: "answer", try: id, ...end });
     return true;
   }
 
@@ -110,7 +133,7 @@ export class Line {
 
   private heard(): void {
     clearTimeout(this.silence);
-    if (!this.closed) this.silence = setTimeout(() => this.fails(), SILENT);
+    if (!this.closed && !this.rests) this.silence = setTimeout(() => this.fails(), SILENT);
   }
 
   private shows({ track, receiver }: RTCTrackEvent): void {
@@ -118,15 +141,28 @@ export class Line {
     Object.assign(receiver, { jitterBufferTarget: 0, playoutDelayHint: 0 });
     const { video } = this;
     video.srcObject = new MediaStream([track]);
-    const seen = () => {
-      if (!this.closed) this.on.seen();
-    };
-    // Firefox has it since version 132. The other one comes with the first picture too, before it is drawn.
-    if (typeof video.requestVideoFrameCallback === "function") video.requestVideoFrameCallback(seen);
-    else video.addEventListener("loadeddata", seen, { once: true });
+    this.waits();
     this.play();
     document.addEventListener("visibilitychange", this.goesOn);
     video.addEventListener("pause", this.goesOn);
+  }
+
+  /** Until the video shows a picture that came this way. */
+  private waits(): void {
+    const { video, id } = this;
+    const from = performance.now();
+    const seen = (_?: unknown, frame?: unknown) => {
+      if (this.closed || this.id !== id) return;
+      // One of the way before, that a tab which nobody saw has not shown yet.
+      if (((frame as Partial<VideoFrameCallbackMetadata> | undefined)?.receiveTime ?? from) < from) video.requestVideoFrameCallback(seen);
+      else {
+        if (this.hands.readyState === "open") this.heard(); // from here on silence says something
+        this.on.seen();
+      }
+    };
+    // Firefox has it since version 132. Without it: the first picture is there before it is drawn, and each one moves the time on.
+    if (typeof video.requestVideoFrameCallback === "function") video.requestVideoFrameCallback(seen);
+    else video.addEventListener(video.readyState < 2 ? "loadeddata" : "timeupdate", seen, { once: true });
   }
 
   /** A phone pauses the video while another app is in front, or a call comes. Nobody else starts it again. */

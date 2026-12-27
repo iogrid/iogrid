@@ -46,10 +46,11 @@ type connection struct {
 	hands  *webrtc.DataChannel
 	track  *webrtc.TrackLocalStaticRTP
 	sender *webrtc.RTPSender
-	end    wire.End
+	print  string         // of the certificate
+	near   []netip.Prefix // where nobody is knocked at
 }
 
-// connect prepares our end, with a certificate and a password that are new each time. Nothing goes out before begin.
+// connect prepares our end, with a certificate that is new each time. Nothing goes out before begin.
 func connect(stun []string) (*connection, error) {
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
@@ -63,8 +64,12 @@ func connect(stun []string) (*connection, error) {
 	if err != nil {
 		return nil, err
 	}
-	c := &connection{end: wire.End{Ufrag: rand.Text()[:8], Pwd: rand.Text(), Fingerprint: prints[0].Value}}
-	api, err := api(c.end)
+	ours, err := addresses()
+	if err != nil {
+		return nil, err
+	}
+	c := &connection{print: prints[0].Value, near: neighbours(ours)}
+	api, err := api()
 	if err != nil {
 		return nil, err
 	}
@@ -97,7 +102,7 @@ func (c *connection) fill() (err error) {
 	return err
 }
 
-func api(end wire.End) (*webrtc.API, error) {
+func api() (*webrtc.API, error) {
 	m := &webrtc.MediaEngine{}
 	if err := errors.Join(
 		m.RegisterCodec(webrtc.RTPCodecParameters{PayloadType: payloadType, RTPCodecCapability: webrtc.RTPCodecCapability{
@@ -126,20 +131,14 @@ func api(end wire.End) (*webrtc.API, error) {
 
 	s := webrtc.SettingEngine{LoggerFactory: mute{}}
 	s.SetNet(Network)
-	s.SetICECredentials(end.Ufrag, end.Pwd)
 	s.SetNetworkTypes([]webrtc.NetworkType{webrtc.NetworkTypeUDP4, webrtc.NetworkTypeUDP6})
 	s.SetICEMulticastDNSMode(ice.MulticastDNSModeDisabled)
 	s.DisableActiveTCP(true)
 	s.SetIncludeLoopbackCandidate(wire.InnerToo)
-	ours, err := net.InterfaceAddrs()
-	if err != nil {
-		return nil, err
-	}
-	near := neighbours(ours)
 	var places atomic.Int32
 	s.SetRemoteIPFilter(func(ip net.IP) bool { // is asked once about each
 		at, ok := netip.AddrFromSlice(ip)
-		return ok && wire.Outside(at) && (wire.InnerToo || !within(near, at)) && places.Add(1) <= senders
+		return ok && wire.Outside(at) && places.Add(1) <= senders
 	})
 	// The first way that works is the right one: a better one than the direct way does not exist, and pion would wait up to
 	// a second for it.
@@ -151,8 +150,23 @@ func api(end wire.End) (*webrtc.API, error) {
 	return webrtc.NewAPI(webrtc.WithMediaEngine(m), webrtc.WithInterceptorRegistry(all), webrtc.WithSettingEngine(s)), nil
 }
 
-// neighbours are the networks in which this machine has an address. With IPv6 the devices of a home have addresses of the open
-// internet, so wire.Outside lets them through. Whoever visits from the same network goes through the relay.
+// addresses are those of this machine.
+func addresses() (all []net.Addr, err error) {
+	if Network == nil {
+		return net.InterfaceAddrs()
+	}
+	cards, err := Network.Interfaces()
+	for _, card := range cards {
+		if its, err := card.Addrs(); err == nil {
+			all = append(all, its...)
+		}
+	}
+	return all, err
+}
+
+// neighbours are the networks in which this machine has an address. With IPv6 the devices of a home have addresses of the open internet,
+// so wire.Outside lets them through, and a visitor could name one of them. This machine knocks at none of them by itself. But whoever is at
+// home himself finds it: it answers a packet that comes from there with the password of this try.
 func neighbours(ours []net.Addr) (near []netip.Prefix) {
 	for _, a := range ours {
 		if p, err := netip.ParsePrefix(a.String()); err == nil {
@@ -166,13 +180,24 @@ func within(near []netip.Prefix, at netip.Addr) bool {
 	return slices.ContainsFunc(near, func(p netip.Prefix) bool { return p.Contains(at.Unmap()) })
 }
 
-// begin looks for the addresses of this machine.
-func (c *connection) begin() error {
-	offer, err := c.peer.CreateOffer(nil)
-	if err != nil {
-		return err
+// begin looks for the addresses of this machine, and gives our end, with a password that is new. again: the two ends know each other already,
+// and look for another way between them (an ICE restart, RFC 8445 section 9). All else of the connection stays as it is. One that he has
+// not answered is still good, and he gets it once more.
+func (c *connection) begin(again bool) (end wire.End, err error) {
+	if !c.unanswered() {
+		offer, err := c.peer.CreateOffer(&webrtc.OfferOptions{ICERestart: again})
+		if err != nil {
+			return end, err
+		}
+		if err := c.peer.SetLocalDescription(offer); err != nil {
+			return end, err
+		}
 	}
-	return c.peer.SetLocalDescription(offer)
+	return wire.EndOf(c.peer.LocalDescription().SDP, c.print), nil
+}
+
+func (c *connection) unanswered() bool {
+	return c.peer.SignalingState() == webrtc.SignalingStateHaveLocalOffer
 }
 
 func (c *connection) answer(his wire.End) error {
@@ -181,6 +206,9 @@ func (c *connection) answer(his wire.End) error {
 
 // reach tries an address of the visitor. One that cannot be tried is no reason to give up the others.
 func (c *connection) reach(m wire.Message) {
+	if at, err := netip.ParseAddr(m.IP); err != nil || !wire.InnerToo && within(c.near, at) {
+		return
+	}
 	first := "0"
 	_ = c.peer.AddICECandidate(webrtc.ICECandidateInit{Candidate: wire.CandidateLine(m), SDPMid: &first})
 }

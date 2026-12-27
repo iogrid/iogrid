@@ -1146,7 +1146,7 @@ func TestEnds(t *testing.T) {
 				time.Sleep(second)
 			}
 		}()
-		e.eventually("the answer", v.has(`{"t":"line"}`))
+		e.eventually("the answer", v.has(`{"t":"line","paces":true}`))
 		if d.has(`"line"`)() {
 			t.Error("the device got it")
 		}
@@ -1402,23 +1402,36 @@ func TestManyAtOnce(t *testing.T) {
 	e.eventually("it still runs", v.has(`"state":"running"`))
 }
 
-// He answered long ago, and since then nothing moved. That is no visitor who takes nothing.
 func TestPaced(t *testing.T) {
-	for range 200 {
-		answer := make(chan struct{})
-		close(answer)
-		p := &paced{second: time.Millisecond, answer: answer, asked: time.Now().Add(-time.Hour), bytes: 10 * onTheWay}
-		if err := p.ready(bg); err != nil {
-			t.Fatal(err)
+	const second = 20 * time.Millisecond
+	p := newPaced(nil, second, nil)
+	waits := func(what string, want bool) {
+		t.Helper()
+		if wait, _ := p.full(time.Now()); wait != want {
+			t.Errorf("%s: %t", what, wait)
 		}
 	}
-	p := &paced{second: 10 * time.Millisecond, answer: make(chan struct{}), asked: time.Now()}
-	if err := p.ready(bg); err != nil {
-		t.Errorf("a little is on the way: %v", err)
-	}
-	p.bytes = onTheWay
+	waits("nothing is on the way", false)
+	// He answered long ago, and since then nothing moved. That is no visitor who takes nothing.
+	old := mark{time.Now().Add(-time.Hour), 100}
+	p.marks, p.sent = []mark{old}, 100
+	p.answered(old, old.at.Add(time.Millisecond))
+	waits("an answer of an hour ago", false)
+	p.marks, p.sent = []mark{{time.Now(), 200}}, 200
+	waits("a little is on the way", false)
+	p.sent = p.taken + onTheWay
+	waits("much is on the way", true)
 	begin := time.Now()
-	if err := p.ready(bg); err == nil || time.Since(begin) < 100*time.Millisecond {
-		t.Errorf("much is on the way, and no answer comes: %v after %v", err, time.Since(begin))
+	if err := p.ready(bg); err == nil || time.Since(begin) < (viewerTakes-5)*second {
+		t.Errorf("no answer comes: %v after %v", err, time.Since(begin))
 	}
+	p.marks[0].at = time.Now()
+	go p.answered(p.marks[0], time.Now())
+	p.sent = 200
+	if err := p.ready(bg); err != nil {
+		t.Errorf("he has answered: %v", err)
+	}
+	// The line explains a millisecond. What takes longer than that and a little more is a queue.
+	p.marks = []mark{{time.Now().Add(-5 * time.Millisecond), 300}}
+	waits("the answer is late", true)
 }

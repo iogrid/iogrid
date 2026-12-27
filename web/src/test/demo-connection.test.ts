@@ -151,40 +151,111 @@ describe("the connection of a visitor", () => {
     });
     afterEach(() => void vi.restoreAllMocks());
 
-    it("asks from the first word on, and keeps the answers to itself", () => {
+    it("asks from the first word on, and gives on what the relay says about its line", () => {
       vi.advanceTimersByTime(6_000);
       expect(asked(), "nobody has let it in yet").toBe(0);
       last().onmessage!(state);
       on.message.mockClear();
       for (let i = 0; i < 40; i++) {
         vi.advanceTimersByTime(1_500);
-        last().onmessage!(line);
+        last().onmessage!({ data: '{"t":"line","paces":true}' });
       }
-      expect([asked(), states(), on.message.mock.calls]).toEqual([40, ["open"], []]);
+      expect([asked(), states(), Socket.all.length]).toEqual([40, ["open"], 1]);
+      expect(on.message.mock.calls).toEqual(Array(40).fill([{ t: "line", paces: true }]));
     });
 
-    it("says it within five seconds, and connects anew when nothing comes", () => {
+    it("while pictures come it asks every five seconds, to know how long an answer takes", () => {
       last().onmessage!(state);
-      vi.advanceTimersByTime(1_500);
       last().onmessage!(line);
-      vi.advanceTimersByTime(3_000);
+      for (let i = 0; i < 100; i++) {
+        vi.advanceTimersByTime(200);
+        last().onmessage!({ data: new ArrayBuffer(3) });
+        if (i % 25 === 0) last().onmessage!(line);
+      }
+      expect([asked(), Socket.all.length]).toEqual([5, 1]);
+    });
+
+    it("opens a second one beside it after a second of silence, and the first that speaks goes on", () => {
+      last().onmessage!(state);
+      last().onmessage!(line);
+      vi.advanceTimersByTime(999);
+      expect(Socket.all).toHaveLength(1);
+      vi.advanceTimersByTime(1);
+      const [first, second] = Socket.all as [Socket, Socket];
+      expect([Socket.all.length, first.closed, second.sent]).toEqual([2, 0, []]);
+      first.onmessage!(line); // it was only slow
+      expect([second.closed, second.onopen, states()]).toEqual([undefined, null, ["open"]]);
+
+      vi.advanceTimersByTime(2_400); // it is known to be slow now
+      expect(Socket.all).toHaveLength(2);
+      vi.advanceTimersByTime(100);
+      expect(Socket.all).toHaveLength(3);
+      on.anew.mockClear();
+      last().onopen!();
+      expect([first.closed, last().sent[0], on.anew.mock.calls.length]).toEqual([1000, '{"t":"view","key":"the-key"}', 1]);
+      first.onmessage!(line); // too late
+      first.onclose!({ code: 4409 });
+      last().onmessage!(state);
+      expect([states(), on.closed.mock.calls]).toEqual([["open", "open"], []]);
+      c.send({ t: "end" });
+      expect(last().sent.at(-1)).toBe('{"t":"end"}');
+    });
+
+    it("a slow line gets more time, and one that takes the second connection too", () => {
+      last().onmessage!(state);
+      vi.advanceTimersByTime(400);
+      last().onmessage!(line); // so an answer takes 0.4 s, give or take 0.2
+      vi.advanceTimersByTime(500 + 1_599);
+      expect(Socket.all).toHaveLength(1);
+      vi.advanceTimersByTime(101);
+      expect(Socket.all).toHaveLength(2);
+      last().onopen!();
+      last().onmessage!(state);
+      last().onmessage!(line);
+      vi.advanceTimersByTime(500 + 1_600);
+      expect(Socket.all.length, "it knows that of the first one").toBe(2);
+      vi.advanceTimersByTime(200);
+      expect(Socket.all).toHaveLength(3);
+    });
+
+    it("asks at once when somebody doubts, and does not open one after the other", () => {
+      last().onmessage!(state);
+      last().onmessage!(line);
+      c.doubt();
+      c.doubt();
+      expect(asked()).toBe(2);
+      vi.advanceTimersByTime(500);
+      expect(Socket.all).toHaveLength(2);
+      last().onclose!({ code: 1006 }); // there is no network
+      vi.advanceTimersByTime(900);
+      expect(Socket.all).toHaveLength(2);
+      vi.advanceTimersByTime(100);
+      expect(Socket.all).toHaveLength(3);
+      c.stop();
+      expect([last().closed, last().onopen]).toEqual([undefined, null]);
+    });
+
+    it("says it after three seconds, and begins anew after six when nothing comes", () => {
+      last().onmessage!(state);
+      last().onmessage!(line);
+      vi.advanceTimersByTime(2_900);
       expect(states()).toEqual(["open"]);
-      vi.advanceTimersByTime(1_500);
+      vi.advanceTimersByTime(100);
       expect(states()).toEqual(["open", "quiet"]);
       vi.advanceTimersByTime(3_000);
       expect(states()).toEqual(["open", "quiet", "lost"]);
       vi.advanceTimersByTime(500);
-      expect(Socket.all).toHaveLength(2);
+      expect(Socket.all).toHaveLength(3);
     });
 
     it("is there again with the first word, also with a picture", () => {
       last().onmessage!(state);
       last().onmessage!(line);
-      vi.advanceTimersByTime(4_500);
-      expect(states()).toEqual(["open", "quiet"]);
-      last().onmessage!({ data: new ArrayBuffer(3) });
-      expect(states()).toEqual(["open", "quiet", "open"]);
       vi.advanceTimersByTime(3_000);
+      expect(states()).toEqual(["open", "quiet"]);
+      Socket.all[0]!.onmessage!({ data: new ArrayBuffer(3) });
+      expect(states()).toEqual(["open", "quiet", "open"]);
+      vi.advanceTimersByTime(2_900);
       expect(states()).toHaveLength(3);
     });
 
@@ -197,38 +268,37 @@ describe("the connection of a visitor", () => {
     it("says it as soon when the line breaks again before the first answer", () => {
       last().onmessage!(state);
       last().onmessage!(line);
-      vi.advanceTimersByTime(7_500 + 500);
-      expect([states(), Socket.all.length]).toEqual([["open", "quiet", "lost"], 2]);
+      last().onclose!({ code: 1006 });
+      vi.advanceTimersByTime(500);
       last().onopen!();
       last().onmessage!(state);
-      vi.advanceTimersByTime(4_500);
-      expect(states().slice(3)).toEqual(["open", "quiet"]);
+      vi.advanceTimersByTime(3_000);
+      expect(states()).toEqual(["open", "lost", "open", "quiet"]);
     });
 
     it("comes to rest at an older relay after one that answers", () => {
       last().onmessage!(state);
       last().onmessage!(line);
       last().onclose!({ code: 1006 });
-      for (let i = 2; i < 4; i++) {
-        vi.advanceTimersByTime(500);
-        expect(Socket.all).toHaveLength(i);
+      for (const [i, wait] of [500, 500, 6_500].entries()) {
+        vi.advanceTimersByTime(wait);
+        expect(Socket.all).toHaveLength(i + 2);
         last().onopen!();
         last().onmessage!(state);
-        vi.advanceTimersByTime(7_500);
       }
       vi.advanceTimersByTime(60_000);
-      expect([states().at(-1), Socket.all.length]).toEqual(["open", 3]);
+      expect([states().at(-1), Socket.all.length]).toEqual(["open", 4]);
     });
 
     it("whoever comes back to the page is not told so for what was missed meanwhile", () => {
       last().onmessage!(state);
       last().onmessage!(line);
-      vi.advanceTimersByTime(3_000);
+      vi.advanceTimersByTime(900);
       seen(false);
       vi.advanceTimersByTime(15_000);
       seen(true);
-      vi.advanceTimersByTime(3_000);
-      expect([states(), Socket.all.length]).toEqual([["open"], 1]);
+      vi.advanceTimersByTime(500);
+      expect([states(), Socket.all.length, asked()]).toEqual([["open"], 1, 3]);
     });
 
     it("believes the browser at once when it has no network, and is back by itself", () => {
@@ -491,6 +561,17 @@ describe("the screen", () => {
     screen.close();
     decoders[0]!.output(frames[2]!);
     for (const f of frames) expect(f.close).toHaveBeenCalledOnce();
+  });
+
+  it("a relay that paces needs no word about pictures that are missing, and still one about a slow browser", async () => {
+    screen.begin(h264);
+    await settle();
+    screen.paced(true);
+    [picture(1, true), picture(9)].forEach((p) => screen.picture(p));
+    expect(asked).toEqual([]);
+    decoders[0]!.decodeQueueSize = 20;
+    screen.picture(picture(10));
+    expect(asked[0]).toEqual({ t: "quality", kbps: 1500 });
   });
 
   it("smaller pictures on a slow line, and larger ones when it is good for a while", () => {

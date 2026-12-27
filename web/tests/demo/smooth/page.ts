@@ -54,6 +54,7 @@ const at = new URLSearchParams(location.search);
 const connection: Connection = new Connection(`${at.get("edge")!.replace("http", "ws")}/v1/demos/${at.get("id")}/view`, "any", {
   message: (m) => {
     if (m.t === "hello") screen.begin(m);
+    else if (m.t === "line") screen.paced(m.paces === true);
     else ways.message(m);
   },
   picture: (p) => screen.picture(p),
@@ -70,6 +71,7 @@ const ways: Ways = new Ways(
     screen.use(to);
   },
   true,
+  connection.doubt,
 );
 lab.touch = () => {
   lab.touches.push(Date.now() - lab.begun);

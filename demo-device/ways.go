@@ -57,12 +57,17 @@ func (d *demo) tune() {
 	d.telling.Lock()
 	defer d.telling.Unlock()
 	d.mu.Lock()
-	goes, carries := d.goes, d.carries
+	goes, carries, ways := d.goes, d.carries, d.ways
 	d.mu.Unlock()
 	kbps := d.pace.kbps()
+	if ways != nil {
+		ways.Through(kbps)
+	}
 	switch goes {
 	case direct.Both:
-		kbps = min(kbps, carries)
+		if kbps = min(kbps, carries); kbps < usualKbps {
+			kbps = max(leastKbps, kbps/2) // the same pictures go through one narrow line twice
+		}
 	case direct.Direct:
 		kbps = min(d.pace.wish(), carries)
 	}

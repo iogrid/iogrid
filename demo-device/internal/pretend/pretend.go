@@ -63,10 +63,16 @@ func (p *pipe) packet(size int, now time.Time) (at time.Time, ok bool) {
 
 const segment = 1448 // bytes of TCP in one packet
 
-// stream is packet for TCP, which waits for its turn and loses nothing: what is lost comes again one round trip later, and all behind
-// it waits for that. With losses TCP is also slower than the line: 1.22 segments a round trip, divided by the root of the loss
-// (Mathis and others, 1997). It is a model: the way in which one kind of TCP starts and brakes is not in it.
-func (p *pipe) stream(size int, now time.Time, round time.Duration) (at time.Time, wait time.Duration) {
+// talk is one connection of TCP in one direction. It waits for its turn and loses nothing: what is lost comes again one round trip
+// later, and all behind it waits for that. With losses it is also slower than the line: 1.22 segments a round trip, divided by the root
+// of the loss (Mathis and others, 1997). It is a model: the way in which one kind of TCP starts and brakes is not in it.
+type talk struct{ next time.Time }
+
+// takes says when a segment arrives, or after which time it can go.
+func (t *talk) takes(p *pipe, size int, now time.Time, round time.Duration) (at time.Time, wait time.Duration) {
+	if wait := t.next.Sub(now); wait > 0 {
+		return at, wait
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.free.Before(now) {
@@ -75,16 +81,18 @@ func (p *pipe) stream(size int, now time.Time, round time.Duration) (at time.Tim
 	if wait := p.free.Sub(now) - p.form.Queue; wait > 0 {
 		return at, wait
 	}
-	takes := p.form.takes(size)
-	at = p.free.Add(takes + p.form.Delay)
+	p.free = p.free.Add(p.form.takes(size))
+	at = p.free.Add(p.form.Delay)
 	if p.form.Loss > 0 {
 		most := 1.22 * segment / round.Seconds() / math.Sqrt(p.form.Loss) // bytes a second
-		takes = max(takes, time.Duration(float64(size)/most*float64(time.Second)))
+		if t.next.Before(now.Add(-round)) {
+			t.next = now.Add(-round) // what it may send at once after a pause
+		}
+		t.next = t.next.Add(time.Duration(float64(size) / most * float64(time.Second)))
 		if rand.Float64() < p.form.Loss {
 			at = at.Add(round)
 		}
 	}
-	p.free = p.free.Add(takes)
 	return at, 0
 }
 

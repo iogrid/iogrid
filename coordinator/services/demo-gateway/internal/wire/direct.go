@@ -33,6 +33,7 @@ type (
 	endOut struct {
 		T           Kind   `json:"t"`
 		Try         int    `json:"try"`
+		GoesOn      int    `json:"goes_on,omitempty"`
 		Ufrag       string `json:"ufrag"`
 		Pwd         string `json:"pwd"`
 		Fingerprint string `json:"fingerprint"`
@@ -55,14 +56,18 @@ func (f fields) direct(kind Kind) (*Short, error) {
 	if !f.get("try", &m.Try) || m.Try < 1 || m.Try > maxTry {
 		return nil, ErrBroken
 	}
+	if (kind == Direct || kind == Offer) && f["goes_on"] != nil && (!f.get("goes_on", &m.GoesOn) || m.GoesOn < 1 || m.GoesOn >= m.Try) {
+		return nil, ErrBroken
+	}
 	switch kind {
 	case Direct:
 		m.Out = encode(struct {
-			T   Kind `json:"t"`
-			Try int  `json:"try"`
-		}{Direct, m.Try})
+			T      Kind `json:"t"`
+			Try    int  `json:"try"`
+			GoesOn int  `json:"goes_on,omitempty"`
+		}{Direct, m.Try, m.GoesOn})
 	case Offer, Answer:
-		e := endOut{T: kind, Try: m.Try}
+		e := endOut{T: kind, Try: m.Try, GoesOn: m.GoesOn}
 		if !f.get("ufrag", &e.Ufrag) || !f.get("pwd", &e.Pwd) || !f.get("fingerprint", &e.Fingerprint) {
 			return nil, ErrBroken
 		}
@@ -134,13 +139,15 @@ func Outside(ip netip.Addr) bool {
 	return true
 }
 
-// Try tells the device that the page wants a direct way, and which STUN servers there are.
-func Try(try int, stun []string) []byte {
+// Try tells the device that the page wants a direct way, and which STUN servers there are. goesOn: with the connection of that try, over
+// another way, or 0.
+func Try(try, goesOn int, stun []string) []byte {
 	return encode(struct {
-		T    Kind     `json:"t"`
-		Try  int      `json:"try"`
-		Stun []string `json:"stun"`
-	}{Direct, try, stun})
+		T      Kind     `json:"t"`
+		Try    int      `json:"try"`
+		GoesOn int      `json:"goes_on,omitempty"`
+		Stun   []string `json:"stun"`
+	}{Direct, try, goesOn, stun})
 }
 
 // MayTry tells the page whether it may try a direct way, and with which STUN servers.

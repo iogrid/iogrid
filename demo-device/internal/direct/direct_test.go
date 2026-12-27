@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -45,9 +46,10 @@ func (p *madeUp) Way(w Way)     { p.note(func() { p.ways = append(p.ways, w) }) 
 func (p *madeUp) KeyFrame()     { p.note(func() { p.keys++ }) }
 func (p *madeUp) Rate(kbps int) { p.note(func() { p.rates = append(p.rates, kbps) }) }
 func (p *madeUp) Say(b []byte) {
-	p.note(func() { p.said = append(p.said, string(b)) })
-	if p.out != nil {
-		p.out(b)
+	var out func([]byte)
+	p.note(func() { p.said, out = append(p.said, string(b)), p.out })
+	if out != nil {
+		out(b)
 	}
 }
 func (p *madeUp) logf(format string, args ...any) {
@@ -78,6 +80,7 @@ type demo struct {
 
 	stun    []string
 	between func([]byte) []byte // what becomes of his messages on the way
+	deaf    atomic.Bool         // he hears nothing
 }
 
 func (d *demo) relay(raw string) {
@@ -131,6 +134,9 @@ func (d *demo) meet(try int) {
 		d.relay(string(b))
 	})
 	carry(toHim, func(b []byte) {
+		if d.deaf.Load() {
+			return
+		}
 		if err := him.Take(b); err != nil {
 			d.Errorf("he cannot take %s: %v", b, err)
 		}
@@ -338,6 +344,7 @@ func TestDirect_Again(t *testing.T) {
 	default:
 	}
 	d.phone.note(func() { d.phone.did = nil })
+	<-d.him.Open
 	_ = d.him.Hand(`{"t":"key","key":"tab","n":1}`) // counted from 1 again
 	d.phone.has(t, "a key", func() bool { return slices.Equal(d.phone.did, []string{"keytab"}) })
 	d.relay(`{"t":"way","try":1,"way":"relay"}`) // is about the first

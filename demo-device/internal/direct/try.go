@@ -3,6 +3,8 @@ package direct
 import (
 	"context"
 	"io"
+	"net/netip"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -21,33 +23,50 @@ const (
 	tellEvery  = 5 * time.Second
 )
 
+// keepFor is how long a connection waits for a visitor who may come back over another way. The page knows it too (web/src/lib/demo/ways.ts).
+var keepFor = 30 * time.Second // another one in tests
+
 // tryFor is the time from `direct` until the visitor sees something. The page gives up after 10 s; this is for one
 // that forgets it.
 var tryFor = 15 * time.Second // another one in tests
 
-// try is one connection to the visitor's browser, from his wish to its end.
+// try is one connection to the visitor's browser, from his wish to its end. When he comes back from another network the next try goes on
+// with it.
 type try struct {
-	ways   *Ways
-	number int
-	begun  time.Time
-	film   *film
+	ways *Ways
+	id   int // the number of the try that has made the connection
+	film *film
 
-	ctx   context.Context // until the try is over
-	stop  context.CancelFunc
-	rests chan struct{}
+	// Under the lock of the Ways.
+	number                  int
+	begun                   time.Time
+	stood                   bool      // once at least
+	takes                   bool      // what he does over the channel counts
+	since                   time.Time // it is over, and may go on
+	toldPictures, toldBytes int
+	rate                    int // that the phone knows
 
-	in     chan wire.Message // the answer and the candidates of the visitor
-	open   chan struct{}     // the channel is there
-	failed chan string       // why it cannot go on
-	heard  atomic.Int64      // when the last message came over the channel
-	pace   *rate.Limiter     // for what the visitor does
+	ctx  context.Context // until the connection is over
+	stop context.CancelFunc
+	gone chan struct{} // closed when nothing of it is left
 
-	toldPictures, toldBytes int // under the lock of the Ways
+	in      chan wire.Message // the answer and the candidates of the visitor
+	goesOn  chan struct{}     // with another way
+	open    chan struct{}     // the connection stands
+	channel atomic.Bool       // and the channel in it
+	failed  chan string       // why it cannot go on
+	heard   atomic.Int64      // when the last message came over the channel
+	fresh   atomic.Bool       // what is known about the line counts no more
+	pace    *rate.Limiter     // for what the visitor does
+
+	naming sync.Mutex
+	offers int              // the try whose offer is out, 0: none
+	places []netip.AddrPort // where we can be reached. He hears it after the offer
 }
 
 func newTry(w *Ways, number int) *try {
-	t := &try{ways: w, number: number, begun: time.Now(), film: newFilm(), rests: make(chan struct{}),
-		in: make(chan wire.Message, 1+wire.Candidates), open: make(chan struct{}, 1), failed: make(chan string, 1),
+	t := &try{ways: w, id: number, number: number, begun: time.Now(), film: newFilm(w.first()), gone: make(chan struct{}),
+		in: make(chan wire.Message, 1+wire.Candidates), goesOn: make(chan struct{}, 1), open: make(chan struct{}, 1), failed: make(chan string, 1),
 		pace: rate.NewLimiter(wire.HandsASecond, wire.HandsASecond)}
 	t.ctx, t.stop = context.WithCancel(context.Background())
 	return t
@@ -68,9 +87,6 @@ func (t *try) fail(why string) {
 	}
 }
 
-// say gives the relay a message of this try, as long as it goes on.
-func (t *try) say(message []byte) { t.ways.with(t, func() { t.ways.phone.Say(message) }) }
-
 // run makes the connection, and returns when nothing of it is left. When the try cannot go on everybody hears that
 // first: the end of a connection takes time.
 func (t *try) run(stun []string) {
@@ -85,16 +101,17 @@ func (t *try) run(stun []string) {
 	}
 	var beside sync.WaitGroup
 	defer func() {
+		t.stop()
 		_ = c.peer.GracefulClose()
 		beside.Wait()
 	}()
 	t.listen(c)
-	t.say(wire.Offer(t.number, c.end))
-	if err := c.begin(); err != nil {
+	if !t.offer(c, false) {
 		t.over("the offer cannot be made")
 		return
 	}
 	beside.Go(func() { t.feedback(c) })
+	beside.Go(func() { t.film.repeat(t.ctx, c.track) })
 	beside.Go(func() {
 		switch err := t.film.play(t.ctx, c.track); err {
 		case nil:
@@ -109,25 +126,84 @@ func (t *try) run(stun []string) {
 	}
 }
 
-func (t *try) over(why string) { t.ways.with(t, func() { t.ways.end(why, true) }) }
+// over is for something that has ended the connection.
+func (t *try) over(why string) {
+	w := t.ways
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	switch t {
+	case w.try:
+		w.end(why, true)
+	case w.rested:
+		w.rested = nil
+	}
+}
+
+// offer tells the visitor our end, and then where it can be reached. again: over another way.
+func (t *try) offer(c *connection, again bool) bool {
+	t.naming.Lock()
+	t.offers = 0
+	if !c.unanswered() {
+		t.places = nil
+	}
+	t.naming.Unlock()
+	end, err := c.begin(again)
+	if err != nil {
+		return false
+	}
+	t.naming.Lock()
+	defer t.naming.Unlock()
+	t.ways.with(t, func() {
+		goesOn := 0
+		if again {
+			goesOn = t.id
+		}
+		t.offers = t.number
+		t.ways.phone.Say(wire.Offer(t.number, goesOn, end))
+	})
+	for _, at := range t.places {
+		t.names(at)
+	}
+	return true
+}
+
+// names tells him one address. It needs the lock naming.
+func (t *try) names(at netip.AddrPort) {
+	t.ways.with(t, func() {
+		if t.number == t.offers {
+			t.ways.phone.Say(wire.Candidate(t.number, at))
+		}
+	})
+}
 
 // listen says what is done with all that comes from the connection. None of it waits for the connection.
 func (t *try) listen(c *connection) {
-	said := make(map[string]bool)
 	c.peer.OnICECandidate(func(found *webrtc.ICECandidate) {
-		// One after the other. Those inside of the house stay here.
-		if at, ok := outer(found); ok && len(said) < wire.Candidates && !said[at.String()] {
-			said[at.String()] = true
-			t.say(wire.Candidate(t.number, at))
+		// Those inside of the house stay here.
+		at, ok := outer(found)
+		t.naming.Lock()
+		defer t.naming.Unlock()
+		if ok && len(t.places) < wire.Candidates && !slices.Contains(t.places, at) {
+			t.places = append(t.places, at)
+			t.names(at)
 		}
 	})
 	c.peer.OnConnectionStateChange(func(s webrtc.PeerConnectionState) {
-		if s == webrtc.PeerConnectionStateFailed || s == webrtc.PeerConnectionStateClosed {
+		switch s {
+		case webrtc.PeerConnectionStateConnected: // he is the one that the relay has spoken of: his certificate says so
+			select {
+			case t.open <- struct{}{}:
+			default:
+			}
+		case webrtc.PeerConnectionStateFailed, webrtc.PeerConnectionStateClosed:
 			t.fail("the connection has ended")
 		}
 	})
 	c.peer.OnDataChannel(func(*webrtc.DataChannel) { t.fail("the visitor opens a channel of his own") })
-	c.hands.OnOpen(func() { t.open <- struct{}{} })
+	c.hands.OnOpen(func() {
+		t.heard.Store(time.Now().UnixNano())
+		t.channel.Store(true)
+	})
 	c.hands.OnClose(func() { t.fail("the channel has ended") })
 	c.hands.OnMessage(t.message)
 }
@@ -144,13 +220,18 @@ func (t *try) message(x webrtc.DataChannelMessage) {
 		return
 	}
 	m.Till = time.Now().Add(ofUse) // it may have to wait for one before it, which only the relay brings
-	t.ways.with(t, func() { t.ways.do(t.ways.order.Direct(m)) })
+	t.ways.with(t, func() {
+		if t.takes && (m.Try == 0 || m.Try == t.number) {
+			t.ways.do(t.ways.order.Direct(m))
+		}
+	})
 }
 
 // hold goes on until the try is over. It returns why, or nothing when somebody else has ended it.
 func (t *try) hold(c *connection) (why string) {
 	tick := time.NewTicker(aliveEvery)
 	defer tick.Stop()
+	begun := time.Now()
 	var (
 		answered bool
 		early    []wire.Message // candidates that came before the answer
@@ -180,33 +261,61 @@ func (t *try) hold(c *connection) (why string) {
 			case m.T == "candidate" && wire.Reachable(m):
 				c.reach(m)
 			}
+		case <-t.goesOn:
+			if t.resting() { // he is gone again already
+				continue
+			}
+			answered, early, stands, begun = false, nil, false, time.Now()
+			for len(t.in) > 0 { // of the way before
+				<-t.in
+			}
+			if !t.offer(c, true) {
+				return "the offer cannot be made again"
+			}
 		case <-t.open:
+			if !answered || stands {
+				continue // that was the way before
+			}
 			stands, told = true, time.Now()
 			t.heard.Store(told.UnixNano())
 			wish.asked = told // going to Both asks for one
+			t.fresh.Store(true)
 			t.ways.with(t, t.stands)
 		case <-t.film.wants:
 			wish.wants(time.Now())
 		case now := <-tick.C:
+			if t.resting() {
+				if t.waited(now) > keepFor {
+					return "he has not come back"
+				}
+				stands = false
+				continue
+			}
 			if !stands {
-				if now.Sub(t.begun) > tryFor {
+				if now.Sub(begun) > tryFor {
 					return "no way was found"
 				}
 				continue
 			}
-			if now.Sub(time.Unix(0, t.heard.Load())) > silent {
-				return "nothing comes from the visitor any more"
-			}
 			if t.ways.alone() {
 				return "the relay is silent"
 			}
-			n++
-			if c.hands.SendText(string(wire.Alive(n))) != nil {
-				return "the channel takes nothing any more"
+			if !t.channel.Load() && now.Sub(begun) > tryFor {
+				return "the channel does not open"
+			}
+			if t.channel.Load() {
+				if now.Sub(time.Unix(0, t.heard.Load())) > silent {
+					t.ways.with(t, func() { t.ways.rest("nothing comes from the visitor any more", true) })
+					continue
+				}
+				n++
+				if c.hands.SendText(string(wire.Alive(n))) != nil {
+					return "the channel takes nothing any more"
+				}
 			}
 			t.ways.with(t, func() {
 				t.ways.skips()
-				if t.ways.way == Both && now.Sub(t.begun) > tryFor {
+				if t.ways.way == Both && now.Sub(begun) > tryFor {
 					why = "the visitor sees nothing"
 				}
 				if now.Sub(told) >= tellEvery {
@@ -224,18 +333,33 @@ func (t *try) hold(c *connection) (why string) {
 	}
 }
 
+// resting says whether the try is over, and its connection waits for him.
+func (t *try) resting() bool {
+	t.ways.mu.Lock()
+	defer t.ways.mu.Unlock()
+	return t.ways.rested == t
+}
+
+func (t *try) waited(now time.Time) time.Duration {
+	t.ways.mu.Lock()
+	defer t.ways.mu.Unlock()
+	return now.Sub(t.since)
+}
+
 // stands is the moment in which the visitor's browser is there, and is the one that the relay has spoken of.
 func (t *try) stands() {
 	w := t.ways
+	t.stood, t.takes = true, true
 	w.log("direct: the way stands after %.1f s", time.Since(t.begun).Seconds())
 	w.film.Store(t.film)
 	w.turn(Both)
-	w.phone.Rate(t.film.kbps())
+	t.rate = t.film.kbps()
+	w.phone.Rate(t.rate)
 }
 
 // feedback reads what the browser says about the pictures.
 func (t *try) feedback(c *connection) {
-	line := newLine(time.Now())
+	line := newLine(time.Now(), t.film.kbps())
 	for {
 		packets, more, err := c.sender.ReadRTCP()
 		if err != nil {
@@ -245,17 +369,25 @@ func (t *try) feedback(c *connection) {
 			return
 		}
 		now := time.Now()
+		if t.fresh.CompareAndSwap(true, false) {
+			line = newLine(now, t.film.kbps())
+		}
 		if seen, ok := more.Get(rtpfb.CCFBAttributesKey).(rtpfb.Report); ok {
-			t.film.arrived(seen.PacketReports)
-			if kbps, changed := line.report(now, seen.PacketReports); changed {
+			all, missing := t.film.arrived(seen)
+			kbps, changed := line.report(now, all)
+			t.film.fills(line.queue > standing)
+			if changed {
 				t.film.pace(kbps)
-				t.ways.with(t, func() { t.ways.phone.Rate(kbps) })
+				t.tells(kbps)
 			}
+			t.film.again(c.track, missing, false)
 		}
 		for _, p := range packets {
 			switch p := p.(type) {
 			case *rtcp.TransportLayerNack:
-				t.film.again(c.track, p)
+				for _, pair := range p.Nacks {
+					t.film.again(c.track, pair.PacketList(), true)
+				}
 			case *rtcp.PictureLossIndication, *rtcp.FullIntraRequest:
 				if !t.film.still(now) {
 					t.film.want()
@@ -263,6 +395,16 @@ func (t *try) feedback(c *connection) {
 			}
 		}
 	}
+}
+
+// tells the phone the rate, when it is another one by more than a little: the encoder begins to count anew with each.
+func (t *try) tells(kbps int) {
+	t.ways.with(t, func() {
+		if t.rate == 0 || kbps < t.rate*19/20 || kbps > t.rate*11/10 {
+			t.rate = kbps
+			t.ways.phone.Rate(kbps)
+		}
+	})
 }
 
 // wishes makes one wish a second of all that want a key frame.

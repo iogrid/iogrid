@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/pion/ice/v4"
 	"github.com/pion/interceptor"
 	"github.com/pion/logging"
 	"github.com/pion/rtcp"
@@ -48,13 +49,14 @@ type Visitor struct {
 	say   func(message []byte)
 	peer  *webrtc.PeerConnection
 	hands *webrtc.DataChannel
-	end   wire.End
+	print string
 
 	mu       sync.Mutex
 	quiet    bool
 	ssrc     uint32
 	answered bool
 	early    []webrtc.ICECandidateInit
+	mine     []map[string]any // his own candidates that were found before his answer
 	done     bool
 }
 
@@ -77,7 +79,7 @@ func Meet(try int, stun []string, say func(message []byte)) (*Visitor, error) {
 		return nil, err
 	}
 	v := &Visitor{Pictures: make(chan Picture, 1000), Texts: make(chan string, 100), Open: make(chan struct{}), Over: make(chan struct{}),
-		try: try, say: say, end: wire.End{Ufrag: rand.Text()[:8], Pwd: rand.Text(), Fingerprint: prints[0].Value}}
+		try: try, say: say, print: prints[0].Value}
 
 	m, all := &webrtc.MediaEngine{}, &interceptor.Registry{}
 	if err := errors.Join(
@@ -94,8 +96,8 @@ func Meet(try int, stun []string, say func(message []byte)) (*Visitor, error) {
 	log.Writer = nowhere{}
 	s := webrtc.SettingEngine{LoggerFactory: log}
 	s.SetNet(Network)
-	s.SetICECredentials(v.end.Ufrag, v.end.Pwd)
 	s.SetNetworkTypes([]webrtc.NetworkType{webrtc.NetworkTypeUDP4, webrtc.NetworkTypeUDP6})
+	s.SetICEMulticastDNSMode(ice.MulticastDNSModeDisabled)
 	s.SetIncludeLoopbackCandidate(wire.InnerToo)
 	var servers []webrtc.ICEServer
 	for _, at := range stun {
@@ -117,15 +119,35 @@ func Meet(try int, stun []string, say func(message []byte)) (*Visitor, error) {
 			return
 		}
 		if ip, err := netip.ParseAddr(c.Address); err == nil && wire.Outside(ip) {
-			v.says(map[string]any{"t": "candidate", "ip": ip.Unmap().String(), "port": c.Port})
+			m := map[string]any{"t": "candidate", "ip": ip.Unmap().String(), "port": c.Port}
+			v.mu.Lock()
+			if !v.answered {
+				v.mine = append(v.mine, m)
+				m = nil
+			}
+			v.mu.Unlock()
+			if m != nil {
+				v.says(m)
+			}
 		}
 	})
 	v.says(map[string]any{"t": "direct", "stun": stun})
 	return v, nil
 }
 
+// Again is for a visitor who comes back over another way, with the connection that he has. goesOn is the try that has made it.
+func (v *Visitor) Again(try, goesOn int, stun []string) {
+	v.mu.Lock()
+	v.try, v.answered, v.early, v.mine, v.done, v.quiet = try, false, nil, nil, false, false
+	v.Over = make(chan struct{})
+	v.mu.Unlock()
+	v.says(map[string]any{"t": "direct", "stun": stun, "goes_on": goesOn})
+}
+
 func (v *Visitor) says(m map[string]any) {
+	v.mu.Lock()
 	m["try"] = v.try
+	v.mu.Unlock()
 	raw, _ := json.Marshal(m)
 	v.say(raw)
 }
@@ -140,7 +162,10 @@ func (v *Visitor) Take(raw []byte) error {
 	if err := json.Unmarshal(raw, &m); err != nil {
 		return err
 	}
-	if m.Try != v.try {
+	v.mu.Lock()
+	try := v.try
+	v.mu.Unlock()
+	if m.Try != try {
 		return nil
 	}
 	switch m.T {
@@ -162,14 +187,18 @@ func (v *Visitor) Take(raw []byte) error {
 		if err != nil {
 			return err
 		}
-		v.says(map[string]any{"t": "answer", "ufrag": v.end.Ufrag, "pwd": v.end.Pwd, "fingerprint": v.end.Fingerprint})
+		is := wire.EndOf(answer.SDP, v.print)
+		v.says(map[string]any{"t": "answer", "ufrag": is.Ufrag, "pwd": is.Pwd, "fingerprint": is.Fingerprint})
 		if err := v.peer.SetLocalDescription(answer); err != nil {
 			return err
 		}
 		v.mu.Lock()
-		early := v.early
-		v.answered, v.early = true, nil
+		early, mine := v.early, v.mine
+		v.answered, v.early, v.mine = true, nil, nil
 		v.mu.Unlock()
+		for _, m := range mine {
+			v.says(m)
+		}
 		for _, c := range early {
 			if err := v.peer.AddICECandidate(c); err != nil {
 				return err

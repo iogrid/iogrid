@@ -101,10 +101,12 @@ type Short struct {
 	Finger int    // of a Touch
 	Phase  string // of a Touch
 	JPEG   bool   // of a Hello: pictures are JPEG, else H.264
+	Kbps   int    // of a Quality
 
 	// Direct is, of a Hello, that the device can; of a Way, that it is the direct one.
 	Direct          bool
 	Try             int // of all about the direct way
+	GoesOn          int // of a Direct and an Offer: the try that has made the connection which goes on, 0: a new one
 	Pictures, Bytes int // of Sent
 
 	// Again and Line are of a Hello, and for the relay alone: the SHA-256 (hex) of the key with
@@ -177,10 +179,8 @@ func FromVisitor(raw []byte) (*Short, error) {
 		if !f.get("kbps", &kbps) {
 			return nil, ErrBroken
 		}
-		return &Short{Kind: Quality, Out: encode(struct {
-			T    Kind `json:"t"`
-			Kbps int  `json:"kbps"`
-		}{Quality, min(max(kbps, 200), 6000)})}, nil
+		kbps = min(max(kbps, 200), 6000)
+		return &Short{Kind: Quality, Out: Kbps(kbps), Kbps: kbps}, nil
 	case Direct, Answer, Candidate, Way:
 		return f.direct(kind)
 	case Zone:
@@ -188,6 +188,17 @@ func FromVisitor(raw []byte) (*Short, error) {
 	}
 	return nil, nil
 }
+
+// Kbps tells the device how much the pictures may have.
+func Kbps(kbps int) []byte {
+	return encode(struct {
+		T    Kind `json:"t"`
+		Kbps int  `json:"kbps"`
+	}{Quality, kbps})
+}
+
+// Paces is the answer to a Line: the page still gets through, and this relay sees by itself how much its line carries.
+var Paces = []byte(`{"t":"line","paces":true}`)
 
 // does reads what the visitor does with the app.
 func (f fields) does(kind Kind) (*Short, error) {

@@ -16,30 +16,51 @@ const LONGEST_WAIT = 8_000;
 const OPEN_WITHIN = 10_000;
 /** A page that was away for longer may have a connection that is dead, and nobody has told it. */
 const SLEPT = 20_000;
-/** So often the page asks whether it still gets through. A line that breaks says nothing by itself. */
-const ASK_EVERY = 1_500;
-/** After so many questions without a word the page takes nothing more: it would arrive much later. */
-const QUIET = 2;
-/** After so many it connects again. */
-const DEAD = 4;
+/** So often the page looks whether something has come. */
+const LOOK_EVERY = 100;
+/** After so long without a word it asks whether it still gets through: a line that breaks says nothing by itself. */
+const ASK_AFTER = 500;
+/** And now and then all the same: so it knows how long an answer takes. */
+const ASK_EVERY = 5_000;
+/** An answer comes within a few round trips, and never is anybody called dead sooner than after the first of these, or later than the second. */
+const PATIENCE = { least: 500, most: 4_000 };
+/** One that could not be opened is tried again after so long. */
+const SPARE_AGAIN = 1_000;
+/** After so long without a word he reads that there is no connection. */
+const QUIET = 3_000;
+/** And after so long this connection is given up, whatever comes of the other one. */
+const DEAD = 6_000;
 /** So much may lie in the browser before fingers that move are left out. */
 const PILE = 32 << 10;
 
 /**
  * The visitor's end of a demo. It connects again by itself until the demo is over, the key
  * is not known, or the page is open somewhere else.
+ *
+ * Whoever walks out of his Wi-Fi has a connection that is dead, and no browser says so. So the page asks, and when no answer comes it opens a
+ * second connection beside the first (the idea of RFC 8305): whichever speaks first is the one that goes on.
  */
 export class Connection {
   private socket?: WebSocket;
+  /** Another one beside it, that is not open yet. */
+  private spare?: WebSocket;
+  private spareFailed = 0;
+  /** So many of them in a row have taken the place of one that was there. */
+  private spares = 0;
   private timer?: ReturnType<typeof setTimeout>;
   private limit?: ReturnType<typeof setTimeout>;
-  private asks?: ReturnType<typeof setInterval>;
+  private looks?: ReturnType<typeof setInterval>;
   /** Gives up the connection that there is. */
   private drop?: () => void;
   private hidden?: number;
   private tries = 0;
   /** Whether this relay answers when it is asked. An older one does not, and is there all the same. */
   private answers = false;
+  /** Asks this relay now. */
+  private ask?: () => void;
+  /** How long an answer takes, in milliseconds, and by how much that changes (RFC 6298). */
+  private round = 0;
+  private spread = 0;
   private stopped = false;
 
   constructor(
@@ -52,6 +73,7 @@ export class Connection {
     window.addEventListener("online", this.now);
     window.addEventListener("offline", this.off);
     document.addEventListener("visibilitychange", this.now);
+    network()?.addEventListener("change", this.doubt);
     this.connect();
   }
 
@@ -59,10 +81,12 @@ export class Connection {
     this.stopped = true;
     clearTimeout(this.timer);
     clearTimeout(this.limit);
-    clearInterval(this.asks);
+    clearInterval(this.looks);
     window.removeEventListener("online", this.now);
     window.removeEventListener("offline", this.off);
     document.removeEventListener("visibilitychange", this.now);
+    network()?.removeEventListener("change", this.doubt);
+    this.leaves();
     this.socket?.close(1000);
     this.socket = undefined;
   }
@@ -74,6 +98,9 @@ export class Connection {
     s.send(JSON.stringify(m));
   }
 
+  /** The direct way has died, or the browser has another network: perhaps this one is dead, too. */
+  readonly doubt = () => this.ask?.();
+
   /** A phone that wakes up need not wait for the next try, or until it notices that the line is dead. */
   private readonly now = () => {
     if (document.visibilityState !== "visible") {
@@ -82,7 +109,7 @@ export class Connection {
     }
     const slept = this.hidden !== undefined && Date.now() - this.hidden > SLEPT;
     this.hidden = undefined;
-    if (this.timer === undefined && !slept) return;
+    if (this.timer === undefined && !slept) return this.doubt();
     clearTimeout(this.timer);
     const old = this.socket;
     this.connect(); // the server takes the newer one
@@ -94,65 +121,142 @@ export class Connection {
 
   private connect(): void {
     this.timer = undefined;
-    clearInterval(this.asks);
-    this.on.anew();
-    /** Questions since the last word. */
-    let asked = 0;
-    let answered = false;
+    this.leaves();
+    const s = this.dial();
+    this.takes(s);
+    s.onopen = () => this.begins(s);
+  }
+
+  private dial(): WebSocket {
     const s = new WebSocket(this.url, PROTOCOL);
-    this.socket = s;
     s.binaryType = "arraybuffer";
-    // Nothing secret is in the address or the protocol: both end up in logs.
-    s.onopen = () => {
-      clearTimeout(this.limit);
-      s.send(JSON.stringify({ t: "view", key: this.key } satisfies ToServer));
-      // The phone shows his time. Each time anew: he may have travelled, and the relay may be another one.
-      const name = Intl.DateTimeFormat().resolvedOptions().timeZone;
-      if (name) s.send(JSON.stringify({ t: "zone", name } satisfies ToServer));
+    return s;
+  }
+
+  /** The first words on a connection. Nothing secret is in the address or the protocol: both end up in logs. */
+  private begins(s: WebSocket): void {
+    clearTimeout(this.limit);
+    s.send(JSON.stringify({ t: "view", key: this.key } satisfies ToServer));
+    // The phone shows his time. Each time anew: he may have travelled, and the relay may be another one.
+    const name = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    if (name) s.send(JSON.stringify({ t: "zone", name } satisfies ToServer));
+  }
+
+  /** Nobody waits for the second connection any more. */
+  private leaves(): void {
+    const s = this.spare;
+    if (!s) return;
+    this.spare = undefined;
+    s.onopen = s.onclose = s.onerror = null;
+    s.close();
+  }
+
+  /** Opens a second one. Until it is open the first may still say something, and then goes on. */
+  private second(): void {
+    const s = this.dial();
+    this.spare = s;
+    s.onclose = () => {
+      if (this.spare !== s) return;
+      this.spare = undefined;
+      this.spareFailed = Date.now();
     };
+    s.onopen = () => {
+      if (this.spare !== s) return;
+      this.spare = undefined;
+      this.spares++;
+      const old = this.socket;
+      this.takes(s);
+      old?.close(1000); // the server takes the newer one anyway
+      this.begins(s);
+    };
+  }
+
+  private patience(): number {
+    const usual = Math.max(PATIENCE.least, 2 * this.round + 4 * this.spread);
+    return Math.min(PATIENCE.most, usual * 2 ** Math.min(this.spares, 3));
+  }
+
+  /** From here on s is the connection. */
+  private takes(s: WebSocket): void {
+    clearInterval(this.looks);
+    clearTimeout(this.limit);
+    this.ask = undefined;
+    this.on.anew();
+    this.socket = s;
+    /** When the last word came, and since when a question has no answer. */
+    let word = Date.now();
+    let asked: number | undefined;
+    let last = word;
+    let answered = false;
+    let quiet = false;
     s.onmessage = (e: MessageEvent<string | ArrayBuffer>) => {
       if (this.socket !== s) return;
-      if (this.answers && asked >= QUIET) this.on.link("open", 0);
-      asked = 0;
+      if (quiet) this.on.link("open", 0);
+      quiet = false;
+      this.leaves();
+      word = Date.now();
       if (typeof e.data !== "string") {
         const p = readPicture(e.data);
         if (p) this.on.picture(p);
         return;
       }
       const m = readMessage(e.data);
-      if (!m) return;
-      if (m.t === "line") {
+      if (m?.t === "line") {
         this.answers = answered = true;
+        this.spares = 0;
+        if (asked !== undefined) this.took(word - asked);
+        asked = undefined;
+        this.on.message(m);
         return;
       }
+      if (!m) return;
       if (m.t === "demo") {
         // The first answer to the key: from here on it works.
         this.tries = 0;
         this.on.link("open", 0);
-        clearInterval(this.asks);
-        this.asks = setInterval(ask, ASK_EVERY);
+        clearInterval(this.looks);
+        this.looks = setInterval(look, LOOK_EVERY);
+        this.ask = ask;
+        ask();
       }
       this.on.message(m);
     };
     const ask = () => {
+      if (asked !== undefined || document.visibilityState !== "visible") return;
+      asked = last = Date.now();
+      this.send({ t: "line" });
+    };
+    const look = () => {
+      const now = Date.now();
       // Nobody sees it, and the browser lets such a page run only now and then.
-      if (document.visibilityState !== "visible") asked = 0;
-      else if (this.answers && asked >= DEAD) {
-        // Not one answer on this connection: it may have come to an older relay, and that is not asked twice.
+      if (document.visibilityState !== "visible") {
+        word = now;
+        asked = undefined;
+        return;
+      }
+      if (now - word >= ASK_AFTER || now - last >= ASK_EVERY) ask();
+      if (!this.answers || asked === undefined) return;
+      if (now - word >= DEAD) {
         this.answers = answered;
         this.drop?.();
-      } else {
-        if (this.answers && asked === QUIET) this.on.link("quiet", 0);
-        this.send({ t: "line" });
-        asked++;
+        return;
       }
+      if (!quiet && now - word >= QUIET) {
+        quiet = true;
+        this.on.link("quiet", 0);
+      }
+      // Not one answer on this connection: it may have come to an older relay, and that is the same behind the next one.
+      if (!this.spare && (answered || this.spares === 0) && now - Math.max(asked, word) >= this.patience() && now - this.spareFailed >= SPARE_AGAIN)
+        this.second();
     };
     const gone = (code: number) => {
       if (this.socket !== s || this.stopped) return;
       this.socket = undefined;
       this.drop = undefined;
+      this.ask = undefined;
+      this.leaves();
       clearTimeout(this.limit);
-      clearInterval(this.asks);
+      clearInterval(this.looks);
       this.on.anew();
       const why = ({ [CLOSE.over]: "over", [CLOSE.unknown]: "unknown", [CLOSE.replaced]: "elsewhere" } as const)[code as 1000];
       if (why) {
@@ -173,4 +277,15 @@ export class Connection {
     };
     this.limit = setTimeout(this.drop, OPEN_WITHIN);
   }
+
+  private took(ms: number): void {
+    if (this.round === 0) [this.round, this.spread] = [ms, ms / 2];
+    else {
+      this.spread += (Math.abs(ms - this.round) - this.spread) / 4;
+      this.round += (ms - this.round) / 8;
+    }
+  }
 }
+
+/** What the browser says about its network. Chrome and its kin on a phone tell when it is another one; the others do not. */
+const network = (): EventTarget | undefined => (navigator as { connection?: EventTarget }).connection;

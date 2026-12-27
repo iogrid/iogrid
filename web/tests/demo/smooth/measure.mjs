@@ -90,6 +90,8 @@ for (const v of visits.filter((v) => v.name.includes(only))) {
     const late = inside.filter((p) => p[1] > 300).at(-1);
     row[`turn${i + 1}_late_until`] = late ? late[0] - t : 0;
     const all = pictures.filter((p) => p[0] > t - 200 && p[0] < till);
+    const then = inside.filter((p) => p[0] > t + 1_000);
+    row[`turn${i + 1}_late_after_1s`] = Math.round((100 * then.filter((p) => p[1] > 300).length) / Math.max(1, then.length)) + " %";
     row[`turn${i + 1}_longest_gap`] = Math.max(0, ...all.slice(1).map((p, j) => p[0] - all[j][0]));
     row[`turn${i + 1}_oldest`] = Math.max(0, ...inside.map((p) => p[1]));
     row[`turn${i + 1}_direct_again`] = routes.find(([r, to]) => r > t && to === "direct")?.[0] - t || "-";
