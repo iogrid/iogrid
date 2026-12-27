@@ -31,7 +31,7 @@ Over the line every byte of a customer's program goes through our server. That i
 | A model says made-up numbers of tokens | both ends cap them by the letters of the question and by what has arrived |
 | A question asks for what nobody counts | the home lets only the fields in that it knows; everything else takes the door |
 | A customer without credit has a home work, or read large questions | the credit is held before there is a connection, and a question that has none is refused before its body |
-| An access is taken back while a direct connection lives | `end` to the home at once, 30 s after the key was taken back at the latest. When nobody can say whether a key is good, the connection ends after 10 s more (*fail closed*). Only a home that hears nothing from us at all ends it by itself, after 15 minutes |
+| An access is taken back while a direct connection lives | `end` to the home as soon as our service knows; it looks at the key again every 30 s. When nobody can say whether a key is good, the connection ends after 10 s more (*fail closed*). A home that hears nothing from us ends it by itself after 15 minutes. That is so for a customer's key today: it is taken back with a restart of `program-gateway`, which tells the homes nothing |
 | An end asks the other one to search without end, or to send to a stranger | 8 looks at once and one every 5 s, 16 addresses in each, for a home 64 and 4 a second in all; no address that is nobody's |
 | Long names, large messages, a flood of them | lengths and numbers in the contract, held at the one who hears; what is over them ends that one link |
 | Our server forgets who has not said the same when it starts again | it does. It only says how often somebody may try, and nothing of such a try is charged |

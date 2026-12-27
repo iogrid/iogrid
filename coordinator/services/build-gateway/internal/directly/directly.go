@@ -37,9 +37,11 @@ const (
 const (
 	// keyEvery is how often a key is checked again while its connection lives. A key that is taken back ends it.
 	keyEvery = 30 * time.Second
-	// sureFor is how much longer a connection lives when identity-svc does not answer. Meanwhile the key is asked for
-	// every two seconds. It is not zero because identity-svc is away for a moment with each new version, and one lost
-	// request would cut what every customer has running. A new connection never begins without an answer.
+	// sureFor is how much longer a connection lives when nobody can say whether its key is good. Meanwhile the key is
+	// asked for every two seconds. It is not zero because a service is away for a moment with each new version, and one
+	// lost request would cut what every customer has running. A new connection never begins without an answer.
+	// Today the keys are a list in the settings (internal/keys), which always answers: this is for a service that is
+	// asked for them.
 	sureFor = 10 * time.Second
 	// moveAfter is how long the links stay when this pod is told to stop: the edge first has to know the next one.
 	moveAfter = 5 * time.Second

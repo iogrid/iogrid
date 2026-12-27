@@ -47,7 +47,7 @@ type world struct {
 	line    string       // of the home, as host:port
 	asked   atomic.Int32 // requests that went over the line
 	revoked atomic.Bool
-	away    atomic.Bool // identity-svc
+	away    atomic.Bool // who knows the keys
 	direct  *Direct
 	url     string
 }
@@ -64,7 +64,7 @@ func (w *world) Validate(_ context.Context, key string) (auth.Identity, error) {
 	return auth.Identity{}, auth.ErrInvalidKey
 }
 
-var errAway = errors.New("identity-svc does not answer")
+var errAway = errors.New("who knows the keys does not answer")
 
 func (w *world) Ready(_ context.Context, workspace, id string) ([]programs.Run, error) {
 	switch {
@@ -329,7 +329,7 @@ func TestAModelIsReachedDirectly(t *testing.T) {
 	}
 }
 
-// While identity-svc does not answer, nobody knows whether a key was taken back. A moment of that ends nothing, and no
+// While nobody answers who knows the keys, one may have been taken back. A moment of that ends nothing, and no
 // connection outlives it.
 func TestAKeyThatNobodyCanCheck(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
