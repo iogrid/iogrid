@@ -39,6 +39,7 @@ const (
 // wide lets every test but the one of the limits ignore them.
 var wide = Limits{
 	MinutesPerDay: 1_000_000, OpenBuilds: 1_000_000, BuildsPerHour: 1_000_000, WorkspaceOpenBuilds: 1_000_000,
+	OpenPrograms: 1_000_000, ProgramsPerHour: 1_000_000,
 	GrantMax: 1_000_000 * Grid, GrantsPerDay: 1_000_000 * Grid, BookedPerDay: 1_000_000 * Grid,
 	Site: "iogrid.example",
 }

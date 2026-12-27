@@ -25,6 +25,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/iogrid/iogrid/coordinator/shared/phoneday"
+	"github.com/iogrid/iogrid/coordinator/shared/programprice"
 )
 
 // What the ledger refuses, by its code.
@@ -96,6 +97,8 @@ type Order struct {
 	// PhoneID is the phone of "My phones" that is opened: only the first minutes of its day have the
 	// full price. Empty for every other order: each minute has it.
 	PhoneID string
+	// Program is the size of a customer's program, for one run of it. Platform and PhoneID are empty then.
+	Program *programprice.Size
 }
 
 // Hold is what the ledger holds for a build, or took for it.
@@ -207,8 +210,11 @@ func (c *Client) Reserve(ctx context.Context, o Order) (*Hold, error) {
 	if err := Workspace(o.WorkspaceID); err != nil {
 		return nil, err
 	}
-	in := map[string]any{
-		"workspace_id": o.WorkspaceID, "api_key": o.APIKey, "timeout_secs": o.TimeoutSecs, "platform": o.Platform,
+	in := map[string]any{"workspace_id": o.WorkspaceID, "api_key": o.APIKey, "timeout_secs": o.TimeoutSecs}
+	if p := o.Program; p != nil {
+		in["program"] = map[string]any{"cpus": p.CPUs, "memory_mib": p.MemoryMiB, "card_memory_mib": p.CardMemoryMiB, "stays": p.Stays}
+	} else {
+		in["platform"] = o.Platform
 	}
 	if o.Renewable {
 		in["renewable"] = true
@@ -301,6 +307,22 @@ type Account struct {
 	Frozen   bool   `json:"frozen"`
 	Prices   Prices `json:"prices_per_minute"`
 	Phones   Phones `json:"phones"`
+	// Programs is what a minute of a customer's program costs. Zero from a billing-svc from before them.
+	Programs ProgramPrices `json:"program_prices"`
+	// ProgramsUsed is what the programs that run have been charged so far. It is a part of Reserved.
+	ProgramsUsed Amount `json:"programs_used,string"`
+}
+
+// ProgramPrices are the three prices of programs. Minute is what one minute of one copy costs, 0 when
+// billing-svc does not say it.
+type ProgramPrices struct {
+	Ends  Amount `json:"ends,string"`
+	Stays Amount `json:"stays,string"`
+	Card  Amount `json:"card,string"`
+}
+
+func (p ProgramPrices) Minute(s programprice.Size) Amount {
+	return Amount(programprice.Prices{Ends: int64(p.Ends), Stays: int64(p.Stays), Card: int64(p.Card)}.Minute(s))
 }
 
 // Phones is what the phones of "My phones" cost, and their days, also those that ended a short time

@@ -1,0 +1,936 @@
+//go:build integration
+
+package programs
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"os"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/credit"
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/credit/credittest"
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/workloadclient"
+)
+
+const (
+	home     = "7a1d6c9e-0000-4000-8000-000000000001" // a workspace
+	ours     = "7a1d6c9e-0000-4000-8000-000000000002" // one of ioGrid
+	customer = "7a1d6c9e-0000-4000-8000-0000000000aa"
+	stays    = credit.Grid / 500 // a minute of the smallest program that stays, 0.002 GRID
+	ends     = credit.Grid / 50  // and of one that ends
+	someKey  = "a key for tests with more than 32 characters"
+)
+
+// aQueue is workloads-svc with computers that the test moves. It keeps one run for each id, as the real one.
+type aQueue struct {
+	mu      sync.Mutex
+	now     func() time.Time
+	runs    map[string]*queued
+	order   []string
+	cancels int
+	lose    func(step string) error // instead of the answer
+}
+
+type queued struct {
+	workloadclient.ProgramRun
+	workloadclient.ProgramState
+}
+
+func (q *aQueue) lost(step string) error {
+	if q.lose == nil {
+		return nil
+	}
+	return q.lose(step)
+}
+
+func (q *aQueue) SubmitProgram(_ context.Context, r workloadclient.ProgramRun) (string, error) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if q.runs[r.RunID] == nil {
+		q.runs[r.RunID] = &queued{r, workloadclient.ProgramState{Status: "queued", Waits: "no computer is free"}}
+		q.order = append(q.order, r.RunID)
+	}
+	return "w-" + r.RunID, q.lost("submit")
+}
+
+func (q *aQueue) LookupProgram(_ context.Context, id string) (workloadclient.ProgramState, error) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	r := q.runs[id]
+	if r == nil {
+		return workloadclient.ProgramState{}, workloadclient.ErrUnknownBuild
+	}
+	return r.ProgramState, q.lost("lookup")
+}
+
+func final(status string) bool {
+	return status != "queued" && status != "dispatched" && status != "running"
+}
+
+func (q *aQueue) Cancel(_ context.Context, id, _ string) error {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	switch r := q.runs[id]; {
+	case r == nil:
+		return workloadclient.ErrUnknownBuild
+	case final(r.Status):
+		return workloadclient.ErrAlreadyTerminal
+	default:
+		q.cancels++
+		r.Status, r.FinishedAt = "cancelled", q.now()
+		return q.lost("cancel")
+	}
+}
+
+// ofCopy are the runs of a copy, the oldest first.
+func (q *aQueue) ofCopy(program string, n int) (ids []string) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	for _, id := range q.order {
+		if r := q.runs[id]; r.Request.GetProgramId() == program && int(r.Request.GetCopy()) == n {
+			ids = append(ids, id)
+		}
+	}
+	return ids
+}
+
+type world struct {
+	*testing.T
+	pool   *pgxpool.Pool
+	ledger *credittest.Ledger
+	queue  *aQueue
+	s      *Service
+	images images
+
+	mu     sync.Mutex
+	at     time.Time
+	owners map[string]string
+	away   bool // providers-svc
+}
+
+type images func(image, processor string) (Image, error)
+
+func (f images) Find(_ context.Context, image, processor string) (Image, error) {
+	return f(image, processor)
+}
+
+func (w *world) now() time.Time {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.at
+}
+
+func (w *world) later(d time.Duration) {
+	w.mu.Lock()
+	w.at = w.at.Add(d)
+	w.mu.Unlock()
+}
+
+func (w *world) owner(_ context.Context, provider string) (string, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.away {
+		return "", errors.New("connection refused")
+	}
+	return w.owners[provider], nil
+}
+
+const pinned = "docker.io/library/app@sha256:0000000000000000000000000000000000000000000000000000000000000000"
+
+func newWorld(t *testing.T) *world {
+	t.Helper()
+	dsn := os.Getenv("BUILD_GATEWAY_TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("BUILD_GATEWAY_TEST_DATABASE_URL is not set")
+	}
+	pool, err := pgxpool.New(t.Context(), dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	w := &world{T: t, pool: pool, ledger: credittest.New(), at: time.Now().Truncate(time.Second), owners: map[string]string{}}
+	w.ledger.Clock(w.now)
+	w.queue = &aQueue{now: w.now, runs: map[string]*queued{}}
+	w.images = func(string, string) (Image, error) { return Image{Name: pinned, MiB: 5}, nil }
+	w.ledger.Grant(home, 100*credit.Grid)
+	w.s = w.service(Limits{})
+	if _, err := pool.Exec(t.Context(), `TRUNCATE programs CASCADE`); err != nil {
+		t.Fatal(err)
+	}
+	return w
+}
+
+// service is another pod on the same database.
+func (w *world) service(l Limits) *Service {
+	w.Helper()
+	s, err := New(w.Context(), Options{Pool: w.pool, Queue: w.queue, Ledger: w.ledger, Owner: w.owner, Key: someKey, Limits: l, Ours: []string{ours},
+		Images: images(func(i, p string) (Image, error) { return w.images(i, p) }),
+		Base:   "https://programs.example", Logger: slog.New(slog.DiscardHandler), Now: w.now})
+	if err != nil {
+		w.Fatal(err)
+	}
+	return s
+}
+
+// pass lets the service look until nothing is due.
+func (w *world) pass() {
+	for range 100 {
+		if w.s.Pass(w.Context()) == 0 {
+			return
+		}
+	}
+	w.Fatal("the service does not come to rest")
+}
+
+// goes lets time pass as it does: the service looks every few seconds.
+func (w *world) goes(d time.Duration) {
+	for ; d > 0; d -= 10 * time.Second {
+		w.later(min(d, 10*time.Second))
+		w.pass()
+	}
+}
+
+func me() Customer { return Customer{WorkspaceID: home, UserID: customer, KeyName: "key"} }
+
+func (w *world) orders(o Order) *Program {
+	w.Helper()
+	p, fresh, err := w.s.Order(w.Context(), me(), "", o)
+	if err != nil || !fresh {
+		w.Fatalf("order: fresh %v, %v", fresh, err)
+	}
+	return p
+}
+
+func (w *world) program(id string) *Program {
+	w.Helper()
+	p, err := w.s.Get(w.Context(), home, id)
+	if err != nil {
+		w.Fatal(err)
+	}
+	return p
+}
+
+// newestRun of a copy.
+func (w *world) newestRun(program string, n int) string {
+	w.Helper()
+	all := w.queue.ofCopy(program, n)
+	if len(all) == 0 {
+		w.Fatalf("copy %d is not in the queue", n)
+	}
+	return all[len(all)-1]
+}
+
+// says is news of the computer of a run.
+func (w *world) says(run string, change func(*workloadclient.ProgramState)) {
+	w.Helper()
+	w.queue.mu.Lock()
+	change(&w.queue.runs[run].ProgramState)
+	w.queue.mu.Unlock()
+	if err := w.s.poke(w.Context(), run); err != nil {
+		w.Fatal(err)
+	}
+	w.pass()
+}
+
+// comesTo brings a run on a computer to a stage.
+func (w *world) comesTo(run, provider, stage string) {
+	w.Helper()
+	w.mu.Lock()
+	if w.owners[provider] == "" {
+		w.owners[provider] = "owner of " + provider
+	}
+	w.mu.Unlock()
+	w.says(run, func(st *workloadclient.ProgramState) {
+		st.Status, st.Stage, st.ProviderID, st.Waits = "running", stage, provider, ""
+		if stage == "" {
+			st.Status = "dispatched"
+		}
+		if stage == "ready" {
+			st.ReadyAt = w.now()
+		}
+	})
+}
+
+func (w *world) ends(run, status, failure string, retry bool) {
+	w.Helper()
+	w.says(run, func(st *workloadclient.ProgramState) {
+		st.Status, st.Failure, st.Retry, st.FinishedAt = status, failure, retry, w.now()
+	})
+}
+
+func (w *world) isAt(p *Program, state State, copies ...State) {
+	w.Helper()
+	got := make([]State, len(p.Copies))
+	for i, c := range p.Copies {
+		got[i] = c.State
+	}
+	if p.State != state || fmt.Sprint(got) != fmt.Sprint(copies) {
+		w.Fatalf("%s %v (%s), want %s %v", p.State, got, p.Reason, state, copies)
+	}
+}
+
+// charged compares a run with what it has to cost: so many started minutes, all of them for the owner of its
+// computer.
+func (w *world) charged(run string, minutes int, price credit.Amount, owner string) {
+	w.Helper()
+	h := w.ledger.Hold(run)
+	if h == nil {
+		w.Fatal("no hold")
+	}
+	if h.Open || h.ChargedMinutes != minutes || h.Charged != price*credit.Amount(minutes) || h.EarnedBy(owner) != minutes {
+		w.Fatalf("open %v, %d minutes, %s, %d for %s, want %d at %s", h.Open, h.ChargedMinutes, h.Charged, h.EarnedBy(owner), owner, minutes, price)
+	}
+}
+
+func (w *world) quiet() {
+	w.Helper()
+	if a := w.ledger.Alarms(); len(a) > 0 {
+		w.Fatalf("alarms: %v", a)
+	}
+	var open int
+	if err := w.pool.QueryRow(w.Context(), `SELECT count(*) FROM program_runs WHERE ended_at IS NOT NULL AND NOT settled`).Scan(&open); err != nil || open != 0 {
+		w.Fatalf("%d runs are over and not settled, %v", open, err)
+	}
+}
+
+// Two copies, and the home of the first goes away in each state it can be in. The copy gets another home each
+// time, the other copy sees nothing of it, and only the time in which it was ready is charged.
+func TestAHomeThatGoesAwayInEachState(t *testing.T) {
+	w := newWorld(t)
+	p := w.orders(Order{Image: "app", Stays: true, Copies: 2, Port: 80, Settings: map[string]string{"PASSWORD": "very secret"}})
+	w.isAt(p, Waiting, Waiting, Waiting)
+	w.goes(time.Second)
+	p = w.program(p.ID)
+	if p.Copies[0].Reason != "No computer is free." || p.PerMinute != "0.004" || p.Charged != "0" || p.URL != "https://programs.example/v1/programs/"+p.ID+"/http/" {
+		t.Fatalf("%+v", p)
+	}
+	second := w.newestRun(p.ID, 2)
+	w.comesTo(second, "b", "ready")
+	r := w.queue.runs[second]
+	if r.Request.GetCopies() != 2 || r.Request.GetImage() != pinned || !r.Request.GetChecked() || fmt.Sprint(r.Request.GetEnvNames()) != "[PASSWORD]" ||
+		strings.Contains(r.Request.String(), "secret") || r.Income != int64(stays) {
+		t.Fatalf("the queue got %+v", r)
+	}
+
+	stages := []string{"", "fetching", "starting", "ready"}
+	for i, stage := range stages {
+		run := w.newestRun(p.ID, 1)
+		w.comesTo(run, fmt.Sprint("a", i), stage)
+		want := map[string]State{"": Fetching, "fetching": Fetching, "starting": Starting, "ready": Ready}[stage]
+		w.isAt(w.program(p.ID), Ready, want, Ready)
+		w.goes(90 * time.Second)
+		// The last sign of life was 20 seconds ago.
+		w.says(run, func(st *workloadclient.ProgramState) {
+			st.Status, st.Failure, st.FinishedAt = "failed", "gone", w.now().Add(-20*time.Second)
+		})
+		now := w.program(p.ID)
+		w.isAt(now, Ready, Waiting, Ready)
+		if now.Copies[0].Runs != i+1 || w.newestRun(p.ID, 1) == run {
+			t.Fatalf("after %q: %+v", stage, now.Copies[0])
+		}
+		switch h := w.ledger.Hold(run); {
+		case stage == "ready":
+			w.charged(run, 2, stays, "owner of a3") // 70 seconds
+		case h != nil:
+			t.Fatalf("lost while %q, and it held credit: %+v", stage, h)
+		}
+	}
+	if n := len(w.queue.ofCopy(p.ID, 2)); n != 1 {
+		t.Errorf("the other copy had %d runs", n)
+	}
+	w.comesTo(w.newestRun(p.ID, 1), "a9", "ready")
+	w.isAt(w.program(p.ID), Ready, Ready, Ready)
+
+	if _, err := w.s.Stop(t.Context(), home, p.ID); err != nil {
+		t.Fatal(err)
+	}
+	w.pass()
+	last := w.program(p.ID)
+	w.isAt(last, Stopped, Stopped, Stopped)
+	w.charged(second, 6, stays, "owner of b") // 4 times 90 seconds
+	w.charged(w.newestRun(p.ID, 1), 1, stays, "owner of a9")
+	if last.Charged != "0.018" || w.ledger.Available(home) != 100*credit.Grid-9*stays || last.EndedAt == nil {
+		t.Errorf("charged %s, left %s", last.Charged, w.ledger.Available(home))
+	}
+	w.quiet()
+}
+
+// The credit is held in slices of ten minutes and charged to the started minute.
+func TestSlicesAreExact(t *testing.T) {
+	w := newWorld(t)
+	p := w.orders(Order{Image: "app", Stays: true})
+	run := w.newestRun(p.ID, 1)
+	w.goes(30 * time.Minute) // waiting costs nothing
+	if w.ledger.Hold(run) != nil {
+		t.Fatal("it holds credit while it waits")
+	}
+	w.comesTo(run, "a", "ready")
+	if h := w.ledger.Hold(run); h == nil || h.ReservedMinutes < 10 || h.ReservedMinutes > 11 {
+		t.Fatalf("at first it holds %+v", h)
+	}
+	w.goes(42*time.Minute + 10*time.Second)
+	h := w.ledger.Hold(run)
+	if h.EarnedMinutes < 30 || h.ReservedMinutes < 43 || h.ReservedMinutes > 56 {
+		t.Errorf("after 42 minutes: %+v", h)
+	}
+	if now := w.program(p.ID); now.Charged != "0.086" {
+		t.Errorf("it says %s, want 43 minutes", now.Charged)
+	}
+	if _, err := w.s.Stop(t.Context(), home, p.ID); err != nil {
+		t.Fatal(err)
+	}
+	if again, err := w.s.Stop(t.Context(), home, p.ID); err != nil || again.State != Stopping {
+		t.Fatalf("stopped twice: %+v, %v", again, err)
+	}
+	w.pass()
+	w.charged(run, 43, stays, "owner of a")
+	if w.ledger.Available(home) != 100*credit.Grid-43*stays {
+		t.Errorf("left %s", w.ledger.Available(home))
+	}
+	w.quiet()
+}
+
+// Without credit for another slice it goes on to the end of what is paid, and is then stopped.
+func TestItStopsWhenTheCreditEnds(t *testing.T) {
+	w := newWorld(t)
+	w.ledger.Grant(home, 17*stays)
+	p := w.orders(Order{Image: "app", Stays: true})
+	run := w.newestRun(p.ID, 1)
+	w.comesTo(run, "a", "ready")
+	if got := w.program(p.ID).Reason; !strings.HasPrefix(got, "Your GRID last until ") {
+		t.Errorf("one day before the end it says %q", got)
+	}
+	w.goes(16*time.Minute + 50*time.Second)
+	w.isAt(w.program(p.ID), Ready, Ready)
+	w.goes(30 * time.Second)
+	last := w.program(p.ID)
+	w.isAt(last, Stopped, Stopped)
+	if last.Reason != "Your GRID are used up." || w.queue.cancels != 1 {
+		t.Errorf("%q, %d cancels", last.Reason, w.queue.cancels)
+	}
+	w.charged(run, 17, stays, "owner of a")
+	if left := w.ledger.Available(home); left != 0 {
+		t.Errorf("left %s", left)
+	}
+	w.quiet()
+
+	// Nor is anything ordered without credit, and a computer that would begin one hears no.
+	if _, _, err := w.s.Order(t.Context(), me(), "", Order{Image: "app", Stays: true}); err == nil || !strings.Contains(err.Error(), "insufficient_credit") {
+		t.Errorf("an order without credit: %v", err)
+	}
+	w.ledger.Grant(home, 10*stays)
+	p = w.orders(Order{Image: "app", Stays: true})
+	w.ledger.Grant(home, 0)
+	run = w.newestRun(p.ID, 1)
+	w.comesTo(run, "a", "")
+	if _, err := w.s.Job(t.Context(), run); !errors.Is(err, ErrOver) {
+		t.Errorf("its computer gets %v", err)
+	}
+	w.pass()
+	w.isAt(w.program(p.ID), Stopped, Stopped)
+	w.quiet()
+}
+
+// Somebody adds credit: the warning goes, and so does the end.
+func TestTheWarningGoesWithNewCredit(t *testing.T) {
+	w := newWorld(t)
+	w.ledger.Grant(home, 23*60*stays)
+	p := w.orders(Order{Image: "app", Stays: true})
+	w.comesTo(w.newestRun(p.ID, 1), "a", "ready")
+	want := "Your GRID last until " + w.now().Add(23*time.Hour).UTC().Format("2 January, 15:04") + " UTC. Add some, or it stops then."
+	if got := w.program(p.ID).Reason; got != want {
+		t.Errorf("%q, want %q", got, want)
+	}
+	w.ledger.Grant(home, 100*credit.Grid)
+	w.goes(10 * time.Minute)
+	if got := w.program(p.ID).Reason; got != "" {
+		t.Errorf("with new credit it says %q", got)
+	}
+}
+
+func TestTheOwnComputerIsFree(t *testing.T) {
+	w := newWorld(t)
+	w.owners["mine"] = customer
+	for _, o := range []Order{{Image: "app", Stays: true}, {Image: "app", EndsAfterSecs: 3600}} {
+		p := w.orders(o)
+		w.comesTo(w.newestRun(p.ID, 1), "mine", "ready")
+		w.goes(25 * time.Minute)
+		if now := w.program(p.ID); now.State != Ready || now.Charged != "0" {
+			t.Errorf("%+v", now)
+		}
+		if _, err := w.s.Stop(t.Context(), home, p.ID); err != nil {
+			t.Fatal(err)
+		}
+		w.pass()
+		w.isAt(w.program(p.ID), Stopped, Stopped)
+	}
+	if left := w.ledger.Available(home); left != 100*credit.Grid {
+		t.Errorf("left %s", left)
+	}
+	w.quiet()
+}
+
+// One that ends holds the price of all its time when it is ordered, and is charged what it ran.
+func TestAProgramThatEnds(t *testing.T) {
+	w := newWorld(t)
+	p := w.orders(Order{Image: "app", EndsAfterSecs: 3600})
+	if left := w.ledger.Available(home); left != 100*credit.Grid-60*ends {
+		t.Errorf("held is %s", 100*credit.Grid-left)
+	}
+	run := w.newestRun(p.ID, 1)
+	w.comesTo(run, "a", "ready")
+	w.goes(4*time.Minute + 1*time.Second)
+	w.says(run, func(st *workloadclient.ProgramState) {
+		st.Status, st.Failure, st.ExitCode, st.FinishedAt = "failed", "program", 3, w.now()
+	})
+	last := w.program(p.ID)
+	w.isAt(last, Ended, Ended)
+	if last.Copies[0].ExitCode == nil || *last.Copies[0].ExitCode != 3 || last.Charged != "0.1" {
+		t.Errorf("%+v", last)
+	}
+	w.charged(run, 5, ends, "owner of a")
+
+	// Its home goes away: it begins again elsewhere, but not for ever.
+	p = w.orders(Order{Image: "app", EndsAfterSecs: 600})
+	for i := range computers {
+		w.isAt(w.program(p.ID), Waiting, Waiting)
+		run := w.newestRun(p.ID, 1)
+		w.comesTo(run, fmt.Sprint("a", i), "ready")
+		w.ends(run, "failed", "owner", false)
+	}
+	last = w.program(p.ID)
+	w.isAt(last, Failed, Failed)
+	if last.Reason != "3 computers went away while it ran." || last.Copies[0].Runs != 3 {
+		t.Errorf("%+v", last)
+	}
+	if left, want := w.ledger.Available(home), 100*credit.Grid-8*ends; left != want {
+		t.Errorf("left %s, want %s", left, want)
+	}
+	w.quiet()
+}
+
+// A computer that could not start it is no reason to give up, three are.
+func TestThreeComputersTry(t *testing.T) {
+	w := newWorld(t)
+	p := w.orders(Order{Image: "app", Stays: true})
+	for i := range computers {
+		run := w.newestRun(p.ID, 1)
+		w.comesTo(run, fmt.Sprint("a", i), "starting")
+		w.ends(run, "failed", "ready", true)
+	}
+	last := w.program(p.ID)
+	w.isAt(last, Failed, Failed)
+	if last.Reason != "3 computers have tried it. It was not ready in time." || last.Charged != "0" {
+		t.Errorf("%+v", last)
+	}
+	// What is wrong with the program itself is wrong everywhere.
+	p = w.orders(Order{Image: "app", Stays: true})
+	run := w.newestRun(p.ID, 1)
+	w.comesTo(run, "a", "starting")
+	w.ends(run, "failed", "memory", false)
+	w.isAt(w.program(p.ID), Failed, Failed)
+	w.quiet()
+}
+
+// Each answer of billing-svc, of the queue and of providers-svc is lost once, at each step. Nothing is charged
+// twice and nothing is forgotten.
+func TestLostAnswers(t *testing.T) {
+	for _, o := range []Order{{Image: "app", Stays: true}, {Image: "app", EndsAfterSecs: 3600}} {
+		for _, step := range []string{credittest.Reserve, credittest.Extend, credittest.Close, credittest.Account, "submit", "lookup", "cancel", "owner"} {
+			t.Run(fmt.Sprintf("%s, stays %v", step, o.Stays), func(t *testing.T) {
+				w := newWorld(t)
+				p := w.orders(Order{Image: "app", Stays: true}) // so that there is a price for sure
+				if _, err := w.s.Stop(t.Context(), home, p.ID); err != nil {
+					t.Fatal(err)
+				}
+				var mu sync.Mutex
+				lost := 0
+				gone := errors.New("connection reset")
+				w.ledger.Lose(func(s, _ string, done bool) error {
+					mu.Lock()
+					defer mu.Unlock()
+					if s == step && done && lost < 3 && s != credittest.Account {
+						lost++
+						return gone
+					}
+					return nil
+				})
+				w.queue.lose = func(s string) error {
+					if s == step && lost < 3 {
+						lost++
+						return gone
+					}
+					return nil
+				}
+				w.away = step == "owner"
+				p = w.orders(o)
+				w.goes(time.Minute)
+				run := w.newestRun(p.ID, 1)
+				w.comesTo(run, "a", "ready")
+				w.goes(13 * time.Minute)
+				w.mu.Lock()
+				w.away = false
+				w.mu.Unlock()
+				w.goes(9*time.Minute + 30*time.Second)
+				if _, err := w.s.Stop(t.Context(), home, p.ID); err != nil {
+					t.Fatal(err)
+				}
+				ended := w.now()
+				w.goes(2 * time.Minute)
+				w.isAt(w.program(p.ID), Stopped, Stopped)
+				minutes := startedMinutes(ended.Sub(*w.program(p.ID).Copies[0].ReadyAt))
+				w.charged(run, minutes, map[bool]credit.Amount{true: stays, false: ends}[o.Stays], "owner of a")
+				if n := len(w.queue.ofCopy(p.ID, 1)); n != 1 {
+					t.Errorf("%d runs", n)
+				}
+				w.quiet()
+			})
+		}
+	}
+}
+
+// billing-svc is away for an hour: a fault of ours ends no program, and its minutes are charged afterwards.
+func TestBillingIsAwayForAnHour(t *testing.T) {
+	w := newWorld(t)
+	p := w.orders(Order{Image: "app", Stays: true})
+	run := w.newestRun(p.ID, 1)
+	w.comesTo(run, "a", "ready")
+	w.ledger.Away(true)
+	w.goes(time.Hour)
+	w.isAt(w.program(p.ID), Ready, Ready)
+	if _, _, err := w.s.Order(t.Context(), me(), "", Order{Image: "app", Stays: true}); err == nil || !strings.Contains(err.Error(), "billing_unavailable") {
+		t.Errorf("a new order: %v", err)
+	}
+	w.ends(run, "failed", "gone", false)
+	w.isAt(w.program(p.ID), Waiting, Waiting)
+	w.ledger.Away(false)
+	w.goes(time.Minute)
+	w.charged(run, 60, stays, "owner of a")
+}
+
+// Two pods look at the same programs at once: each run is ordered, charged and closed once.
+func TestTwoPodsAtOnce(t *testing.T) {
+	w := newWorld(t)
+	other := w.service(Limits{})
+	const many = 12
+	ids := make([]string, many)
+	for i := range ids {
+		ids[i] = w.orders(Order{Image: "app", Stays: true}).ID
+		w.owners[fmt.Sprint("c", i)] = fmt.Sprint("owner ", i)
+	}
+	both := func() {
+		var wait sync.WaitGroup
+		for _, s := range []*Service{w.s, other, w.s, other} {
+			wait.Go(func() {
+				for n := 0; s.Pass(t.Context()) > 0; n++ {
+					if n == 100 {
+						t.Error("the service does not come to rest")
+						return
+					}
+				}
+			})
+		}
+		wait.Wait()
+	}
+	change := func(f func(i int, st *workloadclient.ProgramState)) {
+		w.queue.mu.Lock()
+		for i, id := range ids {
+			for _, run := range w.queue.order {
+				if r := w.queue.runs[run]; r.Request.GetProgramId() == id && !final(r.Status) {
+					f(i, &r.ProgramState)
+				}
+			}
+		}
+		w.queue.mu.Unlock()
+	}
+	ready := func(i int, st *workloadclient.ProgramState) {
+		st.Status, st.Stage, st.ProviderID, st.ReadyAt = "running", "ready", fmt.Sprint("c", i), w.now()
+	}
+	step := func(times int) {
+		for range times {
+			w.later(20 * time.Second)
+			both()
+		}
+	}
+	change(ready)
+	step(63) // 21 minutes
+	change(func(_ int, st *workloadclient.ProgramState) {
+		st.Status, st.Failure, st.FinishedAt = "failed", "gone", w.now()
+	})
+	step(3)
+	change(ready)
+	step(3)
+	for i, id := range ids {
+		if i%2 == 0 { // the other pod stops some
+			_, err := other.Stop(t.Context(), home, id)
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	both()
+	spent := credit.Amount(0)
+	for i, id := range ids {
+		runs := w.queue.ofCopy(id, 1)
+		if len(runs) != 2 {
+			t.Fatalf("program %d had %d runs", i, len(runs))
+		}
+		w.charged(runs[0], 21, stays, fmt.Sprint("owner ", i))
+		spent += 21 * stays
+		if i%2 == 0 {
+			w.charged(runs[1], 1, stays, fmt.Sprint("owner ", i))
+			spent += stays
+		} else {
+			w.isAt(w.program(id), Ready, Ready)
+			spent += w.ledger.Hold(runs[1]).Reserved
+		}
+	}
+	if left := w.ledger.Available(home); left != 100*credit.Grid-spent {
+		t.Errorf("left %s, want %s", left, 100*credit.Grid-spent)
+	}
+	w.quiet()
+}
+
+// A pod dies in the middle of a step: the next one waits for the end of its lease, and the first one writes
+// nothing any more.
+func TestALeaseEnds(t *testing.T) {
+	w := newWorld(t)
+	p := w.orders(Order{Image: "app", Stays: true})
+	w.later(time.Minute)
+	ids, until, err := w.s.claim(t.Context(), 10)
+	if err != nil || len(ids) != 1 {
+		t.Fatalf("%v, %v", ids, err)
+	}
+	pr, r, err := w.s.one(t.Context(), ids[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := w.s.Pass(t.Context()); n != 0 {
+		t.Fatalf("another pod took %d", n)
+	}
+	w.later(lease)
+	w.comesTo(ids[0], "a", "ready")
+	w.isAt(w.program(p.ID), Ready, Ready)
+	r.State = Failed
+	if err := w.s.save(t.Context(), pr, r, nil); !errors.Is(err, errLost) {
+		t.Errorf("the late one stored it: %v", err)
+	}
+	if err := w.s.step(t.Context(), ids[0], until); err != nil {
+		t.Errorf("a late step: %v", err)
+	}
+	w.isAt(w.program(p.ID), Ready, Ready)
+}
+
+func TestTheSameOrderTwice(t *testing.T) {
+	w := newWorld(t)
+	o := Order{Image: "app", EndsAfterSecs: 600, Settings: map[string]string{"A": "1"}}
+	var wait sync.WaitGroup
+	var mu sync.Mutex
+	ids, fresh := map[string]int{}, 0
+	for range 5 {
+		wait.Go(func() {
+			p, isNew, err := w.s.Order(t.Context(), me(), "key 1", o)
+			mu.Lock()
+			defer mu.Unlock()
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			if ids[p.ID]++; isNew {
+				fresh++
+			}
+		})
+	}
+	wait.Wait()
+	if len(ids) != 1 || fresh != 1 || len(w.ledger.Builds()) != 1 {
+		t.Errorf("programs %v, %d new, holds %v", ids, fresh, w.ledger.Builds())
+	}
+	o.Settings = map[string]string{"A": "2"}
+	if _, _, err := w.s.Order(t.Context(), me(), "key 1", o); err == nil || !strings.Contains(err.Error(), "idempotency_conflict") {
+		t.Errorf("another order with the key: %v", err)
+	}
+	// No credit after all: there is no such program, and the key can be used again.
+	w.ledger.Refuse(home, &credit.Refusal{Code: credit.Insufficient, Message: "no"})
+	if _, _, err := w.s.Order(t.Context(), me(), "key 2", o); err == nil || !strings.Contains(err.Error(), "insufficient_credit") {
+		t.Errorf("refused by the ledger: %v", err)
+	}
+	w.ledger.Refuse(home, nil)
+	if _, isNew, err := w.s.Order(t.Context(), me(), "key 2", o); err != nil || !isNew {
+		t.Errorf("the same key with credit: %v, %v", isNew, err)
+	}
+	if all, err := w.s.List(t.Context(), home); err != nil || len(all) != 2 {
+		t.Errorf("the list has %d, %v", len(all), err)
+	}
+	if all, err := w.s.List(t.Context(), "another"); err != nil || len(all) != 0 {
+		t.Errorf("another workspace sees %d, %v", len(all), err)
+	}
+}
+
+// A mistake in a loop does not empty a workspace.
+func TestLimits(t *testing.T) {
+	small := Order{Image: "app", Stays: true}
+	for _, c := range []struct {
+		limits Limits
+		order  Order
+		fits   int
+		says   string
+	}{
+		{Limits{Runs: 3, PerHour: 100, PerDay: 1000 * credit.Grid}, small, 3, "At most 3 copies"},
+		{Limits{Runs: 5, PerHour: 100, PerDay: 1000 * credit.Grid}, Order{Image: "app", Stays: true, Copies: 2}, 2, "there are 4"},
+		{Limits{Runs: 100, PerHour: 4, PerDay: 1000 * credit.Grid}, small, 4, "At most 4 programs can be started in an hour"},
+		{Limits{Runs: 100, PerHour: 100, PerDay: 6 * credit.Grid}, small, 2, "with this one they would cost 8.64 GRID"}, // 2.88 a day
+		{Limits{Runs: 100, PerHour: 100, PerDay: 3 * credit.Grid}, Order{Image: "app", EndsAfterSecs: 3000}, 3, "cost 4 GRID"},
+	} {
+		w := newWorld(t)
+		w.s = w.service(c.limits)
+		var wait sync.WaitGroup
+		var mu sync.Mutex
+		made := 0
+		for range c.fits + 4 {
+			wait.Go(func() {
+				_, _, err := w.s.Order(t.Context(), me(), "", c.order)
+				mu.Lock()
+				defer mu.Unlock()
+				switch {
+				case err == nil:
+					made++
+				case !strings.Contains(err.Error(), "too_many") || !strings.Contains(err.Error(), c.says):
+					t.Errorf("%v, want %q", err, c.says)
+				}
+			})
+		}
+		wait.Wait()
+		if made != c.fits {
+			t.Errorf("%+v: %d orders were taken, want %d", c.limits, made, c.fits)
+		}
+	}
+
+	// Our own programs have none, cost nothing and go first.
+	w := newWorld(t)
+	w.s = w.service(Limits{Runs: 1, PerHour: 1, PerDay: 1})
+	for range 3 {
+		p, _, err := w.s.Order(t.Context(), Customer{WorkspaceID: ours}, "", small)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r := w.queue.runs[w.newestRun(p.ID, 1)]; !r.Ours || p.PerMinute != "0" {
+			t.Errorf("%+v, %+v", p, r)
+		}
+	}
+}
+
+func TestWhatIsSecretIsNowhere(t *testing.T) {
+	w := newWorld(t)
+	p := w.orders(Order{Image: "app", Stays: true, Arguments: []string{"--word", "hidden-argument"}, Settings: map[string]string{"TOKEN": "hidden-value"}})
+	run := w.newestRun(p.ID, 1)
+	var row string
+	if err := w.pool.QueryRow(t.Context(), `SELECT p::text || r::text || encode(p.sealed, 'escape') FROM programs p JOIN program_runs r ON r.program_id = p.id`).Scan(&row); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(row+fmt.Sprintf("%+v", p)+w.queue.runs[run].Request.String(), "hidden") {
+		t.Error("a setting or an argument can be read")
+	}
+	if fmt.Sprint(p.Order.SettingNames) != "[TOKEN]" {
+		t.Errorf("the answer has %v", p.Order.SettingNames)
+	}
+	w.comesTo(run, "a", "")
+	job, err := w.s.Job(t.Context(), run)
+	if err != nil || fmt.Sprint(job) != "{[--word hidden-argument] map[TOKEN:hidden-value]}" {
+		t.Errorf("its computer gets %v, %v", job, err)
+	}
+	if _, err := w.s.Job(t.Context(), "none"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("an unknown run: %v", err)
+	}
+	if _, err := w.s.Stop(t.Context(), home, p.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.s.Job(t.Context(), run); !errors.Is(err, ErrOver) {
+		t.Errorf("after the stop: %v", err)
+	}
+	w.pass()
+	var gone bool
+	if err := w.pool.QueryRow(t.Context(), `SELECT sealed IS NULL FROM programs WHERE id = $1`, p.ID).Scan(&gone); err != nil || !gone {
+		t.Errorf("after its end the settings are still there, %v", err)
+	}
+}
+
+func TestLogs(t *testing.T) {
+	w := newWorld(t)
+	p := w.orders(Order{Image: "app", Stays: true})
+	run := w.newestRun(p.ID, 1)
+	w.comesTo(run, "a", "ready")
+	at := func(n uint64) *uint64 { return &n }
+	put := func(from *uint64, text string) {
+		t.Helper()
+		if err := w.s.TakeLog(t.Context(), run, from, []byte(text)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	read := func(from int64, wait time.Duration, want string, next int64) {
+		t.Helper()
+		l, err := w.s.ReadLog(t.Context(), home, p.ID, 1, from, wait)
+		if err != nil || string(l.Text) != want || l.Next != next || l.RunID != run {
+			t.Errorf("from %d: %q, next %d, %v, want %q, %d", from, l.Text, l.Next, err, want, next)
+		}
+	}
+	read(0, 0, "", 0)
+	put(at(0), "one\n")
+	put(at(0), "one\ntwo\n") // the answer to the first was lost
+	put(at(4), "two\n")
+	read(0, 0, "one\ntwo\n", 8)
+	read(4, 0, "two\n", 8)
+	read(8, 0, "", 8)
+	read(99, 0, "one\ntwo\n", 8) // it was the log of another run
+	go func() {
+		time.Sleep(700 * time.Millisecond)
+		_ = w.s.TakeLog(context.WithoutCancel(t.Context()), run, nil, []byte("three\n"))
+	}()
+	read(8, 10*time.Second, "three\n", 14)
+
+	// Only the last MiB stays.
+	line := strings.Repeat("x", 1<<18)
+	for range 6 {
+		put(nil, line)
+	}
+	l, err := w.s.ReadLog(t.Context(), home, p.ID, 1, 0, 0)
+	if err != nil || len(l.Text) != logKept || l.Next != 14+6<<18 {
+		t.Errorf("%d bytes, next %d, %v", len(l.Text), l.Next, err)
+	}
+	put(nil, strings.Repeat("y", logKept+5)+"end")
+	if l, err = w.s.ReadLog(t.Context(), home, p.ID, 1, 0, 0); err != nil || len(l.Text) != logKept || !strings.HasSuffix(string(l.Text), "yend") || strings.Contains(string(l.Text), "x") {
+		t.Errorf("%d bytes, %v", len(l.Text), err)
+	}
+	if _, err := w.s.ReadLog(t.Context(), "another", p.ID, 1, 0, 0); !errors.Is(err, ErrNotFound) {
+		t.Errorf("another workspace: %v", err)
+	}
+	w.ends(run, "succeeded", "", false)
+	put(nil, "last words")
+	w.later(logLate + time.Second)
+	if err := w.s.TakeLog(t.Context(), run, nil, []byte("too late")); !errors.Is(err, ErrOver) {
+		t.Errorf("long after its end: %v", err)
+	}
+	w.later(logsKept)
+	if err := w.s.tidy(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	var left int
+	if err := w.pool.QueryRow(t.Context(), `SELECT count(*) FROM program_logs`).Scan(&left); err != nil || left != 0 {
+		t.Errorf("%d parts of old logs, %v", left, err)
+	}
+	w.program(p.ID)
+	w.later(overKept)
+	if err := w.s.tidy(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.s.Get(t.Context(), home, p.ID); !errors.Is(err, ErrNotFound) {
+		t.Errorf("30 days after its end: %v", err)
+	}
+}

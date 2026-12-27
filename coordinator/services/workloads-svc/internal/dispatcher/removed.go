@@ -49,6 +49,7 @@ func (d *D) Check(ctx context.Context, c *Connection) (stays bool) {
 //
 //   - Its stream ends, so it gets no new traffic.
 //   - A build goes back into the queue, or ends free if it came back before: see takeAway.
+//   - A customer's program goes on elsewhere, as if the machine had gone away.
 //   - A phone in use ends. The one who had it pays the minutes until now, and the owner gets his
 //     share of them. A phone that has not begun gets another Mac.
 //
@@ -83,7 +84,7 @@ func (d *D) release(ctx context.Context, providerID, why string) error {
 		}
 		why := fmt.Sprintf(why, w.Host())
 		if !w.Demo() || a.LatestStatus != store.StatusRunning {
-			d.takeAway(ctx, a, why)
+			d.takeAway(ctx, w, a, why)
 			continue
 		}
 		if err := d.Report(ctx, w.ID, a.ID, store.StatusFailed, why, &store.Result{ExitCode: -1}); err != nil {

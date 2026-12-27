@@ -393,7 +393,7 @@ func books(t *testing.T, w *world) {
 			t.Errorf("workspace %s: %d charged for storage, on %d days of a phone", id, storage, days)
 		}
 	}
-	rows, err := w.billing.db.Query(ctx, `SELECT build_id, charged_minutes FROM credit_hold WHERE workspace_id = $1`, workspace)
+	rows, err := w.billing.db.Query(ctx, `SELECT build_id, charged_minutes FROM credit_hold WHERE workspace_id = $1 AND kind = 'build'`, workspace)
 	if err != nil {
 		t.Fatal(err)
 	}
