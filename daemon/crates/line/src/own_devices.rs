@@ -175,7 +175,7 @@ impl OwnDevices {
     }
 
     async fn open(&self, target: &str) -> Result<TcpStream, EgressError> {
-        let connect = self.guard.connect_own_device(target);
+        let connect = self.guard.connect_own_device(target, false);
         match tokio::time::timeout(CONNECTS_WITHIN, connect).await {
             Ok(done) => done,
             Err(_) => Err(EgressError::Dial(std::io::ErrorKind::TimedOut.into())),

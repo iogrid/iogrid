@@ -38,7 +38,7 @@ pub trait Outside: Send + Sync {
 impl Outside for EgressGuard {
     fn connect(&self, to: SocketAddrV4) -> Dial<'_> {
         Box::pin(async move {
-            self.connect_own_device(&to.to_string())
+            self.connect_own_device(&to.to_string(), true)
                 .await
                 .map_err(io::Error::other)
         })

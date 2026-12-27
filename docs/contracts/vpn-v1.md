@@ -101,7 +101,7 @@ It is the last word: also a server of ours that has been taken over gets no furt
 
 - every address that is not of the public internet, and all of IPv6;
 - the networks of the computer, the address of the home and the 256 around it: the router answers on it from the inside;
-- the address of our server;
+- the address of our server: a device that comes through it would go round in a circle. (On [the direct way](./vpn-way-v1.md) it may.)
 - names that only the home knows;
 - the ports for mail (25, 465, 587, 2525) and those that routers take part in.
 

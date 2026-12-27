@@ -57,6 +57,8 @@ Authorization: Bearer <the computer's credential as for its other calls, or that
 
 A line that breaks says nothing about the direct way, which goes on without us. An end that comes back asks for a new introduction. A home lets the tunnel go on for 15 minutes without us, no longer: then a device that has been removed is out as well. A device that has been removed is also forgotten: a home remembers the keys of 500.
 
+**What a device reaches through its home** is decided by the one guard of iogridd, as in [`vpn-v1`](./vpn-v1.md): the public internet over IPv4, not the home's own network or address, and no port for mail. Our own pages open as well. The guard has to know the home's address for that. While we are silent it asks the public STUN servers instead, so that the 15 minutes are true.
+
 ## 3. An introduction
 
 `conn` only grows. `psk` is 32 random bytes, new for each introduction. Both are WireGuard's: one peer, `key` as its public key, `psk` as its preshared key.
