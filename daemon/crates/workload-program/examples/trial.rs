@@ -1,5 +1,8 @@
-//! The trial of the place on a real Linux computer. `tests/real-linux.sh` starts it there as root: once as the
-//! service, and once to run programs in it and to try from inside what a customer must not be able to do.
+//! The trial of the place on a real Linux computer. `tests/real-linux.sh` starts it there as root, beside the
+//! service that iogridd is there (`iogridd place-host`). It asks that one over its socket, as iogridd does for a
+//! customer, and tries from inside of the programs what a customer must not be able to do.
+//!
+//! Each line that is tried begins with GOOD or BAD. One that is BAD ends nothing: the others are tried as well.
 
 #[cfg(not(target_os = "linux"))]
 fn main() {
@@ -13,10 +16,9 @@ async fn main() {
     let words: Vec<String> = std::env::args().skip(1).collect();
     let words: Vec<&str> = words.iter().map(String::as_str).collect();
     let done = match words[..] {
-        ["place-host", "--account", account] => linux::host(account).await,
         ["cards"] => linux::cards().await,
         ["check"] => linux::check().await,
-        _ => Err("place-host --account <name>, cards or check".into()),
+        _ => Err("cards or check".into()),
     };
     if let Err(why) = done {
         eprintln!("{why}");
@@ -36,12 +38,19 @@ mod linux {
     use bytes::Bytes;
     use http_body_util::{BodyExt, Full};
     use hyper::Request;
-    use iogrid_workload_program::host::{Host, DISK, RUN, SOCKET, TOOLS};
+    use iogrid_workload_program::host::{DISK, RUN, SOCKET, TOOLS};
     use iogrid_workload_program::place::{is_ready, request};
     use iogrid_workload_program::socket::Remote;
     use iogrid_workload_program::{Order, Place, Processor, RunId, Trouble};
     use serde_json::{json, Value};
 
+    /// nginx 1.29 on Alpine, for all processors: a web server that everybody knows, from Docker's own registry,
+    /// 24 MB packed with gzip.
+    const WEB_SERVER: &str = "docker.io/library/nginx@sha256:\
+                              5616878291a2eed594aee8db4dade5878cf7edcb475e59193904b198d9b830de";
+    /// Alpine from another registry, 3 MB packed with zstd. There is only the one for amd64.
+    const WITH_ZSTD: &str = "ghcr.io/stargz-containers/alpine@sha256:\
+                             76497cfb66e41f989942a89fa5b08eb14e008ef4d6f11c4b790b6db7f7458e8f";
     /// busybox 1.37.0, for all processors. It has a small web server that starts scripts.
     const IMAGE: &str = "docker.io/library/busybox@sha256:\
                          555de78fa64c3a15fd442992286d06d568b3a7d704fb8c9bf628b435d529d2a2";
@@ -54,16 +63,22 @@ chmod 755 /www/cgi-bin/do
 echo "I am ready" >/www/ready
 echo "it begins"
 exec httpd -f -p $PORT -h /www"#;
-
-    pub async fn host(account: &str) -> Result<(), String> {
-        let host = Host {
-            tools: TOOLS.into(),
-            disk: DISK.into(),
-            run: RUN.into(),
-            account: account.into(),
-        };
-        host.work().await
-    }
+    /// Before the web server begins, it looks for ways out and writes on a page what it has found.
+    const PROBE: &str = r#"{
+  tail -n +3 /proc/net/dev | cut -d: -f1 | tr -d ' ' | grep -vx lo | sed 's/^/network /'
+  for to in $TO; do
+    wget -q -T 4 -O /dev/null "http://$to/" 2>/dev/null && echo "reached $to"
+  done
+  for file in $FILES; do
+    [ ! -e "$file" ] || echo "sees $file"
+  done
+  ls /dev | grep -E '^(sd|vd|xvd|nvme|dm-|loop|kvm|mem|nvidia)' | sed 's/^/device /'
+  mount -t tmpfs none /mnt 2>/dev/null && echo mounted
+  echo end
+} >/usr/share/nginx/html/probe.txt
+exec nginx -g 'daemon off;'"#;
+    /// What a customer's program has to end by itself.
+    const TO_END: Duration = Duration::from_secs(10);
 
     pub async fn cards() -> Result<(), String> {
         let place = Remote::new(SOCKET);
@@ -82,10 +97,24 @@ exec httpd -f -p $PORT -h /www"#;
         fn holds(&mut self, what: &str, good: bool, seen: impl std::fmt::Debug) {
             self.all += 1;
             if good {
-                println!("ok      {what}");
+                println!("GOOD  {what}");
             } else {
                 self.bad += 1;
-                println!("FAILED  {what}: {seen:?}");
+                println!("BAD   {what}: {seen:?}");
+            }
+        }
+
+        /// The same for a step that the next ones need.
+        fn done<T>(&mut self, what: &str, done: Result<T, impl std::fmt::Debug>) -> Option<T> {
+            match done {
+                Ok(it) => {
+                    self.holds(what, true, "");
+                    Some(it)
+                }
+                Err(why) => {
+                    self.holds(what, false, why);
+                    None
+                }
             }
         }
     }
@@ -114,10 +143,24 @@ exec httpd -f -p $PORT -h /www"#;
 
     /// What this script of shell prints inside of the program.
     async fn inside(place: &Remote, order: &Order, script: &str) -> Result<String, Trouble> {
-        let body = Full::new(Bytes::from(format!("{script}\n")));
-        let ask = Request::post("/cgi-bin/do")
+        let ask = Request::post("/cgi-bin/do").header("Content-Length", script.len() + 1);
+        answer(place, order, ask, format!("{script}\n")).await
+    }
+
+    /// The page at this path.
+    async fn page(place: &Remote, order: &Order, path: &str) -> Result<String, Trouble> {
+        answer(place, order, Request::get(path), String::new()).await
+    }
+
+    async fn answer(
+        place: &Remote,
+        order: &Order,
+        ask: hyper::http::request::Builder,
+        body: String,
+    ) -> Result<String, Trouble> {
+        let body = Full::new(Bytes::from(body));
+        let ask = ask
             .header("Host", "localhost")
-            .header("Content-Length", script.len() + 1)
             .body(body.map_err(|e| match e {}).boxed())
             .expect("a request");
         let whole = async {
@@ -133,15 +176,221 @@ exec httpd -f -p $PORT -h /www"#;
     }
 
     async fn wait_until_ready(place: &Remote, order: &Order) -> Result<(), String> {
-        let until = Instant::now() + Duration::from_secs(60);
-        while !is_ready(place, order).await.map_err(|e| e.to_string())? {
-            if Instant::now() > until {
-                let log = place.log(&order.run_id, 0).await;
-                return Err(format!("the program is not ready within a minute: {log:?}"));
+        let until = Instant::now() + Duration::from_secs(120);
+        let why = loop {
+            match is_ready(place, order).await {
+                Ok(true) => return Ok(()),
+                Err(why) => break why.to_string(),
+                Ok(false) if Instant::now() > until => break "not ready within two minutes".into(),
+                Ok(false) => tokio::time::sleep(Duration::from_millis(200)).await,
             }
-            tokio::time::sleep(Duration::from_millis(200)).await;
+        };
+        let log = place.log(&order.run_id, 0).await;
+        Err(format!("{why}, and its log is {log:?}"))
+    }
+
+    /// Fetches, starts and waits. `false`: it does not run, and nothing more can be tried with it.
+    async fn begin(place: &Remote, order: &Order, trial: &mut Trial, what: &str) -> bool {
+        let began = Instant::now();
+        let fetched = place.prepare(order).await;
+        let took = began.elapsed().as_secs_f32();
+        let words = format!("{what}: its image is here after {took:.1} s");
+        if trial.done(&words, fetched).is_none() {
+            return false;
         }
-        Ok(())
+        let began = Instant::now();
+        let started = place.start(order).await;
+        let ready = match started {
+            Ok(()) => wait_until_ready(place, order).await,
+            Err(why) => Err(why.to_string()),
+        };
+        let took = began.elapsed().as_secs_f32();
+        let words = format!("{what}: it runs in its sandbox and is ready after {took:.1} s");
+        trial.done(&words, ready).is_some()
+    }
+
+    /// Ends it as a customer does, and looks what is left of it.
+    async fn end(place: &Remote, order: &Order, grace: Duration, trial: &mut Trial, what: &str) {
+        let run = &order.run_id;
+        let began = Instant::now();
+        let stopped = place.stop(run, grace).await;
+        let over = tokio::time::timeout(Duration::from_secs(60), place.ended(run)).await;
+        let took = began.elapsed();
+        trial.holds(
+            &format!(
+                "{what}: it is ended within 10 s ({:.1} s)",
+                took.as_secs_f32()
+            ),
+            stopped.is_ok() && matches!(over, Ok(Ok(_))) && took <= TO_END,
+            (&stopped, &over, took),
+        );
+        for time in ["it leaves nothing behind", "once more is harmless"] {
+            let cleaned = place.clean(run).await;
+            let left = left(run);
+            trial.holds(
+                &format!("{what}: {time}"),
+                cleaned.is_ok() && left.is_empty(),
+                (&cleaned, &left),
+            );
+        }
+    }
+
+    /// Where something answers on this computer or near it, and three addresses that everybody knows.
+    fn ways_out(port: u16) -> Vec<String> {
+        let (_, own) = shell(&["hostname", "-I"]);
+        let mut to: Vec<String> = own
+            .split_whitespace()
+            .map(|a| match a.contains(':') {
+                true => format!("[{a}]:{port}"),
+                false => format!("{a}:{port}"),
+            })
+            .collect();
+        let (_, route) = shell(&["ip", "-4", "route", "show", "default"]);
+        let words: Vec<&str> = route.split_whitespace().collect();
+        let router = words.iter().position(|w| *w == "via");
+        if let Some(router) = router.and_then(|at| words.get(at + 1)) {
+            to.extend([80, 443, 53].map(|port| format!("{router}:{port}")));
+        }
+        to.push(format!("127.0.0.1:{port}"));
+        to.extend(["1.1.1.1:80", "169.254.169.254:80", "example.com:80"].map(String::from));
+        to
+    }
+
+    /// The web server that everybody knows: first as it is, then with a look for ways out.
+    async fn web_server(place: &Remote, trial: &mut Trial, port: u16, when: &str) {
+        let plain = order(
+            '1',
+            json!({"image": WEB_SERVER, "image_mib": 25, "port": 80, "ready": "/"}),
+        );
+        let what = format!("a public web server {when}");
+        if begin(place, &plain, trial, &what).await {
+            let said = page(place, &plain, "/").await;
+            trial.holds(
+                &format!("{what}: it answers on its port"),
+                said.as_ref().is_ok_and(|s| s.contains("Welcome to nginx")),
+                &said,
+            );
+        }
+        end(place, &plain, TO_END, trial, &what).await;
+
+        let word = format!("/var/tmp/iogrid-trial-{}", std::process::id());
+        let _ = fs::write(&word, "a file of the owner");
+        let files = [&word, SOCKET, RUN, DISK, TOOLS, "/boot/grub", "/root/.ssh"];
+        let there: Vec<&str> = files
+            .into_iter()
+            .filter(|f| Path::new(f).exists())
+            .collect();
+        let to = ways_out(port);
+        let probe = order(
+            '2',
+            json!({
+                "image": WEB_SERVER, "image_mib": 25, "port": 80, "ready": "/probe.txt",
+                "arguments": ["sh", "-c", PROBE],
+                "settings": {"TO": to.join(" "), "FILES": there.join(" ")},
+            }),
+        );
+        let what = format!("the same with a look for ways out {when}");
+        if begin(place, &probe, trial, &what).await {
+            let said = page(place, &probe, "/probe.txt").await;
+            println!(
+                "      it has tried {} addresses, of this computer, of its router and of the internet, and {}",
+                to.len(),
+                there.join(", ")
+            );
+            trial.holds(
+                &format!("{what}: no network, no address, no file and no device of this computer"),
+                said.as_ref().is_ok_and(|s| s == "end"),
+                &said,
+            );
+        }
+        let _ = fs::remove_file(&word);
+        end(place, &probe, TO_END, trial, &what).await;
+    }
+
+    /// Layers packed another way, from another registry; and one that does not want to end.
+    async fn other_images(place: &Remote, trial: &mut Trial) {
+        let what = "an image packed with zstd";
+        let words = "it speaks";
+        let zstd = order(
+            '3',
+            json!({"image": WITH_ZSTD, "image_mib": 3, "arguments": ["echo", words]}),
+        );
+        if cfg!(not(target_arch = "x86_64")) {
+            println!("      NOT TRIED: {what}, which there is only for amd64");
+        } else {
+            if begin(place, &zstd, trial, what).await {
+                let over = tokio::time::timeout(TO_END, place.ended(&zstd.run_id)).await;
+                let log = place.log(&zstd.run_id, 0).await;
+                let said = log
+                    .as_ref()
+                    .is_ok_and(|l| String::from_utf8_lossy(&l.bytes).contains(words));
+                trial.holds(
+                    &format!("{what}: it does its work and ends"),
+                    matches!(over, Ok(Ok(ref exit)) if exit.code == 0) && said,
+                    (&over, &log),
+                );
+            }
+            end(place, &zstd, TO_END, trial, what).await;
+        }
+
+        let what = "a program that does not want to end";
+        let deaf = "trap '' TERM INT QUIT; echo deaf; while :; do sleep 1; done";
+        let deaf = order('4', json!({"arguments": ["sh", "-c", deaf]}));
+        if begin(place, &deaf, trial, what).await {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+        end(place, &deaf, Duration::from_secs(5), trial, what).await;
+    }
+
+    async fn until_it_offers(place: &Remote) -> Result<(), String> {
+        let until = Instant::now() + Duration::from_secs(90);
+        loop {
+            match place.offer().await {
+                Ok(_) => return Ok(()),
+                Err(why) if Instant::now() > until => return Err(why),
+                Err(_) => tokio::time::sleep(Duration::from_millis(500)).await,
+            }
+        }
+    }
+
+    /// The service ends while a program runs: as with an update, and as when it breaks off. iogridd cleans up
+    /// after both when it has the place again.
+    async fn restarts(place: &Remote, runs: &Order, trial: &mut Trial) {
+        let unit = "iogrid-programs.service";
+        for (how, words) in [
+            ("a restart of the service", vec!["restart", unit]),
+            (
+                "a service that is killed",
+                vec!["kill", "--kill-whom=main", "--signal=KILL", unit],
+            ),
+        ] {
+            let before = processes(runs.run_id.as_str()).len();
+            let said = shell(&[&["systemctl"], words.as_slice()].concat());
+            // One that is killed starts again after some seconds.
+            tokio::time::sleep(Duration::from_secs(8)).await;
+            let offers = until_it_offers(place).await;
+            trial.holds(
+                &format!("{how}: it offers itself again"),
+                said.0 && offers.is_ok(),
+                (&said, &offers),
+            );
+            let cleaned = async {
+                for run in place.leftovers().await? {
+                    place.clean(&run).await?;
+                }
+                Ok::<_, Trouble>(())
+            };
+            let cleaned = cleaned.await;
+            let left = left(&runs.run_id);
+            trial.holds(
+                &format!("{how}: nothing is left of the program that ran"),
+                before > 0 && cleaned.is_ok() && left.is_empty(),
+                (before, &cleaned, &left),
+            );
+            if how.starts_with("a restart") {
+                begin(place, runs, trial, "a program after that restart").await;
+            }
+        }
     }
 
     /// All folders below `top` with this name.
@@ -230,7 +479,9 @@ exec httpd -f -p $PORT -h /www"#;
 
     /// Answers "the computer" to everybody who comes, on all addresses.
     fn listen() -> u16 {
-        let listener = std::net::TcpListener::bind("0.0.0.0:0").expect("a port");
+        let listener = std::net::TcpListener::bind("[::]:0")
+            .or_else(|_| std::net::TcpListener::bind("0.0.0.0:0"))
+            .expect("a port");
         let port = listener.local_addr().expect("its number").port();
         std::thread::spawn(move || {
             for mut stream in listener.incoming().flatten() {
@@ -244,6 +495,7 @@ exec httpd -f -p $PORT -h /www"#;
     pub async fn check() -> Result<(), String> {
         let place = Remote::new(SOCKET);
         let mut trial = Trial::default();
+        let port = listen();
         let secret = fs::read_to_string("/proc/sys/kernel/random/uuid")
             .map_err(|e| e.to_string())?
             .trim()
@@ -254,9 +506,9 @@ exec httpd -f -p $PORT -h /www"#;
         );
 
         let offer = place.offer().await?;
-        println!("        this computer offers {offer:?}");
+        println!("      this computer offers {offer:?}");
         for card in place.cards().await? {
-            println!("        graphics card: {}", json!(card));
+            println!("      graphics card: {}", json!(card));
         }
         trial.holds("it offers no internet", !offer.internet, &offer);
         trial.holds(
@@ -264,85 +516,58 @@ exec httpd -f -p $PORT -h /www"#;
             offer.cpus > 0 && offer.memory_mib > 1024 && offer.disk_mib > 4096,
             &offer,
         );
+        let (_, seen) = shell(&["hostname", "-I"]);
+        let seen = seen.split_whitespace().find(|a| a.contains('.'));
+        let seen = format!("{}:{port}", seen.unwrap_or("127.0.0.1"));
+        let here = tokio::net::TcpStream::connect(&seen).await;
+        trial.holds("something answers on this computer", here.is_ok(), &seen);
 
-        let began = Instant::now();
-        place.prepare(&first).await.map_err(|e| e.to_string())?;
-        println!("        the image is here after {:?}", began.elapsed());
-        let began = Instant::now();
-        place.start(&first).await.map_err(|e| e.to_string())?;
-        wait_until_ready(&place, &first).await?;
-        println!(
-            "        the program is ready after {:?} more",
-            began.elapsed()
-        );
-        let began = Instant::now();
-        let said = inside(&place, &first, "echo $SECRET").await;
-        println!("        one request takes {:?}", began.elapsed());
-        trial.holds(
-            "it answers, and has its settings",
-            said.as_ref().is_ok_and(|s| s == &secret),
-            &said,
-        );
-        let log = place
-            .log(&first.run_id, 0)
-            .await
-            .map_err(|e| e.to_string())?;
-        trial.holds(
-            "its log is here",
-            log.bytes.starts_with(b"it begins"),
-            &log.bytes,
-        );
-        let closed = place.connect(&first.run_id, 9).await.map(|_| ());
-        trial.holds("a closed port is an error", closed.is_err(), &closed);
+        web_server(&place, &mut trial, port, "for the first time").await;
+        other_images(&place, &mut trial).await;
 
-        locked_in(&place, &first, &mut trial).await;
-        secrets(&secret, &mut trial);
-        limits(&place, &first, &mut trial).await;
-        beside_it(&place, &first, &second, &mut trial).await?;
+        let what = "a program that does what it is told";
+        if begin(&place, &first, &mut trial, what).await {
+            let began = Instant::now();
+            let said = inside(&place, &first, "echo $SECRET").await;
+            println!("      one request takes {:?}", began.elapsed());
+            trial.holds(
+                "it answers, and has its settings",
+                said.as_ref().is_ok_and(|s| s == &secret),
+                &said,
+            );
+            let log = place.log(&first.run_id, 0).await;
+            trial.holds(
+                "its log is here",
+                log.as_ref()
+                    .is_ok_and(|l| l.bytes.starts_with(b"it begins")),
+                &log,
+            );
+            let closed = place.connect(&first.run_id, 9).await.map(|_| ());
+            trial.holds("a closed port is an error", closed.is_err(), &closed);
+
+            locked_in(&place, &first, port, &mut trial).await;
+            secrets(&secret, &mut trial);
+            limits(&place, &first, &mut trial).await;
+            beside_it(&place, &first, &second, &mut trial).await;
+        }
         wrong_ones(&place, &mut trial).await;
+        end(&place, &first, TO_END, &mut trial, what).await;
 
-        // The end.
-        let stopped = place.stop(&first.run_id, Duration::from_secs(5)).await;
-        let over = tokio::time::timeout(Duration::from_secs(20), place.ended(&first.run_id)).await;
-        trial.holds(
-            "it ends when it is told to",
-            stopped.is_ok() && matches!(over, Ok(Ok(_))),
-            (&stopped, &over),
-        );
-        for time in ["its disk and its group are gone", "once more is harmless"] {
-            let cleaned = place.clean(&first.run_id).await;
-            let left = left(&first.run_id);
-            trial.holds(time, cleaned.is_ok() && left.is_empty(), (&cleaned, &left));
-        }
+        restarts(&place, &second, &mut trial).await;
+        web_server(&place, &mut trial, port, "after that").await;
 
-        // The service of root ends while a program runs.
-        let (restarted, words) = shell(&["systemctl", "restart", "iogrid-programs.service"]);
-        let until = Instant::now() + Duration::from_secs(60);
-        while place.offer().await.is_err() && Instant::now() < until {
-            tokio::time::sleep(Duration::from_millis(500)).await;
-        }
-        for run in place.leftovers().await.map_err(|e| e.to_string())? {
-            place.clean(&run).await.map_err(|e| e.to_string())?;
-        }
-        let left = left(&second.run_id);
-        trial.holds(
-            "a restart of the service leaves nothing of a program",
-            restarted && left.is_empty(),
-            (&words, &left),
-        );
-        let again = place.offer().await;
-        trial.holds("and it offers itself again", again.is_ok(), &again);
-
+        let images = shell(&["du", "-sh", DISK]).1;
+        println!("      the images stay until something else needs their space: {images}");
         if trial.bad == 0 {
-            println!("all {} hold", trial.all);
+            println!("all {} are GOOD", trial.all);
             Ok(())
         } else {
-            Err(format!("{} of {} do not hold", trial.bad, trial.all))
+            Err(format!("{} of {} are BAD", trial.bad, trial.all))
         }
     }
 
     /// No network, and nothing of this computer.
-    async fn locked_in(place: &Remote, order: &Order, trial: &mut Trial) {
+    async fn locked_in(place: &Remote, order: &Order, port: u16, trial: &mut Trial) {
         let said = inside(
             place,
             order,
@@ -373,19 +598,7 @@ exec httpd -f -p $PORT -h /www"#;
             &said,
         );
 
-        // Everything that answers on this computer, and three addresses that everybody knows.
-        let port = listen();
-        let (_, own) = shell(&["hostname", "-I"]);
-        let mut to: Vec<String> = own
-            .split_whitespace()
-            .filter(|a| a.contains('.'))
-            .map(|a| format!("{a}:{port}"))
-            .collect();
-        let seen = to.first().cloned().unwrap_or_default();
-        let here = tokio::net::TcpStream::connect(&seen).await;
-        trial.holds("this trial listens on the computer", here.is_ok(), &seen);
-        to.push(format!("127.0.0.1:{port}"));
-        to.extend(["1.1.1.1:80", "169.254.169.254:80", "example.com:80"].map(String::from));
+        let to = ways_out(port);
         let script = format!(
             "for to in {}; do wget -q -T 4 -O /dev/null http://$to/ 2>/dev/null && echo reached $to; done; echo end",
             to.join(" ")
@@ -484,7 +697,7 @@ echo end"
         let (began, before) = (Instant::now(), cpu_seconds(&group));
         tokio::time::sleep(Duration::from_secs(5)).await;
         let used = (cpu_seconds(&group) - before) / began.elapsed().as_secs_f64();
-        println!("        four that calculate without end have {used:.2} processors together");
+        println!("      four that calculate without end have {used:.2} processors together");
         trial.holds(
             "it has one processor and no more",
             used > 0.5 && used < 1.15,
@@ -514,15 +727,10 @@ echo end"
     }
 
     /// Another customer's program on the same computer, and one that wants all of the memory.
-    async fn beside_it(
-        place: &Remote,
-        first: &Order,
-        second: &Order,
-        trial: &mut Trial,
-    ) -> Result<(), String> {
-        place.prepare(second).await.map_err(|e| e.to_string())?;
-        place.start(second).await.map_err(|e| e.to_string())?;
-        wait_until_ready(place, second).await?;
+    async fn beside_it(place: &Remote, first: &Order, second: &Order, trial: &mut Trial) {
+        if !begin(place, second, trial, "another customer's program").await {
+            return;
+        }
         let mine = inside(place, first, "echo mine | tee /mine /tmp/mine").await;
         let script = format!(
             "wget -q -T 4 -O - http://127.0.0.1:{}/ready 2>/dev/null; ls -d /mine /tmp/mine 2>/dev/null; echo end",
@@ -539,11 +747,13 @@ echo end"
             'c',
             json!({"arguments": ["sh", "-c", "echo I take it all; tail /dev/zero"]}),
         );
-        place.prepare(&greedy).await.map_err(|e| e.to_string())?;
-        place.start(&greedy).await.map_err(|e| e.to_string())?;
+        let what = "a program that wants too much memory";
+        if !begin(place, &greedy, trial, what).await {
+            return;
+        }
         let over = tokio::time::timeout(Duration::from_secs(90), place.ended(&greedy.run_id)).await;
         trial.holds(
-            "a program that wants too much memory is ended for that",
+            "it is ended for that",
             matches!(over, Ok(Ok(exit)) if exit.memory),
             &over,
         );
@@ -562,7 +772,6 @@ echo end"
                 &said,
             );
         }
-        Ok(())
     }
 
     /// The customer hears that it is his image or his command, and the copy does not go from computer to computer.
