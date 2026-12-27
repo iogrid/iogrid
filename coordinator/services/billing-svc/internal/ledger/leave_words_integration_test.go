@@ -18,17 +18,17 @@ func TestEveryColumnWithWordsIsThoughtAbout(t *testing.T) {
 			payout_methods.user_id payout_wallet_ask.owner_user_id wallet_connect.id wallet_connect.owner_user_id
 		`,
 		"stays: the id of a person in a row that the law of money wants. identity-svc has emptied the account, so the id leads to nobody": `
-			earning.ordered_by earning.owner_user_id earning_choice.owner_user_id offramp_request.user_id owner_payout.owner_user_id
+			ai_hold.ordered_by ai_hold.owner_user_id earning.ordered_by earning.owner_user_id earning_choice.owner_user_id offramp_request.user_id owner_payout.owner_user_id
 			owner_payout_stop.owner_user_id payout.user_id payout_account.user_id payout_wallet.owner_user_id payout_wallet_of.owner_user_id
 			solana_payout.user_id tax_report.user_id
 		`,
 		"stays: the number of a workspace, which has no name any more": `
-			api_key.workspace_id credit_account.workspace_id credit_entry.workspace_id credit_hold.workspace_id credit_money.workspace_id earning.workspace_id
+			ai_hold.workspace_id api_key.workspace_id credit_account.workspace_id credit_entry.workspace_id credit_hold.workspace_id credit_money.workspace_id earning.workspace_id
 			earning_credit.workspace_id invoice.workspace_id phone_day.workspace_id ping_money.workspace_id subscription.workspace_id topup.workspace_id
 			usage_aggregate_daily.workspace_id usage_event.workspace_id wallet_send.workspace_id
 		`,
 		"stays: the number of a row, of an order or of a computer, and no person": `
-			api_key.id credit_hold.provider_id earning.provider_id earning_credit.payout_id grid_build_settlement.attempt_id grid_build_settlement.build_id
+			ai_hold.provider_id ai_hold.run_id api_key.id credit_hold.provider_id earning.provider_id earning_credit.payout_id grid_build_settlement.attempt_id grid_build_settlement.build_id
 			grid_build_settlement.id grid_build_settlement.provider_id grid_devnet_faucet_log.id grid_payout_attempt.id grid_payout_attempt_row.attempt_id
 			grid_payout_attempt_row.row_id grid_settlement.id grid_settlement.provider_id grid_settlement.session_id invoice.id offramp_request.id
 			owner_payout.id owner_payout_item.payout_id payout.id payout.payout_account_id payout_account.id payout_attempt.payout_id ping_money.topup_id
@@ -67,12 +67,16 @@ func TestEveryColumnWithWordsIsThoughtAbout(t *testing.T) {
 			payout_wallet_undone.why ping_money.done_by ping_money.done_why
 		`,
 		"stays: a word of ours, out of a list, or the number of an order": `
-			credit_account.currency credit_entry.kind credit_entry.reference credit_hold.api_key credit_hold.build_id credit_hold.phone_id credit_hold.reason
+			ai_hold.api_key ai_hold.build_id credit_account.currency credit_entry.kind credit_entry.reference credit_hold.api_key credit_hold.build_id
+			credit_hold.kind credit_hold.phone_id credit_hold.reason
 			credit_money.state earning.build_id earning.network earning_choice.goes_to grid_build_settlement.last_error grid_payout_attempt.status
 			grid_payout_attempt_row.ledger grid_settlement.last_error owner_payout.network owner_payout.return_reason owner_payout_item.build_id payout_look.who
 			phone_day.phone_id ping_money.kind ping_money.payer_check ping_money.state ping_money.why price.currency price.item solana_burn.error_message
 			solana_burn.status solana_payout.error_message solana_payout.status usage_aggregate_daily.currency usage_aggregate_daily.workload_type
 			usage_event.currency usage_event.workload_type
+		`,
+		"goes: closeAI deletes the calls of a hold 30 days after its end. Nothing is there of what was asked or answered": `
+			ai_call.build_id ai_call.call_id
 		`,
 		"stays: how this service is set up": `
 			ping_shop.address ping_shop.wallet solana_reader.mint solana_reader.rpc_fingerprint solana_reader.rpc_host

@@ -20,8 +20,9 @@ import (
 type Closer interface {
 	CloseWorkspace(ctx context.Context, workspace string) error
 	// EndPerson cancels what a person has ordered and what is not over yet, in whatever workspace:
-	// that of somebody else would pay for it. Builds are not here: build-gateway has ordered them
-	// for the person, and ends them itself.
+	// that of somebody else would pay for it. Builds and programs are not here: build-gateway has
+	// ordered them for the person, and ends them itself. A program that only the queue has ended would
+	// get another computer.
 	EndPerson(ctx context.Context, person string) error
 }
 
@@ -35,7 +36,9 @@ var stays = map[string][]string{
 	"gpu_spec":           {"Timeout", "MinVRAMMiB", "AllowedVendors"},
 	"ios_build_spec":     {"TartImage", "CPU", "MemoryMiB", "BootTimeoutSecs"},
 	"android_build_spec": {"Image", "CPU", "MemoryMiB", "TimeoutSecs", "AnyOwner", "Demo", "Upload"},
-	"result":             {"TerminalStatus", "ExitCode", "BytesIn", "BytesOut", "Currency", "CostMicros", "CompletedAt", "Abandoned"},
+	// ProgramID leads to nothing any more. With HandedBack it says which computers do not finish what they take.
+	"program_spec": {"ProgramID", "Copy", "Copies", "Processor", "CPUs", "MemoryMiB", "CardMemoryMiB", "EndsAfterSecs", "Port", "Internet", "Checked", "Country", "ImageMiB"},
+	"result":       {"TerminalStatus", "ExitCode", "BytesIn", "BytesOut", "Currency", "CostMicros", "CompletedAt", "Abandoned", "Retry", "HandedBack"},
 }
 
 var stillLive = []string{string(StatusQueued), string(StatusDispatched), string(StatusRunning)}
@@ -62,7 +65,8 @@ func (m *memStore) CloseWorkspace(ctx context.Context, workspace string) error {
 		}
 		w.Labels = nil
 		if err := errors.Join(reduce(&w.Bandwidth, "bandwidth_spec"), reduce(&w.Docker, "docker_spec"), reduce(&w.GPU, "gpu_spec"),
-			reduce(&w.IOSBuild, "ios_build_spec"), reduce(&w.AndroidBuild, "android_build_spec"), reduce(&w.Result, "result")); err != nil {
+			reduce(&w.IOSBuild, "ios_build_spec"), reduce(&w.AndroidBuild, "android_build_spec"), reduce(&w.Program, "program_spec"),
+			reduce(&w.Result, "result")); err != nil {
 			return err
 		}
 		for _, a := range m.assignments {
@@ -119,7 +123,7 @@ func reduce[T any](v **T, column string) error {
 // --- PostgreSQL --------------------------------------------------------------
 
 func (p *pgStore) EndPerson(ctx context.Context, person string) error {
-	return p.cancelThese(ctx, `submitted_by_user_id = $2 AND type NOT IN ('`+TypeIOSBuild+`', '`+TypeAndroidBuild+`')`, person)
+	return p.cancelThese(ctx, `submitted_by_user_id = $2 AND type NOT IN ('`+TypeIOSBuild+`', '`+TypeAndroidBuild+`', '`+TypeProgram+`')`, person)
 }
 
 // cancelThese cancels the live orders that where names, with $2 for of.

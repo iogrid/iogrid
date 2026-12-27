@@ -11,22 +11,24 @@ import (
 // in no balance yet. Until all but the last two are 0 the account cannot be deleted; those two the
 // owner can give up.
 type Open struct {
-	Orders  int // builds and phones that run now
+	Orders  int // builds, phones and programs that run now
 	TopUps  int // payments that may still bring something
 	Payouts int // approved, and not at their end
 	Balance int64
 	Earned  int64
 }
 
-// OpenOf looks at all of it at one moment.
+// OpenOf looks at all of it at one moment. The hold of calls for AI is no order: nobody can end it, it
+// does that itself ten minutes after the last call, also when the account is gone, and pays the owner of the
+// computer (closeAI).
 func (l *Ledger) OpenOf(ctx context.Context, owner uuid.UUID, workspaces []uuid.UUID) (o Open, err error) {
 	err = l.pool.QueryRow(ctx, `
-		SELECT (SELECT count(*) FROM credit_hold WHERE workspace_id = ANY($2) AND closed_at IS NULL),
+		SELECT (SELECT count(*) FROM credit_hold WHERE workspace_id = ANY($2) AND closed_at IS NULL AND kind <> $4),
 		       (SELECT count(*) FROM topup t WHERE t.workspace_id = ANY($2) AND (`+unfinished+` OR t.payment_id = '' AND t.asked_at > now() - interval '16 minutes')),
 		       (SELECT count(*) FROM owner_payout WHERE owner_user_id = $1 AND paid_at IS NULL AND returned_at IS NULL),
 		       (SELECT coalesce(sum(available + reserved), 0)::bigint FROM credit_account WHERE workspace_id = ANY($2)),
 		       (SELECT coalesce(sum(amount), 0)::bigint FROM earning_now WHERE owner_user_id = $1 AND state = ANY($3))`,
-		owner, workspaces, []string{Held, Waiting, Payable}).Scan(&o.Orders, &o.TopUps, &o.Payouts, &o.Balance, &o.Earned)
+		owner, workspaces, []string{Held, Waiting, Payable}, aiKind).Scan(&o.Orders, &o.TopUps, &o.Payouts, &o.Balance, &o.Earned)
 	return o, err
 }
 

@@ -3,14 +3,15 @@ package store
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	"github.com/jackc/pgx/v5"
 )
 
 // Leaver is what both stores can do for an owner who has deleted the account: every computer is
 // given back as if they had pressed it, no code of theirs pairs one any more, and what would say
-// who and where they were goes: names, addresses, places, hours. It returns every computer they
-// ever had. What a computer did and earned stays under its number. It can be repeated.
+// who and where they were goes: names, addresses, places, hours, and what each computer has said
+// about itself for AI. It returns every computer they ever had. What a computer did and earned stays under its number. It can be repeated.
 type Leaver interface {
 	EndOwner(ctx context.Context, owner string) (machines []string, err error)
 }
@@ -36,6 +37,8 @@ func (m *memStore) EndOwner(ctx context.Context, owner string) ([]string, error)
 		m.mu.Lock()
 		m.providers[id].DisplayName, m.providers[id].NetworkInfo = "", NetworkInfo{}
 		delete(m.configs, id)
+		delete(m.listeners, id)
+		m.ai = slices.DeleteFunc(m.ai, func(c AIComputer) bool { return c.ProviderID == id })
 		m.mu.Unlock()
 	}
 	return machines, nil
@@ -77,10 +80,14 @@ func (p *pgStore) EndOwner(ctx context.Context, owner string) ([]string, error) 
 			 WHERE owner_user_id = $1 AND removed_at IS NOT NULL`, id); err != nil {
 			return err
 		}
-		_, err := tx.Exec(ctx, `
-			DELETE FROM scheduling_configs
-			 WHERE provider_id IN (SELECT id FROM providers WHERE owner_user_id = $1 AND removed_at IS NOT NULL)`, id)
-		return err
+		for _, table := range []string{"scheduling_configs", "ai_computers", "ai_listeners"} {
+			if _, err := tx.Exec(ctx, `
+				DELETE FROM `+table+`
+				 WHERE provider_id IN (SELECT id FROM providers WHERE owner_user_id = $1 AND removed_at IS NOT NULL)`, id); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 	if err != nil {
 		return nil, fmt.Errorf("forget where an owner was: %w", err)

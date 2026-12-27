@@ -359,7 +359,7 @@ func (d *D) Poll(ctx context.Context, m store.Mac) (active []string, handovers [
 			slog.String("provider_id", m.ProviderID), slog.String("error", trustErr.Error()))
 	}
 	if t.Removed {
-		return nil, nil, d.release(ctx, m.ProviderID, "the owner of the %s has taken it out of ioGrid")
+		return nil, nil, d.takenOut(ctx, m.ProviderID)
 	}
 	if t.Cut {
 		return nil, nil, d.release(ctx, m.ProviderID, "the %s had to get an urgent new version of ioGrid's program")

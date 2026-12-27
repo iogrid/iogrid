@@ -69,7 +69,10 @@ var (
 	leftGPU       = &GPUSpec{Timeout: 7, MinVRAMMiB: 7, AllowedVendors: []string{theirs}}
 	leftIOS       = &IOSBuildSpec{TartImage: theirs, CPU: 7, MemoryMiB: 7, BootTimeoutSecs: 7}
 	leftAndroid   = &AndroidBuildSpec{Image: theirs, CPU: 7, MemoryMiB: 7, TimeoutSecs: 7, AnyOwner: true, Demo: true, Upload: true}
-	leftResult    = &Result{TerminalStatus: theirs, ExitCode: 7, BytesIn: 7, BytesOut: 7, Currency: theirs, CostMicros: 7, CompletedAt: then, Abandoned: true}
+	leftProgram   = &ProgramSpec{ProgramID: theirs, Copy: 7, Copies: 7, Processor: theirs, CPUs: 7, MemoryMiB: 7, CardMemoryMiB: 7, EndsAfterSecs: 7, Port: 7,
+		Internet: true, Checked: true, Country: theirs, ImageMiB: 7}
+	leftResult = &Result{TerminalStatus: theirs, ExitCode: 7, BytesIn: 7, BytesOut: 7, Currency: theirs, CostMicros: 7, CompletedAt: then, Abandoned: true,
+		Retry: true, HandedBack: true}
 )
 
 // left is what w has when nothing in it names its customer any more, but for its result.
@@ -77,7 +80,7 @@ func left(w *Workload) *Workload {
 	return &Workload{
 		ID: w.ID, WorkspaceID: w.WorkspaceID, SubmittedByUserID: w.SubmittedByUserID, Type: w.Type, Priority: w.Priority, Status: w.Status,
 		SubmittedAt: w.SubmittedAt, StartedAt: w.StartedAt, FinishedAt: w.FinishedAt,
-		Bandwidth: leftBandwidth, Docker: leftDocker, GPU: leftGPU, IOSBuild: leftIOS, AndroidBuild: leftAndroid,
+		Bandwidth: leftBandwidth, Docker: leftDocker, GPU: leftGPU, IOSBuild: leftIOS, AndroidBuild: leftAndroid, Program: leftProgram,
 	}
 }
 
@@ -149,6 +152,7 @@ func testCloseWorkspace(t *testing.T, store Store) {
 		s.put(full(mine, TypeGPU, StatusRunning)),
 		s.put(full(mine, TypeIOSBuild, StatusQueued)),
 		s.put(full(mine, TypeAndroidBuild, StatusRunning)),
+		s.put(full(mine, TypeProgram, StatusQueued)),
 	}
 	other := []*Workload{
 		s.put(full(others, TypeDocker, StatusRunning)), s.put(full(others, TypeIOSBuild, StatusQueued)), s.put(full(others, TypeBandwidth, StatusSucceeded)),
@@ -203,7 +207,7 @@ func testEndPerson(t *testing.T, store Store) {
 		return s.put(w)
 	}
 	live := []*Workload{hers(TypeDocker, StatusRunning), hers(TypeGPU, StatusQueued), hers(TypeBandwidth, StatusDispatched)}
-	stays := []*Workload{hers(TypeDocker, StatusSucceeded), hers(TypeIOSBuild, StatusRunning), hers(TypeAndroidBuild, StatusQueued),
+	stays := []*Workload{hers(TypeDocker, StatusSucceeded), hers(TypeIOSBuild, StatusRunning), hers(TypeAndroidBuild, StatusQueued), hers(TypeProgram, StatusRunning),
 		s.put(full(live[0].WorkspaceID, TypeDocker, StatusRunning))}
 	for range 2 {
 		if err := store.(Closer).EndPerson(t.Context(), she); err != nil {
@@ -237,5 +241,33 @@ func TestCloseWorkspace_LeavesWhatACallerHolds(t *testing.T) {
 	}
 	if held.Docker.Image != theirs || held.Result.Note != theirs {
 		t.Errorf("the caller now reads %+v, %+v", held.Docker, held.Result)
+	}
+}
+
+// Of a computer that is taken out nobody can read where it was, or when it was there. Of another one nothing goes.
+func testForgetPlace(t *testing.T, s Store) {
+	ctx, now := t.Context(), time.Now().UTC().Truncate(time.Microsecond)
+	for _, id := range []string{"out", "stays"} {
+		if err := s.SaveMac(ctx, &Mac{ProviderID: id, Protocol: 2, Platforms: []string{PlatformProgram}, OwnerUserID: "me", OffDone: -1, Country: "DE", Address: "a home",
+			Program: Offer{Processor: "arm64"}, LastPollAt: now}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for range 2 {
+		if err := s.ForgetPlace(ctx, "out"); err != nil {
+			t.Fatal(err)
+		}
+		if m, err := s.Mac(ctx, "out"); err != nil || m.Address != "" || m.Country != "" || m.Program.Processor != "arm64" {
+			t.Errorf("%+v, %v", m, err)
+		}
+		if m, err := s.Mac(ctx, "stays"); err != nil || m.Address != "a home" || m.Country != "DE" {
+			t.Errorf("another one: %+v, %v", m, err)
+		}
+		if hours, err := s.HoursThere(ctx, []string{"out", "stays"}, now.Add(-2*time.Hour)); err != nil || hours["out"] != 0 || hours["stays"] != 1 {
+			t.Errorf("the hours are %v, %v", hours, err)
+		}
+	}
+	if err := s.ForgetPlace(ctx, "nobody knows it"); err != nil {
+		t.Error(err)
 	}
 }

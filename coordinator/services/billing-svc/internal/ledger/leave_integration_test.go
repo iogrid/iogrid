@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	"github.com/iogrid/iogrid/coordinator/shared/programprice"
 )
 
 func (l *Ledger) stillHas(t *testing.T, owner uuid.UUID, want Open, workspaces ...uuid.UUID) {
@@ -56,6 +58,35 @@ func TestWhatAnAccountStillHas(t *testing.T) {
 	l.stillHas(t, owner, Open{Payouts: 1})
 	l.pay(t, l.one(t, owner))
 	l.stillHas(t, owner, Open{})
+}
+
+// A program stands in the way until it is stopped. Calls for AI do not: nobody could end their hold. It
+// ends by itself after the account, its rest is given back, and the owner of the computer is paid.
+func TestProgramsAndCallsForAIOfAnAccount(t *testing.T) {
+	l := fresh(t, wide)
+	owner, ws := uuid.New(), l.funded(t, 2) // 1 GRID
+	c := aCall(ws, 30)
+	c.OrderedBy = &owner
+	l.begins(t, c)
+	l.stillHas(t, owner, Open{Balance: Grid}, ws)
+	o := l.program(ws, 10, programprice.Size{CPUs: 1, MemoryMiB: 2048})
+	if _, err := l.Reserve(t.Context(), o); err != nil {
+		t.Fatal(err)
+	}
+	l.stillHas(t, owner, Open{Orders: 1, Balance: Grid}, ws)
+	if _, err := l.Close(t.Context(), o.BuildID, ws, nil); err != nil {
+		t.Fatal(err)
+	}
+	l.stillHas(t, owner, Open{Balance: Grid}, ws)
+
+	if err := l.CloseOwner(t.Context(), owner); err != nil {
+		t.Fatal(err)
+	}
+	l.ends(t, c, 7, 7) // the call was on its way
+	l.ages(t, 11*time.Minute)
+	l.leaves(t, ws, Grid-7*unit, 0)
+	his := Sum{Builds: 1, Amount: 7 * unit / 100 * 85}
+	l.shows(t, c.Owner, his, map[string]Sum{Payable: his})
 }
 
 // After the end nothing is paid to them any more, and what is no record of money is gone.

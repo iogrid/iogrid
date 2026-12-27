@@ -34,6 +34,12 @@ func leaver(t *testing.T, s Store) (owner, code string, machines []*Provider) {
 		if _, err := s.UpdateSchedulingConfig(ctx, &SchedulingConfig{ProviderID: p.ID, DestinationBlocklist: []string{"zoe.example"}, UpdatedByUserID: owner}); err != nil {
 			t.Fatal(err)
 		}
+		if err := s.AISays(ctx, p.ID, AIReport{Version: "1.0", Chip: "a chip", Models: []string{"piper"}, Missing: []string{"zoe has no room for more"}}); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.SetAIListeners(ctx, p.ID, []string{"piper"}); err != nil {
+			t.Fatal(err)
+		}
 		machines = append(machines, p)
 	}
 	if err := s.RemoveProvider(ctx, owner, machines[1].ID); err != nil {
@@ -59,6 +65,9 @@ func testEndOwner(t *testing.T, s Store) {
 			if err != nil || !p.Removed() || p.DisplayName != "" || p.NetworkInfo != (NetworkInfo{}) || p.OwnerUserID != owner {
 				t.Errorf("%s: %+v, %v", when, p, err)
 			}
+			if models, err := s.AIListeners(ctx, id); err != nil || len(models) != 0 {
+				t.Errorf("%s: a computer that is given back shall have %q, %v", when, models, err)
+			}
 		}
 		if err := s.Pair(ctx, code, &Provider{DisplayName: "late", PublicKey: []byte("late")}); err == nil {
 			t.Errorf("%s: an old code still pairs a computer", when)
@@ -66,6 +75,12 @@ func testEndOwner(t *testing.T, s Store) {
 	}
 	if p, err := s.GetProvider(ctx, theirs[0].ID); err != nil || p.Removed() || p.DisplayName != "zoe's one" || p.NetworkInfo.PublicIP == "" {
 		t.Errorf("somebody else's: %+v, %v", p, err)
+	}
+	if said, err := s.AIComputers(ctx); err != nil || !slices.ContainsFunc(said, func(c AIComputer) bool { return c.ProviderID == theirs[0].ID }) {
+		t.Errorf("what somebody else's computer has said: %+v, %v", said, err)
+	}
+	if models, err := s.AIListeners(ctx, theirs[0].ID); err != nil || !slices.Equal(models, []string{"piper"}) {
+		t.Errorf("what somebody else's computer shall have: %q, %v", models, err)
 	}
 	if err := s.Pair(ctx, theirCode, &Provider{DisplayName: "new", PublicKey: []byte("new")}); err != nil {
 		t.Errorf("somebody else's code: %v", err)
