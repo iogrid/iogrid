@@ -307,7 +307,11 @@ func (p *Postgres) ConfirmWorkingCandidate(ctx context.Context, sessionID uuid.U
 
 // CleanupExpiredCandidates implements Store.
 func (p *Postgres) CleanupExpiredCandidates(ctx context.Context) error {
-	_, err := p.pool.Exec(ctx, `DELETE FROM ice_candidates WHERE expires_at < NOW()`)
+	// The hour is the one that SelectTopProvidersInRegion looks back.
+	_, err := p.pool.Exec(ctx, `
+		DELETE FROM ice_candidates
+		 WHERE expires_at < NOW()
+		   AND discovered_at < NOW() - INTERVAL '1 hour'`)
 	return err
 }
 

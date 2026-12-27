@@ -355,6 +355,8 @@ type Job struct {
 	// was done.
 	Purging  bool       `json:"-"`
 	PurgedAt *time.Time `json:"-"`
+	// OwnerGone: the account of its customer was deleted, see CloseWorkspace.
+	OwnerGone bool `json:"-"`
 }
 
 // Returns reports whether anything may come back.

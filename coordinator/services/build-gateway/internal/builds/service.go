@@ -84,7 +84,15 @@ type Store interface {
 	ListOpen(ctx context.Context) ([]*Build, error)
 	// ListExpired returns up to limit builds that ended before the given time and
 	// have no PurgedAt, unless they still hold credit. They have no EnvVars.
+	// Of a workspace that was closed they are due as soon as they have ended.
 	ListExpired(ctx context.Context, before time.Time, limit int) ([]*Build, error)
+	// Close marks the workspace for good and deletes the keys of its orders. After it Create
+	// returns ErrWorkspaceClosed for it, whatever the order.
+	Close(ctx context.Context, workspaceID string) error
+	Closed(ctx context.Context, workspaceID string) (bool, error)
+	// ListUnclosed returns up to limit builds of the workspace that CloseWorkspace has not
+	// marked yet. They have no EnvVars.
+	ListUnclosed(ctx context.Context, workspaceID string, limit int) ([]*Build, error)
 	// Secrets returns the SealedSecrets that Create got, nil if there are none (any
 	// more). Update deletes them in the step in which a build becomes terminal.
 	Secrets(ctx context.Context, id string) ([]byte, error)
@@ -205,6 +213,7 @@ type Service struct {
 	leases      leases
 	notAnew     func(ctx context.Context, id string) (bool, error)
 	phones      Phones
+	ends        []func(ctx context.Context, workspaceID string) error // see EndsWith
 }
 
 // NotAnew is for builds that cannot begin a second time: no Mac gets one for which this says yes. It has to be
@@ -851,6 +860,9 @@ func (s *Service) applyStatus(ctx context.Context, id string, u statusUpdate) (*
 		}
 		if next.Terminal() {
 			gone = curr.end(u)
+			if curr.OwnerGone {
+				curr.forget()
+			}
 		}
 		if next.Terminal() {
 			// The outbox: it is stored together with the status, so no end is without it.

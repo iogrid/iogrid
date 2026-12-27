@@ -1,0 +1,95 @@
+package builds
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/workloadclient"
+)
+
+// ErrWorkspaceClosed: the owner of the workspace has deleted the account. Nothing begins there.
+var ErrWorkspaceClosed = errors.New("this workspace is closed, its owner has deleted the account")
+
+const (
+	// closeAtOnce is how many builds CloseWorkspace reads in one go.
+	closeAtOnce = 100
+	accountGone = "the account was deleted"
+)
+
+// Closed says whether the workspace is closed. Every request with an API key asks it, because
+// this service gets its keys from its configuration: they outlive the account.
+func (s *Service) Closed(ctx context.Context, workspaceID string) (bool, error) {
+	return s.store.Closed(ctx, workspaceID)
+}
+
+// EndsWith adds something that ends with a workspace beside its builds: its phones, the links that
+// show its apps. It has to be called before the first request. end may be called again after an
+// error, and for a workspace that has nothing.
+func (s *Service) EndsWith(end func(ctx context.Context, workspaceID string) error) {
+	s.ends = append(s.ends, end)
+}
+
+// CloseWorkspace ends what runs for a workspace whose owner deletes the account, and lets go of
+// everything of its builds that people made: Purge deletes their files and logs in its next round, or,
+// of a build that still runs, in the first one after its end. What the build cost stays.
+//
+// From its first step on no build and no link begins in the workspace, so that what is ended after
+// it stays ended. That cannot be taken back.
+//
+// withdraw takes the apps of a build back from the phones that it was sent to. Each build is
+// marked last, so whoever calls again after an error goes on where it stopped, and a call for a
+// workspace that is closed changes nothing.
+func (s *Service) CloseWorkspace(ctx context.Context, workspaceID string, withdraw func(ctx context.Context, buildID string) error) error {
+	if err := s.store.Close(ctx, workspaceID); err != nil {
+		return err
+	}
+	// Before the builds: a link that ends lets go of the results of its build.
+	for _, end := range s.ends {
+		if err := end(ctx, workspaceID); err != nil {
+			return err
+		}
+	}
+	for {
+		open, err := s.store.ListUnclosed(ctx, workspaceID, closeAtOnce)
+		if err != nil {
+			return err
+		}
+		if len(open) == 0 {
+			return nil
+		}
+		for _, b := range open {
+			if err := s.closeBuild(ctx, b, withdraw); err != nil {
+				return fmt.Errorf("close build %s: %w", b.ID, err)
+			}
+		}
+	}
+}
+
+func (s *Service) closeBuild(ctx context.Context, b *Build, withdraw func(ctx context.Context, buildID string) error) error {
+	if _, err := s.Cancel(ctx, b.WorkspaceID, b.ID, accountGone); err != nil && !errors.Is(err, workloadclient.ErrAlreadyTerminal) {
+		return err
+	}
+	if withdraw != nil {
+		if err := withdraw(ctx, b.ID); err != nil {
+			return err
+		}
+	}
+	_, err := s.store.Update(ctx, b.ID, func(curr *Build) error {
+		curr.OwnerGone, curr.KeepUntil = true, nil
+		if curr.Status.Terminal() {
+			curr.forget()
+		}
+		return nil
+	})
+	return err
+}
+
+// forget empties what the customer wrote into an order that has ended. The numbers of the build,
+// its times, its machine and its payment stay.
+func (b *Build) forget() {
+	b.GitURL, b.GitRef, b.BuildCommand, b.SigningTeamID = "", "", "", ""
+	b.EnvVars, b.Webhook, b.ArtifactPaths, b.ArtifactPathsOnFailure = nil, nil, []string{}, nil
+	b.Statement = nil // it names the repository and the files
+	b.StatusNote, b.ResultsNote = "", accountGone
+}

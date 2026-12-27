@@ -21,6 +21,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -64,6 +65,8 @@ type phones struct {
 	mu      sync.Mutex
 	trusted map[string]time.Time // since when, by the Mac
 	away    error                // of who knows that
+	ended   []string             // the workspaces whose demos end
+	demos   error                // of who ends them
 }
 
 func (p *phones) now() time.Time               { return time.Now().Add(time.Duration(p.ahead.Load())) }
@@ -75,6 +78,13 @@ func (p *phones) trustedSince(_ context.Context, id string) (time.Time, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return p.trusted[id], p.away
+}
+
+func (p *phones) endDemos(_ context.Context, workspace string) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.ended = append(p.ended, workspace)
+	return p.demos
 }
 
 func newPhones(t *testing.T, limits install.Limits, logger *slog.Logger) *phones {
@@ -111,6 +121,7 @@ func newPhones(t *testing.T, limits install.Limits, logger *slog.Logger) *phones
 		t.Fatal(err)
 	}
 	p.builds = builds.NewService(builds.Options{Store: st, Dispatcher: workloadclient.NewInMemory(nil), Storage: p.files, Credit: credittest.New(), Logger: logger, Android: true})
+	p.builds.EndsWith(p.endDemos)
 	v := auth.NewStaticValidator()
 	v.Add("key-of-ada", auth.Identity{WorkspaceID: "ada", Plan: "free"})
 	v.Add("key-of-bob", auth.Identity{WorkspaceID: "bob", Plan: "free"})
@@ -541,6 +552,7 @@ func TestNoSecretInARecord(t *testing.T) {
 	defer otel.SetTracerProvider(before)
 
 	p := newPhones(t, install.Limits{}, logger)
+	p.builds.EndsWith(p.endDemos)
 	v := auth.NewStaticValidator()
 	const apiKey = "the-secret-api-key-of-ada"
 	v.Add(apiKey, auth.Identity{WorkspaceID: "ada", Plan: "free"})
@@ -868,6 +880,63 @@ func TestInstalls_SignedIn(t *testing.T) {
 }
 
 // --- the file -------------------------------------------------------------------
+
+// The owner of the workspace deletes his account.
+func TestCloseWorkspace(t *testing.T) {
+	p := newPhones(t, install.Limits{}, nil)
+	const door = "/internal/v1/workspaces/ada"
+	build, others := p.build("key-of-ada", demoApp("org.example.demo", "1.0")), p.build("key-of-bob", demoApp("org.example.bob", "1.0"))
+	in, bob := p.redeem(p.link("key-of-ada", build)), p.redeem(p.link("key-of-bob", others))
+	unused := p.link("key-of-ada", build)
+	waiting, _ := submitted2(t, p.pods[0], "key-of-ada", iPhoneOrder)["build_id"].(string)
+
+	p.wants("with the key of the customer", 401, "", "DELETE", door, "key-of-ada", "")
+	p.wants("with nothing", 401, "", "DELETE", door, "", "")
+	p.wants("the app is there", 200, "", "GET", "/v1/installs/current/app", in.Key, "")
+	if _, err := p.pool.Exec(context.Background(), "ALTER TABLE build_gateway_install_links RENAME TO away"); err != nil {
+		t.Fatal(err)
+	}
+	p.wants("the database fails half-way", 503, "unavailable", "DELETE", door, serviceToken, "")
+	if _, err := p.pool.Exec(context.Background(), "ALTER TABLE away RENAME TO build_gateway_install_links"); err != nil {
+		t.Fatal(err)
+	}
+	p.demos = errors.New("a demo goes on")
+	p.wants("a demo does not end", 503, "unavailable", "DELETE", door, serviceToken, "")
+	p.demos = nil
+	refused := func(when string) {
+		t.Helper()
+		p.wants(when+", an order", 401, "invalid_api_key", "POST", "/v1/builds", "key-of-ada", iPhoneOrder)
+		p.wants(when+", a build", 401, "invalid_api_key", "GET", "/v1/builds/"+build, "key-of-ada", "")
+		p.wants(when+", a link", 401, "invalid_api_key", "POST", "/v1/builds/"+build+"/install-links", "key-of-ada", "")
+		p.wants(when+", a link by the website", 410, "workspace_closed", "POST", door+"/builds/"+build+"/install-links", serviceToken, "")
+	}
+	refused("half-way")
+	for range 2 {
+		p.wants("the workspace is closed", 204, "", "DELETE", door, serviceToken, "")
+	}
+	refused("closed")
+	if want := []string{"ada", "ada", "ada", "ada"}; !slices.Equal(p.ended, want) {
+		t.Errorf("the demos of %q end, want %q", p.ended, want)
+	}
+	p.wants("the app on the phone", 410, "withdrawn", "GET", "/v1/installs/current/app", in.Key, "")
+	p.wants("a link that nobody used", 410, "link_withdrawn", "POST", "/v1/installs", "", refBody(unused))
+	if b, err := p.builds.Get(context.Background(), "ada", waiting); err != nil || !b.Status.Terminal() && !strings.HasPrefix(b.StatusNote, "cancel requested") {
+		t.Errorf("a build goes on: %+v %v", b, err)
+	}
+	if err := p.builds.Purge(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	p.sweep()
+	for _, key := range p.files.Keys("") {
+		if strings.Contains(key, build) {
+			t.Errorf("still in the store: %s", key)
+		}
+	}
+	p.wants("somebody else's app", 200, "", "GET", "/v1/installs/current/app", bob.Key, "")
+	p.link("key-of-bob", others)
+	submitted2(t, p.pods[0], "key-of-bob", iPhoneOrder)
+	p.wants("a workspace without a build", 204, "", "DELETE", "/internal/v1/workspaces/nobody", serviceToken, "")
+}
 
 func TestInstalls_TheFileStaysWhileItIsNeeded(t *testing.T) {
 	p := newPhones(t, install.Limits{}, nil)

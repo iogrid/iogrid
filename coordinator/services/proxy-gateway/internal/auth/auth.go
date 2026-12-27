@@ -54,8 +54,7 @@ type Customer struct {
 	// KYCVerified — set when manual KYC has been completed; gates
 	// access to banking/government destinations.
 	KYCVerified bool
-	// ResolvedAt — when the validation last hit the upstream. The
-	// proxy caches positive results for a short interval.
+	// ResolvedAt — when billing-svc said so.
 	ResolvedAt time.Time
 }
 
@@ -86,6 +85,13 @@ func (s *Static) Set(apiKey string, c Customer) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.byKey[apiKey] = c
+}
+
+// Revoke takes a key back.
+func (s *Static) Revoke(apiKey string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.byKey, apiKey)
 }
 
 // SetError forces every subsequent Validate to return err (test hook).
