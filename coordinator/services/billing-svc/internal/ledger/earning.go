@@ -226,7 +226,8 @@ type Earning struct {
 	Waiting     int64
 	State       string     // or Several
 	Phone       bool       // else an app was built
-	Running     bool       // a phone that goes on earning
+	Program     bool       // it was neither of the two, but a customer's program
+	Running     bool       // a phone or a program that goes on earning
 	ClosedAt    time.Time  // when it was charged the last time
 	PayableFrom time.Time  // the first of its parts
 	WaitsUntil  *time.Time // the last of its parts that wait
@@ -256,7 +257,7 @@ func (l *Ledger) EarningBuilds(ctx context.Context, owner uuid.UUID, which Which
 		       coalesce(sum(e.amount) FILTER (WHERE e.state = 'in_payout'), 0)::bigint,
 		       coalesce(sum(e.amount) FILTER (WHERE e.state = 'payable'), 0)::bigint,
 		       coalesce(sum(e.amount) FILTER (WHERE e.state = 'waiting'), 0)::bigint,
-		       CASE count(DISTINCT e.state) WHEN 1 THEN min(e.state) ELSE $6 END, h.first_minutes IS NOT NULL, h.closed_at IS NULL,
+		       CASE count(DISTINCT e.state) WHEN 1 THEN min(e.state) ELSE $6 END, h.first_minutes IS NOT NULL AND h.kind = 'build', h.kind = 'program', h.closed_at IS NULL,
 		       e.last, min(e.payable_from), max(e.payable_from) FILTER (WHERE e.state = 'waiting'), max(e.paid_at),
 		       CASE count(DISTINCT e.payout_id) WHEN 1 THEN min(e.signature) END
 		  FROM e JOIN credit_hold h ON h.build_id = e.build_id
@@ -264,7 +265,7 @@ func (l *Ledger) EarningBuilds(ctx context.Context, owner uuid.UUID, which Which
 		   AND ($3 = '' OR (e.last, e.build_id) <
 		        (SELECT max(closed_at), $3 FROM earning WHERE build_id = $3 AND owner_user_id = $1))
 		   AND ($4::uuid IS NULL OR e.payout_id = $4)
-		 GROUP BY e.build_id, e.provider_id, e.last, h.first_minutes, h.closed_at
+		 GROUP BY e.build_id, e.provider_id, e.last, h.first_minutes, h.kind, h.closed_at
 		 ORDER BY e.last DESC, e.build_id DESC LIMIT $5`,
 		owner, which.State, which.Before, which.Payout, which.Limit, Several)
 	if err != nil {
@@ -273,7 +274,7 @@ func (l *Ledger) EarningBuilds(ctx context.Context, owner uuid.UUID, which Which
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (Earning, error) {
 		var e Earning
 		err := row.Scan(&e.BuildID, &e.ProviderID, &e.From, &e.To, &e.Minutes, &e.Charged, &e.Amount,
-			&e.Paid, &e.Credited, &e.InPayout, &e.Payable, &e.Waiting, &e.State, &e.Phone, &e.Running,
+			&e.Paid, &e.Credited, &e.InPayout, &e.Payable, &e.Waiting, &e.State, &e.Phone, &e.Program, &e.Running,
 			&e.ClosedAt, &e.PayableFrom, &e.WaitsUntil, &e.PaidAt, &e.Signature)
 		return e, err
 	})
