@@ -374,4 +374,12 @@ fn a_room_has_a_key_of_its_own_and_says_nothing_of_it() {
         assert!(matches!(Room::new(ORDER, id, "0.1.10"), Err(Error::Id)));
         assert!(matches!(Room::new(id, RUN, "0.1.10"), Err(Error::Id)));
     }
+    let trial = Room::new(ORDER, RUN, "0.1.10-trial.2").unwrap();
+    assert_eq!(trial.version(), "0.1.10");
+    for version in ["", "0.1", "trial"] {
+        assert!(matches!(
+            Room::new(ORDER, RUN, version),
+            Err(Error::Version)
+        ));
+    }
 }

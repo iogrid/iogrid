@@ -199,6 +199,8 @@ mod tests {
             (404, r#"{"code":"no_run","message":"x"}"#, true),
             (410, r#"{"code":"room_over","message":"x"}"#, true),
             (404, "404 page not found", false),
+            (409, r#"{"code":"other_room","message":"x"}"#, true),
+            (409, r#"{"code":"old_challenge","message":"x"}"#, false),
             (401, r#"{"code":"unauthenticated","message":"x"}"#, false),
             (503, r#"{"code":"no_run","message":"x"}"#, false),
             (200, "{}", false),

@@ -173,7 +173,7 @@ Somebody orders, and only later a computer takes the work. Until then there is n
 | **2. The customer's key service** | Content is closed at once, for a key of the order. The private half lies with a service of the customer, which gives it out against a pass | the customer and the room | works |
 | **3. Our key keeper** | The same, but the private half lies with us | **the customer, the room, and we: whoever has power over our server could read it.** We say so before the order | works |
 
-**Ways 1 and 2 are as good as our signature** (section 3, point 3). We could read the content only with a false pass, signed for a key of our own. Whoever checks a pass has it as evidence, so the order tool keeps the ones it has closed something for. And a page of our website is a tool that we deliver anew each time: who does not want to rely on that takes the order tool.
+**Ways 1 and 2 are as good as our signature** (section 3, point 3). We could read the content only with a false pass, signed for a key of our own. Whoever has closed something holds that pass, with our signature on it, as evidence. And a page of our website is a tool that we deliver anew each time: who does not want to rely on that takes the order tool.
 
 **The key of an order** is another X25519 pair, made by the customer's tool. The big envelope (`IOGRIDO1`) is closed for it once and can lie anywhere. Whoever keeps the private half checks a pass (order, level, checked, version, as the customer has said at the order) and closes this for the room, in an envelope `IOGRIDR1`:
 

@@ -11,7 +11,7 @@ use parking_lot::Mutex;
 use serde::Deserialize;
 use zeroize::Zeroizing;
 
-use crate::check::{Keys, Needs};
+use crate::check::{self, Keys, Needs};
 use crate::envelope::{self, Head, PrivateKey, ORDER, ROOM};
 use crate::secret::{burn, Locked};
 use crate::{clock, decode, is_id, sha256, Error};
@@ -62,7 +62,8 @@ impl fmt::Debug for Room {
 }
 
 impl Room {
-    /// Makes the keys. `version` is that of this program, three numbers.
+    /// Makes the keys. `version` is that of this program; a trial version like `0.1.10-trial.2` counts as the
+    /// one that it is for.
     pub fn new(order: &str, run: &str, version: &str) -> Result<Self, Error> {
         Self::with(order, run, version, Arc::new(clock::now), || {
             X25519HkdfSha256::gen_keypair().0
@@ -78,6 +79,10 @@ impl Room {
     ) -> Result<Self, Error> {
         if !is_id(order) || !is_id(run) {
             return Err(Error::Id);
+        }
+        let version = version.split('-').next().unwrap_or_default();
+        if check::version(version).is_none() {
+            return Err(Error::Version);
         }
         let key = Locked::new(make)?;
         let public = envelope::public_of(key.get());

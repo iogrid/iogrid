@@ -34,6 +34,9 @@ pub enum Error {
     /// The id of an order or a run has another form.
     #[error("an id has 32 hex digits")]
     Id,
+    /// The version of this program has another form.
+    #[error("a version has three numbers")]
+    Version,
     /// The room is closed, or it has no pass now.
     #[error("the room is closed or has no pass")]
     Closed,

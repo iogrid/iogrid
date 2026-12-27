@@ -195,7 +195,7 @@ impl Pass {
 }
 
 /// Reads `0.1.10`, and nothing else.
-fn version(text: &str) -> Option<[u16; 3]> {
+pub(crate) fn version(text: &str) -> Option<[u16; 3]> {
     let numbers: Option<Vec<u16>> = text
         .split('.')
         .map(|part| part.parse().ok().filter(|n: &u16| n.to_string() == part))
