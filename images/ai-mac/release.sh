@@ -3,7 +3,8 @@
 # compared with its size and its SHA-256 there, and in pieces of 2,000,000,000 bytes where it is larger, because
 # GitHub takes no file of 2 GiB. The pack (build.sh) has to be in the folder already, or it is said that it is missing.
 # Beside them go the licences and the sources that have to be given on with them. Then everything in the folder goes
-# into the release with the name of the pack, for example ai-mac-1.
+# into the release with the name of the pack, for example ai-mac-1. The models of a pack that only has new programs
+# stay in their old release (PACK.models): then the archive is the only name to give here.
 #
 #   release.sh <folder> [file ...]     without names: all of them, about 15 GB
 set -euo pipefail

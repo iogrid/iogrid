@@ -7,7 +7,7 @@
 //! | `pack/<name>` | the programs of [`PACK`](crate::list::PACK) |
 //! | `models/<name>` | the files of one model; `models/<name>.neural` has the half for the Neural Engine too |
 //! | `fetch` | what is on its way. A download that broke off goes on where it was |
-//! | `run/<run>` | the sockets of a program that runs, and a sound while its call takes |
+//! | `run/<run>` | the sockets of a program that runs. No program can write a byte into a file there |
 
 use std::fs;
 use std::io::{self, Read, Write};
@@ -85,7 +85,7 @@ impl Files {
         }
     }
 
-    /// The folder for what a program writes while it runs.
+    /// The folder for the sockets of a program that runs.
     pub fn scratch(&self, run: &str) -> PathBuf {
         self.folder.join("run").join(run)
     }
@@ -312,9 +312,14 @@ impl Files {
         } else {
             file.name.into()
         };
+        let release = if file.name == PACK.archive.name {
+            PACK.name
+        } else {
+            PACK.models
+        };
         let ask = self
             .http
-            .get(format!("{}/{}/{name}", self.from, PACK.name))
+            .get(format!("{}/{release}/{name}", self.from))
             .header(reqwest::header::RANGE, format!("bytes={at}-"))
             .send();
         let mut answer = in_time(ask).await?;
@@ -510,7 +515,8 @@ mod tests {
             head: HeaderMap,
         ) -> impl IntoResponse {
             asked.fetch_add(1, Ordering::Relaxed);
-            assert_eq!(release, PACK.name);
+            let of = [PACK.models, PACK.name][usize::from(name == PACK.archive.name)];
+            assert_eq!(release, of, "{name}");
             let range = head["range"].to_str().unwrap();
             let from = range.strip_prefix("bytes=").unwrap();
             let from: usize = from.strip_suffix('-').unwrap().parse().unwrap();

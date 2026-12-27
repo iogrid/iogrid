@@ -22,8 +22,10 @@ pub struct File {
 /// The programs, in one archive (`images/ai-mac/build.sh`).
 #[derive(Debug)]
 pub struct Pack {
-    /// Its folder, and the release that has it and the models.
+    /// Its folder, and the release that has it.
     pub name: &'static str,
+    /// The release that has the models. It is an older one when only a program has changed.
+    pub models: &'static str,
     /// The archive.
     pub archive: File,
     /// The SHA-256 of `files.sha256` in it, which has that of every other file.
@@ -32,13 +34,14 @@ pub struct Pack {
 
 /// The one that this version of iogridd starts.
 pub const PACK: Pack = Pack {
-    name: "ai-mac-1",
+    name: "ai-mac-2",
+    models: "ai-mac-1",
     archive: File {
-        name: "ai-mac-1.tar.gz",
-        bytes: 27_686_054,
-        sha256: "8ad7cd0a50600dda617766085dfef5817bce771e8bc081f27b0c543c3671d8df",
+        name: "ai-mac-2.tar.gz",
+        bytes: 27_725_669,
+        sha256: "bf13f438ee43eefb46dbc88b2a7e8b72b876fe58e4ca8df04916eae37a8dc11b",
     },
-    files_sha256: "fbb2da1ae4957389ff7e9c37c8af4fe86a98208777e65199cde007c621a2bc99",
+    files_sha256: "9545390f4508661a2a040e352e06576af38481531ef0a29ddf0141fb4bce0693",
 };
 
 /// What a model does. Each kind takes calls at one address.
