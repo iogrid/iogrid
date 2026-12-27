@@ -168,10 +168,20 @@ func newWorld(t *testing.T, model string, answers ...http.HandlerFunc) *world {
 	w.url, w.door = s.URL, d
 	t.Cleanup(func() {
 		w.settled()
-		d.mu.Lock()
-		defer d.mu.Unlock()
-		if len(d.open) != 0 || d.bytes != 0 {
-			t.Errorf("the door still counts %v open calls and %d bytes", d.open, d.bytes)
+		// A customer can have his answer a moment before the door lets go of the call. For a free one the ledger holds
+		// nothing, so settled does not wait for it.
+		for end := time.Now().Add(10 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+			d.mu.Lock()
+			left := fmt.Sprintf("%v open calls and %d bytes", d.open, d.bytes)
+			over := len(d.open) == 0 && d.bytes == 0
+			d.mu.Unlock()
+			if over {
+				break
+			}
+			if time.Now().After(end) {
+				t.Errorf("the door still counts %s", left)
+				break
+			}
 		}
 		if log := w.logged(); strings.Contains(log, secretWord) || strings.Contains(log, aKey) {
 			t.Errorf("a customer's words are in the log: %s", log)
