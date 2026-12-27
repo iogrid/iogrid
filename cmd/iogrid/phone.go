@@ -48,6 +48,8 @@ Usage:
   iogrid phone bring PHONE FILE                       one more app, or its next build
   iogrid phone pause PHONE                            saves all of it, and costs nothing after that
   iogrid phone delete PHONE
+  iogrid phone mcp                                    the same for an agent that speaks MCP: it starts this
+                                                      itself, docs/how-to/test-with-an-agent.md shows how
 
 PHONE is the name of a phone or its id. Only phones that were made with an API key are here,
 never one that a person made on the website.
@@ -92,6 +94,11 @@ type phoneTool struct {
 	out   io.Writer // what the caller asked for
 	say   func(format string, args ...any)
 	pause time.Duration // between two tries, another one in tests
+
+	// For "iogrid phone mcp" (phone_mcp.go): takes gets a picture in place of a file, and comesAgain is for a caller who opens the phone once more
+	// when it was not ready in time, so it goes on starting.
+	takes      func(picture []byte)
+	comesAgain bool
 }
 
 func cmdPhone(args []string) int {
@@ -110,6 +117,9 @@ func cmdPhone(args []string) int {
 	defer stop()
 	context.AfterFunc(ctx, stop) // the second signal ends the tool at once
 	p := &phoneTool{c: newBuildClient(base, strings.TrimSpace(os.Getenv("IOGRID_API_KEY")), say), state: state, in: os.Stdin, out: os.Stdout, say: say, pause: time.Second}
+	if len(args) == 1 && args[0] == "mcp" {
+		return p.serves(ctx)
+	}
 	return p.run(ctx, args)
 }
 
@@ -623,7 +633,7 @@ func (p *phoneTool) open(ctx context.Context, who string, idle, most time.Durati
 			break
 		}
 		if !errors.As(err, &no) || no.code != "saving" {
-			return tooLong(whole, ctx, most, err)
+			return p.tooLong(whole, ctx, most, err)
 		}
 		if !said {
 			said = true
@@ -639,7 +649,7 @@ func (p *phoneTool) open(ctx context.Context, who string, idle, most time.Durati
 	if err != nil {
 		// Nobody waits for it any more, so it shall not run without anybody. One that was open before belongs to somebody else, too.
 		var no *phoneError
-		if fresh && !errors.As(err, &no) {
+		if late := whole.Err() == nil && ctx.Err() != nil; fresh && !errors.As(err, &no) && !(late && p.comesAgain) {
 			ctx, cancel := context.WithTimeout(context.WithoutCancel(whole), 20*time.Second)
 			defer cancel()
 			if no := p.call(ctx, true, http.MethodPost, phonePath(phone.ID)+"/pause", nil, nil); no == nil {
@@ -647,7 +657,7 @@ func (p *phoneTool) open(ctx context.Context, who string, idle, most time.Durati
 				p.forgets(phone.ID)
 			}
 		}
-		return tooLong(whole, ctx, most, err)
+		return p.tooLong(whole, ctx, most, err)
 	}
 	defer l.close()
 	if look == "" && l.can("picture") {
@@ -664,8 +674,12 @@ func (p *phoneTool) open(ctx context.Context, who string, idle, most time.Durati
 }
 
 // tooLong says it when --max-wait is over.
-func tooLong(whole, ctx context.Context, most time.Duration, err error) error {
+func (p *phoneTool) tooLong(whole, ctx context.Context, most time.Duration, err error) error {
 	if whole.Err() == nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		if p.comesAgain {
+			fmt.Fprintln(p.out, "the phone is not ready yet and goes on starting: open it again now, and this waits for it")
+			return nil
+		}
 		return fmt.Errorf("the phone was not ready after %s, the time of --max-wait", short(most))
 	}
 	return err
