@@ -103,7 +103,7 @@
     grid-template-columns: auto 1fr;
     gap: 1.75rem 5.25rem;
     margin-top: 1.875rem;
-    align-items: center;
+    align-items: start;
   }
   .npr {
     display: grid;
