@@ -54,10 +54,10 @@ function connected(address: string | null, signMessage = vi.fn(async () => new U
 }
 
 /** The page around it: it knows what the ledger says. */
-function show(first: OwnerWallet | null, failed = false, goesTo?: "balance" | "wallet") {
+function show(first: OwnerWallet | null, failed = false, goesTo: "balance" | "wallet" | null = "wallet") {
   function Page() {
     const [mine, setMine] = React.useState(first);
-    return <EarnedWallet mine={mine} failed={failed} goesTo={goesTo} onChange={setMine} />;
+    return <EarnedWallet mine={mine} failed={failed} goesTo={goesTo ?? undefined} onChange={setMine} />;
   }
   return render(<Page />, { wrapper: Said });
 }
@@ -89,6 +89,36 @@ describe("the wallet an owner is paid to", () => {
     cleanup();
     show(wallet(), false, "wallet");
     expect(await screen.findByText(OF_HIS)).toBeVisible();
+  });
+
+  it("does not say where they go before it knows", async () => {
+    const { container } = show(wallet(), false, null);
+    expect(await screen.findByText(/^It ends in/)).toBeVisible();
+    expect(container).not.toHaveTextContent(/What your Macs earn (goes|comes)/);
+    cleanup();
+    const second = show(waits(), false, null);
+    expect(await screen.findByText(/^Nothing is sent to it before .*\d{1,2}:\d{2}.*\.$/)).toBeVisible();
+    expect(second.container).not.toHaveTextContent(/What your Macs earn (goes|comes)/);
+  });
+
+  it("says beside the button what a new wallet changes, and where he changes that", async () => {
+    const CHANGES =
+      "From then on what your Macs earn goes to that wallet, not into your balance. " +
+      "You change that under Send to my wallet, with “Keep it here”.";
+    const PING = "With a Ping wallet it keeps coming into your balance.";
+    connected(SECOND);
+    const { container } = show(wallet(), false, "balance");
+    expect(await button("Use the one that ends in AWWM")).toBeVisible();
+    expect(container).toHaveTextContent(CHANGES);
+    expect(container).not.toHaveTextContent(PING);
+    expect(screen.getByRole("link", { name: "Send to my wallet" })).toHaveAttribute("href", "/balance/send");
+    cleanup();
+
+    // Without a wallet that page has nothing to change yet, so there is no link to it.
+    const second = show({ ...none, connects_ping: true }, false, "balance");
+    expect(await button("Use the one that ends in AWWM")).toBeVisible();
+    expect(second.container).toHaveTextContent(`${CHANGES} ${PING}`);
+    expect(screen.queryByRole("link", { name: "Send to my wallet" })).toBeNull();
   });
 
   it("says that nothing is paid without one, and lets him connect one", async () => {

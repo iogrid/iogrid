@@ -108,3 +108,18 @@ it("disconnects it on the same page, and says that too", async () => {
   expect(screen.getByText("Your wallet is disconnected. Nothing more is sent to it.")).toBeVisible();
   expect(screen.getByRole("button", { name: "Connect my Ping wallet" })).toBeVisible();
 });
+
+it("says there too when what he earns did not go back into his balance", async () => {
+  mine = has;
+  put.mockRejectedValueOnce(new Error("no answer"));
+  render(<SendPage person="ada" />);
+  await later(0);
+  fireEvent.click(within(screen.getByTestId("wallet")).getByText("Another wallet, or none"));
+  await press(/^Disconnect/);
+  await later(1_100);
+  await press("Disconnect");
+  expect(heading()).toHaveTextContent("First you need a wallet.");
+  expect(
+    screen.getByText(/^Your wallet is disconnected\. .* that now waits for your next wallet\.$/),
+  ).toBeVisible();
+});

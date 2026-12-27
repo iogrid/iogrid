@@ -132,6 +132,21 @@ describe("a Ping wallet", () => {
     expect(button("Connect my Ping wallet")).toBeVisible();
   });
 
+  it("says so when it is disconnected, and what he earns did not go back into his balance", async () => {
+    mine = has();
+    put.mockRejectedValueOnce(new Error("no answer"));
+    await show();
+    await press(/^Disconnect/);
+    await later(1_100);
+    await press("Disconnect");
+    expect(
+      screen.getByText(
+        "Your wallet is disconnected. Nothing more is sent to it. If what your Macs earn went to it by itself, that now waits for your next wallet.",
+      ),
+    ).toHaveFocus();
+    expect(button("Connect my Ping wallet")).toBeVisible();
+  });
+
   it("is a button that opens Ping on a phone", async () => {
     agent("Mozilla/5.0 (iPhone; CPU iPhone OS 26_1 like Mac OS X)");
     await show();

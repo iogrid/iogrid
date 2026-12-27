@@ -33,15 +33,30 @@ export function Earned() {
   const [which, setWhich] = React.useState<Which>({});
   const list = React.useRef<HTMLDivElement>(null);
 
+  // "My wallet" leads here from the balance and from the mails, so it is here for everybody.
+  const wallet = (
+    <EarnedWallet
+      mine={mine.value}
+      failed={mine.failed}
+      goesTo={sums?.goes_to}
+      onChange={(now) => {
+        mine.set(now);
+        ask(); // where it goes from now on may be another place
+      }}
+    />
+  );
   const none = macs.value?.has_provider === false;
   if (none && (sums ? sums.earned.builds === 0 : failed)) {
     return (
-      <section className="sec">
-        <p className="lead">None of your Macs is connected, so nothing is earned here yet.</p>
-        <div className="row" style={{ marginTop: 20 }}>
-          <ButtonLink href="/macs/new">Connect a Mac</ButtonLink>
-        </div>
-      </section>
+      <>
+        <section className="sec">
+          <p className="lead">None of your Macs is connected, so nothing is earned here yet.</p>
+          <div className="row" style={{ marginTop: 20 }}>
+            <ButtonLink href="/macs/new">Connect a Mac</ButtonLink>
+          </div>
+        </section>
+        {wallet}
+      </>
     );
   }
   const live = runningNow((!macs.failed && macs.value?.running) || NOTHING_RUNS, sums?.share);
@@ -59,15 +74,7 @@ export function Earned() {
         </p>
       </section>
 
-      <EarnedWallet
-        mine={mine.value}
-        failed={mine.failed}
-        goesTo={sums?.goes_to}
-        onChange={(now) => {
-          mine.set(now);
-          ask(); // where it goes from now on may be another place
-        }}
-      />
+      {wallet}
 
       {sums && sums.payouts.length > 0 ? (
         <Transfers

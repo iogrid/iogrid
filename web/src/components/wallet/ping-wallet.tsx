@@ -33,7 +33,8 @@ export function PingWallet({
   heading = "h3",
 }: {
   mine: OwnerWallet;
-  onChange: (mine: OwnerWallet) => void;
+  /** `words`: what became of it, for a page that puts something else where this part stood. */
+  onChange: (mine: OwnerWallet, words?: string) => void;
   /** This page, for a new sign-in. */
   here: string;
   /** Connecting is the first thing to do here. */
@@ -165,9 +166,13 @@ export function PingWallet({
     step(async () => {
       const now = await browserApi().post<OwnerWallet>(`${WALLET}/disconnect`, { id });
       // To a wallet that he connects one day, nothing goes by itself before he says so.
-      await goes("balance").catch(() => {});
-      change.current(now);
-      setDone("Your wallet is disconnected. Nothing more is sent to it.");
+      const back = await goes("balance").then(
+        () => "",
+        () => " If what your Macs earn went to it by itself, that now waits for your next wallet.",
+      );
+      const words = `Your wallet is disconnected. Nothing more is sent to it.${back}`;
+      change.current(now, words);
+      setDone(words);
     });
 
   const { wallet } = mine;

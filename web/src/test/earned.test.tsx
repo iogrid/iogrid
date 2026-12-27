@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
 import { Earned } from "@/components/balance/earned";
 import type { EarningBuild, OwnerEarnings, OwnerWallet } from "@/lib/types";
@@ -19,7 +19,9 @@ vi.mock("@/lib/api", () => ({
   }),
 }));
 // payout-wallet.test.tsx
-vi.mock("@/components/balance/earned-wallet", () => ({ EarnedWallet: () => null }));
+vi.mock("@/components/balance/earned-wallet", () => ({
+  EarnedWallet: ({ mine }: { mine: OwnerWallet | null }) => <p data-testid="my-wallet">{mine?.wallet?.address ?? "none"}</p>,
+}));
 
 const DASHBOARD = "/api/v1/provide/dashboard";
 const EARNINGS = "/api/v1/provide/earnings";
@@ -432,5 +434,19 @@ describe("What my Macs earned", () => {
     expect(await screen.findByText("None of your Macs is connected, so nothing is earned here yet.")).toBeVisible();
     expect(screen.getByRole("link", { name: "Connect a Mac" })).toHaveAttribute("href", "/macs/new");
     expect(screen.queryByText("Builds and phones")).toBeNull();
+  });
+
+  it("shows his wallet also without a Mac and without earnings", async () => {
+    answers[DASHBOARD] = { has_provider: false };
+    earnings.earned = sum(0, 0);
+    render(<Earned />);
+    expect(await screen.findByRole("link", { name: "Connect a Mac" })).toBeVisible();
+    await waitFor(() => expect(screen.getByTestId("my-wallet")).toHaveTextContent("9xQe"));
+    cleanup();
+
+    delete answers[EARNINGS]; // and when what he earned does not answer
+    render(<Earned />);
+    expect(await screen.findByRole("link", { name: "Connect a Mac" })).toBeVisible();
+    await waitFor(() => expect(screen.getByTestId("my-wallet")).toHaveTextContent("9xQe"));
   });
 });

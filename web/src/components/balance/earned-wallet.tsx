@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import Link from "next/link";
 import { useWallet } from "@solana/wallet-adapter-react";
 import { useWalletModal } from "@solana/wallet-adapter-react-ui";
 
@@ -153,6 +154,14 @@ export function EarnedWallet({
                 ? "This wallet cannot confirm that it is yours. Use another one."
                 : "We ask you to confirm in your wallet that it is yours. That sends nothing and costs nothing."}
             </p>
+            <p className="small" style={{ marginTop: 8, maxWidth: "62ch" }}>
+              From then on what your Macs earn goes to that wallet, not into your balance. You change that under{" "}
+              {wallet ? <Link href="/balance/send">Send to my wallet</Link> : "Send to my wallet"}, with “Keep it here”.
+              {/* His yes to Ping is for sending only: our service leaves the choice as it is. */}
+              {goesTo === "balance" && mine.connects_ping && !wallet?.ping
+                ? " With a Ping wallet it keeps coming into your balance."
+                : null}
+            </p>
             <PingWallet mine={mine} onChange={onChange} here={HERE} />
           </>
         )}
@@ -180,6 +189,8 @@ function whatItIsFor(goesTo: OwnerEarnings["goes_to"], wallet: NonNullable<Owner
       ? "What your Macs earn comes into your balance, and from there you can send GRID to this wallet."
       : `What your Macs earn comes into your balance. You can send GRID to this wallet ${from}.`;
   }
+  // Where it goes is not known yet.
+  if (!goesTo) return wallet.usable ? "" : `Nothing is sent to it before ${whenOf(wallet.usable_at)}.`;
   return wallet.usable
     ? "What your Macs earn goes to it."
     : `What your Macs earn goes to it ${from}. Nothing is sent before.`;
