@@ -432,6 +432,8 @@ func orders(script string) (all []string) {
 
 // itsTexts is what the glass has for a trial: the icons of its apps on the home screen, the field of the second app, and a title for each other one.
 func itsTexts(written string) string {
+	var keys string
+	var cursor bool
 	front, all := asks("front"), []string{`{"p":-1,"c":"android.widget.FrameLayout","i":"","b":[0,0,720,1280]}`}
 	switch {
 	case strings.HasPrefix(front, theirs[0].name+"/"):
@@ -439,11 +441,16 @@ func itsTexts(written string) string {
 			all = append(all, fmt.Sprintf(`{"p":0,"c":"android.widget.TextView","i":"p","b":[%d,300,%d,460],"t":%q}`, 80+200*i, 240+200*i, name))
 		}
 	case strings.HasPrefix(front, probe+"/"):
-		all = append(all, fmt.Sprintf(`{"p":0,"c":"android.widget.EditText","i":"pef","b":[0,50,720,210],"h":"Write here","t":%q}`, written))
+		is := "pe"
+		if cursor = asks("cursor") != ""; cursor {
+			is += "f"
+			keys = `{"k":true,"at":[[0,700,720,1184]]},`
+		}
+		all = append(all, fmt.Sprintf(`{"p":0,"c":"android.widget.EditText","i":%q,"b":[0,50,720,210],"h":"Write here","t":%q}`, is, written))
 	default:
 		all = append(all, `{"p":0,"c":"android.widget.TextView","i":"","b":[0,50,720,210],"t":"A title"}`)
 	}
-	return `{"w":720,"h":1280,"all":[` + strings.Join(all, ",") + "]}"
+	return fmt.Sprintf(`{"w":720,"h":1280,"cursor":%t,"windows":[%s{"at":[[0,0,720,1280]],"all":[%s]}]}`, cursor, keys, strings.Join(all, ","))
 }
 
 // itsIcons is the launcher's list. Those of the apps stand in "icon list", each as "component page x y", and those of Android in "own icons".
@@ -550,7 +557,7 @@ func start(activity string) error {
 		return errors.New("exit 1")
 	}
 	fmt.Printf("Starting: Intent { cmp=%s }\nStatus: ok\nLaunchState: COLD\nComplete\n", activity)
-	if err := say("page of a choice", ""); err != nil {
+	if err := errors.Join(say("page of a choice", ""), say("cursor", "")); err != nil {
 		return err
 	}
 	if asks("start") == "crashes" {
@@ -707,6 +714,7 @@ func eye() error {
 	}
 	var mu sync.Mutex
 	now, room, app, written := glass{}, true, "", ""
+	all := false // of the field is selected
 	ended := make(chan struct{})
 	go func() {
 		defer close(ended)
@@ -747,6 +755,9 @@ func eye() error {
 				if app == probe {
 					_ = probeSays("%s %d %v %v", words[1], finger, x, y)
 				}
+				if words[1] == "up" && strings.HasPrefix(asks("front"), probe+"/") && y*1280 > 50 && y*1280 < 210 {
+					_ = say("cursor", "in its field")
+				}
 				if words[1] == "down" && (app == keeper || strings.HasPrefix(asks("front"), keeper+"/")) {
 					name := "files of " + keeper + "/files/touches"
 					n, _ := strconv.Atoi(asks(name))
@@ -776,6 +787,10 @@ func eye() error {
 					}
 					_ = errors.Join(probeSays("key %s", words[1]), probeSays("text %s", written))
 				}
+				if words[1] == "67" && all {
+					_ = say("typed", "")
+				}
+				all = strings.Join(words[1:], " ") == "29 4096" // Ctrl and A
 				if words[1] == "3" {
 					_ = start(theirs[0].name + "/" + theirs[0].home)
 				}

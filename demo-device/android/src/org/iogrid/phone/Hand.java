@@ -106,14 +106,14 @@ final class Hand {
         }
     }
 
-    void key(int code) throws Exception {
-        press(code, Phone.AT_ONCE);
+    void key(int code, int held) throws Exception {
+        press(code, held, Phone.AT_ONCE);
     }
 
-    private void press(int code, int mode) throws Exception {
+    private void press(int code, int held, int mode) throws Exception {
         long now = SystemClock.uptimeMillis();
         for (int action : new int[] {KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP}) {
-            Phone.inject(new KeyEvent(now, now, action, code, 0, 0, KeyCharacterMap.VIRTUAL_KEYBOARD, 0, 0, InputDevice.SOURCE_KEYBOARD), mode);
+            Phone.inject(new KeyEvent(now, now, action, code, 0, held, KeyCharacterMap.VIRTUAL_KEYBOARD, 0, 0, InputDevice.SOURCE_KEYBOARD), mode);
         }
     }
 
@@ -135,7 +135,7 @@ final class Hand {
         quiet.putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true);
         clip.getDescription().setExtras(quiet);
         Phone.clip(clip);
-        press(KeyEvent.KEYCODE_PASTE, Phone.WHEN_DONE);
+        press(KeyEvent.KEYCODE_PASTE, 0, Phone.WHEN_DONE);
         SystemClock.sleep(READS); // the next text would take the place of this one
     }
 }

@@ -32,6 +32,10 @@ type App struct {
 	// Permissions is what it can ask for, by Android's names.
 	Permissions []string
 	Debuggable  bool
+	// Opens: it has a screen that its icon opens.
+	Opens bool
+	// NoCode: it says that it has code of its own, and there is none in it. Android takes no such app.
+	NoCode bool
 	// Part: it is one of several files that are only an app together.
 	Part bool
 	// Processors are those that it has native code for, such as "arm64-v8a". It has none if this
@@ -56,6 +60,7 @@ type App struct {
 
 const (
 	manifestName = "AndroidManifest.xml"
+	codeName     = "classes.dex"
 	tableName    = "resources.arsc"
 
 	longestManifest = 4 << 20
@@ -71,6 +76,7 @@ const (
 	notOut             = 10_000 // the number of an Android that is not out yet
 	attributeName      = 0x01010003
 	attributeLabel     = 0x01010001
+	attributeCode      = 0x0101000c
 	attributeDebug     = 0x0101000f
 	attributeMin       = 0x0101020c
 	attributeBuild     = 0x0101021b
@@ -153,14 +159,18 @@ func Read(f io.ReadSeeker, size int64) (*App, error) {
 	if err := a.manifest(manifest, table); err != nil {
 		return nil, err
 	}
+	if _, there := a.contents[codeName]; there {
+		a.NoCode = false
+	}
 	return a, a.signature(f, size, layout)
 }
 
-// manifest reads what the app says about itself.
+// manifest reads what the app says about itself. NoCode is then what it says of its code, before anybody has looked for that.
 func (a *App) manifest(b, table []byte) error {
 	var label, version value
 	var build uint64
 	var application, testOnly, preview bool
+	var begins, launcher bool // what a filter of a screen has named so far
 	minimum, target := 1, 0
 	sdk := func(v value, there bool, to *int) {
 		if !there {
@@ -177,6 +187,17 @@ func (a *App) manifest(b, table []byte) error {
 			version = attrs.byID[attributeVersion]
 			build = uint64(attrs.byID[attributeMajor].data)<<32 | uint64(attrs.byID[attributeBuild].data)
 			a.Part = attrs.byName["split"].text != "" || attrs.byID[attributeSplit].yes() || attrs.byID[attributeSplitKind].text != ""
+		case len(in) >= 3 && in[0] == "manifest" && in[1] == "application" && (in[2] == "activity" || in[2] == "activity-alias"):
+			is := attrs.byID[attributeName].text
+			switch {
+			case len(in) == 3 && name == "intent-filter":
+				begins, launcher = false, false
+			case len(in) == 4 && in[3] == "intent-filter" && name == "action":
+				begins = begins || is == "android.intent.action.MAIN"
+			case len(in) == 4 && in[3] == "intent-filter" && name == "category":
+				launcher = launcher || is == "android.intent.category.LAUNCHER"
+			}
+			a.Opens = a.Opens || begins && launcher
 		case len(in) != 1 || in[0] != "manifest":
 		case name == "uses-sdk":
 			v, ok := attrs.byID[attributeMin]
@@ -188,6 +209,8 @@ func (a *App) manifest(b, table []byte) error {
 			label = attrs.byID[attributeLabel]
 			a.Debuggable = attrs.byID[attributeDebug].yes()
 			testOnly = attrs.byID[attributeTestOnly].yes()
+			code, said := attrs.byID[attributeCode]
+			a.NoCode = !said || code.yes()
 		case name == "uses-permission" || name == "uses-permission-sdk-23" || name == "uses-permission-sdk-m":
 			p := attrs.byID[attributeName].text
 			if len(a.Permissions) < mostPermissions && len(p) <= longestPermission && permission.MatchString(p) && !slices.Contains(a.Permissions, p) {

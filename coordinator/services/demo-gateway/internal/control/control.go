@@ -79,6 +79,8 @@ type State struct {
 	Away    int    `json:"away_seconds,omitempty"` // 0: a closed page ends nothing
 	// Platform is that of the phone. An older build-gateway does not say it.
 	Platform string `json:"platform,omitempty"`
+	// IdleSeconds is after how long without a touch the phone ends by itself. The page tells it whom that concerns.
+	IdleSeconds int `json:"idle_seconds,omitempty"`
 }
 
 // Of State.

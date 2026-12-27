@@ -384,6 +384,7 @@ func (d *demo) show(ctx context.Context) (err error) {
 			return err
 		}
 	}
+	d.kept.came(ctx)
 	if d.whole != nil {
 		d.log("%d apps of his are installed: %.1f s", len(p.apps), time.Since(from).Seconds())
 	} else {

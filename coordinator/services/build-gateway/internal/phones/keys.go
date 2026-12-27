@@ -29,7 +29,8 @@ var ErrIdle = &demos.Refusal{Code: "wrong_idle", Text: fmt.Sprintf("idle_seconds
 
 // mountKeys adds the routes for programs:
 //
-//	GET    /v1/phones               the phones that were made with a key of this workspace, and which platforms it may have
+//	GET    /v1/phones               the phones that were made with a key of this workspace, and which platforms it may have; with
+//	                                ?cost=1 also what each costs, and has cost today
 //	POST   /v1/phones               make one, with an app or without any
 //	POST   /v1/phones/apps          a permit to send an app from this computer, which goes to PUT /v1/phones/apps/{id}
 //	GET    /v1/phones/{id}
@@ -98,6 +99,16 @@ func (h HTTP) listOfKeys(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		fail(w, r, err)
 		return
+	}
+	if r.URL.Query().Get("cost") == "1" {
+		// The phones are there without billing-svc as well. Then nothing is said about their cost.
+		if credit, err := h.Service.builds.Balance(r.Context(), workspace); err == nil {
+			costs(all, nil, credit, time.Now())
+			if err := h.Service.costsToday(r.Context(), workspace, all, credit); err != nil {
+				fail(w, r, err)
+				return
+			}
+		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"phones": all, "platforms": h.Service.Platforms(workspace)})
 }

@@ -48,6 +48,7 @@ type Service struct {
 	openings []*opening
 	faults   map[string][]Fault
 	calls    []string
+	refused  map[string]string
 }
 
 // Fault is what happens to one call instead of what should.
@@ -64,6 +65,13 @@ func New() *Service {
 	s := &Service{Every: 300, Ends: 600, Most: 1 << 30, faults: map[string][]Fault{}}
 	s.Server = httptest.NewServer(s)
 	return s
+}
+
+// Refused is what a phone has said of its apps when they were on it. nil: nothing.
+func (s *Service) Refused() map[string]string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.refused
 }
 
 // Open is what the order of the next opening has: PHONE_DATA_URL and PHONE_KEY.
@@ -246,6 +254,18 @@ func (s *Service) answer(number int, call string, r *http.Request) (status int, 
 		return 200, s.versions[o.from-1].Package, ""
 	case "PUT /data":
 		return s.put(number, o, r)
+	case "POST /apps":
+		var said struct {
+			Refused map[string]string `json:"not_installed"`
+		}
+		if json.Unmarshal(raw, &said) != nil || said.Refused == nil {
+			return 400, nil, "invalid_body"
+		}
+		if number < len(s.openings) {
+			return 409, nil, "not_newest"
+		}
+		s.refused = said.Refused
+		return 204, nil, ""
 	case "POST /done":
 		var said struct {
 			Last *int   `json:"last_save"`

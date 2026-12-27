@@ -487,6 +487,7 @@ func simulatorApp(f io.ReadSeeker, size int64) (theApp, error) {
 const (
 	phoneProcessor = "arm64-v8a"
 	phoneSDK       = 34
+	phonePlain     = 30 // from this targetSdk on it wants the table of the resources as it is, not packed
 )
 
 // androidApp returns the name of the app in the APK, or a Refusal if the phone cannot show it.
@@ -504,6 +505,12 @@ func androidApp(f io.ReadSeeker, size int64) (theApp, error) {
 		return theApp{}, ErrWrongProcessor
 	case a.MinSDK > phoneSDK:
 		return theApp{}, ErrNeedsNewer
+	case a.NoCode:
+		return theApp{}, errNoCode
+	case !a.ResourcesPlain && a.TargetSDK >= phonePlain && a.Unsigned() == "": // else the phone packs it anew
+		return theApp{}, errPacked
+	case !a.Opens:
+		return theApp{}, errNoIcon
 	}
 	return theApp{name: shown(a.Name), id: a.Package}, nil
 }

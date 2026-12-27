@@ -286,10 +286,13 @@ type Its = Partial<Phone>;
 const nameOf = (phone?: Its) => phone?.name || "Your phone";
 const list = (words: (string | false | undefined)[]) => words.filter(Boolean).join(" ");
 
+/** What a pause keeps, and what not: the next opening starts the phone anew, with what was saved. */
+export const STAYS = "Its apps and their files stay, open apps are closed.";
+
 /** Paused here, on the phone's own page, by whoever reads this. */
 const HERE = "paused_here";
 const paused = (phone: Its | undefined, why: string): Over =>
-  say(`${nameOf(phone)} is paused.`, phone?.keeps_data === false ? `Its minutes cost nothing now. ${NOT_KEPT}` : "Everything on it is kept, and its minutes cost nothing now.", true, why);
+  say(`${nameOf(phone)} is paused.`, phone?.keeps_data === false ? `Its minutes cost nothing now. ${NOT_KEPT}` : `Its minutes cost nothing now. ${STAYS}`, true, why);
 export const isPause = (words: Over) => words.why === "paused" || words.why === HERE;
 export const isPausedHere = (words: Over) => words.why === HERE;
 export const isUsedUp = (words: Over) => words.why === "no_credit";
@@ -307,7 +310,7 @@ const dayOf = (at: string | number) => new Date(at).toLocaleDateString(undefined
 /** It goes on elsewhere, from what was saved last. */
 const goesOn = (phone?: Its) => {
   const at = phone?.keeps_data !== false && phone?.data && when(phone.data.saved_at);
-  return `${at ? `${nameOf(phone)} was saved ${at}. ` : ""}Open it again${at ? ": it goes on from there" : ""}.`;
+  return `${at ? `${nameOf(phone)} was saved ${at}. ` : ""}Open it again${at ? ": its apps and their files are there as they were then" : ""}.`;
 };
 
 /** Why a phone does not run, for each reason of the service (docs/adr/0008-phones-that-stay.md). */
@@ -326,7 +329,7 @@ export function stopped(reason = "", phone?: Its): Over {
         "Your GRID are used up.",
         phone?.keeps_data === false
           ? `${name} is paused. It opens again as soon as you have GRID.`
-          : `${name} is paused. Everything on it is kept, ${keptUntil(phone?.storage_unpaid_since)}and that costs nothing.`,
+          : `${name} is paused. Its apps and their files are kept, ${keptUntil(phone?.storage_unpaid_since)}and that costs nothing.`,
         false,
         "no_credit",
       );
@@ -343,7 +346,7 @@ export function stopped(reason = "", phone?: Its): Over {
     case "no_room":
       return say("There is no room to open it.", `Your apps and the files of your builds take all the room you have. ${free}. The files of a build go 3 days after its end, the app of a deleted phone after 7 days.`);
     case "switched_off":
-      return say("Phones are closed for a moment.", "Yours is paused, and everything on it is kept.");
+      return say("Phones are closed for a moment.", `Yours is paused. ${STAYS}`);
     case "app_gone":
       return missing(phone);
     default:
@@ -454,7 +457,7 @@ export function saved(phone: Phone): string | undefined {
     const lost = at ? `It opens as it was ${at}. Anything you did after that is lost` : "Anything you did on it is lost";
     return `${lost}: ${trouble === "too_large" ? tooLarge(phone) : trouble === "cut_off" ? "the Mac stopped before it could save it." : "it could not be saved. That was our fault."}`;
   }
-  return at ? `Saved ${at}. It opens as you left it.` : "What you do on it is saved.";
+  return at ? `Saved ${at}. ${STAYS}` : "What you do on it is saved.";
 }
 /** The last save did not work, so what he did since the one before is lost. */
 export const losesWork = ({ trouble }: Phone) => !!trouble && trouble !== "other_system" && trouble !== "unreadable";
@@ -481,8 +484,12 @@ function tooLarge({ platform, app, apps = [{ id: "", app, build_id: "", artifact
   return `there is more on it than we can save, and its apps count too. Take one off that you do not need, or d${large}`;
 }
 
-/** What closing the page does: that is no pause. */
-const GOES_ON = (page: "page" | "window") => `If you only close this ${page}, it stays open and goes on costing.`;
+/**
+ * What closing the page does: that is no pause. One that a program has opened pauses by itself when nobody touches it for
+ * so many seconds (docs/how-to/test-with-an-agent.md).
+ */
+export const goesOnOpen = (page: string, idle?: number) =>
+  `If you only close ${page}, it stays open and goes on costing${idle ? `, until nobody has touched it for ${inMinutes(Math.ceil(idle / 60))}. Then it pauses by itself` : ""}.`;
 
 /** To the owner of a phone. */
 export const OWNER: Voice = {
@@ -494,7 +501,7 @@ export const OWNER: Voice = {
   end: "Pause",
   brief: "Pause",
   question: { title: "Pause this phone?", text: "Its minutes cost nothing then.", yes: "Pause it" },
-  untilWhen: (_, page) => GOES_ON(page),
+  untilWhen: (state, page) => goesOnOpen(`this ${page}`, state?.idle_seconds),
   start: "How far it is",
   starts: "Your phone is opening",
   looks: "One moment.",
@@ -528,7 +535,9 @@ export const forGood = (phone?: Its) => `It was made for one time, so it goes fo
 export function ownerOf(phone?: Phone): Voice {
   if (!phone) return OWNER;
   const goes = hasNone(phone) ? "It gets ready" : (phone.apps?.length ?? 0) > 1 ? "Your apps go on it" : "Your app goes on it";
+  const idle = phone.opening?.idle_seconds;
   const its: Partial<Voice> = {
+    ...(idle && { cut: `No connection. Your phone stays open and goes on costing, until nobody has touched it for ${inMinutes(Math.ceil(idle / 60))}.` }),
     ...(!phone.last && { installs: `${goes}.`, steps: { ...OWNER.steps, install: goes } }),
     ended: ({ reason }) => stopped(reason, phone),
     unknown: paused(phone, "paused"),
@@ -537,10 +546,10 @@ export function ownerOf(phone?: Phone): Voice {
     return {
       ...OWNER,
       ...its,
-      // Nothing is lost by it, so nobody is asked. What is not kept is gone.
+      // What its apps have saved stays, so nobody is asked. What is not kept is gone.
       asks: phone.keeps_data ? false : "open",
       question: { ...OWNER.question, title: `Pause ${phone.name}?`, text: list([OWNER.question.text, !phone.keeps_data && NOT_KEPT]) },
-      ...(phone.keeps_data && { untilWhen: (_, page) => `It keeps everything. ${GOES_ON(page)}`, away: away("pause it and open it on another Mac, as it was saved last") }),
+      ...(phone.keeps_data && { untilWhen: (state, page) => `${STAYS} ${goesOnOpen(`this ${page}`, state?.idle_seconds ?? idle)}`, away: away("pause it and open it on another Mac, as it was saved last") }),
     };
   return {
     ...OWNER,
