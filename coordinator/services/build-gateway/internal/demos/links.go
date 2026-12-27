@@ -124,7 +124,7 @@ func (s *Service) CreateLink(ctx context.Context, maker auth.Identity, buildID, 
 	if err != nil {
 		return nil, err
 	}
-	if size, err = SizeOf(b.Platform, size); err != nil {
+	if size, err = sizeIn(SizesOfLinks, b.Platform, size); err != nil {
 		return nil, err
 	}
 	reference, hash := newKey()
@@ -265,7 +265,7 @@ func scanLink(row pgx.CollectableRow) (l Link, err error) {
 	var starts int
 	err = row.Scan(&l.ID, &l.BuildID, &l.Artifact, &l.App, &l.Platform, &l.Size, &l.CreatedAt, &expires, &starts, &l.IdleSeconds, &l.MaxMinutes, &l.EndedAt, &l.EndedWhy)
 	l.setLimits(expires, starts)
-	l.Size = l.Size.On(l.Platform)
+	l.Size = l.Size.OfLink(l.Platform)
 	return l, err
 }
 
