@@ -13,7 +13,6 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -191,19 +190,12 @@ func readForm(r *http.Request) (*asked, error) {
 	}
 }
 
-// plain makes 16 kHz out of any sound. No error and no sound: the file is none.
+// plain makes 16 kHz out of any sound. No error and no sound: the file is none. ffmpeg gets it through a pipe, and
+// may open nothing else: a sound is never in a file, and a file that names others gets none of them.
 func (t *transcriber) plain(ctx context.Context, sound []byte) ([]byte, error) {
-	dir, err := os.MkdirTemp(t.scratch, "sound-")
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = os.RemoveAll(dir) }()
-	file := filepath.Join(dir, "in") // and not a pipe: some forms have their list of contents at the end
-	if err := os.WriteFile(file, sound, 0o600); err != nil {
-		return nil, err
-	}
-	cmd := command(ctx, t.ffmpeg, "-nostdin", "-v", "quiet", "-protocol_whitelist", "file", "-format_whitelist", formats,
-		"-i", "file:"+file, "-map", "0:a:0", "-t", strconv.Itoa(int(t.longest.Seconds())+1), "-ac", "1", "-ar", "16000", "-f", "s16le", "-protocol_whitelist", "pipe", "pipe:1")
+	cmd := command(ctx, t.ffmpeg, "-nostdin", "-v", "quiet", "-protocol_whitelist", "pipe", "-format_whitelist", formats,
+		"-i", "pipe:0", "-map", "0:a:0", "-t", strconv.Itoa(int(t.longest.Seconds())+1), "-ac", "1", "-ar", "16000", "-f", "s16le", "-protocol_whitelist", "pipe", "pipe:1")
+	cmd.Stdin = inOrder(sound)
 	out, err := cmd.Output()
 	if no := (*exec.ExitError)(nil); err != nil && !errors.As(err, &no) {
 		return nil, err
