@@ -30,6 +30,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/auth"
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/directly"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/keys"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/line"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/programs"
@@ -61,6 +62,10 @@ func main() {
 		os.Exit(1)
 	}
 }
+
+// inNoTrace are paths that no trace has. What stands below a program's address is its customer's. A trace also has the
+// address of whoever comes, and that of an end is written down nowhere (docs/contracts/direct-v1.md, section 5).
+var inNoTrace = []string{"/v1/programs/", directly.AIPath}
 
 func run(ctx context.Context, logger *slog.Logger) error {
 	stopTraces, err := otel.Setup(ctx, serviceName, "0.0.1")
@@ -96,8 +101,7 @@ func run(ctx context.Context, logger *slog.Logger) error {
 	}
 	return sharedserver.Run(ctx, sharedserver.Options{
 		ServiceName: serviceName, Logger: logger, LongLivedStreams: true, StayFor: stay, LargerBodies: largerBodies(),
-		// What stands below a program's address is its customer's and in no trace.
-		SecretPaths: []string{"/v1/programs/"},
+		SecretPaths: inNoTrace,
 		Mount: func(r chi.Router) {
 			for _, mount := range routes {
 				mount(r)

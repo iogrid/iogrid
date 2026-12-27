@@ -309,7 +309,7 @@ mod tests {
             RunId::try_from("0123456789abcdef0123456789abcdef".to_owned()).unwrap(),
             tool.cert.to_vec(),
             false,
-            Socket::open().unwrap(),
+            Socket::open(false).unwrap(),
             transport(Rate::Measured),
             Arc::new(Semaphore::new(1)),
         )

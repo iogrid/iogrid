@@ -25,7 +25,7 @@ Over the line every byte of a customer's program goes through our server. That i
 | | Answer |
 |---|---|
 | Somebody pretends to be the home, or the customer | certificates pinned on both sides, new for each connection |
-| Our server, or somebody on the way, reads or changes bytes | TLS 1.3 between the two ends |
+| Our server, or somebody on the way, reads or changes bytes | TLS 1.3 between the two ends, also for what goes over our server. That holds as long as our server names the right certificates (decision 3). Not for the door: there it ends at our server, and `iogrid connect --private` never uses the door |
 | A home invents calls, or says too much for one | what the home alone has signed costs nothing; else the smaller amount, and never more than the budget. Eight such calls in a day, and it does not count with this customer any more; three such customers, and with nobody |
 | A customer's end denies calls, or signs too little | then they cost less or nothing. The home stops after 8 that are not signed, and no new connection to it begins while 8 wait. The same count of eight and three holds against it |
 | A model says made-up numbers of tokens | both ends cap them by the letters of the question and by what has arrived |
@@ -35,7 +35,8 @@ Over the line every byte of a customer's program goes through our server. That i
 | An end asks the other one to search without end, or to send to a stranger | 8 looks at once and one every 5 s, 16 addresses in each, for a home 64 and 4 a second in all; no address that is nobody's |
 | Long names, large messages, a flood of them | lengths and numbers in the contract, held at the one who hears; what is over them ends that one link |
 | Our server forgets who has not said the same when it starts again | it does. It only says how often somebody may try, and nothing of such a try is charged |
-| An address is learned that is nobody's business | told to the one other end only, inside addresses only within one home as we see it, never in a log |
+| An address is learned that is nobody's business | told to the one other end only, inside addresses only within one home as we see it, never in a log or a trace. Each end can stay hidden (contract, section 5a) and still has a connection that is encrypted from end to end |
+| Whoever runs a STUN server collects addresses | it sees that somebody asked, and not what for. Who is hidden asks nobody. `PROGRAM_GATEWAY_STUN` names others |
 | The home is flooded, or used to flood somebody | it is silent to strangers; checks go only to addresses that the other end has named, at most 16 of them, 20 ms apart |
 | A customer reaches more than the own program | a stream leads to the port of that one run, and to nothing else in the home |
 | A web page of others uses the address on the customer's computer | it is bound to 127.0.0.1, and refuses foreign names, origins and sites |
@@ -61,7 +62,8 @@ Over the line every byte of a customer's program goes through our server. That i
 
 ## Consequences
 
-- An owner's address becomes known to the customers whose programs run on the computer, so **it is off at both ends until somebody switches it on**: `iogridd configure --direct-way true` at the home, `PROGRAM_GATEWAY_DIRECT` at our server. The owner's page has to say it in one sentence, with the switch, before an owner is asked for it. Without it a computer serves over the line only.
+- An owner's address becomes known to the customers whose programs run on the computer, so **it is off at both ends until somebody switches it on**: `iogridd configure --direct-way on` at the home, `PROGRAM_GATEWAY_DIRECT` at our server. The owner's page has to say it in one sentence, with the switch, before an owner is asked for it. Without it a computer serves over the line only.
+- **`--direct-way hidden` tells nobody anything**: the same encrypted connection, always over our server. It costs an owner no address and takes the bytes of a customer with the tool out of the sight of our door. So it can become the way every computer begins with, without a question to its owner. That is a step of its own, after this one has been in use.
 - Our server no longer sees requests on the direct way. What it counts there are connections and their ways, never paths or sizes.
 - `Cargo.lock` grows by 100 packages, from 331, most of them from the port mapping, which watches the network on three systems. MIT, Apache or BSD, and a few Zlib and Unicode-3.0, which ask for no more.
 - The tool grows to about 12 MB.

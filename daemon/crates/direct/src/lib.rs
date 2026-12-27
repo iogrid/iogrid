@@ -80,13 +80,19 @@ impl Door for Beside {
 /// What the owner has said yes to.
 #[derive(Debug, Clone, Copy)]
 pub struct Config {
-    /// May his router be asked to open a port, while somebody is connected.
+    /// May the router be asked to open a port, while somebody is connected.
     pub ask_router: bool,
+    /// Every connection stays on the way over the service. It is encrypted from end to end as a direct one, and no
+    /// customer learns an address of this computer.
+    pub hidden: bool,
 }
 
 impl Default for Config {
     fn default() -> Self {
-        Self { ask_router: true }
+        Self {
+            ask_router: true,
+            hidden: false,
+        }
     }
 }
 
@@ -122,6 +128,7 @@ struct Inner {
     /// The memory for questions to a model.
     room: Arc<Semaphore>,
     looks: Mutex<Limit>,
+    hidden: bool,
 }
 
 /// What decides how fast a home sends.
@@ -148,9 +155,9 @@ impl Home {
         door: Arc<dyn Port>,
         config: Config,
     ) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
-        let socket = Socket::open()?;
-        let router = Router::new(socket.port4(), config.ask_router);
-        Self::over(door, socket, router, Rate::Measured)
+        let socket = Socket::open(config.hidden)?;
+        let router = Router::new(socket.port4(), config.ask_router && !config.hidden);
+        Self::over(door, socket, router, Rate::Measured, config.hidden)
     }
 
     /// The same in a network that is made up. `opened` is a port that its router has opened, and `rate` is there to
@@ -161,8 +168,10 @@ impl Home {
         net: made_up::Net,
         opened: Option<SocketAddr>,
         rate: Rate,
+        hidden: bool,
     ) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
-        Self::over(door, Socket::made_up(net)?, Router::made_up(opened), rate)
+        let router = Router::made_up(opened);
+        Self::over(door, Socket::made_up(net)?, router, rate, hidden)
     }
 
     fn over(
@@ -170,6 +179,7 @@ impl Home {
         socket: Arc<Socket>,
         router: Router,
         rate: Rate,
+        hidden: bool,
     ) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
         // Each connection has a configuration of its own. This one lets nobody in: its key is known to no one.
         let nobody = Key::new()?;
@@ -195,6 +205,7 @@ impl Home {
             next: AtomicU64::new(1),
             room: Arc::new(Semaphore::new(ai::ROOM)),
             looks: Mutex::new(Limit::new(LOOKS.0, LOOKS.1)),
+            hidden,
         });
         tokio::spawn(accept(endpoint, Arc::downgrade(&inner)));
         tokio::spawn(look(Arc::downgrade(&inner)));
@@ -238,6 +249,7 @@ impl Home {
         let (pipe, answer) = Pipe::new(answer_lives, reader_gone);
         pipe.say(&Message {
             cert: session.key.cert.to_vec(),
+            hidden: self.0.hidden,
             ..Message::new(READY)
         });
         self.0.socket.attach(at, pipe.clone());
@@ -286,7 +298,7 @@ async fn read(
                     if word.kind == END {
                         return Some(Ended);
                     }
-                    if word.kind == TRY && !inner.looks.lock().take() {
+                    if word.kind == TRY && (inner.hidden || !inner.looks.lock().take()) {
                         continue;
                     }
                     let opened = inner.router.opened();
@@ -389,7 +401,7 @@ async fn look(inner: Weak<Inner>) {
             }
             sessions.values().cloned().collect()
         };
-        if left.is_empty() {
+        if left.is_empty() || inner.hidden {
             hosts.clear();
             continue;
         }
@@ -469,7 +481,8 @@ mod tests {
                 ..Message::new(OPEN)
             });
             service.down = home.pipe(&run(), Up(from).boxed()).await.into_body();
-            assert_eq!(service.hears().await.unwrap().kind, READY);
+            let ready = service.hears().await.unwrap();
+            assert_eq!((ready.kind.as_str(), ready.hidden), (READY, home.0.hidden));
             service
         }
 
@@ -528,7 +541,27 @@ mod tests {
     }
 
     fn home() -> Home {
-        Home::start(Arc::new(Nothing), Config { ask_router: false }).unwrap()
+        started(false)
+    }
+
+    fn started(hidden: bool) -> Home {
+        let config = Config {
+            ask_router: false,
+            hidden,
+        };
+        Home::start(Arc::new(Nothing), config).unwrap()
+    }
+
+    /// Who wants to stay hidden says so, tells no address however often somebody asks, and has no port that a
+    /// network reaches.
+    #[tokio::test]
+    async fn a_hidden_home_tells_no_address() {
+        let (home, tool) = (started(true), Key::new().unwrap());
+        let mut service = Service::open(&home, &tool, "a").await;
+        assert_eq!(service.looks(5).await, 0);
+        let hosts = home.0.socket.ports();
+        assert!(!hosts.is_empty() && hosts.iter().all(|a| a.ip().is_loopback()));
+        assert_eq!(home.0.sessions.lock().len(), 1);
     }
 
     /// Every look sends packets to addresses that somebody else has named, so there are not as many as one wants:

@@ -40,7 +40,11 @@ async fn main() {
         port: Box::new(|_| Some(8080)),
     });
     let door: Arc<dyn Door> = if std::env::var_os("DIRECT").is_some() {
-        let home = Home::start(door, Config { ask_router: false });
+        let config = Config {
+            ask_router: false,
+            ..Config::default()
+        };
+        let home = Home::start(door, config);
         home.expect("a socket").beside()
     } else {
         door

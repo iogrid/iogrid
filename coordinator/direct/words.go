@@ -88,6 +88,8 @@ type Message struct {
 
 	// Counted says that what is used here is charged by its amount.
 	Counted bool `json:"counted,omitempty"`
+	// Hidden says that this home tells nobody its address: there is nothing to look for, and nothing to tell it.
+	Hidden bool `json:"hidden,omitempty"`
 	// Of a count: the number of the call on this connection, what it has used, and the sender's signature. Of a
 	// budget: Units, the most that may be open on this connection.
 	Call      uint64 `json:"call,omitempty"`

@@ -66,6 +66,8 @@ type To struct {
 	Who string
 	// Counter is set when the use is charged by its amount.
 	Counter Counter
+	// Direct says that nothing but a direct way is of use, so a home that stays hidden is left alone.
+	Direct bool
 }
 
 const (
@@ -480,6 +482,9 @@ func (h *home) fromHome(ctx context.Context, m direct.Message) error {
 	c := h.customer
 	switch m.Kind {
 	case direct.Ready:
+		if m.Hidden && c.to.Direct {
+			return ErrNotThere
+		}
 		if c.to.Counter != nil {
 			id := connectionID(c.cert, m.Cert)
 			// A new connection does not begin while so many calls of the ones before are not signed: else somebody
@@ -498,7 +503,7 @@ func (h *home) fromHome(ctx context.Context, m direct.Message) error {
 			h.mu.Unlock()
 			h.sayHome(direct.Message{Kind: direct.Budget, Units: units})
 		}
-		h.sayCustomer(direct.Message{Kind: direct.Home, Cert: m.Cert, Counted: c.to.Counter != nil})
+		h.sayCustomer(direct.Message{Kind: direct.Home, Cert: m.Cert, Counted: c.to.Counter != nil, Hidden: m.Hidden})
 	case direct.Try, direct.At:
 		h.introduce(homesEnd, m, h.sayCustomer)
 	case direct.Again:

@@ -91,3 +91,43 @@ func TestConnectGoesThroughTheDoorUntilThereIsAWay(t *testing.T) {
 		}
 	}
 }
+
+// What has to be private goes to no door, whatever our service offers.
+func TestPrivateTakesNoDoor(t *testing.T) {
+	service := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/v1/programs":
+			_, _ = io.WriteString(w, `{"programs":[{"id":"`+programForTest+`","name":"shop","state":"ready"}]}`)
+		case strings.HasSuffix(r.URL.Path, "/direct"):
+			http.NotFound(w, r)
+		default:
+			t.Errorf("%s came to the door", r.URL.Path)
+		}
+	}))
+	defer service.Close()
+	t.Setenv("IOGRID_BUILD_URL", service.URL)
+	t.Setenv("IOGRID_API_KEY", "k")
+	for args, path := range map[string]string{"shop --private": "/", "ai --private": "/chat/completions"} {
+		ctx, stop := context.WithCancel(t.Context())
+		printed, done := make(firstLine, 9), make(chan error, 1)
+		go func() { done <- runConnect(ctx, strings.Fields(args), func(string, ...any) {}, printed) }()
+		var at string
+		select {
+		case at = <-printed:
+		case err := <-done:
+			t.Fatal(err)
+		}
+		r, _ := http.NewRequestWithContext(ctx, http.MethodPost, at+path, strings.NewReader(`{"model":"small"}`))
+		r.Close = true
+		answer, err := http.DefaultClient.Do(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = answer.Body.Close()
+		if answer.StatusCode != http.StatusServiceUnavailable {
+			t.Errorf("%s: %s", args, answer.Status)
+		}
+		stop()
+		<-done
+	}
+}

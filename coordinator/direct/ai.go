@@ -17,7 +17,7 @@ import (
 // http://127.0.0.1:…/v1. Chats and speech go to the nearest home with that model. Everything else, and these
 // as well while no home is connected, goes to the door.
 type LocalAI struct {
-	// Door is https://…/v1/ai.
+	// Door is https://…/v1/ai. Without a Door nothing goes there, and what only the door can do is refused.
 	Door *url.URL
 	Key  string
 	HTTP http.RoundTripper
@@ -100,6 +100,9 @@ func (q asked) question() question {
 
 func (l *LocalAI) RoundTrip(r *http.Request) (*http.Response, error) {
 	door := func() (*http.Response, error) {
+		if l.Door == nil {
+			return refusal(r, http.StatusServiceUnavailable, "not_private", "No computer takes this over a line that is encrypted from end to end now, and this address uses no other. Chats and speech can go that way; transcriptions and the list of models cannot."), nil
+		}
 		r.URL.Path, r.URL.RawPath = strings.TrimPrefix(r.URL.Path, "/v1"), ""
 		return throughDoor(r, l.Door, l.Key, l.HTTP)
 	}
@@ -114,7 +117,8 @@ func (l *LocalAI) RoundTrip(r *http.Request) (*http.Response, error) {
 	if r.Body = whole(); len(body) > mostOfQuestion {
 		return refusal(r, http.StatusRequestEntityTooLarge, "too_large", "A question may have 8 MB."), nil
 	}
-	r.ContentLength = int64(len(body))
+	body = withoutNames(body)
+	r.Body, r.ContentLength = whole(), int64(len(body))
 	q := asked{letters: len(body)}
 	if json.Unmarshal(body, &q) != nil {
 		return door() // it says what is wrong
@@ -123,7 +127,7 @@ func (l *LocalAI) RoundTrip(r *http.Request) (*http.Response, error) {
 	if end == nil {
 		return door()
 	}
-	for _, home := range end.Nearest() {
+	for _, home := range end.connected(r.Context(), l.Door == nil) {
 		r.Body = whole()
 		answer, err := home.ask(r, q)
 		// A question changes nothing anywhere, so another copy may hear it when this one has not answered.
@@ -150,11 +154,39 @@ const callHeader = "Iogrid-Call"
 // homeSays is in an answer that is the home's own and not the model's.
 const homeSays = "Iogrid-Direct"
 
+// withoutNames takes out of a question what only says who asks. The door does not pass it on either.
+func withoutNames(body []byte) []byte {
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(body, &fields) != nil {
+		return body
+	}
+	all := len(fields)
+	for _, name := range []string{"user", "metadata", "safety_identifier", "prompt_cache_key"} {
+		delete(fields, name)
+	}
+	if len(fields) == all {
+		return body
+	}
+	less, err := json.Marshal(fields)
+	if err != nil {
+		return body
+	}
+	return less
+}
+
+// bare is what a home gets of a question: where it goes, its number and its body. The rest that a program and its
+// libraries send with it says something about the customer, and no model needs it.
+func bare(r *http.Request, call uint64) *http.Request {
+	r = r.Clone(r.Context())
+	r.Header = http.Header{"Content-Type": {"application/json"}, callHeader: {formatCall(call)}, "User-Agent": {""}}
+	r.URL.RawQuery = ""
+	return r
+}
+
 // ask puts a question to a home and counts what it uses.
 func (s *Session) ask(r *http.Request, q asked) (*http.Response, error) {
 	call := s.tally.next()
-	r = r.Clone(r.Context())
-	r.Header.Set(callHeader, formatCall(call))
+	r = bare(r, call)
 	answer, err := s.RoundTrip(r)
 	if err != nil {
 		return nil, err

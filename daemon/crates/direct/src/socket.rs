@@ -68,10 +68,15 @@ impl fmt::Debug for Socket {
 }
 
 impl Socket {
-    /// Opens it on a free port. Nobody has to know which: who may come is told.
-    pub(crate) fn open() -> io::Result<Arc<Self>> {
-        let v4 = System::open(Ipv4Addr::UNSPECIFIED.into());
-        let v6 = System::open(Ipv6Addr::UNSPECIFIED.into());
+    /// Opens it on a free port. Nobody has to know which: who may come is told. `hidden`: nobody may, so no network
+    /// reaches it.
+    pub(crate) fn open(hidden: bool) -> io::Result<Arc<Self>> {
+        let (v4, v6) = if hidden {
+            (Ipv4Addr::LOCALHOST, Ipv6Addr::LOCALHOST)
+        } else {
+            (Ipv4Addr::UNSPECIFIED, Ipv6Addr::UNSPECIFIED)
+        };
+        let (v4, v6) = (System::open(v4.into()), System::open(v6.into()));
         let ways: Vec<Way> = match (v4, v6) {
             (Err(e), Err(_)) => return Err(e),
             (v4, v6) => [v4, v6].into_iter().flatten().map(Way::System).collect(),
@@ -130,6 +135,11 @@ impl Socket {
     /// The addresses of this socket, for the other end if it is in the same home, and those of IPv6.
     pub(crate) fn hosts(&self) -> Vec<SocketAddr> {
         self.ways.iter().flat_map(Way::hosts).collect()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn ports(&self) -> Vec<SocketAddr> {
+        self.ways.iter().map(|w| w.local().unwrap()).collect()
     }
 
     /// The port for IPv4, for the router.
@@ -452,7 +462,7 @@ mod tests {
     /// heard and answered from the port that he knows.
     #[tokio::test]
     async fn it_is_silent_to_strangers_on_both_kinds_of_addresses() {
-        let socket = Socket::open().unwrap();
+        let socket = Socket::open(false).unwrap();
         for way in &socket.ways {
             let port = way.local().unwrap().port();
             let here: IpAddr = match way.local().unwrap() {

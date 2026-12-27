@@ -32,10 +32,15 @@ type socket struct {
 }
 
 // listen opens it. network is nil but in a test, where the network is made up.
-func listen(open func() (net.PacketConn, error), network transport.Net) (*socket, error) {
+func listen(open func() (net.PacketConn, error), network transport.Net, hidden bool) (*socket, error) {
 	if open == nil {
-		// One socket for IPv4 and IPv6, and any port: nobody comes to it who was not told.
-		open = func() (net.PacketConn, error) { return net.ListenPacket("udp", ":0") } //nolint:gosec,noctx // see above
+		// One socket for IPv4 and IPv6, and any port: nobody comes to it who was not told. When nobody is, no network
+		// reaches it.
+		at := ":0"
+		if hidden {
+			at = "127.0.0.1:0"
+		}
+		open = func() (net.PacketConn, error) { return net.ListenPacket("udp", at) } //nolint:gosec,noctx // see above
 	}
 	udp, err := open()
 	if err != nil {

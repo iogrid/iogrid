@@ -27,20 +27,31 @@ import (
 const connectUsage = `iogrid connect — your program, or our AI models, at an address on this computer
 
 Usage:
-  iogrid connect PROGRAM [--port 7070] [--tcp]   your program ("iogrid ls" shows its name and id)
-  iogrid connect ai [--port 7071]                the models, in the form of OpenAI's API
+  iogrid connect PROGRAM [--port 7070] [--tcp] [--private]   your program ("iogrid ls" shows its name and id)
+  iogrid connect ai [--port 7071] [--private]                the models, in the form of OpenAI's API
 
 It prints the address, alone on standard output, and stays until Ctrl-C. Requests to it need no
 key: this tool has yours, and only programs on this computer reach the address. Web pages of
 others do not.
 
-The bytes go directly to the computer where the program runs, encrypted from end to end, and
-only until that way is open over ioGrid. With several copies the nearest one is asked, and
-another one when it is gone.
+The bytes go directly to the computer where the program runs, encrypted from end to end. With
+several copies the nearest one is asked, and another one when it is gone.
+
+Two things to know, and --private is without both:
+  - The computers where the program or the model runs learn the internet address of this one,
+    as on every direct connection. They belong to other people.
+  - Until the first connection stands, and whenever there is none, requests go through ioGrid's
+    door. They are encrypted on the way to it and on the way from it, but not for our server.
+And one that --private does not change: what a program or a model works on is in the memory of
+the computer where it runs.
 
 Options:
   --port N    the port here (default: 7070, for ai 7071, and a free one if that is taken)
   --tcp       the program does not speak HTTP: every connection goes to its port as it is
+  --private   everything goes over ioGrid and is encrypted from here to the computer that answers.
+              That one does not learn your address, and our server passes on what is encrypted for the
+              other end. It is slower, a request waits up to 15 s for such a connection and fails
+              without one, and transcriptions are not possible
 
 Environment:
   IOGRID_API_KEY        the same API key as for "iogrid build"
@@ -51,6 +62,8 @@ type connectOptions struct {
 	what string
 	port int
 	tcp  bool
+	// private: no home learns our address, and nothing goes through the door.
+	private bool
 }
 
 func parseConnect(args []string) (*connectOptions, error) {
@@ -59,6 +72,7 @@ func parseConnect(args []string) (*connectOptions, error) {
 	flags.SetOutput(io.Discard)
 	flags.IntVar(&o.port, "port", 0, "")
 	flags.BoolVar(&o.tcp, "tcp", false, "")
+	flags.BoolVar(&o.private, "private", false, "")
 	for rest := args; ; { // options may stand behind the name
 		if err := flags.Parse(rest); errors.Is(err, flag.ErrHelp) {
 			return nil, err
@@ -123,7 +137,10 @@ func runConnect(ctx context.Context, args []string, say func(string, ...any), ou
 	if err != nil {
 		return usagef("IOGRID_BUILD_URL is no address")
 	}
-	con := &connector{base: base, key: key, say: say}
+	con := &connector{key: key, say: say, private: o.private}
+	if !o.private {
+		say("the computers that answer can learn the internet address of this one, and our server can read what goes through its door. --private is without both.")
+	}
 	defer con.all.Wait()
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
@@ -136,7 +153,7 @@ func runConnect(ctx context.Context, args []string, say func(string, ...any), ou
 		say("the models answer at the address below, as OpenAI's do. For its libraries:\n  OPENAI_BASE_URL=http://%s/v1  OPENAI_API_KEY=none", listener.Addr())
 		_, _ = fmt.Fprintf(out, "http://%s/v1\n", listener.Addr())
 		return serveHere(ctx, listener, &direct.LocalAI{
-			Door: base.JoinPath("v1/ai"), Key: key,
+			Door: con.door(base.JoinPath("v1/ai")), Key: key,
 			Connect: func(model string) (*direct.End, error) { return con.connect(ctx, base.JoinPath("v1/ai/direct"), model) },
 		})
 	}
@@ -159,21 +176,30 @@ func runConnect(ctx context.Context, args []string, say func(string, ...any), ou
 		return end.Forward(ctx, listener)
 	}
 	_, _ = fmt.Fprintf(out, "http://%s\n", listener.Addr())
-	return serveHere(ctx, listener, &direct.Local{End: end, Door: program.JoinPath("http"), Key: key})
+	return serveHere(ctx, listener, &direct.Local{End: end, Door: con.door(program.JoinPath("http")), Key: key})
 }
 
 // connector makes the connections and says how they are.
 type connector struct {
-	base *url.URL
-	key  string
-	say  func(string, ...any)
-	all  sync.WaitGroup
+	key     string
+	say     func(string, ...any)
+	private bool
+	all     sync.WaitGroup
+}
+
+// door is where requests go while there is no connection: nowhere, when that has to be private.
+func (c *connector) door(at *url.URL) *url.URL {
+	if c.private {
+		return nil
+	}
+	return at
 }
 
 func (c *connector) connect(ctx context.Context, at *url.URL, model string) (*direct.End, error) {
 	news := make(chan struct{}, 1)
 	end, err := direct.New(direct.Config{
 		URL: at.String(), Header: http.Header{"Authorization": {"Bearer " + c.key}}, Model: model, Version: version,
+		Hidden: c.private,
 		Changed: func() {
 			select {
 			case news <- struct{}{}:
@@ -190,6 +216,10 @@ func (c *connector) connect(ctx context.Context, at *url.URL, model string) (*di
 	}
 	c.all.Go(func() {
 		if err := end.Run(ctx); errors.Is(err, direct.ErrRefused) {
+			if c.private {
+				c.say("%sno private connection is offered here, so requests fail. Without --private they go through ioGrid's door.", about)
+				return
+			}
 			c.say("%sno direct way is offered here. Everything goes over ioGrid.", about)
 		}
 	})
@@ -200,7 +230,7 @@ func (c *connector) connect(ctx context.Context, at *url.URL, model string) (*di
 				return
 			case <-news:
 			}
-			if now := described(end.Nearest()); now != last {
+			if now := described(end.Nearest(), c.private); now != last {
 				last = now
 				c.say("%s%s", about, now)
 			}
@@ -210,7 +240,7 @@ func (c *connector) connect(ctx context.Context, at *url.URL, model string) (*di
 }
 
 // described says in one line how the homes are reached.
-func described(homes []*direct.Session) string {
+func described(homes []*direct.Session, private bool) string {
 	var directly, over int
 	var nearest time.Duration
 	why := "looking for a direct way"
@@ -229,10 +259,16 @@ func described(homes []*direct.Session) string {
 				why = "the direct way is slower now"
 			case direct.Loses:
 				why = "the direct way loses too much now"
+			case direct.Hidden:
+				why = "its owner allows no direct way. It is encrypted from here to that computer"
 			}
 		}
 	}
 	switch {
+	case private && over == 0:
+		return "no computer is connected now. Requests wait for one."
+	case private:
+		return "connected over ioGrid, and encrypted from here to the computer"
 	case directly+over == 0:
 		return "no computer is connected now. Requests go over ioGrid."
 	case over == 0 && directly == 1:

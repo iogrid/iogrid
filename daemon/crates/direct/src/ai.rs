@@ -97,6 +97,16 @@ where
         .await;
 }
 
+/// The headers of an answer that a customer gets, as at the door of the service.
+const PASSED: [HeaderName; 6] = [
+    header::CONTENT_TYPE,
+    header::CONTENT_LENGTH,
+    header::TRANSFER_ENCODING,
+    HeaderName::from_static("iogrid-compute-ms"),
+    HeaderName::from_static("iogrid-first-sound-ms"),
+    HeaderName::from_static("iogrid-computed-on"),
+];
+
 /// An answer of this computer, and why. The other end does not show it to its customer: it asks the service.
 type Own = (StatusCode, &'static str);
 
@@ -164,8 +174,15 @@ async fn answer(
     let run: &RunId = &session.run;
     let answer = door.request(run, request).await.map_err(|_| NO_ANSWER)?;
     let (mut head, body) = answer.into_parts();
-    head.headers.remove(SAY);
-    head.headers.remove(header::CONNECTION);
+    // The customer gets what the model says, and nothing about this computer: an error can name its folders. A 400 is
+    // about the question itself.
+    if !head.status.is_success() && head.status != StatusCode::BAD_REQUEST {
+        return Err(NO_ANSWER);
+    }
+    head.headers = PASSED
+        .iter()
+        .filter_map(|name| Some((name.clone(), head.headers.get(name)?.clone())))
+        .collect();
     if !head.status.is_success() {
         return Ok(Response::from_parts(head, body)); // `call` ends here, with nothing used
     }
@@ -342,17 +359,25 @@ mod tests {
     use serde_json::{json, Value};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-    struct NoModel;
+    /// It answers with this status and tells more than anybody wants to know, or it is not there.
+    struct Model(Option<StatusCode>);
 
     #[async_trait::async_trait]
-    impl Door for NoModel {
+    impl Door for Model {
         async fn request(&self, _: &RunId, _: Request<Body>) -> Result<Response<Body>, Trouble> {
-            Err(Trouble::Gone)
+            let said = Full::new(Bytes::from_static(b"in /folder")).map_err(|e| match e {});
+            let mut answer = Response::new(said.boxed());
+            *answer.status_mut() = self.0.ok_or(Trouble::Gone)?;
+            for (name, value) in [("server", "computer"), ("iogrid-compute-ms", "7")] {
+                let value = HeaderValue::from_static(value);
+                answer.headers_mut().insert(name, value);
+            }
+            Ok(answer)
         }
     }
 
     #[async_trait::async_trait]
-    impl Port for NoModel {
+    impl Port for Model {
         async fn connect(&self, _: &RunId) -> Result<Box<dyn Stream>, Trouble> {
             Err(Trouble::Gone)
         }
@@ -360,20 +385,25 @@ mod tests {
 
     /// What a home with so many KB for all questions says to one of 100 KB whose last byte never comes.
     async fn half_a_question(room: usize) -> String {
+        said(room, Model(None), 102_400, "{").await
+    }
+
+    /// What a home says to a question of this length.
+    async fn said(room: usize, model: Model, length: usize, question: &str) -> String {
         let session = Session::new(
             RunId::try_from("0123456789abcdef0123456789abcdef".to_owned()).unwrap(),
             Key::new().unwrap().cert.to_vec(),
             true,
-            Socket::open().unwrap(),
+            Socket::open(false).unwrap(),
             transport(Rate::Measured),
             Arc::new(Semaphore::new(room)),
         )
         .unwrap();
         session.tally.budget(100);
         let (mut customer, home) = tokio::io::duplex(1 << 20);
-        let served = tokio::spawn(serve(Arc::new(session), Arc::new(NoModel), home));
+        let served = tokio::spawn(serve(Arc::new(session), Arc::new(model), home));
         let head = format!(
-            "POST {CHAT} HTTP/1.1\r\nHost: home\r\nIogrid-Call: 1\r\nContent-Length: 102400\r\n\r\n{{"
+            "POST {CHAT} HTTP/1.1\r\nHost: home\r\nIogrid-Call: 1\r\nContent-Length: {length}\r\n\r\n{question}"
         );
         customer.write_all(head.as_bytes()).await.unwrap();
         let mut said = String::new();
@@ -390,6 +420,28 @@ mod tests {
         assert!(said.contains("iogrid-direct: room"), "{said}");
         let said = half_a_question(100).await;
         assert!(said.contains("iogrid-direct: slow"), "{said}");
+    }
+
+    /// The owner has privacy too: no word about the computer in an answer, and no text of its own faults.
+    #[tokio::test]
+    async fn an_answer_says_nothing_about_this_computer() {
+        let question = r#"{"model":"m","messages":[{"role":"user","content":"hello"}]}"#;
+        for (status, passes) in [(400, true), (500, false), (404, false), (302, false)] {
+            let model = Model(StatusCode::from_u16(status).ok());
+            let said = said(999, model, question.len(), question).await;
+            assert!(!said.contains("computer"), "{status}: {said}");
+            assert_eq!(said.contains("/folder"), passes, "{status}: {said}");
+            assert_eq!(
+                said.contains("iogrid-compute-ms: 7"),
+                passes,
+                "{status}: {said}"
+            );
+            assert_eq!(
+                said.contains("iogrid-direct: model"),
+                !passes,
+                "{status}: {said}"
+            );
+        }
     }
 
     fn chat(more: Value) -> Option<Value> {

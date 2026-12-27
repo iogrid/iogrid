@@ -19,10 +19,11 @@ import (
 // Local is an address on the customer's own computer. What goes in there comes out at the port of his program.
 //
 // A request takes the connection to the nearest home. Until there is one, and where there is none, it goes to
-// the door: the same program over HTTPS to our service.
+// the door: the same program over HTTPS to our service, which could read it there.
 type Local struct {
 	End *End
-	// Door is where the program is reached over HTTPS: https://…/v1/programs/{id}/http.
+	// Door is where the program is reached over HTTPS: https://…/v1/programs/{id}/http. Without a Door a request
+	// waits for a home, and fails when none comes.
 	Door *url.URL
 	Key  string
 	HTTP http.RoundTripper
@@ -52,6 +53,8 @@ func newProxy(roads http.RoundTripper) *httputil.ReverseProxy {
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
 			switch {
 			case r.Context().Err() != nil: // nobody listens
+			case errors.Is(err, ErrNotNow): // only without a Door
+				fail(w, http.StatusServiceUnavailable, "not_connected", "No computer is connected now over a line that is encrypted from end to end, and this address uses no other.")
 			case errors.Is(err, ErrNoRun):
 				fail(w, http.StatusServiceUnavailable, "not_ready", "No copy of the program is ready now.")
 			case errors.Is(err, ErrProgram):
@@ -97,7 +100,7 @@ func (l *Local) RoundTrip(r *http.Request) (*http.Response, error) {
 	if err != nil {
 		return nil, err
 	}
-	for _, home := range l.End.Nearest() {
+	for _, home := range l.End.connected(r.Context(), l.Door == nil) {
 		answer, err := home.RoundTrip(r)
 		switch {
 		case errors.Is(err, ErrNotNow), errors.Is(err, ErrNoRun) && repeat():
@@ -105,7 +108,28 @@ func (l *Local) RoundTrip(r *http.Request) (*http.Response, error) {
 		}
 		return answer, err
 	}
+	if l.Door == nil {
+		return nil, ErrNotNow
+	}
 	return throughDoor(r, l.Door, l.Key, l.HTTP)
+}
+
+// waitForHome is how long a request without a door waits for a home.
+const waitForHome = 15 * time.Second
+
+// connected are the homes that can be asked now, the nearest first. wait: there is no other way, so it waits for the first one.
+func (e *End) connected(ctx context.Context, wait bool) []*Session {
+	for end := time.Now().Add(waitForHome); ; {
+		all := e.Nearest()
+		if len(all) > 0 || !wait || e.over.Load() || !time.Now().Before(end) {
+			return all
+		}
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
 }
 
 // keepSmall makes a request with a small body one that can be sent a second time.
@@ -180,7 +204,7 @@ func (e *End) Forward(ctx context.Context, listener net.Listener) error {
 		}
 		go func() {
 			defer func() { _ = conn.Close() }()
-			to, err := e.dialWithin(ctx, 15*time.Second)
+			to, err := e.dialWithin(ctx, waitForHome)
 			if err != nil {
 				return
 			}

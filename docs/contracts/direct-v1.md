@@ -31,7 +31,7 @@ Sec-WebSocket-Protocol: iogrid-direct-1
 
 `400` without that subprotocol; `401`, `403` and `404` mean that there is no direct way for this key or program, and everything goes through the door over HTTPS. While `PROGRAM_GATEWAY_DIRECT` is off these addresses are not there, so it is `404` as well.
 
-**The home** is asked over its line, once for each customer's end and each copy of the program: `POST /v1/runs/{run}/direct`. Both bodies stay open. A daemon that does not know this route, or whose owner has not switched it on (`iogridd configure --direct-way true`), answers `404`; it is left alone for 5 minutes, and the door is used.
+**The home** is asked over its line, once for each customer's end and each copy of the program: `POST /v1/runs/{run}/direct`. Both bodies stay open. A daemon that does not know this route, or whose owner has not switched it on (`iogridd configure --direct-way hidden` or `on`, section 5a), answers `404`; it is left alone for 5 minutes, and the door is used.
 
 1. The tool says `hello` within 5 s, we say `welcome`.
 2. We send `open` to each copy that is ready. The home answers `ready`, and we tell the tool of a `home`.
@@ -47,10 +47,10 @@ A message is one JSON object of at most 8 KB with its kind in `t`. A field that 
 |---|---|---|---|
 | `hello` | tool | `version`, `cert`, `model` | first message |
 | `welcome` | us | `stun` | servers that say how the internet sees one, up to 4, as host:port |
-| `home` | us | `slot`, `cert`, `counted` | a home, and its number on this link |
+| `home` | us | `slot`, `cert`, `counted`, `hidden` | a home, and its number on this link. `hidden`: as it says itself |
 | `gone` | us | `slot` | not over us now. A direct way stays |
 | `open` | us, to the home | `cert`, `who`, `stun`, `counted` | somebody wants to connect. `who` tells this customer's end from another one and says nothing else: it is a hash of the certificate and the workspace |
-| `ready` | home | `cert` | made for this connection |
+| `ready` | home | `cert`, `hidden` | made for this connection. `hidden`: this home tells nobody its address, so a look would find nothing |
 | `try` | both | `round`, `user`, `password` | look for a direct way now (RFC 8445, 5.3) |
 | `at` | both | `round`, `candidate` | an address of mine (RFC 8839, 5.1) |
 | `again` | home | | my addresses have changed |
@@ -85,7 +85,7 @@ A look (section 5) sends packets to addresses that the other end has named. So o
 ## 4. The connection
 
 - **QUIC version 1 with TLS 1.3**, ALPN `iogrid-direct-1`. The tool is the client.
-- **Keys:** each end makes a new key (ECDSA P-256) and a certificate for it, the home one for each connection. Each accepts exactly the certificate that we have named, and nothing else. So nobody else can join, and we cannot read what we carry.
+- **Keys:** each end makes a new key (ECDSA P-256) and a certificate for it, the home one for each connection. Each accepts exactly the certificate that we have named, and nothing else. So nobody else can join, and what we carry is encrypted for the other end and not for us. Both ends rely on us in one thing: that the certificate we name is that of the other end. A service that named one of its own instead could read along. This one does not, and `meet` is the only place where a certificate is named.
 - **One stream for each connection to the program.** Its first byte says what it is: `1` goes to the program's port as it is, HTTP, WebSocket or any other TCP; `2` is a question to a model, counted. A stream costs no round trip, and a lost packet holds up only its own stream.
 - The home ends a stream with `1` when that run is not there, and with `2` when the program does not answer. After `1` nothing has reached a program, so the tool asks another copy, or the door.
 - 128 streams at once for each connection, 32 connections to one run and 256 to one computer; who comes later goes through the door. Alive for 60 s without a packet.
@@ -107,9 +107,55 @@ Both ends check all pairs at the same time, which opens the routers in between. 
 
 A look that finds nothing is repeated after 1 s, 5 s, 30 s, 1 min and then every 5 min; and at once after a change of the network, after the loss of a direct way, on a new link and on `again`.
 
-**Who is told what.** The address of a home goes to the customer's end that is being connected to it and to nobody else, and the other way round. An address **inside** a home is told only when both ends come to us from the same IPv4 address or the same IPv6 network; that is what we see and not what an end says. Nobody can ask us who is where. We write no address down.
+**Who is told what.** The address of a home goes to the customer's end that is being connected to it and to nobody else, and the other way round. An address **inside** a home is told only when both ends come to us from the same IPv4 address or the same IPv6 network; that is what we see and not what an end says. Nobody can ask us who is where. We write no address down. Either end can choose to be told nothing and to tell nothing: section 5a.
 
 **A home is silent.** Its socket answers a packet only when it comes over us, or from an address that has proven the password of the present round. Everybody else gets nothing, not even a refusal.
+
+## 5a. Who can read what, and who learns whose address
+
+**Three ways for the bytes, and who can read them:**
+
+| | Encrypted | Our service |
+|---|---|---|
+| **direct** | from the customer's computer to the one where the program runs, TLS 1.3 | does not see them |
+| **over us** (`relay`) | the same connection, the same two ends | passes packets on. It sees when and how many |
+| **the door**, HTTPS to our address | from the customer to us, and from us to the home: two pieces | can read them on their way through |
+
+The door is used until the first connection stands (about 0.2 s), when there is none, for what only the door can do (section 7), and for everybody who has no tool of ours beside the program. `near` is a door as well: the part of the way from the customer to us is HTTPS that ends here.
+
+At both ends the bytes are in the clear: in the program there, and in the memory of the computer that it runs on.
+
+**On a direct way each end learns the address of the other one on the internet**, as on every connection. Either end can say no, and nobody is asked for a reason:
+
+| | Choice | What it does |
+|---|---|---|
+| The customer | `iogrid connect --private` | everything over us, encrypted from end to end. No home learns an address. No look, no STUN server, and never the door: without a connection a request waits 15 s and fails |
+| The owner of a computer | `iogridd configure --direct-way` | `off`, which is how it begins: no such connection, everything over the line. `hidden`: encrypted from end to end, always over us, no address to anybody, no port that a network reaches, no question to the router. `on`: direct where it can be |
+
+One of the two is enough: with a home that is `hidden`, or a tool that is `--private`, there is no look at all. `near` leaves a hidden home to the line, for it could only give it a second way over us.
+
+**Who learns what:**
+
+| | Learns |
+|---|---|
+| The customer's end | the address of each computer at which it is connected directly to a copy of its program, or for a model of each checked computer that has it. An address inside a home only when both are in the same one. Not whose computer it is |
+| The home | the address of the customer's end, and for `near` that of our service. Of the customer only `who`, a hash that is another one with each start of the tool |
+| Us | the addresses from which both ends come to us, and those that they name; in memory, as long as they are connected. And which way a connection takes |
+| The STUN servers, two public ones or those of `PROGRAM_GATEWAY_STUN` | that a computer with this address asked how it is seen, and when. Not what for, and not who the other end is |
+
+**What is kept, and for how long:**
+
+| | Where | How long |
+|---|---|---|
+| Addresses | memory | until the end is gone. In no table, log, trace or metric |
+| Calls of a connection: their numbers, their units, hashes of the two certificates | memory of one process | an hour after its last link |
+| Who did not say the same: the workspace, the provider, a count, a time | memory of one process | 24 hours |
+| A call to a model that is charged: number, workspace, name of the key, run, provider, units, time | the ledger | as for a call through the door |
+| Which kinds of ways are taken | a metric with two words, `way` and `kind` | as every metric. No name in it |
+
+Nothing of a question, an answer, a path or a name of a host is in any of these.
+
+**A question to a model carries only the question.** The home gets its path, the number of the call and the body, from which the tool has taken `user`, `metadata`, `safety_identifier` and `prompt_cache_key`. No key, no cookie, no name of a program. And the answer carries only the answer: its kind and length, and `Iogrid-Compute-Ms`, `Iogrid-First-Sound-Ms` and `Iogrid-Computed-On`. Of its errors the customer reads only a `400`, which is about the question; any other one is `Iogrid-Direct: model`, for it could name a folder of the owner. A request to a program of the customer's own goes there as it is, for both ends of it are the customer's.
 
 ## 6. When a way dies, or is the worse one
 

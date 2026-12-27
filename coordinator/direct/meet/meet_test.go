@@ -569,3 +569,27 @@ func newKey(t *testing.T) *direct.Key {
 	}
 	return key
 }
+
+// Who can only use a direct way leaves a home alone that stays hidden, and everybody else is told that it does.
+func TestAHomeThatStaysHidden(t *testing.T) {
+	for _, onlyDirect := range []bool{false, true} {
+		w := newTwo(t, &Service{}, newLedger(), "who", "provider")
+		w.h.customer.to.Direct, w.h.slot = onlyDirect, 1
+		for len(w.h.customer.words) > 0 {
+			<-w.h.customer.words
+		}
+		err := w.h.fromHome(t.Context(), direct.Message{Kind: direct.Ready, Cert: w.home.Cert(), Hidden: true})
+		if onlyDirect {
+			if !errors.Is(err, ErrNotThere) || len(w.h.customer.words) != 0 {
+				t.Errorf("%v, %d words", err, len(w.h.customer.words))
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if m, err := direct.Read(<-w.h.customer.words); err != nil || m.Kind != direct.Home || !m.Hidden {
+			t.Errorf("%+v, %v", m, err)
+		}
+	}
+}

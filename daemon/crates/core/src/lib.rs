@@ -47,6 +47,7 @@ use iogrid_workload_ios::host_macos_major;
 use serde::{Deserialize, Serialize};
 use tokio::task::JoinSet;
 
+pub use direct_way::DirectWay;
 pub use iogrid_anti_abuse::{Filter, InMemoryFilter, RulesetSnapshot};
 pub use iogrid_scheduler::{PauseReason as SchedPauseReason, SchedulerConfig, SchedulerHandle};
 pub use iogrid_transport::ConnectConfig as TransportConfig;
@@ -146,11 +147,11 @@ pub struct DaemonConfig {
     /// at once ([`run_programs`]).
     #[serde(default)]
     pub programs: bool,
-    /// Whether customers reach the programs on this computer directly, without our service in between, wherever the
-    /// routers let them. Then they learn its address on the internet, as on every such connection. Only `iogridd
-    /// configure` switches it on or off, for the next start ([`direct_way`]).
+    /// Whether customers have a connection of their own to the programs on this computer, encrypted from end to end:
+    /// always over our service, or directly wherever the routers let them. On a direct one they learn its address on
+    /// the internet. Only `iogridd configure` changes it, for the next start ([`direct_way`]).
     #[serde(default)]
-    pub direct_way: bool,
+    pub direct_way: DirectWay,
     /// The last order of the owner on the website to switch something off that is in these
     /// settings (`iogrid_workload_ios::SwitchOff`).
     #[serde(default)]
@@ -282,7 +283,7 @@ impl Default for DaemonConfig {
             ios_runner: iogrid_workload_ios::RunnerChoice::default(),
             android_builds: false,
             programs: false,
-            direct_way: false,
+            direct_way: DirectWay::Off,
             last_switch_off: 0,
             give_space_back: false,
             ios_max_builds: default_ios_max_builds(),

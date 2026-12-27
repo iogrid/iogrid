@@ -8,7 +8,7 @@ import (
 
 // One real socket sends to a home by both kinds of addresses, under the one address that a connection keeps.
 func TestAHomeMovesUnderAConnection(t *testing.T) {
-	s, err := listen(nil, nil)
+	s, err := listen(nil, nil, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -39,5 +39,17 @@ func TestAHomeMovesUnderAConnection(t *testing.T) {
 	s.forget(address)
 	if s.to(address) != nil {
 		t.Error("it is not forgotten")
+	}
+}
+
+// Who stays hidden has no port that a network reaches.
+func TestAHiddenSocketIsReachedFromHereOnly(t *testing.T) {
+	s, err := listen(nil, nil, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.close()
+	if at := s.udp.LocalAddr().(*net.UDPAddr); !at.IP.IsLoopback() {
+		t.Error(at)
 	}
 }

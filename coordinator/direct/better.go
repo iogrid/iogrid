@@ -12,10 +12,11 @@ import (
 // the tool compares it with the way over our service, by the time there and back and by what arrives
 // (docs/contracts/direct-v1.md, section 6).
 
-// The kinds of the way over our service when a direct one is there and not taken.
+// The kinds of the way over our service when a direct one is there and not taken, or not looked for.
 const (
 	Slower = "slower" // it takes longer
 	Loses  = "loses"  // it loses packets, and less arrives than over our service
+	Hidden = "hidden" // one of the two ends keeps its address to itself. Our service is not told this kind
 )
 
 const (

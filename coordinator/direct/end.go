@@ -27,6 +27,9 @@ type Config struct {
 	Model   string
 	Version string // of the program that this is in
 	HTTP    *http.Client
+	// Hidden looks for no direct way. No STUN server is asked, and no home learns the address of this computer: it
+	// sees that of our service. The connection is encrypted from end to end as every other one.
+	Hidden bool
 	// Changed is called when a home was reached or lost, or has another way now. It returns at once.
 	Changed func()
 
@@ -43,6 +46,7 @@ type End struct {
 	sessions atomic.Uint32 // how many there ever were
 	rounds   atomic.Uint32 // the same: a later one has a higher number, whatever connection it is for
 
+	over  atomic.Bool // no home will come any more
 	link  atomic.Pointer[wire]
 	mu    sync.Mutex
 	stun  []string
@@ -52,6 +56,8 @@ type End struct {
 // kept is a home that our service has named.
 type kept struct {
 	cert    []byte
+	counted bool
+	hidden  bool
 	slot    byte
 	session *Session
 	tally   *tally // the numbers of calls go on, for the two certificates stay the same
@@ -70,7 +76,7 @@ func New(config Config) (*End, error) {
 	if err != nil {
 		return nil, err
 	}
-	socket, err := listen(config.Listen, config.Net)
+	socket, err := listen(config.Listen, config.Net, config.Hidden)
 	if err != nil {
 		return nil, fmt.Errorf("direct: %w", err)
 	}
@@ -92,6 +98,7 @@ func (e *End) stunServers() []string {
 // Run keeps the link to our service and with it the connections to the homes, until ctx ends or our service
 // says that it knows neither the key nor the program. The connections outlive the link.
 func (e *End) Run(ctx context.Context) error {
+	defer e.over.Store(true)
 	defer e.socket.close()
 	var all sync.WaitGroup
 	defer all.Wait()
@@ -321,8 +328,8 @@ func (e *End) home(ctx context.Context, all *sync.WaitGroup, w *wire, m Message)
 		}
 	}
 	ctx, stop := context.WithCancel(ctx)
-	k := &kept{cert: m.Cert, slot: m.Slot, stop: stop, tally: &tally{end: e, home: m.Cert}, looks: &Limit{Most: LooksAtOnce, Every: LookEvery}}
-	k.session = e.newSession(k, m.Counted)
+	k := &kept{cert: m.Cert, counted: m.Counted, hidden: m.Hidden, slot: m.Slot, stop: stop, tally: &tally{end: e, home: m.Cert}, looks: &Limit{Most: LooksAtOnce, Every: LookEvery}}
+	k.session = e.newSession(k)
 	k.session.relay.link.Store(link)
 	e.homes = append(e.homes, k)
 	all.Go(func() { e.keep(ctx, k) })
@@ -344,7 +351,7 @@ func (e *End) keep(ctx context.Context, k *kept) {
 			return
 		}
 		link := k.session.relay.link.Load()
-		k.session = e.newSession(k, k.session.counted)
+		k.session = e.newSession(k)
 		k.session.relay.link.Store(link)
 		e.mu.Unlock()
 		select {

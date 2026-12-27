@@ -75,6 +75,7 @@ type setting struct {
 	real       bool   // the network of this computer, not one that is made up
 	rate       string // the congestion control of the home: cubic, bbr, or its own
 	homes      int
+	hidden     bool   // the home tells nobody its address
 	mobile     router // of a second network, to which the customer's computer can move
 	uplink     int    // Mbit/s that the home can send, 0 is no limit; its router keeps up to 200 ms waiting
 }
@@ -104,6 +105,7 @@ type world struct {
 	opens     atomic.Int64
 	ways      chan string
 	doors     atomic.Int64 // requests that came to the door
+	udp       atomic.Int64 // packets on the internet that is made up
 	ended     chan error   // why the last customer's end has ended
 }
 
@@ -134,6 +136,7 @@ func newWorld(t testing.TB, s setting) *world {
 			CIDR: "198.51.100.0/24", MinDelay: s.between, QueueSize: 1 << 16, LoggerFactory: quiet,
 		}))
 		w.routers.AddChunkFilter(func(c vnet.Chunk) bool {
+			w.udp.Add(1)
 			from, _, _ := net.SplitHostPort(c.SourceAddr().String())
 			to, _, _ := net.SplitHostPort(c.DestinationAddr().String())
 			if from == stunIP || to == stunIP {
@@ -226,6 +229,9 @@ func (w *world) stun() {
 // home starts the program of a home and puts it into this internet.
 func (w *world) home(program string, n int, tool *vnet.Net) {
 	env := append(os.Environ(), "KUBECONFIG=", "RATE="+w.s.rate)
+	if w.s.hidden {
+		env = append(env, "HIDDEN=yes")
+	}
 	if !w.s.real {
 		inside, outside := fmt.Sprintf("10.0.%d", n), 100+n
 		var computer *vnet.Net

@@ -42,7 +42,7 @@ var (
 // Now is which way the bytes of a home take at present.
 type Now struct {
 	Way  string        // ByDirect or ByRelay
-	Type string        // of a direct way, the kind of the home's address: host, srflx or prflx; else Slower, Loses or ""
+	Type string        // of a direct way, the kind of the home's address: host, srflx or prflx; else Slower, Loses, Hidden or ""
 	IPv6 bool          // of a direct way
 	Time time.Duration // there and back
 	Open int           // connections to the program
@@ -53,6 +53,7 @@ type Session struct {
 	end     *End
 	cert    []byte // the home's
 	counted bool
+	hidden  bool         // one of the two keeps its address to itself, so the way over our service is the only one
 	address *net.UDPAddr // made up, stays the same on every way
 	relay   *relayed
 	conn    atomic.Pointer[quic.Conn]
@@ -67,9 +68,9 @@ type Session struct {
 	looks *Limit
 }
 
-func (e *End) newSession(k *kept, counted bool) *Session {
+func (e *End) newSession(k *kept) *Session {
 	s := &Session{
-		end: e, cert: k.cert, counted: counted, tally: k.tally, looks: k.looks, address: madeUp(e.sessions.Add(1)),
+		end: e, cert: k.cert, counted: k.counted, hidden: k.hidden || e.config.Hidden, tally: k.tally, looks: k.looks, address: madeUp(e.sessions.Add(1)),
 		words: make(chan Message, 64), poke: make(chan struct{}, 1), fresh: make(chan struct{}, 1), moved: make(chan struct{}, 1),
 	}
 	s.relay = newRelayed(s.address)
@@ -108,6 +109,9 @@ func (s *Session) Now() *Now {
 	}
 	now := *s.way.Load()
 	now.Time, now.Open = conn.ConnectionStats().SmoothedRTT, int(s.open.Load())
+	if s.hidden {
+		now.Type = Hidden
+	}
 	return &now
 }
 
@@ -268,7 +272,7 @@ func (w *ways) choose(ctx context.Context) error {
 			return context.Cause(w.conn.Context())
 
 		case <-w.next.C:
-			if w.isDirect() {
+			if w.isDirect() || w.s.hidden {
 				continue
 			}
 			if !w.looks.Take() {

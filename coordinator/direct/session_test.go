@@ -42,7 +42,7 @@ func (s *counter) count(kind string) int {
 func (e *End) sessionWith(link Link) *Session {
 	k := &kept{cert: e.key.Cert(), looks: &Limit{Most: LooksAtOnce, Every: LookEvery}}
 	k.tally = &tally{end: e, home: k.cert}
-	s := e.newSession(k, false)
+	s := e.newSession(k)
 	s.relay.link.Store(&linked{Link: link, slot: 1})
 	return s
 }

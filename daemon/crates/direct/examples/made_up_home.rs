@@ -265,9 +265,12 @@ async fn main() -> Result<(), Failure> {
                 Ok("bbr") => Rate::Bbr,
                 _ => Rate::Measured,
             };
-            Home::start_made_up(door.clone(), net, opened, rate)?
+            Home::start_made_up(door.clone(), net, opened, rate, var("HIDDEN").is_ok())?
         }
-        Err(_) => Home::start(door.clone(), Config { ask_router: false })?,
+        Err(_) => {
+            let (ask_router, hidden) = (false, var("HIDDEN").is_ok());
+            Home::start(door.clone(), Config { ask_router, hidden })?
+        }
     };
     let lines = TcpListener::bind("127.0.0.1:0").await?;
     let mut out = tokio::io::stdout();

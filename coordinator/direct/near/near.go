@@ -77,7 +77,7 @@ func (n *Near) introduce(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	n.service.Serve(w, r, func(context.Context, string) (meet.To, error) {
-		return meet.To{Who: "near", Runs: func(context.Context) ([]meet.Run, error) { return []meet.Run{to.run}, nil }}, nil
+		return meet.To{Who: "near", Direct: true, Runs: func(context.Context) ([]meet.Run, error) { return []meet.Run{to.run}, nil }}, nil
 	})
 }
 

@@ -54,6 +54,8 @@ pub(crate) struct Message {
     pub candidate: String,
     #[serde(skip_serializing_if = "is_false")]
     pub counted: bool,
+    #[serde(skip_serializing_if = "is_false")]
+    pub hidden: bool,
     #[serde(skip_serializing_if = "is_zero")]
     pub call: u64,
     #[serde(skip_serializing_if = "is_zero")]
