@@ -9,18 +9,19 @@
     <welcome    file="Welcome.html"    mime-type="text/html"/>
     <license    file="License.html"    mime-type="text/html"/>
     <conclusion file="Conclusion.html" mime-type="text/html"/>
-    <!-- Before the password: a Mac that is too small for builds hears what it is ready for. The limits are those
-         of the program and of the website (web/src/test/mac-needs.test.ts). -->
-    <installation-check script="canBuild()"/>
+    <!-- Before the password: a Mac that is too small for all of it hears what it is ready for. The limits are
+         those of the program and of the website (web/src/test/mac-needs.test.ts). What one with 8 GB can do says
+         the page that opens at the end. -->
+    <installation-check script="canWork()"/>
     <script><![CDATA[
-        function canBuild() {
-            var memory = Math.floor(system.sysctl('hw.memsize') / 1073741824);
+        function canWork() {
+            var memory = Math.ceil(system.sysctl('hw.memsize') / 1073741824);
             var major = parseInt(system.version.ProductVersion, 10);
             var why = '';
             if (system.sysctl('hw.optional.arm64') != 1) {
                 why = 'an Apple chip, and this Mac has none';
-            } else if (memory < 16) {
-                why = '16 GB of memory, and this Mac has ' + memory;
+            } else if (memory < 8) {
+                why = '8 GB of memory, and this Mac has ' + memory;
             } else if (major < 15) {
                 why = 'macOS 15 or newer, and this Mac has ' + major;
             }
