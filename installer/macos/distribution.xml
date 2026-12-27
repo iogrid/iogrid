@@ -15,7 +15,7 @@
     <installation-check script="canWork()"/>
     <script><![CDATA[
         function canWork() {
-            var memory = Math.floor(system.sysctl('hw.memsize') / 1073741824);
+            var memory = Math.ceil(system.sysctl('hw.memsize') / 1073741824);
             var major = parseInt(system.version.ProductVersion, 10);
             var why = '';
             if (system.sysctl('hw.optional.arm64') != 1) {

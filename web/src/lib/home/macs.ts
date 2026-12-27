@@ -94,7 +94,7 @@ function tooSmall(m: HomeMac): string {
 /** Whether ioGrid has looked at it, before phones and private apps come. */
 function look(m: HomeMac): Says {
   const { askedAt, answeredAt, reason } = m.about.check ?? {};
-  const until = "Until then it builds only apps whose code is public.";
+  const until = m.about.phonesAlone && !m.about.does.iphone ? "Until then nothing runs on it." : "Until then it builds only apps whose code is public.";
   if (askedAt && !answeredAt) {
     return { before: "We look at", text: `You asked ${when(askedAt)}, and the answer comes here within a day. ${until}`, short: "we look at it" };
   }
@@ -136,7 +136,7 @@ export function macSays(m: HomeMac): Says {
       const it = "Leave it switched on and awake. You can close this page.";
       return m.adds
         ? { is: "sets up more.", text: `What it could do before is ready. Nothing new comes to it until this is done, in ten minutes or more. ${it}`, short: "sets up more" }
-        : { is: "is getting ready.", text: `That takes ${m.about.does.iphone ? "an hour" : "ten minutes"} or more. ${it}`, short: "gets ready" };
+        : { is: "is getting ready.", text: `That takes ${m.about.does.iphone || m.about.phonesAlone ? "an hour" : "ten minutes"} or more. ${it}`, short: "gets ready" };
     }
     case "changes":
       return { is: "is changing over.", text: m.why ?? "", short: "changes over" };

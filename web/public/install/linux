@@ -831,7 +831,7 @@ has_android() { printf '%s\n' "$1" | grep -qx 'android_builds = true'; }
 # What it needs for any of it and this Mac has not, or nothing. The same limits as in the program
 # (daemon/crates/workload-ios/src/lib.rs) and on the website (MAC_NEEDS).
 why_nothing() {
-    memory=$(($(sysctl -n hw.memsize) / 1073741824))
+    memory=$((($(sysctl -n hw.memsize) + 1073741823) / 1073741824))
     major=$(macos_major)
     if [ "$ARCH" != arm64 ]; then
         echo "an Apple chip, and this Mac has none"
@@ -845,7 +845,7 @@ why_nothing() {
 # Whether this Mac runs Android phones and neither iPhones nor builds. $memory is what it has.
 only_phones() {
     [ "$OS" = darwin ] || return 1
-    memory=$(($(sysctl -n hw.memsize) / 1073741824))
+    memory=$((($(sysctl -n hw.memsize) + 1073741823) / 1073741824))
     [ "$memory" -lt 16 ] && [ -z "$(why_nothing)" ]
 }
 

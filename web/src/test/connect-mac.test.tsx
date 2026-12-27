@@ -309,12 +309,20 @@ describe("/connect", () => {
       const one = screen.getByRole("switch", { name: PHONES });
       expect(one).toBeDisabled();
       expect(one).toHaveAccessibleDescription(
-        "Not yet: the program on it has to be version 0.1.9 or newer. Connect it, and its page has the new version. Then open this page again.",
+        "Not yet: the program on it has to be version 0.1.9 or newer. Connect it, and its page says when that is there for it. Then open this page again.",
       );
       await press(CONNECT);
       expect(wentTo().part).toMatchObject({ iphone: "off", android: "off" });
       await open("#connected");
-      expect(document.body).toHaveTextContent(`${RUNS} For that the program on it has to be version 0.1.9 or newer. Its page has the new version`);
+      expect(document.body).toHaveTextContent(`${RUNS} For that the program on it has to be version 0.1.9 or newer. Its page says when that is there for it; then open`);
+    });
+
+    it.each([undefined, "phones"])("that builds for its owner without a virtual machine hears why not, whatever its version: %s", async (only) => {
+      await open(facts({ memory: "8", iphone: "own", ...(only && { only }) }));
+      expect(screen.getByRole("switch", { name: PHONES })).toHaveAccessibleDescription(
+        "Not on this Mac: this Mac builds your own iPhone apps without a virtual machine, and Android needs the other way.",
+      );
+      expect(document.body).not.toHaveTextContent("0.1.9");
     });
   });
 

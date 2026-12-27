@@ -81,7 +81,8 @@ export function May({ mac, again }: { mac: HomeMac; again: () => void }) {
           servicesOf(mac).map((s) => {
             const on = does[s.does];
             const goes = on && sent.includes(s.does);
-            const more = goes ? "Goes off when the last one on it has ended." : on ? `On. ${s.takes}` : "Off. You can switch it on at the Mac itself.";
+            const newer = mac.about.phonesAlone === "newer";
+            const more = goes ? "Goes off when the last one on it has ended." : on ? `On. ${s.takes}` : `Off. ${newer ? `It needs version ${MAC_NEEDS.phones.since} of the program first.` : "You can switch it on at the Mac itself."}`;
             return (
               <Row key={s.platform} title={s.name} more={more}>
                 {hears || !on ? <Switch on={on && !goes} label={s.name} disabled={!on || goes} onSwitch={() => setAsked(s)} /> : <Tag>On</Tag>}

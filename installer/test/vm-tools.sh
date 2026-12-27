@@ -64,7 +64,8 @@ chmod +x "$work"/stand-in/*
 tools=$work/usr/local/libexec/iogrid
 
 # phones: the program runs Android phones on a Mac with 8 GB. android: it is on in the settings.
-xcode='' group=450 free=500 knows=1 phones=1 android=''
+# less: so many bytes less than whole GB, as a virtual Mac may report.
+xcode='' group=450 free=500 knows=1 phones=1 android='' less=0
 # run <os-arch> <macOS> <GB of memory> <ios_runner in the settings, or nothing> <answer, or -:
 # nobody is there> <IOGRID_IOS_RUNNER, or nothing>. $said and $calls become what happened.
 run() {
@@ -83,7 +84,7 @@ warn() { echo "warning: \$*" >>"$work/said"; }
 die() { exit 1; }
 id() { case "\$*" in "-g _iogrid") echo $group ;; -u) echo 501 ;; *) exit 9 ;; esac; }
 sw_vers() { echo $2.5.1; }
-sysctl() { echo $(($3 * 1073741824)); }
+sysctl() { echo $(($3 * 1073741824 - less)); }
 df() { printf 'Filesystem 1024-blocks Used Available Capacity Mounted\n/dev/disk3s1 1 1 %s 1%% /\n' $((free * 1048576)); }
 # Which Xcode the Mac has.
 plutil() {
@@ -153,6 +154,13 @@ done <<'EOF'
 EOF
 run darwin-arm64 26 16 off - ""
 [ -z "$said" ] || fail "a Mac whose owner said no hears again of it: $said"
+# The program rounds up. So must this, or the owner says yes here to something else than what then runs.
+less=100000000
+run darwin-arm64 26 16 "" n ""
+grep -q "8 GB of memory" "$work/question" || fail "a little less than 16 GB is a small Mac here, and none in the program"
+run darwin-arm64 26 8 "" n ""
+grep -q "This Mac has 8 GB: it runs Android phones" "$work/question" || fail "a little less than 8 GB is too small here, and not in the program"
+less=0
 echo "passed: it asks only where builds are possible, and says why where they are not"
 
 for reply in "" n no what; do

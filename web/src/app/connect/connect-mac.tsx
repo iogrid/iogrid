@@ -54,6 +54,8 @@ interface Account {
 
 /** Of a small Mac whose program is from before it could run anything there. */
 const NEWER_FIRST = `the program on it has to be version ${MAC_NEEDS.phones.since} or newer`;
+/** Whether that is all that is in the way of the phones. One that builds for its owner without a virtual machine runs none. */
+const needsNewer = (mac: ThisMac) => isSmall(mac) && !mac.onlyPhones && mac.iphone !== "own";
 
 const isIn = (email: string) => `It is in your account${email ? ` ${email}` : ""}.`;
 
@@ -278,7 +280,7 @@ function Choose({
   };
 
   const never = lacks && `it needs ${lacks}`;
-  const newerFirst = small && !mac.onlyPhones;
+  const newerFirst = needsNewer(mac);
   const androidNever =
     never ??
     (newerFirst ? NEWER_FIRST : null) ??
@@ -341,7 +343,7 @@ function Choose({
                     needs={MAC_NEEDS.android.free}
                     mac={mac}
                     never={androidNever}
-                    yet={newerFirst ? `${mac.machine ? "Its page has the new version" : "Connect it, and its page has the new version"}. Then open this page again.` : undefined}
+                    yet={newerFirst ? `${mac.machine ? "Its page says" : "Connect it, and its page says"} when that is there for it. Then open this page again.` : undefined}
                     was={mac.android === "on"}
                     on={choice.android}
                     set={(android) => setChoice((c) => ({ ...c, android }))}
@@ -542,8 +544,8 @@ function Done({ visit: { mac, sent } }: { visit: Visit }) {
                 "The Mac goes on with what you have chosen."
               ) : lacks ? (
                 tooSmall(lacks)
-              ) : small && !mac.onlyPhones ? (
-                `${onlyPhones(mac.memory)} For that ${NEWER_FIRST}. Its page has the new version; then open this page again at the Mac.`
+              ) : needsNewer(mac) ? (
+                `${onlyPhones(mac.memory)} For that ${NEWER_FIRST}. Its page says when that is there for it; then open this page again at the Mac.`
               ) : (
                 <>
                   {stops ? "After that it" : "It"} does nothing for others, so it earns nothing. You can change your mind at any time. <TheIcon />

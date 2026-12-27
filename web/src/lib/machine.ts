@@ -67,7 +67,7 @@ export interface Lacks {
 }
 
 /** In MiB, or 0. */
-const memoryOf = (p: ProviderRef) => Number(p.hostInfo?.totalMemoryMib ?? 0);
+const memoryOf = (p: ProviderRef) => Math.ceil(Number(p.hostInfo?.totalMemoryMib ?? 0) / 1024) * 1024;
 
 /**
  * A Mac that runs Android phones and nothing else, because of its memory: "today", or only with a "newer"
