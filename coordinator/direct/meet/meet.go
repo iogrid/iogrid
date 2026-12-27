@@ -57,10 +57,14 @@ var ErrNotThere = errors.New("meet: this computer has no direct way")
 // ErrRefused says that a customer may not come here, or not any more.
 var ErrRefused = errors.New("meet: this customer may not come here")
 
+// ErrUnsure says that nobody can say any more whether a customer may still come here.
+var ErrUnsure = errors.New("meet: nobody can say whether this customer may still come here")
+
 // To is what a customer wants to reach.
 type To struct {
 	// Runs returns the copies that are ready now. It is asked every few seconds. ErrRefused: the customer may not
-	// come here any more, and every connection is ended, also a direct one. Any other error changes nothing.
+	// come here any more, and every connection is ended, also a direct one. ErrUnsure: the same, but the customer may
+	// try again. Any other error changes nothing. It has askWithin for its answer.
 	Runs func(ctx context.Context) ([]Run, error)
 	// Who names the customer. A home hears only a word that is made from it.
 	Who string
@@ -75,6 +79,8 @@ const (
 	// alone.
 	lookEvery = 2 * time.Second
 	tryAgain  = 2 * time.Second
+	// askWithin is how long the answer may take who may come where. One that hangs must not hold up the next.
+	askWithin = 5 * time.Second
 	// oldFor is the same for one whose program knows no direct way, and unpaidFor while the customer has no credit for
 	// a connection.
 	oldFor    = 5 * time.Minute
@@ -136,7 +142,7 @@ func (s *Service) Serve(w http.ResponseWriter, r *http.Request, to func(ctx cont
 	defer stop()
 	all.Go(func() { _ = c.write(ctx); stop() })
 	all.Go(func() {
-		if err := c.look(ctx); errors.Is(err, ErrRefused) {
+		if err := c.look(ctx); errors.Is(err, ErrRefused) || errors.Is(err, ErrUnsure) {
 			bye(ctx, ws, whyNot(err))
 		}
 		stop()
@@ -283,11 +289,17 @@ func (c *customer) look(ctx context.Context) error {
 	var all sync.WaitGroup
 	defer all.Wait()
 	for slot := byte(0); ; {
-		runs, err := c.to.Runs(ctx)
-		if errors.Is(err, ErrRefused) {
+		within, done := context.WithTimeout(ctx, askWithin)
+		runs, err := c.to.Runs(within)
+		done()
+		ends := errors.Is(err, ErrRefused) || errors.Is(err, ErrUnsure)
+		if ends {
 			runs = nil // so that every home hears of it
 		}
-		if err == nil || errors.Is(err, ErrRefused) {
+		if err != nil && !errors.Is(err, ErrRefused) && ctx.Err() == nil {
+			c.service.Log.Warn("cannot look for the copies of a program", slog.String("error", err.Error()))
+		}
+		if err == nil || ends {
 			c.mu.Lock()
 			for id, h := range c.homes {
 				if !slices.ContainsFunc(runs, func(r Run) bool { return r.ID == id }) || !c.mayCount(h.run) {
@@ -314,10 +326,8 @@ func (c *customer) look(ctx context.Context) error {
 				all.Go(func() { h.keep(ctx) })
 			}
 			c.mu.Unlock()
-		} else if ctx.Err() == nil {
-			c.service.Log.Warn("cannot look for the copies of a program", slog.String("error", err.Error()))
 		}
-		if errors.Is(err, ErrRefused) {
+		if ends {
 			return err
 		}
 		select {

@@ -37,6 +37,10 @@ const (
 const (
 	// keyEvery is how often a key is checked again while its connection lives. A key that is taken back ends it.
 	keyEvery = 30 * time.Second
+	// sureFor is how much longer a connection lives when identity-svc does not answer. Meanwhile the key is asked for
+	// every two seconds. It is not zero because identity-svc is away for a moment with each new version, and one lost
+	// request would cut what every customer has running. A new connection never begins without an answer.
+	sureFor = 10 * time.Second
 	// moveAfter is how long the links stay when this pod is told to stop: the edge first has to know the next one.
 	moveAfter = 5 * time.Second
 )
@@ -70,12 +74,12 @@ type Direct struct {
 	near *near.Near
 	ai   *ai.Door
 	keep ai.Ledger
-	// every is keyEvery; a test has less time.
-	every time.Duration
+	// every is keyEvery, and sure is sureFor; a test has less time.
+	every, sure time.Duration
 }
 
 func New(o Options) *Direct {
-	d := &Direct{Options: o, every: keyEvery}
+	d := &Direct{Options: o, every: keyEvery, sure: sureFor}
 	d.meet = &meet.Service{
 		Log: o.Logger, Stun: o.Stun,
 		Used: func(way, kind string) { ways.WithLabelValues(way, kind).Inc() },
@@ -194,7 +198,8 @@ func (d *Direct) customer(w http.ResponseWriter, r *http.Request) (auth.Identity
 	return who, false
 }
 
-// still returns what says whether the key is good as before. It is for one goroutine.
+// still returns what says whether the key is good as before. When nobody has been able to say so for a while, that is
+// meet.ErrUnsure, and the connection ends as if the key were not good. It is for one goroutine.
 func (d *Direct) still(key string, who auth.Identity) func(context.Context) error {
 	checked := time.Now()
 	return func(ctx context.Context) error {
@@ -205,8 +210,10 @@ func (d *Direct) still(key string, who auth.Identity) func(context.Context) erro
 		switch {
 		case errors.Is(err, auth.ErrInvalidKey), err == nil && now.WorkspaceID != who.WorkspaceID:
 			return meet.ErrRefused
+		case err != nil && time.Since(checked) >= d.every+d.sure:
+			return errors.Join(meet.ErrUnsure, err)
 		case err != nil:
-			return err // that changes nothing, and it is asked again at once
+			return err // that changes nothing yet, and it is asked again at once
 		}
 		checked = time.Now()
 		return nil

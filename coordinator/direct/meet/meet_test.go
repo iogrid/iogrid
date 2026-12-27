@@ -9,6 +9,7 @@ import (
 	"net/netip"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -592,4 +593,59 @@ func TestAHomeThatStaysHidden(t *testing.T) {
 			t.Errorf("%+v, %v", m, err)
 		}
 	}
+}
+
+// When nobody can say any more whether a customer may come, every home ends the connection as after a refusal, but the
+// customer may come again. An answer that hangs is given up and asked for anew, so it does not hold up that decision.
+func TestNobodyCanSayWhetherACustomerMayCome(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p := &pipes{said: map[string][]string{}}
+		service := &Service{Open: p.open, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+		var asked, hangs atomic.Int32
+		c := &customer{
+			service: service, homes: map[string]*home{}, words: make(chan []byte, 999), packets: direct.NewWaiting(),
+			to: To{Who: "a", Counter: newLedger(), Runs: func(ctx context.Context) ([]Run, error) {
+				asked.Add(1)
+				switch hangs.Load() {
+				case 1:
+					<-ctx.Done()
+					return nil, ctx.Err()
+				case 2:
+					return nil, errors.Join(ErrUnsure, errors.New("no answer"))
+				}
+				return []Run{{ID: "one", ProviderID: "p1"}, {ID: "two", ProviderID: "p2"}}, nil
+			}},
+		}
+		over := make(chan error, 1)
+		ctx, stop := context.WithCancel(t.Context())
+		defer stop()
+		go func() { over <- c.look(ctx) }()
+		later(time.Second)
+		asked.Store(0)
+		hangs.Store(1)
+		later(3 * (lookEvery + askWithin))
+		if n := asked.Load(); n < 3 {
+			t.Fatalf("asked %d times: one that hangs holds up the others", n)
+		}
+		for _, run := range []string{"one", "two"} {
+			if got := p.last(run); got != direct.Budget {
+				t.Errorf("%s has heard %q before anybody has decided", run, got)
+			}
+		}
+		hangs.Store(2)
+		later(lookEvery + askWithin + endWithin + time.Second)
+		for _, run := range []string{"one", "two"} {
+			if got := p.last(run); got != direct.Finish {
+				t.Errorf("the last word to %s: %q", run, got)
+			}
+		}
+		select {
+		case err := <-over:
+			if !errors.Is(err, ErrUnsure) || whyNot(err) == direct.ByeRefused {
+				t.Errorf("%v: %s", err, whyNot(err))
+			}
+		default:
+			t.Fatal("it goes on")
+		}
+	})
 }

@@ -15,11 +15,13 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/go-chi/chi/v5"
 
 	"github.com/iogrid/iogrid/coordinator/direct"
+	"github.com/iogrid/iogrid/coordinator/direct/meet"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/ai"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/auth"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/line"
@@ -45,12 +47,15 @@ type world struct {
 	line    string       // of the home, as host:port
 	asked   atomic.Int32 // requests that went over the line
 	revoked atomic.Bool
+	away    atomic.Bool // identity-svc
 	direct  *Direct
 	url     string
 }
 
 func (w *world) Validate(_ context.Context, key string) (auth.Identity, error) {
 	switch {
+	case w.away.Load():
+		return auth.Identity{}, errAway
 	case key == aKey && !w.revoked.Load():
 		return auth.Identity{WorkspaceID: theirs, UserID: "u", KeyName: "ci"}, nil
 	case key == another:
@@ -58,6 +63,8 @@ func (w *world) Validate(_ context.Context, key string) (auth.Identity, error) {
 	}
 	return auth.Identity{}, auth.ErrInvalidKey
 }
+
+var errAway = errors.New("identity-svc does not answer")
 
 func (w *world) Ready(_ context.Context, workspace, id string) ([]programs.Run, error) {
 	switch {
@@ -320,4 +327,73 @@ func TestAModelIsReachedDirectly(t *testing.T) {
 			return len(l.used) >= n+1 && l.credit+l.heldLocked() == 150-7*(n+1)
 		})
 	}
+}
+
+// While identity-svc does not answer, nobody knows whether a key was taken back. A moment of that ends nothing, and no
+// connection outlives it.
+func TestAKeyThatNobodyCanCheck(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := &world{t: t}
+		who, _ := w.Validate(t.Context(), aKey)
+		d := &Direct{Options: Options{Customers: w}, every: keyEvery, sure: sureFor}
+		allowed := d.still(aKey, who)
+		is := func(when string, want error) {
+			t.Helper()
+			if err := allowed(t.Context()); !errors.Is(err, want) || errors.Is(err, meet.ErrUnsure) != (want == meet.ErrUnsure) || errors.Is(err, meet.ErrRefused) {
+				t.Errorf("%s: %v", when, err)
+			}
+		}
+		w.away.Store(true)
+		time.Sleep(keyEvery - time.Second)
+		is("before the next check", nil)
+		time.Sleep(time.Second)
+		is("the first check without an answer", errAway)
+		time.Sleep(sureFor - time.Second)
+		is("still within the time for that", errAway)
+		w.away.Store(false)
+		is("it answers again", nil)
+		w.away.Store(true)
+		time.Sleep(keyEvery + sureFor - time.Second)
+		is("the time begins anew", errAway)
+		time.Sleep(time.Second)
+		is("too long without an answer", meet.ErrUnsure)
+	})
+	if keyEvery+sureFor > time.Minute {
+		t.Error("a key that was taken back is good for more than a minute")
+	}
+}
+
+// Then both ends are cut off, also from each other. Nobody comes in before there is an answer, and then without a word
+// from anybody.
+func TestADirectWayEndsWhenNobodyCanCheckTheKey(t *testing.T) {
+	w := newWorld(t, newLedger(0))
+	w.direct.every, w.direct.sure = 100*time.Millisecond, 100*time.Millisecond
+	w.home()
+	end, over := w.connect("/v1/programs/"+program+"/direct", aKey, "")
+	w.isDirect(end)
+	conn, err := end.Dial()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close() }()
+	_, _ = io.WriteString(conn, "GET /ticks HTTP/1.1\r\nHost: x\r\n\r\n")
+	w.away.Store(true)
+	_ = conn.SetReadDeadline(time.Now().Add(15 * time.Second))
+	if _, err := io.Copy(io.Discard, conn); err == nil || errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Fatalf("what runs goes on: %v", err)
+	}
+	w.soon("the home is still there", func() bool { return len(end.Nearest()) == 0 })
+	for range 20 {
+		if len(end.Nearest()) > 0 {
+			t.Fatal("somebody came in whom nobody has checked")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	select {
+	case err := <-over:
+		t.Fatalf("it was told that the key is wrong: %v", err)
+	default:
+	}
+	w.away.Store(false)
+	w.isDirect(end)
 }
