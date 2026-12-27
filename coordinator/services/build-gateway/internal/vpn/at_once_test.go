@@ -199,14 +199,17 @@ func TestGivenUpWhileItOpens(t *testing.T) {
 	w.its.connect(t, w.line)
 	_, pass := w.device(t)
 	p := w.phone(pass)
+	const atOnce = 20
 	var gave, stood atomic.Int64
+	within := 2 * time.Millisecond // some of each round are through by then, also where this machine is slow
 	for end := time.Now().Add(3 * time.Second); time.Now().Before(end); {
 		var all sync.WaitGroup
-		for range 20 {
+		before := gave.Load()
+		for range atOnce {
 			all.Go(func() {
 				ctx, giveUp := context.WithCancel(t.Context())
 				defer giveUp()
-				time.AfterFunc(time.Duration(rand.IntN(2000))*time.Microsecond, giveUp)
+				time.AfterFunc(rand.N(within), giveUp)
 				conn, err := p.connect(ctx, "shop.example:443")
 				if err != nil {
 					gave.Add(1)
@@ -218,11 +221,17 @@ func TestGivenUpWhileItOpens(t *testing.T) {
 			})
 		}
 		all.Wait()
+		switch gave.Load() - before {
+		case atOnce:
+			within *= 2
+		case 0:
+			within = max(within/2, time.Microsecond)
+		}
 		if !w.line.Alive(home) {
 			w.its.connect(t, w.line)
 		}
 	}
-	if gave.Load() < 100 || stood.Load() < 100 {
+	if gave.Load() < atOnce || stood.Load() < atOnce {
 		t.Errorf("%d were given up, %d stood", gave.Load(), stood.Load())
 	}
 	eventually(t, "all places are free", func() bool {

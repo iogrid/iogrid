@@ -239,29 +239,23 @@ func (d *Door) drop(pass string, dev *device, why error) {
 	delete(d.devices, pass)
 }
 
-// dropIf does it if that is still true when nobody else decides about the device.
-func (d *Door) dropIf(pass string, dev *device, why error, is func() bool) {
-	dev.mu.Lock()
-	defer dev.mu.Unlock()
-	if !dev.gone && is() {
-		d.drop(pass, dev, why)
+// dropIf does it to every device of which `its` says so. What changes that is done before, in the table: whoever
+// looks a device up in this moment is through before this gets its lock, and whoever comes later finds none.
+func (d *Door) dropIf(its func(is Device) bool) {
+	for pass, dev := range d.all() {
+		dev.mu.Lock()
+		if !dev.gone && dev.known && its(dev.is) {
+			d.drop(pass, dev, ErrNone)
+		}
+		dev.mu.Unlock()
 	}
 }
 
-// End ends at once what a device has open here. Its pass is taken back in the table before that: whoever looks it
-// up in this moment is through before dropIf looks, and whoever comes later finds none.
-func (d *Door) End(id string) {
-	for pass, dev := range d.all() {
-		d.dropIf(pass, dev, ErrNone, func() bool { return dev.known && dev.is.ID == id })
-	}
-}
+// End ends at once what a device has open here.
+func (d *Door) End(id string) { d.dropIf(func(is Device) bool { return is.ID == id }) }
 
 // EndAll does it for all devices of a person.
-func (d *Door) EndAll(owner string) {
-	for pass, dev := range d.all() {
-		d.dropIf(pass, dev, ErrNone, func() bool { return dev.known && dev.is.Owner == owner })
-	}
-}
+func (d *Door) EndAll(owner string) { d.dropIf(func(is Device) bool { return is.Owner == owner }) }
 
 // all returns a copy: nobody locks a device while they hold the lock of the list.
 func (d *Door) all() map[string]*device {
@@ -297,17 +291,21 @@ func (d *Door) count(ctx context.Context) {
 
 func (d *Door) countOne(ctx context.Context, pass string, dev *device) {
 	dev.mu.Lock()
-	is, known, old := dev.is, dev.known && !dev.gone, time.Now().After(dev.good)
+	is, known := dev.is, dev.known && !dev.gone
+	idle := dev.open.Load() == 0 && dev.moved.Load() == 0
+	if known && idle && time.Now().After(dev.good) {
+		d.drop(pass, dev, nil)
+	}
 	dev.mu.Unlock()
-	if !known {
+	if !known || idle {
 		return
 	}
-	idle := func() bool { return dev.open.Load() == 0 && dev.moved.Load() == 0 }
-	if idle() {
-		if old {
-			d.dropIf(pass, dev, nil, idle)
+	over := func(why error) {
+		dev.mu.Lock()
+		defer dev.mu.Unlock()
+		if !dev.gone {
+			d.drop(pass, dev, why)
 		}
-		return
 	}
 	ctx, cancel := context.WithTimeout(ctx, lookWithin)
 	defer cancel()
@@ -315,7 +313,7 @@ func (d *Door) countOne(ctx context.Context, pass string, dev *device) {
 	today, err := d.Passes.Count(ctx, is.ID, moved)
 	switch {
 	case errors.Is(err, ErrNone):
-		d.dropIf(pass, dev, err, func() bool { return true })
+		over(err)
 		return
 	case err != nil:
 		dev.moved.Add(moved) // the next time
@@ -327,7 +325,7 @@ func (d *Door) countOne(ctx context.Context, pass string, dev *device) {
 		}
 	}
 	if err := d.mayUse(ctx, is.Owner, is.Computer); isNo(err) {
-		d.dropIf(pass, dev, err, func() bool { return true })
+		over(err)
 	}
 }
 
