@@ -1,0 +1,55 @@
+[package]
+name = "iogrid-direct"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+description = "The direct way from a customer's end to his program on this computer."
+
+[lib]
+name = "iogrid_direct"
+path = "src/lib.rs"
+
+[features]
+# A network that is made up, for tests: each packet goes to a program that plays the routers.
+made-up = []
+
+[[example]]
+name = "made_up_home"
+required-features = ["made-up"]
+
+[dependencies]
+async-trait = { workspace = true }
+base64 = "0.22"
+bytes = { workspace = true }
+http-body-util = "0.1"
+hyper = { workspace = true, features = ["http1", "server"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+if-addrs = "0.13"
+iogrid-workload-program = { workspace = true }
+# ICE without a socket of its own, so that it can share ours. `pii` keeps addresses out of its log.
+is = { version = "0.12", features = ["pii"] }
+parking_lot = { workspace = true }
+# PCP, NAT-PMP and UPnP: a port that the router opens because it was asked.
+portmapper = { version = "0.20", default-features = false }
+quinn = { version = "0.11", default-features = false, features = ["runtime-tokio", "rustls-ring"] }
+# Only for the name of a type that a congestion control of one's own has to name.
+quinn-proto = { version = "0.11", default-features = false }
+rand = "0.8"
+rcgen = { version = "0.13", default-features = false, features = ["ring"] }
+ring = "0.17"
+rustls = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = "0.10"
+thiserror = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+webpki = { package = "rustls-webpki", version = "0.103", default-features = false, features = ["ring", "std"] }
+
+[dev-dependencies]
+futures-core = { version = "0.3", default-features = false }
+hyper = { workspace = true, features = ["client", "http1", "http2", "server"] }
+tracing-subscriber = { workspace = true }

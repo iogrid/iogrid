@@ -1,0 +1,66 @@
+{
+  "about": "Read by the tests of both ends: coordinator/direct and daemon/crates/direct. docs/contracts/direct-v1.md explains it.",
+  "home": [
+    {"t": "open", "cert": "dGhlIHRvb2wncyBjZXJ0aWZpY2F0ZQ==", "stun": ["stun.example:3478"]},
+    {"t": "open", "cert": "dGhlIHRvb2wncyBjZXJ0aWZpY2F0ZQ==", "counted": true},
+    {"t": "ready", "cert": "dGhlIGhvbWUncyBjZXJ0aWZpY2F0ZQ=="},
+    {"t": "try", "round": 1, "user": "a7Kd", "password": "0123456789abcdefABCDEF"},
+    {"t": "at", "round": 1, "candidate": "candidate:1 1 udp 2130706431 192.0.2.9 40000 typ host"},
+    {"t": "at", "round": 4294967295, "candidate": "candidate:2 1 udp 1694498815 2001:db8::9 40001 typ srflx raddr :: rport 0"},
+    {"t": "again"},
+    {"t": "budget", "units": 500},
+    {"t": "budget"},
+    {"t": "count", "call": 7, "units": 3, "signature": "c2lnbmF0dXJl"},
+    {"t": "count", "call": 8, "broken": true, "signature": "c2lnbmF0dXJl"}
+  ],
+  "tool": [
+    {"t": "hello", "version": "0.2.0", "cert": "dGhlIHRvb2wncyBjZXJ0aWZpY2F0ZQ=="},
+    {"t": "hello", "version": "0.2.0", "cert": "dGhlIHRvb2wncyBjZXJ0aWZpY2F0ZQ==", "model": "gpt-oss-20b"},
+    {"t": "welcome", "stun": ["stun.example:3478", "[2001:db8::1]:3478"]},
+    {"t": "welcome"},
+    {"t": "home", "slot": 1, "cert": "dGhlIGhvbWUncyBjZXJ0aWZpY2F0ZQ=="},
+    {"t": "home", "slot": 255, "cert": "dGhlIGhvbWUncyBjZXJ0aWZpY2F0ZQ==", "counted": true},
+    {"t": "gone", "slot": 1},
+    {"t": "try", "slot": 1, "round": 1, "user": "a7Kd", "password": "0123456789abcdefABCDEF"},
+    {"t": "at", "slot": 1, "round": 1, "candidate": "candidate:1 1 udp 2130706431 192.0.2.9 40000 typ host"},
+    {"t": "again", "slot": 1},
+    {"t": "way", "slot": 1, "way": "direct", "type": "srflx"},
+    {"t": "way", "slot": 1, "way": "relay"},
+    {"t": "count", "slot": 1, "call": 7, "units": 3, "signature": "c2lnbmF0dXJl"},
+    {"t": "bye", "why": "unknown"}
+  ],
+  "wrong": [
+    {},
+    {"t": ""},
+    {"t": "dance"},
+    {"t": "open"},
+    {"t": "ready"},
+    {"t": "open", "cert": "not base64!"},
+    {"t": "open", "cert": "dGhlIHRvb2wncyBjZXJ0aWZpY2F0ZQ==", "stun": ["a:1", "b:1", "c:1", "d:1", "e:1"]},
+    {"t": "try", "round": 0, "user": "a7Kd", "password": "0123456789abcdefABCDEF"},
+    {"t": "try", "round": 1, "user": "abc", "password": "0123456789abcdefABCDEF"},
+    {"t": "try", "round": 1, "user": "a7Kd", "password": "too short"},
+    {"t": "at", "candidate": "candidate:1 1 udp 2130706431 192.0.2.9 40000 typ host"},
+    {"t": "at", "round": 1},
+    {"t": "count", "call": 0, "signature": "c2lnbmF0dXJl"},
+    {"t": "count", "call": 1},
+    ["t", "again"],
+    "again"
+  ],
+  "chats": [
+    {"stream": false, "whole": true, "units": 1, "answer": "{\"choices\":[{}],\"usage\":{\"prompt_tokens\":0,\"completion_tokens\":0}}"},
+    {"stream": false, "whole": true, "units": 3, "answer": "{\"choices\":[{}],\"usage\":{\"prompt_tokens\":1000,\"completion_tokens\":1}}"},
+    {"stream": false, "whole": true, "units": 6, "answer": "{\"choices\":[{}],\"usage\":{\"prompt_tokens\":1001,\"completion_tokens\":1001}}"},
+    {"stream": false, "whole": true, "units": 1, "answer": "{\"choices\":[{}]}"},
+    {"stream": true, "whole": true, "units": 6, "answer": "data: {\"choices\":[{\"delta\":{\"content\":\"a\"}}]}\n\ndata: {\"choices\":[{\"delta\":{\"content\":\"b\"}}]}\n\ndata: {\"choices\":[],\"usage\":{\"prompt_tokens\":1500,\"completion_tokens\":1999}}\n\ndata: [DONE]\n\n"},
+    {"stream": true, "whole": true, "units": 1, "answer": "data: {\"choices\":[{\"delta\":{\"content\":\"a\"}}]}\n\ndata: [DONE]\n\n"},
+    {"stream": true, "whole": false, "units": 0, "answer": "data: {\"choices\":[{\"delta\":{\"content\":\"a\"}}]}\n\ndata: {\"choices\":[{\"delta\":{\"content\":\"b\"}}]}\n\n"}
+  ],
+  "speech": [
+    {"letter": "a", "times": 0, "units": 1},
+    {"letter": "a", "times": 1, "units": 10},
+    {"letter": "a", "times": 1000, "units": 10},
+    {"letter": "\u00e4", "times": 1001, "units": 20}
+  ],
+  "statement": {"tool": "the tool's certificate", "home": "the home's certificate", "call": 7, "units": 3, "broken": false, "signed": "696f677269642d6469726563742d636f756e742d31a639638697bbacbebe9b467301cdd109455f919d80da8aa2ad9d2a1ee2da952975c210ab93f143b1ffadf41bb289c4b1bc195a259e47ec968a178d4729b17d810000000000000007000000000000000300"}
+}
