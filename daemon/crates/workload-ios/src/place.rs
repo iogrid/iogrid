@@ -43,11 +43,11 @@ const FOLDER_SHELL: &str = r#"IFS= read -r -d '' script; exec 3<&0 </dev/null
 /// is for the Perl of the VM, so nothing has to be put into an image.
 const FLOW: &str = include_str!("flow.pl");
 /// So much of it may be on the way. From twice as much on a VM with macOS 15 loses bytes.
-pub(crate) const ON_THE_WAY: usize = 128 * 1024;
+const ON_THE_WAY: usize = 128 * 1024;
 /// The longest piece of it, without its head.
 const PIECE: usize = 16 * 1024;
 /// One answer of this Mac is for so much.
-pub(crate) const ANSWERED: usize = 16 * 1024;
+const ANSWERED: usize = 16 * 1024;
 /// The command is over: so many seconds without an answer, and the VM asks whether all has come.
 const ASKS_AFTER: &str = if cfg!(test) { "0.7" } else { "10" };
 /// A file of which nothing comes for so long does not come any more.
@@ -298,7 +298,7 @@ fn in_build(text: &str) -> String {
 }
 
 /// `tart exec` for a command that says much. The command follows.
-pub(crate) fn in_vm(tools: &Tools, home: &Path, name: &str) -> Command {
+fn in_vm(tools: &Tools, home: &Path, name: &str) -> Command {
     let mut c = tools.tart_child(home);
     c.args(["exec", "-i", name, "/usr/bin/perl", "-e", FLOW]);
     c.args([ON_THE_WAY, ANSWERED].map(|n| n.to_string()));
@@ -309,7 +309,7 @@ pub(crate) fn in_vm(tools: &Tools, home: &Path, name: &str) -> Command {
 /// Hand the script over, and then say how much has come, for that is what a VM waits for:
 /// `coming` has the number of all bytes until now. An error is not reported here: then the line
 /// with the exit code is missing. The input stays open until this is dropped.
-pub(crate) async fn feed(
+async fn feed(
     stdin: Option<ChildStdin>,
     script: &str,
     mut coming: watch::Receiver<usize>,
@@ -509,7 +509,7 @@ const LOST_AFTER_END: &str =
 /// Takes apart what `flow.pl` has made of the two streams of its command: pieces with a
 /// head, which has the stream, the length and a sum over all until there.
 #[derive(Default)]
-pub(crate) struct Pieces {
+struct Pieces {
     rest: Vec<u8>,
     sum: u32,
 }
@@ -517,7 +517,7 @@ pub(crate) struct Pieces {
 impl Pieces {
     /// Gives each piece that is whole, and whether it is of the error stream. False means
     /// that something is missing or is not as it was sent.
-    pub(crate) fn feed(&mut self, chunk: &[u8], mut piece: impl FnMut(bool, &[u8])) -> bool {
+    fn feed(&mut self, chunk: &[u8], mut piece: impl FnMut(bool, &[u8])) -> bool {
         self.rest.extend_from_slice(chunk);
         let mut start = 0;
         while let Some(([kind, l0, l1, l2, l3, sum @ ..], rest)) =

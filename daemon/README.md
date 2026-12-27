@@ -307,7 +307,6 @@ network look into the VM of a build. It is one of a public app with the command
 | 28 | On a Mac whose image for Android 0.1.5 has made: the install command, `iogridd ios-image list` every few minutes, and an Android build with `sleep 60` while the list says "until this Mac has made a newer one" | the build runs in the older image, and nothing is made beside it. Then the new image takes its place, and the list shows one with "recipe 2" |
 | 29 | Send an Android build with `npm ci && cd android && ./gradlew assembleRelease` of a public app with React Native, and one with `npm install bufferutil && ls node_modules/bufferutil/build/Release/*.node` | the first ends with an `.apk`, and the log has no "OS not recognized"; the second names `bufferutil.node`, which was compiled there |
 | 30 | `iogridd uninstall`, then `id _iogrid` | it names what it removed and what stays; `no such user`, or over `ssh` the line that deletes the account in the Terminal; `/usr/local/libexec/iogrid` and `/private/var/iogrid` are gone, a Tart of the owner is untouched |
-| 31 | On a Mac with Android phones switched on and their image made: `crates/workload-ios/tests/real-mac.sh`. It waits until nobody uses the Mac, and stops the service for about ten minutes | the last line is `REAL MAC: all ... looks are good`: programs of customers have the memory, the processors and the disk of their order, answer without any network, reach the internet only when they may and this home never, and leave nothing. It also says how long a start and a request take |
 
 ## New versions
 

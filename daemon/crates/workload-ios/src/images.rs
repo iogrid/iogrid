@@ -24,7 +24,6 @@ use crate::mac::{self, Outside, Tools};
 use crate::make::{NoXcode, Xcode, BASE, GB, LOOK_GB, MOST_GB, RECIPE, RENEWED_GB};
 use crate::place::{last_line, spawn};
 use crate::platform::{Platform, IPHONE_MIB};
-use crate::program::Programs;
 use crate::tart::{lock, Limits, NotReady};
 use crate::vm_host::Starter;
 use crate::{Settings, RESERVE_GB};
@@ -467,8 +466,6 @@ pub(crate) struct Images {
     /// Shared by whoever looks for the image of a build or copies it, so that nobody deletes
     /// it meanwhile.
     pub(crate) copying: tokio::sync::RwLock<()>,
-    /// The programs of customers that run here.
-    pub(crate) programs: Arc<Programs>,
 }
 
 /// Folders in a VM. A test has others.
@@ -528,7 +525,6 @@ impl Images {
             program: settings.program,
             left: Arc::default(),
             copying: tokio::sync::RwLock::default(),
-            programs: Arc::default(),
         }
     }
 
@@ -903,7 +899,6 @@ impl Images {
                 return Err(e.to_string());
             }
             report.now(WAITS);
-            self.programs.all_give_way();
             tokio::time::sleep(self.limits.pause).await;
         }
         Ok(place)

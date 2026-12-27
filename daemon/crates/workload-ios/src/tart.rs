@@ -240,10 +240,10 @@ impl Drop for VmName {
 
 /// The VM of one build. It is deleted by [`Tart::remove`], in every case.
 pub(crate) struct Vm {
-    pub(crate) name: VmName,
-    pub(crate) run: Option<Running>,
+    name: VmName,
+    run: Option<Running>,
     /// What it may not reach.
-    pub(crate) blocked: Option<Blocked>,
+    blocked: Option<Blocked>,
     /// Do not wait until it has shut down: it fills the disk of the Mac.
     pub(crate) at_once: bool,
     /// See [`Images::place_for_a_build`].
@@ -345,7 +345,7 @@ impl Tart {
         NotReady::Trouble(none(trouble.unwrap_or_default()))
     }
 
-    pub(crate) async fn free_gb(&self) -> Result<u64, String> {
+    async fn free_gb(&self) -> Result<u64, String> {
         mac::free_gb(&self.images.tools.df, &self.images.home, mac::ASK).await
     }
 
@@ -463,10 +463,10 @@ impl Tart {
         place
     }
 
-    /// Ends when this home has an address that a running machine may reach: its rules, `blocked`,
-    /// stay those of its start.
-    pub(crate) async fn home_moves(&self, blocked: Option<&Blocked>) -> String {
-        let covered = |a: &Ipv4Addr| blocked.is_some_and(|b| b.covers(*a));
+    /// Ends when this home has an address that the running `vm` may reach: its rules stay
+    /// those of its start.
+    pub(crate) async fn home_moves(&self, vm: &Vm) -> String {
+        let covered = |a: &Ipv4Addr| vm.blocked.as_ref().is_some_and(|b| b.covers(*a));
         loop {
             tokio::time::sleep(self.images.limits.space).await;
             let now = self.images.outside.addresses().unwrap_or_default();

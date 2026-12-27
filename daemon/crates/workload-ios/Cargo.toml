@@ -19,8 +19,6 @@ path = "src/lib.rs"
 stand-in-mac = []
 
 [dependencies]
-iogrid-workload-program = { workspace = true }
-async-trait = { workspace = true }
 tokio = { workspace = true }
 tracing = { workspace = true }
 serde = { workspace = true }
@@ -48,8 +46,6 @@ nix = { version = "0.31", default-features = false, features = ["event"] }
 
 [dev-dependencies]
 axum = { workspace = true }
-http-body-util = "0.1"
-hyper = { workspace = true }
 tempfile = "3"
 # The clock of a test stands still while nothing happens.
 tokio = { workspace = true, features = ["test-util"] }

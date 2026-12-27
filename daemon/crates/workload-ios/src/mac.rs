@@ -404,15 +404,6 @@ impl Blocked {
         self.networks.iter().any(|n| network(address, n.1) == *n)
     }
 
-    /// Every address there is. Softnet closes what a rule names, and nothing else is a way out: it
-    /// drops IPv6.
-    pub(crate) fn everything() -> Self {
-        Self {
-            networks: vec![Network(Ipv4Addr::UNSPECIFIED, 0)],
-            ports: false,
-        }
-    }
-
     /// For one that comes from outside.
     pub(crate) fn check(&self) -> Result<(), String> {
         match self.networks.iter().find(|n| n.1 > 32) {

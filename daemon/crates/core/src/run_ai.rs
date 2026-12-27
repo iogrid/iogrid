@@ -532,7 +532,7 @@ pub(crate) fn spawn(
         };
         // Without room until it is known how much the graphics chip may use.
         let ai = Arc::new(AiPlace::new(keepers.clone(), mac, 0));
-        // Customers' programs in virtual machines (`iogrid_workload_ios::TartPlace`) have the second seat here.
+        // Customers' programs in virtual machines will have the second seat here.
         // It stays empty until our own programs have shown on real Macs that they are good neighbours.
         let place = Arc::new(Both::new(ai.clone(), None));
 

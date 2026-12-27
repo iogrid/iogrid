@@ -50,7 +50,6 @@ mod measured;
 mod native;
 mod place;
 mod platform;
-mod program;
 mod scripts;
 mod statement;
 mod tart;
@@ -58,6 +57,7 @@ mod tart;
 mod tests;
 mod tools_job;
 mod vm_host;
+mod whole;
 
 use std::collections::BTreeMap;
 use std::future::Future;
@@ -83,12 +83,12 @@ use measured::Measured;
 use native::Native;
 use place::Place;
 use platform::{Platform, IPHONE_MIB, PHONE_MIB};
-pub use program::{TartPlace, Whole, WholeMac};
 pub use statement::{key_in_use, public_key, KEY_FILE};
 use statement::{Failed, Made};
 use tart::{Limits, NotReady, Offer, Size, Tart, FEWEST_CPUS};
 pub use tools_job::Order as ToolsOrder;
 use vm_host::Starter;
+pub use whole::{Whole, WholeMac};
 
 /// A build or the making of an image is stopped when it leaves less free space on the
 /// disk of this Mac, in GB.
@@ -614,9 +614,8 @@ pub struct Runner {
     max_builds: usize,
     /// See [`Settings::memory`]. 0 without VMs: nothing says what such a build needs.
     memory: u64,
-    /// What is in it: builds, phones, and the programs of customers.
+    /// What is in it: builds and phones, or ioGrid's own AI programs.
     room: Arc<Room>,
-    host: Host,
     /// Why this Mac runs Android phones and nothing else, if that is so.
     only_phones: Option<String>,
     limits: Limits,
@@ -702,7 +701,6 @@ impl Runner {
             max_builds,
             memory,
             room: Arc::new(Room::new(max_builds, memory)),
-            host: settings.host,
             only_phones: small.then(|| settings.host.only_phones()),
             limits: settings.limits,
             df: settings.tools.df.clone(),
@@ -945,7 +943,7 @@ impl Runner {
                         };
                         tokio::select! {
                             end = self.while_there_is_space(&mut full, steps) => end,
-                            why = self.tart.home_moves(vm.blocked.as_ref()) => Err(End::Fault(Who::Machine, why)),
+                            why = self.tart.home_moves(&vm) => Err(End::Fault(Who::Machine, why)),
                         }
                     };
                     until_stopped(stop, work).await
@@ -953,7 +951,7 @@ impl Runner {
                 made.failed = a.wants_files_of(&end);
                 if let (Some(place), Some(_)) = (&place, made.failed) {
                     let files = build::return_on_failure(place, a, attempt, logs, &mut made);
-                    let moves = self.tart.home_moves(vm.blocked.as_ref());
+                    let moves = self.tart.home_moves(&vm);
                     end = self
                         .files_of(end, &mut full, stop, moves, files, logs)
                         .await;

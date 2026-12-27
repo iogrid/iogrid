@@ -1411,7 +1411,6 @@ dependencies = [
 name = "iogrid-workload-ios"
 version = "0.1.9"
 dependencies = [
- "async-trait",
  "axum",
  "base64",
  "bytes",
@@ -1419,10 +1418,7 @@ dependencies = [
  "ed25519-dalek",
  "getrandom 0.2.17",
  "http-body",
- "http-body-util",
- "hyper",
  "iogrid-platform-mac",
- "iogrid-workload-program",
  "nix",
  "reqwest",
  "serde",

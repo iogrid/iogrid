@@ -7,7 +7,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde_json::Value;
@@ -22,8 +22,7 @@ use crate::images::{Broken, Job};
 use crate::logs::{Logs, Masker};
 use crate::measured::Measured;
 use crate::platform::{Platform, IPHONE_MIB};
-use crate::program::Programs;
-use crate::tart::{NotReady, Offer};
+use crate::tart::{lock, NotReady, Offer};
 use crate::{Runner, RunnerKind, Stop, StopReason, SwitchOff};
 
 /// How long a final status is reported to a service that does not take it (#843).
@@ -120,7 +119,7 @@ struct Poller {
 }
 
 /// The room for builds on this Mac: so many at a time, and so much memory for their machines.
-/// The programs of customers have theirs in it too ([`crate::program`]).
+/// ioGrid's own AI programs have all of it or nothing ([`crate::WholeMac`]).
 pub(crate) struct Room {
     places: Arc<Semaphore>,
     memory: Arc<Semaphore>,
@@ -128,6 +127,8 @@ pub(crate) struct Room {
     most: u32,
     /// All of the places.
     count: u32,
+    /// Tells whoever has all of it that somebody waits.
+    wanted: Mutex<watch::Sender<bool>>,
 }
 
 /// A place, and the memory for one machine in it. Both are free again when it is dropped.
@@ -141,13 +142,8 @@ impl Room {
             memory: Arc::new(Semaphore::new(most as usize)),
             most,
             count: u32::try_from(places).unwrap_or(u32::MAX),
+            wanted: Mutex::default(),
         }
-    }
-
-    /// The places and the memory that nobody has now.
-    pub(crate) fn free(&self) -> (usize, u64) {
-        let memory = self.memory.available_permits();
-        (self.places.available_permits(), memory as u64)
     }
 
     fn part(&self, mib: u64) -> u32 {
@@ -155,27 +151,33 @@ impl Room {
     }
 
     /// Both at once, or none of them.
-    pub(crate) fn try_enter(&self, mib: u64) -> Option<InRoom> {
+    fn try_enter(&self, mib: u64) -> Option<InRoom> {
         let place = Arc::clone(&self.places).try_acquire_owned().ok()?;
         let memory = Arc::clone(&self.memory).try_acquire_many_owned(self.part(mib));
         Some([place, memory.ok()?])
     }
 
-    /// Everything that there is, or nothing.
-    pub(crate) fn try_all(&self) -> Option<InRoom> {
+    /// Everything that there is, or nothing. The other half says when somebody waits for a part of it.
+    pub(crate) fn try_all(&self) -> Option<(InRoom, watch::Receiver<bool>)> {
+        // Whoever finds the room taken from now on also finds here who has it.
+        let mut wanted = lock(&self.wanted);
         let places = Arc::clone(&self.places).try_acquire_many_owned(self.count);
         let memory = Arc::clone(&self.memory).try_acquire_many_owned(self.most);
-        Some([places.ok()?, memory.ok()?])
+        let all = [places.ok()?, memory.ok()?];
+        let (says, hears) = watch::channel(false);
+        *wanted = says;
+        Some((all, hears))
     }
 
     /// Whether [`Room::try_all`] would give it now.
     pub(crate) fn is_empty(&self) -> bool {
-        let (places, memory) = self.free();
-        places >= self.count as usize && memory >= u64::from(self.most)
+        self.places.available_permits() >= self.count as usize
+            && self.memory.available_permits() >= self.most as usize
     }
 
     /// Wait for both.
     async fn enter(&self, mib: u64) -> Option<InRoom> {
+        lock(&self.wanted).send_replace(true);
         let place = Arc::clone(&self.places).acquire_owned().await.ok()?;
         let memory = Arc::clone(&self.memory).acquire_many_owned(self.part(mib));
         Some([place, memory.await.ok()?])
@@ -187,8 +189,6 @@ struct Places {
     room: Arc<Room>,
     /// Ends the job that is in it and gives way.
     gives_way: Option<Stop>,
-    /// So do the programs of customers.
-    programs: Arc<Programs>,
 }
 
 impl Places {
@@ -200,7 +200,6 @@ impl Places {
         if let Some(job) = &self.gives_way {
             job.now(StopReason::Over);
         }
-        self.programs.give_way(self.room.free(), mib);
         self.room.enter(mib).await
     }
 }
@@ -521,12 +520,7 @@ impl Poller {
                     let gives_way = self.gives_way.clone();
                     self.begin(build, |stop| async move {
                         let masker = Arc::new(Masker::new(&a.secrets));
-                        let programs = Arc::clone(&runner.tart.images.programs);
-                        let room = Places {
-                            room,
-                            gives_way,
-                            programs,
-                        };
+                        let room = Places { room, gives_way };
                         let mut measured = Measured::default();
                         let work =
                             build_it(&runner, &a, &attempt, &masker, &stop, &room, &mut measured);

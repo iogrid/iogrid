@@ -89,7 +89,7 @@ fn list(licence: &str) -> String {
 }
 
 /// The owner allows builds for these.
-pub(super) fn settings_for(mac: &Mac, platforms: &[Platform]) -> Settings {
+fn settings_for(mac: &Mac, platforms: &[Platform]) -> Settings {
     let mut settings = mac.settings();
     settings.platforms = platforms.to_vec();
     settings.linux = internet(mac);
@@ -498,7 +498,7 @@ async fn a_mac_with(memory_gb: u64) -> (Mac, Settings) {
 }
 
 /// An app on the phone, for somebody who tries it.
-pub(super) fn demo(attempt: &str, command: &str) -> Value {
+fn demo(attempt: &str, command: &str) -> Value {
     let mut a = order(attempt, command);
     (a["memory_mib"], a["cpu"]) = (4096.into(), 4.into());
     a["env"] = json!({ "DEMO_ID": "d-1" });
@@ -513,11 +513,10 @@ fn give_also(service: &Service, order: Value) {
     seen.assignments.push(order);
 }
 
-pub(super) const UNTIL_GO: &str =
-    "echo $IOGRID_PLATFORM begins; while [ ! -e go ]; do sleep 0.05; done";
+const UNTIL_GO: &str = "echo $IOGRID_PLATFORM begins; while [ ! -e go ]; do sleep 0.05; done";
 
 /// Lets the build in this machine end.
-pub(super) fn go(mac: &Mac, machine: &str) {
+fn go(mac: &Mac, machine: &str) {
     let go = format!("state/tart/vms/{machine}/home/build/repo/go");
     mac.write(&go, "");
 }
