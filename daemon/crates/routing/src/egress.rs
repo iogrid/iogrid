@@ -97,7 +97,7 @@ const VALID_FOR: Duration = Duration::from_secs(5 * 60);
 
 /// How long it holds when nothing at all comes from our server: the line may
 /// have a new address. An outage of our server that takes longer closes the
-/// home until the server is back.
+/// home until the server is back, unless the STUN servers are asked instead.
 const VALID_FOR_SILENT: Duration = Duration::from_secs(60);
 
 /// How many addresses the home was seen under are remembered (a home with two
