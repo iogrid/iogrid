@@ -97,6 +97,9 @@ pub struct DaemonStateView {
     /// is no question.
     #[serde(default)]
     pub ios_builds: String,
+    /// Whether customers' programs run here now, and if not, why. Empty without the owner's yes.
+    #[serde(default)]
+    pub programs: String,
     /// A line about a newer version, if one is meant for this machine.
     #[serde(default)]
     pub update: String,

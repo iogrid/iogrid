@@ -52,6 +52,30 @@ pub struct CapabilityReport {
     /// What this machine is. Pairing does not say it, so without this the website
     /// shows a machine without a system, a processor and a version.
     pub host: HostFacts,
+    /// `None`: the owner has not said yes to customers' programs, or his system has no place for them.
+    pub programs: Option<Programs>,
+}
+
+/// What a computer says that runs customers' programs.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Programs {
+    /// The owner's separate yes: they may use his line.
+    pub internet: bool,
+    /// Its graphics cards.
+    pub cards: Vec<Card>,
+}
+
+/// A graphics card (`Card` in `proto/iogrid/providers/v1/registration.proto`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Card {
+    /// As its maker calls it.
+    pub name: String,
+    /// All of its memory, in MiB.
+    pub memory_mib: u64,
+    /// The version of its driver; empty if there is none.
+    pub driver: String,
+    /// One sentence for the owner why no program gets it; empty if one can.
+    pub cannot: String,
 }
 
 /// Wire body for `POST /api/v1/providers/{id}/capabilities`. Flat JSON so
@@ -69,6 +93,13 @@ struct CapabilityReportBody {
     /// Only where it is so: an older service does not know the word.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     android_build_enabled: bool,
+    /// The same for these three.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    program_enabled: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    internet_enabled: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    cards: Vec<Card>,
     /// Host macOS major version (0 = unknown / not macOS).
     host_macos_version: u32,
     #[serde(flatten, skip_serializing_if = "Option::is_none")]
@@ -87,8 +118,12 @@ impl CapabilityReportBody {
             let types = &report.supported_types;
             types.iter().any(|t| t.eq_ignore_ascii_case(slug))
         };
+        let programs = report.programs.clone();
         Self {
             supported_types: report.supported_types.clone(),
+            program_enabled: programs.is_some(),
+            internet_enabled: programs.as_ref().is_some_and(|p| p.internet),
+            cards: programs.map(|p| p.cards).unwrap_or_default(),
             gpu_enabled: offers("GPU"),
             ios_build_enabled: offers("IOS_BUILD"),
             android_build_enabled: offers(ANDROID),
@@ -136,7 +171,11 @@ pub async fn report_capabilities(
     // goes first.
     while let Err(e) = send(http, &url, &body).await {
         let refused = matches!(e, CapabilityReportError::BadStatus(400));
-        if refused && body.android_build_enabled {
+        if refused && body.program_enabled {
+            tracing::info!("the service does not know programs yet");
+            (body.program_enabled, body.internet_enabled) = (false, false);
+            body.cards.clear();
+        } else if refused && body.android_build_enabled {
             tracing::info!("the service does not know Android builds yet");
             body.android_build_enabled = false;
             body.supported_types.retain(|t| t != ANDROID);
@@ -190,6 +229,7 @@ mod tests {
             supported_types: vec!["BANDWIDTH".into()],
             host_macos_version: 0,
             host: HostFacts::read(),
+            programs: None,
         };
         let http = reqwest::Client::new();
         let err = report_capabilities(&report, &http).await.unwrap_err();
@@ -205,6 +245,7 @@ mod tests {
             supported_types: vec!["BANDWIDTH".into(), "ios_build".into()],
             host_macos_version: 14,
             host: HostFacts::read(),
+            programs: None,
         };
         let body = CapabilityReportBody::new(&report);
         assert!(body.ios_build_enabled);
@@ -282,6 +323,14 @@ mod tests {
     ];
 
     async fn report_to(known: &'static [&'static str], types: &[&str]) -> Value {
+        report_with(known, types, None).await
+    }
+
+    async fn report_with(
+        known: &'static [&'static str],
+        types: &[&str],
+        programs: Option<Programs>,
+    ) -> Value {
         let (url, answers) = service(known);
         let report = CapabilityReport {
             coordinator_base_url: url,
@@ -289,6 +338,7 @@ mod tests {
             supported_types: types.iter().map(|t| (*t).into()).collect(),
             host_macos_version: 26,
             host: HostFacts::read(),
+            programs,
         };
         let http = reqwest::Client::builder().no_proxy().build().unwrap();
         report_capabilities(&report, &http).await.unwrap();
@@ -311,6 +361,36 @@ mod tests {
     async fn a_service_that_knows_none_of_it_still_gets_the_rest() {
         let body = report_to(OLD, &["BANDWIDTH"]).await;
         assert_eq!(body["host_macos_version"], 26);
+        assert_eq!(body.as_object().unwrap().len(), OLD.len());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_service_learns_of_programs_and_cards_when_it_can() {
+        let programs = |internet| {
+            let card = Card {
+                name: "NVIDIA GeForce RTX 3060".into(),
+                memory_mib: 12288,
+                driver: "550.90.12".into(),
+                cannot: String::new(),
+            };
+            let cards = vec![card];
+            Some(Programs { internet, cards })
+        };
+        let known: Vec<&str> = [NEW, &["program_enabled", "internet_enabled", "cards"]].concat();
+        let known: &'static [&'static str] = known.leak();
+        let body = report_with(known, &["BANDWIDTH"], programs(true)).await;
+        assert_eq!(body["program_enabled"], true);
+        assert_eq!(body["internet_enabled"], true);
+        let card = serde_json::json!({
+            "name": "NVIDIA GeForce RTX 3060", "memory_mib": 12288, "driver": "550.90.12", "cannot": "",
+        });
+        assert_eq!(body["cards"], serde_json::json!([card]));
+        // Without a yes there is no word of it, and an older service hears the rest.
+        let body = report_with(known, &["BANDWIDTH"], None).await;
+        assert_eq!(body.as_object().unwrap().len(), NEW.len());
+        let body = report_with(NEW, &["BANDWIDTH"], programs(false)).await;
+        assert_eq!(body.as_object().unwrap().len(), NEW.len());
+        let body = report_with(OLD, &["BANDWIDTH"], programs(true)).await;
         assert_eq!(body.as_object().unwrap().len(), OLD.len());
     }
 
