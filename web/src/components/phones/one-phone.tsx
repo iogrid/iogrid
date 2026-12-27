@@ -198,9 +198,9 @@ function About({ workspace, all, phone, failed, ready, bring, again, onGone }: P
   const takes = !!all.whole?.includes(platform) && stays;
   const keeping = credit && !credit.frozen && keepingCosts(phone, credit);
   const keeps = saved(phone);
-  const has1 = namesOn(phone).length;
+  const count = namesOn(phone).length;
   /** What goes with it. */
-  const its = [has1 > 1 ? "its apps" : has1 === 1 && "its app", phone.data && "all that is saved on it"].filter(Boolean).join(" and ");
+  const its = [count > 1 ? "its apps" : count === 1 && "its app", phone.data && "all that is saved on it"].filter(Boolean).join(" and ");
 
   const remove = async () => {
     setBusy(true);
@@ -275,7 +275,7 @@ function About({ workspace, all, phone, failed, ready, bring, again, onGone }: P
       </section>
       <Section title="What it keeps">
         <Rows>
-          <Row title={stays ? (phone.keeps_data || phone.data || !has1 ? "What you do on it" : "Its apps") : "Nothing"} more={keeps ?? "It is made for one time. When you pause it, it goes for good, with all that is on it."} />
+          <Row title={stays ? (phone.keeps_data || phone.data || !count ? "What you do on it" : "Its apps") : "Nothing"} more={keeps ?? "It is made for one time. When you pause it, it goes for good, with all that is on it."} />
           {keeping ? <Row title="What that costs" more={keeping} /> : null}
           {phone.before ? <Row title="The state before that" more={`From ${when(phone.before.saved_at).replace(/^(at|on) /, "")}. If the last one cannot be opened, we offer you this one.`} /> : null}
         </Rows>
@@ -402,7 +402,11 @@ function OnIt({ workspace, phone, takes, lastGoes, bring, again }: { workspace: 
       </p>
       {!takes ? (
         <p className="small soft" style={{ marginTop: 10 }}>
-          {!shown.length ? "This phone takes no app at the moment." : stays(phone) ? "This phone has this one app. Make a new phone for another one." : "A phone for one time takes no other app."}
+          {stays(phone)
+            ? shown.length
+              ? "This phone has this one app. Make a new phone for another one."
+              : "This phone takes no app at the moment."
+            : `A phone for one time takes no ${shown.length ? "other app" : "app later"}.`}
         </p>
       ) : !adds ? (
         <Button

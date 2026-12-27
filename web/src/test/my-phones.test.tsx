@@ -776,7 +776,7 @@ describe("my phones", () => {
     all.phones = [phone({ name: "Mine", app: "", apps: [], stays: false, state: "running", opening: { ...running, app: "" } })];
     await show();
     const picture = screen.getByRole("article", { name: "Mine" });
-    expect(picture.querySelectorAll(".tile"), "nothing without a name is drawn on it").toHaveLength(0);
+    expect(picture.querySelectorAll(".letter"), "no app without a name is drawn on it").toHaveLength(0);
     expect(screen.getByText("No app of yours is on a phone.")).toBeVisible();
     await press("Pause Mine");
     expect(screen.getByRole("dialog", { name: "Pause Mine?" })).toHaveTextContent("It was made for one time, so it goes for good.");
@@ -1188,9 +1188,13 @@ describe("the apps of a phone", () => {
     await press("Delete For Ada");
     expect(screen.getByRole("dialog", { name: "Delete For Ada?" })).toHaveTextContent("After that it is gone for good.");
     cleanup();
+    all.whole = [];
+    render(<OnePhone id={ONE} />);
+    expect(await screen.findByText("This phone takes no app at the moment.")).toBeVisible();
+    cleanup();
     all.phones[0]!.stays = false;
     render(<OnePhone id={ONE} />);
-    expect(await screen.findByText("A phone for one time takes no other app.")).toBeVisible();
+    expect(await screen.findByText("A phone for one time takes no app later.")).toBeVisible();
   });
 
   it("say why one is still on it", async () => {

@@ -269,9 +269,7 @@ func (s *Service) filesOf(ctx context.Context, c claimed) ([]sourceFile, error) 
 			return f, err
 		}}, nil
 	}
-	if c.apps == nil && c.build == "" { // it was made when phones of its platform were whole, and they are not any more
-		return nil, ErrOff
-	}
+	// Without an app and not whole: it was made when phones of its platform were, and they are not any more. No build is called "", which ends it.
 	if c.apps == nil {
 		f, err := app(c.build, c.artifact, appPath[c.platform])
 		return []sourceFile{f}, err
