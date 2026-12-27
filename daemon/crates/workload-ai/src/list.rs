@@ -213,7 +213,8 @@ pub static MODELS: &[Model] = &[
             "400",
         ],
         speaks: true,
-        memory_mib: 1200,
+        // 1,635 MiB were in use with 15 minutes of sound; the limit is half as much again.
+        memory_mib: 1400,
         voices: &[],
     },
     // It speaks with the graphics chip. Another voice or another model of audio.cpp is one more entry here, and one
