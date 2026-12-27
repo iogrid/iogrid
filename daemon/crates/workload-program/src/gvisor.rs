@@ -126,6 +126,8 @@ pub struct Gvisor {
     runs: Mutex<HashMap<RunId, Arc<Run>>>,
     /// One image at a time, so that each one knows how much space it takes.
     fetching: tokio::sync::Mutex<()>,
+    /// One card is chosen at a time, so that two runs that come at once never get the same one.
+    choosing: tokio::sync::Mutex<()>,
     /// The images here, the one that was used last at the end.
     images: Mutex<Vec<String>>,
     /// What lies in our folder on the disk.
@@ -142,6 +144,8 @@ struct Run {
     /// Still to come: its image, and what it writes.
     disk_mib: u32,
     image: String,
+    /// Its own from now until it is cleaned.
+    card: Option<Card>,
     group: Group,
     began: Mutex<Option<Began>>,
 }
@@ -154,7 +158,6 @@ struct Began {
     end: watch::Receiver<Option<Result<Exit, String>>>,
     kill: Arc<Notify>,
     stop_signal: String,
-    card: Option<Card>,
 }
 
 /// The end of what a program has written.
@@ -265,6 +268,7 @@ impl Gvisor {
             processor,
             runs: Mutex::default(),
             fetching: tokio::sync::Mutex::default(),
+            choosing: tokio::sync::Mutex::default(),
             images: Mutex::default(),
             used_mib: AtomicU32::new(used),
             broken: Mutex::default(),
@@ -472,9 +476,7 @@ impl Gvisor {
 
     fn cards_in_use(&self) -> HashSet<String> {
         let runs = self.runs.lock();
-        let cards = runs
-            .values()
-            .filter_map(|r| r.began.lock().as_ref()?.card.clone());
+        let cards = runs.values().filter_map(|r| r.card.clone());
         cards.map(|c| c.uuid).collect()
     }
 
@@ -596,12 +598,7 @@ impl Gvisor {
     }
 
     /// Starts gVisor and does not wait for anything.
-    fn begin(
-        &self,
-        order: &Order,
-        config: &image::Config,
-        card: Option<Card>,
-    ) -> io::Result<Began> {
+    fn begin(&self, order: &Order, config: &image::Config) -> io::Result<Began> {
         let id = order.run_id.as_str();
         let (memory, disk) = (self.run_folder(id), self.disk_folder(id));
         let writes = disk.join("writes");
@@ -666,7 +663,6 @@ impl Gvisor {
             end,
             kill,
             stop_signal: config.stop_signal(),
-            card,
         })
     }
 
@@ -871,17 +867,26 @@ impl Place for Gvisor {
         }
         image::digest(&order.image)?;
         let id = order.run_id.clone();
-        let run = |disk_mib| {
+        let run = |disk_mib, card| {
             Arc::new(Run {
                 cpus: order.cpus,
                 memory_mib: order.memory_mib,
                 disk_mib,
                 image: order.image.clone(),
+                card,
                 group: Group::of(&self.settings.group, id.as_str()),
                 began: Mutex::new(None),
             })
         };
-        self.runs.lock().insert(id.clone(), run(needs_mib(order)));
+        {
+            let _one = self.choosing.lock().await;
+            let card = match order.card_memory_mib {
+                0 => None,
+                _ => Some(self.free_card(order).await?),
+            };
+            let run = run(needs_mib(order), card);
+            self.runs.lock().insert(id.clone(), run);
+        }
         let _alone = self.fetching.lock().await;
         let there = self.images_here().await.map_err(here)?;
         if !there.contains(&order.image) {
@@ -906,7 +911,7 @@ impl Place for Gvisor {
         // The image is there now, and is counted there.
         let mut runs = self.runs.lock();
         if let Some(now) = runs.get_mut(&id) {
-            *now = run(writes_mib(order));
+            *now = run(writes_mib(order), now.card.clone());
         }
         Ok(())
     }
@@ -935,14 +940,10 @@ impl Place for Gvisor {
         ];
         must(&mut self.ctr(&mount), SOON).await.map_err(here)?;
 
-        let card = match order.card_memory_mib {
-            0 => None,
-            _ => Some(self.free_card(order).await?),
-        };
-        self.write_the_spec(order, &run, &config, card.as_ref())
+        self.write_the_spec(order, &run, &config, run.card.as_ref())
             .await?;
         run.group.make(order).map_err(here)?;
-        let began = self.begin(order, &config, card).map_err(here)?;
+        let began = self.begin(order, &config).map_err(here)?;
         *run.began.lock() = Some(began.clone());
         self.has_begun(id, &began).await
     }
@@ -1022,7 +1023,8 @@ impl Place for Gvisor {
 
     async fn clean(&self, run: &RunId) -> Result<(), Trouble> {
         let id = run.as_str();
-        let began = self.began(run).ok();
+        let known = self.run(run).ok();
+        let began = known.as_ref().and_then(|r| r.began.lock().clone());
         let group = Group::of(&self.settings.group, id);
         self.end(&group, began.as_ref()).await?;
         if self.settings.run.join("runsc").exists() {
@@ -1056,7 +1058,7 @@ impl Place for Gvisor {
         });
         folders.await.map_err(here)?.map_err(here)?;
 
-        if let Some(card) = began.and_then(|b| b.card) {
+        if let (Some(_), Some(card)) = (began, known.and_then(|r| r.card.clone())) {
             // It stays with this run until it is empty.
             self.empty_the_card(&card).await;
         }

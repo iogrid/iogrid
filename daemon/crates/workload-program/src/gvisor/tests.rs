@@ -448,8 +448,13 @@ async fn a_card_goes_to_one_program_and_comes_back_empty() {
     let cards = place.cards().await.unwrap();
     assert_eq!((cards.len(), cards[0].cannot.as_str()), (1, ""));
     assert_eq!(place.offer().await.unwrap().card_memory_mib, 12000);
+    // Two come at once. The one that gets it has it before its program runs.
     let first = order('b', json!({"card_memory_mib": 4096}));
-    place.prepare(&first).await.unwrap();
+    let second = order('c', json!({"card_memory_mib": 1}));
+    let (one, other) = tokio::join!(place.prepare(&first), place.prepare(&second));
+    one.unwrap();
+    assert!(matches!(other, Err(Trouble::Here(_))), "{other:?}");
+    assert_eq!(place.offer().await.unwrap().card_memory_mib, 0);
     place.start(&first).await.unwrap();
     assert_eq!(place.offer().await.unwrap().card_memory_mib, 0);
     let spec = it.spec(&first);
@@ -475,9 +480,6 @@ async fn a_card_goes_to_one_program_and_comes_back_empty() {
         "cuda"
     );
 
-    let second = order('c', json!({"card_memory_mib": 1}));
-    place.prepare(&second).await.unwrap();
-    assert!(matches!(place.start(&second).await, Err(Trouble::Here(_))));
     place.clean(&second.run_id).await.unwrap();
     place.clean(&first.run_id).await.unwrap();
     it.is_clean();

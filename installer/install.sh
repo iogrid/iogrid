@@ -1313,6 +1313,7 @@ chmod -R u=rwX,go=rX "$new"'
 
 # Before the old program stops: a download may need minutes. The tools that are there stay until then.
 get_place() {
+    NEW_PLACE=0
     [ "$PROGRAMS" = 1 ] || return 0
     choose_place
     [ "$(cat "$PLACE_TOOLS/made-of" 2>/dev/null)" != "$(made_place)" ] || return 0
@@ -1356,6 +1357,21 @@ clear_place() {
         as_root rm -rf "$PLACE_TOOLS" "$PLACE_DISK"
         say "Programs of customers do not run here any more, and what was here for them is gone."
     fi
+}
+
+# place-tools and place-unit: the tools and the service file alone, for the trial of the place on a real
+# computer (daemon/crates/workload-program/tests/real-linux.sh).
+place_tools() {
+    [ "$(id -u)" = 0 ] || die 1 "This is for root."
+    cd /
+    umask 022
+    look_around
+    [ "$OS" = linux ] || die 1 "This is for Linux."
+    PROGRAMS=1
+    WORK=$(mktemp -d)
+    trap 'rm -rf "$WORK"' EXIT
+    get_place
+    swap_place
 }
 
 start_place() {
@@ -2637,6 +2653,14 @@ main() {
         PROGRAM=/usr/local/bin/iogridd
         STATE=%h/.iogrid
         user_unit
+        exit 0
+    fi
+    if [ "${1:-}" = place-unit ]; then
+        place_unit
+        exit 0
+    fi
+    if [ "${1:-}" = place-tools ]; then
+        place_tools
         exit 0
     fi
     if [ "${1:-}" = vm-tools ]; then

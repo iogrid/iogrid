@@ -29,13 +29,17 @@ pub const SOCKET: &str = "/run/iogrid-programs/place.sock";
 /// The network that leads nowhere.
 const NETWORK: &str = "iogrid-programs";
 
-/// Containerd without what it has for Kubernetes: it only fetches and unpacks.
+/// Only images. Nothing of Kubernetes, and nothing of a containerd that the owner has himself: without the empty
+/// list it would read his /etc/containerd/conf.d, and the last two know folders in his /opt.
 const CONTAINERD: &str = r#"version = 3
+imports = []
 disabled_plugins = [
   "io.containerd.grpc.v1.cri",
   "io.containerd.cri.v1.images",
   "io.containerd.cri.v1.runtime",
   "io.containerd.nri.v1.nri",
+  "io.containerd.internal.v1.opt",
+  "io.containerd.image-verifier.v1.bindir",
 ]
 "#;
 

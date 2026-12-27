@@ -713,7 +713,7 @@ settings | grep -qx 'programs = "1"' || fail "the settings do not say it"
 same "$(cat "$tools/gvisor-bin/gvisor_sentry" "$tools/containerd" "$tools/ctr")" "this is gvisor-bin/gvisor_sentry
 this is bin/containerd
 this is bin/ctr" "the tools"
-same "$(ls "$tools" | tr '\n' ' ')" "containerd ctr gvisor-bin iogrid-place made-of runsc " "all that is there"
+same "$(cd "$tools" && echo *)" "containerd ctr gvisor-bin iogrid-place made-of runsc" "all that is there"
 same "$(/usr/bin/readlink "$tools/iogrid-place")" "$bin/iogridd" "the program of the place"
 
 # An update needs no option and does not fetch the same tools again.
