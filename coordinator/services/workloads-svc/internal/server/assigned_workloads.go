@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -73,7 +74,7 @@ func macFromQuery(providerID string, q url.Values) store.Mac {
 	m.Program = store.Offer{
 		CPUs: min(mebibytes(q.Get("program_cpus")), 4096), MemoryMiB: mebibytes(q.Get("program_memory_mib")),
 		CardMemoryMiB: mebibytes(q.Get("program_card_memory_mib")), DiskMiB: min(max(atoi(q.Get("program_disk_mib")), 0), maxDiskMiB),
-		Internet: q.Get("program_internet") == "true",
+		Internet: q.Get("program_internet") == "true", AI: models(q.Get("ai")),
 	}
 	if p := q.Get("processor"); p == "amd64" || p == "arm64" {
 		m.Program.Processor = p
@@ -98,6 +99,18 @@ const (
 
 // maxImages is more than fit on a Mac.
 const maxImages = 50
+
+var aModel = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]{0,63}$`)
+
+// models are the names of models of ours that a computer could begin with.
+func models(list string) (out []string) {
+	for _, name := range strings.Split(list, ",") {
+		if aModel.MatchString(name) && len(out) < maxImages {
+			out = append(out, name)
+		}
+	}
+	return out
+}
 
 func imageNames(list string) (out []string) {
 	for _, image := range strings.Split(list, ",") {

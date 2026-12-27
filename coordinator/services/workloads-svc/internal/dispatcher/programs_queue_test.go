@@ -252,7 +252,7 @@ func TestPrograms_OneForEachAnswer(t *testing.T) {
 		}()
 	}
 	wg.Wait()
-	live, err := e.st.DeliverAssignments(bg, "a")
+	live, err := e.st.DeliverAssignments(bg, "a", store.PartAll)
 	if err != nil || len(live) != 1 {
 		t.Fatalf("it has %d (%v), want 1", len(live), err)
 	}
@@ -323,7 +323,7 @@ func TestPrograms_ThatStayGoToAComputerThatIsThereMostOfTheTime(t *testing.T) {
 // now2 returns the only attempt of a computer.
 func (e *buildEnv) now2(id string) *store.Assignment {
 	e.t.Helper()
-	live, err := e.st.DeliverAssignments(bg, id)
+	live, err := e.st.DeliverAssignments(bg, id, store.PartAll)
 	if err != nil || len(live) != 1 {
 		e.t.Fatalf("%s has %d runs (%v)", id, len(live), err)
 	}
@@ -557,4 +557,78 @@ func TestPrograms_TakeNoPlaceOfABuild(t *testing.T) {
 	if err != nil || why != "" {
 		t.Errorf("its owner reads %q (%v)", why, err)
 	}
+}
+
+// Two ask on one computer: one for builds, one for programs. Each gives back what it does not know, so it hears
+// only of its own, and what one of them says wipes out nothing that the other one has said.
+func TestPrograms_TwoAskOnOneComputer(t *testing.T) {
+	e := newBuildEnv(t)
+	d := e.programs()
+	m := e.computer("a", "owner a")
+	builder := newMac("a")
+	order := e.submit(d)
+	program := e.run(d, "p", 1, 1, nil)
+
+	build := e.hands(d, builder, order)
+	run := e.hands(d, m, program)
+	for _, c := range []struct {
+		asks store.Mac
+		has  string
+	}{{builder, build.ID}, {m, run.ID}, {builder, build.ID}} {
+		active, _, err := d.Poll(bg, c.asks)
+		if err != nil || !slices.Equal(active, []string{c.has}) {
+			t.Fatalf("%s hears %v (%v), want only %s", c.asks.Part(), active, err, c.has)
+		}
+	}
+	if err := d.Report(bg, order.ID, build.ID, store.StatusRunning, "", nil); err != nil {
+		t.Fatal(err)
+	}
+	e.stage(d, run, store.StageReady)
+
+	macs, err := e.st.Macs(bg, d.now().Add(-connectedFor))
+	if err != nil || len(macs) != 1 {
+		t.Fatalf("%+v, %v", macs, err)
+	}
+	both := macs[0]
+	if !both.Takes(store.PlatformIOS) || !both.Takes(store.PlatformProgram) || both.Program.CPUs != 4 || both.Address != m.Address {
+		t.Errorf("it is known as %+v", both)
+	}
+	// A second copy knows that the first one is there, though the last question was about builds.
+	if runs, err := e.st.ProgramRuns(bg, "p", d.now()); err != nil || len(runs) != 1 || runs[0].Address != m.Address || runs[0].OwnerUserID != "owner a" {
+		t.Errorf("%+v, %v", runs, err)
+	}
+
+	// The one that asks for programs is gone, and the other goes on: no program waits for this computer.
+	e.elapsed += connectedFor + time.Second
+	e.hands(d, builder)
+	if macs, err = e.st.Macs(bg, d.now().Add(-connectedFor)); err != nil || len(macs) != 1 || macs[0].Takes(store.PlatformProgram) {
+		t.Errorf("%+v, %v", macs, err)
+	}
+}
+
+// A model of ours goes only to a computer that has named it, and nothing else goes to a place that has room only for those.
+func TestPrograms_OurOwnModels(t *testing.T) {
+	e := newBuildEnv(t)
+	d := e.programs()
+	ours := func(model string) func(*store.Workload) {
+		return func(w *store.Workload) { w.Program.Image, w.Program.Processor = store.OwnAI+model, "arm64" }
+	}
+	listens := e.run(d, "listens", 1, 1, ours("whisper-small.en"))
+	speaks := e.run(d, "speaks", 1, 1, ours("phonon-31m"))
+	customer := e.run(d, "p", 1, 1, func(w *store.Workload) { w.Program.Processor = "arm64" })
+
+	usual := e.computer("usual", "owner a")
+	usual.Program.Processor = "arm64"
+	e.hands(d, usual, customer)
+
+	native := e.computer("native", "owner b")
+	native.Program = store.Offer{Processor: "arm64", AI: []string{"piper", "phonon-31m"}}
+	e.stage(d, e.hands(d, native, speaks), store.StageReady)
+	native.Program.AI = []string{"piper"}
+	e.hands(d, native)
+	if _, reason, err := d.Waiting(bg, listens); err != nil || reason != waitingForProgram[noModel] {
+		t.Errorf("%q, %v", reason, err)
+	}
+	native.Program.AI = []string{"whisper-small.en"}
+	e.hands(d, native, listens)
 }

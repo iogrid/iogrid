@@ -195,15 +195,7 @@ func (s *Service) Order(ctx context.Context, c Customer, orderKey string, o Orde
 	if err := s.room(ctx, s.pool, p, o); err != nil {
 		return nil, false, err
 	}
-	if err := s.lookups.enter(ctx, c.WorkspaceID, s.now()); err != nil {
-		return nil, false, err
-	}
-	image, err := s.Images.Find(ctx, o.Image, o.Processor)
-	s.lookups.leave()
-	if errors.Is(err, errRegistry) {
-		s.Logger.WarnContext(ctx, "no answer of the registry of an image", "err", err)
-		return nil, false, errImages
-	}
+	image, err := s.image(ctx, p, o)
 	if err != nil {
 		return nil, false, err
 	}
@@ -249,6 +241,23 @@ func (s *Service) Order(ctx context.Context, c Customer, orderKey string, o Orde
 	}
 	made, err := s.Get(ctx, c.WorkspaceID, p.ID)
 	return made, true, err
+}
+
+// image is what p runs: that of a registry, or one of our own models on a Mac's own chip.
+func (s *Service) image(ctx context.Context, p *program, o Order) (Image, error) {
+	if strings.HasPrefix(o.Image, ownAI) {
+		return Image{Name: o.Image}, o.ownAI(p.Ours)
+	}
+	if err := s.lookups.enter(ctx, p.WorkspaceID, s.now()); err != nil {
+		return Image{}, err
+	}
+	defer s.lookups.leave()
+	image, err := s.Images.Find(ctx, o.Image, o.Processor)
+	if errors.Is(err, errRegistry) {
+		s.Logger.WarnContext(ctx, "no answer of the registry of an image", "err", err)
+		return Image{}, errImages
+	}
+	return image, err
 }
 
 // takeBack undoes an order for which there was no credit after all. It holds nothing and is in no queue.

@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -53,10 +54,11 @@ const (
 	noInternet
 	noCard
 	sameHome
+	noModel
 )
 
 // programFits are the answers of programFit, the one that is farthest from yes first.
-var programFits = []fit{noMac, notOffered, oldProgram, wrongProcessor, wrongCountry, notTrusted, noInternet, noCard, noMemory, noRoom, sameHome, fits}
+var programFits = []fit{noMac, notOffered, oldProgram, wrongProcessor, wrongCountry, notTrusted, noModel, noInternet, noCard, noMemory, noRoom, sameHome, fits}
 
 var waitingForProgram = map[fit]string{
 	noMac:          "no computer is connected",
@@ -65,6 +67,7 @@ var waitingForProgram = map[fit]string{
 	wrongProcessor: "no computer with this processor is connected",
 	wrongCountry:   "no computer in this country is connected",
 	notTrusted:     "no checked computer for programs is connected",
+	noModel:        "no connected computer has this model ready and has memory for it",
 	noInternet:     "no connected computer lets programs use its internet line",
 	noCard:         "no connected computer has a graphics card with so much memory free",
 	noMemory:       "no connected computer has so many processors and so much memory free",
@@ -89,6 +92,15 @@ func programFit(m store.Mac, w *store.Workload) fit {
 		return wrongCountry
 	case w.NeedsTrustedMac() && !m.Trusted:
 		return notTrusted
+	}
+	// One of our own models: the computer has its files, and has said itself that it could begin with it.
+	if model, ours := strings.CutPrefix(p.Image, store.OwnAI); ours {
+		if slices.Contains(has.AI, model) {
+			return fits
+		}
+		return noModel
+	}
+	switch {
 	case p.Internet && !has.Internet:
 		return noInternet
 	case int(p.CardMemoryMiB) > has.CardMemoryMiB:

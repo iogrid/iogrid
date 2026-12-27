@@ -9,6 +9,7 @@ package ai
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -33,7 +34,8 @@ type Model struct {
 	Licence string
 	// CardMemoryMiB is what the graphics card must have, 0: it needs none.
 	CardMemoryMiB int
-	// AtOnce is how many calls one copy takes at a time. Its image is made for as many.
+	// AtOnce is how many calls one copy takes at a time. Its image is made for as many. A Mac does one after
+	// the other, and those behind it wait there in line.
 	AtOnce int
 	// Context is how many tokens a question and its answer may have together, MostOut how many the answer
 	// may have, and UsualOut how many it gets when the customer names no limit.
@@ -47,7 +49,11 @@ var Models = []Model{
 	{Name: "gpt-oss-20b", Kind: Chat, Licence: "Apache-2.0", CardMemoryMiB: 16000, AtOnce: 4, Context: 16384, MostOut: 8192, UsualOut: 4096},
 	{Name: "qwen3.8-27b", Kind: Chat, Licence: "Apache-2.0", CardMemoryMiB: 24000, AtOnce: 2, Context: 16384, MostOut: 8192, UsualOut: 4096},
 	{Name: "gemma-4-12b", Kind: Chat, Licence: "Apache-2.0", CardMemoryMiB: 12000, AtOnce: 2, Context: 16384, MostOut: 8192, UsualOut: 4096},
+	{Name: "gemma-4-e2b", Kind: Chat, Licence: "Apache-2.0", CardMemoryMiB: 4000, AtOnce: 4, Context: 8192, MostOut: 4096, UsualOut: 2048},
+	{Name: "whisper-small.en", Kind: Transcript, Licence: "MIT", CardMemoryMiB: 2000, AtOnce: 8},
 	{Name: "whisper-large-v3-turbo", Kind: Transcript, Licence: "MIT", CardMemoryMiB: 6000, AtOnce: 2},
+	{Name: "phonon-31m", Kind: Speech, Licence: "Apache-2.0", CardMemoryMiB: 1000, AtOnce: 8, Voices: []string{"hadley", "trevor"}},
+	{Name: "zonos3-mini", Kind: Speech, Licence: "Apache-2.0", CardMemoryMiB: 3000, AtOnce: 8, Voices: []string{"savannah", "wyatt"}},
 	{Name: "piper", Kind: Speech, Licence: "MIT; voices: public domain", AtOnce: 2, Voices: []string{"ljspeech", "norman"}},
 }
 
@@ -68,9 +74,10 @@ func SpeechUnits(characters int) int { return max(10*begun(characters, 1000), 1)
 
 func begun(n, of int) int { return (max(n, 0) + of - 1) / of }
 
-// Programs reads which model is which program: "gpt-oss-20b=<id> piper=<id>", with spaces or commas between.
-func Programs(setting string) (map[string]string, error) {
-	programs := map[string]string{}
+// Programs reads which model is which program: "gpt-oss-20b=<id> piper=<id>", with spaces or commas between. A
+// model may be there more than once, for example as an image for PCs and as our own program on a Mac.
+func Programs(setting string) (map[string][]string, error) {
+	programs := map[string][]string{}
 	for _, one := range strings.FieldsFunc(setting, func(r rune) bool { return r == ' ' || r == ',' || r == '\n' }) {
 		name, id, _ := strings.Cut(one, "=")
 		if _, ok := find(name); !ok {
@@ -79,10 +86,10 @@ func Programs(setting string) (map[string]string, error) {
 		if len(id) != 32 || strings.Trim(id, "0123456789abcdef") != "" {
 			return nil, fmt.Errorf("the program of %s has no id of 32 hex digits", name)
 		}
-		if programs[name] != "" {
-			return nil, fmt.Errorf("%s is there twice", name)
+		if slices.Contains(programs[name], id) {
+			return nil, fmt.Errorf("a program of %s is there twice", name)
 		}
-		programs[name] = id
+		programs[name] = append(programs[name], id)
 	}
 	if len(programs) == 0 {
 		return nil, errors.New("no model is named")

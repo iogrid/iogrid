@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -52,6 +53,7 @@ func TestPrograms_PollsAndReportsOfTheContract(t *testing.T) {
 				CPUs                                  int
 				Memory_mib, Card_memory_mib, Disk_mib int
 				Internet                              bool
+				AI                                    []string
 			}
 			Query string
 		}
@@ -76,8 +78,8 @@ func TestPrograms_PollsAndReportsOfTheContract(t *testing.T) {
 			t.Fatal(err)
 		}
 		o := c.Offer
-		want := store.Offer{Processor: o.Processor, CPUs: o.CPUs, MemoryMiB: o.Memory_mib, CardMemoryMiB: o.Card_memory_mib, DiskMiB: o.Disk_mib, Internet: o.Internet}
-		if m := macFromQuery("a", q); m.Program != want || !m.Takes(store.PlatformProgram) || m.Takes(store.PlatformIOS) {
+		want := store.Offer{Processor: o.Processor, CPUs: o.CPUs, MemoryMiB: o.Memory_mib, CardMemoryMiB: o.Card_memory_mib, DiskMiB: o.Disk_mib, Internet: o.Internet, AI: o.AI}
+		if m := macFromQuery("a", q); !reflect.DeepEqual(m.Program, want) || !m.Takes(store.PlatformProgram) || m.Takes(store.PlatformIOS) {
 			t.Errorf("%s is read as %+v, %v", c.Query, m.Program, m.Platforms)
 		}
 	}

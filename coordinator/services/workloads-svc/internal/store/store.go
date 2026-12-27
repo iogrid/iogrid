@@ -294,6 +294,51 @@ type Mac struct {
 	// a computer that takes programs.
 	Program          Offer
 	Country, Address string
+	// ProgramPollAt is when it asked for programs alone, see Part. LastPollAt is then that of its other
+	// question, and in what the store returns the later one of both.
+	ProgramPollAt time.Time
+}
+
+// Part is what a question of a computer is about, and so is the answer. A computer may have two that ask: one
+// for builds and phones, one for customers' programs. Neither of them knows what the other one has.
+type Part string
+
+// The parts. A computer that asks for both at once has only one that asks.
+const (
+	PartAll      Part = "all"
+	PartBuilds   Part = "builds"
+	PartPrograms Part = "programs"
+)
+
+// Part tells by its platforms what the question is about.
+func (m Mac) Part() Part {
+	switch {
+	case !slices.Contains(m.Platforms, PlatformProgram):
+		return PartBuilds
+	case len(m.Platforms) == 1:
+		return PartPrograms
+	}
+	return PartAll
+}
+
+// asked is m, of which both questions are kept, as those see it who want the computers that have asked since
+// then: it takes only what it has asked for.
+func (m Mac) asked(since time.Time) (Mac, bool) {
+	recent := func(t time.Time) bool { return !t.IsZero() && !t.Before(since) }
+	builds, programs := recent(m.LastPollAt), recent(m.ProgramPollAt)
+	if !builds {
+		m.Platforms = []string{}
+	}
+	if programs && !slices.Contains(m.Platforms, PlatformProgram) {
+		if m.Platforms == nil {
+			m.Platforms = []string{PlatformIOS}
+		}
+		m.Platforms = append(slices.Clone(m.Platforms), PlatformProgram)
+	}
+	if m.ProgramPollAt.After(m.LastPollAt) {
+		m.LastPollAt = m.ProgramPollAt
+	}
+	return m, builds || programs
 }
 
 // Hears reports whether its owner can switch something off on the website.
@@ -533,22 +578,23 @@ type Store interface {
 	UpdateAssignment(ctx context.Context, a *Assignment) error
 	AssignmentsForWorkload(ctx context.Context, workloadID string) ([]*Assignment, error)
 	// DeliverAssignments returns the live build attempts of a provider, oldest
-	// first. That is for its poll (#705): each of them counts as delivered from
-	// then on, and the poll as a sign of life (#843).
-	DeliverAssignments(ctx context.Context, providerID string) ([]*Assignment, error)
+	// first, those that its question is about. That is for its poll (#705): each of
+	// them counts as delivered from then on, and the poll as a sign of life (#843).
+	DeliverAssignments(ctx context.Context, providerID string, part Part) ([]*Assignment, error)
 	// LastBuildAttempts returns up to n attempts of a provider at builds, the
 	// newest first. A customer's program is none here.
 	LastBuildAttempts(ctx context.Context, providerID string, n int) ([]BuildAttempt, error)
 	// ClaimBuild writes a, the attempt with which a provider gets the queued build
 	// a.WorkloadID. It returns ErrInvalidState, and changes nothing, if the build is
-	// not in the queue any more or the provider has max live builds already. Any
-	// number of replicas may try at the same time.
+	// not in the queue any more or the provider has max live builds already, its
+	// programs not counted. Any number of replicas may try at the same time.
 	ClaimBuild(ctx context.Context, a *Assignment, max int) error
 	// KindsOfBuilds returns a build for each different demand among those that were
 	// submitted since then: only its type, its image and LabelAnyOf. No customers' programs.
 	KindsOfBuilds(ctx context.Context, since time.Time) ([]*Workload, error)
 	// SaveMac records a poll and fills in what the poll does not say: MacOS, OffOrder and
 	// OffPlatforms. OffDone never goes back: a Mac whose settings are new has done them all.
+	// A question about one Part changes nothing of the other one.
 	SaveMac(ctx context.Context, m *Mac) error
 	// Mac returns what a provider said in its last poll, or ErrNotFound.
 	Mac(ctx context.Context, providerID string) (Mac, error)
@@ -813,12 +859,12 @@ func (m *memStore) AssignmentsForWorkload(_ context.Context, workloadID string) 
 	return out, nil
 }
 
-func (m *memStore) DeliverAssignments(_ context.Context, providerID string) ([]*Assignment, error) {
+func (m *memStore) DeliverAssignments(_ context.Context, providerID string, part Part) ([]*Assignment, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	now := time.Now().UTC()
 	out := []*Assignment{}
-	for _, a := range m.liveOf(providerID) {
+	for _, a := range m.liveOf(providerID, part) {
 		a.LastSeenAt = now
 		if a.DeliveredAt.IsZero() {
 			a.DeliveredAt = now
@@ -831,12 +877,13 @@ func (m *memStore) DeliverAssignments(_ context.Context, providerID string) ([]*
 }
 
 // liveOf returns the live build attempts of a provider. The caller has the lock.
-func (m *memStore) liveOf(providerID string) []*Assignment {
+func (m *memStore) liveOf(providerID string, part Part) []*Assignment {
 	var out []*Assignment
 	for _, a := range m.assignments {
 		w := m.workloads[a.WorkloadID]
 		if a.ProviderID == providerID && !a.LatestStatus.Terminal() && w != nil &&
-			w.IsBuild() && (w.Status == StatusDispatched || w.Status == StatusRunning) {
+			w.IsBuild() && (part == PartAll || (part == PartPrograms) == (w.Type == TypeProgram)) &&
+			(w.Status == StatusDispatched || w.Status == StatusRunning) {
 			out = append(out, a)
 		}
 	}
@@ -862,7 +909,7 @@ func (m *memStore) ClaimBuild(_ context.Context, a *Assignment, max int) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	w := m.workloads[a.WorkloadID]
-	if w == nil || !w.IsBuild() || w.Status != StatusQueued || len(m.liveOf(a.ProviderID)) >= max {
+	if w == nil || !w.IsBuild() || w.Status != StatusQueued || len(m.liveOf(a.ProviderID, PartBuilds)) >= max {
 		return ErrInvalidState
 	}
 	for _, old := range m.assignments {
@@ -916,7 +963,21 @@ func (m *memStore) SaveMac(_ context.Context, mac *Mac) error {
 	if !known.LastPollAt.IsZero() {
 		mac.OffDone = max(mac.OffDone, known.OffDone)
 	}
-	m.macs[mac.ProviderID] = *mac
+	next := *mac
+	switch mac.Part() {
+	case PartPrograms:
+		next = known
+		next.ProviderID, next.Protocol, next.Trusted, next.OwnerUserID = mac.ProviderID, mac.Protocol, mac.Trusted, mac.OwnerUserID
+		next.Program, next.Country, next.Address, next.ProgramPollAt = mac.Program, mac.Country, mac.Address, mac.LastPollAt
+		if known.LastPollAt.IsZero() {
+			next.Platforms, next.OffDone = []string{}, -1
+		}
+	case PartBuilds:
+		next.Program, next.Country, next.Address, next.ProgramPollAt = known.Program, known.Country, known.Address, known.ProgramPollAt
+	case PartAll:
+		next.ProgramPollAt = mac.LastPollAt
+	}
+	m.macs[mac.ProviderID] = next
 	m.saveHour(mac)
 	return nil
 }
@@ -924,8 +985,8 @@ func (m *memStore) SaveMac(_ context.Context, mac *Mac) error {
 func (m *memStore) Mac(_ context.Context, providerID string) (Mac, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	mac, ok := m.macs[providerID]
-	if !ok || mac.LastPollAt.IsZero() {
+	mac, ok := m.macs[providerID].asked(time.Time{})
+	if !ok {
 		return Mac{}, ErrNotFound
 	}
 	return mac, nil
@@ -936,7 +997,7 @@ func (m *memStore) SwitchOff(_ context.Context, providerID, ownerUserID string, 
 	defer m.mu.Unlock()
 	mac, ok := m.macs[providerID]
 	switch {
-	case !ok || mac.OwnerUserID != ownerUserID:
+	case !ok || mac.OwnerUserID != ownerUserID || mac.LastPollAt.IsZero() && mac.ProgramPollAt.IsZero():
 		return ErrNotFound
 	case !mac.Hears():
 		return ErrInvalidState
@@ -961,7 +1022,7 @@ func (m *memStore) Macs(_ context.Context, since time.Time) ([]Mac, error) {
 	defer m.mu.RUnlock()
 	var out []Mac
 	for _, mac := range m.macs {
-		if !mac.LastPollAt.Before(since) {
+		if mac, ok := mac.asked(since); ok {
 			out = append(out, mac)
 		}
 	}

@@ -7,7 +7,11 @@ They answer at `/v1/ai/…` in the form of OpenAI's API ([the contract](../contr
 | `gpt-oss-20b` | chat | Apache-2.0 | 16 GB | 1 GRID in, 2 GRID out |
 | `qwen3.8-27b` | chat | Apache-2.0 | 24 GB | 1 GRID in, 2 GRID out |
 | `gemma-4-12b` | chat | Apache-2.0 | 12 GB | 1 GRID in, 2 GRID out |
+| `gemma-4-e2b` | chat | Apache-2.0 | 4 GB | 1 GRID in, 2 GRID out |
+| `whisper-small.en` | transcription | MIT | 2 GB | 0.005 GRID |
 | `whisper-large-v3-turbo` | transcription | MIT | 6 GB | 0.005 GRID |
+| `phonon-31m` | speech | Apache-2.0 | 1 GB | 0.01 GRID |
+| `zonos3-mini` | speech | Apache-2.0 | 3 GB | 0.01 GRID |
 | `piper` | speech | MIT; voices: public domain | none | 0.01 GRID |
 
 - What is begun counts in full: 1,000 tokens, a minute, 1,000 characters. On a customer's own computer a call is free.

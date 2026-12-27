@@ -295,7 +295,7 @@ func TestPostgres_CrossReplicaAssignmentSurvives(t *testing.T) {
 	_ = replicaA.UpdateWorkloadStatus(ctx, w.ID, StatusDispatched, "dispatched to provider")
 
 	// The daemon polls A and gets exactly this one assignment.
-	pending, err := replicaA.DeliverAssignments(ctx, "808ce330-prov")
+	pending, err := replicaA.DeliverAssignments(ctx, "808ce330-prov", PartAll)
 	if err != nil || len(pending) != 1 || pending[0].ID != attemptID {
 		t.Fatalf("A DeliverAssignments = %+v (err %v), want the one attempt %s", pending, err, attemptID)
 	}
@@ -346,7 +346,7 @@ func TestPostgres_CrossReplicaAssignmentSurvives(t *testing.T) {
 	}
 
 	// And the assignment has drained off the poll list (no re-run on restart).
-	pendingAfter, _ := replicaA.DeliverAssignments(ctx, "808ce330-prov")
+	pendingAfter, _ := replicaA.DeliverAssignments(ctx, "808ce330-prov", PartAll)
 	if len(pendingAfter) != 0 {
 		t.Errorf("assignment still pending after terminal drain: %+v", pendingAfter)
 	}
@@ -485,7 +485,7 @@ func TestPostgres_DeliverOrRelease(t *testing.T) {
 	go func() {
 		defer wg.Done()
 		time.Sleep(5 * time.Millisecond) // let some releases through first
-		got, err := s.DeliverAssignments(ctx, "mac-1")
+		got, err := s.DeliverAssignments(ctx, "mac-1", PartAll)
 		if err != nil {
 			t.Errorf("deliver: %v", err)
 		}
@@ -539,7 +539,7 @@ func TestPostgres_AndroidBuild(t *testing.T) {
 			t.Errorf("%s: %v; both count for the room of a Mac", b.Type, err)
 		}
 	}
-	if live, err := s.DeliverAssignments(ctx, "mac-1"); err != nil || len(live) != 1 || live[0].WorkloadID != w.ID {
+	if live, err := s.DeliverAssignments(ctx, "mac-1", PartAll); err != nil || len(live) != 1 || live[0].WorkloadID != w.ID {
 		t.Errorf("delivered %+v, %v", live, err)
 	}
 	if last, err := s.LastBuildAttempts(ctx, "mac-1", 5); err != nil || len(last) != 1 || last[0].Image != "iogrid-android:1" {
@@ -589,6 +589,69 @@ func TestPostgres_AndroidBuild(t *testing.T) {
 		if says := m.ProviderID == "both" || m.ProviderID == "full"; m.SaysMemory != says && m.ProviderID != "older pod" || m.MemoryMiB < 0 {
 			t.Errorf("%+v", m)
 		}
+	}
+}
+
+// A computer asks for builds, and for programs with a question of its own. Each of them says only its half.
+func TestPostgres_TwoAskOnOneComputer(t *testing.T) {
+	pool, cleanup := newPostgresPool(t)
+	defer cleanup()
+	wipeAndMigrate(t, pool)
+	ctx, now := context.Background(), time.Now().UTC().Truncate(time.Microsecond)
+	for name, s := range map[string]Store{"postgres": NewPostgres(pool), "memory": NewInMemory()} {
+		t.Run(name, func(t *testing.T) {
+			// SetMacOS makes a row before anybody has asked, as the dispatch stream does.
+			if err := s.SetMacOS(ctx, "mac-1", 26); err != nil {
+				t.Fatal(err)
+			}
+			builds := Mac{ProviderID: "mac-1", Protocol: 2, MaxBuilds: 2, Images: []string{"an image"}, OwnerUserID: "me", MemoryMiB: 8192, SaysMemory: true, LastPollAt: now}
+			programs := Mac{ProviderID: "mac-1", Protocol: 2, Platforms: []string{PlatformProgram}, OwnerUserID: "me", OffDone: -1, Country: "DE", Address: "a home",
+				Program: Offer{Processor: "arm64", AI: []string{"piper"}}, LastPollAt: now.Add(time.Second)}
+			save := func(m Mac) {
+				t.Helper()
+				if err := s.SaveMac(ctx, &m); err != nil {
+					t.Fatal(err)
+				}
+			}
+			save(programs)
+			only, err := s.Mac(ctx, "mac-1")
+			if err != nil || only.Takes(PlatformIOS) || !only.Takes(PlatformProgram) || only.MacOS != 26 || only.Hears() {
+				t.Errorf("%+v, %v", only, err)
+			}
+			if err := s.SwitchOff(ctx, "mac-1", "me", []string{PlatformIOS}); !errors.Is(err, ErrInvalidState) {
+				t.Errorf("one that never asked for builds: %v", err)
+			}
+			for _, order := range [][]Mac{{builds}, {programs, builds}, {builds, programs}} {
+				for _, m := range order {
+					save(m)
+				}
+				m, err := s.Mac(ctx, "mac-1")
+				if err != nil || !m.Takes(PlatformIOS) || !m.Takes(PlatformProgram) || m.Takes(PlatformAndroid) || m.MaxBuilds != 2 || !slices.Equal(m.Images, builds.Images) ||
+					m.MemoryMiB != 8192 || !m.Hears() || !slices.Equal(m.Program.AI, []string{"piper"}) || m.Country != "DE" || m.Address != "a home" || !m.LastPollAt.Equal(programs.LastPollAt) {
+					t.Errorf("%+v, %v", m, err)
+				}
+			}
+			// Only one of them still asks.
+			macs, err := s.Macs(ctx, programs.LastPollAt)
+			if err != nil || len(macs) != 1 || macs[0].Takes(PlatformIOS) || !macs[0].Takes(PlatformProgram) {
+				t.Errorf("%+v, %v", macs, err)
+			}
+			builds.LastPollAt = now.Add(time.Minute)
+			save(builds)
+			if macs, err = s.Macs(ctx, builds.LastPollAt); err != nil || len(macs) != 1 || !macs[0].Takes(PlatformIOS) || macs[0].Takes(PlatformProgram) {
+				t.Errorf("%+v, %v", macs, err)
+			}
+			if macs, err = s.Macs(ctx, builds.LastPollAt.Add(time.Second)); err != nil || len(macs) != 0 {
+				t.Errorf("%+v, %v", macs, err)
+			}
+		})
+	}
+	// A pod of the release before has one question for everything, and does not write when it was for programs.
+	if _, err := pool.Exec(ctx, `INSERT INTO build_macs (provider_id, platforms, processor, last_poll_at) VALUES ('older pod', '{program}', 'amd64', $1)`, now); err != nil {
+		t.Fatal(err)
+	}
+	if m, err := NewPostgres(pool).Mac(ctx, "older pod"); err != nil || !m.Takes(PlatformProgram) || m.Takes(PlatformIOS) {
+		t.Errorf("%+v, %v", m, err)
 	}
 }
 

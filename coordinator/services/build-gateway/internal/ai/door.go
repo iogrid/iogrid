@@ -41,8 +41,8 @@ type Options struct {
 	Computer  func(ctx context.Context, providerID string) (Computer, error)
 	// Workspace is ioGrid's own, which the programs with the models belong to.
 	Workspace string
-	// Programs has the program of each model that is offered.
-	Programs map[string]string
+	// Programs has the programs of each model that is offered.
+	Programs map[string][]string
 }
 
 // Door answers the calls.
@@ -97,10 +97,10 @@ func (d *Door) customer(r *http.Request) (auth.Identity, *failure) {
 
 func (d *Door) model(name string, kind Kind) (Model, *failure) {
 	m, ok := find(name)
-	if ok && m.Kind != kind && d.Programs[name] != "" {
+	if ok && m.Kind != kind && len(d.Programs[name]) > 0 {
 		return m, bad("The model " + name + " is not for this address: it is for " + string(m.Kind) + ".")
 	}
-	if !ok || d.Programs[name] == "" {
+	if !ok || len(d.Programs[name]) == 0 {
 		return m, &failure{status: http.StatusNotFound, code: "model_not_found", message: "ioGrid has no such model."}
 	}
 	return m, nil
@@ -176,10 +176,13 @@ func (d *Door) ask(ctx context.Context, c call) (*answer, *failure) {
 }
 
 func (d *Door) pick(ctx context.Context, m Model, tried map[string]bool) (programs.Run, string, *failure) {
-	runs, err := d.Directory.Ready(ctx, d.Workspace, d.Programs[m.Name])
-	if err != nil {
-		d.Logger.ErrorContext(ctx, "the copies of a model are not known", "model", m.Name, "error", err.Error())
-		return programs.Run{}, "", nobody
+	var runs []programs.Run
+	for _, program := range d.Programs[m.Name] {
+		some, err := d.Directory.Ready(ctx, d.Workspace, program)
+		if err != nil {
+			d.Logger.ErrorContext(ctx, "the copies of a model are not known", "model", m.Name, "error", err.Error())
+		}
+		runs = append(runs, some...)
 	}
 	mathrand.Shuffle(len(runs), func(i, j int) { runs[i], runs[j] = runs[j], runs[i] })
 	owners := map[string]string{}

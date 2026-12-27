@@ -523,7 +523,9 @@ mod tests {
             }
             assert_eq!(m.voices.is_empty(), m.kind != Kind::Speech, "{}", m.name);
             for v in m.voices {
-                let file = command.iter().find_map(|a| a.strip_prefix(&format!("{v}=")));
+                let file = command
+                    .iter()
+                    .find_map(|a| a.strip_prefix(&format!("{v}=")));
                 let file = file.unwrap_or_else(|| panic!("{v} has no file"));
                 let ours = |f: &File| file == format!("/m/{}", f.name);
                 assert!(file.starts_with("/p/") || m.files.iter().any(ours), "{v}");

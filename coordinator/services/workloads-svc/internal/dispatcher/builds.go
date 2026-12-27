@@ -339,15 +339,18 @@ func (d *D) connected(ctx context.Context) ([]store.Mac, map[string]load, error)
 
 // Poll answers the poll of a Mac. active are all attempts it still has, handovers
 // those it has not begun yet: the ones it was given before, and new ones from the
-// queue as long as it has room.
+// queue as long as it has room. Both are only about what the poll asks for (store.Part):
+// a Mac gives back what it does not know, so it must not hear of what its other half has.
 func (d *D) Poll(ctx context.Context, m store.Mac) (active []string, handovers []Handover, err error) {
-	live, err := d.Store.DeliverAssignments(ctx, m.ProviderID)
+	live, err := d.Store.DeliverAssignments(ctx, m.ProviderID, m.Part())
 	if err != nil {
 		return nil, nil, err
 	}
-	queue, err := d.queued(ctx)
-	if err != nil {
-		return nil, nil, err
+	var queue []*store.Workload
+	if m.Part() != store.PartPrograms {
+		if queue, err = d.queued(ctx); err != nil {
+			return nil, nil, err
+		}
 	}
 	// Also if there is nothing to do: othersFirst and Waiting ask what it could take.
 	t, trustErr := d.trust(ctx, m.ProviderID)
@@ -488,7 +491,7 @@ func (d *D) Poll(ctx context.Context, m store.Mac) (active []string, handovers [
 			CreatedAt: now, DeliveredAt: now, LastSeenAt: now, Deadline: now.Add(d.attemptTimeout), Image: image.Image,
 		}
 		// Not room: another poll of this Mac may have given away the same memory meanwhile.
-		if err := d.Store.ClaimBuild(ctx, a, len(active)+1); errors.Is(err, store.ErrInvalidState) {
+		if err := d.Store.ClaimBuild(ctx, a, builds+1); errors.Is(err, store.ErrInvalidState) {
 			// Another Mac was faster, or another poll of this one: then what was read above, and
 			// what waits there for memory, holds no more. The next poll sees it.
 			break

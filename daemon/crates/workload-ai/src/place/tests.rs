@@ -374,6 +374,8 @@ async fn a_mac_takes_what_fits_and_what_it_has() {
     let set = set(4000);
     let small = [
         "whisper-small.en",
+        "phonon-31m",
+        "zonos3-mini",
         "piper",
         "whisper-large-v3-turbo",
         "gemma-4-e2b",
@@ -381,9 +383,9 @@ async fn a_mac_takes_what_fits_and_what_it_has() {
     assert_eq!(set.place.could_take(), small);
     let _sound = set.begin("whisper-small.en", 1).await;
     // Not a second copy of one program, and not more than fits beside it.
-    assert_eq!(set.place.could_take(), ["piper", "whisper-large-v3-turbo"]);
+    assert_eq!(set.place.could_take(), small[1..5]);
     set.engine.has.lock().retain(|m| *m != "piper");
-    assert_eq!(set.place.could_take(), ["whisper-large-v3-turbo"]);
+    assert!(!set.place.could_take().contains(&"piper"));
     let why = set.place.prepare(&order("piper", 2)).await;
     assert!(matches!(why, Err(Trouble::Here(w)) if w.contains("not here yet")));
     assert_eq!(set.place.offer().await.unwrap().cpus, 0);

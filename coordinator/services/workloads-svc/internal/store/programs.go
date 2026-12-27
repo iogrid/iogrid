@@ -23,7 +23,13 @@ type Offer struct {
 	DiskMiB       int
 	// Internet: its owner has said yes to the use of his line.
 	Internet bool
+	// AI are the models that it could begin with now, by our own programs outside of any place for customers'
+	// code (docs/adr/0019). What such an order needs beside the name the computer knows itself.
+	AI []string
 }
+
+// OwnAI begins the image of an order for a model of ours that is no image of a registry; its name follows.
+const OwnAI = "iogrid.org/ai/"
 
 // How far a run is. Empty: its computer has not said a word about it yet.
 const (

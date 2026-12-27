@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -150,7 +151,7 @@ func newWorld(t *testing.T, model string, answers ...http.HandlerFunc) *world {
 		Computer: func(_ context.Context, id string) (Computer, error) {
 			return Computer{Owner: "owner of " + id, Checked: w.home(id).checked}, nil
 		},
-		Workspace: "own", Programs: map[string]string{model: strings.Repeat("a", 32)},
+		Workspace: "own", Programs: map[string][]string{model: {strings.Repeat("b", 32), strings.Repeat("a", 32)}}, // the first one is not there
 	})
 	r := chi.NewRouter()
 	d.Mount(r)
@@ -609,7 +610,9 @@ func TestUnits(t *testing.T) {
 
 func TestTheSettingOfThePrograms(t *testing.T) {
 	id := strings.Repeat("0a", 16)
-	if got, err := Programs("gpt-oss-20b=" + id + ", piper=" + id); err != nil || len(got) != 2 || got["piper"] != id {
+	other := strings.Repeat("1b", 16)
+	got, err := Programs("gpt-oss-20b=" + id + ", piper=" + id + " piper=" + other)
+	if err != nil || len(got) != 2 || !slices.Equal(got["piper"], []string{id, other}) {
 		t.Errorf("%v, %v", got, err)
 	}
 	for _, wrong := range []string{"", "gpt-9=" + id, "piper", "piper=1", "piper=" + id + " piper=" + id} {
