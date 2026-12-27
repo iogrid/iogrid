@@ -1,0 +1,43 @@
+# 0014 - A customer's own program runs on somebody's computer
+
+Date: 2026-12-27. Refs #20. Builds on [ADR 0003](./0003-ios-build-delivery.md) (order, queue, job), [ADR 0004](./0004-paying-for-builds.md) (paid in advance), [ADR 0008](./0008-phones-that-stay.md) (slices) and [ADR 0009](./0009-providers-earn.md) (85 % for the owner). The messages: [`docs/contracts/programs-v1.md`](../contracts/programs-v1.md).
+
+**Nothing of this has run at an owner yet.** This record fixes the seams; what each place has to show first stands in section 8 of the contract.
+
+## Context
+
+Everybody shall be able to run an own program, packed as a container image, on other people's computers: Windows, Linux and Mac side by side, with a graphics card where there is one. Some programs end, others stay and answer requests. Answers of AI and speech stand on the same base. The owner of the computer has one switch, and ioGrid decides what runs where.
+
+The parts made earlier for this (the types `DOCKER` and `GPU`, the crates `workload-docker` and `workload-gpu`) used the Docker of the owner's own computer and were never switched on.
+
+## Decision
+
+1. **One kind of work, `program`, in the queue that is there.** A new type (6) beside the builds for iPhone and Android: the same poll, the same reports, the same ledger. A computer gets one only if its own poll names `program`, which no earlier version does.
+2. **The order says what a program needs, never where it runs:** processor, memory, memory of the card, internet, checked, country, copies. Windows, Linux or Mac is no field.
+3. **A run is one copy on one computer.** When the computer goes away the run is over and the copy gets a new one, with an empty disk. We never repeat a request that failed.
+4. **A place locks a run away, and a container alone is none.** One trait in Rust, four places behind it, one after the other: gVisor on Linux (the only way to share a card without giving it away), WSL containers on Windows, Tart on a Mac, KVM on Linux without a card.
+5. **No internet, unless ordered and allowed.** Without it a run has no network at all; requests come in over the line. With it, only at owners who have said yes to the use of their line, which is a yes of its own.
+6. **Secrets only on checked computers.** The owner of a computer can read what runs on it. So an order with settings goes to checked computers only, and the queue and all answers have the names of the settings and not their values.
+7. **Charged by the minute from ready on, in slices**, as phones are. What a program that stays costs without a card is ten times less than one that ends: it competes with small rented servers. All prices are rows.
+8. **AI is a customer like any other.** Models are our own programs that stay, behind one door in the form that all libraries know.
+9. The types `DOCKER` and `GPU` stay in the protobuf and are refused; both crates go.
+
+## Pattern
+
+Work queue with pull and leases (at least once until `ready`, then never twice for the same run). The orders are desired state, the runs observed state, and build-gateway drives one to the other. Ports and adapters at the place. Availability before consistency for requests: a copy that is gone is left out at once, and the queue agrees two minutes later.
+
+## Rejected
+
+- **Kubernetes on the owners' computers** (a node for each home): the control plane would trust each home, and a node in and out ten times a day is its normal fault, not its normal state.
+- **The owner's own Docker:** its socket is root on his computer.
+- **A service and a queue of its own:** two places that give one computer away, and two ledgers.
+- **A field for the system** (Windows, Linux, Mac): customers would choose by it, and half of the computers would stand idle.
+- **An open address for everybody in the first version:** a customer's page under our own domain could reach our visitors' sign-ins. It comes with another domain.
+
+## Consequences
+
+- A program that stays goes on after a computer went off only when another one has fetched the image, which takes minutes. Who needs it at once orders two copies.
+- What a program writes on its disk is gone with its run. A copy of the data is a later step.
+- The version of ioGrid on an owner's computer has to be new, and he has to say yes anew: his yes was to builds.
+
+**Status:** Accepted
