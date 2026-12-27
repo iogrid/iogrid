@@ -11,6 +11,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
@@ -55,7 +56,12 @@ func TestPrograms_PollsAndReportsOfTheContract(t *testing.T) {
 				Internet                              bool
 				AI                                    []string
 			}
+			Runs  []string
 			Query string
+		}
+		Late []struct {
+			Ago  int
+			Body json.RawMessage
 		}
 		Reports []struct {
 			Stage string
@@ -76,8 +82,8 @@ func TestPrograms_PollsAndReportsOfTheContract(t *testing.T) {
 	if err := json.Unmarshal(raw, &v); err != nil {
 		t.Fatal(err)
 	}
-	if len(v.Polls) == 0 || len(v.Reports) == 0 || len(v.Ends) == 0 {
-		t.Fatal("the vectors have no polls, no reports or no ends")
+	if len(v.Polls) == 0 || len(v.Reports) == 0 || len(v.Ends) == 0 || len(v.Late) == 0 {
+		t.Fatal("the vectors have no polls, no reports, no ends or no late ones")
 	}
 	for _, c := range v.Polls {
 		q, err := url.ParseQuery(c.Query)
@@ -88,6 +94,12 @@ func TestPrograms_PollsAndReportsOfTheContract(t *testing.T) {
 		want := store.Offer{Processor: o.Processor, CPUs: o.CPUs, MemoryMiB: o.Memory_mib, CardMemoryMiB: o.Card_memory_mib, DiskMiB: o.Disk_mib, Internet: o.Internet, AI: o.AI}
 		if m := macFromQuery("a", q); !reflect.DeepEqual(m.Program, want) || !m.Takes(store.PlatformProgram) || m.Takes(store.PlatformIOS) {
 			t.Errorf("%s is read as %+v, %v", c.Query, m.Program, m.Platforms)
+		} else if m.Runs == nil || strings.Join(m.Runs, ",") != strings.Join(c.Runs, ",") {
+			t.Errorf("%s: %q run there", c.Query, m.Runs)
+		}
+		q.Del("runs")
+		if m := macFromQuery("a", q); m.Runs != nil {
+			t.Errorf("a program from before says nothing of what runs there: %q", m.Runs)
 		}
 	}
 
@@ -163,6 +175,27 @@ func TestPrograms_PollsAndReportsOfTheContract(t *testing.T) {
 		}
 		if !got.Status.Terminal() || got.Result.Failure != c.End.Failure && c.End.Failure != "" || c.End.Exit_code != nil && got.Result.ExitCode != *c.End.Exit_code {
 			t.Errorf("%s: %s, %+v", c.Body, got.Status, got.Result)
+		}
+	}
+
+	// An end that is heard late, of a run that was ready two hours ago.
+	for _, c := range v.Late {
+		w, attempt := begin()
+		if code, body := call(http.MethodPost, attempt+"/status", `{"status":"running","stage":"ready"}`); code != http.StatusOK {
+			t.Fatalf("%d %s", code, body)
+		}
+		ready := time.Now().Add(-2 * time.Hour)
+		if err := st.UpdateAttempt(context.Background(), w.ID, attempt[1:], func(w *store.Workload, a *store.Assignment) (*store.Assignment, error) {
+			w.StartedAt = ready
+			return a, nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if code, body := call(http.MethodPost, attempt+"/status", string(c.Body)); code != http.StatusOK {
+			t.Fatalf("%s: %d %s", c.Body, code, body)
+		}
+		if ran := state(w).FinishedAt.Sub(ready).Round(time.Minute); ran != 2*time.Hour-time.Duration(c.Ago)*time.Second {
+			t.Errorf("%s: it ran for %v", c.Body, ran)
 		}
 	}
 

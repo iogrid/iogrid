@@ -351,20 +351,21 @@ func (p *pgStore) AssignmentsForWorkload(ctx context.Context, workloadID string)
 	return scanAssignments(rows)
 }
 
-func (p *pgStore) DeliverAssignments(ctx context.Context, providerID string, part Part) ([]*Assignment, error) {
+func (p *pgStore) DeliverAssignments(ctx context.Context, providerID string, part Part, runs []string) ([]*Assignment, error) {
 	// One UPDATE both stamps and returns the rows, so an attempt is either
 	// delivered here or released by the sweep (UpdateAttempt), never both: the
 	// loser waits on the row lock and then no longer matches. Mirrors memStore.
 	rows, err := p.pool.Query(ctx, `
 		UPDATE workload_assignments
-		   SET last_seen_at = $2, delivered_at = COALESCE(delivered_at, $2)
+		   SET last_seen_at = CASE WHEN $3::text[] IS NULL OR latest_status = 'dispatched' OR id::text = ANY ($3) THEN $2 ELSE last_seen_at END,
+		       delivered_at = COALESCE(delivered_at, $2)
 		 WHERE provider_id = $1
 		   AND latest_status IN ('dispatched', 'running')
 		   AND workload_id IN (
 		       SELECT id FROM workloads
 		        WHERE type IN `+typesOf[part]+` AND status IN ('dispatched', 'running'))
 		RETURNING `+assignmentCols,
-		providerID, time.Now().UTC())
+		providerID, time.Now().UTC(), runs)
 	if err != nil {
 		return nil, fmt.Errorf("deliver assignments: %w", err)
 	}

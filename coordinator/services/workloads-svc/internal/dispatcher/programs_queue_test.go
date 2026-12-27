@@ -325,7 +325,7 @@ func TestPrograms_OneForEachAnswer(t *testing.T) {
 		}()
 	}
 	wg.Wait()
-	live, err := e.st.DeliverAssignments(bg, "a", store.PartAll)
+	live, err := e.st.DeliverAssignments(bg, "a", store.PartAll, nil)
 	if err != nil || len(live) != 1 {
 		t.Fatalf("it has %d (%v), want 1", len(live), err)
 	}
@@ -396,7 +396,7 @@ func TestPrograms_ThatStayGoToAComputerThatIsThereMostOfTheTime(t *testing.T) {
 // now2 returns the only attempt of a computer.
 func (e *buildEnv) now2(id string) *store.Assignment {
 	e.t.Helper()
-	live, err := e.st.DeliverAssignments(bg, id, store.PartAll)
+	live, err := e.st.DeliverAssignments(bg, id, store.PartAll, nil)
 	if err != nil || len(live) != 1 {
 		e.t.Fatalf("%s has %d runs (%v)", id, len(live), err)
 	}
@@ -442,6 +442,137 @@ func TestPrograms_ReportsOfAComputer(t *testing.T) {
 	}
 	if want := w.Labels["build_id"]; len(told) != 6 || slices.ContainsFunc(told, func(s string) bool { return s != want }) {
 		t.Errorf("build-gateway hears %v", told)
+	}
+}
+
+// The program has ended three minutes after it was ready, and the computer can say so only an hour later. The customer
+// pays for three minutes: the question of a computer is no sign of life of a program that it does not name any more.
+func TestPrograms_AnEndThatIsHeardLate(t *testing.T) {
+	for name, c := range map[string]struct{ ago, ran time.Duration }{
+		"57 minutes later":       {57 * time.Minute, 3 * time.Minute},
+		"at once":                {0, time.Hour},
+		"before it was ready":    {5 * time.Hour, 0},
+		"it ends in the future?": {-time.Hour, time.Hour},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newBuildEnv(t)
+			d := e.programs()
+			w := e.run(d, "p", 1, 1, func(w *store.Workload) { w.Program.EndsAfterSecs = 7200 })
+			m := e.computer("a", "owner a")
+			a := e.hands(d, m, w)
+			seen := func() time.Time {
+				got, err := e.st.GetAssignment(bg, a.ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return got.LastSeenAt
+			}
+			// The answer with the order was lost: the computer asks again and gets it again.
+			last := seen()
+			m.Runs = []string{}
+			e.hands(d, m, w)
+			if got := seen(); !got.After(last) {
+				t.Errorf("it is given the program again, and has no sign of life after %v", last)
+			}
+			e.stage(d, a, store.StageReady)
+			ready := e.now(w).StartedAt
+			last = seen()
+			e.elapsed = time.Hour
+			e.poll(d, m)
+			if got := seen(); !got.Equal(last) {
+				t.Errorf("it does not run any more, and has a sign of life at %v after %v", got, last)
+			}
+			m.Runs = []string{"another", a.ID}
+			e.poll(d, m)
+			if got := seen(); !got.After(last) {
+				t.Errorf("it runs, and has no sign of life after %v", last)
+			}
+			e.tells(d, a, ProgramReport{Status: store.StatusSucceeded, Ago: c.ago})
+			got := e.now(w)
+			if ran := got.FinishedAt.Sub(ready).Round(time.Minute); got.Status != store.StatusSucceeded || ran != c.ran {
+				t.Errorf("%s, it ran for %v, want %v", got.Status, ran, c.ran)
+			}
+		})
+	}
+}
+
+// Our own entry is away for an hour. Nobody is heard, so no other computer could take a program either: each stays where
+// it runs. When they are heard again, the one that has really gone loses its program after the usual time.
+func TestPrograms_AllFallSilentTogether(t *testing.T) {
+	e := newBuildEnv(t)
+	d := e.programs()
+	var all []*store.Workload
+	var has []*store.Assignment
+	for i := range 4 {
+		w := e.run(d, "p"+strconv.Itoa(i), 1, 1, nil)
+		e.elapsed += betterFirst
+		id := strconv.Itoa(i)
+		all, has = append(all, w), append(has, e.hands(d, e.computer(id, "owner "+id), w))
+	}
+	heard := func(ids ...int) {
+		t.Helper()
+		for _, i := range ids {
+			id := strconv.Itoa(i)
+			e.poll(d, e.computer(id, "owner "+id))
+			e.stage(d, has[i], store.StageReady)
+		}
+	}
+	runs := func(want ...int) {
+		t.Helper()
+		for i, w := range all {
+			if got := e.now(w).Status; (got == store.StatusRunning) != slices.Contains(want, i) {
+				t.Errorf("after %v: program %d is %s, want these to run: %v", e.elapsed, i, got, want)
+			}
+		}
+	}
+	pass := func(whole time.Duration, heardAgain ...int) {
+		t.Helper()
+		for until := e.elapsed + whole; e.elapsed < until; {
+			heard(heardAgain...)
+			e.elapsed += SweepInterval
+			e.sweep(d)
+		}
+	}
+	e.sweep(d)
+	heard(0, 1, 2, 3)
+	pass(time.Hour)
+	runs(0, 1, 2, 3)
+	pass(ProgramSilentLimit-SweepInterval, 0, 1, 2)
+	runs(0, 1, 2, 3)
+	pass(SweepInterval, 0, 1, 2)
+	runs(0, 1, 2)
+
+	// Two of three homes are cut off, and one is heard all the time: the way to us is broken for most. But not for ever.
+	pass(cutOffFor, 2)
+	runs(0, 1, 2)
+	pass(ProgramSilentLimit+SweepInterval, 2)
+	runs(2)
+}
+
+// Two computers of one owner go away together: he has switched off his own line.
+func TestPrograms_OneOwnerIsNoProofAgainstUs(t *testing.T) {
+	now := time.Now()
+	mac := func(owner string, ago time.Duration) store.Mac {
+		return store.Mac{OwnerUserID: owner, LastPollAt: now.Add(-ago)}
+	}
+	for name, c := range map[string]struct {
+		macs []store.Mac
+		want bool
+	}{
+		"nobody was there":                 {nil, false},
+		"one owner":                        {[]store.Mac{mac("a", 2*time.Minute), mac("a", 2*time.Minute)}, false},
+		"nobody knows whose they are":      {[]store.Mac{mac("", 2*time.Minute), mac("", 2*time.Minute)}, false},
+		"two owners":                       {[]store.Mac{mac("a", 2*time.Minute), mac("b", 2*time.Minute)}, true},
+		"one after the other":              {[]store.Mac{mac("a", 2*time.Minute), mac("b", 3*time.Minute)}, false},
+		"one of the two is heard":          {[]store.Mac{mac("a", 2*time.Minute), mac("a", time.Second), mac("b", 2*time.Minute)}, false},
+		"as many are heard":                {[]store.Mac{mac("a", 2*time.Minute), mac("b", 2*time.Minute), mac("c", 0), mac("d", 0)}, false},
+		"more fell silent":                 {[]store.Mac{mac("a", 2*time.Minute), mac("b", 2*time.Minute), mac("c", 0)}, true},
+		"more fell silent, but hours ago":  {[]store.Mac{mac("a", 2*time.Hour), mac("b", 2*time.Hour), mac("c", 0)}, false},
+		"hours ago, and nobody came since": {[]store.Mac{mac("a", 2*time.Hour), mac("b", 2*time.Hour)}, true},
+	} {
+		if got := cutOff(c.macs, now); got != c.want {
+			t.Errorf("%s: %v", name, got)
+		}
 	}
 }
 

@@ -51,10 +51,9 @@ Work queue with pull and leases (at least once until `ready`, then never twice f
 Known, and not done yet. The first two come before owners of computers that ioGrid has not checked are paid for programs.
 
 - `ready` is the word of the computer alone. For a program with a port, charge from the first good answer through the line, and look again now and then. Without a port only a checked computer is proof, and the customer has to read that.
-- When most computers fall silent at the same moment the fault is most likely ours. A grace for that case would keep their programs where they are; today all of them begin anew elsewhere after two minutes.
+
 - A copy that moves while other orders of its workspace hold all of its credit stops, though most of that comes back minutes later. It should wait and ask again.
 - The door for AI has no limit for an hour or a day, as programs have.
 - A program with a port is charged on while program-gateway is away, because the poll counts and not the line. There is one pod of it.
-- A home with IPv4 and IPv6 has two addresses, so two owners in one home can get two copies.
 
 **Status:** Accepted

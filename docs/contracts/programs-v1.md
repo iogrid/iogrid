@@ -81,10 +81,12 @@ At most one program for each answer. Our own programs and those of the owner him
 
 ```
 protocol=2&platforms=program&processor=amd64&program_cpus=6&program_memory_mib=12288
-&program_card_memory_mib=12282&program_disk_mib=40000&program_internet=true
+&program_card_memory_mib=12282&program_disk_mib=40000&program_internet=true&runs=<attempt>,<attempt>
 ```
 
 A card is given to one run at a time: while one has it, `program_card_memory_mib=0`.
+
+`runs` are the attempts that have not ended there. Only those have a sign of life by the poll: one that has ended, and whose report the service could not take yet, has none any more. Without `runs`, from a program of before, all have one.
 
 **Our own models without an image** ([ADR 0019](../adr/0019-ai-on-a-macs-own-chip.md)): a Mac names those that it could begin with now, `&ai=whisper-small.en,zonos3-mini`. Then `image` is `iogrid.org/ai/<model>`, which is in no registry and has no digest, and only ioGrid's own workspaces may order it. Such an order is for `arm64` with port 8080 and ready path `/health`, without arguments, settings and internet; its processors, memory and disk say nothing. A computer that names models and gives 0 of everything else gets nothing but those.
 
@@ -102,6 +104,8 @@ A card is given to one run at a time: while one has it, `program_card_memory_mib
 
 `"retry": true` beside a `failed` before `ready` means: the fault is here, give it to another computer. The ioGrid program sends it with `owner`.
 
+`"ended_secs_ago": 3420` stands in each last report: so long ago the run has ended there, counted anew for each try. The time that is charged ends then, never before `ready` and never after the report was heard. It can only make that time shorter, so it is believed.
+
 **What an end makes of the copy** stands word for word in `ends` of the vectors, for all sides: `ready` = it was ready on this computer, `before` = on another one before that, `counts` = this computer is one of the three, `again` = it may have the program again at once.
 
 - **Only its customer, the want of credit and, for a program that ends, its own end or its time end a copy.** `cancelled` that nobody asked for, `timed_out` of one that stays, and every other end of one that stays and was ready on some computer send it to another one.
@@ -112,6 +116,7 @@ A card is given to one run at a time: while one has it, `program_card_memory_mib
 - **The owner takes his computer back:** the program gets 30 s, then `failure: owner`; the copy goes on elsewhere.
 - **The log** goes to the present address for logs, in parts, at the latest every 2 s when there is something new: `{"stream":"stdout","from":1234,"text":…}`. `from` is how many bytes of text of this run went before, so a part that comes twice is kept once.
 - **When a computer is silent** for 2 minutes in its poll the queue takes the run away: `gone`. Requests get their `503` after 6 s already, because the line is gone.
+- **When most computers fall silent at the same moment** the fault is ours: the computers of two owners or more were heard for the last time within the same 30 seconds, and more owners are silent so than are heard. Then no program is taken away, for 10 minutes, or as long as nobody at all is heard. After that the silence of each computer counts from the beginning. Nothing after its last sign of life is charged, as always.
 - After a start of the ioGrid program everything that is left of old runs is cleaned away before the first poll.
 
 **Two switches of the owner:** one for all work, and the use of his internet line. A yes from before, to builds for the iPhone or Android, is no yes to programs.

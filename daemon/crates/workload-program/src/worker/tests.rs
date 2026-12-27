@@ -26,6 +26,8 @@ struct Office {
     lost_answers: usize,
     /// So many reports are not taken.
     away: usize,
+    /// The service takes no report at all.
+    gone: bool,
 }
 
 type Shared = Arc<Mutex<Office>>;
@@ -53,8 +55,8 @@ async fn status(
     Json(body): Json<Value>,
 ) -> StatusCode {
     let mut o = o.lock();
-    if o.away > 0 {
-        o.away -= 1;
+    if o.away > 0 || o.gone {
+        o.away = o.away.saturating_sub(1);
         return StatusCode::SERVICE_UNAVAILABLE;
     }
     if body["status"] != "running" {
@@ -124,8 +126,16 @@ async fn begin(ready_after: Duration, office: Office) -> Trial {
 }
 
 impl Trial {
-    /// Waits until the service has heard the end of this attempt, and returns all its reports.
+    /// Waits until the service has heard the end of this attempt, and returns all its reports. How long ago it
+    /// ended is taken off: here it is heard at once.
     async fn reports(&self, attempt: &str) -> Vec<Value> {
+        let mut all = self.with_ago(attempt).await;
+        let end = all.last_mut().unwrap().as_object_mut().unwrap();
+        assert!(end.remove("ended_secs_ago").unwrap().as_u64().unwrap() < 20);
+        all
+    }
+
+    async fn with_ago(&self, attempt: &str) -> Vec<Value> {
         self.until(|o| {
             o.reports
                 .iter()
@@ -335,6 +345,48 @@ async fn without_its_line_it_takes_nothing() {
     it.line.send_replace(true);
     it.until(|o| o.reports.iter().any(|(_, b)| b["stage"] == "ready"))
         .await;
+}
+
+/// The service is away when a program ends. Until it hears of the end, no question names the program, and the report
+/// says how long ago it was.
+#[tokio::test]
+async fn an_end_that_is_heard_late() {
+    let it = begin(Duration::ZERO, with(vec![order("a", "web", json!({}))])).await;
+    it.until(|o| o.reports.iter().any(|(_, b)| b["stage"] == "ready"))
+        .await;
+    let asked = it.office.lock().polls.len();
+    it.until(|o| o.polls.len() > asked).await;
+    assert_eq!(it.office.lock().polls.last().unwrap()["runs"], "a");
+
+    it.office.lock().gone = true;
+    *it.allowed.lock() = Allowed {
+        nothing_at_all: true,
+        ..Allowed::default()
+    };
+    it.until(|o| o.polls.last().unwrap()["runs"].is_empty())
+        .await;
+    let since = Instant::now();
+    sleep(Duration::from_secs(3)).await;
+    it.office.lock().gone = false;
+    let end = it.with_ago("a").await.pop().unwrap();
+    let heard = since.elapsed().as_secs();
+    let ago = end["ended_secs_ago"].as_u64().unwrap();
+    assert!((2..=heard + 20).contains(&ago), "{end} after {heard} s");
+    assert_eq!(end["failure"], "owner");
+}
+
+#[test]
+fn a_late_report_is_that_of_the_contract() {
+    let all: Value = serde_json::from_str(include_str!(
+        "../../../../../docs/contracts/programs-v1/vectors.json"
+    ))
+    .unwrap();
+    let late_ones = all["late"].as_array().unwrap();
+    assert!(!late_ones.is_empty());
+    for v in late_ones {
+        let ago = Duration::from_secs(v["ago"].as_u64().unwrap());
+        assert_eq!(late(&v["end"], ago), v["body"]);
+    }
 }
 
 #[tokio::test]

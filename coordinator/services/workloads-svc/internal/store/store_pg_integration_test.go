@@ -295,7 +295,7 @@ func TestPostgres_CrossReplicaAssignmentSurvives(t *testing.T) {
 	_ = replicaA.UpdateWorkloadStatus(ctx, w.ID, StatusDispatched, "dispatched to provider")
 
 	// The daemon polls A and gets exactly this one assignment.
-	pending, err := replicaA.DeliverAssignments(ctx, "808ce330-prov", PartAll)
+	pending, err := replicaA.DeliverAssignments(ctx, "808ce330-prov", PartAll, nil)
 	if err != nil || len(pending) != 1 || pending[0].ID != attemptID {
 		t.Fatalf("A DeliverAssignments = %+v (err %v), want the one attempt %s", pending, err, attemptID)
 	}
@@ -346,7 +346,7 @@ func TestPostgres_CrossReplicaAssignmentSurvives(t *testing.T) {
 	}
 
 	// And the assignment has drained off the poll list (no re-run on restart).
-	pendingAfter, _ := replicaA.DeliverAssignments(ctx, "808ce330-prov", PartAll)
+	pendingAfter, _ := replicaA.DeliverAssignments(ctx, "808ce330-prov", PartAll, nil)
 	if len(pendingAfter) != 0 {
 		t.Errorf("assignment still pending after terminal drain: %+v", pendingAfter)
 	}
@@ -485,7 +485,7 @@ func TestPostgres_DeliverOrRelease(t *testing.T) {
 	go func() {
 		defer wg.Done()
 		time.Sleep(5 * time.Millisecond) // let some releases through first
-		got, err := s.DeliverAssignments(ctx, "mac-1", PartAll)
+		got, err := s.DeliverAssignments(ctx, "mac-1", PartAll, nil)
 		if err != nil {
 			t.Errorf("deliver: %v", err)
 		}
@@ -539,7 +539,7 @@ func TestPostgres_AndroidBuild(t *testing.T) {
 			t.Errorf("%s: %v; both count for the room of a Mac", b.Type, err)
 		}
 	}
-	if live, err := s.DeliverAssignments(ctx, "mac-1", PartAll); err != nil || len(live) != 1 || live[0].WorkloadID != w.ID {
+	if live, err := s.DeliverAssignments(ctx, "mac-1", PartAll, nil); err != nil || len(live) != 1 || live[0].WorkloadID != w.ID {
 		t.Errorf("delivered %+v, %v", live, err)
 	}
 	if last, err := s.LastBuildAttempts(ctx, "mac-1", 5); err != nil || len(last) != 1 || last[0].Image != "iogrid-android:1" {

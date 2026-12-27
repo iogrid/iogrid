@@ -23,8 +23,8 @@ import (
 )
 
 var (
-	ErrNotFound      = errors.New("store: not found")
-	ErrInvalidState  = errors.New("store: invalid state transition")
+	ErrNotFound     = errors.New("store: not found")
+	ErrInvalidState = errors.New("store: invalid state transition")
 )
 
 // WorkloadType — slug form (matches docs/TECH.md).
@@ -77,16 +77,16 @@ func (s Status) Terminal() bool {
 // Workload is the persisted projection. Spec is type-discriminated by Type
 // + the corresponding *Spec fields — exactly one is non-nil per row.
 type Workload struct {
-	ID                 string
-	WorkspaceID        string
-	SubmittedByUserID  string
-	Type               string // slug
-	Priority           string // "low"/"normal"/"high"
-	Status             Status
-	SubmittedAt        time.Time
-	StartedAt          time.Time
-	FinishedAt         time.Time
-	Labels             map[string]string
+	ID                string
+	WorkspaceID       string
+	SubmittedByUserID string
+	Type              string // slug
+	Priority          string // "low"/"normal"/"high"
+	Status            Status
+	SubmittedAt       time.Time
+	StartedAt         time.Time
+	FinishedAt        time.Time
+	Labels            map[string]string
 
 	Bandwidth *BandwidthSpec
 	Docker    *DockerSpec
@@ -296,6 +296,8 @@ type Mac struct {
 	// a computer that takes programs.
 	Program          Offer
 	Country, Address string
+	// Runs are the attempts that still run there, as it says; nil if it does not say. Nobody keeps them.
+	Runs []string
 	// ProgramPollAt is when it asked for programs alone, see Part. LastPollAt is then that of its other
 	// question, and in what the store returns the later one of both.
 	ProgramPollAt time.Time
@@ -388,12 +390,12 @@ type BandwidthSpec struct {
 }
 
 type DockerSpec struct {
-	Image          string
-	Command        []string
-	Env            map[string]string
-	Timeout        time.Duration
-	MinCPUCores    uint32
-	MinMemoryMiB   uint64
+	Image           string
+	Command         []string
+	Env             map[string]string
+	Timeout         time.Duration
+	MinCPUCores     uint32
+	MinMemoryMiB    uint64
 	MinGPUMemoryMiB uint64
 }
 
@@ -511,13 +513,13 @@ type Result struct {
 
 // Assignment is one dispatch attempt against a specific provider.
 type Assignment struct {
-	ID         string
-	WorkloadID string
-	ProviderID string
-	CreatedAt  time.Time
-	Deadline   time.Time
-	Accepted   bool
-	LatestStatus Status
+	ID              string
+	WorkloadID      string
+	ProviderID      string
+	CreatedAt       time.Time
+	Deadline        time.Time
+	Accepted        bool
+	LatestStatus    Status
 	RejectionReason string
 	// DeliveredAt is when the provider's poll first returned this attempt.
 	// Zero means no daemon has ever seen it, which is the only state in which
@@ -558,13 +560,13 @@ type Event struct {
 
 // ListOptions parameterises ListWorkloads.
 type ListOptions struct {
-	WorkspaceID  string
-	Type         string
-	Status       Status
-	From         time.Time
-	To           time.Time
-	PageSize     int
-	PageToken    string
+	WorkspaceID string
+	Type        string
+	Status      Status
+	From        time.Time
+	To          time.Time
+	PageSize    int
+	PageToken   string
 }
 
 // Store is the workloads-svc persistence interface.
@@ -585,7 +587,10 @@ type Store interface {
 	// DeliverAssignments returns the live build attempts of a provider, oldest
 	// first, those that its question is about. That is for its poll (#705): each of
 	// them counts as delivered from then on, and the poll as a sign of life (#843).
-	DeliverAssignments(ctx context.Context, providerID string, part Part) ([]*Assignment, error)
+	//
+	// runs are those that still run there, as the provider says. One that has begun and is not among them
+	// has no sign of life by this: it is over, and its report is on its way. nil: the provider does not say.
+	DeliverAssignments(ctx context.Context, providerID string, part Part, runs []string) ([]*Assignment, error)
 	// LastBuildAttempts returns up to n attempts of a provider at builds, the
 	// newest first. A customer's program is none here.
 	LastBuildAttempts(ctx context.Context, providerID string, n int) ([]BuildAttempt, error)
@@ -864,13 +869,15 @@ func (m *memStore) AssignmentsForWorkload(_ context.Context, workloadID string) 
 	return out, nil
 }
 
-func (m *memStore) DeliverAssignments(_ context.Context, providerID string, part Part) ([]*Assignment, error) {
+func (m *memStore) DeliverAssignments(_ context.Context, providerID string, part Part, runs []string) ([]*Assignment, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	now := time.Now().UTC()
 	out := []*Assignment{}
 	for _, a := range m.liveOf(providerID, part) {
-		a.LastSeenAt = now
+		if runs == nil || a.LatestStatus == StatusDispatched || slices.Contains(runs, a.ID) {
+			a.LastSeenAt = now
+		}
 		if a.DeliveredAt.IsZero() {
 			a.DeliveredAt = now
 		}

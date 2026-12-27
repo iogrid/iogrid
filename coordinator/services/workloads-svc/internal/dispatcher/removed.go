@@ -71,7 +71,7 @@ func (d *D) release(ctx context.Context, providerID, why string) error {
 	if c := d.ConnectionByProviderID(providerID); c != nil {
 		d.Drop(c)
 	}
-	live, err := d.Store.DeliverAssignments(ctx, providerID, store.PartAll)
+	live, err := d.Store.DeliverAssignments(ctx, providerID, store.PartAll, nil)
 	if err != nil {
 		return err
 	}
