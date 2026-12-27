@@ -9,7 +9,7 @@ They answer at `/v1/ai/…` in the form of OpenAI's API ([the contract](../contr
 | `gemma-4-12b` | chat | Apache-2.0 | 12 GB | 1 GRID in, 2 GRID out |
 | `gemma-4-e2b` | chat | Apache-2.0 | 4 GB | 1 GRID in, 2 GRID out |
 | `cohere-transcribe-2.0` | transcription | Apache-2.0 | 4 GB | 0.005 GRID |
-| `whisper-large-v3` | transcription | MIT | 8 GB | 0.005 GRID |
+| `whisper-large-v3` | transcription | MIT | 4 GB | 0.005 GRID |
 | `whisper-small.en` | transcription | MIT | 2 GB | 0.005 GRID |
 | `whisper-large-v3-turbo` | transcription | MIT | 6 GB | 0.005 GRID |
 | `zonos3-mini` | speech | Apache-2.0 | 3 GB | 0.01 GRID |
@@ -33,7 +33,7 @@ The files under [`images/`](../../images) name each file with its version and it
 | `whisper-large-v3-turbo` | `ggerganov/whisper.cpp` | whisper.cpp, MIT; ffmpeg, LGPL and GPL |
 | `gemma-4-e2b` (Mac) | `google/gemma-4-E2B-it-qat-q4_0-gguf`, 4 bits | llama.cpp, MIT |
 | `cohere-transcribe-2.0` (Mac) | `handy-computer/cohere-transcribe-2.0-gguf`, 8 bits | transcribe.cpp, MIT, in our own `transcribe-server`; ffmpeg, LGPL |
-| `whisper-large-v3` (Mac) | `ggerganov/whisper.cpp` | whisper.cpp, MIT; ffmpeg, LGPL |
+| `whisper-large-v3` (Mac) | `ggerganov/whisper.cpp`, 5 bits | whisper.cpp, MIT; ffmpeg, LGPL |
 | `whisper-small.en` (Mac) | `ggerganov/whisper.cpp`, with the half for the Neural Engine | whisper.cpp, MIT; ffmpeg, LGPL |
 | `zonos3-mini` (Mac) | `Zyphra/ZONOS3-Mini`, folder `gguf`; voices `savannah` (female) and `wyatt` (male) | audio.cpp, Apache-2.0; ffmpeg, LGPL |
 | `piper` (not on a Mac) | `rhasspy/piper-voices`: `ljspeech` and `norman`, both English | Piper, MIT, with espeak-ng, GPL-3.0; ffmpeg |
@@ -60,7 +60,10 @@ A Mac runs the same models natively on its graphics chip, and not as images ([AD
 |---|---|---|
 | `cohere-transcribe-2.0` | 24 | 1.2 |
 | `whisper-large-v3-turbo` | 34 | 1.8 |
+| `whisper-large-v3` | 39 | 2.0 |
 | `whisper-small.en` | 54 | 2.8 |
+
+The smaller forms lose nothing there: Cohere in 8 bits writes the same text as in 16, letter for letter, and `whisper-large-v3` in 5 bits has as many words wrong as in 16.
 
 - Only Whisper takes `prompt`, the words before or the names that may come up, and `temperature`. The door takes both fields for every model; for Cohere they are left out without a word.
 - Cohere knows 14 languages: `ar`, `de`, `el`, `en`, `es`, `fr`, `it`, `ja`, `ko`, `nl`, `pl`, `pt`, `vi`, `zh`. Another one is the customer's `400`. Without `language` it finds it out by itself, and `language` in the answer is empty.

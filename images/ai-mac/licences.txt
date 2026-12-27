@@ -14,7 +14,7 @@ cohere-transcribe-2.0-Q8_0.gguf
     https://huggingface.co/handy-computer/cohere-transcribe-2.0-gguf at c5ee570b152bafdede71a08da15a10526d889209,
     made of https://huggingface.co/CohereLabs/cohere-transcribe-2.0
 
-ggml-small.en.bin, ggml-small.en-encoder.mlmodelc.zip, ggml-large-v3.bin,
+ggml-small.en.bin, ggml-small.en-encoder.mlmodelc.zip, ggml-large-v3-q5_0.bin,
 ggml-large-v3-turbo.bin, ggml-large-v3-turbo-encoder.mlmodelc.zip
     Whisper small.en, large-v3 and large-v3-turbo by OpenAI, converted by the makers of whisper.cpp. MIT, Copyright (c) 2022 OpenAI. Not changed.
     https://huggingface.co/ggerganov/whisper.cpp at 5359861c739e955e79d9a303bcbc70fb988958b1

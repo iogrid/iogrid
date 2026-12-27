@@ -35,10 +35,10 @@ pub const PACK: Pack = Pack {
     name: "ai-mac-1",
     archive: File {
         name: "ai-mac-1.tar.gz",
-        bytes: 22_517_833,
-        sha256: "e2eee3b60b542c6a4614586d31b6a8a65bb6cb191adef01f3e442b7695fca282",
+        bytes: 27_686_054,
+        sha256: "8ad7cd0a50600dda617766085dfef5817bce771e8bc081f27b0c543c3671d8df",
     },
-    files_sha256: "8f1ed084409fdd590f14f85ab6fbd82ecdeb015677063a5e84a5e2881b13ce8f",
+    files_sha256: "fbb2da1ae4957389ff7e9c37c8af4fe86a98208777e65199cde007c621a2bc99",
 };
 
 /// What a model does. Each kind takes calls at one address.
@@ -325,14 +325,15 @@ pub static MODELS: &[Model] = &[
         memory_mib: 3000,
         voices: &[],
     },
-    // Without the half for the Neural Engine: with it, it would take more of the disk than the owner was told.
+    // In 5 bits: a third of the size, and as many words right. Without the half for the Neural Engine, which is
+    // larger than all of this.
     Model {
         name: "whisper-large-v3",
         kind: Kind::Transcription,
         files: &[File {
-            name: "ggml-large-v3.bin",
-            bytes: 3_095_033_483,
-            sha256: "64d182b440b98d5203c4f9bd541544d84c605196c4f7b845dfa11fb23594d1e2",
+            name: "ggml-large-v3-q5_0.bin",
+            bytes: 1_081_140_203,
+            sha256: "d75795ecff3f83b5faa89d1900604ad8c780abd5739fae406de19f23ecd98ad1",
         }],
         neural: None,
         command: &[
@@ -353,12 +354,12 @@ pub static MODELS: &[Model] = &[
             "--",
             "{pack}/bin/whisper-server",
             "--model",
-            "{model}/ggml-large-v3.bin",
+            "{model}/ggml-large-v3-q5_0.bin",
             "--host",
             "{socket}",
         ],
         speaks: true,
-        memory_mib: 4600,
+        memory_mib: 2100,
         voices: &[],
     },
     Model {
