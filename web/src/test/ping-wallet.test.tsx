@@ -141,7 +141,7 @@ describe("a Ping wallet", () => {
     await press("Disconnect");
     expect(
       screen.getByText(
-        "Your wallet is disconnected. Nothing more is sent to it. If what your Macs earn went to it by itself, that now waits for your next wallet.",
+        "Your wallet is disconnected. Nothing more is sent to it. If what your computers earn went to it by itself, that now waits for your next wallet.",
       ),
     ).toHaveFocus();
     expect(button("Connect my Ping wallet")).toBeVisible();

@@ -185,6 +185,19 @@ func (s *InMemory) AwayBefore(_ context.Context, workspaceID string, from, to ti
 	return sum, nil
 }
 
+// PhoneHolds implements Store.
+func (s *InMemory) PhoneHolds(_ context.Context, workspaceID string, since time.Time) (map[string]*builds.Hold, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := map[string]*builds.Hold{}
+	for id, b := range s.items {
+		if b.WorkspaceID == workspaceID && b.OpensPhone() && !b.Hold.Open && b.Hold.CountsUntil != nil && b.Hold.CountsUntil.After(since) {
+			out[id] = clone(b).Hold
+		}
+	}
+	return out, nil
+}
+
 // CountOpen implements Store.
 func (s *InMemory) CountOpen(_ context.Context, workspaceID string) (n int, _ error) {
 	s.mu.RLock()
@@ -250,6 +263,11 @@ func neverOrdered(before, after builds.Status) bool {
 // List implements Store.
 func (s *InMemory) List(_ context.Context, workspaceID string, status builds.Status, limit int) ([]*builds.Build, error) {
 	return s.list(workspaceID, status, limit, func(b *builds.Build) bool { return b.Source != builds.SourceDevice }), nil
+}
+
+// ListForKeys implements Store.
+func (s *InMemory) ListForKeys(_ context.Context, workspaceID string, status builds.Status, limit int) ([]*builds.Build, error) {
+	return s.list(workspaceID, status, limit, func(b *builds.Build) bool { return b.Source != builds.SourceDevice && !b.OpensPhone() }), nil
 }
 
 func (s *InMemory) list(workspaceID string, status builds.Status, limit int, want func(*builds.Build) bool) []*builds.Build {

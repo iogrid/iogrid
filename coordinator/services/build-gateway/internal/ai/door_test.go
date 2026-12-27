@@ -1,0 +1,768 @@
+package ai
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"mime/multipart"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/go-chi/chi/v5"
+
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/auth"
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/credit"
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/line"
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/programs"
+)
+
+const (
+	aKey       = "a-key-of-a-customer-for-tests"
+	secretWord = "wombat" // what a customer says: in no log
+	workspace  = "22222222-2222-4222-8222-222222222222"
+)
+
+// home is a computer with one copy of a model, which a test pretends.
+type home struct {
+	run     programs.Run
+	model   http.HandlerFunc
+	gone    bool
+	err     error // of its line
+	checked bool
+	asked   int
+}
+
+// world is everything around the door: the homes, their lines, the owners and the ledger.
+type world struct {
+	t     *testing.T
+	mu    sync.Mutex
+	homes []*home
+	log   bytes.Buffer
+
+	refuse error             // what the ledger says to a new call
+	deaf   int               // so many ends are not heard
+	free   bool              // it is the caller's own computer
+	held   map[string]Charge // open calls
+	paid   map[string]int    // units of the ended ones
+	url    string
+	door   *Door
+}
+
+func (w *world) Ready(_ context.Context, ws, program string) ([]programs.Run, error) {
+	if ws != "own" || program != strings.Repeat("a", 32) {
+		return nil, programs.ErrNotFound
+	}
+	var runs []programs.Run
+	for _, h := range w.homes {
+		runs = append(runs, h.run)
+	}
+	return runs, nil
+}
+
+func (w *world) home(provider string) *home {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	for _, h := range w.homes {
+		if h.run.ProviderID == provider {
+			return h
+		}
+	}
+	return nil
+}
+
+func (w *world) Alive(provider string) bool { return !w.home(provider).gone }
+
+func (w *world) Await(_ context.Context, ids ...string) bool {
+	return slices.ContainsFunc(ids, w.Alive)
+}
+
+// Do is a line of one hop: the answer begins when the model writes its first piece, and a model that panics
+// is a computer that goes away.
+func (w *world) Do(ctx context.Context, provider, run string, r *http.Request) (*http.Response, error) {
+	h := w.home(provider)
+	w.mu.Lock()
+	h.asked++
+	w.mu.Unlock()
+	if h.run.ID != run {
+		return nil, line.ErrGone
+	}
+	if h.err != nil {
+		return nil, h.err
+	}
+	s := httptest.NewServer(h.model)
+	w.t.Cleanup(s.Close)
+	out, err := http.NewRequestWithContext(ctx, r.Method, s.URL+r.URL.RequestURI(), r.Body)
+	if err != nil {
+		return nil, err
+	}
+	out.Header = r.Header
+	resp, err := (&http.Transport{}).RoundTrip(out)
+	if err != nil {
+		return nil, errors.Join(line.ErrGone, err)
+	}
+	return resp, nil
+}
+
+func (w *world) Begin(_ context.Context, c Charge) (bool, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.refuse != nil {
+		return false, w.refuse
+	}
+	if w.free {
+		return true, nil
+	}
+	w.held[c.Call] = c
+	return false, nil
+}
+
+func (w *world) End(_ context.Context, call, ws string, units int) error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.deaf > 0 {
+		w.deaf--
+		return errors.New("billing-svc: no answer")
+	}
+	c, ok := w.held[call]
+	if !ok || c.Workspace != ws {
+		return &credit.Refusal{Code: unknownCall}
+	}
+	delete(w.held, call)
+	if _, twice := w.paid[call]; twice {
+		w.t.Errorf("the call %s ends twice", call)
+	}
+	w.paid[call] = min(units, c.Units)
+	return nil
+}
+
+// newWorld opens the door for one model with so many copies.
+func newWorld(t *testing.T, model string, answers ...http.HandlerFunc) *world {
+	w := &world{t: t, held: map[string]Charge{}, paid: map[string]int{}}
+	for i, a := range answers {
+		w.homes = append(w.homes, &home{run: programs.Run{ID: fmt.Sprintf("%032x", i+1), ProviderID: fmt.Sprintf("pc-%d", i+1)}, model: a, checked: true})
+	}
+	customers := auth.NewStaticValidator()
+	customers.Add(aKey, auth.Identity{WorkspaceID: workspace, UserID: "u", KeyName: "ci"})
+	d := New(Options{
+		Logger: slog.New(slog.NewTextHandler(&lockedWriter{w}, nil)), Customers: customers, Directory: w, Lines: w, Ledger: w,
+		Computer: func(_ context.Context, id string) (Computer, error) {
+			return Computer{Owner: "owner of " + id, Checked: w.home(id).checked}, nil
+		},
+		Workspace: "own", Programs: map[string][]string{model: {strings.Repeat("b", 32), strings.Repeat("a", 32)}}, // the first one is not there
+	})
+	r := chi.NewRouter()
+	d.Mount(r)
+	s := httptest.NewServer(r)
+	t.Cleanup(s.Close)
+	w.url, w.door = s.URL, d
+	t.Cleanup(func() {
+		w.settled()
+		// A customer can have his answer a moment before the door lets go of the call. For a free one the ledger holds
+		// nothing, so settled does not wait for it.
+		for end := time.Now().Add(10 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+			d.mu.Lock()
+			left := fmt.Sprintf("%v open calls and %d bytes", d.open, d.bytes)
+			over := len(d.open) == 0 && d.bytes == 0
+			d.mu.Unlock()
+			if over {
+				break
+			}
+			if time.Now().After(end) {
+				t.Errorf("the door still counts %s", left)
+				break
+			}
+		}
+		if log := w.logged(); strings.Contains(log, secretWord) || strings.Contains(log, aKey) {
+			t.Errorf("a customer's words are in the log: %s", log)
+		}
+	})
+	return w
+}
+
+type lockedWriter struct{ w *world }
+
+func (l *lockedWriter) Write(p []byte) (int, error) {
+	l.w.mu.Lock()
+	defer l.w.mu.Unlock()
+	return l.w.log.Write(p)
+}
+
+func (w *world) logged() string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.log.String()
+}
+
+// settled waits until no call is open, and returns what the ended ones have cost, those for nothing left out.
+func (w *world) settled() (units []int) {
+	w.t.Helper()
+	for end := time.Now().Add(10 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		w.mu.Lock()
+		open := len(w.held)
+		if open == 0 {
+			for _, n := range w.paid {
+				if n > 0 {
+					units = append(units, n)
+				}
+			}
+			w.mu.Unlock()
+			return units
+		}
+		w.mu.Unlock()
+		if time.Now().After(end) {
+			w.t.Fatalf("%d calls are still open", open)
+		}
+	}
+}
+
+func (w *world) costs(want ...int) {
+	w.t.Helper()
+	if got := w.settled(); fmt.Sprint(got) != fmt.Sprint(want) {
+		w.t.Errorf("the calls cost %v units, want %v", got, want)
+	}
+}
+
+func (w *world) post(path, contentType string, body io.Reader) *http.Response {
+	w.t.Helper()
+	req, err := http.NewRequestWithContext(w.t.Context(), http.MethodPost, w.url+path, body)
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", contentType)
+	req.Header.Set("Authorization", "Bearer "+aKey)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	w.t.Cleanup(func() { _ = resp.Body.Close() })
+	return resp
+}
+
+func (w *world) ask(more string) *http.Response {
+	w.t.Helper()
+	return w.post("/v1/ai/chat/completions", "application/json",
+		strings.NewReader(`{"model":"gpt-oss-20b","messages":[{"role":"user","content":"`+secretWord+`"}]`+more+`}`))
+}
+
+// says checks an answer that is an error.
+func says(t *testing.T, resp *http.Response, status int, code string) {
+	t.Helper()
+	var body struct {
+		Error struct{ Message, Type, Code string } `json:"error"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil || resp.StatusCode != status || body.Error.Code != code || body.Error.Message == "" || body.Error.Type == "" {
+		t.Errorf("%d %+v (%v), want %d %s", resp.StatusCode, body, err, status, code)
+	}
+	if (status == http.StatusServiceUnavailable) != (resp.Header.Get("Retry-After") != "") && status != http.StatusBadGateway && status != http.StatusTooManyRequests {
+		t.Errorf("%d with Retry-After %q", status, resp.Header.Get("Retry-After"))
+	}
+	if got := resp.Header.Get("Iogrid-Error"); got != code {
+		t.Errorf("%d with Iogrid-Error %q, want %q", status, got, code)
+	}
+}
+
+// answers is a model that gives one answer in one piece.
+func answers(w http.ResponseWriter, r *http.Request) {
+	_, _ = io.Copy(io.Discard, r.Body)
+	w.Header().Set("Content-Type", "application/json")
+	_, _ = io.WriteString(w, `{"id":"x","choices":[{"message":{"role":"assistant","content":"`+secretWord+`"}}],"usage":{"prompt_tokens":1001,"completion_tokens":3}}`)
+}
+
+// piece writes one piece of a stream, as llama.cpp does.
+func piece(w http.ResponseWriter, text string) {
+	_, _ = fmt.Fprintf(w, "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":%q}}]}\n\n", text)
+	_ = http.NewResponseController(w).Flush()
+}
+
+func streams(w http.ResponseWriter, r *http.Request) {
+	_, _ = io.Copy(io.Discard, r.Body)
+	w.Header().Set("Content-Type", "text/event-stream")
+	for _, text := range []string{"one ", "two ", "three"} {
+		piece(w, text)
+	}
+	_, _ = io.WriteString(w, "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":20,\"completion_tokens\":1500}}\n\ndata: [DONE]\n\n")
+}
+
+func TestAnAnswer(t *testing.T) {
+	var got map[string]any
+	w := newWorld(t, "gpt-oss-20b", func(rw http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/chat/completions" || r.Header.Get("Authorization") != "" {
+			t.Errorf("the model gets %s with the key %q", r.URL.Path, r.Header.Get("Authorization"))
+		}
+		_ = json.NewDecoder(r.Body).Decode(&got)
+		answers(rw, r)
+	})
+	resp := w.ask(`,"user":"somebody","temperature":0.2,"max_completion_tokens":100`)
+	body, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusOK || !strings.Contains(string(body), secretWord) {
+		t.Errorf("%d %s", resp.StatusCode, body)
+	}
+	if got["user"] != nil || got["max_tokens"] != 100.0 || got["temperature"] != 0.2 || got["cache_prompt"] != false || got["max_completion_tokens"] != nil {
+		t.Errorf("the model gets %v", got)
+	}
+	w.costs(3) // it says 1001 tokens in, more than there can be: nobody pays more than his question allows
+}
+
+func TestAStream(t *testing.T) {
+	w := newWorld(t, "gpt-oss-20b", streams)
+	body, _ := io.ReadAll(w.ask(`,"stream":true`).Body)
+	if s := string(body); strings.Count(s, "data: ") != 4 || !strings.HasSuffix(s, "data: [DONE]\n\n") || strings.Contains(s, "usage") {
+		t.Errorf("a stream without the count: %s", s)
+	}
+	w.costs(5)
+	body, _ = io.ReadAll(w.ask(`,"stream":true,"stream_options":{"include_usage":true}`).Body)
+	if s := string(body); !strings.Contains(s, `"completion_tokens":1500`) {
+		t.Errorf("a stream with the count: %s", s)
+	}
+}
+
+// The pieces have to arrive while the model still writes.
+func TestAStreamIsNotHeldBack(t *testing.T) {
+	seen := make(chan struct{})
+	w := newWorld(t, "gpt-oss-20b", func(rw http.ResponseWriter, r *http.Request) {
+		piece(rw, "first")
+		<-seen
+		streams(rw, r)
+	})
+	lines := bufio.NewReader(w.ask(`,"stream":true`).Body)
+	if s, err := lines.ReadString('\n'); err != nil || !strings.Contains(s, "first") {
+		t.Fatalf("%q, %v", s, err)
+	}
+	close(seen)
+	if _, err := io.ReadAll(lines); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestTheComputerGoesAwayInTheMiddle(t *testing.T) {
+	w := newWorld(t, "gpt-oss-20b", func(rw http.ResponseWriter, _ *http.Request) {
+		piece(rw, "half an ")
+		panic(http.ErrAbortHandler)
+	})
+	body, err := io.ReadAll(w.ask(`,"stream":true`).Body)
+	if s := string(body); err != nil || !strings.Contains(s, "half an ") || !strings.Contains(s, `"code":"model_failed"`) || strings.Contains(s, "[DONE]") {
+		t.Errorf("a stream that breaks off: %s, %v", s, err)
+	}
+	w.costs()
+}
+
+func TestTheCustomerGoesAway(t *testing.T) {
+	stopped := make(chan struct{})
+	w := newWorld(t, "gpt-oss-20b", func(rw http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		piece(rw, "word")
+		<-r.Context().Done() // so the model stops as well
+		close(stopped)
+	})
+	ctx, leave := context.WithCancel(t.Context())
+	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, w.url+"/v1/ai/chat/completions",
+		strings.NewReader(`{"model":"gpt-oss-20b","stream":true,"messages":[{"role":"user","content":"x"}]}`))
+	req.Header.Set("X-Iogrid-Api-Key", aKey)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = resp.Body.Read(make([]byte, 10))
+	leave()
+	_ = resp.Body.Close()
+	select {
+	case <-stopped:
+	case <-time.After(10 * time.Second):
+		t.Error("the model goes on for nobody")
+	}
+	w.costs(3) // he pays for what he got
+}
+
+func TestAnotherCopyAnswers(t *testing.T) {
+	for name, fails := range map[string]http.HandlerFunc{
+		"it goes away before it answers": func(http.ResponseWriter, *http.Request) { panic(http.ErrAbortHandler) },
+		"the model is still loaded":      func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusServiceUnavailable) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t, "gpt-oss-20b", fails, answers)
+			for range 8 {
+				if resp := w.ask(""); resp.StatusCode != http.StatusOK {
+					t.Errorf("%d", resp.StatusCode)
+				}
+			}
+			w.costs(4, 4, 4, 4, 4, 4, 4, 4)
+		})
+	}
+	for err, code := range map[error]string{line.ErrNoRun: "model_not_ready", line.ErrBusy: "model_busy"} {
+		t.Run(code, func(t *testing.T) {
+			w := newWorld(t, "gpt-oss-20b", answers, answers)
+			w.homes[0].err = err
+			for range 8 {
+				if resp := w.ask(""); resp.StatusCode != http.StatusOK {
+					t.Errorf("%d", resp.StatusCode)
+				}
+			}
+			w.homes[1].gone = true
+			says(t, w.ask(""), http.StatusServiceUnavailable, code)
+			w.costs(4, 4, 4, 4, 4, 4, 4, 4)
+		})
+	}
+	t.Run("there is none", func(t *testing.T) {
+		w := newWorld(t, "gpt-oss-20b", func(http.ResponseWriter, *http.Request) { panic(http.ErrAbortHandler) })
+		says(t, w.ask(""), http.StatusBadGateway, "model_failed")
+		w.costs()
+	})
+}
+
+func TestTheCallsGoToTheFreeCopies(t *testing.T) {
+	goOn, come := make(chan struct{}), make(chan struct{}, 16)
+	slow := func(w http.ResponseWriter, r *http.Request) {
+		come <- struct{}{}
+		<-goOn
+		answers(w, r)
+	}
+	w := newWorld(t, "gpt-oss-20b", slow, slow, slow)
+	w.homes[2].checked = false // it never gets a call
+	var all sync.WaitGroup
+	for range 8 { // 4 for each copy
+		all.Go(func() {
+			if resp := w.ask(""); resp.StatusCode != http.StatusOK {
+				t.Errorf("%d", resp.StatusCode)
+			}
+		})
+	}
+	for range 8 {
+		<-come
+	}
+	says(t, w.ask(""), http.StatusServiceUnavailable, "model_busy")
+	close(goOn)
+	all.Wait()
+	if a, b, c := w.homes[0].asked, w.homes[1].asked, w.homes[2].asked; a != 4 || b != 4 || c != 0 {
+		t.Errorf("the copies got %d, %d and %d calls, want 4, 4 and none", a, b, c)
+	}
+	w.homes[0].gone, w.homes[1].gone = true, true
+	says(t, w.ask(""), http.StatusServiceUnavailable, "model_not_ready")
+}
+
+// A workspace that is bound to computers never reaches another one, also when its own ones are gone, at work, or fail
+// in the middle: its words must not get there.
+func TestAWorkspaceIsBoundToComputers(t *testing.T) {
+	w := newWorld(t, "gpt-oss-20b", answers, answers, answers)
+	w.door.OnlyOn = map[string][]string{workspace: {"pc-2"}}
+	for range 8 {
+		if resp := w.ask(""); resp.StatusCode != http.StatusOK {
+			t.Errorf("%d", resp.StatusCode)
+		}
+	}
+	w.homes[1].err = line.ErrBusy
+	says(t, w.ask(""), http.StatusServiceUnavailable, "model_busy")
+	w.homes[1].err = line.ErrNoRun
+	says(t, w.ask(""), http.StatusServiceUnavailable, "model_not_ready")
+	w.homes[1].err, w.homes[1].gone = nil, true
+	says(t, w.ask(""), http.StatusServiceUnavailable, "model_not_ready")
+	w.door.OnlyOn = map[string][]string{workspace: {"pc-9"}} // it is not there at all
+	says(t, w.ask(""), http.StatusServiceUnavailable, "model_not_ready")
+	if a, b, c := w.homes[0].asked, w.homes[1].asked, w.homes[2].asked; a != 0 || b != 10 || c != 0 {
+		t.Errorf("the computers got %d, %d and %d calls, want none, 10 and none", a, b, c)
+	}
+	w.door.OnlyOn = map[string][]string{"33333333-3333-4333-8333-333333333333": {"pc-2"}} // somebody else's rule
+	if resp := w.ask(""); resp.StatusCode != http.StatusOK {
+		t.Errorf("%d", resp.StatusCode)
+	}
+	w.costs(4, 4, 4, 4, 4, 4, 4, 4, 4)
+}
+
+func TestTheSettingOfTheComputers(t *testing.T) {
+	ws, a, b := workspace, "aaaaaaaa-1111-4222-8333-444444444444", "bbbbbbbb-1111-4222-8333-444444444444"
+	got, err := OnlyOn(" " + ws + "=" + a + "," + b + "\n" + a + "=" + b)
+	if err != nil || len(got) != 2 || !slices.Equal(got[ws], []string{a, b}) || !slices.Equal(got[a], []string{b}) {
+		t.Errorf("%v, %v", got, err)
+	}
+	if got, err := OnlyOn(""); err != nil || len(got) != 0 {
+		t.Errorf("no rule: %v, %v", got, err)
+	}
+	for _, wrong := range []string{ws, ws + "=", "x=" + a, ws + "=x", ws + "=" + a + ",", ws + "=" + a + ", " + b, ws + "=" + a + " " + ws + "=" + b,
+		strings.ToUpper(a) + "=" + b} {
+		if _, err := OnlyOn(wrong); err == nil {
+			t.Errorf("%q is taken", wrong)
+		}
+	}
+}
+
+func TestTheLedgerSaysNo(t *testing.T) {
+	for _, c := range []struct {
+		err    error
+		status int
+		code   string
+	}{
+		{&credit.Refusal{Code: credit.Insufficient, Needed: 9 * credit.Grid / 1000}, http.StatusPaymentRequired, "insufficient_credit"},
+		{&credit.Refusal{Code: credit.TryLater}, http.StatusTooManyRequests, "credit_in_use"},
+		{&credit.Refusal{Code: credit.Frozen}, http.StatusForbidden, "account_frozen"},
+		{&credit.Refusal{Code: credit.KeyRevoked}, http.StatusUnauthorized, "invalid_api_key"},
+		{errors.New("no connection"), http.StatusServiceUnavailable, "try_again_later"},
+	} {
+		w := newWorld(t, "gpt-oss-20b", answers)
+		w.refuse = c.err
+		says(t, w.ask(""), c.status, c.code)
+		if w.homes[0].asked != 0 {
+			t.Errorf("%s: the model was asked", c.code)
+		}
+	}
+}
+
+func TestAChargeIsTriedAgain(t *testing.T) {
+	w := newWorld(t, "gpt-oss-20b", answers)
+	w.deaf = 2
+	if resp := w.ask(""); resp.StatusCode != http.StatusOK {
+		t.Errorf("%d", resp.StatusCode)
+	}
+	w.costs(4)
+	w.free = true // on his own computer nothing is held and nothing ended
+	if resp := w.ask(""); resp.StatusCode != http.StatusOK {
+		t.Errorf("%d", resp.StatusCode)
+	}
+	w.costs(4)
+}
+
+func TestAWrongQuestion(t *testing.T) {
+	w := newWorld(t, "gpt-oss-20b", func(rw http.ResponseWriter, _ *http.Request) {
+		rw.WriteHeader(http.StatusBadRequest)
+		_, _ = io.WriteString(rw, `{"error":{"message":"the request is longer than the context: `+secretWord+`","code":400}}`)
+	})
+	for body, want := range map[string]struct {
+		status int
+		code   string
+	}{
+		`x`:  {400, "bad_request"},
+		`{}`: {400, "bad_request"},
+		`{"model":"gpt-9","messages":[{"role":"user","content":"x"}]}`:                                    {404, "model_not_found"},
+		`{"model":"piper","messages":[{"role":"user","content":"x"}]}`:                                    {404, "model_not_found"},
+		`{"model":"gpt-oss-20b","messages":[]}`:                                                           {400, "bad_request"},
+		`{"model":"gpt-oss-20b","messages":[{"role":"user","content":[{"type":"image_url"}]}]}`:           {400, "bad_request"},
+		`{"model":"gpt-oss-20b","messages":[{"role":"user","content":"x"}],"n":2}`:                        {400, "bad_request"},
+		`{"model":"gpt-oss-20b","messages":[{"role":"user","content":"x"}],"id_slot":1}`:                  {400, "bad_request"},
+		`{"model":"gpt-oss-20b","messages":[{"role":"user","content":"x"}],"max_tokens":9000}`:            {400, "bad_request"},
+		`{"model":"gpt-oss-20b","messages":[{"role":"user","content":"longer than the model can take"}]}`: {400, "bad_request"},
+	} {
+		says(t, w.post("/v1/ai/chat/completions", "application/json", strings.NewReader(body)), want.status, want.code)
+	}
+	if w.homes[0].asked != 1 {
+		t.Errorf("the model was asked %d times, want once", w.homes[0].asked)
+	}
+	resp, err := http.Post(w.url+"/v1/ai/audio/speech", "application/json", strings.NewReader(`{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	says(t, resp, http.StatusUnauthorized, "invalid_api_key")
+	w.costs()
+}
+
+// form is a call for a transcript: names and values in turn, and the file last.
+func form(sound []byte, fields ...string) (io.Reader, string) {
+	var b bytes.Buffer
+	f := multipart.NewWriter(&b)
+	for i := 0; i < len(fields); i += 2 {
+		_ = f.WriteField(fields[i], fields[i+1])
+	}
+	part, _ := f.CreateFormFile("file", secretWord+".wav")
+	_, _ = part.Write(sound)
+	_ = f.Close()
+	return &b, f.FormDataContentType()
+}
+
+func TestATranscript(t *testing.T) {
+	sound := []byte(secretWord + strings.Repeat("a sound ", 8000))
+	w := newWorld(t, "whisper-large-v3-turbo", func(rw http.ResponseWriter, r *http.Request) {
+		file, head, err := r.FormFile("file")
+		if err != nil || head.Filename != "sound" {
+			t.Errorf("the model gets the file %+v, %v", head, err)
+			return
+		}
+		got, _ := io.ReadAll(file)
+		if !bytes.Equal(got, sound) || r.FormValue("prompt") != "words before" || r.FormValue("response_format") != "verbose_json" {
+			t.Errorf("the model gets %d bytes and %v", len(got), r.MultipartForm.Value)
+		}
+		_, _ = io.WriteString(rw, `{"task":"transcribe","language":"english","duration":61.2,"text":"`+secretWord+` runs","words":[{"word":"`+secretWord+`","start":0.1,"end":0.5}],
+			"segments":[{"id":0,"start":0,"end":1,"text":"`+secretWord+` runs"}]}`)
+	})
+	for _, c := range []struct {
+		fields []string
+		want   string
+	}{
+		{nil, `{"text":"wombat runs","usage":{"type":"duration","seconds":62}}`},
+		{[]string{"response_format", "text"}, "wombat runs\n"},
+		{[]string{"response_format", "verbose_json", "timestamp_granularities[]", "word"},
+			`{"task":"transcribe","language":"english","duration":61.2,"text":"wombat runs","words":[{"word":"wombat","start":0.1,"end":0.5}],"usage":{"type":"duration","seconds":62}}`},
+		{[]string{"response_format", "verbose_json"},
+			`{"task":"transcribe","language":"english","duration":61.2,"text":"wombat runs","segments":[{"id":0,"start":0,"end":1,"text":"wombat runs"}],"usage":{"type":"duration","seconds":62}}`},
+	} {
+		body, contentType := form(sound, append([]string{"model", "whisper-large-v3-turbo", "prompt", "words before", "language", "en"}, c.fields...)...)
+		resp := w.post("/v1/ai/audio/transcriptions", contentType, body)
+		if got, _ := io.ReadAll(resp.Body); resp.StatusCode != http.StatusOK || string(got) != c.want {
+			t.Errorf("%v: %d %s, want %s", c.fields, resp.StatusCode, got, c.want)
+		}
+	}
+	w.costs(10, 10, 10, 10) // two begun minutes each
+
+	for _, fields := range [][]string{
+		{"model", "whisper-large-v3-turbo", "response_format", "srt"}, {"model", "whisper-large-v3-turbo", "language", "English"},
+		{"model", "whisper-large-v3-turbo", "timestamp_granularities[]", "word"}, {"model", "whisper-large-v3-turbo", "vad", "true"},
+		{"model", "whisper-large-v3-turbo", "temperature", "NaN"},
+	} {
+		body, contentType := form(sound, fields...)
+		says(t, w.post("/v1/ai/audio/transcriptions", contentType, body), http.StatusBadRequest, "bad_request")
+	}
+	body, contentType := form(nil, "model", "whisper-large-v3-turbo")
+	says(t, w.post("/v1/ai/audio/transcriptions", contentType, body), http.StatusBadRequest, "bad_request")
+	// It is too large by so much, and the customer sends all of it before he looks for the answer, the end of it late.
+	for _, more := range []int{1, 1000 << 10} {
+		body, contentType = form(make([]byte, maxSound+more), "model", "whisper-large-v3-turbo")
+		all, _ := io.ReadAll(body)
+		conn, err := net.Dial("tcp", strings.TrimPrefix(w.url, "http://"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = conn.Close() }()
+		_, err = fmt.Fprintf(conn, "POST /v1/ai/audio/transcriptions HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer %s\r\nContent-Type: %s\r\nContent-Length: %d\r\n\r\n", aKey, contentType, len(all))
+		for _, part := range [][]byte{all[:maxSound+more/2], all[maxSound+more/2:]} {
+			if err == nil {
+				_, err = conn.Write(part)
+			}
+			time.Sleep(700 * time.Millisecond)
+		}
+		if err != nil {
+			t.Errorf("%d bytes too many: they cannot be sent: %v", more, err)
+		}
+		resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+		if err != nil {
+			t.Fatalf("%d bytes too many: %v", more, err)
+		}
+		says(t, resp, http.StatusRequestEntityTooLarge, "too_large")
+	}
+}
+
+// What a computer says about its own work comes from somebody's home.
+func TestHowLong(t *testing.T) {
+	for _, c := range []struct{ name, says, want string }{
+		{"Iogrid-Compute-Ms", "812", "812"}, {"Iogrid-First-Sound-Ms", "0", "0"}, {"Iogrid-Computed-On", "neural-engine", "neural-engine"},
+		{"Iogrid-Compute-Ms", "-1", ""}, {"Iogrid-Compute-Ms", "1e3", ""}, {"Iogrid-Compute-Ms", "99999999999", ""},
+		{"Iogrid-Computed-On", "<b>", ""}, {"Set-Cookie", "a=b", ""}, {"Iogrid-Compute-Ms", "", ""},
+	} {
+		w := newWorld(t, "whisper-large-v3-turbo", func(rw http.ResponseWriter, _ *http.Request) {
+			rw.Header().Set(c.name, c.says)
+			_, _ = io.WriteString(rw, `{"duration":1.5,"text":"runs"}`)
+		})
+		body, contentType := form([]byte("a sound"), "model", "whisper-large-v3-turbo")
+		resp := w.post("/v1/ai/audio/transcriptions", contentType, body)
+		if got := resp.Header.Get(c.name); resp.StatusCode != http.StatusOK || got != c.want {
+			t.Errorf("%s: %q: %d %q, want %q", c.name, c.says, resp.StatusCode, got, c.want)
+		}
+	}
+}
+
+func TestHowLongASoundCanBe(t *testing.T) {
+	wav := make([]byte, 44+32000*14)
+	copy(wav, "RIFF....WAVEfmt \x10\x00\x00\x00\x01\x00\x01\x00\x80\x3e\x00\x00\x00\x7d\x00\x00\x02\x00\x10\x00data")
+	if got := (&recording{sound: wav}).longest().Round(time.Second); got != 14*time.Second {
+		t.Errorf("14 s of plain sound can be %s", got)
+	}
+	if got := (&recording{sound: make([]byte, 7500)}).longest(); got != 10*time.Second {
+		t.Errorf("7500 bytes of packed sound can be %s", got)
+	}
+}
+
+func TestSpeech(t *testing.T) {
+	const good = `{"model":"piper","input":"` + secretWord + `","voice":"norman","response_format":"opus"}`
+	w := newWorld(t, "piper", func(rw http.ResponseWriter, r *http.Request) {
+		rw.Header().Set("Iogrid-First-Sound-Ms", "140")
+		if got, _ := io.ReadAll(r.Body); string(got) != `{"model":"piper","input":"`+secretWord+`","voice":"norman","response_format":"opus","speed":1}` {
+			t.Errorf("the model gets %s", got)
+		}
+		for range 3 {
+			_, _ = rw.Write(make([]byte, 40<<10))
+			_ = http.NewResponseController(rw).Flush()
+		}
+	})
+	resp := w.post("/v1/ai/audio/speech", "application/json", strings.NewReader(good))
+	if got, err := io.ReadAll(resp.Body); err != nil || len(got) != 120<<10 || resp.Header.Get("Content-Type") != "audio/ogg" || resp.Header.Get("Iogrid-First-Sound-Ms") != "140" {
+		t.Errorf("%d bytes, %v, %v", len(got), resp.Header, err)
+	}
+	w.costs(10)
+	for _, wrong := range []string{
+		strings.Replace(good, "norman", "alloy", 1), strings.Replace(good, "opus", "flac", 1), strings.Replace(good, secretWord, " ", 1),
+		strings.Replace(good, `"input"`, `"instructions":"loud","input"`, 1), strings.Replace(good, `"input"`, `"speed":9,"input"`, 1),
+		strings.Replace(good, secretWord, strings.Repeat("a", 4097), 1),
+	} {
+		says(t, w.post("/v1/ai/audio/speech", "application/json", strings.NewReader(wrong)), http.StatusBadRequest, "bad_request")
+	}
+
+	w = newWorld(t, "piper", func(rw http.ResponseWriter, _ *http.Request) {
+		_, _ = rw.Write(make([]byte, 40<<10))
+		_ = http.NewResponseController(rw).Flush()
+		panic(http.ErrAbortHandler)
+	})
+	resp = w.post("/v1/ai/audio/speech", "application/json", strings.NewReader(good))
+	if _, err := io.ReadAll(resp.Body); err == nil {
+		t.Error("half a sound is taken for a whole one")
+	}
+	w.costs()
+}
+
+func TestUnits(t *testing.T) {
+	for _, c := range [][2]int{
+		{ChatUnits(0, 0), 1}, {ChatUnits(1, 1), 3}, {ChatUnits(1000, 1000), 3}, {ChatUnits(1001, 1000), 4}, {ChatUnits(1_000_000, 0), 1000}, {ChatUnits(0, 1_000_000), 2000},
+		{TranscriptUnits(time.Millisecond), 5}, {TranscriptUnits(time.Minute), 5}, {TranscriptUnits(61 * time.Second), 10},
+		{SpeechUnits(1), 10}, {SpeechUnits(1000), 10}, {SpeechUnits(1001), 20},
+	} {
+		if c[0] != c[1] {
+			t.Errorf("%d units, want %d", c[0], c[1])
+		}
+	}
+}
+
+func TestTheSettingOfThePrograms(t *testing.T) {
+	id := strings.Repeat("0a", 16)
+	other := strings.Repeat("1b", 16)
+	got, err := Programs("gpt-oss-20b=" + id + ", piper=" + id + " piper=" + other)
+	if err != nil || len(got) != 2 || !slices.Equal(got["piper"], []string{id, other}) {
+		t.Errorf("%v, %v", got, err)
+	}
+	for _, wrong := range []string{"", "gpt-9=" + id, "piper", "piper=1", "piper=" + id + " piper=" + id} {
+		if _, err := Programs(wrong); err == nil {
+			t.Errorf("%q is taken", wrong)
+		}
+	}
+}
+
+// The table for people says the same as the one that is used.
+func TestTheTableForPeople(t *testing.T) {
+	doc, err := os.ReadFile("../../../../../docs/operator/ai-models.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range Models {
+		card, price := "none", ""
+		if m.CardMemoryMiB > 0 {
+			card = fmt.Sprintf("%d GB", m.CardMemoryMiB/1000)
+		}
+		switch m.Kind {
+		case Chat:
+			price = fmt.Sprintf("%s in, %s out", UnitPrice*credit.Amount(ChatUnits(1_000_000, 0)), UnitPrice*credit.Amount(ChatUnits(0, 1_000_000)))
+		case Transcript:
+			price = (UnitPrice * credit.Amount(TranscriptUnits(time.Minute))).String()
+		case Speech:
+			price = (UnitPrice * credit.Amount(SpeechUnits(1000))).String()
+		}
+		if row := fmt.Sprintf("| `%s` | %s | %s | %s | %s |", m.Name, m.Kind, m.Licence, card, price); !strings.Contains(string(doc), row) {
+			t.Errorf("docs/operator/ai-models.md does not have the row\n%s", row)
+		}
+	}
+}

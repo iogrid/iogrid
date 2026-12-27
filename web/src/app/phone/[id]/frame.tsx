@@ -40,7 +40,7 @@ export function Way({ className = "logo", children }: { className?: string; chil
   const inside = children ?? (
     <>
       <Logo />
-      <span className="vh">io </span>Grid
+      <span className="vh">io Grid</span>
     </>
   );
   if (useOwnWindow())
@@ -119,7 +119,7 @@ export function Told({ title, tab = title, text, now, children, after }: ToldPro
         </div>
         <div className="mpic">
           <div className="cp1">
-            <Drawn kind={phone?.platform} state="paused" apps={phone ? namesOn(phone) : []} />
+            <Drawn kind={phone?.platform} form={phone?.size} state="paused" apps={phone ? namesOn(phone) : []} />
           </div>
         </div>
       </div>

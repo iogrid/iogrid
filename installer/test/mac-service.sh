@@ -446,6 +446,7 @@ case "$1" in
     tools-host | update-host)
         case VERSION in 0.1.6) exit 2 ;; esac
         [ "$2" = --help ] || echo "$ME_NOW: ${0##*/} VERSION" >>"$MAC/updates" ;;
+    ai-host) case VERSION in 0.1.*) exit 2 ;; esac ;;
     run)
         # It ends when it cannot read its key.
         if [ -e "$state/key.pem" ] && ! /bin/cat "$state/key.pem" >/dev/null; then exit 1; fi
@@ -469,7 +470,9 @@ case "$1" in
         case "$*" in *--check*) exit 0 ;; esac
         [ -e "$state/key.pem" ] || echo "a new key" >"$state/key.pem"
         echo "a certificate" >"$state/cert.pem" ;;
-    configure) echo "ios_runner = \"$IOGRID_IOS_RUNNER\"" >"$state/config.toml" ;;
+    configure)
+        echo "ios_runner = \"$IOGRID_IOS_RUNNER\"" >"$state/config.toml"
+        [ -z "$IOGRID_PROGRAMS" ] || echo "programs = \"$IOGRID_PROGRAMS\"" >>"$state/config.toml" ;;
 esac
 EOF
 offer() { # <version> [broken, quiet or empty]: what the download server has
@@ -777,7 +780,7 @@ snapshot "$old" >"$work/before"
 go other
 same "$(run_with pgrep -U 451 | wc -l)" 1 "what runs in the account of the service after the update"
 same "$(run_with pgrep -U 450 | wc -l)" 1 "what runs in another account"
-same "$(grep "^\[iogrid\]" "$work/out" | tail -n 1)" "[iogrid] After a restart, log in once: ioGrid starts then." "what FileVault means"
+same "$(grep "^\[iogrid\]" "$work/out" | tail -n 1)" "[iogrid] No restart is needed. If this Mac is ever restarted, log in once and ioGrid starts again." "what FileVault means"
 if grep -qi "encrypt\|FileVault\|memory_cap\|provider" "$work/out"; then fail "words that nobody needs at the end: $(cat "$work/out")"; fi
 same "$(grep -c "can look into" "$work/out")" 1 "open home folders"
 grep -q "can look into $MAC/Users/me," "$work/out" || fail "it does not name the open home folder"
@@ -826,6 +829,42 @@ grep -q "<string>Standard</string>" "$daemons/org.iogrid.daemon.plist" || fail "
 rm "$MAC/small"
 echo "passed: an update changes neither the machine nor who installed it"
 
+}
+
+# ioGrid's own AI models: the owner's yes goes into the settings, and iogridd does the rest.
+part_models() {
+new_mac
+echo 4 >"$MAC/small"
+offer 0.2.0
+go me IOGRID_PAIR_CODE=good IOGRID_IOS_RUNNER=off IOGRID_PROGRAMS=1
+same "$rc" 1 "AI models on a Mac that is too small"
+grep -q "ioGrid's AI models need 8 GB of memory, and this Mac has 4. Nothing was changed" "$work/out" || fail "it does not say why"
+no_trace "AI models on a Mac that is too small"
+rm "$MAC/small"
+offer 0.1.9
+go me IOGRID_PAIR_CODE=good IOGRID_IOS_RUNNER=off IOGRID_PROGRAMS=1
+same "$rc" 1 "AI models, and a program from before"
+grep -q "has no AI models for a Mac. Nothing was changed" "$work/out" || fail "it does not say that the program is too old"
+no_trace "AI models, and a program from before"
+for memory in 8 16; do
+    new_mac
+    echo "$memory" >"$MAC/small"
+    offer 0.2.0
+    go me IOGRID_PAIR_CODE=good IOGRID_IOS_RUNNER=off IOGRID_PROGRAMS=1
+    same "$rc" 0 "AI models on a Mac with $memory GB"
+    gb=2
+    [ "$memory" = 8 ] || gb=5
+    grep -q "will take about $gb GB of this Mac's disk, and only while 40 GB stay free" "$work/out" || fail "it does not say what they take"
+    grep -q "It now fetches ioGrid's AI models by itself (about $gb GB)" "$work/out" || fail "it does not say what comes now"
+    if grep -q "earns nothing" "$work/out"; then fail "it says that a Mac with AI models does nothing"; fi
+    grep -qx 'programs = "1"' "$state/config.toml" || fail "the settings do not say it"
+    grep -q "<string>Standard</string>" "$daemons/org.iogrid.daemon.plist" || fail "macOS slows down the AI models"
+done
+go me IOGRID_IOS_RUNNER=off IOGRID_PROGRAMS=0
+same "$rc" 0 "AI models switched off"
+grep -qx 'programs = "0"' "$state/config.toml" || fail "the settings do not say that they are off"
+if grep -q "fetches ioGrid's AI models" "$work/out"; then fail "it promises AI models that are switched off"; fi
+echo "passed: AI models of ioGrid on a Mac"
 }
 
 # The owner says yes later, in his browser. Then the third service gets the tools: iogridd
@@ -890,6 +929,22 @@ by_root vm-tools put
 same "$rc" 0 "the tools after another yes"
 the_service | cmp -s - "$work/service" || fail "the tools change the services"
 job system_org.iogrid.daemon || fail "the service has ended"
+# With 8 GB a yes to builds does nothing, so root gets nothing for it. A yes to phones needs the same tools.
+# e2e.sh does this on a real Mac.
+new_mac
+echo 8 >"$MAC/small"
+offer 0.1.9
+go me IOGRID_PAIR_CODE=good IOGRID_IOS_RUNNER=tart
+same "$rc" 0 "a small Mac, and a yes to builds"
+[ ! -e "$tools" ] || fail "a small Mac gets the tools for builds that it cannot run"
+grep -q "This Mac has 8 GB: it runs Android phones\. Building apps and iPhones need 16\. .* To switch the phones on: iogridd connect" "$work/out" \
+    || fail "it does not say what a small Mac can do"
+same "$(cat "$state/config.toml")" 'ios_runner = "tart"' "what a small Mac keeps of the answer"
+by_root vm-tools put-with-rosetta
+same "$rc" 0 "a small Mac, and a yes to phones in the browser"
+grep -q "Getting the tools for Android phones: " "$work/out" || fail "it does not say what the tools of a small Mac are for"
+same "$(/usr/bin/stat -c %a "$tools/softnet")" 4750 "rights of Softnet on a small Mac"
+same "$(owner "$tools.new/softnet")" root:451 "owner of Softnet on a small Mac"
 echo "passed: after a yes in the browser root gets the tools, deletes them after a no, and does nothing else"
 }
 

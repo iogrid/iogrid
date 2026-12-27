@@ -23,7 +23,10 @@ type Balance struct {
 	Reserved credit.Amount `json:"reserved,string"`
 	// Used is what they have used of Reserved so far. It is charged when they end.
 	Used credit.Amount `json:"used,string"`
-	// Runs are the ones that have used it, one by one: together they are Used. They are left out when the ledger
+	// ProgramsUsed is the part of Used that is of the customer's programs, up to the last slice of each. Their routes
+	// have more of them.
+	ProgramsUsed credit.Amount `json:"programs_used,omitempty,string"`
+	// Runs are the others that have used it, one by one: together with the programs they are Used. They are left out when the ledger
 	// has booked one of them in between, because nobody can say here which one.
 	Runs   []Run `json:"runs,omitempty"`
 	Frozen bool  `json:"frozen"`
@@ -66,6 +69,7 @@ type OpenPhone struct {
 type Run struct {
 	BuildID string `json:"build_id"`
 	Phone   bool   `json:"phone,omitempty"`
+	PhoneID string `json:"-"` // of "My phones"
 	// Since is when it began to cost something.
 	Since   time.Time     `json:"since"`
 	Minutes int           `json:"minutes"`
@@ -109,7 +113,7 @@ func (s *Service) Balance(ctx context.Context, workspaceID string) (Balance, err
 		minutes, next := b.used(c), now
 		if minutes > 0 {
 			// Without a time that counts it is what slices of the release before have charged, and it may have no Mac any more.
-			r, from := Run{BuildID: b.ID, Phone: b.endless(), Since: b.SubmittedAt, Minutes: minutes}, b.SubmittedAt
+			r, from := Run{BuildID: b.ID, Phone: b.endless(), PhoneID: b.Hold.PhoneID, Since: b.SubmittedAt, Minutes: minutes}, b.SubmittedAt
 			if c != nil {
 				r.Since, from = c.from, c.from.Add(c.away)
 			}
@@ -135,13 +139,14 @@ func (s *Service) Balance(ctx context.Context, workspaceID string) (Balance, err
 			goesOn = append(goesOn, p)
 		}
 	}
-	if used > account.Reserved { // a charge that was booked in between
-		used, runs = account.Reserved, nil
+	if most := account.Reserved - account.ProgramsUsed; used > most { // a charge that was booked in between
+		used, runs = most, nil
 	}
+	used += account.ProgramsUsed
 	slices.SortFunc(runs, func(a, b Run) int { return b.Since.Compare(a.Since) }) // the newest first, as in the ledger
 	b := Balance{
 		Balance: account.Available + account.Reserved - used, Available: account.Available,
-		Reserved: account.Reserved, Used: used, Runs: runs, Frozen: account.Frozen, Prices: account.Prices, Phones: phones, Open: goesOn,
+		Reserved: account.Reserved, Used: used, ProgramsUsed: account.ProgramsUsed, Runs: runs, Frozen: account.Frozen, Prices: account.Prices, Phones: phones, Open: goesOn,
 	}
 	b.Minutes = b.lasting(now)
 	return b, nil

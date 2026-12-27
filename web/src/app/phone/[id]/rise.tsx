@@ -3,7 +3,7 @@
 import * as React from "react";
 
 import { FocusedHeading } from "@/components/visitor-message";
-import { Logo, Phone as Drawn, Still, type PhoneKind } from "@/design";
+import { Logo, Phone as Drawn, Still, type PhoneForm, type PhoneKind } from "@/design";
 
 import { useMine, Way } from "./frame";
 
@@ -28,12 +28,13 @@ interface Props {
   note: React.ReactNode;
   warn?: React.ReactNode;
   kind?: PhoneKind;
+  form?: PhoneForm;
   stop?: string;
   onStop?(): void;
 }
 
 /** A phone opens: the colour rises over the whole page, and is the bar that says how far it is. */
-export function Rise({ title, seconds, share = 0, steps, at, note, warn, kind, stop = "Stop", onStop }: Props) {
+export function Rise({ title, seconds, share = 0, steps, at, note, warn, kind, form, stop = "Stop", onStop }: Props) {
   const { ready } = useMine();
   const number = seconds === undefined ? undefined : inWords(seconds);
   const full = Math.round(share * 1000) / 10;
@@ -43,7 +44,6 @@ export function Rise({ title, seconds, share = 0, steps, at, note, warn, kind, s
         {up ? (
           <span className="logo">
             <Logo />
-            Grid
           </span>
         ) : (
           <Way />
@@ -74,7 +74,7 @@ export function Rise({ title, seconds, share = 0, steps, at, note, warn, kind, s
       {layer(false)}
       {layer(true)}
       <div className="rp">
-        <Drawn kind={kind} state="starts" />
+        <Drawn kind={kind} form={form} state="starts" />
       </div>
       {onStop ? (
         <Still ready={ready} className="rb row">

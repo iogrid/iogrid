@@ -134,6 +134,7 @@ type visit struct {
 	device *exec.Cmd
 	ended  chan error
 	conn   atomic.Pointer[websocket.Conn] // the newest one: a device whose line broke connects again
+	page   atomic.Pointer[websocket.Conn] // who else gets what the device sends (agent.go)
 	from   time.Time
 	has    int // so many touches the app has had, on all its phones
 
@@ -141,6 +142,7 @@ type visit struct {
 	mu       sync.Mutex
 	states   []string
 	keys     []string // that the page shall show
+	hello    []byte
 	lines    []string // of the device
 	pictures []time.Time
 	puts     []string // what the device has put into the settings of, at the end
@@ -272,10 +274,15 @@ func (v *visit) read(conn *websocket.Conn) error {
 			case "state":
 				v.states = append(v.states, m.State)
 			case "hello":
-				v.keys = m.Buttons
+				v.keys, v.hello = m.Buttons, raw
 			}
 		}
 		v.mu.Unlock()
+		if page := v.page.Load(); page != nil {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			_ = page.Write(ctx, kind, raw) // it may be gone: a program comes and goes
+			cancel()
+		}
 	}
 }
 

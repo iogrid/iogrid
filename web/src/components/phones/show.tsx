@@ -9,12 +9,14 @@ import { Once } from "@/components/once";
 import { AppSign, atMost, Button, ButtonLink, Choice, Choices, Decide, Details, Row, Rows, short, Stepper, Still } from "@/design";
 import { listLinks, makeLink, type Allows, type ShownLink } from "@/lib/links";
 import { billingOf, inMinutes, KIND, listApps, phonesOf, why, type PhoneApp, type Phones, type Sent } from "@/lib/phones";
+import type { PhoneSize } from "@/lib/phone-size";
 import type { Platform } from "@/lib/platform";
 import { useLate } from "@/lib/use-late";
 import { useSettled } from "@/lib/use-settled";
 import { useWorkspace } from "@/lib/use-workspace";
 
 import { Place, Whose } from "./place";
+import { Sizes } from "./sizes";
 import { usePhones } from "./use-phones";
 
 /** An app that can be shown. */
@@ -141,7 +143,7 @@ function Show({ workspace, first }: { workspace: string; first?: Partial<Sent> }
           <h2 style={{ marginTop: "2rem" }}>Which app?</h2>
           <Rows label="Which app?">
             {apps.map((a) => (
-              <Row key={keyOf(a)} picture={<AppSign name={a.name} />} title={a.name} more={a.more}>
+              <Row key={keyOf(a)} picture={<AppSign name={a.name} os={a.platform} />} title={a.name} more={a.more}>
                 <Button
                   small
                   look="line"
@@ -175,22 +177,25 @@ function Form({ workspace, app, all, ready, onMade, onOther }: { workspace: stri
   const [times, setTimes] = React.useState(5);
   const [each, setEach] = React.useState(10);
   const [days, setDays] = React.useState(0);
+  const [size, setSize] = React.useState<PhoneSize>("normal");
   const [busy, setBusy] = React.useState(false);
   const [mistake, setMistake] = React.useState<string>();
   const names = React.useId();
   const until = React.useId();
 
   const { credit } = all;
+  const sizes = all.sizes?.[app.platform];
   const price = BigInt(credit?.prices_per_minute?.[app.platform] ?? "0");
   const none = !!credit && !credit.frozen && BigInt(credit.available) < price;
+  const on = `${KIND[app.platform]}${sizes && size === "tablet" ? " tablet" : ""}`;
 
   const make = async () => {
     setBusy(true);
     setMistake(undefined);
     const allows: Allows = limits ? { starts: times, max_minutes: each, ...(days && { expires_at: new Date(Date.now() + days * 24 * 60 * 60_000).toISOString() }) } : {};
     try {
-      const { url } = await makeLink(workspace, app, allows);
-      onMade({ url, name: app.name, platform: app.platform, limited: limits });
+      const { url } = await makeLink(workspace, app, { ...allows, ...(sizes && { size }) });
+      onMade({ url, name: app.name, platform: app.platform, on, limited: limits });
     } catch (e) {
       setMistake(why(e));
       setBusy(false);
@@ -220,7 +225,7 @@ function Form({ workspace, app, all, ready, onMade, onOther }: { workspace: stri
             </div>
             {onOther ? (
               <div className="appl">
-                <AppSign name={app.name} />
+                <AppSign name={app.name} os={app.platform} />
                 <span className="w">
                   <b>{app.name}</b>
                   <span>{app.more}</span>
@@ -230,6 +235,7 @@ function Form({ workspace, app, all, ready, onMade, onOther }: { workspace: stri
                 </Button>
               </div>
             ) : null}
+            {sizes ? <Sizes all={sizes} now={size} label="On how large a phone?" disabled={busy} onPick={setSize} /> : null}
             <Choices label="How much can they use it?">
               <Choice name={names} value="all" title="As long as they like" more="The link works until you end it." checked={!limits} disabled={busy} onChange={() => setLimits(false)} />
               <Choice name={names} value="limit" title="With a limit" more="So many times, so many minutes, until a day." checked={limits} disabled={busy} onChange={() => setLimits(true)} />
@@ -313,7 +319,7 @@ function Form({ workspace, app, all, ready, onMade, onOther }: { workspace: stri
               </Details>
             </div>
           </form>
-          <Ticket name={app.name} platform={app.platform} more={limits ? `${inMinutes(each)} on an ${KIND[app.platform]}` : undefined} />
+          <Ticket name={app.name} platform={app.platform} on={on} more={limits ? `${inMinutes(each)} on an ${on}` : undefined} />
         </div>
       </section>
     </Place>
@@ -323,15 +329,15 @@ function Form({ workspace, app, all, ready, onMade, onOther }: { workspace: stri
 const MACS = "It runs on somebody’s Mac. Every server that your app calls can see in which region that Mac stands.";
 
 /** What they get, as a picture. */
-const Ticket = ({ name, platform, more }: { name: string; platform: Platform; more?: string }) => (
+const Ticket = ({ name, platform, on, more }: { name: string; platform: Platform; on: string; more?: string }) => (
   <div className="hide-m">
     <div className="ticket" aria-hidden="true">
       <span className="tk">
-        <AppSign name={name} />
+        <AppSign name={name} os={platform} />
       </span>
       <span className="tm">
         <b>{name}</b>
-        <small>{more ?? `On an ${KIND[platform]}, in the browser`}</small>
+        <small>{more ?? `On an ${on}, in the browser`}</small>
       </span>
     </div>
   </div>
@@ -342,11 +348,13 @@ interface MadeLink {
   url: string;
   name: string;
   platform: Platform;
+  /** "Android tablet" */
+  on: string;
   limited: boolean;
 }
 
 /** The link is made: its address stands here, once. */
-function Made({ workspace, name, url, limited, platform }: MadeLink & { workspace: string }) {
+function Made({ workspace, name, platform, url, limited, on }: MadeLink & { workspace: string }) {
   const title = React.useRef<HTMLHeadingElement>(null);
   // The second press of a double one was meant for "Make the link". It leads nowhere.
   const [ready, setReady] = React.useState(false);
@@ -380,7 +388,7 @@ function Made({ workspace, name, url, limited, platform }: MadeLink & { workspac
               </ButtonLink>
             </Still>
           </div>
-          <Ticket name={name} platform={platform} />
+          <Ticket name={name} platform={platform} on={on} />
         </div>
       </section>
     </Place>

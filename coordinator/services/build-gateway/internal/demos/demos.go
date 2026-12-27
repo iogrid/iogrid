@@ -132,6 +132,10 @@ var (
 	// For Android.
 	ErrWrongProcessor = &Refusal{"app_wrong_processor", "the app has native code, but none for arm64-v8a, the processor of the phone"}
 	ErrNeedsNewer     = &Refusal{"app_needs_newer_android", "the app needs a newer Android than 14, the one of the phone"}
+	// The phone would refuse these as well, but only when it is opened.
+	errNoCode = &Refusal{ErrNoApp.Code, "the app has no code (classes.dex), and its manifest does not say so (android:hasCode=\"false\"): Android installs no such app"}
+	errPacked = &Refusal{ErrNoApp.Code, "the app has its resources.arsc compressed or not at a multiple of 4 bytes, and Android installs no such app made for Android 11 or later: build it with zipalign"}
+	errNoIcon = &Refusal{ErrNoApp.Code, "the app has no screen that an icon opens (an activity with MAIN and LAUNCHER), so nobody could open it on the phone"}
 )
 
 // Limits of demos. A 0 stands for "not set" and takes the default. They protect the machines, and
@@ -295,7 +299,8 @@ func (s *Service) EnsureSchema(ctx context.Context) error {
 	// in hand it and a request on another pod could wait for each other.
 	_, err := s.pool.Exec(ctx, `ALTER TABLE IF EXISTS build_gateway_demo_links ADD COLUMN IF NOT EXISTS platform TEXT NOT NULL DEFAULT 'ios',
   ADD COLUMN IF NOT EXISTS idle_seconds INT, ADD COLUMN IF NOT EXISTS made_with TEXT NOT NULL DEFAULT '',
-  ADD COLUMN IF NOT EXISTS max_minutes INT, ADD COLUMN IF NOT EXISTS owned BOOLEAN NOT NULL DEFAULT FALSE`)
+  ADD COLUMN IF NOT EXISTS max_minutes INT, ADD COLUMN IF NOT EXISTS owned BOOLEAN NOT NULL DEFAULT FALSE,
+  ADD COLUMN IF NOT EXISTS size TEXT NOT NULL DEFAULT 'small'`)
 	if err != nil {
 		return fmt.Errorf("demos: ensure schema: %w", err)
 	}
@@ -303,7 +308,11 @@ func (s *Service) EnsureSchema(ctx context.Context) error {
   ADD COLUMN IF NOT EXISTS ends_why TEXT NOT NULL DEFAULT '', ADD COLUMN IF NOT EXISTS data_url TEXT NOT NULL DEFAULT '',
   ADD COLUMN IF NOT EXISTS data_key_sha256 BYTEA, ADD COLUMN IF NOT EXISTS saves BOOLEAN NOT NULL DEFAULT FALSE,
   ADD COLUMN IF NOT EXISTS again_key_sha256 BYTEA, ADD COLUMN IF NOT EXISTS apps JSONB,
-  ADD COLUMN IF NOT EXISTS phone_id TEXT NOT NULL DEFAULT ''`)
+  ADD COLUMN IF NOT EXISTS phone_id TEXT NOT NULL DEFAULT '', ADD COLUMN IF NOT EXISTS size TEXT NOT NULL DEFAULT 'small'`)
+	if err != nil {
+		return fmt.Errorf("demos: ensure schema: %w", err)
+	}
+	_, err = s.pool.Exec(ctx, `ALTER TABLE IF EXISTS build_gateway_demo_link_apps ADD COLUMN IF NOT EXISTS why TEXT NOT NULL DEFAULT ''`)
 	if err != nil {
 		return fmt.Errorf("demos: ensure schema: %w", err)
 	}
@@ -327,7 +336,8 @@ CREATE TABLE IF NOT EXISTS build_gateway_demo_links (
     ended_why         TEXT NOT NULL DEFAULT '', -- '': by its maker
     idle_seconds      INT,          -- NULL: a phone may stand untouched
     max_minutes       INT,          -- NULL: a phone runs as long as its owner can pay for it
-    owned             BOOLEAN NOT NULL DEFAULT FALSE -- it belongs to a phone that stays: see owned.go
+    owned             BOOLEAN NOT NULL DEFAULT FALSE, -- it belongs to a phone that stays: see owned.go
+    size              TEXT NOT NULL DEFAULT 'small' -- of the phones for its visitors, see size.go. Without a word: as they were before there were sizes
 );
 CREATE INDEX IF NOT EXISTS idx_build_gateway_demo_links_build ON build_gateway_demo_links (build_id);
 
@@ -341,6 +351,7 @@ CREATE TABLE IF NOT EXISTS build_gateway_demo_link_apps (
     app_id            TEXT NOT NULL,   -- what the app itself calls itself, '': nobody can read it
     bytes             BIGINT NOT NULL,
     not_installed     BOOLEAN NOT NULL DEFAULT FALSE, -- at the last opening
+    why               TEXT NOT NULL DEFAULT '',       -- in the words of the machine, '': it did not say
     added_at          TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS idx_build_gateway_demo_link_apps_link ON build_gateway_demo_link_apps (link_id);
@@ -372,6 +383,7 @@ CREATE TABLE IF NOT EXISTS build_gateway_demos (
     ends_at            TIMESTAMPTZ, -- if nothing changes. NULL: no end in sight
     ends_why           TEXT NOT NULL DEFAULT '',
     apps               JSONB, -- of the phone of its owner, as its order has them. NULL: one for visitors, or it has no order yet
+    size               TEXT NOT NULL DEFAULT 'small', -- as it was opened: see size.go
     -- For a phone that keeps its data, see owned.go.
     phone_id           TEXT NOT NULL DEFAULT '', -- the phone of its owner that this opens: its day decides the price. '': none
     data_url           TEXT NOT NULL DEFAULT '', -- where its machine fetches and saves it. '': it does not

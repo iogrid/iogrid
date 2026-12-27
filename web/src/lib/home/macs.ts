@@ -1,4 +1,5 @@
 import { FIRST_MINUTES, MAC_NEEDS, MINUTE_GRID, onlyPhones } from "@/content/products";
+import type { Os, OsMark } from "@/design";
 import type { HomeMac } from "@/lib/home/answer";
 import type { Lacks } from "@/lib/machine";
 import { clock, inMinutes } from "@/lib/phones";
@@ -12,10 +13,14 @@ import type { EarningBuild, RunningNow } from "@/lib/types";
 
 const NUMBERS = ["No", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten"];
 export const count = (n: number) => NUMBERS[n] ?? String(n);
-const small = (n: number) => count(n).toLowerCase();
+export const small = (n: number) => count(n).toLowerCase();
 
 /** It earns: what runs on it is somebody else's. What its owner orders himself is free, and brings nothing. */
 export const earns = (m: HomeMac) => m.state === "works" && m.now.some((r) => !r.own);
+/** Its sign: Apple, Windows or Linux. */
+export const osOf = (m: HomeMac): Os => (m.mac ? "mac" : /windows/i.test(`${m.about.system ?? ""} ${m.about.program?.platform ?? ""}`) ? "win" : "linux");
+/** What the small mark on its sign says. */
+export const markOf = (m: HomeMac): OsMark | undefined => (m.state === "silent" || m.state === "paused" ? m.state : undefined);
 export const inTrouble = (m: HomeMac) => ["silent", "refused", "stopped", "old"].includes(m.state);
 
 export const day = (ms: number) => new Date(ms).toLocaleDateString("en-GB", { day: "numeric", month: "long" });
@@ -27,7 +32,10 @@ const when = (iso: string) => `${today(iso) ? "at" : "on"} ${onThatDay(iso)}`;
 
 const nano = (amount: string) => (/^\d+$/.test(amount) ? BigInt(amount) : 0n);
 
-/** What is paid for these, and how much of it is their owner's, in the unit of the ledger. */
+/**
+ * What was paid for these since each began, and how much of it is their owner's, in the unit of the ledger. A part
+ * of it may be booked already: this is never added to a sum of the books.
+ */
 export const shareOf = (now: RunningNow[], share: number | undefined): bigint =>
   share === undefined ? 0n : (now.filter((r) => !r.own).reduce((sum, r) => sum + nano(r.charged), 0n) * BigInt(Math.round(share))) / 100n;
 
@@ -47,6 +55,9 @@ const MINUTE = BigInt(MINUTE_GRID * 1e9);
 function works(m: HomeMac): Says {
   const paid = m.now.filter((r) => !r.own);
   if (paid.length === 0) {
+    if (m.now.some((r) => r.program)) {
+      return { is: "runs your program.", text: `Your own program on your own ${kind(m)}: it costs you nothing, and brings nothing.`, short: "runs your program" };
+    }
     const phone = m.now.some((r) => r.phone);
     return phone
       ? { is: "runs your phone.", text: "Your own phone on your own Mac: it costs you nothing, and brings nothing.", short: "runs your phone" }
@@ -56,13 +67,25 @@ function works(m: HomeMac): Says {
 }
 
 function whatRuns(paid: RunningNow[]): string {
-  if (paid.length > 1) return `${count(paid.length)} phones and apps of others are on it.`;
-  const { phone, minutes, charged } = paid[0]!;
+  if (paid.length > 1) return `${count(paid.length)} ${paid.some((r) => r.program) ? "orders" : "phones and apps"} of others are on it.`;
+  const { phone, program, minutes, charged } = paid[0]!;
+  if (program) return minutes === 0 ? "Somebody’s program. It is just starting." : `Somebody’s program, ${inMinutes(minutes)} so far.`;
   if (minutes === 0) return phone ? "Somebody’s phone. It is just opening." : "It begins to build somebody’s app.";
   if (!phone) return `It builds somebody’s app, ${inMinutes(minutes)} so far.`;
   // Its owner sees that it goes slower now, and reads why.
   const cheaper = nano(charged) < BigInt(minutes) * MINUTE;
   return `Somebody’s phone, ${inMinutes(minutes)} so far.${cheaper ? ` A phone brings most in the first ${FIRST_MINUTES} minutes of its day.` : ""}`;
+}
+
+/** Two or three lines of it, in whole sentences, for Home: the page of the computer has the rest. */
+export function brief(text: string): string {
+  const [first = text, ...rest] = text.match(/.+?[.!?](?=\s+[A-Z“]|$)\s*/gs) ?? [text];
+  let said = first;
+  for (const one of rest) {
+    if ((said + one).trim().length > 100) break;
+    said += one;
+  }
+  return said.trim();
 }
 
 /** Windows and Linux computers can be connected too. */
@@ -76,18 +99,19 @@ function paused(m: HomeMac): Says {
   const { here, at, there } = m.paused ?? { here: false, there: true };
   if (!here) return { ...it, text: `It was paused at the ${kind(m)} itself. ${AT_THE_MAC}` };
   const you = `You paused it${at ? ` ${when(at)}` : ""}`;
-  if (there) return { ...it, text: `${you}, and it was paused at the ${kind(m)} itself too. That one ends only there: “iogridd resume” in its Terminal.` };
+  if (there) return { ...it, text: `${you}, and it was paused at the ${kind(m)} itself too: that one ends only there, with “iogridd resume” in its Terminal.` };
   const rest = m.now.length > 0 ? "What runs on it goes to its end, then it takes no work until you say so." : "It takes no work until you say so.";
   return { ...it, text: `${you}. ${rest}` };
 }
 
-/** "Phones and app builds need 16 GB of memory, and this Mac has 8." */
+/** "Phones and app builds need 8 GB of memory, and this Mac has 4." */
 export const needs = (m: HomeMac, { needs, has }: Lacks) => `Phones and app builds need ${needs}, and this ${kind(m)} ${has}.`;
 
 function tooSmall(m: HomeMac): string {
   const why = m.lacks ? `${needs(m, m.lacks)} ` : "";
   // One that shares its connection already does not wait for that.
   if (m.about.does.connection) return `${why}Others can use its internet, and that brings nothing yet.`;
+  if (!m.mac) return `${why}Its turn comes with the programs of other people. That is not open yet.`;
   return `${why}Its turn comes with the VPN, by sharing a little of your internet. That is not open yet.`;
 }
 
@@ -107,6 +131,14 @@ function look(m: HomeMac): Says {
     step: "Ask us to look",
     short: "ask us to look",
   };
+}
+
+/** What comes after the reason of a computer that cannot work. Some reasons say themselves what they wait for, and one waits for its owner. */
+function goesOn(m: HomeMac): string {
+  const why = m.why ?? "";
+  if (/; it (waits for a new version of iogridd|goes on by itself when that is over)$/.test(why)) return "";
+  if (/`softwareupdate [^`]+` brings it$/.test(why)) return ` Type that in the Terminal of the ${kind(m)}. Then it goes on by itself.`;
+  return " It tries again by itself.";
 }
 
 const sentence = (text: string) => (/[.?]$/.test(text.trim()) ? text.trim() : `${text.trim()}.`);
@@ -158,7 +190,7 @@ export function macSays(m: HomeMac): Says {
     case "refused": {
       // What went wrong is a line of a tool here.
       const again = /; the next try is at (.+)$/s.exec(m.why ?? "")?.[1];
-      const text = again ? `Something went wrong while it got ready. It tries again at ${again}, by its own clock.` : `It says: ${sentence(m.why ?? "")} It tries again by itself.`;
+      const text = again ? `Something went wrong while it got ready. It tries again at ${again}, by its own clock.` : `It says: ${sentence(m.why ?? "")}${goesOn(m)}`;
       return { is: "cannot work right now.", text, short: "not now" };
     }
     case "stopped":
@@ -185,15 +217,12 @@ export function press(m: HomeMac): "pause" | "go on" | undefined {
   return iphone || android || connection ? "pause" : undefined;
 }
 
-export const allMacs = (macs: HomeMac[]) => macs.every((m) => m.mac);
-
-/** "Two of five Macs earn." */
+/** "Two of five computers earn." */
 export function macsSay(macs: HomeMac[]): string {
   const earn = macs.filter(earns).length;
-  const what = allMacs(macs) ? "Macs" : "computers";
-  if (earn === 0) return `None of your ${small(macs.length)} ${what} earns right now.`;
-  if (earn === macs.length) return `All ${small(earn)} ${what} earn.`;
-  return `${count(earn)} of ${small(macs.length)} ${what} earn${earn === 1 ? "s" : ""}.`;
+  if (earn === 0) return `None of your ${small(macs.length)} computers earns right now.`;
+  if (earn === macs.length) return `All ${small(earn)} computers earn.`;
+  return `${count(earn)} of ${small(macs.length)} computers earn${earn === 1 ? "s" : ""}.`;
 }
 
 /** Of what the ledger has for one of them: what has not arrived yet. What is held back is in no sum. */

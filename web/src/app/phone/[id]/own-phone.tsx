@@ -16,7 +16,7 @@ import { usualSeconds } from "@/lib/demo/progress";
 import type { DemoState } from "@/lib/demo/protocol";
 import { Speaks, type Voice } from "@/lib/demo/voice";
 import { door } from "@/lib/door";
-import { forgetPaid, makeWish, paidFor, useArrival, useOffer, type Paid } from "@/lib/pay-and-open";
+import { forgetPaid, goesToPay, paidFor, useArrival, useOffer, type Paid } from "@/lib/pay-and-open";
 import {
   billingOf,
   clock,
@@ -302,7 +302,7 @@ export function OwnPhone({ buildUrl, id, workspace }: { buildUrl: string; id: st
               text="If you have just paid, it takes a moment: then the phone opens by itself. If you have not, nothing was charged."
             >
               {stage.unpaid === true ? null : (
-                <a className="btn" href={stage.unpaid} onClick={() => makeWish({ topup: stage.paid.topup, phone: id, workspace })}>
+                <a className="btn" href={stage.unpaid} {...goesToPay({ topup: stage.paid.topup, phone: id, workspace })}>
                   Go on paying
                 </a>
               )}
@@ -387,6 +387,7 @@ function Opening({ held, at, seconds, title, first }: { held: boolean; at: numbe
       at={paid ? 1 : at}
       note={`It costs nothing until it is open.${isPhone() && !held ? " Touch the page now and then, so that your screen stays on." : ""}`}
       kind={phone?.platform}
+      form={phone?.size}
     />
   );
 }

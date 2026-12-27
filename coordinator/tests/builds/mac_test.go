@@ -66,8 +66,13 @@ func (w *world) macOf(t *testing.T, owner user, builds int) *mac {
 
 	m.pair(t)
 	m.run(t, "--ios-runner", "tart", "--ios-max-builds", strconv.Itoa(builds), "configure")
+	m.settle(t)
+	return m
+}
 
-	// Several run on this host.
+// settle gives a machine addresses of its own, for several run on this host, and reads its credential.
+func (m *mac) settle(t *testing.T) {
+	t.Helper()
 	config, err := os.ReadFile(filepath.Join(m.dir, ".iogrid", "config.toml"))
 	if err != nil {
 		t.Fatal(err)
@@ -92,7 +97,6 @@ func (w *world) macOf(t *testing.T, owner user, builds int) *mac {
 	if m.cred, err = providerauth.Token(m.id, key.(*ecdsa.PrivateKey)); err != nil {
 		t.Fatal(err)
 	}
-	return m
 }
 
 // pair puts the Mac into the account of its owner, with a new code.
@@ -115,7 +119,7 @@ func (m *mac) pair(t *testing.T) {
 func (m *mac) command(args ...string) *exec.Cmd {
 	cmd := exec.Command(filepath.Join(m.w.bin, "iogridd"), args...)
 	cmd.Env = []string{"HOME=" + m.dir, "TMPDIR=" + filepath.Join(m.dir, "tmp"), "PATH=" + m.dir + ":/usr/bin:/bin",
-		"IOGRID_TEST_CA=" + m.w.ca, "CURL_CA_BUNDLE=" + m.w.ca,
+		"IOGRID_TEST_CA=" + m.w.ca, "CURL_CA_BUNDLE=" + m.w.ca, "IOGRID_TEST_PLACE=made-up",
 		"IOGRID_TEST_UPDATE_SAID=" + filepath.Join(m.dir, "update.json")}
 	// What it starts belongs to this machine too.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}

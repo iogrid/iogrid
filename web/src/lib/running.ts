@@ -13,10 +13,7 @@ const sum = (all: number[]) => all.reduce((a, b) => a + b, 0);
 const share = (r: RunningNow, percent: number) => (r.own ? 0 : (Number(r.charged) * percent) / 100);
 
 /** While something goes off that its owner has switched off. */
-export const stillOn = (n: number) =>
-  n === 0
-    ? "Nobody works on it now."
-    : `${n} build${n === 1 ? " or phone is" : "s or phones are"} still on.`;
+export const stillOn = (n: number) => (n === 0 ? "Nobody works on it now." : `${n} order${n === 1 ? " is" : "s are"} still on.`);
 
 /** "Running now: 3 minutes, 1.275 GRID so far. It is booked every few minutes." */
 export function runningNow(running: RunningNow[], percent?: number): string | undefined {
@@ -24,9 +21,10 @@ export function runningNow(running: RunningNow[], percent?: number): string | un
   const paid = running.filter((r) => !r.own);
   const own = running.length - paid.length;
   if (paid.length === 0) {
-    return `Running now: ${minutes(sum(running.map((r) => r.minutes)))}. What you order yourself earns nothing on your own Mac.`;
+    return `Running now: ${minutes(sum(running.map((r) => r.minutes)))}. What you order yourself earns nothing on your own computer.`;
   }
-  const phones = paid.filter((r) => r.phone).length;
+  // A program is booked as a phone is, while it runs.
+  const phones = paid.filter((r) => r.phone || r.program).length;
   const many = paid.length > 1;
   const [they, are] = many ? ["They", "are"] : ["It", "is"];
   const booked =
@@ -36,7 +34,7 @@ export function runningNow(running: RunningNow[], percent?: number): string | un
         ? many
           ? "Each is booked when it ends."
           : "It is booked when it ends."
-        : "A phone is booked every few minutes, a build when it ends.";
+        : "A build is booked when it ends, everything else every few minutes.";
   const total = sum(paid.map((r) => r.minutes));
   const parts = [
     many ? `${paid.length} orders` : "",

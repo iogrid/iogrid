@@ -21,14 +21,17 @@ export interface ChoiceProps extends Omit<React.InputHTMLAttributes<HTMLInputEle
   /** The second line: what it means, or why it cannot be taken. */
   more?: React.ReactNode;
   kind?: "radio" | "checkbox";
+  /** What it is, seen before it is read: the sign of a system. */
+  picture?: React.ReactNode;
 }
 
 /** One of them, as a card. */
-export function Choice({ title, more, kind = "radio", className, ...rest }: ChoiceProps) {
+export function Choice({ title, more, kind = "radio", picture, className, ...rest }: ChoiceProps) {
   return (
     <label className={cn("opt", className)}>
       <input type={kind} {...rest} />
       <span>
+        {picture}
         <span>
           <b>{title}</b>
           {more ? <small>{more}</small> : null}

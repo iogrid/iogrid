@@ -46,7 +46,7 @@ func TestBuildTrust_Postgres(t *testing.T) {
 	srv := httptest.NewServer(r)
 	t.Cleanup(srv.Close)
 
-	p := &store.Provider{OwnerUserID: uuid.NewString(), DisplayName: "mac", PublicKey: []byte("key-1")}
+	p := &store.Provider{OwnerUserID: uuid.NewString(), DisplayName: "mac", PublicKey: []byte("key-1"), NetworkInfo: store.NetworkInfo{CountryCode: "DE"}}
 	if err := st.CreateProvider(ctx, p); err != nil {
 		t.Fatal(err)
 	}
@@ -68,6 +68,7 @@ func TestBuildTrust_Postgres(t *testing.T) {
 	}
 	want("paired", `"trusted":false`)
 	want("paired", `"earns":false`)
+	want("paired", `"country":"DE"`)
 	mark("true")
 	want("marked", `"trusted_by":"`+admin+`"`)
 	want("marked", `"earns":true`)

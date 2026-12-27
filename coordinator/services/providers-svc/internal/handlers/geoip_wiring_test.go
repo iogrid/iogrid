@@ -48,7 +48,7 @@ func TestPairDaemon_PopulatesGeoFromXFF(t *testing.T) {
 	req := connect.NewRequest(&providersv1.PairDaemonRequest{
 		PairingToken:    tok,
 		DaemonPublicKey: newDaemonPubKey(t),
-		DisplayName:     "Hatices-Mac-mini-2",
+		DisplayName:     "Sams-Mac-mini-2",
 	})
 	req.Header().Set("X-Forwarded-For", "198.51.100.9, 203.0.113.7")
 
@@ -206,7 +206,7 @@ func TestStreamHeartbeats_RefreshesGeoFromXFF(t *testing.T) {
 
 	p := &store.Provider{
 		OwnerUserID:  "owner-y",
-		DisplayName:  "hatice mac mini",
+		DisplayName:  "sam mac mini",
 		RegisteredAt: time.Now().Add(-time.Hour).UTC(),
 	}
 	if err := s.CreateProvider(ctx, p); err != nil {

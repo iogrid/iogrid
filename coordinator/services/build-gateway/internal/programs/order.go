@@ -128,6 +128,36 @@ func (o *Order) Complete() error {
 	return nil
 }
 
+// ownAI begins the image of a model that a Mac runs with our own program (docs/adr/0019); its name follows. It is
+// in no registry.
+const ownAI = "iogrid.org/ai/"
+
+var ownModel = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]{0,63}$`)
+
+// ownAI says what is wrong with an order for such a model. The Mac takes no other one.
+func (o *Order) ownAI(ours bool) error {
+	for _, c := range []struct {
+		wrong          bool
+		field, message string
+	}{
+		{!ours, "image", "is one of ioGrid's own, which nobody else can order. Its models answer at /v1/ai"},
+		{!ownModel.MatchString(strings.TrimPrefix(o.Image, ownAI)), "image", "must be " + ownAI + " and the name of a model"},
+		{o.Processor != "arm64", "processor", "must be arm64 for a model on a Mac"},
+		{!o.Stays, "stays", "must be true for a model"},
+		{!o.Checked, "checked", "must be true: a customer's words go only to checked computers"},
+		{o.Port != 8080, "port", "must be 8080 for a model on a Mac"},
+		{o.Ready != "/health", "ready", "must be /health for a model on a Mac"},
+		{o.Internet, "internet", "is not there for a model on a Mac"},
+		{len(o.Arguments) > 0, "arguments", "cannot be there for a model on a Mac"},
+		{len(o.Settings) > 0, "settings", "cannot be there for a model on a Mac"},
+	} {
+		if c.wrong {
+			return &Fault{c.field, c.message}
+		}
+	}
+	return nil
+}
+
 func hasZero(s string) bool { return strings.Contains(s, "\x00") }
 
 // Size is what the price counts: processors, or halves of the memory in GB, whichever is more.

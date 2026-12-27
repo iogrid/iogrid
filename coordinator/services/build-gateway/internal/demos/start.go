@@ -17,6 +17,8 @@ type State struct {
 	App   string `json:"app"`
 	// Platform is that of the app, and so of the phone.
 	Platform string `json:"platform"`
+	// Size is the one that it was opened with, where there is a choice.
+	Size Size `json:"size,omitempty"`
 	// Reason is there once it has ended.
 	Reason Reason `json:"reason,omitempty"`
 	// Place is his place among the visitors, 1 for the one that is next. Machine: it is his
@@ -33,6 +35,8 @@ type State struct {
 	// Away is how long the visitor may be away and keeps his place. It is there as long as he has
 	// none of a phone: from its order on a closed page ends nothing.
 	Away int `json:"away_seconds,omitempty"`
+	// Idle is after how long without a touch it ends by itself, as its maker has set it. Not there: it goes on until somebody ends it.
+	Idle int `json:"idle_seconds,omitempty"`
 }
 
 // Started is the answer to a visitor who has pressed "Start".
@@ -70,12 +74,13 @@ func (s *Service) Start(ctx context.Context, reference string) (*Started, error)
 	d.ViewerKey, viewer = newKey()
 	err = s.oneAtATime(ctx, func(tx pgx.Tx) error {
 		var workspace, who, why, platform string
+		var size Size
 		var live bool
 		var left, open int
 		err := tx.QueryRow(ctx, `
-SELECT workspace_id, `+person+`, platform, ended_at IS NULL AND expires_at > now(), ended_why, starts_left,
+SELECT workspace_id, `+person+`, platform, size, ended_at IS NULL AND expires_at > now(), ended_why, starts_left,
        (SELECT count(*) FROM build_gateway_demos d WHERE d.link_id = l.id AND d.status <> 'ended')
-  FROM build_gateway_demo_links l WHERE id = $1 FOR UPDATE`, link).Scan(&workspace, &who, &platform, &live, &why, &left, &open)
+  FROM build_gateway_demo_links l WHERE id = $1 FOR UPDATE`, link).Scan(&workspace, &who, &platform, &size, &live, &why, &left, &open)
 		switch {
 		case errors.Is(err, pgx.ErrNoRows):
 			return ErrNoLink
@@ -104,7 +109,7 @@ SELECT workspace_id, `+person+`, platform, ended_at IS NULL AND expires_at > now
 			return err
 		}
 		_, err = tx.Exec(ctx, `
-INSERT INTO build_gateway_demos (id, link_id, workspace_id, person, viewer_key_sha256) VALUES ($1, $2, $3, $4, $5)`, d.ID, link, workspace, who, viewer)
+INSERT INTO build_gateway_demos (id, link_id, workspace_id, person, viewer_key_sha256, size) VALUES ($1, $2, $3, $4, $5, $6)`, d.ID, link, workspace, who, viewer, size)
 		return err
 	})
 	if err != nil {
@@ -217,22 +222,23 @@ func (s *Service) stateIn(ctx context.Context, q Reader, id string) (*State, err
 	// The line is that of claim: whoever has an order, and then as they get one.
 	err := q.QueryRow(ctx, `
 WITH me AS (SELECT d.*, t.* FROM build_gateway_demos d, `+turn+` WHERE d.id = $1)
-SELECT d.status, d.reason, l.app, l.platform, d.order_id IS NOT NULL, d.ordered_at IS NOT NULL,
+SELECT d.status, d.reason, l.app, l.platform, d.size, d.order_id IS NOT NULL, d.ordered_at IS NOT NULL,
        (SELECT count(*) FROM me, (SELECT d.*, t.* FROM build_gateway_demos d, `+turn+` WHERE d.status <> 'ended') o
          WHERE me.order_id IS NULL AND o.id <> me.id
            AND (o.order_id IS NOT NULL OR (o.refused_at, o.round, o.served, o.created_at, o.id) < (me.refused_at, me.round, me.served, me.created_at, me.id))),
        CASE WHEN d.status <> 'waiting' THEN NULL WHEN d.ordered_at IS NOT NULL THEN d.builds_before
             ELSE (SELECT o.builds_before_next FROM build_gateway_demos o
                    WHERE o.status <> 'ended' AND o.ordered_at IS NOT NULL ORDER BY o.ordered_at DESC LIMIT 1) END,
-       extract(epoch FROM COALESCE(d.picture_at, d.ended_at, now()) - d.created_at)::int
+       extract(epoch FROM COALESCE(d.picture_at, d.ended_at, now()) - d.created_at)::int, COALESCE(l.idle_seconds, 0)
   FROM me d JOIN build_gateway_demo_links l ON l.id = d.link_id`, id).
-		Scan(&st.State, &st.Reason, &st.App, &st.Platform, &ordered, &st.Machine, &before, &st.Builds, &st.Waited)
+		Scan(&st.State, &st.Reason, &st.App, &st.Platform, &st.Size, &ordered, &st.Machine, &before, &st.Builds, &st.Waited, &st.Idle)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNoDemo
 	}
 	if err != nil {
 		return nil, err
 	}
+	st.Size = st.Size.On(st.Platform)
 	st.Machine = st.Machine && st.State == Waiting
 	if st.State == Ended {
 		return st, nil

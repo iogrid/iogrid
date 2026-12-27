@@ -7,7 +7,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde_json::Value;
@@ -22,7 +22,7 @@ use crate::images::{Broken, Job};
 use crate::logs::{Logs, Masker};
 use crate::measured::Measured;
 use crate::platform::{Platform, IPHONE_MIB};
-use crate::tart::{NotReady, Offer};
+use crate::tart::{lock, NotReady, Offer};
 use crate::{Runner, RunnerKind, Stop, StopReason, SwitchOff};
 
 /// How long a final status is reported to a service that does not take it (#843).
@@ -64,7 +64,7 @@ pub struct Now {
 pub fn spawn_build_poller(
     config: BuildPollerConfig,
     http: reqwest::Client,
-    runner: Runner,
+    runner: impl Into<Arc<Runner>>,
     on_state: impl Fn(Now) + Send + Sync + 'static,
     shutdown: watch::Receiver<bool>,
 ) -> JoinHandle<()> {
@@ -119,23 +119,30 @@ struct Poller {
 }
 
 /// The room for builds on this Mac: so many at a time, and so much memory for their machines.
-struct Room {
+/// ioGrid's own AI programs have all of it or nothing ([`crate::WholeMac`]).
+pub(crate) struct Room {
     places: Arc<Semaphore>,
     memory: Arc<Semaphore>,
     /// All of the memory, in MiB.
     most: u32,
+    /// All of the places.
+    count: u32,
+    /// Tells whoever has all of it that somebody waits.
+    wanted: Mutex<watch::Sender<bool>>,
 }
 
 /// A place, and the memory for one machine in it. Both are free again when it is dropped.
-type InRoom = [OwnedSemaphorePermit; 2];
+pub(crate) type InRoom = [OwnedSemaphorePermit; 2];
 
 impl Room {
-    fn new(runner: &Runner) -> Self {
-        let most = u32::try_from(runner.memory).unwrap_or(u32::MAX);
+    pub(crate) fn new(places: usize, memory: u64) -> Self {
+        let most = u32::try_from(memory).unwrap_or(u32::MAX);
         Self {
-            places: Arc::new(Semaphore::new(runner.max_builds)),
+            places: Arc::new(Semaphore::new(places)),
             memory: Arc::new(Semaphore::new(most as usize)),
             most,
+            count: u32::try_from(places).unwrap_or(u32::MAX),
+            wanted: Mutex::default(),
         }
     }
 
@@ -150,8 +157,27 @@ impl Room {
         Some([place, memory.ok()?])
     }
 
+    /// Everything that there is, or nothing. The other half says when somebody waits for a part of it.
+    pub(crate) fn try_all(&self) -> Option<(InRoom, watch::Receiver<bool>)> {
+        // Whoever finds the room taken from now on also finds here who has it.
+        let mut wanted = lock(&self.wanted);
+        let places = Arc::clone(&self.places).try_acquire_many_owned(self.count);
+        let memory = Arc::clone(&self.memory).try_acquire_many_owned(self.most);
+        let all = [places.ok()?, memory.ok()?];
+        let (says, hears) = watch::channel(false);
+        *wanted = says;
+        Some((all, hears))
+    }
+
+    /// Whether [`Room::try_all`] would give it now.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.places.available_permits() >= self.count as usize
+            && self.memory.available_permits() >= self.most as usize
+    }
+
     /// Wait for both.
     async fn enter(&self, mib: u64) -> Option<InRoom> {
+        lock(&self.wanted).send_replace(true);
         let place = Arc::clone(&self.places).acquire_owned().await.ok()?;
         let memory = Arc::clone(&self.memory).acquire_many_owned(self.part(mib));
         Some([place, memory.await.ok()?])
@@ -186,12 +212,13 @@ enum Work {
 }
 
 impl Poller {
-    fn new(http: reqwest::Client, url: String, runner: Runner) -> Self {
+    fn new(http: reqwest::Client, url: String, runner: impl Into<Arc<Runner>>) -> Self {
+        let runner = runner.into();
         Self {
             http,
             url,
-            room: Arc::new(Room::new(&runner)),
-            runner: Arc::new(runner),
+            room: Arc::clone(&runner.room),
+            runner,
             answered: false,
             begun: HashSet::new(),
             running: HashMap::new(),

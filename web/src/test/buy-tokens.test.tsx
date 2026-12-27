@@ -85,6 +85,7 @@ beforeEach(() => {
   chosen = WORKSPACE;
   address = "";
   window.localStorage.clear();
+  window.sessionStorage.clear();
   balance.mockResolvedValue({
     available: String(100 * GRID),
     reserved: "0",
@@ -246,6 +247,36 @@ describe("buying GRID", () => {
     fireEvent.click(b);
     expect(post).toHaveBeenCalledTimes(2);
     expect(post.mock.calls[1]![1].id).not.toBe(post.mock.calls[0]![1].id);
+  });
+
+  it("sends the same order when the page is loaded again in the middle of it", async () => {
+    topups.mockResolvedValue(shop());
+    post.mockReturnValueOnce(new Promise(() => {})).mockResolvedValue(waiting());
+    const { unmount } = render(<Shelf />);
+    fireEvent.click(await button());
+    unmount();
+
+    // The answer never came. The next one leads to the page of Ping, and he loads this page again before it is there.
+    const again = render(<Shelf />);
+    fireEvent.click(await button());
+    await waitFor(() => expect(go).toHaveBeenCalledWith(PAY));
+    again.unmount();
+    const [first, second] = post.mock.calls.map(([, body]) => body.id);
+    expect(second).toBe(first);
+
+    topups.mockResolvedValue(shop([waiting({ id: first, units: 100, price: 800 })]));
+    const last = render(<Shelf />);
+    fireEvent.click(await button());
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(3));
+    expect(post.mock.calls[2]![1].id).toBe(first);
+    last.unmount();
+
+    // It is paid: whoever buys again wants more.
+    topups.mockResolvedValue(shop([top("added", { id: first, units: 100, price: 800 })]));
+    render(<Shelf />);
+    fireEvent.click(await button());
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(4));
+    expect(post.mock.calls[3]![1].id).not.toBe(first);
   });
 
   it("sends nothing that is no whole number from 10 to 1,000, and says what is wrong", async () => {

@@ -9,7 +9,7 @@ import { history } from "@/components/balance/lines";
 import { MyPhones } from "@/components/phones/my-phones";
 import { KEEPING_PRICE, KEPT_DAYS, LINK_PRICE, OWNER_PHONE, PHONE_EXAMPLES, PHONE_IS_CHEAPER, PRODUCTS } from "@/content/products";
 import { Ledger } from "@/design";
-import { enough, howLong, keepingCosts, lasts, firstMinutes, keepingOne, minutePrice, mostOfDay, nextMinutes, together, usedSoFar, type Phone, type PhoneCost, type Phones } from "@/lib/phones";
+import { enough, howLong, keepingCosts, lasts, firstMinutes, howLongSo, keepingOne, minutePrice, mostOfDay, nextMinutes, together, usedSoFar, type Phone, type PhoneCost, type Phones } from "@/lib/phones";
 import type { BalanceLine } from "@/lib/types";
 
 vi.mock("@/lib/use-workspace", () => ({ useWorkspace: () => ({ id: "18c9fd5d-0000-4000-8000-000000000001", error: null, all: [] }), NOT_YOURS: "" }));
@@ -89,6 +89,9 @@ describe("beside an open phone", () => {
     expect(nextMinutes(begun(0))).toBe(`Now 0.01 a minute, until ${hour(at(14, 5))}. Never more than 24.2 a day.`);
     expect(nextMinutes(fresh)).toBe("0.5 a minute for the first 20 minutes of a day, then 0.01. Never more than 24.2 a day.");
     expect(nextMinutes({ ...fresh, free: true })).toBe("It runs on your own Mac: 0 a minute.");
+    expect(howLongSo(begun(13))).toBe("For 13 more minutes, then 0.01.");
+    expect(howLongSo(begun(0))).toBe(`Until ${hour(at(14, 5))}. Then 20 minutes at 0.5.`);
+    expect(howLongSo({ ...fresh, free: true })).toBe("It runs on your own Mac, so its minutes cost nothing.");
   });
 });
 

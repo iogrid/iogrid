@@ -59,14 +59,17 @@ func adb(args []string) error {
 			return errors.New("Failure [DELETE_FAILED_DEVICE_POLICY_MANAGER]")
 		}
 		apps := slices.DeleteFunc(strings.Fields(asks("apps")), func(one string) bool { return one == args[1] })
-		var list string
-		for line := range strings.Lines(asks("icon list")) {
-			if !strings.HasPrefix(line, args[1]+"/") {
-				list += line
+		for grid := range lists {
+			is, _ := iconsOf(grid)
+			var list string
+			for line := range strings.Lines(asks(is)) {
+				if !strings.HasPrefix(line, args[1]+"/") {
+					list += line
+				}
 			}
-		}
-		if err := say("icon list", list); err != nil {
-			return err
+			if err := say(is, list); err != nil {
+				return err
+			}
 		}
 		// With all that it had, in its own folder and in the one that it has on the shared storage.
 		gone := os.RemoveAll(at(os.Getenv(folderName), "files of "+args[1]))
@@ -188,8 +191,16 @@ func homeOf() string {
 	return theirs[0].name + "/" + theirs[0].home
 }
 
-// itsActivities is Android's list of what is open, as grep leaves it.
-func itsActivities() {
+// launcherEnds: one that would never have drawn does so when it has begun anew, but not one that has "always" as its "undrawn".
+func launcherEnds(app string) error {
+	if app == theirs[0].name && asks("undrawn") == "once" {
+		return say("undrawn", "")
+	}
+	return nil
+}
+
+// itsActivities is Android's list of what is open, as grep leaves it. pictures: also whether each has been drawn.
+func itsActivities(pictures bool) {
 	home, app, screen := "STOPPED", "RESUMED", "org.iogrid.phone/.Home"
 	if strings.HasPrefix(asks("front"), theirs[0].name) {
 		screen = theirs[0].name + "/.Launcher"
@@ -201,13 +212,20 @@ func itsActivities() {
 		}
 	}
 	const one = "    * Hist  #0: ActivityRecord{4c077b8 u0 %s t11}\n      state=%s delayedResume=false finishing=false\n"
+	const drawn = "        mVisibleRequested=true mVisible=true mClientVisible=true reportedDrawn=%t reportedVisible=true\n"
+	put := func(name, state string, is bool) {
+		fmt.Printf(one, name, state)
+		if pictures {
+			fmt.Printf(drawn, is)
+		}
+	}
 	if front := asks("front"); strings.HasPrefix(front, "com.android.settings") {
-		fmt.Printf(one, front, "RESUMED")
+		put(front, "RESUMED", true)
 		return
 	}
-	fmt.Printf(one, screen, home)
+	put(screen, home, asks("undrawn") == "")
 	if runs := asks("runs"); runs != "" {
-		fmt.Printf(one, runs+"/.Main", app)
+		put(runs+"/.Main", app, true)
 	}
 }
 
@@ -229,6 +247,10 @@ func shell(script string, root bool) error {
 			os.Exit(134)
 		}
 		return itsIcons(script)
+	}
+	if root && strings.Contains(script, "idp_grid_name") {
+		fmt.Println(divided())
+		return errors.Join(begins(divided()), say("grid", divided()))
 	}
 	if root && asks("off") == "" && asks("rest") == "stays" {
 		return nil // Android has taken it, and nothing has changed
@@ -252,7 +274,7 @@ func shell(script string, root bool) error {
 		}
 		switch what := strings.Join(words[:min(3, len(words))], " "); {
 		case strings.HasPrefix(what, "am force-stop"):
-			err = say("runs", "")
+			err = errors.Join(say("runs", ""), launcherEnds(last))
 		case line == "am start -n 'com.android.settings/.Settings$FactoryResetActivity'":
 			err = say("page of the lock", "erase")
 		case line == "am start -n com.android.settings/.password.ChooseLockGeneric":
@@ -336,7 +358,7 @@ func shell(script string, root bool) error {
 				asks("keys of "+words[2]), state)
 		case what == "dumpsys activity activities":
 			if asks("activities") != "no" {
-				itsActivities()
+				itsActivities(strings.Contains(line, "reportedDrawn="))
 			}
 		case what == "dumpsys statusbar":
 			fmt.Printf("  mDisplayId=0\n    mDisabled1=0x%s\n    mDisabled2=0x0\n", asks("bar"))
@@ -395,23 +417,128 @@ func shell(script string, root bool) error {
 	return nil
 }
 
-// What the launcher has by itself, as measured: three in the row that stays, and one on the first page.
-const ownIcons = `-101|0|0|0|1|1|#Intent;component=com.android.contacts/.activities.PeopleActivity;end
+// What the launcher has by itself since the phone has a look of its own: the four in the row that stays.
+const ownIcons = `-101|0|0|0|1|1|#Intent;component=org.chromium.webview_shell/.WebViewBrowserActivity;end
+-101|1|1|0|1|1|#Intent;component=com.android.gallery3d/.app.GalleryActivity;end
+-101|2|2|0|1|1|#Intent;component=com.android.documentsui/.LauncherActivity;end
+-101|3|3|0|1|1|#Intent;component=com.android.settings/.Settings;end
+`
+
+// On a tablet they stand in the middle of six places.
+const ofTablet = `-101|1|1|0|1|1|#Intent;component=org.chromium.webview_shell/.WebViewBrowserActivity;end
+-101|2|2|0|1|1|#Intent;component=com.android.gallery3d/.app.GalleryActivity;end
+-101|3|3|0|1|1|#Intent;component=com.android.documentsui/.LauncherActivity;end
+-101|4|4|0|1|1|#Intent;component=com.android.settings/.Settings;end
+`
+
+// OldIcons is what it had before that, as measured: three in that row, and one on the first page. It is for "own icons".
+const OldIcons = `-101|0|0|0|1|1|#Intent;component=com.android.contacts/.activities.PeopleActivity;end
 -101|2|2|0|1|1|#Intent;component=org.chromium.webview_shell/.WebViewBrowserActivity;end
 -101|3|3|0|1|1|#Intent;component=com.android.camera2/com.android.camera.CameraLauncher;end
 -100|0|1|3|1|1|#Intent;component=com.android.gallery3d/.app.GalleryActivity;end
 `
 
-var newIcon = regexp.MustCompile(`package=(\S+?);component=(\S+?);end'\\'',-100,(\d+),(\d+),(\d+),1,1,0 from favorites;`)
+// The orders that the launcher's list knows here. A longer one with the same words would do something else on a phone, so all of it is asked for.
+var (
+	adds    = regexp.MustCompile(`^insert into favorites \(_id,title,intent,container,screen,cellX,cellY,spanX,spanY,itemType\) select coalesce\(max\(_id\),0\)\+1,'','(#Intent;\S*;component=(\S+?);end)',(-\d+),(\d+),(\d+),(\d+),1,1,0 from favorites$`)
+	deletes = regexp.MustCompile(`^delete from favorites where (?:container=(-\d+))?(?: and screen=(\d+) and cellX=(\d+) and cellY=(\d+) and )?(?:intent like '%(\S+)%')?$`)
+	changes = regexp.MustCompile(`^update favorites set title='',intent='(\S+)' where _id=\(select min\(_id\) from favorites where intent like '%(\S+)%'\)$`)
+)
 
-// itsIcons is the launcher's list. Those of the apps stand in "icon list", each as "component page x y".
+// orders cuts a script for sqlite3 into its orders. A semicolon between quotes ends none.
+func orders(script string) (all []string) {
+	quoted, from := false, 0
+	for i, is := range script {
+		switch {
+		case is == '\'':
+			quoted = !quoted
+		case is == ';' && !quoted:
+			all, from = append(all, script[from:i]), i+1
+		}
+	}
+	return all
+}
+
+// itsTexts is what the glass has for a trial: the icons of its apps on the home screen, the field of the second app, and a title for each other one.
+func itsTexts(written string) string {
+	var keys string
+	var cursor bool
+	front, all := asks("front"), []string{`{"p":-1,"c":"android.widget.FrameLayout","i":"","b":[0,0,720,1280]}`}
+	switch {
+	case strings.HasPrefix(front, theirs[0].name+"/"):
+		for i, name := range []string{"Keeper", "Probe"} {
+			all = append(all, fmt.Sprintf(`{"p":0,"c":"android.widget.TextView","i":"p","b":[%d,300,%d,460],"t":%q}`, 80+200*i, 240+200*i, name))
+		}
+	case strings.HasPrefix(front, probe+"/"):
+		is := "pe"
+		if cursor = asks("cursor") != ""; cursor {
+			is += "f"
+			keys = `{"k":true,"at":[[0,700,720,1184]]},`
+		}
+		all = append(all, fmt.Sprintf(`{"p":0,"c":"android.widget.EditText","i":%q,"b":[0,50,720,210],"h":"Write here","t":%q}`, is, written))
+	default:
+		all = append(all, `{"p":0,"c":"android.widget.TextView","i":"","b":[0,50,720,210],"t":"A title"}`)
+	}
+	return fmt.Sprintf(`{"w":720,"h":1280,"cursor":%t,"windows":[%s{"at":[[0,0,720,1280]],"all":[%s]}]}`, cursor, keys, strings.Join(all, ","))
+}
+
+// divided is how the launcher divides its pages: a phone as it began, which a test can say in "grid", and a tablet in its own way. The word of a
+// tablet is not for a phone, and then it takes what fits the glass best, as the real one did on a Mac.
+func divided() string {
+	width, height, density := form()
+	switch was := asks("grid"); {
+	case min(width, height)*160/density >= 600:
+		return "6_by_5"
+	case was != "" && was != "6_by_5":
+		return was
+	case was != "" && min(width, height)*160/density > 400:
+		return "5_by_5"
+	}
+	return "4_by_4"
+}
+
+// lists are the names of the files. Each division has its own.
+var lists = map[string]string{"4_by_4": "launcher_4_by_4.db", "5_by_5": "launcher.db", "6_by_5": "launcher_6_by_5.db"}
+
+// iconsOf is what a test calls the two parts of a list.
+func iconsOf(grid string) (ofApps, ofAndroid string) {
+	if grid == "4_by_4" {
+		return "icon list", "own icons"
+	}
+	return "icon list of " + grid, "own icons of " + grid
+}
+
+// begins is the launcher that hears late that the phone is unlocked. When its last list was another one it empties this one, and says it nowhere but
+// in Android's log.
+func begins(grid string) error {
+	if last := asks("last list"); last != "" && last != lists[grid] {
+		list, itsOwn := iconsOf(grid)
+		if err := errors.Join(note("the launcher: resetting launcher database"), say(list, ""), say(itsOwn, "")); err != nil {
+			return err
+		}
+	}
+	return say("last list", lists[grid])
+}
+
+// itsIcons is the launcher's list. Those of the apps stand in "icon list", each as "component page x y", and those of Android in "own icons".
 func itsIcons(script string) error {
-	if asks("icon list") == "broken" {
+	grid := divided()
+	list, itsOwn := iconsOf(grid)
+	file := "/databases/" + lists[grid]
+	if !strings.Contains(script, file+" ") {
+		return errors.New("exit 1")
+	}
+	if asks(list) == "broken" {
 		return errors.New("Error: file is not a database")
 	}
+	first := ownIcons
+	if grid == "6_by_5" {
+		first = ofTablet
+	}
+	own := cmp.Or(asks(itsOwn), first)
 	if strings.Contains(script, "select container") {
-		fmt.Print(ownIcons)
-		for line := range strings.Lines(asks("icon list")) {
+		fmt.Print(strings.TrimPrefix(own, "\n")) // one that is only this has none
+		for line := range strings.Lines(asks(list)) {
 			words := strings.Fields(line)
 			fmt.Printf("-100|%s|%s|%s|1|1|#Intent;package=its;component=%s;end\n", words[1], words[2], words[3], words[0])
 		}
@@ -420,11 +547,39 @@ func itsIcons(script string) error {
 	if !strings.HasSuffix(script, " && am force-stop com.android.launcher3") {
 		return errors.New("the launcher does not see it")
 	}
-	list := asks("icon list")
-	for _, one := range newIcon.FindAllStringSubmatch(script, -1) {
-		list += fmt.Sprintf("%s %s %s %s\n", one[2], one[3], one[4], one[5])
+	_, script, _ = strings.Cut(strings.ReplaceAll(script, `'\''`, `'`), file+" '")
+	all, ofOwner := orders(script), asks(list)
+	if len(all) < 3 || all[0] != "begin immediate" || all[len(all)-1] != "commit" {
+		return fmt.Errorf("not in one piece: %q", all)
 	}
-	return say("icon list", list)
+	for _, order := range all[1 : len(all)-1] {
+		if is := adds.FindStringSubmatch(order); is != nil && is[3] == "-100" {
+			ofOwner += fmt.Sprintf("%s %s %s %s\n", is[2], is[4], is[5], is[6])
+		} else if is != nil {
+			own += fmt.Sprintf("%s|%s|%s|%s|1|1|%s\n", is[3], is[4], is[5], is[6], is[1])
+		} else if is := deletes.FindStringSubmatch(order); is != nil {
+			place := is[1]
+			if is[2] != "" {
+				place = strings.Join(is[1:5], "|") + "|"
+			}
+			var left string
+			for line := range strings.Lines(own) {
+				if !strings.HasPrefix(line, place) || !strings.Contains(line, is[5]) {
+					left += line
+				}
+			}
+			own = left
+		} else if is := changes.FindStringSubmatch(order); is != nil {
+			lines := slices.Collect(strings.Lines(own))
+			if i := slices.IndexFunc(lines, func(line string) bool { return strings.Contains(line, is[2]) }); i >= 0 {
+				lines[i] = lines[i][:strings.LastIndex(lines[i], "|")+1] + is[1] + "\n"
+			}
+			own = strings.Join(lines, "")
+		} else {
+			return fmt.Errorf("Error: near %q: syntax error", order)
+		}
+	}
+	return errors.Join(say(list, ofOwner), say(itsOwn, own), launcherEnds(theirs[0].name))
 }
 
 // When the home app is off the interface of the real one ends too, a moment later, and is back after another one.
@@ -479,7 +634,7 @@ func start(activity string) error {
 		return errors.New("exit 1")
 	}
 	fmt.Printf("Starting: Intent { cmp=%s }\nStatus: ok\nLaunchState: COLD\nComplete\n", activity)
-	if err := say("page of a choice", ""); err != nil {
+	if err := errors.Join(say("page of a choice", ""), say("cursor", "")); err != nil {
 		return err
 	}
 	if asks("start") == "crashes" {
@@ -582,6 +737,15 @@ const (
 	room          = 64 // bytes behind each row
 )
 
+// form is that of the phone that runs, or of the usual one.
+func form() (width, height, density int) {
+	var fps int
+	if n, _ := fmt.Sscanf(asks("container"), "%dx%dx%dx%d", &width, &height, &density, &fps); n != 4 {
+		return Width, Height, 320
+	}
+	return width, height, density
+}
+
 type glass struct {
 	wide    bool
 	front   string
@@ -590,9 +754,9 @@ type glass struct {
 }
 
 func (g glass) paint() (width, height, stride int, pixels []byte) {
-	width, height = Width, Height
+	width, height, _ = form()
 	if g.wide {
-		width, height = Height, Width
+		width, height = height, width
 	}
 	stride = 4*width + room
 	pixels = make([]byte, stride*height)
@@ -636,6 +800,7 @@ func eye() error {
 	}
 	var mu sync.Mutex
 	now, room, app, written := glass{}, true, "", ""
+	all := false // of the field is selected
 	ended := make(chan struct{})
 	go func() {
 		defer close(ended)
@@ -676,6 +841,9 @@ func eye() error {
 				if app == probe {
 					_ = probeSays("%s %d %v %v", words[1], finger, x, y)
 				}
+				if words[1] == "up" && strings.HasPrefix(asks("front"), probe+"/") && y*1280 > 50 && y*1280 < 210 {
+					_ = say("cursor", "in its field")
+				}
 				if words[1] == "down" && (app == keeper || strings.HasPrefix(asks("front"), keeper+"/")) {
 					name := "files of " + keeper + "/files/touches"
 					n, _ := strconv.Atoi(asks(name))
@@ -705,11 +873,26 @@ func eye() error {
 					}
 					_ = errors.Join(probeSays("key %s", words[1]), probeSays("text %s", written))
 				}
+				if words[1] == "67" && all {
+					_ = say("typed", "")
+				}
+				all = strings.Join(words[1:], " ") == "29 4096" // Ctrl and A
 				if words[1] == "3" {
 					_ = start(theirs[0].name + "/" + theirs[0].home)
 				}
 				if words[1] == "4" && asks("deep") == "" {
 					_ = say("front", homeOf())
+				}
+			case "texts":
+				is := asks("texts")
+				switch is {
+				case "":
+					is = itsTexts(asks("typed"))
+				case "nothing": // an answer, and it is empty
+					is = ""
+				}
+				if is != "never" {
+					fmt.Printf("texts %s %s\n", words[1], is)
 				}
 			case "text":
 				now.number++

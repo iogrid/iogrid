@@ -17,7 +17,9 @@ import (
 // WHOLE=1: the phone of its owner, which begins at its home screen with several apps. With SHORT=pauses only what pauses.go has. With SHORT=1 only the page of Android's settings that would
 // erase all data, in the phones that were brought along and in a new one, each opened twice. With SHORT=rights only what the owner of an Android
 // phone chooses on it (choices.go), and with SHORT=settings only the settings of an app that nobody opens on an iPhone (iphone_settings.go).
-// With SHORT=bare it has no app at first (bare.go), and with SHORT=early an Android is paused while its apps come (early.go). With WEB=1 only the
+// With SHORT=bare it has no app at first (bare.go), with SHORT=early an Android is paused while its apps come (early.go), and
+// with SHORT=look there are pictures of how one looks (look.go).
+// With SHORT=agent a program uses it with our tool (agent.go). With WEB=1 only the
 // browser of a new phone (page.go).
 
 // ofOwner is what the two kinds of a whole phone have each in their own way.
@@ -205,7 +207,7 @@ func (t *trial) runWhole(o ofOwner) error {
 	if os.Getenv("SHORT") == "bare" {
 		return t.bare(o, &owned{opens: opens, finds: finds, first: keeper, second: second})
 	}
-	if os.Getenv("WEB") != "" {
+	if os.Getenv("WEB") != "" && os.Getenv("SHORT") != "agent" {
 		fmt.Println("--- the browser of a new phone")
 		v, err := opens(keeper, second)
 		if err != nil {
@@ -223,8 +225,20 @@ func (t *trial) runWhole(o ofOwner) error {
 	if g, ok := o.(interface{ choices(*owned) error }); ok && os.Getenv("SHORT") == "rights" {
 		return g.choices(&owned{opens: opens, finds: finds, first: keeper, second: second})
 	}
+	if os.Getenv("SHORT") == "agent" {
+		return t.agent(o, &owned{opens: opens, finds: finds, first: keeper, second: second})
+	}
+	if g, ok := o.(interface{ sizes(*owned) error }); ok && os.Getenv("SHORT") == "sizes" {
+		return g.sizes(&owned{opens: opens, finds: finds, first: keeper, second: second})
+	}
+	if g, ok := o.(interface{ byTurns(*owned) error }); ok && os.Getenv("SHORT") == "turns" {
+		return g.byTurns(&owned{opens: opens, finds: finds, first: keeper, second: second})
+	}
 	if g, ok := o.(interface{ early(*owned) error }); ok && os.Getenv("SHORT") == "early" {
 		return g.early(&owned{opens: opens, finds: finds, first: keeper, second: second})
+	}
+	if g, ok := o.(interface{ looked(*owned) error }); ok && os.Getenv("SHORT") == "look" {
+		return g.looked(&owned{opens: opens, finds: finds, first: keeper, second: second})
 	}
 	if p, ok := o.(interface{ settings(*owned) error }); ok && os.Getenv("SHORT") == "settings" {
 		return p.settings(&owned{opens: opens, finds: finds, first: keeper, second: second})
@@ -330,7 +344,7 @@ func (t *trial) runWhole(o ofOwner) error {
 	if touches = v.touches(); touches == "none" {
 		touches = found(v.says())["touches"]
 	}
-	if slices.Contains(o.buttons(), "back") { // Android with buttons has no such finger
+	if slices.Contains(o.buttons(), "back") { // the made-up Android has no such finger; look.go tries it on a real one
 		v.goesHome(o)
 	} else {
 		t.verdict(home, "the finger from below leads to the home screen")

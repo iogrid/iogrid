@@ -6,6 +6,7 @@ members = [
     "crates/routing",
     "crates/line",
     "crates/home-vpn",
+    "crates/workload-ai",
     "crates/workload-ios",
     "crates/workload-program",
     "crates/anti-abuse",
@@ -17,7 +18,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.1.9"
+version = "0.1.10"
 edition = "2021"
 rust-version = "1.95"
 license = "Apache-2.0"
@@ -116,6 +117,7 @@ iogrid-transport = { path = "crates/transport" }
 iogrid-routing = { path = "crates/routing" }
 iogrid-line = { path = "crates/line" }
 iogrid-home-vpn = { path = "crates/home-vpn" }
+iogrid-workload-ai = { path = "crates/workload-ai" }
 iogrid-workload-ios = { path = "crates/workload-ios" }
 iogrid-workload-program = { path = "crates/workload-program" }
 iogrid-anti-abuse = { path = "crates/anti-abuse" }

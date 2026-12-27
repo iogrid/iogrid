@@ -55,12 +55,14 @@ func BodySize(larger map[string]int64) func(http.Handler) http.Handler {
 				refuse(w, http.StatusUnsupportedMediaType, "compressed_body", "a compressed body is not taken here")
 				return
 			case r.ContentLength > limit:
+				ReadOn(w, r, 2*limit)
 				refuse(w, http.StatusRequestEntityTooLarge, "too_large", tooLargeError(limit).Error())
 				return
 			case r.ContentLength >= 0: // the server hands on no more than that
 			case limit <= JSONSize:
 				b, _ := io.ReadAll(io.LimitReader(r.Body, limit+1))
 				if int64(len(b)) > limit {
+					ReadOn(w, r, 2*limit)
 					refuse(w, http.StatusRequestEntityTooLarge, "too_large", tooLargeError(limit).Error())
 					return
 				}

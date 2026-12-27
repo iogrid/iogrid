@@ -104,6 +104,11 @@ func TestPrograms_AnOrderThatLeavesSomethingOpenIsRefused(t *testing.T) {
 	if _, err := orderProgram(t, "run", good()); err != nil {
 		t.Fatal(err)
 	}
+	ours := good()
+	ours.Image = store.OwnAI + "whisper-small.en"
+	if _, err := orderProgram(t, "run", ours); err != nil {
+		t.Errorf("a model of ours: %v", err)
+	}
 	if _, err := orderProgram(t, "", good()); connect.CodeOf(err) != connect.CodeInvalidArgument {
 		t.Errorf("without its run: %v", err)
 	}
@@ -111,6 +116,8 @@ func TestPrograms_AnOrderThatLeavesSomethingOpenIsRefused(t *testing.T) {
 		"no program":           func(p *workloadsv1.ProgramRequest) { p.ProgramId = "" },
 		"a copy too many":      func(p *workloadsv1.ProgramRequest) { p.Copy = 2 },
 		"an image with a tag":  func(p *workloadsv1.ProgramRequest) { p.Image = "docker.io/library/busybox:1" },
+		"no model":             func(p *workloadsv1.ProgramRequest) { p.Image = store.OwnAI },
+		"a path for a model":   func(p *workloadsv1.ProgramRequest) { p.Image = store.OwnAI + "../x" },
 		"no processor":         func(p *workloadsv1.ProgramRequest) { p.Processor = 0 },
 		"no memory":            func(p *workloadsv1.ProgramRequest) { p.MemoryMib = 0 },
 		"no end and no stay":   func(p *workloadsv1.ProgramRequest) { p.Runs = nil },

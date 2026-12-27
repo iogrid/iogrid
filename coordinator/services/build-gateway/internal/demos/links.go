@@ -27,11 +27,13 @@ type Link struct {
 	// URL is there once, in the answer that makes the link: only a hash of it is stored.
 	URL string `json:"url,omitempty"`
 	// Note is there once too: what its maker has to know before he gives the link away.
-	Note      string    `json:"note,omitempty"`
-	BuildID   string    `json:"build_id"`
-	Artifact  string    `json:"artifact"`
-	App       string    `json:"app"`
-	Platform  string    `json:"platform"`
+	Note     string `json:"note,omitempty"`
+	BuildID  string `json:"build_id"`
+	Artifact string `json:"artifact"`
+	App      string `json:"app"`
+	Platform string `json:"platform"`
+	// Size is that of its phones, where there is a choice.
+	Size      Size      `json:"size,omitempty"`
 	CreatedAt time.Time `json:"created_at"`
 	// The next four are there only if its maker has set such a limit, see OwnLimits.
 	ExpiresAt   *time.Time `json:"expires_at,omitempty"`
@@ -109,8 +111,8 @@ const linkNote = "The phone says that it is at a made-up place. But every server
 const linkNoteAndroid = "Every server that the app calls sees the address of the line at which the phone's machine stands, and so its region. So does a visitor whose browser is connected straight to that machine."
 
 // CreateLink makes a link to the app that a build returned. artifact names the result;
-// it may be empty if there is only one app among them that the phone can show.
-func (s *Service) CreateLink(ctx context.Context, maker auth.Identity, buildID, artifact string, own OwnLimits) (*Link, error) {
+// it may be empty if there is only one app among them that the phone can show. An empty size is the usual one.
+func (s *Service) CreateLink(ctx context.Context, maker auth.Identity, buildID, artifact string, size Size, own OwnLimits) (*Link, error) {
 	workspaceID := maker.WorkspaceID
 	if !s.on {
 		return nil, ErrOff
@@ -122,8 +124,11 @@ func (s *Service) CreateLink(ctx context.Context, maker auth.Identity, buildID, 
 	if err != nil {
 		return nil, err
 	}
+	if size, err = SizeOf(b.Platform, size); err != nil {
+		return nil, err
+	}
 	reference, hash := newKey()
-	l := &Link{ID: newID(), URL: s.page + "#" + reference, Note: linkNote, BuildID: b.ID, Artifact: found.Name, App: app.name, Platform: b.Platform}
+	l := &Link{ID: newID(), URL: s.page + "#" + reference, Note: linkNote, BuildID: b.ID, Artifact: found.Name, App: app.name, Platform: b.Platform, Size: size}
 	expires, starts, idle, minutes := own.stored()
 	l.IdleSeconds, l.MaxMinutes = idle, minutes
 	if b.Platform == builds.PlatformAndroid {
@@ -134,9 +139,9 @@ func (s *Service) CreateLink(ctx context.Context, maker auth.Identity, buildID, 
 			return err
 		}
 		return tx.QueryRow(ctx, `
-INSERT INTO build_gateway_demo_links (id, reference_sha256, build_id, workspace_id, made_by, artifact, app, platform, expires_at, starts_left, idle_seconds, made_with, max_minutes)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) RETURNING created_at, expires_at`,
-			l.ID, hash, b.ID, workspaceID, maker.UserID, l.Artifact, l.App, l.Platform, expires, starts, l.IdleSeconds, maker.KeyName, l.MaxMinutes).Scan(&l.CreatedAt, &expires)
+INSERT INTO build_gateway_demo_links (id, reference_sha256, build_id, workspace_id, made_by, artifact, app, platform, expires_at, starts_left, idle_seconds, made_with, max_minutes, size)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) RETURNING created_at, expires_at`,
+			l.ID, hash, b.ID, workspaceID, maker.UserID, l.Artifact, l.App, l.Platform, expires, starts, l.IdleSeconds, maker.KeyName, l.MaxMinutes, l.Size).Scan(&l.CreatedAt, &expires)
 	})
 	if err != nil {
 		return nil, err
@@ -253,13 +258,14 @@ SELECT `+linkColumns+` FROM build_gateway_demo_links WHERE build_id = $1 AND wor
 	return links, err
 }
 
-const linkColumns = `id, build_id, artifact, app, platform, created_at, expires_at, starts_left, idle_seconds, max_minutes, ended_at, ended_why`
+const linkColumns = `id, build_id, artifact, app, platform, size, created_at, expires_at, starts_left, idle_seconds, max_minutes, ended_at, ended_why`
 
 func scanLink(row pgx.CollectableRow) (l Link, err error) {
 	var expires time.Time
 	var starts int
-	err = row.Scan(&l.ID, &l.BuildID, &l.Artifact, &l.App, &l.Platform, &l.CreatedAt, &expires, &starts, &l.IdleSeconds, &l.MaxMinutes, &l.EndedAt, &l.EndedWhy)
+	err = row.Scan(&l.ID, &l.BuildID, &l.Artifact, &l.App, &l.Platform, &l.Size, &l.CreatedAt, &expires, &starts, &l.IdleSeconds, &l.MaxMinutes, &l.EndedAt, &l.EndedWhy)
 	l.setLimits(expires, starts)
+	l.Size = l.Size.On(l.Platform)
 	return l, err
 }
 
@@ -311,12 +317,13 @@ type Phone struct {
 	PictureAt *time.Time `json:"picture_at,omitempty"`
 }
 
-// Phones returns the demos of a workspace that have not ended, the newest first.
+// Phones returns the demos of the links of a workspace that have not ended, the newest first. The phones of "My phones" are not among them:
+// this is what a key hears, and one of them may be a person's (ADR 0013).
 func (s *Service) Phones(ctx context.Context, workspaceID string) ([]Phone, error) {
 	rows, err := s.pool.Query(ctx, `
-SELECT d.id, CASE WHEN l.owned THEN '' ELSE l.id END, l.build_id, l.app, l.platform, d.status, d.created_at, d.picture_at
+SELECT d.id, l.id, l.build_id, l.app, l.platform, d.status, d.created_at, d.picture_at
   FROM build_gateway_demos d JOIN build_gateway_demo_links l ON l.id = d.link_id
- WHERE d.workspace_id = $1 AND d.status <> 'ended' ORDER BY d.created_at DESC LIMIT 100`, workspaceID)
+ WHERE d.workspace_id = $1 AND d.status <> 'ended' AND NOT l.owned ORDER BY d.created_at DESC LIMIT 100`, workspaceID)
 	if err != nil {
 		return nil, err
 	}
@@ -327,12 +334,13 @@ SELECT d.id, CASE WHEN l.owned THEN '' ELSE l.id END, l.build_id, l.app, l.platf
 	return phones, err
 }
 
-// EndPhone ends one demo of a workspace, and leaves its link alone. Ending it again changes
+// EndPhone ends one demo of a link of a workspace, and leaves its link alone. Ending it again changes
 // nothing. It also works while demos are switched off, and for one whose visitor has gone.
 func (s *Service) EndPhone(ctx context.Context, workspaceID, id string) error {
 	var own bool
 	if err := s.pool.QueryRow(ctx, `
-SELECT EXISTS (SELECT FROM build_gateway_demos WHERE id = $1 AND workspace_id = $2)`, id, workspaceID).Scan(&own); err != nil {
+SELECT EXISTS (SELECT FROM build_gateway_demos d JOIN build_gateway_demo_links l ON l.id = d.link_id
+                WHERE d.id = $1 AND d.workspace_id = $2 AND NOT l.owned)`, id, workspaceID).Scan(&own); err != nil {
 		return err
 	}
 	if !own {
@@ -485,6 +493,7 @@ func simulatorApp(f io.ReadSeeker, size int64) (theApp, error) {
 const (
 	phoneProcessor = "arm64-v8a"
 	phoneSDK       = 34
+	phonePlain     = 30 // from this targetSdk on it wants the table of the resources as it is, not packed
 )
 
 // androidApp returns the name of the app in the APK, or a Refusal if the phone cannot show it.
@@ -502,6 +511,12 @@ func androidApp(f io.ReadSeeker, size int64) (theApp, error) {
 		return theApp{}, ErrWrongProcessor
 	case a.MinSDK > phoneSDK:
 		return theApp{}, ErrNeedsNewer
+	case a.NoCode:
+		return theApp{}, errNoCode
+	case !a.ResourcesPlain && a.TargetSDK >= phonePlain && a.Unsigned() == "": // else the phone packs it anew
+		return theApp{}, errPacked
+	case !a.Opens:
+		return theApp{}, errNoIcon
 	}
 	return theApp{name: shown(a.Name), id: a.Package}, nil
 }

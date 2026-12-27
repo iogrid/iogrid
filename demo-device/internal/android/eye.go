@@ -38,6 +38,9 @@ type Eye struct {
 
 	mu sync.Mutex
 	in io.WriteCloser
+
+	asked  int // for the texts (texts.go): the number of the last question
+	answer chan<- string
 }
 
 var eyeTime = 30 * time.Second // until it sees; another one in tests
@@ -93,6 +96,7 @@ func (p *Phone) Look(ctx context.Context, seen Seen) (*Eye, error) {
 func (e *Eye) listen(out io.Reader, pixels []byte, seen Seen, ready func(), log func(string, ...any)) error {
 	faults := 0
 	lines := bufio.NewScanner(out)
+	lines.Buffer(nil, 8<<20) // the texts of a long page are one line
 	for lines.Scan() {
 		what, rest, _ := strings.Cut(lines.Text(), " ")
 		switch what {
@@ -109,6 +113,8 @@ func (e *Eye) listen(out io.Reader, pixels []byte, seen Seen, ready func(), log 
 			seen.Front(rest)
 		case "alive":
 			seen.Alive(rest == "1")
+		case "texts":
+			e.answers(rest)
 		case "fault":
 			if faults++; faults <= 20 {
 				log("our program in the phone: %s", command.Tail(rest, 300))
@@ -155,6 +161,13 @@ func (e *Eye) Touch(phase string, finger int, x, y float64) {
 
 // Key presses a key of Android.
 func (e *Eye) Key(code int) { e.tell("key %d", code) }
+
+// Clear empties the field that has the cursor, as somebody does it with a keyboard: all of it is selected, and goes. Where no field has the
+// cursor an app may take these two keys for something else.
+func (e *Eye) Clear() {
+	e.tell("key %d %d", 29, 0x1000) // the letter A with Ctrl held
+	e.Key(Delete)
+}
 
 // Text types a text without ends of lines.
 func (e *Eye) Text(text string) { e.tell("text %x", text) }

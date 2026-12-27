@@ -10,6 +10,8 @@ export const FULL = 50;
 const kindOf = (l: BalanceLine) => (l.kind === "earned" || l.kind === "storage" ? l.kind : "usual");
 const utcDay = (iso: string) => iso.slice(0, 10);
 const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+/** "a", "a and b", "a, b and c". */
+const together = (all: string[], and = " and ") => (all.length > 1 ? `${all.slice(0, -1).join(", ")}${and}${all.at(-1)}` : (all[0] ?? ""));
 
 /**
  * Below this line the list may have gaps: older lines of a kind exist that it does not hold.
@@ -62,8 +64,10 @@ export function title(l: BalanceLine, names: Pick<Names, "mac"> = {}): [string, 
     case "takeback":
       return ["Money back", "You got this payment back."];
     case "refund":
-      return [l.phone ? "A phone" : "An app", "Given back to you."];
+      return [l.ai ? "AI models" : l.program ? "A program" : l.phone ? "A phone" : "An app", "Given back to you."];
     case "close":
+      if (l.ai) return ["AI models", "What they answered."];
+      if (l.program) return ["A program", `Ran for ${minutes}.`];
       return l.phone ? ["A phone", `Open for ${minutes}.`] : ["An app", `Built for ${minutes}.`];
     case "storage":
       return ["A phone", `Kept for a day${l.gb ? `, ${l.gb} GB` : ""}.`];
@@ -72,13 +76,21 @@ export function title(l: BalanceLine, names: Pick<Names, "mac"> = {}): [string, 
     case "send_back":
       return ["Came back", ["It did not arrive.", l.reason ? `${capital(l.reason)}.` : "", wallet].filter(Boolean).join(" ")];
     case "earned": {
-      const what = [l.builds ? many(l.builds, "app") : "", l.phones ? many(l.phones, "phone") : ""].filter(Boolean);
-      return [names.mac ?? "Your Mac", what.length ? `Worked for ${what.join(" and ")}.` : undefined];
+      const what = [
+        l.builds ? many(l.builds, "app") : "",
+        l.phones ? many(l.phones, "phone") : "",
+        l.programs ? many(l.programs, "program") : "",
+        l.ai ? "AI models" : "",
+      ].filter(Boolean);
+      return [names.mac ?? (l.programs || l.ai ? "Your computer" : "Your Mac"), what.length ? `Worked for ${together(what)}.` : undefined];
     }
     default:
       return ["Changed"];
   }
 }
+
+/** What a Mac earned and what a phone kept is booked by the day, everything else by the minute. */
+export const whenLine = ({ kind, at }: Pick<BalanceLine, "kind" | "at">) => (kind === "earned" || kind === "storage" ? dayOf(at) : whenOf(at));
 
 export interface Line extends LedgerLine {
   /** When it was, to put it into its month. */
@@ -154,7 +166,7 @@ export function history({
       then: then.get(l.id) ?? null,
       title: name,
       more: about,
-      when: l.kind === "earned" || l.kind === "storage" ? dayOf(l.at) : whenOf(l.at),
+      when: whenLine(l),
       ...(l.kind === "topup" && top && paidOnce(top, l.amount)),
       link:
         l.kind === "topup" && top
@@ -191,15 +203,18 @@ export interface Month {
   lines: Line[];
   /** What came and what went in it. Only of a month of which every line is there. */
   sums?: { came: bigint; went: bigint };
-  /** For how long phones were open and apps were built in it, each of them on its own. Known where the sums are. */
-  minutes?: { phones: number; apps: number };
+  /** For how long phones were open, apps were built and programs ran in it, each of them on its own. Known where the sums are. */
+  minutes?: { phones: number; apps: number; programs?: number };
 }
 
 /** "Phones were open for 34 minutes, and apps were built for 12 minutes." */
-export function minutesOf({ minutes: { phones, apps } = { phones: 0, apps: 0 } }: Pick<Month, "minutes">): string {
-  const open = `Phones were open for ${many(phones, "minute")}`;
-  if (!apps) return `${open}.`;
-  return phones ? `${open}, and apps were built for ${many(apps, "minute")}.` : `Apps were built for ${many(apps, "minute")}.`;
+export function minutesOf({ minutes: { phones, apps, programs = 0 } = { phones: 0, apps: 0 } }: Pick<Month, "minutes">): string {
+  const what = [
+    phones || !(apps || programs) ? `phones were open for ${many(phones, "minute")}` : "",
+    apps ? `apps were built for ${many(apps, "minute")}` : "",
+    programs ? `programs ran for ${many(programs, "minute")}` : "",
+  ].filter(Boolean);
+  return `${capital(together(what, ", and "))}.`;
 }
 
 /** The history by months. */
@@ -218,20 +233,21 @@ export function months(lines: Line[], books: BalanceLine[]): Month[] {
     const came = month.lines.reduce((sum, l) => (l.amount > 0n ? sum + l.amount : sum), 0n);
     const went = month.lines.reduce((sum, l) => (l.amount < 0n ? sum - l.amount : sum), 0n);
     const used = books.filter((l) => l.kind === "close" && monthOf(l.at) === month.name);
-    const sum = (phone: boolean) => used.reduce((all, l) => (!!l.phone === phone ? all + (l.minutes ?? 0) : all), 0);
-    const minutes = { phones: sum(true), apps: sum(false) };
-    return { ...month, sums: { came, went }, minutes: minutes.phones || minutes.apps ? minutes : undefined };
+    const sum = (which: (l: BalanceLine) => unknown) => used.reduce((all, l) => (which(l) ? all + (l.minutes ?? 0) : all), 0);
+    const minutes = { phones: sum((l) => l.phone), apps: sum((l) => !l.phone && !l.program && !l.ai), programs: sum((l) => l.program) || undefined };
+    return { ...month, sums: { came, went }, minutes: minutes.phones || minutes.apps || minutes.programs ? minutes : undefined };
   });
 }
 
 /** What runs right now, before it is in the books: so much of it is used so far. */
 export function running(now: CustomerCredit | null, has: bigint, books: bigint): Line[] {
   const runs = now?.runs ?? [];
-  const used = runs.reduce((sum, r) => sum + BigInt(r.amount), 0n);
+  const programs = BigInt(now?.programs_used ?? 0);
+  const used = runs.reduce((sum, r) => sum + BigInt(r.amount), programs);
   // Only when the two answers are of the same moment, what he had after it is known too.
   const fits = books - used === has;
   let then = has;
-  return runs.map((run) => {
+  const lines = runs.map((run) => {
     const amount = -BigInt(run.amount);
     const line: Line = {
       id: `run-${run.build_id}`,
@@ -246,4 +262,18 @@ export function running(now: CustomerCredit | null, has: bigint, books: bigint):
     then -= amount;
     return line;
   });
+  // How much each of them has used stands on its own page. Here they are one line, so that the numbers add up.
+  if (programs > 0n) {
+    lines.push({
+      id: "run-programs",
+      kind: "run",
+      at: new Date().toISOString(),
+      amount: -programs,
+      then: fits ? then : null,
+      title: "Programs and AI models",
+      more: "What they used so far.",
+      when: "Now",
+    });
+  }
+  return lines;
 }

@@ -90,24 +90,6 @@ export function May({ mac, again }: { mac: HomeMac; again: () => void }) {
             );
           })
         )}
-        <Row
-          title="Your internet, for the VPN"
-          more={
-            does.connection ? (
-              <>
-                On, and it brings nothing yet.
-                {hears ? (
-                  <>
-                    {" "}
-                    To stop that, run on it: <code className="break-all">sudo iogridd configure --share-connection no</code>
-                  </>
-                ) : null}
-              </>
-            ) : (
-              "Not open yet. It stays off until you switch it on yourself."
-            )
-          }
-        />
       </Rows>
       {mac.space && mac.state !== "full" ? (
         <p role="status" className="mt-3">

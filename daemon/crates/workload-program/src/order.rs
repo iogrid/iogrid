@@ -124,7 +124,16 @@ pub struct Order {
     pub settings: Hidden<BTreeMap<String, String>>,
 }
 
+/// How the image of an order for one of our own models begins, which a Mac runs without a place for customers'
+/// code (docs/adr/0019); the name of the model follows. No registry has this name.
+pub const OWN_AI: &str = "iogrid.org/ai/";
+
 impl Order {
+    /// The model, if the order is for one of ours.
+    pub fn own_ai(&self) -> Option<&str> {
+        self.image.strip_prefix(OWN_AI)
+    }
+
     /// How long it may run once it is ready; `None`: it stays.
     pub fn ends_after(&self) -> Option<Duration> {
         (self.ends_after_secs > 0).then(|| Duration::from_secs(self.ends_after_secs.into()))
@@ -147,12 +156,15 @@ pub struct Offer {
     pub disk_mib: u32,
     /// The owner has said yes to the use of his line.
     pub internet: bool,
+    /// Our own models that it could begin with now, see [`OWN_AI`]. The numbers above say nothing about them.
+    #[serde(default)]
+    pub ai: Vec<String>,
 }
 
 impl Offer {
     /// The question of the poll. A computer that does not run programs never asks it, so it never gets one.
     pub fn query(&self) -> String {
-        format!(
+        let mut query = format!(
             "protocol=2&platforms=program&processor={}&program_cpus={}&program_memory_mib={}&\
              program_card_memory_mib={}&program_disk_mib={}&program_internet={}",
             self.processor.word(),
@@ -161,7 +173,12 @@ impl Offer {
             self.card_memory_mib,
             self.disk_mib,
             self.internet
-        )
+        );
+        if !self.ai.is_empty() {
+            query += "&ai=";
+            query += &self.ai.join(",");
+        }
+        query
     }
 }
 

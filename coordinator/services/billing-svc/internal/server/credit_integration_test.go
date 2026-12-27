@@ -42,7 +42,7 @@ func TestTheAnswersOfTheLedger(t *testing.T) {
 		t.Fatal(err)
 	}
 	d := &CreditDeps{ServiceToken: "token", Ledger: ledger.New(pool, ledger.Limits{
-		MinutesPerDay: 100, OpenBuilds: 5, BuildsPerHour: 100, WorkspaceOpenBuilds: 5, GrantMax: 100 * ledger.Grid, GrantsPerDay: 100_000 * ledger.Grid, BookedPerDay: 100_000 * ledger.Grid,
+		MinutesPerDay: 100, OpenBuilds: 5, BuildsPerHour: 100, WorkspaceOpenBuilds: 5, OpenPrograms: 5, ProgramsPerHour: 5, GrantMax: 100 * ledger.Grid, GrantsPerDay: 100_000 * ledger.Grid, BookedPerDay: 100_000 * ledger.Grid,
 	})}
 
 	// wide returns n different characters of four bytes: nothing takes more room in an index.
@@ -61,6 +61,7 @@ func TestTheAnswersOfTheLedger(t *testing.T) {
 		return `{"workspace_id":"` + ws + `","api_key":"ci","timeout_secs":` + secs + `}`
 	}
 	renewable := `{"workspace_id":"` + ws + `","api_key":"ci","timeout_secs":600,"renewable":true}`
+	program := func(body, size string) string { return strings.TrimSuffix(body, "}") + `,"program":` + size + `}` }
 	more := func(slice, minutes string) string {
 		return `{"workspace_id":"` + ws + `","slice":` + slice + `,"minutes":` + minutes + `}`
 	}
@@ -144,7 +145,16 @@ func TestTheAnswersOfTheLedger(t *testing.T) {
 		{"take back too much", "POST", "/v1/credit/takebacks", `{"id":"` + mac + `","workspace_id":"` + ws + `","amount":"20000000001","by":"op","reason":"x"}`, 409,
 			map[string]any{"code": "not_possible"}},
 
-		{"a phone", "POST", hold("a"), renewable, 200, map[string]any{"state": "open", "reserved_minutes": 10.0}},
+		{"the prices of programs", "GET", "/v1/credit/accounts/" + ws, "", 200, map[string]any{
+			"program_prices": map[string]any{"ends": "20000000", "stays": "2000000", "card": "30000000"}, "programs_used": "0"}},
+		{"a program", "POST", hold("e"), program(renewable, `{"cpus":3,"memory_mib":2048,"stays":true}`), 200, map[string]any{
+			"kind": "program", "state": "open", "price_per_minute": "6000000", "reserved": "60000000"}},
+		{"a program without a size", "POST", hold("f"), program(renewable, `{"stays":true}`), 400, nil},
+		{"a program that stays for a fixed time", "POST", hold("f"), program(want("60"), `{"cpus":3,"memory_mib":2048,"stays":true}`), 400, nil},
+		{"a program for a platform", "POST", hold("f"), program(strings.TrimSuffix(renewable, "}")+`,"platform":"ios"}`, `{"cpus":3,"memory_mib":2048,"stays":true}`), 400, nil},
+		{"its end", "POST", hold("e") + "/close", `{"workspace_id":"` + ws + `"}`, 200, map[string]any{"state": "closed", "charged": "0"}},
+
+		{"a phone", "POST", hold("a"), renewable, 200, map[string]any{"state": "open", "kind": "build", "reserved_minutes": 10.0}},
 		{"the balance with a phone", "GET", "/v1/credit/accounts/" + ws, "", 200, map[string]any{"reserved": "5000000000"}},
 		{"its next slice", "POST", hold("a") + "/extend", more("1", "20"), 200, map[string]any{"reserved_minutes": 20.0, "reserved": "10000000000", "slice": 1.0}},
 		{"the same slice", "POST", hold("a") + "/extend", more("1", "20"), 200, map[string]any{"reserved_minutes": 20.0, "slice": 1.0}},

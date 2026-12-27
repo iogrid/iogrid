@@ -147,7 +147,7 @@ test.describe("customer dashboard — first-login auto workspace (#232)", () => 
 
     // What he has is there within 5s, and so are the two things that he can do now.
     await expect(page.getByTestId("balance")).toHaveText("0", { timeout: 5_000 });
-    await expect(page.getByRole("link", { name: "Connect a Mac" })).toBeVisible();
+    await expect(page.getByRole("link", { name: "Add a computer" })).toBeVisible();
     await expect(page.getByRole("link", { name: "See what one costs" })).toBeVisible();
   });
 });

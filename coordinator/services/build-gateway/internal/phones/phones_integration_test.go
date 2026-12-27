@@ -473,7 +473,7 @@ func TestPhone_OfAnotherWorkspace(t *testing.T) {
 	refused(t, "open", err, ErrNoPhone)
 	refused(t, "pause", s.Pause(bg, theirs, p.ID), ErrNoPhone)
 	refused(t, "delete", s.Delete(bg, theirs, p.ID), ErrNoPhone)
-	_, err = s.Rename(bg, theirs, p.ID, "Mine now")
+	_, err = s.Change(bg, theirs, p.ID, "Mine now", "")
 	refused(t, "rename", err, ErrNoPhone)
 	if err := s.Delete(bg, ours, p.ID); err != nil {
 		t.Fatal(err)
@@ -513,7 +513,7 @@ func TestDelete_SevenDaysToBringItBack(t *testing.T) {
 	}
 	_, _, err := s.Open(bg, ours, p.ID, Choice{})
 	refused(t, "open a deleted one", err, ErrDeleted)
-	_, err = s.Rename(bg, ours, p.ID, "Another")
+	_, err = s.Change(bg, ours, p.ID, "Another", "")
 	refused(t, "rename a deleted one", err, ErrDeleted)
 	e.sql(`UPDATE build_gateway_phones SET deleted_at = now() - interval '6 days 23 hours'`)
 	e.sweep()
@@ -1006,11 +1006,11 @@ func TestList_Order(t *testing.T) {
 	if got := strings.Join(names, " "); got != "newest oldest deleted" {
 		t.Error(got)
 	}
-	p, err := e.pod().Rename(bg, ours, ids[0], "  Emma's \t phone\u200b ")
+	p, err := e.pod().Change(bg, ours, ids[0], "  Emma's \t phone\u200b ", "")
 	if err != nil || p.Name != "Emma's phone" {
 		t.Errorf("%+v %v", p, err)
 	}
-	_, err = e.pod().Rename(bg, ours, ids[0], "")
+	_, err = e.pod().Change(bg, ours, ids[0], "", "")
 	refused(t, "no name", err, ErrName)
 }
 

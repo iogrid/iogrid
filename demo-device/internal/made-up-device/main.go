@@ -272,6 +272,9 @@ func (d *device) lives(ctx context.Context, address, phoneKey string) (err error
 		if d.whole != nil && d.whole.has == nil {
 			if d.stay != nil {
 				d.whole.begins(d.stay.data.Shows, d.stay.data.Apps)
+				if err := d.stay.Came(ctx, d.whole.refused()); err != nil {
+					return err
+				}
 			} else {
 				d.whole.begins("", nil)
 			}
@@ -389,7 +392,7 @@ func (d *device) phone() wire.Device {
 		phone.Name, phone.Platform = "Made-up Android", wire.Android
 	}
 	if d.whole != nil {
-		phone.Buttons, phone.Browser = []string{"home"}, true
+		phone.Buttons, phone.Browser, phone.Still = []string{"home"}, true, d.can()
 		if d.android {
 			phone.Buttons = []string{"back", "home"}
 		}
@@ -458,7 +461,7 @@ func (d *device) keyboard(ctx context.Context, shown bool) error {
 }
 
 func (d *device) answer(ctx context.Context, m wire.Message) error {
-	if !slices.Contains([]string{"codec", "keyframe", "quality", "zone"}, m.T) { // his page says those by itself
+	if !slices.Contains([]string{"codec", "keyframe", "quality", "zone", "still"}, m.T) { // his page says those by itself, and "still" only looks
 		d.did++
 	}
 	switch m.T {
@@ -479,6 +482,9 @@ func (d *device) answer(ctx context.Context, m wire.Message) error {
 		return errors.Join(d.to(ctx, "tapped"), d.keyboard(ctx, m.Y > 0.7))
 	case "text", "key":
 		if d.whole != nil {
+			if m.Key == "clear" {
+				d.whole.wrote = ""
+			}
 			d.whole.typed(m.Text)
 		}
 		return d.to(ctx, "typed")
@@ -495,6 +501,10 @@ func (d *device) answer(ctx context.Context, m wire.Message) error {
 			to = "start"
 		}
 		return errors.Join(d.to(ctx, to), d.keyboard(ctx, false))
+	case "still":
+		return d.still(ctx, m)
+	case "start":
+		return d.start(ctx, m)
 	case "restart":
 		if d.whole != nil { // it has a home screen for that
 			return d.says(ctx, "running")

@@ -72,6 +72,7 @@ SERVICES=(
 )
 # Programs in the image of another service: they follow its marker.
 declare -A SAME_IMAGE=([program-gateway]=build-gateway)
+FOLLOWERS=("${!SAME_IMAGE[@]}")
 # With markers of their own. Nobody waits for them: they run months later.
 CRONJOBS=(antiabuse-svc-transparency-report)
 
@@ -96,7 +97,7 @@ else
   echo "warn  the cronjobs of ns/${NS} cannot be read"
   unfinished+=(cronjobs)
 fi
-for workload in "${SERVICES[@]/#/deploy/}" "${!SAME_IMAGE[@]/#/deploy/}" "${CRONJOBS[@]/#/cronjob/}"; do
+for workload in "${SERVICES[@]/#/deploy/}" "${FOLLOWERS[@]/#/deploy/}" "${CRONJOBS[@]/#/cronjob/}"; do
   svc="${workload#*/}"
   # Latest gitops-declared digest = the most recent deploy marker for this svc.
   # `|| true`: under `set -euo pipefail` an empty grep (a service with no harbor

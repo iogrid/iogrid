@@ -171,6 +171,7 @@ func startCredit(ctx context.Context, cfg *config.Config, pool *pgxpool.Pool, lo
 	credit.Credits(outside.New(cfg.IdentityURL, cfg.ProvidersURL, serviceToken))
 	operators, owners := mails(cfg, logger)
 	go credit.Watch(ctx, operators, owners, logger)
+	go credit.WatchAI(ctx, logger)
 	switch {
 	case cfg.ChainError != nil:
 		logger.Error("money from our wallet is not checked against the chain", slog.String("error", cfg.ChainError.Error()))

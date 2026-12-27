@@ -1,5 +1,5 @@
 /**
- * My Macs: what each does now and why, what it earned, and what its owner can do with it from any device. The
+ * My computers: what each does now and why, what it earned, and what its owner can do with it from any device. The
  * answers are those of today's services, put together as the server of the website does it.
  */
 import fs from "node:fs";
@@ -119,6 +119,14 @@ async function open({ id, switches = true }: { id?: string; switches?: boolean }
 const page = () => screen.getByRole("main");
 const headline = () => screen.getByRole("heading", { level: 1 }).textContent!.replace(/\s+/g, " ").trim();
 const button = (name: string | RegExp) => screen.getByRole("button", { name });
+/** The one switch on the page of a Mac: on, it is shared; off is the pause of its owner. */
+const shared = () => screen.queryByRole("switch", { name: "Share Mac mini" });
+const share = async (on: boolean) => {
+  expect(shared()!.getAttribute("aria-checked")).toBe(String(!on));
+  await act(async () => {
+    fireEvent.click(shared()!);
+  });
+};
 const press = async (name: string | RegExp) => {
   await settles(button(name));
   fireEvent.click(button(name));
@@ -197,6 +205,12 @@ describe("what a Mac says of itself", () => {
     ["with too little room", {}, { cannot_build: "too little space: 49 GB free, 123 GB needed" }, "Mac mini has too little room.", /49 GB are free, and it needs 123/],
     ["with room for Android alone", {}, { cannot_build: "", cannot_fetch: "too little space: 49 GB free, 123 GB needed" }, "Mac mini is ready.", /The iPhone has no room yet\..*make 74 GB free/],
     ["with a fault of its own", {}, { cannot_build: "the disk is read-only" }, "Mac mini cannot work right now.", /It says: the disk is read-only\. It tries again by itself/],
+    ["that waits for a new version", {}, { cannot_build: "this Mac has no image yet: it knows no kit; it waits for a new version of iogridd" }, "Mac mini cannot work right now.",
+      /it waits for a new version of iogridd\.(?! It tries)/],
+    ["whose owner has to bring something", {}, { cannot_build: "Apple's Rosetta is not on this Mac; `softwareupdate --install-rosetta` brings it" }, "Mac mini cannot work right now.",
+      /brings it\. Type that in the Terminal of the Mac\. Then it goes on by itself\./],
+    ["that needs its memory", {}, { cannot_build: "this Mac needs its memory for itself now; it goes on by itself when that is over" }, "Mac mini cannot work right now.",
+      /when that is over\.(?! It tries)/],
     ["silent", { lastSeenAt: "2026-12-26T06:00:00Z" }, { cannot_build: "" }, "Mac mini is silent.", /No sign since.*What it earned is safe.*Wake it.*Look at its internet.*Sign in on it once/],
     ["stopped by us", { status: "PROVIDER_STATUS_SUSPENDED" }, { cannot_build: "" }, "Mac mini takes no work.", /ioGrid has stopped it\. Write to us/],
     ["of another kind", intel, undefined, "Mac mini is connected.", /need an Apple chip, and this Mac has none\. Its turn comes with the VPN/],
@@ -237,7 +251,7 @@ describe("what a Mac says of itself", () => {
   });
 
   it("a Mac with 8 GB has one switch, for Android phones", async () => {
-    const names = () => screen.getAllByRole("switch").map((s) => s.getAttribute("aria-label"));
+    const names = () => within(page()).getAllByRole("switch").map((s) => s.getAttribute("aria-label")).filter((name) => name !== "Share Mac mini");
     providers = [mac(small)];
     macs = {};
     await open();
@@ -273,11 +287,24 @@ describe("what a Mac says of itself", () => {
     macs = {};
     await open();
     expect(page()).not.toHaveTextContent(/pointless|useless|earns nothing|cannot earn|too small/);
-    expect(screen.queryByRole("button", { name: /Pause|Ask/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Ask/ })).toBeNull();
+    expect(shared()).toBeNull();
     expect(page()).toHaveTextContent(/Phones and app builds.*Not on this one/);
     // What it can never do is no reason for a list, a pause or a switch.
     for (const title of ["What ran on it", "When it takes no work"]) expect(screen.queryByRole("heading", { name: title })).toBeNull();
     expect(page()).not.toHaveTextContent(/switch it off from anywhere/i);
+  });
+});
+
+describe("a Windows PC", () => {
+  it("has the one switch as an empty place, and says that nothing runs there yet", async () => {
+    providers = [mac({ hostInfo: { platform: "PLATFORM_WINDOWS", architecture: "ARCHITECTURE_AMD64", totalMemoryMib: "32768", daemonVersion: "0.1.9" }, capabilities: {}, buildCheck: undefined })];
+    macs = {};
+    await open();
+    expect(within(page()).queryByRole("switch")).toBeNull();
+    expect(page()).toHaveTextContent("Share this computerNothing runs on a Windows or Linux computer yet, so there is nothing to switch on.");
+    expect(page()).toHaveTextContent("Its turn comes with the programs of other people. That is not open yet.");
+    expect(screen.getByTestId("line")).toHaveTextContent("Not open yet");
   });
 });
 
@@ -287,7 +314,7 @@ describe("a pause", () => {
     post.mockImplementationOnce(() => new Promise((_, fails) => (say = fails)));
     running = [order()];
     await open();
-    await press("Pause Mac mini");
+    await share(false);
     expect(post).toHaveBeenCalledWith(`${AT}/pause`, { on: true });
     expect(headline()).toBe("Mac mini is paused.");
     expect(page()).toHaveTextContent(/You paused it at \S+( PM)?\. What runs on it goes to its end, then it takes no work until you say so\./);
@@ -298,13 +325,13 @@ describe("a pause", () => {
 
   it("stands until the owner takes it back, on any device", async () => {
     await open();
-    await press("Pause Mac mini");
+    await share(false);
     expect(said()).toContain("Mac mini is paused.");
     programs = { [MAC]: program({ paused_at: new Date().toISOString() }) };
     macs = { [MAC]: { cannot_build: PAUSED_HERE, hears: true } };
     await open();
     expect(headline()).toBe("Mac mini is paused.");
-    await press("Go on Mac mini");
+    await share(true);
     expect(post).toHaveBeenLastCalledWith(`${AT}/pause`, { on: false });
     expect(said()).toContain("Mac mini goes on.");
     expect(headline()).not.toBe("Mac mini is paused.");
@@ -322,7 +349,7 @@ describe("a pause", () => {
       await open();
       expect(headline()).toBe("Mac mini is paused.");
       expect(page()).toHaveTextContent("It was paused at the Mac itself. It goes on only there: “iogridd resume” in its Terminal.");
-      expect(screen.queryByRole("button", { name: /Pause|Go on/ })).toBeNull();
+      expect(shared()).toBeNull();
     },
   );
 
@@ -330,8 +357,8 @@ describe("a pause", () => {
     programs = { [MAC]: program({ paused_at: new Date().toISOString() }) };
     macs = { [MAC]: { cannot_build: "you have paused this machine", hears: true } };
     await open();
-    expect(page()).toHaveTextContent(/You paused it at \S+( PM)?, and it was paused at the Mac itself too\. That one ends only there/);
-    await press("Go on Mac mini");
+    expect(page()).toHaveTextContent(/You paused it at \S+( PM)?, and it was paused at the Mac itself too: that one ends only there, with “iogridd resume”/);
+    await share(true);
     expect(headline()).toBe("Mac mini is paused.");
     expect(page()).toHaveTextContent("It was paused at the Mac itself. It goes on only there");
   });
@@ -341,7 +368,7 @@ describe("a pause", () => {
     programs = { [MAC]: program({ paused_at: new Date().toISOString() }) };
     await open();
     expect(headline()).toBe("Mac mini takes no work.");
-    expect(screen.queryByRole("button", { name: /Pause|Go on/ })).toBeNull();
+    expect(shared()).toBeNull();
   });
 });
 
@@ -369,13 +396,15 @@ describe.each([
     expect(headline()).toBe("Mac mini is paused.");
     expect(page()).toHaveTextContent(/You paused it at \S+( [AP]M)?\. It takes no work until you say so\./);
     expect(document.body).not.toHaveTextContent(AT_THE_MACHINE);
-    expect(button("Go on Mac mini")).toBeEnabled();
+    expect(shared()).toBeEnabled();
+    expect(shared()).not.toBeChecked();
   };
   const goesOn = () => {
     expect(headline()).toBe("Mac mini is connected.");
     expect(page()).toHaveTextContent("It goes on in a few seconds.");
     expect(document.body).not.toHaveTextContent(AT_THE_MACHINE);
-    expect(button("Pause Mac mini")).toBeEnabled();
+    expect(shared()).toBeEnabled();
+    expect(shared()).toBeChecked();
   };
 
   it.each([
@@ -386,7 +415,7 @@ describe.each([
     beats("SCHEDULER_STATE_ACTIVE");
     await open();
     post.mockImplementation(async (_, { on }) => pausedHere(on ? new Date().toISOString() : undefined));
-    await press("Pause Mac mini");
+    await share(false);
     isPausedHere();
     beats(sends.here);
     await passes(20_000);
@@ -397,7 +426,7 @@ describe.each([
     await open(); // on another device
     isPausedHere();
 
-    await press("Go on Mac mini");
+    await share(true);
     goesOn();
     await passes(20_000);
     goesOn();
@@ -415,7 +444,7 @@ describe.each([
     asks(PAUSED_HERE);
     await open();
     post.mockImplementation(async () => pausedHere());
-    await press("Go on Mac mini");
+    await share(true);
     beats("SCHEDULER_STATE_ACTIVE");
     asks("");
     await passes(8_000);
@@ -428,7 +457,7 @@ describe.each([
     asks(PAUSED_HERE);
     await open();
     post.mockRejectedValueOnce(new ApiError(503, "unavailable", ""));
-    await press("Go on Mac mini");
+    await share(true);
     isPausedHere();
   });
 
@@ -438,14 +467,14 @@ describe.each([
     asks(ofProgram("ManuallyPaused").says);
     await open();
     expect(page()).toHaveTextContent("It was paused at the Mac itself. It goes on only there");
-    expect(screen.queryByRole("button", { name: /Pause|Go on/ })).toBeNull();
+    expect(shared()).toBeNull();
     // It was paused on the website too, and that one has ended.
     pausedHere(new Date().toISOString());
     beats(sends.here);
     asks(PAUSED_HERE);
     await open();
     post.mockImplementation(async () => pausedHere());
-    await press("Go on Mac mini");
+    await share(true);
     beats(sends.there);
     asks(ofProgram("ManuallyPaused").says);
     await passes(20_000);
@@ -461,7 +490,7 @@ describe.each([
     await open();
     isPausedHere();
     post.mockImplementation(async () => pausedHere());
-    await press("Go on Mac mini");
+    await share(true);
     await passes(8_000);
     expect(headline()).not.toBe("Mac mini is paused.");
     expect(document.body).not.toHaveTextContent(AT_THE_MACHINE);
@@ -531,11 +560,13 @@ describe("what it may do", () => {
 
   it("names the internet connection, which only the Mac itself changes", async () => {
     await open();
-    expect(box()).toHaveTextContent("Not open yet. It stays off until you switch it on yourself.");
+    const line = () => screen.getByTestId("line");
+    expect(line()).toHaveTextContent(/Not open yetIt stays off until you switch it on yourself\. The large switch does not change it\./);
+    expect(line()).toHaveTextContent("Whether you may share your line depends on your country and your contract. You decide.");
     states[MAC] = { state: "SCHEDULER_STATE_ACTIVE", usage: {} };
     providers = [mac({ capabilities: { ...does(true, true), supportedWorkloadTypes: ["WORKLOAD_TYPE_BANDWIDTH"] } })];
     await open();
-    expect(box()).toHaveTextContent("On, and it brings nothing yet. To stop that, run on it: sudo iogridd configure --share-connection no");
+    expect(line()).toHaveTextContent("On, and it brings nothing yet. To stop that, run on it: sudo iogridd configure --share-connection no");
   });
 });
 
@@ -738,7 +769,7 @@ describe("several Macs", () => {
     running = [order()];
     builds = [ran()];
     await open();
-    expect(headline()).toBe("One of two Macs earns.");
+    expect(headline()).toBe("One of two computers earns.");
     expect(page()).toHaveTextContent("+5.95 so far with what runs on them now.");
     const rows = within(screen.getByRole("list", { name: "Two of them" })).getAllByRole("listitem");
     expect(within(rows[0]!).getByRole("link", { name: "Studio is silent." })).toHaveAttribute("href", `/macs/${OTHER}`);
@@ -765,7 +796,7 @@ describe("several Macs", () => {
     expect(headline()).toBe("Studio is ready.");
     expect(screen.getByRole("link", { name: "All of them" })).toHaveAttribute("href", "/macs");
     await open({ id: "55555555-5555-4555-8555-555555555555" });
-    expect(headline()).toBe("This Mac is not in your account.");
+    expect(headline()).toBe("This computer is not in your account.");
   });
 });
 
@@ -785,7 +816,7 @@ it("shows them also while his workspaces do not answer: they are the person's", 
 it("without an answer it says so, and no number", async () => {
   get.mockRejectedValue(new ApiError(503, "unavailable", ""));
   await open();
-  expect(headline()).toBe("Your Macs do not answer right now.");
+  expect(headline()).toBe("Your computers do not answer right now.");
   expect(page()).not.toHaveTextContent(/\d/);
 });
 

@@ -76,17 +76,17 @@ export const PRODUCTS = {
     follow: "blob/main/docs/ledger/TRACKER.md#being-built",
   },
   containers: {
-    name: "Containers",
+    name: "Computers",
     page: "/soon/box",
-    summary: "Planned: your containers run on idle home PCs and Macs.",
-    state: "planned",
+    summary: "Not open yet: your own program, packed as a container, runs on other people's computers: Windows, Linux and Mac.",
+    state: "not open yet",
     follow: "issues/864",
   },
   gpu: {
-    name: "GPU jobs",
+    name: "AI models",
     page: "/soon/gpu",
-    summary: "Planned: your jobs run on idle graphics cards.",
-    state: "planned",
+    summary: "Not open yet: answers and speech to text from models that run on other people's graphics cards.",
+    state: "not open yet",
     follow: "issues/864",
   },
 } as const satisfies Record<string, Product>;
@@ -143,20 +143,20 @@ export const SOON = {
     ],
   },
   box: {
-    name: "Containers",
-    what: "Your own server programs, day and night, on other people’s Macs.",
-    closed: "Containers are not open yet.",
-    opens: "containers open",
+    name: "Computers",
+    what: "A website, a bot or your AI assistant, day and night, on somebody else’s computer.",
+    closed: "Computers are not open yet.",
+    opens: "computers open",
     more: [
       ["From the same balance", "One balance pays for all of ioGrid."],
       ["No price and no date yet", "We say both when we know them."],
     ],
   },
   gpu: {
-    name: "Graphics power",
-    what: "The graphics chip of a Mac, for heavy work.",
-    closed: "Graphics power is not open yet.",
-    opens: "graphics power opens",
+    name: "AI models",
+    what: "Answers, pictures and speech, made on somebody else’s computer.",
+    closed: "AI models are not open yet.",
+    opens: "AI models open",
     more: [
       ["From the same balance", "One balance pays for all of ioGrid."],
       ["No price and no date yet", "We say both when we know them."],
@@ -232,3 +232,6 @@ export function label(product: Product): string {
     ? product.name
     : `${product.name} (${product.state})`;
 }
+
+/** The sentence beside every place where somebody may share his internet line. */
+export const LINE_IS_YOURS = "Whether you may share your line depends on your country and your contract. You decide.";

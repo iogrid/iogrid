@@ -200,8 +200,19 @@ What keeps an app from the machine (adb, its services, the sockets) is the same 
 - **Apps** go in one after the other, and one that the phone does not take ends nothing: the log says which and why, and the service hears `not_installed` for its card.
   An Android phone has them in its data, so only a file that is another one than there is installed again. One that is gone at the end, because he has removed
   it on the phone, is `removed`. A phone that ends before each app has had its turn reports none: what is not there yet nobody has removed.
+- **An Android phone has a size** (`DEMO_SIZE`, `internal/android/size.go`), and may come back in another one. A phone has 4 by 4 icons on its home screen in each size. As a tablet
+  it has 6 by 5, and the launcher keeps a list of its own for that, which has none of their apps at first (measured on 27 December 2026 with `SHORT=sizes`, `try/stay/sizes.go`). So the division goes with the data beside the names of the apps that have got their icon, and in another one they get it again (`icons.go`).
+  The launcher of a phone that was a tablet would take a third list, with Android's own icons in it, so before Android starts it gets the word that it had before.
 - **A phone that was locked** in its last opening has programs of Android switched off in its data. Our own app in it is the sign for that: then all that we have switched off is
   switched on again, and our app goes last, so a phone that is cut off in the middle does the same at its next opening. What its owner switches off himself stays so.
+- **How an Android looks** is `android/look`: round icons of one kind, a wallpaper that `Wallpaper.java` draws, the time and the date where a bar for searching was, full
+  battery and the usual sign for the internet, home and back with a finger from the edges. No program is changed or added for it, and none can be asked for it: `look.sh` makes a
+  small file for each program of Android that looks different, with pictures, names and numbers that Android lays over those of its own (runtime resource overlays), and `style.go`
+  puts them among the files of its system before it starts. So a phone that is kept has the look at its next opening. Two things of it get into its data. One is the row of icons
+  below the pages, because the camera in it leads nowhere: `icons.go` says what comes in its place, and leaves alone what its owner has moved. The other is home and back with a
+  finger, which Android keeps as its setting; they can choose the three buttons again, and that stays. So from a kit without these files a new phone looks as before, and a kept
+  phone has the old pictures again, but keeps the new row and the finger. A tablet has a wallpaper of its own form, because Android's own one for tablets would go before the
+  other, and the same four icons stand in the middle of its row of six (`default_workspace_6x5.xml`). A visitor who sees one app gets only the clean signs at the top, and the phone of a customer's test (`iogrid-phone`) nothing of all this.
 - **An iPhone** has no covers over the programs of iOS, no page that something was closed, and no closed edge: what an earlier phone on this machine has laid over
   them is taken away first. The program never opens an app in it, also not after a restart: what it has in front is the home screen. When its owner switches it off,
   the visit ends in order. This was tried with a made-up iPhone only (26 December 2026); the trial for a Mac is `WHOLE=1` of `try/stay`.
@@ -210,6 +221,12 @@ What keeps an app from the machine (adb, its services, the sockets) is the same 
   browser. With iOS 26.5 the link has opened Safari and was asked for whole (26 December 2026); the pasted address, and Android, are not proven yet.
 - **At the end of an iPhone** the home screen comes to the front and iOS is asked, by its own log, which apps still run: the last one gets the time to write down what it has,
   as on a phone in the hand. That log is read from before the owner gets the phone, or an app that he opened first would be missed.
+
+- **What is on the glass now** (`still.go`; [the contract](../docs/contracts/demo-v1/README.md#what-is-on-the-glass-now)) is for a program that uses the phone. On Android the picture is
+  the newest one of the film, before it is packed (`internal/paint/still.go`); of an iPhone it is a screenshot by `simctl`. Both are made smaller here. The texts of an Android come from `Reader.java` through Android's own
+  accessibility service, and `internal/android/texts.go` makes of them what a person would read and press. It hands on all windows that lie above the app, and `covers.go` leaves out what they or the keyboard
+  hide. One question at a time, beside the film and the fingers.
+- **The key `clear`** is Ctrl+A and Delete, as from a keyboard on a cable: only on Android, and only a program sends it.
 
 ## A phone that stays
 
@@ -277,5 +294,6 @@ versions before stay as they are, and the service decides which one is next.
 | `TRIAL=1 bash check.sh -run AndroidTrial .` | the trial below against the made-up phone, two minutes |
 | `bash kit-android.sh --try <folder>`, then in a Debian 13 machine for arm64 `bash try.sh` | the whole demo with a small app against a stand-in for relay and visitor, and then `iogrid-phone`: start, touch to picture, text in several scripts, the edges of the glass, the ways out of the app, what the app reaches of the machine, turning, a page inside the app, pictures a second, a crash. Lines that begin with `WRONG` say what is; numbers, pictures and films are in `build/` |
 | `TRIAL=1 bash check.sh -run StayTrial .` | the next two against the made-up phones, four minutes |
+| `env WHOLE=1 SHORT=agent WEB=1 bash stay.sh`, in the folders of the next two | a program uses the phone with our tool `iogrid phone`, which the kit puts beside the trial: looks, taps by a text, types, opens an app and a web page by its name, pauses. It says how long a tap and a look take |
 | `bash kit-android.sh --stay <folder>`, then in a Debian 13 machine for arm64 `bash stay.sh` | a phone that stays, against a stand-in for the service: an app that keeps a sign-in, a database and a count is opened, saved in use and at the end, and opened again in a phone that is new; the machine vanishes; the program is ended; the next version of the app and the one before it; data that is broken; an app without a signature. Each case prints `GOOD` or `BAD`. The phone's data lies in `out/phone.data`: beside `stay.sh` in the next machine, it is the first phone that is opened there |
 | `bash kit.sh --stay <folder>`, then on a Mac in a machine for one order `bash stay.sh` | the same cases with an iPhone. The app keeps things in the keychain, a setting, a file, a shared folder, a database and a file in its memory, and writes without a pause, so that a copy that is not of one moment is seen. For each new machine all that was in the iPhone of the machine at first is laid back, so an opening takes as long as in a new one: only for a machine that is thrown away. `env SHORT=1 bash stay.sh`: three openings only |

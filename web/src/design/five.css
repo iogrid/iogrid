@@ -1,0 +1,707 @@
+/*
+ * Home and the public page: two halves, one balance on their seam, and the five services as lines that go through
+ * it from left to right. Same rules as design.css: values come from there, nothing here names a colour of its own.
+ */
+
+:where(.io) {
+  /* one line of the five: what is given, the service, what is got */
+  .five {
+    --plw: 376px;
+    --in: 28px;
+  }
+  .svcs .mid {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-width: 0;
+    color: var(--ink);
+    text-decoration: none;
+  }
+  .svcs .mid svg {
+    width: 36px;
+    height: 36px;
+    flex: none;
+  }
+  .svcs .mid > span {
+    flex: 1;
+    min-width: 0;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    column-gap: 8px;
+  }
+  .svcs .mid b {
+    display: block;
+    font: 600 1.0625rem/1.25 var(--fd);
+    letter-spacing: -0.012em;
+  }
+  .svcs .mid small {
+    grid-column: 1/-1;
+    font-size: 0.9063rem;
+    line-height: 1.3;
+    color: var(--soft);
+  }
+  .svcs a.mid:hover b {
+    text-decoration: underline;
+    text-underline-offset: 0.2em;
+    text-decoration-thickness: 1.5px;
+  }
+  .svcs .mid em {
+    grid-area: 1/2;
+    font: 600 0.8438rem/1 var(--fd);
+    color: var(--soft);
+  }
+  .svcs .side {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    min-width: 0;
+  }
+  .svcs .side > svg {
+    display: none;
+  }
+  .svcs .side .tx {
+    flex: none;
+    max-width: 75%;
+  }
+  .svcs .side b {
+    display: block;
+    font: 600 1rem/1.25 var(--fd);
+    letter-spacing: -0.01em;
+  }
+  .svcs .side small {
+    display: block;
+    font-size: 0.875rem;
+    line-height: 1.3;
+    color: var(--soft);
+  }
+  .svcs .side .txt {
+    min-height: 2.75rem;
+    white-space: nowrap;
+  }
+  .svcs .told {
+    font-size: 0.9375rem;
+    color: var(--soft);
+  }
+
+  /* the way: whole where it runs, dots where it is coming, and a tip that says where to */
+  .wire {
+    position: relative;
+    flex: 1;
+    min-width: 24px;
+    height: 12px;
+    color: var(--fg);
+  }
+  .wire::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    right: 7px;
+    top: 5px;
+    height: 2px;
+    background: currentColor;
+    opacity: 0.5;
+  }
+  .wire::after {
+    content: "";
+    position: absolute;
+    right: 0;
+    top: 1px;
+    width: 9px;
+    height: 10px;
+    background: currentColor;
+    clip-path: polygon(0 0, 100% 50%, 0 100%);
+    opacity: 0.5;
+  }
+  .wire.soon::before {
+    height: 3px;
+    background: radial-gradient(circle at 1.5px 1.5px, currentColor 1.4px, transparent 1.7px) 0 0 / 8px 3px repeat-x;
+  }
+  .wire.on::before {
+    height: 3px;
+    opacity: 1;
+    border-radius: 2px;
+  }
+  .wire.on::after {
+    opacity: 1;
+  }
+  .wire i {
+    position: absolute;
+    left: 0;
+    top: 1.5px;
+    width: 22px;
+    height: 10px;
+    border-radius: 5px;
+    background: currentColor;
+    box-shadow: 0 0 0 4px var(--bg);
+  }
+  .wire:not(.on) i {
+    display: none;
+  }
+
+  /* one word over each half */
+  .which {
+    font: 600 1.0625rem/1.3 var(--fd);
+    letter-spacing: -0.01em;
+    color: var(--soft);
+  }
+  .which b {
+    color: var(--fg);
+    font-weight: 700;
+  }
+
+  /* my computers, and the place of the next one */
+  .comps {
+    display: flex;
+    align-items: stretch;
+    gap: 12px;
+  }
+  .comps > li {
+    flex: 1 1 0;
+    min-width: 0;
+    display: flex;
+  }
+  .comps :is(a, .c) {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    text-decoration: none;
+  }
+  /* The sign of its kind is what one sees first. */
+  .comps .pic {
+    height: 64px;
+    font-size: 58px;
+    display: flex;
+    align-items: flex-end;
+    justify-content: flex-start;
+    gap: 9px;
+  }
+  .fresh .comps .pic {
+    height: 1.08em;
+    font-size: 66px;
+  }
+  .fresh .comps b {
+    font-size: 1.125rem;
+  }
+  .comps b {
+    margin-top: 10px;
+    font: 600 1rem/1.25 var(--fd);
+    letter-spacing: -0.01em;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .comps small {
+    font-size: 0.875rem;
+    line-height: 1.3;
+    color: var(--soft);
+  }
+  .comps a:hover b {
+    text-decoration: underline;
+    text-underline-offset: 0.2em;
+  }
+  .comps .add {
+    flex: 1.62 1 0;
+  }
+  .comps .bad small {
+    color: var(--fg);
+    font-weight: 600;
+  }
+  .comps .add a {
+    margin: 0 0 -9px;
+    padding: 7px 12px 8px;
+    border: 1.5px dashed var(--edge);
+    border-radius: 18px;
+  }
+
+  .comps .add .pic {
+    height: 54px;
+    font-size: 27px;
+    align-items: center;
+  }
+  .comps .add .pic > svg {
+    width: 20px;
+    height: 20px;
+    margin-left: auto;
+  }
+
+  /* what came in: two or three numbers beside each other */
+  .came {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 20px;
+  }
+  .came dd {
+    font: 700 1.5rem/1.1 var(--fd);
+    letter-spacing: -0.025em;
+    font-variant-numeric: tabular-nums;
+  }
+  .came div {
+    display: flex;
+    flex-direction: column-reverse;
+    justify-content: flex-end;
+  }
+  .came dt {
+    font-size: 0.875rem;
+    line-height: 1.35;
+    color: var(--soft);
+  }
+  .five .says {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 14px 20px;
+  }
+  .five .says > div:first-child {
+    min-width: 0;
+  }
+  .five .what {
+    margin: 0;
+    text-wrap: balance;
+    font-size: 1rem;
+    line-height: 1.35;
+  }
+  .five h2 + .what {
+    margin-top: -8px;
+  }
+  .five .rate {
+    font-size: 1.5rem;
+    margin-bottom: 3px;
+  }
+  .five .says .acts {
+    margin: 0;
+    flex: none;
+  }
+
+  .five .plate .eq {
+    text-wrap: balance;
+  }
+  .front .plate h1 {
+    font: 700 2rem/1.08 var(--fd);
+    letter-spacing: -0.03em;
+    text-wrap: balance;
+  }
+  .front .plate .lead {
+    margin: 12px 0 10px;
+    font-size: 1.125rem;
+    text-wrap: balance;
+  }
+
+  .front .pcard span.s {
+    white-space: normal;
+  }
+
+  /* a phone in short: its picture, and beside it what it does and the one button */
+  .five .shelf {
+    gap: 14px;
+    margin: 0;
+    padding: 0;
+  }
+  .five .pcard {
+    flex: 1 1 0;
+    width: auto;
+    min-width: 0;
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-rows: auto auto 1fr;
+    gap: 0 12px;
+  }
+  .five .pcard .pic {
+    grid-row: 1/4;
+    font-size: 68px;
+  }
+  .five .pcard b.n {
+    margin-top: 2px;
+    font-size: 1rem;
+  }
+  .five .pcard .btn {
+    width: auto;
+    justify-self: start;
+    align-self: end;
+    margin-top: 8px;
+    padding: 0 14px;
+    font-size: 0.9688rem;
+    white-space: nowrap;
+  }
+  .five .pcard .hide-m {
+    align-self: end;
+    justify-self: start;
+  }
+
+  @media (min-width: 861px) {
+    .stage.five {
+      grid-template-columns: minmax(0, 1fr) calc(var(--plw) / 2) calc(var(--plw) / 2) minmax(0, 1fr);
+      grid-template-rows: minmax(clamp(432px, 100svh - 372px, 500px), auto) auto;
+      min-height: 0;
+    }
+    .five > .half {
+      position: absolute;
+      inset: 0 50% 0 0;
+      z-index: -1;
+      padding: 0;
+    }
+    .five > .half.r {
+      inset: 0 0 0 50%;
+    }
+    .home.five > .plbg {
+      position: static;
+      width: auto;
+      transform: none;
+      padding: 0;
+      grid-column: 2/4;
+      grid-row: 1/3;
+      margin: 84px 0 18px;
+      z-index: 1;
+    }
+    .five > .field.in,
+    .five > .field.out {
+      grid-row: 1;
+      padding: 6rem 0 18px;
+      background: none;
+      gap: 14px;
+    }
+    .five > .field > :is(.comps, .shelf) {
+      margin-block: auto;
+    }
+    .fresh .comps .pic {
+      font-size: clamp(80px, 80px + (100svh - 760px) * 0.17, 104px);
+    }
+    /* the public page: nobody's name stands there, so there is room for large words */
+    .five.front .fresh h2 {
+      font-size: clamp(2.25rem, 2.25rem + (100svh - 760px) * 0.09, 3rem);
+      max-width: 8.2em;
+      margin-top: -10px;
+    }
+    .front .plate h1 {
+      font-size: clamp(2.25rem, 2.25rem + (100svh - 760px) * 0.045, 2.625rem);
+    }
+    .front .plate .lead {
+      margin: 16px 0 12px;
+    }
+    .five.front .plate:not(.plbg)::before {
+      content: "";
+      margin-top: auto;
+    }
+    .five h2:not(.long) .nm {
+      display: inline;
+    }
+    .five > .field.in {
+      grid-column: 1;
+      padding: 6rem var(--in) 18px var(--pad);
+    }
+    .five > .field.out {
+      grid-column: 4;
+      padding: 6rem var(--pad) 18px var(--in);
+    }
+    .five h2 {
+      font-size: clamp(1.75rem, 2.9vw, 2.375rem);
+      margin-top: -8px;
+    }
+    .five h2.long {
+      font-size: clamp(1.625rem, 2.4vw, 1.9375rem);
+    }
+    .five .fresh h2.long {
+      font-size: clamp(1.625rem, 2.6vw, 2.0625rem);
+    }
+    .home.five > .plate:not(.plbg) {
+      grid-column: 2/4;
+      grid-row: 1;
+      position: relative;
+      inset: auto;
+      z-index: 2;
+      width: auto;
+      margin: 84px 0 0;
+      transform: none;
+      padding: clamp(18px, 18px + (100svh - 760px) * 0.17, 42px) 26px 4px;
+      background: none;
+      box-shadow: none;
+    }
+    .five .plate .bal {
+      --most: clamp(6.75rem, 14.6svh, 8.625rem);
+    }
+    .five .plate .unit {
+      margin-top: clamp(8px, 8px + (100svh - 760px) * 0.05, 14px);
+    }
+    /* What stands below the two buttons is in the middle of the room that is left. */
+    .five .plate .two1 {
+      margin: clamp(12px, 12px + (100svh - 760px) * 0.08, 24px) 0 auto;
+    }
+    .five .plate:not(.plbg)::after {
+      content: "";
+      margin-top: auto;
+    }
+    .five .plate .all {
+      margin: 12px 0 -10px;
+      padding-top: 4px;
+    }
+    .five > .svcs {
+      grid-column: 1/-1;
+      grid-row: 2;
+      position: relative;
+      z-index: 2;
+      padding-bottom: 30px;
+    }
+    .svcs > li {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) var(--plw) minmax(0, 1fr);
+      min-height: clamp(57px, 6.6svh, 64px);
+    }
+    .svcs .mid {
+      margin: 0 26px;
+      padding: 6px 0;
+      border-top: 1px solid var(--line);
+    }
+    .svcs .side {
+      background: none;
+    }
+    .svcs .side.gv {
+      padding-left: var(--pad);
+    }
+    .svcs .side.gt {
+      padding-right: var(--pad);
+    }
+  }
+
+  @media (min-width: 861px) and (max-width: 1160px) {
+    .five {
+      --plw: 344px;
+      --in: 20px;
+    }
+    /* Two phones stand below each other: the top of its picture, its name, and the button at the end of the line. */
+    .five .shelf:has(> :nth-child(2)) {
+      flex-direction: column;
+      gap: 10px;
+    }
+    .five .pcard:not(:only-child) {
+      flex: none;
+      width: 100%;
+      grid-template-columns: auto minmax(0, 1fr) auto;
+      grid-template-rows: 1fr 1fr;
+      column-gap: 8px;
+    }
+    .five .pcard:not(:only-child) > .n {
+      grid-column: 2;
+      font-size: clamp(0.875rem, 1.66vw, 1rem);
+      align-self: end;
+      margin: 0;
+    }
+    .five .pcard:not(:only-child) > .s {
+      grid-column: 2;
+    }
+    .five .pcard:not(:only-child) .pic {
+      grid-row: 1/3;
+      font-size: 52px;
+    }
+    .five .pcard:not(:only-child) > .btn {
+      grid-area: 1/3/3/4;
+      align-self: center;
+      margin: 0;
+      padding: 0 11px;
+      max-width: 5.75rem;
+      white-space: normal;
+    }
+    /* Windows, Linux and Mac stay beside each other, only smaller. */
+    .five .fresh .comps {
+      gap: 8px;
+    }
+    .fresh .comps .pic {
+      font-size: clamp(56px, 6.6vw, 76px);
+    }
+    .five .fresh .comps b {
+      font-size: clamp(0.8125rem, 1.62vw, 0.9375rem);
+    }
+    /* A long name has two lines here, and is not cut. */
+    .comps b {
+      font-size: clamp(0.8125rem, 1.62vw, 0.9375rem);
+      white-space: normal;
+      overflow-wrap: anywhere;
+    }
+    .comps .add {
+      flex-grow: 1;
+    }
+    .comps .add a {
+      padding-inline: 9px;
+    }
+    /* Of his own the first stays, which is the one in trouble. The way to all of them is in the last line then. */
+    .comps > li:nth-child(2):has(+ .add) {
+      display: none;
+    }
+    .comps .add .pic {
+      gap: 5px;
+      font-size: 18px;
+    }
+    .comps .add .pic > svg {
+      width: 15px;
+    }
+    .five .says {
+      flex-wrap: wrap;
+    }
+    .svcs .mid small {
+      font-size: 0.8438rem;
+    }
+  }
+
+  @media (max-width: 860px) {
+    .five > .half,
+    .five > .plbg,
+    .svcs .gv > :not(svg),
+    .svcs .mid > svg {
+      display: none;
+    }
+    .five .which {
+      margin-bottom: 4px;
+    }
+    /* The line below the number comes with the answer: it has its room before that. */
+    .home.five > .plate:not(.plbg) {
+      min-height: 12.25rem;
+    }
+    .five > .field > .says {
+      margin-top: auto;
+    }
+    .five .field .what {
+      font-size: 0.9375rem;
+    }
+    .comps .add .pic {
+      font-size: 24px;
+      gap: 7px;
+    }
+    .comps b {
+      font-size: 0.9375rem;
+    }
+    .comps small {
+      font-size: 0.8438rem;
+    }
+    .comps .add a {
+      padding: 7px 10px 8px;
+    }
+    .home.five > .field.in,
+    .home.five > .field.out {
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .home.five > .field.in {
+      min-height: 29.5rem;
+    }
+    .home.five > .field.out {
+      padding-bottom: 26px;
+      min-height: 24.5rem;
+    }
+    /* Nothing comes later on the public page: each part is as high as what it says. */
+    .home.five.front > :is(.field.in, .field.out, .plate:not(.plbg)) {
+      min-height: 0;
+    }
+    .five h2 {
+      font-size: 1.75rem;
+      margin-top: -10px;
+    }
+    .five .shelf {
+      margin: 0 -20px;
+      padding: 3px 20px;
+    }
+    .five .pcard {
+      flex: 1 0 9.75rem;
+    }
+    .five > .svcs {
+      display: grid;
+      gap: 3px;
+      padding: 16px 14px 0;
+    }
+    .svcs > li {
+      display: grid;
+      grid-template-columns: 50px minmax(0, 1fr) 7.375rem;
+      min-height: 62px;
+      border-radius: 20px;
+      overflow: hidden;
+      background: var(--card);
+    }
+    .svcs .mid {
+      padding: 5px 8px 7px 12px;
+    }
+    .svcs .mid > span {
+      grid-template-columns: auto 1fr;
+    }
+    .svcs .side {
+      padding: 0 6px;
+      justify-content: center;
+      text-align: center;
+    }
+    .svcs .gv > svg {
+      display: block;
+      width: 34px;
+      height: 34px;
+    }
+    .svcs .side .txt {
+      font-size: 0.9688rem;
+    }
+    .svcs .gt .wire {
+      display: none;
+    }
+  }
+
+  /* the smallest phones: nothing beside each other that has no room there */
+  @media (max-width: 359px) {
+    .five .shelf {
+      flex-direction: column;
+    }
+    .five .pcard {
+      flex: none;
+    }
+    .comps .add b {
+      white-space: normal;
+    }
+    .svcs > li {
+      grid-template-columns: 46px minmax(0, 1fr) 6.25rem;
+    }
+    .svcs .mid {
+      padding: 7px 6px 8px 10px;
+    }
+    .svcs .mid > span {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .svcs .mid em {
+      grid-area: auto;
+      margin-top: 3px;
+    }
+    .svcs .side .txt {
+      font-size: 0.875rem;
+    }
+  }
+
+  /* It leads to what only the middle width leaves out. */
+  @media (max-width: 860px), (min-width: 1161px) {
+    .only-mid {
+      display: none !important;
+    }
+  }
+
+  @media (min-width: 600px) and (max-width: 860px) {
+    .comps > li {
+      max-width: 230px;
+    }
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .wire.on i {
+      animation: along 2.8s var(--move) infinite;
+    }
+  }
+}
+
+@keyframes along {
+  0% {
+    left: 0;
+    opacity: 0;
+  }
+  18% {
+    opacity: 1;
+  }
+  80% {
+    opacity: 1;
+  }
+  100% {
+    left: calc(100% - 26px);
+    opacity: 0;
+  }
+}

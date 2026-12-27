@@ -38,6 +38,17 @@
 #                             * VPN exit: network interface and public address,
 #                               if the installer finds the wrong ones
 #   IOGRID_REGION             * VPN exit: region, normally us-east-1
+#   IOGRID_PROGRAMS=1         * Linux: run programs of customers, each one locked in
+#                               by gVisor and without any network. Installs two
+#                               system services and about 300 MB of tools in
+#                               /usr/local/lib/iogrid-programs; the owner's own Docker
+#                               is not touched. 0 ends it and removes all of that.
+#                               Mac with an Apple chip: answer with ioGrid's own AI
+#                               models on its graphics chip, each program in a
+#                               sandbox. They take about 2 GB of the disk, 5 GB on
+#                               a Mac with 16 GB of memory, and only while 40 GB
+#                               stay free. The program fetches them itself; 0 ends
+#                               it and deletes them
 #   IOGRID_STATE_DIR            state folder, normally ~/.iogrid, on a Mac
 #                               /private/var/iogrid; an update finds the one that
 #                               the service uses
@@ -67,11 +78,20 @@ VERSION="${IOGRID_VERSION:-latest}"
 PROGRAM_FILE="${IOGRID_PROGRAM_FILE:-}"
 CODE="${IOGRID_PAIR_CODE:-}"
 WANT_VPN="${IOGRID_VPN:-}"
+WANT_PROGRAMS="${IOGRID_PROGRAMS:-}"
 ONBOARD_URL=https://iogrid.org/onboard
 
 UNIT=iogridd.service
 SYSTEM_UNIT=/etc/systemd/system/$UNIT
 SERVICE_USER=iogrid
+# Linux: the place for programs of customers, a service of root (docs/adr/0014). Its tools, what it
+# keeps on the disk, and where it answers. The same names are in
+# daemon/crates/workload-program/src/host.rs.
+PLACE=iogrid-programs.service
+PLACE_UNIT=/etc/systemd/system/$PLACE
+PLACE_TOOLS=/usr/local/lib/iogrid-programs
+PLACE_DISK=/var/lib/iogrid-programs
+PLACE_SOCKET=/run/iogrid-programs/place.sock
 # macOS: the service, and a second one that starts virtual machines for it. macOS gives
 # those the keys of their hardware only if launchd itself has started them. The third one is
 # root: it fetches the tools for them when the owner says yes later, in his browser. The same
@@ -93,7 +113,7 @@ TOOLS=/usr/local/libexec/iogrid
 # person, as those of Homebrew do: what is in there would run in the account of the service.
 MAC_PATH=$TOOLS:/usr/bin:/bin:/usr/sbin:/sbin
 # All that iogridd may have in its state folder. The same names are in service.rs.
-STATE_NAMES='config.toml connect.json cert.pem key.pem bearer.txt wg.key signing.key provider_id adopted-from paused run ios-builds iogridd.log vm.sock update-wanted ios-image tart tart-incoming Library .CFUserTextEncoding'
+STATE_NAMES='config.toml connect.json cert.pem key.pem bearer.txt wg.key signing.key provider_id adopted-from paused run ios-builds iogridd.log vm.sock update-wanted ios-image tart tart-incoming ai ai-marks Library .CFUserTextEncoding'
 
 # Nobody may be reading any more (ssh is gone, "| tee" was stopped): go on. In a shell
 # of its own, because the sh of macOS (bash 3.2) keeps a line that it could not write,
@@ -144,7 +164,7 @@ look_around() {
         # A link has no rights of its own on Linux.
         # shellcheck disable=SC2016 # expanded by the shell that answers
         WHOSE='{ test -L "$1" && stat -c "%u 0" "$1" || stat -c "%u %a" "$1"; } 2>/dev/null'
-        if [ "$WANT_VPN" = 1 ] || [ "$PERSON" = root ] || [ -d /var/lib/iogrid ] \
+        if [ "$WANT_VPN" = 1 ] || [ "$WANT_PROGRAMS" = 1 ] || [ "$PERSON" = root ] || [ -d /var/lib/iogrid ] \
             || [ -d /var/lib/iogridd ] || { [ -f "$SYSTEM_UNIT" ] && ! is_dead_unit; }; then
             SYSTEM=1
             OWNER=root
@@ -381,6 +401,10 @@ check_options() {
         0 | 1) ;;
         *) die 1 "IOGRID_VPN is 0 or 1, not '$WANT_VPN'." ;;
     esac
+    case "${WANT_PROGRAMS:-0}" in
+        0 | 1) ;;
+        *) die 1 "IOGRID_PROGRAMS is 0 or 1, not '$WANT_PROGRAMS'." ;;
+    esac
     case "${IOGRID_CHANGE_ACCOUNT:-0}" in
         0 | 1) ;;
         *) die 1 "IOGRID_CHANGE_ACCOUNT is 0 or 1, not '$IOGRID_CHANGE_ACCOUNT'." ;;
@@ -559,12 +583,18 @@ same_file() {
     [ "$said" = yes ]
 }
 
-# May the service be written, and is this machine a VPN exit?
+# May the service be written, and is this machine a VPN exit or a place for programs?
 check_service() {
     VPN=0
+    PROGRAMS=0
     check_state
     if [ "$OS" = darwin ]; then
+        CANNOT=$(why_nothing)
+        [ "$WANT_PROGRAMS" != 1 ] || [ -z "$CANNOT" ] \
+            || die 1 "ioGrid's AI models need $CANNOT. Nothing was changed. To go on without them: IOGRID_PROGRAMS=0"
         [ "$WANT_VPN" != 1 ] || die 1 "A VPN exit needs Linux."
+        [ "$WANT_PROGRAMS" != 1 ] \
+            || say "ioGrid's AI models will take about $(ai_gb) GB of this Mac's disk, and only while 40 GB stay free. To install without them: IOGRID_PROGRAMS=0"
         check_folder "$(dirname "$PROGRAM")"
         repair="Repair it"
         for folder in "$PUBLIC" "$(dirname "$LOG")"; do check_above "$folder" "$repair"; done
@@ -603,6 +633,21 @@ check_service() {
         [ -e /dev/net/tun ] || as_root modprobe tun 2>/dev/null || true
         [ -e /dev/net/tun ] || die 1 "A VPN exit needs /dev/net/tun, and this machine does not have it."
     fi
+    if [ "$WANT_PROGRAMS" = 1 ] || { [ -z "$WANT_PROGRAMS" ] && [ -f "$PLACE_UNIT" ]; }; then check_place; fi
+}
+
+# Everything that customers' programs need of this computer and that it may not have.
+check_place() {
+    PROGRAMS=1
+    for need in ip:iproute2 bzip2:bzip2 tar:tar; do
+        command -v "${need%:*}" >/dev/null \
+            || die 1 "Programs of customers need the command '${need%:*}' (package ${need#*:}). Install it and run this again. Nothing was changed."
+    done
+    [ -e /sys/fs/cgroup/cgroup.controllers ] \
+        || die 1 "This system cannot hold a program to its limits: it needs control groups of version 2, as Ubuntu 22.04, Debian 11 and newer ones have them. Nothing was changed."
+    find_foreign "$PLACE_TOOLS"
+    [ -z "$foreign" ] \
+        || die 1 "Others than root can change $foreign, so $PLACE_TOOLS is not a safe place for what locks the programs in. Nothing was changed. Repair it: sudo chown root '$foreign'; sudo chmod go-w '$foreign'"
 }
 
 # macOS: root and the service start the program from this folder. So nobody else may be
@@ -812,6 +857,8 @@ Run Android phones for others on this Mac? [y/N] "
 # 'iogridd connect' and the switch for the network came with the service that gets the tools.
 ios_hint() {
     hint=${IOS_HINT:-}
+    # With these it does something.
+    if [ "$WANT_PROGRAMS" = 1 ]; then case "$hint" in off | phones) hint= ;; esac; fi
     if [ "$KNOWS_PHONES" = 0 ] && { [ "$hint" = phones ] || [ -n "$ANDROID" ]; }; then hint=old; fi
     case "$hint-$KNOWS_TOOLS" in
         old-*) echo "This Mac has $memory GB: it runs Android phones, from version 0.1.9 of the program on. This one is older, so it earns nothing yet." ;;
@@ -840,6 +887,12 @@ why_nothing() {
     elif [ "$major" -lt 15 ]; then
         echo "macOS 15 or newer, and this Mac has $major"
     fi
+}
+
+# What ioGrid's AI models take of the disk, in GB. The program decides it in the same way (run_ai.rs).
+ai_gb() {
+    memory=$((($(sysctl -n hw.memsize) + 1073741823) / 1073741824))
+    if [ "$memory" -lt 16 ]; then echo 2; else echo 5; fi
 }
 
 # Whether this Mac runs Android phones and neither iPhones nor builds. $memory is what it has.
@@ -1225,6 +1278,146 @@ vm_tools() {
     fi
 }
 
+# ---------------------------------------------------------------------------
+# The place for programs of customers
+# ---------------------------------------------------------------------------
+
+# gVisor locks a program in, and containerd fetches its image. Both come from the releases of their
+# makers, with fixed versions and checksums, into a folder of root. A Docker of the owner has its own.
+# gVisor knows a driver of NVIDIA only by its exact version: a newer gVisor knows newer ones.
+GVISOR=20261221.0
+CONTAINERD=2.4.4
+choose_place() {
+    case "$ARCH" in
+        amd64)
+            cpu=x86_64
+            GVISOR_SUM=e05d5b63a6625fe8305818deda245d67e86b4e6a449bb874c24856783c022fc1
+            CONTAINERD_SUM=5524fcfb7c16530df6f1301a721dad58755c1bde9101a636bfa2faaab4ecc7cc
+            ;;
+        arm64)
+            cpu=aarch64
+            GVISOR_SUM=024eec292495a599c876c4c3fc50d08b41302ad8672ef151203dd4f7ff94b5ce
+            CONTAINERD_SUM=be896bc722befedcc2bf825680611aebc9ba4624830652965cc391b4b3fb2f9e
+            ;;
+    esac
+}
+
+# What $PLACE_TOOLS/made-of has to say.
+made_place() { printf 'gvisor %s\ncontainerd %s\n' "$GVISOR_SUM" "$CONTAINERD_SUM"; }
+
+# sh -c "$PUT_PLACE" - <new folder> <archive of gVisor> <checksum> <archive of containerd> <checksum>
+# <text of made-of>. The archives lie where the person can write, so root copies them first and looks at
+# the copies.
+# shellcheck disable=SC2016 # expanded by the shell of root
+PUT_PLACE='set -eu
+umask 022
+new=$1
+rm -rf "$new"
+mkdir -p "$new"
+put() {
+    (umask 077 && cat "$1" >"$new/archive")
+    sum=$(sha256sum "$new/archive" | cut -c1-64)
+    [ "$sum" = "$2" ] || { echo "a checksum is wrong: $sum, expected was $2" >&2; exit 1; }
+    shift 2
+    tar --no-same-owner -C "$new" "$@"
+    rm "$new/archive"
+}
+put "$2" "$3" -xjf "$new/archive"
+put "$4" "$5" --strip-components=1 -xzf "$new/archive" bin/containerd bin/ctr
+rm -f "$new/containerd-shim-runsc-v1"
+printf "%s\n" "$6" >"$new/made-of"
+chown -R root:root "$new"
+chmod -R u=rwX,go=rX "$new"'
+
+# Before the old program stops: a download may need minutes. The tools that are there stay until then.
+get_place() {
+    NEW_PLACE=0
+    [ "$PROGRAMS" = 1 ] || return 0
+    choose_place
+    [ "$(cat "$PLACE_TOOLS/made-of" 2>/dev/null)" != "$(made_place)" ] || return 0
+    say "Getting what locks the programs of customers in: gVisor and containerd, 120 MB"
+    if ! { download "https://storage.googleapis.com/gvisor/releases/release/$GVISOR/$cpu/gvisor.tar.bz2" "$WORK/gvisor" \
+        && download "https://github.com/containerd/containerd/releases/download/v$CONTAINERD/containerd-static-$CONTAINERD-linux-$ARCH.tar.gz" "$WORK/containerd"; }; then
+        die 2 "The download of gVisor or containerd failed. Nothing was changed."
+    fi
+    NEW_PLACE=1
+    as_root sh -c "$PUT_PLACE" - "$PLACE_TOOLS.new" "$WORK/gvisor" "$GVISOR_SUM" "$WORK/containerd" "$CONTAINERD_SUM" "$(made_place)" \
+        || die 2 "gVisor and containerd could not be put into $PLACE_TOOLS. Nothing was changed."
+}
+
+# The tools of before go beside the new ones, for the way back.
+swap_place() {
+    [ "$NEW_PLACE" = 1 ] || return 0
+    NEW_PLACE=2
+    # shellcheck disable=SC2016 # expanded by the shell of root
+    as_root sh -c 'rm -rf "$1.old"; [ ! -e "$1" ] || mv "$1" "$1.old"; mv "$1.new" "$1"' - "$PLACE_TOOLS"
+}
+
+# Whatever step of that was the last one: without a "new" the new ones are in their place.
+place_back() {
+    # shellcheck disable=SC2016 # expanded by the shell of root
+    case "$NEW_PLACE" in
+        0) return 0 ;;
+        1) as_root rm -rf "$PLACE_TOOLS.new" ;;
+        2) as_root sh -c '[ -e "$1.new" ] || rm -rf "$1"
+[ -e "$1" ] || [ ! -e "$1.old" ] || mv "$1.old" "$1"
+rm -rf "$1.new"' - "$PLACE_TOOLS" ;;
+    esac
+}
+
+# After the new program is up: the tools of before, or all of it when the owner has switched it off.
+clear_place() {
+    [ "$OS$SYSTEM" = linux1 ] || return 0
+    if [ "$PROGRAMS" = 1 ]; then
+        as_root rm -rf "$PLACE_TOOLS.old"
+    elif [ -e "$PLACE_TOOLS" ] || [ -e "$PLACE_DISK" ]; then
+        as_root ip netns delete iogrid-programs 2>/dev/null || true
+        as_root rm -rf "$PLACE_TOOLS" "$PLACE_DISK"
+        say "Programs of customers do not run here any more, and what was here for them is gone."
+    fi
+}
+
+# place-tools and place-unit: the tools and the service file alone, for the trial of the place on a real
+# computer (daemon/crates/workload-program/tests/real-linux.sh).
+place_tools() {
+    [ "$(id -u)" = 0 ] || die 1 "This is for root."
+    cd /
+    umask 022
+    look_around
+    [ "$OS" = linux ] || die 1 "This is for Linux."
+    PROGRAMS=1
+    WORK=$(mktemp -d)
+    trap 'rm -rf "$WORK"' EXIT
+    get_place
+    swap_place
+}
+
+start_place() {
+    if [ "$PROGRAMS" = 0 ]; then
+        remove_file "$PLACE_UNIT"
+        return 0
+    fi
+    # By this name it is none of the programs that this installer looks for and stops.
+    as_root ln -sfn "$PROGRAM" "$PLACE_TOOLS/iogrid-place"
+    place_unit | write_file "$PLACE_UNIT"
+    ctl daemon-reload
+    ctl enable --quiet "$PLACE"
+    ctl restart "$PLACE"
+}
+
+place_is_up() {
+    [ "$PROGRAMS" = 1 ] || return 0
+    i=0
+    while [ "$i" -lt 45 ]; do
+        if [ -S "$PLACE_SOCKET" ] && ctl is-active --quiet "$PLACE"; then return 0; fi
+        i=$((i + 1))
+        sleep 1
+    done
+    warn "The place for programs of customers does not come up. The last lines of its log:"
+    (as_root journalctl -u "$PLACE" -n 20 --no-pager | in_words >&2) || true
+    return 1
+}
+
 # Whoever breaks out of a build is this account. Many Macs still let every account into
 # the home folders, as macOS did before.
 look_at_homes() {
@@ -1306,7 +1499,13 @@ fetch() {
     version=$(as_user "$PERSON" "$NEW" version 2>&1) \
         || die 2 "The program does not run on this system. Nothing was changed. It says: $version"
     say "Got $version"
+    if [ "$PROGRAMS" = 1 ] && ! as_user "$PERSON" "$NEW" place-host --help >/dev/null 2>&1; then
+        die 1 "This version of the program does not run programs of customers. Nothing was changed. To go on without them: IOGRID_PROGRAMS=0"
+    fi
     [ "$OS" = darwin ] || return 0
+    if [ "$WANT_PROGRAMS" = 1 ] && ! as_user "$PERSON" "$NEW" ai-host --help >/dev/null 2>&1; then
+        die 1 "This version of the program has no AI models for a Mac. Nothing was changed. To go on without them: IOGRID_PROGRAMS=0"
+    fi
     # Up to 0.1.6 it does not know the two services of root.
     if as_user "$PERSON" "$NEW" tools-host --help >/dev/null 2>&1; then KNOWS_TOOLS=1; fi
     if as_user "$PERSON" "$NEW" update-host --help >/dev/null 2>&1; then KNOWS_UPDATES=1; fi
@@ -1543,6 +1742,7 @@ configure() {
     [ -z "${IOGRID_KEEP_AWAKE:-}" ] || set -- "$@" "IOGRID_KEEP_AWAKE=$IOGRID_KEEP_AWAKE"
     [ -z "${IOGRID_IOS_RUNNER:-}" ] || set -- "$@" "IOGRID_IOS_RUNNER=$IOGRID_IOS_RUNNER"
     [ -z "$ANDROID" ] || set -- "$@" "IOGRID_ANDROID_BUILDS=$ANDROID"
+    [ -z "$WANT_PROGRAMS" ] || set -- "$@" "IOGRID_PROGRAMS=$WANT_PROGRAMS"
     [ $# -gt 0 ] || return 0
     answer=$(as_service env "IOGRID_STATE_DIR=$STATE" "$@" "$NEW" configure 2>&1) \
         || die 1 "The program does not take these options: $answer"
@@ -1708,6 +1908,40 @@ WantedBy=multi-user.target
 EOF
 }
 
+# It is root, because only root can lock a program in and hold it to its limits. It asks nobody on
+# the internet but the registries that the images are in, and answers only the account of the program.
+place_unit() {
+    cat <<EOF
+[Unit]
+Description=iogrid: the place that locks programs of customers in
+Documentation=https://iogrid.org/onboard
+Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+ExecStart=$PLACE_TOOLS/iogrid-place place-host --account $SERVICE_USER
+RuntimeDirectory=iogrid-programs
+RuntimeDirectoryMode=0755
+Restart=always
+RestartSec=5
+# Below its own control group each program has one with its limits. A program that needs too much memory
+# ends alone.
+Delegate=yes
+OOMPolicy=continue
+TasksMax=infinity
+LimitNOFILE=1048576
+# First it cleans up after the programs, and for that it needs what it has started.
+KillMode=mixed
+TimeoutStopSec=90
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target
+EOF
+}
+
 # launchd_file <label> <lines about what it does>
 launchd_file() {
     cat <<EOF
@@ -1851,6 +2085,7 @@ service_files() {
         old_service_files
     elif [ "$SYSTEM" = 1 ]; then
         echo "$SYSTEM_UNIT"
+        echo "$PLACE_UNIT"
     else
         echo "$PERSON_HOME/.config/systemd/user/$UNIT"
     fi
@@ -2054,6 +2289,8 @@ stop_old() {
     else
         ctl stop "$UNIT" 2>/dev/null || true
         if [ "$SYSTEM" = 1 ]; then
+            # After the program: that says goodbye to those who have something running here.
+            if [ -f "$PLACE_UNIT" ]; then ctl disable --now "$PLACE" 2>/dev/null || true; fi
             [ "$PERSON" = root ] || user_ctl disable --now "$UNIT" 2>/dev/null || true
         elif is_dead_unit; then
             as_root systemctl disable --now "$UNIT" 2>/dev/null || true
@@ -2126,6 +2363,7 @@ start_new() {
         as_root mkdir -p "$STATE"
         as_root chmod 700 "$STATE"
         as_root chown -R "$SERVICE_USER:$SERVICE_USER" "$STATE"
+        start_place
         system_unit | write_file "$service"
         ctl daemon-reload
         ctl enable --quiet "$UNIT"
@@ -2254,6 +2492,7 @@ put_back() {
         [ "$BY_ITSELF" = 1 ] || launch_out "$DAEMONS/$UPDATE_HOST.plist"
     else
         ctl disable --now "$UNIT" 2>/dev/null
+        if [ "$SYSTEM" = 1 ] && [ -f "$PLACE_UNIT" ]; then ctl disable --now "$PLACE" 2>/dev/null; fi
     fi
     stop_processes
     end_account
@@ -2265,6 +2504,7 @@ put_back() {
             at_program rm -f "$PROGRAM"
         fi
     fi
+    place_back || by_yourself "run this installer again, the tools in $PLACE_TOOLS are not the old ones"
     state_back
     n=0
     service_files | while read -r file; do
@@ -2295,6 +2535,9 @@ put_back() {
             case "$manager$SYSTEM" in ctl1) by_hand="sudo systemctl" ;; *) by_hand="systemctl --user" ;; esac
             "$manager" "$verb" "$UNIT" </dev/null 2>/dev/null || by_yourself "$by_hand $verb $UNIT"
         done
+        if [ "$SYSTEM" = 1 ] && [ -f "$PLACE_UNIT" ]; then
+            ctl enable --quiet --now "$PLACE" || by_yourself "sudo systemctl enable --now $PLACE"
+        fi
     fi
     for pid in $BY_HAND; do
         if [ -n "$(processes)" ]; then break; fi
@@ -2345,6 +2588,7 @@ finish() {
         [ "$code" = 130 ] || code=3
         put_back
     elif [ "$DONE" = 0 ]; then
+        place_back
         state_back
     fi
     [ "$DONE" = 1 ] || unmake_account
@@ -2432,6 +2676,14 @@ main() {
         user_unit
         exit 0
     fi
+    if [ "${1:-}" = place-unit ]; then
+        place_unit
+        exit 0
+    fi
+    if [ "${1:-}" = place-tools ]; then
+        place_tools
+        exit 0
+    fi
     if [ "${1:-}" = vm-tools ]; then
         cd /
         umask 022
@@ -2444,6 +2696,7 @@ main() {
     unset IOGRID_PAIR_CODE
     [ -n "${IOGRID_IOS_RUNNER:-}" ] || unset IOGRID_IOS_RUNNER
     [ -n "${IOGRID_KEEP_AWAKE:-}" ] || unset IOGRID_KEEP_AWAKE
+    [ -n "${IOGRID_PROGRAMS:-}" ] || unset IOGRID_PROGRAMS
 
     cd /
     umask 022
@@ -2464,6 +2717,7 @@ main() {
     KNOWS_UPDATES=0 # and the one that gets new versions
     KNOWS_PHONES=0 # it runs Android phones on a Mac that is too small for all else
     HAD_UPDATER=0 # the old one has it
+    NEW_PLACE=0   # 1: there may be new tools for programs of customers. 2: they may be in use
     MADE_PUBLIC=0 # the folder for everybody is new
     MADE_LOG=0    # the folder with the log is new
     LOGS=         # where the services that were here wrote their log
@@ -2482,6 +2736,7 @@ main() {
     check_code
     configure
     get_vm_tools
+    get_place
     # The password may be asked again now, but not while nothing runs.
     [ -z "$SUDO" ] || sudo true
 
@@ -2493,11 +2748,14 @@ main() {
     [ ! -f "$PROGRAM" ] || at_program cp -p "$PROGRAM" "$OLD"
     SWAPPED=1
     at_program mv -f "$NEW" "$PROGRAM"
+    swap_place
     start_new
     wait_until_up || die 3 "The new program does not come up."
+    place_is_up || die 3 "So the installation goes back."
     start_updates
     DONE=1
     CHANGED=0
+    clear_place
     if [ "$OS" = darwin ]; then
         (clear_old) || warn "Not all that the older version left in ${ADOPT:-$PERSON_HOME/.iogrid} could be deleted. The new one does not use it."
         [ -n "${IOGRID_BIN_DIR:-}" ] || link_program
@@ -2527,6 +2785,14 @@ the_end() {
     if [ "$VPN" = 1 ] && [ "${STATUS#*VPN exit: closed}" = "$STATUS" ]; then
         tell "VPN exit: the internet must reach UDP port 51820 of this machine. Open it in the firewall of the machine and of the hoster, and forward it if there is a router."
     fi
+    if [ "$PROGRAMS" = 1 ]; then
+        # The service of root knows the graphics cards. What is missing for one is a sentence of its own.
+        card=$(iogridd_with "$PROGRAM" status 2>/dev/null | sed -n '/^graphics card: /p' | sed -n 1p) || true
+        tell "Programs of customers can run here, each one locked in. How it is: sudo iogridd status. To end it: IOGRID_PROGRAMS=0 in front of 'sh'."
+        tell "$card"
+    elif [ "$WANT_PROGRAMS" = 1 ]; then
+        tell "It now fetches ioGrid's AI models by itself (about $(ai_gb) GB) and measures how fast it is with them, for up to an hour. How it is: iogridd status. To end it: IOGRID_PROGRAMS=0 in front of 'sh'."
+    fi
     if [ -n "$ANDROID" ] || { [ "$OS" = darwin ] && [ "${IOGRID_IOS_RUNNER:-}" = tart ] && [ "$IOS_HINT" != phones ]; }; then
         none=$(printf '%s\n' "$STATUS" | sed -n -e '/^[a-zA-Z]* builds: none/p' -e '/^Android phones: none/p')
         what="builds and phones"
@@ -2535,7 +2801,7 @@ the_end() {
     fi
     tell "$(ios_hint)"
     if [ "$OS" = darwin ] && fdesetup status 2>/dev/null | grep -q "FileVault is On"; then
-        tell "After a restart, log in once: ioGrid starts then."
+        tell "No restart is needed. If this Mac is ever restarted, log in once and ioGrid starts again."
     fi
 }
 

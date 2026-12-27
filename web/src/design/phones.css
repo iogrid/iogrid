@@ -30,16 +30,19 @@
     width: 10.75rem;
   }
   .pbig .ph {
-    font-size: calc(10.75rem / 39);
+    font-size: calc(10.75rem / 39 * var(--fit, 1));
   }
   .phones.many .pbig {
     width: 8.3rem;
   }
   .phones.many .pbig .ph {
-    font-size: calc(8.3rem / 39);
+    font-size: calc(8.3rem / 39 * var(--fit, 1));
   }
+  /* The names stand in one line, however high the phones are. */
   .pbig > .pic {
-    display: block;
+    display: flex;
+    align-items: flex-end;
+    aspect-ratio: 39 / 80;
     color: inherit;
     text-decoration: none;
   }
@@ -73,25 +76,22 @@
   .plist .th {
     display: block;
     flex: none;
-    width: 3.875rem;
-    height: 3.875rem;
-    overflow: hidden;
-    border-radius: 0.625rem 0.625rem 0 0;
+    width: 3.25rem;
     color: inherit;
-    padding: 2px 2px 0;
-  }
-  .plist .th .ph {
-    font-size: calc((3.875rem - 4px) / 39);
+    text-align: center;
+    text-decoration: none;
+    font-size: 2.75rem;
+    line-height: 1;
   }
   .plist .w a {
     font: 600 1.0938rem/1.3 var(--fd);
   }
   .gph {
     flex: none;
-    display: block;
-  }
-  .gph .ph {
-    font-size: 0.72px;
+    width: 2.5rem;
+    text-align: center;
+    font-size: 2rem;
+    line-height: 1;
   }
 
   /* which phone */
@@ -99,7 +99,7 @@
     grid-template-columns: auto 1fr;
     gap: 1.75rem 5.25rem;
     margin-top: 1.875rem;
-    align-items: center;
+    align-items: start;
   }
   .npr {
     display: grid;
@@ -208,6 +208,62 @@
   .kind input:disabled + span .ph {
     opacity: 0.5;
   }
+  /* how large: the four stand on one line, each to scale. A ring only around the one that is taken, as above. */
+  .sizes {
+    min-width: 0;
+  }
+  .sizes legend {
+    font: 600 1.0938rem/1.3 var(--fd);
+    margin-bottom: 0.375rem;
+  }
+  .sizes > div {
+    display: flex;
+    align-items: flex-end;
+    gap: 0.375rem;
+  }
+  .sizes > p {
+    margin-top: 0.625rem;
+    max-width: 25rem;
+    min-height: 2.8em;
+  }
+  .size {
+    position: relative;
+    display: block;
+  }
+  .size input {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    opacity: 0;
+    margin: 0;
+    cursor: pointer;
+    z-index: 2;
+  }
+  .size > span {
+    display: grid;
+    justify-items: center;
+    min-width: 4.75rem;
+    padding: 0.75rem 0.625rem 0.5rem;
+    border-radius: 1.125rem;
+  }
+  .size .ph {
+    font-size: 1.35px;
+  }
+  .size b {
+    font: 600 1rem/1.2 var(--fd);
+    margin-top: 0.5rem;
+  }
+  .size input:checked + span {
+    box-shadow: inset 0 0 0 3px currentColor;
+  }
+  .size input:focus-visible + span {
+    outline: 3px solid currentColor;
+    outline-offset: 3px;
+  }
+  .sizes:disabled .size input {
+    cursor: default;
+  }
   .appl {
     display: flex;
     flex-wrap: wrap;
@@ -275,7 +331,12 @@
     margin-top: 0.5rem;
   }
   .phd > .big .ph {
-    font-size: 5px;
+    font-size: calc(5px * var(--fit, 1));
+  }
+  .phd .kindm {
+    font-size: 3.75rem;
+    line-height: 1;
+    margin-bottom: 0.875rem;
   }
   .phd h2 {
     margin-top: 2.375rem;
@@ -344,7 +405,7 @@
     transform: translateY(-50%);
   }
   .rp .ph {
-    font-size: min(7.4px, calc((100svh - 130px) / 80));
+    font-size: calc(min(7.4px, (100svh - 130px) / 80) * var(--fit, 1));
     box-shadow: 0 0 0 0.22em rgba(255, 255, 255, 0.4);
   }
   .rb {
@@ -462,7 +523,7 @@
     box-shadow: inset 0 0 0 1.5px var(--edge);
   }
   .gohome svg {
-    height: 1.0625rem;
+    height: 1.375rem;
     width: auto;
   }
   .beside .thinw {
@@ -592,7 +653,7 @@
     padding: 0.25rem 0.25rem 0;
   }
   .mpic .ph {
-    font-size: 7.6px;
+    font-size: calc(7.6px * var(--fit, 1));
   }
 
   @media (prefers-reduced-motion: no-preference) {
@@ -616,7 +677,7 @@
       width: 9.5rem;
     }
     .pbig .ph {
-      font-size: calc(9.5rem / 39);
+      font-size: calc(9.5rem / 39 * var(--fit, 1));
     }
     .phd {
       grid-template-columns: minmax(0, 1fr);
@@ -665,6 +726,19 @@
     .kind .kp .ph {
       font-size: 3.1px;
     }
+    .sizes > div {
+      gap: 0.25rem;
+    }
+    .size {
+      flex: 1 1 auto;
+    }
+    .size > span {
+      min-width: 0;
+      padding-inline: 0.25rem;
+    }
+    .size .ph {
+      font-size: 1.15px;
+    }
     .rl {
       align-items: start;
     }
@@ -697,7 +771,7 @@
       transform: none;
     }
     .rp .ph {
-      font-size: clamp(2px, calc((100svh - 575px) / 80), 4px);
+      font-size: calc(clamp(2px, (100svh - 575px) / 80, 4px) * var(--fit, 1));
     }
     .rb {
       left: 1.25rem;
@@ -715,7 +789,7 @@
       height: min(25rem, 46svh);
     }
     .mpic .ph {
-      font-size: 6px;
+      font-size: calc(6px * var(--fit, 1));
     }
   }
 
@@ -791,6 +865,9 @@
     }
     .kind .kp .ph {
       font-size: 2.2px;
+    }
+    .size .ph {
+      font-size: 0.9px;
     }
   }
 }

@@ -6,7 +6,7 @@ import type { Route } from "next";
 import { useRouter } from "next/navigation";
 
 import { WorkspaceNotice } from "@/components/dashboard/workspace-notice";
-import { AppSign, Button, Input, Phone as Drawn, Row, Rows, Section, Still, useSay } from "@/design";
+import { AppSign, Button, Input, OsSign, Phone as Drawn, Row, Rows, Section, Still, useSay } from "@/design";
 import { isOpen } from "@/lib/home/words";
 import { useOffer } from "@/lib/pay-and-open";
 import {
@@ -26,9 +26,12 @@ import {
   minutePrice,
   needsTokens,
   nextMinutes,
+  goesOnOpen,
   phonesOf,
+  STAYS,
   removeApp,
   renamePhone,
+  resizePhone,
   saved,
   stopped,
   usedSoFar,
@@ -40,6 +43,7 @@ import {
   type PhoneCredit,
   type Phones,
 } from "@/lib/phones";
+import { ON, SIZE, type PhoneSize } from "@/lib/phone-size";
 import { useSettled } from "@/lib/use-settled";
 import { useWorkspace } from "@/lib/use-workspace";
 import { useWallet } from "@/lib/wallet";
@@ -50,6 +54,7 @@ import { BuyAndOpen } from "./buy-and-open";
 import { drawn, GoIn } from "./my-phones";
 import { Place } from "./place";
 import { Question } from "./question";
+import { Sizes } from "./sizes";
 import { usePause } from "./use-pause";
 import { usePhones } from "./use-phones";
 
@@ -164,7 +169,7 @@ function news(phone: Phone, credit?: PhoneCredit): string {
   const words = stopped(last.reason, phone);
   // Why it ended is of no use to him once he has bought more: it reads as if they were gone already.
   if (isPause(words) || (isUsedUp(words) && !needsTokens(phone, credit)))
-    return `Paused ${when(last.at)}. ${phone.keeps_data && phone.data && !phone.trouble ? "Everything is kept, it opens as you left it." : (saved(phone) ?? "")}`.trim();
+    return `Paused ${when(last.at)}. ${phone.keeps_data && phone.data && !phone.trouble ? STAYS : (saved(phone) ?? "")}`.trim();
   return `${words.title} ${words.text}`;
 }
 
@@ -227,6 +232,9 @@ function About({ workspace, all, phone, failed, ready, bring, again, onGone }: P
               <Drawn {...drawn(phone)} />
             </div>
             <div>
+              <div className="only-m kindm">
+                <OsSign os={platform} mark={open ? undefined : "paused"} />
+              </div>
               <h1 tabIndex={-1}>{name}</h1>
               <p role="status" className="lead" style={{ marginTop: 10 }}>
                 {news(phone, credit)}
@@ -254,7 +262,7 @@ function About({ workspace, all, phone, failed, ready, bring, again, onGone }: P
               <p id="price" className="small soft" style={{ marginTop: 18 }}>
                 {cost ? nextMinutes(cost) : has ? `${formatGrid(has.price)} for each started minute.` : "It costs GRID for each started minute, from the moment it is there."}
                 {!cost?.free && !buys && !others && credit ? ` ${enough(credit, platform, cost)}` : ""}
-                {open ? " If you only close its page, it stays open and goes on costing." : ""}
+                {open ? ` ${goesOnOpen("its page", phone.opening?.idle_seconds)}` : ""}
                 {has?.little && !buys && !credit?.frozen ? (
                   <>
                     {" "}
@@ -283,6 +291,7 @@ function About({ workspace, all, phone, failed, ready, bring, again, onGone }: P
       <Section title="About it">
         <Rows>
           <Name workspace={workspace} phone={phone} again={again} />
+          {all.sizes?.[platform] && phone.size && (stays || !open) ? <ItsSize workspace={workspace} phone={phone} now={phone.size} all={all.sizes[platform]} again={again} /> : null}
           <Row title={KIND[platform]} more={stays ? "It stays until you delete it." : "It is made for one time."} />
           <Row title={stays ? "Delete it" : "Throw it away"} more={stays ? "You can bring it back for 7 days." : "It cannot be brought back."}>
             <Button look="line" small about={name} busy={busy} onClick={() => setDeletes(true)}>
@@ -471,6 +480,79 @@ function OnIt({ workspace, phone, takes, lastGoes, bring, again }: { workspace: 
 }
 const stays = (phone: Phone) => phone.stays;
 const KIND_OF = { android: "an Android", ios: "an iPhone" };
+
+/** Another size is there from the next opening on: Android cannot change under an app that is open. */
+function ItsSize({ workspace, phone: { id, opening }, now, all, again }: { workspace: string; phone: Phone; now: PhoneSize; all: PhoneSize[]; again(): void }) {
+  const [to, setTo] = React.useState<PhoneSize>();
+  const [busy, setBusy] = React.useState(false);
+  const [mistake, setMistake] = React.useState<string>();
+  const change = React.useRef<HTMLButtonElement>(null);
+  const form = React.useRef<HTMLFormElement>(null);
+  const edits = to !== undefined;
+  const had = React.useRef(false);
+  React.useEffect(() => {
+    if (edits) form.current?.querySelector<HTMLInputElement>("input:checked")?.focus();
+    else if (had.current) change.current?.focus();
+    had.current = edits;
+  }, [edits]);
+  if (!edits) {
+    const waits = opening?.size && opening.size !== now;
+    return (
+      <Row title="Its size" more={waits ? `${SIZE[now]} from the next time you open it. Now it is open as ${ON[opening.size!]}.` : SIZE[now]}>
+        <Button ref={change} look="line" small about="its size" onClick={() => setTo(now)}>
+          Change
+        </Button>
+      </Row>
+    );
+  }
+  const close = () => {
+    setTo(undefined);
+    setMistake(undefined);
+  };
+  const save = async () => {
+    if (to === now) return close();
+    setBusy(true);
+    try {
+      await resizePhone(workspace, id, to);
+      close();
+      again();
+    } catch (e) {
+      setMistake(why(e));
+    }
+    setBusy(false);
+  };
+  return (
+    <li className="stk1">
+      <form
+        ref={form}
+        className="w"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (!busy) void save();
+        }}
+        onKeyDown={(e) => {
+          if (e.key === "Escape") close();
+        }}
+      >
+        <Sizes all={all} now={to} label="Its size" disabled={busy} onPick={setTo} />
+        <p className="small soft">{opening ? "It is open now, and has the new size the next time you open it. " : ""}All that is on it stays.</p>
+        {mistake ? (
+          <p role="alert" className="mistake">
+            {mistake}
+          </p>
+        ) : null}
+        <div className="row" style={{ marginTop: 12 }}>
+          <Button type="submit" small busy={busy}>
+            Save
+          </Button>
+          <Button look="word" onClick={close}>
+            Leave it
+          </Button>
+        </div>
+      </form>
+    </li>
+  );
+}
 
 function Name({ workspace, phone: { id, name }, again }: { workspace: string; phone: Phone; again(): void }) {
   const [to, setTo] = React.useState<string>();

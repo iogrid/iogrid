@@ -5,7 +5,9 @@ import type { Route } from "next";
 import { cn } from "@/lib/utils";
 import { atMost, Big } from "./amount";
 import { type Tone, tone } from "./field";
-import { In, Logo, Out, Ring, Stick } from "./marks";
+import { ComputersSign, PhonesSign } from "./icons";
+import { OsSign, type Os } from "./os";
+import { Logo } from "./marks";
 import { PLACES } from "./places";
 import { initial } from "./small";
 
@@ -37,7 +39,7 @@ export function TopLine({ me, home = PLACES.home, bare, left, right, enter }: To
     <header className="top" style={style}>
       <Link className="logo l" href={(me ? home : "/") as Route}>
         <Logo />
-        <span className="vh">io </span>Grid<span className="vh"> home</span>
+        <span className="vh">io Grid home</span>
       </Link>
       <div className="me">
         {bare ? null : me ? (
@@ -72,6 +74,8 @@ export interface Side {
   says: string;
   on: boolean;
   trouble?: boolean;
+  /** There is only one, and this is its kind. */
+  os?: Os;
 }
 
 export interface BarProps {
@@ -93,9 +97,9 @@ const LINKS = { macs: PLACES.macs, balance: PLACES.balance, phones: PLACES.phone
 /** Three links that say what is so: my Macs, my balance, my phones. The same on every page. */
 export function Bar({ here, macs, phones, balance, under = "GRID", away, links = LINKS }: BarProps) {
   const at = (of: BarProps["here"]) => (here === of ? ("page" as const) : undefined);
-  const end = (side: Side, running: React.ReactNode, still: React.ReactNode) => (
+  const end = (side: Side, sign: React.ReactNode) => (
     <>
-      {side.on ? running : still}
+      {sign}
       <span>
         {side.name} <small>{side.says}</small>
       </span>
@@ -106,7 +110,7 @@ export function Bar({ here, macs, phones, balance, under = "GRID", away, links =
   return (
     <nav className="bar" aria-label="Main" data-away={away || undefined}>
       <Link href={links.macs as Route} className={cn("seg s", macs.trouble ? tone("bad") : tone("sun", macs.on))} aria-current={at("macs")}>
-        {end(macs, <Stick />, <In />)}
+        {end(macs, macs.os ? <OsSign os={macs.os} /> : <ComputersSign />)}
       </Link>
       <Link
         href={links.balance as Route}
@@ -120,7 +124,7 @@ export function Bar({ here, macs, phones, balance, under = "GRID", away, links =
         <small>{under}</small>
       </Link>
       <Link href={links.phones as Route} className={cn("seg n", tone("night", phones.on))} aria-current={at("phones")}>
-        {end(phones, <Ring />, <Out />)}
+        {end(phones, phones.os ? <OsSign os={phones.os} className={phones.os === "ios" ? "held" : undefined} /> : <PhonesSign />)}
       </Link>
     </nav>
   );

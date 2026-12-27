@@ -73,13 +73,16 @@ type Copy struct {
 // ErrNotFound: there is no such program in this workspace.
 var ErrNotFound = errors.New("programs: no such program")
 
+// ErrNoPort: the program takes no requests.
+var ErrNoPort = errors.New("programs: the program has no port")
+
 // Run is a run that may answer a request.
 type Run struct{ ID, ProviderID string }
 
 // Directory finds the runs of a program. The doors use it, and see nothing else of the tables.
 type Directory interface {
 	// Ready returns the runs that are ready, that of the lowest copy first. None is no error: the program is
-	// there and cannot answer now. A program of another workspace, or without a port, is ErrNotFound.
+	// there and cannot answer now. A program of another workspace is ErrNotFound, and one without a port ErrNoPort.
 	Ready(ctx context.Context, workspaceID, programID string) ([]Run, error)
 }
 
@@ -133,13 +136,15 @@ CREATE INDEX IF NOT EXISTS program_runs_provider ON program_runs (provider_id) W
 
 // Ready implements Directory.
 func (t *Tables) Ready(ctx context.Context, workspaceID, programID string) ([]Run, error) {
-	var known bool
-	if err := t.pool.QueryRow(ctx, `SELECT EXISTS (SELECT FROM programs WHERE id = $1 AND workspace_id = $2 AND port > 0)`,
-		programID, workspaceID).Scan(&known); err != nil {
-		return nil, fmt.Errorf("programs: ready: %w", err)
-	}
-	if !known {
+	var port int
+	err := t.pool.QueryRow(ctx, `SELECT port FROM programs WHERE id = $1 AND workspace_id = $2`, programID, workspaceID).Scan(&port)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
 		return nil, ErrNotFound
+	case err != nil:
+		return nil, fmt.Errorf("programs: ready: %w", err)
+	case port == 0:
+		return nil, ErrNoPort
 	}
 	rows, err := t.pool.Query(ctx, `SELECT id, provider_id FROM program_runs
 WHERE program_id = $1 AND state = $2 AND ended_at IS NULL AND provider_id <> '' ORDER BY copy`, programID, Ready)

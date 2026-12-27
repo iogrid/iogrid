@@ -1,8 +1,9 @@
 name: ios-builds-ci
 
-# The whole way of an iOS build with the real programs: the iogrid command, the
-# services, PostgreSQL, an S3 server, and iogridd on a stand-in for a Mac. What it
-# proves is in coordinator/tests/builds; it needs no Mac.
+# The whole way of an iOS build, and of a customer's program, with the real programs:
+# the iogrid command, the services, PostgreSQL, an S3 server, and iogridd on a stand-in
+# for a Mac or with a made-up place for programs. What it proves is in
+# coordinator/tests/builds; it needs no Mac.
 
 on:
   push:
@@ -18,6 +19,7 @@ on:
       - 'coordinator/services/billing-svc/**'
       - 'coordinator/services/build-gateway/**'
       - 'coordinator/services/demo-gateway/**'
+      - 'coordinator/services/gateway-bff/**'
       - 'coordinator/tests/builds/**'
       - 'demo-device/go.*'
       - 'demo-device/internal/**'
@@ -40,6 +42,7 @@ on:
       - 'coordinator/services/billing-svc/**'
       - 'coordinator/services/build-gateway/**'
       - 'coordinator/services/demo-gateway/**'
+      - 'coordinator/services/gateway-bff/**'
       - 'coordinator/tests/builds/**'
       - 'demo-device/go.*'
       - 'demo-device/internal/**'
@@ -64,7 +67,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2, 3] # as in TestBuilds; TestParts compares them
+        part: [1, 2, 3, 4] # as in TestBuilds; TestParts compares them
     runs-on: ubuntu-24.04
     # A part takes six to nine minutes; with nothing in the cache iogridd alone takes three more.
     timeout-minutes: 18

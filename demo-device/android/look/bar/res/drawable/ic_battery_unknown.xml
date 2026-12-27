@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The machine under the phone has no battery that could run low, so this one is full. Without it there stands a question mark. An app that
+     asks Android for the battery hears what it has always heard. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="12dp"
+    android:height="24dp"
+    android:viewportWidth="12"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M4.2,0 h3.6 a0.8,0.8 0 0 1 0.8,0.8 V2.2 H9.8 A2.2,2.2 0 0 1 12,4.4 V21.8 A2.2,2.2 0 0 1 9.8,24 H2.2 A2.2,2.2 0 0 1 0,21.8 V4.4 A2.2,2.2 0 0 1 2.2,2.2 H3.4 V0.8 A0.8,0.8 0 0 1 4.2,0 z" />
+</vector>

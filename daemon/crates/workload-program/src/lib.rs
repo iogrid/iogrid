@@ -5,13 +5,23 @@
 //!   Linux, WSL containers on Windows, Tart on a Mac. The order never says which.
 //! * [`Door`]: how a request comes to a run. The line (`iogrid-line`) asks it.
 //! * `made_up`: a place for tests, with the feature of that name.
+//! * [`poll`] and [`worker`]: ask the service for programs, run them in a place, and say how it is with them.
+//! * `gvisor`, `host` and `socket`: the place on Linux, the service of root that has it, and the way there.
 
+#[cfg(target_os = "linux")]
+pub mod gvisor;
+#[cfg(target_os = "linux")]
+pub mod host;
 #[cfg(any(test, feature = "made-up"))]
 pub mod made_up;
 pub mod order;
 pub mod place;
+pub mod poll;
+#[cfg(target_os = "linux")]
+pub mod socket;
+pub mod worker;
 
-pub use order::{End, Failure, Hidden, Offer, Order, Processor, Report, RunId, Stage};
+pub use order::{End, Failure, Hidden, Offer, Order, Processor, Report, RunId, Stage, OWN_AI};
 pub use place::{Exit, Log, OpenDoor, Place, PortOf, Stream, Trouble};
 
 use async_trait::async_trait;

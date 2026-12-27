@@ -60,6 +60,10 @@ const (
 	Line Kind = "line" // does it still get through to us? The relay says the same back
 	End  Kind = "end"
 
+	// What a program needs of the phone of its owner, and no page asks (still.go).
+	Still Kind = "still" // what is on the glass now
+	Start Kind = "start" // an app
+
 	Hello    Kind = "hello"
 	State    Kind = "state"
 	Keyboard Kind = "keyboard"
@@ -93,6 +97,7 @@ type Short struct {
 	Out  []byte    // the new message; nil when it is for the relay alone
 	At   time.Time // when it came, from a visitor
 
+	ID     uint32 // of a Still: the number of the question
 	Finger int    // of a Touch
 	Phase  string // of a Touch
 	JPEG   bool   // of a Hello: pictures are JPEG, else H.264
@@ -106,6 +111,8 @@ type Short struct {
 	// which this device comes back, and the number of its connection, from 1.
 	Again string
 	Line  int
+	// Stills is, of a Hello, that this device answers a Still.
+	Stills bool
 }
 
 type (
@@ -129,13 +136,15 @@ type (
 		Buttons []string `json:"buttons,omitempty"`
 		// Browser: a link may be the address of a web page. Only the phone of its owner says it.
 		Browser bool `json:"browser,omitempty"`
+		// Still is what this phone can say of its glass. Only the phone of its owner says it.
+		Still []string `json:"still,omitempty"`
 	}
 )
 
 var (
 	phases  = []string{"down", "move", "up"}
 	buttons = []string{"home", "back"}
-	keys    = []string{"enter", "delete", "tab", "escape", "arrow-up", "arrow-down", "arrow-left", "arrow-right"}
+	keys    = []string{"enter", "delete", "tab", "escape", "arrow-up", "arrow-down", "arrow-left", "arrow-right", "clear"}
 	turns   = []string{"portrait", "landscape"}
 	phones  = []string{"ios", "android"}
 	states  = []string{"booting", "installing", "launching", "running", "app_stopped"}
@@ -151,7 +160,9 @@ func FromVisitor(raw []byte) (*Short, error) {
 		return nil, err
 	}
 	switch kind {
-	case Touch, Text, Key, Button, Rotate, Restart, Link:
+	case Still:
+		return f.still()
+	case Touch, Text, Key, Button, Rotate, Restart, Link, Start:
 		m, err := f.does(kind)
 		if err != nil || m == nil {
 			return nil, err
@@ -209,6 +220,8 @@ func (f fields) does(kind Kind) (*Short, error) {
 		return f.word(Rotate, "to", turns)
 	case Link:
 		return f.link()
+	case Start:
+		return f.start()
 	}
 	return Simple(kind), nil
 }
@@ -254,12 +267,19 @@ func FromDevice(raw []byte) (*Short, error) {
 		if f["browser"] != nil && !f.get("browser", &m.Browser) {
 			return nil, ErrBroken
 		}
+		if f["still"] != nil && !f.get("still", &m.Still) {
+			return nil, ErrBroken
+		}
+		m.Still = slices.DeleteFunc(m.Still, func(one string) bool { return !slices.Contains(stills, one) })
+		if len(m.Still) > len(stills) {
+			return nil, ErrBroken
+		}
 		m.Device = printable(m.Device, maxName, "")
 		var direct bool
 		if f["direct"] != nil && !f.get("direct", &direct) {
 			return nil, ErrBroken
 		}
-		hello := &Short{Kind: Hello, Out: encode(m), JPEG: m.Codec == jpegTag, Direct: direct}
+		hello := &Short{Kind: Hello, Out: encode(m), JPEG: m.Codec == jpegTag, Direct: direct, Stills: len(m.Still) > 0}
 		if f["again"] != nil && (!f.get("again", &hello.Again) || !isHash(hello.Again) || !f.get("line", &hello.Line) || hello.Line < 1) {
 			return nil, ErrBroken
 		}
@@ -277,6 +297,8 @@ func FromDevice(raw []byte) (*Short, error) {
 		}{Keyboard, shown})}, nil
 	case Link:
 		return f.linked()
+	case Start:
+		return f.started()
 	case Offer, Candidate, Way, Sent:
 		return f.direct(kind)
 	}
@@ -318,6 +340,8 @@ type Picture struct {
 	Out  []byte
 	Key  bool // can be shown without the ones before it
 	JPEG bool
+	// Still is the number of the question that this one answers. 0: it belongs to the film.
+	Still uint32
 }
 
 // ReadPicture checks a binary message and clears what the contract leaves free. It keeps
@@ -327,6 +351,9 @@ func ReadPicture(raw []byte) (*Picture, error) {
 		return nil, ErrBroken
 	}
 	kind := raw[0]
+	if kind == kindStill {
+		return readStill(raw)
+	}
 	if kind != 1 && kind != 2 {
 		return nil, nil
 	}

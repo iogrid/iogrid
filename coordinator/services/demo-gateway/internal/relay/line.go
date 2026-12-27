@@ -20,7 +20,8 @@ const (
 
 type item struct {
 	data    []byte
-	picture bool
+	picture bool // of the film
+	still   bool // an answer with a picture in it
 	at      time.Time
 }
 
@@ -63,7 +64,7 @@ func (l *line) picture(p *wire.Picture) (dropped int, ask bool) {
 		}
 	}
 	l.needKey = false
-	l.items = append(l.items, item{p.Out, true, now})
+	l.items = append(l.items, item{data: p.Out, picture: true, at: now})
 	l.bytes += len(p.Out)
 	l.wake()
 	return dropped, false
@@ -72,7 +73,13 @@ func (l *line) picture(p *wire.Picture) (dropped int, ask bool) {
 // short puts a short message in. It is never dropped; false means that the visitor takes
 // nothing at all. fresh: the pictures before it are worth nothing, and after it comes a
 // key frame (a new size or codec).
-func (l *line) short(data []byte, fresh bool) bool {
+func (l *line) short(data []byte, fresh bool) bool { return l.put(item{data: data}, fresh) }
+
+// still puts an answer with a picture in, in its order between the short messages: it is as little dropped as one of those. There is one for
+// each question, and the next question comes after it.
+func (l *line) still(data []byte) bool { return l.put(item{data: data, still: true}, false) }
+
+func (l *line) put(it item, fresh bool) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.close != 0 {
@@ -85,7 +92,7 @@ func (l *line) short(data []byte, fresh bool) bool {
 		l.dropPictures()
 		l.needKey = true
 	}
-	l.items = append(l.items, item{data: data})
+	l.items = append(l.items, it)
 	l.shorts++
 	l.wake()
 	return true

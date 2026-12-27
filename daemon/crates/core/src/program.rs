@@ -569,6 +569,7 @@ impl Program {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::renewal::Work;
     use axum::routing::post;
 
     fn version(text: &str) -> Version {
@@ -734,7 +735,7 @@ mod tests {
             let answer = serde_json::json!({"version": "9.0.1", "go": true});
             self.hears(200, answer).await;
             self.root_says(Step::Ready, "");
-            self.program.renewal.set_work(0, true);
+            self.program.renewal.set_work(Work::Builds, 0, true);
             self.program.now.lock().held_since = Instant::now().checked_sub(SETTLED);
             self.program.go_on();
             assert_eq!(self.wish(), "install 9.0.1\n");
@@ -783,7 +784,7 @@ mod tests {
         assert_eq!(mac.told()["wanted"], "9.0.1");
 
         // Root has it. A customer is here, and stays.
-        mac.program.renewal.set_work(1, false);
+        mac.program.renewal.set_work(Work::Builds, 1, false);
         mac.root_says(Step::Ready, "");
         assert!(mac.program.renewal.why_none().is_some() && !mac.program.renewal.moves());
         assert!(
@@ -797,7 +798,7 @@ mod tests {
             (&"waiting".into(), &1.into())
         );
         // He has ended.
-        mac.program.renewal.set_work(0, true);
+        mac.program.renewal.set_work(Work::Builds, 0, true);
         let long_ago = Instant::now().checked_sub(SETTLED);
         mac.program.now.lock().held_since = long_ago;
         mac.program.go_on();
@@ -862,7 +863,7 @@ mod tests {
             .program
             .words()
             .contains(" Without it this machine gets no work from "));
-        mac.program.renewal.set_work(2, false);
+        mac.program.renewal.set_work(Work::Builds, 2, false);
         mac.root_says(Step::Ready, "");
         let answer = serde_json::json!({
             "version": "9.0.1", "go": true, "by": by, "now": true, "what": "A fault is repaired."
@@ -886,7 +887,7 @@ mod tests {
         let mac = Machine::new(true).await;
         let answer = serde_json::json!({"version": "9.0.1", "go": true});
         mac.hears(200, answer).await;
-        mac.program.renewal.set_work(1, false);
+        mac.program.renewal.set_work(Work::Builds, 1, false);
         mac.root_says(Step::Ready, "");
         mac.program.now.lock().held_since = Instant::now().checked_sub(GRACE * 2);
         mac.program.go_on();
@@ -915,7 +916,7 @@ mod tests {
         ] {
             for root_is_there in [true, false] {
                 let mac = Machine::new(root_is_there).await;
-                mac.program.renewal.set_work(1, false);
+                mac.program.renewal.set_work(Work::Builds, 1, false);
                 if let Some(step) = step {
                     mac.root_says(step, "because");
                 }
@@ -966,7 +967,7 @@ mod tests {
             // It has ended.
             for step in [Step::Later, Step::Refused, Step::Failed, Step::Done] {
                 mac.root_says(step, "because");
-                mac.program.renewal.set_work(1, false);
+                mac.program.renewal.set_work(Work::Builds, 1, false);
                 assert!(!mac.is_closed(), "{status} {step:?}");
             }
         }

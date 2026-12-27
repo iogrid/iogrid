@@ -11,6 +11,7 @@
     {"name": "text without control characters", "from": "visitor", "text": "{\"t\":\"text\",\"text\":\"a\\u0000b\\u001b[31mc\\nd\"}", "does": "pass", "out": "{\"t\":\"text\",\"text\":\"ab[31mc\\nd\"}"},
     {"name": "empty text", "from": "visitor", "text": "{\"t\":\"text\",\"text\":\"\"}", "does": "drop"},
     {"name": "key", "from": "visitor", "text": "{\"t\":\"key\",\"key\":\"enter\"}", "does": "pass"},
+    {"name": "the key that empties a field", "from": "visitor", "text": "{\"t\":\"key\",\"key\":\"clear\"}", "does": "pass"},
     {"name": "arrow key", "from": "visitor", "text": "{\"t\":\"key\",\"key\":\"arrow-left\"}", "does": "pass"},
     {"name": "a key that is not on the list", "from": "visitor", "text": "{\"t\":\"key\",\"key\":\"f13\"}", "does": "drop"},
     {"name": "home", "from": "visitor", "text": "{\"t\":\"button\",\"name\":\"home\"}", "does": "pass"},
@@ -83,7 +84,7 @@
     {"name": "a picture of H.264 between key frames", "from": "device", "hex": "01000000000000080000000000a7d8c00000000141", "does": "pass"},
     {"name": "the free bytes and flags are cleared", "from": "device", "hex": "01ffabcd000000070000000000989680000000016742", "does": "pass", "out": "01010000000000070000000000989680000000016742"},
     {"name": "a JPEG", "from": "device", "hex": "02010000000000090000000000b71b00ffd8ffd9", "does": "pass"},
-    {"name": "a picture of an unknown kind", "from": "device", "hex": "03010000000000070000000000989680000000016742", "does": "drop"},
+    {"name": "a picture of an unknown kind", "from": "device", "hex": "09010000000000070000000000989680000000016742", "does": "drop"},
     {"name": "a header without data", "from": "device", "hex": "01010000000000070000000000989680", "does": "close"},
     {"name": "less than a header", "from": "device", "hex": "0101", "does": "close"},
 

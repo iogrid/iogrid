@@ -43,7 +43,7 @@ quinn-udp = { version = "0.6", default-features = false, features = ["tracing"] 
 socket2 = "0.6"
 
 # The way through our server: a WebSocket on port 443 (MIT).
-tokio-tungstenite = { version = "0.28", default-features = false, features = ["connect", "rustls-tls-webpki-roots"] }
+tokio-tungstenite = { version = "0.30", default-features = false, features = ["connect", "rustls-tls-webpki-roots"] }
 
 # A port that the home's router opens: PCP, NAT-PMP and UPnP (MIT or Apache-2.0).
 portmapper = { version = "0.20", default-features = false }

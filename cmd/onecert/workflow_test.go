@@ -588,7 +588,7 @@ func TestTheWorkflowIsNarrow(t *testing.T) {
 			t.Errorf("%q is there %d times, not %d", what, n, want)
 		}
 	}
-	if !strings.Contains(string(must(os.ReadFile("../../.github/workflows/cli-ci.yml"))), "\n        program: [adhoc, onecert]\n") {
+	if !strings.Contains(string(must(os.ReadFile("../../.github/workflows/cli-ci.yml"))), "\n        folder: [cmd/adhoc, cmd/onecert, cmd/testflight, images/ai-sound, images/ai-mac/transcribe-server]\n") {
 		t.Error("cli-ci does not run these tests")
 	}
 	pinned := regexp.MustCompile(`uses: actions/(checkout|setup-go|upload-artifact)@[0-9a-f]{40}\n`)
