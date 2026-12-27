@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"io"
+	"slices"
 	"testing"
 	"testing/iotest"
 	"time"
@@ -82,6 +83,26 @@ func TestOrderKey(t *testing.T) {
 	}
 	if err := goodPassHere(t).HandOver(io.Discard, private[:31]); err == nil {
 		t.Error("a key that is too short was taken")
+	}
+}
+
+// The key of an order comes out only as that key. What comes out as content goes to the program, which may print it.
+func TestHandOver_IsNeverContent(t *testing.T) {
+	p := goodPassHere(t)
+	sum := sha256.Sum256([]byte(p.text))
+	var closed bytes.Buffer
+	if err := p.HandOver(&closed, orderPair); err != nil {
+		t.Fatal(err)
+	}
+	want := `{"order":"` + anOrder + `","key":"` + b64.EncodeToString(orderPair) + `"}`
+	if got, err := open(closed.Bytes(), markKey, infoKey+aRun, sum[:], roomKey); err != nil || string(got) != want {
+		t.Errorf("the room does not get the key: %v, %d bytes", err, len(got))
+	}
+	changed := slices.Concat([]byte(markRoom), closed.Bytes()[len(markRoom):])
+	for name, raw := range map[string][]byte{"as it is": closed.Bytes(), "with the mark of content": changed} {
+		if got, err := open(raw, markRoom, infoRoom+aRun, sum[:], roomKey); err == nil {
+			t.Errorf("%s: it came out as content, %d bytes", name, len(got))
+		}
 	}
 }
 
