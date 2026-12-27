@@ -1,6 +1,7 @@
 package direct_test
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/binary"
@@ -10,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -191,6 +193,7 @@ func TestTheDirectWayDiesUnderARequest(t *testing.T) {
 // once; the second is the longest time without one.
 func (w *world) ticks(url string) (func() error, func() time.Duration) {
 	ctx, stop := context.WithCancel(context.Background())
+	w.t.Cleanup(stop) // else a test that fails waits for ever
 	r := must[*http.Request](w.t)(http.NewRequestWithContext(ctx, http.MethodGet, url+"/ticks", nil))
 	answer := must[*http.Response](w.t)(http.DefaultClient.Do(r))
 	var longest time.Duration
@@ -510,6 +513,56 @@ func TestWhoHangsUpPaysForWhatCame(t *testing.T) {
 		if time.Since(began) > 3*time.Second {
 			t.Fatalf("charged: %s, %d at the door", book.all(), w.doors.Load())
 		}
+	}
+}
+
+// Who has no credit is told so before the home takes a question of several MB, however many there are.
+func TestWithoutCreditNothingIsRead(t *testing.T) {
+	t.Parallel()
+	s := near(port, port)
+	s.counted = &ledger{budget: 0}
+	w := newWorld(t, s)
+	end := w.connect(func(c *direct.Config) { c.Model = "small" })
+	if _, now := w.waitFor(end, direct.ByDirect, 5*time.Second); now == nil {
+		t.Fatal("no direct way")
+	}
+	for n := range 100 { // as many as there may be at once
+		conn := must[net.Conn](t)(end.Dial())
+		defer func() { _ = conn.Close() }()
+		_, _ = fmt.Fprintf(conn, "POST /v1/chat/completions HTTP/1.1\r\nHost: home\r\nIogrid-Call: %d\r\nContent-Type: application/json\r\nContent-Length: 8000000\r\n\r\n", n+1)
+		_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+		answer, err := http.ReadResponse(bufio.NewReader(conn), nil)
+		if err != nil {
+			t.Fatalf("question %d waits for its body: %v", n, err)
+		}
+		if answer.Header.Get("Iogrid-Direct") == "" || answer.StatusCode == http.StatusOK {
+			t.Fatalf("question %d: %d %v", n, answer.StatusCode, answer.Header)
+		}
+	}
+}
+
+// Who may not come here any more loses the direct connection as well, with what runs on it.
+func TestADirectWayIsTakenBack(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, near(port, port))
+	end := w.connect(nil)
+	if _, now := w.waitFor(end, direct.ByDirect, 5*time.Second); now == nil {
+		t.Fatal("no direct way")
+	}
+	conn := must[net.Conn](t)(end.Dial())
+	_, _ = conn.Write([]byte("GET /ticks HTTP/1.1\r\nHost: x\r\n\r\n"))
+	w.refused.Store(true)
+	select {
+	case err := <-w.ended:
+		if !errors.Is(err, direct.ErrRefused) {
+			t.Error(err)
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("it goes on")
+	}
+	_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	if _, err := io.Copy(io.Discard, conn); err == nil || errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Errorf("what runs goes on: %v", err)
 	}
 }
 

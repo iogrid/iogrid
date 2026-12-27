@@ -652,7 +652,7 @@ pub(crate) fn spawn(
             wants: Mutex::default(),
         };
         renewal.set_work(Work::Programs, 0, false);
-        let door = worker.door();
+        let door = crate::direct_way::beside(config.direct_way, worker.door());
         // The line stays open until the last call here is over.
         let (end_line, line_ends) = tokio::sync::watch::channel(false);
         let line = async {

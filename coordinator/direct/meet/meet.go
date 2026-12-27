@@ -73,8 +73,10 @@ const (
 	// alone.
 	lookEvery = 2 * time.Second
 	tryAgain  = 2 * time.Second
-	// oldFor is the same for one whose program knows no direct way.
-	oldFor = 5 * time.Minute
+	// oldFor is the same for one whose program knows no direct way, and unpaidFor while the customer has no credit for
+	// a connection.
+	oldFor    = 5 * time.Minute
+	unpaidFor = 30 * time.Second
 	// silentFor is how long a customer's end may say nothing: it signs every 2 s.
 	silentFor = 6 * time.Second
 	// mostHomes is how many homes one end reaches at once.
@@ -244,7 +246,10 @@ func (c *customer) read(ctx context.Context) error {
 	}
 }
 
-var errFlood = errors.New("meet: too many messages")
+var (
+	errFlood  = errors.New("meet: too many messages")
+	errUnpaid = errors.New("meet: nothing is held for this connection")
+)
 
 func (c *customer) at(slot byte) *home {
 	c.mu.Lock()
@@ -363,8 +368,11 @@ func (h *home) keep(ctx context.Context) {
 	for {
 		err := h.open(ctx)
 		wait := tryAgain
-		if errors.Is(err, ErrNotThere) {
+		switch {
+		case errors.Is(err, ErrNotThere):
 			wait = oldFor
+		case errors.Is(err, errUnpaid):
+			wait = unpaidFor
 		}
 		h.customer.say(direct.Message{Kind: direct.Gone, Slot: h.slot})
 		select {
@@ -394,7 +402,7 @@ func (h *home) open(ctx context.Context) error {
 	}
 	defer func() { _ = from.Close() }()
 	stream, buf := bufio.NewReaderSize(from, direct.MaxBinary), make([]byte, direct.MaxBinary)
-	limit := wordsOfHome
+	limit, ready := wordsOfHome, false
 	for {
 		kind, record, err := direct.ReadRecord(stream, buf)
 		if err != nil {
@@ -410,9 +418,11 @@ func (h *home) open(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		if !limit.Take() {
+		// To be ready costs the customer credit, which is held for it. So a home is that once on each pipe.
+		if !limit.Take() || ready && m.Kind == direct.Ready {
 			return errFlood
 		}
+		ready = ready || m.Kind == direct.Ready
 		if err := h.fromHome(ctx, m); err != nil {
 			return err
 		}
@@ -473,7 +483,7 @@ func (h *home) fromHome(ctx context.Context, m direct.Message) error {
 		if c.to.Counter != nil {
 			units, err := c.to.Counter.Budget(ctx, h.run)
 			if err != nil {
-				return err // the customer's end asks us as before
+				return errors.Join(errUnpaid, err) // the customer's end asks us as before
 			}
 			k, done := c.service.books.open(connectionID(c.cert, m.Cert))
 			context.AfterFunc(ctx, done)
@@ -510,7 +520,7 @@ func (h *home) fromCustomer(m direct.Message) {
 
 // kindOf keeps the names in the numbers to those that there are.
 func kindOf(kind string) string {
-	if slices.Contains([]string{"host", "srflx", "prflx"}, kind) {
+	if slices.Contains([]string{"host", "srflx", "prflx", direct.Slower, direct.Loses}, kind) {
 		return kind
 	}
 	return ""

@@ -3,13 +3,14 @@
 //!
 //! `made-up-computer <address> <run>...`, with the credential in `LINE_AUTHORIZATION`. Each run is ready on
 //! port 8080. It prints `up` and `down` for its line, and `over` when it opens none any more. It ends with its
-//! input.
+//! input. With `DIRECT` in the environment it also has the direct way.
 
 use std::sync::Arc;
 use std::time::Duration;
 
+use iogrid_direct::{Config, Home};
 use iogrid_workload_program::made_up::MadeUp;
-use iogrid_workload_program::{OpenDoor, Order, Place};
+use iogrid_workload_program::{Door, OpenDoor, Order, Place};
 use tokio::io::AsyncReadExt;
 use tokio::sync::watch;
 
@@ -38,6 +39,12 @@ async fn main() {
         place,
         port: Box::new(|_| Some(8080)),
     });
+    let door: Arc<dyn Door> = if std::env::var_os("DIRECT").is_some() {
+        let home = Home::start(door, Config { ask_router: false });
+        home.expect("a socket").beside()
+    } else {
+        door
+    };
     let (up, mut stands) = watch::channel(false);
     let says = tokio::spawn(async move {
         while stands.changed().await.is_ok() {

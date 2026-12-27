@@ -130,8 +130,9 @@ type connKey struct{}
 // overStream speaks HTTP/1.1 on one stream for each request. Streams cost nothing to open, and so no request
 // waits behind another one, and none is ever sent twice.
 var overStream = &http.Transport{
-	DisableKeepAlives:  true,
-	DisableCompression: true,
+	DisableKeepAlives:      true,
+	DisableCompression:     true,
+	MaxResponseHeaderBytes: 64 << 10, // as over the door
 	DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 		return ctx.Value(connKey{}).(net.Conn), nil
 	},

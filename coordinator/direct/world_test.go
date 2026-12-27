@@ -92,15 +92,19 @@ type world struct {
 	programs  map[string]string // and of its program
 	homes     []*exec.Cmd
 	routers   *vnet.Router
-	broken    atomic.Bool // the internet between the two ends
-	gone      atomic.Bool // our service
-	off       sync.Map    // runs that are not ready now
-	conns     cutter      // of the customer's end
-	homeConns cutter      // of the homes
+	broken    atomic.Bool   // the internet between the two ends
+	loses     atomic.Uint32 // of 1,000 packets between them, so many more than the setting has
+	detour    atomic.Int64  // how much longer each packet of a home takes
+	gone      atomic.Bool   // our service
+	refused   atomic.Bool   // the customer may not come here any more
+	off       sync.Map      // runs that are not ready now
+	conns     cutter        // of the customer's end
+	homeConns cutter        // of the homes
 	line      atomic.Pointer[http.Transport]
 	opens     atomic.Int64
 	ways      chan string
 	doors     atomic.Int64 // requests that came to the door
+	ended     chan error   // why the last customer's end has ended
 }
 
 var quiet = &logging.DefaultLoggerFactory{Writer: io.Discard, DefaultLogLevel: logging.LogLevelDisabled}
@@ -135,7 +139,8 @@ func newWorld(t testing.TB, s setting) *world {
 			if from == stunIP || to == stunIP {
 				return true
 			}
-			return !w.broken.Load() && (s.loss == 0 || rand.Float64() >= s.loss) //nolint:gosec // no secret
+			loss := s.loss + float64(w.loses.Load())/1000
+			return !w.broken.Load() && (loss == 0 || rand.Float64() >= loss) //nolint:gosec // no secret
 		})
 		toolNet = w.behind(s.tool, "192.168.1", 1)
 		w.stun()
@@ -301,7 +306,13 @@ func (w *world) bridge(computer *vnet.Net, at, opened string) string {
 		gate = must[net.PacketConn](w.t)(host.ListenPacket("udp4", opened))
 		go bring(gate, func(from netip.AddrPort) { through.Store(netip.AddrPortFrom(from.Addr().Unmap(), from.Port()), true) })
 	}
-	send := func(out net.PacketConn, b []byte, to net.Addr) { _, _ = out.WriteTo(b, to) }
+	send := func(out net.PacketConn, b []byte, to net.Addr) {
+		if later := time.Duration(w.detour.Load()); later > 0 {
+			time.AfterFunc(later, func() { _, _ = out.WriteTo(b, to) })
+			return
+		}
+		_, _ = out.WriteTo(b, to)
+	}
 	if w.s.uplink > 0 {
 		send = w.narrow(send)
 	}
@@ -390,6 +401,9 @@ func (w *world) serve() {
 	}
 	w.meet = service
 	ready := func(context.Context) ([]meet.Run, error) {
+		if w.refused.Load() {
+			return nil, meet.ErrRefused
+		}
 		var on []meet.Run
 		for _, run := range w.runs {
 			if _, off := w.off.Load(run.ID); !off {
@@ -450,9 +464,15 @@ func (w *world) connect(change func(*direct.Config)) *direct.End {
 	}
 	end := must[*direct.End](w.t)(direct.New(c))
 	ctx, stop := context.WithCancel(context.Background())
-	done := make(chan struct{})
-	go func() { defer close(done); _ = end.Run(ctx) }()
-	w.t.Cleanup(func() { stop(); <-done })
+	w.ended = make(chan error, 1)
+	go func(ended chan<- error) { ended <- end.Run(ctx); close(ended) }(w.ended)
+	w.t.Cleanup(func(ended <-chan error) func() {
+		return func() {
+			stop()
+			for range ended { //nolint:revive // until it is closed
+			}
+		}
+	}(w.ended))
 	return end
 }
 

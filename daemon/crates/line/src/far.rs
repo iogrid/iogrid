@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use bytes::{Bytes, BytesMut};
 use futures_util::{SinkExt, StreamExt};
-use http_body_util::{BodyExt, Empty, Full};
+use http_body_util::{BodyExt, Empty, Full, StreamBody};
 use hyper::client::conn::http2::SendRequest;
 use hyper::header::HeaderMap;
 use hyper::{Method, Request, Response, StatusCode};
@@ -195,12 +195,15 @@ async fn it_stays_away_for_a_while() {
 struct Programs {
     /// The requests that were given up.
     dropped: Arc<Semaphore>,
+    /// This computer has a direct way.
+    direct: bool,
 }
 
 impl Programs {
     fn new() -> Self {
         Self {
             dropped: Arc::new(Semaphore::new(0)),
+            direct: true,
         }
     }
 }
@@ -243,6 +246,13 @@ impl Door for Programs {
             _ => Ok(Response::new(r.into_body())), // as it comes
         }
     }
+
+    async fn direct(&self, run: &RunId, request: Body) -> Option<Response<Body>> {
+        self.direct.then(|| {
+            assert_eq!(run.as_str(), RUN);
+            Response::new(request)
+        })
+    }
 }
 
 /// A line without a network, and the service's end of it.
@@ -255,7 +265,10 @@ struct Service {
 }
 
 async fn service() -> Service {
-    let programs = Programs::new();
+    service_of(Programs::new()).await
+}
+
+async fn service_of(programs: Programs) -> Service {
     let dropped = programs.dropped.clone();
     let (theirs, ours) = tokio::io::duplex(64 << 10);
     let (up, stands) = watch::channel(false);
@@ -364,6 +377,51 @@ async fn an_answer_is_the_programs_or_says_so() {
         .body(Empty::new().map_err(|e| match e {}).boxed())
         .unwrap();
     let answer = s.requests.clone().send_request(ask).await.unwrap();
+    assert_eq!(
+        (answer.status().as_u16(), &answer.headers()["iogrid-line"]),
+        (404, &"no-run".parse().unwrap())
+    );
+}
+
+/// What introduces somebody stays open in both directions, and takes nothing from the requests to the programs.
+#[tokio::test]
+async fn a_direct_way_is_passed_on() {
+    let introduce = |b: Body| {
+        Request::post(format!("http://localhost/v1/runs/{RUN}/direct"))
+            .body(b)
+            .unwrap()
+    };
+    let s = service().await;
+    let mut open = Vec::new();
+    for _ in 0..128 {
+        let (say, heard) = mpsc::channel::<Bytes>(1);
+        let words = futures_util::stream::unfold(heard, |mut heard| async {
+            let word = heard.recv().await?;
+            Some((Ok(hyper::body::Frame::data(word)), heard))
+        });
+        let ask = introduce(BodyExt::boxed(StreamBody::new(words)));
+        let answer = timeout(SOON, s.requests.clone().send_request(ask));
+        open.push((say, answer.await.unwrap().unwrap()));
+    }
+    s.echo(1 << 20).await;
+    for word in ["one", "two"] {
+        for (say, answer) in &mut open {
+            say.send(word.into()).await.unwrap();
+            let got = timeout(SOON, answer.body_mut().frame()).await.unwrap();
+            assert_eq!(got.unwrap().unwrap().into_data().unwrap(), word);
+        }
+    }
+    // Only so, and only where there is one.
+    let get = Request::get(format!("http://localhost/v1/runs/{RUN}/direct"));
+    let answer = s.requests.clone().send_request(get.body(body(0)).unwrap());
+    assert_eq!(answer.await.unwrap().status(), 404);
+    let old = service_of(Programs {
+        direct: false,
+        ..Programs::new()
+    });
+    let old = old.await;
+    let answer = old.requests.clone().send_request(introduce(body(0)));
+    let answer = answer.await.unwrap();
     assert_eq!(
         (answer.status().as_u16(), &answer.headers()["iogrid-line"]),
         (404, &"no-run".parse().unwrap())

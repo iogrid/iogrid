@@ -22,6 +22,7 @@ pub mod capability_report;
 pub mod connect;
 #[cfg(unix)]
 pub mod control;
+mod direct_way;
 pub mod host;
 pub mod ios_image;
 #[cfg(unix)]
@@ -145,6 +146,11 @@ pub struct DaemonConfig {
     /// at once ([`run_programs`]).
     #[serde(default)]
     pub programs: bool,
+    /// Whether customers reach the programs on this computer directly, without our service in between, wherever the
+    /// routers let them. Then they learn its address on the internet, as on every such connection. Only `iogridd
+    /// configure` switches it on or off, for the next start ([`direct_way`]).
+    #[serde(default)]
+    pub direct_way: bool,
     /// The last order of the owner on the website to switch something off that is in these
     /// settings (`iogrid_workload_ios::SwitchOff`).
     #[serde(default)]
@@ -276,6 +282,7 @@ impl Default for DaemonConfig {
             ios_runner: iogrid_workload_ios::RunnerChoice::default(),
             android_builds: false,
             programs: false,
+            direct_way: false,
             last_switch_off: 0,
             give_space_back: false,
             ios_max_builds: default_ios_max_builds(),

@@ -188,6 +188,11 @@ enum Cmd {
         /// the install command with IOGRID_PROGRAMS=1. Off counts at once, on with the next start.
         #[arg(long, env = "IOGRID_PROGRAMS", value_parser = BoolishValueParser::new())]
         programs: Option<bool>,
+        /// Whether customers reach the programs on this computer directly, without ioGrid's servers in between (true
+        /// or false). It is quicker, and they learn the address of your internet connection. Normally not. For the
+        /// next start.
+        #[arg(long, env = "IOGRID_DIRECT_WAY", value_parser = BoolishValueParser::new())]
+        direct_way: Option<bool>,
     },
     /// Print an operator-pasteable diagnostic bundle: state-dir contents,
     /// config snapshot, pair status, bearer presence, recent log tail,
@@ -404,7 +409,8 @@ async fn dispatch(cli: Cli) -> Result<()> {
         Some(Cmd::Configure {
             share_connection,
             programs,
-        }) => run_configure(&state_dir, &cli, share_connection, programs),
+            direct_way,
+        }) => run_configure(&state_dir, &cli, share_connection, programs, direct_way),
         #[cfg(target_os = "linux")]
         Some(Cmd::PlaceHost {
             account,
@@ -689,11 +695,13 @@ fn run_configure(
     cli: &Cli,
     share_connection: Option<bool>,
     programs: Option<bool>,
+    direct_way: Option<bool>,
 ) -> Result<()> {
     let mut config = DaemonConfig::load_or_init(state_dir).context("load daemon config")?;
     apply_cli_settings(&mut config, cli);
     config.share_connection = share_connection.unwrap_or(config.share_connection);
     config.programs = programs.unwrap_or(config.programs);
+    config.direct_way = direct_way.unwrap_or(config.direct_way);
     config.save()?;
     println!("settings saved in {}", config.config_path().display());
     if let Some(why) = config.ios_settings().only_phones(config.ios_runner) {
@@ -1417,8 +1425,9 @@ mod cli_tests {
             "configure",
         ];
         let cli = Cli::try_parse_from(args.into_iter().chain(more)).unwrap();
-        run_configure(dir.path(), &cli, None, None).unwrap();
-        assert!(!DaemonConfig::read(dir.path()).unwrap().share_connection);
+        run_configure(dir.path(), &cli, None, None, None).unwrap();
+        let cfg = DaemonConfig::read(dir.path()).unwrap();
+        assert!(!cfg.share_connection && !cfg.direct_way);
         // This one belongs to `configure`, so nothing that starts the program can bring it.
         let share = ["--share-connection", "yes"];
         let args = |all: &[&str]| Cli::try_parse_from(all.iter().chain(&share));
@@ -1426,17 +1435,18 @@ mod cli_tests {
         let Some(Cmd::Configure {
             share_connection,
             programs,
+            direct_way,
         }) = args(&["iogridd", "configure"]).unwrap().command
         else {
             panic!("another command");
         };
-        assert_eq!(programs, None);
-        run_configure(dir.path(), &cli, share_connection, Some(true)).unwrap();
+        assert_eq!((programs, direct_way), (None, None));
+        run_configure(dir.path(), &cli, share_connection, Some(true), Some(true)).unwrap();
         let args = ["iogridd", "--keep-awake", "1", "--provider-id", "x"];
         let cli = Cli::try_parse_from(args.into_iter().chain(["configure"])).unwrap();
-        run_configure(dir.path(), &cli, None, None).unwrap();
+        run_configure(dir.path(), &cli, None, None, None).unwrap();
         let cfg = DaemonConfig::read(dir.path()).unwrap();
-        assert!(cfg.share_connection && cfg.programs);
+        assert!(cfg.share_connection && cfg.programs && cfg.direct_way);
         assert_eq!(cfg.ios_runner, RunnerChoice::Native);
         assert_eq!((cfg.ios_max_builds, cfg.ios_min_free_gb), (2, 70));
         assert_eq!(cfg.ios_keep_images, 2);

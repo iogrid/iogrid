@@ -15,6 +15,7 @@ mod count;
 mod find;
 mod keys;
 mod limit;
+mod loss;
 #[cfg(feature = "made-up")]
 pub mod made_up;
 mod pace;
@@ -33,7 +34,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use http_body_util::{BodyExt, Empty};
-use hyper::{Response, StatusCode};
+use hyper::{Request, Response, StatusCode};
 use iogrid_workload_program::{Body, Door, OpenDoor, Place, RunId, Stream, Trouble};
 use parking_lot::Mutex;
 use tokio::sync::{oneshot, Semaphore};
@@ -59,6 +60,20 @@ impl<P: Place> Port for OpenDoor<P> {
     async fn connect(&self, run: &RunId) -> Result<Box<dyn Stream>, Trouble> {
         let port = (self.port)(run).ok_or(Trouble::Gone)?;
         self.place.connect(run, port).await
+    }
+}
+
+/// The door of a line that also lets direct connections in.
+struct Beside(Home, Arc<dyn Port>);
+
+#[async_trait]
+impl Door for Beside {
+    async fn request(&self, run: &RunId, r: Request<Body>) -> Result<Response<Body>, Trouble> {
+        self.1.request(run, r).await
+    }
+
+    async fn direct(&self, run: &RunId, request: Body) -> Option<Response<Body>> {
+        Some(self.0.pipe(run, request).await)
     }
 }
 
@@ -184,6 +199,12 @@ impl Home {
         tokio::spawn(accept(endpoint, Arc::downgrade(&inner)));
         tokio::spawn(look(Arc::downgrade(&inner)));
         Ok(Self(inner))
+    }
+
+    /// The door for a line: the requests to the programs as before, and beside them the direct way.
+    pub fn beside(self) -> Arc<dyn Door> {
+        let port = self.0.door.clone();
+        Arc::new(Beside(self, port))
     }
 
     /// Serves one `POST /v1/runs/<run>/direct` of the line: a customer's end wants to connect to this run. It

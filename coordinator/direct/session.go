@@ -42,7 +42,7 @@ var (
 // Now is which way the bytes of a home take at present.
 type Now struct {
 	Way  string        // ByDirect or ByRelay
-	Type string        // of a direct way, the kind of the home's address: host, srflx or prflx
+	Type string        // of a direct way, the kind of the home's address: host, srflx or prflx; else Slower, Loses or ""
 	IPv6 bool          // of a direct way
 	Time time.Duration // there and back
 	Open int           // connections to the program
@@ -120,7 +120,10 @@ func (s *Session) run(ctx context.Context) error {
 	at := s.end.socket.home(s.address)
 	defer s.end.socket.forget(s.address)
 	defer s.way.Store(&Now{Way: ByRelay})
-	w := &ways{s: s, at: at, over: over, events: make(chan event, 8), probed: make(chan probe, 1), dialed: make(chan dialed, 1), looks: s.looks}
+	w := &ways{
+		s: s, at: at, over: over, looks: s.looks, events: make(chan event, 8), dialed: make(chan dialed, 1),
+		probed: make(chan probe, 1), asked: make(chan probe, 1), losses: make(chan struct{}, 1),
+	}
 	go w.dial(ctx)
 	return w.choose(ctx)
 }
@@ -153,9 +156,19 @@ func (w *ways) begin(ctx context.Context, conn *quic.Conn) (err error) {
 	if w.direct, err = conn.AddPath(w.s.end.socket.quic); err != nil {
 		return err
 	}
-	// Checked once, so that the way back is open at any time.
-	go func() { _ = w.relay.Probe(ctx) }()
 	w.conn, w.ended = conn, conn.Context().Done()
+	w.ask(ctx) // so that the way back is open at any time
+	go func() {
+		for {
+			b, err := conn.ReceiveDatagram(ctx)
+			if err != nil {
+				return
+			}
+			if len(b) > 0 && b[0] == lossy {
+				knock(w.losses)
+			}
+		}
+	}()
 	w.s.conn.Store(conn)
 	w.s.end.changed()
 	if w.at.Load() != nil {
@@ -175,25 +188,53 @@ type ways struct {
 	relay, direct *quic.Path
 
 	events  chan event
-	probed  chan probe
-	probing bool
+	next    *time.Timer // of the next look for a direct way
 	round   *round
 	looks   *Limit
-	failed  int // tries since the last that went well
-	since   time.Time
+	failed  int       // tries since the last that went well
+	since   time.Time // when the way was changed
 	kind    string
+	probed  chan probe // of the direct way
+	probing bool
+
+	// The way over our service, see better.go.
+	asked     chan probe
+	asking    bool
+	due       bool          // it has to be taken as soon as it is checked
+	overTook  time.Duration // there and back, 0 before it is known
+	timer     *time.Timer   // of the next comparison
+	slower    int
+	losses    chan struct{} // the home loses packets
+	homeLoses bool
+	meter     meter
+	trial     *trial
+	judged    time.Time // the end of the last trial
 }
 
 type probe struct {
-	round uint32
-	err   error
+	round  uint32
+	took   time.Duration
+	direct time.Duration // of the direct way, when both were timed
+	err    error
 }
 
 func (w *ways) isDirect() bool { return w.s.way.Load().Way == ByDirect }
 
+// fail plans the next try after one that came to nothing, or after a way that was lost.
+func (w *ways) fail() {
+	w.next.Reset(again[min(w.failed, len(again)-1)])
+	w.failed++
+}
+
+func (w *ways) soon() {
+	w.failed = 0
+	w.next.Reset(0)
+}
+
 func (w *ways) choose(ctx context.Context) error {
-	next := time.NewTimer(0) // the next try
-	defer next.Stop()
+	w.next, w.timer = time.NewTimer(0), time.NewTimer(compareEvery)
+	defer w.next.Stop()
+	defer w.timer.Stop()
 	defer func() {
 		if w.round != nil {
 			w.round.close()
@@ -210,12 +251,6 @@ func (w *ways) choose(ctx context.Context) error {
 	tick := time.NewTimer(0)
 	defer tick.Stop()
 	watch := watch{heard: time.Now()}
-	// fail plans the next try after one that came to nothing, or after a way that was lost.
-	fail := func() {
-		next.Reset(again[min(w.failed, len(again)-1)])
-		w.failed++
-	}
-	soon := func() { w.failed = 0; next.Reset(0) }
 	for {
 		select {
 		case <-ctx.Done():
@@ -232,28 +267,29 @@ func (w *ways) choose(ctx context.Context) error {
 		case <-w.ended:
 			return context.Cause(w.conn.Context())
 
-		case <-next.C:
+		case <-w.next.C:
 			if w.isDirect() {
 				continue
 			}
 			if !w.looks.Take() {
-				next.Reset(LookEvery) // the home, or our network, changes all the time
+				w.next.Reset(LookEvery) // the home, or our network, changes all the time
 				continue
 			}
+			w.trial = nil
 			if w.round != nil {
 				w.round.close()
 			}
 			r, err := w.s.end.newRound(ctx, w.s.end.rounds.Add(1), w.s.say, w.events)
 			if w.round = r; err != nil {
-				fail()
+				w.fail()
 				continue
 			}
-			next.Reset(roundWithin + 2*time.Second) // if we hear nothing at all of it
+			w.next.Reset(roundWithin + 2*time.Second) // if we hear nothing at all of it
 
 		case m := <-w.s.words:
 			switch {
 			case m.Kind == Again && !w.isDirect():
-				soon()
+				w.soon()
 			case w.round != nil && m.Round == w.round.n:
 				w.round.hear(m)
 			}
@@ -262,14 +298,15 @@ func (w *ways) choose(ctx context.Context) error {
 			switch {
 			case w.round == nil || e.round != w.round.n:
 			case e.at == nil && w.isDirect():
-				w.back()
-				soon()
+				w.back(ctx)
+				w.soon()
 			case e.at == nil:
-				fail()
+				w.trial = nil
+				w.fail()
 			default:
 				w.kind = e.kind
 				w.at.Store(e.at)
-				if w.conn != nil && !w.isDirect() {
+				if w.conn != nil && !w.isDirect() && w.trial == nil {
 					w.probe(ctx)
 				}
 			}
@@ -279,25 +316,46 @@ func (w *ways) choose(ctx context.Context) error {
 			switch {
 			case w.round == nil || w.isDirect():
 			case p.round != w.round.n:
-				soon() // it was of an older try
+				w.soon() // it was of an older try
+			case p.err == nil && isSlower(p.took, w.relayTime()):
+				w.leave(ctx, Slower)
 			case p.err != nil || w.direct.Switch() != nil:
-				fail()
+				w.fail()
 			default:
-				next.Stop()
-				w.since = time.Now()
-				w.tell(ByDirect)
+				w.nowDirect()
 			}
+
+		case p := <-w.asked:
+			w.asking = false
+			if p.err == nil {
+				w.overTook = p.took
+			}
+			switch {
+			case w.isDirect() && p.err == nil && p.direct > 0:
+				w.compare(ctx, p)
+			case !w.isDirect() && w.due:
+				w.overUs(ctx)
+			}
+
+		case <-w.timer.C:
+			w.timer.Reset(compareEvery)
+			if w.isDirect() && w.s.open.Load() > 0 {
+				w.ask(ctx)
+			}
+
+		case <-w.losses:
+			w.homeLoses = true
 
 		case <-w.s.fresh:
 			// What was on its way is lost, and QUIC would wait for longer and longer. To choose the way anew
 			// has it send all of that again at once.
 			if !w.isDirect() {
 				if w.relay != nil {
-					_ = w.relay.Switch()
+					w.overUs(ctx)
 				}
-				soon()
+				w.soon()
 			}
-			w.tell(w.s.way.Load().Way)
+			w.tell(w.s.way.Load().Way, w.s.way.Load().Type)
 			w.s.tally.again()
 
 		case <-w.s.moved:
@@ -305,16 +363,19 @@ func (w *ways) choose(ctx context.Context) error {
 				watch.hurry()
 				tick.Reset(0)
 			} else {
-				soon()
+				w.soon()
 			}
 
 		case <-w.s.poke:
 			tick.Reset(0)
 
 		case <-tick.C:
-			if w.conn != nil && watch.isGone(w.conn, w.s.open.Load() > 0) && w.isDirect() {
-				w.back()
-				soon()
+			if w.conn != nil {
+				if watch.isGone(w.conn, w.s.open.Load() > 0) && w.isDirect() {
+					w.back(ctx)
+					w.soon()
+				}
+				w.judge(ctx)
 			}
 			if tick.Reset(time.Second); watch.awake {
 				tick.Reset(askEvery / 2)
@@ -329,35 +390,67 @@ func (w *ways) probe(ctx context.Context) {
 		return
 	}
 	w.probing = true
-	go func(n uint32) {
-		within, done := context.WithTimeout(ctx, 3*time.Second)
+	go func(n uint32, relay time.Duration) {
+		within, done := context.WithTimeout(ctx, checkWithin)
 		defer done()
-		w.probed <- probe{n, w.direct.Probe(within)} // there is room for the only one
-	}(w.round.n)
+		// Not slower than ours is enough, so the first check is mostly the only one.
+		took, err := timed(within, w.direct, relay)
+		w.probed <- probe{round: n, took: took, err: err} // there is room for the only one
+	}(w.round.n, w.relayTime())
 }
 
-// back moves to our service. All that was on its way is sent again there.
-func (w *ways) back() {
-	if err := w.relay.Switch(); errors.Is(err, quic.ErrPathNotValidated) {
-		go func() {
-			if w.relay.Probe(w.conn.Context()) == nil {
-				_ = w.relay.Switch()
-			}
-		}()
+// ask checks and times the way over our service. That makes it one that cannot be taken until the answer is here, so
+// whoever needs it meanwhile leaves due.
+func (w *ways) ask(ctx context.Context) {
+	if w.asking || w.conn.Context().Err() != nil {
+		return
 	}
-	w.tell(ByRelay)
+	w.asking = true
+	go func(both bool) {
+		within, done := context.WithTimeout(ctx, checkWithin)
+		defer done()
+		var p probe
+		if both {
+			p = timeBoth(within, w.conn, w.relay)
+		} else {
+			p.took, p.err = timed(within, w.relay, 0)
+		}
+		w.asked <- p // there is room for the only one
+	}(w.isDirect())
+}
+
+const checkWithin = 3 * time.Second
+
+// relayTime is how long the way over our service takes there and back, as far as it is known.
+func (w *ways) relayTime() time.Duration {
+	if w.overTook == 0 && !w.isDirect() {
+		return w.conn.ConnectionStats().MinRTT
+	}
+	return w.overTook
+}
+
+// overUs has QUIC send over our service, at once or as soon as that way is checked. All that was on its way is sent
+// again there.
+func (w *ways) overUs(ctx context.Context) {
+	if w.due = w.relay.Switch() != nil; w.due {
+		w.ask(ctx)
+	}
+}
+
+// back moves to our service because the direct way is lost.
+func (w *ways) back(ctx context.Context) {
 	if time.Since(w.since) > time.Minute {
 		w.failed = 0
 	}
+	w.overUs(ctx)
+	w.moved()
+	w.tell(ByRelay, "")
 }
 
-func (w *ways) tell(way string) {
-	now := &Now{Way: way}
-	if way == ByDirect {
-		now.Type = w.kind
-		if at := w.at.Load(); at != nil {
-			now.IPv6 = at.IP.To4() == nil
-		}
+func (w *ways) tell(way, kind string) {
+	now := &Now{Way: way, Type: kind}
+	if at := w.at.Load(); way == ByDirect && at != nil {
+		now.IPv6 = at.IP.To4() == nil
 	}
 	w.s.way.Store(now)
 	w.s.say(Message{Kind: Way, Way: way, Type: now.Type})

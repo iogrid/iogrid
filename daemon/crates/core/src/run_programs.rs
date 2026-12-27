@@ -175,6 +175,7 @@ fn spawn_in(
     let (state_dir, internet) = (config.state_dir.clone(), config.share_connection);
     let service = Service::new(http, &config.coordinator_url, &config.provider_id);
     let base_url = config.coordinator_url.clone();
+    let direct_way = config.direct_way;
     // Without one nothing of this works, and the log has said so.
     let credential = crate::provider_token(config).unwrap_or_default();
     let task = tokio::spawn(async move {
@@ -194,7 +195,7 @@ fn spawn_in(
         // Requests to the programs come in through the line (docs/contracts/line-v1.md). It stays open until
         // the last program has ended, and while it does not stand this computer takes none.
         let (end_line, line_ends) = watch::channel(false);
-        let door = worker.door();
+        let door = crate::direct_way::beside(direct_way, worker.door());
         let line = async {
             match reqwest::header::HeaderValue::try_from(format!("Bearer {credential}")) {
                 Ok(it) => iogrid_line::keep_open(base_url, it, door, up, line_ends).await,

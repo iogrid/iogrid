@@ -215,6 +215,7 @@ impl Session {
             old.close(VarInt::from_u32(0), b""); // the other end has begun anew
         }
         let mut streams = JoinSet::new();
+        streams.spawn(crate::loss::tell(conn.clone()));
         while let Ok((send, recv)) = conn.accept_bi().await {
             streams.spawn(stream(self.clone(), door.clone(), send, recv));
             while streams.try_join_next().is_some() {}

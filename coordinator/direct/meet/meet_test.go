@@ -368,14 +368,17 @@ func TestWhoCountsDifferently(t *testing.T) {
 
 // pipes is what the homes of a test hear, by run.
 type pipes struct {
-	mu   sync.Mutex
-	said map[string][]string
+	mu    sync.Mutex
+	said  map[string][]string
+	ready int // how often a home says it; 0 is once
 }
 
 func (p *pipes) open(_ context.Context, run Run, up io.Reader) (io.ReadCloser, error) {
 	from, to := io.Pipe()
 	go func() {
-		_, _ = to.Write(direct.AppendRecord(nil, direct.RecordText, direct.Message{Kind: direct.Ready, Cert: []byte("cert")}.Write()))
+		for range max(1, p.ready) {
+			_, _ = to.Write(direct.AppendRecord(nil, direct.RecordText, direct.Message{Kind: direct.Ready, Cert: []byte("cert")}.Write()))
+		}
 		for buf := make([]byte, direct.MaxBinary); ; {
 			_, record, err := direct.ReadRecord(up, buf)
 			if err != nil {
@@ -457,6 +460,69 @@ func TestADirectWayCanBeTakenBack(t *testing.T) {
 		stop()
 		<-over
 		is("three", direct.Budget)
+	})
+}
+
+// holds counts what is asked to be held.
+type holds struct {
+	mu   sync.Mutex
+	open int
+	all  int
+	no   error
+}
+
+func (h *holds) Budget(ctx context.Context, _ Run) (uint64, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.all++; h.no != nil {
+		return 0, h.no
+	}
+	h.open++
+	context.AfterFunc(ctx, func() {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		h.open--
+	})
+	return budget, nil
+}
+
+func (h *holds) Charge(context.Context, Run, string, uint64) error { return nil }
+
+func (h *holds) now() (open, all int) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.open, h.all
+}
+
+// A home that says again and again that it is ready has no more held for it, and one for which nobody pays is not
+// asked all the time.
+func TestAHomeIsReadyOnce(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		look := func(p *pipes, h *holds) func() {
+			c := &customer{
+				service: &Service{Open: p.open, Log: slog.New(slog.DiscardHandler)}, homes: map[string]*home{},
+				words: make(chan []byte, 999), packets: direct.NewWaiting(),
+				to: To{Who: "a", Counter: h, Runs: func(context.Context) ([]Run, error) { return []Run{{ID: "one", ProviderID: "p"}}, nil }},
+			}
+			ctx, stop := context.WithCancel(t.Context())
+			over := make(chan struct{})
+			go func() { _ = c.look(ctx); close(over) }()
+			return func() { stop(); <-over; synctest.Wait() }
+		}
+		many := &holds{}
+		stop := look(&pipes{said: map[string][]string{}, ready: 100}, many)
+		later(time.Second)
+		if open, all := many.now(); open > 1 || all != 1 {
+			t.Errorf("%d are open and %d were asked for", open, all)
+		}
+		stop()
+		unpaid := &holds{no: ErrNoCredit}
+		stop = look(&pipes{said: map[string][]string{}}, unpaid)
+		later(5*time.Minute + time.Second)
+		if _, all := unpaid.now(); all != 11 {
+			t.Errorf("without credit it was asked for %d times in five minutes", all)
+		}
+		stop()
 	})
 }
 

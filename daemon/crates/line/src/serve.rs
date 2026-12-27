@@ -10,7 +10,7 @@ use http_body_util::{BodyExt, Empty};
 use hyper::body::Incoming;
 use hyper::header::{self, HeaderMap, HeaderName, HeaderValue};
 use hyper::rt::Executor;
-use hyper::{Request, Response, StatusCode, Uri, Version};
+use hyper::{Method, Request, Response, StatusCode, Uri, Version};
 use hyper_util::rt::TokioIo;
 use iogrid_workload_program::{Body, Door, RunId, Trouble};
 use parking_lot::Mutex;
@@ -23,8 +23,9 @@ use tokio_tungstenite::tungstenite::Message as WsMessage;
 use crate::keep::{Socket, Stands};
 use crate::{Message, Why, GONE_AFTER, MAX_BINARY, MOVE_WITHIN, SIGN_EVERY};
 
-/// The requests that are open at once on a line, as the service counts them.
-const MOST: u32 = 128;
+/// The requests that are open at once on a line, as the service counts them: 128 to programs, and 128 that
+/// introduce somebody for a direct way and stay open as long as that does.
+const MOST: u32 = 256;
 /// How much of a request waits here for a program that reads slowly. Then its sender has to wait, and nobody
 /// else: the whole line has room for all of them.
 const PER_REQUEST: u32 = 256 << 10;
@@ -177,6 +178,13 @@ async fn answer(door: &dyn Door, request: Request<Incoming>) -> Response<Body> {
         return own(StatusCode::NOT_FOUND, "no-run");
     };
     let (mut head, body) = request.into_parts();
+    let Some(path) = path else {
+        let answer = match head.method {
+            Method::POST => door.direct(&run, body.map_err(Into::into).boxed()).await,
+            _ => None,
+        };
+        return answer.unwrap_or_else(|| own(StatusCode::NOT_FOUND, "no-run"));
+    };
     head.uri = path;
     head.version = Version::HTTP_11;
     head.extensions = Default::default();
@@ -215,15 +223,18 @@ fn own(status: StatusCode, say: &'static str) -> Response<Body> {
     answer
 }
 
-/// Takes `/v1/runs/<run>/http<path and query>` apart.
-fn target(uri: &Uri) -> Option<(RunId, Uri)> {
+/// Takes `/v1/runs/<run>/http<path and query>` apart, and `/v1/runs/<run>/direct`, which has no path for the
+/// program.
+fn target(uri: &Uri) -> Option<(RunId, Option<Uri>)> {
     let rest = uri.path_and_query()?.as_str().strip_prefix("/v1/runs/")?;
-    let (run, path) = rest.split_once("/http")?;
+    let (run, rest) = rest.split_once('/')?;
     let run = RunId::try_from(run.to_owned()).ok()?;
-    if !path.starts_with('/') {
-        return None;
+    if rest == "direct" {
+        return Some((run, None));
     }
-    Some((run, Uri::builder().path_and_query(path).build().ok()?))
+    let path = rest.strip_prefix("http").filter(|p| p.starts_with('/'))?;
+    let path = Uri::builder().path_and_query(path).build().ok()?;
+    Some((run, Some(path)))
 }
 
 /// How HTTP/2 counts headers: 32 bytes more for each (RFC 9113, 6.5.2), and the status is one of them.
@@ -293,7 +304,7 @@ mod tests {
             let text = |name: &str| p[name].as_str().unwrap();
             let (run, path) = target(&text("line").parse().unwrap()).unwrap();
             assert_eq!(
-                (run.as_str(), path.to_string().as_str()),
+                (run.as_str(), path.unwrap().to_string().as_str()),
                 (text("run"), text("path"))
             );
         }
@@ -304,12 +315,16 @@ mod tests {
                 .unwrap(),
         )
         .unwrap();
-        assert_eq!(path.to_string(), "//a/http/../%2e?b=//c");
+        assert_eq!(path.unwrap().to_string(), "//a/http/../%2e?b=//c");
+        let direct = format!("/v1/runs/{run}/direct").parse().unwrap();
+        assert!(matches!(target(&direct), Some((r, None)) if r.as_str() == run));
         for wrong in [
             "/".into(),
             format!("/v1/runs/{run}"),
             format!("/v1/runs/{run}/http"),
             format!("/v1/runs/{run}/https"),
+            format!("/v1/runs/{run}/direct/"),
+            format!("/v1/runs/{run}/direct?a"),
             format!("/v1/runs/{}/http/", &run[1..]),
             format!("/v1/runs/../{run}/http/"),
         ] {

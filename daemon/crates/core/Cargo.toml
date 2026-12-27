@@ -81,6 +81,7 @@ iogrid-workload-ai = { workspace = true }
 iogrid-workload-ios = { workspace = true }
 iogrid-workload-program = { workspace = true }
 iogrid-line = { workspace = true }
+iogrid-direct = { workspace = true }
 clap = { version = "4", features = ["derive", "env"] }
 futures = { workspace = true }
 # Memory and processors of this machine. The scheduler reads the load with it.
@@ -88,6 +89,9 @@ sysinfo = "0.32"
 
 [dev-dependencies]
 axum = { workspace = true }
+bytes = { workspace = true }
+http-body-util = "0.1"
+hyper = { workspace = true }
 tempfile = "3"
 tokio = { workspace = true, features = ["test-util"] }
 

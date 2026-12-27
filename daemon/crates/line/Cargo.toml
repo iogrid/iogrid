@@ -39,6 +39,7 @@ webpki-roots = "1"
 [dev-dependencies]
 async-trait = { workspace = true }
 hyper = { workspace = true, features = ["client"] }
+iogrid-direct = { workspace = true }
 iogrid-workload-program = { workspace = true, features = ["made-up"] }
 rcgen = { version = "0.13", default-features = false, features = ["pem", "ring"] }
 tracing-subscriber = { workspace = true }

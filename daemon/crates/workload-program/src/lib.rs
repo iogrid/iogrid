@@ -42,4 +42,10 @@ pub trait Door: Send + Sync + 'static {
     /// ready.
     async fn request(&self, run: &RunId, request: Request<Body>)
         -> Result<Response<Body>, Trouble>;
+
+    /// The service introduces somebody who wants to reach this run directly (docs/contracts/direct-v1.md). Both
+    /// bodies stay open. `None`: this computer has no direct way.
+    async fn direct(&self, _run: &RunId, _request: Body) -> Option<Response<Body>> {
+        None
+    }
 }
