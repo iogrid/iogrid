@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Only its name and its icon. With another layout of its page it did not open (tried on a phone). -->
+    <string name="app_name">Browser</string>
+    <string name="title_activity_browser">Browser</string>
+</resources>

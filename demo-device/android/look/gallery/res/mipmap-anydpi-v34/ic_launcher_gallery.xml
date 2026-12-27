@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The pictures: hills and a sun. -->
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background>
+        <shape>
+            <gradient
+                android:angle="270"
+                android:endColor="#E5835A"
+                android:startColor="#F8C67F" />
+        </shape>
+    </background>
+    <foreground>
+        <vector
+            android:width="108dp"
+            android:height="108dp"
+            android:viewportWidth="108"
+            android:viewportHeight="108">
+            <path
+                android:fillColor="#FFFFFF"
+                android:pathData="M36.5,68 L48.5,50 L57,61.5 L61.5,56 L71.5,68 z"
+                android:strokeColor="#FFFFFF"
+                android:strokeLineJoin="round"
+                android:strokeWidth="3" />
+            <path
+                android:fillColor="#FFFFFF"
+                android:pathData="M58.5,44.5 a5,5 0 1 1 10,0 a5,5 0 1 1 -10,0 z" />
+        </vector>
+    </foreground>
+</adaptive-icon>
