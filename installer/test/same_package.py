@@ -46,7 +46,7 @@ def main():
     cases = [
         ("the same files", {}, True),
         ("two written anew", new, True),
-        ("another limit in the script", {"distribution": DISTRIBUTION.replace("memory < 8", "memory < 1")}, False),
+        ("another limit in the script", {"distribution": DISTRIBUTION.replace("memory < 16", "memory < 1")}, False),
         ("another attribute", {"distribution": DISTRIBUTION.replace('rootVolumeOnly="true"', "")}, False),
         ("one more element", {"distribution": DISTRIBUTION.replace("<choices-outline>", "<script/><choices-outline>")}, False),
         ("another right", {"info": INFO.replace('auth="root"', 'auth="none"')}, False),
