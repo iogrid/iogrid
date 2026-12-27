@@ -23,7 +23,7 @@ export SOURCE_DATE_EPOCH=1700000000 ZERO_AR_DATE=1
 
 # fetch <url> <sha256> <file>
 fetch() {
-    [ -f "$WORK/$3" ] || curl -sSfL --retry 5 --retry-delay 3 -o "$WORK/$3.part" "$1"
+    [ -f "$WORK/$3" ] || curl -sSfL --retry 5 --retry-delay 3 --retry-all-errors -o "$WORK/$3.part" "$1"
     [ -f "$WORK/$3" ] || mv "$WORK/$3.part" "$WORK/$3"
     echo "$2  $WORK/$3" | shasum -a 256 -c - >/dev/null || {
         echo "$3 is another file than the pinned one"
@@ -228,7 +228,7 @@ pack() {
     codesign -s - -f "$PACK"/bin/* "$PACK"/piper/piper "$PACK"/piper/*.dylib 2>/dev/null
     sample
     echo "== libraries that are not Apple's and not in the pack (none is right)"
-    otool -L "$PACK"/bin/* "$PACK"/piper/piper "$PACK"/piper/*.dylib | grep -vE '^\s+(/usr/lib|/System/Library|@loader_path)/|:$' || true
+    otool -L "$PACK"/bin/* "$PACK"/piper/piper "$PACK"/piper/*.dylib | grep -vE '^\s+(/usr/lib|/System/Library|@loader_path)/|:$|silero.bin' || true
     chmod -R u=rwX,go=rX "$PACK"
     # The list of every file goes first: iogridd compares each one with it before it starts anything.
     (cd "$PACK" && find . -type f ! -name files.sha256 | sed 's,^\./,,' | LC_ALL=C sort | tr '\n' '\0' | xargs -0 shasum -a 256 >files.sha256)

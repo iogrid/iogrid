@@ -65,19 +65,14 @@ quiet_in() {
     }
 }
 
-# get <file> <address>: iogridd compares it with its list, so nothing is compared here.
-get() { curl -sSfL --retry 4 -o "$B/files/$NAME/$1" "https://huggingface.co/$2"; }
+# get <file>: iogridd compares it with its list, so nothing is compared here.
+get() { curl -sSfL --retry 9 --retry-all-errors -C - -o "$B/files/$NAME/$1" "https://huggingface.co/$(sed -n "s|^$1 ||p" images/ai-mac/models.txt)"; }
 models() {
-    local whisper=ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1
-    local zonos=Zyphra/ZONOS3-Mini/resolve/8843977b1f3340c2bd8d7082692809ad5189e33c/gguf
-    get ggml-small.en.bin $whisper/ggml-small.en.bin &&
-        get ggml-small.en-encoder.mlmodelc.zip $whisper/ggml-small.en-encoder.mlmodelc.zip &&
-        get backbone-ptq.gguf $zonos/backbone-ptq.gguf &&
-        get zac-keep2.gguf $zonos/zac-keep2.gguf &&
-        get spk-encoder.gguf $zonos/spk-encoder.gguf &&
-        get zonos3-savannah.codes.npy $zonos/voices/English/Savannah_en-American_F_1.codes.npy &&
-        get zonos3-wyatt.codes.npy $zonos/voices/English/Wyatt_en-American_M_1.codes.npy &&
-        get gemma-4-E2B_q4_0-it.gguf google/gemma-4-E2B-it-qat-q4_0-gguf/resolve/675cff42a74c774d6cb76f76d8eacb49b48c9b93/gemma-4-E2B_q4_0-it.gguf || return 1
+    local one
+    for one in ggml-small.en.bin ggml-small.en-encoder.mlmodelc.zip backbone-ptq.gguf zac-keep2.gguf spk-encoder.gguf \
+        zonos3-savannah.codes.npy zonos3-wyatt.codes.npy gemma-4-E2B_q4_0-it.gguf; do
+        get $one || return 1
+    done
     # As in the release: no file of 2 GiB or more.
     local large="$B/files/$NAME/gemma-4-E2B_q4_0-it.gguf"
     head -c 2000000000 "$large" >"$large.part1" && tail -c +2000000001 "$large" >"$large.part2" && rm "$large"

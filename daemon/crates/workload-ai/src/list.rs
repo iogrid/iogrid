@@ -35,10 +35,10 @@ pub const PACK: Pack = Pack {
     name: "ai-mac-1",
     archive: File {
         name: "ai-mac-1.tar.gz",
-        bytes: 0,
-        sha256: "0000000000000000000000000000000000000000000000000000000000000000",
+        bytes: 201_824_787,
+        sha256: "bbc0be10a5284f084b8c8f9444a711b29057cad75f3938d1dcafc442266af19d",
     },
-    files_sha256: "0000000000000000000000000000000000000000000000000000000000000000",
+    files_sha256: "e253d40bcd25e44e9ccc1073e2cbda02dbabf8d9d087722e6c58c8b25a61fd8d",
 };
 
 /// What a model does. Each kind takes calls at one address.
