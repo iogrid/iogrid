@@ -209,6 +209,71 @@ func TestKeys_WhatItHasCostToday(t *testing.T) {
 	}
 }
 
+// The open phone goes on with the build that it was opened with. Whoever has sent a newer one reads which of them runs, and since when both are
+// there, for their files have the same name.
+func TestKeys_AnOlderBuildRuns(t *testing.T) {
+	e := newEnv(t)
+	_, first, _, foreign := e.programs()
+	e.credit.Grant(ours, 100*credittest.Price)
+	p := first.make(`{"platform":"android"}`)
+	before := e.added(p, "app.apk", apkOf("Books", "1")).Apps[0]
+	m := e.opened(p, e.serve(e.pod()), Choice{})
+	books := func(what string, now *Phone) demos.OwnedApp {
+		t.Helper()
+		for _, a := range now.Apps {
+			if a.App == "Books" {
+				return a
+			}
+		}
+		t.Fatalf("%s: %+v", what, now.Apps)
+		return demos.OwnedApp{}
+	}
+	listed := func() *Phone {
+		t.Helper()
+		var answer struct{ Phones []Phone }
+		if err := json.Unmarshal([]byte(first.call("GET", "/v1/phones", "").must(t, "the list", 200, "").body), &answer); err != nil || len(answer.Phones) != 1 {
+			t.Fatalf("%v %+v", err, answer)
+		}
+		return &answer.Phones[0]
+	}
+	if a := books("nothing new", listed()); a.Waits || a.Runs != nil || a.At != nil {
+		t.Errorf("nothing new: %+v", a)
+	}
+	older := func(what string, now *Phone) {
+		t.Helper()
+		a := books(what, now)
+		if !a.Waits || a.Runs == nil || a.Runs.BuildID != before.BuildID || a.Runs.Artifact != "app.apk" || a.BuildID == before.BuildID {
+			t.Fatalf("%s: %+v, runs %+v", what, a, a.Runs)
+		}
+		if a.At == nil || a.Runs.At == nil || !a.Runs.At.Before(*a.At) {
+			t.Errorf("%s: since %v, and before %v", what, a.At, a.Runs.At)
+		}
+	}
+	older("the answer to it", e.added(p, "app.apk", apkOf("Books", "2")))
+	older("the list", listed())
+	older("two later", e.added(p, "app.apk", apkOf("Books", "3")))
+	if now := e.added(p, "notes.apk", apkOf("Notes", "1")); !now.Apps[1].Waits || now.Apps[1].Runs != nil || now.Apps[1].At != nil {
+		t.Errorf("one that the open phone does not have: %+v", now.Apps[1])
+	}
+	if _, err := e.pod().RemoveApp(bg, ours, p.ID, books("before it goes", e.get(p)).ID); err != nil {
+		t.Fatal(err)
+	}
+	older("taken off and sent again", e.added(p, "app.apk", apkOf("Books", "4")))
+	foreign.call("GET", "/v1/phones/"+p.ID, "").must(t, "for another workspace", 404, "not_found")
+
+	m.save(1, "his notes").must(t, "save", 200, "")
+	first.call("POST", "/v1/phones/"+p.ID+"/pause", "").must(t, "pause", 204, "")
+	m.done(1, "").must(t, "done", 204, "")
+	m.gone()
+	if a := books("paused", listed()); a.Waits || a.Runs != nil {
+		t.Errorf("paused: %+v", a)
+	}
+	e.opened(p, e.serve(e.pod()), Choice{})
+	if a := books("open again", listed()); a.Waits || a.Runs != nil {
+		t.Errorf("open again: %+v", a)
+	}
+}
+
 // A program opens its phone, comes back to it with the same key for the picture, and nobody has to remember to close it. A person has no
 // such limit, also not for a phone that a program has made.
 func TestKeys_AForgottenPhonePauses(t *testing.T) {

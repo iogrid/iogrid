@@ -77,6 +77,9 @@ Pause: the apps of a phone and what they have saved stay. Open apps are closed, 
 has not saved itself is gone. The next opening begins at the Home screen. A phone that has got no
 command for 10 minutes pauses itself; --idle sets another time, from 1m to 2h.
 
+A build that you bring while the phone is open is on it from its next opening on. Until then "start"
+opens the older one, and "start", "look" and "list" say so.
+
 While it is open each minute is charged, and its saved files cost a little each day: "list" shows it.
 
 Environment:
@@ -535,7 +538,11 @@ func (p *phoneTool) bring(ctx context.Context, who, file string) error {
 		return err
 	}
 	fmt.Fprintf(p.out, "%s has the app from its next opening on\n", quote(phone.Name))
-	if phone.State == "running" {
+	if older := now.older(); len(older) > 0 {
+		for _, line := range older {
+			fmt.Fprintln(p.out, line)
+		}
+	} else if phone.State == "running" {
 		fmt.Fprintf(p.out, "it is open now: \"iogrid phone pause %s\", then \"iogrid phone open %s\"\n", phone.ID, phone.ID)
 	}
 	return nil
@@ -618,10 +625,15 @@ func (p *phoneTool) open(ctx context.Context, who string, idle, most time.Durati
 		}
 	}
 	fmt.Fprintf(p.out, "%s is open. It pauses itself after %s without a command, and \"iogrid phone pause %s\" does it at once\n", quote(phone.Name), short(idle), phone.ID)
-	if look == "" {
-		return nil
+	if look != "" {
+		return p.looks(whole, l, look)
 	}
-	return p.looks(whole, l, look)
+	if !fresh { // it goes on with the apps that it was opened with
+		for _, line := range phone.older() {
+			fmt.Fprintln(p.out, line)
+		}
+	}
+	return nil
 }
 
 // tooLong says it when --max-wait is over.

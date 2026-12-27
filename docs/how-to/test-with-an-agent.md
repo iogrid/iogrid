@@ -74,7 +74,7 @@ An iPhone does not say what is in a field: look at the picture.
 | `type PHONE --clear "text"`, `key PHONE clear` | empties the field first. Not on an iPhone: hold the field and tap Select All |
 | `link PHONE https://example.org/` | a web page, or a link of your app |
 | `start PHONE org.example.shop` | an app by its package name, on an iPhone by its bundle identifier; one that you have brought also by the name that people see: `start PHONE Shop` |
-| `bring PHONE shop-2.apk` | the next build of your app, or one more app. The data stays. It is there from the next `open` on |
+| `bring PHONE shop-2.apk` | the next build of your app, or one more app. The data stays. An open phone goes on with the build that it was opened with: `pause` it and `open` it again |
 | `pause PHONE` | closes the phone, and no minute is charged after that. Its apps and what they have saved stay |
 | `delete PHONE` | for 7 days an owner can bring it back on the website |
 
@@ -88,6 +88,8 @@ is in the field · 125 ioGrid could not do its part · 130 cancelled. With each 
 
 - **What a pause keeps:** the apps and their files, with their sign-ins and settings. Open apps are closed, what an app has not saved itself is gone,
   and the next opening begins at the Home screen. So let your agent save in the app before it pauses.
+- **An older build can run.** `bring` does not change an open phone. Until you pause it and open it again, `start`, `look`, `list` and `open` say which build
+  runs and which one waits, with the name of the file and the time when you sent it.
 - **It pauses by itself** when no command has come for 10 minutes. `--idle` sets 1 minute to 2 hours.
   That stays so when a person looks at it on the website; the time begins again when that page is closed.
   Pause it yourself when you are done: until then each minute is charged, at the [price of every phone](./show-an-app-in-the-browser.md#a-phone-of-your-own-without-a-link).

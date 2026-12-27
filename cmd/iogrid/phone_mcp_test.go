@@ -220,6 +220,16 @@ func TestMCP_FromTheFirstCallToTheLast(t *testing.T) {
 		}
 	}
 	m.does(true, "from its next opening on", "phone_bring", `{"phone":"Test phone","file":`+string(app)+`}`)
+	c.set(func() {
+		c.phones = strings.Replace(c.phones, `"org.example.shop"`, `"org.example.shop","artifact":"two.apk","waits":true,"runs":{"artifact":"one.apk"}`, 1)
+	})
+	for tool, arguments := range map[string]string{"phone_start": `,"app":"Shop"`, "phone_look": "", "phone_list": "-", "phone_open": ""} {
+		arguments = `{"phone":"Test phone"` + arguments + `}`
+		if tool == "phone_list" {
+			arguments = `{}`
+		}
+		m.does(true, `an older build, one.apk. The newer one, two.apk, waits: "phone_pause `+aPhone+`", then "phone_open `+aPhone+`" gets it`, tool, arguments)
+	}
 	m.does(true, "is paused", "phone_pause", `{"phone":"Test phone"}`)
 	m.does(true, "7 days", "phone_delete", `{"phone":"`+aPhone+`"}`)
 

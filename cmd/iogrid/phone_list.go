@@ -25,6 +25,43 @@ type phoneApp struct {
 	AppID        string `json:"app_id"` // the one that the phone opens it by
 	Waits        bool   `json:"waits"`
 	NotInstalled bool   `json:"not_installed"`
+
+	appBuild           // the one that was sent last
+	Runs     *appBuild `json:"runs"` // an older one, which is on the open phone while the other one waits
+}
+
+// appBuild is a build of an app. Often all of them have the same name, and then only the time tells them apart.
+type appBuild struct {
+	Artifact string     `json:"artifact"`
+	At       *time.Time `json:"at"`
+}
+
+func (b *appBuild) String() string {
+	text := printable(b.Artifact)
+	if b.At != nil {
+		text += " of " + b.At.UTC().Format("2006-01-02 15:04:05 UTC")
+	}
+	return text
+}
+
+// older says of an app that is on the open phone, but not as the build that was sent last, which of them runs and how to get the other one.
+func (a phoneApp) older(phone string) string {
+	runs := "an older build"
+	if a.Runs != nil {
+		runs += ", " + a.Runs.String()
+	}
+	return fmt.Sprintf("%s is on the open phone as %s. The newer one, %s, waits: \"iogrid phone pause %s\", then \"iogrid phone open %s\" gets it",
+		printable(a.App), runs, &a.appBuild, phone, phone)
+}
+
+// older are the lines for all apps of a phone of which that is so.
+func (v *phoneView) older() (lines []string) {
+	for _, a := range v.Apps {
+		if a.Runs != nil {
+			lines = append(lines, a.older(printable(v.ID)))
+		}
+	}
+	return lines
 }
 
 func (a phoneApp) String() string {
@@ -35,6 +72,8 @@ func (a phoneApp) String() string {
 	switch {
 	case a.NotInstalled:
 		more = append(more, "did not get onto the phone")
+	case a.Runs != nil:
+		more = append(more, "a newer build waits")
 	case a.Waits:
 		more = append(more, "comes with the next opening")
 	}
@@ -155,6 +194,9 @@ func (p *phoneTool) list(ctx context.Context) error {
 		if len(one.Apps) > 0 {
 			fmt.Fprintf(p.out, "    apps: %s\n", one.apps())
 		}
+		for _, line := range one.older() {
+			fmt.Fprintf(p.out, "    %s\n", line)
+		}
 		if one.Cost != nil {
 			fmt.Fprintf(p.out, "    %s\n", one.Cost)
 		}
@@ -162,19 +204,62 @@ func (p *phoneTool) list(ctx context.Context) error {
 	return nil
 }
 
+// askWithin is how long the service may take to say what it has for a phone, from the moment on when something begins on that phone.
+const askWithin = 5 * time.Second
+
+// asks asks the service about a phone, while something is done on it: the phone itself does not know of a build that waits.
+func (p *phoneTool) asks(ctx context.Context, id string) (answer func() (*phoneView, error)) {
+	var phone *phoneView
+	var err error
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		ctx, cancel := context.WithTimeout(ctx, askWithin)
+		defer cancel()
+		phone, err = p.phone(ctx, id)
+	}()
+	return func() (*phoneView, error) {
+		<-done
+		return phone, err
+	}
+}
+
+// unknown is for a phone that was used while the service did not say what waits for it.
+func (p *phoneTool) unknown() string {
+	if p.c.apiKey == "" {
+		return "without IOGRID_API_KEY nobody can say here whether a newer build of an app waits"
+	}
+	return "the service did not say whether a newer build of an app waits"
+}
+
 // starts opens an app by the name that the phone knows it by, or by the one that people see.
 func (p *phoneTool) starts(ctx context.Context, l *phoneLine, app string) (string, error) {
+	asked := p.asks(ctx, l.pass.Phone)
+	started := func(name, id string) string {
+		phone, err := asked()
+		if err != nil {
+			return "started " + name + "; " + p.unknown()
+		}
+		for _, a := range phone.Apps {
+			if a.Waits && strings.EqualFold(a.AppID, id) { // it has opened, so it is there as another build
+				return "started " + name + ". " + a.older(l.pass.Phone)
+			}
+		}
+		return "started " + name
+	}
 	tried := strings.Contains(app, ".") && isPhoneApp(app)
 	if tried {
-		if is, err := l.start(ctx, app); err != nil || is {
-			return "started " + app, err
+		if is, err := l.start(ctx, app); err != nil {
+			return "", err
+		} else if is {
+			return started(app, app), nil
 		}
 	}
 	const wants = "It takes the package name of an app, on an iPhone its bundle identifier, such as "
 	if p.c.apiKey == "" { // the pass is enough for everything else here
 		return "", refuse(exitPhone, "the phone has no app %s that can be opened. "+wants+"org.example.shop. With IOGRID_API_KEY set it takes the name that people see as well", quote(app))
 	}
-	phone, err := p.phone(ctx, l.pass.Phone)
+	phone, err := asked()
 	if err != nil {
 		return "", err
 	}
@@ -188,8 +273,10 @@ func (p *phoneTool) starts(ctx context.Context, l *phoneLine, app string) (strin
 	case len(found) > 1:
 		return "", refuse(exitPhone, "%d apps of the phone are called %s, so none was opened: %s", len(found), quote(app), (&phoneView{Apps: found}).apps())
 	case len(found) == 1 && isPhoneApp(found[0].AppID) && (!tried || found[0].AppID != app):
-		if is, err := l.start(ctx, found[0].AppID); err != nil || is {
-			return "started " + found[0].String(), err
+		if is, err := l.start(ctx, found[0].AppID); err != nil {
+			return "", err
+		} else if is {
+			return started(printable(found[0].App)+" ("+printable(found[0].AppID)+")", found[0].AppID), nil
 		}
 	}
 	text := fmt.Sprintf("the phone has no app %s that can be opened.", quote(app))

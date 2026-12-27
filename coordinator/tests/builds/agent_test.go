@@ -102,6 +102,17 @@ func phoneOfAProgram(t *testing.T, w *world) {
 	a.does(0, "start", id[1], "com.example.shop")
 	a.does(0, "key", id[1], "home")
 	a.says(a.does(0, "start", id[1], "shop"), "started Shop (com.example.shop)")
+
+	// The next build does not get onto the open phone, and each command that shows the app says so.
+	if out, err := exec.Command(filepath.Join(w.bin, "make-apk"), a.folder, "Shop", "com.example.shop", "1.5.0", "0").CombinedOutput(); err != nil {
+		t.Fatalf("make-apk: %v\n%s", err, out)
+	}
+	older := regexp.MustCompile(`Shop is on the open phone as an older build, unsigned\.apk of (.+) UTC\. The newer one, unsigned\.apk of (.+) UTC, waits: `)
+	for _, command := range [][]string{{"bring", id[1], "unsigned.apk"}, {"start", id[1], "com.example.shop"}, {"look", id[1]}, {"list"}, {"open", id[1], "--idle", "1h"}} {
+		if of := older.FindStringSubmatch(a.does(0, command...)); of == nil || of[1] >= of[2] {
+			t.Errorf("%s does not say which build runs: %q", command[0], of)
+		}
+	}
 	a.does(0, "link", id[1], "https://example.org/")
 
 	// The website shows it to the owner of the workspace, who can end it.
@@ -116,6 +127,11 @@ func phoneOfAProgram(t *testing.T, w *world) {
 	a.says(a.does(0, "pause", id[1]), "Open apps are closed")
 	a.does(4, "tap", id[1], "0.5", "0.5")
 	a.does(0, "open", id[1]) // it waits until all is saved
+	for _, command := range [][]string{{"look", id[1]}, {"list"}} {
+		if out := a.does(0, command...); strings.Contains(out, "older build") {
+			t.Errorf("%s after a new opening: %s", command[0], out)
+		}
+	}
 	a.does(0, "tap", id[1], "--text", "Shop")
 	a.says(a.does(0, "look", id[1]), `"Part tapped"`) // where it was
 	w.asOwner(t, "POST", "/"+id[1]+"/pause", "", 204, nil)

@@ -100,9 +100,17 @@ func (p *phoneTool) looks(ctx context.Context, l *phoneLine, out string) error {
 	if !l.can("texts") && !picture {
 		return refuse(exitPhone, "this phone gives no texts, only its picture: \"iogrid phone look %s --out FILE.jpg\"", l.pass.Phone)
 	}
+	asked := p.asks(ctx, l.pass.Phone)
 	s, err := l.still(ctx, of...)
 	if err != nil {
 		return err
+	}
+	if phone, err := asked(); err != nil {
+		fmt.Fprintln(p.out, p.unknown())
+	} else {
+		for _, line := range phone.older() {
+			fmt.Fprintln(p.out, line)
+		}
 	}
 	return p.shows(l, s, out, picture)
 }

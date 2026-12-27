@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/binary"
 	"encoding/hex"
@@ -56,6 +57,7 @@ type cloud struct {
 	old    bool                      // a phone from before, which does not say whether something has the cursor
 	eats   func(typed string) string // what a field takes of a text
 	cost   string                    // of the first phone
+	put    string                    // the phone as the service answers it when it gets another app
 }
 
 const helloAndroid = `{"t":"hello","width":720,"height":1280,"scale":2,"codec":"avc1.42c01f","device":"Android 14","platform":"android","buttons":["back","home"],"browser":true,"still":["picture","texts"]}`
@@ -117,7 +119,7 @@ func (c *cloud) serve(w http.ResponseWriter, r *http.Request) {
 		c.files[path] = fmt.Sprintf("permit-%d", n)
 		say(201, fmt.Sprintf(`{"url":"https://build.example.org%s","permit":"permit-%d"}`, path, n))
 	case "POST " + phone + "/apps":
-		say(200, `{"id":"`+aPhone+`","name":"Test phone"}`)
+		say(200, cmp.Or(c.put, `{"id":"`+aPhone+`","name":"Test phone"}`))
 	case "POST " + phone + "/open":
 		if len(c.opens) > 0 {
 			next := c.opens[0]
@@ -663,6 +665,62 @@ func TestPhone_StartsAnAppByTheNameThatPeopleSee(t *testing.T) {
 	k.key = ""
 	k.does(0, "started org.example.shop", "start", aPhone, "org.example.shop")
 	k.does(7, "With IOGRID_API_KEY set", "start", aPhone, "Shop")
+}
+
+// The open phone goes on with the build that it was opened with, and says nothing of a newer one. So the tool does.
+func TestPhone_SaysThatAnOlderBuildRuns(t *testing.T) {
+	c, k := newCloud(t)
+	k.does(0, "", "open", aPhone)
+	app := filepath.Join(t.TempDir(), "app.apk")
+	if err := os.WriteFile(app, []byte("an app"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	phone := func(more string) string {
+		return `{"id":"` + aPhone + `","name":"Test phone","platform":"android","state":"running","apps":[{"app":"Shop","app_id":"org.example.shop","artifact":"app.apk"` + more +
+			`},{"app":"Notes","app_id":"org.example.notes","artifact":"notes.apk"}]}`
+	}
+	is := func(phone string) {
+		c.set(func() { c.phones, c.put = "["+phone+"]", phone })
+	}
+	is(phone(`,"waits":true,"at":"2026-12-27T13:05:12+04:00","runs":{"build_id":"b-1","artifact":"app.apk","at":"2026-12-27T08:43:00Z"}`))
+	const line = `Shop is on the open phone as an older build, app.apk of 2026-12-27 08:43:00 UTC. The newer one, app.apk of 2026-12-27 09:05:12 UTC, waits: ` +
+		`"iogrid phone pause ` + aPhone + `", then "iogrid phone open ` + aPhone + `" gets it` + "\n"
+	k.does(0, "from its next opening on\n"+line, "bring", aPhone, app)
+	k.does(0, "started org.example.shop. "+line, "start", aPhone, "org.example.shop")
+	k.does(0, "started Shop (org.example.shop). "+line, "start", aPhone, "shop", "--look", "-")
+	k.does(0, "apps: Shop (org.example.shop, a newer build waits), Notes (org.example.notes)\n    "+line, "list")
+	k.does(0, line, "look", aPhone)
+	k.does(0, "does it at once\n"+line, "open", aPhone)
+	k.does(0, "does it at once\n"+line, "open", aPhone, "--look", "-")
+	quiet := func(args ...string) {
+		t.Helper()
+		if all := k.does(0, "", args...); strings.Contains(all, "older") || strings.Contains(all, "newer") {
+			t.Errorf("%s: %s", args, all)
+		}
+	}
+	quiet("start", aPhone, "org.example.notes")
+	c.set(func() { c.calls = nil })
+	quiet("tap", aPhone, "0.5", "0.5", "--look", "-") // a touch does not ask the service, whatever it shows
+	c.set(func() {
+		if len(c.calls) != 0 {
+			t.Errorf("the service was asked: %s", c.calls)
+		}
+	})
+
+	is(phone("")) // paused and opened again
+	for _, args := range [][]string{{"start", aPhone, "org.example.shop"}, {"start", aPhone, "Shop"}, {"look", aPhone}, {"list"}, {"open", aPhone}} {
+		quiet(args...)
+	}
+	// A service from before says only that something waits. An app that opens is there, so it is an older build.
+	is(phone(`,"waits":true`))
+	k.does(0, "started org.example.shop. Shop is on the open phone as an older build. The newer one, app.apk, waits: ", "start", aPhone, "org.example.shop")
+	// Nobody says it: the app is open all the same.
+	k.key = "iog_wrong"
+	k.does(0, "started org.example.shop; the service did not say whether a newer build of an app waits\n", "start", aPhone, "org.example.shop")
+	k.does(0, "the service did not say whether a newer build", "look", aPhone)
+	k.key = ""
+	k.does(0, "started org.example.shop; without IOGRID_API_KEY nobody can say here", "start", aPhone, "org.example.shop")
+	k.does(0, "without IOGRID_API_KEY nobody can say here", "look", aPhone)
 }
 
 // The words for a state are the same in every command, and a price is one that somebody can add up.

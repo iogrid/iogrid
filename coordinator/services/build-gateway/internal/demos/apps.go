@@ -34,9 +34,20 @@ type OwnedApp struct {
 	AddedAt  time.Time `json:"added_at"`
 	// Waits: the phone is open without it, or with an older build of it. It is there at the next opening.
 	Waits bool `json:"waits,omitempty"`
+	// Runs is the older build of it that is on the open phone meanwhile. Not there: the open phone does not have the app at all.
+	Runs *OlderBuild `json:"runs,omitempty"`
+	// At is when the build of BuildID was ready, or sent. It is there beside Runs.
+	At *time.Time `json:"at,omitempty"`
 	// NotInstalled: it did not get onto the phone at the last opening, or its file is not there any more. What was saved of it
 	// is still there.
 	NotInstalled bool `json:"not_installed,omitempty"`
+}
+
+// OlderBuild is a build of an app that is on an open phone, while a newer one waits for the next opening.
+type OlderBuild struct {
+	BuildID  string     `json:"build_id"`
+	Artifact string     `json:"artifact"`
+	At       *time.Time `json:"at,omitempty"` // package phones says it
 }
 
 // Refusals of an app for a phone that is there already.
@@ -342,6 +353,15 @@ func (s *Service) wholePhone(ctx context.Context, tx pgx.Tx, link, platform stri
 // Waits says of an app of the phone that is open with this demo whether it comes only at the next opening.
 func (d Stand) Waits(a OwnedApp) bool {
 	return d.apps != nil && !slices.ContainsFunc(d.apps, func(l listedApp) bool { return l.is(a) })
+}
+
+// Runs is the build of an app that waits which the open phone has, if it has one. An app that was taken off and sent again is the same one.
+func (d Stand) Runs(a OwnedApp) *OlderBuild {
+	i := slices.IndexFunc(d.apps, func(l listedApp) bool { return l.ID == a.ID || l.AppID != "" && l.AppID == a.AppID })
+	if i < 0 {
+		return nil
+	}
+	return &OlderBuild{BuildID: d.apps[i].Build, Artifact: d.apps[i].Artifact}
 }
 
 // What the machine of a phone says of an app at the end (docs/contracts/phones-v1).

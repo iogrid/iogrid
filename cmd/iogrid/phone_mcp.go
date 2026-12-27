@@ -113,7 +113,7 @@ var mcpTools = []mcpTool{
 	{"link", "Opens a page of the web in the browser of the phone, or a link of an app in that app.", []mcpArg{mcpPhone, {name: "url", is: "string", must: true}, mcpLook}, nil},
 	{"start", "Opens an app that is on the phone.", []mcpArg{mcpPhone,
 		{name: "app", about: "its package name, on an iPhone its bundle identifier, such as org.example.shop, or the name that people see of an app in phone_list", is: "string", must: true}, mcpLook}, nil},
-	{"bring", "Puts one more app on a phone, or the next build of one that it has: the data stays. It is there from the next opening on.", []mcpArg{mcpPhone,
+	{"bring", "Puts one more app on a phone, or the next build of one that it has: the data stays. It is there from the next opening on: pause an open phone and open it again, else the older build goes on.", []mcpArg{mcpPhone,
 		{name: "file", about: "a file on this computer, as a whole path: " + mcpApp, is: "string", must: true}}, mcpKeeps},
 	{"pause", "Closes the phone, and no minute is charged after that. Its apps and what they have saved stay; open apps are closed, and what an app has not saved itself is gone. " +
 		"The next opening begins at the Home screen.", []mcpArg{mcpPhone}, mcpKeeps},

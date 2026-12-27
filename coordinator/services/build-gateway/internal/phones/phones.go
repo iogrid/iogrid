@@ -9,6 +9,7 @@
 package phones
 
 import (
+	"cmp"
 	"context"
 	"crypto/hkdf"
 	"crypto/hmac"
@@ -404,7 +405,9 @@ func (s *Service) rows(ctx context.Context, where string, args ...any) (all []ro
 			case known && stand.State.State != demos.Ended:
 				p.State, p.Opening = Running, &Opening{Number: p.opening, Stand: stand}
 				for i := range p.Apps {
-					p.Apps[i].Waits = stand.Waits(p.Apps[i])
+					if a := &p.Apps[i]; stand.Waits(*a) {
+						a.Waits, a.Runs = true, stand.Runs(*a)
+					}
 				}
 			case known && stand.EndedAt != nil:
 				p.Last = &Last{At: *stand.EndedAt, Reason: stand.Reason, Away: stand.Away}
@@ -448,7 +451,25 @@ func (s *Service) Get(ctx context.Context, workspaceID, id string) (*Phone, erro
 	if err != nil {
 		return nil, err
 	}
+	s.dates(ctx, workspaceID, &p.Phone)
 	return &p.Phone, nil
+}
+
+// dates says of an app of which an older build runs when both builds came: their files often have the same name. One that nobody can find has
+// no date, and nothing fails by that.
+func (s *Service) dates(ctx context.Context, workspaceID string, p *Phone) {
+	when := func(id string) *time.Time {
+		b, err := s.builds.Get(ctx, workspaceID, id)
+		if err != nil {
+			return nil
+		}
+		return cmp.Or(b.FinishedAt, &b.SubmittedAt)
+	}
+	for i := range p.Apps {
+		if a := &p.Apps[i]; a.Runs != nil {
+			a.At, a.Runs.At = when(a.BuildID), when(a.Runs.BuildID)
+		}
+	}
 }
 
 // List returns the phones of a workspace, the newest first, and the deleted ones that can still be brought back
@@ -462,6 +483,7 @@ func (s *Service) List(ctx context.Context, workspaceID string) ([]Phone, error)
 	phones := []Phone{}
 	for _, p := range all {
 		if !over[p.ID] {
+			s.dates(ctx, workspaceID, &p.Phone)
 			phones = append(phones, p.Phone)
 		}
 	}
