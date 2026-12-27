@@ -437,14 +437,18 @@ func TestPostgres_MigrationForgetsProgramsThatAreOver(t *testing.T) {
 	pool, closePool := newPostgresPool(t)
 	defer closePool()
 	wipeAndMigrate(t, pool)
-	st := NewPostgresStore(pool)
+	st := NewPostgres(pool)
 	ctx := t.Context()
 	const image = "registry.example/theirs"
 	add := func(w *Workload) *Assignment {
 		t.Helper()
 		w.ID, w.SubmittedByUserID, w.Priority, w.SubmittedAt = uuid.NewString(), "customer", "normal", time.Now().UTC()
-		a := &Assignment{ID: uuid.NewString(), WorkloadID: w.ID, ProviderID: "a computer", CreatedAt: w.SubmittedAt, LatestStatus: w.Status, Image: image}
+		a := &Assignment{ID: uuid.NewString(), WorkloadID: w.ID, ProviderID: "a computer", CreatedAt: w.SubmittedAt, LatestStatus: w.Status}
 		if err := errors.Join(st.CreateWorkload(ctx, w), st.CreateAssignment(ctx, a)); err != nil {
+			t.Fatal(err)
+		}
+		// As a computer has got it.
+		if _, err := pool.Exec(ctx, `UPDATE workload_assignments SET image = $1 WHERE id = $2`, image, a.ID); err != nil {
 			t.Fatal(err)
 		}
 		return a
