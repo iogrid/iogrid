@@ -37,6 +37,10 @@ struct Engine {
     told_to_end: AtomicUsize,
     /// What it says before it breaks.
     last_word: Mutex<Option<&'static str>>,
+    /// It does not get ready.
+    loads: AtomicBool,
+    /// It does not begin at all.
+    cannot_begin: AtomicBool,
 }
 
 struct Marked(Arc<AtomicUsize>);
@@ -63,6 +67,8 @@ impl Engine {
             ends_late: AtomicBool::new(false),
             told_to_end: AtomicUsize::new(0),
             last_word: Mutex::default(),
+            loads: AtomicBool::new(false),
+            cannot_begin: AtomicBool::new(false),
         })
     }
 
@@ -147,6 +153,9 @@ impl Host for Hosts {
         run: &str,
         words: Words,
     ) -> Result<Box<dyn Program>, String> {
+        if self.0.cannot_begin.load(SeqCst) {
+            return Err("no such device".into());
+        }
         let socket = UnixListener::bind(self.scratch(run).join(SOCKET)).unwrap();
         words("ready");
         if let Some(last) = *self.0.last_word.lock() {
@@ -163,9 +172,14 @@ impl Host for Hosts {
                     let answer = service_fn(move |r: Request<hyper::body::Incoming>| {
                         let engine = Arc::clone(&engine);
                         async move {
+                            assert!(!r.headers().contains_key("iogrid-for"));
                             let path = r.uri().path().to_string();
                             if path == READY {
-                                return Ok::<_, Infallible>(Response::new(Full::from("ok")));
+                                let mut answer = Response::new(Full::from("ok"));
+                                if engine.loads.load(SeqCst) {
+                                    *answer.status_mut() = StatusCode::SERVICE_UNAVAILABLE;
+                                }
+                                return Ok::<_, Infallible>(answer);
                             }
                             let body = r.into_body().collect().await.unwrap().to_bytes();
                             Ok(engine.call(&path, body).await)
@@ -269,10 +283,25 @@ impl Set {
 
     /// A call on its way.
     fn call(&self, order: &Order, words: &str) -> tokio::task::JoinHandle<(StatusCode, Value)> {
+        self.call_of("a", order, words)
+    }
+
+    /// The same, of this customer.
+    fn call_of(
+        &self,
+        whose: &'static str,
+        order: &Order,
+        words: &str,
+    ) -> tokio::task::JoinHandle<(StatusCode, Value)> {
         let (place, run) = (Arc::clone(&self.place), order.run_id.clone());
         let path = list::of_image(&order.image).unwrap().kind.path();
         let words = words.to_string();
-        tokio::spawn(async move { ask(&place, &run, path, words).await })
+        tokio::spawn(async move { read(whole_of(whose, &place, &run, path, words).await).await })
+    }
+
+    /// So many programs were begun.
+    fn begun(&self) -> usize {
+        self.exits.lock().len()
     }
 
     async fn until(&self, asked: usize) {
@@ -290,6 +319,12 @@ impl Set {
     }
 }
 
+async fn passes(time: Duration) {
+    tokio::time::pause();
+    tokio::time::advance(time).await;
+    tokio::time::resume();
+}
+
 /// Looks again and again until it is so.
 async fn becomes(what: &str, so: impl Fn() -> bool) {
     let looks = async {
@@ -302,16 +337,121 @@ async fn becomes(what: &str, so: impl Fn() -> bool) {
 }
 
 async fn ask(place: &AiPlace, run: &RunId, path: &str, words: String) -> (StatusCode, Value) {
-    let answer = whole(place, run, path, words).await;
+    read(whole(place, run, path, words).await).await
+}
+
+async fn read(answer: Response<Body>) -> (StatusCode, Value) {
     let status = answer.status();
     let body = answer.into_body().collect().await.unwrap().to_bytes();
     (status, serde_json::from_slice(&body).unwrap_or_default())
 }
 
 async fn whole(place: &AiPlace, run: &RunId, path: &str, words: String) -> Response<Body> {
+    whole_of("a", place, run, path, words).await
+}
+
+async fn whole_of(
+    whose: &str,
+    place: &AiPlace,
+    run: &RunId,
+    path: &str,
+    words: String,
+) -> Response<Body> {
     let body: Body = Full::from(words).map_err(|e| match e {}).boxed();
-    let r = Request::post(path).header("host", "x").body(body).unwrap();
+    let r = Request::post(path).header("host", "x");
+    let r = r.header("iogrid-for", whose).body(body).unwrap();
     request(place, run, PORT, r).await.unwrap()
+}
+
+/// What is left of a customer's words in the memory of a program never meets the next customer: all of it ends
+/// before. The same customer does not wait for that.
+#[tokio::test]
+async fn another_customer_gets_a_fresh_program() {
+    let set = set(8000);
+    let sound = set.begin("whisper-small.en", 1).await;
+    let left = set.place.host.scratch(sound.run_id.as_str()).join("left");
+    std::fs::write(&left, "words").unwrap();
+    set.engine.gate.add_permits(4);
+    for _ in 0..2 {
+        let (status, _) = set.call_of("a", &sound, "of a").await.unwrap();
+        assert_eq!((status, set.begun()), (StatusCode::OK, 1));
+    }
+    let other = set.call_of("b", &sound, "of b");
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(set.engine.asked.lock().len(), 2, "a may come back");
+    assert!(left.exists() && set.engine.told_to_end.load(SeqCst) == 0);
+    set.engine.loads.store(true, SeqCst);
+    passes(Duration::from_secs(10)).await;
+    becomes("a fresh one", || set.begun() == 2).await;
+    assert!(!left.exists() && set.engine.told_to_end.load(SeqCst) == 1);
+    becomes("a mark while it loads", || set.marks() == 1).await;
+    assert_eq!(set.engine.asked.lock().len(), 2, "it is not ready yet");
+    // For the service the run goes on.
+    assert!(is_ready(&*set.place, &sound).await.unwrap());
+    set.engine.loads.store(false, SeqCst);
+    assert_eq!(other.await.unwrap().0, StatusCode::OK);
+    assert_eq!(*set.engine.asked.lock(), ["of a", "of a", "of b"]);
+    becomes("no mark after it", || set.marks() == 0).await;
+    // How often a fresh one has begun stands in no log.
+    let log = set.place.log(&sound.run_id, 0).await.unwrap();
+    assert_eq!(&log.bytes[..], b"ready\n");
+    // And when nobody comes any more nothing stays of the last one either.
+    passes(Duration::from_secs(60)).await;
+    becomes("a fresh one for nobody", || set.begun() == 3).await;
+}
+
+/// A build comes first also in the moment in which a fresh program loads.
+#[tokio::test]
+async fn a_build_does_not_wait_for_a_program_that_loads() {
+    let set = set(8000);
+    let sound = set.begin("whisper-small.en", 1).await;
+    set.engine.gate.add_permits(1);
+    set.call(&sound, "a sound").await.unwrap();
+    set.engine.loads.store(true, SeqCst);
+    passes(Duration::from_secs(60)).await;
+    becomes("a fresh one", || set.begun() == 2).await;
+    let waits = set.call(&sound, "waits");
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    set.waits.send_replace(true);
+    assert_eq!(waits.await.unwrap().0, StatusCode::SERVICE_UNAVAILABLE);
+    let over = set.place.ended(&sound.run_id).await;
+    assert!(matches!(over, Err(Trouble::Here(why)) if why == GIVES_WAY));
+    assert!(!set.taken.load(SeqCst) && set.marks() == 0);
+}
+
+/// Whoever waits for a fresh program that does not come goes to another computer, and it is a fault like any other.
+#[tokio::test]
+async fn a_fresh_program_that_does_not_come_is_a_fault() {
+    for loads_for_ever in [false, true] {
+        let set = set(8000);
+        let sound = set.begin("whisper-small.en", 1).await;
+        set.engine.gate.add_permits(1);
+        set.call(&sound, "a sound").await.unwrap();
+        set.engine.loads.store(loads_for_ever, SeqCst);
+        set.engine.cannot_begin.store(!loads_for_ever, SeqCst);
+        let waits = set.call_of("b", &sound, "waits");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        passes(Duration::from_secs(10)).await;
+        if loads_for_ever {
+            becomes("a fresh one", || set.begun() == 2).await;
+            passes(LOADS_FOR_EVER).await;
+        }
+        let (status, _) = waits.await.unwrap();
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+        let why = match set.place.ended(&sound.run_id).await {
+            Err(Trouble::Here(why)) => why,
+            other => panic!("{other:?}"),
+        };
+        let fault = [
+            "no such device",
+            "whisper-small.en was not ready after 9 minutes",
+        ];
+        assert_eq!(why, fault[usize::from(loads_for_ever)]);
+        set.place.one_broke().await;
+        set.place.clean(&sound.run_id).await.unwrap();
+        assert!(!set.place.could_take().contains(&"whisper-small.en"));
+        assert!(!set.taken.load(SeqCst) && set.marks() == 0);
+    }
 }
 
 /// A power cut costs a Mac a model only when that is at work: loaded it is all day.
@@ -335,11 +475,12 @@ async fn a_mark_stands_only_while_a_program_works() {
     becomes("no mark after the call", || set.marks() == 0).await;
 
     // One that ends before it is ready has none either.
-    let second = set.begin("zonos3-mini", 2).await;
-    set.place.runs.lock()[&second.run_id]
-        .front
-        .loads(Box::new(Marked(Arc::clone(&set.engine.marks))));
-    set.engine.marks.fetch_add(1, SeqCst);
+    set.engine.loads.store(true, SeqCst);
+    let second = super::tests::order("zonos3-mini", 2);
+    set.place.prepare(&second).await.unwrap();
+    set.place.start(&second).await.unwrap();
+    assert!(!is_ready(&*set.place, &second).await.unwrap());
+    assert_eq!(set.marks(), 1);
     set.exits.lock()[1].send_replace(Some(9));
     assert!(set.place.ended(&second.run_id).await.is_err());
     assert_eq!(set.marks(), 0);
@@ -466,9 +607,7 @@ async fn a_program_that_is_silent_ends_and_rests() {
     for n in 1..=3 {
         let call = set.call(&sound, "a sound");
         set.until(n).await;
-        tokio::time::pause();
-        tokio::time::advance(list::Kind::Transcription.longest()).await;
-        tokio::time::resume();
+        passes(list::Kind::Transcription.longest()).await;
         let (status, said) = call.await.unwrap();
         assert_eq!(status, StatusCode::GATEWAY_TIMEOUT, "{said}");
     }
@@ -517,15 +656,18 @@ async fn a_program_that_breaks_again_and_again_gets_no_customers() {
 #[tokio::test]
 async fn a_program_that_never_gets_ready_is_broken() {
     let set = set(8000);
+    set.engine.loads.store(true, SeqCst);
     // Who ends it before that has another reason.
     for (run, minutes, broken) in [(1, 8, false), (2, 10, true)] {
         let voice = order("zonos3-mini", run);
         set.place.prepare(&voice).await.unwrap();
         set.place.start(&voice).await.unwrap();
         tokio::time::sleep(Duration::from_millis(5)).await;
-        tokio::time::pause();
-        tokio::time::advance(Duration::from_secs(60 * minutes)).await;
-        tokio::time::resume();
+        passes(Duration::from_secs(60 * minutes)).await;
+        if broken {
+            let over = set.place.ended(&voice.run_id).await;
+            assert!(matches!(over, Err(Trouble::Here(w)) if w.contains("not ready")));
+        }
         set.place.stop(&voice.run_id, Duration::ZERO).await.unwrap();
         set.place.clean(&voice.run_id).await.unwrap();
         let offered = set.place.could_take().contains(&"zonos3-mini");

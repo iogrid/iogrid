@@ -186,7 +186,8 @@ impl Drop for Held {
 
 /// What the call that is worked on has for its end when a build waits. Most take some seconds.
 const GRACE: Duration = Duration::from_secs(60);
-/// A program that is asked to end so late, and was never ready, is one that does not get ready here.
+/// A program that is not ready after so long does not get ready here. Without this the service would stop it a
+/// minute later, and nobody would know that it was a fault.
 const LOADS_FOR_EVER: Duration = Duration::from_secs(9 * 60);
 /// So much of what a program says is kept.
 const LOG: usize = 64 << 10;
@@ -210,6 +211,7 @@ pub struct AiPlace {
 type Shared = Arc<Mutex<Option<Weak<dyn Stay>>>>;
 
 struct Run {
+    id: RunId,
     model: &'static Model,
     how: How,
     front: Arc<Front>,
@@ -221,6 +223,19 @@ struct Run {
     log: Arc<Mutex<Tail>>,
     /// `Some` when it is over. An error says what was wrong here.
     over: watch::Sender<Option<Result<Exit, String>>>,
+}
+
+impl Run {
+    /// Starts its program, the first one or a fresh one. The mark stands while it loads.
+    fn begin(&self, host: &dyn Host) -> Result<(Risk, Box<dyn Program>), String> {
+        let id = self.id.as_str();
+        new_folder(&host.scratch(id))
+            .map_err(|e| format!("the folder of a program cannot be made: {e}"))?;
+        let log = Arc::clone(&self.log);
+        let words = Box::new(move |line: &str| log.lock().push(line));
+        let risk = host.risk(self.model, id)?;
+        Ok((risk, host.begin(self.model, self.how, id, words)?))
+    }
 }
 
 impl AiPlace {
@@ -365,8 +380,6 @@ impl Place for AiPlace {
             return Err(Trouble::Here(why));
         }
         let scratch = self.host.scratch(id.as_str());
-        new_folder(&scratch)
-            .map_err(|e| Trouble::Here(format!("the folder of a program cannot be made: {e}")))?;
         let how = self.host.how(model);
         let (host, name) = (Arc::clone(&self.host), id.clone());
         let risk = move || match host.risk(model, name.as_str()) {
@@ -380,6 +393,7 @@ impl Place for AiPlace {
         let together = Arc::clone(&self.together);
         let front = Front::new(scratch.join(SOCKET), model, how, together, Arc::new(risk));
         let run = Run {
+            id: id.clone(),
             model,
             how,
             front: Arc::new(front),
@@ -395,21 +409,13 @@ impl Place for AiPlace {
 
     async fn start(&self, order: &Order) -> Result<(), Trouble> {
         let run = self.run(&order.run_id)?;
-        let log = Arc::clone(&run.log);
-        let words = Box::new(move |line: &str| log.lock().push(line));
-        let (model, id) = (run.model, order.run_id.as_str());
-        let begun = self.host.risk(model, id).and_then(|risk| {
-            let program = self.host.begin(model, run.how, id, words)?;
-            Ok((risk, program))
-        });
-        let (risk, program) = begun.map_err(|why| {
-            self.brake.broke(model.name, Duration::ZERO, &why);
+        let begun = run.begin(&*self.host).map_err(|why| {
+            self.brake.broke(run.model.name, Duration::ZERO, &why);
             Trouble::Here(why)
         })?;
-        run.front.loads(risk);
         run.begun.send_replace(true);
         let (stay, brake) = (Arc::clone(&self.stay), Arc::clone(&self.brake));
-        tokio::spawn(attend(run, program, stay, brake));
+        tokio::spawn(attend(run, Arc::clone(&self.host), begun, stay, brake));
         Ok(())
     }
 
@@ -469,19 +475,36 @@ async fn ended(run: &Run) -> Result<Exit, Trouble> {
     over.ok_or(Trouble::Gone)?.map_err(Trouble::Here)
 }
 
-/// With a program until it is over.
-async fn attend(run: Arc<Run>, mut program: Box<dyn Program>, shared: Shared, brake: Arc<Brake>) {
+/// With a run until it is over, and with one program after the other of it.
+async fn attend(
+    run: Arc<Run>,
+    host: Arc<dyn Host>,
+    (risk, mut program): (Risk, Box<dyn Program>),
+    shared: Shared,
+    brake: Arc<Brake>,
+) {
     let stay = run.stay.lock().take();
     let began = Instant::now();
     let broke = |why: &str| brake.broke(run.model.name, began.elapsed(), why);
-    let leaves = async {
-        match &stay {
-            Some(stay) => stay.leaves().await,
-            None => std::future::pending().await,
-        }
-    };
+    let mut risk = Some(risk);
     let mut stop = run.stop.subscribe();
-    let (grace, why) = tokio::select! {
+    let (grace, why) = loop {
+        let leaves = async {
+            match &stay {
+                Some(stay) => stay.leaves().await,
+                None => std::future::pending().await,
+            }
+        };
+        // Whether the program is still a good one when this is over.
+        let works = async {
+            let loaded = tokio::time::timeout(LOADS_FOR_EVER, run.front.loaded()).await;
+            risk = None;
+            if loaded.is_ok() {
+                run.front.gate.serve().await;
+            }
+            loaded.is_ok()
+        };
+        tokio::select! {
         biased;
         exit = program.ended() => {
             // Our own program has a fault here. Another Mac may do better: nobody orders the copy again.
@@ -495,23 +518,43 @@ async fn attend(run: Arc<Run>, mut program: Box<dyn Program>, shared: Shared, br
                 format!("{name} has ended by itself with {}: {last}", exit.code)
             };
             broke(&why);
+            drop(risk);
             finish(&run, stay, Err(why));
             return;
         }
         asked = stop.wait_for(Option::is_some) => {
-            if !run.front.was_ready() && began.elapsed() > LOADS_FOR_EVER {
-                broke(&format!("{} was not ready after ten minutes", run.model.name));
-            }
-            (asked.ok().and_then(|s| *s).unwrap_or_default(), None)
+            break (asked.ok().and_then(|s| *s).unwrap_or_default(), None);
         }
         () = leaves => {
             shared.lock().take();
-            (GRACE, Some(GIVES_WAY.to_string()))
+            break (GRACE, Some(GIVES_WAY.to_string()));
         }
         () = run.front.broken() => {
             let why = format!("{} does not answer any more", run.model.name);
             broke(&why);
-            (Duration::ZERO, Some(why))
+            break (Duration::ZERO, Some(why));
+        }
+        good = works => {
+            if !good {
+                let why = format!("{} was not ready after {} minutes", run.model.name, LOADS_FOR_EVER.as_secs() / 60);
+                broke(&why);
+                break (Duration::ZERO, Some(why));
+            }
+        }
+        }
+        // It belongs to a customer who has gone, or makes way for another one. All of it goes, with its memory.
+        program.end();
+        program.ended().await;
+        match run.begin(&*host) {
+            Ok(fresh) => {
+                tracing::debug!(model = run.model.name, "a fresh program for AI begins");
+                (risk, program) = (Some(fresh.0), fresh.1);
+            }
+            Err(why) => {
+                broke(&why);
+                finish(&run, stay, Err(why));
+                return;
+            }
         }
     };
     // The call that is worked on, unless the program ends before it.
@@ -524,13 +567,14 @@ async fn attend(run: Arc<Run>, mut program: Box<dyn Program>, shared: Shared, br
     .await;
     program.end();
     let exit = program.ended().await;
+    drop(risk);
     finish(&run, stay, why.map_or(Ok(exit), Err));
 }
 
 /// The Mac is free for others before anybody hears that the run is over.
 fn finish(run: &Run, stay: Option<Arc<dyn Stay>>, over: Result<Exit, String>) {
     tracing::info!(model = run.model.name, ?over, "a program for AI is over");
-    run.front.is_over();
+    run.front.shut();
     drop(stay);
     run.over.send_replace(Some(over));
 }
@@ -538,7 +582,7 @@ fn finish(run: &Run, stay: Option<Arc<dyn Stay>>, over: Result<Exit, String>) {
 pub(crate) fn new_folder(folder: &Path) -> io::Result<()> {
     use std::os::unix::fs::DirBuilderExt;
     remove(folder)?;
-    // Only for this account: a sound lies in it while its call takes.
+    // Only for this account: whoever opens the sockets in it could ask the program.
     std::fs::DirBuilder::new()
         .recursive(true)
         .mode(0o700)
@@ -554,6 +598,10 @@ struct Tail {
 
 impl Tail {
     fn push(&mut self, line: &str) {
+        // Each fresh program says that it is ready. How often that is belongs into no log.
+        if line == self.last_line() {
+            return;
+        }
         self.kept.extend(line.as_bytes());
         self.kept.push(b'\n');
         self.all += line.len() as u64 + 1;

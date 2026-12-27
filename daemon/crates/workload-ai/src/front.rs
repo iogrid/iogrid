@@ -1,6 +1,7 @@
 //! What stands between the door of the service and a program: it lets one kind of call through, takes the whole
 //! call in before the program hears of it, and gives this Mac to one call at a time. The next ones wait in line,
-//! in the order in which they came. Nothing of a call is in a log or on the disk here.
+//! first for their program ([`crate::gate`]), which belongs to one customer at a time, and then for this Mac.
+//! Nothing of a call is in a log or on the disk here.
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
@@ -15,7 +16,6 @@ use hyper::service::service_fn;
 use hyper::{Method, Request, Response, StatusCode};
 use hyper_util::rt::TokioIo;
 use iogrid_workload_program::{Body, BodyError};
-use parking_lot::Mutex;
 use tokio::io::DuplexStream;
 use tokio::net::UnixStream;
 use tokio::sync::{mpsc, watch, OwnedSemaphorePermit, Semaphore};
@@ -23,6 +23,7 @@ use tokio::task::JoinSet;
 use tokio_stream::wrappers::UnboundedReceiverStream;
 use tokio_stream::StreamExt;
 
+use crate::gate::{Gate, Whose};
 use crate::list::{How, Kind, Model, LONGEST_SOUND, READY};
 use crate::place::Risk;
 
@@ -50,6 +51,10 @@ const COMPUTE: &str = "iogrid-compute-ms";
 const FIRST_SOUND: &str = "iogrid-first-sound-ms";
 /// See [`crate::list::Model::works_on`].
 const ON: &str = "iogrid-computed-on";
+/// Whose the call is, see [`Whose`]. The program does not get it.
+const FOR: &str = "iogrid-for";
+/// How often a program that loads is asked whether it is ready.
+const ASK: Duration = Duration::from_millis(100);
 /// Between two of our own processes.
 const PIPE: usize = 256 << 10;
 
@@ -121,8 +126,9 @@ pub(crate) struct Front {
     together: Arc<Together>,
     /// Says on the disk that the program works on a call: see [`crate::marks`].
     risk: Arc<dyn Fn() -> Option<Risk> + Send + Sync>,
-    /// The same while it loads.
-    loads: Mutex<Option<Risk>>,
+    /// The line before the program.
+    pub(crate) gate: Arc<Gate>,
+    /// The first one was ready, and calls may come. When a fresh one loads they wait for it.
     was_ready: AtomicBool,
     /// Nothing new comes in any more.
     closed: watch::Sender<bool>,
@@ -151,7 +157,7 @@ impl Front {
             longest_sound: how.longest_sound,
             together,
             risk,
-            loads: Mutex::default(),
+            gate: Arc::default(),
             was_ready: AtomicBool::new(false),
             closed: watch::Sender::new(false),
             working: watch::Sender::new(0),
@@ -161,19 +167,12 @@ impl Front {
         }
     }
 
-    /// The program loads. The mark goes when it is ready, or over.
-    pub(crate) fn loads(&self, risk: Risk) {
-        *self.loads.lock() = Some(risk);
-    }
-
-    /// Whether it could take calls at any time.
-    pub(crate) fn was_ready(&self) -> bool {
-        self.was_ready.load(Ordering::Relaxed)
-    }
-
-    /// The program is over.
-    pub(crate) fn is_over(&self) {
-        self.loads.lock().take();
+    /// Returns when the program that has just been started can take calls.
+    pub(crate) async fn loaded(&self) {
+        while !self.is_loaded().await {
+            tokio::time::sleep(ASK).await;
+        }
+        self.was_ready.store(true, Ordering::Relaxed);
     }
 
     /// A new connection to it.
@@ -196,9 +195,14 @@ impl Front {
         theirs
     }
 
-    /// Lets nothing new in, and returns when the call that is worked on is over.
-    pub(crate) async fn close(&self) {
+    /// Lets nothing new in. Whoever waits in line hears that it goes on elsewhere.
+    pub(crate) fn shut(&self) {
         self.closed.send_replace(true);
+    }
+
+    /// The same, and returns when the call that is worked on is over.
+    pub(crate) async fn close(&self) {
+        self.shut();
         let _ = self.working.subscribe().wait_for(|n| *n == 0).await;
     }
 
@@ -209,12 +213,18 @@ impl Front {
 
     async fn answer(self: Arc<Self>, request: Request<Incoming>) -> Answer {
         if request.method() == Method::GET && request.uri().path() == READY {
-            return self.health().await;
+            let ready = self.was_ready.load(Ordering::Relaxed) && !*self.closed.borrow();
+            return if ready {
+                Response::new(words("ok\n"))
+            } else {
+                refuse(StatusCode::SERVICE_UNAVAILABLE, "It is not ready yet.")
+            };
         }
         if request.method() != Method::POST || request.uri().path() != self.kind.path() {
             return refuse(StatusCode::NOT_FOUND, "There is nothing here.");
         }
         let form = request.headers().get(CONTENT_TYPE).cloned();
+        let whose = Whose::new(request.headers().get(FOR).map(HeaderValue::as_bytes));
         let mut closed = self.closed.subscribe();
         // As much as it says it has, or the most.
         let most = self.kind.most();
@@ -238,10 +248,11 @@ impl Front {
             Ok(Err(_)) => return refuse(StatusCode::BAD_REQUEST, "The request broke off."),
             Err(_) => return refuse(StatusCode::REQUEST_TIMEOUT, "The request is too slow."),
         };
+        let turn = async { Some((self.gate.seat(whose).await?, self.together.turn().await?)) };
         let turn = tokio::select! {
             biased;
             _ = closed.wait_for(|c| *c) => return busy(),
-            turn = self.together.turn() => turn,
+            turn = turn => turn,
         };
         let Some(turn) = turn else { return busy() };
         let mut call = Request::post(self.kind.path()).header(HOST, "localhost");
@@ -361,23 +372,15 @@ impl Front {
         }
     }
 
-    async fn health(&self) -> Answer {
+    async fn is_loaded(&self) -> bool {
         let ask = async {
             let r = Request::get(READY).header(HOST, "localhost");
             ask(&self.socket, r.body(Full::default())?).await
         };
-        let ready = match tokio::time::timeout(HEALTH, ask).await {
+        match tokio::time::timeout(HEALTH, ask).await {
             Ok(Ok((answer, _way))) => answer.status().is_success(),
             _ => false,
-        };
-        if ready {
-            self.loads.lock().take();
-            self.was_ready.store(true, Ordering::Relaxed);
-            if !*self.closed.borrow() {
-                return Response::new(words("ok\n"));
-            }
         }
-        refuse(StatusCode::SERVICE_UNAVAILABLE, "It is not ready yet.")
     }
 
     fn was_cut(&self) {
