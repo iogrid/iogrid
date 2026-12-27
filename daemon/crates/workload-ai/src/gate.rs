@@ -335,6 +335,21 @@ mod tests {
         }
     }
 
+    /// The next call of a customer stands in line before the one before it is over: it never looks silent.
+    #[tokio::test(start_paused = true)]
+    async fn who_always_has_a_call_in_line_makes_way_too() {
+        let mac = mac(10);
+        let calls = [(); 3].map(|()| mac.asks("a", 100, 2, 0));
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        // The share, the call that is at work when it ends, and the time to load.
+        let waited = mac.asks("b", 1, 1, 0).await.unwrap();
+        assert!((40..=42).contains(&waited), "{waited} s");
+        for calls in calls {
+            calls.await.unwrap();
+        }
+        assert_eq!(mac.log().iter().filter(|(_, what)| what == "a").count(), 300);
+    }
+
     /// Whoever is silent for a while makes way at once, and does not keep it for the rest of the share.
     #[tokio::test(start_paused = true)]
     async fn who_is_silent_makes_way() {
@@ -368,11 +383,12 @@ mod tests {
         let first = mac.gate.seat(whose("a")).await.unwrap();
         let other = mac.asks("b", 1, 1, 0);
         let own = mac.asks("a", 1, 1, 0);
-        tokio::time::sleep(Duration::from_secs(20)).await;
+        // Longer than the share: the other one would be next.
+        tokio::time::sleep(Duration::from_secs(40)).await;
         other.abort();
         let _ = other.await;
         drop(first);
-        assert_eq!(own.await.unwrap(), 20);
+        assert_eq!(own.await.unwrap(), 40);
         assert_eq!(mac.asks("a", 1, 1, 0).await.unwrap(), 0);
         assert!(mac.log().iter().all(|(_, what)| what == "a"));
         // It is free also when somebody goes in the moment in which the seat comes.

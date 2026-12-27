@@ -550,6 +550,15 @@ func TestTail(t *testing.T) {
 	}
 }
 
+// At the usual speed no filter may hold back the first sound and lose the last one.
+func TestTempo(t *testing.T) {
+	for speed, want := range map[float64]string{1: "anull", 1.5: "atempo=1.5", 4: "atempo=4", 0.5: "atempo=0.5", 0.25: "atempo=0.5,atempo=0.5"} {
+		if got := tempo(speed); got != want {
+			t.Errorf("%g: %s, want %s", speed, got, want)
+		}
+	}
+}
+
 func TestSentences(t *testing.T) {
 	for text, want := range map[string][]string{
 		"Hello.": {"Hello."},
