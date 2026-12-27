@@ -6,8 +6,12 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"reflect"
+	"net/netip"
+	"strings"
+	"sync"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/iogrid/iogrid/coordinator/direct"
 )
@@ -16,61 +20,38 @@ func at(round uint32, ip string) direct.Message {
 	return direct.Message{Kind: direct.At, Round: round, Candidate: "candidate:1 1 udp 2130706431 " + ip + " 4000 typ host"}
 }
 
-// An address inside a home is told only to somebody in the same home.
+// An address inside a home is told only to somebody in the same home, and who that is we see ourselves.
 func TestWhatIsToldToTheOtherEnd(t *testing.T) {
-	type said struct {
-		from int
-		ip   string
-	}
-	for name, c := range map[string]struct {
-		said []said
-		told [2][]string // to the customer's end, to the home
-	}{
-		"two homes": {
-			[]said{{homesEnd, "192.168.1.2"}, {homesEnd, "198.51.100.1"}, {customersEnd, "10.0.0.3"}, {customersEnd, "198.51.100.2"}, {homesEnd, "100.64.1.1"}, {homesEnd, "fd00::1"}},
-			[2][]string{{"198.51.100.1"}, {"198.51.100.2"}},
-		},
-		"one home": {
-			[]said{{homesEnd, "192.168.1.2"}, {customersEnd, "192.168.1.3"}, {homesEnd, "198.51.100.1"}, {customersEnd, "198.51.100.1"}, {homesEnd, "192.168.1.4"}},
-			[2][]string{{"198.51.100.1", "192.168.1.2", "192.168.1.4"}, {"198.51.100.1", "192.168.1.3"}},
-		},
-		"nobody knows yet":   {[]said{{homesEnd, "192.168.1.2"}, {homesEnd, "127.0.0.1"}, {customersEnd, "0.0.0.0"}}, [2][]string{}},
-		"IPv6 needs no more": {[]said{{homesEnd, "2001:db8::1"}}, [2][]string{{"2001:db8::1"}, nil}},
-		"no address":         {[]said{{homesEnd, "some-name.local"}, {homesEnd, "home.example"}}, [2][]string{}},
+	const all = "192.168.1.2 198.51.100.1 100.64.1.1 fd00::1 2001:db8::1"
+	const outside = "198.51.100.1 2001:db8::1"
+	for name, c := range map[string]struct{ customer, home, told string }{
+		"two homes":                {"198.51.100.1", "198.51.100.2", outside},
+		"one home":                 {"198.51.100.1", "::ffff:198.51.100.1", all},
+		"one home by IPv6":         {"2001:db8::1", "2001:db8::2", all},
+		"two homes by IPv6":        {"2001:db8::1", "2001:db8:0:1::1", outside},
+		"we do not know the home":  {"198.51.100.1", "", outside},
+		"we do not know it of any": {"", "", outside},
 	} {
 		h := &home{customer: &customer{words: make(chan []byte, 99)}, slot: 1, words: make(chan []byte, 99)}
-		for _, s := range c.said {
-			say := h.sayHome
-			if s.from == homesEnd {
-				say = h.sayCustomer
-			}
-			h.introduce(s.from, at(1, s.ip), say)
+		from := func(s string) netip.Addr { a, _ := netip.ParseAddr(s); return a }
+		h.isTogether.Store(together(from(c.customer), from(c.home)))
+		for _, ip := range append(strings.Fields(all), "some-name.local", "home.example") {
+			h.introduce(at(1, ip), h.sayCustomer)
 		}
-		var told [2][]string
-		for i, words := range []chan []byte{h.customer.words, h.words} {
-			for len(words) > 0 {
-				m, err := direct.Read(<-words)
-				if err != nil {
-					t.Fatal(err)
-				}
-				var ip string
-				_, _ = fmt.Sscanf(m.Candidate, "candidate:1 1 udp 2130706431 %s", &ip)
-				told[i] = append(told[i], ip)
+		var told []string
+		for len(h.customer.words) > 0 {
+			m, err := direct.Read(<-h.customer.words)
+			if err != nil || m.Slot != 1 {
+				t.Fatal(m, err)
+			}
+			var ip string
+			if _, _ = fmt.Sscanf(m.Candidate, "candidate:1 1 udp 2130706431 %s", &ip); ip != "" {
+				told = append(told, ip)
 			}
 		}
-		if !reflect.DeepEqual(told, c.told) {
+		if strings.Join(told, " ") != c.told {
 			t.Errorf("%s: %v", name, told)
 		}
-	}
-}
-
-// What an older round says is not mixed into a newer one.
-func TestAnOldRoundIsOver(t *testing.T) {
-	h := &home{customer: &customer{words: make(chan []byte, 9)}, slot: 1, words: make(chan []byte, 9)}
-	h.introduce(customersEnd, at(2, "198.51.100.1"), h.sayHome)
-	h.introduce(homesEnd, at(1, "198.51.100.2"), h.sayCustomer)
-	if len(h.words) != 1 || len(h.customer.words) != 0 {
-		t.Error(len(h.words), len(h.customer.words))
 	}
 }
 
@@ -93,58 +74,146 @@ func TestWhatACallCosts(t *testing.T) {
 
 // book is a ledger for a test.
 type book struct {
+	mu       sync.Mutex
 	charged  map[string]uint64
 	disagree int
 	fails    bool
 }
 
 func (b *book) Budget(context.Context, Run) (uint64, error) { return 100, nil }
+
 func (b *book) Charge(_ context.Context, _ Run, id string, units uint64) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
 	if b.fails {
 		return errors.New("the ledger is away")
 	}
 	b.charged[id] = units
 	return nil
 }
-func (b *book) Disagree(context.Context, Run, string, uint64, uint64) { b.disagree++ }
+
+func (b *book) Disagree(context.Context, Run, string, uint64, uint64) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.disagree++
+}
+
+// has says how many calls are charged, and about how many the two did not agree.
+func (b *book) has(charged, disagree int) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return len(b.charged) == charged && b.disagree == disagree
+}
+
+func (b *book) fail(yes bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.fails = yes
+}
+
+// later lets time pass, and all that then happens.
+func later(d time.Duration) {
+	time.Sleep(d)
+	synctest.Wait()
+}
+
+// two is one customer's end and one home, each with its key.
+type two struct {
+	h              *home
+	customer, home *direct.Key
+}
+
+func newTwo(t *testing.T, service *Service, b *book, who, provider string) *two {
+	service.Log = slog.New(slog.NewTextHandler(io.Discard, nil))
+	w := &two{customer: newKey(t), home: newKey(t)}
+	w.h = &home{
+		customer: &customer{service: service, cert: w.customer.Cert(), to: To{Counter: b, Who: who}, words: make(chan []byte, 99)},
+		run:      Run{ID: "run", ProviderID: provider}, cert: w.home.Cert(), words: make(chan []byte, 99),
+	}
+	return w
+}
+
+func (w *two) say(from int, key *direct.Key, call, units uint64) {
+	w.h.count(from, key.Count(w.customer.Cert(), w.home.Cert(), direct.Statement{Call: call, Units: units}))
+}
 
 // A call is charged once, when both have signed it, whichever comes first and however often.
 func TestACallIsChargedOnce(t *testing.T) {
-	b := &book{charged: map[string]uint64{}}
-	customerKey, homeKey := newKey(t), newKey(t)
-	h := &home{
-		customer: &customer{
-			service: &Service{Log: slog.New(slog.NewTextHandler(io.Discard, nil))},
-			cert:    customerKey.Cert(), to: To{Counter: b}, words: make(chan []byte, 99),
-		},
-		cert: homeKey.Cert(), words: make(chan []byte, 99),
-	}
-	say := func(from int, key *direct.Key, call, units uint64) {
-		h.count(t.Context(), from, key.Count(customerKey.Cert(), homeKey.Cert(), direct.Statement{Call: call, Units: units}))
-	}
-	say(homesEnd, homeKey, 1, 5)
-	say(homesEnd, homeKey, 1, 5)
-	if len(b.charged) != 0 {
-		t.Fatal("charged by the word of one end")
-	}
-	say(customersEnd, homeKey, 1, 5) // signed by the wrong one
-	if len(b.charged) != 0 {
-		t.Fatal("charged by a signature of another")
-	}
-	b.fails = true
-	say(customersEnd, customerKey, 1, 5)
-	b.fails = false
-	say(homesEnd, homeKey, 1, 5) // on its next link it says it again
-	say(customersEnd, customerKey, 2, 7)
-	say(homesEnd, homeKey, 2, 7)
-	if len(b.charged) != 2 || b.disagree != 0 {
-		t.Fatalf("%v, %d", b.charged, b.disagree)
-	}
-	say(customersEnd, customerKey, 3, 1)
-	say(homesEnd, homeKey, 3, 9)
-	if len(b.charged) != 2 || b.disagree != 1 {
-		t.Fatalf("%v, %d", b.charged, b.disagree)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		b := &book{charged: map[string]uint64{}}
+		w := newTwo(t, &Service{}, b, "a", "p")
+		w.say(homesEnd, w.home, 1, 5)
+		w.say(homesEnd, w.home, 1, 5)
+		if !b.has(0, 0) {
+			t.Fatal("charged by the word of one end")
+		}
+		w.say(customersEnd, w.home, 1, 5) // signed by the wrong one
+		if !b.has(0, 0) {
+			t.Fatal("charged by a signature of another")
+		}
+		b.fail(true)
+		w.say(customersEnd, w.customer, 1, 5)
+		w.say(customersEnd, w.customer, 2, 7)
+		b.fail(false)
+		w.say(homesEnd, w.home, 2, 7)
+		later(waitFor + time.Second) // the one that failed is charged later
+		if !b.has(2, 0) {
+			t.Fatal("charged wrongly")
+		}
+	})
+}
+
+// Who signs nothing pays what the other end has counted.
+func TestToSignNothingIsNotFree(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		b := &book{charged: map[string]uint64{}}
+		w := newTwo(t, &Service{}, b, "a", "p")
+		w.say(homesEnd, w.home, 1, 5)
+		later(waitFor - time.Second)
+		if !b.has(0, 0) {
+			t.Fatal("too early")
+		}
+		later(2 * time.Second)
+		if !b.has(1, 0) {
+			t.Fatal("it was free")
+		}
+		w.say(customersEnd, w.customer, 1, 5) // and what comes late is the same call
+		later(waitFor + time.Second)
+		if !b.has(1, 0) {
+			t.Fatal("charged twice")
+		}
+	})
+}
+
+// To count differently does not pay: these two do not meet again, and who does it with three meets nobody.
+func TestWhoCountsDifferently(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		b, service := &book{charged: map[string]uint64{}}, &Service{}
+		for n, provider := range []string{"p1", "p2", "p3"} {
+			if !service.trust.has("liar", "p9") || !service.trust.has("liar", provider) {
+				t.Fatalf("out after %d", n)
+			}
+			w := newTwo(t, service, b, "liar", provider)
+			w.say(homesEnd, w.home, 1, 9)
+			w.say(customersEnd, w.customer, 1, 1)
+			if !b.has(0, n+1) {
+				t.Fatal("charged wrongly")
+			}
+			if service.trust.has("liar", provider) {
+				t.Fatal("they meet again")
+			}
+		}
+		if service.trust.has("liar", "p9") {
+			t.Error("he goes on")
+		}
+		if !service.trust.has("honest", "p1") {
+			t.Error("a home is out because of one customer")
+		}
+		later(strikesFor + time.Second)
+		if !service.trust.has("liar", "p1") || len(service.trust.with) != 2 {
+			t.Error("it is never forgotten")
+		}
+	})
 }
 
 func newKey(t *testing.T) *direct.Key {

@@ -14,6 +14,7 @@ import (
 	"net/netip"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/coder/websocket"
@@ -23,7 +24,11 @@ import (
 )
 
 // Run is one copy of a program that is ready.
-type Run struct{ ID, ProviderID string }
+type Run struct {
+	ID, ProviderID string
+	// From is the address from which the line of its computer comes to us, as far as we know it.
+	From netip.Addr
+}
 
 // Service introduces.
 type Service struct {
@@ -35,7 +40,12 @@ type Service struct {
 	// Used hears which way a connection takes, for the numbers: relay, or direct with the kind of the home's
 	// address.
 	Used func(way, kind string)
+	// From is the address from which a customer comes to us. Without it nobody is told an address inside a home.
+	From func(*http.Request) netip.Addr
 	Log  *slog.Logger
+
+	calls calls
+	trust trust
 }
 
 // ErrNotThere says that a computer cannot do this: its program is older, or the run is not there.
@@ -45,8 +55,9 @@ var ErrNotThere = errors.New("meet: this computer has no direct way")
 type To struct {
 	// Runs returns the copies that are ready now. It is asked every few seconds.
 	Runs func(ctx context.Context) ([]Run, error)
-	// Counter is set when the use is charged by its amount.
+	// Counter is set when the use is charged by its amount, and Who then names the customer who pays.
 	Counter Counter
+	Who     string
 }
 
 const (
@@ -95,6 +106,9 @@ func (s *Service) Serve(w http.ResponseWriter, r *http.Request, to func(ctx cont
 		service: s, ws: ws, cert: hello.Cert, to: target, homes: map[string]*home{},
 		words: make(chan []byte, 256), packets: direct.NewWaiting(),
 	}
+	if s.From != nil {
+		c.from = s.From(r)
+	}
 	c.say(direct.Message{Kind: direct.Welcome, Stun: s.Stun})
 	var all sync.WaitGroup
 	defer all.Wait()
@@ -117,6 +131,7 @@ type customer struct {
 	service *Service
 	ws      *websocket.Conn
 	cert    []byte
+	from    netip.Addr
 	to      To
 	words   chan []byte
 	packets direct.Waiting
@@ -226,7 +241,11 @@ func (c *customer) look(ctx context.Context) error {
 				}
 			}
 			for _, run := range runs {
-				if c.homes[run.ID] != nil || len(c.homes) >= mostHomes {
+				if h := c.homes[run.ID]; h != nil {
+					h.isTogether.Store(together(c.from, run.From))
+					continue
+				}
+				if len(c.homes) >= mostHomes || c.to.Counter != nil && !c.service.trust.has(c.to.Who, run.ProviderID) {
 					continue
 				}
 				if slot++; slot == 0 {
@@ -234,6 +253,7 @@ func (c *customer) look(ctx context.Context) error {
 				}
 				ctx, stop := context.WithCancel(ctx)
 				h := &home{customer: c, run: run, slot: slot, stop: stop, words: make(chan []byte, 256), packets: direct.NewWaiting()}
+				h.isTogether.Store(together(c.from, run.From))
 				c.homes[run.ID] = h
 				all.Go(func() { h.keep(ctx) })
 			}
@@ -258,11 +278,11 @@ type home struct {
 	words    chan []byte
 	packets  direct.Waiting
 
-	mu     sync.Mutex
-	cert   []byte
-	round  uint32
-	seen   [2][]netip.Addr // the public addresses of both ends in this round
-	hidden [2][]direct.Message
+	// isTogether: both ends are in the same home.
+	isTogether atomic.Bool
+
+	mu   sync.Mutex
+	cert []byte
 }
 
 func (h *home) keep(ctx context.Context) {
@@ -353,7 +373,7 @@ func (h *home) sayCustomer(m direct.Message) {
 	h.customer.say(m)
 }
 
-// The two ends, in seen and hidden.
+// The two ends of a call.
 const (
 	customersEnd = 0
 	homesEnd     = 1
@@ -375,24 +395,24 @@ func (h *home) fromHome(ctx context.Context, m direct.Message) {
 		}
 		h.sayCustomer(direct.Message{Kind: direct.Home, Cert: m.Cert, Counted: c.to.Counter != nil})
 	case direct.Try, direct.At:
-		h.introduce(homesEnd, m, h.sayCustomer)
+		h.introduce(m, h.sayCustomer)
 	case direct.Again:
 		h.sayCustomer(m)
 	case direct.Count:
-		h.count(ctx, homesEnd, m)
+		h.count(homesEnd, m)
 	}
 }
 
 func (h *home) fromCustomer(m direct.Message) {
 	switch m.Kind {
 	case direct.Try, direct.At:
-		h.introduce(customersEnd, m, h.sayHome)
+		h.introduce(m, h.sayHome)
 	case direct.Way:
 		if used := h.customer.service.Used; used != nil {
 			used(m.Way, kindOf(m.Type))
 		}
 	case direct.Count:
-		h.count(context.Background(), customersEnd, m)
+		h.count(customersEnd, m)
 	}
 }
 
@@ -405,54 +425,34 @@ func kindOf(kind string) string {
 }
 
 // introduce passes on what one end says about itself, and nothing that the other has no use for: an address
-// inside a home means something to somebody in the same home and to nobody else. Both are in the same one when
-// the internet sees them under the same address. Until that is known such an address waits here.
-func (h *home) introduce(from int, m direct.Message, say func(direct.Message)) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	if m.Round > h.round { // the customer's end begins each round
-		h.round, h.seen, h.hidden = m.Round, [2][]netip.Addr{}, [2][]direct.Message{}
-	}
-	if m.Round != h.round {
-		return
-	}
-	if m.Kind == direct.Try {
-		say(m)
-		return
-	}
-	candidate, err := ice.UnmarshalCandidate(m.Candidate)
-	if err != nil {
-		return
-	}
-	at, err := netip.ParseAddr(candidate.Address())
-	if err != nil {
-		return
-	}
-	if at = at.Unmap(); !isInside(at) {
-		h.seen[from] = append(h.seen[from], at)
-		say(m)
-		if h.areTogether() {
-			for _, m := range h.hidden[customersEnd] {
-				h.sayHome(m)
-			}
-			for _, m := range h.hidden[homesEnd] {
-				h.sayCustomer(m)
-			}
-			h.hidden = [2][]direct.Message{}
+// inside a home means something to somebody in the same home and to nobody else.
+func (h *home) introduce(m direct.Message, say func(direct.Message)) {
+	if m.Kind == direct.At {
+		candidate, err := ice.UnmarshalCandidate(m.Candidate)
+		if err != nil {
+			return
 		}
-		return
+		at, err := netip.ParseAddr(candidate.Address())
+		if err != nil || isInside(at.Unmap()) && !h.isTogether.Load() {
+			return
+		}
 	}
-	if h.areTogether() {
-		say(m)
-	} else if len(h.hidden[from]) < 16 {
-		h.hidden[from] = append(h.hidden[from], m)
-	}
+	say(m)
 }
 
-func (h *home) areTogether() bool {
-	return slices.ContainsFunc(h.seen[customersEnd], func(a netip.Addr) bool {
-		return a.Is4() && slices.Contains(h.seen[homesEnd], a)
-	})
+// together says whether two addresses from which somebody comes to us belong to one home: one IPv4 address, or
+// one network of IPv6. It is what we see and not what an end says, for anybody can say anything.
+func together(a, b netip.Addr) bool {
+	a, b = a.Unmap(), b.Unmap()
+	if !a.IsValid() || a.BitLen() != b.BitLen() {
+		return false
+	}
+	bits := 32
+	if a.Is6() {
+		bits = 64
+	}
+	network, err := a.Prefix(bits)
+	return err == nil && network.Contains(b)
 }
 
 // shared is what carriers use between their customers and themselves (RFC 6598).

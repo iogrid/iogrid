@@ -86,6 +86,7 @@ type world struct {
 	net       *moving
 	mobile    *vnet.Net
 	service   *httptest.Server
+	meet      *meet.Service
 	runs      []meet.Run
 	lines     map[string]string // by provider, the address of its line
 	programs  map[string]string // and of its program
@@ -156,7 +157,8 @@ func newWorld(t testing.TB, s setting) *world {
 	return w
 }
 
-const stunIP = "198.51.100.200"
+// The addresses of the STUN server, and of the customer's router as our service sees it.
+const stunIP, customerIP = "198.51.100.200", "198.51.100.1"
 
 // behind puts a computer behind a router of its own, or on the open internet.
 func (w *world) behind(r router, inside string, n int) *vnet.Net {
@@ -195,11 +197,7 @@ func (w *world) stun() {
 	if err := w.routers.AddNet(host); err != nil {
 		w.t.Fatal(err)
 	}
-	w.answer(must[net.PacketConn](w.t)(host.ListenPacket("udp4", stunIP+":3478")), nil)
-}
-
-// answer says how the internet sees who asks, or that it sees everybody at one address.
-func (w *world) answer(conn net.PacketConn, all net.IP) {
+	conn := must[net.PacketConn](w.t)(host.ListenPacket("udp4", stunIP+":3478"))
 	go func() {
 		buf := make([]byte, 1500)
 		for {
@@ -211,13 +209,10 @@ func (w *world) answer(conn net.PacketConn, all net.IP) {
 			if question.Decode() != nil {
 				continue
 			}
-			udp, to := *from.(*net.UDPAddr), from
-			if all != nil {
-				udp.IP = all
-			}
+			udp := from.(*net.UDPAddr)
 			answer, err := stun.Build(question, stun.BindingSuccess, &stun.XORMappedAddress{IP: udp.IP, Port: udp.Port})
 			if err == nil {
-				_, _ = conn.WriteTo(answer.Raw, to)
+				_, _ = conn.WriteTo(answer.Raw, from)
 			}
 		}
 	}()
@@ -263,7 +258,11 @@ func (w *world) home(program string, n int, tool *vnet.Net) {
 	provider := fmt.Sprintf("provider-%d", n)
 	w.lines[provider], w.programs[provider] = at[0], at[1]
 	w.homes = append(w.homes, cmd)
-	w.runs = append(w.runs, meet.Run{ID: fmt.Sprintf("%032x", n+1), ProviderID: provider})
+	from := customerIP
+	if !w.s.real && !w.s.together {
+		from = fmt.Sprintf("198.51.100.%d", 100+n)
+	}
+	w.runs = append(w.runs, meet.Run{ID: fmt.Sprintf("%032x", n+1), ProviderID: provider, From: netip.MustParseAddr(from)})
 }
 
 // bridge connects the program of a home to its place in the made-up network: each packet over one real socket,
@@ -383,15 +382,13 @@ func (w *world) serve() {
 			}
 			return answer.Body, nil
 		},
+		From: func(*http.Request) netip.Addr { return netip.MustParseAddr(customerIP) },
 		Used: func(way, kind string) { w.ways <- strings.TrimSpace(way + " " + kind) },
 	}
-	if service.Stun = []string{stunIP + ":3478"}; w.s.real {
-		// Two programs on one computer, which the internet would see at one address.
-		conn := must[net.PacketConn](w.t)(net.ListenPacket("udp4", "127.0.0.1:0"))
-		w.t.Cleanup(func() { _ = conn.Close() })
-		w.answer(conn, net.IPv4(198, 51, 100, 1))
-		service.Stun = []string{conn.LocalAddr().String()}
+	if !w.s.real {
+		service.Stun = []string{stunIP + ":3478"}
 	}
+	w.meet = service
 	ready := func(context.Context) ([]meet.Run, error) {
 		var on []meet.Run
 		for _, run := range w.runs {
@@ -407,7 +404,7 @@ func (w *world) serve() {
 			if model == "unknown" {
 				return meet.To{}, errors.New("no such model")
 			}
-			return meet.To{Runs: ready, Counter: w.s.counted}, nil
+			return meet.To{Runs: ready, Counter: w.s.counted, Who: "workspace"}, nil
 		})
 	})
 	mux.Handle("/http/", &httputil.ReverseProxy{FlushInterval: -1, Transport: w, Rewrite: func(p *httputil.ProxyRequest) {

@@ -11,14 +11,15 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/coder/websocket"
-	"github.com/pion/transport/v5/vnet"
 
 	"github.com/iogrid/iogrid/coordinator/direct"
 	"github.com/iogrid/iogrid/coordinator/direct/meet"
+	nearby "github.com/iogrid/iogrid/coordinator/direct/near"
 )
 
 // near is a customer and a home in one country, with our service in another one.
@@ -410,6 +411,119 @@ func TestWhatAProgramCanDo(t *testing.T) {
 	}
 }
 
+// ledger is what is charged.
+type ledger struct {
+	budget   uint64
+	mu       sync.Mutex
+	charged  []uint64
+	disagree int
+}
+
+func (l *ledger) Budget(context.Context, meet.Run) (uint64, error) { return l.budget, nil }
+func (l *ledger) Charge(_ context.Context, _ meet.Run, _ string, units uint64) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.charged = append(l.charged, units)
+	return nil
+}
+func (l *ledger) Disagree(context.Context, meet.Run, string, uint64, uint64) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.disagree++
+}
+
+func (l *ledger) all() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return fmt.Sprint(l.charged, " ", l.disagree)
+}
+
+// Questions to a model go directly, both ends count the same, and beyond the budget the door is asked.
+func TestQuestionsToAModel(t *testing.T) {
+	t.Parallel()
+	s, book := near(port, port), &ledger{budget: 35}
+	s.counted = book
+	w := newWorld(t, s)
+	var end *direct.End
+	ai := httptest.NewServer(&direct.LocalAI{Door: w.door(), Key: "key", HTTP: w.client().Transport, Connect: func(model string) (*direct.End, error) {
+		end = w.connect(func(c *direct.Config) { c.Model = model })
+		return end, nil
+	}})
+	defer ai.Close()
+	ask := func(path, question string) string {
+		answer := must[*http.Response](t)(http.Post(ai.URL+path, "application/json", strings.NewReader(question))) //nolint:gosec,noctx // ours
+		defer func() { _ = answer.Body.Close() }()
+		return string(must[[]byte](t)(io.ReadAll(answer.Body)))
+	}
+	const chat = `{"model":"small","messages":[]}`
+	ask("/v1/chat/completions", chat) // begins to connect, and is answered through the door
+	if w.doors.Load() != 1 || end == nil {
+		t.Fatal("the first question waits")
+	}
+	if _, now := w.waitFor(end, direct.ByDirect, 5*time.Second); now == nil {
+		t.Fatal("no direct way")
+	}
+	if got := ask("/v1/chat/completions", chat); !strings.Contains(got, `"hello"`) {
+		t.Errorf("%q", got)
+	}
+	stream := ask("/v1/chat/completions", `{"model":"small","stream":true,"messages":[]}`)
+	if !strings.HasPrefix(stream, "data: ") || !strings.HasSuffix(stream, "data: [DONE]\n\n") || strings.Contains(stream, "usage") {
+		t.Errorf("%q", stream)
+	}
+	if got := ask("/v1/chat/completions", `{"model":"small","stream":true,"stream_options":{"include_usage":true}}`); !strings.Contains(got, "usage") {
+		t.Errorf("%q", got)
+	}
+	ask("/v1/audio/speech", `{"model":"small","input":"hello"}`)
+	if w.doors.Load() != 1 {
+		t.Errorf("%d questions went to the door", w.doors.Load())
+	}
+	const charged = "[8 8 8 10] 0"
+	for began := time.Now(); book.all() != charged; time.Sleep(10 * time.Millisecond) {
+		if time.Since(began) > 3*time.Second {
+			t.Fatalf("charged: %s", book.all())
+		}
+	}
+	ask("/v1/chat/completions", chat) // 34 of 35 are used, and one unit is no answer
+	time.Sleep(200 * time.Millisecond)
+	if got := book.all(); w.doors.Load() != 2 && got != "[8 8 8 10 8] 0" {
+		t.Errorf("beyond the budget: %d at the door, charged %s", w.doors.Load(), got)
+	}
+	ask("/v1/chat/completions", chat)
+	if w.doors.Load() < 2 {
+		t.Error("the budget has no end")
+	}
+}
+
+// The ordinary way, from our service to the home, is a direct one as well as soon as it can be.
+func TestOurServiceIsNearAsWell(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, near(open, port))
+	service := nearby.New(w.meet, func(c *direct.Config) {
+		c.Net, c.Listen = w.net, func() (net.PacketConn, error) { return w.net.listen() }
+	})
+	defer service.Close()
+	ask := func(run meet.Run) (*http.Response, error) {
+		r := must[*http.Request](t)(http.NewRequestWithContext(t.Context(), http.MethodGet, "http://localhost/x", nil))
+		return service.Do(run, r)
+	}
+	if _, err := ask(w.runs[0]); !errors.Is(err, direct.ErrNotNow) {
+		t.Fatalf("the first request waits: %v", err)
+	}
+	for began := time.Now(); ; time.Sleep(10 * time.Millisecond) {
+		answer, err := ask(w.runs[0])
+		if err == nil {
+			body := must[[]byte](t)(io.ReadAll(answer.Body))
+			if _ = answer.Body.Close(); string(body) != "GET /x host=localhost\n" {
+				t.Fatalf("%q", body)
+			}
+			break
+		}
+		if !errors.Is(err, direct.ErrNotNow) || time.Since(began) > 5*time.Second {
+			t.Fatal(err)
+		}
+	}
+}
+
 // A web page of somebody else cannot use the address on this computer.
 func TestPagesOfOthersStayOut(t *testing.T) {
 	t.Parallel()
@@ -494,5 +608,3 @@ func TestOurServiceRefuses(t *testing.T) {
 		stop()
 	}
 }
-
-var _ = vnet.EndpointIndependent

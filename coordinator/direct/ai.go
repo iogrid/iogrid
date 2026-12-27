@@ -138,7 +138,7 @@ func (s *Session) ask(r *http.Request, q asked) (*http.Response, error) {
 	call := s.tally.next()
 	r = r.Clone(r.Context())
 	r.Header.Set(callHeader, formatCall(call))
-	answer, err := s.do(r)
+	answer, err := s.RoundTrip(r)
 	if err != nil {
 		if !errors.Is(err, ErrNotNow) {
 			s.tally.saw(Statement{Call: call, Broken: true})
@@ -162,6 +162,8 @@ func (s *Session) ask(r *http.Request, q asked) (*http.Response, error) {
 		c.saw, c.units = u.add, u.end
 		if u.stream && (q.Usage == nil || !q.Usage.Include) {
 			c.hide = &hider{}
+			answer.ContentLength = -1
+			answer.Header.Del("Content-Length")
 		}
 	}
 	answer.Body = c

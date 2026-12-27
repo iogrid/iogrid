@@ -98,7 +98,7 @@ func (l *Local) RoundTrip(r *http.Request) (*http.Response, error) {
 		return nil, err
 	}
 	for _, home := range l.End.Nearest() {
-		answer, err := home.do(r)
+		answer, err := home.RoundTrip(r)
 		switch {
 		case errors.Is(err, ErrNotNow), errors.Is(err, ErrNoRun) && repeat():
 			continue
@@ -137,7 +137,8 @@ var overStream = &http.Transport{
 	},
 }
 
-func (s *Session) do(r *http.Request) (*http.Response, error) {
+// RoundTrip takes one request to the program there. With ErrNotNow nothing was sent.
+func (s *Session) RoundTrip(r *http.Request) (*http.Response, error) {
 	conn, err := s.Dial()
 	if err != nil {
 		return nil, err
