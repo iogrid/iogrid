@@ -1,4 +1,4 @@
-//! The way of the owner's own devices into the internet, through this computer (docs/adr/0016,
+//! The way of the owner's own devices into the internet, through this computer (docs/adr/0020,
 //! docs/contracts/vpn-v1.md).
 //!
 //! Their phone asks our service for `shop.example:443`, the service asks this computer over the line, and

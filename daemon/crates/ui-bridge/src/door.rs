@@ -39,7 +39,7 @@ pub struct Order {
     /// The same for Android.
     #[serde(default)]
     pub android: Option<bool>,
-    /// Whether the person's own phone may go into the internet through this machine (ADR 0016).
+    /// Whether the person's own phone may go into the internet through this machine (ADR 0020).
     /// The page sends it only to a program that has named it.
     #[serde(default)]
     pub own: Option<bool>,

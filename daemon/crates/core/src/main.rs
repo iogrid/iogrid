@@ -8,7 +8,8 @@
 //!    identity bundle, then exit. The code comes from `IOGRID_PAIR_CODE` or
 //!    the standard input.
 //!  * `iogridd status`            — is it up and paired? The exit code says it.
-//!  * `iogridd [options] configure` — store the options in config.toml.
+//!  * `iogridd [options] configure` — store the options in config.toml, and with
+//!    `--own-devices yes` let the owner's own iPhone out through this computer.
 //!  * `iogridd ios-image`         — make, fetch, list and delete the images for
 //!    iOS builds on this Mac.
 //!  * `iogridd signing-key`       — print the public key for the results of iOS
@@ -35,6 +36,7 @@ use iogrid_core::ios_image::{self, ImageCmd};
 use iogrid_core::pair::{refusal, run_pair};
 use iogrid_core::status::{self, Health};
 use iogrid_core::{init_tracing, DaemonConfig, Supervisor};
+use iogrid_routing::own_devices;
 use iogrid_workload_ios::RunnerChoice;
 use tokio::sync::Notify;
 
@@ -183,6 +185,11 @@ enum Cmd {
         /// no website can switch it on. Off counts at once, on with the next start.
         #[arg(long, env = "IOGRID_SHARE_CONNECTION", value_parser = BoolishValueParser::new())]
         share_connection: Option<bool>,
+        /// Whether your own iPhone, iPad or Mac goes into the internet through this computer (true
+        /// or false). Normally not. No customer gets in with it. Only here and in the browser on
+        /// this computer, so that no website can switch it on. Both count at once.
+        #[arg(long, value_parser = BoolishValueParser::new())]
+        own_devices: Option<bool>,
     },
     /// Print an operator-pasteable diagnostic bundle: state-dir contents,
     /// config snapshot, pair status, bearer presence, recent log tail,
@@ -310,11 +317,19 @@ fn runtime() -> Result<tokio::runtime::Runtime> {
 }
 
 async fn dispatch(cli: Cli) -> Result<()> {
-    let state_dir = cli.state_dir.clone().unwrap_or_else(default_state_dir);
-    if matches!(
-        cli.command,
-        None | Some(Cmd::Run | Cmd::Pair { .. } | Cmd::Configure { .. } | Cmd::Diag { .. })
-    ) {
+    let configures = matches!(cli.command, Some(Cmd::Configure { .. }));
+    let state_dir = match &cli.state_dir {
+        Some(folder) => folder.clone(),
+        None if configures => folder_of_the_service().unwrap_or_else(default_state_dir),
+        None => default_state_dir(),
+    };
+    if configures
+        || cfg!(target_os = "macos")
+            && matches!(
+                cli.command,
+                None | Some(Cmd::Run | Cmd::Pair { .. } | Cmd::Diag { .. })
+            )
+    {
         as_the_service(&state_dir)?;
     }
     #[cfg(target_os = "macos")]
@@ -348,7 +363,13 @@ async fn dispatch(cli: Cli) -> Result<()> {
             }
         }
         Some(Cmd::Status) => run_status(&state_dir).await,
-        Some(Cmd::Configure { share_connection }) => {
+        Some(Cmd::Configure {
+            share_connection,
+            own_devices,
+        }) => {
+            if let Some(yes) = own_devices {
+                println!("{}", let_own_devices(&state_dir, yes)?);
+            }
             run_configure(&state_dir, &cli, share_connection)
         }
         Some(Cmd::Diag { json }) => run_diag(&state_dir, json).await,
@@ -409,6 +430,26 @@ fn default_state_dir() -> PathBuf {
             .unwrap_or_else(|| PathBuf::from("/var/lib/iogrid"))
             .join(".iogrid")
     }
+}
+
+/// The folder of the program that runs here as a service. Whoever configures something means that
+/// one: on Linux it is not always below `HOME`. What a person has written there, root does not follow.
+#[cfg(target_os = "linux")]
+fn folder_of_the_service() -> Option<PathBuf> {
+    use iogrid_platform_linux::{is_mine_alone, systemd_unit_path, SYSTEM_UNIT_PATH};
+    let system = PathBuf::from(SYSTEM_UNIT_PATH);
+    let unit = if system.exists() {
+        system
+    } else {
+        systemd_unit_path()?
+    };
+    is_mine_alone(&unit).then(|| state_dir_in(&unit))?
+}
+
+/// Everywhere else the usual folder is that one.
+#[cfg(not(target_os = "linux"))]
+fn folder_of_the_service() -> Option<PathBuf> {
+    None
 }
 
 /// The socket of the macOS service, if `state_dir` is its folder.
@@ -492,12 +533,12 @@ async fn hear_service(socket: &Path, what: Question, hear: impl FnMut(&str)) -> 
     unreachable!("only macOS has such a service")
 }
 
-/// The state folder of the macOS service belongs to its account. root goes on as that
+/// The state folder of a service of the system belongs to its account. root goes on as that
 /// account, so that what it writes there is not root's, and everybody else reads how to
 /// become root.
-#[cfg_attr(not(target_os = "macos"), allow(clippy::unnecessary_wraps))]
+#[cfg_attr(windows, allow(clippy::unnecessary_wraps))]
 fn as_the_service(state_dir: &Path) -> Result<()> {
-    #[cfg(target_os = "macos")]
+    #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
         use std::os::unix::process::CommandExt;
@@ -508,8 +549,8 @@ fn as_the_service(state_dir: &Path) -> Result<()> {
         if folder.uid() == me {
             return Ok(());
         }
-        let service = iogrid_platform_mac::service::Mac::default().account();
-        if service != Some(folder.uid()) {
+        #[cfg(target_os = "macos")]
+        if iogrid_platform_mac::service::Mac::default().account() != Some(folder.uid()) {
             return Ok(());
         }
         if me != 0 {
@@ -529,7 +570,7 @@ fn as_the_service(state_dir: &Path) -> Result<()> {
         let failed = again.uid(folder.uid()).gid(folder.gid()).exec();
         Err(failed).with_context(|| format!("go on as the owner of {}", state_dir.display()))
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(unix))]
     {
         let _ = state_dir;
         Ok(())
@@ -551,7 +592,7 @@ fn not_as_root_in_a_home(state_dir: &Path) -> Result<()> {
     Ok(())
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(unix)]
 fn my_uid() -> Result<u32> {
     let out = std::process::Command::new("/usr/bin/id")
         .arg("-u")
@@ -609,6 +650,45 @@ fn apply_cli_settings(config: &mut DaemonConfig, cli: &Cli) {
     if let Some(on) = cli.keep_awake {
         config.keep_awake = on;
     }
+}
+
+/// The owner's word about their own devices. Only the program that is connected with an account hears
+/// it: in another folder it would be a yes, or a no, that nobody hears.
+fn let_own_devices(state_dir: &Path, yes: bool) -> Result<String> {
+    let folder = state_dir.display();
+    if let Err(e) = std::fs::read(state_dir.join("key.pem")) {
+        anyhow::ensure!(
+            e.kind() != std::io::ErrorKind::PermissionDenied,
+            "This account may not read {folder}. {}",
+            if cfg!(windows) {
+                "Open PowerShell as administrator, and run it there"
+            } else {
+                "Put sudo in front of this command"
+            }
+        );
+    }
+    let config = DaemonConfig::read(state_dir)?;
+    anyhow::ensure!(
+        status::is_paired(&config),
+        "In {folder} is no computer that is connected with an account, so nobody would hear this. If \
+         ioGrid runs here, run the command as the one who has installed it{}, or name its folder with \
+         --state-dir. If not, connect this computer first: {}/macs/new",
+        if cfg!(target_os = "linux") {
+            ", without sudo"
+        } else {
+            ""
+        },
+        config.web_url
+    );
+    own_devices::choose(state_dir, yes).with_context(|| format!("write into {folder}"))?;
+    Ok(if yes {
+        format!(
+            "Your own devices may go into the internet through this computer. Go on at {}/use/vpn",
+            config.web_url
+        )
+    } else {
+        "None of your devices goes into the internet through this computer any more.".into()
+    })
 }
 
 /// Keep the settings for every later start, so that an update or a restart
@@ -1298,6 +1378,53 @@ mod cli_tests {
         assert!(matches!(cli.command, Some(Cmd::Run)));
     }
 
+    /// The yes at a computer without an icon: Windows and Linux, and a Mac in its Terminal.
+    #[test]
+    fn the_own_devices_are_let_out_only_where_somebody_hears_it() {
+        let said = |all: &[&str]| match Cli::try_parse_from(all).map(|cli| cli.command) {
+            Ok(Some(Cmd::Configure { own_devices, .. })) => own_devices,
+            _ => panic!("another command"),
+        };
+        for (word, yes) in [("yes", true), ("no", false)] {
+            assert_eq!(
+                said(&["iogridd", "configure", "--own-devices", word]),
+                Some(yes)
+            );
+        }
+        assert_eq!(said(&["iogridd", "configure"]), None);
+        assert!(Cli::try_parse_from(["iogridd", "run", "--own-devices", "yes"]).is_err());
+
+        let dir = tempfile::tempdir().unwrap();
+        let state = dir.path().join("state");
+        for yes in [true, false] {
+            let why = let_own_devices(&state, yes).unwrap_err().to_string();
+            assert!(why.contains("connect this computer first"), "{why}");
+        }
+        assert!(!state.exists(), "it leaves something in a wrong folder");
+
+        let mut config = DaemonConfig::load_or_init(&state).unwrap();
+        assert!(let_own_devices(&state, true).is_err() && !own_devices::chosen(&state));
+        config.provider_id = "a-machine".into();
+        config.save().unwrap();
+        let pem = |kind| format!("-----BEGIN {kind}-----\nx\n-----END {kind}-----\n");
+        iogrid_transport::identity::IdentityBundle {
+            cert_pem: pem("CERTIFICATE").into_bytes(),
+            key_pem: pem("PRIVATE KEY").into_bytes(),
+        }
+        .save(&state)
+        .unwrap();
+        for yes in [true, true, false, false] {
+            let words = let_own_devices(&state, yes).unwrap();
+            assert_eq!(own_devices::chosen(&state), yes);
+            assert_eq!(words.contains("https://iogrid.org/use/vpn"), yes, "{words}");
+        }
+        // What is stored beside it says nothing about it.
+        let_own_devices(&state, true).unwrap();
+        let cli = Cli::try_parse_from(["iogridd", "--keep-awake", "1", "configure"]).unwrap();
+        run_configure(&state, &cli, None).unwrap();
+        assert!(own_devices::chosen(&state));
+    }
+
     #[test]
     fn configure_keeps_what_was_not_given() {
         let dir = tempfile::tempdir().unwrap();
@@ -1320,8 +1447,9 @@ mod cli_tests {
         let share = ["--share-connection", "yes"];
         let args = |all: &[&str]| Cli::try_parse_from(all.iter().chain(&share));
         assert!(args(&["iogridd", "run"]).is_err() && args(&["iogridd"]).is_err());
-        let Some(Cmd::Configure { share_connection }) =
-            args(&["iogridd", "configure"]).unwrap().command
+        let Some(Cmd::Configure {
+            share_connection, ..
+        }) = args(&["iogridd", "configure"]).unwrap().command
         else {
             panic!("another command");
         };
@@ -1773,13 +1901,17 @@ mod pairing_tests {
     }
 
     /// Customers know the key for the results of iOS builds: it changes with the owner of
-    /// the machine, and with nothing else.
+    /// the machine, and with nothing else. The yes to the owner's own devices goes with them.
     #[tokio::test]
     async fn only_another_account_takes_the_signing_key_away() {
         let dir = tempfile::tempdir().unwrap();
         let key = dir.path().join(iogrid_workload_ios::KEY_FILE);
         assert!(own_signing_key(dir.path()).is_err());
         assert!(!key.exists(), "nobody has set this machine up");
+        let url = server(move |_| accepted("p1")).await;
+        run_pair(dir.path(), "c", Some(&url), false, false)
+            .await
+            .unwrap();
         for (id, change_account, known, stays) in [
             ("p1", false, true, true),
             ("p1", true, true, true),
@@ -1787,6 +1919,7 @@ mod pairing_tests {
             // Whose machine it was is not known any more.
             ("p2", true, false, false),
         ] {
+            own_devices::choose(dir.path(), true).unwrap();
             if !known {
                 std::fs::remove_file(dir.path().join("config.toml")).unwrap();
             }
@@ -1796,7 +1929,16 @@ mod pairing_tests {
                 .await
                 .unwrap();
             assert_eq!(key.exists(), stays, "{id}, {change_account}");
+            let own = own_devices::chosen(dir.path());
+            assert_eq!(own, stays, "{id}, {change_account}");
         }
+        // Its owner has taken it out of the account on the website, and then it joins another one.
+        let url = server(move |_| accepted("p3")).await;
+        own_devices::choose(dir.path(), true).unwrap();
+        run_pair(dir.path(), "c", Some(&url), false, false)
+            .await
+            .unwrap();
+        assert!(!own_devices::chosen(dir.path()), "nobody there has said so");
         assert!(own_signing_key(dir.path()).unwrap().contains("PUBLIC KEY"));
     }
 
