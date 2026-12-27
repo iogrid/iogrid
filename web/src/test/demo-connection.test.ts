@@ -141,6 +141,7 @@ describe("the connection of a visitor", () => {
 
   describe("a line that breaks without a word", () => {
     const line = { data: '{"t":"line"}' };
+    const picture = { data: new ArrayBuffer(3) };
     const asked = () => last().sent.filter((m) => m === line.data).length;
     const states = () => on.link.mock.calls.map(([is]) => is as string);
     const seen = (now: boolean) => vi.spyOn(document, "visibilityState", "get").mockReturnValue(now ? "visible" : "hidden");
@@ -178,6 +179,7 @@ describe("the connection of a visitor", () => {
     it("opens a second one beside it after 0.7 s of silence, and the first that speaks goes on", () => {
       last().onmessage!(state);
       last().onmessage!(line);
+      last().onmessage!(picture);
       vi.advanceTimersByTime(699);
       expect(Socket.all).toHaveLength(1);
       vi.advanceTimersByTime(1);
@@ -205,6 +207,7 @@ describe("the connection of a visitor", () => {
       last().onmessage!(state);
       vi.advanceTimersByTime(400);
       last().onmessage!(line); // so an answer takes 0.4 s, give or take 0.2
+      last().onmessage!(picture);
       vi.advanceTimersByTime(300 + 1_599);
       expect(Socket.all).toHaveLength(1);
       vi.advanceTimersByTime(101);
@@ -212,6 +215,7 @@ describe("the connection of a visitor", () => {
       last().onopen!();
       last().onmessage!(state);
       last().onmessage!(line);
+      last().onmessage!(picture);
       vi.advanceTimersByTime(300 + 1_600);
       expect(Socket.all.length, "it knows that of the first one").toBe(2);
       vi.advanceTimersByTime(200);
@@ -221,6 +225,7 @@ describe("the connection of a visitor", () => {
     it("asks at once when somebody doubts, and does not open one after the other", () => {
       last().onmessage!(state);
       last().onmessage!(line);
+      last().onmessage!(picture);
       c.doubt();
       c.doubt();
       expect(asked()).toBe(2);
@@ -280,7 +285,7 @@ describe("the connection of a visitor", () => {
       last().onmessage!(state);
       last().onmessage!(line);
       last().onclose!({ code: 1006 });
-      for (const [i, wait] of [500, 500, 6_500].entries()) {
+      for (const [i, wait] of [500, 1_700, 6_500].entries()) {
         vi.advanceTimersByTime(wait);
         expect(Socket.all).toHaveLength(i + 2);
         last().onopen!();
@@ -288,6 +293,22 @@ describe("the connection of a visitor", () => {
       }
       vi.advanceTimersByTime(60_000);
       expect([states().at(-1), Socket.all.length]).toEqual(["open", 4]);
+    });
+
+    it("comes to rest there also when it sends pictures", () => {
+      last().onmessage!(state);
+      last().onmessage!(line);
+      last().onmessage!(picture);
+      for (let i = 0, n = 1; i < 1_200; i++) {
+        vi.advanceTimersByTime(50);
+        if (Socket.all.length > n) {
+          last().onopen!();
+          last().onmessage!(state);
+          last().onmessage!(picture);
+        }
+        n = Socket.all.length;
+      }
+      expect(Socket.all.length).toBeLessThanOrEqual(3);
     });
 
     it("whoever comes back to the page is not told so for what was missed meanwhile", () => {
@@ -359,6 +380,27 @@ describe("the connection of a visitor", () => {
       vi.advanceTimersByTime(3_000);
       expect([Socket.all.length, on.link.mock.calls]).toEqual([1, []]);
       seen.mockRestore();
+    });
+
+    // Each new connection begins with a whole picture, and that of a tablet takes more than a second on a line that loses some.
+    it.each([[1_500, 1], [2_500, 2]])("waits %i ms for the first picture, over %i connections, and does not begin again and again", (picture, connections) => {
+      const begins = (s: Socket) => {
+        let before = true; // the first answer overtakes the picture
+        answers(s, () => {
+          const after = before ? 100 : picture;
+          before = false;
+          return after;
+        });
+        s.onopen!();
+        s.onmessage!(state);
+      };
+      begins(last());
+      for (let i = 0, n = 1; i < 200; i++) {
+        vi.advanceTimersByTime(50);
+        if (Socket.all.length > n) begins(last());
+        n = Socket.all.length;
+      }
+      expect(Socket.all).toHaveLength(connections);
     });
 
     it("leaves nothing that he has typed behind in the first connection, and goes on over a second one for a finger", () => {

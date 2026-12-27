@@ -226,6 +226,7 @@ neither send it nor get it.
 
 - **No word for longer than an answer usually takes, 0.4 s at the least:** the page opens a second connection beside the first one. Whichever speaks first goes on. The second one says its `view`
   only when it is open and the first one is still silent, so a line that was only slow loses nothing.
+  Before a connection has brought a picture or a second answer the page waits four times as long: the first picture is a whole one, and all answers wait behind it.
   As long as something that he has typed or pressed is out there without an answer to a question behind it, the page opens no second one: nobody would see that a letter is missing.
 - A page that the browser had stopped (a phone does that behind another app) begins to count anew: what has come meanwhile is not read yet.
 - After 3 s without a word it says that there is no connection, and takes nothing more; after 6 s it begins anew.

@@ -26,6 +26,8 @@ const ASK_AFTER = 300;
 const ASK_EVERY = 5_000;
 /** An answer comes within a few round trips, and never is anybody called dead sooner than after the first of these, or later than the second. */
 const PATIENCE = { least: 400, most: 4_000 };
+/** So many times as long before the first picture is there: it is a whole one, and all answers wait behind it. */
+const FIRST_PICTURE = 4;
 /** One that could not be opened is tried again after so long. */
 const SPARE_AGAIN = 1_000;
 /** After so long without a word he reads that there is no connection. */
@@ -182,8 +184,8 @@ export class Connection {
     };
   }
 
-  private patience(): number {
-    const usual = Math.max(PATIENCE.least, 2 * this.round + 4 * this.spread);
+  private patience(proven: boolean): number {
+    const usual = Math.max(PATIENCE.least, 2 * this.round + 4 * this.spread) * (proven ? 1 : FIRST_PICTURE);
     return Math.min(PATIENCE.most, usual * 2 ** Math.min(this.spares, 3));
   }
 
@@ -199,6 +201,12 @@ export class Connection {
     let asked: number | undefined;
     let last = word;
     let answered = false;
+    /** A picture has come through this one, or a second answer. The first answer says little: it overtakes the first picture. */
+    let proven = false;
+    const proves = () => {
+      proven = true;
+      if (answered) this.spares = 0; // an older relay sends pictures and no answers
+    };
     let quiet = false;
     let looked = word;
     /** So many of what he typed are known to be there, and will be with the next answer. */
@@ -212,14 +220,16 @@ export class Connection {
       this.leaves();
       word = Date.now();
       if (typeof e.data !== "string") {
+        proves();
         const p = readPicture(e.data);
         if (p) this.on.picture(p);
         return;
       }
       const m = readMessage(e.data);
       if (m?.t === "line") {
+        const another = answered;
         this.answers = answered = true;
-        this.spares = 0;
+        if (another || proven) proves();
         if (asked !== undefined) {
           this.took(word - asked);
           there = soon;
@@ -269,7 +279,7 @@ export class Connection {
         this.on.link("quiet", 0);
       }
       // Not one answer on this connection: it may have come to an older relay, and that is the same behind the next one.
-      if (!this.spare && there === this.typed && (answered || this.spares === 0) && now - Math.max(asked, word) >= this.patience() && now - this.spareFailed >= SPARE_AGAIN)
+      if (!this.spare && there === this.typed && (answered || this.spares === 0) && now - Math.max(asked, word) >= this.patience(proven) && now - this.spareFailed >= SPARE_AGAIN)
         this.second();
     };
     const gone = (code: number) => {
