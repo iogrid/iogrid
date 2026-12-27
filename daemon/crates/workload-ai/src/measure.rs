@@ -22,7 +22,13 @@ const TIMES: usize = 5;
 const LOADS: Duration = Duration::from_secs(600);
 /// For one call.
 const CALL: Duration = Duration::from_secs(120);
+/// So much of an answer is no sound yet: a WAV begins with a head of less than this, and it comes earlier.
+const HEAD: usize = 512;
 
+/// The words before, as a customer sends them along with a sound: they take time as well.
+const BEFORE: &str = "A talk with the keeper of a lighthouse. Words that may come up: cliff, bay, lamp, keeper, \
+    fog, bell, boats, crews, rocks, tide, pilot, lens, storm, signal. The question was: what do you do in the \
+    evening, and what changes when the fog comes in?";
 /// What it speaks and answers.
 const SENTENCE: &str = "The boats that are still outside turn slowly toward the sound, and their crews count the seconds.";
 const QUESTION: &str = "Write one paragraph about how a lighthouse works.";
@@ -33,6 +39,8 @@ const TOKENS: u32 = 64;
 pub struct Measured {
     /// Its name.
     pub model: String,
+    /// What it does.
+    pub kind: Kind,
     /// The first half ran on the Neural Engine, and not all of it on the graphics chip.
     pub neural: bool,
     /// From its start until it was ready, in milliseconds.
@@ -109,12 +117,13 @@ impl AiPlace {
             let (middle_ms, slowest_ms) = middle(&|a| a.whole_ms);
             Ok(Measured {
                 model: model.name.into(),
+                kind: model.kind,
                 neural,
                 loaded_ms,
                 middle_ms,
                 slowest_ms,
                 first_ms: middle(&|a| a.first_ms).0,
-                work: times[0].work,
+                work: middle(&|a| a.work).0,
                 wrong_percent: times[0].wrong_percent,
             })
         };
@@ -165,6 +174,7 @@ impl Call {
                 let edge = "iogrid-measures-itself";
                 let head = format!(
                     "--{edge}\r\nContent-Disposition: form-data; name=\"language\"\r\n\r\nen\r\n--{edge}\r\n\
+                     Content-Disposition: form-data; name=\"prompt\"\r\n\r\n{BEFORE}\r\n--{edge}\r\n\
                      Content-Disposition: form-data; name=\"file\"; filename=\"sound\"\r\n\r\n"
                 );
                 let tail = format!("\r\n--{edge}--\r\n");
@@ -257,8 +267,10 @@ async fn ask(
     let mut first = None;
     while let Some(frame) = answer.frame().await {
         if let Some(data) = frame?.data_ref() {
-            first.get_or_insert_with(Instant::now);
             body.extend_from_slice(data);
+            if body.len() > HEAD {
+                first.get_or_insert_with(Instant::now);
+            }
         }
     }
     let first = first.unwrap_or_else(Instant::now);

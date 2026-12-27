@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
@@ -28,6 +29,9 @@ func TestMain(m *testing.M) {
 		switch os.Args[1] {
 		case "pretend-whisper":
 			pretendWhisper(os.Args[2])
+			return
+		case "pretend-speaker":
+			pretendSpeaker(os.Args[2])
 			return
 		case "pretend-piper":
 			pretendPiper()
@@ -59,6 +63,10 @@ func pretendWhisper(port string) {
 			{"id":1,"start":1.5,"end":3,"text":" waterfall, 水火","words":[{"word":" water","start":1.5,"end":2},{"word":"fall","start":2,"end":2.5},{"word":",","start":2.5,"end":2.5},{"word":" 水","start":2.5,"end":2.7},{"word":"火","start":2.7,"end":3}]}]}`,
 			r.FormValue("language")+r.FormValue("audio_ctx"), len(wav)-44, len(wav)-44)
 	})
+	serve(port)
+}
+
+func serve(port string) {
 	network, address := "tcp", "127.0.0.1:"+port
 	if strings.HasSuffix(port, ".sock") {
 		network, address = "unix", port
@@ -68,6 +76,50 @@ func pretendWhisper(port string) {
 		log.Fatal(err)
 	}
 	log.Fatal(http.Serve(l, nil)) //nolint:gosec // it is a test
+}
+
+// pretendSpeaker speaks as audio.cpp does: a loud second at once, and another one after the call /more. Any
+// field that it does not know is an error.
+func pretendSpeaker(port string) {
+	more := make(chan bool)
+	http.HandleFunc("/health", func(http.ResponseWriter, *http.Request) {})
+	http.HandleFunc("/more", func(http.ResponseWriter, *http.Request) { more <- true })
+	http.HandleFunc("/v1/audio/speech", func(w http.ResponseWriter, r *http.Request) {
+		var q struct {
+			Model   string `json:"model"`
+			Input   string `json:"input"`
+			Form    string `json:"response_format"`
+			Stream  string `json:"stream_format"`
+			Options struct {
+				File string `json:"voice_file"`
+			} `json:"options"`
+		}
+		in := json.NewDecoder(r.Body)
+		in.DisallowUnknownFields()
+		if in.Decode(&q) != nil || q.Model != "voice" || q.Form != "pcm" || q.Stream != "sse" || !strings.HasSuffix(q.Options.File, ".npy") {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		event := func(v string) {
+			_, _ = fmt.Fprintf(w, "event: x\ndata: %s\n\n", v)
+			_ = http.NewResponseController(w).Flush()
+		}
+		second := `{"type":"speech.audio.delta","audio":"` + base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{0x40, 0x1f}, 24000)) + `"}`
+		event(second)
+		switch {
+		case strings.HasPrefix(q.Input, "Wait"):
+			<-more
+			event(second)
+		case strings.HasPrefix(q.Input, "Fail"):
+			event(`{"type":"error","error":{"message":"Fail"}}`)
+			return
+		case strings.HasPrefix(q.Input, "Break"):
+			return
+		}
+		event(`{"type":"speech.audio.done"}`)
+		event(`[DONE]`)
+	})
+	serve(port)
 }
 
 // pretendPiper speaks a tenth of a second for each letter.
@@ -193,6 +245,24 @@ func TestTranscribe(t *testing.T) {
 			t.Errorf("%s: %d %s", name, status, body)
 		}
 	}
+	whole := append(wavHead(16000, len(sound)), sound...)
+	for _, f := range [][2]string{{"language", "en -m /etc/passwd"}, {"language", ""}, {"temperature", "NaN"}, {"temperature", "2"},
+		{"temperature", "x"}, {"prompt", strings.Repeat("a", maxPrompt+1)}, {"prompt", "\xff"}} {
+		if status, body := hear(t, url, whole, f[0], f[1]); status != http.StatusBadRequest {
+			t.Errorf("%s %.20q: %d %s", f[0], f[1], status, body)
+		}
+	}
+	// What a customer adds never reaches whisper: its answer has the window at the end of the language.
+	if _, body := hear(t, url, whole, "language", "en", "audio_ctx", "1", "model", "/etc/passwd"); !strings.Contains(body, `"language":"en"`) {
+		t.Errorf("a field of a customer has gone through: %s", body)
+	}
+	for _, path := range []string{"/load", "/inference", "/"} {
+		if resp, err := http.Post(url+path, "text/plain", nil); err != nil || resp.StatusCode != http.StatusNotFound {
+			t.Errorf("%s: %v, %v", path, resp, err)
+		} else {
+			_ = resp.Body.Close()
+		}
+	}
 	hour := make([]byte, 3601*perSec)
 	if status, body := hear(t, url, append(wavHead(16000, len(hour)), hour...)); status != http.StatusBadRequest {
 		t.Errorf("more than an hour: %d %s", status, body)
@@ -233,7 +303,7 @@ func TestTranscribeOnAFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(filepath.Join(o.scratch, "whisper-0.sock")); err != nil {
+	if _, err := os.Stat(filepath.Join(o.scratch, "engine-0.sock")); err != nil {
 		t.Error(err)
 	}
 	a, err := e.(*transcriber).hear(t.Context(), <-e.(*transcriber).free, &asked{language: "en"}, sound)
@@ -283,6 +353,67 @@ func TestSpeak(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Error("nobody hears that piper has ended")
 	}
+}
+
+// A server behind gives its sound while it makes it, and a customer hears it then.
+func TestSpeakWhileItIsMade(t *testing.T) {
+	o := pretended(t)
+	o.engine, o.voices = append(o.engine, "pretend-speaker", "{socket}"), map[string]string{"a": "/a.npy", "b": "/b.npy"}
+	o.atOnce, o.voiceAs, o.rate = 1, "voice_file", 24000
+	url, e := opened(t, startSpeak, o)
+	resp, err := http.Post(url+"/v1/audio/speech", "application/json", strings.NewReader(`{"input":"Wait for\nme.","voice":"b","response_format":"wav","options":{"voice_file":"/etc/passwd.npy"}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	// Nearly all of the first second is here while the engine still waits.
+	first := make([]byte, 40000)
+	if _, err := io.ReadFull(resp.Body, first); err != nil {
+		t.Fatal(err)
+	}
+	all := e.(*speaker).free["a"]
+	select {
+	case <-all:
+		t.Error("the other voice is free, and there is one engine")
+	default:
+	}
+	server := &http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, "unix", filepath.Join(o.scratch, "engine-0.sock"))
+	}}}
+	if _, err := server.Get("http://engine/more"); err != nil {
+		t.Fatal(err)
+	}
+	rest, err := io.ReadAll(resp.Body)
+	if n := len(first) + len(rest); err != nil || n < 2*48000+4800 || n > 2*48000+4800+4096 {
+		t.Errorf("%d bytes, %v", n, err)
+	}
+	if end := rest[len(rest)-4800:]; !bytes.Equal(end, make([]byte, 4800)) {
+		t.Error("there is no silence at the end")
+	}
+	for _, text := range []string{"Fail please.", "Break off."} {
+		if status, _, err := speak(t, url, `{"input":"`+text+`","voice":"a","response_format":"wav"}`); status == http.StatusOK && err == nil {
+			t.Errorf("%s: half a sound is taken for a whole one", text)
+		}
+	}
+	if status, _, err := speak(t, url, `{"input":"And again.","voice":"a","response_format":"wav"}`); status != http.StatusOK || err != nil {
+		t.Errorf("after a failure: %d, %v", status, err)
+	}
+	o.voices["c"] = "/c.exe"
+	if _, err := startSpeak(t.Context(), o); err == nil {
+		t.Error("it is ready with a voice that does not speak")
+	}
+}
+
+func TestFade(t *testing.T) {
+	sound := bytes.Repeat([]byte{0x18, 0xfc}, 5) // -1000
+	fade(sound)
+	want := []int16{-800, -600, -400, -200, 0}
+	for i, v := range want {
+		if got := int16(binary.LittleEndian.Uint16(sound[2*i:])); got != v {
+			t.Errorf("%d: %d, not %d", i, got, v)
+		}
+	}
+	fade(nil)
 }
 
 func TestSentences(t *testing.T) {

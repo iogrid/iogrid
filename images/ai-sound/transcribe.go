@@ -9,15 +9,13 @@ import (
 	"fmt"
 	"io"
 	"mime/multipart"
-	"net"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
+	"regexp"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -27,7 +25,12 @@ const (
 	maxSound = 26 << 20
 	longest  = time.Hour // of one sound
 	perSec   = 16000 * 2 // bytes of a second of what whisper wants: one channel, 16 kHz, 16 bits
+	// maxPrompt is more than any model takes of the words before.
+	maxPrompt = 8 << 10
 )
+
+// aLanguage is a code, or auto.
+var aLanguage = regexp.MustCompile(`^([a-z]{2,3}|auto)$`)
 
 // formats that ffmpeg may read. Others can name further files or addresses in themselves, and one customer
 // must never get at the sound of another one.
@@ -43,33 +46,8 @@ type transcriber struct {
 func startTranscribe(ctx context.Context, o options) (engine, error) {
 	t := &transcriber{options: o, free: make(chan *http.Client, o.atOnce), failed: make(chan error, o.atOnce)}
 	for i := range o.atOnce {
-		var port string
-		network, address := "unix", filepath.Join(o.scratch, fmt.Sprintf("whisper-%d.sock", i))
-		if !slices.Contains(o.engine, "{socket}") {
-			var err error
-			if port, err = freePort(); err != nil {
-				return nil, err
-			}
-			network, address = "tcp", "127.0.0.1:"+port
-		}
-		args := make([]string, len(o.engine))
-		for i, a := range o.engine {
-			args[i] = strings.NewReplacer("{port}", port, "{socket}", address).Replace(a)
-		}
-		cmd := command(ctx, args[0], args[1:]...)
-		if err := cmd.Start(); err != nil {
-			return nil, err
-		}
-		ended := make(chan error, 1)
-		go func() {
-			err := fmt.Errorf("whisper has ended: %w", errors.Join(cmd.Wait(), ctx.Err()))
-			ended <- err
-			t.failed <- err
-		}()
-		server := &http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			return (&net.Dialer{}).DialContext(ctx, network, address)
-		}}}
-		if err := healthy(ctx, server, ended); err != nil {
+		server, err := o.behind(ctx, i, t.failed)
+		if err != nil {
 			return nil, err
 		}
 		if err := t.warmUp(ctx, server); err != nil {
@@ -102,42 +80,6 @@ func (t *transcriber) warmUp(ctx context.Context, server *http.Client) error {
 }
 
 func (t *transcriber) Failed() <-chan error { return t.failed }
-
-// command is a program that ends with this one. What it prints is thrown away.
-func command(ctx context.Context, name string, args ...string) *exec.Cmd {
-	cmd := exec.CommandContext(ctx, name, args...)
-	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
-	cmd.WaitDelay = 3 * time.Second
-	return cmd
-}
-
-func freePort() (string, error) {
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		return "", err
-	}
-	defer func() { _ = l.Close() }()
-	return strconv.Itoa(l.Addr().(*net.TCPAddr).Port), nil
-}
-
-// healthy waits until the model is loaded, which takes a while from a slow disk.
-func healthy(ctx context.Context, server *http.Client, ended <-chan error) error {
-	for {
-		if resp, err := server.Get("http://whisper/health"); err == nil {
-			_ = resp.Body.Close()
-			if resp.StatusCode == http.StatusOK {
-				return nil
-			}
-		}
-		select {
-		case err := <-ended:
-			return err
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(200 * time.Millisecond):
-		}
-	}
-}
 
 // asked is a call: the fields that count, and the sound.
 type asked struct {
@@ -188,6 +130,9 @@ func (t *transcriber) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(a)
 }
 
+// readForm takes the four fields that a customer may set, each within its limits. Every other one is left out,
+// and hear writes the form for whisper-server anew: with some of its fields it writes past the end of its
+// memory, and one of its addresses opens any file.
 func readForm(r *http.Request) (*asked, error) {
 	form, err := r.MultipartReader()
 	if err != nil {
@@ -210,11 +155,18 @@ func readForm(r *http.Request) (*asked, error) {
 		case "file":
 			q.sound = value
 		case "language":
-			q.language = string(value)
+			if q.language = string(value); !aLanguage.MatchString(q.language) {
+				return nil, errors.New("language must be two small letters, like en.") //nolint:staticcheck // it is for people
+			}
 		case "prompt":
-			q.prompt = string(value)
+			if q.prompt = string(value); len(value) > maxPrompt || !utf8.Valid(value) {
+				return nil, errors.New("prompt may be 8 KiB of text.") //nolint:staticcheck // it is for people
+			}
 		case "temperature":
 			q.temperature = string(value)
+			if n, err := strconv.ParseFloat(q.temperature, 32); err != nil || !(n >= 0 && n <= 1) {
+				return nil, errors.New("temperature must be 0 to 1.") //nolint:staticcheck // it is for people
+			}
 		}
 	}
 }
@@ -279,7 +231,7 @@ func (t *transcriber) hear(ctx context.Context, server *http.Client, q *asked, p
 	_, _ = part.Write(wavHead(16000, len(pcm)))
 	_, _ = part.Write(pcm)
 	_ = form.Close()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://whisper/inference", &body)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://engine/inference", &body)
 	if err != nil {
 		return nil, err
 	}

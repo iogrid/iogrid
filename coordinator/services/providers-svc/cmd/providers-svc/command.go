@@ -64,21 +64,26 @@ func computers(ctx context.Context, st store.Store, out io.Writer) error {
 		return err
 	}
 	table := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
-	_, _ = fmt.Fprintln(table, "MACHINE\tNAME\tVERSION\tAT\tCHIP\tMACOS\tMEMORY\tFOR GRAPHICS\tMODEL\tON\tMIDDLE\tSLOWEST\tFIRST\tLOADED\tWORK\tWRONG\tWHY NOT")
+	_, _ = fmt.Fprintln(table, "MACHINE\tNAME\tVERSION\tAT\tCHIP\tMACOS\tMEMORY\tFOR GRAPHICS\tMODEL\tON\tMIDDLE\tSLOWEST\tFIRST\tLOADED\tSPEED\tWRONG\tWHY NOT")
 	for _, c := range all {
 		about := fmt.Sprintf("%s\t%s\t%s\t%s\t%s, %d+%d cores, %d for graphics\t%s\t%d MiB\t%d MiB",
 			c.ProviderID, oneLine(c.Name), oneLine(c.Version), minute(c.SaidAt), oneLine(c.Chip), c.FastCores, c.Cores-c.FastCores, c.GraphicsCores,
 			oneLine(c.MacOS), c.MemoryMiB, c.GraphicsMiB)
 		for _, m := range c.Measured {
-			on, wrong := "graphics", "-"
+			on, wrong, speed := "graphics", "-", "-"
 			if m.Neural {
 				on = "neural engine"
 			}
 			if m.WrongPercent != nil {
 				wrong = fmt.Sprintf("%d %%", *m.WrongPercent)
 			}
-			_, _ = fmt.Fprintf(table, "%s\t%s\t%s\t%d\t%d\t%d\t%d\t%d\t%s\t%s\n",
-				about, oneLine(m.Model), on, m.MiddleMS, m.SlowMS, m.FirstMS, m.LoadedMS, m.Work, wrong, oneLine(m.Why))
+			if per := float64(m.Work) / float64(max(m.MiddleMS, 1)); m.Kind == "chat" {
+				speed = fmt.Sprintf("%.0f tokens a second", per*1000)
+			} else if m.Work > 0 {
+				speed = fmt.Sprintf("%.1f times real time", per)
+			}
+			_, _ = fmt.Fprintf(table, "%s\t%s\t%s\t%d\t%d\t%d\t%d\t%s\t%s\t%s\n",
+				about, oneLine(m.Model), on, m.MiddleMS, m.SlowMS, m.FirstMS, m.LoadedMS, speed, wrong, oneLine(m.Why))
 		}
 		for _, why := range c.Missing {
 			_, _ = fmt.Fprintf(table, "%s\t-\t-\t-\t-\t-\t-\t-\t-\t%s\n", about, oneLine(why))

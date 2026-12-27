@@ -73,6 +73,7 @@ func TestComputers(t *testing.T) {
 			Missing: []string{"no room for a larger one"}, Measured: []store.AIMeasured{
 				{Model: "whisper-small.en", MiddleMS: 700, SlowMS: 811, FirstMS: 690, LoadedMS: 900, Work: 20000, WrongPercent: new(2)},
 				{Model: "whisper-small.en", Neural: true, Why: "a \x1b reason"},
+				{Model: "gemma-4-e2b", Kind: "chat", MiddleMS: 2000, Work: 64},
 			}},
 		{Version: "0.1.10", Chip: "Apple M1"},
 	} {
@@ -85,10 +86,10 @@ func TestComputers(t *testing.T) {
 		t.Fatal(err)
 	}
 	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
-	if len(lines) != 5 || strings.Contains(out.String(), "\x1b") {
+	if len(lines) != 6 || strings.Contains(out.String(), "\x1b") {
 		t.Errorf("%d lines:\n%s", len(lines), out.String())
 	}
-	for _, words := range []string{"Apple M1, 4+4 cores, 7 for graphics", "5461 MiB", "graphics       700     811      690    900     20000  2 %", "neural engine", "a reason", "no room for a larger one", "0.1.10"} {
+	for _, words := range []string{"Apple M1, 4+4 cores, 7 for graphics", "5461 MiB", "graphics       700     811      690    900     28.6 times real time  2 %", "neural engine", "32 tokens a second", "a reason", "no room for a larger one", "0.1.10"} {
 		if !strings.Contains(out.String(), words) {
 			t.Errorf("it does not say %q:\n%s", words, out.String())
 		}

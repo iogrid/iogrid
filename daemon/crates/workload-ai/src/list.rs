@@ -40,7 +40,8 @@ pub const PACK: Pack = Pack {
 };
 
 /// What a model does. Each kind takes calls at one address.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Kind {
     /// Writes down what is said.
     Transcription,
@@ -203,6 +204,144 @@ pub static MODELS: &[Model] = &[
         memory_mib: 1200,
         voices: &[],
     },
+    // Two that speak with the graphics chip, through the same program: another voice or another model of
+    // audio.cpp is one more entry and nothing else.
+    Model {
+        name: "phonon-31m",
+        kind: Kind::Speech,
+        files: &[
+            File {
+                name: "phonon-31m-en-q8_0.gguf",
+                bytes: 85_204_768,
+                sha256: "0545ad0c500015477b4fbef004810d8d1ba6aca5ccc7cbcde1dc9c7ba9556b05",
+            },
+            File {
+                name: "default-voice.safetensors",
+                bytes: 256_136,
+                sha256: "f739e8c4c76ee7f92e7c94a82002748c8cd22e99582ac49f7b9b94cd63786e18",
+            },
+            File {
+                name: "phonon-hadley.safetensors",
+                bytes: 256_136,
+                sha256: "a879938aa9a2df0a8220bdadef88137929f71e887bd91e7db205bd5fa11661d2",
+            },
+            File {
+                name: "phonon-trevor.safetensors",
+                bytes: 256_136,
+                sha256: "dc1341c8937af5534e6bbcc5c0fc5e7c10312229b59061228074f93683fe2261",
+            },
+        ],
+        neural: None,
+        command: &[
+            "{pack}/bin/ai-sound",
+            "speak",
+            "-listen",
+            "unix:{scratch}/ai.sock",
+            "-at-once",
+            "1",
+            "-scratch",
+            "{scratch}",
+            "-ffmpeg",
+            "{pack}/bin/ffmpeg",
+            "-voice-as",
+            "voice_embedding_file",
+            "-rate",
+            "24000",
+            "-voice",
+            "hadley={model}/phonon-hadley.safetensors",
+            "-voice",
+            "trevor={model}/phonon-trevor.safetensors",
+            "--",
+            "{pack}/bin/audiocpp_server",
+            "--model",
+            "{model}/phonon-31m-en-q8_0.gguf",
+            "--family",
+            "gradium_phonon",
+            "--model-id",
+            "voice",
+            "--mode",
+            "streaming",
+            "--backend",
+            "metal",
+            "--no-ui",
+            "--host",
+            "unix:{socket}",
+        ],
+        speaks: true,
+        memory_mib: 1000,
+        voices: &["hadley", "trevor"],
+    },
+    Model {
+        name: "zonos3-mini",
+        kind: Kind::Speech,
+        files: &[
+            File {
+                name: "backbone-ptq.gguf",
+                bytes: 663_150_624,
+                sha256: "66fceb6d73a8c30bde80249e4112bb308380ab7f3384fa11c8e4048115e4ceec",
+            },
+            File {
+                name: "zac-keep2.gguf",
+                bytes: 452_325_440,
+                sha256: "834e5b70b88294afc3c702a478487e0664dcc6b574c16fc6167d72444aabeafd",
+            },
+            File {
+                name: "spk-encoder.gguf",
+                bytes: 45_385_728,
+                sha256: "9539f340b70be246005403b9c254732e180e85e0b3c57fb1973f0d6bc6c59bdc",
+            },
+            File {
+                name: "zonos3-savannah.codes.npy",
+                bytes: 6_968,
+                sha256: "f6e450fea8fa521c6be32b64fc61f48d6f9fd8301fe5759abd2315ce6ac946fb",
+            },
+            File {
+                name: "zonos3-wyatt.codes.npy",
+                bytes: 10_248,
+                sha256: "7a854f9b66eefa9203a9f752c2a1ec808345b4d72ac34f8547ee776c58e4b72f",
+            },
+        ],
+        neural: None,
+        command: &[
+            "{pack}/bin/ai-sound",
+            "speak",
+            "-listen",
+            "unix:{scratch}/ai.sock",
+            "-at-once",
+            "1",
+            "-scratch",
+            "{scratch}",
+            "-ffmpeg",
+            "{pack}/bin/ffmpeg",
+            "-voice-as",
+            "reference_codes_file",
+            "-rate",
+            "44100",
+            "-voice",
+            "savannah={model}/zonos3-savannah.codes.npy",
+            "-voice",
+            "wyatt={model}/zonos3-wyatt.codes.npy",
+            "--",
+            "{pack}/bin/audiocpp_server",
+            "--model",
+            "{model}/backbone-ptq.gguf",
+            "--family",
+            "zonos3",
+            "--model-id",
+            "voice",
+            "--mode",
+            "streaming",
+            "--backend",
+            "metal",
+            "--no-ui",
+            "--host",
+            "unix:{socket}",
+        ],
+        speaks: true,
+        memory_mib: 2200,
+        voices: &["savannah", "wyatt"],
+    },
+    // The smallest one, for a Mac that has no room for another voice: it works on the processor.
     Model {
         name: "piper",
         kind: Kind::Speech,
@@ -375,16 +514,19 @@ mod tests {
             // `{socket}` is for ai-sound.
             let gaps = command
                 .iter()
-                .filter(|a| a.contains('{') && *a != "{socket}");
+                .filter(|a| a.replace("{socket}", "").contains('{'));
             assert_eq!(gaps.count(), 0, "{command:?}");
             assert!(command.iter().any(|a| a.ends_with("/s/ai.sock")));
-            for f in m.files {
+            // Those that no argument names lie beside the first one, and the program finds them there.
+            if let Some(f) = m.files.first() {
                 assert!(command.contains(&format!("/m/{}", f.name)), "{command:?}");
             }
             assert_eq!(m.voices.is_empty(), m.kind != Kind::Speech, "{}", m.name);
             for v in m.voices {
-                let voice = format!("{v}=/p/");
-                assert!(command.iter().any(|a| a.starts_with(&voice)), "{v}");
+                let file = command.iter().find_map(|a| a.strip_prefix(&format!("{v}=")));
+                let file = file.unwrap_or_else(|| panic!("{v} has no file"));
+                let ours = |f: &File| file == format!("/m/{}", f.name);
+                assert!(file.starts_with("/p/") || m.files.iter().any(ours), "{v}");
             }
             // Only our own program for sound may say something: it has no word of a customer in it.
             assert_eq!(m.speaks, command[0] == "/p/bin/ai-sound");

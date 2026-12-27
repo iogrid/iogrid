@@ -1,10 +1,11 @@
 // ai-sound stands in the images for sound, and natively on a Mac, in front of a program that knows nothing of
-// OpenAI's API: whisper.cpp, which writes down what is said, and Piper, which speaks.
+// OpenAI's API: whisper.cpp, which writes down what is said, and Piper or audio.cpp, which speak.
 //
 //	ai-sound transcribe [-at-once 2] -- whisper-server --model FILE --host 127.0.0.1 --port {port}
 //	ai-sound speak [-at-once 2] -voice ljspeech=FILE -voice norman=FILE -- piper
+//	ai-sound speak -voice-as OPTION -rate 44100 -voice savannah=FILE -- audiocpp_server --host unix:{socket} ...
 //
-// On a Mac both listen on a file, and no port of it is open: -listen unix:FILE, and --host {socket}.
+// On a Mac all of it listens on a file, and no port is open: -listen unix:FILE, and --host {socket}.
 //
 // It answers POST /v1/audio/transcriptions or POST /v1/audio/speech, and GET /health as soon as it can take a
 // call. Whoever asks has been checked by the door of ioGrid already: there is no key here.
@@ -34,6 +35,8 @@ type options struct {
 	scratch string // a folder in memory
 	ffmpeg  string
 	voices  map[string]string // the file of each voice
+	voiceAs string            // the option of a server that gets this file; none: the program behind is Piper
+	rate    int               // samples in a second of what that server speaks
 	engine  []string          // the program behind, and its arguments
 	fit     bool              // listen only as long as the sound is
 	warm    string            // a sound of ours, written down once before the first call
@@ -66,6 +69,8 @@ func run(args []string) error {
 	flags.StringVar(&o.ffmpeg, "ffmpeg", "ffmpeg", "the program that reads and writes the forms of sound")
 	flags.BoolVar(&o.fit, "fit", false, "a short sound is heard as a short one, and not as 30 seconds: faster, and not for a model with a half for the Neural Engine")
 	flags.StringVar(&o.warm, "warm", "", "a sound that is written down once before the first call")
+	flags.StringVar(&o.voiceAs, "voice-as", "", "the program behind is a server with OpenAI's call for speech, and gets the file of a voice as this option")
+	flags.IntVar(&o.rate, "rate", 24000, "samples in a second of what that server speaks")
 	flags.Func("voice", "name=file of a voice, more than once", func(s string) error {
 		name, file, ok := strings.Cut(s, "=")
 		if !ok {

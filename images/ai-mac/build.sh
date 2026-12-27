@@ -1,18 +1,18 @@
 #!/bin/bash
-# Builds the programs that iogridd starts natively on a Mac: whisper.cpp and llama.cpp with Metal, Piper with two
+# Builds the programs that iogridd starts natively on a Mac: whisper.cpp, llama.cpp and audio.cpp with Metal, Piper with two
 # voices, ffmpeg with only the forms of sound that ai-sound names, and ai-sound itself.
 #
 # It runs on a Mac with Apple's compiler, in an ordinary order of ioGrid: images/README.md says how. Every source
 # is pinned here, by its commit or its SHA-256. What comes out is out/ai-mac-<version>.tar.gz, and its SHA-256 goes
 # into daemon/crates/workload-ai/src/list.rs.
 #
-#   build.sh <version> <folder with ai-sound> [part ...]     parts: whisper llama ffmpeg sound piper voices pack
+#   build.sh <version> <folder with ai-sound> [part ...]     parts: whisper llama audio ffmpeg sound piper voices pack
 set -euo pipefail
 
 VERSION=${1:?the version of the pack}
 SOUND=$(cd "${2:?the folder with ai-sound}" && pwd)
 shift 2
-[ $# -gt 0 ] || set -- whisper llama ffmpeg sound piper voices pack
+[ $# -gt 0 ] || set -- whisper llama audio ffmpeg sound piper voices pack
 mkdir -p work out
 WORK=$PWD/work OUT=$PWD/out
 PACK=$WORK/ai-mac-$VERSION
@@ -92,6 +92,22 @@ llama() {
     quietly llama cmake --build "$WORK/b-llama" --target llama-server -j "$JOBS"
     cp "$WORK/b-llama/bin/llama-server" "$PACK/bin/"
     cp "$WORK/llama.cpp/LICENSE" "$PACK/licences/llama.cpp.txt"
+}
+
+# audio.cpp speaks, with only the two families of voices that list.rs names. It has no way to fetch or to manage
+# models, and no eSpeak. Its own part for the Neural Engine uses what Apple has not published, so it is left out.
+audio() {
+    need_cmake
+    source_of 0xShug0/audio.cpp 488cdc6f4b2e16ce01f000c5d93e717e70c0ff76 audio.cpp # v0.9.9
+    quietly audio cmake -S "$WORK/audio.cpp" -B "$WORK/b-audio" "${MAC[@]}" -DGGML_METAL_EMBED_LIBRARY=ON -DGGML_OPENMP=OFF \
+        -DENGINE_ENABLE_METAL=ON -DENGINE_ENABLE_NATIVE_CPU=OFF -DENGINE_ENABLE_OPENMP=OFF -DENGINE_ENABLE_ANE=OFF \
+        -DENGINE_ENABLE_CUDA=OFF -DENGINE_ENABLE_VULKAN=OFF -DAUDIOCPP_DEPLOYMENT_BUILD=ON \
+        -DAUDIOCPP_BUILD_NATIVE_MODEL_MANAGER=OFF -DAUDIOCPP_MODEL_SET=custom -DAUDIOCPP_MODELS=gradium_phonon,zonos3
+    quietly audio cmake --build "$WORK/b-audio" --target audiocpp_server -j "$JOBS"
+    cp "$WORK/b-audio/bin/audiocpp_server" "$PACK/bin/"
+    cp "$WORK/audio.cpp/LICENSE" "$PACK/licences/audio.cpp.txt"
+    for one in cJSON cpp-httplib sentencepiece; do cp "$WORK/audio.cpp/external/$one/LICENSE" "$PACK/licences/$one.txt"; done
+    cp "$WORK/audio.cpp/external/utf8proc/LICENSE.md" "$PACK/licences/utf8proc.txt"
 }
 
 ffmpeg() {
@@ -201,13 +217,14 @@ voices() {
 # What a Mac measures itself with: about 20 seconds that our own voice says, so nobody is in it.
 sample() {
     [ ! -f "$PACK/sample.wav" ] || return 0
-    printf '%s\n' "The old lighthouse stands on a cliff above the harbour, and every evening the keeper climbs one hundred and forty steps to light the lamp. When the fog comes in from the sea, he rings a bell twice in every minute. The boats that are still outside turn slowly toward the sound, and their crews count the seconds until they can see the yellow light between the rocks." >"$PACK/sample.txt"
-    "$PACK/piper/piper" --model "$PACK/voices/norman.onnx" --output_file "$WORK/said.wav" --quiet <"$PACK/sample.txt" >/dev/null
+    printf '%s\n' "The old lighthouse stands on a cliff above the bay, and every evening the keeper climbs one hundred and forty steps to light the lamp. When the fog comes in from the sea, he rings a bell twice in every minute. The boats that are still outside turn slowly toward the sound, and their crews count the seconds until they can see the yellow light between the rocks." >"$PACK/sample.txt"
+    # It ends in silence, as the sound of somebody who has finished: only then -fit listens to less than 30 seconds.
+    "$PACK/piper/piper" --model "$PACK/voices/norman.onnx" --sentence_silence 0.7 --output_file "$WORK/said.wav" --quiet <"$PACK/sample.txt" >/dev/null
     "$PACK/bin/ffmpeg" -nostdin -v error -i "$WORK/said.wav" -ac 1 -ar 16000 -c:a pcm_s16le -f wav "$PACK/sample.wav"
 }
 
 pack() {
-    strip -x "$PACK"/bin/whisper-server "$PACK"/bin/llama-server "$PACK"/bin/ffmpeg "$PACK"/piper/piper 2>/dev/null
+    strip -x "$PACK"/bin/whisper-server "$PACK"/bin/llama-server "$PACK"/bin/audiocpp_server "$PACK"/bin/ffmpeg "$PACK"/piper/piper 2>/dev/null
     codesign -s - -f "$PACK"/bin/* "$PACK"/piper/piper "$PACK"/piper/*.dylib 2>/dev/null
     sample
     echo "== libraries that are not Apple's and not in the pack (none is right)"

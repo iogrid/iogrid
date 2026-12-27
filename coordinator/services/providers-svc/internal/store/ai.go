@@ -33,6 +33,8 @@ type AIReport struct {
 // AIMeasured is what the computer needed for five calls to one model, one after the other.
 type AIMeasured struct {
 	Model string `json:"model"`
+	// Kind: transcription, speech or chat.
+	Kind string `json:"kind"`
 	// Neural: with the Neural Engine, and not on the graphics chip alone.
 	Neural   bool `json:"neural"`
 	LoadedMS int  `json:"loaded_ms"`
