@@ -104,7 +104,7 @@ A card is given to one run at a time: while one has it, `program_card_memory_mib
 
 `"retry": true` beside a `failed` before `ready` means: the fault is here, give it to another computer. The ioGrid program sends it with `owner`.
 
-`"ended_secs_ago": 3420` stands in each last report: so long ago the run has ended there, counted anew for each try. The time that is charged ends then, never before `ready` and never after the report was heard. It can only make that time shorter, so it is believed.
+`"ended_secs_ago": 3420` stands in each last report: so long ago the run has ended there, counted anew for each try. The time that is charged ends then, never before `ready` and never after the report was heard. It can only make that time shorter, so it is believed. With `owner` the time ends at the last sign of life before the report, if that is earlier: the ioGrid program says it also about a run that was interrupted while the computer was off.
 
 **What an end makes of the copy** stands word for word in `ends` of the vectors, for all sides: `ready` = it was ready on this computer, `before` = on another one before that, `counts` = this computer is one of the three, `again` = it may have the program again at once.
 
@@ -116,7 +116,7 @@ A card is given to one run at a time: while one has it, `program_card_memory_mib
 - **The owner takes his computer back:** the program gets 30 s, then `failure: owner`; the copy goes on elsewhere.
 - **The log** goes to the present address for logs, in parts, at the latest every 2 s when there is something new: `{"stream":"stdout","from":1234,"text":…}`. `from` is how many bytes of text of this run went before, so a part that comes twice is kept once.
 - **When a computer is silent** for 2 minutes in its poll the queue takes the run away: `gone`. Requests get their `503` after 6 s already, because the line is gone.
-- **When most computers fall silent at the same moment** the fault is ours: the computers of two owners or more were heard for the last time within the same 30 seconds, and more owners are silent so than are heard. Then no program is taken away, for 10 minutes, or as long as nobody at all is heard. After that the silence of each computer counts from the beginning. Nothing after its last sign of life is charged, as always.
+- **When most computers fall silent at the same moment** the fault is ours: the computers of two owners or more were heard for the last time within the same 30 seconds, and more owners are silent so than are heard. Then no program is taken away, for 10 minutes. While nobody at all is heard, two computers that fell silent together are enough, whoever they belong to, and it lasts until somebody is heard again: no other computer could take a program. After that the silence of each computer counts from the beginning. Nothing after its last sign of life is charged, as always.
 - After a start of the ioGrid program everything that is left of old runs is cleaned away before the first poll.
 
 **Two switches of the owner:** one for all work, and the use of his internet line. A yes from before, to builds for the iPhone or Android, is no yes to programs.

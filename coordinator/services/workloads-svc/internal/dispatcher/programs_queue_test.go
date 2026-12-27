@@ -185,6 +185,7 @@ func TestPrograms_CopiesLiveInDifferentHomes(t *testing.T) {
 	// The first computer goes away. Its copy gets a new run, which finds a third home, or the first one again.
 	e.sweep(d)
 	e.elapsed += ProgramSilentLimit
+	e.hands(d, e.computer("b", "owner b"))
 	e.stage(d, b, store.StageReady)
 	e.sweep(d)
 	if w := e.now(first); w.Status != store.StatusFailed || w.Result.Failure != failureGone {
@@ -581,21 +582,78 @@ func TestPrograms_AllFallSilentTogether(t *testing.T) {
 	runs(2)
 }
 
-// Two computers of one owner go away together: he has switched off his own line.
+// Our entry is away for a quarter of an hour, and all computers have one owner. Each program goes on where it runs.
+func TestPrograms_AllComputersOfOneOwnerAreCutOff(t *testing.T) {
+	e := newBuildEnv(t)
+	d := e.programs()
+	var all []*store.Workload
+	var has []*store.Assignment
+	for i := range 2 {
+		w := e.run(d, "p"+strconv.Itoa(i), 1, 1, nil)
+		e.elapsed += betterFirst
+		all, has = append(all, w), append(has, e.hands(d, e.computer(strconv.Itoa(i), "ioGrid"), w))
+	}
+	pass := func(whole time.Duration, heard ...int) {
+		t.Helper()
+		for until := e.elapsed + whole; e.elapsed < until; {
+			for _, i := range heard {
+				e.poll(d, e.computer(strconv.Itoa(i), "ioGrid"))
+				e.stage(d, has[i], store.StageReady)
+			}
+			e.elapsed += SweepInterval
+			e.sweep(d)
+		}
+	}
+	e.sweep(d)
+	pass(RestartGrace, 0, 1)
+	pass(15 * time.Minute)
+	for _, w := range all {
+		e.want(w, store.StatusRunning)
+	}
+	pass(ProgramSilentLimit+SweepInterval, 1) // the other one has really gone
+	e.want(all[0], store.StatusFailed)
+	e.want(all[1], store.StatusRunning)
+}
+
+// Two homes were without power for an hour. The ioGrid of the first one begins anew: it says that the program was
+// interrupted, and when it has begun itself. Paid is until the last sign of life, for nobody knows more.
+func TestPrograms_AComputerThatWasOff(t *testing.T) {
+	e := newBuildEnv(t)
+	d := e.programs()
+	w := e.run(d, "p", 1, 1, nil)
+	a := e.hands(d, e.computer("a", "owner a"), w)
+	e.poll(d, e.computer("b", "owner b"))
+	e.sweep(d)
+	e.stage(d, a, store.StageReady)
+	for until := e.elapsed + time.Hour; e.elapsed < until; {
+		e.elapsed += SweepInterval
+		e.sweep(d)
+	}
+	e.want(w, store.StatusRunning)
+	e.tells(d, a, ProgramReport{Status: store.StatusFailed, ExitCode: -1, Failure: "owner", Ago: 5 * time.Second})
+	got := e.want(w, store.StatusFailed)
+	if ran := got.FinishedAt.Sub(got.StartedAt); ran > time.Minute {
+		t.Errorf("it was off since it was ready, and its customer pays for %v", ran)
+	}
+}
+
+// Two computers of one owner go away together while others are heard: the line of that home is off.
 func TestPrograms_OneOwnerIsNoProofAgainstUs(t *testing.T) {
 	now := time.Now()
 	mac := func(owner string, ago time.Duration) store.Mac {
-		return store.Mac{OwnerUserID: owner, LastPollAt: now.Add(-ago)}
+		return store.Mac{ProviderID: uuid.NewString(), OwnerUserID: owner, LastPollAt: now.Add(-ago)}
 	}
 	for name, c := range map[string]struct {
 		macs []store.Mac
 		want bool
 	}{
 		"nobody was there":                 {nil, false},
-		"one owner":                        {[]store.Mac{mac("a", 2*time.Minute), mac("a", 2*time.Minute)}, false},
-		"nobody knows whose they are":      {[]store.Mac{mac("", 2*time.Minute), mac("", 2*time.Minute)}, false},
+		"one owner, and another is heard":  {[]store.Mac{mac("a", 2*time.Minute), mac("a", 2*time.Minute), mac("b", 0)}, false},
+		"one owner, and nobody is heard":   {[]store.Mac{mac("a", 2*time.Minute), mac("a", 2*time.Minute)}, true},
+		"one computer":                     {[]store.Mac{mac("a", 2*time.Minute)}, false},
+		"nobody knows whose they are":      {[]store.Mac{mac("", 2*time.Minute), mac("", 2*time.Minute), mac("b", 0)}, false},
 		"two owners":                       {[]store.Mac{mac("a", 2*time.Minute), mac("b", 2*time.Minute)}, true},
-		"one after the other":              {[]store.Mac{mac("a", 2*time.Minute), mac("b", 3*time.Minute)}, false},
+		"one after the other":              {[]store.Mac{mac("a", 2*time.Minute), mac("b", 3*time.Minute), mac("c", 0)}, false},
 		"one of the two is heard":          {[]store.Mac{mac("a", 2*time.Minute), mac("a", time.Second), mac("b", 2*time.Minute)}, false},
 		"as many are heard":                {[]store.Mac{mac("a", 2*time.Minute), mac("b", 2*time.Minute), mac("c", 0), mac("d", 0)}, false},
 		"more fell silent":                 {[]store.Mac{mac("a", 2*time.Minute), mac("b", 2*time.Minute), mac("c", 0)}, true},

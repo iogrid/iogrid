@@ -343,6 +343,7 @@ func (d *D) ReportProgram(ctx context.Context, workloadID, attemptID string, r P
 		if a.DeliveredAt.IsZero() {
 			a.DeliveredAt = now
 		}
+		heard := a.LastSeenAt
 		a.LastSeenAt, a.Accepted = now, true
 		if r.Status == store.StatusRunning {
 			a.LatestStatus, w.Status = store.StatusRunning, store.StatusRunning
@@ -358,6 +359,9 @@ func (d *D) ReportProgram(ctx context.Context, workloadID, attemptID string, r P
 		// A computer that says after "ready" that another one should do it means the same as one whose
 		// owner takes it back: the copy goes on elsewhere either way.
 		wasReady, at := !w.StartedAt.IsZero(), now.Add(-max(r.Ago, 0))
+		if r.Failure == failureOwner && !heard.IsZero() && heard.Before(at) {
+			at = heard // also said when its ioGrid was killed and begins anew: then nobody knows how long it ran after this
+		}
 		retry := r.Retry && r.Status == store.StatusFailed && !wasReady
 		// Whatever it says, it does not get again at once what it has not kept for long. But one whose owner has taken
 		// it back for a moment, or whose ioGrid has begun anew, may go on with a program that was ready there. And a
@@ -440,12 +444,17 @@ func (d *D) reachable(ctx context.Context, now time.Time, sweeping time.Duration
 // cutOff reports whether the computers cannot reach us, by those that were there in the last day: the computers of
 // several owners fell silent within the same seconds, and more of them than are heard now. One owner may have one line,
 // but several homes do not fail in the same moment. When nobody at all is heard, no other computer could take a program
-// either, so that lasts until somebody is there again.
+// either, so that lasts until somebody is there again, and two computers are enough, whoever they belong to.
 func cutOff(macs []store.Mac, now time.Time) bool {
+	anybody := slices.ContainsFunc(macs, func(m store.Mac) bool { return now.Sub(later(m.LastPollAt, m.ProgramPollAt)) < connectedFor })
 	last := map[string]time.Time{}
 	for _, m := range macs {
-		if at := later(m.LastPollAt, m.ProgramPollAt); m.OwnerUserID != "" && at.After(last[m.OwnerUserID]) {
-			last[m.OwnerUserID] = at
+		who := m.OwnerUserID
+		if !anybody {
+			who = m.ProviderID
+		}
+		if at := later(m.LastPollAt, m.ProgramPollAt); who != "" && at.After(last[who]) {
+			last[who] = at
 		}
 	}
 	heard := 0
