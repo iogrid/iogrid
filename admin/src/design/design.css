@@ -455,6 +455,10 @@
   .withos > .os {
     font-size: 1.15em;
   }
+  /* The head is dark in light mode too, and Tux is black. */
+  .field.ink .os.linux > img {
+    filter: drop-shadow(0 0 1px #fff) drop-shadow(0 0 1px #fff);
+  }
   .w {
     flex: 1 1 200px;
     min-width: 0;
