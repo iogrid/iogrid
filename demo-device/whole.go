@@ -120,7 +120,7 @@ func (w *whole) refused(one wanted, log func(string, ...any), why error) {
 	log("%.60q (%s) is not on the phone: %s", one.Name, one.ID, strings.ReplaceAll(why.Error(), "\n", " "))
 }
 
-// gone says of each app that was on the phone and is not any more that its owner has removed it.
+// gone says of each app that was on the phone and is not any more that its owner has removed it. Only for a phone on which each has had its turn.
 func (w *whole) gone(there []string) {
 	is := map[string]bool{}
 	for _, id := range there {

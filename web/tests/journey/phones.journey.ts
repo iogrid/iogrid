@@ -299,7 +299,7 @@ test("a new customer uses his own app on a phone until his GRID are used up, and
   const alone = await context.newPage();
   await alone.goto(phonesPage);
   await alone.getByRole("link", { name: "About it Empty" }).click();
-  await expect(alone.getByText("Its browser, its settings and what else comes with an Android. No app of yours.")).toBeVisible();
+  await expect(alone.getByText("Its browser, its settings and what else comes with an Android. No app that you brought.")).toBeVisible();
   await alone.getByRole("button", { name: "Bring an app" }).click();
   await alone.getByRole("button", { name: "Take one that is here already" }).click();
   await alone.getByRole("list", { name: "Apps that are here" }).getByRole("button", { name: "Take it Shop.apk" }).click();
@@ -315,7 +315,7 @@ test("a new customer uses his own app on a phone until his GRID are used up, and
   await its.getByRole("button", { name: "Take it off Shop" }).click();
   await alone.waitForTimeout(500);
   await alone.getByRole("dialog").getByRole("button", { name: "Take it off" }).click();
-  await expect(alone.getByText(/No app of yours\.$/)).toBeVisible();
+  await expect(alone.getByText(/No app that you brought\.$/)).toBeVisible();
   await keep(alone, "11-his-last-app-is-off");
   await list.getByRole("button", { name: "Open it again" }).click();
   const seventh = await phones.mac();

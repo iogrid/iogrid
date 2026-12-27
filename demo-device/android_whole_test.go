@@ -161,6 +161,31 @@ func TestPhoneWithoutAnApp(t *testing.T) {
 	fourth.ends(`{"last_save":1}`)
 }
 
+// He pauses his phone while the last of his apps is still on its way into it. He has removed none, whatever is not there yet, and the next
+// opening has them all.
+func TestPausedWhileAppsCome(t *testing.T) {
+	for name, all := range map[string][]madeup.APK{"one app": {theApp}, "several": {theApp, films, notes}} {
+		t.Run(name, func(t *testing.T) {
+			service := newPhones(t)
+			first := opens(t, service, theApp, func(p *madeup.Phone) { p.Say("slow install", "700ms"); ofOwner = apps(all...)(p) })
+			first.inJPEG()
+			first.phone.Has(slices.Repeat([]string{"adb install"}, len(all))...)
+			first.ends(`{"last_save":1}`)
+			if strings.Contains(first.log.String(), "the phone has its apps") {
+				t.Fatal("it had all of them before he paused it")
+			}
+
+			second := home(t, service, apps(all...))
+			for _, one := range all {
+				if !slices.Contains(strings.Fields(second.phone.Asks("apps")), one.Package) {
+					t.Errorf("the phone has %q", second.phone.Asks("apps"))
+				}
+			}
+			second.ends(`{"last_save":1}`)
+		})
+	}
+}
+
 // A phone that was locked until now becomes a whole one with all that it had, and a locked one again is as closed as ever.
 func TestWholeAfterLocked(t *testing.T) {
 	service := newPhones(t)

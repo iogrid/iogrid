@@ -357,7 +357,7 @@ function Apps({ phones, all, workspace, make }: { phones: Phone[]; all: Phones; 
           ))}
         </Rows>
       ) : (
-        <p className="soft">No app of yours is on a phone.</p>
+        <p className="soft">No app that you brought is on a phone.</p>
       )}
       <div className="row" style={{ marginTop: 10 }}>
         {takes.length > 1 ? (

@@ -580,12 +580,12 @@ for (const [on, kind] of [["computer", "ios"], ["mobile", "android"], ["iphone",
 
     await his.list();
     await expect(card(page, name)).toBeVisible();
-    await expect(page.getByText("No app of yours is on a phone.")).toBeVisible();
+    await expect(page.getByText("No app that you brought is on a phone.")).toBeVisible();
     await accessible(page, "the page with a phone without an app");
     await fits(page);
     await keep(page, `${on}-35-list`);
     await page.getByRole("link", { name: "Bring an app" }).click();
-    await expect(page.getByText(/^Its browser, its settings and what else comes with an .*\. No app of yours\.$/)).toBeVisible();
+    await expect(page.getByText(/^Its browser, its settings and what else comes with an .*\. No app that you brought\.$/)).toBeVisible();
     await accessible(page, "about a phone without an app");
     await field(page).setInputFiles(app(1, kind === "ios" ? "Cinema.zip" : "Cinema.apk"));
     const rows = page.getByRole("list", { name: "Apps on it" }).getByRole("listitem");
@@ -596,7 +596,7 @@ for (const [on, kind] of [["computer", "ios"], ["mobile", "android"], ["iphone",
     await rows.getByRole("button", { name: "Take it off Cinema" }).click();
     await page.waitForTimeout(500);
     await page.getByRole("dialog").getByRole("button", { name: "Take it off" }).click();
-    await expect(page.getByText(/No app of yours\.$/)).toBeVisible();
+    await expect(page.getByText(/No app that you brought\.$/)).toBeVisible();
     await expect(page.getByRole("button", { name: `Open ${name}` })).toBeVisible();
     await fits(page);
     await keep(page, `${on}-36-about`);

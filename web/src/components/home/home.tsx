@@ -416,7 +416,7 @@ function goes({ read, phones, workspace, none, link }: { read: Wallet; phones: M
       children: (
         <>
           <News>Open a phone.</News>
-          <p className="big">An iPhone or an Android phone, here in your browser, with your own app on it.</p>
+          <p className="big">An iPhone or an Android phone, here in your browser, with your own app on it if you like.</p>
           <div className="acts row">
             <ButtonLink href={all}>{has ? "Open a phone" : "See what one costs"}</ButtonLink>
           </div>

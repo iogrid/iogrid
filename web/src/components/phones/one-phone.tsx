@@ -394,7 +394,7 @@ function OnIt({ workspace, phone, takes, lastGoes, bring, again }: { workspace: 
           ))}
         </Rows>
       ) : (
-        <p className="soft">Its browser, its settings and what else comes with {KIND_OF[platform]}. No app of yours.</p>
+        <p className="soft">Its browser, its settings and what else comes with {KIND_OF[platform]}. No app that you brought.</p>
       )}
       {/* Said to a screen reader too. */}
       <p aria-live="polite" className={added ? "small" : "vh"} style={{ marginTop: added ? 10 : 0 }}>

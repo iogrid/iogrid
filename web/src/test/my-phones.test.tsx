@@ -777,7 +777,7 @@ describe("my phones", () => {
     await show();
     const picture = screen.getByRole("article", { name: "Mine" });
     expect(picture.querySelectorAll(".letter"), "no app without a name is drawn on it").toHaveLength(0);
-    expect(screen.getByText("No app of yours is on a phone.")).toBeVisible();
+    expect(screen.getByText("No app that you brought is on a phone.")).toBeVisible();
     await press("Pause Mine");
     expect(screen.getByRole("dialog", { name: "Pause Mine?" })).toHaveTextContent("It was made for one time, so it goes for good.");
     expect(screen.getByRole("dialog", { name: "Pause Mine?" })).not.toHaveTextContent("Its app");
@@ -1163,7 +1163,7 @@ describe("the apps of a phone", () => {
     await show();
     await press("Take it off Shop");
     await press("Take it off", screen.getByRole("dialog"));
-    expect(await screen.findByText("Its browser, its settings and what else comes with an Android. No app of yours.")).toBeVisible();
+    expect(await screen.findByText("Its browser, its settings and what else comes with an Android. No app that you brought.")).toBeVisible();
     expect(screen.queryByRole("list", { name: "Apps on it" })).toBeNull();
     expect(screen.queryByRole("button", { name: /^Take it off/ })).toBeNull();
     expect(screen.getByRole("button", { name: "Bring an app" })).toHaveFocus();

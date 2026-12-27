@@ -92,6 +92,9 @@ func adb(args []string) error {
 }
 
 func install(file string) error {
+	if long, err := time.ParseDuration(asks("slow install")); err == nil {
+		time.Sleep(long)
+	}
 	a, err := apk(file)
 	switch {
 	case err != nil:

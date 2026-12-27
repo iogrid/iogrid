@@ -684,6 +684,7 @@ func TestStayTrial(t *testing.T) {
 	t.Run("whole", func(t *testing.T) { stayTrial(t, "the first Mac", "another one", "WHOLE=1") })
 	t.Run("zone", func(t *testing.T) { stayTrial(t, "the first Mac", "", "SHORT=zone") })
 	t.Run("bare", func(t *testing.T) { stayTrial(t, "the first Mac", "", "WHOLE=1", "SHORT=bare") })
+	t.Run("early", func(t *testing.T) { stayTrial(t, "the first Mac", "", "WHOLE=1", "SHORT=early") })
 	t.Run("short", func(t *testing.T) { stayTrial(t, "the first Mac", "another one", "WHOLE=1", "SHORT=1") })
 	t.Run("pauses", func(t *testing.T) { stayTrial(t, "the first Mac", "another one", "WHOLE=1", "SHORT=pauses") })
 	t.Run("rights", func(t *testing.T) { stayTrial(t, "the first Mac", "another one", "WHOLE=1", "SHORT=rights") })
@@ -692,6 +693,9 @@ func TestStayTrial(t *testing.T) {
 func stayTrial(t *testing.T, first, another string, more ...string) {
 	phone, folder := madeup.New(t), t.TempDir()
 	phone.Say("times", "100ms") // a second of Android, and standin_test.go has the same for this program
+	if slices.Contains(more, "SHORT=early") {
+		phone.Say("slow install", "1s")
+	}
 	try, out := filepath.Join(folder, "stay"), t.TempDir()
 	if said, err := exec.Command("go", "build", "-race", "-o", try, "./try/stay").CombinedOutput(); err != nil {
 		t.Fatalf("%v: %s", err, said)
