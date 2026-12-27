@@ -89,7 +89,7 @@ function List({ macs, pauses }: { macs: HomeMac[]; pauses: Pauses }) {
             </Button>
           ) : null}
           <ButtonLink look="line" href={NEW}>
-            Connect another Mac
+            Connect another computer
           </ButtonLink>
         </div>
       </Head>

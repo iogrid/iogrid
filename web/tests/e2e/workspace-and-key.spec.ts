@@ -17,11 +17,20 @@ import { test, expect } from "@playwright/test";
  *   - 404 routes return 404 (sanity).
  */
 test.describe("Public marketing routes", () => {
-  test("the public page: a phone, a Mac that earns, and the way to each", async ({ page }) => {
+  test("the public page: the network of people's computers, and the way to both sides", async ({ page }) => {
     await page.goto("/", { waitUntil: "domcontentloaded" });
+    await expect(page.getByRole("heading", { name: "Share your computer.", level: 1 })).toBeVisible();
+    await expect(page.getByRole("link", { name: "Share my computer" }).first()).toHaveAttribute("href", "/macs/new");
+    for (const href of ["/use", "/soon/box", "/soon/gpu", "/soon/vpn", "/use/phones", "/today", "/prices", "/help"]) {
+      await expect(page.locator(`a[href="${href}"]`).first()).toBeVisible();
+    }
+  });
+
+  test("the page of the phones: a phone, a Mac that earns, and the way to each", async ({ page }) => {
+    await page.goto("/use/phones", { waitUntil: "domcontentloaded" });
     await expect(page.getByRole("heading", { name: "A phone in your browser.", level: 1 })).toBeVisible();
     await expect(page.getByRole("heading", { name: "Your Mac earns while it rests.", level: 2 })).toBeVisible();
-    for (const href of ["/prices", "/today", "/help", "/soon/vpn"]) {
+    for (const href of ["/prices", "/today", "/help"]) {
       await expect(page.locator(`a[href="${href}"]`).first()).toBeVisible();
     }
     // Open to everybody here: the phones are behind the door, and what a Mac would bring everybody may read.

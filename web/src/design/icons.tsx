@@ -69,6 +69,43 @@ export const RestartSign = sign(<path d="M19.4 12.6A7.4 7.4 0 1 1 17 6.6l2.6 2.2
 
 export const MoreSign = sign([5.6, 12, 18.4].map((x) => dot(x, 12, 1.75)));
 
+/** The five services (src/content/services.ts), under their keys. */
+export const SERVICE_SIGNS = {
+  computers: sign(
+    <>
+      <rect x="2.6" y="3.6" width="18.8" height="13.2" rx="2.6" />
+      <path d="M8.4 20.6h7.2" />
+      <path d="M10.2 7.4l5 2.3-2.2.8-.8 2.2z" fill="currentColor" strokeWidth="1.4" />
+    </>,
+  ),
+  models: sign(
+    <>
+      <rect x="5.8" y="5.8" width="12.4" height="12.4" rx="2.6" />
+      <circle cx="12" cy="12" r="2.4" />
+      <path d="M9.3 2.6v3.2M14.7 2.6v3.2M9.3 18.2v3.2M14.7 18.2v3.2M2.6 9.3h3.2M2.6 14.7h3.2M18.2 9.3h3.2M18.2 14.7h3.2" />
+    </>,
+  ),
+  vpn: sign(
+    <>
+      <path d="M3 11.4L12 3.6l9 7.8" />
+      <path d="M5.6 9.8v10.6h12.8V9.8" />
+      <circle cx="12" cy="14.4" r="2.5" />
+    </>,
+  ),
+  phones: sign(
+    <>
+      <rect x="6.4" y="2.4" width="11.2" height="19.2" rx="3" />
+      <path d="M10.6 18.2h2.8" />
+    </>,
+  ),
+  builds: sign(
+    <>
+      <path d="M14.2 9.8L5.3 18.7a1.9 1.9 0 0 0 2.7 2.7l8.9-8.9" />
+      <path d="M11.3 6.9l3.5-3.5 6.2 6.2-3.5 3.5c-.6.6-1.5.6-2.1 0l-4.1-4.1c-.6-.6-.6-1.5 0-2.1z" />
+    </>,
+  ),
+};
+
 /** Two fingers that go apart. */
 export const FingersSign = sign(
   <>

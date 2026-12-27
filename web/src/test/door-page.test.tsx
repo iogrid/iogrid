@@ -99,7 +99,7 @@ describe("the page that was wanted", () => {
     expect(door(undefined, "Verification")).toBe("/in?error=Verification");
     expect(door()).toBe("/in");
     expect(after("/phones")).toBe("Then you are at your phones.");
-    expect(after("/macs/new/get?system=mac")).toBe("Then you get ioGrid for your Mac.");
+    expect(after("/macs/new/get?system=mac")).toBe("Then you get ioGrid for your computer.");
     expect(after("/connect")).toBe("Then we connect this Mac.");
     expect(after("/home")).toBe("");
   });

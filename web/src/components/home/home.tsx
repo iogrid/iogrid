@@ -7,6 +7,7 @@ import type { Route } from "next";
 import { WorkspaceNotice } from "@/components/dashboard/workspace-notice";
 import { useInSight, useMe } from "@/components/layout/frame";
 import { title } from "@/components/balance/lines";
+import { MyServices } from "./services";
 import {
   atMost, Button, ButtonLink, Flow, Foot, Ledger, Name, News, Phone, PhoneCard, PLACES, Plate, Rate, Section, Shelf, Stage, TopLine, useSay,
   type LedgerLine, type StageSide,
@@ -85,6 +86,7 @@ function Mine({ workspace }: { workspace: string }) {
         />
       </Stage>
       {none ? <Together /> : null}
+      <MyServices />
       <Last read={read} href={link(PLACES.balance)} />
       <Foot />
     </main>

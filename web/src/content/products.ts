@@ -53,7 +53,7 @@ const ownerOf = (grid: number) => `${Number(((grid * OWNER_PERCENT) / 100).toFix
 export const PRODUCTS = {
   phones: {
     name: "Phones in the browser",
-    page: "/",
+    page: "/use/phones",
     summary:
       "Your Android app, or your iPhone app made for the simulator, on a phone that you use in your browser. The phone stays until you delete it.",
     state: "by invitation",
@@ -76,17 +76,17 @@ export const PRODUCTS = {
     follow: "blob/main/docs/ledger/TRACKER.md#being-built",
   },
   containers: {
-    name: "Containers",
+    name: "Computers",
     page: "/soon/box",
-    summary: "Planned: your containers run on idle home PCs and Macs.",
-    state: "planned",
+    summary: "Not open yet: your own program, packed as a container, runs on other people's computers: Windows, Linux and Mac.",
+    state: "not open yet",
     follow: "issues/864",
   },
   gpu: {
-    name: "GPU jobs",
+    name: "AI models",
     page: "/soon/gpu",
-    summary: "Planned: your jobs run on idle graphics cards.",
-    state: "planned",
+    summary: "Not open yet: answers and speech to text from models that run on other people's graphics cards.",
+    state: "not open yet",
     follow: "issues/864",
   },
 } as const satisfies Record<string, Product>;
@@ -131,6 +131,31 @@ export const MY_PHONES = "/phones";
  * and without a day. identity-svc knows the same words for "Tell me when".
  */
 export const SOON = {
+  box: {
+    name: "Computers",
+    what: "Your own program runs on somebody’s computer: Windows, Linux or Mac.",
+    closed: "Computers are not open yet.",
+    opens: "computers open",
+    more: [
+      ["You bring your program", "Packed as an image, as any server takes it. It runs for an hour, or stays day and night."],
+      ["You choose how safe it is", "On one computer, or in several homes, so that it goes on when one goes off. In one country, if you like."],
+      ["With a graphics card, if it needs one", "You say how much memory the card must have, and ioGrid finds the computer."],
+      ["From the same balance", "One balance pays for all of ioGrid."],
+      ["No date yet", "Whoever has an account sees there how it will be, and what it will cost."],
+    ],
+  },
+  gpu: {
+    name: "AI models",
+    what: "It answers questions and turns speech into text, on people’s own computers.",
+    closed: "AI models are not open yet.",
+    opens: "AI models open",
+    more: [
+      ["Answers", "For a chat, or for your own app."],
+      ["Speech", "A talk becomes text, and a text is read aloud."],
+      ["From the same balance", "One balance pays for all of ioGrid."],
+      ["No price and no date yet", "We say both when we know them."],
+    ],
+  },
   vpn: {
     name: "VPN",
     what: "Websites see a home somewhere else, not you.",
@@ -138,26 +163,6 @@ export const SOON = {
     opens: "the VPN opens",
     more: [
       ["Through a home, not a data centre", "Your phone or computer leaves the internet somewhere else."],
-      ["From the same balance", "One balance pays for all of ioGrid."],
-      ["No price and no date yet", "We say both when we know them."],
-    ],
-  },
-  box: {
-    name: "Containers",
-    what: "Your own server programs, day and night, on other people’s Macs.",
-    closed: "Containers are not open yet.",
-    opens: "containers open",
-    more: [
-      ["From the same balance", "One balance pays for all of ioGrid."],
-      ["No price and no date yet", "We say both when we know them."],
-    ],
-  },
-  gpu: {
-    name: "Graphics power",
-    what: "The graphics chip of a Mac, for heavy work.",
-    closed: "Graphics power is not open yet.",
-    opens: "graphics power opens",
-    more: [
       ["From the same balance", "One balance pays for all of ioGrid."],
       ["No price and no date yet", "We say both when we know them."],
     ],

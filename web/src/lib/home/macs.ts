@@ -88,6 +88,7 @@ function tooSmall(m: HomeMac): string {
   const why = m.lacks ? `${needs(m, m.lacks)} ` : "";
   // One that shares its connection already does not wait for that.
   if (m.about.does.connection) return `${why}Others can use its internet, and that brings nothing yet.`;
+  if (!m.mac) return `${why}Its turn comes with the programs of other people. That is not open yet.`;
   return `${why}Its turn comes with the VPN, by sharing a little of your internet. That is not open yet.`;
 }
 

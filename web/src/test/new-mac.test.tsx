@@ -4,7 +4,7 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import "@testing-library/jest-dom/vitest";
 
 import { Get } from "@/components/macs/get";
-import { GoOnAtTheMac, SmallMac, WhatItBrings, WhichMac } from "@/components/macs/new";
+import { GoOnAtTheMac, SmallMac, WhatItBrings, Pc, WhichMac } from "@/components/macs/new";
 import { GRACE_MS } from "@/lib/use-machine-watch";
 
 const TOKENS = "/api/v1/provide/pairing-tokens";
@@ -456,13 +456,23 @@ describe("the page with the line", () => {
 describe("before there is a line", () => {
   const visitor = { signedIn: false, closed: true, switches: true };
 
-  it("one question: which Mac it is", () => {
+  it("one question: which computer it is", () => {
     render(<WhichMac switches />);
-    expect(screen.getByRole("link", { name: /16 GB of memory or more\s*Can earn today/ })).toHaveAttribute("href", "/macs/new/gets");
-    expect(screen.getByRole("link", { name: /^8 GB of memory\s*Can earn today, with Android phones/ })).toHaveAttribute("href", "/macs/new/small");
-    // Linux and Windows are connected as today.
-    expect(screen.getByRole("link", { name: "Windows" })).toHaveAttribute("href", "/macs/new/get?system=win");
-    expect(screen.getByRole("link", { name: "Linux" })).toHaveAttribute("href", "/macs/new/get?system=linux");
+    expect(screen.getByRole("link", { name: /^A Mac with 16 GB of memory or more\s*Can earn today/ })).toHaveAttribute("href", "/macs/new/gets");
+    expect(screen.getByRole("link", { name: /^A Mac with 8 GB of memory\s*Can earn today, with Android phones/ })).toHaveAttribute("href", "/macs/new/small");
+    expect(screen.getByRole("link", { name: /^A Windows PC\s*Welcome today, earns later/ })).toHaveAttribute("href", "/macs/new/pc?on=windows");
+    expect(screen.getByRole("link", { name: /^A Linux computer\s*Welcome today, earns later/ })).toHaveAttribute("href", "/macs/new/pc?on=linux");
+  });
+
+  it("a Windows PC and a Linux computer are connected as today, and nobody says that they earn", () => {
+    const { rerender } = render(<Pc {...visitor} on="windows" />);
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Welcome, Windows PC.");
+    expect(screen.getByRole("link", { name: "Ask for an invitation" })).toHaveAttribute("href", "/ask?for=mac");
+    expect(screen.getByRole("link", { name: "I have one" })).toHaveAttribute("href", "/macs/new/get?system=win");
+    expect(screen.getByRole("main")).toHaveTextContent("Nothing runs on it yet, so it earns nothing today.");
+    expect(screen.getByRole("main")).toHaveTextContent("Whether you may share your line depends on your country and your contract. You decide.");
+    rerender(<Pc {...visitor} closed={false} on="linux" />);
+    expect(screen.getByRole("link", { name: "Connect my Linux computer" })).toHaveAttribute("href", "/macs/new/get?system=linux");
   });
 
   it("counts what it would bring with the price list, and says that it is no promise", () => {
