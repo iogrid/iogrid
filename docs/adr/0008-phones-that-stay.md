@@ -304,7 +304,7 @@ All about one phone stands at `/phones/<id>`: its apps, what it keeps and what t
 | **Rename, delete, bring back** | delete asks once and names the 7 days |
 | **Let somebody in** | *into this phone*, with my apps and sign-ins, with an end or without; or *a fresh phone for each visitor*, today's link of ADR 0006, which never holds any data of mine |
 | **Its apps** | the page of the phone has all of them. "Bring an app": a file from his device or one that is here; a newer version of one that he has takes its place, and its data stays. "Take it off" asks once, and its data goes with it |
-| **In the phone** | its home screen first, and no app by itself. "All its apps", and "Back" on an Android phone, stand in the menu, or beside the phone on a wide page |
+| **In the phone** | its home screen first, and no app by itself. "Home", and "Back" on an Android phone, are signs above the phone or beside it on a computer, and in the menu on a mobile |
 | **Without GRID** | one button pays with Ping, and then the phone opens by itself. The browser keeps the number of the order, and our service says whether it is paid |
 
 **The phone shows the time of whoever has it open** (27 December), also a demo behind a link: his browser says its time zone behind the key, `demo-gateway` keeps

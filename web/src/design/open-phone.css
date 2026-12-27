@@ -1,0 +1,619 @@
+/*
+ * An open phone: its body on a computer and a tablet, the bar above it, and the signs for all that one can do with
+ * it. The page of its owner and the one behind a link share all of this, so nothing here stands below `.io`: each name
+ * begins with `op-`. The measures of body and bar are in src/lib/demo/body.ts, which counts with them, too.
+ */
+
+/* ---------- The room below the bar. Its size is the measure of the phone. ---------- */
+.op-below > .hold {
+  position: absolute;
+  inset: calc(var(--op-bar) + 0.25rem + env(safe-area-inset-top)) 1rem calc(1rem + env(safe-area-inset-bottom));
+  container-type: size;
+}
+
+/* ---------- The body ---------- */
+.op-body {
+  /* The shorter side of the picture. `--shape` is what the picture has, width by height (edges.ts). */
+  --long: calc(1 / var(--shape, 0.46));
+  --s: min(100cqw / (1 + 2 * var(--side)), 100cqh / (var(--long) + var(--top) + var(--bottom)));
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  width: calc(var(--s) * (1 + 2 * var(--side)));
+  height: calc(var(--s) * (var(--long) + var(--top) + var(--bottom)));
+  border-radius: calc(var(--s) * (var(--corner) + var(--side)));
+  box-shadow: 0 1px 2px rgba(2, 10, 13, 0.5), 0 6px 14px rgba(2, 10, 13, 0.34), 0 14px 34px rgba(2, 10, 13, 0.3);
+}
+[data-wide] .op-body {
+  --long: var(--shape, 0.46);
+  --s: min(100cqh / (1 + 2 * var(--side)), 100cqw / (var(--long) + var(--top) + var(--bottom)));
+  width: calc(var(--s) * (var(--long) + var(--top) + var(--bottom)));
+  height: calc(var(--s) * (1 + 2 * var(--side)));
+}
+
+/* The picture. Its corners are round for a finger, too: beside them is the body. */
+.op-glass {
+  position: absolute;
+  left: calc(var(--s) * var(--side));
+  top: calc(var(--s) * var(--top));
+  width: var(--s);
+  height: calc(var(--s) * var(--long));
+  border-radius: calc(var(--s) * var(--corner));
+  background: #050607;
+}
+[data-wide] .op-glass {
+  left: calc(var(--s) * var(--bottom)); /* an iPhone is turned to the right: its upper end is there */
+  top: calc(var(--s) * var(--side));
+  width: calc(var(--s) * var(--long));
+  height: var(--s);
+}
+[data-wide][data-held="android"] .op-glass {
+  left: calc(var(--s) * var(--top)); /* and an Android phone to the left */
+}
+.op-glass > :is(canvas, video) {
+  border-radius: inherit;
+}
+/* Whoever goes there with the Tab key sees it around the phone: on the picture an app could hide it. */
+.op-body:has([data-tabbed]:focus-visible) {
+  outline: 3px solid #fff;
+  outline-offset: 3px;
+}
+
+/* The metal, drawn upright and turned as a whole. */
+.op-shell {
+  --band: 0.011;
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: calc(var(--s) * (1 + 2 * var(--side)));
+  height: calc(var(--s) * (var(--long) + var(--top) + var(--bottom)));
+  translate: -50% -50%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #8b9399 0, #565d62 1.2%, #33393d 3%, #2a2f33 50%, #33393d 97%, #565d62 98.8%, #8b9399 100%);
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.16);
+}
+.op-shell.android {
+  background: linear-gradient(90deg, #aab4b6 0, #78858a 1.2%, #4d5a5f 3%, #435056 50%, #4d5a5f 97%, #78858a 98.8%, #aab4b6 100%);
+}
+[data-wide] .op-shell.ios {
+  rotate: 90deg;
+}
+[data-wide] .op-shell.android {
+  rotate: -90deg;
+}
+/* What is black around the picture. */
+.op-shell::before {
+  content: "";
+  position: absolute;
+  inset: calc(var(--s) * var(--band));
+  border-radius: calc(var(--s) * (var(--corner) + var(--side) - var(--band)));
+  background: #050607;
+  box-shadow: 0 0 0 max(0.5px, var(--s) * 0.0015) #000;
+}
+/* The buttons at its sides. */
+.op-shell > i {
+  position: absolute;
+  right: 100%;
+  width: calc(var(--s) * 0.0105);
+  height: calc(var(--s) * var(--h));
+  top: calc(var(--s) * var(--y));
+  border-radius: calc(var(--s) * 0.007) 0 0 calc(var(--s) * 0.007);
+  background: linear-gradient(90deg, #7d858a, #3b4246);
+}
+.op-shell.ios > i:nth-of-type(1) {
+  --y: 0.42;
+  --h: 0.085;
+}
+.op-shell.ios > i:nth-of-type(2) {
+  --y: 0.6;
+  --h: 0.16;
+}
+.op-shell.ios > i:nth-of-type(3) {
+  --y: 0.8;
+  --h: 0.16;
+}
+.op-shell.ios > i:nth-of-type(4),
+.op-shell.android > i {
+  right: auto;
+  left: 100%;
+  border-radius: 0 calc(var(--s) * 0.007) calc(var(--s) * 0.007) 0;
+  background: linear-gradient(270deg, #7d858a, #3b4246);
+}
+.op-shell.ios > i:nth-of-type(4) {
+  --y: 0.66;
+  --h: 0.26;
+}
+.op-shell.android > i {
+  background: linear-gradient(270deg, #9aa5a8, #536066);
+}
+.op-shell.android > i:nth-of-type(1) {
+  --y: 0.46;
+  --h: 0.12;
+}
+.op-shell.android > i:nth-of-type(2) {
+  --y: 0.68;
+  --h: 0.26;
+}
+.op-shell.android > i:nth-of-type(3) {
+  display: none;
+}
+/* The camera of an Android phone, in the middle above its picture, and the slot to listen at. */
+.op-shell > b {
+  position: absolute;
+  left: 50%;
+  top: calc(var(--s) * 0.05);
+  width: calc(var(--s) * 0.03);
+  aspect-ratio: 1;
+  translate: -50% -50%;
+  border-radius: 50%;
+  background: radial-gradient(circle at 38% 36%, #6d8fa6 0, #24394a 22%, #0c1319 58%, #0a0d10 100%);
+  box-shadow: 0 0 0 max(1px, var(--s) * 0.0045) #23292d;
+}
+.op-shell > b::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: calc(var(--s) * -0.029);
+  width: calc(var(--s) * 0.13);
+  height: calc(var(--s) * 0.0085);
+  translate: -50% 0;
+  border-radius: 1rem;
+  background: #1b2024;
+}
+
+/* ---------- One thing that one can do: a sign and its word ---------- */
+.op-tiles {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.875rem 0.25rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.op-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.375rem;
+  width: 100%;
+  min-height: 2.75rem;
+  padding: 0;
+  border: 0;
+  border-radius: 1rem;
+  background: none;
+  color: inherit;
+  font: 500 0.8125rem/1.15 var(--fs);
+  text-align: center;
+  text-decoration: none;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+@media (min-width: 22.5rem) {
+  .op-word {
+    white-space: nowrap;
+  }
+}
+.op-sign {
+  --bg: color-mix(in srgb, var(--ink) 8%, var(--card));
+  display: grid;
+  place-items: center;
+  width: 3.5rem;
+  height: 3.5rem;
+  border-radius: 1.125rem;
+  background: var(--bg);
+  transition: background 0.15s, scale 0.15s var(--move);
+}
+.op-sign svg {
+  width: 1.625rem;
+  height: 1.625rem;
+}
+.op-tile:hover:not(:disabled) .op-sign {
+  background: color-mix(in srgb, var(--ink) 14%, var(--card));
+}
+.op-tile:active:not(:disabled) .op-sign {
+  scale: 0.94;
+}
+.op-tile[aria-pressed="true"] .op-sign {
+  background: var(--ink);
+  color: var(--card);
+}
+.op-tile:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.op-tile:focus-visible {
+  outline: 0;
+}
+.op-tile:focus-visible .op-sign {
+  outline: 3px solid var(--focus, var(--o));
+  outline-offset: 2px;
+}
+
+/* ---------- The one large button ---------- */
+.op-stop {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4375rem;
+  flex: none;
+  min-height: 2.75rem;
+  padding: 0 1.125rem 0 0.9375rem;
+  border: 0;
+  border-radius: 1.625rem;
+  background: var(--ink);
+  color: var(--paper);
+  font: 600 1rem/1 var(--fd);
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: scale 0.18s var(--move);
+}
+.op-stop svg {
+  width: 1.0625rem;
+  height: 1.0625rem;
+}
+.op-stop.large {
+  min-height: 3.25rem;
+  padding: 0 1.75rem 0 1.5rem;
+  font-size: 1.0625rem;
+}
+.op-stop:active {
+  scale: 0.97;
+}
+.op-stop:focus-visible {
+  outline: 3px solid var(--focus, var(--o));
+  outline-offset: 3px;
+}
+:is(.op-bar, .ctl, .thin) .op-stop {
+  background: #fff;
+  color: #0b3b47;
+}
+/* Beside the signs it is a little lower, and takes a finger as high as they do. */
+:is(.op-bar, .thin) .op-stop {
+  padding: 0 0.875rem 0 0.75rem;
+  border: 0.25rem solid transparent;
+  background-clip: padding-box;
+  font-size: 0.9375rem;
+}
+:is(.op-bar, .thin) .op-stop svg {
+  width: 0.9375rem;
+  height: 0.9375rem;
+}
+
+/* ---------- The bar above the phone ---------- */
+.op-bar {
+  --focus: #fff;
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  height: calc(var(--op-bar) + env(safe-area-inset-top));
+  padding: env(safe-area-inset-top) 0.5rem 0 1rem;
+  color: #fff;
+  outline: none;
+  user-select: none;
+}
+.op-name {
+  flex: 1;
+  min-width: 0;
+  padding-right: 0.5rem;
+}
+.op-name :is(h1, small) {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.op-name h1 {
+  margin: 0;
+  font: 600 1rem/1.2 var(--fd);
+  letter-spacing: -0.01em;
+}
+.op-name small {
+  margin-top: 0.0625rem;
+  font: 400 0.8125rem/1.2 var(--fs);
+  color: #c6e4ea;
+}
+.op-bar .op-tiles {
+  display: flex;
+  flex: none;
+  gap: 0;
+  margin-right: 0.5rem;
+}
+/* Narrow, as above an upright phone: the usual things have the second row. */
+.op-bar.two {
+  flex-wrap: wrap;
+  align-content: flex-start;
+  row-gap: 0.125rem;
+  padding-top: calc(0.375rem + env(safe-area-inset-top));
+}
+.op-bar.two .op-tiles {
+  order: 1;
+  flex: 0 0 calc(100% + 0.5rem);
+  justify-content: space-between;
+  margin: 0 0 0 -0.5rem;
+}
+/* As in the bar of a program: smaller, and without a ground of its own until the mouse is there. */
+:is(.op-bar, .thin) .op-tile {
+  justify-content: center;
+  gap: 0.125rem;
+  min-width: 2.75rem;
+  height: 3rem;
+  padding: 0 0.25rem;
+  border-radius: 0.75rem;
+  font-size: 0.75rem;
+  line-height: 1.1;
+  white-space: nowrap;
+}
+.op-bar.two .op-tile {
+  padding: 0 0.125rem;
+}
+:is(.op-bar, .thin) .op-sign {
+  width: auto;
+  height: auto;
+  background: none;
+}
+:is(.op-bar, .thin) .op-sign svg {
+  width: 1.4375rem;
+  height: 1.4375rem;
+}
+:is(.op-bar, .thin) .op-tile:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.13);
+}
+:is(.op-bar, .thin) .op-tile:hover:not(:disabled) .op-sign {
+  background: none;
+}
+:is(.op-bar, .thin) .op-tile[aria-pressed="true"] {
+  background: #fff;
+  color: #0b3b47;
+}
+:is(.op-bar, .thin) .op-tile[aria-pressed="true"] .op-sign {
+  background: none;
+  color: inherit;
+}
+:is(.op-bar, .thin) .op-tile:focus-visible {
+  outline: 3px solid #fff;
+  outline-offset: -3px;
+}
+:is(.op-bar, .thin) .op-tile:focus-visible .op-sign {
+  outline: 0;
+}
+.thin .op-tiles {
+  display: flex;
+  flex: none;
+}
+
+/* Beside the phone, on its dark ground. */
+.ctl .op-tiles {
+  grid-template-columns: repeat(auto-fill, 4.5rem);
+  gap: 1rem 0;
+  width: 100%;
+  margin: 0.5rem 0 0 -0.5rem; /* so the first sign stands exactly below the button that pauses */
+}
+.ctl .op-sign {
+  background: rgba(255, 255, 255, 0.12);
+}
+.ctl .op-tile:hover:not(:disabled) .op-sign {
+  background: rgba(255, 255, 255, 0.22);
+}
+.ctl .op-tile[aria-pressed="true"] .op-sign {
+  background: #fff;
+  color: #0b3b47;
+}
+
+/* ---------- The menu: a panel below its button ---------- */
+.op-menu {
+  position: fixed;
+  inset: calc(var(--op-bar) - 0.125rem) 0.625rem auto auto;
+  margin: 0;
+  width: min(23rem, 100vw - 1.25rem);
+  max-height: calc(100dvh - var(--op-bar) - 0.625rem);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 1rem 1.125rem 1.125rem;
+  border: 0;
+  border-radius: 1.625rem;
+  background: var(--card);
+  color: var(--ink);
+  font: 400 1rem/1.4 var(--fs);
+  box-shadow: 0 0 0 1px var(--edge-thin), 0 18px 50px rgba(3, 16, 20, 0.45);
+}
+.op-menu::backdrop {
+  background: rgba(3, 16, 20, 0.38);
+}
+/* Beside the phone. */
+.op-menu.side {
+  inset: 0 clamp(1rem, 3vw, 3rem) 0 auto;
+  height: fit-content;
+  max-height: calc(100dvh - 2rem);
+  margin: auto 0;
+}
+/* On a mobile: from below, as wide as the screen. */
+.op-menu.low {
+  inset: auto 0 0;
+  margin: 0 auto;
+  width: 100%;
+  max-width: 30rem;
+  max-height: 90dvh;
+  padding: 1.125rem 1.125rem calc(0.625rem + env(safe-area-inset-bottom));
+  border-radius: 1.75rem 1.75rem 0 0;
+}
+.op-menu.low::backdrop {
+  background: rgba(3, 16, 20, 0.5);
+}
+/* A mobile that lies on its side is low: all signs in one row. */
+@media (max-height: 30rem) and (min-width: 36rem) {
+  .op-menu.low {
+    max-width: 40rem;
+  }
+  .op-menu.low .op-tiles {
+    grid-template-columns: repeat(8, minmax(0, 1fr));
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .op-menu[open] {
+    animation: op-down 0.18s var(--move);
+  }
+  .op-menu.low[open] {
+    animation: op-up 0.24s var(--move);
+  }
+}
+@keyframes op-down {
+  from {
+    opacity: 0;
+    transform: translateY(-0.5rem);
+  }
+}
+@keyframes op-up {
+  from {
+    opacity: 0;
+    transform: translateY(2.5rem);
+  }
+}
+.op-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin: -0.375rem -0.375rem 0 0.25rem;
+}
+.op-head h2 {
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: 700 1.375rem/1.2 var(--fd);
+  letter-spacing: -0.015em;
+}
+.op-close {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 2.75rem;
+  height: 2.75rem;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+}
+.op-close:hover {
+  background: color-mix(in srgb, var(--ink) 8%, var(--card));
+}
+.op-close svg {
+  width: 1.375rem;
+  height: 1.375rem;
+}
+.op-close:focus-visible,
+.op-know summary:focus-visible,
+.op-money a:focus-visible {
+  outline: 3px solid var(--focus, var(--o));
+  outline-offset: -2px;
+  border-radius: 0.75rem;
+}
+.op-money {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin: -0.25rem 0.25rem 0;
+}
+.op-money p {
+  min-width: 0;
+  margin: 0;
+}
+.op-money b {
+  font-weight: 600;
+}
+.op-money span {
+  color: var(--soft);
+}
+.op-money b + span {
+  margin-left: 0.5rem;
+}
+.op-money a {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  min-height: 2.75rem;
+  color: inherit;
+  font: 600 1rem/1 var(--fd);
+  text-decoration: underline;
+  text-underline-offset: 0.25em;
+}
+.op-menu > .op-tiles {
+  margin-top: 0.875rem;
+}
+.op-seldom {
+  margin-top: 0.875rem;
+  padding-top: 0.875rem;
+  border-top: 1px solid var(--line);
+}
+.op-seldom[hidden] {
+  display: none;
+}
+.op-menu > .op-stop {
+  width: 100%;
+  margin-top: 1.25rem;
+}
+details.op-know {
+  margin-top: 0.25rem;
+  border: 0;
+  font-size: 0.9375rem;
+  color: var(--soft);
+}
+.op-menu:not(.low) .op-know {
+  margin-top: 0.625rem;
+}
+.op-know summary {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.375rem;
+  min-height: 2.75rem;
+  padding: 0;
+  color: inherit;
+  font: 500 0.9375rem/1.2 var(--fs);
+  text-decoration: none;
+  list-style: none;
+  cursor: pointer;
+}
+.op-know summary::-webkit-details-marker {
+  display: none;
+}
+.op-know summary::after,
+details.op-know[open] summary::after {
+  content: "";
+  width: 0.4375rem;
+  height: 0.4375rem;
+  margin: 0 0 0.25rem;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+  transform: rotate(45deg);
+}
+details.op-know[open] summary::after {
+  margin: 0.25rem 0 0;
+  transform: rotate(-135deg);
+}
+.op-know div {
+  display: grid;
+  gap: 0.625rem;
+  padding: 0.25rem 0.25rem 0.75rem;
+}
+.op-know p {
+  margin: 0;
+}
+
+@media (forced-colors: active) {
+  .op-body,
+  .op-sign,
+  .op-stop,
+  .op-menu {
+    border: 1px solid;
+  }
+}
