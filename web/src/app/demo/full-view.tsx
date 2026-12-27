@@ -5,29 +5,33 @@ import { Smartphone, X } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { FocusedHeading } from "@/components/visitor-message";
+import { EndSign } from "@/design/icons";
 import { isPhone } from "@/lib/demo/calls";
-import { fromHomeScreen, goFull, mayBeFull } from "@/lib/demo/full-screen";
+import { fromHomeScreen } from "@/lib/demo/full-screen";
+import { isOwnWindow } from "@/lib/demo/own-window";
+import { useVoice } from "@/lib/demo/voice";
 import { THE_APP } from "@/lib/demo/words";
 import { cn } from "@/lib/utils";
 
+import { HeldIn } from "./body";
+import { Bar, barHigh, controlsOf, Menu, Stop, useBar } from "./controls";
 import { Dot } from "./dot";
 import { AppLink } from "./link";
-import { Menu } from "./menu";
-import { End, EndIt, EndsSoon, Notice, TypeField, Waiting, Warning, type WaitingProps } from "./parts";
+import { End, EndIt, EndsSoon, Notice, NOTICE, Stays, TypeField, Waiting, Warning, type WaitingProps } from "./parts";
 import { useView, type ViewProps } from "./use-view";
 
 /**
  * The whole screen, and nothing of a website (globals.css, visitor-page.tsx). Without `of` it only
  * lies on top of the website, for a browser that may still turn out to show that.
  */
-export function Stage({ of, children }: { of?: "app" | "wait"; children: React.ReactNode }) {
+export function Stage({ of, held, children }: { of?: "app" | "wait"; held?: boolean; children: React.ReactNode }) {
   return (
     // Clipped, not hidden: a browser scrolls a "hidden" box to a field that gets the focus.
     <div
       data-full={of}
       className={cn(
         "fixed inset-x-0 top-0 z-50 h-dvh overflow-clip [container-type:size] [-webkit-tap-highlight-color:transparent]",
-        of === "app" ? "select-none bg-black [-webkit-touch-callout:none]" : "bg-background",
+        of === "app" ? cn("select-none [-webkit-touch-callout:none]", held ? "bg-night" : "bg-black") : "bg-background",
       )}
     >
       {children}
@@ -75,15 +79,25 @@ export function FullWait({ app, title, onStop, ...waiting }: WaitingProps & { ap
   );
 }
 
-/** The app on the whole screen of a phone, as if it ran there, or in all of its own window on a computer. */
+/** The app on the whole screen of a phone, as if it ran there. On a computer it is in the body of one, with a bar above it. */
 export function FullView(props: ViewProps) {
-  const { app, title, state, route, picture, notThere, stopped, locked, away, lost, cut, warning, two, keys, tell, toApp, onEnd: ask } = props;
-  const { menu, link, typing, setTyping, spot, setSpot, full, android, whole, pages, buttons, push, shape, asked, turn, move, type, paste, chosen } = useView(props);
+  const { app, title, state, route, picture, notThere, stopped, locked, away, lost, cut, warning, keys, tell, toApp, onEnd: ask } = props;
+  const view = useView(props);
+  const { menu, link, held, typing, setTyping, spot, setSpot, android, whole, pages, shape, stays, asked, type, chosen } = view;
+  const { untilWhen } = useVoice();
+  const { first, seldom } = controlsOf(props, view, { dot: !held });
+  const { n, two, high } = useBar(first.map((c) => c.name));
+  const until = untilWhen(state, isOwnWindow() ? "window" : "page");
+  const more = () => menu.current!.showModal();
 
   return (
-    <Stage of={picture ? "app" : "wait"}>
+    <Stage of={picture ? "app" : "wait"} held={!!held}>
       {/* It has its place before it is seen: the colour beside the picture comes from the first one, and a still app sends no second. */}
-      <div className={cn("absolute inset-0", !picture && "invisible")}>{props.children}</div>
+      <div className={cn("absolute inset-0", held && "op-below", !picture && "invisible")} style={held && barHigh(high)}>
+        <div className={held ? "hold" : "contents"}>
+          <HeldIn value={held}>{props.children}</HeldIn>
+        </div>
+      </div>
       {!picture && (
         <FullWait app={app} title={title} state={state} progress={props.progress} happens={props.happens} held={props.held} late={props.late} away={away} onStop={ask} />
       )}
@@ -95,10 +109,19 @@ export function FullView(props: ViewProps) {
             {keys &&
               "You are tapping with keys. The arrow keys move the point. Enter taps, and holds for as long as you keep it pressed. Shift and an arrow key swipe. All other keys type into the app."}
           </p>
-          <Dot shape={shape} spot={spot} onSpot={setSpot} onOpen={() => menu.current!.showModal()} />
+          {held ? (
+            <Bar name={app} first={first.slice(0, n)} two={two} high={high} onMore={more}>
+              <Stop sign={EndSign} says={until} brief onClick={ask} />
+            </Bar>
+          ) : (
+            <Dot shape={shape} spot={spot} onSpot={setSpot} onOpen={more} />
+          )}
         </>
       )}
-      <div className="pointer-events-none absolute inset-x-0 top-0 mx-auto max-w-md select-text px-3 pt-[env(safe-area-inset-top)] text-foreground [&>*]:pointer-events-auto [&>*]:shadow-lg">
+      <div
+        className="pointer-events-none absolute inset-x-0 top-0 mx-auto max-w-md select-text px-3 pt-[env(safe-area-inset-top)] text-foreground [&>*]:pointer-events-auto [&>*]:shadow-lg"
+        style={held && picture ? { top: `${high}rem` } : undefined}
+      >
         {typing && picture && (
           <div className="mt-3 flex items-start gap-2 rounded-lg border border-border bg-background p-3">
             <div className="min-w-0 flex-1">
@@ -137,32 +160,31 @@ export function FullView(props: ViewProps) {
         <AppLink ref={link} whole={whole} pages={pages} android={android} locked={locked} linked={props.linked} tell={tell} toApp={toApp} />
         {asked !== undefined && <Warning key={asked} seconds={warning!.seconds} at={asked} onStay={chosen(() => tell({ t: "stay" }))} />}
         {picture && <EndsSoon warned={asked === undefined ? warning : undefined} toApp={toApp} />}
+        {picture && <Stays now={stays && !lost && !notThere} className={NOTICE} />}
       </div>
       <Menu
         ref={menu}
-        app={app}
+        title={held ? "More" : app}
+        first={held ? first.slice(n) : first}
+        seldom={seldom}
+        at={held ? high : "below"}
         state={state}
         route={route}
         android={android}
-        locked={locked}
-        two={two}
-        keys={keys}
-        onFull={isPhone() && mayBeFull() && !full ? chosen(() => void goFull()) : undefined}
-        buttons={buttons}
-        onButton={(name) => chosen(() => push(name))()}
-        onTurn={chosen(turn)}
-        onType={() => type("type")}
-        onPaste={() => void paste()}
-        // An app that ends shows the home screen, and is opened again there.
-        onRestart={whole ? undefined : chosen(props.onRestart)}
         whole={whole}
-        pages={pages}
-        onLink={() => link.current!.showModal()}
-        onMove={chosen(move)}
-        onTwo={chosen(() => props.onTwo(!two))}
-        onKeys={chosen(() => props.onKeys(!keys))}
-        onEnd={ask}
-      />
+      >
+        {held ? null : (
+          <Stop
+            sign={EndSign}
+            says={until}
+            className="large"
+            onClick={() => {
+              menu.current!.close();
+              ask();
+            }}
+          />
+        )}
+      </Menu>
     </Stage>
   );
 }

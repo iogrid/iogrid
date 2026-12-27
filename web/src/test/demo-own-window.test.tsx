@@ -137,7 +137,7 @@ describe("the page that opens the window", () => {
     const [address, name, how] = opened.mock.calls[0]!;
     expect(address).toBe("/demo?window");
     expect(name).toMatch(/^iogrid-phone-[0-9a-f-]{36}$/);
-    expect(how).toBe("popup,width=402,height=875,left=519,top=25");
+    expect(how).toBe("popup,width=391,height=875,left=525,top=25");
     expect(copied).toEqual({ reference: REFERENCE, begins: true });
     expect(given.opener, "it has no way back into this page").toBeNull();
     expect(stored(), "loaded again, this page starts nothing").toEqual({ reference: REFERENCE, own: name });
@@ -618,7 +618,9 @@ describe("the window", () => {
     expect(JSON.stringify(heard)).not.toContain(REFERENCE);
   });
 
-  describe("takes the shape of the phone", () => {
+  // In rem: 1 beside the phone and below it, above it the bar (6.5, and 3.5 where it is wide) and 0.25. The iPhone is 1.074 by 2.248 times
+  // the shorter side of its picture, the Android phone 1.068 by 1.930.
+  describe("takes the shape of the phone, its body and its bar", () => {
     /** A window with so much for the page, with a bar of 60 above it. */
     const is = (width: number, height: number, x = 0, y = 25) =>
       Object.assign(window, { innerWidth: width, innerHeight: height, outerWidth: width, outerHeight: height + 60, screenX: x, screenY: y });
@@ -626,41 +628,41 @@ describe("the window", () => {
     it("as high as the screen lets it", () => {
       is(402, 875, 519);
       fit();
-      expect(resized).toHaveBeenCalledWith(375, 875); // 815 for the page
-      expect(moved).toHaveBeenCalledWith(533, 25);
+      expect(resized).toHaveBeenCalledWith(363, 875); // 815 for the page, 691 for the phone
+      expect(moved).toHaveBeenCalledWith(539, 25);
     });
 
     it("and leaves it alone where it is right", () => {
-      is(375, 815, 533);
+      is(363, 815, 539);
       fit();
       expect(resized).not.toHaveBeenCalled();
     });
 
     it("another one for another phone", () => {
-      is(375, 815, 533);
-      fit(720 / 1280);
-      expect(resized).toHaveBeenCalledWith(458, 875);
+      is(363, 815, 539);
+      fit(720 / 1280, "android");
+      expect(resized).toHaveBeenCalledWith(415, 875);
     });
 
     it("turned, it is as large as before, and on the screen", () => {
-      is(375, 815, 1000);
-      fit(874 / 402, true);
-      expect(resized).toHaveBeenCalledWith(813, 434);
-      expect(moved).toHaveBeenCalledWith(627, 246);
+      is(363, 815, 1000);
+      fit(874 / 402, "ios", true);
+      expect(resized).toHaveBeenCalledWith(723, 467); // 691 for the phone, and one row above it
+      expect(moved).toHaveBeenCalledWith(717, 229);
     });
 
     it("smaller by hand it stays so when he turns the phone", () => {
       is(200, 435, 100, 100);
-      fit(874 / 402, true);
-      expect(resized).toHaveBeenCalledWith(433, 259);
+      fit(874 / 402, "ios", true);
+      expect(resized).toHaveBeenCalledWith(360, 333);
     });
 
     it("no wider than the screen", () => {
       vi.stubGlobal("screen", { availWidth: 600, availHeight: 875 });
-      is(375, 815);
-      fit(874 / 402, true);
-      expect(resized).toHaveBeenCalledWith(598, 335);
-      expect(moved).toHaveBeenCalledWith(0, 295);
+      is(363, 815);
+      fit(874 / 402, "ios", true);
+      expect(resized).toHaveBeenCalledWith(600, 456);
+      expect(moved).toHaveBeenCalledWith(0, 235);
     });
   });
 });

@@ -12,7 +12,7 @@ import path from "node:path";
 import AxeBuilder from "@axe-core/playwright";
 import { chromium, devices, expect, test, type Browser, type BrowserContext, type BrowserContextOptions, type Locator, type Page } from "@playwright/test";
 
-import { dot, openPhone, press, starts } from "./pages";
+import { above, dot, openPhone, places, press, starts } from "./pages";
 import { PretendPhone } from "./pretend-phone";
 import { startWebsite } from "./stage";
 
@@ -94,17 +94,33 @@ const sizes = (own: Page) =>
     scrolls: document.documentElement.scrollHeight > window.innerHeight || document.documentElement.scrollWidth > window.innerWidth,
   }));
 
-/** The picture of the phone lies on the whole window: at most so many points of it are black. */
-async function fills(own: Page, beside = 2) {
+/**
+ * Bar and phone fill the window: one rem is free beside the phone and below it, a quarter of one above it. In a window of any
+ * other shape (`only` false) the phone is whole, in the middle, and as large as it can be.
+ */
+async function fills(own: Page, only = true) {
+  await expect(glass(own), "the picture is there").toBeVisible();
   await expect
     .poll(async () => {
-      const [{ inner, scrolls }, picture] = [await sizes(own), await glass(own).boundingBox()];
-      if (!picture) return "no picture";
-      const free = [inner.width - picture.width, inner.height - picture.height].map(Math.round);
-      return (!scrolls && Math.min(...free) >= 0 && Math.min(...free) <= 2 && Math.max(...free) <= beside) || `free ${free}, scrolls ${scrolls}`;
-    }, "the phone fills its window")
+      const { page, body, picture, bar, scrolls } = await places(own);
+      if (!picture.width) return "no picture";
+      const free = { left: body.x, right: page.width - body.x - body.width, above: body.y - bar.height, below: page.height - body.y - body.height };
+      const middle = Math.abs(free.left - free.right) <= 1 && (only || Math.abs(free.above + 12 - free.below) <= 1);
+      const [across, along] = [free.left - 16, free.below - 16];
+      const inside = picture.x > body.x && picture.y > body.y && picture.x + picture.width < body.x + body.width && picture.y + picture.height < body.y + body.height;
+      return (!scrolls && inside && middle && (only ? Math.max(Math.abs(across), Math.abs(along)) <= 2 : Math.min(across, along) >= -1 && Math.min(across, along) <= 2)) || JSON.stringify({ page, body, picture, bar, scrolls });
+    }, "the phone and its bar fill the window")
     .toBe(true);
 }
+
+/** The picture and its window lie on their side, or stand. */
+const isTurned = (own: Page, wide = true) =>
+  expect
+    .poll(async () => {
+      const { page, picture } = await places(own);
+      return [picture.width > picture.height, page.width > page.height];
+    }, `picture and window are ${wide ? "turned" : "upright"}`)
+    .toEqual([wide, wide]);
 
 for (const [screen, name] of [[LAPTOP, "laptop"], [DESKTOP, "desktop"]] as const) {
   for (const platform of ["ios", "android"] as const) {
@@ -117,7 +133,17 @@ for (const [screen, name] of [[LAPTOP, "laptop"], [DESKTOP, "desktop"]] as const
       const { outer, screen: room } = await sizes(own);
       expect(room, "the screen").toEqual(screen);
       expect(room.height - outer.height, "what of the height is not used").toBeLessThanOrEqual(2);
-      await expect(own.getByRole("button")).toHaveCount(1); // nothing but the phone, and its one menu
+      // The usual things stand above the phone, each a sign and one or two words. Nothing lies on the picture.
+      const signs = [...(platform === "android" ? ["Back"] : []), "Turn", "Paste", "Open link", "Full screen", "Restart app", "More", "End"];
+      await expect(own.getByRole("button")).toHaveText(signs);
+      await expect(above(own).getByRole("button")).toHaveText(signs);
+      for (const b of await above(own).getByRole("button").all()) {
+        const { width, height } = (await b.boundingBox())!;
+        expect(Math.min(width, height), "large enough for a finger").toBeGreaterThanOrEqual(44);
+        expect(await b.getAttribute("title"), "its sentence is there for whoever rests the mouse on it").toBeTruthy();
+      }
+      expect(await above(own).evaluate((bar) => bar.scrollWidth - bar.clientWidth), "all of it fits").toBeLessThanOrEqual(0);
+      await accessible(own, "the phone, its body and its bar");
       await keep(own, `window-${name}-${platform}`);
       await expect(isThere(page)).toBeVisible();
       await keep(page, `window-${name}-${platform}-page`);
@@ -132,13 +158,18 @@ for (const [screen, name] of [[LAPTOP, "laptop"], [DESKTOP, "desktop"]] as const
       if (screen === LAPTOP) {
         const before = await glass(own).boundingBox();
         await press(own, "Turn");
-        await expect.poll(async () => (await sizes(own)).inner.width > (await sizes(own)).inner.height, "the window is turned").toBe(true);
+        await isTurned(own);
         await fills(own);
         const after = await glass(own).boundingBox();
         expect(Math.abs(after!.width - before!.height), "the phone is as long as it was").toBeLessThanOrEqual(2);
+        // An iPhone lies on its left side: its upper end, with the island, is at the right. An Android phone lies on the other one.
+        const { body, picture } = await places(own);
+        const ends = [picture.x - body.x, body.x + body.width - picture.x - picture.width];
+        if (platform === "android") expect(ends[0]! - ends[1]!, "the camera is at the left").toBeGreaterThan(5);
+        else expect(Math.abs(ends[0]! - ends[1]!)).toBeLessThanOrEqual(1);
         await keep(own, `window-${name}-${platform}-turned`);
         await press(own, "Turn");
-        await expect.poll(async () => (await sizes(own)).inner.width < (await sizes(own)).inner.height, "the window is upright").toBe(true);
+        await isTurned(own, false);
         await fills(own);
       }
       await end();
@@ -155,11 +186,139 @@ test("a window that he makes smaller or wider shows the whole phone", async () =
   for (const [width, height] of [[420, 520], [900, 600], [500, 860]] as const) {
     await own.evaluate(([w, h]) => window.resizeTo(w, h), [width, height] as const);
     await expect.poll(async () => (await sizes(own)).outer.width).toBe(width);
-    await fills(own, width);
+    await fills(own, false);
   }
   await end();
   await browser.close();
 });
+
+test("an app that turns itself turns the window with it, and he does not lose his place", async () => {
+  const browser = await computer(LAPTOP);
+  const { page, phone, end } = await visitor(browser);
+  const own = await openPhone(page);
+  await fills(own);
+  const [before] = [await sizes(own)];
+  for (const wide of [true, false, true, false]) {
+    await phone.turn(wide);
+    await isTurned(own, wide);
+    await fills(own);
+  }
+  expect((await sizes(own)).inner, "as large as it was").toEqual(before.inner);
+  expect(phone.said.filter((m) => m.t === "rotate")).toEqual([]);
+  await expect(glass(own)).toBeFocused();
+  await end();
+  await browser.close();
+});
+
+test("what does not turn stays as it is, and he reads why nothing happens", async () => {
+  const browser = await computer(LAPTOP);
+  const { page, phone, end } = await visitor(browser, "android");
+  phone.turns = false;
+  const own = await openPhone(page);
+  await fills(own);
+  const before = [await sizes(own), await places(own)];
+  await press(own, "Turn");
+  const why = own.getByText("What is open now does not turn.");
+  await expect(why).toBeInViewport({ ratio: 1 });
+  await accessible(own, "an app that does not turn");
+  await keep(own, "window-does-not-turn");
+  expect([await sizes(own), await places(own)]).toEqual(before);
+  await expect(why).toBeHidden();
+  // One that can turns, and nobody reads it then.
+  phone.turns = true;
+  await press(own, "Turn");
+  await isTurned(own);
+  await own.waitForTimeout(3_000);
+  await expect(why).toBeHidden();
+  await end();
+  await browser.close();
+});
+
+test("turned at the edge of the screen, the window stays on it", async () => {
+  const browser = await computer(LAPTOP);
+  const { page, end } = await visitor(browser);
+  const own = await openPhone(page);
+  await fills(own);
+  const at = () => own.evaluate(() => ({ left: window.screenX, top: window.screenY, right: window.screenX + window.outerWidth, bottom: window.screenY + window.outerHeight }));
+  for (const x of [LAPTOP.width, 0]) {
+    await own.evaluate((to) => window.moveTo(to, 0), x);
+    await expect.poll(async () => { const { left, right } = await at(); return x ? right : left; }).toBe(x);
+    for (const wide of [true, false]) {
+      await press(own, "Turn");
+      await isTurned(own, wide);
+      await fills(own);
+      const { left, top, right, bottom } = await at();
+      expect(Math.min(left, top, LAPTOP.width - right, LAPTOP.height - bottom), "all of it is on the screen").toBeGreaterThanOrEqual(0);
+    }
+  }
+  await end();
+  await browser.close();
+});
+
+test("a browser that lets no page change its window: the phone is turned in it, whole and in the middle", async () => {
+  const browser = await computer(LAPTOP);
+  const { context, page, end } = await visitor(browser);
+  await context.addInitScript(() => {
+    window.resizeTo = () => {};
+    window.moveTo = () => {};
+  });
+  const own = await openPhone(page);
+  await fills(own, false);
+  const before = (await sizes(own)).outer;
+  await press(own, "Turn");
+  await expect.poll(async () => { const { picture } = await places(own); return picture.width > picture.height; }).toBe(true);
+  await fills(own, false);
+  await keep(own, "window-not-to-be-changed");
+  await press(own, "Turn");
+  await expect.poll(async () => { const { picture } = await places(own); return picture.width < picture.height; }).toBe(true);
+  await fills(own, false);
+  expect((await sizes(own)).outer).toEqual(before);
+  await end();
+  await browser.close();
+});
+
+for (const platform of ["ios", "android"] as const) {
+  test(`${platform}: a press lands where it is made, up to the edge of the picture, and its body takes none`, async () => {
+    const browser = await computer(LAPTOP);
+    const { page, phone, end } = await visitor(browser, platform);
+    const own = await openPhone(page);
+    await fills(own);
+    await expect(own, "before that nothing is for the app").toHaveTitle(/^Corner shop is ready/);
+    const downs = () => phone.said.flatMap((m) => (m.t === "touch" && m.phase === "down" ? [[m.x, m.y]] : []));
+    for (const wide of [false, true]) {
+      if (wide) {
+        await press(own, "Turn");
+        await isTurned(own);
+        await fills(own);
+      }
+      const { picture, body } = await places(own);
+      const round = platform === "ios" ? 0.06 : 0.02; // so far from its corners it is glass
+      const inside = [[0.5, 0.5], [0.5, 0], [0.5, 1], [0, 0.5], [1, 0.5], [round, round], [1 - round, round], [round, 1 - round], [1 - round, 1 - round]] as const;
+      const until = downs().length;
+      const short = Math.min(picture.width, picture.height);
+      const made: number[][] = [];
+      for (const [px, py] of inside) {
+        // A whole point of the page, at the very edge the last one that is glass.
+        const on = (from: number, size: number, part: number) => Math.min(Math.max(Math.round(from + (part < 0.5 ? part * short : part > 0.5 ? size - (1 - part) * short : size / 2)), Math.ceil(from)), Math.ceil(from + size) - 1);
+        const [x, y] = [on(picture.x, picture.width, px), on(picture.y, picture.height, py)];
+        await own.mouse.click(x, y);
+        made.push([(x - picture.x) / picture.width, (y - picture.y) / picture.height]);
+      }
+      await expect.poll(() => downs().length - until, "each of them arrives").toBe(inside.length);
+      for (const [i, [x, y]] of downs().slice(until).entries()) {
+        expect(Math.abs(x! - made[i]![0]!) * picture.width, `press ${i} across`).toBeLessThan(0.51);
+        expect(Math.abs(y! - made[i]![1]!) * picture.height, `press ${i} along`).toBeLessThan(0.51);
+      }
+      // The body, the free room and the corner beside the glass.
+      const now = downs().length;
+      for (const [x, y] of [[body.x + 3, body.y + body.height / 2], [body.x + body.width - 3, body.y + body.height / 2], [body.x + body.width / 2, body.y + 3], [body.x + body.width / 2, body.y + body.height - 3], [picture.x + 1, picture.y + 1], [5, body.y + 5]] as const) await own.mouse.click(x, y);
+      await own.waitForTimeout(300);
+      expect(downs().length, "nothing of that is for the app").toBe(now);
+    }
+    await end();
+    await browser.close();
+  });
+}
 
 test("the secret of the link is in no address, name, title or history, and the window has no way back", async () => {
   const browser = await computer(LAPTOP);
@@ -298,7 +457,7 @@ test("the menu hides nothing that has the focus, also on a small screen with all
   await dot(own).click();
   const menu = own.getByRole("dialog");
   await expect(menu).toBeVisible();
-  await menu.locator("summary").click();
+  await menu.getByText("Good to know").click();
   await keep(own, "window-menu-twice");
 
   const seen: string[] = [];
@@ -315,24 +474,27 @@ test("the menu hides nothing that has the focus, also on a small screen with all
     expect(at.free, `${at.name} is not covered`).toBe(true);
     seen.push(at.name);
   }
-  expect(seen).toEqual(expect.arrayContaining(["Turn", "Start the app again", "Two fingers", "End the demo"]));
+  expect(seen).toEqual(expect.arrayContaining(["Close the menu", "Keyboard", "Two fingers", "Tap with keys", "Good to know"]));
   await end();
   await browser.close();
 });
 
-test("in a low window with room for it, the end of the demo stays in view", async () => {
+test("in a low and narrow window the end of the demo stays in view, and what has no room above the phone is in the menu", async () => {
   const browser = await computer(LAPTOP);
   const { page, end } = await visitor(browser);
   const own = await openPhone(page);
   await fills(own);
-  await own.evaluate(() => window.resizeTo(420, 520));
-  await expect.poll(async () => (await sizes(own)).outer.height).toBe(520);
+  await own.evaluate(() => window.resizeTo(330, 420));
+  await expect.poll(async () => (await sizes(own)).outer.height).toBe(420);
+  await fills(own, false);
+  await expect(own.getByRole("button", { name: "End the demo" })).toBeInViewport({ ratio: 1 });
+  await expect(above(own).getByRole("button", { name: "Restart app" })).toHaveCount(0);
   await dot(own).click();
   const menu = own.getByRole("dialog");
-  await menu.locator("summary").click();
+  await expect(menu.getByRole("button", { name: "Restart app" })).toBeVisible();
+  await menu.getByText("Good to know").click();
   await expect.poll(() => menu.evaluate((d) => d.scrollHeight > d.clientHeight), "there is more than fits").toBe(true);
-  await menu.evaluate((d) => d.scrollTo(0, 0));
-  await expect(menu.getByRole("button", { name: "End the demo" })).toBeInViewport({ ratio: 1 });
+  await keep(own, "window-low-menu");
   await end();
   await browser.close();
 });
@@ -348,10 +510,7 @@ test("only with the keyboard: what he types after a choice in the menu is for th
     await expect(goal).toBeFocused();
     await own.keyboard.press("Enter");
   };
-  const choose = async (name: string) => {
-    await goTo(dot(own));
-    await goTo(own.getByRole("dialog").getByRole("button", { name, exact: true }));
-  };
+  const choose = (name: string) => goTo(above(own).getByRole("button", { name, exact: true }));
   /** What he does there, in the order in which it arrives. */
   const said = () =>
     phone.said.flatMap((m) => {
@@ -365,7 +524,7 @@ test("only with the keyboard: what he types after a choice in the menu is for th
   const before = said().length;
 
   // The app asks for his code while it is still opening.
-  await choose("Start the app again");
+  await choose("Restart app");
   await expect(own.getByRole("dialog")).toHaveCount(0);
   await expect(glass(own)).toBeFocused();
   await expect(glass(own), "a reader of the screen says what it is, and how to use it").toHaveAccessibleDescription(/Press Tab to leave the screen\. Keys you press go to the app/);
@@ -468,19 +627,17 @@ const REFUSALS = {
 };
 for (const [what, refuse] of Object.entries(REFUSALS)) {
   for (const [screen, name] of [[LAPTOP, "laptop"], [DESKTOP, "desktop"]] as const) {
-    test(`${name}, a browser that ${what}: the phone is in the page, at full height`, async () => {
+    test(`${name}, a browser that ${what}: the phone is in the page, as high as that`, async () => {
       const browser = await computer(screen);
       const { context, page, end } = await visitor(browser);
       await page.evaluate(refuse);
       await starts(page).click();
       await expect(glass(page)).toBeVisible();
-      await fills(page, screen.width);
-      const [{ inner }, picture] = [await sizes(page), await glass(page).boundingBox()];
-      expect(inner.height - picture!.height, "what of the height is not used").toBeLessThanOrEqual(2);
-      await expect(page.getByRole("button")).toHaveCount(1);
+      await fills(page, false);
+      const { page: inner, body, bar } = await places(page);
+      expect(inner.height - bar.height - body.height, "what of the height is not used").toBeLessThanOrEqual(22);
+      expect(bar.height, "all in one row").toBe(56);
       await expect.poll(() => context.pages().length).toBe(1);
-      const beside = await dot(page).boundingBox();
-      expect(beside!.x - picture!.x - picture!.width, "the button is next to the phone").toBeLessThan(41);
       if (what === "opens no window") await keep(page, `window-refused-${name}`);
       await end();
       await browser.close();
@@ -493,7 +650,9 @@ test("a phone opens no window: the app is in the same page", async ({ browser })
   const { context, page, end } = await visitor(browser, "ios", upright);
   await starts(page).tap();
   await expect(glass(page)).toBeVisible();
-  await fills(page, 844);
+  const picture = (await glass(page).boundingBox())!;
+  expect(Math.min(390 - picture.width, 844 - picture.height), "the picture fills the screen, and there is no body").toBeLessThanOrEqual(2);
+  await expect(page.locator(".op-body, .op-bar")).toHaveCount(0);
   expect(context.pages()).toHaveLength(1);
   await end();
 });

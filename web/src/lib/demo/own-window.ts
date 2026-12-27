@@ -1,10 +1,13 @@
 import * as React from "react";
 
+import type { Platform } from "@/lib/platform";
+
+import { belowBar, largest, remOf, shortSide } from "./body";
 import type { Words } from "./words";
 
 /**
- * On a computer the phone has a window of its own: in the phone's shape, as high as the screen
- * allows, with nothing in it but the phone.
+ * On a computer the phone has a window of its own: as high as the screen allows, with nothing in it
+ * but the phone in its body and the bar above it.
  *
  * The browser gives such a window a copy of what the tab knows (calls.ts) in the moment it opens
  * it. That is how the reference of the link gets there: it is in no address, no title, no history
@@ -21,17 +24,6 @@ const ADDRESS = "/demo?window";
 /** The shape of an iPhone. The window takes the right one as soon as the machine has said it. */
 const USUAL = 402 / 874;
 
-interface Size {
-  width: number;
-  height: number;
-}
-
-/** The largest picture of this shape in this room. */
-function largest(room: Size, shape: number): Size {
-  const height = Math.floor(Math.min(room.height, room.width / shape));
-  return { width: Math.round(height * shape), height };
-}
-
 /** Where windows may be: without the bars of the system. `availLeft` and `availTop` are for whoever has two screens. */
 function desk() {
   const { availWidth: width, availHeight: height, availLeft: left = 0, availTop: top = 0 } = window.screen as Screen & {
@@ -47,7 +39,7 @@ function desk() {
  */
 export function phoneWindow(address: string, name: string): Window | null {
   const { width, height, left, top } = desk();
-  const size = largest({ width, height }, USUAL);
+  const size = largest({ width, height }, USUAL, "ios", remOf());
   const own = window.open(
     address,
     name,
@@ -75,21 +67,17 @@ export function openOwn(): string | undefined {
 }
 
 /**
- * In the window: gives it the shape of the phone, as large as the screen allows. A phone that was
- * turned stays as large as it was, as it would in his hand. Where the browser does not let a page
- * do that, the phone is whole all the same, with black beside it.
+ * In the window: gives it the size of the phone and its bar, as large as the screen allows. A phone
+ * that was turned stays as large as it was, as it would in his hand. Where the browser does not let a
+ * page do that, the phone is whole all the same, in the middle.
  */
-export function fit(shape = USUAL, turned = false): void {
+export function fit(shape = USUAL, kind: Platform = "ios", turned = false): void {
   const bars = { width: window.outerWidth - window.innerWidth, height: window.outerHeight - window.innerHeight };
   const screen = desk();
   const room = { width: screen.width - bars.width, height: screen.height - bars.height };
-  if (turned) {
-    const now = largest({ width: window.innerWidth, height: window.innerHeight }, 1 / shape);
-    const long = Math.max(now.width, now.height);
-    room.width = Math.min(room.width, long);
-    room.height = Math.min(room.height, long);
-  }
-  const size = largest(room, shape);
+  const rem = remOf();
+  const now = belowBar({ width: window.innerWidth, height: window.innerHeight }, rem);
+  const size = largest(room, shape, kind, rem, turned ? shortSide(now, 1 / shape, kind) : undefined);
   const [width, height] = [size.width + bars.width, size.height + bars.height];
   if (Math.abs(width - window.outerWidth) < 2 && Math.abs(height - window.outerHeight) < 2) return;
   // Its middle stays where it is, as far as the whole window is on the screen then.

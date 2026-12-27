@@ -331,16 +331,12 @@
   .logo {
     display: inline-flex;
     align-items: center;
-    gap: 2px;
     min-height: 44px;
-    font: 700 1.5625rem/1 var(--fd);
-    letter-spacing: -0.03em;
     text-decoration: none;
   }
   .logo svg {
-    height: 23px;
+    height: 1.6875rem;
     width: auto;
-    margin-right: 1px;
   }
   .me {
     display: flex;

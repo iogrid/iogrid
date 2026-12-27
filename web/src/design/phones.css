@@ -358,7 +358,8 @@
     box-shadow: 0 0 0 1.5px rgba(255, 255, 255, 0.7);
   }
 
-  /* a phone is open. `only`: nothing but the phone, `under` and `beside`: one line where the picture leaves room, `cols`: it has the whole page */
+  /* a phone is open. `only`: nothing but the phone, `under` and `beside`: one line where the picture leaves room, `cols`: it has the whole page.
+     The body of the phone, the bar above it and the signs: open-phone.css */
   .ph1 {
     position: absolute;
     inset: 0;
@@ -385,10 +386,8 @@
   .ph1.cols .hold {
     position: relative;
     inset: auto;
-    width: calc(100dvh * var(--glass, 0.46));
-    height: 100dvh;
-    /* The two sides of the phone. Above and below there is no room for it: that belongs to the picture. */
-    box-shadow: 11px 0 0 #0B0C12, -11px 0 0 #0B0C12, 13px 0 0 rgba(255, 255, 255, 0.4), -13px 0 0 rgba(255, 255, 255, 0.4);
+    height: calc(100dvh - 2rem);
+    width: calc((100dvh - 2rem) * var(--aspect));
   }
   .ph1 .s1 {
     align-self: stretch;
@@ -421,65 +420,11 @@
     font-size: 3.875rem;
   }
   .ctl {
+    width: 100%;
     max-width: 18.125rem;
     display: grid;
     gap: 0.875rem;
     justify-items: start;
-  }
-  .quiet {
-    border-top: 1px solid var(--line);
-    margin-top: 0.625rem;
-    width: 100%;
-  }
-  .quiet li {
-    border-bottom: 1px solid var(--line);
-  }
-  .quiet :is(a, button) {
-    display: flex;
-    align-items: center;
-    width: 100%;
-    min-height: 3.125rem;
-    background: none;
-    border: 0;
-    padding: 0;
-    text-align: left;
-    font: 600 1.0312rem/1.2 var(--fd);
-    text-decoration: none;
-    color: inherit;
-  }
-  .quiet :is(a, button):hover:not(:disabled) {
-    text-decoration: underline;
-    text-underline-offset: 0.22em;
-  }
-  .quiet :disabled {
-    opacity: 0.5;
-  }
-  .quiet small {
-    display: block;
-    font: 400 0.9062rem/1.35 var(--fs);
-    color: var(--soft);
-  }
-  .quiet .ent {
-    position: relative;
-    padding: 0.625rem 0;
-  }
-  .quiet .ent :is(a, button) {
-    min-height: 0;
-  }
-  .quiet .ent :is(a, button)::after {
-    content: "";
-    position: absolute;
-    inset: 0;
-  }
-  .quiet .ent :is(a, button):focus-visible {
-    outline: 0;
-  }
-  .quiet .ent :is(a, button):focus-visible::after {
-    outline: 3px solid var(--focus, var(--o));
-    border-radius: 10px;
-  }
-  .quiet .ent:has(:disabled) small {
-    opacity: 0.5;
   }
   .thinw {
     position: absolute;
@@ -517,18 +462,8 @@
     box-shadow: inset 0 0 0 1.5px var(--edge);
   }
   .gohome svg {
-    height: 1.0625rem;
+    height: 1.375rem;
     width: auto;
-  }
-  .mr {
-    min-height: 2.75rem;
-    background: none;
-    border: 0;
-    padding: 0 0.5rem;
-    color: inherit;
-    font: 600 1rem/1 var(--fd);
-    text-decoration: underline;
-    text-underline-offset: 0.25em;
   }
   .beside .thinw {
     left: auto;
@@ -623,32 +558,6 @@
   .xx svg {
     width: 1.125rem;
     height: 1.125rem;
-  }
-  .sheet .quiet {
-    margin-top: 1rem;
-  }
-  .sheet .have1 {
-    display: flex;
-    align-items: baseline;
-    justify-content: space-between;
-    gap: 12px;
-    margin-top: 0.25rem;
-  }
-  .sheet .have1 .txt {
-    flex: none;
-  }
-  .sheet.menu {
-    padding: 1.375rem 1.5rem calc(1.25rem + env(safe-area-inset-bottom));
-  }
-  .sheet.menu .foot1 {
-    position: sticky;
-    bottom: calc(-1.25rem - env(safe-area-inset-bottom));
-    background: var(--card);
-    margin: 1rem -1.5rem calc(-1.25rem - env(safe-area-inset-bottom));
-    padding: 0.875rem 1.5rem calc(1.25rem + env(safe-area-inset-bottom));
-    border-top: 1px solid var(--line);
-    display: grid;
-    gap: 0.625rem;
   }
 
   /* one thing went wrong, or nothing runs: what happened, what is safe, one button */
@@ -889,11 +798,6 @@
 /* The line at the top, over the dark of an open phone. */
 body:has(#page > .head.night.on) .top {
   color: #FFFFFF;
-}
-
-/* Around the picture is the colour of the page, where that has columns: nothing is left beside it. */
-.ph1.cols [data-glass] {
-  background: transparent !important;
 }
 
 /* The page of a phone is the phone and nothing else, and what it says fills the screen. */

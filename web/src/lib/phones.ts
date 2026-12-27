@@ -492,6 +492,7 @@ export const OWNER: Voice = {
   installs: "Your things go back on it.",
   opens: "Your phone is opening.",
   end: "Pause",
+  brief: "Pause",
   question: { title: "Pause this phone?", text: "Its minutes cost nothing then.", yes: "Pause it" },
   untilWhen: (_, page) => GOES_ON(page),
   start: "How far it is",

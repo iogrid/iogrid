@@ -1220,7 +1220,7 @@ A Mac with the mark gets customers' private code, signing keys and phones, and i
 | What | Where you see it |
 |---|---|
 | ioGrid runs the Mac itself, or its owner is a person whom we have invited and whom one of us knows | The console shows the owner's id. His address: `kubectl -n iogrid exec iogrid-pg-1 -c postgres -- psql -U postgres identity -Atc "SELECT email FROM identifiers WHERE user_id = '<owner id>' AND verified"`, and `invited list` ([Closed website](#closed-website)) |
-| It has 16 GB of memory or more, and the disk for the work | The console shows the memory. The program measures the disk itself, and takes no order when there is too little space |
+| It has 16 GB of memory or more, or 8 GB and then it runs Android phones alone, and the disk for the work | The console shows the memory. The program measures the disk itself, and takes no order when there is too little space |
 | It runs the newest released program | The console shows its version |
 | The owner has accepted the terms for owners: he does not look into the apps and data of customers, and keeps none of them | He does it with his question. The console shows the version of the text, and the table `build_checks` of `providers-svc` has the time and the person |
 
@@ -1319,7 +1319,7 @@ What they are and why: [`adr/0006-demo-in-the-browser.md`](./adr/0006-demo-in-th
 | Setting | Service | Default | What it is |
 |---|---|---|---|
 | `BUILD_GATEWAY_DEMO_ORDERS` | build-gateway | 1 | demos that have a machine at a time; the others wait in the line. Below the number of builds that all Macs can run at once. A phone has no time limit: one that runs has its place until its owner ends it or has no credit left, and with 1 everybody else hears after `_WAIT_MINUTES` that there was no Mac. With more than 1 raise `_PER_WORKSPACE` too: 2 fits one machine, where a third visitor of the same maker would wait for about half an hour |
-| `WORKLOADS_SVC_DEMOS_WAIT` | workloads-svc | `one-mac` | when demos go behind every build that waits: while one Mac is connected, `always` or `never`; `first` = a demo gets the next free Mac, until a build has waited for 30 minutes |
+| `WORKLOADS_SVC_DEMOS_WAIT` | workloads-svc | `one-mac` | when demos go behind every build that waits: `one-mac` = while only one connected Mac could run the demo and one of these builds (a Mac with 8 GB runs none, so it does not count), `always` or `never`; `first` = a demo gets the next free Mac, until a build has waited for 30 minutes |
 | `WORKLOADS_SVC_POLL_WAIT` | workloads-svc | `9s` | how long the question of a Mac waits for something new, so that an order is answered at once: from `0s` (each question is answered at once, and an order waits up to ten seconds for the next one) to `10s` |
 | `BUILD_GATEWAY_DEMO_OPEN` | build-gateway | 20 | demos in all, with those that wait: `503 busy` |
 | `BUILD_GATEWAY_DEMO_PER_WORKSPACE` | build-gateway | 2 | of one workspace at a time, and of one person in all his workspaces: `429 too_many_for_workspace` |

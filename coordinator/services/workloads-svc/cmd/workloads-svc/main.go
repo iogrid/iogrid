@@ -109,7 +109,7 @@ func main() {
 		disp.BuildsPerMac = n
 	}
 	// WORKLOADS_SVC_DEMOS_WAIT: when demos in the browser (ADR 0006) go behind every build
-	// that waits: one-mac (default) = while only one Mac could run them, always, or never;
+	// that waits: one-mac (default) = while only one Mac could run them and one of these, always, or never;
 	// first = in front of them, until one has waited for 30 minutes.
 	switch v := dispatcher.DemosWait(os.Getenv("WORKLOADS_SVC_DEMOS_WAIT")); v {
 	case "":

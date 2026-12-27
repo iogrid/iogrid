@@ -23,7 +23,7 @@ use crate::android::{self, Linux};
 use crate::mac::{self, Outside, Tools};
 use crate::make::{NoXcode, Xcode, BASE, GB, LOOK_GB, MOST_GB, RECIPE, RENEWED_GB};
 use crate::place::{last_line, spawn};
-use crate::platform::Platform;
+use crate::platform::{Platform, IPHONE_MIB};
 use crate::tart::{lock, Limits, NotReady};
 use crate::vm_host::Starter;
 use crate::{Settings, RESERVE_GB};
@@ -451,6 +451,10 @@ pub(crate) struct Images {
     pub(crate) macos_version: String,
     /// Processors that a VM may have at most.
     pub(crate) cpus: usize,
+    /// Memory of the VM in which the image for Android is made, in MiB.
+    pub(crate) memory_mib: u64,
+    /// See [`crate::Host::is_for_phones_only`].
+    pub(crate) only_phones: bool,
     pub(crate) guest: Guest,
     pub(crate) outside: Outside,
     pub(crate) starter: Arc<dyn Starter>,
@@ -512,6 +516,8 @@ impl Images {
             macos: settings.macos,
             macos_version: settings.macos_version.clone(),
             cpus: settings.cpus_of_a_vm(),
+            memory_mib: settings.memory().min(IPHONE_MIB),
+            only_phones: settings.host.is_for_phones_only(),
             guest: settings.guest.clone(),
             outside: settings.outside.clone(),
             keep: settings.keep_images,
@@ -1008,11 +1014,24 @@ impl Images {
         }
     }
 
+    /// Where the memory is just enough for one phone, its owner comes first: nothing new begins
+    /// while macOS itself says that it is short of it. What runs goes on to its end.
+    pub(crate) async fn owner_has_memory(&self) -> Result<(), String> {
+        if self.only_phones && mac::is_short_of_memory(&self.tools).await {
+            return Err(
+                "this Mac needs its memory for itself now; it goes on by itself when that is over"
+                    .into(),
+            );
+        }
+        Ok(())
+    }
+
     // ---- what Android needs of this Mac ----
 
     /// An error says why this Mac takes no Android builds, for its owner.
     pub(crate) async fn can_do_android(&self) -> Result<(), String> {
-        if let Some(why) = self.other_kit() {
+        // No phone needs it, only a build.
+        if let Some(why) = self.other_kit().filter(|_| !self.only_phones) {
             return Err(format!("{why}; it waits for a new version of iogridd"));
         }
         if !mac::has_rosetta(&self.tools).await {

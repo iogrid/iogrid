@@ -10,7 +10,7 @@ import AxeBuilder from "@axe-core/playwright";
 import { chromium, devices, expect, test, type Browser, type BrowserContextOptions, type Locator, type Page } from "@playwright/test";
 
 import { freePort } from "../../../scripts/free-port.mjs";
-import { dot, ends, lines, openPhone, press, starts } from "./pages";
+import { above, dot, ends, openPhone, press, starts } from "./pages";
 import { startStage, type Stage } from "./stage";
 
 /** No phone ends by itself. The maker of these links wants it after the shortest time without a touch. */
@@ -196,7 +196,7 @@ for (const [name, options] of Object.entries<BrowserContextOptions>({
     const waitsForText = page.getByText("The app is waiting for text.");
     await tap(0.5, 0.8);
     if (itself) {
-      await press(page, "Use your own keyboard");
+      await press(page, "Keyboard");
       await expect(waitsForText).toBeVisible();
       await page.getByLabel("Type into the app").pressSequentially("hi");
       await hasColour(page, "typed");
@@ -231,7 +231,7 @@ for (const [name, options] of Object.entries<BrowserContextOptions>({
         return [x + window.scrollX, y + window.scrollY, width, height, document.documentElement.scrollHeight];
       });
     const stood = await place();
-    await press(page, "Start the app again");
+    await press(page, "Restart app");
     await expect(opens(page)).toBeInViewport({ ratio: 1 });
     await expect(page.getByRole("status").first()).toHaveText("The app is opening.");
     await (options.hasTouch ? screen(page).tap() : screen(page).click());
@@ -268,7 +268,7 @@ for (const [name, options] of Object.entries<BrowserContextOptions>({
       await field.fill(what);
       await field.press("Enter");
     };
-    await press(page, "Open a link in the app");
+    await press(page, "Open link");
     await accessible(page, "the field for a link");
     await keep(page, `${name}-22-link`);
     await fills("other://connect");
@@ -281,7 +281,7 @@ for (const [name, options] of Object.entries<BrowserContextOptions>({
     await hasColour(page, "tapped");
     await keep(page, `${name}-24-link-opened`);
     expect(page.url()).not.toContain("example");
-    await press(page, "Start the app again");
+    await press(page, "Restart app");
     await expect(opens(page)).toHaveCount(0);
     await hasColour(page, "start");
 
@@ -373,7 +373,7 @@ test("a phone that locks itself finds its place and its demo again", async () =>
   await isLive(page);
 
   // The warning is where he looks, and the picture stays where it is.
-  await press(page, "Use your own keyboard");
+  await press(page, "Keyboard");
   const field = page.getByLabel("Type into the app");
   await expect(field).toBeFocused();
   await sleep(500); // the picture makes room for the field
@@ -436,8 +436,12 @@ for (const [name, options] of Object.entries<BrowserContextOptions>({
     await hasColour(page, "start");
     await isLive(page);
     await keep(page, `${name}-21-android-app`);
+    // His screen is low, so his window is narrow: what has no room above the phone any more is the first in the menu.
+    if (!options.isMobile) await expect(above(page).getByRole("button"), "few, and first what he needs most").toHaveText(["Back", "Turn", "Paste", "Open link", "Full screen", "More", "End"]);
     await dot(page).click();
-    if (!options.isMobile) await expect(lines(page), "few, and first what he needs most").toHaveText(["Back", "Turn", "Paste text", "Start the app again", "Open a link in the app"]);
+    const signs = page.getByRole("dialog").getByRole("listitem").getByRole("button").filter({ visible: true });
+    if (!options.isMobile) await expect(signs).toHaveText(["Restart app", "Keyboard", "Two fingers", "Tap with keys"]);
+    await page.getByText("Good to know", { exact: true }).click();
     await expect(lacks).toBeVisible();
     expect(await page.getByRole("main").innerText()).not.toMatch(/iPhone/);
     await accessible(page, "while an Android phone runs");
@@ -464,11 +468,7 @@ for (const [name, options] of Object.entries<BrowserContextOptions>({
       await screen(page).click();
       await hasColour(page, "tapped");
       await page.keyboard.press("Tab");
-      await expect(dot(page), "the first one after the screen").toBeFocused();
-      await page.keyboard.press("Enter");
-      const back = page.getByRole("button", { name: "Back", exact: true });
-      for (let i = 0; i < 5 && !(await back.evaluate((e) => e === document.activeElement)); i++) await page.keyboard.press("Tab");
-      await expect(back).toBeFocused();
+      await expect(page.getByRole("button", { name: "Back", exact: true }), "the first one after the screen").toBeFocused();
       await page.keyboard.press("Enter");
       await hasColour(page, "start");
     }
@@ -513,8 +513,7 @@ test("who closes everything finds his phone again with the same link, as he left
   await isLive(phone);
   await screen(phone).click();
   await hasColour(phone, "tapped");
-  await dot(phone).click();
-  await expect(phone.getByText("If you only close this window, the phone goes on")).toBeVisible();
+  await expect(phone.getByRole("button", { name: "End the demo" })).toHaveAccessibleDescription(/If you only close this window, the phone goes on/);
   await phone.close();
   await page.close();
   await sleep(35_000); // a visitor in the line has lost his place by now
@@ -591,18 +590,18 @@ test("only with the keyboard, and without movement", async ({ browser }) => {
     await expect(goal).toBeEnabled();
     for (let i = 0; i < 20 && !(await goal.evaluate((e) => e === document.activeElement)); i++) await page.keyboard.press("Tab");
     await expect(goal).toBeFocused();
-    // In the menu the whole line has the ring.
+    // In the menu the sign has the ring.
     const ring = await goal.evaluate((e) =>
-      [e, e.closest("[class*=focus-visible]") ?? e].map((x) => getComputedStyle(x)).some((s) => (s.boxShadow !== "none" && !/^(rgba\(0, 0, 0, 0\)[^,]*(, )?)+$/.test(s.boxShadow)) || s.outlineStyle !== "none"),
+      [e, e.closest("[class*=focus-visible]") ?? e, e.querySelector(".op-sign") ?? e].map((x) => getComputedStyle(x)).some((s) => (s.boxShadow !== "none" && !/^(rgba\(0, 0, 0, 0\)[^,]*(, )?)+$/.test(s.boxShadow)) || s.outlineStyle !== "none"),
     );
     expect(ring, "it shows that it has the focus").toBe(true);
     await page.keyboard.press(key);
   };
   const press = async (name: string, key = "Enter") => {
+    const there = above(page).getByRole("button", { name, exact: true });
+    if (await there.isVisible()) return goTo(there, key);
     await goTo(dot(page), key);
-    const line = page.getByRole("dialog").getByRole("button", { name, exact: true });
-    if (!(await line.isVisible())) await goTo(page.getByRole("dialog").locator("summary"));
-    await goTo(line, key);
+    await goTo(page.getByRole("dialog").getByRole("button", { name, exact: true }), key);
   };
   const window = first.waitForEvent("popup");
   await goTo(starts(first));
@@ -614,7 +613,7 @@ test("only with the keyboard, and without movement", async ({ browser }) => {
   await keep(page, "computer-8-dark");
   await page.keyboard.type("x");
   await hasColour(page, "typed");
-  await press("Start the app again", "Space"); // Tab leaves the screen, and the menu gives it back
+  await press("Restart app", "Space"); // Tab leaves the screen, and what he chooses gives it back
   await expect(screen(page)).toBeFocused();
   await expect(opens(page)).toBeInViewport({ ratio: 1 });
   await accessible(page, "while the app opens, in the dark");
@@ -638,11 +637,11 @@ test("only with the keyboard, and without movement", async ({ browser }) => {
   await keep(page, "computer-11-keys");
   await page.keyboard.press("Enter");
   await hasColour(page, "tapped");
-  await press("Use a text field");
+  await press("Keyboard");
   await expect(page.getByText("The app is waiting for text."), "the tap was where the point is").toBeVisible();
   await expect(page.getByLabel("Type into the app")).toBeFocused();
   await goTo(page.getByRole("button", { name: "Close the text field" }));
-  await press("Start the app again", "Space");
+  await press("Restart app", "Space");
   await hasColour(page, "start");
   await expect(screen(page)).toBeFocused();
   await page.keyboard.press("Shift+ArrowUp");

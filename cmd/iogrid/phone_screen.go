@@ -118,7 +118,11 @@ func numbered(all []thing, which []int) map[int]spot {
 	}
 	out := map[int]spot{}
 	for _, i := range which {
-		out[i+1] = spot{Mark: all[i].mark(), Twins: alike[all[i].mark()] - 1, X: all[i].X, Y: all[i].Y}
+		is := spot{Mark: all[i].mark(), Twins: alike[all[i].mark()] - 1, X: all[i].X, Y: all[i].Y}
+		if is.Twins > 0 {
+			is.Near = near(all, i)
+		}
+		out[i+1] = is
 	}
 	return out
 }
@@ -316,8 +320,21 @@ func (t thing) mark() string {
 	return hex.EncodeToString(sum[:12])
 }
 
+// near is what stands before and behind a thing. It tells the button of one row from that of the next.
+func near(all []thing, i int) (marks string) {
+	if i > 0 {
+		marks = all[i-1].mark()
+	}
+	marks += "-"
+	if i+1 < len(all) {
+		marks += all[i+1].mark()
+	}
+	return marks
+}
+
 // same finds what was there at the last look. Of several that say the same it is the one that has not moved, as long as none of them has
-// come or gone: when the first of two rows is deleted, the second one stands at its place.
+// come or gone and the same stands before and behind it: when the first row of a list is deleted, the second one stands at its place, and
+// where the list is longer than the screen there are as many as before.
 func same(all []thing, was spot) (found []int) {
 	var still []int
 	for i, t := range all {
@@ -330,7 +347,7 @@ func same(all []thing, was spot) (found []int) {
 		}
 	}
 	switch {
-	case was.Twins > 0 && (len(still) != 1 || len(found) != was.Twins+1):
+	case was.Twins > 0 && (len(still) != 1 || len(found) != was.Twins+1 || near(all, still[0]) != was.Near):
 		return nil
 	case len(still) == 1:
 		return still

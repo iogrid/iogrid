@@ -352,7 +352,7 @@ function CopyLink({ link }: { link: string }) {
   };
   return (
     <div style={{ marginTop: 14 }}>
-      <p className="soft">Is Ping on one of your phones at ioGrid? Copy the link, then paste it there: “Menu”, “Open a link”.</p>
+      <p className="soft">Is Ping on one of your phones at ioGrid? Copy the link, then paste it there, at “Open link”.</p>
       <Button look="line" small onClick={copy} style={{ marginTop: 8 }}>
         Copy the link
       </Button>

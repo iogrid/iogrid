@@ -20,6 +20,8 @@ pub struct Looks {
     /// Whether the image for the iPhone can be made with the Xcode of this Mac, which takes
     /// less space than a ready-made one.
     pub xcode: bool,
+    /// Whether it is too small for builds and iPhones, and runs Android phones.
+    pub only_phones: bool,
 }
 
 impl Settings {
@@ -35,14 +37,32 @@ impl Settings {
                 .await
                 .ok(),
             xcode: Xcode::of_this_mac(&images, &self.tools.xcode).await.is_ok(),
+            only_phones: self.is_for_phones_only(),
         }
     }
 
-    /// Why no virtual machine of a customer can ever run on this Mac, whatever its owner
-    /// wants. Too little space is no such reason: he can make room.
-    pub fn why_never(&self) -> Option<String> {
+    /// Whether this Mac is too small for builds and iPhones, and runs Android phones.
+    pub fn is_for_phones_only(&self) -> bool {
+        self.host.is_for_phones_only()
+    }
+
+    /// Why this Mac can never run what its owner wants: something for the `iphone`, or else for
+    /// Android alone. Too little space is no such reason: the owner can make room.
+    pub fn why_never(&self, iphone: bool) -> Option<String> {
         let kind = RunnerChoice::Tart.resolve(HostTools::detect());
         let kind = kind.map_err(String::from);
-        kind.and_then(|_| self.host.most_vms()).err()
+        let fits = |_| {
+            if iphone {
+                self.host.most_vms().map(|_| ())
+            } else {
+                self.host.carries_a_phone()
+            }
+        };
+        kind.and_then(fits).err()
+    }
+
+    /// What the owner of such a Mac has to know who has just said yes to the iPhone by hand.
+    pub fn only_phones(&self, choice: RunnerChoice) -> Option<String> {
+        (choice == RunnerChoice::Tart && self.is_for_phones_only()).then(|| self.host.only_phones())
     }
 }

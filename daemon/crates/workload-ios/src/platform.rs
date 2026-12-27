@@ -104,7 +104,7 @@ impl Platform {
     pub(crate) fn memory_of_a_trial(self) -> u64 {
         match self {
             Self::Ios => IPHONE_MIB,
-            Self::Android => 4096,
+            Self::Android => PHONE_MIB,
         }
     }
 
@@ -154,6 +154,8 @@ impl Platform {
 
 /// Memory of a machine for the iPhone, in MiB.
 pub(crate) const IPHONE_MIB: u64 = 8192;
+/// The same for an Android phone, as the service orders it. A build for Android has more.
+pub(crate) const PHONE_MIB: u64 = 4096;
 
 /// The word of an order. One without it is for the iPhone, for good; one that this program
 /// does not know never counts as that.

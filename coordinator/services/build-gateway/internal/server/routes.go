@@ -35,6 +35,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -154,6 +155,11 @@ func (h *handlers) mount(r chi.Router) {
 			r.With(idle).Get("/{id}/logs", h.streamLogs)
 			r.With(idle).Get("/{id}/artifacts/{name}", h.getArtifact(h.deps.Service.OpenResult))
 			r.With(idle).Get("/{id}/artifacts-on-failure/{name}", h.getArtifact(h.deps.Service.OpenOnFailure))
+		})
+		// Without noPhones: a phone has no results, so there is no link to it, and nothing here reaches its machine.
+		// These routes read the whole body before they ask the database.
+		r.Group(func(r chi.Router) {
+			r.Use(onlyIDs)
 			h.linkRoutes(r.With(h.needInstalls, limit), makerWaits, func(r *http.Request) string {
 				id, _ := auth.IdentityFrom(r.Context())
 				return id.WorkspaceID
@@ -529,7 +535,11 @@ func onlyIDs(next http.Handler) http.Handler {
 func (h *handlers) noPhones(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		id, _ := auth.IdentityFrom(r.Context())
-		switch b, err := h.deps.Service.Get(r.Context(), id.WorkspaceID, chi.URLParam(r, "id")); {
+		// The limits of the routes begin behind this, and some of them have none.
+		ask, cancel := context.WithTimeout(r.Context(), time.Minute)
+		b, err := h.deps.Service.Get(ask, id.WorkspaceID, chi.URLParam(r, "id"))
+		cancel()
+		switch {
 		case err != nil: // nobody knows what it is
 			h.serviceError(w, r, err)
 		case b.OpensPhone():

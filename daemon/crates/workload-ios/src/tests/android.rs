@@ -1527,6 +1527,221 @@ async fn an_owner_makes_sees_and_deletes_the_image_for_android() {
     assert_eq!(mac.images(), [HAS]);
 }
 
+// ---- a Mac with 8 GB ----
+
+/// Its owner has switched on phones for Android, and nothing is on it yet.
+fn a_small_mac() -> (Mac, Settings) {
+    let mac = Mac::without_image();
+    mac.write("disk-gb", "60");
+    let mut settings = settings_for(&mac, &[Android]).with_android(true);
+    settings.host = Host {
+        memory_gb: 8,
+        cpus: 8,
+    };
+    settings.limits.check = Duration::from_millis(100);
+    (mac, settings)
+}
+
+const ONLY_PHONES: &str =
+    "this Mac has 8 GB: it runs Android phones. Building apps and iPhones need 16";
+
+#[tokio::test]
+async fn a_mac_with_8_gb_makes_its_image_and_runs_one_phone() {
+    let (mac, mut settings) = a_small_mac();
+    // It does not help to ask for two.
+    settings.max_builds = 2;
+    // Google's kit is for builds, so this Mac fetches none.
+    std::fs::remove_file(mac.path("internet/list.xml")).unwrap();
+    let service = Service::new(vec![]).await;
+    let program = mac.start_with(RunnerKind::Tart, &settings, &service);
+    program
+        .says(&format!(
+            "ready, each in its own virtual machine; {ONLY_PHONES}"
+        ))
+        .await;
+    assert!(!program.state.lock().unwrap().contains("also for Android"));
+
+    // Never more than the owner leaves, from the first machine on.
+    let calls = mac.read("calls");
+    let making = "set iogridd-making-android --random-mac --disk-size 60 --cpu 6 --memory 4096";
+    assert!(calls.contains(making), "{calls}");
+    let phone = mac.image_for_android().join("home/phone-calls");
+    let phone = std::fs::read_to_string(phone).unwrap();
+    assert!(phone.starts_with("start\npicture ") && phone.ends_with("stop\n"));
+
+    let offer = |free: u64| {
+        let all = "max_builds=1&platforms=android";
+        format!("{all}&memory_mib={free}&machines_mib=4096&images=iogrid-android%3A1")
+    };
+    wait_for("the offer", || service.last_poll().contains(&offer(4096))).await;
+    assert!(!service.last_poll().contains("cannot_build"));
+
+    service.seen().source = archive(&[]);
+    service.give(vec![demo(ONE, UNTIL_GO)]);
+    service.hears(ONE, "android begins").await;
+    program.says("in use (1 at the moment)").await;
+    wait_for("the poll", || service.last_poll().contains(&offer(0))).await;
+    // No service gives it a second one now. One that does has it wait, and nothing begins.
+    give_also(&service, demo(TWO, "echo second"));
+    service.more_polls(5).await;
+    let first = format!("iogridd-android-{ONE}");
+    assert_eq!(mac.left(), std::slice::from_ref(&first));
+    go(&mac, &first);
+    assert_eq!(service.end_of(ONE).await["status"], "succeeded");
+    assert_eq!(service.end_of(TWO).await["status"], "succeeded");
+    let calls = mac.read("calls");
+    for set in calls.lines().filter(|c| c.starts_with("set ")) {
+        assert!(set.contains(" --memory 4096"), "{set}");
+    }
+    program.end().await;
+}
+
+#[tokio::test]
+async fn a_small_mac_gives_back_whatever_is_no_phone() {
+    // Whoever has 12 GB leaves 8 for others, and that is no build either.
+    for (memory_gb, mib) in [(8, 12288), (8, 4096), (12, 8192)] {
+        let (mac, mut settings) = a_small_mac();
+        settings.host.memory_gb = memory_gb;
+        make(&settings).await.unwrap();
+        let mut large = order(ONE, "echo begins");
+        large["memory_mib"] = mib.into();
+        let service = Service::new(vec![large, build(TWO, "echo begins")]).await;
+        let program = mac.start_with(RunnerKind::Tart, &settings, &service);
+        for (attempt, why) in [
+            (
+                ONE,
+                format!("this Mac has {memory_gb} GB: it runs Android phones."),
+            ),
+            (TWO, "takes no builds for iOS".into()),
+        ] {
+            let end = service.end_of(attempt).await;
+            assert_eq!(
+                (&end["exit_code"], &end["retry"]),
+                (&json!(-1), &json!(true))
+            );
+            assert!(
+                end["note"].as_str().unwrap().contains(&why),
+                "{why} in {end}"
+            );
+        }
+        assert!(!service.seen().log.contains("begins"));
+        // And it goes on.
+        service.seen().source = archive(&[]);
+        give_also(&service, demo(THREE, "true"));
+        assert_eq!(service.end_of(THREE).await["status"], "succeeded");
+        program.end().await;
+    }
+}
+
+// A phone that runs is a customer's, and nobody takes it away.
+#[tokio::test]
+async fn no_phone_begins_while_the_owner_needs_the_memory() {
+    let (mac, settings) = a_small_mac();
+    let short = "this Mac needs its memory for itself now";
+    mac.write("memory-level", "2");
+    let service = Service::new(vec![]).await;
+    let program = mac.start_with(RunnerKind::Tart, &settings, &service);
+    // Its image waits for that too.
+    program.says(&format!("not now: {short}")).await;
+    service.more_polls(3).await;
+    assert_eq!(mac.count("pull"), 0);
+    let poll = service.last_poll();
+    assert!(
+        poll.contains("cannot_build=this+Mac+needs+its+memory"),
+        "{poll}"
+    );
+    mac.write("memory-level", "1");
+    program.says("ready, each in").await;
+
+    service.seen().source = archive(&[]);
+    service.give(vec![demo(ONE, UNTIL_GO)]);
+    service.hears(ONE, "android begins").await;
+    mac.write("memory-level", "4");
+    program.says("in use (1 at the moment)").await;
+    service.more_polls(8).await;
+    // Who waits for the next one waits for this phone, and for no fault of the Mac.
+    let poll = service.last_poll();
+    assert!(!poll.contains("cannot_build"), "{poll}");
+    assert!(poll.contains("memory_mib=0&"), "{poll}");
+    assert!(service.running_only());
+    go(&mac, &format!("iogridd-android-{ONE}"));
+    assert_eq!(service.end_of(ONE).await["status"], "succeeded");
+    program.says(&format!("not now: {short}")).await;
+    // Should macOS ever call it something else, that keeps nothing back.
+    mac.write("memory-level", "normal");
+    program.says("ready, each in").await;
+    program.end().await;
+
+    // A Mac with 16 GB is asked nothing of that.
+    let (mac, settings) = a_mac_with(16).await;
+    mac.write("memory-level", "4");
+    let service = Service::new(vec![]).await;
+    let program = mac.start_with(RunnerKind::Tart, &settings, &service);
+    program
+        .says("ready, each build in its own virtual machine; also")
+        .await;
+    assert!(!mac.path("asks-for-memory").exists());
+    program.end().await;
+}
+
+// What the owner reads while the Mac makes its image is that, though the making takes memory.
+#[tokio::test]
+async fn an_owner_of_a_small_mac_reads_how_far_its_image_is() {
+    let (mac, settings) = a_small_mac();
+    mac.write("hang-pull", "50");
+    let service = Service::new(vec![]).await;
+    let program = mac.start_with(RunnerKind::Tart, &settings, &service);
+    program.says("not now: this Mac has no image yet: ").await;
+    wait_for("the download", || mac.count("pull") == 1).await;
+    mac.write("memory-level", "2");
+    service.more_polls(5).await;
+    let poll = service.last_poll();
+    assert!(
+        poll.contains("cannot_build=preparing%3A+this+Mac+has+no+image+yet"),
+        "{poll}"
+    );
+    program.end().await;
+}
+
+// For builds such an image is good, and this Mac runs none.
+#[tokio::test]
+async fn an_image_whose_phone_does_not_start_is_none_for_a_small_mac() {
+    let (mac, settings) = a_small_mac();
+    std::fs::create_dir_all(mac.path("faults")).unwrap();
+    mac.write("faults/broken-phone", "1");
+    let why = make(&settings).await.unwrap_err();
+    assert!(
+        why.contains("the phone in it does not work: it does not start: exit 1"),
+        "{why}"
+    );
+    assert_eq!(mac.images(), [""; 0]);
+    let begun = mac.path("state/tart/vms/iogridd-making-android");
+    let record = Record::read(&begun).unwrap();
+    assert!(record.slow.is_empty() && !record.done.iter().any(|d| d == "first-start"));
+    // The next try does only what is missing.
+    std::fs::remove_file(begun.join("home/broken-phone")).unwrap();
+    make(&settings).await.unwrap();
+    assert_eq!(mac.count("pull"), 1);
+    assert!(Record::read(&mac.image_for_android())
+        .unwrap()
+        .slow
+        .is_empty());
+}
+
+#[tokio::test]
+async fn by_hand_a_small_mac_makes_only_the_image_for_android() {
+    let (mac, settings) = a_small_mac();
+    let (_, say) = listener();
+    let why = image::make(&settings, None, say.clone()).await.unwrap_err();
+    assert_eq!(why, ONLY_PHONES);
+    let why = image::fetch(&settings, "26.5", say.clone())
+        .await
+        .unwrap_err();
+    assert_eq!(why, ONLY_PHONES);
+    image::make_android(&settings, say).await.unwrap();
+    assert!(mac.image_for_android().exists());
+}
+
 // ---- React Native ----
 
 /// The files of a customer. Each `hermesc` says where it lies and what it was asked.
