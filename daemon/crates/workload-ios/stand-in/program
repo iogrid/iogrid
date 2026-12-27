@@ -1,0 +1,82 @@
+#!/bin/bash
+# Stands in for Docker, and for what goes into the network of a container, in the machine of a customer's
+# program: see `linux`, which has the rest of that machine. There is one container, `program.py`, and what the
+# image is called decides how it is. All that Docker knows lies in ~/container.
+name="$(basename "$0")"
+programs="$(dirname "$(realpath "$0")")"
+at="$HOME/container"
+mkdir -p "$at"
+image="$(cat "$at/image" 2> /dev/null)"
+
+if [ "$1" = it-runs ]; then # the container from its start to its end
+  setting=()
+  while read -r word; do
+    if [ "$last" = -e ]; then setting+=("$word"); fi
+    last="$word"
+  done < "$at/created"
+  cd "$at" || exit 1
+  touch net
+  env "${setting[@]}" python3 -I "$programs/program.py" "$image" "$(cat "$HOME/../pid")" 2>&1 &
+  echo $! > pid
+  exec 2> /dev/null # bash says too how it ended
+  wait $!
+  code=$?
+  rm net
+  echo "$code" > code.new
+  mv code.new code
+  exit
+fi
+
+echo "$name $1 $2" >> "$HOME/guest-calls"
+last="${*: -1}"
+case "$name $1" in
+  "docker pull")
+    # Its name server is gone too when nothing goes out.
+    if grep -q '^--net-softnet-block=.*[,=]0\.0\.0\.0/0' "$HOME/../options"; then
+      echo "Error response from daemon: dial tcp: lookup example.org: no such host" >&2
+      exit 1
+    fi
+    case "$last" in
+      *missing*) echo "Error response from daemon: manifest for $last not found: manifest unknown" >&2; exit 1 ;;
+      *busy*) echo "Error response from daemon: toomanyrequests: You have reached your pull rate limit" >&2; exit 1 ;;
+      *slow*) exec sleep 600 ;;
+    esac
+    echo "$last" > "$at/image" ;;
+  "docker image") # inspect [--format <text>] <image>
+    [ "$last" = "$image" ] || { echo "Error: No such image: $last" >&2; exit 1; }
+    case "$image" in *intel*) echo amd64 ;; *) echo arm64 ;; esac ;;
+  "docker create")
+    printf '%s\n' "$@" > "$at/created" ;;
+  "docker start")
+    case "$image" in *broken*) echo "Error: exec: $(sed -n '$p' "$at/created"): not found" >&2; exit 1 ;; esac
+    : > "$at/log"
+    setsid "$0" it-runs > "$at/log" 2>&1 < /dev/null &
+    echo $! > "$at/runs"
+    until [ -s "$at/pid" ] || [ -e "$at/code" ]; do sleep 0.02; done ;;
+  "docker logs") # -f --tail <all|0> program
+    if [ "$4" = all ]; then from=+1; else from=0; fi
+    exec tail -c "$from" -f -s 0.1 --pid="$(cat "$at/runs")" "$at/log" ;;
+  "docker wait")
+    until [ -e "$at/code" ]; do sleep 0.02; done
+    # Nothing is said any more in a machine that has ended.
+    kill -0 "$(cat "$HOME/../pid")" 2> /dev/null || exit 1
+    cat "$at/code" ;;
+  "docker inspect")
+    case "$*" in
+      *OOMKilled*) if [ -e "$at/greedy" ]; then echo true; else echo false; fi ;;
+      *SandboxKey*) if [ -e "$at/net" ]; then echo "$at/net"; fi ;;
+    esac ;;
+  "docker stop") # -t <seconds> program
+    kill -TERM "$(cat "$at/pid")" 2> /dev/null
+    for _ in $(seq $(($3 * 20))); do
+      if [ -e "$at/code" ]; then exit; fi
+      sleep 0.05
+    done
+    kill -KILL "$(cat "$at/pid")" 2> /dev/null
+    exit 0 ;;
+  "nsenter --net=/run/iogrid-program")
+    [ -e "$HOME/root/run/iogrid-program" ] || { echo "nsenter: cannot open $1" >&2; exit 1; }
+    shift
+    exec "$@" ;;
+  # These have nothing to do here: mkfs.ext4
+esac

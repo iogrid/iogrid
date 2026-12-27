@@ -22,6 +22,7 @@ use crate::images::{Broken, Job};
 use crate::logs::{Logs, Masker};
 use crate::measured::Measured;
 use crate::platform::{Platform, IPHONE_MIB};
+use crate::program::Programs;
 use crate::tart::{NotReady, Offer};
 use crate::{Runner, RunnerKind, Stop, StopReason, SwitchOff};
 
@@ -64,7 +65,7 @@ pub struct Now {
 pub fn spawn_build_poller(
     config: BuildPollerConfig,
     http: reqwest::Client,
-    runner: Runner,
+    runner: impl Into<Arc<Runner>>,
     on_state: impl Fn(Now) + Send + Sync + 'static,
     shutdown: watch::Receiver<bool>,
 ) -> JoinHandle<()> {
@@ -119,7 +120,8 @@ struct Poller {
 }
 
 /// The room for builds on this Mac: so many at a time, and so much memory for their machines.
-struct Room {
+/// The programs of customers have theirs in it too ([`crate::program`]).
+pub(crate) struct Room {
     places: Arc<Semaphore>,
     memory: Arc<Semaphore>,
     /// All of the memory, in MiB.
@@ -127,16 +129,22 @@ struct Room {
 }
 
 /// A place, and the memory for one machine in it. Both are free again when it is dropped.
-type InRoom = [OwnedSemaphorePermit; 2];
+pub(crate) type InRoom = [OwnedSemaphorePermit; 2];
 
 impl Room {
-    fn new(runner: &Runner) -> Self {
-        let most = u32::try_from(runner.memory).unwrap_or(u32::MAX);
+    pub(crate) fn new(places: usize, memory: u64) -> Self {
+        let most = u32::try_from(memory).unwrap_or(u32::MAX);
         Self {
-            places: Arc::new(Semaphore::new(runner.max_builds)),
+            places: Arc::new(Semaphore::new(places)),
             memory: Arc::new(Semaphore::new(most as usize)),
             most,
         }
+    }
+
+    /// The places and the memory that nobody has now.
+    pub(crate) fn free(&self) -> (usize, u64) {
+        let memory = self.memory.available_permits();
+        (self.places.available_permits(), memory as u64)
     }
 
     fn part(&self, mib: u64) -> u32 {
@@ -144,7 +152,7 @@ impl Room {
     }
 
     /// Both at once, or none of them.
-    fn try_enter(&self, mib: u64) -> Option<InRoom> {
+    pub(crate) fn try_enter(&self, mib: u64) -> Option<InRoom> {
         let place = Arc::clone(&self.places).try_acquire_owned().ok()?;
         let memory = Arc::clone(&self.memory).try_acquire_many_owned(self.part(mib));
         Some([place, memory.ok()?])
@@ -163,6 +171,8 @@ struct Places {
     room: Arc<Room>,
     /// Ends the job that is in it and gives way.
     gives_way: Option<Stop>,
+    /// So do the programs of customers.
+    programs: Arc<Programs>,
 }
 
 impl Places {
@@ -174,6 +184,7 @@ impl Places {
         if let Some(job) = &self.gives_way {
             job.now(StopReason::Over);
         }
+        self.programs.give_way(self.room.free(), mib);
         self.room.enter(mib).await
     }
 }
@@ -186,12 +197,13 @@ enum Work {
 }
 
 impl Poller {
-    fn new(http: reqwest::Client, url: String, runner: Runner) -> Self {
+    fn new(http: reqwest::Client, url: String, runner: impl Into<Arc<Runner>>) -> Self {
+        let runner = runner.into();
         Self {
             http,
             url,
-            room: Arc::new(Room::new(&runner)),
-            runner: Arc::new(runner),
+            room: Arc::clone(&runner.room),
+            runner,
             answered: false,
             begun: HashSet::new(),
             running: HashMap::new(),
@@ -493,7 +505,12 @@ impl Poller {
                     let gives_way = self.gives_way.clone();
                     self.begin(build, |stop| async move {
                         let masker = Arc::new(Masker::new(&a.secrets));
-                        let room = Places { room, gives_way };
+                        let programs = Arc::clone(&runner.tart.images.programs);
+                        let room = Places {
+                            room,
+                            gives_way,
+                            programs,
+                        };
                         let mut measured = Measured::default();
                         let work =
                             build_it(&runner, &a, &attempt, &masker, &stop, &room, &mut measured);

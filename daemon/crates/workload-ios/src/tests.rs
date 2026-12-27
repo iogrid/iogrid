@@ -29,6 +29,7 @@ use super::make::{NoXcode, Xcode, RECIPE};
 use super::*;
 
 mod android;
+mod program;
 
 const NAME: &str = "ghcr.io/example/macos-tahoe-xcode";
 const IMAGE: &str = "ghcr.io/example/macos-tahoe-xcode@sha256:5";
@@ -330,7 +331,7 @@ impl Mac {
         self.start_runner(Runner::new(kind, settings), service)
     }
 
-    fn start_runner(&self, runner: Runner, service: &Service) -> Program {
+    fn start_runner(&self, runner: impl Into<Arc<Runner>>, service: &Service) -> Program {
         let state = Arc::new(Mutex::new(String::new()));
         let seen = Arc::clone(&state);
         let (shutdown, end) = watch::channel(false);

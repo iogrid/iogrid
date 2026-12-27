@@ -173,7 +173,7 @@ fn lines(archives: &[Archive]) -> String {
 }
 
 /// Begins each script. `put` writes a file of the system.
-fn begin(linux: &Linux) -> String {
+pub(crate) fn begin(linux: &Linux) -> String {
     format!(
         "set -euo pipefail\nroot=\"{}\"\n\
          put() {{ # <file>\n\
