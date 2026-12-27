@@ -15,6 +15,7 @@ const (
 	// closeAtOnce is how many builds CloseWorkspace reads in one go.
 	closeAtOnce = 100
 	accountGone = "the account was deleted"
+	ordererGone = "whoever ordered it has deleted the account" // what the others in the workspace read
 )
 
 // Closed says whether the workspace is closed. Every request with an API key asks it, because
@@ -28,6 +29,33 @@ func (s *Service) Closed(ctx context.Context, workspaceID string) (bool, error) 
 // error, and for a workspace that has nothing.
 func (s *Service) EndsWith(end func(ctx context.Context, workspaceID string) error) {
 	s.ends = append(s.ends, end)
+}
+
+// EndsWithPerson is EndsWith for what a person has begun in a workspace that belongs to somebody else.
+func (s *Service) EndsWithPerson(end func(ctx context.Context, person string) error) {
+	s.personEnds = append(s.personEnds, end)
+}
+
+// EndPerson ends what a person has begun, in whatever workspace, because the account is deleted: the
+// links that they have made, the phones that they have open, the builds that they have ordered and
+// that are not over yet. The workspace of somebody else would pay for it, and nobody is left who
+// ends it. What is over stays as it is, and so does everything of the others. It can be repeated.
+func (s *Service) EndPerson(ctx context.Context, person string) error {
+	for _, end := range s.personEnds {
+		if err := end(ctx, person); err != nil {
+			return err
+		}
+	}
+	live, err := s.store.ListLiveOf(ctx, person)
+	if err != nil {
+		return err
+	}
+	for _, b := range live {
+		if _, err := s.Cancel(ctx, b.WorkspaceID, b.ID, ordererGone); err != nil && !errors.Is(err, workloadclient.ErrAlreadyTerminal) {
+			return fmt.Errorf("cancel build %s: %w", b.ID, err)
+		}
+	}
+	return nil
 }
 
 // CloseWorkspace ends what runs for a workspace whose owner deletes the account, and lets go of

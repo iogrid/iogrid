@@ -13,7 +13,15 @@ func TestPostgresEveryColumnWithWordsIsThoughtAbout(t *testing.T) {
 	pool, cleanup := newPostgresFixture(t)
 	defer cleanup()
 	erasetest.Words(t, pool, map[string]string{
+		"stays: the id of a person. identity-svc has emptied the account, so it leads to nobody": `
+			vpn_session_escrow.customer_id vpn_sessions.customer_id
+		`,
+		"stays: the number of a row or of a computer, and no person": `
+			vpn_provider_inner_ip_alloc.provider_id vpn_providers.id vpn_session_escrow.session_id vpn_sessions.current_provider_id vpn_sessions.id
+			vpn_sessions.primary_provider_id
+		`,
 		"goes: CleanCandidates deletes the addresses that a computer had offered": `
+			ice_candidates.provider_id ice_candidates.session_id
 			ice_candidates.candidate_type ice_candidates.connection_address ice_candidates.foundation ice_candidates.related_address ice_candidates.transport
 		`,
 		"stays: a key that a device made for one connection, and how that went; no name and no address of a home": `

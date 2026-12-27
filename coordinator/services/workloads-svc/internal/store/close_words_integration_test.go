@@ -19,8 +19,11 @@ func TestPostgres_EveryColumnWithWordsIsThoughtAbout(t *testing.T) {
 			workloads.ios_build_spec workloads.labels workloads.result
 		`,
 		"stays: a word of ours, out of a list, or a number without a name": `
-			workload_assignments.image workload_assignments.latest_status workload_assignments.provider_id workloads.priority workloads.status
-			workloads.submitted_by_user_id workloads.type workloads.workspace_id
+			workload_assignments.id workload_assignments.image workload_assignments.latest_status workload_assignments.provider_id workloads.priority workloads.status
+			workload_assignments.workload_id workloads.id workloads.type workloads.workspace_id
+		`,
+		"stays: the id of whoever ordered it. EndPerson cancels what is not over, and then the id leads to nobody": `
+			workloads.submitted_by_user_id
 		`,
 		"stays: what a computer can do, under its number": `
 			build_macs.cannot_build build_macs.cannot_fetch build_macs.cannot_start build_macs.images build_macs.off_platforms build_macs.owner_user_id

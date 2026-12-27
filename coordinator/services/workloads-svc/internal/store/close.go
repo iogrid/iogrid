@@ -19,6 +19,10 @@ import (
 // Nobody can order there any more by then. It can be repeated.
 type Closer interface {
 	CloseWorkspace(ctx context.Context, workspace string) error
+	// EndPerson cancels what a person has ordered and what is not over yet, in whatever workspace:
+	// that of somebody else would pay for it. Builds are not here: build-gateway has ordered them
+	// for the person, and ends them itself.
+	EndPerson(ctx context.Context, person string) error
 }
 
 // stays names what is left of a workload when that which names the customer goes: how much, how long
@@ -47,10 +51,8 @@ func (m *memStore) CloseWorkspace(ctx context.Context, workspace string) error {
 		}
 	}
 	m.mu.Unlock()
-	for _, id := range open {
-		if err := m.CancelWorkload(ctx, id, ""); err != nil && !errors.Is(err, ErrInvalidState) {
-			return err
-		}
+	if err := cancelAll(ctx, m, open); err != nil {
+		return err
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -67,6 +69,27 @@ func (m *memStore) CloseWorkspace(ctx context.Context, workspace string) error {
 			if a.WorkloadID == w.ID {
 				a.RejectionReason = ""
 			}
+		}
+	}
+	return nil
+}
+
+func (m *memStore) EndPerson(ctx context.Context, person string) error {
+	m.mu.Lock()
+	var open []string
+	for id, w := range m.workloads {
+		if w.SubmittedByUserID == person && !w.Status.Terminal() && !w.IsBuild() {
+			open = append(open, id)
+		}
+	}
+	m.mu.Unlock()
+	return cancelAll(ctx, m, open)
+}
+
+func cancelAll(ctx context.Context, s Store, ids []string) error {
+	for _, id := range ids {
+		if err := s.CancelWorkload(ctx, id, ""); err != nil && !errors.Is(err, ErrInvalidState) {
+			return err
 		}
 	}
 	return nil
@@ -95,22 +118,28 @@ func reduce[T any](v **T, column string) error {
 
 // --- PostgreSQL --------------------------------------------------------------
 
-func (p *pgStore) CloseWorkspace(ctx context.Context, workspace string) error {
-	// An order that a machine works on ends as if its customer had cancelled it, so the machine hears
-	// of it. A proxy connection has nobody to tell, and there may be very many.
-	rows, err := p.pool.Query(ctx, `SELECT id::text FROM workloads WHERE workspace_id = $1 AND type <> 'bandwidth' AND status = ANY($2)`,
-		workspace, stillLive)
+func (p *pgStore) EndPerson(ctx context.Context, person string) error {
+	return p.cancelThese(ctx, `submitted_by_user_id = $2 AND type NOT IN ('`+TypeIOSBuild+`', '`+TypeAndroidBuild+`')`, person)
+}
+
+// cancelThese cancels the live orders that where names, with $2 for of.
+func (p *pgStore) cancelThese(ctx context.Context, where, of string) error {
+	rows, err := p.pool.Query(ctx, `SELECT id::text FROM workloads WHERE status = ANY($1) AND `+where, stillLive, of)
 	if err != nil {
-		return fmt.Errorf("live orders of a workspace: %w", err)
+		return fmt.Errorf("live orders: %w", err)
 	}
 	orders, err := pgx.CollectRows(rows, pgx.RowTo[string])
 	if err != nil {
-		return fmt.Errorf("live orders of a workspace: %w", err)
+		return fmt.Errorf("live orders: %w", err)
 	}
-	for _, id := range orders {
-		if err := p.CancelWorkload(ctx, id, ""); err != nil && !errors.Is(err, ErrInvalidState) {
-			return err
-		}
+	return cancelAll(ctx, p, orders)
+}
+
+func (p *pgStore) CloseWorkspace(ctx context.Context, workspace string) error {
+	// An order that a machine works on ends as if its customer had cancelled it, so the machine hears
+	// of it. A proxy connection has nobody to tell, and there may be very many.
+	if err := p.cancelThese(ctx, `workspace_id = $2 AND type <> '`+TypeBandwidth+`'`, workspace); err != nil {
+		return err
 	}
 
 	// There may be a workload for every connection through the proxy, so it goes in short steps, the

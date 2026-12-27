@@ -114,6 +114,7 @@ func buildDemos(ctx context.Context, logger *slog.Logger, pool *pgxpool.Pool, sv
 		h.Origins = []string{u.Scheme + "://" + u.Host}
 	}
 	svc.EndsWith(d.EndWorkspace)
+	svc.EndsWithPerson(d.EndPerson)
 	return h.Mount, d
 }
 

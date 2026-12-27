@@ -46,6 +46,10 @@ type Store interface {
 	// email is a no-op that returns the existing row.
 	UpsertSubscription(ctx context.Context, in SubscribeInput) (*Subscription, error)
 
+	// Forget deletes the subscriptions of these addresses, whatever their state: their owner has
+	// deleted the account.
+	Forget(ctx context.Context, emails []string) error
+
 	// ----- Uptime ledger -------------------------------------------
 
 	// RecordSample upserts one day's sample. Idempotent on (service, day).

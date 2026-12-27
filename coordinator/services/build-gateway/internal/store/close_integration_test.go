@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -66,5 +67,39 @@ func TestClose_WhileOrdersArrive(t *testing.T) {
 	}
 	if err := order(name, 41); !errors.Is(err, builds.ErrWorkspaceClosed) {
 		t.Errorf("an order afterwards: %v", err)
+	}
+}
+
+// What a person has ordered and what is not over yet, in whatever workspace. The machine of a phone is
+// not among it.
+func TestListLiveOf(t *testing.T) {
+	s := NewPostgres(testPool(t), nil)
+	if err := s.EnsureSchema(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	she := fmt.Sprintf("she-%d", time.Now().UnixNano())
+	memory := NewInMemory(nil)
+	for n, b := range []builds.Build{
+		{SubmittedByUserID: she, Status: builds.StatusRunning},
+		{SubmittedByUserID: she, Status: builds.StatusQueued},
+		{SubmittedByUserID: she, Status: builds.StatusSucceeded},
+		{SubmittedByUserID: she, Status: builds.StatusRunning, Job: builds.Job{DemoID: "a-phone"}},
+		{SubmittedByUserID: "another", Status: builds.StatusRunning},
+	} {
+		b.ID, b.WorkspaceID = fmt.Sprintf("%s-%d", she, n), fmt.Sprintf("ws-%s-%d", she, n)
+		if err := errors.Join(s.Create(t.Context(), &b, 1000), memory.Create(t.Context(), &b, 1000)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, st := range map[string]builds.Store{"PostgreSQL": s, "memory": memory} {
+		live, err := st.ListLiveOf(t.Context(), she)
+		var ids []string
+		for _, b := range live {
+			ids = append(ids, b.ID)
+		}
+		slices.Sort(ids)
+		if want := []string{she + "-0", she + "-1"}; err != nil || !slices.Equal(ids, want) {
+			t.Errorf("%s: %q, %v, want %q", name, ids, err, want)
+		}
 	}
 }

@@ -193,6 +193,35 @@ func testCloseWorkspace(t *testing.T, store Store) {
 
 func TestCloseWorkspace(t *testing.T) { testCloseWorkspace(t, NewInMemory()) }
 
+// testEndPerson: what the person has ordered ends in every workspace, and nothing else changes.
+func testEndPerson(t *testing.T, store Store) {
+	s := shelf{T: t, Store: store, attempts: map[string]string{}}
+	she := uuid.NewString()
+	hers := func(kind string, status Status) *Workload {
+		w := full(uuid.NewString(), kind, status)
+		w.SubmittedByUserID = she
+		return s.put(w)
+	}
+	live := []*Workload{hers(TypeDocker, StatusRunning), hers(TypeGPU, StatusQueued), hers(TypeBandwidth, StatusDispatched)}
+	stays := []*Workload{hers(TypeDocker, StatusSucceeded), hers(TypeIOSBuild, StatusRunning), hers(TypeAndroidBuild, StatusQueued),
+		s.put(full(live[0].WorkspaceID, TypeDocker, StatusRunning))}
+	for range 2 {
+		if err := store.(Closer).EndPerson(t.Context(), she); err != nil {
+			t.Fatal(err)
+		}
+		for _, w := range live {
+			if got, a := s.get(w.ID); got.Status != StatusCancelled || a.LatestStatus != StatusCancelled || got.Labels["ada"] != theirs {
+				t.Errorf("%s is %s, its attempt %s, with the labels %v", w.Type, got.Status, a.LatestStatus, got.Labels)
+			}
+		}
+		for _, w := range stays {
+			s.untouched(w.Type+" "+string(w.Status), w)
+		}
+	}
+}
+
+func TestEndPerson(t *testing.T) { testEndPerson(t, NewInMemory()) }
+
 // What a caller still holds does not change in their hands.
 func TestCloseWorkspace_LeavesWhatACallerHolds(t *testing.T) {
 	s, w := NewInMemory(), full("ws", TypeDocker, StatusSucceeded)

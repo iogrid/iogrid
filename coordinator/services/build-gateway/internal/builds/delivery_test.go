@@ -1307,3 +1307,46 @@ func TestCloseWorkspace(t *testing.T) {
 	}
 	built("ws-2")
 }
+
+// Whoever deletes the account leaves nothing running in the workspace of somebody else. Everything
+// there that is of the others, and what is over, stays.
+func TestEndPerson(t *testing.T) {
+	e := newRestartEnv(t)
+	order := func(person string) *builds.Build {
+		t.Helper()
+		b, err := e.gateway().Submit(bg, "a-team", person, "free", validSubmit())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	over, live, other := order("she"), order("she"), order("he")
+	e.report(t, over.ID, builds.StatusRunning, 0)
+	e.report(t, over.ID, builds.StatusSucceeded, 0)
+	s, away := e.gateway(), errors.New("her phones are away")
+	var ended []string
+	s.EndsWithPerson(func(_ context.Context, person string) error {
+		ended = append(ended, person)
+		return away
+	})
+	if err := s.EndPerson(bg, "she"); !errors.Is(err, away) {
+		t.Errorf("a phone that does not end: %v", err)
+	}
+	away = nil
+	for range 2 {
+		if err := s.EndPerson(bg, "she"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if want := []string{"she", "she", "she"}; !slices.Equal(ended, want) {
+		t.Errorf("ended %q", ended)
+	}
+	if c := e.disp.Cancels(); !slices.Equal(slices.Compact(slices.Clone(c)), []string{live.ID}) {
+		t.Errorf("cancelled: %v, want only %s", c, live.ID)
+	}
+	for id, want := range map[string]bool{over.ID: false, live.ID: true, other.ID: false} {
+		if got := e.stored(t, id).StatusNote == "cancel requested: whoever ordered it has deleted the account"; got != want {
+			t.Errorf("%s is being cancelled: %t, want %t", id, got, want)
+		}
+	}
+}

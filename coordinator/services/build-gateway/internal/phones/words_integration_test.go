@@ -16,11 +16,11 @@ func TestEveryColumnWithWordsIsThoughtAbout(t *testing.T) {
 			build_gateway_app_certificates.app build_gateway_app_certificates.sha256 build_gateway_app_certificates.workspace_id build_gateway_demo_gaps.demo_id
 			build_gateway_demo_link_apps.app build_gateway_demo_link_apps.app_id build_gateway_demo_link_apps.artifact build_gateway_demo_link_apps.build_id
 			build_gateway_demo_link_apps.id build_gateway_demo_link_apps.link_id build_gateway_demo_links.app build_gateway_demo_links.artifact
-			build_gateway_demo_links.build_id build_gateway_demo_links.ended_why build_gateway_demo_links.id build_gateway_demo_links.made_by
+			build_gateway_demo_links.build_id build_gateway_demo_links.ended_why build_gateway_demo_links.id
 			build_gateway_demo_links.made_with build_gateway_demo_links.platform build_gateway_demo_links.reference_sha256 build_gateway_demo_links.workspace_id
 			build_gateway_demos.again_key_sha256 build_gateway_demos.apps build_gateway_demos.data_key_sha256 build_gateway_demos.data_url
 			build_gateway_demos.device_key_sha256 build_gateway_demos.ends_why build_gateway_demos.id build_gateway_demos.link_id build_gateway_demos.order_id
-			build_gateway_demos.person build_gateway_demos.phone_id build_gateway_demos.reason build_gateway_demos.relay build_gateway_demos.status
+			build_gateway_demos.phone_id build_gateway_demos.reason build_gateway_demos.relay build_gateway_demos.status
 			build_gateway_demos.viewer_key_sha256 build_gateway_demos.workspace_id build_gateway_files.build_id build_gateway_files.key build_gateway_files.place
 			build_gateway_files.workspace_id build_gateway_install_addresses.address_hash build_gateway_install_addresses.reference_hash
 			build_gateway_install_files.attempt_id build_gateway_install_files.build_id build_gateway_install_files.bundle_id build_gateway_install_files.facts
@@ -40,7 +40,10 @@ func TestEveryColumnWithWordsIsThoughtAbout(t *testing.T) {
 			build_gateway_phones.id build_gateway_phones.link_id build_gateway_phones.name build_gateway_phones.platform build_gateway_phones.workspace_id
 			build_gateway_secrets.build_id build_gateway_secrets.sealed
 		`,
-		"goes: Build.forget empties what the customer wrote; the times, the computer and the payment stay": `
+		"goes with its workspace, or 90 days after it has ended. In the workspace of somebody else it is until then the id of a person who is gone, and leads to nobody": `
+			build_gateway_demo_links.made_by build_gateway_demos.person
+		`,
+		"goes: Build.forget empties what the customer wrote; the times, the computer, the payment and the id of whoever ordered it stay, which leads to nobody": `
 			build_gateway_builds.record
 		`,
 		"stays: a number without a name, or a word of ours": `

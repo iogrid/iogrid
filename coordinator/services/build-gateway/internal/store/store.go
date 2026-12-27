@@ -314,6 +314,13 @@ func (s *InMemory) ListRunningOn(_ context.Context, providerIDs []string) ([]*bu
 	return s.list("", builds.StatusRunning, 0, func(b *builds.Build) bool { return slices.Contains(providerIDs, b.ProviderID) }), nil
 }
 
+// ListLiveOf implements Store.
+func (s *InMemory) ListLiveOf(_ context.Context, person string) ([]*builds.Build, error) {
+	return s.list("", "", 0, func(b *builds.Build) bool {
+		return b.SubmittedByUserID == person && !b.Status.Terminal() && b.DemoID == ""
+	}), nil
+}
+
 // ListOpen implements Store — every build across all workspaces the reaper has
 // work with, oldest-first so it handles the longest-stuck rows first.
 func (s *InMemory) ListOpen(_ context.Context) ([]*builds.Build, error) {

@@ -30,9 +30,10 @@
 //
 // All of the first group but the last require a customer API key. The routes under /internal/v1 take
 // the dispatch token (dispatchTokenMiddleware); workloads-svc calls them, also on
-// behalf of the Macs. Those under /internal/v1/workspaces take the token of gateway-bff:
+// behalf of the Macs. Those under /internal/v1/workspaces and /people take the token of gateway-bff:
 //
 //	DELETE /internal/v1/workspaces/{workspace}  its owner deletes his account (close_workspace.go)
+//	DELETE /internal/v1/people/{person}         and what they have begun in the workspaces of others
 //
 // docs/adr/0003-ios-build-delivery.md is the contract, and
 // docs/contracts/builds-v1 what Android adds to it.
@@ -172,6 +173,7 @@ func (h *handlers) mount(r chi.Router) {
 	})
 	h.mountInstalls(r, limit, idle)
 	r.With(noStore, h.serviceTokenMiddleware, limit).Delete("/internal/v1/workspaces/{workspace}", h.closeWorkspace)
+	r.With(noStore, h.serviceTokenMiddleware, limit).Delete("/internal/v1/people/{person}", h.endPerson)
 
 	// Internal provider/runner-facing subtree — dispatch-token guarded, NEVER
 	// a customer API key. This is the path the daemon's build progress reaches

@@ -11,6 +11,13 @@ func TestPostgres_CloseWorkspace(t *testing.T) {
 	testCloseWorkspace(t, NewPostgres(pool))
 }
 
+func TestPostgres_EndPerson(t *testing.T) {
+	pool, cleanup := newPostgresPool(t)
+	defer cleanup()
+	wipeAndMigrate(t, pool)
+	testEndPerson(t, NewPostgres(pool))
+}
+
 // There is a workload for every connection through the proxy: many more than one step takes, and many
 // of the same instant.
 func TestPostgres_CloseWorkspace_ManyConnections(t *testing.T) {

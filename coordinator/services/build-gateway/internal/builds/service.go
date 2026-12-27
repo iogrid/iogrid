@@ -93,6 +93,10 @@ type Store interface {
 	// ListUnclosed returns up to limit builds of the workspace that CloseWorkspace has not
 	// marked yet. They have no EnvVars.
 	ListUnclosed(ctx context.Context, workspaceID string, limit int) ([]*Build, error)
+	// ListLiveOf returns the builds that this person has ordered, in whatever workspace, and that are
+	// not over yet. Without the orders for the machine of a phone: whoever ends the phone ends those,
+	// after the data of the phone is saved. They have no EnvVars.
+	ListLiveOf(ctx context.Context, person string) ([]*Build, error)
 	// Secrets returns the SealedSecrets that Create got, nil if there are none (any
 	// more). Update deletes them in the step in which a build becomes terminal.
 	Secrets(ctx context.Context, id string) ([]byte, error)
@@ -214,6 +218,7 @@ type Service struct {
 	notAnew     func(ctx context.Context, id string) (bool, error)
 	phones      Phones
 	ends        []func(ctx context.Context, workspaceID string) error // see EndsWith
+	personEnds  []func(ctx context.Context, person string) error      // see EndsWithPerson
 }
 
 // NotAnew is for builds that cannot begin a second time: no Mac gets one for which this says yes. It has to be

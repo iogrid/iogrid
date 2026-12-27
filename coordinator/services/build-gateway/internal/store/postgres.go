@@ -601,6 +601,14 @@ SELECT record - 'env_vars', job - 'statement' - 'measured', credit FROM build_ga
  ORDER BY submitted_at DESC`, providerIDs)
 }
 
+// ListLiveOf implements Store.
+func (s *Postgres) ListLiveOf(ctx context.Context, person string) ([]*builds.Build, error) {
+	return s.query(ctx, `
+SELECT record - 'env_vars', job - 'statement' - 'measured', credit FROM build_gateway_builds
+ WHERE status NOT IN `+terminalStatuses+` AND record->>'submitted_by_user_id' = $1 AND NOT COALESCE(job ? 'demo_id', FALSE)
+ ORDER BY submitted_at DESC`, person)
+}
+
 func (s *Postgres) query(ctx context.Context, q string, args ...any) ([]*builds.Build, error) {
 	rows, err := s.pool.Query(ctx, q, args...)
 	if err != nil {
