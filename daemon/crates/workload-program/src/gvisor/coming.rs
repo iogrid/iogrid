@@ -5,6 +5,9 @@
 //! image takes over an ordinary line at home: some minutes, and more with each byte that has come. After that
 //! the image is late. It comes on, but what its order holds is on offer again, and as soon as another program
 //! needs that, the late one gives way.
+//!
+//! To unpack it has a time of its own. How long that takes is up to whoever made the image, and all others wait
+//! for it.
 
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::time::Duration;
@@ -14,8 +17,11 @@ use tokio::time::Instant;
 
 /// So much a second an ordinary line at home brings, 34 Mbit/s.
 const ORDINARY: u64 = 4 << 20;
+/// So many MiB of a packed image a slow computer unpacks in a second.
+const UNPACKED: u32 = 32;
 
 pub(super) struct Coming {
+    patience: Duration,
     until: Mutex<Instant>,
     late: AtomicBool,
     /// Of several runs that need the same image one fetches it.
@@ -25,6 +31,7 @@ pub(super) struct Coming {
 impl Coming {
     pub(super) fn new(patience: Duration) -> Self {
         Self {
+            patience,
             until: Mutex::new(Instant::now() + patience),
             late: AtomicBool::new(false),
             one: tokio::sync::Mutex::default(),
@@ -40,6 +47,12 @@ impl Coming {
     pub(super) fn bytes(&self, many: usize) {
         let nanos = many as u64 * 1_000_000_000 / ORDINARY;
         self.more(Duration::from_nanos(nanos));
+    }
+
+    /// All of it is here, and it is unpacked now. What is left of the time to fetch it does not count for that.
+    pub(super) fn unpacks(&self, mib: u32) {
+        let time = Duration::from_secs(u64::from(mib / UNPACKED));
+        *self.until.lock() = Instant::now() + self.patience + time;
     }
 
     /// Once late it stays so: its place may be on offer already.
@@ -82,6 +95,8 @@ mod tests {
         tokio::time::advance(Duration::from_secs(2)).await;
         assert!(coming.late());
         coming.bytes(1 << 30);
+        assert!(coming.late());
+        coming.unpacks(1000);
         assert!(coming.late());
     }
 }

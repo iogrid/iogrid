@@ -108,6 +108,8 @@ pub struct Settings {
     pub keep_free_mib: u32,
     /// So long an image may take, and longer the more of it has come.
     pub patience: Duration,
+    /// How many files can still be made on a disk, and how many it can have.
+    pub files: fn(&Path) -> io::Result<(u64, u64)>,
 }
 
 impl Settings {
@@ -131,6 +133,7 @@ impl Settings {
             to_begin_mib: 25 * 1024,
             keep_free_mib: 10 * 1024,
             patience: PATIENCE,
+            files: files_of,
         }
     }
 }
@@ -270,6 +273,17 @@ fn free_mib(folder: &Path) -> io::Result<u32> {
     let disk = rustix::fs::statvfs(folder)?;
     let bytes = disk.f_bavail.saturating_mul(disk.f_frsize);
     Ok(u32::try_from(bytes >> 20).unwrap_or(u32::MAX))
+}
+
+fn files_of(folder: &Path) -> io::Result<(u64, u64)> {
+    let disk = rustix::fs::statvfs(folder)?;
+    Ok((disk.f_favail, disk.f_files))
+}
+
+/// Of the files that a disk can have so many stay free: 5 %. Many file systems have a fixed number of them, and an
+/// empty one counts as well. One that has no such number says 0.
+fn kept_files((_, all): (u64, u64)) -> u64 {
+    all / 20
 }
 
 /// What a folder takes on the disk, in MiB. Links are not followed and no other disk is counted.
@@ -432,6 +446,10 @@ impl Gvisor {
 
     fn folder_for_coming(&self) -> PathBuf {
         self.settings.disk.join("coming")
+    }
+
+    fn files(&self) -> io::Result<(u64, u64)> {
+        (self.settings.files)(&self.settings.disk)
     }
 
     /// The free space, as if nothing were on its way.
@@ -625,6 +643,7 @@ impl Gvisor {
             if !self.missing(&image, &folder.0).await?.is_empty() {
                 continue;
             }
+            coming.unpacks(order.image_mib);
             run.unpacks.store(true, Relaxed);
             // Of those that were ended in the middle.
             self.forget_what_was_begun().await.map_err(here)?;
@@ -685,9 +704,12 @@ impl Gvisor {
         &self,
         work: impl Future<Output = Result<T, Trouble>>,
     ) -> Result<T, Trouble> {
+        let has_space = || {
+            free_mib(&self.settings.disk).is_ok_and(|m| m >= self.settings.keep_free_mib / 2)
+                && self.files().is_ok_and(|f| f.0 >= kept_files(f))
+        };
         let full = async {
-            while free_mib(&self.settings.disk).is_ok_and(|m| m >= self.settings.keep_free_mib / 2)
-            {
+            while has_space() {
                 tokio::time::sleep(Duration::from_secs(1)).await;
             }
         };
@@ -712,6 +734,7 @@ impl Gvisor {
         let mut most = promised.fold(0u32, u32::saturating_add);
         let platform = format!("linux/{}", self.processor.word());
         let before = self.free_without_coming_mib().map_err(here)?;
+        let files = self.files().map_err(here)?.0;
         let in_images = self.in_images_mib().await;
         let mut import = self.ctr(&["images", "import", "--local", "--platform", &platform, "-"]);
         let import = feed(&mut import, FETCH, |mut its| async move {
@@ -724,6 +747,15 @@ impl Gvisor {
             tokio::select! {
                 done = &mut import => break done.map_err(here)?,
                 _ = look.tick() => {
+                    let now = self.files().map_err(here)?;
+                    if now.0 < kept_files(now) {
+                        // They are as many on every other computer.
+                        return Err(if files.saturating_sub(now.0) > kept_files(now) {
+                            Trouble::Image("it has too many files".into())
+                        } else {
+                            here("the disk of this computer became full")
+                        });
+                    }
                     let free = free_mib(&self.settings.disk).map_err(here)?;
                     let now = self.free_without_coming_mib().map_err(here)?;
                     let gone = before.saturating_sub(now);
@@ -1135,6 +1167,14 @@ impl Place for Gvisor {
             );
         }
         let trouble = |e| format!("ioGrid cannot read how much space is free: {e}");
+        let files = self.files().map_err(trouble)?;
+        if files.0 < kept_files(files) {
+            // With each question an image goes that nobody uses, until there are enough.
+            if let Ok(_turn) = self.unpacking.try_lock() {
+                self.forget_an_image().await;
+            }
+            return Err("Hardly any new file fits on the disk of this computer.".into());
+        }
         let free = free_mib(&self.settings.disk).map_err(trouble)?;
         let least = self.settings.to_begin_mib;
         if free.saturating_add(self.used_mib.load(Relaxed)) < least {

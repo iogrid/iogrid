@@ -184,7 +184,7 @@ Behind it, one after the other: gVisor on Linux, with a card if there is one; WS
 3. No more processors, memory, disk and processes than ordered.
 4. Nothing of a run is left after `clean`, also not in the memory of the card.
 5. A program that eats all of its memory, writes its disk full or ignores the end harms nobody but itself. What it writes and the disk has not taken yet is no memory of its own: it is slowed down for that and not ended.
-6. An image that comes slowly holds nobody else's up. Several come side by side. Each has five minutes, and one second more for each 4 MB of it that has come. After that it is late: it comes on, but what its order holds is on offer again, and when another program needs that, the run ends with `owner` and `retry`.
+6. An image that comes slowly holds nobody else's up. Several come side by side. Each has five minutes, and one second more for each 4 MB of it that has come. After that it is late: it comes on, but what its order holds is on offer again, and when another program needs that, the run ends with `owner` and `retry`. To be unpacked it has five minutes of its own, and one second more for each 32 MB. Of all files that the disk can have 5 % stay free: an image that has more than that is refused, and with fewer nothing is on offer until images have gone.
 7. No registry leads to this computer, to its home network, to the address that the home has outside, or into a VPN of its owner.
 8. A fault of ours in the work for one program ends that program's work and no other program.
 

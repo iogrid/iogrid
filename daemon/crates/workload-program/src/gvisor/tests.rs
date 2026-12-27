@@ -24,6 +24,7 @@ case "$1 $2" in
   *worn*) echo "$layer: read /a: input/output error" >&2; exit 1 ;;
   *strange*) echo "$layer: something new" >&2; exit 1 ;;
   *garbled*) echo "$layer: archive/tar: invalid tar header" >&2; exit 1 ;;
+  *many*) echo "10 1000" > "$d/files.new"; mv "$d/files.new" "$d/files"; exec sleep 60 ;;
   *large*) at=$d/disk/containerd/io.containerd.snapshotter; mkdir -p "$at"; fallocate -l 2300M "$at/layer"; exec sleep 60 ;;
   *waits*) while [ ! -f "$d/go" ]; do sleep 0.02; done ;;
   esac
@@ -132,6 +133,13 @@ fn tool(at: &Path, text: &str) -> PathBuf {
     at.into()
 }
 
+/// What the file `files` beside the disk says.
+fn files_beside(disk: &Path) -> io::Result<(u64, u64)> {
+    let text = fs::read_to_string(disk.with_file_name("files"))?;
+    let (free, all) = text.trim().split_once(' ').unwrap();
+    Ok((free.parse().unwrap(), all.parse().unwrap()))
+}
+
 /// The registry has this one under many names.
 fn image(repository: &str) -> String {
     Image::new(json!({})).name(repository)
@@ -141,6 +149,7 @@ impl Computer {
     fn new() -> Self {
         let folder = tempfile::tempdir().unwrap();
         let d = folder.path().to_path_buf();
+        put(d.join("files"), "900 1000");
         put(d.join("proc/self/mountinfo"), "");
         put(
             d.join("proc/meminfo"),
@@ -150,11 +159,13 @@ impl Computer {
         let shop = Shop::new(move |_, path, _| match path {
             missing if missing.contains("missing") => (404, vec![], vec![]),
             away if away.contains("away") => (503, vec![], vec![]),
-            // The rest never comes.
-            slow if slow.contains("slow") && slow.contains("/blobs/") => {
-                (200, vec![(STANDS, "1".into())], vec![7])
-            }
-            path => (200, vec![], its.part(path).unwrap().clone()),
+            path => match its.part(path).unwrap() {
+                // The rest of a layer never comes.
+                part if path.contains("slow") && !part.starts_with(b"{") => {
+                    (200, vec![(STANDS, "1".into())], vec![7])
+                }
+                part => (200, vec![], part.clone()),
+            },
         });
         let settings = Settings {
             runsc: tool(&d.join("runsc"), RUNSC),
@@ -174,6 +185,7 @@ impl Computer {
             to_begin_mib: 0,
             keep_free_mib: 0,
             patience: PATIENCE,
+            files: files_beside,
         };
         Self {
             _containerd: UnixListener::bind(&settings.containerd).unwrap(),
@@ -232,6 +244,12 @@ impl Computer {
         tokio::time::timeout(Duration::from_secs(60), wait)
             .await
             .expect("it does not come so far");
+    }
+
+    /// So many files can still be made on its disk, of 1000.
+    fn has_files_left(&self, many: u32) {
+        put(self.d.join("files.new"), &format!("{many} 1000"));
+        fs::rename(self.d.join("files.new"), self.d.join("files")).unwrap();
     }
 
     /// The registry was asked for a part of it.
@@ -859,6 +877,71 @@ async fn containerd_does_not_wait_for_one_that_is_late() {
     it.on_its_way(&one).is_up();
     has_given_way(soon(first).await.unwrap());
     soon(second).await.unwrap().unwrap();
+}
+
+/// Otherwise one that has come fast and is made to unpack slowly would hold up all others for as long as it saved.
+#[tokio::test]
+async fn an_image_has_its_own_time_to_unpack() {
+    let it = Computer::new();
+    let one = order('1', json!({"image": image("waits"), "image_mib": 3200}));
+    let turn = it.place.unpacking.lock().await;
+    let preparing = it.begins(&one, |it| it.comes("waits")).await;
+    let its = it.on_its_way(&one);
+    its.more(Duration::from_secs(5000));
+    drop(turn);
+    it.until(|it| it.calls().contains(" images import ")).await;
+    let left = its.until() - Instant::now();
+    let most = PATIENCE + Duration::from_secs(100);
+    assert!(
+        left <= most && left > most - Duration::from_secs(60),
+        "{left:?}"
+    );
+    put(it.d.join("go"), "");
+    soon(preparing).await.unwrap().unwrap();
+}
+
+/// Many file systems have a fixed number of files, and an image can have millions that are empty.
+#[tokio::test]
+async fn no_image_takes_all_files_that_the_disk_can_have() {
+    let it = Computer::new();
+    let place = &it.place;
+    let many = order('1', json!({"image": image("many")}));
+    let why = soon(place.prepare(&many)).await.unwrap_err();
+    assert!(
+        matches!(&why, Trouble::Image(w) if w.contains("files")),
+        "{why}"
+    );
+
+    // Together those that nobody uses can have too many. One goes with each question.
+    it.has_files_left(900);
+    for (run, name) in [('2', "one"), ('3', "two")] {
+        let order = order(run, json!({"image": image(name)}));
+        place.prepare(&order).await.unwrap();
+        place.clean(&order.run_id).await.unwrap();
+    }
+    it.has_files_left(10);
+    assert!(place.offer().await.unwrap_err().contains("file"));
+    assert_eq!(place.images_here().await.unwrap(), [image("two")]);
+    it.has_files_left(900);
+    place.offer().await.unwrap();
+
+    // Somebody else takes them, while an image comes and while one is unpacked: no image is at fault.
+    for (run, name) in [('4', "slow"), ('5', "waits")] {
+        it.has_files_left(60);
+        let order = order(run, json!({"image": image(name)}));
+        let so_far = |it: &Computer| match name {
+            "slow" => it.comes("slow"),
+            _ => it.calls().matches(" images import ").count() == 4,
+        };
+        put(it.d.join("vanishes"), "0");
+        let preparing = it.begins(&order, so_far).await;
+        it.has_files_left(40);
+        let why = soon(preparing).await.unwrap().unwrap_err();
+        assert!(
+            matches!(&why, Trouble::Here(w) if w.contains("full")),
+            "{name}: {why}"
+        );
+    }
 }
 
 #[tokio::test]
