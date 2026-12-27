@@ -16,6 +16,7 @@ stop_all() {
         # shellcheck disable=SC2046 # the process and its child
         [ ! -e "$file" ] || kill -KILL "${file##*/}" $(cut -d' ' -f2 "$file") 2>/dev/null || true
     done
+    [ ! -e "$L/units/place/pid" ] || kill -KILL "$(cat "$L/units/place/pid")" 2>/dev/null || true
 }
 trap 'stop_all; rm -rf "$work"' EXIT
 fail() {
@@ -27,7 +28,23 @@ same() { [ "$1" = "$2" ] || fail "$3: expected '$2', got '$1'"; }
 
 # ---- the script, with the folders of the system in $L ----
 mkdir -p "$work/bin" "$work/www/latest"
-sed -e "s|=/etc/systemd/system/|=$L/etc/systemd/system/|" \
+# The tools for programs of customers are two small archives here, as their makers pack them.
+gvisor=$work/www/gvisor/releases/release/20261221.0/x86_64
+containerd=$work/www/containerd/containerd/releases/download/v2.4.4
+mkdir -p "$work/pack/gvisor-bin" "$work/pack/bin" "$gvisor" "$containerd"
+for name in runsc gvisor-bin/gvisor_sentry containerd-shim-runsc-v1 bin/containerd bin/ctr bin/containerd-stress; do
+    echo "this is $name" >"$work/pack/$name"
+    chmod 755 "$work/pack/$name"
+done
+tar -cjf "$gvisor/gvisor.tar.bz2" -C "$work/pack" runsc gvisor-bin containerd-shim-runsc-v1
+tar -czf "$containerd/containerd-static-2.4.4-linux-amd64.tar.gz" -C "$work/pack" bin
+sum_of() { sha256sum "$1" | cut -c1-64; }
+sed -e "s|GVISOR_SUM=e05d.*|GVISOR_SUM=$(sum_of "$gvisor/gvisor.tar.bz2")|" \
+    -e "s|CONTAINERD_SUM=5524.*|CONTAINERD_SUM=$(sum_of "$containerd/"*.tar.gz)|" \
+    -e "s|/usr/local/lib/iogrid-programs|$L/usr/local/lib/iogrid-programs|" \
+    -e "s|=/run/iogrid-programs|=$L/run/iogrid-programs|" \
+    -e "s|/sys/fs/cgroup/|$L/sys/fs/cgroup/|" \
+    -e "s|=/etc/systemd/system/|=$L/etc/systemd/system/|" \
     -e "s|/var/lib/iogrid|$L/var/lib/iogrid|g" \
     -e "s|=/root\$|=$L/root|" \
     -e "s|/run/systemd/system|$L/run/systemd/system|" \
@@ -166,7 +183,7 @@ case "$1" in
     *) exec /usr/bin/readlink "$@" ;;
 esac
 EOF
-for name in ss loginctl journalctl; do stand_in "$name" </dev/null; done
+for name in ss loginctl journalctl ip; do stand_in "$name" </dev/null; done
 stand_in curl <<'EOF'
 #!/bin/sh
 while [ $# -gt 1 ]; do
@@ -182,6 +199,8 @@ scope=system who=root file=$L/etc/systemd/system/iogridd.service
 if [ "$1" = --user ]; then shift; scope=user who=me file=$L/home/me/.config/systemd/user/iogridd.service; fi
 the-notes
 is=$L/units/$scope
+for name in "$@"; do :; done
+if [ "$name" = iogrid-programs.service ]; then is=$L/units/place file=$L/etc/systemd/system/$name; fi
 pid=$(cat "$is/pid" 2>/dev/null)
 runs() { [ -n "$pid" ] && alive "$pid"; }
 case "$1" in
@@ -192,7 +211,9 @@ esac
 [ "$ME_NOW" = "$who" ] || { echo "Interactive authentication required" >&2; exit 1; }
 stop() { if runs; then kill "$pid"; while runs; do /bin/sleep 0.02; done; fi; }
 case "$1 $*" in
-    "enable "*) [ -e "$file" ] && touch "$is/enabled" ;;
+    "enable "*)
+        [ -e "$file" ] && touch "$is/enabled" || exit 1
+        case "$*" in *--now*) runs || exec "$0" start "$name" ;; esac ;;
     "disable "*) rm -f "$is/enabled"; case "$*" in *--now*) stop ;; esac ;;
     "stop "*) stop ;;
     "start "* | "restart "*)
@@ -200,10 +221,11 @@ case "$1 $*" in
         stop
         account=$(sed -n 's/^User=//p' "$file")
         state=$(sed -n 's/^Environment="IOGRID_STATE_DIR=\(.*\)"$/\1/p' "$file")
-        program=$(sed -n 's/^ExecStart=\(.*\) run$/\1/p' "$file")
+        program=$(sed -n 's/^ExecStart=\([^ ]*\) .*/\1/p' "$file")
+        words=$(sed -n 's/^ExecStart=[^ ]* //p' "$file")
         # The installer ignores some signals here. What systemd starts knows nothing of that.
         env -i --default-signal=HUP,INT,TERM,PIPE "PATH=$PATH" "L=$L" "ME_NOW=${account:-$who}" \
-            "IOGRID_STATE_DIR=$state" setsid "$program" run \
+            "IOGRID_STATE_DIR=$state" setsid "$program" $words \
             </dev/null >/dev/null 2>&1 &
         echo "$!" >"$is/pid" ;;
 esac
@@ -229,6 +251,20 @@ case "$1" in
         done
         echo "iogridd does not run" >&2
         exit 3 ;;
+    place-host)
+        PLACE
+        [ "$2" != --help ] || exit 0
+        [ "$*" = "place-host --account iogrid" ] || exit 1
+        [ -e "$L/service-account" ] || exit 1
+        [ -x "${0%/*}/runsc" ] || exit 1
+        echo "$ME_NOW" >"$L/place-is"
+        mkdir -p "$L/run/iogrid-programs"
+        cd "$L/run/iogrid-programs"
+        rm -f place.sock
+        exec python3 -c 'import socket, time
+here = socket.socket(socket.AF_UNIX)
+here.bind("place.sock")
+time.sleep(1000)' ;;
     pair)
         read -r code
         [ "$code" = good ] || { echo "this code is wrong"; exit 4; }
@@ -238,13 +274,19 @@ case "$1" in
         echo "a certificate" >"$state/cert.pem" ;;
     configure)
         mkdir -p "$state"
-        { echo "region = \"$IOGRID_REGION\""; echo "share_connection = \"$IOGRID_SHARE_CONNECTION\""; } >"$state/config.toml" ;;
+        { echo "region = \"$IOGRID_REGION\""; echo "share_connection = \"$IOGRID_SHARE_CONNECTION\""
+            echo "programs = \"$IOGRID_PROGRAMS\""; } >"$state/config.toml" ;;
 esac
 EOF
-offer() { # <version> [broken]: what the download server has
-    broken=:
-    [ -z "${2:-}" ] || broken='echo changed >"$state/key.pem"; exit 1'
-    sed -e "s/VERSION/$1/" -e "s|BROKEN|$broken|" "$work/iogridd" >"$work/www/latest/iogridd-linux-amd64"
+# offer <version> [broken, no-place or broken-place]: what the download server has
+offer() {
+    broken=: place=:
+    case "${2:-}" in
+        broken) broken='echo changed >"$state/key.pem"; exit 1' ;;
+        no-place) place='exit 2' ;;
+        broken-place) place='[ "$2" = --help ] || exit 1' ;;
+    esac
+    sed -e "s/VERSION/$1/" -e "s|BROKEN|$broken|" -e "s/^        PLACE$/        $place/" "$work/iogridd" >"$work/www/latest/iogridd-linux-amd64"
     sha256sum "$work/www/latest/iogridd-linux-amd64" >"$work/www/latest/iogridd-linux-amd64.sha256"
 }
 
@@ -257,7 +299,9 @@ bin=$L/usr/local/bin
 new_machine() {
     stop_all
     rm -rf "$L"
-    mkdir -p "$L"/{procs,tmp,root,var/lib,run/systemd/system,etc/systemd/system,opt,units/system,units/user} "$home" "$bin"
+    mkdir -p "$L"/{procs,tmp,root,var/lib,run/systemd/system,etc/systemd/system,opt,units/{system,user,place}} "$home" "$bin"
+    mkdir -p "$L/sys/fs/cgroup" "$L/usr/local/lib"
+    touch "$L/sys/fs/cgroup/cgroup.controllers"
     echo "$home" >"$L/persons"
     : >"$L/roots"
 }
@@ -276,7 +320,7 @@ go() {
     esac
     run_with env "L=$L" "WWW=$work/www" "TMPDIR=$L/tmp" "$@" timeout 120 /bin/sh <"$work/install.sh" >"$work/out" 2>&1 || rc=$?
     root_stays_out "$how $*"
-    same "$(sort -u "$L/notes-seen" 2>/dev/null | grep -vxE 'iogridd|systemctl' | tr '\n' ' ')" "" "$how $*: notes"
+    same "$(sort -u "$L/notes-seen" 2>/dev/null | grep -vxE 'iogridd|systemctl|gvisor|containerd' | tr '\n' ' ')" "" "$how $*: notes"
     grep -q "could not be put back" "$work/out" || same "$(ls "$L/tmp" "$L/root")" "$left" "$how $*: copies that are left"
 }
 # Root asks what is in a folder of the person, and does nothing there.
@@ -630,3 +674,98 @@ go me IOGRID_VPN=0
 same "$rc" 0 "a machine that is no VPN exit"
 settings | grep -qx 'share_connection = "no"' || fail "IOGRID_VPN=0 does not stop sharing the connection"
 echo "passed: only its owner shares the connection of a machine"
+
+# ---- programs of customers ----
+place_unit=$L/etc/systemd/system/iogrid-programs.service
+tools=$L/usr/local/lib/iogrid-programs
+place_runs() { # <what>
+    alive "$(cat "$L/units/place/pid")" || fail "$1: the place does not run"
+    [ -e "$L/units/place/enabled" ] || fail "$1: the place does not start by itself"
+    same "$(cat "$L/place-is")" root "$1: the account of the place"
+    same "$(ls -d "$tools"*)" "$tools" "$1: folders of tools"
+}
+# Who has the program already gets a service of the system and stays the same provider.
+new_machine
+offer 0.1.4
+go me IOGRID_PAIR_CODE=good
+same "$rc" 0 "a provider"
+for file in "$place_unit" "$tools"; do [ ! -e "$file" ] || fail "$file is there, and nobody has said yes"; done
+offer 0.1.5 no-place
+go me IOGRID_PROGRAMS=1
+same "$rc" 1 "a program that has no place"
+grep -q "does not run programs of customers. Nothing was changed" "$work/out" || fail "it does not say why"
+runs_as me "after a program that has no place"
+offer 0.1.6
+cp "$gvisor/gvisor.tar.bz2" "$work/good"
+echo more >>"$gvisor/gvisor.tar.bz2"
+go me IOGRID_PROGRAMS=1
+same "$rc" 2 "another file than that of the maker"
+grep -q "a checksum is wrong" "$work/out" || fail "it does not say why"
+same "$(ls "$L/usr/local/lib")" "" "what a wrong file leaves"
+runs_as me "after a wrong file"
+cp "$work/good" "$gvisor/gvisor.tar.bz2"
+go me IOGRID_PROGRAMS=1
+same "$rc" 0 "programs switched on"
+runs_as iogrid "programs switched on"
+place_runs "programs switched on"
+same "$(cat "$L/var/lib/iogrid/key.pem")" "a new key" "the key of a provider who switches programs on"
+settings | grep -qx 'programs = "1"' || fail "the settings do not say it"
+same "$(cat "$tools/gvisor-bin/gvisor_sentry" "$tools/containerd" "$tools/ctr")" "this is gvisor-bin/gvisor_sentry
+this is bin/containerd
+this is bin/ctr" "the tools"
+same "$(ls "$tools" | tr '\n' ' ')" "containerd ctr gvisor-bin iogrid-place made-of runsc " "all that is there"
+same "$(/usr/bin/readlink "$tools/iogrid-place")" "$bin/iogridd" "the program of the place"
+
+# An update needs no option and does not fetch the same tools again.
+mv "$work/www/gvisor" "$work/www/away"
+offer 0.1.7
+go sudo
+same "$rc" 0 "an update with programs"
+place_runs "an update with programs"
+runs_as iogrid "an update with programs"
+mv "$work/www/away" "$work/www/gvisor"
+
+# With other tools, and the new program or its place does not come up: the old ones run again.
+for what in broken broken-place; do
+    echo "gvisor of before" >"$tools/made-of"
+    echo "# older" >>"$place_unit"
+    snapshot "$L/usr/local" >"$work/before"
+    cp "$place_unit" "$work/unit"
+    offer 0.1.8 "$what"
+    go me
+    same "$rc" 3 "$what: an update with programs"
+    same "$(snapshot "$L/usr/local" | grep -v iogridd.old)" "$(grep -v iogridd.old "$work/before")" "$what: program and tools after going back"
+    cmp "$place_unit" "$work/unit" || fail "$what: another service file of the place has come back"
+    place_runs "$what: after going back"
+    runs_as iogrid "$what: after going back"
+done
+
+# On a computer that never had it nothing is left.
+new_machine
+offer 0.1.4 broken-place
+go me IOGRID_PAIR_CODE=good IOGRID_PROGRAMS=1
+same "$rc" 3 "a new machine, and the place does not come up"
+same "$(find "$L/usr" "$L/etc" "$L/var" -type f; ls "$L/usr/local/lib")" "" "what is left"
+[ ! -e "$L/service-account" ] || fail "the account is left"
+
+# A system without what holds a program to its limits.
+rm "$L/sys/fs/cgroup/cgroup.controllers"
+go me IOGRID_PAIR_CODE=good IOGRID_PROGRAMS=1
+same "$rc" 1 "a system without control groups of version 2"
+touch "$L/sys/fs/cgroup/cgroup.controllers"
+
+# The owner ends it.
+offer 0.1.9
+go me IOGRID_PAIR_CODE=good IOGRID_PROGRAMS=1
+same "$rc" 0 "a new machine with programs"
+pid=$(cat "$L/units/place/pid")
+mkdir "$L/var/lib/iogrid-programs"
+go me IOGRID_PROGRAMS=0
+same "$rc" 0 "programs switched off"
+! alive "$pid" || fail "the place still runs"
+for left in "$place_unit" "$tools" "$L/var/lib/iogrid-programs" "$L/units/place/enabled"; do
+    [ ! -e "$left" ] || fail "$left is still there"
+done
+settings | grep -qx 'programs = "0"' || fail "the settings do not say it"
+runs_as iogrid "programs switched off"
+echo "passed: programs of customers, from the owner's yes to his no"
