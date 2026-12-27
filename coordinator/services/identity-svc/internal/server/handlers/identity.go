@@ -192,6 +192,14 @@ func (h *IdentityHandler) EnsureIdentifier(
 		return nil, connect.NewError(connect.CodeInternal, errors.New("identity-svc: store not configured"))
 	}
 
+	// A session of the website may be older than the end of its account.
+	if u, err := h.Store.GetUser(ctx, nil, userID); err != nil || u.DeletedAt != nil {
+		if err == nil {
+			err = store.ErrNotFound
+		}
+		return nil, mapStoreError(err)
+	}
+
 	// Idempotency: OAuth kinds match on subject; magic-link matches on the
 	// (case-insensitive) email.
 	existing, err := h.Store.ListIdentifiersForUserByKind(ctx, nil, userID, kind)
