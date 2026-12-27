@@ -687,12 +687,15 @@ fn for_the_log(why: &Trouble, order: &Order) -> String {
     match why {
         Trouble::Image(_) => "its image".into(),
         Trouble::Start(_) => "its command".into(),
-        Trouble::Here(_) | Trouble::Gone => {
-            let name = order.image.split('@').next().unwrap_or_default();
-            let words = why.to_string().replace(&order.image, "its image");
-            words.replace(name, "its image")
-        }
+        Trouble::Here(_) | Trouble::Gone => without_its_name(&why.to_string(), &order.image),
     }
+}
+
+/// These words without the name of the image, also where it stands without its digest.
+pub(crate) fn without_its_name(words: &str, image: &str) -> String {
+    let name = image.split('@').next().unwrap_or(image);
+    let words = words.replace(image, "its image");
+    words.replace(name, "its image")
 }
 
 /// The report about something that could not be done.

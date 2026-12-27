@@ -583,6 +583,7 @@ impl Gvisor {
         let Some(image) = oldest else { return false };
         let done = must(&mut self.ctr(&["images", "rm", "--sync", &image]), SOON).await;
         if let Err(e) = done {
+            let e = crate::worker::without_its_name(&e, &image);
             tracing::warn!(error = %e, "an image could not be removed");
         }
         self.measure().await;

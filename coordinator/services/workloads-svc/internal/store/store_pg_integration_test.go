@@ -432,6 +432,55 @@ func TestPostgres_MigrationMarksLiveAttemptsDelivered(t *testing.T) {
 // TestPostgres_DeliverOrRelease (#843) has many replicas release attempts while
 // their provider's polls collect them. For each build exactly one side may win;
 // if both did, two Macs would run it.
+// What was said of a program goes with its end. The migration does that for those that were over before.
+func TestPostgres_MigrationForgetsProgramsThatAreOver(t *testing.T) {
+	pool, closePool := newPostgresPool(t)
+	defer closePool()
+	wipeAndMigrate(t, pool)
+	st := NewPostgresStore(pool)
+	ctx := t.Context()
+	const image = "registry.example/theirs"
+	add := func(w *Workload) *Assignment {
+		t.Helper()
+		w.ID, w.SubmittedByUserID, w.Priority, w.SubmittedAt = uuid.NewString(), "customer", "normal", time.Now().UTC()
+		a := &Assignment{ID: uuid.NewString(), WorkloadID: w.ID, ProviderID: "a computer", CreatedAt: w.SubmittedAt, LatestStatus: w.Status, Image: image}
+		if err := errors.Join(st.CreateWorkload(ctx, w), st.CreateAssignment(ctx, a)); err != nil {
+			t.Fatal(err)
+		}
+		return a
+	}
+	program := func(s Status) *Workload {
+		return &Workload{Type: TypeProgram, Status: s, Program: &ProgramSpec{ProgramID: "p", Image: image, Ready: "/theirs", EnvNames: []string{"THEIRS"}, MemoryMiB: 1024}}
+	}
+	over, runs := program(StatusFailed), program(StatusRunning)
+	build := &Workload{Type: TypeIOSBuild, Status: StatusFailed, IOSBuild: &IOSBuildSpec{TartImage: image}}
+	attempts := []*Assignment{add(over), add(runs), add(build)}
+
+	if _, err := pool.Exec(ctx, `DELETE FROM goose_db_version WHERE version_id >= 10`); err != nil {
+		t.Fatal(err)
+	}
+	if err := wdb.Apply(ctx, postgresDSN()); err != nil {
+		t.Fatal(err)
+	}
+	for i, w := range []*Workload{over, runs, build} {
+		got, err := st.GetWorkload(ctx, w.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		a, err := st.GetAssignment(ctx, attempts[i].ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want, wantImage := w.Program, image
+		if w == over {
+			want, wantImage = &ProgramSpec{ProgramID: "p", MemoryMiB: 1024}, ""
+		}
+		if !reflect.DeepEqual(got.Program, want) || a.Image != wantImage {
+			t.Errorf("%s, %s: %+v and an attempt with %q", w.Type, w.Status, got.Program, a.Image)
+		}
+	}
+}
+
 func TestPostgres_DeliverOrRelease(t *testing.T) {
 	pool, cleanup := newPostgresPool(t)
 	defer cleanup()
