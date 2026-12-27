@@ -27,8 +27,11 @@ test.afterAll(async () => {
   await web?.stop();
 });
 
-/** Somebody who has bought `has.grid`, and has earned `has.earned` with a Mac. `has.order`: what the team of his has bought just now. */
-async function whoHas(has: { grid: number; earned?: number; signedOut?: boolean; order?: number; noPhone?: boolean }, width = 390) {
+/**
+ * Somebody who has bought `has.grid`, and has earned `has.earned` with a Mac. `has.order`: what the team of his has
+ * bought just now, and `has.paid`: how often it was paid.
+ */
+async function whoHas(has: { grid: number; earned?: number; signedOut?: boolean; order?: number; paid?: number; noPhone?: boolean }, width = 390) {
   const context = await browser.newContext({ viewport: { width, height: 664 } });
   await signIn(context, { id: "11111111-1111-4111-8111-111111111111", email: "person@example.com" });
   const at = new Date().toISOString();
@@ -38,14 +41,17 @@ async function whoHas(has: { grid: number; earned?: number; signedOut?: boolean;
       workspaces: [{ id: WORKSPACE, name: "Sam", own: true }, ...(has.order ? [{ id: TEAM, name: "The team", own: false }] : [])],
     }),
     "/api/v1/customer/billing/balance": (workspace) => {
-      const bought = has.order && workspace === TEAM ? [{ id: 1, at, kind: "topup", amount: grid(has.order), topup: ORDER, test: true }] : [];
+      const { order, paid = 1 } = has;
+      const bought = order && workspace === TEAM
+        ? Array.from({ length: paid }, (_, i) => ({ id: paid - i, at, kind: "topup", amount: grid(order), topup: ORDER, test: true }))
+        : [];
       return { available: grid(has.grid), reserved: "0", frozen: false, price_per_minute: grid(0.5), low: false, lines: bought };
     },
     ...(has.order && {
       "/api/v1/customer/billing/topups": (workspace: string | null) => ({
         sells: true, broken: false, test: true, label: "ioGrid balance", unit: grid(1), unit_price: 8, currency: "USD", unit_minutes: 2, min_units: 10, max_units: 1000,
         topups: workspace === TEAM
-          ? [{ id: ORDER, units: has.order, amount: grid(has.order!), price: has.order! * 8, currency: "USD", state: "added", added: grid(has.order!), taken_back: "0", test: true, created_at: at }]
+          ? [{ id: ORDER, units: has.order, amount: grid(has.order!), price: has.order! * 8, currency: "USD", state: "added", added: grid(has.order! * (has.paid ?? 1)), taken_back: "0", twice: (has.paid ?? 1) > 1, test: true, created_at: at }]
           : [],
       }),
     }),
@@ -154,6 +160,41 @@ test("whoever comes back from Ping reads what became of his payment", async () =
   await expect(page.getByTestId("bar-balance")).toHaveText("125");
   expect(await wrong(page)).toEqual([]);
   await context.close();
+});
+
+test("whoever pays an order twice reads it on the page that is still open, and on the receipt", async () => {
+  for (const width of [390, 1280]) {
+    const has = { grid: 125, order: 25, paid: 1 };
+    const { context, page } = await whoHas(has, width);
+    await page.goto(`${web.site}/balance?workspace=${TEAM}&topup=${ORDER}&payment=pay_1`);
+    const card = page.getByTestId("returned");
+    const heading = card.getByRole("heading");
+    await expect(heading).toHaveText("25 GRID are here.");
+    await expect(card).toContainText("You have 125 GRID.");
+    await page.evaluate(() => document.fonts.ready.then(() => undefined));
+    // One more sentence makes the card longer on a phone. Where the steps stand beside it there is room for it.
+    const place = async () => {
+      const [box, button] = [(await card.boundingBox())!, await card.getByRole("link", { name: "Open a phone" }).boundingBox()];
+      const scrolled = await page.evaluate(() => scrollY);
+      return width < 1000 ? { top: box.y, scrolled } : { box, button, scrolled };
+    };
+    const before = await place();
+    Object.assign(has, { grid: 150, paid: 2 });
+    await expect(heading, "without a hand on it").toHaveText("50 GRID are here.", { timeout: 30_000 });
+    await expect(card).toContainText("You have 150 GRID.");
+    await expect(card).toContainText("You have paid more than once, so you have got the GRID of each payment.");
+    expect(await place(), `nothing jumps at ${width} px`).toEqual(before);
+    expect(await wrong(page)).toEqual([]);
+
+    await page.goto(`${web.site}/balance/receipt/${ORDER}?workspace=${TEAM}`);
+    const row = (name: string) => page.getByTestId("receipt").locator("dt", { hasText: new RegExp(`^${name}$`) }).locator("xpath=following-sibling::dd[1]");
+    await expect(row("Bought")).toHaveText("50 GRID");
+    await expect(row("Paid")).toHaveText("4.00 dollars, in 2 payments, with Ping");
+    await expect(page.getByTestId("receipt")).toContainText("50 GRID went into your balance");
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+    expect(await wrong(page)).toEqual([]);
+    await context.close();
+  }
 });
 
 test("what does not answer is said at its place, and can be read by day and by night", async () => {

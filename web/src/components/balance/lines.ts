@@ -1,5 +1,5 @@
 import type { LedgerLine } from "@/design";
-import { nameOf, type TopUp } from "@/components/balance/shop";
+import { nameOf, paidFor, type TopUp } from "@/components/balance/shop";
 import { transactionUrl } from "@/lib/solana/explorer";
 import type { BalanceLine, CustomerCredit } from "@/lib/types";
 import { dayOf, dollars, many, monthOf, whenOf } from "./words";
@@ -84,8 +84,8 @@ export interface Line extends LedgerLine {
   /** When it was, to put it into its month. */
   at: string;
   kind: string;
-  /** The order that it came from, and what was paid for it. */
-  paid?: { id: string; price: number; currency: string };
+  /** The order that it came from, and what was paid for it, where that is known. */
+  paid?: { id: string; price?: number; currency: string };
 }
 
 /** The days of one month that phones were kept, with nothing between them, are one line. */
@@ -110,8 +110,16 @@ function daysTogether(lines: Line[]): Line[] {
   return all;
 }
 
-/** "8.00 dollars, paid with Ping." */
-const paid = (t: TopUp) => `${dollars(t.price, t.currency)}, ${t.late ? "paid late" : "paid"} with Ping.`;
+/** "8.00 dollars, paid with Ping." That is one payment: each has its own line. */
+const paid = (t: Pick<TopUp, "price" | "currency" | "late">) => `${dollars(t.price, t.currency)}, ${t.late ? "paid late" : "paid"} with Ping.`;
+
+/** "16.00 dollars, paid with Ping." for an order of which only the sum of its payments is known here. */
+function paidInAll(t: TopUp): Pick<Line, "more" | "paid"> {
+  const { price } = paidFor(t);
+  const { id, currency } = t;
+  if (price === undefined) return { more: "Paid with Ping, more than once.", paid: { id, currency } };
+  return { more: paid({ ...t, price }), paid: { id, currency, price } };
+}
 
 /** Everything that has changed the balance, newest first. */
 export function history({
@@ -163,9 +171,8 @@ export function history({
       amount: BigInt(t.added),
       then: null,
       title: "Bought",
-      more: paid(t),
+      ...paidInAll(t),
       when: `Ordered ${whenOf(t.created_at)}`, // when it was paid is no longer known here
-      paid: t,
       link: { href: names.receipt(t.id), word: "receipt" },
     };
     const place = all.findIndex((l) => l.at < line.at);

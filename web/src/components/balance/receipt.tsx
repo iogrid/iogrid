@@ -10,9 +10,9 @@ import { formatGrid } from "@/lib/grid";
 import { useLate } from "@/lib/use-late";
 import { useWorkspace, useWorkspaceLink } from "@/lib/use-workspace";
 import { useWallet } from "@/lib/wallet";
-import { nameOf, useShop } from "./shop";
+import { beside, isAhead, nameOf, paidFor, useShop } from "./shop";
 import { About } from "./orders";
-import { dollars, whenOf } from "./words";
+import { dollars, many, whenOf } from "./words";
 
 /** The receipt of one purchase. */
 export function ReceiptPage({ id }: { id: string }) {
@@ -35,7 +35,8 @@ function One({ workspace, id }: { workspace: string; id: string }) {
   const books = read.balance?.books.lines;
   const late = useLate(shop ? !books && !read.failed : !failed);
   const link = useWorkspaceLink();
-  const top = shop?.topups.find((t) => t.id === id);
+  const listed = shop?.topups.find((t) => t.id === id);
+  const top = listed && isAhead(listed, books) ? beside(listed, read.balance, read.failed) : listed;
   if (!shop || (!books && !read.failed && !late)) {
     return (
       <p role="status" className="soft" style={{ marginTop: 14 }}>
@@ -52,16 +53,15 @@ function One({ workspace, id }: { workspace: string; id: string }) {
     );
   }
   const paid = BigInt(top.added) > 0n || top.state === "taken_back";
-  const paidAt = books?.find((l) => l.kind === "topup" && l.topup === id && BigInt(l.amount) > 0n)?.at;
+  const { grid, price, times, at } = paidFor(top, books);
+  const sum = price === undefined ? "More than once" : dollars(price, top.currency) + (times > 1 ? `, in ${many(times, "payment")}` : "");
   return (
     <div style={{ maxWidth: "36rem", marginTop: "1.25rem" }} data-testid="receipt">
       <Receipt
         facts={[
-          { name: "Bought", value: <span className="num">{formatGrid(top.amount)}</span> },
-          paid
-            ? { name: "Paid", value: `${dollars(top.price, top.currency)}, with Ping` }
-            : { name: "Price", value: dollars(top.price, top.currency) },
-          ...(paidAt ? [{ name: "Paid on", value: whenOf(paidAt) }] : []),
+          { name: "Bought", value: <span className="num">{formatGrid(grid)}</span> },
+          paid ? { name: "Paid", value: `${sum}, with Ping` } : { name: "Price", value: dollars(top.price, top.currency) },
+          ...(at.length ? [{ name: "Paid on", value: at.map((one) => whenOf(one)).join(" and ") }] : []),
           { name: "Ordered", value: whenOf(top.created_at) },
           ...(paid ? [] : [{ name: "Now", value: nameOf(top) }]),
           ...(top.test ? [{ name: "Kind", value: "Test payment" }] : []),
