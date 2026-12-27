@@ -12,8 +12,8 @@ import { idOf, type Mac, type MacList, MOST_MACS, nameOf, type Program, waiting 
 
 const DAY = 86_400_000;
 const FIVE_MINUTES = 300_000;
-/** So much memory a Mac needs, in MiB. */
-const MEMORY = 16 * 1024;
+/** So much memory a Mac needs, in MiB: with less than 16 GB it runs Android phones and nothing else. */
+const MEMORY = 8 * 1024;
 
 /** The owners who wait for our yes, the longest first. We promise an answer within a day. */
 export const NEW_MACS: About<MacList, Mac> = {

@@ -7,7 +7,7 @@ import { programHasSwitches } from "@/lib/hosts";
 
 export const metadata: Metadata = { title: "A small Mac" };
 
-/** /macs/new/small: a Mac that is too small for phones and builds is welcome, and earns nothing yet. */
+/** /macs/new/small: a Mac that is too small for iPhones and builds runs Android phones, and earns. */
 export default async function SmallMacPage() {
   return <SmallMac signedIn={!!(await auth())?.user} closed={isClosed()} switches={programHasSwitches()} />;
 }

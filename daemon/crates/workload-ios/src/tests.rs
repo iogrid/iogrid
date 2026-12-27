@@ -87,6 +87,7 @@ fn tools_in(mac: &Path) -> mac::Tools {
         tmutil: program("tmutil"),
         caffeinate: program("caffeinate"),
         arch: program("arch"),
+        sysctl: program("sysctl"),
         rosetta: mac.join("rosetta-for-linux"),
         xcode: mac.join("Xcode.app"),
         reports: mac.join("reports"),
@@ -122,6 +123,7 @@ impl Mac {
             "tmutil",
             "caffeinate",
             "arch",
+            "sysctl",
         ] {
             symlink(programs.join("mac"), mac.path(name)).unwrap();
         }
@@ -5903,10 +5905,118 @@ fn a_mac_carries_as_many_vms_as_its_memory_allows() {
             "{memory_gb} GB, {cpus} processors"
         );
     }
-    let why = settings(1, 8, 8).host.most_vms().unwrap_err();
-    assert_eq!(why, "this Mac has 8 GB of memory, and builds need 16");
     let why = settings(1, 16, 4).host.most_vms().unwrap_err();
     assert_eq!(why, "this Mac has 4 processors, and builds need 6");
+}
+
+// 4 GB stay for macOS and the owner, and a phone takes 4.
+#[test]
+fn a_mac_below_16_gb_carries_phones_and_nothing_else() {
+    let phones = |gb: u64| {
+        format!("this Mac has {gb} GB: it runs Android phones. Building apps and iPhones need 16")
+    };
+    for (wanted, memory_gb, cpus, vms, cpus_of_each, memory) in [
+        (1, 8, 8, 1, 6, 4096),
+        // Its owner may ask for two, and only one fits.
+        (2, 8, 8, 1, 6, 4096),
+        (1, 8, 6, 1, 4, 4096),
+        (1, 12, 8, 1, 6, 8192),
+        (2, 12, 8, 1, 6, 8192),
+        (2, 15, 12, 1, 10, 11264),
+    ] {
+        let host = Host { memory_gb, cpus };
+        let mut s = Settings::new("/nowhere".into(), wanted, 2, 40, host).with_android(true);
+        s.host = host;
+        s.platforms = vec![Platform::Android];
+        let what = format!("{wanted} wanted, {memory_gb} GB, {cpus} processors");
+        assert!(s.is_for_phones_only(), "{what}");
+        assert_eq!(host.most_vms(), Err(phones(memory_gb)), "{what}");
+        let is = (s.vms(), s.cpus_of_a_vm(), s.memory());
+        assert_eq!(is, (vms, cpus_of_each, memory), "{what}");
+        assert!(vms as u64 * 4096 + MEMORY_FOR_THE_OWNER <= memory_gb * 1024);
+        let fewer = (vms < wanted).then_some("this Mac carries only one phone at a time");
+        assert_eq!(s.fewer_than_wanted(), fewer, "{what}");
+        // What the service would have to order for a build, never fits.
+        assert!(s.memory() < 12288, "{what}");
+        assert!(Images::new(&s).memory_mib <= s.memory(), "{what}");
+    }
+    for (memory_gb, cpus, why) in [
+        (
+            7,
+            8,
+            "this Mac has 7 GB of memory. Android phones need 8, building apps and iPhones 16",
+        ),
+        (8, 5, "this Mac has 5 processors, and builds need 6"),
+    ] {
+        let host = Host { memory_gb, cpus };
+        assert!(!host.is_for_phones_only());
+        assert_eq!(host.carries_a_phone(), Err(why.into()));
+        assert_eq!(host.most_vms(), Err(why.into()));
+    }
+    for memory_gb in [16, 24, 64] {
+        let host = Host { memory_gb, cpus: 8 };
+        assert!(!host.is_for_phones_only() && host.carries_a_phone().is_ok());
+    }
+}
+
+// The owner's yes counts for what it was given for, also where only one of them is possible.
+#[test]
+fn a_small_mac_does_only_what_its_owner_has_switched_on() {
+    use RunnerChoice::{Native, Off, Tart};
+    let mac = HostTools {
+        macos_major: 26,
+        apple_silicon: true,
+        xcode: true,
+    };
+    let small = Host {
+        memory_gb: 8,
+        cpus: 8,
+    };
+    let plan = |host: Host, android, choice: RunnerChoice, tools| {
+        let mut s = Settings::new("/nowhere".into(), 1, 2, 40, host).with_android(android);
+        s.host = host;
+        s.plan(choice, tools)
+    };
+    let phones = Ok((RunnerKind::Tart, vec![Platform::Android]));
+    assert_eq!(plan(small, true, Off, mac), phones);
+    // Settings from another Mac, or by hand.
+    assert_eq!(plan(small, true, Tart, mac), phones);
+    for choice in [Off, Tart] {
+        let why = plan(small, false, choice, mac).unwrap_err();
+        assert_eq!(
+            why,
+            "this Mac has 8 GB: it runs Android phones. Building apps and iPhones need 16. To \
+             switch the phones on: iogridd connect"
+        );
+    }
+    // The owner's own builds need no virtual machine.
+    let own = Ok((RunnerKind::Native, vec![Platform::Ios]));
+    assert_eq!(plan(small, false, Native, mac), own);
+    // What no Mac can do without, this one cannot either.
+    let old = HostTools {
+        macos_major: 14,
+        ..mac
+    };
+    let intel = HostTools {
+        apple_silicon: false,
+        ..mac
+    };
+    for (tools, why) in [
+        (old, "they need macOS 15 or newer"),
+        (intel, "they need a Mac with an Apple processor"),
+        (HostTools::default(), "not a Mac"),
+    ] {
+        assert_eq!(plan(small, true, Off, tools), Err(why.into()));
+        assert_eq!(plan(small, true, Tart, tools), Err(why.into()));
+    }
+    let large = Host {
+        memory_gb: 16,
+        cpus: 8,
+    };
+    let both = vec![Platform::Ios, Platform::Android];
+    assert_eq!(plan(large, true, Tart, mac), Ok((RunnerKind::Tart, both)));
+    let why = "off; the install command with IOGRID_IOS_RUNNER=tart turns them on";
+    assert_eq!(plan(large, false, Off, mac), Err(why.into()));
 }
 
 // A machine for Android has the memory that its order says, and Apple does not count it.

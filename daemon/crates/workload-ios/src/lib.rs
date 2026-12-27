@@ -80,7 +80,7 @@ pub use mac::TOOLS;
 use measured::Measured;
 use native::Native;
 use place::Place;
-use platform::{Platform, IPHONE_MIB};
+use platform::{Platform, IPHONE_MIB, PHONE_MIB};
 pub use statement::{key_in_use, public_key, KEY_FILE};
 use statement::{Failed, Made};
 use tart::{Limits, NotReady, Offer, Size, Tart, FEWEST_CPUS};
@@ -197,6 +197,8 @@ pub struct Host {
 /// owner's programs, and for two, in GB. Two run only if the owner asks for two.
 const MEMORY_FOR_ONE: u64 = 16;
 const MEMORY_FOR_TWO: u64 = 24;
+/// The same for one Android phone, which takes [`PHONE_MIB`].
+const MEMORY_FOR_A_PHONE: u64 = 8;
 /// What of the memory stays for macOS and the owner's programs, in MiB (the contract
 /// `builds-v1`, section 3).
 const MEMORY_FOR_THE_OWNER: u64 = 4096;
@@ -206,9 +208,21 @@ const CPUS_FOR_THE_OWNER: usize = 2;
 impl Host {
     /// How many VMs with macOS this Mac can carry. Apple allows two at a time.
     fn most_vms(self) -> Result<usize, String> {
+        self.carries_a_phone()?;
         if self.memory_gb < MEMORY_FOR_ONE {
+            return Err(self.only_phones());
+        }
+        let for_vms = self.cpus.saturating_sub(CPUS_FOR_THE_OWNER);
+        let two = self.memory_gb >= MEMORY_FOR_TWO && for_vms >= 2 * FEWEST_CPUS;
+        Ok(if two { 2 } else { 1 })
+    }
+
+    /// Whether this Mac can carry an Android phone. An error says why it runs nothing at all.
+    fn carries_a_phone(self) -> Result<(), String> {
+        if self.memory_gb < MEMORY_FOR_A_PHONE {
             return Err(format!(
-                "this Mac has {} GB of memory, and builds need {MEMORY_FOR_ONE}",
+                "this Mac has {} GB of memory. Android phones need {MEMORY_FOR_A_PHONE}, \
+                 building apps and iPhones {MEMORY_FOR_ONE}",
                 self.memory_gb
             ));
         }
@@ -220,8 +234,22 @@ impl Host {
                 FEWEST_CPUS + CPUS_FOR_THE_OWNER
             ));
         }
-        let two = self.memory_gb >= MEMORY_FOR_TWO && for_vms >= 2 * FEWEST_CPUS;
-        Ok(if two { 2 } else { 1 })
+        Ok(())
+    }
+
+    /// Whether this Mac runs Android phones and nothing else. A build for Android takes 12 GB
+    /// and a VM with macOS 8 beside macOS itself, and here is not as much.
+    fn is_for_phones_only(self) -> bool {
+        self.memory_gb < MEMORY_FOR_ONE && self.carries_a_phone().is_ok()
+    }
+
+    /// The same for its owner.
+    fn only_phones(self) -> String {
+        format!(
+            "this Mac has {} GB: it runs Android phones. Building apps and iPhones need \
+             {MEMORY_FOR_ONE}",
+            self.memory_gb
+        )
     }
 }
 
@@ -424,6 +452,30 @@ impl Settings {
         self
     }
 
+    /// What this Mac does for the choice of its owner, or why nothing.
+    fn plan(
+        &self,
+        choice: RunnerChoice,
+        host: HostTools,
+    ) -> Result<(RunnerKind, Vec<Platform>), String> {
+        let plan = choice.with_android(self.android, host);
+        if choice == RunnerChoice::Native {
+            return Ok(plan?);
+        }
+        if self.host.is_for_phones_only() {
+            RunnerChoice::Tart.resolve(host)?;
+            if self.android {
+                return Ok((RunnerKind::Tart, vec![Platform::Android]));
+            }
+            // A yes to the iPhone, if there was one, is no yes to these.
+            let what = self.host.only_phones();
+            return Err(format!("{what}. To switch the phones on: iogridd connect"));
+        }
+        let plan = plan?;
+        self.host.most_vms()?;
+        Ok(plan)
+    }
+
     /// How many VMs with macOS run at the same time.
     fn iphones(&self) -> usize {
         self.host.most_vms().unwrap_or(1).min(self.max_builds)
@@ -433,16 +485,26 @@ impl Settings {
     /// says which ones fit beside each other. Each needs [`FEWEST_CPUS`], and all together
     /// never have more than this Mac.
     fn vms(&self) -> usize {
+        if self.host.is_for_phones_only() {
+            return 1; // What the owner has read before the yes, whatever the memory would carry.
+        }
         if self.platforms.contains(&Platform::Android) {
-            self.max_builds.min((self.host.cpus / FEWEST_CPUS).max(1))
+            let phones = usize::try_from(self.memory_left() / PHONE_MIB).unwrap_or(usize::MAX);
+            let most = (self.host.cpus / FEWEST_CPUS).min(phones);
+            self.max_builds.min(most.max(1))
         } else {
             self.iphones()
         }
     }
 
+    /// The memory without that of the owner, in MiB.
+    fn memory_left(&self) -> u64 {
+        (self.host.memory_gb * 1024).saturating_sub(MEMORY_FOR_THE_OWNER)
+    }
+
     /// What all VMs together can have of the memory, in MiB.
     fn memory(&self) -> u64 {
-        let all = (self.host.memory_gb * 1024).saturating_sub(MEMORY_FOR_THE_OWNER);
+        let all = self.memory_left();
         if self.vms() > self.iphones() {
             // Never two for the iPhone, also where only the processors are too few for them.
             all.min(2 * IPHONE_MIB - 1)
@@ -462,6 +524,9 @@ impl Settings {
     /// For an owner who wants two builds at a time on a Mac that does not carry any two.
     fn fewer_than_wanted(&self) -> Option<&'static str> {
         if self.vms() < self.max_builds {
+            if self.host.is_for_phones_only() {
+                return Some("this Mac carries only one phone at a time");
+            }
             return Some("this Mac carries only one build at a time");
         }
         let iphone = self.platforms.contains(&Platform::Ios);
@@ -546,6 +611,8 @@ pub struct Runner {
     max_builds: usize,
     /// See [`Settings::memory`]. 0 without VMs: nothing says what such a build needs.
     memory: u64,
+    /// Why this Mac runs Android phones and nothing else, if that is so.
+    only_phones: Option<String>,
     limits: Limits,
     df: String,
     /// The state folder: builds take space there, and the key for their results is in it.
@@ -562,10 +629,8 @@ pub struct Runner {
 /// none may be advertised either ([`Runner::workload_types`]).
 pub fn runner_for(choice: RunnerChoice, settings: &Settings) -> Result<Runner, String> {
     let host = HostTools::detect();
-    let plan = choice.with_android(settings.android, host);
-    let plan = plan.map_err(String::from).and_then(|plan| {
+    let plan = settings.plan(choice, host).and_then(|plan| {
         if plan.0 == RunnerKind::Tart {
-            settings.host.most_vms()?;
             mac::protection(&settings.tools)?;
         }
         Ok(plan)
@@ -625,10 +690,12 @@ impl Runner {
             RunnerKind::Tart => (settings.vms(), settings.memory()),
             RunnerKind::Native => (settings.max_builds, 0),
         };
+        let small = kind == RunnerKind::Tart && settings.host.is_for_phones_only();
         Self {
             kind,
             max_builds,
             memory,
+            only_phones: small.then(|| settings.host.only_phones()),
             limits: settings.limits,
             df: settings.tools.df.clone(),
             disk: settings.state_dir.clone(),

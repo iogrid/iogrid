@@ -58,6 +58,11 @@ case "$(basename "$0")" in
   arch) # -x86_64 <program>: Rosetta is on this Mac, or not
     if has no-rosetta; then die "arch: posix_spawnp: true: Bad CPU type in executable"; fi
     exit ;;
+  sysctl) # -n kern.memorystatus_vm_pressure_level
+    [ "$*" = "-n kern.memorystatus_vm_pressure_level" ] || die "sysctl: unknown oid '$2'"
+    echo sysctl >> "$here/asks-for-memory"
+    if has memory-level; then cat "$here/memory-level"; else echo 1; fi
+    exit ;;
   caffeinate) # -i -s -w <process>
     echo $$ >> "$here/awake"
     hang ;;
