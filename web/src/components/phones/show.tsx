@@ -195,7 +195,7 @@ function Form({ workspace, app, all, ready, onMade, onOther }: { workspace: stri
     const allows: Allows = limits ? { starts: times, max_minutes: each, ...(days && { expires_at: new Date(Date.now() + days * 24 * 60 * 60_000).toISOString() }) } : {};
     try {
       const { url } = await makeLink(workspace, app, { ...allows, ...(sizes && { size }) });
-      onMade({ url, name: app.name, on, limited: limits });
+      onMade({ url, name: app.name, platform: app.platform, on, limited: limits });
     } catch (e) {
       setMistake(why(e));
       setBusy(false);
@@ -319,7 +319,7 @@ function Form({ workspace, app, all, ready, onMade, onOther }: { workspace: stri
               </Details>
             </div>
           </form>
-          <Ticket name={app.name} on={on} more={limits ? `${inMinutes(each)} on an ${on}` : undefined} />
+          <Ticket name={app.name} platform={app.platform} on={on} more={limits ? `${inMinutes(each)} on an ${on}` : undefined} />
         </div>
       </section>
     </Place>
@@ -329,7 +329,7 @@ function Form({ workspace, app, all, ready, onMade, onOther }: { workspace: stri
 const MACS = "It runs on somebody’s Mac. Every server that your app calls can see in which region that Mac stands.";
 
 /** What they get, as a picture. */
-const Ticket = ({ name, on, more }: { name: string; on: string; more?: string }) => (
+const Ticket = ({ name, platform, on, more }: { name: string; platform: Platform; on: string; more?: string }) => (
   <div className="hide-m">
     <div className="ticket" aria-hidden="true">
       <span className="tk">
@@ -347,13 +347,14 @@ interface MadeLink {
   /** It is a secret. It is only in the memory of this page: not in its address, and in nothing that the browser keeps. */
   url: string;
   name: string;
+  platform: Platform;
   /** "Android tablet" */
   on: string;
   limited: boolean;
 }
 
 /** The link is made: its address stands here, once. */
-function Made({ workspace, name, url, limited, on }: MadeLink & { workspace: string }) {
+function Made({ workspace, name, platform, url, limited, on }: MadeLink & { workspace: string }) {
   const title = React.useRef<HTMLHeadingElement>(null);
   // The second press of a double one was meant for "Make the link". It leads nowhere.
   const [ready, setReady] = React.useState(false);
@@ -387,7 +388,7 @@ function Made({ workspace, name, url, limited, on }: MadeLink & { workspace: str
               </ButtonLink>
             </Still>
           </div>
-          <Ticket name={name} on={on} />
+          <Ticket name={name} platform={platform} on={on} />
         </div>
       </section>
     </Place>
