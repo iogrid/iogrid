@@ -34,7 +34,7 @@ func (a *API) Phones(w http.ResponseWriter, r *http.Request) { a.phones(w, r, ""
 func (a *API) PhoneApps(w http.ResponseWriter, r *http.Request) { a.phones(w, r, "/apps") }
 
 func (a *API) phones(w http.ResponseWriter, r *http.Request, rest string) {
-	a.toBuilds(w, r, r.URL.Query().Get("workspace_id"), "/phones"+rest, nil)
+	a.asSpender(w, r, r.URL.Query().Get("workspace_id"), "/phones"+rest, nil)
 }
 
 // MakePhone makes a phone. Who is signed in is its maker, whatever the body says.
@@ -142,29 +142,13 @@ func (a *API) onePhone(w http.ResponseWriter, r *http.Request, rest string, body
 		writeError(w, http.StatusBadRequest, "bad_request", "invalid id")
 		return
 	}
-	send := a.asSpender
-	if r.Method == http.MethodGet {
-		send = a.toBuilds
-	}
-	send(w, r, r.URL.Query().Get("workspace_id"), "/phones/"+id+rest, body)
+	a.asSpender(w, r, r.URL.Query().Get("workspace_id"), "/phones/"+id+rest, body)
 }
 
-// asSpender passes the call on for an owner or admin only: a phone spends the tokens of the workspace, and the same
-// people buy them. Every member may look.
+// asSpender passes the call on, for an owner or admin only where it is more than a look: a phone spends the tokens of
+// the workspace, and the same people buy them.
 func (a *API) asSpender(w http.ResponseWriter, r *http.Request, workspaceID, path string, body []byte) {
-	workspace, ok := parseUUIDParam(w, workspaceID, "workspace_id")
-	if !ok {
-		return
-	}
-	role, ok := a.workspaceRole(w, r, workspace)
-	if !ok {
-		return
-	}
-	if !mayBuy(role) {
-		writeError(w, http.StatusForbidden, "owner_or_admin_only", "only an owner or admin of the workspace uses its phones")
-		return
-	}
-	a.toBuilds(w, r, workspaceID, path, body)
+	a.inWorkspace(w, r, workspaceID, path, body, "only an owner or admin of the workspace uses its phones")
 }
 
 func signedIn(r *http.Request) string {

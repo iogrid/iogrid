@@ -3,7 +3,7 @@ import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Shop, TopUp } from "@/components/balance/shop";
-import { forgetPaid, inCents, markPaid, makeWish, offerOf, paidFor, payAndOpen, takeWish, useArrival } from "@/lib/pay-and-open";
+import { forgetPaid, goesToPay, inCents, markPaid, makeWish, offerOf, paidFor, payAndOpen, takeWish, useArrival } from "@/lib/pay-and-open";
 
 const GRID = 1_000_000_000;
 const PHONE = "a".repeat(32);
@@ -68,6 +68,14 @@ describe("the wish to open a phone", () => {
     expect(takeWish("../x")).toBeUndefined();
     localStorage.setItem(WISH, "no words at all");
     expect(takeWish(TOPUP)).toBeUndefined();
+  });
+  it("comes along into a new tab: by the middle button, a long press, the menu or the keys", () => {
+    const link = goesToPay({ topup: TOPUP, phone: PHONE, workspace: WORKSPACE });
+    expect(takeWish(TOPUP), "whoever does not go has no wish").toBeUndefined();
+    for (const begins of [link.onPointerDown, link.onContextMenu, link.onClick]) {
+      begins();
+      expect(takeWish(TOPUP)).toMatchObject({ phone: PHONE, workspace: WORKSPACE });
+    }
   });
   it("belongs to one phone in one tab", () => {
     markPaid({ phone: PHONE, topup: TOPUP, workspace: WORKSPACE });
