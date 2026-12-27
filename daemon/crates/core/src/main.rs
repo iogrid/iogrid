@@ -41,6 +41,10 @@ use tokio::sync::Notify;
 #[cfg(windows)]
 mod windows_service;
 
+/// What customers send and get goes through the memory of this process, and none of it stays there.
+#[global_allocator]
+static MEMORY: iogrid_wipe::Wiping = iogrid_wipe::Wiping(std::alloc::System);
+
 #[derive(Parser)]
 #[command(name = "iogridd", version, about = "iogrid provider daemon")]
 struct Cli {
@@ -1948,5 +1952,25 @@ mod pairing_tests {
             local.key_pem.contains("-----BEGIN"),
             "fresh-mint must produce a real PEM block",
         );
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod memory_tests {
+    use std::os::unix::fs::FileExt;
+
+    /// Looks at a place in the memory of this process after it was given back, as somebody would who reads it.
+    #[test]
+    fn nothing_stays_of_what_went_through_it() {
+        let memory = std::fs::File::open("/proc/self/mem").unwrap();
+        let mut left = vec![0; 4000];
+        let words = std::hint::black_box(vec![0xA5_u8; 4000]);
+        let at = words.as_ptr() as u64;
+        memory.read_exact_at(&mut left, at).unwrap();
+        assert_eq!(left, words);
+        drop(words);
+        memory.read_exact_at(&mut left, at).unwrap();
+        let stay = left.iter().filter(|b| **b == 0xA5).count();
+        assert!(stay < 100, "{stay} bytes of 4000 are still there");
     }
 }

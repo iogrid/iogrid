@@ -36,8 +36,6 @@ const SANDBOX: &str = "/usr/bin/sandbox-exec";
 const GRACE: Duration = Duration::from_secs(3);
 /// How often its memory is looked at.
 const LOOK: Duration = Duration::from_secs(2);
-/// The largest file that it may write: an hour of sound is 115 MB.
-const LARGEST_FILE: u64 = 256 << 20;
 /// The exit code of a program that was killed.
 pub(crate) const KILLED: i32 = 137;
 /// What the keeper says on its standard output when it was for memory.
@@ -108,11 +106,13 @@ pub(crate) fn in_sandbox(
     (SANDBOX.into(), args)
 }
 
-/// What this process and all that it starts may use. A crash writes nothing of a customer on the disk.
+/// What this process and all that it starts may use. Nothing of a customer comes on the disk: no crash writes the
+/// memory of a program there, and a file gets no byte, whatever a program has in mind. They need none: a socket has
+/// a name in the folder of the run, and nothing in it.
 fn limit() -> Result<(), String> {
     for (what, most) in [
         (Resource::RLIMIT_CORE, 0),
-        (Resource::RLIMIT_FSIZE, LARGEST_FILE),
+        (Resource::RLIMIT_FSIZE, 0),
         (Resource::RLIMIT_NOFILE, 1024),
     ] {
         setrlimit(what, most, most).map_err(|e| format!("a limit cannot be set: {e}"))?;
@@ -409,6 +409,32 @@ mod tests {
             assert!(gone(&child).await, "{asked}: the program lives on");
             keeper.wait().await.unwrap();
         }
+    }
+
+    /// Not a test: a program behind the limits of a keeper, which hold for this process too.
+    #[tokio::test]
+    #[ignore = "no_program_writes_into_a_file starts it"]
+    async fn a_limited_program() {
+        limit().unwrap();
+        // It hears no, and goes on: images/ai-sound sees to that for the programs that it starts.
+        let (folder, program) = sh("trap '' XFSZ; echo words > left; [ -f left ] && exit 7");
+        let exit = hold(program, std::future::pending(), 1 << 20).await;
+        assert_eq!(exit.code, 7);
+        let left = std::fs::read(folder.path().join("left")).unwrap();
+        assert!(left.is_empty(), "{left:?}");
+    }
+
+    #[tokio::test]
+    async fn no_program_writes_into_a_file() {
+        let limited = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "keeper::tests::a_limited_program", "--ignored"])
+            .output();
+        let limited = limited.await.unwrap();
+        let said = String::from_utf8_lossy(&limited.stdout);
+        assert!(
+            limited.status.success() && said.contains("1 passed"),
+            "{said}"
+        );
     }
 
     /// What launchd kills with iogridd is the group of iogridd.

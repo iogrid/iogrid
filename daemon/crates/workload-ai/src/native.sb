@@ -3,7 +3,7 @@
 ;
 ; PACK     the programs, checked against files.sha256 before each start; read only
 ; MODEL    the folder with the files of the one model; read only
-; SCRATCH  the folder of this one start: its sockets, and a sound while its call takes
+; SCRATCH  the folder of this one start: its sockets. The keeper allows no byte in a file, here neither
 (version 1)
 (deny default)
 ; What Apple gives to each of its own services in a sandbox: the libraries of the system, the clock, /dev/null.

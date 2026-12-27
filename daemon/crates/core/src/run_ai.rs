@@ -360,6 +360,12 @@ impl GetReady {
         };
         self.wants.lock().clone_from(&wants);
         let mut chip = look::chip().await;
+        if look::swap_is_open().await {
+            let why =
+                "this Mac would write what is in its memory to the disk without encrypting it";
+            self.say(&chip, &[], &BTreeMap::new(), &[why.into()]).await;
+            return Went::Missing;
+        }
         match self.in_quiet(self.files.fetch_pack(&says)).await {
             None => return Went::Busy,
             Some(Ok(())) => {}
@@ -1254,10 +1260,10 @@ mod tests {
             let order: iogrid_workload_program::Order = order.unwrap();
             place.prepare(&order).await.unwrap();
             place.start(&order).await.unwrap();
-            let call = |line: &str, form: &str, body: Vec<u8>| {
+            let call = |whose: &str, line: &str, form: &str, body: Vec<u8>| {
                 let (place, run) = (place.clone(), order.run_id.clone());
                 let head = format!(
-                    "{line} HTTP/1.1\r\nHost: x\r\nConnection: close\r\nContent-Type: {form}\r\nContent-Length: {}\r\n\r\n",
+                    "{line} HTTP/1.1\r\nHost: x\r\nIogrid-For: {whose}\r\nConnection: close\r\nContent-Type: {form}\r\nContent-Length: {}\r\n\r\n",
                     body.len()
                 );
                 async move {
@@ -1272,7 +1278,7 @@ mod tests {
             };
             let began = std::time::Instant::now();
             loop {
-                let health = call("GET /health", "text/plain", Vec::new()).await;
+                let health = call("a", "GET /health", "text/plain", Vec::new()).await;
                 if health.is_some_and(|a| a.starts_with(b"HTTP/1.1 200")) {
                     break;
                 }
@@ -1301,22 +1307,33 @@ mod tests {
                     (json, asks.as_bytes().to_vec())
                 }
             };
-            let began = std::time::Instant::now();
-            let answer = call(&format!("POST {}", model.kind.path()), form, body)
-                .await
-                .unwrap();
-            let words = String::from_utf8_lossy(&answer);
-            let shown: String = words
-                .chars()
-                .filter(|c| !c.is_control())
-                .take(900)
-                .collect();
-            println!(
-                "{name} answers after {:?} with {} bytes: {shown}",
-                began.elapsed(),
-                answer.len()
-            );
-            assert!(answer.starts_with(b"HTTP/1.1 200"));
+            // The second call of a customer finds the program warm. The first one of another customer waits until a fresh
+            // one is loaded: ten seconds, because the other one may come back, and then as long as that takes.
+            for whose in ["a", "a", "b"] {
+                let began = std::time::Instant::now();
+                let line = format!("POST {}", model.kind.path());
+                let answer = call(whose, &line, form, body.clone()).await.unwrap();
+                let words = String::from_utf8_lossy(&answer);
+                let shown: String = words
+                    .chars()
+                    .filter(|c| !c.is_control())
+                    .take(900)
+                    .collect();
+                println!(
+                    "{name} answers {whose} after {:?} with {} bytes: {shown}",
+                    began.elapsed(),
+                    answer.len()
+                );
+                assert!(answer.starts_with(b"HTTP/1.1 200"));
+                let scratch = ready.files.scratch(order.run_id.as_str());
+                for one in std::fs::read_dir(scratch).unwrap() {
+                    let one = one.unwrap();
+                    println!("IN ITS FOLDER {:?} {:?}", one.file_name(), one.file_type());
+                    assert!(
+                        !one.file_type().unwrap().is_file() || one.metadata().unwrap().len() == 0
+                    );
+                }
+            }
             place
                 .stop(&order.run_id, Duration::from_secs(5))
                 .await

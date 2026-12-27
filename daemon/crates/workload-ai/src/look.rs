@@ -80,6 +80,13 @@ pub(crate) async fn short_of_memory() -> bool {
     level.is_some_and(|l| l.trim().parse::<u32>().is_ok_and(|l| l > 1))
 }
 
+/// Whether this Mac would write memory to its disk as it is. No program can keep its own memory out of that. But
+/// macOS encrypts what it writes there, with a key that is gone at the next start, and says so.
+pub async fn swap_is_open() -> bool {
+    let words = say("/usr/sbin/sysctl", &["-n", "vm.swapusage"]).await;
+    words.is_some_and(|w| in_the_clear(&w))
+}
+
 /// Memory for the graphics part, in MiB. An error is why our programs cannot use it, in their own words.
 pub async fn graphics_mib(files: &Files) -> Result<u64, String> {
     let pack = files.pack();
@@ -144,6 +151,11 @@ fn from_battery(words: &str) -> bool {
     first.contains("'Battery Power'")
 }
 
+/// `total = 2048.00M  used = 1012.25M  free = 1035.75M  (encrypted)`
+fn in_the_clear(words: &str) -> bool {
+    !words.contains("(encrypted)")
+}
+
 /// `"gpu-core-count" = 10`
 fn graphics_cores(words: &str) -> u32 {
     let after = words.split("\"gpu-core-count\" = ").nth(1);
@@ -178,5 +190,7 @@ mod tests {
         assert!(!from_battery(&format!("Now drawing from 'AC Power'{rest}")));
         assert!(!from_battery("Now drawing from 'AC Power'\n"));
         assert!(!from_battery(""));
+        let swap = "total = 2048.00M  used = 1012.25M  free = 1035.75M";
+        assert!(in_the_clear(swap) && !in_the_clear(&format!("{swap}  (encrypted)")));
     }
 }

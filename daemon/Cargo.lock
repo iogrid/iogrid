@@ -1201,6 +1201,7 @@ dependencies = [
  "iogrid-scheduler",
  "iogrid-transport",
  "iogrid-ui-bridge",
+ "iogrid-wipe",
  "iogrid-workload-ai",
  "iogrid-workload-ios",
  "iogrid-workload-program",
@@ -1383,6 +1384,10 @@ dependencies = [
  "tracing",
  "uuid",
 ]
+
+[[package]]
+name = "iogrid-wipe"
+version = "0.1.10"
 
 [[package]]
 name = "iogrid-workload-ai"

@@ -14,6 +14,7 @@ members = [
     "crates/platform-mac",
     "crates/platform-linux",
     "crates/platform-windows",
+    "crates/wipe",
 ]
 
 [workspace.package]
@@ -115,6 +116,7 @@ iogrid-core = { path = "crates/core" }
 iogrid-transport = { path = "crates/transport" }
 iogrid-routing = { path = "crates/routing" }
 iogrid-line = { path = "crates/line" }
+iogrid-wipe = { path = "crates/wipe" }
 iogrid-workload-ai = { path = "crates/workload-ai" }
 iogrid-workload-ios = { path = "crates/workload-ios" }
 iogrid-workload-program = { path = "crates/workload-program" }
