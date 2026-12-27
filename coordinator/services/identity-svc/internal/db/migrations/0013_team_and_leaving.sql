@@ -46,11 +46,21 @@ CREATE TABLE key_makers (
 );
 CREATE INDEX key_makers_member ON key_makers (workspace_id, user_id);
 
+-- Addresses that somebody has given up here, with the account or alone. The website asks for them and
+-- forgets its own row. Only what stands here goes there: an address that nobody here knows can belong
+-- to somebody who has not signed in since the website asks this service, and the row there has the id
+-- of their computers. The hash is no secret, so a row is good for 30 days.
+CREATE TABLE gone_addresses (
+    sha256  BYTEA PRIMARY KEY,                               -- of the address in small letters
+    gone_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
 -- +goose StatementEnd
 
 -- +goose Down
 -- +goose StatementBegin
 
+DROP TABLE IF EXISTS gone_addresses;
 DROP TABLE IF EXISTS key_makers;
 DROP TABLE IF EXISTS asked_in;
 ALTER TABLE invited_addresses DROP COLUMN IF EXISTS by_team;

@@ -264,7 +264,7 @@ func TestLeaving_NothingStays(t *testing.T) {
 		t.Fatal(err)
 	}
 	marks := []string{id.String(), name, "zoe", wallet, subject, "192.0.2.7", "xiu@", "yan@"}
-	erasetest.Knows(t, e.pool, nil, marks...)
+	erasetest.Knows(t, e.pool, map[string]string{"gone_addresses": "it has them from the last step on, as a hash"}, marks...)
 
 	e.sevenDaysLater()
 	if err := e.st.Begin(ctx, id); err != nil {
@@ -286,15 +286,28 @@ func TestLeaving_NothingStays(t *testing.T) {
 		t.Errorf("%d memberships of the others", n)
 	}
 
-	unknown, err := e.st.Unknown(ctx, []string{"zoe@example.org", "ann@example.org", "nobody@example.org", "BOB@example.org"})
-	slices.Sort(unknown)
-	if err != nil || !slices.Equal(unknown, []string{"nobody@example.org", "zoe@example.org"}) {
-		t.Errorf("unknown: %q, %v", unknown, err)
+	// The website forgets who has gone, and never somebody whom only the website knows yet.
+	unknown := func(want ...string) {
+		t.Helper()
+		got, err := e.st.Unknown(ctx, []string{"Zoe@example.org", "zoe.b@example.org", "ann@example.org", "nobody@example.org", "BOB@example.org"})
+		slices.Sort(got)
+		if err != nil || !slices.Equal(got, want) {
+			t.Errorf("unknown: %q, %v, want %q", got, err, want)
+		}
 	}
+	unknown("Zoe@example.org", "zoe.b@example.org")
 	// The same mailbox is a new person here.
 	again := e.person("zoe")
 	if again == id {
 		t.Error("the id was given to somebody again")
+	}
+	unknown("zoe.b@example.org")
+	if _, err := e.pool.Exec(ctx, `UPDATE gone_addresses SET gone_at = now() - interval '31 days'`); err != nil {
+		t.Fatal(err)
+	}
+	unknown()
+	if n := e.count(`gone_addresses`); n != 0 {
+		t.Errorf("%d addresses are kept for longer than 30 days", n)
 	}
 }
 
@@ -308,6 +321,9 @@ func TestLeaving_TheDoors(t *testing.T) {
 	api.MountKeys(r, token, nil)
 	r.Post("/internal/v1/invited", api.InternalInvited(token, nil))
 	if _, err := e.st.Invite(t.Context(), "bob@example.org"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.pool.Exec(t.Context(), `INSERT INTO gone_addresses (sha256) VALUES (sha256('gone@example.org'))`); err != nil {
 		t.Fatal(err)
 	}
 	key := uuid.New()
@@ -347,7 +363,7 @@ func TestLeaving_TheDoors(t *testing.T) {
 		{"GET", "/keys/made?workspace=" + e.ws.String(), "", 200, `{"keys":["` + key.String() + `"]}`},
 		{"GET", "/keys/made?workspace=" + uuid.NewString(), "", 200, `{"keys":[]}`},
 		{"GET", "/keys/made", "", 400, "invalid_argument"},
-		{"POST", "/people/unknown", `{"mails":["ann@example.org","x@example.org"]}`, 200, `{"unknown":["x@example.org"]}`},
+		{"POST", "/people/unknown", `{"mails":["ann@example.org","gone@example.org","x@example.org"]}`, 200, `{"unknown":["gone@example.org"]}`},
 	} {
 		if status, _ := call(c.method, c.path, c.body, "another"); status != 401 {
 			t.Errorf("%s %s without the token: %d", c.method, c.path, status)

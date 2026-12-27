@@ -28,7 +28,8 @@ import (
 //	POST   /internal/v1/leavings/{id}/erase              204 nothing here names the person; 409 keys_left
 //	DELETE /internal/v1/leavings/{id}                    204 all is done
 //
-// and the website asks which of the addresses in its own tables it can forget:
+// and the website asks which of the addresses in its own tables it can forget, because somebody has given
+// them up here:
 //
 //	POST   /internal/v1/people/unknown {"mails":["…"]}   200 {"unknown":["…"]}
 

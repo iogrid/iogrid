@@ -57,6 +57,11 @@ gone, and keeps the answer for 30 seconds; the website asks the same for its ses
 `account_deleted`. While `identity-svc` is silent for longer than five minutes nothing can be changed (503), and
 questions are answered.
 
+**The website's own row goes last,** at the second look an hour apart, and only for an address that was given up
+in `identity-svc`: it keeps the hash of each for 30 days (`gone_addresses`). That nobody knows an address proves
+nothing: whoever has not signed in since the website asks `identity-svc` is known to the website alone, under the
+id that their computers have.
+
 **`DELETE /api/v1/me`, the call of before, deletes nothing:** it only marked the row, and left keys, computers
 and files as they were. It answers 410 `moved` and names `POST /api/v1/me/leaving`, and so does the method
 `DeleteAccount` of `identity-svc`.

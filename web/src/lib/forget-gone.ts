@@ -6,7 +6,9 @@ import { workloadHeader } from "@/lib/workload";
 /**
  * The website keeps a row of its own for whoever has signed in here: address, name, picture. An
  * account that is deleted goes in the services first, and here within two hours: this asks
- * identity-svc which of the addresses it does not know any more.
+ * identity-svc which of the addresses were given up there. One that identity-svc has never heard of
+ * is none of them: that person has not signed in since the website asks there, and the id of the row
+ * here is the one that their computers are registered under.
  *
  * An address has to be unknown twice, an hour apart: at a first sign-in the row here is made a
  * moment before identity-svc hears of the person.
@@ -16,7 +18,7 @@ const EVERY_MS = 60 * 60_000;
 /** The most that identity-svc takes in one question. */
 const AT_ONCE = 500;
 
-/** Which of these addresses nobody has any more. */
+/** Which of these addresses were given up, and nobody has them now. */
 async function unknown(mails: string[]): Promise<string[]> {
   const res = await fetch(`${identityUrl()}/internal/v1/people/unknown`, {
     method: "POST",

@@ -255,10 +255,18 @@ var beginning = []step{
 // whoever has that mailbox.
 const addresses = `(SELECT email FROM identifiers WHERE user_id = $1 AND verified AND email IS NOT NULL)`
 
+// noteGone writes down, for the website, which addresses are given up with these identifiers.
+func noteGone(which string) string {
+	return `INSERT INTO gone_addresses (sha256)
+		SELECT DISTINCT sha256(convert_to(lower(email::text), 'UTF8')) FROM identifiers WHERE verified AND email <> '' AND ` + which + `
+		ON CONFLICT (sha256) DO UPDATE SET gone_at = now()`
+}
+
 // erasing takes everything about the user $1 out of this database, in this order. The row in users
 // stays with the id alone: records of payments elsewhere name it, and it must never be somebody
 // else's. TestNothingStays finds a table that is missing here by itself.
 var erasing = []step{
+	{"their addresses, for the website", noteGone(`user_id = $1`)},
 	{"invitations to and from them", `DELETE FROM workspace_invites WHERE invited_by = $1 OR invitee_email IN ` + addresses + `
 		OR workspace_id IN (SELECT id FROM workspaces WHERE owner_user_id = $1)`},
 	{"links to their addresses", `DELETE FROM magic_link_tokens WHERE user_id = $1 OR email IN ` + addresses},
@@ -320,16 +328,23 @@ func (s *Store) Gone(ctx context.Context, user uuid.UUID) error {
 	return err
 }
 
-// Unknown says which of these addresses nobody has proven who has an account here. The website asks
-// for those that it keeps itself, and forgets them.
+// Unknown says which of these addresses somebody has given up here in the last 30 days, and nobody has
+// proven since who has an account. The website asks for those that it keeps itself, and forgets them.
+// An address that was never here is not among them: see gone_addresses.
 func (s *Store) Unknown(ctx context.Context, list []string) ([]string, error) {
 	letters, ascii := make([]string, len(list)), make([]string, len(list))
 	for i, a := range list {
 		letters[i], ascii[i] = mail.Forms(a)
 	}
+	if _, err := s.Pool.Exec(ctx, `DELETE FROM gone_addresses WHERE gone_at < now() - interval '30 days'`); err != nil {
+		return nil, err
+	}
 	rows, err := s.Pool.Query(ctx, `
 		SELECT a.typed FROM unnest($1::text[], $2::text[], $3::text[]) a (typed, letters, ascii)
-		 WHERE NOT EXISTS (
+		 WHERE EXISTS (
+			SELECT 1 FROM gone_addresses
+			 WHERE sha256 IN (sha256(convert_to(lower(a.letters), 'UTF8')), sha256(convert_to(lower(a.ascii), 'UTF8'))))
+		   AND NOT EXISTS (
 			SELECT 1 FROM identifiers i JOIN users u ON u.id = i.user_id
 			 WHERE i.email IN (a.letters::citext, a.ascii::citext) AND i.verified AND u.deleted_at IS NULL)`, list, letters, ascii)
 	if err != nil {

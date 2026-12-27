@@ -561,6 +561,9 @@ func (s *Store) DeleteIdentifier(ctx context.Context, q Querier, id uuid.UUID) e
 	if q == nil {
 		q = s.Pool
 	}
+	if _, err := q.Exec(ctx, noteGone(`id = $1`), id); err != nil {
+		return err
+	}
 	tag, err := q.Exec(ctx, `DELETE FROM identifiers WHERE id = $1`, id)
 	if err != nil {
 		return err
