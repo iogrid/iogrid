@@ -171,6 +171,19 @@ func TestTexts_OfAllWindows(t *testing.T) {
 }
 
 func TestTexts_NotWithoutEnd(t *testing.T) {
+	// An app says itself where its windows are. Above a number of parts it is the frame around them.
+	for parts, seen := range map[int]int{mostParts: 1, mostParts + 1: 0} {
+		var at []string
+		for i := range parts {
+			at = append(at, fmt.Sprintf("[%d,0,%d,1]", 2*i%98, 2*i%98+1))
+		}
+		at[0] = "[0,0,100,1]"
+		at[1] = "[0,199,100,200]"
+		s, err := textsOf(onGlass(`{"at":[`+strings.Join(at, ",")+`],"all":[]}`, `{"at":[[0,0,100,200]],"all":[{"p":-1,"c":"a.TextView","i":"","b":[0,50,100,60],"t":"below"}]}`))
+		if err != nil || len(s.Texts) != seen {
+			t.Errorf("%d parts: %d texts, want %d: %v", parts, len(s.Texts), seen, err)
+		}
+	}
 	var many []string
 	for i := range mostTexts + 7 {
 		many = append(many, fmt.Sprintf(`{"p":-1,"c":"a.View","i":"","b":[0,0,1,1],"t":"%d %s"}`, i, strings.Repeat("ä", 2*longestText)))

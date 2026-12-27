@@ -28,7 +28,7 @@ const (
 	exitNotOpen  = 4
 	exitNotThere = 5 // on the screen, or twice, or no field has the cursor: nothing was touched
 	exitRefused  = 6 // the service says no
-	exitPhone    = 7 // the phone cannot do it, or not all of a text is in the field
+	exitPhone    = 7 // the phone cannot do it, or not all of a text is in the field, or an older build opened because the phone did not take the last one
 )
 
 const phoneUsage = `iogrid phone — a phone in the cloud for a program: it sees the screen, taps and types, and the phone keeps its apps and their files
@@ -82,7 +82,7 @@ command for 10 minutes pauses itself; --idle sets another time, from 1m to 2h.
 
 A build that you bring while the phone is open is on it from its next opening on. Until then "start"
 opens the older one, and "start", "look" and "list" say so. They also say when the phone did not take
-an app, and why; "start" ends with 7 then.
+an app, and why; "start" ends with 7 then, also when it has opened an older build that is still there.
 
 While it is open each minute is charged, and its saved files cost a little each day: "list" shows it.
 
@@ -92,8 +92,9 @@ Environment:
 
 Exit code: 0 done. 2 wrong use. 3 no such phone. 4 the phone is not open. 5 the text is not on
 the screen, or twice, or no field has the cursor: nothing was touched. 6 the service says no, for
-example without credit. 7 the phone cannot do it, or not all of a text is in the field. 125 ioGrid
-could not do its part. 130 cancelled.
+example without credit. 7 the phone cannot do it, or not all of a text is in the field, or "start"
+opened an older build because the phone did not take the last one. 125 ioGrid could not do its part.
+130 cancelled.
 `
 
 // phoneError is a refusal: what is wrong, and what to do.

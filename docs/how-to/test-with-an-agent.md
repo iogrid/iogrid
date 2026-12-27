@@ -88,7 +88,7 @@ and 800 by 1280 points.
 
 **Exit codes:** 0 done · 2 wrong use · 3 no such phone · 4 the phone is not open · 5 the text is not on the screen, or
 twice, or no field has the cursor, and nothing was touched · 6 the service says no, for example without credit · 7 the phone cannot do it, or not all of a text
-is in the field · 125 ioGrid could not do its part · 130 cancelled. With each comes one sentence that says what to do.
+is in the field, or `start` opened an older build because the phone did not take the last one · 125 ioGrid could not do its part · 130 cancelled. With each comes one sentence that says what to do.
 
 ## Good to know
 
@@ -98,7 +98,8 @@ is in the field · 125 ioGrid could not do its part · 130 cancelled. With each 
   runs and which one waits, with the name of the file and the time when you sent it.
 - **An app can be refused.** What its file shows is refused when you bring it: no code for `arm64-v8a`, made for a newer Android, no code at all, no icon that opens it.
   An app that nobody has signed is fine: the phone signs it. The rest only the phone knows, such as another signature than the build before, or a lower version. Then `open`, `look`
-  and `list` say so, with Android's own reason, and `start` ends with 7. Bring a repaired build; the data of the app stays.
+  and `list` say so, with Android's own reason, and `start` ends with 7. It does so too when
+  an older build is still on the phone and has opened, so that nobody tests the wrong one. Bring a repaired build; the data of the app stays.
 - **It pauses by itself** when no command has come for 10 minutes. `--idle` sets 1 minute to 2 hours.
   That stays so when a person looks at it on the website; the time begins again when that page is closed.
   Pause it yourself when you are done: until then each minute is charged, at the [price of every phone](./show-an-app-in-the-browser.md#a-phone-of-your-own-without-a-link).

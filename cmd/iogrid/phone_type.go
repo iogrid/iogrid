@@ -33,6 +33,13 @@ func (s *screen) field() *thing {
 	return nil
 }
 
+// empty says whether the field with the cursor has nothing in it. Then no key empties it: an app can take Delete there for what stands before the field,
+// as the last one of the people whom a mail goes to. A phone from before says too little for that.
+func (s *screen) empty() bool {
+	f := s.field()
+	return s.Cursor != nil && !s.failed("texts") && f != nil && !f.Secret && f.Text == ""
+}
+
 // same says whether it is the field of before, whatever stands in it now.
 func (t *thing) same(before *thing) bool {
 	return t.Hint == before.Hint && t.Name == before.Name && math.Abs(t.X-before.X) < 0.02
@@ -79,18 +86,18 @@ func (p *phoneTool) writes(ctx context.Context, l *phoneLine, text string, clear
 		done += ". An iPhone does not say whether a field took them: look at its picture"
 		return done, nil, l.types(ctx, text)
 	}
-	before, err := p.hasCursor(ctx, l, anyway)
+	before, err := p.hasCursor(ctx, l, anyway && !clear) // without a field an app may take Ctrl+A and Delete for all of its files
 	if err != nil {
 		return "", nil, err
 	}
-	if clear {
+	if clear && !before.empty() {
 		if before, err = p.empties(ctx, l, before); err != nil {
 			return "", nil, err
 		}
 	}
 	types := l.types
 	if before.field() == nil {
-		types = l.keys
+		types = func(ctx context.Context, text string) error { return l.keys(ctx, text, before.App, anyway) }
 	}
 	return done, func(after *screen) (string, error) { return arrived(text, before, after, l.pass.Phone) }, types(ctx, text)
 }
@@ -107,6 +114,9 @@ func (p *phoneTool) clears(ctx context.Context, l *phoneLine) (string, error) {
 	s, err := p.hasCursor(ctx, l, false)
 	if err != nil {
 		return "", err
+	}
+	if s.empty() {
+		return "the field is empty already", nil
 	}
 	if s, err = p.empties(ctx, l, s); err != nil {
 		return "", err
@@ -163,8 +173,11 @@ func arrived(text string, before, after *screen, phone string) (string, error) {
 	case strings.Contains(is.Text, text) && has == had-selected+n,
 		after.Cursor == nil && strings.Contains(printable(is.Text), printable(text)): // an older phone says it without its spaces
 		return fmt.Sprintf("typed %d characters", n), nil
-	case strings.Contains(onlyLetters(is.Text), onlyLetters(text)) && len(onlyLetters(is.Text)) >= len(onlyLetters(was.Text))-len(onlyLetters(was.Selected))+len(onlyLetters(text)):
+	case (onlyLetters(text) != "" || strings.Contains(visible(is.Text), visible(text))) && strings.Contains(onlyLetters(is.Text), onlyLetters(text)) &&
+		len(onlyLetters(is.Text)) >= len(onlyLetters(was.Text))-len(onlyLetters(was.Selected))+len(onlyLetters(text)):
 		return fmt.Sprintf("typed %d characters. The field reads %s now", n, onScreen(is.Text)), nil
+	case strings.Contains(text, "\n"): // in a chat or a search an Enter sends what stood there
+		return fmt.Sprintf("sent %d characters. The field reads %s now: an Enter in the text may have sent it, so look before you type it once more", n, onScreen(is.Text)), nil
 	}
 	return fmt.Sprintf("sent %d characters", n), refuse(exitPhone,
 		"not all that was typed is in the field. It reads %s now: \"iogrid phone type %s\" with --clear empties it first", onScreen(is.Text), phone)

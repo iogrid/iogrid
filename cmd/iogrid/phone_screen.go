@@ -10,6 +10,7 @@ import (
 	"image/png"
 	"math"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"unicode"
@@ -455,10 +456,23 @@ func visible(s string) string {
 // printable is it as one line, without spaces that say nothing.
 func printable(s string) string { return strings.Join(strings.Fields(visible(s)), " ") }
 
-func quote(s string) string { return strconv.QuoteToGraphic(printable(s)) }
+func quote(s string) string { return inQuotes(printable(s)) }
 
 // onScreen is a text of the screen with each space of it. The end of a line stands there as \n, so all of it is one line of ours.
-func onScreen(s string) string { return strconv.QuoteToGraphic(visible(s)) }
+func onScreen(s string) string { return inQuotes(visible(s)) }
+
+// ownCommand is a command of this tool as our sentences name it.
+var ownCommand = regexp.MustCompile(`^"iogrid phone( [\w.-]+)+"$`)
+
+// inQuotes puts a text of somebody else into quotation marks. One that is word for word a command of ours gets its first letter as a number, so in
+// quotation marks only our own sentences name our commands.
+func inQuotes(s string) string {
+	is := strconv.QuoteToGraphic(s)
+	if ownCommand.MatchString(is) {
+		return `"\u0069` + is[len(`"i`):]
+	}
+	return is
+}
 
 // oneLine is a sentence of ours that can have a text of somebody else in it.
 func oneLine(s string) string { return strings.ReplaceAll(visible(s), "\n", " ") }

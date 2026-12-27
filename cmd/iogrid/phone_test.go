@@ -537,7 +537,30 @@ func TestPhone_TypesIntoAField(t *testing.T) {
 	// What the field makes of it is said.
 	c.set(func() { c.eats = func(string) string { return "4242 4242" } })
 	k.does(0, `typed 8 characters. The field reads "4242 4242" now`, "type", aPhone, "--clear", "42424242")
+	// Also when it takes none of the signs, and there is no letter to compare.
+	c.set(func() { c.eats = func(string) string { return "" } })
+	for _, signs := range []string{"***", "?!", ".."} {
+		k.does(7, "not all that was typed is in the field", "type", aPhone, "--", signs)
+	}
+	// In a chat an Enter sends the text, and the field is empty again. Whoever types it once more sends it twice.
+	fields(1, "")
+	k.does(0, `sent 20 characters. The field reads "" now: an Enter in the text may have sent it, so look before you type it once more`, "type", aPhone, "I order two of them\n")
+	k.does(7, "not all that was typed is in the field", "type", aPhone, "I order two of them")
 	c.set(func() { c.eats = nil })
+
+	// What is empty already gets no key: an app can take Delete there for something else.
+	fields(1, "")
+	k.does(0, "the field is empty already\n", "key", aPhone, "clear")
+	nothing()
+	k.does(0, "typed 3 characters\n", "type", "--clear", aPhone, "one")
+	if got := c.touched(); !slices.Equal(got, []string{`{"t":"text","text":"one"}`}) {
+		t.Errorf("the phone got %s", got)
+	}
+	c.set(func() { c.texts = []thing{{Kind: "field", Focus: true, Secret: true}} }) // nobody knows it of a password
+	k.does(0, "pressed clear. The field does not say whether it is empty", "key", aPhone, "clear")
+	if got := c.touched(); !slices.Equal(got, []string{`{"key":"clear","t":"key"}`}) {
+		t.Errorf("the phone got %s", got)
+	}
 
 	for what, one := range map[string]struct {
 		field thing
@@ -569,6 +592,8 @@ func TestPhone_TypesIntoAField(t *testing.T) {
 	if got := c.touched(); len(got) != 1 {
 		t.Errorf("the phone got %s", got)
 	}
+	k.does(5, "there is no field on the screen either", "type", aPhone, "hello", "--anyway", "--clear") // nothing is there to be emptied
+	nothing()
 	// The keyboard is open for something that is no field for us, as a page of a game: letters arrive there.
 	c.set(func() { c.about2 = map[string]any{"cursor": true, "keyboard": thing{X: 0.5, Y: 0.8, W: 1, H: 0.4}} })
 	k.does(0, "sent 5 characters. No field with a cursor says", "type", aPhone, "hello")
@@ -618,8 +643,48 @@ func TestPhone_TypesIntoATerminal(t *testing.T) {
 	if is := got(); !slices.Equal(is, []string{"ls Ger", "ä", "t/", "ö"}) {
 		t.Errorf("the phone got %q", is)
 	}
-	// The phone is lost in the middle: how much of it is there is said.
+	// Something else comes to the front after the first piece: the rest is not for it.
 	asked := 0
+	then := func(first, next map[string]any) {
+		asked = 0
+		c.set(func() {
+			c.about2 = first
+			c.still = func(map[string]any, *websocket.Conn) bool {
+				if asked++; asked == 2 { // the first question is whether something has the cursor
+					c.set(func() { c.about2 = next })
+				}
+				return false
+			}
+		})
+	}
+	const other = "200 of 420 characters were typed, and the last of them perhaps not: something else is on the screen now, so the rest was not typed: look"
+	terminal := map[string]any{"cursor": true, "app": "org.example.terminal"}
+	for what, one := range map[string]struct {
+		first, next map[string]any
+		code        int
+		says        string
+		more        []string
+	}{
+		"a question of Android":            {terminal, map[string]any{"cursor": false, "app": "com.android.permissioncontroller"}, 7, other, nil},
+		"the same for one that needs none": {terminal, map[string]any{"cursor": false, "app": "com.android.permissioncontroller"}, 7, other, []string{"--anyway"}},
+		"another app with a cursor":        {terminal, map[string]any{"cursor": true, "app": "org.example.chat"}, 7, other, nil},
+		"nothing takes keys any more":      {terminal, map[string]any{"cursor": false, "app": "org.example.terminal"}, 7, other, nil},
+		"an app that takes them without":   {map[string]any{"cursor": false, "app": "org.example.game"}, map[string]any{"cursor": false, "app": "org.example.game"}, 0, "sent 420", []string{"--anyway"}},
+		"nobody knows it for a moment":     {terminal, map[string]any{"cursor": true}, 0, "sent 420", nil},
+		"nor what is on the screen":        {terminal, map[string]any{"failed": []string{"texts"}}, 0, "sent 420", nil},
+		"it was not known before":          {map[string]any{"failed": []string{"texts"}}, map[string]any{"cursor": false, "app": "org.example.game"}, 0, "sent 420", []string{"--anyway"}},
+	} {
+		then(one.first, one.next)
+		if all := k.does(one.code, one.says, append([]string{"type", aPhone, long}, one.more...)...); t.Failed() {
+			t.Fatalf("%s: %s", what, all)
+		}
+		if is, want := len(got()), map[int]int{7: 1, 0: 3}[one.code]; is != want {
+			t.Errorf("%s: the phone got %d pieces, want %d", what, is, want)
+		}
+	}
+	// The phone is lost in the middle: how much of it is there is said.
+	asked = 0
+	c.set(func() { c.about2 = map[string]any{"cursor": true} })
 	c.set(func() {
 		c.still = func(_ map[string]any, conn *websocket.Conn) bool {
 			if asked++; asked < 3 { // the first question is whether something has the cursor
@@ -743,7 +808,7 @@ func TestPhone_SaysThatAnOlderBuildRuns(t *testing.T) {
 		c.set(func() { c.phones, c.put = "["+phone+"]", phone })
 	}
 	is(phone(`,"waits":true,"at":"2026-12-27T13:05:12+04:00","runs":{"build_id":"b-1","artifact":"app.apk","at":"2026-12-27T08:43:00Z"}`))
-	const line = `Shop is on the open phone as an older build, app.apk of 2026-12-27 08:43:00 UTC. The newer one, app.apk of 2026-12-27 09:05:12 UTC, waits: ` +
+	const line = `"Shop" is on the open phone as an older build, app.apk of 2026-12-27 08:43:00 UTC. The newer one, app.apk of 2026-12-27 09:05:12 UTC, waits: ` +
 		`"iogrid phone pause ` + aPhone + `", then "iogrid phone open ` + aPhone + `" gets it` + "\n"
 	k.does(0, "says it when the phone does not take it\n"+line, "bring", aPhone, app)
 	k.does(0, "started org.example.shop. "+line, "start", aPhone, "org.example.shop")
@@ -773,7 +838,7 @@ func TestPhone_SaysThatAnOlderBuildRuns(t *testing.T) {
 	}
 	// A service from before says only that something waits. An app that opens is there, so it is an older build.
 	is(phone(`,"waits":true`))
-	k.does(0, "started org.example.shop. Shop is on the open phone as an older build. The newer one, app.apk, waits: ", "start", aPhone, "org.example.shop")
+	k.does(0, `started org.example.shop. "Shop" is on the open phone as an older build. The newer one, app.apk, waits: `, "start", aPhone, "org.example.shop")
 	// Nobody says it: the app is open all the same.
 	k.key = "iog_wrong"
 	k.does(0, "started org.example.shop; the service did not say whether a newer build of an app waits, or one did not get onto the phone\n", "start", aPhone, "org.example.shop")
@@ -800,7 +865,7 @@ func TestPhone_SaysThatAnAppIsNotThere(t *testing.T) {
 		})
 	}
 	is("paused", `,"why":"this app needs a newer Android\nINSTALL_FAILED_OLDER_SDK"`)
-	const line = `Notes did not get onto the phone: "this app needs a newer Android INSTALL_FAILED_OLDER_SDK"`
+	const line = `"Notes" did not get onto the phone: "this app needs a newer Android INSTALL_FAILED_OLDER_SDK"`
 	k.does(0, "does it at once\n"+line+"\n", "open", aPhone)
 	is("running", `,"why":"this app needs a newer Android\nINSTALL_FAILED_OLDER_SDK"`)
 	k.does(0, "does it at once\n"+line+"\n", "open", aPhone)
@@ -812,12 +877,25 @@ func TestPhone_SaysThatAnAppIsNotThere(t *testing.T) {
 	}
 	k.does(0, "started org.example.shop\n", "start", aPhone, "org.example.shop")
 	is("running", "") // a service or a phone from before says no reason
-	k.does(0, "Notes did not get onto the phone\n", "look", aPhone)
-	k.does(7, "Notes did not get onto the phone. So there is nothing to open", "start", aPhone, "Notes")
+	k.does(0, `"Notes" did not get onto the phone`+"\n", "look", aPhone)
+	k.does(7, `"Notes" did not get onto the phone. So there is nothing to open`, "start", aPhone, "Notes")
 
 	m := k.client()
-	m.does(true, "Notes did not get onto the phone\n", "phone_look", `{"phone":"Test phone"}`)
+	m.does(true, `"Notes" did not get onto the phone`+"\n", "phone_look", `{"phone":"Test phone"}`)
 	m.does(false, `Bring another build of it ("phone_bring `+aPhone+` FILE")`, "phone_start", `{"phone":"Test phone","app":"Notes"}`)
+
+	// The build before it is still there and opens. That is not the one that was sent, so whoever tests it stops.
+	is("running", `,"why":"this phone has a later version"`)
+	c.set(func() { c.answer = func(map[string]any) string { return "opened" } })
+	for app, name := range map[string]string{"org.example.notes": "org.example.notes", "notes": "Notes (org.example.notes)"} {
+		all := k.does(7, "the phone has opened "+name+`, but as an older build that is on it from before. The one that was sent last is not there: "Notes" did not get onto the phone: `+
+			`"this phone has a later version". Bring a repaired one ("iogrid phone bring `+aPhone+` FILE")`, "start", aPhone, app)
+		if strings.Contains(all, "started") {
+			t.Errorf("it says\n%s", all)
+		}
+	}
+	m.does(false, "but as an older build that is on it from before", "phone_start", `{"phone":"Test phone","app":"Notes"}`)
+	k.does(0, "started org.example.shop\n", "start", aPhone, "org.example.shop")
 }
 
 // The words for a state are the same in every command, and a price is one that somebody can add up.
