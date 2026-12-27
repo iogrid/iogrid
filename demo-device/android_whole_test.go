@@ -540,6 +540,28 @@ func TestNoEraseButton(t *testing.T) {
 	other.ends(`{"last_save":1}`)
 }
 
+// A launcher that has begun and never draws, as it was seen on a real Mac. It begins once more, before its owner has the phone.
+func TestBlackHomeScreen(t *testing.T) {
+	service := newPhones(t)
+	home(t, service, apps(theApp)).ends(`{"last_save":1}`)
+	const ends = "am force-stop com.android.launcher3"
+	good := home(t, service, apps(theApp))
+	if has(good.phone, ends) || !strings.Contains(good.log.String(), "the home screen has its picture") {
+		t.Error("the launcher begins anew without need")
+	}
+	good.ends(`{"last_save":1}`)
+	black := home(t, service, apps(theApp), func(p *madeup.Phone) { p.Say("undrawn", "once") })
+	if said := black.log.String(); black.phone.Asks("undrawn") != "" || !strings.Contains(said, "its launcher begins anew") || !strings.Contains(said, "the home screen has its picture") {
+		t.Errorf("its owner has a black phone:\n%s", said)
+	}
+	black.ends(`{"last_save":1}`)
+	stays := home(t, service, apps(theApp), func(p *madeup.Phone) { p.Say("undrawn", "always") })
+	if said := stays.log.String(); strings.Count(said, "its launcher begins anew") != 1 || !strings.Contains(said, "the home screen may be black") {
+		t.Errorf("the log does not say so, or it is tried again and again:\n%s", said)
+	}
+	stays.ends(`{"last_save":1}`)
+}
+
 // Its owner has set a screen lock. His phone opens at that lock, with all that it had, and he opens it with his numbers.
 func TestScreenLock(t *testing.T) {
 	service := newPhones(t)
@@ -568,9 +590,10 @@ func TestScreenLock(t *testing.T) {
 	if said := second.log.String(); strings.Contains(said, "may not be in this save") {
 		t.Error("nothing of his has begun, so nothing is missing in the save")
 	}
-	third := home(t, service, apps(next, films))
+	third := home(t, service, apps(next, films), func(p *madeup.Phone) { p.Say("undrawn", "once") })
 	third.phone.Say("lock is open", "yes")
 	third.send(`{"t":"button","name":"home"}`)
+	third.phone.Has("docker exec iogrid-phone /system/bin/sh -c export PATH=/system/bin; am force-stop com.android.launcher3") // the one behind the lock can be black as well
 	third.ends(`{"last_save":1}`)
 	if !strings.Contains(third.log.String(), "the app has stopped") {
 		t.Error("his apps are not told to write what they have")

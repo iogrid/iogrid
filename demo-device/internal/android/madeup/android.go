@@ -191,8 +191,16 @@ func homeOf() string {
 	return theirs[0].name + "/" + theirs[0].home
 }
 
-// itsActivities is Android's list of what is open, as grep leaves it.
-func itsActivities() {
+// launcherEnds: one that would never have drawn does so when it has begun anew, but not one that has "always" as its "undrawn".
+func launcherEnds(app string) error {
+	if app == theirs[0].name && asks("undrawn") == "once" {
+		return say("undrawn", "")
+	}
+	return nil
+}
+
+// itsActivities is Android's list of what is open, as grep leaves it. pictures: also whether each has been drawn.
+func itsActivities(pictures bool) {
 	home, app, screen := "STOPPED", "RESUMED", "org.iogrid.phone/.Home"
 	if strings.HasPrefix(asks("front"), theirs[0].name) {
 		screen = theirs[0].name + "/.Launcher"
@@ -204,13 +212,20 @@ func itsActivities() {
 		}
 	}
 	const one = "    * Hist  #0: ActivityRecord{4c077b8 u0 %s t11}\n      state=%s delayedResume=false finishing=false\n"
+	const drawn = "        mVisibleRequested=true mVisible=true mClientVisible=true reportedDrawn=%t reportedVisible=true\n"
+	put := func(name, state string, is bool) {
+		fmt.Printf(one, name, state)
+		if pictures {
+			fmt.Printf(drawn, is)
+		}
+	}
 	if front := asks("front"); strings.HasPrefix(front, "com.android.settings") {
-		fmt.Printf(one, front, "RESUMED")
+		put(front, "RESUMED", true)
 		return
 	}
-	fmt.Printf(one, screen, home)
+	put(screen, home, asks("undrawn") == "")
 	if runs := asks("runs"); runs != "" {
-		fmt.Printf(one, runs+"/.Main", app)
+		put(runs+"/.Main", app, true)
 	}
 }
 
@@ -259,7 +274,7 @@ func shell(script string, root bool) error {
 		}
 		switch what := strings.Join(words[:min(3, len(words))], " "); {
 		case strings.HasPrefix(what, "am force-stop"):
-			err = say("runs", "")
+			err = errors.Join(say("runs", ""), launcherEnds(last))
 		case line == "am start -n 'com.android.settings/.Settings$FactoryResetActivity'":
 			err = say("page of the lock", "erase")
 		case line == "am start -n com.android.settings/.password.ChooseLockGeneric":
@@ -343,7 +358,7 @@ func shell(script string, root bool) error {
 				asks("keys of "+words[2]), state)
 		case what == "dumpsys activity activities":
 			if asks("activities") != "no" {
-				itsActivities()
+				itsActivities(strings.Contains(line, "reportedDrawn="))
 			}
 		case what == "dumpsys statusbar":
 			fmt.Printf("  mDisplayId=0\n    mDisabled1=0x%s\n    mDisabled2=0x0\n", asks("bar"))
@@ -564,7 +579,7 @@ func itsIcons(script string) error {
 			return fmt.Errorf("Error: near %q: syntax error", order)
 		}
 	}
-	return errors.Join(say(list, ofOwner), say(itsOwn, own))
+	return errors.Join(say(list, ofOwner), say(itsOwn, own), launcherEnds(theirs[0].name))
 }
 
 // When the home app is off the interface of the real one ends too, a moment later, and is back after another one.

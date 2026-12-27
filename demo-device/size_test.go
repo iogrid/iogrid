@@ -14,7 +14,7 @@ import (
 	"github.com/iogrid/iogrid/demo-device/internal/android/madeup"
 )
 
-func init() { android.LauncherTakes = time.Second }
+func init() { android.LauncherTakes, android.Undrawn = time.Second, time.Second }
 
 // The phone has the form of the contract for the word of its order: Android gets it, the page hears it, and the icons lie where the launcher
 // of that size has them. An order without a word, or with one of a later day, gets the phone of before.

@@ -18,7 +18,7 @@ import (
 // WHOLE=1 SHORT=turns, on an Android: only what can go wrong when a phone becomes a tablet and a phone again, many times in one order, so that it is
 // known how often it does. Its owner moves an icon in each opening as a phone, and it has to be there in the next one. Of each opening that is bad,
 // and of the first good one of each kind, the results have what Android and its launcher say themselves. TURNS are the sizes, a word "new" begins
-// with another phone.
+// with another phone, and "held-tablet" is one whose home screen gets no picture by itself.
 
 const usualTurns = "new small tablet normal tablet normal tablet new small tablet normal tablet small tablet new small tablet large tablet normal tablet"
 
@@ -28,7 +28,7 @@ func (g *green) byTurns(its *owned) error {
 	keeper, _ := g.names()
 	spots := []string{"3|2", "2|3", "1|2", "0|3"}
 	const first = "-100|0|0|1"
-	black, tablets, lost, moves, n, at, kept := 0, 0, 0, 0, 0, first, map[string]bool{}
+	black, healed, tablets, lost, moves, n, at, kept := 0, 0, 0, 0, 0, 0, first, map[string]bool{}
 	for _, size := range strings.Fields(cmp.Or(os.Getenv("TURNS"), usualTurns)) {
 		if size == "new" {
 			t.fresh()
@@ -36,7 +36,11 @@ func (g *green) byTurns(its *owned) error {
 			continue
 		}
 		n++
-		fmt.Printf("--- %d. as %q\n", n, size)
+		size, isHeld := strings.CutPrefix(size, "held-")
+		fmt.Printf("--- %d. as %q, held back: %v\n", n, size, isHeld)
+		if isHeld {
+			go holds()
+		}
 		g.form, t.env = android.Sized(size), []string{"DEMO_SIZE=" + size}
 		v, err := its.opens(its.first, its.second)
 		if err != nil {
@@ -45,6 +49,13 @@ func (g *green) byTurns(its *owned) error {
 		bad, name := false, fmt.Sprintf("%02d-%s", n, size)
 		if size == "tablet" {
 			tablets++
+		}
+		switch anew := v.count("its launcher begins anew"); {
+		case isHeld:
+			t.verdict(anew == 1, "the home screen was held back, and has begun anew %d times", anew)
+		case anew > 0:
+			healed++
+			g.tells(name + "-healed")
 		}
 		if len(g.inView()) != 2 {
 			bad = true
@@ -91,9 +102,19 @@ func (g *green) byTurns(its *owned) error {
 		}
 		g.copies(name + "-2-off")
 	}
-	t.verdict(black == 0, "%d of %d openings as a tablet have no home screen", black, tablets)
+	t.verdict(black == 0, "%d of %d openings have no home screen, %d of them as a tablet", black, n, tablets)
+	t.say("%d home screens had no picture by themselves, and have begun anew", healed)
 	t.verdict(lost == 0, "%d of %d icons were not where their owner has put them", lost, moves)
 	return nil
+}
+
+// holds takes the picture away from the launcher that begins next: it is stopped as soon as it has its window.
+func holds() {
+	for end := time.Now().Add(time.Minute); time.Now().Before(end); time.Sleep(100 * time.Millisecond) { // the phone is there a few seconds later
+		if _, err := inRoot("until logcat -d -b events | grep -q 'wm_on_create_called.*QuickstepLauncher'; do sleep 0.02; done; kill -STOP $(pidof com.android.launcher3)"); err == nil {
+			return
+		}
+	}
 }
 
 // What the launcher says when it takes another list, or empties one.

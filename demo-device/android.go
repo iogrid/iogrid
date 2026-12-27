@@ -42,6 +42,8 @@ type robot struct {
 	front string        // the activity on the glass
 	runs  bool          // the app
 
+	shut bool // the phone has opened at the lock of its owner
+
 	backs []time.Time // when the app was brought back lately; only watch has it
 }
 
@@ -164,6 +166,9 @@ func (r *robot) show(ctx context.Context) (err error) {
 		}
 	})
 	beside.Go(func() { r.watch(ctx) })
+	if r.shut {
+		beside.Go(func() { r.isUnlocked(ctx) })
+	}
 	beside.Go(func() { r.act(ctx) })
 	beside.Go(func() { r.answersAll(ctx) })
 	beside.Go(func() { r.kept.inUse(ctx, r.phone.TakeInUse) })
@@ -249,9 +254,36 @@ func (r *robot) brings(ctx context.Context) error {
 		return err
 	} else if shut {
 		r.log("its owner has set a screen lock, and opens it himself")
+		r.shut = true
 		return nil
 	}
-	return r.phone.Home(ctx)
+	if err := r.phone.Home(ctx); err != nil {
+		return err
+	}
+	r.isDrawn(ctx)
+	return nil
+}
+
+// isDrawn sees to it that the home screen is not black. One that stays so ends nothing: its owner has the rest of the phone.
+func (r *robot) isDrawn(ctx context.Context) {
+	if err := r.phone.Drawn(ctx); err != nil && ctx.Err() == nil {
+		r.log("the home screen may be black: %v", err)
+	}
+}
+
+// isUnlocked is for a phone that has opened at the lock of its owner: its home screen begins when they have opened that.
+func (r *robot) isUnlocked(ctx context.Context) {
+	for each := time.NewTicker(time.Second); ; {
+		select {
+		case <-ctx.Done():
+			return
+		case <-each.C:
+		}
+		if shut, err := r.phone.Shut(ctx); err == nil && !shut {
+			r.isDrawn(ctx)
+			return
+		}
+	}
 }
 
 // comesBack gives the phone the data that it had the last time. fetched: there was some.
