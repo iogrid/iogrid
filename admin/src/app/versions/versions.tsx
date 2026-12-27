@@ -6,92 +6,25 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ApiError, browserApi } from "@/lib/api";
+import { type Order, PROGRAMS as PATH, type Programs, type Way } from "@/components/macs/macs";
+import { forWhom, howFar, machines as count, WAYS } from "@/components/macs/orders";
+import { when } from "@/lib/words";
 
-const PATH = "/api/v1/admin/programs";
 /** A machine tells us within a minute, so the page need not ask more often. */
 const AGAIN_MS = 15_000;
-
-/** A machine, what its program said last, and what we want there (docs/adr/0012). */
-export type Machine = {
-  provider_id: string;
-  name: string;
-  platform: string;
-  version: string;
-  state: string;
-  since?: string;
-  customers: number;
-  why?: string;
-  seen_at: string;
-  /** Nothing heard for five minutes. */
-  silent: boolean;
-  always: boolean;
-  pressed: boolean;
-  wanted?: { version: string; way?: string; by?: string };
-  refused: boolean;
-};
-
-/** Who has ordered which version, for whom and why. */
-export type Order = {
-  at: string;
-  by: string;
-  reason: string;
-  version: string;
-  way: Way;
-  share: number;
-  machines: string[] | null;
-  every_system: boolean;
-  due?: string;
-  now?: boolean;
-  what: string;
-  /** Something was against it. */
-  insist?: boolean;
-};
-
-export type View = { machines: Machine[]; orders?: Order[]; log?: Order[]; versions?: Record<string, number> };
 
 /** So many machines are meant, or why the order is only taken from somebody who insists. */
 type Outcome = { machines?: number; why?: string };
 type Send = (body: object) => Promise<Outcome>;
 
-const WAYS = {
-  offer: "Tell the owner: he decides",
-  self: "By itself, when nobody uses it",
-  must: "It must have it, from a time on",
-} as const;
-type Way = keyof typeof WAYS;
-
-const when = (iso?: string) => (iso ? new Date(iso).toLocaleString() : "");
-const count = (n: number) => (n === 1 ? "1 machine" : `${n} machines`);
-
-/** How far a machine is, in the words of `providers-svc versions`. */
-export function howFar(m: Machine): string {
-  const state =
-    m.state === "old" ? "needs the command once" : m.state === "waiting" ? `waits for ${m.customers}` : m.state;
-  return [
-    m.state === "current" && m.wanted ? "has not heard it yet" : m.state === "current" ? "up to date" : state,
-    m.pressed && "owner said yes",
-    m.always && "always by itself",
-    m.refused && "gets no orders",
-    m.silent && `not there since ${when(m.seen_at)}`,
-  ]
-    .filter(Boolean)
-    .join(", ");
-}
-
-function forWhom({ share, machines, every_system }: Order): string {
-  const named = machines?.length ?? 0;
-  const all = [share > 0 && `${share} % of ${every_system ? "all machines" : "the Macs"}`, named > 0 && `${count(named)} by name`];
-  return all.filter(Boolean).join(" and ") || "nobody: stopped";
-}
-
 /** Every machine with its version, and which one it should have. */
 export function Versions() {
-  const [view, setView] = React.useState<View | null>(null);
+  const [view, setView] = React.useState<Programs | null>(null);
   const [failed, setFailed] = React.useState("");
   const [named, setNamed] = React.useState<string[]>([]);
   const load = React.useCallback(async () => {
     try {
-      setView(await browserApi().get<View>(PATH));
+      setView(await browserApi().get<Programs>(PATH));
       setFailed("");
     } catch (e) {
       setFailed((e as Error).message);
@@ -167,7 +100,7 @@ export function Versions() {
                     {m.wanted ? `${m.wanted.version}${m.wanted.by ? `, at the latest ${when(m.wanted.by)}` : ""}` : "the same"}
                   </td>
                   <td className="px-3 py-2">{howFar(m)}</td>
-                  <td className="px-3 py-2">{when(m.since)}</td>
+                  <td className="px-3 py-2">{m.since ? when(m.since) : ""}</td>
                   <td className="px-3 py-2">{m.why}</td>
                 </tr>
               ))}

@@ -4,7 +4,6 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { toast } from "sonner";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { Alarms } from "@/app/alarms";
 import { CreditPanel } from "@/app/credit/panel";
 import * as api from "@/lib/api";
 import { ApiError, type ApiClient } from "@/lib/api";
@@ -61,12 +60,8 @@ const type = (form: string, label: string, value: string) =>
 const submit = (form: string) => fireEvent.submit(screen.getByRole("form", { name: form }));
 
 describe("the page of the credit", () => {
-  let money: object[];
-  let receipts: object[];
-  let next: string;
   beforeEach(() => {
-    [money, receipts, next] = [[], [], ""];
-    get.mockImplementation(async (path: string) => path.endsWith("/money") ? { money, all: money.length } : path.endsWith("/receipts") ? { receipts, all: receipts.length, next } : {
+    get.mockImplementation(async () => ({
       accounts: [
         { workspace_id: FROZEN, available: "0", reserved: "0", frozen_at: now, frozen_why: "abuse", updated_at: now },
         { workspace_id: WORKSPACE, available: "1500000000", reserved: "30000000000", earned: "850000000", updated_at: now },
@@ -74,7 +69,7 @@ describe("the page of the credit", () => {
       open_holds: [
         { build_id: BUILD, workspace_id: WORKSPACE, reserved: "30000000000", charged: "0", created_at: now },
       ],
-    });
+    }));
   });
 
   async function open() {
@@ -182,264 +177,5 @@ describe("the page of the credit", () => {
       "/api/v1/admin/credit/takebacks",
       { id: expect.any(String), workspace_id: WORKSPACE, amount: "100000000000", reason: "a mistake" },
     ]);
-  });
-
-  const entry = {
-    id: 7, transaction: "the signature", sender: "the wallet of a customer", amount: "300000000000",
-    note: "seen on the chain", noted_by: "an operator", checked: true, created_at: now,
-  };
-
-  it("writes money down, once for a transaction", async () => {
-    await open();
-    expect(screen.queryByTestId("money")).toBeNull();
-    const form = "Write money down";
-    type(form, "Signature of the transaction", " theSignature ");
-    type(form, "Amount in GRID", "1,5");
-    type(form, "What you know about it", "seen on the chain");
-    submit(form);
-    expect(toast.error).toHaveBeenCalledWith(expect.stringContaining("The amount"));
-    expect(post).not.toHaveBeenCalled();
-
-    type(form, "Amount in GRID", "300");
-    post.mockRejectedValueOnce(new ApiError(409, "already_handled", "it is there")).mockResolvedValue({ id: 7 });
-    submit(form);
-    await waitFor(() => expect(toast.error).toHaveBeenCalledWith("it is there"));
-    type(form, "Wallet that sent it, if you know it", " aWallet ");
-    money = [entry];
-    submit(form);
-    const card = await screen.findByTestId("money");
-    for (const text of ["300 GRID", entry.transaction, entry.sender, entry.note, entry.noted_by, "Confirmed by the chainyes"]) expect(card).toHaveTextContent(text);
-    expect(screen.getByRole("heading", { name: "Money that came to our wallet: 1 of 1 wait" })).toBeInTheDocument();
-    const body = { transaction: "theSignature", sender: undefined, amount: "300000000000", reason: "seen on the chain" };
-    expect(post.mock.calls).toEqual([
-      ["/api/v1/admin/credit/money", body],
-      ["/api/v1/admin/credit/money", { ...body, sender: "aWallet" }],
-    ]);
-    expect(within(screen.getByRole("form", { name: form })).getByLabelText("Amount in GRID")).toHaveValue("");
-  });
-
-  it("asks a person whether he has looked, when the chain has not confirmed it", async () => {
-    await open();
-    const form = "Write money down";
-    const box = () => within(screen.getByRole("form", { name: form })).queryByRole("checkbox");
-    type(form, "Signature of the transaction", "one");
-    type(form, "Amount in GRID", "300");
-    type(form, "What you know about it", "x");
-    post.mockRejectedValue(new ApiError(409, "not_checked", "not checked: the chain gives no answer"));
-    submit(form);
-    await waitFor(() => expect(box()).toBeRequired());
-    expect(box()).not.toBeChecked();
-    expect(screen.getByText("The service has not checked: the chain gives no answer.")).toBeInTheDocument();
-
-    // What he says holds for this transaction and this amount, not for the next.
-    for (const [label, value] of [["Signature of the transaction", "two"], ["Amount in GRID", "400"]] as const) {
-      fireEvent.click(box()!);
-      type(form, label, value);
-      expect(box()).toBeNull();
-      submit(form);
-      await waitFor(() => expect(box()).not.toBeChecked());
-    }
-    fireEvent.click(box()!);
-    post.mockResolvedValue({ id: 7 });
-    submit(form);
-    await waitFor(() => expect(toast.success).toHaveBeenCalledWith("400 GRID written down, once for this transaction."));
-    expect(box()).toBeNull();
-    expect(post.mock.calls.map(([, body]) => [body.transaction, body.amount, body.looked])).toEqual([
-      ["one", "300000000000", undefined],
-      ["two", "300000000000", undefined],
-      ["two", "400000000000", undefined],
-      ["two", "400000000000", true],
-    ]);
-  });
-
-  it("asks nobody when the chain has denied it", async () => {
-    await open();
-    const form = "Write money down";
-    type(form, "Signature of the transaction", "one");
-    type(form, "Amount in GRID", "300");
-    type(form, "What you know about it", "x");
-    post.mockRejectedValue(new ApiError(409, "not_possible", "it brought 30 GRID"));
-    submit(form);
-    await waitFor(() => expect(toast.error).toHaveBeenCalledWith("it brought 30 GRID"));
-    expect(screen.queryByRole("checkbox")).toBeNull();
-  });
-
-  it("books money into the workspace that a person names", async () => {
-    money = [entry, { ...entry, id: 8, sender: undefined, checked: false }];
-    await open();
-    const form = "Book 300 GRID, entry 7";
-    await screen.findByRole("form", { name: form });
-    expect(screen.getAllByTestId("money")[1]).toHaveTextContent("not known");
-    expect(screen.getAllByTestId("money")[1]).toHaveTextContent("only who wrote it down has looked");
-    type(form, "Workspace that gets the credit", ` ${WORKSPACE.toUpperCase()} `);
-    type(form, "Reason", "he wrote to us");
-    post.mockRejectedValueOnce(new ApiError(409, "already_handled", "it was already sent back")).mockResolvedValue({});
-    submit(form);
-    await waitFor(() => expect(toast.error).toHaveBeenCalledWith("it was already sent back"));
-    money = [];
-    submit(form);
-    await waitFor(() => expect(screen.queryByTestId("money")).toBeNull());
-    expect(post.mock.calls[1]).toEqual(["/api/v1/admin/credit/money/7/book", { workspace_id: WORKSPACE, reason: "he wrote to us" }]);
-  });
-
-  it("closes money without credit, and says whether it goes back", async () => {
-    money = [entry];
-    await open();
-    const form = "Close 300 GRID, entry 7";
-    fireEvent.click(within(await screen.findByRole("form", { name: form })).getByLabelText("No"));
-    type(form, "Reason", "a play");
-    post.mockResolvedValue({});
-    submit(form);
-    await waitFor(() => expect(toast.success).toHaveBeenCalledWith("Closed without credit."));
-    fireEvent.click(within(screen.getByRole("form", { name: form })).getByLabelText(/^Yes/));
-    submit(form);
-    await waitFor(() => expect(toast.success).toHaveBeenCalledWith(expect.stringContaining("Now send the money back by hand")));
-    expect(post.mock.calls).toEqual([
-      ["/api/v1/admin/credit/money/7/close", { sent_back: false, reason: "a play" }],
-      ["/api/v1/admin/credit/money/7/close", { sent_back: true, reason: "a play" }],
-    ]);
-  });
-
-  it("does not hide that the money cannot be read", async () => {
-    const all = get.getMockImplementation()!;
-    get.mockImplementation(async (path: string) => {
-      if (path.endsWith("/money")) throw new Error("no answer");
-      return all(path);
-    });
-    await open();
-    expect(await screen.findByRole("alert")).toHaveTextContent("some may wait: no answer");
-  });
-
-  const receipt = {
-    id: 7, state: "operator", text: "We know no top-up for it.", may_book: true, may_close: true, may_send_back: true, transfers: 1, receipt: true,
-    credit: "30000000000", test: false, token: "USD", decimals: 2, amount: "240", payer_check: "clear", payer: "the wallet of the payer",
-    transaction: "the transaction", received_at: now, ping_id: "rcpt_1", payment_id: "pay_1",
-    reference: `ws_${WORKSPACE}`, workspace_id: WORKSPACE, topup_id: FROZEN, topup_known: false,
-  };
-
-  it("says nothing of payments while none waits", async () => {
-    await open();
-    expect(screen.queryByRole("region", { name: /Payments/ })).toBeNull();
-  });
-
-  it("shows a payment that is no credit with everything, and books it", async () => {
-    receipts = [receipt];
-    await open();
-    const card = await screen.findByTestId("receipt");
-    for (const text of [receipt.text, "2.4 USD", "Book 30 GRID once", "clear", receipt.payer, receipt.transaction, "rcpt_1", "pay_1", receipt.reference, WORKSPACE, `${FROZEN}, not known here`]) {
-      expect(card).toHaveTextContent(text);
-    }
-    expect(card).not.toHaveTextContent("test payment");
-    const form = "Book 30 GRID for 2.4 USD, entry 7 from Ping";
-    expect(within(screen.getByRole("form", { name: form })).getByLabelText("Workspace that gets the credit")).toHaveValue(WORKSPACE);
-    type(form, "Reason", "lost in a restore");
-    post.mockRejectedValueOnce(new ApiError(409, "already_handled", "already booked")).mockResolvedValue({});
-    submit(form);
-    await waitFor(() => expect(toast.error).toHaveBeenCalledWith("already booked"));
-    receipts = [];
-    submit(form);
-    await waitFor(() => expect(screen.queryByTestId("receipt")).toBeNull());
-    expect(post.mock.calls[1]).toEqual(["/api/v1/admin/credit/receipts/7/book", { workspace_id: WORKSPACE, reason: "lost in a restore" }]);
-  });
-
-  it("says that nobody was charged for a test payment", async () => {
-    receipts = [{ ...receipt, test: true }];
-    await open();
-    expect(await screen.findByTestId("receipt")).toHaveTextContent("It is a test payment: nobody was charged.");
-  });
-
-  it("closes one without credit", async () => {
-    receipts = [{ ...receipt, may_book: false }, { ...receipt, id: 8, state: "checking", may_book: false, may_close: false }];
-    await open();
-    await screen.findByText(/the payer is being checked/);
-    expect(screen.queryByRole("form", { name: /Book/ })).toBeNull();
-    expect(screen.queryByRole("form", { name: /Close.*entry 8/ })).toBeNull();
-    const form = "Close 2.4 USD, entry 7 from Ping";
-    fireEvent.click(within(screen.getByRole("form", { name: form })).getByLabelText("No"));
-    type(form, "Reason", "a play");
-    post.mockResolvedValue({});
-    submit(form);
-    await waitFor(() => expect(toast.success).toHaveBeenCalledWith("Closed without credit."));
-    fireEvent.click(within(screen.getByRole("form", { name: form })).getByLabelText(/^Yes/));
-    submit(form);
-    await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
-    expect(post.mock.calls).toEqual([
-      ["/api/v1/admin/credit/receipts/7/close", { sent_back: false, transfers: 1, reason: "a play" }],
-      ["/api/v1/admin/credit/receipts/7/close", { sent_back: true, transfers: 1, reason: "a play" }],
-    ]);
-  });
-
-  it("shows many small transfers as one line, which nobody can send back from here", async () => {
-    receipts = [{
-      ...receipt, token: "GRID", decimals: 9, amount: "4500000000", transfers: 3000, day: "2026-12-25", receipt: false, may_book: false, may_send_back: false,
-      transaction: undefined, payer: undefined, ping_id: "small 1",
-    }];
-    await open();
-    const card = await screen.findByTestId("receipt");
-    for (const text of ["4.5 GRID in 3,000 transfers", "2026-12-25", "look in our own wallet"]) expect(card).toHaveTextContent(text);
-    expect(card).not.toHaveTextContent("small 1");
-    expect(within(card).queryByRole("radio")).toBeNull();
-    const form = "Close 4.5 GRID in 3,000 transfers, entry 7 from Ping";
-    type(form, "Reason", "settled");
-    post.mockResolvedValue({});
-    submit(form);
-    await waitFor(() => expect(post).toHaveBeenCalledWith("/api/v1/admin/credit/receipts/7/close", { sent_back: false, transfers: 3000, reason: "settled" }));
-  });
-
-  it("shows how many there are, and more of them", async () => {
-    const first = get.getMockImplementation()!;
-    get.mockImplementation(async (path: string) =>
-      path.endsWith("?after=1.7%26x") ? { receipts: [{ ...receipt, id: 8 }], all: 2, next: "" }
-      : path.endsWith("/receipts") ? { receipts: [receipt], all: 2, next: "1.7&x" }
-      : first(path));
-    await open();
-    expect(await screen.findByText("Payments that are no credit yet (1 of 2)")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Show more" }));
-    expect(await screen.findByText("Payments that are no credit yet (2 of 2)")).toBeInTheDocument();
-    expect(screen.getAllByTestId("receipt")).toHaveLength(2);
-    expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
-  });
-
-  it("does not hide that the payments cannot be read", async () => {
-    const all = get.getMockImplementation()!;
-    get.mockImplementation(async (path: string) => {
-      if (path.endsWith("/receipts")) throw new Error("no answer");
-      return all(path);
-    });
-    await open();
-    expect(await screen.findByRole("alert")).toHaveTextContent("some may wait: no answer");
-  });
-});
-
-describe("the alarms of the first page", () => {
-  const alarms = [
-    { id: 8, text: "Build b2 has no answer.", created_at: now },
-    { id: 7, text: "Build b1 has no answer.", created_at: now, mailed_at: now },
-  ];
-
-  it("stay until they are closed", async () => {
-    get.mockResolvedValueOnce({ alarms }).mockResolvedValue({ alarms: alarms.slice(1) });
-    render(<Alarms />);
-    const row = (await screen.findByText("Build b2 has no answer.")).closest("li")!;
-    expect(row).toHaveTextContent("not mailed");
-    expect(screen.getByText("Build b1 has no answer.").closest("li")).not.toHaveTextContent("not mailed");
-    post.mockResolvedValue({});
-    fireEvent.click(within(row).getByRole("button", { name: "Close" }));
-    await waitFor(() => expect(screen.queryByText("Build b2 has no answer.")).toBeNull());
-    expect(post).toHaveBeenCalledWith("/api/v1/admin/alarms/8/close", {});
-    expect(screen.getByText("Build b1 has no answer.")).toBeInTheDocument();
-  });
-
-  it("are not said to be none when nobody knows", async () => {
-    get.mockRejectedValue(new Error("billing-svc did not answer"));
-    render(<Alarms />);
-    expect(await screen.findByRole("alert")).toHaveTextContent("billing-svc did not answer");
-    expect(screen.queryByText("No open alarms.")).toBeNull();
-  });
-
-  it("are none when there is none", async () => {
-    get.mockResolvedValue({ alarms: [] });
-    render(<Alarms />);
-    expect(await screen.findByText("No open alarms.")).toBeInTheDocument();
   });
 });

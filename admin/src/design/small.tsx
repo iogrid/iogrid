@@ -80,14 +80,6 @@ export const Row = ({ title, more, children }: RowProps) => (
   </li>
 );
 
-/** What somebody has just done, in the place where it could be done. */
-export const Done = ({ children }: { children: React.ReactNode }) => (
-  <p className="key done" role="status">
-    <In />
-    <b>{children}</b>
-  </p>
-);
-
 /** What did not work, or could not be looked at. */
 export const Trouble = ({ children }: { children: React.ReactNode }) => (
   <p className="field bad trouble" role="alert">

@@ -1,6 +1,5 @@
-import { Alarms } from "@/app/alarms";
 import { Shell } from "@/components/layout/shell";
-import { Head } from "@/design";
+import { Today } from "@/components/today/today";
 
 export const metadata = { title: { absolute: "Today, ioGrid inside" } };
 
@@ -11,10 +10,7 @@ export const metadata = { title: { absolute: "Today, ioGrid inside" } };
 export default function TodayPage() {
   return (
     <Shell here="today">
-      <Head title="Today" lead="What needs somebody now." />
-      <div className="sec end">
-        <Alarms />
-      </div>
+      <Today />
     </Shell>
   );
 }

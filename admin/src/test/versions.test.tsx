@@ -3,7 +3,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
 
-import { howFar, Versions, type Machine, type Order, type View } from "@/app/versions/versions";
+import { Versions } from "@/app/versions/versions";
+import type { Order, Program as Machine, Programs as View } from "@/components/macs/macs";
+import { howFar } from "@/components/macs/orders";
 
 const toasted = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
 vi.mock("sonner", () => ({ toast: toasted }));
@@ -69,7 +71,7 @@ describe("the versions of the machines", () => {
     expect(second).toHaveTextContent(/0\.1\.8.*failed.*it does not start/);
     expect(third).toHaveTextContent("needs the command once");
     expect(screen.getByText(/\(insisted\)/)).toBeInTheDocument();
-    expect(screen.getByTestId("order")).toHaveTextContent(/0\.1\.8 for 100 % of the Macs\. Tell the owner: he decides.*Phones start faster\..*somebody: all/);
+    expect(screen.getByTestId("order")).toHaveTextContent(/0\.1\.8 for 100 % of the Macs\. The owner is told, and decides.*Phones start faster\..*somebody: all/);
   });
 
   it.each<[Partial<Machine>, string]>([

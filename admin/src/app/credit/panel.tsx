@@ -10,8 +10,7 @@ import { ApiError, browserApi } from "@/lib/api";
 import { formatRelativeTime } from "@/lib/format";
 import { formatGrid, parseGrid } from "@/lib/grid";
 
-import { Money } from "./money";
-import { Receipts } from "./receipts";
+import { WriteDown } from "@/components/money/waiting-money";
 
 type Account = {
   workspace_id: string;
@@ -38,8 +37,8 @@ const clean = (id: string) => id.trim().toLowerCase();
 
 /**
  * Gives credit and takes it back, gives the charge of a build back, freezes a workspace,
- * decides about payments through Ping that are no credit, makes credit of other money that
- * came to our wallet, and shows the balances and the holds that are still open.
+ * writes money down that came to our wallet, and shows the balances and the holds that are still
+ * open. What waits for a decision stands on Today.
  */
 export function CreditPanel() {
   const [data, setData] = React.useState<Overview | null>(null);
@@ -68,8 +67,14 @@ export function CreditPanel() {
         <FreezeForm workspace={workspace} setWorkspace={setWorkspace} account={account} done={load} />
       </div>
 
-      <Receipts booked={load} />
-      <Money booked={load} />
+      <Card>
+        <CardHeader>
+          <CardTitle>Write money down</CardTitle>
+        </CardHeader>
+        <CardContent>
+          <WriteDown />
+        </CardContent>
+      </Card>
 
       {error ? (
         <p

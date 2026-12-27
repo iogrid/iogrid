@@ -8,6 +8,9 @@ import { AskedPanel } from "@/app/asked/panel";
 import * as api from "@/lib/api";
 import type { ApiClient } from "@/lib/api";
 
+// A press that comes at once is taken: nobody waits a second here (lib/use-settled.ts).
+vi.mock("@/lib/use-settled", () => ({ useSettled: () => true }));
+
 const at = new Date().toISOString();
 const get = vi.fn();
 const post = vi.fn();
@@ -15,7 +18,6 @@ let wishes: object[];
 beforeEach(() => {
   vi.spyOn(api, "browserApi").mockReturnValue({ get, post } as unknown as ApiClient);
   vi.spyOn(toast, "error");
-  vi.spyOn(toast, "success");
   wishes = [
     { mail: "a@example.org", what: "vpn", asked_at: at, invited: false },
     { mail: "a@example.org", what: "invitation", wants: "mac", asked_at: at, invited: false },
@@ -36,11 +38,11 @@ const group = (name: string) => within(screen.getByRole("region", { name }));
 
 it("shows each person once, with all that he asked for", async () => {
   render(<AskedPanel />);
-  await screen.findByText("a@example.org");
-  expect(group("Wait for an invitation").getAllByRole("listitem")).toHaveLength(1);
-  expect(group("Wait for an invitation").getByText(/when the VPN opens, an invitation: his Mac/)).toBeInTheDocument();
-  expect(group("Want to hear when something opens").getByText("b@example.org")).toBeInTheDocument();
-  expect(group("Are invited").getByText("c@example.org")).toBeInTheDocument();
+  await screen.findByRole("link", { name: "a@example.org" });
+  expect(group("They ask to come in").getAllByRole("listitem")).toHaveLength(1);
+  expect(group("They ask to come in").getByText(/when the VPN opens, to add his Mac/)).toBeInTheDocument();
+  expect(group("Want to hear when something opens").getByRole("link", { name: "b@example.org" })).toBeInTheDocument();
+  expect(group("Are invited").getByRole("link", { name: "c@example.org" })).toBeInTheDocument();
   expect(group("Are invited").queryByRole("button", { name: /^Invite/ })).toBeNull();
 });
 
@@ -53,8 +55,8 @@ it("says of a guest who was taken off the list that he is no newcomer, and which
   ];
   get.mockResolvedValue({ wishes, all: 501 });
   render(<AskedPanel />);
-  const row = (mail: string) => screen.getByText(mail).closest("li")!;
-  await screen.findByText("gone@example.org");
+  const row = (mail: string) => screen.getByRole("link", { name: mail }).closest("li")!;
+  await screen.findByRole("link", { name: "gone@example.org" });
   expect(row("gone@example.org")).toHaveTextContent(before);
   expect(row("new@example.org")).not.toHaveTextContent(before);
   expect(row("guest@example.org")).not.toHaveTextContent(before);
@@ -64,20 +66,20 @@ it("says of a guest who was taken off the list that he is no newcomer, and which
 it("invites, and says that no mail has left", async () => {
   render(<AskedPanel />);
   fireEvent.click(await screen.findByRole("button", { name: "Invite a@example.org" }));
-  await waitFor(() => expect(toast.success).toHaveBeenCalledWith(expect.stringContaining("No mail has left")));
+  await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("a@example.org can sign in now with this address. No mail has left. Write to them"));
   expect(post.mock.calls).toEqual([["/api/v1/admin/wishes/invite", { mail: "a@example.org" }]]);
   expect(get).toHaveBeenCalledTimes(2);
 });
 
 it("deletes only after a yes, and says when that did not work", async () => {
-  const yes = vi.spyOn(window, "confirm").mockReturnValue(false);
   render(<AskedPanel />);
   const button = await screen.findByRole("button", { name: "Delete b@example.org" });
   fireEvent.click(button);
+  fireEvent.click(screen.getByRole("button", { name: "Keep it" }));
   expect(post).not.toHaveBeenCalled();
-  yes.mockReturnValue(true);
   post.mockRejectedValueOnce(new Error("not now"));
   fireEvent.click(button);
+  fireEvent.click(screen.getByRole("button", { name: "Delete it" }));
   await waitFor(() => expect(toast.error).toHaveBeenCalledWith("not now"));
   expect(post.mock.calls).toEqual([["/api/v1/admin/wishes/forget", { mail: "b@example.org" }]]);
 });
