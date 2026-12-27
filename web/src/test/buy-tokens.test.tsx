@@ -1031,6 +1031,10 @@ describe("the time of a purchase", () => {
     // One of us can book another amount by hand. What was paid for it is not known here.
     ["two, one of another amount", { added: grids(80), twice: true }, [{ ...SECOND, amount: grids(30) }, LINE], { Bought: "80 GRID", Paid: "More than once, with Ping", "Paid on": both }],
     ["two that only look like three", { added: grids(150), twice: true }, [{ ...SECOND, amount: grids(100) }, LINE], { Bought: "150 GRID", Paid: "More than once, with Ping", "Paid on": both }],
+    ["two that look like two whole ones, one of them older than the list", { added: grids(100), twice: true }, [{ ...SECOND, amount: grids(30) }], { Bought: "100 GRID", Paid: "More than once, with Ping", "Paid on": undefined }],
+    ["one of another amount", { added: grids(30) }, [{ ...LINE, amount: grids(30) }], { Bought: "30 GRID", Paid: "With Ping", "Paid on": whenOf(LINE.at) }],
+    ["one of another amount, older than the list", { added: grids(30) }, [], { Bought: "30 GRID", Paid: "With Ping", "Paid on": undefined }],
+    ["one, a part of it given back", { added: grids(30), taken_back: grids(20) }, [LINE], { Bought: "50 GRID", Paid: "4.00 dollars, with Ping", "Paid on": whenOf(LINE.at) }],
   ])("the rows of the receipt count every payment: %s", async (_, order, lines, says) => {
     topups.mockResolvedValue(shop([top("added", { id: OWN, ...order })]));
     balance.mockResolvedValue({ ...(await balance()), lines });

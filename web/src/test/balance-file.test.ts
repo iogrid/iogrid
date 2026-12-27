@@ -14,7 +14,7 @@ it("a month as a file has every line of it, exact, with what was paid, and no na
     { id: 3, at: at(3, 9), kind: "topup", amount: "50000000000", topup: "t-1" },
     { id: 2, at: at(2), kind: "storage", amount: "-100000000", gb: 1 },
   ] as BalanceLine[];
-  const topups = [{ id: "t-1", price: 400, currency: "usd", added: "50000000000", taken_back: "0", state: "added", created_at: at(3, 9) }] as TopUp[];
+  const topups = [{ id: "t-1", amount: "50000000000", price: 400, currency: "usd", added: "50000000000", taken_back: "0", state: "added", created_at: at(3, 9) }] as TopUp[];
   const [month] = months(
     history({ lines, has: 48_523_456_789n, topups, names: { mac: '=Sam"s, Mac', receipt: String }, network: "devnet" }),
     lines,
@@ -35,13 +35,32 @@ it("a month as a file has every line of it, exact, with what was paid, and no na
 it("a purchase from before the oldest line has the price of all its payments, or none where that is not known", () => {
   const top = (added: string, more: object = {}) =>
     ({ id: "t-1", amount: "50000000000", price: 400, currency: "usd", added, taken_back: "0", state: "added", created_at: at(3, 9), ...more }) as TopUp;
-  const of = (t: TopUp) => {
-    const [month] = months(history({ lines: [], has: 0n, topups: [t], names: { mac: "", receipt: String }, network: "devnet" }), []);
+  const of = (t: TopUp, ...amounts: string[]) => {
+    const lines = amounts.map((amount, id) => ({ id, at: at(3, 9), kind: "topup", amount, topup: t.id })) as BalanceLine[];
+    const [month] = months(history({ lines, has: 0n, topups: [t], names: { mac: "", receipt: String }, network: "devnet" }), lines);
     return table(month).split("\r\n")[1];
   };
   expect(of(top("50000000000"))).toMatch(/,Bought,"4\.00 dollars, paid with Ping\.",50,,4\.00,USD,t-1$/);
   expect(of(top("100000000000", { twice: true }))).toMatch(/,Bought,"8\.00 dollars, paid with Ping\.",100,,8\.00,USD,t-1$/);
   expect(of(top("80000000000", { twice: true }))).toMatch(/,Bought,"Paid with Ping, more than once\.",80,,,,t-1$/);
+  // The amount is what is left, and the price was for all of it.
+  expect(of(top("50000000000", { twice: true, taken_back: "50000000000" }))).toMatch(/,Bought,"Paid with Ping, more than once\.",50,,,,t-1$/);
+  expect(of(top("30000000000", { taken_back: "20000000000" }))).toMatch(/,Bought,Paid with Ping\.,30,,,,t-1$/);
+  // One of us can book another amount by hand. What was paid for it is not known here.
+  expect(of(top("30000000000"))).toMatch(/,Bought,Paid with Ping\.,30,,,,t-1$/);
+  expect(of(top("30000000000"), "30000000000")).toMatch(/,Bought,Paid with Ping\.,30,0,,,t-1$/);
+  expect(of(top("50000000000"), "50000000000")).toMatch(/,Bought,"4\.00 dollars, paid with Ping\.",50,0,4\.00,USD,t-1$/);
+});
+
+it("a line says 'paid late' only where the order has one payment: of two it is not known which one was late", () => {
+  const order = { id: "t-1", amount: "50000000000", price: 400, currency: "usd", taken_back: "0", state: "added", created_at: at(3, 9), late: true };
+  const says = (n: number) => {
+    const lines = Array.from({ length: n }, (_, i) => ({ id: n - i, at: at(3, 9), kind: "topup", amount: order.amount, topup: "t-1" })) as BalanceLine[];
+    const topups = [{ ...order, added: String(BigInt(order.amount) * BigInt(n)), twice: n > 1 }] as TopUp[];
+    return history({ lines, has: 0n, topups, names: { mac: "", receipt: String }, network: "devnet" }).map((l) => l.more);
+  };
+  expect(says(1)).toEqual(["4.00 dollars, paid late with Ping."]);
+  expect(says(2)).toEqual(["4.00 dollars, paid with Ping.", "4.00 dollars, paid with Ping."]);
 });
 
 it.each([[0n], [15n]])("the lines of a file come to what the page says of the month, also with %s GRID used by a phone that is open", (used) => {
