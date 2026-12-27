@@ -48,17 +48,13 @@ it("reads what a Mac says about its disk", () => {
 it("the package for a Mac names the same needs", () => {
   const { macos, memory } = MAC_NEEDS;
   const script = read("installer/macos/distribution.xml");
-  // The package is built with the next version of the program. That one may ask for less memory
-  // than the website, which speaks of the version that is out, and never for more.
-  expect(Number(/memory < (\d+)\)/.exec(script)?.[1])).toBeLessThanOrEqual(memory);
+  expect(script).toContain(`memory < ${memory})`);
   expect(script).toContain(`major < ${macos})`);
   expect(script).toContain(READY_FOR_NETWORK);
   const welcome = read("installer/macos/Resources/Welcome.html");
   // It brings the version from which on that is so.
   expect(welcome).toContain(CONNECTION_OF_A_MAC.replace(` ${SINCE}`, ""));
-  for (const words of MAC_NEEDS_WORDS.split(". Free space: ")) {
-    expect(welcome).toContain(words);
-  }
+  expect(welcome).toContain(MAC_NEEDS_WORDS);
 });
 
 // Whoever connects his Mac in the browser says yes to the same thing (/connect).

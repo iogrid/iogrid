@@ -1339,40 +1339,66 @@
     text-align: right;
     font-variant-numeric: tabular-nums;
   }
+  /* They go on by themselves: a tick, a ring that turns, small dots on one line. Never an empty ring: that is a thing to choose. */
   .steps {
     display: grid;
     gap: 13px;
     margin-top: 20px;
   }
   .steps li {
-    display: flex;
-    gap: 13px;
-    align-items: center;
+    position: relative;
+    padding-left: 33px;
     color: var(--soft);
   }
   .steps li > i {
-    width: 20px;
-    height: 20px;
+    position: absolute;
+    left: 6px;
+    top: calc(0.5lh - 4px);
+    width: 8px;
+    height: 8px;
     border-radius: 50%;
-    box-shadow: inset 0 0 0 2px currentColor;
-    flex: none;
+    background: currentColor;
+    opacity: 0.6;
   }
-  .steps li.y {
+  .steps li:not(:last-child)::after {
+    content: "";
+    position: absolute;
+    left: 9px;
+    top: calc(0.5lh + 13px);
+    bottom: calc(-0.5lh);
+    width: 2px;
+    border-radius: 1px;
+    background: currentColor;
+    opacity: 0.3;
+  }
+  .steps li.y,
+  .steps li.z {
     color: inherit;
   }
   .steps li.y > i {
-    width: 7px;
-    margin: 0 6.5px;
-    border-radius: 4px;
-    background: currentColor;
-    box-shadow: none;
+    left: 6px;
+    top: calc(0.5lh - 9px);
+    width: 8px;
+    height: 14px;
+    border: solid currentColor;
+    border-width: 0 3px 3px 0;
+    border-radius: 1px;
+    background: none;
+    opacity: 1;
+    rotate: 40deg;
   }
   .steps li.z {
-    color: inherit;
     font-weight: 600;
   }
   .steps li.z > i {
-    box-shadow: inset 0 0 0 5px currentColor;
+    left: 0;
+    top: calc(0.5lh - 10px);
+    width: 20px;
+    height: 20px;
+    border: 3px solid color-mix(in srgb, currentColor 25%, transparent);
+    border-top-color: currentColor;
+    background: none;
+    opacity: 1;
   }
   .pbar {
     height: 10px;
@@ -1412,20 +1438,19 @@
   }
   summary::after {
     content: "";
-    width: 13px;
-    height: 13px;
-    border-radius: 50%;
-    border: 4px solid var(--mark, var(--o));
+    width: 11px;
+    height: 11px;
+    margin: -6px 5px 0 0;
+    border: solid var(--mark, var(--o));
+    border-width: 0 3px 3px 0;
+    border-radius: 1px;
+    rotate: 45deg;
     flex: none;
     transition: all 0.25s var(--move);
   }
   details[open] summary::after {
-    width: 5px;
-    height: 20px;
-    border-radius: 3px;
-    border: 0;
-    background: var(--mark, var(--i));
-    margin-right: 8px;
+    margin-top: 6px;
+    rotate: 225deg;
   }
   details > div {
     padding: 0 0 20px;
@@ -2302,13 +2327,9 @@
     .sw::after,
     .pbar i,
     .use i,
-    .steps li.y > i {
+    .steps li:not(.y, .z) > i {
       forced-color-adjust: none;
       background: CanvasText;
-    }
-    .steps li.z > i,
-    .steps li > i {
-      border: 2px solid;
     }
     .seg[aria-current]::after {
       background: Highlight;
@@ -2341,6 +2362,9 @@
     }
     .btn[aria-busy="true"]::after {
       animation: turn 0.9s linear infinite;
+    }
+    .steps li.z > i {
+      animation: turn 1.4s linear infinite;
     }
     .pbar.moves i {
       width: 30%;
