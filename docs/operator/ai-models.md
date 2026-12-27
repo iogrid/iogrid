@@ -78,3 +78,88 @@ Another model of transcribe.cpp is an entry in `list.rs` and a line in `models.t
 3. In program-gateway: `PROGRAM_GATEWAY_AI_WORKSPACE` with that workspace, `PROGRAM_GATEWAY_AI_MODELS` with `gpt-oss-20b=<id of the program> …`, then `PROGRAM_GATEWAY_AI=on`. It needs `PROGRAM_GATEWAY_LINE=on`.
 
 A model without a copy answers `503 model_not_ready`; when all copies are busy it is `503 model_busy`. Both say in `Retry-After` when to come back.
+
+## The first Mac, step by step
+
+`<machine>` is its id in the owner's list, `<ours>` the workspace of ioGrid's own programs, `<customer>` the one that asks. A key stands in a file of mode 600 with the one line `Authorization: Bearer ...`, never in a command: `curl -H @<file>`. The times are expected and not measured; step 4 measures.
+
+Before it: the services of this version run with every switch below off (tables of `providers-svc` 0013 and `workloads-svc` 00009 come by themselves), a version of iogridd with AI is released, and the Mac is [checked and marked as trusted](../RUNBOOKS.md#74-check-a-mac-and-mark-it-as-trusted). The tables only grow, so the way back from all of it is the images from before.
+
+**1. The files** (as long as 8 GB take from where they lie). The folder is made by `images/ai-mac/release.sh`.
+
+```bash
+cd <folder> && shasum -a 256 -c SHA256SUMS
+gh release create ai-mac-1 --repo iogrid/iogrid --target main --latest=false \
+  --title "AI on a Mac: programs and models 1" --notes-file LICENCES.txt $(ls | grep -v KEEP)
+curl -sSfL https://releases.iogrid.org/ai-mac-1/SHA256SUMS | diff - SHA256SUMS && echo the same
+```
+
+*Back:* delete the release. A Mac that has the files keeps on working, another one says in one sentence what it cannot fetch.
+
+**2. Which listener, if not the usual one** (a second).
+
+```bash
+ai() { kubectl -n iogrid exec deploy/providers-svc -- /usr/local/bin/providers-svc ai "$@"; }
+ai listen <machine> cohere-transcribe-2.0
+```
+
+*Back:* `ai listen <machine> -`.
+
+**3. The Mac** (2 minutes, by its owner, in Terminal). It says first how much of the disk it will take. What the Mac does already, builds and phones, stays as it is.
+
+```bash
+curl -fsSL https://iogrid.org/install/mac | IOGRID_PROGRAMS=1 sh
+```
+
+As long as the website is older than the release, it answers "need a computer with Linux" and changes nothing. Then the same file comes from the release: `https://raw.githubusercontent.com/iogrid/iogrid/provider-v<version>/web/public/install/mac`.
+
+*Back:* the same line with `IOGRID_PROGRAMS=0`. It ends the programs and deletes their files.
+
+**4. It fetches and measures itself** (3.5 GB, so 10 minutes with 50 Mbit/s, and then about 5; not while a build or a phone is on it). `iogridd status` on the Mac says how far it is. Then `ai` shows its numbers. **Go on only when each of the two models has a line with numbers and nothing under `WHY NOT`:** the listener with few words `WRONG`, the voice with its `FIRST` sound in ms. Otherwise that column says what is wrong.
+
+**5. Orders and the line** (5 minutes). In `build-gateway-config`: `BUILD_GATEWAY_PROGRAMS: "on"` and `BUILD_GATEWAY_PROGRAMS_OURS: "<ours>"`. In the Deployment of `program-gateway`: `PROGRAM_GATEWAY_LINE` to `"on"`. Then restart both. From now on every workspace with a key can order programs; they wait as long as no Linux computer offers a place.
+
+```bash
+curl -sS -o /dev/null -w '%{http_code}\n' https://build.iogrid.org/v1/programs   # 401, and not 503 programs_off
+```
+
+*Back:* stop the programs of step 6 first, then the three settings back.
+
+**6. The two programs** (2 minutes until they are ready). With a key of `<ours>`. One program for each Mac and model: two Macs of one owner never get two copies of the same program, but they do get two programs.
+
+```bash
+order() { curl -sS https://build.iogrid.org/v1/programs -H @<file with our key> -H 'Content-Type: application/json' -H "Idempotency-Key: $1-1" \
+  --data-raw "{\"name\":\"$1\",\"image\":\"iogrid.org/ai/$1\",\"processor\":\"arm64\",\"stays\":true,\"checked\":true,\"copies\":1,\"port\":8080,\"ready\":\"/health\"}"; }
+order cohere-transcribe-2.0
+order zonos3-mini
+curl -sS -H @<file with our key> https://build.iogrid.org/v1/programs/<id>   # until its copy is ready
+```
+
+Nothing else may be in the order: `arguments`, `settings` and `internet` are refused, and processors and memory say nothing here.
+
+*Back:* `curl -sS -X DELETE -H @<file with our key> https://build.iogrid.org/v1/programs/<id>`, each of the two.
+
+**7. The door** (2 minutes). In `build-gateway-config`:
+
+```yaml
+PROGRAM_GATEWAY_AI_WORKSPACE: "<ours>"
+PROGRAM_GATEWAY_AI_MODELS: "cohere-transcribe-2.0=<id> zonos3-mini=<id>"
+PROGRAM_GATEWAY_AI_ONLY_ON: "<customer>=<machine>"        # with a second Mac: <machine>,<machine>
+```
+
+and in the Deployment of `program-gateway` `PROGRAM_GATEWAY_AI` to `"on"`. Its log says for `<customer>` to how many computers his calls go; a setting that it cannot read ends it at its start, and the pod from before stays.
+
+*Back:* `PROGRAM_GATEWAY_AI` to `"off"`. The door then answers `503 programs_off`, and everything else goes on.
+
+**8. The first call** (a few seconds each), with the key of `<customer>`.
+
+```bash
+curl -sS -D - https://build.iogrid.org/v1/ai/audio/transcriptions -H @<file with his key> \
+  -F model=cohere-transcribe-2.0 -F language=en -F response_format=verbose_json -F 'timestamp_granularities[]=word' -F file=@answer.wav
+curl -sS -D - https://build.iogrid.org/v1/ai/audio/speech -H @<file with his key> -H 'Content-Type: application/json' \
+  --data-raw '{"model":"zonos3-mini","voice":"savannah","input":"Take your time. There is no wrong answer here.","response_format":"mp3"}' -o said.mp3
+```
+
+`Iogrid-Computed-On: graphics` and `Iogrid-Compute-Ms` or `Iogrid-First-Sound-Ms` are what the Mac says itself. A `503` has its reason in `Iogrid-Error`: `model_not_ready` (no copy, or not on one of his computers: step 6), `model_busy` (all are working: `Retry-After`).
+
+**The next Mac:** steps 2 to 4 there, step 6 again with other names, and its ids into `PROGRAM_GATEWAY_AI_MODELS` beside the first ones and its machine into `PROGRAM_GATEWAY_AI_ONLY_ON`.
