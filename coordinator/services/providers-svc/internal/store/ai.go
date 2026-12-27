@@ -57,6 +57,9 @@ type AIComputer struct {
 	AIReport
 }
 
+// keptReports of one computer, the newest ones: a changed program can name a new version each time.
+const keptReports = 10
+
 func (m *memStore) AISays(_ context.Context, id string, r AIReport) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -66,6 +69,15 @@ func (m *memStore) AISays(_ context.Context, id string, r AIReport) error {
 	}
 	m.ai = slices.DeleteFunc(m.ai, func(c AIComputer) bool { return c.ProviderID == id && c.Version == r.Version })
 	m.ai = append(m.ai, AIComputer{ProviderID: id, Name: p.DisplayName, SaidAt: time.Now().UTC(), AIReport: r})
+	n := 0
+	for i := len(m.ai) - 1; i >= 0; i-- {
+		if m.ai[i].ProviderID != id {
+			continue
+		}
+		if n++; n > keptReports {
+			m.ai = slices.Delete(m.ai, i, i+1)
+		}
+	}
 	return nil
 }
 
@@ -98,6 +110,12 @@ func (p *pgStore) AISays(ctx context.Context, idStr string, r AIReport) error {
 	}
 	if done.RowsAffected() == 0 {
 		return ErrNotFound
+	}
+	if _, err = p.pool.Exec(ctx, `
+		DELETE FROM ai_computers WHERE provider_id = $1 AND version IN (
+			SELECT version FROM ai_computers WHERE provider_id = $1 ORDER BY said_at DESC, version DESC OFFSET $2)`,
+		id, keptReports); err != nil {
+		return fmt.Errorf("forget what a computer has said long ago: %w", err)
 	}
 	return nil
 }

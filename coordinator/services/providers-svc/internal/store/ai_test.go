@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
 	"testing"
 
@@ -52,6 +53,15 @@ func testAI(t *testing.T, s Store) {
 	if len(all) != 2 || all[0].Name != "mac" || all[0].SaidAt.IsZero() ||
 		!reflect.DeepEqual(all[0].AIReport, second) || !reflect.DeepEqual(all[1].AIReport, first) {
 		t.Errorf("%+v", all)
+	}
+
+	// Each time another version: only the newest ones stay.
+	for i := range keptReports + 5 {
+		second.Version = fmt.Sprintf("9.9.%d", i)
+		check(s.AISays(ctx, mac.ID, second))
+	}
+	if all = of(); len(all) != keptReports || all[0].Version != "9.9.14" || all[keptReports-1].Version != "9.9.5" {
+		t.Errorf("%d reports are kept: %+v", len(all), all)
 	}
 
 	if err := s.AISays(ctx, uuid.NewString(), first); !errors.Is(err, ErrNotFound) {
