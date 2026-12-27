@@ -35,7 +35,7 @@ run() {
   fi
   printf '%s\n' "$TESTFLIGHT_PLAN" > "$work/plan.json"
   case ${STEP:-} in
-    look | declare | invite) ;;
+    look | identifiers | declare | invite) ;;
     profiles) call+=(--out "$result/profiles") ;;
     upload)
       # A secret that was set from a file keeps the end of its line, and openssl would take that for a letter of the key.
@@ -47,7 +47,7 @@ run() {
       call+=(--file "$work/app.ipa")
       ;;
     *)
-      echo "The step is look, profiles, upload, declare or invite."
+      echo "The step is look, identifiers, profiles, upload, declare or invite."
       exit 2
       ;;
   esac
