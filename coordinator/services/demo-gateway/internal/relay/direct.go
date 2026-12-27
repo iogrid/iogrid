@@ -65,7 +65,7 @@ func (s *session) fromHim(v *viewer, m *wire.Short) []byte {
 		}
 		*t = try{number: m.Try, count: t.count + 1, on: true}
 		s.hub.count.tries.WithLabelValues("begun").Inc()
-		return wire.Try(m.Try, s.stun)
+		return wire.Try(m.Try, m.GoesOn, s.stun)
 	}
 	if !t.on || m.Try != t.number {
 		return nil
@@ -92,6 +92,9 @@ func (s *session) fromHim(v *viewer, m *wire.Short) []byte {
 		}
 		t.direct = true
 		v.line.rest()
+		if v.flow.now() > 0 {
+			s.rates(v.flow.asked()) // what the line to here carries is no limit for the direct way: that has its own
+		}
 		s.hub.count.tries.WithLabelValues("direct").Inc()
 	}
 	return m.Out
@@ -134,7 +137,34 @@ func (s *session) over(v *viewer) {
 		result = "lost"
 	}
 	s.hub.count.tries.WithLabelValues(result).Inc()
+	if kbps := v.flow.now(); v.try.direct && kbps > 0 {
+		s.rates(kbps)
+	}
 	v.try.on, v.try.direct = false, false
+}
+
+// rates tells the device how much the pictures may have. Only the last word counts.
+func (s *session) rates(kbps int) {
+	s.kbps = kbps
+	if d := s.device; d != nil {
+		d.kbps.Store(int32(kbps))
+		select {
+		case d.rate <- struct{}{}:
+		default:
+		}
+	}
+}
+
+// ratesDevice is what tells it. No lock is held while it does: a device may take its time.
+func (s *session) ratesDevice(ctx context.Context, d *device) {
+	for {
+		select {
+		case <-d.rate:
+			s.toDevice(ctx, d, wire.Kbps(int(d.kbps.Load())))
+		case <-ctx.Done():
+			return
+		}
+	}
 }
 
 // listener is who the device hears. It hears one visitor after the other: once it has something of the next one, or knows that

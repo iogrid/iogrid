@@ -172,7 +172,7 @@ func (d *demo) read(ctx context.Context, conn *websocket.Conn, ways *direct.Ways
 			d.mu.Lock()
 			d.did++
 			d.mu.Unlock()
-			d.pace.ask(m.Kbps)
+			d.pace.ask(m.Kbps, time.Now())
 			d.tune()
 		case "codec":
 			if m.Want == "h264" || m.Want == "jpeg" {

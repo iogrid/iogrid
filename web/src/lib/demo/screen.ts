@@ -13,10 +13,11 @@ const DOWN_AFTER = 3_000;
 const UP_AFTER = 20_000;
 
 /**
- * Asks for smaller pictures when some are missing: demo-gateway leaves out what a slow line
- * cannot take, and that is seen in their numbers.
+ * Asks for smaller pictures when this browser is too slow for them, or when some are missing: demo-gateway leaves out what a slow line
+ * cannot take, and that is seen in their numbers. One that paces does that itself, and long before one is missing.
  */
 export class Rate {
+  paced = false;
   private step = 0;
   private last = -1;
   private changed = 0;
@@ -29,7 +30,7 @@ export class Rate {
   }
 
   picture(n: number, now: number, tooSlow = false): void {
-    const missing = this.last >= 0 && n !== (this.last + 1) % 2 ** 32;
+    const missing = !this.paced && this.last >= 0 && n !== (this.last + 1) % 2 ** 32;
     this.last = n;
     const since = now - this.changed;
     if (missing || tooSlow) {
@@ -90,6 +91,11 @@ export class Screen {
     this.reset();
     this.asleep = this.route === "direct";
     if (hello.codec !== "jpeg" && !this.asleep) void this.prepare(hello);
+  }
+
+  /** The relay sees itself how much the line to this page carries. */
+  paced(yes: boolean): void {
+    this.rate.paced = yes;
   }
 
   /** The pictures go another way from now on. Nobody must see that: one of them is always there. */

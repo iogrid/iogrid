@@ -36,10 +36,20 @@ func (r reached) Rate(kbps int) {
 func (r reached) Way(to direct.Way) {
 	d := r.d
 	d.mu.Lock()
-	d.goes = to
+	d.goes, d.alone = to, to == direct.Both && d.pace.kbps() < narrow
+	alone := d.alone
+	if d.trial != nil {
+		d.trial.Stop()
+	}
+	if alone {
+		d.trial = time.AfterFunc(soLong, d.notSeen)
+	}
 	d.mu.Unlock()
 	switch to {
 	case direct.Both: // the rate comes with the next call
+		if alone {
+			d.out.rest()
+		}
 		d.paint()
 		d.tell("keyframe")
 	case direct.Direct:
@@ -52,17 +62,41 @@ func (r reached) Way(to direct.Way) {
 	}
 }
 
+// Below narrow, in kbit/s, a key frame takes a good part of a second, and two of them at once, one over each way, twice as long. So the relay
+// gets none for soLong, and by then the visitor has seen the direct one.
+const (
+	narrow = 1500
+	soLong = 1500 * time.Millisecond
+)
+
+// notSeen is after that time: the relay goes on.
+func (d *demo) notSeen() {
+	d.mu.Lock()
+	still := d.goes == direct.Both && d.alone
+	d.alone = false
+	d.mu.Unlock()
+	if still {
+		d.out.again()
+		d.tune()
+	}
+}
+
 // tune gives the encoder the rate for the ways that are in use: there is one stream of pictures, for whoever needs it.
 func (d *demo) tune() {
 	d.telling.Lock()
 	defer d.telling.Unlock()
 	d.mu.Lock()
-	goes, carries := d.goes, d.carries
+	goes, carries, ways, alone := d.goes, d.carries, d.ways, d.alone
 	d.mu.Unlock()
 	kbps := d.pace.kbps()
+	if ways != nil {
+		ways.Through(kbps)
+	}
 	switch goes {
 	case direct.Both:
-		kbps = min(kbps, carries)
+		if kbps = min(kbps, carries); kbps < usualKbps && !alone {
+			kbps = max(leastKbps, kbps/2) // the same pictures go through one narrow line twice
+		}
 	case direct.Direct:
 		kbps = min(d.pace.wish(), carries)
 	}
@@ -99,10 +133,10 @@ func (d *demo) reach() (w *direct.Ways, end func()) {
 // shows gives a picture to those who need it.
 func (d *demo) shows(kind byte, key bool, data []byte) (byRelay bool) {
 	d.mu.Lock()
-	ways, goes := d.ways, d.goes
+	ways, goes, alone := d.ways, d.goes, d.alone
 	d.mu.Unlock()
 	if ways != nil && kind == wire.H264 {
 		ways.Show(direct.Picture{Key: key, At: time.Now(), Data: data})
 	}
-	return goes != direct.Direct
+	return goes != direct.Direct && !alone
 }

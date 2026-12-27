@@ -327,7 +327,7 @@ packet. The direct way has neither, and the traffic of the relay falls to the me
 yet on a real line.
 
 **Pattern:** ICE with STUN and trickled candidates; the relay as the signalling channel and as the fallback; a failure detector with a fixed
-time (1.2 s) instead of ICE's own; one row of commands over two channels by sequence number, at least once on the way and once in effect.
+time (0.5 s, [section 14](#14-smooth-over-every-line-27-december)) instead of ICE's own; one row of commands over two channels by sequence number, at least once on the way and once in effect.
 
 - **The relay first.** The picture begins over it, and the page goes over only when it **shows** one that came directly. So no try can cost more
   than itself, and a network without UDP is no error.
@@ -388,7 +388,7 @@ in a log or a metric.
 | I | the visitor makes the machine knock at devices in the home; or the device makes his browser do that in his | only addresses of the open internet with a port from 1024 on count, at the relay and again in the machine. The machine also refuses those of the networks that it is in itself: with IPv6 the devices of a home have addresses of the open internet. The fence of the VM (ADR 0001) stands behind that |
 | D | the machine is made to send packets at somebody else | 8 addresses a try that the visitor names, 32 with those from which a packet with the password came (its sender can be made up), 10 tries, 25 small packets to each from each of its own few addresses, and nothing more until the other end has answered with the password |
 | D | he asks again and again for what he says is lost, or for key frames, and fills the line of the home | packets are sent again at the rate of the pictures at most; a key frame once a second at most. When his browser says nothing about 2000 packets the try is over |
-| D | the direct way dies, or is only half there | 1.2 s without a word in the channel, seen by each side for itself; back at the relay with a key frame within 2 s |
+| D | the direct way dies, or is only half there | 0.5 s without a word and without a packet, seen by each side for itself; then the relay, from a key frame on (section 14) |
 | D | the visitor goes on without the relay when the demo is over | the relay closes the device's socket and the device closes both ways; when the visitor's socket ends it says `gone`, and the direct way ends at once. A device that hears nothing from the relay for 40 s closes by itself, so while its line is broken he can go on for that long and no longer |
 | E | a fault in the library for WebRTC | it runs in the machine that is there for this one demo, beside the app of a stranger, and holds no secret: the key of the device is spent by then. `demo-gateway` has none of it |
 
@@ -411,11 +411,7 @@ device was reached with none of the page's candidates. From sending a picture to
 and `jitterBufferTarget` 0, and 33 ms without both. A first version also promised the MID header without sending it: Chromium dropped every
 picture. Firefox is not tried: no build host has it. Safari: below.
 
-**How the device paces itself** (`demo-device/internal/direct`). Pion's own estimate of the line is not used: this is one stream of pictures from one
-encoder, and what counts is that none waits. So the rate goes down when even the quickest packet of half a second came 60 ms later than the
-quickest of the last seconds (the idea of CoDel, RFC 8289), or when one in ten is lost; and slowly up after 3 s without that. A key
-frame goes out at 2.5 times the rate, not at once. INFERRED from a calculated line, not from a real one: 1,500 kbit/s are used to 97 % with
-a queue of 165 ms at most.
+**How the device paces itself:** [section 14](#14-smooth-over-every-line-27-december), which took the place of the first version two days later.
 
 **Tried as a whole,** with the page in headless Chromium, `demo-gateway`, `build-gateway` and a made-up device with the program's own
 direct way (`web/tests/demo/both-ways.journey.ts`), on one build host. MEASURED:
@@ -445,6 +441,7 @@ the demo stays on the relay there and works.
 
 - Two homes with real routers between them, and what is gained from a touch to its picture on a real line.
 - Firefox: no build host has it. Safari on a real iPhone: only the simulated one was there.
+- When a key frame is only there because something was lost, a picture that builds on an older one which the browser surely has (a long-term reference) would be a fraction of its size. Both encoders can do that; neither is used so.
 - The switch of the owner needs a setting in the program on the Mac (`demo_direct`, on by default; off puts `DEMO_DIRECT=off` into the
   environment of the order). That program is released later; until then the direct way is on for each Mac.
 
@@ -532,6 +529,62 @@ than 3 s that it has not ended yet, why, and that the page has to stay open.
 | I | the hash of the second key goes to the page | the relay writes each message anew, and has no field for it there |
 | D | a device that connects again and again takes the places of its demo | 8 sockets of a demo; pauses with a random part |
 | E | another pod's call `moved` ends sessions | the token of the pods, a listener that no Service has, and an epoch that has to be higher |
+
+### 14. Smooth over every line (27 December)
+
+**Context.** The direct way was there, and nobody had measured how it feels on a line that is not good. So there is a stand now (`bash demo-device/lab.sh`): the real
+program with its encoder, the real relay, the page's own code and Chromium, over a pretended line with a width, a length, losses and a change in the middle. Each picture carries the time at
+which it was painted, and one clock says how old it is when it is seen, whichever way it went. What it showed: a picture four seconds old after the line had become narrow, 37 stops at 5 % loss,
+and up to 7.6 s without a picture when somebody leaves his Wi-Fi.
+
+**Patterns:** a delay-based estimate from the feedback about each packet (transport-wide congestion control; a standing queue as in CoDel, RFC 8289); pacing at the rate of the narrow place, so that the queue is
+here and nowhere else; selective repeat with a tail loss probe (RFC 8985); an ICE restart (RFC 8445, 9); happy eyeballs (RFC 8305) for the page's connection to the relay; a failure detector on the level of the messages.
+
+- **The rate comes from the line, and not from steps on a timer** (`demo-device/internal/direct/line.go`). About every 60 ms the browser says when each packet came. When even the quickest one of 150 ms is 50 ms
+  later than the way explains, a queue stands: what came through meanwhile is what the line carries, so the rate is there with **one** look and not after some halvings. Up it goes quickly to what the line is known
+  to carry, and slowly beyond. Losses up to one in ten are how radio is, and no reason to send less. *Rejected:* pion's own estimate (`gcc`): it is made for a stream that may be late by some hundred ms.
+- **A packet goes out at the pace of the narrow place.** A key frame is ten times as large as the pictures after it. Whoever sends it at once puts it into the queue of a router, and the finger's picture behind it.
+- **What is lost is sent again before the browser asks,** and twice, 6 ms apart: who loses one packet of fifty loses the second one as well once in fifty times. The last packet of a picture goes twice on a line that loses some,
+  because behind it comes nothing from which the browser could see that it is missing. When so much is missing that it would take longer than 0.2 s, a key frame comes instead, once the queue is empty.
+- **Fewer pictures on a narrow line, and not worse and worse ones:** 30 a second from 1,500 kbit/s on, 14 at 700. The encoder left some out by itself before, in the wrong moments.
+- **On a narrow line the first pictures go over one way.** While a direct way is tried both ways get the same pictures, and below 1,500 kbit/s that was too much for the line: the relay rests for 1.5 s then.
+- **Another network ends no connection.** Certificates, keys, channel and decoder are the same when somebody walks out of his Wi-Fi; only the way is gone. So both ends keep them for 30 s, and the next try asks for
+  another way for the same connection. *Rejected:* a new connection each time, as before: 5 s of waiting and a second more for the handshakes. *Rejected:* two ways at once all the time (as Multipath TCP does): a browser gives a page one network.
+- **The relay is watched as well.** Its way over TCP says nothing when the network is gone. So the page asks after 0.3 s of silence and opens a second connection beside the first one, 0.4 s later at the earliest and later on a line that is always slow;
+  whichever speaks first goes on. A visitor in a network that lets only port 443 through has this and nothing else, so the relay follows his line in the same way (`flow.go`): pings behind the pictures say how long one had to wait and how much came through.
+- **The finger never waits behind a picture.** It goes over both ways, and against the pictures. What it waits for is its answer, and that is what the queue makes late.
+- **Nothing of this is a setting,** and each of the three parts can be older than the other two: new fields are left out by who does not know them.
+
+MEASURED on 27 December 2026 on one build host, headless Chromium, one visit of 10 to 24 s each, all times in ms: **before → after**. A finger is the time from the touch in the page to the first picture that shows it; "never": not within the visit.
+
+| Line | direct after | age of a picture, half of them / 95 % | finger, half / worst | longest gap / gaps over 200 | pictures a second |
+|---|---|---|---|---|---|
+| good line, 40 ms there and back | 629 → **879** | 48 / 64 → **49 / 66** | 69 / 97 → **74 / 98** | 52 / 0 → **51 / 0** | 30.7 → **30.9** |
+| the same, only the relay | never → **never** | 47 / 65 → **49 / 66** | 73 / 95 → **67 / 96** | 271 / 2 → **50 / 0** | 28.1 → **30.9** |
+| 2 % lost, 40 ms | 699 → **850** | 49 / 103 → **48 / 84** | 97 / 157 → **78 / 126** | 221 / 1 → **83 / 0** | 19.2 → **29.3** |
+| the same, only the relay | never → **never** | 45 / 80 → **54 / 90** | 77 / 171 → **74 / 114** | 170 / 0 → **76 / 0** | 29.6 → **30.1** |
+| 5 % lost, 40 ms | 778 → **1178** | 78 / 176 → **57 / 98** | 153 / 554 → **89 / 129** | 506 / 37 → **109 / 0** | 8.1 → **27.4** |
+| 2 % lost, 100 ms | 1737 → **1832** | 78 / 180 → **87 / 176** | 136 / 293 → **165 / 255** | 278 / 3 → **170 / 0** | 21.8 → **24.9** |
+| 1 Mbit/s, 60 ms | never → **2445** | 2479 / 3244 → **128 / 212** | 2704 / never → **187 / 279** | 354 / 3 → **156 / 0** | 18.7 → **16.6** |
+| the same, only the relay | never → **never** | 985 / 1779 → **145 / 311** | 1129 / 1902 → **197 / 415** | 213 / 1 → **109 / 0** | 16.9 → **20.1** |
+| 6 Mbit/s, for 7 s only 0.7, and back | 995 → **790** | 75 / 2946 → **66 / 220** | 661 / 3767 → **102 / 753** | 878 / 25 → **552 / 12** | 5.3 → **20.7** |
+| the same, only the relay | never → **never** | 65 / 1108 → **61 / 339** | 130 / 1272 → **109 / 967** | 254 / 1 → **454 / 3** | 14.9 → **21.8** |
+| from Wi-Fi into the mobile network | 597 → **535** | 61 / 93 → **73 / 108** | 7583 / never → **1265 / 1430** | 6749 / 2 → **962 / 1** | 7.5 → **28.7** |
+| the same, only the relay | never → **never** | 62 / 94 → **75 / 108** | 7576 / never → **1272 / 1837** | 7613 / 1 → **1854 / 1** | 7.6 → **26.6** |
+| UDP ends in the middle | 645 → **549** | 47 / 61 → **48 / 73** | 89 / 1236 → **79 / 607** | 1185 / 1 → **607 / 1** | 13.8 → **29.3** |
+
+After the walk out of the Wi-Fi the picture goes on after 962 ms (6.7 s before) over the relay, and directly again after 1951 ms, over the same connection. When only the direct way dies the relay takes over after 607 ms. No finger is lost or done twice by that
+(`TestDirect_GoesOn`, and the journey `both-ways`). Processor time of the program with its encoder: 16 % of one core on a good line and 3 % when nothing moves, no more than before.
+
+**What this does not say.** The line is a pretended one, on one machine and with Chromium. The encoder is OpenH264 as in the machine with Android; an iPhone's picture comes from Apple's encoder, which follows the rate but is told nothing about fewer pictures.
+A fall of the line to a tenth still costs one stop of half a second to a second: what is in the queue of the router then is lost or late, and a key frame has to go through the narrow line.
+The rate is below what the line carries after 0.4 s (`TestLine_Changes`). But at 700 kbit/s the pictures come less evenly than on a wide line: as long as it was so narrow, a tenth to two fifths of them, another part in each run, were
+between 0.3 and 0.8 s old. Before, they were up to 3.8 s old until the line was wide again.
+
+**Firefox and Safari** get nothing that only Chromium has. That Firefox says when each packet came is in section 12. Looked up on 27 December 2026: `getSynchronizationSources` for a video since Firefox 68, Safari 12.1 (MDN's browser-compat-data).
+A bug of Firefox lets a video freeze when the header `playout-delay` says 0 only after some packets without it (1771101, open): ours have it from the first packet on, and for that case the report says that it works. Neither browser is on our build hosts, so both are not tried.
+
+**Not possible by nature, so the relay stays:** a network that lets only port 443 of TCP through, and two routers that both give a new port for each other end. UDP on port 443 would help some company networks and needs an entry that takes it (HTTP/3); ours does not today.
 
 ## Not met yet
 
