@@ -21,7 +21,9 @@ struct Office {
     active: Option<Vec<String>>,
     handed_out: Vec<String>,
     reports: Vec<(String, Value)>,
-    lines: Vec<String>,
+    log: String,
+    /// So often a part of a log is taken, and the answer to it lost.
+    lost_answers: usize,
     /// So many reports are not taken.
     away: usize,
 }
@@ -63,10 +65,15 @@ async fn status(
 }
 
 async fn logs(State(o): State<Shared>, Json(body): Json<Value>) -> StatusCode {
-    let lines = body["lines"].as_array().unwrap().iter();
-    o.lock()
-        .lines
-        .extend(lines.map(|l| l.as_str().unwrap().to_string()));
+    let mut o = o.lock();
+    let from = usize::try_from(body["from"].as_u64().unwrap()).unwrap();
+    assert!(from <= o.log.len(), "a part is missing");
+    o.log.truncate(from);
+    o.log += body["text"].as_str().unwrap();
+    if o.lost_answers > 0 {
+        o.lost_answers -= 1;
+        return StatusCode::BAD_GATEWAY;
+    }
     StatusCode::ACCEPTED
 }
 
@@ -182,11 +189,9 @@ fn stages(reports: &[Value]) -> Vec<&str> {
 
 #[tokio::test]
 async fn a_program_that_stays_until_its_customer_stops_it() {
-    let it = begin(
-        Duration::from_millis(300),
-        with(vec![order("a", "web", json!({}))]),
-    )
-    .await;
+    let mut office = with(vec![order("a", "web", json!({}))]);
+    office.lost_answers = 1;
+    let it = begin(Duration::from_millis(300), office).await;
     it.until(|o| o.reports.iter().any(|(_, b)| b["stage"] == "ready"))
         .await;
     let run: RunId = order("a", "web", json!({}))["run_id"]
@@ -201,9 +206,10 @@ async fn a_program_that_stays_until_its_customer_stops_it() {
     };
     let answer = it.door.request(&run, ask()).await.unwrap();
     assert_eq!(answer.status(), 200);
-    it.until(|o| o.lines.iter().any(|l| l == "GET /hello"))
-        .await;
-    assert_eq!(it.office.lock().lines[0], "started");
+    it.until(|o| o.log.ends_with("GET /hello\n")).await;
+    let log = it.office.lock().log.clone();
+    assert!(log.starts_with("started\nGET /health\n"), "{log}");
+    assert_eq!(log.matches("started").count(), 1);
 
     it.office.lock().active = Some(vec![]);
     let reports = it.reports("a").await;
@@ -362,31 +368,38 @@ async fn when_this_program_ends_nothing_is_left() {
     );
 }
 
-#[tokio::test(start_paused = true)]
-async fn lines_wait_for_their_end_but_not_long() {
-    let mut lines = Lines::default();
-    lines.add(b"one\r\ntwo\nthr", 12);
-    let (part, used) = lines.part(false);
-    assert_eq!(part, ["one", "two"]);
-    lines.forget(used);
-    assert!(lines.part(false).0.is_empty());
-    assert_eq!(lines.part(true).0, ["thr"]);
-    lines.add(b"ee", 14);
-    sleep(LOG).await;
-    let (part, used) = lines.part(false);
-    assert_eq!(part, ["three"]);
-    lines.forget(used);
-    lines.add(b"\n", 15);
-    assert_eq!(lines.part(false).0, [""]);
+#[test]
+fn a_letter_waits_for_its_rest() {
+    let euro = "\u{20ac}".as_bytes();
+    let mut written = Written::default();
+    written.add(b"5 ", 2);
+    written.add(&euro[..2], 4);
+    let (text, used) = written.part(false);
+    assert_eq!((text.as_str(), used), ("5 ", 2));
+    written.forget(&text, used);
+    assert_eq!(written.part(false).0, "");
+    written.add(&euro[2..], 5);
+    written.add(b"\n\xff", 7);
+    let (text, used) = written.part(false);
+    assert_eq!((text.as_str(), used), ("\u{20ac}\n\u{fffd}", 5));
+    written.forget(&text, used);
+    // It counts the text, as the service does.
+    assert_eq!(written.before, 2 + 3 + 1 + 3);
 
-    let mut long = Lines::default();
-    long.add(&vec![b'x'; LONG_LINE + 5], 0);
-    assert_eq!(
-        long.part(false)
-            .0
-            .iter()
-            .map(String::len)
-            .collect::<Vec<_>>(),
-        [LONG_LINE]
-    );
+    // Whatever is left at the end goes, and a long log goes in parts that fit together.
+    written.add(&euro[..1], 8);
+    assert_eq!(written.part(true).0, "\u{fffd}");
+    let mut long = Written::default();
+    long.add(&euro.repeat(BYTES / 2), 0);
+    let mut all = String::new();
+    loop {
+        let (text, used) = long.part(true);
+        if text.is_empty() {
+            break;
+        }
+        assert_eq!(long.before, all.len() as u64);
+        long.forget(&text, used);
+        all += &text;
+    }
+    assert_eq!(all.as_bytes(), euro.repeat(BYTES / 2));
 }

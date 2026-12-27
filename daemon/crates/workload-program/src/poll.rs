@@ -114,8 +114,9 @@ impl Service {
         .await
     }
 
-    pub(crate) async fn log(&self, attempt: &str, lines: &[String]) -> Said {
-        let body = json!({"stream": "stdout", "lines": lines});
+    /// `from` is how much text of this run went before: a part that comes twice is kept once.
+    pub(crate) async fn log(&self, attempt: &str, from: u64, text: &str) -> Said {
+        let body = json!({"stream": "stdout", "from": from, "text": text});
         say(self
             .http
             .post(format!("{}/{attempt}/logs", self.url))

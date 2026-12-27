@@ -12,6 +12,10 @@ description = "The line that this computer opens outwards, so that requests reac
 name = "iogrid_line"
 path = "src/lib.rs"
 
+[features]
+# For coordinator/tests/builds, as `stand-in-mac` of iogrid-core. It is in no release.
+test-ca = []
+
 [dependencies]
 bytes = { workspace = true }
 futures-util = { version = "0.3", default-features = false, features = ["sink"] }

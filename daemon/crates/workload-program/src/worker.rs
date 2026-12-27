@@ -33,11 +33,8 @@ const LAST_LINES: Duration = Duration::from_secs(30);
 const REPORT: Duration = Duration::from_secs(12 * 3600);
 /// For all runs to end when this program ends: [`GRACE`], the report and the cleaning.
 const SHUTDOWN: Duration = Duration::from_secs(40);
-/// Of one request with lines of a log.
-const LINES: usize = 500;
+/// Of one request with a part of a log.
 const BYTES: usize = 256 << 10;
-/// A line without an end is cut here.
-const LONG_LINE: usize = 16 << 10;
 /// Ends that are kept for a service that has lost one.
 const ENDS_KEPT: usize = 200;
 
@@ -430,7 +427,7 @@ impl<P: Place> Run<P> {
     }
 
     /// Its last report, and the log if it has begun.
-    async fn work(&mut self) -> (Value, Option<Lines>) {
+    async fn work(&mut self) -> (Value, Option<Written>) {
         let mut stopped = self.stopped.clone();
         let why = async move {
             let why = stopped.wait_for(Option::is_some).await;
@@ -478,11 +475,11 @@ impl<P: Place> Run<P> {
             Err(why) => return (fault(&why, false), None),
         }
 
-        let mut lines = Lines::default();
+        let mut written = Written::default();
         let mut was_ready = false;
         let end = {
             let run = self.while_it_runs(&mut was_ready);
-            let log = self.pass_on(&mut lines);
+            let log = self.pass_on(&mut written);
             tokio::select! {
                 biased;
                 why = &mut why => Err(why),
@@ -507,7 +504,7 @@ impl<P: Place> Run<P> {
                 }
             }
         };
-        (end, Some(lines))
+        (end, Some(written))
     }
 
     /// Until it is over by itself, by its time, or because it does not become ready.
@@ -584,20 +581,21 @@ impl<P: Place> Run<P> {
     }
 
     /// Passes the log on. Returns only when the service does not want the run any more.
-    async fn pass_on(&self, lines: &mut Lines) {
+    async fn pass_on(&self, written: &mut Written) {
         loop {
             sleep(LOG).await;
             // A place that cannot tell it now may do so in a moment, and the end is told elsewhere.
-            if let Ok(part) = self.place.log(&self.order.run_id, lines.from).await {
-                lines.add(&part.bytes, part.next);
+            if let Ok(part) = self.place.log(&self.order.run_id, written.from).await {
+                written.add(&part.bytes, part.next);
             }
             loop {
-                let (part, used) = lines.part(false);
-                if part.is_empty() {
+                let (text, used) = written.part(false);
+                if text.is_empty() {
                     break;
                 }
-                match self.service.log(&self.attempt, &part).await {
-                    Said::Taken => lines.forget(used),
+                let said = self.service.log(&self.attempt, written.before, &text);
+                match said.await {
+                    Said::Taken => written.forget(&text, used),
                     Said::Over => return,
                     Said::Later(pause) => {
                         sleep(pause).await;
@@ -608,17 +606,18 @@ impl<P: Place> Run<P> {
         }
     }
 
-    async fn last_lines(&self, mut lines: Lines) {
-        if let Ok(part) = self.place.log(&self.order.run_id, lines.from).await {
-            lines.add(&part.bytes, part.next);
+    async fn last_lines(&self, mut written: Written) {
+        if let Ok(part) = self.place.log(&self.order.run_id, written.from).await {
+            written.add(&part.bytes, part.next);
         }
         loop {
-            let (part, used) = lines.part(true);
-            if part.is_empty() {
+            let (text, used) = written.part(true);
+            if text.is_empty() {
                 return;
             }
-            match self.service.log(&self.attempt, &part).await {
-                Said::Taken => lines.forget(used),
+            let said = self.service.log(&self.attempt, written.before, &text);
+            match said.await {
+                Said::Taken => written.forget(&text, used),
                 Said::Over => return,
                 Said::Later(pause) => sleep(pause).await,
             }
@@ -646,57 +645,49 @@ fn fault(why: &Trouble, was_ready: bool) -> Value {
 
 /// What a program has written and the service has not yet.
 #[derive(Default)]
-struct Lines {
+struct Written {
     /// Where the place goes on.
     from: u64,
+    /// So much text of the run was before what waits.
+    before: u64,
     waiting: Vec<u8>,
-    /// Since when the last line has no end.
-    open_since: Option<Instant>,
 }
 
-impl Lines {
+impl Written {
     fn add(&mut self, bytes: &[u8], next: u64) {
         self.from = next;
         self.waiting.extend_from_slice(bytes);
         // A service that is away for long does not fill the memory of the owner.
         let much = self.waiting.len().saturating_sub(4 << 20);
         self.waiting.drain(..much);
-        if self.waiting.last().is_none_or(|b| *b == b'\n') {
-            self.open_since = None;
-        } else if self.open_since.is_none() || bytes.contains(&b'\n') {
-            self.open_since = Some(Instant::now());
-        }
+        self.before += much as u64;
     }
 
-    /// The next lines, and how many bytes they were. A line whose end has not come waits for it, but not long,
-    /// and not at `the_end`.
-    fn part(&self, the_end: bool) -> (Vec<String>, usize) {
-        let (mut lines, mut used) = (Vec::new(), 0);
-        while lines.len() < LINES && used < BYTES {
-            let rest = &self.waiting[used..];
-            let line = rest.iter().take(LONG_LINE).position(|b| *b == b'\n');
-            let (len, all) = match line {
-                Some(len) => (len, len + 1),
-                None if rest.len() >= LONG_LINE => (LONG_LINE, LONG_LINE),
-                None if rest.is_empty() => break,
-                None if the_end || self.open_since.is_some_and(|s| s.elapsed() >= LOG) => {
-                    (rest.len(), rest.len())
-                }
-                None => break,
-            };
-            let line = String::from_utf8_lossy(&rest[..len]);
-            lines.push(line.trim_end_matches('\r').to_string());
-            used += all;
+    /// The next text, and how many bytes it was. A letter of which only the beginning is there waits for the
+    /// rest, but not at `the_end`.
+    fn part(&self, the_end: bool) -> (String, usize) {
+        let mut used = self.waiting.len().min(BYTES);
+        if !the_end || used < self.waiting.len() {
+            used -= begun_letter(&self.waiting[..used]);
         }
-        (lines, used)
+        let text = String::from_utf8_lossy(&self.waiting[..used]).into_owned();
+        (text, used)
     }
 
-    fn forget(&mut self, used: usize) {
+    /// The service has this part.
+    fn forget(&mut self, text: &str, used: usize) {
+        self.before += text.len() as u64;
         self.waiting.drain(..used);
-        if self.waiting.is_empty() {
-            self.open_since = None;
-        }
     }
+}
+
+/// How many bytes at the end are the beginning of one letter.
+fn begun_letter(bytes: &[u8]) -> usize {
+    let begins = |n: &usize| {
+        let end = std::str::from_utf8(&bytes[bytes.len() - n..]);
+        end.is_err_and(|e| e.valid_up_to() == 0 && e.error_len().is_none())
+    };
+    (1..=bytes.len().min(3)).find(begins).unwrap_or(0)
 }
 
 #[cfg(test)]

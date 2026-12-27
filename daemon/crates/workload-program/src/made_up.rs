@@ -8,6 +8,9 @@
 //! * `broken`: it does not start
 //! * `short`: it ends by itself with the code 3, a moment after it was started
 //! * `greedy`: the same, because it wanted more memory
+//!
+//! For the door for AI it answers two paths as a model does: `POST /v1/chat/completions` with the last message
+//! as the answer, also as a stream, and `POST /v1/audio/transcriptions` with a sound of 14 seconds.
 
 use std::collections::HashMap;
 use std::convert::Infallible;
@@ -21,6 +24,7 @@ use hyper::body::Incoming;
 use hyper::{Request, Response};
 use hyper_util::rt::TokioIo;
 use parking_lot::Mutex;
+use serde_json::{json, Value};
 use tokio::sync::watch;
 use tokio::time::Instant;
 
@@ -182,16 +186,59 @@ impl Place for MadeUp {
 
 async fn answer(run: Run, r: Request<Incoming>) -> Result<Response<Full<Bytes>>, Infallible> {
     let ready = Instant::now() >= run.ready_at;
+    let path = r.uri().path().to_owned();
     let mut text = BytesMut::from(format!("{} {}\n", r.method(), r.uri()).as_bytes());
     run.log.lock().put_slice(&text);
-    if let Ok(body) = r.into_body().collect().await {
-        text.put(body.to_bytes());
-    }
-    let mut answer = Response::new(Full::new(text.freeze()));
+    let body = r.into_body().collect().await;
+    let body = body.map(|b| b.to_bytes()).unwrap_or_default();
+    let mut answer = match path.as_str() {
+        "/v1/chat/completions" => Response::new(Full::new(as_a_chat(&body).into())),
+        "/v1/audio/transcriptions" => Response::new(Full::new(as_a_transcript().into())),
+        _ => {
+            text.put(body);
+            Response::new(Full::new(text.freeze()))
+        }
+    };
     if !ready {
         *answer.status_mut() = hyper::StatusCode::SERVICE_UNAVAILABLE;
     }
     Ok(answer)
+}
+
+/// As the server of llama.cpp answers. The question has 1,200 tokens and the answer 300, whatever they are.
+fn as_a_chat(body: &[u8]) -> String {
+    let question: Value = serde_json::from_slice(body).unwrap_or_default();
+    let words = question["messages"]
+        .as_array()
+        .and_then(|m| m.last()?["content"].as_str())
+        .unwrap_or_default();
+    let usage = json!({"prompt_tokens": 1200, "completion_tokens": 300, "total_tokens": 1500});
+    let mut whole = json!({"id": "made-up", "object": "chat.completion", "created": 1, "model": question["model"]});
+    if question["stream"] != true {
+        let message = json!({"role": "assistant", "content": words});
+        whole["choices"] = json!([{"index": 0, "message": message, "finish_reason": "stop"}]);
+        whole["usage"] = usage;
+        return whole.to_string();
+    }
+    whole["object"] = json!("chat.completion.chunk");
+    let mut events = String::new();
+    for word in words.split_inclusive(' ') {
+        whole["choices"] = json!([{"index": 0, "delta": {"content": word}, "finish_reason": null}]);
+        events += &format!("data: {whole}\n\n");
+    }
+    whole["choices"] = json!([]);
+    whole["usage"] = usage;
+    events + &format!("data: {whole}\n\ndata: [DONE]\n\n")
+}
+
+fn as_a_transcript() -> String {
+    let word = |word, start, end| json!({"word": word, "start": start, "end": end});
+    json!({
+        "task": "transcribe", "language": "en", "duration": 14.0, "text": "hello there",
+        "words": [word("hello", 0.2, 0.6), word("there", 0.7, 1.1)],
+        "segments": [{"id": 0, "start": 0.2, "end": 1.1, "text": "hello there"}],
+    })
+    .to_string()
 }
 
 #[cfg(test)]
@@ -235,6 +282,18 @@ mod tests {
         let answer = door.request(run, ask).await.unwrap();
         let text = answer.into_body().collect().await.unwrap().to_bytes();
         assert_eq!(text, "POST /a?b=c\nhello");
+
+        let question = r#"{"model": "m", "stream": true, "messages": [{"role": "user", "content": "one two"}]}"#;
+        let ask = Request::post("/v1/chat/completions")
+            .body(body(question))
+            .unwrap();
+        let answer = door.request(run, ask).await.unwrap();
+        let text = answer.into_body().collect().await.unwrap().to_bytes();
+        let text = String::from_utf8(text.to_vec()).unwrap();
+        assert!(
+            text.contains(r#""delta":{"content":"two"}"#) && text.ends_with("data: [DONE]\n\n"),
+            "{text}"
+        );
 
         let first = place.log(run, 0).await.unwrap();
         assert!(first.bytes.starts_with(b"started\n"));
