@@ -135,6 +135,23 @@ impl ClientCertVerifier for Only {
 mod tests {
     use super::*;
 
+    /// Whoever carries the bytes cannot step in between: this end lets in the certificate that was named, no other
+    /// one, and nobody without one.
+    #[test]
+    fn this_end_speaks_with_one_other() {
+        let (tool, other) = (Key::new().unwrap(), Key::new().unwrap());
+        let only = Only {
+            cert: tool.cert.clone(),
+            provider: Arc::new(default_provider()),
+        };
+        let lets_in = |key: &Key| {
+            let shown = only.verify_client_cert(&key.cert, &[], UnixTime::now());
+            shown.is_ok()
+        };
+        assert!(lets_in(&tool) && !lets_in(&other));
+        assert!(only.offer_client_auth() && only.client_auth_mandatory());
+    }
+
     #[test]
     fn a_signature_is_of_one_key_and_one_text() {
         let (one, two) = (Key::new().unwrap(), Key::new().unwrap());
