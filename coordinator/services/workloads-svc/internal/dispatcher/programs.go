@@ -37,6 +37,9 @@ const (
 	// It also does not get the same program again within that time.
 	programRests = 3
 	programRest  = 30 * time.Minute
+	// modelRest is the same for a model of ours on a Mac. It gives way to each build and phone, says itself in
+	// every poll which model it could begin with, and is perhaps the only one that has it.
+	modelRest = time.Minute
 	// programDiskMiB is what a program needs on the disk beside three times its image.
 	programDiskMiB = 2048
 	// failureGone: its computer went away, or the owner has taken it out. The other failures are the
@@ -125,6 +128,14 @@ func apart(m store.Mac, w *store.Workload, runs []store.ProgramRun) bool {
 	})
 }
 
+// restOf is how long a computer does not get w again that it has handed back.
+func restOf(w *store.Workload) time.Duration {
+	if strings.HasPrefix(w.Program.Image, store.OwnAI) {
+		return modelRest
+	}
+	return programRest
+}
+
 // hadIt: the computer has given back this program a moment ago.
 func hadIt(m store.Mac, runs []store.ProgramRun) bool {
 	return slices.ContainsFunc(runs, func(r store.ProgramRun) bool { return r.HandedBack && r.ProviderID == m.ProviderID })
@@ -175,7 +186,7 @@ func (d *D) programFor(ctx context.Context, m store.Mac) (*Handover, error) {
 		return cmp.Or(cmp.Compare(rank(a), rank(b)), cmp.Compare(income(b), income(a)))
 	})
 	for _, w := range queue {
-		runs, err := d.Store.ProgramRuns(ctx, w.Program.ProgramID, now.Add(-programRest))
+		runs, err := d.Store.ProgramRuns(ctx, w.Program.ProgramID, now.Add(-restOf(w)))
 		if err != nil {
 			return nil, err
 		}

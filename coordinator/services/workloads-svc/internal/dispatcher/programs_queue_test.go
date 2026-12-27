@@ -632,3 +632,21 @@ func TestPrograms_OurOwnModels(t *testing.T) {
 	native.Program.AI = []string{"whisper-small.en"}
 	e.hands(d, native, listens)
 }
+
+// Builds and phones come first on a Mac. One that comes while a model of ours starts must not take it away for long.
+func TestPrograms_AModelOfOursComesBackAfterABuild(t *testing.T) {
+	e := newBuildEnv(t)
+	d := e.programs()
+	mac := e.computer("mac", "owner a")
+	mac.Program = store.Offer{Processor: "arm64", AI: []string{"zonos3-mini"}}
+	back := ProgramReport{Status: store.StatusFailed, ExitCode: -1, Failure: "owner", Retry: true}
+	for range 12 {
+		w := e.run(d, "speaks", 1, 1, func(w *store.Workload) { w.Program.Image, w.Program.Processor = store.OwnAI+"zonos3-mini", "arm64" })
+		e.tells(d, e.hands(d, mac, w), back)
+		again := e.run(d, "speaks", 1, 1, func(w *store.Workload) { w.Program.Image, w.Program.Processor = store.OwnAI+"zonos3-mini", "arm64" })
+		e.hands(d, mac) // not in the same moment: then it would start and end all the time
+		e.elapsed += modelRest + time.Second
+		e.tells(d, e.hands(d, mac, again), back)
+		e.elapsed += modelRest + time.Second
+	}
+}
