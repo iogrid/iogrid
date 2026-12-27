@@ -78,7 +78,7 @@ run() {
     cat >"$work/run.sh" <<EOF
 set -eu
 OS=${1%-*} ARCH=${1#*-} STATE=$work/state ADOPT= WORK=$work/tmp TOOLS=$tools
-ME=me PERSON=me SERVICE_USER=_iogrid IOGRID_IOS_RUNNER=$6 KNOWS_TOOLS=$knows KNOWS_PHONES=$phones
+ME=me PERSON=me SERVICE_USER=_iogrid IOGRID_IOS_RUNNER=$6 KNOWS_TOOLS=$knows KNOWS_PHONES=$phones WANT_PROGRAMS=
 say() { echo "\$*" >>"$work/said"; }
 warn() { echo "warning: \$*" >>"$work/said"; }
 die() { exit 1; }

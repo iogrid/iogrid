@@ -1,0 +1,169 @@
+/* A program on somebody's computer, and the one switch of whoever shares one. */
+:where(.io) {
+  /* one switch to share a computer */
+  .share1 {
+    background: var(--plate);
+    color: var(--ink);
+    --fg: var(--ink);
+    --soft: var(--muted-foreground);
+    border-radius: 1.75rem;
+    padding: 1.5rem 1.75rem;
+    box-shadow: 0 1.5rem 3.75rem -1.875rem rgba(4, 24, 30, 0.5);
+    max-width: 34rem;
+    margin-top: 24px;
+  }
+  .share1 .t1 {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 20px;
+  }
+  .share1 h2 {
+    font-size: 1.625rem;
+    line-height: 1.12;
+  }
+  .share1 p {
+    margin-top: 12px;
+    color: var(--soft);
+    line-height: 1.45;
+  }
+  .share1 .sw {
+    width: 6.25rem;
+    height: 3.5rem;
+    padding: 0;
+    flex: none;
+  }
+  .share1 .sw::before {
+    width: 6.25rem;
+    height: 3.5rem;
+    border-radius: 1.75rem;
+  }
+  .share1 .sw::after {
+    left: 0.875rem;
+    top: 0.875rem;
+    width: 1.75rem;
+    height: 1.75rem;
+  }
+  .share1 .sw[aria-checked="true"]::after {
+    left: 4.625rem;
+    width: 0.625rem;
+    border-radius: 0.3125rem;
+    background: var(--sun);
+  }
+  .share1 .none1 {
+    flex: none;
+    width: 6.25rem;
+    height: 3.5rem;
+    border-radius: 1.75rem;
+    border: 2px dashed var(--soft);
+  }
+  .line1 {
+    border: 1.5px solid var(--line);
+    border-radius: 1.625rem;
+    padding: 1.375rem 1.625rem 1.5rem;
+  }
+  .line1 .t1 {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 20px;
+  }
+  .line1 h2 {
+    font-size: 1.375rem;
+    line-height: 1.2;
+  }
+  .line1 p {
+    margin-top: 12px;
+    color: var(--soft);
+    line-height: 1.45;
+  }
+
+  /* a program: what it needs, and how safe it is */
+  .prog {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 28px 64px;
+    align-items: start;
+    margin-top: 26px;
+  }
+  .prog .side {
+    display: grid;
+    gap: 22px;
+    min-width: 0;
+  }
+  .prog h2 {
+    font-size: 1.375rem;
+  }
+  .prog .q {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+  }
+  .prog .q > span:first-child {
+    font-weight: 600;
+  }
+  .prog .q small {
+    display: block;
+    font-weight: 400;
+    font-size: 0.9375rem;
+    color: var(--soft);
+  }
+  /* one row, however many there are to choose from */
+  .prog .seg3,
+  .copies .seg3 {
+    grid-template-columns: none;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
+    margin-top: 0.75rem;
+  }
+  .copies .seg3 {
+    max-width: 34rem;
+  }
+  .prog .pair {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 12px;
+  }
+  .prog .opt:has(:disabled) > span {
+    border: 1.5px dashed var(--edge);
+    box-shadow: none;
+  }
+  .addr > .btn {
+    margin-top: 12px;
+  }
+  .plog {
+    margin-top: 14px;
+    max-height: 26rem;
+    overflow: auto;
+    border-radius: 18px;
+    padding: 16px 18px;
+    background: #0e1a1e;
+    color: #e6eeef;
+    font: 400 0.875rem/1.55 var(--font-mono, ui-monospace, monospace);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+
+  @media (max-width: 860px) {
+    .share1 {
+      padding: 1.125rem;
+      border-radius: 1.5rem;
+    }
+    .share1 h2 {
+      font-size: 1.4375rem;
+    }
+    .line1 {
+      padding: 1.25rem;
+    }
+    .prog {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+  @media (forced-colors: active) {
+    .share1,
+    .line1 {
+      border: 1px solid;
+    }
+  }
+}

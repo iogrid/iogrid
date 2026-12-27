@@ -216,6 +216,8 @@ type HostInfo struct {
 	DockerAvailable bool `protobuf:"varint,9,opt,name=docker_available,json=dockerAvailable,proto3" json:"docker_available,omitempty"`
 	// True iff Tart is installed (macOS only).
 	TartAvailable bool `protobuf:"varint,10,opt,name=tart_available,json=tartAvailable,proto3" json:"tart_available,omitempty"`
+	// The graphics cards on which a customer's program can run. gpu_models has their names too.
+	Cards []*Card `protobuf:"bytes,11,rep,name=cards,proto3" json:"cards,omitempty"`
 }
 
 func (x *HostInfo) Reset() {
@@ -320,6 +322,89 @@ func (x *HostInfo) GetTartAvailable() bool {
 	return false
 }
 
+func (x *HostInfo) GetCards() []*Card {
+	if x != nil {
+		return x.Cards
+	}
+	return nil
+}
+
+// Card is one graphics card, as its own driver names it.
+type Card struct {
+	state         protoimpl.MessageState
+	sizeCache     protoimpl.SizeCache
+	unknownFields protoimpl.UnknownFields
+
+	// For example "NVIDIA GeForce RTX 3060".
+	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	// All of its memory.
+	MemoryMib uint64 `protobuf:"varint,2,opt,name=memory_mib,json=memoryMib,proto3" json:"memory_mib,omitempty"`
+	// Version of the driver, for example "570.86.15".
+	Driver string `protobuf:"bytes,3,opt,name=driver,proto3" json:"driver,omitempty"`
+	// Why no program can use it, in words for its owner. Empty: it can.
+	Cannot string `protobuf:"bytes,4,opt,name=cannot,proto3" json:"cannot,omitempty"`
+}
+
+func (x *Card) Reset() {
+	*x = Card{}
+	if protoimpl.UnsafeEnabled {
+		mi := &file_iogrid_providers_v1_registration_proto_msgTypes[1]
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		ms.StoreMessageInfo(mi)
+	}
+}
+
+func (x *Card) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Card) ProtoMessage() {}
+
+func (x *Card) ProtoReflect() protoreflect.Message {
+	mi := &file_iogrid_providers_v1_registration_proto_msgTypes[1]
+	if protoimpl.UnsafeEnabled && x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Card.ProtoReflect.Descriptor instead.
+func (*Card) Descriptor() ([]byte, []int) {
+	return file_iogrid_providers_v1_registration_proto_rawDescGZIP(), []int{1}
+}
+
+func (x *Card) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *Card) GetMemoryMib() uint64 {
+	if x != nil {
+		return x.MemoryMib
+	}
+	return 0
+}
+
+func (x *Card) GetDriver() string {
+	if x != nil {
+		return x.Driver
+	}
+	return ""
+}
+
+func (x *Card) GetCannot() string {
+	if x != nil {
+		return x.Cannot
+	}
+	return ""
+}
+
 // NetworkInfo summarises the egress posture of the provider. Updated on
 // connectivity change.
 type NetworkInfo struct {
@@ -344,7 +429,7 @@ type NetworkInfo struct {
 func (x *NetworkInfo) Reset() {
 	*x = NetworkInfo{}
 	if protoimpl.UnsafeEnabled {
-		mi := &file_iogrid_providers_v1_registration_proto_msgTypes[1]
+		mi := &file_iogrid_providers_v1_registration_proto_msgTypes[2]
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		ms.StoreMessageInfo(mi)
 	}
@@ -357,7 +442,7 @@ func (x *NetworkInfo) String() string {
 func (*NetworkInfo) ProtoMessage() {}
 
 func (x *NetworkInfo) ProtoReflect() protoreflect.Message {
-	mi := &file_iogrid_providers_v1_registration_proto_msgTypes[1]
+	mi := &file_iogrid_providers_v1_registration_proto_msgTypes[2]
 	if protoimpl.UnsafeEnabled && x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -370,7 +455,7 @@ func (x *NetworkInfo) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NetworkInfo.ProtoReflect.Descriptor instead.
 func (*NetworkInfo) Descriptor() ([]byte, []int) {
-	return file_iogrid_providers_v1_registration_proto_rawDescGZIP(), []int{1}
+	return file_iogrid_providers_v1_registration_proto_rawDescGZIP(), []int{2}
 }
 
 func (x *NetworkInfo) GetPublicIp() string {
@@ -436,12 +521,18 @@ type CapabilityInventory struct {
 	// True iff the machine can run Android builds AND its owner has switched them on. A yes to
 	// iOS builds is none to these.
 	AndroidBuildEnabled bool `protobuf:"varint,5,opt,name=android_build_enabled,json=androidBuildEnabled,proto3" json:"android_build_enabled,omitempty"`
+	// True iff the computer has a safe place for customers' programs (docs/adr/0014) AND its owner
+	// lets it work for others. An older yes, to builds alone, is none to these.
+	ProgramEnabled bool `protobuf:"varint,6,opt,name=program_enabled,json=programEnabled,proto3" json:"program_enabled,omitempty"`
+	// The owner's separate yes: customers' programs may use his internet connection. Without it a
+	// program there has no network at all.
+	InternetEnabled bool `protobuf:"varint,7,opt,name=internet_enabled,json=internetEnabled,proto3" json:"internet_enabled,omitempty"`
 }
 
 func (x *CapabilityInventory) Reset() {
 	*x = CapabilityInventory{}
 	if protoimpl.UnsafeEnabled {
-		mi := &file_iogrid_providers_v1_registration_proto_msgTypes[2]
+		mi := &file_iogrid_providers_v1_registration_proto_msgTypes[3]
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		ms.StoreMessageInfo(mi)
 	}
@@ -454,7 +545,7 @@ func (x *CapabilityInventory) String() string {
 func (*CapabilityInventory) ProtoMessage() {}
 
 func (x *CapabilityInventory) ProtoReflect() protoreflect.Message {
-	mi := &file_iogrid_providers_v1_registration_proto_msgTypes[2]
+	mi := &file_iogrid_providers_v1_registration_proto_msgTypes[3]
 	if protoimpl.UnsafeEnabled && x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -467,7 +558,7 @@ func (x *CapabilityInventory) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CapabilityInventory.ProtoReflect.Descriptor instead.
 func (*CapabilityInventory) Descriptor() ([]byte, []int) {
-	return file_iogrid_providers_v1_registration_proto_rawDescGZIP(), []int{2}
+	return file_iogrid_providers_v1_registration_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *CapabilityInventory) GetSupportedWorkloadTypes() []v1.WorkloadType {
@@ -501,6 +592,20 @@ func (x *CapabilityInventory) GetHostMacosVersion() uint32 {
 func (x *CapabilityInventory) GetAndroidBuildEnabled() bool {
 	if x != nil {
 		return x.AndroidBuildEnabled
+	}
+	return false
+}
+
+func (x *CapabilityInventory) GetProgramEnabled() bool {
+	if x != nil {
+		return x.ProgramEnabled
+	}
+	return false
+}
+
+func (x *CapabilityInventory) GetInternetEnabled() bool {
+	if x != nil {
+		return x.InternetEnabled
 	}
 	return false
 }
@@ -542,7 +647,7 @@ type Provider struct {
 func (x *Provider) Reset() {
 	*x = Provider{}
 	if protoimpl.UnsafeEnabled {
-		mi := &file_iogrid_providers_v1_registration_proto_msgTypes[3]
+		mi := &file_iogrid_providers_v1_registration_proto_msgTypes[4]
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		ms.StoreMessageInfo(mi)
 	}
@@ -555,7 +660,7 @@ func (x *Provider) String() string {
 func (*Provider) ProtoMessage() {}
 
 func (x *Provider) ProtoReflect() protoreflect.Message {
-	mi := &file_iogrid_providers_v1_registration_proto_msgTypes[3]
+	mi := &file_iogrid_providers_v1_registration_proto_msgTypes[4]
 	if protoimpl.UnsafeEnabled && x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -568,7 +673,7 @@ func (x *Provider) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Provider.ProtoReflect.Descriptor instead.
 func (*Provider) Descriptor() ([]byte, []int) {
-	return file_iogrid_providers_v1_registration_proto_rawDescGZIP(), []int{3}
+	return file_iogrid_providers_v1_registration_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *Provider) GetId() *v1.UUID {
@@ -677,7 +782,7 @@ type BuildCheck struct {
 func (x *BuildCheck) Reset() {
 	*x = BuildCheck{}
 	if protoimpl.UnsafeEnabled {
-		mi := &file_iogrid_providers_v1_registration_proto_msgTypes[4]
+		mi := &file_iogrid_providers_v1_registration_proto_msgTypes[5]
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		ms.StoreMessageInfo(mi)
 	}
@@ -690,7 +795,7 @@ func (x *BuildCheck) String() string {
 func (*BuildCheck) ProtoMessage() {}
 
 func (x *BuildCheck) ProtoReflect() protoreflect.Message {
-	mi := &file_iogrid_providers_v1_registration_proto_msgTypes[4]
+	mi := &file_iogrid_providers_v1_registration_proto_msgTypes[5]
 	if protoimpl.UnsafeEnabled && x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -703,7 +808,7 @@ func (x *BuildCheck) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BuildCheck.ProtoReflect.Descriptor instead.
 func (*BuildCheck) Descriptor() ([]byte, []int) {
-	return file_iogrid_providers_v1_registration_proto_rawDescGZIP(), []int{4}
+	return file_iogrid_providers_v1_registration_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *BuildCheck) GetChecked() bool {
@@ -763,7 +868,7 @@ type IssuePairingTokenRequest struct {
 func (x *IssuePairingTokenRequest) Reset() {
 	*x = IssuePairingTokenRequest{}
 	if protoimpl.UnsafeEnabled {
-		mi := &file_iogrid_providers_v1_registration_proto_msgTypes[5]
+		mi := &file_iogrid_providers_v1_registration_proto_msgTypes[6]
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		ms.StoreMessageInfo(mi)
 	}
@@ -776,7 +881,7 @@ func (x *IssuePairingTokenRequest) String() string {
 func (*IssuePairingTokenRequest) ProtoMessage() {}
 
 func (x *IssuePairingTokenRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_iogrid_providers_v1_registration_proto_msgTypes[5]
+	mi := &file_iogrid_providers_v1_registration_proto_msgTypes[6]
 	if protoimpl.UnsafeEnabled && x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -789,7 +894,7 @@ func (x *IssuePairingTokenRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use IssuePairingTokenRequest.ProtoReflect.Descriptor instead.
 func (*IssuePairingTokenRequest) Descriptor() ([]byte, []int) {
-	return file_iogrid_providers_v1_registration_proto_rawDescGZIP(), []int{5}
+	return file_iogrid_providers_v1_registration_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *IssuePairingTokenRequest) GetOwnerUserId() *v1.UUID {
@@ -830,7 +935,7 @@ type IssuePairingTokenResponse struct {
 func (x *IssuePairingTokenResponse) Reset() {
 	*x = IssuePairingTokenResponse{}
 	if protoimpl.UnsafeEnabled {
-		mi := &file_iogrid_providers_v1_registration_proto_msgTypes[6]
+		mi := &file_iogrid_providers_v1_registration_proto_msgTypes[7]
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		ms.StoreMessageInfo(mi)
 	}
@@ -843,7 +948,7 @@ func (x *IssuePairingTokenResponse) String() string {
 func (*IssuePairingTokenResponse) ProtoMessage() {}
 
 func (x *IssuePairingTokenResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_iogrid_providers_v1_registration_proto_msgTypes[6]
+	mi := &file_iogrid_providers_v1_registration_proto_msgTypes[7]
 	if protoimpl.UnsafeEnabled && x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -856,7 +961,7 @@ func (x *IssuePairingTokenResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use IssuePairingTokenResponse.ProtoReflect.Descriptor instead.
 func (*IssuePairingTokenResponse) Descriptor() ([]byte, []int) {
-	return file_iogrid_providers_v1_registration_proto_rawDescGZIP(), []int{6}
+	return file_iogrid_providers_v1_registration_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *IssuePairingTokenResponse) GetPairingToken() string {
@@ -895,7 +1000,7 @@ type GetPairingRequest struct {
 func (x *GetPairingRequest) Reset() {
 	*x = GetPairingRequest{}
 	if protoimpl.UnsafeEnabled {
-		mi := &file_iogrid_providers_v1_registration_proto_msgTypes[7]
+		mi := &file_iogrid_providers_v1_registration_proto_msgTypes[8]
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		ms.StoreMessageInfo(mi)
 	}
@@ -908,7 +1013,7 @@ func (x *GetPairingRequest) String() string {
 func (*GetPairingRequest) ProtoMessage() {}
 
 func (x *GetPairingRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_iogrid_providers_v1_registration_proto_msgTypes[7]
+	mi := &file_iogrid_providers_v1_registration_proto_msgTypes[8]
 	if protoimpl.UnsafeEnabled && x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -921,7 +1026,7 @@ func (x *GetPairingRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetPairingRequest.ProtoReflect.Descriptor instead.
 func (*GetPairingRequest) Descriptor() ([]byte, []int) {
-	return file_iogrid_providers_v1_registration_proto_rawDescGZIP(), []int{7}
+	return file_iogrid_providers_v1_registration_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *GetPairingRequest) GetOwnerUserId() *v1.UUID {
@@ -953,7 +1058,7 @@ type GetPairingResponse struct {
 func (x *GetPairingResponse) Reset() {
 	*x = GetPairingResponse{}
 	if protoimpl.UnsafeEnabled {
-		mi := &file_iogrid_providers_v1_registration_proto_msgTypes[8]
+		mi := &file_iogrid_providers_v1_registration_proto_msgTypes[9]
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		ms.StoreMessageInfo(mi)
 	}
@@ -966,7 +1071,7 @@ func (x *GetPairingResponse) String() string {
 func (*GetPairingResponse) ProtoMessage() {}
 
 func (x *GetPairingResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_iogrid_providers_v1_registration_proto_msgTypes[8]
+	mi := &file_iogrid_providers_v1_registration_proto_msgTypes[9]
 	if protoimpl.UnsafeEnabled && x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -979,7 +1084,7 @@ func (x *GetPairingResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetPairingResponse.ProtoReflect.Descriptor instead.
 func (*GetPairingResponse) Descriptor() ([]byte, []int) {
-	return file_iogrid_providers_v1_registration_proto_rawDescGZIP(), []int{8}
+	return file_iogrid_providers_v1_registration_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *GetPairingResponse) GetExpiresAt() *timestamppb.Timestamp {
@@ -1024,7 +1129,7 @@ type PairDaemonRequest struct {
 func (x *PairDaemonRequest) Reset() {
 	*x = PairDaemonRequest{}
 	if protoimpl.UnsafeEnabled {
-		mi := &file_iogrid_providers_v1_registration_proto_msgTypes[9]
+		mi := &file_iogrid_providers_v1_registration_proto_msgTypes[10]
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		ms.StoreMessageInfo(mi)
 	}
@@ -1037,7 +1142,7 @@ func (x *PairDaemonRequest) String() string {
 func (*PairDaemonRequest) ProtoMessage() {}
 
 func (x *PairDaemonRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_iogrid_providers_v1_registration_proto_msgTypes[9]
+	mi := &file_iogrid_providers_v1_registration_proto_msgTypes[10]
 	if protoimpl.UnsafeEnabled && x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1050,7 +1155,7 @@ func (x *PairDaemonRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PairDaemonRequest.ProtoReflect.Descriptor instead.
 func (*PairDaemonRequest) Descriptor() ([]byte, []int) {
-	return file_iogrid_providers_v1_registration_proto_rawDescGZIP(), []int{9}
+	return file_iogrid_providers_v1_registration_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *PairDaemonRequest) GetPairingToken() string {
@@ -1103,7 +1208,7 @@ type PairDaemonResponse struct {
 func (x *PairDaemonResponse) Reset() {
 	*x = PairDaemonResponse{}
 	if protoimpl.UnsafeEnabled {
-		mi := &file_iogrid_providers_v1_registration_proto_msgTypes[10]
+		mi := &file_iogrid_providers_v1_registration_proto_msgTypes[11]
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		ms.StoreMessageInfo(mi)
 	}
@@ -1116,7 +1221,7 @@ func (x *PairDaemonResponse) String() string {
 func (*PairDaemonResponse) ProtoMessage() {}
 
 func (x *PairDaemonResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_iogrid_providers_v1_registration_proto_msgTypes[10]
+	mi := &file_iogrid_providers_v1_registration_proto_msgTypes[11]
 	if protoimpl.UnsafeEnabled && x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1129,7 +1234,7 @@ func (x *PairDaemonResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PairDaemonResponse.ProtoReflect.Descriptor instead.
 func (*PairDaemonResponse) Descriptor() ([]byte, []int) {
-	return file_iogrid_providers_v1_registration_proto_rawDescGZIP(), []int{10}
+	return file_iogrid_providers_v1_registration_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *PairDaemonResponse) GetProvider() *Provider {
@@ -1166,7 +1271,7 @@ type UpdateHostInfoRequest struct {
 func (x *UpdateHostInfoRequest) Reset() {
 	*x = UpdateHostInfoRequest{}
 	if protoimpl.UnsafeEnabled {
-		mi := &file_iogrid_providers_v1_registration_proto_msgTypes[11]
+		mi := &file_iogrid_providers_v1_registration_proto_msgTypes[12]
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		ms.StoreMessageInfo(mi)
 	}
@@ -1179,7 +1284,7 @@ func (x *UpdateHostInfoRequest) String() string {
 func (*UpdateHostInfoRequest) ProtoMessage() {}
 
 func (x *UpdateHostInfoRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_iogrid_providers_v1_registration_proto_msgTypes[11]
+	mi := &file_iogrid_providers_v1_registration_proto_msgTypes[12]
 	if protoimpl.UnsafeEnabled && x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1192,7 +1297,7 @@ func (x *UpdateHostInfoRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdateHostInfoRequest.ProtoReflect.Descriptor instead.
 func (*UpdateHostInfoRequest) Descriptor() ([]byte, []int) {
-	return file_iogrid_providers_v1_registration_proto_rawDescGZIP(), []int{11}
+	return file_iogrid_providers_v1_registration_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *UpdateHostInfoRequest) GetProviderId() *v1.UUID {
@@ -1227,7 +1332,7 @@ type UpdateHostInfoResponse struct {
 func (x *UpdateHostInfoResponse) Reset() {
 	*x = UpdateHostInfoResponse{}
 	if protoimpl.UnsafeEnabled {
-		mi := &file_iogrid_providers_v1_registration_proto_msgTypes[12]
+		mi := &file_iogrid_providers_v1_registration_proto_msgTypes[13]
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		ms.StoreMessageInfo(mi)
 	}
@@ -1240,7 +1345,7 @@ func (x *UpdateHostInfoResponse) String() string {
 func (*UpdateHostInfoResponse) ProtoMessage() {}
 
 func (x *UpdateHostInfoResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_iogrid_providers_v1_registration_proto_msgTypes[12]
+	mi := &file_iogrid_providers_v1_registration_proto_msgTypes[13]
 	if protoimpl.UnsafeEnabled && x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1253,7 +1358,7 @@ func (x *UpdateHostInfoResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdateHostInfoResponse.ProtoReflect.Descriptor instead.
 func (*UpdateHostInfoResponse) Descriptor() ([]byte, []int) {
-	return file_iogrid_providers_v1_registration_proto_rawDescGZIP(), []int{12}
+	return file_iogrid_providers_v1_registration_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *UpdateHostInfoResponse) GetProvider() *Provider {
@@ -1275,7 +1380,7 @@ type UpdateCapabilityInventoryRequest struct {
 func (x *UpdateCapabilityInventoryRequest) Reset() {
 	*x = UpdateCapabilityInventoryRequest{}
 	if protoimpl.UnsafeEnabled {
-		mi := &file_iogrid_providers_v1_registration_proto_msgTypes[13]
+		mi := &file_iogrid_providers_v1_registration_proto_msgTypes[14]
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		ms.StoreMessageInfo(mi)
 	}
@@ -1288,7 +1393,7 @@ func (x *UpdateCapabilityInventoryRequest) String() string {
 func (*UpdateCapabilityInventoryRequest) ProtoMessage() {}
 
 func (x *UpdateCapabilityInventoryRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_iogrid_providers_v1_registration_proto_msgTypes[13]
+	mi := &file_iogrid_providers_v1_registration_proto_msgTypes[14]
 	if protoimpl.UnsafeEnabled && x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1301,7 +1406,7 @@ func (x *UpdateCapabilityInventoryRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdateCapabilityInventoryRequest.ProtoReflect.Descriptor instead.
 func (*UpdateCapabilityInventoryRequest) Descriptor() ([]byte, []int) {
-	return file_iogrid_providers_v1_registration_proto_rawDescGZIP(), []int{13}
+	return file_iogrid_providers_v1_registration_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *UpdateCapabilityInventoryRequest) GetProviderId() *v1.UUID {
@@ -1329,7 +1434,7 @@ type UpdateCapabilityInventoryResponse struct {
 func (x *UpdateCapabilityInventoryResponse) Reset() {
 	*x = UpdateCapabilityInventoryResponse{}
 	if protoimpl.UnsafeEnabled {
-		mi := &file_iogrid_providers_v1_registration_proto_msgTypes[14]
+		mi := &file_iogrid_providers_v1_registration_proto_msgTypes[15]
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		ms.StoreMessageInfo(mi)
 	}
@@ -1342,7 +1447,7 @@ func (x *UpdateCapabilityInventoryResponse) String() string {
 func (*UpdateCapabilityInventoryResponse) ProtoMessage() {}
 
 func (x *UpdateCapabilityInventoryResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_iogrid_providers_v1_registration_proto_msgTypes[14]
+	mi := &file_iogrid_providers_v1_registration_proto_msgTypes[15]
 	if protoimpl.UnsafeEnabled && x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1355,7 +1460,7 @@ func (x *UpdateCapabilityInventoryResponse) ProtoReflect() protoreflect.Message 
 
 // Deprecated: Use UpdateCapabilityInventoryResponse.ProtoReflect.Descriptor instead.
 func (*UpdateCapabilityInventoryResponse) Descriptor() ([]byte, []int) {
-	return file_iogrid_providers_v1_registration_proto_rawDescGZIP(), []int{14}
+	return file_iogrid_providers_v1_registration_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *UpdateCapabilityInventoryResponse) GetProvider() *Provider {
@@ -1376,7 +1481,7 @@ type GetProviderRequest struct {
 func (x *GetProviderRequest) Reset() {
 	*x = GetProviderRequest{}
 	if protoimpl.UnsafeEnabled {
-		mi := &file_iogrid_providers_v1_registration_proto_msgTypes[15]
+		mi := &file_iogrid_providers_v1_registration_proto_msgTypes[16]
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		ms.StoreMessageInfo(mi)
 	}
@@ -1389,7 +1494,7 @@ func (x *GetProviderRequest) String() string {
 func (*GetProviderRequest) ProtoMessage() {}
 
 func (x *GetProviderRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_iogrid_providers_v1_registration_proto_msgTypes[15]
+	mi := &file_iogrid_providers_v1_registration_proto_msgTypes[16]
 	if protoimpl.UnsafeEnabled && x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1402,7 +1507,7 @@ func (x *GetProviderRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetProviderRequest.ProtoReflect.Descriptor instead.
 func (*GetProviderRequest) Descriptor() ([]byte, []int) {
-	return file_iogrid_providers_v1_registration_proto_rawDescGZIP(), []int{15}
+	return file_iogrid_providers_v1_registration_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *GetProviderRequest) GetProviderId() *v1.UUID {
@@ -1423,7 +1528,7 @@ type GetProviderResponse struct {
 func (x *GetProviderResponse) Reset() {
 	*x = GetProviderResponse{}
 	if protoimpl.UnsafeEnabled {
-		mi := &file_iogrid_providers_v1_registration_proto_msgTypes[16]
+		mi := &file_iogrid_providers_v1_registration_proto_msgTypes[17]
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		ms.StoreMessageInfo(mi)
 	}
@@ -1436,7 +1541,7 @@ func (x *GetProviderResponse) String() string {
 func (*GetProviderResponse) ProtoMessage() {}
 
 func (x *GetProviderResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_iogrid_providers_v1_registration_proto_msgTypes[16]
+	mi := &file_iogrid_providers_v1_registration_proto_msgTypes[17]
 	if protoimpl.UnsafeEnabled && x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1449,7 +1554,7 @@ func (x *GetProviderResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetProviderResponse.ProtoReflect.Descriptor instead.
 func (*GetProviderResponse) Descriptor() ([]byte, []int) {
-	return file_iogrid_providers_v1_registration_proto_rawDescGZIP(), []int{16}
+	return file_iogrid_providers_v1_registration_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *GetProviderResponse) GetProvider() *Provider {
@@ -1473,7 +1578,7 @@ type ListProvidersRequest struct {
 func (x *ListProvidersRequest) Reset() {
 	*x = ListProvidersRequest{}
 	if protoimpl.UnsafeEnabled {
-		mi := &file_iogrid_providers_v1_registration_proto_msgTypes[17]
+		mi := &file_iogrid_providers_v1_registration_proto_msgTypes[18]
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		ms.StoreMessageInfo(mi)
 	}
@@ -1486,7 +1591,7 @@ func (x *ListProvidersRequest) String() string {
 func (*ListProvidersRequest) ProtoMessage() {}
 
 func (x *ListProvidersRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_iogrid_providers_v1_registration_proto_msgTypes[17]
+	mi := &file_iogrid_providers_v1_registration_proto_msgTypes[18]
 	if protoimpl.UnsafeEnabled && x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1499,7 +1604,7 @@ func (x *ListProvidersRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListProvidersRequest.ProtoReflect.Descriptor instead.
 func (*ListProvidersRequest) Descriptor() ([]byte, []int) {
-	return file_iogrid_providers_v1_registration_proto_rawDescGZIP(), []int{17}
+	return file_iogrid_providers_v1_registration_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *ListProvidersRequest) GetPage() *v1.PageRequest {
@@ -1535,7 +1640,7 @@ type ListProvidersResponse struct {
 func (x *ListProvidersResponse) Reset() {
 	*x = ListProvidersResponse{}
 	if protoimpl.UnsafeEnabled {
-		mi := &file_iogrid_providers_v1_registration_proto_msgTypes[18]
+		mi := &file_iogrid_providers_v1_registration_proto_msgTypes[19]
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		ms.StoreMessageInfo(mi)
 	}
@@ -1548,7 +1653,7 @@ func (x *ListProvidersResponse) String() string {
 func (*ListProvidersResponse) ProtoMessage() {}
 
 func (x *ListProvidersResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_iogrid_providers_v1_registration_proto_msgTypes[18]
+	mi := &file_iogrid_providers_v1_registration_proto_msgTypes[19]
 	if protoimpl.UnsafeEnabled && x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1561,7 +1666,7 @@ func (x *ListProvidersResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListProvidersResponse.ProtoReflect.Descriptor instead.
 func (*ListProvidersResponse) Descriptor() ([]byte, []int) {
-	return file_iogrid_providers_v1_registration_proto_rawDescGZIP(), []int{18}
+	return file_iogrid_providers_v1_registration_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *ListProvidersResponse) GetProviders() []*Provider {
@@ -1591,7 +1696,7 @@ type DeactivateProviderRequest struct {
 func (x *DeactivateProviderRequest) Reset() {
 	*x = DeactivateProviderRequest{}
 	if protoimpl.UnsafeEnabled {
-		mi := &file_iogrid_providers_v1_registration_proto_msgTypes[19]
+		mi := &file_iogrid_providers_v1_registration_proto_msgTypes[20]
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		ms.StoreMessageInfo(mi)
 	}
@@ -1604,7 +1709,7 @@ func (x *DeactivateProviderRequest) String() string {
 func (*DeactivateProviderRequest) ProtoMessage() {}
 
 func (x *DeactivateProviderRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_iogrid_providers_v1_registration_proto_msgTypes[19]
+	mi := &file_iogrid_providers_v1_registration_proto_msgTypes[20]
 	if protoimpl.UnsafeEnabled && x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1617,7 +1722,7 @@ func (x *DeactivateProviderRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeactivateProviderRequest.ProtoReflect.Descriptor instead.
 func (*DeactivateProviderRequest) Descriptor() ([]byte, []int) {
-	return file_iogrid_providers_v1_registration_proto_rawDescGZIP(), []int{19}
+	return file_iogrid_providers_v1_registration_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *DeactivateProviderRequest) GetProviderId() *v1.UUID {
@@ -1643,7 +1748,7 @@ type DeactivateProviderResponse struct {
 func (x *DeactivateProviderResponse) Reset() {
 	*x = DeactivateProviderResponse{}
 	if protoimpl.UnsafeEnabled {
-		mi := &file_iogrid_providers_v1_registration_proto_msgTypes[20]
+		mi := &file_iogrid_providers_v1_registration_proto_msgTypes[21]
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		ms.StoreMessageInfo(mi)
 	}
@@ -1656,7 +1761,7 @@ func (x *DeactivateProviderResponse) String() string {
 func (*DeactivateProviderResponse) ProtoMessage() {}
 
 func (x *DeactivateProviderResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_iogrid_providers_v1_registration_proto_msgTypes[20]
+	mi := &file_iogrid_providers_v1_registration_proto_msgTypes[21]
 	if protoimpl.UnsafeEnabled && x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1669,7 +1774,7 @@ func (x *DeactivateProviderResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeactivateProviderResponse.ProtoReflect.Descriptor instead.
 func (*DeactivateProviderResponse) Descriptor() ([]byte, []int) {
-	return file_iogrid_providers_v1_registration_proto_rawDescGZIP(), []int{20}
+	return file_iogrid_providers_v1_registration_proto_rawDescGZIP(), []int{21}
 }
 
 // SetPrimaryProviderRequest promotes a single owned provider to the
@@ -1692,7 +1797,7 @@ type SetPrimaryProviderRequest struct {
 func (x *SetPrimaryProviderRequest) Reset() {
 	*x = SetPrimaryProviderRequest{}
 	if protoimpl.UnsafeEnabled {
-		mi := &file_iogrid_providers_v1_registration_proto_msgTypes[21]
+		mi := &file_iogrid_providers_v1_registration_proto_msgTypes[22]
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		ms.StoreMessageInfo(mi)
 	}
@@ -1705,7 +1810,7 @@ func (x *SetPrimaryProviderRequest) String() string {
 func (*SetPrimaryProviderRequest) ProtoMessage() {}
 
 func (x *SetPrimaryProviderRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_iogrid_providers_v1_registration_proto_msgTypes[21]
+	mi := &file_iogrid_providers_v1_registration_proto_msgTypes[22]
 	if protoimpl.UnsafeEnabled && x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1718,7 +1823,7 @@ func (x *SetPrimaryProviderRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetPrimaryProviderRequest.ProtoReflect.Descriptor instead.
 func (*SetPrimaryProviderRequest) Descriptor() ([]byte, []int) {
-	return file_iogrid_providers_v1_registration_proto_rawDescGZIP(), []int{21}
+	return file_iogrid_providers_v1_registration_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *SetPrimaryProviderRequest) GetOwnerUserId() *v1.UUID {
@@ -1747,7 +1852,7 @@ type SetPrimaryProviderResponse struct {
 func (x *SetPrimaryProviderResponse) Reset() {
 	*x = SetPrimaryProviderResponse{}
 	if protoimpl.UnsafeEnabled {
-		mi := &file_iogrid_providers_v1_registration_proto_msgTypes[22]
+		mi := &file_iogrid_providers_v1_registration_proto_msgTypes[23]
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		ms.StoreMessageInfo(mi)
 	}
@@ -1760,7 +1865,7 @@ func (x *SetPrimaryProviderResponse) String() string {
 func (*SetPrimaryProviderResponse) ProtoMessage() {}
 
 func (x *SetPrimaryProviderResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_iogrid_providers_v1_registration_proto_msgTypes[22]
+	mi := &file_iogrid_providers_v1_registration_proto_msgTypes[23]
 	if protoimpl.UnsafeEnabled && x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1773,7 +1878,7 @@ func (x *SetPrimaryProviderResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetPrimaryProviderResponse.ProtoReflect.Descriptor instead.
 func (*SetPrimaryProviderResponse) Descriptor() ([]byte, []int) {
-	return file_iogrid_providers_v1_registration_proto_rawDescGZIP(), []int{22}
+	return file_iogrid_providers_v1_registration_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *SetPrimaryProviderResponse) GetProvider() *Provider {
@@ -1793,7 +1898,7 @@ var file_iogrid_providers_v1_registration_proto_rawDesc = []byte{
 	0x6f, 0x6f, 0x67, 0x6c, 0x65, 0x2f, 0x70, 0x72, 0x6f, 0x74, 0x6f, 0x62, 0x75, 0x66, 0x2f, 0x74,
 	0x69, 0x6d, 0x65, 0x73, 0x74, 0x61, 0x6d, 0x70, 0x2e, 0x70, 0x72, 0x6f, 0x74, 0x6f, 0x1a, 0x1c,
 	0x69, 0x6f, 0x67, 0x72, 0x69, 0x64, 0x2f, 0x63, 0x6f, 0x6d, 0x6d, 0x6f, 0x6e, 0x2f, 0x76, 0x31,
-	0x2f, 0x74, 0x79, 0x70, 0x65, 0x73, 0x2e, 0x70, 0x72, 0x6f, 0x74, 0x6f, 0x22, 0xb6, 0x03, 0x0a,
+	0x2f, 0x74, 0x79, 0x70, 0x65, 0x73, 0x2e, 0x70, 0x72, 0x6f, 0x74, 0x6f, 0x22, 0xe7, 0x03, 0x0a,
 	0x08, 0x48, 0x6f, 0x73, 0x74, 0x49, 0x6e, 0x66, 0x6f, 0x12, 0x39, 0x0a, 0x08, 0x70, 0x6c, 0x61,
 	0x74, 0x66, 0x6f, 0x72, 0x6d, 0x18, 0x01, 0x20, 0x01, 0x28, 0x0e, 0x32, 0x1d, 0x2e, 0x69, 0x6f,
 	0x67, 0x72, 0x69, 0x64, 0x2e, 0x70, 0x72, 0x6f, 0x76, 0x69, 0x64, 0x65, 0x72, 0x73, 0x2e, 0x76,
@@ -1821,38 +1926,53 @@ var file_iogrid_providers_v1_registration_proto_rawDesc = []byte{
 	0x6f, 0x63, 0x6b, 0x65, 0x72, 0x41, 0x76, 0x61, 0x69, 0x6c, 0x61, 0x62, 0x6c, 0x65, 0x12, 0x25,
 	0x0a, 0x0e, 0x74, 0x61, 0x72, 0x74, 0x5f, 0x61, 0x76, 0x61, 0x69, 0x6c, 0x61, 0x62, 0x6c, 0x65,
 	0x18, 0x0a, 0x20, 0x01, 0x28, 0x08, 0x52, 0x0d, 0x74, 0x61, 0x72, 0x74, 0x41, 0x76, 0x61, 0x69,
-	0x6c, 0x61, 0x62, 0x6c, 0x65, 0x22, 0xd9, 0x01, 0x0a, 0x0b, 0x4e, 0x65, 0x74, 0x77, 0x6f, 0x72,
-	0x6b, 0x49, 0x6e, 0x66, 0x6f, 0x12, 0x1b, 0x0a, 0x09, 0x70, 0x75, 0x62, 0x6c, 0x69, 0x63, 0x5f,
-	0x69, 0x70, 0x18, 0x01, 0x20, 0x01, 0x28, 0x09, 0x52, 0x08, 0x70, 0x75, 0x62, 0x6c, 0x69, 0x63,
-	0x49, 0x70, 0x12, 0x10, 0x0a, 0x03, 0x61, 0x73, 0x6e, 0x18, 0x02, 0x20, 0x01, 0x28, 0x0d, 0x52,
-	0x03, 0x61, 0x73, 0x6e, 0x12, 0x10, 0x0a, 0x03, 0x69, 0x73, 0x70, 0x18, 0x03, 0x20, 0x01, 0x28,
-	0x09, 0x52, 0x03, 0x69, 0x73, 0x70, 0x12, 0x27, 0x0a, 0x0f, 0x74, 0x68, 0x72, 0x6f, 0x75, 0x67,
-	0x68, 0x70, 0x75, 0x74, 0x5f, 0x6d, 0x62, 0x70, 0x73, 0x18, 0x04, 0x20, 0x01, 0x28, 0x0d, 0x52,
-	0x0e, 0x74, 0x68, 0x72, 0x6f, 0x75, 0x67, 0x68, 0x70, 0x75, 0x74, 0x4d, 0x62, 0x70, 0x73, 0x12,
-	0x1d, 0x0a, 0x0a, 0x6c, 0x61, 0x74, 0x65, 0x6e, 0x63, 0x79, 0x5f, 0x6d, 0x73, 0x18, 0x05, 0x20,
-	0x01, 0x28, 0x0d, 0x52, 0x09, 0x6c, 0x61, 0x74, 0x65, 0x6e, 0x63, 0x79, 0x4d, 0x73, 0x12, 0x41,
-	0x0a, 0x0f, 0x69, 0x6e, 0x66, 0x65, 0x72, 0x72, 0x65, 0x64, 0x5f, 0x72, 0x65, 0x67, 0x69, 0x6f,
-	0x6e, 0x18, 0x06, 0x20, 0x01, 0x28, 0x0b, 0x32, 0x18, 0x2e, 0x69, 0x6f, 0x67, 0x72, 0x69, 0x64,
-	0x2e, 0x63, 0x6f, 0x6d, 0x6d, 0x6f, 0x6e, 0x2e, 0x76, 0x31, 0x2e, 0x52, 0x65, 0x67, 0x69, 0x6f,
-	0x6e, 0x52, 0x0e, 0x69, 0x6e, 0x66, 0x65, 0x72, 0x72, 0x65, 0x64, 0x52, 0x65, 0x67, 0x69, 0x6f,
-	0x6e, 0x22, 0x9e, 0x02, 0x0a, 0x13, 0x43, 0x61, 0x70, 0x61, 0x62, 0x69, 0x6c, 0x69, 0x74, 0x79,
-	0x49, 0x6e, 0x76, 0x65, 0x6e, 0x74, 0x6f, 0x72, 0x79, 0x12, 0x58, 0x0a, 0x18, 0x73, 0x75, 0x70,
-	0x70, 0x6f, 0x72, 0x74, 0x65, 0x64, 0x5f, 0x77, 0x6f, 0x72, 0x6b, 0x6c, 0x6f, 0x61, 0x64, 0x5f,
-	0x74, 0x79, 0x70, 0x65, 0x73, 0x18, 0x01, 0x20, 0x03, 0x28, 0x0e, 0x32, 0x1e, 0x2e, 0x69, 0x6f,
-	0x67, 0x72, 0x69, 0x64, 0x2e, 0x63, 0x6f, 0x6d, 0x6d, 0x6f, 0x6e, 0x2e, 0x76, 0x31, 0x2e, 0x57,
-	0x6f, 0x72, 0x6b, 0x6c, 0x6f, 0x61, 0x64, 0x54, 0x79, 0x70, 0x65, 0x52, 0x16, 0x73, 0x75, 0x70,
-	0x70, 0x6f, 0x72, 0x74, 0x65, 0x64, 0x57, 0x6f, 0x72, 0x6b, 0x6c, 0x6f, 0x61, 0x64, 0x54, 0x79,
-	0x70, 0x65, 0x73, 0x12, 0x1f, 0x0a, 0x0b, 0x67, 0x70, 0x75, 0x5f, 0x65, 0x6e, 0x61, 0x62, 0x6c,
-	0x65, 0x64, 0x18, 0x02, 0x20, 0x01, 0x28, 0x08, 0x52, 0x0a, 0x67, 0x70, 0x75, 0x45, 0x6e, 0x61,
-	0x62, 0x6c, 0x65, 0x64, 0x12, 0x2a, 0x0a, 0x11, 0x69, 0x6f, 0x73, 0x5f, 0x62, 0x75, 0x69, 0x6c,
-	0x64, 0x5f, 0x65, 0x6e, 0x61, 0x62, 0x6c, 0x65, 0x64, 0x18, 0x03, 0x20, 0x01, 0x28, 0x08, 0x52,
-	0x0f, 0x69, 0x6f, 0x73, 0x42, 0x75, 0x69, 0x6c, 0x64, 0x45, 0x6e, 0x61, 0x62, 0x6c, 0x65, 0x64,
-	0x12, 0x2c, 0x0a, 0x12, 0x68, 0x6f, 0x73, 0x74, 0x5f, 0x6d, 0x61, 0x63, 0x6f, 0x73, 0x5f, 0x76,
-	0x65, 0x72, 0x73, 0x69, 0x6f, 0x6e, 0x18, 0x04, 0x20, 0x01, 0x28, 0x0d, 0x52, 0x10, 0x68, 0x6f,
-	0x73, 0x74, 0x4d, 0x61, 0x63, 0x6f, 0x73, 0x56, 0x65, 0x72, 0x73, 0x69, 0x6f, 0x6e, 0x12, 0x32,
-	0x0a, 0x15, 0x61, 0x6e, 0x64, 0x72, 0x6f, 0x69, 0x64, 0x5f, 0x62, 0x75, 0x69, 0x6c, 0x64, 0x5f,
-	0x65, 0x6e, 0x61, 0x62, 0x6c, 0x65, 0x64, 0x18, 0x05, 0x20, 0x01, 0x28, 0x08, 0x52, 0x13, 0x61,
-	0x6e, 0x64, 0x72, 0x6f, 0x69, 0x64, 0x42, 0x75, 0x69, 0x6c, 0x64, 0x45, 0x6e, 0x61, 0x62, 0x6c,
+	0x6c, 0x61, 0x62, 0x6c, 0x65, 0x12, 0x2f, 0x0a, 0x05, 0x63, 0x61, 0x72, 0x64, 0x73, 0x18, 0x0b,
+	0x20, 0x03, 0x28, 0x0b, 0x32, 0x19, 0x2e, 0x69, 0x6f, 0x67, 0x72, 0x69, 0x64, 0x2e, 0x70, 0x72,
+	0x6f, 0x76, 0x69, 0x64, 0x65, 0x72, 0x73, 0x2e, 0x76, 0x31, 0x2e, 0x43, 0x61, 0x72, 0x64, 0x52,
+	0x05, 0x63, 0x61, 0x72, 0x64, 0x73, 0x22, 0x69, 0x0a, 0x04, 0x43, 0x61, 0x72, 0x64, 0x12, 0x12,
+	0x0a, 0x04, 0x6e, 0x61, 0x6d, 0x65, 0x18, 0x01, 0x20, 0x01, 0x28, 0x09, 0x52, 0x04, 0x6e, 0x61,
+	0x6d, 0x65, 0x12, 0x1d, 0x0a, 0x0a, 0x6d, 0x65, 0x6d, 0x6f, 0x72, 0x79, 0x5f, 0x6d, 0x69, 0x62,
+	0x18, 0x02, 0x20, 0x01, 0x28, 0x04, 0x52, 0x09, 0x6d, 0x65, 0x6d, 0x6f, 0x72, 0x79, 0x4d, 0x69,
+	0x62, 0x12, 0x16, 0x0a, 0x06, 0x64, 0x72, 0x69, 0x76, 0x65, 0x72, 0x18, 0x03, 0x20, 0x01, 0x28,
+	0x09, 0x52, 0x06, 0x64, 0x72, 0x69, 0x76, 0x65, 0x72, 0x12, 0x16, 0x0a, 0x06, 0x63, 0x61, 0x6e,
+	0x6e, 0x6f, 0x74, 0x18, 0x04, 0x20, 0x01, 0x28, 0x09, 0x52, 0x06, 0x63, 0x61, 0x6e, 0x6e, 0x6f,
+	0x74, 0x22, 0xd9, 0x01, 0x0a, 0x0b, 0x4e, 0x65, 0x74, 0x77, 0x6f, 0x72, 0x6b, 0x49, 0x6e, 0x66,
+	0x6f, 0x12, 0x1b, 0x0a, 0x09, 0x70, 0x75, 0x62, 0x6c, 0x69, 0x63, 0x5f, 0x69, 0x70, 0x18, 0x01,
+	0x20, 0x01, 0x28, 0x09, 0x52, 0x08, 0x70, 0x75, 0x62, 0x6c, 0x69, 0x63, 0x49, 0x70, 0x12, 0x10,
+	0x0a, 0x03, 0x61, 0x73, 0x6e, 0x18, 0x02, 0x20, 0x01, 0x28, 0x0d, 0x52, 0x03, 0x61, 0x73, 0x6e,
+	0x12, 0x10, 0x0a, 0x03, 0x69, 0x73, 0x70, 0x18, 0x03, 0x20, 0x01, 0x28, 0x09, 0x52, 0x03, 0x69,
+	0x73, 0x70, 0x12, 0x27, 0x0a, 0x0f, 0x74, 0x68, 0x72, 0x6f, 0x75, 0x67, 0x68, 0x70, 0x75, 0x74,
+	0x5f, 0x6d, 0x62, 0x70, 0x73, 0x18, 0x04, 0x20, 0x01, 0x28, 0x0d, 0x52, 0x0e, 0x74, 0x68, 0x72,
+	0x6f, 0x75, 0x67, 0x68, 0x70, 0x75, 0x74, 0x4d, 0x62, 0x70, 0x73, 0x12, 0x1d, 0x0a, 0x0a, 0x6c,
+	0x61, 0x74, 0x65, 0x6e, 0x63, 0x79, 0x5f, 0x6d, 0x73, 0x18, 0x05, 0x20, 0x01, 0x28, 0x0d, 0x52,
+	0x09, 0x6c, 0x61, 0x74, 0x65, 0x6e, 0x63, 0x79, 0x4d, 0x73, 0x12, 0x41, 0x0a, 0x0f, 0x69, 0x6e,
+	0x66, 0x65, 0x72, 0x72, 0x65, 0x64, 0x5f, 0x72, 0x65, 0x67, 0x69, 0x6f, 0x6e, 0x18, 0x06, 0x20,
+	0x01, 0x28, 0x0b, 0x32, 0x18, 0x2e, 0x69, 0x6f, 0x67, 0x72, 0x69, 0x64, 0x2e, 0x63, 0x6f, 0x6d,
+	0x6d, 0x6f, 0x6e, 0x2e, 0x76, 0x31, 0x2e, 0x52, 0x65, 0x67, 0x69, 0x6f, 0x6e, 0x52, 0x0e, 0x69,
+	0x6e, 0x66, 0x65, 0x72, 0x72, 0x65, 0x64, 0x52, 0x65, 0x67, 0x69, 0x6f, 0x6e, 0x22, 0xf2, 0x02,
+	0x0a, 0x13, 0x43, 0x61, 0x70, 0x61, 0x62, 0x69, 0x6c, 0x69, 0x74, 0x79, 0x49, 0x6e, 0x76, 0x65,
+	0x6e, 0x74, 0x6f, 0x72, 0x79, 0x12, 0x58, 0x0a, 0x18, 0x73, 0x75, 0x70, 0x70, 0x6f, 0x72, 0x74,
+	0x65, 0x64, 0x5f, 0x77, 0x6f, 0x72, 0x6b, 0x6c, 0x6f, 0x61, 0x64, 0x5f, 0x74, 0x79, 0x70, 0x65,
+	0x73, 0x18, 0x01, 0x20, 0x03, 0x28, 0x0e, 0x32, 0x1e, 0x2e, 0x69, 0x6f, 0x67, 0x72, 0x69, 0x64,
+	0x2e, 0x63, 0x6f, 0x6d, 0x6d, 0x6f, 0x6e, 0x2e, 0x76, 0x31, 0x2e, 0x57, 0x6f, 0x72, 0x6b, 0x6c,
+	0x6f, 0x61, 0x64, 0x54, 0x79, 0x70, 0x65, 0x52, 0x16, 0x73, 0x75, 0x70, 0x70, 0x6f, 0x72, 0x74,
+	0x65, 0x64, 0x57, 0x6f, 0x72, 0x6b, 0x6c, 0x6f, 0x61, 0x64, 0x54, 0x79, 0x70, 0x65, 0x73, 0x12,
+	0x1f, 0x0a, 0x0b, 0x67, 0x70, 0x75, 0x5f, 0x65, 0x6e, 0x61, 0x62, 0x6c, 0x65, 0x64, 0x18, 0x02,
+	0x20, 0x01, 0x28, 0x08, 0x52, 0x0a, 0x67, 0x70, 0x75, 0x45, 0x6e, 0x61, 0x62, 0x6c, 0x65, 0x64,
+	0x12, 0x2a, 0x0a, 0x11, 0x69, 0x6f, 0x73, 0x5f, 0x62, 0x75, 0x69, 0x6c, 0x64, 0x5f, 0x65, 0x6e,
+	0x61, 0x62, 0x6c, 0x65, 0x64, 0x18, 0x03, 0x20, 0x01, 0x28, 0x08, 0x52, 0x0f, 0x69, 0x6f, 0x73,
+	0x42, 0x75, 0x69, 0x6c, 0x64, 0x45, 0x6e, 0x61, 0x62, 0x6c, 0x65, 0x64, 0x12, 0x2c, 0x0a, 0x12,
+	0x68, 0x6f, 0x73, 0x74, 0x5f, 0x6d, 0x61, 0x63, 0x6f, 0x73, 0x5f, 0x76, 0x65, 0x72, 0x73, 0x69,
+	0x6f, 0x6e, 0x18, 0x04, 0x20, 0x01, 0x28, 0x0d, 0x52, 0x10, 0x68, 0x6f, 0x73, 0x74, 0x4d, 0x61,
+	0x63, 0x6f, 0x73, 0x56, 0x65, 0x72, 0x73, 0x69, 0x6f, 0x6e, 0x12, 0x32, 0x0a, 0x15, 0x61, 0x6e,
+	0x64, 0x72, 0x6f, 0x69, 0x64, 0x5f, 0x62, 0x75, 0x69, 0x6c, 0x64, 0x5f, 0x65, 0x6e, 0x61, 0x62,
+	0x6c, 0x65, 0x64, 0x18, 0x05, 0x20, 0x01, 0x28, 0x08, 0x52, 0x13, 0x61, 0x6e, 0x64, 0x72, 0x6f,
+	0x69, 0x64, 0x42, 0x75, 0x69, 0x6c, 0x64, 0x45, 0x6e, 0x61, 0x62, 0x6c, 0x65, 0x64, 0x12, 0x27,
+	0x0a, 0x0f, 0x70, 0x72, 0x6f, 0x67, 0x72, 0x61, 0x6d, 0x5f, 0x65, 0x6e, 0x61, 0x62, 0x6c, 0x65,
+	0x64, 0x18, 0x06, 0x20, 0x01, 0x28, 0x08, 0x52, 0x0e, 0x70, 0x72, 0x6f, 0x67, 0x72, 0x61, 0x6d,
+	0x45, 0x6e, 0x61, 0x62, 0x6c, 0x65, 0x64, 0x12, 0x29, 0x0a, 0x10, 0x69, 0x6e, 0x74, 0x65, 0x72,
+	0x6e, 0x65, 0x74, 0x5f, 0x65, 0x6e, 0x61, 0x62, 0x6c, 0x65, 0x64, 0x18, 0x07, 0x20, 0x01, 0x28,
+	0x08, 0x52, 0x0f, 0x69, 0x6e, 0x74, 0x65, 0x72, 0x6e, 0x65, 0x74, 0x45, 0x6e, 0x61, 0x62, 0x6c,
 	0x65, 0x64, 0x22, 0xb8, 0x05, 0x0a, 0x08, 0x50, 0x72, 0x6f, 0x76, 0x69, 0x64, 0x65, 0x72, 0x12,
 	0x26, 0x0a, 0x02, 0x69, 0x64, 0x18, 0x01, 0x20, 0x01, 0x28, 0x0b, 0x32, 0x16, 0x2e, 0x69, 0x6f,
 	0x67, 0x72, 0x69, 0x64, 0x2e, 0x63, 0x6f, 0x6d, 0x6d, 0x6f, 0x6e, 0x2e, 0x76, 0x31, 0x2e, 0x55,
@@ -2183,107 +2303,109 @@ func file_iogrid_providers_v1_registration_proto_rawDescGZIP() []byte {
 }
 
 var file_iogrid_providers_v1_registration_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
-var file_iogrid_providers_v1_registration_proto_msgTypes = make([]protoimpl.MessageInfo, 23)
+var file_iogrid_providers_v1_registration_proto_msgTypes = make([]protoimpl.MessageInfo, 24)
 var file_iogrid_providers_v1_registration_proto_goTypes = []any{
 	(Platform)(0),                             // 0: iogrid.providers.v1.Platform
 	(Architecture)(0),                         // 1: iogrid.providers.v1.Architecture
 	(ProviderStatus)(0),                       // 2: iogrid.providers.v1.ProviderStatus
 	(*HostInfo)(nil),                          // 3: iogrid.providers.v1.HostInfo
-	(*NetworkInfo)(nil),                       // 4: iogrid.providers.v1.NetworkInfo
-	(*CapabilityInventory)(nil),               // 5: iogrid.providers.v1.CapabilityInventory
-	(*Provider)(nil),                          // 6: iogrid.providers.v1.Provider
-	(*BuildCheck)(nil),                        // 7: iogrid.providers.v1.BuildCheck
-	(*IssuePairingTokenRequest)(nil),          // 8: iogrid.providers.v1.IssuePairingTokenRequest
-	(*IssuePairingTokenResponse)(nil),         // 9: iogrid.providers.v1.IssuePairingTokenResponse
-	(*GetPairingRequest)(nil),                 // 10: iogrid.providers.v1.GetPairingRequest
-	(*GetPairingResponse)(nil),                // 11: iogrid.providers.v1.GetPairingResponse
-	(*PairDaemonRequest)(nil),                 // 12: iogrid.providers.v1.PairDaemonRequest
-	(*PairDaemonResponse)(nil),                // 13: iogrid.providers.v1.PairDaemonResponse
-	(*UpdateHostInfoRequest)(nil),             // 14: iogrid.providers.v1.UpdateHostInfoRequest
-	(*UpdateHostInfoResponse)(nil),            // 15: iogrid.providers.v1.UpdateHostInfoResponse
-	(*UpdateCapabilityInventoryRequest)(nil),  // 16: iogrid.providers.v1.UpdateCapabilityInventoryRequest
-	(*UpdateCapabilityInventoryResponse)(nil), // 17: iogrid.providers.v1.UpdateCapabilityInventoryResponse
-	(*GetProviderRequest)(nil),                // 18: iogrid.providers.v1.GetProviderRequest
-	(*GetProviderResponse)(nil),               // 19: iogrid.providers.v1.GetProviderResponse
-	(*ListProvidersRequest)(nil),              // 20: iogrid.providers.v1.ListProvidersRequest
-	(*ListProvidersResponse)(nil),             // 21: iogrid.providers.v1.ListProvidersResponse
-	(*DeactivateProviderRequest)(nil),         // 22: iogrid.providers.v1.DeactivateProviderRequest
-	(*DeactivateProviderResponse)(nil),        // 23: iogrid.providers.v1.DeactivateProviderResponse
-	(*SetPrimaryProviderRequest)(nil),         // 24: iogrid.providers.v1.SetPrimaryProviderRequest
-	(*SetPrimaryProviderResponse)(nil),        // 25: iogrid.providers.v1.SetPrimaryProviderResponse
-	(*v1.Region)(nil),                         // 26: iogrid.common.v1.Region
-	(v1.WorkloadType)(0),                      // 27: iogrid.common.v1.WorkloadType
-	(*v1.UUID)(nil),                           // 28: iogrid.common.v1.UUID
-	(*timestamppb.Timestamp)(nil),             // 29: google.protobuf.Timestamp
-	(*v1.PageRequest)(nil),                    // 30: iogrid.common.v1.PageRequest
-	(*v1.PageResponse)(nil),                   // 31: iogrid.common.v1.PageResponse
+	(*Card)(nil),                              // 4: iogrid.providers.v1.Card
+	(*NetworkInfo)(nil),                       // 5: iogrid.providers.v1.NetworkInfo
+	(*CapabilityInventory)(nil),               // 6: iogrid.providers.v1.CapabilityInventory
+	(*Provider)(nil),                          // 7: iogrid.providers.v1.Provider
+	(*BuildCheck)(nil),                        // 8: iogrid.providers.v1.BuildCheck
+	(*IssuePairingTokenRequest)(nil),          // 9: iogrid.providers.v1.IssuePairingTokenRequest
+	(*IssuePairingTokenResponse)(nil),         // 10: iogrid.providers.v1.IssuePairingTokenResponse
+	(*GetPairingRequest)(nil),                 // 11: iogrid.providers.v1.GetPairingRequest
+	(*GetPairingResponse)(nil),                // 12: iogrid.providers.v1.GetPairingResponse
+	(*PairDaemonRequest)(nil),                 // 13: iogrid.providers.v1.PairDaemonRequest
+	(*PairDaemonResponse)(nil),                // 14: iogrid.providers.v1.PairDaemonResponse
+	(*UpdateHostInfoRequest)(nil),             // 15: iogrid.providers.v1.UpdateHostInfoRequest
+	(*UpdateHostInfoResponse)(nil),            // 16: iogrid.providers.v1.UpdateHostInfoResponse
+	(*UpdateCapabilityInventoryRequest)(nil),  // 17: iogrid.providers.v1.UpdateCapabilityInventoryRequest
+	(*UpdateCapabilityInventoryResponse)(nil), // 18: iogrid.providers.v1.UpdateCapabilityInventoryResponse
+	(*GetProviderRequest)(nil),                // 19: iogrid.providers.v1.GetProviderRequest
+	(*GetProviderResponse)(nil),               // 20: iogrid.providers.v1.GetProviderResponse
+	(*ListProvidersRequest)(nil),              // 21: iogrid.providers.v1.ListProvidersRequest
+	(*ListProvidersResponse)(nil),             // 22: iogrid.providers.v1.ListProvidersResponse
+	(*DeactivateProviderRequest)(nil),         // 23: iogrid.providers.v1.DeactivateProviderRequest
+	(*DeactivateProviderResponse)(nil),        // 24: iogrid.providers.v1.DeactivateProviderResponse
+	(*SetPrimaryProviderRequest)(nil),         // 25: iogrid.providers.v1.SetPrimaryProviderRequest
+	(*SetPrimaryProviderResponse)(nil),        // 26: iogrid.providers.v1.SetPrimaryProviderResponse
+	(*v1.Region)(nil),                         // 27: iogrid.common.v1.Region
+	(v1.WorkloadType)(0),                      // 28: iogrid.common.v1.WorkloadType
+	(*v1.UUID)(nil),                           // 29: iogrid.common.v1.UUID
+	(*timestamppb.Timestamp)(nil),             // 30: google.protobuf.Timestamp
+	(*v1.PageRequest)(nil),                    // 31: iogrid.common.v1.PageRequest
+	(*v1.PageResponse)(nil),                   // 32: iogrid.common.v1.PageResponse
 }
 var file_iogrid_providers_v1_registration_proto_depIdxs = []int32{
 	0,  // 0: iogrid.providers.v1.HostInfo.platform:type_name -> iogrid.providers.v1.Platform
 	1,  // 1: iogrid.providers.v1.HostInfo.architecture:type_name -> iogrid.providers.v1.Architecture
-	26, // 2: iogrid.providers.v1.NetworkInfo.inferred_region:type_name -> iogrid.common.v1.Region
-	27, // 3: iogrid.providers.v1.CapabilityInventory.supported_workload_types:type_name -> iogrid.common.v1.WorkloadType
-	28, // 4: iogrid.providers.v1.Provider.id:type_name -> iogrid.common.v1.UUID
-	28, // 5: iogrid.providers.v1.Provider.owner_user_id:type_name -> iogrid.common.v1.UUID
-	2,  // 6: iogrid.providers.v1.Provider.status:type_name -> iogrid.providers.v1.ProviderStatus
-	3,  // 7: iogrid.providers.v1.Provider.host_info:type_name -> iogrid.providers.v1.HostInfo
-	4,  // 8: iogrid.providers.v1.Provider.network_info:type_name -> iogrid.providers.v1.NetworkInfo
-	5,  // 9: iogrid.providers.v1.Provider.capabilities:type_name -> iogrid.providers.v1.CapabilityInventory
-	29, // 10: iogrid.providers.v1.Provider.registered_at:type_name -> google.protobuf.Timestamp
-	29, // 11: iogrid.providers.v1.Provider.last_seen_at:type_name -> google.protobuf.Timestamp
-	7,  // 12: iogrid.providers.v1.Provider.build_check:type_name -> iogrid.providers.v1.BuildCheck
-	29, // 13: iogrid.providers.v1.Provider.removed_at:type_name -> google.protobuf.Timestamp
-	29, // 14: iogrid.providers.v1.BuildCheck.asked_at:type_name -> google.protobuf.Timestamp
-	29, // 15: iogrid.providers.v1.BuildCheck.answered_at:type_name -> google.protobuf.Timestamp
-	28, // 16: iogrid.providers.v1.IssuePairingTokenRequest.owner_user_id:type_name -> iogrid.common.v1.UUID
-	29, // 17: iogrid.providers.v1.IssuePairingTokenResponse.expires_at:type_name -> google.protobuf.Timestamp
-	28, // 18: iogrid.providers.v1.GetPairingRequest.owner_user_id:type_name -> iogrid.common.v1.UUID
-	29, // 19: iogrid.providers.v1.GetPairingResponse.expires_at:type_name -> google.protobuf.Timestamp
-	6,  // 20: iogrid.providers.v1.GetPairingResponse.provider:type_name -> iogrid.providers.v1.Provider
-	3,  // 21: iogrid.providers.v1.PairDaemonRequest.host_info:type_name -> iogrid.providers.v1.HostInfo
-	4,  // 22: iogrid.providers.v1.PairDaemonRequest.network_info:type_name -> iogrid.providers.v1.NetworkInfo
-	6,  // 23: iogrid.providers.v1.PairDaemonResponse.provider:type_name -> iogrid.providers.v1.Provider
-	28, // 24: iogrid.providers.v1.UpdateHostInfoRequest.provider_id:type_name -> iogrid.common.v1.UUID
-	3,  // 25: iogrid.providers.v1.UpdateHostInfoRequest.host_info:type_name -> iogrid.providers.v1.HostInfo
-	4,  // 26: iogrid.providers.v1.UpdateHostInfoRequest.network_info:type_name -> iogrid.providers.v1.NetworkInfo
-	6,  // 27: iogrid.providers.v1.UpdateHostInfoResponse.provider:type_name -> iogrid.providers.v1.Provider
-	28, // 28: iogrid.providers.v1.UpdateCapabilityInventoryRequest.provider_id:type_name -> iogrid.common.v1.UUID
-	5,  // 29: iogrid.providers.v1.UpdateCapabilityInventoryRequest.capabilities:type_name -> iogrid.providers.v1.CapabilityInventory
-	6,  // 30: iogrid.providers.v1.UpdateCapabilityInventoryResponse.provider:type_name -> iogrid.providers.v1.Provider
-	28, // 31: iogrid.providers.v1.GetProviderRequest.provider_id:type_name -> iogrid.common.v1.UUID
-	6,  // 32: iogrid.providers.v1.GetProviderResponse.provider:type_name -> iogrid.providers.v1.Provider
-	30, // 33: iogrid.providers.v1.ListProvidersRequest.page:type_name -> iogrid.common.v1.PageRequest
-	28, // 34: iogrid.providers.v1.ListProvidersRequest.owner_user_id:type_name -> iogrid.common.v1.UUID
-	2,  // 35: iogrid.providers.v1.ListProvidersRequest.status_filter:type_name -> iogrid.providers.v1.ProviderStatus
-	6,  // 36: iogrid.providers.v1.ListProvidersResponse.providers:type_name -> iogrid.providers.v1.Provider
-	31, // 37: iogrid.providers.v1.ListProvidersResponse.page:type_name -> iogrid.common.v1.PageResponse
-	28, // 38: iogrid.providers.v1.DeactivateProviderRequest.provider_id:type_name -> iogrid.common.v1.UUID
-	28, // 39: iogrid.providers.v1.SetPrimaryProviderRequest.owner_user_id:type_name -> iogrid.common.v1.UUID
-	28, // 40: iogrid.providers.v1.SetPrimaryProviderRequest.provider_id:type_name -> iogrid.common.v1.UUID
-	6,  // 41: iogrid.providers.v1.SetPrimaryProviderResponse.provider:type_name -> iogrid.providers.v1.Provider
-	8,  // 42: iogrid.providers.v1.ProviderRegistrationService.IssuePairingToken:input_type -> iogrid.providers.v1.IssuePairingTokenRequest
-	10, // 43: iogrid.providers.v1.ProviderRegistrationService.GetPairing:input_type -> iogrid.providers.v1.GetPairingRequest
-	12, // 44: iogrid.providers.v1.ProviderRegistrationService.PairDaemon:input_type -> iogrid.providers.v1.PairDaemonRequest
-	14, // 45: iogrid.providers.v1.ProviderRegistrationService.UpdateHostInfo:input_type -> iogrid.providers.v1.UpdateHostInfoRequest
-	16, // 46: iogrid.providers.v1.ProviderRegistrationService.UpdateCapabilityInventory:input_type -> iogrid.providers.v1.UpdateCapabilityInventoryRequest
-	18, // 47: iogrid.providers.v1.ProviderRegistrationService.GetProvider:input_type -> iogrid.providers.v1.GetProviderRequest
-	20, // 48: iogrid.providers.v1.ProviderRegistrationService.ListProviders:input_type -> iogrid.providers.v1.ListProvidersRequest
-	22, // 49: iogrid.providers.v1.ProviderRegistrationService.DeactivateProvider:input_type -> iogrid.providers.v1.DeactivateProviderRequest
-	24, // 50: iogrid.providers.v1.ProviderRegistrationService.SetPrimaryProvider:input_type -> iogrid.providers.v1.SetPrimaryProviderRequest
-	9,  // 51: iogrid.providers.v1.ProviderRegistrationService.IssuePairingToken:output_type -> iogrid.providers.v1.IssuePairingTokenResponse
-	11, // 52: iogrid.providers.v1.ProviderRegistrationService.GetPairing:output_type -> iogrid.providers.v1.GetPairingResponse
-	13, // 53: iogrid.providers.v1.ProviderRegistrationService.PairDaemon:output_type -> iogrid.providers.v1.PairDaemonResponse
-	15, // 54: iogrid.providers.v1.ProviderRegistrationService.UpdateHostInfo:output_type -> iogrid.providers.v1.UpdateHostInfoResponse
-	17, // 55: iogrid.providers.v1.ProviderRegistrationService.UpdateCapabilityInventory:output_type -> iogrid.providers.v1.UpdateCapabilityInventoryResponse
-	19, // 56: iogrid.providers.v1.ProviderRegistrationService.GetProvider:output_type -> iogrid.providers.v1.GetProviderResponse
-	21, // 57: iogrid.providers.v1.ProviderRegistrationService.ListProviders:output_type -> iogrid.providers.v1.ListProvidersResponse
-	23, // 58: iogrid.providers.v1.ProviderRegistrationService.DeactivateProvider:output_type -> iogrid.providers.v1.DeactivateProviderResponse
-	25, // 59: iogrid.providers.v1.ProviderRegistrationService.SetPrimaryProvider:output_type -> iogrid.providers.v1.SetPrimaryProviderResponse
-	51, // [51:60] is the sub-list for method output_type
-	42, // [42:51] is the sub-list for method input_type
-	42, // [42:42] is the sub-list for extension type_name
-	42, // [42:42] is the sub-list for extension extendee
-	0,  // [0:42] is the sub-list for field type_name
+	4,  // 2: iogrid.providers.v1.HostInfo.cards:type_name -> iogrid.providers.v1.Card
+	27, // 3: iogrid.providers.v1.NetworkInfo.inferred_region:type_name -> iogrid.common.v1.Region
+	28, // 4: iogrid.providers.v1.CapabilityInventory.supported_workload_types:type_name -> iogrid.common.v1.WorkloadType
+	29, // 5: iogrid.providers.v1.Provider.id:type_name -> iogrid.common.v1.UUID
+	29, // 6: iogrid.providers.v1.Provider.owner_user_id:type_name -> iogrid.common.v1.UUID
+	2,  // 7: iogrid.providers.v1.Provider.status:type_name -> iogrid.providers.v1.ProviderStatus
+	3,  // 8: iogrid.providers.v1.Provider.host_info:type_name -> iogrid.providers.v1.HostInfo
+	5,  // 9: iogrid.providers.v1.Provider.network_info:type_name -> iogrid.providers.v1.NetworkInfo
+	6,  // 10: iogrid.providers.v1.Provider.capabilities:type_name -> iogrid.providers.v1.CapabilityInventory
+	30, // 11: iogrid.providers.v1.Provider.registered_at:type_name -> google.protobuf.Timestamp
+	30, // 12: iogrid.providers.v1.Provider.last_seen_at:type_name -> google.protobuf.Timestamp
+	8,  // 13: iogrid.providers.v1.Provider.build_check:type_name -> iogrid.providers.v1.BuildCheck
+	30, // 14: iogrid.providers.v1.Provider.removed_at:type_name -> google.protobuf.Timestamp
+	30, // 15: iogrid.providers.v1.BuildCheck.asked_at:type_name -> google.protobuf.Timestamp
+	30, // 16: iogrid.providers.v1.BuildCheck.answered_at:type_name -> google.protobuf.Timestamp
+	29, // 17: iogrid.providers.v1.IssuePairingTokenRequest.owner_user_id:type_name -> iogrid.common.v1.UUID
+	30, // 18: iogrid.providers.v1.IssuePairingTokenResponse.expires_at:type_name -> google.protobuf.Timestamp
+	29, // 19: iogrid.providers.v1.GetPairingRequest.owner_user_id:type_name -> iogrid.common.v1.UUID
+	30, // 20: iogrid.providers.v1.GetPairingResponse.expires_at:type_name -> google.protobuf.Timestamp
+	7,  // 21: iogrid.providers.v1.GetPairingResponse.provider:type_name -> iogrid.providers.v1.Provider
+	3,  // 22: iogrid.providers.v1.PairDaemonRequest.host_info:type_name -> iogrid.providers.v1.HostInfo
+	5,  // 23: iogrid.providers.v1.PairDaemonRequest.network_info:type_name -> iogrid.providers.v1.NetworkInfo
+	7,  // 24: iogrid.providers.v1.PairDaemonResponse.provider:type_name -> iogrid.providers.v1.Provider
+	29, // 25: iogrid.providers.v1.UpdateHostInfoRequest.provider_id:type_name -> iogrid.common.v1.UUID
+	3,  // 26: iogrid.providers.v1.UpdateHostInfoRequest.host_info:type_name -> iogrid.providers.v1.HostInfo
+	5,  // 27: iogrid.providers.v1.UpdateHostInfoRequest.network_info:type_name -> iogrid.providers.v1.NetworkInfo
+	7,  // 28: iogrid.providers.v1.UpdateHostInfoResponse.provider:type_name -> iogrid.providers.v1.Provider
+	29, // 29: iogrid.providers.v1.UpdateCapabilityInventoryRequest.provider_id:type_name -> iogrid.common.v1.UUID
+	6,  // 30: iogrid.providers.v1.UpdateCapabilityInventoryRequest.capabilities:type_name -> iogrid.providers.v1.CapabilityInventory
+	7,  // 31: iogrid.providers.v1.UpdateCapabilityInventoryResponse.provider:type_name -> iogrid.providers.v1.Provider
+	29, // 32: iogrid.providers.v1.GetProviderRequest.provider_id:type_name -> iogrid.common.v1.UUID
+	7,  // 33: iogrid.providers.v1.GetProviderResponse.provider:type_name -> iogrid.providers.v1.Provider
+	31, // 34: iogrid.providers.v1.ListProvidersRequest.page:type_name -> iogrid.common.v1.PageRequest
+	29, // 35: iogrid.providers.v1.ListProvidersRequest.owner_user_id:type_name -> iogrid.common.v1.UUID
+	2,  // 36: iogrid.providers.v1.ListProvidersRequest.status_filter:type_name -> iogrid.providers.v1.ProviderStatus
+	7,  // 37: iogrid.providers.v1.ListProvidersResponse.providers:type_name -> iogrid.providers.v1.Provider
+	32, // 38: iogrid.providers.v1.ListProvidersResponse.page:type_name -> iogrid.common.v1.PageResponse
+	29, // 39: iogrid.providers.v1.DeactivateProviderRequest.provider_id:type_name -> iogrid.common.v1.UUID
+	29, // 40: iogrid.providers.v1.SetPrimaryProviderRequest.owner_user_id:type_name -> iogrid.common.v1.UUID
+	29, // 41: iogrid.providers.v1.SetPrimaryProviderRequest.provider_id:type_name -> iogrid.common.v1.UUID
+	7,  // 42: iogrid.providers.v1.SetPrimaryProviderResponse.provider:type_name -> iogrid.providers.v1.Provider
+	9,  // 43: iogrid.providers.v1.ProviderRegistrationService.IssuePairingToken:input_type -> iogrid.providers.v1.IssuePairingTokenRequest
+	11, // 44: iogrid.providers.v1.ProviderRegistrationService.GetPairing:input_type -> iogrid.providers.v1.GetPairingRequest
+	13, // 45: iogrid.providers.v1.ProviderRegistrationService.PairDaemon:input_type -> iogrid.providers.v1.PairDaemonRequest
+	15, // 46: iogrid.providers.v1.ProviderRegistrationService.UpdateHostInfo:input_type -> iogrid.providers.v1.UpdateHostInfoRequest
+	17, // 47: iogrid.providers.v1.ProviderRegistrationService.UpdateCapabilityInventory:input_type -> iogrid.providers.v1.UpdateCapabilityInventoryRequest
+	19, // 48: iogrid.providers.v1.ProviderRegistrationService.GetProvider:input_type -> iogrid.providers.v1.GetProviderRequest
+	21, // 49: iogrid.providers.v1.ProviderRegistrationService.ListProviders:input_type -> iogrid.providers.v1.ListProvidersRequest
+	23, // 50: iogrid.providers.v1.ProviderRegistrationService.DeactivateProvider:input_type -> iogrid.providers.v1.DeactivateProviderRequest
+	25, // 51: iogrid.providers.v1.ProviderRegistrationService.SetPrimaryProvider:input_type -> iogrid.providers.v1.SetPrimaryProviderRequest
+	10, // 52: iogrid.providers.v1.ProviderRegistrationService.IssuePairingToken:output_type -> iogrid.providers.v1.IssuePairingTokenResponse
+	12, // 53: iogrid.providers.v1.ProviderRegistrationService.GetPairing:output_type -> iogrid.providers.v1.GetPairingResponse
+	14, // 54: iogrid.providers.v1.ProviderRegistrationService.PairDaemon:output_type -> iogrid.providers.v1.PairDaemonResponse
+	16, // 55: iogrid.providers.v1.ProviderRegistrationService.UpdateHostInfo:output_type -> iogrid.providers.v1.UpdateHostInfoResponse
+	18, // 56: iogrid.providers.v1.ProviderRegistrationService.UpdateCapabilityInventory:output_type -> iogrid.providers.v1.UpdateCapabilityInventoryResponse
+	20, // 57: iogrid.providers.v1.ProviderRegistrationService.GetProvider:output_type -> iogrid.providers.v1.GetProviderResponse
+	22, // 58: iogrid.providers.v1.ProviderRegistrationService.ListProviders:output_type -> iogrid.providers.v1.ListProvidersResponse
+	24, // 59: iogrid.providers.v1.ProviderRegistrationService.DeactivateProvider:output_type -> iogrid.providers.v1.DeactivateProviderResponse
+	26, // 60: iogrid.providers.v1.ProviderRegistrationService.SetPrimaryProvider:output_type -> iogrid.providers.v1.SetPrimaryProviderResponse
+	52, // [52:61] is the sub-list for method output_type
+	43, // [43:52] is the sub-list for method input_type
+	43, // [43:43] is the sub-list for extension type_name
+	43, // [43:43] is the sub-list for extension extendee
+	0,  // [0:43] is the sub-list for field type_name
 }
 
 func init() { file_iogrid_providers_v1_registration_proto_init() }
@@ -2305,7 +2427,7 @@ func file_iogrid_providers_v1_registration_proto_init() {
 			}
 		}
 		file_iogrid_providers_v1_registration_proto_msgTypes[1].Exporter = func(v any, i int) any {
-			switch v := v.(*NetworkInfo); i {
+			switch v := v.(*Card); i {
 			case 0:
 				return &v.state
 			case 1:
@@ -2317,7 +2439,7 @@ func file_iogrid_providers_v1_registration_proto_init() {
 			}
 		}
 		file_iogrid_providers_v1_registration_proto_msgTypes[2].Exporter = func(v any, i int) any {
-			switch v := v.(*CapabilityInventory); i {
+			switch v := v.(*NetworkInfo); i {
 			case 0:
 				return &v.state
 			case 1:
@@ -2329,7 +2451,7 @@ func file_iogrid_providers_v1_registration_proto_init() {
 			}
 		}
 		file_iogrid_providers_v1_registration_proto_msgTypes[3].Exporter = func(v any, i int) any {
-			switch v := v.(*Provider); i {
+			switch v := v.(*CapabilityInventory); i {
 			case 0:
 				return &v.state
 			case 1:
@@ -2341,7 +2463,7 @@ func file_iogrid_providers_v1_registration_proto_init() {
 			}
 		}
 		file_iogrid_providers_v1_registration_proto_msgTypes[4].Exporter = func(v any, i int) any {
-			switch v := v.(*BuildCheck); i {
+			switch v := v.(*Provider); i {
 			case 0:
 				return &v.state
 			case 1:
@@ -2353,7 +2475,7 @@ func file_iogrid_providers_v1_registration_proto_init() {
 			}
 		}
 		file_iogrid_providers_v1_registration_proto_msgTypes[5].Exporter = func(v any, i int) any {
-			switch v := v.(*IssuePairingTokenRequest); i {
+			switch v := v.(*BuildCheck); i {
 			case 0:
 				return &v.state
 			case 1:
@@ -2365,7 +2487,7 @@ func file_iogrid_providers_v1_registration_proto_init() {
 			}
 		}
 		file_iogrid_providers_v1_registration_proto_msgTypes[6].Exporter = func(v any, i int) any {
-			switch v := v.(*IssuePairingTokenResponse); i {
+			switch v := v.(*IssuePairingTokenRequest); i {
 			case 0:
 				return &v.state
 			case 1:
@@ -2377,7 +2499,7 @@ func file_iogrid_providers_v1_registration_proto_init() {
 			}
 		}
 		file_iogrid_providers_v1_registration_proto_msgTypes[7].Exporter = func(v any, i int) any {
-			switch v := v.(*GetPairingRequest); i {
+			switch v := v.(*IssuePairingTokenResponse); i {
 			case 0:
 				return &v.state
 			case 1:
@@ -2389,7 +2511,7 @@ func file_iogrid_providers_v1_registration_proto_init() {
 			}
 		}
 		file_iogrid_providers_v1_registration_proto_msgTypes[8].Exporter = func(v any, i int) any {
-			switch v := v.(*GetPairingResponse); i {
+			switch v := v.(*GetPairingRequest); i {
 			case 0:
 				return &v.state
 			case 1:
@@ -2401,7 +2523,7 @@ func file_iogrid_providers_v1_registration_proto_init() {
 			}
 		}
 		file_iogrid_providers_v1_registration_proto_msgTypes[9].Exporter = func(v any, i int) any {
-			switch v := v.(*PairDaemonRequest); i {
+			switch v := v.(*GetPairingResponse); i {
 			case 0:
 				return &v.state
 			case 1:
@@ -2413,7 +2535,7 @@ func file_iogrid_providers_v1_registration_proto_init() {
 			}
 		}
 		file_iogrid_providers_v1_registration_proto_msgTypes[10].Exporter = func(v any, i int) any {
-			switch v := v.(*PairDaemonResponse); i {
+			switch v := v.(*PairDaemonRequest); i {
 			case 0:
 				return &v.state
 			case 1:
@@ -2425,7 +2547,7 @@ func file_iogrid_providers_v1_registration_proto_init() {
 			}
 		}
 		file_iogrid_providers_v1_registration_proto_msgTypes[11].Exporter = func(v any, i int) any {
-			switch v := v.(*UpdateHostInfoRequest); i {
+			switch v := v.(*PairDaemonResponse); i {
 			case 0:
 				return &v.state
 			case 1:
@@ -2437,7 +2559,7 @@ func file_iogrid_providers_v1_registration_proto_init() {
 			}
 		}
 		file_iogrid_providers_v1_registration_proto_msgTypes[12].Exporter = func(v any, i int) any {
-			switch v := v.(*UpdateHostInfoResponse); i {
+			switch v := v.(*UpdateHostInfoRequest); i {
 			case 0:
 				return &v.state
 			case 1:
@@ -2449,7 +2571,7 @@ func file_iogrid_providers_v1_registration_proto_init() {
 			}
 		}
 		file_iogrid_providers_v1_registration_proto_msgTypes[13].Exporter = func(v any, i int) any {
-			switch v := v.(*UpdateCapabilityInventoryRequest); i {
+			switch v := v.(*UpdateHostInfoResponse); i {
 			case 0:
 				return &v.state
 			case 1:
@@ -2461,7 +2583,7 @@ func file_iogrid_providers_v1_registration_proto_init() {
 			}
 		}
 		file_iogrid_providers_v1_registration_proto_msgTypes[14].Exporter = func(v any, i int) any {
-			switch v := v.(*UpdateCapabilityInventoryResponse); i {
+			switch v := v.(*UpdateCapabilityInventoryRequest); i {
 			case 0:
 				return &v.state
 			case 1:
@@ -2473,7 +2595,7 @@ func file_iogrid_providers_v1_registration_proto_init() {
 			}
 		}
 		file_iogrid_providers_v1_registration_proto_msgTypes[15].Exporter = func(v any, i int) any {
-			switch v := v.(*GetProviderRequest); i {
+			switch v := v.(*UpdateCapabilityInventoryResponse); i {
 			case 0:
 				return &v.state
 			case 1:
@@ -2485,7 +2607,7 @@ func file_iogrid_providers_v1_registration_proto_init() {
 			}
 		}
 		file_iogrid_providers_v1_registration_proto_msgTypes[16].Exporter = func(v any, i int) any {
-			switch v := v.(*GetProviderResponse); i {
+			switch v := v.(*GetProviderRequest); i {
 			case 0:
 				return &v.state
 			case 1:
@@ -2497,7 +2619,7 @@ func file_iogrid_providers_v1_registration_proto_init() {
 			}
 		}
 		file_iogrid_providers_v1_registration_proto_msgTypes[17].Exporter = func(v any, i int) any {
-			switch v := v.(*ListProvidersRequest); i {
+			switch v := v.(*GetProviderResponse); i {
 			case 0:
 				return &v.state
 			case 1:
@@ -2509,7 +2631,7 @@ func file_iogrid_providers_v1_registration_proto_init() {
 			}
 		}
 		file_iogrid_providers_v1_registration_proto_msgTypes[18].Exporter = func(v any, i int) any {
-			switch v := v.(*ListProvidersResponse); i {
+			switch v := v.(*ListProvidersRequest); i {
 			case 0:
 				return &v.state
 			case 1:
@@ -2521,7 +2643,7 @@ func file_iogrid_providers_v1_registration_proto_init() {
 			}
 		}
 		file_iogrid_providers_v1_registration_proto_msgTypes[19].Exporter = func(v any, i int) any {
-			switch v := v.(*DeactivateProviderRequest); i {
+			switch v := v.(*ListProvidersResponse); i {
 			case 0:
 				return &v.state
 			case 1:
@@ -2533,7 +2655,7 @@ func file_iogrid_providers_v1_registration_proto_init() {
 			}
 		}
 		file_iogrid_providers_v1_registration_proto_msgTypes[20].Exporter = func(v any, i int) any {
-			switch v := v.(*DeactivateProviderResponse); i {
+			switch v := v.(*DeactivateProviderRequest); i {
 			case 0:
 				return &v.state
 			case 1:
@@ -2545,7 +2667,7 @@ func file_iogrid_providers_v1_registration_proto_init() {
 			}
 		}
 		file_iogrid_providers_v1_registration_proto_msgTypes[21].Exporter = func(v any, i int) any {
-			switch v := v.(*SetPrimaryProviderRequest); i {
+			switch v := v.(*DeactivateProviderResponse); i {
 			case 0:
 				return &v.state
 			case 1:
@@ -2557,6 +2679,18 @@ func file_iogrid_providers_v1_registration_proto_init() {
 			}
 		}
 		file_iogrid_providers_v1_registration_proto_msgTypes[22].Exporter = func(v any, i int) any {
+			switch v := v.(*SetPrimaryProviderRequest); i {
+			case 0:
+				return &v.state
+			case 1:
+				return &v.sizeCache
+			case 2:
+				return &v.unknownFields
+			default:
+				return nil
+			}
+		}
+		file_iogrid_providers_v1_registration_proto_msgTypes[23].Exporter = func(v any, i int) any {
 			switch v := v.(*SetPrimaryProviderResponse); i {
 			case 0:
 				return &v.state
@@ -2575,7 +2709,7 @@ func file_iogrid_providers_v1_registration_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: file_iogrid_providers_v1_registration_proto_rawDesc,
 			NumEnums:      3,
-			NumMessages:   23,
+			NumMessages:   24,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

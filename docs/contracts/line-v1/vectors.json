@@ -1,0 +1,28 @@
+{
+  "messages": [
+    {"text": "{\"t\":\"hello\",\"version\":\"0.2.0\"}", "kind": "hello", "version": "0.2.0"},
+    {"text": "{\"t\":\"hello\",\"version\":\"0.2.0\",\"key\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\"}", "kind": "hello", "version": "0.2.0", "key": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"},
+    {"text": "{\"t\":\"hello\",\"version\":\"0.3.0\",\"later\":true}", "kind": "hello", "version": "0.3.0"},
+    {"text": "{\"t\":\"welcome\",\"key\":\"BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB\",\"number\":42}", "kind": "welcome", "number": 42, "key": "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"},
+    {"text": "{\"t\":\"alive\"}", "kind": "alive"},
+    {"text": "{\"t\":\"move\"}", "kind": "move"},
+    {"text": "{\"t\":\"bye\",\"why\":\"replaced\"}", "kind": "bye", "why": "replaced"},
+    {"text": "{\"t\":\"bye\",\"why\":\"key\"}", "kind": "bye", "why": "key"},
+    {"text": "{\"t\":\"bye\",\"why\":\"words\"}", "kind": "bye", "why": "words"}
+  ],
+  "wrong": [
+    "",
+    "alive",
+    "{}",
+    "{\"t\":\"hello\"}",
+    "{\"t\":\"hello\",\"version\":\"0.2.0\",\"key\":\"short\"}",
+    "{\"t\":\"welcome\",\"number\":0,\"key\":\"BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB\"}",
+    "{\"t\":\"welcome\",\"number\":7}",
+    "{\"t\":\"bye\"}",
+    "{\"t\":\"order\"}"
+  ],
+  "paths": [
+    {"run": "0123456789abcdef0123456789abcdef", "path": "/", "line": "/v1/runs/0123456789abcdef0123456789abcdef/http/"},
+    {"run": "0123456789abcdef0123456789abcdef", "path": "/a/b?c=d&e", "line": "/v1/runs/0123456789abcdef0123456789abcdef/http/a/b?c=d&e"}
+  ]
+}

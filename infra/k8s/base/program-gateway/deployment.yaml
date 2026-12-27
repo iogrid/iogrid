@@ -1,0 +1,170 @@
+# The line to the computers that run customers' programs, and the doors to these programs
+# (docs/adr/0014-programs-on-somebodys-computer.md, 0015-the-line.md).
+#
+# No pod until programs are switched on. Then an installation sets `replicas: 1`, and never more: a
+# computer has one line, and only the pod that holds it can reach the computer.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: program-gateway
+  namespace: iogrid
+  labels:
+    app.kubernetes.io/name: program-gateway
+    app.kubernetes.io/part-of: iogrid
+    app.kubernetes.io/component: gateway
+spec:
+  replicas: 0
+  revisionHistoryLimit: 3
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: program-gateway
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: program-gateway
+        app.kubernetes.io/part-of: iogrid
+        app.kubernetes.io/component: gateway
+      annotations:
+        prometheus.io/scrape: "true"
+        # Bumped by .github/workflows/coordinator-ci.yml on every
+        # push to main so the rolling update fires even when the
+        # image digest is cache-identical. Treated as an opaque
+        # ISO-8601 string by the deploy-bot — do not hand-edit
+        # unless you intend to roll the pods. Refs #335.
+        kubectl.kubernetes.io/restartedAt: "2026-12-27T06:39:29Z"
+        prometheus.io/port: "8080"
+        prometheus.io/path: "/metrics"
+    spec:
+      serviceAccountName: program-gateway
+      automountServiceAccountToken: false
+      # It tells its computers at once to go to the next pod, and serves what is open for 30 s more
+      # (docs/contracts/line-v1.md). Then it has 5 s to end.
+      terminationGracePeriodSeconds: 45
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: program-gateway
+          # The image of build-gateway, which has both programs (docs/adr/0015-the-line.md): a new one is
+          # written into both files by .github/workflows/coordinator-ci.yml.
+          image: harbor.openova.io/iogrid/build-gateway@sha256:4a9b2b4cb5d1ef42475db5edb062f38afc1f3212f693a3bb2896195a93a170cf
+          command: ["/usr/local/bin/program-gateway"]
+          imagePullPolicy: Always
+          ports:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+          env:
+            - name: LOG_LEVEL
+              value: info
+            - name: GOMEMLIMIT
+              value: 400MiB
+            - name: PROVIDERS_SVC_URL
+              value: http://providers-svc.iogrid.svc.cluster.local:8080
+            - name: IOGRID_SERVICE_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: identity-svc-secrets
+                  key: IOGRID_SERVICE_TOKEN
+            # The programs and their runs are in the database of build-gateway.
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: iogrid-build-gateway-db
+                  key: DATABASE_URL
+            # The API keys of the customers. Nothing else of that Secret comes in here.
+            - name: BUILD_GATEWAY_STATIC_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: build-gateway-secrets
+                  key: BUILD_GATEWAY_STATIC_API_KEY
+                  optional: true
+            - name: BUILD_GATEWAY_STATIC_API_KEYS
+              valueFrom:
+                secretKeyRef:
+                  name: build-gateway-secrets
+                  key: BUILD_GATEWAY_STATIC_API_KEYS
+                  optional: true
+            - name: BUILD_GATEWAY_STATIC_WORKSPACE
+              valueFrom:
+                configMapKeyRef: {name: build-gateway-config, key: BUILD_GATEWAY_STATIC_WORKSPACE, optional: true}
+            - name: BUILD_GATEWAY_STATIC_USER
+              valueFrom:
+                configMapKeyRef: {name: build-gateway-config, key: BUILD_GATEWAY_STATIC_USER, optional: true}
+            - name: BUILD_GATEWAY_STATIC_PLAN
+              valueFrom:
+                configMapKeyRef: {name: build-gateway-config, key: BUILD_GATEWAY_STATIC_PLAN, optional: true}
+            - name: PROGRAM_GATEWAY_LINE
+              value: "off"
+            # Answers, transcripts and speech (docs/operator/ai-models.md). The two after it say whose the
+            # programs with the models are, and which model is which program.
+            - name: PROGRAM_GATEWAY_AI
+              value: "off"
+            - name: PROGRAM_GATEWAY_AI_WORKSPACE
+              valueFrom:
+                configMapKeyRef: {name: build-gateway-config, key: PROGRAM_GATEWAY_AI_WORKSPACE, optional: true}
+            - name: PROGRAM_GATEWAY_AI_MODELS
+              valueFrom:
+                configMapKeyRef: {name: build-gateway-config, key: PROGRAM_GATEWAY_AI_MODELS, optional: true}
+            - name: PROGRAM_GATEWAY_AI_ONLY_ON
+              valueFrom:
+                configMapKeyRef: {name: build-gateway-config, key: PROGRAM_GATEWAY_AI_ONLY_ON, optional: true}
+            - name: BILLING_SVC_URL
+              value: http://billing-svc.iogrid.svc.cluster.local:8080
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 1000m
+              memory: 512Mi
+          # No preStop hook: the computers must hear at once that this pod goes, or requests reach the next
+          # one before they do. What the edge still sends here is answered.
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 20
+            timeoutSeconds: 3
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            initialDelaySeconds: 2
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 3
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          volumeMounts:
+            - name: workload
+              mountPath: /var/run/secrets/iogrid-workload
+              readOnly: true
+      volumes:
+        # Signed by the cluster: shows billing-svc who calls (docs/adr/0004-paying-for-builds.md, section 8).
+        - name: workload
+          projected:
+            sources:
+              - serviceAccountToken: {audience: iogrid/billing-svc, path: billing-svc, expirationSeconds: 600}
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: program-gateway

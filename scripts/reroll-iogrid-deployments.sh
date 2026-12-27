@@ -70,6 +70,9 @@ SERVICES=(
   workloads-svc vpn-gateway telemetry-svc proxy-gateway build-gateway antiabuse-svc
   admin demo-gateway payout-svc
 )
+# Programs in the image of another service: they follow its marker.
+declare -A SAME_IMAGE=([program-gateway]=build-gateway)
+FOLLOWERS=("${!SAME_IMAGE[@]}")
 # With markers of their own. Nobody waits for them: they run months later.
 CRONJOBS=(antiabuse-svc-transparency-report)
 
@@ -94,7 +97,7 @@ else
   echo "warn  the cronjobs of ns/${NS} cannot be read"
   unfinished+=(cronjobs)
 fi
-for workload in "${SERVICES[@]/#/deploy/}" "${CRONJOBS[@]/#/cronjob/}"; do
+for workload in "${SERVICES[@]/#/deploy/}" "${FOLLOWERS[@]/#/deploy/}" "${CRONJOBS[@]/#/cronjob/}"; do
   svc="${workload#*/}"
   # Latest gitops-declared digest = the most recent deploy marker for this svc.
   # `|| true`: under `set -euo pipefail` an empty grep (a service with no harbor
@@ -107,7 +110,7 @@ for workload in "${SERVICES[@]/#/deploy/}" "${CRONJOBS[@]/#/cronjob/}"; do
   # marker yet, e.g. admin before its first harbor build) from aborting the
   # whole script under `set -euo pipefail`; it falls through to the graceful
   # "no deploy marker" skip below.
-  gitops_img="$(resolve_gitops_img "$svc" <<<"$markers")"
+  gitops_img="$(resolve_gitops_img "${SAME_IMAGE[$svc]:-$svc}" <<<"$markers")"
   if [[ -z "$gitops_img" ]]; then
     echo "skip  ${svc}: no deploy marker found"
     continue

@@ -70,9 +70,10 @@ test("an owner asks for our look at his Mac, reads the answer, pauses it, and ta
   const headline = page.getByRole("heading", { level: 1 });
   const atTheMac = /paused at the|iogridd resume/;
   expect(await heart.beat(ACTIVE)).toBe(false);
-  await page.getByRole("button", { name: "Pause Studio Mac" }).click();
+  const shared = page.getByRole("switch", { name: "Share Studio Mac" });
+  await shared.click();
   await expect(headline).toHaveText("Studio Mac is paused.");
-  await expect(page.getByRole("button", { name: "Pause Studio Mac" })).toHaveCount(0);
+  await expect(shared).not.toBeChecked();
   await expect.poll(() => heart.beat(ACTIVE), { message: "it hears of the pause" }).toBe(true);
   expect(await heart.beat(PAUSED)).toBe(true);
   await page.reload();
@@ -80,22 +81,22 @@ test("an owner asks for our look at his Mac, reads the answer, pauses it, and ta
   await expect(main).toContainText(/You paused it at .+\. It takes no work until you say so\./);
   await expect(main).not.toContainText(atTheMac);
 
-  await page.getByRole("button", { name: "Go on Studio Mac" }).click();
+  await shared.click();
   await expect(headline).not.toHaveText("Studio Mac is paused.");
   await expect.poll(() => heart.beat(PAUSED), { message: "it hears that it goes on" }).toBe(false);
   await page.waitForResponse((r) => r.url().includes("/api/home") && r.ok());
   await expect(headline).not.toHaveText("Studio Mac is paused.");
   await expect(main).not.toContainText(atTheMac);
-  await expect(page.getByRole("button", { name: "Pause Studio Mac" })).toBeVisible();
+  await expect(shared).toBeChecked();
   expect(await heart.beat(ACTIVE)).toBe(false);
   await page.reload();
-  await expect(page.getByRole("button", { name: "Pause Studio Mac" })).toBeVisible();
+  await expect(shared).toBeChecked();
 
   // One that was made at the Mac itself ends only there.
   await heart.beat(PAUSED);
   await page.reload();
   await expect(main).toContainText("It was paused at the Mac itself. It goes on only there");
-  await expect(page.getByRole("button", { name: /^(Pause|Go on)/ })).toHaveCount(0);
+  await expect(shared).toHaveCount(0);
   await heart.beat(ACTIVE);
   heart.end();
   await page.reload();

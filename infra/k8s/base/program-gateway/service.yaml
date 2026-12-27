@@ -1,0 +1,18 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: program-gateway
+  namespace: iogrid
+  labels:
+    app.kubernetes.io/name: program-gateway
+    app.kubernetes.io/part-of: iogrid
+    app.kubernetes.io/component: gateway
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: program-gateway
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+      protocol: TCP

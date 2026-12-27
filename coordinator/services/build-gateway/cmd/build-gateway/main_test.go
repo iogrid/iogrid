@@ -11,6 +11,7 @@ import (
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/builds"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/credit/credittest"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/install"
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/keys"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/metering"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/s3artifact"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/store"
@@ -27,7 +28,7 @@ func TestBuildValidator_SingleKey(t *testing.T) {
 	t.Setenv("BUILD_GATEWAY_STATIC_PLAN", "enterprise")
 	t.Setenv("BUILD_GATEWAY_STATIC_API_KEYS", "")
 
-	v := buildValidator(slog.Default())
+	v := keys.Validator(slog.Default())
 
 	id, err := v.Validate(context.Background(), "single-key")
 	if err != nil {
@@ -127,14 +128,14 @@ func TestStartPurge_StartsAll(t *testing.T) {
 // A key that can be guessed is a warning, without the key.
 func TestBuildValidator_ShortKeys(t *testing.T) {
 	long := strings.Repeat("k", 24)
-	for keys, warned := range map[[2]string]bool{
+	for given, warned := range map[[2]string]bool{
 		{long, long + "2=ws-2"}: false, {"guess-me", ""}: true, {long, "guess-me=ws-2"}: true,
 	} {
-		t.Setenv("BUILD_GATEWAY_STATIC_API_KEY", keys[0])
-		t.Setenv("BUILD_GATEWAY_STATIC_API_KEYS", keys[1])
+		t.Setenv("BUILD_GATEWAY_STATIC_API_KEY", given[0])
+		t.Setenv("BUILD_GATEWAY_STATIC_API_KEYS", given[1])
 		var out strings.Builder
-		v := buildValidator(slog.New(slog.NewTextHandler(&out, nil)))
-		if _, err := v.Validate(context.Background(), keys[0]); err != nil {
+		v := keys.Validator(slog.New(slog.NewTextHandler(&out, nil)))
+		if _, err := v.Validate(context.Background(), given[0]); err != nil {
 			t.Errorf("a key that customers have: %v", err)
 		}
 		if got := strings.Contains(out.String(), "can be guessed"); got != warned || strings.Contains(out.String(), "guess-me") {
@@ -156,7 +157,7 @@ func TestBuildValidator_MultiKeyCoexists(t *testing.T) {
 	t.Setenv("BUILD_GATEWAY_STATIC_API_KEYS",
 		"dogfood-key=iogrid-ws:iogrid-user:enterprise\nbare-key=bare-ws")
 
-	v := buildValidator(slog.Default())
+	v := keys.Validator(slog.Default())
 
 	// Original key still valid.
 	if id, err := v.Validate(context.Background(), "ping-key"); err != nil || id.WorkspaceID != "ping-ws" {
@@ -186,7 +187,7 @@ func TestBuildValidator_MultiKeyOnly(t *testing.T) {
 	t.Setenv("BUILD_GATEWAY_STATIC_API_KEY", "")
 	t.Setenv("BUILD_GATEWAY_STATIC_API_KEYS", "k1=ws1:u1:pro ; k2=ws2")
 
-	v := buildValidator(slog.Default())
+	v := keys.Validator(slog.Default())
 
 	if id, err := v.Validate(context.Background(), "k1"); err != nil || id.WorkspaceID != "ws1" || id.Plan != "pro" {
 		t.Fatalf("k1 mismatch: id=%+v err=%v", id, err)

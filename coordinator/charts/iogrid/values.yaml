@@ -89,7 +89,7 @@ services:
     image:
       repository: providers-svc
       tag: latest
-    allowFrom: [ingress, admin, gateway-bff, workloads-svc, vpn-svc, build-gateway, billing-svc]
+    allowFrom: [ingress, admin, gateway-bff, workloads-svc, vpn-svc, build-gateway, program-gateway, billing-svc]
     allowTo: [postgres, nats, identity-svc, internet]
   workloads-svc:
     image:
@@ -114,7 +114,7 @@ services:
     image:
       repository: billing-svc
       tag: latest
-    allowFrom: [gateway-bff, build-gateway, proxy-gateway, vpn-svc]
+    allowFrom: [gateway-bff, build-gateway, program-gateway, proxy-gateway, vpn-svc]
     allowTo: [postgres, nats, identity-svc, providers-svc, smtp, internet, kubernetes-api]
     showsItselfTo: [identity-svc]
   telemetry-svc:
@@ -175,6 +175,25 @@ services:
       - name: DEMO_GATEWAY_ORIGINS
         value: https://iogrid.org
 
+  # The line to the computers that run customers' programs, and the doors to these programs
+  # (docs/adr/0015-the-line.md). No pod until programs are switched on: then one, and never more.
+  program-gateway:
+    image:
+      repository: build-gateway
+      tag: latest
+    command: ["/usr/local/bin/program-gateway"]
+    allowFrom: [ingress]
+    allowTo: [postgres, providers-svc, billing-svc]
+    showsItselfTo: [billing-svc]
+    replicaCount: 0
+    terminationGracePeriodSeconds: 45
+    env:
+      # Set these two to the Services in this release. DATABASE_URL, IOGRID_SERVICE_TOKEN and the keys
+      # BUILD_GATEWAY_STATIC_* are those of build-gateway.
+      - name: PROVIDERS_SVC_URL
+        value: http://iogrid-providers-svc:8080
+      - name: BILLING_SVC_URL
+        value: http://iogrid-billing-svc:8080
   # payout-svc is not here: this chart gives each service a Service and more than one pod at a
   # time, and that one may have neither (infra/k8s/base/payout-svc, docs/adr/0009-providers-earn.md).
 

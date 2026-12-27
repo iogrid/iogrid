@@ -205,7 +205,7 @@ for (const colorScheme of ["light", "dark"] as const) {
 
 const OWNER_PAGES: [path: string, loaded: string][] = [
   ["/macs", "One of two computers earns."],
-  ["/macs/11111111-0000-4000-8000-000000000000", "What it may do"],
+  ["/macs/11111111-0000-4000-8000-000000000000", "Others may use my internet line"],
   ["/macs/22222222-0000-4000-8000-000000000000", "What you can do"],
   ["/macs/new", "Which computer is it?"],
   ["/macs/new/mac", "Which Mac is it?"],
@@ -308,6 +308,10 @@ test("WCAG 2.2 AA — one Mac, the questions before something ends", async ({ pa
       ["Take it out Mac with M4", "Take Mac with M4 out of ioGrid?", "Keep it"],
     ] as const) {
       const opener = page.getByRole(no === "Keep it" ? "button" : "switch", { name: button });
+      if (no === "Keep it on") {
+        await page.getByText("Never do a kind of work").focus();
+        await page.keyboard.press("Enter");
+      }
       await opener.focus();
       await page.keyboard.press("Enter");
       await expect(page.getByRole("dialog", { name: question })).toBeVisible();

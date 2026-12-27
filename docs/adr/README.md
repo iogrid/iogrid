@@ -26,5 +26,8 @@
 - [0011 — A Mac joins without the Terminal, over its owner's browser](./0011-a-mac-joins-without-the-terminal.md)
 - [0012 — A Mac gets new versions from us, and we choose how firmly](./0012-a-mac-gets-new-versions-from-us.md)
 - [0013 — A program uses a phone with the key of its workspace, one command at a time](./0013-an-agent-uses-a-phone.md)
+- [0014 — A customer's own program runs on somebody's computer](./0014-programs-on-somebodys-computer.md)
+- [0015 — The line: a computer connects outwards, and requests come back over it](./0015-the-line.md)
 - [0016 — A team by invitation, and an account that goes for good](./0016-a-team-and-leaving.md)
 - [0017 — One mail for one event, from the service that knows the address](./0017-mails-that-people-need.md)
+- [0019 — AI on a Mac's own graphics chip](./0019-ai-on-a-macs-own-chip.md)

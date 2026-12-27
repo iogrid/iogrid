@@ -34,6 +34,12 @@ func uuidProto(s string) *commonv1.UUID {
 
 // workloadTypeSlug maps the common WorkloadType enum to the lower-snake
 // slug used by the store discriminator.
+// processors has the words that the store and the poll of a computer use.
+var processors = map[workloadsv1.Processor]string{
+	workloadsv1.Processor_PROCESSOR_AMD64: "amd64",
+	workloadsv1.Processor_PROCESSOR_ARM64: "arm64",
+}
+
 func workloadTypeSlug(t commonv1.WorkloadType) string {
 	switch t {
 	case commonv1.WorkloadType_WORKLOAD_TYPE_BANDWIDTH:
@@ -46,6 +52,8 @@ func workloadTypeSlug(t commonv1.WorkloadType) string {
 		return store.TypeIOSBuild
 	case commonv1.WorkloadType_WORKLOAD_TYPE_ANDROID_BUILD:
 		return store.TypeAndroidBuild
+	case commonv1.WorkloadType_WORKLOAD_TYPE_PROGRAM:
+		return store.TypeProgram
 	default:
 		return ""
 	}
@@ -63,6 +71,8 @@ func slugToWorkloadType(s string) commonv1.WorkloadType {
 		return commonv1.WorkloadType_WORKLOAD_TYPE_IOS_BUILD
 	case store.TypeAndroidBuild:
 		return commonv1.WorkloadType_WORKLOAD_TYPE_ANDROID_BUILD
+	case store.TypeProgram:
+		return commonv1.WorkloadType_WORKLOAD_TYPE_PROGRAM
 	default:
 		return commonv1.WorkloadType_WORKLOAD_TYPE_UNSPECIFIED
 	}
@@ -176,6 +186,15 @@ func workloadFromProto(in *workloadsv1.Workload) *store.Workload {
 			Demo:         a.GetDemo(),
 		}
 	}
+	if p := in.GetProgram(); p != nil {
+		w.Program = &store.ProgramSpec{
+			ProgramID: p.GetProgramId(), Copy: p.GetCopy(), Copies: p.GetCopies(),
+			Image: p.GetImage(), ImageMiB: p.GetImageMib(), Processor: processors[p.GetProcessor()],
+			CPUs: p.GetCpus(), MemoryMiB: p.GetMemoryMib(), CardMemoryMiB: p.GetCardMemoryMib(),
+			EndsAfterSecs: p.GetEndsAfterSecs(), Port: p.GetPort(), Ready: p.GetReady(),
+			Internet: p.GetInternet(), Checked: p.GetChecked(), Country: p.GetCountry(), EnvNames: p.GetEnvNames(),
+		}
+	}
 	return w
 }
 
@@ -262,6 +281,23 @@ func workloadToProto(w *store.Workload) *workloadsv1.Workload {
 			Source: source, RepoUrl: b.RepoURL, GitRef: b.GitRef, BuildCommand: b.BuildCommand, Image: b.Image,
 			Cpu: b.CPU, MemoryMib: b.MemoryMiB, TimeoutSecs: b.TimeoutSecs, AnyOwner: b.AnyOwner, Demo: b.Demo,
 		}}
+	}
+	if p := w.Program; p != nil {
+		program := &workloadsv1.ProgramRequest{
+			ProgramId: p.ProgramID, Copy: p.Copy, Copies: p.Copies, Image: p.Image, ImageMib: p.ImageMiB,
+			Cpus: p.CPUs, MemoryMib: p.MemoryMiB, CardMemoryMib: p.CardMemoryMiB, Port: p.Port, Ready: p.Ready,
+			Internet: p.Internet, Checked: p.Checked, Country: p.Country, EnvNames: p.EnvNames,
+			Runs: &workloadsv1.ProgramRequest_Stays{Stays: true},
+		}
+		if p.EndsAfterSecs > 0 {
+			program.Runs = &workloadsv1.ProgramRequest_EndsAfterSecs{EndsAfterSecs: p.EndsAfterSecs}
+		}
+		for one, word := range processors {
+			if word == p.Processor {
+				program.Processor = one
+			}
+		}
+		out.Payload = &workloadsv1.Workload_Program{Program: program}
 	}
 	return out
 }

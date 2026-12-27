@@ -33,6 +33,7 @@ resources:
   - vpn-svc
   - build-gateway
   - demo-gateway
+  - program-gateway
   - payout-svc
   - web
   - admin

@@ -76,17 +76,17 @@ export const PRODUCTS = {
     follow: "blob/main/docs/ledger/TRACKER.md#being-built",
   },
   containers: {
-    name: "Containers",
+    name: "Computers",
     page: "/soon/box",
-    summary: "Planned: your containers run on idle home PCs and Macs.",
-    state: "planned",
+    summary: "Not open yet: your own program, packed as a container, runs on other people's computers: Windows, Linux and Mac.",
+    state: "not open yet",
     follow: "issues/864",
   },
   gpu: {
-    name: "GPU jobs",
+    name: "AI models",
     page: "/soon/gpu",
-    summary: "Planned: your jobs run on idle graphics chips.",
-    state: "planned",
+    summary: "Not open yet: answers and speech to text from models that run on other people's graphics cards.",
+    state: "not open yet",
     follow: "issues/864",
   },
 } as const satisfies Record<string, Product>;
@@ -232,3 +232,6 @@ export function label(product: Product): string {
     ? product.name
     : `${product.name} (${product.state})`;
 }
+
+/** The sentence beside every place where somebody may share his internet line. */
+export const LINE_IS_YOURS = "Whether you may share your line depends on your country and your contract. You decide.";

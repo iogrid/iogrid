@@ -132,7 +132,7 @@ spec:
   # /address tells a home the address it is seen under. With one more proxy in
   # front of this edge, set TRUSTED_PROXY_HOPS (see README.md here) first.
   - kind: Rule
-    match: Host(`api.iogrid.org`) && PathRegexp(`^/api/v1/providers/(pair|address|[^/]+/(capabilities|program))$`)
+    match: Host(`api.iogrid.org`) && PathRegexp(`^/api/v1/providers/(pair|address|[^/]+/(capabilities|program|ai))$`)
     middlewares:
     - name: from-outside
     - name: cors-app-iogrid
@@ -225,6 +225,31 @@ spec:
     priority: 110
     services:
     - name: workloads-svc
+      port: 8080
+  tls:
+    secretName: iogrid-tls
+
+---
+# The line of a computer that runs customers' programs (ADR 0015): one WebSocket, open for days, with the
+# credential of the computer. Traefik takes its time limits off a connection that became a WebSocket.
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: api-iogrid-org-line
+  namespace: iogrid
+  labels:
+    app.kubernetes.io/part-of: iogrid
+spec:
+  entryPoints:
+  - websecure
+  routes:
+  - kind: Rule
+    match: Host(`api.iogrid.org`) && Path(`/v1/line`)
+    middlewares:
+    - name: from-outside
+    priority: 110
+    services:
+    - name: program-gateway
       port: 8080
   tls:
     secretName: iogrid-tls
@@ -339,6 +364,7 @@ spec:
     middlewares:
     - name: releases-latest
     - name: releases-version
+    - name: releases-ai
     services:
     - kind: TraefikService
       name: noop@internal
@@ -397,6 +423,7 @@ spec:
       || Path(`/v1/install-links/download`)
       || PathRegexp(`^/v1/install-files/[^/]+/[^/]+$`)
       || Path(`/v1/installs`)
+      || PathRegexp(`^/v1/programs(/[^/]+(/logs)?)?$`)
       || Path(`/v1/installs/events`)
       || Path(`/v1/installs/current`)
       || Path(`/v1/installs/current/app`)
@@ -406,6 +433,16 @@ spec:
     priority: 100
     services:
     - name: build-gateway
+      port: 8080
+  # Requests to a customer's own program on somebody's computer, whatever path it has, and to the door for AI
+  # (ADR 0014). The orders for programs are above, at build-gateway.
+  - kind: Rule
+    match: Host(`build.iogrid.org`) && (PathRegexp(`^/v1/programs/[^/]+/http(/.*)?$`) || PathRegexp(`^/v1/ai/(chat/completions|audio/(transcriptions|speech))$`))
+    middlewares:
+    - name: from-outside
+    priority: 100
+    services:
+    - name: program-gateway
       port: 8080
   - kind: Rule
     match: Host(`build.iogrid.org`) && PathRegexp(`^/v1/demos/[^/]+/(view|device)$`)

@@ -14,7 +14,7 @@ export const metadata: Metadata = {
 // /terms (Closes #463): the one page with the terms. /legal/tos and /legal/aup lead here.
 
 /** The texts below; the one for owners has its own date. */
-const LAST_UPDATED = "2026-12-27";
+const LAST_UPDATED = "2026-12-28";
 
 /** What the signs of others ask for (design/os.tsx, web/THIRD_PARTY.md). The sentence about the robot is Google's own. */
 const SIGNS = [

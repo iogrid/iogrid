@@ -331,6 +331,12 @@ func Mount(deps Deps) func(chi.Router) {
 				r.Post("/links", api.MakeLink)
 				r.Delete("/links/{id}", api.EndLink)
 				r.Delete("/links/{id}/visits/{visit}", api.EndLink)
+				// Its programs on other people's computers (ADR 0014).
+				r.Get("/programs", api.ListPrograms)
+				r.Post("/programs", api.StartProgram)
+				r.Get("/programs/{id}", api.OneProgram)
+				r.Delete("/programs/{id}", api.OneProgram)
+				r.Get("/programs/{id}/logs", api.ProgramLog)
 			})
 
 			// /admin ------------------------------------------------------

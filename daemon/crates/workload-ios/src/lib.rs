@@ -57,6 +57,7 @@ mod tart;
 mod tests;
 mod tools_job;
 mod vm_host;
+mod whole;
 
 use std::collections::BTreeMap;
 use std::future::Future;
@@ -73,6 +74,7 @@ use uuid::Uuid;
 
 use api::{Assignment, Attempt};
 use build::{End, Who};
+use build_poller::Room;
 use images::{no_space, Image, NoSpace};
 use logs::Logs;
 pub use looks::Looks;
@@ -86,6 +88,7 @@ use statement::{Failed, Made};
 use tart::{Limits, NotReady, Offer, Size, Tart, FEWEST_CPUS};
 pub use tools_job::Order as ToolsOrder;
 use vm_host::Starter;
+pub use whole::{Whole, WholeMac};
 
 /// A build or the making of an image is stopped when it leaves less free space on the
 /// disk of this Mac, in GB.
@@ -611,6 +614,8 @@ pub struct Runner {
     max_builds: usize,
     /// See [`Settings::memory`]. 0 without VMs: nothing says what such a build needs.
     memory: u64,
+    /// What is in it: builds and phones, or ioGrid's own AI programs.
+    room: Arc<Room>,
     /// Why this Mac runs Android phones and nothing else, if that is so.
     only_phones: Option<String>,
     limits: Limits,
@@ -695,6 +700,7 @@ impl Runner {
             kind,
             max_builds,
             memory,
+            room: Arc::new(Room::new(max_builds, memory)),
             only_phones: small.then(|| settings.host.only_phones()),
             limits: settings.limits,
             df: settings.tools.df.clone(),

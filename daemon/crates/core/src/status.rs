@@ -88,6 +88,9 @@ pub async fn report(cfg: &DaemonConfig) -> (String, i32) {
                 let what = what_runs(cfg.ios_runner, cfg.android_builds, small);
                 words += &format!("\n{what}: {}", view.ios_builds);
             }
+            if !view.programs.is_empty() {
+                words += &format!("\nprograms: {}", view.programs);
+            }
             if let Some(key) = iogrid_workload_ios::key_in_use(&cfg.state_dir) {
                 words += &format!("\nkey under the results of builds: {key}");
             }

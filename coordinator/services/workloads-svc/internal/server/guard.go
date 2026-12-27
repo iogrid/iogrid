@@ -99,7 +99,7 @@ func alsoRemoved(keys providerauth.KeyFunc, removed *bool) providerauth.KeyFunc 
 type fromBuildGateway struct{}
 
 // onlyBuildGateway is an interceptor for WorkloadSubmissionService. A build for iOS or
-// Android has one door, build-gateway: the limits and the bill are there. And what a
+// Android, and a customer's program, has one door, build-gateway: the limits and the bill are there. And what a
 // provider reports for a workload is passed on to the build named in its
 // "build_id" label: whoever could submit a workload with that label could end
 // somebody else's build. Both are refused from everybody else. It does nothing
@@ -116,6 +116,10 @@ var onlyBuildGateway = connect.UnaryInterceptorFunc(func(next connect.UnaryFunc)
 			if w.GetType() == commonv1.WorkloadType_WORKLOAD_TYPE_ANDROID_BUILD || w.GetAndroidBuild() != nil {
 				return nil, connect.NewError(connect.CodePermissionDenied,
 					errors.New("builds for Android enter only through build-gateway, which must send X-Iogrid-Dispatch-Token"))
+			}
+			if w.GetType() == commonv1.WorkloadType_WORKLOAD_TYPE_PROGRAM || w.GetProgram() != nil {
+				return nil, connect.NewError(connect.CodePermissionDenied,
+					errors.New("programs enter only through build-gateway, which must send X-Iogrid-Dispatch-Token"))
 			}
 			if _, labelled := w.GetLabels()["build_id"]; labelled {
 				return nil, connect.NewError(connect.CodePermissionDenied,

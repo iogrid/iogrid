@@ -122,8 +122,8 @@ function Sums({ sums, failed, mine }: { sums: OwnerEarnings | null; failed: bool
         <span className="lb">GRID earned so far{sums.earned.builds > 0 ? `, by ${countOf(sums.earned.builds)}` : ""}</span>
       </p>
       <p className="soft" style={{ marginTop: 10, maxWidth: "62ch" }}>
-        You get {sums.share} % of what a build or an open phone pays. What you order yourself earns
-        nothing on your own Mac. {whenPaid(sums, mine)}
+        You get {sums.share} % of what is paid for the work of your computer. What you order yourself earns
+        nothing there. {whenPaid(sums, mine)}
         {test ? " Test money: it pays here, and is not real money yet." : ""}
       </p>
       <Places sums={sums} mine={mine} />
@@ -276,7 +276,7 @@ function Orders({ which, onWhich, network }: { which: Which; onWhich: (which: Wh
 
   const rows = page?.builds ?? [];
   return (
-    <Section title="Builds and phones">
+    <Section title="Order by order">
       <div className="chips mt-4" role="group" aria-label="Which ones">
         {STATES.map(({ word, state }) => (
           <Button
@@ -297,7 +297,7 @@ function Orders({ which, onWhich, network }: { which: Which; onWhich: (which: Wh
       </div>
       {rows.length > 0 ? (
         <div style={{ marginTop: 16 }}>
-          <Rows label="Builds and phones">
+          <Rows label="Order by order">
             {rows.map((b) => (
               <Order key={b.build_id} b={b} network={network} />
             ))}
@@ -337,7 +337,7 @@ function Order({ b, network }: { b: EarningBuild; network?: string }) {
   const nothing = b.state === "refunded" || b.state === "own";
   return (
     <Row
-      title={`${WHAT[String(b.phone)]}, ${many(b.minutes, "minute")}`}
+      title={b.ai ? "AI models" : `${b.program ? "A program" : WHAT[String(b.phone)]}, ${many(b.minutes, "minute")}`}
       more={
         <>
           <span className="num">{whenOf(from)} to {dayOf(from) === dayOf(to) ? clock(to) : whenOf(to)}</span>

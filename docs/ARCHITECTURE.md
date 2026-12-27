@@ -133,8 +133,8 @@ daemon/
 │   ├── core/           supervisor process, IPC, state machine
 │   ├── transport/      gRPC client + bidirectional streaming
 │   ├── routing/        WireGuard tunnel + SOCKS5/HTTP CONNECT relay
-│   ├── workload-docker/ Docker workload runner (via bollard)
-│   ├── workload-gpu/   GPU workload runner (CUDA + MLX bindings)
+│   ├── line/           the line outwards, over which requests reach the programs on a computer (ADR 0015)
+│   ├── workload-program/ a customer's own program: the order, and the place that locks it in (ADR 0014)
 │   ├── workload-ios/   macOS Tart VM driver (objc2 + Virtualization.framework)
 │   ├── anti-abuse/     what a refusal is, for the parts that carry traffic (the check itself: §9.1)
 │   ├── scheduler/      cap + calendar + idle-detect logic (combined)
@@ -207,6 +207,7 @@ Each microservice is a separate Go module. Communication via gRPC (internal) + N
 | **proxy-gateway** | Customer-facing proxy | SOCKS5/HTTP CONNECT entry on `proxy.iogrid.org:443`, TLS termination, dispatches to providers via providers-svc |
 | **build-gateway** | Customer-facing iOS-CI | Receives build jobs and their source, reserves their price at `billing-svc` and settles it at the end ([ADR 0004](./adr/0004-paying-for-builds.md)), passes them to Mac providers through workloads-svc, keeps source, results and logs ([ADR 0003](./adr/0003-ios-build-delivery.md)). Owns the links to demos in the browser, their limits and their orders ([ADR 0006](./adr/0006-demo-in-the-browser.md)) |
 | **demo-gateway** | The sockets of a demo | Passes the picture of an app from the machine that runs it to a visitor's browser, and his touches back. Lets the two find a direct way to each other (WebRTC), and is the way back when there is none. Keeps nothing ([ADR 0006](./adr/0006-demo-in-the-browser.md)) |
+| **program-gateway** | Requests to customers' programs | Holds the line that a computer opens to us and sends the requests of customers down to their programs ([ADR 0014](./adr/0014-programs-on-somebodys-computer.md), [ADR 0015](./adr/0015-the-line.md)). The second program in the image of build-gateway, with a Deployment of its own. Off: no computer runs programs yet |
 | **payout-svc** | Paying the owners of Macs | Sends the payouts that `billing-svc` has approved, each one once, in test GRID on Solana's test network. It alone holds the key of the paying wallet, and nobody can call it ([ADR 0009](./adr/0009-providers-earn.md)). Off until an operator switches it on ([RUNBOOKS §10](./RUNBOOKS.md#10-paying-the-owners-of-macs)) |
 | **vpn-svc** | VPN sessions | Consumer-VPN session bring-up (incl. `POST /v1/vpn/sessions/mobile`), per-session inner-IP allocation, quota/entitlement |
 | **vpn-gateway** | Customer-facing VPN | VPN data-plane ingress; consumes from the same opted-in residential provider pool |
@@ -667,7 +668,7 @@ All records point at the mothership LB IP `45.151.123.50`. TTL 300 s so we can f
 | `admin.iogrid.org`     | A    | 45.151.123.50   | admin app (separate Next.js Deployment) :3000    |
 | `app.iogrid.org`       | A    | 45.151.123.50   | **301 → apex** (subdomain dropped, EPIC #422; kept during the cert grace window) |
 | `proxy.iogrid.org`     | A    | 45.151.123.50   | proxy-gateway :443 (TLS passthrough)             |
-| `build.iogrid.org`     | A    | 45.151.123.50   | build-gateway :8080; the sockets of demos: demo-gateway :8080 |
+| `build.iogrid.org`     | A    | 45.151.123.50   | build-gateway :8080; the sockets of demos: demo-gateway :8080; requests to programs and AI: program-gateway :8080 |
 | `releases.iogrid.org`  | A    | 45.151.123.50   | redirects to the provider's GitHub releases      |
 | `status.iogrid.org`    | A    | 45.151.123.50   | gateway-bff :8080 (URLRewrite to `/status`)      |
 
@@ -754,7 +755,7 @@ Each HTTPRoute targets a listener via `parentRefs[].sectionName`:
 | `httproute-apex-www.yaml`         | web :3000              | Apex `iogrid.org` + www serve the Next.js app  |
 | `httproute-app.yaml`              | (redirect)             | `app.iogrid.org` → 301 apex (subdomain dropped)|
 | `httproute-api.yaml`              | gateway-bff :8080      | REST + gRPC-web BFF                             |
-| `httproute-build.yaml`            | build-gateway :8080, demo-gateway :8080 | iOS-build orchestrator; the WebSockets of demos |
+| `httproute-build.yaml`            | build-gateway :8080, demo-gateway :8080, program-gateway :8080 | iOS-build orchestrator; the WebSockets of demos; requests to programs and AI |
 | `httproute-status.yaml`           | gateway-bff :8080      | URLRewrite to /status                          |
 | `tlsroute-proxy.yaml`             | proxy-gateway :443     | TLS passthrough                                |
 

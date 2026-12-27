@@ -28,8 +28,7 @@ WORKDIR /src/coordinator/services/build-gateway
 RUN --mount=type=cache,target=/root/.cache/go-build \
     --mount=type=cache,target=/go/pkg/mod \
     CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
-    go build -trimpath -ldflags='-s -w' \
-        -o /out/build-gateway ./cmd/build-gateway
+    go build -trimpath -ldflags='-s -w' -o /out/ ./cmd/build-gateway ./cmd/program-gateway
 
 # ---- the program for the machines of demos ------------------------------------
 # It runs on a Mac and is the same for each platform of this image (demo-device/README.md).
@@ -60,6 +59,8 @@ RUN --mount=type=cache,target=/root/.cache/go-build \
 FROM gcr.io/distroless/static-debian12:nonroot
 
 COPY --from=builder /out/build-gateway /usr/local/bin/build-gateway
+# A program of its own, in a Deployment of its own that names it as its command (docs/adr/0015).
+COPY --from=builder /out/program-gateway /usr/local/bin/program-gateway
 COPY --from=demo-kit /out/demo-kit.tar.gz /usr/local/share/iogrid/demo-kit.tar.gz
 COPY --from=demo-kit-android /out/demo-kit-android.tar.gz /usr/local/share/iogrid/demo-kit-android.tar.gz
 ENV BUILD_GATEWAY_DEMO_KIT=/usr/local/share/iogrid/demo-kit.tar.gz \

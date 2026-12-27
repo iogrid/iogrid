@@ -19,6 +19,7 @@ import (
 const (
 	workspace        = "44444444-4444-4444-8444-444444444444" // the customer's
 	foreignWorkspace = "55555555-5555-4555-8555-555555555555"
+	ownWorkspace     = "66666666-6666-4666-8666-666666666666" // of ioGrid
 
 	grid   = 1_000_000_000 // one GRID, in the unit of the ledger
 	minute = grid / 2      // what one minute costs, on a Mac for either platform
@@ -393,7 +394,7 @@ func books(t *testing.T, w *world) {
 			t.Errorf("workspace %s: %d charged for storage, on %d days of a phone", id, storage, days)
 		}
 	}
-	rows, err := w.billing.db.Query(ctx, `SELECT build_id, charged_minutes, phone_id <> '' FROM credit_hold WHERE workspace_id = $1`, workspace)
+	rows, err := w.billing.db.Query(ctx, `SELECT build_id, charged_minutes, phone_id <> '' FROM credit_hold WHERE workspace_id = $1 AND kind = 'build'`, workspace)
 	if err != nil {
 		t.Fatal(err)
 	}

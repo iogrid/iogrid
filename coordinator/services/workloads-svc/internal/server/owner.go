@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -68,9 +69,9 @@ func switchOffHandler(deps Deps) http.HandlerFunc {
 		id, idErr := uuid.Parse(chi.URLParam(r, "providerID"))
 		err := json.NewDecoder(r.Body).Decode(&in)
 		by, byErr := uuid.Parse(in.By)
-		known := func(p string) bool { return p == store.PlatformIOS || p == store.PlatformAndroid }
+		known := func(p string) bool { return slices.Contains(store.Platforms, p) }
 		if err := errors.Join(idErr, err, byErr); err != nil || len(in.Platforms) == 0 || !every(in.Platforms, known) {
-			svcauth.Error(w, http.StatusBadRequest, "invalid_argument", `a provider id, "by" and "platforms" are needed: ios, android`)
+			svcauth.Error(w, http.StatusBadRequest, "invalid_argument", `a provider id, "by" and "platforms" are needed: `+strings.Join(store.Platforms, ", "))
 			return
 		}
 		switch err := deps.Store.SwitchOff(r.Context(), id.String(), by.String(), in.Platforms); {
