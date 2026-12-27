@@ -507,6 +507,6 @@ test.describe("the page for the keys", () => {
     await ben.reload();
     await expect(ben.getByRole("status")).toHaveCount(0);
     await ben.goto(`${grid.webUrl}/account`);
-    await expect(ben.getByRole("heading", { name: "You", level: 1 })).toBeVisible();
+    await expect(ben.getByRole("heading", { name: "How I sign in" })).toBeVisible();
   });
 });
