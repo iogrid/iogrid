@@ -40,11 +40,8 @@ const serviceToken = "a-token-for-the-tests"
 //	get <n>: n bytes, then their hash; put <n>: takes n bytes and answers their hash; echo: everything back
 func internet(t testing.TB) (at, names string) {
 	t.Helper()
-	l, err := net.Listen("tcp4", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = l.Close() })
+	l, u := onePort(t)
+	t.Cleanup(func() { _ = l.Close(); _ = u.Close() })
 	go func() {
 		for {
 			c, err := l.Accept()
@@ -54,11 +51,6 @@ func internet(t testing.TB) (at, names string) {
 			go serves(c)
 		}
 	}()
-	u, err := net.ListenPacket("udp4", l.Addr().String())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = u.Close() })
 	go func() {
 		b := make([]byte, 2048)
 		for {
@@ -99,6 +91,23 @@ func internet(t testing.TB) (at, names string) {
 	return l.Addr().String(), d.LocalAddr().String()
 }
 
+// onePort is the same port for TCP and for datagrams. Another test may have one of the two.
+func onePort(t testing.TB) (l net.Listener, u net.PacketConn) {
+	t.Helper()
+	var err error
+	for range 20 {
+		if l, err = net.Listen("tcp4", "127.0.0.1:0"); err != nil {
+			break
+		}
+		if u, err = net.ListenPacket("udp4", l.Addr().String()); err == nil {
+			return l, u
+		}
+		_ = l.Close()
+	}
+	t.Fatal(err)
+	return nil, nil
+}
+
 var pattern = func() []byte {
 	b := make([]byte, 1<<20+13)
 	_, _ = rand.Read(b)
@@ -114,6 +123,9 @@ func serves(c net.Conn) {
 	}
 	var n int64
 	switch {
+	case strings.HasPrefix(line, "GET /"): // a website
+		page := "the page " + strings.Fields(line)[1]
+		_, _ = fmt.Fprintf(c, "HTTP/1.1 200 OK\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s", len(page), page)
 	case strings.HasPrefix(line, "echo"):
 		_, _ = io.Copy(c, r)
 	case scan(line, "get %d", &n):
@@ -238,7 +250,7 @@ type scene struct {
 	stdin    io.WriteCloser
 	mu       sync.Mutex
 	told     told
-	tells    chan string
+	clocks   chan map[string]step
 	toDevice *far
 	cfg      way.Config
 }
@@ -253,6 +265,18 @@ type told struct {
 		} `json:"devices"`
 	} `json:"status"`
 	Processor int64 `json:"processor_ms"`
+	// Clock is the answer to the word "clock": the time of each step since the last one.
+	Clock map[string]step `json:"clock"`
+}
+
+type step struct {
+	MS    float64 `json:"ms"`
+	Calls int64   `json:"calls"`
+}
+
+func (s *scene) clock() map[string]step {
+	_, _ = s.stdin.Write([]byte("clock\n"))
+	return <-s.clocks
 }
 
 // setUp starts our server and the home's program. home nil: the real network of this computer. toServer is how long the
@@ -286,7 +310,7 @@ func setUp(t testing.TB, w *world, home *network, toServer time.Duration) *scene
 		settings["through"], settings["addresses"] = through, home.addresses()
 	}
 	text, _ := json.Marshal(settings)
-	s := &scene{t: t, w: w, server: srv.URL, tells: make(chan string, 1), toDevice: newFar(t, srv.Listener.Addr().String(), toServer)}
+	s := &scene{t: t, w: w, server: srv.URL, clocks: make(chan map[string]step, 1), toDevice: newFar(t, srv.Listener.Addr().String(), toServer)}
 	s.home = exec.Command(program, string(text))
 	s.home.Env = append(os.Environ(), "RUST_LOG="+os.Getenv("HOME_LOG"))
 	s.home.Stderr = os.Stderr
@@ -304,20 +328,18 @@ func setUp(t testing.TB, w *world, home *network, toServer time.Duration) *scene
 	t.Cleanup(func() { _ = s.stdin.Close(); _ = s.home.Wait() })
 	go func() {
 		lines := bufio.NewScanner(out)
-		var table []string
 		for lines.Scan() {
 			var is told
-			if json.Unmarshal(lines.Bytes(), &is) == nil {
-				s.mu.Lock()
-				s.told = is
-				s.mu.Unlock()
-				if len(table) > 0 {
-					s.tells <- strings.Join(table, "\n")
-					table = nil
-				}
+			if json.Unmarshal(lines.Bytes(), &is) != nil {
 				continue
 			}
-			table = append(table, lines.Text())
+			if is.Clock != nil {
+				s.clocks <- is.Clock
+				continue
+			}
+			s.mu.Lock()
+			s.told = is
+			s.mu.Unlock()
 		}
 	}()
 	s.until(10*time.Second, "the home is at our server", func() bool { return s.says().Status.Server })

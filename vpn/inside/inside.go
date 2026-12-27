@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/netip"
 	"os"
+	"strings"
 	"sync"
 	"time"
 
@@ -63,9 +64,9 @@ func New(own, names netip.Addr, mtu int) (*Net, error) {
 	receive := tcpip.TCPReceiveBufferSizeRangeOption{Min: tcp.MinBufferSize, Default: 1 << 20, Max: window}
 	send := tcpip.TCPSendBufferSizeRangeOption{Min: tcp.MinBufferSize, Default: 1 << 20, Max: window}
 	grow := tcpip.TCPModerateReceiveBufferOption(true)
-	// Its CUBIC overflows a counter and stands still then (google/gvisor#11632), and its RACK sends too much again.
+	// Not its CUBIC: with that and 5 of 100 packets lost an upload stands still (measured with e2e/vpn-direct).
 	control := tcpip.CongestionControlOption("reno")
-	recovery := tcpip.TCPRecovery(0)
+	recovery := tcpip.TCPRACKLossDetection
 	for _, option := range []tcpip.SettableTransportProtocolOption{&sack, &receive, &send, &grow, &control, &recovery} {
 		if err := n.stack.SetTransportProtocolOption(tcp.ProtocolNumber, option); err != nil {
 			return nil, fmt.Errorf("inside: %T: %s", option, err)
@@ -99,7 +100,8 @@ func (n *Net) DialContext(ctx context.Context, network, address string) (net.Con
 	if ip, err := netip.ParseAddr(host); err == nil {
 		return n.dial(ctx, network, netip.AddrPortFrom(ip.Unmap(), uint16(port)))
 	}
-	all, err := n.names.LookupNetIP(ctx, "ip4", host)
+	// With the point at the end nothing of this computer's own network is tried as an ending.
+	all, err := n.names.LookupNetIP(ctx, "ip4", strings.TrimSuffix(host, ".")+".")
 	if err != nil {
 		return nil, err
 	}
