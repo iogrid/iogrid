@@ -26,6 +26,7 @@ func (g *green) sizes(its *owned) error {
 	row := map[string]string{"org.chromium.webview_shell": "-101|0|0|0", "com.android.gallery3d": "-101|1|1|0", "com.android.documentsui": "-101|2|2|0", "com.android.settings": "-101|3|3|0"}
 	ofTablet := map[string]string{"org.chromium.webview_shell": "-101|1|1|0", "com.android.gallery3d": "-101|2|2|0", "com.android.documentsui": "-101|3|3|0", "com.android.settings": "-101|4|4|0"}
 
+	listed := map[string]bool{}
 	// one opens the phone in a size, and says what is there.
 	one := func(name, size, his string, more ...string) error {
 		fmt.Printf("--- %s, as %q\n", name, size)
@@ -67,10 +68,13 @@ func (g *green) sizes(its *owned) error {
 			v.send(`{"t":"rotate","to":"portrait"}`)
 			time.Sleep(3 * time.Second)
 		}
-		v.swipes(0.5, 0.75, 0.2)
-		time.Sleep(2500 * time.Millisecond)
-		g.shot("all-apps-as-" + size)
-		v.goesHome(g)
+		if !listed[size] { // once is enough
+			listed[size] = true
+			v.swipes(0.5, 0.75, 0.2)
+			time.Sleep(2500 * time.Millisecond)
+			g.shot("all-apps-as-" + size)
+			v.goesHome(g)
+		}
 		if name == "as they all were" {
 			_, err := inRoot(moved)
 			t.verdict(err == nil, "he moves an icon: %v", err)
