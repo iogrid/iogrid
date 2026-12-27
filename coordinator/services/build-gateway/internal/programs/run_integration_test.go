@@ -332,6 +332,9 @@ func TestAHomeThatGoesAwayInEachState(t *testing.T) {
 		w.says(run, func(st *workloadclient.ProgramState) {
 			st.Status, st.Failure, st.FinishedAt = "failed", "gone", w.now().Add(-20*time.Second)
 		})
+		if i == computers {
+			w.goes(time.Minute) // the fourth in a row: a pause
+		}
 		now := w.program(p.ID)
 		w.isAt(now, Ready, Waiting, Ready)
 		if now.Copies[0].Runs != i+1 || w.newestRun(p.ID, 1) == run {
@@ -356,9 +359,9 @@ func TestAHomeThatGoesAwayInEachState(t *testing.T) {
 	w.pass()
 	last := w.program(p.ID)
 	w.isAt(last, Stopped, Stopped, Stopped)
-	w.charged(second, 6, stays, "owner of b") // 4 times 90 seconds
+	w.charged(second, 7, stays, "owner of b") // 4 times 90 seconds, and the pause
 	w.charged(w.newestRun(p.ID, 1), 1, stays, "owner of a9")
-	if last.Charged != "0.018" || w.ledger.Available(home) != 100*credit.Grid-9*stays || last.EndedAt == nil {
+	if last.Charged != "0.02" || w.ledger.Available(home) != 100*credit.Grid-10*stays || last.EndedAt == nil {
 		t.Errorf("charged %s, left %s", last.Charged, w.ledger.Available(home))
 	}
 	w.quiet()
@@ -602,6 +605,8 @@ func TestItIsNotTriedForEver(t *testing.T) {
 				w.comesTo(run, "a", c.stage)
 				w.goes(time.Minute)
 				w.ends(run, "failed", c.failure, c.retry)
+				w.later(longestRest) // longer than any pause before the next one
+				w.pass()
 			}
 		}
 		lose(tries - 1)
@@ -617,6 +622,60 @@ func TestItIsNotTriedForEver(t *testing.T) {
 		}
 		w.quiet()
 	}
+}
+
+// It ran for hours, and its computer goes away while the registry of its image does not answer: each computer gives it
+// back within seconds. It is there again when the registry is.
+func TestItsRegistryIsAwayForAWhile(t *testing.T) {
+	w := newWorld(t)
+	p := w.orders(Order{Image: "app", Stays: true})
+	run := w.newestRun(p.ID, 1)
+	w.comesTo(run, "a", "ready")
+	w.goes(time.Hour)
+	w.ends(run, "failed", "gone", false)
+	for i, away := 0, w.now(); w.now().Sub(away) < 25*time.Minute; w.goes(10 * time.Second) {
+		w.isAt(w.program(p.ID), Waiting, Waiting)
+		if next := w.newestRun(p.ID, 1); next != run {
+			run = next
+			w.comesTo(run, fmt.Sprint("b", i), "fetching")
+			w.ends(run, "failed", "owner", true)
+			i++
+		}
+	}
+	w.goes(longestRest)
+	w.comesTo(w.newestRun(p.ID, 1), "c", "ready")
+	w.isAt(w.program(p.ID), Ready, Ready)
+	w.quiet()
+}
+
+// One that ends goes to another computer while providers-svc does not say who earns from the first one. The credit that
+// the first run still holds is not used up.
+func TestTheNextRunWaitsForTheHoldBeforeIt(t *testing.T) {
+	w := newWorld(t)
+	w.ledger.Grant(home, 90*ends)
+	p := w.orders(Order{Image: "app", EndsAfterSecs: 3600})
+	run := w.newestRun(p.ID, 1)
+	w.comesTo(run, "a", "starting")
+	w.mu.Lock()
+	w.away = true
+	w.mu.Unlock()
+	w.comesTo(run, "a", "ready")
+	w.goes(2 * time.Minute)
+	w.ends(run, "failed", "owner", false)
+	w.goes(time.Minute)
+	if last := w.program(p.ID); last.State != Waiting || last.Reason != "Your GRID are being checked." {
+		t.Fatalf("%+v", last)
+	}
+	w.mu.Lock()
+	w.away = false
+	w.mu.Unlock()
+	w.goes(time.Minute)
+	next := w.newestRun(p.ID, 1)
+	if h := w.ledger.Hold(next); next == run || h == nil || !h.Open {
+		t.Fatalf("the next run %s holds %+v", next, h)
+	}
+	w.charged(run, 2, ends, "owner of a")
+	w.quiet()
 }
 
 // What the program of a computer says of the end of a run, and what that makes of the copy: the words of the

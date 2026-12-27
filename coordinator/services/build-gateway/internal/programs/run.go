@@ -53,6 +53,8 @@ const (
 	// tries is how many runs a copy has in all without that. Computers go away or are taken back, which says little
 	// about the program, and there may be a single one that could run it.
 	tries = 10
+	// longestRest is the longest pause between two of them for a program that was ready before.
+	longestRest = time.Hour
 	// warnAhead is how long before the end of his GRID a customer reads of it.
 	warnAhead = 24 * time.Hour
 	// atOnce is how many runs one pod looks at beside each other.
@@ -304,13 +306,26 @@ func laterThan(t, before time.Time) time.Time {
 
 // hand gives a run to the queue, once its credit is held if it is one that ends.
 func (s *Service) hand(ctx context.Context, p *program, r *run, now time.Time) (*run, error) {
-	if why, err := s.tried(ctx, p, r); err != nil {
+	if why, next, err := s.tried(ctx, p, r); err != nil {
 		return nil, err
+	} else if now.Before(next) {
+		r.State, r.Reason, r.NextAt = Waiting, why, next
+		return nil, nil
 	} else if why != "" {
 		r.State, r.Reason, r.EndedAt = Failed, why, &now
 		return nil, nil
 	}
 	if !p.Ours && !p.Order.Stays && r.Hold == "" {
+		// The run before it may hold the same credit still: until providers-svc says who earns from it, or billing-svc
+		// answers. The customer has not used it up.
+		var open bool
+		if err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT FROM program_runs WHERE program_id = $1 AND copy = $2 AND id <> $3 AND hold = 'open')`,
+			p.ID, r.Copy, r.ID).Scan(&open); err != nil {
+			return nil, fmt.Errorf("programs: the hold of the run before: %w", err)
+		} else if open {
+			r.State, r.Reason = Waiting, "Your GRID are being checked."
+			return nil, nil
+		}
 		if held, err := s.holdAll(ctx, p, r, now); !held || err != nil {
 			return nil, err
 		}
@@ -331,30 +346,39 @@ func (s *Service) hand(ctx context.Context, p *program, r *run, now time.Time) (
 }
 
 // tried says why a copy gets no further computer: "" while it does. One that stays may have as many as it likes,
-// as long as it works for a while on one of them now and then.
-func (s *Service) tried(ctx context.Context, p *program, r *run) (string, error) {
+// as long as it works for a while on one of them now and then. If it was ready before, three computers in a row are
+// no proof against it, for its registry may be away for a while: from the fourth on it gets the next one after a
+// pause, which doubles each time, and next says when.
+func (s *Service) tried(ctx context.Context, p *program, r *run) (why string, next time.Time, err error) {
 	if strings.HasPrefix(p.Order.Image, ownAI) {
-		return "", nil // it gives way to each build and phone on its Mac, which says nothing about it
+		return "", next, nil // it gives way to each build and phone on its Mac, which says nothing about it
 	}
 	var could, all, begun int
-	var why string
+	var last *time.Time
 	if err := s.pool.QueryRow(ctx, `
 WITH had AS (SELECT * FROM program_runs WHERE program_id = $1 AND copy = $2 AND id <> $3),
      since AS (SELECT * FROM had WHERE created_at > coalesce((SELECT max(created_at) FROM had WHERE ended_at - ready_at >= $4::interval), '-infinity'))
 SELECT (SELECT count(DISTINCT provider_id) FROM since WHERE retry), (SELECT count(*) FROM since),
        (SELECT count(*) FROM had WHERE ready_at IS NOT NULL),
-       coalesce((SELECT reason FROM had ORDER BY created_at DESC LIMIT 1), '')`, p.ID, r.Copy, r.ID, worked).Scan(&could, &all, &begun, &why); err != nil {
-		return "", fmt.Errorf("programs: the computers of a copy: %w", err)
+       coalesce((SELECT reason FROM had ORDER BY created_at DESC LIMIT 1), ''), (SELECT max(ended_at) FROM since)`,
+		p.ID, r.Copy, r.ID, worked).Scan(&could, &all, &begun, &why, &last); err != nil {
+		return "", next, fmt.Errorf("programs: the computers of a copy: %w", err)
 	}
+	goesOn := p.Order.Stays && p.WasReady
 	switch {
-	case could >= computers:
-		return fmt.Sprintf("%d computers have tried it. %s", could, why), nil
+	case could >= computers && !goesOn:
+		return fmt.Sprintf("%d computers have tried it. %s", could, why), next, nil
 	case all >= tries:
-		return fmt.Sprintf("It was tried %d times. %s", all, why), nil
+		return fmt.Sprintf("It was tried %d times. %s", all, why), next, nil
 	case !p.Order.Stays && begun >= computers:
-		return fmt.Sprintf("It was begun %d times and never got to its end. %s", begun, why), nil
+		return fmt.Sprintf("It was begun %d times and never got to its end. %s", begun, why), next, nil
+	case goesOn && all > computers && last != nil:
+		next = last.Add(min(time.Minute<<(all-computers-1), longestRest))
+		if s.now().Before(next) {
+			return "It was tried " + fmt.Sprint(all) + " times in a row, and is tried again at " + next.UTC().Format("15:04") + " UTC. " + why, next, nil
+		}
 	}
-	return "", nil
+	return "", time.Time{}, nil
 }
 
 func request(p *program, r *run) *workloadsv1.ProgramRequest {

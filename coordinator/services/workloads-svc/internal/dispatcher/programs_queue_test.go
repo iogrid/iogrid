@@ -503,6 +503,25 @@ func TestPrograms_AComputerThatGivesItBack(t *testing.T) {
 	e.hands(d, broken, last)
 }
 
+// Three customers may be three accounts of one person, who has a computer that says ready of everything. Whatever they
+// say of the other computers, a program waits for one of these no longer than betterFirst.
+func TestPrograms_ThreeCustomersTakeNoComputerAway(t *testing.T) {
+	e := newBuildEnv(t)
+	d := e.programs()
+	m := e.computer("a", "owner a")
+	for _, c := range []string{"1", "2", "3"} {
+		of := func(w *store.Workload) { w.WorkspaceID = c }
+		e.stage(d, e.hands(d, e.computer("own", "customer"), e.run(d, "p"+c, 1, 1, of)), store.StageReady)
+		e.elapsed += betterFirst
+		again := e.run(d, "p"+c, 1, 1, of)
+		e.tells(d, e.hands(d, m, again), ProgramReport{Status: store.StatusFailed, ExitCode: -1, Failure: failureOwner, Retry: true})
+	}
+	good := e.run(d, "good", 1, 1, nil)
+	e.hands(d, m)
+	e.elapsed += betterFirst
+	e.hands(d, m, good)
+}
+
 // Customers order programs that no computer can take, and pay more for them than the others. Each computer hands
 // them back, again and again. That stops nobody else.
 func TestPrograms_OrdersThatNoComputerCanTakeStopNobody(t *testing.T) {

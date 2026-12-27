@@ -34,7 +34,9 @@ const (
 	steadyHours = int(store.SteadyFor/time.Hour) / 2
 	betterFirst = time.Minute
 	// A computer that could not run the programs of programRests customers within programRest, which others could,
-	// gets none for so long. It also does not get a program again within that time that it has handed back.
+	// gets for so long only what no other computer has taken for betterFirst: three accounts of one person are three
+	// customers too, so their word takes no computer away from everybody. It also does not get a program again within
+	// that time that it has handed back.
 	programRests = 3
 	programRest  = 30 * time.Minute
 	// modelRest is the same for a model of ours on a Mac. It gives way to each build and phone, says itself in
@@ -184,8 +186,12 @@ func (d *D) programFor(ctx context.Context, m store.Mac) (*Handover, error) {
 		return nil, nil
 	}
 	now := d.now()
-	if n, err := d.Store.HandedBack(ctx, m.ProviderID, now.Add(-programRest)); err != nil || n >= programRests {
+	back, err := d.Store.HandedBack(ctx, m.ProviderID, now.Add(-programRest))
+	if err != nil {
 		return nil, err
+	}
+	if back >= programRests {
+		queue = slices.DeleteFunc(queue, func(w *store.Workload) bool { return now.Sub(w.SubmittedAt) < betterFirst })
 	}
 	rank := func(w *store.Workload) int {
 		switch {
