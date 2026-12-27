@@ -8,8 +8,9 @@ iogridd fetches them by itself and compares each file with the list that is comp
 Models
 ------
 
-ggml-small.en.bin, ggml-small.en-encoder.mlmodelc.zip
-    Whisper small.en by OpenAI, converted by the makers of whisper.cpp. MIT, Copyright (c) 2022 OpenAI. Not changed.
+ggml-small.en.bin, ggml-small.en-encoder.mlmodelc.zip,
+ggml-large-v3-turbo.bin, ggml-large-v3-turbo-encoder.mlmodelc.zip
+    Whisper small.en and large-v3-turbo by OpenAI, converted by the makers of whisper.cpp. MIT, Copyright (c) 2022 OpenAI. Not changed.
     https://huggingface.co/ggerganov/whisper.cpp at 5359861c739e955e79d9a303bcbc70fb988958b1
 
 backbone-ptq.gguf, zac-keep2.gguf, spk-encoder.gguf, zonos3-savannah.codes.npy, zonos3-wyatt.codes.npy
@@ -59,7 +60,8 @@ The commands that build all of it, with their switches: images/ai-mac/build.sh i
 Licence texts
 =============
 
-Those of the other programs lie in the folder "licences" of ai-mac-1.tar.gz.
+Those of the other programs lie in the folder "licences" of ai-mac-1.tar.gz, and what others have in ONNX Runtime is in
+onnxruntime-ThirdPartyNotices.txt in this release.
 
 Whisper
 -------
