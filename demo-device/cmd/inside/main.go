@@ -5,11 +5,13 @@
 //	inside begin <program> <argument>...   closes the way past every network, and becomes that program
 //	inside kernel                          says whether that way is closed for whoever starts this
 //	inside network <address:port>...       says which of these places can be reached from here, and whether root can be had
+//	inside word <file> <name> <value>      changes one word in the settings of an app, before Android has begun
 //
-// The last two say one line for each thing: "open <what>" or "shut <what>". Before them "works", when this program has reached something
+// kernel and network say one line for each thing: "open <what>" or "shut <what>". Before them "works", when this program has reached something
 // that is open for sure: one that reaches nothing at all would prove nothing.
 //
-// It is a program of its own because it has to run inside Android, which has none of the libraries of the machine.
+// It is a program of its own because it has to run inside Android, which has none of the libraries of the machine, and also before Android's own
+// programs can: those need a loader that Android brings while it starts.
 package main
 
 import (
@@ -40,8 +42,13 @@ func main() {
 		kernel()
 	case len(args) > 1 && args[0] == "network":
 		network(args[1:])
+	case len(args) == 4 && args[0] == "word":
+		if err := word(args[1], args[2], args[3]); err != nil {
+			fmt.Fprintln(os.Stderr, "inside:", err)
+			os.Exit(1)
+		}
 	default:
-		fmt.Fprintln(os.Stderr, "usage: inside begin <program> <argument>... | kernel | network <address:port>...")
+		fmt.Fprintln(os.Stderr, "usage: inside begin <program> <argument>... | kernel | network <address:port>... | word <file> <name> <value>")
 		os.Exit(2)
 	}
 }
@@ -83,6 +90,20 @@ func begin(program []string) error {
 		return fmt.Errorf("the kernel does not take the rule: %w", err)
 	}
 	return fmt.Errorf("%s does not begin: %w", program[0], syscall.Exec(program[0], program, os.Environ()))
+}
+
+// word changes a string that is there already. The file stays the same one, with its owner and its rights: the app has to read it.
+func word(file, name, value string) error {
+	raw, err := os.ReadFile(file)
+	if err != nil {
+		return err
+	}
+	before, rest, is := strings.Cut(string(raw), `<string name="`+name+`">`)
+	_, after, ends := strings.Cut(rest, "</string>")
+	if !is || !ends {
+		return fmt.Errorf("%s does not have %s", file, name)
+	}
+	return os.WriteFile(file, []byte(before+`<string name="`+name+`">`+value+"</string>"+after), 0o600)
 }
 
 func kernel() {

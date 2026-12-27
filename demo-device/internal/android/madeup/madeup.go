@@ -303,6 +303,8 @@ func inside(args []string) error {
 		return nil
 	case args[1] == "/system/bin/sh":
 		return shell(args[3], true)
+	case len(args) == 6 && args[1] == "/iogrid-inside" && args[2] == "word" && args[4] == "idp_grid_name":
+		return say("grid", args[5])
 	}
 	return fmt.Errorf("docker exec %v", args)
 }

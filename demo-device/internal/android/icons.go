@@ -58,7 +58,8 @@ func (p *Phone) again(ctx context.Context) {
 	if p.Grid != tabletGrid || p.tablet() {
 		return
 	}
-	if _, err := p.Root(ctx, 20*time.Second, `said=$(sed 's|"idp_grid_name">[^<]*<|"idp_grid_name">`+string(usualGrid)+`<|' `+itsWords+`) && [ -n "$said" ] && printf '%s\n' "$said" > `+itsWords); err != nil {
+	// Android's own programs cannot run yet: there is no loader for them.
+	if _, err := docker(ctx, 20*time.Second, "exec", name, insideThere, "word", itsWords, "idp_grid_name", string(usualGrid)); err != nil {
 		p.Log("the home screen may not be as it was before the phone was a tablet: %v", err)
 	}
 }

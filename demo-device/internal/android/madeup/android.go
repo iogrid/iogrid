@@ -233,9 +233,6 @@ func shell(script string, root bool) error {
 		}
 		return itsIcons(script)
 	}
-	if root && strings.Contains(script, `"idp_grid_name">4_by_4<`) {
-		return say("grid", "4_by_4")
-	}
 	if root && strings.Contains(script, "idp_grid_name") {
 		fmt.Println(divided())
 		return say("grid", divided())
