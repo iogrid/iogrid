@@ -69,8 +69,8 @@ func TestLooks(t *testing.T) {
 	pays("not here yet", 0, "operator", "26 minutes", "1 minute")
 
 	for want, look := range map[string]news.Look{
-		fmt.Sprintf("first %s of %s: 4.25 GRID, 0 minutes", ann, ann): first(pool),
-		fmt.Sprintf("paid slow of %s: 100 GRID, 26 minutes", ws):      paid(pool),
+		fmt.Sprintf("first %s of %s: 0 minutes", ann, ann): first(pool),
+		fmt.Sprintf("paid slow of %s: 26 minutes", ws):     paid(pool),
 	} {
 		events, err := look(t.Context())
 		if err != nil {
@@ -82,18 +82,10 @@ func TestLooks(t *testing.T) {
 			if whose == uuid.Nil {
 				whose = e.Workspace
 			}
-			got = append(got, fmt.Sprintf("%s %s of %s: %s GRID, %d minutes", e.Kind, e.Name, whose, e.Facts.GRID, e.Facts.Minutes))
+			got = append(got, fmt.Sprintf("%s %s of %s: %d minutes", e.Kind, e.Name, whose, e.Facts.Minutes))
 		}
 		if strings.Join(got, "; ") != want {
 			t.Errorf("%q, want %q", got, want)
-		}
-	}
-}
-
-func TestGrid(t *testing.T) {
-	for amount, want := range map[int64]string{100_000_000_000: "100", 4_250_000_000: "4.25", 4_259_999_999: "4.25", 10_000_000: "0.01", 1_500_000_000: "1.50"} {
-		if got := grid(amount); got != want {
-			t.Errorf("%d is %s, want %s", amount, got, want)
 		}
 	}
 }

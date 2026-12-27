@@ -3,8 +3,10 @@
 package mailnews
 
 import (
+	"encoding/json"
 	"os"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -36,10 +38,12 @@ func TestLooks(t *testing.T) {
 		t.Fatal(err)
 	}
 	owner := uuid.New()
+	called := map[string]string{} // each computer, as the test calls it
 	computer := func(name, silentFor, set string) uuid.UUID {
 		t.Helper()
 		id := uuid.New()
-		sql(`INSERT INTO providers (id, owner_user_id, display_name, last_seen_at, build_trusted_at) VALUES ($1, $2, $3, now() - $4::text::interval, now())`, id, owner, name, silentFor)
+		sql(`INSERT INTO providers (id, owner_user_id, display_name, last_seen_at, build_trusted_at) VALUES ($1, $2, $3, now() - $4::text::interval, now())`, id, owner, "Büro "+name, silentFor)
+		called[id.String()] = name
 		if set != "" {
 			sql(`UPDATE providers SET `+set+` WHERE id = $1`, id)
 		}
@@ -61,7 +65,10 @@ func TestLooks(t *testing.T) {
 				t.Errorf("%+v", e)
 			}
 			seen[e.Name] = true
-			got = append(got, e.Facts.Name)
+			if told, err := json.Marshal(e); err != nil || strings.Contains(string(told), "Büro") {
+				t.Errorf("%s has the name of a computer: %v", told, err)
+			}
+			got = append(got, called[e.About])
 		}
 		slices.Sort(got)
 		return got
@@ -94,6 +101,6 @@ func TestLooks(t *testing.T) {
 	is("silent", silent(pool), "silent")
 
 	// All at once: then it is we that hear nothing.
-	sql(`UPDATE providers SET last_seen_at = now() - interval '70 minutes' WHERE display_name <> 'up 1'`)
+	sql(`UPDATE providers SET last_seen_at = now() - interval '70 minutes' WHERE display_name <> 'Büro up 1'`)
 	is("our own fault", silent(pool))
 }

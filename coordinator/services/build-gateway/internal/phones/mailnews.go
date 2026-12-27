@@ -2,7 +2,6 @@ package phones
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"time"
 
@@ -55,19 +54,11 @@ func (s *Service) low(ctx context.Context) ([]news.Event, error) {
 		if left < 1 || left > lowAt {
 			continue
 		}
-		f := news.Facts{Minutes: left, More: -1}
 		var first string
 		for _, open := range b.Open {
-			if open.Free || open.Ended || open.PhoneID == "" {
-				continue
-			}
-			if f.More++; f.More > 0 {
-				continue
-			}
-			first = open.BuildID
-			err := s.pool.QueryRow(ctx, `SELECT name FROM build_gateway_phones WHERE id = $1`, open.PhoneID).Scan(&f.Name)
-			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-				return nil, fmt.Errorf("the name of a phone: %w", err)
+			if !open.Free && !open.Ended && open.PhoneID != "" {
+				first = open.BuildID
+				break
 			}
 		}
 		if first == "" {
@@ -75,7 +66,7 @@ func (s *Service) low(ctx context.Context) ([]news.Event, error) {
 		}
 		now := time.Now()
 		events = append(events, news.Event{
-			Kind: news.Low, Name: first + " " + now.UTC().Format(time.DateOnly), About: id, Workspace: workspace, At: now, Facts: f,
+			Kind: news.Low, Name: first + " " + now.UTC().Format(time.DateOnly), About: id, Workspace: workspace, At: now, Facts: news.Facts{Minutes: left},
 		})
 	}
 	return events, failed
@@ -84,21 +75,20 @@ func (s *Service) low(ctx context.Context) ([]news.Event, error) {
 // unpaidNews are the workspaces whose GRID did not suffice for what their phones keep, since the last
 // day. All phones of one workspace are one event.
 func (s *Service) unpaidNews(ctx context.Context) ([]news.Event, error) {
-	rows, err := s.pool.Query(ctx, `SELECT workspace_id, min(unpaid_since), (count(*) - 1)::int, (array_agg(name ORDER BY unpaid_since, id))[1]
+	rows, err := s.pool.Query(ctx, `SELECT workspace_id, min(unpaid_since)
 		FROM build_gateway_phones WHERE deleted_at IS NULL AND unpaid_since > now() - interval '24 hours'
 		GROUP BY workspace_id ORDER BY workspace_id`)
 	if err != nil {
 		return nil, fmt.Errorf("look for phones that nobody pays for: %w", err)
 	}
 	var events []news.Event
-	var id, name string
+	var id string
 	var since time.Time
-	var more int
-	_, err = pgx.ForEachRow(rows, []any{&id, &since, &more, &name}, func() error {
+	_, err = pgx.ForEachRow(rows, []any{&id, &since}, func() error {
 		if workspace, err := uuid.Parse(id); err == nil {
 			events = append(events, news.Event{
 				Kind: news.Kept, Name: fmt.Sprintf("%s %d", id, since.Unix()), About: id, Workspace: workspace, At: since,
-				Facts: news.Facts{Name: name, More: more, Day: since.Add(keptFor).UTC().Format(time.DateOnly)},
+				Facts: news.Facts{Day: since.Add(keptFor).UTC().Format(time.DateOnly)},
 			})
 		}
 		return nil

@@ -17,15 +17,14 @@ var examples = []struct {
 	facts      facts
 	subject    string
 }{
-	{"ready", news.Ready, facts{Facts: news.Facts{Name: "Mac mini"}}, "Mac mini is ready"},
-	{"first", news.First, facts{Facts: news.Facts{GRID: "4.25"}}, "Your computer did its first work"},
-	{"silent", news.Silent, facts{Facts: news.Facts{Name: "PC in the attic"}}, "PC in the attic is silent"},
-	{"low", news.Low, facts{Facts: news.Facts{Name: "My Android", Minutes: 4}}, "Your GRID last for 4 minutes"},
-	{"low-many", news.Low, facts{Facts: news.Facts{Name: "My Android", More: 2, Minutes: 1}}, "Your GRID last for 1 minute"},
-	{"kept", news.Kept, facts{Facts: news.Facts{Name: "My Android", Day: "2027-01-25"}}, "My Android is kept until at least 25 January"},
-	{"kept-many", news.Kept, facts{Facts: news.Facts{Name: "My Android", More: 2, Day: "2027-01-25"}}, "My Android and 2 more are kept until at least 25 January"},
-	{"paid", news.Paid, facts{Facts: news.Facts{GRID: "100", Minutes: 26}}, "Your 100 GRID are here"},
-	{"paid-hours", news.Paid, facts{Facts: news.Facts{GRID: "100", Minutes: 200}}, "Your 100 GRID are here"},
+	{"ready", news.Ready, facts{}, "Your computer is ready"},
+	{"first", news.First, facts{}, "Your computer did its first work"},
+	{"silent", news.Silent, facts{}, "Your computer is silent"},
+	{"low", news.Low, facts{Facts: news.Facts{Minutes: 4}}, "Your GRID last for 4 minutes"},
+	{"low-one", news.Low, facts{Facts: news.Facts{Minutes: 1}}, "Your GRID last for 1 minute"},
+	{"kept", news.Kept, facts{Facts: news.Facts{Day: "2027-01-25"}}, "Your phone is kept until at least 25 January"},
+	{"paid", news.Paid, facts{Facts: news.Facts{Minutes: 26}}, "Your GRID are here"},
+	{"paid-hours", news.Paid, facts{Facts: news.Facts{Minutes: 200}}, "Your GRID are here"},
 	{"invited", Invited, facts{}, "You are invited"},
 	{"opened", Opened, facts{What: "vpn", Page: "/vpn"}, "The VPN is open"},
 }
@@ -95,48 +94,17 @@ func withLink(shown, page string) string {
 	return strings.Replace(shown, " "+m[2]+" ", " "+m[2]+" "+m[1]+" ", 1)
 }
 
-// A name is what somebody has typed, in the subject of a mail.
-func TestCalled(t *testing.T) {
-	for in, want := range map[string]string{
-		"Mac mini":                       "Mac mini",
-		"  Büro\tPC \n":                  "Büro PC",
-		"mini\r\nBcc: eve@example.org":   "Your computer",
-		"mini\r\nBcc: eve":               "mini Bcc: eve",
-		"":                               "Your computer",
-		"\u202e\u200b":                   "Your computer",
-		"https://evil.example/in":        "Your computer",
-		"evil.example":                   "Your computer",
-		"www.evil":                       "Your computer",
-		"MacBook Pro 14.2":               "MacBook Pro 14.2",
-		strings.Repeat("a", 61):          strings.Repeat("a", 60) + "…",
-		"<b>fat</b>":                     "Your computer",
-		"<i> & \"you\"":                  "<i> & \"you\"",
-		"DESKTOP-4F2K9 (upstairs, left)": "DESKTOP-4F2K9 (upstairs, left)",
-		"ann@example.org":                "Your computer",
-		"\xff\xfe":                       "Your computer",
-	} {
-		if got := called(in, "Your computer"); got != want {
-			t.Errorf("%q is called %q, want %q", in, got, want)
-		}
-	}
-	w, err := write(news.Silent, facts{Facts: news.Facts{Name: `<i> & "you"`}}, site)
-	if err != nil || strings.Contains(w.HTML, "<i>") || !strings.Contains(w.HTML, "&lt;i&gt; &amp;") {
-		t.Errorf("a name is a tag: %v\n%s", err, w.HTML)
-	}
-}
-
 func TestWrite_NothingIsMissing(t *testing.T) {
 	for name, c := range map[string]struct {
 		kind  string
 		facts facts
 	}{
-		"no such kind":         {"news", facts{}},
-		"no amount":            {news.First, facts{}},
-		"an amount with words": {news.Paid, facts{Facts: news.Facts{GRID: "100 of the best", Minutes: 9}}},
-		"no minutes":           {news.Low, facts{}},
-		"no day":               {news.Kept, facts{Facts: news.Facts{Day: "soon"}}},
-		"nothing opens":        {Opened, facts{Page: "/"}},
-		"a page elsewhere":     {Opened, facts{What: "vpn", Page: "//evil.example"}},
+		"no such kind":     {"news", facts{}},
+		"no minutes":       {news.Low, facts{}},
+		"no day":           {news.Kept, facts{Facts: news.Facts{Day: "soon"}}},
+		"no time":          {news.Paid, facts{}},
+		"nothing opens":    {Opened, facts{Page: "/"}},
+		"a page elsewhere": {Opened, facts{What: "vpn", Page: "//evil.example"}},
 	} {
 		if w, err := write(c.kind, c.facts, site); err == nil && !strings.Contains(w.Text, site) {
 			t.Errorf("%s: %q", name, w.Text)

@@ -256,7 +256,7 @@ func (e *env) states(what string, want ...string) {
 }
 
 func silent(user uuid.UUID, computer, name string) news.Event {
-	return news.Event{Kind: news.Silent, Name: name, About: computer, User: user, At: time.Now().Add(-time.Hour), Facts: news.Facts{Name: "Büro"}}
+	return news.Event{Kind: news.Silent, Name: name, About: computer, User: user, At: time.Now().Add(-time.Hour)}
 }
 
 func TestOneMailForOneEvent(t *testing.T) {
@@ -289,7 +289,7 @@ func TestOneMailForOneEvent(t *testing.T) {
 	old.At = time.Now().Add(-4 * time.Hour)
 	e.tell(first, old, news.Old)
 	e.tell(first, silent(uuid.New(), "a fourth", "whose"), news.Nobody)
-	paid := news.Event{Kind: news.Paid, Name: "a payment", About: hers.String(), Workspace: hers, At: time.Now(), Facts: news.Facts{GRID: "100", Minutes: 26}}
+	paid := news.Event{Kind: news.Paid, Name: "a payment", About: hers.String(), Workspace: hers, At: time.Now(), Facts: news.Facts{Minutes: 26}}
 	e.tell(second, paid, news.Taken)
 
 	// Two pods send, and each mail leaves once.
@@ -297,7 +297,7 @@ func TestOneMailForOneEvent(t *testing.T) {
 		all.Go(func() { e.all(b) })
 	}
 	all.Wait()
-	e.got("once each", "ann@example.org: Büro is silent", "ann@example.org: Büro is silent", "ann@example.org: Your 100 GRID are here")
+	e.got("once each", "ann@example.org: Your GRID are here", "ann@example.org: Your computer is silent", "ann@example.org: Your computer is silent")
 	e.states("all are sent", "paid sent 1", "silent sent 1", "silent sent 1")
 	e.tell(e.box(), paid, news.Known)
 	if e.due(); e.all(e.box()) != 0 {
@@ -345,7 +345,7 @@ func TestServerIsAwayAndComesBack(t *testing.T) {
 	e.due()
 	e.all(e.box())
 	e.states("it is back", "silent sent 4")
-	e.got("it is back", "ann@example.org: Büro is silent")
+	e.got("it is back", "ann@example.org: Your computer is silent")
 
 	// Away until nobody wants to know it any more.
 	e.office.set(func(o *postOffice) { o.closed = true })
@@ -369,7 +369,7 @@ func TestServerIsAwayAndComesBack(t *testing.T) {
 	e.due()
 	e.all(b)
 	e.states("refused", "silent late 2", "silent refused 1", "silent refused 1", "silent sent 4")
-	e.got("only the one", "ann@example.org: Büro is silent")
+	e.got("only the one", "ann@example.org: Your computer is silent")
 }
 
 // The service ends, or loses the server, at each place where it matters.
@@ -394,7 +394,7 @@ func TestStopInTheMiddle(t *testing.T) {
 	}
 	e.due()
 	e.all(e.box())
-	e.got("after the restart", "ann@example.org: Büro is silent")
+	e.got("after the restart", "ann@example.org: Your computer is silent")
 	// The first pod was not dead, only slow. It is at its dot now, and does not make it.
 	host, port, _ := net.SplitHostPort(e.office.addr)
 	n, _ := strconv.Atoi(port)
@@ -419,7 +419,7 @@ func TestStopInTheMiddle(t *testing.T) {
 	if e.office.halves != 1 {
 		t.Errorf("the server saw %d mails break off, want 1", e.office.halves)
 	}
-	e.got("the slow pod", "ann@example.org: Büro is silent")
+	e.got("the slow pod", "ann@example.org: Your computer is silent")
 
 	// After the dot: nobody knows, and it is not sent again.
 	if err := b.handOver(bg, take("after the dot")); err != nil {
@@ -435,7 +435,7 @@ func TestStopInTheMiddle(t *testing.T) {
 	e.due()
 	e.all(e.box())
 	e.states("no answer", "silent sent 2", "silent unsure 1", "silent unsure 2")
-	e.got("the server had it", "ann@example.org: Büro is silent", "ann@example.org: Büro is silent")
+	e.got("the server had it", "ann@example.org: Your computer is silent", "ann@example.org: Your computer is silent")
 
 	// A pod that is told to end finishes the mail in its hand, and begins no other one.
 	e.office.set(func(o *postOffice) { o.slow, o.dot = 300*time.Millisecond, make(chan struct{}, 9) })
@@ -455,7 +455,7 @@ func TestWhoGetsNone(t *testing.T) {
 	b := e.box()
 	ann, hers := e.person("ann@example.org")
 	bob, _ := e.person("bob@example.org")
-	kept := news.Event{Kind: news.Kept, Name: "kept", About: hers.String(), Workspace: hers, At: time.Now(), Facts: news.Facts{Name: "My Android", Day: "2027-01-25"}}
+	kept := news.Event{Kind: news.Kept, Name: "kept", About: hers.String(), Workspace: hers, At: time.Now(), Facts: news.Facts{Day: "2027-01-25"}}
 
 	// She has switched off all, and hears what is about her money all the same.
 	e.sql(`UPDATE users SET notification_prefs = '{"computer_silent":{"email":false},"kept":{"email":false}}' WHERE id = $1`, ann)
@@ -464,14 +464,14 @@ func TestWhoGetsNone(t *testing.T) {
 	e.tell(b, silent(bob, "his", "his"), news.Taken)
 	e.sql(`UPDATE users SET deleted_at = now() WHERE id = $1`, bob)
 	e.all(b)
-	e.got("switched off, and gone", "ann@example.org: My Android is kept until at least 25 January")
+	e.got("switched off, and gone", "ann@example.org: Your phone is kept until at least 25 January")
 	e.states("switched off, and gone", "kept sent 1", "silent stopped 1", "silent stopped 1")
 
 	// What she has written into her profile is no address of hers.
 	e.sql(`UPDATE users SET primary_email = 'eve@example.org', notification_prefs = NULL WHERE id = $1`, ann)
 	e.tell(b, silent(ann, "another of hers", "another of hers"), news.Taken)
 	e.all(b)
-	e.got("an address that nobody has proven", "ann@example.org: Büro is silent", "ann@example.org: My Android is kept until at least 25 January")
+	e.got("an address that nobody has proven", "ann@example.org: Your computer is silent", "ann@example.org: Your phone is kept until at least 25 January")
 	e.sql(`UPDATE identifiers SET verified = false WHERE user_id = $1`, ann)
 	e.tell(b, silent(ann, "a third of hers", "a third of hers"), news.Taken)
 	e.all(b)

@@ -9,8 +9,6 @@ import (
 	"regexp"
 	"strings"
 	"time"
-	"unicode"
-	"unicode/utf8"
 
 	"github.com/iogrid/iogrid/coordinator/shared/news"
 )
@@ -54,52 +52,46 @@ type letter struct {
 // kinds have the words. They go through the filters of spam with the sign-in codes behind them, from
 // the same sender. So none of them may read like an advertisement: words_test.go has the list.
 var kinds = map[string]kind{
-	news.Ready: {news: 24 * time.Hour, key: "computer_ready", words: func(f facts) letter {
-		name := called(f.Name, "Your computer")
+	news.Ready: {news: 24 * time.Hour, key: "computer_ready", words: func(facts) letter {
 		return letter{
-			Subject: name + " is ready", Head: name + " is ready.",
+			Subject: "Your computer is ready", Head: "Your computer is ready.",
 			Text:   []string{"We looked at it, and everything works. From now on it takes work by itself. One press pauses it, from any device."},
 			Button: "See my computers", Page: "/macs",
 		}
 	}},
-	news.First: {news: 24 * time.Hour, key: "computer_ready", words: func(f facts) letter {
+	news.First: {news: 24 * time.Hour, key: "computer_ready", words: func(facts) letter {
 		return letter{
 			Subject: "Your computer did its first work", Head: "Your computer did its first work.",
-			Text:   []string{"It brought you " + f.GRID + " GRID."},
+			Text:   []string{"What it brought you is in your balance."},
 			Button: "Open my balance", Page: "/balance",
 		}
 	}},
-	news.Silent: {news: 3 * time.Hour, rest: 7 * 24 * time.Hour, key: "computer_silent", words: func(f facts) letter {
-		name := called(f.Name, "Your computer")
+	news.Silent: {news: 3 * time.Hour, rest: 7 * 24 * time.Hour, key: "computer_silent", words: func(facts) letter {
 		return letter{
-			Subject: name + " is silent", Head: name + " is silent.",
+			Subject: "Your computer is silent", Head: "Your computer is silent.",
 			Text: []string{
 				"There was no sign of it for an hour. It sleeps, is switched off, or has no internet.",
-				"What it brought you is safe. When it is back, it goes on by itself.",
+				"What it brought you is safe. When it is back, it goes on by itself. If you have more than one, the page says which one it is.",
 			},
 			Button: "See my computers", Page: "/macs", Note: "We write once, not every hour.",
 		}
 	}},
 	news.Low: {news: 10 * time.Minute, rest: 24 * time.Hour, key: "grid_low", words: func(f facts) letter {
-		name, left := called(f.Name, "Your phone"), count(f.Minutes, "minute")
-		text := name + " is open. When your GRID are used up it pauses, and everything on it is kept."
-		if f.More > 0 {
-			text = fmt.Sprintf("%s and %d more are open. When your GRID are used up they pause, and everything on them is kept.", name, f.More)
-		}
+		left := count(f.Minutes, "minute")
 		return letter{
 			Subject: "Your GRID last for " + left, Head: "Your GRID last for " + left + ".",
-			Text: []string{text}, Button: "Open my balance", Page: "/balance", Note: "We write this at most once a day.",
+			Text:   []string{"A phone is open. When your GRID are used up it pauses, and everything on it is kept."},
+			Button: "Open my balance", Page: "/balance", Note: "We write this at most once a day.",
 		}
 	}},
 	// "At least": nothing is deleted on that day by itself.
 	news.Kept: {news: 24 * time.Hour, rest: 7 * 24 * time.Hour, words: func(f facts) letter {
-		who, text := called(f.Name, "Your phone")+" is", "Your GRID are used up, so nothing is taken for what the phone keeps. With new GRID it goes on where it was."
-		if f.More > 0 {
-			who = fmt.Sprintf("%s and %d more are", called(f.Name, "Your phone"), f.More)
-			text = "Your GRID are used up, so nothing is taken for what the phones keep. With new GRID they go on where they were."
+		title := "Your phone is kept until at least " + day(f.Day)
+		return letter{
+			Subject: title, Head: title + ".",
+			Text:   []string{"Your GRID are used up, so nothing is taken for what the phone keeps. With new GRID it goes on where it was."},
+			Button: "Open my balance", Page: "/balance",
 		}
-		title := who + " kept until at least " + day(f.Day)
-		return letter{Subject: title, Head: title + ".", Text: []string{text}, Button: "Open my balance", Page: "/balance"}
 	}},
 	news.Paid: {news: 24 * time.Hour, words: func(f facts) letter {
 		took := count(f.Minutes, "minute")
@@ -107,7 +99,7 @@ var kinds = map[string]kind{
 			took = count(f.Minutes/60, "hour")
 		}
 		return letter{
-			Subject: "Your " + f.GRID + " GRID are here", Head: "Your " + f.GRID + " GRID are here.",
+			Subject: "Your GRID are here", Head: "Your GRID are here.",
 			Text: []string{"It took " + took + " instead of one minute. Nothing was lost."}, Button: "Open my balance", Page: "/balance",
 		}
 	}},
@@ -139,20 +131,16 @@ var opens = map[string]string{
 
 var errFacts = errors.New("mails: something that stands in this mail is missing")
 
-var amount = regexp.MustCompile(`^[0-9]{1,9}(\.[0-9]{1,2})?$`)
-
 // complete reports whether everything is there that the words need.
 func (f facts) complete(k string) bool {
 	switch k {
-	case news.First:
-		return amount.MatchString(f.GRID)
 	case news.Paid:
-		return amount.MatchString(f.GRID) && f.Minutes > 1
+		return f.Minutes > 1
 	case news.Low:
-		return f.Minutes > 0 && f.More >= 0
+		return f.Minutes > 0
 	case news.Kept:
 		_, err := time.Parse(time.DateOnly, f.Day)
-		return err == nil && f.More >= 0
+		return err == nil
 	case Opened:
 		return opens[f.What] != "" && page.MatchString(f.Page)
 	}
@@ -160,32 +148,6 @@ func (f facts) complete(k string) bool {
 }
 
 var page = regexp.MustCompile(`^/[a-z0-9/-]*$`)
-
-const longestName = 60
-
-// address is what a mail program makes a link of, by itself.
-var address = regexp.MustCompile(`(?i)[@/\\]|www\.|[\pL\pN-]\.\pL{2,}`)
-
-// called is a name that a person has typed, for the subject of a mail. One that reads like an address
-// would be a link in it, so it is left out, and one that cannot be seen too.
-func called(name, otherwise string) string {
-	name = strings.Join(strings.Fields(strings.Map(func(r rune) rune {
-		switch {
-		case unicode.IsSpace(r):
-			return ' '
-		case !unicode.IsGraphic(r) || r == utf8.RuneError:
-			return -1
-		}
-		return r
-	}, name)), " ")
-	if name == "" || address.MatchString(name) {
-		return otherwise
-	}
-	if r := []rune(name); len(r) > longestName {
-		name = strings.TrimSpace(string(r[:longestName])) + "…"
-	}
-	return name
-}
 
 func count(n int, what string) string {
 	if n == 1 {

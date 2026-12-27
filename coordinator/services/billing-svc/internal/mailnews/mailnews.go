@@ -5,9 +5,7 @@ package mailnews
 
 import (
 	"context"
-	"fmt"
 	"log/slog"
-	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -33,10 +31,9 @@ func first(pool *pgxpool.Pool) news.Look {
 		return look(ctx, pool, func(row pgx.CollectableRow) (news.Event, error) {
 			var owner uuid.UUID
 			var at time.Time
-			var sum int64
-			err := row.Scan(&owner, &at, &sum)
-			return news.Event{Kind: news.First, Name: owner.String(), About: owner.String(), User: owner, At: at, Facts: news.Facts{GRID: grid(sum)}}, err
-		}, `SELECT owner_user_id, min(closed_at), sum(amount)::bigint FROM earning
+			err := row.Scan(&owner, &at)
+			return news.Event{Kind: news.First, Name: owner.String(), About: owner.String(), User: owner, At: at}, err
+		}, `SELECT owner_user_id, min(closed_at) FROM earning
 			 WHERE owner_user_id IS NOT NULL AND amount > 0 AND reversed_at IS NULL
 			 GROUP BY owner_user_id
 			HAVING min(closed_at) > now() - interval '24 hours' AND sum(amount) >= $1`, ledger.Grid/100)
@@ -50,14 +47,13 @@ func paid(pool *pgxpool.Pool) news.Look {
 			var id string
 			var workspace uuid.UUID
 			var at time.Time
-			var credit int64
 			var took float64
-			err := row.Scan(&id, &workspace, &at, &credit, &took)
+			err := row.Scan(&id, &workspace, &at, &took)
 			return news.Event{
 				Kind: news.Paid, Name: id, About: workspace.String(), Workspace: workspace, At: at,
-				Facts: news.Facts{GRID: grid(credit), Minutes: int(time.Duration(took * float64(time.Second)).Minutes())},
+				Facts: news.Facts{Minutes: int(time.Duration(took * float64(time.Second)).Minutes())},
 			}, err
-		}, `SELECT id, workspace_id, done_at, credit, extract(epoch FROM done_at - received_at)::float8 FROM ping_money
+		}, `SELECT id, workspace_id, done_at, extract(epoch FROM done_at - received_at)::float8 FROM ping_money
 			 WHERE state = 'booked' AND taken_back = 0 AND done_at > now() - interval '24 hours'
 			   AND done_at - received_at > make_interval(secs => $1) AND credit >= $2
 			 ORDER BY done_at, id`, long.Seconds(), ledger.Grid/100)
@@ -70,9 +66,4 @@ func look(ctx context.Context, pool *pgxpool.Pool, event pgx.RowToFunc[news.Even
 		return nil, err
 	}
 	return pgx.CollectRows(rows, event)
-}
-
-// grid is an amount in GRID, with two digits when it is no whole number and never more than it is.
-func grid(amount int64) string {
-	return strings.TrimSuffix(fmt.Sprintf("%d.%02d", amount/ledger.Grid, amount%ledger.Grid/(ledger.Grid/100)), ".00")
 }

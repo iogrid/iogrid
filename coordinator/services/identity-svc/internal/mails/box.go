@@ -80,7 +80,7 @@ var told = map[string]bool{news.Ready: true, news.First: true, news.Silent: true
 func (b *Box) Tell(ctx context.Context, e news.Event) (string, error) {
 	f := facts{Facts: e.Facts}
 	if !told[e.Kind] || e.Name == "" || len(e.Name) > 200 || e.About == "" || len(e.About) > 200 || (e.User == uuid.Nil) == (e.Workspace == uuid.Nil) ||
-		len(e.Facts.Name) > 1000 || !f.complete(e.Kind) || e.At.IsZero() || time.Until(e.At) > time.Hour {
+		!f.complete(e.Kind) || e.At.IsZero() || time.Until(e.At) > time.Hour {
 		return "", ErrBad
 	}
 	if !b.On() {

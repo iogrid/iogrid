@@ -38,13 +38,15 @@ again, after 2 minutes, 4, 8 and up to an hour. After it nothing is: the mail co
 a mail that could not leave until then does not leave. So a mail server that was away for a day sends no pile of old mails, and neither
 does the day on which the switch is put on.
 
-**5. A mail has no secret in it.** Its one button goes to a page of the website, where one has to be signed in. No link knows who has it,
+**5. A mail has no secret in it, and nothing of its person.** It lies open at each server on its way and in the mailbox. So it has no name that
+somebody has typed, as that of a phone, and no amount: the page behind the button has them. The other services do not even tell them (`news.Facts`
+has minutes and a day, and a test looks that nothing else comes). Its one button goes to a page of the website, where one has to be signed in. No link knows who has it,
 nothing is loaded, and what stops a kind of mail is a switch in the account. The address is the one that somebody has proven, not the one
 in his profile. An account that goes takes its rows along, those that wait too, also an invitation to an address of
 its own ([ADR 0016](./0016-a-team-and-leaving.md)). Of any other mail the row stays 90 days, the address only until the mail has left.
 
 **6. No word of an advertisement.** The mails share the sender with the sign-in codes: one that lands in the spam folder takes the codes
-with it. A test has the list of the words. A name that somebody has typed and that reads like an address is left out.
+with it. A test has the list of the words.
 
 **7. "Tell me when" is sent by an operator**, never by itself: `identity-svc mails opened vpn --send`. It goes to people with an account or
 an invitation. Addresses that nobody has proven are left out unless `--everybody` says so, because anybody can type any address there.

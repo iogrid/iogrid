@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -18,6 +19,18 @@ import (
 
 // A Teller asks again about what got no answer, not about what has one, and one event that is not
 // taken does not keep the others back.
+// A mail lies open on its way and in the mailbox. So no service can tell a word that somebody has typed, or an
+// amount: how many minutes, and which day, is all that there is a place for.
+func TestAMailHasNoContent(t *testing.T) {
+	var has []string
+	for _, f := range reflect.VisibleFields(reflect.TypeFor[Facts]()) {
+		has = append(has, f.Name+" "+f.Type.String())
+	}
+	if want := []string{"Minutes int", "Day string"}; !slices.Equal(has, want) {
+		t.Errorf("an event has %q, want %q: what is new here stands in a mail", has, want)
+	}
+}
+
 func TestTeller(t *testing.T) {
 	var asked []string
 	answers := map[string]string{}

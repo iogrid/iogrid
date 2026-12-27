@@ -26,23 +26,22 @@ import (
 
 // The kinds of news that a service can tell.
 const (
-	Ready  = "ready"  // a computer was looked at and may work. Name
-	First  = "first"  // somebody got GRID for a computer for the first time. GRID
-	Silent = "silent" // no sign of a computer for an hour. Name
-	Low    = "low"    // the GRID last for a few minutes more. Name, More, Minutes
-	Kept   = "kept"   // the GRID are used up, and what a phone has is kept. Name, More, Day
-	Paid   = "paid"   // a payment took longer than it should. GRID, Minutes
+	Ready  = "ready"  // a computer was looked at and may work
+	First  = "first"  // somebody got GRID for a computer for the first time
+	Silent = "silent" // no sign of a computer for an hour
+	Low    = "low"    // the GRID last for a few minutes more. Minutes
+	Kept   = "kept"   // the GRID are used up, and what a phone has is kept. Day
+	Paid   = "paid"   // a payment took longer than it should. Minutes
 )
 
 // Path is where identity-svc takes them.
 const Path = "/internal/v1/mails"
 
-// Facts are what stands in the mail besides its own words.
+// Facts are what stands in the mail besides its own words. A mail lies open at each server on its way and in
+// the mailbox, so nothing is here that somebody has typed, as the name of a phone, and no amount: the page
+// behind the button has them, for whoever is signed in.
 type Facts struct {
-	Name    string `json:"name,omitempty"`    // of a computer or a phone, as a person has typed it
-	More    int    `json:"more,omitempty"`    // how many others there are beside the one with the name
 	Minutes int    `json:"minutes,omitempty"` // left, or that it took
-	GRID    string `json:"grid,omitempty"`    // 100 or 4.25
 	Day     string `json:"day,omitempty"`     // 2006-01-02
 }
 

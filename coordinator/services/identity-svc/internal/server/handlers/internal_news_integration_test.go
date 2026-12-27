@@ -82,7 +82,7 @@ func TestNews(t *testing.T) {
 	teller := func() *news.Teller {
 		return news.New(site.URL, token, slog.New(slog.DiscardHandler), func(context.Context) ([]news.Event, error) {
 			looks++
-			return []news.Event{{Kind: news.Ready, Name: computer, About: computer, User: ann.ID, At: time.Now(), Facts: news.Facts{Name: "Mac mini"}}}, nil
+			return []news.Event{{Kind: news.Ready, Name: computer, About: computer, User: ann.ID, At: time.Now()}}, nil
 		})
 	}
 	tell := teller()
@@ -101,7 +101,7 @@ func TestNews(t *testing.T) {
 	if err := teller().Round(ctx); err != nil { // after a restart
 		t.Error(err)
 	}
-	sent("told by two, and again and again", "ann@example.org: Mac mini is ready")
+	sent("told by two, and again and again", "ann@example.org: Your computer is ready")
 	if looks != 5 {
 		t.Errorf("it looked %d times", looks)
 	}
@@ -129,7 +129,7 @@ func TestNews(t *testing.T) {
 	if code, _ := post("/invite", token, `{"mail":"ann@example.org"}`); code != 204 {
 		t.Errorf("who was invited before: %d", code)
 	}
-	sent("one for who is new", "ann@example.org: Mac mini is ready", "eve@example.org: You are invited")
+	sent("one for who is new", "ann@example.org: Your computer is ready", "eve@example.org: You are invited")
 
 	// Whoever wants to be forgotten hears nothing any more.
 	for _, what := range []string{"vpn", "gpu"} {
@@ -146,5 +146,5 @@ func TestNews(t *testing.T) {
 	if n, err := box.Open(ctx, "gpu", "/", true); n != 0 || err != nil {
 		t.Errorf("it opens for %d, %v", n, err)
 	}
-	sent("forgotten", "ann@example.org: Mac mini is ready", "eve@example.org: You are invited")
+	sent("forgotten", "ann@example.org: Your computer is ready", "eve@example.org: You are invited")
 }

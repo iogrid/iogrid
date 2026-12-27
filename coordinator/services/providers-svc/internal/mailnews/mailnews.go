@@ -25,7 +25,7 @@ func Run(ctx context.Context, pool *pgxpool.Pool, identityURL, serviceToken stri
 func ready(pool *pgxpool.Pool) news.Look {
 	return func(ctx context.Context) ([]news.Event, error) {
 		return look(ctx, pool, news.Ready, `
-			SELECT p.id, p.owner_user_id, p.display_name, max(c.answered_at), p.id::text
+			SELECT p.id, p.owner_user_id, max(c.answered_at), p.id::text
 			  FROM build_checks c JOIN providers p ON p.id = c.provider_id
 			 WHERE c.answer AND c.answered_at > now() - interval '24 hours'
 			   AND p.build_trusted_at IS NOT NULL AND p.removed_at IS NULL AND p.paused_at IS NULL AND p.status IN ('active', 'offline')
@@ -45,7 +45,7 @@ func silent(pool *pgxpool.Pool) news.Look {
 				SELECT count(*) FILTER (WHERE last_seen_at > now() - interval '10 minutes') AS now,
 				       count(*) FILTER (WHERE last_seen_at BETWEEN now() - interval '3 hours' AND now() - interval '10 minutes') AS before
 				  FROM providers WHERE removed_at IS NULL)
-			SELECT p.id, p.owner_user_id, p.display_name, p.last_seen_at, p.id || ' ' || extract(epoch FROM p.last_seen_at)::bigint
+			SELECT p.id, p.owner_user_id, p.last_seen_at, p.id || ' ' || extract(epoch FROM p.last_seen_at)::bigint
 			  FROM providers p, heard h
 			 WHERE p.last_seen_at BETWEEN now() - interval '3 hours' AND now() - interval '1 hour'
 			   AND p.build_trusted_at IS NOT NULL AND p.removed_at IS NULL AND p.paused_at IS NULL AND p.status IN ('active', 'offline')
@@ -62,7 +62,7 @@ func look(ctx context.Context, pool *pgxpool.Pool, kind, sql string) ([]news.Eve
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (news.Event, error) {
 		var id uuid.UUID
 		e := news.Event{Kind: kind}
-		err := row.Scan(&id, &e.User, &e.Facts.Name, &e.At, &e.Name)
+		err := row.Scan(&id, &e.User, &e.At, &e.Name)
 		e.About = id.String()
 		return e, err
 	})
