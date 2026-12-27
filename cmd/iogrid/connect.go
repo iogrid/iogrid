@@ -141,7 +141,7 @@ func runConnect(ctx context.Context, args []string, say func(string, ...any), ou
 		})
 	}
 
-	id, err := connectID(ctx, c, o.what)
+	id, err := c.findProgram(ctx, o.what, true)
 	if err != nil {
 		return err
 	}
@@ -213,6 +213,7 @@ func (c *connector) connect(ctx context.Context, at *url.URL, model string) (*di
 func described(homes []*direct.Session) string {
 	var directly, over int
 	var nearest time.Duration
+	why := "looking for a direct way"
 	for _, home := range homes {
 		now := home.Now()
 		switch {
@@ -223,6 +224,12 @@ func described(homes []*direct.Session) string {
 			}
 		default:
 			over++
+			switch now.Type {
+			case direct.Slower:
+				why = "the direct way is slower now"
+			case direct.Loses:
+				why = "the direct way loses too much now"
+			}
 		}
 	}
 	switch {
@@ -231,39 +238,11 @@ func described(homes []*direct.Session) string {
 	case over == 0 && directly == 1:
 		return fmt.Sprintf("connected directly, %s there and back", nearest.Round(time.Millisecond/10))
 	case directly == 0 && over == 1:
-		return "connected over ioGrid; looking for a direct way"
+		return "connected over ioGrid; " + why
 	case over == 0:
 		return fmt.Sprintf("%d computers are connected directly, the nearest with %s there and back", directly, nearest.Round(time.Millisecond/10))
 	}
 	return fmt.Sprintf("%d computers are connected directly, %d over ioGrid", directly, over)
-}
-
-// connectID is the id of the program with this name or id.
-func connectID(ctx context.Context, c *buildClient, which string) (string, error) {
-	var all struct {
-		Programs []struct {
-			ID    string `json:"id"`
-			Name  string `json:"name"`
-			State string `json:"state"`
-		} `json:"programs"`
-	}
-	if err := c.call(ctx, "asking for the programs", http.MethodGet, "/v1/programs", nil, &all); err != nil {
-		return "", err
-	}
-	var found []string
-	for _, p := range all.Programs {
-		over := p.State == "ended" || p.State == "stopped" || p.State == "failed" || p.State == "gone"
-		if !over && (p.ID == which || p.Name == which || len(which) >= 4 && strings.HasPrefix(p.ID, which)) {
-			found = append(found, p.ID)
-		}
-	}
-	switch len(found) {
-	case 0:
-		return "", fmt.Errorf("no program %.80q is running. \"iogrid ls\" shows what you have", which)
-	case 1:
-		return found[0], nil
-	}
-	return "", fmt.Errorf("%.80q names %d programs. Take the id of one, \"iogrid ls\" shows them", which, len(found))
 }
 
 // listenHere opens a port that only this computer reaches.

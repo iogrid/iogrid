@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"slices"
 	"strings"
@@ -24,6 +26,9 @@ const (
 	// AtOnce is how many requests a run takes at the same time, and mostOnLine all runs of one computer.
 	AtOnce     = 16
 	mostOnLine = 128
+	// mostPipes is how many connections of a direct way are introduced over one line at the same time. They are not
+	// requests, and take no place of one.
+	mostPipes = 128
 	// perAnswer is how much of an answer waits here for a customer who reads slowly. Then his program has to
 	// wait, and nobody else: 256 KB are 40 Mbit/s to a home that is 50 ms away.
 	perAnswer = 256 << 10
@@ -125,7 +130,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return // it has answered
 	}
 	ws.SetReadLimit(MaxBinary)
-	if l := s.open(r.Context(), id, ws); l != nil {
+	from, _ := netip.ParseAddr(sharedserver.ClientIP(r.Header, r.RemoteAddr))
+	if l := s.open(r.Context(), id, from, ws); l != nil {
 		s.keep(l, stop.Done())
 	}
 }
@@ -141,7 +147,7 @@ func protocols(h http.Header) (all []string) {
 
 // open hears the hello and gives the line its number. It returns nil when there is no line, and has then
 // closed the socket.
-func (s *Server) open(ctx context.Context, id string, ws *websocket.Conn) *held {
+func (s *Server) open(ctx context.Context, id string, from netip.Addr, ws *websocket.Conn) *held {
 	log := s.log.With(slog.String("provider_id", id))
 	hello, cancel := context.WithTimeout(ctx, s.of(HelloWithin))
 	defer cancel()
@@ -169,7 +175,7 @@ func (s *Server) open(ctx context.Context, id string, ws *websocket.Conn) *held 
 	}
 
 	l := &held{
-		s: s, id: id, number: number, ws: ws, since: time.Now(), gone: make(chan struct{}), runs: map[string]int{},
+		s: s, id: id, from: from, number: number, ws: ws, since: time.Now(), gone: make(chan struct{}), runs: map[string]int{},
 		log: log.With(slog.Uint64("line", number), slog.String("version", m.Version[:min(len(m.Version), 40)])),
 	}
 	l.silent = time.AfterFunc(s.of(GoneAfter), func() { l.end("", "it is silent") })
@@ -293,6 +299,29 @@ func (s *Server) Alive(providerID string) bool {
 	return s.lines[providerID] != nil
 }
 
+// From is the address from which the line of a computer comes. It is not valid when there is none.
+func (s *Server) From(providerID string) netip.Addr {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if l := s.lines[providerID]; l != nil {
+		return l.from
+	}
+	return netip.Addr{}
+}
+
+// Open begins a pipe to what a computer has for the direct way to a run (docs/contracts/direct-v1.md), and returns
+// what comes back on it. It ends with the context, with up, with either end or with the line. ErrNoRun: the computer
+// knows no direct way, or does not have the run.
+func (s *Server) Open(ctx context.Context, providerID, runID string, up io.Reader) (io.ReadCloser, error) {
+	s.mu.Lock()
+	l := s.lines[providerID]
+	s.mu.Unlock()
+	if l == nil {
+		return nil, gone(ctx)
+	}
+	return l.pipe(ctx, runID, up)
+}
+
 // Await says whether one of these computers is there. When this pod is new and none is, it waits for those
 // that had a line to the pod before. Do does the same for its computer.
 func (s *Server) Await(ctx context.Context, providerIDs ...string) bool {
@@ -352,8 +381,15 @@ func gone(ctx context.Context) error {
 	return ErrGone
 }
 
-// onLine makes the request that goes down the line. It is a new one, because r is the caller's.
+// onLine makes the request that goes down the line.
 func onLine(ctx context.Context, runID string, r *http.Request) *http.Request {
+	out := ForProgram(ctx, r)
+	out.URL.Path, out.URL.RawPath = RunPath(runID, r.URL.Path), RunPath(runID, r.URL.EscapedPath())
+	return out
+}
+
+// ForProgram makes the request that a customer's program gets. It is a new one, because r is the caller's.
+func ForProgram(ctx context.Context, r *http.Request) *http.Request {
 	h := r.Header.Clone()
 	if h == nil {
 		h = http.Header{}
@@ -365,8 +401,7 @@ func onLine(ctx context.Context, runID string, r *http.Request) *http.Request {
 	return (&http.Request{
 		Method: r.Method,
 		URL: &url.URL{
-			Scheme: "http", Host: "localhost",
-			Path: RunPath(runID, r.URL.Path), RawPath: RunPath(runID, r.URL.EscapedPath()),
+			Scheme: "http", Host: "localhost", Path: r.URL.Path, RawPath: r.URL.EscapedPath(),
 			RawQuery: cleanQuery(r.URL.RawQuery), ForceQuery: r.URL.ForceQuery,
 		},
 		Host: "localhost", Header: h, Body: r.Body, ContentLength: r.ContentLength,

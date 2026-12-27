@@ -251,9 +251,10 @@ func (h *house) pod() (*started, string) {
 	}
 }
 
-func (h *house) computer() *started {
+func (h *house) computer(more ...string) *started {
 	h.Helper()
-	c := start(h.T, []string{"LINE_AUTHORIZATION=Bearer " + h.credential, "RUST_LOG=iogrid_line=debug"}, h.example, h.way.url(), itsRun)
+	env := append([]string{"LINE_AUTHORIZATION=Bearer " + h.credential, "RUST_LOG=iogrid_line=debug"}, more...)
+	c := start(h.T, env, h.example, h.way.url(), itsRun)
 	c.says(h.T, "up")
 	return c
 }
@@ -387,14 +388,20 @@ func (h *house) exec(sql string, args ...any) {
 	}
 }
 
-func TestBothEndsOfALine(t *testing.T) {
-	h := build(t)
-	pod, addr := h.pod() // it makes the tables
-	h.way, h.customer = newCable(t, addr), newCable(t, addr)
+// move writes down the program of the customer and the run of it, and lays the ways to the pod.
+func (h *house) move(addr string) {
+	h.Helper()
+	h.way, h.customer = newCable(h.T, addr), newCable(h.T, addr)
 	h.exec(`DELETE FROM programs WHERE id = $1`, program)
 	h.exec(`DELETE FROM program_lines WHERE provider_id = $1`, computer)
 	h.exec(`INSERT INTO programs (id, workspace_id, user_id, key_name, spec, port, state) VALUES ($1, $2, 'u', 'k', '{}', 8080, 'ready')`, program, mySpace)
 	h.exec(`INSERT INTO program_runs (id, program_id, copy, provider_id, state) VALUES ($1, $2, 1, $3, 'ready')`, itsRun, program, computer)
+}
+
+func TestBothEndsOfALine(t *testing.T) {
+	h := build(t)
+	pod, addr := h.pod() // it makes the tables
+	h.move(addr)
 	home := h.computer()
 	whole := h // what the steps leave behind belongs to it
 

@@ -22,6 +22,8 @@ COPY coordinator/shared /src/coordinator/shared
 # replace directive points at ../../internal/pb — so that tree must be in
 # the build context, exactly as workloads-svc's Dockerfile does it.
 COPY coordinator/internal /src/coordinator/internal
+# program-gateway introduces the two ends of a direct way, and is one itself (docs/adr/0016).
+COPY coordinator/direct /src/coordinator/direct
 COPY coordinator/services/build-gateway /src/coordinator/services/build-gateway
 
 WORKDIR /src/coordinator/services/build-gateway

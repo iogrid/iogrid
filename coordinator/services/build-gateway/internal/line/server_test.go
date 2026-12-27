@@ -239,7 +239,7 @@ func newComputer(t *testing.T, p *pod, key string, programs http.HandlerFunc) *c
 			}
 		}
 	}()
-	go (&http2.Server{MaxConcurrentStreams: 128, MaxUploadBufferPerConnection: 32 << 20, MaxUploadBufferPerStream: perAnswer}).
+	go (&http2.Server{MaxConcurrentStreams: mostOnLine + mostPipes, MaxUploadBufferPerConnection: 32 << 20, MaxUploadBufferPerStream: perAnswer}).
 		ServeConn(c, &http2.ServeConnOpts{Handler: programs})
 	eventually(t, "the line", func() bool {
 		l := p.line()
@@ -423,6 +423,82 @@ func TestOnlySoManyAtOnce(t *testing.T) {
 	}
 	for _, resp := range append(open, resp) {
 		_ = resp.Body.Close()
+	}
+}
+
+// What introduces somebody to a computer stays open in both directions, and takes no place of a request.
+func TestADirectWayIsIntroduced(t *testing.T) {
+	t.Parallel()
+	p := newPod(t, &table{})
+	other := strings.Repeat("e", 32)
+	if _, err := p.Open(t.Context(), home, run, nil); !errors.Is(err, ErrGone) || p.From(home).IsValid() {
+		t.Errorf("without a line: %v from %s", err, p.From(home))
+	}
+	newComputer(t, p, "", func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case DirectPath(run):
+			w.WriteHeader(http.StatusOK)
+			for buf := make([]byte, 100); ; {
+				_ = http.NewResponseController(w).Flush()
+				n, err := r.Body.Read(buf)
+				if _, wrong := w.Write(buf[:n]); err != nil || wrong != nil {
+					return
+				}
+			}
+		case RunPath(run, "/x"):
+			echo(w, r)
+		default: // also what an older program says to the new path
+			w.Header().Set(sayHeader, "no-run")
+			w.WriteHeader(http.StatusNotFound)
+		}
+	})
+	if got := p.From(home).String(); got != "127.0.0.1" {
+		t.Errorf("the computer comes from %s", got)
+	}
+	if _, err := p.Open(t.Context(), home, other, nil); !errors.Is(err, ErrNoRun) {
+		t.Errorf("a run that is not there: %v", err)
+	}
+	type pipe struct {
+		up   *io.PipeWriter
+		down io.ReadCloser
+	}
+	open := func() (pipe, error) {
+		from, up := io.Pipe()
+		down, err := p.Open(t.Context(), home, run, from)
+		return pipe{up, down}, err
+	}
+	var all []pipe
+	for i := range mostPipes {
+		one, err := open()
+		if err != nil {
+			t.Fatalf("%d: %v", i, err)
+		}
+		all = append(all, one)
+	}
+	if _, err := open(); !errors.Is(err, ErrBusy) {
+		t.Errorf("one more: %v", err)
+	}
+	if got, err := p.do(t, run, ask("POST", "/x", strings.NewReader("a request"))); got != "a request" || err != nil {
+		t.Errorf("a request beside them: %q %v", got, err)
+	}
+	for _, word := range []string{"one", "two"} {
+		for i, one := range all {
+			got := make([]byte, 3)
+			if _, err := io.WriteString(one.up, word); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := io.ReadFull(one.down, got); err != nil || string(got) != word {
+				t.Fatalf("%d: %q %v", i, got, err)
+			}
+		}
+	}
+	_ = all[0].down.Close()
+	one, err := open()
+	if err != nil {
+		t.Fatalf("after one is over: %v", err)
+	}
+	for _, one := range append(all, one) {
+		_, _ = one.up.Close(), one.down.Close()
 	}
 }
 

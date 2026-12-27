@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"sync"
 	"time"
 
@@ -18,7 +19,8 @@ import (
 // held is one line of one computer.
 type held struct {
 	s      *Server
-	id     string // of the computer
+	id     string     // of the computer
+	from   netip.Addr // as far as we see it
 	number uint64
 	ws     *websocket.Conn
 	log    *slog.Logger
@@ -33,6 +35,7 @@ type held struct {
 	requests *http2.ClientConn
 	all      int
 	runs     map[string]int // the requests that are open, by run
+	pipes    int            // of direct ways, beside the requests
 	draining bool           // it gets no new ones
 }
 
@@ -131,6 +134,45 @@ func (l *held) do(ctx context.Context, runID string, r *http.Request) (*http.Res
 	_ = resp.Body.Close()
 	free()
 	return nil, err
+}
+
+// pipe opens one of a direct way. A line that ends does not wait for these: both ends find each other again over the
+// next one, and what goes directly goes on meanwhile.
+func (l *held) pipe(ctx context.Context, runID string, up io.Reader) (io.ReadCloser, error) {
+	l.mu.Lock()
+	requests := l.requests
+	switch {
+	case l.draining || requests == nil:
+		l.mu.Unlock()
+		return nil, ErrGone
+	case l.pipes >= mostPipes:
+		l.mu.Unlock()
+		return nil, ErrBusy
+	}
+	l.pipes++
+	l.mu.Unlock()
+	free := sync.OnceFunc(func() {
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		l.pipes--
+	})
+	r, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://localhost"+DirectPath(runID), up)
+	if err != nil {
+		free()
+		return nil, err
+	}
+	r.Header.Set("User-Agent", "")
+	resp, err := requests.RoundTrip(r)
+	if err != nil {
+		free()
+		return nil, l.reason(ctx, err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		_ = resp.Body.Close()
+		free()
+		return nil, ErrNoRun
+	}
+	return &answer{resp.Body, free}, nil
 }
 
 // reason says why a request has no answer.

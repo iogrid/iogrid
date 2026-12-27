@@ -109,3 +109,6 @@ type Lines interface {
 
 // RunPath is the path on the line for a path of a run.
 func RunPath(runID, path string) string { return "/v1/runs/" + runID + "/http" + path }
+
+// DirectPath is the path on the line for the direct way to a run.
+func DirectPath(runID string) string { return "/v1/runs/" + runID + "/direct" }

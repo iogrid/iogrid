@@ -33,7 +33,7 @@ func TestBuildAI(t *testing.T) {
 		r.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/v1/ai/chat/completions", strings.NewReader("{}")))
 		return w.Code, w.Body.String()
 	}
-	mount, err := buildAI(t.Context(), p, nil)
+	mount, err := buildAI(t.Context(), p, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -46,24 +46,24 @@ func TestBuildAI(t *testing.T) {
 	for name, value := range good {
 		t.Setenv(name, value)
 	}
-	if mount, err = buildAI(t.Context(), p, noLines{}); err != nil {
+	if mount, err = buildAI(t.Context(), p, noLines{}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if status, body := ask(mount); status != http.StatusUnauthorized || !strings.Contains(body, "invalid_api_key") {
 		t.Errorf("on, without a key: %d %s", status, body)
 	}
-	if _, err := buildAI(t.Context(), p, nil); err == nil || !strings.Contains(err.Error(), "PROGRAM_GATEWAY_LINE") {
+	if _, err := buildAI(t.Context(), p, nil, nil); err == nil || !strings.Contains(err.Error(), "PROGRAM_GATEWAY_LINE") {
 		t.Errorf("without the line: %v", err)
 	}
 	for _, name := range []string{"BILLING_SVC_URL", "PROGRAM_GATEWAY_AI_WORKSPACE", "PROGRAM_GATEWAY_AI_MODELS"} {
 		t.Setenv(name, "")
-		if _, err := buildAI(t.Context(), p, noLines{}); err == nil || !strings.Contains(err.Error(), name) {
+		if _, err := buildAI(t.Context(), p, noLines{}, nil); err == nil || !strings.Contains(err.Error(), name) {
 			t.Errorf("without %s: %v", name, err)
 		}
 		t.Setenv(name, good[name])
 	}
 	t.Setenv("PROGRAM_GATEWAY_AI_ONLY_ON", "a workspace")
-	if _, err := buildAI(t.Context(), p, noLines{}); err == nil || !strings.Contains(err.Error(), "PROGRAM_GATEWAY_AI_ONLY_ON") {
+	if _, err := buildAI(t.Context(), p, noLines{}, nil); err == nil || !strings.Contains(err.Error(), "PROGRAM_GATEWAY_AI_ONLY_ON") {
 		t.Errorf("a wrong rule about computers: %v", err)
 	}
 }

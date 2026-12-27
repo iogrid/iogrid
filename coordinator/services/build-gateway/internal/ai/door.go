@@ -180,18 +180,66 @@ func (d *Door) ask(ctx context.Context, c call) (*answer, *failure) {
 	return nil, last
 }
 
+// copies are the runs of a model that the calls of a workspace may go to, as far as they are known. The computers are
+// not checked yet.
+func (d *Door) copies(ctx context.Context, workspace, model string) (runs []programs.Run, err error) {
+	for _, program := range d.Programs[model] {
+		some, wrong := d.Directory.Ready(ctx, d.Workspace, program)
+		runs, err = append(runs, some...), errors.Join(err, wrong)
+	}
+	if only, bound := d.OnlyOn[strings.ToLower(workspace)]; bound {
+		runs = slices.DeleteFunc(runs, func(r programs.Run) bool { return !slices.Contains(only, strings.ToLower(r.ProviderID)) })
+	}
+	return runs, err
+}
+
+// owner is the owner of the computer of a run, "" when it gets no calls.
+func (d *Door) owner(ctx context.Context, run programs.Run) string {
+	switch pc, err := d.computer(ctx, run.ProviderID); {
+	case err != nil:
+		d.Logger.WarnContext(ctx, "a computer with a model gets no calls: it is not known", "provider_id", run.ProviderID, "error", err.Error())
+	case !pc.Checked || pc.Owner == "":
+		d.Logger.ErrorContext(ctx, "a computer with a model gets no calls: ioGrid has not checked it", "provider_id", run.ProviderID)
+	default:
+		return pc.Owner
+	}
+	return ""
+}
+
+// Copy is a run that the calls of a customer may go to.
+type Copy struct {
+	programs.Run
+	Owner string // of its computer
+}
+
+// IsDirect says whether the calls for a model may also go to its computers directly. A computer counts them there, and
+// it can do that for answers and for speech.
+func (d *Door) IsDirect(model string) bool {
+	m, ok := find(model)
+	return ok && (m.Kind == Chat || m.Kind == Speech) && len(d.Programs[model]) > 0
+}
+
+// Copies are the runs of a model for the calls of a workspace, by the same rules as those over the door. With an error
+// some may be missing, so there are none.
+func (d *Door) Copies(ctx context.Context, workspace, model string) ([]Copy, error) {
+	runs, err := d.copies(ctx, workspace, model)
+	if err != nil {
+		return nil, err
+	}
+	var all []Copy
+	for _, run := range runs {
+		if owner := d.owner(ctx, run); owner != "" {
+			all = append(all, Copy{run, owner})
+		}
+	}
+	return all, nil
+}
+
 func (d *Door) pick(ctx context.Context, c call, tried map[string]bool) (programs.Run, string, *failure) {
 	m := c.model
-	var runs []programs.Run
-	for _, program := range d.Programs[m.Name] {
-		some, err := d.Directory.Ready(ctx, d.Workspace, program)
-		if err != nil {
-			d.Logger.ErrorContext(ctx, "the copies of a model are not known", "model", m.Name, "error", err.Error())
-		}
-		runs = append(runs, some...)
-	}
-	if only, bound := d.OnlyOn[strings.ToLower(c.who.WorkspaceID)]; bound {
-		runs = slices.DeleteFunc(runs, func(r programs.Run) bool { return !slices.Contains(only, strings.ToLower(r.ProviderID)) })
+	runs, err := d.copies(ctx, c.who.WorkspaceID, m.Name)
+	if err != nil {
+		d.Logger.ErrorContext(ctx, "the copies of a model are not known", "model", m.Name, "error", err.Error())
 	}
 	var left []string
 	for _, run := range runs {
@@ -206,13 +254,8 @@ func (d *Door) pick(ctx context.Context, c call, tried map[string]bool) (program
 		if tried[run.ID] || !d.Lines.Alive(run.ProviderID) {
 			continue
 		}
-		switch pc, err := d.computer(ctx, run.ProviderID); {
-		case err != nil:
-			d.Logger.WarnContext(ctx, "a computer with a model gets no calls: it is not known", "provider_id", run.ProviderID, "error", err.Error())
-		case !pc.Checked || pc.Owner == "":
-			d.Logger.ErrorContext(ctx, "a computer with a model gets no calls: ioGrid has not checked it", "provider_id", run.ProviderID)
-		default:
-			owners[run.ID] = pc.Owner
+		if owner := d.owner(ctx, run); owner != "" {
+			owners[run.ID] = owner
 		}
 	}
 	if len(owners) == 0 {

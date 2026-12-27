@@ -16,6 +16,7 @@ import (
 
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/ai"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/credit"
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/directly"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/line"
 	"github.com/iogrid/iogrid/coordinator/shared/svcauth"
 	"github.com/iogrid/iogrid/coordinator/shared/workload"
@@ -27,7 +28,9 @@ import (
 //	PROGRAM_GATEWAY_AI_WORKSPACE    ioGrid's own workspace, which the programs with the models belong to
 //	PROGRAM_GATEWAY_AI_MODELS       which model is which program: gpt-oss-20b=<id> piper=<id>
 //	PROGRAM_GATEWAY_AI_ONLY_ON      may be empty: <workspace>=<computer>,<computer>, whose calls go to no other computer
-func buildAI(ctx context.Context, p parts, lines line.Lines) (func(chi.Router), error) {
+//
+// With direct the models are reached directly as well.
+func buildAI(ctx context.Context, p parts, lines line.Lines, direct *directly.Direct) (func(chi.Router), error) {
 	switch on, err := isOn("PROGRAM_GATEWAY_AI"); {
 	case err != nil:
 		return nil, err
@@ -56,10 +59,14 @@ func buildAI(ctx context.Context, p parts, lines line.Lines) (func(chi.Router), 
 	for workspace, computers := range only {
 		p.logger.InfoContext(ctx, "the calls of a workspace go to named computers only", "workspace_id", workspace, "computers", len(computers))
 	}
-	return ai.New(ai.Options{
+	toModel := ai.New(ai.Options{
 		Logger: p.logger, Customers: p.customers, Directory: p.directory, Lines: lines, Ledger: ledger,
 		Computer: askForComputers(os.Getenv("PROVIDERS_SVC_URL"), token), Workspace: workspace, Programs: models, OnlyOn: only,
-	}).Mount, nil
+	})
+	if direct != nil {
+		direct.ServeAI(toModel, ledger)
+	}
+	return toModel.Mount, nil
 }
 
 // askForComputers asks providers-svc whose computer it is, and whether ioGrid has checked it.

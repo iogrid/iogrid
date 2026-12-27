@@ -10,6 +10,10 @@
 //	BUILD_GATEWAY_STATIC_*          the API keys of the customers, as in build-gateway
 //	PROGRAM_GATEWAY_LINE            on or off (default): the line and the door to a program, see line.go
 //	PROGRAM_GATEWAY_AI              on or off (default): the door for AI, see ai.go
+//	PROGRAM_GATEWAY_DIRECT          on or off (default): the direct way (docs/adr/0016). It needs the line, over which
+//	                                everything goes that finds no direct way.
+//	PROGRAM_GATEWAY_STUN            for it: which servers tell an end how the internet sees it, host:port with spaces
+//	                                between. Without them it is the two that the program of the homes asks as well.
 package main
 
 import (
@@ -70,14 +74,20 @@ func run(ctx context.Context, logger *slog.Logger) error {
 		return err
 	}
 	defer p.pool.Close()
-	lines, door, err := buildLine(ctx, p)
+	lines, direct, door, err := buildLine(ctx, p)
 	if err != nil {
 		return fmt.Errorf("the line: %w", err)
 	}
-	ai, err := buildAI(ctx, p, lines)
+	routes := []func(chi.Router){door}
+	if direct != nil {
+		defer direct.Close()
+		routes = append(routes, direct.Mount)
+	}
+	ai, err := buildAI(ctx, p, lines, direct)
 	if err != nil {
 		return fmt.Errorf("the door for AI: %w", err)
 	}
+	routes = append(routes, ai)
 	// What the lines have to go to the next pod, and what a request that is open has to end. A handler hears of
 	// the stop at once by sharedserver.UntilStop. The pod's terminationGracePeriodSeconds is a little more.
 	var stay time.Duration
@@ -88,7 +98,11 @@ func run(ctx context.Context, logger *slog.Logger) error {
 		ServiceName: serviceName, Logger: logger, LongLivedStreams: true, StayFor: stay, LargerBodies: largerBodies(),
 		// What stands below a program's address is its customer's and in no trace.
 		SecretPaths: []string{"/v1/programs/"},
-		Mount:       func(r chi.Router) { door(r); ai(r) },
+		Mount: func(r chi.Router) {
+			for _, mount := range routes {
+				mount(r)
+			}
+		},
 	})
 }
 
