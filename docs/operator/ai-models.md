@@ -85,8 +85,15 @@ A model without a copy answers `503 model_not_ready`; when all copies are busy i
 
 Before it, and with every switch below off:
 
-- **The edge:** `kubectl apply -f infra/k8s/traefik/middlewares.yaml`, and only then `ingressroutes.yaml`. The route of `releases.iogrid.org` names a new middleware, and a route whose middleware is missing answers nothing: then no download of ours works. Look at an old one afterwards: `curl -sI https://releases.iogrid.org/latest/SHA256SUMS` leads to GitHub.
-- **The services** of this version: `providers-svc`, `workloads-svc`, `build-gateway` with `program-gateway`. The tables 0013 and 00009 come by themselves.
+- **The services** of this version: `billing-svc`, through which the door charges a call, `providers-svc`, `workloads-svc` and `build-gateway`. The tables 0025 (billing), 0013 (providers) and 00009 (workloads) come by themselves.
+- **program-gateway** is new and does not exist until somebody applies it, and with it the rules that let it reach the others. Its file says no pod, and both settings are off. From `main`, once the build of this version has written its image into `infra/k8s/base/program-gateway/deployment.yaml`; look with `kubectl diff` first:
+
+  ```bash
+  kubectl apply -f infra/k8s/base/data/networkpolicy-iogrid-pg.yaml \
+    -f infra/k8s/base/billing-svc/networkpolicy.yaml -f infra/k8s/base/providers-svc/networkpolicy.yaml
+  kubectl apply -k infra/k8s/base/program-gateway
+  ```
+- **The edge**, after program-gateway, to which two of its routes lead: `kubectl apply -f infra/k8s/traefik/middlewares.yaml`, and only then `ingressroutes.yaml`. The route of `releases.iogrid.org` names a new middleware, and a route whose middleware is missing answers nothing: then no download of ours works. Look at an old one afterwards: `curl -sI https://releases.iogrid.org/latest/SHA256SUMS` leads to GitHub.
 - **iogridd** 0.1.10 or newer is released. A Mac that gets it changes nothing by itself: without its owner's `IOGRID_PROGRAMS=1` it fetches no model, measures nothing and offers nothing.
 - **The Mac** is [checked and marked as trusted](../RUNBOOKS.md#74-check-a-mac-and-mark-it-as-trusted).
 
@@ -132,13 +139,13 @@ As long as the website is older than the release, it answers "need a computer wi
 
 **4. It fetches and measures itself** (3.5 GB, so 10 minutes with 50 Mbit/s, and then about 5; not while a build or a phone is on it). `iogridd status` on the Mac says how far it is. Then `ai` shows its numbers. **Go on only when each of the two models has a line with numbers and nothing under `WHY NOT`:** the listener with few words `WRONG`, the voice with its `FIRST` sound in ms. Otherwise that column says what is wrong.
 
-**5. Orders and the line** (5 minutes). In `build-gateway-config`: `BUILD_GATEWAY_PROGRAMS: "on"` and `BUILD_GATEWAY_PROGRAMS_OURS: "<ours>"`. In the Deployment of `program-gateway`: `PROGRAM_GATEWAY_LINE` to `"on"`. Then restart both. From now on every workspace with a key can order programs; they wait as long as no Linux computer offers a place.
+**5. Orders and the line** (5 minutes). In `build-gateway-config`: `BUILD_GATEWAY_PROGRAMS: "on"` and `BUILD_GATEWAY_PROGRAMS_OURS: "<ours>"`. Restart `build-gateway`. In the Deployment of `program-gateway`: `PROGRAM_GATEWAY_LINE` to `"on"`, and then `replicas: 1`, never more: a computer has one line, and only the pod that holds it reaches the computer. Whoever applies its folder again later puts both back, so write them into the file that is applied. From now on every workspace with a key can order programs; they wait as long as no Linux computer offers a place.
 
 ```bash
 curl -sS -o /dev/null -w '%{http_code}\n' https://build.iogrid.org/v1/programs   # 401, and not 503 programs_off
 ```
 
-*Back:* stop the programs of step 6 first, then the three settings back.
+*Back:* stop the programs of step 6 first, then `replicas: 0` and the three settings back.
 
 **6. The two programs** (2 minutes until they are ready). With a key of `<ours>`. One program for each Mac and model: two Macs of one owner never get two copies of the same program, but they do get two programs.
 
@@ -162,7 +169,7 @@ PROGRAM_GATEWAY_AI_MODELS: "cohere-transcribe-2.0=<id> zonos3-mini=<id>"
 PROGRAM_GATEWAY_AI_ONLY_ON: "<customer>=<machine>"        # with a second Mac: <machine>,<machine>
 ```
 
-and in the Deployment of `program-gateway` `PROGRAM_GATEWAY_AI` to `"on"`. Its log says for `<customer>` to how many computers his calls go; a setting that it cannot read ends it at its start, and the pod from before stays.
+and only when all three stand there, in the Deployment of `program-gateway`, `PROGRAM_GATEWAY_AI` to `"on"`: a customer who is not in `PROGRAM_GATEWAY_AI_ONLY_ON` when the door opens can reach any computer. Its log says for `<customer>` to how many computers his calls go; a setting that it cannot read ends it at its start, and the pod from before stays.
 
 *Back:* `PROGRAM_GATEWAY_AI` to `"off"`. The door then answers `503 programs_off`, and everything else goes on.
 
@@ -175,8 +182,10 @@ curl -sS -D - https://build.iogrid.org/v1/ai/audio/speech -H @<file with his key
   --data-raw '{"model":"zonos3-mini","voice":"savannah","input":"Take your time. There is no wrong answer here.","response_format":"mp3"}' -o said.mp3
 ```
 
-Then the same call with a sound of 15 minutes, the longest that is taken. Nobody has seen its answer from a Mac yet. The door waits 2 minutes for it, so the Mac has to be 7.5 times as fast as the speaker; a slower one gives `504 too_slow`, and its customers have to send shorter pieces.
+Then the same call with a sound of 15 minutes, the longest that is taken, **as a compressed file**: `ffmpeg -i long.wav -ac 1 -ar 16000 -b:a 64k long.mp3` makes 7 MB of it. The door takes 25 MB, and 15 minutes as WAV (16 kHz, one channel) are 28.8 MB: that one gets `413 too_large` from 13.6 minutes on. Tell his developers as well. Nobody has seen its answer from a Mac yet. The door waits 2 minutes for it, so the Mac has to be 7.5 times as fast as the speaker; a slower one gives `504 too_slow`, and its customers have to send shorter pieces.
 
 `Iogrid-Computed-On: graphics` and `Iogrid-Compute-Ms` or `Iogrid-First-Sound-Ms` are what the Mac says itself. A `503` has its reason in `Iogrid-Error`: `model_not_ready` (no copy, or not on one of his computers: step 6), `model_busy` (all are working: `Retry-After`).
+
+**A new version of iogridd** comes to such a Mac like to any other. Our models leave for it, the Mac changes, measures them again and takes them back. For these minutes the calls that may go to this Mac only get `503 model_not_ready`.
 
 **The next Mac:** steps 2 to 4 there, step 6 again with other names, and its ids into `PROGRAM_GATEWAY_AI_MODELS` beside the first ones and its machine into `PROGRAM_GATEWAY_AI_ONLY_ON`.

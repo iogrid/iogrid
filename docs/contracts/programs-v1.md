@@ -133,7 +133,7 @@ The form of OpenAI's API, so that their libraries work with another address and 
 | Route | Answers |
 |---|---|
 | `POST /v1/ai/chat/completions` | as there, also with `"stream": true` |
-| `POST /v1/ai/audio/transcriptions` | multipart, `file` up to 25 MB; `json`, `text`, `verbose_json` |
+| `POST /v1/ai/audio/transcriptions` | multipart, `file` up to 25 MB (15 minutes as WAV with 16 kHz have 28.8 MB: send mp3 or opus); `json`, `text`, `verbose_json` |
 | `POST /v1/ai/audio/speech` | sound: `mp3`, `wav`, `opus` |
 
 - Behind each model stands one of **our own** programs, which stays, on checked computers only. Which model is which program is a list in the settings of program-gateway: name, kind, id of the program.
