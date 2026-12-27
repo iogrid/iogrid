@@ -42,7 +42,8 @@ describe("the plate", () => {
       </Plate>,
     );
     expect(screen.queryByRole("link")).toBeNull();
-    expect(screen.getByRole("region", { name: "Balance" })).toHaveTextContent(/^What you earned does not answer\.$/);
+    expect(screen.getByRole("region", { name: "Balance" })).toHaveTextContent(/^–\s*What you earned does not answer\.$/);
+    expect(screen.getByText("–"), "a dash is not read out").toHaveAttribute("aria-hidden", "true");
   });
 
   it("keeps the last number while it looks, and does not read it out as the balance", () => {

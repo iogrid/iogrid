@@ -83,6 +83,7 @@ export interface PlateProps {
 }
 
 /** The balance, large. It is one number, and it says what it is made of. */
+/** What is pressed stands right below the number, which has its height from the first picture on: nothing that is answered later moves it. */
 export const Plate = React.forwardRef<HTMLElement, PlateProps>(function Plate(
   { balance, last, loading, whose, dollars, testMoney, bought, earned, boughtWord = "bought", coming, comingTo, children, actions, below, href = "/balance" },
   ref,
@@ -111,7 +112,14 @@ export const Plate = React.forwardRef<HTMLElement, PlateProps>(function Plate(
                 One moment, we look it up
               </p>
             </>
-          ) : balance === null ? null : (
+          ) : balance === null ? (
+            <>
+              <span className="num bal" style={{ ...size, color: "var(--edge)" }} aria-hidden="true">
+                –
+              </span>
+              <p className="unit" />
+            </>
+          ) : (
             <>
               <Link
                 className="num bal"

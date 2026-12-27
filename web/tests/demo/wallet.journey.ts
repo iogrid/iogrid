@@ -28,7 +28,7 @@ test.afterAll(async () => {
 });
 
 /** Somebody who has bought `has.grid`, and has earned `has.earned` with a Mac. `has.order`: what the team of his has bought just now. */
-async function whoHas(has: { grid: number; earned?: number; signedOut?: boolean; order?: number }, width = 390) {
+async function whoHas(has: { grid: number; earned?: number; signedOut?: boolean; order?: number; noPhone?: boolean }, width = 390) {
   const context = await browser.newContext({ viewport: { width, height: 664 } });
   await signIn(context, { id: "11111111-1111-4111-8111-111111111111", email: "person@example.com" });
   const at = new Date().toISOString();
@@ -54,7 +54,7 @@ async function whoHas(has: { grid: number; earned?: number; signedOut?: boolean;
       return { network: "devnet", share: 85, earned: sum, held: none, waiting: none, payable: sum, in_payout: none, paid: none, stopped: false, payouts: [] };
     },
     "/api/v1/provide/dashboard": () => ({ has_provider: false, providers: [], macs: {}, running: [] }),
-    "/api/v1/customer/phones": () => ({ phones: [{ id: "a".repeat(32), name: "My iPhone", app: "Shop", platform: "ios", stays: true, state: "paused" }], platforms: ["ios"] }),
+    "/api/v1/customer/phones": () => ({ phones: has.noPhone ? [] : [{ id: "a".repeat(32), name: "My iPhone", app: "Shop", platform: "ios", stays: true, state: "paused" }], platforms: ["ios"] }),
   };
   await context.route(`${web.site}/api/**`, (route) => {
     const { pathname, searchParams } = new URL(route.request().url());
@@ -104,6 +104,32 @@ test("what was bought and what was earned is one number on every page", async ()
       await expect(page.getByRole("heading", { level: 1 }), path).toHaveCount(1);
     }
     await context.close();
+  }
+});
+
+// The answer takes two or three seconds, and by then somebody is about to press.
+test("\"Buy\" on the empty Home stays where it is when the balance arrives", async () => {
+  for (const width of [390, 1280]) {
+    for (const [amount, says] of [[0, "0"], [178, "178"], [12_345.678, "12,345"]] as const) {
+      const { context, page } = await whoHas({ grid: amount, noPhone: true }, width);
+      let answer = () => {};
+      const asked = new Promise<void>((go) => (answer = go));
+      await context.route(`${web.site}/api/home?*`, async (route) => {
+        await asked;
+        await route.fallback();
+      });
+      await page.goto(`${web.site}/home`);
+      const buy = page.getByRole("link", { name: "Buy", exact: true });
+      const balance = page.getByRole("region", { name: "Balance" });
+      await expect(balance.getByRole("status")).toHaveText("One moment, we look it up");
+      await page.evaluate(() => document.fonts.ready.then(() => undefined));
+      const before = await buy.boundingBox();
+      answer();
+      await expect(page.getByTestId("balance")).toHaveText(says);
+      await expect(page.getByRole("link", { name: "Let it earn" }).or(page.getByRole("link", { name: "Connect a Mac" })).first()).toBeVisible();
+      expect(await buy.boundingBox(), `${says} GRID at ${width} px`).toEqual(before);
+      await context.close();
+    }
   }
 });
 

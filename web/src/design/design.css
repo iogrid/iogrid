@@ -619,12 +619,16 @@
     margin: -8px 0 8px;
   }
   .plate .bal {
+    --most: 8.625rem;
     display: block;
-    font-size: min(8.625rem, calc(100cqi / (var(--len, 3) * 0.6)));
+    height: calc(var(--most) * 0.9);
+    line-height: calc(var(--most) * 0.9);
+    font-size: min(var(--most), calc(100cqi / (var(--len, 3) * 0.6)));
     text-decoration: none;
     color: inherit;
   }
   .plate .unit {
+    min-height: 1.875rem;
     margin-top: 14px;
     font-size: 1.0625rem;
     color: var(--soft);
@@ -636,15 +640,13 @@
   .plate .pl {
     display: contents;
   }
-  .plate .two1 {
-    order: 2;
-  }
-  .plate .all {
-    order: 3;
-  }
   .plate .eq {
     margin-top: 2px;
     color: var(--soft);
+  }
+  .plate .pl + .eq,
+  .plate .pl + .way {
+    margin-top: 14px;
   }
   .plate .eq b {
     color: var(--ink);
@@ -1812,14 +1814,18 @@
       padding-top: 106px;
       padding-bottom: 34px;
     }
+    /* A side that has nothing says it in one line: it has its room from the first picture on. */
+    .home.ld > .field.in {
+      min-height: calc(4.5rem + 44px + 104px);
+    }
     .plate .bal {
-      font-size: min(5.75rem, calc(100cqi / (var(--len, 3) * 0.6)));
+      --most: 5.75rem;
     }
     .plate .pl {
       display: flex;
       flex-wrap: wrap;
             gap: 10px 12px;
-      align-items: center;
+      align-items: start;
     }
     .plate .two1 {
       grid-template-columns: 1fr;
@@ -2013,7 +2019,7 @@
       padding: 24px 22px;
     }
     .plate .bal {
-      font-size: min(6.75rem, calc(100cqi / (var(--len, 3) * 0.6)));
+      --most: 6.75rem;
     }
     .stage > .field.in {
       padding-right: 176px;
@@ -2040,7 +2046,7 @@
       display: none;
     }
     .plate .bal {
-      font-size: min(4.75rem, calc(100cqi / (var(--len, 3) * 0.6)));
+      --most: 4.75rem;
     }
     .stage h2 {
       font-size: 1.75rem;
