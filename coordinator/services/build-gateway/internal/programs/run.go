@@ -312,6 +312,9 @@ func (s *Service) hand(ctx context.Context, p *program, r *run, now time.Time) (
 // tried says why a copy gets no further computer: "" while it does. One that stays may lose as many as it
 // likes, for each of them has worked.
 func (s *Service) tried(ctx context.Context, p *program, r *run) (string, error) {
+	if strings.HasPrefix(p.Order.Image, ownAI) {
+		return "", nil // it gives way to each build and phone on its Mac, which says nothing about it
+	}
 	var could, lost int
 	var why string
 	if err := s.pool.QueryRow(ctx, `

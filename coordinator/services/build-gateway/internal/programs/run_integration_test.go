@@ -976,3 +976,26 @@ func TestLogs(t *testing.T) {
 		t.Errorf("30 days after its end: %v", err)
 	}
 }
+
+// On a Mac a model of ours gives way to each build and each phone, while it starts and after it was ready. However
+// often that is, its program waits for the Mac and is never over.
+func TestAModelOfOursWaitsForItsMac(t *testing.T) {
+	w := newWorld(t)
+	p, _, err := w.s.Order(t.Context(), Customer{WorkspaceID: ours}, "", Order{
+		Image: ownAI + "zonos3-mini", Processor: "arm64", Stays: true, Checked: true, Port: 8080, Ready: "/health"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range 15 {
+		run := w.newestRun(p.ID, 1)
+		ready := i%5 == 4
+		w.comesTo(run, fmt.Sprint("a", i%4), map[bool]string{true: "ready", false: "starting"}[ready])
+		w.goes(time.Minute)
+		w.ends(run, "failed", "owner", !ready)
+		w.goes(time.Minute)
+		if p, err = w.s.Get(t.Context(), ours, p.ID); err != nil {
+			t.Fatal(err)
+		}
+		w.isAt(p, Waiting, Waiting)
+	}
+}
