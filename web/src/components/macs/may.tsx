@@ -31,7 +31,19 @@ const SERVICES = [
   },
 ] as const;
 
-type Service = (typeof SERVICES)[number];
+/** Of a Mac that runs Android phones and nothing else. */
+const PHONES_ALONE = {
+  ...SERVICES[0],
+  name: "Android phones",
+  gone: "It gets no more Android phones.",
+  takes: `Uses ${MAC_NEEDS.android.taken} GB of the disk, and ${MAC_NEEDS.phones.memoryInUse} GB of memory while a phone runs.`,
+} as const;
+
+type Service = (typeof SERVICES)[number] | typeof PHONES_ALONE;
+
+/** What it can do, and what is on all the same: that can be switched off. */
+const servicesOf = ({ about: { phonesAlone, does } }: HomeMac): readonly Service[] =>
+  phonesAlone ? [PHONES_ALONE, ...SERVICES.filter((s) => s.does === "iphone" && does.iphone)] : SERVICES;
 
 /**
  * What a Mac does for others, and the way to switch it off from any device. Switching on needs the Mac itself
@@ -66,10 +78,11 @@ export function May({ mac, again }: { mac: HomeMac; again: () => void }) {
             <Tag>Not on this one</Tag>
           </Row>
         ) : (
-          SERVICES.map((s) => {
+          servicesOf(mac).map((s) => {
             const on = does[s.does];
             const goes = on && sent.includes(s.does);
-            const more = goes ? "Goes off when the last one on it has ended." : on ? `On. ${s.takes}` : "Off. You can switch it on at the Mac itself.";
+            const newer = mac.about.phonesAlone === "newer";
+            const more = goes ? "Goes off when the last one on it has ended." : on ? `On. ${s.takes}` : `Off. ${newer ? `It needs version ${MAC_NEEDS.phones.since} of the program first.` : "You can switch it on at the Mac itself."}`;
             return (
               <Row key={s.platform} title={s.name} more={more}>
                 {hears || !on ? <Switch on={on && !goes} label={s.name} disabled={!on || goes} onSwitch={() => setAsked(s)} /> : <Tag>On</Tag>}
@@ -107,7 +120,7 @@ export function May({ mac, again }: { mac: HomeMac; again: () => void }) {
           <p className="small soft mt-3">
             {hears ? "You can switch it off from anywhere. Switching it on works only at the Mac, so nobody else can do it." : "Switching it on works only at the Mac, so nobody else can do it."}
           </p>
-          {does.iphone && does.android ? null : <SwitchOn mac={mac} />}
+          {(does.iphone || mac.about.phonesAlone) && does.android ? null : <SwitchOn mac={mac} />}
         </>
       )}
       <Question
@@ -136,10 +149,21 @@ export function May({ mac, again }: { mac: HomeMac; again: () => void }) {
 }
 
 function SwitchOn({ mac }: { mac: HomeMac }) {
+  const { older, phonesAlone } = mac.about;
   return (
     <div id="on" className="mt-4 scroll-mt-24">
       <Details title="How to switch it on" open={mac.state === "off"}>
-        {mac.about.older ? (
+        {phonesAlone === "newer" ? (
+          <div className="grid justify-items-start gap-3">
+            <p>
+              First it needs version {MAC_NEEDS.phones.since} of the program. {older ? "Run this line in the Terminal of the Mac:" : "This page says when that is there for it."}
+            </p>
+            {older ? <CopyLine text={installLine(mac)} small /> : null}
+            <p>
+              Then run this in its Terminal, and choose the phones: <code>iogridd connect</code>
+            </p>
+          </div>
+        ) : older ? (
           <div className="grid justify-items-start gap-3">
             <p>
               Run this line in the Terminal of the Mac. It asks you before anything is switched on.{" "}
