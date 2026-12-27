@@ -7,7 +7,6 @@ require (
 	github.com/iogrid/iogrid/coordinator/services/vpn-svc v0.0.0
 	github.com/iogrid/iogrid/coordinator/shared v0.1.0
 	github.com/iogrid/iogrid/vpn v0.0.0
-	golang.org/x/net v0.64.0
 	golang.zx2c4.com/wireguard v0.0.0-20260522210424-ecfc5a8d5446
 )
 
@@ -38,6 +37,7 @@ require (
 	go.opentelemetry.io/otel/metric v1.47.0 // indirect
 	go.opentelemetry.io/otel/trace v1.47.0 // indirect
 	golang.org/x/crypto v0.60.0 // indirect
+	golang.org/x/net v0.64.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/sys v0.50.0 // indirect
 	golang.org/x/text v0.44.0 // indirect

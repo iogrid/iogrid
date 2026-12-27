@@ -28,7 +28,7 @@ mod state;
 mod stun;
 mod tcp;
 
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4, UdpSocket};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, UdpSocket};
 use std::num::NonZeroU16;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -37,7 +37,7 @@ use std::time::Duration;
 use tokio::sync::watch;
 use tokio::time::Instant;
 
-pub use outside::{Dial, Outside};
+pub use outside::{Dial, Found, Outside};
 use socket::{Sender, Socket};
 
 /// Where the time has gone since the last question, for the measurements.
@@ -76,18 +76,10 @@ pub struct Config {
     /// The file in which the devices' keys are remembered.
     pub state: PathBuf,
     pub outside: Arc<dyn Outside>,
-    /// Who answers the devices' questions for names.
-    pub resolvers: Vec<SocketAddrV4>,
     pub clock: Clock,
     #[cfg(feature = "pretend")]
     pub pretend: Option<Pretend>,
 }
-
-/// The resolvers that are asked from this home: Cloudflare's and Google's, as for STUN.
-pub const RESOLVERS: [SocketAddrV4; 2] = [
-    SocketAddrV4::new(Ipv4Addr::new(1, 1, 1, 1), 53),
-    SocketAddrV4::new(Ipv4Addr::new(8, 8, 8, 8), 53),
-];
 
 /// A made-up network instead of the real one, for `e2e/vpn-direct`.
 #[cfg(feature = "pretend")]

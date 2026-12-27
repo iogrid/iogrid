@@ -13,10 +13,10 @@ use boringtun::noise::{Tunn, TunnResult};
 use boringtun::x25519::{PublicKey, StaticSecret};
 use bytes::Bytes;
 use serde_json::json;
-use tokio::sync::{mpsc, watch, Notify};
+use tokio::sync::{mpsc, watch, Notify, Semaphore};
 
 use crate::clock::{took, Step};
-use crate::outside::{flow, Ports, Shared};
+use crate::outside::{flow, Ports, Shared, NAMES_AT_ONCE};
 use crate::paths::{Do, Paths, Place, Way, LONG};
 use crate::seal::{is_sealed, question, End, Keys, Once, Question, Words, MOST_ADDRESSES};
 use crate::server::{self, Access, Event, FromServer, Line, MESSAGE};
@@ -413,7 +413,7 @@ impl Engine {
                 wake: self.wake.clone(),
                 clock: self.clock,
                 outside: self.config.outside.clone(),
-                resolvers: self.config.resolvers.clone().into(),
+                names: Rc::new(Semaphore::new(NAMES_AT_ONCE)),
             },
             ports: Ports::default(),
             conn: None,

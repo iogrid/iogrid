@@ -55,7 +55,6 @@ pub(crate) async fn direct_way(config: DaemonConfig, guard: Arc<EgressGuard>) {
             key,
             version: env!("CARGO_PKG_VERSION").into(),
             outside: guard,
-            resolvers: iogrid_home_vpn::RESOLVERS.into(),
             clock: iogrid_home_vpn::Clock::default(),
         },
         on,

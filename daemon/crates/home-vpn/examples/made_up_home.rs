@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use iogrid_home_vpn::{Clock, Config, Dial, Outside, Pretend};
+use iogrid_home_vpn::{Clock, Config, Dial, Found, Outside, Pretend};
 use tokio::net::TcpStream;
 
 #[derive(serde::Deserialize)]
@@ -20,7 +20,6 @@ struct Settings {
     state: PathBuf,
     /// Where all of the made-up internet is, for TCP and for datagrams. Port 1 there answers nobody.
     internet: SocketAddr,
-    names: SocketAddrV4,
     #[serde(default)]
     through: Vec<SocketAddr>,
     #[serde(default)]
@@ -56,6 +55,11 @@ impl Outside for MadeUp {
             _ => Some(self.0),
         }
     }
+
+    /// Every name is there.
+    fn addresses<'a>(&'a self, _name: &'a str) -> Found<'a> {
+        Box::pin(async { Ok(vec![[203, 0, 113, 80].into()]) })
+    }
 }
 
 /// User and system time of this process, in milliseconds.
@@ -85,7 +89,6 @@ async fn main() {
         version: "0.0.0".into(),
         state: s.state,
         outside: Arc::new(MadeUp(s.internet)),
-        resolvers: vec![s.names],
         clock: Clock::default(),
         pretend: (!s.through.is_empty()).then_some(Pretend {
             through: s.through,

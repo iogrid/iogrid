@@ -26,7 +26,6 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
-	"golang.org/x/net/dns/dnsmessage"
 
 	server "github.com/iogrid/iogrid/coordinator/services/vpn-svc/way"
 	"github.com/iogrid/iogrid/coordinator/shared/ownhome"
@@ -39,7 +38,7 @@ const serviceToken = "a-token-for-the-tests"
 // The internet behind the home: one server for everything. The first line says what is wanted.
 //
 //	get <n>: n bytes, then their hash; put <n>: takes n bytes and answers their hash; echo: everything back
-func internet(t testing.TB) (at, names string) {
+func internet(t testing.TB) string {
 	t.Helper()
 	l, u := onePort(t)
 	t.Cleanup(func() { _ = l.Close(); _ = u.Close() })
@@ -62,34 +61,7 @@ func internet(t testing.TB) (at, names string) {
 			_, _ = u.WriteTo(b[:n], from)
 		}
 	}()
-	d, err := net.ListenPacket("udp4", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = d.Close() })
-	go func() {
-		b := make([]byte, 2048)
-		for {
-			n, from, err := d.ReadFrom(b)
-			if err != nil {
-				return
-			}
-			var m dnsmessage.Message
-			if m.Unpack(b[:n]) != nil || len(m.Questions) != 1 {
-				continue
-			}
-			m.Response = true
-			if q := m.Questions[0]; q.Type == dnsmessage.TypeA {
-				m.Answers = []dnsmessage.Resource{{Header: dnsmessage.ResourceHeader{Name: q.Name, Type: q.Type, Class: q.Class, TTL: 60},
-					Body: &dnsmessage.AResource{A: [4]byte{203, 0, 113, 80}}}}
-			}
-			m.Additionals = nil
-			if answer, err := m.Pack(); err == nil {
-				_, _ = d.WriteTo(answer, from)
-			}
-		}
-	}()
-	return l.Addr().String(), d.LocalAddr().String()
+	return l.Addr().String()
 }
 
 // onePort is the same port for TCP and for datagrams. Another test may have one of the two.
@@ -310,8 +282,7 @@ func setUp(t testing.TB, w *world, home *network, toServer time.Duration) *scene
 	srv := httptest.NewServer(r)
 	t.Cleanup(srv.Close)
 
-	at, names := internet(t)
-	settings := map[string]any{"credential": "pc-1", "state": filepath.Join(t.TempDir(), "vpn.json"), "internet": at, "names": names,
+	settings := map[string]any{"credential": "pc-1", "state": filepath.Join(t.TempDir(), "vpn.json"), "internet": internet(t),
 		"server": newFar(t, srv.Listener.Addr().String(), toServer).at}
 	if home != nil {
 		through, end := home.entrance()

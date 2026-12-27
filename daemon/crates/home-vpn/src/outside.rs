@@ -11,20 +11,21 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use iogrid_routing::egress::EgressGuard;
+use iogrid_routing::egress::{EgressError, EgressGuard};
 use socket2::{SockRef, TcpKeepalive};
 use tokio::io::Interest;
 use tokio::net::{TcpStream, UdpSocket};
-use tokio::sync::Notify;
+use tokio::sync::{Notify, Semaphore};
 use tokio::task::AbortHandle;
 use tokio::time::Instant;
 
 use crate::clock::{took, Step};
-use crate::packet::{DEVICE, HOME};
+use crate::packet::HOME;
 use crate::stack::{FlowId, Stack};
 use crate::Clock;
 
 pub type Dial<'a> = Pin<Box<dyn Future<Output = io::Result<TcpStream>> + Send + 'a>>;
+pub type Found<'a> = Pin<Box<dyn Future<Output = Result<Vec<Ipv4Addr>, EgressError>> + Send + 'a>>;
 
 /// Who decides what leaves this home.
 pub trait Outside: Send + Sync {
@@ -32,6 +33,9 @@ pub trait Outside: Send + Sync {
 
     /// Where the datagram in this packet goes; None when nobody lets it.
     fn datagram(&self, packet: &[u8], to: SocketAddrV4) -> Option<SocketAddr>;
+
+    /// The addresses of a name, as this home sees it.
+    fn addresses<'a>(&'a self, name: &'a str) -> Found<'a>;
 }
 
 /// The one guard of this computer, with the owner's yes to their own devices. The way through our server asks it the same.
@@ -48,6 +52,10 @@ impl Outside for EgressGuard {
         self.check_outgoing_own_device(packet, (HOME, 30)).ok()?;
         Some(to.into())
     }
+
+    fn addresses<'a>(&'a self, name: &'a str) -> Found<'a> {
+        Box::pin(self.addresses_for_own_device(name))
+    }
 }
 
 /// What all tasks of one device share. Everything runs on one thread.
@@ -58,22 +66,19 @@ pub struct Shared {
     pub wake: Rc<Notify>,
     pub clock: Clock,
     pub outside: Arc<dyn Outside>,
-    pub resolvers: Arc<[SocketAddrV4]>,
+    /// So many names are looked up at once: each takes a thread.
+    pub names: Rc<Semaphore>,
 }
 
 const DIAL: Duration = Duration::from_secs(20);
 
 /// A connection of the device, from its first packet to its end.
 pub async fn flow(s: Shared, id: FlowId, to: SocketAddrV4) {
-    // Names over TCP, which programs use when an answer is long.
-    let to = match (*to.ip() == HOME, to.port()) {
-        (false, _) => Some(to),
-        (true, 53) => s.resolvers.first().copied(),
-        (true, _) => None,
-    };
-    let stream = match to {
-        Some(to) => tokio::time::timeout(DIAL, s.outside.connect(to)).await,
-        None => Ok(Err(io::ErrorKind::ConnectionRefused.into())),
+    // This end answers questions for names, and those never need TCP.
+    let stream = if *to.ip() == HOME {
+        Ok(Err(io::ErrorKind::ConnectionRefused.into()))
+    } else {
+        tokio::time::timeout(DIAL, s.outside.connect(to)).await
     };
     let stream = match stream {
         Ok(Ok(stream)) if s.stack.borrow_mut().accept(id, s.clock.now()) => stream,
@@ -358,53 +363,92 @@ async fn answers(
     }
 }
 
-/// How long the first resolver has before the second is asked too, and both together.
-const SECOND: Duration = Duration::from_millis(700);
+/// How long somebody waits for the address of a name.
 const NAMES: Duration = Duration::from_secs(5);
+/// How many names of one device are looked up at once.
+pub const NAMES_AT_ONCE: usize = 64;
+/// For how long a device may keep an address. The system of this computer does not say how long it holds.
+const HOLDS: u32 = 60;
+/// More addresses do not fit into the smallest answer that everybody takes, 512 bytes.
+const MOST_FOUND: usize = 14;
+
+/// The kinds of question, and what an answer says (RFC 1035, 3.2.2 and 4.1.1).
+const A: u16 = 1;
+const FINE: u8 = 0;
+const FAILED: u8 = 2;
+const NO_SUCH_NAME: u8 = 3;
+const REFUSED: u8 = 5;
 
 /// A question for the address of a name.
 fn names(s: &Shared, port: u16, question: &[u8]) {
-    let Some(kind) = kind_of_question(question) else {
-        return;
-    };
-    const AAAA: u16 = 28;
-    if kind == AAAA {
-        // The tunnel has no IPv6: say so at once instead of letting the device try.
-        let mut answer = question[..end_of_question(question).unwrap_or(12)].to_vec();
-        answer[2] = 0x80 | (question[2] & 0x01);
-        answer[3] = 0x80;
-        answer[6..12].fill(0);
-        s.stack
-            .borrow_mut()
-            .datagram(SocketAddrV4::new(HOME, 53), port, &answer);
-        return;
-    }
-    if Rc::strong_count(&s.stack) > 4096 {
+    if kind_of_question(question).is_none() || Rc::strong_count(&s.stack) > 4096 {
         return;
     }
     let (s, question) = (s.clone(), question.to_vec());
     tokio::task::spawn_local(async move {
-        let ask = async {
-            let first = s.resolvers.first().copied();
-            let second = s.resolvers.get(1).copied();
-            let later = async {
-                tokio::time::sleep(SECOND).await;
-                ask_resolver(&s, second, &question).await
-            };
-            tokio::pin!(later);
-            tokio::select! {
-                Some(answer) = ask_resolver(&s, first, &question) => Some(answer),
-                Some(answer) = &mut later => Some(answer),
-                else => None,
-            }
+        let Some(answer) = answer(&*s.outside, &s.names, &question).await else {
+            return;
         };
-        if let Ok(Some(answer)) = tokio::time::timeout(NAMES, ask).await {
-            s.stack
-                .borrow_mut()
-                .datagram(SocketAddrV4::new(HOME, 53), port, &answer);
-            s.wake.notify_one();
-        }
+        s.stack
+            .borrow_mut()
+            .datagram(SocketAddrV4::new(HOME, 53), port, &answer);
+        s.wake.notify_one();
     });
+}
+
+/// The system of this computer is asked, so a name goes where the names of every program in this home go, and to no other
+/// company. It tells IPv4 addresses and nothing else. So every other question hears that there is nothing of its kind,
+/// also the one for an IPv6 address: the tunnel has none.
+async fn answer(outside: &dyn Outside, places: &Semaphore, question: &[u8]) -> Option<Vec<u8>> {
+    let kind = kind_of_question(question)?;
+    let (says, found) = if kind != A {
+        (FINE, Vec::new())
+    } else if let Some(name) = name_in(question) {
+        let look = async {
+            let _place = places.acquire().await;
+            outside.addresses(&name).await
+        };
+        match tokio::time::timeout(NAMES, look).await {
+            Ok(Ok(found)) => (FINE, found),
+            Ok(Err(EgressError::Resolve(_))) => (NO_SUCH_NAME, Vec::new()),
+            Ok(Err(_)) => (REFUSED, Vec::new()),
+            Err(_) => (FAILED, Vec::new()),
+        }
+    } else {
+        (NO_SUCH_NAME, Vec::new())
+    };
+    let mut answer = question[..end_of_question(question)?].to_vec();
+    let found = &found[..found.len().min(MOST_FOUND)];
+    answer[2] = 0x80 | (question[2] & 0x01);
+    answer[3] = 0x80 | says;
+    answer[6..12].fill(0);
+    answer[7] = found.len() as u8;
+    for ip in found {
+        answer.extend([0xc0, 12, 0, 1, 0, 1]); // the name of the question, an IPv4 address
+        answer.extend(HOLDS.to_be_bytes());
+        answer.extend([0, 4]);
+        answer.extend(ip.octets());
+    }
+    Some(answer)
+}
+
+/// The name that is asked for, when it is one that a program can write.
+fn name_in(question: &[u8]) -> Option<String> {
+    let mut labels = question.get(12..end_of_question(question)?.checked_sub(5)?)?;
+    let mut name = String::new();
+    while let Some((&length, rest)) = labels.split_first() {
+        let (label, others) = rest.split_at_checked(length.into())?;
+        let fine = |b: &u8| b.is_ascii_alphanumeric() || b"-_".contains(b);
+        if !label.iter().all(fine) {
+            return None;
+        }
+        if !name.is_empty() {
+            name.push('.');
+        }
+        name.push_str(std::str::from_utf8(label).ok()?);
+        labels = others;
+    }
+    (!name.is_empty() && name.len() <= 253).then_some(name)
 }
 
 fn end_of_question(q: &[u8]) -> Option<usize> {
@@ -430,43 +474,6 @@ fn kind_of_question(q: &[u8]) -> Option<u16> {
     }
     let end = end_of_question(q)?;
     Some(u16::from_be_bytes([q[end - 4], q[end - 3]]))
-}
-
-async fn ask_resolver(
-    s: &Shared,
-    resolver: Option<SocketAddrV4>,
-    question: &[u8],
-) -> Option<Vec<u8>> {
-    let resolver = resolver?;
-    // The guard decides about a whole packet.
-    let mut whole = Vec::new();
-    let from = SocketAddrV4::new(DEVICE, 53);
-    crate::packet::write_udp(&mut [0; 1500], from, resolver, 0, question, |p| {
-        whole.extend_from_slice(p);
-    });
-    let to = s.outside.datagram(&whole, resolver)?;
-    let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).await.ok()?;
-    socket.connect(to).await.ok()?;
-    // An own number: the port and this are all that a stranger would have to guess.
-    let mut own = question.to_vec();
-    own[..2].copy_from_slice(&rand::random::<[u8; 2]>());
-    let mut answer = vec![0; 4096];
-    loop {
-        socket.send(&own).await.ok()?;
-        let again = tokio::time::Instant::now() + Duration::from_millis(1500);
-        while let Ok(came) = tokio::time::timeout_at(again, socket.recv(&mut answer)).await {
-            let n = came.ok()?;
-            let asked = end_of_question(&own).unwrap_or(12);
-            if n >= asked
-                && answer[..2] == own[..2]
-                && answer[12..asked].eq_ignore_ascii_case(&own[12..asked])
-            {
-                answer[..2].copy_from_slice(&question[..2]);
-                answer.truncate(n);
-                return Some(answer);
-            }
-        }
-    }
 }
 
 #[cfg(test)]
@@ -496,6 +503,88 @@ mod tests {
             let why = Outside::connect(&guard, to).await.unwrap_err().to_string();
             assert_eq!(why.contains("not_for_own_devices"), !own, "{why}");
         }
+    }
+
+    /// A home that knows a few names, and that says what it was asked for. A datagram would be a question to somebody
+    /// else.
+    struct Knows(std::sync::Mutex<Vec<String>>);
+
+    impl Outside for Knows {
+        fn connect(&self, _: SocketAddrV4) -> Dial<'_> {
+            panic!("nothing is opened for a name");
+        }
+
+        fn datagram(&self, _: &[u8], _: SocketAddrV4) -> Option<SocketAddr> {
+            panic!("nobody else is asked for a name");
+        }
+
+        fn addresses<'a>(&'a self, name: &'a str) -> Found<'a> {
+            self.0.lock().unwrap().push(name.into());
+            Box::pin(async move {
+                match name {
+                    "Two.Example.org" => {
+                        Ok(vec![[93, 184, 215, 14].into(), [93, 184, 215, 15].into()])
+                    }
+                    "many.example" => Ok(vec![[93, 184, 215, 14].into(); 100]),
+                    "six.example" => Ok(Vec::new()),
+                    "inside.local" => Err(EgressError::Blocked("local_name")),
+                    "slow.example" => std::future::pending().await,
+                    _ => Err(EgressError::Resolve(io::ErrorKind::NotFound.into())),
+                }
+            })
+        }
+    }
+
+    /// The system of this computer is asked for a name and nobody else.
+    #[tokio::test(start_paused = true)]
+    async fn names_are_asked_of_this_computer_alone() {
+        let knows = Knows(std::sync::Mutex::default());
+        let places = Semaphore::new(1);
+        for (name, kind, says, found) in [
+            ("Two.Example.org", 1, FINE, 2),
+            ("many.example", 1, FINE, MOST_FOUND),
+            ("six.example", 1, FINE, 0),
+            ("none.example", 1, NO_SUCH_NAME, 0),
+            ("inside.local", 1, REFUSED, 0),
+            ("slow.example", 1, FAILED, 0),
+        ] {
+            let mut q = question(name, kind);
+            let asked = q.len();
+            q.extend([0, 0, 41, 4, 0, 0, 0, 0, 0, 0, 0]); // most programs say how much they take
+            q[11] = 1;
+            let a = answer(&knows, &places, &q).await.unwrap();
+            assert_eq!(
+                (&a[..2], a[2], a[3]),
+                (&q[..2], 0x81, 0x80 | says),
+                "{name}"
+            );
+            assert_eq!(a[4..12], [0, 1, 0, found as u8, 0, 0, 0, 0], "{name}");
+            assert_eq!(
+                (&a[12..asked], a.len()),
+                (&q[12..asked], asked + 16 * found),
+                "{name}"
+            );
+            assert!(a.len() <= 512);
+            if found > 0 {
+                let first = [0xc0, 12, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4, 93, 184, 215, 14];
+                assert_eq!(a[asked..][..16], first, "{name}");
+            }
+            assert_eq!(knows.0.lock().unwrap().pop().as_deref(), Some(name));
+        }
+        // An IPv6 address, a service, a text: there is none, and nobody has to be asked for that.
+        for kind in [28, 33, 65, 16] {
+            let a = answer(&knows, &places, &question("two.example.org", kind)).await;
+            assert_eq!(a.unwrap()[2..12], [0x81, 0x80, 0, 1, 0, 0, 0, 0, 0, 0]);
+        }
+        for odd in ["a b.example", "a\nb.example", "", "\u{e4}.example"] {
+            let mut q = question(odd, 1);
+            if odd.is_empty() {
+                q.remove(12); // the root is one zero
+            }
+            let a = answer(&knows, &places, &q).await;
+            assert!(a.is_none_or(|a| a[3] == 0x80 | NO_SUCH_NAME), "{odd:?}");
+        }
+        assert!(knows.0.lock().unwrap().is_empty());
     }
 
     #[test]

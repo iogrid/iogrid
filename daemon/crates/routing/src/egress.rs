@@ -711,6 +711,19 @@ impl EgressGuard {
         self.dial(&self.resolve(target).await?).await
     }
 
+    /// What a name means, for one of the owner's own devices that has come
+    /// directly. The system of this machine is asked, as by every program on it,
+    /// so nobody hears of the name who does not hear of those anyway.
+    pub async fn addresses_for_own_device(&self, name: &str) -> Result<Vec<Ipv4Addr>, EgressError> {
+        let whose = For::OwnDevices { directly: true };
+        let found = self.resolve_for(whose, &format!("{name}:443")).await?;
+        let v4 = |addr: &SocketAddr| match addr.ip() {
+            IpAddr::V4(ip) => Some(ip),
+            IpAddr::V6(_) => None,
+        };
+        Ok(found.checked.iter().filter_map(v4).collect())
+    }
+
     /// The same for one of the owner's own devices. `directly`: it has not come
     /// through our server.
     pub async fn connect_own_device(
