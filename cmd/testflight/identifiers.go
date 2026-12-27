@@ -41,6 +41,9 @@ func (p *plan) checkNew() (wrong []error) {
 		if !nameForm.MatchString(t.Name) {
 			wrong = append(wrong, fmt.Errorf("the name %q for %s has to be letters, digits and spaces, at most 50", t.Name, t.Identifier))
 		}
+		if t.Capabilities == nil {
+			wrong = append(wrong, fmt.Errorf("the plan does not say the capabilities of %s: [] is for none", t.Identifier))
+		}
 		for _, c := range t.Capabilities {
 			if !slices.Contains(switches, c) {
 				wrong = append(wrong, fmt.Errorf("%s for %s is no capability that this program can switch on", c, t.Identifier))
@@ -169,12 +172,20 @@ func (j *job) identifiers(ctx context.Context) error {
 	return nil
 }
 
-// harms says that a missing capability would cost something that is there: with a new one Apple makes the profiles of the
-// identifier invalid.
+// harms says that a missing capability would change something that is in use: an app with an entry of its own, or a profile,
+// which Apple makes invalid with a new capability.
 func (j *job) harms(ctx context.Context, s *state) error {
 	lacks := missing(s.Capabilities, s.has)
 	if s.id == "" || len(lacks) == 0 {
 		return nil
+	}
+	entries, err := j.matching(ctx, "/v1/apps", "bundleId", "bundleId", s.Identifier)
+	if err != nil {
+		return err
+	}
+	if len(entries) > 0 {
+		return fmt.Errorf("%s lacks %s and has an entry in App Store Connect, so it is in use. A person has to do it, on Apple's website",
+			s.Identifier, strings.Join(lacks, " "))
 	}
 	all, err := j.whole(ctx, "/v1/bundleIds/"+s.id+"/profiles", url.Values{"fields[profiles]": {"profileState"}})
 	if err != nil {

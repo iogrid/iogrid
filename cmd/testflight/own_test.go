@@ -89,7 +89,15 @@ func TestIdentifiers_ProfilesThatAreThereStayValid(t *testing.T) {
 	j, _, _ := s.own(t, "identifiers")
 	wants(t, j.identifiers(bg), "has a profile, which Apple makes invalid")
 	changed(t, s)
+	// The app has an entry: it is in use, also when no profile shows it.
 	s.things["/v1/bundleIds/b3/profiles"] = nil
+	apps := s.things["/v1/apps"]
+	s.things["/v1/apps"] = append(apps[:len(apps):len(apps)], entry("apps", "a9", map[string]any{"bundleId": "com.example.app"}))
+	wants(t, j.identifiers(bg), "has an entry in App Store Connect")
+	changed(t, s)
+	s.things["/v1/apps"] = apps
+	// A profile that is invalid already has nothing to lose.
+	s.things["/v1/bundleIds/b3/profiles"] = []map[string]any{entry("profiles", "p", map[string]any{"profileState": "INVALID"})}
 	if err := j.identifiers(bg); err != nil {
 		t.Fatal(err)
 	}
@@ -148,9 +156,10 @@ func TestIdentifiers_Plan(t *testing.T) {
 		"no target of the plan has a name": func(p *plan) { p.Targets[0].Name = "" },
 		"has to be letters":                func(p *plan) { p.Targets[0].Name = "Own App (new)" },
 		"is no capability":                 func(p *plan) { p.Targets[0].Capabilities = []string{"APP_GROUPS"} },
+		"does not say the capabilities":    func(p *plan) { p.Targets[0].Capabilities = nil },
 		"is none, or stands twice":         func(p *plan) { p.Targets[0].Identifier = "com.example.*" },
 		"or stands twice": func(p *plan) {
-			p.Targets[1] = target{Identifier: "com.example.App", Name: "Twice"}
+			p.Targets[1] = target{Identifier: "com.example.App", Name: "Twice", Capabilities: []string{}}
 		},
 	} {
 		p := good()
