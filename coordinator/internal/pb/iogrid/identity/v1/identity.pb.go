@@ -1090,16 +1090,9 @@ func (x *RemoveIdentifierResponse) GetRemaining() []*Identifier {
 	return nil
 }
 
-// DeleteAccountRequest triggers the soft-delete cascade for the caller's
-// own account. The server:
-//  1. Flips users.deleted_at = now() (rows stay for audit references).
-//  2. Revokes every active session (refresh tokens become unusable).
-//  3. Hands a workspace-cascade notice to workloads-svc / providers-svc
-//     via the outbound events bus so downstream owners can purge.
-//
-// The caller MUST present a valid bearer token AND a fresh step-up token
-// minted within the last five minutes via AuthService.RequestStepUp(
-// reason=STEP_UP_REASON_ACCOUNT_DELETE).
+// DeleteAccountRequest is the call of before. It deletes nothing any more and
+// answers FAILED_PRECONDITION: an account goes by POST /api/v1/me/leaving of
+// gateway-bff, which ends everything in the other services first.
 type DeleteAccountRequest struct {
 	state         protoimpl.MessageState
 	sizeCache     protoimpl.SizeCache

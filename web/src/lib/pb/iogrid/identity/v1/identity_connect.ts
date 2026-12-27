@@ -91,8 +91,8 @@ export const IdentityService = {
       kind: MethodKind.Unary,
     },
     /**
-     * DeleteAccount soft-deletes the caller's user record + revokes every
-     * session + emits the workspace-cascade notice. Requires step-up auth.
+     * DeleteAccount deletes nothing any more and answers FAILED_PRECONDITION: an
+     * account goes by POST /api/v1/me/leaving of gateway-bff.
      *
      * @generated from rpc iogrid.identity.v1.IdentityService.DeleteAccount
      */
