@@ -144,7 +144,7 @@ http_route() { # <filters of the rule> [<filters of the backend>]
 }
 
 build_route() { # <what may stand behind the id> <filters of the rule> [<the last call of an iPhone>] [<one more match>]
-  printf -- '---\nkind: HTTPRoute\nmetadata: {name: extra, namespace: iogrid}\nspec: {hostnames: [build.iogrid.org], rules: [{matches: [{path: {type: RegularExpression, value: "^/v1/builds(/[^/]+(%s)?)?$"}}, {path: {type: Exact, value: /v1/xcode-versions}}, {path: {type: RegularExpression, value: "^/v1/demos(/[^/]+(/state)?)?$"}}, {path: {type: RegularExpression, value: "^/v1/phones/(apps/[0-9a-f]{32}|[0-9a-f]{32}/openings/[0-9]{1,18}/(begin|data|done))$"}}, {path: {type: RegularExpression, value: "^/v1/install-links/(lookup|download)$"}}, {path: {type: RegularExpression, value: "^/v1/install-files/[^/]+/[^/]+$"}}, {path: {type: Exact, value: /v1/installs}}, {path: {type: Exact, value: /v1/installs/events}}, {path: {type: Exact, value: /v1/installs/current}}, {path: {type: Exact, value: /v1/installs/current/app}}, {path: {type: Exact, value: %s}}%s], filters: [%s], backendRefs: [{name: build-gateway}]}]}\n' \
+  printf -- '---\nkind: HTTPRoute\nmetadata: {name: extra, namespace: iogrid}\nspec: {hostnames: [build.iogrid.org], rules: [{matches: [{path: {type: RegularExpression, value: "^/v1/builds(/[^/]+(%s)?)?$"}}, {path: {type: Exact, value: /v1/xcode-versions}}, {path: {type: RegularExpression, value: "^/v1/demos(/[^/]+(/state)?)?$"}}, {path: {type: RegularExpression, value: "^/v1/programs(/[^/]+(/logs)?)?$"}}, {path: {type: RegularExpression, value: "^/v1/phones/(apps/[0-9a-f]{32}|[0-9a-f]{32}/openings/[0-9]{1,18}/(begin|data|done))$"}}, {path: {type: RegularExpression, value: "^/v1/install-links/(lookup|download)$"}}, {path: {type: RegularExpression, value: "^/v1/install-files/[^/]+/[^/]+$"}}, {path: {type: Exact, value: /v1/installs}}, {path: {type: Exact, value: /v1/installs/events}}, {path: {type: Exact, value: /v1/installs/current}}, {path: {type: Exact, value: /v1/installs/current/app}}, {path: {type: Exact, value: %s}}%s], filters: [%s], backendRefs: [{name: build-gateway}]}]}\n' \
     "$1" "${3:-/v1/installs/current/rights}" "${4:+, {path: $4\}}" "$2"
 }
 
@@ -382,7 +382,9 @@ for line in (scripts.parent / "coordinator/tests/startup/testdata/published.txt"
     if line and not line.startswith("#"):
         service, _, path = line.split(" ")[:3]
         listed.setdefault(service, set()).add(path.split("?")[0])
-published = {service: set(paths) for (_, service), paths in check.PUBLISHED.items()}
+published = {}  # a service may be on two hosts
+for (_, service), paths in check.PUBLISHED.items():
+    published.setdefault(service, set()).update(paths)
 wrong = [f"{service}: {path} is published and not in published.txt, or the other way round"
          for service in sorted((published.keys() | listed.keys()) - {"gateway-bff"})
          for path in sorted(published.get(service, set()) ^ listed.get(service, set()))]

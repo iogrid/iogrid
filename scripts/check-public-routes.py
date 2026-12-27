@@ -50,7 +50,7 @@ OUTSIDE = {
 SITES = {"web", "admin", "docs-site", "noop@internal"}
 # The services behind the public hosts. proxy-gateway is not one: it speaks TLS and SOCKS5 itself.
 COORDINATOR = {f"{s}-svc" for s in ("antiabuse", "billing", "identity", "providers", "telemetry", "vpn", "workloads")} | {
-    "gateway-bff", "build-gateway", "demo-gateway", "payout-svc"}
+    "gateway-bff", "build-gateway", "demo-gateway", "program-gateway", "payout-svc"}
 
 # They cannot carry the headers.
 OTHER_ROUTES = {"Ingress", "GRPCRoute", "TLSRoute", "TCPRoute", "UDPRoute", "IngressRouteTCP", "IngressRouteUDP"}
@@ -119,16 +119,21 @@ PUBLISHED = {
         "/v1/phones/apps/{link}", # an app from somebody's own device, with a permit for this one file (ADR 0008)
         # the data of a phone, for the machine of one opening and with its key
         *(f"/v1/phones/{{link}}/openings/{{number}}/{m}" for m in ("begin", "data", "done")),
+        "/v1/programs", "/v1/programs/{id}", "/v1/programs/{id}/logs", # a customer's own program (ADR 0014)
     ],
     (BUILD, "demo-gateway"): ["/v1/demos/{id}/view", "/v1/demos/{id}/device"],
+    (API, "program-gateway"): ["/v1/line"], # of a computer, with its credential (ADR 0015)
+    (BUILD, "program-gateway"): [ # with a customer's key (ADR 0014)
+        "/v1/programs/{id}/http", "/v1/programs/{id}/http/{...}",
+        "/v1/ai/chat/completions", "/v1/ai/audio/transcriptions", "/v1/ai/audio/speech"],
 }
 
 # Only HTTPRoutes have this host. Its paths are those that the service sees.
 MAY_BE_PUBLIC = {**PUBLISHED, (STATUS, "gateway-bff"): ["/status", "/status/{...}"]}
 
 # When a new version takes over, the edge still sends calls to the old pod for some seconds.
-# Not workloads-svc: a home's stream lives in one pod, so there the old one has to go at once.
-OVERLAP = ({s for _, s in PUBLISHED} | {"admin", "proxy-gateway"}) - {"workloads-svc"}
+# Not workloads-svc and program-gateway: a home's stream lives in one pod, so there the old one has to go at once.
+OVERLAP = ({s for _, s in PUBLISHED} | {"admin", "proxy-gateway"}) - {"workloads-svc", "program-gateway"}
 
 PAYER_SECRET = "iogrid-solana-payout"
 PAYER = "settlement-worker"

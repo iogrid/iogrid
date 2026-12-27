@@ -96,6 +96,17 @@ build-gateway POST /v1/phones/{link}/openings/{number}/done fault {"last_save":0
 
 demo-gateway GET /v1/demos/{id}/view 101 {"t":"view","key":"{secret}"}
 demo-gateway GET /v1/demos/{id}/device fault
+build-gateway GET /v1/programs 503
+build-gateway POST /v1/programs 503 {"image":"busybox","stays":true}
+build-gateway GET /v1/programs/{id} 503
+build-gateway DELETE /v1/programs/{id} 503
+build-gateway GET /v1/programs/{id}/logs 503
+program-gateway GET /v1/line 503
+program-gateway GET /v1/programs/{id}/http 503
+program-gateway POST /v1/programs/{id}/http/{...} 503 x
+program-gateway POST /v1/ai/chat/completions 503 {}
+program-gateway POST /v1/ai/audio/transcriptions 503 x
+program-gateway POST /v1/ai/audio/speech 503 {}
 
 gateway-bff GET /healthz 200
 gateway-bff GET /status/transparency 200

@@ -38,6 +38,9 @@ spec:
         - name: {{ $name }}
           image: {{ include "iogrid.image" (dict "Values" $.Values "svcCfg" $svc) | quote }}
           imagePullPolicy: {{ $.Values.imagePullPolicy }}
+          {{- with $svc.command }}
+          command: {{ toJson . }}
+          {{- end }}
           ports:
             - name: http
               containerPort: {{ $cfg.service.targetPort }}
