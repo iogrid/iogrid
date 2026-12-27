@@ -85,6 +85,8 @@ connections:
 
   - {from: providers-svc, to: iogrid-pg, port: 5432, at: "coordinator/services/providers-svc/cmd/providers-svc/main.go"}
   - {from: providers-svc, to: nats, port: 4222, at: "coordinator/services/providers-svc/internal/transparency/transparency.go"}
+  # A computer is ready or silent: identity-svc writes the mail to its owner.
+  - {from: providers-svc, to: identity-svc, port: 8080, at: "coordinator/services/providers-svc/internal/mailnews/mailnews.go"}
   # The init container loads the list of countries.
   - {from: providers-svc, to: internet, port: 443, at: "infra/k8s/base/providers-svc/deployment.yaml"}
 
@@ -123,6 +125,8 @@ connections:
   - {from: proxy-gateway, to: nats, port: 4222, at: "coordinator/services/proxy-gateway/internal/audit/audit.go"}
 
   - {from: build-gateway, to: billing-svc, port: 8080, token: shown, at: "coordinator/services/build-gateway/cmd/build-gateway/main.go"}
+  # The GRID of a workspace with a phone are nearly used up: identity-svc writes the mail to its owner.
+  - {from: build-gateway, to: identity-svc, port: 8080, token: shown, at: "coordinator/services/build-gateway/internal/phones/mailnews.go"}
   - {from: build-gateway, to: providers-svc, port: 8080, at: "coordinator/services/build-gateway/cmd/build-gateway/main.go"}
   - {from: build-gateway, to: workloads-svc, port: 8080, token: shown, at: "coordinator/services/build-gateway/cmd/build-gateway/main.go"}
   - {from: build-gateway, to: iogrid-pg, port: 5432, at: "coordinator/services/build-gateway/cmd/build-gateway/main.go"}
