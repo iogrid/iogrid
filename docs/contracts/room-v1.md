@@ -30,7 +30,7 @@ Why it is so, and what can go wrong: [ADR 0021](../adr/0021-the-pass-of-a-room.m
 | `sealed` | By a proof from its hardware: the protection of its system is on, and our unchanged program looks after the room | What a fault in the system allows that is not repaired yet, and laboratory work on the hardware |
 | `encrypted-memory` | All that `sealed` asks for, and by a proof from its processor that the memory of the room is encrypted with a key that the owner does not have | Laboratory work on the hardware. **Reserved: nothing is built** |
 
-Each level includes the one before it. A room keeps its level: it can neither rise nor fall while the room lives. What the levels promise, and what has to be measured before one is offered, is decided in ADR 0022.
+Each level includes the one before it. A room keeps its level: it can neither rise nor fall while the room lives. What the levels promise, and what has to be measured before one is offered, is decided in [ADR 0022](../adr/0022-what-keeps-content-from-the-owner.md).
 
 **`checked` stands beside the level and says something else:** ioGrid knows the person who owns the computer. It is a fact about a person, the level is one about a machine. For something private ask for both. Settings and keys go to `checked` or `sealed` computers only.
 

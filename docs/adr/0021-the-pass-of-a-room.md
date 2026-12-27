@@ -1,6 +1,6 @@
 # 0021 - The pass of a room, and the closed envelope
 
-Date: 2026-12-27. Refs #20. Builds on [ADR 0014](./0014-programs-on-somebodys-computer.md) (runs and places). The formats: [`docs/contracts/room-v1.md`](../contracts/room-v1.md). Which levels there are and what each one promises is decided in ADR 0022.
+Date: 2026-12-27. Refs #20. Builds on [ADR 0014](./0014-programs-on-somebodys-computer.md) (runs and places). The formats: [`docs/contracts/room-v1.md`](../contracts/room-v1.md). Which levels there are and what each one promises is decided in [ADR 0022](./0022-what-keeps-content-from-the-owner.md).
 
 **Everything here is switched off.** The formats, a table and the libraries exist. No service signs a pass, no computer asks for one.
 
