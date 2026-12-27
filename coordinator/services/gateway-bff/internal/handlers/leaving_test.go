@@ -299,6 +299,42 @@ func TestKeysGoWithTheirMaker(t *testing.T) {
 	}
 }
 
+// A workspace that is closed is out of reach for its owner too. So it is closed only when nothing runs in it for its
+// balance, and nothing is left there. What the person has earned is not in it.
+func TestAWorkspaceClosesWhenItIsEmpty(t *testing.T) {
+	const opened = "billing POST /v1/accounts/open"
+	for name, c := range map[string]struct {
+		role   identityv1.Role
+		open   string
+		status int
+		has    string
+	}{
+		"a program runs":        {identityv1.Role_ROLE_OWNER, `200 {"orders":1,"balance":"0","earned":"0"}`, 409, `"orders"`},
+		"a payment comes in":    {identityv1.Role_ROLE_OWNER, `200 {"topups":1,"balance":"0","earned":"0"}`, 409, `"topups"`},
+		"a card is charged":     {identityv1.Role_ROLE_OWNER, `200 {"subscription":true,"balance":"0","earned":"0"}`, 409, `"subscription"`},
+		"tokens are left":       {identityv1.Role_ROLE_OWNER, `200 {"balance":"5","earned":"0"}`, 409, `"balance"`},
+		"nobody knows":          {identityv1.Role_ROLE_OWNER, `503 `, 503, ""},
+		"it is empty":           {identityv1.Role_ROLE_OWNER, `200 {"payouts":1,"balance":"0","earned":"9"}`, 204, ""},
+		"it is no owner's call": {identityv1.Role_ROLE_ADMIN, `200 {"orders":1,"balance":"5","earned":"0"}`, 204, ""}, // identity-svc refuses it
+	} {
+		w := newWorld(t)
+		team := &stubWorkspaceClient{getResp: &identityv1.GetWorkspaceResponse{CallerRole: c.role}}
+		w.api.Workspaces, w.says[opened] = team, c.open
+		claims := &auth.Claims{SignedInAt: time.Now()}
+		claims.Subject = leaver
+		req := httptest.NewRequest("DELETE", "/w/"+leaverOwn, nil)
+		mux, rec := chi.NewRouter(), httptest.NewRecorder()
+		mux.Delete("/w/{id}", w.api.DeleteWorkspace)
+		mux.ServeHTTP(rec, req.WithContext(auth.NewContextForTesting(req.Context(), claims)))
+		if rec.Code != c.status || !strings.Contains(rec.Body.String(), c.has) || (team.lastDelReq != nil) != (c.status == 204) {
+			t.Errorf("%s: %d %s, closed: %t", name, rec.Code, rec.Body, team.lastDelReq != nil)
+		}
+		if asked := slices.Contains(w.calls, opened+` {"user_id":"`+leaver+`","workspace_ids":["`+leaverOwn+`"]}`); asked != (c.role == identityv1.Role_ROLE_OWNER) {
+			t.Errorf("%s: asked %q", name, w.calls)
+		}
+	}
+}
+
 // With 1,200 keys to end, of which identity-svc names 500 at a time, all of them end in one call. One that
 // does not end stops none of the others, and the call says so.
 func TestKeysEndUntilNoneIsLeft(t *testing.T) {
