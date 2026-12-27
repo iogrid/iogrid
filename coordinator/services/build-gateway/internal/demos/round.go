@@ -299,7 +299,7 @@ func final(err error) bool {
 		errors.Is(err, builds.ErrTooLarge)
 }
 
-// tidy marks what ended before it had an order, and once an hour deletes what is old.
+// tidy marks what ended before it had an order, and once an hour ends the links that are used up and deletes what is old.
 func (s *Service) tidy(ctx context.Context) error {
 	if _, err := s.pool.Exec(ctx, `
 UPDATE build_gateway_demos SET order_done = TRUE
@@ -310,7 +310,15 @@ UPDATE build_gateway_demos SET order_done = TRUE
 	if last := s.tidied.Load(); last != 0 && now-last < int64(s.limits.tidyRest) {
 		return nil
 	}
-	_, err := s.pool.Exec(ctx, `DELETE FROM build_gateway_demos WHERE order_done AND ended_at < now() - $1::interval`, s.limits.KeepStatistics)
+	// A link that is used up waits a week for its maker, who can allow more, and then ends by itself. Without a last day it would
+	// stand in his list for good, and its app would be kept as long.
+	_, err := s.pool.Exec(ctx, `
+UPDATE build_gateway_demo_links l SET ended_at = now(), ended_why = $1
+ WHERE ended_at IS NULL AND NOT owned AND starts_left = 0 AND expires_at > now()
+   AND NOT EXISTS (SELECT 1 FROM build_gateway_demos d WHERE d.link_id = l.id AND (d.status <> 'ended' OR d.ended_at > now() - $2::interval))`, ErrLinkUsedUp.Code, overFor)
+	if err == nil {
+		_, err = s.pool.Exec(ctx, `DELETE FROM build_gateway_demos WHERE order_done AND ended_at < now() - $1::interval`, s.limits.KeepStatistics)
+	}
 	if err == nil {
 		_, err = s.pool.Exec(ctx, `
 DELETE FROM build_gateway_demo_links l WHERE COALESCE(ended_at, expires_at) < now() - $1::interval

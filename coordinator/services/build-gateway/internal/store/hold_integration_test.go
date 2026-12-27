@@ -139,3 +139,30 @@ SELECT (SELECT count(*) FROM build_gateway_builds WHERE id = $1)
 		t.Errorf("got %v", err)
 	}
 }
+
+// What was ordered is neither a phone in the browser nor an app from somebody's device.
+func TestListOrdered(t *testing.T) {
+	s, name := holdStore(t)
+	for i, b := range []*builds.Build{
+		{ID: name + "old", WorkspaceID: name, Job: builds.Job{Source: builds.SourceGit}},
+		{ID: name + "phone", WorkspaceID: name, Job: builds.Job{Source: builds.SourceUpload, DemoID: "d"}},
+		{ID: name + "file", WorkspaceID: name, Job: builds.Job{Source: builds.SourceDevice}},
+		{ID: name + "new", WorkspaceID: name, Job: builds.Job{Source: builds.SourceUpload}},
+		{ID: name + "theirs", WorkspaceID: name + "other", Job: builds.Job{Source: builds.SourceUpload}},
+	} {
+		b.Status, b.SubmittedAt = builds.StatusFailed, time.Now().Add(time.Duration(i)*time.Second)
+		if err := s.Create(t.Context(), b, 5); err != nil {
+			t.Fatal(b.ID, err)
+		}
+	}
+	for limit, want := range map[int][]string{10: {name + "new", name + "old"}, 1: {name + "new"}} {
+		got, err := s.ListOrdered(t.Context(), name, limit)
+		var ids []string
+		for _, b := range got {
+			ids = append(ids, b.ID)
+		}
+		if err != nil || !slices.Equal(ids, want) {
+			t.Errorf("at most %d: %v, %v; want %v", limit, ids, err, want)
+		}
+	}
+}

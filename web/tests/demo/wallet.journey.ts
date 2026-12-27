@@ -156,18 +156,14 @@ test("whoever comes back from Ping reads what became of his payment", async () =
   await context.close();
 });
 
-test("a note of what did not work can be read and closed, and the frame is called what it says", async () => {
+test("what does not answer is said at its place, and can be read by day and by night", async () => {
   for (const colorScheme of ["light", "dark"] as const) {
     const { context, page } = await whoHas({ grid: 5 });
     await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
     await page.goto(`${web.site}/builds`);
-    const note = page.locator("[data-sonner-toast]").first(); // the keys do not answer here
-    await expect(note).toHaveCSS("opacity", "1");
+    await expect(page.getByText("Your builds cannot be shown right now. They are not lost.")).toBeVisible();
+    await expect(page.getByText("Your keys cannot be shown right now.")).toBeVisible();
     expect(await wrong(page), `${colorScheme} /builds`).toEqual([]);
-    const notes = await page.locator("[data-sonner-toast]").count();
-    await note.getByRole("button", { name: "Close toast" }).click();
-    await expect(page.locator("[data-sonner-toast]")).toHaveCount(notes - 1);
-    // A page in the new look says it where the answer would stand.
     await page.goto(`${web.site}/you`);
     await expect(page.getByText("This list does not answer right now. We ask again by ourselves.")).toBeVisible();
     await expect(page.getByText("We cannot see right now where else you are signed in.")).toBeVisible();

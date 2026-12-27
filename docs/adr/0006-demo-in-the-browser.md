@@ -29,7 +29,8 @@ the Macs are not changed. *Rejected:* a kind of workload of its own. It would ne
 - It is metered like each build, in the maker's workspace, because it is one. `Job.DemoID` names the demo: the ledger of
   [ADR 0004](./0004-paying-for-builds.md) can give demos a price or a budget of their own there.
 - Unlike a build it has no time limit (section 6).
-- The results of a build are kept as long as a link to it lives, and count as stored for the maker.
+- The results of a build are kept as long as a link to it lives, and count as stored for the maker. A link that is used up ends by itself a week after
+  its last visitor.
 
 ### 2. Two services
 
@@ -116,6 +117,8 @@ limits stay, and nothing else ends a phone that shows its picture:
 A closed page ends nothing: the phone is his who pays, not the visitor's whose browser was closed. The price: a stranger who closes the page
 leaves a phone behind that costs its owner money until he ends it. So the list shows it, and a limit without a touch is one field. A
 stranger can go around that one, his page only has to say "I am still here": what a phone may cost at most is `max_minutes`.
+Whoever is signed in makes and ends such links on the website, too (`/show`, and "Shown to others" on `/phones`). The list there says how often each
+one was opened, what that cost, and whether somebody has it open now.
 Only a phone whose visitor has never come at all ends by itself, 5 minutes after the start: its key was lost with the answer, so nobody can.
 
 An order needs a number for its time. "No limit" is 63072000 seconds there, two years, in `timeout_secs`, `DEMO_SECONDS` and the lease: programs
@@ -228,7 +231,8 @@ builds, that demo goes behind all the others, and the next one of the same maker
 it, that demo keeps its turn and is tried again 10 s later: the fault would hit the next one too. A demo that has its order keeps
 the place, so nothing of the maker's may hold up an order. Its source does not count among the uploads he may have at a time, nobody
 but us can send it, and the demo ends when there is no room for it. And every order runs on the Xcode that a build gets by default,
-whatever the app was built with: for another version there may be no trusted Mac. An app that needs a newer iOS than that one has
+whatever the app was built with: for another version there may be no trusted Mac. That is the one that the Mac has, of those that a
+build without a version may get (ADR 0003), so a Mac with macOS 15 takes phones too. An app that needs a newer iOS than that one has
 does not start in a demo. The names in the archives of a build are read for one call at a time in each pod, because that can take
 100 MB. So one customer waits for that once at a time, and not at all for a link that he may not have.
 

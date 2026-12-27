@@ -70,7 +70,7 @@ describe("the middleware of a closed website", () => {
   beforeEach(() => vi.stubEnv("IOGRID_PRIVATE_BETA", "true"));
   afterEach(() => vi.unstubAllEnvs());
 
-  it.each(["/home", "/macs", "/macs/new/get", "/macs/x", "/phones", "/balance/earned", "/builds", "/you", `/phone/${"a".repeat(32)}`])(
+  it.each(["/home", "/macs", "/macs/new/get", "/macs/x", "/phones", "/balance/earned", "/builds", "/you", "/show", `/show/${"a".repeat(32)}`, `/phone/${"a".repeat(32)}`])(
     "sends a person without a session from %s to the door, and keeps the way back",
     async (path) => {
       expect((await ask(`${path}?a=1`)).leadsTo).toBe(

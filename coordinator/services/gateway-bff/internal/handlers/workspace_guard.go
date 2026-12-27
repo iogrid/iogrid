@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"errors"
 	"net/http"
 
 	"connectrpc.com/connect"
@@ -37,15 +38,31 @@ func (a *API) requireWorkspaceAccess(w http.ResponseWriter, r *http.Request, wsI
 // workspaceRole is requireWorkspaceAccess for a call that not every member may make: it also
 // returns the role of the caller.
 func (a *API) workspaceRole(w http.ResponseWriter, r *http.Request, wsID uuid.UUID) (identityv1.Role, bool) {
-	if a.Workspaces == nil {
-		writeError(w, http.StatusServiceUnavailable, "workspace_guard_unavailable", "workspace membership check unavailable")
+	role, err := a.roleIn(r, wsID)
+	if err != nil {
+		refuseWorkspace(w, r, err)
 		return 0, false
+	}
+	return role, true
+}
+
+var errNoGuard = errors.New("no client for the workspaces")
+
+// roleIn asks identity-svc for the role of the caller. An error says that there is none, or that nobody could tell.
+func (a *API) roleIn(r *http.Request, wsID uuid.UUID) (identityv1.Role, error) {
+	if a.Workspaces == nil {
+		return 0, errNoGuard
 	}
 	resp, err := a.Workspaces.GetWorkspace(r.Context(), &identityv1.GetWorkspaceRequest{
 		Id: &commonv1.UUID{Value: wsID.String()},
 	})
-	if err == nil {
-		return resp.GetCallerRole(), true
+	return resp.GetCallerRole(), err
+}
+
+func refuseWorkspace(w http.ResponseWriter, r *http.Request, err error) {
+	if errors.Is(err, errNoGuard) {
+		writeError(w, http.StatusServiceUnavailable, "workspace_guard_unavailable", "workspace membership check unavailable")
+		return
 	}
 	switch connect.CodeOf(err) {
 	case connect.CodePermissionDenied:
@@ -57,5 +74,4 @@ func (a *API) workspaceRole(w http.ResponseWriter, r *http.Request, wsID uuid.UU
 		// that can't run must deny, not wave through.
 		writeFault(w, r, err)
 	}
-	return 0, false
 }

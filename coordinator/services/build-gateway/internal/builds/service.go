@@ -67,6 +67,11 @@ type Store interface {
 	// ListReturned returns the newest builds of a workspace that have succeeded and whose results are
 	// still there, without the machines of demos and with the apps from devices. They have no EnvVars.
 	ListReturned(ctx context.Context, workspaceID string, limit int) ([]*Build, error)
+	// ListOrdered returns the newest builds of a workspace that somebody has ordered: no phone in the browser, and nothing from
+	// SourceDevice.
+	ListOrdered(ctx context.Context, workspaceID string, limit int) ([]*Build, error)
+	// Holds returns what these builds of a workspace hold or have cost, by their ids. One that took no credit is left out.
+	Holds(ctx context.Context, workspaceID string, ids []string) (map[string]*Hold, error)
 	// ListRunningOn returns what runs on these Macs, of all workspaces, the newest first. They have no EnvVars.
 	ListRunningOn(ctx context.Context, providerIDs []string) ([]*Build, error)
 	// ListOpen returns every build (across all workspaces) that is not finished
@@ -360,8 +365,9 @@ func (s *Service) Submit(ctx context.Context, workspaceID, userID, plan string, 
 			ArtifactPaths: req.ArtifactPaths, ArtifactPathsOnFailure: req.ArtifactPathsOnFailure, Order: order},
 	}
 	b.DemoID, b.NeedsVM = req.DemoID, req.DemoID != ""
-	// The machine of a phone is tried with the image of xcode.Latest alone.
-	b.AnyXcode = platform == PlatformIOS && b.DemoID == "" && !xcode.Named(req.XcodeVersion)
+	// A phone that is kept stays with xcode.Latest, which most Macs have: data that a newer iOS
+	// has written goes back to no older one, so only the few Macs with that could open it again.
+	b.AnyXcode = platform == PlatformIOS && req.PhoneID == "" && !xcode.Named(req.XcodeVersion)
 	if req.ArtifactPaths == nil {
 		if s.storage != nil {
 			b.ArtifactPaths = defaultArtifactPaths[platform]

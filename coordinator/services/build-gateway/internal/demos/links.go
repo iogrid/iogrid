@@ -187,11 +187,12 @@ func (s *Service) appOf(ctx context.Context, workspaceID, buildID, artifact stri
 	return b, found, app, err
 }
 
-// mayLink refuses a link to a build that has enough of them.
+// mayLink refuses a link to a build that has enough of them. One that is used up is none any more once its last visitor is gone.
 func (s *Service) mayLink(ctx context.Context, q Reader, buildID string) error {
 	var live int
 	if err := q.QueryRow(ctx, `
-SELECT count(*) FROM build_gateway_demo_links WHERE build_id = $1 AND NOT owned AND ended_at IS NULL AND expires_at > now()`, buildID).Scan(&live); err != nil {
+SELECT count(*) FROM build_gateway_demo_links l WHERE build_id = $1 AND NOT owned AND ended_at IS NULL AND expires_at > now()
+   AND (starts_left > 0 OR EXISTS (SELECT 1 FROM build_gateway_demos d WHERE d.link_id = l.id AND d.status <> 'ended'))`, buildID).Scan(&live); err != nil {
 		return err
 	}
 	if live >= s.limits.LinksPerBuild {
