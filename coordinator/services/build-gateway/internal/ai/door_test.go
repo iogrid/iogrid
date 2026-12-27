@@ -504,6 +504,7 @@ func TestTheLedgerSaysNo(t *testing.T) {
 	}{
 		{&credit.Refusal{Code: credit.Insufficient, Needed: 9 * credit.Grid / 1000}, http.StatusPaymentRequired, "insufficient_credit"},
 		{&credit.Refusal{Code: credit.TryLater}, http.StatusTooManyRequests, "credit_in_use"},
+		{&credit.Refusal{Code: credit.DailyLimit, Needed: 500 * credit.Grid}, http.StatusTooManyRequests, "daily_limit_reached"},
 		{&credit.Refusal{Code: credit.Frozen}, http.StatusForbidden, "account_frozen"},
 		{&credit.Refusal{Code: credit.KeyRevoked}, http.StatusUnauthorized, "invalid_api_key"},
 		{errors.New("no connection"), http.StatusServiceUnavailable, "try_again_later"},
@@ -513,6 +514,27 @@ func TestTheLedgerSaysNo(t *testing.T) {
 		says(t, w.ask(""), c.status, c.code)
 		if w.homes[0].asked != 0 {
 			t.Errorf("%s: the model was asked", c.code)
+		}
+	}
+}
+
+// Each "no" of billing-svc comes through as one, and nothing else does.
+func TestWhatBillingSays(t *testing.T) {
+	var says string
+	far := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = io.WriteString(w, `{"code":"`+says+`","needed":"500000000000"}`)
+	}))
+	defer far.Close()
+	b, err := NewBilling(far.URL, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, says = range []string{credit.Insufficient, credit.Frozen, credit.KeyRevoked, credit.TryLater, credit.DailyLimit, credit.Closed, "a word from later", ""} {
+		_, err := b.Begin(t.Context(), Charge{Call: strings.Repeat("a", 32)})
+		no := (*credit.Refusal)(nil)
+		if known := errors.As(err, &no); known != (says != "" && says != "a word from later") || known && (no.Code != says || no.Needed != 500*credit.Grid) {
+			t.Errorf("%q: %v", says, err)
 		}
 	}
 }

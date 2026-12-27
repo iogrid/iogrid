@@ -99,8 +99,9 @@ type Limits struct {
 	OpenBuilds          int // per key
 	BuildsPerHour       int // per key
 	WorkspaceOpenBuilds int
-	OpenPrograms        int // per workspace, each copy is one
-	ProgramsPerHour     int // per workspace, and each computer that a copy gets is one
+	OpenPrograms        int   // per workspace, each copy is one
+	ProgramsPerHour     int   // per workspace, and each computer that a copy gets is one
+	AIPerDay            int64 // what the calls for AI of a workspace may cost in 24 hours
 	GrantMax            int64
 	GrantsPerDay        int64 // of all workspaces, in 24 hours
 	BookedPerDay        int64 // the same, of money from our wallet

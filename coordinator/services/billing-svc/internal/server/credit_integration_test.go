@@ -42,7 +42,7 @@ func TestTheAnswersOfTheLedger(t *testing.T) {
 		t.Fatal(err)
 	}
 	d := &CreditDeps{ServiceToken: "token", Ledger: ledger.New(pool, ledger.Limits{
-		MinutesPerDay: 100, OpenBuilds: 5, BuildsPerHour: 100, WorkspaceOpenBuilds: 5, OpenPrograms: 5, ProgramsPerHour: 5, GrantMax: 100 * ledger.Grid, GrantsPerDay: 100_000 * ledger.Grid, BookedPerDay: 100_000 * ledger.Grid,
+		MinutesPerDay: 100, OpenBuilds: 5, BuildsPerHour: 100, WorkspaceOpenBuilds: 5, OpenPrograms: 5, ProgramsPerHour: 5, AIPerDay: 100 * ledger.Grid, GrantMax: 100 * ledger.Grid, GrantsPerDay: 100_000 * ledger.Grid, BookedPerDay: 100_000 * ledger.Grid,
 	})}
 
 	// wide returns n different characters of four bytes: nothing takes more room in an index.
