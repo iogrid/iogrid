@@ -62,6 +62,8 @@ impl Mac for Alone {
 pub trait Host: Send + Sync + 'static {
     /// Whether the programs and all files of the model are on this Mac, and it has shown that they work.
     fn has(&self, model: &Model) -> bool;
+    /// Whether it starts with its half for the Neural Engine.
+    fn neural(&self, model: &Model) -> bool;
     /// Starts the program of a model in a new folder `scratch`, where its socket will be. `words` gets what it
     /// says.
     fn begin(
@@ -106,6 +108,10 @@ impl Host for Keepers {
             && (model.files.is_empty() || self.files.has(model, false))
     }
 
+    fn neural(&self, model: &Model) -> bool {
+        self.measured.lock().get(model.name) == Some(&true) && self.files.has(model, true)
+    }
+
     fn begin(
         &self,
         model: &'static Model,
@@ -113,9 +119,7 @@ impl Host for Keepers {
         run: &str,
         words: Words,
     ) -> Result<Box<dyn Program>, String> {
-        let faster =
-            || self.measured.lock().get(model.name) == Some(&true) && self.files.has(model, true);
-        let neural = neural.unwrap_or_else(faster);
+        let neural = neural.unwrap_or_else(|| self.neural(model));
         let kept = Kept::start(&self.iogridd, &self.files, model, neural, run, words)?;
         Ok(Box::new(kept))
     }
@@ -299,7 +303,8 @@ impl Place for AiPlace {
         let scratch = self.host.scratch(id.as_str());
         new_folder(&scratch)
             .map_err(|e| Trouble::Here(format!("the folder of a program cannot be made: {e}")))?;
-        let front = Front::new(scratch.join(SOCKET), model.kind, Arc::clone(&self.turn));
+        let on = model.works_on(self.host.neural(model));
+        let front = Front::new(scratch.join(SOCKET), model.kind, on, Arc::clone(&self.turn));
         let run = Run {
             model,
             front: Arc::new(front),

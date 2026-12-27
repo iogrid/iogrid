@@ -100,11 +100,23 @@ pub struct Model {
     pub speaks: bool,
     /// Memory while it is loaded, in MiB: what the graphics chip and the processor share.
     pub memory_mib: u32,
+    /// It works on the processor alone.
+    pub no_graphics: bool,
     /// Its voices, the usual one first.
     pub voices: &'static [&'static str],
 }
 
 impl Model {
+    /// What it works on here, as the answers of the door say it (docs/contracts/programs-v1.md, 6). It is how we
+    /// start the program, and no proof of what the driver does.
+    pub fn works_on(&self, neural: bool) -> &'static str {
+        match (self.no_graphics, neural) {
+            (true, _) => "processor",
+            (_, true) => "neural-engine",
+            (_, false) => "graphics",
+        }
+    }
+
     /// The most memory that it may take before it is ended.
     pub fn memory_limit_mib(&self) -> u64 {
         u64::from(self.memory_mib) * 3 / 2
@@ -201,6 +213,7 @@ pub static MODELS: &[Model] = &[
             "400",
         ],
         speaks: true,
+        no_graphics: false,
         memory_mib: 1200,
         voices: &[],
     },
@@ -273,6 +286,7 @@ pub static MODELS: &[Model] = &[
             "unix:{socket}",
         ],
         speaks: true,
+        no_graphics: false,
         memory_mib: 2200,
         voices: &["savannah", "wyatt"],
     },
@@ -301,6 +315,7 @@ pub static MODELS: &[Model] = &[
             "{pack}/piper/piper",
         ],
         speaks: true,
+        no_graphics: true,
         memory_mib: 800,
         voices: &["ljspeech", "norman"],
     },
@@ -338,6 +353,7 @@ pub static MODELS: &[Model] = &[
             "{socket}",
         ],
         speaks: true,
+        no_graphics: false,
         memory_mib: 2600,
         voices: &[],
     },
@@ -373,6 +389,7 @@ pub static MODELS: &[Model] = &[
             "--no-webui",
         ],
         speaks: false,
+        no_graphics: false,
         memory_mib: 4000,
         voices: &[],
     },
@@ -408,6 +425,7 @@ pub static MODELS: &[Model] = &[
             "--no-webui",
         ],
         speaks: false,
+        no_graphics: false,
         memory_mib: 9000,
         voices: &[],
     },

@@ -567,6 +567,25 @@ func TestATranscript(t *testing.T) {
 	says(t, w.post("/v1/ai/audio/transcriptions", contentType, body), http.StatusRequestEntityTooLarge, "too_large")
 }
 
+// What a computer says about its own work comes from somebody's home.
+func TestHowLong(t *testing.T) {
+	for _, c := range []struct{ name, says, want string }{
+		{"Iogrid-Compute-Ms", "812", "812"}, {"Iogrid-First-Sound-Ms", "0", "0"}, {"Iogrid-Computed-On", "neural-engine", "neural-engine"},
+		{"Iogrid-Compute-Ms", "-1", ""}, {"Iogrid-Compute-Ms", "1e3", ""}, {"Iogrid-Compute-Ms", "99999999999", ""},
+		{"Iogrid-Computed-On", "<b>", ""}, {"Set-Cookie", "a=b", ""}, {"Iogrid-Compute-Ms", "", ""},
+	} {
+		w := newWorld(t, "whisper-large-v3-turbo", func(rw http.ResponseWriter, _ *http.Request) {
+			rw.Header().Set(c.name, c.says)
+			_, _ = io.WriteString(rw, `{"duration":1.5,"text":"runs"}`)
+		})
+		body, contentType := form([]byte("a sound"), "model", "whisper-large-v3-turbo")
+		resp := w.post("/v1/ai/audio/transcriptions", contentType, body)
+		if got := resp.Header.Get(c.name); resp.StatusCode != http.StatusOK || got != c.want {
+			t.Errorf("%s: %q: %d %q, want %q", c.name, c.says, resp.StatusCode, got, c.want)
+		}
+	}
+}
+
 func TestHowLongASoundCanBe(t *testing.T) {
 	wav := make([]byte, 44+32000*14)
 	copy(wav, "RIFF....WAVEfmt \x10\x00\x00\x00\x01\x00\x01\x00\x80\x3e\x00\x00\x00\x7d\x00\x00\x02\x00\x10\x00data")
@@ -581,6 +600,7 @@ func TestHowLongASoundCanBe(t *testing.T) {
 func TestSpeech(t *testing.T) {
 	const good = `{"model":"piper","input":"` + secretWord + `","voice":"norman","response_format":"opus"}`
 	w := newWorld(t, "piper", func(rw http.ResponseWriter, r *http.Request) {
+		rw.Header().Set("Iogrid-First-Sound-Ms", "140")
 		if got, _ := io.ReadAll(r.Body); string(got) != `{"model":"piper","input":"`+secretWord+`","voice":"norman","response_format":"opus","speed":1}` {
 			t.Errorf("the model gets %s", got)
 		}
@@ -590,8 +610,8 @@ func TestSpeech(t *testing.T) {
 		}
 	})
 	resp := w.post("/v1/ai/audio/speech", "application/json", strings.NewReader(good))
-	if got, err := io.ReadAll(resp.Body); err != nil || len(got) != 120<<10 || resp.Header.Get("Content-Type") != "audio/ogg" {
-		t.Errorf("%d bytes of %s, %v", len(got), resp.Header.Get("Content-Type"), err)
+	if got, err := io.ReadAll(resp.Body); err != nil || len(got) != 120<<10 || resp.Header.Get("Content-Type") != "audio/ogg" || resp.Header.Get("Iogrid-First-Sound-Ms") != "140" {
+		t.Errorf("%d bytes, %v, %v", len(got), resp.Header, err)
 	}
 	w.costs(10)
 	for _, wrong := range []string{

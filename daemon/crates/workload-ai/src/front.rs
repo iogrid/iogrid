@@ -32,6 +32,12 @@ const HEALTH: Duration = Duration::from_secs(4);
 const CUT_IN_A_ROW: u32 = 3;
 /// An answer that nobody fetches has this much room in memory.
 const MOST_ANSWER: usize = 64 << 20;
+/// How long this Mac has worked on a call, without its way here and without the calls before it.
+const COMPUTE: &str = "iogrid-compute-ms";
+/// The same for a voice, until its first sound: the headers leave with it, and the rest follows as it is made.
+const FIRST_SOUND: &str = "iogrid-first-sound-ms";
+/// See [`crate::list::Model::works_on`].
+const ON: &str = "iogrid-computed-on";
 /// Between two of our own processes.
 const PIPE: usize = 256 << 10;
 
@@ -41,6 +47,8 @@ pub(crate) type Turn = Arc<Semaphore>;
 pub(crate) struct Front {
     socket: PathBuf,
     kind: Kind,
+    /// What the program works on.
+    on: &'static str,
     turn: Turn,
     /// Nothing new comes in any more.
     closed: watch::Sender<bool>,
@@ -55,10 +63,11 @@ pub(crate) struct Front {
 type Answer = Response<Body>;
 
 impl Front {
-    pub(crate) fn new(socket: PathBuf, kind: Kind, turn: Turn) -> Self {
+    pub(crate) fn new(socket: PathBuf, kind: Kind, on: &'static str, turn: Turn) -> Self {
         Self {
             socket,
             kind,
+            on,
             turn,
             closed: watch::Sender::new(false),
             working: watch::Sender::new(0),
@@ -132,7 +141,8 @@ impl Front {
             return refuse(StatusCode::BAD_REQUEST, "The request cannot be read.");
         };
         let working = Working::begin(&self.working);
-        let end = tokio::time::Instant::now() + self.longest;
+        let begun = tokio::time::Instant::now();
+        let end = begun + self.longest;
         let asked = tokio::time::timeout_at(end, ask(&self.socket, call)).await;
         let (answer, way) = match asked {
             Ok(Ok(both)) => both,
@@ -145,6 +155,7 @@ impl Front {
                 return refuse(StatusCode::GATEWAY_TIMEOUT, "It took too long.");
             }
         };
+        let took = begun.elapsed().as_millis();
         self.cut.store(0, Ordering::Relaxed);
         let (head, mut body) = answer.into_parts();
         // The rest goes its own way: someone who reads slowly does not hold up this Mac, and the work on the
@@ -183,6 +194,16 @@ impl Front {
         *answer.status_mut() = head.status;
         if let Some(form) = head.headers.get(CONTENT_TYPE) {
             answer.headers_mut().insert(CONTENT_TYPE, form.clone());
+        }
+        if head.status.is_success() {
+            let headers = answer.headers_mut();
+            headers.insert(ON, HeaderValue::from_static(self.on));
+            let took = HeaderValue::from_str(&took.to_string());
+            match (self.kind, took) {
+                (Kind::Transcription, Ok(took)) => drop(headers.insert(COMPUTE, took)),
+                (Kind::Speech, Ok(took)) => drop(headers.insert(FIRST_SOUND, took)),
+                _ => {}
+            }
         }
         answer
     }

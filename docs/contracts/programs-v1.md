@@ -132,6 +132,7 @@ The form of OpenAI's API, so that their libraries work with another address and 
 - Behind each model stands one of **our own** programs, which stays, on checked computers only. Which model is which program is a list in the settings of program-gateway: name, kind, id of the program.
 - Refusals here have OpenAI's form: `{"error": {"message", "type", "code"}}`. An unknown model is `404 model_not_found`.
 - Texts and sounds are in no log and in no table.
+- **How long the computer itself took** says a Mac in the headers of an answer, without the way and without the calls before it: `Iogrid-Compute-Ms` for a transcription, `Iogrid-First-Sound-Ms` for speech (the headers leave with the first sound). `Iogrid-Computed-On` is `graphics`, `neural-engine` (its first half there, the rest on the graphics chip) or `processor`: how the program was started. An answer without them comes from a computer that does not say it.
 
 ## 7. What it costs
 

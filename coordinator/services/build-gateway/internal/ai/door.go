@@ -320,6 +320,20 @@ func (d *Door) try(ctx context.Context, c call, run programs.Run, owner string) 
 	return nil, broken, true
 }
 
+// howLong gives the customer what the computer says about its own work: how long it took without the way and
+// without the calls before it, and on what. It is the word of somebody's computer, so nothing else passes.
+func howLong(to, from http.Header) {
+	for _, name := range []string{"Iogrid-Compute-Ms", "Iogrid-First-Sound-Ms"} {
+		if ms, err := strconv.ParseUint(from.Get(name), 10, 31); err == nil {
+			to.Set(name, strconv.FormatUint(ms, 10))
+		}
+	}
+	switch on := from.Get("Iogrid-Computed-On"); on {
+	case "graphics", "neural-engine", "processor":
+		to.Set("Iogrid-Computed-On", on)
+	}
+}
+
 // message is the sentence in an error of a model. It is for the customer and goes into no log: it may repeat
 // his own words.
 func message(body io.Reader) string {

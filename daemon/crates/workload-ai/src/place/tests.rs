@@ -94,6 +94,9 @@ impl Host for Hosts {
     fn has(&self, model: &Model) -> bool {
         self.0.has.lock().contains(&model.name)
     }
+    fn neural(&self, model: &Model) -> bool {
+        model.neural.is_some()
+    }
     fn begin(
         &self,
         _: &'static Model,
@@ -271,6 +274,41 @@ async fn a_model_answers_like_any_program() {
         set.place.connect(&sound.run_id, PORT).await,
         Err(Trouble::Gone)
     ));
+}
+
+/// The time is that of the work on the call itself: neither the calls before it are in it, nor its way here.
+#[tokio::test]
+async fn an_answer_says_how_long_this_mac_has_worked_on_it() {
+    let set = set(8000);
+    let sound = set.begin("whisper-small.en", 1).await;
+    let voice = set.begin("piper", 2).await;
+    let first = set.call(&sound, "first");
+    set.until(1).await;
+    let place = Arc::clone(&set.place);
+    let second = tokio::spawn(async move {
+        let body: Body = Full::from("second").map_err(|e| match e {}).boxed();
+        let path = list::Kind::Speech.path();
+        let r = Request::post(path).header("host", "x").body(body).unwrap();
+        request(&*place, &voice.run_id, PORT, r).await.unwrap()
+    });
+    let waits = Duration::from_millis(1500);
+    tokio::time::sleep(waits).await;
+    set.engine.gate.add_permits(2);
+    assert_eq!(first.await.unwrap().0, StatusCode::OK);
+    let second = second.await.unwrap();
+    let says = |name: &str| {
+        second
+            .headers()
+            .get(name)
+            .map(|v| v.to_str().unwrap().to_owned())
+    };
+    assert_eq!(says("iogrid-computed-on").as_deref(), Some("processor"));
+    let took: u128 = says("iogrid-first-sound-ms").unwrap().parse().unwrap();
+    assert!(
+        took < waits.as_millis() / 2,
+        "{took} ms with the call before it"
+    );
+    assert_eq!(says("iogrid-compute-ms"), None);
 }
 
 #[tokio::test]

@@ -203,6 +203,7 @@ func (d *Door) transcribe(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out := pieces(w)
+	howLong(out.Header(), a.Header)
 	q.write(out, t)
 	a.end(TranscriptUnits(time.Duration(t.Duration * float64(time.Second))))
 }
@@ -306,6 +307,7 @@ func (d *Door) speak(w http.ResponseWriter, r *http.Request) {
 	}
 	out := pieces(w)
 	out.Header().Set("Content-Type", soundTypes[q.Format])
+	howLong(out.Header(), a.Header)
 	for {
 		if _, gone := out.Write(piece[:n]); gone != nil {
 			break
