@@ -272,8 +272,7 @@ describe("what a Mac says", () => {
     ["being looked at", mac({ buildCheck: { checked: false, askedAt: "2026-12-26T08:00:00Z" } }), { cannot_build: "" }, "We look at Mac mini. You asked", "Mac we look at it"],
     ["without a place for it", mac(), { cannot_build: "Xcode is missing" }, "Mac mini cannot work right now. It says: Xcode is missing.", "Mac not now"],
     ["switched off for orders", mac({ capabilities: { supportedWorkloadTypes: ["WORKLOAD_TYPE_BANDWIDTH"] } }), undefined, "Mac mini is switched off.", "Mac is off"],
-    ["too small", mac({ capabilities: { supportedWorkloadTypes: ["WORKLOAD_TYPE_BANDWIDTH"] }, hostInfo: { ...mac().hostInfo, totalMemoryMib: "4096" } }), undefined, "Mac mini is connected.", "Mac is connected"],
-    ["with 8 GB", mac({ capabilities: { supportedWorkloadTypes: ["WORKLOAD_TYPE_BANDWIDTH"] }, hostInfo: { ...mac().hostInfo, totalMemoryMib: "8192" } }), undefined, "Mac mini is switched off. This Mac has 8 GB: it runs Android phones.", "Mac is off"],
+    ["too small", mac({ capabilities: { supportedWorkloadTypes: ["WORKLOAD_TYPE_BANDWIDTH"] }, hostInfo: { ...mac().hostInfo, totalMemoryMib: "8192" } }), undefined, "Mac mini is connected.", "Mac is connected"],
   ])("%s", async (_, one, said, headline, short) => {
     answers[DASHBOARD] = dashboard([one], [], said);
     await open();

@@ -142,6 +142,17 @@ export const SOON = {
       ["No price and no date yet", "We say both when we know them."],
     ],
   },
+  small: {
+    name: "Work for small Macs",
+    what: "A Mac with 8 GB of memory gets work by sharing a little of its internet.",
+    closed: "Work for small Macs is not open yet.",
+    opens: "there is work for small Macs",
+    more: [
+      ["You switch it on yourself when it opens", "Until then a small Mac shares nothing and gets nothing."],
+      ["Connect it today", "It costs you nothing."],
+      ["No date yet", "We say it when we know it."],
+    ],
+  },
   box: {
     name: "Containers",
     what: "Your own server programs, day and night, on other people’s Macs.",
@@ -186,11 +197,6 @@ export const MAC_NEEDS = {
   memory: 16,
   /** Of the memory, while a build or a phone runs. */
   memoryInUse: 8,
-  /**
-   * With less memory, and at least this, a Mac runs Android phones and nothing else, one at a time.
-   * Older programs than `since` run nothing on it.
-   */
-  phones: { memory: 8, memoryInUse: 4, processorsInUse: 4, since: "0.1.9" },
   /** Every Mac with an Apple chip has them; a virtual one may not. */
   processors: 6,
   /**
@@ -202,12 +208,6 @@ export const MAC_NEEDS = {
   android: { free: 48, taken: 8 },
 } as const;
 
-/** Of a Mac that runs Android phones alone. The program and the installer say the same. */
-export const onlyPhones = (memory: number) =>
-  `This Mac has ${memory} GB: it runs Android phones. Building apps and iPhones need ${MAC_NEEDS.memory}.`;
-/** Where there is one Mac and nobody knows it yet. */
-export const PHONES_ALONE = `${MAC_NEEDS.phones.memory} GB for Android phones alone`;
-
 /** Of a machine that is too small for builds and phones. The installers say the same. */
 export const READY_FOR_NETWORK =
   "It is ready for sharing its network; that is not open yet, and you switch it on yourself when it is. Until then it earns nothing.";
@@ -216,7 +216,7 @@ export const tooSmall = (needs: string) =>
   `Building apps and running phones needs ${needs}. ${READY_FOR_NETWORK}`;
 
 /** The same in words. The installer for Macs says them too. */
-export const MAC_NEEDS_WORDS = `an Apple chip, macOS ${MAC_NEEDS.macos} or newer and ${MAC_NEEDS.memory} GB of memory; with ${MAC_NEEDS.phones.memory} GB it runs Android phones alone. Free space: ${MAC_NEEDS.android.free} GB for Android, ${MAC_NEEDS.withXcode.free} GB for the iPhone, or ${MAC_NEEDS.withoutXcode.free} GB if Xcode is not on it. A Mac that has less is connected all the same. ${READY_FOR_NETWORK}`;
+export const MAC_NEEDS_WORDS = `an Apple chip, macOS ${MAC_NEEDS.macos} or newer and ${MAC_NEEDS.memory} GB of memory. Free space: ${MAC_NEEDS.android.free} GB for Android, ${MAC_NEEDS.withXcode.free} GB for the iPhone, or ${MAC_NEEDS.withoutXcode.free} GB if Xcode is not on it. A Mac that has less is connected all the same. ${READY_FOR_NETWORK}`;
 
 const UNLESS = "carries nobody's traffic unless you switch that on, and that is not open yet.";
 /** The program that has this switch. Who has an older one reads the sentences below too. */
