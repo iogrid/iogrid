@@ -80,6 +80,13 @@ func TestACallForAIIsChargedOnce(t *testing.T) {
 	l.ends(t, first, 9, 7) // what was said first stays
 	l.leaves(t, ws, Grid-27*unit, 27*unit)
 	l.ends(t, second, 25, 20) // never more than it holds
+	usedNow := func(want int64) {
+		t.Helper()
+		if a, err := l.Account(t.Context(), ws); err != nil || a.ProgramsUsed != want*unit {
+			t.Errorf("the account says %d are used, %v, want %d units", a.ProgramsUsed, err, want)
+		}
+	}
+	usedNow(27) // the customer sees it at once, and not when the hold is closed
 
 	other := first
 	other.Units = 31
@@ -102,6 +109,15 @@ func TestACallForAIIsChargedOnce(t *testing.T) {
 	his := Sum{Builds: 1, Amount: 27 * unit / 100 * 85}
 	l.shows(t, first.Owner, his, map[string]Sum{Payable: his})
 	l.ends(t, second, 3, 20) // also after its hold was closed
+	usedNow(0)
+
+	// Both of them read that it was AI. Its units are no minutes.
+	if b, err := l.Balance(t.Context(), ws); err != nil || !b.Lines[0].AI || b.Lines[0].Minutes != 0 || b.Lines[0].Amount != -27*unit || b.Lines[1].AI {
+		t.Errorf("the lines are %+v, %v", b.Lines, err)
+	}
+	if e, err := l.EarningBuilds(t.Context(), first.Owner, Which{Limit: 5}); err != nil || len(e) != 1 || !e[0].AI || e[0].Program || e[0].Phone || e[0].Minutes != 0 {
+		t.Errorf("he earned %+v, %v", e, err)
+	}
 }
 
 func codeOf(err error) string {

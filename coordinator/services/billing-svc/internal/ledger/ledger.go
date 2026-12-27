@@ -706,8 +706,9 @@ type Account struct {
 	FrozenAt            *time.Time
 	FrozenWhy           string
 	UpdatedAt           time.Time
-	// ProgramsUsed is what the programs that run have been charged so far. It is still in Reserved: a hold is
-	// taken off the account at its end, and that of a program that stays may be weeks away.
+	// ProgramsUsed is what the programs that run have been charged so far, and what the answered calls for AI
+	// cost. It is still in Reserved: a hold is taken off the account at its end, and that of a program that stays
+	// may be weeks away.
 	ProgramsUsed int64
 }
 
@@ -715,8 +716,9 @@ type Account struct {
 const everEarned = `coalesce((SELECT sum(e.available) FROM credit_entry e WHERE e.workspace_id = a.workspace_id AND e.kind = 'earned'), 0)::bigint`
 
 // usedByPrograms is ProgramsUsed of an account a.
-const usedByPrograms = `(SELECT coalesce(sum(h.price * h.earned_minutes), 0)::bigint FROM credit_hold h
-	WHERE h.workspace_id = a.workspace_id AND h.closed_at IS NULL AND h.kind = 'program')`
+const usedByPrograms = `(SELECT coalesce(sum(h.price * coalesce(i.used, h.earned_minutes)), 0)::bigint
+	  FROM credit_hold h LEFT JOIN ai_hold i USING (build_id)
+	 WHERE h.workspace_id = a.workspace_id AND h.closed_at IS NULL AND h.kind IN ('program', 'ai'))`
 
 // Account returns the credit of one workspace, zero for one that never had any.
 func (l *Ledger) Account(ctx context.Context, workspace uuid.UUID) (Account, error) {
