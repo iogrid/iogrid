@@ -22,6 +22,8 @@ providers-svc POST /api/v1/providers/pair fault {"pairing_token":"t","daemon_pub
 providers-svc GET /api/v1/providers/address fault
 providers-svc POST /api/v1/providers/{id}/capabilities fault {}
 providers-svc POST /api/v1/providers/{id}/program fault {"version":"0.1.7","state":"current"}
+providers-svc GET /api/v1/providers/{id}/ai fault
+providers-svc POST /api/v1/providers/{id}/ai fault {"version":"0.1.7"}
 providers-svc POST /iogrid.providers.v1.SchedulingService/StreamHeartbeats fault {}
 
 # 200 when the key of the provider was confirmed in the last 15 minutes: it still counts while providers-svc is away.

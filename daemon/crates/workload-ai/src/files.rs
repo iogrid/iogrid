@@ -39,6 +39,7 @@ pub struct Files {
     from: String,
     http: reqwest::Client,
     stays_free: u64,
+    part: u64,
     pause: Duration,
 }
 
@@ -50,6 +51,7 @@ impl Files {
             from: RELEASES.into(),
             http,
             stays_free: STAYS_FREE,
+            part: PART,
             pause: PAUSE,
         }
     }
@@ -271,8 +273,8 @@ impl Files {
         has: &mut u64,
         says: &(dyn Fn(String) + Send + Sync),
     ) -> Result<(), String> {
-        let (part, at) = (*has / PART, *has % PART);
-        let name = if file.bytes > PART {
+        let (part, at) = (*has / self.part, *has % self.part);
+        let name = if file.bytes > self.part {
             format!("{}.part{}", file.name, part + 1)
         } else {
             file.name.into()
@@ -288,7 +290,7 @@ impl Files {
         if !whole && status != reqwest::StatusCode::PARTIAL_CONTENT {
             return Err(format!("the server answers {status}"));
         }
-        let end = ((part + 1) * PART).min(file.bytes);
+        let end = ((part + 1) * self.part).min(file.bytes);
         let mut out = fs::OpenOptions::new()
             .create(true)
             .append(true)
@@ -456,6 +458,13 @@ mod tests {
                     let to = WORDS.len().min(from + 7);
                     (StatusCode::PARTIAL_CONTENT, WORDS[from..to].to_vec())
                 }
+                // 10 bytes in each part.
+                part if part.starts_with("large.bin.part") => {
+                    let n: usize = part["large.bin.part".len()..].parse().unwrap();
+                    let from = (n - 1) * 10 + from;
+                    let to = WORDS.len().min(from + 7).min(n * 10);
+                    (StatusCode::PARTIAL_CONTENT, WORDS[from..to].to_vec())
+                }
                 "longer.bin" => (StatusCode::OK, [WORDS, b" and more"].concat()),
                 _ => (StatusCode::NOT_FOUND, vec![]),
             }
@@ -495,6 +504,18 @@ mod tests {
         // Another start of iogridd finds it.
         files.fetch(&file, 1, &|_| ()).await.unwrap();
         assert_eq!(asked.load(Ordering::Relaxed), WORDS.len().div_ceil(7));
+    }
+
+    /// The usual listener is larger than what GitHub takes in one piece.
+    #[tokio::test]
+    async fn a_large_file_comes_in_parts() {
+        let (_folder, mut files, asked) = files(0).await;
+        files.part = 10;
+        let file = leaked(WORDS, "large.bin");
+        let place = files.fetch(&file, 1, &|_| ()).await.unwrap();
+        assert_eq!(fs::read(place).unwrap(), WORDS);
+        // Two times for each of the three.
+        assert_eq!(asked.load(Ordering::Relaxed), 6);
     }
 
     #[tokio::test]

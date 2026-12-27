@@ -4,9 +4,9 @@
 # It runs in an ordinary order of ioGrid (images/README.md), so in a virtual machine: its speed says nothing, and
 # the graphics chip there cannot do all that a real one can. That one is measured by the Mac itself.
 #
-#   try.sh [part ...]     in the folder of the repository; parts: tools pack list program models all voices tests
+#   try.sh [part ...]     in the folder of the repository; parts: tools pack list program models all listens voices tests
 set -uo pipefail
-[ $# -gt 0 ] || set -- tools pack list program models all voices tests
+[ $# -gt 0 ] || set -- tools pack list program models all listens voices tests
 R=$(pwd -P)
 B=/private/var/tmp/iogrid-ai
 NAME=ai-mac-1
@@ -73,9 +73,6 @@ models() {
         zonos3-savannah.codes.npy zonos3-wyatt.codes.npy; do
         get $one || return 1
     done
-    # In pieces, as release.sh makes them: iogridd asks for nothing else.
-    (cd "$B/files/$NAME" && split -b 2000000000 cohere-transcribe-2.0-Q8_0.gguf piece. &&
-        mv piece.aa cohere-transcribe-2.0-Q8_0.gguf.part1 && mv piece.ab cohere-transcribe-2.0-Q8_0.gguf.part2 && rm cohere-transcribe-2.0-Q8_0.gguf) || return 1
     ls -l "$B/files/$NAME"
 }
 
@@ -83,7 +80,7 @@ models() {
 all() {
     python3 -m http.server 8899 --bind 127.0.0.1 --directory "$B/files" >out/server.log 2>&1 &
     local server=$!
-    (cd daemon && AI_TRY_LISTENERS=cohere-transcribe-2.0,whisper-small.en AI_TRY_FOLDER=$B/ai AI_TRY_FROM=http://127.0.0.1:8899 AI_TRY_IOGRIDD=$PWD/target/debug/iogridd \
+    (cd daemon && AI_TRY_FOLDER=$B/ai AI_TRY_FROM=http://127.0.0.1:8899 AI_TRY_IOGRIDD=$PWD/target/debug/iogridd \
         cargo test --locked -p iogrid-core --lib everything_on_a_mac -- --ignored --nocapture 2>&1 | grep -vE '^ +(Compiling|Finished)')
     local rc=$?
     kill $server
@@ -108,6 +105,31 @@ ready() { # <socket> <process>
         sleep 1
     done
 }
+# The virtual machine has 8 GB of memory, so iogridd would not take the largest listener there. It is started by hand, first
+# on the virtual graphics chip and then on the processor.
+listens() {
+    local P=$R/work/$NAME M=$B/files/$NAME way w it
+    for way in "" --processor; do
+        w=$B/listens$way
+        boxed "$w" "$M" "$P/bin/ai-sound" transcribe -longest 15m -listen "unix:$w/ai.sock" -at-once 1 -scratch "$w" -ffmpeg "$P/bin/ffmpeg" -warm "$P/sample.wav" -- \
+            "$P/bin/transcribe-server" --model "$M/cohere-transcribe-2.0-Q8_0.gguf" $way --host "{socket}" &
+        it=$!
+        if ready "$w/ai.sock" $it; then
+            echo "said: $(cat "$P/sample.txt")"
+            for language in en ru; do
+                curl -s -m 200 --unix-socket "$w/ai.sock" http://x/v1/audio/transcriptions -F "file=@$P/sample.wav" -F language=$language -F "prompt=a word before" \
+                    -w " | %{http_code} after %{time_total} s ${way:-on the graphics chip}\n" | cut -c1-900
+            done
+            ps -A -o rss=,comm= | grep transcribe-server
+            footprint transcribe-server 2>/dev/null | grep -i "footprint:" | head -2
+        else
+            echo "it does not listen ${way:-on the graphics chip}"
+        fi
+        kill $it 2>/dev/null
+        wait $it 2>/dev/null
+    done
+}
+
 # The virtual graphics chip lacks an operation that ZONOS3 needs (NORM). So here it speaks on the processor, and whisper writes it down.
 voices() {
     local P=$R/work/$NAME M=$B/files/$NAME s=$B/speaks w=$B/hears one text
@@ -146,7 +168,7 @@ for part in "$@"; do
     rc=$?
     echo "== $part: exit $rc after $((SECONDS - began)) s"
     [ $rc = 0 ] || bad=1
-    case "$part-$rc" in tools-0 | pack-0 | list-0 | program-0 | models-0 | all-* | voices-* | tests-*) ;; *) exit 1 ;; esac
+    case "$part-$rc" in tools-0 | pack-0 | list-0 | program-0 | models-0 | all-* | listens-* | voices-* | tests-*) ;; *) exit 1 ;; esac
 done
 rm -rf "$B"
 exit $bad
