@@ -96,9 +96,9 @@ export class PretendPhone {
     this.now = { state: "starting", app: "Corner shop", platform, waited_seconds: 1, start_up_to_seconds: 240 };
   }
 
-  /** `size`: of an Android. Without it, it is a small one. */
+  /** Without a size it is a small Android, or a normal iPhone. */
   static async start(browser: Browser, platform: Platform, size?: PhoneSize): Promise<PretendPhone> {
-    const { width, height } = size ? { width: POINTS[size][0], height: POINTS[size][1] } : DEVICES[platform];
+    const { width, height } = size ? { width: POINTS[platform][size][0], height: POINTS[platform][size][1] } : DEVICES[platform];
     const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 2, hasTouch: true });
     const page = await context.newPage();
     await page.setContent(app(platform === "android"));

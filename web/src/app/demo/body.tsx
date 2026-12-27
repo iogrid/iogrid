@@ -3,6 +3,7 @@
 import * as React from "react";
 
 import { BODIES, type Frame } from "@/lib/demo/body";
+import type { Platform } from "@/lib/platform";
 
 /**
  * Whose body the picture lies in. Nothing: it fills the screen of a mobile. The picture itself is made further up
@@ -14,16 +15,24 @@ export const useHeld = () => React.useContext(Held);
 
 /** Its measures, for the rules of design/open-phone.css. The shape of the picture comes from the picture (edges.ts). */
 export const measures = (kind: Frame) => {
-  const { side, top, bottom, corner } = BODIES[kind];
-  return { "--side": side, "--top": top, "--bottom": bottom, "--corner": corner } as React.CSSProperties;
+  const { side, top, bottom, corner, round = corner + side } = BODIES[kind];
+  return { "--side": side, "--top": top, "--bottom": bottom, "--corner": corner, "--round": round } as React.CSSProperties;
 };
 
-/** The phone behind its picture: a neutral one of our own for each kind. It is only seen: nothing of it can be pressed. */
-export const Shell = ({ kind }: { kind: Frame }) => (
-  <div className={`op-shell ${kind === "tablet" ? "android tablet" : kind}`} aria-hidden="true">
+/** Whose it is: an iPhone is turned to the right, an Android phone to the left. */
+export const systemOf = (kind: Frame): Platform => (kind === "tablet" || kind === "android" ? "android" : "ios");
+
+/**
+ * The phone behind its picture: a neutral one of our own for each kind. It is only seen, and nothing of it can be pressed but the Home button that
+ * a small iPhone has below its picture: it does what "Home" above the phone does, for whoever has a mouse or a finger there.
+ */
+export const Shell = ({ kind, onHome }: { kind: Frame; onHome(): void }) => (
+  <div className={`op-shell ${kind === "tablet" ? "android tablet" : kind.replace("ios-", "ios ")}`} aria-hidden="true">
     <i />
     <i />
     <i />
-    {kind === "ios" ? <i /> : <b />}
+    {kind === "ios" || kind === "ios-large" ? <i /> : <b />}
+    {/* The keys stay with the picture. */}
+    {kind === "ios-small" ? <button type="button" tabIndex={-1} onPointerDown={(e) => e.preventDefault()} onMouseDown={(e) => e.preventDefault()} onClick={onHome} /> : null}
   </div>
 );

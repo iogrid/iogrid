@@ -7,7 +7,7 @@ import { KeyFinger } from "@/lib/demo/key-finger";
 import { isLost, keyMessage, textMessages, type ToServer } from "@/lib/demo/protocol";
 import { cn } from "@/lib/utils";
 
-import { measures, Shell, useHeld } from "./body";
+import { measures, Shell, systemOf, useHeld } from "./body";
 
 interface Props {
   /** On the canvas while the pictures come directly (screen.ts). */
@@ -176,10 +176,10 @@ export const Phone = React.forwardRef<HTMLCanvasElement, Props>(function Phone({
   // its corners are round to the eye, and the box around them still takes what is pressed there.
   // Both ways it is the same canvas in the same place of the tree, so that it lives on when the page changes its size.
   return (
-    <div ref={surface} data-glass="" data-held={held === "tablet" ? "android" : held} className={cn("absolute inset-0 touch-none", !held && "bg-black")} {...(held ? undefined : pointer)}>
+    <div ref={surface} data-glass="" data-held={held && systemOf(held)} className={cn("absolute inset-0 touch-none", !held && "bg-black")} {...(held ? undefined : pointer)}>
       <canvas ref={edges} aria-hidden="true" className={held ? "hidden" : "absolute inset-0 h-full w-full"} />
       <div className={held ? "op-body" : "absolute inset-0 m-auto aspect-[var(--shape,0.46)] w-[min(100cqw,calc(100cqh*var(--shape,0.46)))]"} style={held && measures(held)}>
-        {held ? <Shell kind={held} /> : null}
+        {held ? <Shell kind={held} onHome={() => locked || tell({ t: "button", name: "home" })} /> : null}
         <div className={held ? "op-glass" : "absolute inset-0"} {...(held ? pointer : undefined)}>
           {screen}
         </div>
