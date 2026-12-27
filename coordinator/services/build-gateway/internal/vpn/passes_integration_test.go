@@ -101,12 +101,16 @@ func TestTheTable(t *testing.T) {
 	if found, _ = table.Find(ctx, pass); found.Today != 0 {
 		t.Errorf("yesterday counts today: %+v", found)
 	}
+	// Nobody needs the amount of yesterday.
+	var kept int64
+	if err := errors.Join(table.Tidy(ctx), pool.QueryRow(ctx, `SELECT bytes FROM vpn_amounts WHERE device_id = $1`, made.ID).Scan(&kept)); err != nil || kept != 0 {
+		t.Errorf("%d bytes of yesterday are kept, %v", kept, err)
+	}
 	if today, err := table.Count(ctx, made.ID, made.Amount, 5); err != nil || today != 5 {
 		t.Errorf("%d, %v", today, err)
 	}
-	var whole int64
-	if err := pool.QueryRow(ctx, `SELECT all_bytes FROM vpn_devices WHERE id = $1`, made.ID).Scan(&whole); err != nil || whole != 1405 {
-		t.Errorf("%d in all, %v", whole, err)
+	if err := errors.Join(table.Tidy(ctx), pool.QueryRow(ctx, `SELECT bytes FROM vpn_amounts WHERE device_id = $1`, made.ID).Scan(&kept)); err != nil || kept != 5 {
+		t.Errorf("%d bytes of today are kept, %v", kept, err)
 	}
 
 	// As many at once as there may be, and no more.

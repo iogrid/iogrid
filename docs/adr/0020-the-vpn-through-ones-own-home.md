@@ -38,5 +38,6 @@ Reverse tunnel. The pass is a capability for one device and one computer. Fail c
 - Apple has marked this form of the settings as outdated from iOS 27 and macOS 27 on, in favour of one for managed devices. It still works there; when Apple takes it away, an app has to take its place.
 - Calls and whatever else needs UDP do not go through.
 - Every byte passes our server twice.
+- Our server sees the name of each website while it passes the connection on. It keeps none, and the page says so before the file. The direct way ([ADR 0017](./0017-the-vpn-on-the-direct-way.md)) does not show us any.
 
 **Status:** Accepted

@@ -53,7 +53,8 @@ From the device to the home the device's own TCP decides, and with losses that i
 
 - An iPhone needs our app for it. For whoever wants no app, a way through our server stays the only one.
 - The device's owner can see the home's address in the device, and our server sees it because the computer calls us, as with every connection. Nobody else gets it from us. The STUN servers of other companies see that an address asks them.
-- The home asks two public resolvers for names, not that of its provider.
+- The home asks its computer's own system for names, not a public resolver: no company more hears of them than of everything else in that home. The price is that a program inside the tunnel gets IPv4 addresses and no other kind of answer.
+- Somebody else's home is not an exit yet. There the direct way shows the owner the customer's address and what is visited; "hide my address from the owner" is then a choice that goes through our server ([contract, section 7](../contracts/vpn-way-v1.md)).
 - IPv6 does not go through the tunnel. Names have no IPv6 address inside it, so programs do not try.
 - The service has the lines in its memory: one pod. When it starts again, direct ways go on and the others come back within seconds.
 - Our own TCP is ours to keep. Its tests run it against another one, with losses, with packets in another order and with nonsense.

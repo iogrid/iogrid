@@ -754,7 +754,8 @@ fn let_own_devices(state_dir: &Path, yes: bool) -> Result<String> {
     own_devices::choose(state_dir, yes).with_context(|| format!("write into {folder}"))?;
     Ok(if yes {
         format!(
-            "Your own devices may go into the internet through this computer. Go on at {}/use/vpn",
+            "Your own devices may go into the internet through this computer. Websites then see the internet \
+             address of this home. ioGrid writes down nowhere where they go. Go on at {}/use/vpn",
             config.web_url
         )
     } else {

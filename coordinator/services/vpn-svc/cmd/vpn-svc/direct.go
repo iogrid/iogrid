@@ -15,6 +15,10 @@ import (
 	"github.com/iogrid/iogrid/coordinator/shared/ownhome"
 )
 
+// untraced are the beginnings of the paths of the direct way. A trace of them would tell from which internet address
+// somebody uses their VPN, when and for how long, and whose devices are looked at.
+var untraced = []string{"/v1/vpn/way", "/v1/vpn/devices", "/internal/v1/vpn/accounts/"}
+
 // buildDirect returns the routes for the direct way between a person's own devices and their own computer
 // (docs/contracts/vpn-way-v1.md). While it is off, only the one is there that forgets a person who leaves.
 // At most one pod may have it on: the two ends of an introduction have to meet in one.

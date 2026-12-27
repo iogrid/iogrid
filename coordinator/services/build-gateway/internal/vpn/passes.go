@@ -44,7 +44,7 @@ type Passes interface {
 	// Count adds what went through a device to its amount and returns what that makes today. When the pass was
 	// taken back it is ErrNone, and counted all the same.
 	Count(ctx context.Context, id, amount string, bytes int64) (today int64, err error)
-	// Tidy forgets what devices that were ended have used on the days before.
+	// Tidy forgets what devices have used on the days before. Only the limit of a day needs it.
 	Tidy(ctx context.Context) error
 }
 
@@ -65,8 +65,7 @@ CREATE TABLE IF NOT EXISTS vpn_devices (
     name          TEXT NOT NULL,          -- of the device, in its owner's words
     pass_hash     BYTEA NOT NULL UNIQUE,  -- SHA-256
     made_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
-    used_at       TIMESTAMPTZ,            -- when something went through last
-    all_bytes     BIGINT NOT NULL DEFAULT 0
+    used_at       TIMESTAMPTZ             -- when something went through last, for its owner's page
 );
 CREATE INDEX IF NOT EXISTS vpn_devices_owner ON vpn_devices (owner_id);
 -- What may go through in a day. It outlives its device until the day is over, and the next device of the same
@@ -207,7 +206,8 @@ DELETE FROM vpn_amounts WHERE owner_id = $1`, owner)
 }
 
 func (p *Table) Tidy(ctx context.Context) error {
-	if _, err := p.pool.Exec(ctx, `DELETE FROM vpn_amounts WHERE device_id IS NULL AND day < `+thisDay); err != nil {
+	if _, err := p.pool.Exec(ctx, `WITH ended AS (DELETE FROM vpn_amounts WHERE device_id IS NULL AND day < `+thisDay+`)
+UPDATE vpn_amounts SET bytes = 0 WHERE device_id IS NOT NULL AND bytes > 0 AND day < `+thisDay); err != nil {
 		return fmt.Errorf("vpn: tidy: %w", err)
 	}
 	return nil
@@ -228,7 +228,7 @@ func (p *Table) Find(ctx context.Context, pass string) (d Device, err error) {
 func (p *Table) Count(ctx context.Context, id, amount string, bytes int64) (sum int64, err error) {
 	var there bool
 	err = p.pool.QueryRow(ctx, `WITH device AS (
-    UPDATE vpn_devices SET all_bytes = all_bytes + $3, used_at = CASE WHEN $3 > 0 THEN now() ELSE used_at END
+    UPDATE vpn_devices SET used_at = CASE WHEN $3 > 0 THEN now() ELSE used_at END
     WHERE id = $1 RETURNING 1)
 UPDATE vpn_amounts SET bytes = CASE WHEN day = `+thisDay+` THEN bytes ELSE 0 END + $3, day = `+thisDay+`
 WHERE id = $2 RETURNING bytes, EXISTS (SELECT 1 FROM device)`, id, amount, bytes).Scan(&sum, &there)

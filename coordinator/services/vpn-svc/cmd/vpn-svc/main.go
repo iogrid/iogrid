@@ -108,7 +108,7 @@ func main() {
 			logger.Error("stun server error", slog.String("error", err.Error()))
 		}
 	}()
-	defer stunServer.Close()
+	defer func() { _ = stunServer.Close() }()
 
 	// --- API key validator (#531) ------------------------------------------
 	// When BILLING_SVC_URL is set, every POST /v1/vpn/sessions must carry
@@ -214,6 +214,7 @@ func main() {
 		ServiceName: serviceName,
 		Logger:      logger,
 		Health:      hr,
+		SecretPaths: untraced,
 		Mount: func(r chi.Router) {
 			if err := server.MountGuarded(r, st, logger, validator, escrowDeps, access); err != nil {
 				logger.Error("server mount failed", slog.String("error", err.Error()))

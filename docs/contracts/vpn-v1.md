@@ -124,6 +124,19 @@ Refusals: `503 vpn_off`, `403 not_offered` (the law of the country), `403 not_yo
 
 A device has 10 GB a day, both directions together, until midnight UTC. **Ending and adding one gives no new amount:** a device that is added after another one was ended the same day goes on with what that one had left, and what still arrives for the one that was ended counts there as well. After that it has no internet at all, for it must not go out through our server instead. The page says so before it gives the file, and when it has happened: until which hour, and how to take the settings away.
 
+**Who sees what**
+
+| | Which addresses are visited | Whose device, from where |
+|---|---|---|
+| The owner of the home | is the same person | |
+| **We** | **yes, while a connection opens and stands**: its name and port, and what goes through it if it is not encrypted. In no table, no log and no trace | the device's internet address while it is here; the account |
+| The home's internet provider | what it sees of every computer there | no: only that the computer has a line to us |
+| The network that the device is in | no | that it has a connection to us |
+
+The computer at home looks names up as every program on it does. We keep the name of the device and of the computer, the hash of the pass, when it was made and last used, and the bytes of today; nothing is paid for it, so no bill needs more. All of it goes when the device is ended, but the bytes when that day is over.
+
+That our server can see the names is a gap. To close it the device would have to lock each connection for the computer at home and not for us. The direct way does that; whether Apple's settings can do it with two relays in a row, needs a trial with a real device. Until then the page says it before somebody gets the file.
+
 ## 7. What an installation sets
 
 `PROGRAM_GATEWAY_URL` at gateway-bff. Without it the page says that the VPN is not open.

@@ -1,15 +1,91 @@
 package main
 
 import (
+	"context"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/prometheus/client_golang/prometheus"
+	"go.opentelemetry.io/otel"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
+
+	"github.com/iogrid/iogrid/coordinator/shared/freeport"
+	sharedserver "github.com/iogrid/iogrid/coordinator/shared/server"
 )
+
+// Who uses the VPN, from where and for how long, is in no trace.
+func TestTheDirectWayIsInNoTrace(t *testing.T) {
+	spans := tracetest.NewInMemoryExporter()
+	before := otel.GetTracerProvider()
+	otel.SetTracerProvider(sdktrace.NewTracerProvider(sdktrace.WithSyncer(spans)))
+	defer otel.SetTracerProvider(before)
+	counts := prometheus.DefaultRegisterer
+	prometheus.DefaultRegisterer = prometheus.NewRegistry() // each name may stand there once
+	defer func() { prometheus.DefaultRegisterer = counts }()
+	pool, err := pgxpool.New(t.Context(), "postgres://nobody@127.0.0.1:1/none")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	t.Setenv("PROVIDERS_SVC_URL", "http://127.0.0.1:1")
+	t.Setenv("VPN_DIRECT", "on")
+	mount, err := buildDirect(pool, "a-service-token-that-is-long-enough", slog.Default())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, stop := context.WithCancel(t.Context())
+	defer stop()
+	address, ended := freeport.Addr(t), make(chan error, 1)
+	go func() {
+		ended <- sharedserver.Run(ctx, sharedserver.Options{ServiceName: serviceName, ListenAddr: address, SecretPaths: untraced, Mount: mount})
+	}()
+	ask := func(method, path string) (int, error) {
+		req, err := http.NewRequestWithContext(ctx, method, "http://"+address+path, nil)
+		if err != nil {
+			return 0, err
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			return 0, err
+		}
+		return resp.StatusCode, resp.Body.Close()
+	}
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		if _, err := ask("GET", "/healthz"); err == nil {
+			break
+		} else if time.Now().After(deadline) {
+			t.Fatal(err)
+		}
+	}
+	const account = "/internal/v1/vpn/accounts/somebody"
+	for _, route := range []string{"GET /v1/vpn/way", "POST /v1/vpn/devices", "GET " + account + "/devices", "DELETE " + account} {
+		method, path, _ := strings.Cut(route, " ")
+		if code, err := ask(method, path); err != nil || code == http.StatusNotFound {
+			t.Errorf("%s: %d, %v", route, code, err)
+		}
+	}
+	stop()
+	if err := <-ended; err != nil {
+		t.Error(err)
+	}
+	all := spans.GetSpans()
+	if len(all) == 0 {
+		t.Error("nothing at all is traced, so this proves nothing")
+	}
+	for _, span := range all {
+		if about := fmt.Sprint(span.Name, span.Attributes); strings.Contains(about, "vpn/") {
+			t.Error(about)
+		}
+	}
+}
 
 func TestTheDirectWayIsOffUntilItIsSwitchedOn(t *testing.T) {
 	const token = "a-service-token-that-is-long-enough"

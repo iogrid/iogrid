@@ -236,6 +236,15 @@ describe("the page", () => {
     expect(document.querySelector(".field.night")).not.toHaveClass("on");
   });
 
+  it("says beside the button that our server sees the names, and what is kept", async () => {
+    render(<ThroughHome />);
+    const get = await screen.findByRole("button", { name: "Get the settings file" });
+    expect(get.closest("form")).toHaveTextContent("Everything passes our server. It sees the names of the websites, and writes none of them down.");
+    const more = screen.getByText("What does ioGrid see?").closest("details");
+    expect(more).toHaveTextContent("the server sees which websites and apps your device connects to");
+    expect(more).toHaveTextContent("We keep the name that you gave the device, when it was last used, and how much went through it today.");
+  });
+
   it("gives no file to the very computer that is at home", async () => {
     on(MAC);
     window.history.replaceState(null, "", "/use/vpn#no_line");

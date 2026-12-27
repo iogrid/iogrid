@@ -249,6 +249,7 @@ function Add({ computers: ready, kind, most, again }: { computers: VpnComputer[]
             {got ? "Get another file" : "Get the settings file"}
           </Button>
         </p>
+        <p style={{ marginTop: 12 }}>Everything passes our server. It sees the names of the websites, and writes none of them down.</p>
       </form>
       {got ? (
         <div role="status" style={{ marginTop: 18, maxWidth: "42rem" }}>
@@ -343,7 +344,11 @@ const GoodToKnow = ({ most }: { most: number }) => (
         <p>No. The program on your computer lets nothing through to your router, your other devices or a mail server.</p>
       </Details>
       <Details title="What does ioGrid see?">
-        <p>It passes our server on its way. We count how much it is, and write down nowhere where it goes to. What a website locks with https stays locked for us as well.</p>
+        <p>
+          Everything passes our server. While it does, the server sees which websites and apps your device connects to. It writes none of them down. What a website locks with https stays locked for us as well.
+        </p>
+        <p>We keep the name that you gave the device, when it was last used, and how much went through it today. When you end the device, that is deleted, and the amount when the day is over.</p>
+        <p>The internet provider at your home sees what it sees when you are at home. Our program on your computer writes it down nowhere either.</p>
       </Details>
       <Details title="Who else can use it?">
         <p>Nobody. Only devices that you add here, and only through your own computers.</p>

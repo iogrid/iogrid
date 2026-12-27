@@ -67,7 +67,9 @@ A line that breaks says nothing about the direct way, which goes on without us. 
 - The device greets (WireGuard's first message). The older session goes on until the new one stands; the home keeps its keys 10 s longer.
 - The way is chosen apart from the keys: packets of an older session may take the way of a newer introduction, in both directions. The home finds the session by the number in the packet, and only among those of the same device.
 
-Inside the tunnel the home is `198.18.111.1`, the device `198.18.111.2`, the largest packet has 1280 bytes. The home answers questions for names at its address, port 53. IPv4 only.
+Inside the tunnel the home is `198.18.111.1`, the device `198.18.111.2`, the largest packet has 1280 bytes. The home answers questions for names at its address, port 53 of UDP. IPv4 only.
+
+**Names.** The home asks the system of its computer, as every program there does. So a name goes where the names of that home go anyway, encrypted if its owner has set that up, and to no other company. The system tells IPv4 addresses and nothing else: a question of another kind gets an empty answer, a name that only the home knows is refused, and an address of the home is never given.
 
 ## 4. What the two ends say to each other
 
@@ -116,4 +118,39 @@ Each end decides for itself what it sends. Each question to an address is a rand
 
 ## 6. What an owner is told
 
-"Your own devices go into the internet through this computer. For that each of them learns this computer's internet address; nobody else gets it from us."
+Before the yes: "Your own devices go into the internet through this computer. Websites then see the internet address of this home. For that each of your devices learns this address; nobody else gets it from us. Two public servers, of Google and Cloudflare, see that your computer and your device ask them for their own address, and nothing else."
+
+**Who sees what**
+
+| | Which addresses are visited | Whose device, from where |
+|---|---|---|
+| The owner of the home | is the same person | |
+| We, on the direct way | no | the internet address of both ends while they are here; the account |
+| We, while the packets go through us | no: they are sealed for the other end | the same, and how much |
+| The home's internet provider | what it sees of every computer there: addresses, names that are not encrypted | that a tunnel stands, to which address |
+| The network that the device is in | no | that a tunnel stands, to which address |
+| The STUN servers | no | that this address asked |
+
+We keep a device's name, its public key, the hash of its credential, when it was made and when it came last, until it is removed. Internet addresses and amounts stand in no table, no log and no trace, and there is no history of when it was used. The home keeps the device's id and public key.
+
+## 7. Somebody else's home as the exit
+
+Not offered: a device is only brought to a computer of its own account. With one's own home there is nobody to hide from, so the choice below does not exist there.
+
+**With somebody else's home two wishes pull apart.** On the direct way its owner sees the internet address of the customer *and* the addresses that are visited. Through us the owner sees only the second, and we see only the first, because the packets are sealed between the two ends. Direct stays the rule. **"Hide my address from the owner"** is a choice of the customer, which costs speed and is said so:
+
+- The customer chooses it before the first packet, and it holds until it is changed. The page says in both cases who sees what.
+- A device with this choice tells the home none of its addresses, asks no STUN server and opens no socket for the direct way. Our introduction tells the home that there will be no direct way, and says nothing about the device that would give it away.
+- If the way through us is not there, there is no way. It never falls back to the direct one.
+
+**Needed before other people's homes are offered:**
+
+1. This choice, with a test that finds the device's address nowhere at the home: not in a message, not in a packet, not in a log.
+2. Names that the owner cannot read: with somebody else's home the device asks a resolver by itself, encrypted, through the tunnel. Section 4 is right only for one's own home.
+3. The owner's address: every website shows it to the customer. The owner is told so before the yes.
+4. Another yes of the owner, the one for customers, and the rules of the guard for customers (`check_outgoing`) in place of those for own devices.
+5. A home that does not know who the customer is: today it gets the name of the device.
+6. Places and speed on our server: the way through us is limited for each tunnel, and here it carries all of it.
+7. What is counted for the bill: bytes and time, never an address that was visited.
+8. What happens after abuse from an owner's line, decided and written down before the first customer. It decides what may be kept at all.
+9. The countries: the law where the exit stands and where the customer is.
