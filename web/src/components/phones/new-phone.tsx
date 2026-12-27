@@ -190,37 +190,34 @@ function Form({ workspace, all, has, from }: { workspace: string; all: Phones; h
               if (!busy) void go();
             }}
           >
-            <div className="npl">
-              <fieldset className="kinds" disabled={busy || !!made.current}>
-                <legend className="vh">Which phone?</legend>
-                {BOTH.map((k) => {
-                  const open = platforms.includes(k);
-                  return (
-                    <label key={k} className="kind">
-                      <input
-                        type="radio"
-                        name="kind"
-                        value={k}
-                        checked={kind === k}
-                        disabled={!open}
-                        onChange={() => {
-                          setKind(k);
-                          send.setNo(undefined);
-                        }}
-                      />
-                      <span>
-                        <span className="kp">
-                          <Drawn kind={k} state={open ? "open" : "paused"} apps={app && kind === k && !no ? [name.trim() || nameOf(app)] : []} />
-                        </span>
-                        <b>{KIND[k]}</b>
-                        <small>{open ? OPENS[k] : k === "ios" ? "Not open for you yet" : "Closed for a moment"}</small>
+            <fieldset className="kinds" disabled={busy || !!made.current}>
+              <legend className="vh">Which phone?</legend>
+              {BOTH.map((k) => {
+                const open = platforms.includes(k);
+                return (
+                  <label key={k} className="kind">
+                    <input
+                      type="radio"
+                      name="kind"
+                      value={k}
+                      checked={kind === k}
+                      disabled={!open}
+                      onChange={() => {
+                        setKind(k);
+                        send.setNo(undefined);
+                      }}
+                    />
+                    <span>
+                      <span className="kp">
+                        <Drawn kind={k} state={open ? "open" : "paused"} apps={app && kind === k && !no ? [name.trim() || nameOf(app)] : []} />
                       </span>
-                    </label>
-                  );
-                })}
-              </fieldset>
-              {sizes ? <Sizes all={sizes} now={size} disabled={busy || !!made.current} onPick={setSize} /> : null}
-            </div>
+                      <b>{KIND[k]}</b>
+                      <small>{open ? OPENS[k] : k === "ios" ? "Not open for you yet" : "Closed for a moment"}</small>
+                    </span>
+                  </label>
+                );
+              })}
+            </fieldset>
             <div className="npr">
               {platforms.includes("ios") ? null : (
                 <div className="refuse" style={{ boxShadow: "none" }}>
@@ -229,6 +226,7 @@ function Form({ workspace, all, has, from }: { workspace: string; all: Phones; h
                   </p>
                 </div>
               )}
+              {sizes ? <Sizes all={sizes} now={size} disabled={busy || !!made.current} onPick={setSize} /> : null}
               <ChooseApp
                 word="Put my app on it"
                 hint={!bare ? "A phone needs one app for now." : temporary ? "" : "Or later."}
