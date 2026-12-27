@@ -319,7 +319,7 @@ func Mount(deps Deps) func(chi.Router) {
 				r.Get("/phones/apps", api.PhoneApps)
 				r.Post("/phones/apps", api.SendPhoneApp)
 				r.Get("/phones/{id}", api.Phone)
-				r.Patch("/phones/{id}", api.RenamePhone)
+				r.Patch("/phones/{id}", api.ChangePhone)
 				r.Delete("/phones/{id}", api.Phone)
 				r.Post("/phones/{id}/open", api.OpenPhone)
 				r.Post("/phones/{id}/apps", api.AddPhoneApp)

@@ -51,10 +51,22 @@ type Phone struct {
 	Folder string
 }
 
+// folder is in the memory of the host where there is such a place: before a phone is saved, everything of its disk that is
+// still in memory is written, and on a busy host that is also what others have written. A test waited 20 seconds for it.
+func folder(t testing.TB) string {
+	t.Helper()
+	made, err := os.MkdirTemp("/dev/shm", "madeup-")
+	if err != nil {
+		return t.TempDir()
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(made) })
+	return made
+}
+
 // New puts the stand-ins into the way of this test.
 func New(t testing.TB) *Phone {
 	t.Helper()
-	p := &Phone{t, t.TempDir()}
+	p := &Phone{t, folder(t)}
 	bin, self := filepath.Join(p.Folder, "bin"), executable(t)
 	must(t, os.Mkdir(bin, 0o700))
 	for name := range programs {
@@ -187,7 +199,7 @@ func read(folder, name string) string {
 // at is where something stands. What the phone still knows after it was off is in its data: the apps, and which programs are off.
 func at(folder, name string) string {
 	kind, _, _ := strings.Cut(name, " of ")
-	if slices.Contains([]string{"apps", "off", "home", "icon", "icon list", "own icons", "adb is off", "lock", "no erasing", "keys", "path", "setting", "sum", "version", "broken",
+	if slices.Contains([]string{"apps", "off", "home", "icon", "icon list", "own icons", "grid", "last list", "adb is off", "lock", "no erasing", "keys", "path", "setting", "sum", "version", "broken",
 		"modes", "used", "battery", "rights", "shut", "browser"}, kind) {
 		return filepath.Join(folder, "data", "system", name)
 	}
@@ -303,6 +315,20 @@ func inside(args []string) error {
 		return nil
 	case args[1] == "/system/bin/sh":
 		return shell(args[3], true)
+	case len(args) > 4 && args[1] == "/iogrid-inside" && args[2] == "word":
+		for one := range slices.Chunk(args[4:], 3) {
+			what := map[string]string{"idp_grid_name": "grid", "migration_src_db_file": "last list"}[one[0]]
+			if what == "" {
+				return fmt.Errorf("the launcher has no word %q", one[0])
+			}
+			if asks(what) != one[1] {
+				continue
+			}
+			if err := say(what, one[2]); err != nil {
+				return err
+			}
+		}
+		return nil
 	}
 	return fmt.Errorf("docker exec %v", args)
 }

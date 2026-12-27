@@ -145,6 +145,22 @@ describe("the page that makes a link", () => {
     expect(Date.parse(body.expires_at as string) - Date.now()).toBeGreaterThan(6.9 * 24 * 60 * 60_000);
   });
 
+  it("opens on the size of phone that is taken, and says which one later", async () => {
+    all.sizes = { android: ["small", "normal", "large", "tablet"] };
+    render(<ShowApp app={{ build_id: SHOP, artifact: "Shop.apk" }} />);
+    const choice = within(await screen.findByRole("group", { name: "On how large a phone?" }));
+    expect(choice.getByRole("radio", { name: "Normal" })).toBeChecked();
+    expect(document.querySelector(".ticket")).toHaveTextContent("On an Android, in the browser");
+    fireEvent.click(choice.getByRole("radio", { name: "Tablet" }));
+    expect(document.querySelector(".ticket")).toHaveTextContent("On an Android tablet, in the browser");
+    await press("Make the link");
+    expect(sent(`POST ${LINKS}`).map((a) => a.body)).toEqual([{ workspace_id: WORKSPACE, build_id: SHOP, artifact: "Shop.apk", size: "tablet" }]);
+    await screen.findByRole("heading", { level: 1, name: "Send this link." });
+    expect(document.querySelector(".ticket")).toHaveTextContent("On an Android tablet, in the browser");
+    expect(standing(link({ size: "tablet" }))).toContain("It opens on a tablet.");
+    expect(standing(link({ size: "normal" }))).not.toContain("It opens on");
+  });
+
   it("shows the address once: to copy, to send, and nowhere else", async () => {
     const shared = vi.fn().mockRejectedValue(new DOMException("closed", "AbortError"));
     Object.defineProperty(navigator, "share", { configurable: true, value: shared });

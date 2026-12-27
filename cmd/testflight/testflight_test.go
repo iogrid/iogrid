@@ -24,7 +24,7 @@ import (
 // The lists are the promise of this program. A new line in them has to change this test, too.
 func TestWhatItCanNeverDo(t *testing.T) {
 	for what := range reads {
-		if !strings.HasPrefix(what, "GET /v1/") {
+		if !strings.HasPrefix(what, "GET /v") {
 			t.Errorf("%s only reads?", what)
 		}
 	}
@@ -51,6 +51,9 @@ func TestWhatItCanNeverDo(t *testing.T) {
 	}{
 		{"look", "GET", "/v1/builds", true},
 		{"look", "GET", "/v1/buildUploads/ab-12", true},
+		{"look", "GET", "/v1/apps/1/appAvailabilityV2", true},
+		{"look", "GET", "/v2/appAvailabilities/1/territoryAvailabilities", true},
+		{"look", "POST", "/v2/appAvailabilities", false},
 		{"look", "GET", "/v1/devices", false},
 		{"look", "POST", "/v1/profiles", false},
 		{"upload", "POST", "/v1/profiles", false},
@@ -107,9 +110,14 @@ func newStand(t *testing.T) *stand {
 		"/v1/users":                       {},
 		"/v1/appEncryptionDeclarations":   {},
 		"/v1/apps/a1/appStoreVersions":    {},
+		"/v1/apps/a1/appAvailabilityV2":   {entry("appAvailabilities", "a1", map[string]any{"availableInNewTerritories": false})},
 		"/v1/apps/a1/buildUploads":        {},
 		"/v1/builds/new/buildBetaDetail":  nil,
 		"/v1/betaGroups/made/betaTesters": {},
+		"/v2/appAvailabilities/a1/territoryAvailabilities": {
+			entry("territoryAvailabilities", "x1", map[string]any{"available": true, "contentStatuses": []string{"PROCESSING_TO_AVAILABLE"}}),
+			entry("territoryAvailabilities", "x2", map[string]any{"available": false, "contentStatuses": []string{"CANNOT_SELL"}}),
+			entry("territoryAvailabilities", "x3", map[string]any{"available": false, "contentStatuses": []string{"CANNOT_SELL"}})},
 	}}
 	s.srv = httptest.NewTLSServer(s)
 	t.Cleanup(s.srv.Close)
@@ -145,6 +153,8 @@ func (s *stand) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				s.states = s.states[1:]
 			}
 			say(entry("buildUploads", "u1", map[string]any{"state": map[string]any{"state": state, "errors": []any{map[string]any{"code": "90000", "description": "why"}}}}))
+		case is && strings.HasSuffix(r.URL.Path, "/appAvailabilityV2"):
+			say(all[0])
 		case r.URL.Path == "/v1/builds/new/buildBetaDetail":
 			say(entry("buildBetaDetails", "new", map[string]any{"internalBuildState": "IN_BETA_TESTING"}))
 		case strings.HasPrefix(r.URL.Path, "/v1/profiles/"):
@@ -230,8 +240,14 @@ func TestLook_ChangesNothing(t *testing.T) {
 	if err := j.look(bg); err != nil {
 		t.Fatal(err)
 	}
-	if len(s.changes) != 0 || !strings.Contains(out.String(), "somebody@example.com") {
-		t.Errorf("%v\n%s", s.changes, out)
+	if len(s.changes) != 0 {
+		t.Errorf("it changed something: %v", s.changes)
+	}
+	for _, words := range []string{"somebody@example.com", "1 countries: available=true [PROCESSING_TO_AVAILABLE]",
+		"2 countries: available=false [CANNOT_SELL]", "nobody has said yet where"} {
+		if !strings.Contains(out.String(), words) {
+			t.Errorf("it does not say %q:\n%s", words, out)
+		}
 	}
 }
 

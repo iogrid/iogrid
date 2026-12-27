@@ -35,7 +35,7 @@ const overFor = 7 * 24 * time.Hour
 // them, and one that has ended by itself is for overFor longer. A phone that still runs keeps its link there: it costs something.
 func (s *Service) ShownBy(ctx context.Context, workspaceID string) ([]Shown, error) {
 	rows, err := s.pool.Query(ctx, `
-SELECT l.id, l.build_id, l.artifact, l.app, l.platform, l.created_at, l.expires_at, l.starts_left, l.idle_seconds, l.max_minutes, l.ended_at, l.ended_why,
+SELECT l.id, l.build_id, l.artifact, l.app, l.platform, l.size, l.created_at, l.expires_at, l.starts_left, l.idle_seconds, l.max_minutes, l.ended_at, l.ended_why,
        CASE WHEN l.ended_at IS NOT NULL THEN l.ended_why WHEN l.expires_at <= now() THEN $3 WHEN l.starts_left = 0 THEN $4 ELSE '' END,
        count(*) FILTER (WHERE d.picture_at IS NOT NULL),
        COALESCE(array_agg(d.order_id) FILTER (WHERE d.picture_at IS NOT NULL AND d.order_id IS NOT NULL), '{}'),
@@ -54,9 +54,10 @@ HAVING count(*) FILTER (WHERE d.status <> 'ended') > 0
 		var starts int
 		var open *string
 		var since *time.Time
-		err = row.Scan(&l.ID, &l.BuildID, &l.Artifact, &l.App, &l.Platform, &l.CreatedAt, &expires, &starts, &l.IdleSeconds, &l.MaxMinutes, &l.EndedAt, &l.EndedWhy,
+		err = row.Scan(&l.ID, &l.BuildID, &l.Artifact, &l.App, &l.Platform, &l.Size, &l.CreatedAt, &expires, &starts, &l.IdleSeconds, &l.MaxMinutes, &l.EndedAt, &l.EndedWhy,
 			&l.Over, &l.Visits, &l.Orders, &open, &since)
 		l.setLimits(expires, starts)
+		l.Size = l.Size.On(l.Platform)
 		if open != nil {
 			l.Open = &Visit{ID: *open, Since: since}
 		}

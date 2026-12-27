@@ -94,6 +94,7 @@ function Picture({ phone, workspace, className, children }: { phone: Phone; work
 
 export const drawn = (phone: Phone) => ({
   kind: phone.platform,
+  form: phone.size,
   state: isOpen(phone) ? ("open" as const) : ("paused" as const),
   apps: namesOn(phone),
 });

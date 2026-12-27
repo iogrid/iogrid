@@ -24,11 +24,14 @@ func init() {
 	if folder := os.Getenv("STAY_DATA"); folder != "" {
 		android.Data = folder
 	}
-	phones["linux"] = func(t *trial) phone { return &green{t} }
+	phones["linux"] = func(t *trial) phone { return &green{t: t} }
 }
 
 // green is the Android phone in its container.
-type green struct{ t *trial }
+type green struct {
+	t    *trial
+	form android.Form // of the phone, where it is not the usual one
+}
 
 func root(args ...string) (string, error) {
 	return command.Run(context.Background(), 10*time.Minute, "", "sudo", append([]string{"-n"}, args...)...)
@@ -85,7 +88,7 @@ func (g *green) reaches(port int) error {
 
 // addressLine empties the line first: unlike Safari this browser does not mark all of it for a finger.
 func (g *green) addressLine() (x, y float64) {
-	x, y, is := middle(func() string { said, _ := onGlass(); return said }(), `class="android.widget.EditText"`)
+	x, y, is := g.middle(func() string { said, _ := onGlass(); return said }(), `class="android.widget.EditText"`)
 	if !is {
 		return 0.5, 0.06
 	}
@@ -147,7 +150,7 @@ func (g *green) icon(v *visit) (x, y float64, err error) {
 	if err != nil {
 		return 0, 0, err
 	}
-	x, y, is := middle(said, `text="Keeper"`)
+	x, y, is := g.middle(said, `text="Keeper"`)
 	if !is {
 		return 0, 0, fmt.Errorf("it is not on the glass: %.1500s", said)
 	}
@@ -199,7 +202,7 @@ func opensSetting(t *trial, what, order string) {
 		}
 		return strings.HasPrefix(in, "com.android.settings")
 	}), "%s opens: %s is in front, %v %.200q", what, in, err, said)
-	(&green{t}).shot("a-page-of-the-settings")
+	(&green{t: t}).shot("a-page-of-the-settings")
 	_, _ = adb("shell", "input keyevent HOME")
 }
 
@@ -237,7 +240,7 @@ func (g *green) takesLockOff(v *visit, numbers string) error {
 	for _, one := range []string{`text="None"`, `resource-id="android:id/button1"`} {
 		var x, y float64
 		var said string
-		if !soon(15*time.Second, func() (is bool) { said, _ = onGlass(); x, y, is = middle(said, one); return is }) {
+		if !soon(15*time.Second, func() (is bool) { said, _ = onGlass(); x, y, is = g.middle(said, one); return is }) {
 			g.shot("not-there")
 			return fmt.Errorf("%s is not on the glass: %.1500s", one, said)
 		}
@@ -252,7 +255,7 @@ func (g *green) takesLockOff(v *visit, numbers string) error {
 }
 
 // middle is where a thing is on the glass, from what uiautomator says of it.
-func middle(said, thing string) (x, y float64, is bool) {
+func (g *green) middle(said, thing string) (x, y float64, is bool) {
 	m := regexp.MustCompile(regexp.QuoteMeta(thing) + `[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"`).FindStringSubmatch(said)
 	if m == nil {
 		return 0, 0, false
@@ -261,7 +264,10 @@ func middle(said, thing string) (x, y float64, is bool) {
 	for i := range at {
 		at[i], _ = strconv.ParseFloat(m[i+1], 64)
 	}
-	form := android.Usual
+	form := g.form
+	if form.Width == 0 {
+		form = android.Usual
+	}
 	return (at[0] + at[2]) / 2 / float64(form.Width), (at[1] + at[3]) / 2 / float64(form.Height), true
 }
 

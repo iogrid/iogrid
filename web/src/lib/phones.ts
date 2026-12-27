@@ -7,6 +7,7 @@ import type { Voice } from "@/lib/demo/voice";
 import { VISITOR, away, notYet } from "@/lib/demo/voice";
 import type { Words } from "@/lib/demo/words";
 import { formatGrid } from "@/lib/grid";
+import type { PhoneSize } from "@/lib/phone-size";
 import type { Platform } from "@/lib/platform";
 
 /** The phones in the browser that belong to a workspace (docs/adr/0008-phones-that-stay.md). */
@@ -16,12 +17,14 @@ export interface Phone {
   name: string;
   app: string;
   platform: Platform;
+  /** The one that it opens with the next time. Not there where there is no choice. */
+  size?: PhoneSize;
   /** False: it is gone after it was open once. */
   stays: boolean;
   /** saving: it is closed, and the Mac still saves what was done in it. */
   state: "paused" | "running" | "saving" | "deleted";
   /** While it runs. */
-  opening?: DemoState & { number: number; picture_at?: string };
+  opening?: DemoState & { number: number; picture_at?: string; /** The one that it has now. */ size?: PhoneSize };
   /** How it was closed the last time. */
   last?: { at: string; reason: string; /** Its Mac had no line then. */ away?: boolean };
   /** It has a home screen, and takes more apps. */
@@ -117,6 +120,8 @@ export interface Phones {
   whole?: Platform[];
   /** These need no app: one can come later, and the last one can go. A service that does not say it gives no phone without one. */
   without_app?: Platform[];
+  /** For these there is a choice, the smallest first. A service that does not say it takes no word about it. */
+  sizes?: Partial<Record<Platform, PhoneSize[]>>;
   /** Not there while nobody can say it. */
   credit?: PhoneCredit;
   /** What a phone costs that is made now. */
@@ -133,9 +138,11 @@ export const listPhones = (workspace: string) => api().get<Phones>(of(workspace)
 export const onePhone = (workspace: string, id: string) => api().get<Phone>(of(workspace, `/${id}`));
 export const listApps = (workspace: string) => api().get<{ apps: PhoneApp[]; most_bytes: number }>(of(workspace, "/apps"));
 /** With an app, which says what kind of phone it is, or without one. */
-export const makePhone = (workspace: string, what: { name: string; temporary: boolean } & (Sent | { platform: Platform })) =>
+export const makePhone = (workspace: string, what: { name: string; temporary: boolean; size?: PhoneSize } & (Sent | { platform: Platform })) =>
   api().post<Phone>(PLACE, { workspace_id: workspace, ...what });
 export const renamePhone = (workspace: string, id: string, name: string) => api().patch<Phone>(of(workspace, `/${id}`), { name });
+/** From its next opening on. */
+export const resizePhone = (workspace: string, id: string, size: PhoneSize) => api().patch<Phone>(of(workspace, `/${id}`), { size });
 export const deletePhone = (workspace: string, id: string) => api().del<void>(of(workspace, `/${id}`));
 export const pausePhone = (workspace: string, id: string) => api().post<void>(of(workspace, `/${id}/pause`));
 export const bringBack = (workspace: string, id: string) => api().post<Phone>(of(workspace, `/${id}/bring-back`));
@@ -248,6 +255,8 @@ const REFUSED: Record<string, string> = {
   data_unreadable: "The phone does not start with what was saved last.",
   no_such_version: "This older state is not there any more.",
   wrong_name: "A name has 1 to 60 signs.",
+  wrong_size: "We do not have this size. Take another one.",
+  one_size: "There is one size of iPhone here. Only an Android can be smaller or larger.",
   iphone_not_open: "iPhones are not open for your account yet. Android works today.",
   android_not_open: "Android phones are closed for a moment. An iPhone works.",
   switched_off: CLOSED,

@@ -21,16 +21,24 @@ interface Body {
   corner: number;
 }
 
-export const BODIES: Record<Platform, Body> = {
+/** Whose body it is. A tablet is an Android, too, and has another one. */
+export type Frame = Platform | "tablet";
+
+export const BODIES: Record<Frame, Body> = {
   // The same all around, and round corners: 62 of 402 points. Its picture has the island in it.
   ios: { side: 0.037, top: 0.037, bottom: 0.037, corner: 0.154 },
   // More above and below. Its picture has corners, and no place for a camera: that is in the body.
   android: { side: 0.034, top: 0.09, bottom: 0.062, corner: 0.045 },
+  // The same all around, so wide that a thumb has room there. The camera is in it.
+  tablet: { side: 0.05, top: 0.05, bottom: 0.05, corner: 0.022 },
 };
+
+/** A tablet is wider for its height than each phone: 16 to 10, where the widest phone has 16 to 9. Its picture says that, so nobody else has to. */
+export const frameOf = (shape: number, kind: Platform): Frame => (kind === "android" && Math.max(shape, 1 / shape) < 1.7 ? "tablet" : kind);
 
 /** The whole phone, where the shorter side of its picture is 1. */
 export function bodyOf(shape: number, kind: Platform): Size {
-  const { side, top, bottom } = BODIES[kind];
+  const { side, top, bottom } = BODIES[frameOf(shape, kind)];
   const across = 1 + 2 * side;
   const along = Math.max(shape, 1 / shape) + top + bottom;
   return shape > 1 ? { width: along, height: across } : { width: across, height: along };

@@ -40,6 +40,7 @@ func TestLinksForASignedInCustomer(t *testing.T) {
 		"all":                 {"GET " + path + in, "", 201, "GET " + at},
 		"make":                {"POST " + path, body, 201, "POST " + at + " " + plain},
 		"make with limits":    {"POST " + path, `{"workspace_id":"` + mine + `","build_id":"b","artifact":"a.apk","max_minutes":10,"starts":5,"expires_at":"2030-01-02T03:04:05Z"}`, 201, "POST " + at + ` {"artifact":"a.apk","build_id":"b","expires_at":"2030-01-02T03:04:05Z","max_minutes":10,"starts":5,"user":"` + me + `"}`},
+		"make for a tablet":   {"POST " + path, `{"workspace_id":"` + mine + `","build_id":"b","size":"tablet"}`, 201, "POST " + at + ` {"artifact":"","build_id":"b","expires_at":null,"max_minutes":0,"size":"tablet","starts":0,"user":"` + me + `"}`},
 		"as somebody else":    {"POST " + path, `{"workspace_id":"` + mine + `","build_id":"b","user":"x"}`, 400, ""},
 		"end":                 {"DELETE " + path + one + in, "", 201, "DELETE " + at + one},
 		"end a visit":         {"DELETE " + path + one + "/visits" + one + in, "", 201, "DELETE " + at + one + "/visits" + one},

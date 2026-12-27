@@ -1,0 +1,8 @@
+{
+  "android": [
+    {"size": "small", "width": 720, "height": 1280, "density": 320},
+    {"size": "normal", "width": 720, "height": 1600, "density": 280},
+    {"size": "large", "width": 784, "height": 1744, "density": 280},
+    {"size": "tablet", "width": 1000, "height": 1600, "density": 200}
+  ]
+}

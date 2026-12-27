@@ -161,6 +161,23 @@
   background: #1b2024;
 }
 
+/* A tablet has a smaller one in its wider rim, and nobody listens at it. */
+.op-shell.tablet > b {
+  top: calc(var(--s) * 0.025);
+  width: calc(var(--s) * 0.014);
+}
+.op-shell.tablet > b::after {
+  display: none;
+}
+.op-shell.tablet > i:nth-of-type(1) {
+  --y: 0.1;
+  --h: 0.06;
+}
+.op-shell.tablet > i:nth-of-type(2) {
+  --y: 0.2;
+  --h: 0.13;
+}
+
 /* ---------- One thing that one can do: a sign and its word ---------- */
 .op-tiles {
   display: grid;
