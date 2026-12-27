@@ -12,6 +12,7 @@ import { BuildsSign, ComputersSign, ModelsSign, PhonesSign, VpnSign, type Icon }
 import type { HomeMac } from "@/lib/home/answer";
 import { isOpen } from "@/lib/home/words";
 import type { Phone } from "@/lib/phones";
+import { useWorkspace } from "@/lib/use-workspace";
 import { canAsk, COMING, runsNow, SERVICES, type Service, type ServiceKey } from "@/lib/services";
 
 export const SIGNS: Record<ServiceKey, Icon> = { phones: PhonesSign, builds: BuildsSign, computers: ComputersSign, models: ModelsSign, vpn: VpnSign };
@@ -88,21 +89,21 @@ function Next({ service, phones, link, asked, busy, ask }: { service: Service; p
   );
 }
 
-const TOLD = "iogrid-tell-me";
-
-/** What somebody asked to be told of. The list is with ioGrid; this browser only remembers that he did. */
+/** What somebody asked to be told of. The list is with ioGrid; this browser only remembers it, for each person apart. */
 function useWishes(tellMe: TellMe): [ServiceKey[], (s: Service) => void, ServiceKey | null] {
   const say = useSay();
+  const { person } = useWorkspace();
+  const place = `iogrid-tell-me:${person ?? ""}`;
   const [asked, setAsked] = React.useState<ServiceKey[]>([]);
   const [busy, setBusy] = React.useState<ServiceKey | null>(null);
   React.useEffect(() => {
     try {
-      const kept: unknown = JSON.parse(window.localStorage.getItem(TOLD) ?? "[]");
-      if (Array.isArray(kept)) setAsked(SERVICES.map((s) => s.key).filter((key) => kept.includes(key)));
+      const kept: unknown = JSON.parse(window.localStorage.getItem(place) ?? "[]");
+      setAsked(Array.isArray(kept) ? SERVICES.map((s) => s.key).filter((key) => kept.includes(key)) : []);
     } catch {
       // Then he is asked once more, and the list has him once all the same.
     }
-  }, []);
+  }, [place]);
   const ask = async (s: Service) => {
     if (busy || !canAsk(s)) return;
     setBusy(s.key);
@@ -114,7 +115,7 @@ function useWishes(tellMe: TellMe): [ServiceKey[], (s: Service) => void, Service
     const all = [...asked, s.key];
     setAsked(all);
     try {
-      window.localStorage.setItem(TOLD, JSON.stringify(all));
+      window.localStorage.setItem(place, JSON.stringify(all));
     } catch {
       // It is written down with ioGrid.
     }

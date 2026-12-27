@@ -31,8 +31,8 @@ export const SERVICES: readonly Service[] = [
   { key: "phones", name: "Phones", use: "An iPhone or Android in my browser", gives: ["Runs a phone", "on a Mac"], runs: sold("phones"), page: "/phones" },
   { key: "builds", name: "App builds", use: "My code becomes a finished app", gives: ["Builds an app", "on a Mac"], runs: sold("iosBuild"), page: "/builds" },
   { key: "computers", name: "Computers", use: "A website, a bot, my AI assistant", gives: ["Runs a website", "on any computer"], ...soon("box") },
-  { key: "models", name: "AI models", use: "Answers, pictures, speech", gives: ["Runs an AI model", "on a graphics card"], ...soon("gpu") },
-  { key: "vpn", name: "VPN", use: "The internet through my home", gives: ["Shares its internet", "only if I say yes"], ...soon("vpn") },
+  { key: "models", name: "AI models", use: "Answers, pictures, speech", gives: ["Runs an AI model", "on a graphics chip"], ...soon("gpu") },
+  { key: "vpn", name: "VPN", use: "Internet through another home", gives: ["Shares its internet", "only if I say yes"], ...soon("vpn") },
 ];
 
 /** The word that stands at what does not run yet. */

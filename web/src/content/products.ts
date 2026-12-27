@@ -85,7 +85,7 @@ export const PRODUCTS = {
   gpu: {
     name: "GPU jobs",
     page: "/soon/gpu",
-    summary: "Planned: your jobs run on idle graphics cards.",
+    summary: "Planned: your jobs run on idle graphics chips.",
     state: "planned",
     follow: "issues/864",
   },
