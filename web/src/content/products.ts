@@ -154,20 +154,20 @@ export const SOON = {
     ],
   },
   box: {
-    name: "Containers",
-    what: "Your own server programs, day and night, on other people’s Macs.",
-    closed: "Containers are not open yet.",
-    opens: "containers open",
+    name: "Computers",
+    what: "A website, a bot or your AI assistant, day and night, on somebody else’s computer.",
+    closed: "Computers are not open yet.",
+    opens: "computers open",
     more: [
       ["From the same balance", "One balance pays for all of ioGrid."],
       ["No price and no date yet", "We say both when we know them."],
     ],
   },
   gpu: {
-    name: "Graphics power",
-    what: "The graphics chip of a Mac, for heavy work.",
-    closed: "Graphics power is not open yet.",
-    opens: "graphics power opens",
+    name: "AI models",
+    what: "Answers, pictures and speech, from somebody else’s graphics card.",
+    closed: "AI models are not open yet.",
+    opens: "AI models open",
     more: [
       ["From the same balance", "One balance pays for all of ioGrid."],
       ["No price and no date yet", "We say both when we know them."],

@@ -101,7 +101,9 @@ export const Plate = React.forwardRef<HTMLElement, PlateProps>(function Plate(
   const shown = balance ?? last ?? null;
   const size = { "--len": shown === null ? 1 : width(shown).toFixed(2) } as React.CSSProperties;
   const parts =
-    loading || balance === null || !earned || earned <= 0n || bought == null ? null : bought > 0n ? (
+    loading || balance === null || bought == null || balance === 0n ? null : !earned || earned <= 0n ? (
+      <p className="eq">All of it {boughtWord}</p>
+    ) : bought > 0n ? (
       <p className="eq">
         <b>{atMost(bought)}</b> {boughtWord} + <b>{atMost(earned)}</b> earned
       </p>

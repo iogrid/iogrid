@@ -1408,15 +1408,20 @@
   }
   summary::after {
     content: "";
-    width: 16px;
-    height: 16px;
-    margin-right: 4px;
-    background: linear-gradient(currentColor 0 0) center / 100% 2.5px no-repeat, linear-gradient(currentColor 0 0) center / 2.5px 100% no-repeat;
+    width: 13px;
+    height: 13px;
+    border-radius: 50%;
+    border: 4px solid var(--mark, var(--o));
     flex: none;
-    transition: background-size 0.25s var(--move);
+    transition: all 0.25s var(--move);
   }
   details[open] summary::after {
-    background-size: 100% 2.5px, 2.5px 0;
+    width: 5px;
+    height: 20px;
+    border-radius: 3px;
+    border: 0;
+    background: var(--mark, var(--i));
+    margin-right: 8px;
   }
   details > div {
     padding: 0 0 20px;

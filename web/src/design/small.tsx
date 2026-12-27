@@ -29,7 +29,7 @@ export const Progress = ({ label, value }: { label: string; value?: number }) =>
     </div>
   );
 
-/** A question and its answer. Closed it has a plus, open a minus. */
+/** A question and its answer. Closed it has a ring, open a bar. */
 export const Details = ({ title, open, children }: { title: React.ReactNode; open?: boolean; children: React.ReactNode }) => (
   <details open={open}>
     <summary>{title}</summary>

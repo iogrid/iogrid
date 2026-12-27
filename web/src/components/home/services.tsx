@@ -5,6 +5,7 @@ import Link from "next/link";
 import type { Route } from "next";
 
 import type { TellMe } from "@/components/home/home";
+import { SOON } from "@/content/products";
 import { cn } from "@/lib/utils";
 import { Button, ButtonLink, tone, useSay, Wire, type StageSide } from "@/design";
 import { BuildsSign, ComputersSign, ModelsSign, PhonesSign, VpnSign, type Icon } from "@/design/icons";
@@ -33,13 +34,13 @@ export function Services({ macs, phones, left, right, link, tellMe }: ServicesPr
       {SERVICES.map((s) => {
         const Sign = SIGNS[s.key];
         const now = runsNow(s.key, macs);
-        const [what, more] = s.gives;
+        const [does, which] = s.gives;
         return (
           <li key={s.key} className={cn(s.runs && "runs")}>
             <div className={cn(tone(left.tone, left.on), "side gv")}>
               <Sign />
               <span className="tx">
-                <b>{what}</b> <small>{now ?? more}</small>
+                <b>{does}</b> <small>{now ?? which}</small>
               </span>
               <Wire on={!!now} soon={!s.runs} />
             </div>
@@ -63,10 +64,10 @@ export function Services({ macs, phones, left, right, link, tellMe }: ServicesPr
 /** The one next step of a service. What is coming cannot be bought: there is only one mail on the day it opens. */
 function Next({ service, phones, link, asked, busy, ask }: { service: Service; phones: Phone[] | null; link: (href: string) => string; asked: boolean; busy: boolean; ask: (s: Service) => void }) {
   if (service.key === "phones") {
-    const any = !!phones?.length;
+    const none = phones?.length === 0;
     return (
-      <ButtonLink look="word" href={link(any ? "/phones" : "/phones/new")}>
-        {any ? "My phones" : "Open a phone"}
+      <ButtonLink look="word" href={link(none ? "/phones/new" : "/phones")}>
+        {none ? "Open a phone" : "My phones"}
       </ButtonLink>
     );
   }
@@ -81,7 +82,7 @@ function Next({ service, phones, link, asked, busy, ask }: { service: Service; p
   return asked ? (
     <span className="told">We write to you</span>
   ) : (
-    <Button look="word" about={`${service.name} opens`} busy={busy} onClick={() => ask(service)}>
+    <Button look="word" about={SOON[service.soon].opens} busy={busy} onClick={() => ask(service)}>
       Tell me when
     </Button>
   );

@@ -12,7 +12,7 @@ import type { EarningBuild, RunningNow } from "@/lib/types";
 
 const NUMBERS = ["No", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten"];
 export const count = (n: number) => NUMBERS[n] ?? String(n);
-const small = (n: number) => count(n).toLowerCase();
+export const small = (n: number) => count(n).toLowerCase();
 
 /** It earns: what runs on it is somebody else's. What its owner orders himself is free, and brings nothing. */
 export const earns = (m: HomeMac) => m.state === "works" && m.now.some((r) => !r.own);

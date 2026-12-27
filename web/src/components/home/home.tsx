@@ -16,7 +16,7 @@ import { PlusSign } from "@/design/icons";
 import { phoneWindow } from "@/lib/demo/own-window";
 import { computerLook, Headline, PauseButton } from "@/components/macs/parts";
 import type { HomeMac } from "@/lib/home/answer";
-import { cameIn } from "@/lib/home/came";
+import { addedThisMonth } from "@/lib/home/came";
 import { allMacs, count, earns, inTrouble, macSays, macsSay, shareOf } from "@/lib/home/macs";
 import { usePauses, type Pauses } from "@/lib/home/use-pauses";
 import { inOrder, isOpen, phoneSays } from "@/lib/home/words";
@@ -61,8 +61,10 @@ function Mine({ workspace, tellMe }: { workspace: string; tellMe: TellMe }) {
   const open = phones.list?.filter(isOpen) ?? [];
   const working = pauses.macs?.filter((m) => m.state === "works") ?? [];
   const on = working.length + open.length;
-  const left = comes({ ...read, macs: pauses.macs }, on > 1 ? null : pauses);
-  const right = goes({ read, phones, workspace, link });
+  // Nothing on either side: this is the invitation, and it has its full colours.
+  const first = pauses.macs?.length === 0 && phones.list?.length === 0;
+  const left = comes({ ...read, macs: pauses.macs }, on > 1 ? null : pauses, first);
+  const right = goes({ read, phones, workspace, link, first });
   const pauseAll = () => {
     if (open.length) phones.pause(open);
     if (working.length) pauses.press(working, true);
@@ -301,11 +303,16 @@ function Computers({ macs }: { macs: HomeMac[] }) {
   );
 }
 
-/** What runs now, what came today, what came in this month: each where the answers have it. */
+/**
+ * What is being earned now, which is in no sum yet, and what this month has added to the balance. That one is part
+ * of "earned" in the middle: where some of it is spent already it would read as a mistake, and is not shown.
+ */
 function Came({ now, read }: { now: bigint; read: Wallet }) {
-  const { today, month } = read.own ? cameIn(read.balance?.books.lines ?? []) : {};
+  const { earned } = sumOf(read);
+  const added = read.own ? addedThisMonth(read.balance?.books.lines ?? []) : undefined;
+  const month = added && earned && added <= earned ? added : undefined;
   const name = new Date().toLocaleDateString("en-GB", { month: "long", timeZone: "UTC" });
-  const all: [bigint | undefined, string][] = [[now, "running now"], [today, "today"], [month, `in ${name}`]];
+  const all: [bigint | undefined, string][] = [[now, "earning now"], [month, `added in ${name}`]];
   const there = all.filter((one): one is [bigint, string] => !!one[0] && one[0] > 0n);
   if (there.length === 0) return null;
   return (
@@ -321,7 +328,7 @@ function Came({ now, read }: { now: bigint; read: Wallet }) {
 }
 
 /** `pauses`: null while two things are on, for then all of them are paused at once, in the middle. */
-function comes(read: Wallet, pauses: Pauses | null): StageSide {
+function comes(read: Wallet, pauses: Pauses | null, first: boolean): StageSide {
   const { macs, loading, own } = read;
   if (loading) return { tone: "sun", children: <Give /> };
   if (!own && macs?.length) {
@@ -355,11 +362,12 @@ function comes(read: Wallet, pauses: Pauses | null): StageSide {
   if (macs.length === 0) {
     return {
       tone: "sun",
+      on: first,
       fresh: true,
       children: (
         <>
           <Give />
-          <News>Share a computer.</News>
+          <News long>Share a computer.</News>
           <Computers macs={macs} />
           <div className="says">
             <p className="what">Work for Windows and Linux is coming.</p>
@@ -383,7 +391,7 @@ function comes(read: Wallet, pauses: Pauses | null): StageSide {
     children: (
       <>
         <Give />
-        <News href={page} long={news.length > 30}>{one ? <Headline mac={one} /> : news}</News>
+        <News href={page} long={(one ? one.name + (says?.is ?? says?.before ?? "") : news).length > 28}>{one ? <Headline mac={one} /> : news}</News>
         {says ? <p className="what">{says.text}</p> : null}
         <Computers macs={macs} />
         <div className="says">
@@ -393,7 +401,7 @@ function comes(read: Wallet, pauses: Pauses | null): StageSide {
           <div className="acts row">
             {!one ? (
               macs.length > SHOWN ? (
-                <ButtonLink look="line" small href={PLACES.macs} about={allMacs(macs) ? "Macs" : "computers"}>
+                <ButtonLink look="line" small className="hide-m" href={PLACES.macs} about={allMacs(macs) ? "Macs" : "computers"}>
                   See all {macs.length}
                 </ButtonLink>
               ) : null
@@ -454,7 +462,7 @@ const Take = () => (
   </p>
 );
 
-function goes({ read, phones, workspace, link }: { read: Wallet; phones: MyPhones; workspace: string; link: (href: string) => string }): StageSide {
+function goes({ read, phones, workspace, link, first }: { read: Wallet; phones: MyPhones; workspace: string; link: (href: string) => string; first: boolean }): StageSide {
   const { list } = phones;
   const all = link(PLACES.phones);
   if (read.loading) return { tone: "night", children: <Take /> };
@@ -478,11 +486,12 @@ function goes({ read, phones, workspace, link }: { read: Wallet; phones: MyPhone
     const has = read.balance !== null && total(read.balance) > 0n;
     return {
       tone: "night",
+      on: first,
       fresh: true,
       children: (
         <>
           <Take />
-          <News>Use what others share.</News>
+          <News long>Use what others share.</News>
           <Shelf label="Phones you can open">
             {(["ios", "android"] as const).map((kind) => (
               <PhoneCard key={kind} name={KIND[kind]} says="in my browser" picture={<Phone kind={kind} size={1.45} state="open" apps={["Shop", "Notes"]} />} />
@@ -499,19 +508,19 @@ function goes({ read, phones, workspace, link }: { read: Wallet; phones: MyPhone
     };
   }
   const open = list.filter(isOpen);
-  const first = list[0]!;
+  const top = list[0]!;
   const shown = list.slice(0, 2);
   const news =
     open.length > 1 ? (
       `${count(open.length)} phones are open.`
     ) : open.length === 1 || list.length === 1 ? (
       <>
-        <Name>{first.name}</Name> {isOpen(first) ? (phoneSays(first) === "Open" ? "is open." : "is starting.") : first.state === "saving" ? "is being saved." : "is paused."}
+        <Name>{top.name}</Name> {isOpen(top) ? (phoneSays(top) === "Open" ? "is open." : "is starting.") : top.state === "saving" ? "is being saved." : "is paused."}
       </>
     ) : (
       "My phones are paused."
     );
-  const cost = open.length === 1 ? first.cost : undefined;
+  const cost = open.length === 1 ? top.cost : undefined;
   const price = cost && !cost.free ? BigInt(cost.first_minutes_left > 0 ? cost.price_per_minute : cost.low_price_per_minute) : 0n;
   return {
     tone: "night",
@@ -519,7 +528,7 @@ function goes({ read, phones, workspace, link }: { read: Wallet; phones: MyPhone
     children: (
       <>
         <Take />
-        <News href={all}>{news}</News>
+        <News href={all} long={top.name.length > 14 && open.length < 2}>{news}</News>
         <Shelf label="My phones">
           {shown.map((p) => (
             <OnePhone key={p.id} phone={p}>
@@ -530,8 +539,8 @@ function goes({ read, phones, workspace, link }: { read: Wallet; phones: MyPhone
         <div className="says">
           <div>{price > 0n && cost ? <Rate nano={-price}>{minutePrice(cost)}.</Rate> : <p className="what">Paused, their minutes cost nothing.</p>}</div>
           <div className="acts row">
-            {open.length === 1 && first.stays ? (
-              <Button look="line" small about={first.name} busy={phones.busy} onClick={() => phones.pause([first])}>
+            {open.length === 1 && top.stays ? (
+              <Button look="line" small about={top.name} busy={phones.busy} onClick={() => phones.pause([top])}>
                 Pause
               </Button>
             ) : list.length > shown.length ? (
