@@ -145,7 +145,7 @@ func (h *handlers) mount(r chi.Router) {
 			h.balance(w, r, id.WorkspaceID)
 		})
 		r.Group(func(r chi.Router) {
-			r.Use(onlyIDs)
+			r.Use(onlyIDs, h.noPhones)
 			r.With(limit).Get("/{id}", h.getBuild)
 			r.With(limit).Delete("/{id}", h.cancelBuild)
 			r.With(limit).Delete("/{id}/lease", h.endLease)
@@ -521,6 +521,22 @@ func onlyIDs(next http.Handler) http.Handler {
 			return
 		}
 		next.ServeHTTP(w, r)
+	})
+}
+
+// noPhones: the opening of a phone of "My phones" is no build for a key. A person may be signed in on that phone, and whoever cancels its
+// machine here ends it without a last save. A key has its own phones at /v1/phones (ADR 0013).
+func (h *handlers) noPhones(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		id, _ := auth.IdentityFrom(r.Context())
+		switch b, err := h.deps.Service.Get(r.Context(), id.WorkspaceID, chi.URLParam(r, "id")); {
+		case err != nil: // nobody knows what it is
+			h.serviceError(w, r, err)
+		case b.OpensPhone():
+			notFound(w)
+		default:
+			next.ServeHTTP(w, r)
+		}
 	})
 }
 

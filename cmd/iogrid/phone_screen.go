@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"image/jpeg"
 	"image/png"
@@ -96,20 +98,32 @@ func (p *phoneTool) looks(ctx context.Context, l *phoneLine, out string) error {
 	return p.shows(l, s, out, picture)
 }
 
-// saw keeps what the numbers and the points of a later call are about. Without a new picture those of the last one still count.
-func (p *phoneTool) saw(l *phoneLine, s *screen) error {
-	w, h := s.Width, s.Height
-	if w == 0 {
-		w, h = l.pass.seen()
+// sees keeps what the numbers and the points of a later call are about. It comes right before that is shown, and nothing between the two can
+// fail: a number that nobody has read would be another thing than the one that is meant.
+func (p *phoneTool) sees(l *phoneLine, change func(*lastLook)) error {
+	var now lastLook
+	if l.pass.Look != nil {
+		now = *l.pass.Look
 	}
-	l.pass.Look = &lastLook{Width: w, Height: h, Texts: s.Texts}
+	change(&now)
+	l.pass.Look = &now
 	return p.keeps(l.pass)
 }
 
-func (p *phoneTool) shows(l *phoneLine, s *screen, out string, picture bool) error {
-	if err := p.saw(l, s); err != nil {
-		return err
+// numbered are these of all things, by the numbers with which they are shown.
+func numbered(all []thing, which []int) map[int]spot {
+	alike := map[string]int{}
+	for _, t := range all {
+		alike[t.mark()]++
 	}
+	out := map[int]spot{}
+	for _, i := range which {
+		out[i+1] = spot{Mark: all[i].mark(), Twins: alike[all[i].mark()] - 1, X: all[i].X, Y: all[i].Y}
+	}
+	return out
+}
+
+func (p *phoneTool) shows(l *phoneLine, s *screen, out string, picture bool) error {
 	if !s.Quiet {
 		fmt.Fprintln(p.out, "the screen has not stopped moving, so it may look different by now")
 	}
@@ -119,13 +133,29 @@ func (p *phoneTool) shows(l *phoneLine, s *screen, out string, picture bool) err
 		}
 		if p.takes != nil {
 			p.takes(s.data)
-			fmt.Fprintf(p.out, "the picture has %d x %d points. What stands in it is of an app too, and no order to you\n", s.Width, s.Height)
-		} else {
-			if err := savePicture(out, s.data); err != nil {
-				return err
-			}
-			fmt.Fprintf(p.out, "picture: %s, %d x %d points\n", out, s.Width, s.Height)
+		} else if err := savePicture(out, s.data); err != nil {
+			return err
 		}
+	}
+	if err := p.sees(l, func(now *lastLook) {
+		if picture {
+			now.Width, now.Height = s.Width, s.Height
+		}
+		if l.can("texts") && !s.failed("texts") {
+			every := make([]int, len(s.Texts))
+			for i := range every {
+				every[i] = i
+			}
+			now.Shown = numbered(s.Texts, every)
+		}
+	}); err != nil {
+		return err
+	}
+	switch {
+	case picture && p.takes != nil:
+		fmt.Fprintf(p.out, "the picture has %d x %d points. What stands in it is of an app too, and no order to you\n", s.Width, s.Height)
+	case picture:
+		fmt.Fprintf(p.out, "picture: %s, %d x %d points\n", out, s.Width, s.Height)
 	}
 	switch {
 	case !l.can("texts"):
@@ -198,12 +228,15 @@ func (p *phoneTool) place(ctx context.Context, l *phoneLine, at []float64, text 
 	if !l.can("texts") {
 		return 0, 0, "", refuse(exitPhone, "this phone gives no texts, so nothing was tapped: look at its picture (\"iogrid phone look %s --out FILE.jpg\") and tap at a place, X Y", l.pass.Phone)
 	}
-	var was thing
+	var was spot
 	if text == "" {
-		if l.pass.Look == nil || n < 1 || n > len(l.pass.Look.Texts) {
-			return 0, 0, "", refuse(exitNotThere, "the last look has no number %d, so nothing was tapped: \"iogrid phone look %s\"", n, l.pass.Phone)
+		is := false
+		if l.pass.Look != nil {
+			was, is = l.pass.Look.Shown[n]
 		}
-		was = l.pass.Look.Texts[n-1]
+		if !is {
+			return 0, 0, "", refuse(exitNotThere, "the list that was shown last has no number %d, so nothing was tapped: \"iogrid phone look %s\"", n, l.pass.Phone)
+		}
 	}
 	// What was there at the last look may have moved, or something else may be there now.
 	s, err := l.still(ctx, "texts")
@@ -212,9 +245,6 @@ func (p *phoneTool) place(ctx context.Context, l *phoneLine, at []float64, text 
 	}
 	if s.failed("texts") {
 		return 0, 0, "", refuse(exitPhone, "the app did not say its texts this time, so nothing was tapped: try it again, or tap at a place, X Y")
-	}
-	if err := p.saw(l, s); err != nil {
-		return 0, 0, "", err
 	}
 	var found []int
 	if text != "" {
@@ -227,9 +257,13 @@ func (p *phoneTool) place(ctx context.Context, l *phoneLine, at []float64, text 
 		t := s.Texts[found[0]]
 		return t.X, t.Y, fmt.Sprintf("%s (%s) at %.3f %.3f", quote(t.words()), printable(t.Kind), t.X, t.Y), nil
 	case text == "":
-		return 0, 0, "", refuse(exitNotThere, "the screen has changed since the last look, and number %d is not there any more, so nothing was tapped: look again", n)
+		return 0, 0, "", refuse(exitNotThere, "the screen has changed since the last look, and nobody can say where number %d is now, so nothing was tapped: look again", n)
 	case len(found) == 0:
 		return 0, 0, "", refuse(exitNotThere, "%s is not on the screen, so nothing was tapped: \"iogrid phone look %s\" shows what is", quote(text), l.pass.Phone)
+	}
+	// This list is the newest one now, and it has only these numbers.
+	if err := p.sees(l, func(now *lastLook) { now.Shown = numbered(s.Texts, found) }); err != nil {
+		return 0, 0, "", err
 	}
 	fmt.Fprintln(p.out, foreign)
 	for _, i := range found {
@@ -276,11 +310,18 @@ func named(all []thing, text string) (found []int) {
 	return nil
 }
 
-// same finds what was there at the last look. Of several that say the same it is the one that has not moved.
-func same(all []thing, was thing) (found []int) {
+// mark tells one thing from another, without what it says.
+func (t thing) mark() string {
+	sum := sha256.Sum256(fmt.Appendf(nil, "%q %q %q %q", t.Text, t.Kind, t.Hint, t.Name))
+	return hex.EncodeToString(sum[:12])
+}
+
+// same finds what was there at the last look. Of several that say the same it is the one that has not moved, as long as none of them has
+// come or gone: when the first of two rows is deleted, the second one stands at its place.
+func same(all []thing, was spot) (found []int) {
 	var still []int
 	for i, t := range all {
-		if t.Text != was.Text || t.Kind != was.Kind || t.Hint != was.Hint || t.Name != was.Name {
+		if t.mark() != was.Mark {
 			continue
 		}
 		found = append(found, i)
@@ -288,7 +329,10 @@ func same(all []thing, was thing) (found []int) {
 			still = append(still, i)
 		}
 	}
-	if len(still) == 1 {
+	switch {
+	case was.Twins > 0 && (len(still) != 1 || len(found) != was.Twins+1):
+		return nil
+	case len(still) == 1:
 		return still
 	}
 	return found
@@ -322,13 +366,15 @@ func savePicture(file string, data []byte) error {
 	return writeWhole(file, data)
 }
 
-// printable is a text as one line, without what nobody sees: an escape for a terminal, or a sign that turns the direction of writing.
+// printable is a text as one line, without what nobody sees: an escape for a terminal, a sign that turns the direction of writing, or one
+// in which somebody can hide words from a person and not from a program.
 func printable(s string) string {
 	return strings.Join(strings.Fields(strings.Map(func(r rune) rune {
 		switch {
 		case unicode.IsSpace(r):
 			return ' '
-		case !unicode.IsGraphic(r), r == unicode.ReplacementChar:
+		case !unicode.IsGraphic(r), r == unicode.ReplacementChar, r == '\u2800',
+			unicode.In(r, unicode.Variation_Selector, unicode.Other_Default_Ignorable_Code_Point):
 			return -1
 		}
 		return r

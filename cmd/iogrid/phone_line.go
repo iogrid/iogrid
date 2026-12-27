@@ -222,6 +222,10 @@ func (p *phoneTool) over(is *pass, reason string) error {
 	if why == "" {
 		why = "the phone is not open any more"
 	}
+	switch reason {
+	case "no_credit", "no_room", "switched_off": // to open it again is not enough
+		return refuse(exitRefused, "%s: \"iogrid phone open %s\" opens it", why, is.Phone)
+	}
 	return notOpen(is.Phone, why)
 }
 

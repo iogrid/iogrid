@@ -318,6 +318,7 @@ export function stopped(reason = "", phone?: Its): Over {
     case "ended_by_visitor":
       return paused(phone, HERE);
     case "paused":
+    case "idle": // a program has opened it, and that wants it so
     case "ended_by_maker":
       return paused(phone, "paused");
     case "no_credit":

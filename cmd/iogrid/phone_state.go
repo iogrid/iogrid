@@ -26,11 +26,20 @@ type pass struct {
 	Look     *lastLook `json:"look,omitempty"`
 }
 
-// lastLook is what --n and the points of a picture are about.
+// lastLook is what --n and the points of a picture are about: what was really shown, and nothing that the tool only asked for itself.
 type lastLook struct {
-	Width  int     `json:"width,omitempty"`
-	Height int     `json:"height,omitempty"`
-	Texts  []thing `json:"texts,omitempty"`
+	Width  int `json:"width,omitempty"`
+	Height int `json:"height,omitempty"`
+	// Shown is the last list, by the numbers that stood in it.
+	Shown map[int]spot `json:"shown,omitempty"`
+}
+
+// spot is as much of a thing as it takes to find it again. What it says is not in it, so no text of a screen stays behind on the disk.
+type spot struct {
+	Mark  string  `json:"mark"`
+	Twins int     `json:"twins,omitempty"` // how many others on that screen had the same mark
+	X     float64 `json:"x"`
+	Y     float64 `json:"y"`
 }
 
 // seen is the size of the last picture.
