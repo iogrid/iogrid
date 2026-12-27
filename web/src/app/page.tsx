@@ -171,8 +171,8 @@ export default async function PublicPage() {
             passwords there that matter elsewhere.
           </Details>
           <Details title="Which Macs can earn today?">
-            Macs with an Apple chip and 16 GB of memory. Free on the disk: 48 GB for Android, 90 to 125 GB for the iPhone. Smaller ones
-            are welcome: they connect today, and their work comes later.
+            Macs with an Apple chip and 16 GB of memory. One with 8 GB runs Android phones, one at a time, and neither iPhones nor app
+            builds. Free on the disk: 48 GB for Android, 90 to 125 GB for the iPhone.
           </Details>
         </div>
       </Section>
