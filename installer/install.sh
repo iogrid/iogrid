@@ -1908,8 +1908,9 @@ WantedBy=multi-user.target
 EOF
 }
 
-# It is root, because only root can lock a program in and hold it to its limits. It asks nobody on
-# the internet but the registries that the images are in, and answers only the account of the program.
+# It is root, because only root can lock a program in and hold it to its limits. On the internet it asks
+# only the registries that the images are in, and ioGrid's server which address this home has. It answers
+# only the account of the program, and reads in its folder which server that is.
 place_unit() {
     cat <<EOF
 [Unit]
@@ -1921,6 +1922,7 @@ StartLimitIntervalSec=0
 
 [Service]
 ExecStart=$PLACE_TOOLS/iogrid-place place-host --account $SERVICE_USER
+Environment="IOGRID_STATE_DIR=$STATE"
 RuntimeDirectory=iogrid-programs
 RuntimeDirectoryMode=0755
 Restart=always
@@ -2677,6 +2679,7 @@ main() {
         exit 0
     fi
     if [ "${1:-}" = place-unit ]; then
+        STATE=/var/lib/iogrid
         place_unit
         exit 0
     fi

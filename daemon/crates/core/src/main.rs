@@ -431,11 +431,18 @@ async fn dispatch(cli: Cli) -> Result<()> {
             disk,
             run,
         }) => {
+            // As in the program that asks it. Without them the usual server says which address this home has.
+            let config = DaemonConfig::read(&state_dir).unwrap_or_else(|_| {
+                tracing::warn!("the settings of iogridd cannot be read, the usual ones count");
+                DaemonConfig::default()
+            });
             let host = iogrid_workload_program::host::Host {
                 tools,
                 disk,
                 run,
                 account,
+                server: config.coordinator_url,
+                public_ip: config.vpn.public_ip.trim().parse().ok(),
             };
             host.work().await.map_err(anyhow::Error::msg)
         }

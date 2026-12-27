@@ -1,18 +1,21 @@
 //! The service of root that has the place on Linux (`iogridd place-host`): it starts our containerd, makes the
-//! network that leads nowhere, and answers the program of ioGrid over a socket. On the internet it asks only
-//! the registries that the images are in.
+//! network that leads nowhere, and answers the program of ioGrid over a socket. On the internet it asks the
+//! registries that the images are in, and before that ioGrid's server which address this home has, for no
+//! registry may lead there.
 //!
 //! The programs of all customers here live and die with this service. So a fault in the work for one of them
 //! ends that work and nothing else, and for that the program has to be built with `panic = "unwind"`.
 
 use std::fs;
 use std::io;
+use std::net::Ipv4Addr;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
 use std::time::Duration;
 
+use iogrid_routing::EgressGuard;
 use tokio::net::UnixStream;
 use tokio::process::{Child, Command};
 use tokio::signal::unix::{signal, SignalKind};
@@ -62,6 +65,10 @@ pub struct Host {
     pub run: PathBuf,
     /// The account of the program of ioGrid, the only one beside root that may ask.
     pub account: String,
+    /// ioGrid's server, which sees this home from outside.
+    pub server: String,
+    /// One more address of this home that the owner has named.
+    pub public_ip: Option<Ipv4Addr>,
 }
 
 impl Host {
@@ -95,7 +102,10 @@ impl Host {
             }
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
-        let place = Arc::new(Gvisor::new(settings)?);
+        // What is fetched for a customer needs no yes to the use of the line: that is about their traffic.
+        let home = EgressGuard::new(&self.server, self.public_ip);
+        home.share(true);
+        let place = Arc::new(Gvisor::new(settings, Arc::new(home))?);
         for card in place.cards().await.unwrap_or_default() {
             tracing::info!(
                 name = card.name,
@@ -215,6 +225,8 @@ mod tests {
             disk: DISK.into(),
             run: RUN.into(),
             account: "nobody".into(),
+            server: String::new(),
+            public_ip: None,
         };
         assert!(host.work().await.unwrap_err().contains("root"));
     }
