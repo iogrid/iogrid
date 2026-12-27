@@ -115,6 +115,17 @@ describe("a person with his balance", () => {
     expect(screen.queryByText("Of somebody else")).toBeNull();
   });
 
+  it("says each amount to the last digit", async () => {
+    history = {
+      available: "-1500000001", reserved: "0", frozen: false,
+      lines: [{ id: 2, at: now, kind: "takeback", amount: "-1500000002" }, { id: 1, at: now, kind: "grant", amount: "1" }],
+    };
+    await open();
+    expect(screen.getByTestId("balance")).toHaveTextContent("−1.5 GRID");
+    expect(screen.getByText(/^Exactly -1.500000001 GRID\. Nothing is held\./)).toBeInTheDocument();
+    expect(screen.getAllByTestId("line").map((l) => l.lastChild!.textContent)).toEqual(["−1.500000002 GRID", "+0.000000001 GRID"]);
+  });
+
   it("knows the address only when somebody has just looked for it", async () => {
     remember("person@example.com", { user: USER, workspace: BALANCE, invited: true, since: now });
     await open({ user: USER, balance: BALANCE });

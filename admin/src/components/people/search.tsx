@@ -220,8 +220,12 @@ function Things({ text, ...lists }: FoundProps) {
   // One letter is in every number.
   if (text.length < 2) return <p className="soft">Type two letters or more.</p>;
   const hits = hitsOf(text, lists);
+  const title = hits.length ? `${numberWord(hits.length)} found` : loading ? "It is being looked for" : "Nothing with this name or number";
   return (
-    <Section title={hits.length ? `${numberWord(hits.length)} found` : loading ? "It is being looked for" : "Nothing with this name or number"}>
+    <Section title={title}>
+      <p className="vh" role="status">
+        {title}
+      </p>
       {missing ? <Trouble>Not everything could be looked through: {missing}</Trouble> : null}
       {said ? <Done>{said}</Done> : null}
       <ul className="list">

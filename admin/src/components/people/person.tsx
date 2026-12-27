@@ -4,7 +4,7 @@ import * as React from "react";
 import Link from "next/link";
 import type { Route } from "next";
 
-import { Big, Button, ButtonLink, Facts, Head, Section, Trouble } from "@/design";
+import { atMost, Big, Button, ButtonLink, Facts, Head, Section, Trouble } from "@/design";
 import { formatGrid } from "@/lib/grid";
 import { read, useLook, useNow } from "@/lib/look";
 import { ago, when } from "@/lib/words";
@@ -90,6 +90,8 @@ function Balance({ balance, user }: { balance: string; user?: string }) {
                 <Big nano={BigInt(h.available)} /> <span className="unit">GRID</span>
               </p>
               <p className="soft">
+                {/* The large number is cut after two decimals. */}
+                {formatGrid(h.available) === `${atMost(BigInt(h.available)).replace("−", "-")} GRID` ? "" : `Exactly ${formatGrid(h.available)}. `}
                 {h.reserved === "0" ? "Nothing is held." : `${formatGrid(h.reserved)} more are held for what runs now.`} Looked at {ago(history.at ?? undefined, now)}.
               </p>
               {h.frozen ? (

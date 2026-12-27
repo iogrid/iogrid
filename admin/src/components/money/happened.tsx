@@ -1,4 +1,4 @@
-import { signed } from "@/design";
+import { formatGrid } from "@/lib/grid";
 import { count, when } from "@/lib/words";
 
 /** A line of the ledger, as the members of a balance read it. */
@@ -31,6 +31,9 @@ export interface History {
   frozen: boolean;
   lines: BalanceLine[];
 }
+
+/** With its sign and to the last digit: one of us compares it with the ledger. */
+export const exact = (amount: string) => (amount.startsWith("-") ? `−${formatGrid(amount.slice(1))}` : `+${formatGrid(amount)}`);
 
 /** So many lines of a kind there are at most. */
 const FULL = 50;
@@ -80,7 +83,7 @@ export function Happened({ lines }: { lines: BalanceLine[] }) {
                 <b>{title}</b>
                 <span>{[more, `${when(l.at)}.`].filter(Boolean).join(" ")}</span>
               </div>
-              <b>{signed(BigInt(l.amount))}</b>
+              <b className="nb">{exact(l.amount)}</b>
             </li>
           );
         })}
