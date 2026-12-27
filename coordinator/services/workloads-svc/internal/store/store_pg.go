@@ -479,16 +479,19 @@ func (p *pgStore) SaveMac(ctx context.Context, m *Mac) error {
 		ON CONFLICT (provider_id) DO UPDATE
 		SET protocol = EXCLUDED.protocol, native = EXCLUDED.native, max_builds = EXCLUDED.max_builds,
 		    cannot_build = EXCLUDED.cannot_build, cannot_fetch = EXCLUDED.cannot_fetch, images = EXCLUDED.images,
-		    cannot_start = EXCLUDED.cannot_start, last_poll_at = EXCLUDED.last_poll_at, trusted = EXCLUDED.trusted, owner_user_id = EXCLUDED.owner_user_id,
+		    cannot_start = EXCLUDED.cannot_start, last_poll_at = EXCLUDED.last_poll_at,
+		    trusted = CASE WHEN $24 THEN build_macs.trusted ELSE EXCLUDED.trusted END,
+		    owner_user_id = CASE WHEN $24 THEN build_macs.owner_user_id ELSE EXCLUDED.owner_user_id END,
 		    platforms = EXCLUDED.platforms, memory_mib = EXCLUDED.memory_mib, off_done = GREATEST(build_macs.off_done, EXCLUDED.off_done), renews = EXCLUDED.renews,
 		    processor = EXCLUDED.processor, program_cpus = EXCLUDED.program_cpus, program_memory_mib = EXCLUDED.program_memory_mib,
 		    program_card_memory_mib = EXCLUDED.program_card_memory_mib, program_disk_mib = EXCLUDED.program_disk_mib,
-		    program_internet = EXCLUDED.program_internet, country = EXCLUDED.country, address = EXCLUDED.address
+		    program_internet = EXCLUDED.program_internet, address = EXCLUDED.address,
+		    country = CASE WHEN $24 THEN build_macs.country ELSE EXCLUDED.country END
 		RETURNING macos, off_order, off_platforms, off_done`,
 		m.ProviderID, m.Protocol, m.Native, m.MaxBuilds, m.CannotBuild, m.CannotFetch, m.Images, m.CannotStart, m.LastPollAt,
 		m.Trusted, m.OwnerUserID, m.Platforms, mib, m.OffDone, m.Renews,
 		m.Program.Processor, m.Program.CPUs, m.Program.MemoryMiB, m.Program.CardMemoryMiB, m.Program.DiskMiB, m.Program.Internet,
-		m.Country, m.Address).Scan(&m.MacOS, &m.OffOrder, &m.OffPlatforms, &m.OffDone)
+		m.Country, m.Address, m.TrustUnknown).Scan(&m.MacOS, &m.OffOrder, &m.OffPlatforms, &m.OffDone)
 	if err != nil {
 		return fmt.Errorf("save Mac: %w", err)
 	}

@@ -101,6 +101,7 @@ var parts = [][]struct {
 	},
 	{
 		{"Programs", programs},
+		{"ProgramThatNobodyCanRun", programNobodyCanRun},
 		{"ProgramAllTheWay", wholeWay},
 		{"AIAllTheWay", wholeWayAI},
 	},
