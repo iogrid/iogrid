@@ -8,7 +8,6 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
 	"github.com/iogrid/iogrid/demo-device/internal/android"
@@ -17,7 +16,7 @@ import (
 // WHOLE=1 SHORT=sizes, on an Android: a phone from before the sizes and the look, where its owner has moved an icon, and then the same phone in each
 // size with the look. The page hears the new form, the owner's apps are on the first page of the home screen, a finger finds them there, what the
 // apps have saved is there, and so is the icon at its new place. The look is whole in each size, with the four icons of its lowest row. At last a
-// new phone of the size that a customer gets without a word, and a new large one. There are pictures of all of it.
+// new phone of the size that a customer gets without a word, a new large one, and a new tablet that becomes a phone. There are pictures of all of it.
 
 func (g *green) sizes(its *owned) error {
 	t, look := g.t, filepath.Join(g.t.apps, "demo", "look")
@@ -27,7 +26,7 @@ func (g *green) sizes(its *owned) error {
 	row := map[string]string{"org.chromium.webview_shell": "-101|0|0|0", "com.android.gallery3d": "-101|1|1|0", "com.android.documentsui": "-101|2|2|0", "com.android.settings": "-101|3|3|0"}
 	ofTablet := map[string]string{"org.chromium.webview_shell": "-101|1|1|0", "com.android.gallery3d": "-101|2|2|0", "com.android.documentsui": "-101|3|3|0", "com.android.settings": "-101|4|4|0"}
 
-	listed, had := map[string]bool{}, false
+	listed := map[string]bool{}
 	// one opens the phone in a size, and says what is there.
 	one := func(name, size, at string, more ...string) error {
 		fmt.Printf("--- %s, as %q\n", name, size)
@@ -45,15 +44,12 @@ func (g *green) sizes(its *owned) error {
 		err = json.Unmarshal(v.hello, &hello)
 		v.mu.Unlock()
 		t.verdict(err == nil && hello.Width == g.form.Width && hello.Height == g.form.Height && hello.Scale == float64(g.form.DPI)/160, "the page hears of the form: %+v", hello)
-		division, _ := root("docker", "exec", "iogrid-phone", "/system/bin/sed", "-n", "/idp_grid_name/p", "/data/data/com.android.launcher3/shared_prefs/com.android.launcher3.prefs.xml")
-		t.say("the launcher divides its pages: %s", division)
-		lesson, _ := root("docker", "exec", "iogrid-phone", "/system/bin/sed", "-n", "/taskbar_edu/p", "/data/data/com.android.launcher3/shared_prefs/com.android.launcher3.prefs.xml")
-		t.verdict(strings.Contains(lesson, `value="2"`) == (size == "tablet" || had), "the launcher has no lesson for a tablet left: %q", strings.TrimSpace(lesson))
-		had = had || size == "tablet"
-		want := maps.Clone(row)
+		want, grid := maps.Clone(row), "4_by_4"
 		if size == "tablet" {
-			want = maps.Clone(ofTablet)
+			want, grid = maps.Clone(ofTablet), "6_by_5"
 		}
+		divided := g.divided()
+		t.verdict(divided == grid, "the launcher divides its pages: %s", divided)
 		want[keeper], want[second] = at, "-100|0|1|1"
 		has := g.icons()
 		t.verdict(maps.Equal(has, want), "each icon is in its place: %v", has)
@@ -107,12 +103,11 @@ func (g *green) sizes(its *owned) error {
 			return err
 		}
 	}
-	for _, size := range []string{"normal", "large"} {
+	for _, size := range []string{"normal", "large", "tablet"} {
 		t.fresh()
-		had = false
 		if err := one("a new phone", size, first, isEmpty...); err != nil {
 			return err
 		}
 	}
-	return nil
+	return one("the new tablet", "normal", first)
 }

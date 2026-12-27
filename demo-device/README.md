@@ -202,7 +202,6 @@ What keeps an app from the machine (adb, its services, the sockets) is the same 
   it on the phone, is `removed`. A phone that ends before each app has had its turn reports none: what is not there yet nobody has removed.
 - **An Android phone has a size** (`DEMO_SIZE`, `internal/android/size.go`), and may come back in another one. A phone has 4 by 4 icons on its home screen in each size. As a tablet
   it has 6 by 5, and the launcher keeps a list of its own for that, which has none of his apps at first (measured on 27 December 2026 with `SHORT=sizes`, `try/stay/sizes.go`). So the division goes with the data beside the names of the apps that have got their icon, and in another one they get it again (`icons.go`).
-  The launcher of a tablet would also lay a lesson over the first app that opens; it is told that this has been.
 - **A phone that was locked** in its last opening has programs of Android switched off in its data. Our own app in it is the sign for that: then all that we have switched off is
   switched on again, and our app goes last, so a phone that is cut off in the middle does the same at its next opening. What its owner switches off himself stays so.
 - **How an Android looks** is `android/look`: round icons of one kind, a wallpaper that `Wallpaper.java` draws, the time and the date where a bar for searching was, full

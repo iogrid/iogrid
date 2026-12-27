@@ -22,8 +22,9 @@ const (
 	below    = -101 // the row that stays below them
 )
 
-// Grid is how the launcher divides its pages, in its own word. Each has its own list of icons. MEASURED on 27 December 2026: a phone that began
-// small or normal has 4 by 4 in each size, and a tablet 6 by 5. The launcher decides that itself and has 5 by 5 in its table, too, so we ask it.
+// Grid is how the launcher divides its pages, in its own word. Each has its own list of icons. MEASURED on 27 December 2026: a new phone has 4 by 4
+// in each size and keeps that in another one, and a tablet has 6 by 5. One that was a tablet got 4 by 4 when it was small and 5 by 5 when it was
+// normal, so again tells the launcher (below). It decides all the same, so we ask it.
 type Grid string
 
 const (
@@ -50,10 +51,17 @@ const (
 	itsWords   = ofLauncher + "/shared_prefs/" + launcher + ".prefs.xml"
 )
 
-// taught is for a tablet. A finger from below brings the launcher's lowest row over an app there, and the launcher lays a lesson on that over the
-// first app that opens (SEEN in the trial of 27 December 2026). Nothing of the phone shall lie over an app, so it is told that both steps have been.
-const taught = `said=$(sed '/launcher.taskbar_edu_tooltip_step/d; s|</map>|<int name="launcher.taskbar_edu_tooltip_step" value="2" /></map>|' ` + itsWords +
-	`) && [ -n "$said" ] && printf '%s\n' "$said" > ` + itsWords
+// again gives the launcher of a phone that was a tablet the word that it had before. The one of a tablet is not for a phone, and then it takes what
+// fits the glass best: a list that is new, with Android's own icons, where nothing is as its owner has put it. It reads the word when it begins, so
+// this comes before that. Without it the phone opens all the same.
+func (p *Phone) again(ctx context.Context) {
+	if p.Grid != tabletGrid || p.tablet() {
+		return
+	}
+	if _, err := p.Root(ctx, 20*time.Second, `said=$(sed 's|"idp_grid_name">[^<]*<|"idp_grid_name">`+string(usualGrid)+`<|' `+itsWords+`) && [ -n "$said" ] && printf '%s\n' "$said" > `+itsWords); err != nil {
+		p.Log("the home screen may not be as it was before the phone was a tablet: %v", err)
+	}
+}
 
 // LauncherTakes is how long the launcher may need after Android's start until it says how it divides its pages. Shorter in tests.
 var LauncherTakes = 10 * time.Second
@@ -207,15 +215,9 @@ func (p *Phone) Icons(ctx context.Context, apps []string) error {
 		done = append(done, app)
 		script += adds(starts[0], desktop, at)
 	}
-	var orders []string
-	if now == tabletGrid && now != p.Grid {
-		orders = append(orders, taught)
-	}
 	if script != "" {
-		orders = append(orders, "sqlite3 -cmd '.timeout 5000' "+is.list+" '"+strings.ReplaceAll("begin immediate;"+script+"commit;", "'", `'\''`)+"'")
-	}
-	if len(orders) > 0 { // the launcher sees it when it begins anew
-		if _, err := p.Root(ctx, time.Minute, asInit+strings.Join(append(orders, "am force-stop "+launcher), " && ")); err != nil {
+		_, err = p.Root(ctx, time.Minute, asInit+"sqlite3 -cmd '.timeout 5000' "+is.list+" '"+strings.ReplaceAll("begin immediate;"+script+"commit;", "'", `'\''`)+"' && am force-stop "+launcher)
+		if err != nil {
 			return errors.Join(errors.New("the icons are not on the home screen"), err)
 		}
 	}

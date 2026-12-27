@@ -66,18 +66,9 @@ func TestSizes(t *testing.T) {
 			if first != row {
 				t.Errorf("%d icons in the first row, want %d:\n%s", first, row, icons)
 			}
-			if is := o.phone.Asks("lesson"); (is != "") != (f.Size == "tablet") {
-				t.Errorf("the launcher's lesson on the lowest row of a tablet: %q", is)
-			}
 			o.ends(`{"last_save":1}`)
 		})
 	}
-	ofSize = "tablet"
-	bare := home(t, newPhones(t), apps())
-	if bare.phone.Asks("lesson") == "" || !has(bare.phone, "force-stop com.android.launcher3") {
-		t.Error("without any app the lesson lies over the first page that is opened")
-	}
-	bare.ends(`{"last_save":1}`)
 }
 
 // The launcher decides on the division, so one that takes the third of its table has the icons there.
@@ -116,7 +107,8 @@ func TestAnotherSize(t *testing.T) {
 	as("large", "icon list", moved, false).ends(`{"last_save":1}`)
 	as("tablet", "icon list of 6_by_5", shop+film, true).ends(`{"last_save":1}`)
 	as("tablet", "icon list of 6_by_5", shop+film, false).ends(`{"last_save":1}`)
-	as("small", "icon list", moved+shop, true).ends(`{"last_save":1}`)
+	as("normal", "icon list", moved+shop, true).ends(`{"last_save":1}`)
+	as("small", "icon list", moved+shop, false).ends(`{"last_save":1}`)
 }
 
 // A phone that is older than its look is a tablet for a while. The row below the pages is right on both, and what its owner has put there stays.

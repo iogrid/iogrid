@@ -11,8 +11,6 @@ import (
 	"slices"
 	"strings"
 	"time"
-
-	"github.com/iogrid/iogrid/demo-device/internal/android"
 )
 
 // WHOLE=1 SHORT=look, on an Android: how the phone of its owner looks, in pictures, and that everything can still be used. First a phone without
@@ -40,12 +38,9 @@ var opensWhat = regexp.MustCompile(`^(\S+?)\|#Intent;.*component=([^/;]+)/`)
 
 // icons is where each program has its icon: container, page, column and row.
 func (g *green) icons() map[string]string {
-	list := "launcher_4_by_4.db "
-	if g.form == android.Sized("tablet") {
-		list = "launcher_6_by_5.db "
-	}
+	list := map[string]string{"4_by_4": "launcher_4_by_4.db ", "5_by_5": "launcher.db ", "6_by_5": "launcher_6_by_5.db "}[g.divided()]
 	said, err := inRoot(lists + list + places)
-	if err != nil {
+	if err != nil || list == "" {
 		g.t.verdict(false, "the list of the icons: %v", err)
 	}
 	all := map[string]string{}
@@ -55,6 +50,12 @@ func (g *green) icons() map[string]string {
 		}
 	}
 	return all
+}
+
+// divided is what the launcher says of its pages. What is on the glass stands in the list of that division, and in no other.
+func (g *green) divided() string {
+	said, _ := inRoot(`sed -n 's/.*name="idp_grid_name">\([^<]*\)<.*/\1/p' /data/data/com.android.launcher3/shared_prefs/com.android.launcher3.prefs.xml`)
+	return strings.TrimSpace(said)
 }
 
 func (g *green) looked(o *owned) error {

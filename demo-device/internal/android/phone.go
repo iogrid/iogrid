@@ -105,6 +105,7 @@ func (p *Phone) Start(ctx context.Context) (err error) {
 		if err := p.run(ctx); err != nil {
 			return err
 		}
+		p.again(ctx)
 	}
 	// It is closed before Android has started, so no app of an earlier start was ever quicker.
 	if err := p.close(ctx); err != nil {

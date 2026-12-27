@@ -225,11 +225,6 @@ func shell(script string, root bool) error {
 	if strings.HasPrefix(script, "am start -a android.settings.") {
 		return say("front", "com.android.settings/.Page")
 	}
-	if root && strings.Contains(script, "launcher.taskbar_edu_tooltip_step") {
-		if err := say("lesson", "was"); err != nil || !strings.Contains(script, "sqlite3 ") {
-			return err
-		}
-	}
 	if root && strings.Contains(script, "sqlite3 ") {
 		// As on a real Android 14: docker exec does not have what the first process gives to all that it starts.
 		if !strings.Contains(script, "export \"$name=$value\"; done < /init.environ.rc\n") {
@@ -237,6 +232,9 @@ func shell(script string, root bool) error {
 			os.Exit(134)
 		}
 		return itsIcons(script)
+	}
+	if root && strings.Contains(script, `"idp_grid_name">4_by_4<`) {
+		return say("grid", "4_by_4")
 	}
 	if root && strings.Contains(script, "idp_grid_name") {
 		fmt.Println(divided())
@@ -472,7 +470,8 @@ func itsTexts(written string) string {
 	return fmt.Sprintf(`{"w":720,"h":1280,"cursor":%t,"windows":[%s{"at":[[0,0,720,1280]],"all":[%s]}]}`, cursor, keys, strings.Join(all, ","))
 }
 
-// divided is how the launcher divides its pages: a phone as it began, which a test can say in "grid", and a tablet in its own way.
+// divided is how the launcher divides its pages: a phone as it began, which a test can say in "grid", and a tablet in its own way. The word of a
+// tablet is not for a phone, and then it takes what fits the glass best, as the real one did on a Mac.
 func divided() string {
 	width, height, density := form()
 	switch was := asks("grid"); {
@@ -480,6 +479,8 @@ func divided() string {
 		return "6_by_5"
 	case was != "" && was != "6_by_5":
 		return was
+	case was != "" && min(width, height)*160/density > 400:
+		return "5_by_5"
 	}
 	return "4_by_4"
 }
