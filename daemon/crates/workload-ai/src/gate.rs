@@ -347,7 +347,10 @@ mod tests {
         for calls in calls {
             calls.await.unwrap();
         }
-        assert_eq!(mac.log().iter().filter(|(_, what)| what == "a").count(), 300);
+        assert_eq!(
+            mac.log().iter().filter(|(_, what)| what == "a").count(),
+            300
+        );
     }
 
     /// Whoever is silent for a while makes way at once, and does not keep it for the rest of the share.
