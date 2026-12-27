@@ -3,15 +3,22 @@
 package phones
 
 import (
+	"errors"
 	"testing"
 
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/line"
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/programs"
 	"github.com/iogrid/iogrid/coordinator/shared/erasetest"
 )
 
-// What every column that can hold words is for, and what becomes of it when a person leaves. This
-// package has the tables of all others.
+// What every column that can hold words is for, and what becomes of it when a person leaves: of all tables
+// that build-gateway and program-gateway have in their database.
 func TestEveryColumnWithWordsIsThoughtAbout(t *testing.T) {
-	erasetest.Words(t, newEnv(t).pool, map[string]string{
+	pool := newEnv(t).pool
+	if err := errors.Join(programs.NewTables(pool).EnsureAll(t.Context()), line.NewStore(pool).EnsureSchema(t.Context())); err != nil {
+		t.Fatal(err)
+	}
+	erasetest.Words(t, pool, map[string]string{
 		"goes: a round deletes the row of a closed workspace, or the row that it hangs on": `
 			build_gateway_app_certificates.app build_gateway_app_certificates.sha256 build_gateway_app_certificates.workspace_id build_gateway_demo_gaps.demo_id
 			build_gateway_demo_link_apps.app build_gateway_demo_link_apps.app_id build_gateway_demo_link_apps.artifact build_gateway_demo_link_apps.build_id
@@ -39,6 +46,17 @@ func TestEveryColumnWithWordsIsThoughtAbout(t *testing.T) {
 			build_gateway_phone_openings.why build_gateway_phones.app build_gateway_phones.build_id build_gateway_phones.data_key build_gateway_phones.demo_id
 			build_gateway_phones.id build_gateway_phones.link_id build_gateway_phones.name build_gateway_phones.platform build_gateway_phones.size build_gateway_phones.workspace_id
 			build_gateway_secrets.build_id build_gateway_secrets.sealed
+		`,
+		"goes: programs.EndWorkspace deletes the program with its runs and logs, once each run is over and its hold is closed": `
+			program_logs.run_id program_logs.text program_runs.hold program_runs.id program_runs.owner_id program_runs.program_id program_runs.provider_id
+			program_runs.reason program_runs.refused program_runs.state program_runs.workload_id programs.id programs.order_key
+			programs.order_print programs.reason programs.sealed programs.spec programs.state programs.stop_why programs.workspace_id
+		`,
+		"goes with its workspace, or 30 days after it has ended. In the workspace of somebody else it is until then the id of a person who is gone, and leads to nobody": `
+			programs.key_name programs.user_id
+		`,
+		"stays: the number of a computer, and the hash of a key that opens nothing for one that was given back": `
+			program_lines.key_hash program_lines.provider_id
 		`,
 		"goes with its workspace, or 90 days after it has ended. In the workspace of somebody else it is until then the id of a person who is gone, and leads to nobody": `
 			build_gateway_demo_links.made_by build_gateway_demos.person

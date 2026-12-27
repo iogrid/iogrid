@@ -483,10 +483,7 @@ func (s *Postgres) ReadyFiles(ctx context.Context, buildID string) ([]*install.F
 // link is there to be seen.
 func (s *Postgres) AddLink(ctx context.Context, l install.Link, fileID string, mark install.Secret, most int) error {
 	return failed("add a link", pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock_shared(hashtextextended('build-open:' || $1::text, 0))`, l.MakerID); err != nil {
-			return err
-		}
-		if err := mayBegin(ctx, tx, l.MakerID); err != nil {
+		if err := KeepOpen(ctx, tx, l.MakerID); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, `

@@ -229,6 +229,9 @@ var _ builds.Store = (*Postgres)(nil)
 // EnsureSchema creates what is missing. It is idempotent and safe to call on every
 // boot, also while pods of the release before are still running.
 func (s *Postgres) EnsureSchema(ctx context.Context) error {
+	if err := EnsureClosed(ctx, s.pool); err != nil {
+		return err
+	}
 	// One pod after the other: IF NOT EXISTS does not help two that create the same table
 	// at the same moment. One text is one transaction, and the lock ends with it.
 	const ddl = `
@@ -285,15 +288,24 @@ CREATE TABLE IF NOT EXISTS build_gateway_orders (
     ordered_at    TIMESTAMPTZ NOT NULL,
     PRIMARY KEY (workspace_id, key)
 );
+` + installSchema
+	if _, err := s.pool.Exec(ctx, ddl); err != nil {
+		return fmt.Errorf("build-gateway: ensure schema: %w", err)
+	}
+	return nil
+}
 
+// EnsureClosed creates the table of the closed workspaces alone. program-gateway asks it as well (Closed),
+// and may be there first.
+func EnsureClosed(ctx context.Context, pool *pgxpool.Pool) error {
+	if _, err := pool.Exec(ctx, `
+SELECT pg_advisory_xact_lock(hashtextextended('build-schema', 0));
 -- The workspaces whose owners have deleted their accounts. A row stays: an id is not used twice.
 CREATE TABLE IF NOT EXISTS build_gateway_closed_workspaces (
     workspace_id  TEXT PRIMARY KEY,
     closed_at     TIMESTAMPTZ NOT NULL
-);
-` + installSchema
-	if _, err := s.pool.Exec(ctx, ddl); err != nil {
-		return fmt.Errorf("build-gateway: ensure schema: %w", err)
+);`); err != nil {
+		return fmt.Errorf("build-gateway: ensure the table of the closed workspaces: %w", err)
 	}
 	return nil
 }
@@ -670,7 +682,7 @@ SELECT record - 'env_vars', job - 'statement' - 'measured', credit FROM build_ga
  ORDER BY submitted_at ASC LIMIT $2`, before, limit, s.now())
 }
 
-// Close implements Store. What begins in the workspace holds the same lock (Create, AddLink):
+// Close implements Store. What begins in the workspace holds the same lock (Create, KeepOpen):
 // it is there when Close returns, for its caller to end, or it finds the mark.
 func (s *Postgres) Close(ctx context.Context, workspaceID string) error {
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
@@ -692,11 +704,27 @@ INSERT INTO build_gateway_closed_workspaces (workspace_id, closed_at) VALUES ($1
 
 // Closed implements Store.
 func (s *Postgres) Closed(ctx context.Context, workspaceID string) (bool, error) {
-	err := mayBegin(ctx, s.pool, workspaceID)
-	if errors.Is(err, builds.ErrWorkspaceClosed) {
-		return true, nil
+	return Closed(s.pool)(ctx, workspaceID)
+}
+
+// Closed says whether the owner of a workspace has deleted the account, for auth.WhileOpen.
+func Closed(pool *pgxpool.Pool) func(ctx context.Context, workspaceID string) (bool, error) {
+	return func(ctx context.Context, workspaceID string) (bool, error) {
+		err := mayBegin(ctx, pool, workspaceID)
+		if errors.Is(err, builds.ErrWorkspaceClosed) {
+			return true, nil
+		}
+		return false, err
 	}
-	return false, err
+}
+
+// KeepOpen is for something that begins in a workspace with tx: Close waits until tx has ended, for its
+// caller to end it. For a workspace that is closed it returns builds.ErrWorkspaceClosed.
+func KeepOpen(ctx context.Context, tx pgx.Tx, workspaceID string) error {
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock_shared(hashtextextended('build-open:' || $1::text, 0))`, workspaceID); err != nil {
+		return err
+	}
+	return mayBegin(ctx, tx, workspaceID)
 }
 
 // mayBegin returns builds.ErrWorkspaceClosed for a closed workspace.

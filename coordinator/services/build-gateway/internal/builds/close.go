@@ -24,8 +24,8 @@ func (s *Service) Closed(ctx context.Context, workspaceID string) (bool, error) 
 	return s.store.Closed(ctx, workspaceID)
 }
 
-// EndsWith adds something that ends with a workspace beside its builds: its phones, the links that
-// show its apps. It has to be called before the first request. end may be called again after an
+// EndsWith adds something that ends with a workspace beside its builds: its phones, its programs, the
+// links that show its apps. It has to be called before the first request. end may be called again after an
 // error, and for a workspace that has nothing.
 func (s *Service) EndsWith(end func(ctx context.Context, workspaceID string) error) {
 	s.ends = append(s.ends, end)
@@ -37,8 +37,8 @@ func (s *Service) EndsWithPerson(end func(ctx context.Context, person string) er
 }
 
 // EndPerson ends what a person has begun, in whatever workspace, because the account is deleted: the
-// links that they have made, the phones that they have open, the builds that they have ordered and
-// that are not over yet. The workspace of somebody else would pay for it, and nobody is left who
+// links that they have made, the phones that they have open, the builds and programs that they have
+// ordered and that are not over yet. The workspace of somebody else would pay for it, and nobody is left who
 // ends it. What is over stays as it is, and so does everything of the others. It can be repeated.
 func (s *Service) EndPerson(ctx context.Context, person string) error {
 	for _, end := range s.personEnds {
