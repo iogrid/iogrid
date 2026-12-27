@@ -293,14 +293,18 @@ fn a_room_opens_only_with_a_pass_that_is_not_over() {
         b"more"
     );
 
+    // The first who looks after the end is the one who brings a new pass. It was asked for before the end.
     *hand.lock() = Duration::from_secs(900);
+    let third = sign(&OURS, BEGINS + 899, "sealed", RUN);
+    room.take(&third, &keys(), Duration::from_secs(899))
+        .unwrap_err();
+    assert!(room.is_closed());
     assert!(
         matches!(open(&closed), Err(Error::Closed)),
         "the pass is over"
     );
-    assert!(room.is_closed());
-    let third = sign(&OURS, BEGINS + 900, "sealed", RUN);
-    let _ = room.take(&third, &keys(), Duration::from_secs(900));
+    room.take(&third, &keys(), Duration::from_secs(900))
+        .unwrap_err();
     assert!(
         matches!(open(&closed), Err(Error::Closed)),
         "it does not come back"

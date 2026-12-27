@@ -22,6 +22,8 @@ pub struct Proof {
 }
 
 /// Something that can prove what this computer is. `bound` has to be in what it signs.
+/// Shows what the computer is. The system may take long for it, so this must give the thread back while it waits
+/// (`spawn_blocking` for a call that does not): the end of the lease is looked at on the same one.
 #[async_trait]
 pub trait Proves: Send + Sync {
     async fn prove(&self, bound: &[u8; 32]) -> Result<Proof, String>;
@@ -39,30 +41,48 @@ pub enum Over {
 }
 
 /// Returns when the room is closed. Whoever ends the work closes the room; dropping this does not.
+///
+/// The end of the lease waits for no answer: not for ours, and not for the system's, when that has to prove something.
 pub async fn keep(room: &Room, office: &dyn Office, proves: Option<&dyn Proves>) -> Over {
+    tokio::select! {
+        biased;
+        over = ended(room) => over,
+        code = renew(room, office, proves) => {
+            room.close();
+            Over::Refused(code)
+        }
+    }
+}
+
+/// Returns when the room is closed or its pass is over; then its key is wiped.
+async fn ended(room: &Room) -> Over {
+    loop {
+        if room.is_closed() {
+            return Over::Closed;
+        }
+        let left = room.left();
+        if left == Duration::ZERO {
+            return Over::NotRenewed;
+        }
+        sleep(left.min(LOOK)).await;
+    }
+}
+
+/// Asks for one pass after the other, and returns the code of a final refusal.
+async fn renew(room: &Room, office: &dyn Office, proves: Option<&dyn Proves>) -> String {
     let mut keys = Keys::default();
     loop {
         let asked = room.now();
         let next = match ask(room, office, proves, &mut keys, asked).await {
             Ok(good) => asked + good / 2,
-            Err(No::Never(code)) => {
-                room.close();
-                return Over::Refused(code);
-            }
+            Err(No::Never(code)) => return code,
             Err(No::Later(why)) => {
                 tracing::warn!(run = %room.run(), %why, "no pass for the room yet");
                 room.now() + AGAIN + AGAIN.mul_f64(rand::thread_rng().gen_range(0.0..0.5))
             }
         };
         loop {
-            if room.is_closed() {
-                return Over::Closed;
-            }
-            let left = room.left();
-            if left == Duration::ZERO {
-                return Over::NotRenewed;
-            }
-            let wait = next.saturating_sub(room.now()).min(left);
+            let wait = next.saturating_sub(room.now());
             if wait == Duration::ZERO {
                 break;
             }
@@ -234,6 +254,70 @@ mod tests {
                 "{wrong:?}: it closed after {end} s"
             );
         }
+    }
+
+    /// Gives one pass at once. What is asked from `from` on is answered only `slow` later.
+    struct Slow {
+        began: Instant,
+        from: Duration,
+        slow: Duration,
+    }
+
+    #[async_trait]
+    impl Office for Slow {
+        async fn keys(&self) -> Result<Keys, No> {
+            Ok(vectors::keys())
+        }
+        async fn challenge(&self, _: &str) -> Result<[u8; 32], No> {
+            Ok([7; 32])
+        }
+        async fn pass(&self, _: &str, _: &Ask) -> Result<String, No> {
+            let at = self.began.elapsed();
+            if at < Duration::from_secs(1) {
+                return pass(0, "sealed");
+            }
+            if at < self.from {
+                return Err(No::Later("not now".into()));
+            }
+            sleep(self.slow).await;
+            pass(i64::try_from(at.as_secs()).unwrap(), "sealed")
+        }
+    }
+
+    /// Neither an answer that does not come nor one that comes too late makes a room live longer.
+    #[tokio::test(start_paused = true)]
+    async fn the_lease_ends_while_a_question_is_open() {
+        for (from, slow) in [(0, 86_400), (588, 14)] {
+            let began = Instant::now();
+            let room = vectors::room(Arc::new(move || began.elapsed()));
+            let office = Slow {
+                began,
+                from: Duration::from_secs(from),
+                slow: Duration::from_secs(slow),
+            };
+            assert_eq!(keep(&room, &office, None).await, Over::NotRenewed);
+            let end = began.elapsed().as_secs();
+            assert!((600..=605).contains(&end), "it closed after {end} s");
+            assert!(room.is_closed());
+        }
+    }
+
+    struct Hangs;
+
+    #[async_trait]
+    impl Proves for Hangs {
+        async fn prove(&self, _: &[u8; 32]) -> Result<Proof, String> {
+            std::future::pending().await
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_lease_ends_when_the_proof_does_not_come() {
+        let (room, office) = answers(vec![]);
+        assert_eq!(keep(&room, &office, Some(&Hangs)).await, Over::NotRenewed);
+        let end = office.began.elapsed().as_secs();
+        assert!((600..=605).contains(&end), "it closed after {end} s");
+        assert!(room.is_closed());
     }
 
     struct Made;

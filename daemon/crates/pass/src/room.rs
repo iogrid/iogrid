@@ -161,6 +161,13 @@ impl Room {
     ) -> Result<Duration, String> {
         let pass = keys.pass(text).map_err(|e| e.to_string())?;
         let mut state = self.state.lock();
+        // A room whose pass is over does not come back, also when nobody has looked at it since.
+        if self.now() >= state.until {
+            state.key = None;
+        }
+        if state.key.is_none() {
+            return Err("the room is over".into());
+        }
         pass.fits(&Needs {
             order: &self.order,
             run: &self.run,
