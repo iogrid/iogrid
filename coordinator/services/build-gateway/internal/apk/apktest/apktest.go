@@ -29,6 +29,8 @@ type App struct {
 	Permissions       []string
 	Debuggable        bool
 	TestOnly          bool
+	NoIcon            bool   // it has a screen, but no icon opens that
+	NoCode            bool   // it says so itself
 	Split             string // the name of the part that this is
 }
 
@@ -167,8 +169,19 @@ func (a App) Manifest() []byte {
 	if a.TestOnly {
 		app.attributes = append(app.attributes, yes(0x01010272, "testOnly"))
 	}
+	if a.NoCode {
+		app.attributes = append(app.attributes, attribute{id: 0x0101000c, name: "hasCode", kind: 0x12})
+	}
+	named := func(what, name string) element {
+		return element{name: what, attributes: []attribute{text(0x01010003, "name", name)}}
+	}
+	filter := element{name: "intent-filter", inside: []element{named("action", "android.intent.action.MAIN"), named("category", "android.intent.category.LAUNCHER")}}
+	if a.NoIcon {
+		filter.inside = filter.inside[:1]
+	}
 	// An activity has a label of its own, which is not that of the app.
-	app.inside = []element{{name: "activity", attributes: []attribute{text(0x01010001, "label", "Not this one"), text(0x01010003, "name", ".Main")}}}
+	app.inside = []element{{name: "activity", attributes: []attribute{text(0x01010001, "label", "Not this one"), text(0x01010003, "name", ".Main")},
+		inside: []element{filter}}}
 	root.inside = append(root.inside, app)
 
 	// First the names that have a number, in the order of the numbers' list.

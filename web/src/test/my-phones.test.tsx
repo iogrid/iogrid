@@ -907,7 +907,7 @@ describe("the page about a phone", () => {
   const gone = { at: today.toISOString(), reason: "device_lost" };
   it.each<[string, Partial<Phone>, string | undefined]>([
     ["never opened", {}, "What you do on it is saved."],
-    ["closed", { data }, `Saved ${at}. It opens as you left it.`],
+    ["closed", { data }, `Saved ${at}. Its apps and their files stay, open apps are closed.`],
     ["open", { state: "running" }, "It is saved every five minutes, and when you pause it."],
     ["open, and saved", { state: "running", data }, `It is saved every five minutes, and when you pause it. Last ${at}.`],
     ["just closed", { state: "saving", data }, "What you did on it is being saved."],
@@ -939,9 +939,9 @@ describe("the page about a phone", () => {
   });
 
   it.each<[string, Partial<Phone>, RegExp]>([
-    ["paused", { keeps_data: true, data, last: { at: today.toISOString(), reason: "paused" } }, /^Paused at .*\. Everything is kept, it opens as you left it\.$/],
+    ["paused", { keeps_data: true, data, last: { at: today.toISOString(), reason: "paused" } }, /^Paused at .*\. Its apps and their files stay, open apps are closed\.$/],
     ["did not open", { last: { at: today.toISOString(), reason: "start_failed" } }, /^Shop did not open\. Its Mac brought no picture in time\. It cost you nothing/],
-    ["its Mac went away", { keeps_data: true, data, last: gone }, /^The Mac under it went away\. That was not your fault\. Shop was saved at .*Open it again: it goes on from there\.$/],
+    ["its Mac went away", { keeps_data: true, data, last: gone }, /^The Mac under it went away\. That was not your fault\. Shop was saved at .*Open it again: its apps and their files are there as they were then\.$/],
     ["lost its place", { last: { at: today.toISOString(), reason: "left" } }, /^You lost your place\. /],
     ["an unknown word", { last: { at: today.toISOString(), reason: "a_new_word" } }, /^Shop has stopped\. /],
     ["in line", { state: "running", opening: { ...running, state: "waiting" } }, /^It waits for a Mac\. It costs nothing until it is open\.$/],
@@ -950,6 +950,16 @@ describe("the page about a phone", () => {
     all.phones = [phone(part)];
     await show();
     expect(news()).toMatch(words);
+  });
+
+  it.each([
+    ["one that a person has opened", undefined, "If you only close its page, it stays open and goes on costing."],
+    ["one that a program has opened", 600, "If you only close its page, it stays open and goes on costing, until nobody has touched it for 10 minutes. Then it pauses by itself."],
+  ])("says what closing its page does: %s", async (_, idle_seconds, words) => {
+    all.phones = [phone({ state: "running", opening: { ...running, idle_seconds }, cost: COST })];
+    await show();
+    expect(screen.getByRole("button", { name: /^Go in/ })).toHaveAccessibleDescription(expect.stringContaining(words));
+    expect(ownerOf(all.phones[0]!).cut).toBe(`No connection. Your phone stays open and goes on costing${idle_seconds ? ", until nobody has touched it for 10 minutes" : ""}.`);
   });
 
   it("has the price beside its button, what there is, and what keeping it costs", async () => {

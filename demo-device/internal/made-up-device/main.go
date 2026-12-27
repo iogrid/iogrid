@@ -272,6 +272,9 @@ func (d *device) lives(ctx context.Context, address, phoneKey string) (err error
 		if d.whole != nil && d.whole.has == nil {
 			if d.stay != nil {
 				d.whole.begins(d.stay.data.Shows, d.stay.data.Apps)
+				if err := d.stay.Came(ctx, d.whole.refused()); err != nil {
+					return err
+				}
 			} else {
 				d.whole.begins("", nil)
 			}
@@ -479,6 +482,9 @@ func (d *device) answer(ctx context.Context, m wire.Message) error {
 		return errors.Join(d.to(ctx, "tapped"), d.keyboard(ctx, m.Y > 0.7))
 	case "text", "key":
 		if d.whole != nil {
+			if m.Key == "clear" {
+				d.whole.wrote = ""
+			}
 			d.whole.typed(m.Text)
 		}
 		return d.to(ctx, "typed")

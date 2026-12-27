@@ -3,7 +3,9 @@
 package main
 
 import (
+	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -243,7 +245,33 @@ func TestAppThatIsNotTaken(t *testing.T) {
 	if !strings.Contains(o.log.String(), `"The app" (org.example.films) is not on the phone: this phone has a later version`) {
 		t.Error("the log does not say which app, and why")
 	}
+	// The service has heard it before the phone was there.
+	want := map[string]string{"org.example.films": "this phone has a later version of the app, and Android does not go back to an earlier one. Give the app at least that versionCode, or open it on a new phone (INSTALL_FAILED_VERSION_DOWNGRADE: and why)"}
+	if is := service.Refused(); !maps.Equal(is, want) {
+		t.Errorf("the service has heard %q", is)
+	}
 	o.ends(`{"last_save":1,"apps":{"org.example.films":"not_installed"}}`)
+	bad.Refused = "INSTALL_FAILED_INVALID_APK" // one that we have no words for
+	home(t, service, apps(theApp, bad)).ends(`{"last_save":1,"apps":{"org.example.films":"not_installed"}}`)
+	if is := service.Refused()["org.example.films"]; is != "the phone does not take this app (INSTALL_FAILED_INVALID_APK: and why)" {
+		t.Errorf("the service has heard %q", is)
+	}
+	// A service from before has no such call, and one that does not answer keeps nobody waiting.
+	was := toSay
+	toSay = 200 * time.Millisecond
+	t.Cleanup(func() { toSay = was })
+	for _, fault := range []depot.Fault{{Status: 404}, {After: time.Minute}} {
+		service.Fails("POST /apps", fault)
+		o = home(t, service, apps(theApp, bad))
+		if !strings.Contains(o.log.String(), "the service hears only at the end which apps are not on the phone") {
+			t.Error("the log does not say that nobody has heard of the app")
+		}
+		o.ends(`{"last_save":1,"apps":{"org.example.films":"not_installed"}}`)
+	}
+	home(t, service, apps(theApp, films)).ends(`{"last_save":1}`)
+	if is := service.Refused(); is == nil || len(is) != 0 {
+		t.Errorf("the service has heard %q of a phone that has all its apps", is)
+	}
 
 	// The file has another app than the list says.
 	wrong := func(p *madeup.Phone) *whole {
@@ -256,6 +284,29 @@ func TestAppThatIsNotTaken(t *testing.T) {
 		t.Errorf("the phone has %q", is)
 	}
 	o.ends(`{"last_save":1,"apps":{"org.example.films":"not_installed"}}`)
+}
+
+// What a program says when it fails can have the folders of this computer in it, and in them the name of its user. The service gets only the names of the files.
+func TestReasonHasNoFolders(t *testing.T) {
+	t.Setenv("HOME", "/Drive/owner.folder")
+	t.Setenv("TMPDIR", "/var/folders/x1/T/")
+	one := wanted{ID: "org.example.films", Name: "Films", File: "/Drive/owner.folder/Library/Application Support/apps/app-2.apk"}
+	for said, want := range map[string]string{
+		"exit status 1: adb: failed to install /Drive/owner.folder/Library/Application Support/apps/app-2.apk: Failure [not enough space]": "exit status 1: adb: failed to install app-2.apk: Failure [not enough space]",
+		"failed to install /var/folders/x1/T/demo-12/signed.apk: closed":                                                                   "failed to install signed.apk: closed",
+		`open "/private/var/folders/x1/T/demo-12/a b.app": no such file`:                                                                   `open "a b.app": no such file`,
+		"fork/exec /Drive/owner.folder/Library/tools/adb: no such file":                                                                    "fork/exec adb: no such file",
+		"/Drive/owner.folder is no folder":                                                                                                 "is no folder",
+		"(INSTALL_PARSE_FAILED: Failed to parse /data/app/vmdl12.tmp/base.apk)":                                                            "(INSTALL_PARSE_FAILED: Failed to parse /data/app/vmdl12.tmp/base.apk)",
+		"org.example.films/.Main in /data/local/tmp/app.apk, /varied and /system/lib":                                                      "org.example.films/.Main in /data/local/tmp/app.apk, /varied and /system/lib",
+	} {
+		w := &whole{said: map[string]string{}}
+		logged := ""
+		w.refused(one, func(format string, args ...any) { logged = fmt.Sprintf(format, args...) }, errors.New(said))
+		if w.why[one.ID] != want || w.said[one.ID] != notInstalled || !strings.HasSuffix(logged, "is not on the phone: "+want) {
+			t.Errorf("%q: the service hears %q, want %q, and the log has %q", said, w.why[one.ID], want, logged)
+		}
+	}
 }
 
 // His apps are on the first page of the home screen, where nothing is yet, and what he does with an icon stays as it is.

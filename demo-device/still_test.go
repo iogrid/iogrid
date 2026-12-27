@@ -21,7 +21,7 @@ import (
 	"github.com/iogrid/iogrid/demo-device/internal/wire"
 )
 
-const signInPage = `{"w":720,"h":1280,"cut":false,"all":[{"p":-1,"c":"a.View","i":"","b":[0,0,720,1280]},{"p":0,"c":"a.Button","i":"p","b":[0,960,720,1088],"t":"Sign in"}]}`
+const signInPage = `{"w":720,"h":1280,"cut":false,"cursor":false,"windows":[{"at":[[0,0,720,1280]],"all":[{"p":-1,"c":"a.View","i":"","b":[0,0,720,1280]},{"p":0,"c":"a.Button","i":"p","b":[0,960,720,1088],"t":"Sign in"}]}]}`
 
 func isAnswer(id uint32) func(got) bool {
 	return func(g got) bool {
@@ -70,7 +70,12 @@ func TestStillOfAndroid(t *testing.T) {
 	if !s.Quiet || s.Width != 562 || s.Height != 1000 || picture == nil || len(s.Texts) != 1 || s.Texts[0].Text != "Sign in" || s.Texts[0].Y != 0.8 || s.Failed != nil {
 		t.Errorf("the answer is %+v", s)
 	}
+	if s.Cursor == nil || *s.Cursor || s.Keyboard != nil || s.App != "com.android.launcher3" {
+		t.Errorf("beside the texts it says %+v", s.Seen)
+	}
 	o.phone.Has("eye: text abc")
+	o.send(`{"t":"key","key":"clear"}`)
+	o.phone.Has("eye: key 29 4096", "eye: key 67")
 
 	// While something moves all the time the answer comes all the same, the film goes on, and a finger waits for none of it.
 	o.phone.Say("moves", "yes")
@@ -98,7 +103,7 @@ func TestStillOfAndroid(t *testing.T) {
 			t.Errorf("%q: the answer is %+v", one, s)
 		}
 	}
-	o.phone.Say("texts", `{"w":720,"h":1280,"all":[]}`)
+	o.phone.Say("texts", `{"w":720,"h":1280,"windows":[]}`)
 	o.send(`{"t":"still","id":30,"of":["texts"]}`)
 	if raw := o.until("no texts", isAnswer(30)); !bytes.Contains(raw[len(raw)-1].picture, []byte(`"texts":[]`)) {
 		t.Errorf("no texts are not said: %q", raw[len(raw)-1].picture)
@@ -231,8 +236,14 @@ func TestStillVectors(t *testing.T) {
 		"the phone does not have it":             wire.Started(3, wire.NotThere),
 		"it did not open":                        wire.Started(3, wire.Failed),
 		"the answer": wire.Answer(7, 12000000, wire.Still{Quiet: true, Picture: "jpeg", Width: 562, Height: 1000,
-			Texts: []wire.Text{{Text: "Sign in", Kind: "button", X: 0.5, Y: 0.8, W: 0.9, H: 0.06, Press: true}}}, []byte{0xff, 0xd8, 0xff, 0xd9}),
+			Seen: wire.Seen{Texts: []wire.Text{{Text: "Sign in", Kind: "button", X: 0.5, Y: 0.8, W: 0.9, H: 0.06, Press: true}}}}, []byte{0xff, 0xd8, 0xff, 0xd9}),
 	}
+	ours["the answer while somebody writes"] = wire.Answer(9, 12000000, wire.Still{Quiet: true, Seen: wire.Seen{
+		Texts: []wire.Text{
+			{Text: "Paste", Kind: "button", X: 0.3, Y: 0.4, W: 0.2, H: 0.05, Press: true},
+			{Text: "Milk\nand bread", Kind: "field", X: 0.5, Y: 0.3, W: 0.9, H: 0.12, Press: true, Focus: true, Selected: "Milk"},
+			{Text: "Share", Kind: "button", X: 0.5, Y: 0.15, W: 0.9, H: 0.06, Covered: true}},
+		Cursor: new(true), Keyboard: &wire.Place{X: 0.5, Y: 0.72, W: 1, H: 0.41}, App: "org.example.notes"}}, nil)
 	read := 0
 	for _, v := range file.Vectors {
 		if want, is := ours[v.Name]; is {

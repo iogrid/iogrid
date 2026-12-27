@@ -32,6 +32,7 @@ func (h HTTP) machine(r chi.Router) {
 	r.With(limit).Post("/begin", h.ofMachine(h.begin))
 	r.With(sharedserver.IdleLimit(idle)).Get("/data", h.ofMachine(h.fetch))
 	r.With(sharedserver.IdleLimit(idle)).Put("/data", h.ofMachine(h.save))
+	r.With(limit).Post("/apps", h.ofMachine(h.came))
 	r.With(limit).Post("/done", h.ofMachine(h.done))
 }
 
@@ -118,6 +119,21 @@ func (h HTTP) save(w http.ResponseWriter, r *http.Request, who from) error {
 	version, err := h.Service.Save(r.Context(), who.phone, who.opening, who.key, in, r.Body)
 	if err == nil {
 		writeJSON(w, http.StatusOK, map[string]int64{"version": version})
+	}
+	return err
+}
+
+func (h HTTP) came(w http.ResponseWriter, r *http.Request, who from) error {
+	var body struct {
+		// Refused has the reason for each app that the phone did not take, by its package or CFBundleIdentifier.
+		Refused map[string]string `json:"not_installed"`
+	}
+	if err := loosely(r, &body); err != nil {
+		return err
+	}
+	err := h.Service.Came(r.Context(), who.phone, who.opening, who.key, body.Refused)
+	if err == nil {
+		w.WriteHeader(http.StatusNoContent)
 	}
 	return err
 }
