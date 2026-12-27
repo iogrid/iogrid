@@ -66,7 +66,7 @@ type Head struct {
 	Bytes  int64    `json:"bytes"`            // in the files
 	Signer []byte   `json:"signer,omitempty"` // the key for an app that its maker did not sign: Android takes the next version only with the same one
 	App    string   `json:"app,omitempty"`    // iPhone: whose folder it is, by its bundle identifier
-	Apps   []string `json:"apps,omitempty"`   // of a whole phone: the names that the order had. One that the next order has not goes
+	Apps   []string `json:"apps,omitempty"`   // Android: the names that the order had, of a phone that is locked to its app the one. One that the next order has not goes, once the phone is a whole one
 	Placed []string `json:"placed,omitempty"` // of a whole phone: the apps that have got their icon. Where it is now, or that there is none, is its owner's own doing
 	Own    []string `json:"own,omitempty"`    // a whole iPhone: which folders of the phone itself (Own), in the order of the parts
 	Homes  []string `json:"homes,omitempty"`  // a whole iPhone: whose folders they are, by bundle identifiers, in the order of the parts

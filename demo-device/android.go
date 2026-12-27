@@ -172,6 +172,11 @@ func (r *robot) opens(ctx context.Context) (seen bool, err error) {
 		return false, err
 	}
 	r.hand.App(r.app.Package)
+	// It may open whole the next time, and what is not in its order then goes, with its data.
+	if !slices.Contains(r.before, r.app.Package) {
+		r.before = append(r.before, r.app.Package)
+	}
+	r.phone.Listed = r.before
 	r.say(launching)
 	from := time.Now()
 	if err := r.phone.Open(ctx, r.app, true); err != nil {

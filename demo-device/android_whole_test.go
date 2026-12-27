@@ -229,6 +229,32 @@ func TestWholeAfterLocked(t *testing.T) {
 	locked.ends(`{"last_save":1}`)
 }
 
+// The owner has taken the app off a phone that was locked to it. It opens whole, with nothing in it: also the data of the app has gone.
+func TestWithoutItsLockedApp(t *testing.T) {
+	service := newPhones(t)
+	saved(t, service, theApp)
+	bare := home(t, service, apps())
+	if buttons, _ := bare.hello["buttons"].([]any); !slices.Equal(buttons, []any{"back", "home"}) {
+		t.Errorf("the buttons are %v", bare.hello["buttons"])
+	}
+	if off := bare.phone.Asks("off"); off != "" {
+		t.Errorf("still off: %s", off)
+	}
+	if is := bare.phone.Asks("apps"); is != "" {
+		t.Errorf("the phone has %q", is)
+	}
+	bare.phone.Has("adb uninstall com.example.shop")
+	bare.ends(`{"last_save":1}`)
+
+	again := home(t, service, apps(theApp))
+	again.phone.Say("under the finger", theApp.Package+"/.Main")
+	again.send(`{"t":"touch","phase":"down","x":0.2,"y":0.3,"id":0}`, `{"t":"touch","phase":"up","x":0.2,"y":0.3,"id":0}`)
+	if sign, _, _ := again.app(); sign != "NEW" {
+		t.Errorf("the app has found its sign-in: %s", sign)
+	}
+	again.ends(`{"last_save":1}`)
+}
+
 // An app that the phone does not take leaves the others alone, and what it had stays.
 func TestAppThatIsNotTaken(t *testing.T) {
 	service := newPhones(t)
