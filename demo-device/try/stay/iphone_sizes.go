@@ -2,17 +2,25 @@ package main
 
 import (
 	"cmp"
+	"context"
 	"encoding/json"
 	"fmt"
 	"math"
+	"os"
+	"regexp"
 	"slices"
+	"strconv"
+	"strings"
 	"time"
+
+	"github.com/iogrid/iogrid/demo-device/internal/command"
 )
 
 // WHOLE=1 SHORT=sizes, on a Mac: an iPhone whose owner has moved an icon and chosen the dark look, and then the same phone in each size and back.
+// SIZES has them in their order, the first one of a phone that is new: "normal tablet normal" is over in a quarter of an hour.
 // The page hears the new form, the owner's apps are on the first page of the home screen, a finger finds them there, and what the apps have saved
-// is there, and so are the look and the icon at its new place. An iPad has a home screen of its own, which it finds again as well. At last a new
-// iPad that becomes a phone. There are pictures of all of it, and how long each took.
+// is there, and so are the look and the icon at its new place. An iPad has a home screen of its own, which it finds again as well. There are
+// pictures of all of it, and how long each took and what it needed.
 
 // ofModel is another model than the usual one: what the page has to hear, and where the icons are.
 type ofModel struct {
@@ -108,19 +116,43 @@ func (v *visit) shows() string {
 	return fmt.Sprintf("%.1f pictures in a second, at most %.2f s without one", float64(n)/long, v.gap(from).Seconds())
 }
 
+// room says how much memory of the machine is still to be had while the phone runs.
+func room() string {
+	said, err := command.Run(context.Background(), 10*time.Second, "", "vm_stat")
+	if err != nil {
+		return err.Error()
+	}
+	size, pages := 0, map[string]int{}
+	if m := regexp.MustCompile(`page size of (\d+)`).FindStringSubmatch(said); m != nil {
+		size, _ = strconv.Atoi(m[1])
+	}
+	for _, m := range regexp.MustCompile(`(?m)^"?([A-Z][^:"]+)"?:\s+(\d+)\.$`).FindAllStringSubmatch(said, -1) {
+		pages[m[1]], _ = strconv.Atoi(m[2])
+	}
+	mb := func(names ...string) (n int) {
+		for _, name := range names {
+			n += pages[name] * size >> 20
+		}
+		return n
+	}
+	swap, _ := command.Run(context.Background(), 10*time.Second, "", "sysctl", "-n", "vm.swapusage")
+	return fmt.Sprintf("%d MB free or only a copy of files, %d MB of the programs, %d MB pressed together; swap %s",
+		mb("Pages free", "Pages speculative", "File-backed pages"), mb("Anonymous pages"), mb("Pages occupied by compressor"), strings.TrimSpace(swap))
+}
+
 func (p *iPhone) sizes(its *owned) error {
 	t := p.t
 	defer func() { t.env, p.next = nil, "" }()
-	isEmpty := []string{"sign-in", "NEW", "touches", "0", "shared", "NEW"}
 	touches := 0
+	pages := map[bool][]any{} // the first page as it was the last time: on a tablet, and on a phone
 
-	// one opens the phone in a size, and says what is there.
-	one := func(name, size string, page []any, more ...string) (*visit, error) {
-		fmt.Printf("--- %s, as %q\n", name, size)
+	for i, size := range strings.Fields(cmp.Or(os.Getenv("SIZES"), "normal tablet normal small large tablet")) {
+		fmt.Printf("--- %d. the phone, as %q\n", i+1, size)
+		tablet := size == "tablet"
 		p.next, t.env = names[size], []string{"DEMO_SIZE=" + size}
 		v, err := its.opens(its.first, its.second)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		want := usual
 		if m, there := others[p.next]; there {
@@ -137,77 +169,45 @@ func (p *iPhone) sizes(its *owned) error {
 		off := func(points, picture int) bool { return math.Abs(float64(picture)/hello.Scale-float64(points)) > 3 }
 		t.verdict(err == nil && [2]int{hello.Width, hello.Height} == want.picture && !off(want.points[0], hello.Width) && !off(want.points[1], hello.Height) &&
 			hello.Device == cmp.Or(p.next, p.name), "the page hears of the form: %+v", hello)
-		if page != nil {
-			has := p.firstPage()
-			t.verdict(slices.Equal(has, page), "each icon is in its place: %v", has)
+
+		has := p.firstPage()
+		if before := pages[tablet]; before != nil {
+			t.verdict(slices.Equal(has, before), "each icon is in its place: %v", has)
+		} else {
+			t.say("the first page of its home screen: %v", has)
 		}
-		if name != "a new phone" {
+		if i == 0 {
+			its.finds(v, "a new phone is empty", "sign-in", "NEW", "touches", "0", "shared", "NEW")
+		} else {
 			t.verdict(p.lies() == "changed", "the look is as its owner has chosen it: %s", p.lies())
-			more = append(more, "touches", fmt.Sprint(touches), "left", fmt.Sprint(touches))
+			its.finds(v, "the app finds all that it had", "touches", fmt.Sprint(touches), "left", fmt.Sprint(touches))
 		}
-		its.finds(v, "the first app opens and finds all", more...)
-		p.shot("an-app-as-" + size)
 		time.Sleep(3 * time.Second)
-		if name == "a new phone" {
-			touches = 0
-		}
+		p.shot("an-app-as-" + size)
 		v.tap(2)
 		touches += 2
+		t.say("as %q: %s", size, room())
 		v.goesHome(p)
 		time.Sleep(2 * time.Second)
 		p.shot("home-as-" + size)
 		t.say("as %q: %s", size, v.shows())
 		v.goesHome(p)
-		return v, nil
-	}
-	ends := func(v *visit) {
+
+		if i == 0 {
+			if err := p.lays("changed"); err != nil {
+				t.verdict(false, "the owner chooses the dark look: %v", err)
+			}
+			was := p.firstPage()
+			x, y := p.places(slices.Index(was, any(keeperID)))
+			toX, toY := p.places(len(was) + 2) // behind the last one
+			v.moves([2]float64{x, y}, [2]float64{toX, toY})
+			moved := soon(20*time.Second, func() bool { return !slices.Equal(p.firstPage(), was) })
+			t.verdict(moved && slices.Contains(p.firstPage(), any(keeperID)), "its owner moves an icon: from %v to %v", was, p.firstPage())
+			p.shot("the-icon-is-moved")
+		}
+		pages[tablet] = p.firstPage()
 		time.Sleep(3 * time.Second)
 		t.verdict(v.close() == nil && t.service.Done() == `{"last_save":1}`, "it is saved at the end: %s", t.service.Done())
 	}
-
-	v, err := one("a new phone", "normal", nil, isEmpty...)
-	if err != nil {
-		return err
-	}
-	if err := p.lays("changed"); err != nil {
-		t.verdict(false, "the owner chooses the dark look: %v", err)
-	}
-	was := p.firstPage()
-	x, y := p.places(slices.Index(was, any(keeperID)))
-	toX, toY := p.places(len(was) + 2) // the end of the list, or behind it
-	v.moves([2]float64{x, y}, [2]float64{toX, toY})
-	moved := soon(20*time.Second, func() bool { return !slices.Equal(p.firstPage(), was) })
-	ofPhone := p.firstPage()
-	t.verdict(moved && slices.Contains(ofPhone, any(keeperID)), "its owner moves an icon: from %v to %v", was, ofPhone)
-	p.shot("the-icon-is-moved")
-	ends(v)
-
-	var ofTablet []any
-	for _, size := range []string{"tablet", "normal", "small", "large", "tablet"} {
-		page := ofPhone
-		if size == "tablet" {
-			page = ofTablet // nil: whatever iOS makes of a new one
-		}
-		if v, err = one("the same phone", size, page); err != nil {
-			return err
-		}
-		if size == "tablet" {
-			ofTablet = p.firstPage()
-		}
-		ends(v)
-	}
-
-	t.fresh()
-	if v, err = one("a new phone", "tablet", nil, isEmpty...); err != nil {
-		return err
-	}
-	if err := p.lays("changed"); err != nil {
-		t.verdict(false, "the owner chooses the dark look: %v", err)
-	}
-	ends(v)
-	if v, err = one("the new tablet", "normal", nil); err != nil {
-		return err
-	}
-	ends(v)
 	return nil
 }

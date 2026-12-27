@@ -9,7 +9,7 @@
 # env WHOLE=1 WEB=1 bash stay.sh: only its browser: a web page by a link, and a long address that is pasted, about 3 minutes.
 # env WHOLE=1 SHORT=bare bash stay.sh: a phone without any app, the first one that comes and goes, about 6 minutes. With WEB=1 also its browser.
 # env WHOLE=1 SHORT=settings bash stay.sh: only whether the settings of an app that he does not open stay as they are, about 4 minutes.
-# env WHOLE=1 SHORT=sizes bash stay.sh: a phone that comes back in each other size, about 20 minutes.
+# env WHOLE=1 SHORT=sizes SIZES="normal tablet normal" bash stay.sh: a phone that comes back in another size, about 10 minutes. Without SIZES all of them.
 # env WHOLE=1 SHORT=agent bash stay.sh: a program uses it with our tool "iogrid phone", about 6 minutes. With WEB=1 also a web page.
 # A phone.data beside it (from the results of this on another Mac) is the first phone that is opened.
 cd "$(dirname "$0")" || exit 1
