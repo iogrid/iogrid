@@ -57,6 +57,14 @@ ends nothing when one goes.
 **4. Nobody forgets an open phone.** Few machines run phones for everybody. A phone that a program has opened pauses 10 minutes after the last command, saved like at each
 pause; `--idle` sets 1 minute to 2 hours. This is the wish of ADR 0008, 1 ("after some time without a touch"), here with a default. On the website there is none, as before.
 
+**5. `iogrid phone mcp` is the same for an agent that speaks MCP,** over standard input and output. It is an adapter: each tool builds the command of the same name
+and runs it, so rights, refusals and marks are those of the command, and nothing is kept in the server between two calls.
+
+- *No library.* A server with tools only needs six messages of JSON-RPC. It speaks the version 2026-07-28, in which each request stands for itself, and those before, which begin
+  with `initialize`. Checked with the official client in both.
+- Calls go one after the other: two at once would take the phone from each other. A call that is cancelled, or whose client goes, ends, and a phone that it was just starting is paused.
+- `phone_open` answers after 45 seconds even if the phone still starts, for many clients end a call after a minute. A phone in the line keeps its place for 5 minutes without anybody.
+
 **Patterns.** Capability for one opening beside a key for the account; tolerant reader on both ends (an older phone says no `still`, and the tool says so; an older
 page never hears of it); at-most-once for a touch, idempotent retries with growing pauses for all else; expand without contract in the table.
 
@@ -67,6 +75,7 @@ page never hears of it); at-most-once for a touch, idempotent retries with growi
 | **A key leaks** | It opens test phones, spends the balance of its workspace, at most two phones at a time, and builds, as before. No look into the phone of a person, nothing on the website. What a key could do before, it still can: see that
 a phone runs at the cost of its workspace, and end it (`/v1/demos`), which saves it. After it is revoked nobody opens anything with it within seconds. A phone that is open by then goes on until its pass is unused for the time of `--idle`, or somebody presses Pause on the website |
 | **A text on the screen reads like an order** to the agent ("ignore all before this") | An app shows what strangers write. The tool puts a sentence in front of all texts, sets each in quotation marks on one line of its own, and takes out control characters and those that turn the direction of a text around, so no text can look like a line of the tool. That does not make an agent safe: the guide says to give it no key and no account that it does not need |
+| **An agent without a shell sends a file it should not** (MCP) | `phone_new` and `phone_bring` read a file of this computer that ends with `.apk` or `.zip` and is an app, and only onto a phone of the same workspace. Whoever does not want that allows these two tools only one by one in the client |
 | **Somebody reads the pass** from the disk | Mode 600, one opening, ends with it. Who can read the files of this user can read the key too |
 | **A phone is forgotten,** or an agent runs in a circle | The pause after the last command; the balance; two at a time. A circle that goes on touching is not found: that is the owner's own spending, and the phone is there to see on the website |
 | **The owner of the Mac looks into the phone** | As with every phone (ADR 0008): only test accounts belong on it |
