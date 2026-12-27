@@ -40,7 +40,13 @@ func (s *Service) EndsWithPerson(end func(ctx context.Context, person string) er
 // links that they have made, the phones that they have open, the builds and programs that they have
 // ordered and that are not over yet. The workspace of somebody else would pay for it, and nobody is left who
 // ends it. What is over stays as it is, and so does everything of the others. It can be repeated.
+//
+// The id is written down as used up beside those of the workspaces, before anything ends: a key that is a
+// setting, and that names this person, opens nothing from here on.
 func (s *Service) EndPerson(ctx context.Context, person string) error {
+	if err := s.store.Close(ctx, person); err != nil {
+		return err
+	}
 	for _, end := range s.personEnds {
 		if err := end(ctx, person); err != nil {
 			return err

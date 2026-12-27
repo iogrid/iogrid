@@ -47,6 +47,11 @@ func TestMiddleware_ClosedWorkspace(t *testing.T) {
 	closed["ws-ada"] = true
 	wants("the next request after it was closed", "ada", 401, "invalid_api_key")
 	wants("somebody else", "bob", 200, "")
+	keys.Add("cleo", Identity{WorkspaceID: "ws-bob", UserID: "CLEO"}) // as somebody has written it into the settings
+	wants("a colleague", "cleo", 200, "")
+	closed["cleo"] = true
+	wants("a colleague who has deleted the account", "cleo", 401, "invalid_api_key")
+	wants("and the others in that team go on", "bob", 200, "")
 	before := asked
 	wants("a key that nobody has", "eve", 401, "invalid_api_key")
 	if asked != before {

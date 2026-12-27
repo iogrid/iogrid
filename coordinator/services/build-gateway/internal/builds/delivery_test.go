@@ -1338,6 +1338,12 @@ func TestEndPerson(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// A key that is a setting names the person too, and opens nothing any more (auth.WhileOpen).
+	for id, want := range map[string]bool{"she": true, "he": false, "a-team": false} {
+		if over, err := s.Closed(bg, id); over != want || err != nil {
+			t.Errorf("%s is over: %t, %v", id, over, err)
+		}
+	}
 	if want := []string{"she", "she", "she"}; !slices.Equal(ended, want) {
 		t.Errorf("ended %q", ended)
 	}
