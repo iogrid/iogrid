@@ -351,9 +351,15 @@ func (t *try) stands() {
 	w := t.ways
 	t.stood, t.takes = true, true
 	w.log("direct: the way stands after %.1f s", time.Since(t.begun).Seconds())
+	// By now the way through the relay may have found out how narrow the line is, and both go over the same one.
+	t.rate = w.first()
+	carries := 0.0
+	if t.rate < usualKbps {
+		carries = float64(t.rate) * 1.25
+	}
+	t.film.pace(t.rate, carries)
 	w.film.Store(t.film)
 	w.turn(Both)
-	t.rate = t.film.kbps()
 	w.phone.Rate(t.rate)
 }
 
@@ -369,15 +375,16 @@ func (t *try) feedback(c *connection) {
 			return
 		}
 		now := time.Now()
+		t.heard.Store(now.UnixNano()) // his browser is there
 		if t.fresh.CompareAndSwap(true, false) {
 			line = newLine(now, t.film.kbps())
 		}
 		if seen, ok := more.Get(rtpfb.CCFBAttributesKey).(rtpfb.Report); ok {
 			all, missing := t.film.arrived(seen)
 			kbps, changed := line.report(now, all)
-			t.film.fills(line.queue > standing)
+			t.film.fills(line.queue)
 			if changed {
-				t.film.pace(kbps)
+				t.film.pace(kbps, line.known(now))
 				t.tells(kbps)
 			}
 			t.film.again(c.track, missing, false)

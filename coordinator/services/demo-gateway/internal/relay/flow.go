@@ -15,7 +15,7 @@ const (
 	standing = 60 * time.Millisecond  // a queue that even the quickest answer of a moment had to wait in
 	moment   = 200 * time.Millisecond // a packet that is lost holds all behind it up, for a round trip
 	calm     = 500 * time.Millisecond // after trouble, before more is tried
-	steady   = 3 * time.Second        // then it goes up faster and faster
+	steady   = 2 * time.Second        // then it goes up faster and faster
 	forgets  = 30 * time.Second       // a line that had no trouble for so long is a new one
 	apartly  = 100 * time.Millisecond // between two words to the device
 )
@@ -31,7 +31,7 @@ type flow struct {
 	kbps    int // what the line carries, as far as anybody knows; never more than most
 	told    int
 	toldAt  time.Time
-	past    []answer // of the last half second
+	past    []answer // of the last half second, and one before
 	trouble time.Time
 	grown   time.Time
 	eased   time.Time
@@ -78,11 +78,15 @@ func (f *flow) asked() int {
 // heard takes the answer to one ping.
 func (f *flow) heard(a answer) {
 	f.mu.Lock()
-	f.past = append(f.past, a)
-	for a.at.Sub(f.past[0].at) > 500*time.Millisecond {
-		f.past = f.past[1:]
+	if a.open {
+		f.late(a)
+	} else {
+		f.past = append(f.past, a)
+		for len(f.past) > 2 && a.at.Sub(f.past[1].at) > 500*time.Millisecond {
+			f.past = f.past[1:]
+		}
+		f.look(a.at)
 	}
-	f.look(a.at)
 	say := 0
 	// A little up or down is nothing: with each word the encoder begins to count anew.
 	if f.kbps != f.told && (f.told != 0 || f.kbps < f.most) && a.at.Sub(f.toldAt) >= apartly &&
@@ -101,19 +105,45 @@ func (a answer) sends(b answer) float64 {
 	return float64(b.taken-a.taken) * 8 / float64(max(1, long.Milliseconds()))
 }
 
-func (f *flow) look(now time.Time) {
-	queue, count := time.Hour, 0
-	var from answer
-	for i := len(f.past) - 1; i >= 0; i-- {
+// late is for an answer that does not come. How much gets through nobody can say then, but it is less.
+func (f *flow) late(a answer) {
+	if a.queue < moment+a.round {
+		return
+	}
+	f.trouble, f.grown = a.at, a.at
+	if a.at.Sub(f.eased) >= calm/2 {
+		f.kbps, f.eased = max(leastKbps, f.kbps*7/10), a.at
+	}
+}
+
+// stands says whether a queue stands, and since which answer. One lost packet makes a few of them late, and they come all at once, after one
+// that was not. Two that are later than that explains, one after the other, are enough.
+func (f *flow) stands(now time.Time) (yes bool, queue time.Duration, from answer) {
+	last := len(f.past) - 1
+	queue = f.past[last].queue
+	count, first := 1, last
+	for i := last - 1; i >= 0; i-- {
 		if a := f.past[i]; now.Sub(a.at) <= moment {
 			queue, count = min(queue, a.queue), count+1
 		}
+		if first == i+1 && f.past[i].queue > standing/2 {
+			first = i
+		}
 	}
-	for i := len(f.past) - 1; i >= 0 && f.past[i].queue > standing/2; i-- {
-		from = f.past[i]
+	if first == last && last > 0 {
+		first--
 	}
+	from = f.past[first]
+	if a := f.past[last]; last > 0 && min(a.queue, f.past[last-1].queue) > 2*standing+a.round {
+		return true, min(a.queue, f.past[last-1].queue), from
+	}
+	return count >= 3 && queue > standing, queue, from
+}
+
+func (f *flow) look(now time.Time) {
+	yes, queue, from := f.stands(now)
 	switch {
-	case count >= 3 && queue > standing:
+	case yes:
 		f.trouble, f.grown = now, now
 		long := now.Sub(from.at)
 		if long < 40*time.Millisecond {

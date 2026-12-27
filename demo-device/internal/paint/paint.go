@@ -19,15 +19,16 @@ type Encoder interface {
 	// Encode gives an access unit, with the parameter sets in front of a key frame. Without data the picture was left out,
 	// so that the rate holds.
 	Encode(picture *image.YCbCr, key bool, at time.Duration) (data []byte, isKey bool, err error)
-	Rate(kbps int) error
+	Rate(fps, kbps int) error
 	// Codec is its name for a browser, as in avc1.42c01f, from the parameter sets that came out.
 	Codec() string
 	Close()
 }
 
 const (
-	h264FPS = 30
-	jpegFPS = 10 // each picture is a whole one
+	h264FPS  = 30
+	leastFPS = 8
+	jpegFPS  = 10 // each picture is a whole one
 	// jpegMost is for one second of JPEG. The relay takes 2 MiB.
 	jpegMost = 1_800_000
 )
@@ -93,6 +94,10 @@ func (p *Painter) Show() { p.order(func() { p.open = true }) }
 
 // Key asks for a key frame, also when nothing moves.
 func (p *Painter) Key() { p.order(func() { p.key = true }) }
+
+// smooth is how many pictures a second go into so many kbit/s. The encoder would leave out one after the other until there are only a few, and
+// each of them is large then, because much has moved since the one before.
+func smooth(kbps int) int { return min(h264FPS, max(leastFPS, kbps/50)) }
 
 // Rate is in kbit/s.
 func (p *Painter) Rate(kbps int) { p.order(func() { p.kbps = kbps }) }
@@ -166,7 +171,7 @@ func (p *Painter) next() (time.Duration, error) {
 		return long, nil
 	}
 	p.owes = p.owes || fresh
-	fps := h264FPS
+	fps := smooth(kbps)
 	if isJPEG {
 		fps = jpegFPS
 	}
@@ -240,14 +245,14 @@ func (p *Painter) asH264(key bool, kbps int) (out, isKey bool, err error) {
 	p.top, p.bottom = height, 0
 	p.glass.Unlock()
 	if p.encoder == nil {
-		e, err := p.New(width, height, h264FPS, kbps)
+		e, err := p.New(width, height, smooth(kbps), kbps)
 		if err != nil {
 			return false, false, fmt.Errorf("no encoder for video: %w", err)
 		}
 		p.encoder, p.rate, key = e, kbps, true
 	}
 	if p.rate != kbps {
-		if err := p.encoder.Rate(kbps); err != nil {
+		if err := p.encoder.Rate(smooth(kbps), kbps); err != nil {
 			return false, false, err
 		}
 		p.rate = kbps

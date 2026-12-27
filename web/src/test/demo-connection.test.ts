@@ -175,10 +175,10 @@ describe("the connection of a visitor", () => {
       expect([asked(), Socket.all.length]).toEqual([5, 1]);
     });
 
-    it("opens a second one beside it after a second of silence, and the first that speaks goes on", () => {
+    it("opens a second one beside it after 0.7 s of silence, and the first that speaks goes on", () => {
       last().onmessage!(state);
       last().onmessage!(line);
-      vi.advanceTimersByTime(999);
+      vi.advanceTimersByTime(699);
       expect(Socket.all).toHaveLength(1);
       vi.advanceTimersByTime(1);
       const [first, second] = Socket.all as [Socket, Socket];
@@ -186,7 +186,7 @@ describe("the connection of a visitor", () => {
       first.onmessage!(line); // it was only slow
       expect([second.closed, second.onopen, states()]).toEqual([undefined, null, ["open"]]);
 
-      vi.advanceTimersByTime(2_400); // it is known to be slow now
+      vi.advanceTimersByTime(1_800); // it is known to be slow now
       expect(Socket.all).toHaveLength(2);
       vi.advanceTimersByTime(100);
       expect(Socket.all).toHaveLength(3);
@@ -205,14 +205,14 @@ describe("the connection of a visitor", () => {
       last().onmessage!(state);
       vi.advanceTimersByTime(400);
       last().onmessage!(line); // so an answer takes 0.4 s, give or take 0.2
-      vi.advanceTimersByTime(500 + 1_599);
+      vi.advanceTimersByTime(300 + 1_599);
       expect(Socket.all).toHaveLength(1);
       vi.advanceTimersByTime(101);
       expect(Socket.all).toHaveLength(2);
       last().onopen!();
       last().onmessage!(state);
       last().onmessage!(line);
-      vi.advanceTimersByTime(500 + 1_600);
+      vi.advanceTimersByTime(300 + 1_600);
       expect(Socket.all.length, "it knows that of the first one").toBe(2);
       vi.advanceTimersByTime(200);
       expect(Socket.all).toHaveLength(3);
@@ -293,11 +293,11 @@ describe("the connection of a visitor", () => {
     it("whoever comes back to the page is not told so for what was missed meanwhile", () => {
       last().onmessage!(state);
       last().onmessage!(line);
-      vi.advanceTimersByTime(900);
+      vi.advanceTimersByTime(600);
       seen(false);
       vi.advanceTimersByTime(15_000);
       seen(true);
-      vi.advanceTimersByTime(500);
+      vi.advanceTimersByTime(350);
       expect([states(), Socket.all.length, asked()]).toEqual([["open"], 1, 3]);
     });
 

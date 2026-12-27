@@ -7,6 +7,7 @@ const (
 	leastKbps = 200
 	usualKbps = 2500
 	mostKbps  = 6000
+	usedKbps  = 3000 // what a page asks for at the most by itself
 )
 
 const (
@@ -47,6 +48,7 @@ type line struct {
 	losses  float64 // the part that is lost, of the last second
 	grown   time.Time
 	eased   time.Time
+	lower   time.Duration // when it went down, by the clock of the packets: those from before say nothing about the losses since then
 }
 
 // gone is one packet on its way, seen from here.
@@ -93,10 +95,10 @@ func (l *line) look(now time.Time) {
 	base := min(l.shortest[0], l.shortest[1])
 	missing, first := 0, 0
 	for _, g := range l.past {
-		if !g.again {
-			first++
+		if g.again || g.left < l.lower {
+			continue
 		}
-		if !g.arrived {
+		if first++; !g.arrived {
 			missing++
 		}
 	}
@@ -135,11 +137,16 @@ func (l *line) look(now time.Time) {
 		// By the time that has passed, whatever the browser's rhythm is: four times as much in a second while there is clearly room, and
 		// a fifth more where the end may be near.
 		long, step := min(now.Sub(l.grown), calm).Seconds(), 0.2
-		known := now.Sub(l.fullAt) < remember
-		if known && float64(l.kbps) < 0.85*l.full || wide > 1.6*float64(l.kbps) && (!known || float64(l.kbps) > 1.2*l.full) {
+		if l.queue < standing/2 && l.sends() > 1.2*l.full {
+			l.fullAt = time.Time{} // more than that goes through, and nothing waits: another one had shared the line, or it is a new one
+		}
+		full := l.known(now)
+		if float64(l.kbps) < 0.85*full || wide > 1.6*float64(l.kbps) && (full == 0 || float64(l.kbps) > 1.2*full) {
 			step = 3
 		}
-		l.to(now, float64(l.kbps)*(1+step*long)+1)
+		// Much more than what is used would only be a guess.
+		most := max(usedKbps, 1.5*l.sends())
+		l.to(now, max(float64(l.kbps), min(most, float64(l.kbps)*(1+step*long)+1)))
 	default:
 		l.grown = now
 	}
@@ -147,7 +154,18 @@ func (l *line) look(now time.Time) {
 
 func (l *line) to(now time.Time, kbps float64) {
 	l.grown = now
+	if int(kbps) < l.kbps {
+		l.lower = l.past[len(l.past)-1].left
+	}
 	l.kbps = min(mostKbps, max(leastKbps, int(kbps)))
+}
+
+// known is what the line carried when it was full, or 0 when that is long ago.
+func (l *line) known(now time.Time) float64 {
+	if now.Sub(l.fullAt) >= remember {
+		return 0
+	}
+	return l.full
 }
 
 // sends is what went out in the last half second, in kbit/s.

@@ -20,9 +20,11 @@ const (
 	// 1280 bytes that every line carries.
 	packet = 1200
 	// A key frame is many times as large as the pictures after it. All of it at once would not get through the queue of a
-	// home's router, so it goes out at faster times the rate, and only a few packets go without a pause.
+	// home's router, so it goes out at faster times the rate, and only a few packets go without a pause. When it is known what the line
+	// carries, it goes just as fast as that, and nothing waits anywhere but here.
 	faster  = 2.5
 	atOnce  = 10 * packet
+	atLeast = 5 * packet             // that many say how wide the line is (line.arrivals)
 	tooLate = 300 * time.Millisecond // a picture that has waited longer than this shows the past
 	// A browser asks for a key frame when no picture came for 3 s, and does it again and again.
 	resting = 2500 * time.Millisecond
@@ -44,6 +46,8 @@ const (
 	// stand still until it is all there. A key frame needs none of it, and is there sooner.
 	hopeless = 200 * time.Millisecond
 	stuck    = 300 * time.Millisecond
+	// asksAgain is after how long at the latest a browser asks a second time, and a round trip.
+	asksAgain = 100 * time.Millisecond
 	// says is about how often a browser says what has arrived.
 	says = 120 * time.Millisecond
 	// blind is how many go out without a word from the browser about them.
@@ -73,9 +77,11 @@ type film struct {
 	lost    time.Time   // the last time that something did not arrive
 	round   time.Duration
 	full    bool // a queue stands, and copies would make it longer
-	era     int  // goes up when what has gone out is of no use any more
-	on      int  // the era of the picture that goes out now
-	unsaid  int  // packets since the browser has said something
+	queue   time.Duration
+	drained time.Time // until then the line has something else to do than to bring a key frame
+	era     int       // goes up when what has gone out is of no use any more
+	on      int       // the era of the picture that goes out now
+	unsaid  int       // packets since the browser has said something
 	count   int
 	bytes   int
 }
@@ -94,6 +100,13 @@ type held struct {
 	has   bool // and has it
 	past  bool // nobody needs it any more
 	again time.Time
+	asked time.Time // the browser has asked for it
+}
+
+// missing says whether the browser still waits for it. Once it has gone out again only his own word counts: when the one about its arrival
+// is lost, a later copy looks like one that is lost for ever.
+func (h *held) missing(now time.Time, round time.Duration) bool {
+	return h.x != nil && h.said && !h.has && !h.past && (h.again.IsZero() || now.Sub(h.asked) < asksAgain+round)
 }
 
 // word is what the browser says about a packet. again: about one that has gone out before.
@@ -121,7 +134,7 @@ type sending struct {
 func newFilm(kbps int) *film {
 	f := &film{wants: make(chan struct{}, 1), more: make(chan struct{}, 1), soon: make(chan struct{}, 1), needKey: true,
 		limit: rate.NewLimiter(0, atOnce), second: rate.NewLimiter(0, 5*atOnce)}
-	f.pace(kbps)
+	f.pace(kbps, 0)
 	return f
 }
 
@@ -129,18 +142,23 @@ func newFilm(kbps int) *film {
 func (f *film) anew(kbps int) {
 	f.mu.Lock()
 	f.waiting, f.needKey, f.later, f.unsaid = nil, true, nil, 0
-	f.lost, f.round, f.full = time.Time{}, 0, false
+	f.lost, f.round, f.full, f.queue, f.drained = time.Time{}, 0, false, 0, time.Time{}
 	clear(f.kept[:])
 	f.mu.Unlock()
-	f.pace(kbps)
+	f.pace(kbps, 0)
 }
 
-// pace is for a new rate.
-func (f *film) pace(kbps int) {
+// pace is for a new rate. carries is what the line is known to carry, or 0.
+func (f *film) pace(kbps int, carries float64) {
 	f.mu.Lock()
 	f.rate = kbps
 	f.mu.Unlock()
-	f.limit.SetLimit(rate.Limit(float64(kbps) * 1000 / 8 * faster))
+	fast := float64(kbps) * faster
+	if carries > 0 {
+		fast = min(fast, max(carries*1.05, float64(kbps)*1.2))
+	}
+	f.limit.SetLimit(rate.Limit(fast * 1000 / 8))
+	f.limit.SetBurst(int(min(atOnce, max(atLeast, fast*1000/8*0.03))))
 	f.second.SetLimit(rate.Limit(float64(kbps) * 1000 / 8))
 }
 
@@ -174,13 +192,15 @@ func (f *film) put(p Picture) {
 		}
 		f.needKey = true
 	}
-	drop := f.needKey
+	drop, ask := f.needKey, !now.Before(f.drained)
 	if !drop {
 		f.waiting = append(f.waiting, waits{p, now})
 	}
 	f.mu.Unlock()
 	if drop {
-		f.want()
+		if ask {
+			f.want()
+		}
 		return
 	}
 	select {
@@ -288,7 +308,13 @@ func (f *film) due(n uint16, now time.Time, asked bool) (x *rtp.Packet, second b
 		wait = f.round + says
 	}
 	h := &f.kept[n%keeps]
-	if h.x == nil || h.x.SequenceNumber != n || h.has || h.past || now.Sub(h.again) < wait {
+	if h.x == nil || h.x.SequenceNumber != n || h.has || h.past {
+		return nil, false
+	}
+	if asked {
+		h.asked = now
+	}
+	if now.Sub(h.again) < wait {
 		return nil, false
 	}
 	h.again, f.lost = now, now
@@ -390,7 +416,7 @@ func (f *film) passes() {
 func (f *film) stands(now time.Time) bool {
 	bytes, oldest := 0, now
 	for i := range f.kept {
-		if h := &f.kept[i]; h.x != nil && h.said && !h.has && !h.past {
+		if h := &f.kept[i]; h.missing(now, f.round) {
 			if bytes += h.size; h.sent.Before(oldest) {
 				oldest = h.sent
 			}
@@ -449,22 +475,23 @@ func (f *film) arrived(seen rtpfb.Report) (all []word, missing []uint16) {
 			f.last.open--
 		}
 	}
-	if len(missing) == 0 || !f.stands(time.Now()) {
+	if !f.stands(time.Now()) {
 		return all, missing
 	}
 	f.passes()
 	f.era++
 	if len(f.waiting) == 0 || !f.waiting[0].Key {
-		f.waiting, f.needKey = nil, true
-		f.want()
+		// What stands in the queue of a router is of no use any more, and gets through all the same.
+		f.waiting, f.needKey, f.drained = nil, true, time.Now().Add(f.queue)
+		time.AfterFunc(f.queue, f.want)
 	}
 	return all, nil
 }
 
-// fills says whether a queue stands.
-func (f *film) fills(yes bool) {
+// fills says how long the queue is.
+func (f *film) fills(queue time.Duration) {
 	f.mu.Lock()
-	f.full = yes
+	f.full, f.queue = queue > standing, queue
 	f.mu.Unlock()
 }
 

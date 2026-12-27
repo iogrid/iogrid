@@ -17,13 +17,13 @@ const OPEN_WITHIN = 10_000;
 /** A page that was away for longer may have a connection that is dead, and nobody has told it. */
 const SLEPT = 20_000;
 /** So often the page looks whether something has come. */
-const LOOK_EVERY = 100;
+const LOOK_EVERY = 50;
 /** After so long without a word it asks whether it still gets through: a line that breaks says nothing by itself. */
-const ASK_AFTER = 500;
+const ASK_AFTER = 300;
 /** And now and then all the same: so it knows how long an answer takes. */
 const ASK_EVERY = 5_000;
 /** An answer comes within a few round trips, and never is anybody called dead sooner than after the first of these, or later than the second. */
-const PATIENCE = { least: 500, most: 4_000 };
+const PATIENCE = { least: 400, most: 4_000 };
 /** One that could not be opened is tried again after so long. */
 const SPARE_AGAIN = 1_000;
 /** After so long without a word he reads that there is no connection. */

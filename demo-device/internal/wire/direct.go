@@ -27,8 +27,8 @@ const (
 // Alive goes over the channel, and the page sends it back as it is. A side that has heard nothing for
 // Silent goes back to the relay.
 const (
-	AliveEvery = 200 // milliseconds
-	Silent     = 1200
+	AliveEvery = 100 // milliseconds
+	Silent     = 500
 	// HandsASecond of the visitor count; what is more comes through the relay, which slows it down.
 	HandsASecond = 120
 	// Candidates of each side count in one try.
@@ -95,7 +95,7 @@ func Sent(try, pictures, bytes int) []byte {
 
 // Alive is the word that the page sends back.
 func Alive(n uint32) []byte {
-	return []byte(`{"t":"alive","n":` + strconv.FormatUint(uint64(n), 10) + `}`)
+	return []byte(`{"t":"alive","n":` + strconv.FormatUint(uint64(n), 10) + `,"every":` + strconv.Itoa(AliveEvery) + `}`)
 }
 
 // CandidateLine is the candidate m as ICE writes it. All are of one kind: the address that a server

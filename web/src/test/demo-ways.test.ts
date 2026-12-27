@@ -251,6 +251,24 @@ describe("both ways", () => {
     expect([routes, doubts]).toEqual([["both", "direct", "relay", "both"], 1]);
   });
 
+  it("notices it sooner when the device says that it speaks ten times a second, and a picture that comes is a word too", async () => {
+    begins();
+    await offers();
+    opens();
+    let rtpTimestamp = 1;
+    Object.assign(peer().receiver, { getSynchronizationSources: () => [{ rtpTimestamp }] });
+    sees();
+    peer().hands.onmessage!({ data: '{"t":"alive","n":1,"every":100}' });
+    for (let i = 0; i < 20; i++) {
+      vi.advanceTimersByTime(400);
+      rtpTimestamp += 3000;
+    }
+    vi.advanceTimersByTime(500);
+    expect([routes, doubts]).toEqual([["both", "direct"], 0]);
+    vi.advanceTimersByTime(50);
+    expect([routes, doubts]).toEqual([["both", "direct", "relay"], 1]);
+  });
+
   /** A line that has worked, and then falls silent. */
   const loses = async (after = 500) => {
     begins();

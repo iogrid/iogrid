@@ -1417,21 +1417,100 @@ func TestPaced(t *testing.T) {
 	p.marks, p.sent = []mark{old}, 100
 	p.answered(old, old.at.Add(time.Millisecond))
 	waits("an answer of an hour ago", false)
-	p.marks, p.sent = []mark{{time.Now(), 200}}, 200
-	waits("a little is on the way", false)
+	p.marks, p.sent = []mark{{time.Now().Add(-5 * time.Millisecond), 200}}, 200
+	waits("one picture is on the way, and may be large", false)
+	// The line explains a millisecond. What waits for longer than that and a little more stands in a queue.
+	p.marks, p.sent = append(p.marks, mark{time.Now().Add(-4 * time.Millisecond), 300}), 300
+	waits("the second one waits for the first", true)
+	p.marks[1].at = time.Now().Add(time.Millisecond)
+	waits("and not yet for long", false)
 	p.sent = p.taken + onTheWay
 	waits("much is on the way", true)
 	begin := time.Now()
 	if err := p.ready(bg); err == nil || time.Since(begin) < (viewerTakes-5)*second {
 		t.Errorf("no answer comes: %v after %v", err, time.Since(begin))
 	}
-	p.marks[0].at = time.Now()
-	go p.answered(p.marks[0], time.Now())
-	p.sent = 200
+	p.marks[0].at, p.sent = time.Now(), 300
+	go p.answered(p.marks[1], time.Now())
 	if err := p.ready(bg); err != nil {
 		t.Errorf("he has answered: %v", err)
 	}
-	// The line explains a millisecond. What takes longer than that and a little more is a queue.
-	p.marks = []mark{{time.Now().Add(-5 * time.Millisecond), 300}}
-	waits("the answer is late", true)
+}
+
+// line is what a visitor's line does with pictures, and what the relay learns from it: carries is kbit/s. It returns the rate, and how long
+// a picture has waited at the most.
+func (f *flow) line(p *paced, from time.Time, long time.Duration, carries float64) (kbps int, queue time.Duration) {
+	const way = 20 * time.Millisecond
+	type due struct {
+		m  mark
+		at time.Time
+	}
+	var on []due
+	free := from
+	for now := from; now.Before(from.Add(long)); now = now.Add(time.Second / 30) {
+		for len(on) > 0 && !on[0].at.After(now) {
+			p.answered(on[0].m, on[0].at)
+			on = on[1:]
+		}
+		if wait, _ := p.full(now); wait {
+			p.late(now)
+			continue
+		}
+		size := f.kbps * 1000 / 8 / 30
+		start := now
+		if free.After(now) {
+			start = free
+		}
+		queue = max(queue, start.Sub(now))
+		free = start.Add(time.Duration(float64(size) * 8 / carries * float64(time.Millisecond)))
+		p.sent += int64(size)
+		m := mark{now, p.sent}
+		p.marks = append(p.marks, m)
+		on = append(on, due{m, free.Add(2 * way)})
+	}
+	for _, d := range on {
+		p.answered(d.m, d.at)
+	}
+	return f.kbps, queue
+}
+
+func TestFlow(t *testing.T) {
+	var told []int
+	f := newFlow(0, func(kbps int) { told = append(told, kbps) })
+	p := newPaced(nil, time.Second, f.heard)
+	at := time.Now()
+	goes := func(long time.Duration, carries float64) (int, time.Duration) {
+		at = at.Add(long)
+		return f.line(p, at.Add(-long), long, carries)
+	}
+	if kbps, _ := goes(5*time.Second, 20_000); kbps != usualKbps || len(told) > 0 {
+		t.Errorf("%d kbit/s on a wide line, and the device hears %v", kbps, told)
+	}
+	if kbps, _ := goes(time.Second, 700); kbps > 700 {
+		t.Errorf("%d kbit/s, a second after the line has become one of 700", kbps)
+	}
+	goes(time.Second, 700)
+	for range 10 {
+		if kbps, queue := goes(time.Second, 700); kbps < 350 || queue > 200*time.Millisecond {
+			t.Errorf("then %d kbit/s, and a picture waits for %v", kbps, queue)
+		}
+	}
+	if kbps, _ := goes(4*time.Second, 20_000); kbps != usualKbps || told[len(told)-1] != usualKbps {
+		t.Errorf("%d kbit/s, 4 s after the line is wide again; the device hears %v", kbps, told)
+	}
+	// The page has a slow browser. Then the line is good for less than that, and wide again.
+	if got := f.asks(1500); got != 1500 || f.now() != 0 {
+		t.Errorf("%d for the device, and %d against the line", got, f.now())
+	}
+	goes(2*time.Second, 700)
+	if f.now() == 0 || f.now() > 800 {
+		t.Errorf("%d kbit/s", f.now())
+	}
+	if goes(5*time.Second, 20_000); f.now() != 0 || told[len(told)-1] != 1500 {
+		t.Errorf("%d kbit/s, the device hears %v", f.now(), told)
+	}
+	// The next visitor of the same phone begins with what the device was told.
+	if f = newFlow(500, nil); f.now() != 500 || f.asked() != usualKbps {
+		t.Errorf("%d of %d", f.now(), f.asked())
+	}
 }

@@ -205,8 +205,8 @@ func TestLine_Changes(t *testing.T) {
 	}
 	goes(5 * time.Second)
 	r.kbps = 20000
-	if kbps, _ := goes(3 * time.Second); kbps < usualKbps {
-		t.Errorf("%d kbit/s, 3 s after the line is wide again", kbps)
+	if kbps, _ := goes(2500 * time.Millisecond); kbps < usualKbps {
+		t.Errorf("%d kbit/s, 2.5 s after the line is wide again", kbps)
 	}
 }
 
@@ -292,11 +292,19 @@ func TestFilm_Anew(t *testing.T) {
 		return f
 	}
 	f := begun(20)
+	f.fills(100 * time.Millisecond)
 	if _, missing := f.arrived(report(0, 10)); len(missing) != 10 || !f.of() || len(f.wants) > 0 {
 		t.Errorf("%d go again", len(missing))
 	}
-	if _, missing := f.arrived(report(10, 12)); len(missing) > 0 || f.of() || len(f.wants) != 1 || len(f.sizes()) > 0 || !f.needKey {
+	if _, missing := f.arrived(report(10, 12)); len(missing) > 0 || f.of() || len(f.sizes()) > 0 || !f.needKey {
 		t.Errorf("%d go again, %v wait", len(missing), f.sizes())
+	}
+	if f.put(Picture{}); len(f.wants) > 0 {
+		t.Error("the line is full of what nobody needs any more")
+	}
+	time.Sleep(120 * time.Millisecond)
+	if len(f.wants) != 1 {
+		t.Error("nobody asks for a key frame")
 	}
 	if x, _ := f.due(3, time.Now(), true); x != nil {
 		t.Error("he asks for something that nobody needs any more")
@@ -307,6 +315,11 @@ func TestFilm_Anew(t *testing.T) {
 
 	f = begun(1)
 	f.kept[0].sent = time.Now().Add(-stuck - time.Millisecond)
+	f.kept[0].again = time.Now().Add(-time.Second)
+	if f.arrived(report(0, 1)); !f.of() {
+		t.Error("it went out again, and he does not ask for it any more")
+	}
+	f.due(0, time.Now(), true)
 	f.put(Picture{Key: true, Data: make([]byte, 9)})
 	if f.arrived(report(0, 1)); f.of() || len(f.wants) > 0 || f.needKey || len(f.sizes()) != 1 {
 		t.Error("the key frame is there already")

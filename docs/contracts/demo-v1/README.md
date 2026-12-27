@@ -148,12 +148,12 @@ then everything goes through the relay as before.
 | Step | Who | Message, through the relay |
 |---|---|---|
 | 1 | relay to visitor | `{"t":"ways","direct":true,"stun":["host:3478"]}`: the device can, and nobody has switched it off. `{"t":"ways","direct":false}` later: not any more; the page closes its end at once |
-| 2 | visitor | `{"t":"direct","try":1}`, when he sees the first picture. The relay adds `"stun"` for the device. `try` goes up by 1 with each, and is in all that follows; what belongs to another try than the last one counts for nothing |
-| 3 | device | `{"t":"offer","try":1,"ufrag":"…","pwd":"…","fingerprint":"0A:…"}`: its end of ICE, and the SHA-256 of a certificate that is new for this try |
+| 2 | visitor | `{"t":"direct","try":1}`, when he sees the first picture. The relay adds `"stun"` for the device. `try` goes up by 1 with each, and is in all that follows; what belongs to another try than the last one counts for nothing. With `"goes_on":1` he asks for the connection that try 1 has made ([over another network](#over-another-network)) |
+| 3 | device | `{"t":"offer","try":1,"ufrag":"…","pwd":"…","fingerprint":"0A:…"}`: its end of ICE, and the SHA-256 of a certificate that is new for this try. With `"goes_on":1` it is the certificate and the connection of try 1, and only `ufrag` and `pwd` are new. Without: a new connection, also when he had asked for the old one |
 | 4 | visitor | `{"t":"answer", …}` with the same fields |
 | 3, 4 | both | `{"t":"candidate","try":1,"ip":"203.0.113.7","port":50000}`: where this end may be reached (UDP), as soon as it knows. Up to 8 from each |
 | 5 | visitor | `{"t":"way","try":1,"way":"direct"}`: he **sees** a picture that came directly. Only now the device sends none to the relay any more. The relay drops it as long as no picture has gone to him through the relay: his time runs from that one |
-| end | either, or the relay | `{"t":"way","try":1,"way":"relay"}`: this try is over, whatever it was at. Both close their end, and a try that is over stays over. The device's next picture to the relay is a key frame |
+| end | either, or the relay | `{"t":"way","try":1,"way":"relay"}`: this try is over, whatever it was at, and it stays over. A connection that had stood is kept for a while, any other one is closed. The device's next picture to the relay is a key frame |
 | | relay to device | `{"t":"gone"}`: the visitor's connection has ended. The device closes its end at once and lifts his fingers. Only to a device whose `hello` said `direct`: an older one gets an `up` for each finger |
 | | device | `{"t":"sent","try":1,"pictures":150,"bytes":1250000}`: what went directly since the last one, every 5 s and at the end. For the relay's metrics, and it goes no further |
 
@@ -167,7 +167,15 @@ stands (a new `hello` says so), and back to `jpeg` when the try is over; in betw
 **A candidate is an address of the open internet** with a port from 1024 on. The relay drops all others, and the device looks again: a
 visitor must not make the machine knock at what stands in the home around it, nor a device the browser in his. Names (`….local`, which
 browsers show instead of inner addresses) are dropped too. A side whose candidates are all dropped can still be reached: the other one
-sees where its packets come from.
+sees where its packets come from. So with IPv6 a visitor who is in the home of the machine finds it: the machine knocks at nobody in its own networks, but
+it answers whoever knocks from there with the password of this try.
+
+### Over another network
+
+A visitor who leaves his Wi-Fi has the same browser with another address. When a direct way that had stood goes silent, both ends send no picture and take no touch
+over it any more, and keep the connection: the device for 30 s, the page for 28 s. The page's next `direct` names the try that has made it, in `goes_on`, and
+the `offer` says so too when the device still has it. Then only ICE begins anew (RFC 8445, 9: new `ufrag` and `pwd`, new candidates); certificate, keys, decoder and channel stay.
+The relay carries the pictures meanwhile, and the fingers count from 1 as in each try. The word `gone` does not end the kept connection.
 
 ### The data channel
 
@@ -175,11 +183,17 @@ sees where its packets come from.
 
 | Who | Message |
 |---|---|
-| visitor | what he does, with its number, exactly as through the relay. The device reads it as strictly as the relay does |
-| device | `{"t":"alive","n":17}` five times a second. The page sends each one back as it is, at once and not by a timer: a hidden tab has slow ones |
+| visitor | what he does, with its number, exactly as through the relay. The device reads it as strictly as the relay does. In a connection that goes on each has its `"try"` as well: one of the try before may still be on its way |
+| device | `{"t":"alive","n":17,"every":100}` ten times a second. The page sends each one back as it is, at once and not by a timer: a hidden tab has slow ones |
 
-**Whoever has heard nothing in the channel for 1.2 s goes back to the relay** (step "end"), without waiting for what ICE says, which takes 5 s
-and more. The page keeps the last picture until one from the relay is drawn. So the picture goes on within 2 s.
+**Whoever has heard nothing for 0.5 s goes back to the relay** (step "end"), without waiting for what ICE says, which takes 5 s
+and more. For the page a packet of a picture is a word too, and for the device what the browser says about its packets. An `alive` without `every` is of an older
+device, which says it five times a second: there the page waits for 0.7 s. The page keeps the last picture until one from the relay is drawn.
+
+### The rate
+
+The device numbers all packets of the connection, and the browser says about ten times a second when each of them came
+(`transport-cc`). From that the device finds out what the line carries; nobody tells it. ADR 0006, section 14.
 
 ### One row of fingers over two ways
 
@@ -197,19 +211,24 @@ somebody is there. `order` in the vectors has examples. What has waited for 2 s 
 | the demo | the same limits as ever, and the relay's: it closes the socket of the device, and the device closes both ways. So does a device that has heard nothing from the relay for 40 s, not even a ping |
 | the device's line to the relay | when it breaks, whoever sees the picture directly goes on for up to 40 s, and longer when the line is back by then. In that time nobody brings what the channel has lost: after 0.2 to 0.4 s the device goes on without it. With its next connection his fingers go up. When the way ends meanwhile, the device says `way` `relay` with it. A try that is not that far is over |
 | the visitor's socket | when it ends the direct way ends with it (`gone`). The next one begins with `direct`, as a new try |
-| from `direct` to the picture | 10 s, then the page sends `way` `relay`. The next try at the earliest 5 s after one that had worked or that ended in a tab that was not seen, else after 60 s |
+| from `direct` to the picture | 10 s, then the page sends `way` `relay`. The next try follows at once when the one before had worked for 10 s, after 5 s when it had worked for less or ended in a tab that was not seen, else after 60 s |
 | tries | 10 in one connection of the visitor; the relay drops more |
 | messages in the channel | 120 a second. The device drops more; they come through the relay |
 | a broken message in the channel | ends the try |
 
 ## Does the visitor's page still get through?
 
-A line of the visitor that breaks without a word (his router has lost the internet, he is in a lift) ends nothing: his picture only stands
-still, and what he does waits in his browser and arrives a minute later. So the page says `{"t":"line"}` every 1.5 s while it is seen, and
-the relay says `{"t":"line"}` back at once. That is no touch: a demo that nobody uses still ends. It is for the relay alone, and the device can
-neither send it nor get it. Once the relay has answered in this connection, a page that has read nothing at all after two of its questions says
-that there is no connection, and takes nothing more; after four it connects again. A page that never got an answer waits for none: an older
-relay drops the question.
+A line of the visitor that breaks without a word (he has left his Wi-Fi, his router has lost the internet) ends nothing: his picture only stands
+still, and what he does waits in his browser and arrives a minute later. So the page says `{"t":"line"}` when it has read nothing for 0.3 s, and every 5 s while it is seen, and
+the relay says `{"t":"line","paces":true}` back at once. That is no touch: a demo that nobody uses still ends. It is for the relay alone, and the device can
+neither send it nor get it.
+
+- **No word for longer than an answer usually takes, 0.4 s at the least:** the page opens a second connection beside the first one. Whichever speaks first goes on. The second one says its `view`
+  only when it is open and the first one is still silent, so a line that was only slow loses nothing.
+- After 3 s without a word it says that there is no connection, and takes nothing more; after 6 s it begins anew.
+- A page that never got an answer waits for none: an older relay drops the question.
+- `paces` says that this relay finds out by itself what the visitor's line carries ([below](#what-the-relay-does-with-a-message)). Then the page sends `quality` only for its own decoder. An older
+  relay leaves the word out, and the page goes on to ask for less when pictures are missing. An older page does not know the word and does the same: the smaller one of the two counts.
 
 ## What the relay does with a message
 
@@ -222,7 +241,7 @@ missing field) ends the connection.
 | short message, either way | 4 KiB |
 | visitor | 120 messages a second; faster ones wait |
 | device | 1 MiB for a picture, 2 MiB a second on the average; one that takes nothing for 10 s is lost |
-| slow visitor | behind a picture goes a ping. The next picture waits while that has no answer and is a second old, or 256 KiB are behind it. What waits is dropped up to the next key frame. No answer for 15 s: he is gone |
+| slow visitor | behind each picture goes a ping, and its answer says how long that one had to wait for those before it, and how many bytes came through. When the picture before the last one is 120 ms later than the line explains, or 256 KiB are on the way, the next one waits; what waits is dropped up to the next key frame. And the relay sends the device a `quality` of its own, within a tenth of a second, so that the pictures get smaller before they wait: down to what came through, and up again when nothing waits. It is never more than the page has asked for. No answer for 15 s: he is gone |
 | silence | a ping every 15 s; two of them in a row without an answer within 20 s, and without a whole message in that time, end the connection. So whoever sends is there. A device that can come back gets one every 5 s, and three without an answer within 5 s end its connection: that costs it nothing. Its visitor knows it after 6 s ([is the line alive?](#a-line-that-breaks)) |
 | sockets | 8 of one demo; 400 in one pod; 100 visitors who have not shown a key; 100 devices whose key is not checked yet, one more gets `503` and tries again. No limit counts an address: our entries hide it |
 

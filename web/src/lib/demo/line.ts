@@ -2,10 +2,13 @@ import { endOf, lineOf, offerOf, placeOf } from "./description";
 import type { Candidate, End, ToServer } from "./protocol";
 
 /**
- * Whoever has heard nothing for so long takes the relay. The device says something five times a second, and ICE itself notices it after 5 s
- * and more. A line that was only gone for a moment is no loss: it goes on where it was, and the relay brings the picture meanwhile.
+ * Whoever has heard nothing for so long takes the relay: no packet of a picture, and no word. The device says something ten times a second,
+ * and an older one, that does not say how often, five times. ICE itself notices it after 5 s and more. A line that was only gone for a
+ * moment is no loss: it goes on where it was, and the relay brings the picture meanwhile.
  */
-const SILENT = 700;
+const SILENT = 500;
+const SILENT_OLDER = 700;
+const LOOK_EVERY = 50;
 
 /** So many places of one end count in a try. */
 const PLACES = 8;
@@ -31,7 +34,11 @@ export class Line {
   /** Our end is on its way to the device. Not sooner do places count, on either side. */
   private answered: Promise<boolean>;
   private places = 0;
-  private silence?: ReturnType<typeof setTimeout>;
+  private looks?: ReturnType<typeof setInterval>;
+  private word = 0;
+  private silent = SILENT_OLDER;
+  private receiver?: RTCRtpReceiver;
+  private stamp?: number;
   private closed = false;
   private rests = false;
 
@@ -69,7 +76,8 @@ export class Line {
   /** Its way is gone. Nothing of it counts until it goes on. */
   rest(): void {
     this.rests = true;
-    clearTimeout(this.silence);
+    clearInterval(this.looks);
+    this.looks = undefined;
   }
 
   /** The two ends look for another way (an ICE restart). All that is slow is done already: who they are, and the decoder. */
@@ -102,7 +110,8 @@ export class Line {
 
   close(): void {
     this.closed = true;
-    clearTimeout(this.silence);
+    clearInterval(this.looks);
+    this.looks = undefined;
     document.removeEventListener("click", this.play, true);
     document.removeEventListener("visibilitychange", this.goesOn);
     this.video.removeEventListener("pause", this.goesOn);
@@ -128,15 +137,24 @@ export class Line {
   private message(data: unknown): void {
     this.heard();
     // It goes back from here and not by a timer: those of a tab that is not seen are slow.
-    if (typeof data === "string" && /^\{"t":"alive"[,}]/.test(data) && this.hands.readyState === "open") this.hands.send(data);
+    if (typeof data !== "string" || !/^\{"t":"alive"[,}]/.test(data)) return;
+    if (data.includes('"every":')) this.silent = SILENT;
+    if (this.hands.readyState === "open") this.hands.send(data);
   }
 
   private heard(): void {
-    clearTimeout(this.silence);
-    if (!this.closed && !this.rests) this.silence = setTimeout(() => this.fails(), SILENT);
+    this.word = Date.now();
+    if (this.looks !== undefined || this.closed || this.rests) return;
+    this.looks = setInterval(() => {
+      const stamp = this.receiver?.getSynchronizationSources?.()[0]?.rtpTimestamp;
+      if (stamp !== this.stamp) this.word = Date.now();
+      this.stamp = stamp;
+      if (Date.now() - this.word >= this.silent) this.fails();
+    }, LOOK_EVERY);
   }
 
   private shows({ track, receiver }: RTCTrackEvent): void {
+    this.receiver = receiver;
     // This is no film: each picture at once. The second name is the older one, in Chrome and Safari.
     Object.assign(receiver, { jitterBufferTarget: 0, playoutDelayHint: 0 });
     const { video } = this;

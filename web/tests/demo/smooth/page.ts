@@ -30,6 +30,7 @@ const lab = {
 };
 Object.assign(window, { lab });
 
+let shown = -1;
 const read = (from: HTMLCanvasElement | HTMLVideoElement, width: number, height: number, direct: 0 | 1) => {
   if (!width) return;
   const now = Date.now();
@@ -37,6 +38,9 @@ const read = (from: HTMLCanvasElement | HTMLVideoElement, width: number, height:
   const { data } = small.getImageData(0, 0, 16, 2);
   let word = 0;
   for (let i = 0; i < 32; i++) word = word * 2 + (data[4 * i]! > 128 ? 1 : 0);
+  // The same picture again, when the glass goes from one way to the other, is no new one.
+  if (word === shown) return;
+  shown = word;
   const age = ((now & 0xffffff) - Math.floor(word / 256) + 0x1000000) % 0x1000000;
   lab.pictures.push([now - lab.begun, age, word % 256, direct]);
 };

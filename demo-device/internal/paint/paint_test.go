@@ -6,6 +6,7 @@ import (
 	"image"
 	"image/color"
 	"image/jpeg"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -37,10 +38,10 @@ func (s *scribe) Encode(p *image.YCbCr, key bool, _ time.Duration) ([]byte, bool
 	key, s.first = key || !s.first, true
 	return []byte("a picture"), key, nil
 }
-func (s *scribe) Rate(kbps int) error {
+func (s *scribe) Rate(fps, kbps int) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.rates = append(s.rates, kbps)
+	s.rates = append(s.rates, fps, kbps)
 	return nil
 }
 func (s *scribe) Codec() string { return "avc1.42c01f" }
@@ -155,7 +156,7 @@ func TestVideo(t *testing.T) {
 	if saw := e.scribe(0).saw; saw[len(saw)-1].Y[70*64] != 235 || saw[len(saw)-1].Y[72*64] != saw[0].Y[0] {
 		t.Error("the encoder does not see what has changed, or sees more")
 	}
-	if rates := e.scribe(0).rates; len(rates) != 1 || rates[0] != 900 {
+	if rates := e.scribe(0).rates; !slices.Equal(rates, []int{18, 900}) {
 		t.Errorf("rates: %v", rates)
 	}
 
@@ -251,5 +252,14 @@ func BenchmarkTake(b *testing.B) {
 		p.Take(720, 1280, stride, pixels[n%2])
 		toYUV(yuv, p.last, 0, 1280)
 		n++
+	}
+}
+
+// On a slow line there are fewer pictures, one as far from the other, and on a very slow one still enough to follow.
+func TestSmooth(t *testing.T) {
+	for kbps, fps := range map[int]int{200: 8, 700: 14, 1500: 30, 6000: 30} {
+		if got := smooth(kbps); got != fps {
+			t.Errorf("%d kbit/s: %d pictures a second, want %d", kbps, got, fps)
+		}
 	}
 }

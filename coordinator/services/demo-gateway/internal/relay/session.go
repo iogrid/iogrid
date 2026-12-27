@@ -500,6 +500,7 @@ func (s *session) serveViewer(ctx context.Context, conn *socket) {
 // write sends what is in the line of the visitor.
 func (s *session) write(ctx context.Context, v *viewer) {
 	out := newPaced(v.conn.Conn, s.hub.Second, v.flow.heard)
+	out.begins(ctx)
 	for {
 		err := out.ready(ctx)
 		var it item

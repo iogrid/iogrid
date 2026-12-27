@@ -1,12 +1,13 @@
 /**
  * Drives the measuring stand (demo-device/lab.sh, demo-device/smooth_lab_test.go): one visit after the other, each over a pretended line,
- * and a row of numbers for each. LAB_ONLY takes the visits whose names have this word.
+ * and a row of numbers for each. LAB_ONLY takes the visits whose names have this word, and LAB_ALL prints each picture: when it was seen,
+ * how old it was, and whether it came directly.
  */
 import { setTimeout as sleep } from "node:timers/promises";
 
 import { chromium } from "@playwright/test";
 
-const { LAB_SITE: site, LAB_EDGE: edge, LAB_ID: id, LAB_ONLY: only = "" } = process.env;
+const { LAB_SITE: site, LAB_EDGE: edge, LAB_ID: id, LAB_ONLY: only = "", LAB_ALL } = process.env;
 
 /** `delay` is one way, in ms. `queue`: so many ms wait in the router at the narrow place before it drops. */
 const both = (kbps, delay, loss = 0, queue = 200) => ({ down: { kbps, delay, loss, queue }, up: { kbps: kbps && Math.max(500, kbps / 4), delay, loss, queue } });
@@ -97,6 +98,7 @@ for (const v of visits.filter((v) => v.name.includes(only))) {
     row[`turn${i + 1}_direct_again`] = routes.find(([r, to]) => r > t && to === "direct")?.[0] - t || "-";
   });
   console.log("ROW " + JSON.stringify(row));
+  if (LAB_ALL) console.log("  all " + pictures.map(([t, age, , direct]) => `${t}:${age}${direct ? "d" : "r"}`).join(" "));
   if (turns.length) {
     console.log("  routes " + JSON.stringify(routes) + " links " + JSON.stringify(links) + " turns " + JSON.stringify(turns));
     console.log("  kbps " + rates.filter((_, i) => i % 5 === 0).map(([t, k]) => `${(t / 1000).toFixed(0)}:${k}`).join(" "));
