@@ -2036,7 +2036,7 @@ On the Mac itself `iogridd status` says the same, and `/private/var/log/iogrid/i
 
 ## 12. Macs that their owners have paused on the website
 
-An owner pauses his Mac under **My Macs** from any device, and lets it go on there. The time is `paused_at` in `providers`, the database of `providers-svc`; empty means that it is not paused. A pause that somebody made at the Mac itself (`iogridd pause`) is not in there, and nothing of this section ends it.
+An owner pauses his Mac under **My computers** from any device, and lets it go on there. The time is `paused_at` in `providers`, the database of `providers-svc`; empty means that it is not paused. A pause that somebody made at the Mac itself (`iogridd pause`) is not in there, and nothing of this section ends it.
 
 While `providers-svc` does not answer, `workloads-svc` goes by its last answer for each machine: one that was paused, or must have a new version, gets nothing new until there is an answer again. If `workloads-svc` starts again in that time, it has had none, and then only what the program itself knows of its pause counts. So start `providers-svc` first.
 

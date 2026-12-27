@@ -4,7 +4,7 @@ import * as React from "react";
 import Link from "next/link";
 import type { Route } from "next";
 
-import { ButtonLink, Input, Section, Trouble } from "@/design";
+import { ButtonLink, Input, OsSign, Section, Trouble } from "@/design";
 import { formatGrid } from "@/lib/grid";
 import { hostInfoLines } from "@/lib/host-info";
 import { read, useNow } from "@/lib/look";
@@ -99,7 +99,8 @@ function Everything() {
             const { says, bad } = stateOf(mac);
             const [system, hardware] = hostInfoLines(mac.hostInfo);
             return (
-              <li key={id} className="stk1" data-testid="mac">
+              <li key={id} className="stk" data-testid="mac">
+                <OsSign platform={mac.hostInfo?.platform} />
                 <div className="w">
                   <b>
                     <Link href={pageOfMac(id) as Route}>{nameOf(mac)}</Link>

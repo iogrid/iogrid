@@ -161,7 +161,7 @@ test("the pages fit a screen 360 pixels wide", async ({ page, context }) => {
     }),
   );
   await page.setViewportSize({ width: 360, height: 740 });
-  for (const path of ["/macs/new", "/macs/new/gets", "/macs/new/small", "/macs/new/get?system=mac"]) {
+  for (const path of ["/macs/new", "/macs/new/mac", "/macs/new/gets", "/macs/new/small", "/macs/new/get?system=mac"]) {
     await page.goto(path);
     await expectNoSidewaysScroll(page);
   }
@@ -178,7 +178,7 @@ test("the pages fit a screen 360 pixels wide", async ({ page, context }) => {
 
 test("old links with a code lead to the page with the line", async ({ page, context }) => {
   await signIn(context, user());
-  for (const old of ["/mac", "/onboard", "/onboard/ABC123", "/onboard/redirect?token=ABC123"]) {
+  for (const old of ["/mac", "/pc", "/onboard", "/onboard/ABC123", "/onboard/redirect?token=ABC123"]) {
     await page.goto(old);
     expect(new URL(page.url()).pathname).toBe("/macs/new/get");
     await expect(

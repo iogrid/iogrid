@@ -99,6 +99,13 @@ ul.say {
 .pub .macp {
   margin-top: auto;
   padding-bottom: 12px;
+  font-size: 190px;
+  line-height: 1;
+}
+.yours {
+  margin-top: 1.875rem;
+  font-size: 9rem;
+  line-height: 1;
 }
 .stage.pub > .lk {
   position: absolute;
@@ -118,7 +125,7 @@ ul.say {
 }
 .stage.pub > .lk.b {
   right: calc(50% + 186px);
-  left: calc(var(--pad) + 306px);
+  left: calc(var(--pad) + 176px);
   --bg: var(--sun);
 }
 
@@ -317,6 +324,11 @@ ul.say {
   justify-content: flex-end;
   min-height: 210px;
   text-align: center;
+}
+.trio > div > .os {
+  margin: 0;
+  font-size: 92px;
+  color: var(--fg);
 }
 .trio > div > b {
   font: 700 1.625rem/1 var(--fd);
@@ -611,9 +623,7 @@ a.inline-flex {
   .pub .macp {
     margin-top: 26px;
     padding: 0;
-  }
-  .pub .macp svg {
-    width: 176px;
+    font-size: 112px;
   }
   .stage.pub > .lk {
     display: none;

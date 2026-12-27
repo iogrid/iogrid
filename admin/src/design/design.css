@@ -425,6 +425,40 @@
   .list > li:last-child {
     border-bottom: 1px solid var(--line);
   }
+  /* whose system a machine has: the sign is seen first */
+  .os {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    width: 1.1em;
+    height: 1em;
+    font-size: 34px;
+    line-height: 1;
+  }
+  .os > :is(svg, img) {
+    display: block;
+    width: auto;
+    height: 1em;
+  }
+  .os.win > svg {
+    height: 0.84em;
+  }
+  .os.linux > img {
+    height: 1.06em;
+  }
+  .withos {
+    display: flex;
+    align-items: center;
+    gap: 0.4em;
+  }
+  .withos > .os {
+    font-size: 1.15em;
+  }
+  /* The head is dark in light mode too, and Tux is black. */
+  .field.ink .os.linux > img {
+    filter: drop-shadow(0 0 1px #fff) drop-shadow(0 0 1px #fff);
+  }
   .w {
     flex: 1 1 200px;
     min-width: 0;
@@ -821,6 +855,10 @@
 /* In the dark: only what the values do not already say. */
 @media (prefers-color-scheme: dark) {
   :where(.io) {
+    /* Tux is black: a light line around him */
+    .os.linux > img {
+      filter: drop-shadow(0 0 1px #fff) drop-shadow(0 0 1px #fff);
+    }
     .field.bad {
       --fg: #FBEBE8;
       --soft: #E2B5AD;

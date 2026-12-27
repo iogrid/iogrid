@@ -209,7 +209,7 @@ function Form({ workspace, all, has, from }: { workspace: string; all: Phones; h
                     />
                     <span>
                       <span className="kp">
-                        <Drawn kind={k} state={open ? "open" : "paused"} apps={app && kind === k && !no ? [name.trim() || nameOf(app)] : []} />
+                        <Drawn kind={k} apps={app && kind === k && !no ? [name.trim() || nameOf(app)] : []} />
                       </span>
                       <b>{KIND[k]}</b>
                       <small>{open ? OPENS[k] : k === "ios" ? "Not open for you yet" : "Closed for a moment"}</small>

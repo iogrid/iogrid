@@ -387,6 +387,11 @@
     outline: 3px solid var(--focus, var(--o));
     outline-offset: 3px;
   }
+  .opt > span > .os {
+    font-size: 30px;
+    min-width: 32px;
+    justify-content: center;
+  }
   .opt b {
     font: 600 1.1875rem/1.25 var(--fd);
     display: block;
@@ -562,10 +567,22 @@
     outline-offset: -5px;
     border-radius: 26px;
   }
-  .seg svg {
-    width: 23px;
-    height: 23px;
+  .seg > svg {
+    width: 27px;
+    height: 27px;
     flex: none;
+  }
+  .seg > .os {
+    font-size: 27px;
+  }
+  /* An iPhone has the sign of a Mac: here, where both can stand in one line, it has its shape around it. */
+  .seg > .os.held {
+    height: 31px;
+    width: 20px;
+    justify-content: center;
+    border: 2px solid;
+    border-radius: 5px;
+    font-size: 13px;
   }
 
   /* the stage: in, balance, out */
@@ -851,61 +868,58 @@
     max-width: 330px;
   }
 
-  /* things: a Mac, a phone, a home */
-  .mac {
-    display: block;
-    height: auto;
+  /* things: whose system it has, a phone, a home */
+  /* The signs of Windows, Linux, Apple and Android: one em high, and by eye all of one size. */
+  .os {
+    position: relative;
+    display: inline-flex;
     flex: none;
+    align-items: center;
+    height: 1em;
+    line-height: 1;
+  }
+  .os > :is(svg, img) {
+    display: block;
+    width: auto;
+    height: 1em;
     overflow: visible;
   }
-  .mac .al1 {
-    fill: #F5F7F7;
+  .os.win > svg {
+    height: 0.84em;
   }
-  .mac .al2 {
-    fill: #DDE3E4;
+  .os.linux > img {
+    height: 1.06em;
   }
-  .mac .al3 {
-    fill: #BCC6C8;
+  /* The robot is green where the ground is dark. Tux is black, so there he has a light line around him. */
+  .field.night.on .os.android,
+  .hs.an .os.android {
+    color: #3DDC84;
   }
-  .mac .al4 {
-    fill: #98A5A8;
+  .field.night.on .os.linux > img {
+    filter: drop-shadow(0 0 1px #fff) drop-shadow(0 0 1px #fff);
   }
-  .mac .dk {
-    fill: #1A2529;
+  /* Paused, or silent: a small mark on the sign, which itself never fades. */
+  .os > i {
+    position: absolute;
+    right: -0.16em;
+    bottom: -0.06em;
+    display: grid;
+    place-items: center;
+    width: max(0.4em, 17px);
+    height: max(0.4em, 17px);
+    border-radius: 50%;
+    background: var(--fg, var(--ink));
+    color: var(--bg, var(--paper));
+    box-shadow: 0 0 0 max(0.045em, 2px) var(--bg, var(--paper));
   }
-  .mac .sh {
-    fill: rgba(14, 26, 30, 0.2);
+  .os:has(> i) {
+    margin-right: 0.18em;
   }
-  .mac .lamp {
-    fill: #98A5A8;
+  .os > i > svg {
+    width: 74%;
+    height: 74%;
   }
-  .mac.lit .lamp {
-    fill: #FFFFFF;
-    stroke: #0E1A1E;
-    stroke-width: 2.5;
-  }
-  .mac .gl {
-    fill: #22343A;
-  }
-  .mac.lit .gl {
-    fill: #0B3B47;
-  }
-  .mac .mk {
-    color: #4F656B;
-  }
-  .mac.lit .mk {
-    color: #FFB133;
-  }
-  .mac.gone * {
-    display: none;
-  }
-  .mac.gone .bd {
-    display: inline;
-    fill: none;
-    stroke: currentColor;
-    stroke-width: 3;
-    stroke-dasharray: 7 7;
-  }
+
   .ph {
     width: 39em;
     height: 80em;
@@ -997,6 +1011,19 @@
   }
   .hs.an .hill.b {
     background: #4B8570;
+  }
+  .hs .knd {
+    --fg: #fff;
+    --bg: #1B2C31;
+    position: absolute;
+    z-index: 7;
+    inset: 6.4em 0 auto;
+    display: grid;
+    place-items: center;
+  }
+  .hs .knd > .os {
+    margin: 0;
+    font-size: 17em;
   }
   .hs .bigc {
     position: absolute;
@@ -1290,9 +1317,29 @@
     place-items: center;
     flex: none;
   }
-  .aic svg {
+  .aic > svg {
     width: 26px;
     height: 26px;
+  }
+  /* for which kind of phone it is made */
+  .aic {
+    position: relative;
+  }
+  .aic > .os {
+    position: absolute;
+    right: -9px;
+    bottom: -7px;
+    width: 24px;
+    height: 24px;
+    justify-content: center;
+    border-radius: 50%;
+    background: #0E1A1E;
+    color: #fff;
+    font-size: 14px;
+    box-shadow: 0 0 0 2px var(--bg, var(--paper));
+  }
+  .aic > .os.android {
+    color: #3DDC84;
   }
   .face {
     width: 2.75rem;
@@ -1747,10 +1794,12 @@
     gap: 10px 26px;
   }
   .list.big .macs {
-    width: 104px;
+    width: 72px;
     display: grid;
-    place-items: end center;
+    place-items: center start;
     color: inherit;
+    text-decoration: none;
+    font-size: 58px;
   }
   .list.big .w b a {
     font: 600 1.25rem/1.25 var(--fd);
@@ -2121,9 +2170,6 @@
   }
   @media (max-width: 860px) {
     /* What decides stands first: the words, then the button, then the pictures. */
-    .stage .macl > .mac {
-      max-width: 8.75rem;
-    }
     .stage > .field.out > .lane {
       order: 2;
     }
@@ -2444,6 +2490,16 @@
 
 /* In the dark: only what the values do not already say. */
 :where(.dark .io) {
+  .os.android {
+    color: #3DDC84;
+  }
+  .os.linux > img {
+    filter: drop-shadow(0 0 1px #fff) drop-shadow(0 0 1px #fff);
+  }
+  /* Orange stays orange in the dark, and black stands well on it. */
+  .field.sun.on .os.linux > img {
+    filter: none;
+  }
   .field.sun {
     --fg: #F7EEDF;
     --soft: #CDB993;

@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import "@testing-library/jest-dom/vitest";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { Bar, Button, CodeInput, GRID, Input, Ledger, Phone, Plate, Said, Sheet, short, signed, Stage, Switch, useSay, width } from "@/design";
+import { Bar, Button, CodeInput, GRID, Input, Ledger, OsSign, Phone, Plate, Said, Sheet, short, signed, Stage, Switch, useSay, width } from "@/design";
 
 afterEach(() => {
   cleanup();
@@ -164,4 +164,32 @@ it("the drawn phone shows the first letter of an app and is only a drawing", () 
   const { container } = render(<Phone size={3} apps={["shopping list"]} />);
   expect(container.firstElementChild).toHaveAttribute("aria-hidden", "true");
   expect(container.querySelector(".letter")).toHaveTextContent("S");
+});
+
+describe("the signs of Windows, Linux, Apple and Android", () => {
+  it.each(["win", "linux", "mac", "ios", "android"] as const)("%s is one drawing, and a word beside it says it to who does not see", (os) => {
+    const { container } = render(<OsSign os={os} />);
+    expect(container.firstElementChild).toHaveAttribute("aria-hidden", "true");
+    expect(container.querySelectorAll("svg, img")).toHaveLength(1);
+    expect(container.querySelector("i")).toBeNull();
+  });
+
+  it("does not fade when it is paused or silent: a small mark says it", () => {
+    const { container, rerender } = render(<OsSign os="mac" mark="paused" />);
+    const paused = container.querySelector("i path")!.getAttribute("d");
+    rerender(<OsSign os="mac" mark="silent" />);
+    expect(container.querySelector("i path")!.getAttribute("d")).not.toBe(paused);
+  });
+
+  it("stands on a drawn phone, and in the bar only where there is one of a kind", () => {
+    const { container } = render(<Phone size={3} kind="android" />);
+    expect(container.querySelector(".os.android")).not.toBeNull();
+    cleanup();
+    const one = { name: "Mac", says: "earns", on: true };
+    const { container: bar } = render(<Bar macs={{ ...one, os: "mac" }} phones={{ ...one, name: "Phone", os: "ios" }} balance={0n} />);
+    // A Mac and an iPhone have the same sign: in the bar the phone has its shape around it.
+    expect([...bar.querySelectorAll(".os")].map((e) => e.className)).toEqual(["os mac", "os ios held"]);
+    cleanup();
+    expect(render(<Bar macs={one} phones={one} balance={0n} />).container.querySelector(".os")).toBeNull();
+  });
 });

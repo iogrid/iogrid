@@ -1,10 +1,10 @@
-/** /macs/new: which Mac, what it would bring, and the line or the file that connects it (#859). */
+/** /macs/new: which computer, which Mac, what it would bring, and the line or the file that connects it (#859). */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
 
 import { Get } from "@/components/macs/get";
-import { GoOnAtTheMac, SmallMac, WhatItBrings, WhichMac } from "@/components/macs/new";
+import { GoOnThere, SmallMac, WhatItBrings, WhichComputer, WhichMac } from "@/components/macs/new";
 import { GRACE_MS } from "@/lib/use-machine-watch";
 
 const TOKENS = "/api/v1/provide/pairing-tokens";
@@ -456,13 +456,30 @@ describe("the page with the line", () => {
 describe("before there is a line", () => {
   const visitor = { signedIn: false, closed: true, switches: true };
 
-  it("one question: which Mac it is", () => {
+  it("first question: which computer it is, and all of them have the same weight", () => {
+    render(<WhichComputer here={null} />);
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Which computer is it?");
+    const cards = () => screen.getAllByRole("listitem").map((li) => [li.textContent, li.querySelector("a")!.getAttribute("href")]);
+    expect(cards()).toEqual([
+      ["Windows Connects today, work is coming", "/macs/new/get?system=win"],
+      ["Linux Connects today, work is coming", "/macs/new/get?system=linux"],
+      ["Mac Earns today, with an Apple chip", "/macs/new/mac"],
+    ]);
+    cleanup();
+    // The one at which somebody sits comes first, and says so.
+    render(<WhichComputer here="linux" />);
+    expect(cards().map(([says]) => says)).toEqual([
+      "Linux This computerConnects today, work is coming",
+      "Windows Connects today, work is coming",
+      "Mac Earns today, with an Apple chip",
+    ]);
+  });
+
+  it("second question, only for a Mac: how much memory it has", () => {
     render(<WhichMac switches />);
     expect(screen.getByRole("link", { name: /16 GB of memory or more\s*Can earn today/ })).toHaveAttribute("href", "/macs/new/gets");
     expect(screen.getByRole("link", { name: /^8 GB of memory\s*Can earn today, with Android phones/ })).toHaveAttribute("href", "/macs/new/small");
-    // Linux and Windows are connected as today.
-    expect(screen.getByRole("link", { name: "Windows" })).toHaveAttribute("href", "/macs/new/get?system=win");
-    expect(screen.getByRole("link", { name: "Linux" })).toHaveAttribute("href", "/macs/new/get?system=linux");
+    expect(screen.getByRole("link", { name: "Another computer" })).toHaveAttribute("href", "/macs/new");
   });
 
   it("counts what it would bring with the price list, and says that it is no promise", () => {
@@ -501,8 +518,16 @@ describe("before there is a line", () => {
     expect(screen.getByRole("link", { name: "Connect it today" })).toHaveAttribute("href", "/macs/new/get");
   });
 
+  it("a phone leads to the computer that was chosen", () => {
+    render(<GoOnThere address="iogrid.org/pc" email="" system="win" />);
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Go on at your computer.");
+    expect(document.body).toHaveTextContent("It earns nothing yet: its work is coming.");
+    expect(document.body).not.toHaveTextContent(/\bMac\b/);
+    expect(screen.getByRole("link", { name: /Show it on this screen/ })).toHaveAttribute("href", "/macs/new/get?system=win&here=1");
+  });
+
   it("a phone leads to the Mac, and shows the line all the same to whoever wants it", () => {
-    render(<GoOnAtTheMac address="iogrid.org/mac" email="person@example.com" />);
+    render(<GoOnThere address="iogrid.org/mac" email="person@example.com" />);
     expect(document.body).toHaveTextContent("iogrid.org/mac");
     expect(document.body).toHaveTextContent("With person@example.com.");
     expect(screen.getByRole("link", { name: /Show it on this screen/ })).toHaveAttribute("href", "/macs/new/get?here=1");
