@@ -4,9 +4,13 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 )
 
 // AIReport is what a computer that runs ioGrid's own programs for AI natively says about itself
@@ -89,6 +93,73 @@ func (m *memStore) AIComputers(context.Context) ([]AIComputer, error) {
 		return cmp.Or(cmp.Compare(a.ProviderID, b.ProviderID), b.SaidAt.Compare(a.SaidAt))
 	})
 	return out, nil
+}
+
+func (m *memStore) SetAIListeners(_ context.Context, id string, models []string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, ok := m.providers[id]; !ok && id != "" {
+		return ErrNotFound
+	}
+	if m.listeners == nil {
+		m.listeners = map[string][]string{}
+	}
+	if m.listeners[id] = slices.Clone(models); len(models) == 0 {
+		delete(m.listeners, id)
+	}
+	return nil
+}
+
+func (m *memStore) AIListeners(_ context.Context, id string) ([]string, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	if own, ok := m.listeners[id]; ok {
+		return slices.Clone(own), nil
+	}
+	return slices.Clone(m.listeners[""]), nil
+}
+
+func (p *pgStore) SetAIListeners(ctx context.Context, idStr string, models []string) error {
+	var id *uuid.UUID // of all
+	if idStr != "" {
+		one, err := parseUUID("id", idStr)
+		if err != nil {
+			return ErrNotFound
+		}
+		id = &one
+	}
+	return pgx.BeginFunc(ctx, p.pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `DELETE FROM ai_listeners WHERE provider_id IS NOT DISTINCT FROM $1`, id); err != nil {
+			return fmt.Errorf("take back which models a computer shall have: %w", err)
+		}
+		if len(models) == 0 {
+			return nil
+		}
+		done, err := tx.Exec(ctx, `
+			INSERT INTO ai_listeners (provider_id, models)
+			SELECT $1::uuid, $2::text[] WHERE $1::uuid IS NULL OR EXISTS (SELECT 1 FROM providers WHERE id = $1::uuid)`, id, models)
+		if err != nil {
+			return fmt.Errorf("keep which models a computer shall have: %w", err)
+		}
+		if done.RowsAffected() == 0 {
+			return ErrNotFound
+		}
+		return nil
+	})
+}
+
+func (p *pgStore) AIListeners(ctx context.Context, idStr string) (models []string, err error) {
+	id, err := parseUUID("id", idStr)
+	if err != nil {
+		return nil, ErrNotFound
+	}
+	err = p.pool.QueryRow(ctx, `
+		SELECT models FROM ai_listeners WHERE provider_id = $1 OR provider_id IS NULL
+		 ORDER BY provider_id NULLS LAST, said_at DESC LIMIT 1`, id).Scan(&models)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return nil, fmt.Errorf("read which models a computer shall have: %w", err)
+	}
+	return models, nil
 }
 
 func (p *pgStore) AISays(ctx context.Context, idStr string, r AIReport) error {

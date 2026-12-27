@@ -1,19 +1,19 @@
 #!/bin/bash
-# Builds the programs that iogridd starts natively on a Mac: whisper.cpp, llama.cpp and audio.cpp with Metal,
-# ffmpeg with only the forms of sound that ai-sound names, and ai-sound itself.
+# Builds the programs that iogridd starts natively on a Mac: whisper.cpp, transcribe.cpp, llama.cpp and audio.cpp
+# with Metal, ffmpeg with only the forms of sound that ai-sound names, and ai-sound itself.
 #
 # It runs on a Mac with Apple's compiler, in an ordinary order of ioGrid: images/README.md says how. Every source
 # is pinned here, by its commit or its SHA-256. What comes out is out/ai-mac-<version>.tar.gz, and its SHA-256 goes
 # into daemon/crates/workload-ai/src/list.rs.
 #
-#   build.sh <version> <folder with ai-sound> [part ...]     parts: whisper llama audio ffmpeg sound pack
+#   build.sh <version> <folder with ai-sound> [part ...]     parts: whisper transcribe llama audio ffmpeg sound pack
 set -euo pipefail
 
 VERSION=${1:?the version of the pack}
 SOUND=$(cd "${2:?the folder with ai-sound}" && pwd)
 HERE=$(cd "$(dirname "$0")" && pwd)
 shift 2
-[ $# -gt 0 ] || set -- whisper llama audio ffmpeg sound pack
+[ $# -gt 0 ] || set -- whisper transcribe llama audio ffmpeg sound pack
 mkdir -p work out
 WORK=$PWD/work OUT=$PWD/out
 PACK=$WORK/ai-mac-$VERSION
@@ -84,6 +84,23 @@ whisper() {
     cp "$WORK/silero.bin" "$PACK/bin/silero.bin"
 }
 
+# The library alone, with the ggml that its makers have put beside it. The server around it is ours.
+transcribe() {
+    need_cmake
+    need_go
+    source_of handy-computer/transcribe.cpp fcdf11ce393741db1bf7a84c9d3b6d74c6684866 transcribe.cpp # v0.6.0
+    quietly transcribe cmake -S "$WORK/transcribe.cpp" -B "$WORK/b-transcribe" "${MAC[@]}" "${GGML[@]}" \
+        -DTRANSCRIBE_METAL=ON -DTRANSCRIBE_BUILD_TESTS=OFF -DTRANSCRIBE_BUILD_EXAMPLES=OFF -DTRANSCRIBE_INSTALL=OFF
+    quietly transcribe cmake --build "$WORK/b-transcribe" -j "$JOBS"
+    local libraries
+    libraries=$(find "$WORK/b-transcribe" -name '*.a' | LC_ALL=C sort | tr '\n' ' ')
+    (cd "$HERE/transcribe-server" && go_here CGO_ENABLED=1 CC=clang CGO_CFLAGS="-O2 -I$WORK/transcribe.cpp/include" \
+        CGO_LDFLAGS="$libraries -lc++ -framework Foundation -framework Metal -framework MetalKit -framework Accelerate" -- \
+        build -tags transcribe -trimpath -ldflags="-s -w" -o "$PACK/bin/transcribe-server" .)
+    cp "$WORK/transcribe.cpp/LICENSE" "$PACK/licences/transcribe.cpp.txt"
+    cp "$WORK/transcribe.cpp/THIRD-PARTY-LICENSES.md" "$PACK/licences/transcribe.cpp-contains.txt"
+}
+
 llama() {
     need_cmake
     source_of ggml-org/llama.cpp 3aac6b7107c80316abaf2920ec48f579485fca27 llama.cpp # b13728
@@ -146,11 +163,25 @@ ffmpeg() {
     cp "$WORK/opus-1.6.1/COPYING" "$PACK/licences/opus.txt"
 }
 
-sound() {
+need_go() {
     fetch https://go.dev/dl/go1.26.12.darwin-arm64.tar.gz 8b4ad658d0e26c675a8ea1577dd19720e0abaa71d1b74745fb780e271889674d go.tar.gz
     [ -d "$WORK/go" ] || tar -xf "$WORK/go.tar.gz" -C "$WORK"
-    (cd "$SOUND" && GOTOOLCHAIN=local GOFLAGS=-buildvcs=false GOPATH="$WORK/gopath" GOCACHE="$WORK/gocache" CGO_ENABLED=0 \
-        quietly sound "$WORK/go/bin/go" build -trimpath -ldflags="-s -w" -o "$PACK/bin/ai-sound" .)
+}
+
+# go_here <variable=value ...> -- <arguments of go>
+go_here() {
+    local set=()
+    while [ "$1" != -- ]; do
+        set+=("$1")
+        shift
+    done
+    shift
+    quietly go env GOTOOLCHAIN=local GOFLAGS=-buildvcs=false GOPATH="$WORK/gopath" GOCACHE="$WORK/gocache" "${set[@]}" "$WORK/go/bin/go" "$@"
+}
+
+sound() {
+    need_go
+    (cd "$SOUND" && go_here CGO_ENABLED=0 -- build -trimpath -ldflags="-s -w" -o "$PACK/bin/ai-sound" .)
 }
 
 # What a Mac measures itself with: 20 seconds that a machine has said, with the silence at its end. Only then -fit
@@ -158,7 +189,7 @@ sound() {
 sample() { cp "$HERE/sample.wav" "$HERE/sample.txt" "$PACK/"; }
 
 pack() {
-    strip -x "$PACK"/bin/whisper-server "$PACK"/bin/llama-server "$PACK"/bin/audiocpp_server "$PACK"/bin/ffmpeg 2>/dev/null
+    strip -x "$PACK"/bin/whisper-server "$PACK"/bin/transcribe-server "$PACK"/bin/llama-server "$PACK"/bin/audiocpp_server "$PACK"/bin/ffmpeg 2>/dev/null
     codesign -s - -f "$PACK"/bin/* 2>/dev/null
     sample
     echo "== libraries that are not Apple's and not in the pack (none is right)"

@@ -78,6 +78,10 @@ func pretendWhisper(port string) {
 		if r.FormValue("prompt") == "end" {
 			os.Exit(3)
 		}
+		if r.FormValue("language") == "xx" {
+			w.WriteHeader(http.StatusUnprocessableEntity) // transcribe-server alone says this
+			return
+		}
 		_, _ = fmt.Fprintf(w, `{"language":%q,"duration":9,"text":"no","segments":[
 			{"id":0,"start":0,"end":1.5,"text":" It is %d","avg_logprob":-0.1,"words":[{"word":" It","start":0,"end":0.5},{"word":" is","start":0.5,"end":0.7},{"word":" %d","start":0.7,"end":1.5}]},
 			{"id":1,"start":1.5,"end":3,"text":" waterfall, 水火","words":[{"word":" water","start":1.5,"end":2},{"word":"fall","start":2,"end":2.5},{"word":",","start":2.5,"end":2.5},{"word":" 水","start":2.5,"end":2.7},{"word":"火","start":2.7,"end":3}]}]}`,
@@ -272,6 +276,9 @@ func TestTranscribe(t *testing.T) {
 			t.Errorf("%s %.20q: %d %s", f[0], f[1], status, body)
 		}
 	}
+	if status, body := hear(t, url, whole, "language", "xx"); status != http.StatusBadRequest || !strings.Contains(body, "does not know the language") {
+		t.Errorf("a language that the model does not know: %d %s", status, body)
+	}
 	// What a customer adds never reaches whisper: its answer has the window at the end of the language.
 	if _, body := hear(t, url, whole, "language", "en", "audio_ctx", "1", "model", "/etc/passwd"); !strings.Contains(body, `"language":"en"`) {
 		t.Errorf("a field of a customer has gone through: %s", body)
@@ -311,6 +318,26 @@ func speak(t *testing.T, url, body string) (int, []byte, error) {
 	defer func() { _ = resp.Body.Close() }()
 	sound, err := io.ReadAll(resp.Body)
 	return resp.StatusCode, sound, err
+}
+
+// The keeper was killed before ai-sound could look who its parent is.
+func TestItEndsWithoutItsKeeper(t *testing.T) {
+	scratch := t.TempDir()
+	late := exec.Command(os.Args[0], "ai-sound", "transcribe", "-listen", "unix:"+filepath.Join(scratch, "ai.sock"),
+		"-scratch", scratch, "--", os.Args[0], "pretend-whisper", "{port}")
+	late.Env = append(os.Environ(), "IOGRID_KEEPER=1")
+	late.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := late.Start(); err != nil {
+		t.Fatal(err)
+	}
+	ended := make(chan error, 1)
+	go func() { ended <- late.Wait() }()
+	select {
+	case <-ended:
+	case <-time.After(10 * time.Second):
+		_ = syscall.Kill(-late.Process.Pid, syscall.SIGKILL)
+		t.Error("it lives on")
+	}
 }
 
 // The keeper is killed and can end nobody any more.

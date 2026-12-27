@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"testing"
 
 	"github.com/google/uuid"
@@ -62,6 +63,30 @@ func testAI(t *testing.T, s Store) {
 	}
 	if all = of(); len(all) != keptReports || all[0].Version != "9.9.14" || all[keptReports-1].Version != "9.9.5" {
 		t.Errorf("%d reports are kept: %+v", len(all), all)
+	}
+
+	// Which listeners a machine shall have: its own list, or that of all.
+	listens := func(when string, want ...string) {
+		t.Helper()
+		got, err := s.AIListeners(ctx, mac.ID)
+		check(err)
+		if !slices.Equal(got, want) {
+			t.Errorf("%s: %q, want %q", when, got, want)
+		}
+	}
+	listens("nobody has said anything")
+	check(s.SetAIListeners(ctx, "", []string{"a"}))
+	listens("all", "a")
+	check(s.SetAIListeners(ctx, mac.ID, []string{"b"}))
+	check(s.SetAIListeners(ctx, mac.ID, []string{"c", "b"}))
+	check(s.SetAIListeners(ctx, "", []string{"d"}))
+	listens("its own", "c", "b")
+	check(s.SetAIListeners(ctx, mac.ID, nil))
+	listens("its own is gone", "d")
+	check(s.SetAIListeners(ctx, "", nil))
+	listens("both are gone")
+	if err := s.SetAIListeners(ctx, uuid.NewString(), []string{"a"}); !errors.Is(err, ErrNotFound) {
+		t.Errorf("a list for nobody: %v", err)
 	}
 
 	if err := s.AISays(ctx, uuid.NewString(), first); !errors.Is(err, ErrNotFound) {

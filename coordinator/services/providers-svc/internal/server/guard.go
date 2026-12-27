@@ -68,6 +68,7 @@ func MountGuarded(deps Deps, serviceToken string) func(chi.Router) {
 			r.Post("/api/v1/providers/{id}/program", tellVersion(deps.Store))
 			r.Post("/internal/v1/providers/{id}/program", ownerProgram(deps.Store))
 			r.Post("/api/v1/providers/{id}/ai", tellAI(deps.Store))
+			r.Get("/api/v1/providers/{id}/ai", askListeners(deps.Store))
 			r.Get("/internal/v1/programs", programs(deps.Store))
 			r.Post("/internal/v1/programs/orders", orderProgram(deps.Store, deps.Released, deps.Log))
 			// The other services check provider credentials with this key.

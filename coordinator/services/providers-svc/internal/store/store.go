@@ -321,6 +321,11 @@ type Store interface {
 	// AIComputers returns every report of the machines that nobody has removed, the newest of
 	// each machine first.
 	AIComputers(ctx context.Context) ([]AIComputer, error)
+	// SetAIListeners says which models that write speech down a machine shall have, or with no id every one
+	// that has no list of its own. No models: the list goes.
+	SetAIListeners(ctx context.Context, id string, models []string) error
+	// AIListeners returns the list for a machine. None: iogridd decides.
+	AIListeners(ctx context.Context, id string) ([]string, error)
 }
 
 // ListOptions parameterises ListProviders.
@@ -355,6 +360,7 @@ type memStore struct {
 	programOrders []ProgramOrder // the newest first
 	programs      map[string]Program
 	ai            []AIComputer
+	listeners     map[string][]string // which models a machine shall listen with; "": all
 
 	subsMu sync.Mutex
 	subs   map[string][]chan AuditEvent

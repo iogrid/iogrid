@@ -1,5 +1,5 @@
 // ai-sound stands in the images for sound, and natively on a Mac, in front of a program that knows nothing of
-// OpenAI's API: whisper.cpp, which writes down what is said, and Piper or audio.cpp, which speak.
+// OpenAI's API: whisper.cpp or transcribe.cpp, which write down what is said, and Piper or audio.cpp, which speak.
 //
 //	ai-sound transcribe [-at-once 2] -- whisper-server --model FILE --host 127.0.0.1 --port {port}
 //	ai-sound speak [-at-once 2] -voice ljspeech=FILE -voice norman=FILE -- piper
@@ -25,6 +25,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -94,7 +95,12 @@ func run(args []string) error {
 
 	// The first of its process group, as on a Mac: then all of the group is ours.
 	if syscall.Getpgrp() == os.Getpid() {
-		go withParent(os.Getppid(), func() { _ = syscall.Kill(0, syscall.SIGKILL) })
+		// The keeper says who it is: it may be gone before this line.
+		parent, err := strconv.Atoi(os.Getenv("IOGRID_KEEPER"))
+		if err != nil {
+			parent = os.Getppid()
+		}
+		go withParent(parent, func() { _ = syscall.Kill(0, syscall.SIGKILL) })
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 	defer stop()

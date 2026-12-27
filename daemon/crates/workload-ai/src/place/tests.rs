@@ -415,13 +415,14 @@ async fn a_mac_takes_what_fits_and_what_it_has() {
     let small = [
         "whisper-small.en",
         "zonos3-mini",
+        "cohere-transcribe-2.0",
         "whisper-large-v3-turbo",
         "gemma-4-e2b",
     ];
     assert_eq!(set.place.could_take(), small);
     let _sound = set.begin("whisper-small.en", 1).await;
     // Not a second copy of one program, and not more than fits beside it.
-    assert_eq!(set.place.could_take(), small[1..3]);
+    assert_eq!(set.place.could_take(), [small[1], small[3]]);
     set.engine.has.lock().retain(|m| *m != "zonos3-mini");
     assert!(!set.place.could_take().contains(&"zonos3-mini"));
     let why = set.place.prepare(&order("zonos3-mini", 2)).await;

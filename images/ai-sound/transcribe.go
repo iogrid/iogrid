@@ -34,7 +34,11 @@ var aLanguage = regexp.MustCompile(`^([a-z]{2,3}|auto)$`)
 // must never get at the sound of another one.
 const formats = "wav,mp3,mov,matroska,ogg,flac,aac,amr,aiff,caf,mpeg,mpegts"
 
-// transcriber gives each call to one whisper-server, which does one at a time.
+// errLanguage is the only refusal of a program behind that is for the customer.
+var errLanguage = errors.New("This model does not know the language.") //nolint:staticcheck // it is for people
+
+// transcriber gives each call to one whisper-server, which does one at a time, or to one transcribe-server
+// (images/ai-mac), which takes the same call and leaves out what only whisper has: the words before among them.
 type transcriber struct {
 	options
 	free   chan *http.Client // one for each whisper-server
@@ -118,6 +122,10 @@ func (t *transcriber) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a, err := t.hear(ctx, server, q, pcm)
+	if errors.Is(err, errLanguage) {
+		refuse(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	if err != nil {
 		if r.Context().Err() == nil {
 			failed(w, "The sound could not be written down.", err)
@@ -241,8 +249,11 @@ func (t *transcriber) hear(ctx context.Context, server *http.Client, q *asked, p
 		return nil, err
 	}
 	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode == http.StatusUnprocessableEntity {
+		return nil, errLanguage
+	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("whisper answers %d", resp.StatusCode)
+		return nil, fmt.Errorf("the model answers %d", resp.StatusCode)
 	}
 	var said struct {
 		Language string `json:"language"`

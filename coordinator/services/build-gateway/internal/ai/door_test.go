@@ -257,6 +257,9 @@ func says(t *testing.T, resp *http.Response, status int, code string) {
 	if (status == http.StatusServiceUnavailable) != (resp.Header.Get("Retry-After") != "") && status != http.StatusBadGateway && status != http.StatusTooManyRequests {
 		t.Errorf("%d with Retry-After %q", status, resp.Header.Get("Retry-After"))
 	}
+	if got := resp.Header.Get("Iogrid-Error"); got != code {
+		t.Errorf("%d with Iogrid-Error %q, want %q", status, got, code)
+	}
 }
 
 // answers is a model that gives one answer in one piece.

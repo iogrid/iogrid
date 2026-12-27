@@ -2,8 +2,10 @@ package server
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/go-chi/chi/v5"
@@ -17,6 +19,36 @@ const mostModels = 40
 
 // aVersion of iogridd, like 0.1.10 or 0.1.10-trial.2.
 var aVersion = regexp.MustCompile(`^[0-9A-Za-z][0-9A-Za-z.+-]{0,39}$`)
+
+// aModel is a name as our lists of models have them.
+var aModel = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]{0,63}$`)
+
+// Listeners reads a list of models that write speech down: names with commas between.
+func Listeners(list string) ([]string, error) {
+	names := strings.Split(list, ",")
+	for i, name := range names {
+		if !aModel.MatchString(name) || slices.Contains(names[:i], name) || i >= mostModels {
+			return nil, fmt.Errorf("%q is no list of models: names with commas between, each once", list)
+		}
+	}
+	return names, nil
+}
+
+// askListeners tells a computer which models that write speech down it shall have, the first one first:
+//
+//	GET /api/v1/providers/{id}/ai -> {"listeners": ["cohere-transcribe-2.0"]}
+//
+// Without a list it decides itself. An operator sets it with "providers-svc ai listen".
+func askListeners(st store.Store) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		models, err := st.AIListeners(r.Context(), chi.URLParam(r, "id"))
+		if err != nil {
+			answerOwner(w, r, err)
+			return
+		}
+		answerJSON(w, map[string][]string{"listeners": append([]string{}, models...)})
+	}
+}
 
 // tellAI keeps what a computer says about its graphics chip and about our own programs for AI on it
 // (docs/adr/0019):

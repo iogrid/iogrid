@@ -34,7 +34,7 @@ tools() {
 # The parts of the repository that do not depend on the pack are built beside it.
 pack() {
     (cd daemon && CARGO_BUILD_JOBS=2 cargo build --locked -p iogrid-core --bin iogridd >"$R/out/first.log" 2>&1) &
-    for part in whisper llama audio ffmpeg sound pack; do
+    for part in whisper transcribe llama audio ffmpeg sound pack; do
         bash images/ai-mac/build.sh "${NAME##*-}" images/ai-sound "$part" || return 1
     done
     wait
@@ -69,10 +69,13 @@ quiet_in() {
 get() { curl -sSfL --retry 9 --retry-all-errors -C - -o "$B/files/$NAME/$1" "https://huggingface.co/$(sed -n "s|^$1 ||p" images/ai-mac/models.txt)"; }
 models() {
     local one
-    for one in ggml-small.en.bin ggml-small.en-encoder.mlmodelc.zip backbone-ptq.gguf zac-keep2.gguf spk-encoder.gguf \
+    for one in cohere-transcribe-2.0-Q8_0.gguf ggml-small.en.bin ggml-small.en-encoder.mlmodelc.zip backbone-ptq.gguf zac-keep2.gguf spk-encoder.gguf \
         zonos3-savannah.codes.npy zonos3-wyatt.codes.npy; do
         get $one || return 1
     done
+    # In pieces, as release.sh makes them: iogridd asks for nothing else.
+    (cd "$B/files/$NAME" && split -b 2000000000 cohere-transcribe-2.0-Q8_0.gguf piece. &&
+        mv piece.aa cohere-transcribe-2.0-Q8_0.gguf.part1 && mv piece.ab cohere-transcribe-2.0-Q8_0.gguf.part2 && rm cohere-transcribe-2.0-Q8_0.gguf) || return 1
     ls -l "$B/files/$NAME"
 }
 
@@ -80,7 +83,7 @@ models() {
 all() {
     python3 -m http.server 8899 --bind 127.0.0.1 --directory "$B/files" >out/server.log 2>&1 &
     local server=$!
-    (cd daemon && AI_TRY_FOLDER=$B/ai AI_TRY_FROM=http://127.0.0.1:8899 AI_TRY_IOGRIDD=$PWD/target/debug/iogridd \
+    (cd daemon && AI_TRY_LISTENERS=cohere-transcribe-2.0,whisper-small.en AI_TRY_FOLDER=$B/ai AI_TRY_FROM=http://127.0.0.1:8899 AI_TRY_IOGRIDD=$PWD/target/debug/iogridd \
         cargo test --locked -p iogrid-core --lib everything_on_a_mac -- --ignored --nocapture 2>&1 | grep -vE '^ +(Compiling|Finished)')
     local rc=$?
     kill $server

@@ -8,9 +8,15 @@ iogridd fetches them by itself and compares each file with the list that is comp
 Models
 ------
 
-ggml-small.en.bin, ggml-small.en-encoder.mlmodelc.zip,
+cohere-transcribe-2.0-Q8_0.gguf
+    Cohere Transcribe 2.0 by Cohere, converted by the makers of transcribe.cpp into a form with 8 bits. Apache License 2.0.
+    Not changed by us.
+    https://huggingface.co/handy-computer/cohere-transcribe-2.0-gguf at c5ee570b152bafdede71a08da15a10526d889209,
+    made of https://huggingface.co/CohereLabs/cohere-transcribe-2.0
+
+ggml-small.en.bin, ggml-small.en-encoder.mlmodelc.zip, ggml-large-v3.bin,
 ggml-large-v3-turbo.bin, ggml-large-v3-turbo-encoder.mlmodelc.zip
-    Whisper small.en and large-v3-turbo by OpenAI, converted by the makers of whisper.cpp. MIT, Copyright (c) 2022 OpenAI. Not changed.
+    Whisper small.en, large-v3 and large-v3-turbo by OpenAI, converted by the makers of whisper.cpp. MIT, Copyright (c) 2022 OpenAI. Not changed.
     https://huggingface.co/ggerganov/whisper.cpp at 5359861c739e955e79d9a303bcbc70fb988958b1
 
 backbone-ptq.gguf, zac-keep2.gguf, spk-encoder.gguf, zonos3-savannah.codes.npy, zonos3-wyatt.codes.npy
@@ -26,6 +32,8 @@ Most licences lie in the folder "licences" of the archive as well.
 
 bin/ai-sound            ioGrid. Contains the run-time library of Go: BSD 3-clause
 bin/whisper-server      whisper.cpp 1.9.6 with ggml: MIT. Contains cpp-httplib, JSON for Modern C++: MIT; miniaudio: MIT-0
+bin/transcribe-server   ioGrid. Contains transcribe.cpp 0.6.0 with ggml, miniz and Silero VAD: MIT; the run-time library of
+                        Go: BSD 3-clause
 bin/silero.bin          Silero VAD: MIT
 bin/llama-server        llama.cpp b13728 with ggml: MIT. Contains cpp-httplib, JSON for Modern C++: MIT; miniaudio: MIT-0;
                         subprocess.h: public domain

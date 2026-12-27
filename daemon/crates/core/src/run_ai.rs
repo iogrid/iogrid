@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use iogrid_workload_ai::files::Files;
-use iogrid_workload_ai::list::{Kind, Model, MODELS};
+use iogrid_workload_ai::list::{find, Kind, Model};
 use iogrid_workload_ai::look::{self, Chip};
 use iogrid_workload_ai::marks::{Marks, WENT_DOWN};
 use iogrid_workload_ai::measure::Measured;
@@ -27,6 +27,9 @@ use serde::{Deserialize, Serialize};
 const SOON: Duration = Duration::from_secs(60);
 /// Before the next try when something is missing: space on the disk, or our releases do not answer.
 const LATER: Duration = Duration::from_secs(3600);
+/// How often it asks which listeners it shall have, and how long it waits for the answer.
+const ASKS: Duration = Duration::from_secs(300);
+const ANSWER: Duration = Duration::from_secs(30);
 /// How often it looks whether the owner still allows it.
 const LOOK: Duration = Duration::from_secs(1);
 /// Between the owner's no and the end of the files: what fetches or runs has gone by then.
@@ -197,15 +200,42 @@ pub(crate) fn away(state_dir: &std::path::Path) {
 
 // ---- getting ready ----
 
-/// What a Mac gets in this version of the list: it hears and it speaks. The larger models come after the first
-/// numbers of real Macs. `installer/install.sh` tells the owner how much of his disk they take (`ai_gb`).
-const FIRST: [&str; 2] = ["whisper-small.en", "zonos3-mini"];
-/// It writes fewer words wrong. A Mac with at least so much memory, in MiB, gets it too.
-const LARGER: (&str, u64) = ("whisper-large-v3-turbo", 16 << 10);
+/// What writes speech down, the best one first. A Mac has one of them, unless an operator names others for it.
+/// `installer/install.sh` tells the owner how much of his disk all of it takes (`ai_gb`).
+const LISTENERS: [&str; 2] = ["cohere-transcribe-2.0", "whisper-small.en"];
+/// What speaks.
+const VOICE: &str = "zonos3-mini";
 
-/// Whether a Mac with so much memory gets this model by itself.
-fn comes(model: &Model, memory_mib: u64) -> bool {
-    FIRST.contains(&model.name) || (model.name == LARGER.0 && memory_mib >= LARGER.1)
+/// The models of a Mac that has so much memory for them, in the order in which it gets them, and a sentence for
+/// each one that it shall have and cannot. Each listener has to fit beside the voice.
+fn ours(wants: &[String], room_mib: u32) -> (Vec<&'static Model>, Vec<String>) {
+    let voice = find(VOICE);
+    let beside = room_mib.saturating_sub(voice.map_or(0, |v| v.memory_mib));
+    let fits = |m: &&Model| m.memory_mib <= beside;
+    let mut missing = Vec::new();
+    let mut ours = Vec::new();
+    for name in wants {
+        match find(name).filter(|m| m.kind == Kind::Transcription) {
+            Some(m) if fits(&m) => ours.push(m),
+            Some(m) => missing.push(format!(
+                "{name} needs {} MB of memory beside the voice, and this Mac has {beside} MB for it",
+                m.memory_mib
+            )),
+            None => missing.push(format!("this version of iogridd does not know {name}")),
+        }
+    }
+    if ours.is_empty() {
+        ours.extend(LISTENERS.iter().copied().filter_map(find).find(fits));
+    }
+    ours.extend(voice.filter(|v| v.memory_mib <= room_mib));
+    (ours, missing)
+}
+
+/// The service's answer to which listeners this Mac shall have. None: it decides itself.
+#[derive(Deserialize)]
+struct Wants {
+    #[serde(default)]
+    listeners: Vec<String>,
 }
 
 /// What was possible in one go.
@@ -232,6 +262,8 @@ pub(crate) struct GetReady {
     pub told: Mutex<String>,
     /// What Metal has said, in MiB. It is asked once.
     pub graphics: Mutex<Option<u64>>,
+    /// The listeners that the service has named last.
+    pub wants: Mutex<Vec<String>>,
 }
 
 impl GetReady {
@@ -247,12 +279,36 @@ impl GetReady {
                 went = self.once(&mut faults) => went,
             };
             self.words.change(|p| p.now.clear());
-            tokio::time::sleep(match went {
+            let rest = tokio::time::sleep(match went {
                 Went::Busy => SOON,
                 Went::Ready | Went::Missing => LATER,
-            })
-            .await;
+            });
+            tokio::select! {
+                () = rest => {}
+                () = self.others_wanted() => {}
+            }
             self.until(true).await;
+        }
+    }
+
+    /// The listeners that the service wants here. `None`: it does not answer now.
+    async fn wanted(&self) -> Option<Vec<String>> {
+        let (http, url) = &self.service;
+        let answer = http.get(url).timeout(ANSWER).send().await.ok()?;
+        if matches!(answer.status().as_u16(), 404 | 405) {
+            return Some(Vec::new()); // a service that does not know the question
+        }
+        let wants = answer.error_for_status().ok()?.json::<Wants>().await.ok()?;
+        Some(wants.listeners)
+    }
+
+    /// Returns when the service wants other listeners than before.
+    async fn others_wanted(&self) {
+        loop {
+            tokio::time::sleep(ASKS).await;
+            if self.wanted().await.is_some_and(|w| w != *self.wants.lock()) {
+                return;
+            }
         }
     }
 
@@ -281,13 +337,18 @@ impl GetReady {
     async fn once(&self, faults: &mut BTreeMap<(&'static str, bool), String>) -> Went {
         let words = Arc::clone(&self.words);
         let says = move |now: String| words.change(|p| p.now = now);
-        let mut missing = Vec::new();
+        // Without it nothing is fetched and nothing deleted: it could be the wrong one.
+        let Some(wants) = self.wanted().await else {
+            says("waiting for ioGrid to say which models this Mac shall have".into());
+            return Went::Busy;
+        };
+        self.wants.lock().clone_from(&wants);
         let mut chip = look::chip().await;
         match self.in_quiet(self.files.fetch_pack(&says)).await {
             None => return Went::Busy,
             Some(Ok(())) => {}
             Some(Err(why)) => {
-                self.say(&chip, &[], &[], &BTreeMap::new(), &[why]).await;
+                self.say(&chip, &[], &BTreeMap::new(), &[why]).await;
                 return Went::Missing;
             }
         }
@@ -307,17 +368,19 @@ impl GetReady {
                 chip.graphics_mib = mib;
             }
             Some(Err(why)) => {
-                self.say(&chip, &[], &[], &BTreeMap::new(), &[why]).await;
+                self.say(&chip, &[], &BTreeMap::new(), &[why]).await;
                 return Went::Missing;
             }
         }
         let room = room_mib(chip.memory_mib, chip.graphics_mib);
         self.place.set_room(room);
         let mut kept = self.kept(&chip);
-        let ours = |m: &&Model| comes(m, chip.memory_mib) && m.memory_mib <= room;
-        let fits: Vec<&'static Model> = MODELS.iter().filter(ours).collect();
+        let (ours, mut missing) = ours(&wants, room);
+        let mine = |name: &str| ours.iter().any(|m| m.name == name);
+        self.keepers.measured.lock().retain(|name, _| mine(name));
+        self.files.keep_only(&ours);
         let mut busy = false;
-        for model in &fits {
+        for model in &ours {
             if self.keepers.marks.went_down(model.name) {
                 missing.push(format!("{} is not used: {WENT_DOWN}", model.name));
                 continue;
@@ -372,18 +435,16 @@ impl GetReady {
             if !busy && faster(&kept.measured, model.name).is_none() {
                 missing.push(no_good(model, &kept.measured, faults));
             }
-            self.say(&chip, &fits, &kept.measured, faults, &missing)
-                .await;
+            self.say(&chip, &kept.measured, faults, &missing).await;
         }
-        // All of them now, and not each when it is measured: customers of the first one would wait for the
+        // All of them when all are measured, and not each by itself: customers of the first one would wait for the
         // measurements of the others, because this Mac works on one call at a time.
-        for model in &fits {
+        for model in ours.iter().filter(|_| !busy) {
             if let Some(neural) = faster(&kept.measured, model.name) {
                 self.keepers.measured.lock().insert(model.name, neural);
             }
         }
-        self.say(&chip, &fits, &kept.measured, faults, &missing)
-            .await;
+        self.say(&chip, &kept.measured, faults, &missing).await;
         match (busy, missing.is_empty()) {
             (true, _) => Went::Busy,
             (_, true) => Went::Ready,
@@ -395,7 +456,6 @@ impl GetReady {
     async fn say(
         &self,
         chip: &Chip,
-        fits: &[&'static Model],
         measured: &[Measured],
         faults: &BTreeMap<(&'static str, bool), String>,
         missing: &[String],
@@ -407,10 +467,7 @@ impl GetReady {
         });
         let failed: Vec<(Measured, &str)> = faults
             .iter()
-            .filter_map(|((name, neural), why)| {
-                let model = fits.iter().find(|m| m.name == *name)?;
-                Some((nothing(model, *neural), why.as_str()))
-            })
+            .filter_map(|((name, neural), why)| Some((nothing(find(name)?, *neural), why.as_str())))
             .collect();
         let right = measured.iter().map(|m| Said {
             numbers: m,
@@ -574,6 +631,7 @@ pub(crate) fn spawn(
             allowed: allows,
             told: Mutex::default(),
             graphics: Mutex::default(),
+            wants: Mutex::default(),
         };
         renewal.set_work(Work::Programs, 0, false);
         let door = worker.door();
@@ -646,6 +704,7 @@ mod tests {
             allowed: Arc::new(Allowed::default),
             told: Mutex::default(),
             graphics: Mutex::default(),
+            wants: Mutex::default(),
         }
     }
 
@@ -810,23 +869,91 @@ mod tests {
         assert_eq!(begun.err().unwrap(), WENT_DOWN);
     }
 
-    #[test]
-    fn it_hears_and_speaks_beside_each_other_with_8_gb() {
-        let model = |name: &&str| iogrid_workload_ai::list::find(name).unwrap().memory_mib;
-        assert!(FIRST.iter().map(model).sum::<u32>() <= room_mib(8192, 5461));
+    /// With 8 and with 16 GB of memory.
+    const ROOMS: [(u64, u64); 2] = [(8 << 10, 5461), (16 << 10, 10_922)];
+
+    fn names(wants: &[&str], room: u32) -> (Vec<&'static str>, Vec<String>) {
+        let wants: Vec<String> = wants.iter().map(ToString::to_string).collect();
+        let (ours, missing) = ours(&wants, room);
+        (ours.iter().map(|m| m.name).collect(), missing)
     }
 
-    /// What the installer says before the owner's yes, in GB: 2 with 8 GB of memory, 5 with 16.
+    #[test]
+    fn one_listener_unless_an_operator_names_others() {
+        let [small, large] = ROOMS.map(|(memory, graphics)| room_mib(memory, graphics));
+        assert_eq!(names(&[], small).0, ["whisper-small.en", VOICE]);
+        assert_eq!(names(&[], large).0, ["cohere-transcribe-2.0", VOICE]);
+        // The first one first.
+        let two = ["whisper-large-v3", "cohere-transcribe-2.0"];
+        assert_eq!(names(&two, large).0, [two[0], two[1], VOICE]);
+        // What it cannot have it says, and it does not stay without one.
+        let (has, missing) = names(&["cohere-transcribe-2.0", "whisper-9", VOICE], small);
+        assert_eq!(has, ["whisper-small.en", VOICE]);
+        assert_eq!(missing.len(), 3, "{missing:?}");
+        assert!(missing[0].contains("needs"), "{missing:?}");
+        assert!(missing[1].contains("does not know whisper-9"));
+        // Nothing is known about its graphics chip and there is no memory: nothing comes.
+        assert_eq!(names(&[], 0).0, [""; 0]);
+    }
+
+    /// What the installer says before the owner's yes, in GB: 2 with 8 GB of memory, 5 with 16. That counts for
+    /// every single listener that an operator can name.
     #[test]
     fn the_owner_has_read_how_much_of_his_disk_it_takes() {
-        for (memory_mib, names, gb) in [(8 << 10, 2, 2.2), (16 << 10, 3, 5.0)] {
-            let ours: Vec<_> = MODELS.iter().filter(|m| comes(m, memory_mib)).collect();
-            assert_eq!(ours.len(), names);
-            let files = ours.iter().flat_map(|m| m.files.iter().chain(&m.neural));
-            let pack = &iogrid_workload_ai::list::PACK.archive;
-            let all: u64 = files.chain([pack]).map(|f| f.bytes).sum();
-            assert!(all as f64 / 1e9 < gb, "{all} bytes with {memory_mib} MiB");
+        for ((memory, graphics), gb) in ROOMS.into_iter().zip([2.2, 5.0]) {
+            for wants in iogrid_workload_ai::list::MODELS {
+                let (ours, _) = ours(&[wants.name.into()], room_mib(memory, graphics));
+                assert_eq!(ours.len(), 2, "{}", wants.name);
+                let files = ours.iter().flat_map(|m| m.files.iter().chain(&m.neural));
+                let pack = &iogrid_workload_ai::list::PACK.archive;
+                let all: u64 = files.chain([pack]).map(|f| f.bytes).sum();
+                assert!(all as f64 / 1e9 < gb, "{}: {all} bytes", wants.name);
+            }
         }
+    }
+
+    /// An operator names another listener: the one before goes, because the disk is the owner's, and its numbers
+    /// stay. A service that does not answer changes nothing.
+    #[tokio::test]
+    async fn the_service_says_which_listeners() {
+        let answers = Arc::new(Mutex::new((200, r#"{"listeners":["b","a"],"more":1}"#)));
+        let says = Arc::clone(&answers);
+        let app = axum::Router::new().route(
+            "/ai",
+            axum::routing::get(move || async move {
+                let (status, text) = *says.lock();
+                (axum::http::StatusCode::from_u16(status).unwrap(), text)
+            }),
+        );
+        let service = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let folder = tempfile::tempdir().unwrap();
+        let mut ready = ready(folder.path(), "boot-1");
+        ready.service.1 = format!("http://{}/ai", service.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(service, app).await });
+        assert_eq!(ready.wanted().await.unwrap(), ["b", "a"]);
+        for (answer, want) in [
+            ((200, r#"{"listeners":[]}"#), Some(0)),
+            ((404, ""), Some(0)),
+            ((503, ""), None),
+            ((200, "<html>"), None),
+        ] {
+            *answers.lock() = answer;
+            let got = ready.wanted().await.map(|w| w.len());
+            assert_eq!(got, want, "{answer:?}");
+        }
+
+        let models = folder.path().join("ai/models");
+        for name in ["whisper-small.en", "whisper-small.en.neural", VOICE] {
+            std::fs::create_dir_all(models.join(name)).unwrap();
+        }
+        let (now, _) = ours(&["whisper-large-v3".into()], 12 << 10);
+        ready.files.keep_only(&now);
+        let left: Vec<_> = std::fs::read_dir(&models).unwrap().flatten().collect();
+        assert_eq!(left.len(), 1, "{left:?}");
+        *answers.lock() = (503, "");
+        let went = ready.once(&mut BTreeMap::new()).await;
+        assert_eq!(went, Went::Busy);
+        assert!(models.join(VOICE).is_dir());
     }
 
     /// Another version of iogridd or of macOS measures again.
@@ -869,7 +996,14 @@ mod tests {
         );
         let service = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = format!("http://{}/ai", service.local_addr().unwrap());
-        let app = axum::Router::new().route("/ai", hears);
+        // Which listeners, with commas between; none: those of this Mac.
+        let listeners: Vec<String> = std::env::var("AI_TRY_LISTENERS")
+            .iter()
+            .flat_map(|names| names.split(',').map(String::from))
+            .collect();
+        let wants = axum::Json(serde_json::json!({ "listeners": listeners }));
+        let says = axum::routing::get(move || async move { wants });
+        let app = axum::Router::new().route("/ai", hears.merge(says));
         tokio::spawn(async move { axum::serve(service, app).await });
 
         let http = reqwest::Client::new();
@@ -899,13 +1033,16 @@ mod tests {
             allowed: Arc::new(Allowed::default),
             told: Mutex::default(),
             graphics: Mutex::default(),
+            wants: Mutex::default(),
         };
         let mut faults = BTreeMap::new();
         println!("WENT {:?}, {faults:?}", ready.once(&mut faults).await);
 
         let models = place.could_take();
         println!("OFFERED {models:?}");
-        assert!(models.contains(&"whisper-small.en"));
+        for name in ready.wants.lock().iter() {
+            assert!(models.contains(&name.as_str()), "{name} is missing");
+        }
         for (n, name) in models.into_iter().enumerate() {
             let model = iogrid_workload_ai::list::find(name).unwrap();
             let order = serde_json::from_value(serde_json::json!({

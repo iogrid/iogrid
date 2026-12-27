@@ -24,6 +24,8 @@ const usage = `usage: providers-svc versions                 each machine, its v
        providers-svc versions order <flags>   which machines should have a version, and how
        providers-svc versions stop <flags>    take back all orders for a version
        providers-svc ai                       each computer that runs our programs for AI natively, and what it measured
+       providers-svc ai listen <machine|all> <model,model|->
+                                              the models that it has for writing speech down, the first one first; - takes it back
 
 `
 
@@ -53,7 +55,38 @@ func command(args []string, out, errs io.Writer) int {
 		}
 		return 0
 	}
+	if len(args) == 4 && args[0] == "ai" && args[1] == "listen" {
+		if err := listen(ctx, st, args[2], args[3], out); err != nil {
+			_, _ = fmt.Fprintln(errs, err)
+			return 1
+		}
+		return 0
+	}
 	return versions(ctx, st, released(), args, out, errs)
+}
+
+// listen says which models a computer, or every one without a list of its own, has for writing speech down. It
+// asks for that every few minutes, fetches what it does not have, measures it and deletes what is not in the list.
+func listen(ctx context.Context, st store.Store, machine, list string, out io.Writer) error {
+	id, models := machine, []string(nil)
+	if machine == "all" {
+		id = ""
+	}
+	if list != "-" {
+		var err error
+		if models, err = server.Listeners(list); err != nil {
+			return err
+		}
+	}
+	if err := st.SetAIListeners(ctx, id, models); err != nil {
+		return fmt.Errorf("%s: %w", machine, err)
+	}
+	says := "iogridd decides"
+	if len(models) > 0 {
+		says = strings.Join(models, ", ")
+	}
+	_, _ = fmt.Fprintf(out, "%s: %s\n", machine, says)
+	return nil
 }
 
 // computers lists the reports about AI (docs/operator/ai-models.md): a line for each model that a computer has

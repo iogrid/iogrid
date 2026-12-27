@@ -157,7 +157,7 @@ pub fn find(name: &str) -> Option<&'static Model> {
     MODELS.iter().find(|m| m.name == name)
 }
 
-/// The list, in the order in which a Mac fetches them.
+/// The list. Which of them a Mac has, `run_ai.rs` in the core crate decides.
 pub static MODELS: &[Model] = &[
     Model {
         name: "whisper-small.en",
@@ -288,7 +288,79 @@ pub static MODELS: &[Model] = &[
         memory_mib: 2200,
         voices: &["savannah", "wyatt"],
     },
-    // The smallest one, for a Mac that has no room for another voice: it works on the processor.
+    // The fewest wrong words of all of them. It takes no hint: ai-sound sends the words before to its server as to
+    // whisper's, and there they are left out.
+    Model {
+        name: "cohere-transcribe-2.0",
+        kind: Kind::Transcription,
+        files: &[File {
+            name: "cohere-transcribe-2.0-Q8_0.gguf",
+            bytes: 2_352_361_856,
+            sha256: "5541edf296d1c2eac72aa299d653ad750dc1161c8986e1a3df560c3f1507d9ca",
+        }],
+        neural: None,
+        command: &[
+            "{pack}/bin/ai-sound",
+            "transcribe",
+            "-longest",
+            "15m",
+            "-listen",
+            "unix:{scratch}/ai.sock",
+            "-at-once",
+            "1",
+            "-scratch",
+            "{scratch}",
+            "-ffmpeg",
+            "{pack}/bin/ffmpeg",
+            "-warm",
+            "{pack}/sample.wav",
+            "--",
+            "{pack}/bin/transcribe-server",
+            "--model",
+            "{model}/cohere-transcribe-2.0-Q8_0.gguf",
+            "--host",
+            "{socket}",
+        ],
+        speaks: true,
+        memory_mib: 3000,
+        voices: &[],
+    },
+    // Without the half for the Neural Engine: with it, it would take more of the disk than the owner was told.
+    Model {
+        name: "whisper-large-v3",
+        kind: Kind::Transcription,
+        files: &[File {
+            name: "ggml-large-v3.bin",
+            bytes: 3_095_033_483,
+            sha256: "64d182b440b98d5203c4f9bd541544d84c605196c4f7b845dfa11fb23594d1e2",
+        }],
+        neural: None,
+        command: &[
+            "{pack}/bin/ai-sound",
+            "transcribe",
+            "-longest",
+            "15m",
+            "-listen",
+            "unix:{scratch}/ai.sock",
+            "-at-once",
+            "1",
+            "-scratch",
+            "{scratch}",
+            "-ffmpeg",
+            "{pack}/bin/ffmpeg",
+            "-warm",
+            "{pack}/sample.wav",
+            "--",
+            "{pack}/bin/whisper-server",
+            "--model",
+            "{model}/ggml-large-v3.bin",
+            "--host",
+            "{socket}",
+        ],
+        speaks: true,
+        memory_mib: 4600,
+        voices: &[],
+    },
     Model {
         name: "whisper-large-v3-turbo",
         kind: Kind::Transcription,

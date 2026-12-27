@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"io"
 	"strings"
 	"testing"
 
@@ -80,6 +81,22 @@ func TestComputers(t *testing.T) {
 		if err := st.AISays(t.Context(), mac, r); err != nil {
 			t.Fatal(err)
 		}
+	}
+	for _, c := range []struct{ machine, list, says string }{
+		{"all", "a,b", "all: a, b\n"}, {mac, "c", mac + ": c\n"}, {mac, "-", mac + ": iogridd decides\n"},
+	} {
+		var out strings.Builder
+		if err := listen(t.Context(), st, c.machine, c.list, &out); err != nil || out.String() != c.says {
+			t.Errorf("listen %s %s: %q, %v", c.machine, c.list, out.String(), err)
+		}
+	}
+	for _, c := range [][2]string{{"nobody", "a"}, {"all", "a b"}} {
+		if err := listen(t.Context(), st, c[0], c[1], io.Discard); err == nil {
+			t.Errorf("listen %q is taken", c)
+		}
+	}
+	if got, err := st.AIListeners(t.Context(), mac); err != nil || len(got) != 2 {
+		t.Errorf("it shall have %q, %v", got, err)
 	}
 	var out strings.Builder
 	if err := computers(t.Context(), st, &out); err != nil {

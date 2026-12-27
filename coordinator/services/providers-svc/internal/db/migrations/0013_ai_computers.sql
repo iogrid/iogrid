@@ -12,9 +12,18 @@ CREATE TABLE IF NOT EXISTS ai_computers (
     report         JSONB NOT NULL,
     PRIMARY KEY (provider_id, version)
 );
+
+-- Which models that write speech down a computer shall have, the first one first: an operator says it, for one
+-- computer or, with no provider_id, for all that have no row of their own. Without any row iogridd decides.
+CREATE TABLE IF NOT EXISTS ai_listeners (
+    provider_id    UUID UNIQUE REFERENCES providers(id) ON DELETE CASCADE,
+    models         TEXT[] NOT NULL,
+    said_at        TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
 -- +goose StatementEnd
 
 -- +goose Down
 -- +goose StatementBegin
+DROP TABLE IF EXISTS ai_listeners;
 DROP TABLE IF EXISTS ai_computers;
 -- +goose StatementEnd

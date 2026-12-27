@@ -42,6 +42,8 @@ func (f *failure) body() []byte {
 
 func (f *failure) write(w http.ResponseWriter) {
 	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Iogrid-Error", f.code) // as at the other doors, for whoever reads no JSON
 	if f.again > 0 {
 		w.Header().Set("Retry-After", strconv.Itoa(int(f.again.Seconds())))
 	}

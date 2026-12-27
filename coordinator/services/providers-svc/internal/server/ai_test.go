@@ -28,6 +28,27 @@ func TestAComputerTellsAboutItsAI(t *testing.T) {
 	tell("no JSON", id, cred, `{`, http.StatusBadRequest)
 	tell("too much", id, cred, `{"version":"0.1.9","missing":["`+strings.Repeat("a", 33<<10)+`"]}`, http.StatusBadRequest)
 
+	// What it shall listen with. Another computer does not hear it.
+	if err := st.SetAIListeners(t.Context(), id, []string{"b", "a"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		id, token string
+		code      int
+		says      string
+	}{
+		{id, cred, http.StatusOK, `{"listeners":["b","a"]}`}, {id, "", http.StatusUnauthorized, ""}, {other, cred, http.StatusForbidden, ""},
+	} {
+		if code, answer := call(t, http.MethodGet, base+"/api/v1/providers/"+c.id+"/ai", c.token, ""); code != c.code || !strings.Contains(answer, c.says) {
+			t.Errorf("what it shall listen with: %d %s, want %d", code, answer, c.code)
+		}
+	}
+	for list, good := range map[string]bool{"whisper-small.en": true, "a,b": true, "": false, "a,a": false, "a, b": false, "a,": false, "A": false, "../a": false} {
+		if _, err := Listeners(list); (err == nil) != good {
+			t.Errorf("%q: %v", list, err)
+		}
+	}
+
 	all, err := st.AIComputers(t.Context())
 	if err != nil || len(all) != 1 {
 		t.Fatalf("%+v, %v", all, err)

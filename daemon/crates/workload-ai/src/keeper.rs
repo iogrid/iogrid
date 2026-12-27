@@ -118,6 +118,8 @@ fn start(
         .env("PATH", scratch)
         .env("HOME", scratch)
         .env("TMPDIR", scratch)
+        // With whom ai-sound has to end, also if this process is gone before ai-sound can look.
+        .env("IOGRID_KEEPER", std::process::id().to_string())
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(if speaks {
@@ -420,7 +422,18 @@ mod tests {
         let held = hold(program, std::future::pending(), 1 << 20);
         assert_eq!(held.await.code, 0);
         let all = written(&folder.path().join("all")).await;
-        let known = ["PATH", "HOME", "TMPDIR", "PWD", "SHLVL", "OLDPWD", "_"];
+        let ours = format!("IOGRID_KEEPER={}", std::process::id());
+        assert!(all.lines().any(|l| l == ours), "{all}");
+        let known = [
+            "PATH",
+            "HOME",
+            "TMPDIR",
+            "PWD",
+            "SHLVL",
+            "OLDPWD",
+            "_",
+            "IOGRID_KEEPER",
+        ];
         for line in all.lines().filter(|l| !l.is_empty()) {
             let name = line.split('=').next().unwrap();
             assert!(known.contains(&name), "{line}");

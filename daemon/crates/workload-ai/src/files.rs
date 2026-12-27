@@ -17,7 +17,7 @@ use std::time::Duration;
 use sha2::{Digest, Sha256};
 use tokio::process::Command;
 
-use crate::list::{File, Model, Pack, MODELS, PACK};
+use crate::list::{File, Model, Pack, PACK};
 
 /// Where our releases are.
 pub const RELEASES: &str = "https://releases.iogrid.org";
@@ -173,32 +173,34 @@ impl Files {
         Ok(())
     }
 
-    /// Deletes what this version does not need: other packs, models that are not in the list, and what the
-    /// programs of an earlier start have left.
+    /// Deletes what the programs of an earlier start have left, and other packs than that of this version.
     pub fn tidy(&self) {
-        let known = |name: &str| {
+        self.sweep("pack", |name| name == PACK.name);
+        self.sweep("run", |_| false);
+    }
+
+    /// Deletes every model but these, also what is on its way of the others: the disk is the owner's. A program
+    /// that runs keeps what it has opened.
+    pub fn keep_only(&self, models: &[&Model]) {
+        self.sweep("models", |name| {
             let name = name.strip_suffix(".neural").unwrap_or(name);
-            MODELS.iter().any(|m| m.name == name && !m.files.is_empty())
+            models.iter().any(|m| m.name == name)
+        });
+        self.sweep("fetch", |name| {
+            let files = models.iter().flat_map(|m| m.files.iter().chain(&m.neural));
+            files.chain([&PACK.archive]).any(|f| f.sha256 == name)
+        });
+    }
+
+    /// Deletes what lies in this folder and does not stay there.
+    fn sweep(&self, folder: &str, stays: impl Fn(&str) -> bool) {
+        let Ok(all) = fs::read_dir(self.folder.join(folder)) else {
+            return;
         };
-        let of_the_list = |name: &str| {
-            let files = MODELS.iter().flat_map(|m| m.files.iter().chain(&m.neural));
-            let mut all = files.chain([&PACK.archive]);
-            all.any(|f| f.sha256 == name)
-        };
-        for (folder, stays) in [
-            ("pack", &(|n: &str| n == PACK.name) as &dyn Fn(&str) -> bool),
-            ("models", &known),
-            ("fetch", &of_the_list),
-            ("run", &|_| false),
-        ] {
-            let Ok(all) = fs::read_dir(self.folder.join(folder)) else {
-                continue;
-            };
-            for one in all.flatten() {
-                if !stays(&one.file_name().to_string_lossy()) {
-                    if let Err(e) = remove(&one.path()) {
-                        tracing::warn!(error = %e, "an old file of the programs for AI stays");
-                    }
+        for one in all.flatten() {
+            if !stays(&one.file_name().to_string_lossy()) {
+                if let Err(e) = remove(&one.path()) {
+                    tracing::warn!(error = %e, "an old file of the programs for AI stays");
                 }
             }
         }
@@ -589,6 +591,7 @@ mod tests {
             "pack/ai-mac-0",
             "pack/new",
             "models/whisper-tiny",
+            "models/whisper-large-v3-turbo",
             "fetch/x",
             "run/abc",
         ];
@@ -596,6 +599,7 @@ mod tests {
             fs::create_dir_all(at(p)).unwrap();
         }
         files.tidy();
+        files.keep_only(&[crate::list::find("whisper-small.en").unwrap()]);
         assert!(stays.iter().all(|p| at(p).exists()));
         assert!(!goes.iter().any(|p| at(p).exists()));
     }
