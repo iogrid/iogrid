@@ -98,6 +98,22 @@ func (w *world) page(t *testing.T, who user, method, path string, want int, into
 	}
 }
 
+// runningNow is what an owner reads of something that runs on his computer.
+type runningNow struct {
+	Run      string `json:"build_id"`
+	Computer string `json:"provider_id"`
+	Program  bool
+	Minutes  int
+	Charged  int64 `json:",string"`
+}
+
+func (w *world) running(t *testing.T, owner user) []runningNow {
+	t.Helper()
+	var mine struct{ Running []runningNow }
+	w.page(t, owner, "GET", "/provide/dashboard", 200, &mine)
+	return mine.Running
+}
+
 // wholeWay: a customer orders with the tool. His pages show the program and the door leads to it. Its computer
 // vanishes, another one takes over, and all three balances are right.
 func wholeWay(t *testing.T, w *world) {
@@ -155,6 +171,9 @@ func wholeWay(t *testing.T, w *world) {
 	// It has run for 3 minutes and 10 seconds when somebody pulls the plug, and nobody has heard of the computer in
 	// the last two of them.
 	w.readySince(t, run, 3*time.Minute+10*time.Second)
+	if now := w.running(t, first.owner); len(now) != 1 || now[0] != (runningNow{run, first.id, true, 4, 4 * programMinute}) {
+		t.Errorf("the owner of the computer sees %+v", now)
+	}
 	first.switchOff()
 	within(t, 10*time.Second, "the door to notice", func() bool {
 		code, _, refused := w.door(t, w.apiKey, "GET", "/v1/programs/"+id+"/http/", "", "")

@@ -4,6 +4,7 @@ package programs
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -476,6 +477,47 @@ func TestTheOwnComputerIsFree(t *testing.T) {
 		t.Errorf("left %s", left)
 	}
 	w.quiet()
+}
+
+// The owner of a computer reads what runs on it now, minute by minute, and nothing about who ordered it.
+func TestWhatRunsOnAComputer(t *testing.T) {
+	w := newWorld(t)
+	w.owners["mine"] = customer
+	p := w.orders(Order{Image: "app", Stays: true, Copies: 2})
+	other, own := w.newestRun(p.ID, 1), w.newestRun(p.ID, 2)
+	w.comesTo(other, "theirs", "fetching")
+	on := func(owner string, computers ...string) string {
+		all, err := w.s.RunningOn(t.Context(), owner, computers)
+		if err != nil {
+			t.Fatal(err)
+		}
+		said, _ := json.Marshal(all)
+		return string(said)
+	}
+	line := func(run, provider string, minutes int, charged int64, own bool) string {
+		return fmt.Sprintf(`{"build_id":%q,"provider_id":%q,"phone":false,"program":true,"minutes":%d,"charged":"%d","own":%v}`, run, provider, minutes, charged, own)
+	}
+	if got, want := on("owner of theirs", "theirs"), "["+line(other, "theirs", 0, 0, false)+"]"; got != want {
+		t.Errorf("while it is fetched: %s, want %s", got, want)
+	}
+	w.comesTo(other, "theirs", "ready")
+	w.comesTo(own, "mine", "ready")
+	w.goes(2*time.Minute + 30*time.Second)
+	price := int64(w.ledger.Hold(other).Price)
+	if got, want := on("owner of theirs", "theirs"), "["+line(other, "theirs", 3, 3*price, false)+"]"; price == 0 || got != want {
+		t.Errorf("in its third minute: %s, want %s", got, want)
+	}
+	if got, want := on(customer, "mine"), "["+line(own, "mine", 3, 0, true)+"]"; got != want {
+		t.Errorf("his own: %s, want %s", got, want)
+	}
+	if _, err := w.s.Stop(t.Context(), home, p.ID); err != nil {
+		t.Fatal(err)
+	}
+	w.ends(other, "cancelled", "", false)
+	w.ends(own, "cancelled", "", false)
+	if got := on("owner of theirs", "theirs", "mine"); got != "[]" {
+		t.Errorf("after the end: %s", got)
+	}
 }
 
 // One that ends holds the price of all its time when it is ordered, and is charged what it ran.

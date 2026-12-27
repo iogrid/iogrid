@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/auth"
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/builds"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/credit"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/programs"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/server"
@@ -41,7 +42,9 @@ type programParts struct {
 //	BUILD_GATEWAY_PROGRAMS_GRID      what the programs of a workspace may cost in a day, in GRID, default 500.
 //	BUILD_GATEWAY_PROGRAMS_OURS      the workspaces of ioGrid's own programs, separated by commas. They go
 //	                                 first, have no limits and cost nothing. Without it there are none.
-func buildPrograms(p programParts) func(chi.Router) {
+//
+// The second answer is what of them runs on some computers, nil while they are off.
+func buildPrograms(p programParts) (func(chi.Router), func(context.Context, string, []string) ([]builds.Running, error)) {
 	h := programs.HTTP{
 		Validator:    p.validator,
 		ServiceToken: strings.TrimSpace(os.Getenv(svcauth.EnvVar)),
@@ -49,7 +52,7 @@ func buildPrograms(p programParts) func(chi.Router) {
 		Callers:      p.callers,
 	}
 	if !onOff(p.logger, "BUILD_GATEWAY_PROGRAMS") {
-		return h.Mount // which says that they are off
+		return h.Mount, nil // which says that they are off
 	}
 	queue, ok := buildDispatcher(p.logger).(programs.Queue)
 	providers := os.Getenv("PROVIDERS_SVC_URL")
@@ -80,5 +83,5 @@ func buildPrograms(p programParts) func(chi.Router) {
 	go s.Run(p.ctx)
 	p.logger.InfoContext(p.ctx, "customers' programs", "ours", len(ours))
 	h.Service = s
-	return h.Mount
+	return h.Mount, s.RunningOn
 }

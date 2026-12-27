@@ -147,7 +147,7 @@ Rows of the table `price`, so another price is no new version. In nanoGRID:
 
 - **A size** is one processor or 2 GB of memory, whichever gives more (`Order.Size`). What a program with a card wants beyond 4 processors and 8 GB is counted in sizes at `program_minute`.
 - **Units:** a chat 1 for each 1,000 tokens in and 2 for each 1,000 out; a transcription 5 for each minute of sound; speech 10 for each 1,000 characters. What is begun counts in full, and a call is at least 1.
-- **From `ready` until the end**, or until the last sign of life if the computer went away. Each minute that is begun counts. Each copy is charged by itself.
+- **From `ready` until the end**, or until the last sign of life if the computer went away: its last poll or report that the queue has had, not that of its line. Each minute that is begun counts. Each copy is charged by itself.
 - **In slices, as phones are:** when a run is ready, 10 minutes are held; 5 minutes before they are used up, the next 10. Is there no credit for a slice, the run ends with it: `stopped`, "Your GRID are used up." One day before that the customer hears of it.
 - A program that ends holds the whole of its time at the order, as a build does, and gets back what it did not use.
 - **85 % go to the owner** of the computer, for each slice that is closed. **On your own computer it is free.**
@@ -195,7 +195,7 @@ Five people at once. **Each file has one owner; nobody edits another's.** Frozen
 |---|---|
 | His files | in build-gateway `internal/programs/` (new files), `cmd/build-gateway/programs.go`, `internal/credit/`, `internal/workloadclient/`; all of workloads-svc with migration 00008; billing-svc with migration 0024, but `0025` and what belongs to it |
 | Gives | the routes of section 2 but `http`, and `/internal/v1/programs/runs/{run}/{job,status,logs}` for the queue, which picks the address by the type of the work; the same routes at `/internal/v1/workspaces/{workspace}/programs…` for D; the ledger's `kind` for a hold and the three rows for programs |
-| Takes | `programs.Order`, `Tables` (there), `line.Store.Seen` for the last sign of life |
+| Takes | `programs.Order`, `Tables` (there), the queue for the last sign of life |
 | Is ready when | with a real PostgreSQL: a program of two copies goes to two homes of different owners and addresses, one goes away and comes again elsewhere, the charge ends with the last sign of life, a slice without credit stops it. **A test shows that a poll of today's programs of owners never gets one**; it is there and stays |
 | First | the reports: workloads-svc has to pass on `stage`, which it leaves out today |
 | Mind | asking a registry for the digest is a call from our network to an address that a customer has written: only to public addresses, checked after the name is resolved, and again at each redirect |

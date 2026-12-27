@@ -390,7 +390,7 @@ describe("/connect", () => {
     expect(screen.queryByTestId("machine-status")).toBeNull();
     // What he has switched off is not off yet.
     expect(screen.getByTestId("last-customers")).toHaveTextContent(
-      /It stops when the last one on it has ended\. ?2 builds or phones are still on\./,
+      /It stops when the last one on it has ended\. ?2 orders are still on\./,
     );
   });
 
@@ -401,7 +401,7 @@ describe("/connect", () => {
     fireEvent.click(screen.getByRole("switch", { name: IPHONE }));
     await press("Save");
     await open("#connected");
-    expect(screen.getByTestId("last-customers")).toHaveTextContent("1 build or phone is still on.");
+    expect(screen.getByTestId("last-customers")).toHaveTextContent("1 order is still on.");
     expect(document.body).toHaveTextContent("After that it does nothing for others");
     runs = 0;
     await act(async () => void (await vi.advanceTimersByTimeAsync(15_000)));

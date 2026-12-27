@@ -729,11 +729,13 @@ func TestGetProviderDashboard_WhatTheMacsSay(t *testing.T) {
 func TestGetProviderDashboard_WhatRuns(t *testing.T) {
 	one, two := uuid.NewString(), uuid.NewString()
 	const phone = `{"build_id":"b1","provider_id":"p1","phone":true,"minutes":3,"charged":"1500000000","own":false`
+	const program = `{"build_id":"b2","provider_id":"p2","phone":false,"program":true,"minutes":3,"charged":"6000000","own":false`
 	for name, c := range map[string]struct {
 		status       int
 		answer, want string
 	}{
 		"a phone":     {200, `{"running":[` + phone + `,"workspace_id":"w1","app":"Secret"}]}`, `[` + phone + `}]`},
+		"a program":   {200, `{"running":[` + program + `,"image":"secret"}]}`, `[` + program + `}]`},
 		"nothing":     {200, `{"running":[]}`, `[]`},
 		"an old one":  {404, `404 page not found`, `null`},
 		"in trouble":  {503, `{}`, `null`},
