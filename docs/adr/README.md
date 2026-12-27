@@ -27,3 +27,4 @@
 - [0012 — A Mac gets new versions from us, and we choose how firmly](./0012-a-mac-gets-new-versions-from-us.md)
 - [0014 — A customer's own program runs on somebody's computer](./0014-programs-on-somebodys-computer.md)
 - [0015 — The line: a computer connects outwards, and requests come back over it](./0015-the-line.md)
+- [0016 — The direct way: two ends talk to each other, and our server only introduces them](./0016-the-direct-way.md)
