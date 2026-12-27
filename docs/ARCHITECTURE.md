@@ -272,7 +272,7 @@ The website is a single Next.js app on the **apex `iogrid.org`**. There are no s
 |---------|-------------------|
 | `/home` | What comes in, what one has, what goes out |
 | `/macs`, `/macs/<id>`, `/macs/reports` | One's Macs, one of them, what they report |
-| `/macs/new`, `/macs/new/gets`, `/macs/new/small` | Which Mac it is and what it would bring, open to everybody |
+| `/macs/new`, `/macs/new/mac`, `/macs/new/gets`, `/macs/new/small` | Which computer it is, which Mac, and what it would bring, open to everybody |
 | `/macs/new/get`, `/mac` | The line or the file that connects the Mac |
 | `/phones` | One's phones in the browser |
 | `/balance`, `/balance/earned` | The balance with its history, buying and sending; what one's Macs earned, and one's wallet |

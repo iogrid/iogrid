@@ -168,7 +168,7 @@ export function PingWallet({
       // To a wallet that he connects one day, nothing goes by itself before he says so.
       const back = await goes("balance").then(
         () => "",
-        () => " If what your Macs earn went to it by itself, that now waits for your next wallet.",
+        () => " If what your computers earn went to it by itself, that now waits for your next wallet.",
       );
       const words = `Your wallet is disconnected. Nothing more is sent to it.${back}`;
       change.current(now, words);

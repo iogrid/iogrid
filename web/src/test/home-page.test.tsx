@@ -354,10 +354,10 @@ describe("what a Mac says", () => {
     const other = mac({ id: { value: "4".repeat(36) }, displayName: "Studio", ...LATE });
     answers[DASHBOARD] = dashboard([mac(), other], [order()]);
     await open();
-    expect(within(comes()).getByRole("link", { name: "One of two Macs earns." })).toHaveAttribute("href", "/macs");
+    expect(within(comes()).getByRole("link", { name: "One of two computers earns." })).toHaveAttribute("href", "/macs");
     expect(within(comes()).getAllByRole("listitem").map(text)).toEqual(["Studio is silent", "Mac mini earns", "Add a computer Windows, Linux or Mac"]);
-    expect(text(bar()[0]!)).toBe("Macs 1 of 2 earn");
-    expect(within(comes()).getByRole("link", { name: "See all 2 Macs" }), "the middle width shows one").toHaveAttribute("href", "/macs");
+    expect(text(bar()[0]!)).toBe("Computers 1 of 2 earn");
+    expect(within(comes()).getByRole("link", { name: "See all 2 computers" }), "the middle width shows one").toHaveAttribute("href", "/macs");
   });
 
   it.each([
@@ -369,11 +369,11 @@ describe("what a Mac says", () => {
     answers[DASHBOARD] = { ...dashboard(list, [order({ provider_id: id(4).id.value }), order({ build_id: "c", provider_id: id(5).id.value })]),
       macs: { [id(4).id.value]: { cannot_build: "" }, [id(5).id.value]: { cannot_build: "" }, [id(6).id.value]: { cannot_build: cannot } } };
     await open();
-    expect(within(comes()).getByRole("link", { name: "Two of three Macs earn." })).toBeInTheDocument();
+    expect(within(comes()).getByRole("link", { name: "Two of three computers earn." })).toBeInTheDocument();
     const [first] = within(comes()).getAllByRole("listitem");
     expect(first).toHaveTextContent(/^Studio (is silent|not now)$/);
     expect(within(first!).getByRole("link")).toHaveAttribute("href", `/macs/${id(6).id.value}`);
-    expect(within(comes()).getByRole("link", { name: "See all 3 Macs" })).toHaveAttribute("href", "/macs");
+    expect(within(comes()).getByRole("link", { name: "See all 3 computers" })).toHaveAttribute("href", "/macs");
   });
 });
 
@@ -448,10 +448,10 @@ describe("whoever has nothing yet", () => {
     expect(within(comes()).getByRole("link", { name: "Add a computer" })).toHaveAttribute("href", "/macs/new");
     const kinds = within(within(comes()).getByRole("list", { name: "Computers you can share" })).getAllByRole("link");
     expect(kinds.map((l) => [text(l), l.getAttribute("href")])).toEqual([
-      ["Windows work is coming", "/macs/new/get?system=win"], ["Linux work is coming", "/macs/new/get?system=linux"], ["Mac earns today", "/macs/new"],
+      ["Windows work is coming", "/macs/new/get?system=win"], ["Linux work is coming", "/macs/new/get?system=linux"], ["Mac earns today", "/macs/new/mac"],
     ]);
-    expect(comes()).toHaveTextContent("A Mac earns with an Apple chip and 16 GB.");
-    expect(bar().map(text)).toEqual(["Macs none yet", "0 GRID", "Phones none yet"]);
+    expect(comes()).toHaveTextContent("A Mac earns with an Apple chip, from 8 GB on.");
+    expect(bar().map(text)).toEqual(["Computers none yet", "0 GRID", "Phones none yet"]);
   });
 
   it("opens one with what he has as soon as there is something", async () => {

@@ -1,4 +1,5 @@
 import { FIRST_MINUTES, MAC_NEEDS, MINUTE_GRID, onlyPhones } from "@/content/products";
+import type { Os, OsMark } from "@/design";
 import type { HomeMac } from "@/lib/home/answer";
 import type { Lacks } from "@/lib/machine";
 import { clock, inMinutes } from "@/lib/phones";
@@ -16,6 +17,10 @@ export const small = (n: number) => count(n).toLowerCase();
 
 /** It earns: what runs on it is somebody else's. What its owner orders himself is free, and brings nothing. */
 export const earns = (m: HomeMac) => m.state === "works" && m.now.some((r) => !r.own);
+/** Its sign: Apple, Windows or Linux. */
+export const osOf = (m: HomeMac): Os => (m.mac ? "mac" : /windows/i.test(`${m.about.system ?? ""} ${m.about.program?.platform ?? ""}`) ? "win" : "linux");
+/** What the small mark on its sign says. */
+export const markOf = (m: HomeMac): OsMark | undefined => (m.state === "silent" || m.state === "paused" ? m.state : undefined);
 export const inTrouble = (m: HomeMac) => ["silent", "refused", "stopped", "old"].includes(m.state);
 
 export const day = (ms: number) => new Date(ms).toLocaleDateString("en-GB", { day: "numeric", month: "long" });
@@ -90,12 +95,12 @@ function paused(m: HomeMac): Says {
   const { here, at, there } = m.paused ?? { here: false, there: true };
   if (!here) return { ...it, text: `It was paused at the ${kind(m)} itself. ${AT_THE_MAC}` };
   const you = `You paused it${at ? ` ${when(at)}` : ""}`;
-  if (there) return { ...it, text: `${you}, and it was paused at the ${kind(m)} itself too. That one ends only there: “iogridd resume” in its Terminal.` };
+  if (there) return { ...it, text: `${you}, and it was paused at the ${kind(m)} itself too: that one ends only there, with “iogridd resume” in its Terminal.` };
   const rest = m.now.length > 0 ? "What runs on it goes to its end, then it takes no work until you say so." : "It takes no work until you say so.";
   return { ...it, text: `${you}. ${rest}` };
 }
 
-/** "Phones and app builds need 16 GB of memory, and this Mac has 8." */
+/** "Phones and app builds need 8 GB of memory, and this Mac has 4." */
 export const needs = (m: HomeMac, { needs, has }: Lacks) => `Phones and app builds need ${needs}, and this ${kind(m)} ${has}.`;
 
 function tooSmall(m: HomeMac): string {
@@ -207,15 +212,12 @@ export function press(m: HomeMac): "pause" | "go on" | undefined {
   return iphone || android || connection ? "pause" : undefined;
 }
 
-export const allMacs = (macs: HomeMac[]) => macs.every((m) => m.mac);
-
-/** "Two of five Macs earn." */
+/** "Two of five computers earn." */
 export function macsSay(macs: HomeMac[]): string {
   const earn = macs.filter(earns).length;
-  const what = allMacs(macs) ? "Macs" : "computers";
-  if (earn === 0) return `None of your ${small(macs.length)} ${what} earns right now.`;
-  if (earn === macs.length) return `All ${small(earn)} ${what} earn.`;
-  return `${count(earn)} of ${small(macs.length)} ${what} earn${earn === 1 ? "s" : ""}.`;
+  if (earn === 0) return `None of your ${small(macs.length)} computers earns right now.`;
+  if (earn === macs.length) return `All ${small(earn)} computers earn.`;
+  return `${count(earn)} of ${small(macs.length)} computers earn${earn === 1 ? "s" : ""}.`;
 }
 
 /** Of what the ledger has for one of them: what has not arrived yet. What is held back is in no sum. */

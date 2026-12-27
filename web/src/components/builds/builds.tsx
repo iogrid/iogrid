@@ -78,7 +78,7 @@ function Mine({ workspace }: { workspace: string }) {
                 return (
                   <Row
                     key={b.id}
-                    picture={<AppSign name={titleOf(b)} />}
+                    picture={<AppSign name={titleOf(b)} os={b.platform} />}
                     title={titleOf(b)}
                     more={
                       <>

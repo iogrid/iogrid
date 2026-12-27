@@ -237,7 +237,7 @@ describe("one balance", () => {
     expect(top().closest("a")).toHaveAccessibleName("178 his, in GRID, see what came in and went out");
     expect(screen.getByTestId("available")).toHaveTextContent(/^178$/);
     // An older server: the 78 are counted, and are not said to be of use already.
-    expect(parts()).toMatch(/^178GRID=100bought, still here\+78earned by your Macs, and not here yet/);
+    expect(parts()).toMatch(/^178GRID=100bought, still here\+78earned by your computers, and not here yet/);
     expect(says()).not.toContain("yours to use");
     // One reading for all of them.
     expect(get.mock.calls.filter(([path]) => path === `${EARNED}?person=${PERSON}`)).toHaveLength(1);
@@ -249,9 +249,9 @@ describe("one balance", () => {
     answers[EARNED] = earnings({ payable: sum(0, 0), in_balance: grid(70) });
     await open();
     expect(top()).toHaveTextContent(/^170$/);
-    expect(parts()).toMatch(/^170GRID, yours to use=100bought, still here\+70earned by your Macs, still here/);
+    expect(parts()).toMatch(/^170GRID, yours to use=100bought, still here\+70earned by your computers, still here/);
     expect(screen.getByTestId("coming")).toHaveTextContent(
-      "+8 on its way from your Macs. It waits a little first, in case somebody gets their money back.",
+      "+8 on its way from your computers. It waits a little first, in case somebody gets their money back.",
     );
   });
 
@@ -261,7 +261,7 @@ describe("one balance", () => {
     answers[EARNED] = earnings({ in_balance: "0", goes_to: "wallet" });
     await open();
     expect(top()).toHaveTextContent(/^100$/);
-    expect(screen.getByTestId("coming")).toHaveTextContent("+8 on its way from your Macs to your wallet.");
+    expect(screen.getByTestId("coming")).toHaveTextContent("+8 on its way from your computers to your wallet.");
     expect(screen.getByTestId("late")).toHaveTextContent("+70 not in your wallet yet.");
     const card = within(screen.getByTestId("goes-to-wallet"));
     expect(card.getByRole("heading")).toHaveTextContent("What your Mac earns goes to your wallet.");
@@ -278,7 +278,7 @@ describe("one balance", () => {
     await passes(0);
     expect(put).toHaveBeenLastCalledWith("/api/v1/provide/earnings/choice", { goes_to: "balance" });
     expect(screen.queryByTestId("goes-to-wallet")).toBeNull();
-    expect(screen.getByTestId("coming")).toHaveTextContent("+8 on its way from your Macs. It waits");
+    expect(screen.getByTestId("coming")).toHaveTextContent("+8 on its way from your computers. It waits");
     expect(screen.getByTestId("late")).toHaveTextContent("+70 not in your balance yet. It comes by itself; if that takes more than an hour");
   });
 
@@ -350,7 +350,7 @@ describe("one balance", () => {
     expect(top()).toHaveTextContent(NONE);
     expect(screen.queryByTestId("available")).toBeNull();
     expect(screen.getByRole("alert")).toHaveTextContent(
-      "What your Mac earned does not answer right now, so there is no sum. Nothing of it is lost, and we ask again.",
+      "What you earned does not answer right now, so there is no sum. Nothing of it is lost, and we ask again.",
     );
     // What came and went is there all the same.
     expect(history().getByText("Bought")).toBeInTheDocument();
@@ -395,7 +395,7 @@ describe("one balance", () => {
     await passes(20_000);
     expect(top()).toHaveTextContent(NONE);
     expect(screen.queryByTestId("available")).toBeNull();
-    expect(screen.getByRole("alert")).toHaveTextContent("What your Mac earned does not answer right now");
+    expect(screen.getByRole("alert")).toHaveTextContent("What you earned does not answer right now");
   });
 
   it("does not keep that somebody never earned for the next one who signs in", async () => {
@@ -450,7 +450,7 @@ describe("one balance", () => {
     const grant = { id: 1, at: "2026-12-26T10:00:00Z", kind: "grant", amount: grid(5) };
     answers[BALANCE] = bought({ available: grid(105), lines: [...bought().lines, grant] });
     await open();
-    expect(parts()).toMatch(/^183GRID=105bought or given, still here\+78earned by your Macs/);
+    expect(parts()).toMatch(/^183GRID=105bought or given, still here\+78earned by your computers/);
     expect(history().getByText("A present")).toBeInTheDocument();
   });
 
@@ -471,7 +471,7 @@ describe("one balance", () => {
     expect(top()).toHaveTextContent(/^100$/);
     expect(says()).toContain("12 on the way to your wallet right now.");
     expect(says()).toContain("10 GRID are held back while an account is looked at. They are not in the number.");
-    expect(history().getByRole("link", { name: "What my Macs earned" })).toHaveAttribute("href", "/balance/earned");
+    expect(history().getByRole("link", { name: "What my computers earned" })).toHaveAttribute("href", "/balance/earned");
     expect(history().getByRole("link", { name: "My wallet" })).toHaveAttribute("href", "/balance/earned#wallet");
   });
 
@@ -483,7 +483,7 @@ describe("one balance", () => {
     expect(screen.getByTestId("available")).toHaveTextContent(/^100$/);
     expect(says()).toContain("GRID, for all of a company");
     expect(screen.queryByTestId("coming")).toBeNull();
-    expect(screen.getByTestId("elsewhere")).toHaveTextContent("What your Macs earned is yours alone, so it is not in this number.");
+    expect(screen.getByTestId("elsewhere")).toHaveTextContent("What your computers earned is yours alone, so it is not in this number.");
     expect(screen.getByRole("link", { name: "See your own balance" })).toHaveAttribute("href", `/balance?workspace=${HIS}`);
     const balances = within(screen.getByRole("navigation", { name: "Balances" }));
     expect(balances.getByRole("link", { name: "My own" })).toHaveAttribute("href", `/balance?workspace=${HIS}`);
@@ -554,7 +554,7 @@ it("says of earned tokens that are stuck that they are not in the balance yet, a
   answers[EARNED] = earnings({ waiting: sum(8), payable: sum(0, 0), in_balance: grid(70), goes_to: "balance" });
   await open();
   expect(screen.getByTestId("coming")).toHaveTextContent(
-    "+8 on its way from your Macs. It waits a little first, in case somebody gets their money back.",
+    "+8 on its way from your computers. It waits a little first, in case somebody gets their money back.",
   );
   expect(screen.queryByTestId("late")).toBeNull();
 });

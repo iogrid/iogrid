@@ -6,6 +6,7 @@ import { cn } from "@/lib/utils";
 import { atMost, Big } from "./amount";
 import { type Tone, tone } from "./field";
 import { ComputersSign, PhonesSign } from "./icons";
+import { OsSign, type Os } from "./os";
 import { Logo } from "./marks";
 import { PLACES } from "./places";
 import { initial } from "./small";
@@ -73,6 +74,8 @@ export interface Side {
   says: string;
   on: boolean;
   trouble?: boolean;
+  /** There is only one, and this is its kind. */
+  os?: Os;
 }
 
 export interface BarProps {
@@ -107,7 +110,7 @@ export function Bar({ here, macs, phones, balance, under = "GRID", away, links =
   return (
     <nav className="bar" aria-label="Main" data-away={away || undefined}>
       <Link href={links.macs as Route} className={cn("seg s", macs.trouble ? tone("bad") : tone("sun", macs.on))} aria-current={at("macs")}>
-        {end(macs, <ComputersSign />)}
+        {end(macs, macs.os ? <OsSign os={macs.os} /> : <ComputersSign />)}
       </Link>
       <Link
         href={links.balance as Route}
@@ -121,7 +124,7 @@ export function Bar({ here, macs, phones, balance, under = "GRID", away, links =
         <small>{under}</small>
       </Link>
       <Link href={links.phones as Route} className={cn("seg n", tone("night", phones.on))} aria-current={at("phones")}>
-        {end(phones, <PhonesSign />)}
+        {end(phones, phones.os ? <OsSign os={phones.os} className={phones.os === "ios" ? "held" : undefined} /> : <PhonesSign />)}
       </Link>
     </nav>
   );

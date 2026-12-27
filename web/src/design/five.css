@@ -12,14 +12,14 @@
   .svcs .mid {
     display: flex;
     align-items: center;
-    gap: 13px;
+    gap: 12px;
     min-width: 0;
     color: var(--ink);
     text-decoration: none;
   }
   .svcs .mid svg {
-    width: 25px;
-    height: 25px;
+    width: 36px;
+    height: 36px;
     flex: none;
   }
   .svcs .mid > span {
@@ -28,7 +28,7 @@
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
     align-items: center;
-    column-gap: 10px;
+    column-gap: 8px;
   }
   .svcs .mid b {
     display: block;
@@ -36,7 +36,7 @@
     letter-spacing: -0.012em;
   }
   .svcs .mid small {
-    grid-column: 1;
+    grid-column: 1/-1;
     font-size: 0.9063rem;
     line-height: 1.3;
     color: var(--soft);
@@ -47,11 +47,8 @@
     text-decoration-thickness: 1.5px;
   }
   .svcs .mid em {
-    grid-area: 1/2/3/3;
+    grid-area: 1/2;
     font: 600 0.8438rem/1 var(--fd);
-    color: var(--soft);
-  }
-  .svcs li:not(.runs) .mid svg {
     color: var(--soft);
   }
   .svcs .side {
@@ -171,16 +168,21 @@
     flex-direction: column;
     text-decoration: none;
   }
+  /* The sign of its kind is what one sees first. */
   .comps .pic {
-    height: 62px;
+    height: 64px;
+    font-size: 58px;
     display: flex;
     align-items: flex-end;
     justify-content: flex-start;
-    gap: 7px;
+    gap: 9px;
   }
-  .comps .pic svg {
-    max-height: 100%;
-    max-width: 100%;
+  .fresh .comps .pic {
+    height: 1.08em;
+    font-size: 66px;
+  }
+  .fresh .comps b {
+    font-size: 1.125rem;
   }
   .comps b {
     margin-top: 10px;
@@ -202,15 +204,6 @@
   .comps .add {
     flex: 1.62 1 0;
   }
-  .five .fresh .comps li:nth-child(1) svg {
-    width: 48px;
-  }
-  .five .fresh .comps li:nth-child(2) svg {
-    width: 75px;
-  }
-  .comps .bad .pic {
-    opacity: 0.45;
-  }
   .comps .bad small {
     color: var(--fg);
     font-weight: 600;
@@ -224,11 +217,13 @@
 
   .comps .add .pic {
     height: 54px;
+    font-size: 27px;
+    align-items: center;
   }
-  .comps .add .pic svg:last-child {
+  .comps .add .pic > svg {
     width: 20px;
     height: 20px;
-    margin: 0 0 14px auto;
+    margin-left: auto;
   }
 
   /* what came in: two or three numbers beside each other */
@@ -314,6 +309,7 @@
   }
   .five .pcard .pic {
     grid-row: 1/4;
+    font-size: 68px;
   }
   .five .pcard b.n {
     margin-top: 2px;
@@ -368,17 +364,8 @@
     .five > .field > :is(.comps, .shelf) {
       margin-block: auto;
     }
-    .five .fresh .comps .pic {
-      height: 84px;
-    }
-    .five .fresh .comps li:nth-child(1) svg {
-      width: 75px;
-    }
-    .five .fresh .comps li:nth-child(2) svg {
-      width: 106px;
-    }
-    .five .fresh .comps li:nth-child(3) svg {
-      width: 114px;
+    .fresh .comps .pic {
+      font-size: clamp(80px, 80px + (100svh - 760px) * 0.17, 104px);
     }
     /* the public page: nobody's name stands there, so there is room for large words */
     .five.front .fresh h2 {
@@ -491,9 +478,11 @@
       width: 100%;
       grid-template-columns: auto minmax(0, 1fr) auto;
       grid-template-rows: 1fr 1fr;
+      column-gap: 8px;
     }
     .five .pcard:not(:only-child) > .n {
       grid-column: 2;
+      font-size: clamp(0.875rem, 1.66vw, 1rem);
       align-self: end;
       margin: 0;
     }
@@ -502,13 +491,13 @@
     }
     .five .pcard:not(:only-child) .pic {
       grid-row: 1/3;
-      height: 64px;
-      overflow: hidden;
+      font-size: 52px;
     }
     .five .pcard:not(:only-child) > .btn {
       grid-area: 1/3/3/4;
       align-self: center;
       margin: 0;
+      padding: 0 11px;
       max-width: 5.75rem;
       white-space: normal;
     }
@@ -516,43 +505,34 @@
     .five .fresh .comps {
       gap: 8px;
     }
-    .five .fresh .comps .pic {
-      height: 62px;
-    }
-    .five .fresh .comps li:nth-child(1) svg {
-      width: 54px;
-    }
-    .five .fresh .comps li:nth-child(2) svg {
-      width: 78px;
-    }
-    .five .fresh .comps li:nth-child(3) svg {
-      width: 82px;
+    .fresh .comps .pic {
+      font-size: clamp(56px, 6.6vw, 76px);
     }
     .five .fresh .comps b {
-      font-size: 0.9375rem;
+      font-size: clamp(0.8125rem, 1.62vw, 0.9375rem);
+    }
+    /* A long name has two lines here, and is not cut. */
+    .comps b {
+      font-size: clamp(0.8125rem, 1.62vw, 0.9375rem);
+      white-space: normal;
+      overflow-wrap: anywhere;
+    }
+    .comps .add {
+      flex-grow: 1;
+    }
+    .comps .add a {
+      padding-inline: 9px;
     }
     /* Of his own the first stays, which is the one in trouble. The way to all of them is in the last line then. */
     .comps > li:nth-child(2):has(+ .add) {
       display: none;
     }
-    .comps .add b {
-      white-space: normal;
-    }
     .comps .add .pic {
-      gap: 4px;
+      gap: 5px;
+      font-size: 18px;
     }
-    .comps .add .pic svg {
-      flex: 0 1 auto;
-      min-width: 0;
-    }
-    .comps .add .pic svg:nth-child(1) {
-      width: 24px;
-    }
-    .comps .add .pic svg:nth-child(2) {
-      width: 36px;
-    }
-    .comps .add .pic svg:nth-child(3):not(:last-child) {
-      width: 40px;
+    .comps .add .pic > svg {
+      width: 15px;
     }
     .five .says {
       flex-wrap: wrap;
@@ -582,11 +562,9 @@
     .five .field .what {
       font-size: 0.9375rem;
     }
-    .comps .pic {
-      height: 54px;
-    }
     .comps .add .pic {
-      height: 47px;
+      font-size: 24px;
+      gap: 7px;
     }
     .comps b {
       font-size: 0.9375rem;
@@ -644,12 +622,6 @@
     .svcs .mid > span {
       grid-template-columns: auto 1fr;
     }
-    .svcs .mid small {
-      grid-column: 1/-1;
-    }
-    .svcs .mid em {
-      grid-area: 1/2;
-    }
     .svcs .side {
       padding: 0 6px;
       justify-content: center;
@@ -657,14 +629,43 @@
     }
     .svcs .gv > svg {
       display: block;
-      width: 25px;
-      height: 25px;
+      width: 34px;
+      height: 34px;
     }
     .svcs .side .txt {
       font-size: 0.9688rem;
     }
     .svcs .gt .wire {
       display: none;
+    }
+  }
+
+  /* the smallest phones: nothing beside each other that has no room there */
+  @media (max-width: 359px) {
+    .five .shelf {
+      flex-direction: column;
+    }
+    .five .pcard {
+      flex: none;
+    }
+    .comps .add b {
+      white-space: normal;
+    }
+    .svcs > li {
+      grid-template-columns: 46px minmax(0, 1fr) 6.25rem;
+    }
+    .svcs .mid {
+      padding: 7px 6px 8px 10px;
+    }
+    .svcs .mid > span {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .svcs .mid em {
+      grid-area: auto;
+      margin-top: 3px;
+    }
+    .svcs .side .txt {
+      font-size: 0.875rem;
     }
   }
 

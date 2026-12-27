@@ -10,21 +10,21 @@ import { Services } from "@/components/home/services";
 import { useInSight, useMe } from "@/components/layout/frame";
 import { title, whenLine } from "@/components/balance/lines";
 import {
-  atMost, Button, ButtonLink, Foot, Ledger, MacDrawing, Name, News, Phone, PhoneCard, PLACES, Plate, Rate, Section, Shelf, signed, Stage, TopLine, useSay,
+  atMost, Button, ButtonLink, Foot, Ledger, Name, News, OsSign, PhoneCard, PLACES, Plate, Rate, Section, Shelf, signed, Stage, TopLine, useSay,
   type LedgerLine, type StageSide,
 } from "@/design";
 import { PlusSign } from "@/design/icons";
 import { phoneWindow } from "@/lib/demo/own-window";
-import { computerLook, Headline, PauseButton } from "@/components/macs/parts";
+import { Headline, PauseButton, Picture } from "@/components/macs/parts";
 import type { HomeMac } from "@/lib/home/answer";
 import { addedThisMonth } from "@/lib/home/came";
-import { allMacs, brief, count, earns, inTrouble, macSays, macsSay, shareOf } from "@/lib/home/macs";
+import { brief, count, earns, inTrouble, macSays, macsSay, shareOf } from "@/lib/home/macs";
 import { useRoom } from "@/lib/home/room";
 import { usePauses, type Pauses } from "@/lib/home/use-pauses";
 import { inOrder, isOpen, phoneSays } from "@/lib/home/words";
 import { useApart } from "@/lib/home/apart";
 import { goes as earnedGoes, useAsks } from "@/lib/home/keep";
-import { aboutOf, clock, goToPhone, howLongSo, KIND, namesOn, needsTokens, pausePhone, pausesHere, why, type Phone as MyPhone } from "@/lib/phones";
+import { aboutOf, clock, goToPhone, howLongSo, KIND, needsTokens, pausePhone, pausesHere, why, type Phone as MyPhone } from "@/lib/phones";
 import { useLate } from "@/lib/use-late";
 import { useWorkspace, useWorkspaceLink } from "@/lib/use-workspace";
 import { isStopped, sumOf, total, useWallet, type Wallet } from "@/lib/wallet";
@@ -171,7 +171,7 @@ const Have = React.forwardRef<HTMLElement, { read: Wallet; whose?: React.ReactNo
             <b>{atMost(has)}</b> bought
           </p>
           <p className="eq" role="status">
-            What your Mac earned does not answer right now, so there is no sum. Nothing of it is lost, and we ask again.
+            What you earned does not answer right now, so there is no sum. Nothing of it is lost, and we ask again.
           </p>
         </>
       ) : read.failed && read.at ? (
@@ -204,7 +204,7 @@ function Keep({ macs, leave, again }: { macs: number; leave: () => void; again: 
   return (
     <div className="askp">
       <p>
-        <b>{macs > 1 ? "Your Macs’ GRID go to your wallet." : "Your Mac’s GRID go to your wallet."}</b> Keep them here, so that you can use them?
+        <b>{macs > 1 ? "Your computers’ GRID go to your wallet." : "Your Mac’s GRID go to your wallet."}</b> Keep them here, so that you can use them?
       </p>
       <div className="row">
         <Button small busy={state === "busy"} onClick={keep}>
@@ -262,11 +262,11 @@ function Computers({ macs }: { macs: HomeMac[] }) {
   if (macs.length === 0) {
     return (
       <ul className="comps" aria-label="Computers you can share">
-        {KINDS.map(({ look, name, says, earns, width, href }) => (
+        {KINDS.map(({ system, name, says, href }) => (
           <li key={name}>
             <Link href={href as Route}>
               <span className="pic">
-                <MacDrawing look={look} width={width} lit={earns} />
+                <OsSign os={system} />
               </span>
               <b>{name}</b> <small>{says}</small>
             </Link>
@@ -283,7 +283,7 @@ function Computers({ macs }: { macs: HomeMac[] }) {
         <li key={m.id} className={inTrouble(m) ? "bad" : undefined}>
           <Link href={`${PLACES.macs}/${m.id}` as Route}>
             <span className="pic">
-              <MacDrawing look={computerLook(m)} width={m.mac ? 96 : 78} lit={earns(m)} />
+              <Picture mac={m} />
             </span>
             <b>{m.name}</b> <small>{macSays(m).short}</small>
           </Link>
@@ -292,9 +292,9 @@ function Computers({ macs }: { macs: HomeMac[] }) {
       <li className="add">
         <Link href={NEW_MAC as Route}>
           <span className="pic">
-            <MacDrawing look="tower" width={36} />
-            <MacDrawing look="linux" width={52} />
-            {macs.length < SHOWN ? <MacDrawing look="mini" width={62} /> : null}
+            {KINDS.map(({ system }) => (
+              <OsSign key={system} os={system} />
+            ))}
             <PlusSign />
           </span>
           <b>Add a computer</b> <small>Windows, Linux or Mac</small>
@@ -373,7 +373,7 @@ function comes(read: Wallet, pauses: Pauses | null, first: boolean): StageSide {
           <News long>Share a computer.</News>
           <Computers macs={macs} />
           <div className="says">
-            <p className="what">A Mac earns with an Apple chip and 16 GB.</p>
+            <p className="what">A Mac earns with an Apple chip, from 8 GB on.</p>
             <ButtonLink small href={NEW_MAC}>
               Add a computer
             </ButtonLink>
@@ -404,7 +404,7 @@ function comes(read: Wallet, pauses: Pauses | null, first: boolean): StageSide {
           <div className="acts row">
             {!one ? (
               macs.length >= SHOWN ? (
-                <ButtonLink look="line" small className={macs.length > SHOWN ? "hide-m" : "only-mid"} href={PLACES.macs} about={allMacs(macs) ? "Macs" : "computers"}>
+                <ButtonLink look="line" small className={macs.length > SHOWN ? "hide-m" : "only-mid"} href={PLACES.macs} about="computers">
                   See all {macs.length}
                 </ButtonLink>
               ) : null
@@ -495,11 +495,18 @@ function goes({ read, phones, workspace, link, first }: { read: Wallet; phones: 
         <>
           <Take />
           <News long>Use what others share.</News>
-          <Shelf label="Phones you can open">
+          <ul className="comps" aria-label="Phones you can open">
             {(["ios", "android"] as const).map((kind) => (
-              <PhoneCard key={kind} name={KIND[kind]} says="in my browser" picture={<Phone kind={kind} size={1.45} state="open" apps={["Shop", "Notes"]} />} />
+              <li key={kind}>
+                <div className="c">
+                  <span className="pic">
+                    <OsSign os={kind} />
+                  </span>
+                  <b>{KIND[kind]}</b> <small>in my browser</small>
+                </div>
+              </li>
             ))}
-          </Shelf>
+          </ul>
           <div className="says">
             <p className="what">A phone is the first thing to try.</p>
             <ButtonLink small href={all}>
@@ -586,7 +593,7 @@ function OnePhone({ phone, children }: { phone: MyPhone; children: React.ReactNo
     <PhoneCard
       name={name}
       says={phoneSays(phone)}
-      picture={<Phone kind={platform === "android" ? "android" : "ios"} size={1.45} state={isOpen(phone) ? "open" : "paused"} apps={namesOn(phone)} />}
+      picture={<OsSign os={platform === "android" ? "android" : "ios"} mark={isOpen(phone) ? undefined : "paused"} />}
     >
       {children}
     </PhoneCard>

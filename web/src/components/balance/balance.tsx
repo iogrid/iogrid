@@ -206,7 +206,7 @@ function Has({
       </p>
     );
   }
-  const from = mac ?? "your Macs";
+  const from = mac ?? "your computers";
   // Below nothing: money was given back after its GRID were used.
   const owes = balance !== null && total(balance) < 0n;
   const { all, bought, earned } = sum;
@@ -229,7 +229,7 @@ function Has({
         <p role="alert" className="key">
           {balance === null
             ? "Your balance does not answer right now. Your GRID are safe, and we ask again."
-            : "What your Mac earned does not answer right now, so there is no sum. Nothing of it is lost, and we ask again."}
+            : "What you earned does not answer right now, so there is no sum. Nothing of it is lost, and we ask again."}
         </p>
       ) : owes ? (
         <p role="status" className="key">
