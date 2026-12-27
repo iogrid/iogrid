@@ -288,8 +288,9 @@ impl Tart {
         self.can_start().await?;
         let here = self.images.offered_now().await;
         let job = self.images.job();
-        // While an image is made that takes the memory, and it is what the owner has to read.
-        if job.is_none() {
+        // While an image is made that takes the memory, and it is what the owner has to read. So
+        // does a phone that runs: whoever waits for the next one waits for the end of that phone.
+        if job.is_none() && vms_of_builds(&self.images.home).is_empty() {
             self.images.owner_has_memory().await?;
         }
         if here.is_empty() {

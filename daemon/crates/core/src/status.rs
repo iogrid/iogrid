@@ -71,10 +71,11 @@ pub async fn report(cfg: &DaemonConfig) -> (String, i32) {
                           switch that on, run the install command with IOGRID_VPN=1";
             }
             if !view.ios_builds.is_empty() {
-                let only_android =
-                    cfg.android_builds && cfg.ios_runner == iogrid_workload_ios::RunnerChoice::Off;
+                use iogrid_workload_ios::RunnerChoice;
+                let only_android = cfg.android_builds && cfg.ios_runner == RunnerChoice::Off;
+                let own = cfg.ios_runner == RunnerChoice::Native;
                 // The installer looks for the words before the colon.
-                let what = if cfg.ios_settings().is_for_phones_only() {
+                let what = if !own && cfg.ios_settings().is_for_phones_only() {
                     "Android phones"
                 } else if only_android {
                     "Android builds"

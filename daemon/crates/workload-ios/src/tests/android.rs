@@ -1657,9 +1657,12 @@ async fn no_phone_begins_while_the_owner_needs_the_memory() {
     service.give(vec![demo(ONE, UNTIL_GO)]);
     service.hears(ONE, "android begins").await;
     mac.write("memory-level", "4");
-    wait_for("the poll", || service.last_poll().contains("cannot_build=")).await;
     program.says("in use (1 at the moment)").await;
-    service.more_polls(5).await;
+    service.more_polls(8).await;
+    // Who waits for the next one waits for this phone, and for no fault of the Mac.
+    let poll = service.last_poll();
+    assert!(!poll.contains("cannot_build"), "{poll}");
+    assert!(poll.contains("memory_mib=0&"), "{poll}");
     assert!(service.running_only());
     go(&mac, &format!("iogridd-android-{ONE}"));
     assert_eq!(service.end_of(ONE).await["status"], "succeeded");

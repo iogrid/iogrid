@@ -5921,8 +5921,8 @@ fn a_mac_below_16_gb_carries_phones_and_nothing_else() {
         (2, 8, 8, 1, 6, 4096),
         (1, 8, 6, 1, 4, 4096),
         (1, 12, 8, 1, 6, 8192),
-        (2, 12, 8, 2, 4, 8192),
-        (2, 15, 12, 2, 5, 11264),
+        (2, 12, 8, 1, 6, 8192),
+        (2, 15, 12, 1, 10, 11264),
     ] {
         let host = Host { memory_gb, cpus };
         let mut s = Settings::new("/nowhere".into(), wanted, 2, 40, host).with_android(true);

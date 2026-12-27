@@ -245,7 +245,8 @@ nothing of it is left afterwards. What differs is in `crates/workload-ios/src/pl
   nothing else: beside the 4 GB of its owner there is room for one. It never offers a build or an
   iPhone, and gives one back that comes all the same. It makes its image in a VM of 4 GB. Only
   `android_builds` switches the phones on; `ios_runner = "tart"` alone switches on nothing there.
-  No new phone begins while macOS reports memory pressure.
+  No new phone begins while macOS reports memory pressure. While its own phone runs it does not ask:
+  that phone takes half of the memory.
 - Where two VMs may run at the same time, each gets half of the processors that the owner
   leaves (all but two), and at least four: 4 and 4 of 8. So with `ios_max_builds = 2` an iPhone
   build on such a Mac has 4 instead of 6, also when nothing runs beside it.

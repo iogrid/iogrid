@@ -485,6 +485,9 @@ impl Settings {
     /// says which ones fit beside each other. Each needs [`FEWEST_CPUS`], and all together
     /// never have more than this Mac.
     fn vms(&self) -> usize {
+        if self.host.is_for_phones_only() {
+            return 1; // What the owner has read before the yes, whatever the memory would carry.
+        }
         if self.platforms.contains(&Platform::Android) {
             let phones = usize::try_from(self.memory_left() / PHONE_MIB).unwrap_or(usize::MAX);
             let most = (self.host.cpus / FEWEST_CPUS).min(phones);
