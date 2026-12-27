@@ -58,14 +58,15 @@ func (a *API) InternalWishes(serviceToken string, callers *workload.Receiver) ht
 	})
 }
 
-// InternalInvite puts an address on the list of the invited, as `identity-svc invited add` does.
-// It mails nothing either: the operator writes to the person.
+// InternalInvite puts an address on the list of the invited, as `identity-svc invited add` does. Where
+// the installation writes mails (package mails), whoever is new on it gets one. Elsewhere the operator
+// writes to the person.
 //
 //	POST /internal/v1/wishes/invite {"mail":"…", "by":"<user id>"}
 //	204, also when it was on the list; 400 this is not one address
 func (a *API) InternalInvite(serviceToken string, callers *workload.Receiver) http.HandlerFunc {
 	return a.wishes(serviceToken, callers, func(w http.ResponseWriter, r *http.Request, in aboutWishes) error {
-		_, isNew, err := a.Auth.Invite(r.Context(), in.Mail)
+		isNew, err := a.Auth.InviteAndWrite(r.Context(), in.Mail)
 		if err != nil {
 			return err
 		}
