@@ -42,7 +42,8 @@ const bytes = async (blob: Blob) => new Uint8Array(await blob.arrayBuffer());
 
 /** Opens as the entry says. Only the room does that; it is here for the tests. */
 async function open(e: Envelope, envelope: Uint8Array): Promise<Uint8Array> {
-  const key = await suite.DeserializePrivateKey(raw(e.private_key));
+  // Extractable, because the library needs the public half, and Node 22 gives it only that way.
+  const key = await suite.DeserializePrivateKey(raw(e.private_key), true);
   const order = e.order !== undefined;
   const which = order
     ? await suite.SerializePublicKey((await publicOf(e.private_key)) as never)
