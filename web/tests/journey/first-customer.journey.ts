@@ -1362,6 +1362,7 @@ test("an operator settles what is no credit by itself", async () => {
   }).toPass();
   await expect(waiting).toContainText("We know no top-up for it.");
   await expect(waiting).toContainText("It is a test payment: nobody was charged.");
+  await expect(admin.locator(".still[aria-disabled]")).toHaveCount(0); // what has just come takes no press for a moment
   await waiting.getByText("Put 30 GRID into a balance").click();
   await forCustomers(admin, ["[data-testid=receipt]"]);
 

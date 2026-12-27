@@ -951,6 +951,12 @@
   .card.was {
     background: none;
   }
+  .still summary {
+    transition: opacity 0.2s;
+  }
+  .still[aria-disabled="true"] summary {
+    opacity: 0.5;
+  }
   .done .i {
     height: 1.25rem;
     margin-top: 0.125rem;
