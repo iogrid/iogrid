@@ -98,6 +98,8 @@ type Opening struct {
 	Person string
 	// Phone is the phone that is opened: each has a day of its own, with its price.
 	Phone string
+	// Size is the one that it gets.
+	Size Size
 	// Key says what the viewer's key of a demo is, so that the owner gets the same one again in another browser.
 	Key func(demo string) string
 	// Also is done with the new demo. It returns where the machine finds the data of the phone; "" for one whose data is not kept.
@@ -184,8 +186,8 @@ SELECT GREATEST(count(*) FILTER (WHERE d.workspace_id = $1), count(*) FILTER (WH
 			return err
 		}
 		_, err = tx.Exec(ctx, `
-INSERT INTO build_gateway_demos (id, link_id, workspace_id, person, viewer_key_sha256, data_url, phone_id) VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-			d.ID, link, workspace, who, hashOf(d.ViewerKey), data, o.Phone)
+INSERT INTO build_gateway_demos (id, link_id, workspace_id, person, viewer_key_sha256, data_url, phone_id, size) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+			d.ID, link, workspace, who, hashOf(d.ViewerKey), data, o.Phone, cmp.Or(o.Size, Small))
 		return err
 	})
 	if err != nil {

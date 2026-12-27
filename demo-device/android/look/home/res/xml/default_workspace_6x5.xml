@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- What a new tablet has on its home screen: the four of default_workspace_4x4.xml, in the middle of a row of six. When its owner wants the
+     three buttons, Android has them at the end of that row. -->
+<favorites xmlns:launcher="http://schemas.android.com/apk/res-auto/com.android.launcher3">
+    <favorite
+        launcher:className="org.chromium.webview_shell.WebViewBrowserActivity"
+        launcher:container="-101"
+        launcher:packageName="org.chromium.webview_shell"
+        launcher:screen="1"
+        launcher:x="1"
+        launcher:y="0" />
+    <favorite
+        launcher:className="com.android.gallery3d.app.GalleryActivity"
+        launcher:container="-101"
+        launcher:packageName="com.android.gallery3d"
+        launcher:screen="2"
+        launcher:x="2"
+        launcher:y="0" />
+    <favorite
+        launcher:className="com.android.documentsui.LauncherActivity"
+        launcher:container="-101"
+        launcher:packageName="com.android.documentsui"
+        launcher:screen="3"
+        launcher:x="3"
+        launcher:y="0" />
+    <favorite
+        launcher:className="com.android.settings.Settings"
+        launcher:container="-101"
+        launcher:packageName="com.android.settings"
+        launcher:screen="4"
+        launcher:x="4"
+        launcher:y="0" />
+</favorites>

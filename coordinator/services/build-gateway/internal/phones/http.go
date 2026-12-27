@@ -48,7 +48,7 @@ const (
 //	GET    .../phones/apps              what one can be made with
 //	POST   .../phones/apps              a permit to send an app from one's own device
 //	GET    .../phones/{id}
-//	PATCH  .../phones/{id}              another name
+//	PATCH  .../phones/{id}              another name, or another size for its next opening
 //	DELETE .../phones/{id}              for 7 days it can be brought back
 //	POST   .../phones/{id}/apps         one more app, or a new build of one that is there
 //	DELETE .../phones/{id}/apps/{app}
@@ -87,7 +87,7 @@ func (h HTTP) Mount(r chi.Router) {
 		r.Get("/{id}", h.about(func(r *http.Request, workspace, id string) (any, error) {
 			return h.Service.Get(r.Context(), workspace, id)
 		}))
-		r.Patch("/{id}", h.rename)
+		r.Patch("/{id}", h.change)
 		r.Delete("/{id}", h.about(func(r *http.Request, workspace, id string) (any, error) {
 			return nil, h.Service.Delete(r.Context(), workspace, id)
 		}))
@@ -160,6 +160,8 @@ func (h HTTP) list(w http.ResponseWriter, r *http.Request) {
 		"whole": platforms(h.Service.demos.Whole),
 		// And those that can be made without any app. The page asks for one where this does not stand, as with a service from before.
 		"without_app": platforms(h.Service.demos.Whole),
+		// The sizes of each platform that has a choice, the smallest first. The page offers none where this does not stand.
+		"sizes": demos.Sizes,
 	}
 	// The phones are there without billing-svc as well. Then the page says nothing about credit.
 	if credit, err := h.Service.builds.Balance(r.Context(), workspace); err == nil {
@@ -257,15 +259,16 @@ func (h HTTP) addApp(w http.ResponseWriter, r *http.Request) {
 	})(w, r)
 }
 
-func (h HTTP) rename(w http.ResponseWriter, r *http.Request) {
+func (h HTTP) change(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		Name string `json:"name"`
+		Name string     `json:"name"`
+		Size demos.Size `json:"size"`
 	}
 	if !read(w, r, &body) {
 		return
 	}
 	h.about(func(r *http.Request, workspace, id string) (any, error) {
-		return h.Service.Rename(r.Context(), workspace, id, body.Name)
+		return h.Service.Change(r.Context(), workspace, id, body.Name, body.Size)
 	})(w, r)
 }
 

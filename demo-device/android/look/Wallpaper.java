@@ -8,13 +8,11 @@ import javax.imageio.ImageWriter;
 import javax.imageio.stream.ImageOutputStream;
 
 /**
- * Draws the wallpaper of the phone: java Wallpaper.java <file.jpg>. A morning over hills, in the colours of ioGrid. It is dark where the names
- * of apps stand in white, and Android takes the colours of its switches and buttons from it.
+ * Draws the wallpaper of the phone: java Wallpaper.java <file.jpg> <width> <height>. A morning over hills, in the colours of ioGrid. It is dark
+ * where the names of apps stand in white, and Android takes the colours of its switches and buttons from it. Android makes it as large as the
+ * screen needs and shows the left part of it, so another form costs nothing but an edge.
  */
 public final class Wallpaper {
-    private static final int WIDTH = 1080;
-    private static final int HEIGHT = 1920;
-
     /** The sky from the top to the horizon: where, and its colour. */
     private static final double[] AT = {0.00, 0.30, 0.52, 0.66, 0.76, 0.84};
     private static final int[] SKY = {0x0A2630, 0x0F3B47, 0x1D5F68, 0x4B8A88, 0xB79F7C, 0xF2B66D};
@@ -30,10 +28,12 @@ public final class Wallpaper {
     private Wallpaper() {}
 
     public static void main(String[] args) throws IOException {
-        BufferedImage image = new BufferedImage(WIDTH, HEIGHT, BufferedImage.TYPE_INT_RGB);
-        for (int y = 0; y < HEIGHT; y++) {
-            for (int x = 0; x < WIDTH; x++) {
-                image.setRGB(x, y, at((x + 0.5) / WIDTH, (y + 0.5) / HEIGHT, x, y));
+        int width = Integer.parseInt(args[1]);
+        int height = Integer.parseInt(args[2]);
+        BufferedImage image = new BufferedImage(width, height, BufferedImage.TYPE_INT_RGB);
+        for (int y = 0; y < height; y++) {
+            for (int x = 0; x < width; x++) {
+                image.setRGB(x, y, at((x + 0.5) / width, (y + 0.5) / height, x, y, height));
             }
         }
         ImageWriter writer = ImageIO.getImageWritersByFormatName("jpeg").next();
@@ -48,7 +48,7 @@ public final class Wallpaper {
         }
     }
 
-    private static int at(double x, double y, int column, int row) {
+    private static int at(double x, double y, int column, int row, int height) {
         // The light comes from the right, low over the hills.
         double far = Math.hypot((x - 0.74) * 0.80, (y - 0.745) * 1.55);
         double[] colour = sky(y + 0.05 * (x - 0.5) * (1 - y));
@@ -58,7 +58,7 @@ public final class Wallpaper {
             double ridge = hill[0] + hill[1] * Math.sin(2 * Math.PI * (hill[2] * x + hill[3]))
                 + 0.35 * hill[1] * Math.sin(2 * Math.PI * (2.1 * hill[2] * x + 3 * hill[3]));
             double below = y - ridge;
-            double covers = smooth(below * HEIGHT + 0.5);
+            double covers = smooth(below * height + 0.5);
             if (covers <= 0) {
                 continue;
             }

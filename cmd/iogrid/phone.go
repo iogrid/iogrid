@@ -34,7 +34,7 @@ const (
 const phoneUsage = `iogrid phone — a phone in the cloud for a program: it sees the screen, taps and types, and the phone keeps its apps and their files
 
 Usage:
-  iogrid phone new [--platform android|ios] [--name NAME] [--app FILE]...
+  iogrid phone new [--platform android|ios] [--size SIZE] [--name NAME] [--app FILE]...
   iogrid phone list                                   each with its apps, its price and what it has cost today
   iogrid phone open PHONE [--idle 10m] [--max-wait 30m] [--look FILE]
   iogrid phone look PHONE [--out FILE]
@@ -55,6 +55,8 @@ Usage:
 
 PHONE is the name of a phone or its id. Only phones that were made with an API key are here,
 never one that a person made on the website.
+
+SIZE is small, normal, large or tablet, for an Android phone; without it a new phone is normal.
 
 An app is an .apk for Android, and for an iPhone the .app of a build for the simulator in a .zip.
 
@@ -193,13 +195,14 @@ func (p *phoneTool) command(ctx context.Context, args []string) error {
 		fs.StringVar(&o.look, "look", "", "")
 	}
 	var apps listFlag
-	var platform, called, text, out string
+	var platform, size, called, text, out string
 	var n int
 	var clear, anyway bool
 	idle, most := 10*time.Minute, 30*time.Minute
 	switch name {
 	case "new":
 		fs.StringVar(&platform, "platform", "", "")
+		fs.StringVar(&size, "size", "", "")
 		fs.StringVar(&called, "name", "", "")
 		fs.Var(&apps, "app", "")
 	case "open":
@@ -242,10 +245,10 @@ func (p *phoneTool) command(ctx context.Context, args []string) error {
 		}
 		return p.list(ctx)
 	case "new":
-		if err := wants(0, "[--platform android|ios] [--name NAME] [--app FILE]..."); err != nil {
+		if err := wants(0, "[--platform android|ios] [--size small|normal|large|tablet] [--name NAME] [--app FILE]..."); err != nil {
 			return err
 		}
-		return p.make(ctx, platform, called, apps)
+		return p.make(ctx, platform, size, called, apps)
 	case "open":
 		if err := wants(1, "PHONE"); err != nil {
 			return err
@@ -487,7 +490,7 @@ func (p *phoneTool) send(ctx context.Context, file string) (a appSent, err error
 	return a, err
 }
 
-func (p *phoneTool) make(ctx context.Context, platform, name string, files []string) error {
+func (p *phoneTool) make(ctx context.Context, platform, size, name string, files []string) error {
 	for _, file := range files {
 		is := map[string]string{".apk": "android", ".zip": "ios"}[strings.ToLower(filepath.Ext(file))]
 		if platform == "" {
@@ -504,6 +507,11 @@ func (p *phoneTool) make(ctx context.Context, platform, name string, files []str
 	default:
 		return usagef("--platform is android or ios")
 	}
+	if size != "" {
+		if err := p.sized(ctx, platform, size); err != nil {
+			return err
+		}
+	}
 	var sent []appSent
 	for _, file := range files {
 		one, err := p.send(ctx, file)
@@ -513,6 +521,9 @@ func (p *phoneTool) make(ctx context.Context, platform, name string, files []str
 		sent = append(sent, one)
 	}
 	order := map[string]any{"platform": platform, "name": name}
+	if size != "" {
+		order["size"] = size
+	}
 	if len(sent) > 0 {
 		order["build_id"], order["artifact"] = sent[0].BuildID, sent[0].Artifact
 	}
@@ -520,7 +531,11 @@ func (p *phoneTool) make(ctx context.Context, platform, name string, files []str
 	if err := p.call(ctx, false, http.MethodPost, "/v1/phones", order, &made); err != nil {
 		return err
 	}
-	fmt.Fprintf(p.out, "made %s, %s, id %s\n", quote(made.Name), printable(made.Platform), printable(made.ID))
+	kind := printable(made.Platform)
+	if made.Size != "" {
+		kind += " " + printable(made.Size)
+	}
+	fmt.Fprintf(p.out, "made %s, %s, id %s\n", quote(made.Name), kind, printable(made.ID))
 	for i, one := range sent[min(1, len(sent)):] {
 		if err := p.call(ctx, true, http.MethodPost, phonePath(made.ID)+"/apps", one, nil); err != nil {
 			return fmt.Errorf("the phone is there, but without %s and what comes after it (\"iogrid phone bring\" adds it): %w", files[i+1], err)

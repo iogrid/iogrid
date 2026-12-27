@@ -36,6 +36,8 @@ export interface Hello {
   t: "hello";
   width: number;
   height: number;
+  /** So many pixels are one point. */
+  scale?: number;
   codec: string;
   device: string;
   /** Read it with `platformOf`. */
