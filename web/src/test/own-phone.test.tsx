@@ -1145,11 +1145,13 @@ describe("the page of a phone", () => {
   });
 
   // What a day is called is asked when the test runs, as the page does. When the file is loaded it can be the day before.
+  const asSaved = (): string => `Do not wait, open it as ${when(data.saved_at)}`;
+  const fresh = (): string => "Do not wait, open it fresh";
   it.each([
-    ["the save takes long", { data }, 45_000, () => `Do not wait, open it as ${when(data.saved_at)}`],
-    ["its Mac has gone", { data, last: { at: data.saved_at, reason: "device_lost" } }, 0, () => `Do not wait, open it as ${when(data.saved_at)}`],
-    ["he has paused it, and its Mac had no line", { data, last: { at: data.saved_at, reason: "ended_by_visitor", away: true } }, 0, () => `Do not wait, open it as ${when(data.saved_at)}`],
-    ["nothing is saved yet", { last: { at: data.saved_at, reason: "device_lost" } }, 0, () => "Do not wait, open it fresh"],
+    ["the save takes long", { data }, 45_000, asSaved],
+    ["its Mac has gone", { data, last: { at: data.saved_at, reason: "device_lost" } }, 0, asSaved],
+    ["he has paused it, and its Mac had no line", { data, last: { at: data.saved_at, reason: "ended_by_visitor", away: true } }, 0, asSaved],
+    ["nothing is saved yet", { last: { at: data.saved_at, reason: "device_lost" } }, 0, fresh],
   ])("lets him go on without the last save, and says what that costs: %s", async (_, part, ms, words) => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     refused["POST /open"] = [409, "saving"];
