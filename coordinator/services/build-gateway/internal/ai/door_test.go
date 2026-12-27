@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"mime/multipart"
 	"net"
 	"net/http"
@@ -519,6 +520,39 @@ func TestAWorkspaceStaysWithItsCopy(t *testing.T) {
 	if len(w.door.seats) != 1 {
 		t.Errorf("the door knows of %v", w.door.seats)
 	}
+}
+
+// Which one of two copies a call of "me" goes to, whatever order they come in.
+func TestWhichCopy(t *testing.T) {
+	now := time.Now()
+	for _, c := range []struct {
+		name string
+		a, b seat
+		want string
+	}{
+		{"where it was before", seat{last: "me", at: now}, seat{}, "a"},
+		{"not where another one is", seat{last: "you", at: now}, seat{}, "b"},
+		{"not where another one is at work", seat{last: "me", at: now, open: map[string]int{"you": 1}}, seat{last: "me", at: now}, "b"},
+		{"where another one was a minute ago", seat{last: "you", at: now.Add(-quiet)}, seat{last: "you", at: now}, "a"},
+		{"where it has fewer calls", seat{last: "me", open: map[string]int{"me": 2}}, seat{open: map[string]int{"me": 1}}, "b"},
+		{"to its own calls before those of another one", seat{last: "me", open: map[string]int{"me": 3}}, seat{last: "you", at: now}, "a"},
+		{"away from one that has failed", seat{last: "me", at: now, failed: true}, seat{}, "b"},
+		{"to one that has failed before another one's", seat{last: "me", at: now, failed: true}, seat{last: "you", at: now}, "a"},
+		{"not where its own calls fill it", seat{last: "me", open: map[string]int{"me": 4}}, seat{last: "you", open: map[string]int{"you": 4}}, "b"},
+		{"nowhere when both are full of its calls", seat{open: map[string]int{"me": 4}}, seat{open: map[string]int{"me": 1, "you": 3}}, ""},
+	} {
+		for _, order := range [][]programs.Run{{{ID: "a"}, {ID: "b"}}, {{ID: "b"}, {ID: "a"}}} {
+			d := &Door{seats: map[string]seat{"a": copied(c.a), "b": copied(c.b)}}
+			if got, ok := d.sit("me", 4, order); got.ID != c.want || ok != (c.want != "") {
+				t.Errorf("%s: it goes to %q", c.name, got.ID)
+			}
+		}
+	}
+}
+
+func copied(s seat) seat {
+	s.open = maps.Clone(s.open)
+	return s
 }
 
 // Whoever was at a copy that breaks goes to another one first, and does not come back to it each time.
