@@ -52,7 +52,7 @@ func TestSizes(t *testing.T) {
 			if !has(o.phone, fmt.Sprintf("androidboot.redroid_width=%d androidboot.redroid_height=%d androidboot.redroid_dpi=%d ", f.Width, f.Height, f.Density)) {
 				t.Error("Android has another form")
 			}
-			row := max(1, perRow[f.Size]) // his app alone, where the size is none
+			row := max(1, perRow[f.Size]) // the one app alone, where the size is none
 			var first int
 			icons := o.phone.Asks("icon list")
 			if f.Size == "tablet" {
@@ -81,11 +81,11 @@ func TestAnotherDivision(t *testing.T) {
 }
 
 // A phone comes back in another size, with all that it had. The launcher keeps the division of its pages, and with it each icon; but that of a
-// tablet is another one, where his apps are not yet.
+// tablet is another one, where the apps are not yet.
 func TestAnotherSize(t *testing.T) {
 	service := newPhones(t)
 	shop, film := "com.example.shop/.Main 0 0 1\n", "org.example.films/.Main 0 1 1\n"
-	const moved = "org.example.films/.Main 0 3 2\n" // he has taken away the other one
+	const moved = "org.example.films/.Main 0 3 2\n" // the owner has taken away the other one
 	as := func(size, list, want string, places bool) *opening {
 		t.Helper()
 		ofSize = size

@@ -17,7 +17,7 @@ export const POINTS: Record<PhoneSize, [number, number]> = {
 
 export const SIZE: Record<PhoneSize, string> = { small: "Small", normal: "Normal", large: "Large", tablet: "Tablet" };
 
-/** What he takes with it. */
+/** What somebody takes with it. */
 export const MEANS: Record<PhoneSize, string> = {
   small: "As small phones are, and many older ones.",
   normal: "As most phones are today.",
@@ -35,7 +35,7 @@ export function sizeOf({ width, height, scale }: Pick<Hello, "width" | "height" 
   return (Object.keys(POINTS) as PhoneSize[]).find((size) => Math.abs(POINTS[size][0] - short) < 2 && Math.abs(POINTS[size][1] - long) < 2);
 }
 
-/** One sentence, where the machine under it could not make the size that he has chosen. */
+/** One sentence, where the machine under it could not make the size that its owner has chosen. */
 export function anotherSize(wanted: PhoneSize | undefined, hello?: Hello): string | undefined {
   const is = hello && sizeOf(hello);
   if (!wanted || !is || is === wanted) return undefined;

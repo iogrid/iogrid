@@ -133,7 +133,7 @@ var dock = []string{browser + "/.WebViewBrowserActivity", gallery + "/.app.Galle
 
 // renews gives a phone that began with the older look what a new one has. It is one that still has the icon of the camera. When its owner has
 // changed nothing in the row below the pages it gets the new one; else only the camera goes, and the settings take its place if they have no icon
-// yet. Whatever he has put anywhere stays there. A phone that was a tablet in between has a list for each, and each is
+// yet. Whatever they have put anywhere stays there. A phone that was a tablet in between has a list for each, and each is
 // renewed when it is in use. left is what the list has afterwards.
 func renews(all []entry) (script string, left []entry) {
 	has := func(app string) func(entry) bool { return func(one entry) bool { return one.app() == app } }
@@ -166,7 +166,7 @@ func renews(all []entry) (script string, left []entry) {
 }
 
 // Icons puts these apps onto the home screen, each in the first free place, and adds them to Placed. One that has got its icon there before is
-// left alone: where that is, or that he has taken it away, he has decided himself. The home screen of another division has none of them.
+// left alone: where that is, or that it is gone, its owner has decided. The home screen of another division has none of them.
 func (p *Phone) Icons(ctx context.Context, apps []string) error {
 	now, err := p.divides(ctx)
 	if err != nil {

@@ -524,13 +524,13 @@ func itsIcons(script string) error {
 		return errors.New("the launcher does not see it")
 	}
 	_, script, _ = strings.Cut(strings.ReplaceAll(script, `'\''`, `'`), file+" '")
-	all, his := orders(script), asks(list)
+	all, ofOwner := orders(script), asks(list)
 	if len(all) < 3 || all[0] != "begin immediate" || all[len(all)-1] != "commit" {
 		return fmt.Errorf("not in one piece: %q", all)
 	}
 	for _, order := range all[1 : len(all)-1] {
 		if is := adds.FindStringSubmatch(order); is != nil && is[3] == "-100" {
-			his += fmt.Sprintf("%s %s %s %s\n", is[2], is[4], is[5], is[6])
+			ofOwner += fmt.Sprintf("%s %s %s %s\n", is[2], is[4], is[5], is[6])
 		} else if is != nil {
 			own += fmt.Sprintf("%s|%s|%s|%s|1|1|%s\n", is[3], is[4], is[5], is[6], is[1])
 		} else if is := deletes.FindStringSubmatch(order); is != nil {
@@ -555,7 +555,7 @@ func itsIcons(script string) error {
 			return fmt.Errorf("Error: near %q: syntax error", order)
 		}
 	}
-	return errors.Join(say(list, his), say(itsOwn, own))
+	return errors.Join(say(list, ofOwner), say(itsOwn, own))
 }
 
 // When the home app is off the interface of the real one ends too, a moment later, and is back after another one.

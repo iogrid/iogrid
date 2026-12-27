@@ -201,7 +201,7 @@ What keeps an app from the machine (adb, its services, the sockets) is the same 
   An Android phone has them in its data, so only a file that is another one than there is installed again. One that is gone at the end, because he has removed
   it on the phone, is `removed`. A phone that ends before each app has had its turn reports none: what is not there yet nobody has removed.
 - **An Android phone has a size** (`DEMO_SIZE`, `internal/android/size.go`), and may come back in another one. A phone has 4 by 4 icons on its home screen in each size. As a tablet
-  it has 6 by 5, and the launcher keeps a list of its own for that, which has none of his apps at first (measured on 27 December 2026 with `SHORT=sizes`, `try/stay/sizes.go`). So the division goes with the data beside the names of the apps that have got their icon, and in another one they get it again (`icons.go`).
+  it has 6 by 5, and the launcher keeps a list of its own for that, which has none of their apps at first (measured on 27 December 2026 with `SHORT=sizes`, `try/stay/sizes.go`). So the division goes with the data beside the names of the apps that have got their icon, and in another one they get it again (`icons.go`).
   The launcher of a phone that was a tablet would take a third list, with Android's own icons in it, so before Android starts it gets the word that it had before.
 - **A phone that was locked** in its last opening has programs of Android switched off in its data. Our own app in it is the sign for that: then all that we have switched off is
   switched on again, and our app goes last, so a phone that is cut off in the middle does the same at its next opening. What its owner switches off himself stays so.

@@ -145,7 +145,7 @@ describe("the page that makes a link", () => {
     expect(Date.parse(body.expires_at as string) - Date.now()).toBeGreaterThan(6.9 * 24 * 60 * 60_000);
   });
 
-  it("opens on the size of phone that he takes, and says which one later", async () => {
+  it("opens on the size of phone that is taken, and says which one later", async () => {
     all.sizes = { android: ["small", "normal", "large", "tablet"] };
     render(<ShowApp app={{ build_id: SHOP, artifact: "Shop.apk" }} />);
     const choice = within(await screen.findByRole("group", { name: "On how large a phone?" }));

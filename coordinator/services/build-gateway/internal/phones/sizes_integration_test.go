@@ -74,7 +74,7 @@ func TestSizes_ChangedLater(t *testing.T) {
 	if err != nil || now.Size != demos.Tablet || now.Name != p.Name || now.Opening == nil || now.Opening.Size != demos.Small {
 		t.Fatalf("%v: %+v", err, now)
 	}
-	m.save(1, "what he has done").must(t, "save", 200, "")
+	m.save(1, "what was done last").must(t, "save", 200, "")
 	e.pause(p)
 	m.done(1, "").must(t, "done", 204, "")
 	m.gone()

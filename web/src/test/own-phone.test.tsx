@@ -202,7 +202,7 @@ describe("the page of a phone", () => {
     expect(all.join(" ")).not.toMatch(/demo|maker|visitor|deleted|token|machine|workspace/i);
   });
 
-  it("says it in one sentence when it did not open in the size that he has chosen", async () => {
+  it("says it in one sentence when it did not open in the size that its owner has chosen", async () => {
     more = { size: "tablet" };
     begins();
     await show();
@@ -213,8 +213,8 @@ describe("the page of a phone", () => {
   });
 
   it.each([
-    ["his size", { size: "tablet" }, form(1000, 1600, 200)],
-    ["his size, turned", { size: "normal" }, form(1600, 720, 280)],
+    ["the chosen size", { size: "tablet" }, form(1000, 1600, 200)],
+    ["the chosen size, turned", { size: "normal" }, form(1600, 720, 280)],
     ["the size of this opening, while the next one has another", { size: "tablet", opening: { number: 1, ...demo, size: "small" } }, form(720, 1280, 320)],
     ["an iPhone", {}, { ...form(1206, 2622, 480), platform: "ios" }],
   ] as [string, Partial<Phone>, object][])("says nothing about the size when it is %s", async (_, its, hello) => {

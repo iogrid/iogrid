@@ -216,7 +216,7 @@ const SIZES = { android: ["small", "normal", "large", "tablet"] } as Phones["siz
 describe("how large it is", () => {
   const taken = () => screen.getAllByRole("radio").filter((r) => (r as HTMLInputElement).checked && r.closest(".sizes")).map((r) => (r as HTMLInputElement).value);
 
-  it("is chosen where a phone is made: normal, until he takes another one", async () => {
+  it("is chosen where a phone is made: normal, until somebody takes another one", async () => {
     all = { ...all, sizes: SIZES, without_app: ["android"], whole: ["android"], keeps_data: ["android"] };
     render(<NewPhone />);
     const choice = within(await screen.findByRole("group", { name: "How large?" }));
@@ -257,7 +257,7 @@ describe("how large it is", () => {
     expect(button("Change its size")).toHaveFocus();
   });
 
-  it("stays as it is when he leaves it, takes the same one, or the service says no", async () => {
+  it("stays as it is when nobody changes it, the same one is taken, or the service says no", async () => {
     all = { ...all, sizes: SIZES, phones: [phone({ size: "normal" })] };
     render(<OnePhone id={ONE} />);
     await screen.findByRole("button", { name: "Change its size" });

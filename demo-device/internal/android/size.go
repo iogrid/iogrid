@@ -11,7 +11,7 @@ var sizes = map[string]Form{
 }
 
 // Sized is the form for the word of an order. Without a word it is Usual, as for an order from before there were sizes, and so it is for a word
-// that this program does not know: the phone says its form itself, and the page tells its owner that it is another one than he has chosen.
+// that this program does not know: the phone says its form itself, and the page tells its owner that it is another one than they have chosen.
 func Sized(word string) Form {
 	if f, known := sizes[word]; known {
 		return f
