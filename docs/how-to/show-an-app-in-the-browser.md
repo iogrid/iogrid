@@ -24,8 +24,9 @@ the phone is paused by itself, and the button leads to the page where you buy to
 GB, open or paused. Without tokens for that nothing is deleted: it stays for at least 30 days. The phone stays until you delete it; after that you can
 bring it back for 7 days.
 
-**What you do in the phone is kept.** It is saved when you pause it, and every 5 minutes while you use it. The next time it opens as you left it,
-perhaps on another Mac: with your sign-ins, your settings and your files. The card says when it was saved last. When a Mac stops without a
+**What you do in the phone is kept.** It is saved when you pause it, and every 5 minutes while you use it. The next time it opens,
+perhaps on another Mac, your apps are there with your sign-ins, your settings and your files. The apps that were open are closed: the phone starts anew, at its Home
+screen, and what an app has not saved itself is gone. The card says when it was saved last. When a Mac stops without a
 word, you lose what you did since then, and read that too. Of an iPhone the data of your app is kept, but no photos, nothing from Safari and not what
 the app was allowed. For each phone we also keep the version before: when a phone does not start with the last one, its page offers you that one. We store it
 all encrypted. The Mac belongs to a member of ioGrid and we have checked it, but while your phone is open its owner could look into it: use no real

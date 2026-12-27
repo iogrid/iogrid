@@ -70,6 +70,7 @@ type Builds interface {
 	TakeApp(ctx context.Context, a builds.Sent) (*builds.Build, error)
 	Room(ctx context.Context, workspaceID string, bytes int64) error
 	Balance(ctx context.Context, workspaceID string) (builds.Balance, error)
+	MinutesSince(ctx context.Context, workspaceID string, begins map[string]time.Time, b builds.Balance) (map[string]int, error)
 }
 
 // State is where a phone stands.

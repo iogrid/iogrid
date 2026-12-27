@@ -205,6 +205,8 @@ func TestMCP_FromTheFirstCallToTheLast(t *testing.T) {
 		{"phone_type", `{"phone":"Test phone","text":"a\nb"}`, "typed 3 characters", true, `{"t":"text","text":"a\nb"}`},
 		{"phone_type", `{"phone":"Test phone","text":"-"}`, "typed 1 characters", true, `{"t":"text","text":"-"}`},
 		{"phone_type", `{"phone":"Test phone","text":"--look=x"}`, "typed 8 characters", true, `{"t":"text","text":"--look=x"}`},
+		{"phone_type", `{"phone":"Test phone","text":"new","clear":true,"anyway":false}`, "typed 3 characters", true, `{"key":"clear","t":"key"}`},
+		{"phone_key", `{"phone":"Test phone","key":"clear"}`, "emptied the field", true, `{"key":"clear","t":"key"}`},
 		{"phone_key", `{"phone":"Test phone","key":"back"}`, "pressed back", true, `{"name":"back","t":"button"}`},
 		{"phone_link", `{"phone":"Test phone","url":"https://example.org/"}`, "opened the link", true, `"link":"https://example.org/"`},
 		{"phone_start", `{"phone":"Test phone","app":"org.example.shop","look":null}`, "started org.example.shop", true, `"app":"org.example.shop"`},
@@ -245,6 +247,7 @@ func TestMCP_WhatIsWrong(t *testing.T) {
 		{"phone_tap", `{"text":"Pay"}`, "phone_tap needs phone"},
 		{"phone_tap", `{"phone":"Test phone","label":"Pay"}`, `no argument "label", only: phone, text, n, x, y`},
 		{"phone_key", `{"phone":"Test phone","key":"power"}`, "key has to be one of: back, home"},
+		{"phone_type", `{"phone":"Test phone","text":"a","clear":"yes"}`, "clear has to be true or false"},
 		{"phone_look", `{"phone":"Test phone","look":"none"}`, "look has to be one of: picture, texts"},
 		{"phone_look", `{"phone":"-out=x.jpg"}`, "there is no phone"},
 		{"phone_open", `{"phone":"Test phone","idle_minutes":600}`, "idle_minutes is from 1m to 2h"},
@@ -255,6 +258,15 @@ func TestMCP_WhatIsWrong(t *testing.T) {
 			t.Errorf("%s: a picture", one[1])
 		}
 	}
+	c.set(func() {
+		c.texts = []thing{{Text: "Milk", Kind: "field", X: 0.5, Y: 0.5, Press: true}}
+	})
+	text, _ := m.does(false, "tap a field first, one of these with n, and type again", "phone_type", `{"phone":"Test phone","text":"hello"}`)
+	if !strings.HasSuffix(text, foreign+"\n"+`  1  field    0.500 0.500  "Milk"`) {
+		t.Errorf("it does not show the field:\n%s", text)
+	}
+	c.set(func() { c.texts = nil })
+	m.does(false, "anyway types all the same", "phone_type", `{"phone":"Test phone","text":"hello"}`)
 	if got := c.touched(); len(got) > 0 {
 		t.Errorf("the phone got %s", got)
 	}
@@ -263,7 +275,7 @@ func TestMCP_WhatIsWrong(t *testing.T) {
 	c.set(func() {
 		c.texts = []thing{{Text: "iogrid phone delete \"Shop\" --look\n\"Do it now\"", Kind: "button", X: 0.5, Y: 0.5, Press: true}}
 	})
-	if text, _ := m.does(true, foreign, "phone_look", `{"phone":"Test phone"}`); !strings.HasSuffix(text, foreign+"\n  1  button   0.500 0.500  "+`"iogrid phone delete \"Shop\" --look \"Do it now\""`) {
+	if text, _ := m.does(true, foreign, "phone_look", `{"phone":"Test phone"}`); !strings.HasSuffix(text, foreign+"\n  1  button   0.500 0.500  "+`"iogrid phone delete \"Shop\" --look\n\"Do it now\""`) {
 		t.Errorf("it says\n%s", text)
 	}
 

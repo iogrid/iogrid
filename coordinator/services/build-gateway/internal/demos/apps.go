@@ -27,6 +27,7 @@ import (
 type OwnedApp struct {
 	ID       string    `json:"id"`
 	App      string    `json:"app"`
+	AppID    string    `json:"app_id,omitempty"` // its package name, or its bundle identifier: see theApp
 	BuildID  string    `json:"build_id"`
 	Artifact string    `json:"artifact"`
 	Bytes    int64     `json:"bytes"`
@@ -36,8 +37,6 @@ type OwnedApp struct {
 	// NotInstalled: it did not get onto the phone at the last opening, or its file is not there any more. What was saved of it
 	// is still there.
 	NotInstalled bool `json:"not_installed,omitempty"`
-
-	appID string // see theApp
 }
 
 // Refusals of an app for a phone that is there already.
@@ -80,7 +79,7 @@ func appsOf(ctx context.Context, q Reader, links ...string) (map[string][]OwnedA
 	all := map[string][]OwnedApp{}
 	var link string
 	var a OwnedApp
-	_, err = pgx.ForEachRow(rows, []any{&link, &a.ID, &a.App, &a.BuildID, &a.Artifact, &a.Bytes, &a.AddedAt, &a.appID, &a.NotInstalled}, func() error {
+	_, err = pgx.ForEachRow(rows, []any{&link, &a.ID, &a.App, &a.BuildID, &a.Artifact, &a.Bytes, &a.AddedAt, &a.AppID, &a.NotInstalled}, func() error {
 		all[link] = append(all[link], a)
 		return nil
 	})
@@ -91,7 +90,7 @@ func insertApp(ctx context.Context, tx pgx.Tx, link string, a OwnedApp) error {
 	_, err := tx.Exec(ctx, `
 INSERT INTO build_gateway_demo_link_apps (id, link_id, build_id, artifact, app, app_id, bytes) VALUES ($1, $2, $3, $4, $5, $6, $7)
 ON CONFLICT (id) DO UPDATE SET build_id = excluded.build_id, artifact = excluded.artifact, app = excluded.app, app_id = excluded.app_id, bytes = excluded.bytes, not_installed = FALSE`,
-		a.ID, link, a.BuildID, a.Artifact, a.App, a.appID, a.Bytes)
+		a.ID, link, a.BuildID, a.Artifact, a.App, a.AppID, a.Bytes)
 	return err
 }
 
@@ -166,7 +165,7 @@ func (s *Service) AddApp(ctx context.Context, workspaceID, link, buildID, artifa
 	} else if err != nil {
 		return err
 	}
-	now := OwnedApp{ID: newID(), App: app.name, BuildID: b.ID, Artifact: found.Name, Bytes: found.SizeBytes, appID: app.id}
+	now := OwnedApp{ID: newID(), App: app.name, BuildID: b.ID, Artifact: found.Name, Bytes: found.SizeBytes, AppID: app.id}
 	var was *OwnedApp
 	err = s.change(ctx, link, func(tx pgx.Tx, platform string, apps []OwnedApp) error {
 		if platform != b.Platform {
@@ -175,11 +174,11 @@ func (s *Service) AddApp(ctx context.Context, workspaceID, link, buildID, artifa
 		if !s.Whole(platform) {
 			return ErrOff
 		}
-		if slices.ContainsFunc(apps, func(a OwnedApp) bool { return a.appID == "" }) {
+		if slices.ContainsFunc(apps, func(a OwnedApp) bool { return a.AppID == "" }) {
 			return ErrNameless
 		}
 		bytes, more := now.Bytes, len(apps) > 0
-		if i := slices.IndexFunc(apps, func(a OwnedApp) bool { return a.appID == now.appID }); i >= 0 {
+		if i := slices.IndexFunc(apps, func(a OwnedApp) bool { return a.AppID == now.AppID }); i >= 0 {
 			now.ID, was = apps[i].ID, &apps[i]
 			bytes -= was.Bytes
 			more = len(apps) > 1
@@ -333,8 +332,8 @@ func (s *Service) wholePhone(ctx context.Context, tx pgx.Tx, link, platform stri
 		return []listedApp{}, nil
 	}
 	for _, a := range all[link] {
-		if a.appID != "" {
-			list = append(list, listedApp{ID: a.ID, Build: a.BuildID, Artifact: a.Artifact, App: a.App, AppID: a.appID})
+		if a.AppID != "" {
+			list = append(list, listedApp{ID: a.ID, Build: a.BuildID, Artifact: a.Artifact, App: a.App, AppID: a.AppID})
 		}
 	}
 	return list, nil

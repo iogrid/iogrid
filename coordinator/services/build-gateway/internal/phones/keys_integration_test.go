@@ -17,6 +17,7 @@ import (
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/auth"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/builds"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/credit"
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/credit/credittest"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/demos"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/server"
 )
@@ -161,6 +162,53 @@ func TestKeys_TheKeySaysWho(t *testing.T) {
 	}
 }
 
+// A program that asks for it reads what its phone costs, and what it has cost since its day began, while it is open and after that. And the name
+// with which an app is opened.
+func TestKeys_WhatItHasCostToday(t *testing.T) {
+	e := newEnv(t)
+	_, first, _, _ := e.programs()
+	e.credit.Grant(ours, 100*credittest.Price)
+	p := first.make(`{"platform":"android"}`)
+	if _, err := e.add(p, "books.apk", apkOf("Books", "1")); err != nil {
+		t.Fatal(err)
+	}
+	list := func(path string) *Phone {
+		t.Helper()
+		var answer struct{ Phones []Phone }
+		if err := json.Unmarshal([]byte(first.call("GET", path, "").must(t, "the list", 200, "").body), &answer); err != nil || len(answer.Phones) != 1 {
+			t.Fatalf("%v %+v", err, answer)
+		}
+		return &answer.Phones[0]
+	}
+	if now := list("/v1/phones"); now.Cost != nil || len(now.Apps) != 1 || !strings.Contains(now.Apps[0].AppID, ".") {
+		t.Errorf("without a question about it: %+v", now)
+	}
+	if c := list("/v1/phones?cost=1").Cost; c == nil || c.Price != credittest.Price || c.DayMinutes != 0 || c.Day != 0 || c.DayEnds != nil {
+		t.Errorf("before its first opening: %+v", c)
+	}
+	e.builds.AskAboutPhones(e.demos()) // as in the program
+	m := e.opened(p, e.serve(e.pod()), Choice{})
+	e.sql(`UPDATE build_gateway_demos SET status = 'running', picture_at = now(), device_at = now() WHERE id = $1`, m.demo.ID)
+	if c := list("/v1/phones?cost=1").Cost; c == nil || c.DayMinutes != 1 || c.Day != credittest.Price || c.UsedMinutes != 1 {
+		t.Errorf("in its first minute: %+v", c)
+	}
+	m.save(1, "his notes").must(t, "save", 200, "")
+	first.call("POST", "/v1/phones/"+p.ID+"/pause", "").must(t, "pause", 204, "")
+	m.done(1, "").must(t, "done", 204, "")
+	m.gone()
+	if h := e.credit.Hold(m.order); h == nil || h.Open {
+		t.Fatalf("the opening is not booked: %+v", h)
+	}
+	if c := list("/v1/phones?cost=1").Cost; c == nil || c.DayMinutes != 1 || c.Day != credittest.Price || c.UsedMinutes != 0 || c.Left != 19 {
+		t.Errorf("after it: %+v", c)
+	}
+	// billing-svc is away: the phones are there, and nothing is said about a price.
+	e.credit.Away(true)
+	if now := list("/v1/phones?cost=1"); now.Cost != nil {
+		t.Errorf("without billing-svc: %+v", now.Cost)
+	}
+}
+
 // A program opens its phone, comes back to it with the same key for the picture, and nobody has to remember to close it. A person has no
 // such limit, also not for a phone that a program has made.
 func TestKeys_AForgottenPhonePauses(t *testing.T) {
@@ -194,8 +242,12 @@ func TestKeys_AForgottenPhonePauses(t *testing.T) {
 	if err := json.Unmarshal([]byte(again.body), &d); err != nil {
 		t.Fatal(err)
 	}
-	if a := e.hold(&d, demos.HoldRequest{As: demos.AsViewer, KeySHA256: hashOf(d.ViewerKey)}); a.IdleSeconds != 1800 {
-		t.Errorf("the pod hears %d seconds", a.IdleSeconds)
+	if a := e.hold(&d, demos.HoldRequest{As: demos.AsViewer, KeySHA256: hashOf(d.ViewerKey)}); a.IdleSeconds != 1800 || a.State.Idle != 1800 {
+		t.Errorf("the pod hears %d seconds, and has %d for the page", a.IdleSeconds, a.State.Idle)
+	}
+	// And so does everybody who sees the phone in a list.
+	if now := e.get(p); now.Opening == nil || now.Opening.Idle != 1800 {
+		t.Errorf("the phone says %+v", now.Opening)
 	}
 
 	// Then a person looks at it on the website. The program may be gone by then, and nobody would think of its phone.

@@ -1,6 +1,7 @@
 package phones
 
 import (
+	"context"
 	"time"
 
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/builds"
@@ -30,6 +31,9 @@ type Cost struct {
 	// UsedMinutes and Used are those of its present opening.
 	UsedMinutes int           `json:"used_minutes,omitempty"`
 	Used        credit.Amount `json:"used,omitempty,string"`
+	// DayMinutes and Day are those of all its openings since its present day has begun. Only the list for a program has them.
+	DayMinutes int           `json:"day_minutes,omitempty"`
+	Day        credit.Amount `json:"day,omitempty,string"`
 }
 
 // Together is what all open phones of a workspace cost that are not on a Mac of their owner, those of demo links, too.
@@ -108,4 +112,26 @@ func costs(all []Phone, platforms []string, b builds.Balance, now time.Time) (fr
 		}
 	}
 	return fresh, together
+}
+
+// costsToday adds to the cost of each phone what it has cost since its day has begun.
+func (s *Service) costsToday(ctx context.Context, workspaceID string, all []Phone, b builds.Balance) error {
+	begins := map[string]time.Time{}
+	for _, p := range all {
+		if p.Cost != nil && p.Cost.DayEnds != nil {
+			begins[p.ID] = p.Cost.DayEnds.Add(-phoneday.Length)
+		}
+	}
+	minutes, err := s.builds.MinutesSince(ctx, workspaceID, begins, b)
+	if err != nil {
+		return err
+	}
+	for i := range all {
+		if c := all[i].Cost; c != nil && c.DayEnds != nil {
+			full := c.First - c.Left // so many had the first price, whatever was booked while this was read
+			c.DayMinutes = max(minutes[all[i].ID], full)
+			c.Day = credit.Amount(phoneday.Price{Full: int64(c.Price), Low: int64(c.Low)}.Of(c.DayMinutes, c.DayMinutes-full))
+		}
+	}
+	return nil
 }

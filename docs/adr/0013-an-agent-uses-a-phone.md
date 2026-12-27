@@ -44,6 +44,8 @@ phone of its owner knows both, never one behind a link.
 - *Android:* the texts come from Android's own accessibility service, asked by our program that already draws the picture. What a field for a password
   holds is left out in the phone itself, also while the app shows it in clear, as long as its keyboard is still one for passwords. Some apps change
   that too, and a web page does: then Android calls it a text, and so do we. In the picture it stands anyway.
+- The answer says what a person sees and a list of texts does not: that the keyboard is open and where, that something takes what is typed (`cursor`), what is selected, and what
+  something else lies over. The windows above the app, such as the bar with Copy and Paste, are in the list; what they and the keyboard hide is not.
 - *iPhone: only the picture.* There is no public way to the texts of a simulated iPhone from outside. The known ones go through
   private frameworks of Apple that change with each Xcode, or they put a test program into the phone that has to be signed and started for each app. Neither is cheap
   or clean, and who uses this reads pictures. We look again when somebody misses it.
@@ -61,10 +63,13 @@ ends nothing when one goes.
   numbers of the last list lie beside it, each with its place and a check sum of what it said, until the next command finds the phone paused.
 - `--text` and `--n` ask the phone again before they tap. When a text is there twice, or not, nothing is tapped. A number counts only when it stood in the
   newest list that was shown, never in one that the tool has only asked for itself. Of things that say the same one is only taken while all of them are there and it has not moved.
+- **A text is typed only when something has the cursor.** While nothing has, Android eats a space, a tab, an arrow or an Enter to give a view the focus, and an app that opens its search at the
+  first key misses the next ones (`ViewRootImpl`, `Activity.DEFAULT_KEYS_SEARCH_LOCAL`); nobody hears of it. So the tool looks before and after, and says what the field reads and not what it has sent.
+  `--anyway` is for apps that take keys without a field. *Rejected:* the phone puts the text into the field by itself (`ACTION_SET_TEXT`): no app would get a key, and a test would not test it.
 - Only what can be repeated without harm is repeated. When the line breaks after a touch, the tool says that nobody knows what became of it.
 
 **4. Nobody forgets an open phone.** Few machines run phones for everybody. A phone that a program has opened pauses 10 minutes after the last command, saved like at each
-pause; `--idle` sets 1 minute to 2 hours. This is the wish of ADR 0008, 1 ("after some time without a touch"), here with a default. It stays when a person opens this phone on the
+pause (the apps and their files; open apps are closed); `--idle` sets 1 minute to 2 hours. This is the wish of ADR 0008, 1 ("after some time without a touch"), here with a default. It stays when a person opens this phone on the
 website as well: the program may be gone by then, and nobody would think of its phone. That person is asked before it pauses, like every visitor, and when the page is closed the
 time begins again. A phone that a person has opened first has no such limit, as before, until a program opens it too.
 

@@ -58,11 +58,23 @@ func (d *demo) forAndroid() error {
 	}
 	if d.whole != nil {
 		d.device.Buttons, d.device.Browser = []string{"back", "home"}, true
-		d.glance = glance{since: r.paint.Since, picture: r.now, texts: func(ctx context.Context) ([]wire.Text, bool, error) { return r.hand.Texts(ctx) }}
+		d.glance = glance{since: r.paint.Since, picture: r.now, texts: r.says}
 		d.device.Still = d.glance.can()
 		r.phone.Listed = d.whole.ids()
 	}
 	return nil
+}
+
+// says is what the phone says of its glass, with the app that has it.
+func (r *robot) says(ctx context.Context) (wire.Seen, error) {
+	s, err := r.hand.Texts(ctx)
+	r.sight.Lock()
+	app, _, _ := strings.Cut(r.front, "/")
+	r.sight.Unlock()
+	if isApp(app) { // "-": there is none at the moment
+		s.App = app
+	}
+	return s, err
 }
 
 // tell takes the orders that an iPhone's screen program takes as well.
@@ -431,6 +443,8 @@ func (r *robot) act(ctx context.Context) {
 		case "key":
 			if code, ok := androidKeys[m.Key]; ok {
 				r.hand.Key(code)
+			} else if m.Key == "clear" {
+				r.hand.Clear()
 			}
 		case "button":
 			switch {

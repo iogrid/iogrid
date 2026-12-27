@@ -42,7 +42,7 @@ All customer-facing endpoints sit under `/v1/builds`. Authentication is a Bearer
 | `POST`, `GET` | `/v1/builds/{id}/demo-links` | Makes or lists links with which others try the app in a browser ([ADR 0006](../../../docs/adr/0006-demo-in-the-browser.md)); `PUT …/{link}` gives one other limits, `DELETE …/{link}` ends it. |
 | `GET` | `/v1/demos` | The phones in the browser that run at the workspace's cost, whoever started them. |
 | `DELETE` | `/v1/demos/{id}` | Ends one of them. |
-| `GET`, `POST` | `/v1/phones` | The phones that were made with a key of this workspace, and a new one ([ADR 0013](../../../docs/adr/0013-an-agent-uses-a-phone.md)). Never one that a person has made. |
+| `GET`, `POST` | `/v1/phones` | The phones that were made with a key of this workspace, and a new one ([ADR 0013](../../../docs/adr/0013-an-agent-uses-a-phone.md)). Never one that a person has made. With `?cost=1` the list says for each what a minute costs now, and what it has cost since its present day began. |
 | `GET`, `DELETE` | `/v1/phones/{id}` | One of them. |
 | `POST` | `/v1/phones/apps`, `/v1/phones/{id}/apps` | A permit to send an app from this computer; puts a sent one, or a result of a build, on a phone. |
 | `POST` | `/v1/phones/{id}/open`, `…/pause` | Starts it, with `{"idle_seconds": 600}` until it pauses by itself, and gives the key for `/v1/demos/{demo}/view` of `demo-gateway`; saves it and ends its machine. |

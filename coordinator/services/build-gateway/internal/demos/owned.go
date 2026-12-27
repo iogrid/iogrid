@@ -46,7 +46,7 @@ func (s *Service) CreateOwned(ctx context.Context, owner auth.Identity, buildID,
 	}
 	l := &Link{BuildID: b.ID, Artifact: found.Name, App: app.name, Platform: b.Platform}
 	return s.insertOwned(ctx, owner, l, func(tx pgx.Tx) error {
-		return insertApp(ctx, tx, l.ID, OwnedApp{ID: l.ID, App: l.App, BuildID: b.ID, Artifact: l.Artifact, Bytes: found.SizeBytes, appID: app.id})
+		return insertApp(ctx, tx, l.ID, OwnedApp{ID: l.ID, App: l.App, BuildID: b.ID, Artifact: l.Artifact, Bytes: found.SizeBytes, AppID: app.id})
 	}, also)
 }
 

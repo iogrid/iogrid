@@ -49,7 +49,7 @@ func (a *agent) says(out, want string) {
 	}
 }
 
-// An agent makes a phone with its app by one command, uses it, pauses it and finds it as it was. It goes the whole way: the tool, the rules of the
+// An agent makes a phone with its app by one command, uses it, pauses it and finds its app and what that has saved again. It goes the whole way: the tool, the rules of the
 // public edge, the services with their database and store, the Mac and the program of the device.
 func phoneOfAProgram(t *testing.T, w *world) {
 	m := w.androidMac(t, 1)
@@ -75,6 +75,7 @@ func phoneOfAProgram(t *testing.T, w *world) {
 	a.says(stranger.does(0, "list"), "no phones yet")
 	stranger.does(3, "open", id[1])
 
+	a.says(a.does(0, "list"), "paused   \"Test phone\"\n    apps: Shop (com.example.shop)")
 	a.does(4, "look", "Test phone")
 	a.says(a.does(0, "open", "test phone", "--idle", "1h"), "is open")
 	home := a.does(0, "look", id[1], "--out", "home.png")
@@ -88,6 +89,7 @@ func phoneOfAProgram(t *testing.T, w *world) {
 	if is, err := png.Decode(f); err != nil || is.Bounds().Dy() < 300 {
 		t.Errorf("the picture: %v", err)
 	}
+	a.says(a.does(5, "type", id[1], "hello"), "nothing was typed")
 	a.does(0, "tap", id[1], "--text", "Shop")
 	a.does(5, "tap", id[1], "--text", "Pay now")
 	a.does(0, "tap", id[1], "0.5", "0.8")
@@ -98,6 +100,8 @@ func phoneOfAProgram(t *testing.T, w *world) {
 	a.does(0, "key", id[1], "home")
 	a.does(7, "start", id[1], "com.example.none")
 	a.does(0, "start", id[1], "com.example.shop")
+	a.does(0, "key", id[1], "home")
+	a.says(a.does(0, "start", id[1], "shop"), "started Shop (com.example.shop)")
 	a.does(0, "link", id[1], "https://example.org/")
 
 	// The website shows it to the owner of the workspace, who can end it.
@@ -109,7 +113,7 @@ func phoneOfAProgram(t *testing.T, w *world) {
 	if seen.State != "running" || !seen.WithKey {
 		t.Errorf("the website sees %+v", seen)
 	}
-	a.does(0, "pause", id[1])
+	a.says(a.does(0, "pause", id[1]), "Open apps are closed")
 	a.does(4, "tap", id[1], "0.5", "0.5")
 	a.does(0, "open", id[1]) // it waits until all is saved
 	a.does(0, "tap", id[1], "--text", "Shop")
