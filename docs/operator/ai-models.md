@@ -85,6 +85,8 @@ A model without a copy answers `503 model_not_ready`; when all copies are busy i
 
 Before it: the services of this version run with every switch below off (tables of `providers-svc` 0013 and `workloads-svc` 00009 come by themselves), a version of iogridd with AI is released, and the Mac is [checked and marked as trusted](../RUNBOOKS.md#74-check-a-mac-and-mark-it-as-trusted). The tables only grow, so the way back from all of it is the images from before.
 
+Nothing of this has run on a real graphics chip yet, so the first Mac is a trial: steps 1 to 4 change nothing for a customer, and step 7 is the first that one can notice. What is open stands in [ADR 0019](../adr/0019-ai-on-a-macs-own-chip.md#what-is-not-proven).
+
 **1. The files** (as long as 8 GB take from where they lie). The folder is made by `images/ai-mac/release.sh`.
 
 ```bash
@@ -110,6 +112,8 @@ ai listen <machine> cohere-transcribe-2.0
 *Back:* `ai listen <machine> -`.
 
 **3. The Mac** (2 minutes, by its owner, in Terminal). It says first how much of the disk it will take. What the Mac does already, builds and phones, stays as it is.
+
+Look at its free disk first. A model is fetched only when 40 GB stay free after it, and a build or a phone starts only with 40 GB free (`ios_min_free_gb` in the settings of iogridd). The voice, the usual listener and the programs take 3.5 GB: a Mac with 44 GB free has them, and then half a GB more on its disk stops its builds.
 
 ```bash
 curl -fsSL https://iogrid.org/install/mac | IOGRID_PROGRAMS=1 sh
@@ -163,6 +167,8 @@ curl -sS -D - https://build.iogrid.org/v1/ai/audio/transcriptions -H @<file with
 curl -sS -D - https://build.iogrid.org/v1/ai/audio/speech -H @<file with his key> -H 'Content-Type: application/json' \
   --data-raw '{"model":"zonos3-mini","voice":"savannah","input":"Take your time. There is no wrong answer here.","response_format":"mp3"}' -o said.mp3
 ```
+
+Then the same call with a sound of 15 minutes, the longest that is taken. Nobody has seen its answer from a Mac yet. The door waits 2 minutes for it, so the Mac has to be 7.5 times as fast as the speaker; a slower one gives `504 too_slow`, and its customers have to send shorter pieces.
 
 `Iogrid-Computed-On: graphics` and `Iogrid-Compute-Ms` or `Iogrid-First-Sound-Ms` are what the Mac says itself. A `503` has its reason in `Iogrid-Error`: `model_not_ready` (no copy, or not on one of his computers: step 6), `model_busy` (all are working: `Retry-After`).
 

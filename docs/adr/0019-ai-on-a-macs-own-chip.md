@@ -57,7 +57,7 @@ macOS 15 or newer, an Apple chip, 8 GB of memory or more.
 
 - **A fault in the kernel or in the driver of the graphics chip.** A program that may use the chip talks to a large driver. A virtual machine has a smaller one; this is the price of the speed. It is the reason why a stranger's code never gets this place.
 - **`sandbox-exec` is deprecated.** Apple has said so for years and starts its own services by the same rules. When a macOS refuses it, the programs do not start, the measurement fails, and the Mac offers nothing. Then this record needs a successor.
-- **What the sandbox lets through** (tried in an order, macOS 15): the clock, facts about the machine (`sysctl`), the libraries of the system, `/etc/passwd`, which has no passwords, the compiler for the graphics chip, and signals among its own processes. Refused were homes, `/Applications`, other folders of iogridd, every network call, name lookups, other programs, AppleScript, and signals to its parent.
+- **What the sandbox lets through** (tried in orders, macOS 15 and macOS 26; a part of the rules is Apple's own `system.sb`, so each new macOS has to be tried again): the clock, facts about the machine (`sysctl`), the libraries of the system, `/etc/passwd`, which has no passwords, the compiler for the graphics chip, and signals among its own processes. Refused were homes, `/Applications`, other folders of iogridd, every network call, name lookups, other programs, AppleScript, and signals to its parent.
 - **A sound on the disk while its call takes.** The disk of the Mac may be encrypted or not. When the power goes in the middle of a call, the sound lies there until iogridd starts again, which deletes it first. And the memory of a program can hold remains of a call until the next one.
 - **A keeper that is killed while llama.cpp runs**, which has no `ai-sound` in front of it: it would live on. Its models are not offered yet.
 
@@ -65,6 +65,7 @@ macOS 15 or newer, an Apple chip, 8 GB of memory or more.
 
 - The profile and the engines on a real chip and with the Neural Engine. The virtual chip lacks the operation `NORM`, so ZONOS3 was heard there only on the processor.
 - Speed on any owner's Mac. The first report after a release says it.
+- A sound of 15 minutes until its answer. In a virtual machine with macOS 26 the first 50 seconds of such a call took up to 1,635 MiB with `whisper-small.en` and 2,902 MiB with `cohere-transcribe-2.0`; then the trial ended the keeper. The limits are half as much again as the list says: 2,100 and 4,500 MiB.
 - That a voice stays clean over many hours, and how a Mac without a fan does after an hour of calls.
 
 ## Rejected
