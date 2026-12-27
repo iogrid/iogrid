@@ -1,4 +1,4 @@
-import { FIRST_MINUTES, MINUTE_GRID } from "@/content/products";
+import { FIRST_MINUTES, MAC_NEEDS, MINUTE_GRID, onlyPhones } from "@/content/products";
 import type { HomeMac } from "@/lib/home/answer";
 import type { Lacks } from "@/lib/machine";
 import { clock, inMinutes } from "@/lib/phones";
@@ -147,7 +147,9 @@ export function macSays(m: HomeMac): Says {
         is: "is switched off.",
         text: m.lacks
           ? `${needs(m, m.lacks)} Bring macOS up to date, then switch it on at the Mac itself.`
-          : "It builds no apps and runs no phones, so it earns nothing. Only you can switch that on, at the Mac itself.",
+          : m.about.phonesAlone
+            ? `${onlyPhones(m.about.memory ?? MAC_NEEDS.phones.memory)} ${m.about.phonesAlone === "newer" ? `First it needs version ${MAC_NEEDS.phones.since} of the program. Then only you can switch the phones on, at the Mac itself.` : "They are off, so it earns nothing. Only you can switch them on, at the Mac itself."}`
+            : "It builds no apps and runs no phones, so it earns nothing. Only you can switch that on, at the Mac itself.",
         step: "How to switch it on",
         short: "is off",
       };

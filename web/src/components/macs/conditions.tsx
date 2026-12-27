@@ -11,12 +11,13 @@ import {
   OWNER_MINUTE,
   OWNER_PHONE,
   OWNER_SHARE,
+  PHONES_ALONE,
 } from "@/content/products";
 import type { SystemId } from "@/lib/pairing";
 
 type Line = [what: string, text: string];
 
-const { memory, memoryInUse, withXcode, withoutXcode, android } = MAC_NEEDS;
+const { memory, memoryInUse, phones, withXcode, withoutXcode, android } = MAC_NEEDS;
 
 // `switches`: see programHasSwitches().
 const mac = (switches: boolean): Line[] => [
@@ -38,6 +39,9 @@ const mac = (switches: boolean): Line[] => [
 
 const macDetails = (switches: boolean) => [
   `While an app is built or a phone runs, that takes ${memoryInUse} GB of memory and most of the processors.`,
+  ...(switches
+    ? [`A Mac with ${phones.memory} GB runs one Android phone at a time and nothing else. That takes ${phones.memoryInUse} GB of memory and up to ${phones.processorsInUse} processors.`]
+    : []),
   switches
     ? `It keeps ${withXcode.taken} GB of the disk for good for the iPhone, up to ${withoutXcode.taken} GB if Xcode is not on the Mac, and ${android.taken} GB for Android.`
     : BEFORE.macDisk,
@@ -50,7 +54,7 @@ const macDetails = (switches: boolean) => [
 
 const others = (switches: boolean): Line[] => [
   ["What runs on it", switches ? `Nothing yet. ${CONNECTION}` : BEFORE.connection],
-  ["What you earn", switches ? `Nothing yet. Today only a Mac earns, with an Apple chip and ${memory} GB of memory.` : BEFORE.othersEarn],
+  ["What you earn", switches ? `Nothing yet. Today only a Mac earns, with an Apple chip and ${memory} GB of memory, or ${PHONES_ALONE}.` : BEFORE.othersEarn],
 ];
 
 /**

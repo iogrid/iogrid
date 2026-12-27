@@ -41,6 +41,9 @@ export const doesPhones = ({ capabilities: can }: ProviderRef) => ({ iphone: !!c
 export const isOlder = (p: ProviderRef): boolean =>
   /^0\.(0|1\.[0-6])(?!\d)/.test(p.hostInfo?.daemonVersion ?? "");
 
+/** Whether it is from before 0.1.9: such a one runs nothing on a Mac that is too small for builds. */
+const isBeforeSmallMacs = (p: ProviderRef): boolean => /^0\.(0|1\.[0-8])(?!\d)/.test(p.hostInfo?.daemonVersion ?? "");
+
 /** Bytes that the program has counted this month. */
 export const traffic = (state?: GetCurrentStateResponse | null) =>
   Number(state?.usage?.bandwidthUsedBytesThisMonth ?? 0);
@@ -63,14 +66,27 @@ export interface Lacks {
   soon?: boolean;
 }
 
+/** In MiB, or 0. */
+const memoryOf = (p: ProviderRef) => Number(p.hostInfo?.totalMemoryMib ?? 0);
+
+/**
+ * A Mac that runs Android phones and nothing else, because of its memory: "today", or only with a "newer"
+ * program than it has.
+ */
+export function phonesAlone(p: ProviderRef): "today" | "newer" | undefined {
+  const mib = memoryOf(p);
+  if (mib === 0 || mib >= MAC_NEEDS.memory * 1024 || lacks(p)) return undefined;
+  return isBeforeSmallMacs(p) ? "newer" : "today";
+}
+
 /** The program has the same limits, and so has the installer. */
 export function lacks(p: ProviderRef): Lacks | undefined {
   const host = p.hostInfo;
-  const { memory, macos } = MAC_NEEDS;
+  const { phones, macos } = MAC_NEEDS;
   if (!isMac(p)) return { needs: "a Mac with an Apple chip", has: "is none" };
   if (host?.architecture === "ARCHITECTURE_AMD64") return { needs: "an Apple chip", has: "has none" };
-  const mib = Number(host?.totalMemoryMib ?? 0);
-  if (mib > 0 && mib < memory * 1024) return { needs: `${memory} GB of memory`, has: `has ${Math.floor(mib / 1024)}` };
+  const mib = memoryOf(p);
+  if (mib > 0 && mib < phones.memory * 1024) return { needs: `${phones.memory} GB of memory`, has: `has ${Math.floor(mib / 1024)}` };
   const version = Number(/^macOS (\d+)/.exec(host?.osVersion ?? "")?.[1] ?? macos);
   if (version < macos) return { needs: `macOS ${macos} or newer`, has: `has ${version}`, soon: true };
 }
