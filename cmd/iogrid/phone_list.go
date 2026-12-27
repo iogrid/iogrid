@@ -52,12 +52,12 @@ func (a phoneApp) older(phone string) string {
 		runs += ", " + a.Runs.String()
 	}
 	return fmt.Sprintf("%s is on the open phone as %s. The newer one, %s, waits: \"iogrid phone pause %s\", then \"iogrid phone open %s\" gets it",
-		printable(a.App), runs, &a.appBuild, phone, phone)
+		quote(a.App), runs, &a.appBuild, phone, phone)
 }
 
 // refused says of an app that it is not on the phone, and why. The words are those of the phone, about a file that can be anybody's.
 func (a phoneApp) refused() string {
-	text := printable(a.App) + " did not get onto the phone"
+	text := quote(a.App) + " did not get onto the phone"
 	if a.Why != "" {
 		text += ": " + quote(a.Why)
 	}
@@ -248,24 +248,30 @@ func (p *phoneTool) unknown() string {
 // starts opens an app by the name that the phone knows it by, or by the one that people see.
 func (p *phoneTool) starts(ctx context.Context, l *phoneLine, app string) (string, error) {
 	asked := p.asks(ctx, l.pass.Phone)
-	started := func(name, id string) string {
+	// Whoever tests a build has to stop when another one opens. While the newer one only waits he has brought it himself and heard so.
+	started := func(name, id string) (string, error) {
 		phone, err := asked()
 		if err != nil {
-			return "started " + name + "; " + p.unknown()
+			return "started " + name + "; " + p.unknown(), nil
 		}
 		for _, a := range phone.Apps {
-			if a.Waits && strings.EqualFold(a.AppID, id) { // it has opened, so it is there as another build
-				return "started " + name + ". " + a.older(l.pass.Phone)
+			switch { // it has opened, so it is there, and then as another build
+			case !strings.EqualFold(a.AppID, id):
+			case a.NotInstalled:
+				return "", refuse(exitPhone, "the phone has opened %s, but as an older build that is on it from before. The one that was sent last is not there: %s. "+
+					"Bring a repaired one (\"iogrid phone bring %s FILE\"): it is there from the next opening on", name, a.refused(), l.pass.Phone)
+			case a.Waits:
+				return "started " + name + ". " + a.older(l.pass.Phone), nil
 			}
 		}
-		return "started " + name
+		return "started " + name, nil
 	}
 	tried := strings.Contains(app, ".") && isPhoneApp(app)
 	if tried {
 		if is, err := l.start(ctx, app); err != nil {
 			return "", err
 		} else if is {
-			return started(app, app), nil
+			return started(app, app)
 		}
 	}
 	const wants = "It takes the package name of an app, on an iPhone its bundle identifier, such as "
@@ -289,7 +295,7 @@ func (p *phoneTool) starts(ctx context.Context, l *phoneLine, app string) (strin
 		if is, err := l.start(ctx, found[0].AppID); err != nil {
 			return "", err
 		} else if is {
-			return started(printable(found[0].App)+" ("+printable(found[0].AppID)+")", found[0].AppID), nil
+			return started(printable(found[0].App)+" ("+printable(found[0].AppID)+")", found[0].AppID)
 		}
 	}
 	if len(found) == 1 && found[0].NotInstalled {

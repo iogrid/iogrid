@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/binary"
 	"encoding/json"
@@ -412,8 +413,9 @@ const byKeys = 200
 func hasKey(r rune) bool { return r < 0x7f }
 
 // keys types a text into something that is no text field: all of it with keys but the letters that have none. It waits for each piece, because Android throws
-// a key away that has waited for ten seconds.
-func (l *phoneLine) keys(ctx context.Context, text string) error {
+// a key away that has waited for ten seconds. front is the app that it is for: when something else has come by then, as a question of Android, the rest is
+// not typed.
+func (l *phoneLine) keys(ctx context.Context, text, front string, anyway bool) error {
 	all := []rune(text)
 	for from := 0; from < len(all); {
 		to := from + 1
@@ -424,7 +426,15 @@ func (l *phoneLine) keys(ctx context.Context, text string) error {
 		if err != nil {
 			err = lineEnded(err)
 		} else if to < len(all) {
-			_, err = l.still(ctx)
+			var now *screen
+			now, err = l.still(ctx, "texts")
+			switch {
+			case err != nil || now.failed("texts"):
+			case front != "" && now.App != "" && now.App != front, !anyway && !now.takes():
+				err = refuse(exitPhone, "something else is on the screen now, so the rest was not typed: %s", lookFirst)
+			default:
+				front = cmp.Or(front, now.App)
+			}
 		}
 		if err != nil {
 			said := fmt.Sprintf("%d of %d characters were typed, and the last of them perhaps not: %v", to, len(all), err)

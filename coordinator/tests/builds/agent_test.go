@@ -107,7 +107,7 @@ func phoneOfAProgram(t *testing.T, w *world) {
 	if out, err := exec.Command(filepath.Join(w.bin, "make-apk"), a.folder, "Shop", "com.example.shop", "1.5.0", "0").CombinedOutput(); err != nil {
 		t.Fatalf("make-apk: %v\n%s", err, out)
 	}
-	older := regexp.MustCompile(`Shop is on the open phone as an older build, unsigned\.apk of (.+) UTC\. The newer one, unsigned\.apk of (.+) UTC, waits: `)
+	older := regexp.MustCompile(`"Shop" is on the open phone as an older build, unsigned\.apk of (.+) UTC\. The newer one, unsigned\.apk of (.+) UTC, waits: `)
 	for _, command := range [][]string{{"bring", id[1], "unsigned.apk"}, {"start", id[1], "com.example.shop"}, {"look", id[1]}, {"list"}, {"open", id[1], "--idle", "1h"}} {
 		if of := older.FindStringSubmatch(a.does(0, command...)); of == nil || of[1] >= of[2] {
 			t.Errorf("%s does not say which build runs: %q", command[0], of)
@@ -141,7 +141,7 @@ func phoneOfAProgram(t *testing.T, w *world) {
 	}
 	a.says(a.does(0, "bring", id[1], "unsigned.apk"), "gets the app at its next opening")
 	a.does(0, "pause", id[1])
-	const refused = `Notes did not get onto the phone: "Android cannot read this APK (INSTALL_PARSE_FAILED: it is broken)"`
+	const refused = `"Notes" did not get onto the phone: "Android cannot read this APK (INSTALL_PARSE_FAILED: it is broken)"`
 	for _, command := range [][]string{{"open", id[1], "--idle", "1h"}, {"look", id[1]}, {"list"}} {
 		a.says(a.does(0, command...), refused)
 	}

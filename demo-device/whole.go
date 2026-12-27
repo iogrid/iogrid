@@ -119,7 +119,7 @@ func (w *whole) say(id, what string) {
 
 // refused says of an app that it did not get onto the phone. The name comes from the owner, so it is cut and has no line of its own.
 func (w *whole) refused(one wanted, log func(string, ...any), why error) {
-	text := strings.Join(strings.Fields(why.Error()), " ")
+	text := strings.Join(strings.Fields(one.withoutFolders(why.Error())), " ")
 	w.say(one.ID, notInstalled)
 	w.mu.Lock()
 	if w.why == nil {
@@ -128,6 +128,18 @@ func (w *whole) refused(one wanted, log func(string, ...any), why error) {
 	w.why[one.ID] = fmt.Sprintf("%.*s", longestWhy, text)
 	w.mu.Unlock()
 	log("%.60q (%s) is not on the phone: %s", one.Name, one.ID, text)
+}
+
+// withoutFolders is what a program said without the folders of this machine, which say whose it is. The name of a file stays, and so does each path of the phone.
+func (one wanted) withoutFolders(said string) string {
+	home, _ := os.UserHomeDir()
+	for _, folder := range []string{filepath.Dir(one.File), os.TempDir(), home} {
+		if folder = filepath.Clean(folder); len(folder) > 1 { // macOS has the folder for a while a second time, below /private
+			in := regexp.MustCompile(`(^|[\s"'(=:])(/private)?` + regexp.QuoteMeta(folder) + `((/[^\s/"':]+)*/|\b)`)
+			said = in.ReplaceAllString(said, "$1")
+		}
+	}
+	return said
 }
 
 // longestWhy is how much of a reason the service keeps (phones-v1).

@@ -35,6 +35,7 @@ func (n node) touched() bool { return n.is("p") || n.is("e") || n.is("c") }
 
 const (
 	mostTexts   = 400
+	mostParts   = 50  // of the windows above, by which each thing is cut
 	longestText = 300 // characters
 	// together is how many texts in a thing that can be pressed, and has none of its own, are its label. One with more is a whole list, or the
 	// ground of a page that puts the keyboard away, and there each text stands for itself.
@@ -123,6 +124,9 @@ func textsOf(said string) (s wire.Seen, err error) {
 		} else if at := around(w.At); !at.empty() {
 			s.Keyboard, glass.Cursor = &wire.Place{}, true
 			s.Keyboard.X, s.Keyboard.Y, s.Keyboard.W, s.Keyboard.H = at.in(size)
+		}
+		if len(above)+len(w.At) > mostParts { // an app says of its own windows where they are
+			w.At = []box{around(w.At)}
 		}
 		above = append(above, w.At...)
 	}
