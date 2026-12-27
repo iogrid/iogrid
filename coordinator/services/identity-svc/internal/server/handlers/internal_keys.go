@@ -16,7 +16,9 @@ import (
 // here when it has made one, and ends those that this service names:
 //
 //	POST   /internal/v1/keys {"id", "workspace_id", "maker"}   204; 403 permission_denied: end it at once
-//	GET    /internal/v1/keys/to-end?workspace={id}             200 {"keys":[{"id","workspace_id"}]}; without one: of all
+//	GET    /internal/v1/keys/to-end?workspace={id}             200 {"keys":[{"id","workspace_id"}]}; without one: of all.
+//	                                                           500 at most: ask again until there is none
+//	GET    /internal/v1/keys/made?workspace={id}               200 {"keys":["id"]}, those whose maker is known
 //	DELETE /internal/v1/keys/{id}                              204 it has ended
 
 // MountKeys attaches them, outside of the bearer tokens of people.
@@ -61,6 +63,19 @@ func (a *API) MountKeys(r chi.Router, serviceToken string, callers *workload.Rec
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"keys": append([]store.MadeKey{}, keys...)})
+	}))
+	r.Get("/internal/v1/keys/made", bff(func(w http.ResponseWriter, r *http.Request) {
+		workspace, err := uuid.Parse(r.URL.Query().Get("workspace"))
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_argument", "invalid workspace id")
+			return
+		}
+		keys, err := a.Store.KeysWithMaker(r.Context(), workspace)
+		if err != nil {
+			writeFault(w, r, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"keys": append([]uuid.UUID{}, keys...)})
 	}))
 	r.Delete("/internal/v1/keys/{id}", bff(func(w http.ResponseWriter, r *http.Request) {
 		id, err := uuid.Parse(chi.URLParam(r, "id"))

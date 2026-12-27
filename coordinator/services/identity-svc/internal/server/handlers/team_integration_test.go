@@ -3,8 +3,10 @@
 package handlers
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -16,6 +18,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	authmw "github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/server/middleware"
@@ -60,6 +63,16 @@ func (e *aTeam) ask(ws, by uuid.UUID, name string, role store.Role) (uuid.UUID, 
 	inv := &store.WorkspaceInvite{WorkspaceID: ws, InviteeEmail: name + "@example.org", Role: role, InvitedBy: by}
 	err := e.st.AskIn(e.Context(), inv, teamLimits)
 	return inv.ID, err
+}
+
+// opens is what an owner is told about a new invitation.
+func (e *aTeam) opens(ws, by uuid.UUID, name string) bool {
+	e.Helper()
+	inv := &store.WorkspaceInvite{WorkspaceID: ws, InviteeEmail: name + "@example.org", Role: store.RoleReadOnly, InvitedBy: by}
+	if err := e.st.AskIn(e.Context(), inv, teamLimits); err != nil {
+		e.Fatalf("%s is asked in: %v", name, err)
+	}
+	return inv.Opens
 }
 
 func (e *aTeam) join(ws, by, who uuid.UUID, name string, role store.Role) {
@@ -124,7 +137,7 @@ func TestTeam_NobodyRaisesHimself(t *testing.T) {
 	e.is("a member asks somebody in", err, store.ErrMayNot)
 	_, err = e.ask(e.ws, e.ann, "eve", store.RoleOwner)
 	e.is("a second owner is asked in", err, store.ErrMayNot)
-	_, err = e.st.ListAsked(e.Context(), e.ws, e.carol)
+	_, _, err = e.st.ListAsked(e.Context(), e.ws, e.carol)
 	e.is("a member reads who was asked", err, store.ErrMayNot)
 	stranger := e.person("stranger")
 	e.is("a stranger", out(stranger, e.carol), store.ErrNotMember)
@@ -140,8 +153,8 @@ func TestTeam_NobodyRaisesHimself(t *testing.T) {
 	}
 }
 
-// Whoever is taken out is out at once: the membership, all sessions, and the invitations that
-// nobody has answered yet. Whoever leaves stays signed in.
+// Whoever is taken out is out at once: the membership, and the invitations that nobody has answered
+// yet. They stay signed in, for their own workspaces, their computers and other teams.
 func TestTeam_OutAtOnce(t *testing.T) {
 	e := newTeam(t)
 	session := func(user uuid.UUID, hash string) {
@@ -157,11 +170,13 @@ func TestTeam_OutAtOnce(t *testing.T) {
 	}
 	e.is("bob goes", e.st.TakeOut(e.Context(), e.ws, e.ann, e.bob), nil)
 	e.is("carol leaves", e.st.TakeOut(e.Context(), e.ws, e.carol, e.carol), nil)
-	if n := e.count(`sessions WHERE user_id = $1 AND revoked_at IS NULL`, e.bob); n != 0 {
-		t.Errorf("bob has %d sessions", n)
+	if n := e.count(`sessions WHERE revoked_at IS NULL`); n != 3 {
+		t.Errorf("%d sessions of 3: somebody was signed out everywhere because of one team", n)
 	}
-	if n := e.count(`sessions WHERE user_id = $1 AND revoked_at IS NULL`, e.carol); n != 1 {
-		t.Errorf("carol has %d sessions, and she only left a team", n)
+	for name, who := range map[string]uuid.UUID{"bob": e.bob, "carol": e.carol} {
+		if _, err := e.st.GetMembership(e.Context(), nil, e.ws, who); !errors.Is(err, store.ErrNotFound) {
+			t.Errorf("%s is still in the team: %v", name, err)
+		}
 	}
 	if e.count(`workspace_invites WHERE consumed_at IS NULL`) != 0 || e.invited("eve") {
 		t.Error("what bob has asked is still open")
@@ -213,6 +228,9 @@ func TestTeam_AnInvitationIsADoor(t *testing.T) {
 		t.Errorf("asked again: %v, %v and %v", err, first, again)
 	}
 	e.is("an admin takes back an admin", e.st.TakeBack(ctx, e.ws, e.bob, first), store.ErrMayNot)
+	if _, err := e.st.Invite(ctx, "carol@example.org"); err != nil { // so she lets people in as well
+		t.Fatal(err)
+	}
 	other := e.workspace(e.carol)
 	second, err := e.ask(other, e.carol, "eve", store.RoleReadOnly)
 	if err != nil {
@@ -250,14 +268,150 @@ func TestTeam_AnInvitationIsADoor(t *testing.T) {
 	e.is("frank joins", e.st.Answer(ctx, frank, id, true), nil)
 	e.is("frank joins again", e.st.Answer(ctx, frank, id, true), store.ErrNotFound)
 	franks := e.workspace(frank)
-	_, err = e.ask(franks, frank, "gina", store.RoleReadOnly)
-	e.is("frank brings a stranger", err, store.ErrNotOpen)
-	_, err = e.ask(franks, frank, "eve", store.RoleReadOnly)
-	e.is("frank brings eve, who is invited", err, nil)
-	_, err = e.ask(e.ws, frank, "gina", store.RoleReadOnly)
-	e.is("frank brings a stranger to ann, as her admin", err, nil)
+	if e.opens(franks, frank, "gina") || e.invited("gina") {
+		t.Error("frank came by a team, and has let a stranger in")
+	}
+	if !e.opens(e.ws, frank, "gina") || !e.invited("gina") {
+		t.Error("frank cannot bring a stranger to ann, as her admin")
+	}
 	_, err = e.ask(e.ws, e.ann, "frank", store.RoleReadOnly)
 	e.is("frank is there already", err, store.ErrTaken)
+
+	// Ann takes gina's back. Frank's own invitation, which let nobody in, does not hold the door open now.
+	asked, _, err := e.st.ListAsked(ctx, e.ws, e.ann)
+	if err != nil || len(asked) != 1 || asked[0].Address != "gina@example.org" {
+		t.Fatalf("%+v, %v", asked, err)
+	}
+	e.is("take back gina's", e.st.TakeBack(ctx, e.ws, e.ann, asked[0].ID), nil)
+	if e.invited("gina") {
+		t.Error("nobody but frank asks her, and she can sign in")
+	}
+}
+
+// Two teams ask the same person. She says yes to the second, and then the first takes back what it
+// has asked: she is a member, so she can still sign in. But not when the second one lets nobody in.
+func TestTeam_WhoHasComeInStays(t *testing.T) {
+	for _, guest := range []bool{false, true} {
+		e := newTeam(t)
+		if !guest {
+			if _, err := e.st.Invite(t.Context(), "carol@example.org"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		first, err := e.ask(e.ws, e.ann, "eve", store.RoleReadOnly)
+		if err != nil {
+			t.Fatal(err)
+		}
+		e.join(e.workspace(e.carol), e.carol, e.person("eve"), "eve", store.RoleReadOnly)
+		e.is("take back", e.st.TakeBack(t.Context(), e.ws, e.ann, first), nil)
+		if e.invited("eve") == guest {
+			t.Errorf("carol came by a team: %t, and eve, who is in hers, can sign in: %t", guest, e.invited("eve"))
+		}
+	}
+}
+
+// An operator invites an address that a team has asked in before; then the team takes that back.
+func TestTeam_WhomIoGridInvitesStays(t *testing.T) {
+	for name, invite := range map[string]func(e *aTeam, address string) (bool, error){
+		"with the command":            func(e *aTeam, a string) (bool, error) { return e.st.Invite(e.Context(), a) },
+		"with the button, and a mail": func(e *aTeam, a string) (bool, error) { return e.st.InviteAnd(e.Context(), a, nothing) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newTeam(t)
+			id, err := e.ask(e.ws, e.ann, "yan", store.RoleReadOnly)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if isNew, err := invite(e, "yan@example.org"); err != nil || isNew {
+				t.Fatalf("new %t, %v: she has been on the list", isNew, err)
+			}
+			e.is("take back", e.st.TakeBack(t.Context(), e.ws, e.ann, id), nil)
+			if !e.invited("yan") {
+				t.Error("the operator has invited yan, and yan is off the list")
+			}
+			yan := e.person("yan")
+			if !e.opens(e.workspace(yan), yan, "zed") || !e.invited("zed") {
+				t.Error("ioGrid itself has invited yan, and yan can let nobody in")
+			}
+		})
+	}
+}
+
+func nothing(context.Context, pgx.Tx, string) error { return nil }
+
+// Somebody whom a team has brought asks sixty times whether an address is on ioGrid: each gets the
+// same answer, what was taken back counts too, and after ten it is over.
+func TestTeam_NobodyHearsWhoIsInvited(t *testing.T) {
+	e := newTeam(t)
+	ctx := t.Context()
+	dave := e.person("dave")
+	e.join(e.ws, e.ann, dave, "dave", store.RoleReadOnly)
+	his := e.workspace(dave)
+	if _, err := e.st.Invite(ctx, "here@example.org"); err != nil {
+		t.Fatal(err)
+	}
+	heard := map[string]int{}
+	for i := range 60 {
+		name := "here"
+		if i%2 == 1 {
+			name = fmt.Sprintf("nobody%d", i)
+		}
+		inv := &store.WorkspaceInvite{WorkspaceID: his, InviteeEmail: name + "@example.org", Role: store.RoleReadOnly, InvitedBy: dave}
+		err := e.st.AskIn(ctx, inv, teamLimits)
+		heard[fmt.Sprintf("%s: %t, %v", name[:4], inv.Opens, err)]++
+		if err == nil {
+			e.is("take back", e.st.TakeBack(ctx, his, dave, inv.ID), nil)
+		}
+	}
+	want := map[string]int{}
+	for _, name := range []string{"here", "nobo"} {
+		want[name+": false, <nil>"] = 5
+		want[fmt.Sprintf("%s: %t, %v", name, false, store.ErrTooManyAsked)] = 25
+	}
+	if !maps.Equal(heard, want) {
+		t.Errorf("heard %v, want %v", heard, want)
+	}
+	if !e.invited("here") || e.count(`invited_addresses WHERE address LIKE 'nobody%'`) != 0 {
+		t.Error("the list of the invited has changed")
+	}
+	// After thirty days it goes on, and the rows are gone.
+	if _, err := e.pool.Exec(ctx, `UPDATE asked_in SET asked_at = asked_at - interval '31 days' WHERE owner_user_id = $1`, dave); err != nil {
+		t.Fatal(err)
+	}
+	if e.opens(his, dave, "here") {
+		t.Error("dave lets people in")
+	}
+	if n := e.count(`asked_in WHERE owner_user_id = $1`, dave); n != 1 {
+		t.Errorf("%d rows, want the one of today", n)
+	}
+	if _, opens, err := e.st.ListAsked(ctx, his, dave); err != nil || opens {
+		t.Errorf("the list says that it opens: %t, %v", opens, err)
+	}
+}
+
+// Whom a team has brought lets nobody in, also when they were taken out of the team, and when the one
+// who brought them has deleted the account.
+func TestTeam_AGuestStaysAGuest(t *testing.T) {
+	e := newTeam(t)
+	kim := e.person("kim")
+	if _, err := e.st.Invite(t.Context(), "carol@example.org"); err != nil {
+		t.Fatal(err)
+	}
+	own := e.workspace(e.carol)
+	e.join(own, e.carol, kim, "kim", store.RoleReadOnly)
+	kims := e.workspace(kim)
+	brings := func(when, name string) {
+		t.Helper()
+		if e.opens(kims, kim, name) || e.invited(name) {
+			t.Errorf("%s: kim, brought by a team, lets somebody in", when)
+		}
+	}
+	brings("at first", "new1")
+	e.is("carol takes kim out", e.st.TakeOut(t.Context(), own, e.carol, kim), nil)
+	brings("taken out", "new2")
+	e.goes(e.carol)
+	e.is("carol is forgotten", e.st.Erase(t.Context(), e.carol), nil)
+	brings("carol is gone", "new3")
 }
 
 // Twenty who press at the same moment bring ten, in however many teams of one person.
@@ -305,10 +459,12 @@ func TestTeam_TheDoors(t *testing.T) {
 		has                string
 	}{
 		{e.ann, "POST", team + "/invitations", `{"user_email":" Eve@Example.org","role":"READ_ONLY"}`, 201, `"eve@example.org"`},
+		{e.ann, "POST", team + "/invitations", `{"user_email":"eve@example.org","role":"READ_ONLY"}`, 201, `"opens":true`},
 		{e.ann, "POST", team + "/invitations", `{"user_email":"nobody","role":"READ_ONLY"}`, 400, "invalid_argument"},
 		{e.ann, "POST", team + "/invitations", `{"user_email":"eve@example.org","role":"OWNER"}`, 400, "invalid_argument"},
 		{e.carol, "POST", team + "/invitations", `{"user_email":"gina@example.org","role":"READ_ONLY"}`, 403, "permission_denied"},
 		{e.bob, "GET", team + "/invitations", "", 200, `"eve@example.org"`},
+		{e.bob, "GET", team + "/invitations", "", 200, `"opens":true`},
 		{e.carol, "GET", team + "/invitations", "", 403, "permission_denied"},
 		{e.carol, "GET", "/invitations", "", 200, `{"invitations":[]}`},
 		{e.carol, "POST", "/invitations/" + uuid.NewString(), "", 404, "not_found"},

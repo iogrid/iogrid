@@ -16,6 +16,7 @@ import (
 var (
 	ErrOthersInTeam = errors.New("identity-svc: other people are in a workspace of this person")
 	ErrBegun        = errors.New("identity-svc: the account is being deleted and cannot be kept any more")
+	ErrKeysLeft     = errors.New("identity-svc: a key that this person has made is not ended yet")
 )
 
 // Leaving is somebody who has asked that the account be deleted.
@@ -42,6 +43,9 @@ type Due struct {
 	Begun      bool           `json:"begun"`
 	Erased     bool           `json:"erased"`
 	Workspaces []OwnWorkspace `json:"workspaces" db:"-"`
+	// Mails are the addresses that the person has proven, for the services that know people by them.
+	// Once this service has forgotten the person there are none.
+	Mails []string `json:"mails" db:"-"`
 }
 
 // LeavingOf says whether the person has asked for it, nil when not. ErrNotFound: there is no such
@@ -60,6 +64,13 @@ func (s *Store) LeavingOf(ctx context.Context, user uuid.UUID) (*Leaving, []OwnW
 	}
 	l, err := leavingOf(ctx, s.Pool, user)
 	return l, own, err
+}
+
+// Deleted says whether this account was here and is deleted, or is being deleted. An id that this service
+// has never seen is no such account.
+func (s *Store) Deleted(ctx context.Context, user uuid.UUID) (is bool, err error) {
+	err = s.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM users WHERE id = $1 AND deleted_at IS NOT NULL)`, user).Scan(&is)
+	return is, err
 }
 
 func leavingOf(ctx context.Context, q Querier, user uuid.UUID) (*Leaving, error) {
@@ -170,7 +181,14 @@ func (s *Store) TakeDue(ctx context.Context, lease time.Duration) (*Due, error) 
 	if err != nil {
 		return nil, err
 	}
-	d.Workspaces, err = ownWorkspaces(ctx, s.Pool, d.UserID)
+	if d.Workspaces, err = ownWorkspaces(ctx, s.Pool, d.UserID); err != nil {
+		return nil, err
+	}
+	rows, err := s.Pool.Query(ctx, `SELECT DISTINCT email::text FROM identifiers WHERE user_id = $1 AND verified AND email <> '' ORDER BY 1`, d.UserID)
+	if err != nil {
+		return nil, err
+	}
+	d.Mails, err = pgx.AppendRows([]string{}, rows, pgx.RowTo[string])
 	return d, err
 }
 
@@ -247,8 +265,9 @@ var erasing = []step{
 	{"codes", `DELETE FROM sign_in_codes WHERE address::citext IN ` + addresses + ` OR mailbox::citext IN ` + addresses},
 	{"wishes", `DELETE FROM wishes WHERE address::citext IN ` + addresses},
 	{"the list of the invited", `DELETE FROM invited_addresses WHERE address::citext IN ` + addresses},
+	{"mails to them", `DELETE FROM mails WHERE user_id = $1 OR address::citext IN ` + addresses},
+	{"when they have asked somebody in", `DELETE FROM asked_in WHERE owner_user_id = $1`},
 	{"memberships", `DELETE FROM workspace_members WHERE user_id = $1`},
-	{"their keys, which have ended before", `DELETE FROM key_makers WHERE user_id = $1`},
 	// Its name is often the name of its owner.
 	{"workspaces", `
 		UPDATE workspaces
@@ -270,6 +289,9 @@ var erasing = []step{
 }
 
 // Erase is the deed itself, once everything elsewhere has ended. It can be done again.
+//
+// ErrKeysLeft: a key that the person has made still opens the balance of a workspace. This row is all
+// that names the key and its maker, so it does not go before the key.
 func (s *Store) Erase(ctx context.Context, user uuid.UUID) error {
 	return pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
 		var begun bool
@@ -279,6 +301,14 @@ func (s *Store) Erase(ctx context.Context, user uuid.UUID) error {
 		}
 		if err != nil {
 			return err
+		}
+		var keys bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM key_makers k JOIN workspaces w ON w.id = k.workspace_id
+			WHERE k.user_id = $1 OR w.owner_user_id = $1)`, user).Scan(&keys); err != nil {
+			return err
+		}
+		if keys {
+			return ErrKeysLeft
 		}
 		return steps(ctx, tx, erasing, user)
 	})

@@ -21,10 +21,11 @@ import (
 //	GET    /internal/v1/users/{id}/leaving               {"leaving": null | {…}, "workspaces": [{"id","name","others","closed"}]}
 //	POST   /internal/v1/users/{id}/leaving {"gives_up":0} 201 {"asked_at","ends_at",…}; 409 others_in_team
 //	DELETE /internal/v1/users/{id}/leaving               204 the account is kept; 409 has_begun
-//	POST   /internal/v1/leavings/take                    200 {"user_id",…} whose time has come, for ten minutes; 204 nobody
+//	GET    /internal/v1/users/{id}/gone                  200 {"gone": true} the account is deleted, or is being deleted
+//	POST   /internal/v1/leavings/take                    200 {"user_id","mails",…} whose time has come, for ten minutes; 204 nobody
 //	POST   /internal/v1/leavings/{id}/hold {"why":"…"}   204 it is looked at again in six hours
 //	POST   /internal/v1/leavings/{id}/begin              204 from here on it cannot be taken back; 409 others_in_team
-//	POST   /internal/v1/leavings/{id}/erase              204 nothing here names the person
+//	POST   /internal/v1/leavings/{id}/erase              204 nothing here names the person; 409 keys_left
 //	DELETE /internal/v1/leavings/{id}                    204 all is done
 //
 // and the website asks which of the addresses in its own tables it can forget:
@@ -50,6 +51,7 @@ var leavingAnswers = []struct {
 	{store.ErrNotFound, http.StatusNotFound, "not_found", "there is no such account, or nobody has asked"},
 	{store.ErrOthersInTeam, http.StatusConflict, "others_in_team", "other people are in a workspace of this account"},
 	{store.ErrBegun, http.StatusConflict, "has_begun", "the account is being deleted, it cannot be kept any more"},
+	{store.ErrKeysLeft, http.StatusConflict, "keys_left", "a key that this person has made still works"},
 }
 
 // MountLeaving attaches them, outside of the bearer tokens of people.
@@ -114,6 +116,13 @@ func (a *API) MountLeaving(r chi.Router, serviceToken string, callers *workload.
 	}))
 	r.Delete("/internal/v1/users/{id}/leaving", done(func(r *http.Request, id uuid.UUID) error {
 		return a.Store.Keep(r.Context(), id)
+	}))
+	r.Get("/internal/v1/users/{id}/gone", bff(func(w http.ResponseWriter, r *http.Request, id uuid.UUID) error {
+		gone, err := a.Store.Deleted(r.Context(), id)
+		if err == nil {
+			writeJSON(w, http.StatusOK, map[string]bool{"gone": gone})
+		}
+		return err
 	}))
 	r.Post("/internal/v1/leavings/take", bff(func(w http.ResponseWriter, r *http.Request, _ uuid.UUID) error {
 		due, err := a.Store.TakeDue(r.Context(), leavingLease)

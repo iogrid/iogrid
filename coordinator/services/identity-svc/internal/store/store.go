@@ -305,16 +305,6 @@ func (s *Store) UpdateUserProfile(ctx context.Context, q Querier, id uuid.UUID, 
 	return s.GetUser(ctx, q, id)
 }
 
-// SoftDeleteUser flips deleted_at = now() so the row stays available for
-// audit references but is hidden from active-user queries.
-func (s *Store) SoftDeleteUser(ctx context.Context, q Querier, id uuid.UUID) error {
-	if q == nil {
-		q = s.Pool
-	}
-	_, err := q.Exec(ctx, `UPDATE users SET deleted_at = now(), updated_at = now() WHERE id = $1`, id)
-	return err
-}
-
 // --- identifiers ----------------------------------------------------------
 
 // CreateIdentifier inserts a new identifier. Caller is responsible for

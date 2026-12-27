@@ -30,7 +30,7 @@ func (s *Store) NoteKey(ctx context.Context, key MadeKey, maker uuid.UUID) error
 }
 
 // KeysToEnd lists the keys whose maker is in the team no more, or only looks: of one workspace, or
-// with uuid.Nil of all.
+// with uuid.Nil of all. It lists 500 at most, so whoever ends them asks again until there is none.
 func (s *Store) KeysToEnd(ctx context.Context, workspace uuid.UUID) ([]MadeKey, error) {
 	rows, err := s.Pool.Query(ctx, `
 		SELECT k.key_id, k.workspace_id FROM key_makers k
@@ -41,6 +41,16 @@ func (s *Store) KeysToEnd(ctx context.Context, workspace uuid.UUID) ([]MadeKey, 
 		return nil, err
 	}
 	return pgx.CollectRows(rows, pgx.RowToStructByPos[MadeKey])
+}
+
+// KeysWithMaker lists the keys of a workspace of which this service knows who has made them. A key from
+// before it did is not among them.
+func (s *Store) KeysWithMaker(ctx context.Context, workspace uuid.UUID) ([]uuid.UUID, error) {
+	rows, err := s.Pool.Query(ctx, `SELECT key_id FROM key_makers WHERE workspace_id = $1`, workspace)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
 }
 
 // KeyEnded forgets who made a key that is no more.

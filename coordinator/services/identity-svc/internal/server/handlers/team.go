@@ -16,10 +16,12 @@ import (
 
 // The team of a workspace. An owner or admin asks an address in; whoever has that mailbox signs in
 // and is in the team, or, with an account already, says yes or no first. Nobody hears whether an
-// address has an account. gateway-bff passes these on for a person who is signed in:
+// address has an account, or is invited: "opens" is false in a team whose owner came by a team too, for
+// every address alike, and then only people whom ioGrid has invited can sign in. gateway-bff passes
+// these on for a person who is signed in:
 //
-//	GET    /v1/workspaces/{id}/invitations               the open ones, for owner and admins
-//	POST   /v1/workspaces/{id}/invitations {"user_email":"…", "role":"ADMIN|BILLING_ONLY|READ_ONLY"}
+//	GET    /v1/workspaces/{id}/invitations               the open ones and "opens", for owner and admins
+//	POST   /v1/workspaces/{id}/invitations {"user_email":"…", "role":"ADMIN|BILLING_ONLY|READ_ONLY"} "opens" too
 //	DELETE /v1/workspaces/{id}/invitations/{invitation}  takes one back
 //	GET    /v1/invitations                               those to the caller
 //	POST   /v1/invitations/{invitation}                  yes, I join
@@ -70,7 +72,6 @@ var teamAnswers = []struct {
 	{store.ErrOnlyOwner, http.StatusBadRequest, "failed_precondition", connect.CodeFailedPrecondition, "a workspace always has its owner"},
 	{store.ErrTeamFull, http.StatusConflict, "team_full", connect.CodeFailedPrecondition, "this team is full"},
 	{store.ErrTooManyAsked, http.StatusTooManyRequests, "too_many_asked", connect.CodeResourceExhausted, "too many people were asked in within 30 days"},
-	{store.ErrNotOpen, http.StatusForbidden, "not_open", connect.CodePermissionDenied, "this address is not invited to sign in yet"},
 }
 
 func teamConnect(err error) error {
@@ -126,12 +127,12 @@ func (h *WorkspaceHandler) jsonListAsked(w http.ResponseWriter, r *http.Request)
 	if !ok {
 		return
 	}
-	asked, err := h.Store.ListAsked(r.Context(), ids[0], user)
+	asked, opens, err := h.Store.ListAsked(r.Context(), ids[0], user)
 	if err != nil {
 		writeTeam(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"invitations": append([]store.Asked{}, asked...)})
+	writeJSON(w, http.StatusOK, map[string]any{"invitations": append([]store.Asked{}, asked...), "opens": opens})
 }
 
 func (h *WorkspaceHandler) jsonTakeBack(w http.ResponseWriter, r *http.Request) {

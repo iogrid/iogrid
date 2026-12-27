@@ -15,16 +15,11 @@
 //   - Both RPCs require a valid bearer token (caller is the user-of-record).
 //   - RemoveIdentifier refuses to remove the last *verified* identifier;
 //     the user would be locked out otherwise.
-//   - DeleteAccount requires the bearer's JWT to carry step_up=true. We
-//     also accept a `step_up_token` field on the request body for
-//     forward-compat with the proto contract, but the cryptographic
-//     check is on the JWT (which is what gateway-bff actually presents
-//     after a step-up flow rotates the access token).
+//   - DeleteAccount deletes nothing: it says where an account is deleted now.
 package handlers
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"net/http"
 	"slices"
@@ -242,43 +237,25 @@ func (h *IdentityHandler) EnsureIdentifier(
 	}), nil
 }
 
-// DeleteAccount soft-deletes the caller's user row + revokes every live
-// session. Downstream purge (workspace cascade, billing wind-down) is
-// expected to land via the outbound-events bus emitted by future
-// migrations of this transaction; this PR ships the identity-svc-local
-// half of the cascade.
+// elsewhere is what the old way to delete an account answers. It marked the user as deleted and went past
+// everything that has to end first: orders that run, a balance, others in the team, the computers.
+const elsewhere = "an account is deleted with POST /api/v1/me/leaving: it goes in seven days, and until then it can be kept"
+
+// DeleteAccount says where an account is deleted now.
 func (h *IdentityHandler) DeleteAccount(
 	ctx context.Context,
-	req *connect.Request[identityv1.DeleteAccountRequest],
+	_ *connect.Request[identityv1.DeleteAccountRequest],
 ) (*connect.Response[identityv1.DeleteAccountResponse], error) {
-	authedID, ok := authmw.AuthedUser(ctx)
-	if !ok {
+	if _, ok := authmw.AuthedUser(ctx); !ok {
 		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("missing bearer token"))
 	}
-	userID, err := parseProtoUUID(req.Msg.GetUserId())
-	if err != nil {
-		return nil, connect.NewError(connect.CodeInvalidArgument, err)
-	}
-	if userID != authedID {
-		return nil, connect.NewError(connect.CodePermissionDenied, errors.New("user_id does not match caller"))
-	}
-	if !h.hasStepUp(ctx, req.Msg.GetStepUpToken()) {
-		return nil, connect.NewError(connect.CodePermissionDenied, errors.New("step_up_required"))
-	}
-	deletedAt, revoked, err := h.deleteAccountTx(ctx, userID)
-	if err != nil {
-		return nil, mapStoreError(err)
-	}
-	return connect.NewResponse(&identityv1.DeleteAccountResponse{
-		DeletedAt:       timestamppb.New(deletedAt),
-		SessionsRevoked: uint32(revoked),
-	}), nil
+	return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New(elsewhere))
 }
 
 // --- chi JSON surface ---------------------------------------------------
 
 // MountIdentityJSON wires DELETE /v1/users/{userID}/identifiers/{identifierID}
-// and DELETE /v1/users/{userID} onto the supplied router. The routes
+// and DELETE /v1/users/{userID}, which only points to the new way, onto the supplied router. The routes
 // mirror the Connect contracts above; the JSON envelopes are identical
 // to what handlers.go emits elsewhere so the e2e suite can rely on a
 // single shape.
@@ -319,43 +296,12 @@ func (h *IdentityHandler) jsonRemoveIdentifier(w http.ResponseWriter, r *http.Re
 	})
 }
 
-type deleteAccountBody struct {
-	StepUpToken string `json:"step_up_token"`
-	Reason      string `json:"reason"`
-}
-
 func (h *IdentityHandler) jsonDeleteAccount(w http.ResponseWriter, r *http.Request) {
-	authedID, ok := authmw.AuthedUser(r.Context())
-	if !ok {
+	if _, ok := authmw.AuthedUser(r.Context()); !ok {
 		writeError(w, http.StatusUnauthorized, "unauthenticated", "missing bearer token")
 		return
 	}
-	userID, err := uuid.Parse(chi.URLParam(r, "userID"))
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_argument", "bad user id")
-		return
-	}
-	if userID != authedID {
-		writeError(w, http.StatusForbidden, "permission_denied", "user_id does not match caller")
-		return
-	}
-	var body deleteAccountBody
-	if r.Body != http.NoBody {
-		_ = json.NewDecoder(r.Body).Decode(&body)
-	}
-	if !h.hasStepUp(r.Context(), body.StepUpToken) {
-		writeError(w, http.StatusForbidden, "step_up_required", "step-up auth required")
-		return
-	}
-	deletedAt, revoked, err := h.deleteAccountTx(r.Context(), userID)
-	if err != nil {
-		writeStoreError(w, r, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{
-		"deleted_at":       deletedAt.UTC().Format(time.RFC3339Nano),
-		"sessions_revoked": revoked,
-	})
+	writeError(w, http.StatusGone, "moved", elsewhere)
 }
 
 // --- shared logic -------------------------------------------------------
@@ -380,52 +326,6 @@ func (h *IdentityHandler) removeIdentifierTx(ctx context.Context, userID, identi
 		return nil
 	})
 	return out, txErr
-}
-
-// deleteAccountTx flips users.deleted_at + revokes every active session
-// in one serializable transaction.
-func (h *IdentityHandler) deleteAccountTx(ctx context.Context, userID uuid.UUID) (time.Time, int, error) {
-	if h.Store == nil {
-		return time.Time{}, 0, errors.New("identity-svc: store not configured")
-	}
-	var deletedAt time.Time
-	var revoked int
-	txErr := h.Store.WithTx(ctx, func(tx pgx.Tx) error {
-		sessions, qerr := h.Store.ListSessionsForUser(ctx, tx, userID)
-		if qerr != nil {
-			return qerr
-		}
-		for _, s := range sessions {
-			if qerr := h.Store.RevokeSession(ctx, tx, s.ID); qerr != nil {
-				return qerr
-			}
-		}
-		revoked = len(sessions)
-		if qerr := h.Store.SoftDeleteUser(ctx, tx, userID); qerr != nil {
-			return qerr
-		}
-		u, qerr := h.Store.GetUser(ctx, tx, userID)
-		if qerr != nil {
-			return qerr
-		}
-		if u.DeletedAt != nil {
-			deletedAt = *u.DeletedAt
-		}
-		return nil
-	})
-	return deletedAt, revoked, txErr
-}
-
-// hasStepUp returns true when the caller's JWT carries step_up=true.
-// The proto-defined step_up_token field is accepted for forward-compat
-// — a future flow that mints opaque step-up tokens can validate them
-// here without changing call sites — but today we trust the JWT.
-func (h *IdentityHandler) hasStepUp(ctx context.Context, _ string) bool {
-	claims, ok := authmw.AuthedClaims(ctx)
-	if !ok || claims == nil {
-		return false
-	}
-	return claims.StepUp
 }
 
 // --- conversion helpers -------------------------------------------------

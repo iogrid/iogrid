@@ -771,6 +771,7 @@ func (h *WorkspaceHandler) jsonAddMember(w http.ResponseWriter, r *http.Request)
 		"workspace_id": wsID.String(),
 		"user_email":   inv.InviteeEmail,
 		"role":         string(inv.Role),
+		"opens":        inv.Opens,
 	})
 }
 

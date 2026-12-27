@@ -27,6 +27,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	idb "github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/db"
+	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/store"
 	sharedmail "github.com/iogrid/iogrid/coordinator/shared/mail"
 	"github.com/iogrid/iogrid/coordinator/shared/news"
 )
@@ -577,4 +578,42 @@ func TestOpen(t *testing.T) {
 	if err != nil || fmt.Sprint(counts) != "[{opened sent 3} {opened stopped 1}]" || len(trouble) != 0 {
 		t.Errorf("%v %v %v", counts, trouble, err)
 	}
+}
+
+// Somebody is invited while the mail server is away, and then taken off the list: no mail says later that
+// they can sign in. Whoever is invited again gets one mail.
+func TestInvitedAndThenNot(t *testing.T) {
+	e := newEnv(t)
+	b, st := e.box(), store.New(e.pool)
+	e.office.set(func(o *postOffice) { o.closed = true })
+	invite := func(address string) {
+		t.Helper()
+		if isNew, err := st.InviteAnd(bg, address, b.Invited); err != nil || !isNew {
+			t.Fatalf("%s: new %t, %v", address, isNew, err)
+		}
+	}
+	off := func(address string) {
+		t.Helper()
+		if was, err := st.Uninvite(bg, address); err != nil || !was {
+			t.Fatalf("%s: was there %t, %v", address, was, err)
+		}
+	}
+	invite("off@example.org")
+	e.all(b) // one try, which fails
+	off("off@example.org")
+	invite("twice@example.org")
+	off("twice@example.org")
+	invite("twice@example.org")
+	e.office.set(func(o *postOffice) { o.closed = false })
+	e.due()
+	e.all(b)
+	if got := e.office.got(); len(got) != 1 || !strings.HasPrefix(got[0], "twice@example.org: ") {
+		t.Errorf("one address is on the list, and the mailboxes have %q", got)
+	}
+
+	// What the mail server has got already stays written down, or the same mail would leave once more.
+	invite("handed@example.org")
+	e.sql(`UPDATE mails SET handed_at = now() WHERE address = 'handed@example.org'`)
+	off("handed@example.org")
+	e.states("one was handed over", "invited sent 1", "invited waiting 0")
 }

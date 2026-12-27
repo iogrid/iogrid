@@ -25,6 +25,57 @@ func (e *aTeam) sevenDaysLater() {
 	}
 }
 
+// goes takes somebody to the point from which there is no way back.
+func (e *aTeam) goes(who uuid.UUID) {
+	e.Helper()
+	if _, err := e.st.Leave(e.Context(), who, LeavingAfter, 0); err != nil {
+		e.Fatal(err)
+	}
+	e.sevenDaysLater()
+	if err := e.st.Begin(e.Context(), who); err != nil {
+		e.Fatal(err)
+	}
+}
+
+// Somebody with 620 keys goes. While one of them is not ended nobody is forgotten, and whoever asks
+// until there is none ends them all.
+func TestLeaving_NoKeyIsLeft(t *testing.T) {
+	e := newTeam(t)
+	ctx := t.Context()
+	own := e.workspace(e.bob)
+	keys := map[uuid.UUID]bool{}
+	for i := range 620 {
+		k := store.MadeKey{ID: uuid.New(), WorkspaceID: e.ws}
+		if i%10 == 0 {
+			k.WorkspaceID = own
+		}
+		if err := e.st.NoteKey(ctx, k, e.bob); err != nil {
+			t.Fatal(err)
+		}
+		keys[k.ID] = true
+	}
+	e.goes(e.bob)
+	rounds := 0
+	for ; ; rounds++ {
+		some, err := e.st.KeysToEnd(ctx, uuid.Nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(some) == 0 {
+			break
+		}
+		e.is("forgotten with keys left", e.st.Erase(ctx, e.bob), store.ErrKeysLeft)
+		for _, k := range some {
+			delete(keys, k.ID)
+			e.is("ended", e.st.KeyEnded(ctx, k.ID), nil)
+		}
+	}
+	if len(keys) != 0 || rounds != 2 {
+		t.Errorf("%d keys were never named, in %d rounds", len(keys), rounds)
+	}
+	e.is("forgotten", e.st.Erase(ctx, e.bob), nil)
+}
+
 // The way of somebody who leaves, step by step, and each step a second time.
 func TestLeaving(t *testing.T) {
 	e := newTeam(t)
@@ -88,6 +139,9 @@ func TestLeaving(t *testing.T) {
 		})
 	}
 	all.Wait()
+	if len(got) == 1 && !slices.Equal(got[0].Mails, []string{"bob@example.org"}) {
+		t.Errorf("his addresses: %q", got[0].Mails)
+	}
 	if len(got) != 1 || got[0].UserID != e.bob || got[0].GivesUp != 7 || len(got[0].Workspaces) != 1 || got[0].Workspaces[0].ID != own {
 		t.Fatalf("%+v", got)
 	}
@@ -114,7 +168,7 @@ func TestLeaving(t *testing.T) {
 		e.is("erase", e.st.Erase(ctx, e.bob), nil)
 	}
 	e.sevenDaysLater()
-	if d := due(); d == nil || !d.Erased || len(d.Workspaces) != 1 {
+	if d := due(); d == nil || !d.Erased || len(d.Workspaces) != 1 || len(d.Mails) != 0 {
 		t.Errorf("the last look: %+v", d)
 	}
 	e.is("gone", e.st.Gone(ctx, e.bob), nil)
@@ -131,7 +185,7 @@ func TestLeaving_WhileSomebodyJoins(t *testing.T) {
 	ctx := t.Context()
 	both := map[bool]int{}
 	for range 30 {
-		if _, err := e.pool.Exec(ctx, `DELETE FROM leavings; UPDATE users SET deleted_at = NULL; DELETE FROM workspace_invites;
+		if _, err := e.pool.Exec(ctx, `DELETE FROM leavings; UPDATE users SET deleted_at = NULL; DELETE FROM workspace_invites; DELETE FROM asked_in;
 			DELETE FROM workspace_members; UPDATE workspaces SET deleted_at = now()`); err != nil {
 			t.Fatal(err)
 		}
@@ -172,6 +226,7 @@ func TestLeaving_NothingStays(t *testing.T) {
 	}
 	id := zoe.ID
 	own := e.workspace(id)
+	key := store.MadeKey{ID: uuid.New(), WorkspaceID: own}
 	for sql, args := range map[string][]any{
 		`INSERT INTO identifiers (user_id, kind, subject, email, verified) VALUES ($1, 'google', $2, 'zoe@example.org', true), ($1, 'magic_link', '', 'zoe.b@example.org', true)`: {id, subject},
 		`INSERT INTO sessions (user_id, refresh_token_hash, ip, user_agent, expires_at, address) VALUES ($1, 'h', '192.0.2.7', $2, now() + interval '1 day', 'zoe@example.org')`:  {id, name},
@@ -182,9 +237,13 @@ func TestLeaving_NothingStays(t *testing.T) {
 		`INSERT INTO sign_in_codes (address, mailbox, browser) VALUES ('zoe+x@example.org', 'zoe@example.org', 'b')`:                                                              nil,
 		`INSERT INTO removed_sign_ins (user_id, kind, subject) VALUES ($1, 'apple', $2)`:                                                                                          {id, subject},
 		`INSERT INTO wishes (address, what) VALUES ('zoe.b@example.org', 'vpn')`:                                                                                                  nil,
-		`INSERT INTO key_makers (key_id, workspace_id, user_id) VALUES (gen_random_uuid(), $2, $1)`:                                                                               {id, own},
-		`UPDATE workspaces SET name = $2 WHERE id = $1`:                                                                                                                           {own, name + " — Personal"},
-		`UPDATE users SET apple_sub_hash = '\x00', notification_prefs = '{"to":"zoe@example.org"}' WHERE id = $1`:                                                                 {id},
+		`INSERT INTO key_makers (key_id, workspace_id, user_id) VALUES ($1, $2, $3)`:                                                                                              {key.ID, own, id},
+		`INSERT INTO mails (kind, event, about, user_id, address, ends_at, state, over_at) VALUES
+			('ready', 'computer-1', 'computer-1', $1, '', now(), 'sent', now()),
+			('silent', 'computer-1', 'computer-1', $1, '', now() + interval '1 day', 'waiting', NULL),
+			('invited', 'x', 'invited', NULL, 'zoe@example.org', now(), 'unsure', now())`: {id},
+		`UPDATE workspaces SET name = $2 WHERE id = $1`:                                                           {own, name + " — Personal"},
+		`UPDATE users SET apple_sub_hash = '\x00', notification_prefs = '{"to":"zoe@example.org"}' WHERE id = $1`: {id},
 	} {
 		if _, err := e.pool.Exec(ctx, sql, args...); err != nil {
 			t.Fatalf("%s: %v", sql, err)
@@ -211,6 +270,8 @@ func TestLeaving_NothingStays(t *testing.T) {
 	if err := e.st.Begin(ctx, id); err != nil {
 		t.Fatal(err)
 	}
+	e.is("with a key", e.st.Erase(ctx, id), store.ErrKeysLeft)
+	e.is("the key has ended", e.st.KeyEnded(ctx, key.ID), nil)
 	if err := e.st.Erase(ctx, id); err != nil {
 		t.Fatal(err)
 	}
@@ -242,7 +303,18 @@ func TestLeaving_TheDoors(t *testing.T) {
 	e := newTeam(t)
 	const token = "the-service-token"
 	r := chi.NewRouter()
-	New(nil, e.st, nil).MountLeaving(r, token, nil)
+	api := New(nil, e.st, nil)
+	api.MountLeaving(r, token, nil)
+	api.MountKeys(r, token, nil)
+	r.Post("/internal/v1/invited", api.InternalInvited(token, nil))
+	if _, err := e.st.Invite(t.Context(), "bob@example.org"); err != nil {
+		t.Fatal(err)
+	}
+	key := uuid.New()
+	if err := e.st.NoteKey(t.Context(), store.MadeKey{ID: key, WorkspaceID: e.ws}, e.bob); err != nil {
+		t.Fatal(err)
+	}
+	session := `{"email":"bob@example.org","user":"` + e.bob.String() + `"}`
 	call := func(method, path, body, bearer string) (int, string) {
 		req := httptest.NewRequest(method, "/internal/v1"+path, strings.NewReader(body))
 		req.Header.Set("Authorization", "Bearer "+bearer)
@@ -268,6 +340,13 @@ func TestLeaving_TheDoors(t *testing.T) {
 		{"GET", bob, "", 200, `"held":"order"`},
 		{"DELETE", bob, "", 204, ""},
 		{"GET", "/users/x/leaving", "", 400, "invalid_argument"},
+		{"GET", "/users/x/gone", "", 400, "invalid_argument"},
+		{"GET", "/users/" + e.bob.String() + "/gone", "", 200, `{"gone":false}`},
+		{"GET", "/users/" + uuid.NewString() + "/gone", "", 200, `{"gone":false}`}, // an operator may have no account here
+		{"POST", "/invited", session, 204, ""},
+		{"GET", "/keys/made?workspace=" + e.ws.String(), "", 200, `{"keys":["` + key.String() + `"]}`},
+		{"GET", "/keys/made?workspace=" + uuid.NewString(), "", 200, `{"keys":[]}`},
+		{"GET", "/keys/made", "", 400, "invalid_argument"},
 		{"POST", "/people/unknown", `{"mails":["ann@example.org","x@example.org"]}`, 200, `{"unknown":["x@example.org"]}`},
 	} {
 		if status, _ := call(c.method, c.path, c.body, "another"); status != 401 {
@@ -281,9 +360,26 @@ func TestLeaving_TheDoors(t *testing.T) {
 		t.Fatal(status)
 	}
 	e.sevenDaysLater()
-	for _, c := range [][3]string{{"POST", "/leavings/take", `"user_id":"` + e.bob.String()}, {"POST", his + "/begin", ""}, {"DELETE", bob, "has_begun"}, {"POST", his + "/erase", ""}, {"DELETE", his, ""}} {
-		if status, body := call(c[0], c[1], "", token); !strings.Contains(body, c[2]) || status >= 400 && c[2] != "has_begun" {
-			t.Errorf("%s %s: %d %s", c[0], c[1], status, body)
+	for _, c := range []struct {
+		method, path, body string
+		status             int
+		has                string
+	}{
+		{"POST", "/leavings/take", "", 200, `"user_id":"` + e.bob.String()},
+		{"POST", his + "/begin", "", 204, ""},
+		{"GET", "/users/" + e.bob.String() + "/gone", "", 200, `{"gone":true}`},
+		// His address is invited anew, and the session of before does not become that of the new person.
+		{"POST", "/invited", session, 403, `"gone"`},
+		{"POST", "/invited", `{"email":"bob@example.org"}`, 204, ""},
+		{"DELETE", bob, "", 409, "has_begun"},
+		{"POST", his + "/erase", "", 409, "keys_left"},
+		{"DELETE", "/keys/" + key.String(), "", 204, ""},
+		{"POST", his + "/erase", "", 204, ""},
+		{"DELETE", his, "", 204, ""},
+		{"GET", "/users/" + e.bob.String() + "/gone", "", 200, `{"gone":true}`},
+	} {
+		if status, body := call(c.method, c.path, c.body, token); status != c.status || !strings.Contains(body, c.has) {
+			t.Errorf("%s %s: %d %s, want %d with %s", c.method, c.path, status, body, c.status, c.has)
 		}
 	}
 	if status, _ := call("GET", bob, "", token); status != 404 {
