@@ -153,7 +153,7 @@ func (v *visit) shows() string {
 	v.mu.Lock()
 	n := len(v.pictures) - before
 	v.mu.Unlock()
-	return fmt.Sprintf("%.1f pictures in a second, at most %.2f s without one", float64(n)/long, v.gap(from).Seconds())
+	return fmt.Sprintf("%.1f pictures in a second", float64(n)/long)
 }
 
 // room says how much memory of the machine is still to be had while the phone runs.
