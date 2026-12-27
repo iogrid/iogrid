@@ -45,7 +45,7 @@ spec:
         # cache-identical. Treated as an opaque ISO-8601 string by the
         # deploy-bot sed in the workflow — do not hand-edit unless you intend
         # to roll the pods.
-        kubectl.kubernetes.io/restartedAt: "2026-12-27T02:15:24Z"
+        kubectl.kubernetes.io/restartedAt: "2026-12-27T03:11:07Z"
     spec:
       priorityClassName: iogrid-serving
       serviceAccountName: web
@@ -69,7 +69,7 @@ spec:
           #   (c) imagePullPolicy: Always belt-and-braces guarantees the
           #       node pulls the digest even when the tag string is unchanged
           # Refs #332.
-          image: harbor.openova.io/iogrid/web@sha256:2354a55a7b862aa2bd2a12c344b43947ffd9a7f55b38695d122b052e9edaf0ff
+          image: harbor.openova.io/iogrid/web@sha256:c97ec1fad5aaf629754ad06cc2590046a1c2b5d35534d87918a0c93bcc89bf7e
           imagePullPolicy: Always
           ports:
             - name: http
