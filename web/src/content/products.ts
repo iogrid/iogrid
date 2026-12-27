@@ -165,7 +165,7 @@ export const SOON = {
   },
   gpu: {
     name: "AI models",
-    what: "Answers, pictures and speech, from somebody else’s graphics card.",
+    what: "Answers, pictures and speech, made on somebody else’s computer.",
     closed: "AI models are not open yet.",
     opens: "AI models open",
     more: [
