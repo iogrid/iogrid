@@ -25,6 +25,7 @@ the Flux unsuspend gates clear — see `infra/k8s/flux/README.md`).
 | `middlewares.yaml` | CORS + the `redirect-app-to-apex` and `redirect-www-to-apex` redirects + the three `releases-*` redirects referenced by `ingressroutes.yaml`. |
 | `certificates.yaml` | cert-manager `Certificate` objects for the iogrid hostnames. |
 | `ingressroutetcp-proxy-passthrough.yaml` | `proxy.iogrid.org:443` → `proxy-gateway:443` (TLS passthrough, NOT termination). proxy-gateway speaks SOCKS5-over-TLS; Traefik must NOT terminate TLS at the edge or the SOCKS5 framing gets parsed as HTTP and the customer connection hangs. The Cilium Gateway form of the same intent already lives in `infra/k8s/gateways/tlsroute-proxy.yaml`; this IngressRouteTCP is the live Traefik materialisation until the mothership cuts over. #350 |
+| `ingressroutetcp-own-home-vpn.yaml` | `home.iogrid.org:443` → `program-gateway:8443`, TLS passed through, with its certificate. Not in `kustomization.yaml` before the name has its DNS record ([the order](../../../docs/contracts/vpn-v1.md#7-what-an-installation-sets)) |
 
 > **Domain model (canonical):** `iogrid.org` is the apex; `app.iogrid.org` has
 > been **dropped** and 301-redirects to the apex; `admin.iogrid.org` is a

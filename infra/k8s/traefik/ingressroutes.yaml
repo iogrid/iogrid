@@ -178,6 +178,16 @@ spec:
         flushInterval: 100ms
       scheme: http
       serversTransport: plain-calls
+  # The direct way of the VPN (ADR 0017): a device joins with a code, and each end keeps one WebSocket open. No
+  # web page calls them, so no CORS. Both are 404 while VPN_DIRECT is off.
+  - kind: Rule
+    match: Host(`api.iogrid.org`) && (Path(`/v1/vpn/way`) || Path(`/v1/vpn/devices`))
+    middlewares:
+    - name: from-outside
+    priority: 110
+    services:
+    - name: vpn-svc
+      port: 8080
   tls:
     secretName: iogrid-tls
 

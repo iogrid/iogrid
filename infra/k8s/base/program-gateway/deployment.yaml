@@ -63,6 +63,10 @@ spec:
             - name: http
               containerPort: 8080
               protocol: TCP
+            # The owner's own devices, with their own TLS. Closed while PROGRAM_GATEWAY_VPN is off.
+            - name: own-devices
+              containerPort: 8443
+              protocol: TCP
           env:
             - name: LOG_LEVEL
               value: info
@@ -120,6 +124,18 @@ spec:
                 configMapKeyRef: {name: build-gateway-config, key: PROGRAM_GATEWAY_AI_ONLY_ON, optional: true}
             - name: BILLING_SVC_URL
               value: http://billing-svc.iogrid.svc.cluster.local:8080
+            # The VPN through a person's own computer (docs/contracts/vpn-v1.md, section 7).
+            # It needs the line.
+            - name: PROGRAM_GATEWAY_VPN
+              value: "off"
+            - name: VPN_ADDRESS
+              value: home.iogrid.org
+            - name: VPN_CERT_FILE
+              value: /etc/iogrid/home-tls/tls.crt
+            - name: VPN_KEY_FILE
+              value: /etc/iogrid/home-tls/tls.key
+            - name: VPN_OUR_DOMAINS
+              value: iogrid.org
           resources:
             requests:
               cpu: 50m
@@ -155,7 +171,13 @@ spec:
             - name: workload
               mountPath: /var/run/secrets/iogrid-workload
               readOnly: true
+            - name: home-tls
+              mountPath: /etc/iogrid/home-tls
+              readOnly: true
       volumes:
+        # The certificate of home.iogrid.org. Not there while the VPN is off.
+        - name: home-tls
+          secret: {secretName: iogrid-home-tls, optional: true}
         # Signed by the cluster: shows billing-svc who calls (docs/adr/0004-paying-for-builds.md, section 8).
         - name: workload
           projected:

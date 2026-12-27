@@ -12,7 +12,9 @@ spec:
     kind: Deployment
     name: vpn-svc
   minReplicas: 1
-  maxReplicas: 5
+  # Never more: the lines of the direct way (docs/contracts/vpn-way-v1.md) lie in the memory of one pod, and
+  # the two ends of an introduction have to meet in it.
+  maxReplicas: 1
   metrics:
     - type: Resource
       resource:

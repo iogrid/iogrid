@@ -91,6 +91,8 @@ for such words in the answers.
 | `POST /sessions/{id}/bind-provider` | daemon `routing/src/peer_binder.rs` | the provider the session is assigned to |
 | `/providers/{id}/register`, `candidates`, `health`, `offline`, `assigned-sessions`, `bound-sessions` | daemon `routing/src/{health,ice,peer_binder}.rs` | that provider |
 | `GET /customers/{id}/sessions`, `POST …/terminate-all` | CLI | that customer |
+| WebSocket `GET /way` | daemon `home-vpn/src/server.rs`, the program on a person's own device `vpn/way` | provider credential, or the credential of the device. Then the line brings the two ends of one account together, never of two ([the contract](../contracts/vpn-way-v1.md)). 404 while `VPN_DIRECT` is off |
+| `POST /devices` | `vpn/way` | a code from the owner's page: 10 minutes, one device. The answer is its credential, once. The same 404 |
 | **identity-svc** | | `internal/server/handlers/handlers.go` |
 | `/v1/auth/magic-link/request`, `/complete` | user, from the e-mailed link | open; so many mails an hour for an address, apart from those of the website and of the admin console; single-use token. While ioGrid is closed only an [invited](../RUNBOOKS.md#closed-website) address gets a mail and a session; the answer is the same for all, and so many questions an hour from one caller |
 | `/v1/auth/refresh`, `/sign-out` | holder of a refresh token | refresh token in the body; while ioGrid is closed only of an invited address |
@@ -248,6 +250,7 @@ else. Handlers are in
 | | not published: `/internal/v1/builds/*`; `/internal/v1/demos/*` of both services | dispatch token; token of the demos |
 | | not published: `/internal/v1/workspaces/*`, `/internal/v1/owners/*` | service token |
 | `proxy.iogrid.org:443` | SOCKS5 or HTTP CONNECT inside TLS | API key (`proxy-gateway/internal/proxy/proxy.go`) |
+| `home.iogrid.org:443` | HTTP CONNECT inside TLS, which ends in program-gateway | the pass of one device. It gets into the internet through its owner's own computer only, and the owner has said yes there ([the contract](../contracts/vpn-v1.md)). Closed while `PROGRAM_GATEWAY_VPN` is off. **No access log at the edge or in the pod may keep where a device goes** |
 | `iogrid.org`, `www`, `app` | web pages; `/api/*` | `/api/*`: the user's session cookie (`web/src/lib/bff-proxy.ts`) |
 | `admin.iogrid.org` | everything but the sign-in page | session of an address in `IOGRID_ADMIN_EMAILS` (`admin/src/middleware.ts`) |
 | `releases.iogrid.org` | installer downloads | open: redirects to the GitHub releases, no server behind it |

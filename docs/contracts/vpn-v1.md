@@ -139,6 +139,16 @@ A device has 10 GB a day, both directions together, until midnight UTC. **Ending
 
 And at the edge that name on port 443, passed on without opening TLS, to port 8443. A NodePort is never needed.
 
+**The order to switch it on.** Until the last step nobody sees a difference.
+
+1. The DNS record of the name, to the edge.
+2. `infra/k8s/traefik/ingressroutetcp-own-home-vpn.yaml`: the route and the certificate. Wait until the Secret `iogrid-home-tls` is there.
+3. program-gateway with one pod, `PROGRAM_GATEWAY_LINE=on` and `PROGRAM_GATEWAY_VPN=on`. It makes its table by itself. Its log names a setting that is missing, and it does not start then.
+4. A version of iogridd that has this way, on the computers at home. Without the owner's yes there it opens nothing.
+5. `PROGRAM_GATEWAY_URL` at gateway-bff. Now the page offers it.
+
+Back: take step 5 away, then `PROGRAM_GATEWAY_VPN=off`. The devices keep their settings and have no internet until these are taken away: the page has to say so before.
+
 ## 8. What only a real device can show
 
 - Whether an iPhone takes the file as the answer to a form.

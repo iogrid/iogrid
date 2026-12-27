@@ -50,6 +50,9 @@ vpn-svc POST /v1/vpn/sessions/{id}/bind-provider fault {"provider_wg_public_key"
 vpn-svc POST /v1/vpn/sessions/{id}/bind-customer-wg-key fault {"customer_wg_public_key":"k"}
 vpn-svc GET /v1/vpn/customers/{id}/sessions fault
 vpn-svc POST /v1/vpn/customers/{id}/sessions/terminate-all fault {}
+# The two of the direct way are 404 while VPN_DIRECT is off.
+vpn-svc GET /v1/vpn/way fault
+vpn-svc POST /v1/vpn/devices fault {"code":"c","name":"n","public_key":"{key}"}
 vpn-svc POST /v1/vpn/providers/{id}/register fault {"region":"r"}
 vpn-svc POST /v1/vpn/providers/{id}/candidates fault {}
 vpn-svc GET /v1/vpn/providers/{id}/candidates fault

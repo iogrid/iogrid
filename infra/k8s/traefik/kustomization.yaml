@@ -10,6 +10,9 @@ namespace: iogrid
 # changes what `apply -k overlays/prod` produces, and the manifests must not
 # be applied to prod until off-prod-validated. The build currently ships the
 # inert Gateway-API HTTPRoute path (cilium Gateway PROGRAMMED=Unknown).
+#
+# Not in the list: ingressroutetcp-own-home-vpn.yaml. Its certificate can only come once the name has its DNS
+# record, and one that is asked for too early is tried again more and more seldom. Add it with the record.
 resources:
   - ingressroutes.yaml
   - middlewares.yaml

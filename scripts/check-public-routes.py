@@ -55,6 +55,18 @@ COORDINATOR = {f"{s}-svc" for s in ("antiabuse", "billing", "identity", "provide
 # They cannot carry the headers.
 OTHER_ROUTES = {"Ingress", "GRPCRoute", "TLSRoute", "TCPRoute", "UDPRoute", "IngressRouteTCP", "IngressRouteUDP"}
 
+# Save this one, name and port (docs/adr/0020). TLS ends in the pod, and behind the port is only the door for
+# a person's own devices, which takes nothing from such a header.
+PASSED_ON = {("home.iogrid.org", "program-gateway", 8443)}
+
+
+def passed_on(spec):
+    """Whether an IngressRouteTCP leads to nothing but what is in PASSED_ON."""
+    ways = [(re.fullmatch(r"HostSNI\(`([^`]+)`\)", str(r.get("match"))), s) for r in spec.get("routes") or [{}] for s in r.get("services") or [{}]]
+    return (spec.get("tls") or {}).get("passthrough") is True and all(
+        name and set(s) == {"name", "port"} and (name[1], s["name"], s["port"]) in PASSED_ON for name, s in ways)
+
+
 # What stands for a part of a path in PUBLISHED: the regular expression, and an example.
 PARTS = {
     "{id}": ("[^/]+", "11111111-1111-4111-8111-111111111111"),
@@ -99,6 +111,7 @@ PUBLISHED = {
         "/v1/vpn/customers/{id}/sessions/terminate-all",
         *(f"/v1/vpn/providers/{{id}}/{m}" for m in (
             "register", "candidates", "health", "offline", "assigned-sessions", "bound-sessions")),
+        "/v1/vpn/way", "/v1/vpn/devices", # the direct way to one's own computer (ADR 0017)
     ],
     (API, "identity-svc"): [
         "/v1/auth/magic-link/request", "/v1/auth/magic-link/complete", "/v1/auth/refresh", "/v1/auth/sign-out",
@@ -566,7 +579,8 @@ def main(files):
                             found = [f"has a rule that may let anything through: this check cannot read {e}"]
                         for what in found:
                             wrong(what)
-            if kind in OTHER_ROUTES and any(is_name(s, c) for s in strings(spec) for c in COORDINATOR):
+            if kind in OTHER_ROUTES and any(is_name(s, c) for s in strings(spec) for c in COORDINATOR) and not (
+                    kind == "IngressRouteTCP" and passed_on(spec)):
                 wrong("leads to a service past the headers of from-outside")
             if kind == "Middleware":
                 sets = (spec.get("headers") or {}).get("customRequestHeaders") or {}

@@ -24,7 +24,7 @@ The device makes its WireGuard key itself; the private half never leaves it. We 
 
 **Whose computer, and where.** A device is only ever brought to a computer of its own account, and to none in AE, BY, CN, IQ, IR, KP, MM, OM, RU or TM, or in a country that we do not know. `coordinator/shared/ownhome` decides that for this way and for that of [`vpn-v1`](./vpn-v1.md). It is asked when a home comes and once a minute after that, as is the list of devices. When a computer has moved to another account or into such a country, everything that goes through it ends. When nobody can answer, all stays as it is.
 
-**Switched on** with `VPN_DIRECT=on` at vpn-svc; it is off. `VPN_DIRECT_STUN` names other STUN servers, `VPN_NOT_OFFERED_IN` other countries. The lines lie in the memory of the service, so it runs as exactly one pod.
+**Switched on** with `VPN_DIRECT=on` at vpn-svc; it is off. `VPN_DIRECT_STUN` names other STUN servers, `VPN_NOT_OFFERED_IN` other countries. The lines lie in the memory of the service, so it runs as exactly one pod (`infra/k8s/base/vpn-svc/hpa.yaml`). The edge passes the first two routes on already; while the switch is off they answer 404, and a computer asks again after five minutes. Still missing before anybody can use it: a page that shows the code, and a program for the device that people can install.
 
 ## 2. The line to our server
 
