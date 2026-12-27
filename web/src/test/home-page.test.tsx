@@ -10,6 +10,7 @@ import { Home } from "@/components/home/home";
 import { Frame } from "@/components/layout/frame";
 import * as api from "@/lib/api";
 import { ApiError, type ApiClient } from "@/lib/api";
+import { clock } from "@/lib/phones";
 import { withHome } from "./home-answer";
 
 const OWN = "22222222-2222-4222-8222-222222222222";
@@ -257,6 +258,45 @@ describe("home", () => {
     expect(go).toHaveBeenCalledWith("/in?to=%2Fhome%3Fworkspace%3Dw&error=SignedOut");
     expect(document.body).not.toHaveTextContent(/178|\b0 GRID/);
     vi.unstubAllGlobals();
+  });
+});
+
+describe("the last lines", () => {
+  it("say when it was as the page Balance does: a sentence, then a day of its own", async () => {
+    vi.setSystemTime(new Date(2026, 11, 28, 12));
+    const at = (day: number) => new Date(2026, 11, day, 9, 5).toISOString();
+    answers[BALANCE] = books(100, {
+      lines: [
+        { id: 4, at: at(28), kind: "send", amount: grid(-1), ends_in: "9zVU" },
+        { id: 3, at: at(27), kind: "earned", amount: grid(5), phones: 1 },
+        { id: 2, at: at(26), kind: "grant", amount: grid(50) },
+        { id: 1, at: at(25), kind: "storage", amount: grid(-0.1) },
+      ],
+    });
+    await open();
+    const last = within(screen.getByRole("heading", { name: "In and out" }).closest("section")!);
+    const lines = last.getAllByRole("listitem").map((li) => text(li.querySelector(".w span")!));
+    expect(lines).toEqual([
+      `The wallet that ends in 9zVU. Today, ${clock(at(28))}`,
+      "Worked for one phone. Yesterday",
+      `From ioGrid. 26 December, ${clock(at(26))}`,
+      "Kept for a day. 25 December",
+    ]);
+  });
+});
+
+describe("an account that is stopped", () => {
+  it("is offered nothing to buy and nothing to send, and reads whom to write to", async () => {
+    answers[BALANCE] = books(100, { frozen: true });
+    await open();
+    expect(plate()).toHaveTextContent("Your GRID cannot be used right now. Write to us, and we tell you why.");
+    expect(within(plate()).getByRole("link", { name: "Write to us" })).toHaveAttribute("href", "/help");
+    for (const name of ["Buy", "Send"]) expect(within(plate()).queryByRole("link", { name })).toBeNull();
+    cleanup();
+    answers[BALANCE] = books(100);
+    await open();
+    for (const name of ["Buy", "Send"]) expect(within(plate()).getByRole("link", { name })).toBeVisible();
+    expect(plate()).not.toHaveTextContent("cannot be used");
   });
 });
 

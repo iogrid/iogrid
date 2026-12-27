@@ -6,7 +6,7 @@ import type { Route } from "next";
 
 import { WorkspaceNotice } from "@/components/dashboard/workspace-notice";
 import { useInSight, useMe } from "@/components/layout/frame";
-import { title } from "@/components/balance/lines";
+import { title, whenLine } from "@/components/balance/lines";
 import {
   atMost, Button, ButtonLink, Flow, Foot, Ledger, Name, News, Phone, PhoneCard, PLACES, Plate, Rate, Section, Shelf, Stage, TopLine, useSay,
   type LedgerLine, type StageSide,
@@ -16,13 +16,14 @@ import { Headline, PauseButton, Picture } from "@/components/macs/parts";
 import type { HomeMac } from "@/lib/home/answer";
 import { allMacs, count, earns, inTrouble, macSays, macsSay, shareOf } from "@/lib/home/macs";
 import { usePauses, type Pauses } from "@/lib/home/use-pauses";
+import { useShape } from "@/lib/home/shape";
 import { inOrder, isOpen, phoneSays } from "@/lib/home/words";
 import { useApart } from "@/lib/home/apart";
 import { goes as earnedGoes, useAsks } from "@/lib/home/keep";
-import { aboutOf, clock, goToPhone, minutePrice, namesOn, needsTokens, pausePhone, pausesHere, when, why, type Phone as MyPhone } from "@/lib/phones";
+import { aboutOf, clock, goToPhone, minutePrice, namesOn, needsTokens, pausePhone, pausesHere, why, type Phone as MyPhone } from "@/lib/phones";
 import { useLate } from "@/lib/use-late";
 import { useWorkspace, useWorkspaceLink } from "@/lib/use-workspace";
-import { sumOf, total, useWallet, type Wallet } from "@/lib/wallet";
+import { isStopped, sumOf, total, useWallet, type Wallet } from "@/lib/wallet";
 
 /** Where a new Mac and a new phone begin. */
 const NEW_MAC = `${PLACES.macs}/new`;
@@ -57,6 +58,7 @@ function Mine({ workspace }: { workspace: string }) {
   const on = working.length + open.length;
   const left = comes({ ...read, macs: pauses.macs }, none, on > 1 ? null : pauses);
   const right = goes({ read, phones, workspace, none, link });
+  const { stage, last } = useShape(read.macs && phones.list ? (left.folded ? "in" : right.folded ? "out" : null) : undefined);
   const pauseAll = () => {
     if (open.length) phones.pause(open);
     if (working.length) pauses.press(working, true);
@@ -65,7 +67,7 @@ function Mine({ workspace }: { workspace: string }) {
     <main id="page" tabIndex={-1} className="io has-bar outline-none">
       <h1 className="sr-only">Home</h1>
       <TopLine me={me} left={ink(left)} right={ink(right)} />
-      <Stage in={left} out={right} busy={read.loading}>
+      <Stage ref={stage} in={left} out={right} busy={read.loading} last={last}>
         <Have
           ref={plate}
           read={read}
@@ -109,6 +111,7 @@ const Have = React.forwardRef<HTMLElement, { read: Wallet; whose?: React.ReactNo
   const given = lines.some((l) => l.kind === "grant");
   const test = lines.some((l) => l.test) || (read.earnings !== null && read.earnings.network !== "mainnet-beta");
   const has = read.balance ? total(read.balance) : null;
+  const stopped = !!read.balance && isStopped(read.balance);
   return (
     <Plate
       ref={ref}
@@ -123,17 +126,24 @@ const Have = React.forwardRef<HTMLElement, { read: Wallet; whose?: React.ReactNo
       coming={sum.coming}
       comingTo={read.earnings?.goes_to === "wallet" ? "to your wallet" : undefined}
       actions={
-        <>
-          <ButtonLink look="line" small href={link("/balance/buy")}>
-            Buy
-          </ButtonLink>
-          <ButtonLink look="line" small href={link("/balance/send")}>
-            Send
-          </ButtonLink>
-        </>
+        stopped ? undefined : (
+          <>
+            <ButtonLink look="line" small href={link("/balance/buy")}>
+              Buy
+            </ButtonLink>
+            <ButtonLink look="line" small href={link("/balance/send")}>
+              Send
+            </ButtonLink>
+          </>
+        )
       }
       below={asks ? <Keep macs={read.macs?.length ?? 0} leave={leave} again={read.again} /> : below}
     >
+      {stopped ? (
+        <p className="eq" role="status">
+          Your GRID cannot be used right now. <Link href={PLACES.help as Route}>Write to us</Link>, and we tell you why.
+        </p>
+      ) : null}
       {read.loading ? (
         late ? <p className="eq">We cannot reach ioGrid. We try again by ourselves.</p> : null
       ) : has === null ? (
@@ -540,7 +550,7 @@ function Last({ read, href }: { read: Wallet; href: string }) {
   if (lines.length === 0) return null;
   const shown: LedgerLine[] = lines.slice(0, 5).map((l) => {
     const [name, more] = title(l);
-    return { id: String(l.id), amount: BigInt(l.amount), then: null, title: name, more, when: when(l.at) };
+    return { id: String(l.id), amount: BigInt(l.amount), then: null, title: name, more, when: whenLine(l) };
   });
   return (
     <Section

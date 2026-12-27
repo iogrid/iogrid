@@ -23,27 +23,32 @@ export interface StageProps {
   /** The `Plate`. */
   children: React.ReactNode;
   busy?: boolean;
+  /** How much room the sides had the last time (`useShape`): they take it while it is looked up what is on them. */
+  last?: { folded: "in" | "out" | null; heights: [number, number] } | null;
 }
 
 /** In, balance, out: always in this order. On a computer from left to right, on a mobile from top to bottom. */
-export function Stage({ in: comes, out: goes, children, busy }: StageProps) {
-  const seam = comes.folded ? "30%" : goes.folded ? "70%" : "50%";
-  const side = (at: "in" | "out", { tone: of, on, folded, fresh, children: inside }: StageSide) => (
+export const Stage = React.forwardRef<HTMLDivElement, StageProps>(function Stage({ in: comes, out: goes, children, busy, last }, ref) {
+  const was = busy ? last : null;
+  const folded = was ? was.folded : comes.folded ? "in" : goes.folded ? "out" : null;
+  const seam = folded === "in" ? "30%" : folded === "out" ? "70%" : "50%";
+  const side = (at: "in" | "out", { tone: of, on, fresh, children: inside }: StageSide) => (
     <section
-      className={cn(tone(of, on), at, folded && "fold", fresh && "fresh")}
+      className={cn(tone(of, on), at, folded === at && "fold", fresh && "fresh")}
+      style={was ? { minHeight: was.heights[at === "in" ? 0 : 1] } : undefined}
       aria-label={at === "in" ? "What comes in" : "What goes out"}
     >
       {inside}
     </section>
   );
   return (
-    <div className={cn("stage home", busy && "ld")} aria-busy={busy || undefined} style={{ "--seam": seam } as React.CSSProperties}>
+    <div ref={ref} className={cn("stage home", busy && "ld")} aria-busy={busy || undefined} style={{ "--seam": seam } as React.CSSProperties}>
       {side("in", comes)}
       {children}
       {side("out", goes)}
     </div>
   );
-}
+});
 
 /** A name in the headline of a side: on a computer it has lines of its own, two at most. */
 export const Name = ({ children }: { children: React.ReactNode }) => <span className="nm">{children}</span>;
