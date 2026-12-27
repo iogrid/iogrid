@@ -250,6 +250,12 @@ func TestKeys_NoPhoneAtTheOlderDoors(t *testing.T) {
 			t.Errorf("%s %s: %d %s", c.method, c.path, is.status, is.body)
 		}
 	}
+	// A link belongs to a result, and a phone has none. Whatever a key says there, the phone goes on (looked at below).
+	for _, method := range []string{"POST", "GET", "DELETE"} {
+		if is := first.call(method, "/v1/builds/"+m.order+"/install-links", ""); is.status == 201 || strings.Contains(is.body, m.demo.ID) {
+			t.Errorf("%s of install links: %d %s", method, is.status, is.body)
+		}
+	}
 	first.call("GET", "/v1/builds/"+built, "").must(t, "a build", 200, "")
 	if err := e.demos().Round(bg); err != nil {
 		t.Fatal(err)

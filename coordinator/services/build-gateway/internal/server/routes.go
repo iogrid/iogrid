@@ -155,6 +155,11 @@ func (h *handlers) mount(r chi.Router) {
 			r.With(idle).Get("/{id}/logs", h.streamLogs)
 			r.With(idle).Get("/{id}/artifacts/{name}", h.getArtifact(h.deps.Service.OpenResult))
 			r.With(idle).Get("/{id}/artifacts-on-failure/{name}", h.getArtifact(h.deps.Service.OpenOnFailure))
+		})
+		// Without noPhones: a phone has no results, so there is no link to it, and nothing here reaches its machine.
+		// These routes read the whole body before they ask the database.
+		r.Group(func(r chi.Router) {
+			r.Use(onlyIDs)
 			h.linkRoutes(r.With(h.needInstalls, limit), makerWaits, func(r *http.Request) string {
 				id, _ := auth.IdentityFrom(r.Context())
 				return id.WorkspaceID
