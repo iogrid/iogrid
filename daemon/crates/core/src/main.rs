@@ -249,6 +249,9 @@ enum Cmd {
         /// With its half for the Neural Engine.
         #[arg(long)]
         neural: bool,
+        /// The longest sound that it takes, in seconds.
+        #[arg(long)]
+        longest_sound: u64,
         /// The run, which has a folder of its own.
         #[arg(long)]
         run: String,
@@ -330,11 +333,21 @@ fn main() -> Result<()> {
         folder,
         model,
         neural,
+        longest_sound,
         run,
     }) = &cli.command
     {
-        let host = iogrid_workload_ai::keeper::host(folder, model, *neural, run);
-        let code = runtime()?.block_on(host).map_err(anyhow::Error::msg)?;
+        let how = iogrid_workload_ai::list::How {
+            neural: *neural,
+            longest_sound: std::time::Duration::from_secs(*longest_sound),
+        };
+        let host = iogrid_workload_ai::keeper::host(folder, model, how, run);
+        // It is not dropped: that would wait for the end of what it still reads, the files or its input.
+        let runtime = runtime()?;
+        let code = runtime.block_on(host).unwrap_or_else(|why| {
+            eprintln!("{why}");
+            1
+        });
         std::process::exit(code);
     }
     #[cfg(unix)]

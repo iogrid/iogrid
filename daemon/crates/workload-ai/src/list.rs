@@ -72,12 +72,35 @@ impl Kind {
         }
     }
 
-    /// A call that takes longer is cut. The door waits 2 and 5 minutes, the wait for the turn included.
+    /// A call that this Mac works on for longer is cut. The door waits 2 and 5 minutes, and this is a little less:
+    /// or it would always be the door that gives up first, and nobody here would count that a program is silent.
     pub fn longest(self) -> Duration {
         Duration::from_secs(match self {
-            Self::Transcription | Self::Speech => 120,
-            Self::Chat => 300,
+            Self::Transcription | Self::Speech => 110,
+            Self::Chat => 290,
         })
+    }
+}
+
+/// The longest sound that any Mac writes down in one call. A slower Mac takes a shorter one, by its own
+/// measurement: [`Measured::longest_sound`](crate::measure::Measured::longest_sound).
+pub const LONGEST_SOUND: Duration = Duration::from_secs(15 * 60);
+
+/// How a Mac runs a model, by its own measurement.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct How {
+    /// With the first half for the Neural Engine.
+    pub neural: bool,
+    /// The longest sound that it takes, in whole seconds.
+    pub longest_sound: Duration,
+}
+
+impl Default for How {
+    fn default() -> Self {
+        Self {
+            neural: false,
+            longest_sound: LONGEST_SOUND,
+        }
     }
 }
 
@@ -93,8 +116,8 @@ pub struct Model {
     /// A first half for the Neural Engine, an archive that unpacks into one folder. It is used where this Mac
     /// has measured that it is faster with it.
     pub neural: Option<File>,
-    /// The program and its arguments. `{pack}`, `{model}` and `{scratch}` are folders of iogridd; an order
-    /// brings nothing into this line.
+    /// The program and its arguments. `{pack}`, `{model}` and `{scratch}` are folders of iogridd, and `{longest}`
+    /// is the longest sound; an order brings nothing into this line.
     pub command: &'static [&'static str],
     /// What it says on its standard error is ours: never a word of a customer.
     pub speaks: bool,
@@ -127,15 +150,17 @@ impl Model {
 
     /// The command, with the folders of this Mac in it. The half for the Neural Engine always listens to 30
     /// seconds, and whisper.cpp would write past the end of its memory if it were told less: no `-fit` with it.
-    pub fn command(&self, pack: &Path, model: &Path, scratch: &Path, neural: bool) -> Vec<String> {
+    pub fn command(&self, pack: &Path, model: &Path, scratch: &Path, how: How) -> Vec<String> {
         let folder = |p: &Path| p.to_string_lossy().into_owned();
+        let longest = format!("{}s", how.longest_sound.as_secs());
         let (pack, model, scratch) = (folder(pack), folder(model), folder(scratch));
         let fill = |a: &&str| {
             a.replace("{pack}", &pack)
                 .replace("{model}", &model)
                 .replace("{scratch}", &scratch)
+                .replace("{longest}", &longest)
         };
-        let fits = |a: &&&str| !(neural && **a == "-fit");
+        let fits = |a: &&&str| !(how.neural && **a == "-fit");
         self.command.iter().filter(fits).map(fill).collect()
     }
 }
@@ -176,7 +201,7 @@ pub static MODELS: &[Model] = &[
             "{pack}/bin/ai-sound",
             "transcribe",
             "-longest",
-            "15m",
+            "{longest}",
             "-listen",
             "unix:{scratch}/ai.sock",
             "-at-once",
@@ -304,7 +329,7 @@ pub static MODELS: &[Model] = &[
             "{pack}/bin/ai-sound",
             "transcribe",
             "-longest",
-            "15m",
+            "{longest}",
             "-listen",
             "unix:{scratch}/ai.sock",
             "-at-once",
@@ -341,7 +366,7 @@ pub static MODELS: &[Model] = &[
             "{pack}/bin/ai-sound",
             "transcribe",
             "-longest",
-            "15m",
+            "{longest}",
             "-listen",
             "unix:{scratch}/ai.sock",
             "-at-once",
@@ -380,7 +405,7 @@ pub static MODELS: &[Model] = &[
             "{pack}/bin/ai-sound",
             "transcribe",
             "-longest",
-            "15m",
+            "{longest}",
             "-listen",
             "unix:{scratch}/ai.sock",
             "-at-once",
@@ -509,9 +534,20 @@ mod tests {
                 assert!(names.insert(f.name), "{} is there twice", f.name);
             }
             let (pack, model, scratch) = ("/p".as_ref(), "/m".as_ref(), "/s".as_ref());
-            let command = m.command(pack, model, scratch, false);
-            let neural = m.command(pack, model, scratch, true);
+            let how = How {
+                neural: true,
+                longest_sound: Duration::from_secs(150),
+            };
+            let command = m.command(pack, model, scratch, How::default());
+            let neural = m.command(pack, model, scratch, how);
             assert!(!neural.contains(&"-fit".to_string()));
+            let longest = |c: &[String]| {
+                let at = c.iter().position(|a| a == "-longest")?;
+                Some(c[at + 1].clone())
+            };
+            let hears = m.kind == Kind::Transcription;
+            assert_eq!(longest(&command), hears.then(|| "900s".into()));
+            assert_eq!(longest(&neural), hears.then(|| "150s".into()));
             assert!(command[0].starts_with("/p/"), "{command:?}");
             // `{socket}` is for ai-sound.
             let gaps = command

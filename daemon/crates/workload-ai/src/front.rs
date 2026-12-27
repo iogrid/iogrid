@@ -3,26 +3,28 @@
 //! in the order in which they came. Nothing of a call is in a log or on the disk here.
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
 use bytes::Bytes;
 use http_body_util::{BodyExt, Full, Limited, StreamBody};
-use hyper::body::{Frame, Incoming};
-use hyper::header::{HeaderValue, CONTENT_TYPE, HOST, RETRY_AFTER};
+use hyper::body::{Body as _, Frame, Incoming};
+use hyper::header::{HeaderMap, HeaderValue, CONTENT_TYPE, HOST, RETRY_AFTER};
 use hyper::service::service_fn;
 use hyper::{Method, Request, Response, StatusCode};
 use hyper_util::rt::TokioIo;
 use iogrid_workload_program::{Body, BodyError};
+use parking_lot::Mutex;
 use tokio::io::DuplexStream;
 use tokio::net::UnixStream;
-use tokio::sync::{mpsc, watch, Semaphore};
+use tokio::sync::{mpsc, watch, OwnedSemaphorePermit, Semaphore};
 use tokio::task::JoinSet;
 use tokio_stream::wrappers::UnboundedReceiverStream;
 use tokio_stream::StreamExt;
 
-use crate::list::{Kind, READY};
+use crate::list::{How, Kind, Model, LONGEST_SOUND, READY};
+use crate::place::Risk;
 
 /// A call has to be here within this time.
 const ARRIVES: Duration = Duration::from_secs(60);
@@ -30,8 +32,18 @@ const ARRIVES: Duration = Duration::from_secs(60);
 const HEALTH: Duration = Duration::from_secs(4);
 /// After so many calls in a row without the beginning of an answer, the program is taken for broken and ends.
 const CUT_IN_A_ROW: u32 = 3;
-/// An answer that nobody fetches has this much room in memory.
-const MOST_ANSWER: usize = 64 << 20;
+/// What customers have sent and is not answered yet has this much room in the memory of iogridd, in KiB, for all
+/// programs together: three of the largest sounds. The next one waits before it is read.
+const ROOM_KIB: usize = 96 << 10;
+/// All answers that nobody has fetched yet have this much together, in bytes. Whoever goes over it breaks off.
+const MOST_UNREAD: usize = 64 << 20;
+/// An error of a program is shorter.
+const MOST_WORDS: usize = 64 << 10;
+/// With these words `ai-sound` refuses a sound that is longer than this Mac takes (images/ai-sound/transcribe.go).
+const TOO_LONG: &str = "A sound may be ";
+/// How long a sound may be here, in seconds. Each answer says it when that is less than anywhere: the door then
+/// sends a longer one to a faster computer, or says at once that there is none.
+const TAKES: &str = "iogrid-longest-sound-s";
 /// How long this Mac has worked on a call, without its way here and without the calls before it.
 const COMPUTE: &str = "iogrid-compute-ms";
 /// The same for a voice, until its first sound: the headers leave with it, and the rest follows as it is made.
@@ -41,15 +53,77 @@ const ON: &str = "iogrid-computed-on";
 /// Between two of our own processes.
 const PIPE: usize = 256 << 10;
 
-/// One call at a time on this computer. It is fair: whoever came first is first.
-pub(crate) type Turn = Arc<Semaphore>;
+/// What all programs of this Mac have together.
+pub(crate) struct Together {
+    /// One call at a time on this computer. It is fair: whoever came first is first.
+    turn: Arc<Semaphore>,
+    /// See [`ROOM_KIB`].
+    pub(crate) room: Arc<Semaphore>,
+    /// See [`MOST_UNREAD`].
+    pub(crate) unread: Arc<AtomicUsize>,
+    most_unread: usize,
+}
+
+impl Default for Together {
+    fn default() -> Self {
+        Self::with(ROOM_KIB, MOST_UNREAD)
+    }
+}
+
+impl Together {
+    pub(crate) fn with(room_kib: usize, most_unread: usize) -> Self {
+        Self {
+            turn: Arc::new(Semaphore::new(1)),
+            room: Arc::new(Semaphore::new(room_kib)),
+            unread: Arc::default(),
+            most_unread,
+        }
+    }
+
+    /// Waits until this Mac works on nothing else. `None` does not happen: nobody closes it.
+    pub(crate) async fn turn(&self) -> Option<OwnedSemaphorePermit> {
+        Arc::clone(&self.turn).acquire_owned().await.ok()
+    }
+}
+
+/// What one answer has of [`Together::unread`]. It goes with this value.
+struct Unread {
+    all: Arc<AtomicUsize>,
+    most: usize,
+    own: AtomicUsize,
+}
+
+impl Unread {
+    /// `false`: there is no room for so much more.
+    fn more(&self, bytes: usize) -> bool {
+        self.own.fetch_add(bytes, Ordering::Relaxed);
+        self.all.fetch_add(bytes, Ordering::Relaxed) + bytes <= self.most
+    }
+
+    fn fetched(&self, bytes: usize) {
+        self.own.fetch_sub(bytes, Ordering::Relaxed);
+        self.all.fetch_sub(bytes, Ordering::Relaxed);
+    }
+}
+
+impl Drop for Unread {
+    fn drop(&mut self) {
+        self.all.fetch_sub(*self.own.get_mut(), Ordering::Relaxed);
+    }
+}
 
 pub(crate) struct Front {
     socket: PathBuf,
     kind: Kind,
     /// What the program works on.
     on: &'static str,
-    turn: Turn,
+    longest_sound: Duration,
+    together: Arc<Together>,
+    /// Says on the disk that the program works on a call: see [`crate::marks`].
+    risk: Arc<dyn Fn() -> Option<Risk> + Send + Sync>,
+    /// The same while it loads.
+    loads: Mutex<Option<Risk>>,
+    was_ready: AtomicBool,
     /// Nothing new comes in any more.
     closed: watch::Sender<bool>,
     /// Calls that the program works on.
@@ -63,18 +137,43 @@ pub(crate) struct Front {
 type Answer = Response<Body>;
 
 impl Front {
-    pub(crate) fn new(socket: PathBuf, kind: Kind, on: &'static str, turn: Turn) -> Self {
+    pub(crate) fn new(
+        socket: PathBuf,
+        model: &Model,
+        how: How,
+        together: Arc<Together>,
+        risk: Arc<dyn Fn() -> Option<Risk> + Send + Sync>,
+    ) -> Self {
         Self {
             socket,
-            kind,
-            on,
-            turn,
+            kind: model.kind,
+            on: model.works_on(how.neural),
+            longest_sound: how.longest_sound,
+            together,
+            risk,
+            loads: Mutex::default(),
+            was_ready: AtomicBool::new(false),
             closed: watch::Sender::new(false),
             working: watch::Sender::new(0),
             cut: AtomicU32::new(0),
             broken: watch::Sender::new(false),
-            longest: kind.longest(),
+            longest: model.kind.longest(),
         }
+    }
+
+    /// The program loads. The mark goes when it is ready, or over.
+    pub(crate) fn loads(&self, risk: Risk) {
+        *self.loads.lock() = Some(risk);
+    }
+
+    /// Whether it could take calls at any time.
+    pub(crate) fn was_ready(&self) -> bool {
+        self.was_ready.load(Ordering::Relaxed)
+    }
+
+    /// The program is over.
+    pub(crate) fn is_over(&self) {
+        self.loads.lock().take();
     }
 
     /// A new connection to it.
@@ -116,7 +215,20 @@ impl Front {
             return refuse(StatusCode::NOT_FOUND, "There is nothing here.");
         }
         let form = request.headers().get(CONTENT_TYPE).cloned();
-        let body = Limited::new(request.into_body(), self.kind.most()).collect();
+        let mut closed = self.closed.subscribe();
+        // As much as it says it has, or the most.
+        let most = self.kind.most();
+        let long = request.body().size_hint().upper();
+        let long = long.map_or(most, |n| usize::try_from(n).unwrap_or(most).min(most));
+        let kib = u32::try_from((long >> 10) + 1).unwrap_or(u32::MAX);
+        let room = tokio::select! {
+            biased;
+            _ = closed.wait_for(|c| *c) => return busy(),
+            () = tokio::time::sleep(ARRIVES) => return busy(),
+            room = Arc::clone(&self.together.room).acquire_many_owned(kib) => room,
+        };
+        let Ok(room) = room else { return busy() };
+        let body = Limited::new(request.into_body(), most).collect();
         // Before it has its turn: a slow line must not hold up the others.
         let body = match tokio::time::timeout(ARRIVES, body).await {
             Ok(Ok(body)) => body.to_bytes(),
@@ -126,13 +238,12 @@ impl Front {
             Ok(Err(_)) => return refuse(StatusCode::BAD_REQUEST, "The request broke off."),
             Err(_) => return refuse(StatusCode::REQUEST_TIMEOUT, "The request is too slow."),
         };
-        let mut closed = self.closed.subscribe();
         let turn = tokio::select! {
             biased;
             _ = closed.wait_for(|c| *c) => return busy(),
-            turn = Arc::clone(&self.turn).acquire_owned() => turn,
+            turn = self.together.turn() => turn,
         };
-        let Ok(turn) = turn else { return busy() };
+        let Some(turn) = turn else { return busy() };
         let mut call = Request::post(self.kind.path()).header(HOST, "localhost");
         if let Some(form) = form {
             call = call.header(CONTENT_TYPE, form);
@@ -141,6 +252,10 @@ impl Front {
             return refuse(StatusCode::BAD_REQUEST, "The request cannot be read.");
         };
         let working = Working::begin(&self.working);
+        // Beside the call and not before it: a disk takes some hundredths of a second, and each customer would wait
+        // for them. The mark goes with this value, also when it is written only later.
+        let risk = Arc::clone(&self.risk);
+        let risk = tokio::task::spawn_blocking(move || risk());
         let begun = tokio::time::Instant::now();
         let end = begun + self.longest;
         let asked = tokio::time::timeout_at(end, ask(&self.socket, call)).await;
@@ -158,19 +273,32 @@ impl Front {
         let took = begun.elapsed().as_millis();
         self.cut.store(0, Ordering::Relaxed);
         let (head, mut body) = answer.into_parts();
+        if self.kind == Kind::Transcription && head.status == StatusCode::BAD_REQUEST {
+            let words = Limited::new(body, MOST_WORDS).collect();
+            let words = tokio::time::timeout_at(end, words).await;
+            let words = words.ok().and_then(Result::ok);
+            return self.refused(words.map(|w| w.to_bytes()).unwrap_or_default());
+        }
         // The rest goes its own way: someone who reads slowly does not hold up this Mac, and the work on the
         // call of someone who has gone ends.
         let (to, from) = mpsc::unbounded_channel::<Result<Frame<Bytes>, BodyError>>();
-        let waits = Arc::new(AtomicUsize::new(0));
-        let counts = Arc::clone(&waits);
+        let unread = Arc::new(Unread {
+            all: Arc::clone(&self.together.unread),
+            most: self.together.most_unread,
+            own: AtomicUsize::new(0),
+        });
+        let counts = Arc::clone(&unread);
         tokio::spawn(async move {
-            let _until_the_end = (turn, working, way);
+            let _until_the_end = (turn, working, way, risk, room);
             let copy = async {
                 while let Some(frame) = body.frame().await {
                     let length = |f: &Frame<Bytes>| f.data_ref().map_or(0, Bytes::len);
-                    let more = frame.as_ref().map_or(0, length);
-                    let much = counts.fetch_add(more, Ordering::Relaxed) > MOST_ANSWER;
-                    if much || to.send(frame.map_err(Into::into)).is_err() {
+                    if !counts.more(frame.as_ref().map_or(0, length)) {
+                        let full = std::io::Error::from(std::io::ErrorKind::OutOfMemory);
+                        let _ = to.send(Err(full.into()));
+                        return;
+                    }
+                    if to.send(frame.map_err(Into::into)).is_err() {
                         return;
                     }
                 }
@@ -186,7 +314,7 @@ impl Front {
         });
         let rest = UnboundedReceiverStream::new(from).map(move |frame| {
             if let Ok(Some(data)) = frame.as_ref().map(Frame::data_ref) {
-                waits.fetch_sub(data.len(), Ordering::Relaxed);
+                unread.fetched(data.len());
             }
             frame
         });
@@ -200,12 +328,37 @@ impl Front {
             headers.insert(ON, HeaderValue::from_static(self.on));
             let took = HeaderValue::from_str(&took.to_string());
             match (self.kind, took) {
-                (Kind::Transcription, Ok(took)) => drop(headers.insert(COMPUTE, took)),
+                (Kind::Transcription, Ok(took)) => {
+                    headers.insert(COMPUTE, took);
+                    self.says_how_long(headers);
+                }
                 (Kind::Speech, Ok(took)) => drop(headers.insert(FIRST_SOUND, took)),
                 _ => {}
             }
         }
         answer
+    }
+
+    /// What `ai-sound` says about a call that is wrong. When the sound is only too long for this Mac, the door
+    /// reads it in a header.
+    fn refused(&self, words: Bytes) -> Answer {
+        let said = serde_json::from_slice::<serde_json::Value>(&words).unwrap_or_default();
+        let said = said["error"]["message"].as_str().unwrap_or_default();
+        let too_long = said.starts_with(TOO_LONG);
+        let mut answer = Response::new(Full::from(words).map_err(|e| match e {}).boxed());
+        *answer.status_mut() = StatusCode::BAD_REQUEST;
+        let headers = answer.headers_mut();
+        headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
+        if too_long {
+            self.says_how_long(headers);
+        }
+        answer
+    }
+
+    fn says_how_long(&self, headers: &mut HeaderMap) {
+        if self.longest_sound < LONGEST_SOUND {
+            headers.insert(TAKES, self.longest_sound.as_secs().into());
+        }
     }
 
     async fn health(&self) -> Answer {
@@ -217,8 +370,12 @@ impl Front {
             Ok(Ok((answer, _way))) => answer.status().is_success(),
             _ => false,
         };
-        if ready && !*self.closed.borrow() {
-            return Response::new(words("ok\n"));
+        if ready {
+            self.loads.lock().take();
+            self.was_ready.store(true, Ordering::Relaxed);
+            if !*self.closed.borrow() {
+                return Response::new(words("ok\n"));
+            }
         }
         refuse(StatusCode::SERVICE_UNAVAILABLE, "It is not ready yet.")
     }

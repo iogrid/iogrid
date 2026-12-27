@@ -67,6 +67,19 @@ pub async fn boot() -> String {
     words.unwrap_or_default()
 }
 
+/// Whether this Mac runs on its battery now. One without a battery never does, and no answer keeps nothing back.
+pub(crate) async fn on_battery() -> bool {
+    let words = say("/usr/bin/pmset", &["-g", "batt"]).await;
+    words.is_some_and(|w| from_battery(&w))
+}
+
+/// Whether macOS says that it is short of memory: 1 is normal, 2 a warning, and 4 the last one.
+pub(crate) async fn short_of_memory() -> bool {
+    let ask = ["-n", "kern.memorystatus_vm_pressure_level"];
+    let level = say("/usr/sbin/sysctl", &ask).await;
+    level.is_some_and(|l| l.trim().parse::<u32>().is_ok_and(|l| l > 1))
+}
+
 /// Memory for the graphics part, in MiB. An error is why our programs cannot use it, in their own words.
 pub async fn graphics_mib(files: &Files) -> Result<u64, String> {
     let pack = files.pack();
@@ -125,6 +138,12 @@ async fn say(program: &str, args: &[&str]) -> Option<String> {
     (out.status.success() && !words.is_empty()).then_some(words)
 }
 
+/// `Now drawing from 'Battery Power'`, and in the next lines how full it is.
+fn from_battery(words: &str) -> bool {
+    let first = words.lines().next().unwrap_or_default();
+    first.contains("'Battery Power'")
+}
+
 /// `"gpu-core-count" = 10`
 fn graphics_cores(words: &str) -> u32 {
     let after = words.split("\"gpu-core-count\" = ").nth(1);
@@ -152,5 +171,12 @@ mod tests {
         assert_eq!(metal_mib(list), Some(12124));
         assert_eq!(metal_mib("  MTL0: Apple M1 (0 MiB, 0 MiB free)"), None);
         assert_eq!(metal_mib("Available devices:\n"), None);
+        let rest = "\n -InternalBattery-0 (id=1234)\t100%; charged; 0:00 remaining present: true\n";
+        assert!(from_battery(&format!(
+            "Now drawing from 'Battery Power'{rest}"
+        )));
+        assert!(!from_battery(&format!("Now drawing from 'AC Power'{rest}")));
+        assert!(!from_battery("Now drawing from 'AC Power'\n"));
+        assert!(!from_battery(""));
     }
 }
