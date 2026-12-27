@@ -3,8 +3,6 @@
 package builds
 
 import (
-	"bufio"
-	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -120,29 +118,21 @@ func (p *owned) types(things int) {
 	eventually(p.t, "a save while it runs", func() bool { return p.look().Data.Version > before })
 }
 
-// tells reads the log of the last opening up to these words. As long as the order runs, the log has no end.
+// tells waits for these words in the log of the last opening. No key reads it (ADR 0013), so it comes from the table.
 func (p *owned) tells(what string) {
 	p.t.Helper()
-	ctx, cancel := context.WithTimeout(p.ctx, 90*time.Second)
-	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, "GET", p.w.front.build+"/v1/builds/"+p.order+"/logs", nil)
-	if err != nil {
-		p.t.Fatal(err)
-	}
-	req.Header.Set("Authorization", "Bearer "+p.w.apiKey)
-	resp, err := p.w.client.Do(req)
-	if err != nil {
-		p.t.Fatal(err)
-	}
-	defer func() { _ = resp.Body.Close() }()
-	var log strings.Builder
-	for lines := bufio.NewScanner(resp.Body); lines.Scan(); {
-		if strings.Contains(lines.Text(), what) {
+	var log string
+	deadline := time.Now().Add(90 * time.Second)
+	for ; time.Now().Before(deadline); time.Sleep(200 * time.Millisecond) {
+		if err := p.w.gateway.db.QueryRow(p.ctx, `SELECT COALESCE(string_agg(text, E'\n' ORDER BY seq), '') FROM build_gateway_logs WHERE build_id = $1`,
+			p.order).Scan(&log); err != nil {
+			p.t.Fatal(err)
+		}
+		if strings.Contains(log, what) {
 			return
 		}
-		log.WriteString(lines.Text() + "\n")
 	}
-	p.t.Fatalf("the log does not say %q: %d\n%s", what, resp.StatusCode, &log)
+	p.t.Fatalf("the log does not say %q:\n%s", what, log)
 }
 
 // comesBack is his page after the relay fell over: he finds the same phone.
@@ -181,6 +171,11 @@ func phoneKeepsItsData(t *testing.T, w *world) {
 
 	p.opens("")
 	p.tells("a new phone")
+	for _, method := range []string{"GET", "DELETE"} { // a key does not reach it as a build either
+		if code, body := w.ask(t, w.apiKey, method, "/"+p.order, ""); code != 404 {
+			t.Errorf("%s of the order of a person's phone: %d %s", method, code, body)
+		}
+	}
 	p.types(3)
 	p.pauses()
 	if p.Trouble != "" || p.Last.Reason != "paused" || p.Data.Version < 2 {
@@ -231,7 +226,7 @@ SELECT b.status, EXTRACT(EPOCH FROM (b.credit->>'counts_until')::timestamptz - d
 	}
 	// The other Mac comes back: its order ends, and nothing of the phone is there.
 	second.start(t)
-	eventually(t, "the end of the lost order", func() bool { s := w.build(t, lost).Status; return s != "running" && s != "dispatched" })
+	eventually(t, "the end of the lost order", func() bool { s := w.opening(t, lost).Status; return s != "running" && s != "dispatched" })
 	second.nothingLeft(t, p.ViewerKey)
 	p.types(1)
 	p.pauses()

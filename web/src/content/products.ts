@@ -53,7 +53,7 @@ const ownerOf = (grid: number) => `${Number(((grid * OWNER_PERCENT) / 100).toFix
 export const PRODUCTS = {
   phones: {
     name: "Phones in the browser",
-    page: "/use/phones",
+    page: "/",
     summary:
       "Your Android app, or your iPhone app made for the simulator, on a phone that you use in your browser. The phone stays until you delete it.",
     state: "by invitation",
@@ -131,31 +131,6 @@ export const MY_PHONES = "/phones";
  * and without a day. identity-svc knows the same words for "Tell me when".
  */
 export const SOON = {
-  box: {
-    name: "Computers",
-    what: "Your own program runs on somebody’s computer: Windows, Linux or Mac.",
-    closed: "Computers are not open yet.",
-    opens: "computers open",
-    more: [
-      ["You bring your program", "Packed as an image, as any server takes it. It runs for an hour, or stays day and night."],
-      ["You choose how safe it is", "On one computer, or in several homes, so that it goes on when one goes off. In one country, if you like."],
-      ["With a graphics card, if it needs one", "You say how much memory the card must have, and ioGrid finds the computer."],
-      ["From the same balance", "One balance pays for all of ioGrid."],
-      ["No date yet", "Whoever has an account sees there how it will be, and what it will cost."],
-    ],
-  },
-  gpu: {
-    name: "AI models",
-    what: "It answers questions and turns speech into text, on people’s own computers.",
-    closed: "AI models are not open yet.",
-    opens: "AI models open",
-    more: [
-      ["Answers", "For a chat, or for your own app."],
-      ["Speech", "A talk becomes text, and a text is read aloud."],
-      ["From the same balance", "One balance pays for all of ioGrid."],
-      ["No price and no date yet", "We say both when we know them."],
-    ],
-  },
   vpn: {
     name: "VPN",
     what: "Websites see a home somewhere else, not you.",
@@ -163,6 +138,26 @@ export const SOON = {
     opens: "the VPN opens",
     more: [
       ["Through a home, not a data centre", "Your phone or computer leaves the internet somewhere else."],
+      ["From the same balance", "One balance pays for all of ioGrid."],
+      ["No price and no date yet", "We say both when we know them."],
+    ],
+  },
+  box: {
+    name: "Computers",
+    what: "A website, a bot or your AI assistant, day and night, on somebody else’s computer.",
+    closed: "Computers are not open yet.",
+    opens: "computers open",
+    more: [
+      ["From the same balance", "One balance pays for all of ioGrid."],
+      ["No price and no date yet", "We say both when we know them."],
+    ],
+  },
+  gpu: {
+    name: "AI models",
+    what: "Answers, pictures and speech, made on somebody else’s computer.",
+    closed: "AI models are not open yet.",
+    opens: "AI models open",
+    more: [
       ["From the same balance", "One balance pays for all of ioGrid."],
       ["No price and no date yet", "We say both when we know them."],
     ],
@@ -237,3 +232,6 @@ export function label(product: Product): string {
     ? product.name
     : `${product.name} (${product.state})`;
 }
+
+/** The sentence beside every place where somebody may share his internet line. */
+export const LINE_IS_YOURS = "Whether you may share your line depends on your country and your contract. You decide.";

@@ -1,32 +1,124 @@
+"use client";
+
+import * as React from "react";
 import Link from "next/link";
 import type { Route } from "next";
 
-import { MARKS, SERVICES } from "@/content/services";
-import { Row, Rows, Section, SERVICE_SIGNS } from "@/design";
+import type { TellMe } from "@/components/home/home";
+import { SIGNS } from "@/components/home/signs";
+import { SOON } from "@/content/products";
+import { cn } from "@/lib/utils";
+import { Button, ButtonLink, tone, useSay, Wire, type StageSide } from "@/design";
+import type { HomeMac } from "@/lib/home/answer";
+import { runsNow } from "@/lib/home/runs";
+import { isOpen } from "@/lib/home/words";
+import type { Phone } from "@/lib/phones";
+import { useWorkspace } from "@/lib/use-workspace";
+import { canAsk, COMING, SERVICES, type Service, type ServiceKey } from "@/lib/services";
 
-/** The five services for whoever is signed in: each with how far it is, and the way to it. */
-export const MyServices = () => (
-  <Section title="What you can use">
-    <Rows label="What you can use">
+interface ServicesProps {
+  /** Null: they are not known. */
+  macs: HomeMac[] | null;
+  phones: Phone[] | null;
+  left: StageSide;
+  right: StageSide;
+  link: (href: string) => string;
+  tellMe: TellMe;
+}
+
+/** The five services as lines: what my computers give, the service, and what I get or can do next. */
+export function Services({ macs, phones, left, right, link, tellMe }: ServicesProps) {
+  const [asked, ask, busy] = useWishes(tellMe);
+  return (
+    <ul className="svcs" aria-label="The five services">
       {SERVICES.map((s) => {
-        const Sign = SERVICE_SIGNS[s.key];
+        const Sign = SIGNS[s.key];
+        const now = runsNow(s.key, macs);
+        const [does, which] = s.gives;
         return (
-          <Row
-            key={s.key}
-            picture={
-              <span className="ssign">
-                <Sign />
+          <li key={s.key} className={cn(s.runs && "runs")}>
+            <div className={cn(tone(left.tone, left.on), "side gv")}>
+              <Sign />
+              <span className="tx">
+                <b>{does}</b> <small>{now ?? which}</small>
               </span>
-            }
-            title={
-              <span className="named">
-                <Link href={s.mine as Route}>{s.name}</Link> <span className={`wd ${s.mark}`}>{MARKS[s.mark]}</span>
+              <Wire on={!!now} soon={!s.runs} />
+            </div>
+            <Link className="mid" href={(s.runs ? link(s.page) : s.page) as Route}>
+              <Sign />
+              <span>
+                <b>{s.name}</b> {s.runs ? null : <em>{COMING}</em>} <small>{s.use}</small>
               </span>
-            }
-            more={s.use}
-          />
+            </Link>
+            <div className={cn(tone(right.tone, right.on), "side gt")}>
+              <Wire on={s.key === "phones" && !!phones?.some(isOpen)} soon={!s.runs} />
+              <Next service={s} phones={phones} link={link} asked={asked.includes(s.key)} busy={busy === s.key} ask={ask} />
+            </div>
+          </li>
         );
       })}
-    </Rows>
-  </Section>
-);
+    </ul>
+  );
+}
+
+/** The one next step of a service. What is coming cannot be bought: there is only one mail on the day it opens. */
+function Next({ service, phones, link, asked, busy, ask }: { service: Service; phones: Phone[] | null; link: (href: string) => string; asked: boolean; busy: boolean; ask: (s: Service) => void }) {
+  if (service.key === "phones") {
+    const none = phones?.length === 0;
+    return (
+      <ButtonLink look="word" href={link(none ? "/phones/new" : "/phones")}>
+        {none ? "Open a phone" : "My phones"}
+      </ButtonLink>
+    );
+  }
+  if (service.runs) {
+    return (
+      <ButtonLink look="word" href={link(service.page)}>
+        {service.key === "computers" ? "My programs" : "Build an app"}
+      </ButtonLink>
+    );
+  }
+  if (!canAsk(service)) return null;
+  return asked ? (
+    <span className="told">We write to you</span>
+  ) : (
+    <Button look="word" about={SOON[service.soon].opens} busy={busy} onClick={() => ask(service)}>
+      Tell me when
+    </Button>
+  );
+}
+
+/** What somebody asked to be told of. The list is with ioGrid; this browser only remembers it, for each person apart. */
+function useWishes(tellMe: TellMe): [ServiceKey[], (s: Service) => void, ServiceKey | null] {
+  const say = useSay();
+  const { person } = useWorkspace();
+  const place = `iogrid-tell-me:${person ?? ""}`;
+  const [asked, setAsked] = React.useState<ServiceKey[]>([]);
+  const [busy, setBusy] = React.useState<ServiceKey | null>(null);
+  React.useEffect(() => {
+    try {
+      const kept: unknown = JSON.parse(window.localStorage.getItem(place) ?? "[]");
+      setAsked(Array.isArray(kept) ? SERVICES.map((s) => s.key).filter((key) => kept.includes(key)) : []);
+    } catch {
+      // Then he is asked once more, and the list has him once all the same.
+    }
+  }, [place]);
+  const ask = async (s: Service) => {
+    if (busy || !canAsk(s)) return;
+    setBusy(s.key);
+    const form = new FormData();
+    form.set("what", s.soon);
+    const told = await tellMe(form).catch(() => null);
+    setBusy(null);
+    if (!told?.mail) return say(told?.problem ?? "This does not work just now. Try it again in a minute.");
+    const all = [...asked, s.key];
+    setAsked(all);
+    try {
+      window.localStorage.setItem(place, JSON.stringify(all));
+    } catch {
+      // It is written down with ioGrid.
+    }
+    say(`One mail to ${told.mail} on the day it opens. Nothing else.`);
+  };
+  return [asked, (s) => void ask(s), busy];
+}

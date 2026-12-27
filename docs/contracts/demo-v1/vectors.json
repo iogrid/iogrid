@@ -83,7 +83,7 @@
     {"name": "a picture of H.264 between key frames", "from": "device", "hex": "01000000000000080000000000a7d8c00000000141", "does": "pass"},
     {"name": "the free bytes and flags are cleared", "from": "device", "hex": "01ffabcd000000070000000000989680000000016742", "does": "pass", "out": "01010000000000070000000000989680000000016742"},
     {"name": "a JPEG", "from": "device", "hex": "02010000000000090000000000b71b00ffd8ffd9", "does": "pass"},
-    {"name": "a picture of an unknown kind", "from": "device", "hex": "03010000000000070000000000989680000000016742", "does": "drop"},
+    {"name": "a picture of an unknown kind", "from": "device", "hex": "09010000000000070000000000989680000000016742", "does": "drop"},
     {"name": "a header without data", "from": "device", "hex": "01010000000000070000000000989680", "does": "close"},
     {"name": "less than a header", "from": "device", "hex": "0101", "does": "close"},
 

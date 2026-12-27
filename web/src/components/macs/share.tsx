@@ -3,7 +3,7 @@
 import * as React from "react";
 
 import { ButtonLink, Switch, Tag } from "@/design";
-import { LINE_IS_YOURS } from "@/content/services";
+import { LINE_IS_YOURS } from "@/content/products";
 import type { HomeMac } from "@/lib/home/answer";
 import { kind, never, press } from "@/lib/home/macs";
 import type { Pauses } from "@/lib/home/use-pauses";

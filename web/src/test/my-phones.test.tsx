@@ -1299,8 +1299,8 @@ describe("words", () => {
   });
 
   it("each reason with which a phone stops has its sentence", () => {
-    // No limit and no visitor ends a phone that has an owner, and its link never ends.
-    const others = ["idle", "time_over", "link_ended", "interrupted"];
+    // No end and no visitor of a link comes to a phone that has an owner, and its link never ends.
+    const others = ["time_over", "link_ended", "interrupted"];
     const reasons = all("demos/demos.go", /\bReason = "([a-z_]+)"/g).filter((r) => !others.includes(r));
     expect(reasons).toContain("paused");
     expect(reasons.filter((r) => stopped(r).title === stopped("a_new_word").title)).toEqual([]);

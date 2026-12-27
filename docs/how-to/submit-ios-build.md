@@ -493,7 +493,7 @@ Base address `https://build.iogrid.org`, with `Authorization: Bearer <API key>`.
 | `GET /v1/builds` | your latest builds, without their `env_vars` (`?status=`, `?limit=`, at most 100) |
 | `GET /v1/builds/credit` | [what is left](#what-a-build-costs) of your credit |
 | `POST /v1/builds/{id}/demo-links` | makes a [link with which others try the app in a browser](./show-an-app-in-the-browser.md); `GET` lists them, `DELETE …/{link}` ends one |
-| `GET /v1/demos`, `DELETE /v1/demos/{id}` | your [phones in the browser](./show-an-app-in-the-browser.md) that run now, and the end of one |
+| `GET /v1/demos`, `DELETE /v1/demos/{id}` | the phones of your [links](./show-an-app-in-the-browser.md) that run now, and the end of one. Phones without a link: [`iogrid phone`](./test-with-an-agent.md) |
 
 Fields of `POST /v1/builds`:
 

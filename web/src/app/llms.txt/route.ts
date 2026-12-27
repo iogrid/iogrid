@@ -11,7 +11,7 @@ import {
 
 export const dynamic = "force-static";
 
-const soon = SOON_KEYS.map((key) => `- [${SOON[key].name} (not open yet)](https://iogrid.org/soon/${key}). Not open yet: ${SOON[key].what}`).join("\n");
+const soon = SOON_KEYS.map((key) => `- [${SOON[key].name} (not open yet)](https://iogrid.org/soon/${key}): not open yet. ${SOON[key].what}`).join("\n");
 
 /** The summary of the site for AI assistants (llmstxt.org). */
 const TEXT = `# ioGrid
@@ -27,14 +27,11 @@ const TEXT = `# ioGrid
 
 ## Pages
 
-- [Start](https://iogrid.org/): one network of people's own computers: what one can share and what one can use.
-- [What you can use](https://iogrid.org/use): the five services, and which of them run today.
-- [Phones](https://iogrid.org/use/phones): an iPhone or Android in the browser, by invitation.
+- [Start](https://iogrid.org/): what it is, for both sides.
 - [Prices](https://iogrid.org/prices)
 - [What works today](https://iogrid.org/today), and what is not open yet
 - [Ask for an invitation](https://iogrid.org/ask)
 - [Help](https://iogrid.org/help): also how apps, homes and accounts are protected, and where to report a hole.
-- [Share a computer](https://iogrid.org/macs/new): a Mac earns today; Windows and Linux computers can be connected and earn nothing yet.
 - [For the owner of a Mac](https://iogrid.org/providers): what it needs and what it brings.
 - [Install](https://iogrid.org/install): the install command for Mac, Linux and Windows and how to get one after signing in.
 

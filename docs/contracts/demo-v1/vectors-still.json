@@ -1,0 +1,28 @@
+{
+  "about": "What only a program says to the phone of its owner (README.md, \"What is on the glass now\"), and what it hears. The fields are those of vectors.json. The page sends none of it, and gets none of it.",
+  "vectors": [
+    {"name": "a phone that says what is on its glass", "from": "device", "text": "{\"t\":\"hello\",\"width\":720,\"height\":1280,\"scale\":2,\"codec\":\"avc1.42c01f\",\"device\":\"Android 14\",\"platform\":\"android\",\"buttons\":[\"back\",\"home\"],\"browser\":true,\"still\":[\"picture\",\"texts\"]}", "does": "pass"},
+    {"name": "one that has only a picture", "from": "device", "text": "{\"t\":\"hello\",\"width\":720,\"height\":1280,\"scale\":2,\"codec\":\"avc1.42c01f\",\"device\":\"Android 14\",\"platform\":\"ios\",\"buttons\":[\"home\"],\"browser\":true,\"still\":[\"picture\"]}", "does": "pass"},
+    {"name": "a word that the relay does not know is left out", "from": "device", "text": "{\"t\":\"hello\",\"width\":720,\"height\":1280,\"scale\":2,\"codec\":\"avc1.42c01f\",\"device\":\"Android 14\",\"platform\":\"android\",\"buttons\":[\"back\",\"home\"],\"browser\":true,\"still\":[\"picture\",\"sound\"]}", "does": "pass", "out": "{\"t\":\"hello\",\"width\":720,\"height\":1280,\"scale\":2,\"codec\":\"avc1.42c01f\",\"device\":\"Android 14\",\"platform\":\"android\",\"buttons\":[\"back\",\"home\"],\"browser\":true,\"still\":[\"picture\"]}"},
+    {"name": "what is no list", "from": "device", "text": "{\"t\":\"hello\",\"width\":720,\"height\":1280,\"scale\":2,\"codec\":\"avc1.42c01f\",\"device\":\"Android 14\",\"platform\":\"android\",\"buttons\":[\"back\",\"home\"],\"browser\":true,\"still\":\"picture\"}", "does": "close"},
+    {"name": "what is on the glass", "from": "visitor", "text": "{\"t\":\"still\",\"id\":7,\"of\":[\"picture\",\"texts\"]}", "does": "pass"},
+    {"name": "only whether it is quiet", "from": "visitor", "text": "{\"t\":\"still\",\"id\":8,\"of\":[]}", "does": "pass"},
+    {"name": "the same without the field", "from": "visitor", "text": "{\"t\":\"still\",\"id\":8}", "does": "pass", "out": "{\"t\":\"still\",\"id\":8,\"of\":[]}"},
+    {"name": "a thing that nobody knows", "from": "visitor", "text": "{\"t\":\"still\",\"id\":9,\"of\":[\"sound\",\"texts\"],\"shell\":\"id\"}", "does": "pass", "out": "{\"t\":\"still\",\"id\":9,\"of\":[\"texts\"]}"},
+    {"name": "a question without a number", "from": "visitor", "text": "{\"t\":\"still\",\"of\":[\"texts\"]}", "does": "close"},
+    {"name": "a question with the number 0", "from": "visitor", "text": "{\"t\":\"still\",\"id\":0}", "does": "close"},
+    {"name": "the device cannot ask", "from": "device", "text": "{\"t\":\"still\",\"id\":7}", "does": "drop"},
+    {"name": "the answer", "from": "device", "hex": "03000000000000070000000000b71b00000000947b227175696574223a747275652c2270696374757265223a226a706567222c227769647468223a3536322c22686569676874223a313030302c227465787473223a5b7b2274657874223a225369676e20696e222c226b696e64223a22627574746f6e222c2278223a302e352c2279223a302e382c2277223a302e392c2268223a302e30362c227072657373223a747275657d5d7dffd8ffd9", "does": "pass"},
+    {"name": "what the contract leaves free is cleared", "from": "device", "hex": "03ffabcd000000070000000000b71b00000000947b227175696574223a747275652c2270696374757265223a226a706567222c227769647468223a3536322c22686569676874223a313030302c227465787473223a5b7b2274657874223a225369676e20696e222c226b696e64223a22627574746f6e222c2278223a302e352c2279223a302e382c2277223a302e392c2268223a302e30362c227072657373223a747275657d5d7dffd8ffd9", "does": "pass", "out": "03000000000000070000000000b71b00000000947b227175696574223a747275652c2270696374757265223a226a706567222c227769647468223a3536322c22686569676874223a313030302c227465787473223a5b7b2274657874223a225369676e20696e222c226b696e64223a22627574746f6e222c2278223a302e352c2279223a302e382c2277223a302e392c2268223a302e30362c227072657373223a747275657d5d7dffd8ffd9"},
+    {"name": "an answer to nothing", "from": "device", "hex": "03000000000000000000000000b71b00000000947b227175696574223a747275652c2270696374757265223a226a706567222c227769647468223a3536322c22686569676874223a313030302c227465787473223a5b7b2274657874223a225369676e20696e222c226b696e64223a22627574746f6e222c2278223a302e352c2279223a302e382c2277223a302e392c2268223a302e30362c227072657373223a747275657d5d7dffd8ffd9", "does": "drop"},
+    {"name": "an app by its name", "from": "visitor", "text": "{\"t\":\"start\",\"id\":3,\"app\":\"org.example.shop\"}", "does": "pass"},
+    {"name": "a name with a line and a dash", "from": "visitor", "text": "{\"t\":\"start\",\"id\":3,\"app\":\"org.example.my_shop-2\"}", "does": "pass"},
+    {"name": "a name that is an option", "from": "visitor", "text": "{\"t\":\"start\",\"id\":3,\"app\":\"--user\"}", "does": "drop"},
+    {"name": "a name with a command", "from": "visitor", "text": "{\"t\":\"start\",\"id\":3,\"app\":\"org.example.shop;id\"}", "does": "drop"},
+    {"name": "no name", "from": "visitor", "text": "{\"t\":\"start\",\"id\":3}", "does": "close"},
+    {"name": "it is open", "from": "device", "text": "{\"t\":\"start\",\"id\":3,\"is\":\"opened\"}", "does": "pass"},
+    {"name": "the phone does not have it", "from": "device", "text": "{\"t\":\"start\",\"id\":3,\"is\":\"not_there\"}", "does": "pass"},
+    {"name": "it did not open", "from": "device", "text": "{\"t\":\"start\",\"id\":3,\"is\":\"failed\"}", "does": "pass"},
+    {"name": "another word", "from": "device", "text": "{\"t\":\"start\",\"id\":3,\"is\":\"maybe\"}", "does": "drop"}
+  ]
+}

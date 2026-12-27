@@ -33,6 +33,26 @@ func TestHello_WayBack(t *testing.T) {
 func TestVectors(t *testing.T) {
 	vectors(t, "vectors.json", 40)
 	vectors(t, "vectors-platform.json", 16)
+	vectors(t, "vectors-still.json", 23)
+}
+
+func TestStill_ForTheSession(t *testing.T) {
+	const front = `{"t":"hello","width":1,"height":1,"scale":1,"codec":"jpeg","device":"x"`
+	for text, answers := range map[string]bool{`}`: false, `,"still":[]}`: false, `,"still":["sound"]}`: false, `,"still":["picture"]}`: true} {
+		if m, err := FromDevice([]byte(front + text)); err != nil || m.Stills != answers {
+			t.Errorf("%s: %+v, %v", text, m, err)
+		}
+	}
+	if m, err := FromVisitor([]byte(`{"t":"still","id":4294967295}`)); err != nil || m.Kind != Still || m.ID != 4294967295 {
+		t.Errorf("%+v, %v", m, err)
+	}
+	if m, err := FromVisitor([]byte(`{"t":"still","id":7,"of":["texts","texts","texts"]}`)); err == nil {
+		t.Errorf("it says the same three times: %s", m.Out)
+	}
+	raw := append([]byte{3, 0, 0, 0, 0, 0, 0, 7}, make([]byte, 20)...)
+	if p, err := ReadPicture(raw); err != nil || p.Still != 7 || p.JPEG || p.Key {
+		t.Errorf("%+v, %v", p, err)
+	}
 }
 
 func vectors(t *testing.T, name string, atLeast int) {

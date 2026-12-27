@@ -12,7 +12,7 @@ import type { EarningBuild, RunningNow } from "@/lib/types";
 
 const NUMBERS = ["No", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten"];
 export const count = (n: number) => NUMBERS[n] ?? String(n);
-const small = (n: number) => count(n).toLowerCase();
+export const small = (n: number) => count(n).toLowerCase();
 
 /** It earns: what runs on it is somebody else's. What its owner orders himself is free, and brings nothing. */
 export const earns = (m: HomeMac) => m.state === "works" && m.now.some((r) => !r.own);
@@ -27,7 +27,10 @@ const when = (iso: string) => `${today(iso) ? "at" : "on"} ${onThatDay(iso)}`;
 
 const nano = (amount: string) => (/^\d+$/.test(amount) ? BigInt(amount) : 0n);
 
-/** What is paid for these, and how much of it is their owner's, in the unit of the ledger. */
+/**
+ * What was paid for these since each began, and how much of it is their owner's, in the unit of the ledger. A part
+ * of it may be booked already: this is never added to a sum of the books.
+ */
 export const shareOf = (now: RunningNow[], share: number | undefined): bigint =>
   share === undefined ? 0n : (now.filter((r) => !r.own).reduce((sum, r) => sum + nano(r.charged), 0n) * BigInt(Math.round(share))) / 100n;
 
@@ -63,6 +66,17 @@ function whatRuns(paid: RunningNow[]): string {
   // Its owner sees that it goes slower now, and reads why.
   const cheaper = nano(charged) < BigInt(minutes) * MINUTE;
   return `Somebody’s phone, ${inMinutes(minutes)} so far.${cheaper ? ` A phone brings most in the first ${FIRST_MINUTES} minutes of its day.` : ""}`;
+}
+
+/** Two or three lines of it, in whole sentences, for Home: the page of the computer has the rest. */
+export function brief(text: string): string {
+  const [first = text, ...rest] = text.match(/.+?[.!?](?=\s+[A-Z“]|$)\s*/gs) ?? [text];
+  let said = first;
+  for (const one of rest) {
+    if ((said + one).trim().length > 100) break;
+    said += one;
+  }
+  return said.trim();
 }
 
 /** Windows and Linux computers can be connected too. */

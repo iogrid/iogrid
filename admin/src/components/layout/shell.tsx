@@ -16,7 +16,7 @@ export function Top({ children }: { children?: React.ReactNode }) {
     <header className="top" style={ON_INK}>
       <Link className="logo l" href="/">
         <Logo />
-        <span className="vh">io </span>Grid<span className="vh"> home,</span> <span className="tag">inside</span>
+        <span className="vh">io Grid home,</span> <span className="tag">inside</span>
       </Link>
       {children}
     </header>

@@ -5,7 +5,7 @@ import type { Route } from "next";
 import { ButtonLink, Details, Foot, Head, MacDrawing, PLACES, Row, Rows, Section } from "@/design";
 import { BEFORE } from "@/content/before-switches";
 import { MAC_NEEDS, OWNER_PHONE } from "@/content/products";
-import { LINE_IS_YOURS } from "@/content/services";
+import { LINE_IS_YOURS } from "@/content/products";
 import { ask } from "@/lib/door";
 import { Gives } from "./gives";
 

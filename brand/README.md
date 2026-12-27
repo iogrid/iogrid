@@ -8,8 +8,8 @@ The single source of truth for iogrid's **brand expression** — logo, voice, an
 
 | Path | Purpose |
 |------|---------|
-| `logo/wordmark.svg` | Primary horizontal wordmark "iogrid" |
-| `logo/mark.svg` | Standalone icon (hexagonal mesh motif) |
+| `logo/wordmark.svg` | The logo: the power sign and "Grid", for light grounds |
+| `logo/mark.svg` | The power sign alone |
 | `logo/monochrome.svg` | Single-color wordmark for one-ink prints, T-shirts, dark UI overlays |
 | `logo/reversed.svg` | Light-on-dark wordmark for use on the brand-primary background |
 | `colors.md` | Palette reference (primary, accent, neutral, semantic) — mirrors `design-tokens.css` |
@@ -29,13 +29,16 @@ Never use crypto-bro language, hype emojis, "to the moon," "wagmi," or any pump 
 
 ## Logo construction
 
-The mark is a **hexagonal mesh** evoking both the grid (orthogonal) and the network (connections between nodes). Six nodes arranged on the vertices of a regular hexagon, connected by edges. Reads as:
+A **power sign** is the "io" of ioGrid: its bar is the "i", its ring is the "o". "Grid" follows in Outfit (SIL Open Font License), turned into paths. The bar is green because it is on, and as high as the "d". The "io" is never written a second time beside the sign.
 
-- a **node in a mesh** (provider perspective)
-- a **distributed graph** (network perspective)
-- a **molecular structure** (precision / engineered)
+| Ground | Word and ring | Bar |
+|---|---|---|
+| Light grounds and the pale fields | `#0E1A1E` | green `#17B26A` |
+| Ink `#0E1A1E` and the night fields | white | green `#17B26A` |
+| The full sun `#FFB133`, `#F3A52A` | `#0E1A1E` | deep green `#08703F`: the other one is not seen there |
+| One ink only | one colour | the same colour |
 
-The wordmark uses a lowercase **`iogrid`** in a geometric sans (Inter ExtraBold customized — the only modification is a slight straightening of the lowercase `g` descender). All lowercase, no period, no space. The `o` is the only round glyph and aligns with the mark.
+In the website and the operators' app the logo is `Logo` (the word) and `LogoSign` (the sign alone) in `web/src/design/marks.tsx`; `--lit` is the colour of the bar.
 
 ## Clearspace + minimum size
 
