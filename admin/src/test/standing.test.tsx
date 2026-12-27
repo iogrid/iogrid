@@ -2,13 +2,17 @@
 import "@testing-library/jest-dom/vitest";
 
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import type { ComponentType } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { AskedPanel } from "@/components/asked/asked";
 import { Today } from "@/components/today/today";
-import * as api from "@/lib/api";
-import type { ApiClient } from "@/lib/api";
+import { AGAIN } from "@/lib/look";
+import { MOMENT } from "@/lib/use-settled";
 
+// For the whole file, so that no question that comes late goes to a real address.
+const { get, post } = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }));
+vi.mock("@/lib/api", async (original) => ({ ...(await original<object>()), browserApi: () => ({ get, post }) }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
 
 const at = (hours: number) => new Date(Date.now() - hours * 3_600_000).toISOString();
@@ -30,9 +34,11 @@ let alarms: object[];
 let macs: object[];
 let receipts: { id: number }[];
 let next: string;
-const post = vi.fn();
 /** Every row is this high in a browser, and 300 more with something open in it: jsdom draws nothing. */
 let height: number;
+/** The page of the test that runs now, and its last step. */
+let current: symbol | null = null;
+let step: Promise<unknown> = Promise.resolve();
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -41,14 +47,14 @@ beforeEach(() => {
   vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
     return new DOMRect(0, 0, 300, this.querySelector("details[open]") ? height + 300 : height);
   });
-  const get = async (path: string) => {
+  get.mockImplementation(async (path: string) => {
     if (path.endsWith("/wishes")) return { wishes, all: wishes.length };
     if (path.endsWith("/alarms")) return { alarms };
     if (path.endsWith("/receipts")) return { receipts, all: next ? 150 : receipts.length, next };
     if (path.endsWith("/money")) return { money: [], all: 0 };
     if (path.endsWith("/programs")) return { machines: [] };
     return { accounts: [], open_holds: [] };
-  };
+  });
   post.mockImplementation(async (path: string, body: { mail: string }) => {
     if (path.endsWith("/providers/list")) return { providers: macs };
     if (path.endsWith("/invite")) wishes = wishes.map((w) => (w.mail === body.mail ? { ...w, invited: true } : w));
@@ -57,19 +63,49 @@ beforeEach(() => {
     if (path.endsWith("/close")) alarms = alarms.filter((a) => !path.includes(`/${(a as { id: number }).id}/`));
     return undefined;
   });
-  vi.spyOn(api, "browserApi").mockReturnValue({ get, post } as unknown as ApiClient);
 });
-afterEach(() => {
+afterEach(async () => {
+  current = null;
+  // A test that was cut stands in the middle of a step. React needs the end of it, or it draws the next tests only in part.
+  await step.catch(() => {});
   cleanup();
+  vi.clearAllTimers();
   vi.useRealTimers();
   vi.restoreAllMocks();
-  post.mockReset();
+  for (const f of [get, post]) f.mockReset();
 });
 
-/** In steps: what is drawn in one of them starts its own clocks for the next. */
-async function pass(ms: number) {
-  const step = ms > 5_000 ? 500 : 50;
-  for (let left = ms; left > 0; left -= step) await act(() => vi.advanceTimersByTimeAsync(Math.min(step, left)));
+/**
+ * Opens a page, and gives the steps that move its clock. The clock is not real, so each is one step however long it is.
+ * A test that is cut at its limit goes on by itself up to its next step. There it ends: it would move the clock of the
+ * next test, and press its buttons.
+ */
+async function open(Page: ComponentType) {
+  const mine = (current = Symbol());
+  const began = Date.now();
+  const mayGoOn = () => {
+    if (mine !== current) throw new Error("this test was cut");
+  };
+  /** What is drawn at the end of a step starts its own clocks for the next one. */
+  const pass = async (ms: number) => {
+    mayGoOn();
+    step = Promise.resolve(act(() => vi.advanceTimersByTimeAsync(ms)));
+    await step;
+    mayGoOn();
+  };
+  /** Until what has moved has stood there for its moment. */
+  const settle = async () => {
+    await pass(50);
+    await pass(MOMENT);
+  };
+  /** Right after the page has looked again. After an answer it leaves one out: that has looked already. */
+  const look = async () => {
+    await pass(AGAIN - ((Date.now() - began) % AGAIN));
+    await pass(50);
+  };
+  render(<Page />);
+  await settle();
+  return { pass, settle, look };
 }
 const invited = () => post.mock.calls.filter(([path]) => path.endsWith("/invite")).map(([, body]) => body.mail.split("@")[0]);
 const button = (name: string) => screen.getByRole("button", { name });
@@ -89,19 +125,15 @@ describe.each([
   ["Today", Today],
   ["the page of all who asked", AskedPanel],
 ])("%s", (_, Page) => {
-  async function open() {
-    render(<Page />);
-    await pass(1_100);
-  }
-
   it("invites one person with a double press, and leaves the row in its place", async () => {
-    await open();
+    const { pass, settle } = await open(Page);
     for (const gap of [150, 400, 900]) {
       const [name, place] = { 150: ["bob", 1], 400: ["ann", 0], 900: ["cid", 2] }[gap] as [string, number];
       fireEvent.click(button(`Invite ${name}@example.org`));
-      await pass(gap);
+      await pass(50);
+      await pass(gap - 50);
       press(place);
-      await pass(1_100);
+      await settle();
       expect(invited().at(-1)).toBe(name);
     }
     expect(invited()).toEqual(["bob", "ann", "cid"]);
@@ -110,7 +142,7 @@ describe.each([
   });
 
   it("keeps the height of the row, so that the next one can be invited at once", async () => {
-    await open();
+    const { pass } = await open(Page);
     fireEvent.click(button("Invite ann@example.org"));
     await pass(50);
     expect(screen.getByText("ann@example.org").closest("li")).toHaveStyle({ minHeight: "120px" });
@@ -120,9 +152,9 @@ describe.each([
   });
 
   it("puts nobody new under a finger that is on its way", async () => {
-    await open();
+    const { pass, settle, look } = await open(Page);
     wishes = [wish("stranger", 0), ...wishes];
-    await pass(30_000);
+    await look();
     expect(rows()).toEqual(["ann", "bob", "cid"]);
     press(1);
     await pass(50);
@@ -133,7 +165,7 @@ describe.each([
     expect(rows()).toEqual(["stranger", "ann", "cid", "bob done"]);
     expect(document.activeElement).toHaveTextContent("stranger@example.org");
     press(0);
-    await pass(1_100);
+    await settle();
     expect(invited()).toEqual(["bob"]);
     expect(screen.queryByRole("button", { name: /Show/ })).toBeNull();
     press(0);
@@ -142,9 +174,9 @@ describe.each([
   });
 
   it("leaves a row in its place that somebody else has answered", async () => {
-    await open();
+    const { look } = await open(Page);
     wishes = [{ ...wishes[0]!, invited: true }, wishes[1]!, wishes[2]!];
-    await pass(30_000);
+    await look();
     expect(rows()).toEqual(["ann done", "bob", "cid"]);
     expect(screen.getByRole("status")).toHaveTextContent("ann@example.org Can sign in now.");
     expect(screen.getByRole("status")).not.toHaveFocus();
@@ -154,21 +186,19 @@ describe.each([
 describe("Today", () => {
   it("takes in by itself what comes while nothing waits", async () => {
     wishes = [];
-    render(<Today />);
-    await pass(1_100);
+    const { look } = await open(Today);
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Nothing needs you.");
     alarms = [alarm(1)];
-    await pass(30_000);
+    await look();
     expect(screen.getByTestId("alarm")).toHaveTextContent("Number 1 is late.");
     expect(screen.queryByRole("button", { name: /Show/ })).toBeNull();
   });
 
   it("moves nothing for an alarm that comes, which would push all below it down", async () => {
-    render(<Today />);
-    await pass(1_100);
+    const { look } = await open(Today);
     alarms = [alarm(1), alarm(2)];
     macs = [mac(1)];
-    await pass(30_000);
+    await look();
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Four things need you.");
     expect(screen.queryByTestId("alarm")).toBeNull();
     expect(screen.queryByTestId("new-mac")).toBeNull();
@@ -182,16 +212,15 @@ describe("Today", () => {
 
   it("closes one alarm with a double press, and leaves the others where they are", async () => {
     alarms = [alarm(3), alarm(2), alarm(1)];
-    render(<Today />);
-    await pass(1_100);
+    const { pass, look } = await open(Today);
     const cards = () => [...document.querySelectorAll(".case")].map((li) => /Number \d|Closed/.exec(li.textContent!)![0]);
     fireEvent.click(button("Close alarm 2"));
     await pass(200);
     expect(cards()).toEqual(["Number 3", "Closed", "Number 1"]);
     fireEvent.click(document.querySelectorAll(".case")[1]!);
     alarms = [alarm(4), ...alarms.slice(1)];
-    await pass(30_000);
-    await pass(30_000);
+    await look();
+    await look();
     // Number 3 was closed by somebody else, and number 4 waits to be shown.
     expect(document.querySelectorAll(".case")[0]).toHaveTextContent("Somebody has closed it already");
     expect(post.mock.calls.filter(([path]) => path.endsWith("/close"))).toHaveLength(1);
@@ -200,18 +229,16 @@ describe("Today", () => {
 
   it("leaves a Mac in its place that somebody else has let work", async () => {
     macs = [mac(2), mac(1)];
-    render(<Today />);
-    await pass(1_100);
+    const { look } = await open(Today);
     macs = [mac(2, { checked: true }), mac(1)];
-    await pass(30_000);
+    await look();
     const [first, second] = [...document.querySelectorAll(".case")];
     expect(first).toHaveTextContent("Mac 2 may work: somebody has said yes already.");
     expect(within(second as HTMLElement).getByRole("button", { name: "Let it work : Mac 1" })).toBeInTheDocument();
   });
 
   it("takes no press for a moment where something has to move", async () => {
-    render(<Today />);
-    await pass(1_100);
+    const { pass } = await open(Today);
     // The line is higher than the row was, as with a very large type.
     fireEvent.click(button("Invite ann@example.org"));
     height = 200;
@@ -219,7 +246,7 @@ describe("Today", () => {
     press(1);
     await pass(300);
     expect(invited()).toEqual(["ann"]);
-    await pass(1_000);
+    await pass(MOMENT);
     press(1);
     await pass(50);
     expect(invited()).toEqual(["ann", "bob"]);
@@ -227,18 +254,13 @@ describe("Today", () => {
 });
 
 describe("the rare ways in which a press could meet somebody else", () => {
-  /** Until this is so, or a minute has gone. */
-  async function until(is: () => boolean) {
-    for (let i = 0; i < 1_200 && !is(); i++) await pass(50);
-    expect(is()).toBe(true);
-  }
   /** Right after something has moved, and once more when it has stood there for a moment. */
-  async function onlyTheSecondPressCounts(name: string) {
+  async function onlyTheSecondPressCounts({ pass, settle }: Awaited<ReturnType<typeof open>>, name: string) {
     const before = invited();
     press(name);
     await pass(50);
     expect(invited()).toEqual(before);
-    await pass(1_100);
+    await settle();
     press(name);
     await pass(50);
     expect(invited()).toEqual([...before, name]);
@@ -247,11 +269,10 @@ describe("the rare ways in which a press could meet somebody else", () => {
 
   it("Today shows the next who ask, also when all that stand there are answered", async () => {
     wishes = ["a", "b", "c", "d", "e", "f", "g", "h"].map((name, i) => wish(name, i + 1));
-    render(<Today />);
-    await pass(1_100);
+    const page = await open(Today);
     for (const name of ["a", "b", "c", "d", "e", "f"]) {
       press(name);
-      await pass(100);
+      await page.pass(100);
     }
     expect(invited()).toHaveLength(6);
     expect(screen.queryByRole("button", { name: /^Invite/ })).toBeNull();
@@ -260,13 +281,12 @@ describe("the rare ways in which a press could meet somebody else", () => {
     expect(document.activeElement).toHaveTextContent("g@example.org");
     expect(rows().slice(0, 3)).toEqual(["g", "h", "a done"]);
     expect(screen.queryByRole("button", { name: "Show more who ask" })).toBeNull();
-    await onlyTheSecondPressCounts("g");
+    await onlyTheSecondPressCounts(page, "g");
   });
 
   it("shows more also while the first ones still wait, and leaves them where they are", async () => {
     wishes = ["a", "b", "c", "d", "e", "f", "g"].map((name, i) => wish(name, i + 1));
-    render(<Today />);
-    await pass(1_100);
+    await open(Today);
     expect(screen.getByRole("link", { name: "All 7 who ask" })).toBeInTheDocument();
     fireEvent.click(button("Show more who ask"));
     expect(rows()).toEqual(["a", "b", "c", "d", "e", "f", "g"]);
@@ -274,52 +294,48 @@ describe("the rare ways in which a press could meet somebody else", () => {
 
   it("a payment is booked right after its question was opened, and all below it comes up", async () => {
     receipts = [receipt(1), receipt(2)];
-    render(<Today />);
-    await pass(1_100);
+    const page = await open(Today);
     const form = screen.getAllByRole("form", { name: /^Put 30 GRID into a balance/, hidden: true })[0]!;
     form.closest("details")!.open = true;
-    await pass(200);
+    await page.pass(200);
     fireEvent.change(within(form).getByLabelText("Why, for our record"), { target: { value: "it was lost" } });
     fireEvent.submit(form);
-    await until(() => !!screen.queryByText("30 GRID put into the balance."));
+    await page.pass(50);
     expect(screen.getByText("30 GRID put into the balance.").closest("li")!.style.minHeight).toBe("");
-    await onlyTheSecondPressCounts("bob");
+    await onlyTheSecondPressCounts(page, "bob");
   });
 
   it("the button that lies over the page goes by itself", async () => {
-    render(<Today />);
-    await pass(1_100);
-    const floats = () => !!screen.queryByRole("button", { name: "One more has come. Show it" });
+    const page = await open(Today);
     wishes = [wish("stranger", 0), ...wishes];
-    await until(floats);
-    await pass(1_100);
+    await page.look();
+    expect(button("One more has come. Show it")).toBeInTheDocument();
     wishes = wishes.slice(1);
-    await until(() => !floats());
-    await onlyTheSecondPressCounts("bob");
+    await page.look();
+    expect(screen.queryByText(/has come/)).toBeNull();
+    await onlyTheSecondPressCounts(page, "bob");
   });
 
   it("an open question goes, because somebody else has invited that person", async () => {
-    render(<AskedPanel />);
-    await pass(1_100);
+    const page = await open(AskedPanel);
     fireEvent.click(button("Delete ann@example.org"));
-    await pass(1_100);
-    const stands = () => !!document.querySelector("dialog[open]");
-    expect(stands()).toBe(true);
+    await page.settle();
+    expect(document.querySelector("dialog[open]")).not.toBeNull();
     wishes = wishes.map((w) => (w.mail.startsWith("ann") ? { ...w, invited: true } : w));
-    await until(() => !stands());
-    await onlyTheSecondPressCounts("bob");
+    await page.look();
+    expect(document.querySelector("dialog[open]")).toBeNull();
+    await onlyTheSecondPressCounts(page, "bob");
   });
 });
 
 it("does not say that a payment is settled which only stands on the next page now", async () => {
   [receipts, next] = [[receipt(1), receipt(2)], "x"];
-  render(<Today />);
-  await pass(1_100);
+  const { look } = await open(Today);
   receipts = [receipt(3), receipt(1)];
-  await pass(30_000);
+  await look();
   expect(screen.getByText("2 USD through Ping: it does not stand in this part of the list any more.")).toBeInTheDocument();
   // Without a next page it is.
   next = "";
-  await pass(30_000);
+  await look();
   expect(screen.getByText("2 USD through Ping: it does not wait any more.")).toBeInTheDocument();
 });
