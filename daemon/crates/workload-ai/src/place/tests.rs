@@ -35,6 +35,8 @@ struct Engine {
     /// It takes its time to end: somebody has to say when.
     ends_late: AtomicBool,
     told_to_end: AtomicUsize,
+    /// What it says before it breaks.
+    last_word: Mutex<Option<&'static str>>,
 }
 
 struct Marked(Arc<AtomicUsize>);
@@ -60,6 +62,7 @@ impl Engine {
             marks: Arc::default(),
             ends_late: AtomicBool::new(false),
             told_to_end: AtomicUsize::new(0),
+            last_word: Mutex::default(),
         })
     }
 
@@ -146,6 +149,9 @@ impl Host for Hosts {
     ) -> Result<Box<dyn Program>, String> {
         let socket = UnixListener::bind(self.scratch(run).join(SOCKET)).unwrap();
         words("ready");
+        if let Some(last) = *self.0.last_word.lock() {
+            words(last);
+        }
         let engine = Arc::clone(&self.0);
         let mut all = JoinSet::new();
         all.spawn(async move {
@@ -479,6 +485,7 @@ async fn a_program_that_breaks_again_and_again_gets_no_customers() {
     let set = set(8000);
     let model = list::find("zonos3-mini").unwrap();
     for n in 1..=3 {
+        *set.engine.last_word.lock() = (n == 3).then_some("no such device");
         let voice = set.begin("zonos3-mini", n).await;
         assert_eq!(set.place.gave_up(model), None);
         set.exits.lock()[usize::from(n) - 1].send_replace(Some(9));
@@ -495,7 +502,7 @@ async fn a_program_that_breaks_again_and_again_gets_no_customers() {
     let why = set.place.gave_up(model).unwrap().why;
     assert_eq!(
         why,
-        "zonos3-mini has ended by itself with 9, 3 times one soon after the other"
+        "zonos3-mini has ended by itself with 9: no such device, 3 times one soon after the other"
     );
     // Giving way is no fault, however often it happens.
     let set = super::tests::set(8000);
@@ -504,6 +511,25 @@ async fn a_program_that_breaks_again_and_again_gets_no_customers() {
         set.place.stop(&voice.run_id, Duration::ZERO).await.unwrap();
         set.place.clean(&voice.run_id).await.unwrap();
         assert!(set.place.could_take().contains(&model.name));
+    }
+}
+
+#[tokio::test]
+async fn a_program_that_never_gets_ready_is_broken() {
+    let set = set(8000);
+    // Who ends it before that has another reason.
+    for (run, minutes, broken) in [(1, 8, false), (2, 10, true)] {
+        let voice = order("zonos3-mini", run);
+        set.place.prepare(&voice).await.unwrap();
+        set.place.start(&voice).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(5)).await;
+        tokio::time::pause();
+        tokio::time::advance(Duration::from_secs(60 * minutes)).await;
+        tokio::time::resume();
+        set.place.stop(&voice.run_id, Duration::ZERO).await.unwrap();
+        set.place.clean(&voice.run_id).await.unwrap();
+        let offered = set.place.could_take().contains(&"zonos3-mini");
+        assert_eq!(offered, !broken, "after {minutes} minutes");
     }
 }
 
