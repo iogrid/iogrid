@@ -16,13 +16,13 @@ const soon = SOON_KEYS.map((key) => `- [${SOON[key].name} (not open yet)](https:
 /** The summary of the site for AI assistants (llmstxt.org). */
 const TEXT = `# ioGrid
 
-> By invitation, people open an iPhone or Android in the browser, with the app that they bring, and have iPhone and Android apps built. All of it runs on the Macs of other people, who earn with them. ${OWNERS_ARE_PAID} ioGrid is a product of Manassa (https://manassa.om), an Omani technology company.
+> By invitation, people open an iPhone or Android in the browser, with an app of their own or without one, and have iPhone and Android apps built. All of it runs on the Macs of other people, who earn with them. ${OWNERS_ARE_PAID} ioGrid is a product of Manassa (https://manassa.om), an Omani technology company.
 
 - Company: ioGrid is a product of Manassa (Manassa Technologies LLC, Muscat, Oman).
 - Status: ${CLOSED} ${TEST_NETWORK} The website and the prices are public.
 - Price of a phone in the browser, by invitation: ${PRODUCTS.phones.price}. A day is the 24 hours from the first paid minute of the phone. What is saved in it costs ${KEEPING_PRICE}, open or paused.
 - Price of an iOS build, by invitation: ${PRODUCTS.iosBuild.price}. You pay for both from a balance filled in advance: 1 GRID costs ${GRID_PRICE}, through Ping. What is not open has no price.
-- Which apps: your own, as a file. For Android a .apk; for an iPhone a .zip that your tool builds for ioGrid. There is no App Store and no Play Store on these phones, and they cannot call.
+- Which apps: your own, as a file, or none: the phone has a browser, and an app can come later. For Android a .apk; for an iPhone a .zip that your tool builds for ioGrid. There is no App Store and no Play Store on these phones, and they cannot call.
 - Source code: https://github.com/iogrid
 
 ## Pages

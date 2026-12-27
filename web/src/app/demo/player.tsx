@@ -231,7 +231,7 @@ export function Player({ buildUrl, id, viewerKey, first, held, apart, end, onOve
   }, [open]);
 
   // The visitor may be in another tab while the machine starts.
-  const app = voice.name ?? state?.app ?? THE_APP;
+  const app = voice.name ?? (state?.app || THE_APP); // a phone without an app says ""
   const idle = warning?.reason === "idle";
   const waits = state?.state === "waiting";
   /** The picture stands still, for want of a line to this page. Before the first one the page tells about the start, which goes on without it. */

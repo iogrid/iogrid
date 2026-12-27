@@ -14,6 +14,7 @@ import {
   billingOf,
   bringBack,
   deletePhone,
+  namesOn,
   enough,
   inMinutes,
   isLost,
@@ -76,7 +77,7 @@ const Says = ({ title, text, alert, children }: { title: string; text: React.Rea
 
 function Look({ workspace, id, bring }: { workspace: string; id: string; bring?: boolean }) {
   const { all, failed, again } = usePhones(workspace);
-  const [gone, setGone] = React.useState<string>();
+  const [gone, setGone] = React.useState<Phone>();
   const phone = all?.phones.find((p) => p.id === id);
   // Where "Pause" or "Bring it back" stood, "Open" or "Buy" can stand a moment later.
   const ready = useSettled(phone && `${isOpen(phone)} ${phone.state === "deleted"}`);
@@ -100,7 +101,7 @@ function Look({ workspace, id, bring }: { workspace: string; id: string; bring?:
   if (gone && !phone)
     return (
       <Place>
-        <Says title="It is gone." text={wasTemporary(`“${gone}”`)}>
+        <Says title="It is gone." text={wasTemporary(`“${gone.name}”`, gone)}>
           {mine}
         </Says>
       </Place>
@@ -175,7 +176,7 @@ interface Props {
   ready: boolean;
   bring?: boolean;
   again(): void;
-  onGone(name: string): void;
+  onGone(phone: Phone): void;
 }
 
 function About({ workspace, all, phone, failed, ready, bring, again, onGone }: Props) {
@@ -197,6 +198,9 @@ function About({ workspace, all, phone, failed, ready, bring, again, onGone }: P
   const takes = !!all.whole?.includes(platform) && stays;
   const keeping = credit && !credit.frozen && keepingCosts(phone, credit);
   const keeps = saved(phone);
+  const count = namesOn(phone).length;
+  /** What goes with it. */
+  const its = [count > 1 ? "its apps" : count === 1 && "its app", phone.data && "all that is saved on it"].filter(Boolean).join(" and ");
 
   const remove = async () => {
     setBusy(true);
@@ -261,7 +265,7 @@ function About({ workspace, all, phone, failed, ready, bring, again, onGone }: P
                 ) : null}
               </p>
               <h2>On it</h2>
-              <OnIt workspace={workspace} phone={phone} takes={takes} bring={bring} again={again} />
+              <OnIt workspace={workspace} phone={phone} takes={takes} lastGoes={!!all.without_app?.includes(platform)} bring={bring} again={again} />
             </div>
           </div>
           <p role="status" className={failed ? "small soft" : "vh"}>
@@ -271,7 +275,7 @@ function About({ workspace, all, phone, failed, ready, bring, again, onGone }: P
       </section>
       <Section title="What it keeps">
         <Rows>
-          <Row title={stays ? (phone.keeps_data || phone.data ? "What you do on it" : "Its apps") : "Nothing"} more={keeps ?? "It is made for one time. When you pause it, it goes for good, with all that is on it."} />
+          <Row title={stays ? (phone.keeps_data || phone.data || !count ? "What you do on it" : "Its apps") : "Nothing"} more={keeps ?? "It is made for one time. When you pause it, it goes for good, with all that is on it."} />
           {keeping ? <Row title="What that costs" more={keeping} /> : null}
           {phone.before ? <Row title="The state before that" more={`From ${when(phone.before.saved_at).replace(/^(at|on) /, "")}. If the last one cannot be opened, we offer you this one.`} /> : null}
         </Rows>
@@ -290,7 +294,7 @@ function About({ workspace, all, phone, failed, ready, bring, again, onGone }: P
       <Question open={deletes} title={`Delete ${name}?`} yes="Delete it" no="Keep it" onClose={() => setDeletes(false)} onYes={() => void remove()}>
         {open ? "It is open, and is closed by that. " : ""}
         {stays
-          ? `You can bring it back for 7 days. After that it is gone for good, with its ${phone.apps && phone.apps.length > 1 ? "apps" : "app"}${phone.data ? " and all that is saved on it" : ""}.`
+          ? `You can bring it back for 7 days. After that it is gone for good${its && `, with ${its}`}.`
           : "It was made for one time, so you cannot bring it back."}
       </Question>
       {pause.question}
@@ -309,8 +313,8 @@ function says(app: AppOnPhone, platform: Phone["platform"]): string | undefined 
   return undefined;
 }
 
-/** The apps of a phone: what is on it, one more, and one less. */
-function OnIt({ workspace, phone, takes, bring, again }: { workspace: string; phone: Phone; takes: boolean; bring?: boolean; again(): void }) {
+/** The apps of a phone: what is on it, one more, and one less. `lastGoes`: it can be without any. */
+function OnIt({ workspace, phone, takes, lastGoes, bring, again }: { workspace: string; phone: Phone; takes: boolean; lastGoes: boolean; bring?: boolean; again(): void }) {
   const { id, apps = [], platform, state } = phone;
   const open = state === "running";
   const [adds, setAdds] = React.useState(!!bring && takes);
@@ -374,27 +378,35 @@ function OnIt({ workspace, phone, takes, bring, again }: { workspace: string; ph
     again();
   };
 
-  const shown: AppOnPhone[] = apps.length ? apps : [{ id: "", app: phone.app, build_id: "", artifact: "" }];
+  const shown: AppOnPhone[] = phone.apps ?? [{ id: "", app: phone.app, build_id: "", artifact: "" }];
   return (
     <div ref={list} tabIndex={-1} className="outline-none">
-      <Rows label="Apps on it">
-        {shown.map((a) => (
-          <Row key={a.id} picture={<AppSign name={a.app} />} title={a.app} more={says(a, platform)}>
-            {takes && shown.length > 1 ? (
-              <Button look="word" about={a.app} disabled={busy} onClick={() => setOff(a)}>
-                Take it off
-              </Button>
-            ) : null}
-          </Row>
-        ))}
-      </Rows>
+      {shown.length ? (
+        <Rows label="Apps on it">
+          {shown.map((a) => (
+            <Row key={a.id} picture={<AppSign name={a.app} />} title={a.app} more={says(a, platform)}>
+              {takes && (shown.length > 1 || (lastGoes && a.id)) ? (
+                <Button look="word" about={a.app} disabled={busy} onClick={() => setOff(a)}>
+                  Take it off
+                </Button>
+              ) : null}
+            </Row>
+          ))}
+        </Rows>
+      ) : (
+        <p className="soft">Its browser, its settings and what else comes with {KIND_OF[platform]}. No app that you brought.</p>
+      )}
       {/* Said to a screen reader too. */}
       <p aria-live="polite" className={added ? "small" : "vh"} style={{ marginTop: added ? 10 : 0 }}>
         {added ? `“${added.app}” is there the next time you open the phone.` : ""}
       </p>
       {!takes ? (
         <p className="small soft" style={{ marginTop: 10 }}>
-          {stays(phone) ? "This phone has this one app. Make a new phone for another one." : "A phone for one time takes no other app."}
+          {stays(phone)
+            ? shown.length
+              ? "This phone has this one app. Make a new phone for another one."
+              : "This phone takes no app at the moment."
+            : `A phone for one time takes no ${shown.length ? "other app" : "app later"}.`}
         </p>
       ) : !adds ? (
         <Button
@@ -458,6 +470,7 @@ function OnIt({ workspace, phone, takes, bring, again }: { workspace: string; ph
   );
 }
 const stays = (phone: Phone) => phone.stays;
+const KIND_OF = { android: "an Android", ios: "an iPhone" };
 
 function Name({ workspace, phone: { id, name }, again }: { workspace: string; phone: Phone; again(): void }) {
   const [to, setTo] = React.useState<string>();

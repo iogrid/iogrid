@@ -245,8 +245,9 @@ func TestWhole_RemoveAnApp(t *testing.T) {
 	}
 	_, err = e.pod().RemoveApp(bg, ours, p.ID, shop.ID)
 	e.refusedAs(err, "no_such_app")
-	_, err = e.pod().RemoveApp(bg, ours, p.ID, cinema.ID)
-	e.refusedAs(err, "last_app")
+	if now, err = e.pod().RemoveApp(bg, ours, p.ID, cinema.ID); err != nil || len(now.Apps) != 0 || now.App != "" || e.keptUntil(cinema.BuildID) {
+		t.Errorf("the last one: %+v, %v", now, err)
+	}
 	// Not that of another phone, nor by another workspace.
 	other := e.android()
 	other = e.added(other, "chess.apk", apkOf("Chess", "1"))
@@ -649,12 +650,12 @@ func TestWhole_TheWordOfTheMachine(t *testing.T) {
 	}
 	m.gone()
 
-	// He removes every one of them: the last one stays.
+	// He removes every one of them: the phone stays, without any.
 	m = e.opened(p, base, Choice{})
 	e.pause(p)
 	m.post("/done", m.own, `{"last_save":0,"apps":{"com.example.shop":"removed","com.example.chess":"removed","com.example.notes":"removed","com.example.maps":"removed","com.example.cinema":"removed"}}`).must(t, "done", 204, "")
 	now = e.get(p)
-	if len(now.Apps) != 1 || now.Apps[0].NotInstalled {
+	if len(now.Apps) != 0 || now.App != "" {
 		t.Errorf("%+v", now.Apps)
 	}
 	m.gone()
@@ -671,8 +672,6 @@ func TestWhole_APhoneFromBefore(t *testing.T) {
 	if now := e.get(p); !slices.Equal(names(now), []string{"Shop"}) {
 		t.Fatalf("%+v", now.Apps)
 	}
-	_, err := e.pod().RemoveApp(bg, ours, p.ID, e.get(p).Apps[0].ID)
-	e.refusedAs(err, "last_app")
 	now := e.added(p, "shop.apk", string(apktest.Shop.Unsigned(apktest.File{Name: "assets/new", Content: []byte("x")})))
 	if len(now.Apps) != 1 || now.Apps[0].Artifact != "shop.apk" {
 		t.Fatalf("%+v", now.Apps)

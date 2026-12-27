@@ -196,9 +196,10 @@ home screen with all apps of the list, Home and Back work, and settings, browser
 one app, as above. `newWhole` reads the two words once, at the start, and refuses an order that says it only by half: a locked phone has no path that opens it.
 What keeps an app from the machine (adb, its services, the sockets) is the same for both.
 
+- **Without any app** the list is `[]`, and the ending of `DEMO_APP` says which kind of phone it is: there is no such file. The phone opens, is saved and comes back as with apps.
 - **Apps** go in one after the other, and one that the phone does not take ends nothing: the log says which and why, and the service hears `not_installed` for its card.
   An Android phone has them in its data, so only a file that is another one than there is installed again. One that is gone at the end, because he has removed
-  it on the phone, is `removed`.
+  it on the phone, is `removed`. A phone that ends before each app has had its turn reports none: what is not there yet nobody has removed.
 - **A phone that was locked** in its last opening has programs of Android switched off in its data. Our own app in it is the sign for that: then all that we have switched off is
   switched on again, and our app goes last, so a phone that is cut off in the middle does the same at its next opening. What its owner switches off himself stays so.
 - **An iPhone** has no covers over the programs of iOS, no page that something was closed, and no closed edge: what an earlier phone on this machine has laid over

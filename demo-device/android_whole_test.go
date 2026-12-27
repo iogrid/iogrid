@@ -120,6 +120,72 @@ func TestWholePhone(t *testing.T) {
 	fourth.ends(`{"last_save":1}`)
 }
 
+// A phone without any app has its home screen and what Android brings. What he does there is saved. His first app comes later, and when he takes
+// the last one away it goes with its data, and the phone stays.
+func TestPhoneWithoutAnApp(t *testing.T) {
+	service := newPhones(t)
+	first := home(t, service, apps())
+	if buttons, _ := first.hello["buttons"].([]any); !slices.Equal(buttons, []any{"back", "home"}) {
+		t.Errorf("the buttons are %v", first.hello["buttons"])
+	}
+	if has(first.phone, "adb install") || has(first.phone, "am start -W -n 'com.example") || first.phone.Asks("apps") != "" {
+		t.Errorf("something was put into it: %q", first.phone.Asks("apps"))
+	}
+	first.phone.Say("link", "there")
+	first.send(linkMessage(1, "https://example.org/"))
+	first.until("the browser has it", isLinked(1, wire.Opened))
+	first.send(`{"t":"restart"}`)
+	first.until("the answer to restart", isState(running))
+	first.ends(`{"last_save":1}`)
+
+	second := home(t, service, apps())
+	if len(service.Versions()) != 1 || second.phone.Asks("apps") != "" {
+		t.Errorf("%d versions, apps %q", len(service.Versions()), second.phone.Asks("apps"))
+	}
+	second.ends(`{"last_save":1}`)
+
+	third := home(t, service, apps(theApp))
+	if is := third.phone.Asks("apps"); is != "com.example.shop" {
+		t.Errorf("the phone has %q", is)
+	}
+	third.phone.Say("under the finger", theApp.Package+"/.Main")
+	third.send(`{"t":"touch","phase":"down","x":0.2,"y":0.3,"id":0}`, `{"t":"touch","phase":"up","x":0.2,"y":0.3,"id":0}`)
+	third.phone.Has("the app: sign-in NEW")
+	third.ends(`{"last_save":1}`)
+
+	fourth := home(t, service, apps())
+	if is := fourth.phone.Asks("apps"); is != "" {
+		t.Errorf("the phone has %q", is)
+	}
+	fourth.phone.Has("adb uninstall com.example.shop")
+	fourth.ends(`{"last_save":1}`)
+}
+
+// He pauses his phone while the last of his apps is still on its way into it. He has removed none, whatever is not there yet, and the next
+// opening has them all.
+func TestPausedWhileAppsCome(t *testing.T) {
+	for name, all := range map[string][]madeup.APK{"one app": {theApp}, "several": {theApp, films, notes}} {
+		t.Run(name, func(t *testing.T) {
+			service := newPhones(t)
+			first := opens(t, service, theApp, func(p *madeup.Phone) { p.Say("slow install", "700ms"); ofOwner = apps(all...)(p) })
+			first.inJPEG()
+			first.phone.Has(slices.Repeat([]string{"adb install"}, len(all))...)
+			first.ends(`{"last_save":1}`)
+			if strings.Contains(first.log.String(), "the phone has its apps") {
+				t.Fatal("it had all of them before he paused it")
+			}
+
+			second := home(t, service, apps(all...))
+			for _, one := range all {
+				if !slices.Contains(strings.Fields(second.phone.Asks("apps")), one.Package) {
+					t.Errorf("the phone has %q", second.phone.Asks("apps"))
+				}
+			}
+			second.ends(`{"last_save":1}`)
+		})
+	}
+}
+
 // A phone that was locked until now becomes a whole one with all that it had, and a locked one again is as closed as ever.
 func TestWholeAfterLocked(t *testing.T) {
 	service := newPhones(t)
@@ -454,7 +520,9 @@ func TestNewWhole(t *testing.T) {
 		"another word":         {"yes", "[" + one + "]", "app/1.apk", false},
 		"no word":              {"", "[" + one + "]", "app/1.apk", false},
 		"no list":              {"1", "", "app/1.apk", false},
-		"empty":                {"1", "[]", "app/1.apk", false},
+		"without any app":      {"1", "[]", "app/9.apk", true},
+		"of no kind of phone":  {"1", "[]", "app/9", false},
+		"no list of apps":      {"1", "null", "app/1.apk", false},
 		"no JSON":              {"1", "apps", "app/1.apk", false},
 		"another first":        {"1", "[" + two + "," + one + "]", "app/1.apk", false},
 		"twice":                {"1", "[" + one + "," + strings.Replace(two, "films", "shop", 1) + "]", "app/1.apk", false},

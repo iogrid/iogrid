@@ -19,7 +19,7 @@ import { usePauses, type Pauses } from "@/lib/home/use-pauses";
 import { inOrder, isOpen, phoneSays } from "@/lib/home/words";
 import { useApart } from "@/lib/home/apart";
 import { goes as earnedGoes, useAsks } from "@/lib/home/keep";
-import { aboutOf, clock, goToPhone, minutePrice, needsTokens, pausePhone, pausesHere, when, why, type Phone as MyPhone } from "@/lib/phones";
+import { aboutOf, clock, goToPhone, minutePrice, namesOn, needsTokens, pausePhone, pausesHere, when, why, type Phone as MyPhone } from "@/lib/phones";
 import { useLate } from "@/lib/use-late";
 import { useWorkspace, useWorkspaceLink } from "@/lib/use-workspace";
 import { sumOf, total, useWallet, type Wallet } from "@/lib/wallet";
@@ -416,7 +416,7 @@ function goes({ read, phones, workspace, none, link }: { read: Wallet; phones: M
       children: (
         <>
           <News>Open a phone.</News>
-          <p className="big">An iPhone or an Android phone, here in your browser, with your own app on it.</p>
+          <p className="big">An iPhone or an Android phone, here in your browser, with your own app on it if you like.</p>
           <div className="acts row">
             <ButtonLink href={all}>{has ? "Open a phone" : "See what one costs"}</ButtonLink>
           </div>
@@ -477,12 +477,11 @@ function goes({ read, phones, workspace, none, link }: { read: Wallet; phones: M
 /** `apart`: on a mobile its button stands below the headline already. */
 function OnePhone({ phone, apart, children }: { phone: MyPhone; apart: boolean; children: React.ReactNode }) {
   const { name, platform } = phone;
-  const apps = phone.apps?.length ? phone.apps.map((a) => a.app) : [phone.app];
   return (
     <PhoneCard
       name={name}
       says={phoneSays(phone)}
-      picture={<Phone kind={platform === "android" ? "android" : "ios"} size={3} state={isOpen(phone) ? "open" : "paused"} apps={apps} />}
+      picture={<Phone kind={platform === "android" ? "android" : "ios"} size={3} state={isOpen(phone) ? "open" : "paused"} apps={namesOn(phone)} />}
     >
       {apart ? <span className="hide-m grid">{children}</span> : children}
     </PhoneCard>

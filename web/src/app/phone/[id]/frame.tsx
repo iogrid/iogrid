@@ -5,7 +5,7 @@ import * as React from "react";
 import { FocusedHeading } from "@/components/visitor-message";
 import { Logo, Phone as Drawn, Still } from "@/design";
 import { isOwnWindow } from "@/lib/demo/own-window";
-import { aboutOf, homeOf, phonesOf, type Phone } from "@/lib/phones";
+import { aboutOf, homeOf, namesOn, phonesOf, type Phone } from "@/lib/phones";
 import { useTitle } from "@/lib/use-title";
 import { cn } from "@/lib/utils";
 
@@ -119,7 +119,7 @@ export function Told({ title, tab = title, text, now, children, after }: ToldPro
         </div>
         <div className="mpic">
           <div className="cp1">
-            <Drawn kind={phone?.platform} state="paused" apps={phone ? (phone.apps?.length ? phone.apps.map((a) => a.app) : [phone.app]) : []} />
+            <Drawn kind={phone?.platform} state="paused" apps={phone ? namesOn(phone) : []} />
           </div>
         </div>
       </div>

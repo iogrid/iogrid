@@ -23,6 +23,7 @@ import {
   keepingOne,
   lasts,
   mostOfDay,
+  namesOn,
   needsTokens,
   together,
   usedSoFar,
@@ -94,7 +95,7 @@ function Picture({ phone, workspace, className, children }: { phone: Phone; work
 export const drawn = (phone: Phone) => ({
   kind: phone.platform,
   state: isOpen(phone) ? ("open" as const) : ("paused" as const),
-  apps: phone.apps?.length ? phone.apps.map((a) => a.app) : [phone.app],
+  apps: namesOn(phone),
 });
 
 interface GoInProps {
@@ -159,8 +160,8 @@ function news(there: Phone[], open: number, gone: boolean): string {
 function List({ workspace }: { workspace: string }) {
   const { all, failed, again } = usePhones(workspace);
   const [find, setFind] = React.useState("");
-  /** The name of a phone for one time that he has just closed. */
-  const [gone, setGone] = React.useState<string>();
+  /** A phone for one time that he has just closed. */
+  const [gone, setGone] = React.useState<Phone>();
   const pause = usePause(workspace, again, setGone);
   const router = useRouter();
   // After a pause the phones change their places, and after a question the page lies under his finger again.
@@ -261,7 +262,7 @@ function List({ workspace }: { workspace: string }) {
             </p>
           ) : null}
           <p role="status" className={gone ? "lead" : "vh"} style={{ marginTop: gone ? 12 : 0 }}>
-            {gone && wasTemporary(`“${gone}”`)}
+            {gone && wasTemporary(`“${gone.name}”`, gone)}
           </p>
           {many ? (
             <label className="find" style={{ display: "block", marginTop: "1.375rem" }}>
@@ -334,7 +335,7 @@ function Apps({ phones, all, workspace, make }: { phones: Phone[]; all: Phones; 
   const [asks, setAsks] = React.useState(false);
   const on = new Map<string, { names: string[]; file?: Sent }>();
   for (const p of phones)
-    for (const a of p.apps?.length ? p.apps : [{ app: p.app }]) {
+    for (const a of p.apps ?? [{ app: p.app }]) {
       const { names = [], file } = on.get(a.app) ?? {};
       on.set(a.app, { names: [...new Set([...names, p.name])], file: file ?? ("build_id" in a && all.platforms.includes(p.platform) ? a : undefined) });
     }
@@ -343,17 +344,21 @@ function Apps({ phones, all, workspace, make }: { phones: Phone[]; all: Phones; 
   const takes = phones.filter((p) => p.stays && all.whole?.includes(p.platform));
   return (
     <>
-      <Rows label="Apps">
-        {[...on].map(([app, { names, file }]) => (
-          <Row key={app} picture={<AppSign name={app} />} title={app} more={`On ${where(names)}`}>
-            {file ? (
-              <ButtonLink look="line" small about={app} href={showOf(workspace, file)}>
-                Show it to others
-              </ButtonLink>
-            ) : null}
-          </Row>
-        ))}
-      </Rows>
+      {on.size ? (
+        <Rows label="Apps">
+          {[...on].map(([app, { names, file }]) => (
+            <Row key={app} picture={<AppSign name={app} />} title={app} more={`On ${where(names)}`}>
+              {file ? (
+                <ButtonLink look="line" small about={app} href={showOf(workspace, file)}>
+                  Show it to others
+                </ButtonLink>
+              ) : null}
+            </Row>
+          ))}
+        </Rows>
+      ) : (
+        <p className="soft">No app that you brought is on a phone.</p>
+      )}
       <div className="row" style={{ marginTop: 10 }}>
         {takes.length > 1 ? (
           <Button look="word" onClick={() => setAsks(true)}>

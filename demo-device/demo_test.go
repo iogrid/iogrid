@@ -764,13 +764,19 @@ func TestEnvironment(t *testing.T) {
 	app := filepath.Join(t.TempDir(), "app.zip")
 	must(t, os.WriteFile(app, []byte("zip"), 0o600))
 	good := map[string]string{"DEMO_URL": "wss://build.example.org/v1/demos/1/device", "DEMO_DEVICE_KEY": key, "DEMO_APP": app, "DEMO_SECONDS": "600"}
-	for name, change := range map[string][2]string{
-		"good": {}, "on this machine": {"DEMO_URL", "ws://127.0.0.1:1/x"}, "bad: not encrypted": {"DEMO_URL", "ws://build.example.org/x"},
+	none := filepath.Join(filepath.Dir(app), "apps.json")
+	must(t, os.WriteFile(none, []byte("[]"), 0o600))
+	for name, change := range map[string][]string{
+		"good": {"", ""}, "on this machine": {"DEMO_URL", "ws://127.0.0.1:1/x"}, "bad: not encrypted": {"DEMO_URL", "ws://build.example.org/x"},
 		"bad: a name that looks like this machine": {"DEMO_URL", "ws://127.0.0.1.example.org/x"}, "bad: no address": {"DEMO_URL", ""},
 		"bad: no key": {"DEMO_DEVICE_KEY", ""}, "bad: no app": {"DEMO_APP", "/no/app.zip"}, "bad: no time": {"DEMO_SECONDS", "soon"},
-		"a phone without a time limit": {"DEMO_SECONDS", "63072000"},
+		"a phone without a time limit": {"DEMO_SECONDS", "63072000"}, "bad: no app, and a word for a whole phone": {"DEMO_APP", "/no/app.zip", "DEMO_HOME", "1"},
+		"a whole phone without any app": {"DEMO_APP", "/no/app.zip", "DEMO_HOME", "1", "DEMO_APPS", none},
 	} {
 		t.Run(name, func(t *testing.T) {
+			for i := 2; i < len(change); i += 2 {
+				t.Setenv(change[i], change[i+1])
+			}
 			for k, v := range good {
 				if k == change[0] {
 					v = change[1]

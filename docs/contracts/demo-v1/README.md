@@ -287,10 +287,12 @@ at its top. It has two gzip members, `demo/` packed and the apps as they are: th
 address of the direct way.
 
 **The phone of its owner** has two more words, always both: `DEMO_HOME=1`, and `DEMO_APPS`, a file beside the apps with all that the phone shall have, the oldest first:
-`[{"file":"app/1.apk","id":"org.example.shop","name":"Shop"}]`, 1 to 20 of them. `DEMO_APP` is the file of the first one. Only one of the two words, another value, or a list that is
-not so: a fault of the order, and no phone starts. An app whose file has another identifier than its `id`, or that the phone refuses, is left out and the phone starts
-without it. With the data of a phone that stays ([phones-v1](../phones-v1/README.md)) the list is also what goes: an app that was in the list of the opening before
-and is in this one no more is removed, with its data. An app that its owner has installed himself on the phone stays.
+`[{"file":"app/1.apk","id":"org.example.shop","name":"Shop"}]`, at most 20 of them. `DEMO_APP` is the file of the first one. The list may be empty, `[]`: the phone has its home
+screen, its browser, its settings and what else the system brings, and no app of its owner. Then there is no file with the name in `DEMO_APP`, and only its ending counts:
+`app/1.apk` is an Android phone, `app/1.zip` an iPhone. Only one of the two words, another value, or a list that is not so: a fault of the order, and no phone starts. An app
+whose file has another identifier than its `id`, or that the phone refuses, is left out and the phone starts without it. With the data of a phone that stays
+([phones-v1](../phones-v1/README.md)) the list is also what goes: an app that was in the list of the opening before and is in this one no more is removed, with its data, the
+last one too. An app that its owner has installed himself on the phone stays.
 
 `DEMO_DIRECT=off` is not from the order: the program on the Mac sets it when the owner does not want that visitors see the address of
 his home. Then `hello` has no `direct`, and nobody tries. Without it the direct way is on.

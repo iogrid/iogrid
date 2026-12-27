@@ -34,6 +34,7 @@ type robot struct {
 	app   android.App
 
 	before []string // the apps that the order had the last time
+	all    bool     // each app of this order has had its turn. Until then one that is not in the phone has not come yet, and nobody has removed it
 
 	news  chan struct{} // one of the next two has changed
 	sight sync.Mutex    // around them
@@ -216,6 +217,7 @@ func (r *robot) brings(ctx context.Context) error {
 			r.whole.refused(one, r.log, err)
 		}
 	}
+	r.all = true
 	if err := r.phone.Icons(ctx, icons); ctx.Err() != nil {
 		return ctx.Err()
 	} else if err != nil { // they are in the list of all apps
@@ -263,7 +265,9 @@ func (r *robot) off(ctx context.Context) error {
 		if err := r.phone.Reached(ctx); err != nil {
 			r.log("before the last save: %v", err)
 		}
-		if is, err := r.phone.All(ctx); err != nil {
+		if !r.all {
+			r.log("it ends before it had all its apps: he has removed none")
+		} else if is, err := r.phone.All(ctx); err != nil {
 			r.log("which apps he has removed is not known: %v", err)
 		} else {
 			r.whole.gone(is)

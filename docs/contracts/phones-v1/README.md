@@ -17,7 +17,7 @@ Beside what demo-v1 says, only for a phone whose data is kept:
 
 **No `PHONE_DATA_URL`: nothing is fetched and nothing saved.** The phone is a temporary one, or its data is not kept yet. Neither is an error.
 One without the other is a fault of the order: the program ends before it starts a phone.
-The app comes with every order, as before (`DEMO_APP`), also when the data has it already.
+The app comes with every order, as before (`DEMO_APP`), also when the data has it already. A phone without any app is saved and comes back like every other one.
 
 ## The four calls
 
@@ -85,7 +85,7 @@ A phone with several apps (demo-v1, `DEMO_APPS`) says here what happened to one 
 
 | | |
 |---|---|
-| `removed` | its owner has removed it on the phone itself. The service takes it out of the list, unless he has put another build of it there meanwhile. The last app stays, and is empty at the next opening |
+| `removed` | its owner has removed it on the phone itself. The service takes it out of the list, unless he has put another build of it there meanwhile. That may be the last one: the phone stays, without any app |
 | `not_installed` | it did not get onto the phone in this opening. What was saved of it is carried along, and the card of the phone says so. The reason stands in the log of the order |
 
 Another word, or an app that was not in the list of this opening, changes nothing.

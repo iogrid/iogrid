@@ -68,7 +68,7 @@ func opensIPhone(t *testing.T, service *depot.Service, before ...func(*visitOnMa
 	s := settings{url: "ws" + strings.TrimPrefix(o.relay.URL, "http"), key: key, app: "app.zip", sources: "swift",
 		work: t.TempDir(), reports: filepath.Join(o.folder, "build"), first: 2 * time.Second, whole: ofOwner}
 	ofOwner = nil
-	if s.whole != nil {
+	if s.whole != nil && len(s.whole.apps) > 0 {
 		s.app = s.whole.apps[0].File
 	}
 	stopped, stop := context.WithCancel(context.Background())
@@ -971,6 +971,7 @@ func TestIPhoneStayTrial(t *testing.T) {
 	t.Run("zone", func(t *testing.T) { iPhoneTrial(t, try, apps, "SHORT=zone") })
 	t.Setenv("STAND_IN_OWNER", "yes")
 	t.Run("whole", func(t *testing.T) { iPhoneTrial(t, try, apps, "WHOLE=1") })
+	t.Run("bare", func(t *testing.T) { iPhoneTrial(t, try, apps, "WHOLE=1", "SHORT=bare") })
 	t.Run("pauses", func(t *testing.T) { iPhoneTrial(t, try, apps, "WHOLE=1", "SHORT=pauses") })
 	t.Run("settings", func(t *testing.T) { iPhoneTrial(t, try, apps, "WHOLE=1", "SHORT=settings") })
 }
@@ -993,7 +994,7 @@ func iPhoneTrial(t *testing.T, try, apps string, more ...string) {
 		if err != nil {
 			t.Fail()
 		}
-		if slices.Contains(more, "SHORT=zone") { // it takes nothing to another Mac
+		if slices.Contains(more, "SHORT=zone") || slices.Contains(more, "SHORT=bare") { // these take nothing to another Mac
 			return
 		}
 		must(t, os.Rename(filepath.Join(out, "phone.data"), filepath.Join(apps, "phone.data")))

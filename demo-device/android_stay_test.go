@@ -683,6 +683,8 @@ func TestStayTrial(t *testing.T) {
 	t.Run("locked", func(t *testing.T) { stayTrial(t, "the first Mac", "another one") })
 	t.Run("whole", func(t *testing.T) { stayTrial(t, "the first Mac", "another one", "WHOLE=1") })
 	t.Run("zone", func(t *testing.T) { stayTrial(t, "the first Mac", "", "SHORT=zone") })
+	t.Run("bare", func(t *testing.T) { stayTrial(t, "the first Mac", "", "WHOLE=1", "SHORT=bare") })
+	t.Run("early", func(t *testing.T) { stayTrial(t, "the first Mac", "", "WHOLE=1", "SHORT=early") })
 	t.Run("short", func(t *testing.T) { stayTrial(t, "the first Mac", "another one", "WHOLE=1", "SHORT=1") })
 	t.Run("pauses", func(t *testing.T) { stayTrial(t, "the first Mac", "another one", "WHOLE=1", "SHORT=pauses") })
 	t.Run("rights", func(t *testing.T) { stayTrial(t, "the first Mac", "another one", "WHOLE=1", "SHORT=rights") })
@@ -691,7 +693,11 @@ func TestStayTrial(t *testing.T) {
 func stayTrial(t *testing.T, first, another string, more ...string) {
 	phone, folder := madeup.New(t), t.TempDir()
 	phone.Say("times", "100ms") // a second of Android, and standin_test.go has the same for this program
-	try, out := filepath.Join(folder, "stay"), t.TempDir()
+	if slices.Contains(more, "SHORT=early") {
+		phone.Say("slow install", "1s")
+	}
+	try, out := filepath.Join(folder, "stay"), filepath.Join(folder, "out")
+	must(t, os.Mkdir(out, 0o700))
 	if said, err := exec.Command("go", "build", "-race", "-o", try, "./try/stay").CombinedOutput(); err != nil {
 		t.Fatalf("%v: %s", err, said)
 	}
@@ -706,7 +712,8 @@ func stayTrial(t *testing.T, first, another string, more ...string) {
 	must(t, os.MkdirAll(filepath.Join(phone.Folder, "data", "system"), 0o700))
 	must(t, os.WriteFile(filepath.Join(phone.Folder, "data", "system", "prepared"), []byte("yes"), 0o600))
 	for _, name := range []string{first, another} {
-		cmd := exec.Command(try, folder, out, self(t))
+		cmd := exec.Command(try, ".", "out", self(t)) // in its folder, as stay.sh starts it: so the apps have the names that they have there
+		cmd.Dir = folder
 		cmd.Env = append(append(os.Environ(), more...), "AS_DEMO_DEVICE="+phone.Folder, "AS_DEMO_PROGRAMS="+programsOf(phone), "STAY_DATA="+filepath.Join(phone.Folder, "data"), "STAY_PROGRAM="+self(t))
 		said, err := cmd.CombinedOutput()
 		t.Logf("%s: %v\n%s", name, err, said)

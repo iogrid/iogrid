@@ -160,7 +160,8 @@ func writeSource(w io.Writer, kit []byte, files []sourceFile) error {
 // claimed is a demo that this pod makes the order for.
 type claimed struct {
 	id, link, workspace, user, key, build, artifact, platform, order, dataURL, phone string
-	// apps are those of the phone of its owner. A demo without any shows the one of its link, and nothing else of the phone.
+	// apps are those of the phone of its owner, which may be none. With nil it is a demo: it shows the app of its link, and nothing else of
+	// the phone.
 	apps []listedApp
 }
 
@@ -268,7 +269,8 @@ func (s *Service) filesOf(ctx context.Context, c claimed) ([]sourceFile, error) 
 			return f, err
 		}}, nil
 	}
-	if len(c.apps) == 0 {
+	// Without an app and not whole: it was made when phones of its platform were, and they are not any more. No build is called "", which ends it.
+	if c.apps == nil {
 		f, err := app(c.build, c.artifact, appPath[c.platform])
 		return []sourceFile{f}, err
 	}
@@ -278,7 +280,7 @@ func (s *Service) filesOf(ctx context.Context, c claimed) ([]sourceFile, error) 
 		Name string `json:"name"`
 	}
 	var files []sourceFile
-	var list []entry
+	list := []entry{} // without any app it is there too, and empty
 	for i, a := range c.apps {
 		f, err := app(a.Build, a.Artifact, pathOf(c.platform, i))
 		if err != nil {
@@ -337,7 +339,7 @@ func (s *Service) submit(ctx context.Context, c claimed) (string, error) {
 		envID: c.id, envURL: s.deviceURL + "/v1/demos/" + c.id + "/device", envApp: appPath[c.platform],
 		envLimit: strconv.Itoa(builds.NoTimeLimit),
 	}
-	if len(c.apps) > 0 {
+	if c.apps != nil { // without any app envApp still says which kind of phone it is
 		env[envApp], env[envApps], env[envHome] = pathOf(c.platform, 0), appList, "1"
 	}
 	secrets := map[string]string{secretKey: key}

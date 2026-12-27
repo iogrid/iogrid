@@ -267,6 +267,63 @@ test("a new customer uses his own app on a phone until his GRID are used up, and
   await expect(list.getByRole("heading", { name: "The second is paused." })).toBeVisible();
   expect(await fourth.ended, "the Mac is free again").toBe(0);
 
+  // And a phone without any app: one press more than the way to it, and nothing to bring.
+  await list.goto(phonesPage);
+  await list.getByRole("link", { name: "New phone" }).click();
+  await list.getByText("Its name, and how long it stays").click();
+  await list.getByLabel("Its name").fill("Empty");
+  await list.evaluate(() => void (window.open = () => null));
+  await list.getByRole("button", { name: "Open it", exact: true }).click();
+  const empty = list.getByRole("application", { name: "Screen of Empty" });
+  /** Its own colours, by the same recording. */
+  const has = async (part: keyof typeof COLOURS, why: string) => {
+    const bar = () => empty.evaluate((c: HTMLCanvasElement) => [...c.getContext("2d", { willReadFrequently: true })!.getImageData(8, 8, 1, 1).data].slice(0, 3));
+    await expect.poll(async () => (await bar()).every((v, i) => Math.abs(v - COLOURS[part][i]!) < 12), `${why}: "${part}"`).toBe(true);
+  };
+  const ends = async (mac: { ended: Promise<number | null> }) => {
+    await list.getByRole("button", { name: "Pause", exact: true }).click();
+    await expect(list.getByRole("heading", { name: "Empty is paused." })).toBeVisible();
+    await expect(list.getByText(/^Saved at .*\. It opens as you left it\.$/)).toBeVisible({ timeout: 40_000 });
+    expect(await mac.ended, "the Mac is free again").toBe(0);
+  };
+  const fifth = await phones.mac();
+  await expect(empty).toBeVisible({ timeout: 60_000 });
+  await has("home", "it has a home screen");
+  await empty.click();
+  await list.waitForTimeout(1_000);
+  await has("home", "there is no app under his finger");
+  await keep(list, "10-without-an-app");
+  await ends(fifth);
+
+  // His first app comes, is there at the next opening, and goes again.
+  const alone = await context.newPage();
+  await alone.goto(phonesPage);
+  await alone.getByRole("link", { name: "About it Empty" }).click();
+  await expect(alone.getByText("Its browser, its settings and what else comes with an Android. No app that you brought.")).toBeVisible();
+  await alone.getByRole("button", { name: "Bring an app" }).click();
+  await alone.getByRole("button", { name: "Take one that is here already" }).click();
+  await alone.getByRole("list", { name: "Apps that are here" }).getByRole("button", { name: "Take it Shop.apk" }).click();
+  const its = alone.getByRole("list", { name: "Apps on it" }).getByRole("listitem");
+  await expect(its.locator("b")).toHaveText(["Shop"]);
+  await list.getByRole("button", { name: "Open it again" }).click();
+  const sixth = await phones.mac();
+  await expect(empty).toBeVisible({ timeout: 60_000 });
+  await has("home", "the home screen comes first");
+  await empty.click();
+  await has("start", "his first app opens from there");
+  await ends(sixth);
+  await its.getByRole("button", { name: "Take it off Shop" }).click();
+  await alone.waitForTimeout(500);
+  await alone.getByRole("dialog").getByRole("button", { name: "Take it off" }).click();
+  await expect(alone.getByText(/No app that you brought\.$/)).toBeVisible();
+  await keep(alone, "11-his-last-app-is-off");
+  await list.getByRole("button", { name: "Open it again" }).click();
+  const seventh = await phones.mac();
+  await expect(empty).toBeVisible({ timeout: 60_000 });
+  await has("home", "the phone is there without it");
+  await ends(seventh);
+  await alone.close();
+
   expect(wrong).toEqual([]);
   await context.close();
 });

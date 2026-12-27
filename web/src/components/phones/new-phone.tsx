@@ -121,6 +121,8 @@ function Form({ workspace, all, has, from }: { workspace: string; all: Phones; h
   const no = send.no ?? (app && noBefore(app, kind, send.most));
   const keeps = !!all.keeps_data?.includes(kind);
   const whole = !!all.whole?.includes(kind);
+  /** The phone opens without an app of his, too. */
+  const bare = !!all.without_app?.includes(kind);
   const mac = wallet.macs?.find((m) => m.mac && (m.state === "waits" || m.state === "works"));
 
   const choose = (next?: App) => {
@@ -147,9 +149,9 @@ function Form({ workspace, all, has, from }: { workspace: string; all: Phones; h
   const go = async () => {
     setMistake(undefined);
     if (made.current) return enter(made.current);
-    if (!app || no?.file) return setAsked(true);
+    if (no?.file || (!app && !bare)) return setAsked(true);
     await send.send(app, async (sent) => {
-      made.current = await makePhone(workspace, { ...sent, name: name.trim(), temporary });
+      made.current = await makePhone(workspace, { ...(sent ?? { platform: kind }), name: name.trim(), temporary });
     });
     if (made.current) await enter(made.current);
   };
@@ -222,7 +224,7 @@ function Form({ workspace, all, has, from }: { workspace: string; all: Phones; h
               )}
               <ChooseApp
                 word="Put my app on it"
-                hint="A phone needs one app for now."
+                hint={!bare ? "A phone needs one app for now." : temporary ? "" : "Or later."}
                 kind={kind}
                 app={app}
                 then={whole ? "goes on it first" : "goes on it"}
@@ -230,26 +232,29 @@ function Form({ workspace, all, has, from }: { workspace: string; all: Phones; h
                 busy={busy || !!made.current}
                 no={no}
                 instead={
-                  other && platforms.includes(other) ? (
-                    <Button
-                      small
-                      look="line"
-                      onClick={() => {
-                        setKind(other);
-                        send.setNo(undefined);
-                      }}
-                    >
-                      Take an {KIND[other]}
-                    </Button>
-                  ) : (
-                    <Button look="word" onClick={() => choose(undefined)}>
-                      Not this one
-                    </Button>
-                  )
+                  <>
+                    {other && platforms.includes(other) ? (
+                      <Button
+                        small
+                        look="line"
+                        onClick={() => {
+                          setKind(other);
+                          send.setNo(undefined);
+                        }}
+                      >
+                        Take an {KIND[other]}
+                      </Button>
+                    ) : null}
+                    {bare || !(other && platforms.includes(other)) ? (
+                      <Button look="word" onClick={() => choose(undefined)}>
+                        {bare ? "Without an app" : "Not this one"}
+                      </Button>
+                    ) : null}
+                  </>
                 }
                 onApp={choose}
               />
-              {asked && !app ? (
+              {asked && !app && !bare ? (
                 <p role="alert" className="mistake" style={{ margin: 0 }}>
                   Put your app on it first.
                 </p>

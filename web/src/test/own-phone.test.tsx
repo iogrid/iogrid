@@ -836,6 +836,21 @@ describe("the page of a phone", () => {
       expect(screen.queryByRole("button", { name: "Open it again" })).toBeNull();
     });
 
+    it("says nothing of an app when it has none", async () => {
+      more = { app: "", apps: [], last: undefined };
+      await show();
+      await act(async () => Socket.all[0]!.onopen!());
+      expect(screen.getAllByRole("listitem").map((li) => li.textContent)).toContain("It gets ready");
+      await picture();
+      await press("Menu");
+      await press("Pause");
+      expect(screen.getByText("It was made for one time, so it goes for good.")).toBeInTheDocument();
+      await press("Pause it");
+      await say({ t: "demo", ...demo, app: "", state: "ended", reason: "ended_by_visitor" });
+      expect(screen.getByRole("heading", { name: "This phone was made for one time and is gone." })).toHaveFocus();
+      expect(screen.getByText("You can make a new one at any time.")).toBeVisible();
+    });
+
     it("does not say that its app is still here when the file of that is gone", async () => {
       await show();
       await say({ t: "demo", ...demo, state: "ended", reason: "app_gone" });
@@ -940,7 +955,7 @@ describe("the page of a phone", () => {
   });
 
   it.each<[Partial<Phone>, string]>([
-    [{ keeps_data: false }, "Its minutes cost nothing then. What you do on it is not kept: each time you open it, its app starts fresh."],
+    [{ keeps_data: false }, "Its minutes cost nothing then. What you do on it is not kept: each time you open it, it starts fresh."],
     [{ stays: false }, "It was made for one time, so it goes for good. Its app is still here."],
   ])("is paused only after a question where something is gone by it: %j", async (part, words) => {
     more = part;
@@ -1108,7 +1123,7 @@ describe("the page of a phone", () => {
   });
 
   it.each([
-    [404, "not_found", "This phone was made for one time and is gone.", "Its app is still here.", false],
+    [404, "not_found", "This phone was made for one time and is gone.", "The apps that you have brought are still here.", false],
     [409, "phone_deleted", "This phone is deleted.", "You can bring it back for 7 days, on the page with your phones.", false],
     [503, "busy", "No Mac is free right now.", "All of them are busy. It cost you nothing.", true],
     [409, "too_many_for_workspace", "For Ada does not open.", "You have as many phones open as you can have at a time. Pause one, then this one opens.", true],

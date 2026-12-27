@@ -7,6 +7,8 @@
 # env WHOLE=1 SHORT=rights bash stay.sh: only what an owner allows an app and chooses on his phone, and whether the next opening has it, about 5 minutes.
 # env WHOLE=1 SHORT=pauses bash stay.sh: used and paused three times in a row, about 5 minutes.
 # env WHOLE=1 WEB=1 bash stay.sh: only its browser: a web page by a link, and a long address that is pasted, about 1 minute.
+# env WHOLE=1 SHORT=bare bash stay.sh: a phone without any app, the first one that comes and goes, about 3 minutes. With WEB=1 also its browser.
+# env WHOLE=1 SHORT=early bash stay.sh: paused while his apps still go onto it, then opened again, about 3 minutes.
 # A phone.data beside it (from the results of this on another Mac) is the first phone that is opened.
 cd "$(dirname "$0")" || exit 1
 mkdir -p out build

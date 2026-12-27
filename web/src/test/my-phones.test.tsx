@@ -366,6 +366,85 @@ describe("a new phone", () => {
     expect(calls("POST")).toEqual([]);
   });
 
+  describe("without an app", () => {
+    beforeEach(() => {
+      Object.assign(all, { platforms: ["android", "ios"], whole: ["android", "ios"], without_app: ["android", "ios"] });
+    });
+    const made = (what: object) => [["", { workspace_id: WORKSPACE, name: "", temporary: false, ...what }]];
+
+    it("opens with one press, and an app is an offer", async () => {
+      await show();
+      expect(screen.getByText(/^Or later\. For an Android it is a file that ends in \.apk\./)).toBeVisible();
+      expect(screen.queryByText(/needs one app/)).toBeNull();
+      await press(OPEN);
+      expect(calls("POST")).toEqual(made({ platform: "android" }));
+      expect(screen.queryByRole("alert")).toBeNull();
+      expect(sessionStorage.getItem("iogrid-phone-begins")).toContain(TWO);
+    });
+
+    it("is an iPhone with one press more, with its name and for one time", async () => {
+      await show();
+      fireEvent.click(screen.getByRole("radio", { name: /iPhone/ }));
+      fireEvent.change(screen.getByLabelText("Its name"), { target: { value: "For Ada" } });
+      fireEvent.click(screen.getByLabelText(/For one time/));
+      expect(screen.queryByText(/Or later/), "it has no later").toBeNull();
+      await press(OPEN);
+      expect(calls("POST")).toEqual(made({ platform: "ios", name: "For Ada", temporary: true }));
+    });
+
+    it("is what a wrong file leads to", async () => {
+      await show();
+      await choose(new File(["x"], "photos.aab"));
+      expect(screen.getByRole("alert")).toBeVisible();
+      await press(OPEN);
+      expect(calls("POST"), "the file is still there: nobody has said without").toEqual([]);
+      await press("Without an app");
+      expect(screen.queryByRole("alert")).toBeNull();
+      await press(OPEN);
+      expect(calls("POST")).toEqual(made({ platform: "android" }));
+    });
+
+    it("can be taken with the other kind of phone in sight", async () => {
+      await show();
+      await choose(new File(["an app"], "Shop.zip"));
+      expect(screen.getByRole("button", { name: "Take an iPhone" })).toBeVisible();
+      await press("Without an app");
+      expect(screen.getByRole("radio", { name: /Android/ })).toBeChecked();
+      await press(OPEN);
+      expect(calls("POST")).toEqual(made({ platform: "android" }));
+    });
+
+    it("takes the app when there is one", async () => {
+      await show();
+      await choose();
+      await press(OPEN);
+      await (await upload()).answers(201, SENT);
+      await waitFor(() => expect(calls("POST").at(-1)).toEqual(made({ build_id: SENT.build_id, artifact: SENT.artifact })[0]));
+    });
+
+    it("says why it was not made, and is made with the next press", async () => {
+      refused["POST /"] = [409, "app_needed"];
+      await show();
+      await press(OPEN);
+      expect(await screen.findByRole("alert")).toHaveTextContent("This phone needs an app for now. Put yours on it first.");
+      await press(OPEN);
+      await waitFor(() => expect(sessionStorage.getItem("iogrid-phone-begins")).toContain(TWO));
+    });
+
+    it("is only for the kinds that the service names", async () => {
+      all.without_app = ["ios"];
+      await show();
+      expect(screen.getByText(/A phone needs one app for now\./)).toBeVisible();
+      await press(OPEN);
+      expect(screen.getByRole("alert")).toHaveTextContent("Put your app on it first.");
+      expect(calls("POST")).toEqual([]);
+      fireEvent.click(screen.getByRole("radio", { name: /iPhone/ }));
+      expect(screen.queryByRole("alert"), "that was about the other one").toBeNull();
+      await press(OPEN);
+      expect(calls("POST")).toEqual(made({ platform: "ios" }));
+    });
+  });
+
   it("takes an app that is here already, a name, and that it is for one time", async () => {
     apps = [
       { build_id: "d".repeat(32), artifact: "New.apk", platform: "android", git_ref: "main", built_at: "2026-12-25T10:00:00Z" },
@@ -693,6 +772,23 @@ describe("my phones", () => {
     expect(router.replace, "he reads that first").not.toHaveBeenCalled();
   });
 
+  it("say of one without an app what is true of it", async () => {
+    all.phones = [phone({ name: "Mine", app: "", apps: [], stays: false, state: "running", opening: { ...running, app: "" } })];
+    await show();
+    const picture = screen.getByRole("article", { name: "Mine" });
+    expect(picture.querySelectorAll(".letter"), "no app without a name is drawn on it").toHaveLength(0);
+    expect(screen.getByText("No app that you brought is on a phone.")).toBeVisible();
+    await press("Pause Mine");
+    expect(screen.getByRole("dialog", { name: "Pause Mine?" })).toHaveTextContent("It was made for one time, so it goes for good.");
+    expect(screen.getByRole("dialog", { name: "Pause Mine?" })).not.toHaveTextContent("Its app");
+    fetched.mockImplementationOnce(async () => {
+      all.phones = [];
+      return new Response(null, { status: 204 });
+    });
+    await press("Pause it");
+    expect(await screen.findByText("“Mine” was made for one time and is gone. You can make a new one at any time.")).toBeVisible();
+  });
+
   it("say what there is, for how long, and lead to more in time", async () => {
     all.phones = [phone({ state: "running", opening: running })];
     all.credit = money(14.5);
@@ -826,7 +922,7 @@ describe("the page about a phone", () => {
     ["the store was away", { trouble: "not_sent", data }, `It opens as it was ${at}. Anything you did after that is lost: it could not be saved. That was our fault.`],
     ["does not start with it", { trouble: "unreadable", data }, `It did not start with what was saved ${at}. Open it, and choose how it goes on.`],
     ["a Mac with an older system", { trouble: "other_system", data }, "The Mac did not fit what is saved on it. Nothing is lost. Try again later."],
-    ["not kept", { keeps_data: false }, "What you do on it is not kept: each time you open it, its app starts fresh."],
+    ["not kept", { keeps_data: false }, "What you do on it is not kept: each time you open it, it starts fresh."],
     ["not kept any more", { keeps_data: false, data }, "What is saved on it is safe, but we cannot reach it at the moment."],
     ["temporary", { stays: false, keeps_data: false }, undefined],
   ])("says what becomes of the things that he does on it: %s", async (_, part, words) => {
@@ -1061,12 +1157,52 @@ describe("the apps of a phone", () => {
     expect(screen.getByRole("button", { name: "Bring an app" }), "the keys go on from here").toHaveFocus();
   });
 
+  it("can all be gone, and the first one comes again", async () => {
+    all.without_app = ["android"];
+    all.phones[0]!.apps = [SHOP];
+    await show();
+    await press("Take it off Shop");
+    await press("Take it off", screen.getByRole("dialog"));
+    expect(await screen.findByText("Its browser, its settings and what else comes with an Android. No app that you brought.")).toBeVisible();
+    expect(screen.queryByRole("list", { name: "Apps on it" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Take it off/ })).toBeNull();
+    expect(screen.getByRole("button", { name: "Bring an app" })).toHaveFocus();
+    await press("Bring an app");
+    await choose(CINEMA);
+    await (await upload()).answers(201, { ...SENT, artifact: "Cinema.apk" });
+    await waitFor(() => expect(rows()).toEqual(["Cinema"]));
+  });
+
+  it("are not named where there are none", async () => {
+    all.without_app = ["android", "ios"];
+    all.phones = [phone({ name: "For Ada", app: "", apps: [], data: { version: 1, saved_at: "2026-12-26T10:00:00Z" }, keeps_data: true })];
+    render(<OnePhone id={ONE} />);
+    await screen.findByRole("button", { name: "Delete For Ada" });
+    await press("Delete For Ada");
+    const asks = screen.getByRole("dialog", { name: "Delete For Ada?" });
+    expect(asks).toHaveTextContent("After that it is gone for good, with all that is saved on it.");
+    cleanup();
+    delete all.phones[0]!.data;
+    render(<OnePhone id={ONE} />);
+    await screen.findByRole("button", { name: "Delete For Ada" });
+    await press("Delete For Ada");
+    expect(screen.getByRole("dialog", { name: "Delete For Ada?" })).toHaveTextContent("After that it is gone for good.");
+    cleanup();
+    all.whole = [];
+    render(<OnePhone id={ONE} />);
+    expect(await screen.findByText("This phone takes no app at the moment.")).toBeVisible();
+    cleanup();
+    all.phones[0]!.stays = false;
+    render(<OnePhone id={ONE} />);
+    expect(await screen.findByText("A phone for one time takes no app later.")).toBeVisible();
+  });
+
   it("say why one is still on it", async () => {
     refused[`DELETE /${ONE}/apps/${SHOP.id}`] = [409, "last_app"]; // another window has taken the other one off
     await show();
     await press("Take it off Shop");
     await press("Take it off", screen.getByRole("dialog"));
-    expect(await screen.findByText("Shop is still on it. A phone needs one app for now. Bring another one first.")).toBeVisible();
+    expect(await screen.findByText("Shop is still on it. This phone needs one app. Bring another one first.")).toBeVisible();
   });
 
   it("of an open phone change the next time, and one that did not go on it says so", async () => {
@@ -1158,7 +1294,7 @@ describe("words", () => {
       ...["too_large", "too_much_stored", "store_full", "store_unavailable", "transfer_broke_off", "busy"].filter((c) => read("server/routes.go").includes(`"${c}"`)),
       ...["NotAnApp", "UnsafePath", "Ambiguous", "TooLarge", "Damaged"].map((n) => all("archive/archive.go", new RegExp(`\\b${n} += "([a-z_]+)"`, "g"))[0]!),
     ];
-    expect(new Set(codes).size).toBe(41);
+    expect(new Set(codes).size).toBe(42);
     expect(codes.filter((c) => why(new ApiError(422, c, "")) === unknown)).toEqual([]);
   });
 

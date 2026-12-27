@@ -17,7 +17,7 @@ import { SmallPhone, Watch } from "@/outside/watch";
 export const metadata: Metadata = {
   title: { absolute: "ioGrid: a phone in your browser, and a Mac that earns" },
   description:
-    "By invitation: an iPhone or Android in your browser, with the app you bring. It runs on the Mac of somebody who earns with it. Test money today.",
+    "By invitation: an iPhone or Android in your browser, with your own app on it if you like. It runs on the Mac of somebody who earns with it. Test money today.",
 };
 
 /** What somebody wants a second phone for. */
@@ -156,8 +156,8 @@ export default async function PublicPage() {
             </Details>
           ) : null}
           <Details title="Which apps can I bring?">
-            Your own app, as a file. For Android it ends in .apk. For an iPhone it is a .zip that your tool builds for ioGrid: an app
-            made for a real iPhone does not run here.
+            Your own app, as a file, and only if you like: the phone has a browser without it, and an app can come later. For Android it
+            ends in .apk. For an iPhone it is a .zip that your tool builds for ioGrid: an app made for a real iPhone does not run here.
           </Details>
           <Details title="Is there an App Store on it?">No, and no Play Store. You bring your own app as a file. One that you bought in a store does not run on it.</Details>
           <Details title="Can it make calls?">No. It has the internet, but no phone number and no text messages.</Details>
