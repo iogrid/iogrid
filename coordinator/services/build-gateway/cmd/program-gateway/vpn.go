@@ -27,8 +27,8 @@ const gbADay = 10
 //	PROGRAM_GATEWAY_VPN  on or off (default)
 //	VPN_ADDRESS          our name for the devices, which the edge passes on without opening TLS
 //	VPN_LISTEN_ADDR      default :8443
-//	VPN_CERT_FILE        the certificate for that name, and
-//	VPN_KEY_FILE         its key; both are read again when they change
+//	VPN_CERT_PATH        the certificate for that name, and
+//	VPN_KEY_PATH         its key; both are read again when they change
 //	VPN_OUR_DOMAINS      our own domains, with commas: they go around the VPN
 //	VPN_NOT_OFFERED_IN   countries, with commas, in place of the list in shared/ownhome
 func buildVPN(ctx context.Context, p parts, lines line.Lines) (func(chi.Router), error) {
@@ -48,10 +48,10 @@ func buildVPN(ctx context.Context, p parts, lines line.Lines) (func(chi.Router),
 		return nil, errors.New("PROGRAM_GATEWAY_VPN is on, and the line is not")
 	}
 	routes.Address = os.Getenv("VPN_ADDRESS")
-	cert, key := os.Getenv("VPN_CERT_FILE"), os.Getenv("VPN_KEY_FILE")
+	cert, key := os.Getenv("VPN_CERT_PATH"), os.Getenv("VPN_KEY_PATH")
 	ours := domains(os.Getenv("VPN_OUR_DOMAINS"))
 	if routes.Address == "" || cert == "" || key == "" || len(ours) == 0 {
-		return nil, errors.New("PROGRAM_GATEWAY_VPN is on: VPN_ADDRESS, VPN_CERT_FILE, VPN_KEY_FILE and VPN_OUR_DOMAINS must be set")
+		return nil, errors.New("PROGRAM_GATEWAY_VPN is on: VPN_ADDRESS, VPN_CERT_PATH, VPN_KEY_PATH and VPN_OUR_DOMAINS must be set")
 	}
 	if err := passes.EnsureSchema(ctx); err != nil {
 		return nil, err

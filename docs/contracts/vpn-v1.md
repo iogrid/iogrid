@@ -133,7 +133,7 @@ A device has 10 GB a day, both directions together, until midnight UTC. **Ending
 | `PROGRAM_GATEWAY_VPN` | `on` or `off` (default). Off: no port is open, every route says `vpn_off`, and the page says so |
 | `VPN_ADDRESS` | the name for the devices, for example `home.example.org` |
 | `VPN_LISTEN_ADDR` | `:8443` |
-| `VPN_CERT_FILE`, `VPN_KEY_FILE` | its certificate, as files. They are read again when they change |
+| `VPN_CERT_PATH`, `VPN_KEY_PATH` | its certificate, as files. They are read again when they change |
 | `VPN_OUR_DOMAINS` | our own domains, with commas: they go around the VPN, and nobody reaches them through it |
 | `VPN_NOT_OFFERED_IN` | countries, in place of the list in `coordinator/shared/ownhome` |
 

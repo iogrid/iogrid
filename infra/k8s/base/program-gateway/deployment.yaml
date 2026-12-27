@@ -130,9 +130,9 @@ spec:
               value: "off"
             - name: VPN_ADDRESS
               value: home.iogrid.org
-            - name: VPN_CERT_FILE
+            - name: VPN_CERT_PATH
               value: /etc/iogrid/home-tls/tls.crt
-            - name: VPN_KEY_FILE
+            - name: VPN_KEY_PATH
               value: /etc/iogrid/home-tls/tls.key
             - name: VPN_OUR_DOMAINS
               value: iogrid.org
