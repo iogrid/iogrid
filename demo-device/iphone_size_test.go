@@ -99,9 +99,9 @@ func TestIPhoneInAnotherSize(t *testing.T) {
 		if is := o.installed(); len(is) != len(ids) {
 			t.Errorf("as %q it has the apps %q", size, is)
 		}
-		is, its := o.opensApp(theShop), has5{}
+		is := o.opensApp(theShop)
 		o.goesHomeNow()
-		its = o.opensApp(theFilms)
+		its := o.opensApp(theFilms)
 		if shop.id != "" && (is.sign != "SAME" || is.id != shop.id || is.keys != shop.keys || its.sign != "SAME" || its.id != film.id) {
 			t.Errorf("as %q the apps have found %v and %v, and it was %v and %v", size, is, its, shop, film)
 		}
