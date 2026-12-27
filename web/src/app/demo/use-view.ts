@@ -4,6 +4,7 @@ import * as React from "react";
 import { flushSync } from "react-dom";
 
 import { holdBack } from "@/lib/demo/back";
+import { frameOf } from "@/lib/demo/body";
 import { isPhone } from "@/lib/demo/calls";
 import { snaps, restsAt, type Spot } from "@/lib/demo/dot";
 import { goFull, hold, isApple, isFull, useFull, useSideways } from "@/lib/demo/full-screen";
@@ -11,7 +12,7 @@ import { fit, isOwnWindow } from "@/lib/demo/own-window";
 import { BUTTONS, textMessages, type DemoState, type Hello, type Linked, type PhoneButton, type ToServer } from "@/lib/demo/protocol";
 import type { Route } from "@/lib/demo/ways";
 import { useLayout } from "@/lib/phone-layout";
-import { platformOf, type Platform } from "@/lib/platform";
+import { platformOf } from "@/lib/platform";
 
 import type { WaitingProps, Warned } from "./parts";
 
@@ -245,5 +246,5 @@ export function useView({ hello, picture, locked, warning, question, onBack, onL
     what();
     toApp();
   };
-  return { menu, link, layout, held: held ? (kind as Platform) : undefined, typing, setTyping, spot, setSpot, full, android, whole, pages, buttons, push, shape, stays, asked, turn, move, type, paste, chosen };
+  return { menu, link, layout, held: held ? frameOf(shape, kind) : undefined, typing, setTyping, spot, setSpot, full, android, whole, pages, buttons, push, shape, stays, asked, turn, move, type, paste, chosen };
 }

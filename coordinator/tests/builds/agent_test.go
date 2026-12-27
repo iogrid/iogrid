@@ -75,7 +75,7 @@ func phoneOfAProgram(t *testing.T, w *world) {
 	a.says(stranger.does(0, "list"), "no phones yet")
 	stranger.does(3, "open", id[1])
 
-	a.says(a.does(0, "list"), "paused   \"Test phone\"\n    apps: Shop (com.example.shop)")
+	a.says(a.does(0, "list"), "paused   \"Test phone\"\n    size: normal\n    apps: Shop (com.example.shop)")
 	a.does(4, "look", "Test phone")
 	a.says(a.does(0, "open", "test phone", "--idle", "1h"), "is open")
 	home := a.does(0, "look", id[1], "--out", "home.png")
