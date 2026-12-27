@@ -41,6 +41,8 @@ type paced struct {
 	base  shortest      // what an answer takes when nothing is in its way
 	wide  [2]float64    // bytes a second that the line has carried, the most of this memory and of the one before
 	since time.Time     // this memory
+	key   mark          // the last key frame
+	slow  time.Duration // that it has taken
 }
 
 // mark is a ping behind so many bytes.
@@ -155,6 +157,32 @@ func (p *paced) ping(ctx context.Context, at time.Time) {
 	}()
 }
 
+// keyed is after a key frame has gone out.
+func (p *paced) keyed(at time.Time) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.key, p.slow = mark{at, p.sent}, 0
+}
+
+// behind is how long the last key frame has taken, or takes already. 0 when all that came after it has arrived, too.
+func (p *paced) behind() time.Duration {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.taken < p.key.sent {
+		return time.Since(p.key.at)
+	}
+	return p.slow
+}
+
+// rests is when nothing waits any more.
+func (p *paced) rests() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.taken >= p.key.sent {
+		p.slow = 0
+	}
+}
+
 // write sends one message, within the time that a visitor has for it.
 func (p *paced) write(ctx context.Context, kind websocket.MessageType, data []byte) error {
 	limit, cancel := context.WithTimeout(ctx, viewerTakes*p.second)
@@ -213,6 +241,9 @@ func (p *paced) reads(m mark, now time.Time) answer {
 		itself = time.Duration(float64(size) / wide * float64(time.Second))
 	}
 	a.round = p.base.with(now, max(a.took-itself, time.Millisecond))
+	if p.taken < p.key.sent && m.sent >= p.key.sent {
+		p.slow = now.Sub(p.key.at)
+	}
 	p.last, p.taken = now, m.sent
 	return a
 }

@@ -331,6 +331,57 @@ describe("the connection of a visitor", () => {
     expect(last().sent).toHaveLength(2);
   });
 
+  describe("on a line that is only slow, or was not looked at", () => {
+    /** The relay answers each question after so many milliseconds. */
+    const answers = (s: Socket, after: () => number) => {
+      s.send = (m) => {
+        s.sent.push(m);
+        if (m === '{"t":"line"}') setTimeout(() => s.onmessage?.({ data: '{"t":"line","paces":true}' }), after());
+      };
+    };
+
+    // An iPhone stops the timers of a page behind another app. The time goes on, and nothing runs.
+    it.each([2_000, 5_000, 8_000, 19_000])("goes on where it was after %i ms behind another app", (away) => {
+      const s = last();
+      const seen = vi.spyOn(document, "visibilityState", "get");
+      const visible = (now: boolean) => {
+        seen.mockReturnValue(now ? "visible" : "hidden");
+        document.dispatchEvent(new Event("visibilitychange"));
+      };
+      answers(s, () => 100);
+      s.onopen!();
+      s.onmessage!(state);
+      vi.advanceTimersByTime(1_000);
+      on.link.mockClear();
+      visible(false);
+      vi.setSystemTime(Date.now() + away);
+      visible(true);
+      vi.advanceTimersByTime(3_000);
+      expect([Socket.all.length, on.link.mock.calls]).toEqual([1, []]);
+      seen.mockRestore();
+    });
+
+    it("leaves nothing that he has typed behind in the first connection, and goes on over a second one for a finger", () => {
+      const s = last();
+      let slow = 100;
+      answers(s, () => slow);
+      s.onopen!();
+      s.onmessage!(state);
+      vi.advanceTimersByTime(2_000);
+      slow = 2_500;
+      c.send({ t: "text", text: "a" });
+      vi.advanceTimersByTime(2_400);
+      expect(Socket.all).toHaveLength(1);
+      slow = 100;
+      vi.advanceTimersByTime(2_000);
+      expect(Socket.all).toHaveLength(1);
+      slow = 60_000;
+      c.send({ t: "touch", phase: "down", x: 0, y: 0, id: 0 });
+      vi.advanceTimersByTime(4_500);
+      expect(Socket.all).toHaveLength(2);
+    });
+  });
+
   it("drops messages that nobody can read", () => {
     for (const data of ["", "{}", '{"t":"x"}', new ArrayBuffer(3)]) last().onmessage!({ data });
     expect(on.message).not.toHaveBeenCalled();

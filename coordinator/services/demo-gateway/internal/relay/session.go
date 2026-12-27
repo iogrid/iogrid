@@ -501,11 +501,15 @@ func (s *session) serveViewer(ctx context.Context, conn *socket) {
 func (s *session) write(ctx context.Context, v *viewer) {
 	out := newPaced(v.conn.Conn, s.hub.Second, v.flow.heard)
 	out.begins(ctx)
+	v.line.waitsFor(out.behind)
 	for {
 		err := out.ready(ctx)
 		var it item
 		var code websocket.StatusCode
 		if err == nil {
+			if v.line.empty() {
+				out.rests()
+			}
 			it, code, err = v.line.next(ctx)
 		}
 		if err != nil {
@@ -520,8 +524,12 @@ func (s *session) write(ctx context.Context, v *viewer) {
 		if it.picture || it.still {
 			kind = websocket.MessageBinary
 		}
+		at := time.Now()
 		if out.write(ctx, kind, it.data) != nil {
 			return // the connection is closed by that, and readViewer ends
+		}
+		if it.key {
+			out.keyed(at)
 		}
 		if it.picture {
 			s.hub.count.pictures.WithLabelValues("sent").Inc()

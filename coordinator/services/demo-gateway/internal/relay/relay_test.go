@@ -240,6 +240,43 @@ func TestLine_HasAnEnd(t *testing.T) {
 	}
 }
 
+// A key frame needs longer on a narrow line than a picture may wait. Dropping those behind it would take another key frame, and then the next.
+func TestLine_BehindAKeyFrame(t *testing.T) {
+	put := func(l *line, key bool) (dropped int, ask bool) {
+		return l.picture(&wire.Picture{Out: make([]byte, 100), Key: key})
+	}
+	p := newPaced(nil, time.Second, nil)
+	l := newLine(10 * time.Millisecond)
+	l.waitsFor(p.behind)
+	put(l, true)
+	if _, _, err := l.next(bg); err != nil {
+		t.Fatal(err)
+	}
+	p.sent = 100
+	p.keyed(time.Now())
+	put(l, false)
+	time.Sleep(30 * time.Millisecond)
+	if dropped, ask := put(l, false); dropped != 0 || ask {
+		t.Errorf("a key frame is on its way: %d dropped, asks %v", dropped, ask)
+	}
+	p.mu.Lock()
+	p.reads(p.key, time.Now())
+	p.mu.Unlock()
+	if long := p.behind(); long < 30*time.Millisecond {
+		t.Errorf("it has taken %v", long)
+	}
+	p.rests()
+	if dropped, ask := put(l, false); dropped != 3 || !ask {
+		t.Errorf("nothing is in the way any more: %d dropped, asks %v", dropped, ask)
+	}
+	// It has an end all the same.
+	p.sent = 200
+	p.keyed(time.Now().Add(-time.Hour))
+	if long := l.may(); long != 2*longest*l.oldest {
+		t.Errorf("a key frame that never comes: %v", long)
+	}
+}
+
 // Short messages are never dropped, so their number has an end.
 func TestLine_ShortMessagesHaveAnEnd(t *testing.T) {
 	l := newLine(second)

@@ -18,6 +18,8 @@ const OPEN_WITHIN = 10_000;
 const SLEPT = 20_000;
 /** So often the page looks whether something has come. */
 const LOOK_EVERY = 50;
+/** Nobody has looked for longer: the browser had stopped the page, as a phone does behind another app. What came meanwhile is not read yet. */
+const STOOD = 1_000;
 /** After so long without a word it asks whether it still gets through: a line that breaks says nothing by itself. */
 const ASK_AFTER = 300;
 /** And now and then all the same: so it knows how long an answer takes. */
@@ -30,6 +32,12 @@ const SPARE_AGAIN = 1_000;
 const QUIET = 3_000;
 /** And after so long this connection is given up, whatever comes of the other one. */
 const DEAD = 6_000;
+/**
+ * What must not get lost in a line that is only slow. A second connection would leave it behind in the first one, and nobody would see that
+ * a letter is missing. So as long as the relay has not said that it has read all of it, the page waits for the first one. A finger is
+ * different: whoever sees that nothing has happened touches again.
+ */
+const KEPT: ReadonlySet<string> = new Set<ToServer["t"]>(["text", "key", "button", "rotate", "restart", "link"]);
 /** So much may lie in the browser before fingers that move are left out. */
 const PILE = 32 << 10;
 
@@ -61,6 +69,8 @@ export class Connection {
   /** How long an answer takes, in milliseconds, and by how much that changes (RFC 6298). */
   private round = 0;
   private spread = 0;
+  /** How many things that must not get lost went into this connection. */
+  private typed = 0;
   private stopped = false;
 
   constructor(
@@ -96,6 +106,7 @@ export class Connection {
     if (s?.readyState !== WebSocket.OPEN) return;
     if (m.t === "touch" && m.phase === "move" && s.bufferedAmount > PILE) return;
     s.send(JSON.stringify(m));
+    if (KEPT.has(m.t)) this.typed++;
   }
 
   /** The direct way has died, or the browser has another network: perhaps this one is dead, too. */
@@ -189,6 +200,11 @@ export class Connection {
     let last = word;
     let answered = false;
     let quiet = false;
+    let looked = word;
+    /** So many of what he typed are known to be there, and will be with the next answer. */
+    let there = 0;
+    let soon = 0;
+    this.typed = 0;
     s.onmessage = (e: MessageEvent<string | ArrayBuffer>) => {
       if (this.socket !== s) return;
       if (quiet) this.on.link("open", 0);
@@ -204,7 +220,10 @@ export class Connection {
       if (m?.t === "line") {
         this.answers = answered = true;
         this.spares = 0;
-        if (asked !== undefined) this.took(word - asked);
+        if (asked !== undefined) {
+          this.took(word - asked);
+          there = soon;
+        }
         asked = undefined;
         this.on.message(m);
         return;
@@ -215,6 +234,7 @@ export class Connection {
         this.tries = 0;
         this.on.link("open", 0);
         clearInterval(this.looks);
+        looked = word;
         this.looks = setInterval(look, LOOK_EVERY);
         this.ask = ask;
         ask();
@@ -224,17 +244,20 @@ export class Connection {
     const ask = () => {
       if (asked !== undefined || document.visibilityState !== "visible") return;
       asked = last = Date.now();
+      soon = this.typed;
       this.send({ t: "line" });
     };
     const look = () => {
       const now = Date.now();
       // Nobody sees it, and the browser lets such a page run only now and then.
-      if (document.visibilityState !== "visible") {
+      const stood = now - looked > STOOD;
+      looked = now;
+      if (stood || document.visibilityState !== "visible") {
         word = now;
         asked = undefined;
         return;
       }
-      if (now - word >= ASK_AFTER || now - last >= ASK_EVERY) ask();
+      if (now - word >= ASK_AFTER || now - last >= ASK_EVERY || there < this.typed) ask();
       if (!this.answers || asked === undefined) return;
       if (now - word >= DEAD) {
         this.answers = answered;
@@ -246,7 +269,7 @@ export class Connection {
         this.on.link("quiet", 0);
       }
       // Not one answer on this connection: it may have come to an older relay, and that is the same behind the next one.
-      if (!this.spare && (answered || this.spares === 0) && now - Math.max(asked, word) >= this.patience() && now - this.spareFailed >= SPARE_AGAIN)
+      if (!this.spare && there === this.typed && (answered || this.spares === 0) && now - Math.max(asked, word) >= this.patience() && now - this.spareFailed >= SPARE_AGAIN)
         this.second();
     };
     const gone = (code: number) => {

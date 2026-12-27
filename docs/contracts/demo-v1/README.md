@@ -225,6 +225,8 @@ neither send it nor get it.
 
 - **No word for longer than an answer usually takes, 0.4 s at the least:** the page opens a second connection beside the first one. Whichever speaks first goes on. The second one says its `view`
   only when it is open and the first one is still silent, so a line that was only slow loses nothing.
+  As long as something that he has typed or pressed is out there without an answer to a question behind it, the page opens no second one: nobody would see that a letter is missing.
+- A page that the browser had stopped (a phone does that behind another app) begins to count anew: what has come meanwhile is not read yet.
 - After 3 s without a word it says that there is no connection, and takes nothing more; after 6 s it begins anew.
 - A page that never got an answer waits for none: an older relay drops the question.
 - `paces` says that this relay finds out by itself what the visitor's line carries ([below](#what-the-relay-does-with-a-message)). Then the page sends `quality` only for its own decoder. An older
@@ -241,7 +243,7 @@ missing field) ends the connection.
 | short message, either way | 4 KiB |
 | visitor | 120 messages a second; faster ones wait |
 | device | 1 MiB for a picture, 2 MiB a second on the average; one that takes nothing for 10 s is lost |
-| slow visitor | behind each picture goes a ping, and its answer says how long that one had to wait for those before it, and how many bytes came through. When the picture before the last one is 120 ms later than the line explains, or 256 KiB are on the way, the next one waits; what waits is dropped up to the next key frame. And the relay sends the device a `quality` of its own, within a tenth of a second, so that the pictures get smaller before they wait: down to what came through, and up again when nothing waits. It is never more than the page has asked for. No answer for 15 s: he is gone |
+| slow visitor | behind each picture goes a ping, and its answer says how long that one had to wait for those before it, and how many bytes came through. When the picture before the last one is 120 ms later than the line explains, or 256 KiB are on the way, the next one waits; what waits longer than half a second is dropped up to the next key frame. Behind a key frame it may wait twice as long as that one needs, 3 s at the most: on a narrow line each key frame would else be the reason for the next. And the relay sends the device a `quality` of its own, within a tenth of a second, so that the pictures get smaller before they wait: down to what came through, and up again when nothing waits. It is never more than the page has asked for. No answer for 15 s: he is gone |
 | silence | a ping every 15 s; two of them in a row without an answer within 20 s, and without a whole message in that time, end the connection. So whoever sends is there. A device that can come back gets one every 5 s, and three without an answer within 5 s end its connection: that costs it nothing. Its visitor knows it after 6 s ([is the line alive?](#a-line-that-breaks)) |
 | sockets | 8 of one demo; 400 in one pod; 100 visitors who have not shown a key; 100 devices whose key is not checked yet, one more gets `503` and tries again. No limit counts an address: our entries hide it |
 
