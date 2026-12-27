@@ -101,6 +101,8 @@ type Phone struct {
 	Last *Last `json:"last,omitempty"`
 	// Whole: it has a home screen, and takes more apps. A temporary one takes none.
 	Whole bool `json:"whole"`
+	// WithKey: a program has made it with a key of the workspace, and no person. Only such a phone opens with a key (OfKeys).
+	WithKey bool `json:"made_with_key,omitempty"`
 	// Keeps: its data is kept, too, and not only the phone.
 	Keeps bool `json:"keeps_data"`
 	// Data is what is kept now, and Before the version before it. Neither is there before there is something.
@@ -213,6 +215,8 @@ type Service struct {
 	share   int64           // of one workspace
 	each    int64           // bytes of one package
 	places  *builds.Places
+
+	ofKeys bool // see OfKeys
 }
 
 // New checks the options.
@@ -256,13 +260,21 @@ func New(o Options) (*Service, error) {
 	return s, nil
 }
 
+// OfKeys is this service for a program that shows a key of the workspace: for each of its calls there are only the phones that were made
+// with a key. The phone of a person has the sign-ins of that person in it, and keys lie in many a build system.
+func (s *Service) OfKeys() *Service {
+	of := *s
+	of.ofKeys = true
+	return &of
+}
+
 // EnsureSchema creates the tables, under the lock that all tables of this service are made with.
 func (s *Service) EnsureSchema(ctx context.Context) error {
 	// By itself, as demos.EnsureSchema says.
 	_, err := s.pool.Exec(ctx, `ALTER TABLE IF EXISTS build_gateway_phones ADD COLUMN IF NOT EXISTS version BIGINT NOT NULL DEFAULT 0,
   ADD COLUMN IF NOT EXISTS version_before BIGINT NOT NULL DEFAULT 0, ADD COLUMN IF NOT EXISTS versions BIGINT NOT NULL DEFAULT 0,
   ADD COLUMN IF NOT EXISTS data_key BYTEA, ADD COLUMN IF NOT EXISTS stored_on DATE, ADD COLUMN IF NOT EXISTS stored_asked_at TIMESTAMPTZ,
-  ADD COLUMN IF NOT EXISTS unpaid_since TIMESTAMPTZ`)
+  ADD COLUMN IF NOT EXISTS unpaid_since TIMESTAMPTZ, ADD COLUMN IF NOT EXISTS with_key BOOLEAN NOT NULL DEFAULT FALSE`)
 	if err != nil {
 		return fmt.Errorf("phones: ensure schema: %w", err)
 	}
@@ -289,7 +301,8 @@ CREATE TABLE IF NOT EXISTS build_gateway_phones (
     data_key       BYTEA,                     -- wrapped, see seal.go. Without it nobody can read what the store has
     stored_on       DATE,        -- the last day, by UTC, that is paid for its data, see storage.go
     stored_asked_at TIMESTAMPTZ, -- when a pod asked for the next one
-    unpaid_since    TIMESTAMPTZ  -- the credit was not enough for a day, and since then for none
+    unpaid_since    TIMESTAMPTZ, -- the credit was not enough for a day, and since then for none
+    with_key        BOOLEAN NOT NULL DEFAULT FALSE -- made with a key of the workspace
 );
 CREATE INDEX IF NOT EXISTS idx_build_gateway_phones_workspace ON build_gateway_phones (workspace_id);
 CREATE INDEX IF NOT EXISTS idx_build_gateway_phones_due ON build_gateway_phones (id) WHERE deleted_at IS NOT NULL OR NOT stays OR NOT app_kept;
@@ -322,7 +335,7 @@ type row struct {
 }
 
 const columns = `id, workspace_id, name, app, platform, build_id, link_id, stays, opening, demo_id, created_at, deleted_at, version, version_before, begun, done, why,
-  saved_at, bytes, before_saved_at, before_bytes, unpaid_since`
+  saved_at, bytes, before_saved_at, before_bytes, unpaid_since, with_key`
 
 // table is that of the phones, with the newest opening of each and what is kept of its data.
 const table = `(SELECT p.*, o.key_sha256 IS NOT NULL AS begun, o.done_at IS NOT NULL AS done, COALESCE(o.why, '') AS why,
@@ -337,7 +350,7 @@ func scan(r pgx.CollectableRow) (p row, err error) {
 	var savedAt, beforeAt *time.Time
 	var bytes, beforeBytes *int64
 	err = r.Scan(&p.ID, &p.workspace, &p.Name, &p.App, &p.Platform, &p.BuildID, &p.link, &p.Stays, &p.opening, &p.demo, &p.CreatedAt, &p.deletedAt, &version, &before, &p.begun, &p.done, &p.why,
-		&savedAt, &bytes, &beforeAt, &beforeBytes, &p.UnpaidSince)
+		&savedAt, &bytes, &beforeAt, &beforeBytes, &p.UnpaidSince, &p.WithKey)
 	if savedAt != nil {
 		p.Data = &Kept{Version: version, SavedAt: *savedAt, Bytes: *bytes}
 	}
@@ -414,9 +427,11 @@ func (s *Service) rows(ctx context.Context, where string, args ...any) (all []ro
 	return all, over, nil
 }
 
-// find returns a phone of the workspace. Whoever asks for the phone of another one hears that there is none.
+// find returns a phone of the workspace. Whoever asks for the phone of another one hears that there is none, and so does a key that asks
+// for the phone of a person.
 func (s *Service) find(ctx context.Context, workspaceID, id string) (*row, error) {
-	all, over, err := s.rows(ctx, `id = $1 AND workspace_id = $2 AND (deleted_at IS NULL OR deleted_at > now() - $3::interval)`, id, workspaceID, KeepDeleted)
+	all, over, err := s.rows(ctx, `id = $1 AND workspace_id = $2 AND (deleted_at IS NULL OR deleted_at > now() - $3::interval) AND (with_key OR NOT $4)`,
+		id, workspaceID, KeepDeleted, s.ofKeys)
 	if err != nil {
 		return nil, err
 	}
@@ -438,8 +453,8 @@ func (s *Service) Get(ctx context.Context, workspaceID, id string) (*Phone, erro
 // List returns the phones of a workspace, the newest first, and the deleted ones that can still be brought back
 // behind all others.
 func (s *Service) List(ctx context.Context, workspaceID string) ([]Phone, error) {
-	all, over, err := s.rows(ctx, `workspace_id = $1 AND (deleted_at IS NULL OR deleted_at > now() - $2::interval)
- ORDER BY deleted_at IS NOT NULL, deleted_at DESC, created_at DESC, id`, workspaceID, KeepDeleted)
+	all, over, err := s.rows(ctx, `workspace_id = $1 AND (deleted_at IS NULL OR deleted_at > now() - $2::interval) AND (with_key OR NOT $3)
+ ORDER BY deleted_at IS NOT NULL, deleted_at DESC, created_at DESC, id`, workspaceID, KeepDeleted, s.ofKeys)
 	if err != nil {
 		return nil, err
 	}
@@ -531,8 +546,8 @@ func (s *Service) Make(ctx context.Context, workspaceID string, n NewPhone) (*Ph
 			}
 		}
 		if _, err := tx.Exec(ctx, `
-INSERT INTO build_gateway_phones (id, workspace_id, name, app, platform, build_id, link_id, stays) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-			id, workspaceID, name, l.App, l.Platform, l.BuildID, l.ID, !n.Temporary); err != nil {
+INSERT INTO build_gateway_phones (id, workspace_id, name, app, platform, build_id, link_id, stays, with_key) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+			id, workspaceID, name, l.App, l.Platform, l.BuildID, l.ID, !n.Temporary, s.ofKeys); err != nil {
 			return err
 		}
 		return s.many(ctx, tx, workspaceID)
@@ -670,6 +685,9 @@ type Choice struct {
 	Version int64 `json:"version"`
 	// Now: he does not wait for a Mac that may still save (Phone.SavesUntil). What it has not saved yet is lost then.
 	Now bool `json:"now"`
+	// IdleSeconds pauses it when nobody has touched it for so long. 0: nobody sets a limit for a person. It counts for a phone that is open
+	// already, too: the last one who opens it says it.
+	IdleSeconds int `json:"-"`
 }
 
 // Open begins an opening of the phone, or returns the one that goes on: fresh says which. It has the key for the page.
@@ -683,7 +701,7 @@ func (s *Service) Open(ctx context.Context, workspaceID, id string, c Choice) (d
 	case p.State != Running && p.Platform == builds.PlatformIOS && !s.iphones[workspaceID]:
 		return nil, false, ErrIPhone
 	}
-	d, fresh, err = s.demos.StartOwned(ctx, p.link, demos.Opening{Phone: id, Key: s.viewerKey, Person: c.User, Now: c.Now, Also: func(tx pgx.Tx, demo string) (string, error) {
+	d, fresh, err = s.demos.StartOwned(ctx, p.link, demos.Opening{Phone: id, Key: s.viewerKey, Person: c.User, Now: c.Now, IdleSeconds: c.IdleSeconds, Also: func(tx pgx.Tx, demo string) (string, error) {
 		return s.begin(ctx, tx, id, demo, c)
 	}})
 	if fresh {

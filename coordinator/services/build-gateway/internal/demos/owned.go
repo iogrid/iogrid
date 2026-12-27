@@ -104,6 +104,8 @@ type Opening struct {
 	Also func(tx pgx.Tx, demo string) (dataURL string, err error)
 	// Now: do not wait for the machine before, which may still save. Also has to see to it that this counts no more.
 	Now bool
+	// IdleSeconds is how long it may stand untouched, 0 for ever. It counts for a phone that is open already, too.
+	IdleSeconds int
 }
 
 // StartOwned opens the phone of an owned link. A phone that is open already stays as it is: then the answer is that demo,
@@ -120,8 +122,8 @@ func (s *Service) StartOwned(ctx context.Context, link string, o Opening) (d *St
 SELECT id, viewer_key_sha256 FROM build_gateway_demos WHERE link_id = $1 AND status <> 'ended' FOR UPDATE`, link).Scan(&id, &viewer)
 		if err == nil {
 			d = &Started{ID: id, ViewerKey: o.Key(id)}
-			if bytes.Equal(viewer, hashOf(d.ViewerKey)) {
-				return nil
+			if err := idleFor(ctx, tx, link, o.IdleSeconds); err != nil || bytes.Equal(viewer, hashOf(d.ViewerKey)) {
+				return err
 			}
 			// The setting that the keys are made from is another one now.
 			_, err = tx.Exec(ctx, `UPDATE build_gateway_demos SET viewer_key_sha256 = $2 WHERE id = $1`, id, hashOf(d.ViewerKey))
@@ -160,6 +162,9 @@ SELECT GREATEST(count(*) FILTER (WHERE d.workspace_id = $1), count(*) FILTER (WH
 		if err := s.freeStarts(ctx, tx, workspace, who, true); err != nil {
 			return err
 		}
+		if err := idleFor(ctx, tx, link, o.IdleSeconds); err != nil {
+			return err
+		}
 		d, fresh = &Started{ID: newID()}, true
 		d.ViewerKey = o.Key(d.ID)
 		// Nobody waits for the machines before any more. This comes before Also, which locks the phone: WithMachine locks a demo
@@ -188,6 +193,13 @@ INSERT INTO build_gateway_demos (id, link_id, workspace_id, person, viewer_key_s
 	}
 	d.State = *st
 	return d, fresh, nil
+}
+
+// idleFor sets how long the phone of a link may stand untouched. The pod that has its demo hears it with the next lease.
+func idleFor(ctx context.Context, tx pgx.Tx, link string, seconds int) error {
+	_, _, idle, _ := OwnLimits{IdleSeconds: seconds}.stored()
+	_, err := tx.Exec(ctx, `UPDATE build_gateway_demo_links SET idle_seconds = $2 WHERE id = $1 AND idle_seconds IS DISTINCT FROM $2::int`, link, idle)
+	return err
 }
 
 // PauseOwned ends the demo of an owned link, if there is one, and does also in the same step. No start

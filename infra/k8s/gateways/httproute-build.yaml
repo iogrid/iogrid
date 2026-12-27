@@ -27,11 +27,12 @@ spec:
             type: RegularExpression
             value: "^/v1/demos(/[^/]+(/state)?)?$"
         - path:
-            # An app that somebody sends from his own device, with a permit for this one file. And the data of a
+            # The phones that a program has with a key of its workspace (ADR 0013). An app that somebody sends from
+            # an own device, with a permit for this one file. And the data of a
             # phone, which the machine of an opening fetches and saves with the key of that opening. They may have
             # hundreds of megabytes, so nothing on the way may keep them or give them a time limit of its own.
             type: RegularExpression
-            value: "^/v1/phones/(apps/[0-9a-f]{32}|[0-9a-f]{32}/openings/[0-9]{1,18}/(begin|data|done))$"
+            value: "^/v1/phones(/apps(/[0-9a-f]{32})?|/[0-9a-f]{32}(/(apps|open|pause)|/openings/[0-9]{1,18}/(begin|data|done))?)?$"
         - path:
             type: Exact
             value: /v1/xcode-versions
