@@ -37,6 +37,16 @@ func (w *world) pc(t *testing.T) *mac {
 	return m
 }
 
+// alone says that the computers of the parts before this one have been gone for days. They all ended in the same second,
+// and the queue would take that for an outage of ours: for ten minutes no program would leave its computer.
+func (w *world) alone(t *testing.T) {
+	t.Helper()
+	if _, err := w.workloads.db.Exec(t.Context(), `UPDATE build_macs SET last_poll_at = last_poll_at - interval '2 days',
+		program_poll_at = program_poll_at - interval '2 days'`); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // silent says that nobody has heard of this computer for two minutes.
 func (m *mac) silent(t *testing.T) {
 	t.Helper()
@@ -117,6 +127,7 @@ func (w *world) running(t *testing.T, owner user) []runningNow {
 // wholeWay: a customer orders with the tool. His pages show the program and the door leads to it. Its computer
 // vanishes, another one takes over, and all three balances are right.
 func wholeWay(t *testing.T, w *world) {
+	w.alone(t)
 	tool := func(args ...string) *tool {
 		return w.program(t, t.TempDir(), nil, filepath.Join(w.bin, "iogrid"), args...)
 	}
@@ -232,6 +243,7 @@ func wholeWay(t *testing.T, w *world) {
 // wholeWayAI: the same for the door for AI. The model is one of ioGrid's own programs on a computer that ioGrid has
 // checked, and a customer pays for the answers alone.
 func wholeWayAI(t *testing.T, w *world) {
+	w.alone(t)
 	first := w.pc(t)
 	first.trust(t)
 	first.start(t)
