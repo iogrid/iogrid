@@ -72,7 +72,7 @@ const STATES: Record<string, State> = {
   },
   "you-mails": {
     path: "/you",
-    says: "Alice",
+    says: "Test User",
     answers: { "/api/v1/account/notifications": { prefs: { grid_low: { email: false } }, mails: true } },
     then: async (page) => {
       await expect(page.getByRole("switch", { name: "My GRID are nearly used up" })).toHaveAttribute("aria-checked", "false");
