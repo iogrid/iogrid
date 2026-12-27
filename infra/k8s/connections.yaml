@@ -136,6 +136,8 @@ connections:
   # The keys of the computers, for the line, and which run is where.
   - {from: program-gateway, to: providers-svc, port: 8080, at: "coordinator/services/build-gateway/cmd/program-gateway/main.go"}
   - {from: program-gateway, to: iogrid-pg, port: 5432, at: "coordinator/services/build-gateway/cmd/program-gateway/main.go"}
+  # What a call for AI costs, before it goes to a computer.
+  - {from: program-gateway, to: billing-svc, port: 8080, token: shown, at: "coordinator/services/build-gateway/cmd/program-gateway/ai.go"}
 
   - {from: demo-gateway, to: build-gateway, port: 8080, at: "coordinator/services/demo-gateway/internal/control/control.go"}
   # The pod that got a socket passes it on to the one that holds the demo.

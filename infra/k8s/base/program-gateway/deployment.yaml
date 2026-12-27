@@ -105,8 +105,18 @@ spec:
                 configMapKeyRef: {name: build-gateway-config, key: BUILD_GATEWAY_STATIC_PLAN, optional: true}
             - name: PROGRAM_GATEWAY_LINE
               value: "off"
+            # Answers, transcripts and speech (docs/operator/ai-models.md). The two after it say whose the
+            # programs with the models are, and which model is which program.
             - name: PROGRAM_GATEWAY_AI
               value: "off"
+            - name: PROGRAM_GATEWAY_AI_WORKSPACE
+              valueFrom:
+                configMapKeyRef: {name: build-gateway-config, key: PROGRAM_GATEWAY_AI_WORKSPACE, optional: true}
+            - name: PROGRAM_GATEWAY_AI_MODELS
+              valueFrom:
+                configMapKeyRef: {name: build-gateway-config, key: PROGRAM_GATEWAY_AI_MODELS, optional: true}
+            - name: BILLING_SVC_URL
+              value: http://billing-svc.iogrid.svc.cluster.local:8080
           resources:
             requests:
               cpu: 50m
@@ -138,6 +148,16 @@ spec:
             capabilities:
               drop:
                 - ALL
+          volumeMounts:
+            - name: workload
+              mountPath: /var/run/secrets/iogrid-workload
+              readOnly: true
+      volumes:
+        # Signed by the cluster: shows billing-svc who calls (docs/adr/0004-paying-for-builds.md, section 8).
+        - name: workload
+          projected:
+            sources:
+              - serviceAccountToken: {audience: iogrid/billing-svc, path: billing-svc, expirationSeconds: 600}
       topologySpreadConstraints:
         - maxSkew: 1
           topologyKey: kubernetes.io/hostname

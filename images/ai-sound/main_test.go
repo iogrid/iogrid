@@ -1,0 +1,247 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/binary"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log"
+	"math"
+	"mime/multipart"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+)
+
+// This test program is also the two programs behind, and ffmpeg where there is none.
+func TestMain(m *testing.M) {
+	if len(os.Args) > 1 {
+		switch os.Args[1] {
+		case "pretend-whisper":
+			pretendWhisper(os.Args[2])
+			return
+		case "pretend-piper":
+			pretendPiper()
+			return
+		}
+	}
+	if strings.HasSuffix(os.Args[0], "ffmpeg") {
+		pretendFfmpeg()
+		return
+	}
+	os.Exit(m.Run())
+}
+
+// pretendWhisper says how long the sound is and what stands in the fields, in the form of whisper-server.
+func pretendWhisper(port string) {
+	http.HandleFunc("/health", func(http.ResponseWriter, *http.Request) {})
+	http.HandleFunc("/inference", func(w http.ResponseWriter, r *http.Request) {
+		file, _, err := r.FormFile("file")
+		if err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		wav, _ := io.ReadAll(file)
+		if r.FormValue("prompt") == "end" {
+			os.Exit(3)
+		}
+		_, _ = fmt.Fprintf(w, `{"language":%q,"duration":9,"text":"no","segments":[
+			{"id":0,"start":0,"end":1.5,"text":" It is %d","avg_logprob":-0.1,"words":[{"word":" It","start":0,"end":0.5},{"word":" is","start":0.5,"end":0.7},{"word":" %d","start":0.7,"end":1.5}]},
+			{"id":1,"start":1.5,"end":3,"text":" waterfall, 水火","words":[{"word":" water","start":1.5,"end":2},{"word":"fall","start":2,"end":2.5},{"word":",","start":2.5,"end":2.5},{"word":" 水","start":2.5,"end":2.7},{"word":"火","start":2.7,"end":3}]}]}`,
+			r.FormValue("language"), len(wav)-44, len(wav)-44)
+	})
+	log.Fatal(http.ListenAndServe("127.0.0.1:"+port, nil))
+}
+
+// pretendPiper speaks a tenth of a second for each letter.
+func pretendPiper() {
+	lines := json.NewDecoder(os.Stdin)
+	for {
+		var line struct {
+			Text string `json:"text"`
+			File string `json:"output_file"`
+		}
+		if lines.Decode(&line) != nil {
+			return
+		}
+		if strings.Contains(line.Text, "end now") {
+			os.Exit(3)
+		}
+		sound := tone(22050, float64(len(line.Text))/10)
+		_ = os.WriteFile(line.File, append(wavHead(22050, len(sound)), sound...), 0o600)
+		fmt.Println(line.File)
+	}
+}
+
+// pretendFfmpeg passes on a plain sound as it is.
+func pretendFfmpeg() {
+	in := io.Reader(os.Stdin)
+	for i, a := range os.Args {
+		if a == "-i" && os.Args[i+1] != "pipe:0" {
+			b, _ := os.ReadFile(strings.TrimPrefix(os.Args[i+1], "file:"))
+			if !bytes.HasPrefix(b, []byte("RIFF")) {
+				os.Exit(1)
+			}
+			in = bytes.NewReader(b[44:])
+		}
+	}
+	_, _ = io.Copy(os.Stdout, in)
+}
+
+func tone(rate int, seconds float64) []byte {
+	var b []byte
+	for i := range int(float64(rate) * seconds) {
+		b = binary.LittleEndian.AppendUint16(b, uint16(int16(8000*math.Sin(float64(i)*2*math.Pi*220/float64(rate)))))
+	}
+	return b
+}
+
+func pretended(t *testing.T) options {
+	me, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ffmpeg := t.TempDir() + "/ffmpeg"
+	if err := os.Symlink(me, ffmpeg); err != nil {
+		t.Fatal(err)
+	}
+	if real, err := exec.LookPath("ffmpeg"); err == nil {
+		ffmpeg = real
+	}
+	return options{atOnce: 2, scratch: t.TempDir(), ffmpeg: ffmpeg, timeout: time.Minute, engine: []string{me}}
+}
+
+func opened(t *testing.T, start func(context.Context, options) (engine, error), o options) (string, engine) {
+	e, err := start(t.Context(), o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := httptest.NewServer(withHealth(e))
+	t.Cleanup(s.Close)
+	return s.URL, e
+}
+
+// clean says that no sound of a call has stayed.
+func clean(t *testing.T, dir string) {
+	t.Helper()
+	left, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range left {
+		if strings.HasPrefix(f.Name(), "sound-") {
+			t.Errorf("%s has stayed", f.Name())
+		}
+	}
+}
+
+func hear(t *testing.T, url string, sound []byte, fields ...string) (int, string) {
+	t.Helper()
+	var b bytes.Buffer
+	f := multipart.NewWriter(&b)
+	for i := 0; i < len(fields); i += 2 {
+		_ = f.WriteField(fields[i], fields[i+1])
+	}
+	part, _ := f.CreateFormFile("file", "sound")
+	_, _ = part.Write(sound)
+	_ = f.Close()
+	resp, err := http.Post(url+"/v1/audio/transcriptions", f.FormDataContentType(), &b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	body, _ := io.ReadAll(resp.Body)
+	return resp.StatusCode, string(body)
+}
+
+func TestTranscribe(t *testing.T) {
+	o := pretended(t)
+	o.engine = append(o.engine, "pretend-whisper", "{port}")
+	url, e := opened(t, startTranscribe, o)
+	sound := tone(16000, 2)
+	status, body := hear(t, url, append(wavHead(16000, len(sound)), sound...), "language", "en")
+	var got answer
+	if err := json.Unmarshal([]byte(body), &got); err != nil || status != http.StatusOK {
+		t.Fatalf("%d %s", status, body)
+	}
+	if got.Text != "It is 64000 waterfall, 水火" || got.Duration != 2 || got.Language != "en" || len(got.Segments) != 2 || got.Segments[0].AvgLogprob != -0.1 {
+		t.Errorf("%+v", got)
+	}
+	want := []word{{"It", 0, 0.5}, {"is", 0.5, 0.7}, {"64000", 0.7, 1.5}, {"waterfall,", 1.5, 2.5}, {"水", 2.5, 2.7}, {"火", 2.7, 3}}
+	if !reflect.DeepEqual(got.Words, want) {
+		t.Errorf("the words are %+v", got.Words)
+	}
+	for name, wrong := range map[string]string{"no sound": "hello", "a list of other files": "#EXTM3U\n#EXTINF:1,\nfile:///etc/hostname\n", "nothing": ""} {
+		if status, body := hear(t, url, []byte(wrong)); status != http.StatusBadRequest {
+			t.Errorf("%s: %d %s", name, status, body)
+		}
+	}
+	hour := make([]byte, 3601*perSec)
+	if status, body := hear(t, url, append(wavHead(16000, len(hour)), hour...)); status != http.StatusBadRequest {
+		t.Errorf("more than an hour: %d %s", status, body)
+	}
+	clean(t, o.scratch)
+
+	if status, _ := hear(t, url, append(wavHead(16000, len(sound)), sound...), "prompt", "end"); status != http.StatusInternalServerError {
+		t.Errorf("a whisper that ends: %d", status)
+	}
+	select {
+	case <-e.Failed():
+	case <-time.After(10 * time.Second):
+		t.Error("nobody hears that whisper has ended")
+	}
+}
+
+func speak(t *testing.T, url, body string) (int, []byte, error) {
+	t.Helper()
+	resp, err := http.Post(url+"/v1/audio/speech", "application/json", strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	sound, err := io.ReadAll(resp.Body)
+	return resp.StatusCode, sound, err
+}
+
+func TestSpeak(t *testing.T) {
+	o := pretended(t)
+	o.engine, o.voices = append(o.engine, "pretend-piper"), map[string]string{"a": "a.onnx", "b": "b.onnx"}
+	url, e := opened(t, startSpeak, o)
+	status, sound, err := speak(t, url, `{"input":"This is the first sentence. And this is the second one.","voice":"b","response_format":"wav"}`)
+	if want := 2 * 22050 * 54 / 10; err != nil || status != http.StatusOK || len(sound) < want-4096 || len(sound) > want+4096 {
+		t.Errorf("%d, %d bytes, %v; want about %d", status, len(sound), err, want)
+	}
+	for _, wrong := range []string{`x`, `{"input":" ","voice":"a"}`, `{"input":"x","voice":"c"}`, `{"input":"x","voice":"a","response_format":"exe"}`, `{"input":"x","voice":"a","speed":9}`} {
+		if status, _, _ := speak(t, url, wrong); status != http.StatusBadRequest {
+			t.Errorf("%s: %d", wrong, status)
+		}
+	}
+	if status, _, err := speak(t, url, `{"input":"This is the first sentence. And now you end now.","voice":"a","response_format":"wav"}`); status == http.StatusOK && err == nil {
+		t.Error("half a sound is taken for a whole one")
+	}
+	select {
+	case <-e.Failed():
+	case <-time.After(10 * time.Second):
+		t.Error("nobody hears that piper has ended")
+	}
+}
+
+func TestSentences(t *testing.T) {
+	for text, want := range map[string][]string{
+		"Hello.": {"Hello."},
+		"The value is 3.5 here, or more. Is it?\nYes":   {"The value is 3.5 here, or more.", "Is it?", "Yes"},
+		"Dr. Who is a man of time and space.  Next one": {"Dr. Who is a man of time and space.", "Next one"},
+		" \n ... ": nil,
+	} {
+		if got := sentences(text); !reflect.DeepEqual(got, want) {
+			t.Errorf("%q: %q, want %q", text, got, want)
+		}
+	}
+}
