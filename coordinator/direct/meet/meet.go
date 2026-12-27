@@ -1,4 +1,4 @@
-// Package meet is the service that introduces a customer's end to the homes that have a copy of his program
+// Package meet is the service that introduces a customer's end to the homes that have a copy of the program
 // (docs/contracts/direct-v1.md). It knows who both of them are, tells each the other's certificate and the
 // addresses that it needs, and passes their packets on until they have found a direct way. It cannot read
 // these packets, and it writes no address down.
@@ -7,9 +7,12 @@ package meet
 import (
 	"bufio"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/netip"
 	"slices"
@@ -44,20 +47,25 @@ type Service struct {
 	From func(*http.Request) netip.Addr
 	Log  *slog.Logger
 
-	calls calls
+	books books
 	trust trust
 }
 
 // ErrNotThere says that a computer cannot do this: its program is older, or the run is not there.
 var ErrNotThere = errors.New("meet: this computer has no direct way")
 
+// ErrRefused says that a customer may not come here, or not any more.
+var ErrRefused = errors.New("meet: this customer may not come here")
+
 // To is what a customer wants to reach.
 type To struct {
-	// Runs returns the copies that are ready now. It is asked every few seconds.
+	// Runs returns the copies that are ready now. It is asked every few seconds. ErrRefused: the customer may not
+	// come here any more, and every connection is ended, also a direct one. Any other error changes nothing.
 	Runs func(ctx context.Context) ([]Run, error)
-	// Counter is set when the use is charged by its amount, and Who then names the customer who pays.
+	// Who names the customer. A home hears only a word that is made from it.
+	Who string
+	// Counter is set when the use is charged by its amount.
 	Counter Counter
-	Who     string
 }
 
 const (
@@ -71,10 +79,19 @@ const (
 	silentFor = 6 * time.Second
 	// mostHomes is how many homes one end reaches at once.
 	mostHomes = 32
+	// endWithin is how long a home may take to hear that a customer may not come any more.
+	endWithin = 2 * time.Second
 )
 
-// Serve holds the link of one customer. to is asked once he has said what he wants: with "" for the program
-// in the path, else with the model. The caller has checked who he is.
+// words is how many messages an end may send. A new link brings the last calls with 32 homes once more, and new looks.
+var words = direct.Limit{Most: 4000, Every: 5 * time.Millisecond}
+
+// wordsOfHome is the same for one home.
+var wordsOfHome = direct.Limit{Most: 200, Every: 50 * time.Millisecond}
+
+// Serve holds the link of one customer. to is asked as soon as it is known what the customer wants: with "" for the
+// program in the path, else with the model. The caller has checked who it is. ErrRefused is for good, any other error
+// for now.
 func (s *Service) Serve(w http.ResponseWriter, r *http.Request, to func(ctx context.Context, model string) (To, error)) {
 	if !slices.Contains(r.Header.Values("Sec-WebSocket-Protocol"), direct.Protocol) {
 		http.Error(w, "this address speaks "+direct.Protocol, http.StatusBadRequest)
@@ -99,7 +116,7 @@ func (s *Service) Serve(w http.ResponseWriter, r *http.Request, to func(ctx cont
 	}
 	target, err := to(ctx, hello.Model)
 	if err != nil {
-		bye(ctx, ws, "unknown")
+		bye(ctx, ws, whyNot(err))
 		return
 	}
 	c := &customer{
@@ -113,10 +130,21 @@ func (s *Service) Serve(w http.ResponseWriter, r *http.Request, to func(ctx cont
 	var all sync.WaitGroup
 	defer all.Wait()
 	defer stop()
-	for _, part := range []func(context.Context) error{c.write, c.look} {
-		all.Go(func() { _ = part(ctx); stop() })
-	}
+	all.Go(func() { _ = c.write(ctx); stop() })
+	all.Go(func() {
+		if err := c.look(ctx); errors.Is(err, ErrRefused) {
+			bye(ctx, ws, whyNot(err))
+		}
+		stop()
+	})
 	_ = c.read(ctx)
+}
+
+func whyNot(err error) string {
+	if errors.Is(err, ErrRefused) {
+		return direct.ByeRefused
+	}
+	return "later"
 }
 
 func bye(ctx context.Context, ws *websocket.Conn, why string) {
@@ -185,6 +213,7 @@ func (c *customer) read(ctx context.Context) error {
 			}
 		}
 	}()
+	limit := words
 	for {
 		kind, raw, err := c.ws.Read(ctx)
 		if err != nil {
@@ -192,9 +221,9 @@ func (c *customer) read(ctx context.Context) error {
 		}
 		if kind == websocket.MessageText {
 			m, err := direct.Read(raw)
-			if err != nil {
+			if err != nil || !limit.Take() {
 				bye(ctx, c.ws, "words")
-				return err
+				return errors.Join(err, errFlood)
 			}
 			if h := c.at(m.Slot); h != nil {
 				h.fromCustomer(m)
@@ -215,6 +244,8 @@ func (c *customer) read(ctx context.Context) error {
 	}
 }
 
+var errFlood = errors.New("meet: too many messages")
+
 func (c *customer) at(slot byte) *home {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -226,17 +257,34 @@ func (c *customer) at(slot byte) *home {
 	return nil
 }
 
+// mayCount says whether this customer and that home may count together, if anything is counted.
+func (c *customer) mayCount(run Run) bool {
+	return c.to.Counter == nil || c.service.trust.has(c.to.Who, run.ProviderID)
+}
+
+// slot is the number of a new home on this link: the one after the last, or the next that nobody has.
+func (c *customer) slot(last byte) byte {
+	for {
+		if last++; last != 0 && !slices.ContainsFunc(slices.Collect(maps.Values(c.homes)), func(h *home) bool { return h.slot == last }) {
+			return last
+		}
+	}
+}
+
 // look keeps a way to each copy that is ready.
 func (c *customer) look(ctx context.Context) error {
 	var all sync.WaitGroup
 	defer all.Wait()
 	for slot := byte(0); ; {
 		runs, err := c.to.Runs(ctx)
-		if err == nil {
+		if errors.Is(err, ErrRefused) {
+			runs = nil // so that every home hears of it
+		}
+		if err == nil || errors.Is(err, ErrRefused) {
 			c.mu.Lock()
 			for id, h := range c.homes {
-				if !slices.ContainsFunc(runs, func(r Run) bool { return r.ID == id }) {
-					h.stop()
+				if !slices.ContainsFunc(runs, func(r Run) bool { return r.ID == id }) || !c.mayCount(h.run) {
+					h.finish()
 					delete(c.homes, id)
 				}
 			}
@@ -245,14 +293,15 @@ func (c *customer) look(ctx context.Context) error {
 					h.isTogether.Store(together(c.from, run.From))
 					continue
 				}
-				if len(c.homes) >= mostHomes || c.to.Counter != nil && !c.service.trust.has(c.to.Who, run.ProviderID) {
+				if len(c.homes) >= mostHomes || !c.mayCount(run) {
 					continue
 				}
-				if slot++; slot == 0 {
-					slot = 1
-				}
+				slot = c.slot(slot)
 				ctx, stop := context.WithCancel(ctx)
-				h := &home{customer: c, run: run, slot: slot, stop: stop, words: make(chan []byte, 256), packets: direct.NewWaiting()}
+				h := &home{
+					customer: c, run: run, slot: slot, stop: stop, over: make(chan struct{}),
+					words: make(chan []byte, 256), packets: direct.NewWaiting(),
+				}
 				h.isTogether.Store(together(c.from, run.From))
 				c.homes[run.ID] = h
 				all.Go(func() { h.keep(ctx) })
@@ -260,6 +309,9 @@ func (c *customer) look(ctx context.Context) error {
 			c.mu.Unlock()
 		} else if ctx.Err() == nil {
 			c.service.Log.Warn("cannot look for the copies of a program", slog.String("error", err.Error()))
+		}
+		if errors.Is(err, ErrRefused) {
+			return err
 		}
 		select {
 		case <-ctx.Done():
@@ -275,14 +327,36 @@ type home struct {
 	run      Run
 	slot     byte
 	stop     context.CancelFunc
+	over     chan struct{} // closed by finish
 	words    chan []byte
 	packets  direct.Waiting
 
 	// isTogether: both ends are in the same home.
 	isTogether atomic.Bool
 
-	mu   sync.Mutex
-	cert []byte
+	// What each end may ask of the other. Each has one goroutine.
+	asks [2]asks
+
+	mu      sync.Mutex
+	counted *counted
+}
+
+// asks is what one end has asked of the other: to look for a way, with so many addresses.
+type asks struct {
+	looks direct.Limit
+	round uint32
+	told  int
+}
+
+func (a *asks) look() bool {
+	a.looks.Most, a.looks.Every = direct.LooksAtOnce, direct.LookEvery
+	return a.looks.Take()
+}
+
+// finish ends every connection of this customer with this home, also a direct one.
+func (h *home) finish() {
+	close(h.over)
+	time.AfterFunc(endWithin, h.stop)
 }
 
 func (h *home) keep(ctx context.Context) {
@@ -295,6 +369,8 @@ func (h *home) keep(ctx context.Context) {
 		h.customer.say(direct.Message{Kind: direct.Gone, Slot: h.slot})
 		select {
 		case <-ctx.Done():
+			return
+		case <-h.over:
 			return
 		case <-time.After(wait):
 		}
@@ -318,6 +394,7 @@ func (h *home) open(ctx context.Context) error {
 	}
 	defer func() { _ = from.Close() }()
 	stream, buf := bufio.NewReaderSize(from, direct.MaxBinary), make([]byte, direct.MaxBinary)
+	limit := wordsOfHome
 	for {
 		kind, record, err := direct.ReadRecord(stream, buf)
 		if err != nil {
@@ -333,13 +410,18 @@ func (h *home) open(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		h.fromHome(ctx, m)
+		if !limit.Take() {
+			return errFlood
+		}
+		if err := h.fromHome(ctx, m); err != nil {
+			return err
+		}
 	}
 }
 
 func (h *home) write(ctx context.Context, to io.Writer) error {
 	c := h.customer
-	first := direct.Message{Kind: direct.Open, Cert: c.cert, Stun: c.service.Stun, Counted: c.to.Counter != nil}
+	first := direct.Message{Kind: direct.Open, Cert: c.cert, Who: c.who(), Stun: c.service.Stun, Counted: c.to.Counter != nil}
 	if _, err := to.Write(direct.AppendRecord(nil, direct.RecordText, first.Write())); err != nil {
 		return err
 	}
@@ -349,6 +431,10 @@ func (h *home) write(ctx context.Context, to io.Writer) error {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
+		case <-h.over:
+			last := direct.Message{Kind: direct.Finish}
+			_, err := to.Write(direct.AppendRecord(buf, direct.RecordText, last.Write()))
+			return errors.Join(err, io.EOF)
 		case word := <-h.words:
 			buf = direct.AppendRecord(buf, direct.RecordText, word)
 		case packet := <-h.packets:
@@ -379,34 +465,40 @@ const (
 	homesEnd     = 1
 )
 
-func (h *home) fromHome(ctx context.Context, m direct.Message) {
+// fromHome hears a home. An error ends its pipe, and the next one comes later.
+func (h *home) fromHome(ctx context.Context, m direct.Message) error {
 	c := h.customer
 	switch m.Kind {
 	case direct.Ready:
-		h.mu.Lock()
-		h.cert = m.Cert
-		h.mu.Unlock()
 		if c.to.Counter != nil {
 			units, err := c.to.Counter.Budget(ctx, h.run)
 			if err != nil {
-				return // without a budget the home serves nothing, and the customer's end asks us as before
+				return err // the customer's end asks us as before
 			}
+			k, done := c.service.books.open(connectionID(c.cert, m.Cert))
+			context.AfterFunc(ctx, done)
+			h.mu.Lock()
+			h.counted = &counted{book: k, cert: m.Cert, budget: units}
+			h.mu.Unlock()
 			h.sayHome(direct.Message{Kind: direct.Budget, Units: units})
 		}
 		h.sayCustomer(direct.Message{Kind: direct.Home, Cert: m.Cert, Counted: c.to.Counter != nil})
 	case direct.Try, direct.At:
-		h.introduce(m, h.sayCustomer)
+		h.introduce(homesEnd, m, h.sayCustomer)
 	case direct.Again:
-		h.sayCustomer(m)
+		if h.asks[homesEnd].look() {
+			h.sayCustomer(m)
+		}
 	case direct.Count:
 		h.count(homesEnd, m)
 	}
+	return nil
 }
 
 func (h *home) fromCustomer(m direct.Message) {
 	switch m.Kind {
 	case direct.Try, direct.At:
-		h.introduce(m, h.sayHome)
+		h.introduce(customersEnd, m, h.sayHome)
 	case direct.Way:
 		if used := h.customer.service.Used; used != nil {
 			used(m.Way, kindOf(m.Type))
@@ -425,18 +517,30 @@ func kindOf(kind string) string {
 }
 
 // introduce passes on what one end says about itself, and nothing that the other has no use for: an address
-// inside a home means something to somebody in the same home and to nobody else.
-func (h *home) introduce(m direct.Message, say func(direct.Message)) {
-	if m.Kind == direct.At {
-		candidate, err := ice.UnmarshalCandidate(m.Candidate)
-		if err != nil {
+// inside a home means something to somebody in the same home and to nobody else. The other end sends packets to these
+// addresses, so there are only so many of them.
+func (h *home) introduce(from int, m direct.Message, say func(direct.Message)) {
+	asked := &h.asks[from]
+	if m.Kind == direct.Try {
+		if !asked.look() {
 			return
 		}
-		at, err := netip.ParseAddr(candidate.Address())
-		if err != nil || isInside(at.Unmap()) && !h.isTogether.Load() {
-			return
-		}
+		asked.round, asked.told = m.Round, 0
+		say(m)
+		return
 	}
+	if m.Round != asked.round || asked.told >= direct.MostAddresses {
+		return
+	}
+	candidate, err := ice.UnmarshalCandidate(m.Candidate)
+	if err != nil {
+		return
+	}
+	at, err := netip.ParseAddr(candidate.Address())
+	if at = at.Unmap(); err != nil || isNobodys(at) || isInside(at) && !h.isTogether.Load() {
+		return
+	}
+	asked.told++
 	say(m)
 }
 
@@ -458,6 +562,18 @@ func together(a, b netip.Addr) bool {
 // shared is what carriers use between their customers and themselves (RFC 6598).
 var shared = netip.MustParsePrefix("100.64.0.0/10")
 
-func isInside(a netip.Addr) bool {
-	return a.IsPrivate() || a.IsLoopback() || a.IsLinkLocalUnicast() || a.IsUnspecified() || a.IsMulticast() || shared.Contains(a)
+func isInside(a netip.Addr) bool { return a.IsPrivate() || shared.Contains(a) }
+
+// isNobodys is an address at which no other computer can be asked.
+func isNobodys(a netip.Addr) bool {
+	return a.IsLoopback() || a.IsLinkLocalUnicast() || a.IsUnspecified() || a.IsMulticast()
+}
+
+// who tells a home that this is the same customer as before, and nothing else: the word holds for one certificate
+// only, so it is another one each time that the customer's program starts.
+func (c *customer) who() string {
+	h := sha256.New()
+	h.Write(c.cert)
+	h.Write([]byte(c.to.Who))
+	return hex.EncodeToString(h.Sum(nil)[:16])
 }

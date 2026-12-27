@@ -413,10 +413,9 @@ func TestWhatAProgramCanDo(t *testing.T) {
 
 // ledger is what is charged.
 type ledger struct {
-	budget   uint64
-	mu       sync.Mutex
-	charged  []uint64
-	disagree int
+	budget  uint64
+	mu      sync.Mutex
+	charged []uint64
 }
 
 func (l *ledger) Budget(context.Context, meet.Run) (uint64, error) { return l.budget, nil }
@@ -426,22 +425,17 @@ func (l *ledger) Charge(_ context.Context, _ meet.Run, _ string, units uint64) e
 	l.charged = append(l.charged, units)
 	return nil
 }
-func (l *ledger) Disagree(context.Context, meet.Run, string, uint64, uint64) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	l.disagree++
-}
 
 func (l *ledger) all() string {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return fmt.Sprint(l.charged, " ", l.disagree)
+	return fmt.Sprint(l.charged)
 }
 
 // Questions to a model go directly, both ends count the same, and beyond the budget the door is asked.
 func TestQuestionsToAModel(t *testing.T) {
 	t.Parallel()
-	s, book := near(port, port), &ledger{budget: 35}
+	s, book := near(port, port), &ledger{budget: 20}
 	s.counted = book
 	w := newWorld(t, s)
 	var end *direct.End
@@ -455,7 +449,7 @@ func TestQuestionsToAModel(t *testing.T) {
 		defer func() { _ = answer.Body.Close() }()
 		return string(must[[]byte](t)(io.ReadAll(answer.Body)))
 	}
-	const chat = `{"model":"small","messages":[]}`
+	const chat = `{"model":"small","messages":[{"role":"user","content":"hello"}]}`
 	ask("/v1/chat/completions", chat) // begins to connect, and is answered through the door
 	if w.doors.Load() != 1 || end == nil {
 		t.Fatal("the first question waits")
@@ -466,36 +460,35 @@ func TestQuestionsToAModel(t *testing.T) {
 	if got := ask("/v1/chat/completions", chat); !strings.Contains(got, `"hello"`) {
 		t.Errorf("%q", got)
 	}
-	stream := ask("/v1/chat/completions", `{"model":"small","stream":true,"messages":[]}`)
+	stream := ask("/v1/chat/completions", `{"model":"small","stream":true,"messages":[{"role":"user","content":"hello"}]}`)
 	if !strings.HasPrefix(stream, "data: ") || !strings.HasSuffix(stream, "data: [DONE]\n\n") || strings.Contains(stream, "usage") {
 		t.Errorf("%q", stream)
 	}
-	if got := ask("/v1/chat/completions", `{"model":"small","stream":true,"stream_options":{"include_usage":true}}`); !strings.Contains(got, "usage") {
+	if got := ask("/v1/chat/completions", `{"model":"small","stream":true,"stream_options":{"include_usage":true},"messages":[{"role":"user","content":"hello"}]}`); !strings.Contains(got, "usage") {
 		t.Errorf("%q", got)
 	}
 	ask("/v1/audio/speech", `{"model":"small","input":"hello"}`)
 	if w.doors.Load() != 1 {
 		t.Errorf("%d questions went to the door", w.doors.Load())
 	}
-	const charged = "[8 8 8 10] 0"
+	// A question of 60 letters has at most 560 tokens, whatever the model says, so it is one unit and not two.
+	const charged = "[7 7 7 10]"
 	for began := time.Now(); book.all() != charged; time.Sleep(10 * time.Millisecond) {
 		if time.Since(began) > 3*time.Second {
 			t.Fatalf("charged: %s", book.all())
 		}
 	}
-	ask("/v1/chat/completions", chat) // 34 of 35 are used, and one unit is no answer
-	time.Sleep(200 * time.Millisecond)
-	if got := book.all(); w.doors.Load() != 2 && got != "[8 8 8 10 8] 0" {
-		t.Errorf("beyond the budget: %d at the door, charged %s", w.doors.Load(), got)
-	}
-	ask("/v1/chat/completions", chat)
-	if w.doors.Load() < 2 {
-		t.Error("the budget has no end")
+	// What the home does not know goes to the door, which says what is wrong with it, and so does what may cost more
+	// than the home may have open.
+	ask("/v1/chat/completions", `{"model":"small","n_predict":99,"messages":[{"role":"user","content":"hello"}]}`)
+	ask("/v1/audio/speech", `{"model":"small","input":"`+strings.Repeat("a", 2001)+`"}`)
+	if got := book.all(); w.doors.Load() != 3 || got != charged {
+		t.Errorf("%d at the door, charged %s", w.doors.Load(), got)
 	}
 }
 
-// Who hangs up in the middle of an answer has not seen its count. The home has, as far as it went.
-func TestWhoHangsUpPaysForWhatHeGot(t *testing.T) {
+// Who hangs up in the middle of an answer has not seen its count. Both ends count what came until then.
+func TestWhoHangsUpPaysForWhatCame(t *testing.T) {
 	t.Parallel()
 	s, book := near(port, port), &ledger{budget: 1000}
 	s.counted = book
@@ -513,7 +506,7 @@ func TestWhoHangsUpPaysForWhatHeGot(t *testing.T) {
 		t.Fatalf("%q %v", first, err)
 	}
 	_ = answer.Body.Close()
-	for began := time.Now(); book.all() != "[3] 0"; time.Sleep(10 * time.Millisecond) { // 1 for the question, 2 for the answer
+	for began := time.Now(); book.all() != "[3]"; time.Sleep(10 * time.Millisecond) { // 1 for the question, 2 for the answer
 		if time.Since(began) > 3*time.Second {
 			t.Fatalf("charged: %s, %d at the door", book.all(), w.doors.Load())
 		}
@@ -602,7 +595,12 @@ func TestOurServiceRefuses(t *testing.T) {
 	t.Parallel()
 	service := &meet.Service{}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		service.Serve(w, r, func(context.Context, string) (meet.To, error) { return meet.To{}, errors.New("unknown") })
+		service.Serve(w, r, func(_ context.Context, model string) (meet.To, error) {
+			if model == "none" {
+				return meet.To{}, meet.ErrRefused
+			}
+			return meet.To{}, errors.New("the database is away")
+		})
 	}))
 	defer server.Close()
 	answer := must[*http.Response](t)(http.Get(server.URL)) //nolint:noctx // ours
@@ -611,10 +609,13 @@ func TestOurServiceRefuses(t *testing.T) {
 	}
 	key := must[*direct.Key](t)(direct.NewKey())
 	hello := direct.Message{Kind: direct.Hello, Version: "1", Cert: key.Cert()}
+	other := hello
+	other.Model = "none"
 	for text, why := range map[string]string{
 		"nonsense":                       "words",
 		`{"t":"way","way":"relay"}`:      "words",
-		string(hello.Write()):            "unknown",
+		string(hello.Write()):            "later",
+		string(other.Write()):            "refused",
 		strings.Repeat(" ", 9<<10) + "{": "words",
 	} {
 		ctx, stop := context.WithTimeout(context.Background(), 5*time.Second)

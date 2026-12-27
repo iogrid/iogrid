@@ -10,12 +10,13 @@ use parking_lot::Mutex;
 use quinn::congestion::{BbrConfig, CubicConfig};
 use quinn::{Connection, RecvStream, SendStream, VarInt};
 use rustls::pki_types::CertificateDer;
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, Semaphore};
 use tokio::task::{AbortHandle, JoinSet};
 
 use crate::count::Tally;
 use crate::find::{round, Finder, Proven};
 use crate::keys::Key;
+use crate::limit::Limit;
 use crate::pace::Pace;
 use crate::records::Pipe;
 use crate::socket::Socket;
@@ -35,6 +36,12 @@ const COUNTED: u8 = 2;
 pub(crate) const FORGOTTEN_AFTER: Duration = Duration::from_secs(60);
 /// How long a connection lives without a packet: the time for the other end to find a new network.
 const IDLE: Duration = Duration::from_secs(60);
+/// How long a connection may live without the service: a customer who may not come here any more is told to nobody
+/// else.
+const WITHOUT_SERVICE: Duration = Duration::from_secs(15 * 60);
+/// How many looks for a way one customer's end gets: so many at once, and then one in this time. Each sends packets
+/// to addresses that the other end has named.
+const LOOKS: (u32, Duration) = (8, Duration::from_secs(5));
 /// Connections to the program at once. The other end takes another copy long before.
 const STREAMS: u32 = 128;
 /// How long a program may take to take a connection.
@@ -47,15 +54,19 @@ pub(crate) struct Session {
     pub(crate) key: Arc<Key>,
     pub(crate) counted: bool,
     pub(crate) tally: Arc<Tally>,
+    /// The memory for all questions on this computer.
+    pub(crate) room: Arc<Semaphore>,
     quic: Arc<quinn::ServerConfig>,
     proven: Arc<Mutex<Proven>>,
     now: Mutex<Now>,
 }
 
-#[derive(Default)]
 struct Now {
     /// Which made-up address the pipe has, and the pipe.
     pipe: Option<(SocketAddr, Pipe)>,
+    /// Since when there is none.
+    without: Instant,
+    looks: Limit,
     stun: Vec<String>,
     round: Option<Round>,
     conn: Option<Connection>,
@@ -82,6 +93,7 @@ impl Session {
         counted: bool,
         socket: Arc<Socket>,
         transport: Arc<quinn::TransportConfig>,
+        room: Arc<Semaphore>,
     ) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
         let key = Arc::new(Key::new()?);
         let tls = key.tls(CertificateDer::from(tool.clone()))?;
@@ -96,7 +108,16 @@ impl Session {
             key,
             quic: Arc::new(quic),
             proven: Arc::new(Mutex::new(Proven::new(socket))),
-            now: Mutex::default(),
+            room,
+            now: Mutex::new(Now {
+                pipe: None,
+                without: Instant::now(),
+                looks: Limit::new(LOOKS.0, LOOKS.1),
+                stun: Vec::new(),
+                round: None,
+                conn: None,
+                alone: None,
+            }),
         })
     }
 
@@ -110,7 +131,16 @@ impl Session {
     pub(crate) fn detach(&self, at: SocketAddr) {
         let mut now = self.now.lock();
         if now.pipe.as_ref().is_some_and(|(a, _)| *a == at) {
-            now.pipe = None;
+            (now.pipe, now.without) = (None, Instant::now());
+        }
+    }
+
+    /// Ends the connection and every request on it.
+    pub(crate) fn close(&self) {
+        let mut now = self.now.lock();
+        (now.pipe, now.round) = (None, None);
+        if let Some(conn) = now.conn.take() {
+            conn.close(VarInt::from_u32(0), b"");
         }
     }
 
@@ -123,6 +153,9 @@ impl Session {
     /// Whether nobody needs it any more.
     pub(crate) fn is_over(&self) -> bool {
         let mut now = self.now.lock();
+        if now.pipe.is_none() && now.without.elapsed() > WITHOUT_SERVICE {
+            return true;
+        }
         let lives = now
             .conn
             .as_ref()
@@ -142,6 +175,10 @@ impl Session {
                 let Some((_, pipe)) = now.pipe.clone() else {
                     return;
                 };
+                // The other end takes no answer for a look that found nothing, and tries again.
+                if !now.looks.take() {
+                    return;
+                }
                 now.round = None; // two at once would only disturb each other
                 let (theirs, from) = mpsc::channel(32);
                 let (number, finder) = (m.round, find(now.stun.clone()));
@@ -256,4 +293,28 @@ pub(crate) fn transport(rate: Rate) -> Arc<quinn::TransportConfig> {
         Rate::Bbr => t.congestion_controller_factory(Arc::new(BbrConfig::default())),
     };
     Arc::new(t)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A direct connection does not outlive the service for long: nobody else tells this end that its customer may
+    /// not come here any more.
+    #[tokio::test]
+    async fn without_the_service_it_is_over_after_a_while() {
+        let tool = Key::new().unwrap();
+        let session = Session::new(
+            RunId::try_from("0123456789abcdef0123456789abcdef".to_owned()).unwrap(),
+            tool.cert.to_vec(),
+            false,
+            Socket::open().unwrap(),
+            transport(Rate::Measured),
+            Arc::new(Semaphore::new(1)),
+        )
+        .unwrap();
+        assert!(!session.is_over());
+        session.now.lock().without -= WITHOUT_SERVICE;
+        assert!(session.is_over());
+    }
 }

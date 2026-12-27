@@ -42,7 +42,8 @@ rcgen = { version = "0.13", default-features = false, features = ["ring"] }
 ring = "0.17"
 rustls = { workspace = true }
 serde = { workspace = true }
-serde_json = { workspace = true }
+# `raw_value`: a question of 8 MB is not taken apart into many times its size.
+serde_json = { workspace = true, features = ["raw_value"] }
 sha2 = "0.10"
 thiserror = { workspace = true }
 tokio = { workspace = true }

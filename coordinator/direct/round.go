@@ -31,6 +31,7 @@ type round struct {
 	ctx   context.Context
 	stop  context.CancelFunc
 	tell  chan<- event
+	tried int // addresses of the home
 }
 
 // event is what a round has to say.
@@ -118,7 +119,9 @@ func (r *round) hear(m Message) {
 			}
 		}()
 	case At:
-		if c, err := ice.UnmarshalCandidate(m.Candidate); err == nil && !c.NetworkType().IsTCP() {
+		c, err := ice.UnmarshalCandidate(m.Candidate)
+		if err == nil && !c.NetworkType().IsTCP() && r.tried < MostAddresses {
+			r.tried++
 			_ = r.agent.AddRemoteCandidate(c)
 		}
 	}

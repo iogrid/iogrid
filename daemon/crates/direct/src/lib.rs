@@ -14,6 +14,7 @@ mod ai;
 mod count;
 mod find;
 mod keys;
+mod limit;
 #[cfg(feature = "made-up")]
 pub mod made_up;
 mod pace;
@@ -35,15 +36,16 @@ use http_body_util::{BodyExt, Empty};
 use hyper::{Response, StatusCode};
 use iogrid_workload_program::{Body, Door, OpenDoor, Place, RunId, Stream, Trouble};
 use parking_lot::Mutex;
-use tokio::sync::oneshot;
+use tokio::sync::{oneshot, Semaphore};
 
 use crate::find::Finder;
 use crate::keys::Key;
+use crate::limit::Limit;
 use crate::records::{Came, Pipe, Records};
 use crate::router::Router;
 use crate::session::Session;
 use crate::socket::Socket;
-use crate::words::{Message, AGAIN, OPEN, READY};
+use crate::words::{Message, AGAIN, END, OPEN, READY, TRY};
 
 /// How a customer's bytes come to his program.
 #[async_trait]
@@ -79,6 +81,9 @@ const MOST: usize = 256;
 const MOST_OF_RUN: usize = 32;
 /// How long the first word may take.
 const FIRST_WITHIN: Duration = Duration::from_secs(5);
+/// How many looks for a way all of them get together: so many at once, and then one in this time. Who gets none
+/// stays on the way over the service.
+const LOOKS: (u32, Duration) = (64, Duration::from_millis(250));
 /// How often this end looks whether its addresses are others now.
 const LOOK_EVERY: Duration = Duration::from_secs(3);
 
@@ -86,8 +91,8 @@ const LOOK_EVERY: Duration = Duration::from_secs(3);
 #[derive(Clone)]
 pub struct Home(Arc<Inner>);
 
-/// A run, and the certificate of a customer's end.
-type Who = (RunId, Vec<u8>);
+/// A run, the certificate of a customer's end, and the word of the service for the customer.
+type Who = (RunId, Vec<u8>, String);
 
 struct Inner {
     endpoint: quinn::Endpoint,
@@ -99,6 +104,9 @@ struct Inner {
     /// Whose pipe an address that is made up stands for.
     pipes: Mutex<HashMap<SocketAddr, Arc<Session>>>,
     next: AtomicU64,
+    /// The memory for questions to a model.
+    room: Arc<Semaphore>,
+    looks: Mutex<Limit>,
 }
 
 /// What decides how fast a home sends.
@@ -170,6 +178,8 @@ impl Home {
             sessions: Mutex::default(),
             pipes: Mutex::default(),
             next: AtomicU64::new(1),
+            room: Arc::new(Semaphore::new(ai::ROOM)),
+            looks: Mutex::new(Limit::new(LOOKS.0, LOOKS.1)),
         });
         tokio::spawn(accept(endpoint, Arc::downgrade(&inner)));
         tokio::spawn(look(Arc::downgrade(&inner)));
@@ -196,7 +206,8 @@ impl Home {
         let Some(open) = open else {
             return status(StatusCode::BAD_REQUEST);
         };
-        let Some(session) = self.0.session(run, open.cert, open.counted) else {
+        let who = (run.clone(), open.cert, open.who);
+        let Some(session) = self.0.session(who.clone(), open.counted) else {
             return status(StatusCode::SERVICE_UNAVAILABLE);
         };
         let at = socket::made_up(self.0.next.fetch_add(1, Ordering::Relaxed));
@@ -215,19 +226,25 @@ impl Home {
         let socket = self.0.socket.clone();
         tokio::spawn(async move {
             let _reader_lives = reader_lives;
-            tokio::select! {
-                _ = read(request, records, at, &session, &socket, &inner) => {}
-                _ = answer_gone => {}
-            }
+            let last = tokio::select! {
+                last = read(request, records, at, &session, &socket, &inner) => last,
+                _ = answer_gone => None,
+            };
             session.detach(at);
             socket.detach(&at);
             if let Some(inner) = inner.upgrade() {
                 inner.pipes.lock().remove(&at);
+                if last.is_some() {
+                    inner.end(&who);
+                }
             }
         });
         Response::new(answer.boxed())
     }
 }
+
+/// The service has said that this customer may not come here any more.
+struct Ended;
 
 /// Reads what comes through a pipe, until it ends or something comes that is not in the contract.
 async fn read(
@@ -237,14 +254,22 @@ async fn read(
     session: &Session,
     socket: &Arc<Socket>,
     inner: &Weak<Inner>,
-) -> Option<()> {
+) -> Option<Ended> {
     loop {
         while let Some(came) = records.next().ok()? {
             match came {
                 Came::Packet(packet) => socket.bring(at, packet),
                 Came::Word(word) => {
-                    let opened = inner.upgrade()?.router.opened();
-                    session.hear(Message::read(&word).ok()?, |servers| Finder {
+                    let word = Message::read(&word).ok()?;
+                    let inner = inner.upgrade()?;
+                    if word.kind == END {
+                        return Some(Ended);
+                    }
+                    if word.kind == TRY && !inner.looks.lock().take() {
+                        continue;
+                    }
+                    let opened = inner.router.opened();
+                    session.hear(word, |servers| Finder {
                         socket: socket.clone(),
                         servers,
                         opened,
@@ -263,18 +288,33 @@ fn status(status: StatusCode) -> Response<Body> {
 }
 
 impl Inner {
-    fn session(&self, run: &RunId, tool: Vec<u8>, counted: bool) -> Option<Arc<Session>> {
+    /// Closes the connection of somebody who may not come here any more, and forgets it.
+    fn end(&self, who: &Who) {
+        let gone = {
+            let mut sessions = self.sessions.lock();
+            let gone = sessions.remove(who);
+            if gone.is_some() && sessions.is_empty() {
+                self.router.close();
+            }
+            gone
+        };
+        if let Some(session) = gone {
+            session.close();
+        }
+    }
+
+    fn session(&self, key: Who, counted: bool) -> Option<Arc<Session>> {
         let mut sessions = self.sessions.lock();
-        let key = (run.clone(), tool);
         if let Some(session) = sessions.get(&key) {
             return (session.counted == counted).then(|| session.clone());
         }
-        let of_run = sessions.keys().filter(|(other, _)| other == run).count();
+        let of_run = sessions.keys().filter(|(run, ..)| *run == key.0).count();
         if sessions.len() >= MOST || of_run >= MOST_OF_RUN {
             return None; // the others go through the door
         }
         let (socket, transport) = (self.socket.clone(), self.transport.clone());
-        let session = Session::new(key.0.clone(), key.1.clone(), counted, socket, transport)
+        let (run, tool, room) = (key.0.clone(), key.1.clone(), self.room.clone());
+        let session = Session::new(run, tool, counted, socket, transport, room)
             .inspect_err(|e| tracing::warn!(error = %e, "no key for a direct connection"))
             .ok()?;
         if sessions.is_empty() {
@@ -316,7 +356,13 @@ async fn look(inner: Weak<Inner>) {
         let left: Vec<Arc<Session>> = {
             let mut sessions = inner.sessions.lock();
             let before = sessions.len();
-            sessions.retain(|_, s| !s.is_over());
+            sessions.retain(|_, s| {
+                let over = s.is_over();
+                if over {
+                    s.close();
+                }
+                !over
+            });
             if before > 0 && sessions.is_empty() {
                 inner.router.close();
             }
@@ -334,5 +380,181 @@ async fn look(inner: Weak<Inner>) {
         if moved || has_port {
             left.iter().for_each(|s| s.say(&Message::new(AGAIN)));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bytes::Bytes;
+    use hyper::body::Frame;
+    use hyper::Request;
+    use iogrid_workload_program::BodyError;
+    use std::pin::Pin;
+    use std::task::{Context, Poll};
+    use tokio::sync::mpsc;
+
+    struct Nothing;
+
+    #[async_trait]
+    impl Door for Nothing {
+        async fn request(&self, _: &RunId, _: Request<Body>) -> Result<Response<Body>, Trouble> {
+            Err(Trouble::Gone)
+        }
+    }
+
+    #[async_trait]
+    impl Port for Nothing {
+        async fn connect(&self, _: &RunId) -> Result<Box<dyn Stream>, Trouble> {
+            Err(Trouble::Gone)
+        }
+    }
+
+    struct Up(mpsc::UnboundedReceiver<Bytes>);
+
+    impl hyper::body::Body for Up {
+        type Data = Bytes;
+        type Error = BodyError;
+        fn poll_frame(
+            mut self: Pin<&mut Self>,
+            cx: &mut Context<'_>,
+        ) -> Poll<Option<Result<Frame<Bytes>, BodyError>>> {
+            self.0.poll_recv(cx).map(|b| b.map(|b| Ok(Frame::data(b))))
+        }
+    }
+
+    /// The service, at the other end of a pipe.
+    struct Service {
+        up: mpsc::UnboundedSender<Bytes>,
+        down: Body,
+        came: Records,
+    }
+
+    fn run() -> RunId {
+        RunId::try_from("0123456789abcdef0123456789abcdef".to_owned()).unwrap()
+    }
+
+    impl Service {
+        async fn open(home: &Home, tool: &Key, who: &str) -> Self {
+            let (up, from) = mpsc::unbounded_channel();
+            let mut service = Self {
+                up,
+                down: Empty::new().map_err(|e| match e {}).boxed(),
+                came: Records::default(),
+            };
+            service.say(&Message {
+                cert: tool.cert.to_vec(),
+                who: who.into(),
+                ..Message::new(OPEN)
+            });
+            service.down = home.pipe(&run(), Up(from).boxed()).await.into_body();
+            assert_eq!(service.hears().await.unwrap().kind, READY);
+            service
+        }
+
+        fn say(&self, m: &Message) {
+            let word = m.write();
+            let mut record = vec![0, (word.len() >> 8) as u8, word.len() as u8];
+            record.extend(word);
+            let _ = self.up.send(record.into());
+        }
+
+        /// The next word of the home; none when the pipe has ended.
+        async fn hears(&mut self) -> Option<Message> {
+            loop {
+                if let Came::Word(word) = match self.came.next().unwrap() {
+                    Some(came) => came,
+                    None => {
+                        let piece = self.down.frame().await?.ok()?;
+                        self.came.add(piece.data_ref()?);
+                        continue;
+                    }
+                } {
+                    return Some(Message::read(&word).unwrap());
+                }
+            }
+        }
+    }
+
+    fn look(user: &str) -> Message {
+        Message {
+            round: 1,
+            user: user.into(),
+            password: "0123456789abcdefABCDEF".into(),
+            ..Message::new(TRY)
+        }
+    }
+
+    fn home() -> Home {
+        Home::start(Arc::new(Nothing), Config { ask_router: false }).unwrap()
+    }
+
+    /// Every look sends packets to addresses that somebody else has named, so there are not as many as one wants.
+    #[tokio::test]
+    async fn looks_come_at_a_measured_pace() {
+        let (home, tool) = (home(), Key::new().unwrap());
+        let mut service = Service::open(&home, &tool, "a").await;
+        for _ in 0..200 {
+            service.say(&look("user"));
+        }
+        let mut looks = 0;
+        let count = async {
+            while let Some(m) = service.hears().await {
+                looks += u32::from(m.kind == TRY);
+            }
+        };
+        let _ = tokio::time::timeout(Duration::from_secs(2), count).await;
+        assert!((1..=8).contains(&looks), "{looks} looks");
+    }
+
+    /// The longest names that are let in fit into a packet, and a longer one ends its pipe and nothing else.
+    #[tokio::test]
+    async fn no_name_ends_this_program() {
+        let (home, tool) = (home(), Key::new().unwrap());
+        let mut service = Service::open(&home, &tool, "a").await;
+        let longest = Message {
+            password: "p".repeat(128),
+            ..look(&"u".repeat(64))
+        };
+        service.say(&longest);
+        service.say(&Message {
+            round: 1,
+            candidate: "candidate:1 1 udp 2130706431 192.0.2.9 4000 typ host".into(),
+            ..Message::new(crate::words::AT)
+        });
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        service.say(&look(&"u".repeat(2000)));
+        while service.hears().await.is_some() {}
+        Service::open(&home, &tool, "a").await;
+    }
+
+    /// Who may not come here any more is out at once, and without the service nobody stays for long.
+    #[tokio::test]
+    async fn the_service_can_end_a_connection() {
+        let (home, tool) = (home(), Key::new().unwrap());
+        let mut service = Service::open(&home, &tool, "a").await;
+        let session = home.0.sessions.lock().values().next().unwrap().clone();
+        assert!(!session.is_over());
+        service.say(&Message::new(END));
+        while service.hears().await.is_some() {}
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while !home.0.sessions.lock().is_empty() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+    }
+
+    /// A certificate is no secret. Somebody else who shows it gets a session of his own, and the first one stays
+    /// as it is.
+    #[tokio::test]
+    async fn the_same_certificate_of_somebody_else_is_somebody_else() {
+        let (home, tool) = (home(), Key::new().unwrap());
+        let mut first = Service::open(&home, &tool, "a").await;
+        let _second = Service::open(&home, &tool, "b").await;
+        assert_eq!(home.0.sessions.lock().len(), 2);
+        first.say(&look("user"));
+        assert_eq!(first.hears().await.unwrap().kind, TRY);
     }
 }

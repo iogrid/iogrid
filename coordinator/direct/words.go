@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -27,6 +28,13 @@ const (
 	MaxText     = 8 << 10
 	MaxDatagram = 1500
 	MaxBinary   = 64 << 10
+
+	// MostAddresses is how many addresses of the other end are tried in one round.
+	MostAddresses = 16
+	// LooksAtOnce is how many rounds one end may begin with another at once, and LookEvery the time for one more.
+	// Each sends packets to addresses that the other end has named.
+	LooksAtOnce = 8
+	LookEvery   = 5 * time.Second
 )
 
 // The kinds of a text message.
@@ -42,9 +50,13 @@ const (
 	Again   = "again"   // the home: my addresses are others now
 	Way     = "way"     // the tool: which way is used now
 	Count   = "count"   // both ends: what one call has used, signed
-	Budget  = "budget"  // we, to the home: what may be used in all
+	Budget  = "budget"  // we, to the home: what may be open at a time
+	Finish  = "end"     // we, to the home: this customer may not come here any more
 	Bye     = "bye"     // we: the last message
 )
+
+// ByeRefused is why of the last message when the customer may not come here, or not any more.
+const ByeRefused = "refused"
 
 // The ways.
 const (
@@ -55,12 +67,14 @@ const (
 // Message is one text message. Slot says which home it is about, between the tool and us; the line to a home
 // is about one connection only.
 type Message struct {
-	Kind    string   `json:"t"`
-	Slot    byte     `json:"slot,omitempty"`
-	Version string   `json:"version,omitempty"`
-	Cert    []byte   `json:"cert,omitempty"` // X.509, DER
-	Model   string   `json:"model,omitempty"`
-	Stun    []string `json:"stun,omitempty"` // host:port
+	Kind    string `json:"t"`
+	Slot    byte   `json:"slot,omitempty"`
+	Version string `json:"version,omitempty"`
+	Cert    []byte `json:"cert,omitempty"` // X.509, DER
+	Model   string `json:"model,omitempty"`
+	// Who tells the home one customer from another and says nothing else about them.
+	Who  string   `json:"who,omitempty"`
+	Stun []string `json:"stun,omitempty"` // host:port
 
 	// Of a try: its number, and the credentials of ICE (RFC 8445, 5.3).
 	Round    uint32 `json:"round,omitempty"`
@@ -75,11 +89,10 @@ type Message struct {
 
 	// Counted says that what is used here is charged by its amount.
 	Counted bool `json:"counted,omitempty"`
-	// Of a count: the number of the call on this connection, what it has used, whether the sender did not see
-	// its end, and the sender's signature. Of a budget: Units, all that may be used on this connection.
+	// Of a count: the number of the call on this connection, what it has used, and the sender's signature. Of a
+	// budget: Units, the most that may be open on this connection.
 	Call      uint64 `json:"call,omitempty"`
 	Units     uint64 `json:"units,omitempty"`
-	Broken    bool   `json:"broken,omitempty"`
 	Signature []byte `json:"signature,omitempty"`
 
 	Why string `json:"why,omitempty"`
@@ -87,6 +100,16 @@ type Message struct {
 
 // maxStun is how many STUN servers an end asks: two, for one can be out of order.
 const maxStun = 4
+
+// The longest of what an end says about itself. ICE lets its names be longer, and nobody needs that: a check has
+// to fit into one packet.
+const (
+	maxUser      = 64
+	maxPassword  = 128
+	maxCandidate = 256
+	maxSignature = 80 // of ECDSA with P-256 it has at most 72
+	maxCert      = 4 << 10
+)
 
 // Read takes a text message apart. Fields that it does not know are left out, a kind that it does not know is
 // an error: neither end sends one that the other has not named.
@@ -115,24 +138,34 @@ func Read(raw []byte) (Message, error) {
 		ok = len(m.Cert) > 0
 	case Try:
 		// RFC 8445, 5.3: at least 24 and 128 bits.
-		ok = m.Round > 0 && len(m.User) >= 4 && len(m.Password) >= 22
+		ok = m.Round > 0 && isICE(m.User, 4, maxUser) && isICE(m.Password, 22, maxPassword)
 	case At:
-		ok = m.Round > 0 && m.Candidate != ""
-	case Again:
+		ok = m.Round > 0 && m.Candidate != "" && len(m.Candidate) <= maxCandidate
+	case Again, Budget, Finish:
 		ok = true
 	case Way:
 		ok = m.Way == ByRelay || m.Way == ByDirect
 	case Count:
-		ok = m.Call > 0 && len(m.Signature) > 0
-	case Budget:
-		ok = true
+		ok = m.Call > 0 && m.Units > 0 && len(m.Signature) > 0 && len(m.Signature) <= maxSignature
 	case Bye:
 		ok = m.Why != ""
 	}
-	if !ok {
+	if !ok || len(m.Cert) > maxCert {
 		return Message{}, errWords
 	}
 	return m, nil
+}
+
+// isICE says whether this is a name or a password of ICE: letters, digits, + and / (RFC 8839, 5.4).
+func isICE(text string, least, most int) bool {
+	for _, r := range text {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '+', r == '/':
+		default:
+			return false
+		}
+	}
+	return len(text) >= least && len(text) <= most
 }
 
 var errWords = errors.New("direct: a message that is not in the contract")

@@ -222,6 +222,8 @@ fn read(text: &str) -> Option<Candidate> {
     let candidate = Candidate::from_sdp_string(text).ok()?;
     let ok = candidate.proto() == Protocol::Udp
         && candidate.kind() != CandidateKind::Relayed
+        // RFC 8445, 5.1.2. The sum for a pair of higher ones is no number of the library any more.
+        && (1..1 << 31).contains(&candidate.prio())
         && may_be_asked(&candidate.addr());
     ok.then_some(candidate)
 }
@@ -241,6 +243,8 @@ mod tests {
             "candidate:1 1 udp 2130706431 127.0.0.1 4000 typ host",
             "candidate:1 1 tcp 2130706431 192.0.2.9 4000 typ host tcptype passive",
             "candidate:1 1 udp 2130706431 home.example 4000 typ host",
+            "candidate:1 1 udp 4294967295 192.0.2.9 4000 typ host",
+            "candidate:1 1 udp 0 192.0.2.9 4000 typ host",
             "nothing",
         ] {
             assert!(read(bad).is_none(), "{bad}");

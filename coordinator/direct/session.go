@@ -64,17 +64,17 @@ type Session struct {
 	fresh chan struct{} // the link to our service is a new one
 	moved chan struct{} // this computer has other addresses than before
 	tally *tally
+	looks *Limit
 }
 
-func (e *End) newSession(cert []byte, counted bool, t *tally) *Session {
+func (e *End) newSession(k *kept, counted bool) *Session {
 	s := &Session{
-		end: e, cert: cert, counted: counted, address: madeUp(e.sessions.Add(1)),
+		end: e, cert: k.cert, counted: counted, tally: k.tally, looks: k.looks, address: madeUp(e.sessions.Add(1)),
 		words: make(chan Message, 64), poke: make(chan struct{}, 1), fresh: make(chan struct{}, 1), moved: make(chan struct{}, 1),
 	}
 	s.relay = newRelayed(s.address)
 	s.way.Store(&Now{Way: ByRelay})
-	s.tally = t
-	t.session.Store(s)
+	k.tally.session.Store(s)
 	return s
 }
 
@@ -120,7 +120,7 @@ func (s *Session) run(ctx context.Context) error {
 	at := s.end.socket.home(s.address)
 	defer s.end.socket.forget(s.address)
 	defer s.way.Store(&Now{Way: ByRelay})
-	w := &ways{s: s, at: at, over: over, events: make(chan event, 8), probed: make(chan probe, 1), dialed: make(chan dialed, 1)}
+	w := &ways{s: s, at: at, over: over, events: make(chan event, 8), probed: make(chan probe, 1), dialed: make(chan dialed, 1), looks: s.looks}
 	go w.dial(ctx)
 	return w.choose(ctx)
 }
@@ -178,6 +178,7 @@ type ways struct {
 	probed  chan probe
 	probing bool
 	round   *round
+	looks   *Limit
 	failed  int // tries since the last that went well
 	since   time.Time
 	kind    string
@@ -197,7 +198,7 @@ func (w *ways) choose(ctx context.Context) error {
 		if w.round != nil {
 			w.round.close()
 		}
-		if w.conn == nil {
+		if w.dialed != nil {
 			w.conn = (<-w.dialed).conn // its time is over with ctx
 		}
 		if w.conn != nil {
@@ -233,6 +234,10 @@ func (w *ways) choose(ctx context.Context) error {
 
 		case <-next.C:
 			if w.isDirect() {
+				continue
+			}
+			if !w.looks.Take() {
+				next.Reset(LookEvery) // the home, or our network, changes all the time
 				continue
 			}
 			if w.round != nil {

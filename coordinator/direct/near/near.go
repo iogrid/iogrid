@@ -7,6 +7,8 @@ package near
 
 import (
 	"context"
+	"errors"
+	"io"
 	"net"
 	"net/http"
 	"net/url"
@@ -19,7 +21,8 @@ import (
 )
 
 const (
-	// idleFor is how long a way is kept for a run that nobody asks for.
+	// idleFor is how long a way is kept for a run that nobody asks for. A request that is still open, for example a
+	// WebSocket, asks for it all the time.
 	idleFor = 10 * time.Minute
 	// mostRuns is how many runs have one at a time. The others go over the line.
 	mostRuns = 500
@@ -43,6 +46,8 @@ type way struct {
 	run  meet.Run
 	end  *direct.End
 	stop context.CancelFunc
+	// open are the requests that are not over, and idle runs while there are none.
+	open int
 	idle *time.Timer
 }
 
@@ -72,32 +77,57 @@ func (n *Near) introduce(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	n.service.Serve(w, r, func(context.Context, string) (meet.To, error) {
-		return meet.To{Runs: func(context.Context) ([]meet.Run, error) { return []meet.Run{to.run}, nil }}, nil
+		return meet.To{Who: "near", Runs: func(context.Context) ([]meet.Run, error) { return []meet.Run{to.run}, nil }}, nil
 	})
 }
 
 // Do takes a request to a run on the direct way. While there is none it is direct.ErrNotNow and nothing was sent:
 // the request goes over the line, and the next one may find the way open.
 func (n *Near) Do(run meet.Run, r *http.Request) (*http.Response, error) {
-	end := n.end(run)
-	if end == nil {
+	to := n.take(run)
+	if to == nil {
 		return nil, direct.ErrNotNow
 	}
-	for _, home := range end.Nearest() {
+	free := sync.OnceFunc(func() { n.free(to) })
+	for _, home := range to.end.Nearest() {
 		if now := home.Now(); now != nil && now.Way == direct.ByDirect {
-			return home.RoundTrip(r)
+			answer, err := home.RoundTrip(r)
+			if err != nil {
+				free()
+				return nil, err
+			}
+			answer.Body = until(answer.Body, free)
+			return answer, nil
 		}
 	}
+	free()
 	return nil, direct.ErrNotNow
 }
 
-func (n *Near) end(run meet.Run) *direct.End {
+// take returns the way to a run for one request, and begins one if there is none.
+func (n *Near) take(run meet.Run) *way {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	if to, ok := n.runs[run.ID]; ok {
-		to.idle.Reset(idleFor)
-		return to.end
+	to := n.runs[run.ID]
+	if to == nil {
+		if to = n.begin(run); to == nil {
+			return nil
+		}
 	}
+	to.open++
+	to.idle.Stop()
+	return to
+}
+
+func (n *Near) free(to *way) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if to.open--; to.open == 0 {
+		to.idle.Reset(idleFor)
+	}
+}
+
+func (n *Near) begin(run meet.Run) *way {
 	if len(n.runs) >= mostRuns || n.ctx.Err() != nil {
 		return nil
 	}
@@ -113,17 +143,65 @@ func (n *Near) end(run meet.Run) *direct.End {
 		return nil // no socket: the line does it
 	}
 	ctx, stop := context.WithCancel(n.ctx)
-	to := &way{run: run, end: end, stop: stop, idle: time.AfterFunc(idleFor, stop)}
-	n.runs[run.ID] = to
+	to := &way{run: run, end: end, stop: stop}
+	n.add(to)
 	n.all.Go(func() {
 		_ = end.Run(ctx)
-		stop()
-		to.idle.Stop()
 		n.mu.Lock()
 		defer n.mu.Unlock()
-		delete(n.runs, run.ID)
+		n.forget(to)
 	})
-	return end
+	return to
+}
+
+func (n *Near) add(to *way) {
+	n.runs[to.run.ID] = to
+	to.idle = time.AfterFunc(idleFor, func() {
+		n.mu.Lock()
+		defer n.mu.Unlock()
+		if to.open == 0 { // else somebody came in this moment
+			n.forget(to)
+		}
+	})
+}
+
+func (n *Near) forget(to *way) {
+	to.stop()
+	to.idle.Stop()
+	if n.runs[to.run.ID] == to {
+		delete(n.runs, to.run.ID)
+	}
+}
+
+// until calls over when a body has ended, or is closed. A body in both directions, of a request that became another
+// protocol, stays one.
+func until(body io.ReadCloser, over func()) io.ReadCloser {
+	one := &last{body, over}
+	if both, ok := body.(io.ReadWriteCloser); ok {
+		return struct {
+			*last
+			io.Writer
+		}{one, both}
+	}
+	return one
+}
+
+type last struct {
+	io.ReadCloser
+	over func()
+}
+
+func (l *last) Read(b []byte) (int, error) {
+	n, err := l.ReadCloser.Read(b)
+	if errors.Is(err, io.EOF) {
+		l.over()
+	}
+	return n, err
+}
+
+func (l *last) Close() error {
+	defer l.over()
+	return l.ReadCloser.Close()
 }
 
 // pipe connects the two halves without a port.

@@ -402,7 +402,7 @@ func (w *world) serve() {
 	mux.HandleFunc("/direct", func(rw http.ResponseWriter, r *http.Request) {
 		service.Serve(rw, r, func(_ context.Context, model string) (meet.To, error) {
 			if model == "unknown" {
-				return meet.To{}, errors.New("no such model")
+				return meet.To{}, meet.ErrRefused
 			}
 			return meet.To{Runs: ready, Counter: w.s.counted, Who: "workspace"}, nil
 		})

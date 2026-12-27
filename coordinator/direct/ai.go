@@ -71,14 +71,31 @@ func (l *LocalAI) end(model string) *End {
 	return e
 }
 
+// usualTokens is how long an answer may be whose customer names no limit.
+const usualTokens = 4096
+
 // asked is what matters of a question here.
 type asked struct {
+	letters   int
+	Tokens    *uint64 `json:"max_completion_tokens"`
+	OldTokens *uint64 `json:"max_tokens"`
+
 	Model  string `json:"model"`
 	Stream bool   `json:"stream"`
 	Usage  *struct {
 		Include bool `json:"include_usage"`
 	} `json:"stream_options"`
 	Input string `json:"input"`
+}
+
+func (q asked) question() question {
+	tokens := uint64(usualTokens)
+	if q.Tokens != nil {
+		tokens = *q.Tokens
+	} else if q.OldTokens != nil {
+		tokens = *q.OldTokens
+	}
+	return question{letters: uint64(q.letters), tokens: tokens} //nolint:gosec // it is not negative
 }
 
 func (l *LocalAI) RoundTrip(r *http.Request) (*http.Response, error) {
@@ -98,7 +115,7 @@ func (l *LocalAI) RoundTrip(r *http.Request) (*http.Response, error) {
 		return refusal(r, http.StatusRequestEntityTooLarge, "too_large", "A question may have 8 MB."), nil
 	}
 	r.ContentLength = int64(len(body))
-	var q asked
+	q := asked{letters: len(body)}
 	if json.Unmarshal(body, &q) != nil {
 		return door() // it says what is wrong
 	}
@@ -140,26 +157,22 @@ func (s *Session) ask(r *http.Request, q asked) (*http.Response, error) {
 	r.Header.Set(callHeader, formatCall(call))
 	answer, err := s.RoundTrip(r)
 	if err != nil {
-		if !errors.Is(err, ErrNotNow) {
-			s.tally.saw(Statement{Call: call, Broken: true})
-		}
 		return nil, err
 	}
 	if said := answer.Header.Get(homeSays); said != "" {
 		// The home has not asked the model: it has no credit for it, or the like.
 		_ = answer.Body.Close()
-		s.tally.saw(Statement{Call: call, Broken: true})
 		return nil, errors.New("direct: the home says " + said)
 	}
 	c := &counting{ReadCloser: answer.Body, tally: s.tally, call: call, ctx: r.Context()}
 	switch {
-	case answer.StatusCode >= 300:
-		c.units = func() (uint64, bool) { return 0, true }
+	case answer.StatusCode < 200 || answer.StatusCode >= 300:
+		c.used = func(bool) uint64 { return 0 }
 	case r.URL.Path == speechPath:
-		c.units = func() (uint64, bool) { return SpeechUnits(q.Input), true }
+		c.used = func(bool) uint64 { return SpeechUnits(q.Input) }
 	default:
-		u := &usage{stream: strings.HasPrefix(answer.Header.Get("Content-Type"), "text/event-stream")}
-		c.saw, c.units = u.add, u.end
+		u := &usage{question: q.question(), stream: q.Stream}
+		c.saw, c.used = u.add, u.used
 		if u.stream && (q.Usage == nil || !q.Usage.Include) {
 			c.hide = &hider{}
 			answer.ContentLength = -1
@@ -170,16 +183,21 @@ func (s *Session) ask(r *http.Request, q asked) (*http.Response, error) {
 	return answer, nil
 }
 
-// counting is the body of an answer. It signs what was used when the customer has it whole.
+// counting is the body of an answer. It signs what was used when the customer has it whole, or does not want the
+// rest. For half an answer that broke off nobody pays.
 type counting struct {
 	io.ReadCloser
 	tally *tally
 	call  uint64
 	ctx   context.Context
 	saw   func([]byte)
-	units func() (uint64, bool)
+	used  func(ended bool) uint64
 	hide  *hider
 	once  sync.Once
+}
+
+func (c *counting) sign(units uint64) {
+	c.once.Do(func() { c.tally.saw(Statement{Call: c.call, Units: units}) })
 }
 
 func (c *counting) Read(b []byte) (int, error) {
@@ -194,17 +212,17 @@ func (c *counting) take(b []byte) (int, error) {
 	if c.saw != nil {
 		c.saw(b[:n])
 	}
-	if errors.Is(err, io.EOF) {
-		c.once.Do(func() {
-			units, ok := c.units()
-			c.tally.saw(Statement{Call: c.call, Units: units, Broken: !ok})
-		})
+	switch {
+	case errors.Is(err, io.EOF):
+		c.sign(c.used(true))
+	case err != nil && c.ctx.Err() == nil:
+		c.sign(0)
 	}
 	return n, err
 }
 
 func (c *counting) Close() error {
-	c.once.Do(func() { c.tally.saw(Statement{Call: c.call, Broken: true}) })
+	c.sign(c.used(false))
 	return c.ReadCloser.Close()
 }
 

@@ -1,6 +1,8 @@
 //! What the two ends and the service say to each other (docs/contracts/direct-v1.md, section 3). The other end
 //! of these words is `coordinator/direct/words.go`; the tests of both read the same examples.
 
+use std::ops::RangeInclusive;
+
 use base64::prelude::{Engine, BASE64_STANDARD};
 use serde::{Deserialize, Serialize};
 
@@ -9,6 +11,15 @@ pub(crate) const MAX_TEXT: usize = 8 << 10;
 pub(crate) const MAX_PACKET: usize = 1500;
 /// How many STUN servers are asked at most.
 const MAX_STUN: usize = 4;
+/// The longest of what the other end says about itself. ICE (RFC 8445, 5.3) lets both names be longer, and nobody
+/// needs that: a check that does not fit into its packet would end this program.
+const USER: RangeInclusive<usize> = 4..=64;
+const PASSWORD: RangeInclusive<usize> = 22..=128;
+const MAX_CANDIDATE: usize = 256;
+/// A signature of ECDSA with P-256 has 72 bytes at most.
+const MAX_SIGNATURE: usize = 80;
+/// The certificates of this contract have less than 1 KB.
+const MAX_CERT: usize = 4 << 10;
 
 /// The kinds that this end sends or hears. Any other one ends the pipe.
 pub(crate) const OPEN: &str = "open";
@@ -18,6 +29,7 @@ pub(crate) const AT: &str = "at";
 pub(crate) const AGAIN: &str = "again";
 pub(crate) const COUNT: &str = "count";
 pub(crate) const BUDGET: &str = "budget";
+pub(crate) const END: &str = "end";
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -26,6 +38,10 @@ pub(crate) struct Message {
     pub kind: String,
     #[serde(with = "text", skip_serializing_if = "Vec::is_empty")]
     pub cert: Vec<u8>,
+    /// Which customer it is, in a word that says nothing to us. A certificate is no secret: two who show the
+    /// same one are not the same.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub who: String,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub stun: Vec<String>,
     #[serde(skip_serializing_if = "is_zero32")]
@@ -42,8 +58,6 @@ pub(crate) struct Message {
     pub call: u64,
     #[serde(skip_serializing_if = "is_zero")]
     pub units: u64,
-    #[serde(skip_serializing_if = "is_false")]
-    pub broken: bool,
     #[serde(with = "text", skip_serializing_if = "Vec::is_empty")]
     pub signature: Vec<u8>,
 }
@@ -93,16 +107,15 @@ impl Message {
         }
         let m: Self = serde_json::from_slice(raw).map_err(|_| Wrong)?;
         let ok = match m.kind.as_str() {
-            OPEN => !m.cert.is_empty() && m.stun.len() <= MAX_STUN,
+            OPEN => !m.cert.is_empty() && m.stun.len() <= MAX_STUN && m.who.len() <= 64,
             READY => !m.cert.is_empty(),
-            // RFC 8445, 5.3: at least 24 and 128 bits.
-            TRY => m.round > 0 && m.user.len() >= 4 && m.password.len() >= 22,
-            AT => m.round > 0 && !m.candidate.is_empty(),
-            AGAIN | BUDGET => true,
-            COUNT => m.call > 0 && !m.signature.is_empty(),
+            TRY => m.round > 0 && is_ice(&m.user, USER) && is_ice(&m.password, PASSWORD),
+            AT => m.round > 0 && (1..=MAX_CANDIDATE).contains(&m.candidate.len()),
+            AGAIN | BUDGET | END => true,
+            COUNT => m.call > 0 && m.units > 0 && (1..=MAX_SIGNATURE).contains(&m.signature.len()),
             _ => false,
         };
-        if ok {
+        if ok && m.cert.len() <= MAX_CERT {
             Ok(m)
         } else {
             Err(Wrong)
@@ -112,6 +125,12 @@ impl Message {
     pub(crate) fn write(&self) -> Vec<u8> {
         serde_json::to_vec(self).unwrap_or_default() // it has only words and numbers
     }
+}
+
+/// Whether this is a name or a password of ICE: letters, digits, + and / (RFC 8839, 5.4).
+fn is_ice(text: &str, length: RangeInclusive<usize>) -> bool {
+    let known = |b: u8| b.is_ascii_alphanumeric() || b == b'+' || b == b'/';
+    length.contains(&text.len()) && text.bytes().all(known)
 }
 
 #[cfg(test)]

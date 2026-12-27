@@ -15,9 +15,11 @@ import (
 type examples struct {
 	Home, Tool, Wrong []json.RawMessage
 	Chats             []struct {
-		Stream, Whole bool
-		Units         uint64
-		Answer        string
+		Stream          bool
+		Letters, Tokens uint64
+		Units           uint64  // when it has ended
+		Left            *uint64 // when its customer goes away at this point
+		Answer          string
 	}
 	Speech []struct {
 		Letter string
@@ -27,7 +29,6 @@ type examples struct {
 	Statement struct {
 		Tool, Home, Signed string
 		Call, Units        uint64
-		Broken             bool
 	}
 }
 
@@ -74,14 +75,17 @@ func TestBothEndsCountAlike(t *testing.T) {
 	e := readExamples(t)
 	for _, one := range e.Chats {
 		for _, size := range []int{1, 7, len(one.Answer)} {
-			u := usage{stream: one.Stream}
+			u := usage{question: question{one.Letters, one.Tokens}, stream: one.Stream}
 			for rest := []byte(one.Answer); len(rest) > 0; {
 				n := min(size, len(rest))
 				u.add(rest[:n])
 				rest = rest[n:]
 			}
-			if units, whole := u.end(); units != one.Units || whole != one.Whole {
-				t.Errorf("%q by %d: %d units, whole: %v", one.Answer, size, units, whole)
+			if left := u.used(false); one.Left != nil && left != *one.Left {
+				t.Errorf("%q by %d: %d units for who leaves", one.Answer, size, left)
+			}
+			if units := u.used(true); units != one.Units {
+				t.Errorf("%q by %d: %d units", one.Answer, size, units)
 			}
 		}
 	}
@@ -91,7 +95,7 @@ func TestBothEndsCountAlike(t *testing.T) {
 		}
 	}
 	s := e.Statement
-	got := statementBytes([]byte(s.Tool), []byte(s.Home), Statement{Call: s.Call, Units: s.Units, Broken: s.Broken})
+	got := statementBytes([]byte(s.Tool), []byte(s.Home), Statement{Call: s.Call, Units: s.Units})
 	if hex.EncodeToString(got) != s.Signed {
 		t.Errorf("%x", got)
 	}

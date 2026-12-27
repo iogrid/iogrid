@@ -55,10 +55,11 @@ type kept struct {
 	slot    byte
 	session *Session
 	tally   *tally // the numbers of calls go on, for the two certificates stay the same
+	looks   *Limit // and the home gets no more looks by a new connection
 	stop    context.CancelFunc
 }
 
-// ErrRefused says that our service does not introduce this end: the key or the program is wrong.
+// ErrRefused says that our service does not introduce this end, or not any more: the key or the program is wrong.
 var ErrRefused = errors.New("direct: our service has refused")
 
 // New makes an end. Run brings it to life.
@@ -247,6 +248,9 @@ func (e *End) keepLink(ctx context.Context, all *sync.WaitGroup) error {
 		case Gone:
 			e.gone(m.Slot)
 		case Bye:
+			if m.Why == ByeRefused {
+				return ErrRefused
+			}
 			return errors.New("direct: our service has ended the link: " + m.Why)
 		default:
 			if s := e.at(m.Slot); s != nil {
@@ -317,8 +321,8 @@ func (e *End) home(ctx context.Context, all *sync.WaitGroup, w *wire, m Message)
 		}
 	}
 	ctx, stop := context.WithCancel(ctx)
-	k := &kept{cert: m.Cert, slot: m.Slot, stop: stop, tally: &tally{end: e, home: m.Cert}}
-	k.session = e.newSession(m.Cert, m.Counted, k.tally)
+	k := &kept{cert: m.Cert, slot: m.Slot, stop: stop, tally: &tally{end: e, home: m.Cert}, looks: &Limit{Most: LooksAtOnce, Every: LookEvery}}
+	k.session = e.newSession(k, m.Counted)
 	k.session.relay.link.Store(link)
 	e.homes = append(e.homes, k)
 	all.Go(func() { e.keep(ctx, k) })
@@ -340,7 +344,7 @@ func (e *End) keep(ctx context.Context, k *kept) {
 			return
 		}
 		link := k.session.relay.link.Load()
-		k.session = e.newSession(k.cert, k.session.counted, k.tally)
+		k.session = e.newSession(k, k.session.counted)
 		k.session.relay.link.Store(link)
 		e.mu.Unlock()
 		select {
