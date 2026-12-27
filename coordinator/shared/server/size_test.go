@@ -1,9 +1,11 @@
 package server
 
 import (
+	"bufio"
 	"context"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"strings"
 	"testing"
@@ -127,6 +129,61 @@ func TestBodySize(t *testing.T) {
 				})
 			}
 		}
+	}
+}
+
+// Most callers send all of a body before they look for an answer. They hear that it is too large as well.
+func TestBodySize_SendsFirst(t *testing.T) {
+	const mb = 1 << 20
+	addr := freeport.Addr(t)
+	ctx, stop := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		done <- Run(ctx, Options{ListenAddr: addr, LongLivedStreams: true, LargerBodies: map[string]int64{"POST /orders": 8 * mb},
+			Mount: func(r chi.Router) {
+				never := func(http.ResponseWriter, *http.Request) { t.Error("the handler runs") }
+				r.Post("/orders", never)
+				r.Post("/json", never)
+			}})
+	}()
+	t.Cleanup(func() { stop(); <-done })
+	protocols(t, addr)
+	for _, c := range []struct {
+		path   string
+		size   int
+		length bool
+	}{
+		{"/orders", 8*mb + 1, true}, {"/orders", 16 * mb, true}, {"/json", JSONSize + 1, true}, {"/json", 6 * JSONSize, true}, {"/json", 6 * JSONSize, false},
+	} {
+		conn, err := net.Dial("tcp", addr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		head, end := fmt.Sprintf("Content-Length: %d\r\n\r\n", c.size), ""
+		if !c.length {
+			head, end = fmt.Sprintf("Transfer-Encoding: chunked\r\n\r\n%x\r\n", c.size), "\r\n0\r\n\r\n"
+		}
+		_, err = io.WriteString(conn, "POST "+c.path+" HTTP/1.1\r\nHost: x\r\n"+head+strings.Repeat("x", c.size)+end)
+		if err != nil {
+			t.Errorf("%+v: it cannot be sent: %v", c, err)
+		}
+		_ = conn.SetReadDeadline(time.Now().Add(20 * time.Second))
+		if resp, err := http.ReadResponse(bufio.NewReader(conn), nil); err != nil || resp.StatusCode != http.StatusRequestEntityTooLarge {
+			t.Errorf("%+v: %+v, %v", c, resp, err)
+		}
+		_ = conn.Close()
+	}
+
+	// Who asks before he sends hears it at once, and is not told to send.
+	conn, err := net.Dial("tcp", addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close() }()
+	_, _ = fmt.Fprintf(conn, "POST /orders HTTP/1.1\r\nHost: x\r\nExpect: 100-continue\r\nContent-Length: %d\r\n\r\n", 9*mb)
+	_ = conn.SetReadDeadline(time.Now().Add(readOnWithin / 2))
+	if resp, err := http.ReadResponse(bufio.NewReader(conn), nil); err != nil || resp.StatusCode != http.StatusRequestEntityTooLarge {
+		t.Errorf("who asks before: %+v, %v", resp, err)
 	}
 }
 

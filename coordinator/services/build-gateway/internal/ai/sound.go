@@ -49,6 +49,7 @@ func readRecording(r *http.Request) (*recording, *failure) {
 				return nil, unread(err)
 			}
 			if len(q.sound) > maxSound {
+				_, _ = io.Copy(io.Discard, r.Body) // or he finds a broken connection in place of the answer
 				return nil, &failure{status: http.StatusRequestEntityTooLarge, code: "too_large", message: "A sound may have 25 MB."}
 			}
 			continue

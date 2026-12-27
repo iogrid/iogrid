@@ -292,18 +292,25 @@ func TestEightMegabytesEachWay(t *testing.T) {
 		t.Errorf("an answer that is too long looks whole after %d bytes", n)
 	}
 
-	// One that is too large and does not say so before. The client sees the answer only if it stops sending.
-	conn, err := net.Dial("tcp", strings.TrimPrefix(strings.Split(w.url, "/v1")[0], "http://"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = conn.Close() }()
-	_, _ = fmt.Fprintf(conn, "POST /v1/programs/%s/http/ HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer %s\r\nTransfer-Encoding: chunked\r\n\r\n", program, key)
-	_, _ = fmt.Fprintf(conn, "%x\r\n%s\r\n1\r\nx\r\n", maxBody, most)
-	_ = conn.SetReadDeadline(time.Now().Add(soon))
-	refused, err := http.ReadResponse(bufio.NewReader(conn), nil)
-	if err != nil || refused.StatusCode != http.StatusRequestEntityTooLarge {
-		t.Errorf("one byte more: %+v, %v", refused, err)
+	// One that says it, and one that is too large and does not say so before. Both send first and then look for the
+	// answer; the second one sees it only if it stops sending.
+	for name, rest := range map[string]string{
+		"it says so":  fmt.Sprintf("Content-Length: %d\r\n\r\n%sx", maxBody+1, most),
+		"it does not": fmt.Sprintf("Transfer-Encoding: chunked\r\n\r\n%x\r\n%s\r\n1\r\nx\r\n", maxBody, most),
+	} {
+		conn, err := net.Dial("tcp", strings.TrimPrefix(strings.Split(w.url, "/v1")[0], "http://"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = conn.Close() }()
+		if _, err := fmt.Fprintf(conn, "POST /v1/programs/%s/http/ HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer %s\r\n%s", program, key, rest); err != nil {
+			t.Errorf("one byte more, %s: it cannot be sent: %v", name, err)
+		}
+		_ = conn.SetReadDeadline(time.Now().Add(soon))
+		refused, err := http.ReadResponse(bufio.NewReader(conn), nil)
+		if err != nil || refused.StatusCode != http.StatusRequestEntityTooLarge {
+			t.Errorf("one byte more, %s: %+v, %v", name, refused, err)
+		}
 	}
 }
 

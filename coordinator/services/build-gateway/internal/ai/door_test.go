@@ -10,6 +10,7 @@ import (
 	"io"
 	"log/slog"
 	"mime/multipart"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -621,8 +622,31 @@ func TestATranscript(t *testing.T) {
 	}
 	body, contentType := form(nil, "model", "whisper-large-v3-turbo")
 	says(t, w.post("/v1/ai/audio/transcriptions", contentType, body), http.StatusBadRequest, "bad_request")
-	body, contentType = form(make([]byte, maxSound+1), "model", "whisper-large-v3-turbo")
-	says(t, w.post("/v1/ai/audio/transcriptions", contentType, body), http.StatusRequestEntityTooLarge, "too_large")
+	// It is too large by so much, and the customer sends all of it before he looks for the answer, the end of it late.
+	for _, more := range []int{1, 1000 << 10} {
+		body, contentType = form(make([]byte, maxSound+more), "model", "whisper-large-v3-turbo")
+		all, _ := io.ReadAll(body)
+		conn, err := net.Dial("tcp", strings.TrimPrefix(w.url, "http://"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = conn.Close() }()
+		_, err = fmt.Fprintf(conn, "POST /v1/ai/audio/transcriptions HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer %s\r\nContent-Type: %s\r\nContent-Length: %d\r\n\r\n", aKey, contentType, len(all))
+		for _, part := range [][]byte{all[:maxSound+more/2], all[maxSound+more/2:]} {
+			if err == nil {
+				_, err = conn.Write(part)
+			}
+			time.Sleep(700 * time.Millisecond)
+		}
+		if err != nil {
+			t.Errorf("%d bytes too many: they cannot be sent: %v", more, err)
+		}
+		resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+		if err != nil {
+			t.Fatalf("%d bytes too many: %v", more, err)
+		}
+		says(t, resp, http.StatusRequestEntityTooLarge, "too_large")
+	}
 }
 
 // What a computer says about its own work comes from somebody's home.

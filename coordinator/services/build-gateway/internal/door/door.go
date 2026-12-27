@@ -18,6 +18,7 @@ import (
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/auth"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/line"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/programs"
+	sharedserver "github.com/iogrid/iogrid/coordinator/shared/server"
 )
 
 const (
@@ -71,6 +72,7 @@ func (d *Door) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		refuse(w, http.StatusMethodNotAllowed, "bad_method", "CONNECT does not reach a program.")
 		return
 	case r.ContentLength > maxBody || size(headers) > maxHeaders:
+		sharedserver.ReadOn(w, r, 2*maxBody)
 		tooLarge(w)
 		return
 	}
