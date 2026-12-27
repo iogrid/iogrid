@@ -59,17 +59,21 @@ func (a *API) EndLink(w http.ResponseWriter, r *http.Request) {
 	a.ofMembers(w, r, r.URL.Query().Get("workspace_id"), path, nil)
 }
 
-// ofMembers passes a call on. Every member may look. Only an owner or admin makes and ends a link, because its visitors spend
-// the tokens of the workspace. For everybody else the workspace is not there.
+// ofMembers passes a call on. Only an owner or admin makes and ends a link, because its visitors spend the tokens of the workspace.
 func (a *API) ofMembers(w http.ResponseWriter, r *http.Request, workspaceID, path string, body []byte) {
-	if a.memberMay(w, r, workspaceID, "only an owner or admin of the workspace shows its apps to others") {
+	a.inWorkspace(w, r, workspaceID, path, body, "only an owner or admin of the workspace shows its apps to others")
+}
+
+// inWorkspace passes a call on to build-gateway, for whoever may make it.
+func (a *API) inWorkspace(w http.ResponseWriter, r *http.Request, workspaceID, path string, body []byte, notForAll string) {
+	if a.memberMay(w, r, workspaceID, notForAll) {
 		a.toBuilds(w, r, workspaceID, path, body)
 	}
 }
 
-// memberMay says whether the call may go on, and else answers it. Every member may look, an owner or admin may do the rest:
-// no is what the others hear.
-func (a *API) memberMay(w http.ResponseWriter, r *http.Request, workspaceID, no string) bool {
+// memberMay says whether the call may go on, and else answers it. Every member may look. Only an owner or admin changes
+// something: another member reads notForAll. For everybody else the workspace is not there.
+func (a *API) memberMay(w http.ResponseWriter, r *http.Request, workspaceID, notForAll string) bool {
 	workspace, ok := parseUUIDParam(w, workspaceID, "workspace_id")
 	if !ok {
 		return false
@@ -81,7 +85,7 @@ func (a *API) memberMay(w http.ResponseWriter, r *http.Request, workspaceID, no 
 	case err != nil:
 		refuseWorkspace(w, r, err)
 	case r.Method != http.MethodGet && !mayBuy(role):
-		writeError(w, http.StatusForbidden, "owner_or_admin_only", no)
+		writeError(w, http.StatusForbidden, "owner_or_admin_only", notForAll)
 	default:
 		return true
 	}

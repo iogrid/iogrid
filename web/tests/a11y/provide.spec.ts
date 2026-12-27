@@ -279,11 +279,14 @@ test("WCAG 2.2 AA — a Ping wallet on /balance/earned", async ({ browser, baseU
   await expect(card.getByRole("heading", { name: "This code is no longer good." })).toBeFocused();
   await look("too old");
 
+  // A button that has just come is shut for a moment, against a second press, and Tab goes past one that is shut.
+  await expect(card.getByRole("button", { name: "Get a new one" })).toBeEnabled();
   state = { id: "a-1", state: "proven", starts_with: "US51", ends_in: "ELFx" };
   await page.keyboard.press("Tab");
   await page.keyboard.press("Enter");
   await expect(card.getByRole("heading", { name: "Connect the wallet that starts with US51 and ends in ELFx?" })).toBeFocused();
   await look("the question");
+  await expect(card.getByRole("button", { name: "Yes" })).toBeEnabled();
   await page.keyboard.press("Tab");
   await expect(card.getByRole("button", { name: "Yes" })).toBeFocused();
   await page.keyboard.press("Enter");

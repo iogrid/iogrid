@@ -1,12 +1,16 @@
+import { redirect } from "next/navigation";
+
 import { CLOSED } from "@/content/products";
 import { ButtonLink, CodeLine, Head, Section } from "@/design";
+import { whoIsHere } from "@/lib/has-session";
 import { apiUrl, macDownloadUrl, siteUrl } from "@/lib/hosts";
 import { installCommand, SYSTEMS, type SystemId } from "@/lib/pairing";
 import { Outside } from "@/outside/frame";
 
 /**
  * /install: what the line for a Mac or PC does, for people who are not signed in.
- * The line itself, with its code, comes from /macs/new/get.
+ * The line itself, with its code, comes from /macs/new/get, and whoever is signed in is
+ * led there. `?files`: he came from there for the program as a file.
  */
 export const metadata = {
   title: { absolute: "Install ioGrid — Mac, Windows and Linux" },
@@ -50,7 +54,8 @@ const STEPS = [
   { title: "It appears on the page", more: "As soon as it is there. You need not look for it." },
 ];
 
-export default function InstallPage() {
+export default async function InstallPage({ searchParams }: { searchParams: Promise<{ files?: string }> }) {
+  if ((await searchParams).files === undefined && (await whoIsHere())) redirect("/macs/new/get");
   const installation = { site: siteUrl(), api: apiUrl() };
   const macDownload = macDownloadUrl();
   const files = (id: SystemId) => [

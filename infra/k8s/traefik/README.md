@@ -74,7 +74,7 @@ iogrid to function correctly end-to-end:
 | Static knob | Why we need it | Symptom when missing |
 |---|---|---|
 | `ports.websecure.http2.enabled: true` | h2c bidi streams (`WorkloadDispatchService.Dispatch`, `SchedulingService.StreamHeartbeats`) | Daemon sees `HTTP 505 / grpc-status header missing` on stream open. Surfaced in #271. |
-| `ports.websecure.forwardedHeaders.insecure: true` | `X-Forwarded-For` actually reaches providers-svc so the GeoIP2 path (PR #378) can resolve the provider's country + region | `providers.country_code / region_name / public_ip` columns stay NULL despite a healthy heartbeat stream. Diagnosed in #381 (PR #378 shipped the lookup code but the geo cells never populated for hatice's daemon on 2026-05-21). |
+| `ports.websecure.forwardedHeaders.insecure: true` | `X-Forwarded-For` actually reaches providers-svc so the GeoIP2 path (PR #378) can resolve the provider's country + region | `providers.country_code / region_name / public_ip` columns stay NULL despite a healthy heartbeat stream. Diagnosed in #381 (PR #378 shipped the lookup code but the geo cells never populated for a daemon on 2026-05-21). |
 | `service.spec.externalTrafficPolicy: Local` + `deployment.replicas: 2` | Hetzner LB forwards the **real client public IP** to Traefik instead of SNAT-rewriting it to the cluster gateway IP (`10.42.0.1`) | `providers.country_code` populates as a near-by-cluster country (or NULL when the GeoIP db has no entry for `10.42.0.1`) instead of the actual provider geolocation. Resolved in #381 (this PR) — once ETP=Local landed, the LB→Traefik hop preserved source IP, `XFF` was filled with the real public IP, and GeoIP resolved correctly. |
 
 ### Why ETP=Local is safe on a single-node Phase-0 mothership

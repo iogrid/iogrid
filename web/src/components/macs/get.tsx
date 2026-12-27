@@ -180,6 +180,11 @@ export function Get({ initialSystem, installation, macDownload = "", switches = 
                 <Choice key={s.id} name="system" value={s.id} picture={<OsSign os={s.id} />} title={s.label} checked={s.id === system} onChange={() => setSystem(s.id)} />
               ))}
             </Choices>
+            {isMac ? null : (
+              <p className="soft mt-4">
+                No use for a line? Take <Link href={`/install?files#${system}` as Route}>the program as a file</Link>.
+              </p>
+            )}
           </Details>
         </div>
       </Section>
