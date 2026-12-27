@@ -426,17 +426,14 @@ func itsTexts(written string) string {
 	return `{"w":720,"h":1280,"all":[` + strings.Join(all, ",") + "]}"
 }
 
-// divided is how the launcher divides its pages: as it began, but a tablet has a division of its own, and a phone that was one begins anew.
+// divided is how the launcher divides its pages: a phone as it began, which a test can say in "grid", and a tablet in its own way.
 func divided() string {
 	width, height, density := form()
-	across, was := min(width, height)*160/density, asks("grid")
-	switch {
-	case across >= 600:
+	switch was := asks("grid"); {
+	case min(width, height)*160/density >= 600:
 		return "6_by_5"
 	case was != "" && was != "6_by_5":
 		return was
-	case across > (359+406)/2: // the nearest of the two that it knows for a phone
-		return "5_by_5"
 	}
 	return "4_by_4"
 }

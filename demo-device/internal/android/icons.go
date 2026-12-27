@@ -19,8 +19,8 @@ const (
 	desktop  = -100 // the pages of the home screen, and not the row that stays below them
 )
 
-// Grid is how the launcher divides its pages, in its own word. It takes the one for the size of the phone when it first begins and stays with
-// that as long as a phone remains a phone; a tablet has one of its own (measured). Each has its own list of icons.
+// Grid is how the launcher divides its pages, in its own word. Each has its own list of icons. MEASURED on 27 December 2026: a phone that began
+// small or normal has 4 by 4 in each size, and a tablet 6 by 5. The launcher decides that itself and has 5 by 5 in its table, too, so we ask it.
 type Grid string
 
 const (

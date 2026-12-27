@@ -30,7 +30,7 @@ func TestSizes(t *testing.T) {
 	if len(all.Android) != 4 {
 		t.Fatalf("the contract has %v", all)
 	}
-	perRow := map[string]int{"small": 4, "normal": 5, "large": 5, "tablet": 6}
+	perRow := map[string]int{"small": 4, "normal": 4, "large": 4, "tablet": 6}
 	usual := all.Android[0]
 	for _, word := range []string{"", "watch"} {
 		usual.Size = word
@@ -54,9 +54,9 @@ func TestSizes(t *testing.T) {
 			}
 			row := max(1, perRow[f.Size]) // his app alone, where the size is none
 			var first int
-			icons := o.phone.Asks(map[string]string{"normal": "icon list of 5_by_5", "large": "icon list of 5_by_5", "tablet": "icon list of 6_by_5"}[f.Size])
-			if f.Size == "small" || perRow[f.Size] == 0 {
-				icons = o.phone.Asks("icon list")
+			icons := o.phone.Asks("icon list")
+			if f.Size == "tablet" {
+				icons = o.phone.Asks("icon list of 6_by_5")
 			}
 			for line := range strings.Lines(icons) {
 				if strings.HasSuffix(line, " 1\n") {
@@ -69,6 +69,15 @@ func TestSizes(t *testing.T) {
 			o.ends(`{"last_save":1}`)
 		})
 	}
+}
+
+// The launcher decides on the division, so one that takes the third of its table has the icons there.
+func TestAnotherDivision(t *testing.T) {
+	o := home(t, newPhones(t), apps(theApp, films), func(p *madeup.Phone) { p.Say("grid", "5_by_5") })
+	if is := o.phone.Asks("icon list of 5_by_5"); is != "com.example.shop/.Main 0 0 1\norg.example.films/.Main 0 1 1\n" || o.phone.Asks("icon list") != "" {
+		t.Errorf("the icons are\n%s", is)
+	}
+	o.ends(`{"last_save":1}`)
 }
 
 // A phone comes back in another size, with all that it had. The launcher keeps the division of its pages, and with it each icon; but that of a
