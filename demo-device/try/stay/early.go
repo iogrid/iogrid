@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
+	"syscall"
 	"time"
 )
 
@@ -35,7 +37,7 @@ func (g *green) early(its *owned) error {
 			return errors.New("the last app does not go onto the phone within two minutes")
 		}
 		err = v.close()
-		t.verdict(v.count("the phone has its apps") == 0, "he has paused it before it had all of them")
+		t.verdict(v.count("the phone has its apps") == 0 && v.count("it ends before it had all its apps") == 1, "he has paused it before it had all of them")
 		t.verdict(err == nil && t.service.Done() == `{"last_save":1}`, "the service hears of no app that he has removed: %s", t.service.Done())
 
 		fmt.Println("--- and opened again")
@@ -48,15 +50,24 @@ func (g *green) early(its *owned) error {
 	return t.newest("phone.data")
 }
 
-// installs waits until this file begins to go onto the phone. That takes a second or less, so it looks at the programs that run.
+// installs waits until this file begins to go onto the phone, and holds it there: a small app needs 0.3 s, and the pause has to come before it
+// is in. The device ends what is held like anything else that runs.
 func (v *visit) installs(file string) bool {
 	for end := time.Now().Add(2 * time.Minute); time.Now().Before(end); time.Sleep(2 * time.Millisecond) {
 		all, _ := filepath.Glob("/proc/[0-9]*/cmdline")
 		for _, one := range all {
 			line, _ := os.ReadFile(one)
-			if bytes.Contains(line, []byte("\x00install\x00")) && bytes.HasSuffix(line, []byte("/"+filepath.Base(file)+"\x00")) {
-				return true
+			if !bytes.Contains(line, []byte("\x00install\x00")) || !bytes.HasSuffix(line, []byte("\x00"+file+"\x00")) {
+				continue
 			}
+			id, err := strconv.Atoi(filepath.Base(filepath.Dir(one)))
+			if err == nil {
+				err = syscall.Kill(id, syscall.SIGSTOP)
+			}
+			if err != nil {
+				v.say("the app that goes onto the phone is not held: %v", err)
+			}
+			return true
 		}
 	}
 	return false
