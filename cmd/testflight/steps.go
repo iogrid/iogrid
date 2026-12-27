@@ -11,9 +11,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"time"
 )
@@ -227,6 +229,55 @@ func (j *job) look(ctx context.Context) error {
 		j.say("  %q internal=%v every-build=%v public-link=%v testers=%d", g.Name, g.IsInternalGroup, g.HasAccessToAllBuilds, g.PublicLinkEnabled, len(g.testers))
 		for _, t := range g.testers {
 			j.say("    %s %s", t.Email, t.State)
+		}
+	}
+	return j.offered(ctx)
+}
+
+// offered shows for each app of the team where Apple offers it, beside its newest build. TestFlight shows an app also to
+// somebody in whose country Apple does not have it yet, and then cannot install it.
+func (j *job) offered(ctx context.Context) error {
+	apps, err := j.list(ctx, "/v1/apps", url.Values{"fields[apps]": {"bundleId"}})
+	if err != nil {
+		return err
+	}
+	for _, app := range apps {
+		newest, err := j.some(ctx, "/v1/builds", url.Values{"filter[app]": {app.ID}, "sort": {"-uploadedDate"},
+			"fields[builds]": {"version,uploadedDate,expired,expirationDate,minOsVersion,buildAudienceType"}}, "1")
+		if err != nil {
+			return err
+		}
+		j.say("where it is offered: %s", app.Attributes)
+		for _, b := range newest {
+			j.say("  newest build %s", b.Attributes)
+		}
+		var at struct{ Data thing }
+		err = j.do(ctx, http.MethodGet, "/v1/apps/"+app.ID+"/appAvailabilityV2", nil, nil, &at)
+		if no := (*refused)(nil); errors.As(err, &no) && no.status == http.StatusNotFound {
+			j.say("  nobody has said yet where: %s", no.text)
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		j.say("  %s", at.Data.Attributes)
+		where, err := j.list(ctx, "/v2/appAvailabilities/"+at.Data.ID+"/territoryAvailabilities", nil)
+		if err != nil {
+			return err
+		}
+		countries := map[string]int{}
+		for _, t := range where {
+			var f struct {
+				Available       bool
+				ContentStatuses []string
+			}
+			if err := t.read(&f); err != nil {
+				return err
+			}
+			countries[fmt.Sprintf("available=%v %v", f.Available, f.ContentStatuses)]++
+		}
+		for _, how := range slices.Sorted(maps.Keys(countries)) {
+			j.say("  %d countries: %s", countries[how], how)
 		}
 	}
 	return nil
@@ -637,11 +688,14 @@ func (j *job) declare(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	e := j.plan.Encryption
+	if !*e.Proprietary && (!*e.ThirdParty || !*e.France) {
+		return j.noPapers(ctx, build)
+	}
 	all, err := j.list(ctx, "/v1/appEncryptionDeclarations", url.Values{"filter[app]": {app.ID}})
 	if err != nil {
 		return err
 	}
-	e := j.plan.Encryption
 	var id string
 	for _, t := range all {
 		var f struct {
@@ -671,6 +725,36 @@ func (j *job) declare(ctx context.Context) error {
 	}
 	if _, err := j.send(ctx, http.MethodPost, "/v1/appEncryptionDeclarations/"+id+"/relationships/builds", []link{{"builds", build}}); err != nil {
 		return err
+	}
+	return j.stands(ctx, build)
+}
+
+// noPapers is the answer for an app of which Apple wants no document: no algorithm that no body of standards has accepted, and
+// standard ones beside those of iOS only outside of France ("Export compliance documentation for encryption"). Apple takes no
+// declaration then, and calls such encryption exempt ("Complying with encryption export regulations").
+func (j *job) noPapers(ctx context.Context, build string) error {
+	all, err := j.list(ctx, "/v1/builds", url.Values{"filter[id]": {build}})
+	if err != nil {
+		return err
+	}
+	if len(all) != 1 || all[0].ID != build {
+		return errors.New("the build is not in Apple's list")
+	}
+	var f struct{ UsesNonExemptEncryption *bool }
+	if err := all[0].read(&f); err != nil {
+		return err
+	}
+	switch {
+	case f.UsesNonExemptEncryption == nil:
+		if _, err := j.send(ctx, http.MethodPatch, "/v1/builds/"+build, map[string]any{"type": "builds", "id": build,
+			"attributes": map[string]bool{"usesNonExemptEncryption": false}}); err != nil {
+			return err
+		}
+		j.say("the answer about encryption: Apple needs no document")
+	case *f.UsesNonExemptEncryption:
+		return errors.New("the build itself says that Apple needs a document about its encryption, and the plan says that it needs none")
+	default:
+		j.say("the build says already that Apple needs no document about its encryption")
 	}
 	return j.stands(ctx, build)
 }

@@ -24,7 +24,7 @@ import (
 // The lists are the promise of this program. A new line in them has to change this test, too.
 func TestWhatItCanNeverDo(t *testing.T) {
 	for what := range reads {
-		if !strings.HasPrefix(what, "GET /v1/") {
+		if !strings.HasPrefix(what, "GET /v") {
 			t.Errorf("%s only reads?", what)
 		}
 	}
@@ -36,13 +36,13 @@ func TestWhatItCanNeverDo(t *testing.T) {
 				t.Errorf("%s: %s takes something away", step, what)
 			}
 			for _, no := range []string{"certificates", "devices", "bundleId", "users", "appStore", "Submission", "/v1/apps", "/v1/builds"} {
-				if strings.Contains(what, no) {
+				if strings.Contains(what, no) && (step != "declare" || what != "PATCH /v1/builds/{id}") {
 					t.Errorf("%s: %s", step, what)
 				}
 			}
 		}
 	}
-	if changes != 10 || len(writes["look"]) != 0 {
+	if changes != 11 || len(writes["look"]) != 0 {
 		t.Errorf("%d changes are possible, %d of them while it looks", changes, len(writes["look"]))
 	}
 	for _, c := range []struct {
@@ -51,6 +51,9 @@ func TestWhatItCanNeverDo(t *testing.T) {
 	}{
 		{"look", "GET", "/v1/builds", true},
 		{"look", "GET", "/v1/buildUploads/ab-12", true},
+		{"look", "GET", "/v1/apps/1/appAvailabilityV2", true},
+		{"look", "GET", "/v2/appAvailabilities/1/territoryAvailabilities", true},
+		{"look", "POST", "/v2/appAvailabilities", false},
 		{"look", "GET", "/v1/devices", false},
 		{"look", "POST", "/v1/profiles", false},
 		{"upload", "POST", "/v1/profiles", false},
@@ -64,6 +67,9 @@ func TestWhatItCanNeverDo(t *testing.T) {
 		{"upload", "PATCH", "/v1/buildUploadFiles/a_b-1", true},
 		{"upload", "PATCH", "/v1/buildUploadFiles/a/../b", false},
 		{"upload", "PATCH", "/v1/builds/ab", false},
+		{"invite", "PATCH", "/v1/builds/ab", false},
+		{"declare", "PATCH", "/v1/builds/ab", true},
+		{"declare", "DELETE", "/v1/builds/ab", false},
 	} {
 		if got := (&apple{step: c.step}).allowed(c.method, c.path); got != c.may {
 			t.Errorf("%s: %s %s: %v", c.step, c.method, c.path, got)
@@ -104,9 +110,14 @@ func newStand(t *testing.T) *stand {
 		"/v1/users":                       {},
 		"/v1/appEncryptionDeclarations":   {},
 		"/v1/apps/a1/appStoreVersions":    {},
+		"/v1/apps/a1/appAvailabilityV2":   {entry("appAvailabilities", "a1", map[string]any{"availableInNewTerritories": false})},
 		"/v1/apps/a1/buildUploads":        {},
 		"/v1/builds/new/buildBetaDetail":  nil,
 		"/v1/betaGroups/made/betaTesters": {},
+		"/v2/appAvailabilities/a1/territoryAvailabilities": {
+			entry("territoryAvailabilities", "x1", map[string]any{"available": true, "contentStatuses": []string{"PROCESSING_TO_AVAILABLE"}}),
+			entry("territoryAvailabilities", "x2", map[string]any{"available": false, "contentStatuses": []string{"CANNOT_SELL"}}),
+			entry("territoryAvailabilities", "x3", map[string]any{"available": false, "contentStatuses": []string{"CANNOT_SELL"}})},
 	}}
 	s.srv = httptest.NewTLSServer(s)
 	t.Cleanup(s.srv.Close)
@@ -142,6 +153,8 @@ func (s *stand) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				s.states = s.states[1:]
 			}
 			say(entry("buildUploads", "u1", map[string]any{"state": map[string]any{"state": state, "errors": []any{map[string]any{"code": "90000", "description": "why"}}}}))
+		case is && strings.HasSuffix(r.URL.Path, "/appAvailabilityV2"):
+			say(all[0])
 		case r.URL.Path == "/v1/builds/new/buildBetaDetail":
 			say(entry("buildBetaDetails", "new", map[string]any{"internalBuildState": "IN_BETA_TESTING"}))
 		case strings.HasPrefix(r.URL.Path, "/v1/profiles/"):
@@ -227,8 +240,14 @@ func TestLook_ChangesNothing(t *testing.T) {
 	if err := j.look(bg); err != nil {
 		t.Fatal(err)
 	}
-	if len(s.changes) != 0 || !strings.Contains(out.String(), "somebody@example.com") {
-		t.Errorf("%v\n%s", s.changes, out)
+	if len(s.changes) != 0 {
+		t.Errorf("it changed something: %v", s.changes)
+	}
+	for _, words := range []string{"somebody@example.com", "1 countries: available=true [PROCESSING_TO_AVAILABLE]",
+		"2 countries: available=false [CANNOT_SELL]", "nobody has said yet where"} {
+		if !strings.Contains(out.String(), words) {
+			t.Errorf("it does not say %q:\n%s", words, out)
+		}
 	}
 }
 
@@ -327,9 +346,24 @@ func TestInviteAndDeclare(t *testing.T) {
 	if err := j.declare(bg); err != nil {
 		t.Fatal(err)
 	}
-	if len(s.changes) != 2 || !strings.Contains(s.changes[0], `"containsThirdPartyCryptography":true`) || !strings.Contains(s.changes[0], `"availableOnFrenchStore":false`) {
-		t.Errorf("%v", s.changes)
+	if len(s.changes) != 1 || s.changes[0] != `PATCH /v1/builds/new {"data":{"attributes":{"usesNonExemptEncryption":false},"id":"new","type":"builds"}}` {
+		t.Errorf("standard algorithms and not in France: %v", s.changes)
 	}
+	for said, words := range map[bool]string{false: "", true: "says that Apple needs a document"} {
+		s.changes, s.things["/v1/builds"][0]["attributes"].(map[string]any)["usesNonExemptEncryption"] = nil, said
+		if err := j.declare(bg); (err == nil) != (words == "") || err != nil && !strings.Contains(err.Error(), words) || len(s.changes) != 0 {
+			t.Errorf("a build that says %t itself: %v %v", said, err, s.changes)
+		}
+	}
+	yes, no := true, false
+	for name, e := range map[string]*encryption{"in France": {"a try", &no, &yes, &yes}, "an algorithm of its own": {"a try", &yes, &no, &no}} {
+		s.changes, j.plan.Encryption = nil, e
+		if err := j.declare(bg); err != nil || len(s.changes) != 2 || !strings.HasPrefix(s.changes[0], "POST /v1/appEncryptionDeclarations ") ||
+			!strings.Contains(s.changes[1], `"id":"new"`) {
+			t.Errorf("%s: %v %v", name, err, s.changes)
+		}
+	}
+	s.changes = nil
 	j, out, _ := s.job(t, "invite")
 	s.changes = nil
 	if err := j.invite(bg); err != nil {
