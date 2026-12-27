@@ -37,8 +37,8 @@ const checks = 25
 // packet with the password came. He can write any sender on such a packet, so without a limit he could make it knock everywhere.
 const senders = 4 * wire.Candidates
 
-// network is that of this machine. A test puts a made-up one here.
-var network transport.Net
+// Network is that of this machine. Only a test puts another one here.
+var Network transport.Net
 
 // connection is what pion has of one try.
 type connection struct {
@@ -125,7 +125,7 @@ func api(end wire.End) (*webrtc.API, error) {
 	all.Add(numbers)
 
 	s := webrtc.SettingEngine{LoggerFactory: mute{}}
-	s.SetNet(network)
+	s.SetNet(Network)
 	s.SetICECredentials(end.Ufrag, end.Pwd)
 	s.SetNetworkTypes([]webrtc.NetworkType{webrtc.NetworkTypeUDP4, webrtc.NetworkTypeUDP6})
 	s.SetICEMulticastDNSMode(ice.MulticastDNSModeDisabled)
