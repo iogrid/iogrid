@@ -12,7 +12,7 @@ import type { Look } from "@/lib/look";
 import { count, numberWord, when } from "@/lib/words";
 
 import { invite, writeTo } from "../asked/people";
-import { Invited } from "../asked/row";
+import { MayComeIn } from "../asked/row";
 import { Done, useSend } from "../cases";
 import { idOf, type Mac, type MacList, nameOf } from "../macs/macs";
 import { macLine } from "../macs/list";
@@ -130,7 +130,7 @@ function Person({ mail }: { mail: string }) {
         </p>
         {invited ? (
           <Done>
-            <Invited mail={mail} />
+            <MayComeIn mail={mail} />
           </Done>
         ) : null}
         <div className="row">

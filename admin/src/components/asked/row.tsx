@@ -17,12 +17,19 @@ interface Props {
   whole?: boolean;
 }
 
-/** What is so after an invitation: no mail has left, so somebody writes. It has the form of the row that it takes the place of. */
+/** What is so after an invitation: no mail has left, so somebody writes. */
+export const MayComeIn = ({ mail }: { mail: string }) => (
+  <>
+    Can sign in now. No mail has left. <a href={writeTo(mail)}>Write to them</a>
+  </>
+);
+
+/** The same as a row, with the form of the one that it takes the place of. */
 export const Invited = ({ mail }: { mail: string }) => (
   <div className="w">
     <b>{mail}</b>{" "}
     <span>
-      Can sign in now. No mail has left. <a href={writeTo(mail)}>Write to them</a>
+      <MayComeIn mail={mail} />
     </span>
   </div>
 );
