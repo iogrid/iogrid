@@ -28,7 +28,7 @@ test.afterAll(async () => {
 });
 
 /** Somebody who has bought `has.grid`, and has earned `has.earned` with a Mac. `has.order`: what the team of his has bought just now. */
-async function whoHas(has: { grid: number; earned?: number; signedOut?: boolean; order?: number }, width = 390) {
+async function whoHas(has: { grid: number; earned?: number; signedOut?: boolean; order?: number; noPhone?: boolean }, width = 390) {
   const context = await browser.newContext({ viewport: { width, height: 664 } });
   await signIn(context, { id: "11111111-1111-4111-8111-111111111111", email: "person@example.com" });
   const at = new Date().toISOString();
@@ -54,7 +54,7 @@ async function whoHas(has: { grid: number; earned?: number; signedOut?: boolean;
       return { network: "devnet", share: 85, earned: sum, held: none, waiting: none, payable: sum, in_payout: none, paid: none, stopped: false, payouts: [] };
     },
     "/api/v1/provide/dashboard": () => ({ has_provider: false, providers: [], macs: {}, running: [] }),
-    "/api/v1/customer/phones": () => ({ phones: [{ id: "a".repeat(32), name: "My iPhone", app: "Shop", platform: "ios", stays: true, state: "paused" }], platforms: ["ios"] }),
+    "/api/v1/customer/phones": () => ({ phones: has.noPhone ? [] : [{ id: "a".repeat(32), name: "My iPhone", app: "Shop", platform: "ios", stays: true, state: "paused" }], platforms: ["ios"] }),
   };
   await context.route(`${web.site}/api/**`, (route) => {
     const { pathname, searchParams } = new URL(route.request().url());
@@ -98,12 +98,38 @@ test("what was bought and what was earned is one number on every page", async ()
     await expect(page.getByTestId("balance")).toHaveText("178");
     await expect(page.getByTestId("balance")).toBeInViewport({ ratio: 1 });
     await expect(page.getByTestId("bar-balance"), "never twice in sight").toBeHidden();
-    for (const path of ["/macs", "/macs/new", "/macs/reports", "/phones", "/balance", "/balance/earned", "/balance/used", "/balance/wallets", "/builds", "/builds/addresses", "/you"]) {
+    for (const path of ["/macs", "/macs/new", "/macs/reports", "/phones", "/balance", "/balance/earned", "/builds", "/builds/addresses", "/you"]) {
       await page.goto(`${web.site}${path}`);
       await expect(page.getByTestId("bar-balance"), path).toHaveText("178");
       await expect(page.getByRole("heading", { level: 1 }), path).toHaveCount(1);
     }
     await context.close();
+  }
+});
+
+// The answer takes two or three seconds, and by then somebody is about to press.
+test("\"Buy\" on the empty Home stays where it is when the balance arrives", async () => {
+  for (const width of [390, 1280]) {
+    for (const [amount, says] of [[0, "0"], [178, "178"], [12_345.678, "12,345"]] as const) {
+      const { context, page } = await whoHas({ grid: amount, noPhone: true }, width);
+      let answer = () => {};
+      const asked = new Promise<void>((go) => (answer = go));
+      await context.route(`${web.site}/api/home?*`, async (route) => {
+        await asked;
+        await route.fallback();
+      });
+      await page.goto(`${web.site}/home`);
+      const buy = page.getByRole("link", { name: "Buy", exact: true });
+      const balance = page.getByRole("region", { name: "Balance" });
+      await expect(balance.getByRole("status")).toHaveText("One moment, we look it up");
+      await page.evaluate(() => document.fonts.ready.then(() => undefined));
+      const before = await buy.boundingBox();
+      answer();
+      await expect(page.getByTestId("balance")).toHaveText(says);
+      await expect(page.getByRole("link", { name: "Let it earn" }).or(page.getByRole("link", { name: "Connect a Mac" })).first()).toBeVisible();
+      expect(await buy.boundingBox(), `${says} GRID at ${width} px`).toEqual(before);
+      await context.close();
+    }
   }
 });
 
@@ -130,7 +156,7 @@ test("whoever comes back from Ping reads what became of his payment", async () =
   await context.close();
 });
 
-test("a note of what did not work can be read and closed, and the frame is called what it says", async () => {
+test("what does not answer is said at its place, and can be read by day and by night", async () => {
   for (const colorScheme of ["light", "dark"] as const) {
     const { context, page } = await whoHas({ grid: 5 });
     await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
@@ -139,12 +165,10 @@ test("a note of what did not work can be read and closed, and the frame is calle
     await expect(page.getByText("Your keys cannot be shown right now.")).toBeVisible();
     expect(await wrong(page), `${colorScheme} /builds`).toEqual([]);
     await page.goto(`${web.site}/you`);
-    const note = page.locator("[data-sonner-toast]").first(); // the ways to sign in do not answer here
-    await expect(note).toHaveCSS("opacity", "1");
+    await expect(page.getByText("This list does not answer right now. We ask again by ourselves.")).toBeVisible();
+    await expect(page.getByText("We cannot see right now where else you are signed in.")).toBeVisible();
+    await expect(page.locator("[data-sonner-toast]")).toHaveCount(0);
     expect(await wrong(page), `${colorScheme} /you`).toEqual([]);
-    const notes = await page.locator("[data-sonner-toast]").count();
-    await note.getByRole("button", { name: "Close toast" }).click();
-    await expect(page.locator("[data-sonner-toast]")).toHaveCount(notes - 1);
     await context.close();
   }
 });
@@ -159,7 +183,8 @@ test("every address of the two sides leads on, with what stands behind it", asyn
     ["/provide", "/home"],
     ["/customer/phones?workspace=w", "/phones?workspace=w"],
     ["/customer/billing?topup=t#buy", "/balance?topup=t#buy"],
-    ["/customer/usage", "/balance/used"],
+    ["/customer/usage?workspace=w", "/balance?workspace=w"],
+    ["/balance/used", "/balance"],
     ["/customer/api-keys", "/builds"],
     ["/customer/workloads", "/today"],
     ["/customer/vpn", "/builds"],
@@ -171,9 +196,10 @@ test("every address of the two sides leads on, with what stands behind it", asyn
     ["/mac", "/macs/new/get"],
     ["/onboard/ABCD-1234", "/macs/new/get"],
     ["/account", "/you"],
-    ["/account/wallets", "/balance/wallets"],
+    ["/account/wallets", "/balance/earned#wallet"],
+    ["/balance/wallets", "/balance/earned#wallet"],
     ["/account/sessions", "/you#sessions"],
-    ["/account/danger-zone", "/you#delete"],
+    ["/account/danger-zone", "/you"],
   ] as const) {
     await page.goto(`${web.site}${old}`);
     await expect(page, old).toHaveURL(`${web.site}${now}`);

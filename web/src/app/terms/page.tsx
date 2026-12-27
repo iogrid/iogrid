@@ -35,7 +35,7 @@ const CUSTOMER_TOS = [
   },
   {
     h: "C5. Termination",
-    body: "You can stop at any time and ask us to delete your account (/account/danger-zone). /privacy says what we keep, and for how long.",
+    body: "You can stop at any time and ask us to delete your account: write to support@iogrid.org. /privacy says what we keep, and for how long.",
   },
 ];
 

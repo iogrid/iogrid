@@ -67,6 +67,17 @@ export const PATH = "/api/v1/customer/billing/topups";
 /** Whether something can still happen to a purchase by itself. */
 export const onItsWay = (t: TopUp) => t.state === "waiting" || t.state === "checking";
 
+/**
+ * The time to pay it is over. Our service says so a moment later than the clock does. An order that still has
+ * time but no address to pay it at is not over: it can be paid again once Ping answers us.
+ */
+export const isOver = (t: TopUp) =>
+  t.state === "expired" || (t.state === "waiting" && !t.pay_at && !(Date.parse(t.expires_at ?? "") > Date.now()));
+
+/** For so long an order that was not paid in time is spoken of by itself; then it is among those without a payment. */
+const DAY = 86_400_000;
+const isRecent = (t: TopUp) => Date.now() < Date.parse(t.expires_at ?? t.created_at) + DAY;
+
 /** What has come in for a purchase, and gone out again. The balance keeps for which ones it was read. */
 export const cameIn = (t: TopUp) => `${t.id} ${t.added} ${t.taken_back}`;
 
@@ -141,6 +152,29 @@ const seen = {
   },
 };
 
+/** The orders whose time was over and that somebody has closed in this browser. */
+const closed = {
+  key: "iogrid.closed-orders",
+  most: 50,
+  read(): string[] {
+    try {
+      const ids: unknown = JSON.parse(window.localStorage.getItem(this.key) ?? "[]");
+      return Array.isArray(ids) ? ids.filter((id) => typeof id === "string") : [];
+    } catch {
+      return []; // as above; then an order is closed until the page is loaded again
+    }
+  },
+  add(id: string) {
+    const ids = [id, ...this.read().filter((other) => other !== id)].slice(0, this.most);
+    try {
+      window.localStorage.setItem(this.key, JSON.stringify(ids));
+    } catch {
+      // as above
+    }
+    return ids;
+  },
+};
+
 const NONE: ReadonlySet<string> = new Set();
 
 /**
@@ -154,6 +188,11 @@ const NONE: ReadonlySet<string> = new Set();
  * Somebody can pay in another tab, too, or on his phone. So our service reads the payment of each open
  * order once when this page is loaded and when it is in front again. `sure` are those for which it has
  * answered: of the others the page does not know that nobody has paid.
+ *
+ * An order can be paid when its time is over, too: Ping takes such a payment a little later, and tells our service.
+ * So the page goes on asking about an order whose time has run out, for a day at most, and speaks of it until
+ * somebody closes it.
+ * `over` are those of which it has spoken: what becomes of them is news.
  */
 export function useShop(workspace: string) {
   const named = useSearchParams()?.get("topup") ?? "";
@@ -161,6 +200,10 @@ export function useShop(workspace: string) {
   const [shop, setShop] = React.useState<Shop | null>(null);
   const [failed, setFailed] = React.useState(false);
   const [sure, setSure] = React.useState(NONE);
+  const [over, setOver] = React.useState(NONE);
+  const spoken = React.useRef(NONE);
+  const [shut, setShut] = React.useState(() => closed.read());
+  const close = React.useCallback((id: string) => setShut((ids) => [...ids, ...closed.add(id)]), []);
   const open = React.useRef<string[]>([]);
   const [asked, again] = React.useReducer((n: number) => n + 1, 0);
   React.useEffect(() => {
@@ -180,7 +223,10 @@ export function useShop(workspace: string) {
         if (gone) return;
         const looked = document.visibilityState === "visible";
         if (read) done.add(read);
+        const run = now.topups.filter((t) => isOver(t) && (t.id === back || isRecent(t)) && !spoken.current.has(t.id));
+        if (run.length) spoken.current = new Set([...spoken.current, ...run.map((t) => t.id)]);
         setShop(now);
+        setOver(spoken.current);
         setFailed(false);
         setSure(looked ? new Set(done) : NONE);
         open.current = now.topups.filter((t) => t.state === "waiting").map((t) => t.id);
@@ -191,7 +237,10 @@ export function useShop(workspace: string) {
           return look();
         }
         read = now.topups.some((t) => t.id === follows && onItsWay(t)) ? follows : "";
-        more = now.topups.some(onItsWay);
+        const no = closed.read();
+        more = now.topups.some(
+          (t) => onItsWay(t) || (isOver(t) && isRecent(t) && spoken.current.has(t.id) && !no.includes(t.id)),
+        );
       } catch (e) {
         if (gone) return;
         setSure(NONE);
@@ -223,7 +272,7 @@ export function useShop(workspace: string) {
       window.removeEventListener("pageshow", kept);
     };
   }, [workspace, back, asked]);
-  return { shop, back, failed, sure, again };
+  return { shop, back, failed, sure, over, shut, close, again };
 }
 
 const NAMES: Record<State, string> = {

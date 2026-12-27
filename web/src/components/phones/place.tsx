@@ -9,7 +9,7 @@ import { Foot } from "@/design";
 import { useWorkspace } from "@/lib/use-workspace";
 import { cn } from "@/lib/utils";
 
-/** Around each page of the phones. `decides`: one thing is decided there, so on a mobile its button stands where the bar was. */
+/** Around a page that is made of the parts of ioGrid. `decides`: one thing is decided there, so on a mobile its button stands where the bar was. */
 export const Place = ({ decides, children }: { decides?: boolean; children: React.ReactNode }) => (
   <main id="page" tabIndex={-1} className={cn("io outline-none", decides ? "has-decide" : "has-bar")}>
     {children}

@@ -122,9 +122,9 @@ function Mine({ workspace, person, setTitle }: { workspace: string; person: stri
   const [connecting] = React.useState(isConnecting);
   // With his wallet the part that connects it goes to another place, so what became of it is said here.
   const [news, setNews] = React.useState("");
-  const changed = (now: OwnerWallet) => {
+  const changed = (now: OwnerWallet, words = "") => {
     if (now.wallet && !wallet) setNews(`Your wallet that ends in ${now.wallet.address.slice(-4)} is connected.`);
-    if (!now.wallet && wallet) setNews("Your wallet is disconnected. Nothing more is sent to it.");
+    if (!now.wallet && wallet) setNews(words);
     set(now);
   };
   const step = React.useCallback(
@@ -647,7 +647,8 @@ function Always({ earnings, wallet, again }: { earnings: OwnerEarnings; wallet: 
   const [done, setDone] = React.useState(false);
   const to = earnings.goes_to === "wallet";
   const ready = useSettled(to); // the same button turns it back again
-  if (!earnings.goes_to || earnings.earned.builds + earnings.waiting.builds + earnings.payable.builds === 0) return null;
+  // Nothing to ask of somebody who earns nothing, unless he has it sent: here is the one place to change that.
+  if (!earnings.goes_to || (!to && earnings.earned.builds + earnings.waiting.builds + earnings.payable.builds === 0)) return null;
   const opens = earnings.paying_out;
   async function turn() {
     if (busy || !ready) return;

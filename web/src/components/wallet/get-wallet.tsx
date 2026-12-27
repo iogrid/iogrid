@@ -3,7 +3,7 @@
 import * as React from "react";
 import { WalletReadyState } from "@solana/wallet-adapter-base";
 import { useWallet } from "@solana/wallet-adapter-react";
-import { Button } from "@/components/ui/button";
+import { ButtonLink } from "@/design";
 
 const PHANTOM = "https://phantom.com";
 /** Set while somebody is away to install a wallet. */
@@ -35,35 +35,32 @@ export function GetWallet({ children }: { children?: React.ReactNode }) {
   if (has || phone === null) return null;
   const here = window.location;
   return (
-    <div className="mt-3 space-y-2 rounded-md border border-border-strong bg-muted p-3 text-sm">
+    <div className="card" style={{ marginTop: 14, maxWidth: "52rem" }}>
       <p>
-        <span className="font-medium">A wallet is a free app that holds your GRID.</span>{" "}
+        <b>A wallet is a free app that holds your GRID.</b>{" "}
         {phone
           ? "Phantom is one. Get it, then open this page in it: a wallet on a phone works only with pages in its own browser. You sign in there once more. You can also do this on a computer."
           : "Phantom is one, an extension for Chrome, Edge and Brave. Get it, create your wallet in it, then come back to this page."}
       </p>
-      <div className="flex flex-wrap gap-2">
-        <Button asChild>
-          <a
-            href={`${PHANTOM}/download`}
-            target="_blank"
-            rel="noreferrer"
-            onClick={() => remember(!phone)}
-          >
-            Get Phantom
-          </a>
-        </Button>
+      <div className="row" style={{ marginTop: 14 }}>
+        <ButtonLink plain href={`${PHANTOM}/download`} target="_blank" rel="noreferrer" onClick={() => remember(!phone)}>
+          Get Phantom
+        </ButtonLink>
         {phone ? (
-          <Button asChild variant="outline">
-            <a
-              href={`${PHANTOM}/ul/browse/${encodeURIComponent(here.href)}?ref=${encodeURIComponent(here.origin)}`}
-            >
-              Open this page in Phantom
-            </a>
-          </Button>
+          <ButtonLink
+            plain
+            look="line"
+            href={`${PHANTOM}/ul/browse/${encodeURIComponent(here.href)}?ref=${encodeURIComponent(here.origin)}`}
+          >
+            Open this page in Phantom
+          </ButtonLink>
         ) : null}
       </div>
-      {children && !phone ? <p className="text-muted-foreground">{children}</p> : null}
+      {children && !phone ? (
+        <p className="soft small" style={{ marginTop: 12 }}>
+          {children}
+        </p>
+      ) : null}
     </div>
   );
 }

@@ -41,7 +41,7 @@ const ask = async (path: string, cookie?: string) => {
 
 describe("the middleware", () => {
   // Such an answer may arrive after the one to a sign-out.
-  it.each(["/home", "/account", "/balance/wallets"])(
+  it.each(["/home", "/account", "/balance/earned"])(
     "lets a signed-in person see %s and gives no new session",
     async (path) => {
       expect(await ask(path, await session("identity-svc"))).toEqual({

@@ -205,8 +205,9 @@ test("an account that somebody has removed does not come back by its address", a
   await withLink(page, sue.email);
   expect((await isIn(page, sue.email)).id).toBe(id);
   await page.goto(`${grid.webUrl}/account/identifiers`);
-  const google = page.getByRole("region", { name: "How you sign in" }).getByRole("listitem").filter({ hasText: /google/i });
+  const google = page.locator("section", { has: page.getByRole("heading", { name: "How I sign in" }) }).getByRole("listitem").filter({ hasText: /google/i });
   await google.getByRole("button", { name: "Remove" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Remove" }).click();
   await expect(google).toHaveCount(0);
 
   const other = await newPage();
@@ -506,6 +507,6 @@ test.describe("the page for the keys", () => {
     await ben.reload();
     await expect(ben.getByRole("status")).toHaveCount(0);
     await ben.goto(`${grid.webUrl}/account`);
-    await expect(ben.getByRole("heading", { name: "You", level: 1 })).toBeVisible();
+    await expect(ben.getByRole("heading", { name: "How I sign in" })).toBeVisible();
   });
 });

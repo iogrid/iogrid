@@ -206,9 +206,8 @@ const OWNER_PAGES: [path: string, loaded: string][] = [
   ["/macs/new", "Which Mac is it?"],
   ["/macs/new/gets", "Before you say yes"],
   ["/macs/new/small", "Welcome, small Mac."],
-  ["/balance/earned", "Your own order, earns nothing"],
+  ["/balance/earned", "Your own order, it earns nothing"],
   ["/macs/reports", "It was added to your account."],
-  ["/balance/wallets", "Unbind"],
   ["/you", "We write no mail about your earnings"],
 ];
 for (const [path, loaded] of OWNER_PAGES) {
@@ -317,7 +316,7 @@ test("WCAG 2.2 AA — one Mac, the questions before something ends", async ({ pa
 
 for (const [path, problem] of [
   ["/macs", "Your Macs do not answer right now."],
-  ["/balance/wallets", "Couldn't load wallets"],
+  ["/balance/earned", "What your Macs earned does not answer right now."],
 ] as const) {
   test(`WCAG 2.2 AA — ${path}, when the server gives no answer`, async ({ page, context }) => {
     await asOwner(page, context);

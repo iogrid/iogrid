@@ -12,6 +12,7 @@ import { ReceiptPage } from "@/components/balance/receipt";
 import * as api from "@/lib/api";
 import { ApiError, type ApiClient } from "@/lib/api";
 import { WalletProvider } from "@/lib/wallet";
+import { whenOf } from "@/components/balance/words";
 import { withHome } from "./home-answer";
 
 const WORKSPACE = "22222222-2222-4222-8222-222222222222";
@@ -386,7 +387,7 @@ describe("buying GRID", () => {
     await screen.findByTestId("unpaid"); // the history comes with the balance
     const rows = [...screen.getAllByTestId("top-up"), ...screen.getAllByTestId("unpaid-order")];
     const expected: [string, string][] = [
-      ["Not paid yet", "The time to pay is over. If you have paid just before, your GRID come by themselves."],
+      ["Time is over for this order.", "If you have paid it after all, do not pay again: your GRID come by themselves."],
       ["On its way to you", "Do not pay for them again."],
       ["We look at it", "Do not pay again. If it takes long, write to us with the number id of the one that is help."],
       ["We look at it", "Another amount than the price has arrived."],
@@ -404,7 +405,7 @@ describe("buying GRID", () => {
     expect(panel()).toHaveAttribute("data-state", "waiting");
     expect(screen.getByRole("link", { name: "Continue to the payment" })).toHaveAttribute("href", PAY);
     const buttons = screen.getAllByRole("button").map((b) => b.textContent ?? "");
-    expect(buttons.filter((b) => !b.startsWith("Save as a file"))).toEqual(["Cancel this order"]);
+    expect(buttons.filter((b) => !b.startsWith("Save as a file"))).toEqual(["Cancel this order", "Close the order of 50 GRID"]);
     expect(screen.getAllByRole("progressbar")).toHaveLength(1);
   });
 
@@ -560,9 +561,8 @@ describe("buying GRID", () => {
     expect(screen.queryByRole("button")).toBeNull();
     unmount();
     render(<Billing />);
-    expect(await screen.findByTestId("returned")).toHaveTextContent("Not paid yet");
-    expect(panel()).toHaveTextContent("The time to pay is over.");
-    expect(screen.queryByRole("button")).toBeNull();
+    expect(await screen.findByTestId("returned")).toHaveTextContent("Time is over for this order.");
+    expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual(["Close the order of 50 GRID"]);
   });
 });
 
@@ -655,15 +655,15 @@ describe("coming back from the page of Ping", () => {
   it("tells every other end with its next step", async () => {
     address = `topup=${OWN.toUpperCase()}`;
     for (const [state, title, text] of [
-      ["expired", "Not paid in time", "You can buy again."],
-      ["help", "We look at it", "Do not pay again."],
-      ["taken_back", "Taken back", "You got your money back"],
-      ["closed", "Closed", `write to us with the number ${OWN}`],
+      ["expired", "Time is over for this order.", "50 GRID, 4.00 dollars. If you have paid it after all, do not pay again"],
+      ["help", "50 GRID: We look at it", "Do not pay again."],
+      ["taken_back", "50 GRID: Taken back", "You got your money back"],
+      ["closed", "50 GRID: Closed", `write to us with the number ${OWN}`],
     ]) {
       topups.mockResolvedValue(shop([top(state!, { id: OWN })]));
       const { unmount } = render(<Billing />);
       const card = await screen.findByTestId("returned");
-      expect(card).toHaveTextContent(`50 GRID: ${title}`);
+      expect(within(card).getByRole("heading")).toHaveTextContent(title!);
       expect(card).toHaveTextContent(text!);
       expect(within(card).queryByRole("progressbar")).toBeNull();
       unmount();
@@ -908,7 +908,7 @@ describe("an order that is not wanted any more", () => {
     expect(post).toHaveBeenCalledExactlyOnceWith(`/api/v1/customer/billing/topups/${OWN}/cancel`, {
       workspace_id: WORKSPACE,
     });
-    const notice = screen.getByText("The order is cancelled. Nothing was charged.");
+    const notice = screen.getByText("The order is cancelled. Nothing was charged. If the payment tab is still open, close it.");
     expect(notice).toHaveFocus();
     expect(panel()).toBeNull();
     expect(screen.getAllByTestId("unpaid-order")).toHaveLength(1); // only among those that were never paid
@@ -948,5 +948,177 @@ describe("an order that is not wanted any more", () => {
     expect(await screen.findByText("The order is cancelled. Nothing was charged.")).toBeInTheDocument();
     expect(panel()).toBeNull();
     expect(await screen.findByTestId("unpaid")).toHaveTextContent("50 GRID, cancelled");
+  });
+});
+
+describe("the time of a purchase", () => {
+  const LINE = { id: 1, kind: "topup", amount: String(50 * GRID), at: "2026-12-25T11:20:00Z", topup: OWN };
+  const facts = async () => {
+    const receipt = await screen.findByTestId("receipt");
+    return Object.fromEntries([...receipt.querySelectorAll("dt")].map((dt) => [dt.textContent, dt.nextElementSibling?.textContent]));
+  };
+
+  it("is when it was paid, on the receipt as in the list, and the receipt adds when it was ordered", async () => {
+    topups.mockResolvedValue(shop([top("added", { id: OWN, added: String(50 * GRID), late: true })]));
+    balance.mockResolvedValue({ ...(await balance()), lines: [LINE] });
+    const { unmount } = render(<Paper />);
+    expect(await facts()).toMatchObject({ "Paid on": whenOf(LINE.at), Ordered: whenOf(now) });
+    unmount();
+    render(<Billing />);
+    const line = (await within(await screen.findByTestId("history")).findByText("Bought")).closest("li")!;
+    expect(line).toHaveTextContent(whenOf(LINE.at));
+    expect(line).toHaveTextContent("4.00 dollars, paid late with Ping.");
+  });
+
+  it("is not made up where only the time of the order is known", async () => {
+    topups.mockResolvedValue(shop([top("added", { id: OWN, added: String(50 * GRID) })]));
+    const { unmount } = render(<Paper />);
+    const known = await facts();
+    expect(known).toMatchObject({ Ordered: whenOf(now) });
+    expect(known).not.toHaveProperty("Paid on");
+    unmount();
+    render(<Billing />);
+    expect(await within(await screen.findByTestId("history")).findByText(/paid with Ping\./)).toBeInTheDocument();
+    expect(screen.getByTestId("history")).toHaveTextContent(`Ordered ${whenOf(now)}`);
+  });
+});
+
+describe("an order whose time is over", () => {
+  const NEWER = "55555555-5555-4555-8555-555555555555";
+  const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+  const line = (topup: string, grid: number, at: string, id: number) => ({ id, kind: "topup", amount: String(grid * GRID), at, topup });
+  const has = (grid: number, lines: object[]) => ({
+    available: String(grid * GRID),
+    reserved: "0",
+    frozen: false,
+    price_per_minute: String(GRID / 2),
+    low: false,
+    lines,
+  });
+
+  it("says that its GRID are here when it is paid after all, though a newer order is done", async () => {
+    vi.useFakeTimers();
+    address = `topup=${OWN}`; // "Back to ioGrid" on the page of Ping
+    const newer = top("added", { id: NEWER, units: 250, amount: String(250 * GRID), added: String(250 * GRID), created_at: ago(55) });
+    const older = { id: OWN, created_at: ago(62), expires_at: ago(2) };
+    topups.mockResolvedValue(shop([newer, top("expired", older)]));
+    balance.mockResolvedValue(has(350, [line(NEWER, 250, ago(54), 1)]));
+    render(<Billing />);
+    await passes(0);
+
+    topups.mockResolvedValue(shop([newer, top("added", { ...older, added: String(50 * GRID), late: true })]));
+    balance.mockResolvedValue(has(400, [line(OWN, 50, ago(0), 2), line(NEWER, 250, ago(54), 1)]));
+    await passes(61_000);
+    expect(panel()).toHaveTextContent(/50 GRID are here\.\s*You have 400 GRID\./);
+    expect(panel()).toHaveTextContent("Your payment came after its time, and it counts all the same.");
+  });
+
+  const close = () => screen.getByRole("button", { name: /^Close/ });
+  const run = (more: object = {}) => top("expired", { id: OWN, created_at: ago(61), expires_at: ago(1), ...more });
+
+  it("stays where it stood, says so, and goes when its GRID are here", async () => {
+    vi.useFakeTimers();
+    topups.mockResolvedValue(shop([waiting({ created_at: ago(59), expires_at: ago(-1) })]));
+    render(<Billing />);
+    await passes(0);
+    const card = panel();
+    expect(card).toHaveTextContent("Not paid yet");
+    // First only the way to pay is gone, and then our service calls it unpaid. For him that is one and the same.
+    for (const order of [top("waiting", { id: OWN, created_at: ago(61), expires_at: ago(1) }), run()]) {
+      topups.mockResolvedValue(shop([order]));
+      await passes(61_000);
+      expect(panel()).toBe(card);
+      expect(within(card!).getByRole("status")).toHaveTextContent(
+        "Time is over for this order.50 GRID, 4.00 dollars. If you have paid it after all, do not pay again: your GRID come by themselves.",
+      );
+      expect(screen.queryByRole("link", { name: "Continue to the payment" })).toBeNull();
+      expect(screen.queryByTestId("unpaid-order")).toBeNull(); // not a second time below
+    }
+    topups.mockResolvedValue(shop([run({ state: "added", added: String(50 * GRID), late: true })]));
+    await passes(61_000);
+    expect(panel()).toBe(card);
+    expect(card).toHaveTextContent("50 GRID are here.");
+    expect(screen.queryByText(/Time is over/)).toBeNull();
+    const asked = topups.mock.calls.length;
+    await passes(300_000);
+    expect(topups).toHaveBeenCalledTimes(asked);
+  });
+
+  it("is not over as long as it has time, though it cannot be paid right now", async () => {
+    vi.useFakeTimers();
+    topups.mockResolvedValue(shop([top("waiting", { id: OWN, created_at: ago(5), expires_at: ago(-55) })]));
+    render(<Billing />);
+    await passes(0);
+    expect(panel()).toHaveTextContent("Not paid yet");
+    expect(panel()).toHaveTextContent("It cannot be paid right now. We look again by ourselves.");
+    expect(screen.queryByText(/Time is over/)).toBeNull();
+    const way = () => screen.getByRole("link", { name: "Continue to the payment" });
+    expect(way()).toHaveAttribute("aria-disabled", "true");
+    expect(way()).not.toHaveAttribute("href");
+
+    topups.mockResolvedValue(shop([waiting({ created_at: ago(5), expires_at: ago(-55) })]));
+    await passes(61_000);
+    expect(panel()).not.toHaveTextContent("It cannot be paid right now");
+    expect(way()).toHaveAttribute("href", PAY);
+  });
+
+  it("is not asked about any more after a day", async () => {
+    vi.useFakeTimers();
+    topups.mockResolvedValue(shop([run({ created_at: ago(24 * 60 + 58), expires_at: ago(24 * 60 - 2) })]));
+    render(<Billing />);
+    await passes(0);
+    expect(panel()).toHaveTextContent("Time is over for this order.");
+    const first = topups.mock.calls.length;
+    await passes(65_000);
+    expect(topups.mock.calls.length, "it still looks").toBeGreaterThan(first);
+    await passes(180_000);
+    const asked = topups.mock.calls.length;
+    await passes(600_000);
+    expect(topups).toHaveBeenCalledTimes(asked);
+  });
+
+  it("goes when it is closed, for good, and says it all the same when its GRID come after that", async () => {
+    vi.useFakeTimers();
+    topups.mockResolvedValue(shop([run()]));
+    const { unmount } = render(<Billing />);
+    await passes(0);
+    fireEvent.click(close());
+    expect(panel()).toBeNull();
+    expect(document.getElementById("page")).toHaveFocus();
+    expect(screen.getByTestId("unpaid")).toHaveTextContent("50 GRID, not paid in time");
+    const asked = topups.mock.calls.length;
+    await passes(300_000);
+    expect(topups).toHaveBeenCalledTimes(asked + 1); // what was planned already, and nothing after it
+    unmount();
+
+    render(<Billing />);
+    await passes(0);
+    expect(panel()).toBeNull();
+    topups.mockResolvedValue(shop([run({ state: "added", added: String(50 * GRID), late: true })]));
+    await act(async () => void document.dispatchEvent(new Event("visibilitychange")));
+    await passes(0);
+    expect(panel()).toHaveTextContent("50 GRID are here.");
+  });
+
+  it("stands below a newer order, and each is closed by itself", async () => {
+    vi.useFakeTimers();
+    topups.mockResolvedValue(shop([waiting({ id: NEWER, created_at: ago(5), expires_at: ago(-55) }), run()]));
+    render(<Billing />);
+    await passes(0);
+    expect(panel()).toHaveTextContent("Not paid yet");
+    const below = screen.getByTestId("top-up");
+    expect(within(below).getByRole("heading")).toHaveTextContent("Time is over for this order.");
+    expect(below).toHaveTextContent(`50 GRID, 4.00 dollars, ordered ${whenOf(run().created_at)}. If you have paid it after all`);
+    expect(screen.queryByTestId("unpaid-order")).toBeNull();
+    fireEvent.click(close());
+    expect(screen.queryByTestId("top-up")).toBeNull();
+    expect(panel()).toHaveTextContent("Not paid yet");
+  });
+
+  it("says nothing any more by itself after a day", async () => {
+    topups.mockResolvedValue(shop([run({ created_at: ago(26 * 60), expires_at: ago(25 * 60) })]));
+    render(<Billing />);
+    expect(await screen.findByTestId("unpaid")).toHaveTextContent("50 GRID, not paid in time");
+    expect(panel()).toBeNull();
   });
 });

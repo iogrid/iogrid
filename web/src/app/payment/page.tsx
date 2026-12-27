@@ -1,5 +1,8 @@
-import type { Metadata } from "next";
-import { MY } from "@/lib/door";
+import type { Metadata, Route } from "next";
+import { redirect } from "next/navigation";
+
+import { auth } from "@/lib/auth";
+import { MY, ownPage } from "@/lib/door";
 import { Outside } from "@/outside/frame";
 import { Payment } from "./payment";
 
@@ -11,17 +14,19 @@ export const metadata: Metadata = {
 /**
  * Where Ping's page leads somebody back to who is not signed in on this device: he ordered on his
  * computer and paid on his mobile (src/middleware.ts). We do not know who he is. Whoever has the two
- * ids of that address reads what became of the order and its number of tokens, and nothing else.
+ * ids of that address reads what became of the order and its amount, and nothing else. Who is signed
+ * in by now goes straight on to where he wanted to go.
  */
 export default async function PaymentPage({
   searchParams,
 }: {
   searchParams: Promise<{ callbackUrl?: string | string[] }>;
 }) {
-  const wanted = String((await searchParams).callbackUrl ?? "");
+  const back = ownPage((await searchParams).callbackUrl) ?? MY.balance;
+  if ((await auth())?.user) redirect(back as Route);
   return (
     <Outside>
-      <Payment back={/^\/(?![/\\])/.test(wanted) ? wanted : MY.balance} />
+      <Payment back={back} />
     </Outside>
   );
 }

@@ -243,8 +243,7 @@ test("who is invited buys tokens, with nothing but the ready link", async () => 
   const elsewhere = await (await browser.newContext()).newPage();
   await elsewhere.goto(agent.url());
   await expect(elsewhere).toHaveURL(/\/payment\?callbackUrl=/);
-  await expect(elsewhere.getByRole("heading", { name: "Thank you." })).toBeVisible();
-  await expect(elsewhere.getByText("10 GRID are in your balance.")).toBeVisible();
+  await expect(elsewhere.getByRole("heading", { name: "10 GRID are in your balance." })).toBeVisible();
   await elsewhere.locator("main").getByRole("link", { name: "Sign in" }).click();
   await expect(elsewhere).toHaveURL(/\/in\?to=/);
   await expect(elsewhere.getByLabel("Your mail address")).toBeVisible();
@@ -255,7 +254,7 @@ test("he signs out at once, and is outside", async () => {
   const page = await (await browser.newContext({ storageState: await agent.context().storageState() })).newPage();
   await page.goto(`${grid.webUrl}/balance`);
   await page.getByRole("link", { name: /^You, / }).click();
-  await expect(page.getByRole("region", { name: "How you sign in" })).toContainText(AGENT);
+  await expect(page.locator("section", { has: page.getByRole("heading", { name: "How I sign in" }) })).toContainText(AGENT);
   await page.getByRole("button", { name: "Sign out", exact: true }).click();
   await expect(page.getByRole("heading", { name: "A phone in your browser." })).toBeVisible();
   await expect(page).toHaveURL(`${grid.webUrl}/`);

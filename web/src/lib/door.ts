@@ -13,16 +13,21 @@ export const isWants = (v: unknown): v is Wants => v === "phone" || v === "mac" 
 /** What somebody wants from the outside: his phones, a Mac that he connects (open to everybody), his Macs, his balance. */
 export const MY = { phones: "/phones", newMac: "/macs/new", macs: "/macs", balance: "/balance" } as const;
 
+/** The page of this website that a return address names, compared by its origin. Undefined: it names none. */
+export function ownPage(to: string | string[] | undefined): string | undefined {
+  if (typeof to !== "string" || !to || !URL.canParse(to, siteUrl())) return undefined;
+  const { origin, pathname, search, hash } = new URL(to, siteUrl());
+  // "//x" at the beginning would be another website for the browser.
+  return origin === siteUrl() && !pathname.startsWith("//") ? pathname + search + hash : undefined;
+}
+
 /**
  * Where the door leads on to: a page of this website, whatever stands in the address, and else
  * into ioGrid. Never back to the door.
  */
 export function wanted(to: string | string[] | undefined): string {
-  if (typeof to !== "string" || !to || !URL.canParse(to, siteUrl())) return START;
-  const { origin, pathname, search, hash } = new URL(to, siteUrl());
-  // "//x" at the beginning would be another website for the browser.
-  if (origin !== siteUrl() || pathname.startsWith("//") || /^\/(?:in|ask|account)\/?$/.test(pathname)) return START;
-  return landing(pathname + search + hash);
+  const page = ownPage(to);
+  return page && !/^\/(?:in|ask|account)\/?(?:[?#]|$)/.test(page) ? landing(page) : START;
 }
 
 /** One sentence on what comes after the door. */

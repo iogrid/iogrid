@@ -30,7 +30,7 @@ async function open(search: string, workspaces = both) {
     const { id, error } = useWorkspace();
     return id ? <p data-testid="shown">{id}</p> : <WorkspaceNotice error={error} />;
   }
-  const Next = () => <a href={useWorkspaceLink()("/balance/used")}>Usage</a>;
+  const Next = () => <a href={useWorkspaceLink()("/balance")}>Usage</a>;
   render(
     <>
       <Next />
@@ -58,7 +58,7 @@ describe("the workspace of the customer pages", () => {
       "href",
       `/builds?workspace=${OTHER}`,
     );
-    expect(link(/Usage/)).toHaveAttribute("href", "/balance/used");
+    expect(link(/Usage/)).toHaveAttribute("href", "/balance");
   });
 
   it("is the one in the address, also on the next page", async () => {
@@ -67,7 +67,7 @@ describe("the workspace of the customer pages", () => {
     expect(link(/the second/)).toHaveAttribute("aria-current", "true");
     expect(link(/Usage/)).toHaveAttribute(
       "href",
-      `/balance/used?workspace=${OTHER}`,
+      `/balance?workspace=${OTHER}`,
     );
   });
 

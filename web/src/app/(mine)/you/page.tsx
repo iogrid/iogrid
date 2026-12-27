@@ -1,68 +1,61 @@
 import type { Metadata } from "next";
 
-import { IdentifiersPanel } from "@/app/account/identifiers/panel";
-import { ProfileCard } from "@/app/account/profile-card";
-import { SessionsPanel } from "@/app/account/sessions/panel";
-import { Page } from "@/components/layout/frame";
-import { ThemeToggle } from "@/components/theme-toggle";
-import { ButtonLink } from "@/design";
+import { Place } from "@/components/phones/place";
+import { DayOrNight } from "@/components/you/day-or-night";
+import { SignOut } from "@/components/you/sign-out";
+import { SignedIn } from "@/components/you/signed-in";
+import { WaysIn } from "@/components/you/ways-in";
+import { ButtonLink, Head, Row, Rows } from "@/design";
 import { signedIn } from "@/lib/signed-in";
 
 export const metadata: Metadata = { title: "You" };
 
-const Part = ({ id, title, lead, children }: { id: string; title: string; lead?: string; children: React.ReactNode }) => (
-  <section id={id} aria-labelledby={`${id}-title`} className="mt-12 scroll-mt-24">
-    <h2 id={`${id}-title`} className="font-display text-2xl font-bold">
-      {title}
-    </h2>
-    {lead ? <p className="mb-4 mt-1 text-muted-foreground">{lead}</p> : null}
-    {children}
-  </section>
-);
+/** Whoever signs in with a code has told us no name: "jane.doe@…" is "Jane Doe". */
+const nameOf = (email: string) =>
+  email
+    .split("@")[0]
+    .split(/[._-]+/)
+    .filter(Boolean)
+    .map((part) => part[0].toUpperCase() + part.slice(1))
+    .join(" ");
 
 /** /you: who I am here, how I sign in and where I am signed in, on one page. */
 export default async function YouPage() {
-  const { name, email, image } = await signedIn("/you");
+  const { name, email } = await signedIn("/you");
   return (
-    <Page
-      title="You"
-      actions={
-        <div className="row" style={{ marginTop: 20 }}>
-          <ButtonLink look="line" small href="/builds">
-            Builds and keys
-          </ButtonLink>
+    <Place>
+      <Head title={name || nameOf(email ?? "") || "You"} lead={email}>
+        <SignOut />
+      </Head>
+      <section className="sec">
+        <div className="two">
+          <div id="mails">
+            <h2>When we write to you</h2>
+            <Rows label="When we write to you">
+              <Row title="To sign in" more="Each time you ask for a code." />
+              <Row title="When another way in is joined" more="For example Google, once you sign in with it." />
+              <Row title="When your wallet changes" more="It was connected, undone or disconnected." />
+            </Rows>
+            <p className="soft small" style={{ marginTop: 14 }}>
+              We write no mail about your earnings, and none with news of ioGrid.
+            </p>
+          </div>
+          <div id="look">
+            <h2>Day or night</h2>
+            <DayOrNight />
+            <h2 style={{ marginTop: 44 }}>More</h2>
+            <Rows label="More">
+              <Row title="Builds and keys" more="For your tools: they build apps and put them on your phones.">
+                <ButtonLink look="line" small href="/builds" about="at builds and keys">
+                  Look
+                </ButtonLink>
+              </Row>
+            </Rows>
+          </div>
         </div>
-      }
-    >
-      <ProfileCard name={name ?? ""} email={email ?? ""} image={image ?? null} />
-      <Part id="look" title="Day or night">
-        <div className="mt-2 flex items-center gap-3">
-          <ThemeToggle />
-          <span className="text-muted-foreground">Light, dark, or as your computer has it.</span>
-        </div>
-      </Part>
-      <Part id="identifiers" title="How you sign in" lead="Addresses and accounts that open ioGrid for you.">
-        <IdentifiersPanel />
-      </Part>
-      <Part id="sessions" title="Where you are signed in" lead="Every browser and program that is signed in to your account.">
-        <SessionsPanel />
-      </Part>
-      <Part id="mails" title="What we write to you">
-        <ul className="mt-2 list-disc space-y-1 pl-5">
-          <li>A mail to sign in, each time you ask for one.</li>
-          <li>A mail when another way to sign in, for example Google, is joined to your account.</li>
-        </ul>
-        <p className="mt-2 text-muted-foreground">We write no mail about your earnings, a change of your wallet, or news of ioGrid.</p>
-      </Part>
-      <Part id="delete" title="Delete your account">
-        <p className="mt-2 max-w-prose">
-          You cannot do this on the website yet. Write to{" "}
-          <a href="mailto:support@iogrid.org" className="underline">
-            support@iogrid.org
-          </a>{" "}
-          from the address of your account, and we delete it for you. That cannot be undone.
-        </p>
-      </Part>
-    </Page>
+      </section>
+      <WaysIn />
+      <SignedIn />
+    </Place>
   );
 }

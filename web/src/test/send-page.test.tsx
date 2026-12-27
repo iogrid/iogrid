@@ -9,11 +9,11 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { OwnerWallet, PingAsk } from "@/lib/types";
 import { MOMENT } from "@/lib/use-settled";
 
-const { get, post } = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }));
+const { get, post, put } = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), put: vi.fn(async () => ({})) }));
 vi.mock("next-auth/react", () => ({ signOut: vi.fn() }));
 vi.mock("@/lib/api", async (original) => ({
   ...(await original<typeof import("@/lib/api")>()),
-  browserApi: () => ({ get, post }),
+  browserApi: () => ({ get, post, put }),
 }));
 vi.mock("@/lib/use-workspace", () => ({
   useWorkspace: () => ({ id: "w-1", error: null, all: [{ id: "w-1", name: "Sam", own: true }] }),
@@ -102,7 +102,24 @@ it("disconnects it on the same page, and says that too", async () => {
   expect(heading()).toHaveTextContent("Send to my wallet");
   fireEvent.click(within(screen.getByTestId("wallet")).getByText("Another wallet, or none"));
   await press(/^Disconnect/);
+  await later(1_100);
+  await press("Disconnect");
   expect(heading()).toHaveTextContent("First you need a wallet.");
   expect(screen.getByText("Your wallet is disconnected. Nothing more is sent to it.")).toBeVisible();
   expect(screen.getByRole("button", { name: "Connect my Ping wallet" })).toBeVisible();
+});
+
+it("says there too when what he earns did not go back into his balance", async () => {
+  mine = has;
+  put.mockRejectedValueOnce(new Error("no answer"));
+  render(<SendPage person="ada" />);
+  await later(0);
+  fireEvent.click(within(screen.getByTestId("wallet")).getByText("Another wallet, or none"));
+  await press(/^Disconnect/);
+  await later(1_100);
+  await press("Disconnect");
+  expect(heading()).toHaveTextContent("First you need a wallet.");
+  expect(
+    screen.getByText(/^Your wallet is disconnected\. .* that now waits for your next wallet\.$/),
+  ).toBeVisible();
 });
