@@ -1222,7 +1222,7 @@ mod tests {
             ("::1", "ipv6"),
             ("fe80::1", "ipv6"),
             ("::ffff:10.0.0.7", "ipv6"),
-            ("2606:4700::1111", "ipv6"),
+            ("2001:db8::1", "ipv6"),
         ] {
             assert_eq!(not_public(ip(address)), Some(reason), "{address}");
             let target = SocketAddr::new(ip(address), 443).to_string();
