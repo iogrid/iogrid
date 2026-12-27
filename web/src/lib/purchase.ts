@@ -9,10 +9,14 @@ import { ApiError } from "@/lib/api";
  * One purchase of GRID stays one. Our service makes an order for each id that it does not know, and gives the same order
  * back for one that it does. So a page keeps the id until there is an answer: a second press, or one more try after a
  * lost connection, is the same purchase. This tab keeps it too, for a page that is loaded again in the middle of it.
+ * An id belongs to one number of GRID at one price: whoever asks for something else makes another purchase.
  */
 interface Kept {
   id: string;
   workspace: string;
+  units: number;
+  /** Of the whole purchase, as he has read it before his press. */
+  price: number;
   at: number;
 }
 
@@ -26,10 +30,14 @@ const AN_HOUR = 60 * 60_000;
 /** An answer that ends this purchase. Without an answer nobody knows, and then it goes on. */
 export const isRefused = (e: unknown) => e instanceof ApiError && e.status < 500;
 
-/** Whether one more press is still for this order: it asks for the same, and he can pay it. One that our service does not name may be on its way. */
+/**
+ * Whether one more press is still for this order: it asks for the same, and he can pay it. Our service names an order
+ * only when Ping has answered for it. Of one that it does not name we know what we have asked for ourselves.
+ */
 function goesOn(kept: Kept, units: number, shop: Shop): boolean {
   const order = shop.topups.find((t) => t.id === kept.id);
-  return !order || (order.state === "waiting" && !!order.pay_at && order.units === units && order.price === units * shop.unit_price);
+  const was = order ?? kept;
+  return was.units === units && was.price === units * shop.unit_price && (!order || (order.state === "waiting" && !!order.pay_at));
 }
 
 export function usePurchase(workspace: string, from: From) {
@@ -40,7 +48,8 @@ export function usePurchase(workspace: string, from: From) {
       /** The id for this press. It is kept before the order goes out. */
       id(units: number, shop: Shop): string {
         if (kept.current === undefined) kept.current = read(workspace, from);
-        if (!kept.current || !goesOn(kept.current, units, shop)) kept.current = { id: crypto.randomUUID(), workspace, at: Date.now() };
+        if (!kept.current || !goesOn(kept.current, units, shop))
+          kept.current = { id: crypto.randomUUID(), workspace, units, price: units * shop.unit_price, at: Date.now() };
         write(from, kept.current);
         return kept.current.id;
       },

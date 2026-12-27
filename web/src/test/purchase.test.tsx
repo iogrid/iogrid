@@ -28,8 +28,20 @@ it("is the same one for each press without an answer, before and after the page 
   const page = load();
   const id = page.id(50, shop());
   expect(page.id(50, shop())).toBe(id);
-  expect(page.id(60, shop()), "our service says whether the first number has arrived").toBe(id);
   expect(load().id(50, shop())).toBe(id);
+});
+
+it("is a new one for another number or price, also when nobody has answered for the first", () => {
+  // Our service refuses an id that comes back with another number, and does not name an order without an answer.
+  const page = load();
+  const first = page.id(50, shop());
+  const second = page.id(60, shop());
+  expect(second).not.toBe(first);
+  expect(load().id(60, shop())).toBe(second);
+  expect(load().id(50, shop()), "after the page was loaded again").not.toBe(second);
+
+  const third = load().id(50, shop());
+  expect(load().id(50, { ...shop(), unit_price: 9 }), "the page has said another price").not.toBe(third);
 });
 
 it("goes on with an order that he can still pay when the page is loaded again before the one of Ping has come", () => {
