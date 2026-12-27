@@ -65,6 +65,8 @@ Without an API key, for the phone; every answer has `Cache-Control: no-store`:
 The same four requests below `/internal/v1/workspaces/{workspace}/builds/{id}/install-links` are for people who are signed in on the website; `gateway-bff` calls them with the service token.
 So are `GET /internal/v1/workspaces/{workspace}/builds`, the newest builds without anything of their orders that could hold a secret, and
 `/internal/v1/workspaces/{workspace}/links`, the links that show an app to others (`internal/phones/links.go`).
+`DELETE /internal/v1/workspaces/{workspace}` closes a workspace for good, with all that lies in it, and `DELETE /internal/v1/people/{person}` ends
+what somebody whose account goes has begun in the workspaces of others ([ADR 0016](../../../docs/adr/0016-a-team-and-leaving.md), `internal/server/close_workspace.go`).
 
 Internal-only (called by `workloads-svc` with `X-Iogrid-Dispatch-Token`, never by customers or Macs):
 

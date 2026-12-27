@@ -467,6 +467,7 @@ The cure is a **canonical name per logical config item**, documented here, and a
 | Whether ioGrid is closed | `IOGRID_PRIVATE_BETA` | `identity-svc` (the lock), `web` | `true`: only invited addresses sign in ([Closed website](#closed-website)). The same in both. `identity-svc` does not start with a word that is neither true nor false; `web` takes such a word for closed. |
 | The login of the website at the mail server | `EMAIL_SERVER_USER`, `EMAIL_SERVER_PASSWORD` | `web` | From the Secret `iogrid-smtp`, optional. `EMAIL_SERVER_HOST`, `EMAIL_SERVER_PORT` and `EMAIL_FROM` stand in `web-config`. Without a login a mail server that asks for one takes no sign-in link; [ready links](#closed-website) need no mail. |
 | The service that mails sign-in codes | `IOGRID_NOTICE_URL`, `IOGRID_NOTICE_TOKEN_PATH` | `identity-svc` | [Sign-in codes](#sign-in-codes). `http(s)://<host>` of the platform's notification service; empty: there are no codes. The second is the file with the token of the pod for that service, by default `/var/run/secrets/notice/token`. |
+| identity-svc base URL, in the coordinator | `IDENTITY_SVC_URL` | `gateway-bff`, `billing-svc`; `providers-svc` and `build-gateway`: where they tell what somebody [gets a mail about](#mails-that-people-need) | In the ConfigMap of each. Empty at the last two, or at `billing-svc`: the log says so and nothing is told. |
 | Whether people get mails about what they need to know | `IOGRID_MAILS` | `identity-svc` | [Mails that people need](#mails-that-people-need). `true`: they leave over `SMTP_HOST`. Everything else that is a word for false, or nothing: none is written and none is kept. |
 | Public address of the website | `AUTH_URL` (old name `NEXTAUTH_URL`) | `web`: sign-in links, and the address in commands, `robots.txt` and the sitemap; the script of the visitor count is loaded only when it is `https://iogrid.org` | Default `https://iogrid.org` for what the pages show. In `admin` it is admin's own address. |
 | Public address of the website, for others | `IOGRID_SITE_URL` | `admin`: the link on its sign-in page; `identity-svc`: the button in its mails | Default `https://iogrid.org`. |
@@ -656,11 +657,41 @@ and in its network policy the way out to the pods of that service. The compariso
 - **A person says that no code comes.** The page tells everybody the same. Look at `invited list`, then in the log for `a sign-in code was not sent`, which has the number of the mail and the word of the service. The spam folder is hers to look at. Five questions an hour for one mailbox are answered, without those whose code signed her in (twenty with them), a hundred codes an hour leave in all, and 30 questions an hour come from one internet address; whoever is over a limit reads that, and can use a ready link. For the last limit the log has the warning `a sign-in code is refused`. When a new code is no longer good after one wrong try, there were 25 wrong ones for that mailbox within a day: somebody else may be guessing. The next code works, typed right.
 - **Way back:** `kubectl -n iogrid set env deploy/identity-svc IOGRID_NOTICE_URL-`. Within a minute the page asks for a link again, where a mail server is set. The table `sign_in_codes` may stay; its rows are gone after a day.
 
+### A team, and deleting an account
+
+What it does and why stands in [ADR 0016](adr/0016-a-team-and-leaving.md). It has no switch: it is there with the images.
+
+**The order.** One release has both migrations of `identity-svc`, `0013` (team, leaving) and `0014` (mails), and they run in this order when it starts. They only add, and a program from before runs on a database that has them.
+
+1. The network policies, the ConfigMaps and the token volume of `build-gateway`. `providers-svc` and `build-gateway` get `IDENTITY_SVC_URL`; `billing-svc` has it.
+2. `identity-svc`. In its database `SELECT max(version_id) FROM goose_db_version WHERE is_applied;` says 14.
+3. `billing-svc`, `providers-svc`, `workloads-svc`, `build-gateway`, `telemetry-svc`, `vpn-svc`: each gets the calls by which it forgets somebody. `gateway-bff` looks only whether they are ready, not whether they know these calls, and an older one would stop a deletion in the middle until it is replaced.
+4. `gateway-bff`. From here on whoever only looks changes nothing any more, `DELETE /api/v1/me` answers 410, and every two minutes it looks for accounts whose seven days are over.
+5. `web` and `admin`.
+
+**Before it:** the login of the website may delete in its own tables, or the row of somebody who is gone stays there and the log of `web` says so each hour:
+
+```sql
+SELECT has_table_privilege('<login of the website>', '"user"', 'DELETE'), has_table_privilege('<login of the website>', '"verificationToken"', 'DELETE');
+```
+
+And the accounts that were deleted with the call of before were only marked. This counts them; what they had is still there until somebody has looked at each:
+
+```sql
+SELECT count(*) FROM users u WHERE deleted_at IS NOT NULL
+   AND EXISTS (SELECT 1 FROM identifiers i WHERE i.user_id = u.id)
+   AND NOT EXISTS (SELECT 1 FROM leavings l WHERE l.user_id = u.id);
+```
+
+**What becomes of a deletion:** `SELECT user_id, ends_at, held, begun_at, erased_at, next_at FROM leavings ORDER BY next_at;` in the database of `identity-svc`. `held` is what stands in the way, and the person reads it on the page. A row with `begun_at` and no `erased_at` for longer than some minutes: the log of `gateway-bff` names the service that does not answer. It goes on by itself when that service is back. A row with `erased_at` goes ten minutes later.
+
+**Way back,** the last one first: `web` and `admin`, `gateway-bff`, then the others in any order. The images before are enough: leave the tables. While an account is on its way out (`begun_at` is set) keep `gateway-bff` until the row is gone, or nobody goes on with it. An account whose row has `erased_at` cannot be brought back by any image, only by a backup. Never run `0013` backwards: it takes the names of who made which key, and the wishes to go.
+
 ### Mails that people need
 
 `identity-svc` can write a mail when somebody has to know something: a computer is ready or silent, the GRID are nearly used up, a payment took longer, an address was invited, something has opened ([ADR 0017](adr/0017-mails-that-people-need.md)). It is off until `IOGRID_MAILS=true` stands at `identity-svc`. They leave over the mail server of `SMTP_HOST`, `SMTP_FROM` and the login in `SMTP_USERNAME` and `SMTP_PASSWORD`.
 
-- **Before it is switched on:** the page `/you` has the switches for the mails, the mail server takes a mail of `SMTP_FROM`, and the domain of that address names this server in its SPF record and has a DKIM key.
+- **Before it is switched on:** the `web` that has the switches for the mails on the page `/you` runs, because each mail points there, the mail server takes a mail of `SMTP_FROM`, and the domain of that address names this server in its SPF record and has a DKIM key.
 - **It is on** when the log of `identity-svc` says `people get mails about what they need to know`. The three services that know the events tell them within a minute; without `IDENTITY_SVC_URL` such a service says so in its log and tells nothing.
 - **What became of them:** `kubectl -n iogrid exec deploy/identity-svc -- /usr/local/bin/identity-svc mails list`. It counts them, and names those that did not arrive, or perhaps not. `unsure` is a mail whose server was silent at the end: it is never sent again by itself. `refused` is an answer for good from the mail server, `late` a mail that was no news any more before it could leave.
 - **Something opens:** `identity-svc mails opened vpn` counts who waits for it, and the same with `--send` tells them, each once and for ever. With `--page /vpn` the button opens that page. `--everybody` adds the addresses that nobody has proven: mails to strangers harm the sender of the sign-in codes, so look at the number first.
@@ -677,7 +708,7 @@ invited list
 invited remove person@example.org       # her open session at the website ends within a minute, one at the API within 15
 ```
 
-- **Who has asked.** `Today` of the console (`admin`) shows who waits for an invitation, and the page `Who asked` (under `People`) lists who left an address at `/ask` or wants to hear when something opens. `Invite` there does what `invited add` does. Neither mails anything: write to the person. Anybody can type any address, so a row says nothing about who wrote it. The newest stand on top, and 500 are shown. `Delete` takes away all that was left with an address, for a person who wants that; the invitation stays. The privacy page promises it, so press it too when somebody wants his account deleted. A row that says `Has an account, but may not sign in now` is no newcomer: `Invite` there would undo an `invited remove`.
+- **Who has asked.** `Today` of the console (`admin`) shows who waits for an invitation, and the page `Who asked` (under `People`) lists who left an address at `/ask` or wants to hear when something opens. `Invite` there does what `invited add` does. While [the mails](#mails-that-people-need) are off neither writes to the person, and the page says so: write to them. While they are on, `Invite` does; `invited add` never does. Anybody can type any address, so a row says nothing about who wrote it. The newest stand on top, and 500 are shown. `Delete` takes away all that was left with an address, for a person who wants that; the invitation stays. The privacy page promises it, so press it when somebody asks for it who has no account. Whoever has one [deletes it himself](#a-team-and-deleting-an-account), and this goes with it. A row that says `Has an account, but may not sign in now` is no newcomer: `Invite` there would undo an `invited remove`.
 - **Too many addresses at once,** left by a program: see in which hours, then delete those hours. Whoever really asked meanwhile is gone too, so look at the page first and write down whom you know.
   ```bash
   wishes() { kubectl -n iogrid exec iogrid-pg-1 -c postgres -- psql -U postgres identity -c "$1"; }

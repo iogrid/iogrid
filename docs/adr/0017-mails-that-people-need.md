@@ -40,7 +40,8 @@ does the day on which the switch is put on.
 
 **5. A mail has no secret in it.** Its one button goes to a page of the website, where one has to be signed in. No link knows who has it,
 nothing is loaded, and what stops a kind of mail is a switch in the account. The address is the one that somebody has proven, not the one
-in his profile.
+in his profile. An account that goes takes its rows along, those that wait too, also an invitation to an address of
+its own ([ADR 0016](./0016-a-team-and-leaving.md)). Of any other mail the row stays 90 days, the address only until the mail has left.
 
 **6. No word of an advertisement.** The mails share the sender with the sign-in codes: one that lands in the spam folder takes the codes
 with it. A test has the list of the words. A name that somebody has typed and that reads like an address is left out.
@@ -48,7 +49,8 @@ with it. A test has the list of the words. A name that somebody has typed and th
 **7. "Tell me when" is sent by an operator**, never by itself: `identity-svc mails opened vpn --send`. It goes to people with an account or
 an invitation. Addresses that nobody has proven are left out unless `--everybody` says so, because anybody can type any address there.
 
-**All of it is off** until `IOGRID_MAILS` is `true` at `identity-svc`. Until then the service takes no event and keeps none.
+**All of it is off** until `IOGRID_MAILS` is `true` at `identity-svc`. Until then the service takes no event and keeps none, and the page
+`/you` and the page of the operators say that no mail leaves.
 
 ## Not done
 
