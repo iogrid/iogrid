@@ -22,6 +22,7 @@ use crate::files::{remove, Files};
 use crate::front::{Front, Turn};
 use crate::keeper::Kept;
 use crate::list::{self, Model, MODELS, PORT, READY, SOCKET};
+use crate::marks::{Mark, Marks};
 
 /// Whatever else may have this Mac, and comes first: builds, phones and customers' own programs.
 pub trait Mac: Send + Sync + 'static {
@@ -99,11 +100,20 @@ pub struct Keepers {
     /// The models that this Mac has measured: only they are offered. `true`: it is faster with its half for the
     /// Neural Engine.
     pub measured: Mutex<BTreeMap<&'static str, bool>>,
+    /// Which of them this Mac went down with.
+    pub marks: Marks,
+}
+
+/// A program with its mark, from before it begins until it is over.
+struct Marked {
+    kept: Kept,
+    mark: Option<Mark>,
 }
 
 impl Host for Keepers {
     fn has(&self, model: &Model) -> bool {
         self.measured.lock().contains_key(model.name)
+            && !self.marks.went_down(model.name)
             && self.files.has_pack()
             && (model.files.is_empty() || self.files.has(model, false))
     }
@@ -120,8 +130,9 @@ impl Host for Keepers {
         words: Words,
     ) -> Result<Box<dyn Program>, String> {
         let neural = neural.unwrap_or_else(|| self.neural(model));
+        let mark = Some(self.marks.begin(model.name, run)?);
         let kept = Kept::start(&self.iogridd, &self.files, model, neural, run, words)?;
-        Ok(Box::new(kept))
+        Ok(Box::new(Marked { kept, mark }))
     }
 
     fn scratch(&self, run: &str) -> PathBuf {
@@ -130,12 +141,14 @@ impl Host for Keepers {
 }
 
 #[async_trait]
-impl Program for Kept {
+impl Program for Marked {
     fn end(&mut self) {
-        Kept::end(self);
+        self.kept.end();
     }
     async fn ended(&mut self) -> Exit {
-        Kept::ended(self).await
+        let exit = self.kept.ended().await;
+        self.mark = None;
+        exit
     }
 }
 

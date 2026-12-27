@@ -61,6 +61,12 @@ pub async fn chip() -> Chip {
     }
 }
 
+/// The boot session of this Mac: another one after each restart. Empty is "not known".
+pub async fn boot() -> String {
+    let words = say("/usr/sbin/sysctl", &["-n", "kern.bootsessionuuid"]).await;
+    words.unwrap_or_default()
+}
+
 /// Memory for the graphics part, in MiB. An error is why our programs cannot use it, in their own words.
 pub async fn graphics_mib(files: &Files) -> Result<u64, String> {
     let pack = files.pack();

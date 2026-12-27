@@ -15,6 +15,7 @@ use async_trait::async_trait;
 use iogrid_workload_ai::files::Files;
 use iogrid_workload_ai::list::{Kind, Model, MODELS};
 use iogrid_workload_ai::look::{self, Chip};
+use iogrid_workload_ai::marks::{Marks, WENT_DOWN};
 use iogrid_workload_ai::measure::Measured;
 use iogrid_workload_ai::place::{room_mib, AiPlace, Keepers, Mac, Stay};
 use iogrid_workload_ios::{Whole, WholeMac};
@@ -172,40 +173,6 @@ fn nothing(model: &Model, neural: bool) -> Measured {
     }
 }
 
-// ---- a Mac that goes down ----
-
-/// Stands on the disk while something is tried for the first time. A fault in the driver of a graphics chip can
-/// take the whole Mac down. Then this is still there after the restart, and the same thing is not tried again
-/// before another version of iogridd: an owner may lose his Mac to us once, and never in a circle.
-struct Trying(PathBuf);
-
-impl Trying {
-    fn begin(files: &Files, what: &str) -> Result<Self, String> {
-        let folder = files.folder().join("trying");
-        let mark = folder.join(format!("{}-{what}", env!("CARGO_PKG_VERSION")));
-        if mark.exists() {
-            return Err(
-                "this Mac or iogridd went down while it was tried, so this version leaves it alone"
-                    .into(),
-            );
-        }
-        let write = || {
-            std::fs::create_dir_all(&folder)?;
-            std::fs::File::create(&mark)?.sync_all()?;
-            std::fs::File::open(&folder)?.sync_all()
-        };
-        write()
-            .map_err(|e| format!("nothing can be written into the folder of the models: {e}"))?;
-        Ok(Self(mark))
-    }
-}
-
-impl Drop for Trying {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.0);
-    }
-}
-
 /// Deletes the programs and the models. The owner has said no, or never yes.
 pub(crate) fn away(state_dir: &std::path::Path) {
     let folder = state_dir.join("ai");
@@ -313,7 +280,7 @@ impl GetReady {
             }
         }
         let graphics = async {
-            let _trying = Trying::begin(&self.files, "graphics")?;
+            let _mark = self.keepers.marks.begin("graphics", "looks")?;
             let mib = look::graphics_mib(&self.files).await;
             mib.map_err(|e| format!("this Mac does not let them use its graphics chip: {e}"))
         };
@@ -331,6 +298,10 @@ impl GetReady {
         let fits: Vec<&'static Model> = MODELS.iter().filter(ours).collect();
         let mut busy = false;
         for model in &fits {
+            if self.keepers.marks.went_down(model.name) {
+                missing.push(format!("{} is not used: {WENT_DOWN}", model.name));
+                continue;
+            }
             let half = async {
                 self.files.fetch_model(model, false, &says).await?;
                 // Without its other half it runs on the graphics chip alone.
@@ -362,15 +333,8 @@ impl GetReady {
                     "measuring how fast this Mac is with {}",
                     model.name
                 ));
-                let way = if neural { "neural" } else { "graphics" };
-                let trying = Trying::begin(&self.files, &format!("{}-{way}", model.name));
                 let sample = self.files.pack();
-                let measured = match &trying {
-                    Ok(_) => self.place.measure(model, neural, &sample).await,
-                    Err(why) => Some(Err(why.clone())),
-                };
-                drop(trying);
-                match measured {
+                match self.place.measure(model, neural, &sample).await {
                     None => busy = true,
                     Some(Ok(m)) => {
                         tracing::info!(measured = ?m, "this Mac has measured a model");
@@ -395,6 +359,9 @@ impl GetReady {
             self.say(&chip, &fits, &kept.measured, faults, &missing)
                 .await;
         }
+        // Also what is missing for the last of them.
+        self.say(&chip, &fits, &kept.measured, faults, &missing)
+            .await;
         match (busy, missing.is_empty()) {
             (true, _) => Went::Busy,
             (_, true) => Went::Ready,
@@ -454,7 +421,7 @@ impl GetReady {
         self.files.folder().join("measured.json")
     }
 
-    /// What was measured with this version on this system.
+    /// What was measured with this version on this system, without the models that took this Mac down since then.
     fn kept(&self, chip: &Chip) -> Kept {
         let new = Kept {
             version: env!("CARGO_PKG_VERSION").into(),
@@ -463,8 +430,11 @@ impl GetReady {
         };
         let old = std::fs::read(self.place_of_kept()).ok();
         let old = old.and_then(|text| serde_json::from_slice::<Kept>(&text).ok());
-        old.filter(|k| (&k.version, &k.chip) == (&new.version, &new.chip))
-            .unwrap_or(new)
+        let same = old.filter(|k| (&k.version, &k.chip) == (&new.version, &new.chip));
+        let mut kept = same.unwrap_or(new);
+        let marks = &self.keepers.marks;
+        kept.measured.retain(|m| !marks.went_down(&m.model));
+        kept
     }
 
     fn keep(&self, kept: &Kept) -> io::Result<()> {
@@ -496,6 +466,11 @@ fn no_good(
 
 // ---- all of it together ----
 
+/// The marks lie beside the models, which are deleted when the owner switches them off.
+fn marks_of(state_dir: &std::path::Path, boot: &str) -> io::Result<Marks> {
+    Marks::open(state_dir.join("ai-marks"), env!("CARGO_PKG_VERSION"), boot)
+}
+
 /// Begins to get the models ready and to ask for programs. It ends, with everything that runs here, when `true`
 /// is sent.
 pub(crate) fn spawn(
@@ -521,6 +496,13 @@ pub(crate) fn spawn(
     let (end, ends) = tokio::sync::watch::channel(false);
     let config = config.clone();
     let task = tokio::spawn(async move {
+        let marks = match marks_of(&config.state_dir, &look::boot().await) {
+            Ok(marks) => marks,
+            Err(e) => {
+                tell(format!("AI models: they do not start, because iogridd cannot read whether this Mac went down with one of them: {e}"));
+                return;
+            }
+        };
         // Not that of the service: our releases lie somewhere else, and must not see the credential of this Mac.
         let plain = reqwest::Client::builder()
             .user_agent(format!("iogridd/{}", env!("CARGO_PKG_VERSION")))
@@ -532,6 +514,7 @@ pub(crate) fn spawn(
             iogridd,
             files: files.clone(),
             measured: Mutex::default(),
+            marks,
         });
         let mac: Arc<dyn Mac> = match &runner {
             Some(runner) => Arc::new(Beside(WholeMac::beside(runner))),
@@ -559,7 +542,7 @@ pub(crate) fn spawn(
         let base = config.coordinator_url.trim_end_matches('/');
         let ready = GetReady {
             files,
-            keepers,
+            keepers: keepers.clone(),
             place: ai,
             service: (
                 http,
@@ -579,20 +562,26 @@ pub(crate) fn spawn(
                 iogrid_line::keep_open(base, authorization, door, up, line_ends).await;
             }
         };
+        let worker_ends = ends.clone();
         let work = worker.run(
             |now| {
                 words.state(now.state);
                 renewal.set_work(Work::Programs, now.running, now.at_rest);
             },
-            ends,
+            worker_ends,
         );
         let watch = async {
             watch_the_yes(&config.state_dir, &yes).await;
             tokio::time::sleep(GONE).await;
             away(&config.state_dir);
         };
+        let mut told_to_end = ends.clone();
+        let ordinary = async {
+            let _ = told_to_end.wait_for(|end| *end).await;
+            keepers.marks.ordinary_end();
+        };
         let beside = async {
-            tokio::join!(watch, ready.run());
+            tokio::join!(ordinary, watch, ready.run());
         };
         let work = async {
             tokio::select! {
@@ -608,7 +597,33 @@ pub(crate) fn spawn(
 
 #[cfg(test)]
 mod tests {
+    use iogrid_workload_ai::place::Host;
+
     use super::*;
+
+    fn marks(state_dir: &std::path::Path, boot: &str) -> Marks {
+        marks_of(state_dir, boot).unwrap()
+    }
+
+    fn ready(state_dir: &std::path::Path, boot: &str) -> GetReady {
+        let files = Files::new(state_dir.join("ai"), reqwest::Client::new());
+        let keepers = Arc::new(Keepers {
+            iogridd: "iogridd".into(),
+            files: files.clone(),
+            measured: Mutex::default(),
+            marks: marks(state_dir, boot),
+        });
+        let mac = Arc::new(iogrid_workload_ai::place::Alone);
+        GetReady {
+            files,
+            keepers: keepers.clone(),
+            place: Arc::new(AiPlace::new(keepers, mac, 0)),
+            service: (reqwest::Client::new(), String::new()),
+            words: Arc::new(Words::new(|_| {})),
+            allowed: Arc::new(Allowed::default),
+            told: Mutex::default(),
+        }
+    }
 
     fn numbers(model: &str, neural: bool, middle_ms: u32, slowest_ms: u32, wrong: u32) -> Measured {
         Measured {
@@ -685,7 +700,10 @@ mod tests {
     #[test]
     fn the_report_has_the_words_of_the_service() {
         let numbers = numbers("w", true, 500, 900, 1);
-        let failed = nothing(iogrid_workload_ai::list::find("piper").unwrap(), false);
+        let failed = nothing(
+            iogrid_workload_ai::list::find("zonos3-mini").unwrap(),
+            false,
+        );
         let report = Report {
             version: "1.2.3",
             chip: &Chip {
@@ -718,29 +736,49 @@ mod tests {
                 "measured": [
                     {"model": "w", "kind": "transcription", "neural": true, "loaded_ms": 900, "middle_ms": 500,
                      "slowest_ms": 900, "first_ms": 500, "work": 20000, "wrong_percent": 1},
-                    {"model": "piper", "kind": "speech", "neural": false, "loaded_ms": 0, "middle_ms": 0,
+                    {"model": "zonos3-mini", "kind": "speech", "neural": false, "loaded_ms": 0, "middle_ms": 0,
                      "slowest_ms": 0, "first_ms": 0, "work": 0, "wrong_percent": null, "why": "no such device"},
                 ],
             })
         );
     }
 
+    /// The owner switches it off: the models go. That this Mac went down with one of them stays.
     #[test]
-    fn a_mac_that_went_down_does_not_try_it_again() {
+    fn off_and_on_again_does_not_try_what_took_the_mac_down() {
         let folder = tempfile::tempdir().unwrap();
-        let files = Files::new(folder.path().join("ai"), reqwest::Client::new());
-        drop(Trying::begin(&files, "w-graphics").unwrap());
-        let trying = Trying::begin(&files, "w-graphics").unwrap();
-        // The Mac loses its power: nobody takes the mark away.
-        std::mem::forget(trying);
-        let why = Trying::begin(&files, "w-graphics").err().unwrap();
-        assert!(why.contains("went down while it was tried"), "{why}");
-        assert!(Trying::begin(&files, "w-neural").is_ok());
-        // The owner switches it off: nothing stays.
-        away(folder.path());
-        assert!(!folder.path().join("ai").exists());
-        away(folder.path());
-        assert!(Trying::begin(&files, "w-graphics").is_ok());
+        let state = folder.path();
+        std::fs::create_dir_all(state.join("ai/models")).unwrap();
+        std::mem::forget(marks(state, "boot-1").begin("zonos3-mini", "a").unwrap());
+        away(state);
+        assert!(!state.join("ai").exists());
+        away(state);
+        assert!(marks(state, "boot-2").went_down("zonos3-mini"));
+    }
+
+    /// It was measured and it was good. Then the Mac went down in the middle of a customer's call.
+    #[test]
+    fn a_model_that_took_the_mac_down_is_not_offered_again() {
+        let folder = tempfile::tempdir().unwrap();
+        let chip = Chip::default();
+        let before = ready(folder.path(), "boot-1");
+        let mut kept = before.kept(&chip);
+        for model in ["whisper-small.en", "zonos3-mini"] {
+            kept.measured.push(numbers(model, false, 500, 900, 0));
+        }
+        before.keep(&kept).unwrap();
+        std::mem::forget(before.keepers.marks.begin("zonos3-mini", "a").unwrap());
+
+        let after = ready(folder.path(), "boot-2");
+        let kept = after.kept(&chip);
+        assert_eq!(faster(&kept.measured, "whisper-small.en"), Some(false));
+        assert_eq!(faster(&kept.measured, "zonos3-mini"), None);
+        // Nor does it come in by another way.
+        let model = iogrid_workload_ai::list::find("zonos3-mini").unwrap();
+        after.keepers.measured.lock().insert(model.name, false);
+        assert!(!after.keepers.has(model));
+        let begun = after.keepers.begin(model, None, "b", Box::new(|_| {}));
+        assert_eq!(begun.err().unwrap(), WENT_DOWN);
     }
 
     #[test]
@@ -766,22 +804,7 @@ mod tests {
     #[test]
     fn what_was_measured_counts_for_one_version() {
         let folder = tempfile::tempdir().unwrap();
-        let files = Files::new(folder.path().join("ai"), reqwest::Client::new());
-        let keepers = Arc::new(Keepers {
-            iogridd: "iogridd".into(),
-            files: files.clone(),
-            measured: Mutex::default(),
-        });
-        let mac = Arc::new(iogrid_workload_ai::place::Alone);
-        let ready = GetReady {
-            files,
-            keepers: keepers.clone(),
-            place: Arc::new(AiPlace::new(keepers, mac, 0)),
-            service: (reqwest::Client::new(), String::new()),
-            words: Arc::new(Words::new(|_| {})),
-            allowed: Arc::new(Allowed::default),
-            told: Mutex::default(),
-        };
+        let ready = ready(folder.path(), "boot-1");
         let chip = Chip {
             macos: "15.7".into(),
             ..Chip::default()
@@ -826,6 +849,11 @@ mod tests {
             iogridd: at("AI_TRY_IOGRIDD").into(),
             files: files.clone(),
             measured: Mutex::default(),
+            marks: {
+                let boot = look::boot().await;
+                assert!(!boot.is_empty(), "this Mac does not say its boot session");
+                Marks::open(files.folder().join("../ai-marks"), "try", &boot).unwrap()
+            },
         });
         let mac = Arc::new(iogrid_workload_ai::place::Alone);
         let place = Arc::new(AiPlace::new(keepers.clone(), mac, 0));

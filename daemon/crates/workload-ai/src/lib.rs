@@ -12,7 +12,8 @@
 //! 3. [`place::AiPlace`] gives the calls to the programs, one at a time on this Mac, and leaves when a build
 //!    or a phone needs it.
 //! 4. [`both::Both`] is that place and the one for customers' own programs together, for a Mac that has both.
-//! 5. [`look`] and [`measure`] say what this Mac is and how fast it is, so that nobody has to log in to it.
+//! 5. [`marks`] remember that this Mac went down while a model ran, and that model stays away.
+//! 6. [`look`] and [`measure`] say what this Mac is and how fast it is, so that nobody has to log in to it.
 //!
 //! [`Place`]: iogrid_workload_program::Place
 
@@ -26,5 +27,6 @@ mod front;
 pub mod keeper;
 pub mod list;
 pub mod look;
+pub mod marks;
 pub mod measure;
 pub mod place;
