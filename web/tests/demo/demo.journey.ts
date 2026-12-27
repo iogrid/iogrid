@@ -436,9 +436,12 @@ for (const [name, options] of Object.entries<BrowserContextOptions>({
     await hasColour(page, "start");
     await isLive(page);
     await keep(page, `${name}-21-android-app`);
-    if (!options.isMobile) await expect(above(page).getByRole("button"), "few, and first what he needs most").toHaveText(["Back", "Turn", "Paste", "Open link", "Full screen", "Restart app", "More", "End"]);
+    // His screen is low, so his window is narrow: what has no room above the phone any more is the first in the menu.
+    if (!options.isMobile) await expect(above(page).getByRole("button"), "few, and first what he needs most").toHaveText(["Back", "Turn", "Paste", "Open link", "Full screen", "More", "End"]);
     await dot(page).click();
-    await page.getByText("Good to know").click();
+    const signs = page.getByRole("dialog").getByRole("listitem").getByRole("button").filter({ visible: true });
+    if (!options.isMobile) await expect(signs).toHaveText(["Restart app", "Keyboard", "Two fingers", "Tap with keys"]);
+    await page.getByText("Good to know", { exact: true }).click();
     await expect(lacks).toBeVisible();
     expect(await page.getByRole("main").innerText()).not.toMatch(/iPhone/);
     await accessible(page, "while an Android phone runs");
