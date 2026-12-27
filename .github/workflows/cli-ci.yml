@@ -19,6 +19,7 @@ on:
       - 'cmd/adhoc/**'
       - 'cmd/onecert/**'
       - 'images/ai-sound/**'
+      - 'images/ai-mac/transcribe-server/**'
       - 'cmd/testflight/**'
       - 'scripts/testflight.sh'
       - '.github/workflows/testflight.yml'
@@ -38,6 +39,7 @@ on:
       - 'cmd/adhoc/**'
       - 'cmd/onecert/**'
       - 'images/ai-sound/**'
+      - 'images/ai-mac/transcribe-server/**'
       - 'cmd/testflight/**'
       - 'scripts/testflight.sh'
       - '.github/workflows/testflight.yml'
@@ -115,12 +117,13 @@ jobs:
   # touch a certificate; cmd/onecert: revoke one, or order two), so no change of them goes in without. The
   # tests need no secret and get none: Apple is a stand-in on the same machine. The fourth is the program in
   # the images for transcripts and speech (images/README.md): its models are stand-ins too.
+  # The fifth writes speech down on a Mac, and is tested without its library.
   adhoc:
     name: ${{ matrix.folder }}
     strategy:
       fail-fast: false
       matrix:
-        folder: [cmd/adhoc, cmd/onecert, cmd/testflight, images/ai-sound]
+        folder: [cmd/adhoc, cmd/onecert, cmd/testflight, images/ai-sound, images/ai-mac/transcribe-server]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

@@ -105,7 +105,7 @@ gh api -X PATCH repos/iogrid/iogrid/releases/<id> -F draft=false -f make_latest=
 curl -sSfL https://releases.iogrid.org/ai-mac-1/SHA256SUMS | diff - SHA256SUMS && echo the same
 ```
 
-The last but one makes it public. `make_latest=false`, because "latest" of the repository is the tool for orders.
+If the draft is there already, begin with the third command, which gives its id. The fourth makes it public. `make_latest=false`, because "latest" of the repository is the tool for orders.
 
 *Back:* the same line with `draft=true`. A Mac that has the files keeps on working, another one says in one sentence what it cannot fetch.
 
@@ -120,7 +120,7 @@ ai listen <machine> cohere-transcribe-2.0
 
 **3. The Mac** (2 minutes, by its owner, in Terminal). It says first how much of the disk it will take. What the Mac does already, builds and phones, stays as it is.
 
-Look at its free disk first. A model is fetched only when 40 GB stay free after it, and a build or a phone starts only with 40 GB free (`ios_min_free_gb` in the settings of iogridd). The voice, the usual listener and the programs take 3.5 GB: a Mac with 44 GB free has them, and then half a GB more on its disk stops its builds.
+Look at its free disk first. A model is fetched only when 40 GB stay free after it, and a build or a phone starts only with 40 GB free (`ios_min_free_gb` in the settings of iogridd). The voice, the usual listener and the programs take 3.5 GB: a Mac with 44 GB free has them, and then half a GB more on its disk stops its builds. More room is better; otherwise `sudo iogridd --ios-min-free-gb 36 configure` before the installer, which starts iogridd anew, lets builds begin with less. AI's own 40 GB stay.
 
 ```bash
 curl -fsSL https://iogrid.org/install/mac | IOGRID_PROGRAMS=1 sh
