@@ -22,8 +22,8 @@ daemon/
     ├── core/                  supervisor — tokio runtime + state machine, daemon binary `iogridd`
     ├── transport/             bidi gRPC stream to coordinator (tonic, rustls mTLS)
     ├── routing/               WireGuard tunnel + SOCKS5 acceptor (boringtun + socks5-server, feature-gated)
-    ├── workload-docker/       bollard-driven Docker runner (gVisor / Kata / Hyper-V isolation)
-    ├── workload-gpu/          NVML on Linux/Windows, MLX/Metal on macOS (feature-gated)
+    ├── line/                  the line outwards, over which requests reach the programs here
+    ├── workload-program/      a customer's own program: the order, and the place that locks it in
     ├── workload-ios/          iOS builds, each in its own Tart VM; used on macOS only
     ├── anti-abuse/            local pre-flight filters mirroring antiabuse-svc
     ├── scheduler/             caps + calendar + idle state machine
@@ -84,30 +84,15 @@ The full matrix runs in `.github/workflows/daemon-ci.yml` on every pull request 
 | Crate                  | Feature       | What it pulls in |
 |------------------------|---------------|------------------|
 | `iogrid-routing`       | `routing-real`| boringtun + socks5-server (real WG + SOCKS5) |
-| `iogrid-workload-docker` | `docker-real` | bollard (real Docker daemon client) |
-| `iogrid-workload-docker` | `integration-docker` | bollard + the live-host integration test under `tests/integration_docker.rs`. Requires a reachable Docker daemon. |
-| `iogrid-workload-gpu`  | `gpu-real`    | bollard with NVIDIA Container Toolkit runtime (Linux/Windows). Refer to `iogrid_workload_gpu::NvidiaContainerRunner`. |
-| `iogrid-workload-gpu`  | `gpu-mlx`     | Apple-Silicon MLX runner (`MlxRunner`). Pulls a pre-built `ghcr.io/iogrid/mlx-runtime` image via Docker Desktop, passes the customer `MlxSpec` (`model_name` / `vram_gb_required` / `batch_size` / `prompt`) as env vars, captures inference stdout. Requires macOS 14+ on `aarch64-apple-darwin`; off-target builds keep the stub. |
-| `iogrid-workload-gpu`  | `integration-mlx` | Live-host MLX integration test (off by default; flips on `gpu-mlx`). Only meaningful on a self-hosted Apple-Silicon runner with Docker Desktop + the `mlx-runtime` image pre-pulled. |
+| `iogrid-workload-program` | `made-up` | a place that is made up, for tests |
 
-Default builds do NOT enable these — the scaffold compiles and passes tests on every supported target with zero vendor dependencies. CI exercises the default profile across all five targets, plus a sanity-check job that flips `routing-real` + `docker-real` on Linux.
+Default builds do NOT enable these — the scaffold compiles and passes tests on every supported target with zero vendor dependencies. CI exercises the default profile across all five targets, plus a sanity-check job that flips `routing-real` on Linux.
 
 > **Local-test gotcha:** modules gated behind `routing-real` (e.g. `boringtun_impl` — the real WireGuard data plane) **and their unit tests** are compiled *out* of a bare `cargo test -p iogrid-routing`, which then reports green **without ever running them**. To actually exercise them locally, run `cargo test -p iogrid-routing --features routing-real` (or `cargo test --workspace --all-targets`, what CI runs — `crates/core` pulls in `routing-real` via feature unification). A green `-p iogrid-routing` on its own does **not** mean the boringtun code was tested.
 
 ## Workload runners
 
-The daemon ships three workload-execution engines (PRs #12, #13, #14):
-
-* **`iogrid-workload-docker`** — bollard-backed Docker runner. Pulls only from images on the anti-abuse registry allowlist (`docker.io`, `ghcr.io`, `registry.iogrid.org`, `public.ecr.aws` by default), creates a container with cgroup CPU/memory caps, read-only rootfs, `no-new-privileges`, all caps dropped, attached to the iogrid-managed `iogrid-egress` bridge so customer outbound traffic flows through the same SOCKS5 / anti-abuse pipeline as the bandwidth workload. Wall-clock time-boxed by `timeout_secs`; logs captured + capped at 1 MiB; container + image cleanup on exit.
-  * Requirement: **Docker Engine / Docker Desktop** on the provider machine. Mac users: install Docker Desktop and ensure the `docker` CLI is on `$PATH` (see issue #81). Linux: any recent Docker Engine works; for hardened isolation pin the container runtime to `runsc` (gVisor) or `kata`.
-  * To use the live bollard runtime, build the daemon with `--features docker-real` (pulls bollard into the workspace) and call `BollardDockerRunner::connect_local`.
-* **`iogrid-workload-gpu`** — GPU container runner. Two backends, picked by `cfg`:
-  * Linux/Windows with `gpu-real`: bollard + `host_config.runtime = "nvidia"` (NVIDIA Container Toolkit). Requires the NVIDIA driver + container toolkit pre-installed on the host.
-  * macOS aarch64 with `gpu-mlx`: real `MlxRunner` (issue #13). Strategy is to run a pre-built `ghcr.io/iogrid/mlx-runtime` container via Docker Desktop — the image ships Apple's MLX wheels (`mlx`, `mlx-lm`, `mlx-vlm`); the runner passes the customer assignment (`MlxSpec { model_name, vram_gb_required, batch_size, prompt }`) as `MLX_MODEL` / `MLX_VRAM_GB` / `MLX_BATCH_SIZE` / `MLX_PROMPT` env vars, waits for the container to exit, and streams inference stdout (capped at 1 MiB) back to the coordinator. The container has no host networking, `readonly_rootfs`, `no-new-privileges`, all caps dropped — same anti-abuse posture as the CUDA path. A lower-level objc2 → MLX C API binding is the planned faster follow-up.
-    * **Requirement: macOS 14 (Sonoma) or newer + Apple Silicon.** Apple's MLX framework is Sonoma+. `MlxRunner::connect_local` runs `sw_vers -productVersion` at startup and returns `GpuError::HostTooOld` on older versions; the supervisor must NOT advertise `GPU_MLX` workloads on older hosts.
-    * **Requirement: Docker Desktop** running locally (the runner reuses bollard's default unix-socket transport).
-    * Off-target builds (Linux, Windows, x86_64-apple-darwin) compile the `MlxStubGpuRunner` instead — every assignment returns `BackendUnimplemented`. The same stub is selected on `aarch64-apple-darwin` when the crate is built without `--features gpu-mlx`.
-  * The supervisor must therefore filter eligible workload types it advertises based on the runner's `backend()` slug (`"nvidia"`, `"mlx"`, `"mlx-stub"`, `"noop"`).
+* **`iogrid-workload-program`** — a customer's own program, on Linux, Windows and a Mac ([ADR 0014](../docs/adr/0014-programs-on-somebodys-computer.md)). It has the order, the `Place` that each system fills in its own way, and a made-up one for tests. No system has its place yet, so no computer takes programs.
 * **`iogrid-workload-ios`** — iOS and Android builds. See [below](#ios-builds).
 
 The supervisor (`iogrid_core::WorkloadRouter`) decodes `DispatchFrame::NewAssignment` envelopes and routes them to the right runner. It tracks active assignments in `ActiveRegistry`, surfaces `running` → `succeeded` / `failed` / `timed_out` / `cancelled` `Update` frames back to the coordinator, and revokes every in-flight runner when the scheduler flips to `Paused` or when the daemon shuts down.

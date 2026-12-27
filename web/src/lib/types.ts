@@ -332,6 +332,9 @@ export interface EarningBuild {
   provider_id: string;
   /** It was a phone, and no app that was built. Not from a billing-svc before December 27. */
   phone?: boolean;
+  /** It was somebody's program, and with `ai` the answers of a model. */
+  program?: boolean;
+  ai?: boolean;
   /** When its minutes ran. This and what is optional below: not from a billing-svc before December 26. */
   from?: string;
   to?: string;
@@ -536,6 +539,8 @@ export interface RunningNow {
   build_id: string;
   provider_id: string;
   phone: boolean;
+  /** Somebody's program. */
+  program?: boolean;
   /** With the one that has begun. 0: none counts yet. */
   minutes: number;
   /** What the customer pays for it so far, also what is booked already. */
@@ -663,11 +668,15 @@ export interface BalanceLine {
   minutes?: number;
   /** It was a phone in the browser and no build. */
   phone?: boolean;
+  /** It was a program, or answers of an AI model, which have no minutes. */
+  program?: boolean;
+  ai?: boolean;
   /** Of `storage`, which is one phone for one day: so much was saved in it. */
   gb?: number;
-  /** Of `earned`, which is one day: so many builds and so many opened phones brought it. */
+  /** Of `earned`, which is one day: so many builds, opened phones and programs brought it, and with `ai` answers of a model too. */
   builds?: number;
   phones?: number;
+  programs?: number;
   /** From a test payment: nobody was charged. */
   test?: boolean;
   /** The purchase that it came from. */
@@ -735,7 +744,9 @@ export interface CustomerCredit {
   reserved: string;
   /** What runs now has used so much of it. */
   used: string;
-  /** One by one, the newest first: together they are `used`. Not there when nothing runs, or when nobody can say it. */
+  /** The part of it that is of programs and of AI: they are not in `runs`. */
+  programs_used?: string;
+  /** One by one, the newest first: with `programs_used` they are `used`. Not there when nothing runs, or when nobody can say it. */
   runs?: BalanceRun[];
   /**
    * For how many minutes the balance lasts: `open` for all phones that are open now, together, and `phone` for

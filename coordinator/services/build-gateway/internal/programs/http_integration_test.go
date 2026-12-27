@@ -1,0 +1,169 @@
+//go:build integration
+
+package programs
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/go-chi/chi/v5"
+
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/auth"
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/credit"
+	sharedserver "github.com/iogrid/iogrid/coordinator/shared/server"
+)
+
+type keys map[string]auth.Identity
+
+func (k keys) Validate(_ context.Context, key string) (auth.Identity, error) {
+	if id, ok := k[key]; ok {
+		return id, nil
+	}
+	return auth.Identity{}, auth.ErrInvalidKey
+}
+
+// asker sends requests to the routes of a service, or of none.
+func asker(t *testing.T, s *Service) func(method, path, body string, headers ...string) (int, string, http.Header) {
+	t.Helper()
+	r := chi.NewRouter()
+	r.Use(sharedserver.BodySize(LargerBodies))
+	HTTP{Service: s, ServiceToken: "ours", QueueToken: "queue", Validator: keys{
+		"mine": {WorkspaceID: home, UserID: customer, KeyName: "key"}, "other": {WorkspaceID: ours, KeyName: "key"},
+	}}.Mount(r)
+	srv := httptest.NewServer(r)
+	t.Cleanup(srv.Close)
+	return func(method, path, body string, headers ...string) (int, string, http.Header) {
+		t.Helper()
+		req, err := http.NewRequestWithContext(t.Context(), method, srv.URL+path, strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i := 0; i+1 < len(headers); i += 2 {
+			req.Header.Add(headers[i], headers[i+1])
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = resp.Body.Close() }()
+		raw, err := io.ReadAll(resp.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return resp.StatusCode, string(raw), resp.Header
+	}
+}
+
+const mine = "Bearer mine"
+
+func TestTheRoutes(t *testing.T) {
+	w := newWorld(t)
+	ask := asker(t, w.s)
+	is := func(want int, says string) func(int, string, http.Header) (string, http.Header) {
+		return func(code int, body string, h http.Header) (string, http.Header) {
+			t.Helper()
+			if code != want || !strings.Contains(body, says) {
+				t.Errorf("%d %s, want %d %q", code, body, want, says)
+			}
+			return body, h
+		}
+	}
+	order := `{"image":"app","stays":true,"settings":{"A":"hidden"}}`
+	is(401, `"invalid_api_key"`)(ask("GET", "/v1/programs", ""))
+	is(401, `"invalid_api_key"`)(ask("POST", "/v1/programs", order, "Authorization", "Bearer wrong"))
+	body, _ := is(201, `"state":"waiting"`)(ask("POST", "/v1/programs", order, "Authorization", mine, "Idempotency-Key", "one"))
+	var p Program
+	if err := json.Unmarshal([]byte(body), &p); err != nil || strings.Contains(body, "hidden") || p.Order.Image != pinned {
+		t.Fatalf("%s, %v", body, err)
+	}
+	is(200, p.ID)(ask("POST", "/v1/programs", order, "Authorization", mine, "Idempotency-Key", "one"))
+	is(409, `"idempotency_conflict"`)(ask("POST", "/v1/programs", `{"image":"app","stays":true}`, "Authorization", mine, "Idempotency-Key", "one"))
+	is(400, `"field":"Idempotency-Key"`)(ask("POST", "/v1/programs", order, "Authorization", mine, "Idempotency-Key", ""))
+	is(400, `"field":"image"`)(ask("POST", "/v1/programs", `{"stays":true}`, "Authorization", mine))
+	is(400, `"field":"cpus"`)(ask("POST", "/v1/programs", `{"image":"app","stays":true,"cpus":"many"}`, "Authorization", mine))
+	if body, _ := is(400, `"bad_order"`)(ask("POST", "/v1/programs", `{"image":"app","stays":true,"settings":{"A":"hidden"`, "Authorization", mine)); strings.Contains(body, "hidden") {
+		t.Errorf("the answer says a setting: %s", body)
+	}
+	is(400, `"bad_order"`)(ask("POST", "/v1/programs", `{"image":"app","stays":true,"colour":1}`, "Authorization", mine))
+	large := `{"image":"app","stays":true,"settings":{"A":"` + strings.Repeat("x", 60<<10) + `"}}`
+	is(201, p.Order.Image)(ask("POST", "/v1/programs", large, "Authorization", mine))
+	w.images = func(string, string) (Image, error) { return Image{}, errRegistry }
+	if _, h := is(503, `"registry_unavailable"`)(ask("POST", "/v1/programs", order, "Authorization", mine)); h.Get("Retry-After") == "" {
+		t.Error("it does not say when to come again")
+	}
+	w.images = func(string, string) (Image, error) { return Image{}, notThere }
+	is(400, `"field":"image"`)(ask("POST", "/v1/programs", order, "Authorization", mine))
+	w.images = func(string, string) (Image, error) { return Image{Name: pinned}, nil }
+	w.ledger.Grant(home, credit.Grid/100)
+	is(402, `"insufficient_credit"`)(ask("POST", "/v1/programs", order, "Authorization", mine))
+
+	one := "/v1/programs/" + p.ID
+	is(200, p.ID)(ask("GET", "/v1/programs", "", "Authorization", mine))
+	if body, _ := is(200, `{"programs":[]}`)(ask("GET", "/v1/programs", "", "Authorization", "Bearer other")); strings.Contains(body, p.ID) {
+		t.Errorf("another workspace sees %s", body)
+	}
+	is(200, `"setting_names":["A"]`)(ask("GET", one, "", "Authorization", mine))
+	for _, path := range []string{one, one + "/logs"} {
+		is(404, `"not_found"`)(ask("GET", path, "", "Authorization", "Bearer other"))
+	}
+	is(404, `"not_found"`)(ask("DELETE", one, "", "Authorization", "Bearer other"))
+	is(404, `"not_found"`)(ask("GET", "/v1/programs/abc", "", "Authorization", mine))
+
+	// The queue, with its own token.
+	run := w.newestRun(p.ID, 1)
+	ofRun := "/internal/v1/programs/runs/" + run
+	for _, r := range [][2]string{{"GET", "/job"}, {"POST", "/status"}, {"POST", "/logs"}} {
+		is(401, `"unauthorized"`)(ask(r[0], ofRun+r[1], "{}", "Authorization", "Bearer ours"))
+	}
+	token := []string{"X-Iogrid-Dispatch-Token", "queue"}
+	w.ledger.Grant(home, credit.Grid)
+	is(200, `{"settings":{"A":"hidden"}}`)(ask("GET", ofRun+"/job", "", token...))
+	is(404, `"not_found"`)(ask("GET", "/internal/v1/programs/runs/none/job", "", token...))
+	w.comesTo(run, "a", "ready")
+	is(200, "{}")(ask("POST", ofRun+"/status", "{}", token...))
+	is(200, "{}")(ask("POST", ofRun+"/logs", `{"from":0,"text":"one\n"}`, token...))
+	is(200, "{}")(ask("POST", ofRun+"/logs", `{"text":"`+strings.Repeat("x", 200<<10)+`"}`, token...))
+	is(400, `"bad_order"`)(ask("GET", one+"/logs?wait=60", "", "Authorization", mine))
+	if body, h := is(200, "one\n")(ask("GET", one+"/logs?copy=1&from=0&wait=1", "", "Authorization", mine)); h.Get("Iogrid-Next") != "204804" ||
+		h.Get("Iogrid-Run") != run || len(body) != 204804 || !strings.HasPrefix(h.Get("Content-Type"), "text/plain") {
+		t.Errorf("a log of %d bytes with %v", len(body), h)
+	}
+
+	// The same for our own services, in the name of a person.
+	inner := "/internal/v1/workspaces/" + home + "/programs"
+	is(401, "")(ask("GET", inner, ""))
+	is(401, "")(ask("GET", inner, "", "Authorization", "Bearer ours", "X-Iogrid-From-Outside", "1"))
+	is(200, p.ID)(ask("GET", inner, "", "Authorization", "Bearer ours"))
+	body, _ = is(201, `"waiting"`)(ask("POST", inner, order, "Authorization", "Bearer ours", "X-Iogrid-User-Id", customer))
+	var second Program
+	if err := json.Unmarshal([]byte(body), &second); err != nil {
+		t.Fatal(err)
+	}
+	if r := w.queue.runs[w.newestRun(second.ID, 1)]; r.UserID != customer || r.WorkspaceID != home {
+		t.Errorf("it was ordered for %q in %q", r.UserID, r.WorkspaceID)
+	}
+	is(202, `"stopping"`)(ask("DELETE", inner+"/"+second.ID, "", "Authorization", "Bearer ours"))
+	is(202, `"state"`)(ask("DELETE", inner+"/"+second.ID, "", "Authorization", "Bearer ours"))
+
+	is(202, `"stopping"`)(ask("DELETE", one, "", "Authorization", mine))
+	w.pass()
+	is(200, `"state":"stopped"`)(ask("GET", one, "", "Authorization", mine))
+	is(409, `"over"`)(ask("GET", ofRun+"/job", "", token...))
+}
+
+func TestProgramsAreOff(t *testing.T) {
+	ask := asker(t, nil)
+	for _, c := range [][3]string{
+		{"GET", "/v1/programs", ""}, {"POST", "/v1/programs", ""}, {"DELETE", "/v1/programs/abc", ""}, {"GET", "/v1/programs/abc/logs", ""},
+		{"GET", "/internal/v1/workspaces/" + home + "/programs", "Bearer ours"},
+	} {
+		if code, body, _ := ask(c[0], c[1], "", "Authorization", c[2]); code != 503 || !strings.Contains(body, `"programs_off"`) {
+			t.Errorf("%s %s: %d %s", c[0], c[1], code, body)
+		}
+	}
+}

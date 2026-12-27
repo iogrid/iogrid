@@ -11,6 +11,7 @@ import (
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/builds"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/credit"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/credit/credittest"
+	"github.com/iogrid/iogrid/coordinator/shared/programprice"
 )
 
 func (e *restartEnv) balance(t *testing.T) builds.Balance {
@@ -235,6 +236,30 @@ func TestBalance_AnOldSliceAndNoMac(t *testing.T) {
 	want := []builds.Run{{BuildID: id, Phone: true, Since: e.stored(t, id).SubmittedAt, Minutes: 5, Amount: 5 * credittest.Price}}
 	if !reflect.DeepEqual(got.Runs, want) || got.Balance != have-5*credittest.Price {
 		t.Errorf("%+v, want the runs %+v", got, want)
+	}
+}
+
+// A program that stays has one hold for weeks. What its slices have charged is gone from the balance all the same.
+func TestBalance_GoesDownWhileAProgramRuns(t *testing.T) {
+	e := newRestartEnv(t)
+	const have = 100 * credit.Grid
+	e.credit.Grant("ws-1", have)
+	o := credit.Order{BuildID: "run-1", WorkspaceID: "ws-1", TimeoutSecs: 600, Renewable: true, Program: &programprice.Size{CPUs: 1, MemoryMiB: 2048, Stays: true}}
+	if _, err := e.credit.Reserve(bg, o); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.credit.Extend(bg, "run-1", "ws-1", 1, 20, &credit.Use{Minutes: 7, ProviderID: "m", OwnerID: "o", OrderedBy: "c"}); err != nil {
+		t.Fatal(err)
+	}
+	used := 7 * credittest.ProgramPrices.Stays
+	if got := e.balance(t); got.Balance != have-used || got.Used != used || got.ProgramsUsed != used || got.Available+got.Reserved != have || got.Runs != nil {
+		t.Errorf("%+v, want %s used", got, used)
+	}
+	if _, err := e.credit.Close(bg, "run-1", "ws-1", nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.balance(t); got.Balance != have-used || got.Used != 0 || got.Reserved != 0 {
+		t.Errorf("after its end: %+v", got)
 	}
 }
 

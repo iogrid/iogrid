@@ -112,4 +112,36 @@ it("a month says for how long phones were open and apps were built, and says not
   expect(minutesOf({ minutes: { phones: 34, apps: 12 } })).toBe("Phones were open for 34 minutes, and apps were built for 12 minutes.");
   expect(minutesOf({ minutes: { phones: 1, apps: 0 } })).toBe("Phones were open for one minute.");
   expect(minutesOf({ minutes: { phones: 0, apps: 7 } })).toBe("Apps were built for 7 minutes.");
+  expect(minutesOf({ minutes: { phones: 0, apps: 0, programs: 90 } })).toBe("Programs ran for 90 minutes.");
+  expect(minutesOf({ minutes: { phones: 34, apps: 12, programs: 1 } })).toBe(
+    "Phones were open for 34 minutes, apps were built for 12 minutes, and programs ran for one minute.",
+  );
+});
+
+it("a program and an AI model are called by their names, and what they have used so far is one line that adds up", () => {
+  const lines = [
+    { id: 6, at: at(6), kind: "earned", amount: "900", builds: 1, programs: 2, ai: true },
+    { id: 5, at: at(5), kind: "refund", amount: "20", program: true },
+    { id: 4, at: at(4), kind: "close", amount: "-30", program: true, minutes: 15 },
+    { id: 3, at: at(3), kind: "close", amount: "-70", ai: true },
+    { id: 2, at: at(2), kind: "close", amount: "-10", minutes: 2 },
+    { id: 1, at: at(1), kind: "grant", amount: "1000" },
+  ] as BalanceLine[];
+  const books = history({ lines, has: 1810n, topups: [], names: { receipt: String }, network: "devnet" });
+  expect(books.map((l) => [l.title, l.more])).toEqual([
+    ["Your computer", "Worked for one app, 2 programs and AI models."],
+    ["A program", "Given back to you."],
+    ["A program", "Ran for 15 minutes."],
+    ["AI models", "What they answered."],
+    ["An app", "Built for 2 minutes."],
+    ["A present", "From ioGrid."],
+  ]);
+  expect(months(books, lines)[0]!.minutes).toEqual({ phones: 0, apps: 2, programs: 15 });
+  const phone = { build_id: "b", phone: true, minutes: 3, since: at(6), amount: "300" };
+  const now = { balance: "1390", available: "1000", reserved: "810", used: "420", programs_used: "120", frozen: false, runs: [phone] } as CustomerCredit;
+  expect(running(now, 1390n, 1810n).map((l) => [l.title, l.amount, l.then])).toEqual([
+    ["A phone", -300n, 1390n],
+    ["Programs and AI models", -120n, 1690n],
+  ]);
+  expect(running({ ...now, runs: undefined, used: "120" }, 1690n, 1810n).map((l) => [l.id, l.then])).toEqual([["run-programs", 1690n]]);
 });

@@ -330,7 +330,7 @@ impl Mac {
         self.start_runner(Runner::new(kind, settings), service)
     }
 
-    fn start_runner(&self, runner: Runner, service: &Service) -> Program {
+    fn start_runner(&self, runner: impl Into<Arc<Runner>>, service: &Service) -> Program {
         let state = Arc::new(Mutex::new(String::new()));
         let seen = Arc::clone(&state);
         let (shutdown, end) = watch::channel(false);
@@ -6091,4 +6091,58 @@ async fn two_processors_stay_free_for_the_owner() {
             "{set}"
         );
     }
+}
+
+/// ioGrid's own AI programs have all of a Mac or nothing, and whatever else there is comes first.
+#[tokio::test]
+async fn the_whole_mac_is_one_place_until_something_else_needs_it() {
+    let (mac, settings) = a_mac_with_a_cold_image(2, &[]);
+    let runner = Arc::new(Runner::new(RunnerKind::Tart, &settings));
+    let images = &runner.tart.images;
+    let whole = WholeMac::beside(&runner);
+    let service = Service::new(vec![]).await;
+    let program = mac.start_runner(Arc::clone(&runner), &service);
+    program.says("ready").await;
+    wait_for("a warm image", || is_warm(images)).await;
+    wait_for("the whole Mac", || whole.is_free()).await;
+
+    let all = whole.enter().unwrap();
+    assert!(!whole.is_free() && whole.enter().is_none());
+    // Builds do not know of it, and wait only until it has left.
+    service.give(vec![until_go(&mac, ONE)]);
+    let asked = tokio::time::timeout(PATIENCE, all.leaves()).await;
+    assert!(asked.is_ok(), "nobody asks it to leave");
+    drop(all);
+    service.hears(ONE, &format!("{ONE} runs")).await;
+    assert!(!whole.is_free() && whole.enter().is_none());
+    mac.write("go", "");
+    assert_eq!(service.end_of(ONE).await["status"], "succeeded");
+    wait_for("the whole Mac again", || whole.is_free()).await;
+
+    // Another program of this Mac makes an image: that waits too, and it is asked too.
+    let all = whole.enter().unwrap();
+    let again = tokio::time::timeout(Duration::from_millis(300), all.leaves()).await;
+    assert!(
+        again.is_err(),
+        "who has asked before does not count any more"
+    );
+    let file = |name| {
+        std::fs::File::options()
+            .write(true)
+            .open(mac.path("state/ios-image").join(name))
+            .unwrap()
+    };
+    let vm = file("vm.lock");
+    assert!(vm.try_lock().is_err());
+    let job = file("job.lock");
+    job.lock().unwrap();
+    let asked = tokio::time::timeout(PATIENCE, all.leaves()).await;
+    assert!(
+        asked.is_ok(),
+        "the making of an image does not ask it to leave"
+    );
+    drop(all);
+    assert!(vm.try_lock().is_ok());
+    assert!(whole.enter().is_none());
+    program.end().await;
 }

@@ -81,17 +81,17 @@ const WORDS: Record<Key, RegExp> = {
   proxy: /\bprox(?:y|ies)\b|\bSOCKS5|\bHTTP CONNECT\b/i,
   iosBuild:
     /\biOS\b[\s/-]*(?:(?:macOS|apps?)\s+)?(?:builds?|built|CI)\b|\bbuil[dt]\w*\s+(?:\S+\s+){0,3}(?:iOS|iPhone|iPad)\b|\bxcode|\bmac(?:OS)?[\s-]+(?:CI|builds?|minutes?|hours?|time|runners?)\b|\bbuild CI\b/i,
-  containers: /\bdocker\b|\bcontainers?\b|\bkubernetes\b|\bOCI\b|\bv?CPUs?\b|\bgVisor\b|\bcompute\b/i,
-  gpu: /\bGPUs?\b|\bgraphics (?:card|chip)s?\b|\binference\b|\bfine-tuning\b|\bLLMs?\b|\bNVIDIA\b|\bCUDA\b/i,
+  containers: /\bprograms? (?:runs?|stays?) on (?:somebody|(?:other )?people|them)\b|\bdocker\b|\bcontainers?\b|\bkubernetes\b|\bOCI\b|\bv?CPUs?\b|\bgVisor\b|\bcompute\b/i,
+  gpu: /\bAI models?\b|\bspeech (?:in)?to text\b|\bGPUs?\b|\bgraphics (?:card|chip)s?\b|\binference\b|\bfine-tuning\b|\bLLMs?\b|\bNVIDIA\b|\bCUDA\b/i,
 };
 
 /** The same words where they are no offer. */
 const NO_OFFER =
-  /distributed compute (?:mesh|(?:and|\+) bandwidth mesh)|shared compute fleet|container-escape|container registry|App Group container|Container images cosign|container image refs you run|CPU\/GPU model|\(CPU, GPU,\s+OS\)/gi;
+  /distributed compute (?:mesh|(?:and|\+) bandwidth mesh)|shared compute fleet|container-escape|container registry|App Group container|train AI models|Container images cosign|container image refs you run|CPU\/GPU model|\(CPU, GPU,\s+OS\)/gi;
 
 const STATE =
-  /\b(?:planned|we plan|not available|cannot be ordered|missing|not (?:\S+ ){0,5}yet)\b/i;
-const ONLY_STATE = /(?:^|[,(]\s?)(?:planned|not (?:available |open )?yet)\)?\.?$/i;
+  /\b(?:planned|coming|we plan|not available|cannot be ordered|missing|not (?:\S+ ){0,5}yet)\b/i;
+const ONLY_STATE = /(?:^|[,(]\s?)(?:planned|coming|not (?:available |open )?yet)\)?\.?$/i;
 const INVITED = /\bby invitation\b|\binvited\b|\bfor an invitation\b/i;
 const ONLY_INVITED = /(?:^|[,(]\s?)by invitation\)?\.?$/i;
 const byInvitation = (k: Key) => product(k).state === "by invitation";

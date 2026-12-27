@@ -69,12 +69,19 @@ func (a *API) ofMembers(w http.ResponseWriter, r *http.Request, workspaceID, pat
 	a.inWorkspace(w, r, workspaceID, path, body, "only an owner or admin of the workspace shows its apps to others")
 }
 
-// inWorkspace passes a call on. Every member may look. Only an owner or admin changes something: another member reads
-// notForAll. For everybody else the workspace is not there.
+// inWorkspace passes a call on to build-gateway, for whoever may make it.
 func (a *API) inWorkspace(w http.ResponseWriter, r *http.Request, workspaceID, path string, body []byte, notForAll string) {
+	if a.memberMay(w, r, workspaceID, notForAll) {
+		a.toBuilds(w, r, workspaceID, path, body)
+	}
+}
+
+// memberMay says whether the call may go on, and else answers it. Every member may look. Only an owner or admin changes
+// something: another member reads notForAll. For everybody else the workspace is not there.
+func (a *API) memberMay(w http.ResponseWriter, r *http.Request, workspaceID, notForAll string) bool {
 	workspace, ok := parseUUIDParam(w, workspaceID, "workspace_id")
 	if !ok {
-		return
+		return false
 	}
 	role, err := a.roleIn(r, workspace)
 	switch {
@@ -85,6 +92,7 @@ func (a *API) inWorkspace(w http.ResponseWriter, r *http.Request, workspaceID, p
 	case r.Method != http.MethodGet && !mayBuy(role):
 		writeError(w, http.StatusForbidden, "owner_or_admin_only", notForAll)
 	default:
-		a.toBuilds(w, r, workspaceID, path, body)
+		return true
 	}
+	return false
 }

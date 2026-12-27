@@ -182,8 +182,10 @@ jobs:
             manifest: infra/k8s/base/gateway-bff/deployment.yaml
           - service: proxy-gateway
             manifest: infra/k8s/base/proxy-gateway/deployment.yaml
+          # Its image has a second program, program-gateway, with a Deployment of its own (ADR 0015).
           - service: build-gateway
             manifest: infra/k8s/base/build-gateway/deployment.yaml
+            also: infra/k8s/base/program-gateway/deployment.yaml
           - service: demo-gateway
             manifest: infra/k8s/base/demo-gateway/deployment.yaml
           - service: payout-svc
@@ -327,6 +329,7 @@ jobs:
           COMMIT_SHA: ${{ github.sha }}
           SERVICE: ${{ matrix.service }}
           MANIFEST: ${{ matrix.manifest }}
+          ALSO: ${{ matrix.also }}
         run: |
           set -euo pipefail
 
@@ -344,65 +347,66 @@ jobs:
           svc = os.environ["SERVICE"]
           img = os.environ["IMAGE"]
           ts  = os.environ["RESTARTED_AT"]
-          p = pathlib.Path(os.environ["MANIFEST"])
-          src = p.read_text()
+          for name in filter(None, (os.environ["MANIFEST"], os.environ["ALSO"])):
+            p = pathlib.Path(name)
+            src = p.read_text()
 
-          # image: ghcr.io/iogrid/<svc>... -> image: <img>
-          esc = re.escape(svc)
-          # Match either ghcr.io OR harbor.openova.io for the service image
-          # so the deploy-bot keeps working after the harbor-mirror cutover
-          # (Refs #473 — cluster pulls from harbor, ghcr push still lands
-          # as a backup).
-          img_pat = re.compile(r'(\s+image:\s+)(?:ghcr\.io|harbor\.openova\.io)/iogrid/' + esc + r'[:@][^\s]+')
-          new_src, n_img = img_pat.subn(r'\g<1>' + img, src, count=1)
-          if n_img != 1:
-              print(f"::error::image line substitution count={n_img}, expected 1 for {svc}", file=sys.stderr)
-              sys.exit(1)
+            # image: ghcr.io/iogrid/<svc>... -> image: <img>
+            esc = re.escape(svc)
+            # Match either ghcr.io OR harbor.openova.io for the service image
+            # so the deploy-bot keeps working after the harbor-mirror cutover
+            # (Refs #473 — cluster pulls from harbor, ghcr push still lands
+            # as a backup).
+            img_pat = re.compile(r'(\s+image:\s+)(?:ghcr\.io|harbor\.openova\.io)/iogrid/' + esc + r'[:@][^\s]+')
+            new_src, n_img = img_pat.subn(r'\g<1>' + img, src, count=1)
+            if n_img != 1:
+                print(f"::error::image line substitution count={n_img}, expected 1 for {svc}", file=sys.stderr)
+                sys.exit(1)
 
-          # kubectl.kubernetes.io/restartedAt: "..."  ->  ... <ts>
-          # Only Deployments use this annotation — CronJobs spawn fresh
-          # pods on schedule, so rolling-restart is a no-op for them.
-          # If the annotation is absent, we inject it for Deployments
-          # (anchored on the prometheus.io/scrape line every iogrid
-          # Deployment carries) and skip silently for CronJobs.
-          ts_pat = re.compile(r'(kubectl\.kubernetes\.io/restartedAt:\s+")[^"]*(")')
-          new_src, n_ts = ts_pat.subn(r'\g<1>' + ts + r'\g<2>', new_src, count=1)
-          if n_ts == 0:
-              inject_pat = re.compile(r'^(\s+)(prometheus\.io/scrape:\s+"true")', re.MULTILINE)
-              m = inject_pat.search(new_src)
-              if m:
-                  indent = m.group(1)
-                  injection = (
-                      f'{m.group(0)}\n'
-                      f'{indent}# Bumped by .github/workflows/coordinator-ci.yml on every\n'
-                      f'{indent}# push to main so the rolling update fires even when the\n'
-                      f'{indent}# image digest is cache-identical. Treated as an opaque\n'
-                      f'{indent}# ISO-8601 string by the deploy-bot — do not hand-edit\n'
-                      f'{indent}# unless you intend to roll the pods. Refs #335.\n'
-                      f'{indent}kubectl.kubernetes.io/restartedAt: "{ts}"'
-                  )
-                  new_src = inject_pat.sub(injection, new_src, count=1)
-                  n_ts = 1
-              else:
-                  # No prometheus annotation anchor — this is a CronJob
-                  # (or another kind that doesn't need rolling-restart).
-                  # Skip silently. The image-digest bump above still
-                  # forces the next scheduled job to pull the new tag.
-                  print(f"no restartedAt anchor in {p} — assuming CronJob, skipping")
-                  n_ts = 1  # treat as success so the assertion below passes
-          if n_ts != 1:
-              print(f"::error::restartedAt substitution count={n_ts}, expected 1 for {svc}", file=sys.stderr)
-              sys.exit(1)
+            # kubectl.kubernetes.io/restartedAt: "..."  ->  ... <ts>
+            # Only Deployments use this annotation — CronJobs spawn fresh
+            # pods on schedule, so rolling-restart is a no-op for them.
+            # If the annotation is absent, we inject it for Deployments
+            # (anchored on the prometheus.io/scrape line every iogrid
+            # Deployment carries) and skip silently for CronJobs.
+            ts_pat = re.compile(r'(kubectl\.kubernetes\.io/restartedAt:\s+")[^"]*(")')
+            new_src, n_ts = ts_pat.subn(r'\g<1>' + ts + r'\g<2>', new_src, count=1)
+            if n_ts == 0:
+                inject_pat = re.compile(r'^(\s+)(prometheus\.io/scrape:\s+"true")', re.MULTILINE)
+                m = inject_pat.search(new_src)
+                if m:
+                    indent = m.group(1)
+                    injection = (
+                        f'{m.group(0)}\n'
+                        f'{indent}# Bumped by .github/workflows/coordinator-ci.yml on every\n'
+                        f'{indent}# push to main so the rolling update fires even when the\n'
+                        f'{indent}# image digest is cache-identical. Treated as an opaque\n'
+                        f'{indent}# ISO-8601 string by the deploy-bot — do not hand-edit\n'
+                        f'{indent}# unless you intend to roll the pods. Refs #335.\n'
+                        f'{indent}kubectl.kubernetes.io/restartedAt: "{ts}"'
+                    )
+                    new_src = inject_pat.sub(injection, new_src, count=1)
+                    n_ts = 1
+                else:
+                    # No prometheus annotation anchor — this is a CronJob
+                    # (or another kind that doesn't need rolling-restart).
+                    # Skip silently. The image-digest bump above still
+                    # forces the next scheduled job to pull the new tag.
+                    print(f"no restartedAt anchor in {p} — assuming CronJob, skipping")
+                    n_ts = 1  # treat as success so the assertion below passes
+            if n_ts != 1:
+                print(f"::error::restartedAt substitution count={n_ts}, expected 1 for {svc}", file=sys.stderr)
+                sys.exit(1)
 
-          # imagePullPolicy: IfNotPresent -> Always (belt-and-braces for
-          # digest-identical pulls). Idempotent: re-runs on a manifest
-          # already pinned to Always are no-ops.
-          pp_pat = re.compile(r'(\s+imagePullPolicy:\s+)IfNotPresent')
-          new_src, n_pp = pp_pat.subn(r'\g<1>Always', new_src, count=1)
-          # n_pp may be 0 once the manifest has already been flipped — fine.
+            # imagePullPolicy: IfNotPresent -> Always (belt-and-braces for
+            # digest-identical pulls). Idempotent: re-runs on a manifest
+            # already pinned to Always are no-ops.
+            pp_pat = re.compile(r'(\s+imagePullPolicy:\s+)IfNotPresent')
+            new_src, n_pp = pp_pat.subn(r'\g<1>Always', new_src, count=1)
+            # n_pp may be 0 once the manifest has already been flipped — fine.
 
-          p.write_text(new_src)
-          print(f"Rewrote {p}: image={n_img} subs, restartedAt={n_ts} subs, imagePullPolicy={n_pp} subs")
+            p.write_text(new_src)
+            print(f"Rewrote {p}: image={n_img} subs, restartedAt={n_ts} subs, imagePullPolicy={n_pp} subs")
           PY
 
           # 2. Configure git identity for the deploy-bot commit.
@@ -412,12 +416,12 @@ jobs:
           # 3. No-op guard: if the manifest happens to be byte-identical to
           # main (e.g. re-run on the same SHA where digest + minute haven't
           # changed), skip the commit entirely.
-          if git diff --quiet "${MANIFEST}"; then
+          if git diff --quiet "${MANIFEST}" ${ALSO:+"${ALSO}"}; then
             echo "Manifest already matches the freshly built image — nothing to commit."
             exit 0
           fi
 
-          git add "${MANIFEST}"
+          git add "${MANIFEST}" ${ALSO:+"${ALSO}"}
           COMMIT_MSG="infra(${SERVICE}): deploy ${IMAGE} after CI ${COMMIT_SHA}
 
           Auto-generated by coordinator-ci on push to main. Pins the

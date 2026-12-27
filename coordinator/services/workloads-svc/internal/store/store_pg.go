@@ -88,6 +88,10 @@ func (p *pgStore) CreateWorkload(ctx context.Context, w *Workload) error {
 	if err != nil {
 		return fmt.Errorf("marshal android_build spec: %w", err)
 	}
+	program, err := marshalSpec(w.Program)
+	if err != nil {
+		return fmt.Errorf("marshal program spec: %w", err)
+	}
 	res, err := marshalSpec(w.Result)
 	if err != nil {
 		return fmt.Errorf("marshal result: %w", err)
@@ -97,11 +101,11 @@ func (p *pgStore) CreateWorkload(ctx context.Context, w *Workload) error {
 		INSERT INTO workloads (
 			id, workspace_id, submitted_by_user_id, type, priority, status,
 			submitted_at, started_at, finished_at, labels,
-			bandwidth_spec, docker_spec, gpu_spec, ios_build_spec, android_build_spec, result
+			bandwidth_spec, docker_spec, gpu_spec, ios_build_spec, android_build_spec, program_spec, result
 		) VALUES (
 			$1, $2, $3, $4, $5, $6,
 			$7, $8, $9, $10,
-			$11, $12, $13, $14, $15, $16
+			$11, $12, $13, $14, $15, $16, $17
 		)
 		ON CONFLICT (id) DO NOTHING
 	`
@@ -109,7 +113,7 @@ func (p *pgStore) CreateWorkload(ctx context.Context, w *Workload) error {
 		if _, err := tx.Exec(ctx, q,
 			w.ID, w.WorkspaceID, w.SubmittedByUserID, w.Type, w.Priority, string(w.Status),
 			w.SubmittedAt, nullTime(w.StartedAt), nullTime(w.FinishedAt), labels,
-			bw, dk, gp, ios, android, res,
+			bw, dk, gp, ios, android, program, res,
 		); err != nil {
 			return fmt.Errorf("insert workload: %w", err)
 		}
@@ -120,7 +124,19 @@ func (p *pgStore) CreateWorkload(ctx context.Context, w *Workload) error {
 const workloadCols = `
 	id, workspace_id, submitted_by_user_id, type, priority, status,
 	submitted_at, started_at, finished_at, labels,
-	bandwidth_spec, docker_spec, gpu_spec, ios_build_spec, android_build_spec, result, given_back, not_begun, given_back_at`
+	bandwidth_spec, docker_spec, gpu_spec, ios_build_spec, android_build_spec, program_spec, result, given_back, not_begun, given_back_at`
+
+// builds are the types of Workload.IsBuild, noPrograms those without customers' programs, and machineImage
+// is Workload.BuildImage.
+const (
+	builds       = `('ios_build', 'android_build', 'program')`
+	noPrograms   = `('ios_build', 'android_build')`
+	onlyPrograms = `('program')`
+	machineImage = `COALESCE(ios_build_spec->>'TartImage', android_build_spec->>'Image', program_spec->>'Image', '')`
+)
+
+// typesOf are the types of what a question is about.
+var typesOf = map[Part]string{PartAll: builds, PartBuilds: noPrograms, PartPrograms: onlyPrograms}
 
 func (p *pgStore) GetWorkload(ctx context.Context, id string) (*Workload, error) {
 	wid, err := uuid.Parse(id)
@@ -286,7 +302,7 @@ func (p *pgStore) CreateAssignment(ctx context.Context, a *Assignment) error {
 
 const assignmentCols = `
 	id, workload_id, provider_id, created_at, deadline,
-	accepted, latest_status, rejection_reason, delivered_at, last_seen_at, image`
+	accepted, latest_status, rejection_reason, delivered_at, last_seen_at, image, stage`
 
 func (p *pgStore) GetAssignment(ctx context.Context, id string) (*Assignment, error) {
 	aid, err := uuid.Parse(id)
@@ -335,7 +351,7 @@ func (p *pgStore) AssignmentsForWorkload(ctx context.Context, workloadID string)
 	return scanAssignments(rows)
 }
 
-func (p *pgStore) DeliverAssignments(ctx context.Context, providerID string) ([]*Assignment, error) {
+func (p *pgStore) DeliverAssignments(ctx context.Context, providerID string, part Part) ([]*Assignment, error) {
 	// One UPDATE both stamps and returns the rows, so an attempt is either
 	// delivered here or released by the sweep (UpdateAttempt), never both: the
 	// loser waits on the row lock and then no longer matches. Mirrors memStore.
@@ -346,7 +362,7 @@ func (p *pgStore) DeliverAssignments(ctx context.Context, providerID string) ([]
 		   AND latest_status IN ('dispatched', 'running')
 		   AND workload_id IN (
 		       SELECT id FROM workloads
-		        WHERE type IN ('ios_build', 'android_build') AND status IN ('dispatched', 'running'))
+		        WHERE type IN `+typesOf[part]+` AND status IN ('dispatched', 'running'))
 		RETURNING `+assignmentCols,
 		providerID, time.Now().UTC())
 	if err != nil {
@@ -364,10 +380,10 @@ func (p *pgStore) DeliverAssignments(ctx context.Context, providerID string) ([]
 func (p *pgStore) LastBuildAttempts(ctx context.Context, providerID string, n int) ([]BuildAttempt, error) {
 	rows, err := p.pool.Query(ctx, `
 		SELECT `+assignmentCols+`,
-		       (SELECT COALESCE(ios_build_spec->>'TartImage', android_build_spec->>'Image', '') FROM workloads w WHERE w.id = workload_id),
+		       (SELECT `+machineImage+` FROM workloads w WHERE w.id = workload_id),
 		       (SELECT started_at IS NOT NULL FROM workloads w WHERE w.id = workload_id)
 		  FROM workload_assignments
-		 WHERE provider_id = $1 AND workload_id IN (SELECT id FROM workloads WHERE type IN ('ios_build', 'android_build'))
+		 WHERE provider_id = $1 AND workload_id IN (SELECT id FROM workloads WHERE type IN `+noPrograms+`)
 		 ORDER BY created_at DESC LIMIT $2`, providerID, n)
 	if err != nil {
 		return nil, fmt.Errorf("query last assignments: %w", err)
@@ -402,7 +418,7 @@ func (p *pgStore) ClaimBuild(ctx context.Context, a *Assignment, max int) error 
 		// The lock on the build keeps other Macs, the sweep and a cancellation out.
 		var queued bool
 		if err := tx.QueryRow(ctx,
-			`SELECT status = 'queued' FROM workloads WHERE id = $1 AND type IN ('ios_build', 'android_build') FOR UPDATE`,
+			`SELECT status = 'queued' FROM workloads WHERE id = $1 AND type IN `+builds+` FOR UPDATE`,
 			a.WorkloadID).Scan(&queued); err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return fmt.Errorf("lock the build: %w", err)
 		}
@@ -417,7 +433,7 @@ func (p *pgStore) ClaimBuild(ctx context.Context, a *Assignment, max int) error 
 		if err := tx.QueryRow(ctx, `
 			SELECT (SELECT COUNT(*) FROM workload_assignments a JOIN workloads w ON w.id = a.workload_id
 			         WHERE a.provider_id = $1 AND a.latest_status IN ('dispatched', 'running')
-			           AND w.type IN ('ios_build', 'android_build') AND w.status IN ('dispatched', 'running')),
+			           AND w.type IN `+noPrograms+` AND w.status IN ('dispatched', 'running')),
 			       COALESCE(BOOL_AND(latest_status = 'rejected' AND delivered_at IS NULL), TRUE),
 			       MAX(created_at)
 			  FROM workload_assignments WHERE workload_id = $2`,
@@ -437,13 +453,25 @@ func (p *pgStore) ClaimBuild(ctx context.Context, a *Assignment, max int) error 
 	})
 }
 
+// The columns of a computer that each of its two questions sets.
+const (
+	setBuilds = `native = EXCLUDED.native, max_builds = EXCLUDED.max_builds,
+		    cannot_build = EXCLUDED.cannot_build, cannot_fetch = EXCLUDED.cannot_fetch, images = EXCLUDED.images,
+		    cannot_start = EXCLUDED.cannot_start, last_poll_at = EXCLUDED.last_poll_at, platforms = EXCLUDED.platforms,
+		    memory_mib = EXCLUDED.memory_mib, off_done = GREATEST(build_macs.off_done, EXCLUDED.off_done), renews = EXCLUDED.renews`
+	setPrograms = `processor = EXCLUDED.processor, program_cpus = EXCLUDED.program_cpus, program_memory_mib = EXCLUDED.program_memory_mib,
+		    program_card_memory_mib = EXCLUDED.program_card_memory_mib, program_disk_mib = EXCLUDED.program_disk_mib,
+		    program_internet = EXCLUDED.program_internet, country = CASE WHEN $26 THEN build_macs.country ELSE EXCLUDED.country END, address = EXCLUDED.address,
+		    program_ai = EXCLUDED.program_ai, program_poll_at = EXCLUDED.program_poll_at`
+)
+
 // saysNoMemory is the memory_mib of a Mac that did not say it.
 const saysNoMemory = -1
 
 func (p *pgStore) KindsOfBuilds(ctx context.Context, since time.Time) ([]*Workload, error) {
 	rows, err := p.pool.Query(ctx, `
-		SELECT DISTINCT type, COALESCE(ios_build_spec->>'TartImage', android_build_spec->>'Image', ''), COALESCE(labels->>'`+LabelAnyOf+`', '')
-		  FROM workloads WHERE type IN ('ios_build', 'android_build') AND submitted_at >= $1`, since)
+		SELECT DISTINCT type, `+machineImage+`, COALESCE(labels->>'`+LabelAnyOf+`', '')
+		  FROM workloads WHERE type IN `+noPrograms+` AND submitted_at >= $1`, since)
 	if err != nil {
 		return nil, fmt.Errorf("query kinds of builds: %w", err)
 	}
@@ -459,21 +487,33 @@ func (p *pgStore) SaveMac(ctx context.Context, m *Mac) error {
 	if !m.SaysMemory {
 		mib = saysNoMemory
 	}
+	// A new row has nothing of the part that did not ask, and an old one keeps what it has of it.
+	platforms, builds, programs, sets := m.Platforms, &m.LastPollAt, &m.LastPollAt, setBuilds+`, `+setPrograms
+	switch m.Part() {
+	case PartPrograms:
+		platforms, builds, sets = []string{}, nil, setPrograms
+	case PartBuilds:
+		programs, sets = nil, setBuilds
+	case PartAll:
+	}
 	err := p.pool.QueryRow(ctx, `
-		INSERT INTO build_macs (provider_id, protocol, native, max_builds, cannot_build, cannot_fetch, images, cannot_start, last_poll_at, trusted, owner_user_id, platforms, memory_mib, off_done, renews)
-		VALUES ($1, $2, $3, $4, $5, $6, COALESCE($7::text[], '{}'), COALESCE($8::text[], '{}'), $9, $10, $11, COALESCE($12::text[], '{ios}'), $13, $14, $15)
+		INSERT INTO build_macs (provider_id, protocol, native, max_builds, cannot_build, cannot_fetch, images, cannot_start, last_poll_at, trusted, owner_user_id, platforms, memory_mib, off_done, renews,
+		                        processor, program_cpus, program_memory_mib, program_card_memory_mib, program_disk_mib, program_internet, country, address, program_ai, program_poll_at)
+		VALUES ($1, $2, $3, $4, $5, $6, COALESCE($7::text[], '{}'), COALESCE($8::text[], '{}'), $9, $10, $11, COALESCE($12::text[], '{ios}'), $13, $14, $15,
+		        $16, $17, $18, $19, $20, $21, $22, $23, COALESCE($24::text[], '{}'), $25)
 		ON CONFLICT (provider_id) DO UPDATE
-		SET protocol = EXCLUDED.protocol, native = EXCLUDED.native, max_builds = EXCLUDED.max_builds,
-		    cannot_build = EXCLUDED.cannot_build, cannot_fetch = EXCLUDED.cannot_fetch, images = EXCLUDED.images,
-		    cannot_start = EXCLUDED.cannot_start, last_poll_at = EXCLUDED.last_poll_at, trusted = EXCLUDED.trusted, owner_user_id = EXCLUDED.owner_user_id,
-		    platforms = EXCLUDED.platforms, memory_mib = EXCLUDED.memory_mib, off_done = GREATEST(build_macs.off_done, EXCLUDED.off_done), renews = EXCLUDED.renews
+		SET protocol = EXCLUDED.protocol,
+		    trusted = CASE WHEN $26 THEN build_macs.trusted ELSE EXCLUDED.trusted END,
+		    owner_user_id = CASE WHEN $26 THEN build_macs.owner_user_id ELSE EXCLUDED.owner_user_id END, `+sets+`
 		RETURNING macos, off_order, off_platforms, off_done`,
-		m.ProviderID, m.Protocol, m.Native, m.MaxBuilds, m.CannotBuild, m.CannotFetch, m.Images, m.CannotStart, m.LastPollAt,
-		m.Trusted, m.OwnerUserID, m.Platforms, mib, m.OffDone, m.Renews).Scan(&m.MacOS, &m.OffOrder, &m.OffPlatforms, &m.OffDone)
+		m.ProviderID, m.Protocol, m.Native, m.MaxBuilds, m.CannotBuild, m.CannotFetch, m.Images, m.CannotStart, builds,
+		m.Trusted, m.OwnerUserID, platforms, mib, m.OffDone, m.Renews,
+		m.Program.Processor, m.Program.CPUs, m.Program.MemoryMiB, m.Program.CardMemoryMiB, m.Program.DiskMiB, m.Program.Internet,
+		m.Country, m.Address, m.Program.AI, programs, m.TrustUnknown).Scan(&m.MacOS, &m.OffOrder, &m.OffPlatforms, &m.OffDone)
 	if err != nil {
 		return fmt.Errorf("save Mac: %w", err)
 	}
-	return nil
+	return p.saveHour(ctx, m)
 }
 
 func (p *pgStore) SetMacOS(ctx context.Context, providerID string, version uint32) error {
@@ -486,15 +526,19 @@ func (p *pgStore) SetMacOS(ctx context.Context, providerID string, version uint3
 }
 
 func (p *pgStore) Macs(ctx context.Context, since time.Time) ([]Mac, error) {
-	rows, err := p.pool.Query(ctx, selectMacs+` WHERE last_poll_at >= $1`, since)
+	rows, err := p.pool.Query(ctx, selectMacs+` WHERE last_poll_at >= $1 OR program_poll_at >= $1`, since)
 	if err != nil {
 		return nil, fmt.Errorf("query Macs: %w", err)
 	}
-	return pgx.CollectRows(rows, scanMac)
+	macs, err := pgx.CollectRows(rows, scanMac)
+	for i := range macs {
+		macs[i], _ = macs[i].asked(since)
+	}
+	return macs, err
 }
 
 func (p *pgStore) Mac(ctx context.Context, providerID string) (Mac, error) {
-	rows, err := p.pool.Query(ctx, selectMacs+` WHERE provider_id = $1 AND last_poll_at IS NOT NULL`, providerID)
+	rows, err := p.pool.Query(ctx, selectMacs+` WHERE provider_id = $1 AND (last_poll_at IS NOT NULL OR program_poll_at IS NOT NULL)`, providerID)
 	if err != nil {
 		return Mac{}, fmt.Errorf("query a Mac: %w", err)
 	}
@@ -502,26 +546,38 @@ func (p *pgStore) Mac(ctx context.Context, providerID string) (Mac, error) {
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Mac{}, ErrNotFound
 	}
+	m, _ = m.asked(time.Time{})
 	return m, err
 }
 
 const selectMacs = `
 		SELECT provider_id, protocol, native, max_builds, cannot_build, cannot_fetch, images, cannot_start, last_poll_at, trusted, owner_user_id, macos, platforms, memory_mib,
-		       off_order, off_platforms, off_done, renews
+		       off_order, off_platforms, off_done, renews,
+		       processor, program_cpus, program_memory_mib, program_card_memory_mib, program_disk_mib, program_internet, country, address,
+		       program_ai, program_poll_at
 		  FROM build_macs`
 
 func scanMac(row pgx.CollectableRow) (Mac, error) {
 	var m Mac
+	var builds, programs *time.Time
 	err := row.Scan(&m.ProviderID, &m.Protocol, &m.Native, &m.MaxBuilds, &m.CannotBuild, &m.CannotFetch, &m.Images,
-		&m.CannotStart, &m.LastPollAt, &m.Trusted, &m.OwnerUserID, &m.MacOS, &m.Platforms, &m.MemoryMiB,
-		&m.OffOrder, &m.OffPlatforms, &m.OffDone, &m.Renews)
+		&m.CannotStart, &builds, &m.Trusted, &m.OwnerUserID, &m.MacOS, &m.Platforms, &m.MemoryMiB,
+		&m.OffOrder, &m.OffPlatforms, &m.OffDone, &m.Renews,
+		&m.Program.Processor, &m.Program.CPUs, &m.Program.MemoryMiB, &m.Program.CardMemoryMiB, &m.Program.DiskMiB, &m.Program.Internet,
+		&m.Country, &m.Address, &m.Program.AI, &programs)
+	if builds != nil {
+		m.LastPollAt = *builds
+	}
+	if programs != nil {
+		m.ProgramPollAt = *programs
+	}
 	m.SaysMemory, m.MemoryMiB = m.MemoryMiB != saysNoMemory, max(m.MemoryMiB, 0)
 	return m, err
 }
 
 func (p *pgStore) SwitchOff(ctx context.Context, providerID, ownerUserID string, platforms []string) error {
 	return pgx.BeginFunc(ctx, p.pool, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, selectMacs+` WHERE provider_id = $1 AND owner_user_id = $2 AND last_poll_at IS NOT NULL FOR UPDATE`,
+		rows, err := tx.Query(ctx, selectMacs+` WHERE provider_id = $1 AND owner_user_id = $2 AND (last_poll_at IS NOT NULL OR program_poll_at IS NOT NULL) FOR UPDATE`,
 			providerID, ownerUserID)
 		if err != nil {
 			return fmt.Errorf("query a Mac: %w", err)
@@ -601,23 +657,23 @@ func (p *pgStore) UpdateAttempt(ctx context.Context, workloadID, attemptID strin
 func writeAttempt(ctx context.Context, tx pgx.Tx, a *Assignment) error {
 	if _, err := tx.Exec(ctx, `
 		INSERT INTO workload_assignments (`+assignmentCols+`)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
 		ON CONFLICT (id) DO UPDATE
 		SET accepted = EXCLUDED.accepted, latest_status = EXCLUDED.latest_status,
 		    rejection_reason = EXCLUDED.rejection_reason,
-		    delivered_at = EXCLUDED.delivered_at, last_seen_at = EXCLUDED.last_seen_at`,
+		    delivered_at = EXCLUDED.delivered_at, last_seen_at = EXCLUDED.last_seen_at, stage = EXCLUDED.stage`,
 		a.ID, a.WorkloadID, a.ProviderID, a.CreatedAt, nullTime(a.Deadline),
 		a.Accepted, string(a.LatestStatus), a.RejectionReason,
-		nullTime(a.DeliveredAt), nullTime(a.LastSeenAt), a.Image); err != nil {
+		nullTime(a.DeliveredAt), nullTime(a.LastSeenAt), a.Image, a.Stage); err != nil {
 		return fmt.Errorf("write assignment: %w", err)
 	}
 	return nil
 }
 
 func (p *pgStore) ListLiveBuilds(ctx context.Context) ([]*Workload, error) {
-	// The predicate matches the partial index idx_workloads_live_builds.
+	// The predicate matches the partial index idx_workloads_live_orders.
 	rows, err := p.pool.Query(ctx, `SELECT `+workloadCols+` FROM workloads
-		 WHERE type IN ('ios_build', 'android_build') AND status IN ('queued', 'dispatched', 'running')
+		 WHERE type IN `+builds+` AND status IN ('queued', 'dispatched', 'running')
 		 ORDER BY submitted_at, id`)
 	if err != nil {
 		return nil, fmt.Errorf("query live builds: %w", err)
@@ -690,14 +746,14 @@ func scanWorkload(row scannable) (*Workload, error) {
 		startedAt, finishedAt, back *time.Time
 		labels                      []byte
 		bwBlob, dkBlob, gpBlob      []byte
-		iosBlob, androidBlob        []byte
+		iosBlob, androidBlob, prog  []byte
 		resBlob                     []byte
 		statusStr                   string
 	)
 	err := row.Scan(
 		&w.ID, &w.WorkspaceID, &w.SubmittedByUserID, &w.Type, &w.Priority, &statusStr,
 		&w.SubmittedAt, &startedAt, &finishedAt, &labels,
-		&bwBlob, &dkBlob, &gpBlob, &iosBlob, &androidBlob, &resBlob, &w.GivenBack, &w.NotBegun, &back,
+		&bwBlob, &dkBlob, &gpBlob, &iosBlob, &androidBlob, &prog, &resBlob, &w.GivenBack, &w.NotBegun, &back,
 	)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -733,6 +789,9 @@ func scanWorkload(row scannable) (*Workload, error) {
 	if err := unmarshalInto(androidBlob, &w.AndroidBuild); err != nil {
 		return nil, fmt.Errorf("unmarshal android_build spec: %w", err)
 	}
+	if err := unmarshalInto(prog, &w.Program); err != nil {
+		return nil, fmt.Errorf("unmarshal program spec: %w", err)
+	}
 	if err := unmarshalInto(resBlob, &w.Result); err != nil {
 		return nil, fmt.Errorf("unmarshal result: %w", err)
 	}
@@ -747,7 +806,7 @@ func scanAssignment(row scannable) (*Assignment, error) {
 	)
 	err := row.Scan(
 		&a.ID, &a.WorkloadID, &a.ProviderID, &a.CreatedAt, &deadline,
-		&a.Accepted, &statusStr, &a.RejectionReason, &delivered, &lastSeen, &a.Image,
+		&a.Accepted, &statusStr, &a.RejectionReason, &delivered, &lastSeen, &a.Image, &a.Stage,
 	)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -849,6 +908,8 @@ func isNilPtr(v any) bool {
 	case *IOSBuildSpec:
 		return p == nil
 	case *AndroidBuildSpec:
+		return p == nil
+	case *ProgramSpec:
 		return p == nil
 	case *Result:
 		return p == nil

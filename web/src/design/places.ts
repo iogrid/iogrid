@@ -3,6 +3,7 @@ export const PLACES = {
   home: "/home",
   macs: "/macs",
   phones: "/phones",
+  programs: "/programs",
   balance: "/balance",
   you: "/you",
   help: "/help",

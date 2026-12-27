@@ -1,0 +1,45 @@
+[package]
+name = "iogrid-workload-program"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+description = "A customer's own program on this computer: the order, and the place in which it is locked."
+
+[lib]
+name = "iogrid_workload_program"
+path = "src/lib.rs"
+
+[features]
+# A place that is made up, for the tests of other crates.
+made-up = []
+
+[dependencies]
+async-trait = { workspace = true }
+bytes = { workspace = true }
+http-body-util = "0.1"
+hyper = { workspace = true, features = ["client", "http1", "server"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+parking_lot = { workspace = true }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+iogrid-routing = { workspace = true }
+rustix = { version = "1", features = ["fs", "process"] }
+sha2 = "0.10"
+url = { workspace = true }
+
+[dev-dependencies]
+axum = { workspace = true }
+rcgen = { version = "0.13", default-features = false, features = ["pem", "ring"] }
+rustls = { workspace = true }
+tempfile = "3"
+tokio = { workspace = true, features = ["test-util"] }
+tokio-rustls = { workspace = true }

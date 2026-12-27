@@ -59,6 +59,15 @@ export enum WorkloadType {
    * @generated from enum value: WORKLOAD_TYPE_ANDROID_BUILD = 5;
    */
   ANDROID_BUILD = 5,
+
+  /**
+   * A customer's own program, packed as a container image, in a place of its own on somebody's
+   * computer: Linux, Windows or a Mac (docs/adr/0014). Not WORKLOAD_TYPE_DOCKER: that one meant
+   * the Docker of the computer's owner, where no stranger's program may ever run.
+   *
+   * @generated from enum value: WORKLOAD_TYPE_PROGRAM = 6;
+   */
+  PROGRAM = 6,
 }
 // Retrieve enum metadata with: proto3.getEnumType(WorkloadType)
 proto3.util.setEnumType(WorkloadType, "iogrid.common.v1.WorkloadType", [
@@ -68,6 +77,7 @@ proto3.util.setEnumType(WorkloadType, "iogrid.common.v1.WorkloadType", [
   { no: 3, name: "WORKLOAD_TYPE_GPU" },
   { no: 4, name: "WORKLOAD_TYPE_IOS_BUILD" },
   { no: 5, name: "WORKLOAD_TYPE_ANDROID_BUILD" },
+  { no: 6, name: "WORKLOAD_TYPE_PROGRAM" },
 ]);
 
 /**

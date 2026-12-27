@@ -160,7 +160,8 @@ func insertProvider(ctx context.Context, tx pgx.Tx, pr *Provider) error {
 			region_slug, region_name, country_code,
 			supported_types, gpu_enabled, ios_build_enabled,
 			public_key, registered_at, last_seen_at,
-			is_primary, host_macos_version, android_build_enabled
+			is_primary, host_macos_version, android_build_enabled,
+			program_enabled, internet_enabled, cards
 		) VALUES (
 			$1, $2, $3, $4,
 			$5, $6, $7, $8,
@@ -170,7 +171,8 @@ func insertProvider(ctx context.Context, tx pgx.Tx, pr *Provider) error {
 			$20, $21, $22,
 			$23, $24, $25,
 			$26, $27, $28,
-			$29, $30, $31
+			$29, $30, $31,
+			$32, $33, $34
 		)`,
 		id, owner, pr.DisplayName, string(pr.Status),
 		nullString(string(pr.HostInfo.Platform)), nullString(pr.HostInfo.Architecture), nullString(pr.HostInfo.OSVersion), nullString(pr.HostInfo.DaemonVersion),
@@ -181,6 +183,7 @@ func insertProvider(ctx context.Context, tx pgx.Tx, pr *Provider) error {
 		emptyStrings(pr.Capabilities.SupportedTypes), pr.Capabilities.GPUEnabled, pr.Capabilities.IOSBuildEnabled,
 		pr.PublicKey, pr.RegisteredAt, pr.LastSeenAt,
 		pr.IsPrimary, int32(pr.Capabilities.HostMacosVersion), pr.Capabilities.AndroidBuildEnabled,
+		pr.Capabilities.ProgramEnabled, pr.Capabilities.InternetEnabled, cardsColumn(pr.HostInfo.Cards),
 	)
 	if err != nil {
 		if isUniqueViolation(err) {
@@ -248,7 +251,8 @@ func updateProvider(ctx context.Context, db execer, pr *Provider, seenAt time.Ti
 			region_slug = $19, region_name = $20, country_code = $21,
 			supported_types = $22, gpu_enabled = $23, ios_build_enabled = $24,
 			public_key = $25, last_seen_at = $26,
-			host_macos_version = $27, android_build_enabled = $28
+			host_macos_version = $27, android_build_enabled = $28,
+			program_enabled = $29, internet_enabled = $30, cards = $31
 		WHERE id = $1`,
 		id, pr.DisplayName, string(pr.Status),
 		nullString(string(pr.HostInfo.Platform)), nullString(pr.HostInfo.Architecture), nullString(pr.HostInfo.OSVersion), nullString(pr.HostInfo.DaemonVersion),
@@ -258,6 +262,7 @@ func updateProvider(ctx context.Context, db execer, pr *Provider, seenAt time.Ti
 		nullString(pr.NetworkInfo.RegionSlug), nullString(pr.NetworkInfo.RegionName), nullString(pr.NetworkInfo.CountryCode),
 		emptyStrings(pr.Capabilities.SupportedTypes), pr.Capabilities.GPUEnabled, pr.Capabilities.IOSBuildEnabled,
 		pr.PublicKey, seenAt, int32(pr.Capabilities.HostMacosVersion), pr.Capabilities.AndroidBuildEnabled,
+		pr.Capabilities.ProgramEnabled, pr.Capabilities.InternetEnabled, cardsColumn(pr.HostInfo.Cards),
 	)
 	if err != nil {
 		return fmt.Errorf("update provider: %w", err)
@@ -266,6 +271,14 @@ func updateProvider(ctx context.Context, db execer, pr *Provider, seenAt time.Ti
 		return ErrNotFound
 	}
 	return nil
+}
+
+// cardsColumn is never NULL: the column takes none.
+func cardsColumn(cards []Card) []Card {
+	if cards == nil {
+		return []Card{}
+	}
+	return cards
 }
 
 // scanProvider reads a single row in the canonical SELECT order used by
@@ -297,6 +310,8 @@ func scanProvider(row pgx.Row) (*Provider, error) {
 		isPrimary            bool
 		hostMacosVersion     int32
 		androidBuild         bool
+		program, internet    bool
+		cards                []Card
 		trustedAt            *time.Time
 		trustedBy            *uuid.UUID
 		trust                BuildTrust
@@ -314,9 +329,13 @@ func scanProvider(row pgx.Row) (*Provider, error) {
 		&supportedTypes, &gpuEnabled, &iosBuild,
 		&publicKey, &registeredAt, &lastSeenAt,
 		&isPrimary, &hostMacosVersion, &androidBuild,
+		&program, &internet, &cards,
 		&trustedAt, &trustedBy, &trust.Key, &removedAt, &pausedAt, &check,
 	); err != nil {
 		return nil, err
+	}
+	if len(cards) == 0 {
+		cards = nil // as everywhere else
 	}
 	asked, err := scanCheck(check)
 	if err != nil {
@@ -347,6 +366,7 @@ func scanProvider(row pgx.Row) (*Provider, error) {
 			GPUModels:       gpuModels,
 			DockerAvailable: dockerAvail,
 			TartAvailable:   tartAv,
+			Cards:           cards,
 		},
 		NetworkInfo: NetworkInfo{
 			PublicIP:       strPtr(publicIP),
@@ -365,6 +385,8 @@ func scanProvider(row pgx.Row) (*Provider, error) {
 			HostMacosVersion: uint32(hostMacosVersion),
 
 			AndroidBuildEnabled: androidBuild,
+			ProgramEnabled:      program,
+			InternetEnabled:     internet,
 		},
 	}
 	if removedAt != nil {
@@ -386,6 +408,7 @@ const selectProviderCols = `
 	supported_types, gpu_enabled, ios_build_enabled,
 	public_key, registered_at, last_seen_at,
 	is_primary, host_macos_version, android_build_enabled,
+	program_enabled, internet_enabled, cards,
 	build_trusted_at, build_trusted_by, build_trusted_key, removed_at, paused_at, ` + selectCheck
 
 func (p *pgStore) GetProvider(ctx context.Context, idStr string) (*Provider, error) {

@@ -207,6 +207,13 @@ func table(t *testing.T) []service {
 			},
 		},
 		{
+			// The second program in the image of build-gateway. All of it is off.
+			name: "program-gateway", database: true, table: "program_runs", secrets: []string{token},
+			env: map[string]string{"PROVIDERS_SVC_URL": "http://127.0.0.1:1"},
+			larger: []string{"POST /v1/ai/chat/completions", "POST /v1/ai/audio/transcriptions", "POST /v1/programs/p/http",
+				"PUT /v1/programs/p/http/a"},
+		},
+		{
 			name: "gateway-bff", secrets: []string{token, "TRANSPARENCY_PUBLISH_TOKEN"},
 			larger: []string{"POST /api/v1/webhooks/offramp/moonpay", "POST /api/v1/webhooks/ping", "POST /api/v1/provide/schedule"},
 			check: func(t *testing.T, r *run) {

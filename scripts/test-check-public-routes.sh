@@ -44,18 +44,18 @@ expect() { # <pass|fail> <name> <text the output must contain> <manifest>...
   fi
 }
 
-its_callers="$(for s in gateway-bff build-gateway proxy-gateway vpn-svc; do deployment "$s" "$s"; done)"
+its_callers="$(for s in gateway-bff build-gateway program-gateway proxy-gateway vpn-svc; do deployment "$s" "$s"; done)"
 billing="$(deployment billing-svc billing-svc)"$'\n'"$its_callers"
 pods='{matchLabels: {app.kubernetes.io/name: billing-svc}}'
-four="$(peers gateway-bff build-gateway proxy-gateway vpn-svc)"
+callers="$(peers gateway-bff build-gateway program-gateway proxy-gateway vpn-svc)"
 api='ports: [{protocol: TCP, port: 8080}]'
 metrics='{from: [{namespaceSelector: {}}], ports: [{port: 9090}]}'
-good="$(policy "$pods" "{from: [$four], $api}, $metrics")"
-must='must let in build-gateway, gateway-bff, proxy-gateway, vpn-svc'
+good="$(policy "$pods" "{from: [$callers], $api}, $metrics")"
+must='must let in build-gateway, gateway-bff, program-gateway, proxy-gateway, vpn-svc'
 
-expect pass "the four callers, metrics open" ", 0 wrong" "$billing"$'\n'"$good"
+expect pass "the five callers, metrics open" ", 0 wrong" "$billing"$'\n'"$good"
 expect pass "the same in the chart, for all ports" ", 0 wrong" \
-  "$(deployment iogrid-billing-svc billing-svc)"$'\n'"$(policy "$pods" "{from: [$four]}")"
+  "$(deployment iogrid-billing-svc billing-svc)"$'\n'"$(policy "$pods" "{from: [$callers]}")"
 expect pass "a policy that says nothing about who comes in" ", 0 wrong" \
   "$billing"$'\n'"$good"$'\n'"$(policy '{}' '' Egress)"
 expect pass "a policy for other pods" ", 0 wrong" "$billing"$'\n'"$good"$'\n'"$(policy \
@@ -74,13 +74,13 @@ expect fail "no policy in the chart" "iogrid-billing-svc lets in everybody" \
   "$(deployment iogrid-billing-svc billing-svc)"
 expect fail "a policy in another file" "lets in everybody" "$billing" "$good"
 expect fail "a policy in another namespace" "lets in everybody" \
-  "$billing"$'\n'"$(policy "$pods" "{from: [$four]}" Ingress other)"
+  "$billing"$'\n'"$(policy "$pods" "{from: [$callers]}" Ingress other)"
 expect fail "a policy for what goes out only" "lets in everybody" \
-  "$billing"$'\n'"$(policy "$pods" "{from: [$four]}" Egress)"
-expect fail "a caller too few" "lets in build-gateway, gateway-bff, proxy-gateway, $must" \
-  "$billing"$'\n'"$(policy "$pods" "{from: [$(peers gateway-bff build-gateway proxy-gateway)], $api}")"
-expect fail "web in place of vpn-svc" "lets in build-gateway, gateway-bff, proxy-gateway, web, $must" \
-  "$billing"$'\n'"$(deployment web web)"$'\n'"$(policy "$pods" "{from: [$(peers gateway-bff build-gateway proxy-gateway web)], $api}")"
+  "$billing"$'\n'"$(policy "$pods" "{from: [$callers]}" Egress)"
+expect fail "a caller too few" "lets in build-gateway, gateway-bff, program-gateway, proxy-gateway, $must" \
+  "$billing"$'\n'"$(policy "$pods" "{from: [$(peers gateway-bff build-gateway program-gateway proxy-gateway)], $api}")"
+expect fail "web in place of vpn-svc" "lets in build-gateway, gateway-bff, program-gateway, proxy-gateway, web, $must" \
+  "$billing"$'\n'"$(deployment web web)"$'\n'"$(policy "$pods" "{from: [$(peers gateway-bff build-gateway program-gateway proxy-gateway web)], $api}")"
 expect fail "nobody" "lets in nobody" "$billing"$'\n'"$(policy "$pods" "$metrics")"
 expect fail "every pod of the namespace" "lets in {'podSelector': {}}" \
   "$billing"$'\n'"$(policy "$pods" '{from: [{podSelector: {}}]}')"
@@ -144,7 +144,7 @@ http_route() { # <filters of the rule> [<filters of the backend>]
 }
 
 build_route() { # <what may stand behind the id> <filters of the rule> [<the last call of an iPhone>] [<one more match>]
-  printf -- '---\nkind: HTTPRoute\nmetadata: {name: extra, namespace: iogrid}\nspec: {hostnames: [build.iogrid.org], rules: [{matches: [{path: {type: RegularExpression, value: "^/v1/builds(/[^/]+(%s)?)?$"}}, {path: {type: Exact, value: /v1/xcode-versions}}, {path: {type: RegularExpression, value: "^/v1/demos(/[^/]+(/state)?)?$"}}, {path: {type: RegularExpression, value: "^/v1/phones(/apps(/[0-9a-f]{32})?|/[0-9a-f]{32}(/(apps|open|pause)|/openings/[0-9]{1,18}/(begin|data|apps|done))?)?$"}}, {path: {type: RegularExpression, value: "^/v1/install-links/(lookup|download)$"}}, {path: {type: RegularExpression, value: "^/v1/install-files/[^/]+/[^/]+$"}}, {path: {type: Exact, value: /v1/installs}}, {path: {type: Exact, value: /v1/installs/events}}, {path: {type: Exact, value: /v1/installs/current}}, {path: {type: Exact, value: /v1/installs/current/app}}, {path: {type: Exact, value: %s}}%s], filters: [%s], backendRefs: [{name: build-gateway}]}]}\n' \
+  printf -- '---\nkind: HTTPRoute\nmetadata: {name: extra, namespace: iogrid}\nspec: {hostnames: [build.iogrid.org], rules: [{matches: [{path: {type: RegularExpression, value: "^/v1/builds(/[^/]+(%s)?)?$"}}, {path: {type: Exact, value: /v1/xcode-versions}}, {path: {type: RegularExpression, value: "^/v1/demos(/[^/]+(/state)?)?$"}}, {path: {type: RegularExpression, value: "^/v1/programs(/[^/]+(/logs)?)?$"}}, {path: {type: RegularExpression, value: "^/v1/phones(/apps(/[0-9a-f]{32})?|/[0-9a-f]{32}(/(apps|open|pause)|/openings/[0-9]{1,18}/(begin|data|apps|done))?)?$"}}, {path: {type: RegularExpression, value: "^/v1/install-links/(lookup|download)$"}}, {path: {type: RegularExpression, value: "^/v1/install-files/[^/]+/[^/]+$"}}, {path: {type: Exact, value: /v1/installs}}, {path: {type: Exact, value: /v1/installs/events}}, {path: {type: Exact, value: /v1/installs/current}}, {path: {type: Exact, value: /v1/installs/current/app}}, {path: {type: Exact, value: %s}}%s], filters: [%s], backendRefs: [{name: build-gateway}]}]}\n' \
     "$1" "${3:-/v1/installs/current/rights}" "${4:+, {path: $4\}}" "$2"
 }
 
@@ -382,7 +382,9 @@ for line in (scripts.parent / "coordinator/tests/startup/testdata/published.txt"
     if line and not line.startswith("#"):
         service, _, path = line.split(" ")[:3]
         listed.setdefault(service, set()).add(path.split("?")[0])
-published = {service: set(paths) for (_, service), paths in check.PUBLISHED.items()}
+published = {}  # a service may be on two hosts
+for (_, service), paths in check.PUBLISHED.items():
+    published.setdefault(service, set()).update(paths)
 wrong = [f"{service}: {path} is published and not in published.txt, or the other way round"
          for service in sorted((published.keys() | listed.keys()) - {"gateway-bff"})
          for path in sorted(published.get(service, set()) ^ listed.get(service, set()))]

@@ -39,7 +39,7 @@ func (d *D) Ask(ctx, until context.Context, m store.Mac) (active []string, hando
 		its := m
 		its.Renews = m.Renews || off.Order > 0
 		active, handovers, err = d.Poll(ctx, its)
-		if err != nil || off.Order > 0 || m.Protocol < minProtocol || d.isNew(m.ProviderID, active, handovers) {
+		if err != nil || off.Order > 0 || m.Protocol < minProtocol || d.isNew(who(m), active, handovers) {
 			break
 		}
 		select {
@@ -50,11 +50,18 @@ func (d *D) Ask(ctx, until context.Context, m store.Mac) (active []string, hando
 		break
 	}
 	// Whoever has gone has not heard it, and the next question has to be answered at once.
-	d.tell(m.ProviderID, active, handovers, err == nil && ctx.Err() == nil)
+	d.tell(who(m), active, handovers, err == nil && ctx.Err() == nil)
 	return active, handovers, off, err
 }
 
+// who has asked: a computer may have one that asks for builds and phones, and one that asks for programs.
+func who(m store.Mac) string { return m.ProviderID + " " + string(m.Part()) }
+
+// switchedOff is for the one that asks for builds and phones: only that one can do it.
 func (d *D) switchedOff(ctx context.Context, m store.Mac) (off Off, err error) {
+	if m.Part() == store.PartPrograms {
+		return off, nil
+	}
 	known, err := d.Store.Mac(ctx, m.ProviderID)
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
 		return off, fmt.Errorf("what is switched off: %w", err)
@@ -65,24 +72,24 @@ func (d *D) switchedOff(ctx context.Context, m store.Mac) (off Off, err error) {
 }
 
 // isNew reports whether the Mac does not know this answer yet. What another pod has told it counts as not known.
-func (d *D) isNew(mac string, active []string, handovers []Handover) bool {
+func (d *D) isNew(who string, active []string, handovers []Handover) bool {
 	d.toldMu.Lock()
 	defer d.toldMu.Unlock()
-	last, ok := d.told[mac]
+	last, ok := d.told[who]
 	return !ok || !slices.Equal(slices.Sorted(slices.Values(active)), last.active) ||
 		slices.ContainsFunc(handovers, func(h Handover) bool { return !slices.Contains(last.handed, h.Attempt.ID) })
 }
 
-func (d *D) tell(mac string, active []string, handovers []Handover, heard bool) {
+func (d *D) tell(who string, active []string, handovers []Handover, heard bool) {
 	d.toldMu.Lock()
 	defer d.toldMu.Unlock()
 	if !heard {
-		delete(d.told, mac)
+		delete(d.told, who)
 		return
 	}
 	t := told{active: slices.Sorted(slices.Values(active))}
 	for _, h := range handovers {
 		t.handed = append(t.handed, h.Attempt.ID)
 	}
-	d.told[mac] = t
+	d.told[who] = t
 }

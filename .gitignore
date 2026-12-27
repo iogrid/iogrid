@@ -68,6 +68,7 @@ tart-images/
 # Logs
 *.log
 logs/
+!/web/src/app/**/logs/
 
 # Coverage
 coverage.txt

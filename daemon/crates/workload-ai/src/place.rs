@@ -1,0 +1,494 @@
+//! The place "native": our own programs for AI on a Mac, as one more [`Place`] beside the virtual machines.
+//!
+//! It takes an order only when its image is the name of a model of the list ([`crate::list::of_image`]) and
+//! everything else in it is as it has to be: no arguments, no settings, no internet. Several models may stay in
+//! memory, as many as fit; the calls to them go one after the other over the whole Mac. While a build, a phone
+//! or a customer's own program has the Mac nothing begins here, and when one comes the call that is worked on
+//! gets its end, then all of this leaves, and the copies go on elsewhere or wait in the queue of the service.
+
+use std::collections::{BTreeMap, HashMap};
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+use std::sync::{Arc, Weak};
+use std::time::Duration;
+
+use async_trait::async_trait;
+use iogrid_workload_program::{Exit, Log, Offer, Order, Place, Processor, RunId, Stream, Trouble};
+use parking_lot::Mutex;
+use tokio::sync::{watch, Semaphore};
+
+use crate::files::{remove, Files};
+use crate::front::{Front, Turn};
+use crate::keeper::Kept;
+use crate::list::{self, Model, MODELS, PORT, READY, SOCKET};
+use crate::marks::{Mark, Marks};
+
+/// Whatever else may have this Mac, and comes first: builds, phones and customers' own programs.
+pub trait Mac: Send + Sync + 'static {
+    /// Takes the whole Mac, or `None` while something else has it.
+    fn enter(&self) -> Option<Arc<dyn Stay>>;
+    /// Whether [`Mac::enter`] would give it now.
+    fn is_free(&self) -> bool;
+}
+
+/// This Mac is ours as long as this value is there.
+#[async_trait]
+pub trait Stay: Send + Sync + 'static {
+    /// Returns when something that comes first waits for it.
+    async fn leaves(&self);
+}
+
+/// A Mac that nothing else uses.
+#[derive(Debug, Clone, Copy)]
+pub struct Alone;
+
+#[async_trait]
+impl Stay for Alone {
+    async fn leaves(&self) {
+        std::future::pending().await
+    }
+}
+
+impl Mac for Alone {
+    fn enter(&self) -> Option<Arc<dyn Stay>> {
+        Some(Arc::new(Self))
+    }
+    fn is_free(&self) -> bool {
+        true
+    }
+}
+
+/// Starts the programs.
+pub trait Host: Send + Sync + 'static {
+    /// Whether the programs and all files of the model are on this Mac, and it has shown that they work.
+    fn has(&self, model: &Model) -> bool;
+    /// Whether it starts with its half for the Neural Engine.
+    fn neural(&self, model: &Model) -> bool;
+    /// Starts the program of a model in a new folder `scratch`, where its socket will be. `words` gets what it
+    /// says.
+    fn begin(
+        &self,
+        model: &'static Model,
+        neural: Option<bool>,
+        run: &str,
+        words: Words,
+    ) -> Result<Box<dyn Program>, String>;
+    /// The folder of a run.
+    fn scratch(&self, run: &str) -> PathBuf;
+}
+
+/// Takes what a program says, line by line.
+pub type Words = Box<dyn Fn(&str) + Send + Sync>;
+
+/// One that runs. It ends when this is dropped.
+#[async_trait]
+pub trait Program: Send + 'static {
+    /// Asks it to end.
+    fn end(&mut self);
+    /// Returns when it is over.
+    async fn ended(&mut self) -> Exit;
+}
+
+/// The real one: each program in the sandbox, with a keeper of its own.
+#[derive(Debug)]
+pub struct Keepers {
+    /// This program, which is started again as `ai-host`.
+    pub iogridd: PathBuf,
+    /// The files on this Mac.
+    pub files: Files,
+    /// The models that this Mac has measured: only they are offered. `true`: it is faster with its half for the
+    /// Neural Engine.
+    pub measured: Mutex<BTreeMap<&'static str, bool>>,
+    /// Which of them this Mac went down with.
+    pub marks: Marks,
+}
+
+/// A program with its mark, from before it begins until it is over.
+struct Marked {
+    kept: Kept,
+    mark: Option<Mark>,
+}
+
+impl Host for Keepers {
+    fn has(&self, model: &Model) -> bool {
+        self.measured.lock().contains_key(model.name)
+            && !self.marks.went_down(model.name)
+            && self.files.has_pack()
+            && (model.files.is_empty() || self.files.has(model, false))
+    }
+
+    fn neural(&self, model: &Model) -> bool {
+        self.measured.lock().get(model.name) == Some(&true) && self.files.has(model, true)
+    }
+
+    fn begin(
+        &self,
+        model: &'static Model,
+        neural: Option<bool>,
+        run: &str,
+        words: Words,
+    ) -> Result<Box<dyn Program>, String> {
+        let neural = neural.unwrap_or_else(|| self.neural(model));
+        let mark = Some(self.marks.begin(model.name, run)?);
+        let kept = Kept::start(&self.iogridd, &self.files, model, neural, run, words)?;
+        Ok(Box::new(Marked { kept, mark }))
+    }
+
+    fn scratch(&self, run: &str) -> PathBuf {
+        self.files.scratch(run)
+    }
+}
+
+#[async_trait]
+impl Program for Marked {
+    fn end(&mut self) {
+        self.kept.end();
+    }
+    async fn ended(&mut self) -> Exit {
+        let exit = self.kept.ended().await;
+        self.mark = None;
+        exit
+    }
+}
+
+/// What the call that is worked on has for its end when a build waits. Most take some seconds.
+const GRACE: Duration = Duration::from_secs(60);
+/// So much of what a program says is kept.
+const LOG: usize = 64 << 10;
+
+const TAKEN: &str = "a build, a phone or a customer's program has this Mac";
+const GIVES_WAY: &str = "a build or a phone needs this Mac";
+
+/// The place.
+pub struct AiPlace {
+    pub(crate) host: Arc<dyn Host>,
+    mac: Arc<dyn Mac>,
+    /// Memory for models, in MiB.
+    room_mib: AtomicU32,
+    pub(crate) turn: Turn,
+    runs: Mutex<HashMap<RunId, Arc<Run>>>,
+    stay: Shared,
+}
+
+/// The stay of everything that runs here. `None` once it leaves: then nothing new joins it.
+type Shared = Arc<Mutex<Option<Weak<dyn Stay>>>>;
+
+struct Run {
+    model: &'static Model,
+    front: Arc<Front>,
+    /// From [`Place::prepare`] to [`Place::start`]; then [`attend`] has it.
+    stay: Mutex<Option<Arc<dyn Stay>>>,
+    begun: watch::Sender<bool>,
+    /// It has to end, and has so long for the call that is worked on.
+    stop: watch::Sender<Option<Duration>>,
+    log: Arc<Mutex<Tail>>,
+    /// `Some` when it is over. An error says what was wrong here.
+    over: watch::Sender<Option<Result<Exit, String>>>,
+}
+
+impl AiPlace {
+    /// `room_mib` is the memory that models may take here, see [`room_mib`].
+    pub fn new(host: Arc<dyn Host>, mac: Arc<dyn Mac>, room_mib: u32) -> Self {
+        Self {
+            host,
+            mac,
+            room_mib: room_mib.into(),
+            turn: Arc::new(Semaphore::new(1)),
+            runs: Mutex::default(),
+            stay: Arc::default(),
+        }
+    }
+
+    /// So much memory may models take from now on. What runs stays.
+    pub fn set_room(&self, room_mib: u32) {
+        self.room_mib.store(room_mib, Relaxed);
+    }
+
+    /// Whether nothing else works on this Mac: no build, no phone, no making of an image.
+    pub fn is_quiet(&self) -> bool {
+        self.mac.is_free() || self.shared().is_some()
+    }
+
+    /// The models that it could begin with now. A poll names them, and gets no other.
+    pub fn could_take(&self) -> Vec<&'static str> {
+        if !self.is_quiet() {
+            return Vec::new();
+        }
+        let runs = self.runs.lock();
+        let here = |m: &&Model| self.why_not(m, &runs).is_none();
+        MODELS.iter().filter(here).map(|m| m.name).collect()
+    }
+
+    fn why_not(&self, model: &Model, runs: &HashMap<RunId, Arc<Run>>) -> Option<String> {
+        if runs.values().any(|r| r.model.name == model.name) {
+            return Some(format!("{} runs here already", model.name));
+        }
+        let taken: u32 = runs.values().map(|r| r.model.memory_mib).sum();
+        if taken + model.memory_mib > self.room_mib.load(Relaxed) {
+            return Some(format!("there is no memory left for {}", model.name));
+        }
+        (!self.host.has(model)).then(|| format!("the files of {} are not here yet", model.name))
+    }
+
+    /// The stay of what runs here already.
+    fn shared(&self) -> Option<Arc<dyn Stay>> {
+        self.stay.lock().as_ref()?.upgrade()
+    }
+
+    /// This Mac for one more.
+    pub(crate) fn enter(&self) -> Option<Arc<dyn Stay>> {
+        if let Some(stay) = self.shared() {
+            return Some(stay);
+        }
+        let stay = self.mac.enter()?;
+        *self.stay.lock() = Some(Arc::downgrade(&stay));
+        Some(stay)
+    }
+
+    fn run(&self, run: &RunId) -> Result<Arc<Run>, Trouble> {
+        self.runs.lock().get(run).cloned().ok_or(Trouble::Gone)
+    }
+}
+
+/// Memory for models on a Mac: what its graphics chip may use, and never so much that less than 4 GB stay for
+/// its owner. 0 `graphics_mib` is "not known".
+pub fn room_mib(memory_mib: u64, graphics_mib: u64) -> u32 {
+    let graphics = if graphics_mib == 0 {
+        memory_mib / 2
+    } else {
+        graphics_mib
+    };
+    let room = memory_mib.saturating_sub(4096).min(graphics);
+    u32::try_from(room).unwrap_or(u32::MAX)
+}
+
+/// The model of an order. An order for a model can say nothing but its name.
+fn checked(order: &Order) -> Result<&'static Model, String> {
+    let model = list::of_image(&order.image)
+        .ok_or("this Mac starts no program natively but those of ioGrid's own list")?;
+    for (wrong, why) in [
+        (order.processor != Processor::Arm64, "it is for arm64"),
+        (!order.arguments.0.is_empty(), "it takes no arguments"),
+        (!order.settings.0.is_empty(), "it takes no settings"),
+        (order.internet, "it gets no internet"),
+        (order.port != PORT, "its port is 8080"),
+        (order.ready != READY, "its path for ready is /health"),
+    ] {
+        if wrong {
+            return Err(format!("{} is ioGrid's own program: {why}", model.name));
+        }
+    }
+    Ok(model)
+}
+
+#[async_trait]
+impl Place for AiPlace {
+    fn name(&self) -> &'static str {
+        "native"
+    }
+
+    /// Nothing for customers' own programs.
+    async fn offer(&self) -> Result<Offer, String> {
+        let ai: Vec<String> = self.could_take().iter().map(|m| (*m).into()).collect();
+        if ai.is_empty() {
+            return Err(TAKEN.into());
+        }
+        Ok(Offer {
+            processor: Processor::Arm64,
+            cpus: 0,
+            memory_mib: 0,
+            card_memory_mib: 0,
+            disk_mib: 0,
+            internet: false,
+            ai,
+        })
+    }
+
+    async fn prepare(&self, order: &Order) -> Result<(), Trouble> {
+        let model = checked(order).map_err(Trouble::Start)?;
+        let id = &order.run_id;
+        let stay = self.enter().ok_or_else(|| Trouble::Here(TAKEN.into()))?;
+        let mut runs = self.runs.lock();
+        if let Some(why) = self.why_not(model, &runs) {
+            return Err(Trouble::Here(why));
+        }
+        let scratch = self.host.scratch(id.as_str());
+        new_folder(&scratch)
+            .map_err(|e| Trouble::Here(format!("the folder of a program cannot be made: {e}")))?;
+        let on = model.works_on(self.host.neural(model));
+        let front = Front::new(scratch.join(SOCKET), model.kind, on, Arc::clone(&self.turn));
+        let run = Run {
+            model,
+            front: Arc::new(front),
+            stay: Mutex::new(Some(stay)),
+            begun: watch::Sender::new(false),
+            stop: watch::Sender::new(None),
+            log: Arc::default(),
+            over: watch::Sender::new(None),
+        };
+        runs.insert(id.clone(), Arc::new(run));
+        Ok(())
+    }
+
+    async fn start(&self, order: &Order) -> Result<(), Trouble> {
+        let run = self.run(&order.run_id)?;
+        let log = Arc::clone(&run.log);
+        let words = Box::new(move |line: &str| log.lock().push(line));
+        let program = self
+            .host
+            .begin(run.model, None, order.run_id.as_str(), words);
+        let program = program.map_err(Trouble::Here)?;
+        run.begun.send_replace(true);
+        tokio::spawn(attend(run, program, Arc::clone(&self.stay)));
+        Ok(())
+    }
+
+    async fn connect(&self, run: &RunId, port: u16) -> Result<Box<dyn Stream>, Trouble> {
+        let run = self.run(run)?;
+        if port != PORT || !*run.begun.borrow() || run.over.borrow().is_some() {
+            return Err(Trouble::Gone);
+        }
+        Ok(Box::new(run.front.open()))
+    }
+
+    async fn ended(&self, run: &RunId) -> Result<Exit, Trouble> {
+        ended(&*self.run(run)?).await
+    }
+
+    async fn log(&self, run: &RunId, from: u64) -> Result<Log, Trouble> {
+        let run = self.run(run)?;
+        let log = run.log.lock().from(from);
+        Ok(log)
+    }
+
+    async fn stop(&self, run: &RunId, grace: Duration) -> Result<(), Trouble> {
+        let Ok(run) = self.run(run) else {
+            return Ok(());
+        };
+        run.stop.send_modify(|s| {
+            s.get_or_insert(grace);
+        });
+        if *run.begun.borrow() {
+            let _ = ended(&run).await;
+        }
+        Ok(())
+    }
+
+    async fn clean(&self, id: &RunId) -> Result<(), Trouble> {
+        if let Ok(run) = self.run(id) {
+            run.stop.send_replace(Some(Duration::ZERO));
+            if *run.begun.borrow() {
+                let _ = ended(&run).await;
+            }
+            self.runs.lock().remove(id);
+        }
+        remove(&self.host.scratch(id.as_str()))
+            .map_err(|e| Trouble::Here(format!("the folder of a program stays: {e}")))
+    }
+
+    /// The folders of an earlier start are deleted by [`Files::tidy`], and its programs have ended with it.
+    async fn leftovers(&self) -> Result<Vec<RunId>, Trouble> {
+        Ok(self.runs.lock().keys().cloned().collect())
+    }
+}
+
+async fn ended(run: &Run) -> Result<Exit, Trouble> {
+    let mut over = run.over.subscribe();
+    let over = over.wait_for(Option::is_some).await;
+    let over = over.ok().and_then(|o| o.clone());
+    over.ok_or(Trouble::Gone)?.map_err(Trouble::Here)
+}
+
+/// With a program until it is over.
+async fn attend(run: Arc<Run>, mut program: Box<dyn Program>, shared: Shared) {
+    let stay = run.stay.lock().take();
+    let leaves = async {
+        match &stay {
+            Some(stay) => stay.leaves().await,
+            None => std::future::pending().await,
+        }
+    };
+    let mut stop = run.stop.subscribe();
+    let (grace, why) = tokio::select! {
+        biased;
+        exit = program.ended() => {
+            // Our own program has a fault here. Another Mac may do better: nobody orders the copy again.
+            let name = run.model.name;
+            let why = if exit.memory {
+                format!("{name} needed too much memory")
+            } else {
+                format!("{name} has ended by itself with {}", exit.code)
+            };
+            finish(&run, stay, Err(why));
+            return;
+        }
+        asked = stop.wait_for(Option::is_some) => {
+            (asked.ok().and_then(|s| *s).unwrap_or_default(), None)
+        }
+        () = leaves => {
+            shared.lock().take();
+            (GRACE, Some(GIVES_WAY.to_string()))
+        }
+        () = run.front.broken() => {
+            (Duration::ZERO, Some(format!("{} does not answer any more", run.model.name)))
+        }
+    };
+    // The call that is worked on, unless the program ends before it.
+    let _ = tokio::time::timeout(grace, async {
+        tokio::select! {
+            () = run.front.close() => {}
+            _ = program.ended() => {}
+        }
+    })
+    .await;
+    program.end();
+    let exit = program.ended().await;
+    finish(&run, stay, why.map_or(Ok(exit), Err));
+}
+
+/// The Mac is free for others before anybody hears that the run is over.
+fn finish(run: &Run, stay: Option<Arc<dyn Stay>>, over: Result<Exit, String>) {
+    tracing::info!(model = run.model.name, ?over, "a program for AI is over");
+    drop(stay);
+    run.over.send_replace(Some(over));
+}
+
+pub(crate) fn new_folder(folder: &Path) -> io::Result<()> {
+    use std::os::unix::fs::DirBuilderExt;
+    remove(folder)?;
+    // Only for this account: a sound lies in it while its call takes.
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(folder)
+}
+
+/// The end of what a program has said.
+#[derive(Debug, Default)]
+struct Tail {
+    kept: Vec<u8>,
+    all: u64,
+}
+
+impl Tail {
+    fn push(&mut self, line: &str) {
+        self.kept.extend(line.as_bytes());
+        self.kept.push(b'\n');
+        self.all += line.len() as u64 + 1;
+        let over = self.kept.len().saturating_sub(LOG);
+        self.kept.drain(..over);
+    }
+
+    fn from(&self, at: u64) -> Log {
+        let gone = self.all - self.kept.len() as u64;
+        let skip = usize::try_from(at.clamp(gone, self.all) - gone).unwrap_or(usize::MAX);
+        Log {
+            bytes: self.kept.iter().skip(skip).copied().collect(),
+            next: self.all,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

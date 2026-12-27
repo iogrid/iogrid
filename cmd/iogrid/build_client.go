@@ -109,7 +109,7 @@ func (e *apiError) again() bool {
 	switch e.code {
 	case "transfer_broke_off", "checksum_mismatch":
 		return true
-	case "no_object_store", "no_secrets_key", "store_full", "platform_off": // 5xx, but nothing that passes soon
+	case "no_object_store", "no_secrets_key", "store_full", "platform_off", "programs_off", "too_many": // 5xx or 429, but nothing that passes soon
 		return false
 	}
 	return e.status == http.StatusTooManyRequests || e.status == http.StatusRequestTimeout || e.status >= 500

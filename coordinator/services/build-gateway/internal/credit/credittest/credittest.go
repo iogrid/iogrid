@@ -24,6 +24,9 @@ const (
 	GBDay    = credit.Grid / 10
 )
 
+// ProgramPrices are those of migration 0024.
+var ProgramPrices = credit.ProgramPrices{Ends: credit.Grid / 50, Stays: credit.Grid / 500, Card: 3 * credit.Grid / 100}
+
 // The steps, as Lose names them.
 const (
 	Reserve = "reserve"
@@ -45,6 +48,7 @@ type Hold struct {
 	// OwnerID and OrderedBy are whom the charge names.
 	OwnerID, OrderedBy string
 	Open               bool
+	program            bool
 	// Renewable holds grow, Slice is the last step.
 	Renewable bool
 	Slice     int
@@ -255,7 +259,7 @@ func (l *Ledger) Reserve(ctx context.Context, o credit.Order) (out *credit.Hold,
 			case h.Refused != "":
 				no := &credit.Refusal{Code: h.Refused, Message: "refused before"}
 				if h.Refused == credit.Insufficient {
-					no.Needed, no.Available = Price*credit.Amount(minutes), l.credit[o.WorkspaceID]
+					no.Needed, no.Available = priceOf(o)*credit.Amount(minutes), l.credit[o.WorkspaceID]
 				}
 				return no
 			case !h.Open:
@@ -267,8 +271,8 @@ func (l *Ledger) Reserve(ctx context.Context, o credit.Order) (out *credit.Hold,
 			out = &got
 			return nil
 		}
-		h := &Hold{WorkspaceID: o.WorkspaceID, APIKey: o.APIKey, Platform: o.Platform, Renewable: o.Renewable, Began: l.now()}
-		h.Price = Price
+		h := &Hold{WorkspaceID: o.WorkspaceID, APIKey: o.APIKey, Platform: o.Platform, Renewable: o.Renewable, Began: l.now(), program: o.Program != nil}
+		h.Price = priceOf(o)
 		if o.Renewable && o.PhoneID != "" {
 			h.PhoneID, h.LowPrice = o.PhoneID, LowPrice
 		}
@@ -303,6 +307,13 @@ func (l *Ledger) Reserve(ctx context.Context, o credit.Order) (out *credit.Hold,
 		return nil, err
 	}
 	return out, nil
+}
+
+func priceOf(o credit.Order) credit.Amount {
+	if o.Program != nil {
+		return ProgramPrices.Minute(*o.Program)
+	}
+	return Price
 }
 
 func cost(h *Hold, minutes, low int) credit.Amount {
@@ -494,13 +505,16 @@ func (l *Ledger) Close(ctx context.Context, build, workspace string, run *credit
 func (l *Ledger) Account(ctx context.Context, workspace string) (out credit.Account, err error) {
 	err = l.step(ctx, Account, workspace, func() error {
 		out = credit.Account{Available: l.credit[workspace], Frozen: l.frozen[workspace], Prices: credit.Prices{IOS: Price, Android: Price},
-			Phones: credit.Phones{LowPrice: LowPrice, GBDay: GBDay}}
+			Phones: credit.Phones{LowPrice: LowPrice, GBDay: GBDay}, Programs: ProgramPrices}
 		told := l.now().Add(-phoneday.Told)
 		for _, h := range l.holds {
 			if !h.Open || h.WorkspaceID != workspace {
 				continue
 			}
 			out.Reserved += h.Reserved
+			if h.program {
+				out.ProgramsUsed += cost(h, h.EarnedMinutes, 0)
+			}
 			if from := h.Began.Add(-phoneday.Length); h.PhoneID != "" && from.Before(told) {
 				told = from
 			}

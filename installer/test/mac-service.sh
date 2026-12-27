@@ -446,6 +446,7 @@ case "$1" in
     tools-host | update-host)
         case VERSION in 0.1.6) exit 2 ;; esac
         [ "$2" = --help ] || echo "$ME_NOW: ${0##*/} VERSION" >>"$MAC/updates" ;;
+    ai-host) case VERSION in 0.1.*) exit 2 ;; esac ;;
     run)
         # It ends when it cannot read its key.
         if [ -e "$state/key.pem" ] && ! /bin/cat "$state/key.pem" >/dev/null; then exit 1; fi
@@ -469,7 +470,9 @@ case "$1" in
         case "$*" in *--check*) exit 0 ;; esac
         [ -e "$state/key.pem" ] || echo "a new key" >"$state/key.pem"
         echo "a certificate" >"$state/cert.pem" ;;
-    configure) echo "ios_runner = \"$IOGRID_IOS_RUNNER\"" >"$state/config.toml" ;;
+    configure)
+        echo "ios_runner = \"$IOGRID_IOS_RUNNER\"" >"$state/config.toml"
+        [ -z "$IOGRID_PROGRAMS" ] || echo "programs = \"$IOGRID_PROGRAMS\"" >>"$state/config.toml" ;;
 esac
 EOF
 offer() { # <version> [broken, quiet or empty]: what the download server has
@@ -826,6 +829,42 @@ grep -q "<string>Standard</string>" "$daemons/org.iogrid.daemon.plist" || fail "
 rm "$MAC/small"
 echo "passed: an update changes neither the machine nor who installed it"
 
+}
+
+# ioGrid's own AI models: the owner's yes goes into the settings, and iogridd does the rest.
+part_models() {
+new_mac
+echo 4 >"$MAC/small"
+offer 0.2.0
+go me IOGRID_PAIR_CODE=good IOGRID_IOS_RUNNER=off IOGRID_PROGRAMS=1
+same "$rc" 1 "AI models on a Mac that is too small"
+grep -q "ioGrid's AI models need 8 GB of memory, and this Mac has 4. Nothing was changed" "$work/out" || fail "it does not say why"
+no_trace "AI models on a Mac that is too small"
+rm "$MAC/small"
+offer 0.1.9
+go me IOGRID_PAIR_CODE=good IOGRID_IOS_RUNNER=off IOGRID_PROGRAMS=1
+same "$rc" 1 "AI models, and a program from before"
+grep -q "has no AI models for a Mac. Nothing was changed" "$work/out" || fail "it does not say that the program is too old"
+no_trace "AI models, and a program from before"
+for memory in 8 16; do
+    new_mac
+    echo "$memory" >"$MAC/small"
+    offer 0.2.0
+    go me IOGRID_PAIR_CODE=good IOGRID_IOS_RUNNER=off IOGRID_PROGRAMS=1
+    same "$rc" 0 "AI models on a Mac with $memory GB"
+    gb=2
+    [ "$memory" = 8 ] || gb=5
+    grep -q "will take about $gb GB of this Mac's disk, and only while 40 GB stay free" "$work/out" || fail "it does not say what they take"
+    grep -q "It now fetches ioGrid's AI models by itself (about $gb GB)" "$work/out" || fail "it does not say what comes now"
+    if grep -q "earns nothing" "$work/out"; then fail "it says that a Mac with AI models does nothing"; fi
+    grep -qx 'programs = "1"' "$state/config.toml" || fail "the settings do not say it"
+    grep -q "<string>Standard</string>" "$daemons/org.iogrid.daemon.plist" || fail "macOS slows down the AI models"
+done
+go me IOGRID_IOS_RUNNER=off IOGRID_PROGRAMS=0
+same "$rc" 0 "AI models switched off"
+grep -qx 'programs = "0"' "$state/config.toml" || fail "the settings do not say that they are off"
+if grep -q "fetches ioGrid's AI models" "$work/out"; then fail "it promises AI models that are switched off"; fi
+echo "passed: AI models of ioGrid on a Mac"
 }
 
 # The owner says yes later, in his browser. Then the third service gets the tools: iogridd

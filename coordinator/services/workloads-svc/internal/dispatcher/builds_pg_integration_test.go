@@ -67,7 +67,7 @@ func execPG(t *testing.T, pool *pgxpool.Pool, q string, args ...any) {
 func emptyPG(t *testing.T) *pgxpool.Pool {
 	t.Helper()
 	pool := openPG(t)
-	execPG(t, pool, `DROP TABLE IF EXISTS workload_assignments, workloads, build_macs, goose_db_version CASCADE`)
+	execPG(t, pool, `DROP TABLE IF EXISTS workload_assignments, workloads, build_macs, computer_hours, goose_db_version CASCADE`)
 	if err := wdb.Apply(context.Background(), pgDSN()); err != nil {
 		t.Fatalf("apply migrations: %v", err)
 	}

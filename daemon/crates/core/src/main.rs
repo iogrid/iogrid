@@ -183,6 +183,11 @@ enum Cmd {
         /// no website can switch it on. Off counts at once, on with the next start.
         #[arg(long, env = "IOGRID_SHARE_CONNECTION", value_parser = BoolishValueParser::new())]
         share_connection: Option<bool>,
+        /// Whether customers' own programs run on this computer, each locked in, or on a Mac ioGrid's own AI
+        /// models on its graphics chip (true or false; they take about 2 GB of the disk, 5 GB with 16 GB of memory). Normally not. Only here, for the same reason. They need
+        /// the install command with IOGRID_PROGRAMS=1. Off counts at once, on with the next start.
+        #[arg(long, env = "IOGRID_PROGRAMS", value_parser = BoolishValueParser::new())]
+        programs: Option<bool>,
     },
     /// Print an operator-pasteable diagnostic bundle: state-dir contents,
     /// config snapshot, pair status, bearer presence, recent log tail,
@@ -230,6 +235,42 @@ enum Cmd {
     #[cfg(unix)]
     #[command(hide = true)]
     ToolsHost,
+    /// What iogridd starts for each of its own programs for AI on a Mac: it locks the program in and ends it
+    /// when iogridd is gone, see docs/adr/0019.
+    #[cfg(unix)]
+    #[command(hide = true)]
+    AiHost {
+        /// The folder with the programs and the models.
+        #[arg(long)]
+        folder: PathBuf,
+        /// A model of the list in iogridd.
+        #[arg(long)]
+        model: String,
+        /// With its half for the Neural Engine.
+        #[arg(long)]
+        neural: bool,
+        /// The run, which has a folder of its own.
+        #[arg(long)]
+        run: String,
+    },
+    /// What systemd starts as root when the owner lets customers' programs run here: the place that locks
+    /// them in, see docs/adr/0014.
+    #[cfg(target_os = "linux")]
+    #[command(hide = true)]
+    PlaceHost {
+        /// The account of the program that may ask it.
+        #[arg(long, default_value = "iogrid")]
+        account: String,
+        /// The folder with gVisor and containerd.
+        #[arg(long, default_value = iogrid_workload_program::host::TOOLS)]
+        tools: PathBuf,
+        /// Images, and what programs write.
+        #[arg(long, default_value = iogrid_workload_program::host::DISK)]
+        disk: PathBuf,
+        /// What must not be on a disk, and the socket.
+        #[arg(long, default_value = iogrid_workload_program::host::RUN)]
+        run: PathBuf,
+    },
     /// What launchd starts as root to get a new version of iogridd, see docs/adr/0012.
     #[cfg(unix)]
     #[command(hide = true)]
@@ -283,6 +324,18 @@ fn main() -> Result<()> {
     if matches!(cli.command, Some(Cmd::ToolsHost)) {
         iogrid_workload_ios::tools_host();
         return Ok(());
+    }
+    #[cfg(unix)]
+    if let Some(Cmd::AiHost {
+        folder,
+        model,
+        neural,
+        run,
+    }) = &cli.command
+    {
+        let host = iogrid_workload_ai::keeper::host(folder, model, *neural, run);
+        let code = runtime()?.block_on(host).map_err(anyhow::Error::msg)?;
+        std::process::exit(code);
     }
     #[cfg(unix)]
     if matches!(cli.command, Some(Cmd::UpdateHost)) {
@@ -348,8 +401,24 @@ async fn dispatch(cli: Cli) -> Result<()> {
             }
         }
         Some(Cmd::Status) => run_status(&state_dir).await,
-        Some(Cmd::Configure { share_connection }) => {
-            run_configure(&state_dir, &cli, share_connection)
+        Some(Cmd::Configure {
+            share_connection,
+            programs,
+        }) => run_configure(&state_dir, &cli, share_connection, programs),
+        #[cfg(target_os = "linux")]
+        Some(Cmd::PlaceHost {
+            account,
+            tools,
+            disk,
+            run,
+        }) => {
+            let host = iogrid_workload_program::host::Host {
+                tools,
+                disk,
+                run,
+                account,
+            };
+            host.work().await.map_err(anyhow::Error::msg)
         }
         Some(Cmd::Diag { json }) => run_diag(&state_dir, json).await,
         Some(Cmd::IosImage { what }) => run_ios_image(&state_dir, what).await,
@@ -361,7 +430,9 @@ async fn dispatch(cli: Cli) -> Result<()> {
             None => run_stop().await,
         },
         #[cfg(unix)]
-        Some(Cmd::VmHost | Cmd::ToolsHost | Cmd::UpdateHost) => unreachable!("main does it"),
+        Some(Cmd::VmHost | Cmd::ToolsHost | Cmd::UpdateHost | Cmd::AiHost { .. }) => {
+            unreachable!("main does it")
+        }
         Some(Cmd::Installer) => unreachable!("main does it"),
         Some(Cmd::Connect { print }) => run_connect(&state_dir, print).await,
         Some(Cmd::Uninstall) => run_uninstall(cli.state_dir).await,
@@ -613,10 +684,16 @@ fn apply_cli_settings(config: &mut DaemonConfig, cli: &Cli) {
 
 /// Keep the settings for every later start, so that an update or a restart
 /// needs no variables.
-fn run_configure(state_dir: &Path, cli: &Cli, share_connection: Option<bool>) -> Result<()> {
+fn run_configure(
+    state_dir: &Path,
+    cli: &Cli,
+    share_connection: Option<bool>,
+    programs: Option<bool>,
+) -> Result<()> {
     let mut config = DaemonConfig::load_or_init(state_dir).context("load daemon config")?;
     apply_cli_settings(&mut config, cli);
     config.share_connection = share_connection.unwrap_or(config.share_connection);
+    config.programs = programs.unwrap_or(config.programs);
     config.save()?;
     println!("settings saved in {}", config.config_path().display());
     if let Some(why) = config.ios_settings().only_phones(config.ios_runner) {
@@ -1147,6 +1224,8 @@ async fn run_uninstall(state_dir: Option<PathBuf>) -> Result<()> {
 
     #[cfg(unix)]
     run_stop().await?;
+    #[cfg(target_os = "linux")]
+    remove_the_place()?;
 
     println!("removed the service");
     for folder in folders.iter().filter(|folder| folder.exists()) {
@@ -1158,6 +1237,30 @@ async fn run_uninstall(state_dir: Option<PathBuf>) -> Result<()> {
         println!("removed {}", folder.display());
     }
     say_what_stays();
+    Ok(())
+}
+
+/// The part of root for customers' programs, if there is one: its service, gVisor and containerd, the images,
+/// and what programs have written.
+#[cfg(target_os = "linux")]
+fn remove_the_place() -> Result<()> {
+    use iogrid_workload_program::host::{DISK, IP, TOOLS};
+    let unit = Path::new("/etc/systemd/system/iogrid-programs.service");
+    if unit.exists() && iogrid_platform_linux::is_mine_alone(unit) {
+        // It cleans up after the programs before it ends.
+        run_quietly(
+            "systemctl",
+            &["disable", "--now", "iogrid-programs.service"],
+        );
+        std::fs::remove_file(unit).with_context(|| format!("remove {}", unit.display()))?;
+        run_quietly("systemctl", &["daemon-reload"]);
+        run_quietly(IP, &["netns", "delete", "iogrid-programs"]);
+        for folder in [TOOLS, DISK].map(Path::new).iter().filter(|f| f.exists()) {
+            std::fs::remove_dir_all(folder)
+                .with_context(|| format!("remove {}", folder.display()))?;
+            println!("removed {}", folder.display());
+        }
+    }
     Ok(())
 }
 
@@ -1314,23 +1417,26 @@ mod cli_tests {
             "configure",
         ];
         let cli = Cli::try_parse_from(args.into_iter().chain(more)).unwrap();
-        run_configure(dir.path(), &cli, None).unwrap();
+        run_configure(dir.path(), &cli, None, None).unwrap();
         assert!(!DaemonConfig::read(dir.path()).unwrap().share_connection);
         // This one belongs to `configure`, so nothing that starts the program can bring it.
         let share = ["--share-connection", "yes"];
         let args = |all: &[&str]| Cli::try_parse_from(all.iter().chain(&share));
         assert!(args(&["iogridd", "run"]).is_err() && args(&["iogridd"]).is_err());
-        let Some(Cmd::Configure { share_connection }) =
-            args(&["iogridd", "configure"]).unwrap().command
+        let Some(Cmd::Configure {
+            share_connection,
+            programs,
+        }) = args(&["iogridd", "configure"]).unwrap().command
         else {
             panic!("another command");
         };
-        run_configure(dir.path(), &cli, share_connection).unwrap();
+        assert_eq!(programs, None);
+        run_configure(dir.path(), &cli, share_connection, Some(true)).unwrap();
         let args = ["iogridd", "--keep-awake", "1", "--provider-id", "x"];
         let cli = Cli::try_parse_from(args.into_iter().chain(["configure"])).unwrap();
-        run_configure(dir.path(), &cli, None).unwrap();
+        run_configure(dir.path(), &cli, None, None).unwrap();
         let cfg = DaemonConfig::read(dir.path()).unwrap();
-        assert!(cfg.share_connection);
+        assert!(cfg.share_connection && cfg.programs);
         assert_eq!(cfg.ios_runner, RunnerChoice::Native);
         assert_eq!((cfg.ios_max_builds, cfg.ios_min_free_gb), (2, 70));
         assert_eq!(cfg.ios_keep_images, 2);
@@ -1371,8 +1477,8 @@ mod cli_tests {
             "core",
             "platform-mac",
             "transport",
-            "workload-gpu",
             "workload-ios",
+            "workload-program",
         ] {
             look(&crates.join(name).join("src"), &mut found);
         }

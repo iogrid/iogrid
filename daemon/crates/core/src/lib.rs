@@ -29,6 +29,10 @@ mod log_file;
 pub mod pair;
 pub mod program;
 pub mod renewal;
+#[cfg(unix)]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+mod run_ai;
+pub mod run_programs;
 pub mod status;
 pub mod tunnel;
 pub mod vpn_wiring;
@@ -49,7 +53,9 @@ pub use iogrid_transport::DispatchFrame;
 pub use iogrid_ui_bridge::{
     AuditEvent, BridgeState, DaemonStateView, EarningsView, PairHandler, PairRequest, PairResponse,
 };
-pub use workloads::{ActiveAssignment, ActiveRegistry, WorkloadRouter, WorkloadRouterRunners};
+pub use workloads::WorkloadRouter;
+
+use renewal::Work;
 
 pub mod pair_handler;
 
@@ -134,6 +140,11 @@ pub struct DaemonConfig {
     /// Linux. The owner's yes to iOS builds is none to these, and it works without those.
     #[serde(default)]
     pub android_builds: bool,
+    /// Whether customers' own programs run on this computer, each locked in. The owner's yes to builds is none
+    /// to these. Only `iogridd configure` on the computer itself switches it on, for the next start; off counts
+    /// at once ([`run_programs`]).
+    #[serde(default)]
+    pub programs: bool,
     /// The last order of the owner on the website to switch something off that is in these
     /// settings (`iogrid_workload_ios::SwitchOff`).
     #[serde(default)]
@@ -264,6 +275,7 @@ impl Default for DaemonConfig {
             filter_refresh_secs: 300,
             ios_runner: iogrid_workload_ios::RunnerChoice::default(),
             android_builds: false,
+            programs: false,
             last_switch_off: 0,
             give_space_back: false,
             ios_max_builds: default_ios_max_builds(),
@@ -465,7 +477,6 @@ pub struct Supervisor {
     /// exit and the virtual machines of builds.
     guard: Arc<iogrid_routing::EgressGuard>,
     bridge: BridgeState,
-    runners: WorkloadRouterRunners,
     /// The runner for builds, until the poller takes it.
     ios: Option<iogrid_workload_ios::Runner>,
     /// What it builds, as workload types.
@@ -480,6 +491,11 @@ pub struct Supervisor {
     dispatch_cancel: Option<tokio::sync::watch::Sender<bool>>,
     // #705: the iOS-build poller and what stops it. None until spawned.
     build_poller: Option<(
+        tokio::sync::watch::Sender<bool>,
+        tokio::task::JoinHandle<()>,
+    )>,
+    /// The same for customers' programs.
+    programs: Option<(
         tokio::sync::watch::Sender<bool>,
         tokio::task::JoinHandle<()>,
     )>,
@@ -515,7 +531,6 @@ impl Supervisor {
             Err(why) => format!("none: {why}"),
             Ok(_) => "not asked for any yet".into(),
         };
-        let runners = WorkloadRouterRunners::scaffold();
         let scheduler = SchedulerHandle::new(config.scheduler());
         scheduler.keep_manual_pause_in(config.state_dir.join("paused"));
         let shutdown = Arc::new(tokio::sync::Notify::new());
@@ -565,6 +580,7 @@ impl Supervisor {
             provider_id: config.provider_id.clone(),
             coordinator_url: config.coordinator_url.clone(),
             ios_builds,
+            programs: run_programs::first_words(&config),
             ..Default::default()
         });
         Self {
@@ -574,7 +590,6 @@ impl Supervisor {
             filter,
             guard,
             bridge,
-            runners,
             ios,
             builds: builds.unwrap_or_default(),
             shutdown,
@@ -583,6 +598,7 @@ impl Supervisor {
             connector,
             dispatch_cancel: None,
             build_poller: None,
+            programs: None,
         }
     }
 
@@ -951,15 +967,18 @@ impl Supervisor {
                 // forget on a detached task so a cold edge never blocks
                 // boot; best-effort, retried next startup.
                 if !self.config.provider_id.trim().is_empty() {
-                    let report = capability_report::CapabilityReport {
+                    let mut report = capability_report::CapabilityReport {
                         coordinator_base_url: self.config.coordinator_url.clone(),
                         provider_id: self.config.provider_id.clone(),
                         supported_types: eligible_workload_types(shares, &self.builds),
                         host_macos_version: host_macos_major(),
                         host: host::HostFacts::read(),
+                        programs: None,
                     };
                     let http = coordinator_http(&self.config);
+                    let config = self.config.clone();
                     tokio::spawn(async move {
+                        report.programs = run_programs::report(&config).await;
                         if let Err(e) = capability_report::report_capabilities(&report, &http).await
                         {
                             tracing::warn!(
@@ -976,10 +995,26 @@ impl Supervisor {
                 // GET (which traverses the edge, like the VPN binder) and
                 // runs them. Only spawned on a host that can actually build
                 // iOS (advertises the type); this branch has a provider id.
-                if let Some(runner) = self.ios.take() {
+                let runner = self.ios.take().map(Arc::new);
+                #[cfg(target_os = "macos")]
+                if run_programs::is_on(&self.config) {
+                    let view = self.bridge.view.clone();
+                    self.programs = Some(run_ai::spawn(
+                        &self.config,
+                        coordinator_http(&self.config),
+                        runner.clone(),
+                        self.scheduler.clone(),
+                        self.renewal.clone(),
+                        move |words| view.lock().programs = words,
+                    ));
+                } else {
+                    let state_dir = self.config.state_dir.clone();
+                    tokio::task::spawn_blocking(move || run_ai::away(&state_dir));
+                }
+                if let Some(runner) = runner {
                     let (tx, rx) = tokio::sync::watch::channel(false);
                     let (view, renewal) = (self.bridge.view.clone(), self.renewal.clone());
-                    renewal.set_work(0, false);
+                    renewal.set_work(Work::Builds, 0, false);
                     let task = iogrid_workload_ios::build_poller::spawn_build_poller(
                         iogrid_workload_ios::build_poller::BuildPollerConfig {
                             provider_id: self.config.provider_id.clone(),
@@ -989,7 +1024,7 @@ impl Supervisor {
                         runner,
                         move |now| {
                             view.lock().ios_builds = now.state;
-                            renewal.set_work(now.customers, now.at_rest);
+                            renewal.set_work(Work::Builds, now.customers, now.at_rest);
                         },
                         rx,
                     );
@@ -998,6 +1033,17 @@ impl Supervisor {
                         provider_id = %self.config.provider_id,
                         "iOS-build poller spawned (#705 poll-based dispatch)"
                     );
+                }
+                #[cfg(target_os = "linux")]
+                if run_programs::is_on(&self.config) {
+                    let view = self.bridge.view.clone();
+                    self.programs = Some(run_programs::spawn(
+                        &self.config,
+                        coordinator_http(&self.config),
+                        self.scheduler.clone(),
+                        self.renewal.clone(),
+                        move |words| view.lock().programs = words,
+                    ));
                 }
                 // Keep `cancel_tx` alive on the supervisor stack for the
                 // lifetime of the daemon. Dropping the watch sender closes
@@ -1048,7 +1094,6 @@ impl Supervisor {
             tokio::spawn(async move { connector.give_space_back().await });
         }
         let router = Arc::new(WorkloadRouter::new(
-            self.runners.clone(),
             daemon_side.tx.clone(),
             self.scheduler.clone(),
         ));
@@ -1066,7 +1111,7 @@ impl Supervisor {
         ));
         tasks.spawn(route_frames(
             daemon_side.rx,
-            router.clone(),
+            router,
             tunnel_manager.clone(),
             guard.clone(),
         ));
@@ -1089,11 +1134,8 @@ impl Supervisor {
             });
         }
 
-        // Scheduler-pause watcher — if scheduler flips to Paused, revoke
-        // every in-flight assignment (the supervisor's contract per
-        // docs/TECH.md § Workload acceptance).
+        // The scheduler looks at its sensors only when somebody asks it to.
         let scheduler_for_watch = self.scheduler.clone();
-        let router_for_watch = router.clone();
         tasks.spawn(async move {
             let mut last_active = matches!(
                 scheduler_for_watch.refresh(),
@@ -1107,8 +1149,7 @@ impl Supervisor {
                     iogrid_scheduler::State::Active
                 );
                 if last_active && !now_active {
-                    tracing::info!("scheduler flipped to paused — revoking active workloads");
-                    router_for_watch.revoke_all("scheduler_paused").await;
+                    tracing::info!("scheduler flipped to paused");
                 }
                 last_active = now_active;
             }
@@ -1126,9 +1167,7 @@ impl Supervisor {
         // see the cancellation token.
         wait_for_shutdown(self.shutdown.clone()).await;
         tracing::info!("iogridd shutdown requested");
-        // Best-effort: cancel everything still in-flight.
-        router.revoke_all("daemon_shutdown").await;
-        if let Some((cancel, _)) = &self.build_poller {
+        for (cancel, _) in self.build_poller.iter().chain(&self.programs) {
             let _ = cancel.send(true);
         }
         // Signal the VPN modules to exit; the BoringTun pump and all
@@ -1141,7 +1180,12 @@ impl Supervisor {
             // below catches any straggler the tokio runtime tracks.
         }
         // Its running builds delete their VMs; it has its own time limit.
-        if let Some((_, task)) = self.build_poller.take() {
+        for (_, task) in self
+            .build_poller
+            .take()
+            .into_iter()
+            .chain(self.programs.take())
+        {
             let _ = task.await;
         }
         tasks.shutdown().await;
@@ -1221,16 +1265,21 @@ fn provider_token(cfg: &DaemonConfig) -> Option<String> {
     }
 }
 
+/// The header with the credential of this host.
+pub(crate) fn authorization(cfg: &DaemonConfig) -> Option<reqwest::header::HeaderValue> {
+    let token = provider_token(cfg)?;
+    let mut value = reqwest::header::HeaderValue::from_str(&format!("Bearer {token}")).ok()?;
+    value.set_sensitive(true);
+    Some(value)
+}
+
 /// HTTP client for the coordinator. It sends the provider credential with
 /// every request, so it must not be used for any other server.
 pub(crate) fn coordinator_http(cfg: &DaemonConfig) -> reqwest::Client {
-    use reqwest::header::{HeaderMap, HeaderValue, AUTHORIZATION};
+    use reqwest::header::{HeaderMap, AUTHORIZATION};
     let mut headers = HeaderMap::new();
-    if let Some(token) = provider_token(cfg) {
-        if let Ok(mut value) = HeaderValue::from_str(&format!("Bearer {token}")) {
-            value.set_sensitive(true);
-            headers.insert(AUTHORIZATION, value);
-        }
+    if let Some(value) = authorization(cfg) {
+        headers.insert(AUTHORIZATION, value);
     }
     let mut client = reqwest::Client::builder()
         .user_agent(format!("iogridd/{}", env!("CARGO_PKG_VERSION")))
@@ -1317,8 +1366,6 @@ async fn route_frames(
     tunnels: Arc<tunnel::TunnelManager>,
     guard: Arc<iogrid_routing::EgressGuard>,
 ) -> anyhow::Result<()> {
-    // Registry for TunnelOpen → workload_id attribution (#490).
-    let registry = router.registry();
     while let Some(frame) = frames.recv().await {
         guard.heard();
         match frame {
@@ -1326,16 +1373,10 @@ async fn route_frames(
                 attempt_id,
                 target_host_port,
             } => {
-                // Look up the workload_id for this attempt so the pump
-                // can emit bytes_in/bytes_out in its Update on close.
-                // Falls back to empty string if the assignment is gone
-                // (race with Cancel/Drain — billing-svc matches on
-                // attempt_id anyway).
-                let workload_id = registry
-                    .workload_id_for_attempt(&attempt_id)
-                    .unwrap_or_default();
+                // The id of the workload is not known here: billing-svc matches the bytes on
+                // the attempt.
                 tunnels
-                    .open(workload_id, attempt_id, target_host_port)
+                    .open(String::new(), attempt_id, target_host_port)
                     .await;
             }
             DispatchFrame::TunnelData {
@@ -1811,7 +1852,7 @@ mod tests {
         let (out, _out_rx) = tokio::sync::mpsc::channel(8);
         let sup = Supervisor::new(DaemonConfig::default());
         let filter = sup.filter.clone();
-        let router = WorkloadRouter::new(sup.runners.clone(), out.clone(), sup.scheduler.clone());
+        let router = WorkloadRouter::new(out.clone(), sup.scheduler.clone());
         let tunnels = tunnel::TunnelManager::new(out, 4, filter, guard.clone());
         let route = route_frames(rx, Arc::new(router), Arc::new(tunnels), guard.clone());
         let route = tokio::spawn(route);

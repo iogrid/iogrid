@@ -67,6 +67,11 @@ enum WorkloadType {
   // machine of its own (docs/adr/0007). A type of its own, and no label on the one above: a
   // service or a program that does not know it refuses it, and does not build it for an iPhone.
   WORKLOAD_TYPE_ANDROID_BUILD = 5;
+
+  // A customer's own program, packed as a container image, in a place of its own on somebody's
+  // computer: Linux, Windows or a Mac (docs/adr/0014). Not WORKLOAD_TYPE_DOCKER: that one meant
+  // the Docker of the computer's owner, where no stranger's program may ever run.
+  WORKLOAD_TYPE_PROGRAM = 6;
 }
 
 // Pagination cursor used across list RPCs. Servers MUST treat the page

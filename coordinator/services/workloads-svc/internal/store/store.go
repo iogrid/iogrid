@@ -35,13 +35,20 @@ const (
 	TypeIOSBuild  = "ios_build"
 	// TypeAndroidBuild is a build or a demo for Android (docs/contracts/builds-v1).
 	TypeAndroidBuild = "android_build"
+	// TypeProgram is a customer's own program on somebody's computer (docs/adr/0014). TypeDocker is
+	// another matter, which never ran.
+	TypeProgram = "program"
 )
 
-// The platforms of a build. A provider names those that it takes in its poll.
+// The platforms of what waits for a machine. A provider names those that it takes in its poll.
 const (
 	PlatformIOS     = "ios"
 	PlatformAndroid = "android"
+	PlatformProgram = "program"
 )
+
+// Platforms are all of them.
+var Platforms = []string{PlatformIOS, PlatformAndroid, PlatformProgram}
 
 // Status mirrors workloads/v1.WorkloadStatus.
 type Status string
@@ -88,6 +95,9 @@ type Workload struct {
 	// AndroidBuild says what build-gateway demands in fields. A label means nothing for it.
 	AndroidBuild *AndroidBuildSpec
 
+	// Program is said in fields as well.
+	Program *ProgramSpec
+
 	Result *Result
 
 	// GivenBack counts the Macs that began this build and disappeared, NotBegun
@@ -100,13 +110,21 @@ type Workload struct {
 // they had begun or not. The build-gateway knows by it which files and times still count.
 func (w *Workload) Round() int { return w.GivenBack + w.NotBegun }
 
-// IsBuild: it waits in the queue that the Macs poll, and only build-gateway may submit it.
-func (w *Workload) IsBuild() bool { return w.Type == TypeIOSBuild || w.Type == TypeAndroidBuild }
+// IsBuild: it waits in the queue that the Macs poll, and only build-gateway may submit it. For
+// that queue a customer's program is a build like the others.
+func (w *Workload) IsBuild() bool { return w.Type == TypeIOSBuild || w.onLinux() }
+
+// onLinux: its machine runs Linux, and its order says all that build-gateway demands in fields.
+// What that is for an iPhone build travels as labels (ADR 0003).
+func (w *Workload) onLinux() bool { return w.Type == TypeAndroidBuild || w.Type == TypeProgram }
 
 // Platform is that of a build.
 func (w *Workload) Platform() string {
-	if w.Type == TypeAndroidBuild {
+	switch w.Type {
+	case TypeAndroidBuild:
 		return PlatformAndroid
+	case TypeProgram:
+		return PlatformProgram
 	}
 	return PlatformIOS
 }
@@ -116,6 +134,8 @@ func (w *Workload) BuildImage() string {
 	switch {
 	case w.AndroidBuild != nil:
 		return w.AndroidBuild.Image
+	case w.Program != nil:
+		return w.Program.Image
 	case w.IOSBuild != nil:
 		return w.IOSBuild.TartImage
 	}
@@ -155,7 +175,7 @@ func (w *Workload) VersionOf(image string) string {
 
 // Host is what a customer reads for the computer that has his build.
 func (w *Workload) Host() string {
-	if w.Type == TypeAndroidBuild {
+	if w.onLinux() {
 		return "machine"
 	}
 	return "Mac"
@@ -166,41 +186,45 @@ const iosBuildMiB = 8192
 
 // BuildMemoryMiB is the memory of the machine for a build.
 func (w *Workload) BuildMemoryMiB() int {
-	if w.AndroidBuild != nil {
+	switch {
+	case w.AndroidBuild != nil:
 		return int(w.AndroidBuild.MemoryMiB)
+	case w.Program != nil:
+		return int(w.Program.MemoryMiB)
 	}
 	return iosBuildMiB
 }
 
-// What build-gateway demands for an iOS build travels as labels (ADR 0003), and for an
-// Android build in its fields.
-
 // NeedsTrustedMac: only a Mac that an administrator marked may get the build.
 func (w *Workload) NeedsTrustedMac() bool {
-	if w.Type == TypeAndroidBuild {
-		return w.AndroidBuild == nil || !w.AndroidBuild.AnyOwner
+	if w.onLinux() {
+		anyOwner := w.AndroidBuild != nil && w.AndroidBuild.AnyOwner || w.Program != nil && !w.Program.Checked
+		return !anyOwner
 	}
 	return w.Labels["needs_trusted_mac"] == "true"
 }
 
 // NeedsVM: it never runs outside a VM. For an iPhone build that is so when it brings a
-// signing certificate, for an Android build always.
+// signing certificate, for the others always.
 func (w *Workload) NeedsVM() bool {
-	return w.Type == TypeAndroidBuild || w.Labels["needs_vm"] == "true"
+	return w.onLinux() || w.Labels["needs_vm"] == "true"
 }
 
 // Demo: it is the machine of a demo in the browser (ADR 0006), see dispatcher.DemosWait.
 func (w *Workload) Demo() bool {
-	if w.Type == TypeAndroidBuild {
+	if w.onLinux() {
 		return w.AndroidBuild != nil && w.AndroidBuild.Demo
 	}
 	return w.Labels["demo"] == "true"
 }
 
-// HasSecrets: what its Mac says in its own words may hold one of them. An Android order
+// HasSecrets: what its Mac says in its own words may hold one of them. An order in fields
 // does not say it, only that it has private code or secrets.
 func (w *Workload) HasSecrets() bool {
-	if w.Type == TypeAndroidBuild {
+	if w.Program != nil && len(w.Program.EnvNames) > 0 {
+		return true
+	}
+	if w.onLinux() {
 		return w.NeedsTrustedMac()
 	}
 	return w.Labels["has_secrets"] == "true"
@@ -212,7 +236,10 @@ func (w *Workload) Timeout() time.Duration {
 	if w.AndroidBuild != nil && w.AndroidBuild.TimeoutSecs > 0 {
 		return time.Duration(w.AndroidBuild.TimeoutSecs) * time.Second
 	}
-	if s, err := strconv.Atoi(w.Labels["timeout_secs"]); w.Type != TypeAndroidBuild && err == nil && s > 0 {
+	if w.Program != nil {
+		return w.Program.timeout()
+	}
+	if s, err := strconv.Atoi(w.Labels["timeout_secs"]); !w.onLinux() && err == nil && s > 0 {
 		return time.Duration(s) * time.Second
 	}
 	return 2 * time.Hour // the most that the build-gateway allows
@@ -253,6 +280,8 @@ type Mac struct {
 	// Trusted and OwnerUserID are what providers-svc said at that poll.
 	Trusted     bool
 	OwnerUserID string
+	// TrustUnknown: it said nothing at that poll. SaveMac then keeps the last known Trusted, OwnerUserID and Country.
+	TrustUnknown bool
 	// MacOS is the major version, 0 if unknown.
 	MacOS uint32
 	// Renews: its owner has changed what it does for others. It takes nothing more, and its
@@ -262,6 +291,56 @@ type Mac struct {
 	// one that the Mac has done, or -1 for a program that knows no such order. See Off.
 	OffOrder, OffDone int64
 	OffPlatforms      []string
+	// Program is what it can give to one more customer's program now, as it says. Country is that of its
+	// address, from providers-svc, and Address where the poll came from (server.Caller). Both are only kept of
+	// a computer that takes programs.
+	Program          Offer
+	Country, Address string
+	// ProgramPollAt is when it asked for programs alone, see Part. LastPollAt is then that of its other
+	// question, and in what the store returns the later one of both.
+	ProgramPollAt time.Time
+}
+
+// Part is what a question of a computer is about, and so is the answer. A computer may have two that ask: one
+// for builds and phones, one for customers' programs. Neither of them knows what the other one has.
+type Part string
+
+// The parts. A computer that asks for both at once has only one that asks.
+const (
+	PartAll      Part = "all"
+	PartBuilds   Part = "builds"
+	PartPrograms Part = "programs"
+)
+
+// Part tells by its platforms what the question is about.
+func (m Mac) Part() Part {
+	switch {
+	case !slices.Contains(m.Platforms, PlatformProgram):
+		return PartBuilds
+	case len(m.Platforms) == 1:
+		return PartPrograms
+	}
+	return PartAll
+}
+
+// asked is m, of which both questions are kept, as those see it who want the computers that have asked since
+// then: it takes only what it has asked for.
+func (m Mac) asked(since time.Time) (Mac, bool) {
+	recent := func(t time.Time) bool { return !t.IsZero() && !t.Before(since) }
+	builds, programs := recent(m.LastPollAt), recent(m.ProgramPollAt)
+	if !builds {
+		m.Platforms = []string{}
+	}
+	if programs && !slices.Contains(m.Platforms, PlatformProgram) {
+		if m.Platforms == nil {
+			m.Platforms = []string{PlatformIOS}
+		}
+		m.Platforms = append(slices.Clone(m.Platforms), PlatformProgram)
+	}
+	if m.ProgramPollAt.After(m.LastPollAt) {
+		m.LastPollAt = m.ProgramPollAt
+	}
+	return m, builds || programs
 }
 
 // Hears reports whether its owner can switch something off on the website.
@@ -363,6 +442,46 @@ type AndroidBuildSpec struct {
 	Demo     bool
 }
 
+// ProgramSpec is ProgramRequest of the proto: one run of a customer's program. Its arguments and the
+// values of its settings are not known here, they come from build-gateway at the hand-over.
+type ProgramSpec struct {
+	ProgramID    string
+	Copy, Copies uint32
+	// Image has its digest.
+	Image string
+	// Processor is amd64 or arm64.
+	Processor string
+	CPUs      uint32
+	MemoryMiB uint32
+	// CardMemoryMiB is 0 for a program without a graphics card.
+	CardMemoryMiB uint32
+	// EndsAfterSecs is 0 for one that stays until its customer stops it.
+	EndsAfterSecs uint32
+	Port          uint32
+	Ready         string
+	// Internet and Checked: only at an owner who allows it, only on a computer that ioGrid has checked.
+	Internet, Checked bool
+	Country           string
+	EnvNames          []string
+	ImageMiB          uint32
+}
+
+// programStays is the time limit of a program without one, two years, as for phones.
+const programStays = 2 * 365 * 24 * time.Hour
+
+// programBegins is how long a program that ends may take before it is ready: its time counts from there.
+const programBegins = 30 * time.Minute
+
+func (p *ProgramSpec) timeout() time.Duration {
+	if p.EndsAfterSecs == 0 {
+		return programStays
+	}
+	return p.Ends() + programBegins
+}
+
+// Ends is how long it may run once it is ready, and 0 for one that stays.
+func (p *ProgramSpec) Ends() time.Duration { return time.Duration(p.EndsAfterSecs) * time.Second }
+
 type Result struct {
 	TerminalStatus string // succeeded|failed|timed_out|cancelled
 	ExitCode       int32
@@ -383,6 +502,11 @@ type Result struct {
 	// and checks them. Text, because a JSONB column takes no JSON with \u0000 in it.
 	Failure  string `json:",omitempty"`
 	Measured string `json:",omitempty"`
+	// Retry: a program that was not ready yet, and the fault was at the computer. Another one may do it.
+	Retry bool `json:",omitempty"`
+	// HandedBack: the computer has ended a program that had not run there for long yet, whatever it says for a reason. It
+	// gets the same program again only after a while.
+	HandedBack bool `json:",omitempty"`
 }
 
 // Assignment is one dispatch attempt against a specific provider.
@@ -406,6 +530,8 @@ type Assignment struct {
 	// Image is the one with which the Mac runs the build. Empty: the one that the build
 	// names. LastBuildAttempts always fills it in.
 	Image string
+	// Stage is how far a program is there.
+	Stage string
 }
 
 // BuildAttempt is an attempt at a build.
@@ -443,6 +569,8 @@ type ListOptions struct {
 
 // Store is the workloads-svc persistence interface.
 type Store interface {
+	ProgramStore
+
 	CreateWorkload(ctx context.Context, w *Workload) error
 	GetWorkload(ctx context.Context, id string) (*Workload, error)
 	ListWorkloads(ctx context.Context, opts ListOptions) ([]*Workload, string, error)
@@ -455,22 +583,23 @@ type Store interface {
 	UpdateAssignment(ctx context.Context, a *Assignment) error
 	AssignmentsForWorkload(ctx context.Context, workloadID string) ([]*Assignment, error)
 	// DeliverAssignments returns the live build attempts of a provider, oldest
-	// first. That is for its poll (#705): each of them counts as delivered from
-	// then on, and the poll as a sign of life (#843).
-	DeliverAssignments(ctx context.Context, providerID string) ([]*Assignment, error)
+	// first, those that its question is about. That is for its poll (#705): each of
+	// them counts as delivered from then on, and the poll as a sign of life (#843).
+	DeliverAssignments(ctx context.Context, providerID string, part Part) ([]*Assignment, error)
 	// LastBuildAttempts returns up to n attempts of a provider at builds, the
-	// newest first.
+	// newest first. A customer's program is none here.
 	LastBuildAttempts(ctx context.Context, providerID string, n int) ([]BuildAttempt, error)
 	// ClaimBuild writes a, the attempt with which a provider gets the queued build
 	// a.WorkloadID. It returns ErrInvalidState, and changes nothing, if the build is
-	// not in the queue any more or the provider has max live builds already. Any
-	// number of replicas may try at the same time.
+	// not in the queue any more or the provider has max live builds already, its
+	// programs not counted. Any number of replicas may try at the same time.
 	ClaimBuild(ctx context.Context, a *Assignment, max int) error
 	// KindsOfBuilds returns a build for each different demand among those that were
-	// submitted since then: only its type, its image and LabelAnyOf.
+	// submitted since then: only its type, its image and LabelAnyOf. No customers' programs.
 	KindsOfBuilds(ctx context.Context, since time.Time) ([]*Workload, error)
 	// SaveMac records a poll and fills in what the poll does not say: MacOS, OffOrder and
 	// OffPlatforms. OffDone never goes back: a Mac whose settings are new has done them all.
+	// A question about one Part changes nothing of the other one.
 	SaveMac(ctx context.Context, m *Mac) error
 	// Mac returns what a provider said in its last poll, or ErrNotFound.
 	Mac(ctx context.Context, providerID string) (Mac, error)
@@ -512,6 +641,7 @@ type memStore struct {
 	workloads   map[string]*Workload
 	assignments map[string]*Assignment
 	macs        map[string]Mac
+	hours       map[string]map[time.Time]bool // of the computers for programs
 	events      []Event
 	watchers    watchers
 
@@ -524,6 +654,7 @@ func NewInMemory() Store {
 		workloads:   make(map[string]*Workload),
 		assignments: make(map[string]*Assignment),
 		macs:        make(map[string]Mac),
+		hours:       make(map[string]map[time.Time]bool),
 		subs:        make(map[string][]chan Event),
 	}
 }
@@ -733,12 +864,12 @@ func (m *memStore) AssignmentsForWorkload(_ context.Context, workloadID string) 
 	return out, nil
 }
 
-func (m *memStore) DeliverAssignments(_ context.Context, providerID string) ([]*Assignment, error) {
+func (m *memStore) DeliverAssignments(_ context.Context, providerID string, part Part) ([]*Assignment, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	now := time.Now().UTC()
 	out := []*Assignment{}
-	for _, a := range m.liveOf(providerID) {
+	for _, a := range m.liveOf(providerID, part) {
 		a.LastSeenAt = now
 		if a.DeliveredAt.IsZero() {
 			a.DeliveredAt = now
@@ -751,12 +882,13 @@ func (m *memStore) DeliverAssignments(_ context.Context, providerID string) ([]*
 }
 
 // liveOf returns the live build attempts of a provider. The caller has the lock.
-func (m *memStore) liveOf(providerID string) []*Assignment {
+func (m *memStore) liveOf(providerID string, part Part) []*Assignment {
 	var out []*Assignment
 	for _, a := range m.assignments {
 		w := m.workloads[a.WorkloadID]
 		if a.ProviderID == providerID && !a.LatestStatus.Terminal() && w != nil &&
-			w.IsBuild() && (w.Status == StatusDispatched || w.Status == StatusRunning) {
+			w.IsBuild() && (part == PartAll || (part == PartPrograms) == (w.Type == TypeProgram)) &&
+			(w.Status == StatusDispatched || w.Status == StatusRunning) {
 			out = append(out, a)
 		}
 	}
@@ -768,7 +900,7 @@ func (m *memStore) LastBuildAttempts(_ context.Context, providerID string, n int
 	defer m.mu.RUnlock()
 	out := []BuildAttempt{}
 	for _, a := range m.assignments {
-		if w := m.workloads[a.WorkloadID]; a.ProviderID == providerID && w != nil && w.IsBuild() {
+		if w := m.workloads[a.WorkloadID]; a.ProviderID == providerID && w != nil && w.IsBuild() && w.Type != TypeProgram {
 			cp := *a
 			cp.Image = cmp.Or(cp.Image, w.BuildImage())
 			out = append(out, BuildAttempt{Assignment: &cp, Started: !w.StartedAt.IsZero()})
@@ -782,7 +914,7 @@ func (m *memStore) ClaimBuild(_ context.Context, a *Assignment, max int) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	w := m.workloads[a.WorkloadID]
-	if w == nil || !w.IsBuild() || w.Status != StatusQueued || len(m.liveOf(a.ProviderID)) >= max {
+	if w == nil || !w.IsBuild() || w.Status != StatusQueued || len(m.liveOf(a.ProviderID, PartBuilds)) >= max {
 		return ErrInvalidState
 	}
 	for _, old := range m.assignments {
@@ -807,7 +939,10 @@ func (m *memStore) KindsOfBuilds(_ context.Context, since time.Time) ([]*Workloa
 	defer m.mu.RUnlock()
 	seen, out := map[[3]string]bool{}, []*Workload{}
 	for _, w := range m.workloads {
-		if kind := [3]string{w.Type, w.BuildImage(), w.Labels[LabelAnyOf]}; w.IsBuild() && !w.SubmittedAt.Before(since) && !seen[kind] {
+		if !w.IsBuild() || w.Type == TypeProgram {
+			continue
+		}
+		if kind := [3]string{w.Type, w.BuildImage(), w.Labels[LabelAnyOf]}; !w.SubmittedAt.Before(since) && !seen[kind] {
 			seen[kind] = true
 			out = append(out, kindOf(kind[0], kind[1], kind[2]))
 		}
@@ -833,15 +968,34 @@ func (m *memStore) SaveMac(_ context.Context, mac *Mac) error {
 	if !known.LastPollAt.IsZero() {
 		mac.OffDone = max(mac.OffDone, known.OffDone)
 	}
-	m.macs[mac.ProviderID] = *mac
+	next := *mac
+	switch mac.Part() {
+	case PartPrograms:
+		next = known
+		next.ProviderID, next.Protocol, next.Trusted, next.OwnerUserID = mac.ProviderID, mac.Protocol, mac.Trusted, mac.OwnerUserID
+		next.Program, next.Country, next.Address, next.ProgramPollAt = mac.Program, mac.Country, mac.Address, mac.LastPollAt
+		if known.LastPollAt.IsZero() {
+			next.Platforms, next.OffDone = []string{}, -1
+		}
+	case PartBuilds:
+		next.Program, next.Country, next.Address, next.ProgramPollAt = known.Program, known.Country, known.Address, known.ProgramPollAt
+	case PartAll:
+		next.ProgramPollAt = mac.LastPollAt
+	}
+	if mac.TrustUnknown {
+		next.Trusted, next.OwnerUserID, next.Country = known.Trusted, known.OwnerUserID, known.Country
+	}
+	next.TrustUnknown = false
+	m.macs[mac.ProviderID] = next
+	m.saveHour(mac)
 	return nil
 }
 
 func (m *memStore) Mac(_ context.Context, providerID string) (Mac, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	mac, ok := m.macs[providerID]
-	if !ok || mac.LastPollAt.IsZero() {
+	mac, ok := m.macs[providerID].asked(time.Time{})
+	if !ok {
 		return Mac{}, ErrNotFound
 	}
 	return mac, nil
@@ -852,7 +1006,7 @@ func (m *memStore) SwitchOff(_ context.Context, providerID, ownerUserID string, 
 	defer m.mu.Unlock()
 	mac, ok := m.macs[providerID]
 	switch {
-	case !ok || mac.OwnerUserID != ownerUserID:
+	case !ok || mac.OwnerUserID != ownerUserID || mac.LastPollAt.IsZero() && mac.ProgramPollAt.IsZero():
 		return ErrNotFound
 	case !mac.Hears():
 		return ErrInvalidState
@@ -877,7 +1031,7 @@ func (m *memStore) Macs(_ context.Context, since time.Time) ([]Mac, error) {
 	defer m.mu.RUnlock()
 	var out []Mac
 	for _, mac := range m.macs {
-		if !mac.LastPollAt.Before(since) {
+		if mac, ok := mac.asked(since); ok {
 			out = append(out, mac)
 		}
 	}

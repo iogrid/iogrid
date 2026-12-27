@@ -78,7 +78,10 @@ for such words in the answers.
 | `GET /api/v1/providers/address` | daemon `routing/src/egress.rs` | open: the address the caller is seen under |
 | `POST /api/v1/providers/{id}/capabilities` | daemon `core/src/capability_report.rs` | that provider |
 | `POST /api/v1/providers/{id}/program` | daemon `core/src/program.rs` | that provider |
+| `GET`, `POST /api/v1/providers/{id}/ai` | daemon `core/src/run_ai.rs` | that provider |
 | `SchedulingService/StreamHeartbeats` (stream) | daemon `transport/src/lib.rs` | provider credential, own heartbeats |
+| **program-gateway** | | build-gateway `cmd/program-gateway` |
+| WebSocket `GET /v1/line` | daemon `line/src/lib.rs` | provider credential, in the `Authorization` of the upgrade. Then the line carries only our requests to the programs that run there ([the contract](../contracts/line-v1.md)). 503 while programs are off |
 | **vpn-svc** (`/v1/vpn`) | | `internal/server/guard.go` |
 | `GET /regions` | iOS app, CLI | open: region names and counts |
 | `GET /regions/{r}/providers` | iOS tunnel, CLI, CI | open, but only the count. Note 2 |
@@ -145,6 +148,8 @@ else. Handlers are in
 | `POST`, `GET`, `DELETE /customer/builds/{id}/install-links`, `DELETE …/{link}` | workspace id | member of the workspace |
 | `GET`, `POST /customer/phones`, `GET`, `POST …/apps`, `GET`, `PATCH`, `DELETE …/{id}`, `POST …/{id}/open`, `…/pause`, `…/bring-back`, `…/apps`, `DELETE …/{id}/apps/{app}` | workspace id | member of the workspace to see them; its owner or an admin for everything else, because the workspace pays for the minutes. For anybody else the workspace is not there (404) |
 | `GET`, `POST /customer/links`, `DELETE …/{id}`, `DELETE …/{id}/visits/{visit}` | workspace id | member of the workspace to see them; its owner or an admin to make and end one, because the workspace pays for its visitors. For anybody else the workspace is not there (404). Only the answer to `POST` has the address of a link |
+| `GET`, `POST /customer/programs`, `GET`, `DELETE …/{id}`, `GET …/{id}/logs` | workspace id | member of the workspace to see them; its owner or an admin to start and stop one, because the workspace pays. For anybody else the workspace is not there (404). 503 `programs_off` while programs are off |
+| | who orders | ignored, set by us |
 | `GET /customer/builds` | workspace id | member of the workspace; for anybody else it is not there (404). Without the address of the code, the command and the settings of an order |
 | | build id, name of a result, id of a link | build-gateway answers only for builds and links of that workspace, anything else gets 404 |
 | `GET`, `POST /customer/api-keys` | workspace id | member of the workspace |
@@ -221,6 +226,9 @@ else. Handlers are in
 | | `POST /v1/demos/{id}/state` | the key that the start gave to this visitor |
 | | WebSocket `/v1/demos/{id}/view` (demo-gateway) | the same key in the first message, within 5 s, and the `Origin` of the website |
 | | WebSocket `/v1/demos/{id}/device` (demo-gateway) | the key of the device, once; no `Origin` |
+| | `POST`, `GET /v1/programs`, `GET`, `DELETE /v1/programs/{id}`, `GET …/logs` | the same API key; the programs of its workspace only ([the contract](../contracts/programs-v1.md)). 503 `programs_off` while `BUILD_GATEWAY_PROGRAMS` is off |
+| | any method on `/v1/programs/{id}/http` and below (program-gateway) | the same API key, which does not go on to the program. The rest of the path is the customer's own: **whatever writes down requests at the edge must leave it out** |
+| | `POST /v1/ai/chat/completions`, `…/audio/transcriptions`, `…/audio/speech` (program-gateway) | the same API key. 503 `programs_off` while `PROGRAM_GATEWAY_AI` is off ([the models](ai-models.md)). Questions, sounds and answers are in no log and no table: **nothing at the edge may keep bodies** |
 | | `/v1/phones`, `/v1/phones/apps`, `/v1/phones/{phone}`, `…/apps`, `…/open`, `…/pause` | the API key of a workspace, as for a build. It reaches only phones that were made with a key of the same workspace, never one that a person has made ([ADR 0013](../adr/0013-an-agent-uses-a-phone.md)) |
 | | `PUT /v1/phones/apps/{id}` | a permit that gateway-bff gave to somebody who is signed in, or this service to a program with an API key: for one file of this size, in his workspace, good for 15 minutes. From a web page only the website's own, by its `Origin` ([ADR 0008](../adr/0008-phones-that-stay.md)) |
 | | `/v1/phones/{phone}/openings/{number}/begin`, `…/data`, `…/apps`, `…/done` | the key that the order of this one opening brings to its machine, good for `begin` once; then a key that the machine has made itself. Both end with the opening ([the contract](../contracts/phones-v1/README.md)) |
