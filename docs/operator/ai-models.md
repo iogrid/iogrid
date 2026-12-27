@@ -17,7 +17,7 @@ They answer at `/v1/ai/…` in the form of OpenAI's API ([the contract](../contr
 
 - What is begun counts in full: 1,000 tokens, a minute, 1,000 characters. On a customer's own computer a call is free.
 - The memory of the card is an estimate by the size of the files. Nothing here has been measured on a card yet.
-- `cohere-transcribe-2.0` and `whisper-large-v3` are there on Macs only: they have no image.
+- `whisper-large-v3` is there on Macs only: it has no image. `cohere-transcribe-2.0` has one for ordinary processors (`images/ai-sound/transcription-processor.Dockerfile`), and none for a card.
 - On a Mac there is no card: the graphics chip shares the memory of the Mac. What each model needs there stands in [`list.rs`](../../daemon/crates/workload-ai/src/list.rs). One listener and ZONOS3 run side by side: with 16 GB of memory every one of the list, with 8 GB `whisper-small.en` alone.
 - A test compares this table with the one that the door uses (`coordinator/services/build-gateway/internal/ai/models.go`).
 
