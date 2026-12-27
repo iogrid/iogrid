@@ -179,7 +179,7 @@ export const SOON = {
     closed: "Internet for companies is not open yet.",
     opens: "internet for companies opens",
     more: [
-      ["Only through homes that said yes", "An owner switches it on himself, and can switch it off."],
+      ["Only through homes that said yes", "Owners switch it on themselves, and can switch it off."],
       ["No price and no date yet", "We say both when we know them."],
     ],
   },

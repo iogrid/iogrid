@@ -89,7 +89,7 @@ describe("What my Macs earned", () => {
     await come();
     expect(head()).toHaveTextContent("15.3GRID earned so far, by 9 builds and phones");
     expect(place("It waits a little")).toHaveTextContent(
-      new RegExp(`2 builds and phones. In case somebody gets his money back. The next is ready .*28.* at ${TIME}.*3.4 GRID$`),
+      new RegExp(`2 builds and phones. In case somebody gets their money back. The next is ready .*28.* at ${TIME}.*3.4 GRID$`),
     );
     expect(place("Not in your wallet yet")).toHaveTextContent(/As soon as paying out opens\..*5\.1 GRID$/);
     expect(place("Came into your wallet")).toHaveTextContent(/4 builds and phones\..*6\.8 GRID$/);
