@@ -14,7 +14,8 @@ overlay is judged as the one that it stands for. It holds for HTTPRoutes too,
 and one that leads to build-gateway must publish all of its list. Every rule that leads to a coordinator service, on whatever host, must
 have the middleware `from-outside`; that must be there once, set exactly OUTSIDE, and no
 other may touch those headers. An HTTPRoute has a filter for it. No other kind of route
-may lead to a service.
+may lead to a service. A rule that leads to a customer's own program has no access log and
+no trace: the path is the customer's (docs/adr/0015-the-line.md).
 Also checks that every workload takes IOGRID_SERVICE_TOKEN from the one
 Secret that has it: a caller with another value is refused. That no workload
 names the Secret with the key of the test chain's payer, which can also mint, and that
@@ -329,6 +330,14 @@ def too_open(rule, service):
     return [f"at {h}{path}" for h, path in found if path]
 
 
+def of_a_customer(rule):
+    """What a Traefik rule lets through to the program of a customer: an example for each host."""
+    theirs, named = "^/v1/programs/[^/]+/http", {h.lower() for name, given in read(rule)[0] if name == "Host" for h in given}
+    for h in sorted(named | {"any.other.host"}):
+        if path := beyond(lambda takes: takes(theirs) and matches(rule, h, takes), [*paths_in(rule), theirs], []):
+            yield h + path
+
+
 def other_tokens(node):
     """Yields every source of IOGRID_SERVICE_TOKEN that is not identity-svc-secrets."""
     if isinstance(node, dict) and node.get("name") == "IOGRID_SERVICE_TOKEN":
@@ -547,6 +556,10 @@ def main(files):
                         ways += [(f"{kind} {name}", m) for m in through]
                         if ("from-outside", "iogrid") not in through:
                             wrong(f"has no middleware from-outside at {r['match']}")
+                    kept = r.get("observability") or {}
+                    if "program-gateway" in to and any(kept.get(k) is not False for k in ("accessLogs", "tracing")):
+                        for path in of_a_customer(r["match"]):
+                            wrong(f"lets the edge write down {path}, which is a customer's own (observability)")
                     # The mark helps only where a service looks at it, so no service is
                     # let out as a whole.
                     for svc in sorted(set(to) - SITES):

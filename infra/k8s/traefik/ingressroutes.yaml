@@ -434,10 +434,26 @@ spec:
     services:
     - name: build-gateway
       port: 8080
-  # Requests to a customer's own program on somebody's computer, whatever path it has, and to the door for AI
-  # (ADR 0014). The orders for programs are above, at build-gateway.
+  # Requests to a customer's own program on somebody's computer, whatever path it has (ADR 0014, 0015). The orders
+  # for programs are above, at build-gateway.
+  # The edge writes nothing down of them: behind /http the path and what follows "?" are the customer's own, and may
+  # hold a password or the name of somebody who uses the program. We could neither show nor delete it on request.
+  # Traefik has no way to leave out a part of a path, so the whole line is left out. Which program was asked and for
+  # how long it ran stands in its charge. scripts/check-public-routes.py keeps it so.
   - kind: Rule
-    match: Host(`build.iogrid.org`) && (PathRegexp(`^/v1/programs/[^/]+/http(/.*)?$`) || PathRegexp(`^/v1/ai/(chat/completions|audio/(transcriptions|speech))$`))
+    match: Host(`build.iogrid.org`) && PathRegexp(`^/v1/programs/[^/]+/http(/.*)?$`)
+    middlewares:
+    - name: from-outside
+    observability:
+      accessLogs: false
+      tracing: false
+    priority: 100
+    services:
+    - name: program-gateway
+      port: 8080
+  # The door for AI: its paths say nothing of a customer.
+  - kind: Rule
+    match: Host(`build.iogrid.org`) && PathRegexp(`^/v1/ai/(chat/completions|audio/(transcriptions|speech))$`)
     middlewares:
     - name: from-outside
     priority: 100

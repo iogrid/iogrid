@@ -134,7 +134,8 @@ jobs:
           # Traefik CRDs (IngressRoute / IngressRouteTCP / Middleware /
           # ServersTransport) — base now ships the working Traefik routing layer
           # (infra/k8s/traefik, #637), so the dry-runs need these kind mappings.
-          crds traefik/traefik v3.1 docs/content/reference/dynamic-configuration/kubernetes-crd-definition-v1.yml || true
+          # The version of the edge: before 3.3 a route has no `observability`.
+          crds traefik/traefik v3.6 docs/content/reference/dynamic-configuration/kubernetes-crd-definition-v1.yml || true
           # Wait briefly for API discovery to refresh
           sleep 5
           kubectl api-resources | grep -E "(tlsroutes|certificates|clusters.postgresql|kustomizations.kustomize.toolkit|prometheusrules|servicemonitors)" || true
