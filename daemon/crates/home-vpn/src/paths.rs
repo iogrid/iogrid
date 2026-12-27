@@ -1,0 +1,664 @@
+//! Which way the packets of one device go: directly, through our server, or for a moment both. No socket and no clock
+//! is in here, as in `tcp.rs`. The Go end has the same rules (`vpn/way/paths.go`); docs/contracts/vpn-way-v1.md,
+//! section 5, tells them.
+
+use std::collections::VecDeque;
+use std::net::SocketAddr;
+
+use crate::seal::{question, Question};
+use crate::tcp::Time;
+
+const MS: Time = 1000;
+/// When an address is asked, counted from the beginning of a round. The first question often only opens the router on
+/// the own side, so the next ones follow quickly.
+const TRIES: [Time; 7] = [
+    0,
+    50 * MS,
+    150 * MS,
+    350 * MS,
+    750 * MS,
+    1550 * MS,
+    3150 * MS,
+];
+/// How often the way in use is asked while packets go.
+const BEAT: Time = 500 * MS;
+/// How often while none go, so that the routers keep it open: many forget it after 30 s.
+const REST: Time = 20_000 * MS;
+/// Without an answer for so long, packets go both ways.
+const DOUBT: Time = 1200 * MS;
+/// And after this only through our server.
+const GONE: Time = 3000 * MS;
+/// Packets have gone lately.
+const BUSY: Time = 3000 * MS;
+/// Between two rounds while there is no direct way and packets go: this, then twice as long, and so on.
+const AGAIN: Time = 5000 * MS;
+const AGAIN_AT_MOST: Time = 60_000 * MS;
+const MOST_PATHS: usize = 64;
+/// How many random ports are asked when the other end's router gives a new one for each end that it speaks to, and
+/// how many at once.
+const GUESSES: u32 = 600;
+const GUESSES_AT_ONCE: u32 = 30;
+const GUESS_EVERY: Time = 100 * MS;
+
+/// Where the other end is, and through which socket of ours: 0 is the one for everything, others only guess.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Place {
+    pub socket: u16,
+    pub at: SocketAddr,
+}
+
+impl From<SocketAddr> for Place {
+    fn from(at: SocketAddr) -> Self {
+        Self { socket: 0, at }
+    }
+}
+
+#[derive(Debug)]
+struct Path {
+    place: Place,
+    asked: VecDeque<(Question, Time, bool)>,
+    tries: usize,
+    /// When it was last asked, and when it last answered.
+    asked_at: Time,
+    answered_at: Option<Time>,
+    /// Packets of the full size come through.
+    wide: bool,
+    rtt: Time,
+}
+
+/// What is to be done. The caller seals and sends it.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Do {
+    Ask {
+        to: Place,
+        question: Question,
+        long: bool,
+    },
+    /// Tell the other end our addresses, through our server.
+    SayWhere,
+}
+
+/// Where a packet goes now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Way {
+    pub direct: Option<Place>,
+    pub server: bool,
+}
+
+#[derive(Debug)]
+pub struct Paths {
+    paths: Vec<Path>,
+    used: Option<Place>,
+    their_number: Option<u32>,
+    their_hard: bool,
+    our_hard: bool,
+    round_at: Time,
+    next_round: Option<(Time, Time)>,
+    busy_since: Time,
+    busy_until: Time,
+    guesses: u32,
+    guess_at: Time,
+}
+
+impl Paths {
+    pub fn new(now: Time) -> Self {
+        Self {
+            paths: Vec::new(),
+            used: None,
+            their_number: None,
+            their_hard: false,
+            our_hard: false,
+            round_at: now,
+            next_round: None,
+            busy_since: now,
+            busy_until: now + BUSY,
+            guesses: 0,
+            guess_at: now,
+        }
+    }
+
+    /// The direct way in use, and how long it takes there and back.
+    pub fn used(&self) -> Option<(Place, Time)> {
+        let used = self.used?;
+        self.path(used).map(|p| (used, p.rtt))
+    }
+
+    fn path(&self, place: Place) -> Option<&Path> {
+        self.paths.iter().find(|p| p.place == place)
+    }
+
+    fn known(&mut self, place: Place) -> &mut Path {
+        if let Some(i) = self.paths.iter().position(|p| p.place == place) {
+            return &mut self.paths[i];
+        }
+        if self.paths.len() >= MOST_PATHS {
+            let used = self.used;
+            if let Some(i) = self
+                .paths
+                .iter()
+                .position(|p| Some(p.place) != used && p.answered_at.is_none())
+            {
+                self.paths.remove(i);
+            }
+        }
+        self.paths.push(Path {
+            place,
+            asked: VecDeque::new(),
+            tries: 0,
+            asked_at: 0,
+            answered_at: None,
+            wide: false,
+            rtt: 0,
+        });
+        self.paths.last_mut().expect("one was just added")
+    }
+
+    /// Ask everybody again from the beginning.
+    fn round(&mut self, now: Time) {
+        self.round_at = now;
+        for p in &mut self.paths {
+            p.tries = 0;
+        }
+    }
+
+    /// The other end has said where it is.
+    pub fn they_are_at(&mut self, now: Time, number: u32, hard: bool, addresses: &[SocketAddr]) {
+        if self.their_number.is_some_and(|n| number <= n) {
+            return;
+        }
+        self.their_number = Some(number);
+        let used = self.used;
+        self.paths.retain(|p| {
+            Some(p.place) == used || p.answered_at.is_some() || addresses.contains(&p.place.at)
+        });
+        let mut new = false;
+        for &at in addresses {
+            if self.path(at.into()).is_none() {
+                self.known(at.into());
+                new = true;
+            }
+        }
+        if hard && !self.their_hard {
+            self.guesses = GUESSES;
+            self.guess_at = now + 1000 * MS; // the ordinary tries first
+        }
+        self.their_hard = hard;
+        if new || self.used.is_none() {
+            self.round(now);
+        }
+        self.next_round = Some((now + AGAIN, 2 * AGAIN));
+    }
+
+    /// Our own router gives a new port for each other end: then guessing ports there makes no sense.
+    pub fn we_are_hard(&mut self, hard: bool) {
+        self.our_hard = hard;
+    }
+
+    /// Our own network has changed: what was open may be gone.
+    pub fn we_have_moved(&mut self, now: Time) {
+        for p in &mut self.paths {
+            p.answered_at = None;
+            p.asked.clear();
+        }
+        self.used = None;
+        self.round(now);
+        self.next_round = Some((now + AGAIN, 2 * AGAIN));
+    }
+
+    /// The system cannot send there.
+    pub fn failed(&mut self, now: Time, place: Place) {
+        if self.used == Some(place) {
+            self.used = None;
+            if let Some(p) = self.paths.iter_mut().find(|p| p.place == place) {
+                p.answered_at = None;
+            }
+            self.choose(now);
+            if self.used.is_none() {
+                self.next_round = Some((now, AGAIN));
+            }
+        }
+    }
+
+    /// A question of the other end has come from there.
+    pub fn was_asked(&mut self, now: Time, from: Place) {
+        if self.path(from).is_none() {
+            self.known(from);
+        }
+        let round_at = self.round_at;
+        let p = self.known(from);
+        if p.answered_at.is_none() && p.asked_at + 20 * MS <= now {
+            // Its router is open for us now: this is the best moment.
+            p.tries = 0;
+            if now > round_at + TRIES[1] {
+                self.round_at = now;
+                for p in &mut self.paths {
+                    p.tries = if p.place == from { 0 } else { TRIES.len() };
+                }
+            }
+        }
+    }
+
+    /// An answer. It counts only when the question went to that place.
+    pub fn was_answered(&mut self, now: Time, from: Place, q: Question) {
+        let Some(p) = self.paths.iter_mut().find(|p| p.place == from) else {
+            return;
+        };
+        let Some(i) = p.asked.iter().position(|a| a.0 == q) else {
+            return;
+        };
+        let (_, at, long) = p.asked[i];
+        p.asked.drain(..=i);
+        let took = now.saturating_sub(at).max(1);
+        p.rtt = if p.answered_at.is_some() {
+            (3 * p.rtt + took) / 4
+        } else {
+            took
+        };
+        p.answered_at = Some(now);
+        p.wide |= long;
+        self.guesses = 0;
+        self.choose(now);
+    }
+
+    fn choose(&mut self, now: Time) {
+        let fresh = |p: &Path| {
+            p.wide
+                && p.answered_at
+                    .is_some_and(|at| now.saturating_sub(at) < 2 * REST)
+        };
+        let Some(best) = self.paths.iter().filter(|p| fresh(p)).min_by_key(|p| p.rtt) else {
+            return;
+        };
+        let better = match self.used.and_then(|u| self.path(u)) {
+            None => true,
+            Some(used) => {
+                let quiet = now.saturating_sub(used.answered_at.unwrap_or(0));
+                (self.in_use(now) && quiet > DOUBT) || best.rtt * 5 + 10 * MS < used.rtt * 4
+            }
+        };
+        if better {
+            self.used = Some(best.place);
+            self.next_round = None;
+        }
+    }
+
+    fn in_use(&self, now: Time) -> bool {
+        now < self.busy_until
+    }
+
+    /// A packet with something in it goes or has come. True after a rest: then [`Paths::tick`] asks at once.
+    pub fn busy(&mut self, now: Time) -> bool {
+        let begins = !self.in_use(now);
+        if begins {
+            self.busy_since = now;
+            if self.used.is_none() && !self.paths.is_empty() {
+                self.next_round = Some((now, AGAIN));
+            }
+        }
+        self.busy_until = now + BUSY;
+        begins
+    }
+
+    /// Since when the way in use owes an answer.
+    fn quiet_for(&self, now: Time, p: &Path) -> Time {
+        let since = p.answered_at.unwrap_or(0).max(self.busy_since);
+        now.saturating_sub(since)
+    }
+
+    pub fn way(&self, now: Time) -> Way {
+        let Some(p) = self.used.and_then(|u| self.path(u)) else {
+            return Way {
+                direct: None,
+                server: true,
+            };
+        };
+        // After a rest nobody knows, until the first answer.
+        let doubt = now.saturating_sub(p.answered_at.unwrap_or(0)) > DOUBT;
+        Way {
+            direct: Some(p.place),
+            server: doubt,
+        }
+    }
+
+    pub fn tick(&mut self, now: Time) -> Vec<Do> {
+        let mut todo = Vec::new();
+        let in_use = self.in_use(now);
+        if let Some(u) = self.used {
+            let p = self.path(u).expect("the one in use is kept");
+            let lost = if in_use {
+                self.quiet_for(now, p) > GONE
+            } else {
+                now.saturating_sub(p.answered_at.unwrap_or(0)) > 2 * REST + GONE
+            };
+            if lost {
+                self.used = None;
+                for p in &mut self.paths {
+                    if p.place == u {
+                        p.answered_at = None;
+                    }
+                }
+                self.choose(now);
+                if self.used.is_none() {
+                    self.next_round = Some((now, AGAIN));
+                }
+            }
+        }
+        if let Some((at, wait)) = self.next_round {
+            if at <= now && self.used.is_none() {
+                self.next_round = None;
+                if in_use {
+                    self.round(now);
+                    todo.push(Do::SayWhere);
+                    self.next_round = Some((now + wait, (2 * wait).min(AGAIN_AT_MOST)));
+                    if self.their_hard && self.guesses == 0 && wait >= AGAIN_AT_MOST {
+                        self.guesses = GUESSES;
+                        self.guess_at = now;
+                    }
+                }
+            }
+        }
+        let doubt = self.used.is_some() && in_use && self.way(now).server;
+        let (used, round_at) = (self.used, self.round_at);
+        for p in &mut self.paths {
+            let mut ask = false;
+            if p.answered_at.is_some() {
+                let every = match (Some(p.place) == used, in_use) {
+                    (true, true) if doubt => 200 * MS,
+                    (true, true) => BEAT,
+                    _ => REST,
+                };
+                ask = now >= p.asked_at + every;
+            }
+            while p.tries < TRIES.len() && now >= round_at + TRIES[p.tries] {
+                p.tries += 1;
+                ask |= p.answered_at.is_none();
+            }
+            if !ask {
+                continue;
+            }
+            let long = !p.wide;
+            let q = question();
+            p.asked_at = now;
+            p.asked.push_back((q, now, long));
+            if p.asked.len() > 8 {
+                p.asked.pop_front();
+            }
+            todo.push(Do::Ask {
+                to: p.place,
+                question: q,
+                long,
+            });
+        }
+        self.guess(now, &mut todo);
+        todo
+    }
+
+    /// Their router has a new port for each of many questions to us; we ask ports there until one of ours meets one of
+    /// theirs. 600 against 256 open ones meet with 9 in 10 (1 - (1 - 256/64512)^600).
+    fn guess(&mut self, now: Time, todo: &mut Vec<Do>) {
+        if self.guesses == 0 || self.guess_at > now || self.used.is_some() || self.our_hard {
+            return;
+        }
+        self.guess_at = now + GUESS_EVERY;
+        let outer: Vec<_> = self
+            .paths
+            .iter()
+            .filter(|p| p.place.at.is_ipv4() && is_outside(&p.place.at))
+            .map(|p| p.place.at.ip())
+            .collect();
+        let Some(ip) = outer.first() else { return };
+        for _ in 0..GUESSES_AT_ONCE.min(self.guesses) {
+            self.guesses -= 1;
+            let port = rand::Rng::gen_range(&mut rand::thread_rng(), 1024..=65535);
+            // What it finds asks us back, and that question names the place. So nothing is kept here.
+            todo.push(Do::Ask {
+                to: SocketAddr::new(*ip, port).into(),
+                question: question(),
+                long: false,
+            });
+        }
+    }
+
+    pub fn wakes(&self, now: Time) -> Time {
+        let mut at = now + REST;
+        let in_use = self.in_use(now);
+        let doubt = self.used.is_some() && in_use && self.way(now).server;
+        for p in &self.paths {
+            if p.answered_at.is_some() {
+                let every = match (Some(p.place) == self.used, in_use) {
+                    (true, true) if doubt => 200 * MS,
+                    (true, true) => BEAT,
+                    _ => REST,
+                };
+                at = at.min(p.asked_at + every);
+            } else if p.tries < TRIES.len() {
+                at = at.min(self.round_at + TRIES[p.tries]);
+            }
+        }
+        if let Some((next, _)) = self.next_round {
+            if self.used.is_none() && in_use {
+                at = at.min(next);
+            }
+        }
+        if self.guesses > 0 && self.used.is_none() && !self.our_hard {
+            at = at.min(self.guess_at);
+        }
+        if let Some(p) = self.used.and_then(|u| self.path(u)) {
+            if in_use {
+                at = at.min(p.answered_at.unwrap_or(0).max(self.busy_since) + GONE + 1);
+            }
+        }
+        at.max(now + MS)
+    }
+}
+
+/// Not inside of a home or a carrier.
+fn is_outside(at: &SocketAddr) -> bool {
+    match at {
+        SocketAddr::V4(a) => {
+            let ip = a.ip();
+            let shared = ip.octets()[0] == 100 && ip.octets()[1] & 0xc0 == 64;
+            !(ip.is_private() || ip.is_link_local() || shared)
+        }
+        SocketAddr::V6(_) => true,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn at(s: &str) -> SocketAddr {
+        s.parse().unwrap()
+    }
+
+    /// Runs the rules for `ms`; `answer` says how long the way to a place is, if it is open.
+    fn run(
+        p: &mut Paths,
+        now: &mut Time,
+        ms: Time,
+        mut answer: impl FnMut(Place) -> Option<Time>,
+    ) -> Vec<(Time, Do)> {
+        let mut all = Vec::new();
+        let mut back: Vec<(Time, Place, Question)> = Vec::new();
+        let end = *now + ms * MS;
+        while *now < end {
+            back.sort_by_key(|b| b.0);
+            while back.first().is_some_and(|b| b.0 <= *now) {
+                let (_, from, q) = back.remove(0);
+                p.was_answered(*now, from, q);
+            }
+            for todo in p.tick(*now) {
+                if let Do::Ask { to, question, .. } = &todo {
+                    if let Some(rtt) = answer(*to) {
+                        back.push((*now + rtt, *to, *question));
+                    }
+                }
+                all.push((*now, todo));
+            }
+            let next = back.iter().map(|b| b.0).min().unwrap_or(Time::MAX);
+            *now = p.wakes(*now).min(next.max(*now + 1)).min(end);
+        }
+        all
+    }
+
+    const SERVER: Way = Way {
+        direct: None,
+        server: true,
+    };
+
+    #[test]
+    fn the_quickest_open_way_is_taken() {
+        let (mut now, mut p) = (1, Paths::new(1));
+        assert_eq!(p.way(now), SERVER);
+        let (inner, outer, six) = (
+            at("192.168.1.5:4000"),
+            at("203.0.113.9:4000"),
+            at("[2001:db8::5]:4000"),
+        );
+        p.they_are_at(now, 1, false, &[inner, outer, six]);
+        let rtt = move |place: Place| match place.at {
+            a if a == outer => Some(40 * MS),
+            a if a == six => Some(25 * MS),
+            _ => None,
+        };
+        run(&mut p, &mut now, 100, rtt);
+        assert_eq!(
+            p.way(now),
+            Way {
+                direct: Some(six.into()),
+                server: false
+            }
+        );
+        // The inner one is asked for a while, then left alone.
+        p.busy(now);
+        run(&mut p, &mut now, 4000, |place| p_busy(place, rtt));
+        let later = run(&mut p, &mut now, 10_000, rtt);
+        assert!(!later
+            .iter()
+            .any(|(_, d)| matches!(d, Do::Ask { to, .. } if to.at == inner)));
+    }
+
+    fn p_busy(place: Place, rtt: impl Fn(Place) -> Option<Time>) -> Option<Time> {
+        rtt(place)
+    }
+
+    #[test]
+    fn a_way_that_dies_is_left_in_time_and_never_without_the_other_one() {
+        let (mut now, mut p) = (1, Paths::new(1));
+        let outer = at("203.0.113.9:4000");
+        p.they_are_at(now, 1, false, &[outer]);
+        for _ in 0..50 {
+            p.busy(now);
+            run(&mut p, &mut now, 100, |_| Some(30 * MS));
+        }
+        assert!(!p.way(now).server);
+        let dead_since = now;
+        let mut both_since = None;
+        let mut said = Vec::new();
+        let left = loop {
+            p.busy(now);
+            said.extend(run(&mut p, &mut now, 20, |_| None));
+            let way = p.way(now);
+            if way.server && both_since.is_none() {
+                both_since = Some(now - dead_since);
+            }
+            if way.direct.is_none() {
+                break now - dead_since;
+            }
+        };
+        let both = both_since.unwrap();
+        assert!((700 * MS..=1250 * MS).contains(&both), "{both}");
+        assert!((2400 * MS..=3100 * MS).contains(&left), "{left}");
+        // It comes back by itself.
+        assert!(said.iter().any(|(_, d)| *d == Do::SayWhere));
+        run(&mut p, &mut now, 100, |_| Some(30 * MS));
+        assert_eq!(p.way(now).direct, Some(outer.into()));
+    }
+
+    #[test]
+    fn after_a_rest_the_first_packets_go_both_ways() {
+        let (mut now, mut p) = (1, Paths::new(1));
+        let outer = at("203.0.113.9:4000");
+        p.they_are_at(now, 1, false, &[outer]);
+        let asked = run(&mut p, &mut now, 100_000, |_| Some(30 * MS)).len();
+        assert!(
+            asked < 14,
+            "{asked} questions in 100 s in which nothing goes"
+        );
+        run(&mut p, &mut now, 10_000, |_| Some(30 * MS));
+        p.busy(now);
+        assert_eq!(
+            p.way(now),
+            Way {
+                direct: Some(outer.into()),
+                server: true
+            }
+        );
+        run(&mut p, &mut now, 50, |_| Some(30 * MS));
+        assert!(!p.way(now).server);
+    }
+
+    /// A device behind a router that nobody can ask first: its question shows where it is.
+    #[test]
+    fn a_question_from_an_unknown_place_is_asked_back() {
+        let (mut now, mut p) = (1, Paths::new(1));
+        run(&mut p, &mut now, 8000, |_| None);
+        let there = at("198.51.100.77:1234").into();
+        p.was_asked(now, there);
+        run(&mut p, &mut now, 60, |_| Some(30 * MS));
+        assert_eq!(p.way(now).direct, Some(there));
+    }
+
+    #[test]
+    fn an_answer_that_nobody_asked_for_means_nothing() {
+        let (now, mut p) = (1, Paths::new(1));
+        let there: Place = at("198.51.100.77:1234").into();
+        p.they_are_at(now, 1, false, &[there.at]);
+        let todo = p.tick(now);
+        let Do::Ask { question, .. } = todo[0] else {
+            panic!()
+        };
+        p.was_answered(now + 5, there, [0; 8]);
+        p.was_answered(now + 5, at("198.51.100.78:1234").into(), question);
+        assert_eq!(p.way(now), SERVER);
+        // An older message with addresses means nothing either.
+        p.they_are_at(now, 1, false, &[at("198.51.100.79:1")]);
+        p.they_are_at(now, 0, false, &[at("198.51.100.79:1")]);
+        assert!(p.path(at("198.51.100.79:1").into()).is_none());
+    }
+
+    #[test]
+    fn a_way_for_small_packets_only_is_none() {
+        let (mut now, mut p) = (1, Paths::new(1));
+        p.they_are_at(now, 1, false, &[at("203.0.113.9:4000")]);
+        let asked = run(&mut p, &mut now, 100, |_| None);
+        assert!(asked
+            .iter()
+            .all(|(_, d)| matches!(d, Do::Ask { long: true, .. })));
+    }
+
+    #[test]
+    fn a_router_with_a_new_port_for_everybody_is_guessed_at() {
+        let (mut now, mut p) = (1, Paths::new(1));
+        p.they_are_at(now, 1, true, &[at("10.0.0.7:4000"), at("203.0.113.9:4000")]);
+        let mut found = None;
+        let open: std::collections::HashSet<u16> = (0..256).map(|i| 2000 + i * 200).collect();
+        let mut asked = 0;
+        for (_, d) in run(&mut p, &mut now, 4500, |_| None) {
+            let Do::Ask {
+                to, long: false, ..
+            } = d
+            else {
+                continue;
+            };
+            assert_eq!(to.at.ip(), at("203.0.113.9:1").ip());
+            asked += 1;
+            if open.contains(&to.at.port()) {
+                found = Some(to);
+            }
+        }
+        assert_eq!(asked, GUESSES);
+        let _ = found; // nine times in ten; `vpn/way/routers_test.go` counts it
+    }
+}

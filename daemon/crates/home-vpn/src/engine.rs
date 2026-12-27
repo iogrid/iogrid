@@ -1,0 +1,1056 @@
+//! Brings the parts together, on one thread: what comes from the sockets and from our server goes through WireGuard into
+//! the connections of its device, and what those have to send goes back the best way there is.
+
+use std::cell::RefCell;
+use std::collections::{HashMap, VecDeque};
+use std::net::{IpAddr, SocketAddr};
+use std::rc::Rc;
+use std::sync::Arc;
+
+use base64::prelude::{Engine as _, BASE64_STANDARD};
+use boringtun::noise::rate_limiter::RateLimiter;
+use boringtun::noise::{Tunn, TunnResult};
+use boringtun::x25519::{PublicKey, StaticSecret};
+use bytes::Bytes;
+use serde_json::json;
+use tokio::sync::{mpsc, watch, Notify};
+
+use crate::clock::{took, Step};
+use crate::outside::{flow, Ports, Shared};
+use crate::packet;
+use crate::paths::{Do, Paths, Place};
+use crate::seal::{is_sealed, End, Keys, Words, AROUND, MOST_ADDRESSES};
+use crate::server::{self, Access, Event, FromServer, Line, MESSAGE};
+use crate::socket::{Received, Sender, Socket};
+use crate::stack::{Came, Stack};
+use crate::state::State;
+use crate::stun;
+use crate::tcp::Time;
+use crate::{Clock, Config, DeviceStatus, Status};
+
+const MS: Time = 1000;
+const S: Time = 1000 * MS;
+/// The largest packet of WireGuard with one of ours in it: a question of this length shows that all come through.
+const LONG: usize = packet::MTU + 32;
+/// An introduction that a newer one has replaced still takes what was on the way.
+const OLD: Time = 10 * S;
+/// How long a device's connections wait for it when it is gone.
+const WAITS: Time = 300 * S;
+const MOST_CONNS: usize = 64;
+/// How often our address outside is asked for. Many routers forget a port after 30 seconds.
+const STUN_EVERY: Time = 25 * S;
+const STUN_HOLDS: Time = 70 * S;
+const LOOK_EVERY: Time = 5 * S;
+/// Packets of one device before the next one has its turn.
+const TURN: usize = 64;
+/// Without our server the direct way goes on for so long; then a device that has been removed is out as well. And for so
+/// long a device may be silent.
+const ALONE: Time = 900 * S;
+
+/// One introduction by our server.
+struct Conn {
+    device: String,
+    keys: Keys,
+    theirs: PublicKey,
+    psk: [u8; 32],
+    slot: u32,
+    tunn: Tunn,
+    /// Data has come through it, so the device has it too.
+    confirmed: bool,
+    ends_at: Option<Time>,
+    /// The last sign of the device.
+    heard_at: Time,
+    paths: Paths,
+    look_at: Time,
+    /// The direct way that the device's connections know of.
+    told: Option<Place>,
+    /// Questions that have been answered, against an old one that a stranger sends again.
+    questions: VecDeque<crate::seal::Question>,
+    message: Vec<u8>,
+}
+
+struct Device {
+    name: String,
+    shared: Shared,
+    ports: Ports,
+    conn: Option<u32>,
+    alone_since: Time,
+    bytes: u64,
+}
+
+#[derive(Default)]
+struct Stun {
+    servers: Vec<SocketAddr>,
+    asked: HashMap<stun::Id, usize>,
+    tries: u8,
+    next_at: Time,
+    /// For each server, the address that it sees and when it said so.
+    seen: HashMap<usize, (SocketAddr, Time)>,
+}
+
+struct Engine {
+    clock: Clock,
+    config: Arc<Config>,
+    secret: StaticSecret,
+    limiter: Arc<RateLimiter>,
+    state: State,
+    sender: Sender,
+    line: Rc<RefCell<Option<Line>>>,
+    wake: Rc<Notify>,
+    conns: HashMap<u32, Conn>,
+    slots: u32,
+    by_slot: HashMap<u32, u32>,
+    by_place: HashMap<SocketAddr, u32>,
+    devices: HashMap<String, Device>,
+    stun: Stun,
+    inner: Vec<IpAddr>,
+    mapped: Option<SocketAddr>,
+    observed: VecDeque<SocketAddr>,
+    here: u32,
+    here_was: (bool, Vec<SocketAddr>),
+    look_at: Time,
+    second_at: Time,
+    alone_since: Option<Time>,
+    plain: Box<[u8]>,
+    sealed: Box<[u8]>,
+    status: watch::Sender<Status>,
+}
+
+/// Runs until `on` says no.
+pub async fn run(
+    config: Arc<Config>,
+    status: watch::Sender<Status>,
+    mut on: watch::Receiver<bool>,
+) {
+    let state = State::open(config.state.clone());
+    let mut sender = Sender::default();
+    match config.sockets(state.port) {
+        Ok(sockets) => sender.sockets = sockets,
+        // The way through our server is still there.
+        Err(error) => tracing::warn!(%error, "no socket for the direct way of the VPN"),
+    }
+    let (events, mut said) = mpsc::unbounded_channel();
+    let line = Rc::default();
+    let wake: Rc<Notify> = Rc::default();
+    let secret = StaticSecret::from(config.key);
+    let public = PublicKey::from(&secret);
+    let hello = json!({
+        "t": "home", "v": 1,
+        "key": BASE64_STANDARD.encode(public.as_bytes()),
+        "version": config.version,
+    });
+    let access = Access {
+        server: config.server.clone(),
+        credential: config.credential.clone(),
+        hello,
+    };
+    let keeps =
+        tokio::task::spawn_local(server::keep(access, Rc::clone(&line), events, wake.clone()));
+    let router = config.router(&sender);
+    let mut mapped = router.as_ref().map(|r| r.watch_external_address());
+
+    let mut engine = Engine {
+        clock: config.clock,
+        limiter: Arc::new(RateLimiter::new(&public, 100)),
+        config,
+        secret,
+        state,
+        sender,
+        line,
+        wake: wake.clone(),
+        conns: HashMap::new(),
+        slots: 0,
+        by_slot: HashMap::new(),
+        by_place: HashMap::new(),
+        devices: HashMap::new(),
+        stun: Stun::default(),
+        inner: Vec::new(),
+        mapped: None,
+        observed: VecDeque::new(),
+        here: 0,
+        here_was: Default::default(),
+        look_at: 0,
+        second_at: 0,
+        alone_since: None,
+        plain: vec![0; 2048].into(),
+        sealed: vec![0; 64 << 10].into(),
+        status,
+    };
+    engine.remember_port();
+    let mut received = Received::default();
+    let mut stun_servers = tokio::task::JoinSet::new();
+    loop {
+        let now = engine.clock.now();
+        let more = engine.work(now);
+        let until = if more { now } else { engine.wakes(now) };
+        let sockets = &engine.sender.sockets;
+        let which = tokio::select! {
+            biased;
+            _ = on.wait_for(|on| !on) => break,
+            // Others have their turn, too, when there is always something to send.
+            () = engine.clock.until(until) => None,
+            () = wake.notified() => None,
+            () = engine.sender.writable() => None,
+            n = first_readable(sockets) => Some(n),
+            Some(event) = said.recv() => {
+                if let Event::Said(FromServer::Welcome { stun, .. }) = &event {
+                    look_up(&mut stun_servers, stun);
+                }
+                engine.event(event);
+                while let Ok(event) = said.try_recv() {
+                    engine.event(event);
+                }
+                None
+            }
+            Some(Ok(found)) = stun_servers.join_next() => {
+                engine.stun_servers(found);
+                None
+            }
+            Ok(()) = changed(&mut mapped) => {
+                let at = mapped.as_mut().and_then(|m| *m.borrow_and_update());
+                engine.mapped = at.map(Into::into);
+                None
+            }
+        };
+        if more {
+            tokio::task::yield_now().await;
+        }
+        // Whatever it was: what lies there is taken along.
+        for i in 0..engine.sender.sockets.len() {
+            if which.is_none_or(|w| w == i) {
+                for _ in 0..4 {
+                    let Ok(n) = engine.sender.sockets[i].receive(&mut received) else {
+                        break;
+                    };
+                    for (from, datagram) in received.datagrams(n) {
+                        engine.datagram(from, datagram);
+                    }
+                }
+            }
+        }
+    }
+    engine.bye();
+    keeps.abort();
+    if let Some(router) = router {
+        router.deactivate();
+    }
+}
+
+async fn first_readable(sockets: &[Socket]) -> usize {
+    match sockets {
+        [] => std::future::pending().await,
+        [a] => {
+            a.readable().await;
+            0
+        }
+        [a, b, ..] => tokio::select! {
+            () = a.readable() => 0,
+            () = b.readable() => 1,
+        },
+    }
+}
+
+async fn changed<T>(watch: &mut Option<watch::Receiver<T>>) -> Result<(), watch::error::RecvError> {
+    match watch {
+        Some(watch) => watch.changed().await,
+        None => std::future::pending().await,
+    }
+}
+
+fn look_up(tasks: &mut tokio::task::JoinSet<Vec<SocketAddr>>, names: &[String]) {
+    tasks.abort_all();
+    *tasks = tokio::task::JoinSet::new();
+    let names: Vec<_> = names.iter().take(4).cloned().collect();
+    tasks.spawn(async move {
+        let mut all = Vec::new();
+        for name in names {
+            if let Ok(found) = tokio::net::lookup_host(&name).await {
+                let found: Vec<_> = found.collect();
+                // One address of each kind is enough.
+                all.extend(found.iter().find(|a| a.is_ipv4()));
+                all.extend(found.iter().find(|a| a.is_ipv6()));
+            }
+        }
+        all
+    });
+}
+
+impl Engine {
+    fn now(&self) -> Time {
+        self.clock.now()
+    }
+
+    /// The same port each time: the router then has the same one open.
+    fn remember_port(&mut self) {
+        if let Some(port) = self.sender.sockets.first().map(Socket::port) {
+            self.state.set_port(port);
+        }
+    }
+
+    // ---- Our server says something ----
+
+    fn event(&mut self, event: Event) {
+        let now = self.now();
+        match event {
+            Event::Said(FromServer::Welcome { devices, .. }) => {
+                self.alone_since = None;
+                if let Some(devices) = devices {
+                    self.part_if(now, |conn| !devices.contains(&conn.device));
+                }
+            }
+            Event::Said(FromServer::Meet {
+                conn,
+                key,
+                psk,
+                device,
+                name,
+            }) => {
+                if let Err(why) = self.meet(now, conn, &key, &psk, device, name) {
+                    tracing::warn!(why, "a device was not let in");
+                    self.say(&json!({"t": "no", "conn": conn, "why": why}));
+                }
+            }
+            Event::Said(FromServer::Gone { conn }) => self.part(now, conn),
+            Event::Said(FromServer::Removed { device }) => {
+                self.part_if(now, |conn| conn.device == device);
+            }
+            Event::Said(FromServer::Other) => {}
+            Event::Packets(message) => self.message(&message),
+            Event::Lost => self.alone_since = Some(now),
+        }
+    }
+
+    fn say(&self, words: &serde_json::Value) {
+        if let Some(line) = &*self.line.borrow() {
+            line.say(words);
+        }
+    }
+
+    fn meet(
+        &mut self,
+        now: Time,
+        id: u32,
+        key: &str,
+        psk: &str,
+        device: String,
+        name: String,
+    ) -> Result<(), &'static str> {
+        let bytes =
+            |s: &str| -> Option<[u8; 32]> { BASE64_STANDARD.decode(s).ok()?.try_into().ok() };
+        let theirs = PublicKey::from(bytes(key).ok_or("bad_key")?);
+        let psk = bytes(psk).ok_or("bad_key")?;
+        if device.is_empty() || device.len() > 100 {
+            return Err("busy");
+        }
+        if self.conns.len() >= MOST_CONNS {
+            let oldest = self.conns.iter().min_by_key(|(_, c)| c.heard_at);
+            if let Some(oldest) = oldest.map(|(id, _)| *id) {
+                self.part(now, oldest);
+            }
+        }
+        // Our server introduces a device; which key it has, this home remembers by itself.
+        if !self.state.is_known(&device, theirs.as_bytes()) {
+            return Err("other_key");
+        }
+        let keys = Keys::new(End::Home, &self.secret, &theirs, &psk).ok_or("bad_key")?;
+        self.slots = (self.slots + 1) & 0x00ff_ffff;
+        let slot = self.slots;
+        let conn = Conn {
+            device: device.clone(),
+            keys,
+            theirs,
+            psk,
+            slot,
+            tunn: self.tunn(&theirs, psk, slot),
+            confirmed: false,
+            ends_at: None,
+            heard_at: now,
+            paths: Paths::new(now),
+            look_at: now,
+            told: None,
+            questions: VecDeque::new(),
+            message: Vec::new(),
+        };
+        self.by_slot.insert(slot, id);
+        self.conns.insert(id, conn);
+        let name: String = name.chars().filter(|c| !c.is_control()).take(60).collect();
+        let known = self.devices.entry(device).or_insert_with(|| Device {
+            name: String::new(),
+            shared: Shared {
+                stack: Rc::new(RefCell::new(Stack::default())),
+                wake: self.wake.clone(),
+                clock: self.clock,
+                outside: self.config.outside.clone(),
+                resolvers: self.config.resolvers.clone().into(),
+            },
+            ports: Ports::default(),
+            conn: None,
+            alone_since: now,
+            bytes: 0,
+        });
+        known.name = name;
+        self.say_where(id);
+        Ok(())
+    }
+
+    fn tunn(&self, theirs: &PublicKey, psk: [u8; 32], slot: u32) -> Tunn {
+        let limiter = Some(self.limiter.clone());
+        Tunn::new(self.secret.clone(), *theirs, Some(psk), None, slot, limiter)
+    }
+
+    fn part_if(&mut self, now: Time, which: impl Fn(&Conn) -> bool) {
+        let all = self.conns.iter().filter(|(_, c)| which(c));
+        let all: Vec<_> = all.map(|(id, _)| *id).collect();
+        for id in all {
+            self.part(now, id);
+        }
+    }
+
+    fn part(&mut self, now: Time, id: u32) {
+        let Some(conn) = self.conns.remove(&id) else {
+            return;
+        };
+        self.by_slot.remove(&conn.slot);
+        self.by_place.retain(|_, c| *c != id);
+        // The newest of the others takes its place.
+        let next = self
+            .conns
+            .iter()
+            .filter(|(_, c)| c.device == conn.device && c.confirmed)
+            .map(|(id, _)| *id)
+            .max();
+        if let Some(device) = self.devices.get_mut(&conn.device) {
+            if device.conn == Some(id) {
+                device.conn = next;
+                device.alone_since = now;
+            }
+        }
+    }
+
+    // ---- Addresses ----
+
+    fn addresses(&self, now: Time) -> (bool, Vec<SocketAddr>) {
+        let mut all = Vec::new();
+        for ip in &self.inner {
+            let socket = &self.sender.sockets.get(usize::from(ip.is_ipv6()));
+            all.extend(socket.map(|s| SocketAddr::new(*ip, s.port())));
+        }
+        all.extend(self.mapped);
+        let seen = || {
+            let fresh = |s: &&(SocketAddr, Time)| now.saturating_sub(s.1) < STUN_HOLDS;
+            self.stun.seen.values().filter(fresh).map(|s| s.0)
+        };
+        all.extend(seen());
+        all.extend(self.observed.iter());
+        let mut known = std::collections::HashSet::new();
+        all.retain(|a| known.insert(*a));
+        all.truncate(MOST_ADDRESSES);
+        let ports: std::collections::HashSet<_> = seen().filter(SocketAddr::is_ipv4).collect();
+        (ports.len() > 1, all)
+    }
+
+    /// Tells each device when something about our addresses has changed.
+    fn look_where(&mut self, now: Time) {
+        let is = self.addresses(now);
+        let mut sorted = is.clone();
+        sorted.1.sort();
+        if sorted == self.here_was {
+            return;
+        }
+        self.here_was = sorted;
+        self.here += 1;
+        let all: Vec<_> = self.conns.keys().copied().collect();
+        for id in all {
+            self.say_where(id);
+        }
+    }
+
+    fn say_where(&mut self, id: u32) {
+        let (hard, addresses) = self.addresses(self.now());
+        self.here += 1;
+        let number = self.here;
+        let Some(conn) = self.conns.get_mut(&id) else {
+            return;
+        };
+        conn.paths.we_are_hard(hard);
+        let words = Words::Here {
+            number,
+            hard,
+            addresses,
+        };
+        let sealed = conn.keys.seal(&words, 0);
+        server::put(&mut conn.message, id, &sealed);
+        if let Some((place, _)) = conn.paths.used() {
+            self.sender.put(place.at, sealed.len(), |to| {
+                to.copy_from_slice(&sealed);
+                sealed.len()
+            });
+        }
+    }
+
+    fn stun_servers(&mut self, found: Vec<SocketAddr>) {
+        self.stun = Stun {
+            servers: found,
+            ..Default::default()
+        };
+    }
+
+    fn ask_stun(&mut self, now: Time) {
+        if self.stun.servers.is_empty() || now < self.stun.next_at || self.line.borrow().is_none() {
+            return;
+        }
+        if self.stun.tries == 0 {
+            self.stun.asked.clear();
+        }
+        let answered: Vec<_> = self
+            .stun
+            .seen
+            .iter()
+            .filter(|(_, s)| now.saturating_sub(s.1) < 2 * S)
+            .map(|(i, _)| *i)
+            .collect();
+        for (i, server) in self.stun.servers.iter().enumerate() {
+            let v6 = server.is_ipv6();
+            if (self.stun.tries > 0 && answered.contains(&i))
+                || (v6 && self.sender.sockets.len() < 2)
+            {
+                continue;
+            }
+            let id: stun::Id = rand::random();
+            self.stun.asked.insert(id, i);
+            self.sender.put(*server, 20, |to| {
+                to.copy_from_slice(&stun::question(&id));
+                20
+            });
+        }
+        self.stun.tries += 1;
+        self.stun.next_at = now
+            + match self.stun.tries {
+                1 => 300 * MS,
+                2 => 800 * MS,
+                _ => {
+                    self.stun.tries = 0;
+                    // At most a few seconds of difference, so that not all homes ask together.
+                    STUN_EVERY - u64::from(rand::random::<u16>()) * 50
+                }
+            };
+    }
+
+    fn look_at_interfaces(&mut self, now: Time) {
+        let inner = self.config.own_addresses();
+        if inner == self.inner {
+            return;
+        }
+        let first = self.inner.is_empty();
+        self.inner = inner;
+        if !first {
+            tracing::info!("this computer has other addresses: looking for the direct way again");
+            self.observed.clear();
+            self.stun.seen.clear();
+            for conn in self.conns.values_mut() {
+                conn.paths.we_have_moved(now);
+                conn.look_at = now;
+            }
+        }
+        (self.stun.tries, self.stun.next_at) = (0, now);
+    }
+
+    // ---- Something has come ----
+
+    /// All packets of one message of our server.
+    fn message(&mut self, message: &Bytes) {
+        let Some((id, packets)) = server::packets(message) else {
+            return;
+        };
+        for packet in packets {
+            if is_sealed(packet) {
+                self.sealed(None, Some(id), packet);
+            } else {
+                self.tunnel(id, None, packet);
+            }
+        }
+    }
+
+    fn datagram(&mut self, from: SocketAddr, datagram: &mut [u8]) {
+        let from = SocketAddr::new(from.ip().to_canonical(), from.port());
+        if is_sealed(datagram) {
+            self.sealed(Some(from), None, datagram);
+        } else if stun::is_stun(datagram) {
+            self.stun_answer(datagram);
+        } else if datagram.len() >= 16 && (1..=4).contains(&datagram[0]) && datagram[1..4] == [0; 3]
+        {
+            let id = match datagram[0] {
+                // The first message of a greeting names nobody that is seen before its key is opened. The place is
+                // known by the questions that went before it.
+                1 => self.by_place.get(&from).copied(),
+                2 => slot(datagram, 8).and_then(|s| self.by_slot.get(&s).copied()),
+                _ => slot(datagram, 4).and_then(|s| self.by_slot.get(&s).copied()),
+            };
+            if let Some(id) = id {
+                self.tunnel(id, Some(from), datagram);
+            }
+        }
+    }
+
+    fn stun_answer(&mut self, datagram: &[u8]) {
+        let Some((id, seen)) = stun::read(datagram) else {
+            return;
+        };
+        if let Some(server) = self.stun.asked.remove(&id) {
+            let now = self.now();
+            self.stun.seen.insert(server, (seen, now));
+            self.look_where(now);
+        }
+    }
+
+    fn sealed(&mut self, from: Option<SocketAddr>, id: Option<u32>, message: &[u8]) {
+        let now = self.now();
+        // Only one of them has the keys. There are a few, and a wrong one is seen at its first bytes.
+        let found = match id {
+            Some(id) => self
+                .conns
+                .get(&id)
+                .and_then(|c| Some((id, c.keys.open(message)?))),
+            None => self
+                .conns
+                .iter()
+                .find_map(|(id, c)| Some((*id, c.keys.open(message)?))),
+        };
+        let Some((id, words)) = found else { return };
+        let conn = self.conns.get_mut(&id).expect("it was just found");
+        conn.heard_at = now;
+        conn.look_at = now;
+        match words {
+            Words::Ask(question) => {
+                let answer = conn.keys.seal(&Words::Yes(question, from), 0);
+                let Some(from) = from else {
+                    server::put(&mut conn.message, id, &answer);
+                    return;
+                };
+                if conn.questions.contains(&question) {
+                    return; // somebody has kept it and sends it again
+                }
+                conn.questions.push_back(question);
+                if conn.questions.len() > 256 {
+                    conn.questions.pop_front();
+                }
+                self.by_place.insert(from, id);
+                conn.paths.was_asked(now, from.into());
+                self.sender.put(from, answer.len(), |to| {
+                    to.copy_from_slice(&answer);
+                    answer.len()
+                });
+            }
+            Words::Yes(question, seen) => {
+                if let Some(from) = from {
+                    conn.paths.was_answered(now, from.into(), question);
+                    if let Some(seen) = seen {
+                        self.observed(now, seen);
+                    }
+                }
+            }
+            Words::Here {
+                number,
+                hard,
+                addresses,
+            } => conn.paths.they_are_at(now, number, hard, &addresses),
+            Words::Bye => self.part(now, id),
+        }
+    }
+
+    /// How the other end sees us: perhaps a new address, for example of a line that nobody asked STUN about.
+    fn observed(&mut self, now: Time, at: SocketAddr) {
+        if self.here_was.1.contains(&at) || self.observed.contains(&at) {
+            return;
+        }
+        self.observed.push_front(at);
+        self.observed.truncate(4);
+        self.look_where(now);
+    }
+
+    /// A packet of WireGuard.
+    fn tunnel(&mut self, id: u32, from: Option<SocketAddr>, datagram: &[u8]) {
+        let now = self.now();
+        let Some(conn) = self.conns.get_mut(&id) else {
+            return;
+        };
+        let is_data = datagram.first() == Some(&4);
+        let mut input = datagram;
+        loop {
+            let ip = from.map(|a| a.ip());
+            let opened = took(Step::Open, || {
+                conn.tunn.decapsulate(ip, input, &mut self.sealed)
+            });
+            match opened {
+                TunnResult::WriteToNetwork(answer) => {
+                    // The answer to a greeting goes every way that is known: nothing is quicker than the first one.
+                    if let Some(from) = from {
+                        self.sender.put(from, answer.len(), |to| {
+                            to.copy_from_slice(answer);
+                            answer.len()
+                        });
+                    } else {
+                        server::put(&mut conn.message, id, answer);
+                    }
+                    input = &[];
+                }
+                TunnResult::WriteToTunnelV4(packet, _) => {
+                    let length = packet.len();
+                    if conn.paths.busy(now) {
+                        conn.look_at = now;
+                    }
+                    if let Some(device) = self.devices.get_mut(&conn.device) {
+                        device.bytes += length as u64;
+                        let s = &device.shared;
+                        let came = took(Step::Came, || s.stack.borrow_mut().came(now, packet));
+                        match came {
+                            Came::Open(flow_id, to) => {
+                                tokio::task::spawn_local(flow(s.clone(), flow_id, to));
+                            }
+                            Came::Datagram(port, to, data) => {
+                                device.ports.send(s, port, to, data, packet);
+                            }
+                            Came::Done => {}
+                        }
+                    }
+                    break;
+                }
+                TunnResult::Err(error) => {
+                    tracing::trace!(?error, "a packet of the VPN was refused");
+                    return;
+                }
+                _ => break,
+            }
+        }
+        conn.heard_at = now;
+        if is_data && !conn.confirmed {
+            conn.confirmed = true;
+            self.confirmed(now, id);
+        }
+    }
+
+    /// The device has the keys of this introduction: from now on everything goes by it.
+    fn confirmed(&mut self, now: Time, id: u32) {
+        let Some(name) = self.conns.get(&id).map(|c| c.device.clone()) else {
+            return;
+        };
+        for (other, conn) in &mut self.conns {
+            if *other < id && conn.device == name && conn.ends_at.is_none() {
+                conn.ends_at = Some(now + OLD);
+            }
+        }
+        if let Some(device) = self.devices.get_mut(&name) {
+            if device.conn.is_none_or(|c| c < id) {
+                let again = device.conn.replace(id).is_some() || device.bytes > 0;
+                if again {
+                    device.shared.stack.borrow_mut().another_way(now);
+                }
+            }
+        }
+    }
+
+    // ---- Something goes out ----
+
+    /// One round of everything that is due; whether there is more to do at once.
+    fn work(&mut self, now: Time) -> bool {
+        if now >= self.second_at {
+            self.second_at = now + S;
+            self.every_second(now);
+        }
+        self.ask_stun(now);
+        self.look_at_paths(now);
+        let more = self.pump(now);
+        let mut failed = Vec::new();
+        self.sender.flush(&mut failed);
+        for at in failed {
+            for conn in self.conns.values_mut() {
+                conn.paths.failed(now, at.into());
+                conn.look_at = now;
+            }
+        }
+        self.hand_over();
+        more
+    }
+
+    fn every_second(&mut self, now: Time) {
+        self.limiter.reset_count();
+        if now >= self.look_at {
+            self.look_at = now + LOOK_EVERY;
+            self.look_at_interfaces(now);
+        }
+        self.look_where(now);
+        self.part_if(now, |c| {
+            c.ends_at.is_some_and(|at| at <= now) || now > c.heard_at + ALONE
+        });
+        if self.alone_since.is_some_and(|at| now > at + ALONE) && !self.conns.is_empty() {
+            tracing::info!("our server is away for too long: the VPN waits for it");
+            self.part_if(now, |_| true);
+        }
+        // The timers of WireGuard count in seconds.
+        let ids: Vec<_> = self.conns.keys().copied().collect();
+        for id in ids {
+            let conn = self.conns.get_mut(&id).expect("it is there");
+            match conn.tunn.update_timers(&mut self.sealed) {
+                TunnResult::WriteToNetwork(packet) => {
+                    let way = conn.paths.way(now);
+                    put(
+                        &mut self.sender,
+                        way.direct,
+                        way.server,
+                        &mut conn.message,
+                        id,
+                        packet,
+                    );
+                }
+                TunnResult::Err(_) => {
+                    // Nothing for minutes. It begins anew when the device comes back.
+                    let (theirs, psk, slot) = (conn.theirs, conn.psk, conn.slot);
+                    let new = self.tunn(&theirs, psk, slot);
+                    let conn = self.conns.get_mut(&id).expect("it is there");
+                    conn.tunn = new;
+                    conn.confirmed = false;
+                }
+                _ => {}
+            }
+        }
+        let here: std::collections::HashSet<_> =
+            self.conns.values().map(|c| c.device.clone()).collect();
+        self.devices.retain(|name, device| {
+            if here.contains(name) {
+                device.alone_since = now;
+                return true;
+            }
+            let stays = now < device.alone_since + WAITS;
+            if !stays {
+                device.shared.stack.borrow_mut().end();
+                device.ports.end();
+            }
+            stays
+        });
+        self.tell_status();
+    }
+
+    fn tell_status(&mut self) {
+        let mut devices: Vec<_> = self
+            .devices
+            .iter()
+            .map(|(id, d)| {
+                let conn = d.conn.and_then(|c| self.conns.get(&c));
+                DeviceStatus {
+                    id: id.clone(),
+                    name: d.name.clone(),
+                    direct: conn.map(|c| c.paths.used().is_some()),
+                    rtt_us: conn.and_then(|c| c.paths.used()).map(|u| u.1),
+                    bytes: d.bytes,
+                    connections: d.shared.stack.borrow().len(),
+                }
+            })
+            .collect();
+        devices.sort_by(|a, b| a.id.cmp(&b.id));
+        let new = Status {
+            server: self.line.borrow().is_some(),
+            devices,
+        };
+        self.status.send_if_modified(|old| {
+            let changed = *old != new;
+            *old = new;
+            changed
+        });
+    }
+
+    fn look_at_paths(&mut self, now: Time) {
+        let mut tell_where = Vec::new();
+        let mut told = Vec::new();
+        for (id, conn) in &mut self.conns {
+            if now < conn.look_at {
+                continue;
+            }
+            for todo in conn.paths.tick(now) {
+                match todo {
+                    Do::Ask { to, question, long } => {
+                        let long = if long { LONG } else { AROUND };
+                        let sealed = conn.keys.seal(&Words::Ask(question), long);
+                        self.sender.put(to.at, sealed.len(), |space| {
+                            space.copy_from_slice(&sealed);
+                            sealed.len()
+                        });
+                    }
+                    Do::SayWhere => tell_where.push(*id),
+                }
+            }
+            conn.look_at = conn.paths.wakes(now);
+            let used = conn.paths.used();
+            if used.map(|u| u.0) != conn.told {
+                conn.told = used.map(|u| u.0);
+                told.push((*id, conn.device.clone(), used.is_some()));
+            }
+            if let Some(device) = self.devices.get(&conn.device) {
+                if device.conn == Some(*id) {
+                    device.shared.stack.borrow_mut().rtt = used.map(|u| u.1);
+                }
+            }
+        }
+        for id in tell_where {
+            self.say_where(id);
+        }
+        for (id, device, direct) in told {
+            tracing::debug!(id, direct, "the way to a device has changed");
+            self.say(&json!({"t": "way", "conn": id, "direct": direct}));
+            if let Some(device) = self.devices.get(&device) {
+                if device.conn == Some(id) {
+                    device.shared.stack.borrow_mut().another_way(now);
+                }
+            }
+        }
+    }
+
+    /// Takes packets out of the connections, as long as the way takes them.
+    fn pump(&mut self, now: Time) -> bool {
+        let line_full = self.line.borrow().as_ref().is_none_or(Line::is_full);
+        let mut more = false;
+        for device in self.devices.values_mut() {
+            let Some(id) = device.conn else { continue };
+            let Some(conn) = self.conns.get_mut(&id) else {
+                continue;
+            };
+            let mut stack = device.shared.stack.borrow_mut();
+            stack.tick(now);
+            for turn in 0..=TURN {
+                if !stack.waits() {
+                    break;
+                }
+                let way = conn.paths.way(now);
+                let server = way.server && !line_full && conn.message.len() < MESSAGE - 2000;
+                if way.direct.is_none() && !server || self.sender.is_full() {
+                    break; // `wakes` or the line itself calls again
+                }
+                if turn == TURN {
+                    more = true;
+                    break;
+                }
+                let Some(n) = took(Step::Next, || stack.next(now, &mut self.plain)) else {
+                    break;
+                };
+                device.bytes += n as u64;
+                if conn.paths.busy(now) {
+                    conn.look_at = now;
+                    more = true;
+                }
+                let plain = &self.plain[..n];
+                let tunn = &mut conn.tunn;
+                let mut seal =
+                    |space: &mut [u8]| match took(Step::Seal, || tunn.encapsulate(plain, space)) {
+                        TunnResult::WriteToNetwork(packet) => packet.len(),
+                        _ => 0,
+                    };
+                match way.direct {
+                    Some(place) if !server => {
+                        self.sender.put(place.at, n.max(116) + 32, seal);
+                    }
+                    direct => {
+                        let length = seal(&mut self.sealed);
+                        let packet = &self.sealed[..length];
+                        put(
+                            &mut self.sender,
+                            direct,
+                            server,
+                            &mut conn.message,
+                            id,
+                            packet,
+                        );
+                    }
+                }
+            }
+        }
+        more
+    }
+
+    /// What has gathered for the way through our server.
+    fn hand_over(&mut self) {
+        let line = self.line.borrow();
+        for conn in self.conns.values_mut() {
+            if !conn.message.is_empty() {
+                let message = std::mem::take(&mut conn.message);
+                if let Some(line) = &*line {
+                    line.packets(message);
+                }
+            }
+        }
+    }
+
+    fn wakes(&self, now: Time) -> Time {
+        let mut at = self.second_at;
+        if !self.stun.servers.is_empty() && self.line.borrow().is_some() {
+            at = at.min(self.stun.next_at);
+        }
+        let line_full = self.line.borrow().as_ref().is_none_or(Line::is_full);
+        for conn in self.conns.values() {
+            at = at.min(conn.look_at);
+        }
+        for device in self.devices.values() {
+            let Some(conn) = device.conn.and_then(|c| self.conns.get(&c)) else {
+                continue;
+            };
+            let blocked =
+                self.sender.is_full() || (conn.paths.way(now).direct.is_none() && line_full);
+            if !blocked {
+                at = at.min(device.shared.stack.borrow().wakes().unwrap_or(Time::MAX));
+            }
+        }
+        at.max(now)
+    }
+
+    /// The owner has switched it off: every device hears it at once.
+    fn bye(&mut self) {
+        let mut ids: Vec<_> = self.conns.keys().copied().collect();
+        ids.sort_unstable();
+        for id in ids {
+            let conn = self.conns.get_mut(&id).expect("it is there");
+            let sealed = conn.keys.seal(&Words::Bye, 0);
+            let direct = conn.paths.used().map(|u| u.0);
+            put(
+                &mut self.sender,
+                direct,
+                true,
+                &mut conn.message,
+                id,
+                &sealed,
+            );
+        }
+        self.sender.flush(&mut Vec::new());
+        self.hand_over();
+        for device in self.devices.values() {
+            device.shared.stack.borrow_mut().end();
+            device.ports.end();
+        }
+        self.status.send_replace(Status::default());
+    }
+}
+
+/// One of our numbers in a header of WireGuard. The lowest byte counts its sessions.
+fn slot(datagram: &[u8], at: usize) -> Option<u32> {
+    let number: [u8; 4] = datagram.get(at..at + 4)?.try_into().ok()?;
+    Some(u32::from_le_bytes(number) >> 8)
+}
+
+fn put(
+    sender: &mut Sender,
+    direct: Option<Place>,
+    server: bool,
+    message: &mut Vec<u8>,
+    id: u32,
+    packet: &[u8],
+) {
+    if packet.is_empty() {
+        return;
+    }
+    if let Some(place) = direct {
+        sender.put(place.at, packet.len(), |to| {
+            to.copy_from_slice(packet);
+            packet.len()
+        });
+    }
+    if server {
+        server::put(message, id, packet);
+    }
+}

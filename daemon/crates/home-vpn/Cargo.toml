@@ -1,0 +1,61 @@
+[package]
+name = "iogrid-home-vpn"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+description = "The home's end of a VPN for the owner's own devices: WireGuard straight to this computer, ended in this program."
+
+[lib]
+name = "iogrid_home_vpn"
+path = "src/lib.rs"
+
+[features]
+default = []
+# How long each step takes, for `examples/made_up_home.rs`. It costs a few percent, so nobody else has it.
+clock = []
+# A made-up network under the sockets, for `e2e/vpn-direct`. Never in the program that people get.
+pretend = []
+
+[dependencies]
+iogrid-routing = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+futures = { workspace = true }
+bytes = { workspace = true }
+rand = "0.8"
+base64 = "0.22"
+if-addrs = "0.13"
+
+# WireGuard. The same commit as in `iogrid-routing`, which says why it is one.
+boringtun = { git = "https://github.com/cloudflare/boringtun", rev = "253f7afb2b", default-features = false }
+# The messages between the two ends (`seal.rs`): the first is in every program of ours for TLS, the second in boringtun.
+ring = "0.17"
+chacha20poly1305 = "0.10"
+
+# Many packets in one call of the system, on Linux, macOS and Windows (MIT or Apache-2.0).
+quinn-udp = { version = "0.6", default-features = false, features = ["tracing"] }
+socket2 = "0.6"
+
+# The way through our server: a WebSocket on port 443 (MIT).
+tokio-tungstenite = { version = "0.28", default-features = false, features = ["connect", "rustls-tls-webpki-roots"] }
+
+# A port that the home's router opens: PCP, NAT-PMP and UPnP (MIT or Apache-2.0).
+portmapper = { version = "0.20", default-features = false }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }
+async-trait = { workspace = true }
+tracing-subscriber = { workspace = true }
+rustls = { workspace = true }
+# Another TCP, to try ours against (0BSD).
+smoltcp = { version = "0.14", default-features = false, features = ["std", "medium-ip", "proto-ipv4", "socket-tcp", "socket-tcp-cubic", "assembler-max-segment-count-32"] }
+
+[[example]]
+name = "made_up_home"
+required-features = ["clock", "pretend"]

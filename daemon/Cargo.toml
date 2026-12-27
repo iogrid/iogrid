@@ -5,6 +5,7 @@ members = [
     "crates/transport",
     "crates/routing",
     "crates/line",
+    "crates/home-vpn",
     "crates/workload-ios",
     "crates/workload-program",
     "crates/anti-abuse",
@@ -114,6 +115,7 @@ iogrid-core = { path = "crates/core" }
 iogrid-transport = { path = "crates/transport" }
 iogrid-routing = { path = "crates/routing" }
 iogrid-line = { path = "crates/line" }
+iogrid-home-vpn = { path = "crates/home-vpn" }
 iogrid-workload-ios = { path = "crates/workload-ios" }
 iogrid-workload-program = { path = "crates/workload-program" }
 iogrid-anti-abuse = { path = "crates/anti-abuse" }
@@ -131,6 +133,11 @@ opt-level = 3
 panic = "abort"
 debug = false
 incremental = false
+
+# Tests that count bytes and milliseconds: quick to run, quick enough to build.
+[profile.quick]
+inherits = "dev"
+opt-level = 2
 
 [profile.dev]
 opt-level = 0
