@@ -83,6 +83,29 @@ describe("the public page", () => {
     }
   });
 
+  it("changes by itself when a service opens: the price list alone says so", async () => {
+    vi.resetModules();
+    vi.doMock("@/content/products", async (real) => {
+      const all = await real<typeof import("@/content/products")>();
+      return { ...all, PRODUCTS: { ...all.PRODUCTS, gpu: { name: "AI models", page: "/models", summary: "It runs.", state: "available", price: "0.2 GRID an answer" } } };
+    });
+    try {
+      const { default: Page, metadata: said } = await import("@/app/page");
+      const { container } = render(await Page());
+      const part = container.querySelector<HTMLElement>("#models")!;
+      expect(part).toHaveClass("runs");
+      expect(part).toHaveTextContent(/^AI modelsRuns today.*85\s%.*0\.2 GRID an answer/);
+      expect(part).not.toHaveTextContent(COMING);
+      expect(within(part).getByRole("link")).toHaveAttribute("href", "/prices");
+      const windows = within(screen.getByRole("list", { name: "Computers you can share" })).getAllByRole("listitem")[0];
+      expect(windows).toHaveTextContent("earns today");
+      expect(said.description).toContain("Coming: Computers, VPN.");
+    } finally {
+      vi.doUnmock("@/content/products");
+      vi.resetModules();
+    }
+  });
+
   it("names all five to a search engine too, each with its state", () => {
     expect(metadata.description).toContain("Today, by invitation: Phones, App builds. Coming: Computers, AI models, VPN.");
   });

@@ -21,7 +21,11 @@ var reads = map[string]bool{
 	"GET /v1/apps":                                true,
 	"GET /v1/appEncryptionDeclarations":           true,
 	"GET /v1/apps/{id}/appAvailabilityV2":         true,
+	"GET /v1/apps/{id}/appPriceSchedule":          true,
 	"GET /v1/apps/{id}/appStoreVersions":          true,
+	"GET /v1/apps/{id}/betaAppLocalizations":      true,
+	"GET /v1/apps/{id}/betaAppReviewDetail":       true,
+	"GET /v1/apps/{id}/betaLicenseAgreement":      true,
 	"GET /v1/apps/{id}/buildUploads":              true,
 	"GET /v1/betaGroups":                          true,
 	"GET /v1/betaGroups/{id}/betaTesters":         true,
@@ -31,6 +35,7 @@ var reads = map[string]bool{
 	"GET /v1/builds/{id}/buildBetaDetail":         true,
 	"GET /v1/bundleIds":                           true,
 	"GET /v1/bundleIds/{id}/bundleIdCapabilities": true,
+	"GET /v1/bundleIds/{id}/profiles":             true,
 	"GET /v1/certificates":                        true,
 	"GET /v1/profiles":                            true,
 	"GET /v1/profiles/{id}/certificates":          true,
@@ -43,9 +48,11 @@ var reads = map[string]bool{
 // step can revoke a certificate, delete a profile or remove a tester. It makes no certificate,
 // registers no iPhone and gives nothing to the App Store.
 var writes = map[string][]string{
-	"look":     nil,
-	"profiles": {"POST /v1/profiles"},
-	"upload":   {"POST /v1/buildUploads", "POST /v1/buildUploadFiles", "PATCH /v1/buildUploadFiles/{id}"},
+	"look": nil,
+	// Both only add: an identifier that is there keeps its name, and no capability is switched off.
+	"identifiers": {"POST /v1/bundleIds", "POST /v1/bundleIdCapabilities"},
+	"profiles":    {"POST /v1/profiles"},
+	"upload":      {"POST /v1/buildUploads", "POST /v1/buildUploadFiles", "PATCH /v1/buildUploadFiles/{id}"},
 	// The third one could also end a build for its testers. noPapers is the only one that sends it, and it does not.
 	"declare": {"POST /v1/appEncryptionDeclarations", "POST /v1/appEncryptionDeclarations/{id}/relationships/builds", "PATCH /v1/builds/{id}"},
 	"invite": {"POST /v1/betaGroups", "POST /v1/betaTesters", "POST /v1/betaGroups/{id}/relationships/betaTesters",
@@ -189,6 +196,10 @@ type thing struct {
 	Type       string          `json:"type"`
 	ID         string          `json:"id"`
 	Attributes json.RawMessage `json:"attributes,omitempty"`
+	// Relationships are the two that this program follows.
+	Relationships struct {
+		Territory, BuildBetaDetail struct{ Data link }
+	} `json:"relationships"`
 }
 
 func (t thing) read(into any) error {
@@ -208,11 +219,8 @@ type link struct {
 }
 
 type answer struct {
-	Data []thing
-	Meta struct {
-		Paging struct{ Total int }
-	}
-	Links struct{ Next string }
+	Data, Included []thing
+	Links          struct{ Next string }
 }
 
 // list returns all entries. A list that goes on behind the first page is an error: a missing
@@ -222,6 +230,11 @@ func (a *apple) list(ctx context.Context, path string, query url.Values) ([]thin
 		query = url.Values{}
 	}
 	query.Set("limit", "200")
+	return a.whole(ctx, path, query)
+}
+
+// whole is list for where Apple takes no limit.
+func (a *apple) whole(ctx context.Context, path string, query url.Values) ([]thing, error) {
 	var found answer
 	if err := a.do(ctx, http.MethodGet, path, query, nil, &found); err != nil {
 		return nil, err
