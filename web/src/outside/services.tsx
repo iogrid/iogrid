@@ -3,14 +3,11 @@ import * as React from "react";
 import { SIGNS } from "@/components/home/signs";
 import { FIRST_MINUTES, GRID_DOLLARS, MINUTE_GRID, OWNER_PERCENT } from "@/content/products";
 import { ButtonLink, Field, OsSign } from "@/design";
-import { SERVICES, toYou, type Service, type ServiceKey } from "@/lib/services";
+import { toYou, type Service, type ServiceKey } from "@/lib/services";
 import { cn } from "@/lib/utils";
+import { FIVE } from "@/outside/five";
 import { next } from "@/outside/next";
 import { Picture } from "@/outside/pictures";
-
-/** The first screen has them in the order of Home, with what runs first. Here what any computer can do comes first. */
-const ORDER: readonly ServiceKey[] = ["computers", "models", "vpn", "phones", "builds"];
-const FIVE = ORDER.map((key) => SERVICES.find((s) => s.key === key)!);
 
 const CENTS = `${MINUTE_GRID} GRID, ${MINUTE_GRID * GRID_DOLLARS * 100} cents,`;
 /** Only of what runs. */

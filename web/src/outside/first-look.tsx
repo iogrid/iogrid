@@ -6,7 +6,8 @@ import { SIGNS } from "@/components/home/signs";
 import { ButtonLink, Field, OsSign, tone, Wire } from "@/design";
 import { ask, door, MY } from "@/lib/door";
 import { cn } from "@/lib/utils";
-import { COMING, SERVICES, toYou } from "@/lib/services";
+import { COMING, toYou } from "@/lib/services";
+import { FIVE, runToday } from "@/outside/five";
 import { next } from "@/outside/next";
 
 /**
@@ -60,27 +61,26 @@ export const FirstLook = ({ closed }: { closed: boolean }) => (
         <b>You use</b> and pay
       </p>
       <h2>Use what others share.</h2>
-      <ul className="comps" aria-label="Phones you can open">
-        {([["ios", "iPhone"], ["android", "Android"]] as const).map(([kind, name]) => (
-          <li key={kind}>
-            <div className="c">
-              <span className="pic">
-                <OsSign os={kind} />
-              </span>
-              <b>{name}</b> <small>in your browser</small>
-            </div>
-          </li>
-        ))}
+      <ul className="svs" aria-label="What you can use">
+        {FIVE.map((s) => {
+          const Sign = SIGNS[s.key];
+          return (
+            <li key={s.key}>
+              <Sign />
+              <b>{s.name}</b> {s.runs ? <small>Today</small> : <em>{COMING}</em>}
+            </li>
+          );
+        })}
       </ul>
       <div className="says">
-        <p className="what">A phone is the first thing to try.</p>
+        <p className="what">{runToday()}</p>
         <ButtonLink small href={closed ? ask("phone") : door(MY.phones)} about={closed ? "with a phone" : undefined}>
           {closed ? "Ask for an invitation" : "Open a phone"}
         </ButtonLink>
       </div>
     </Field>
     <ul className="svcs" aria-label="The five services">
-      {SERVICES.map((s) => {
+      {FIVE.map((s) => {
         const Sign = SIGNS[s.key];
         const [does, which] = s.gives.map(toYou);
         const [word, href] = next(s);

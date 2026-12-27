@@ -52,11 +52,15 @@ describe("the public page", () => {
     expect(side("Share your computer").getAllByRole("listitem").map(text)).toEqual(["Windows work is coming", "Linux work is coming", "Mac earns today"]);
     const five = within(screen.getByRole("list", { name: "The five services" })).getAllByRole("listitem");
     expect(five.map((li) => text(li.querySelector(".mid")!))).toEqual([
-      "Phones An iPhone or Android in your browser", "App builds Your code becomes a finished app", "Computers Coming A website, a bot, your AI assistant",
-      "AI models Coming Answers, pictures, speech", "VPN Coming Internet through another home",
+      "Computers Coming A website, a bot, your AI assistant", "AI models Coming Answers, pictures, speech", "VPN Coming Internet through another home",
+      "Phones An iPhone or Android in your browser", "App builds Your code becomes a finished app",
     ]);
-    expect(five.map((li) => within(li).getByRole("link").getAttribute("href"))).toEqual(["/phone#open", "/prices", "/soon/box", "/soon/gpu", "/soon/vpn"]);
-    for (const li of five.slice(2)) expect(li).not.toHaveTextContent(/GRID|\d|\$/);
+    expect(side("Use what others share").getAllByRole("listitem").map(text)).toEqual([
+      "Computers Coming", "AI models Coming", "VPN Coming", "Phones Today", "App builds Today",
+    ]);
+    expect(side("Use what others share").getByText("Phones and app builds run today.")).toBeVisible();
+    expect(five.map((li) => within(li).getByRole("link").getAttribute("href"))).toEqual(["/soon/box", "/soon/gpu", "/soon/vpn", "/phone#open", "/prices"]);
+    for (const li of five.slice(0, 3)) expect(li).not.toHaveTextContent(/GRID|\d|\$/);
   });
 
   it("shows each of the five in the same shape, with both sides and a picture, and says once whether it runs", async () => {

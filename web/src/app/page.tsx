@@ -9,13 +9,13 @@ import { isClosed } from "@/lib/closed";
 import { ask } from "@/lib/door";
 import { whoIsHere } from "@/lib/has-session";
 import { START } from "@/lib/landing";
-import { SERVICES } from "@/lib/services";
 import { ComeIn } from "@/outside/come-in";
 import { FirstLook } from "@/outside/first-look";
+import { FIVE } from "@/outside/five";
 import { Outside } from "@/outside/frame";
 import { FiveServices } from "@/outside/services";
 
-const names = (runs: boolean) => SERVICES.filter((s) => s.runs === runs).map((s) => s.name).join(", ");
+const names = (runs: boolean) => FIVE.filter((s) => s.runs === runs).map((s) => s.name).join(", ");
 
 export const metadata: Metadata = {
   title: { absolute: "ioGrid: share your computer, use what others share" },
@@ -62,7 +62,7 @@ export default async function PublicPage() {
             </div>
             <Field as="div" tone="night" on>
               <span className="sg">
-                {SERVICES.map(({ key }) => {
+                {FIVE.map(({ key }) => {
                   const Sign = SIGNS[key];
                   return <Sign key={key} />;
                 })}
