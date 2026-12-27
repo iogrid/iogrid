@@ -8,19 +8,30 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
 
 // WHOLE=1 SHORT=look, on an Android: how the phone of its owner looks, in pictures, and that everything can still be used. First a phone without
-// the look, as they all were; its owner has moved an icon. The same phone with it, then a new one, the same with the files of another kit, and at
-// last the phone of a visitor. A phone.data that was brought along comes before all of them.
+// the look, as they all were; its owner has moved an icon. The same phone with it, then a new one, the same with the files of another kit after its
+// owner has gone back to the three buttons, and at last the phone of a visitor. A phone.data that was brought along comes before all of them.
 
 const (
 	itsList = `while read -r what name value; do [ "$what" = export ] && export "$name=$value"; done < /init.environ.rc; sqlite3 /data/data/com.android.launcher3/databases/launcher_4_by_4.db `
 	places  = itsList + `"select container,screen,cellX,cellY,intent from favorites order by container,screen,cellY,cellX"`
 	moved   = itsList + `"update favorites set screen=0,cellX=3,cellY=2 where intent like '%;component=org.iogrid.keeper/%'" && am force-stop com.android.launcher3`
 )
+
+// The two ways to get home and back, as Android names them.
+const (
+	gestures = "com.android.internal.systemui.navbar.gestural"
+	buttons  = "com.android.internal.systemui.navbar.threebutton"
+)
+
+var ofWays = regexp.MustCompile(`\[x\] com\.android\.internal\.systemui\.navbar\.\S+`)
+
+const aPage = "am start -n org.chromium.webview_shell/.WebViewBrowserActivity -a android.intent.action.VIEW -d 'data:text/html,<title>A%20page</title><h1>A%20page</h1>'"
 
 var opensWhat = regexp.MustCompile(`^(\S+?)\|#Intent;.*component=([^/;]+)/`)
 
@@ -60,7 +71,7 @@ func (g *green) looked(o *owned) error {
 			return err
 		}
 		o.finds(v, "the app finds all again")
-		g.isLaid()
+		g.isLaid(gestures)
 		closes(v)
 	}
 
@@ -93,7 +104,7 @@ func (g *green) looked(o *owned) error {
 	fmt.Println("  the icons:", after)
 	t.verdict(after[keeper] == before[keeper] && after[keeper] == "-100|0|3|2" && after[second] == before[second], "his icons are where he has put them")
 	o.finds(v, "the app finds all again")
-	g.isLaid()
+	g.isLaid(gestures)
 	g.walks(v, true)
 	g.above(v)
 	closes(v)
@@ -104,9 +115,13 @@ func (g *green) looked(o *owned) error {
 	}
 	fmt.Println("  the icons:", g.icons())
 	o.finds(v, "a new phone is empty", isEmpty...)
-	g.isLaid()
+	g.isLaid(gestures)
 	g.walks(v, true)
 	g.programs(v)
+	_, err = inRoot("cmd overlay enable-exclusive --category --user 0 " + buttons) // as the settings do it
+	t.verdict(err == nil, "he wants the three buttons again: %v", err)
+	time.Sleep(3 * time.Second)
+	g.isLaid(buttons)
 	closes(v)
 
 	if err := errors.Join(os.Rename(look, look+"-earlier"), os.Rename(look+"-of-the-next-kit", look)); err != nil {
@@ -116,7 +131,8 @@ func (g *green) looked(o *owned) error {
 		return err
 	}
 	o.finds(v, "the app finds all again")
-	g.isLaid()
+	g.isLaid(buttons)
+	g.goes("org.chromium.webview_shell", aPage)
 	closes(v)
 
 	fmt.Println("--- and for a visitor who has only the one app")
@@ -128,18 +144,18 @@ func (g *green) looked(o *owned) error {
 		v.pulls(0.002, 0.5, 0.5)
 		time.Sleep(4 * time.Second)
 	}
-	t.verdict(strings.HasPrefix(inFront(), keeper+"/"), "no finger from an edge leads out of it: %s is in front", inFront())
+	t.verdict(inFront() == keeper, "no finger from an edge leads out of it: %s is in front", inFront())
 	g.shot("a-visitor-has-only-the-app")
 	closes(v)
 	return t.newest("phone.data")
 }
 
-// isLaid asks Android whether it has taken all files of the look.
-func (g *green) isLaid() {
+// isLaid asks Android whether it has taken all files of the look, and goes in this one way.
+func (g *green) isLaid(way string) {
 	files, _ := filepath.Glob(filepath.Join(g.t.apps, "demo", "look", "*.apk"))
 	said, err := inRoot("cmd overlay list")
-	has, ways := strings.Count(said, "[x] org.iogrid.look."), strings.Contains(said, "[x] com.android.internal.systemui.navbar.gestural\n")
-	g.t.verdict(has == len(files) && has > 0 && ways, "Android has %d of the %d files of the look, and goes without the three buttons: %v, %v", has, len(files), ways, err)
+	has, ways := strings.Count(said, "[x] org.iogrid.look."), ofWays.FindAllString(said, -1)
+	g.t.verdict(has == len(files) && has > 0 && slices.Equal(ways, []string{"[x] " + way}), "Android has %d of the %d files of the look, and goes with %q, %v", has, len(files), ways, err)
 }
 
 // on does something in the phone and gives it the time to be seen.
@@ -151,7 +167,12 @@ func on(order string) (string, error) {
 
 func (g *green) goes(what, order string) {
 	said, err := on(order)
-	g.t.verdict(err == nil && strings.HasPrefix(inFront(), what), "%s is in front, %v %.200q", inFront(), err, said)
+	is := inFront()
+	g.t.verdict(err == nil && is == what, "%s is in front, %v %.200q", is, err, said)
+	if is != what {
+		fell, _ := adb("shell", "logcat -d -b crash | tail -40")
+		fmt.Println(fell)
+	}
 }
 
 // walks goes through the phone as its owner would, from the app that is open, and takes pictures.
@@ -194,7 +215,7 @@ func (g *green) walks(v *visit, modern bool) {
 
 // programs has a picture of each one that Android brings along.
 func (g *green) programs(v *visit) {
-	g.goes("org.chromium.webview_shell", "am start -n org.chromium.webview_shell/.WebViewBrowserActivity -a android.intent.action.VIEW -d 'data:text/html,<title>A%20page</title><h1>A%20page</h1>'")
+	g.goes("org.chromium.webview_shell", aPage)
 	g.shot("browser")
 	for _, one := range []string{"com.android.gallery3d/.app.GalleryActivity", "com.android.documentsui/.LauncherActivity", "com.android.deskclock/.DeskClock",
 		"com.android.calendar/.AllInOneActivity", "com.android.contacts/.activities.PeopleActivity"} {

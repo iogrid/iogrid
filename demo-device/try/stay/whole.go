@@ -338,7 +338,7 @@ func (t *trial) runWhole(o ofOwner) error {
 	if touches = v.touches(); touches == "none" {
 		touches = found(v.says())["touches"]
 	}
-	if slices.Contains(o.buttons(), "back") { // Android with buttons has no such finger
+	if slices.Contains(o.buttons(), "back") { // the made-up Android has no such finger; look.go tries it on a real one
 		v.goesHome(o)
 	} else {
 		t.verdict(home, "the finger from below leads to the home screen")
