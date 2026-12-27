@@ -62,6 +62,10 @@ type Quota struct {
 
 func (b *Build) endless() bool { return b.TimeoutSecs == NoTimeLimit }
 
+// OpensPhone reports whether it is the machine of a phone of "My phones", and not a build, nor a demo of a link: those are the customer's
+// business at /v1/builds, and the phone of a person is not. The hold has this mark since a phone has a price by the day.
+func (b *Build) OpensPhone() bool { return b.Hold != nil && b.Hold.PhoneID != "" }
+
 // counted is the time of a build or a phone that is paid. Its slices, its end, the balance, the charge, what the owner of the
 // Mac earns and the usage page all count from this one, so none of them says another number.
 type counted struct {

@@ -523,8 +523,17 @@ UPDATE build_gateway_builds
 
 // List implements Store — newest-first, optionally filtered by status.
 func (s *Postgres) List(ctx context.Context, workspaceID string, status builds.Status, limit int) ([]*builds.Build, error) {
+	return s.list(ctx, workspaceID, status, limit, "")
+}
+
+// ListForKeys implements Store.
+func (s *Postgres) ListForKeys(ctx context.Context, workspaceID string, status builds.Status, limit int) ([]*builds.Build, error) {
+	return s.list(ctx, workspaceID, status, limit, ` AND COALESCE(credit->>'phone_id', '') = ''`)
+}
+
+func (s *Postgres) list(ctx context.Context, workspaceID string, status builds.Status, limit int, and string) ([]*builds.Build, error) {
 	q := `SELECT record - 'env_vars', job - 'statement' - 'measured', credit FROM build_gateway_builds
- WHERE ($1 = '' OR workspace_id = $1) AND job->>'source' IS DISTINCT FROM 'device'`
+ WHERE ($1 = '' OR workspace_id = $1) AND job->>'source' IS DISTINCT FROM 'device'` + and
 	args := []any{workspaceID}
 	if status != "" {
 		q += ` AND status = $2`

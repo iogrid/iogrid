@@ -7,7 +7,6 @@ export * from "./drawings";
 export * from "./field";
 export * from "./frame";
 export * from "./input";
-export { SERVICE_SIGNS } from "./icons";
 export * from "./marks";
 export * from "./phone";
 export * from "./places";

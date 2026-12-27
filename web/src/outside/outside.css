@@ -5,11 +5,16 @@
 
 /* the public page: a Mac that earns, a phone in the browser, and the price between them */
 .io {
+  --public-lit: #08703F; /* the bar of the logo */
   --public-left: #0e1a1e; /* the logo lies on the full sun, in the dark too */
+}
+
+.io:has(.stage.front) > .top {
+  --lit: var(--public-lit);
 }
 .stage.pub {
   grid-template-columns: 1fr 1fr;
-  min-height: max(700px, min(100svh - 34px, 820px));
+  min-height: max(712px, min(100svh - 80px, 760px));
 }
 .pub > .field.sun {
   order: 1;
@@ -20,12 +25,11 @@
   position: relative;
 }
 .stage.pub > .field {
-  padding-top: 118px;
+  padding-top: 64px;
 }
 .stage.pub > .field.night {
   padding-left: max(44px, 3.6vw);
 }
-.stage.pub h1,
 .stage.pub h2 {
   font-size: clamp(2.375rem, 1rem + 3.2vw, 3.625rem);
 }
@@ -49,7 +53,7 @@ ul.say {
   flex-wrap: wrap;
   gap: 6px 22px;
 }
-.pub > .night > :is(h1, .say, .acts) {
+.pub > .night > :is(h2, .say, .acts) {
   max-width: calc(100% - 300px);
 }
 .pub .pr {
@@ -83,12 +87,12 @@ ul.say {
 .pub > .plate .cost span {
   font: 600 1.0625rem/1.35 var(--fd);
 }
-.pub .inv {
+.front .inv {
   font-size: 0.9688rem;
+  line-height: 1.4;
   color: var(--soft);
-  margin-top: 12px;
 }
-.pub .inv a {
+.front .inv a {
   color: var(--ink);
   font-weight: 600;
 }
@@ -206,10 +210,12 @@ ul.say {
 .count li[data-at="done"]::after {
   content: " \2713";
 }
-.faster {
-  font-size: 0.9688rem;
-  color: var(--soft);
-  margin-top: 6px;
+.count p {
+  margin-top: 1.4em;
+  font-size: 2em;
+  line-height: 1.35;
+  text-align: center;
+  color: #a9afc0;
 }
 
 /* the example app on that phone */
@@ -344,6 +350,11 @@ ul.say {
   align-items: center;
   gap: 7px;
   margin-top: 24px;
+}
+.rings .o {
+  border-radius: 50%;
+  mask: none;
+  opacity: 0.9;
 }
 .rings .rest {
   flex: 1 1 60px;
@@ -540,9 +551,6 @@ a.inline-flex {
 }
 
 @media (max-width: 860px) {
-  .io {
-    --public-left: #fff; /* on a mobile the night is on top */
-  }
   .uses {
     grid-template-columns: 1fr;
     gap: 1.875rem;
@@ -557,40 +565,19 @@ a.inline-flex {
     order: 1;
     z-index: 1;
     overflow: visible;
-    padding: 74px 20px 0;
+    padding: 40px 20px 0;
   }
   .stage.pub > .plate {
-    order: 2;
+    display: none; /* the price stands under the buttons */
   }
   .stage.pub > .field.sun {
     order: 3;
-    position: relative;
-    padding: 58px 20px 30px;
+    padding: 40px 20px 30px;
   }
-  /* The plate lies half on each: the two colours meet behind it. */
-  .stage.pub > .field.night::after {
-    content: "";
-    position: absolute;
-    left: 0;
-    right: 0;
-    top: 100%;
-    height: 20px;
-    background: inherit;
-  }
-  .stage.pub > .field.sun::before {
-    content: "";
-    position: absolute;
-    left: 0;
-    right: 0;
-    bottom: 100%;
-    height: 80px;
-    background: inherit;
-  }
-  .stage.pub h1,
   .stage.pub h2 {
     font-size: 2.25rem;
   }
-  .pub > .night > :is(h1, .say, .acts) {
+  .pub > .night > :is(h2, .say, .acts) {
     max-width: none;
   }
   .say {
@@ -620,23 +607,6 @@ a.inline-flex {
   }
   .pub .pic .ph {
     font-size: 5.6px !important;
-  }
-  .pub > .plate {
-    position: relative;
-    left: auto;
-    bottom: auto;
-    transform: none;
-    width: auto;
-    margin: -34px 16px;
-    padding: 14px 18px;
-    border-radius: 22px;
-  }
-  .pub > .plate .cost {
-    display: none;
-  }
-  .pub .inv {
-    margin: 0;
-    text-align: center;
   }
   .pub .macp {
     margin-top: 26px;
@@ -702,12 +672,11 @@ a.inline-flex {
   .pub .pic .ph {
     font-size: 5.2px !important;
   }
-  .pub > .night > :is(h1, .say, .acts) {
+  .pub > .night > :is(h2, .say, .acts) {
     max-width: calc(100% - 210px);
   }
 }
 @media (max-width: 350px) {
-  .stage.pub h1,
   .stage.pub h2 {
     font-size: 1.9375rem;
   }

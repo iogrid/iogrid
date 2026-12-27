@@ -28,6 +28,8 @@ type whole struct {
 	home bool   // the home screen is there, and no app
 	left string // what the app showed when he left it
 
+	wrote string // the last text in its field, which it does not save
+
 	room  int      // icons that the first page has room for
 	icons []string // the apps that are to be seen on it
 }
@@ -103,8 +105,13 @@ func (w *whole) begins(left string, kept map[string]int) {
 	}
 }
 
+func (w *whole) name(id string) string {
+	return w.apps[slices.IndexFunc(w.apps, func(a listed) bool { return a.ID == id })].Name
+}
+
 // typed takes a text, which may remove an app.
 func (w *whole) typed(text string) {
+	w.wrote += text
 	id, ok := strings.CutPrefix(text, "remove ")
 	if _, there := w.has[id]; !ok || !there || w.says[id] != "" {
 		return

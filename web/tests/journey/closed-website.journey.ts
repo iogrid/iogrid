@@ -256,7 +256,7 @@ test("he signs out at once, and is outside", async () => {
   await page.getByRole("link", { name: /^You, / }).click();
   await expect(page.locator("section", { has: page.getByRole("heading", { name: "How I sign in" }) })).toContainText(AGENT);
   await page.getByRole("button", { name: "Sign out", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "Share your computer." })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "One network of people’s own computers." })).toBeVisible();
   await expect(page).toHaveURL(`${grid.webUrl}/`);
   expect(await session(page)).toBeUndefined();
   await page.getByRole("banner").getByRole("link", { name: "Sign in", exact: true }).click();

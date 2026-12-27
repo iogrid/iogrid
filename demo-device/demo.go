@@ -94,6 +94,10 @@ type demo struct {
 	last   time.Time // when that was
 	pasted bool      // it is in the log that this program does not run
 
+	glance glance        // of the owner's phone (still.go)
+	asks   chan question // for that; one waits at most
+	moved  atomic.Int64  // when the film had its last picture
+
 	zone  string      // the last time zone that the page has said; only the one who reads from the relay has it
 	zones chan string // the same, until the phone has it (zone.go)
 }
@@ -105,13 +109,15 @@ type eye interface {
 
 func newDemo(s settings) *demo {
 	s.silence = cmp.Or(s.silence, 40*time.Second)
-	d := &demo{settings: s, begun: time.Now(), pace: newPace(), hands: newHands(), letters: newLetters(), line: line.New(s.url, s.key, s.first), zones: make(chan string, 1), state: booting, codec: "h264",
+	d := &demo{settings: s, begun: time.Now(), pace: newPace(), hands: newHands(), letters: newLetters(), line: line.New(s.url, s.key, s.first), zones: make(chan string, 1), asks: make(chan question, 1), state: booting, codec: "h264",
 		device: wire.Device{Name: "iPhone", Scale: scale, Direct: direct.Allowed()},
 		// The size and codec that an iPhone 17 will have. The first picture brings the real ones.
 		form: wire.Form{Width: 800, Height: longestSide, Codec: "avc1.42e028"}, sign: filepath.Join(s.work, "sign-is-seen")}
 	d.visit = d.show
 	if d.whole != nil {
 		d.device.Buttons, d.device.Browser = []string{"home"}, true
+		d.glance = d.ofIPhone()
+		d.device.Still = d.glance.can()
 	}
 	if d.kept != nil {
 		d.kept.log, d.kept.whole = d.log, d.whole
@@ -446,6 +452,7 @@ func (d *demo) show(ctx context.Context) (err error) {
 		}
 	})
 	all.Go(func() { d.act(visit) })
+	all.Go(func() { d.answersAll(visit) })
 	all.Go(func() { d.kept.inUse(visit, p.takeInUse) })
 	for tries := 0; ; tries++ {
 		select {
@@ -565,6 +572,9 @@ func (d *demo) said(h heard) {
 }
 
 func (d *demo) picture(kind byte, key bool, data []byte) {
+	if !key || kind == wire.JPEG || d.moved.Load() == 0 { // a key frame comes when somebody asks for it, too
+		d.moved.Store(time.Now().UnixNano())
+	}
 	d.number++ // only the reader of the screen comes here
 	if !d.shows(kind, key, data) {
 		return
@@ -662,10 +672,17 @@ func (d *demo) comeBack(ctx context.Context) {
 // act does what the visitor wants, one thing after the other.
 func (d *demo) act(ctx context.Context) {
 	var down [2]bool // fingers
+	var hand time.Time
 	for {
 		m, err := d.hands.take(ctx)
 		if err != nil {
 			return
+		}
+		if m.T == "still" {
+			if d.whole != nil {
+				d.ask(m, hand)
+			}
+			continue
 		}
 		if m.T == "touch" && (m.ID < 0 || m.ID >= len(down)) {
 			continue
@@ -689,6 +706,7 @@ func (d *demo) act(ctx context.Context) {
 		case "button":
 			if m.Name == "home" && d.whole != nil {
 				d.fromOutside(ctx, "home")
+				hand = time.Now()
 				continue
 			}
 			// There is no home screen for him. He sees the sign, which says so, and then the app again.
@@ -717,7 +735,10 @@ func (d *demo) act(ctx context.Context) {
 			d.restart(ctx)
 		case "link":
 			d.openLink(ctx, m)
+		case "start":
+			d.startsApp(ctx, m, d.openApp)
 		}
+		hand = time.Now()
 	}
 }
 

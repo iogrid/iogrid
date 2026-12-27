@@ -965,6 +965,7 @@ func TestIPhoneStayTrial(t *testing.T) {
 	for name, id := range map[string]string{"keeper": "io.iogrid.keeper", "keeper-2": "io.iogrid.keeper", "keeper-unsigned": "io.iogrid.keeper", "second": "io.iogrid.second"} {
 		must(t, os.WriteFile(filepath.Join(apps, name+".zip"), []byte(id), 0o600))
 	}
+	ourTool(t, apps)
 	t.Setenv("STAND_IN_GROUPS", "group.shop")
 	t.Setenv("STAND_IN_KEEPER", "yes")
 	t.Run("locked", func(t *testing.T) { iPhoneTrial(t, try, apps) })
@@ -972,6 +973,7 @@ func TestIPhoneStayTrial(t *testing.T) {
 	t.Setenv("STAND_IN_OWNER", "yes")
 	t.Run("whole", func(t *testing.T) { iPhoneTrial(t, try, apps, "WHOLE=1") })
 	t.Run("bare", func(t *testing.T) { iPhoneTrial(t, try, apps, "WHOLE=1", "SHORT=bare") })
+	t.Run("agent", func(t *testing.T) { iPhoneTrial(t, try, apps, "WHOLE=1", "SHORT=agent", "STAND_IN_SCREEN=rests") })
 	t.Run("pauses", func(t *testing.T) { iPhoneTrial(t, try, apps, "WHOLE=1", "SHORT=pauses") })
 	t.Run("settings", func(t *testing.T) { iPhoneTrial(t, try, apps, "WHOLE=1", "SHORT=settings") })
 }
@@ -994,7 +996,7 @@ func iPhoneTrial(t *testing.T, try, apps string, more ...string) {
 		if err != nil {
 			t.Fail()
 		}
-		if slices.Contains(more, "SHORT=zone") || slices.Contains(more, "SHORT=bare") { // these take nothing to another Mac
+		if slices.Contains(more, "SHORT=zone") || slices.Contains(more, "SHORT=bare") || slices.Contains(more, "SHORT=agent") { // these take nothing to another Mac
 			return
 		}
 		must(t, os.Rename(filepath.Join(out, "phone.data"), filepath.Join(apps, "phone.data")))

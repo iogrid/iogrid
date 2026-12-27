@@ -464,6 +464,20 @@ func (w *world) build(t *testing.T, id string) (v view) {
 	return v
 }
 
+// opening is the order of a phone as build-gateway keeps it: no key sees that of a phone without a link (ADR 0013).
+func (w *world) opening(t *testing.T, id string) (v view) {
+	t.Helper()
+	var credit string
+	err := w.gateway.db.QueryRow(context.Background(), `SELECT status, credit::text FROM build_gateway_builds WHERE id = $1`, id).Scan(&v.Status, &credit)
+	if err == nil {
+		err = json.Unmarshal([]byte(credit), &v.Credit)
+	}
+	if err != nil {
+		t.Fatalf("the order %s: %v", id, err)
+	}
+	return v
+}
+
 // submit posts a build without the tool.
 func (w *world) submit(t *testing.T, body string) string {
 	t.Helper()

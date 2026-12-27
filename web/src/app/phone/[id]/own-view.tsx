@@ -9,7 +9,7 @@ import { AppLink } from "@/app/demo/link";
 import { Countdown, Stays, TypeField, useSoon, Warning, type Warned } from "@/app/demo/parts";
 import type { Look } from "@/app/demo/player";
 import { useView, type ViewProps } from "@/app/demo/use-view";
-import { Button, Logo, short, Still } from "@/design";
+import { Button, LogoSign, short, Still } from "@/design";
 import { CrossSign, PauseSign } from "@/design/icons";
 import { bodyOf } from "@/lib/demo/body";
 import { isPhone } from "@/lib/demo/calls";
@@ -93,7 +93,7 @@ function OwnView(props: ViewProps) {
           <div className="thinw">
             <div className="thin outline-none" tabIndex={-1} data-out="">
               <Way className="gohome">
-                <Logo />
+                <LogoSign />
                 <span className="vh">io Grid</span>
               </Way>
               <span className="tx">

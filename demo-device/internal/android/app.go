@@ -136,6 +136,21 @@ func (p *Phone) looks(ctx context.Context, app string) (App, error) {
 	return App{Package: app, Start: starts[0]}, nil
 }
 
+// Named is the app with this name, as its icon opens it. ErrNoActivity: the phone has none, or it has no icon.
+func (p *Phone) Named(ctx context.Context, name string) (App, error) {
+	if !packageName.MatchString(name) {
+		return App{}, ErrNoActivity
+	}
+	starts, err := p.who(ctx, icons+" -p "+name)
+	if err != nil {
+		return App{}, err
+	}
+	if len(starts) == 0 || packageOf(starts[0]) != name {
+		return App{}, ErrNoActivity
+	}
+	return App{Package: name, Start: starts[0]}, nil
+}
+
 var keys = regexp.MustCompile(`signatures:\[([^\]]+)\]`) // also "past signatures", each with its flags
 
 // stranger makes sure that an app is none of Android's own: such a one has more rights than an app of a visitor may have here. Nothing

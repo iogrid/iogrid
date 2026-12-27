@@ -1,10 +1,11 @@
-// iogrid — customer-facing CLI: builds of iPhone and Android apps, programs on other
+// iogrid — customer-facing CLI: builds of iPhone and Android apps, phones for a program, programs on other
 // people's computers, and the P2P VPN.
 //
 // Customers download the binary (installer/install-cli.sh, or the newest
 // GitHub release), then:
 //
 //	iogrid build --command "xcodebuild ..."  # build the present folder, see build.go
+//	iogrid phone open "My Android phone"     # a phone in the cloud, see phone.go
 //	iogrid up IMAGE --port 8080              # an own program that stays, see programs.go
 //	iogrid login --api-key=KEY --customer-id=ID  # stores the key for the VPN
 //	iogrid vpn connect --region us-east-1   # bring tunnel up
@@ -64,6 +65,8 @@ func main() {
 	switch os.Args[1] {
 	case "build":
 		os.Exit(cmdBuild(os.Args[2:]))
+	case "phone":
+		os.Exit(cmdPhone(os.Args[2:]))
 	case "up", "run", "ls", "logs", "stop":
 		os.Exit(cmdProgram(os.Args[1], os.Args[2:]))
 	case "login":
@@ -105,10 +108,11 @@ func main() {
 }
 
 func printUsage() {
-	fmt.Fprintln(os.Stderr, `iogrid — builds of iPhone and Android apps, your programs on other people's computers, and a P2P VPN
+	fmt.Fprintln(os.Stderr, `iogrid — builds of iPhone and Android apps, phones to test them on, your programs on other people's computers, and a P2P VPN
 
 Usage:
   iogrid build --command CMD      # build the app in this folder ("iogrid build --help")
+  iogrid phone new|open|look|tap  # use a phone in the cloud ("iogrid phone --help")
   iogrid up IMAGE --port 8080     # your program on somebody's computer, it stays ("iogrid up --help")
   iogrid run IMAGE -- ARGUMENTS   # the same, and it ends by itself
   iogrid ls | logs PROGRAM | stop PROGRAM

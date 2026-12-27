@@ -136,7 +136,7 @@ func (d device) boot() error {
 
 // program starts one that only waits, and lists it for ps.
 func (d device) program(parent int, command string) (pid int, err error) {
-	waits := exec.Command("sleep", "60")
+	waits := exec.Command("sleep", "600")
 	if err := waits.Start(); err != nil {
 		return 0, err
 	}

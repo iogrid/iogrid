@@ -248,5 +248,7 @@ that matter, programs started by hand, the service of an older installer, a VPN 
 a token of another account, a suspended machine, that the token is on no command line,
 and the removal. `e2e.sh` also updates a machine from release 0.1.3, which it downloads
 from GitHub: on macOS that Mac then gets the real Tart and Softnet, and the uninstall has to
-remove them. The scripts install and remove the program for real: run them only on
-a machine that can be thrown away.
+remove them. What a Mac gets depends on its memory, and the Mac of a pull request has another one
+than that of a release. So each of them goes both ways: `e2e.sh` serves `install.sh` with 16 GB in
+the place of what the Mac says, and with 8. The scripts install and remove the program for real:
+run them only on a machine that can be thrown away.
