@@ -55,11 +55,11 @@ const (
 // fits the glass best: a list that is new, with Android's own icons, where nothing is as its owner has put it. It reads the word when it begins, so
 // this comes before that. Without it the phone opens all the same.
 func (p *Phone) again(ctx context.Context) {
-	if p.Grid != tabletGrid || p.tablet() {
+	if p.tablet() { // not p.Grid: an opening as a tablet can have ended before that was known, and the launcher has written its word all the same
 		return
 	}
 	// Android's own programs cannot run yet: there is no loader for them.
-	if _, err := docker(ctx, 20*time.Second, "exec", name, insideThere, "word", itsWords, "idp_grid_name", string(usualGrid)); err != nil {
+	if _, err := docker(ctx, 20*time.Second, "exec", name, insideThere, "word", itsWords, "idp_grid_name", string(tabletGrid), string(usualGrid)); err != nil {
 		p.Log("the home screen may not be as it was before the phone was a tablet: %v", err)
 	}
 }

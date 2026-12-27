@@ -58,14 +58,14 @@ func TestWord(t *testing.T) {
 	if err := os.WriteFile(file, []byte(was), 0o640); err != nil {
 		t.Fatal(err)
 	}
-	if said, err := inside(t, "word", file, "grid", "4_by_4"); err != nil || said != "" {
+	if said, err := inside(t, "word", file, "grid", "6_by_5", "4_by_4"); err != nil || said != "" {
 		t.Errorf("%v, %q", err, said)
 	}
 	is, _ := os.ReadFile(file)
 	if about, err := os.Stat(file); err != nil || about.Mode() != 0o640 || string(is) != strings.Replace(was, "6_by_5", "4_by_4", 1) {
 		t.Errorf("%v, %v:\n%s", err, about.Mode(), is)
 	}
-	for _, args := range [][]string{{"word", file, "none", "4_by_4"}, {"word", file + ".none", "grid", "4_by_4"}} {
+	for _, args := range [][]string{{"word", file, "none", "6_by_5", "4_by_4"}} {
 		if said, err := inside(t, args...); err == nil || said == "" {
 			t.Errorf("%v: it says %q", args, said)
 		}

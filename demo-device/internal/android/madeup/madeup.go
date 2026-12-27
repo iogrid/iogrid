@@ -51,10 +51,22 @@ type Phone struct {
 	Folder string
 }
 
+// folder is in the memory of the host where there is such a place: before a phone is saved, everything of its disk that is
+// still in memory is written, and on a busy host that is also what others have written. A test waited 20 seconds for it.
+func folder(t testing.TB) string {
+	t.Helper()
+	made, err := os.MkdirTemp("/dev/shm", "madeup-")
+	if err != nil {
+		return t.TempDir()
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(made) })
+	return made
+}
+
 // New puts the stand-ins into the way of this test.
 func New(t testing.TB) *Phone {
 	t.Helper()
-	p := &Phone{t, t.TempDir()}
+	p := &Phone{t, folder(t)}
 	bin, self := filepath.Join(p.Folder, "bin"), executable(t)
 	must(t, os.Mkdir(bin, 0o700))
 	for name := range programs {
@@ -303,8 +315,11 @@ func inside(args []string) error {
 		return nil
 	case args[1] == "/system/bin/sh":
 		return shell(args[3], true)
-	case len(args) == 6 && args[1] == "/iogrid-inside" && args[2] == "word" && args[4] == "idp_grid_name":
-		return say("grid", args[5])
+	case len(args) == 7 && args[1] == "/iogrid-inside" && args[2] == "word" && args[4] == "idp_grid_name":
+		if asks("grid") != args[5] {
+			return nil
+		}
+		return say("grid", args[6])
 	}
 	return fmt.Errorf("docker exec %v", args)
 }
