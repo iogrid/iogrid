@@ -52,6 +52,7 @@ pub(crate) struct Tools {
     pub(crate) tmutil: String,
     pub(crate) caffeinate: String,
     pub(crate) arch: String,
+    pub(crate) sysctl: String,
     /// The Rosetta that macOS lends to a machine with Linux.
     pub(crate) rosetta: PathBuf,
     /// The Mac's own Xcode.
@@ -87,6 +88,7 @@ impl Default for Tools {
             tmutil: program("/usr/bin", "tmutil"),
             caffeinate: program("/usr/bin", "caffeinate"),
             arch: program("/usr/bin", "arch"),
+            sysctl: program("/usr/sbin", "sysctl"),
             rosetta: "/Library/Apple/usr/libexec/oah/RosettaLinux/rosetta".into(),
             xcode: XCODE.into(),
             reports: crate::ended::REPORTS.into(),
@@ -261,6 +263,20 @@ pub(crate) fn awake(tools: &Tools) -> Option<Child> {
 pub(crate) async fn has_rosetta(tools: &Tools) -> bool {
     let mut intel = Command::new(&tools.arch);
     tools.rosetta.exists() || succeeds(intel.args(["-x86_64", "/usr/bin/true"]), ASK).await
+}
+
+/// Whether macOS says that it is short of memory: 1 is normal, 2 a warning, and 4 the last one.
+/// No answer keeps nothing back.
+pub(crate) async fn is_short_of_memory(tools: &Tools) -> bool {
+    let ask = ["-n", "kern.memorystatus_vm_pressure_level"];
+    let said = output(Command::new(&tools.sysctl).args(ask), ASK).await;
+    match said.as_ref().map(|level| level.trim().parse::<u32>()) {
+        Ok(Ok(level)) => level > 1,
+        _ => {
+            tracing::debug!(?said, "macOS does not say whether it is short of memory");
+            false
+        }
+    }
 }
 
 /// Whether a VM can be kept away from this Mac and the owner's home network, as

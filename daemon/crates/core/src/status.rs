@@ -73,9 +73,15 @@ pub async fn report(cfg: &DaemonConfig) -> (String, i32) {
             if !view.ios_builds.is_empty() {
                 let only_android =
                     cfg.android_builds && cfg.ios_runner == iogrid_workload_ios::RunnerChoice::Off;
-                // The installer looks for the second.
-                let what = if only_android { "Android" } else { "iOS" };
-                words += &format!("\n{what} builds: {}", view.ios_builds);
+                // The installer looks for the words before the colon.
+                let what = if cfg.ios_settings().is_for_phones_only() {
+                    "Android phones"
+                } else if only_android {
+                    "Android builds"
+                } else {
+                    "iOS builds"
+                };
+                words += &format!("\n{what}: {}", view.ios_builds);
             }
             if let Some(key) = iogrid_workload_ios::key_in_use(&cfg.state_dir) {
                 words += &format!("\nkey under the results of builds: {key}");

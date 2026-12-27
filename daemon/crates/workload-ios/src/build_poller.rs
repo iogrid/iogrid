@@ -535,6 +535,9 @@ impl Poller {
     /// Why this Mac gives a build back before anything of it has begun.
     fn refusal(&self, a: &Assignment) -> Option<String> {
         let refusal = a.refusal(self.runner.platforms());
+        // Whatever memory such an order names.
+        let small = self.runner.only_phones.clone();
+        let refusal = refusal.or(small.filter(|_| !a.is_a_demo()));
         // One that fits only when another build is over waits for that, as for a place: the
         // service knows of that end a moment before this program does.
         let (needed, most) = (a.memory(), self.runner.memory);
@@ -580,8 +583,14 @@ impl Poller {
     }
 
     fn state(&self) -> String {
+        let phones = self.runner.only_phones.as_ref();
         if !self.running.is_empty() {
-            let mut building = format!("building ({} at the moment)", self.running.len());
+            let what = if phones.is_some() {
+                "in use"
+            } else {
+                "building"
+            };
+            let mut building = format!("{what} ({} at the moment)", self.running.len());
             // It may wait for these orders, and a phone can run for days.
             if let Some(job) = self.runner.tart.images.job() {
                 building += &format!("; {job}");
@@ -589,15 +598,19 @@ impl Poller {
             return building;
         }
         match (&self.problem, self.runner.kind) {
+            (Some(problem), _) if phones.is_some() => format!("not now: {}", problem.why()),
             (Some(problem), _) => format!("cannot build: {}", problem.why()),
             (None, RunnerKind::Tart) => {
                 let mut ready = "ready, each build in its own virtual machine".to_string();
+                if let Some(why) = phones {
+                    ready = format!("ready, each in its own virtual machine; {why}");
+                }
                 if let Some(job) = self.runner.tart.images.job() {
                     ready += &format!("; {job}");
                 }
                 match &self.android {
                     Some(Err(why)) => ready += &format!("; no Android builds: {why}"),
-                    Some(Ok(())) if self.runner.tart.images.has_android() => {
+                    Some(Ok(())) if phones.is_none() && self.runner.tart.images.has_android() => {
                         ready += "; also for Android";
                     }
                     _ => {}

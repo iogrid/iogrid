@@ -558,8 +558,7 @@ async fn in_the_vm(
     report: &Report,
 ) -> Result<(), Broken> {
     let making = Platform::Android.making();
-    let (cpus, memory) = (images.cpus.to_string(), crate::platform::IPHONE_MIB);
-    let memory = memory.to_string();
+    let (cpus, memory) = (images.cpus.to_string(), images.memory_mib.to_string());
     let set = [
         &["set", making, "--random-mac", "--disk-size", DISK][..],
         &["--cpu", &cpus, "--memory", &memory][..],
@@ -582,6 +581,13 @@ async fn in_the_vm(
                 Some("is ready") => String::new(),
                 other => other.unwrap_or("nobody knows how it is").into(),
             };
+            if images.only_phones && !record.slow.is_empty() {
+                // Nothing else is to run here. The next try begins with this step.
+                record.done.retain(|d| d != PHONE_STEP);
+                let why = std::mem::take(&mut record.slow);
+                record.write(&images.vm(making))?;
+                return Err(Broken::Off(format!("the phone in it does not work: {why}")));
+            }
             record.write(&images.vm(making))?;
         }
     }
@@ -612,6 +618,9 @@ async fn prove(images: &Images, blocked: &mac::Blocked, report: &Report) -> Resu
         let script = [begin(&images.linux).as_str(), &proof].concat();
         let found = images.step(&place, &script, report).await?;
         found.map_err(would_not)?;
+        if images.only_phones {
+            return Ok(());
+        }
         let said = Mutex::new(Vec::new());
         let kit = fetch_kit(&images.linux, &place, |l| lock(&said).push(l.to_vec())).await;
         for line in lock(&said).iter() {

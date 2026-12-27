@@ -288,6 +288,10 @@ impl Tart {
         self.can_start().await?;
         let here = self.images.offered_now().await;
         let job = self.images.job();
+        // While an image is made that takes the memory, and it is what the owner has to read.
+        if job.is_none() {
+            self.images.owner_has_memory().await?;
+        }
         if here.is_empty() {
             return Err(self.without_image(job).await);
         }
@@ -348,6 +352,9 @@ impl Tart {
     pub(crate) async fn job(&self) -> Option<Job> {
         let images = &self.images;
         if images.job().is_some() || self.can_start().await.is_err() {
+            return None;
+        }
+        if images.owner_has_memory().await.is_err() {
             return None;
         }
         for platform in images.platforms.iter().copied() {
