@@ -24,6 +24,7 @@ spec:
       ports: [{protocol: UDP, port: 53}, {protocol: TCP, port: 53}]
     - to:
         - podSelector: {matchLabels: {app.kubernetes.io/name: providers-svc}}
+        - podSelector: {matchLabels: {app.kubernetes.io/name: billing-svc}}
       ports: [{protocol: TCP, port: 8080}]
     - to:
         - podSelector: {matchLabels: {cnpg.io/cluster: iogrid-pg}}

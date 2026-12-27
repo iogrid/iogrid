@@ -225,7 +225,7 @@ else. Handlers are in
 | | WebSocket `/v1/demos/{id}/device` (demo-gateway) | the key of the device, once; no `Origin` |
 | | `POST`, `GET /v1/programs`, `GET`, `DELETE /v1/programs/{id}`, `GET …/logs` | the same API key; the programs of its workspace only ([the contract](../contracts/programs-v1.md)). 503 `programs_off` while `BUILD_GATEWAY_PROGRAMS` is off |
 | | any method on `/v1/programs/{id}/http` and below (program-gateway) | the same API key, which does not go on to the program. The rest of the path is the customer's own: **whatever writes down requests at the edge must leave it out** |
-| | `POST /v1/ai/chat/completions`, `…/audio/transcriptions`, `…/audio/speech` (program-gateway) | the same API key |
+| | `POST /v1/ai/chat/completions`, `…/audio/transcriptions`, `…/audio/speech` (program-gateway) | the same API key. 503 `programs_off` while `PROGRAM_GATEWAY_AI` is off ([the models](ai-models.md)). Questions, sounds and answers are in no log and no table: **nothing at the edge may keep bodies** |
 | | `PUT /v1/phones/apps/{id}` | a permit that gateway-bff gave to somebody who is signed in: for one file of this size, in his workspace, good for 15 minutes. From a web page only the website's own, by its `Origin` ([ADR 0008](../adr/0008-phones-that-stay.md)) |
 | | `/v1/phones/{phone}/openings/{number}/begin`, `…/data`, `…/done` | the key that the order of this one opening brings to its machine, good for `begin` once; then a key that the machine has made itself. Both end with the opening ([the contract](../contracts/phones-v1/README.md)) |
 | | `POST`, `GET`, `DELETE /v1/builds/{id}/install-links`, `DELETE …/{link}` | the same API key, builds and links of its workspace only |
