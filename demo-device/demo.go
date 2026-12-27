@@ -170,6 +170,12 @@ func (d *demo) show(ctx context.Context) (err error) {
 		p.shall = d.whole.ids()
 	}
 	var apps *awake // of the phone of its owner, from when he has it
+	// The screen program ends with the visit. On an iPad it goes on until the apps have left the glass, because it has the button for that (allLeave).
+	seeing, blind := ctx, func() {}
+	if d.whole != nil && p.model.tablet {
+		seeing, blind = context.WithCancel(context.WithoutCancel(ctx))
+	}
+	defer blind()
 	defer func() {
 		// A step that was stopped knows only that it was stopped.
 		if cause := context.Cause(ctx); err != nil && cause != nil {
@@ -180,7 +186,11 @@ func (d *demo) show(ctx context.Context) (err error) {
 		off := func(ctx context.Context) error { return p.off(ctx, d.process()) }
 		if apps != nil {
 			defer apps.stop()
-			off = func(ctx context.Context) error { return p.offWhole(ctx, d.whole, apps) }
+			var home func()
+			if p.model.tablet {
+				home = func() { d.tell("home") }
+			}
+			off = func(ctx context.Context) error { return p.offWhole(ctx, d.whole, apps, home) }
 		}
 		if lost := d.kept.end(ctx, p.takeAtOnce, off, p.take); lost != nil {
 			err = lost
@@ -298,17 +308,21 @@ func (d *demo) show(ctx context.Context) (err error) {
 		err    error
 	}
 	screens := make(chan opened, 1)
+	opens := func() (*screen, <-chan error, error) {
+		defer context.AfterFunc(ctx, blind)() // one that is not ready yet does not outlive the visit
+		return d.openScreen(seeing, screenProgram)
+	}
 	beside.Go(func() {
 		from := time.Now()
 		var o opened
-		o.screen, o.ended, o.err = d.openScreen(ctx, screenProgram)
+		o.screen, o.ended, o.err = opens()
 		select {
 		case <-up:
 		case <-ctx.Done():
 		}
 		if o.err != nil && ctx.Err() == nil {
 			d.log("too early for the screen: %v", o.err)
-			o.screen, o.ended, o.err = d.openScreen(ctx, screenProgram)
+			o.screen, o.ended, o.err = opens()
 		}
 		if o.err == nil {
 			d.connects(o.screen)
@@ -472,7 +486,7 @@ func (d *demo) show(ctx context.Context) (err error) {
 				return err
 			}
 			d.log("%v; it starts again", err)
-			if s, ended, err = d.openScreen(ctx, screenProgram); err != nil {
+			if s, ended, err = opens(); err != nil {
 				return err
 			}
 			d.connects(s)

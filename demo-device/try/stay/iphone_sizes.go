@@ -38,7 +38,9 @@ var (
 		"iPhone 17 Pro Max":          {[2]int{440, 956}, [2]int{800, 1744}, 4, 0.155, 0.14, 0.2298, 0.1143},
 		"iPad (A16)":                 {[2]int{820, 1180}, [2]int{1200, 1728}, 5, 0.178, 0.107, 0.161, 0.138},
 	}
-	usual = ofModel{points: [2]int{402, 874}, picture: [2]int{800, 1744}}
+	// A new iPad has a widget of one place and one of two on its first page, and four places side by side.
+	newTablet = ofModel{row: 4, x: 0.199, y: 0.107, wide: 0.2, high: 0.138}
+	usual     = ofModel{points: [2]int{402, 874}, picture: [2]int{800, 1744}}
 )
 
 // goneOther takes away an iPhone that is not the usual one, so that the next opening has it as a new machine does: one that Xcode has made is there
@@ -243,9 +245,9 @@ func (p *iPhone) sizes(its *owned) error {
 			}
 			was := p.firstPage()
 			x, y := p.places(slices.Index(was, any(keeperID)))
-			toX, toY := p.places(len(was) + 2) // behind the last one
+			p.put[tablet] = len(was) + 1 // behind the last one, with a gap where there is no widget of two places
+			toX, toY := p.places(p.put[tablet])
 			v.moves([2]float64{x, y}, [2]float64{toX, toY})
-			p.put[tablet] = len(was) + 2
 			moved := soon(20*time.Second, func() bool { return !slices.Equal(p.firstPage(), was) })
 			t.verdict(moved && slices.Contains(p.firstPage(), any(keeperID)), "its owner moves an icon: from %v to %v", was, p.firstPage())
 			p.shot("the-icon-is-moved")

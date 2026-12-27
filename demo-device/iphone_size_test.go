@@ -83,30 +83,29 @@ func TestIPhoneSizes(t *testing.T) {
 	}
 }
 
-// On an iPad an app may lie in a window, and the first way home only moves that aside. When its owner pauses the phone with such an app in front, it
-// leaves the glass all the same and has the time to write that it needs then. No iPhone has windows, so there nobody asks a second time.
+// On an iPad an app may lie in a window, and whoever opens the home screen only moves that aside. When its owner pauses the phone with such an app
+// in front, it leaves the glass all the same, by the button, and has the time to write that it needs then. No iPhone has windows, so there nobody
+// presses anything.
 func TestAppInAWindowLeaves(t *testing.T) {
-	again, rest := toHomeAgain, toRest
-	toHomeAgain, toRest = 300*time.Millisecond, 3*time.Second
-	t.Cleanup(func() { toHomeAgain, toRest = again, rest })
+	again, rest := toPressAgain, toRest
+	toPressAgain, toRest = 300*time.Millisecond, 3*time.Second
+	t.Cleanup(func() { toPressAgain, toRest = again, rest })
 	for _, size := range []string{"tablet", "large"} {
 		t.Run(size, func(t *testing.T) {
 			ofSize = size
 			if size == "tablet" {
 				t.Setenv("STAND_IN_WINDOWS", "yes")
 			}
-			t.Setenv("STAND_IN_LEAVES", "700ms") // longer than toHomeAgain
+			t.Setenv("STAND_IN_LEAVES", "700ms") // longer than toPressAgain
 			service := newIPhones(t)
 			o := homeOn(t, service, zips(t, theShop))
 			o.opensApp(theShop)
-			home := "xcrun simctl launch " + o.udid + " " + homeScreen
-			before := o.times(home)
 			o.ends(`{"last_save":1}`)
 			if said := o.log.String(); !strings.Contains(said, "all apps are at rest after ") || strings.Contains(said, "may not be in this save") {
 				t.Errorf("the app was not put to rest: %s", said)
 			}
-			if n := o.times(home) - before; (n > 1) != (size == "tablet") || n < 1 {
-				t.Errorf("the home screen was asked for %d times", n)
+			if n := o.times("screen: home"); (n > 0) != (size == "tablet") {
+				t.Errorf("the button was pressed %d times", n)
 			}
 			t.Setenv("STAND_IN_WINDOWS", "")
 			next := homeOn(t, service, zips(t, theShop))

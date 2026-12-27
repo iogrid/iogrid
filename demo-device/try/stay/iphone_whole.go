@@ -29,7 +29,11 @@ func (p *iPhone) addressLine() (x, y float64) { return 0.5, 0.933 }
 
 // places is where an icon is on the glass. Measured on a picture of an iPhone 17 with iOS 26.5: four in a row.
 func (p *iPhone) places(place int) (x, y float64) {
-	if at, there := others[p.model]; there {
+	at, there := others[p.model]
+	if p.widgets && there && p.model == names["tablet"] {
+		at = newTablet
+	}
+	if there {
 		return at.x + at.wide*float64(place%at.row), at.y + at.high*float64(place/at.row)
 	}
 	return 0.155 + 0.2298*float64(place%4), 0.14 + 0.1143*float64(place/4)
@@ -115,7 +119,7 @@ func (p *iPhone) atHome() bool {
 	return err == nil && len(front) == 0
 }
 
-// pages are iOS's list of its icons.
+// pages are iOS's list of its icons. What is no app has only a word here, that of a widget says whose it is.
 func (p *iPhone) pages() ([][]any, string, error) {
 	said, err := command.Run(context.Background(), 10*time.Second, "", "plutil", "-convert", "json", "-o", "-", filepath.Join(p.data, "Library/SpringBoard/IconState.plist"))
 	if err != nil {
@@ -125,6 +129,15 @@ func (p *iPhone) pages() ([][]any, string, error) {
 		Pages [][]any `json:"iconLists"`
 	}
 	err = json.Unmarshal([]byte(said), &state)
+	p.widgets = false
+	for _, page := range state.Pages {
+		for i, one := range page {
+			if is, more := one.(map[string]any); more {
+				page[i] = fmt.Sprintf("a widget or folder of %v", is["containerBundleIdentifier"])
+				p.widgets = true
+			}
+		}
+	}
 	return state.Pages, said, err
 }
 

@@ -36,6 +36,7 @@ type iPhone struct {
 	shots            int
 	model, next      string       // which one it is, and which one the next opening has (iphone_sizes.go). Empty: the usual one
 	kind, system     string       // what simctl makes another one of
+	widgets          bool         // its home screen has some, as that of a new iPad
 	put              map[bool]int // where the owner has put the icon of the first app, on a tablet and on a phone: iOS leaves a gap before it
 	front            []string     // what inFront has found, with its process and since when
 }
