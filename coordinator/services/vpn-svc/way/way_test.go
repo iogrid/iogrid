@@ -275,6 +275,10 @@ func TestWhoComesAgainTakesHisPlace(t *testing.T) {
 	if _, _, err := first.ws.Read(ctx); err == nil || ctx.Err() != nil {
 		t.Fatalf("the first line is still open: %v", err)
 	}
+	// It sees that this is another line.
+	if again := device.next("homes"); (*again.Homes)[0].Line == 0 {
+		t.Fatalf("%+v", again)
+	}
 	device.say(`{"t":"connect"}`)
 	second.next("meet")
 	_ = second.ws.CloseNow()

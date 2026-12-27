@@ -33,13 +33,15 @@ pub type Question = [u8; 8];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Words {
-    /// Is this way open? As long as the largest packet, the first times.
-    Ask(Question),
+    /// Is this way open? As long as the largest packet, the first times. The number says since when this end is in its
+    /// network: with a newer one all that was known of it is gone, and it is where this comes from.
+    Ask(Question, u32),
     /// Yes. The address that the question came from, or nothing on the way through our server.
     Yes(Question, Option<SocketAddr>),
     /// All addresses under which this end may be reached; a higher number is newer. `hard`: its router gives a new
     /// port for each other end.
     Here {
+        since: u32,
         number: u32,
         hard: bool,
         addresses: Vec<SocketAddr>,
@@ -70,9 +72,10 @@ impl Words {
     fn write(&self) -> Vec<u8> {
         let mut to = Vec::with_capacity(32);
         match self {
-            Self::Ask(q) => {
+            Self::Ask(q, since) => {
                 to.push(1);
                 to.extend(q);
+                to.extend(since.to_be_bytes());
             }
             Self::Yes(q, seen) => {
                 to.push(2);
@@ -80,12 +83,14 @@ impl Words {
                 put(&mut to, *seen);
             }
             Self::Here {
+                since,
                 number,
                 hard,
                 addresses,
             } => {
                 let addresses = &addresses[..addresses.len().min(MOST_ADDRESSES)];
                 to.push(3);
+                to.extend(since.to_be_bytes());
                 to.extend(number.to_be_bytes());
                 to.push(u8::from(*hard));
                 to.push(addresses.len() as u8);
@@ -102,16 +107,20 @@ impl Words {
     fn read(from: &[u8]) -> Option<Self> {
         match from {
             // Behind a question there may be zeros, to make it long.
-            [1, rest @ ..] => Some(Self::Ask(rest.get(..8)?.try_into().ok()?)),
+            [1, rest @ ..] => Some(Self::Ask(
+                rest.get(..8)?.try_into().ok()?,
+                u32::from_be_bytes(rest.get(8..12)?.try_into().ok()?),
+            )),
             [2, rest @ ..] if rest.len() >= 26 => {
                 Some(Self::Yes(rest[..8].try_into().ok()?, get(&rest[8..26])))
             }
-            [3, n0, n1, n2, n3, hard, count, rest @ ..] => {
+            [3, s0, s1, s2, s3, n0, n1, n2, n3, hard, count, rest @ ..] => {
                 let count = usize::from(*count);
                 if count > MOST_ADDRESSES || rest.len() < count * 18 {
                     return None;
                 }
                 Some(Self::Here {
+                    since: u32::from_be_bytes([*s0, *s1, *s2, *s3]),
                     number: u32::from_be_bytes([*n0, *n1, *n2, *n3]),
                     hard: hard & 1 != 0,
                     addresses: rest.chunks_exact(18).take(count).filter_map(get).collect(),
@@ -274,10 +283,11 @@ mod tests {
     fn words(name: &str) -> Words {
         let q = [1, 2, 3, 4, 5, 6, 7, 8];
         match name {
-            "ask" | "ask, long" => Words::Ask(q),
+            "ask" | "ask, long" => Words::Ask(q, 1_800_000_000),
             "yes" => Words::Yes(q, Some("203.0.113.9:41641".parse().unwrap())),
             "yes, through the server" => Words::Yes(q, None),
             "here" => Words::Here {
+                since: 1_800_000_001,
                 number: 7,
                 hard: true,
                 addresses: vec![

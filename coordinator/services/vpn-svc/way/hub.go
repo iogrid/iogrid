@@ -65,6 +65,7 @@ type Hub struct {
 	devices  map[string]*line // by the id of the device
 	meetings map[uint32]*meeting
 	last     uint32
+	lines    uint32
 
 	relayed *prometheus.CounterVec
 	ways    *prometheus.CounterVec
@@ -78,6 +79,8 @@ type line struct {
 	account string
 	key     []byte // the WireGuard key
 	name    string
+	// number is another one for each line, so that a device sees that a home has come anew and needs a new introduction.
+	number uint32
 
 	socket *websocket.Conn
 	limit  *rate.Limiter
@@ -301,6 +304,8 @@ func (h *Hub) enter(ctx context.Context, l *line) bool {
 		old.close(errors.New("way: the same end has come again"))
 	}
 	places[l.id] = l
+	h.lines++
+	l.number = h.lines
 	welcome := words{T: "welcome", STUN: h.cfg.STUN}
 	if l.home {
 		welcome.Devices = &ids
@@ -336,7 +341,7 @@ func (h *Hub) homesOf(account string) *[]homeHere {
 	homes := []homeHere{}
 	for id, l := range h.homes {
 		if l.account == account {
-			homes = append(homes, homeHere{ID: id, Here: true})
+			homes = append(homes, homeHere{ID: id, Line: l.number})
 		}
 	}
 	slices.SortFunc(homes, func(a, b homeHere) int { return compare(a.ID, b.ID) })

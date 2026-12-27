@@ -59,7 +59,7 @@ type words struct {
 
 type homeHere struct {
 	ID   string `json:"id"`
-	Here bool   `json:"here"`
+	Line uint32 `json:"line"`
 }
 
 func (w words) bytes() []byte {

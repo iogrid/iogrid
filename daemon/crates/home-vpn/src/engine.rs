@@ -18,7 +18,7 @@ use tokio::sync::{mpsc, watch, Notify};
 use crate::clock::{took, Step};
 use crate::outside::{flow, Ports, Shared};
 use crate::packet;
-use crate::paths::{Do, Paths, Place};
+use crate::paths::{Do, Paths, Place, Way};
 use crate::seal::{is_sealed, End, Keys, Words, AROUND, MOST_ADDRESSES};
 use crate::server::{self, Access, Event, FromServer, Line, MESSAGE};
 use crate::socket::{Received, Sender, Socket};
@@ -62,8 +62,6 @@ struct Conn {
     heard_at: Time,
     paths: Paths,
     look_at: Time,
-    /// The direct way that the device's connections know of.
-    told: Option<Place>,
     /// Questions that have been answered, against an old one that a stranger sends again.
     questions: VecDeque<crate::seal::Question>,
     message: Vec<u8>,
@@ -73,7 +71,14 @@ struct Device {
     name: String,
     shared: Shared,
     ports: Ports,
+    /// The introduction whose keys are used.
     conn: Option<u32>,
+    /// The last one. The way through our server is always by it, since the server knows no older one for sure.
+    newest: u32,
+    /// Since when the device is in its network.
+    since: Option<u32>,
+    /// The way that its connections and our server know of.
+    told: (u32, Option<Place>),
     alone_since: Time,
     bytes: u64,
 }
@@ -108,6 +113,8 @@ struct Engine {
     observed: VecDeque<SocketAddr>,
     here: u32,
     here_was: (bool, Vec<SocketAddr>),
+    /// Since when this home is in its network, in seconds since 1970, so that it is higher after a new start as well.
+    since: u32,
     look_at: Time,
     second_at: Time,
     alone_since: Option<Time>,
@@ -169,6 +176,7 @@ pub async fn run(
         observed: VecDeque::new(),
         here: 0,
         here_was: Default::default(),
+        since: seconds(),
         look_at: 0,
         second_at: 0,
         alone_since: None,
@@ -234,6 +242,11 @@ pub async fn run(
     if let Some(router) = router {
         router.deactivate();
     }
+}
+
+fn seconds() -> u32 {
+    let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    since.map_or(1, |d| d.as_secs() as u32)
 }
 
 async fn first_readable(sockets: &[Socket]) -> usize {
@@ -367,7 +380,6 @@ impl Engine {
             heard_at: now,
             paths: Paths::new(now),
             look_at: now,
-            told: None,
             questions: VecDeque::new(),
             message: Vec::new(),
         };
@@ -385,10 +397,14 @@ impl Engine {
             },
             ports: Ports::default(),
             conn: None,
+            newest: id,
+            since: None,
+            told: (0, None),
             alone_since: now,
             bytes: 0,
         });
         known.name = name;
+        known.newest = id;
         self.say_where(id);
         Ok(())
     }
@@ -420,6 +436,10 @@ impl Engine {
             .map(|(id, _)| *id)
             .max();
         if let Some(device) = self.devices.get_mut(&conn.device) {
+            if device.newest == id {
+                let left = self.conns.iter().filter(|(_, c)| c.device == conn.device);
+                device.newest = left.map(|(id, _)| *id).max().unwrap_or(0);
+            }
             if device.conn == Some(id) {
                 device.conn = next;
                 device.alone_since = now;
@@ -474,6 +494,7 @@ impl Engine {
         };
         conn.paths.we_are_hard(hard);
         let words = Words::Here {
+            since: self.since,
             number,
             hard,
             addresses,
@@ -547,6 +568,7 @@ impl Engine {
             tracing::info!("this computer has other addresses: looking for the direct way again");
             self.observed.clear();
             self.stun.seen.clear();
+            self.since = seconds().max(self.since + 1);
             for conn in self.conns.values_mut() {
                 conn.paths.we_have_moved(now);
                 conn.look_at = now;
@@ -565,8 +587,14 @@ impl Engine {
         for packet in packets {
             if is_sealed(packet) {
                 self.sealed(None, Some(id), packet);
-            } else {
+            } else if packet.first() == Some(&1) {
                 self.tunnel(id, None, packet);
+            } else if let Some(other) = self.named(packet) {
+                // The device may still have the keys of the introduction before this one.
+                let device = |id| self.conns.get(&id).map(|c| &c.device);
+                if device(other) == device(id) {
+                    self.tunnel(other, None, packet);
+                }
             }
         }
     }
@@ -583,13 +611,18 @@ impl Engine {
                 // The first message of a greeting names nobody that is seen before its key is opened. The place is
                 // known by the questions that went before it.
                 1 => self.by_place.get(&from).copied(),
-                2 => slot(datagram, 8).and_then(|s| self.by_slot.get(&s).copied()),
-                _ => slot(datagram, 4).and_then(|s| self.by_slot.get(&s).copied()),
+                _ => self.named(datagram),
             };
             if let Some(id) = id {
                 self.tunnel(id, Some(from), datagram);
             }
         }
+    }
+
+    /// The introduction whose number a packet of WireGuard has in it.
+    fn named(&self, packet: &[u8]) -> Option<u32> {
+        let at = if packet.first() == Some(&2) { 8 } else { 4 };
+        self.by_slot.get(&slot(packet, at)?).copied()
     }
 
     fn stun_answer(&mut self, datagram: &[u8]) {
@@ -620,8 +653,13 @@ impl Engine {
         let conn = self.conns.get_mut(&id).expect("it was just found");
         conn.heard_at = now;
         conn.look_at = now;
+        if let Words::Ask(_, since) | Words::Here { since, .. } = words {
+            let long = message.len() >= LONG;
+            self.they_are_there_since(now, id, since, from.filter(|_| long));
+        }
+        let conn = self.conns.get_mut(&id).expect("it was just found");
         match words {
-            Words::Ask(question) => {
+            Words::Ask(question, _) => {
                 let answer = conn.keys.seal(&Words::Yes(question, from), 0);
                 let Some(from) = from else {
                     server::put(&mut conn.message, id, &answer);
@@ -653,8 +691,34 @@ impl Engine {
                 number,
                 hard,
                 addresses,
+                ..
             } => conn.paths.they_are_at(now, number, hard, &addresses),
             Words::Bye => self.part(now, id),
+        }
+    }
+
+    /// With a newer number the device is in another network than before.
+    fn they_are_there_since(&mut self, now: Time, id: u32, since: u32, from: Option<SocketAddr>) {
+        let Some(name) = self.conns.get(&id).map(|c| c.device.clone()) else {
+            return;
+        };
+        let Some(device) = self.devices.get_mut(&name) else {
+            return;
+        };
+        let before = device.since;
+        if before.is_some_and(|b| b >= since) {
+            return;
+        }
+        device.since = Some(since);
+        if before.is_none() {
+            return;
+        }
+        for conn in self.conns.values_mut().filter(|c| c.device == name) {
+            conn.paths.they_have_moved(now);
+            conn.look_at = now;
+        }
+        if let (Some(from), Some(conn)) = (from, self.conns.get_mut(&id)) {
+            conn.paths.take(now, from.into());
         }
     }
 
@@ -792,15 +856,8 @@ impl Engine {
             let conn = self.conns.get_mut(&id).expect("it is there");
             match conn.tunn.update_timers(&mut self.sealed) {
                 TunnResult::WriteToNetwork(packet) => {
-                    let way = conn.paths.way(now);
-                    put(
-                        &mut self.sender,
-                        way.direct,
-                        way.server,
-                        &mut conn.message,
-                        id,
-                        packet,
-                    );
+                    let packet = packet.to_vec();
+                    self.by_the_way(now, id, &packet);
                 }
                 TunnResult::Err(_) => {
                     // Nothing for minutes. It begins anew when the device comes back.
@@ -835,12 +892,12 @@ impl Engine {
             .devices
             .iter()
             .map(|(id, d)| {
-                let conn = d.conn.and_then(|c| self.conns.get(&c));
+                let used = used(&self.conns, d);
                 DeviceStatus {
                     id: id.clone(),
                     name: d.name.clone(),
-                    direct: conn.map(|c| c.paths.used().is_some()),
-                    rtt_us: conn.and_then(|c| c.paths.used()).map(|u| u.1),
+                    direct: d.conn.map(|_| used.is_some()),
+                    rtt_us: used.map(|u| u.1),
                     bytes: d.bytes,
                     connections: d.shared.stack.borrow().len(),
                 }
@@ -860,7 +917,7 @@ impl Engine {
 
     fn look_at_paths(&mut self, now: Time) {
         let mut tell_where = Vec::new();
-        let mut told = Vec::new();
+        let mut looked = false;
         for (id, conn) in &mut self.conns {
             if now < conn.look_at {
                 continue;
@@ -869,7 +926,7 @@ impl Engine {
                 match todo {
                     Do::Ask { to, question, long } => {
                         let long = if long { LONG } else { AROUND };
-                        let sealed = conn.keys.seal(&Words::Ask(question), long);
+                        let sealed = conn.keys.seal(&Words::Ask(question, self.since), long);
                         self.sender.put(to.at, sealed.len(), |space| {
                             space.copy_from_slice(&sealed);
                             sealed.len()
@@ -879,28 +936,32 @@ impl Engine {
                 }
             }
             conn.look_at = conn.paths.wakes(now);
-            let used = conn.paths.used();
-            if used.map(|u| u.0) != conn.told {
-                conn.told = used.map(|u| u.0);
-                told.push((*id, conn.device.clone(), used.is_some()));
-            }
-            if let Some(device) = self.devices.get(&conn.device) {
-                if device.conn == Some(*id) {
-                    device.shared.stack.borrow_mut().rtt = used.map(|u| u.1);
-                }
-            }
+            looked = true;
         }
         for id in tell_where {
             self.say_where(id);
         }
-        for (id, device, direct) in told {
+        if !looked {
+            return;
+        }
+        let mut changed = Vec::new();
+        for device in self.devices.values_mut() {
+            let used = used(&self.conns, device);
+            let mut stack = device.shared.stack.borrow_mut();
+            stack.rtt = used.map(|u| u.1);
+            let is = (device.newest, used.map(|u| u.0));
+            if is == device.told {
+                continue;
+            }
+            if is.1 != device.told.1 {
+                stack.another_way(now);
+            }
+            device.told = is;
+            changed.push((is.0, used.is_some()));
+        }
+        for (id, direct) in changed {
             tracing::debug!(id, direct, "the way to a device has changed");
             self.say(&json!({"t": "way", "conn": id, "direct": direct}));
-            if let Some(device) = self.devices.get(&device) {
-                if device.conn == Some(id) {
-                    device.shared.stack.borrow_mut().another_way(now);
-                }
-            }
         }
     }
 
@@ -910,17 +971,21 @@ impl Engine {
         let mut more = false;
         for device in self.devices.values_mut() {
             let Some(id) = device.conn else { continue };
-            let Some(conn) = self.conns.get_mut(&id) else {
-                continue;
-            };
+            let (way, newest) = (way(&self.conns, device, now), device.newest);
+            // It is put back below.
+            let message = self
+                .conns
+                .get_mut(&newest)
+                .map(|c| std::mem::take(&mut c.message));
+            let Some(mut message) = message else { continue };
             let mut stack = device.shared.stack.borrow_mut();
             stack.tick(now);
+            let mut went = false;
             for turn in 0..=TURN {
                 if !stack.waits() {
                     break;
                 }
-                let way = conn.paths.way(now);
-                let server = way.server && !line_full && conn.message.len() < MESSAGE - 2000;
+                let server = way.server && !line_full && message.len() < MESSAGE - 2000;
                 if way.direct.is_none() && !server || self.sender.is_full() {
                     break; // `wakes` or the line itself calls again
                 }
@@ -932,10 +997,10 @@ impl Engine {
                     break;
                 };
                 device.bytes += n as u64;
-                if conn.paths.busy(now) {
-                    conn.look_at = now;
-                    more = true;
-                }
+                went = true;
+                let Some(conn) = self.conns.get_mut(&id) else {
+                    break;
+                };
                 let plain = &self.plain[..n];
                 let tunn = &mut conn.tunn;
                 let mut seal =
@@ -954,15 +1019,40 @@ impl Engine {
                             &mut self.sender,
                             direct,
                             server,
-                            &mut conn.message,
-                            id,
+                            &mut message,
+                            newest,
                             packet,
                         );
                     }
                 }
             }
+            if let Some(conn) = self.conns.get_mut(&newest) {
+                conn.message = message;
+            }
+            for id in [id, newest] {
+                if let Some(conn) = self.conns.get_mut(&id).filter(|_| went) {
+                    if conn.paths.busy(now) {
+                        conn.look_at = now;
+                        more = true;
+                    }
+                }
+            }
         }
         more
+    }
+
+    /// Sends a packet of an introduction as [`Engine::pump`] does.
+    fn by_the_way(&mut self, now: Time, id: u32, packet: &[u8]) {
+        let device = self
+            .conns
+            .get(&id)
+            .and_then(|c| self.devices.get(&c.device));
+        let Some(device) = device else { return };
+        let (way, newest) = (way(&self.conns, device, now), device.newest);
+        if let Some(conn) = self.conns.get_mut(&newest) {
+            let to = &mut conn.message;
+            put(&mut self.sender, way.direct, way.server, to, newest, packet);
+        }
     }
 
     /// What has gathered for the way through our server.
@@ -988,11 +1078,11 @@ impl Engine {
             at = at.min(conn.look_at);
         }
         for device in self.devices.values() {
-            let Some(conn) = device.conn.and_then(|c| self.conns.get(&c)) else {
+            if device.conn.is_none() {
                 continue;
-            };
-            let blocked =
-                self.sender.is_full() || (conn.paths.way(now).direct.is_none() && line_full);
+            }
+            let blocked = self.sender.is_full()
+                || (line_full && way(&self.conns, device, now).direct.is_none());
             if !blocked {
                 at = at.min(device.shared.stack.borrow().wakes().unwrap_or(Time::MAX));
             }
@@ -1031,6 +1121,24 @@ impl Engine {
 fn slot(datagram: &[u8], at: usize) -> Option<u32> {
     let number: [u8; 4] = datagram.get(at..at + 4)?.try_into().ok()?;
     Some(u32::from_le_bytes(number) >> 8)
+}
+
+/// The direct way to a device, and how long it takes there and back: that of the introduction whose keys are used, or
+/// that of a newer one.
+fn used(conns: &HashMap<u32, Conn>, device: &Device) -> Option<(Place, Time)> {
+    [device.conn, Some(device.newest)]
+        .into_iter()
+        .flatten()
+        .find_map(|id| conns.get(&id)?.paths.used())
+}
+
+fn way(conns: &HashMap<u32, Conn>, device: &Device, now: Time) -> Way {
+    let ways = [device.conn, Some(device.newest)].into_iter().flatten();
+    let ways = ways.filter_map(|id| Some(conns.get(&id)?.paths.way(now)));
+    ways.min_by_key(|w| w.direct.is_none()).unwrap_or(Way {
+        direct: None,
+        server: true,
+    })
 }
 
 fn put(

@@ -1,0 +1,336 @@
+package way
+
+import (
+	"net/netip"
+	"slices"
+	"time"
+)
+
+// Which way the packets go: directly, through our server, or for a moment both. The home's end has the same rules
+// (daemon/crates/home-vpn/src/paths.rs); docs/contracts/vpn-way-v1.md, section 5, tells them. No socket and no clock is
+// in here; a moment is the time since the program started.
+
+const (
+	// beat is how often the way in use is asked while packets go, rest how often while none go, so that the routers
+	// keep it open: many forget it after 30 s.
+	beat = 500 * time.Millisecond
+	rest = 20 * time.Second
+	// Without an answer for doubt, packets go both ways; after gone only through our server.
+	doubt = 1200 * time.Millisecond
+	gone  = 3 * time.Second
+	// busy: packets have gone lately.
+	busy = 3 * time.Second
+	// again is the time between two rounds without a direct way while packets go; it grows to againAtMost.
+	again       = 5 * time.Second
+	againAtMost = time.Minute
+	mostPaths   = 64
+)
+
+// tries are the moments at which an address is asked in a round. The first question often only opens the router on the
+// own side, so the next ones follow quickly.
+var tries = []time.Duration{0, 50 * time.Millisecond, 150 * time.Millisecond, 350 * time.Millisecond, 750 * time.Millisecond, 1550 * time.Millisecond, 3150 * time.Millisecond}
+
+// place is where the other end is, and through which socket of ours: 0 is the one for everything, the others only help
+// behind a router that gives each other end a new port.
+type place struct {
+	socket int
+	at     netip.AddrPort
+}
+
+type asked struct {
+	question question
+	at       time.Duration
+	long     bool
+}
+
+type path struct {
+	place      place
+	asked      []asked
+	tries      int
+	askedAt    time.Duration
+	answered   bool
+	answeredAt time.Duration
+	// wide: packets of the full size come through.
+	wide bool
+	rtt  time.Duration
+}
+
+// todo is something for the caller to seal and send: a question to a place, or, without one, our addresses.
+type todo struct {
+	ask      bool
+	to       place
+	question question
+	long     bool
+}
+
+// route is where a packet goes now.
+type route struct {
+	direct   bool
+	to       place
+	byServer bool
+}
+
+type paths struct {
+	all         []*path
+	used        *path
+	theirNumber int64
+	theirHard   bool
+	roundAt     time.Duration
+	nextRound   time.Duration // 0: none
+	nextWait    time.Duration
+	busySince   time.Duration
+	busyUntil   time.Duration
+}
+
+func newPaths(now time.Duration) *paths {
+	return &paths{theirNumber: -1, roundAt: now, busySince: now, busyUntil: now + busy}
+}
+
+func (p *paths) find(at place) *path {
+	for _, one := range p.all {
+		if one.place == at {
+			return one
+		}
+	}
+	return nil
+}
+
+func (p *paths) known(at place) *path {
+	if one := p.find(at); one != nil {
+		return one
+	}
+	if len(p.all) >= mostPaths {
+		if i := slices.IndexFunc(p.all, func(o *path) bool { return o != p.used && !o.answered }); i >= 0 {
+			p.all = slices.Delete(p.all, i, i+1)
+		}
+	}
+	one := &path{place: at}
+	p.all = append(p.all, one)
+	return one
+}
+
+// round asks everybody again from the beginning.
+func (p *paths) round(now time.Duration) {
+	p.roundAt = now
+	for _, one := range p.all {
+		one.tries = 0
+	}
+}
+
+func (p *paths) later(now, wait time.Duration) {
+	p.nextRound, p.nextWait = max(now, 1), wait
+}
+
+// theyAreAt: the other end has said where it is. The numbers begin again with a new introduction.
+func (p *paths) theyAreAt(now time.Duration, number uint32, hard bool, addresses []netip.AddrPort) {
+	if int64(number) <= p.theirNumber {
+		return
+	}
+	p.theirNumber = int64(number)
+	p.all = slices.DeleteFunc(p.all, func(o *path) bool {
+		return o != p.used && !o.answered && !slices.Contains(addresses, o.place.at)
+	})
+	news := false
+	for _, at := range addresses {
+		if p.find(place{at: at}) == nil {
+			p.known(place{at: at})
+			news = true
+		}
+	}
+	p.theirHard = hard
+	if news || p.used == nil {
+		p.round(now)
+	}
+	p.later(now+again, 2*again)
+}
+
+// weHaveMoved: our own network has changed, and what was open may be gone. All known places are asked at once.
+func (p *paths) weHaveMoved(now time.Duration) {
+	p.all = slices.DeleteFunc(p.all, func(o *path) bool { return o.place.socket != 0 })
+	p.theyHaveMoved(now)
+	p.round(now)
+}
+
+// theyHaveMoved: the other end is in another network, so nothing that was open to it is.
+func (p *paths) theyHaveMoved(now time.Duration) {
+	for _, one := range p.all {
+		one.answered, one.asked, one.wide = false, nil, false
+	}
+	p.used = nil
+	p.later(now+again, 2*again)
+}
+
+// take: the other end has moved and asks from there. It is taken at its word, since only it can have sealed that, and the
+// next packet already goes there.
+func (p *paths) take(now time.Duration, from place) {
+	one := p.known(from)
+	one.answered, one.answeredAt, one.wide, one.askedAt, one.rtt = true, now, true, 0, 0
+	p.used, p.nextRound = one, 0
+}
+
+// failed: the system cannot send there.
+func (p *paths) failed(now time.Duration, at place) {
+	if p.used != nil && p.used.place == at {
+		p.lose(now)
+	}
+}
+
+func (p *paths) lose(now time.Duration) {
+	p.used.answered, p.used = false, nil
+	p.choose(now)
+	if p.used == nil {
+		p.later(now, again)
+	}
+}
+
+// closed: of the sockets that help only this one is left; 0: none.
+func (p *paths) closed(but int) {
+	p.all = slices.DeleteFunc(p.all, func(o *path) bool { return o != p.used && o.place.socket != 0 && o.place.socket != but })
+}
+
+// wasAsked: a question of the other end has come from there.
+func (p *paths) wasAsked(now time.Duration, from place) {
+	one := p.known(from)
+	if one.answered || one.askedAt+20*time.Millisecond > now && one.askedAt > 0 {
+		return
+	}
+	// Its router is open for us now: this is the best moment.
+	one.tries = 0
+	if now > p.roundAt+tries[1] {
+		p.roundAt = now
+		for _, o := range p.all {
+			if o != one {
+				o.tries = len(tries)
+			}
+		}
+	}
+}
+
+// wasAnswered counts only when the question went to that place.
+func (p *paths) wasAnswered(now time.Duration, from place, q question) {
+	one := p.find(from)
+	if one == nil {
+		return
+	}
+	i := slices.IndexFunc(one.asked, func(a asked) bool { return a.question == q })
+	if i < 0 {
+		return
+	}
+	a := one.asked[i]
+	one.asked = slices.Delete(one.asked, 0, i+1)
+	took := max(now-a.at, time.Microsecond)
+	if one.answered && one.rtt > 0 {
+		took = (3*one.rtt + took) / 4
+	}
+	one.rtt, one.answered, one.answeredAt = took, true, now
+	one.wide = one.wide || a.long
+	p.choose(now)
+}
+
+func (p *paths) choose(now time.Duration) {
+	var best *path
+	for _, one := range p.all {
+		if one.wide && one.answered && now-one.answeredAt < 2*rest && (best == nil || one.rtt < best.rtt) {
+			best = one
+		}
+	}
+	if best == nil || best == p.used {
+		return
+	}
+	if p.used == nil || p.inUse(now) && now-p.used.answeredAt > doubt || best.rtt*5+10*time.Millisecond < p.used.rtt*4 {
+		p.used = best
+		p.nextRound = 0
+	}
+}
+
+func (p *paths) inUse(now time.Duration) bool { return now < p.busyUntil }
+
+// busy: a packet with something in it goes or has come. True after a rest: then tick asks at once.
+func (p *paths) busy(now time.Duration) bool {
+	begins := !p.inUse(now)
+	if begins {
+		p.busySince = now
+		if p.used == nil && len(p.all) > 0 {
+			p.later(now, again)
+		}
+	}
+	p.busyUntil = now + busy
+	return begins
+}
+
+func (p *paths) way(now time.Duration) route {
+	if p.used == nil {
+		return route{byServer: true}
+	}
+	// After a rest nobody knows, until the first answer.
+	return route{direct: true, to: p.used.place, byServer: now-p.used.answeredAt > doubt}
+}
+
+func (p *paths) every(one *path, now time.Duration) time.Duration {
+	if one != p.used || !p.inUse(now) {
+		return rest
+	}
+	if p.way(now).byServer {
+		return 200 * time.Millisecond
+	}
+	return beat
+}
+
+func (p *paths) tick(now time.Duration) (all []todo) {
+	inUse := p.inUse(now)
+	if u := p.used; u != nil {
+		quiet, most := now-max(u.answeredAt, p.busySince), gone
+		if !inUse {
+			quiet, most = now-u.answeredAt, 2*rest+gone
+		}
+		if quiet > most {
+			p.lose(now)
+		}
+	}
+	if p.nextRound > 0 && p.nextRound <= now && p.used == nil {
+		p.nextRound = 0
+		if inUse {
+			p.round(now)
+			all = append(all, todo{})
+			p.later(now+p.nextWait, min(2*p.nextWait, againAtMost))
+		}
+	}
+	for _, one := range p.all {
+		ask := one.answered && now >= one.askedAt+p.every(one, now)
+		for one.tries < len(tries) && now >= p.roundAt+tries[one.tries] {
+			one.tries++
+			ask = ask || !one.answered
+		}
+		if !ask {
+			continue
+		}
+		t := todo{ask: true, to: one.place, question: newQuestion(), long: !one.wide}
+		one.askedAt = max(now, 1)
+		one.asked = append(one.asked, asked{t.question, now, t.long})
+		if len(one.asked) > 8 {
+			one.asked = one.asked[1:]
+		}
+		all = append(all, t)
+	}
+	return all
+}
+
+// wakes is when tick has something to do again.
+func (p *paths) wakes(now time.Duration) time.Duration {
+	at := now + rest
+	inUse := p.inUse(now)
+	for _, one := range p.all {
+		if one.answered {
+			at = min(at, one.askedAt+p.every(one, now))
+		} else if one.tries < len(tries) {
+			at = min(at, p.roundAt+tries[one.tries])
+		}
+	}
+	if p.nextRound > 0 && p.used == nil && inUse {
+		at = min(at, p.nextRound)
+	}
+	if p.used != nil && inUse {
+		at = min(at, max(p.used.answeredAt, p.busySince)+gone+1)
+	}
+	return max(at, now+time.Millisecond)
+}

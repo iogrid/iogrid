@@ -36,9 +36,9 @@ const AGAIN_AT_MOST: Time = 60_000 * MS;
 const MOST_PATHS: usize = 64;
 /// How many random ports are asked when the other end's router gives a new one for each end that it speaks to, and
 /// how many at once.
-const GUESSES: u32 = 600;
+const GUESSES: u32 = 1200;
 const GUESSES_AT_ONCE: u32 = 30;
-const GUESS_EVERY: Time = 100 * MS;
+const GUESS_EVERY: Time = 50 * MS;
 
 /// Where the other end is, and through which socket of ours: 0 is the one for everything, others only guess.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -196,13 +196,27 @@ impl Paths {
 
     /// Our own network has changed: what was open may be gone.
     pub fn we_have_moved(&mut self, now: Time) {
+        self.they_have_moved(now);
+        self.round(now);
+    }
+
+    /// The other end is in another network: nothing that was open to it is.
+    pub fn they_have_moved(&mut self, now: Time) {
         for p in &mut self.paths {
-            p.answered_at = None;
+            (p.answered_at, p.wide) = (None, false);
             p.asked.clear();
         }
         self.used = None;
-        self.round(now);
         self.next_round = Some((now + AGAIN, 2 * AGAIN));
+    }
+
+    /// The other end has moved and asks from there. It is taken at its word, since only it can have sealed that, and the
+    /// next packet already goes there.
+    pub fn take(&mut self, now: Time, from: Place) {
+        let p = self.known(from);
+        (p.answered_at, p.wide, p.asked_at, p.rtt) = (Some(now), true, 0, 0);
+        self.used = Some(from);
+        self.next_round = None;
     }
 
     /// The system cannot send there.
@@ -221,9 +235,7 @@ impl Paths {
 
     /// A question of the other end has come from there.
     pub fn was_asked(&mut self, now: Time, from: Place) {
-        if self.path(from).is_none() {
-            self.known(from);
-        }
+        self.known(from);
         let round_at = self.round_at;
         let p = self.known(from);
         if p.answered_at.is_none() && p.asked_at + 20 * MS <= now {
@@ -249,7 +261,7 @@ impl Paths {
         let (_, at, long) = p.asked[i];
         p.asked.drain(..=i);
         let took = now.saturating_sub(at).max(1);
-        p.rtt = if p.answered_at.is_some() {
+        p.rtt = if p.answered_at.is_some() && p.rtt > 0 {
             (3 * p.rtt + took) / 4
         } else {
             took
@@ -394,7 +406,7 @@ impl Paths {
     }
 
     /// Their router has a new port for each of many questions to us; we ask ports there until one of ours meets one of
-    /// theirs. 600 against 256 open ones meet with 9 in 10 (1 - (1 - 256/64512)^600).
+    /// theirs. 1200 against 256 open ones meet with 99 in 100 (1 - (1 - 256/64512)^1200).
     fn guess(&mut self, now: Time, todo: &mut Vec<Do>) {
         if self.guesses == 0 || self.guess_at > now || self.used.is_some() || self.our_hard {
             return;
@@ -611,6 +623,28 @@ mod tests {
     }
 
     #[test]
+    fn who_has_moved_gets_the_next_packet_in_the_new_network() {
+        let (mut now, mut p) = (1, Paths::new(1));
+        let (old, new) = (at("198.51.100.7:1000"), at("192.0.2.8:2000"));
+        p.they_are_at(now, 1, false, &[old]);
+        run(&mut p, &mut now, 1000, |_| Some(30 * MS));
+        assert_eq!(p.way(now).direct, Some(old.into()));
+        // A question from elsewhere is only one more way.
+        p.was_asked(now, new.into());
+        assert_eq!(p.way(now).direct, Some(old.into()));
+        p.they_have_moved(now);
+        assert_eq!(p.way(now), SERVER);
+        p.take(now, new.into());
+        let to_new = Way {
+            direct: Some(new.into()),
+            server: false,
+        };
+        assert_eq!(p.way(now), to_new);
+        run(&mut p, &mut now, 200, |p| (p.at == new).then_some(50 * MS));
+        assert_eq!(p.used(), Some((new.into(), 50 * MS)));
+    }
+
+    #[test]
     fn an_answer_that_nobody_asked_for_means_nothing() {
         let (now, mut p) = (1, Paths::new(1));
         let there: Place = at("198.51.100.77:1234").into();
@@ -659,6 +693,6 @@ mod tests {
             }
         }
         assert_eq!(asked, GUESSES);
-        let _ = found; // nine times in ten; `vpn/way/routers_test.go` counts it
+        let _ = found; // 99 times in 100; `e2e/vpn-direct` counts it
     }
 }
