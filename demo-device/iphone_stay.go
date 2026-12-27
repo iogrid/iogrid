@@ -255,8 +255,13 @@ func (p *phone) moveIn(ctx context.Context, apps ...string) error {
 	// And so does iOS's own keeper of settings: it goes on with what it has read until now, for whoever has asked. At the end it is asked for
 	// those of all apps and shared folders (asksSettings), and its answer would go over the saved ones of an app that nobody has opened.
 	ends(its, keepsSettings)
-	if b.head.Recipe == keep.RecipeIPhone && (b.whole == nil || b.came.Homes[0].Name == "") {
-		b.came.Homes[0].Name = apps[0] // there was one app, whatever it was called
+	if b.head.Recipe == keep.RecipeIPhone { // there was one app, whatever it was called
+		switch its := &b.came.Homes[0]; {
+		case b.whole == nil:
+			its.Name = apps[0]
+		case its.Name == "" && len(b.whole.apps) > 0: // not apps[0]: when that one is not in the phone, or there is none, it is an app of iOS
+			its.Name = b.whole.apps[0].ID
+		}
 	}
 	return b.places()
 }

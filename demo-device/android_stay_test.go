@@ -683,6 +683,7 @@ func TestStayTrial(t *testing.T) {
 	t.Run("locked", func(t *testing.T) { stayTrial(t, "the first Mac", "another one") })
 	t.Run("whole", func(t *testing.T) { stayTrial(t, "the first Mac", "another one", "WHOLE=1") })
 	t.Run("zone", func(t *testing.T) { stayTrial(t, "the first Mac", "", "SHORT=zone") })
+	t.Run("bare", func(t *testing.T) { stayTrial(t, "the first Mac", "", "WHOLE=1", "SHORT=bare") })
 	t.Run("short", func(t *testing.T) { stayTrial(t, "the first Mac", "another one", "WHOLE=1", "SHORT=1") })
 	t.Run("pauses", func(t *testing.T) { stayTrial(t, "the first Mac", "another one", "WHOLE=1", "SHORT=pauses") })
 	t.Run("rights", func(t *testing.T) { stayTrial(t, "the first Mac", "another one", "WHOLE=1", "SHORT=rights") })

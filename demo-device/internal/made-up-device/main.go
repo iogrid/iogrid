@@ -213,12 +213,12 @@ func run() error {
 		return err
 	}
 	app := os.Getenv("DEMO_APP")
-	if info, err := os.Stat(app); err != nil || info.Size() == 0 {
-		return fmt.Errorf("DEMO_APP: there is no app at %q", app)
-	}
 	whole, err := newWhole(os.Getenv("DEMO_HOME"), os.Getenv("DEMO_APPS"), app)
 	if err != nil {
 		return err
+	}
+	if info, err := os.Stat(app); (whole == nil || len(whole.apps) > 0) && (err != nil || info.Size() == 0) {
+		return fmt.Errorf("DEMO_APP: there is no app at %q", app)
 	}
 	seconds, err := strconv.Atoi(os.Getenv("DEMO_SECONDS"))
 	if err != nil {

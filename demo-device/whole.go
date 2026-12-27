@@ -18,7 +18,7 @@ import (
 
 // whole is what the order says of such a phone. It is nil for one that is locked to its app.
 type whole struct {
-	apps []wanted // the oldest first
+	apps []wanted // the oldest first. It may be that there is none: then he has the home screen and what the system brings
 
 	mu   sync.Mutex
 	said map[string]string // what the service hears at the end of an app: removed, notInstalled
@@ -42,8 +42,8 @@ const mostApps = 20
 // itsID is what Android and iOS take for the name of an app. It goes into commands.
 var itsID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]*(\.[A-Za-z0-9_-]+)*$`)
 
-// newWhole reads DEMO_HOME and DEMO_APPS. app is DEMO_APP: the first of them. When anything is not as the contract says there is no phone,
-// for a word that nobody understands must not open one.
+// newWhole reads DEMO_HOME and DEMO_APPS. app is DEMO_APP: the first of them. When there is none its ending still says which kind of phone it
+// is. When anything is not as the contract says there is no phone, for a word that nobody understands must not open one.
 func newWhole(home, list, app string) (*whole, error) {
 	if home == "" && list == "" {
 		return nil, nil
@@ -59,8 +59,11 @@ func newWhole(home, list, app string) (*whole, error) {
 	if err := json.Unmarshal(raw, &w.apps); err != nil {
 		return nil, fmt.Errorf("DEMO_APPS: %w", err)
 	}
-	if len(w.apps) == 0 || len(w.apps) > mostApps || w.apps[0].File != app {
-		return nil, fmt.Errorf("DEMO_APPS has %d apps, and it should be 1 to %d with DEMO_APP as the first", len(w.apps), mostApps)
+	if w.apps == nil || len(w.apps) > mostApps || len(w.apps) > 0 && w.apps[0].File != app {
+		return nil, fmt.Errorf("DEMO_APPS has %d apps, and it should be a list of at most %d with DEMO_APP as the first", len(w.apps), mostApps)
+	}
+	if kind := filepath.Ext(app); kind != ".apk" && kind != ".zip" {
+		return nil, fmt.Errorf("DEMO_APP: %q is for no kind of phone", app)
 	}
 	there := map[string]bool{}
 	for i, one := range w.apps {

@@ -57,7 +57,7 @@ func newWhole(home, file, first string) (*whole, error) {
 	if err := json.Unmarshal(raw, &w.apps); err != nil {
 		return nil, fmt.Errorf("DEMO_APPS: %w", err)
 	}
-	if len(w.apps) == 0 || len(w.apps) > 20 || w.apps[0].File != first {
+	if w.apps == nil || len(w.apps) > 20 || len(w.apps) > 0 && w.apps[0].File != first {
 		return nil, fmt.Errorf("DEMO_APPS has %d apps, and DEMO_APP is not the first one of them", len(w.apps))
 	}
 	seen := map[string]bool{}

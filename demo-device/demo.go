@@ -378,7 +378,11 @@ func (d *demo) show(ctx context.Context) (err error) {
 			return err
 		}
 	}
-	d.log("the app is installed: %.1f s", time.Since(from).Seconds())
+	if d.whole != nil {
+		d.log("%d apps of his are installed: %.1f s", len(p.apps), time.Since(from).Seconds())
+	} else {
+		d.log("the app is installed: %.1f s", time.Since(from).Seconds())
+	}
 	if err := <-proved; err != nil {
 		return err
 	}

@@ -3,6 +3,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/iogrid/iogrid/demo-device/internal/keep"
 	depot "github.com/iogrid/iogrid/demo-device/internal/keep/madeup"
 	"github.com/iogrid/iogrid/demo-device/internal/wire"
 )
@@ -404,6 +406,98 @@ func TestWholeIPhoneShorterList(t *testing.T) {
 		t.Errorf("an app that was taken away has found %v", is)
 	}
 	third.ends(`{"last_save":1}`)
+}
+
+// An iPhone without any app, as TestPhoneWithoutAnApp.
+func TestIPhoneWithoutAnApp(t *testing.T) {
+	service := newIPhones(t)
+	first := homeOn(t, service, zips(t))
+	if buttons, _ := first.hello["buttons"].([]any); !slices.Equal(buttons, []any{"home"}) {
+		t.Errorf("the buttons are %v", first.hello["buttons"])
+	}
+	if id, _ := first.front(); id != "" || len(first.installed()) != 0 {
+		t.Errorf("%q is open, and the phone has %q", id, first.installed())
+	}
+	first.never("simctl install ")
+	must(t, errors.Join(os.WriteFile(filepath.Join(first.folderOf("Data/Application", safari), "Library/cookies"), []byte("signed in"), 0o600),
+		os.WriteFile(first.ofPhoneItself("Library/Preferences/look.plist"), []byte("dark"), 0o600)))
+	first.ends(`{"last_save":1}`)
+
+	second := homeOn(t, service, zips(t))
+	second.browserHas("signed in")
+	if is, _ := os.ReadFile(second.ofPhoneItself("Library/Preferences/look.plist")); string(is) != "dark" {
+		t.Errorf("the setting is %q", is)
+	}
+	second.ends(`{"last_save":1}`)
+
+	third := homeOn(t, service, zips(t, theShop))
+	if is := third.opensApp(theShop); is.sign != "NEW" {
+		t.Errorf("his first app has found %v", is)
+	}
+	third.browserHas("signed in")
+	third.ends(`{"last_save":1}`)
+
+	fourth := homeOn(t, service, zips(t))
+	if is := fourth.installed(); len(is) != 0 {
+		t.Errorf("the phone has %q", is)
+	}
+	fourth.browserHas("signed in")
+	fourth.ends(`{"last_save":1}`)
+
+	fifth := homeOn(t, service, zips(t, theShop))
+	if is := fifth.opensApp(theShop); is.sign != "NEW" {
+		t.Errorf("the app that he had taken off has found %v", is)
+	}
+	fifth.ends(`{"last_save":1}`)
+}
+
+func (o *visitOnMac) browserHas(want string) {
+	o.t.Helper()
+	if is, _ := os.ReadFile(filepath.Join(o.folderOf("Data/Application", safari), "Library/cookies")); string(is) != want {
+		o.t.Errorf("the browser has %q", is)
+	}
+}
+
+// withoutItsName saves the last version once more, as one that does not say whose folder it has.
+func withoutItsName(t *testing.T, service *depot.Service) {
+	t.Helper()
+	all, folder := service.Versions(), t.TempDir()
+	file := filepath.Join(folder, "package")
+	must(t, os.WriteFile(file, all[len(all)-1].Package, 0o600))
+	p, err := keep.Open(file)
+	must(t, err)
+	defer func() { _ = p.Close() }()
+	f, err := keep.FoldersOf(p.Head, folder)
+	must(t, errors.Join(err, p.Unpack(t.Context(), f.Parts(p.Recipe))))
+	var to bytes.Buffer
+	_, err = keep.Pack(t.Context(), &to, keep.MostBytes, keep.Head{Recipe: p.Recipe, System: p.System, Groups: p.Groups}, f.Parts(p.Recipe))
+	must(t, err)
+	service.Keep(depot.Version{Recipe: p.Recipe, System: p.System, Package: to.Bytes()})
+}
+
+// He takes off the only app of a phone that was locked until now. What that has saved goes, also when the package is so old that it does not
+// name it: it is nothing for the browser.
+func TestIPhoneWithoutItsLockedApp(t *testing.T) {
+	for _, named := range []bool{true, false} {
+		service := newIPhones(t)
+		t.Setenv("STAND_IN_OWNER", "")
+		before := opensIPhone(t, service).opened()
+		before.app()
+		before.ends(`{"last_save":1}`)
+		if !named {
+			withoutItsName(t, service)
+		}
+		o := homeOn(t, service, zips(t))
+		if is, _ := os.ReadDir(filepath.Join(o.folderOf("Data/Application", safari), "Documents")); len(is) != 0 {
+			t.Errorf("named %v: the browser has the files of the app: %v", named, is)
+		}
+		o.ends(`{"last_save":1}`)
+		again := homeOn(t, service, zips(t, theShop))
+		if is := again.opensApp(theShop); is.sign != "NEW" {
+			t.Errorf("named %v: it has found %v", named, is)
+		}
+		again.ends(`{"last_save":1}`)
+	}
 }
 
 // An iPhone that was locked until now becomes a whole one with all that it had. Locked again it is as closed as ever, and what has no place in it
