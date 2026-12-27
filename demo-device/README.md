@@ -202,14 +202,19 @@ What keeps an app from the machine (adb, its services, the sockets) is the same 
 - **Apps** go in one after the other, and one that the phone does not take ends nothing: the log says which and why, and the service hears `not_installed` for its card.
   An Android phone has them in its data, so only a file that is another one than there is installed again. One that is gone at the end, because he has removed
   it on the phone, is `removed`. A phone that ends before each app has had its turn reports none: what is not there yet nobody has removed.
+- **An Android phone has a size** (`DEMO_SIZE`, `internal/android/size.go`), and may come back in another one. A phone has 4 by 4 icons on its home screen in each size. As a tablet
+  it has 6 by 5, and the launcher keeps a list of its own for that, which has none of their apps at first (measured on 27 December 2026 with `SHORT=sizes`, `try/stay/sizes.go`). So the division goes with the data beside the names of the apps that have got their icon, and in another one they get it again (`icons.go`).
+  The launcher of a phone that was a tablet would take a third list, with Android's own icons in it, so before Android starts it gets the word that it had before.
 - **A phone that was locked** in its last opening has programs of Android switched off in its data. Our own app in it is the sign for that: then all that we have switched off is
   switched on again, and our app goes last, so a phone that is cut off in the middle does the same at its next opening. What its owner switches off himself stays so.
 - **How an Android looks** is `android/look`: round icons of one kind, a wallpaper that `Wallpaper.java` draws, the time and the date where a bar for searching was, full
   battery and the usual sign for the internet, home and back with a finger from the edges. No program is changed or added for it, and none can be asked for it: `look.sh` makes a
   small file for each program of Android that looks different, with pictures, names and numbers that Android lays over those of its own (runtime resource overlays), and `style.go`
-  puts them among the files of its system before it starts. So a phone that is kept has the look at its next opening, and nothing in its data changes for it, but the icon of the
-  camera, which leads nowhere: `icons.go` says what comes in its place, and leaves alone what its owner has moved. He can choose the three buttons again in the settings, and that
-  stays. A visitor who sees one app gets only the clean signs at the top, and the phone of a customer's test (`iogrid-phone`) nothing of all this.
+  puts them among the files of its system before it starts. So a phone that is kept has the look at its next opening. Two things of it get into its data. One is the row of icons
+  below the pages, because the camera in it leads nowhere: `icons.go` says what comes in its place, and leaves alone what its owner has moved. The other is home and back with a
+  finger, which Android keeps as its setting; they can choose the three buttons again, and that stays. So from a kit without these files a new phone looks as before, and a kept
+  phone has the old pictures again, but keeps the new row and the finger. A tablet has a wallpaper of its own form, because Android's own one for tablets would go before the
+  other, and the same four icons stand in the middle of its row of six (`default_workspace_6x5.xml`). A visitor who sees one app gets only the clean signs at the top, and the phone of a customer's test (`iogrid-phone`) nothing of all this.
 - **An iPhone** has no covers over the programs of iOS, no page that something was closed, and no closed edge: what an earlier phone on this machine has laid over
   them is taken away first. The program never opens an app in it, also not after a restart: what it has in front is the home screen. When its owner switches it off,
   the visit ends in order. This was tried with a made-up iPhone only (26 December 2026); the trial for a Mac is `WHOLE=1` of `try/stay`.

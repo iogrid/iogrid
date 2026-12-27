@@ -42,6 +42,7 @@ type cloud struct {
 	calls  []string // of the service
 	did    []string // on the phone
 	phones string
+	sizes  string // what the service says behind them
 	texts  []thing
 	hello  string
 	quiet  bool
@@ -110,9 +111,11 @@ func (c *cloud) serve(w http.ResponseWriter, r *http.Request) {
 		if r.URL.RawQuery == "cost=1" && c.cost != "" {
 			phones = strings.Replace(phones, `,"apps"`, `,"cost":`+c.cost+`,"apps"`, 1)
 		}
-		say(200, `{"phones":`+phones+`,"platforms":["android"]}`)
+		say(200, `{"phones":`+phones+`,"platforms":["android"]`+c.sizes+`}`)
 	case "POST /v1/phones":
-		say(201, `{"id":"`+aPhone+`","name":"Test phone","platform":"android","state":"paused"}`)
+		var asked struct{ Size string }
+		_ = json.Unmarshal(body, &asked)
+		say(201, `{"id":"`+aPhone+`","name":"Test phone","platform":"android","state":"paused","size":"`+asked.Size+`"}`)
 	case "POST /v1/phones/apps":
 		n := len(c.files) + 1
 		path := fmt.Sprintf("/v1/phones/apps/%d", n)
@@ -1127,6 +1130,32 @@ func TestPhone_New(t *testing.T) {
 	if len(c.calls) != 0 {
 		t.Errorf("the service was asked %q", c.calls)
 	}
+}
+
+// The size goes with the order only when somebody has said it, and only to a service that has sizes: another one takes no word that it does
+// not know. Before that no app is sent.
+func TestPhone_ItsSize(t *testing.T) {
+	c, k := newCloud(t)
+	dir := t.TempDir()
+	write(t, dir, "shop.apk", "an app")
+	k.does(6, "leave --size out", "new", "--size", "tablet", "--app", filepath.Join(dir, "shop.apk"))
+	c.set(func() {
+		c.sizes = `,"sizes":{"android":["small","normal","large","tablet"]}`
+		c.phones = strings.Replace(c.phones, `"platform":"android"`, `"platform":"android","size":"large"`, 1)
+	})
+	k.does(2, "one of small, normal, large, tablet", "new", "--size", "watch")
+	k.does(6, "one size of phone for ios", "new", "--platform", "ios", "--size", "large")
+	for _, call := range c.calls {
+		if call != "GET /v1/phones" {
+			t.Errorf("the service was asked %q", call)
+		}
+	}
+	c.set(func() { c.calls = nil })
+	k.does(0, `made "Test phone", android tablet, id `+aPhone, "new", "--size", "tablet")
+	if want := []string{"GET /v1/phones", `POST /v1/phones {"name":"","platform":"android","size":"tablet"}`}; !slices.Equal(c.calls, want) {
+		t.Errorf("the service was asked %q", c.calls)
+	}
+	k.does(0, "\n    size: large\n    apps: ", "list")
 }
 
 // The line to the phone breaks. Before anything was done it is only tried again, and after that nothing is done twice.

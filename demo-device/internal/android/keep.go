@@ -68,7 +68,7 @@ func (p *Phone) takeCopy(ctx context.Context, file string, most int64, toOrder t
 }
 
 func (p *Phone) take(ctx context.Context, folder, file string, most int64) (keep.Head, error) {
-	head := keep.Head{Recipe: keep.RecipeAndroid, System: keep.Android14, Signer: p.Signer, Apps: p.Listed, Placed: p.Placed}
+	head := keep.Head{Recipe: keep.RecipeAndroid, System: keep.Android14, Signer: p.Signer, Apps: p.Listed, Placed: p.Placed, Grid: string(p.Grid)}
 	about, err := json.Marshal(head)
 	if err != nil {
 		return head, err

@@ -19,6 +19,7 @@ import { secondsLeft, STEPS, usualSeconds } from "@/lib/demo/progress";
 import { useVoice } from "@/lib/demo/voice";
 import { TELLS_YOU } from "@/lib/demo/words";
 import { aheadOf, billingOf, forGood, inLine, inMinutes, type Phone } from "@/lib/phones";
+import { anotherSize } from "@/lib/phone-size";
 import { platformOf } from "@/lib/platform";
 import { useSettled } from "@/lib/use-settled";
 import { cn } from "@/lib/utils";
@@ -48,6 +49,8 @@ function OwnView(props: ViewProps) {
   const bar = layout === "bar";
   const { first, seldom } = controlsOf(props, view, { dot: layout === "only", add: whole && phone?.stays ? aboutIt({ workspace, id }, true) : undefined });
   const { n, two, high } = useBar(first.map((c) => c.name));
+  const other = anotherSize(phone?.opening?.size ?? phone?.size, props.hello);
+  const [read, setRead] = React.useState(false);
   const until = voice.untilWhen(state, isOwnWindow() ? "window" : "page");
 
   const more = () => {
@@ -63,7 +66,7 @@ function OwnView(props: ViewProps) {
   return (
     <Whole of={picture ? "app" : "wait"}>
       {/* It has its place before it is seen: the colour beside the picture comes from the first one, and a still app sends no second. */}
-      <div className={cn("ph1 field night on", bar ? "op-below" : layout, shape > 1 && "turned", layout === "only" && "!bg-black", !picture && "invisible")} style={bar ? barHigh(high) : held ? aspect(bodyOf(shape, held)) : undefined}>
+      <div className={cn("ph1 field night on", bar ? "op-below" : layout, shape > 1 && "turned", layout === "only" && "!bg-black", !picture && "invisible")} style={bar ? barHigh(high) : held ? aspect(bodyOf(shape, android ? "android" : "ios")) : undefined}>
         {cols ? (
           <div className="s1">
             <Way />
@@ -125,6 +128,16 @@ function OwnView(props: ViewProps) {
               <TypeField tell={tell} wanted={props.wanted} locked={locked} pastes={typing === "paste"} />
             </div>
             <button type="button" className="xx" aria-label="Close the text field" onClick={chosen(() => setTyping(undefined))}>
+              <CrossSign />
+            </button>
+          </div>
+        ) : null}
+        {other && picture && !read ? (
+          <div className="note1 flex items-start gap-2">
+            <p role="status" className="min-w-0 flex-1">
+              {other}
+            </p>
+            <button type="button" className="xx" aria-label="Close this message" onClick={chosen(() => setRead(true))}>
               <CrossSign />
             </button>
           </div>
@@ -339,6 +352,7 @@ function Opens({ state, progress, happens, held, late, away, name, onStop }: Vie
         </>
       }
       kind={kind}
+      form={phone?.size}
       stop={runs ? voice.end : "Stop"}
       onStop={onStop}
     />

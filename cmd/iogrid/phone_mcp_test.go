@@ -171,6 +171,8 @@ func TestMCP_FromTheFirstCallToTheLast(t *testing.T) {
 	if got := c.calls[len(c.calls)-1]; got != `POST /v1/phones {"artifact":"app.apk","build_id":"b-1","name":"Test phone","platform":"android"}` {
 		t.Errorf("the service was asked %s", got)
 	}
+	c.set(func() { c.sizes = `,"sizes":{"android":["small","normal","large","tablet"]}` })
+	m.does(true, "android tablet, id "+aPhone, "phone_new", `{"size":"tablet"}`)
 	m.does(false, `"phone_open `+aPhone+`" opens it`, "phone_look", `{"phone":"Test phone"}`)
 	text, picture := m.does(true, "after 30m without a command", "phone_open", `{"phone":"Test phone","idle_minutes":30}`)
 	if !slices.Contains(c.calls, `POST /v1/phones/`+aPhone+`/open {"idle_seconds":1800}`) {

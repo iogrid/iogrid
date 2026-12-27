@@ -157,7 +157,7 @@ func TestWhole_AVisitorGetsOneApp(t *testing.T) {
 	build := e.built(builds.PlatformAndroid, ours)
 	p := e.make(ours, build, NewPhone{})
 	e.added(p, "cinema.apk", apkOf("Cinema", "1"))
-	l, err := e.demos().CreateLink(bg, auth.Identity{WorkspaceID: ours, UserID: "maker"}, build, "", demos.OwnLimits{})
+	l, err := e.demos().CreateLink(bg, auth.Identity{WorkspaceID: ours, UserID: "maker"}, build, "", "", demos.OwnLimits{})
 	if err != nil {
 		t.Fatal(err)
 	}

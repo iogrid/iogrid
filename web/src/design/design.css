@@ -1108,6 +1108,46 @@
     width: 8em;
     height: auto;
   }
+  /* The sizes of an Android, to scale. `--fit`: in a list each of them has the room of one phone. */
+  .ph.f-small {
+    width: 34.4em;
+    height: 59.5em;
+  }
+  .ph.f-normal {
+    height: 84em;
+    --fit: 0.952;
+  }
+  .ph.f-large {
+    width: 42.3em;
+    height: 91.4em;
+    --fit: 0.875;
+  }
+  .ph.f-tablet {
+    width: 73.8em;
+    height: 116.8em;
+    border-radius: 4.6em;
+    padding: 2em;
+    --fit: 0.528;
+  }
+  .ph.f-tablet .scr {
+    border-radius: 2.8em;
+  }
+  .ph.f-small .hs .knd > .os {
+    font-size: 14em;
+  }
+  .ph.f-small .hs .ics:not(.dock) {
+    top: 23em;
+  }
+  .ph.f-tablet .hs .ics:not(.dock) {
+    top: 34em;
+    left: 6em;
+    right: 6em;
+    grid-template-columns: repeat(6, 1fr);
+  }
+  .ph.f-tablet .hs .ics.dock {
+    left: 15em;
+    right: 15em;
+  }
   .ph.ghost {
     background: transparent;
     box-shadow: inset 0 0 0 1.5px var(--edge);
