@@ -13,6 +13,28 @@ name = "iogrid_line"
 path = "src/lib.rs"
 
 [dependencies]
+bytes = { workspace = true }
+futures-util = { version = "0.3", default-features = false, features = ["sink"] }
+http-body-util = "0.1"
+hyper = { workspace = true, features = ["http2", "server"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+iogrid-workload-program = { workspace = true }
+parking_lot = { workspace = true }
+rand = "0.8"
+rustls = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
+tokio = { workspace = true }
+tokio-rustls = { workspace = true }
+tokio-tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
+tracing = { workspace = true }
+url = { workspace = true }
+webpki-roots = "1"
+
+[dev-dependencies]
+async-trait = { workspace = true }
+hyper = { workspace = true, features = ["client"] }
+iogrid-workload-program = { workspace = true, features = ["made-up"] }
+rcgen = { version = "0.13", default-features = false, features = ["pem", "ring"] }
+tracing-subscriber = { workspace = true }
