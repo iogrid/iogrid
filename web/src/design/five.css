@@ -41,7 +41,7 @@
     line-height: 1.3;
     color: var(--soft);
   }
-  .svcs .mid:hover b {
+  .svcs a.mid:hover b {
     text-decoration: underline;
     text-underline-offset: 0.2em;
     text-decoration-thickness: 1.5px;
@@ -164,7 +164,7 @@
     min-width: 0;
     display: flex;
   }
-  .comps a {
+  .comps :is(a, .c) {
     flex: 1;
     min-width: 0;
     display: flex;
@@ -263,7 +263,7 @@
   }
   .five .what {
     margin: 0;
-    text-wrap: pretty;
+    text-wrap: balance;
     font-size: 1rem;
     line-height: 1.35;
   }
@@ -281,6 +281,20 @@
 
   .five .plate .eq {
     text-wrap: balance;
+  }
+  .front .plate h1 {
+    font: 700 2rem/1.08 var(--fd);
+    letter-spacing: -0.03em;
+    text-wrap: balance;
+  }
+  .front .plate .lead {
+    margin: 12px 0 10px;
+    font-size: 1.125rem;
+    text-wrap: balance;
+  }
+
+  .front .pcard span.s {
+    white-space: normal;
   }
 
   /* a phone in short: its picture, and beside it what it does and the one button */
@@ -365,6 +379,22 @@
     }
     .five .fresh .comps li:nth-child(3) svg {
       width: 114px;
+    }
+    /* the public page: nobody's name stands there, so there is room for large words */
+    .five.front .fresh h2 {
+      font-size: clamp(2.25rem, 2.25rem + (100svh - 760px) * 0.09, 3rem);
+      max-width: 8.2em;
+      margin-top: -10px;
+    }
+    .front .plate h1 {
+      font-size: clamp(2.25rem, 2.25rem + (100svh - 760px) * 0.045, 2.625rem);
+    }
+    .front .plate .lead {
+      margin: 16px 0 12px;
+    }
+    .five.front .plate:not(.plbg)::before {
+      content: "";
+      margin-top: auto;
     }
     .five h2:not(.long) .nm {
       display: inline;
@@ -579,6 +609,10 @@
     .home.five > .field.out {
       padding-bottom: 26px;
       min-height: 24.5rem;
+    }
+    /* Nothing comes later on the public page: each part is as high as what it says. */
+    .home.five.front > :is(.field.in, .field.out, .plate:not(.plbg)) {
+      min-height: 0;
     }
     .five h2 {
       font-size: 1.75rem;

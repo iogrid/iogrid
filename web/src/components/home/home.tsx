@@ -5,12 +5,13 @@ import Link from "next/link";
 import type { Route } from "next";
 
 import { WorkspaceNotice } from "@/components/dashboard/workspace-notice";
+import { KINDS } from "@/components/home/kinds";
 import { Services } from "@/components/home/services";
 import { useInSight, useMe } from "@/components/layout/frame";
 import { title } from "@/components/balance/lines";
 import {
   atMost, Button, ButtonLink, Foot, Ledger, MacDrawing, Name, News, Phone, PhoneCard, PLACES, Plate, Rate, Section, Shelf, signed, Stage, TopLine, useSay,
-  type ComputerLook, type LedgerLine, type StageSide,
+  type LedgerLine, type StageSide,
 } from "@/design";
 import { PlusSign } from "@/design/icons";
 import { phoneWindow } from "@/lib/demo/own-window";
@@ -247,13 +248,6 @@ const Give = () => (
   </p>
 );
 
-/** What a computer that is not connected yet can be, and where its way begins. Only a Mac has work today. */
-const KINDS: { look: ComputerLook; name: string; says: string; width: number; href: string }[] = [
-  { look: "tower", name: "Windows", says: "work is coming", width: 60, href: `${NEW_MAC}/get?system=win` },
-  { look: "linux", name: "Linux", says: "work is coming", width: 88, href: `${NEW_MAC}/get?system=linux` },
-  { look: "mini", name: "Mac", says: "earns today", width: 100, href: NEW_MAC },
-];
-
 /** So many of his own stand on Home. All of them are one press away. */
 const SHOWN = 2;
 
@@ -262,14 +256,13 @@ function Computers({ macs }: { macs: HomeMac[] }) {
   if (macs.length === 0) {
     return (
       <ul className="comps" aria-label="Computers you can share">
-        {KINDS.map(({ look, name, says, width, href }) => (
+        {KINDS.map(({ look, name, says, earns, width, href }) => (
           <li key={name}>
             <Link href={href as Route}>
               <span className="pic">
-                <MacDrawing look={look} width={width} lit={look === "mini"} />
+                <MacDrawing look={look} width={width} lit={earns} />
               </span>
-              <b>{name}</b>{" "}
-              <small>{says}</small>
+              <b>{name}</b> <small>{says}</small>
             </Link>
           </li>
         ))}
