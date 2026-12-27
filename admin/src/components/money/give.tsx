@@ -155,7 +155,7 @@ export function Stop({ balance, stopped, onDone, onNot }: Common & { stopped: bo
       <Sheet open={open} title={stop ? "Stop the balance?" : "Let it go on?"} onClose={() => setOpen(false)}>
         <p className="soft">
           {stop
-            ? "Nothing new starts from it. A build that runs goes on and is charged, and a phone ends within about five minutes. No GRID go from it to a wallet, and what a Mac earns stays outside until it goes on."
+            ? "Nothing new starts from it. A build that runs goes on and is charged, and a phone that costs GRID ends within about five minutes. Until it goes on, nobody can buy GRID for it or send any from it to a wallet, and what a Mac earns stays outside."
             : "Everything can start from it again."}
         </p>
         <form

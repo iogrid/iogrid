@@ -45,7 +45,7 @@ export function Find({ start = "", onFind }: { start?: string; onFind: (text: st
           autoCapitalize="none"
           spellCheck={false}
           maxLength={320}
-          placeholder="Address, name or number"
+          placeholder="Address, name, number"
           value={text}
           onChange={(e) => {
             setText(e.target.value);
