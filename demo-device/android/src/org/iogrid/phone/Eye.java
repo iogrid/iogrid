@@ -41,7 +41,7 @@ import java.util.List;
  *   next                                the picture was read, there may be another one
  *   app <package>
  *   touch down|move|up <finger> <x> <y>  parts of the picture, 0 to 1
- *   key <code of Android>
+ *   key <code of Android> [the keys that are held with it, as Android counts them]
  *   text <UTF-8, hexadecimal>
  *   texts <number>                      which texts are on the glass?
  * It ends with its input.
@@ -123,7 +123,7 @@ public final class Eye {
                 hand.touch(order[1], Integer.parseInt(order[2]), Float.parseFloat(order[3]) * size[0], Float.parseFloat(order[4]) * size[1]);
                 break;
             case "key":
-                hand.key(Integer.parseInt(order[1]));
+                hand.key(Integer.parseInt(order[1]), order.length > 2 ? Integer.parseInt(order[2]) : 0);
                 break;
             case "text":
                 hand.text(text(order[1]));

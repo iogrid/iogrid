@@ -17,6 +17,7 @@ import (
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/auth"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/builds"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/credit"
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/credit/credittest"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/demos"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/server"
 )
@@ -161,6 +162,189 @@ func TestKeys_TheKeySaysWho(t *testing.T) {
 	}
 }
 
+// A program that asks for it reads what its phone costs, and what it has cost since its day began, while it is open and after that. And the name
+// with which an app is opened.
+func TestKeys_WhatItHasCostToday(t *testing.T) {
+	e := newEnv(t)
+	_, first, _, _ := e.programs()
+	e.credit.Grant(ours, 100*credittest.Price)
+	p := first.make(`{"platform":"android"}`)
+	if _, err := e.add(p, "books.apk", apkOf("Books", "1")); err != nil {
+		t.Fatal(err)
+	}
+	list := func(path string) *Phone {
+		t.Helper()
+		var answer struct{ Phones []Phone }
+		if err := json.Unmarshal([]byte(first.call("GET", path, "").must(t, "the list", 200, "").body), &answer); err != nil || len(answer.Phones) != 1 {
+			t.Fatalf("%v %+v", err, answer)
+		}
+		return &answer.Phones[0]
+	}
+	if now := list("/v1/phones"); now.Cost != nil || len(now.Apps) != 1 || !strings.Contains(now.Apps[0].AppID, ".") {
+		t.Errorf("without a question about it: %+v", now)
+	}
+	if c := list("/v1/phones?cost=1").Cost; c == nil || c.Price != credittest.Price || c.DayMinutes != 0 || c.Day != 0 || c.DayEnds != nil {
+		t.Errorf("before its first opening: %+v", c)
+	}
+	e.builds.AskAboutPhones(e.demos()) // as in the program
+	m := e.opened(p, e.serve(e.pod()), Choice{})
+	e.sql(`UPDATE build_gateway_demos SET status = 'running', picture_at = now(), device_at = now() WHERE id = $1`, m.demo.ID)
+	if c := list("/v1/phones?cost=1").Cost; c == nil || c.DayMinutes != 1 || c.Day != credittest.Price || c.UsedMinutes != 1 {
+		t.Errorf("in its first minute: %+v", c)
+	}
+	m.save(1, "his notes").must(t, "save", 200, "")
+	first.call("POST", "/v1/phones/"+p.ID+"/pause", "").must(t, "pause", 204, "")
+	m.done(1, "").must(t, "done", 204, "")
+	m.gone()
+	if h := e.credit.Hold(m.order); h == nil || h.Open {
+		t.Fatalf("the opening is not booked: %+v", h)
+	}
+	if c := list("/v1/phones?cost=1").Cost; c == nil || c.DayMinutes != 1 || c.Day != credittest.Price || c.UsedMinutes != 0 || c.Left != 19 {
+		t.Errorf("after it: %+v", c)
+	}
+	// billing-svc is away: the phones are there, and nothing is said about a price.
+	e.credit.Away(true)
+	if now := list("/v1/phones?cost=1"); now.Cost != nil {
+		t.Errorf("without billing-svc: %+v", now.Cost)
+	}
+}
+
+// An app that the phone does not take is told as soon as the phone knows it, with the reason, and not only when it is paused.
+func TestKeys_AnAppThatThePhoneDoesNotTake(t *testing.T) {
+	e := newEnv(t)
+	_, first, _, _ := e.programs()
+	e.credit.Grant(ours, 100*credittest.Price)
+	p := first.make(`{"platform":"android"}`)
+	e.added(p, "books.apk", apkOf("Books", "1"))
+	base := e.serve(e.pod())
+	m := e.opened(p, base, Choice{})
+	listed := func(what string) demos.OwnedApp {
+		t.Helper()
+		var answer struct{ Phones []Phone }
+		if err := json.Unmarshal([]byte(first.call("GET", "/v1/phones", "").must(t, "the list", 200, "").body), &answer); err != nil || len(answer.Phones) != 1 || len(answer.Phones[0].Apps) == 0 {
+			t.Fatalf("%s: %v %+v", what, err, answer)
+		}
+		return answer.Phones[0].Apps[0]
+	}
+	const reason = "Android does not take this app (INSTALL_FAILED_INVALID_APK: code is missing)"
+	says := func(key, more string) reply {
+		return m.post("/apps", key, `{"not_installed":{"com.example.books":"`+reason+more+`","com.example.other":"nobody has sent it"}}`)
+	}
+	says(m.key, "").must(t, "with the key of the order", 401, "bad_key")
+	says(p.ID, "").must(t, "with no key of ours", 401, "bad_key")
+	m.post("/apps", m.own, `[]`).must(t, "no list", 400, "invalid_body")
+	if a := listed("before"); a.NotInstalled || a.Why != "" {
+		t.Errorf("before: %+v", a)
+	}
+	says(m.own, `\n`+strings.Repeat("x", 1000)).must(t, "the word", 204, "")
+	if a := listed("a long one"); !a.NotInstalled || !strings.HasPrefix(a.Why, reason+" xx") || len([]rune(a.Why)) > 400 {
+		t.Errorf("a long reason: %+v", a)
+	}
+	says(m.own, "").must(t, "the word", 204, "")
+	if a := listed("open"); !a.NotInstalled || a.Why != reason || a.Waits {
+		t.Errorf("open: %+v", a)
+	}
+	// Its next build waits, and no older one of it runs. The word about the one before does not touch it.
+	next := func(what string, now demos.OwnedApp) {
+		t.Helper()
+		if now.NotInstalled || now.Why != "" || !now.Waits || now.Runs != nil {
+			t.Errorf("%s: %+v", what, now)
+		}
+	}
+	next("the next build", e.added(p, "books.apk", apkOf("Books", "2")).Apps[0])
+	says(m.own, "").must(t, "once more", 204, "")
+	next("after another word", listed("another word"))
+	m.save(1, "his notes").must(t, "save", 200, "")
+	first.call("POST", "/v1/phones/"+p.ID+"/pause", "").must(t, "pause", 204, "")
+	m.post("/done", m.own, `{"last_save":1,"apps":{"com.example.books":"not_installed"}}`).must(t, "done", 204, "")
+	m.gone()
+	says(m.own, "").must(t, "after the end", 401, "bad_key")
+	if a := listed("paused"); a.NotInstalled || a.Waits {
+		t.Errorf("paused: %+v", a)
+	}
+
+	// This one is refused as well, and with the end its reason stays. When the phone has taken it there is none.
+	m = e.opened(p, base, Choice{})
+	says(m.own, "").must(t, "the word", 204, "")
+	m.save(1, "his notes").must(t, "save", 200, "")
+	first.call("POST", "/v1/phones/"+p.ID+"/pause", "").must(t, "pause", 204, "")
+	m.post("/done", m.own, `{"last_save":1,"apps":{"com.example.books":"not_installed"}}`).must(t, "done", 204, "")
+	m.gone()
+	if a := listed("paused"); !a.NotInstalled || a.Why != reason {
+		t.Errorf("paused after it was refused: %+v", a)
+	}
+	m = e.opened(p, base, Choice{})
+	m.post("/apps", m.own, `{"not_installed":{}}`).must(t, "all are there", 204, "")
+	if a := listed("open again"); a.NotInstalled || a.Why != "" {
+		t.Errorf("it is there now: %+v", a)
+	}
+}
+
+// The open phone goes on with the build that it was opened with. Whoever has sent a newer one reads which of them runs, and since when both are
+// there, for their files have the same name.
+func TestKeys_AnOlderBuildRuns(t *testing.T) {
+	e := newEnv(t)
+	_, first, _, foreign := e.programs()
+	e.credit.Grant(ours, 100*credittest.Price)
+	p := first.make(`{"platform":"android"}`)
+	before := e.added(p, "app.apk", apkOf("Books", "1")).Apps[0]
+	m := e.opened(p, e.serve(e.pod()), Choice{})
+	books := func(what string, now *Phone) demos.OwnedApp {
+		t.Helper()
+		for _, a := range now.Apps {
+			if a.App == "Books" {
+				return a
+			}
+		}
+		t.Fatalf("%s: %+v", what, now.Apps)
+		return demos.OwnedApp{}
+	}
+	listed := func() *Phone {
+		t.Helper()
+		var answer struct{ Phones []Phone }
+		if err := json.Unmarshal([]byte(first.call("GET", "/v1/phones", "").must(t, "the list", 200, "").body), &answer); err != nil || len(answer.Phones) != 1 {
+			t.Fatalf("%v %+v", err, answer)
+		}
+		return &answer.Phones[0]
+	}
+	if a := books("nothing new", listed()); a.Waits || a.Runs != nil || a.At != nil {
+		t.Errorf("nothing new: %+v", a)
+	}
+	older := func(what string, now *Phone) {
+		t.Helper()
+		a := books(what, now)
+		if !a.Waits || a.Runs == nil || a.Runs.BuildID != before.BuildID || a.Runs.Artifact != "app.apk" || a.BuildID == before.BuildID {
+			t.Fatalf("%s: %+v, runs %+v", what, a, a.Runs)
+		}
+		if a.At == nil || a.Runs.At == nil || !a.Runs.At.Before(*a.At) {
+			t.Errorf("%s: since %v, and before %v", what, a.At, a.Runs.At)
+		}
+	}
+	older("the answer to it", e.added(p, "app.apk", apkOf("Books", "2")))
+	older("the list", listed())
+	older("two later", e.added(p, "app.apk", apkOf("Books", "3")))
+	if now := e.added(p, "notes.apk", apkOf("Notes", "1")); !now.Apps[1].Waits || now.Apps[1].Runs != nil || now.Apps[1].At != nil {
+		t.Errorf("one that the open phone does not have: %+v", now.Apps[1])
+	}
+	if _, err := e.pod().RemoveApp(bg, ours, p.ID, books("before it goes", e.get(p)).ID); err != nil {
+		t.Fatal(err)
+	}
+	older("taken off and sent again", e.added(p, "app.apk", apkOf("Books", "4")))
+	foreign.call("GET", "/v1/phones/"+p.ID, "").must(t, "for another workspace", 404, "not_found")
+
+	m.save(1, "his notes").must(t, "save", 200, "")
+	first.call("POST", "/v1/phones/"+p.ID+"/pause", "").must(t, "pause", 204, "")
+	m.done(1, "").must(t, "done", 204, "")
+	m.gone()
+	if a := books("paused", listed()); a.Waits || a.Runs != nil {
+		t.Errorf("paused: %+v", a)
+	}
+	e.opened(p, e.serve(e.pod()), Choice{})
+	if a := books("open again", listed()); a.Waits || a.Runs != nil {
+		t.Errorf("open again: %+v", a)
+	}
+}
+
 // A program opens its phone, comes back to it with the same key for the picture, and nobody has to remember to close it. A person has no
 // such limit, also not for a phone that a program has made.
 func TestKeys_AForgottenPhonePauses(t *testing.T) {
@@ -194,8 +378,12 @@ func TestKeys_AForgottenPhonePauses(t *testing.T) {
 	if err := json.Unmarshal([]byte(again.body), &d); err != nil {
 		t.Fatal(err)
 	}
-	if a := e.hold(&d, demos.HoldRequest{As: demos.AsViewer, KeySHA256: hashOf(d.ViewerKey)}); a.IdleSeconds != 1800 {
-		t.Errorf("the pod hears %d seconds", a.IdleSeconds)
+	if a := e.hold(&d, demos.HoldRequest{As: demos.AsViewer, KeySHA256: hashOf(d.ViewerKey)}); a.IdleSeconds != 1800 || a.State.Idle != 1800 {
+		t.Errorf("the pod hears %d seconds, and has %d for the page", a.IdleSeconds, a.State.Idle)
+	}
+	// And so does everybody who sees the phone in a list.
+	if now := e.get(p); now.Opening == nil || now.Opening.Idle != 1800 {
+		t.Errorf("the phone says %+v", now.Opening)
 	}
 
 	// Then a person looks at it on the website. The program may be gone by then, and nobody would think of its phone.

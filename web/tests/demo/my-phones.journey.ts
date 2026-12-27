@@ -870,7 +870,7 @@ test("what he did on a phone is there again; if not, he reads since when, and de
     const phone: Phone = { ...aPhone, id: id(1), name: "Corner shop", data: last, before, last: { at: ago(3), reason: "paused" } };
     his.phones.push(phone);
     await page.goto(`${web.site}/phones/${id(1)}?workspace=${WORKSPACE}`);
-    await expect(page.getByText(`Saved ${when(last.saved_at)}. It opens as you left it.`)).toBeVisible();
+    await expect(page.getByText(`Saved ${when(last.saved_at)}. Its apps and their files stay, open apps are closed.`)).toBeVisible();
     await accessible(page, "what it keeps");
     await keep(page, `${on}-13-saved`);
 
@@ -897,7 +897,7 @@ test("what he did on a phone is there again; if not, he reads since when, and de
     await expect(its.getByRole("heading", { name: "The Mac under it went away." })).toBeVisible();
     await expect(its.getByText("What you did on it is being saved.")).toBeVisible();
     Object.assign(phone, { state: "paused", data: { version: 8, saved_at: ago(0) }, before: last });
-    await expect(its.getByText(/^Saved at .*\. It opens as you left it\.$/)).toBeVisible();
+    await expect(its.getByText(/^Saved at .*\. Its apps and their files stay, open apps are closed\.$/)).toBeVisible();
     await accessible(its, "the end of a phone that is saved");
     await keep(its, `${on}-15-moves`);
 

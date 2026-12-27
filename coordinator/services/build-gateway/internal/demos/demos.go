@@ -133,6 +133,10 @@ var (
 	// For Android.
 	ErrWrongProcessor = &Refusal{"app_wrong_processor", "the app has native code, but none for arm64-v8a, the processor of the phone"}
 	ErrNeedsNewer     = &Refusal{"app_needs_newer_android", "the app needs a newer Android than 14, the one of the phone"}
+	// The phone would refuse these as well, but only when it is opened.
+	errNoCode = &Refusal{ErrNoApp.Code, "the app has no code (classes.dex), and its manifest does not say so (android:hasCode=\"false\"): Android installs no such app"}
+	errPacked = &Refusal{ErrNoApp.Code, "the app has its resources.arsc compressed or not at a multiple of 4 bytes, and Android installs no such app made for Android 11 or later: build it with zipalign"}
+	errNoIcon = &Refusal{ErrNoApp.Code, "the app has no screen that an icon opens (an activity with MAIN and LAUNCHER), so nobody could open it on the phone"}
 )
 
 // Limits of demos. A 0 stands for "not set" and takes the default. They protect the machines, and
@@ -308,6 +312,10 @@ func (s *Service) EnsureSchema(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("demos: ensure schema: %w", err)
 	}
+	_, err = s.pool.Exec(ctx, `ALTER TABLE IF EXISTS build_gateway_demo_link_apps ADD COLUMN IF NOT EXISTS why TEXT NOT NULL DEFAULT ''`)
+	if err != nil {
+		return fmt.Errorf("demos: ensure schema: %w", err)
+	}
 	_, err = s.pool.Exec(ctx, `
 SELECT pg_advisory_xact_lock(hashtextextended('build-schema', 0));
 CREATE TABLE IF NOT EXISTS build_gateway_demo_links (
@@ -342,6 +350,7 @@ CREATE TABLE IF NOT EXISTS build_gateway_demo_link_apps (
     app_id            TEXT NOT NULL,   -- what the app itself calls itself, '': nobody can read it
     bytes             BIGINT NOT NULL,
     not_installed     BOOLEAN NOT NULL DEFAULT FALSE, -- at the last opening
+    why               TEXT NOT NULL DEFAULT '',       -- in the words of the machine, '': it did not say
     added_at          TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS idx_build_gateway_demo_link_apps_link ON build_gateway_demo_link_apps (link_id);

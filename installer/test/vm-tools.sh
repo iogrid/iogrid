@@ -63,7 +63,9 @@ chmod +x "$work"/stand-in/*
 
 tools=$work/usr/local/libexec/iogrid
 
-xcode='' group=450 free=500 knows=1
+# phones: the program runs Android phones on a Mac with 8 GB. android: it is on in the settings.
+# less: so many bytes less than whole GB, as a virtual Mac may report.
+xcode='' group=450 free=500 knows=1 phones=1 android='' less=0
 # run <os-arch> <macOS> <GB of memory> <ios_runner in the settings, or nothing> <answer, or -:
 # nobody is there> <IOGRID_IOS_RUNNER, or nothing>. $said and $calls become what happened.
 run() {
@@ -72,16 +74,17 @@ run() {
     : >"$work/calls"
     : >"$work/said"
     [ -z "$4" ] || echo "ios_runner = \"$4\"" >"$work/state/config.toml"
+    [ -z "$android" ] || echo "android_builds = $android" >>"$work/state/config.toml"
     cat >"$work/run.sh" <<EOF
 set -eu
 OS=${1%-*} ARCH=${1#*-} STATE=$work/state ADOPT= WORK=$work/tmp TOOLS=$tools
-ME=me PERSON=me SERVICE_USER=_iogrid IOGRID_IOS_RUNNER=$6 KNOWS_TOOLS=$knows
+ME=me PERSON=me SERVICE_USER=_iogrid IOGRID_IOS_RUNNER=$6 KNOWS_TOOLS=$knows KNOWS_PHONES=$phones
 say() { echo "\$*" >>"$work/said"; }
 warn() { echo "warning: \$*" >>"$work/said"; }
 die() { exit 1; }
 id() { case "\$*" in "-g _iogrid") echo $group ;; -u) echo 501 ;; *) exit 9 ;; esac; }
 sw_vers() { echo $2.5.1; }
-sysctl() { echo $(($3 * 1073741824)); }
+sysctl() { echo $(($3 * 1073741824 - less)); }
 df() { printf 'Filesystem 1024-blocks Used Available Capacity Mounted\n/dev/disk3s1 1 1 %s 1%% /\n' $((free * 1048576)); }
 # Which Xcode the Mac has.
 plutil() {
@@ -103,7 +106,9 @@ echo "\$choose" >"$work/softnet-is"
 choose_softnet() { SOFTNET=\${choose% *} SOFTNET_SUM=\${SUM_IS_WRONG:-$(sum "$work/www/softnet.tar.gz")}; }
 ask_about_ios
 # What "configure" does with the answer.
-[ -z "\$IOGRID_IOS_RUNNER" ] || echo "ios_runner = \"\$IOGRID_IOS_RUNNER\"" >"\$STATE/config.toml"
+kept=\$(grep '^android' "\$STATE/config.toml" 2>/dev/null) || true
+[ -z "\$IOGRID_IOS_RUNNER" ] || printf 'ios_runner = "%s"\n%s\n' "\$IOGRID_IOS_RUNNER" "\$kept" >"\$STATE/config.toml"
+[ -z "\$ANDROID" ] || echo "android_builds = \$ANDROID" >>"\$STATE/config.toml"
 get_vm_tools
 hint=\$(ios_hint)
 [ -z "\$hint" ] || say "\$hint"
@@ -114,6 +119,7 @@ EOF
     calls=$(cat "$work/calls")
     said=$(cat "$work/said")
     choice=$(sed -n 's/^ios_runner = "\(.*\)"$/\1/p' "$work/state/config.toml" 2>/dev/null || true)
+    runs_phones=$(grep -c '^android_builds = true$' "$work/state/config.toml" 2>/dev/null || true)
 }
 nothing_new() { [ -z "$calls" ] || fail "$1: $calls"; }
 # is_ready <what it lacks>: and not how to switch on what this Mac cannot do.
@@ -142,12 +148,19 @@ while read -r major memory why; do
     run darwin-arm64 "$major" "$memory" off - ""
     is_ready "$why"
 done <<'EOF'
-26 8 16 GB of memory, and this Mac has 8
-14 8 16 GB of memory, and this Mac has 8
+26 4 8 GB of memory, and this Mac has 4
+14 8 macOS 15 or newer, and this Mac has 14
 14 64 macOS 15 or newer, and this Mac has 14
 EOF
 run darwin-arm64 26 16 off - ""
 [ -z "$said" ] || fail "a Mac whose owner said no hears again of it: $said"
+# The program rounds up. So must this, or the owner says yes here to something else than what then runs.
+less=100000000
+run darwin-arm64 26 16 "" n ""
+grep -q "8 GB of memory" "$work/question" || fail "a little less than 16 GB is a small Mac here, and none in the program"
+run darwin-arm64 26 8 "" n ""
+grep -q "This Mac has 8 GB: it runs Android phones" "$work/question" || fail "a little less than 8 GB is too small here, and not in the program"
+less=0
 echo "passed: it asks only where builds are possible, and says why where they are not"
 
 for reply in "" n no what; do
@@ -169,9 +182,9 @@ case "$said" in
     *"so it earns nothing"*"IOGRID_IOS_RUNNER=tart"*) ;;
     *) fail "it does not say how to switch them on: $said" ;;
 esac
-run darwin-arm64 26 8 "" - ""
+run darwin-arm64 26 4 "" - ""
 case "$said" in
-    *"needs 16 GB of memory, and this Mac has 8. Today it earns nothing."*) ;;
+    *"needs 8 GB of memory, and this Mac has 4. Today it earns nothing."*) ;;
     *) fail "a program without the switch: $said" ;;
 esac
 knows=1
@@ -179,6 +192,65 @@ run darwin-arm64 26 16 "" - ""
 [ "$choice" = off ] || fail "nobody was there to say yes"
 nothing_new "nobody was there"
 echo "passed: only an explicit yes switches them on"
+
+# ---- a Mac that runs Android phones and nothing else ----
+
+# phones_are <on|off> <what>: and builds are off in any case.
+phones_are() {
+    [ "$choice" = off ] || fail "$2: builds are $choice"
+    [ "$runs_phones" = "$([ "$1" = on ] && echo 1 || echo 0)" ] || fail "$2: the phones are not $1"
+}
+only="This Mac has 8 GB: it runs Android phones. Building apps and iPhones need 16."
+# How it says it when nothing is on yet.
+says_how() {
+    case "$said" in *"$only"*"so it earns nothing. To switch the phones on: iogridd connect") ;; *) fail "$1: it says $said" ;; esac
+    if grep -q "sharing its network\|IOGRID_IOS_RUNNER" "$work/said"; then fail "$1: it says $said"; fi
+}
+for reply in "" n -; do
+    run darwin-arm64 26 8 "" "$reply" ""
+    phones_are off "the answer '$reply'"
+    nothing_new "a small Mac, and the answer '$reply'"
+    says_how "the answer '$reply'"
+done
+run darwin-arm64 15 8 "" y ""
+phones_are on "after a yes"
+if grep -qv "^Getting the tools for Android phones: \|it keeps Android phones away from" "$work/said"; then fail "after a yes: $said"; fi
+[ -u "$tools/softnet" ] || fail "after a yes: no tools"
+question=$(tr -s ' \n' ' ' <"$work/question")
+for words in "$only" "takes 4 GB of memory and up to 4 processors" "8 GB of the disk for good, and 48 GB have to be free" \
+    "Rosetta" "One runs at a time" "85 % of what a customer pays" "no value today" "has checked this Mac" "administrator rights" \
+    "Run Android phones for others on this Mac?"; do
+    case "$question" in *"$words"*) ;; *) fail "the question to a small Mac does not name: $words" ;; esac
+done
+case "$question" in *"GB free"* | *"Xcode"* | *"a build"*) fail "the question to a small Mac: $question" ;; esac
+free=47
+run darwin-arm64 26 8 "" n ""
+grep -q "This Mac has 47 GB free. Until you make room it runs no phone" "$work/question" \
+    || fail "the disk of a small Mac is too full, and the question does not say so"
+free=500
+rm -rf "${work:?}/usr"
+# It was connected when nothing ran on it, and builds were off then without a question.
+run darwin-arm64 26 8 off y ""
+[ ! -e "$work/question" ] || fail "an update asks the owner of a small Mac"
+phones_are off "an update of a small Mac"
+nothing_new "an update of a small Mac"
+says_how "an update of a small Mac"
+android=true
+run darwin-arm64 26 8 off - ""
+phones_are on "an update of a small Mac with phones"
+case "$said" in *"earns nothing"* | *"iogridd connect"*) fail "a small Mac with phones: it says $said" ;; esac
+android=
+rm -rf "${work:?}/usr"
+# Its owner wants what it cannot do: it gets no tools for that, and hears what it can do.
+run darwin-arm64 26 8 "" - tart
+nothing_new "builds on a small Mac"
+says_how "builds on a small Mac"
+phones=0
+run darwin-arm64 26 8 "" y ""
+case "$said" in *"it runs Android phones, from version 0.1.9 of the program on. This one is older"*) ;; *) fail "an older program on a small Mac: $said" ;; esac
+phones=1
+rm -rf "${work:?}/usr"
+echo "passed: a Mac with 8 GB is asked for Android phones alone, and never gets builds"
 
 # <macOS> <Xcode of the Mac, or none> <what is downloaded> <what has to be free>
 while read -r major has downloaded free; do

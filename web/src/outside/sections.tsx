@@ -28,7 +28,7 @@ export const WhatAPhoneCosts = ({ page }: { page?: boolean }) => (
           <i className="rest" />
         </div>
         <p className="small soft" style={{ marginTop: 12 }}>
-          Each ring is a minute for 0.5. Its day lasts 24 hours, from the first minute that you pay. Then it begins anew.{" "}
+          Each dot is a minute for 0.5. Its day lasts 24 hours, from the first minute that you pay. Then it begins anew.{" "}
           <b style={{ color: "var(--ink)" }}>Never more than {MAX_DAY} GRID a day.</b>
         </p>
       </div>
@@ -72,7 +72,7 @@ export const WhatWorksToday = ({ page }: { page?: boolean }) => (
           <Row mark="in" title="Building iPhone and Android apps" more="On a Mac of the network, ordered by your tool.">
             {page ? <How to="submit-ios-build" about="to order a build" /> : null}
           </Row>
-          <Row mark="in" title="Earning with a Mac" more="With an Apple chip and 16 GB of memory or more." />
+          <Row mark="in" title="Earning with a Mac" more="With an Apple chip and 16 GB of memory or more, or 8 GB for Android phones alone." />
         </Rows>
         <p className="soft small" style={{ marginTop: 16 }}>
           All of it by invitation. {TEST_MONEY}

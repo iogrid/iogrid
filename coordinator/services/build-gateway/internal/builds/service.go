@@ -74,6 +74,9 @@ type Store interface {
 	ListOrdered(ctx context.Context, workspaceID string, limit int) ([]*Build, error)
 	// Holds returns what these builds of a workspace hold or have cost, by their ids. One that took no credit is left out.
 	Holds(ctx context.Context, workspaceID string, ids []string) (map[string]*Hold, error)
+	// PhoneHolds returns what the openings of the workspace's phones (Build.OpensPhone) have cost whose paid time has ended after since, by
+	// the ids of their builds. One that still holds credit is left out.
+	PhoneHolds(ctx context.Context, workspaceID string, since time.Time) (map[string]*Hold, error)
 	// ListRunningOn returns what runs on these Macs, of all workspaces, the newest first. They have no EnvVars.
 	ListRunningOn(ctx context.Context, providerIDs []string) ([]*Build, error)
 	// ListOpen returns every build (across all workspaces) that is not finished

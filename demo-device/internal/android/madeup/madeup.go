@@ -153,12 +153,18 @@ func (p *Phone) File(a APK) string {
 // OurKeys are those of our own app, when it is not the usual build of ours.
 var OurKeys string
 
+// Looks are the files with the look of the phone. A made-up phone only hears of them.
+var Looks = []string{"bar-0a1b2c3d4e5f.apk", "frame-1a1b2c3d4e5f.apk", "home-2a1b2c3d4e5f.apk"}
+
 // Programs is a folder with what we bring along, as far as a made-up phone needs it.
 func (p *Phone) Programs() string {
 	raw, err := json.Marshal(APK{Package: "org.iogrid.phone", Signed: true, Keys: OurKeys})
 	must(p.t, err)
 	folder := filepath.Join(p.Folder, "programs")
 	must(p.t, errors.Join(os.MkdirAll(folder, 0o755), os.WriteFile(filepath.Join(folder, "phone.apk"), raw, 0o600)))
+	for _, one := range Looks {
+		must(p.t, errors.Join(os.MkdirAll(filepath.Join(folder, "look"), 0o755), os.WriteFile(filepath.Join(folder, "look", one), nil, 0o600)))
+	}
 	if library := os.Getenv("OPENH264"); library != "" { // check.sh fetches it
 		must(p.t, os.Symlink(library, filepath.Join(folder, h264.Library)))
 	}
@@ -181,7 +187,7 @@ func read(folder, name string) string {
 // at is where something stands. What the phone still knows after it was off is in its data: the apps, and which programs are off.
 func at(folder, name string) string {
 	kind, _, _ := strings.Cut(name, " of ")
-	if slices.Contains([]string{"apps", "off", "home", "icon", "icon list", "adb is off", "lock", "no erasing", "keys", "path", "setting", "sum", "version", "broken",
+	if slices.Contains([]string{"apps", "off", "home", "icon", "icon list", "own icons", "adb is off", "lock", "no erasing", "keys", "path", "setting", "sum", "version", "broken",
 		"modes", "used", "battery", "rights", "shut", "browser"}, kind) {
 		return filepath.Join(folder, "data", "system", name)
 	}

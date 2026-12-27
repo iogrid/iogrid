@@ -119,23 +119,24 @@
     white-space: nowrap;
   }
 
-  /* the two marks: i = it comes in, o = it goes out */
+  /* the two marks: an arrow down to me for what comes in, one up and away for what goes out. Never a ring: that is something to choose */
   .i,
   .o {
     display: inline-block;
     flex: none;
   }
-  .i {
-    width: 5px;
-    height: 16px;
-    border-radius: 3px;
-    background: var(--mark, var(--i));
-  }
+  .i,
   .o {
     width: 15px;
     height: 15px;
-    border-radius: 50%;
-    border: 4px solid var(--mark, var(--o));
+  }
+  .i {
+    background: var(--mark, var(--i));
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12.5 3.5l-9 9M3.5 5.5v7h7'/%3E%3C/svg%3E") center / contain no-repeat;
+  }
+  .o {
+    background: var(--mark, var(--o));
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3.5 12.5l9-9M5.5 3.5h7v7'/%3E%3C/svg%3E") center / contain no-repeat;
   }
 
   /* fields: colour says "on" and nothing else */
@@ -561,9 +562,9 @@
     outline-offset: -5px;
     border-radius: 26px;
   }
-  .ringwrap {
-    width: 20px;
-    height: 20px;
+  .seg svg {
+    width: 23px;
+    height: 23px;
     flex: none;
   }
 
@@ -753,15 +754,13 @@
     border-radius: 14px;
     background: var(--bg);
   }
-  .flow .bit .o {
+  .flow .bit :is(.i, .o) {
     width: 20px;
     height: 20px;
-    border-width: 5px;
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2.5 8h11M8.5 3l5 5-5 5'/%3E%3C/svg%3E") center / contain no-repeat;
   }
-  .flow .bit .i {
-    width: 7px;
-    height: 22px;
-    border-radius: 4px;
+  .flow.v .bit :is(.i, .o) {
+    rotate: 90deg;
   }
   .flow.v {
     flex: none;
@@ -1205,9 +1204,6 @@
   .list > li.mk > :first-child {
     margin-left: calc((24px - var(--w, 15px)) / 2);
     margin-right: calc((24px - var(--w, 15px)) / 2);
-  }
-  .list > li.mk > .i {
-    --w: 5px;
   }
   .list > li.mk > .face {
     --w: 22px;
@@ -2068,9 +2064,7 @@
     .seg small {
       font-size: 0.75rem;
     }
-    .seg .i,
-    .seg .o,
-    .seg .ringwrap {
+    .seg svg {
       display: none;
     }
     .plate .bal {
@@ -2291,9 +2285,7 @@
     .seg .num {
       font-size: min(1.75rem, 8vw);
     }
-    .seg .i,
-    .seg .o,
-    .seg .ringwrap {
+    .seg svg {
       display: none;
     }
   }
@@ -2324,6 +2316,7 @@
       outline: 3px solid Highlight;
     }
     .i,
+    .o,
     .sw::after,
     .pbar i,
     .use i,
@@ -2349,13 +2342,6 @@
       max-width: none;
     }
   }
-  .ringwrap .fill {
-    stroke-dashoffset: 38;
-  }
-  .ringwrap rect.fill {
-    transform: scaleY(0.62);
-    transform-origin: 50% 100%;
-  }
   @media (prefers-reduced-motion: no-preference) {
     :is(.mistake, .no)[data-asked] {
       animation: said 0.32s var(--move);
@@ -2370,12 +2356,6 @@
       width: 30%;
       opacity: 1;
       animation: pass 1.8s ease-in-out infinite;
-    }
-    .ringwrap circle.fill {
-      animation: minute-ring 60s linear infinite;
-    }
-    .ringwrap rect.fill {
-      animation: minute-bar 60s linear infinite;
     }
   }
   @media (prefers-reduced-motion: reduce) {
@@ -2407,24 +2387,6 @@
 @keyframes ldp {
   to {
     opacity: 0.5;
-  }
-}
-
-@keyframes minute-ring {
-  from {
-    stroke-dashoffset: 100;
-  }
-  to {
-    stroke-dashoffset: 0;
-  }
-}
-
-@keyframes minute-bar {
-  from {
-    transform: scaleY(0);
-  }
-  to {
-    transform: scaleY(1);
   }
 }
 

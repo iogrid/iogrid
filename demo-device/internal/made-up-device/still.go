@@ -41,7 +41,10 @@ func (d *device) still(ctx context.Context, m wire.Message) error {
 		s.Picture, s.Width, s.Height = "jpeg", is.Width, is.Height
 	}
 	if slices.Contains(m.Of, wire.OfTexts) && d.android {
-		s.Texts = d.texts()
+		s.Texts, s.Cursor = d.texts(), new(d.types)
+		if d.types {
+			s.Keyboard = &wire.Place{X: 0.5, Y: 0.93, W: 1, H: 0.14}
+		}
 	}
 	return d.conn.Write(ctx, websocket.MessageBinary, wire.Answer(uint32(m.ID), uint64(time.Since(d.begun).Microseconds()), s, picture))
 }

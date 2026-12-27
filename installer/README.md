@@ -117,6 +117,10 @@ Good to know:
   own apps straight on the Mac, without isolation
   ([ADR 0001](../docs/adr/0001-ios-build-isolation.md)). The account of the service has none of
   the certificates in the owner's keychain, and the installer says so.
+- **A Mac with less than 16 GB of memory, and at least 8,** runs Android phones and nothing else.
+  The installer asks for them alone, and a yes switches on `android_builds`. An update by hand does
+  not ask again: it says that `iogridd connect` switches them on. That needs version 0.1.9 of the
+  program; with an older one the installer says so.
 - **The tools for that,** Tart and Softnet, come from the releases of their maker, after
   the token was accepted and before the old program stops. Version and SHA-256 are fixed in
   `install.sh`; root checks its own copies again and puts them into
@@ -237,5 +241,7 @@ that matter, programs started by hand, the service of an older installer, a VPN 
 a token of another account, a suspended machine, that the token is on no command line,
 and the removal. `e2e.sh` also updates a machine from release 0.1.3, which it downloads
 from GitHub: on macOS that Mac then gets the real Tart and Softnet, and the uninstall has to
-remove them. The scripts install and remove the program for real: run them only on
-a machine that can be thrown away.
+remove them. What a Mac gets depends on its memory, and the Mac of a pull request has another one
+than that of a release. So each of them goes both ways: `e2e.sh` serves `install.sh` with 16 GB in
+the place of what the Mac says, and with 8. The scripts install and remove the program for real:
+run them only on a machine that can be thrown away.
