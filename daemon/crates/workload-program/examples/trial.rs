@@ -38,6 +38,7 @@ mod linux {
     use bytes::Bytes;
     use http_body_util::{BodyExt, Full};
     use hyper::Request;
+    use iogrid_routing::EgressGuard;
     use iogrid_workload_program::host::{DISK, RUN, SOCKET, TOOLS};
     use iogrid_workload_program::place::{is_ready, request};
     use iogrid_workload_program::socket::Remote;
@@ -582,6 +583,7 @@ exec nginx -g 'daemon off;'"#;
             beside_it(&place, &first, &second, &mut trial).await;
         }
         wrong_ones(&place, &mut trial).await;
+        the_way_back(&place, &mut trial).await;
         end(&place, &first, TO_END, &mut trial, what).await;
 
         restarts(&place, &second, &mut trial).await;
@@ -592,8 +594,7 @@ exec nginx -g 'daemon off;'"#;
         let now = place.offer().await;
         trial.holds(
             "their space is on offer again",
-            now.as_ref()
-                .is_ok_and(|n| n.disk_mib + 50 > offer.disk_mib),
+            now.as_ref().is_ok_and(|n| n.disk_mib + 50 > offer.disk_mib),
             (&offer.disk_mib, &now),
         );
         if trial.bad == 0 {
@@ -824,6 +825,31 @@ cat /tmp/m? | wc -c; rm /tmp/m?";
                 &said,
             );
         }
+    }
+
+    /// A customer names a registry and this computer goes there, but never to the address that it has outside
+    /// itself: that is the way back into its own network. No address is printed.
+    async fn the_way_back(place: &Remote, trial: &mut Trial) {
+        let guard = EgressGuard::new("https://api.iogrid.org", None);
+        let mut known = guard.known();
+        let own = async { known.wait_for(Option::is_some).await.ok().and_then(|a| *a) };
+        let own = tokio::select! {
+            own = own => own,
+            () = guard.keep_current() => None,
+            () = tokio::time::sleep(Duration::from_secs(60)) => None,
+        };
+        trial.holds("its address outside is known", own.is_some(), "it is not");
+        let Some(own) = own else { return };
+        let image = format!("{own}/app@sha256:{}", "0".repeat(64));
+        let back = order('f', json!({"image": image}));
+        let said = place.prepare(&back).await;
+        let cleaned = place.clean(&back.run_id).await;
+        let said = format!("{said:?}, {cleaned:?}").replace(&own.to_string(), "<own>");
+        trial.holds(
+            "no image comes from there",
+            said.contains("target_blocked:own_address\"") && cleaned.is_ok(),
+            said,
+        );
     }
 
     /// The customer hears that it is his image or his command, and the copy does not go from computer to computer.
