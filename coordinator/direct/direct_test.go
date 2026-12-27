@@ -1,0 +1,498 @@
+package direct_test
+
+import (
+	"bytes"
+	"context"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/coder/websocket"
+	"github.com/pion/transport/v5/vnet"
+
+	"github.com/iogrid/iogrid/coordinator/direct"
+	"github.com/iogrid/iogrid/coordinator/direct/meet"
+)
+
+// near is a customer and a home in one country, with our service in another one.
+func near(tool, home router) setting {
+	return setting{tool: tool, home: home, toUs: 15 * time.Millisecond, between: 10 * time.Millisecond}
+}
+
+// local is the address on the customer's computer.
+func (w *world) local(end *direct.End) *httptest.Server {
+	s := httptest.NewServer(&direct.Local{End: end, Door: w.door(), Key: "key", HTTP: w.client().Transport})
+	w.t.Cleanup(s.Close)
+	return s
+}
+
+// numbered checks that each byte came once and in its place. It says how many came.
+type numbered struct {
+	n    uint64
+	part []byte
+}
+
+func (c *numbered) Write(b []byte) (int, error) {
+	c.part = append(c.part, b...)
+	for len(c.part) >= 8 {
+		if got := binary.BigEndian.Uint64(c.part); got != c.n {
+			return 0, fmt.Errorf("block %d has the number %d", c.n, got)
+		}
+		c.n++
+		c.part = c.part[8:]
+	}
+	return len(b), nil
+}
+
+// Every pair of routers of our time: which of them find a direct way, and that all the others are served.
+func TestEveryPairOfRouters(t *testing.T) {
+	kinds := []router{open, fullCone, address, port, symmetric, noUDP}
+	// Only here nothing direct is possible: no end has a port that the other one could know.
+	never := func(tool, home router) bool {
+		strict := func(r router) bool { return r == symmetric || r == port }
+		return tool == noUDP || home == noUDP || tool == symmetric && strict(home) || home == symmetric && strict(tool)
+	}
+	for _, tool := range kinds {
+		for _, home := range append(kinds, symmetricP) {
+			t.Run(fmt.Sprintf("tool %s, home %s", tool, home), func(t *testing.T) {
+				t.Parallel()
+				w := newWorld(t, near(tool, home))
+				end := w.connect(nil)
+				impossible := never(tool, home) || home == symmetricP && tool == noUDP
+				within := 5 * time.Second
+				if impossible {
+					within = 3 * time.Second
+				}
+				took, now := w.waitFor(end, direct.ByDirect, within)
+				if (now == nil) != impossible {
+					t.Fatalf("direct: %v, and expected the other", now != nil)
+				}
+				if now != nil {
+					t.Logf("PAIR|%s|%s|direct (%s)|%d ms", tool, home, now.Type, took.Milliseconds())
+				} else {
+					t.Logf("PAIR|%s|%s|over our service|", tool, home)
+				}
+				w.get(w.local(end).URL+"/a?b=c", "GET /a?b=c host=localhost\n")
+			})
+		}
+	}
+}
+
+func (w *world) get(url, want string) {
+	w.t.Helper()
+	answer := must[*http.Response](w.t)(http.Get(url)) //nolint:gosec,noctx // our own address
+	defer func() { _ = answer.Body.Close() }()
+	if got := string(must[[]byte](w.t)(io.ReadAll(answer.Body))); answer.StatusCode != 200 || got != want {
+		w.t.Fatalf("%s: %d %q", url, answer.StatusCode, got)
+	}
+}
+
+// Two computers in one home find each other inside it. Its router would not let them meet outside.
+func TestInTheSameHome(t *testing.T) {
+	t.Parallel()
+	s := near(port, port)
+	s.together = true
+	w := newWorld(t, s)
+	end := w.connect(nil)
+	took, now := w.waitFor(end, direct.ByDirect, 5*time.Second)
+	if now == nil || now.Type != "host" {
+		t.Fatalf("%+v after %s", now, took)
+	}
+	url := w.local(end).URL
+	for range 20 {
+		w.get(url+"/x", "GET /x host=localhost\n")
+	}
+	if now = end.Nearest()[0].Now(); now.Time > 2*s.between {
+		t.Errorf("there and back in one home: %s", now.Time)
+	}
+	t.Logf("PAIR|the same home|the same home|direct (%s)|%d ms", now.Type, took.Milliseconds())
+}
+
+// Nobody waits for a direct way: the first request goes at once, and the way changes under one that runs.
+func TestTheDirectWayTakesOverUnderARequest(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, near(port, port))
+	w.broken.Store(true) // no direct way yet
+	end := w.connect(nil)
+	if _, now := w.waitFor(end, direct.ByRelay, 5*time.Second); now == nil {
+		t.Fatal("no connection over our service")
+	}
+	body := w.download(w.local(end).URL, 64<<20)
+	time.Sleep(300 * time.Millisecond)
+	w.broken.Store(false)
+	if _, now := w.waitFor(end, direct.ByDirect, 20*time.Second); now == nil {
+		t.Fatal("it did not find the direct way")
+	}
+	if err := <-body; err != nil {
+		t.Fatal(err)
+	}
+}
+
+// download checks every byte.
+func (w *world) download(url string, size uint64) <-chan error {
+	done := make(chan error, 1)
+	go func() {
+		answer, err := http.Get(fmt.Sprintf("%s/bytes/%d", url, size)) //nolint:gosec,noctx // our own address
+		if err != nil {
+			done <- err
+			return
+		}
+		defer func() { _ = answer.Body.Close() }()
+		check := &numbered{}
+		_, err = io.Copy(check, answer.Body)
+		if err == nil && check.n != size/8 {
+			err = fmt.Errorf("%d blocks of %d", check.n, size/8)
+		}
+		done <- err
+	}()
+	return done
+}
+
+// A direct way that dies under a request falls back, and no byte is lost or doubled.
+func TestTheDirectWayDiesUnderARequest(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, near(port, address))
+	end := w.connect(nil)
+	if _, now := w.waitFor(end, direct.ByDirect, 5*time.Second); now == nil {
+		t.Fatal("no direct way")
+	}
+	url := w.local(end).URL
+	ticks, gap := w.ticks(url)
+	body := w.download(url, 64<<20)
+	time.Sleep(300 * time.Millisecond)
+	w.broken.Store(true)
+	took, now := w.waitFor(end, direct.ByRelay, 5*time.Second)
+	if now == nil {
+		t.Fatal("it did not fall back")
+	}
+	if err := <-body; err != nil {
+		t.Fatal(err)
+	}
+	w.broken.Store(false)
+	back, now := w.waitFor(end, direct.ByDirect, 40*time.Second)
+	if now == nil {
+		t.Fatal("it did not come back")
+	}
+	if err := ticks(); err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("BREAK|the direct way dies|noticed after %d ms|longest silence in a stream %d ms|direct again %d ms after it could", took.Milliseconds(), gap().Milliseconds(), back.Milliseconds())
+}
+
+// ticks reads a stream that says a number every 100 ms. The first function ends it and says whether each came
+// once; the second is the longest time without one.
+func (w *world) ticks(url string) (func() error, func() time.Duration) {
+	ctx, stop := context.WithCancel(context.Background())
+	r := must[*http.Request](w.t)(http.NewRequestWithContext(ctx, http.MethodGet, url+"/ticks", nil))
+	answer := must[*http.Response](w.t)(http.DefaultClient.Do(r))
+	var longest time.Duration
+	var last time.Time
+	done := make(chan error, 1)
+	go func() {
+		defer func() { _ = answer.Body.Close() }()
+		last = time.Now()
+		for n := 0; ; n++ {
+			var got int
+			if _, err := fmt.Fscanln(answer.Body, &got); err != nil {
+				if ctx.Err() != nil {
+					err = nil
+				}
+				longest = max(longest, time.Since(last))
+				done <- err
+				return
+			}
+			if got != n {
+				done <- fmt.Errorf("%d instead of %d", got, n)
+				return
+			}
+			longest = max(longest, time.Since(last))
+			last = time.Now()
+		}
+	}()
+	return func() error { stop(); return <-done }, func() time.Duration { return longest }
+}
+
+// The customer's computer leaves the Wi-Fi: it has another address, another router, and the connections of
+// before are silent. What runs goes on.
+func TestFromWiFiToMobile(t *testing.T) {
+	t.Parallel()
+	s := near(port, address)
+	s.mobile = symmetric
+	w := newWorld(t, s)
+	end := w.connect(nil)
+	if _, now := w.waitFor(end, direct.ByDirect, 5*time.Second); now == nil {
+		t.Fatal("no direct way")
+	}
+	url := w.local(end).URL
+	ticks, gap := w.ticks(url)
+	time.Sleep(500 * time.Millisecond)
+	moved := time.Now()
+	if err := w.net.move(w.mobile); err != nil {
+		t.Fatal(err)
+	}
+	w.conns.each(func(s *slowConn) { s.silent.Store(true) })
+	body := w.download(url, 16<<20)
+	if _, now := w.waitFor(end, direct.ByRelay, 5*time.Second); now == nil {
+		t.Fatal("it holds on to a way that is gone")
+	}
+	_, now := w.waitFor(end, direct.ByDirect, 20*time.Second)
+	if now == nil {
+		t.Fatal("no direct way in the new network")
+	}
+	back := time.Since(moved)
+	if err := errors.Join(<-body, ticks()); err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("BREAK|from Wi-Fi to mobile|direct again after %d ms|longest silence in a stream %d ms|", back.Milliseconds(), gap().Milliseconds())
+}
+
+// Our service goes away for some seconds, as at each of its new versions. A direct connection feels nothing,
+// and one over our service goes on when it is back.
+func TestOurServiceGoesAway(t *testing.T) {
+	t.Parallel()
+	for _, home := range []router{open, noUDP} {
+		w := newWorld(t, near(port, home))
+		end := w.connect(nil)
+		way := direct.ByDirect
+		if home == noUDP {
+			way = direct.ByRelay
+		}
+		if _, now := w.waitFor(end, way, 5*time.Second); now == nil {
+			t.Fatal("no connection")
+		}
+		ticks, gap := w.ticks(w.local(end).URL)
+		time.Sleep(300 * time.Millisecond)
+		w.gone.Store(true)
+		w.conns.each(func(s *slowConn) { _ = s.Close() })
+		w.homeConns.each(func(s *slowConn) { _ = s.Close() })
+		w.newLines()
+		time.Sleep(3 * time.Second)
+		w.gone.Store(false)
+		time.Sleep(4 * time.Second)
+		if err := ticks(); err != nil {
+			t.Fatal(err)
+		}
+		if home == open && gap() > 500*time.Millisecond {
+			t.Fatalf("a direct connection was silent for %s", gap())
+		}
+		t.Logf("BREAK|our service away for 3 s, way: %s||longest silence in a stream %d ms|", way, gap().Milliseconds())
+	}
+}
+
+// Of several copies the nearest is asked, another one when that is gone, and each when there is much to do.
+func TestSeveralCopies(t *testing.T) {
+	t.Parallel()
+	s := near(open, open)
+	s.homes = 3
+	w := newWorld(t, s)
+	end := w.connect(nil)
+	for began := time.Now(); len(end.Nearest()) < 3; time.Sleep(10 * time.Millisecond) {
+		if time.Since(began) > 5*time.Second {
+			t.Fatalf("%d of 3 copies", len(end.Nearest()))
+		}
+	}
+	url := w.local(end).URL
+	first := end.Nearest()[0]
+	conns := make([]net.Conn, 0, 20)
+	for range 20 {
+		conns = append(conns, must[net.Conn](t)(end.Dial()))
+	}
+	if now := first.Now(); now.Open < 16 || now.Open == 20 {
+		t.Errorf("the nearest has %d of 20", now.Open)
+	}
+	for _, c := range conns {
+		_ = c.Close()
+	}
+	// One computer after the other is switched off.
+	for left := 3; left > 1; left-- {
+		_ = w.homes[left-1].Process.Kill()
+		w.off.Store(w.runs[left-1].ID, true)
+		for began := time.Now(); ; {
+			client := http.Client{Timeout: 2 * time.Second}
+			answer, err := client.Get(url + "/x")
+			if err == nil {
+				_ = answer.Body.Close()
+				if answer.StatusCode == http.StatusOK {
+					break
+				}
+			}
+			if time.Since(began) > 10*time.Second {
+				t.Fatal("no other copy takes over")
+			}
+		}
+	}
+}
+
+// A run that is not there any more is said so, and the request goes on to where the program is.
+func TestARunThatHasGone(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, near(open, open))
+	w.runs[0].ID = "dead" + strings.Repeat("0", 28)
+	end := w.connect(nil)
+	if _, now := w.waitFor(end, direct.ByDirect, 5*time.Second); now == nil {
+		t.Fatal("no connection")
+	}
+	conn := must[net.Conn](t)(end.Dial())
+	_, _ = conn.Write([]byte("GET / HTTP/1.1\r\n\r\n"))
+	if _, err := conn.Read(make([]byte, 1)); !errors.Is(err, direct.ErrNoRun) {
+		t.Fatalf("%v", err)
+	}
+	before := w.doors.Load()
+	answer := must[*http.Response](t)(http.Post(w.local(end).URL+"/x", "text/plain", strings.NewReader("small"))) //nolint:gosec,noctx // ours
+	_ = answer.Body.Close()
+	if w.doors.Load() != before+1 {
+		t.Fatal("the request did not go to the door")
+	}
+}
+
+// WebSockets, long streams that the customer gives up, large bodies in both directions, many at once.
+func TestWhatAProgramCanDo(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, near(port, port))
+	end := w.connect(nil)
+	if _, now := w.waitFor(end, direct.ByDirect, 5*time.Second); now == nil {
+		t.Fatal("no direct way")
+	}
+	url := w.local(end).URL
+	w.get(url+"/x%2Fy//z?q=1&q=2", "GET /x%2Fy//z?q=1&q=2 host=localhost\n")
+
+	large := bytes.Repeat([]byte("0123456789abcdef"), 1<<18)                                         // 4 MB
+	answer := must[*http.Response](t)(http.Post(url+"/large", "text/plain", bytes.NewReader(large))) //nolint:gosec,noctx // ours
+	got := must[[]byte](t)(io.ReadAll(answer.Body))
+	if _, body, _ := bytes.Cut(got, []byte("\n")); !bytes.Equal(body, large) {
+		t.Fatalf("a large body came back with %d bytes", len(body))
+	}
+
+	conn := must[net.Conn](t)(net.Dial("tcp", strings.TrimPrefix(url, "http://"))) //nolint:noctx // ours
+	defer func() { _ = conn.Close() }()
+	_, _ = fmt.Fprintf(conn, "GET /upgrade HTTP/1.1\r\nHost: %s\r\nConnection: Upgrade\r\nUpgrade: echo\r\n\r\n", strings.TrimPrefix(url, "http://"))
+	head := make([]byte, 12)
+	if _, err := io.ReadFull(conn, head); err != nil || string(head) != "HTTP/1.1 101" {
+		t.Fatalf("no upgrade: %q %v", head, err)
+	}
+	_, _ = conn.Write([]byte("hello through an upgrade"))
+	for seen := ""; !strings.HasSuffix(seen, "hello through an upgrade"); {
+		b := make([]byte, 256)
+		_ = conn.SetReadDeadline(time.Now().Add(3 * time.Second))
+		n, err := conn.Read(b)
+		if seen += string(b[:n]); err != nil {
+			t.Fatalf("%q %v", seen, err)
+		}
+	}
+
+	stops := make([]func() error, 0, 30)
+	for range 30 {
+		stop, _ := w.ticks(url)
+		stops = append(stops, stop)
+	}
+	if now := end.Nearest()[0].Now(); now.Open < 30 {
+		t.Errorf("%d connections are open", now.Open)
+	}
+	if err := <-w.download(url, 8<<20); err != nil {
+		t.Error(err)
+	}
+	for _, stop := range stops {
+		if err := stop(); err != nil {
+			t.Error(err)
+		}
+	}
+	for began := time.Now(); end.Nearest()[0].Now().Open > 1; time.Sleep(10 * time.Millisecond) {
+		if time.Since(began) > 3*time.Second {
+			t.Fatalf("%d connections stay open", end.Nearest()[0].Now().Open)
+		}
+	}
+}
+
+// A web page of somebody else cannot use the address on this computer.
+func TestPagesOfOthersStayOut(t *testing.T) {
+	t.Parallel()
+	local := &direct.Local{}
+	for name, change := range map[string]func(*http.Request){
+		"a name that leads here": func(r *http.Request) { r.Host = "evil.example" },
+		"another site":           func(r *http.Request) { r.Header.Set("Sec-Fetch-Site", "cross-site") },
+		"another site, by a form": func(r *http.Request) {
+			r.Header.Set("Sec-Fetch-Site", "cross-site")
+			r.Header.Set("Sec-Fetch-Mode", "navigate")
+			r.Method = "POST"
+		},
+		"an older browser":         func(r *http.Request) { r.Header.Set("Origin", "https://evil.example") },
+		"another port as the page": func(r *http.Request) { r.Header.Set("Origin", "http://127.0.0.1:1") },
+	} {
+		r := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:4000/", nil)
+		change(r)
+		w := httptest.NewRecorder()
+		if local.ServeHTTP(w, r); w.Code != http.StatusForbidden {
+			t.Errorf("%s: %d", name, w.Code)
+		}
+	}
+}
+
+// Whoever finds the port of a home gets no answer, and whoever our service has not named no connection.
+func TestStrangersHearNothing(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, near(open, open))
+	end := w.connect(nil)
+	if _, now := w.waitFor(end, direct.ByDirect, 5*time.Second); now == nil {
+		t.Fatal("no direct way")
+	}
+	stranger := w.behind(open, "", 77)
+	conn := must[net.PacketConn](t)(stranger.ListenPacket("udp4", "198.51.100.77:7000"))
+	home := &net.UDPAddr{IP: net.IPv4(198, 51, 100, 100), Port: 5000}
+	first := make([]byte, 1200) // a first packet of QUIC, of a version that nobody has: a server would say so
+	copy(first, []byte{0xc0, 0x1a, 0x2a, 0x3a, 0x4a, 8, 1, 2, 3, 4, 5, 6, 7, 8, 8, 1, 2, 3, 4, 5, 6, 7, 8})
+	question := append([]byte{0, 1, 0, 0, 0x21, 0x12, 0xa4, 0x42}, make([]byte, 12)...)
+	for _, b := range [][]byte{first, question, []byte("hello")} {
+		_, _ = conn.WriteTo(b, home)
+	}
+	_ = conn.SetReadDeadline(time.Now().Add(500 * time.Millisecond))
+	if n, from, err := conn.ReadFrom(make([]byte, 1500)); err == nil {
+		t.Fatalf("%d bytes from %s", n, from)
+	}
+}
+
+// What our service does with words that are not in the contract, and with one who wants what there is not.
+func TestOurServiceRefuses(t *testing.T) {
+	t.Parallel()
+	service := &meet.Service{}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		service.Serve(w, r, func(context.Context, string) (meet.To, error) { return meet.To{}, errors.New("unknown") })
+	}))
+	defer server.Close()
+	answer := must[*http.Response](t)(http.Get(server.URL)) //nolint:noctx // ours
+	if _ = answer.Body.Close(); answer.StatusCode != http.StatusBadRequest {
+		t.Errorf("without the protocol: %d", answer.StatusCode)
+	}
+	key := must[*direct.Key](t)(direct.NewKey())
+	hello := direct.Message{Kind: direct.Hello, Version: "1", Cert: key.Cert()}
+	for text, why := range map[string]string{
+		"nonsense":                       "words",
+		`{"t":"way","way":"relay"}`:      "words",
+		string(hello.Write()):            "unknown",
+		strings.Repeat(" ", 9<<10) + "{": "words",
+	} {
+		ctx, stop := context.WithTimeout(context.Background(), 5*time.Second)
+		ws, _, err := websocket.Dial(ctx, server.URL, &websocket.DialOptions{Subprotocols: []string{direct.Protocol}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = ws.Write(ctx, websocket.MessageText, []byte(text))
+		_, raw, err := ws.Read(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if m, err := direct.Read(raw); err != nil || m.Kind != direct.Bye || m.Why != why {
+			t.Errorf("%.30q: %s", text, raw)
+		}
+		_ = ws.CloseNow()
+		stop()
+	}
+}
+
+var _ = vnet.EndpointIndependent
