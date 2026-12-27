@@ -130,7 +130,9 @@ lto = "fat"
 codegen-units = 1
 strip = "symbols"
 opt-level = 3
-panic = "abort"
+# The place for programs of customers needs it: one fault there must not end all of them. The other commands of
+# iogridd end at a fault, by a hook in its main.rs.
+panic = "unwind"
 debug = false
 incremental = false
 

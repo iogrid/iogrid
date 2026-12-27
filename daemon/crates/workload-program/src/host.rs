@@ -1,6 +1,9 @@
 //! The service of root that has the place on Linux (`iogridd place-host`): it starts our containerd, makes the
 //! network that leads nowhere, and answers the program of ioGrid over a socket. On the internet it asks only
 //! the registries that the images are in.
+//!
+//! The programs of all customers here live and die with this service. So a fault in the work for one of them
+//! ends that work and nothing else, and for that the program has to be built with `panic = "unwind"`.
 
 use std::fs;
 use std::io;
@@ -17,6 +20,11 @@ use tokio::signal::unix::{signal, SignalKind};
 use crate::gvisor::{make_room, own_group, Gvisor, Settings};
 use crate::place::Place;
 use crate::socket::{listen, serve};
+
+const _: () = assert!(
+    cfg!(panic = "unwind"),
+    "one fault would end the programs of all customers on a computer"
+);
 
 /// The folder in memory. The unit makes it.
 pub const RUN: &str = "/run/iogrid-programs";

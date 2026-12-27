@@ -350,9 +350,28 @@ fn main() -> Result<()> {
     if matches!(cli.command, None | Some(Cmd::Run)) && windows_service::run_as_service()? {
         return Ok(());
     }
+    if !goes_on_after_a_fault(cli.command.as_ref()) {
+        let say = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |fault| {
+            say(fault);
+            std::process::abort();
+        }));
+    }
     init_tracing(matches!(cli.command, Some(Cmd::SigningKey)));
     tracing::debug!(version = env!("CARGO_PKG_VERSION"), "iogridd begins");
     runtime()?.block_on(dispatch(cli))
+}
+
+/// Half of a daemon is worse than none: its service manager starts it again, whole. The place for programs is
+/// the exception, because the programs of all customers on this computer end with it.
+fn goes_on_after_a_fault(command: Option<&Cmd>) -> bool {
+    #[cfg(target_os = "linux")]
+    return matches!(command, Some(Cmd::PlaceHost { .. }));
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = command;
+        false
+    }
 }
 
 fn runtime() -> Result<tokio::runtime::Runtime> {
