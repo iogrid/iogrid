@@ -90,7 +90,8 @@ func (a *API) InternalForgetWishes(serviceToken string, callers *workload.Receiv
 	})
 }
 
-// wishes is the door of these routes. None may be public: one says who has asked.
+// wishes is the door of these routes, and of the one that finds a person (internal_people.go). None
+// may be public: they say who has asked and who has an account.
 func (a *API) wishes(serviceToken string, callers *workload.Receiver, do func(http.ResponseWriter, *http.Request, aboutWishes) error) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !svcauth.Allowed(r, serviceToken) {

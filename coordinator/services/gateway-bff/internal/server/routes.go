@@ -348,6 +348,7 @@ func Mount(deps Deps) func(chi.Router) {
 				r.Post("/credit/grants", api.Ledger("/v1/credit/grants"))
 				r.Post("/credit/holds/{id}/refund", api.Ledger("/v1/credit/holds/{id}/refund"))
 				r.Post("/credit/accounts/{id}/freeze", api.Ledger("/v1/credit/accounts/{id}/freeze"))
+				r.Get("/credit/accounts/{id}/balance", api.History)
 				r.Get("/credit/money", api.Ledger("/v1/credit/money"))
 				r.Post("/credit/money", api.Ledger("/v1/credit/money"))
 				r.Post("/credit/money/{id}/book", api.Ledger("/v1/credit/money/{id}/book"))
@@ -365,6 +366,8 @@ func Mount(deps Deps) func(chi.Router) {
 				r.Get("/wishes", api.Wishes(""))
 				r.Post("/wishes/invite", api.Wishes("/invite"))
 				r.Post("/wishes/forget", api.Wishes("/forget"))
+				// Who is behind an address.
+				r.Post("/people/find", api.FindPerson)
 			})
 
 			// /transparency ----------------------------------------------

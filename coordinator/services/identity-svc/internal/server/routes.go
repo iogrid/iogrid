@@ -105,5 +105,6 @@ func MountFunc(cfg MountConfig) func(r chi.Router) {
 		r.Get("/internal/v1/wishes", cfg.API.InternalWishes(cfg.ServiceToken, cfg.Callers))
 		r.Post("/internal/v1/wishes/invite", cfg.API.InternalInvite(cfg.ServiceToken, cfg.Callers))
 		r.Post("/internal/v1/wishes/forget", cfg.API.InternalForgetWishes(cfg.ServiceToken, cfg.Callers))
+		r.Post("/internal/v1/people/find", cfg.API.InternalFindPerson(cfg.ServiceToken, cfg.Callers))
 	}
 }
