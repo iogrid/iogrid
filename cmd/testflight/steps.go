@@ -389,7 +389,7 @@ func (j *job) upload(ctx context.Context, file string) error {
 }
 
 // uploadOf finds an upload of the same version and build that Apple has, or is looking through. One
-// that failed counts for nothing, and one that never got its file stops us: a person looks.
+// that failed, or that never got its file, counts for nothing.
 func (j *job) uploadOf(ctx context.Context, app string) (string, error) {
 	all, err := j.list(ctx, "/v1/apps/"+app+"/buildUploads", url.Values{
 		"filter[cfBundleShortVersionString]": {j.plan.Version}, "filter[cfBundleVersion]": {j.plan.Build}})
@@ -402,7 +402,7 @@ func (j *job) uploadOf(ctx context.Context, app string) (string, error) {
 			return "", err
 		}
 		switch u.State.State {
-		case "FAILED":
+		case "FAILED", "AWAITING_UPLOAD":
 		case "PROCESSING", "COMPLETE":
 			j.say("%s (%s) is there already: %s", j.plan.Version, j.plan.Build, u.State.State)
 			return t.ID, nil
@@ -586,7 +586,7 @@ func (j *job) invite(ctx context.Context) error {
 		g = &group{id: made.ID, Name: j.plan.Group, IsInternalGroup: j.plan.Internal}
 		j.say("group %q: made now", g.Name)
 	}
-	if err := j.join(ctx, app.ID, g); err != nil {
+	if err := j.join(ctx, g); err != nil {
 		return err
 	}
 	has, err := j.list(ctx, "/v1/builds", url.Values{"filter[betaGroups]": {g.id}, "filter[id]": {build}})
@@ -598,14 +598,20 @@ func (j *job) invite(ctx context.Context) error {
 			return err
 		}
 	}
-	groups, err = j.groups(ctx, app.ID)
-	if err != nil {
-		return err
-	}
-	for _, one := range groups {
-		if t := one.has(j.plan.Tester); one.id == g.id && t != nil {
-			j.say("the build is in the group %q, and the tester is %s", g.Name, t.State)
-			return j.stands(ctx, build)
+	// Apple's lists show what was made only after a while.
+	for range 20 {
+		groups, err = j.groups(ctx, app.ID)
+		if err != nil {
+			return err
+		}
+		for _, one := range groups {
+			if t := one.has(j.plan.Tester); one.id == g.id && t != nil {
+				j.say("the build is in the group %q, and the tester is %s", g.Name, t.State)
+				return j.stands(ctx, build)
+			}
+		}
+		if err := j.pause(ctx, lookAgain); err != nil {
+			return err
 		}
 	}
 	return errors.New("the build is in the group, and the tester is not there yet. Look again")
@@ -671,12 +677,12 @@ func (j *job) declare(ctx context.Context) error {
 
 func same(a, b *bool) bool { return a != nil && b != nil && *a == *b }
 
-// join puts the tester into the group. He has one record for all our apps, and it is taken when it is there.
-func (j *job) join(ctx context.Context, app string, g *group) error {
+// join puts the tester into the group. A person has one record for all apps of the team, and it is taken when it is there.
+func (j *job) join(ctx context.Context, g *group) error {
 	if g.has(j.plan.Tester) != nil {
 		return nil
 	}
-	all, err := j.list(ctx, "/v1/betaTesters", url.Values{"filter[email]": {j.plan.Tester}, "filter[apps]": {app}})
+	all, err := j.list(ctx, "/v1/betaTesters", url.Values{"filter[email]": {j.plan.Tester}})
 	if err != nil {
 		return err
 	}

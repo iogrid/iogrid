@@ -61,7 +61,7 @@ func TestWhatItCanNeverDo(t *testing.T) {
 		{"invite", "DELETE", "/v1/betaGroups/ab/relationships/betaTesters", false},
 		{"invite", "POST", "/v1/betaGroups/ab/relationships/betaTesters", true},
 		{"invite", "DELETE", "/v1/betaTesters/ab", false},
-		{"upload", "PATCH", "/v1/buildUploadFiles/ab", true},
+		{"upload", "PATCH", "/v1/buildUploadFiles/a_b-1", true},
 		{"upload", "PATCH", "/v1/buildUploadFiles/a/../b", false},
 		{"upload", "PATCH", "/v1/builds/ab", false},
 	} {
@@ -283,7 +283,10 @@ func TestUpload(t *testing.T) {
 		t.Errorf("it is there already: %v %v", err, s.changes)
 	}
 	upload("AWAITING_UPLOAD")
-	wants(t, j.upload(bg, file), "next build number")
+	s.states = []string{"COMPLETE"}
+	if err := j.upload(bg, file); err != nil || len(s.changes) != 3 {
+		t.Errorf("one that never got its file counts for nothing: %v %v", err, s.changes)
+	}
 	upload("FAILED")
 	wants(t, j.upload(bg, file), "not taken by Apple")
 	if len(s.changes) != 3 {

@@ -73,7 +73,7 @@ func sleep(ctx context.Context, d time.Duration) error {
 	}
 }
 
-var numbered = regexp.MustCompile(`^(/v1/[A-Za-z]+)/[A-Za-z0-9-]{1,64}((?:/[A-Za-z]+)*)$`)
+var numbered = regexp.MustCompile(`^(/v1/[A-Za-z]+)/[A-Za-z0-9_-]{1,64}((?:/[A-Za-z]+)*)$`)
 
 // allowed says whether this step may send that.
 func (a *apple) allowed(method, path string) bool {
