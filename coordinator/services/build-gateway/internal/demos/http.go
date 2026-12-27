@@ -79,13 +79,14 @@ func (h HTTP) createLink(w http.ResponseWriter, r *http.Request) {
 	id, _ := auth.IdentityFrom(r.Context())
 	var body struct {
 		Artifact string `json:"artifact"`
+		Size     Size   `json:"size"`
 		OwnLimits
 	}
 	if err := decode(r, &body); err != nil && !errors.Is(err, io.EOF) { // the body may be left out
 		bodyError(w, r, err)
 		return
 	}
-	l, err := h.Service.CreateLink(r.Context(), id, chi.URLParam(r, "id"), body.Artifact, body.OwnLimits)
+	l, err := h.Service.CreateLink(r.Context(), id, chi.URLParam(r, "id"), body.Artifact, body.Size, body.OwnLimits)
 	if err != nil {
 		h.fail(w, r, err)
 		return
@@ -216,8 +217,8 @@ func (h HTTP) hold(w http.ResponseWriter, r *http.Request) {
 }
 
 var statusOf = map[*Refusal]int{
-	errOwnLimits: http.StatusBadRequest,
-	ErrOff:       http.StatusServiceUnavailable, ErrBusy: http.StatusServiceUnavailable,
+	errOwnLimits: http.StatusBadRequest, ErrSize: http.StatusBadRequest, ErrOneSize: http.StatusBadRequest,
+	ErrOff: http.StatusServiceUnavailable, ErrBusy: http.StatusServiceUnavailable,
 	ErrNoLink: http.StatusNotFound, ErrNoDemo: http.StatusNotFound,
 	ErrLinkExpired: http.StatusGone, ErrNoStart: http.StatusGone, ErrLinkUsedUp: http.StatusGone, ErrAppGone: http.StatusGone, ErrOver: http.StatusGone,
 	ErrWorkspace: http.StatusTooManyRequests, ErrManyStarts: http.StatusTooManyRequests, ErrOneLink: http.StatusTooManyRequests,

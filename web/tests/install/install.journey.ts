@@ -349,7 +349,7 @@ test("a test version for Android says first what it is, also to somebody else", 
     await page.keyboard.press("Tab");
     stops.push(await focused(page));
   }
-  expect(stops.join()).toMatch(/^iogrid home: solid 2px,.* theme: solid 2px,Get the app: solid 2px,It does not work: \w+ \d+px,More about this app: \w+ \d+px,Copy the link: solid 2px$/);
+  expect(stops.join()).toMatch(/^ioGrid home: solid 2px,.* theme: solid 2px,Get the app: solid 2px,It does not work: \w+ \d+px,More about this app: \w+ \d+px,Copy the link: solid 2px$/);
   expect(wrong.filter((w) => !w.includes("CORS policy"))).toEqual([]);
   await context.close();
 });
@@ -441,7 +441,7 @@ test("a computer shows the link for the camera of the phone, another phone sends
       await page.keyboard.press("Tab");
       stops.push(await focused(page));
     }
-    expect(stops.join()).toMatch(/^iogrid home: solid 2px,.* theme: solid 2px,Copy the link: solid 2px,Privacy: solid 2px,Terms: solid 2px$/);
+    expect(stops.join()).toMatch(/^ioGrid home: solid 2px,.* theme: solid 2px,Copy the link: solid 2px,Privacy: solid 2px,Terms: solid 2px$/);
     expect(wrong).toEqual([]);
     await context.close();
   }

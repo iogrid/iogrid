@@ -48,8 +48,8 @@ func greenWith(t *testing.T, phone *madeup.Phone, app madeup.APK) *green {
 		}
 	})
 	g.demo = newDemo(settings{url: "ws" + strings.TrimPrefix(g.relay.URL, "http"), key: key, app: phone.File(app), sources: phone.Programs(),
-		work: t.TempDir(), reports: t.TempDir(), first: 2 * time.Second, whole: ofOwner})
-	ofOwner = nil
+		work: t.TempDir(), reports: t.TempDir(), first: 2 * time.Second, whole: ofOwner, size: ofSize})
+	ofOwner, ofSize = nil, ""
 	must(t, g.demo.forAndroid())
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	t.Cleanup(cancel)

@@ -98,6 +98,15 @@ export function makeWish(wish: Omit<Wish, "at">): void {
   }
 }
 
+/**
+ * For a link to the page of Ping. The middle button, a long press and the menu open it in a new tab without a click,
+ * but each of them begins with one of these.
+ */
+export function goesToPay(wish: Omit<Wish, "at">) {
+  const make = () => makeWish(wish);
+  return { onPointerDown: make, onContextMenu: make, onClick: make };
+}
+
 /** Back from the page of Ping with this purchase: the phone it was for. Once. */
 export function takeWish(topup: string): Wish | undefined {
   try {

@@ -161,7 +161,28 @@ func hostInfoFromProto(h *providersv1.HostInfo) store.HostInfo {
 		GPUModels:       append([]string(nil), h.GetGpuModels()...),
 		DockerAvailable: h.GetDockerAvailable(),
 		TartAvailable:   h.GetTartAvailable(),
+		Cards:           cardsFromProto(h.GetCards()),
 	}
+}
+
+func cardsFromProto(cards []*providersv1.Card) []store.Card {
+	var out []store.Card
+	for _, c := range cards {
+		out = append(out, store.Card{
+			Name: c.GetName(), MemoryMiB: c.GetMemoryMib(), Driver: c.GetDriver(), Cannot: c.GetCannot(),
+		})
+	}
+	return out
+}
+
+func cardsToProto(cards []store.Card) []*providersv1.Card {
+	var out []*providersv1.Card
+	for _, c := range cards {
+		out = append(out, &providersv1.Card{
+			Name: c.Name, MemoryMib: c.MemoryMiB, Driver: c.Driver, Cannot: c.Cannot,
+		})
+	}
+	return out
 }
 
 func hostInfoToProto(h store.HostInfo) *providersv1.HostInfo {
@@ -176,6 +197,7 @@ func hostInfoToProto(h store.HostInfo) *providersv1.HostInfo {
 		GpuModels:       append([]string(nil), h.GPUModels...),
 		DockerAvailable: h.DockerAvailable,
 		TartAvailable:   h.TartAvailable,
+		Cards:           cardsToProto(h.Cards),
 	}
 }
 
@@ -231,6 +253,8 @@ func capabilityFromProto(c *providersv1.CapabilityInventory) store.Capability {
 		HostMacosVersion: c.GetHostMacosVersion(),
 
 		AndroidBuildEnabled: c.GetAndroidBuildEnabled(),
+		ProgramEnabled:      c.GetProgramEnabled(),
+		InternetEnabled:     c.GetProgramEnabled() && c.GetInternetEnabled(),
 	}
 }
 
@@ -245,6 +269,8 @@ func capabilityToProto(c store.Capability) *providersv1.CapabilityInventory {
 		IosBuildEnabled:        c.IOSBuildEnabled,
 		HostMacosVersion:       c.HostMacosVersion,
 		AndroidBuildEnabled:    c.AndroidBuildEnabled,
+		ProgramEnabled:         c.ProgramEnabled,
+		InternetEnabled:        c.InternetEnabled,
 	}
 }
 

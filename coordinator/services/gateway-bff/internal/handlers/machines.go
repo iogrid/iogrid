@@ -174,12 +174,13 @@ func (a *API) macsOf(ctx context.Context, owner string) map[string]macSays {
 	return macs
 }
 
-// running is a build or a phone that runs on a Mac now. build-gateway counts it as it charges it.
-// Its owner reads neither who ordered it nor which app it is, so nothing else is passed on.
+// running is a build, a phone or a program that runs on a computer now. build-gateway counts it as it
+// charges it. Its owner reads neither who ordered it nor what it is, so nothing else is passed on.
 type running struct {
 	BuildID    string `json:"build_id"`
 	ProviderID string `json:"provider_id"`
 	Phone      bool   `json:"phone"`
+	Program    bool   `json:"program,omitempty"`
 	Minutes    int    `json:"minutes"`
 	// Charged is what the customer pays for it so far, in the unit of the ledger.
 	Charged string `json:"charged"`

@@ -101,3 +101,46 @@ export const PauseSign = sign(<path d="M8.6 6v12M15.4 6v12" />, 3.2);
 export const EndSign = sign(<path d="M12 3.6v8M7.2 6.7a7.6 7.6 0 1 0 9.6 0" />, 2.2);
 
 export const CrossSign = sign(<path d="M6 6l12 12M18 6 6 18" />, 2.2);
+
+/** A full sign: it stands beside the signs of Windows, Linux, Apple and Android and must not look thin there. */
+const full = (children: React.ReactNode): Icon =>
+  function Sign() {
+    return (
+      <svg viewBox="0 0 24 24" fill="currentColor" fillRule="evenodd" aria-hidden="true">
+        {children}
+      </svg>
+    );
+  };
+
+/** The five services, and a plus. */
+export const PhonesSign = full(
+  <path d="M8.4 1h7.2A3.4 3.4 0 0 1 19 4.4v15.2a3.4 3.4 0 0 1-3.4 3.4H8.4A3.4 3.4 0 0 1 5 19.6V4.4A3.4 3.4 0 0 1 8.4 1zm.2 3.2a1 1 0 0 0-1 1V16a1 1 0 0 0 1 1h6.8a1 1 0 0 0 1-1V5.2a1 1 0 0 0-1-1zM12 18.7a1.25 1.25 0 1 0 0 2.5 1.25 1.25 0 1 0 0-2.5z" />,
+);
+
+export const BuildsSign = full(
+  <g transform="rotate(45 12 12)">
+    <rect x="4.5" y="1.4" width="15" height="7.6" rx="2.2" />
+    <rect x="9.6" y="7" width="4.8" height="18.2" rx="2.4" />
+  </g>,
+);
+
+export const ComputersSign = full(
+  <>
+    <path d="M4.6 2.4h14.8a3.4 3.4 0 0 1 3.4 3.4v8.6a3.4 3.4 0 0 1-3.4 3.4H4.6a3.4 3.4 0 0 1-3.4-3.4V5.8a3.4 3.4 0 0 1 3.4-3.4zM4.9 5a1 1 0 0 0-1 1v8.2a1 1 0 0 0 1 1h14.2a1 1 0 0 0 1-1V6a1 1 0 0 0-1-1z" />
+    <path d="M9.3 6.5l6.7 3-2.85 1.05-1.05 2.85z" />
+    <rect x="7.1" y="19.4" width="9.8" height="2.6" rx="1.3" />
+  </>,
+);
+
+export const ModelsSign = full(
+  <>
+    <path d="M8.2 4.8h7.6a3.4 3.4 0 0 1 3.4 3.4v7.6a3.4 3.4 0 0 1-3.4 3.4H8.2a3.4 3.4 0 0 1-3.4-3.4V8.2a3.4 3.4 0 0 1 3.4-3.4zM12 7.4c-.5 2.9-1.7 4.1-4.6 4.6 2.9.5 4.1 1.7 4.6 4.6.5-2.9 1.7-4.1 4.6-4.6-2.9-.5-4.1-1.7-4.6-4.6z" />
+    <path d="M8.8 1.6v3M15.2 1.6v3M8.8 19.4v3M15.2 19.4v3M1.6 8.8h3M1.6 15.2h3M19.4 8.8h3M19.4 15.2h3" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" />
+  </>,
+);
+
+export const VpnSign = full(
+  <path d="M10.3 2.25a2.6 2.6 0 0 1 3.4 0l8.2 7.05a1.55 1.55 0 0 1-1 2.75h-.5v7.35a2.9 2.9 0 0 1-2.9 2.9h-11a2.9 2.9 0 0 1-2.9-2.9v-7.35h-.5a1.55 1.55 0 0 1-1-2.75zM12 9.8a2.5 2.5 0 0 0-1.45 4.55l-.9 4.05h4.7l-.9-4.05A2.5 2.5 0 0 0 12 9.8z" />,
+);
+
+export const PlusSign = sign(<path d="M12 5v14M5 12h14" />, 2.4);

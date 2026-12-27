@@ -15,11 +15,11 @@ import (
 //
 //	GET    /api/v1/customer/phones?workspace_id=...
 //	POST   /api/v1/customer/phones {"workspace_id": "...", "build_id": "...", "artifact": "...", "name": "...", "temporary": false}
-//	       or without an app: {"workspace_id": "...", "platform": "android", "name": "...", "temporary": false}
+//	       or without an app: {"workspace_id": "...", "platform": "android", "size": "normal", "name": "...", "temporary": false}
 //	GET    /api/v1/customer/phones/apps?workspace_id=...
 //	POST   /api/v1/customer/phones/apps {"workspace_id": "...", "file_name": "...", "bytes": 1}
 //	GET    /api/v1/customer/phones/{id}?workspace_id=...
-//	PATCH  /api/v1/customer/phones/{id}?workspace_id=... {"name": "..."}
+//	PATCH  /api/v1/customer/phones/{id}?workspace_id=... {"name": "..."} or {"size": "tablet"}
 //	DELETE /api/v1/customer/phones/{id}?workspace_id=...
 //	POST   /api/v1/customer/phones/{id}/apps?workspace_id=... {"build_id": "...", "artifact": "..."}
 //	DELETE /api/v1/customer/phones/{id}/apps/{app}?workspace_id=...
@@ -34,7 +34,7 @@ func (a *API) Phones(w http.ResponseWriter, r *http.Request) { a.phones(w, r, ""
 func (a *API) PhoneApps(w http.ResponseWriter, r *http.Request) { a.phones(w, r, "/apps") }
 
 func (a *API) phones(w http.ResponseWriter, r *http.Request, rest string) {
-	a.toBuilds(w, r, r.URL.Query().Get("workspace_id"), "/phones"+rest, nil)
+	a.asSpender(w, r, r.URL.Query().Get("workspace_id"), "/phones"+rest, nil)
 }
 
 // MakePhone makes a phone. Who is signed in is its maker, whatever the body says.
@@ -44,6 +44,7 @@ func (a *API) MakePhone(w http.ResponseWriter, r *http.Request) {
 		BuildID     string `json:"build_id"`
 		Artifact    string `json:"artifact"`
 		Platform    string `json:"platform"`
+		Size        string `json:"size"`
 		Name        string `json:"name"`
 		Temporary   bool   `json:"temporary"`
 	}
@@ -52,8 +53,12 @@ func (a *API) MakePhone(w http.ResponseWriter, r *http.Request) {
 	}
 	about := map[string]any{
 		"build_id": in.BuildID, "artifact": in.Artifact, "name": in.Name, "temporary": in.Temporary, "user": signedIn(r)}
-	if in.Platform != "" { // a build-gateway from before does not know the word, and refuses a body with it
+	// A build-gateway from before does not know these two, and refuses a body with them.
+	if in.Platform != "" {
 		about["platform"] = in.Platform
+	}
+	if in.Size != "" {
+		about["size"] = in.Size
 	}
 	body, _ := json.Marshal(about)
 	a.asSpender(w, r, in.WorkspaceID, "/phones", body)
@@ -76,10 +81,11 @@ func (a *API) SendPhoneApp(w http.ResponseWriter, r *http.Request) {
 // Phone is one phone: its state, or its deletion.
 func (a *API) Phone(w http.ResponseWriter, r *http.Request) { a.onePhone(w, r, "", nil) }
 
-// RenamePhone gives it another name.
-func (a *API) RenamePhone(w http.ResponseWriter, r *http.Request) {
+// ChangePhone gives it another name, or another size for the next time that it opens.
+func (a *API) ChangePhone(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		Name string `json:"name"`
+		Name string `json:"name,omitempty"`
+		Size string `json:"size,omitempty"`
 	}
 	if !phoneBody(w, r, &in) {
 		return
@@ -136,29 +142,13 @@ func (a *API) onePhone(w http.ResponseWriter, r *http.Request, rest string, body
 		writeError(w, http.StatusBadRequest, "bad_request", "invalid id")
 		return
 	}
-	send := a.asSpender
-	if r.Method == http.MethodGet {
-		send = a.toBuilds
-	}
-	send(w, r, r.URL.Query().Get("workspace_id"), "/phones/"+id+rest, body)
+	a.asSpender(w, r, r.URL.Query().Get("workspace_id"), "/phones/"+id+rest, body)
 }
 
-// asSpender passes the call on for an owner or admin only: a phone spends the tokens of the workspace, and the same
-// people buy them. Every member may look.
+// asSpender passes the call on, for an owner or admin only where it is more than a look: a phone spends the tokens of
+// the workspace, and the same people buy them.
 func (a *API) asSpender(w http.ResponseWriter, r *http.Request, workspaceID, path string, body []byte) {
-	workspace, ok := parseUUIDParam(w, workspaceID, "workspace_id")
-	if !ok {
-		return
-	}
-	role, ok := a.workspaceRole(w, r, workspace)
-	if !ok {
-		return
-	}
-	if !mayBuy(role) {
-		writeError(w, http.StatusForbidden, "owner_or_admin_only", "only an owner or admin of the workspace uses its phones")
-		return
-	}
-	a.toBuilds(w, r, workspaceID, path, body)
+	a.inWorkspace(w, r, workspaceID, path, body, "only an owner or admin of the workspace uses its phones")
 }
 
 func signedIn(r *http.Request) string {

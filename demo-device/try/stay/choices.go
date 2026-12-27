@@ -160,7 +160,7 @@ func (g *green) turns(name, page string, to bool) func(*visit) error {
 			g.shot(name + "-not-there")
 			return fmt.Errorf("no switch that is %v: %.1500s", !to, said)
 		}
-		x, y, _ := middle(said, theSwitch.FindString(said))
+		x, y, _ := g.middle(said, theSwitch.FindString(said))
 		v.press(x, y)
 		there := soon(10*time.Second, is(fmt.Sprint(to)))
 		g.shot(name)
@@ -186,7 +186,7 @@ func (g *green) answers(app string) func(*visit) error {
 				return fmt.Errorf("question %d of 3 is not on the glass: %.1500s", i+1, said)
 			}
 			g.shot(fmt.Sprintf("question-%d", i+1))
-			x, y, _ := middle(said, button)
+			x, y, _ := g.middle(said, button)
 			v.press(x, y)
 			time.Sleep(2 * time.Second) // until the next one is there: its button may be at the same place
 		}
@@ -204,7 +204,7 @@ func (g *green) sparesNot(app string) func(*visit) error {
 		var x, y float64
 		if !soon(15*time.Second, func() (is bool) {
 			said, _ = onGlass()
-			x, y, is = middle(said, `resource-id="android:id/button1"`)
+			x, y, is = g.middle(said, `resource-id="android:id/button1"`)
 			return is
 		}) {
 			g.shot("no-battery")

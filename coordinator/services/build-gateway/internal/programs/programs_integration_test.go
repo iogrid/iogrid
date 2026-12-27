@@ -42,8 +42,10 @@ func TestOnlyItsOwnWorkspaceFindsAProgram(t *testing.T) {
 	if want := []Run{{"first", "c"}, {"second", "b"}}; err != nil || !slices.Equal(runs, want) {
 		t.Errorf("ready are %v, %v, want %v", runs, err, want)
 	}
-	for _, c := range [][2]string{{"other", "p"}, {"mine", "nothing"}, {"mine", "job"}} {
-		if _, err := tables.Ready(ctx, c[0], c[1]); !errors.Is(err, ErrNotFound) {
+	for c, want := range map[[2]string]error{
+		{"other", "p"}: ErrNotFound, {"mine", "nothing"}: ErrNotFound, {"mine", "job"}: ErrNoPort, {"other", "job"}: ErrNotFound,
+	} {
+		if _, err := tables.Ready(ctx, c[0], c[1]); !errors.Is(err, want) {
 			t.Errorf("%v: %v", c, err)
 		}
 	}

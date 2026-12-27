@@ -4,6 +4,7 @@ package demos
 
 import (
 	"archive/tar"
+	"bytes"
 	"compress/gzip"
 	"errors"
 	"io"
@@ -11,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/apk"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/apk/apktest"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/builds"
 )
@@ -100,8 +102,23 @@ func TestLink_OnlyForAnAPKThatThePhoneTakes(t *testing.T) {
 		return string(a.Unsigned(libs...))
 	}
 	whole, foreign := app(nil), app(nil, "x86_64")
+	theLib := apktest.File{Name: "lib/arm64-v8a/libprobe.so", Content: []byte("code")}
+	lib := string(apktest.Archive(apktest.File{Name: "AndroidManifest.xml", Content: apktest.Shop.Manifest()}, theLib))
+	noCode := apktest.Shop
+	noCode.NoCode, noCode.NoIcon = true, true
+	var crooked []byte
+	files := apktest.Shop.Files()
+	files[2].At = 0
+	for i := 1; ; i++ { // until the table lies crooked
+		crooked = apktest.Archive(apktest.File{Name: strings.Repeat("x", i)}, files[0], files[1], files[2])
+		if a, err := apk.Read(bytes.NewReader(crooked), int64(len(crooked))); err != nil {
+			t.Fatal(err)
+		} else if !a.ResourcesPlain {
+			break
+		}
+	}
 	make := func(b *builds.Build, artifact string) (string, error) {
-		l, err := e.pod().CreateLink(bg, by(maker, "maker"), b.ID, artifact, OwnLimits{})
+		l, err := e.pod().CreateLink(bg, by(maker, "maker"), b.ID, artifact, "", OwnLimits{})
 		if err != nil {
 			return "", err
 		}
@@ -117,12 +134,19 @@ func TestLink_OnlyForAnAPKThatThePhoneTakes(t *testing.T) {
 		"a text":                            {[]string{"a.txt", "x"}, "", ErrNoApp},
 		"for the processor of a PC":         {[]string{"app.apk", foreign}, "", ErrWrongProcessor},
 		"for a newer Android":               {[]string{"app.apk", app(func(a *apktest.App) { a.MinSDK = 35 })}, "", ErrNeedsNewer},
+		"no code, and it does not say so":   {[]string{"app.apk", lib}, "", errNoCode},
+		"no icon":                           {[]string{"app.apk", app(func(a *apktest.App) { a.NoIcon = true })}, "", errNoIcon},
+		"only code for the processor":       {[]string{"app.apk", string(apktest.Archive(apktest.File{Name: "AndroidManifest.xml", Content: noCode.Manifest()}, theLib))}, "", errNoIcon},
+		"resources that are not in place":   {[]string{"app.apk", string(apktest.NewKey("Example").Sign(crooked))}, "", errPacked},
 		"two that the phone takes":          {[]string{"a.apk", whole, "b.apk", whole}, "", ErrNoApp},
 		"a name that is not there":          {[]string{"a.apk", whole}, "b.apk", ErrNoApp},
 		"the one that he names is not good": {[]string{"a.apk", whole, "b.apk", foreign}, "b.apk", ErrWrongProcessor},
 	} {
 		_, err := make(e.builtFor(builds.PlatformAndroid, maker, c.results...), c.pick)
 		refused(t, name, err, c.want)
+		if c.want.Code == ErrNoApp.Code && c.want != ErrNoApp && !errors.Is(err, c.want) {
+			t.Errorf("%s: %v", name, err)
+		}
 	}
 	split := e.builtFor(builds.PlatformAndroid, maker, "app-x86_64-release.apk", foreign, "app-arm64-v8a-release.APK", app(nil, "arm64-v8a"), "app.aab", whole)
 	if got, err := make(split, ""); err != nil || got != "app-arm64-v8a-release.APK" {
@@ -139,7 +163,7 @@ func TestLink_OnlyForAnAPKThatThePhoneTakes(t *testing.T) {
 func TestAndroidOff(t *testing.T) {
 	e := newEnv(t)
 	b := e.builtFor(builds.PlatformAndroid, maker, "app.apk", string(apktest.Shop.Unsigned()))
-	_, err := e.pod().CreateLink(bg, by(maker, "maker"), b.ID, "", OwnLimits{})
+	_, err := e.pod().CreateLink(bg, by(maker, "maker"), b.ID, "", "", OwnLimits{})
 	refused(t, "a link", err, ErrOff)
 	e.android = true
 	_, first := e.linkAndroid()

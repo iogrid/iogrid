@@ -83,16 +83,16 @@ const place = (name: string) =>
 const head = () => screen.getByTestId("earned");
 const come = (n = 9) => screen.findByText(new RegExp(`earned so far, by ${n}`));
 
-describe("What my Macs earned", () => {
+describe("What my computers earned", () => {
   it("shows one large number, and where each part of it is now", async () => {
     render(<Earned />);
     await come();
-    expect(head()).toHaveTextContent("15.3GRID earned so far, by 9 builds and phones");
+    expect(head()).toHaveTextContent("15.3GRID earned so far, by 9 orders");
     expect(place("It waits a little")).toHaveTextContent(
-      new RegExp(`2 builds and phones. In case somebody gets their money back. The next is ready .*28.* at ${TIME}.*3.4 GRID$`),
+      new RegExp(`2 orders. In case somebody gets their money back. The next is ready .*28.* at ${TIME}.*3.4 GRID$`),
     );
     expect(place("Not in your wallet yet")).toHaveTextContent(/As soon as paying out opens\..*5\.1 GRID$/);
-    expect(place("Came into your wallet")).toHaveTextContent(/4 builds and phones\..*6\.8 GRID$/);
+    expect(place("Came into your wallet")).toHaveTextContent(/4 orders\..*6\.8 GRID$/);
     // Where nothing is, no line stands.
     for (const none of ["On its way to your wallet", "Came into your balance", "Held back"]) {
       expect(head()).not.toHaveTextContent(none);
@@ -105,7 +105,7 @@ describe("What my Macs earned", () => {
     render(<Earned />);
     await come();
     expect(head()).toHaveTextContent(
-      "You get 85 % of what a build or an open phone pays. What you order yourself earns nothing on your own Mac. It is kept for you here: paying out is not open yet. Test money: it pays here, and is not real money yet.",
+      "You get 85 % of what is paid for the work of your computer. What you order yourself earns nothing there. It is kept for you here: paying out is not open yet. Test money: it pays here, and is not real money yet.",
     );
   });
 
@@ -163,7 +163,7 @@ describe("What my Macs earned", () => {
     delete answers[EARNINGS];
     render(<Earned />);
     await screen.findByTitle("build-new");
-    expect(head()).toHaveTextContent("What your Macs earned does not answer right now.");
+    expect(head()).toHaveTextContent("What your computers earned does not answer right now.");
     expect(head()).not.toHaveTextContent(/not open|You get/);
   });
 
@@ -199,6 +199,8 @@ describe("What my Macs earned", () => {
         build("b3", { ...nine, state: "own", amount: "0" }),
         build("b4", { minutes: 9, closed_at: local(6, 31) }), // a service from before the new fields
         build("b5", { ...nine, from: new Date(2026, 11, 19, 23, 50).toISOString() }),
+        build("b6", { ...nine, phone: false, program: true }),
+        build("b7", { ...nine, phone: false, ai: true, minutes: 0 }),
       ],
       more: false,
     };
@@ -210,6 +212,8 @@ describe("What my Macs earned", () => {
     expect(line("b3")).toHaveTextContent(/^A build or phone, 9 minutes.*\. You paid 4\.5 GRID yourself\..* Number b30 GRID$/);
     expect(line("b4")).toHaveTextContent(/, 0?6:22( AM)? to 0?6:31( AM)? .*1\.7 GRID$/);
     expect(line("b5")).toHaveTextContent(/, 11:50( PM)? to .*, 0?6:31|, 23:50 to .*, 0?6:31/);
+    expect(line("b6")).toHaveTextContent(/^A program, 9 minutes/);
+    expect(line("b7")).toHaveTextContent(/^AI models.*\. 85 % of 4\.5 GRID\..*3\.83 GRID$/);
   });
 
   it("says of an order of which parts are in several places how much is where", async () => {
@@ -302,7 +306,7 @@ describe("What my Macs earned", () => {
     expect(container).toHaveTextContent("In the wallet that ends in VFin.");
     expect(container).toHaveTextContent("It did not arrive: the wallet cannot take it. It is sent once more.");
     expect(container).toHaveTextContent("Your wallet may not list this test money by its name yet.");
-    fireEvent.click(screen.getByRole("button", { name: "4 builds and phones" }));
+    fireEvent.click(screen.getByRole("button", { name: "4 orders" }));
     expect(await screen.findByTitle("in-the-payout")).toBeInTheDocument();
     expect(screen.queryByTitle("build-new")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Of one transfer", pressed: true }));
@@ -415,7 +419,7 @@ describe("What my Macs earned", () => {
   it("shows a dash and not a zero when the server does not answer", async () => {
     answers = { [DASHBOARD]: { has_provider: true } };
     const { container } = render(<Earned />);
-    expect(await screen.findByText(/^What your Macs earned does not answer right now\. Nothing of it is lost/)).toBeVisible();
+    expect(await screen.findByText(/^What your computers earned does not answer right now\. Nothing of it is lost/)).toBeVisible();
     expect(await screen.findByText(/^This list does not answer right now/)).toBeVisible();
     expect(head()).toHaveTextContent(/^–/);
     expect(container).not.toHaveTextContent(/\d GRID|Nothing here/);
@@ -431,22 +435,22 @@ describe("What my Macs earned", () => {
     answers[DASHBOARD] = { has_provider: false };
     earnings.earned = sum(0, 0);
     render(<Earned />);
-    expect(await screen.findByText("None of your Macs is connected, so nothing is earned here yet.")).toBeVisible();
-    expect(screen.getByRole("link", { name: "Connect a Mac" })).toHaveAttribute("href", "/macs/new");
-    expect(screen.queryByText("Builds and phones")).toBeNull();
+    expect(await screen.findByText("None of your computers is connected, so nothing is earned here yet.")).toBeVisible();
+    expect(screen.getByRole("link", { name: "Add a computer" })).toHaveAttribute("href", "/macs/new");
+    expect(screen.queryByText("Order by order")).toBeNull();
   });
 
   it("shows his wallet also without a Mac and without earnings", async () => {
     answers[DASHBOARD] = { has_provider: false };
     earnings.earned = sum(0, 0);
     render(<Earned />);
-    expect(await screen.findByRole("link", { name: "Connect a Mac" })).toBeVisible();
+    expect(await screen.findByRole("link", { name: "Add a computer" })).toBeVisible();
     await waitFor(() => expect(screen.getByTestId("my-wallet")).toHaveTextContent("9xQe"));
     cleanup();
 
     delete answers[EARNINGS]; // and when what he earned does not answer
     render(<Earned />);
-    expect(await screen.findByRole("link", { name: "Connect a Mac" })).toBeVisible();
+    expect(await screen.findByRole("link", { name: "Add a computer" })).toBeVisible();
     await waitFor(() => expect(screen.getByTestId("my-wallet")).toHaveTextContent("9xQe"));
   });
 });

@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"image"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -41,12 +42,14 @@ type robot struct {
 	front string        // the activity on the glass
 	runs  bool          // the app
 
+	shut bool // the phone has opened at the lock of its owner
+
 	backs []time.Time // when the app was brought back lately; only watch has it
 }
 
 func (d *demo) forAndroid() error {
-	form := android.Usual
-	r := &robot{demo: d, news: make(chan struct{}, 1), phone: &android.Phone{Form: form, Programs: d.sources, Log: d.log}}
+	form := android.Sized(d.size)
+	r := &robot{demo: d, news: make(chan struct{}, 1), phone: &android.Phone{Form: form, Style: android.CleanBar, Programs: d.sources, Log: d.log}}
 	r.paint = &paint.Painter{New: encoder(d.sources), Picture: d.picture, Form: func(f wire.Form) { d.said(heard{Form: f}) }}
 	r.paint.Start(d.pace.kbps())
 	d.device = wire.Device{Name: "Android 14", Scale: float64(form.DPI) / 160, Direct: direct.Allowed(), Platform: wire.Android}
@@ -57,9 +60,23 @@ func (d *demo) forAndroid() error {
 	}
 	if d.whole != nil {
 		d.device.Buttons, d.device.Browser = []string{"back", "home"}, true
-		r.phone.Listed = d.whole.ids()
+		d.glance = glance{since: r.paint.Since, picture: r.now, texts: r.says}
+		d.device.Still = d.glance.can()
+		r.phone.Style, r.phone.Listed = android.Modern, d.whole.ids()
 	}
 	return nil
+}
+
+// says is what the phone says of its glass, with the app that has it.
+func (r *robot) says(ctx context.Context) (wire.Seen, error) {
+	s, err := r.hand.Texts(ctx)
+	r.sight.Lock()
+	app, _, _ := strings.Cut(r.front, "/")
+	r.sight.Unlock()
+	if isApp(app) { // "-": there is none at the moment
+		s.App = app
+	}
+	return s, err
 }
 
 // tell takes the orders that an iPhone's screen program takes as well.
@@ -149,7 +166,11 @@ func (r *robot) show(ctx context.Context) (err error) {
 		}
 	})
 	beside.Go(func() { r.watch(ctx) })
+	if r.shut {
+		beside.Go(func() { r.isUnlocked(ctx) })
+	}
 	beside.Go(func() { r.act(ctx) })
+	beside.Go(func() { r.answersAll(ctx) })
 	beside.Go(func() { r.kept.inUse(ctx, r.phone.TakeInUse) })
 	select {
 	case <-ctx.Done():
@@ -168,6 +189,11 @@ func (r *robot) opens(ctx context.Context) (seen bool, err error) {
 		return false, err
 	}
 	r.hand.App(r.app.Package)
+	// It may open whole the next time, and what is not in its order then goes, with its data.
+	if !slices.Contains(r.before, r.app.Package) {
+		r.before = append(r.before, r.app.Package)
+	}
+	r.phone.Listed = r.before
 	r.say(launching)
 	from := time.Now()
 	if err := r.phone.Open(ctx, r.app, true); err != nil {
@@ -203,13 +229,11 @@ func (r *robot) brings(ctx context.Context) error {
 			}
 		}
 	}
-	// An app that is in this phone and has got its icon gets no second one: where it is, or that he has taken it away, he has decided himself.
+	// An app that has gone since then gets a new icon when it comes back.
 	r.phone.Placed = slices.DeleteFunc(r.phone.Placed, func(app string) bool { return !r.whole.has(app) || !slices.Contains(is, app) })
 	var icons []string
 	for _, one := range r.whole.apps {
-		if !slices.Contains(r.phone.Placed, one.ID) {
-			icons = append(icons, one.ID)
-		}
+		icons = append(icons, one.ID)
 		if err := r.phone.Bring(ctx, one.ID, one.File, r.work); err != nil {
 			if ctx.Err() != nil {
 				return ctx.Err()
@@ -218,6 +242,7 @@ func (r *robot) brings(ctx context.Context) error {
 		}
 	}
 	r.all = true
+	r.kept.came(ctx)
 	if err := r.phone.Icons(ctx, icons); ctx.Err() != nil {
 		return ctx.Err()
 	} else if err != nil { // they are in the list of all apps
@@ -229,9 +254,36 @@ func (r *robot) brings(ctx context.Context) error {
 		return err
 	} else if shut {
 		r.log("its owner has set a screen lock, and opens it himself")
+		r.shut = true
 		return nil
 	}
-	return r.phone.Home(ctx)
+	if err := r.phone.Home(ctx); err != nil {
+		return err
+	}
+	r.isDrawn(ctx)
+	return nil
+}
+
+// isDrawn sees to it that the home screen is not black. One that stays so ends nothing: its owner has the rest of the phone.
+func (r *robot) isDrawn(ctx context.Context) {
+	if err := r.phone.Drawn(ctx); err != nil && ctx.Err() == nil {
+		r.log("the home screen may be black: %v", err)
+	}
+}
+
+// isUnlocked is for a phone that has opened at the lock of its owner: its home screen begins when they have opened that.
+func (r *robot) isUnlocked(ctx context.Context) {
+	for each := time.NewTicker(time.Second); ; {
+		select {
+		case <-ctx.Done():
+			return
+		case <-each.C:
+		}
+		if shut, err := r.phone.Shut(ctx); err == nil && !shut {
+			r.isDrawn(ctx)
+			return
+		}
+	}
 }
 
 // comesBack gives the phone the data that it had the last time. fetched: there was some.
@@ -250,7 +302,7 @@ func (r *robot) comesBack(ctx context.Context) (fetched bool, err error) {
 		return false, err
 	}
 	from := time.Now()
-	r.phone.Signer, r.phone.Placed, r.before = head.Signer, head.Placed, head.Apps
+	r.phone.Signer, r.phone.Placed, r.phone.Grid, r.before = head.Signer, head.Placed, android.Grid(head.Grid), head.Apps
 	if err := r.phone.Put(ctx, r.kept.file); err != nil {
 		return false, r.kept.because(err)
 	}
@@ -396,10 +448,17 @@ func (r *robot) his() bool {
 // act does what the visitor wants, one thing after the other.
 func (r *robot) act(ctx context.Context) {
 	var down [2]bool // fingers
+	var hand time.Time
 	for {
 		m, err := r.hands.take(ctx)
 		if err != nil {
 			return
+		}
+		if m.T == "still" {
+			if r.whole != nil {
+				r.ask(m, hand)
+			}
+			continue
 		}
 		if m.T == "touch" && (m.ID < 0 || m.ID >= len(down)) {
 			continue
@@ -420,6 +479,8 @@ func (r *robot) act(ctx context.Context) {
 		case "key":
 			if code, ok := androidKeys[m.Key]; ok {
 				r.hand.Key(code)
+			} else if m.Key == "clear" {
+				r.hand.Clear()
 			}
 		case "button":
 			switch {
@@ -446,8 +507,36 @@ func (r *robot) act(ctx context.Context) {
 			r.restart(ctx)
 		case "link":
 			r.openLink(ctx, m)
+		case "start":
+			r.startsApp(ctx, m, r.openApp)
 		}
+		hand = time.Now()
 	}
+}
+
+// now is what is on the glass: the eye brings each change, so it is here already.
+func (r *robot) now(context.Context) (*image.RGBA, error) {
+	if is := r.paint.Now(); is != nil {
+		return is, nil
+	}
+	return nil, errors.New("nothing has come from the phone yet")
+}
+
+// openApp opens an app of the phone, also one that came with Android or that its owner has installed himself.
+func (r *robot) openApp(ctx context.Context, name string) error {
+	if shut, err := r.phone.Shut(ctx); err != nil {
+		return err
+	} else if shut {
+		return errors.New("its owner has set a screen lock, and has not opened it")
+	}
+	app, err := r.phone.Named(ctx, name)
+	if errors.Is(err, android.ErrNoActivity) {
+		return errNotThere
+	}
+	if err != nil {
+		return err
+	}
+	return r.phone.Open(ctx, app, false)
 }
 
 // write types a text. The ends of its lines and fields are keys for an app, never letters.

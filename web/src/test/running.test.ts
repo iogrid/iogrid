@@ -20,8 +20,8 @@ describe("what runs now", () => {
       "Running now: 2 orders, 5 minutes together, 2.125 GRID so far. They are booked every few minutes.",
     );
     expect(runningNow([run("a", 3), run("b", 2, { phone: false }), own("c", 9)], 85)).toBe(
-      "Running now: 2 orders, 5 minutes together, 2.125 GRID so far. A phone is booked every few minutes, a build when it ends. What you order yourself is not counted.",
+      "Running now: 2 orders, 5 minutes together, 2.125 GRID so far. A build is booked when it ends, everything else every few minutes. What you order yourself is not counted.",
     );
-    expect(runningNow([own("a", 9)], 85)).toBe("Running now: 9 minutes. What you order yourself earns nothing on your own Mac.");
+    expect(runningNow([own("a", 9)], 85)).toBe("Running now: 9 minutes. What you order yourself earns nothing on your own computer.");
   });
 });

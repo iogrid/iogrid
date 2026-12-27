@@ -10,6 +10,7 @@ import { ApiError, browserApi } from "@/lib/api";
 import { formatPrice } from "@/lib/grid";
 import { useCameBack } from "@/lib/pay-and-open";
 import { howLong } from "@/lib/phones";
+import { usePurchase } from "@/lib/purchase";
 import { useLate } from "@/lib/use-late";
 import { useWorkspace, useWorkspaceLink } from "@/lib/use-workspace";
 import { isStopped, sumOf, useWallet } from "@/lib/wallet";
@@ -103,9 +104,7 @@ function Shelf({ workspace, units }: { workspace: string; units?: number }) {
 }
 
 function Order({ workspace, shop, first, ordered }: { workspace: string; shop: Shop; first?: number; ordered: () => void }) {
-  // Kept until there is an answer: a second press, or one more try after a lost
-  // connection, is the same purchase.
-  const [id, setId] = React.useState(() => crypto.randomUUID());
+  const purchase = usePurchase(workspace, "balance");
   const [text, setText] = React.useState(() => String(Math.min(Math.max(first ?? FIRST, shop.min_units), shop.max_units)));
   const [busy, setBusy] = React.useState(false);
   useCameBack(() => setBusy(false));
@@ -148,8 +147,8 @@ function Order({ workspace, shop, first, ordered }: { workspace: string; shop: S
     setBusy(true);
     setError("");
     try {
-      const top = await browserApi().post<TopUp>(PATH, { id, workspace_id: workspace, units });
-      setId(crypto.randomUUID());
+      const top = await browserApi().post<TopUp>(PATH, { id: purchase.id(units, shop), workspace_id: workspace, units });
+      purchase.answered(top);
       ordered();
       if (!top.pay_at) return setBusy(false);
       // Busy until he has left: while the page of Ping loads, one more press would be a second order.
@@ -160,7 +159,7 @@ function Order({ workspace, shop, first, ordered }: { workspace: string; shop: S
         setError("There is no answer right now. Nothing was charged. Try again in a moment: it stays one purchase.");
         return;
       }
-      setId(crypto.randomUUID()); // that one is over: the next press is a new one
+      purchase.over(); // the next press is a new one
       ordered();
       setError(
         e.code === "other_content"

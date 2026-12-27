@@ -18,9 +18,9 @@ How requests get there: [the line](./line-v1.md). Tests on all sides read [`prog
 | `starting` | both | it runs and is not ready yet | no |
 | `ready` | both | it is ready | yes |
 | `stopping` | both | it has 10 s to end by itself | yes |
-| `ended` | both | by itself, with an exit code | |
+| `ended` | both | by itself, with an exit code: one that ends, or one that stays and was never ready | |
 | `stopped` | both | by its customer, because its time was up, or for want of credit | |
-| `gone` | run | its computer went away, or the owner took it back | |
+| `gone` | run | its computer did not go on with it; the copy looks for another one | |
 | `failed` | both | `reason` says why | |
 
 A program has the state of its best copy. A copy whose run is `gone` is `waiting` again.
@@ -56,7 +56,7 @@ At the host for builds, with the same API key, in `Authorization: Bearer` or `X-
 
 **The values of `settings` and the `arguments`** are encrypted in the tables of build-gateway and go only to the computer that runs the program. The queue, the answers and the logs have the names of the settings and nothing else.
 
-**A refusal** is `{"error": code, "message": one sentence, "field": …}`: `400 bad_order` with its field, `401 invalid_api_key`, `402 insufficient_credit`, `404 not_found`, `409 idempotency_conflict`, `429 too_many`, `503 programs_off`.
+**A refusal** is `{"error": code, "message": one sentence, "field": …}`: `400 bad_order` with its field, `401 invalid_api_key`, `402 insufficient_credit`, `404 not_found`, `409 idempotency_conflict`, `429 too_many`, `503 programs_off`; and `503 registry_unavailable` or `billing_unavailable`: the image could not be looked up, or the credit not be held, so try again. An `Idempotency-Key` makes that safe.
 
 **For our pages** gateway-bff has checked who asks, and then uses the same routes at `/internal/v1/workspaces/{workspace}/programs…` with the service token. Bodies and answers are the same.
 
@@ -69,14 +69,15 @@ A computer gets a run only if all of this is so:
 1. It has named `program` in this poll, with protocol 2. **An old program of an owner never does, and never gets one.**
 2. It can give the processor, processors, memory, memory of the card and disk (image times 3, plus 2 GB).
 3. `internet`: its owner has said yes. `checked`: ioGrid has marked it. `country`: providers-svc says so, by its address, not the computer itself.
-4. No other copy of the program is at the same owner or behind the same address.
+4. No other copy of the program is at the same owner or behind the same address. An owner or an address that is not known counts as the same. When providers-svc does not answer, the last known owner, country and mark stay for this comparison; nobody counts as checked by them.
 5. For a program that stays: it was there in most hours of the last 14 days. Is there none, the best one gets it.
+6. It has not handed back this program in the last 30 minutes: ended it before it was ready, or less than 10 minutes after that (but not with `owner`, which is no reason once it was ready). One that could not run the programs of three customers in 30 minutes, which others could, gets nothing for so long. An order that no computer can take says nothing about a computer. For ioGrid's own models on a Mac (`iogrid.org/ai/…`, ADR 0019) the 30 minutes are one: a Mac hands them back for each build and phone.
 
 At most one program for each answer. Our own programs and those of the owner himself come first.
 
 ## 4. The computer
 
-**The poll** is the present one, `GET /v1/providers/{id}/assigned-workloads`. **One computer has one poller.** What it can give to *one more* program now, with what it needs itself and what runs already taken off:
+**The poll** is the present one, `GET /v1/providers/{id}/assigned-workloads`. A computer may have two that ask: one for builds and phones, and one with `platforms=program` alone. **Each answer is only about what its question names:** `active` and the assignments of one say nothing about what the other one has. What a computer can give to *one more* program now, with what it needs itself and what runs already taken off:
 
 ```
 protocol=2&platforms=program&processor=amd64&program_cpus=6&program_memory_mib=12288
@@ -84,6 +85,8 @@ protocol=2&platforms=program&processor=amd64&program_cpus=6&program_memory_mib=1
 ```
 
 A card is given to one run at a time: while one has it, `program_card_memory_mib=0`.
+
+**Our own models without an image** ([ADR 0019](../adr/0019-ai-on-a-macs-own-chip.md)): a Mac names those that it could begin with now, `&ai=whisper-small.en,zonos3-mini`. Then `image` is `iogrid.org/ai/<model>`, which is in no registry and has no digest, and only ioGrid's own workspaces may order it. Such an order is for `arm64` with port 8080 and ready path `/health`, without arguments, settings and internet; its processors, memory and disk say nothing. A computer that names models and gives 0 of everything else gets nothing but those.
 
 **The assignment** has `platform`, `attempt_id`, `run_id`, `program_id`, `copy`, `image` (with a digest), `image_mib`, `processor`, `cpus`, `memory_mib`, `card_memory_mib`, `ends_after_secs` (0: it stays), `port`, `ready`, `internet`, and from build-gateway `arguments` and `settings`. **Nothing of `arguments` and `settings` is ever written to a log or a disk outside the place** (in Rust: `Hidden`).
 
@@ -97,11 +100,17 @@ A card is given to one run at a time: while one has it, `program_card_memory_mib
 | the time was up | `{"status":"timed_out","exit_code":-1,"failure":"time"}` |
 | its customer stopped it | `{"status":"cancelled","exit_code":-1}` |
 
-`"retry": true` beside a `failed` before `ready` means: the fault is here, give it to another computer. After three computers it is `failed`.
+`"retry": true` beside a `failed` before `ready` means: the fault is here, give it to another computer. The ioGrid program sends it with `owner`.
+
+**What an end makes of the copy** stands word for word in `ends` of the vectors, for all sides: `ready` = it was ready on this computer, `before` = on another one before that, `counts` = this computer is one of the three, `again` = it may have the program again at once.
+
+- **Only its customer, the want of credit and, for a program that ends, its own end or its time end a copy.** `cancelled` that nobody asked for, `timed_out` of one that stays, and every other end of one that stays and was ready on some computer send it to another one.
+- A program that was never ready is over with `image`, `start`, `ready`, `memory` or an exit code: that is most likely its own fault. With `owner` it goes to another computer.
+- **After three different computers it is `failed`**, also when they say `owner`. A run that was ready for 10 minutes begins the count anew. Computers that go silent, or are taken back after `ready`, do not count as one of the three, but after 10 runs in a row without those 10 minutes it is `failed` as well. One that ends is also `failed` when it was `ready` three times and did not get to its end. None of these counts holds for ioGrid's own models on a Mac: their program waits until a Mac is free.
 
 - **Stop:** an attempt that is missing in `active` of an answer to the poll is stopped, with 10 s to end. A poll that fails means nothing.
 - **The owner takes his computer back:** the program gets 30 s, then `failure: owner`; the copy goes on elsewhere.
-- **The log** goes to the present address for logs, in parts, at the latest every 2 s when there is something new.
+- **The log** goes to the present address for logs, in parts, at the latest every 2 s when there is something new: `{"stream":"stdout","from":1234,"text":…}`. `from` is how many bytes of text of this run went before, so a part that comes twice is kept once.
 - **When a computer is silent** for 2 minutes in its poll the queue takes the run away: `gone`. Requests get their `503` after 6 s already, because the line is gone.
 - After a start of the ioGrid program everything that is left of old runs is cleaned away before the first poll.
 
@@ -114,7 +123,7 @@ A card is given to one run at a time: while one has it, `program_card_memory_mib
 - **The ioGrid key never reaches the program.** Whose program wants an `Authorization` of its own puts our key into `X-Iogrid-Api-Key`; then `Authorization` goes through.
 - Limits: 8 MB each way, 60 s until the answer has ended, 16 at a time for each program (`429`).
 - With several copies each request goes to the one with the fewest open requests. A copy whose computer is gone gets none.
-- `503 computer_gone` or `503 not_ready` (nothing is ready now, with `Retry-After`), `502 program_failed`, `504 too_slow`, `413 too_large`, `409 no_port`. **None of them is repeated by us.** All have the header `Iogrid-Error`, so that nobody takes them for an answer of the program.
+- `503 computer_gone` or `503 not_ready` (nothing is ready now, with `Retry-After`), `502 program_failed`, `504 too_slow`, `413 too_large`, `409 no_port`, `405 bad_method` (`CONNECT`), `503 unavailable` (it is our own fault). **None of them is repeated by us.** All have the header `Iogrid-Error`, so that nobody takes them for an answer of the program.
 - The path, the query, headers and bodies are in no log of ours.
 
 ## 6. The door for AI
@@ -124,12 +133,15 @@ The form of OpenAI's API, so that their libraries work with another address and 
 | Route | Answers |
 |---|---|
 | `POST /v1/ai/chat/completions` | as there, also with `"stream": true` |
-| `POST /v1/ai/audio/transcriptions` | multipart, `file` up to 25 MB; `json`, `text`, `verbose_json` |
+| `POST /v1/ai/audio/transcriptions` | multipart, `file` up to 25 MB (15 minutes as WAV with 16 kHz have 28.8 MB: send mp3 or opus); `json`, `text`, `verbose_json` |
 | `POST /v1/ai/audio/speech` | sound: `mp3`, `wav`, `opus` |
 
 - Behind each model stands one of **our own** programs, which stays, on checked computers only. Which model is which program is a list in the settings of program-gateway: name, kind, id of the program.
-- Refusals here have OpenAI's form: `{"error": {"message", "type", "code"}}`. An unknown model is `404 model_not_found`.
+- Refusals here have OpenAI's form: `{"error": {"message", "type", "code"}}`, and the code again in the header `Iogrid-Error`. An unknown model is `404 model_not_found`.
+- **When a computer goes away or is full before it has answered, the door asks one other copy**, once: a question changes nothing anywhere. It is one call and one price. After the first byte of an answer nothing is asked again.
+- Fields that a model does not know, `prompt` and `temperature` with a model that takes no hint, are left out ([which model takes what](../operator/ai-models.md#on-a-mac)). A `language` that it does not know is `400`.
 - Texts and sounds are in no log and in no table.
+- **How long the computer itself took** says a Mac in the headers of an answer, without the way and without the calls before it: `Iogrid-Compute-Ms` for a transcription, `Iogrid-First-Sound-Ms` for speech (the headers leave with the first sound). `Iogrid-Computed-On` is `graphics` or `neural-engine` (its first half there, the rest on the graphics chip): how the program was started. An answer without them comes from a computer that does not say it.
 
 ## 7. What it costs
 
@@ -144,11 +156,11 @@ Rows of the table `price`, so another price is no new version. In nanoGRID:
 
 - **A size** is one processor or 2 GB of memory, whichever gives more (`Order.Size`). What a program with a card wants beyond 4 processors and 8 GB is counted in sizes at `program_minute`.
 - **Units:** a chat 1 for each 1,000 tokens in and 2 for each 1,000 out; a transcription 5 for each minute of sound; speech 10 for each 1,000 characters. What is begun counts in full, and a call is at least 1.
-- **From `ready` until the end**, or until the last sign of life if the computer went away. Each minute that is begun counts. Each copy is charged by itself.
+- **From `ready` until the end**, or until the last sign of life if the computer went away: its last poll or report that the queue has had, not that of its line. Each minute that is begun counts. Each copy is charged by itself. A slice, too, charges only until that sign of life.
 - **In slices, as phones are:** when a run is ready, 10 minutes are held; 5 minutes before they are used up, the next 10. Is there no credit for a slice, the run ends with it: `stopped`, "Your GRID are used up." One day before that the customer hears of it.
 - A program that ends holds the whole of its time at the order, as a build does, and gets back what it did not use.
 - **85 % go to the owner** of the computer, for each slice that is closed. **On your own computer it is free.**
-- **AI:** a key and a run have one open hold while there are calls; each slice of it is charged by its units. It closes after 10 minutes without a call, and after 24 hours. Our own programs behind the door cost us nothing by the minute; their owners earn from the units.
+- **AI:** a key and a run have one open hold while there are calls; each slice of it is charged by its units. It closes after 10 minutes without a call, and after 24 hours. What the ended calls cost is off the customer's balance at once. Our own programs behind the door cost us nothing by the minute; their owners earn from the units.
 - A hold says what it is for (`kind`). Open programs and AI do not count as open builds, and builds do not count as open programs.
 
 ## 8. The place, on the computer
@@ -192,7 +204,7 @@ Five people at once. **Each file has one owner; nobody edits another's.** Frozen
 |---|---|
 | His files | in build-gateway `internal/programs/` (new files), `cmd/build-gateway/programs.go`, `internal/credit/`, `internal/workloadclient/`; all of workloads-svc with migration 00008; billing-svc with migration 0024, but `0025` and what belongs to it |
 | Gives | the routes of section 2 but `http`, and `/internal/v1/programs/runs/{run}/{job,status,logs}` for the queue, which picks the address by the type of the work; the same routes at `/internal/v1/workspaces/{workspace}/programs…` for D; the ledger's `kind` for a hold and the three rows for programs |
-| Takes | `programs.Order`, `Tables` (there), `line.Store.Seen` for the last sign of life |
+| Takes | `programs.Order`, `Tables` (there), the queue for the last sign of life |
 | Is ready when | with a real PostgreSQL: a program of two copies goes to two homes of different owners and addresses, one goes away and comes again elsewhere, the charge ends with the last sign of life, a slice without credit stops it. **A test shows that a poll of today's programs of owners never gets one**; it is there and stays |
 | First | the reports: workloads-svc has to pass on `stage`, which it leaves out today |
 | Mind | asking a registry for the digest is a call from our network to an address that a customer has written: only to public addresses, checked after the name is resolved, and again at each redirect |

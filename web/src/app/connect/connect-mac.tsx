@@ -6,7 +6,6 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { signOut } from "next-auth/react";
 
-import { lookOf } from "@/components/macs/parts";
 import { ANDROID_TAKES, iphoneTakes, NO_VALUE_TODAY, OWNER_YES, OWNER_YES_PHONES } from "@/content/owner-yes";
 import {
   CONNECTION_OF_A_MAC,
@@ -17,7 +16,7 @@ import {
   OWNER_SHARE,
   tooSmall,
 } from "@/content/products";
-import { Button, ButtonLink, Details, Head, MacDrawing, PLACES, Row, Rows, Steps, Switch, Tag } from "@/design";
+import { Button, ButtonLink, Details, Head, OsSign, PLACES, Row, Rows, Steps, Switch, Tag } from "@/design";
 import { ApiError, browserApi } from "@/lib/api";
 import { door, MY } from "@/lib/door";
 import { stillOn } from "@/lib/running";
@@ -138,7 +137,7 @@ function NoMac() {
       }
     >
       <p className="mt-6">
-        Is ioGrid not on it yet? <Link href="/macs/new">Connect a Mac</Link>
+        Is ioGrid not on it yet? <Link href="/macs/new/mac">Connect a Mac</Link>
       </p>
     </Head>
   );
@@ -168,13 +167,11 @@ function Elsewhere() {
   );
 }
 
-const Drawing = ({ mac, lit }: { mac: ThisMac; lit?: boolean }) => <MacDrawing look={lookOf(mac.name)} width={300} lit={lit} />;
-
 function SignInFirst({ mac }: { mac: ThisMac }) {
   return (
     <Head
       tone="sun"
-      picture={<Drawing mac={mac} />}
+      picture={<OsSign os="mac" />}
       title={mac.machine ? `Sign in to change ${mac.name}` : `Sign in to connect ${mac.name}`}
       lead="Then you come back to this page."
     >
@@ -306,7 +303,7 @@ function Choose({
               <p className="lead break-words">
                 “{mac.name}”, at which you sit now, to {account.email ? `the account ${account.email}` : "your account"}.
               </p>
-              {before ? <p className="mt-2">It was connected before, but it is not among your Macs now.</p> : null}
+              {before ? <p className="mt-2">It was connected before, but it is not among your computers now.</p> : null}
               <p className="mt-1">
                 <Button look="word" onClick={() => signOut({ callbackUrl: SIGN_IN })}>
                   Use another account
@@ -314,8 +311,8 @@ function Choose({
               </p>
             </>
           )}
-          <div className="hide-m mt-8">
-            <Drawing mac={mac} lit={some} />
+          <div className="hide-m mt-8 text-[9rem] leading-none">
+            <OsSign os="mac" />
           </div>
         </div>
 
@@ -518,7 +515,7 @@ function Done({ visit: { mac, sent } }: { visit: Visit }) {
     <div ref={top}>
       <Head
         tone="sun"
-        picture={<Drawing mac={mac} lit={!!some} />}
+        picture={<OsSign os="mac" />}
         title={mac.machine ? "Saved" : `${watch.machine?.name ?? mac.name} is connected`}
         lead={sent?.account !== undefined ? <span className="break-words">{isIn(sent.account)}</span> : undefined}
       >

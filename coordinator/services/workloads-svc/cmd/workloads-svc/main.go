@@ -156,9 +156,11 @@ func main() {
 		logger.Warn("BUILD_GATEWAY_DISPATCH_TOKEN is not set, every iOS build is refused")
 	}
 	var buildGatewayFwd handlers.BuildGatewayForwarder
+	var programLogs handlers.ProgramLogs
 	if u := os.Getenv("BUILD_GATEWAY_INTERNAL_URL"); u != "" {
 		fwd := handlers.NewHTTPBuildGatewayForwarder(u, dispatchToken)
 		buildGatewayFwd, disp.Job, disp.Tell = fwd, fwd.Job, fwd.ForwardStatus
+		programLogs, disp.ProgramJob, disp.TellProgram = fwd, fwd.ProgramJob, fwd.TellProgram
 		logger.Info("build-gateway status forwarding enabled",
 			slog.String("build_gateway_url", u))
 	}
@@ -214,6 +216,7 @@ func main() {
 			Log:                      logger,
 			ProviderEndpointTemplate: providerEndpoint,
 			BuildGateway:             buildGatewayFwd,
+			ProgramLogs:              programLogs,
 			PollWait:                 pollWait,
 			Callers:                  workload.NewReceiver(workload.WorkloadsSvc, logger),
 		}, serviceToken, dispatchToken, providerKeys),

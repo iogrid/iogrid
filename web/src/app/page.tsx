@@ -3,38 +3,47 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 
 import { OWNER_PERCENT, TEST_MONEY } from "@/content/products";
-import { ButtonLink, Details, Field, Flow, MacDrawing, Row, Rows, Section } from "@/design";
-import { auth } from "@/lib/auth";
+import { ButtonLink, Details, Field, Flow, OsSign, Row, Rows, Section } from "@/design";
 import { isClosed } from "@/lib/closed";
 import { ask, door, MY } from "@/lib/door";
-import { hasSession } from "@/lib/has-session";
+import { whoIsHere } from "@/lib/has-session";
 import { START } from "@/lib/landing";
+import { FirstLook } from "@/outside/first-look";
 import { Outside } from "@/outside/frame";
 import { WhatAPhoneCosts, WhatWorksToday } from "@/outside/sections";
+import { SHOWN } from "@/outside/shown";
 import { Uses } from "@/outside/uses";
-import { SmallPhone, Watch } from "@/outside/watch";
+import { Watch } from "@/outside/watch";
 
 export const metadata: Metadata = {
-  title: { absolute: "ioGrid: a phone in your browser, and a Mac that earns" },
+  title: { absolute: "ioGrid: share your computer, use what others share" },
   description:
-    "By invitation: an iPhone or Android in your browser, with your own app on it if you like. It runs on the Mac of somebody who earns with it. Test money today.",
+    "One network of people’s own computers. By invitation: an iPhone or Android in your browser, and app builds. They run on the Macs of people who earn with them. Test money today.",
 };
 
 /** What somebody wants a second phone for. */
 const USES = ["Try your app on an iPhone you do not own.", "Show it to a friend with a link.", "Keep a second phone."];
 
 /**
- * The public page: a Mac that earns, a phone in the browser, the price between them. While ioGrid
- * is closed its button asks for an invitation, for every other one would end at a shut door.
+ * The public page: what somebody can share and what he can use, as Home shows it, then what runs today. While
+ * ioGrid is closed its button asks for an invitation, for every other one would end at a shut door.
  */
 export default async function PublicPage() {
-  if ((await hasSession()) && (await auth())?.user) redirect(START as Route);
+  if (await whoIsHere()) redirect(START as Route);
   const closed = isClosed();
   return (
     <Outside left="var(--public-left)" right="#fff">
-      <div className="stage pub">
+      <FirstLook closed={closed} />
+
+      <section className="sec">
+        <h2 className="h1">Two of the five run today.</h2>
+        <p className="lead" style={{ margin: "14px 0 40px" }}>
+          Phones and app builds, by invitation. Both run on Macs. Here is a phone.
+        </p>
+      </section>
+      <div className="stage pub" id={SHOWN}>
         <Field tone="night" on aria-label="A phone in your browser">
-          <h1>A phone in your browser.</h1>
+          <h2>A phone in your browser.</h2>
           <ul className="say">
             {USES.map((use) => (
               <li key={use}>{use}</li>
@@ -56,15 +65,6 @@ export default async function PublicPage() {
             <b className="num">0.5</b>
             <span>GRID, 4 cents, for each of the first 20 minutes of a day. Then nearly nothing.</span>
           </p>
-          <p className="inv">
-            {closed ? (
-              <>
-                For invited people today, with test money. <Link href={door() as Route}>Invited? Sign in</Link>
-              </>
-            ) : (
-              "With test money today."
-            )}
-          </p>
         </div>
         <Field tone="sun" on aria-label="Your Mac earns">
           <h2>Your Mac earns while it rests.</h2>
@@ -75,7 +75,7 @@ export default async function PublicPage() {
             </ButtonLink>
           </div>
           <div className="macp">
-            <MacDrawing width={312} lit />
+            <OsSign os="mac" />
           </div>
         </Field>
         <div className="lk a field night on">
@@ -87,9 +87,6 @@ export default async function PublicPage() {
       </div>
 
       <section className="sec">
-        <p style={{ marginBottom: 40 }}>
-          Came for the VPN? <Link href="/soon/vpn">It is not open yet</Link>
-        </p>
         <Uses />
       </section>
 
@@ -107,7 +104,7 @@ export default async function PublicPage() {
             aria-label="What the Mac earns and what the phone costs meet in one balance"
           >
             <Field as="div" tone="sun" on>
-              <MacDrawing width={104} lit />
+              <OsSign os="mac" />
               <b>+0.43</b>
               <span>a minute</span>
             </Field>
@@ -116,7 +113,7 @@ export default async function PublicPage() {
               <span>GRID</span>
             </div>
             <Field as="div" tone="night" on>
-              <SmallPhone size={2.1} />
+              <OsSign os="android" />
               <b>−0.5</b>
               <span>a minute</span>
             </Field>
@@ -130,8 +127,8 @@ export default async function PublicPage() {
         <div className="two">
           <div>
             <h2 className="h1">Your Mac stays yours.</h2>
-            <div style={{ marginTop: 30, color: "var(--i)" }}>
-              <MacDrawing look="studio" width={210} lit />
+            <div className="yours">
+              <OsSign os="mac" />
             </div>
           </div>
           <Rows>
@@ -176,6 +173,7 @@ export default async function PublicPage() {
             Macs with an Apple chip and 16 GB of memory. One with 8 GB runs Android phones, one at a time, and neither iPhones nor app
             builds. Free on the disk: 48 GB for Android, 90 to 125 GB for the iPhone.
           </Details>
+          <Details title="I have Windows or Linux">They connect today, and earn nothing yet: their work is coming.</Details>
         </div>
       </Section>
 

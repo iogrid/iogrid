@@ -10,7 +10,7 @@ import (
 	"github.com/iogrid/iogrid/demo-device/internal/command"
 )
 
-var ErrNoActivity = errors.New("the app has no activity for this link")
+var ErrNoActivity = errors.New("no app has an activity for this")
 
 // View opens a link in the app with this package, or, with "", in the one that has declared it. The link can hold a secret, and what
 // Android says repeats it, so nothing of that goes into the error.

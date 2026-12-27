@@ -77,8 +77,8 @@ func opensAt(t *testing.T, service *depot.Service, address, phoneKey string, app
 		}
 	})
 	s := settings{url: "ws" + strings.TrimPrefix(o.relay.URL, "http"), key: key, app: phone.File(app), sources: phone.Programs(),
-		work: t.TempDir(), reports: t.TempDir(), first: 2 * time.Second, whole: ofOwner}
-	ofOwner = nil
+		work: t.TempDir(), reports: t.TempDir(), first: 2 * time.Second, whole: ofOwner, size: ofSize}
+	ofOwner, ofSize = nil, ""
 	stopped, stop := context.WithCancel(context.Background())
 	var err error
 	s.kept, err = newStay(address, phoneKey, s.work, stopped.Done())
@@ -685,6 +685,7 @@ func TestStayTrial(t *testing.T) {
 	t.Run("zone", func(t *testing.T) { stayTrial(t, "the first Mac", "", "SHORT=zone") })
 	t.Run("bare", func(t *testing.T) { stayTrial(t, "the first Mac", "", "WHOLE=1", "SHORT=bare") })
 	t.Run("early", func(t *testing.T) { stayTrial(t, "the first Mac", "", "WHOLE=1", "SHORT=early") })
+	t.Run("agent", func(t *testing.T) { stayTrial(t, "the first Mac", "", "WHOLE=1", "SHORT=agent") })
 	t.Run("short", func(t *testing.T) { stayTrial(t, "the first Mac", "another one", "WHOLE=1", "SHORT=1") })
 	t.Run("pauses", func(t *testing.T) { stayTrial(t, "the first Mac", "another one", "WHOLE=1", "SHORT=pauses") })
 	t.Run("rights", func(t *testing.T) { stayTrial(t, "the first Mac", "another one", "WHOLE=1", "SHORT=rights") })
@@ -701,6 +702,7 @@ func stayTrial(t *testing.T, first, another string, more ...string) {
 	if said, err := exec.Command("go", "build", "-race", "-o", try, "./try/stay").CombinedOutput(); err != nil {
 		t.Fatalf("%v: %s", err, said)
 	}
+	ourTool(t, folder)
 	app := madeup.APK{Package: "org.iogrid.keeper", Start: ".Main", Signed: true}
 	next, unsigned := app, app
 	next.Version, unsigned.Signed = 2, false
@@ -724,6 +726,16 @@ func stayTrial(t *testing.T, first, another string, more ...string) {
 			return
 		}
 		must(t, os.Rename(filepath.Join(out, "phone.data"), filepath.Join(folder, "phone.data")))
+	}
+}
+
+// ourTool puts "iogrid" beside the trial, as the kit does.
+func ourTool(t *testing.T, folder string) {
+	t.Helper()
+	cmd := exec.Command("go", "build", "-o", filepath.Join(folder, "iogrid"), ".")
+	cmd.Dir, cmd.Env = "../cmd/iogrid", append(os.Environ(), "GOWORK=off")
+	if said, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, said)
 	}
 }
 

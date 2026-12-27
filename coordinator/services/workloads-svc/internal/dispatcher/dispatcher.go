@@ -121,6 +121,10 @@ type D struct {
 	Job func(ctx context.Context, buildID string) (map[string]json.RawMessage, error)
 	// Tell passes the end of a phone on to the build-gateway, see Release. nil: it asks itself.
 	Tell func(ctx context.Context, buildID, providerID, status, note string, exitCode int32) error
+	// ProgramJob is Job for a run of a customer's program, by its id: its arguments and settings. nil: no
+	// computer gets a program. TellProgram says that something has changed about a run.
+	ProgramJob  func(ctx context.Context, run string) (map[string]json.RawMessage, error)
+	TellProgram func(ctx context.Context, run string) error
 
 	mu          sync.RWMutex
 	connections map[string]*Connection

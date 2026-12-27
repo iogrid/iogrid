@@ -11,7 +11,7 @@ export const metadata: Metadata = {
 // /privacy (Closes #462). Plain-language privacy notice describing
 // each data flow + the GDPR / CCPA / Turkish KVKK obligations attached.
 
-const LAST_UPDATED = "2026-12-27";
+const LAST_UPDATED = "2026-12-28";
 
 const SECTIONS = [
   {
@@ -40,7 +40,7 @@ const SECTIONS = [
   },
   {
     h: "7. Retention",
-    body: "Your account: until you ask us to delete it. The address with which you asked for an invitation, or to hear when something opens: until you ask us to delete it. That somebody asked for a sign-in code for an address: one day. The files of a build: 3 days after its end, and an app to which you have made a link as long as the link is good. The app of a phone, and what is saved of what you do in it: as long as the phone, and 7 days after you delete it. Records of checked and refused connections: 90 days. Backups of the database: 30 days. Records of payments stay as long as the law asks for.",
+    body: "Your account: until you ask us to delete it. The address with which you asked for an invitation, or to hear when something opens: until you ask us to delete it. That somebody asked for a sign-in code for an address: one day. The files of a build: 3 days after its end, and an app to which you have made a link as long as the link is good. The app of a phone, and what is saved of what you do in it: as long as the phone, and 7 days after you delete it. A sound or a text for one of our AI models, which are not open to everybody yet, and the answer: only while it takes, on a computer that ioGrid has checked. What stays is when it was and for whom, which model and which computer answered, how much it was and what it cost. Records of checked and refused connections: 90 days. Backups of the database: 30 days. Records of payments stay as long as the law asks for.",
   },
   {
     h: "8. Your rights (GDPR / CCPA / KVKK)",

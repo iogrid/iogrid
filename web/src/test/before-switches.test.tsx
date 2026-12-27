@@ -13,7 +13,7 @@ import TermsPage from "@/app/terms/page";
 type Shell = { children: ReactNode };
 vi.mock("@/components/layout/frame", () => ({ Page: ({ children }: Shell) => <>{children}</> }));
 vi.mock("@/lib/signed-in", () => ({ signedIn: async () => ({ email: "person@example.com" }) }));
-vi.mock("@/components/macs/macs", () => ({ Macs: ({ switches }: { switches: boolean }) => <p>my Macs: {String(switches)}</p> }));
+vi.mock("@/components/macs/macs", () => ({ Macs: ({ switches }: { switches: boolean }) => <p>my computers: {String(switches)}</p> }));
 vi.mock("@/lib/auth", () => ({ auth: async () => null }));
 
 const SETTING = "IOGRID_PROGRAM_HAS_SWITCHES";
@@ -35,10 +35,10 @@ it("takes nothing but true for a yes", () => {
 });
 
 // An owner accepts the text that he reads, and its date is stored.
-it.each([["", "2026-12-26"], ["true", "2026-12-27"]])("the terms have one date with the setting %j", (value, date) => {
+it.each([["", "2026-12-26"], ["true", "2026-12-28"]])("the terms name the version for owners with the setting %j", (value, date) => {
   vi.stubEnv(SETTING, value);
   const { container } = render(<TermsPage />);
-  expect(container).toHaveTextContent(`Last updated ${date}.`);
+  expect(container).toHaveTextContent("Last updated 2026-12-28.");
   expect(container).toHaveTextContent(`Version of ${date}`);
 });
 
@@ -47,7 +47,7 @@ it.each([["", "2026-12-26"], ["true", "2026-12-27"]])("the terms have one date w
 describe.each<[string, () => ReactNode | Promise<ReactNode>, string, string]>([
   ["/providers", ProvidersPage, "passes on customers' internet traffic as long as the program runs", "unless you switch that on"],
   ["/terms", TermsPage, "passes on customer traffic as long as the iogrid program on it runs", "Only what you have switched on yourself"],
-  ["/macs", MacsPage, "my Macs: false", "my Macs: true"],
+  ["/macs", MacsPage, "my computers: false", "my computers: true"],
   ["/macs/new/gets", GetsPage, "passes on customers' internet traffic as long as the program runs", "What you do not switch on never runs"],
   ["/macs/new/small", SmallPage, "passes on customers' internet traffic as long as the program runs", "it runs Android phones that others use in their browser"],
 ])("%s", (_, page, before, now) => {

@@ -4,7 +4,7 @@ import { headers } from "next/headers";
 import { HasSession } from "@/components/enter-button";
 import { SiteProviders } from "@/components/site-providers";
 import { ThemeProvider } from "@/components/theme-provider";
-import { hasSession } from "@/lib/has-session";
+import { whoIsHere } from "@/lib/has-session";
 import { siteUrl } from "@/lib/hosts";
 import { OWNERS_ARE_PAID, TEST_MONEY } from "@/content/products";
 import "./globals.css";
@@ -45,11 +45,11 @@ export const dynamic = "force-dynamic";
 export const generateMetadata = (): Metadata => ({
   metadataBase: new URL(siteUrl()),
   title: {
-    default: "ioGrid: a phone in your browser, and a Mac that earns",
+    default: "ioGrid: share your computer, use what others share",
     template: "%s — ioGrid",
   },
   description:
-    `By invitation: an iPhone or Android in your browser, with your own app on it if you like. It runs on the Mac of somebody who earns with it. ${TEST_MONEY} A product of Manassa.`,
+    `One network of people’s own computers. By invitation: an iPhone or Android in your browser, and app builds. They run on the Macs of people who earn with them. ${TEST_MONEY} A product of Manassa.`,
   applicationName: "ioGrid",
   publisher: "Manassa Technologies",
   icons: {
@@ -166,7 +166,7 @@ export default async function RootLayout({
           {nonce ? (
             children
           ) : (
-            <HasSession value={await hasSession()}>
+            <HasSession value={(await whoIsHere()) !== undefined}>
               <SiteProviders>{children}</SiteProviders>
             </HasSession>
           )}

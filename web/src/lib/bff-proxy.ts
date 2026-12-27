@@ -66,6 +66,9 @@ export interface ProxyToBffOptions {
    * Override the request method. Defaults to the incoming method.
    */
   method?: string;
+  /** Headers of the browser that go on, and headers of the answer that come back, beside those that always do. */
+  pass?: string[];
+  back?: string[];
 }
 
 /**
@@ -156,6 +159,11 @@ export async function proxyToBff(
   const accept = req.headers.get("accept");
   if (accept) outHeaders["accept"] = accept;
 
+  for (const name of opts.pass ?? []) {
+    const value = req.headers.get(name);
+    if (value) outHeaders[name] = value;
+  }
+
   const method = opts.method ?? req.method;
   let body: BodyInit | undefined;
   if (method !== "GET" && method !== "HEAD") {
@@ -216,6 +224,10 @@ export async function proxyToBff(
   // "no-store" on an answer that holds a secret has to reach the browser.
   const cc = upstream.headers.get("cache-control");
   if (cc) respHeaders.set("cache-control", cc);
+  for (const name of opts.back ?? []) {
+    const value = upstream.headers.get(name);
+    if (value) respHeaders.set(name, value);
+  }
   // Null-body statuses (204 No Content, 205, 304) MUST NOT carry a body —
   // the WHATWG `Response` constructor THROWS "Invalid response status code
   // 204" if given any body, even an empty string. gateway-bff returns 204 on

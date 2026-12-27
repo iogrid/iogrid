@@ -25,6 +25,8 @@
 - [0010 — While ioGrid is closed, identity-svc lets in the people on a list](./0010-invited-only.md)
 - [0011 — A Mac joins without the Terminal, over its owner's browser](./0011-a-mac-joins-without-the-terminal.md)
 - [0012 — A Mac gets new versions from us, and we choose how firmly](./0012-a-mac-gets-new-versions-from-us.md)
+- [0013 — A program uses a phone with the key of its workspace, one command at a time](./0013-an-agent-uses-a-phone.md)
 - [0014 — A customer's own program runs on somebody's computer](./0014-programs-on-somebodys-computer.md)
 - [0015 — The line: a computer connects outwards, and requests come back over it](./0015-the-line.md)
 - [0016 — The direct way: two ends talk to each other, and our server only introduces them](./0016-the-direct-way.md)
+- [0019 — AI on a Mac's own graphics chip](./0019-ai-on-a-macs-own-chip.md)

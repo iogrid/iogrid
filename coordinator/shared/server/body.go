@@ -44,6 +44,22 @@ func EndlessBody(next http.Handler, paths ...string) http.Handler {
 // and not 400: a caller of ours sends the same again after a 408.
 func Late(err error) bool { return errors.Is(err, os.ErrDeadlineExceeded) }
 
+// readOnWithin is how long ReadOn waits for the rest of a body.
+const readOnWithin = 5 * time.Second
+
+// ReadOn reads and forgets what still comes of a body that is refused, at most so many bytes and for 5 s. It
+// belongs before the answer. The server itself reads on for 256 KB only and then closes the connection: a caller
+// who sends his whole body before he looks for an answer, as most do, finds a broken connection in place of the
+// 413. Who asks first whether he may send (Expect: 100-continue) is not told to.
+func ReadOn(w http.ResponseWriter, r *http.Request, most int64) {
+	if r.Body == nil || r.Body == http.NoBody || r.Header.Get("Expect") != "" {
+		return
+	}
+	// The error is ignored: a test's recorder has no deadlines.
+	_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(readOnWithin))
+	_, _ = io.CopyN(io.Discard, r.Body, most)
+}
+
 // plainLate gives a handler plain words for a body that is late, because a handler answers
 // with the text of the error.
 func plainLate(next http.Handler) http.Handler {

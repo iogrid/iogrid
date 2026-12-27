@@ -103,6 +103,8 @@ type Lines interface {
 	Do(ctx context.Context, providerID, runID string, r *http.Request) (*http.Response, error)
 	// Alive says whether a computer has given a sign of life in the last GoneAfter.
 	Alive(providerID string) bool
+	// Await says whether one of these computers is there, and waits for them when this pod is new.
+	Await(ctx context.Context, providerIDs ...string) bool
 }
 
 // RunPath is the path on the line for a path of a run.

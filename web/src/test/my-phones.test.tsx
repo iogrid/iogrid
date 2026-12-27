@@ -97,7 +97,7 @@ const fetched = vi.fn(async (url: string, init: RequestInit = {}) => {
       return Response.json(made, { status: 201 });
     }
     case "PATCH /{id}":
-      about!.name = body!.name as string;
+      Object.assign(about!, body);
       return Response.json(about);
     case "POST /{id}/apps": {
       const app = { id: "f".repeat(32), app: "Cinema", build_id: body!.build_id as string, artifact: body!.artifact as string, waits: about!.state === "running" };
@@ -209,6 +209,77 @@ const [SHOP, NOTES] = [
   { id: "1".repeat(32), app: "Shop", build_id: "8".repeat(32), artifact: "Shop.apk" },
   { id: "2".repeat(32), app: "Notes", build_id: "9".repeat(32), artifact: "Notes.apk" },
 ] as const;
+
+/** What a service says that has a choice of sizes. */
+const SIZES = { android: ["small", "normal", "large", "tablet"] } as Phones["sizes"];
+
+describe("how large it is", () => {
+  const taken = () => screen.getAllByRole("radio").filter((r) => (r as HTMLInputElement).checked && r.closest(".sizes")).map((r) => (r as HTMLInputElement).value);
+
+  it("is chosen where a phone is made: normal, until somebody takes another one", async () => {
+    all = { ...all, sizes: SIZES, without_app: ["android"], whole: ["android"], keeps_data: ["android"] };
+    render(<NewPhone />);
+    const choice = within(await screen.findByRole("group", { name: "How large?" }));
+    expect(choice.getAllByRole("radio").map((r) => r.closest("label")!.textContent)).toEqual(["Small", "Normal", "Large", "Tablet"]);
+    expect(taken()).toEqual(["normal"]);
+    fireEvent.click(choice.getByRole("radio", { name: "Tablet" }));
+    expect(choice.getByText("As tablets of about 10 inches are.")).toBeVisible();
+    await press(OPEN);
+    await waitFor(() => expect(calls("POST")[0]).toEqual(["", { workspace_id: WORKSPACE, platform: "android", name: "", temporary: false, size: "tablet" }]));
+  });
+
+  it("is no question where there is none: for an iPhone, and at a service from before", async () => {
+    all = { ...all, platforms: ["android", "ios"], sizes: SIZES, without_app: ["android", "ios"] };
+    render(<NewPhone />);
+    fireEvent.click(await screen.findByRole("radio", { name: /iPhone/ }));
+    expect(screen.queryByRole("group", { name: "How large?" })).toBeNull();
+    await press(OPEN);
+    await waitFor(() => expect(calls("POST")[0]![1]).not.toHaveProperty("size"));
+    cleanup();
+    all = { ...all, sizes: undefined };
+    render(<NewPhone />);
+    await screen.findByRole("radio", { name: /Android/ });
+    expect(screen.queryByRole("group", { name: "How large?" })).toBeNull();
+  });
+
+  it("can be changed later, from the next opening on", async () => {
+    all = { ...all, sizes: SIZES, phones: [phone({ size: "small", state: "running", opening: { ...running, size: "small" } })] };
+    render(<OnePhone id={ONE} />);
+    await screen.findByRole("button", { name: "Change its size" });
+    await press("Change its size");
+    expect(taken()).toEqual(["small"]);
+    expect(document.activeElement).toHaveAttribute("value", "small");
+    expect(screen.getByText(/has the new size the next time you open it. All that is on it stays/)).toBeVisible();
+    fireEvent.click(screen.getByRole("radio", { name: "Large" }));
+    await press("Save");
+    expect(calls("PATCH")).toEqual([[`/${ONE}`, { size: "large" }]]);
+    expect(await screen.findByText("Large from the next time you open it. Now it is open as a small phone.")).toBeVisible();
+    expect(button("Change its size")).toHaveFocus();
+  });
+
+  it("stays as it is when nobody changes it, the same one is taken, or the service says no", async () => {
+    all = { ...all, sizes: SIZES, phones: [phone({ size: "normal" })] };
+    render(<OnePhone id={ONE} />);
+    await screen.findByRole("button", { name: "Change its size" });
+    await press("Change its size");
+    await press("Save");
+    expect(calls("PATCH")).toEqual([]);
+    await press("Change its size");
+    fireEvent.click(screen.getByRole("radio", { name: "Tablet" }));
+    refused[`PATCH /${ONE}`] = [400, "wrong_size"];
+    await press("Save");
+    expect(await screen.findByRole("alert")).toHaveTextContent("We do not have this size. Take another one.");
+    fireEvent.keyDown(screen.getByRole("radio", { name: "Tablet" }), { key: "Escape" });
+    expect(screen.getByText("Normal")).toBeVisible();
+  });
+
+  it("is not there to change for an iPhone", async () => {
+    all = { ...all, sizes: SIZES, phones: [phone({ platform: "ios" })] };
+    render(<OnePhone id={ONE} />);
+    await screen.findByRole("button", { name: "Change its name" });
+    expect(screen.queryByRole("button", { name: "Change its size" })).toBeNull();
+  });
+});
 
 describe("a new phone", () => {
   const show = async () => {
@@ -907,7 +978,7 @@ describe("the page about a phone", () => {
   const gone = { at: today.toISOString(), reason: "device_lost" };
   it.each<[string, Partial<Phone>, string | undefined]>([
     ["never opened", {}, "What you do on it is saved."],
-    ["closed", { data }, `Saved ${at}. It opens as you left it.`],
+    ["closed", { data }, `Saved ${at}. Its apps and their files stay, open apps are closed.`],
     ["open", { state: "running" }, "It is saved every five minutes, and when you pause it."],
     ["open, and saved", { state: "running", data }, `It is saved every five minutes, and when you pause it. Last ${at}.`],
     ["just closed", { state: "saving", data }, "What you did on it is being saved."],
@@ -939,9 +1010,9 @@ describe("the page about a phone", () => {
   });
 
   it.each<[string, Partial<Phone>, RegExp]>([
-    ["paused", { keeps_data: true, data, last: { at: today.toISOString(), reason: "paused" } }, /^Paused at .*\. Everything is kept, it opens as you left it\.$/],
+    ["paused", { keeps_data: true, data, last: { at: today.toISOString(), reason: "paused" } }, /^Paused at .*\. Its apps and their files stay, open apps are closed\.$/],
     ["did not open", { last: { at: today.toISOString(), reason: "start_failed" } }, /^Shop did not open\. Its Mac brought no picture in time\. It cost you nothing/],
-    ["its Mac went away", { keeps_data: true, data, last: gone }, /^The Mac under it went away\. That was not your fault\. Shop was saved at .*Open it again: it goes on from there\.$/],
+    ["its Mac went away", { keeps_data: true, data, last: gone }, /^The Mac under it went away\. That was not your fault\. Shop was saved at .*Open it again: its apps and their files are there as they were then\.$/],
     ["lost its place", { last: { at: today.toISOString(), reason: "left" } }, /^You lost your place\. /],
     ["an unknown word", { last: { at: today.toISOString(), reason: "a_new_word" } }, /^Shop has stopped\. /],
     ["in line", { state: "running", opening: { ...running, state: "waiting" } }, /^It waits for a Mac\. It costs nothing until it is open\.$/],
@@ -950,6 +1021,16 @@ describe("the page about a phone", () => {
     all.phones = [phone(part)];
     await show();
     expect(news()).toMatch(words);
+  });
+
+  it.each([
+    ["one that a person has opened", undefined, "If you only close its page, it stays open and goes on costing."],
+    ["one that a program has opened", 600, "If you only close its page, it stays open and goes on costing, until nobody has touched it for 10 minutes. Then it pauses by itself."],
+  ])("says what closing its page does: %s", async (_, idle_seconds, words) => {
+    all.phones = [phone({ state: "running", opening: { ...running, idle_seconds }, cost: COST })];
+    await show();
+    expect(screen.getByRole("button", { name: /^Go in/ })).toHaveAccessibleDescription(expect.stringContaining(words));
+    expect(ownerOf(all.phones[0]!).cut).toBe(`No connection. Your phone stays open and goes on costing${idle_seconds ? ", until nobody has touched it for 10 minutes" : ""}.`);
   });
 
   it("has the price beside its button, what there is, and what keeping it costs", async () => {
@@ -1299,8 +1380,8 @@ describe("words", () => {
   });
 
   it("each reason with which a phone stops has its sentence", () => {
-    // No limit and no visitor ends a phone that has an owner, and its link never ends.
-    const others = ["idle", "time_over", "link_ended", "interrupted"];
+    // No end and no visitor of a link comes to a phone that has an owner, and its link never ends.
+    const others = ["time_over", "link_ended", "interrupted"];
     const reasons = all("demos/demos.go", /\bReason = "([a-z_]+)"/g).filter((r) => !others.includes(r));
     expect(reasons).toContain("paused");
     expect(reasons.filter((r) => stopped(r).title === stopped("a_new_word").title)).toEqual([]);

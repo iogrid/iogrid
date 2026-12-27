@@ -315,7 +315,7 @@ func Mount(deps Deps) func(chi.Router) {
 				r.Get("/phones/apps", api.PhoneApps)
 				r.Post("/phones/apps", api.SendPhoneApp)
 				r.Get("/phones/{id}", api.Phone)
-				r.Patch("/phones/{id}", api.RenamePhone)
+				r.Patch("/phones/{id}", api.ChangePhone)
 				r.Delete("/phones/{id}", api.Phone)
 				r.Post("/phones/{id}/open", api.OpenPhone)
 				r.Post("/phones/{id}/apps", api.AddPhoneApp)
@@ -327,6 +327,12 @@ func Mount(deps Deps) func(chi.Router) {
 				r.Post("/links", api.MakeLink)
 				r.Delete("/links/{id}", api.EndLink)
 				r.Delete("/links/{id}/visits/{visit}", api.EndLink)
+				// Its programs on other people's computers (ADR 0014).
+				r.Get("/programs", api.ListPrograms)
+				r.Post("/programs", api.StartProgram)
+				r.Get("/programs/{id}", api.OneProgram)
+				r.Delete("/programs/{id}", api.OneProgram)
+				r.Get("/programs/{id}/logs", api.ProgramLog)
 			})
 
 			// /admin ------------------------------------------------------
@@ -335,9 +341,9 @@ func Mount(deps Deps) func(chi.Router) {
 				r.Get("/abuse-queue", api.ListAbuseQueue)
 				// Operator earnings lookup (#758): the headline earnings
 				// + settled on-chain $GRID for ANY provider by UUID — the
-				// cross-provider visibility the founder needs to SEE a
-				// provider's grids (e.g. Hatice's 808ce330 = 11.05 $GRID)
-				// when his own account owns a different daemon. Not
+				// cross-provider visibility an operator needs to SEE a
+				// provider's grids when their own account owns a
+				// different daemon. Not
 				// ownership-gated; ADMIN is the gate. Reuses
 				// billing-svc.GetEarningsSummary.
 				r.Get("/providers/{id}/earnings", api.GetAdminProviderEarnings)

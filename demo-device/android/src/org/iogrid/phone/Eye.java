@@ -35,13 +35,15 @@ import java.util.List;
  *   picture <width> <height> <stride>   a new one is in the file (RGBA, stride in bytes)
  *   front <package>/<activity>          who has the glass now
  *   alive 1 | alive 0                   the app of "app" runs, or not
+ *   texts <number> <JSON>               the answer to "texts" (Reader), or nothing behind the number when there is none
  *   fault <words>                       something did not work
  * Standard input:
  *   next                                the picture was read, there may be another one
  *   app <package>
  *   touch down|move|up <finger> <x> <y>  parts of the picture, 0 to 1
- *   key <code of Android>
+ *   key <code of Android> [the keys that are held with it, as Android counts them]
  *   text <UTF-8, hexadecimal>
+ *   texts <number>                      which texts are on the glass?
  * It ends with its input.
  */
 public final class Eye {
@@ -52,9 +54,11 @@ public final class Eye {
     private final MappedByteBuffer file;
     private final Handler painter;
     private final Hand hand = new Hand();
+    private Handler reader; // has a thread of its own: an app may take long to say its texts, and no finger waits for that
+    private final Reader texts = new Reader(); // only that thread has it
 
     // Only the painter has these.
-    private ImageReader reader;
+    private ImageReader images;
     private AutoCloseable mirror;
     private int width;
     private int height;
@@ -119,14 +123,32 @@ public final class Eye {
                 hand.touch(order[1], Integer.parseInt(order[2]), Float.parseFloat(order[3]) * size[0], Float.parseFloat(order[4]) * size[1]);
                 break;
             case "key":
-                hand.key(Integer.parseInt(order[1]));
+                hand.key(Integer.parseInt(order[1]), order.length > 2 ? Integer.parseInt(order[2]) : 0);
                 break;
             case "text":
                 hand.text(text(order[1]));
                 break;
+            case "texts":
+                if (reader == null) {
+                    HandlerThread thread = new HandlerThread("reader");
+                    thread.start();
+                    reader = new Handler(thread.getLooper());
+                }
+                reader.post(() -> read(order[1]));
+                break;
             default:
                 say("fault an order that is none");
         }
+    }
+
+    private void read(String number) {
+        String all = "";
+        try {
+            all = texts.read();
+        } catch (Throwable e) {
+            say("fault the texts: " + words(e));
+        }
+        say("texts " + number + " " + all);
     }
 
     private static String text(String digits) {
@@ -184,14 +206,14 @@ public final class Eye {
         height = high;
         if (mirror != null) {
             mirror.close();
-            reader.close();
+            images.close();
         }
-        reader = ImageReader.newInstance(wide, high, PixelFormat.RGBA_8888, 3);
-        reader.setOnImageAvailableListener(r -> {
+        images = ImageReader.newInstance(wide, high, PixelFormat.RGBA_8888, 3);
+        images.setOnImageAvailableListener(r -> {
             waits = true;
             paint();
         }, painter);
-        mirror = Phone.mirror(wide, high, reader.getSurface());
+        mirror = Phone.mirror(wide, high, images.getSurface());
         if (first) {
             say("ready");
         }
@@ -203,7 +225,7 @@ public final class Eye {
             return;
         }
         waits = false;
-        try (Image image = reader.acquireLatestImage()) {
+        try (Image image = images.acquireLatestImage()) {
             if (image == null) {
                 return;
             }

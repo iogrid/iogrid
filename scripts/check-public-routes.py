@@ -74,6 +74,7 @@ PUBLISHED = {
         "/api/v1/providers/address",
         "/api/v1/providers/{id}/capabilities",
         "/api/v1/providers/{id}/program",
+        "/api/v1/providers/{id}/ai",
         "/iogrid.providers.v1.SchedulingService/StreamHeartbeats",
     ],
     (API, "workloads-svc"): [
@@ -116,9 +117,11 @@ PUBLISHED = {
         "/v1/builds/{id}/install-links/{link}", # its id: the link itself stands in no address
         "/v1/install-links/lookup", "/v1/installs", "/v1/installs/current/app", "/v1/installs/current/rights",
         "/v1/builds/{id}/demo-links", "/v1/builds/{id}/demo-links/{id}", "/v1/demos", "/v1/demos/{id}", "/v1/demos/{id}/state",
+        # the phones that a program has made with a key of its workspace (ADR 0013)
+        "/v1/phones", "/v1/phones/apps", *(f"/v1/phones/{{link}}{m}" for m in ("", "/apps", "/open", "/pause")),
         "/v1/phones/apps/{link}", # an app from somebody's own device, with a permit for this one file (ADR 0008)
         # the data of a phone, for the machine of one opening and with its key
-        *(f"/v1/phones/{{link}}/openings/{{number}}/{m}" for m in ("begin", "data", "done")),
+        *(f"/v1/phones/{{link}}/openings/{{number}}/{m}" for m in ("begin", "data", "apps", "done")),
         "/v1/programs", "/v1/programs/{id}", "/v1/programs/{id}/logs", # a customer's own program (ADR 0014)
     ],
     (BUILD, "demo-gateway"): ["/v1/demos/{id}/view", "/v1/demos/{id}/device"],

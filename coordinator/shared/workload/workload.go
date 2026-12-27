@@ -35,13 +35,14 @@ const (
 	BuildGateway       = "build-gateway"
 	GatewayBFF         = "gateway-bff"
 	IdentitySvc        = "identity-svc"
+	ProgramGateway     = "program-gateway"
 	TransparencyReport = "antiabuse-svc-transparency-report"
 	Web                = "web"
 	WorkloadsSvc       = "workloads-svc"
 )
 
 // callers are all that send a token.
-var callers = []string{Admin, BillingSvc, BuildGateway, GatewayBFF, TransparencyReport, Web, WorkloadsSvc}
+var callers = []string{Admin, BillingSvc, BuildGateway, GatewayBFF, ProgramGateway, TransparencyReport, Web, WorkloadsSvc}
 
 // Audience is what a token for the receiver is made out to. A token for one
 // receiver is worth nothing at another one.

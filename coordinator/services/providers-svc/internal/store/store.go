@@ -67,6 +67,18 @@ type HostInfo struct {
 	GPUModels       []string
 	DockerAvailable bool
 	TartAvailable   bool
+	// Cards are the graphics cards on which a customer's program can run, with their sentence
+	// for the owner where one cannot.
+	Cards []Card
+}
+
+// Card is one graphics card, as its own driver names it (providers/v1.Card).
+type Card struct {
+	Name      string `json:"name"`
+	MemoryMiB uint64 `json:"memory_mib"`
+	Driver    string `json:"driver"`
+	// Cannot is why no program gets it, one sentence for the owner. Empty: programs can.
+	Cannot string `json:"cannot"`
 }
 
 // NetworkInfo is the persisted projection of providers/v1.NetworkInfo.
@@ -94,6 +106,11 @@ type Capability struct {
 	HostMacosVersion uint32
 	// AndroidBuildEnabled is the owner's own yes to builds of Android apps.
 	AndroidBuildEnabled bool
+	// ProgramEnabled: the computer has a safe place for customers' programs, and its owner lets
+	// it work for others. A yes to builds is none to these.
+	ProgramEnabled bool
+	// InternetEnabled is his separate yes: these programs may use his line.
+	InternetEnabled bool
 }
 
 // Provider is the persisted projection used by the registration RPCs.
@@ -297,6 +314,18 @@ type Store interface {
 	Program(ctx context.Context, id string) (Program, error)
 	// Programs returns the machines of one owner, or of all: those that nobody has removed.
 	Programs(ctx context.Context, owner string) ([]Program, error)
+
+	// Our own programs for AI, natively (docs/adr/0019) -----------------
+	// AISays keeps the last report of a machine for a version of iogridd.
+	AISays(ctx context.Context, id string, r AIReport) error
+	// AIComputers returns every report of the machines that nobody has removed, the newest of
+	// each machine first.
+	AIComputers(ctx context.Context) ([]AIComputer, error)
+	// SetAIListeners says which models that write speech down a machine shall have, or with no id every one
+	// that has no list of its own. No models: the list goes.
+	SetAIListeners(ctx context.Context, id string, models []string) error
+	// AIListeners returns the list for a machine. None: iogridd decides.
+	AIListeners(ctx context.Context, id string) ([]string, error)
 }
 
 // ListOptions parameterises ListProviders.
@@ -330,6 +359,8 @@ type memStore struct {
 
 	programOrders []ProgramOrder // the newest first
 	programs      map[string]Program
+	ai            []AIComputer
+	listeners     map[string][]string // which models a machine shall listen with; "": all
 
 	subsMu sync.Mutex
 	subs   map[string][]chan AuditEvent

@@ -8,9 +8,10 @@
 //! at the start only ([`Renewal::ask`]). For a new version it only stays free, and root does the
 //! rest ([`Renewal::hold`], `crate::program`).
 
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
+use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::Arc;
 
+use parking_lot::Mutex;
 use tokio::sync::{watch, Notify};
 
 /// The exit code for launchd, which starts the service again after any but 0.
@@ -29,15 +30,30 @@ pub enum Hold {
     All,
 }
 
+/// Who takes work on this computer. Each of them says only how it is with its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Work {
+    /// Builds and phones.
+    Builds = 0,
+    /// Customers' programs, and ioGrid's own for AI.
+    Programs = 1,
+}
+
+/// How it is with one of them.
+#[derive(Debug, Clone, Copy)]
+struct Now {
+    customers: usize,
+    /// Nobody works here, and nobody new can come.
+    at_rest: bool,
+}
+
 /// See the module.
 #[derive(Debug)]
 pub struct Renewal {
     wanted: AtomicBool,
     hold: watch::Sender<Hold>,
-    /// Nobody works here, and nobody new can come.
-    at_rest: AtomicBool,
-    /// So many builds and phones run here.
-    customers: AtomicUsize,
+    /// How it is with each of the two that take work.
+    work: Mutex<[Now; 2]>,
     due: AtomicBool,
     shutdown: Arc<Notify>,
 }
@@ -48,9 +64,13 @@ impl Renewal {
         Self {
             wanted: AtomicBool::new(false),
             hold: watch::Sender::default(),
-            // As long as nobody asks for builds there are none.
-            at_rest: AtomicBool::new(true),
-            customers: AtomicUsize::new(0),
+            // As long as nobody asks for work there is none.
+            work: Mutex::new(
+                [Now {
+                    customers: 0,
+                    at_rest: true,
+                }; 2],
+            ),
             due: AtomicBool::new(false),
             shutdown,
         }
@@ -76,10 +96,9 @@ impl Renewal {
         self.hold.subscribe()
     }
 
-    /// So many builds and phones run here. At rest: none, and none can begin.
-    pub fn set_work(&self, customers: usize, at_rest: bool) {
-        self.customers.store(customers, SeqCst);
-        self.at_rest.store(at_rest, SeqCst);
+    /// So many customers has this one. At rest: none, and none can begin.
+    pub fn set_work(&self, who: Work, customers: usize, at_rest: bool) {
+        self.work.lock()[who as usize] = Now { customers, at_rest };
         self.look();
     }
 
@@ -90,14 +109,14 @@ impl Renewal {
         }
     }
 
-    /// Whether the last build has ended and none can begin.
+    /// Whether the last customer has gone and none can come.
     pub fn at_rest(&self) -> bool {
-        self.at_rest.load(SeqCst)
+        self.work.lock().iter().all(|w| w.at_rest)
     }
 
-    /// So many builds and phones run here.
+    /// So many builds, phones and programs run here.
     pub fn customers(&self) -> usize {
-        self.customers.load(SeqCst)
+        self.work.lock().iter().map(|w| w.customers).sum()
     }
 
     /// Whether the phones that are here go on on other Macs.
@@ -135,20 +154,33 @@ mod tests {
         let renewal = Renewal::new(shutdown.clone());
         assert_eq!(renewal.why_none(), None);
         // There are builds: at rest only when the poller says so.
-        renewal.set_work(1, false);
+        renewal.set_work(Work::Builds, 1, false);
         renewal.ask();
         assert!(renewal.why_none().is_some() && !renewal.is_due() && !ends());
-        renewal.set_work(0, true);
+        renewal.set_work(Work::Builds, 0, true);
         assert!(renewal.is_due() && ends());
-        renewal.set_work(0, true);
+        renewal.set_work(Work::Builds, 0, true);
         assert!(!ends(), "once is enough");
 
         // Without any it does not wait, and a pause alone ends nothing.
         let renewal = Renewal::new(shutdown.clone());
-        renewal.set_work(0, true);
+        renewal.set_work(Work::Builds, 0, true);
         assert!(!renewal.is_due() && !ends());
         renewal.ask();
         assert!(renewal.is_due() && ends());
+    }
+
+    /// A program that stays holds a renewal up, whatever the builds beside it say.
+    #[test]
+    fn both_that_take_work_have_to_be_at_rest() {
+        let renewal = Renewal::new(Arc::default());
+        renewal.set_work(Work::Programs, 2, false);
+        renewal.set_work(Work::Builds, 1, false);
+        renewal.ask();
+        renewal.set_work(Work::Builds, 0, true);
+        assert!(renewal.customers() == 2 && !renewal.at_rest() && !renewal.is_due());
+        renewal.set_work(Work::Programs, 0, true);
+        assert!(renewal.customers() == 0 && renewal.is_due());
     }
 
     #[test]
@@ -159,7 +191,7 @@ mod tests {
             renewal.hold(hold);
             assert!(renewal.why_none().unwrap().contains("updates itself"));
             assert_eq!(renewal.moves(), moves);
-            renewal.set_work(0, true);
+            renewal.set_work(Work::Builds, 0, true);
             assert!(!renewal.is_due() && shutdown.notified().now_or_never().is_none());
         }
         renewal.hold(Hold::No);

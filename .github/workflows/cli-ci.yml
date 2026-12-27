@@ -18,6 +18,11 @@ on:
       - 'cmd/iogrid/**'
       - 'cmd/adhoc/**'
       - 'cmd/onecert/**'
+      - 'images/ai-sound/**'
+      - 'images/ai-mac/transcribe-server/**'
+      - 'cmd/testflight/**'
+      - 'scripts/testflight.sh'
+      - '.github/workflows/testflight.yml'
       - '.gitignore'          # cmd/adhoc and cmd/onecert have tests that look at these six
       - 'scripts/adhoc-profiles.sh'
       - '.github/workflows/adhoc-profiles.yml'
@@ -34,6 +39,11 @@ on:
       - 'daemon/crates/workload-ios/testdata/**'
       - 'cmd/adhoc/**'
       - 'cmd/onecert/**'
+      - 'images/ai-sound/**'
+      - 'images/ai-mac/transcribe-server/**'
+      - 'cmd/testflight/**'
+      - 'scripts/testflight.sh'
+      - '.github/workflows/testflight.yml'
       - '.gitignore'
       - 'scripts/adhoc-profiles.sh'
       - '.github/workflows/adhoc-profiles.yml'
@@ -105,15 +115,17 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-  # Both can make things at Apple. What they can never do is what their tests say (cmd/adhoc: touch a
-  # certificate; cmd/onecert: revoke one, or order two), so no change of them goes in without. The
-  # tests need no secret and get none: Apple is a stand-in on the same machine.
+  # Three can make things at Apple. What they can never do is what their tests say (cmd/adhoc and cmd/testflight:
+  # touch a certificate; cmd/onecert: revoke one, or order two), so no change of them goes in without. The
+  # tests need no secret and get none: Apple is a stand-in on the same machine. The fourth is the program in
+  # the images for transcripts and speech (images/README.md): its models are stand-ins too.
+  # The fifth writes speech down on a Mac, and is tested without its library.
   adhoc:
-    name: cmd/${{ matrix.program }}
+    name: ${{ matrix.folder }}
     strategy:
       fail-fast: false
       matrix:
-        program: [adhoc, onecert]
+        folder: [cmd/adhoc, cmd/onecert, cmd/testflight, images/ai-sound, images/ai-mac/transcribe-server]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -126,11 +138,11 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
-          go-version-file: cmd/${{ matrix.program }}/go.mod
+          go-version-file: ${{ matrix.folder }}/go.mod
           cache: false
 
       - name: Test
-        working-directory: cmd/${{ matrix.program }}
+        working-directory: ${{ matrix.folder }}
         run: |
           test -z "$(gofmt -l .)"
           go vet ./...

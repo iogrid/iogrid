@@ -68,7 +68,9 @@ export interface OfMac {
 
 const at = (iso: string) => `${today(iso) ? "Today" : day(Date.parse(iso))}, ${clock(iso)}`;
 
-const named = (phone: boolean | undefined, own: boolean) => {
+const named = ({ phone, program, ai }: { phone?: boolean; program?: boolean; ai?: boolean }, own: boolean) => {
+  if (ai) return "Answers of an AI model";
+  if (program) return own ? "Your program" : "Somebody’s program";
   if (phone === undefined) return own ? "A phone or an app of yours" : "A phone or an app";
   if (phone) return own ? "Your phone" : "Somebody’s phone";
   return own ? "Your app was built" : "An app was built";
@@ -86,7 +88,7 @@ export function ofMac(m: HomeMac, { builds, since }: Ran, share: number | undefi
   const list = [
     ...now.map(({ r, amount }): Work => ({
       id: r.build_id,
-      what: r.phone || r.own ? named(r.phone, r.own) : "An app is being built",
+      what: r.phone || r.program || r.own ? named(r, r.own) : "An app is being built",
       when: r.minutes > 0 ? `Now, ${inMinutes(r.minutes)} so far` : "Now, it is just starting",
       amount: r.own ? null : amount,
       note: r.own ? "Yours: it brings nothing" : "on its way",
@@ -94,8 +96,8 @@ export function ofMac(m: HomeMac, { builds, since }: Ran, share: number | undefi
     ...mine
       .filter((b) => !running.has(b.build_id))
       .map((b): Work => {
-        const when = `${at(b.closed_at)}, ${inMinutes(b.minutes)}`;
-        const what = named(b.phone ?? (b.running || undefined), b.state === "own");
+        const when = b.ai ? at(b.closed_at) : `${at(b.closed_at)}, ${inMinutes(b.minutes)}`;
+        const what = named({ ...b, phone: b.phone ?? (b.running || undefined) }, b.state === "own");
         if (b.state === "own") return { id: b.build_id, what, when, amount: null, note: "Yours: it brings nothing" };
         if (b.state === "refunded") return { id: b.build_id, what, when, amount: null, note: "Given back to who paid" };
         const note = b.state === "held" ? "held back" : b.state === "unknown" ? "being looked at" : onItsWay(b) > 0n ? "on its way" : undefined;

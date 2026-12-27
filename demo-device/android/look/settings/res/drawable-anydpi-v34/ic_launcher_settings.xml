@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The settings: a gear. -->
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background>
+        <shape>
+            <gradient
+                android:angle="270"
+                android:endColor="#4D5E67"
+                android:startColor="#8898A0" />
+        </shape>
+    </background>
+    <foreground>
+        <vector
+            android:width="108dp"
+            android:height="108dp"
+            android:viewportWidth="108"
+            android:viewportHeight="108">
+            <path
+                android:pathData="M43,54 a11,11 0 1 1 22,0 a11,11 0 1 1 -22,0 z"
+                android:strokeColor="#FFFFFF"
+                android:strokeLineCap="round"
+                android:strokeLineJoin="round"
+                android:strokeWidth="7" />
+            <path
+                android:pathData="M66.00,54.00 L71.80,54.00 M62.49,62.49 L66.59,66.59 M54.00,66.00 L54.00,71.80 M45.51,62.49 L41.41,66.59 M42.00,54.00 L36.20,54.00 M45.51,45.51 L41.41,41.41 M54.00,42.00 L54.00,36.20 M62.49,45.51 L66.59,41.41"
+                android:strokeColor="#FFFFFF"
+                android:strokeLineCap="butt"
+                android:strokeLineJoin="round"
+                android:strokeWidth="7" />
+        </vector>
+    </foreground>
+</adaptive-icon>

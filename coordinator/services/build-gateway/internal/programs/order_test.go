@@ -56,3 +56,31 @@ func TestAFaultHasNoValueOfASetting(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// A model on a Mac's own chip is ordered by ioGrid alone, and with nothing that says how it runs.
+func TestWhoOrdersAModelOfOurs(t *testing.T) {
+	good := Order{Image: ownAI + "whisper-small.en", Processor: "arm64", Stays: true, Checked: true, Port: 8080, Ready: "/health"}
+	if err := errors.Join(good.Complete(), good.ownAI(true)); err != nil {
+		t.Fatal(err)
+	}
+	for field, change := range map[string]func(*Order){
+		"image":     func(o *Order) { o.Image = ownAI + "models/../x" },
+		"processor": func(o *Order) { o.Processor = "amd64" },
+		"stays":     func(o *Order) { o.Stays = false },
+		"checked":   func(o *Order) { o.Checked = false },
+		"port":      func(o *Order) { o.Port = 22 },
+		"ready":     func(o *Order) { o.Ready = "/slots" },
+		"internet":  func(o *Order) { o.Internet = true },
+		"arguments": func(o *Order) { o.Arguments = []string{"--model"} },
+		"settings":  func(o *Order) { o.Settings = map[string]string{"A": "b"} },
+	} {
+		o := good
+		change(&o)
+		if fault := (*Fault)(nil); !errors.As(o.ownAI(true), &fault) || fault.Field != field {
+			t.Errorf("%s: %v", field, fault)
+		}
+	}
+	if fault := (*Fault)(nil); !errors.As(good.ownAI(false), &fault) || fault.Field != "image" {
+		t.Errorf("a customer: %v", fault)
+	}
+}

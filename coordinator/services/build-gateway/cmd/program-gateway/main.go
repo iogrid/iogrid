@@ -86,7 +86,9 @@ func run(ctx context.Context, logger *slog.Logger) error {
 	}
 	return sharedserver.Run(ctx, sharedserver.Options{
 		ServiceName: serviceName, Logger: logger, LongLivedStreams: true, StayFor: stay, LargerBodies: largerBodies(),
-		Mount: func(r chi.Router) { door(r); ai(r) },
+		// What stands below a program's address is its customer's and in no trace.
+		SecretPaths: []string{"/v1/programs/"},
+		Mount:       func(r chi.Router) { door(r); ai(r) },
 	})
 }
 

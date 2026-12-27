@@ -25,11 +25,11 @@ import (
 var buildID = regexp.MustCompile(`^[0-9a-f-]{1,36}$`)
 
 // NoStore keeps every answer about links out of every cache: whoever has a link can install the
-// app. The same for the phones and the keys, whose answers have secrets, and for the credit, which changes with every
+// app. The same for the phones, the programs and the keys, whose answers have secrets, and for the credit, which changes with every
 // minute. It stands in front of the sign-in and of the limits, which refuse as well.
 func NoStore(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.Contains(r.URL.Path, "/install-links") || strings.HasSuffix(r.URL.Path, "/customer/credit") || strings.Contains(r.URL.Path, "/customer/phones") || strings.Contains(r.URL.Path, "/customer/links") || strings.Contains(r.URL.Path, "/customer/api-keys") || strings.HasSuffix(r.URL.Path, "/customer/builds") {
+		if strings.Contains(r.URL.Path, "/install-links") || strings.HasSuffix(r.URL.Path, "/customer/credit") || strings.Contains(r.URL.Path, "/customer/phones") || strings.Contains(r.URL.Path, "/customer/links") || strings.Contains(r.URL.Path, "/customer/programs") || strings.Contains(r.URL.Path, "/customer/api-keys") || strings.HasSuffix(r.URL.Path, "/customer/builds") {
 			w.Header().Set("Cache-Control", "no-store")
 		}
 		next.ServeHTTP(w, r)
@@ -98,6 +98,11 @@ func (a *API) CustomerCredit(w http.ResponseWriter, r *http.Request) {
 
 // toBuilds asks build-gateway about a workspace, if the person is a member of it.
 func (a *API) toBuilds(w http.ResponseWriter, r *http.Request, workspaceID, path string, body []byte) {
+	a.toBuildsWith(w, r, workspaceID, path, body, nil)
+}
+
+// toBuildsWith is toBuilds with more headers for build-gateway.
+func (a *API) toBuildsWith(w http.ResponseWriter, r *http.Request, workspaceID, path string, body []byte, with http.Header) {
 	workspace, ok := parseUUIDParam(w, workspaceID, "workspace_id")
 	if !ok || !a.requireWorkspaceAccess(w, r, workspace) {
 		return
@@ -113,6 +118,9 @@ func (a *API) toBuilds(w http.ResponseWriter, r *http.Request, workspaceID, path
 		writeFault(w, r, err)
 		return
 	}
+	for name, values := range with {
+		req.Header[name] = values
+	}
 	req.Header.Set("Authorization", "Bearer "+fwd.ServiceToken)
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := fwd.HTTPClient.Do(req)
@@ -124,6 +132,12 @@ func (a *API) toBuilds(w http.ResponseWriter, r *http.Request, workspaceID, path
 	w.Header().Set("Content-Type", "application/json")
 	if again := resp.Header.Get("Retry-After"); again != "" {
 		w.Header().Set("Retry-After", again)
+	}
+	if run := resp.Header.Get("Iogrid-Run"); run != "" { // the log of a program: what a stranger's program wrote is never a page
+		w.Header().Set("Iogrid-Run", run)
+		w.Header().Set("Iogrid-Next", resp.Header.Get("Iogrid-Next"))
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
 	}
 	w.WriteHeader(resp.StatusCode)
 	_, _ = io.Copy(w, resp.Body)

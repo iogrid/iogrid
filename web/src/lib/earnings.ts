@@ -54,9 +54,9 @@ export function earnedSince(builds: EarningBuild[], since: number): string {
   return String(Math.round(sum));
 }
 
-/** "1 build or phone", "3 builds and phones": the ledger counts both as builds. */
+/** "1 order", "3 orders": of builds, phones, programs and AI models together. */
 export function countOf(n: number): string {
-  return n === 1 ? "1 build or phone" : `${n} builds and phones`;
+  return n === 1 ? "1 order" : `${n} orders`;
 }
 
 /** "0.43 GRID", of an amount of the ledger. */

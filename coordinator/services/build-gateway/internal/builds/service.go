@@ -64,6 +64,8 @@ type Store interface {
 	// each one.
 	// An app that somebody has sent from his device is in no such list, see SourceDevice.
 	List(ctx context.Context, workspaceID string, status Status, limit int) ([]*Build, error)
+	// ListForKeys is List without the openings of phones, see Build.OpensPhone.
+	ListForKeys(ctx context.Context, workspaceID string, status Status, limit int) ([]*Build, error)
 	// ListReturned returns the newest builds of a workspace that have succeeded and whose results are
 	// still there, without the machines of demos and with the apps from devices. They have no EnvVars.
 	ListReturned(ctx context.Context, workspaceID string, limit int) ([]*Build, error)
@@ -72,6 +74,9 @@ type Store interface {
 	ListOrdered(ctx context.Context, workspaceID string, limit int) ([]*Build, error)
 	// Holds returns what these builds of a workspace hold or have cost, by their ids. One that took no credit is left out.
 	Holds(ctx context.Context, workspaceID string, ids []string) (map[string]*Hold, error)
+	// PhoneHolds returns what the openings of the workspace's phones (Build.OpensPhone) have cost whose paid time has ended after since, by
+	// the ids of their builds. One that still holds credit is left out.
+	PhoneHolds(ctx context.Context, workspaceID string, since time.Time) (map[string]*Hold, error)
 	// ListRunningOn returns what runs on these Macs, of all workspaces, the newest first. They have no EnvVars.
 	ListRunningOn(ctx context.Context, providerIDs []string) ([]*Build, error)
 	// ListOpen returns every build (across all workspaces) that is not finished
@@ -591,9 +596,9 @@ func (s *Service) Get(ctx context.Context, workspaceID, id string) (*Build, erro
 	return s.store.Get(ctx, workspaceID, id)
 }
 
-// List returns recent builds for the workspace, at most Limits.List.
+// List returns recent builds for the workspace, at most Limits.List, as a key of it sees them: the openings of phones are not there.
 func (s *Service) List(ctx context.Context, f ListFilter) ([]*Build, error) {
-	return s.store.List(ctx, f.WorkspaceID, f.Status, min(cmp.Or(f.Limit, s.limits.List), s.limits.List))
+	return s.store.ListForKeys(ctx, f.WorkspaceID, f.Status, min(cmp.Or(f.Limit, s.limits.List), s.limits.List))
 }
 
 // Returned are the newest builds of a workspace whose results somebody can still use.

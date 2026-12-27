@@ -41,7 +41,10 @@ var (
 	errOther    = errors.New("this phone has the app with another signature, and Android gives the data of an app only to a version with the same one. Sign it with the key of the one before, or open it on a new phone")
 )
 
-var installer = regexp.MustCompile(`INSTALL_[A-Z_]+`)
+var (
+	installer = regexp.MustCompile(`INSTALL_[A-Z_]+`)
+	itsReason = regexp.MustCompile(`Failure \[(INSTALL_[^\n]*?)\]?\s*(\n|$)`) // the whole of what it says
+)
 
 // put installs a file, over another version of the same maker, also over a later one.
 func put(ctx context.Context, most time.Duration, apk string) error {
@@ -56,10 +59,16 @@ func put(ctx context.Context, most time.Duration, apk string) error {
 	if strings.HasPrefix(said, "INSTALL_PARSE_FAILED_NO_CERTIFICATES") {
 		return errUnsigned
 	}
+	if m := itsReason.FindStringSubmatch(out + "\n" + wrong); m != nil {
+		said = fmt.Sprintf("%.300s", m[1])
+	}
 	for _, r := range refusals {
 		if strings.HasPrefix(said, r.name) {
 			return fmt.Errorf("%w (%s)", r.err, said)
 		}
+	}
+	if said != "" {
+		return fmt.Errorf("the phone does not take this app (%s)", said)
 	}
 	return fmt.Errorf("the app does not get into the phone: %w: %s", err, command.Tail(wrong+out, 400))
 }
@@ -134,6 +143,21 @@ func (p *Phone) looks(ctx context.Context, app string) (App, error) {
 		return App{}, errors.New("this app has no screen that an icon opens (an activity with MAIN and LAUNCHER)")
 	}
 	return App{Package: app, Start: starts[0]}, nil
+}
+
+// Named is the app with this name, as its icon opens it. ErrNoActivity: the phone has none, or it has no icon.
+func (p *Phone) Named(ctx context.Context, name string) (App, error) {
+	if !packageName.MatchString(name) {
+		return App{}, ErrNoActivity
+	}
+	starts, err := p.who(ctx, icons+" -p "+name)
+	if err != nil {
+		return App{}, err
+	}
+	if len(starts) == 0 || packageOf(starts[0]) != name {
+		return App{}, ErrNoActivity
+	}
+	return App{Package: name, Start: starts[0]}, nil
 }
 
 var keys = regexp.MustCompile(`signatures:\[([^\]]+)\]`) // also "past signatures", each with its flags

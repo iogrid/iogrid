@@ -92,6 +92,8 @@ const picture = async (hello: object = {}) => {
   const data = Uint8Array.from({ length: 20 }, (_, i) => (i === 0 ? 2 : i === 1 ? 1 : 0)).buffer;
   await act(async () => Socket.all.at(-1)!.onmessage!({ data }));
 };
+/** What the machine says of an Android with this form. */
+const form = (width: number, height: number, density: number) => ({ width, height, scale: density / 160 });
 const closed = vi.fn();
 /** It is used with a finger. Else it is a computer: there the phone lies in its body, and what one can do stands above it. */
 const mobile = () => vi.stubGlobal("matchMedia", (q: string) => ({ matches: q === "(pointer: coarse)" }));
@@ -190,9 +192,38 @@ describe("the page of a phone", () => {
     await press("More");
     all.push(document.body.textContent, document.title);
     expect(screen.getByRole("button", { name: "Pause" })).toHaveAccessibleDescription("If you only close this page, it stays open and goes on costing.");
+    // One that a program has opened, with the limit that it has said.
+    await say({ t: "demo", ...demo, state: "running", idle_seconds: 600 });
+    expect(screen.getByRole("button", { name: "Pause" })).toHaveAccessibleDescription(
+      "If you only close this page, it stays open and goes on costing, until nobody has touched it for 10 minutes. Then it pauses by itself.",
+    );
     await say({ t: "warning", reason: "no_credit", seconds: 300 });
     all.push(document.body.textContent);
     expect(all.join(" ")).not.toMatch(/demo|maker|visitor|deleted|token|machine|workspace/i);
+  });
+
+  it("says it in one sentence when it did not open in the size that its owner has chosen", async () => {
+    more = { size: "tablet" };
+    begins();
+    await show();
+    await picture(form(720, 1280, 320));
+    expect(screen.getByText("This time it opened as a small phone: the Mac under it cannot do a tablet yet. All that is on it is the same.")).toBeVisible();
+    await press("Close this message");
+    expect(screen.queryByText(/This time it opened as/)).toBeNull();
+  });
+
+  it.each([
+    ["the chosen size", { size: "tablet" }, form(1000, 1600, 200)],
+    ["the chosen size, turned", { size: "normal" }, form(1600, 720, 280)],
+    ["the size of this opening, while the next one has another", { size: "tablet", opening: { number: 1, ...demo, size: "small" } }, form(720, 1280, 320)],
+    ["an iPhone", {}, { ...form(1206, 2622, 480), platform: "ios" }],
+  ] as [string, Partial<Phone>, object][])("says nothing about the size when it is %s", async (_, its, hello) => {
+    more = its;
+    begins();
+    await show();
+    await picture(hello);
+    expect(screen.getByRole("button", { name: "Pause" })).toBeInTheDocument();
+    expect(screen.queryByText(/This time it opened as/)).toBeNull();
   });
 
   describe("while it opens", () => {
@@ -340,7 +371,7 @@ describe("the page of a phone", () => {
       expect(screen.queryByRole("button", { name: "Menu" }), "nothing lies on the picture").toBeNull();
       expect(screen.getByRole("heading", { level: 1, name: "For Ada" })).toBeVisible();
       expect(screen.getByTestId("used")).toHaveTextContent("3.5 GRID so far0.5 a minute for 13 more minutes, then 0.01. Never more than 24.2 a day.23 GRID left, enough for 7 full days");
-      expect(screen.getByRole("button", { name: "Pause" })).toHaveAccessibleDescription("It keeps everything. If you only close this page, it stays open and goes on costing.");
+      expect(screen.getByRole("button", { name: "Pause" })).toHaveAccessibleDescription("Its apps and their files stay, open apps are closed. If you only close this page, it stays open and goes on costing.");
       await press("Home");
       await press("Back");
       await press("Turn");
@@ -951,7 +982,7 @@ describe("the page of a phone", () => {
     expect(Socket.all[0]!.sent.at(-1)).toEqual({ t: "end" });
     await say({ t: "demo", ...demo, state: "ended", reason: "ended_by_visitor" });
     expect(screen.getByRole("heading", { name: "For Ada is paused." })).toHaveFocus();
-    expect(screen.getByText("Everything on it is kept, and its minutes cost nothing now.")).toBeVisible();
+    expect(screen.getByText("Its minutes cost nothing now. Its apps and their files stay, open apps are closed.")).toBeVisible();
     expect(screen.getByRole("link", { name: "My phones" })).toHaveAttribute("href", `/phones?workspace=${WORKSPACE}`);
     expect(closed).not.toHaveBeenCalled();
     await press("Open it again");
@@ -1228,7 +1259,7 @@ describe("the page of a phone", () => {
     state = "paused";
     more = { keeps_data: true, data };
     await later(3_000);
-    expect(screen.getByRole("status")).toHaveTextContent(`Saved ${when(data.saved_at)}. It opens as you left it.`);
+    expect(screen.getByRole("status")).toHaveTextContent(`Saved ${when(data.saved_at)}. Its apps and their files stay, open apps are closed.`);
     const asked = fetched.mock.calls.length;
     await later(9_000);
     expect(fetched.mock.calls.length, "then it asks no more").toBe(asked);

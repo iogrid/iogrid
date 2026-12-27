@@ -3,12 +3,12 @@ module github.com/iogrid/iogrid/cmd/iogrid
 go 1.26.12
 
 require (
+	github.com/coder/websocket v1.8.17
 	github.com/iogrid/iogrid/coordinator/direct v0.0.0
 	github.com/iogrid/iogrid/sdks/go/vpn v0.0.0
 )
 
 require (
-	github.com/coder/websocket v1.8.17 // indirect
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/pion/dtls/v3 v3.1.9 // indirect
 	github.com/pion/ice/v4 v4.4.11 // indirect

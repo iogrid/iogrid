@@ -172,6 +172,97 @@ func TestCapabilityReportREST_TellsWhatTheMachineIs(t *testing.T) {
 	}
 }
 
+func TestCapabilityReportREST_ProgramsAndCards(t *testing.T) {
+	h := newTestHandler(t)
+	id := machine(t, h).ID
+	report := func(body map[string]any, want int) *store.Provider {
+		t.Helper()
+		if rr := postCapabilities(t, h, id, body); rr.Code != want {
+			t.Fatalf("status %d, %s", rr.Code, rr.Body)
+		}
+		p, err := h.Store.GetProvider(context.Background(), id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	// Each of these alone is no yes to programs.
+	body := facts()
+	body["android_build_enabled"], body["internet_enabled"] = true, true
+	if can := report(body, http.StatusOK).Capabilities; can.ProgramEnabled || can.InternetEnabled {
+		t.Errorf("nobody has said yes to programs: %+v", can)
+	}
+
+	cards := []map[string]any{
+		{"name": "NVIDIA GeForce RTX 3060", "memory_mib": 12288, "driver": "550.90.12", "cannot": ""},
+		{"name": "an old one", "memory_mib": 2048, "driver": "390.1", "cannot": "Please update the driver."},
+	}
+	body["program_enabled"], body["cards"] = true, cards
+	p := report(body, http.StatusOK)
+	want := []store.Card{
+		{Name: "NVIDIA GeForce RTX 3060", MemoryMiB: 12288, Driver: "550.90.12"},
+		{Name: "an old one", MemoryMiB: 2048, Driver: "390.1", Cannot: "Please update the driver."},
+	}
+	if !reflect.DeepEqual(p.HostInfo.Cards, want) || !p.Capabilities.ProgramEnabled || !p.Capabilities.InternetEnabled {
+		t.Errorf("stored %+v, %+v", p.HostInfo.Cards, p.Capabilities)
+	}
+	shown := providerToProto(p)
+	if got := shown.GetHostInfo().GetCards(); len(got) != 2 || got[1].GetCannot() != "Please update the driver." || got[0].GetMemoryMib() != 12288 {
+		t.Errorf("shown %v", got)
+	}
+	if can := shown.GetCapabilities(); !can.GetProgramEnabled() || !can.GetInternetEnabled() {
+		t.Errorf("shown %v", can)
+	}
+	if got := shown.GetHostInfo().GetGpuModels(); !slices.Equal(got, []string{want[0].Name, want[1].Name}) {
+		t.Errorf("names of the cards: %v", got)
+	}
+	if back := hostInfoFromProto(shown.GetHostInfo()); !reflect.DeepEqual(back.Cards, want) {
+		t.Errorf("there and back: %+v", back.Cards)
+	}
+
+	for name, change := range map[string]func(map[string]any){
+		"no name":        func(c map[string]any) { c["name"] = "" },
+		"a hidden sign":  func(c map[string]any) { c["driver"] = "1\u202e2" },
+		"a long story":   func(c map[string]any) { c["cannot"] = strings.Repeat("x", 401) },
+		"too much of it": func(c map[string]any) { c["memory_mib"] = 64<<20 + 1 },
+		"another word":   func(c map[string]any) { c["uuid"] = "GPU-1" },
+	} {
+		card := map[string]any{"name": "a card", "memory_mib": 1, "driver": "1", "cannot": ""}
+		change(card)
+		body["cards"] = []map[string]any{card}
+		if p := report(body, http.StatusBadRequest); len(p.HostInfo.Cards) != 2 {
+			t.Errorf("%s: something of it was stored: %+v", name, p.HostInfo.Cards)
+		}
+	}
+	body["cards"] = make([]map[string]any, 17)
+	report(body, http.StatusBadRequest)
+
+	// Switched off again, or an older program: no card is offered any more.
+	if p := report(facts(), http.StatusOK); p.HostInfo.Cards != nil || p.Capabilities.ProgramEnabled {
+		t.Errorf("still there: %+v, %+v", p.HostInfo.Cards, p.Capabilities)
+	}
+}
+
+// The words of a card are those of the daemon, or the service refuses the whole report.
+func TestCardsAreThoseOfTheDaemon(t *testing.T) {
+	source, err := os.ReadFile("../../../../../daemon/crates/core/src/capability_report.rs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, after, _ := strings.Cut(string(source), "pub struct Card {")
+	fields, _, _ := strings.Cut(after, "\n}")
+	var daemon, ours []string
+	for _, m := range regexp.MustCompile(`(?m)^    pub (\w+):`).FindAllStringSubmatch(fields, -1) {
+		daemon = append(daemon, m[1])
+	}
+	for _, f := range reflect.VisibleFields(reflect.TypeFor[store.Card]()) {
+		ours = append(ours, f.Tag.Get("json"))
+	}
+	if len(daemon) == 0 || !slices.Equal(daemon, ours) {
+		t.Errorf("the daemon sends %v, this service knows %v", daemon, ours)
+	}
+}
+
 func TestCapabilityReportREST_RefusesWhatNoMachineIs(t *testing.T) {
 	h := newTestHandler(t)
 	id := machine(t, h).ID

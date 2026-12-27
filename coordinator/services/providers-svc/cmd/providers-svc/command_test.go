@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"io"
 	"strings"
 	"testing"
 
@@ -58,6 +59,56 @@ func TestVersions(t *testing.T) {
 		}
 		if strings.Contains(out.String(), "\x1b") {
 			t.Errorf("%q: the name of a machine moves the terminal", c.args)
+		}
+	}
+}
+
+func TestComputers(t *testing.T) {
+	st := store.NewInMemory()
+	const mac = "22222222-2222-4222-8222-222222222222"
+	if err := st.CreateProvider(t.Context(), &store.Provider{ID: mac, DisplayName: "Studio\x1b[2J", OwnerUserID: "11111111-1111-4111-8111-111111111111"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range []store.AIReport{
+		{Version: "0.1.9", Chip: "Apple M1", MacOS: "15.7", Cores: 8, FastCores: 4, GraphicsCores: 7, MemoryMiB: 8192, GraphicsMiB: 5461,
+			Missing: []string{"no room for a larger one"}, Measured: []store.AIMeasured{
+				{Model: "whisper-small.en", MiddleMS: 700, SlowMS: 811, FirstMS: 690, LoadedMS: 900, Work: 20000, WrongPercent: new(2)},
+				{Model: "whisper-small.en", Neural: true, Why: "a \x1b reason"},
+				{Model: "gemma-4-e2b", Kind: "chat", MiddleMS: 2000, Work: 64},
+			}},
+		{Version: "0.1.10", Chip: "Apple M1"},
+	} {
+		if err := st.AISays(t.Context(), mac, r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, c := range []struct{ machine, list, says string }{
+		{"all", "a,b", "all: a, b\n"}, {mac, "c", mac + ": c\n"}, {mac, "-", mac + ": iogridd decides\n"},
+	} {
+		var out strings.Builder
+		if err := listen(t.Context(), st, c.machine, c.list, &out); err != nil || out.String() != c.says {
+			t.Errorf("listen %s %s: %q, %v", c.machine, c.list, out.String(), err)
+		}
+	}
+	for _, c := range [][2]string{{"nobody", "a"}, {"all", "a b"}} {
+		if err := listen(t.Context(), st, c[0], c[1], io.Discard); err == nil {
+			t.Errorf("listen %q is taken", c)
+		}
+	}
+	if got, err := st.AIListeners(t.Context(), mac); err != nil || len(got) != 2 {
+		t.Errorf("it shall have %q, %v", got, err)
+	}
+	var out strings.Builder
+	if err := computers(t.Context(), st, &out); err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+	if len(lines) != 6 || strings.Contains(out.String(), "\x1b") {
+		t.Errorf("%d lines:\n%s", len(lines), out.String())
+	}
+	for _, words := range []string{"Apple M1, 4+4 cores, 7 for graphics", "5461 MiB", "graphics       700     811      690    900     28.6 times real time  2 %", "neural engine", "32 tokens a second", "a reason", "no room for a larger one", "0.1.10"} {
+		if !strings.Contains(out.String(), words) {
+			t.Errorf("it does not say %q:\n%s", words, out.String())
 		}
 	}
 }

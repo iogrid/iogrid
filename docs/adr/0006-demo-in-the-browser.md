@@ -112,7 +112,7 @@ limits stay, and nothing else ends a phone that shows its picture:
 
 - what the maker of a link sets for this link, and nobody for him: an end after so many seconds without a touch, a number of minutes for one phone, a number of starts, a last day;
 - what protects the machines: a start that never shows a picture, a Mac or a session that is lost, the size of an app, and section 7;
-- his own end: `GET /v1/demos` lists the phones that run at his cost, `DELETE /v1/demos/{id}` ends one.
+- his own end: `GET /v1/demos` lists the phones of his links that run at his cost, `DELETE /v1/demos/{id}` ends one.
 
 A closed page ends nothing: the phone is his who pays, not the visitor's whose browser was closed. The price: a stranger who closes the page
 leaves a phone behind that costs its owner money until he ends it. So the list shows it, and a limit without a touch is one field. A

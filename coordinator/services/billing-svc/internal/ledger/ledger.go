@@ -18,6 +18,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/iogrid/iogrid/coordinator/shared/phoneday"
+	"github.com/iogrid/iogrid/coordinator/shared/programprice"
 )
 
 // Grid is one GRID. Every amount here is a whole number of 0.000000001 GRID.
@@ -70,6 +71,9 @@ var waitFor = map[string]string{
 	"minutes":     "the open builds hold the minutes of this key for 24 hours",
 	"open_builds": "too many open builds",
 	"submissions": "too many builds in one hour",
+
+	"open_programs":     "too many programs at once",
+	"programs_per_hour": "too many programs in one hour",
 }
 
 // Refusal is a "no" that stays a "no" when the same call is repeated. Any other
@@ -95,6 +99,8 @@ type Limits struct {
 	OpenBuilds          int // per key
 	BuildsPerHour       int // per key
 	WorkspaceOpenBuilds int
+	OpenPrograms        int // per workspace, each copy is one
+	ProgramsPerHour     int // per workspace, and each computer that a copy gets is one
 	GrantMax            int64
 	GrantsPerDay        int64 // of all workspaces, in 24 hours
 	BookedPerDay        int64 // the same, of money from our wallet
@@ -113,7 +119,7 @@ type Limits struct {
 	PayoutAllPerDay   int64 // of all owners together, at least what one may have
 }
 
-// Ledger is the only writer of the tables of the migrations 0011, 0013, 0014 and 0016 to 0023, but for
+// Ledger is the only writer of the tables of the migrations 0011, 0013, 0014 and 0016 to 0024, but for
 // payout_attempt of 0015, which payout-svc writes.
 type Ledger struct {
 	pool    *pgxpool.Pool
@@ -128,6 +134,7 @@ type Hold struct {
 	BuildID         string
 	WorkspaceID     uuid.UUID
 	APIKey          string
+	Kind            string
 	Price           int64 // of one minute
 	ReservedMinutes int
 	ChargedMinutes  int
@@ -221,7 +228,7 @@ func move(ctx context.Context, tx pgx.Tx, workspace uuid.UUID, available, reserv
 
 const holdColumns = `h.build_id, h.workspace_id, h.api_key, h.price, h.reserved_minutes, h.charged_minutes,
 	h.provider_id, h.reason, h.created_at, h.closed_at, h.first_minutes, h.slice, h.earned_minutes,
-	h.phone_id, h.low_price, h.first_low, h.reserved_low, h.earned_low, h.charged_low,
+	h.phone_id, h.low_price, h.first_low, h.reserved_low, h.earned_low, h.charged_low, h.kind,
 	EXISTS (SELECT 1 FROM credit_entry e WHERE e.kind = 'refund' AND e.reference = h.build_id),
 	coalesce((SELECT e.available FROM credit_entry e WHERE e.kind = 'refund' AND e.reference = h.build_id), 0)`
 
@@ -229,7 +236,7 @@ func (h *Hold) columns() []any {
 	return []any{&h.BuildID, &h.WorkspaceID, &h.APIKey, &h.Price, &h.ReservedMinutes, &h.ChargedMinutes,
 		&h.ProviderID, &h.Reason, &h.CreatedAt, &h.ClosedAt, &h.FirstMinutes, &h.Slice,
 		&h.EarnedMinutes, &h.PhoneID, &h.LowPrice, &h.FirstLow, &h.ReservedLow, &h.EarnedLow, &h.ChargedLow,
-		&h.Refunded, &h.RefundedAmount}
+		&h.Kind, &h.Refunded, &h.RefundedAmount}
 }
 
 type querier interface {
@@ -259,6 +266,15 @@ type Order struct {
 	// PhoneID is the phone of "My phones" that it opens, only with Renewable: the first minutes
 	// of its day have the full price, the others the low one.
 	PhoneID string
+	// Program is the size of a customer's program, which is no build. Platform and PhoneID are empty then.
+	Program *programprice.Size
+}
+
+func (o Order) kind() string {
+	if o.Program != nil {
+		return Program
+	}
+	return Build
 }
 
 // Reserve moves the credit for the longest time that the build may take from the
@@ -269,10 +285,16 @@ func (l *Ledger) Reserve(ctx context.Context, o Order) (Hold, error) {
 	err := l.locked(ctx, o.WorkspaceID, func(tx pgx.Tx, a account) (*Refusal, error) {
 		wanted := Hold{WorkspaceID: o.WorkspaceID, PhoneID: o.PhoneID}
 		var price, low *int64
-		if err := tx.QueryRow(ctx, `
+		var err error
+		if err = tx.QueryRow(ctx, `
 			SELECT (SELECT amount FROM price WHERE item = $1), (SELECT amount FROM price WHERE item = $2), clock_timestamp()`,
 			minuteOf[o.Platform], phoneLowMinute).Scan(&price, &low, &wanted.CreatedAt); err != nil {
 			return nil, err
+		}
+		if o.Program != nil {
+			if price, err = programMinute(ctx, tx, *o.Program); err != nil {
+				return nil, err
+			}
 		}
 		if price == nil || o.PhoneID != "" && low == nil {
 			return nil, ErrNoPrice
@@ -303,7 +325,7 @@ func (l *Ledger) Reserve(ctx context.Context, o Order) (Hold, error) {
 				return refuse(h.Reason, needed, a.available), nil
 			case h.ClosedAt != nil:
 				return &Refusal{Code: HoldClosed, Message: "the hold of this build is closed"}, nil
-			case h.APIKey != o.APIKey || h.Renewable() != o.Renewable ||
+			case h.APIKey != o.APIKey || h.Kind != o.kind() || h.Renewable() != o.Renewable ||
 				!o.Renewable && h.ReservedMinutes != o.Minutes:
 				return &Refusal{Code: OtherContent, Message: "this build has a hold for another time or key"}, nil
 			case h.PhoneID != "" && o.PhoneID != "" && h.PhoneID != o.PhoneID:
@@ -319,17 +341,17 @@ func (l *Ledger) Reserve(ctx context.Context, o Order) (Hold, error) {
 		}
 		if reason != "" {
 			_, err := tx.Exec(ctx,
-				`INSERT INTO credit_hold (build_id, workspace_id, api_key, reason, closed_at)
-				 VALUES ($1, $2, $3, $4, clock_timestamp())`, o.BuildID, o.WorkspaceID, o.APIKey, reason)
+				`INSERT INTO credit_hold (build_id, workspace_id, api_key, kind, reason, closed_at)
+				 VALUES ($1, $2, $3, $4, $5, clock_timestamp())`, o.BuildID, o.WorkspaceID, o.APIKey, o.kind(), reason)
 			return refuse(reason, needed, a.available), err
 		}
 		if _, err := tx.Exec(ctx,
 			`INSERT INTO credit_hold (build_id, workspace_id, api_key, price, reserved_minutes, first_minutes,
-			                          phone_id, low_price, reserved_low, first_low, priced_minutes)
+			                          phone_id, low_price, reserved_low, first_low, priced_minutes, kind)
 			 VALUES ($1, $2, $3, $4, $5::integer, CASE WHEN $6::boolean THEN $5::integer END,
-			         $7, $8::bigint, $9, $9, CASE WHEN $8::bigint > 0 THEN $5::integer ELSE 0 END)`,
+			         $7, $8::bigint, $9, $9, CASE WHEN $8::bigint > 0 THEN $5::integer ELSE 0 END, $10)`,
 			o.BuildID, o.WorkspaceID, o.APIKey, wanted.Price, o.Minutes, o.Renewable,
-			wanted.PhoneID, wanted.LowPrice, wanted.ReservedLow); err != nil {
+			wanted.PhoneID, wanted.LowPrice, wanted.ReservedLow, o.kind()); err != nil {
 			return nil, err
 		}
 		if err := post(ctx, tx, entry{o.WorkspaceID, "reserve", o.BuildID, -needed, needed, buildGateway, ""}); err != nil {
@@ -350,19 +372,21 @@ const buildGateway = "build-gateway"
 
 // reasonAgainst returns why the order is refused, or "". First what stays true
 // when the open builds have ended, then what changes with them. The minutes of a day are
-// a limit for builds with a fixed time: one without is limited by the credit alone.
+// a limit for builds with a fixed time: one without is limited by the credit alone. Only what is
+// of its kind counts against an order, but for the credit.
 func (l *Ledger) reasonAgainst(ctx context.Context, tx pgx.Tx, o Order, a account, needed int64) (string, error) {
-	var all, open, inHour, held, charged int
+	var all, allInHour, open, inHour, held, charged int
 	if err := tx.QueryRow(ctx, `
 		SELECT count(*) FILTER (WHERE closed_at IS NULL),
+		       count(*) FILTER (WHERE created_at > now() - interval '1 hour'),
 		       count(*) FILTER (WHERE closed_at IS NULL AND api_key = $2),
 		       count(*) FILTER (WHERE created_at > now() - interval '1 hour' AND api_key = $2),
 		       coalesce(sum(reserved_minutes) FILTER (WHERE closed_at IS NULL AND api_key = $2 AND first_minutes IS NULL), 0),
 		       coalesce(sum(charged_minutes) FILTER (WHERE api_key = $2 AND first_minutes IS NULL), 0)
 		  FROM credit_hold
-		 WHERE workspace_id = $1 AND reserved_minutes > 0
+		 WHERE workspace_id = $1 AND reserved_minutes > 0 AND kind = $3
 		   AND (closed_at IS NULL OR closed_at > now() - interval '24 hours')`,
-		o.WorkspaceID, o.APIKey).Scan(&all, &open, &inHour, &held, &charged); err != nil {
+		o.WorkspaceID, o.APIKey, o.kind()).Scan(&all, &allInHour, &open, &inHour, &held, &charged); err != nil {
 		return "", err
 	}
 	switch {
@@ -370,6 +394,14 @@ func (l *Ledger) reasonAgainst(ctx context.Context, tx pgx.Tx, o Order, a accoun
 		return AccountFrozen, nil
 	case a.available+a.reserved < needed:
 		return InsufficientCredit, nil
+	case o.Program != nil && allInHour >= l.limits.ProgramsPerHour:
+		return "programs_per_hour", nil
+	case o.Program != nil && all >= l.limits.OpenPrograms:
+		return "open_programs", nil
+	case o.Program != nil && a.available < needed:
+		return "credit", nil
+	case o.Program != nil:
+		return "", nil
 	case !o.Renewable && charged+o.Minutes > l.limits.MinutesPerDay:
 		return DailyLimitReached, nil
 	case inHour >= l.limits.BuildsPerHour:
@@ -674,18 +706,27 @@ type Account struct {
 	FrozenAt            *time.Time
 	FrozenWhy           string
 	UpdatedAt           time.Time
+	// ProgramsUsed is what the programs that run have been charged so far, and what the answered calls for AI
+	// cost. It is still in Reserved: a hold is taken off the account at its end, and that of a program that stays
+	// may be weeks away.
+	ProgramsUsed int64
 }
 
 // everEarned is what of the credit of an account a its owner earned.
 const everEarned = `coalesce((SELECT sum(e.available) FROM credit_entry e WHERE e.workspace_id = a.workspace_id AND e.kind = 'earned'), 0)::bigint`
 
+// usedByPrograms is ProgramsUsed of an account a.
+const usedByPrograms = `(SELECT coalesce(sum(h.price * coalesce(i.used, h.earned_minutes)), 0)::bigint
+	  FROM credit_hold h LEFT JOIN ai_hold i USING (build_id)
+	 WHERE h.workspace_id = a.workspace_id AND h.closed_at IS NULL AND h.kind IN ('program', 'ai'))`
+
 // Account returns the credit of one workspace, zero for one that never had any.
 func (l *Ledger) Account(ctx context.Context, workspace uuid.UUID) (Account, error) {
 	a := Account{WorkspaceID: workspace}
 	err := l.pool.QueryRow(ctx, `
-		SELECT available, reserved, `+everEarned+`, frozen_at, frozen_why, updated_at
+		SELECT available, reserved, `+everEarned+`, frozen_at, frozen_why, updated_at, `+usedByPrograms+`
 		  FROM credit_account a WHERE workspace_id = $1`, workspace).
-		Scan(&a.Available, &a.Reserved, &a.Earned, &a.FrozenAt, &a.FrozenWhy, &a.UpdatedAt)
+		Scan(&a.Available, &a.Reserved, &a.Earned, &a.FrozenAt, &a.FrozenWhy, &a.UpdatedAt, &a.ProgramsUsed)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return a, nil
 	}
@@ -703,14 +744,14 @@ func (l *Ledger) MinutePrices(ctx context.Context) (ios, android int64, err erro
 // Accounts returns the frozen workspaces, then the 200 that changed last.
 func (l *Ledger) Accounts(ctx context.Context) ([]Account, error) {
 	rows, err := l.pool.Query(ctx, `
-		SELECT workspace_id, available, reserved, `+everEarned+`, frozen_at, frozen_why, updated_at
+		SELECT workspace_id, available, reserved, `+everEarned+`, frozen_at, frozen_why, updated_at, `+usedByPrograms+`
 		  FROM credit_account a ORDER BY frozen_at IS NULL, updated_at DESC LIMIT 200`)
 	if err != nil {
 		return nil, err
 	}
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (Account, error) {
 		var a Account
-		err := row.Scan(&a.WorkspaceID, &a.Available, &a.Reserved, &a.Earned, &a.FrozenAt, &a.FrozenWhy, &a.UpdatedAt)
+		err := row.Scan(&a.WorkspaceID, &a.Available, &a.Reserved, &a.Earned, &a.FrozenAt, &a.FrozenWhy, &a.UpdatedAt, &a.ProgramsUsed)
 		return a, err
 	})
 }

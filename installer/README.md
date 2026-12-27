@@ -152,7 +152,14 @@ Good to know:
   `pair`, `configure` and `ios-image` when the state folder is in the folder of a person.
 - **VPN exit:** the internet must reach UDP port 51820
   ([runbook](../docs/runbooks/vpn/operator-paired-daemon.md)).
-- **Docker** is not installed: container work is switched off in the program.
+- **Programs of customers** (`IOGRID_PROGRAMS=1`, Linux only, [ADR 0014](../docs/adr/)): a second
+  system service, `iogrid-programs`, is root and locks each program in with gVisor. Its tools (gVisor
+  and containerd, fixed versions and checksums) are in `/usr/local/lib/iogrid-programs`, images and what
+  programs write in `/var/lib/iogrid-programs`. An installation of Docker is neither used nor touched. A
+  graphics card needs a driver of NVIDIA that this version of gVisor knows; `iogridd status` says in one
+  sentence when it does not. An update of the program ends what runs there. The `.deb` and `.rpm` do not
+  bring the tools: this option of the command does, also on a computer that has one of them.
+  `IOGRID_PROGRAMS=0` and `sudo iogridd uninstall` remove all of it.
 - **Linux needs systemd and glibc 2.35 or newer** (Ubuntu 22.04, Debian 12,
   Fedora 36). There is no build for Alpine.
 - **Windows on ARM** runs the amd64 program.
@@ -241,5 +248,7 @@ that matter, programs started by hand, the service of an older installer, a VPN 
 a token of another account, a suspended machine, that the token is on no command line,
 and the removal. `e2e.sh` also updates a machine from release 0.1.3, which it downloads
 from GitHub: on macOS that Mac then gets the real Tart and Softnet, and the uninstall has to
-remove them. The scripts install and remove the program for real: run them only on
-a machine that can be thrown away.
+remove them. What a Mac gets depends on its memory, and the Mac of a pull request has another one
+than that of a release. So each of them goes both ways: `e2e.sh` serves `install.sh` with 16 GB in
+the place of what the Mac says, and with 8. The scripts install and remove the program for real:
+run them only on a machine that can be thrown away.

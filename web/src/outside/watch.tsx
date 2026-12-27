@@ -3,6 +3,7 @@
 import * as React from "react";
 
 import { Button, Phone } from "@/design";
+import { SHOWN } from "@/outside/shown";
 
 /** An Android opens in so many seconds. */
 const SECONDS = 40;
@@ -67,6 +68,18 @@ export function Watch({ size, children, below }: { size: number; children: React
     const timer = setTimeout(() => setLeft(left > 0 ? left - 1 : null), left > 0 ? 100 : 1_500);
     return () => clearTimeout(timer);
   }, [left]);
+  const open = () => {
+    setSeen(true);
+    setLeft(SECONDS);
+  };
+  // The first look leads here with "See one open": then it opens, without a second press.
+  React.useEffect(() => {
+    const led = (e: MouseEvent) => {
+      if (e.target instanceof Element && e.target.closest(`a[href$="#${SHOWN}"]`)) open();
+    };
+    document.addEventListener("click", led);
+    return () => document.removeEventListener("click", led);
+  }, []);
   const now = STEPS.findIndex(([until]) => (left ?? 0) > until);
   return (
     <>
@@ -75,8 +88,7 @@ export function Watch({ size, children, below }: { size: number; children: React
         <Button
           look="word"
           onClick={() => {
-            setSeen(true);
-            setLeft(SECONDS);
+            open();
             phone.current?.scrollIntoView?.({ block: "nearest" });
           }}
         >
@@ -84,7 +96,7 @@ export function Watch({ size, children, below }: { size: number; children: React
         </Button>
       </div>
       {seen ? (
-        <p className="faster" role="status">
+        <p className="vh" role="status">
           {left === null ? "It is open." : "An Android opens."} Shown ten times faster: it takes about {SECONDS} seconds.
         </p>
       ) : null}
@@ -105,6 +117,11 @@ export function Watch({ size, children, below }: { size: number; children: React
                     </li>
                   ))}
                 </ol>
+                <p>
+                  Ten times faster here.
+                  <br />
+                  It takes about {SECONDS} seconds.
+                </p>
               </div>
             )}
           </Phone>

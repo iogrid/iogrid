@@ -10,6 +10,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/auth"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/builds"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/demos"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/server"
@@ -25,6 +26,8 @@ type HTTP struct {
 	// Token is what gateway-bff shows. It has checked that the person is a member of the workspace.
 	Token   string
 	Callers *workload.Receiver // counts who calls
+	// Keys says whose key a program shows. nil: no key opens a phone here.
+	Keys auth.Validator
 	// Base is https://<host> under which a browser sends its file, and Origins are the websites whose pages may.
 	Base    string
 	Origins []string
@@ -45,7 +48,7 @@ const (
 //	GET    .../phones/apps              what one can be made with
 //	POST   .../phones/apps              a permit to send an app from one's own device
 //	GET    .../phones/{id}
-//	PATCH  .../phones/{id}              another name
+//	PATCH  .../phones/{id}              another name, or another size for its next opening
 //	DELETE .../phones/{id}              for 7 days it can be brought back
 //	POST   .../phones/{id}/apps         one more app, or a new build of one that is there
 //	DELETE .../phones/{id}/apps/{app}
@@ -65,6 +68,8 @@ const (
 //	GET    /v1/phones/{phone}/openings/{opening}/data
 //	PUT    /v1/phones/{phone}/openings/{opening}/data
 //	POST   /v1/phones/{phone}/openings/{opening}/done
+//
+// And those for a program with a key of the workspace, at mountKeys.
 func (h HTTP) Mount(r chi.Router) {
 	r.Route(appsPath+"{id}", func(r chi.Router) {
 		r.Use(h.fromPage)
@@ -72,6 +77,7 @@ func (h HTTP) Mount(r chi.Router) {
 		r.With(sharedserver.IdleLimit(idle)).Put("/", h.take)
 	})
 	r.Route("/v1/phones/{phone}/openings/{opening}", h.machine)
+	h.mountKeys(r)
 	r.Route(inside, func(r chi.Router) {
 		r.Use(h.guard, middleware.Timeout(time.Minute))
 		r.Get("/", h.list)
@@ -81,7 +87,7 @@ func (h HTTP) Mount(r chi.Router) {
 		r.Get("/{id}", h.about(func(r *http.Request, workspace, id string) (any, error) {
 			return h.Service.Get(r.Context(), workspace, id)
 		}))
-		r.Patch("/{id}", h.rename)
+		r.Patch("/{id}", h.change)
 		r.Delete("/{id}", h.about(func(r *http.Request, workspace, id string) (any, error) {
 			return nil, h.Service.Delete(r.Context(), workspace, id)
 		}))
@@ -127,7 +133,7 @@ func (h HTTP) about(call func(r *http.Request, workspace, id string) (any, error
 			fail(w, r, ErrNoPhone)
 			return
 		}
-		answer, err := call(r, chi.URLParam(r, "workspace"), id)
+		answer, err := call(r, workspaceOf(r), id)
 		switch {
 		case err != nil:
 			fail(w, r, err)
@@ -154,6 +160,8 @@ func (h HTTP) list(w http.ResponseWriter, r *http.Request) {
 		"whole": platforms(h.Service.demos.Whole),
 		// And those that can be made without any app. The page asks for one where this does not stand, as with a service from before.
 		"without_app": platforms(h.Service.demos.Whole),
+		// The sizes of each platform that has a choice, the smallest first. The page offers none where this does not stand.
+		"sizes": demos.Sizes,
 	}
 	// The phones are there without billing-svc as well. Then the page says nothing about credit.
 	if credit, err := h.Service.builds.Balance(r.Context(), workspace); err == nil {
@@ -174,7 +182,8 @@ func (h HTTP) permit(w http.ResponseWriter, r *http.Request) {
 	if !read(w, r, &body) {
 		return
 	}
-	u, err := h.Service.Permit(r.Context(), chi.URLParam(r, "workspace"), body.User, body.FileName, body.Bytes)
+	workspace, user := caller(r, body.User)
+	u, err := h.Service.Permit(r.Context(), workspace, user, body.FileName, body.Bytes)
 	if err != nil {
 		fail(w, r, err)
 		return
@@ -230,7 +239,9 @@ func (h HTTP) make(w http.ResponseWriter, r *http.Request) {
 	if !read(w, r, &body) {
 		return
 	}
-	p, err := h.Service.Make(r.Context(), chi.URLParam(r, "workspace"), body)
+	workspace, user := caller(r, body.User)
+	body.User = user
+	p, err := h.Service.Make(r.Context(), workspace, body)
 	if err != nil {
 		fail(w, r, err)
 		return
@@ -248,15 +259,16 @@ func (h HTTP) addApp(w http.ResponseWriter, r *http.Request) {
 	})(w, r)
 }
 
-func (h HTTP) rename(w http.ResponseWriter, r *http.Request) {
+func (h HTTP) change(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		Name string `json:"name"`
+		Name string     `json:"name"`
+		Size demos.Size `json:"size"`
 	}
 	if !read(w, r, &body) {
 		return
 	}
 	h.about(func(r *http.Request, workspace, id string) (any, error) {
-		return h.Service.Rename(r.Context(), workspace, id, body.Name)
+		return h.Service.Change(r.Context(), workspace, id, body.Name, body.Size)
 	})(w, r)
 }
 
@@ -265,6 +277,10 @@ func (h HTTP) open(w http.ResponseWriter, r *http.Request) {
 	if r.ContentLength != 0 && !read(w, r, &c) { // most say nothing
 		return
 	}
+	h.opens(w, r, c)
+}
+
+func (h HTTP) opens(w http.ResponseWriter, r *http.Request, c Choice) {
 	h.about(func(r *http.Request, workspace, id string) (any, error) {
 		d, fresh, err := h.Service.Open(r.Context(), workspace, id, c)
 		if err != nil || !fresh {
@@ -285,7 +301,7 @@ func fail(w http.ResponseWriter, r *http.Request, err error) {
 	case errors.As(err, &no):
 		status := demos.StatusOf(no)
 		switch no {
-		case ErrName, ErrBundle, ErrWrongFile, ErrHeader, ErrBody, ErrChecksum, ErrBrokeOff:
+		case ErrName, ErrBundle, ErrWrongFile, ErrHeader, ErrBody, ErrChecksum, ErrBrokeOff, ErrIdle:
 			status = http.StatusBadRequest
 		case ErrNoPermit, ErrKey:
 			status = http.StatusUnauthorized
