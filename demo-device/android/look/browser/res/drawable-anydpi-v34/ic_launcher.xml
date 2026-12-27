@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The browser: a globe. -->
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background>
+        <shape>
+            <gradient
+                android:angle="270"
+                android:endColor="#15626D"
+                android:startColor="#3FA9B0" />
+        </shape>
+    </background>
+    <foreground>
+        <vector
+            android:width="108dp"
+            android:height="108dp"
+            android:viewportWidth="108"
+            android:viewportHeight="108">
+            <path
+                android:pathData="M36,54 a18,18 0 1 1 36,0 a18,18 0 1 1 -36,0 z"
+                android:strokeColor="#FFFFFF"
+                android:strokeLineCap="round"
+                android:strokeLineJoin="round"
+                android:strokeWidth="3.6" />
+            <path
+                android:pathData="M54,36 c-10,10.5 -10,25.5 0,36 c10,-10.5 10,-25.5 0,-36 z"
+                android:strokeColor="#FFFFFF"
+                android:strokeLineCap="round"
+                android:strokeLineJoin="round"
+                android:strokeWidth="3.6" />
+            <path
+                android:pathData="M36.5,54 h35"
+                android:strokeColor="#FFFFFF"
+                android:strokeLineCap="round"
+                android:strokeLineJoin="round"
+                android:strokeWidth="3.6" />
+        </vector>
+    </foreground>
+</adaptive-icon>

@@ -69,6 +69,7 @@ type OpenPhone struct {
 type Run struct {
 	BuildID string `json:"build_id"`
 	Phone   bool   `json:"phone,omitempty"`
+	PhoneID string `json:"-"` // of "My phones"
 	// Since is when it began to cost something.
 	Since   time.Time     `json:"since"`
 	Minutes int           `json:"minutes"`
@@ -112,7 +113,7 @@ func (s *Service) Balance(ctx context.Context, workspaceID string) (Balance, err
 		minutes, next := b.used(c), now
 		if minutes > 0 {
 			// Without a time that counts it is what slices of the release before have charged, and it may have no Mac any more.
-			r, from := Run{BuildID: b.ID, Phone: b.endless(), Since: b.SubmittedAt, Minutes: minutes}, b.SubmittedAt
+			r, from := Run{BuildID: b.ID, Phone: b.endless(), PhoneID: b.Hold.PhoneID, Since: b.SubmittedAt, Minutes: minutes}, b.SubmittedAt
 			if c != nil {
 				r.Since, from = c.from, c.from.Add(c.away)
 			}

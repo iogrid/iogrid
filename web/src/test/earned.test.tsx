@@ -83,7 +83,7 @@ const place = (name: string) =>
 const head = () => screen.getByTestId("earned");
 const come = (n = 9) => screen.findByText(new RegExp(`earned so far, by ${n}`));
 
-describe("What my Macs earned", () => {
+describe("What my computers earned", () => {
   it("shows one large number, and where each part of it is now", async () => {
     render(<Earned />);
     await come();
@@ -163,7 +163,7 @@ describe("What my Macs earned", () => {
     delete answers[EARNINGS];
     render(<Earned />);
     await screen.findByTitle("build-new");
-    expect(head()).toHaveTextContent("What your Macs earned does not answer right now.");
+    expect(head()).toHaveTextContent("What your computers earned does not answer right now.");
     expect(head()).not.toHaveTextContent(/not open|You get/);
   });
 
@@ -419,7 +419,7 @@ describe("What my Macs earned", () => {
   it("shows a dash and not a zero when the server does not answer", async () => {
     answers = { [DASHBOARD]: { has_provider: true } };
     const { container } = render(<Earned />);
-    expect(await screen.findByText(/^What your Macs earned does not answer right now\. Nothing of it is lost/)).toBeVisible();
+    expect(await screen.findByText(/^What your computers earned does not answer right now\. Nothing of it is lost/)).toBeVisible();
     expect(await screen.findByText(/^This list does not answer right now/)).toBeVisible();
     expect(head()).toHaveTextContent(/^–/);
     expect(container).not.toHaveTextContent(/\d GRID|Nothing here/);
@@ -435,8 +435,8 @@ describe("What my Macs earned", () => {
     answers[DASHBOARD] = { has_provider: false };
     earnings.earned = sum(0, 0);
     render(<Earned />);
-    expect(await screen.findByText("None of your Macs is connected, so nothing is earned here yet.")).toBeVisible();
-    expect(screen.getByRole("link", { name: "Connect a Mac" })).toHaveAttribute("href", "/macs/new");
+    expect(await screen.findByText("None of your computers is connected, so nothing is earned here yet.")).toBeVisible();
+    expect(screen.getByRole("link", { name: "Add a computer" })).toHaveAttribute("href", "/macs/new");
     expect(screen.queryByText("Order by order")).toBeNull();
   });
 
@@ -444,13 +444,13 @@ describe("What my Macs earned", () => {
     answers[DASHBOARD] = { has_provider: false };
     earnings.earned = sum(0, 0);
     render(<Earned />);
-    expect(await screen.findByRole("link", { name: "Connect a Mac" })).toBeVisible();
+    expect(await screen.findByRole("link", { name: "Add a computer" })).toBeVisible();
     await waitFor(() => expect(screen.getByTestId("my-wallet")).toHaveTextContent("9xQe"));
     cleanup();
 
     delete answers[EARNINGS]; // and when what he earned does not answer
     render(<Earned />);
-    expect(await screen.findByRole("link", { name: "Connect a Mac" })).toBeVisible();
+    expect(await screen.findByRole("link", { name: "Add a computer" })).toBeVisible();
     await waitFor(() => expect(screen.getByTestId("my-wallet")).toHaveTextContent("9xQe"));
   });
 });

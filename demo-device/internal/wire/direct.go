@@ -172,7 +172,7 @@ func ReadDirect(raw []byte) (m Message, ok bool, err error) {
 		m.Text = printable(m.Text)
 		ok = m.Text != ""
 	case "key":
-		ok, err = word("key", &m.Key, "enter", "delete", "tab", "escape", "arrow-up", "arrow-down", "arrow-left", "arrow-right")
+		ok, err = word("key", &m.Key, "enter", "delete", "tab", "escape", "arrow-up", "arrow-down", "arrow-left", "arrow-right", "clear")
 	case "button":
 		ok, err = word("name", &m.Name, "home", "back")
 	case "rotate":

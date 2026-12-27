@@ -139,15 +139,22 @@ func (p *phoneTool) passOf(ctx context.Context, who string) (*pass, error) {
 	if len(found) > 1 {
 		return nil, refuse(exitNoPhone, "%d open phones are called %s: take the id that \"iogrid phone list\" shows", len(found), quote(who))
 	}
-	id := who
-	if p.c.apiKey != "" {
-		phone, err := p.phone(ctx, who)
-		if err != nil {
-			return nil, err
-		}
-		id = phone.ID
+	if p.c.apiKey == "" {
+		return nil, notOpen(who, "")
 	}
-	return nil, notOpen(id, "")
+	phone, err := p.phone(ctx, who)
+	if err != nil {
+		return nil, err
+	}
+	switch phone.State {
+	case "deleted":
+		return nil, isDeleted(phone)
+	case "running":
+		return nil, notOpen(phone.ID, "the phone is open, but was not opened with this tool on this computer")
+	case "saving":
+		return nil, notOpen(phone.ID, "the phone is paused, and its files are still being saved")
+	}
+	return nil, notOpen(phone.ID, "the phone is paused")
 }
 
 func notOpen(id, why string) error {

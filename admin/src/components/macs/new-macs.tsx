@@ -2,7 +2,7 @@
 
 import * as React from "react";
 
-import { Button, Details, Facts, Trouble } from "@/design";
+import { Button, Details, Facts, OsSign, Trouble } from "@/design";
 import { hostInfoLines } from "@/lib/host-info";
 import { ago, count, when } from "@/lib/words";
 
@@ -36,7 +36,10 @@ export function NewMacs({ list, programs, now }: { list: Standing<MacList, Mac>;
       <Cases list={list} testId="new-mac">
         {(mac) => (
           <>
-            <h3>{nameOf(mac)}</h3>
+            <h3 className="withos">
+              <OsSign platform={mac.hostInfo?.platform} />
+              {nameOf(mac)}
+            </h3>
             <Asked at={mac.buildCheck!.askedAt!} now={now} />
             <MacFacts mac={mac} all={macs} program={programs?.find((p) => p.provider_id === idOf(mac))} now={now} />
             <div className="row">

@@ -55,7 +55,7 @@ export function Shown({ workspace, shown, failed, onChanged }: Props) {
   const links = (label: string, all: ShownLink[]) => (
     <Rows label={label}>
       {all.map((l) => (
-        <Row key={l.id} picture={<AppSign name={l.app} />} title={opened(l, shown.counted_days)} more={standing(l)}>
+        <Row key={l.id} picture={<AppSign name={l.app} os={l.platform} />} title={opened(l, shown.counted_days)} more={standing(l)}>
           <Still ready={ready || !l.over} className="row">
             <ButtonLink look="line" small about={`to ${l.app}`} href={showOf(workspace, l)}>
               Make a new link

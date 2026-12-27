@@ -185,10 +185,10 @@ test("a new customer uses his own app on a phone until his GRID are used up, and
   await billing.close();
   await phone.getByRole("button", { name: "Pause", exact: true }).click();
   await expect(phone.getByRole("heading", { name: "My Android phone is paused." })).toBeVisible();
-  await expect(phone.getByText(/^Saved at .*\. It opens as you left it\.$/)).toBeVisible({ timeout: 40_000 });
+  await expect(phone.getByText(/^Saved at .*\. Its apps and their files stay, open apps are closed\.$/)).toBeVisible({ timeout: 40_000 });
   expect(await mac.ended, "it has saved, and the Mac is free again").toBe(0);
   expect(mac.said()).toContain("a new phone");
-  await expect(about.getByText(/^Paused at .*\. Everything is kept, it opens as you left it\.$/)).toBeVisible({ timeout: 40_000 });
+  await expect(about.getByText(/^Paused at .*\. Its apps and their files stay, open apps are closed\.$/)).toBeVisible({ timeout: 40_000 });
   await expect(about.getByText(/You have (1\.1|1|0\.6|0\.5) GRID/)).toBeVisible({ timeout: 40_000 });
   await keep(about, "6-saved");
 
@@ -223,7 +223,7 @@ test("a new customer uses his own app on a phone until his GRID are used up, and
 
   // Nothing left: the phone is paused, all is saved, and one press pays and goes on.
   await expect(again.getByRole("heading", { name: "Your GRID are used up." })).toBeVisible({ timeout: 200_000 });
-  await expect(again.getByText(/^Saved at .*\. It opens as you left it\.$/)).toBeVisible({ timeout: 20_000 });
+  await expect(again.getByText(/^Saved at .*\. Its apps and their files stay, open apps are closed\.$/)).toBeVisible({ timeout: 20_000 });
   await expect(card).toContainText("Paused, your GRID are used up", { timeout: 20_000 });
   await expect(card.getByRole("link", { name: "Buy to open My Android phone" })).toBeVisible();
   expect(await next.ended, "the Mac is free again").toBe(0);
@@ -283,7 +283,7 @@ test("a new customer uses his own app on a phone until his GRID are used up, and
   const ends = async (mac: { ended: Promise<number | null> }) => {
     await list.getByRole("button", { name: "Pause", exact: true }).click();
     await expect(list.getByRole("heading", { name: "Empty is paused." })).toBeVisible();
-    await expect(list.getByText(/^Saved at .*\. It opens as you left it\.$/)).toBeVisible({ timeout: 40_000 });
+    await expect(list.getByText(/^Saved at .*\. Its apps and their files stay, open apps are closed\.$/)).toBeVisible({ timeout: 40_000 });
     expect(await mac.ended, "the Mac is free again").toBe(0);
   };
   const fifth = await phones.mac();

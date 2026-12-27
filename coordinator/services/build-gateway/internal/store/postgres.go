@@ -565,12 +565,21 @@ SELECT record - 'env_vars', job - 'statement' - 'measured', credit FROM build_ga
 
 // Holds implements Store.
 func (s *Postgres) Holds(ctx context.Context, workspaceID string, ids []string) (map[string]*builds.Hold, error) {
-	rows, err := s.pool.Query(ctx, `
-SELECT id, credit FROM build_gateway_builds WHERE id = ANY($1::text[]) AND workspace_id = $2 AND credit IS NOT NULL`, ids, workspaceID)
+	return s.holds(ctx, `id = ANY($1::text[]) AND workspace_id = $2 AND credit IS NOT NULL`, ids, workspaceID)
+}
+
+// PhoneHolds implements Store.
+func (s *Postgres) PhoneHolds(ctx context.Context, workspaceID string, since time.Time) (map[string]*builds.Hold, error) {
+	return s.holds(ctx, `workspace_id = $1 AND COALESCE(credit->>'phone_id', '') <> '' AND NOT COALESCE((credit->>'open')::boolean, false)
+   AND (credit->>'counts_until')::timestamptz > $2`, workspaceID, since)
+}
+
+func (s *Postgres) holds(ctx context.Context, which string, args ...any) (map[string]*builds.Hold, error) {
+	rows, err := s.pool.Query(ctx, `SELECT id, credit FROM build_gateway_builds WHERE `+which, args...)
 	if err != nil {
 		return nil, fmt.Errorf("build: holds: %w", err)
 	}
-	out := make(map[string]*builds.Hold, len(ids))
+	out := map[string]*builds.Hold{}
 	var id string
 	var hold []byte
 	if _, err := pgx.ForEachRow(rows, []any{&id, &hold}, func() error {

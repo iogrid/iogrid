@@ -17,7 +17,7 @@ import { PauseButton, Picture } from "./parts";
 const NEW = `${PLACES.macs}/new`;
 
 /**
- * My Macs. One: its page. Several: the list, and each has its page. None: the way to connect the first one.
+ * My computers. One: its page. Several: the list, and each has its page. None: the way to connect the first one.
  * `id`: the page of this one. `switches`: see programHasSwitches().
  */
 export function Macs({ id, switches }: { id?: string; switches: boolean }) {
@@ -35,7 +35,7 @@ export function Macs({ id, switches }: { id?: string; switches: boolean }) {
 
   if (!macs) {
     return (
-      <Plain title={read.loading ? "One moment" : "Your Macs do not answer right now."} busy={read.loading}>
+      <Plain title={read.loading ? "One moment" : "Your computers do not answer right now."} busy={read.loading}>
         {read.loading ? null : <p className="lead mt-3">What they earned is safe. We ask again by ourselves.</p>}
       </Plain>
     );
@@ -45,10 +45,10 @@ export function Macs({ id, switches }: { id?: string; switches: boolean }) {
   if (mac) return <OneMac key={mac.id} mac={mac} pauses={pauses} switches={switches} others={macs.length > 1} />;
   if (id) {
     return (
-      <Plain title="This Mac is not in your account.">
+      <Plain title="This computer is not in your account.">
         <p className="lead mt-3">It was taken out, or it belongs to another account.</p>
         <p className="mt-6">
-          <ButtonLink href={PLACES.macs}>See your Macs</ButtonLink>
+          <ButtonLink href={PLACES.macs}>See your computers</ButtonLink>
         </p>
       </Plain>
     );
@@ -89,7 +89,7 @@ function List({ macs, pauses }: { macs: HomeMac[]; pauses: Pauses }) {
             </Button>
           ) : null}
           <ButtonLink look="line" href={NEW}>
-            Connect another computer
+            Add another computer
           </ButtonLink>
         </div>
       </Head>
@@ -103,7 +103,7 @@ function List({ macs, pauses }: { macs: HomeMac[]; pauses: Pauses }) {
             return (
               <li className="stk" key={m.id}>
                 <Link className="macs" href={at} tabIndex={-1} aria-hidden="true">
-                  <Picture mac={m} width={96} />
+                  <Picture mac={m} />
                 </Link>
                 <div className="w">
                   <b>

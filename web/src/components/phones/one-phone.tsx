@@ -6,7 +6,7 @@ import type { Route } from "next";
 import { useRouter } from "next/navigation";
 
 import { WorkspaceNotice } from "@/components/dashboard/workspace-notice";
-import { AppSign, Button, Input, Phone as Drawn, Row, Rows, Section, Still, useSay } from "@/design";
+import { AppSign, Button, Input, OsSign, Phone as Drawn, Row, Rows, Section, Still, useSay } from "@/design";
 import { isOpen } from "@/lib/home/words";
 import { useOffer } from "@/lib/pay-and-open";
 import {
@@ -26,7 +26,9 @@ import {
   minutePrice,
   needsTokens,
   nextMinutes,
+  goesOnOpen,
   phonesOf,
+  STAYS,
   removeApp,
   renamePhone,
   saved,
@@ -164,7 +166,7 @@ function news(phone: Phone, credit?: PhoneCredit): string {
   const words = stopped(last.reason, phone);
   // Why it ended is of no use to him once he has bought more: it reads as if they were gone already.
   if (isPause(words) || (isUsedUp(words) && !needsTokens(phone, credit)))
-    return `Paused ${when(last.at)}. ${phone.keeps_data && phone.data && !phone.trouble ? "Everything is kept, it opens as you left it." : (saved(phone) ?? "")}`.trim();
+    return `Paused ${when(last.at)}. ${phone.keeps_data && phone.data && !phone.trouble ? STAYS : (saved(phone) ?? "")}`.trim();
   return `${words.title} ${words.text}`;
 }
 
@@ -227,6 +229,9 @@ function About({ workspace, all, phone, failed, ready, bring, again, onGone }: P
               <Drawn {...drawn(phone)} />
             </div>
             <div>
+              <div className="only-m kindm">
+                <OsSign os={platform} mark={open ? undefined : "paused"} />
+              </div>
               <h1 tabIndex={-1}>{name}</h1>
               <p role="status" className="lead" style={{ marginTop: 10 }}>
                 {news(phone, credit)}
@@ -254,7 +259,7 @@ function About({ workspace, all, phone, failed, ready, bring, again, onGone }: P
               <p id="price" className="small soft" style={{ marginTop: 18 }}>
                 {cost ? nextMinutes(cost) : has ? `${formatGrid(has.price)} for each started minute.` : "It costs GRID for each started minute, from the moment it is there."}
                 {!cost?.free && !buys && !others && credit ? ` ${enough(credit, platform, cost)}` : ""}
-                {open ? " If you only close its page, it stays open and goes on costing." : ""}
+                {open ? ` ${goesOnOpen("its page", phone.opening?.idle_seconds)}` : ""}
                 {has?.little && !buys && !credit?.frozen ? (
                   <>
                     {" "}

@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The calendar: a sheet with days. -->
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background>
+        <shape>
+            <gradient
+                android:angle="270"
+                android:endColor="#2C8261"
+                android:startColor="#6DBE96" />
+        </shape>
+    </background>
+    <foreground>
+        <vector
+            android:width="108dp"
+            android:height="108dp"
+            android:viewportWidth="108"
+            android:viewportHeight="108">
+            <path
+                android:fillColor="#FFFFFF"
+                android:pathData="M37,44 a4,4 0 0 1 4,-4 h26 a4,4 0 0 1 4,4 v23 a4,4 0 0 1 -4,4 h-26 a4,4 0 0 1 -4,-4 z" />
+            <path
+                android:pathData="M45.5,37.5 v5 M62.5,37.5 v5"
+                android:strokeColor="#FFFFFF"
+                android:strokeLineCap="round"
+                android:strokeLineJoin="round"
+                android:strokeWidth="3.2" />
+            <path
+                android:fillColor="#2C8261"
+                android:pathData="M37,48.5 h34 v2.4 h-34 z" />
+            <path
+                android:fillColor="#2C8261"
+                android:pathData="M43.5,57 a2,2 0 1 1 4,0 a2,2 0 1 1 -4,0 z M52,57 a2,2 0 1 1 4,0 a2,2 0 1 1 -4,0 z M60.5,57 a2,2 0 1 1 4,0 a2,2 0 1 1 -4,0 z M43.5,64 a2,2 0 1 1 4,0 a2,2 0 1 1 -4,0 z M52,64 a2,2 0 1 1 4,0 a2,2 0 1 1 -4,0 z M60.5,64 a2,2 0 1 1 4,0 a2,2 0 1 1 -4,0 z" />
+        </vector>
+    </foreground>
+</adaptive-icon>

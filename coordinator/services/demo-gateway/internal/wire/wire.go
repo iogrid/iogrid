@@ -144,7 +144,7 @@ type (
 var (
 	phases  = []string{"down", "move", "up"}
 	buttons = []string{"home", "back"}
-	keys    = []string{"enter", "delete", "tab", "escape", "arrow-up", "arrow-down", "arrow-left", "arrow-right"}
+	keys    = []string{"enter", "delete", "tab", "escape", "arrow-up", "arrow-down", "arrow-left", "arrow-right", "clear"}
 	turns   = []string{"portrait", "landscape"}
 	phones  = []string{"ios", "android"}
 	states  = []string{"booting", "installing", "launching", "running", "app_stopped"}
