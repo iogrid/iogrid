@@ -1,0 +1,46 @@
+; What our own AI programs may do on the Mac of an owner. They parse the sound and the text of strangers, so
+; everything is forbidden that is not named here. docs/adr/0019 says what this does not cover.
+;
+; PACK     the programs, checked against files.sha256 before each start; read only
+; MODEL    the folder with the files of the one model; read only
+; SCRATCH  the folder of this one start: its sockets, and a sound while its call takes
+(version 1)
+(deny default)
+; What Apple gives to each of its own services in a sandbox: the libraries of the system, the clock, /dev/null.
+; It comes from the Mac, so it fits to each version of macOS.
+(import "system.sb")
+
+(allow process-fork)
+(allow process-exec* (subpath (param "PACK")))
+(allow signal (target same-sandbox))
+(allow sysctl-read)
+
+(allow file-read* file-map-executable (subpath (param "PACK")))
+(allow file-read* (subpath (param "MODEL")))
+(allow file-read* file-write* (subpath (param "SCRATCH")))
+; Only that the folders above ours are there, not what is in them.
+(allow file-read-metadata
+  (path-ancestors (param "PACK"))
+  (path-ancestors (param "MODEL"))
+  (path-ancestors (param "SCRATCH")))
+
+; No network: neither the internet nor a port of this Mac. Only sockets that are files in SCRATCH.
+(allow system-socket (socket-domain AF_UNIX))
+(allow network-bind network-inbound network-outbound (subpath (param "SCRATCH")))
+
+; The graphics chip: its driver, and the service of the system that compiles for it.
+(allow iokit-get-properties)
+(allow iokit-open
+  (iokit-connection "IOAccelerator")
+  (iokit-user-client-class "IOSurfaceRootUserClient")
+  (iokit-user-client-class "IOSurfaceSendRight"))
+(allow mach-lookup (xpc-service-name "com.apple.MTLCompilerService"))
+(allow file-read* (subpath "/System/Library/Extensions") (subpath "/Library/GPUBundles"))
+
+; The Neural Engine: its service of the system, and the one that compiles for it.
+(allow iokit-open
+  (iokit-user-client-class "H11ANEInDirectPathClient")
+  (iokit-user-client-class "H1xANELoadBalancerDirectPathClient"))
+(allow mach-lookup
+  (global-name "com.apple.appleneuralengine")
+  (xpc-service-name "com.apple.ANECompilerService"))
