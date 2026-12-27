@@ -1244,6 +1244,8 @@ curl -sS -X PUT "https://api.iogrid.org/api/v1/admin/providers/$PROVIDER_ID/buil
 - The mark is gone. When he adds the same Mac again, it has its old id and has to be checked anew.
 - The console keeps the machine in its list, as removed by its owner.
 
+**A Mac that we give back** goes in this order: look that nothing of it waits or is payable (the second statement of [section 10.8](#108-earnings-go-into-the-balance), with its owner), remove it on its owner's page, then clean it. Never stop it and never take its mark away as a part of that: what it had earned and was not in the balance yet would stay out of it. Its line in `.github/our-macs.pub` goes too, so that no release takes a file that it has signed.
+
 **That is no way around a stop by ioGrid.** A suspended machine that its owner removes stays suspended, and cannot be added again until an administrator has lifted that.
 
 The program stays on the Mac until somebody runs `iogridd uninstall` there. That does not tell the server: the machine then stands in the owner's list as not reachable until he removes it.
@@ -1838,7 +1840,7 @@ They stand on the first page of `admin` ([section 8](#8-credit-for-ios-builds-an
 | The payouts of … have reached the limit … for all owners | The rest is paid on the next day. If so much is right, raise the limit in both services; if not, stop the owners |
 | The share of build … is more than an owner gets in a day | More was charged at once than one Mac can do in four days with two machines: a phone is charged every 10 minutes, so it is never the reason while `build-gateway` renews it. The other builds of the owner are paid. Look at the build. If it is right, raise `IOGRID_PAYOUT_OWNER_PER_DAY` in both services; if not, refund it |
 | Build … runs on Mac … by its first slices. Slice … named Mac … · The slices of build … ran on Mac …, but its close named Mac … | `build-gateway` says that a running phone is on another Mac than before. Nothing more was charged and nobody earned it. A phone does not move, so look for the reason in the log of `build-gateway` |
-| Mac … is stopped or not trusted. What it has earned does not go into the balance … | Is it the owner's own Mac and in order, trust it on the page of the Macs, and the amount goes in within a minute. If not, refund the builds: that is possible as long as nothing was credited |
+| Mac … is stopped or not trusted. What it has earned does not go into the balance … | Is it the owner's own Mac and in order, trust it on the page of the Macs, and the amount goes in within a minute. If not, refund the builds: that is possible as long as nothing was credited. Once the Mac is removed or paired with another account nobody can trust it again: then its owner signs a wallet on the page of his earnings, and the payout there does not ask for the mark |
 | What owner … has earned with his Macs has been payable for more than a day and is not in his balance: … | The alarm says why. A service that does not answer: look at `identity-svc` or `providers-svc`, and at the policies between them and `billing-svc`. He owns no workspace: the amount waits until he does. A frozen workspace makes no alarm |
 | Payout … was approved more than a day ago and is not paid | `payout-svc` is off, or waits for one of the reasons above |
 | … owner(s) of Macs have earned enough for a payout for more than a day and got none | Nothing was approved for them. Is the limit of the day for all used up every day, raise it in both services. If not, the log of `billing-svc` says why its run fails |
