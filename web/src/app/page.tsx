@@ -4,10 +4,9 @@ import { redirect } from "next/navigation";
 
 import { OWNER_PERCENT, TEST_MONEY } from "@/content/products";
 import { ButtonLink, Details, Field, Flow, MacDrawing, Row, Rows, Section } from "@/design";
-import { auth } from "@/lib/auth";
 import { isClosed } from "@/lib/closed";
 import { ask, door, MY } from "@/lib/door";
-import { hasSession } from "@/lib/has-session";
+import { whoIsHere } from "@/lib/has-session";
 import { START } from "@/lib/landing";
 import { Outside } from "@/outside/frame";
 import { WhatAPhoneCosts, WhatWorksToday } from "@/outside/sections";
@@ -28,7 +27,7 @@ const USES = ["Try your app on an iPhone you do not own.", "Show it to a friend 
  * is closed its button asks for an invitation, for every other one would end at a shut door.
  */
 export default async function PublicPage() {
-  if ((await hasSession()) && (await auth())?.user) redirect(START as Route);
+  if (await whoIsHere()) redirect(START as Route);
   const closed = isClosed();
   return (
     <Outside left="var(--public-left)" right="#fff">

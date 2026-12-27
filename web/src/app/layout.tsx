@@ -4,7 +4,7 @@ import { headers } from "next/headers";
 import { HasSession } from "@/components/enter-button";
 import { SiteProviders } from "@/components/site-providers";
 import { ThemeProvider } from "@/components/theme-provider";
-import { hasSession } from "@/lib/has-session";
+import { whoIsHere } from "@/lib/has-session";
 import { siteUrl } from "@/lib/hosts";
 import { OWNERS_ARE_PAID, TEST_MONEY } from "@/content/products";
 import "./globals.css";
@@ -166,7 +166,7 @@ export default async function RootLayout({
           {nonce ? (
             children
           ) : (
-            <HasSession value={await hasSession()}>
+            <HasSession value={(await whoIsHere()) !== undefined}>
               <SiteProviders>{children}</SiteProviders>
             </HasSession>
           )}
