@@ -16,6 +16,7 @@ import (
 	"os"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	vdb "github.com/iogrid/iogrid/coordinator/services/vpn-svc/internal/db"
 	"github.com/iogrid/iogrid/coordinator/services/vpn-svc/internal/earnings"
@@ -65,10 +66,10 @@ func main() {
 	// DATABASE_URL empty → in-memory store (unit tests, local dev).
 	var st store.Store
 	var escrowStore payment.EscrowStore
+	var pool *pgxpool.Pool
 	databaseURL := os.Getenv("DATABASE_URL")
 	if databaseURL != "" {
-		pool, err := db.Connect(ctx, db.Config{URL: databaseURL})
-		if err != nil {
+		if pool, err = db.Connect(ctx, db.Config{URL: databaseURL}); err != nil {
 			logger.Error("db pool failed", slog.String("error", err.Error()))
 			os.Exit(1)
 		}
@@ -200,6 +201,13 @@ func main() {
 			slog.String("impact", "providers earn nothing from VPN bytes"))
 	}
 
+	// --- The direct way between a person's own devices and their own computer (ADR 0017) ---
+	direct, err := buildDirect(pool, serviceToken, logger)
+	if err != nil {
+		logger.Error("the direct way of the VPN cannot start", slog.String("error", err.Error()))
+		os.Exit(1)
+	}
+
 	// --- HTTP server setup + run -------------------------------------------------
 	hr.MarkReady()
 	err = sharedserver.Run(ctx, sharedserver.Options{
@@ -211,6 +219,7 @@ func main() {
 				logger.Error("server mount failed", slog.String("error", err.Error()))
 				os.Exit(1)
 			}
+			direct(r)
 		},
 	})
 	if err != nil {

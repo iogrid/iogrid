@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/line"
+	"github.com/iogrid/iogrid/coordinator/shared/ownhome"
 )
 
 func TestTheWordsAreThoseOfTheContract(t *testing.T) {
@@ -196,7 +197,7 @@ func TestAPassThatIsTakenBackEndsWhatIsOpen(t *testing.T) {
 // Whose a computer is and where it stands counts for as long as a connection is open, not only when it is opened
 // or when the device was added.
 func TestAComputerThatMayNotBeUsedEndsWhatIsOpen(t *testing.T) {
-	for what, now := range map[string]Computer{
+	for what, now := range map[string]ownhome.Computer{
 		"it is nobody's":        {Country: "DE"},
 		"it is somebody else's": {Owner: "somebody else", Country: "DE"},
 		"it was taken abroad":   {Owner: owner, Country: "OM"},

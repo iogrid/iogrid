@@ -29,6 +29,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/line"
+	"github.com/iogrid/iogrid/coordinator/shared/ownhome"
 )
 
 // What the tests stand on: a line that is made up, a table in memory, a certificate, and a home. All the
@@ -390,7 +391,7 @@ func newWorld(t *testing.T) *world {
 	w := &world{table: &inMemory{}, line: newMadeUpLine(t), log: &syncBuffer{}}
 	w.its = &computer{yes: true, website: website(t)}
 	w.Door = &Door{
-		Lines: w.line, Passes: w.table, Ours: []string{"iogrid.example"}, NotOfferedIn: NotOffered, GBADay: 10,
+		Lines: w.line, Passes: w.table, Ours: []string{"iogrid.example"}, NotOfferedIn: ownhome.NotOffered, GBADay: 10,
 		Logger: slog.New(slog.NewTextHandler(w.log, &slog.HandlerOptions{Level: slog.LevelDebug})),
 	}
 	w.stands(owner, "DE", nil)
@@ -400,7 +401,9 @@ func newWorld(t *testing.T) *world {
 
 // stands says whose the computer is from now on, and where.
 func (w *world) stands(owner, country string, err error) {
-	w.Computer = func(context.Context, string) (Computer, error) { return Computer{Owner: owner, Country: country}, err }
+	w.Computer = func(context.Context, string) (ownhome.Computer, error) {
+		return ownhome.Computer{Owner: owner, Country: country}, err
+	}
 }
 
 // forget lets what the door knows be old, and does what Keep does then.

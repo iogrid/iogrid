@@ -10,6 +10,7 @@
 //	BUILD_GATEWAY_STATIC_*          the API keys of the customers, as in build-gateway
 //	PROGRAM_GATEWAY_LINE            on or off (default): the line and the door to a program, see line.go
 //	PROGRAM_GATEWAY_AI              on or off (default): the door for AI, see ai.go
+//	PROGRAM_GATEWAY_VPN             on or off (default): the door for the owner's own devices, see vpn.go
 package main
 
 import (
@@ -40,7 +41,7 @@ import (
 
 const serviceName = "program-gateway"
 
-// parts is what the two files beside this one build from.
+// parts is what the files beside this one build from.
 type parts struct {
 	logger    *slog.Logger
 	pool      *pgxpool.Pool
@@ -78,6 +79,10 @@ func run(ctx context.Context, logger *slog.Logger) error {
 	if err != nil {
 		return fmt.Errorf("the door for AI: %w", err)
 	}
+	vpn, err := buildVPN(ctx, p, lines)
+	if err != nil {
+		return fmt.Errorf("the door for own devices: %w", err)
+	}
 	// What the lines have to go to the next pod, and what a request that is open has to end. A handler hears of
 	// the stop at once by sharedserver.UntilStop. The pod's terminationGracePeriodSeconds is a little more.
 	var stay time.Duration
@@ -88,7 +93,7 @@ func run(ctx context.Context, logger *slog.Logger) error {
 		ServiceName: serviceName, Logger: logger, LongLivedStreams: true, StayFor: stay, LargerBodies: largerBodies(),
 		// What stands below a program's address is its customer's and in no trace.
 		SecretPaths: []string{"/v1/programs/"},
-		Mount:       func(r chi.Router) { door(r); ai(r) },
+		Mount:       func(r chi.Router) { door(r); ai(r); vpn(r) },
 	})
 }
 

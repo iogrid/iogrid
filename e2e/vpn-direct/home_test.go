@@ -29,6 +29,7 @@ import (
 	"golang.org/x/net/dns/dnsmessage"
 
 	server "github.com/iogrid/iogrid/coordinator/services/vpn-svc/way"
+	"github.com/iogrid/iogrid/coordinator/shared/ownhome"
 	"github.com/iogrid/iogrid/vpn/inside"
 	"github.com/iogrid/iogrid/vpn/way"
 )
@@ -295,7 +296,10 @@ func setUp(t testing.TB, w *world, home *network, toServer time.Duration) *scene
 	}
 	log := slog.New(slog.DiscardHandler)
 	hub := server.New(server.Config{Store: &server.Memory{}, ServiceToken: serviceToken, STUN: stun, Log: log,
-		Home: func(_ context.Context, credential string) (string, string, error) { return credential, "ann", nil }})
+		Home: func(_ context.Context, credential string) (string, error) { return credential, nil },
+		Computer: func(context.Context, string) (ownhome.Computer, error) {
+			return ownhome.Computer{Owner: "ann", Country: "DE"}, nil
+		}})
 	r := chi.NewRouter()
 	hub.Mount(r)
 	srv := httptest.NewServer(r)

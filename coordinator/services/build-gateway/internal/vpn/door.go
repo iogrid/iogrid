@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/line"
+	"github.com/iogrid/iogrid/coordinator/shared/ownhome"
 	"github.com/iogrid/iogrid/coordinator/shared/publicnet"
 )
 
@@ -52,20 +53,12 @@ const (
 // handInMail are the ports over which a mail program hands in its mail; 25 is where servers do.
 var handInMail = []uint16{25, 465, 587, 2525}
 
-// Computer is what providers-svc knows of one.
-type Computer struct {
-	// Owner is empty when it is nobody's any more.
-	Owner string
-	// Country is where its address is, two capital letters, or empty if nobody knows.
-	Country string
-}
-
 // Door is where the devices come in.
 type Door struct {
 	Lines  line.Lines
 	Passes Passes
 	// Computer asks for one. Nobody else says whose it is and where it stands, also not our page.
-	Computer func(ctx context.Context, id string) (Computer, error)
+	Computer func(ctx context.Context, id string) (ownhome.Computer, error)
 	// NotOfferedIn are countries: no computer there takes a device out.
 	NotOfferedIn []string
 	// Ours are our own domains. They go around the VPN, and who asks for them all the same is refused.
@@ -106,34 +99,25 @@ type device struct {
 var (
 	errUsedUp = errors.New("the amount of today is used up")
 	errMany   = errors.New("too many connections at once")
-
-	// Why a computer does not take a device out, whatever its line says.
-	errNotTheirs  = errors.New("the computer is not in the account of this person")
-	errNotOffered = errors.New("we do not offer it in the country of the computer")
 )
 
 func (d *Door) limit() int64 { return d.GBADay * 1_000_000_000 }
 
 // mayUse says whether the devices of a person may go out through a computer now. It is asked when a device is
 // added, when one comes in, and every goodFor for what is open: a laptop is taken to another country, a computer
-// goes to another account, and a country is added to the list. nil, errNotTheirs, errNotOffered, or that nobody
-// answers.
+// goes to another account, and a country is added to the list. nil, ErrNotTheirs or ErrNotOffered of ownhome, or that
+// nobody answers.
 func (d *Door) mayUse(ctx context.Context, owner, computer string) error {
 	its, err := d.Computer(ctx, computer)
-	switch {
-	case err != nil:
+	if err != nil {
 		return err
-	case owner == "" || its.Owner != owner:
-		return errNotTheirs
-	case !offeredIn(its.Country, d.NotOfferedIn):
-		return errNotOffered
 	}
-	return nil
+	return its.MayUse(owner, d.NotOfferedIn)
 }
 
 // isNo tells a no from a question that nobody has answered.
 func isNo(err error) bool {
-	return errors.Is(err, ErrNone) || errors.Is(err, errNotTheirs) || errors.Is(err, errNotOffered)
+	return errors.Is(err, ErrNone) || errors.Is(err, ownhome.ErrNotTheirs) || errors.Is(err, ownhome.ErrNotOffered)
 }
 
 // visit is one connection of a device, from the moment it is let in.

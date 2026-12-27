@@ -49,7 +49,7 @@ export function thisDevice({ userAgent, platform, maxTouchPoints }: Pick<Navigat
 }
 
 /**
- * The countries of the list in program-gateway (internal/vpn/country.go), by the time that a device shows. It is
+ * The countries of the list in program-gateway (coordinator/shared/ownhome), by the time that a device shows. It is
  * a word of the device and no proof, so the server goes by the country of the computer; this keeps the page from
  * asking somebody who is on a journey there. The time of Dubai is also that of Muscat, and both are in the list.
  */

@@ -1,4 +1,4 @@
-// Package way is a person's end of the VPN through his own computer at home: a WireGuard tunnel that goes straight to
+// Package way is a person's end of the VPN through their own computer at home: a WireGuard tunnel that goes straight to
 // it, and through our server only while no direct way is open (ADR 0017, docs/contracts/vpn-way-v1.md). The home's end
 // is daemon/crates/home-vpn.
 //

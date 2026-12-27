@@ -28,7 +28,7 @@ pub enum End {
     Device,
 }
 
-/// The number of a question, so that nobody can answer one that he has not read.
+/// The number of a question, so that nobody can answer one that they have not read.
 pub type Question = [u8; 8];
 
 #[derive(Debug, Clone, PartialEq, Eq)]

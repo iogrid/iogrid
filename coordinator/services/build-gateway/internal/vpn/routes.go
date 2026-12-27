@@ -13,6 +13,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 
+	"github.com/iogrid/iogrid/coordinator/shared/ownhome"
 	"github.com/iogrid/iogrid/coordinator/shared/svcauth"
 )
 
@@ -135,10 +136,10 @@ func (s *Routes) add(w http.ResponseWriter, r *http.Request, owner string) {
 		return
 	}
 	switch err := s.Door.mayUse(r.Context(), owner, computer.String()); {
-	case errors.Is(err, errNotTheirs):
+	case errors.Is(err, ownhome.ErrNotTheirs):
 		no(w, http.StatusForbidden, "not_yours", "This computer is not in your account.")
 		return
-	case errors.Is(err, errNotOffered):
+	case errors.Is(err, ownhome.ErrNotOffered):
 		no(w, http.StatusForbidden, "not_offered", "We do not offer the VPN in the country of this computer.")
 		return
 	case err != nil:

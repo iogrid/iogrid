@@ -11,18 +11,18 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
+	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/coder/websocket"
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgxpool"
-	_ "github.com/jackc/pgx/v5/stdlib"
 
-	"github.com/iogrid/iogrid/coordinator/services/vpn-svc/internal/db"
+	"github.com/iogrid/iogrid/coordinator/shared/ownhome"
 	"github.com/iogrid/iogrid/coordinator/shared/providerauth"
 )
 
@@ -32,28 +32,50 @@ type world struct {
 	t   *testing.T
 	hub *Hub
 	url string
+
+	mu        sync.Mutex
+	computers map[string]ownhome.Computer
 }
 
-// Every credential "home:<id>:<account>" is a computer of that account.
+// Every credential "home:<id>:<account>" is a computer of that account, in Germany until it moves.
 func newWorld(t *testing.T, store Store, change func(*Config)) *world {
 	t.Helper()
-	cfg := Config{Store: store, ServiceToken: token, Home: func(_ context.Context, credential string) (string, string, error) {
+	w := &world{t: t, computers: map[string]ownhome.Computer{}}
+	cfg := Config{Store: store, ServiceToken: token, NotOfferedIn: ownhome.NotOffered}
+	cfg.Home = func(_ context.Context, credential string) (string, error) {
 		parts := strings.Split(credential, ":")
 		if len(parts) != 3 || parts[0] != "home" {
-			return "", "", providerauth.ErrInvalid
+			return "", providerauth.ErrInvalid
 		}
-		return parts[1], parts[2], nil
-	}}
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		if _, there := w.computers[parts[1]]; !there {
+			w.computers[parts[1]] = ownhome.Computer{Owner: parts[2], Country: "DE"}
+		}
+		return parts[1], nil
+	}
+	cfg.Computer = func(_ context.Context, id string) (ownhome.Computer, error) {
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		return w.computers[id], nil
+	}
 	if change != nil {
 		change(&cfg)
 	}
-	w := &world{t: t, hub: New(cfg)}
+	w.hub = New(cfg)
 	r := chi.NewRouter()
 	w.hub.Mount(r)
 	srv := httptest.NewServer(r)
 	t.Cleanup(srv.Close)
 	w.url = srv.URL
 	return w
+}
+
+// stands says whose a computer is from now on, and where.
+func (w *world) stands(id, owner, country string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.computers[id] = ownhome.Computer{Owner: owner, Country: country}
 }
 
 func (w *world) call(method, path, bearer string, body any) (int, map[string]any) {
@@ -258,7 +280,7 @@ func TestADeviceThatIsRemovedIsOutAtOnce(t *testing.T) {
 	}
 }
 
-func TestWhoComesAgainTakesHisPlace(t *testing.T) {
+func TestWhoComesAgainTakesTheOldPlace(t *testing.T) {
 	w := newWorld(t, &Memory{}, nil)
 	_, credential := w.device("ann", "phone", 1)
 	device := w.end(credential, `{"t":"device","v":1}`)
@@ -286,7 +308,203 @@ func TestWhoComesAgainTakesHisPlace(t *testing.T) {
 	}
 }
 
-// Whoever sends more than he may waits; nothing is lost for it.
+// ends waits until our server has ended the line.
+func (e *end) ends() {
+	e.t.Helper()
+	ctx, cancel := context.WithTimeout(e.t.Context(), 10*time.Second)
+	defer cancel()
+	for {
+		if _, _, err := e.ws.Read(ctx); err != nil {
+			if ctx.Err() != nil {
+				e.t.Fatal("the line is still open")
+			}
+			return
+		}
+	}
+}
+
+// slow is a store in which something happens between a look at the devices and the answer.
+type slow struct {
+	Store
+	meanwhile func()
+}
+
+func (s *slow) Devices(ctx context.Context, account string) ([]Device, error) {
+	all, err := s.Store.Devices(ctx, account)
+	if do := s.meanwhile; do != nil {
+		s.meanwhile = nil
+		do()
+	}
+	return all, err
+}
+
+// The owner removes a device in the very moment in which one of the two ends comes in. The one word that ends
+// everything of the device finds no line then.
+func TestADeviceThatIsRemovedWhileAnEndComesIn(t *testing.T) {
+	for _, who := range []string{"the home", "the device"} {
+		t.Run(who, func(t *testing.T) {
+			store := &slow{Store: &Memory{}}
+			w := newWorld(t, store, nil)
+			phone, credential := w.device("ann", "phone", 1)
+			removes := func() {
+				if code, _ := w.call("DELETE", "/internal/v1/vpn/accounts/ann/devices/"+phone, token, nil); code != http.StatusNoContent {
+					t.Error(code)
+				}
+			}
+			if who == "the home" {
+				store.meanwhile = removes
+				home := w.home("pc-1", "ann", 9)
+				if removed := home.next("removed"); removed.Device != phone {
+					t.Fatalf("%+v", removed)
+				}
+				return
+			}
+			home := w.home("pc-1", "ann", 9)
+			home.next("welcome")
+			store.meanwhile = removes
+			device := w.end(credential, `{"t":"device","v":1}`)
+			device.ends()
+			if _, devices := w.hub.count(); devices != 0 {
+				t.Errorf("%d devices are here", devices)
+			}
+		})
+	}
+}
+
+// Another process of ours has removed it, or a person at the database.
+func TestADeviceThatIsRemovedSomewhereElse(t *testing.T) {
+	store := &Memory{}
+	w := newWorld(t, store, func(c *Config) { c.recheck = 100 * time.Millisecond })
+	phone, credential := w.device("ann", "phone", 1)
+	home := w.home("pc-1", "ann", 9)
+	home.next("welcome")
+	device := w.end(credential, `{"t":"device","v":1}`)
+	device.say(`{"t":"connect"}`)
+	home.next("meet")
+	if err := store.Remove(t.Context(), "ann", phone); err != nil {
+		t.Fatal(err)
+	}
+	if removed := home.next("removed"); removed.Device != phone {
+		t.Fatalf("%+v", removed)
+	}
+	if gone := device.next("gone"); gone.Why != "removed" {
+		t.Fatalf("%+v", gone)
+	}
+	device.ends()
+}
+
+// Where a computer stands and whose it is counts as long as its line is open, and also for what goes straight to it.
+func TestAComputerThatMayNotBeUsed(t *testing.T) {
+	w := newWorld(t, &Memory{}, func(c *Config) { c.recheck = 100 * time.Millisecond })
+	phone, credential := w.device("ann", "phone", 1)
+	home := w.home("pc-1", "ann", 9)
+	if welcome := home.next("welcome"); len(*welcome.Devices) != 1 {
+		t.Fatalf("%+v", welcome)
+	}
+	device := w.end(credential, `{"t":"device","v":1}`)
+	device.say(`{"t":"connect"}`)
+	conn := home.next("meet").Conn
+	for _, country := range []string{"OM", ""} {
+		w.stands("pc-1", "ann", country)
+		// A home ends whatever is not in its list, also a direct way.
+		if welcome := home.next("welcome"); welcome.Devices == nil || len(*welcome.Devices) != 0 {
+			t.Fatalf("%+v", welcome)
+		}
+		home.packets(conn, "late")
+		home.ends()
+		home = w.home("pc-1", "ann", 9)
+		if welcome := home.next("welcome"); welcome.Devices == nil || len(*welcome.Devices) != 0 {
+			t.Fatalf("%+v", welcome)
+		}
+		for _, ask := range []string{`{"t":"connect"}`, `{"t":"connect","home":"pc-1"}`} {
+			device.say(ask)
+			if no := device.next("no"); no.Why != "not_offered" {
+				t.Fatalf("%+v", no)
+			}
+		}
+		if _, list := w.call("GET", "/internal/v1/vpn/accounts/ann/devices", token, nil); len(list["homes"].([]any)) != 0 || !strings.Contains(fmt.Sprint(list["not_offered_in"]), "OM") {
+			t.Errorf("%v", list)
+		}
+		// At home again it goes on by itself.
+		w.stands("pc-1", "ann", "DE")
+		home.ends()
+		home = w.home("pc-1", "ann", 9)
+		if welcome := home.next("welcome"); len(*welcome.Devices) != 1 || (*welcome.Devices)[0] != phone {
+			t.Fatalf("%+v", welcome)
+		}
+		device.say(`{"t":"connect"}`)
+		conn = home.next("meet").Conn
+	}
+	// It goes to another account, and then to none.
+	w.stands("pc-1", "bob", "DE")
+	if welcome := home.next("welcome"); len(*welcome.Devices) != 0 {
+		t.Fatalf("%+v", welcome)
+	}
+	home.ends()
+	device.say(`{"t":"connect","home":"pc-1"}`)
+	if no := device.next("no"); no.Why != "home_away" {
+		t.Fatalf("%+v", no)
+	}
+	w.stands("pc-1", "", "DE")
+	if code, _ := w.call("GET", "/v1/vpn/way", "home:pc-1:ann", nil); code != http.StatusUnauthorized {
+		t.Error(code)
+	}
+}
+
+// Nobody has said no when nobody answers.
+func TestNobodyIsPutOutWhenNobodyAnswers(t *testing.T) {
+	var away atomic.Bool
+	w := newWorld(t, &Memory{}, func(c *Config) {
+		c.recheck = 20 * time.Millisecond
+		computer := c.Computer
+		c.Computer = func(ctx context.Context, id string) (ownhome.Computer, error) {
+			if away.Load() {
+				return ownhome.Computer{}, errors.New("no answer")
+			}
+			return computer(ctx, id)
+		}
+	})
+	_, credential := w.device("ann", "phone", 1)
+	home := w.home("pc-1", "ann", 9)
+	home.next("welcome")
+	away.Store(true)
+	time.Sleep(200 * time.Millisecond)
+	w.end(credential, `{"t":"device","v":1}`).say(`{"t":"connect"}`)
+	home.next("meet")
+	if code, _ := w.call("GET", "/v1/vpn/way", "home:pc-2:ann", nil); code < 500 {
+		t.Errorf("a new one: %d", code)
+	}
+}
+
+func TestSomebodyDeletesTheirAccount(t *testing.T) {
+	w := newWorld(t, &Memory{}, nil)
+	w.device("ann", "phone", 1)
+	laptop, credential := w.device("ann", "laptop", 2)
+	other, _ := w.device("bob", "phone", 3)
+	home := w.home("pc-1", "ann", 9)
+	home.next("welcome")
+	device := w.end(credential, `{"t":"device","v":1}`)
+	device.say(`{"t":"connect"}`)
+	home.next("meet")
+	if code, _ := w.call("DELETE", "/internal/v1/vpn/accounts/ann", "", nil); code != http.StatusUnauthorized {
+		t.Fatal(code)
+	}
+	for range 2 {
+		if code, _ := w.call("DELETE", "/internal/v1/vpn/accounts/ann", token, nil); code != http.StatusNoContent {
+			t.Fatal(code)
+		}
+	}
+	for home.next("removed").Device != laptop {
+	}
+	if gone := device.next("gone"); gone.Why != "removed" {
+		t.Fatalf("%+v", gone)
+	}
+	if _, list := w.call("GET", "/internal/v1/vpn/accounts/bob/devices", token, nil); !strings.Contains(fmt.Sprint(list), other) {
+		t.Errorf("%v", list)
+	}
+}
+
+// Whoever sends more than they may waits; nothing is lost for it.
 func TestTheWayThroughUsHasALimitAndLosesNothingForIt(t *testing.T) {
 	w := newWorld(t, &Memory{}, func(c *Config) { c.RelayRate = 1 << 20 })
 	_, credential := w.device("ann", "phone", 1)
@@ -318,23 +536,10 @@ func TestTheWayThroughUsHasALimitAndLosesNothingForIt(t *testing.T) {
 	}
 }
 
+// stores are what keeps devices and codes. With the tag "integration" the one in PostgreSQL is there as well.
+var stores = map[string]func(t *testing.T) Store{"memory": func(*testing.T) Store { return &Memory{} }}
+
 func TestCodes(t *testing.T) {
-	stores := map[string]func(t *testing.T) Store{"memory": func(*testing.T) Store { return &Memory{} }}
-	stores["postgres"] = func(t *testing.T) Store {
-		url := os.Getenv("DATABASE_URL")
-		if url == "" {
-			t.Skip("DATABASE_URL is not set")
-		}
-		if err := db.Apply(t.Context(), url); err != nil {
-			t.Fatal(err)
-		}
-		pool, err := pgxpool.New(t.Context(), url)
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(pool.Close)
-		return Postgres{pool}
-	}
 	for name, store := range stores {
 		t.Run(name, func(t *testing.T) {
 			store := store(t)
@@ -400,6 +605,21 @@ func TestCodes(t *testing.T) {
 					t.Fatal(err)
 				}
 				if err := store.Remove(t.Context(), account, id); !errors.Is(err, ErrNoDevice) {
+					t.Fatal(err)
+				}
+			}
+			// Whoever deletes their account leaves neither a device nor a code.
+			if gone, err := store.RemoveAll(t.Context(), account); err != nil || len(gone) != MostDevices || !slices.Contains(gone, all[0].ID) {
+				t.Fatal(gone, err)
+			}
+			if gone, err := store.RemoveAll(t.Context(), account); err != nil || len(gone) != 0 {
+				t.Fatal(gone, err)
+			}
+			if _, err := store.Device(t.Context(), all[0].ID); !errors.Is(err, ErrNoDevice) {
+				t.Fatal(err)
+			}
+			for i := range MostDevices + 2 {
+				if _, err := store.UseCode(t.Context(), hash(fmt.Sprint(account, i)), d); !errors.Is(err, ErrNoCode) {
 					t.Fatal(err)
 				}
 			}

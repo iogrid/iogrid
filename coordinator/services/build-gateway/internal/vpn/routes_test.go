@@ -13,6 +13,8 @@ import (
 	"testing"
 
 	"github.com/go-chi/chi/v5"
+
+	"github.com/iogrid/iogrid/coordinator/shared/ownhome"
 )
 
 const token = "a-service-token-that-is-long-enough"
@@ -45,12 +47,12 @@ func refusedWith(t *testing.T, w *httptest.ResponseRecorder, status int, code st
 const order = `{"computer":"` + home + `","computer_name":"Study","name":"My iPhone"}`
 
 func (w *world) routes() *Routes {
-	return &Routes{Door: w.Door, Passes: w.table, Logger: w.Logger, Address: "home.example", NotOfferedIn: NotOffered}
+	return &Routes{Door: w.Door, Passes: w.table, Logger: w.Logger, Address: "home.example", NotOfferedIn: ownhome.NotOffered}
 }
 
 func TestWhileItIsOff(t *testing.T) {
 	table := &inMemory{}
-	s := &Routes{Passes: table, NotOfferedIn: NotOffered}
+	s := &Routes{Passes: table, NotOfferedIn: ownhome.NotOffered}
 	w := call(t, s, "GET", ownerPath+"?computer="+home, "")
 	var is State
 	if err := json.Unmarshal(w.Body.Bytes(), &is); err != nil || is.On || is.Lines == nil || is.Devices == nil || !slices.Contains(is.NotOfferedIn, "OM") {
@@ -219,16 +221,7 @@ func TestTheSettingsFile(t *testing.T) {
 	}
 }
 
-func TestCountriesAndNames(t *testing.T) {
-	if all, err := Countries(" "); err != nil || !slices.Equal(all, NotOffered) || !slices.IsSorted(all) {
-		t.Error(all, err)
-	}
-	if all, err := Countries("fr, AT"); err != nil || !slices.Equal(all, []string{"FR", "AT"}) {
-		t.Error(all, err)
-	}
-	if _, err := Countries("France"); err == nil {
-		t.Error("France is a code")
-	}
+func TestNames(t *testing.T) {
 	for in, want := range map[string]string{"  My\n iPhone\x00 ": "My iPhone", "\xff": "", strings.Repeat("ü", 70): strings.Repeat("ü", 64)} {
 		if got := words(in); got != want {
 			t.Errorf("%q became %q", in, got)

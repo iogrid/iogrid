@@ -38,7 +38,7 @@ pub trait Outside: Send + Sync {
 /// the home onto the block lists. Port 25 and everything inside of the home the guard refuses by itself.
 const HAND_IN_MAIL: [u16; 3] = [465, 587, 2525];
 
-/// The same guard that customers' traffic passes. It is an instance of its own: the owner says yes to his own devices
+/// The same guard that customers' traffic passes. It is an instance of its own: the owner says yes to their own devices
 /// apart from sharing with others.
 impl Outside for EgressGuard {
     fn connect(&self, to: SocketAddrV4) -> Dial<'_> {

@@ -3,6 +3,7 @@ package way
 import (
 	"context"
 	"errors"
+	"maps"
 	"slices"
 	"sync"
 	"time"
@@ -12,7 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// Device is a phone or a computer that its owner has let into his VPN.
+// Device is a phone or a computer that its owner has let into their VPN.
 type Device struct {
 	ID, Account, Name string
 	// PublicKey is its WireGuard key, 32 bytes. The other half never leaves it.
@@ -43,6 +44,8 @@ type Store interface {
 	Device(ctx context.Context, id string) (Device, error)
 	Devices(ctx context.Context, account string) ([]Device, error)
 	Remove(ctx context.Context, account, id string) error
+	// RemoveAll removes all devices of an account, and the codes that wait for one. It returns which devices.
+	RemoveAll(ctx context.Context, account string) (ids []string, err error)
 	Seen(ctx context.Context, id string) error
 }
 
@@ -51,15 +54,15 @@ type Postgres struct{ Pool *pgxpool.Pool }
 
 func (p Postgres) AddCode(ctx context.Context, hash []byte, account string, until time.Time) error {
 	_, err := p.Pool.Exec(ctx, `
-		WITH old AS (DELETE FROM vpn_device_codes WHERE expires_at < now())
-		INSERT INTO vpn_device_codes (code_hash, account_id, expires_at) VALUES ($1, $2, $3)`, hash, account, until)
+		WITH old AS (DELETE FROM vpn_way_codes WHERE expires_at < now())
+		INSERT INTO vpn_way_codes (code_hash, account_id, expires_at) VALUES ($1, $2, $3)`, hash, account, until)
 	return err
 }
 
 func (p Postgres) UseCode(ctx context.Context, hash []byte, d Device) (Device, error) {
 	err := pgx.BeginFunc(ctx, p.Pool, func(tx pgx.Tx) error {
 		err := tx.QueryRow(ctx,
-			`DELETE FROM vpn_device_codes WHERE code_hash = $1 AND expires_at > now() RETURNING account_id`, hash).Scan(&d.Account)
+			`DELETE FROM vpn_way_codes WHERE code_hash = $1 AND expires_at > now() RETURNING account_id`, hash).Scan(&d.Account)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrNoCode
 		}
@@ -67,12 +70,12 @@ func (p Postgres) UseCode(ctx context.Context, hash []byte, d Device) (Device, e
 			return err
 		}
 		// Two codes of one account may be used at the same moment.
-		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('vpn_devices:' || $1, 0))`, d.Account); err != nil {
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('vpn_way_devices:' || $1, 0))`, d.Account); err != nil {
 			return err
 		}
 		err = tx.QueryRow(ctx, `
-			INSERT INTO vpn_devices (id, account_id, name, public_key, secret_hash)
-			SELECT $1, $2, $3, $4, $5 WHERE (SELECT count(*) FROM vpn_devices WHERE account_id = $2) < $6
+			INSERT INTO vpn_way_devices (id, account_id, name, public_key, secret_hash)
+			SELECT $1, $2, $3, $4, $5 WHERE (SELECT count(*) FROM vpn_way_devices WHERE account_id = $2) < $6
 			RETURNING created_at`, d.ID, d.Account, d.Name, d.PublicKey, d.SecretHash, MostDevices).Scan(&d.CreatedAt)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrTooMany
@@ -93,7 +96,7 @@ func (p Postgres) Device(ctx context.Context, id string) (Device, error) {
 	if uuid.Validate(id) != nil {
 		return Device{}, ErrNoDevice
 	}
-	rows, err := p.Pool.Query(ctx, `SELECT `+deviceColumns+` FROM vpn_devices WHERE id = $1`, id)
+	rows, err := p.Pool.Query(ctx, `SELECT `+deviceColumns+` FROM vpn_way_devices WHERE id = $1`, id)
 	if err != nil {
 		return Device{}, err
 	}
@@ -105,7 +108,7 @@ func (p Postgres) Device(ctx context.Context, id string) (Device, error) {
 }
 
 func (p Postgres) Devices(ctx context.Context, account string) ([]Device, error) {
-	rows, err := p.Pool.Query(ctx, `SELECT `+deviceColumns+` FROM vpn_devices WHERE account_id = $1 ORDER BY created_at, id`, account)
+	rows, err := p.Pool.Query(ctx, `SELECT `+deviceColumns+` FROM vpn_way_devices WHERE account_id = $1 ORDER BY created_at, id`, account)
 	if err != nil {
 		return nil, err
 	}
@@ -116,15 +119,27 @@ func (p Postgres) Remove(ctx context.Context, account, id string) error {
 	if uuid.Validate(id) != nil {
 		return ErrNoDevice
 	}
-	done, err := p.Pool.Exec(ctx, `DELETE FROM vpn_devices WHERE id = $1 AND account_id = $2`, id, account)
+	done, err := p.Pool.Exec(ctx, `DELETE FROM vpn_way_devices WHERE id = $1 AND account_id = $2`, id, account)
 	if err == nil && done.RowsAffected() == 0 {
 		return ErrNoDevice
 	}
 	return err
 }
 
+func (p Postgres) RemoveAll(ctx context.Context, account string) (ids []string, err error) {
+	// The codes first: a device that comes in with one at this moment is through before, or finds none.
+	if _, err := p.Pool.Exec(ctx, `DELETE FROM vpn_way_codes WHERE account_id = $1`, account); err != nil {
+		return nil, err
+	}
+	rows, err := p.Pool.Query(ctx, `DELETE FROM vpn_way_devices WHERE account_id = $1 RETURNING id::text`, account)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[string])
+}
+
 func (p Postgres) Seen(ctx context.Context, id string) error {
-	_, err := p.Pool.Exec(ctx, `UPDATE vpn_devices SET last_seen_at = now() WHERE id = $1`, id)
+	_, err := p.Pool.Exec(ctx, `UPDATE vpn_way_devices SET last_seen_at = now() WHERE id = $1`, id)
 	return err
 }
 
@@ -203,6 +218,19 @@ func (m *Memory) Remove(_ context.Context, account, id string) error {
 	}
 	m.devices = slices.Delete(m.devices, at, at+1)
 	return nil
+}
+
+func (m *Memory) RemoveAll(_ context.Context, account string) (ids []string, _ error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	maps.DeleteFunc(m.codes, func(_ string, c code) bool { return c.account == account })
+	m.devices = slices.DeleteFunc(m.devices, func(d Device) bool {
+		if d.Account == account {
+			ids = append(ids, d.ID)
+		}
+		return d.Account == account
+	})
+	return ids, nil
 }
 
 func (m *Memory) Seen(_ context.Context, id string) error {

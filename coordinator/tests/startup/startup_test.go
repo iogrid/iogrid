@@ -143,7 +143,11 @@ func table(t *testing.T) []service {
 		{
 			name: "vpn-svc", database: true, table: "goose_db_version", nats: true,
 			secrets: []string{token, "SOLANA_RPC_URL"},
-			env:     map[string]string{"STUN_LISTEN_ADDR": "127.0.0.1:0", "GRID_TOKEN_MINT_ADDRESS": "So11111111111111111111111111111111111111112"},
+			env: map[string]string{"STUN_LISTEN_ADDR": "127.0.0.1:0", "GRID_TOKEN_MINT_ADDRESS": "So11111111111111111111111111111111111111112",
+				"VPN_DIRECT": "on", "PROVIDERS_SVC_URL": "http://127.0.0.1:1"},
+			check: func(t *testing.T, r *run) {
+				r.guarded(t, "GET", "/internal/v1/vpn/accounts/somebody/devices", "Authorization", "Bearer "+r.value[token], "")
+			},
 		},
 		{
 			name: "billing-svc", database: true, table: "goose_db_version", nats: true,

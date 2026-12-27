@@ -135,7 +135,7 @@ A device has 10 GB a day, both directions together, until midnight UTC. **Ending
 | `VPN_LISTEN_ADDR` | `:8443` |
 | `VPN_CERT_FILE`, `VPN_KEY_FILE` | its certificate, as files. They are read again when they change |
 | `VPN_OUR_DOMAINS` | our own domains, with commas: they go around the VPN, and nobody reaches them through it |
-| `VPN_NOT_OFFERED_IN` | countries, in place of the list in `internal/vpn/country.go` |
+| `VPN_NOT_OFFERED_IN` | countries, in place of the list in `coordinator/shared/ownhome` |
 
 And at the edge that name on port 443, passed on without opening TLS, to port 8443. A NodePort is never needed.
 

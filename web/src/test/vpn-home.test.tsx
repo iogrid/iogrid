@@ -378,7 +378,7 @@ describe("the words", () => {
     expect(thisDevice({ userAgent: "Macintosh", platform: "MacIntel", maxTouchPoints: 5 })).toBe("iPad");
     expect(thisDevice({ userAgent: "Macintosh", platform: "MacIntel", maxTouchPoints: 0 })).toBe("Mac");
     expect(thisDevice(WINDOWS)).toBeNull();
-    // Every country that the server names by itself has its hours here (internal/vpn/country.go).
+    // Every country that the server names by itself has its hours here (coordinator/shared/ownhome).
     for (const [country, zone] of [["AE", "Asia/Dubai"], ["BY", "Europe/Minsk"], ["CN", "Asia/Shanghai"], ["IQ", "Asia/Baghdad"], ["IR", "Asia/Tehran"], ["KP", "Asia/Pyongyang"], ["MM", "Asia/Yangon"], ["OM", "Asia/Muscat"], ["RU", "Europe/Moscow"], ["TM", "Asia/Ashgabat"]] as const) {
       expect(isWhereNotOffered([country], zone)).toBe(true);
       expect(isWhereNotOffered(["FR"], zone)).toBe(false);

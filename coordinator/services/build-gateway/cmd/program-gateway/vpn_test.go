@@ -10,7 +10,6 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
-	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/vpn"
 	"github.com/iogrid/iogrid/coordinator/shared/svcauth"
 )
 
@@ -45,44 +44,5 @@ func TestTheVPNIsOffUntilItIsSwitchedOn(t *testing.T) {
 	}
 	if got := domains(" iogrid.example., ,WWW.Other.example"); !slices.Equal(got, []string{"iogrid.example", "www.other.example"}) {
 		t.Error(got)
-	}
-}
-
-func TestWhoseAComputerIsAndWhere(t *testing.T) {
-	asked := 0
-	providers := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		asked++
-		if r.Header.Get("Authorization") != "Bearer the-token" {
-			t.Error("without the service token")
-		}
-		switch r.URL.Path {
-		case "/internal/v1/providers/one/build-trust":
-			_, _ = w.Write([]byte(`{"trusted":true,"owner_user_id":"somebody","country":"DE","later":1}`))
-		case "/internal/v1/providers/taken-out/build-trust":
-			_, _ = w.Write([]byte(`{"owner_user_id":"somebody","country":"DE","removed":true}`))
-		case "/internal/v1/providers/nowhere/build-trust":
-			_, _ = w.Write([]byte(`{"owner_user_id":"somebody"}`))
-		case "/internal/v1/providers/none/build-trust":
-			w.WriteHeader(http.StatusNotFound)
-		default:
-			w.WriteHeader(http.StatusInternalServerError)
-		}
-	}))
-	defer providers.Close()
-	computer := computerOf(providers.URL+"/", "the-token")
-	for range 2 {
-		for id, want := range map[string]vpn.Computer{
-			"one": {Owner: "somebody", Country: "DE"}, "nowhere": {Owner: "somebody"}, "taken-out": {}, "none": {},
-		} {
-			if got, err := computer(t.Context(), id); got != want || err != nil {
-				t.Errorf("%s: %+v, %v", id, got, err)
-			}
-		}
-	}
-	if asked != 4 {
-		t.Errorf("asked %d times", asked)
-	}
-	if _, err := computer(t.Context(), "broken"); err == nil {
-		t.Error("an error is taken for an answer")
 	}
 }

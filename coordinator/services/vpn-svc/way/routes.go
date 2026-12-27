@@ -14,7 +14,6 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
-	"net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -78,18 +77,28 @@ func (h *Hub) Mount(r chi.Router) {
 	r.Get("/v1/vpn/way", h.way)
 	r.Post("/v1/vpn/devices", h.join)
 	r.Group(func(r chi.Router) {
-		r.Use(func(next http.Handler) http.Handler {
-			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if !svcauth.Allowed(r, h.cfg.ServiceToken) {
-					svcauth.Refuse(w, h.cfg.ServiceToken)
-					return
-				}
-				next.ServeHTTP(w, r)
-			})
-		})
+		r.Use(h.ours)
 		r.Post("/internal/v1/vpn/accounts/{account}/device-codes", h.newCode)
 		r.Get("/internal/v1/vpn/accounts/{account}/devices", h.list)
 		r.Delete("/internal/v1/vpn/accounts/{account}/devices/{id}", h.remove)
+	})
+	h.MountOff(r)
+}
+
+// MountOff adds the one route that is there while the direct way is off as well: whoever leaves us leaves no device
+// behind.
+func (h *Hub) MountOff(r chi.Router) {
+	r.With(h.ours).Delete("/internal/v1/vpn/accounts/{account}", h.removeAll)
+}
+
+// ours lets our own services through.
+func (h *Hub) ours(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !svcauth.Allowed(r, h.cfg.ServiceToken) {
+			svcauth.Refuse(w, h.cfg.ServiceToken)
+			return
+		}
+		next.ServeHTTP(w, r)
 	})
 }
 
@@ -138,11 +147,18 @@ func (h *Hub) who(r *http.Request) (*line, error) {
 	token := svcauth.Bearer(r.Header)
 	rest, ok := strings.CutPrefix(token, deviceToken)
 	if !ok {
-		id, account, err := h.cfg.Home(r.Context(), token)
+		id, err := h.cfg.Home(r.Context(), token)
 		if err != nil {
 			return nil, err
 		}
-		return &line{home: true, id: id, account: account, ready: make(chan struct{}, 1)}, nil
+		is, err := h.cfg.Computer(r.Context(), id)
+		if err != nil {
+			return nil, err
+		}
+		if is.Owner == "" {
+			return nil, providerauth.ErrInvalid // nobody's computer has no devices
+		}
+		return &line{home: true, id: id, account: is.Owner, barred: h.bars(is.Owner, is), ready: make(chan struct{}, 1)}, nil
 	}
 	id, _, _ := strings.Cut(rest, "_")
 	d, err := h.cfg.Store.Device(r.Context(), id)
@@ -384,7 +400,7 @@ func (h *Hub) list(w http.ResponseWriter, r *http.Request) {
 	}
 	homes := h.homesOf(account)
 	h.mu.Unlock()
-	answer(w, http.StatusOK, map[string]any{"devices": shown, "homes": homes})
+	answer(w, http.StatusOK, map[string]any{"devices": shown, "homes": homes, "not_offered_in": h.cfg.NotOfferedIn})
 }
 
 func (h *Hub) remove(w http.ResponseWriter, r *http.Request) {
@@ -402,6 +418,20 @@ func (h *Hub) remove(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// removeAll is for whoever deletes their account. It may be called again and again.
+func (h *Hub) removeAll(w http.ResponseWriter, r *http.Request) {
+	account := chi.URLParam(r, "account")
+	gone, err := h.cfg.Store.RemoveAll(r.Context(), account)
+	if err != nil {
+		h.failed(w, r, err)
+		return
+	}
+	for _, id := range gone {
+		h.removed(account, id)
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 func (h *Hub) failed(w http.ResponseWriter, r *http.Request, err error) {
 	a := fault.New(r, err, fault.TryAgain)
 	svcauth.Error(w, a.Status, a.Code, a.Message)
@@ -413,40 +443,10 @@ func answer(w http.ResponseWriter, status int, body any) {
 	_ = json.NewEncoder(w).Encode(body)
 }
 
-// Homes says whose computer shows a credential: providers-svc knows the keys and the owners.
-func Homes(providersURL, serviceToken string) func(ctx context.Context, credential string) (id, account string, err error) {
+// Homes says which computer shows a credential: providers-svc knows the keys.
+func Homes(providersURL, serviceToken string) func(ctx context.Context, credential string) (id string, err error) {
 	keys := providerauth.RemoteKeys(providersURL, serviceToken)
-	client := &http.Client{Timeout: 5 * time.Second, Transport: svcauth.Transport(serviceToken, nil)}
-	return func(ctx context.Context, credential string) (string, string, error) {
-		id, err := providerauth.Verify(ctx, credential, keys)
-		if err != nil {
-			return "", "", err
-		}
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet,
-			strings.TrimRight(providersURL, "/")+"/internal/v1/providers/"+url.PathEscape(id)+"/build-trust", nil)
-		if err != nil {
-			return "", "", err
-		}
-		resp, err := client.Do(req)
-		if err != nil {
-			return "", "", err
-		}
-		defer func() { _ = resp.Body.Close() }()
-		if resp.StatusCode == http.StatusNotFound {
-			return "", "", providerauth.ErrInvalid
-		}
-		var owner struct {
-			ID string `json:"owner_user_id"`
-		}
-		if resp.StatusCode != http.StatusOK {
-			return "", "", fmt.Errorf("providers-svc answered %d", resp.StatusCode)
-		}
-		if err := json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&owner); err != nil {
-			return "", "", err
-		}
-		if owner.ID == "" {
-			return "", "", providerauth.ErrInvalid // nobody's computer has no devices
-		}
-		return id, owner.ID, nil
+	return func(ctx context.Context, credential string) (string, error) {
+		return providerauth.Verify(ctx, credential, keys)
 	}
 }

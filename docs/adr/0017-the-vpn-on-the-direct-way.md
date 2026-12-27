@@ -42,7 +42,7 @@ From the device to the home the device's own TCP decides, and with losses that i
 ## Rejected
 
 - **The system's WireGuard at home:** an administrator, a driver, and three ways to set up addresses.
-- **A finished network (Tailscale, NetBird):** a second identity for each computer, and another company between a person and his home.
+- **A finished network (Tailscale, NetBird):** a second identity for each computer, and another company between a person and their home.
 - **ICE and TURN with a library:** made for calls that begin and end. It chooses once; here the way changes for days, and the relay has to be there from the first byte.
 - **QUIC instead of WireGuard** (MASQUE): a phone's system takes packets, not streams, and WireGuard is small enough to be read by anybody.
 - **Opening a port by hand:** that is the owner's work, and we asked for none.
@@ -50,7 +50,7 @@ From the device to the home the device's own TCP decides, and with losses that i
 ## Consequences
 
 - An iPhone needs our app for it. For whoever wants no app, a way through our server stays the only one.
-- The device's owner can see his home's address in the device, and our server sees it because the computer calls us, as with every connection. Nobody else gets it from us. The STUN servers of other companies see that an address asks them.
+- The device's owner can see the home's address in the device, and our server sees it because the computer calls us, as with every connection. Nobody else gets it from us. The STUN servers of other companies see that an address asks them.
 - The home asks two public resolvers for names, not that of its provider.
 - IPv6 does not go through the tunnel. Names have no IPv6 address inside it, so programs do not try.
 - The service has the lines in its memory: one pod. When it starts again, direct ways go on and the others come back within seconds.
