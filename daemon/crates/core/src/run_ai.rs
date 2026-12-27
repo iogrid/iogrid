@@ -192,6 +192,8 @@ pub(crate) struct GetReady {
     pub service: (reqwest::Client, String),
     pub words: Arc<Words>,
     pub allowed: Arc<dyn Fn() -> Allowed + Send + Sync>,
+    /// The last report that the service has: the same one is not sent again.
+    pub told: Mutex<String>,
 }
 
 impl GetReady {
@@ -333,10 +335,18 @@ impl GetReady {
             missing,
             measured: right.chain(wrong).collect(),
         };
+        let report = serde_json::to_string(&report).unwrap_or_default();
+        if *self.told.lock() == report {
+            return;
+        }
         let (http, url) = &self.service;
-        let sent = http.post(url).json(&report).send().await;
-        if let Err(e) = sent.and_then(reqwest::Response::error_for_status) {
-            tracing::warn!(error = %e.without_url(), "the service has not heard how fast this Mac is");
+        let ask = http.post(url).header("content-type", "application/json");
+        let sent = ask.body(report.clone()).send().await;
+        match sent.and_then(reqwest::Response::error_for_status) {
+            Ok(_) => *self.told.lock() = report,
+            Err(e) => {
+                tracing::warn!(error = %e.without_url(), "the service has not heard how fast this Mac is");
+            }
         }
     }
 
@@ -461,6 +471,7 @@ pub(crate) fn spawn(
             ),
             words: words.clone(),
             allowed: allows,
+            told: Mutex::default(),
         };
         renewal.set_work(Work::Programs, 0, false);
         let door = worker.door();
@@ -627,6 +638,7 @@ mod tests {
             service: (reqwest::Client::new(), String::new()),
             words: Arc::new(Words::new(|_| {})),
             allowed: Arc::new(Allowed::default),
+            told: Mutex::default(),
         };
         let chip = Chip {
             macos: "15.7".into(),
@@ -686,6 +698,7 @@ mod tests {
                 }
             })),
             allowed: Arc::new(Allowed::default),
+            told: Mutex::default(),
         };
         let mut faults = BTreeMap::new();
         println!("WENT {:?}, {faults:?}", ready.once(&mut faults).await);

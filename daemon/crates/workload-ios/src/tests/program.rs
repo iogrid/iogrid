@@ -394,6 +394,39 @@ async fn a_program_and_a_phone_run_side_by_side_where_both_fit() {
     program.end().await;
 }
 
+/// ioGrid's own AI models have all of a Mac or nothing, and a phone comes first.
+#[tokio::test]
+async fn the_whole_mac_is_one_place_until_a_phone_needs_it() {
+    let (mac, settings) = a_mac(16, 2, RECIPE);
+    let (runner, place) = a_place(&settings);
+    let whole = WholeMac::beside(&runner);
+    let service = Service::new(vec![]).await;
+    service.seen().source = archive(&[]);
+    let program = mac.start_runner(Arc::clone(&runner), &service);
+    program.says("ready").await;
+
+    let ours = order('a', "web");
+    runs(&place, &ours).await;
+    assert!(!whole.is_free() && whole.enter().is_none());
+    place.clean(&ours.run_id).await.unwrap();
+    wait_for("the whole Mac", || whole.is_free()).await;
+
+    let all = whole.enter().unwrap();
+    assert!(!whole.is_free() && whole.enter().is_none());
+    assert!(place.offer().await.is_err());
+    // Phones and builds do not know of it, and wait only until it has left.
+    service.give(vec![demo(ONE, UNTIL_GO)]);
+    let asked = tokio::time::timeout(PATIENCE, all.leaves()).await;
+    assert!(asked.is_ok(), "nobody asks it to leave");
+    drop(all);
+    service.hears(ONE, "android begins").await;
+    assert!(!whole.is_free() && whole.enter().is_none());
+    go(&mac, &format!("iogridd-android-{ONE}"));
+    assert_eq!(service.end_of(ONE).await["status"], "succeeded");
+    wait_for("the whole Mac again", || whole.is_free()).await;
+    program.end().await;
+}
+
 #[tokio::test]
 async fn a_new_image_does_not_wait_for_a_program_that_stays() {
     let (mac, settings) = a_mac(16, 1, RECIPE - 1);
