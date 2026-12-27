@@ -156,6 +156,9 @@ func (p *iPhone) icon(v *visit) (x, y float64, err error) {
 		for i, one := range pages {
 			if at := slices.Index(one, any(keeperID)); at >= 0 {
 				page, place = i, at
+				if put, there := p.put[p.model == names["tablet"]]; there {
+					place = put
+				}
 			}
 		}
 		return page >= 0

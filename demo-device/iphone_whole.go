@@ -186,6 +186,12 @@ func (a *awake) stop() {
 // Another one in tests.
 var forItsOwn = 10 * time.Second
 
+// On an iPad an app may lie in a window. The first way home only moves that aside, where the app goes on, and the next one takes it off the
+// glass (iPadOS 26.5). So home is asked for again, a few times at most: an app may also go on for something of its own. Another one in tests.
+var toHomeAgain = 2 * time.Second
+
+const waysHome = 3
+
 // allLeave takes the app in front off the glass (leaves, iphone_stay.go) and returns when all that were there are at rest. apps is iOS's list.
 func (p *phone) allLeave(ctx context.Context, a *awake, apps map[string]any) error {
 	ctx, cancel := context.WithTimeout(ctx, toRest)
@@ -205,7 +211,7 @@ func (p *phone) allLeave(ctx context.Context, a *awake, apps map[string]any) err
 		}
 		return is
 	}
-	for ; ; wait(ctx, 100*time.Millisecond) {
+	for ways, last := 1, time.Now(); ; wait(ctx, 100*time.Millisecond) {
 		late := time.Since(from) >= forItsOwn
 		left := a.names(func(name string) bool { return !late && seen(name) })
 		if len(left) == 0 {
@@ -217,6 +223,12 @@ func (p *phone) allLeave(ctx context.Context, a *awake, apps map[string]any) err
 		}
 		if ctx.Err() != nil {
 			return fmt.Errorf("iOS has not put %s to rest in %.0f s", strings.Join(left, ", "), time.Since(from).Seconds())
+		}
+		if p.model.tablet && ways < waysHome && time.Since(last) >= toHomeAgain {
+			if _, err := p.open(ctx, toRest, p.udid, homeScreen); err != nil {
+				p.keeps.log("a window may still lie on the glass: %v", err)
+			}
+			ways, last = ways+1, time.Now()
 		}
 	}
 }

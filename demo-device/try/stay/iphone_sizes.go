@@ -32,11 +32,11 @@ type ofModel struct {
 
 var (
 	names = map[string]string{"small": "iPhone SE (3rd generation)", "large": "iPhone 17 Pro Max", "tablet": "iPad (A16)"}
-	// Measured on pictures of these with iOS 26.5.
+	// Measured on pictures of these with iOS 26.5, the iPad upright.
 	others = map[string]ofModel{
 		"iPhone SE (3rd generation)": {[2]int{375, 667}, [2]int{736, 1312}, 4, 0.155, 0.1, 0.2298, 0.133},
 		"iPhone 17 Pro Max":          {[2]int{440, 956}, [2]int{800, 1744}, 4, 0.155, 0.14, 0.2298, 0.1143},
-		"iPad (A16)":                 {[2]int{820, 1180}, [2]int{1200, 1728}, 6, 0.14, 0.1, 0.144, 0.13},
+		"iPad (A16)":                 {[2]int{820, 1180}, [2]int{1200, 1728}, 5, 0.178, 0.107, 0.161, 0.138},
 	}
 	usual = ofModel{points: [2]int{402, 874}, picture: [2]int{800, 1744}}
 )
@@ -67,6 +67,44 @@ func (p *iPhone) took() error {
 		return nil
 	}
 	return p.takes()
+}
+
+// comesHome is an owner who presses Home until the home screen is there. On an iPad an app may lie in a window, which the first time only moves aside.
+func (v *visit) comesHome(p *iPhone) {
+	if p.model == names["tablet"] {
+		v.send(`{"t":"button","name":"home"}`)
+		time.Sleep(3 * time.Second)
+		if p.atHome() {
+			return
+		}
+		p.t.say("the first Home has left it in front: %q", p.front)
+	}
+	v.goesHome(p)
+}
+
+// windows says how an app leaves the glass of an iPad: what is still in front after each way home. The device asks for the program of the home
+// screen, and an owner has the button.
+func (p *iPhone) windows(v *visit) {
+	for _, way := range []string{"opened", "pressed"} {
+		if err := p.launches(); err != nil || !soon(10*time.Second, func() bool { return !p.atHome() }) {
+			p.t.say("the app does not come to the front: %v", err)
+			return
+		}
+		for n := 1; n <= 3; n++ {
+			if way == "pressed" {
+				v.send(`{"t":"button","name":"home"}`)
+			} else if _, err := simctl("launch", p.now, "com.apple.springboard"); err != nil {
+				p.t.say("the home screen is not opened: %v", err)
+			}
+			time.Sleep(3 * time.Second)
+			home := p.atHome()
+			p.t.say("the home screen %s %d times: in front is %q", way, n, p.front)
+			p.shot(fmt.Sprintf("home-%s-%d", way, n))
+			if home {
+				break
+			}
+		}
+	}
 }
 
 // firstPage is what iOS has on the first page of the home screen, in its order.
@@ -142,7 +180,9 @@ func room() string {
 
 func (p *iPhone) sizes(its *owned) error {
 	t := p.t
-	defer func() { t.env, p.next = nil, "" }()
+	defer func() { t.env, p.next, p.put = nil, "", nil }()
+	p.put = map[bool]int{}
+	looked := false
 	touches := 0
 	pages := map[bool][]any{} // the first page as it was the last time: on a tablet, and on a phone
 
@@ -187,11 +227,15 @@ func (p *iPhone) sizes(its *owned) error {
 		v.tap(2)
 		touches += 2
 		t.say("as %q: %s", size, room())
-		v.goesHome(p)
+		v.comesHome(p)
 		time.Sleep(2 * time.Second)
 		p.shot("home-as-" + size)
 		t.say("as %q: %s", size, v.shows())
-		v.goesHome(p)
+		v.comesHome(p)
+		if tablet && !looked {
+			looked = true
+			p.windows(v)
+		}
 
 		if i == 0 {
 			if err := p.lays("changed"); err != nil {
@@ -201,13 +245,20 @@ func (p *iPhone) sizes(its *owned) error {
 			x, y := p.places(slices.Index(was, any(keeperID)))
 			toX, toY := p.places(len(was) + 2) // behind the last one
 			v.moves([2]float64{x, y}, [2]float64{toX, toY})
+			p.put[tablet] = len(was) + 2
 			moved := soon(20*time.Second, func() bool { return !slices.Equal(p.firstPage(), was) })
 			t.verdict(moved && slices.Contains(p.firstPage(), any(keeperID)), "its owner moves an icon: from %v to %v", was, p.firstPage())
 			p.shot("the-icon-is-moved")
 		}
 		pages[tablet] = p.firstPage()
 		time.Sleep(3 * time.Second)
-		t.verdict(v.close() == nil && t.service.Done() == `{"last_save":1}`, "it is saved at the end: %s", t.service.Done())
+		// Its owner pauses it with the app in front, which writes something down only when it leaves the glass: the next opening looks for that.
+		front := p.launches() == nil && soon(10*time.Second, func() bool { return !p.atHome() })
+		t.verdict(front, "the app is in front when the phone is paused: %q", p.front)
+		time.Sleep(time.Second)
+		v.tap(1)
+		touches++
+		t.verdict(v.close() == nil && regexp.MustCompile(`^\{"last_save":\d+\}$`).MatchString(t.service.Done()), "it is saved at the end: %s", t.service.Done())
 	}
 	return nil
 }

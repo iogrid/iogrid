@@ -34,9 +34,10 @@ type iPhone struct {
 	now, name, data  string
 	home, shared, at string // the folders of the app, and what has come out of a package
 	shots            int
-	model, next      string   // which one it is, and which one the next opening has (iphone_sizes.go). Empty: the usual one
-	kind, system     string   // what simctl makes another one of
-	front            []string // what inFront has found, with its process and since when
+	model, next      string       // which one it is, and which one the next opening has (iphone_sizes.go). Empty: the usual one
+	kind, system     string       // what simctl makes another one of
+	put              map[bool]int // where the owner has put the icon of the first app, on a tablet and on a phone: iOS leaves a gap before it
+	front            []string     // what inFront has found, with its process and since when
 }
 
 func newIPhone(t *trial) phone { return &iPhone{t: t} }
