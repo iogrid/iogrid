@@ -65,6 +65,17 @@ function whatRuns(paid: RunningNow[]): string {
   return `Somebody’s phone, ${inMinutes(minutes)} so far.${cheaper ? ` A phone brings most in the first ${FIRST_MINUTES} minutes of its day.` : ""}`;
 }
 
+/** Two lines of it, in whole sentences, for Home: the page of the computer has the rest. */
+export function brief(text: string): string {
+  const [first = text, ...rest] = text.match(/.+?[.!?](?=\s+[A-Z“]|$)\s*/gs) ?? [text];
+  let said = first;
+  for (const one of rest) {
+    if ((said + one).trim().length > 92) break;
+    said += one;
+  }
+  return said.trim();
+}
+
 /** Windows and Linux computers can be connected too. */
 export const kind = (m: HomeMac) => (m.mac ? "Mac" : "computer");
 

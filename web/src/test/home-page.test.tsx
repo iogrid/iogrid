@@ -493,6 +493,25 @@ describe("the two halves", () => {
     expect(within(goes()).getByRole("link", { name: "All 3 phones" })).toHaveAttribute("href", "/phones");
   });
 
+  it("say what all open phones cost in this minute, and never that an open one is paused", async () => {
+    const two = (more: object) => phones(phone(), phone({ id: "b".repeat(32), name: "My Android", platform: "android", ...more }));
+    const cost = phone().cost;
+    for (const [has, says] of [
+      [two({}), "−1 a minuteBoth together."],
+      [two({ cost: { ...cost, first_minutes_left: 0 } }), "−0.51 a minuteBoth together."],
+      [two({ cost: { ...cost, free: true } }), "−0.5 a minuteBoth together."],
+      [two({ cost: undefined }), ""],
+      [phones(phone({ cost: { ...cost, free: true } })), "It runs on your own Mac, so its minutes cost nothing."],
+      [phones(phone({ state: "saving", opening: undefined })), ""],
+      [phones(phone({ state: "paused", opening: undefined })), "Paused, its minutes cost nothing."],
+    ] as const) {
+      answers[PHONES] = has;
+      await open();
+      expect(text(goes().querySelector(".says > div")!)).toBe(says);
+      cleanup();
+    }
+  });
+
   it("have what this month has added, and never more than the middle calls earned", async () => {
     vi.setSystemTime(new Date("2026-12-27T10:00:00Z"));
     const day = (id: number, at: string, n: number) => ({ id, at, kind: "earned", amount: grid(n), builds: 0, phones: 1 });

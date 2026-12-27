@@ -1,9 +1,20 @@
 import { describe, expect, it } from "vitest";
 
 import { addedThisMonth } from "@/lib/home/came";
+import { brief } from "@/lib/home/macs";
 
 const at = new Date("2026-12-27T10:00:00Z");
 const line = (day: string, amount: string, kind = "earned") => ({ id: 1, at: `${day}T00:00:00Z`, kind, amount });
+
+describe("what a computer says on Home", () => {
+  it.each([
+    ["You paused it. It takes no work until you say so.", "You paused it. It takes no work until you say so."],
+    ["Phones and app builds need 16 GB of memory, and this Mac has 8. Its turn comes with the VPN. That is not open yet.", "Phones and app builds need 16 GB of memory, and this Mac has 8."],
+    ["It takes no work until it has version 0.1.9.", "It takes no work until it has version 0.1.9."],
+    ["It says: no end", "It says: no end"],
+    ["", ""],
+  ])("%s", (text, says) => expect(brief(text)).toBe(says));
+});
 
 describe("what a month has added", () => {
   it("is the sum of its days in the books, whose days are those of UTC", () => {

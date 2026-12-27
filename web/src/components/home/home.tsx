@@ -17,7 +17,7 @@ import { phoneWindow } from "@/lib/demo/own-window";
 import { computerLook, Headline, PauseButton } from "@/components/macs/parts";
 import type { HomeMac } from "@/lib/home/answer";
 import { addedThisMonth } from "@/lib/home/came";
-import { allMacs, count, earns, inTrouble, macSays, macsSay, shareOf } from "@/lib/home/macs";
+import { allMacs, brief, count, earns, inTrouble, macSays, macsSay, shareOf } from "@/lib/home/macs";
 import { usePauses, type Pauses } from "@/lib/home/use-pauses";
 import { inOrder, isOpen, phoneSays } from "@/lib/home/words";
 import { useApart } from "@/lib/home/apart";
@@ -391,8 +391,8 @@ function comes(read: Wallet, pauses: Pauses | null, first: boolean): StageSide {
     children: (
       <>
         <Give />
-        <News href={page} long={(one ? one.name + (says?.is ?? says?.before ?? "") : news).length > 28}>{one ? <Headline mac={one} /> : news}</News>
-        {says ? <p className="what">{says.text}</p> : null}
+        <News href={page} long={(one ? one.name + (says?.is ?? says?.before ?? "") : news).length > 25}>{one ? <Headline mac={one} /> : news}</News>
+        {says?.text ? <p className="what">{brief(says.text)}</p> : null}
         <Computers macs={macs} />
         <div className="says">
           <div>
@@ -520,8 +520,6 @@ function goes({ read, phones, workspace, link, first }: { read: Wallet; phones: 
     ) : (
       "My phones are paused."
     );
-  const cost = open.length === 1 ? top.cost : undefined;
-  const price = cost && !cost.free ? BigInt(cost.first_minutes_left > 0 ? cost.price_per_minute : cost.low_price_per_minute) : 0n;
   return {
     tone: "night",
     on: open.length > 0,
@@ -537,7 +535,9 @@ function goes({ read, phones, workspace, link, first }: { read: Wallet; phones: 
           ))}
         </Shelf>
         <div className="says">
-          <div>{price > 0n && cost ? <Rate nano={-price}>{minutePrice(cost)}.</Rate> : <p className="what">Paused, their minutes cost nothing.</p>}</div>
+          <div>
+            <Costs phones={list} />
+          </div>
           <div className="acts row">
             {open.length === 1 && top.stays ? (
               <Button look="line" small about={top.name} busy={phones.busy} onClick={() => phones.pause([top])}>
@@ -555,6 +555,20 @@ function goes({ read, phones, workspace, link, first }: { read: Wallet; phones: 
   };
 }
 
+
+/** What the open ones cost in this minute, all together. Nothing is said of what is not known. */
+function Costs({ phones }: { phones: MyPhone[] }) {
+  const open = phones.filter(isOpen);
+  if (open.length === 0) {
+    if (phones.some((p) => p.state !== "paused")) return null;
+    return <p className="what">Paused, {phones.length === 1 ? "its" : "their"} minutes cost nothing.</p>;
+  }
+  const costs = open.flatMap((p) => p.cost ?? []);
+  if (costs.length < open.length) return null;
+  const now = costs.reduce((sum, c) => (c.free ? sum : sum + BigInt(c.first_minutes_left > 0 ? c.price_per_minute : c.low_price_per_minute)), 0n);
+  const why = open.length > 1 ? `${open.length === 2 ? "Both" : "All of them"} together.` : `${minutePrice(costs[0]!)}.`;
+  return now > 0n ? <Rate nano={-now}>{why}</Rate> : <p className="what">{open.length > 1 ? "On my own Macs, so their minutes cost nothing." : why}</p>;
+}
 
 function OnePhone({ phone, children }: { phone: MyPhone; children: React.ReactNode }) {
   const { name, platform } = phone;
