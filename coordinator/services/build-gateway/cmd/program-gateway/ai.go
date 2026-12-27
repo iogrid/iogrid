@@ -57,7 +57,7 @@ func buildAI(ctx context.Context, p parts, lines line.Lines) (func(chi.Router), 
 		p.logger.InfoContext(ctx, "the calls of a workspace go to named computers only", "workspace_id", workspace, "computers", len(computers))
 	}
 	return ai.New(ai.Options{
-		Logger: p.logger, Customers: p.customers, Directory: p.directory, Lines: lines, Ledger: ledger,
+		Logger: p.logger, Customers: p.customers, Directory: p.tables, Lines: lines, Ledger: ledger,
 		Computer: askForComputers(os.Getenv("PROVIDERS_SVC_URL"), token), Workspace: workspace, Programs: models, OnlyOn: only,
 	}).Mount, nil
 }

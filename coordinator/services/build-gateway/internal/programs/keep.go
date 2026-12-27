@@ -27,7 +27,7 @@ ALTER TABLE programs
     ADD COLUMN IF NOT EXISTS order_print BYTEA,                       -- what was ordered, to tell the same order from another one
     ADD COLUMN IF NOT EXISTS image_mib   INTEGER NOT NULL DEFAULT 0,
     ADD COLUMN IF NOT EXISTS price       BIGINT  NOT NULL DEFAULT 0,  -- of a minute of one copy, in 0.000000001 GRID
-    ADD COLUMN IF NOT EXISTS ours        BOOLEAN NOT NULL DEFAULT false, -- one of ioGrid's own: it goes first and costs nothing
+
     ADD COLUMN IF NOT EXISTS lasts_until TIMESTAMPTZ;                 -- set from one day before the credit ends
 ALTER TABLE program_runs
     ADD COLUMN IF NOT EXISTS owner_id         TEXT    NOT NULL DEFAULT '', -- of the computer
@@ -70,7 +70,8 @@ type program struct {
 	Price                            int64
 	Ours                             bool
 	LastsUntil                       *time.Time
-	// WasReady: a copy of it was ready on some computer, so it can be done. Only one fills it in.
+	// WasReady: a copy of it was ready on some computer, and has answered there if it has a port. So it can be done.
+	// Only one fills it in.
 	WasReady bool
 }
 
@@ -97,14 +98,24 @@ type run struct {
 	Retry, Settled                        bool
 	NextAt                                time.Time
 	BusyUntil                             *time.Time
+	AnswersFrom, AnswersTo                *time.Time // these five are program-gateway's (proof.go)
+	SilentSecs                            int
+	AskedSince, AskedAt                   *time.Time
 }
 
 const runColumns = `r.id, r.program_id, r.workload_id, r.provider_id, r.copy, r.state, r.reason, r.exit_code, r.created_at, r.ready_at,
-	r.ended_at, r.owner_id, r.hold, r.refused, r.slice, r.reserved_minutes, r.charged, r.unanswered_since, r.retry, r.settled, r.next_at, r.busy_until`
+	r.ended_at, r.owner_id, r.hold, r.refused, r.slice, r.reserved_minutes, r.charged, r.unanswered_since, r.retry, r.settled, r.next_at, r.busy_until, ` + answerColumns
+
+const answerColumns = `r.answers_from, r.answers_to, r.silent_secs, r.asked_since, r.asked_at`
+
+func (r *run) answers() []any {
+	return []any{&r.AnswersFrom, &r.AnswersTo, &r.SilentSecs, &r.AskedSince, &r.AskedAt}
+}
 
 func (r *run) columns() []any {
-	return []any{&r.ID, &r.ProgramID, &r.WorkloadID, &r.ProviderID, &r.Copy, &r.State, &r.Reason, &r.ExitCode, &r.CreatedAt, &r.ReadyAt,
-		&r.EndedAt, &r.OwnerID, &r.Hold, &r.Refused, &r.Slice, &r.ReservedMinutes, &r.Charged, &r.UnansweredSince, &r.Retry, &r.Settled, &r.NextAt, &r.BusyUntil}
+	return append([]any{&r.ID, &r.ProgramID, &r.WorkloadID, &r.ProviderID, &r.Copy, &r.State, &r.Reason, &r.ExitCode, &r.CreatedAt, &r.ReadyAt,
+		&r.EndedAt, &r.OwnerID, &r.Hold, &r.Refused, &r.Slice, &r.ReservedMinutes, &r.Charged, &r.UnansweredSince, &r.Retry, &r.Settled, &r.NextAt, &r.BusyUntil},
+		r.answers()...)
 }
 
 const (
@@ -145,7 +156,8 @@ func (s *Service) one(ctx context.Context, runID string) (*program, *run, error)
 	var p program
 	var r run
 	err := s.pool.QueryRow(ctx, `
-SELECT `+programColumns+`, `+runColumns+`, EXISTS (SELECT FROM program_runs w WHERE w.program_id = p.id AND w.ready_at IS NOT NULL)
+SELECT `+programColumns+`, `+runColumns+`, EXISTS (SELECT FROM program_runs w WHERE w.program_id = p.id AND w.ready_at IS NOT NULL
+       AND (p.port = 0 OR p.ours OR w.answers_from IS NOT NULL))
   FROM program_runs r JOIN programs p ON p.id = r.program_id WHERE r.id = $1`,
 		runID).Scan(append(append(p.columns(), r.columns()...), &p.WasReady)...)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -168,17 +180,18 @@ func (s *Service) save(ctx context.Context, p *program, r *run, successor *run) 
 		if p.StopAt != nil && !r.State.Over() {
 			r.State, r.Reason = Stopping, "" // stopped while we looked at it
 		}
-		tag, err := tx.Exec(ctx, `
-UPDATE program_runs SET workload_id = $3, provider_id = $4, state = $5, reason = $6, exit_code = $7, ready_at = $8, ended_at = $9, owner_id = $10,
+		// What it has answered comes back: once the end is written it stays the same, and so does the charge.
+		err := tx.QueryRow(ctx, `
+UPDATE program_runs r SET workload_id = $3, provider_id = $4, state = $5, reason = $6, exit_code = $7, ready_at = $8, ended_at = $9, owner_id = $10,
        hold = $11, refused = CASE WHEN $12 = '' AND $8::timestamptz IS NULL THEN refused ELSE $12 END, slice = $13, reserved_minutes = $14, charged = $15, unanswered_since = $16, retry = $17, settled = $18, next_at = $19
- WHERE id = $1 AND busy_until = $2`,
+ WHERE id = $1 AND busy_until = $2 RETURNING `+answerColumns,
 			r.ID, r.BusyUntil, r.WorkloadID, r.ProviderID, r.State, r.Reason, r.ExitCode, r.ReadyAt, r.EndedAt, r.OwnerID,
-			r.Hold, r.Refused, r.Slice, r.ReservedMinutes, r.Charged, r.UnansweredSince, r.Retry, r.Settled, r.NextAt)
+			r.Hold, r.Refused, r.Slice, r.ReservedMinutes, r.Charged, r.UnansweredSince, r.Retry, r.Settled, r.NextAt).Scan(r.answers()...)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return errLost
+		}
 		if err != nil {
 			return err
-		}
-		if tag.RowsAffected() == 0 {
-			return errLost
 		}
 		// A copy of a program that was stopped meanwhile does not go on.
 		if successor != nil && p.StopAt == nil {

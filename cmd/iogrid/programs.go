@@ -47,7 +47,9 @@ Options of "up" and "run":
   --processor NAME      amd64 (default) or arm64
   --country CC          only in this country, two letters: DE
   --internet            it needs the internet. Without this it has no network at all
-  --checked             only on a computer that ioGrid has looked at. With --set it is always so
+  --checked             only on a computer that ioGrid has looked at. With --set it is always so.
+                        Without --port nobody but its computer sees that the program runs, and you
+                        pay on its word: take this to be sure
   --set NAME            a setting for the program. Its value comes from your environment, or you
                         are asked for it: never on the command line. Can be repeated
   --name NAME           what you call it

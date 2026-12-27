@@ -19,10 +19,10 @@ import (
 // here, and does nothing the second time.
 //
 //	waiting    a program that ends holds the price of its whole time; then the run goes into the queue
-//	ready      from here on it is charged. One that stays holds its credit in slices, as a phone in the browser
-//	           does (prepaid credit with a quota that is renewed, RFC 8506): the first now, each further one five
-//	           minutes before the last is used up. A slice also charges what was used, so that the owner of the
-//	           computer earns while it runs
+//	ready      from here on it is charged, with a port from its first answer on (proof.go). One that stays holds its
+//	           credit in slices, as a phone in the browser does (prepaid credit with a quota that is renewed, RFC
+//	           8506): the first now, each further one five minutes before the last is used up. A slice also charges
+//	           what was used, so that the owner of the computer earns while it runs
 //	over       at the end, or at the last sign of life of a computer that went away. The hold is closed and the
 //	           rest charged. The copy gets another computer, which is a new run
 //
@@ -33,9 +33,11 @@ const (
 	// lookAgain is how long nobody looks at a run of which there is no news. The queue tells what changes, so
 	// this is for news that were lost.
 	lookAgain = 20 * time.Second
-	// askAgain is that time after a question without an answer, laterAgain after a "no" that may change.
+	// askAgain is that time after a question without an answer, laterAgain after a "no" that may change, and
+	// manyAgain after one for too many programs in an hour.
 	askAgain   = 10 * time.Second
 	laterAgain = 30 * time.Second
+	manyAgain  = 5 * time.Minute
 	// billingGrace is how long a program goes on when billing-svc does not answer, counted from the end of
 	// what is paid: a fault of ours ends no program. Its minutes are booked with the next answer.
 	billingGrace = 24 * time.Hour
@@ -154,7 +156,7 @@ func (s *Service) step(ctx context.Context, id string, until time.Time) (err err
 // copy goes on. What it changes in r is stored also when it returns an error.
 func (s *Service) live(ctx context.Context, p *program, r *run, now time.Time) (*run, error) {
 	if p.StopAt != nil || r.Refused != "" && r.ReadyAt == nil {
-		return nil, s.stop(ctx, p, r, now)
+		return s.stop(ctx, p, r, now)
 	}
 	if r.WorkloadID == "" {
 		return s.hand(ctx, p, r, now)
@@ -174,9 +176,11 @@ func (s *Service) live(ctx context.Context, p *program, r *run, now time.Time) (
 	if r.State != Ready || p.Ours {
 		return nil, nil
 	}
+	r.Refused = "" // one from before could not end it, and it is asked anew
 	over, err := s.charge(ctx, p, r, st.LastSeen, now)
 	if over {
-		return nil, errors.Join(err, s.stop(ctx, p, r, now))
+		next, serr := s.stop(ctx, p, r, now)
+		return next, errors.Join(err, serr)
 	}
 	return nil, err
 }
@@ -239,10 +243,22 @@ func whyStopped(refused string) string {
 		return "The API key that ordered it was revoked."
 	case credit.Insufficient:
 		return "Your GRID are used up."
+	case credit.TryLater:
+		return "Your other orders hold your GRID. It goes on when enough of them are back."
 	case refusedMany:
 		return "Too many programs of this workspace were started, or run at the same time."
+	case unreached:
+		return "It gave no answer to requests there."
 	}
 	return "The GRID for it are no longer reserved. Order it again."
+}
+
+// unreached: its computer says that it is ready, and no request gets an answer there.
+const unreached = "unreached"
+
+// goesElsewhere: with this "no" the run is over, and its copy is not.
+func goesElsewhere(refused string) bool {
+	return refused == credit.TryLater || refused == refusedMany || refused == unreached
 }
 
 // end is the end of a run as the queue tells it, which has it from the computer. The program is over if its
@@ -258,23 +274,27 @@ func (s *Service) end(p *program, r *run, st workloadclient.ProgramState, now ti
 	ready := r.ReadyAt != nil
 	goesOn := p.Order.Stays && (ready || p.WasReady)
 	byItself := st.Status == "succeeded" || st.Status == "failed" && st.Failure == "program"
+	noMore := r.Refused != "" && !goesElsewhere(r.Refused)
 	if byItself {
 		code := int(st.ExitCode)
 		r.ExitCode = &code
 	}
 	switch {
-	case byItself && (!goesOn || p.StopAt != nil || r.Refused != ""):
+	case byItself && (!goesOn || p.StopAt != nil || noMore):
 		r.State = Ended
 		return nil
 	case p.StopAt != nil:
 		r.State, r.Reason = Stopped, "You stopped it."
 		return nil
-	case r.Refused != "":
+	case noMore:
 		r.State, r.Reason = Stopped, whyStopped(r.Refused)
 		return nil
 	case st.Status == "timed_out" && ready && !p.Order.Stays:
 		r.State, r.Reason = Stopped, "Its time was up."
 		return nil
+	case r.Refused != "" && !byItself:
+		r.State, r.Reason, r.Retry = Gone, whyStopped(r.Refused), r.Refused == unreached
+		return s.after(p, r, now)
 	case byItself:
 		r.Reason = fmt.Sprintf("It ended by itself with the exit code %d.", *r.ExitCode)
 	case st.Status == "cancelled", st.Status == "timed_out":
@@ -315,19 +335,9 @@ func (s *Service) hand(ctx context.Context, p *program, r *run, now time.Time) (
 		r.State, r.Reason, r.EndedAt = Failed, why, &now
 		return nil, nil
 	}
-	if !p.Ours && !p.Order.Stays && r.Hold == "" {
-		// The run before it may hold the same credit still: until providers-svc says who earns from it, or billing-svc
-		// answers. The customer has not used it up.
-		var open bool
-		if err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT FROM program_runs WHERE program_id = $1 AND copy = $2 AND id <> $3 AND hold = 'open')`,
-			p.ID, r.Copy, r.ID).Scan(&open); err != nil {
-			return nil, fmt.Errorf("programs: the hold of the run before: %w", err)
-		} else if open {
-			r.State, r.Reason = Waiting, "Your GRID are being checked."
-			return nil, nil
-		}
-		if held, err := s.holdAll(ctx, p, r, now); !held || err != nil {
-			return nil, err
+	if !p.Ours && r.Hold == "" {
+		if may, next, err := s.paysFor(ctx, p, r, now); !may || err != nil {
+			return next, err
 		}
 	}
 	id, err := s.Queue.SubmitProgram(ctx, workloadclient.ProgramRun{
@@ -345,6 +355,75 @@ func (s *Service) hand(ctx context.Context, p *program, r *run, now time.Time) (
 	return nil, nil
 }
 
+// paysFor asks for the credit of a run before it goes into the queue. One that ends holds the price of its whole
+// time. When a copy moves, other orders of its customer may hold the credit for a while: then it waits, for they give
+// back what they do not use. next is the run that asks again, if billing-svc has said no to this one.
+func (s *Service) paysFor(ctx context.Context, p *program, r *run, now time.Time) (may bool, next *run, err error) {
+	moves := r.CreatedAt.After(p.CreatedAt)
+	if !moves && p.Order.Stays {
+		return true, nil, nil // the order has asked
+	}
+	if moves {
+		// The run before it may hold the same credit still: until providers-svc says who earns from it, or billing-svc
+		// answers. The customer has not used it up.
+		var open bool
+		if err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT FROM program_runs WHERE program_id = $1 AND copy = $2 AND id <> $3 AND hold = 'open')`,
+			p.ID, r.Copy, r.ID).Scan(&open); err != nil {
+			return false, nil, fmt.Errorf("programs: the hold of the run before: %w", err)
+		}
+		r.State, r.Reason = Waiting, "Your GRID are being checked."
+		if open && !p.Order.Stays {
+			return false, nil, nil
+		}
+		ask, cancel := context.WithTimeout(ctx, billingWait)
+		a, err := s.Ledger.Account(ask, p.WorkspaceID)
+		cancel()
+		if err != nil {
+			return false, nil, err
+		}
+		why := enough(a, p, p.Order.minutes())
+		if why == credit.Insufficient && p.Order.Stays {
+			why = enough(a, p, 1) // it takes what is left
+		}
+		switch {
+		case why == credit.TryLater || why == credit.Insufficient && open:
+			r.Reason, r.NextAt = whyStopped(credit.TryLater), now.Add(laterAgain)
+			return false, nil, nil
+		case why != "":
+			r.State, r.Refused, r.Reason, r.EndedAt = Stopped, why, whyStopped(why), &now
+			return false, nil, nil
+		}
+	}
+	if p.Order.Stays {
+		return true, nil, nil
+	}
+	ask, cancel := context.WithTimeout(ctx, billingWait)
+	defer cancel()
+	h, refused, err := s.reserve(ask, p, r, p.Order.minutes())
+	switch {
+	case err != nil:
+		r.State, r.Reason = Waiting, "Your GRID are being checked."
+		return false, nil, err
+	case moves && goesElsewhere(refused):
+		// It was there a moment ago. The "no" stays with this run, so another one asks again.
+		r.State, r.Refused, r.Reason, r.EndedAt = Gone, refused, whyStopped(refused), &now
+		next := s.after(p, r, now)
+		next.Reason, next.NextAt = r.Reason, now.Add(laterAgain)
+		if refused == refusedMany {
+			next.NextAt = now.Add(manyAgain)
+		}
+		return false, next, nil
+	case refused == credit.TryLater:
+		refused = credit.Insufficient // for a new order: its customer can stop another one
+		fallthrough
+	case refused != "":
+		r.State, r.Refused, r.Reason, r.EndedAt = Stopped, refused, whyStopped(refused), &now
+		return false, nil, nil
+	}
+	r.holds(h)
+	return true, nil, nil
+}
+
 // tried says why a copy gets no further computer: "" while it does. One that stays may have as many as it likes,
 // as long as it works for a while on one of them now and then. If it was ready before, three computers in a row are
 // no proof against it, for its registry may be away for a while: from the fourth on it gets the next one after a
@@ -356,7 +435,7 @@ func (s *Service) tried(ctx context.Context, p *program, r *run) (why string, ne
 	var could, all, begun int
 	var last *time.Time
 	if err := s.pool.QueryRow(ctx, `
-WITH had AS (SELECT * FROM program_runs WHERE program_id = $1 AND copy = $2 AND id <> $3),
+WITH had AS (SELECT * FROM program_runs WHERE program_id = $1 AND copy = $2 AND id <> $3 AND provider_id <> ''),
      since AS (SELECT * FROM had WHERE created_at > coalesce((SELECT max(created_at) FROM had WHERE ended_at - ready_at >= $4::interval), '-infinity'))
 SELECT (SELECT count(DISTINCT provider_id) FROM since WHERE retry), (SELECT count(*) FROM since),
        (SELECT count(*) FROM had WHERE ready_at IS NOT NULL),
@@ -398,25 +477,26 @@ func request(p *program, r *run) *workloadsv1.ProgramRequest {
 	return in
 }
 
-// stop ends a run for its customer, or for want of credit. What the queue says of its end counts.
-func (s *Service) stop(ctx context.Context, p *program, r *run, now time.Time) error {
+// stop ends a run for its customer, for want of credit, or because it is not reached. What the queue says of its end
+// counts. It returns the run that comes after it, if the copy goes on.
+func (s *Service) stop(ctx context.Context, p *program, r *run, now time.Time) (*run, error) {
 	reason := cmp.Or(whyStopped(r.Refused), "its customer stopped it")
 	// Also a run that is not known to be in the queue: the answer to its order may have been lost.
 	switch err := s.Queue.Cancel(ctx, r.ID, reason); {
 	case errors.Is(err, workloadclient.ErrUnknownBuild):
-		s.end(p, r, workloadclient.ProgramState{Status: "cancelled"}, now)
-		return nil
+		return s.end(p, r, workloadclient.ProgramState{Status: "cancelled"}, now), nil
 	case err != nil && !errors.Is(err, workloadclient.ErrAlreadyTerminal):
-		return err
+		return nil, err
 	}
 	st, err := s.Queue.LookupProgram(ctx, r.ID)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	if _, over := s.look(p, r, st, now); !over {
-		return errors.New("programs: a run that was stopped has not ended in the queue")
+	next, over := s.look(p, r, st, now)
+	if !over {
+		return nil, errors.New("programs: a run that was stopped has not ended in the queue")
 	}
-	return nil
+	return next, nil
 }
 
 func startedMinutes(d time.Duration) int { return max(1, int((d+time.Minute-1)/time.Minute)) }
@@ -444,15 +524,14 @@ func (s *Service) order(p *program, r *run, minutes int) credit.Order {
 const refusedMany = "too_many"
 
 // reserve asks for the hold of a run. Each "no" stays: billing-svc gives the same answer for this run each time.
+// With credit.TryLater others of the workspace hold the credit.
 func (s *Service) reserve(ctx context.Context, p *program, r *run, minutes int) (h *credit.Hold, refused string, err error) {
 	h, err = s.Ledger.Reserve(ctx, s.order(p, r, minutes))
 	no := (*credit.Refusal)(nil)
 	switch {
 	case !errors.As(err, &no):
 		return h, "", err
-	case no.Code == credit.TryLater && no.Reason == "credit":
-		return nil, credit.Insufficient, nil // others of him hold it
-	case no.Code == credit.TryLater:
+	case no.Code == credit.TryLater && no.Reason != "credit":
 		return nil, refusedMany, nil
 	}
 	return nil, no.Code, nil
@@ -460,22 +539,6 @@ func (s *Service) reserve(ctx context.Context, p *program, r *run, minutes int) 
 
 func (r *run) holds(h *credit.Hold) {
 	r.Hold, r.ReservedMinutes, r.UnansweredSince, r.Refused = holdOpen, h.ReservedMinutes, nil, ""
-}
-
-// holdAll holds the whole price of a run that ends by itself. It ends here when there is not enough.
-func (s *Service) holdAll(ctx context.Context, p *program, r *run, now time.Time) (bool, error) {
-	ask, cancel := context.WithTimeout(ctx, billingWait)
-	defer cancel()
-	h, refused, err := s.reserve(ask, p, r, p.Order.minutes())
-	if err != nil {
-		r.State, r.Reason = Waiting, "Your GRID are being checked."
-		return false, err
-	} else if refused != "" {
-		r.State, r.Refused, r.Reason, r.EndedAt = Stopped, refused, whyStopped(refused), &now
-		return false, nil
-	}
-	r.holds(h)
-	return true, nil
 }
 
 // ownerOf names the owner of the computer that has the run, nobody for one that providers-svc does not know.
@@ -510,19 +573,31 @@ func (s *Service) charge(ctx context.Context, p *program, r *run, seen, now time
 		// Also when none is known here: the answer to an order for it may have been lost.
 		return false, s.close(ctx, p, r, nil)
 	}
+	if r.unheard(p) {
+		r.Refused = unreached
+		return true, nil
+	}
+	if r.begins(p) == nil {
+		r.Reason = "It has not answered a request yet. Nothing is charged until it does."
+		return false, nil
+	}
 	if !p.Order.Stays {
 		return false, nil // all of its time is held
 	}
 	if seen.IsZero() || seen.After(now) {
 		seen = now
 	}
-	paid := r.ReadyAt.Add(time.Duration(r.ReservedMinutes) * time.Minute)
-	if paid.Sub(now) > renewAhead {
-		r.NextAt = earlier(r.NextAt, paid.Add(-renewAhead))
+	// Also what is held goes by the last sign of life: while nobody knows whether it runs, nothing more is needed, and
+	// nobody is stopped for want of credit.
+	used := r.counts(p, seen)
+	left := time.Duration(r.ReservedMinutes)*time.Minute - used
+	if left > renewAhead {
+		r.NextAt = earlier(r.NextAt, now.Add(left-renewAhead))
 		return false, nil
 	}
+	paid := seen.Add(left)
 	ask, cancel := context.WithTimeout(ctx, billingWait)
-	h, refused, err := s.slice(ask, p, r, startedMinutes(now.Sub(*r.ReadyAt))+sliceMinutes, r.use(p, seen.Sub(*r.ReadyAt)))
+	h, refused, err := s.slice(ask, p, r, startedMinutes(used)+sliceMinutes, r.use(p, r.counts(p, r.shown(p, seen))))
 	cancel()
 	if err != nil && ctx.Err() != nil {
 		return false, ctx.Err() // we stop; that says nothing about billing-svc
@@ -537,17 +612,21 @@ func (s *Service) charge(ctx context.Context, p *program, r *run, seen, now time
 		}
 		r.Refused = "no_answer"
 		return true, err
-	case refused == credit.Insufficient && now.Before(paid):
+	case refused == credit.Insufficient && left > 0:
 		// It goes on with what is held. Somebody may add credit meanwhile.
-		r.UnansweredSince, r.NextAt = nil, earlier(now.Add(laterAgain), paid)
+		r.UnansweredSince, r.NextAt = nil, earlier(now.Add(laterAgain), now.Add(left))
 		s.warn(ctx, p, r, now, paid)
 		return false, nil
+	case refused == credit.Insufficient:
+		// Others of its workspace may hold some. The run that comes next finds out, once the hold of this one is closed.
+		r.Refused = credit.TryLater
+		return true, nil
 	case refused != "":
 		r.Refused = refused
 		return true, nil
 	}
 	r.holds(h)
-	s.warn(ctx, p, r, now, r.ReadyAt.Add(time.Duration(r.ReservedMinutes)*time.Minute))
+	s.warn(ctx, p, r, now, seen.Add(time.Duration(r.ReservedMinutes)*time.Minute-used))
 	return false, nil
 }
 
@@ -654,11 +733,12 @@ func (s *Service) settle(ctx context.Context, p *program, r *run) error {
 }
 
 func (s *Service) settled(ctx context.Context, p *program, r *run) error {
-	if p.Ours || r.ReadyAt == nil && p.Order.Stays && r.Hold == "" {
+	from := r.begins(p)
+	if p.Ours || from == nil && p.Order.Stays && r.Hold == "" {
 		r.Settled = true // no credit was ever asked for
 		return nil
 	}
-	if r.ReadyAt == nil {
+	if from == nil {
 		if err := s.close(ctx, p, r, nil); err != nil {
 			return err
 		}
@@ -685,7 +765,8 @@ func (s *Service) settled(ctx context.Context, p *program, r *run) error {
 		r.Settled = true // there was no credit for its first minute
 		return oerr
 	}
-	ran := &credit.Run{Started: *r.ReadyAt, Finished: *r.EndedAt, ProviderID: r.ProviderID, OwnerID: r.OwnerID, OrderedBy: p.UserID}
+	ran := &credit.Run{Started: *from, Finished: later(*r.EndedAt, *from), IdleSeconds: r.idle(p, *r.EndedAt),
+		ProviderID: r.ProviderID, OwnerID: r.OwnerID, OrderedBy: p.UserID}
 	if ran.OwnerID == nobody {
 		ran.OwnerID = ""
 	}
@@ -703,7 +784,7 @@ func (s *Service) lastSlice(ctx context.Context, p *program, r *run) error {
 	if r.Hold == holdClosed || !p.Order.Stays {
 		return nil
 	}
-	minutes := startedMinutes(r.EndedAt.Sub(*r.ReadyAt))
+	minutes := startedMinutes(r.counts(p, *r.EndedAt))
 	// Two, because the answer to the first one may have been lost before: then its number is used up, and
 	// stands for fewer minutes.
 	for range 2 {

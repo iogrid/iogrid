@@ -165,7 +165,7 @@ func wholeWay(t *testing.T, w *world) {
 		logs := tool("logs", "echo")
 		logs.exits(t, 0)
 		log := logs.log.String()
-		return strings.HasPrefix(log, "started\n") && strings.HasSuffix(log, "POST /a/b?c=d\n")
+		return strings.HasPrefix(log, "started\n") && strings.Contains(log, "\nPOST /a/b?c=d\n")
 	})
 
 	// It has run for 3 minutes and 10 seconds when somebody pulls the plug, and nobody has heard of the computer in

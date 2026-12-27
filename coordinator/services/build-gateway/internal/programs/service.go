@@ -494,10 +494,10 @@ SELECT DISTINCT ON (r.program_id, r.copy) `+runColumns+`, count(*) FILTER (WHERE
 
 // costs is what a run costs until now that is not settled yet, as its end will charge it.
 func (r *run) costs(p *program, now time.Time) int64 {
-	if r.ReadyAt == nil || r.Hold == holdClosed || p.Ours || r.onOwnComputer(p) {
+	if r.begins(p) == nil || r.Hold == holdClosed || p.Ours || r.onOwnComputer(p) {
 		return 0
 	}
-	return p.Price * int64(min(startedMinutes(cmp.Or(deref(r.EndedAt), now).Sub(*r.ReadyAt)), max(r.ReservedMinutes, 1)))
+	return p.Price * int64(min(startedMinutes(r.counts(p, cmp.Or(deref(r.EndedAt), now))), max(r.ReservedMinutes, 1)))
 }
 
 func deref(t *time.Time) (out time.Time) {
@@ -567,6 +567,21 @@ func (s *Service) Job(ctx context.Context, runID string) (ownWords, error) {
 // ErrOver: the run has ended, or may not begin.
 var ErrOver = errors.New("programs: this run is over")
 
+// enough says whether there is credit for so many minutes of one copy: "" if so, credit.TryLater if other orders
+// of the workspace hold it, and it may come back.
+func enough(a credit.Account, p *program, minutes int) string {
+	needed := credit.Amount(p.Price * int64(minutes))
+	switch {
+	case a.Frozen:
+		return credit.Frozen
+	case a.Available >= needed:
+		return ""
+	case a.Available+a.Reserved-a.ProgramsUsed >= needed:
+		return credit.TryLater
+	}
+	return credit.Insufficient
+}
+
 // mayBegin asks before a computer gets a run whether there is still credit: "" if so.
 func (s *Service) mayBegin(ctx context.Context, p *program, r *run) (string, error) {
 	if p.Ours {
@@ -578,15 +593,10 @@ func (s *Service) mayBegin(ctx context.Context, p *program, r *run) (string, err
 		return s.Ledger.Good(ctx, r.ID)
 	}
 	a, err := s.Ledger.Account(ctx, p.WorkspaceID)
-	switch {
-	case err != nil:
+	if err != nil {
 		return "", err
-	case a.Frozen:
-		return credit.Frozen, nil
-	case int64(a.Available) < p.Price:
-		return credit.Insufficient, nil
 	}
-	return "", nil
+	return enough(a, p, 1), nil
 }
 
 func newID() string {

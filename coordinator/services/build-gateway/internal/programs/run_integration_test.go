@@ -115,6 +115,37 @@ type world struct {
 	at     time.Time
 	owners map[string]string
 	away   bool // providers-svc
+	// line is what program-gateway sees: nil when it is away, else whether a run on this computer answers.
+	line func(provider string) bool
+}
+
+// asks is what program-gateway does all the time (internal/door/asks.go).
+func (w *world) asks() {
+	w.Helper()
+	w.mu.Lock()
+	line := w.line
+	w.mu.Unlock()
+	if line == nil {
+		return
+	}
+	tables := NewTables(w.pool)
+	all, err := tables.Asked(w.Context())
+	for _, r := range all {
+		if line(r.ProviderID) {
+			err = errors.Join(err, tables.Answered(w.Context(), r.ID, w.now()))
+		} else {
+			err = errors.Join(err, tables.Unanswered(w.Context(), r.ID, w.now()))
+		}
+	}
+	if err != nil {
+		w.Fatal(err)
+	}
+}
+
+func (w *world) sees(line func(provider string) bool) {
+	w.mu.Lock()
+	w.line = line
+	w.mu.Unlock()
 }
 
 type images func(image, processor string) (Image, error)
@@ -157,7 +188,8 @@ func newWorld(t *testing.T) *world {
 		t.Fatal(err)
 	}
 	t.Cleanup(pool.Close)
-	w := &world{T: t, pool: pool, ledger: credittest.New(), at: time.Now().Truncate(time.Second), owners: map[string]string{}}
+	w := &world{T: t, pool: pool, ledger: credittest.New(), at: time.Now().Truncate(time.Second), owners: map[string]string{},
+		line: func(string) bool { return true }}
 	w.ledger.Clock(w.now)
 	w.queue = &aQueue{now: w.now, runs: map[string]*queued{}}
 	w.images = func(string, string) (Image, error) { return Image{Name: pinned, MiB: 5}, nil }
@@ -195,6 +227,7 @@ func (w *world) pass() {
 func (w *world) goes(d time.Duration) {
 	for ; d > 0; d -= 10 * time.Second {
 		w.later(min(d, 10*time.Second))
+		w.asks()
 		w.pass()
 	}
 }
@@ -258,6 +291,13 @@ func (w *world) comesTo(run, provider, stage string) {
 			st.ReadyAt = w.now()
 		}
 	})
+	if stage == "ready" {
+		w.asks()
+		if err := w.s.poke(w.Context(), run); err != nil {
+			w.Fatal(err)
+		}
+		w.pass()
+	}
 }
 
 func (w *world) ends(run, status, failure string, retry bool) {
@@ -758,26 +798,256 @@ func TestAStopIsAStop(t *testing.T) {
 	}
 }
 
-// The computer is cut off 4 minutes and 10 seconds after ready. The slice that is due before the queue takes the run
-// away charges nothing after that.
+// silent is a computer of which the queue hears nothing any more. It says when it did for the last time.
+func (w *world) silent(run string) time.Time {
+	w.queue.mu.Lock()
+	defer w.queue.mu.Unlock()
+	seen := w.now()
+	w.queue.runs[run].LastSeen = seen
+	return seen
+}
+
+// The computer is cut off in the moment in which a slice is due. The slice charges nothing after that.
 func TestNothingIsChargedAfterTheLastSignOfLife(t *testing.T) {
 	w := newWorld(t)
 	p := w.orders(Order{Image: "app", Stays: true})
 	run := w.newestRun(p.ID, 1)
 	w.comesTo(run, "a", "ready")
-	w.goes(4*time.Minute + 10*time.Second)
-	seen := w.now()
-	w.queue.mu.Lock()
-	w.queue.runs[run].LastSeen = seen
-	w.queue.mu.Unlock()
+	w.goes(5*time.Minute + 50*time.Second)
+	w.later(20 * time.Second) // now it is due, and nobody has looked yet
+	seen := w.silent(run)
 	w.goes(119 * time.Second)
-	if h := w.ledger.Hold(run); h.EarnedMinutes != 4 || h.ReservedMinutes <= 10 {
+	if h := w.ledger.Hold(run); h.EarnedMinutes != 6 || h.ReservedMinutes != 17 {
 		t.Errorf("with the slice: %+v", h)
 	}
 	w.says(run, func(st *workloadclient.ProgramState) { st.Status, st.Failure, st.FinishedAt = "failed", "gone", seen })
 	w.goes(time.Minute)
-	w.charged(run, 5, stays, "owner of a")
+	w.charged(run, 7, stays, "owner of a")
 	w.quiet()
+}
+
+// Our own entry is broken for three hours, so nobody hears anything of the computer, and the queue does not take the
+// program away. Meanwhile it needs no more credit, and is not stopped because there is none.
+func TestNobodyIsHeardForThreeHours(t *testing.T) {
+	w := newWorld(t)
+	w.ledger.Grant(home, 17*stays)
+	p := w.orders(Order{Image: "app", Stays: true})
+	run := w.newestRun(p.ID, 1)
+	w.comesTo(run, "a", "ready")
+	w.goes(3 * time.Minute)
+	seen := w.silent(run)
+	before := w.ledger.Hold(run).ReservedMinutes
+	w.goes(3 * time.Hour)
+	w.isAt(w.program(p.ID), Ready, Ready)
+	if h := w.ledger.Hold(run); h.ReservedMinutes != before || h.EarnedMinutes > 3 {
+		t.Errorf("after three hours without a sign of life: %+v", h)
+	}
+	w.says(run, func(st *workloadclient.ProgramState) { st.Status, st.Failure, st.FinishedAt = "failed", "gone", seen })
+	w.pass()
+	w.charged(run, 3, stays, "owner of a")
+	w.quiet()
+}
+
+// A computer that says "ready" earns nothing by that. One with a port is charged from its first answer on, and not while
+// nobody can reach it: here program-gateway is away for an hour.
+func TestOnlyTheTimeWithAnswersIsCharged(t *testing.T) {
+	for _, o := range []Order{{Image: "app", Port: 80, Stays: true}, {Image: "app", Port: 80, EndsAfterSecs: 5 * 3600}} {
+		w := newWorld(t)
+		price := map[bool]credit.Amount{true: stays, false: ends}[o.Stays]
+		w.sees(nil)
+		p := w.orders(o)
+		run := w.newestRun(p.ID, 1)
+		w.comesTo(run, "a", "ready")
+		w.goes(20 * time.Minute)
+		now := w.program(p.ID)
+		w.isAt(now, Ready, Ready)
+		if h := w.ledger.Hold(run); o.Stays && h != nil || now.Charged != "0" || !strings.HasPrefix(now.Copies[0].Reason, "It has not answered") {
+			t.Errorf("nobody has seen an answer: %+v, %+v", h, now)
+		}
+
+		w.sees(func(string) bool { return true })
+		w.goes(12*time.Minute + 10*time.Second) // the first answer after 10 seconds
+		if got := w.program(p.ID).Charged; got != grid(12*int64(price)) {
+			t.Errorf("after 12 minutes with answers it says %s", got)
+		}
+		w.sees(nil)
+		w.goes(time.Hour)
+		w.isAt(w.program(p.ID), Ready, Ready)
+		if h := w.ledger.Hold(run); o.Stays && (h.EarnedMinutes > 12 || h.ReservedMinutes > 22) {
+			t.Errorf("nobody reached it for an hour: %+v", h)
+		}
+		w.sees(func(string) bool { return true })
+		w.goes(8*time.Minute + 10*time.Second)
+		if got := w.program(p.ID).Charged; got != grid(20*int64(price)) {
+			t.Errorf("after 8 more minutes it says %s", got)
+		}
+		if _, err := w.s.Stop(t.Context(), home, p.ID); err != nil {
+			t.Fatal(err)
+		}
+		w.pass()
+		w.charged(run, 20, price, "owner of a")
+		if left := w.ledger.Available(home); left != 100*credit.Grid-20*price {
+			t.Errorf("left %s", left)
+		}
+		w.quiet()
+	}
+}
+
+// Its computer says "ready", and no request gets an answer there. The copy goes elsewhere after five minutes, for nothing.
+// One that has never answered anywhere is itself at fault after three computers. One that answers and then does not goes on.
+func TestACopyThatDoesNotAnswerGoesElsewhere(t *testing.T) {
+	w := newWorld(t)
+	w.sees(func(string) bool { return false })
+	p := w.orders(Order{Image: "app", Port: 80, Stays: true})
+	for _, provider := range []string{"a", "b", "c"} {
+		run := w.newestRun(p.ID, 1)
+		w.comesTo(run, provider, "ready")
+		w.goes(4 * time.Minute)
+		w.isAt(w.program(p.ID), Ready, Ready)
+		w.goes(2 * time.Minute)
+		if h := w.ledger.Hold(run); h != nil {
+			t.Errorf("it held credit on %s: %+v", provider, h)
+		}
+	}
+	last := w.program(p.ID)
+	w.isAt(last, Failed, Failed)
+	if last.Reason != "3 computers have tried it. It gave no answer to requests there." || last.Charged != "0" {
+		t.Errorf("%+v", last)
+	}
+
+	answers := map[string]bool{"d": true, "f": true}
+	w.sees(func(provider string) bool { return answers[provider] })
+	p = w.orders(Order{Image: "app", Port: 80, Stays: true})
+	first := w.newestRun(p.ID, 1)
+	w.comesTo(first, "d", "ready")
+	w.goes(20*time.Minute + 30*time.Second)
+	delete(answers, "d") // it hangs
+	w.goes(6 * time.Minute)
+	w.isAt(w.program(p.ID), Waiting, Waiting)
+	w.charged(first, 21, stays, "owner of d")
+	for _, provider := range []string{"a", "b", "c", "f"} {
+		w.goes(3 * time.Minute) // also the pause before the fourth
+		w.comesTo(w.newestRun(p.ID, 1), provider, "ready")
+		if provider != "f" {
+			w.goes(6 * time.Minute)
+		}
+	}
+	w.goes(6 * time.Minute)
+	w.isAt(w.program(p.ID), Ready, Ready)
+	w.quiet()
+}
+
+// A copy has to move while other orders of its customer hold his credit. It waits for what they give back, in the queue
+// or before it, and is stopped only when there is really none.
+func TestACopyThatMovesWaitsForItsCredit(t *testing.T) {
+	holds := "Your other orders hold your GRID. It goes on when enough of them are back."
+	waits := func(w *world, id string) {
+		w.Helper()
+		now := w.program(id)
+		w.isAt(now, Waiting, Waiting)
+		if now.Copies[0].Reason != holds {
+			w.Errorf("it says %q", now.Copies[0].Reason)
+		}
+	}
+	half := Order{Image: "app", EndsAfterSecs: 1800}
+
+	t.Run("one that stays", func(t *testing.T) {
+		w := newWorld(t)
+		w.ledger.Grant(home, 11*stays+30*ends)
+		p := w.orders(Order{Image: "app", Stays: true})
+		run := w.newestRun(p.ID, 1)
+		w.comesTo(run, "a", "ready")
+		other := w.orders(half)
+		if left := w.ledger.Available(home); left > stays {
+			t.Fatalf("left %s", left)
+		}
+		w.goes(3 * time.Minute)
+		w.ends(run, "failed", "gone", false)
+		w.goes(10 * time.Minute)
+		waits(w, p.ID)
+		if n := len(w.queue.ofCopy(p.ID, 1)); n != 1 {
+			t.Errorf("%d of its runs are in the queue", n)
+		}
+		if _, err := w.s.Stop(t.Context(), home, other.ID); err != nil {
+			t.Fatal(err)
+		}
+		w.goes(time.Minute)
+		if now := w.newestRun(p.ID, 1); now == run {
+			t.Fatal("the credit is back, and it does not go on")
+		}
+		w.comesTo(w.newestRun(p.ID, 1), "b", "ready")
+		w.isAt(w.program(p.ID), Ready, Ready)
+
+		// In the queue: the credit is taken by another order before a computer comes, and before the first slice.
+		w.ends(w.newestRun(p.ID, 1), "failed", "gone", false)
+		w.goes(time.Minute)
+		run = w.newestRun(p.ID, 1)
+		other = w.orders(half)
+		w.ledger.Grant(home, 0)
+		if _, err := w.s.Job(t.Context(), run); !errors.Is(err, ErrOver) {
+			t.Errorf("its computer gets %v", err)
+		}
+		w.goes(time.Minute)
+		waits(w, p.ID)
+		w.ledger.Grant(home, 10*stays)
+		w.goes(time.Minute)
+		run = w.newestRun(p.ID, 1)
+		w.ledger.Grant(home, 0)
+		w.comesTo(run, "b", "ready")
+		waits(w, p.ID)
+		if h := w.ledger.Hold(run); h == nil || h.Open || h.Charged != 0 {
+			t.Errorf("it could hold nothing: %+v", h)
+		}
+
+		// Now the other one uses it up.
+		w.ends(w.newestRun(other.ID, 1), "succeeded", "", false)
+		w.ledger.Grant(home, 0)
+		w.goes(time.Minute)
+		last := w.program(p.ID)
+		w.isAt(last, Stopped, Stopped)
+		if last.Reason != "Your GRID are used up." {
+			t.Errorf("%q", last.Reason)
+		}
+		w.quiet()
+	})
+
+	t.Run("one that ends", func(t *testing.T) {
+		w := newWorld(t)
+		w.ledger.Grant(home, 40*ends)
+		p := w.orders(half)
+		run := w.newestRun(p.ID, 1)
+		w.comesTo(run, "a", "ready")
+		other := w.orders(Order{Image: "app", EndsAfterSecs: 600})
+		w.goes(5 * time.Minute)
+		w.ends(run, "failed", "gone", false)
+		w.goes(10 * time.Minute)
+		waits(w, p.ID)
+		if _, err := w.s.Stop(t.Context(), home, other.ID); err != nil {
+			t.Fatal(err)
+		}
+		w.goes(time.Minute)
+		if now := w.newestRun(p.ID, 1); now == run || w.ledger.Hold(now) == nil || !w.ledger.Hold(now).Open {
+			t.Fatal("the credit is back, and it does not go on")
+		}
+		w.quiet()
+	})
+
+	// Somebody is faster between the question and the hold. The "no" stays with that run, and another one asks again.
+	t.Run("the credit goes in between", func(t *testing.T) {
+		w := newWorld(t)
+		p := w.orders(half)
+		run := w.newestRun(p.ID, 1)
+		w.comesTo(run, "a", "ready")
+		w.ledger.Refuse(home, &credit.Refusal{Code: credit.TryLater, Reason: "credit"})
+		w.ends(run, "failed", "gone", false)
+		w.goes(10 * time.Minute)
+		waits(w, p.ID)
+		w.ledger.Refuse(home, nil)
+		w.goes(time.Minute)
+		w.comesTo(w.newestRun(p.ID, 1), "b", "ready")
+		w.isAt(w.program(p.ID), Ready, Ready)
+		w.quiet()
+	})
 }
 
 // Each answer of billing-svc, of the queue and of providers-svc is lost once, at each step. Nothing is charged

@@ -159,11 +159,14 @@ describe("the order", () => {
     fireEvent.click(screen.getByRole("radio", { name: /^It goes on when one goes off/ }));
     fireEvent.click(screen.getByRole("checkbox", { name: /^Only in one country/ }));
     fill("Which country?", "de");
+    const looked = screen.getByRole("checkbox", { name: /^Only a computer that ioGrid has looked at/ });
+    expect(looked).not.toBeChecked();
+    fireEvent.click(looked);
     expect(main()).toHaveTextContent("Germany");
     expect(main()).toHaveTextContent("0.06 GRID a minute, 86.4 a day");
     await press("Start it");
     expect(sent()).toEqual({
-      image: "ghcr.io/example/speech:1", cpus: 4, memory_mib: 8192, card_memory_mib: 8192, stays: true, port: 8080, copies: 2, country: "DE",
+      image: "ghcr.io/example/speech:1", cpus: 4, memory_mib: 8192, card_memory_mib: 8192, stays: true, port: 8080, copies: 2, country: "DE", checked: true,
     });
     expect(post.mock.calls[0]![0]).toBe(`${AT}?workspace_id=${W}`);
     expect(push).toHaveBeenCalledWith(`/programs/${ID}`);
@@ -175,6 +178,9 @@ describe("the order", () => {
     fireEvent.click(screen.getByRole("button", { name: "It ends" }));
     expect(screen.getByRole("radio", { name: /^It goes on when one goes off/ })).toBeDisabled();
     expect(main()).toHaveTextContent("0.02 GRID a minute, at most 1.2 in all");
+    // Nobody but its computer sees that it runs, and that stands where it is ordered.
+    expect(main()).toHaveTextContent("Without a port only its computer sees that your program runs, and you pay on its word.");
+    expect(main()).toHaveTextContent("You pay from the moment it is ready.");
     fill(/^What it gets at the start/, "echo\nhello world\n");
     await press("Start it");
     expect(sent()).toEqual({ image: "busybox", cpus: 1, memory_mib: 2048, ends_after_secs: 3600, arguments: ["echo", "hello world"] });

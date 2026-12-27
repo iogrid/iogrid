@@ -46,7 +46,7 @@ type parts struct {
 	pool      *pgxpool.Pool
 	customers auth.Validator
 	computers providerauth.KeyFunc
-	directory programs.Directory
+	tables    *programs.Tables
 }
 
 func main() {
@@ -70,6 +70,8 @@ func run(ctx context.Context, logger *slog.Logger) error {
 		return err
 	}
 	defer p.pool.Close()
+	ctx, cancel := context.WithCancel(ctx) // what goes on by itself ends before the database is closed
+	defer cancel()
 	lines, door, err := buildLine(ctx, p)
 	if err != nil {
 		return fmt.Errorf("the line: %w", err)
@@ -126,7 +128,7 @@ func connect(ctx context.Context, logger *slog.Logger) (parts, error) {
 		return parts{}, err
 	}
 	return parts{
-		logger: logger, pool: pool, directory: tables,
+		logger: logger, pool: pool, tables: tables,
 		customers: keys.Validator(logger), computers: providerauth.RemoteKeys(providers, token),
 	}, nil
 }

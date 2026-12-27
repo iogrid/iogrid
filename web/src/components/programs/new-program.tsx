@@ -41,6 +41,7 @@ function Form({ workspace }: { workspace: string }) {
   const [copies, setCopies] = React.useState(1);
   const [within, setWithin] = React.useState(false);
   const [country, setCountry] = React.useState("");
+  const [checked, setChecked] = React.useState(false);
   const [words, setWords] = React.useState("");
   const [settings, setSettings] = React.useState<{ name: string; value: string }[]>([]);
   const [asked, setAsked] = React.useState(0);
@@ -58,6 +59,7 @@ function Form({ workspace }: { workspace: string }) {
     ...(card !== "0" && { card_memory_mib: Number(card) * 1_024 }),
     ...(stays ? { stays: true, ...(port.trim() && { port: Number(port) }), ...(copies > 1 && { copies }) } : { ends_after_secs: hours * 3_600 }),
     ...(internet && { internet: true }),
+    ...(checked && { checked: true }),
     ...(within && country && { country }),
     ...(words.trim() && { arguments: words.split("\n").map((w) => w.trim()).filter(Boolean) }),
     ...(settings.some((s) => s.name) && { settings: Object.fromEntries(settings.filter((s) => s.name).map((s) => [s.name, s.value])) }),
@@ -71,6 +73,7 @@ function Form({ workspace }: { workspace: string }) {
   const says = (of: keyof typeof wrong) => (asked ? wrong[of] : undefined);
   const minute = (more: Partial<ProgramOrder>) => `${grid(minuteOf({ ...order, copies: 1, ...more }))} GRID a minute`;
   const price = minuteOf(order);
+  const answers = stays && !!port.trim();
 
   const go = async () => {
     setMistake(undefined);
@@ -279,6 +282,19 @@ function Form({ workspace }: { workspace: string }) {
                 ) : null}
                 <Choice
                   kind="checkbox"
+                  name={`${group}-checked`}
+                  value="checked"
+                  title="Only a computer that ioGrid has looked at"
+                  more={
+                    answers
+                      ? "It costs the same, and it may wait longer."
+                      : "Without a port only its computer sees that your program runs, and you pay on its word. Choose this to be sure."
+                  }
+                  checked={checked}
+                  onChange={(e) => setChecked(e.target.checked)}
+                />
+                <Choice
+                  kind="checkbox"
                   name={`${group}-data`}
                   value="data"
                   title="A copy of its data"
@@ -301,8 +317,9 @@ function Form({ workspace }: { workspace: string }) {
               <p id={`${group}-price`} className="small soft">
                 {off ? "So much it will cost: " : null}
                 <b style={{ color: "var(--fg)" }}>{grid(price)} GRID a minute</b>
-                {stays ? `, ${grid(price * MINUTES_OF_DAY)} a day` : `, at most ${grid(price * hours * 60)} in all`}. You pay from the moment it is ready. To fetch the image costs nothing, and on your own
-                computer all of it is free.
+                {stays ? `, ${grid(price * MINUTES_OF_DAY)} a day` : `, at most ${grid(price * hours * 60)} in all`}.{" "}
+                {answers ? "You pay from its first answer on, and only while it answers." : "You pay from the moment it is ready."} To fetch the image costs nothing, and on
+                your own computer all of it is free.
               </p>
               <p className="small soft">Someone who tries hard could look into a computer that is his own. Give it no secret that matters elsewhere.</p>
               <p>

@@ -148,15 +148,17 @@ func (w *world) programsBy(t *testing.T, key, method, path, body string, want in
 	return p
 }
 
-// readySince says that a run was ready so long ago.
+// readySince says that a run was ready so long ago, and has answered since then if it has a port.
 func (w *world) readySince(t *testing.T, run string, ago time.Duration) {
 	t.Helper()
 	if _, err := w.workloads.db.Exec(t.Context(), `UPDATE workloads SET started_at = now() - $2::interval WHERE labels->>'build_id' = $1`, run, ago); err != nil {
 		t.Fatal(err)
 	}
 	eventually(t, "a moment in which nobody looks at the run", func() bool {
-		tag, err := w.gateway.db.Exec(context.Background(), `UPDATE program_runs SET ready_at = now() - $2::interval, poked = true
-			WHERE id = $1 AND ready_at IS NOT NULL AND busy_until IS NULL`, run, ago)
+		tag, err := w.gateway.db.Exec(context.Background(), `UPDATE program_runs r SET ready_at = now() - $2::interval, poked = true,
+			       answers_from = CASE WHEN p.port > 0 THEN now() - $2::interval END
+			  FROM programs p WHERE r.id = $1 AND p.id = r.program_id AND r.ready_at IS NOT NULL AND r.busy_until IS NULL
+			   AND (p.port = 0 OR r.answers_from IS NOT NULL)`, run, ago)
 		if err != nil {
 			t.Fatal(err)
 		}

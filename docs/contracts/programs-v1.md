@@ -16,7 +16,7 @@ How requests get there: [the line](./line-v1.md). Tests on all sides read [`prog
 | `waiting` | both | for a computer; `reason` says for which | no |
 | `fetching` | both | the computer fetches the image | no |
 | `starting` | both | it runs and is not ready yet | no |
-| `ready` | both | it is ready | yes |
+| `ready` | both | it is ready: its computer says so | yes; with a `port` from its first answer on (section 5) |
 | `stopping` | both | it has 10 s to end by itself | yes |
 | `ended` | both | by itself, with an exit code: one that ends, or one that stays and was never ready | |
 | `stopped` | both | by its customer, because its time was up, or for want of credit | |
@@ -49,7 +49,7 @@ At the host for builds, with the same API key, in `Authorization: Bearer` or `X-
 | `card_memory_mib` | 0: no card | what the graphics card must have at least |
 | `port`, `ready` | no requests; ready as soon as the port is open | `ready` is a path that answers with 2xx |
 | `internet` | `false`: no network at all | `true` only runs at owners who have said yes to the use of their line |
-| `checked` | `false` | only on computers that ioGrid has checked. **With `settings` it is always so** |
+| `checked` | `false` | only on computers that ioGrid has checked. **With `settings` it is always so.** Without a `port` nobody but its computer sees that a program runs: who does not want to pay on that computer's word alone takes `checked` |
 | `copies`, `country` | 1, any | more than one only with `stays`. The country is where the computer's address is |
 | `arguments`, `settings` | those of the image | `settings` are environment variables |
 | `name` | none | |
@@ -110,7 +110,7 @@ A card is given to one run at a time: while one has it, `program_card_memory_mib
 
 - **Only its customer, the want of credit and, for a program that ends, its own end or its time end a copy.** `cancelled` that nobody asked for, `timed_out` of one that stays, and every other end of one that stays and was ready on some computer send it to another one.
 - A program that was never ready is over with `image`, `start`, `ready`, `memory` or an exit code: that is most likely its own fault. With `owner` it goes to another computer.
-- **After three different computers it is `failed`**, also when they say `owner`, if it was never ready. A run that was ready for 10 minutes begins the count anew. Computers that go silent, or are taken back after `ready`, do not count as one of the three, but after 10 runs in a row without those 10 minutes it is `failed` as well. One that stays and was ready before has these 10 runs in each case, for its registry may be away for a while: from the fourth on there is a pause before the next one, of one minute, two, four and so on, an hour in all. One that ends is also `failed` when it was `ready` three times and did not get to its end. None of these counts holds for ioGrid's own models on a Mac: their program waits until a Mac is free.
+- **After three different computers it is `failed`**, also when they say `owner`, if it was never ready. One with a `port` was ready where it has answered a request (section 5). A run that was ready for 10 minutes begins the count anew. Computers that go silent, or are taken back after `ready`, do not count as one of the three, but after 10 runs in a row without those 10 minutes it is `failed` as well. One that stays and was ready before has these 10 runs in each case, for its registry may be away for a while: from the fourth on there is a pause before the next one, of one minute, two, four and so on, an hour in all. One that ends is also `failed` when it was `ready` three times and did not get to its end. None of these counts holds for ioGrid's own models on a Mac: their program waits until a Mac is free.
 
 - **Stop:** an attempt that is missing in `active` of an answer to the poll is stopped, with 10 s to end. A poll that fails means nothing.
 - **The owner takes his computer back:** the program gets 30 s, then `failure: owner`; the copy goes on elsewhere.
@@ -128,6 +128,9 @@ A card is given to one run at a time: while one has it, `program_card_memory_mib
 - **The ioGrid key never reaches the program.** Whose program wants an `Authorization` of its own puts our key into `X-Iogrid-Api-Key`; then `Authorization` goes through.
 - Limits: 8 MB each way, 60 s until the answer has ended, 16 at a time for each program (`429`).
 - With several copies each request goes to the one with the fewest open requests. A copy whose computer is gone gets none.
+- **We see for ourselves that it answers.** program-gateway sends each run a `GET` down its line, from `ready` on until the first good answer and then once a minute, with `User-Agent: ioGrid (asks whether the program answers)`: to its path for `ready`, where only 2xx is good, or without one to `/`, where every answer is good. An answer below 500 to a request of its customer counts as well, and while there are such, we send none.
+- **Only the time with answers is charged:** from the first good one until the end. When the last one is more than 3 minutes old, nothing after it is charged until the next one. Whether the program, its computer or program-gateway is at fault makes no difference.
+- **After 5 minutes in which it is asked and gives no good answer, the copy goes to another computer.** It counts as one of the three that could not run it. A computer without a line is one that gives none, but only when another computer has a line: is there none at all, the fault is ours, and nobody is sent away.
 - `503 computer_gone` or `503 not_ready` (nothing is ready now, with `Retry-After`), `502 program_failed`, `504 too_slow`, `413 too_large`, `409 no_port`, `405 bad_method` (`CONNECT`), `503 unavailable` (it is our own fault). **None of them is repeated by us.** All have the header `Iogrid-Error`, so that nobody takes them for an answer of the program.
 - The path, the query, headers and bodies are in no log of ours.
 
@@ -144,6 +147,7 @@ The form of OpenAI's API, so that their libraries work with another address and 
 - Behind each model stands one of **our own** programs, which stays, on checked computers only. Which model is which program is a list in the settings of program-gateway: name, kind, id of the program.
 - Refusals here have OpenAI's form: `{"error": {"message", "type", "code"}}`, and the code again in the header `Iogrid-Error`. An unknown model is `404 model_not_found`.
 - **When a computer goes away or is full before it has answered, the door asks one other copy**, once: a question changes nothing anywhere. It is one call and one price. After the first byte of an answer nothing is asked again.
+- **A workspace has a limit for a day**, so that a loop does not use up all of its credit: its calls may cost at most 500 GRID in 24 hours (`IOGRID_CREDIT_AI_PER_DAY` of billing-svc), whichever key and model they have. Open calls count with the most that they may cost, and a hold until a day after its end. Beyond that it is `429 daily_limit_reached`.
 - Fields that a model does not know, `prompt` and `temperature` with a model that takes no hint, are left out ([which model takes what](../operator/ai-models.md#on-a-mac)). A `language` that it does not know is `400`.
 - Texts and sounds are in no log and in no table.
 - **How long the computer itself took** says a Mac in the headers of an answer, without the way and without the calls before it: `Iogrid-Compute-Ms` for a transcription, `Iogrid-First-Sound-Ms` for speech (the headers leave with the first sound). `Iogrid-Computed-On` is `graphics` or `neural-engine` (its first half there, the rest on the graphics chip): how the program was started. An answer without them comes from a computer that does not say it.
@@ -161,8 +165,9 @@ Rows of the table `price`, so another price is no new version. In nanoGRID:
 
 - **A size** is one processor or 2 GB of memory, whichever gives more (`Order.Size`). What a program with a card wants beyond 4 processors and 8 GB is counted in sizes at `program_minute`.
 - **Units:** a chat 1 for each 1,000 tokens in and 2 for each 1,000 out; a transcription 5 for each minute of sound; speech 10 for each 1,000 characters. What is begun counts in full, and a call is at least 1.
-- **From `ready` until the end**, or until the last sign of life if the computer went away: its last poll or report that the queue has had, not that of its line. Each minute that is begun counts. Each copy is charged by itself. A slice, too, charges only until that sign of life.
+- **From `ready` until the end**, or until the last sign of life if the computer went away: its last poll or report that the queue has had, not that of its line. Of one with a `port` only the time in which it answers (section 5). Each minute that is begun counts. Each copy is charged by itself. A slice, too, charges only until that sign of life, and while there is none, nothing more is held.
 - **In slices, as phones are:** when a run is ready, 10 minutes are held; 5 minutes before they are used up, the next 10. Is there no credit for a slice, the run ends with it: `stopped`, "Your GRID are used up." One day before that the customer hears of it.
+- **When other orders of its workspace hold the credit**, a copy that needs it to go on waits for what they give back, with its `reason`, and asks every 30 seconds. It is `stopped` only when also they have none. A new order gets its `402` at once.
 - A program that ends holds the whole of its time at the order, as a build does, and gets back what it did not use.
 - **85 % go to the owner** of the computer, for each slice that is closed. **On your own computer it is free.**
 - **AI:** a key and a run have one open hold while there are calls; each slice of it is charged by its units. It closes after 10 minutes without a call, and after 24 hours. What the ended calls cost is off the customer's balance at once. Our own programs behind the door cost us nothing by the minute; their owners earn from the units.
