@@ -445,6 +445,38 @@ func TestPrograms_ReportsOfAComputer(t *testing.T) {
 	}
 }
 
+// Nothing is ever deleted in the queue. So what a customer has said of a program goes with its end, whoever ends it.
+func TestPrograms_TheQueueForgetsWhatWasSaidOfOne(t *testing.T) {
+	e := newBuildEnv(t)
+	d := e.programs()
+	for name, end := range map[string]func(*store.Workload, *store.Assignment){
+		"it ends": func(_ *store.Workload, a *store.Assignment) {
+			e.tells(d, a, ProgramReport{Status: store.StatusSucceeded})
+		},
+		"its customer stops it": func(w *store.Workload, _ *store.Assignment) {
+			if err := e.st.CancelWorkload(bg, w.ID, "stopped"); err != nil {
+				t.Fatal(err)
+			}
+		},
+	} {
+		w := e.run(d, name, 1, 1, func(w *store.Workload) {
+			w.Program.Port, w.Program.Ready, w.Program.EnvNames = 80, "/theirs", []string{"*"}
+		})
+		a := e.hands(d, e.computer(name, "owner of "+name), w)
+		e.stage(d, a, store.StageReady)
+		if p := e.now(w).Program; p.Image != programImage || p.Ready != "/theirs" || len(p.EnvNames) != 1 {
+			t.Errorf("%s: while it runs %+v", name, p)
+		}
+		end(w, a)
+		if p := e.now(w).Program; p.Image+p.Ready != "" || p.EnvNames != nil || p.ProgramID != name || p.MemoryMiB != 1024 {
+			t.Errorf("%s: after it %+v", name, p)
+		}
+		if a, err := e.st.GetAssignment(bg, a.ID); err != nil || a.Image != "" {
+			t.Errorf("%s: its attempt still has %+v, %v", name, a, err)
+		}
+	}
+}
+
 // The program has ended three minutes after it was ready, and the computer can say so only an hour later. The customer
 // pays for three minutes: the question of a computer is no sign of life of a program that it does not name any more.
 func TestPrograms_AnEndThatIsHeardLate(t *testing.T) {

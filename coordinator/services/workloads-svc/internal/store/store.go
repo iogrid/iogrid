@@ -468,6 +468,20 @@ type ProgramSpec struct {
 	ImageMiB          uint32
 }
 
+// forget: what the customer has said of a program goes with its end, for nothing here is ever deleted. Its sizes and
+// times stay. Both stores do it at every change of an attempt, and no program ends without one.
+func (w *Workload) forget(a *Assignment) {
+	if w.Program == nil || !w.Status.Terminal() {
+		return
+	}
+	p := *w.Program
+	p.Image, p.Ready, p.EnvNames = "", "", nil
+	w.Program = &p
+	if a != nil {
+		a.Image = ""
+	}
+}
+
 // programStays is the time limit of a program without one, two years, as for phones.
 const programStays = 2 * 365 * 24 * time.Hour
 
@@ -1071,6 +1085,7 @@ func (m *memStore) UpdateAttempt(_ context.Context, workloadID, attemptID string
 	if err != nil {
 		return err
 	}
+	wc.forget(next)
 	m.workloads[workloadID] = &wc
 	if next != nil {
 		cp := *next

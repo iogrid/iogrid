@@ -637,13 +637,19 @@ func (p *pgStore) UpdateAttempt(ctx context.Context, workloadID, attemptID strin
 		if err != nil {
 			return err
 		}
+		w.forget(next)
 		res, err := marshalSpec(w.Result)
 		if err != nil {
 			return fmt.Errorf("marshal result: %w", err)
 		}
+		program, err := marshalSpec(w.Program)
+		if err != nil {
+			return fmt.Errorf("marshal the program: %w", err)
+		}
 		if _, err := tx.Exec(ctx,
-			`UPDATE workloads SET status = $2, started_at = $3, finished_at = $4, result = $5, given_back = $6, not_begun = $7, given_back_at = $8 WHERE id = $1`,
-			wid, string(w.Status), nullTime(w.StartedAt), nullTime(w.FinishedAt), res, w.GivenBack, w.NotBegun, nullTime(w.GivenBackAt)); err != nil {
+			`UPDATE workloads SET status = $2, started_at = $3, finished_at = $4, result = $5, given_back = $6, not_begun = $7, given_back_at = $8,
+			        program_spec = $9 WHERE id = $1`,
+			wid, string(w.Status), nullTime(w.StartedAt), nullTime(w.FinishedAt), res, w.GivenBack, w.NotBegun, nullTime(w.GivenBackAt), program); err != nil {
 			return fmt.Errorf("update workload: %w", err)
 		}
 		if next != nil {
@@ -661,7 +667,7 @@ func writeAttempt(ctx context.Context, tx pgx.Tx, a *Assignment) error {
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
 		ON CONFLICT (id) DO UPDATE
 		SET accepted = EXCLUDED.accepted, latest_status = EXCLUDED.latest_status,
-		    rejection_reason = EXCLUDED.rejection_reason,
+		    rejection_reason = EXCLUDED.rejection_reason, image = EXCLUDED.image,
 		    delivered_at = EXCLUDED.delivered_at, last_seen_at = EXCLUDED.last_seen_at, stage = EXCLUDED.stage`,
 		a.ID, a.WorkloadID, a.ProviderID, a.CreatedAt, nullTime(a.Deadline),
 		a.Accepted, string(a.LatestStatus), a.RejectionReason,
