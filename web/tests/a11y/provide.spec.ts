@@ -190,12 +190,16 @@ for (const colorScheme of ["light", "dark"] as const) {
     await expect(page.getByRole("heading", { name: "Mac mini is connected" })).toBeVisible();
     await scan(page, `connect, done, ${colorScheme}`);
 
-    // A Mac that cannot do it.
-    await page.goto(`/connect#${mac.replace("memory=16", "memory=8")}`);
+    // One that runs Android phones alone, and one that can do nothing.
+    await page.goto(`/connect#${mac.replace("memory=16", "memory=8")}&only=phones`);
     await page.reload();
-    await expect(page.getByText("Not on this one")).toBeVisible();
+    await page.getByRole("switch", { name: "Android phones" }).click();
     await page.getByText("What they are, and how it is counted").click();
     await scan(page, `connect, a small Mac, ${colorScheme}`);
+    await page.goto(`/connect#${mac.replace("apple=1", "apple=0")}`);
+    await page.reload();
+    await expect(page.getByText("Not on this one")).toBeVisible();
+    await scan(page, `connect, an Intel Mac, ${colorScheme}`);
   });
 }
 

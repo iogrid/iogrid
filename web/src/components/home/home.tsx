@@ -367,7 +367,7 @@ function comes(read: Wallet, pauses: Pauses | null, first: boolean): StageSide {
           <News long>Share a computer.</News>
           <Computers macs={macs} />
           <div className="says">
-            <p className="what">A Mac earns with an Apple chip and 16 GB.</p>
+            <p className="what">A Mac earns with an Apple chip, from 8 GB on.</p>
             <ButtonLink small href={NEW_MAC}>
               Add a computer
             </ButtonLink>

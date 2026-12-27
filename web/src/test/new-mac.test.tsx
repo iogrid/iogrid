@@ -204,7 +204,7 @@ describe("the page with the line", () => {
       /Apps of people whom you do not know/,
       /closed virtual machine/,
       /You are asked first, and a no leaves all of it off/,
-      /macOS 15 or newer and 16 GB of memory\. Free space: 48 GB for Android, 90 GB for the iPhone, or 125 GB if Xcode is not on it/,
+      /macOS 15 or newer and 16 GB of memory; with 8 GB it runs Android phones alone\. Free space: 48 GB for Android, 90 GB for the iPhone, or 125 GB if Xcode is not on it/,
       /An app that is built brings you 0\.425 GRID a minute\. A phone brings you 0\.425 GRID a minute for the first 20 minutes of its day, then 0\.0085 GRID a minute; when others open it by a link, always 0\.425 GRID a minute\. That is 85% of what is paid for the minutes/,
       /A phone counts from the moment that somebody sees it: its start, a minute or two, earns nothing/,
       /test network and has no value today/,
@@ -476,9 +476,9 @@ describe("before there is a line", () => {
   });
 
   it("second question, only for a Mac: how much memory it has", () => {
-    render(<WhichMac />);
+    render(<WhichMac switches />);
     expect(screen.getByRole("link", { name: /16 GB of memory or more\s*Can earn today/ })).toHaveAttribute("href", "/macs/new/gets");
-    expect(screen.getByRole("link", { name: /8 GB of memory\s*Welcome today, earns later/ })).toHaveAttribute("href", "/macs/new/small");
+    expect(screen.getByRole("link", { name: /^8 GB of memory\s*Can earn today, with Android phones/ })).toHaveAttribute("href", "/macs/new/small");
     expect(screen.getByRole("link", { name: "Another computer" })).toHaveAttribute("href", "/macs/new");
   });
 
@@ -505,13 +505,17 @@ describe("before there is a line", () => {
   it("a small Mac is welcome", () => {
     render(<SmallMac {...visitor} closed={false} />);
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Welcome, small Mac.");
-    expect(document.body).toHaveTextContent("With 8 GB it can earn nothing yet: phones and app builds need 16. Its turn comes with the VPN");
-    expect(screen.getByRole("link", { name: "Connect it today" })).toHaveAttribute("href", "/macs/new/get");
-    expect(screen.getByRole("link", { name: "Tell me when it can earn" })).toHaveAttribute("href", "/soon/small");
+    expect(document.body).toHaveTextContent(
+      "With 8 GB it runs Android phones that others use in their browser, one at a time, and earns with them. Building apps and iPhones need 16.",
+    );
+    expect(document.body).toHaveTextContent(/it takes 4 GB of memory and up to 4 processors.*8 GB of the disk\. To begin, 48 GB have to be free/);
+    expect(document.body).not.toHaveTextContent(/VPN|earns nothing|not open/);
+    expect(screen.getByRole("link", { name: "Connect my Mac" })).toHaveAttribute("href", "/macs/new/get");
     cleanup();
-    // That page speaks of the program with the switches.
+    // The program that the installers fetched before ran nothing there.
     render(<SmallMac {...visitor} closed={false} switches={false} />);
-    expect(screen.queryByRole("link", { name: "Tell me when it can earn" })).toBeNull();
+    expect(document.body).toHaveTextContent("With 8 GB it can earn nothing yet: phones and app builds need 16.");
+    expect(screen.getByRole("link", { name: "Connect it today" })).toHaveAttribute("href", "/macs/new/get");
   });
 
   it("a phone leads to the computer that was chosen", () => {

@@ -5,7 +5,7 @@ import type { Route } from "next";
 import { ButtonLink, Details, Foot, Head, MacDrawing, PLACES, Row, Rows, Section } from "@/design";
 import { KINDS } from "@/components/home/kinds";
 import { BEFORE } from "@/content/before-switches";
-import { MAC_NEEDS } from "@/content/products";
+import { MAC_NEEDS, OWNER_PHONE } from "@/content/products";
 import { ask } from "@/lib/door";
 import type { SystemId } from "@/lib/pairing";
 import { Gives } from "./gives";
@@ -34,7 +34,7 @@ const Page = ({ children }: { children: React.ReactNode }) => (
   </main>
 );
 
-const { memory, macos, android, withXcode, withoutXcode } = MAC_NEEDS;
+const { memory, macos, phones, android, withXcode, withoutXcode } = MAC_NEEDS;
 
 const option = (href: string, drawing: React.ReactNode, title: string, more: string, here = false) => (
   <li key={title}>
@@ -69,13 +69,13 @@ export function WhichComputer({ here }: { here: SystemId | null }) {
 }
 
 /** /macs/new/mac */
-export function WhichMac() {
+export function WhichMac({ switches }: Pick<Visitor, "switches">) {
   return (
     <Page>
       <Head tone="sun" title="Which Mac is it?" back={{ href: NEW.which, word: "Another computer" }}>
         <ul className="bigopts">
           {option(NEW.gets, <MacDrawing look="mini" width={168} lit />, `${memory} GB of memory or more`, "Can earn today")}
-          {option(NEW.small, <MacDrawing look="book" width={128} />, "8 GB of memory", "Welcome today, earns later")}
+          {option(NEW.small, <MacDrawing look="book" width={128} />, `${phones.memory} GB of memory`, switches ? "Can earn today, with Android phones" : "Welcome today, earns later")}
         </ul>
         <div className="mt-7 max-w-[40rem]">
           <Details title="I do not know">
@@ -141,8 +141,41 @@ export function WhatItBrings(visitor: Visitor) {
   );
 }
 
-/** /macs/new/small: one friendly, true sentence, before anything is downloaded. */
+/** /macs/new/small: what it can do and what it brings, before anything is downloaded. */
 export function SmallMac(visitor: Visitor) {
+  if (visitor.switches) {
+    return (
+      <Page>
+        <Head
+          tone="sun"
+          title="Welcome, small Mac."
+          back={{ href: NEW.mac, word: "Another Mac" }}
+          picture={<MacDrawing look="book" width={300} />}
+          lead={`With ${phones.memory} GB it runs Android phones that others use in their browser, one at a time, and earns with them. Building apps and iPhones need ${memory}.`}
+        >
+          <div className="row acts1">
+            <Go {...visitor} />
+          </div>
+        </Head>
+        <Section title="Before you say yes">
+          <Rows>
+            <Row title="What it brings" more={`A phone brings you ${OWNER_PHONE}. This is test money today, and on some days nobody comes.`} />
+            <Row
+              title="It stays your Mac"
+              more={`While a phone runs, it takes ${phones.memoryInUse} GB of memory and up to ${phones.processorsInUse} processors. No new one begins while macOS is short of memory. You pause it with one press, from any device.`}
+            />
+            <Row
+              title="Strangers use the phone, not your Mac"
+              more="Each phone runs in a computer of its own inside your Mac, which is deleted afterwards. You switch it on yourself, at the Mac."
+            />
+            <Row title="It needs room" more={`Android phones take ${android.taken} GB of the disk. To begin, ${android.free} GB have to be free.`} />
+            <Row title="It has to be awake" more="A Mac that sleeps takes no work. First it gets ready, for an hour or more, and then we look at it, within a day." />
+          </Rows>
+        </Section>
+        <Foot />
+      </Page>
+    );
+  }
   return (
     <Page>
       <Head
@@ -150,21 +183,12 @@ export function SmallMac(visitor: Visitor) {
         title="Welcome, small Mac."
         back={{ href: NEW.mac, word: "Another Mac" }}
         picture={<MacDrawing look="book" width={300} />}
-        lead={`With 8 GB it can earn nothing yet: phones and app builds need ${memory}. ${visitor.switches ? "Its turn comes with the VPN, by sharing a little of your internet. That is not open yet." : ""}`.trim()}
+        lead={`With ${phones.memory} GB it can earn nothing yet: phones and app builds need ${memory}.`}
       >
         <div className="row acts1">
           <Go {...visitor} word="Connect it today" />
-          {visitor.switches ? (
-            <ButtonLink look="word" href="/soon/small">
-              Tell me when it can earn
-            </ButtonLink>
-          ) : null}
         </div>
-        <p className="small soft mt-4">
-          {visitor.switches
-            ? "Connected today, it is ready on the first day, and you switch it on yourself then. Until then it takes no work."
-            : BEFORE.macConnection}
-        </p>
+        <p className="small soft mt-4">{BEFORE.macConnection}</p>
       </Head>
       <Foot />
     </Page>

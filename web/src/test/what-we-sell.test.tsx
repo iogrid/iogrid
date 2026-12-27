@@ -597,7 +597,7 @@ describe("work that cannot be ordered is not sold", () => {
     expect(main.querySelector("h1")!.textContent).toMatch(/ not open yet\.$/);
     expect([...main.querySelectorAll("button")].map((b) => b.textContent)).toEqual(["Tell me when"]);
     expect(main.querySelectorAll("a,pre")).toHaveLength(0);
-    expect(main.textContent!.replace("8 GB of memory", "")).not.toMatch(/\d/); // no price and no day
+    expect(main.textContent).not.toMatch(/\d/); // no price and no day
   }, 60_000);
 
   it("and each kind of work that is off has such a page", () => {

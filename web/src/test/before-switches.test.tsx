@@ -49,7 +49,7 @@ describe.each<[string, () => ReactNode | Promise<ReactNode>, string, string]>([
   ["/terms", TermsPage, "passes on customer traffic as long as the iogrid program on it runs", "Only what you have switched on yourself"],
   ["/macs", MacsPage, "my computers: false", "my computers: true"],
   ["/macs/new/gets", GetsPage, "passes on customers' internet traffic as long as the program runs", "What you do not switch on never runs"],
-  ["/macs/new/small", SmallPage, "passes on customers' internet traffic as long as the program runs", "Its turn comes with the VPN"],
+  ["/macs/new/small", SmallPage, "passes on customers' internet traffic as long as the program runs", "it runs Android phones that others use in their browser"],
 ])("%s", (_, page, before, now) => {
   const text = async (value: string) => {
     vi.stubEnv(SETTING, value);

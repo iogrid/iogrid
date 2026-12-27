@@ -40,7 +40,7 @@ export const FirstLook = ({ closed }: { closed: boolean }) => (
         ))}
       </ul>
       <div className="says">
-        <p className="what">A Mac earns with an Apple chip and 16 GB.</p>
+        <p className="what">A Mac earns with an Apple chip, from 8 GB on.</p>
         <ButtonLink small href={closed ? ask("mac") : MY.newMac} about={closed ? "with my computer" : undefined}>
           {closed ? "Ask for an invitation" : "Add a computer"}
         </ButtonLink>

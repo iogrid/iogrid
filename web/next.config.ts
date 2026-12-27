@@ -47,6 +47,8 @@ const nextConfig: NextConfig = {
         "/compute": "/soon/box",
         "/gpu": "/soon/gpu",
         "/ios-build": "/today",
+        // It is open: such a Mac runs Android phones.
+        "/soon/small": "/macs/new/small",
       }).map(([source, destination]) => ({ source, destination, permanent: false })),
       // Short enough to type at the computer, for whoever has the page on his phone.
       { source: "/:at(mac|pc)", destination: "/macs/new/get", permanent: false },
