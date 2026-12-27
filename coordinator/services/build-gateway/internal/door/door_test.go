@@ -254,6 +254,8 @@ func TestWhatTheDoorSaysItself(t *testing.T) {
 	if h := w.refused("nothing ready", w.ask("GET", "/", nil), http.StatusServiceUnavailable, "not_ready"); h.Get("Retry-After") == "" {
 		t.Error("it does not say when to come again")
 	}
+	w.err = programs.ErrNoPort
+	w.refused("no port", w.ask("GET", "/", nil), http.StatusConflict, "no_port")
 	w.err = errors.New("the database is away")
 	w.refused("no database", w.ask("GET", "/", nil), http.StatusServiceUnavailable, "unavailable")
 	w.nothingOpen()

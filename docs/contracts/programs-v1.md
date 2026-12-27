@@ -56,7 +56,7 @@ At the host for builds, with the same API key, in `Authorization: Bearer` or `X-
 
 **The values of `settings` and the `arguments`** are encrypted in the tables of build-gateway and go only to the computer that runs the program. The queue, the answers and the logs have the names of the settings and nothing else.
 
-**A refusal** is `{"error": code, "message": one sentence, "field": …}`: `400 bad_order` with its field, `401 invalid_api_key`, `402 insufficient_credit`, `404 not_found`, `409 idempotency_conflict`, `429 too_many`, `503 programs_off`.
+**A refusal** is `{"error": code, "message": one sentence, "field": …}`: `400 bad_order` with its field, `401 invalid_api_key`, `402 insufficient_credit`, `404 not_found`, `409 idempotency_conflict`, `429 too_many`, `503 programs_off`; and `503 registry_unavailable` or `billing_unavailable`: the image could not be looked up, or the credit not be held, so try again. An `Idempotency-Key` makes that safe.
 
 **For our pages** gateway-bff has checked who asks, and then uses the same routes at `/internal/v1/workspaces/{workspace}/programs…` with the service token. Bodies and answers are the same.
 
@@ -101,7 +101,7 @@ A card is given to one run at a time: while one has it, `program_card_memory_mib
 
 - **Stop:** an attempt that is missing in `active` of an answer to the poll is stopped, with 10 s to end. A poll that fails means nothing.
 - **The owner takes his computer back:** the program gets 30 s, then `failure: owner`; the copy goes on elsewhere.
-- **The log** goes to the present address for logs, in parts, at the latest every 2 s when there is something new.
+- **The log** goes to the present address for logs, in parts, at the latest every 2 s when there is something new: `{"stream":"stdout","from":1234,"text":…}`. `from` is how many bytes of text of this run went before, so a part that comes twice is kept once.
 - **When a computer is silent** for 2 minutes in its poll the queue takes the run away: `gone`. Requests get their `503` after 6 s already, because the line is gone.
 - After a start of the ioGrid program everything that is left of old runs is cleaned away before the first poll.
 
@@ -114,7 +114,7 @@ A card is given to one run at a time: while one has it, `program_card_memory_mib
 - **The ioGrid key never reaches the program.** Whose program wants an `Authorization` of its own puts our key into `X-Iogrid-Api-Key`; then `Authorization` goes through.
 - Limits: 8 MB each way, 60 s until the answer has ended, 16 at a time for each program (`429`).
 - With several copies each request goes to the one with the fewest open requests. A copy whose computer is gone gets none.
-- `503 computer_gone` or `503 not_ready` (nothing is ready now, with `Retry-After`), `502 program_failed`, `504 too_slow`, `413 too_large`, `409 no_port`. **None of them is repeated by us.** All have the header `Iogrid-Error`, so that nobody takes them for an answer of the program.
+- `503 computer_gone` or `503 not_ready` (nothing is ready now, with `Retry-After`), `502 program_failed`, `504 too_slow`, `413 too_large`, `409 no_port`, `405 bad_method` (`CONNECT`), `503 unavailable` (it is our own fault). **None of them is repeated by us.** All have the header `Iogrid-Error`, so that nobody takes them for an answer of the program.
 - The path, the query, headers and bodies are in no log of ours.
 
 ## 6. The door for AI
@@ -148,7 +148,7 @@ Rows of the table `price`, so another price is no new version. In nanoGRID:
 - **In slices, as phones are:** when a run is ready, 10 minutes are held; 5 minutes before they are used up, the next 10. Is there no credit for a slice, the run ends with it: `stopped`, "Your GRID are used up." One day before that the customer hears of it.
 - A program that ends holds the whole of its time at the order, as a build does, and gets back what it did not use.
 - **85 % go to the owner** of the computer, for each slice that is closed. **On your own computer it is free.**
-- **AI:** a key and a run have one open hold while there are calls; each slice of it is charged by its units. It closes after 10 minutes without a call, and after 24 hours. Our own programs behind the door cost us nothing by the minute; their owners earn from the units.
+- **AI:** a key and a run have one open hold while there are calls; each slice of it is charged by its units. It closes after 10 minutes without a call, and after 24 hours. What the ended calls cost is off the customer's balance at once. Our own programs behind the door cost us nothing by the minute; their owners earn from the units.
 - A hold says what it is for (`kind`). Open programs and AI do not count as open builds, and builds do not count as open programs.
 
 ## 8. The place, on the computer

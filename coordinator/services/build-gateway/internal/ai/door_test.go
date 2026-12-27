@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -37,6 +38,7 @@ type home struct {
 	run     programs.Run
 	model   http.HandlerFunc
 	gone    bool
+	err     error // of its line
 	checked bool
 	asked   int
 }
@@ -81,6 +83,10 @@ func (w *world) home(provider string) *home {
 
 func (w *world) Alive(provider string) bool { return !w.home(provider).gone }
 
+func (w *world) Await(_ context.Context, ids ...string) bool {
+	return slices.ContainsFunc(ids, w.Alive)
+}
+
 // Do is a line of one hop: the answer begins when the model writes its first piece, and a model that panics
 // is a computer that goes away.
 func (w *world) Do(ctx context.Context, provider, run string, r *http.Request) (*http.Response, error) {
@@ -90,6 +96,9 @@ func (w *world) Do(ctx context.Context, provider, run string, r *http.Request) (
 	w.mu.Unlock()
 	if h.run.ID != run {
 		return nil, line.ErrGone
+	}
+	if h.err != nil {
+		return nil, h.err
 	}
 	s := httptest.NewServer(h.model)
 	w.t.Cleanup(s.Close)
@@ -365,11 +374,7 @@ func TestTheCustomerGoesAway(t *testing.T) {
 func TestAnotherCopyAnswers(t *testing.T) {
 	for name, fails := range map[string]http.HandlerFunc{
 		"it goes away before it answers": func(http.ResponseWriter, *http.Request) { panic(http.ErrAbortHandler) },
-		"the run is not there any more": func(w http.ResponseWriter, _ *http.Request) {
-			w.Header().Set("Iogrid-Line", "no-run")
-			w.WriteHeader(http.StatusNotFound)
-		},
-		"the model is still loaded": func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusServiceUnavailable) },
+		"the model is still loaded":      func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusServiceUnavailable) },
 	} {
 		t.Run(name, func(t *testing.T) {
 			w := newWorld(t, "gpt-oss-20b", fails, answers)
@@ -378,6 +383,20 @@ func TestAnotherCopyAnswers(t *testing.T) {
 					t.Errorf("%d", resp.StatusCode)
 				}
 			}
+			w.costs(4, 4, 4, 4, 4, 4, 4, 4)
+		})
+	}
+	for err, code := range map[error]string{line.ErrNoRun: "model_not_ready", line.ErrBusy: "model_busy"} {
+		t.Run(code, func(t *testing.T) {
+			w := newWorld(t, "gpt-oss-20b", answers, answers)
+			w.homes[0].err = err
+			for range 8 {
+				if resp := w.ask(""); resp.StatusCode != http.StatusOK {
+					t.Errorf("%d", resp.StatusCode)
+				}
+			}
+			w.homes[1].gone = true
+			says(t, w.ask(""), http.StatusServiceUnavailable, code)
 			w.costs(4, 4, 4, 4, 4, 4, 4, 4)
 		})
 	}

@@ -16,6 +16,7 @@ import (
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/programs"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/server"
 	"github.com/iogrid/iogrid/coordinator/shared/svcauth"
+	"github.com/iogrid/iogrid/coordinator/shared/workload"
 )
 
 // programParts is what the customers' programs need of the rest of the service.
@@ -25,6 +26,7 @@ type programParts struct {
 	pool      *pgxpool.Pool // nil without a database
 	validator auth.Validator
 	ledger    *credit.Client
+	callers   *workload.Receiver
 }
 
 // buildPrograms returns the routes for a customer's own programs (docs/contracts/programs-v1.md). The requests
@@ -44,6 +46,7 @@ func buildPrograms(p programParts) func(chi.Router) {
 		Validator:    p.validator,
 		ServiceToken: strings.TrimSpace(os.Getenv(svcauth.EnvVar)),
 		QueueToken:   os.Getenv("BUILD_GATEWAY_DISPATCH_TOKEN"),
+		Callers:      p.callers,
 	}
 	if !onOff(p.logger, "BUILD_GATEWAY_PROGRAMS") {
 		return h.Mount // which says that they are off
