@@ -5,16 +5,15 @@ import Link from "next/link";
 import type { Route } from "next";
 
 import type { TellMe } from "@/components/home/home";
+import { SIGNS } from "@/components/home/signs";
 import { SOON } from "@/content/products";
 import { cn } from "@/lib/utils";
 import { Button, ButtonLink, tone, useSay, Wire, type StageSide } from "@/design";
-import { BuildsSign, ComputersSign, ModelsSign, PhonesSign, VpnSign, type Icon } from "@/design/icons";
 import type { HomeMac } from "@/lib/home/answer";
+import { runsNow } from "@/lib/home/runs";
 import { isOpen } from "@/lib/home/words";
 import type { Phone } from "@/lib/phones";
-import { canAsk, COMING, runsNow, SERVICES, type Service, type ServiceKey } from "@/lib/services";
-
-export const SIGNS: Record<ServiceKey, Icon> = { phones: PhonesSign, builds: BuildsSign, computers: ComputersSign, models: ModelsSign, vpn: VpnSign };
+import { canAsk, COMING, SERVICES, type Service, type ServiceKey } from "@/lib/services";
 
 interface ServicesProps {
   /** Null: they are not known. */

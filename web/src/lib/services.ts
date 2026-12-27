@@ -1,6 +1,4 @@
 import { PRODUCTS, SOON, type SoonKey } from "@/content/products";
-import type { HomeMac } from "@/lib/home/answer";
-import { small } from "@/lib/home/macs";
 
 /**
  * The five services: one list, one order, one name for each. Home and the public page draw it as lines from what
@@ -35,17 +33,11 @@ export const SERVICES: readonly Service[] = [
   { key: "vpn", name: "VPN", use: "The internet through my home", gives: ["Shares its internet", "only if I say yes"], ...soon("vpn") },
 ];
 
+/** The same words said to a stranger: "my browser" is his. */
+export const toYou = (text: string) => text.replace(/\bmy\b/g, "your").replace(/\bMy\b/g, "Your").replace(/\bI say\b/, "you say");
+
 /** The word that stands at what does not run yet. */
 export const COMING = "Coming";
 
 /** Whether somebody can ask for a mail on the day it opens. */
 export const canAsk = (s: Service): s is Service & { soon: SoonKey } => !s.runs && !!s.soon && s.soon in SOON;
-
-/** What of somebody else runs on my computers for one service now: "one now, on Mac mini". Undefined: nothing. */
-export function runsNow(key: ServiceKey, macs: HomeMac[] | null): string | undefined {
-  if (key !== "phones" && key !== "builds") return undefined;
-  const on = (macs ?? []).flatMap((m) => m.now.filter((r) => !r.own && !!r.phone === (key === "phones")).map(() => m.name));
-  if (on.length === 0) return undefined;
-  const where = new Set(on).size === 1 ? `on ${on[0]}` : "on my Macs";
-  return `${small(on.length)} now, ${where}`;
-}
