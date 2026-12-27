@@ -51,6 +51,8 @@ var Models = []Model{
 	{Name: "qwen3.8-27b", Kind: Chat, Licence: "Apache-2.0", CardMemoryMiB: 24000, AtOnce: 2, Context: 16384, MostOut: 8192, UsualOut: 4096},
 	{Name: "gemma-4-12b", Kind: Chat, Licence: "Apache-2.0", CardMemoryMiB: 12000, AtOnce: 2, Context: 16384, MostOut: 8192, UsualOut: 4096},
 	{Name: "gemma-4-e2b", Kind: Chat, Licence: "Apache-2.0", CardMemoryMiB: 4000, AtOnce: 4, Context: 8192, MostOut: 4096, UsualOut: 2048},
+	{Name: "cohere-transcribe-2.0", Kind: Transcript, Licence: "Apache-2.0", CardMemoryMiB: 4000, AtOnce: 8},
+	{Name: "whisper-large-v3", Kind: Transcript, Licence: "MIT", CardMemoryMiB: 8000, AtOnce: 8},
 	{Name: "whisper-small.en", Kind: Transcript, Licence: "MIT", CardMemoryMiB: 2000, AtOnce: 8},
 	{Name: "whisper-large-v3-turbo", Kind: Transcript, Licence: "MIT", CardMemoryMiB: 6000, AtOnce: 2},
 	{Name: "zonos3-mini", Kind: Speech, Licence: "Apache-2.0", CardMemoryMiB: 3000, AtOnce: 8, Voices: []string{"savannah", "wyatt"}},

@@ -130,7 +130,9 @@ The form of OpenAI's API, so that their libraries work with another address and 
 | `POST /v1/ai/audio/speech` | sound: `mp3`, `wav`, `opus` |
 
 - Behind each model stands one of **our own** programs, which stays, on checked computers only. Which model is which program is a list in the settings of program-gateway: name, kind, id of the program.
-- Refusals here have OpenAI's form: `{"error": {"message", "type", "code"}}`. An unknown model is `404 model_not_found`.
+- Refusals here have OpenAI's form: `{"error": {"message", "type", "code"}}`, and the code again in the header `Iogrid-Error`. An unknown model is `404 model_not_found`.
+- **When a computer goes away or is full before it has answered, the door asks one other copy**, once: a question changes nothing anywhere. It is one call and one price. After the first byte of an answer nothing is asked again.
+- Fields that a model does not know, `prompt` and `temperature` with a model that takes no hint, are left out ([which model takes what](../operator/ai-models.md#on-a-mac)). A `language` that it does not know is `400`.
 - Texts and sounds are in no log and in no table.
 - **How long the computer itself took** says a Mac in the headers of an answer, without the way and without the calls before it: `Iogrid-Compute-Ms` for a transcription, `Iogrid-First-Sound-Ms` for speech (the headers leave with the first sound). `Iogrid-Computed-On` is `graphics` or `neural-engine` (its first half there, the rest on the graphics chip): how the program was started. An answer without them comes from a computer that does not say it.
 
