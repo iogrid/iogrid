@@ -43,7 +43,7 @@ export default function HelpPage() {
               <Link href={door(MY.macs) as Route}>Look at it</Link>
             </Details>
             <Details title="My GRID are used up">
-              The phone pauses, and everything on it is kept at least 30 days for nothing.{" "}
+              The phone pauses, and what is saved of it is kept at least 30 days for nothing.{" "}
               <Link href={door(MY.balance) as Route}>Buy GRID</Link>, and it goes on.
             </Details>
             <Details title="I paid, and nothing came">

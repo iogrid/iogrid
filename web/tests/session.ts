@@ -7,6 +7,7 @@ const COOKIE = "authjs.session-token";
 export async function signIn(
   context: BrowserContext,
   user: { id: string; email: string },
+  more: object = {},
 ): Promise<void> {
   const value = await encode({
     token: {
@@ -15,6 +16,7 @@ export async function signIn(
       name: "Test User",
       email: user.email,
       idp: "identity-svc", // src/auth.config.ts takes no other session
+      ...more,
     },
     // The default of playwright.config.ts.
     secret:

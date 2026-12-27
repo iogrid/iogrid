@@ -45,11 +45,11 @@ export function StartBar({ progress, late }: { progress?: Progress; late: boolea
             <span
               aria-hidden="true"
               className={cn(
-                "flex h-5 w-5 shrink-0 items-center justify-center rounded-full border-2",
-                i < at ? "border-primary bg-primary text-primary-foreground" : i === at ? "border-primary" : "border-muted-foreground/50",
+                "flex h-5 w-5 shrink-0 items-center justify-center rounded-full",
+                i === at && "border-[3px] border-primary/25 border-t-primary motion-safe:animate-spin",
               )}
             >
-              {i < at ? <Check className="h-3.5 w-3.5" strokeWidth={3} /> : i === at && <span className="h-2 w-2 rounded-full bg-primary forced-colors:bg-[Highlight]" />}
+              {i < at ? <Check className="h-4 w-4 text-primary" strokeWidth={3} /> : i > at && <span className="h-2 w-2 rounded-full bg-muted-foreground/50 forced-colors:bg-[CanvasText]" />}
             </span>
             {names[step]}
             {i < at && <span className="sr-only">: done</span>}

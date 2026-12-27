@@ -6,17 +6,17 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { signOut } from "next-auth/react";
 
-import { lookOf } from "@/components/macs/parts";
-import { ANDROID_TAKES, iphoneTakes, NO_VALUE_TODAY, OWNER_YES } from "@/content/owner-yes";
+import { ANDROID_TAKES, iphoneTakes, NO_VALUE_TODAY, OWNER_YES, OWNER_YES_PHONES } from "@/content/owner-yes";
 import {
   CONNECTION_OF_A_MAC,
   MAC_NEEDS,
+  onlyPhones,
   OWNER_MINUTE,
   OWNER_PHONE,
   OWNER_SHARE,
   tooSmall,
 } from "@/content/products";
-import { Button, ButtonLink, Details, Head, MacDrawing, PLACES, Row, Rows, Steps, Switch, Tag } from "@/design";
+import { Button, ButtonLink, Details, Head, OsSign, PLACES, Row, Rows, Steps, Switch, Tag } from "@/design";
 import { ApiError, browserApi } from "@/lib/api";
 import { door, MY } from "@/lib/door";
 import { stillOn } from "@/lib/running";
@@ -24,6 +24,7 @@ import { COUNTS_DOWN, makeRoom, tooLittle } from "@/lib/space";
 import {
   type Choice,
   doorOf,
+  isSmall,
   keep,
   kept,
   onAMac,
@@ -49,6 +50,11 @@ interface Account {
   id: string;
   email: string;
 }
+
+/** Of a small Mac whose program is from before it could run anything there. */
+const NEWER_FIRST = `the program on it has to be version ${MAC_NEEDS.phones.since} or newer`;
+/** Whether that is all that is in the way of the phones. One that builds for its owner without a virtual machine runs none. */
+const needsNewer = (mac: ThisMac) => isSmall(mac) && !mac.onlyPhones && mac.iphone !== "own";
 
 const isIn = (email: string) => `It is in your account${email ? ` ${email}` : ""}.`;
 
@@ -131,7 +137,7 @@ function NoMac() {
       }
     >
       <p className="mt-6">
-        Is ioGrid not on it yet? <Link href="/macs/new">Connect a Mac</Link>
+        Is ioGrid not on it yet? <Link href="/macs/new/mac">Connect a Mac</Link>
       </p>
     </Head>
   );
@@ -161,13 +167,11 @@ function Elsewhere() {
   );
 }
 
-const Drawing = ({ mac, lit }: { mac: ThisMac; lit?: boolean }) => <MacDrawing look={lookOf(mac.name)} width={300} lit={lit} />;
-
 function SignInFirst({ mac }: { mac: ThisMac }) {
   return (
     <Head
       tone="sun"
-      picture={<Drawing mac={mac} />}
+      picture={<OsSign os="mac" />}
       title={mac.machine ? `Sign in to change ${mac.name}` : `Sign in to connect ${mac.name}`}
       lead="Then you come back to this page."
     >
@@ -232,8 +236,11 @@ function Choose({
 }) {
   const router = useRouter();
   const named = account.email || "your account";
+  const lacks = whatItLacks(mac);
+  const small = isSmall(mac);
   const [choice, setChoice] = React.useState<Choice>(
-    sent?.choice ?? { iphone: mac.iphone === "on", android: mac.android === "on" },
+    // No iPhone ever ran on a small one, whatever its settings say.
+    sent?.choice ?? { iphone: mac.iphone === "on" && !small, android: mac.android === "on" },
   );
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<React.ReactNode>(null);
@@ -269,10 +276,11 @@ function Choose({
     }
   };
 
-  const lacks = whatItLacks(mac);
   const never = lacks && `it needs ${lacks}`;
+  const newerFirst = needsNewer(mac);
   const androidNever =
     never ??
+    (newerFirst ? NEWER_FIRST : null) ??
     (mac.iphone === "own"
       ? "this Mac builds your own iPhone apps without a virtual machine, and Android needs the other way"
       : null);
@@ -295,7 +303,7 @@ function Choose({
               <p className="lead break-words">
                 “{mac.name}”, at which you sit now, to {account.email ? `the account ${account.email}` : "your account"}.
               </p>
-              {before ? <p className="mt-2">It was connected before, but it is not among your Macs now.</p> : null}
+              {before ? <p className="mt-2">It was connected before, but it is not among your computers now.</p> : null}
               <p className="mt-1">
                 <Button look="word" onClick={() => signOut({ callbackUrl: SIGN_IN })}>
                   Use another account
@@ -303,8 +311,8 @@ function Choose({
               </p>
             </>
           )}
-          <div className="hide-m mt-8">
-            <Drawing mac={mac} lit={some} />
+          <div className="hide-m mt-8 text-[9rem] leading-none">
+            <OsSign os="mac" />
           </div>
         </div>
 
@@ -314,6 +322,7 @@ function Choose({
               What may it do for others?
             </h2>
             {lacks ? <p className="mt-2">{tooSmall(lacks)}</p> : null}
+            {small ? <p className="mt-2">{onlyPhones(mac.memory)}</p> : null}
             <Rows>
               {tooLittleMac ? (
                 <Row title="Phones and app builds" more={`They need ${lacks}.`}>
@@ -322,11 +331,16 @@ function Choose({
               ) : (
                 <>
                   <Service
-                    name="Android phones and builds"
-                    uses={`Uses ${MAC_NEEDS.android.taken} GB of the disk.`}
+                    name={small ? "Android phones" : "Android phones and builds"}
+                    uses={
+                      small
+                        ? `Uses ${MAC_NEEDS.android.taken} GB of the disk, and ${MAC_NEEDS.phones.memoryInUse} of its ${mac.memory} GB of memory while a phone runs.`
+                        : `Uses ${MAC_NEEDS.android.taken} GB of the disk.`
+                    }
                     needs={MAC_NEEDS.android.free}
                     mac={mac}
                     never={androidNever}
+                    yet={newerFirst ? `${mac.machine ? "Its page says" : "Connect it, and its page says"} when that is there for it. Then open this page again.` : undefined}
                     was={mac.android === "on"}
                     on={choice.android}
                     set={(android) => setChoice((c) => ({ ...c, android }))}
@@ -336,7 +350,7 @@ function Choose({
                       title="iPhones and builds"
                       more="This Mac builds your own iPhone apps without a virtual machine. You have set that yourself, and this page does not change it."
                     />
-                  ) : (
+                  ) : small ? null : (
                     <Service
                       name="iPhones and builds"
                       uses={`Uses ${mac.xcode ? "" : "up to "}${image.taken} GB of the disk${mac.free === null || mac.iphone === "on" ? "" : `, ${mac.free} are free`}.`}
@@ -366,7 +380,7 @@ function Choose({
               <ul className="dots">
                 {choice.android && mac.android !== "on" ? <li>Android: {ANDROID_TAKES}</li> : null}
                 {choice.iphone && mac.iphone === "off" ? <li>iPhones: {iphoneTakes(mac.xcode)}</li> : null}
-                {OWNER_YES.map((line) => (
+                {(small ? OWNER_YES_PHONES : OWNER_YES).map((line) => (
                   <li key={line}>{line}</li>
                 ))}
               </ul>
@@ -377,8 +391,10 @@ function Choose({
             <Details title="What they are, and how it is counted">
               <div className="grid gap-3">
                 <p>
-                  Your Mac builds apps for other people, and runs phones that they use in their browser.
-                  {androidNever ? null : ` A build brings you ${OWNER_MINUTE} a minute. A phone brings you ${OWNER_PHONE}. ${NO_VALUE_TODAY}`}
+                  {small
+                    ? "Your Mac runs Android phones that other people use in their browser."
+                    : "Your Mac builds apps for other people, and runs phones that they use in their browser."}
+                  {androidNever ? null : `${small ? "" : ` A build brings you ${OWNER_MINUTE} a minute.`} A phone brings you ${OWNER_PHONE}. ${NO_VALUE_TODAY}`}
                 </p>
                 <p>{CONNECTION_OF_A_MAC}</p>
               </div>
@@ -432,6 +448,7 @@ function Service({
   needs,
   mac,
   never,
+  yet,
   other,
   was,
   on,
@@ -443,6 +460,8 @@ function Service({
   needs: number;
   mac: ThisMac;
   never: string | null;
+  /** `never` is so only today: what helps. */
+  yet?: string;
   /** What he can do instead when there is too little space. */
   other?: string;
   /** On the Mac it is on now. */
@@ -458,7 +477,7 @@ function Service({
       title={name}
       more={
         <span id={id}>
-          {never ? <>Not on this Mac: {never}.</> : `${uses} Earns up to ${OWNER_MINUTE} a minute.`}
+          {never ? <>{yet ? "Not yet" : "Not on this Mac"}: {never}. {yet}</> : `${uses} Earns up to ${OWNER_MINUTE} a minute.`}
           {small ? (
             <>
               {" "}
@@ -488,14 +507,15 @@ function Done({ visit: { mac, sent } }: { visit: Visit }) {
   const ready = (mac.iphone === "on" || !sent?.choice.iphone) && (mac.android === "on" || !sent?.choice.android);
   const machine = mac.machine ?? (watch.end === "online" ? watch.machine?.id : undefined);
   const lacks = whatItLacks(mac);
+  const small = isSmall(mac);
   const stops =
-    (mac.iphone === "on" && !sent?.choice.iphone) || (mac.android === "on" && !sent?.choice.android);
+    (mac.iphone === "on" && !small && !sent?.choice.iphone) || (mac.android === "on" && !sent?.choice.android);
 
   return (
     <div ref={top}>
       <Head
         tone="sun"
-        picture={<Drawing mac={mac} lit={!!some} />}
+        picture={<OsSign os="mac" />}
         title={mac.machine ? "Saved" : `${watch.machine?.name ?? mac.name} is connected`}
         lead={sent?.account !== undefined ? <span className="break-words">{isIn(sent.account)}</span> : undefined}
       >
@@ -521,6 +541,8 @@ function Done({ visit: { mac, sent } }: { visit: Visit }) {
                 "The Mac goes on with what you have chosen."
               ) : lacks ? (
                 tooSmall(lacks)
+              ) : needsNewer(mac) ? (
+                `${onlyPhones(mac.memory)} For that ${NEWER_FIRST}. Its page says when that is there for it; then open this page again at the Mac.`
               ) : (
                 <>
                   {stops ? "After that it" : "It"} does nothing for others, so it earns nothing. You can change your mind at any time. <TheIcon />

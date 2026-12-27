@@ -19,7 +19,7 @@ export const useMe = () => React.useContext(Mine).me;
 export function useInSight(ref: React.RefObject<Element | null>) {
   const { setAway } = React.useContext(Mine);
   React.useEffect(() => {
-    if (!ref.current || typeof IntersectionObserver === "undefined") return;
+    if (!ref.current || typeof IntersectionObserver === "undefined") return setAway(false);
     const eye = new IntersectionObserver(([seen]) => setAway(!!seen?.isIntersecting), { rootMargin: "-70px 0px 0px 0px" });
     eye.observe(ref.current);
     return () => {
@@ -34,7 +34,8 @@ export function useInSight(ref: React.RefObject<Element | null>) {
  * Macs do, what he has and what his phones do. There are no sides to choose: one home, one balance.
  */
 export function Frame({ me, children }: { me: string; children: React.ReactNode }) {
-  const [away, setAway] = React.useState(false);
+  // Home begins with the balance in sight: the bar does not come first and go then.
+  const [away, setAway] = React.useState(true);
   const mine = React.useMemo(() => ({ me, setAway }), [me]);
   const home = usePathname() === PLACES.home;
   const link = useWorkspaceLink();

@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/builds"
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/credit"
 )
 
 func testPool(t *testing.T) *pgxpool.Pool {
@@ -186,6 +187,47 @@ func TestAwayBefore(t *testing.T) {
 		}
 		if away, err := s.AwayBefore(ctx, name+"-nobody", now.Add(-24*time.Hour), now); err != nil || away != 0 {
 			t.Errorf("%s, a workspace without a phone: %s, %v", of, away, err)
+		}
+	}
+}
+
+// What the openings of a workspace's phones have cost whose paid time went on after a moment. The two stores say the same.
+func TestPhoneHolds(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	pg := NewPostgres(testPool(t), nil)
+	if err := pg.EnsureSchema(ctx); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().Truncate(time.Second)
+	name := fmt.Sprintf("phones-%d", now.UnixNano())
+	paid := func(phone string, minutes int, ago time.Duration) *builds.Hold {
+		until := now.Add(-ago)
+		from := until.Add(-time.Duration(minutes) * time.Minute)
+		return &builds.Hold{Hold: credit.Hold{PhoneID: phone, ChargedMinutes: minutes}, CountsFrom: &from, CountsUntil: &until, AwaySeconds: new(0)}
+	}
+	open := paid("a", 0, time.Hour)
+	open.Open = true
+	for of, s := range map[string]builds.Store{"PostgreSQL": pg, "memory": NewInMemory(nil)} {
+		for i, b := range []builds.Build{
+			{Hold: paid("a", 11, time.Hour)},
+			{Hold: paid("b", 12, 24*time.Hour-time.Second)},
+			{Hold: paid("a", 13, 24*time.Hour)},
+			{Hold: paid("", 14, time.Hour)}, // a demo of a link
+			{Hold: paid("a", 15, time.Hour), WorkspaceID: name + "-other"},
+			{Hold: open},
+			{Hold: &builds.Hold{Hold: credit.Hold{PhoneID: "a"}}}, // it never showed a picture
+			{},
+		} {
+			b.ID, b.SubmittedAt = fmt.Sprint(name, "-", i), now.Add(-30*time.Hour)
+			b.WorkspaceID, b.Status = cmp.Or(b.WorkspaceID, name), builds.StatusSucceeded
+			if err := s.Create(ctx, &b, 100); err != nil {
+				t.Fatal(err)
+			}
+		}
+		holds, err := s.PhoneHolds(ctx, name, now.Add(-24*time.Hour))
+		if a, b := holds[name+"-0"], holds[name+"-1"]; err != nil || len(holds) != 2 || a == nil || b == nil || a.ChargedMinutes != 11 || b.PhoneID != "b" {
+			t.Errorf("%s: %+v, %v", of, holds, err)
 		}
 	}
 }

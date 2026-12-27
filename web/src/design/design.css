@@ -119,23 +119,24 @@
     white-space: nowrap;
   }
 
-  /* the two marks: i = it comes in, o = it goes out */
+  /* the two marks: an arrow down to me for what comes in, one up and away for what goes out. Never a ring: that is something to choose */
   .i,
   .o {
     display: inline-block;
     flex: none;
   }
-  .i {
-    width: 5px;
-    height: 16px;
-    border-radius: 3px;
-    background: var(--mark, var(--i));
-  }
+  .i,
   .o {
     width: 15px;
     height: 15px;
-    border-radius: 50%;
-    border: 4px solid var(--mark, var(--o));
+  }
+  .i {
+    background: var(--mark, var(--i));
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12.5 3.5l-9 9M3.5 5.5v7h7'/%3E%3C/svg%3E") center / contain no-repeat;
+  }
+  .o {
+    background: var(--mark, var(--o));
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3.5 12.5l9-9M5.5 3.5h7v7'/%3E%3C/svg%3E") center / contain no-repeat;
   }
 
   /* fields: colour says "on" and nothing else */
@@ -386,6 +387,11 @@
     outline: 3px solid var(--focus, var(--o));
     outline-offset: 3px;
   }
+  .opt > span > .os {
+    font-size: 30px;
+    min-width: 32px;
+    justify-content: center;
+  }
   .opt b {
     font: 600 1.1875rem/1.25 var(--fd);
     display: block;
@@ -561,10 +567,22 @@
     outline-offset: -5px;
     border-radius: 26px;
   }
-  .ringwrap {
-    width: 20px;
-    height: 20px;
+  .seg > svg {
+    width: 27px;
+    height: 27px;
     flex: none;
+  }
+  .seg > .os {
+    font-size: 27px;
+  }
+  /* An iPhone has the sign of a Mac: here, where both can stand in one line, it has its shape around it. */
+  .seg > .os.held {
+    height: 31px;
+    width: 20px;
+    justify-content: center;
+    border: 2px solid;
+    border-radius: 5px;
+    font-size: 13px;
   }
 
   /* the stage: in, balance, out */
@@ -753,15 +771,13 @@
     border-radius: 14px;
     background: var(--bg);
   }
-  .flow .bit .o {
+  .flow .bit :is(.i, .o) {
     width: 20px;
     height: 20px;
-    border-width: 5px;
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2.5 8h11M8.5 3l5 5-5 5'/%3E%3C/svg%3E") center / contain no-repeat;
   }
-  .flow .bit .i {
-    width: 7px;
-    height: 22px;
-    border-radius: 4px;
+  .flow.v .bit :is(.i, .o) {
+    rotate: 90deg;
   }
   .flow.v {
     flex: none;
@@ -852,61 +868,58 @@
     max-width: 330px;
   }
 
-  /* things: a Mac, a phone, a home */
-  .mac {
-    display: block;
-    height: auto;
+  /* things: whose system it has, a phone, a home */
+  /* The signs of Windows, Linux, Apple and Android: one em high, and by eye all of one size. */
+  .os {
+    position: relative;
+    display: inline-flex;
     flex: none;
+    align-items: center;
+    height: 1em;
+    line-height: 1;
+  }
+  .os > :is(svg, img) {
+    display: block;
+    width: auto;
+    height: 1em;
     overflow: visible;
   }
-  .mac .al1 {
-    fill: #F5F7F7;
+  .os.win > svg {
+    height: 0.84em;
   }
-  .mac .al2 {
-    fill: #DDE3E4;
+  .os.linux > img {
+    height: 1.06em;
   }
-  .mac .al3 {
-    fill: #BCC6C8;
+  /* The robot is green where the ground is dark. Tux is black, so there he has a light line around him. */
+  .field.night.on .os.android,
+  .hs.an .os.android {
+    color: #3DDC84;
   }
-  .mac .al4 {
-    fill: #98A5A8;
+  .field.night.on .os.linux > img {
+    filter: drop-shadow(0 0 1px #fff) drop-shadow(0 0 1px #fff);
   }
-  .mac .dk {
-    fill: #1A2529;
+  /* Paused, or silent: a small mark on the sign, which itself never fades. */
+  .os > i {
+    position: absolute;
+    right: -0.16em;
+    bottom: -0.06em;
+    display: grid;
+    place-items: center;
+    width: max(0.4em, 17px);
+    height: max(0.4em, 17px);
+    border-radius: 50%;
+    background: var(--fg, var(--ink));
+    color: var(--bg, var(--paper));
+    box-shadow: 0 0 0 max(0.045em, 2px) var(--bg, var(--paper));
   }
-  .mac .sh {
-    fill: rgba(14, 26, 30, 0.2);
+  .os:has(> i) {
+    margin-right: 0.18em;
   }
-  .mac .lamp {
-    fill: #98A5A8;
+  .os > i > svg {
+    width: 74%;
+    height: 74%;
   }
-  .mac.lit .lamp {
-    fill: #FFFFFF;
-    stroke: #0E1A1E;
-    stroke-width: 2.5;
-  }
-  .mac .gl {
-    fill: #22343A;
-  }
-  .mac.lit .gl {
-    fill: #0B3B47;
-  }
-  .mac .mk {
-    color: #4F656B;
-  }
-  .mac.lit .mk {
-    color: #FFB133;
-  }
-  .mac.gone * {
-    display: none;
-  }
-  .mac.gone .bd {
-    display: inline;
-    fill: none;
-    stroke: currentColor;
-    stroke-width: 3;
-    stroke-dasharray: 7 7;
-  }
+
   .ph {
     width: 39em;
     height: 80em;
@@ -998,6 +1011,19 @@
   }
   .hs.an .hill.b {
     background: #4B8570;
+  }
+  .hs .knd {
+    --fg: #fff;
+    --bg: #1B2C31;
+    position: absolute;
+    z-index: 7;
+    inset: 6.4em 0 auto;
+    display: grid;
+    place-items: center;
+  }
+  .hs .knd > .os {
+    margin: 0;
+    font-size: 17em;
   }
   .hs .bigc {
     position: absolute;
@@ -1206,9 +1232,6 @@
     margin-left: calc((24px - var(--w, 15px)) / 2);
     margin-right: calc((24px - var(--w, 15px)) / 2);
   }
-  .list > li.mk > .i {
-    --w: 5px;
-  }
   .list > li.mk > .face {
     --w: 22px;
   }
@@ -1257,9 +1280,29 @@
     place-items: center;
     flex: none;
   }
-  .aic svg {
+  .aic > svg {
     width: 26px;
     height: 26px;
+  }
+  /* for which kind of phone it is made */
+  .aic {
+    position: relative;
+  }
+  .aic > .os {
+    position: absolute;
+    right: -9px;
+    bottom: -7px;
+    width: 24px;
+    height: 24px;
+    justify-content: center;
+    border-radius: 50%;
+    background: #0E1A1E;
+    color: #fff;
+    font-size: 14px;
+    box-shadow: 0 0 0 2px var(--bg, var(--paper));
+  }
+  .aic > .os.android {
+    color: #3DDC84;
   }
   .face {
     width: 2.75rem;
@@ -1339,40 +1382,66 @@
     text-align: right;
     font-variant-numeric: tabular-nums;
   }
+  /* They go on by themselves: a tick, a ring that turns, small dots on one line. Never an empty ring: that is a thing to choose. */
   .steps {
     display: grid;
     gap: 13px;
     margin-top: 20px;
   }
   .steps li {
-    display: flex;
-    gap: 13px;
-    align-items: center;
+    position: relative;
+    padding-left: 33px;
     color: var(--soft);
   }
   .steps li > i {
-    width: 20px;
-    height: 20px;
+    position: absolute;
+    left: 6px;
+    top: calc(0.5lh - 4px);
+    width: 8px;
+    height: 8px;
     border-radius: 50%;
-    box-shadow: inset 0 0 0 2px currentColor;
-    flex: none;
+    background: currentColor;
+    opacity: 0.6;
   }
-  .steps li.y {
+  .steps li:not(:last-child)::after {
+    content: "";
+    position: absolute;
+    left: 9px;
+    top: calc(0.5lh + 13px);
+    bottom: calc(-0.5lh);
+    width: 2px;
+    border-radius: 1px;
+    background: currentColor;
+    opacity: 0.3;
+  }
+  .steps li.y,
+  .steps li.z {
     color: inherit;
   }
   .steps li.y > i {
-    width: 7px;
-    margin: 0 6.5px;
-    border-radius: 4px;
-    background: currentColor;
-    box-shadow: none;
+    left: 6px;
+    top: calc(0.5lh - 9px);
+    width: 8px;
+    height: 14px;
+    border: solid currentColor;
+    border-width: 0 3px 3px 0;
+    border-radius: 1px;
+    background: none;
+    opacity: 1;
+    rotate: 40deg;
   }
   .steps li.z {
-    color: inherit;
     font-weight: 600;
   }
   .steps li.z > i {
-    box-shadow: inset 0 0 0 5px currentColor;
+    left: 0;
+    top: calc(0.5lh - 10px);
+    width: 20px;
+    height: 20px;
+    border: 3px solid color-mix(in srgb, currentColor 25%, transparent);
+    border-top-color: currentColor;
+    background: none;
+    opacity: 1;
   }
   .pbar {
     height: 10px;
@@ -1412,20 +1481,19 @@
   }
   summary::after {
     content: "";
-    width: 13px;
-    height: 13px;
-    border-radius: 50%;
-    border: 4px solid var(--mark, var(--o));
+    width: 11px;
+    height: 11px;
+    margin: -6px 5px 0 0;
+    border: solid var(--mark, var(--o));
+    border-width: 0 3px 3px 0;
+    border-radius: 1px;
+    rotate: 45deg;
     flex: none;
     transition: all 0.25s var(--move);
   }
   details[open] summary::after {
-    width: 5px;
-    height: 20px;
-    border-radius: 3px;
-    border: 0;
-    background: var(--mark, var(--i));
-    margin-right: 8px;
+    margin-top: 6px;
+    rotate: 225deg;
   }
   details > div {
     padding: 0 0 20px;
@@ -1689,10 +1757,12 @@
     gap: 10px 26px;
   }
   .list.big .macs {
-    width: 104px;
+    width: 72px;
     display: grid;
-    place-items: end center;
+    place-items: center start;
     color: inherit;
+    text-decoration: none;
+    font-size: 58px;
   }
   .list.big .w b a {
     font: 600 1.25rem/1.25 var(--fd);
@@ -2043,9 +2113,7 @@
     .seg small {
       font-size: 0.75rem;
     }
-    .seg .i,
-    .seg .o,
-    .seg .ringwrap {
+    .seg svg {
       display: none;
     }
     .plate .bal {
@@ -2065,9 +2133,6 @@
   }
   @media (max-width: 860px) {
     /* What decides stands first: the words, then the button, then the pictures. */
-    .stage .macl > .mac {
-      max-width: 8.75rem;
-    }
     .stage > .field.out > .lane {
       order: 2;
     }
@@ -2266,9 +2331,7 @@
     .seg .num {
       font-size: min(1.75rem, 8vw);
     }
-    .seg .i,
-    .seg .o,
-    .seg .ringwrap {
+    .seg svg {
       display: none;
     }
   }
@@ -2299,16 +2362,13 @@
       outline: 3px solid Highlight;
     }
     .i,
+    .o,
     .sw::after,
     .pbar i,
     .use i,
-    .steps li.y > i {
+    .steps li:not(.y, .z) > i {
       forced-color-adjust: none;
       background: CanvasText;
-    }
-    .steps li.z > i,
-    .steps li > i {
-      border: 2px solid;
     }
     .seg[aria-current]::after {
       background: Highlight;
@@ -2328,13 +2388,6 @@
       max-width: none;
     }
   }
-  .ringwrap .fill {
-    stroke-dashoffset: 38;
-  }
-  .ringwrap rect.fill {
-    transform: scaleY(0.62);
-    transform-origin: 50% 100%;
-  }
   @media (prefers-reduced-motion: no-preference) {
     :is(.mistake, .no)[data-asked] {
       animation: said 0.32s var(--move);
@@ -2342,16 +2395,13 @@
     .btn[aria-busy="true"]::after {
       animation: turn 0.9s linear infinite;
     }
+    .steps li.z > i {
+      animation: turn 1.4s linear infinite;
+    }
     .pbar.moves i {
       width: 30%;
       opacity: 1;
       animation: pass 1.8s ease-in-out infinite;
-    }
-    .ringwrap circle.fill {
-      animation: minute-ring 60s linear infinite;
-    }
-    .ringwrap rect.fill {
-      animation: minute-bar 60s linear infinite;
     }
   }
   @media (prefers-reduced-motion: reduce) {
@@ -2386,24 +2436,6 @@
   }
 }
 
-@keyframes minute-ring {
-  from {
-    stroke-dashoffset: 100;
-  }
-  to {
-    stroke-dashoffset: 0;
-  }
-}
-
-@keyframes minute-bar {
-  from {
-    transform: scaleY(0);
-  }
-  to {
-    transform: scaleY(1);
-  }
-}
-
 @keyframes pass {
   from {
     translate: -100%;
@@ -2421,6 +2453,16 @@
 
 /* In the dark: only what the values do not already say. */
 :where(.dark .io) {
+  .os.android {
+    color: #3DDC84;
+  }
+  .os.linux > img {
+    filter: drop-shadow(0 0 1px #fff) drop-shadow(0 0 1px #fff);
+  }
+  /* Orange stays orange in the dark, and black stands well on it. */
+  .field.sun.on .os.linux > img {
+    filter: none;
+  }
   .field.sun {
     --fg: #F7EEDF;
     --soft: #CDB993;

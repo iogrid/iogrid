@@ -20,6 +20,8 @@ export interface ThisMac {
   /** "own": its owner has set another way himself, and no page changes that. */
   iphone: "on" | "off" | "own";
   android: "on" | "off";
+  /** Its program runs Android phones on a Mac that is too small for all else. One until 0.1.8 does not say it. */
+  onlyPhones: boolean;
   /** Its id, if it is in an account already. */
   machine: string | null;
 }
@@ -52,6 +54,7 @@ export function readThisMac(hash: string): ThisMac | null {
     xcode: text("xcode") === "1",
     iphone,
     android,
+    onlyPhones: text("only") === "phones",
     machine: /^[0-9a-f-]{36}$/.test(text("machine")) ? text("machine") : null,
   };
 }
@@ -63,15 +66,18 @@ export function readThisMac(hash: string): ThisMac | null {
  */
 export const onAMac = () => /^Mac/.test(navigator.platform) && !(navigator.maxTouchPoints > 1);
 
-/** What this Mac lacks for builds and phones, or null. The program has the same limits. */
+/** What this Mac lacks for all of it, or null. The program has the same limits. */
 export function whatItLacks(mac: ThisMac): string | null {
-  const { macos, memory, processors } = MAC_NEEDS;
+  const { macos, phones, processors } = MAC_NEEDS;
   if (!mac.appleChip) return "an Apple chip, and this Mac has none";
-  if (mac.memory < memory) return `${memory} GB of memory, and this Mac has ${mac.memory}`;
+  if (mac.memory < phones.memory) return `${phones.memory} GB of memory, and this Mac has ${mac.memory}`;
   if (mac.macos < macos) return `macOS ${macos} or newer, and this Mac has ${mac.macos}`;
   if (mac.processors < processors) return `${processors} processors, and this Mac has ${mac.processors}`;
   return null;
 }
+
+/** Whether it runs Android phones and nothing else. */
+export const isSmall = (mac: ThisMac) => mac.memory < MAC_NEEDS.memory && !whatItLacks(mac);
 
 /** What the owner lets it do. */
 export interface Choice {

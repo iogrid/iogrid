@@ -190,20 +190,25 @@ for (const colorScheme of ["light", "dark"] as const) {
     await expect(page.getByRole("heading", { name: "Mac mini is connected" })).toBeVisible();
     await scan(page, `connect, done, ${colorScheme}`);
 
-    // A Mac that cannot do it.
-    await page.goto(`/connect#${mac.replace("memory=16", "memory=8")}`);
+    // One that runs Android phones alone, and one that can do nothing.
+    await page.goto(`/connect#${mac.replace("memory=16", "memory=8")}&only=phones`);
     await page.reload();
-    await expect(page.getByText("Not on this one")).toBeVisible();
+    await page.getByRole("switch", { name: "Android phones" }).click();
     await page.getByText("What they are, and how it is counted").click();
     await scan(page, `connect, a small Mac, ${colorScheme}`);
+    await page.goto(`/connect#${mac.replace("apple=1", "apple=0")}`);
+    await page.reload();
+    await expect(page.getByText("Not on this one")).toBeVisible();
+    await scan(page, `connect, an Intel Mac, ${colorScheme}`);
   });
 }
 
 const OWNER_PAGES: [path: string, loaded: string][] = [
-  ["/macs", "One of two Macs earns."],
+  ["/macs", "One of two computers earns."],
   ["/macs/11111111-0000-4000-8000-000000000000", "What it may do"],
   ["/macs/22222222-0000-4000-8000-000000000000", "What you can do"],
-  ["/macs/new", "Which Mac is it?"],
+  ["/macs/new", "Which computer is it?"],
+  ["/macs/new/mac", "Which Mac is it?"],
   ["/macs/new/gets", "Before you say yes"],
   ["/macs/new/small", "Welcome, small Mac."],
   ["/balance/earned", "Your own order, it earns nothing"],
@@ -274,11 +279,14 @@ test("WCAG 2.2 AA — a Ping wallet on /balance/earned", async ({ browser, baseU
   await expect(card.getByRole("heading", { name: "This code is no longer good." })).toBeFocused();
   await look("too old");
 
+  // A button that has just come is shut for a moment, against a second press, and Tab goes past one that is shut.
+  await expect(card.getByRole("button", { name: "Get a new one" })).toBeEnabled();
   state = { id: "a-1", state: "proven", starts_with: "US51", ends_in: "ELFx" };
   await page.keyboard.press("Tab");
   await page.keyboard.press("Enter");
   await expect(card.getByRole("heading", { name: "Connect the wallet that starts with US51 and ends in ELFx?" })).toBeFocused();
   await look("the question");
+  await expect(card.getByRole("button", { name: "Yes" })).toBeEnabled();
   await page.keyboard.press("Tab");
   await expect(card.getByRole("button", { name: "Yes" })).toBeFocused();
   await page.keyboard.press("Enter");
@@ -315,8 +323,8 @@ test("WCAG 2.2 AA — one Mac, the questions before something ends", async ({ pa
 });
 
 for (const [path, problem] of [
-  ["/macs", "Your Macs do not answer right now."],
-  ["/balance/earned", "What your Macs earned does not answer right now."],
+  ["/macs", "Your computers do not answer right now."],
+  ["/balance/earned", "What your computers earned does not answer right now."],
 ] as const) {
   test(`WCAG 2.2 AA — ${path}, when the server gives no answer`, async ({ page, context }) => {
     await asOwner(page, context);

@@ -25,7 +25,7 @@ import (
 type glance struct {
 	since   func() time.Time
 	picture func(context.Context) (*image.RGBA, error)
-	texts   func(context.Context) (all []wire.Text, cut bool, err error) // nil: this phone has only pictures
+	texts   func(context.Context) (wire.Seen, error) // nil: this phone has only pictures
 }
 
 func (g glance) can() []string {
@@ -90,8 +90,8 @@ func (d *demo) answer(ctx context.Context, q question) []byte {
 		}
 	}
 	if slices.Contains(q.Of, wire.OfTexts) && d.glance.texts != nil {
-		if s.Texts, s.Cut, err = d.glance.texts(ctx); err != nil {
-			s.Texts = nil
+		if s.Seen, err = d.glance.texts(ctx); err != nil {
+			s.Seen = wire.Seen{}
 			fails(wire.OfTexts)
 		}
 	}

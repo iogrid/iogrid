@@ -76,7 +76,7 @@ func TestContract(t *testing.T) {
 		"a JPEG":                                func() []byte { return Picture(JPEG, true, 9, 12_000_000, []byte{0xff, 0xd8, 0xff, 0xd9}) },
 	}
 	known := " touch text key button rotate restart link zone quality codec keyframe direct answer candidate way "
-	words := " down move up enter escape delete tab arrow-right arrow-left arrow-down arrow-up home portrait landscape h264 jpeg direct relay "
+	words := " down move up enter escape delete tab arrow-right arrow-left arrow-down arrow-up clear home portrait landscape h264 jpeg direct relay "
 	for _, m := range file.Relay {
 		if m.To == "device" {
 			known += strings.TrimSuffix(strings.Fields(m.Name)[0], ",") + " "

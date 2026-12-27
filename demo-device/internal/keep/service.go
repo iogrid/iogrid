@@ -212,6 +212,20 @@ func (s *Service) Save(ctx context.Context, m Made, until time.Time, kbps int) e
 
 var errLate = errors.New("there is no more time for it")
 
+// Came says which apps the phone did not take, and why. It has the time of ctx.
+func (s *Service) Came(ctx context.Context, refused map[string]string) error {
+	if refused == nil {
+		refused = map[string]string{}
+	}
+	body, err := json.Marshal(map[string]any{"not_installed": refused})
+	if err != nil {
+		return err
+	}
+	return s.again(ctx, time.Now().Add(Beginning), func() (time.Duration, error) {
+		return s.call(ctx, "POST", "/apps", s.own, nil, bytes.NewReader(body), int64(len(body)), nil)
+	})
+}
+
 // Done says that nothing more comes. The service takes the machine away at once.
 // apps is what there is to say of single ones.
 func (s *Service) Done(ctx context.Context, until time.Time, why string, apps map[string]string) error {

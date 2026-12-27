@@ -54,12 +54,13 @@ func (f Form) String() string { return fmt.Sprintf("%dx%dx%dx%d", f.Width, f.Hei
 // Phone is the one phone of this machine.
 type Phone struct {
 	Form
-	// Programs is the folder with what we bring along: inside, phone.apk and the encoder.
+	Style
+	// Programs is the folder with what we bring along: inside, phone.apk, the encoder and the look.
 	Programs string
 	Log      func(format string, args ...any)
 	// Signer is the key for an app that nobody has signed (app.go). A phone whose data is kept has had it since its first day.
 	Signer []byte
-	// Listed are the names of the apps that the phone of an owner shall have. They go with its data.
+	// Listed are the names of the apps that the phone shall have. They go with its data.
 	Listed []string
 
 	// Placed are those of them that have got their icon. That goes with the data, too.
@@ -183,12 +184,13 @@ func (p *Phone) run(ctx context.Context) error {
 	if err := json.Unmarshal([]byte(said), &begins); err != nil || len(begins) == 0 {
 		return fmt.Errorf("the image does not say how it begins: %q", command.Tail(said, 100))
 	}
+	look, beginLook := p.wears()
 	if _, err = docker(ctx, 2*time.Minute, slices.Concat([]string{"run", "--detach", "--name", name, "--label", "iogrid.form=" + p.String(),
 		"--privileged", "--publish", "127.0.0.1:" + port + ":" + port, "--volume", Data + ":/data", "--volume", Share + ":" + share,
-		"--volume", filepath.Join(p.Programs, "inside") + ":" + insideThere + ":ro", "--entrypoint", insideThere, Image, "begin"}, begins, []string{
+		"--volume", filepath.Join(p.Programs, "inside") + ":" + insideThere + ":ro"}, look, []string{"--entrypoint", insideThere, Image, "begin"}, begins, []string{
 		"androidboot.redroid_width=" + strconv.Itoa(p.Width), "androidboot.redroid_height=" + strconv.Itoa(p.Height),
 		"androidboot.redroid_dpi=" + strconv.Itoa(p.DPI), "androidboot.redroid_fps=" + strconv.Itoa(p.FPS),
-		"androidboot.redroid_gpu_mode=guest", "androidboot.use_memfd=1"})...); err != nil {
+		"androidboot.redroid_gpu_mode=guest", "androidboot.use_memfd=1"}, beginLook)...); err != nil {
 		return err
 	}
 	if _, is := p.running(ctx); !is {

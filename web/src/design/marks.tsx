@@ -1,4 +1,4 @@
-/** The two marks of ioGrid: a bar is what comes in, a ring is what goes out. A word always stands beside them. */
+/** The two marks of ioGrid: an arrow to me is what comes in, one away from me is what goes out. A word always stands beside them. */
 
 export const In = () => <i className="i" aria-hidden="true" />;
 export const Out = () => <i className="o" aria-hidden="true" />;
@@ -16,21 +16,5 @@ export const LogoSign = () => (
   <svg viewBox="0 0 79.56 90.7" fill="currentColor" aria-hidden="true">
     <path d="M0 50.92C0 33.27 11.49 18.31 27.4 13.1V28.4C19.46 32.77 14.08 41.22 14.08 50.92C14.08 65.11 25.59 76.62 39.78 76.62C53.97 76.62 65.48 65.11 65.48 50.92C65.48 41.22 60.1 32.77 52.16 28.4V13.1C68.07 18.31 79.56 33.27 79.56 50.92C79.56 72.89 61.75 90.7 39.78 90.7C17.81 90.7 0 72.89 0 50.92Z" />
     <path className="lit" fill="#17B26A" d="M32.37 56.49V0H47.19V56.49Z" />
-  </svg>
-);
-
-/** The ring that closes once a minute: something of mine is open. */
-export const Ring = () => (
-  <svg className="ringwrap" viewBox="0 0 22 22" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="4.5">
-    <circle cx="11" cy="11" r="8" strokeOpacity=".34" />
-    <circle className="fill" cx="11" cy="11" r="8" pathLength="100" strokeDasharray="100" transform="rotate(-90 11 11)" />
-  </svg>
-);
-
-/** The bar that fills once a minute: a Mac earns. */
-export const Stick = () => (
-  <svg className="ringwrap" viewBox="0 0 22 22" aria-hidden="true" fill="currentColor">
-    <rect x="7.5" width="7" height="22" rx="3.5" opacity=".34" />
-    <rect className="fill" x="7.5" width="7" height="22" rx="3.5" />
   </svg>
 );

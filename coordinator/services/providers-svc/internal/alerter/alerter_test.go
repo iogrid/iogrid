@@ -115,7 +115,7 @@ func TestAlerter_StaleProviderFiresOnceThenDeduplicates(t *testing.T) {
 	st.upsert(&store.Provider{
 		ID:          "p1",
 		OwnerUserID: "u1",
-		DisplayName: "hatice-mac-style",
+		DisplayName: "sams-mac",
 		Status:      store.StatusActive,
 		LastSeenAt:  now.Add(-10 * time.Minute), // beyond 5min threshold
 	})

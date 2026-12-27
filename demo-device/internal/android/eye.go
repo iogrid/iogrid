@@ -162,6 +162,13 @@ func (e *Eye) Touch(phase string, finger int, x, y float64) {
 // Key presses a key of Android.
 func (e *Eye) Key(code int) { e.tell("key %d", code) }
 
+// Clear empties the field that has the cursor, as somebody does it with a keyboard: all of it is selected, and goes. Where no field has the
+// cursor an app may take these two keys for something else.
+func (e *Eye) Clear() {
+	e.tell("key %d %d", 29, 0x1000) // the letter A with Ctrl held
+	e.Key(Delete)
+}
+
 // Text types a text without ends of lines.
 func (e *Eye) Text(text string) { e.tell("text %x", text) }
 

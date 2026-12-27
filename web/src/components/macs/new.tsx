@@ -2,15 +2,18 @@ import * as React from "react";
 import Link from "next/link";
 import type { Route } from "next";
 
-import { ButtonLink, Details, Foot, Head, MacDrawing, PLACES, Row, Rows, Section } from "@/design";
+import { ButtonLink, Details, Foot, Head, OsSign, PLACES, Row, Rows, Section } from "@/design";
+import { KINDS } from "@/components/home/kinds";
 import { BEFORE } from "@/content/before-switches";
-import { MAC_NEEDS } from "@/content/products";
+import { MAC_NEEDS, OWNER_PHONE } from "@/content/products";
 import { ask } from "@/lib/door";
+import type { SystemId } from "@/lib/pairing";
 import { Gives } from "./gives";
 
-/** The ways that lead to a Mac in the account: which Mac, what it would bring, and the program. */
+/** The ways that lead to a computer in the account: which one, which Mac, what it would bring, and the program. */
 export const NEW = {
   which: `${PLACES.macs}/new`,
+  mac: `${PLACES.macs}/new/mac`,
   gets: `${PLACES.macs}/new/gets`,
   small: `${PLACES.macs}/new/small`,
   get: `${PLACES.macs}/new/get`,
@@ -31,27 +34,57 @@ const Page = ({ children }: { children: React.ReactNode }) => (
   </main>
 );
 
-const { memory, macos, android, withXcode, withoutXcode } = MAC_NEEDS;
+const { memory, macos, phones, android, withXcode, withoutXcode } = MAC_NEEDS;
 
-/** /macs/new */
-export function WhichMac() {
-  const option = (href: string, drawing: React.ReactNode, title: string, more: string) => (
-    <li>
-      <Link className="bigopt" href={href as Route}>
-        <span className="bm">{drawing}</span>
-        <span>
-          <b>{title}</b>
-          <small>{more}</small>
-        </span>
-      </Link>
-    </li>
-  );
+const option = (href: string, sign: React.ReactNode, title: string, more: string, here = false) => (
+  <li key={title}>
+    <Link className="bigopt" href={href as Route}>
+      <span className="bm" aria-hidden="true">
+        {sign}
+      </span>
+      <span>
+        <b>{title}</b> {here ? <em>This computer</em> : null}
+        <small>{more}</small>
+      </span>
+    </Link>
+  </li>
+);
+
+/** /macs/new: all of them have the same weight. `here`: the one in front of the person comes first; null on a phone. */
+export function WhichComputer({ here }: { here: SystemId | null }) {
+  const kinds = [...KINDS].sort((a, b) => Number(b.system === here) - Number(a.system === here));
   return (
     <Page>
-      <Head tone="sun" title="Which Mac is it?">
+      <Head tone="sun" title="Which computer is it?">
+        <ul className="bigopts three">
+          {kinds.map(({ name, earns, href, system }) =>
+            option(href, <OsSign os={system} />, name, earns ? "Earns today, with an Apple chip" : "Connects today, work is coming", system === here),
+          )}
+        </ul>
+        <p className="small soft mt-6 max-w-[40rem]">
+          ioGrid runs on all three. Today its work comes only to Macs with an Apple chip, so Windows and Linux earn nothing yet.
+        </p>
+      </Head>
+      <Foot />
+    </Page>
+  );
+}
+
+/** Two Macs look alike from outside: here the number is what one has to see first. */
+const Memory = ({ gb }: { gb: number }) => (
+  <span className="num">
+    {gb} <small>GB</small>
+  </span>
+);
+
+/** /macs/new/mac */
+export function WhichMac({ switches }: Pick<Visitor, "switches">) {
+  return (
+    <Page>
+      <Head tone="sun" title="Which Mac is it?" back={{ href: NEW.which, word: "Another computer" }}>
         <ul className="bigopts">
-          {option(NEW.gets, <MacDrawing look="mini" width={168} lit />, `${memory} GB of memory or more`, "Can earn today")}
-          {option(NEW.small, <MacDrawing look="book" width={128} />, "8 GB of memory", "Welcome today, earns later")}
+          {option(NEW.gets, <Memory gb={memory} />, `${memory} GB of memory or more`, "Can earn today")}
+          {option(NEW.small, <Memory gb={phones.memory} />, `${phones.memory} GB of memory`, switches ? "Can earn today, with Android phones" : "Welcome today, earns later")}
         </ul>
         <div className="mt-7 max-w-[40rem]">
           <Details title="I do not know">
@@ -60,9 +93,7 @@ export function WhichMac() {
           </Details>
         </div>
         <p className="small soft mt-5 max-w-[40rem]">
-          To earn, it needs an Apple chip (M1 or newer) and macOS {macos} or newer. A computer with{" "}
-          <Link href={`${NEW.get}?system=win` as Route}>Windows</Link> or <Link href={`${NEW.get}?system=linux` as Route}>Linux</Link> can be connected too, and
-          earns nothing yet.
+          To earn, it needs an Apple chip (M1 or newer) and macOS {macos} or newer.
         </p>
       </Head>
       <Foot />
@@ -94,7 +125,7 @@ function Go({ signedIn, closed, word = "Connect my Mac" }: Omit<Visitor, "switch
 export function WhatItBrings(visitor: Visitor) {
   return (
     <Page>
-      <Head tone="sun" title="What it would bring" back={{ href: NEW.which, word: "Another Mac" }}>
+      <Head tone="sun" title="What it would bring" back={{ href: NEW.mac, word: "Another Mac" }}>
         <Gives>
           <Go {...visitor} />
         </Gives>
@@ -119,41 +150,67 @@ export function WhatItBrings(visitor: Visitor) {
   );
 }
 
-/** /macs/new/small: one friendly, true sentence, before anything is downloaded. */
+/** /macs/new/small: what it can do and what it brings, before anything is downloaded. */
 export function SmallMac(visitor: Visitor) {
+  if (visitor.switches) {
+    return (
+      <Page>
+        <Head
+          tone="sun"
+          title="Welcome, small Mac."
+          back={{ href: NEW.mac, word: "Another Mac" }}
+          picture={<OsSign os="mac" />}
+          lead={`With ${phones.memory} GB it runs Android phones that others use in their browser, one at a time, and earns with them. Building apps and iPhones need ${memory}.`}
+        >
+          <div className="row acts1">
+            <Go {...visitor} />
+          </div>
+        </Head>
+        <Section title="Before you say yes">
+          <Rows>
+            <Row title="What it brings" more={`A phone brings you ${OWNER_PHONE}. This is test money today, and on some days nobody comes.`} />
+            <Row
+              title="It stays your Mac"
+              more={`While a phone runs, it takes ${phones.memoryInUse} GB of memory and up to ${phones.processorsInUse} processors. No new one begins while macOS is short of memory. You pause it with one press, from any device.`}
+            />
+            <Row
+              title="Strangers use the phone, not your Mac"
+              more="Each phone runs in a computer of its own inside your Mac, which is deleted afterwards. You switch it on yourself, at the Mac."
+            />
+            <Row title="It needs room" more={`Android phones take ${android.taken} GB of the disk. To begin, ${android.free} GB have to be free.`} />
+            <Row title="It has to be awake" more="A Mac that sleeps takes no work. First it gets ready, for an hour or more, and then we look at it, within a day." />
+          </Rows>
+        </Section>
+        <Foot />
+      </Page>
+    );
+  }
   return (
     <Page>
       <Head
         tone="sun"
         title="Welcome, small Mac."
-        back={{ href: NEW.which, word: "Another Mac" }}
-        picture={<MacDrawing look="book" width={300} />}
-        lead={`With 8 GB it can earn nothing yet: phones and app builds need ${memory}. ${visitor.switches ? "Its turn comes with the VPN, by sharing a little of your internet. That is not open yet." : ""}`.trim()}
+        back={{ href: NEW.mac, word: "Another Mac" }}
+        picture={<OsSign os="mac" />}
+        lead={`With ${phones.memory} GB it can earn nothing yet: phones and app builds need ${memory}.`}
       >
         <div className="row acts1">
           <Go {...visitor} word="Connect it today" />
-          {visitor.switches ? (
-            <ButtonLink look="word" href="/soon/small">
-              Tell me when it can earn
-            </ButtonLink>
-          ) : null}
         </div>
-        <p className="small soft mt-4">
-          {visitor.switches
-            ? "Connected today, it is ready on the first day, and you switch it on yourself then. Until then it takes no work."
-            : BEFORE.macConnection}
-        </p>
+        <p className="small soft mt-4">{BEFORE.macConnection}</p>
       </Head>
       <Foot />
     </Page>
   );
 }
 
-/** /macs/new/get on a phone: the program has to be on the Mac. */
-export function GoOnAtTheMac({ address, email }: { address: string; email: string }) {
+/** /macs/new/get on a phone: the program has to be on the computer. `system`: which one was chosen. Without a choice it is a Mac. */
+export function GoOnThere({ address, email, system = "mac" }: { address: string; email: string; system?: SystemId }) {
+  const isMac = system === "mac";
+  const it = isMac ? "Mac" : "computer";
   return (
     <Page>
-      <Head tone="sun" title="Go on at your Mac." lead="This is a phone, and ioGrid has to be on the Mac. Open this address there:">
+      <Head tone="sun" title={`Go on at your ${it}.`} lead={`This is a phone, and ioGrid has to be on the ${it}. Open this address there:`}>
         <p className="mt-6 break-all text-[clamp(1.75rem,9vw,2.75rem)] font-bold leading-tight tracking-tight" style={{ fontFamily: "var(--fd)" }}>
           {address}
         </p>
@@ -165,16 +222,16 @@ export function GoOnAtTheMac({ address, email }: { address: string; email: strin
             <p className="soft break-words">With {email || "the same address as here"}.</p>
           </li>
           <li>
-            <b>Get ioGrid, and choose what the Mac may do</b>
-            <p className="soft">It asks for the password of your Mac once.</p>
+            <b>{isMac ? "Get ioGrid, and choose what the Mac may do" : "Paste one line"}</b>
+            <p className="soft">{isMac ? "It asks for the password of your Mac once." : "The page there shows it, and says where to paste it."}</p>
           </li>
           <li>
-            <b>It gets ready</b>
-            <p className="soft">For an hour or more. You see here how far it is.</p>
+            <b>{isMac ? "It gets ready" : "It appears here"}</b>
+            <p className="soft">{isMac ? "For an hour or more. You see here how far it is." : "It earns nothing yet: its work is coming."}</p>
           </li>
         </ol>
         <p className="mt-6">
-          <ButtonLink look="word" href={`${NEW.get}?here=1`}>
+          <ButtonLink look="word" href={`${NEW.get}?${isMac ? "" : `system=${system}&`}here=1`}>
             Show it on this screen all the same
           </ButtonLink>
         </p>

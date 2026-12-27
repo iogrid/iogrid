@@ -36,13 +36,27 @@ const side = (name: string) => within(screen.getByRole("region", { name }));
 describe("the public page", () => {
   it("while ioGrid is closed asks a stranger for no more than an invitation, and leads nobody to a shut door", async () => {
     await show();
-    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("A phone in your browser.");
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("One network of people’s own computers.");
+    expect(side("Share your computer").getByRole("link", { name: /^Ask for an invitation/ })).toHaveAttribute("href", "/ask?for=mac");
+    expect(side("Use what others share").getByRole("link", { name: /^Ask for an invitation/ })).toHaveAttribute("href", "/ask?for=phone");
     expect(side("A phone in your browser").getByRole("link", { name: "Ask for an invitation" })).toHaveAttribute("href", "/ask?for=phone");
     expect(side("Your Mac earns").getByRole("link", { name: /^Ask for an invitation/ })).toHaveAttribute("href", "/ask?for=mac");
     expect(screen.queryByRole("link", { name: /Open a phone|Share my Mac/ })).toBeNull();
     for (const link of screen.getAllByRole("link", { name: "Sign in" })) expect(link).toHaveAttribute("href", "/in");
-    expect(screen.getByRole("link", { name: "It is not open yet" })).toHaveAttribute("href", "/soon/vpn");
     expect(now.auth, "a stranger costs no question").not.toHaveBeenCalled();
+  });
+
+  it("shows all computers and the five services first, and says of each whether it runs", async () => {
+    await show();
+    const text = (e: Element) => e.textContent!.replace(/\s+/g, " ").trim();
+    expect(side("Share your computer").getAllByRole("listitem").map(text)).toEqual(["Windows work is coming", "Linux work is coming", "Mac earns today"]);
+    const five = within(screen.getByRole("list", { name: "The five services" })).getAllByRole("listitem");
+    expect(five.map((li) => text(li.querySelector(".mid")!))).toEqual([
+      "Phones An iPhone or Android in your browser", "App builds Your code becomes a finished app", "Computers Coming A website, a bot, your AI assistant",
+      "AI models Coming Answers, pictures, speech", "VPN Coming Internet through another home",
+    ]);
+    expect(five.map((li) => within(li).getByRole("link").getAttribute("href"))).toEqual(["#phone", "/prices", "/soon/box", "/soon/gpu", "/soon/vpn"]);
+    for (const li of five.slice(2)) expect(li).not.toHaveTextContent(/GRID|\d|\$/);
   });
 
   it("open leads to the phones by way of the door, and to the Macs", async () => {
@@ -60,6 +74,14 @@ describe("the public page", () => {
     now.auth.mockResolvedValue(null);
     await show();
     expect(screen.getByRole("heading", { level: 1 })).toBeVisible();
+  });
+
+  it("lets the phone open for whoever comes from the first look, without a second press", async () => {
+    await show();
+    expect(screen.queryByText(/Shown ten times faster/)).toBeNull();
+    fireEvent.click(screen.getByRole("link", { name: /^See one open/ }));
+    expect(screen.getByText(/Shown ten times faster/)).toHaveTextContent("An Android opens.");
+    expect(document.getElementById("phone")).toContainElement(screen.getByText("40"));
   });
 
   it("shows how a phone opens, with the seconds and the steps, and says that it is shown faster", async () => {

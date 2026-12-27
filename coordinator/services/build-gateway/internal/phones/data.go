@@ -790,6 +790,28 @@ UPDATE build_gateway_phone_openings SET done_at = now(), why = CASE WHEN $3 = ''
 	return nil
 }
 
+// Came takes the word of the machine about its apps, once they are on the phone: refused are those that the phone did not take, and why.
+func (s *Service) Came(ctx context.Context, phone string, number int64, key string, refused map[string]string) error {
+	o, err := look(ctx, s.pool, phone, number)
+	if err != nil {
+		return err
+	}
+	err = s.demos.WithMachine(ctx, o.demo, func(tx pgx.Tx, m *demos.Machine) error {
+		// Without the lock of the phone, as in Done. Whoever is not the newest any more changes nothing: it says which builds it means.
+		if o, err = look(ctx, tx, phone, number); err != nil {
+			return err
+		}
+		if err := o.may(key); err != nil {
+			return err
+		}
+		return s.demos.AppsCame(ctx, tx, m, refused, s.oldest(ctx, phone, true))
+	})
+	if errors.Is(err, demos.ErrNoDemo) {
+		err = ErrKey
+	}
+	return err
+}
+
 // drop deletes the file of a save that was refused, so nothing else will ever make it count. What does not work now
 // sweepData does. The file goes first, also when sweepData has taken its row already.
 func (s *Service) drop(ctx context.Context, place string) {

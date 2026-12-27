@@ -105,6 +105,17 @@ func (w *whole) begins(left string, kept map[string]int) {
 	}
 }
 
+// refused are the apps that this phone does not take, with the reason.
+func (w *whole) refused() map[string]string {
+	all := map[string]string{}
+	for id, is := range w.says {
+		if is == "not_installed" {
+			all[id] = "Android cannot read this APK (INSTALL_PARSE_FAILED: it is broken)"
+		}
+	}
+	return all
+}
+
 func (w *whole) name(id string) string {
 	return w.apps[slices.IndexFunc(w.apps, func(a listed) bool { return a.ID == id })].Name
 }

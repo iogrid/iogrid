@@ -132,7 +132,7 @@ test("\"Buy\" on the empty Home stays where it is when the balance arrives", asy
       const before = await buy.boundingBox();
       answer();
       await expect(page.getByTestId("balance")).toHaveText(says);
-      await expect(page.getByRole("link", { name: "Let it earn" }).or(page.getByRole("link", { name: "Connect a Mac" })).first()).toBeVisible();
+      await expect(page.getByRole("link", { name: "Add a computer" }).first()).toBeVisible();
       expect(await buy.boundingBox(), `${says} GRID at ${width} px`).toEqual(before);
       await context.close();
     }
@@ -261,7 +261,7 @@ test("from Home to the Macs and the phones with the keys alone", async () => {
   await page.goto(`${web.site}/home`);
   await expect(page.getByTestId("balance")).toHaveText("100");
   const seen: string[] = [];
-  for (let i = 0; i < 9; i++) {
+  for (let i = 0; i < 12; i++) {
     await page.keyboard.press("Tab");
     seen.push(await page.evaluate(() => document.activeElement?.getAttribute("href") ?? ""));
   }

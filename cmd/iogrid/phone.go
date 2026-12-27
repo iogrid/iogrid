@@ -26,28 +26,32 @@ import (
 const (
 	exitNoPhone  = 3 // there is none of that name, or there are two
 	exitNotOpen  = 4
-	exitNotThere = 5 // on the screen, or twice: nothing was touched
+	exitNotThere = 5 // on the screen, or twice, or no field has the cursor: nothing was touched
 	exitRefused  = 6 // the service says no
-	exitPhone    = 7 // the phone cannot do it
+	exitPhone    = 7 // the phone cannot do it, or not all of a text is in the field, or an older build opened because the phone did not take the last one
 )
 
-const phoneUsage = `iogrid phone — a phone in the cloud for a program: it sees the screen, taps, types, and finds the phone the next time as it was
+const phoneUsage = `iogrid phone — a phone in the cloud for a program: it sees the screen, taps and types, and the phone keeps its apps and their files
 
 Usage:
   iogrid phone new [--platform android|ios] [--name NAME] [--app FILE]...
-  iogrid phone list
+  iogrid phone list                                   each with its apps, its price and what it has cost today
   iogrid phone open PHONE [--idle 10m] [--max-wait 30m] [--look FILE]
   iogrid phone look PHONE [--out FILE]
   iogrid phone tap PHONE X Y | --text TEXT | --n NUMBER   [--hold 1s] [--look FILE]
   iogrid phone swipe PHONE up|down|left|right | X1 Y1 X2 Y2   [--look FILE]
-  iogrid phone type PHONE TEXT      [--look FILE]     TEXT - reads standard input
+  iogrid phone type PHONE TEXT      [--clear] [--look FILE]     TEXT - reads standard input
+  iogrid phone type PHONE [--clear] [--look FILE] -- "-5"       a text that begins with a dash
   iogrid phone key PHONE KEY        [--look FILE]     back, home, enter, delete, tab, escape,
-                                                      arrow-up, arrow-down, arrow-left, arrow-right
+                                                      arrow-up, arrow-down, arrow-left, arrow-right,
+                                                      clear (Android): empties the field with the cursor
   iogrid phone link PHONE URL       [--look FILE]     a page of the web, or a link of an app
-  iogrid phone start PHONE APP      [--look FILE]     by its package or bundle name
+  iogrid phone start PHONE APP      [--look FILE]     by its package or bundle name, or the name you see
   iogrid phone bring PHONE FILE                       one more app, or its next build
-  iogrid phone pause PHONE                            saves all of it, and costs nothing after that
+  iogrid phone pause PHONE                            keeps its apps and their files, closes open apps
   iogrid phone delete PHONE
+  iogrid phone mcp                                    the same for an agent that speaks MCP: it starts this
+                                                      itself, docs/how-to/test-with-an-agent.md shows how
 
 PHONE is the name of a phone or its id. Only phones that were made with an API key are here,
 never one that a person made on the website.
@@ -58,18 +62,37 @@ An app is an .apk for Android, and for an iPhone the .app of a build for the sim
 and writes the picture into FILE, a .jpg or .png. X and Y are parts of the screen from 0 to 1,
 0 0 is the top left corner; larger numbers are points of the last picture. Each command that
 touches the phone waits until its screen is quiet, and with --look it looks at once: FILE, or -
-for the texts alone.
+for the texts alone. A tap with --hold is a long press.
 
-A phone that has got no command for 10 minutes pauses itself and loses nothing. --idle sets
-another time, from 1m to 2h. While it is open each minute is charged.
+--text finds the thing with this text, or that asks for it. Capitals do not matter, and an end of
+a line is a space. The whole text goes before a part of a longer one, and what can be pressed before
+what cannot. When there are still several, capitals decide; if not, nothing is tapped, and their
+numbers are shown.
+
+"type" goes into the field that has the cursor: tap it first. When none has it nothing is typed,
+because Android would lose letters. --clear empties the field first, and --anyway types without a
+field, for an app that takes keys without one, such as a terminal. Then it says what the field
+reads, if that is not the same. What begins with a dash is an option, but not behind --.
+
+Pause: the apps of a phone and what they have saved stay. Open apps are closed, and what an app
+has not saved itself is gone. The next opening begins at the Home screen. A phone that has got no
+command for 10 minutes pauses itself; --idle sets another time, from 1m to 2h.
+
+A build that you bring while the phone is open is on it from its next opening on. Until then "start"
+opens the older one, and "start", "look" and "list" say so. They also say when the phone did not take
+an app, and why; "start" ends with 7 then, also when it has opened an older build that is still there.
+
+While it is open each minute is charged, and its saved files cost a little each day: "list" shows it.
 
 Environment:
   IOGRID_API_KEY        the API key, the same as for builds
   IOGRID_BUILD_URL      another address of the service
 
 Exit code: 0 done. 2 wrong use. 3 no such phone. 4 the phone is not open. 5 the text is not on
-the screen, or twice: nothing was touched. 6 the service says no, for example without credit.
-7 the phone cannot do it. 125 ioGrid could not do its part. 130 cancelled.
+the screen, or twice, or no field has the cursor: nothing was touched. 6 the service says no, for
+example without credit. 7 the phone cannot do it, or not all of a text is in the field, or "start"
+opened an older build because the phone did not take the last one. 125 ioGrid could not do its part.
+130 cancelled.
 `
 
 // phoneError is a refusal: what is wrong, and what to do.
@@ -92,6 +115,11 @@ type phoneTool struct {
 	out   io.Writer // what the caller asked for
 	say   func(format string, args ...any)
 	pause time.Duration // between two tries, another one in tests
+
+	// For "iogrid phone mcp" (phone_mcp.go): takes gets a picture in place of a file, and comesAgain is for a caller who opens the phone once more
+	// when it was not ready in time, so it goes on starting.
+	takes      func(picture []byte)
+	comesAgain bool
 }
 
 func cmdPhone(args []string) int {
@@ -110,6 +138,9 @@ func cmdPhone(args []string) int {
 	defer stop()
 	context.AfterFunc(ctx, stop) // the second signal ends the tool at once
 	p := &phoneTool{c: newBuildClient(base, strings.TrimSpace(os.Getenv("IOGRID_API_KEY")), say), state: state, in: os.Stdin, out: os.Stdout, say: say, pause: time.Second}
+	if len(args) == 1 && args[0] == "mcp" {
+		return p.serves(ctx)
+	}
 	return p.run(ctx, args)
 }
 
@@ -164,6 +195,7 @@ func (p *phoneTool) command(ctx context.Context, args []string) error {
 	var apps listFlag
 	var platform, called, text, out string
 	var n int
+	var clear, anyway bool
 	idle, most := 10*time.Minute, 30*time.Minute
 	switch name {
 	case "new":
@@ -179,7 +211,10 @@ func (p *phoneTool) command(ctx context.Context, args []string) error {
 		fs.StringVar(&text, "text", "", "")
 		fs.IntVar(&n, "n", 0, "")
 		fs.DurationVar(&o.hold, "hold", 60*time.Millisecond, "")
-	case "list", "swipe", "type", "key", "link", "start", "bring", "pause", "delete":
+	case "type":
+		fs.BoolVar(&clear, "clear", false, "")
+		fs.BoolVar(&anyway, "anyway", false, "")
+	case "list", "swipe", "key", "link", "start", "bring", "pause", "delete":
 	case "help", "-h", "--help", "-help":
 		return flag.ErrHelp
 	default:
@@ -241,6 +276,7 @@ func (p *phoneTool) command(ctx context.Context, args []string) error {
 		return usagef("on which phone?")
 	}
 	who, does := rest[0], func(context.Context, *phoneLine) (string, error) { return "", nil }
+	var check func(*screen) (string, error) // see after
 	rest = rest[1:]
 	switch name {
 	case "tap":
@@ -265,7 +301,11 @@ func (p *phoneTool) command(ctx context.Context, args []string) error {
 			if err != nil {
 				return "", err
 			}
-			return "tapped " + what, l.finger(ctx, o.hold, [2]float64{x, y})
+			done := "tapped " + what
+			if o.hold >= longPress {
+				done = fmt.Sprintf("held %s for %s", what, o.hold)
+			}
+			return done, l.finger(ctx, o.hold, [2]float64{x, y})
 		}
 	case "swipe":
 		way, is := swipes[strings.Join(rest, " ")]
@@ -290,7 +330,7 @@ func (p *phoneTool) command(ctx context.Context, args []string) error {
 		}
 	case "type":
 		if len(rest) != 1 {
-			return usagef("it goes: iogrid phone type PHONE \"TEXT\"; one that begins with a dash goes behind --")
+			return usagef("it goes: iogrid phone type PHONE \"TEXT\"; one that begins with a dash goes behind --, and options before that")
 		}
 		text = rest[0]
 		if text == "-" {
@@ -303,14 +343,18 @@ func (p *phoneTool) command(ctx context.Context, args []string) error {
 		if text == "" || !utf8.ValidString(text) || utf8.RuneCountInString(text) > 10_000 {
 			return usagef("the text has 1 to 10000 characters")
 		}
-		does = func(ctx context.Context, l *phoneLine) (string, error) {
-			return fmt.Sprintf("typed %d characters", utf8.RuneCountInString(text)), l.types(ctx, text)
+		does = func(ctx context.Context, l *phoneLine) (done string, err error) {
+			done, check, err = p.writes(ctx, l, text, clear, anyway)
+			return done, err
 		}
 	case "key":
 		if len(rest) != 1 {
 			return usagef("it goes: iogrid phone key PHONE KEY")
 		}
 		does = func(ctx context.Context, l *phoneLine) (string, error) {
+			if rest[0] == "clear" {
+				return p.clears(ctx, l)
+			}
 			return "pressed " + rest[0], l.key(ctx, rest[0])
 		}
 		if !isPhoneKey(rest[0]) {
@@ -325,10 +369,10 @@ func (p *phoneTool) command(ctx context.Context, args []string) error {
 		}
 	case "start":
 		if len(rest) != 1 {
-			return usagef("it goes: iogrid phone start PHONE APP, with the package name of the app or its bundle identifier, such as org.example.shop")
+			return usagef("it goes: iogrid phone start PHONE APP, with the package name of the app or its bundle identifier, such as org.example.shop, or its name")
 		}
 		does = func(ctx context.Context, l *phoneLine) (string, error) {
-			return "started " + printable(rest[0]), l.start(ctx, rest[0])
+			return p.starts(ctx, l, rest[0])
 		}
 	}
 	return p.on(ctx, who, func(ctx context.Context, l *phoneLine) error {
@@ -336,7 +380,7 @@ func (p *phoneTool) command(ctx context.Context, args []string) error {
 		if err != nil {
 			return err
 		}
-		return p.after(ctx, l, done, o.look)
+		return p.after(ctx, l, done, o.look, check)
 	})
 }
 
@@ -353,7 +397,12 @@ func mixed(fs *flag.FlagSet, args []string) (words []string, err error) {
 		// One option at a time: flag itself would take a -- behind it, and say nothing.
 		n := 1
 		if name, _, given := strings.Cut(strings.TrimLeft(args[0], "-"), "="); !given && fs.Lookup(name) != nil {
-			n = 2 // none of ours is a switch
+			if is, does := fs.Lookup(name).Value.(interface{ IsBoolFlag() bool }); !does || !is.IsBoolFlag() {
+				n = 2 // its value is the next word
+			}
+		}
+		if name, _, _ := strings.Cut(strings.TrimLeft(args[0], "-"), "="); fs.Lookup(name) == nil && name != "h" && name != "help" {
+			return nil, usagef("there is no option %s here. What begins with a dash and is none goes behind --, as in: iogrid phone type PHONE -- \"-5\"", quote(printable(args[0])))
 		}
 		if err := fs.Parse(args[:min(n, len(args))]); err != nil {
 			return nil, usageError{err}
@@ -374,25 +423,13 @@ func numbers(words []string) (all []float64, err error) {
 	return all, nil
 }
 
+// longPress is how long Android and iOS wait until a finger that rests means something else than a tap.
+const longPress = 500 * time.Millisecond
+
 // swipes are for the finger: up brings what is further down.
 var swipes = map[string][]float64{
 	"up": {0.5, 0.75, 0.5, 0.25}, "down": {0.5, 0.25, 0.5, 0.75}, "left": {0.85, 0.5, 0.15, 0.5}, "right": {0.15, 0.5, 0.85, 0.5},
 }
-
-// phoneView is what the service says of a phone.
-type phoneView struct {
-	ID       string `json:"id"`
-	Name     string `json:"name"`
-	Platform string `json:"platform"`
-	State    string `json:"state"` // paused, running, saving, deleted
-	Apps     []struct {
-		App          string `json:"app"`
-		Waits        bool   `json:"waits"`
-		NotInstalled bool   `json:"not_installed"`
-	} `json:"apps"`
-}
-
-func phonePath(id string) string { return "/v1/phones/" + url.PathEscape(id) }
 
 // call asks the service. What can be asked twice without harm is asked again when no answer comes.
 func (p *phoneTool) call(ctx context.Context, again bool, method, path string, in, out any) error {
@@ -417,74 +454,6 @@ func wait(ctx context.Context, long time.Duration) {
 	case <-ctx.Done():
 	case <-time.After(long):
 	}
-}
-
-func (p *phoneTool) phones(ctx context.Context) ([]phoneView, error) {
-	var all struct {
-		Phones []phoneView `json:"phones"`
-	}
-	return all.Phones, p.call(ctx, true, http.MethodGet, "/v1/phones", nil, &all)
-}
-
-// phone finds the one that is meant: by its id, or by its name.
-func (p *phoneTool) phone(ctx context.Context, who string) (*phoneView, error) {
-	all, err := p.phones(ctx)
-	if err != nil {
-		return nil, err
-	}
-	var found []*phoneView
-	for i := range all {
-		if all[i].ID == who {
-			return &all[i], nil
-		}
-		if strings.EqualFold(all[i].Name, who) && all[i].State != "deleted" {
-			found = append(found, &all[i])
-		}
-	}
-	switch len(found) {
-	case 0:
-		return nil, noPhone(who)
-	case 1:
-		return found[0], nil
-	}
-	return nil, refuse(exitNoPhone, "%d phones are called %s: take the id that \"iogrid phone list\" shows", len(found), quote(who))
-}
-
-func noPhone(who string) error {
-	return refuse(exitNoPhone, "there is no phone %s: \"iogrid phone list\" shows those that were made with a key of this workspace, and \"iogrid phone new\" makes one", quote(who))
-}
-
-func (p *phoneTool) list(ctx context.Context) error {
-	all, err := p.phones(ctx)
-	if err != nil {
-		return err
-	}
-	if len(all) == 0 {
-		fmt.Fprintln(p.out, "no phones yet: \"iogrid phone new\" makes one")
-	}
-	for _, one := range all {
-		var apps []string
-		for _, a := range one.Apps {
-			text := printable(a.App)
-			switch {
-			case a.NotInstalled:
-				text += " (did not get onto the phone)"
-			case a.Waits:
-				text += " (comes with the next opening)"
-			}
-			apps = append(apps, text)
-		}
-		state := map[string]string{"running": "open", "saving": "saves"}[one.State]
-		if state == "" {
-			state = printable(one.State)
-		}
-		fmt.Fprintf(p.out, "%s  %-8s %-8s %s", printable(one.ID), printable(one.Platform), state, quote(one.Name))
-		if len(apps) > 0 {
-			fmt.Fprintf(p.out, "  apps: %s", strings.Join(apps, ", "))
-		}
-		fmt.Fprintln(p.out)
-	}
-	return nil
 }
 
 // appSent is an app file that the service has.
@@ -574,8 +543,15 @@ func (p *phoneTool) bring(ctx context.Context, who, file string) error {
 	if err := p.call(ctx, true, http.MethodPost, phonePath(phone.ID)+"/apps", sent, &now); err != nil {
 		return err
 	}
-	fmt.Fprintf(p.out, "%s has the app from its next opening on\n", quote(phone.Name))
-	if phone.State == "running" {
+	fmt.Fprintf(p.out, "%s gets the app at its next opening, and \"iogrid phone open %s\" says it when the phone does not take it\n", quote(phone.Name), phone.ID)
+	waits := false
+	for _, a := range now.Apps {
+		if a.Runs != nil {
+			waits = true
+			fmt.Fprintln(p.out, a.older(phone.ID))
+		}
+	}
+	if !waits && phone.State == "running" {
 		fmt.Fprintf(p.out, "it is open now: \"iogrid phone pause %s\", then \"iogrid phone open %s\"\n", phone.ID, phone.ID)
 	}
 	return nil
@@ -587,7 +563,8 @@ func (p *phoneTool) leaves(ctx context.Context, who, how string) error {
 	if err != nil {
 		return err
 	}
-	method, path, said := http.MethodPost, phonePath(phone.ID)+"/pause", "%s is paused: it saves what is on it, and goes on from there at its next opening\n"
+	method, path, said := http.MethodPost, phonePath(phone.ID)+"/pause", "%s is paused, and its minutes cost nothing from now on. Its apps and their files stay. "+
+		"Open apps are closed, and what an app had not saved itself is gone: the next opening begins at the Home screen\n"
 	if how == "delete" {
 		method, path, said = http.MethodDelete, phonePath(phone.ID), "%s is deleted. For 7 days a person can bring it back on the website\n"
 	}
@@ -606,7 +583,7 @@ func (p *phoneTool) open(ctx context.Context, who string, idle, most time.Durati
 		return err
 	}
 	if phone.State == "deleted" {
-		return refuse(exitNoPhone, "%s is deleted: a person can bring it back on the website", quote(phone.Name))
+		return isDeleted(phone)
 	}
 	whole := ctx
 	ctx, cancel := context.WithTimeout(ctx, most)
@@ -623,11 +600,11 @@ func (p *phoneTool) open(ctx context.Context, who string, idle, most time.Durati
 			break
 		}
 		if !errors.As(err, &no) || no.code != "saving" {
-			return tooLong(whole, ctx, most, err)
+			return p.tooLong(whole, ctx, most, err)
 		}
 		if !said {
 			said = true
-			p.say("the phone still saves what is on it from the last time")
+			p.say("the phone is paused, and its files are still being saved from the last time")
 		}
 		wait(ctx, 3*p.pause)
 	}
@@ -639,7 +616,7 @@ func (p *phoneTool) open(ctx context.Context, who string, idle, most time.Durati
 	if err != nil {
 		// Nobody waits for it any more, so it shall not run without anybody. One that was open before belongs to somebody else, too.
 		var no *phoneError
-		if fresh && !errors.As(err, &no) {
+		if late := whole.Err() == nil && ctx.Err() != nil; fresh && !errors.As(err, &no) && !(late && p.comesAgain) {
 			ctx, cancel := context.WithTimeout(context.WithoutCancel(whole), 20*time.Second)
 			defer cancel()
 			if no := p.call(ctx, true, http.MethodPost, phonePath(phone.ID)+"/pause", nil, nil); no == nil {
@@ -647,7 +624,7 @@ func (p *phoneTool) open(ctx context.Context, who string, idle, most time.Durati
 				p.forgets(phone.ID)
 			}
 		}
-		return tooLong(whole, ctx, most, err)
+		return p.tooLong(whole, ctx, most, err)
 	}
 	defer l.close()
 	if look == "" && l.can("picture") {
@@ -657,15 +634,28 @@ func (p *phoneTool) open(ctx context.Context, who string, idle, most time.Durati
 		}
 	}
 	fmt.Fprintf(p.out, "%s is open. It pauses itself after %s without a command, and \"iogrid phone pause %s\" does it at once\n", quote(phone.Name), short(idle), phone.ID)
-	if look == "" {
-		return nil
+	if look != "" {
+		return p.looks(whole, l, look)
 	}
-	return p.looks(whole, l, look)
+	if fresh { // before that nobody could say which apps the phone takes
+		if phone, err = p.asks(whole, phone.ID)(); err != nil {
+			fmt.Fprintln(p.out, p.unknown())
+			return nil
+		}
+	}
+	for _, line := range phone.notes() {
+		fmt.Fprintln(p.out, line)
+	}
+	return nil
 }
 
 // tooLong says it when --max-wait is over.
-func tooLong(whole, ctx context.Context, most time.Duration, err error) error {
+func (p *phoneTool) tooLong(whole, ctx context.Context, most time.Duration, err error) error {
 	if whole.Err() == nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		if p.comesAgain {
+			fmt.Fprintln(p.out, "the phone is not ready yet and goes on starting: open it again now, and this waits for it")
+			return nil
+		}
 		return fmt.Errorf("the phone was not ready after %s, the time of --max-wait", short(most))
 	}
 	return err

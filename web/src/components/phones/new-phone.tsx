@@ -25,6 +25,7 @@ import {
 } from "@/lib/phones";
 import { inCents, payAndOpen, useCameBack, useOffer, type Offer } from "@/lib/pay-and-open";
 import type { Platform } from "@/lib/platform";
+import { isRefused, usePurchase } from "@/lib/purchase";
 import { useWorkspace } from "@/lib/use-workspace";
 import { useWallet } from "@/lib/wallet";
 
@@ -98,7 +99,7 @@ function Form({ workspace, all, has, from }: { workspace: string; all: Phones; h
   const [mistake, setMistake] = React.useState<string>();
   /** It is made, and only what comes after that has failed: it is not made a second time. */
   const made = React.useRef<Phone>();
-  const purchase = React.useRef(crypto.randomUUID());
+  const purchase = usePurchase(workspace, "phone");
   const send = useSend(workspace, kind);
   const offer = useOffer(workspace);
   const wallet = useWallet();
@@ -135,9 +136,10 @@ function Form({ workspace, all, has, from }: { workspace: string; all: Phones; h
     if (pays.can === "buy") {
       setPaying(true);
       try {
-        await payAndOpen(pays.offer, workspace, phone.id, purchase.current);
+        await payAndOpen(pays.offer, workspace, phone.id, purchase.id(pays.offer.units, pays.offer.shop));
         return; // the page of Ping comes
       } catch (e) {
+        if (isRefused(e)) purchase.over();
         setPaying(false);
         return setMistake(`${phone.name} is made. You could not pay yet: ${why(e)}`);
       }
@@ -205,7 +207,7 @@ function Form({ workspace, all, has, from }: { workspace: string; all: Phones; h
                     />
                     <span>
                       <span className="kp">
-                        <Drawn kind={k} state={open ? "open" : "paused"} apps={app && kind === k && !no ? [name.trim() || nameOf(app)] : []} />
+                        <Drawn kind={k} apps={app && kind === k && !no ? [name.trim() || nameOf(app)] : []} />
                       </span>
                       <b>{KIND[k]}</b>
                       <small>{open ? OPENS[k] : k === "ios" ? "Not open for you yet" : "Closed for a moment"}</small>
