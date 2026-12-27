@@ -72,10 +72,16 @@ Whatever comes counts as a sign of life. After **6 s with nothing** an end close
 - **Headers.** Ours are the customer's, without his ioGrid key, without the headers that end at each hop (RFC 9110, 7.6.1) and without what our edge has put in. `Host` is `localhost`.
 - **The headers of an answer** have at most 48 KB, counted as HTTP/2 does (name, value and 32 bytes for each), and the name and the value of each one at most 16 KB: HTTP/2 packs rare letters into up to 28 bits, and our end takes no text that is longer than 64 KB when packed. With more, the computer answers this one request with `502` and `Iogrid-Line: program`. Our end takes 64 KB; far more than that would end the whole line, with the requests of all others on it.
 - **Bodies** flow both ways as they come. HTTP/2 slows the sender down when the other end does not read.
-- **At most 16** requests at once for each run, 128 on a line.
+- **At most 16** requests at once for each run, 128 on a line. The computer takes 256 streams, for the 128 of the direct way below come beside them.
 - `404` with the header `Iogrid-Line: no-run`: this run is not here, or takes no requests now. We answer `503`. The customer's program cannot send this header: the computer takes it out of its answers.
 - `502` with `Iogrid-Line: program`: the program did not answer. We answer `502` and `program_failed`.
 - No CONNECT, no WebSocket, no push in version 1.
+
+```
+POST /v1/runs/<run>/direct
+```
+
+introduces a customer's end for a [direct way](./direct-v1.md) to this run. Both bodies stay open and have what that contract says. At most 128 at once on a line, and they take no place of a request. A line that is to end does not wait for them. `404` with `Iogrid-Line: no-run`: this computer has no direct way. An older program says the same.
 
 ## 6. When we bring a new version
 

@@ -8,6 +8,7 @@ on:
     branches: [main]
     paths: &paths
       - 'coordinator/direct/**'
+      - 'coordinator/services/build-gateway/internal/directly/**'
       - 'daemon/crates/direct/**'
       - 'daemon/crates/workload-program/**'
       - 'daemon/Cargo.lock'
@@ -37,7 +38,9 @@ jobs:
         uses: actions/setup-go@v5
         with:
           go-version-file: coordinator/direct/go.mod
-          cache-dependency-path: coordinator/direct/go.sum
+          cache-dependency-path: |
+            coordinator/direct/go.sum
+            coordinator/services/build-gateway/go.sum
 
       - name: Install protoc
         uses: ./.github/actions/install-protoc
@@ -56,3 +59,9 @@ jobs:
           # Without it these tests skip themselves.
           IOGRID_MADE_UP_HOME: ${{ github.workspace }}/daemon/target/release/examples/made_up_home
         run: go test -race -count=1 -timeout 5m ./...
+
+      - name: Test who may come and what is charged
+        working-directory: coordinator/services/build-gateway
+        env:
+          IOGRID_MADE_UP_HOME: ${{ github.workspace }}/daemon/target/release/examples/made_up_home
+        run: go test -race -count=1 -timeout 5m ./internal/directly

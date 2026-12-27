@@ -105,6 +105,10 @@ spec:
                 configMapKeyRef: {name: build-gateway-config, key: BUILD_GATEWAY_STATIC_PLAN, optional: true}
             - name: PROGRAM_GATEWAY_LINE
               value: "off"
+            # Customers' ends and homes that talk to each other directly (docs/adr/0016-the-direct-way.md). Before it is
+            # on, the page of an owner has to say that customers learn the address of the computer.
+            - name: PROGRAM_GATEWAY_DIRECT
+              value: "off"
             # Answers, transcripts and speech (docs/operator/ai-models.md). The two after it say whose the
             # programs with the models are, and which model is which program.
             - name: PROGRAM_GATEWAY_AI

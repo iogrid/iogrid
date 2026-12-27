@@ -300,6 +300,42 @@ func TestToSignEarlyDoesNotPay(t *testing.T) {
 	})
 }
 
+// Who takes answers and does not sign them gets no new connection with another certificate, however often it comes. The
+// old one may come back, and with its words the way is free again.
+func TestWhoOwesBeginsNoNewConnection(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		service := &Service{}
+		w := newTwo(t, service, newLedger(), "a", "p")
+		again := func(tool, its *direct.Key) error {
+			c := &customer{service: service, cert: tool.Cert(), to: w.h.customer.to, words: make(chan []byte, 9)}
+			h := &home{customer: c, run: w.h.run, words: make(chan []byte, 9)}
+			return h.fromHome(t.Context(), direct.Message{Kind: direct.Ready, Cert: its.Cert()})
+		}
+		for call := range uint64(oddCalls) {
+			if err := again(newKey(t), newKey(t)); err != nil {
+				t.Fatalf("after %d: %v", call, err)
+			}
+			w.say(homesEnd, w.home, call+1, 9)
+			w.say(homesEnd, w.home, call+1, 9)
+		}
+		if err := again(newKey(t), newKey(t)); !errors.Is(err, errUnpaid) {
+			t.Errorf("a new one with %d calls that are not signed: %v", oddCalls, err)
+		}
+		if err := again(w.customer, w.home); err != nil {
+			t.Errorf("the old one: %v", err)
+		}
+		newTwo(t, service, newLedger(), "b", "p") // nobody else has to do with it
+		w.say(customersEnd, w.customer, 1, 9)
+		if err := again(newKey(t), newKey(t)); err != nil {
+			t.Errorf("after a word: %v", err)
+		}
+		later(waitFor + time.Second)
+		if n := service.trust.owes("a", "p", 0); n != 0 || len(service.trust.owed) != 0 {
+			t.Errorf("%d wait for ever", n)
+		}
+	})
+}
+
 // One connection cannot fill the memory of all others.
 func TestABookHasAnEnd(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {

@@ -435,9 +435,10 @@ spec:
     - name: build-gateway
       port: 8080
   # Requests to a customer's own program on somebody's computer, whatever path it has, and to the door for AI
-  # (ADR 0014). The orders for programs are above, at build-gateway.
+  # (ADR 0014). The orders for programs are above, at build-gateway. `direct` is a WebSocket, which introduces a
+  # customer's end to that computer (ADR 0016).
   - kind: Rule
-    match: Host(`build.iogrid.org`) && (PathRegexp(`^/v1/programs/[^/]+/http(/.*)?$`) || PathRegexp(`^/v1/ai/(chat/completions|audio/(transcriptions|speech))$`))
+    match: Host(`build.iogrid.org`) && (PathRegexp(`^/v1/programs/[^/]+/(direct|http(/.*)?)$`) || PathRegexp(`^/v1/ai/(chat/completions|audio/(transcriptions|speech)|direct)$`))
     middlewares:
     - name: from-outside
     priority: 100

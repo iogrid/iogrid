@@ -85,14 +85,15 @@ spec:
           port: 8080
           weight: 1
     # Requests to a customer's own program on somebody's computer, whatever path it has, and to the door
-    # for AI (ADR 0014). The service has its own limit of time.
+    # for AI (ADR 0014). `direct` is a WebSocket, which introduces a customer's end to that computer
+    # (ADR 0016). The service has its own limit of time.
     - matches:
         - path:
             type: RegularExpression
-            value: "^/v1/programs/[^/]+/http(/.*)?$"
+            value: "^/v1/programs/[^/]+/(direct|http(/.*)?)$"
         - path:
             type: RegularExpression
-            value: "^/v1/ai/(chat/completions|audio/(transcriptions|speech))$"
+            value: "^/v1/ai/(chat/completions|audio/(transcriptions|speech)|direct)$"
       timeouts:
         request: 0s
       filters:

@@ -1,6 +1,6 @@
 # The direct way, version 1
 
-How a customer's own computer talks to his program, or to an AI model, on a computer at somebody's home **without our server in between**. Our server introduces the two. It carries their bytes from the first moment, so that nobody waits, and only until a direct way is open.
+How a customer's own computer talks to the customer's program, or to an AI model, on a computer at somebody's home **without our server in between**. Our server introduces the two. It carries their bytes from the first moment, so that nobody waits, and only until a direct way is open.
 Why it is so: [ADR 0016](../adr/0016-the-direct-way.md). The tests of both ends read [`direct-v1/vectors.json`](./direct-v1/vectors.json); this text explains it. The way that stays for everything else is [line-v1](./line-v1.md).
 
 | Part | Code |
@@ -29,9 +29,9 @@ GET /v1/programs/{id}/direct     or  GET /v1/ai/direct, with the model in hello
 Sec-WebSocket-Protocol: iogrid-direct-1
 ```
 
-`400` without that subprotocol; `401`, `403` and `404` mean that there is no direct way for this key or program, and everything goes through the door over HTTPS.
+`400` without that subprotocol; `401`, `403` and `404` mean that there is no direct way for this key or program, and everything goes through the door over HTTPS. While `PROGRAM_GATEWAY_DIRECT` is off these addresses are not there, so it is `404` as well.
 
-**The home** is asked over its line, once for each customer's end and each copy of the program: `POST /v1/runs/{run}/direct`. Both bodies stay open. A daemon that does not know this route answers `404`; it is left alone for 5 minutes, and the door is used.
+**The home** is asked over its line, once for each customer's end and each copy of the program: `POST /v1/runs/{run}/direct`. Both bodies stay open. A daemon that does not know this route, or whose owner has not switched it on (`iogridd configure --direct-way true`), answers `404`; it is left alone for 5 minutes, and the door is used.
 
 1. The tool says `hello` within 5 s, we say `welcome`.
 2. We send `open` to each copy that is ready. The home answers `ready`, and we tell the tool of a `home`.
@@ -49,19 +49,38 @@ A message is one JSON object of at most 8 KB with its kind in `t`. A field that 
 | `welcome` | us | `stun` | servers that say how the internet sees one, up to 4, as host:port |
 | `home` | us | `slot`, `cert`, `counted` | a home, and its number on this link |
 | `gone` | us | `slot` | not over us now. A direct way stays |
-| `open` | us, to the home | `cert`, `stun`, `counted` | somebody wants to connect |
+| `open` | us, to the home | `cert`, `who`, `stun`, `counted` | somebody wants to connect. `who` tells this customer's end from another one and says nothing else: it is a hash of the certificate and the workspace |
 | `ready` | home | `cert` | made for this connection |
 | `try` | both | `round`, `user`, `password` | look for a direct way now (RFC 8445, 5.3) |
 | `at` | both | `round`, `candidate` | an address of mine (RFC 8839, 5.1) |
 | `again` | home | | my addresses have changed |
-| `way` | tool | `way`, `type` | `relay`, or `direct` with the kind of the home's address |
-| `count` | both | `call`, `units`, `broken`, `signature` | section 7 |
-| `budget` | us, to the home | `units` | section 7 |
-| `bye` | us | `why` | last message: `words`, `unknown` |
+| `way` | tool | `way`, `type` | `direct` with the kind of the home's address (`host`, `srflx`, `prflx`), or `relay`. With `slower` or `loses` a direct way is there and is not taken (section 6) |
+| `count` | both | `call`, `units`, `signature` | section 7 |
+| `budget` | us, to the home | `units` | section 7. 0: nothing more on this connection |
+| `end` | us, to the home | | this customer may not come here any more. The home ends the connection at once, also a direct one |
+| `bye` | us | `why` | last message: `words` (something that is not in this contract), `refused` (for good), `later` |
 
 Between the tool and us a message is a text message of the WebSocket and names the `slot`. A packet of QUIC is a **record** in a binary message: one byte with the slot, two with the length, the packet; as many records in one message as are waiting, up to 64 KB. On the line to the home the first byte is `0` for a message and `1` for a packet.
 
 A packet has at most 1,500 bytes. **We drop what does not fit** into a queue, as a router does, and QUIC sends it again: a slow home never holds up another one.
+
+**Everything that an end can say has a limit, at the one who hears it.** What is longer than here is not in the contract, and ends the link:
+
+| | At most |
+|---|---|
+| `user` and `password` | 4 to 64 and 22 to 128 letters, digits, `+` and `/` (RFC 8839, 5.4) |
+| `candidate`, `signature`, `cert` | 256 letters, 80 bytes, 4 KB |
+| messages of a tool to us | 4,000 at once, then 200 a second |
+| messages of a home to us, for one connection | 200 at once, then 20 a second |
+| `ready` | one on each pipe, for the customer's credit is held for it |
+
+## 3a. What an end may ask of the other
+
+A look (section 5) sends packets to addresses that the other end has named. So one end could have the other send to somebody who has nothing to do with it. Both ends and we count that:
+
+- **8 looks at once, then one every 5 s**, for each connection, and 16 addresses in each. A look with a number that is not higher than the last one is none.
+- A home does **64 looks at once, then 4 a second**, for all connections together.
+- An address of the computer itself, of the network's own first step (link-local), of nobody or of a group is never passed on. An address inside a home: section 5.
 
 ## 4. The connection
 
@@ -70,6 +89,8 @@ A packet has at most 1,500 bytes. **We drop what does not fit** into a queue, as
 - **One stream for each connection to the program.** Its first byte says what it is: `1` goes to the program's port as it is, HTTP, WebSocket or any other TCP; `2` is a question to a model, counted. A stream costs no round trip, and a lost packet holds up only its own stream.
 - The home ends a stream with `1` when that run is not there, and with `2` when the program does not answer. After `1` nothing has reached a program, so the tool asks another copy, or the door.
 - 128 streams at once for each connection, 32 connections to one run and 256 to one computer; who comes later goes through the door. Alive for 60 s without a packet.
+- **15 minutes without us, and the home ends it**, however well the direct way works. We are the ones who know whether a customer still may come. A customer whose key is taken back, whose program is not there any more or who is not introduced to this home any longer is told to the home at once with `end`; where that word does not arrive, these 15 minutes are the longest that an access lives on.
+- Two **datagrams** of one byte (RFC 9221) are no part of any stream. `0`, from the tool: please say that this came, for that times the way. `1`, from the home: 1 in 20 of my packets is lost.
 - **How fast the home sends** is measured and not tried out: `pace.rs`, and section 9 for what it gives.
 
 ## 5. Finding a way
@@ -82,7 +103,7 @@ A packet has at most 1,500 bytes. **We drop what does not fit** into a queue, as
 | how the internet sees its port | STUN, RFC 8489, from the same socket |
 | a port that the home's router opens | PCP, NAT-PMP or UPnP, whichever it speaks. Only with the owner's yes, and only while somebody is connected |
 
-Both ends check all pairs at the same time, which opens the routers in between. The tool takes the first pair that works, and QUIC checks it once more before it is used.
+Both ends check all pairs at the same time, which opens the routers in between. The tool takes the first pair that works, and QUIC checks it once more before it is used, and whether it is worth it (section 6).
 
 A look that finds nothing is repeated after 1 s, 5 s, 30 s, 1 min and then every 5 min; and at once after a change of the network, after the loss of a direct way, on a new link and on `again`.
 
@@ -90,54 +111,76 @@ A look that finds nothing is repeated after 1 s, 5 s, 30 s, 1 min and then every
 
 **A home is silent.** Its socket answers a packet only when it comes over us, or from an address that has proven the password of the present round. Everybody else gets nothing, not even a refusal.
 
-## 6. When a way dies
+## 6. When a way dies, or is the worse one
 
 - While a request waits and nothing comes, the tool asks for a sign of life every 250 ms. After three without an answer, 0.9 s at the earliest and later on a slow way, it goes back over us and begins a new look.
 - A change of the network is seen within half a second.
 - The link to us is checked every 2 s and given up after 4 s, 1 s after a change of the network. A direct connection does not need it: when we bring a new version, it feels nothing.
+- **Direct is not always better:** two providers may be connected badly, or a radio link loses packets. So the tool compares.
+  - *Time:* it times the way over us before it changes to a direct one, and every 30 s while something is open on it. The direct one is worse when it takes a quarter and 10 ms longer. A new one is then not taken; one that is used is left when a second look, 5 s later, says the same.
+  - *Loss:* when 1 in 100 packets of the tool is lost, or the home says that 1 in 20 of its own is, two times one after the other, it tries the way over us for 4 s and keeps the one on which a quarter more arrives.
+  - That holds for 5 minutes, then the direct way is asked again. `way` says `slower` or `loses` meanwhile.
 - With several copies the tool takes the nearest one that has fewer than 16 connections, and the next one when that is gone. **It never repeats a request that may have reached a program.**
 
 ## 7. What is charged by its amount
 
 **Time is charged as before** ([programs-v1](./programs-v1.md), section 7): from the state of the run, whatever way its bytes take.
 
-**Questions to a model** are charged by units, and on a direct way we do not see them. So both ends count.
+**Questions to a model** are charged by units, and on a direct way we do not see them. So both ends count, and
+
+> **a call costs the smaller of the two amounts that both ends have signed. What only one end has signed costs nothing.**
+
+So a home alone can charge a customer nothing, whatever it invents, and a customer alone cannot take a call back. We do not have to find out who is right.
 
 1. The tool gives each call a number and sends it in the header `Iogrid-Call`.
 2. The home has the model say what it used (`stream_options.include_usage`), and lets it write only as much as the budget allows.
 3. Each end counts by the same rule, that of programs-v1, and signs:
 
 ```
-"iogrid-direct-count-1" · SHA-256(tool's certificate) · SHA-256(home's certificate) · call (8 bytes) · units (8 bytes) · broken (1 byte)
+"iogrid-direct-count-1" · SHA-256(tool's certificate) · SHA-256(home's certificate) · call (8 bytes) · units (8 bytes)
 ```
 
-with ECDSA P-256 and SHA-256, ASN.1. The certificates bind it to this one connection; the number, to one call.
+with ECDSA P-256 and SHA-256, ASN.1. The certificates bind it to this one connection; the number, to one call. 0 units are not signed: such a call is not there.
 
-| The tool says | The home says | Charged |
-|---|---|---|
-| the same units | the same units | these |
-| `broken`: I have not seen the end | units | what the home says. Who hangs up pays for what he got |
-| units | `broken` | what the tool says |
-| `broken` | `broken` | nothing |
-| nothing within 2 minutes | units | what the home says |
-| other units than the home | | **nothing, and these two do not meet again for a day.** Who does it with three others counts with nobody for a day: his calls go through the door, where we count ourselves |
+| | Charged |
+|---|---|
+| both sign the same | that |
+| both sign, and not the same | the smaller one |
+| only one signs, whoever it is | nothing |
+| an end signs twice for one call | the first one counts |
+| the tool has not seen the end of an answer | it signs what came until then, and so does the home. Who hangs up pays for what came |
 
-- The home serves within a **budget** that we have taken from the customer's credit before, and stops after 8 calls that the tool has not signed.
-- A call is charged once, by its number, however often it is said.
+**What a model says about itself has a limit.** Its answer is somebody's computer talking. Both ends count the tokens of a question as at most its letters and 500, and those of an answer as at most what the question allows. A stream that ends without a number that can be read counts as one token for four letters of the question and one for each piece that came; an answer in one piece without such a number is not given out.
+
+**The home gives nothing away for long.** Three things hold it:
+
+- a **budget**, the most that may be open on one connection or not signed yet. We hold the credit for it before (up to 100 units, or what the customer has), and ask for it anew every 20 minutes. Who has less gets a smaller one, and who has nothing no connection. A question that does not fit is refused before its body is read;
+- after **8 calls that the tool has not signed** the home answers no more on this connection;
+- and while 8 calls of a home wait for the word of a customer, over all their connections, no new connection between the two begins. The old one may come back and sign.
+
+So what a customer's end can get without paying is at most one budget on each connection that it had opened before, and the credit for all of that had to be there. That is why a call that nobody confirms may be free: the other way round, a home could charge for calls that nobody made.
+
+**Two who do not say the same.** We count these calls, whoever is wrong. After 8 of them within 24 hours these two do not count together for a day, and who is apart from three others counts with nobody: the calls then go through our door, where we count ourselves. A connection that is there is ended with that. We remember it in the memory of one process, so a new version of ours forgets it. That is enough, for nothing of it is charged; it only says how often somebody may try.
+
+- A word waits 10 minutes for that of the other end, at most 128 of them on one connection. Both say their last 64 again on each new link.
+- A call is charged once, by its number, however often it is said and whichever pod hears it.
 - The direct way is for **chats and speech**. Transcriptions go through the door: the length of a sound is not in the answer, and two ends that decode it may differ.
-- Only computers that ioGrid has checked get questions to a model, as over the line.
+- **Only what both ends can count is let in.** A question has only the fields that the home knows, one answer (`n` is 1) and text as its content. Everything else is refused by the home, and the tool takes it through the door, which knows more.
+- Only computers that ioGrid has checked get questions to a model, as over the line, and a workspace that is bound to named computers reaches no other one.
 - A refusal of the home itself has the header `Iogrid-Direct` and is not shown to the customer: the tool asks the next copy or the door. The home takes this header out of the answers of programs.
 
-## 8. What cannot be direct
+## 8. What goes over us
 
-These go over us by their nature, and we do not pretend otherwise:
+**By its nature**, and we do not pretend otherwise:
 
 - **A stranger's browser that opens a website on somebody's computer.** It knows an https address and nothing else, a certificate for that name cannot lie on a computer at somebody's home, and browsers let no page open such a connection by itself.
 - **A program that only knows HTTPS to our address**, with nothing of ours beside it. `iogrid connect` on the same computer or server makes it direct.
-- **Two strict routers:** both give each other end another port, or one does and the other lets in only whom it has sent to before, port by port. Nobody can then name the port in time. A router at the home that opens a port, or IPv6 at both ends, solves it.
+- **Two routers that both give each other end another port**, without IPv6 at both ends and without a port that one of them opens. Nobody can name a port in time.
 - **A network without UDP**, as in some companies.
 
 For the first two only the way from the customer to us is HTTPS. From us to the home it is direct as well as soon as it can be: program-gateway then takes the part of the tool (`near`).
+
+**Not done yet:** one router that gives each other end another port, and one that lets in only whom it has sent to before, port by port. It can be opened: the first end opens a few hundred ports, the second one guesses, and one pair meets. Here that would need as many sockets with ICE on each. Until then such a pair goes over us, unless one of them has IPv6 or a port that its router opens.
 
 ## 9. Measured
 
@@ -154,7 +197,7 @@ Both ends as they are, in a network that is made up: the home sees the internet 
 | a port for each other end | direct | direct | direct | over us | over us | direct | over us |
 | no UDP | over us | over us | over us | over us | over us | over us | over us |
 
-27 of the 30 pairs in which both have UDP. Both in one home: direct inside it.
+27 of the 30 pairs in which both have UDP. Of the three that are left, one cannot be opened and two are not done yet (section 8). Both in one home: direct inside it.
 
 | From the start of the tool | |
 |---|---|
@@ -183,7 +226,7 @@ Both ends as they are, in a network that is made up: the home sees the internet 
 | 2 % | 58 to 99 Mbit/s | 5 Mbit/s | 4 Mbit/s | 48 to 70 ms |
 | 5 % | 55 Mbit/s | 3 Mbit/s | 2 Mbit/s | 75 to 94 ms |
 
-What goes **to** the home is sent by the QUIC of the tool, which has only the usual control: with loss it is as slow as a TCP connection of that kind.
+What goes **to** the home is sent by the QUIC of the tool, which has only the usual control: with loss it is as slow as a TCP connection of that kind. That is why the tool goes back over us when it loses packets (section 6): there each part of the way sends again by itself. An upload of 40 MB with 3 % lost on the direct way is over us after 8 s, with 30 to 35 Mbit/s for the whole of it.
 
 | Real sockets on one computer | speed | processor time for 1 GB |
 |---|---|---|
@@ -195,6 +238,7 @@ At 100 Mbit/s that is a twentieth of one core at home.
 | What happens under a running stream | Longest silence | |
 |---|---|---|
 | the direct way dies | 1.2 s | over us until it is back, then direct again after 0.15 s |
+| the direct way becomes 200 ms longer than the one over us | 0.3 s | over us after 35 s |
 | from Wi-Fi to a mobile network with the strictest router | 1.5 s | direct again |
 | we are away for 3 s, direct | none | |
 | we are away for 3 s, no direct way | 4.2 s | goes on |

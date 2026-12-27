@@ -58,6 +58,13 @@ func connectionID(customer, home []byte) string {
 	return string(append(c[:], h[:]...))
 }
 
+// has says whether the book of a connection is there: then it is not a new one.
+func (b *books) has(id string) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.all[id] != nil
+}
+
 // books has what was said about the calls of each connection. They outlive the links, for these may break in between.
 type books struct {
 	mu  sync.Mutex
@@ -115,11 +122,12 @@ type said struct {
 	taken  bool   // it is in the book, now or since before
 	charge uint64 // both words are there now: that is what it costs
 	odd    bool   // the two differ, and nobody has said so yet
+	owed   int    // one more call, or one less, waits for the word of the customer's end
 }
 
-// hear takes the word of one end. The first one about a call counts. late is called when the other end has said
-// nothing to the word of a home.
-func (b *book) hear(from int, s direct.Statement, late func()) said {
+// hear takes the word of one end. The first one about a call counts. late is called when the customer's end has said
+// nothing to the word of a home, with odd as above.
+func (b *book) hear(from int, s direct.Statement, late func(odd bool)) said {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	c := b.calls[s.Call]
@@ -142,27 +150,34 @@ func (b *book) hear(from int, s direct.Statement, late func()) said {
 		c.waits = true
 		b.waiting[from]++
 		time.AfterFunc(waitFor, func() {
-			if b.isLate(from, s.Call, c) {
-				late()
+			if isLate, odd := b.isLate(from, s.Call, c); isLate {
+				late(odd)
 			}
 		})
+		if from == homesEnd {
+			return said{taken: true, owed: 1}
+		}
 		return said{taken: true}
 	}
+	now := said{taken: true, charge: min(c.said[customersEnd], c.said[homesEnd])}
 	if c.waits {
 		c.waits = false
 		b.waiting[1-from]--
+		if from == customersEnd {
+			now.owed = -1
+		}
 	}
-	odd := c.said[customersEnd] != c.said[homesEnd] && !c.odd
-	c.odd = c.odd || odd
-	return said{taken: true, charge: min(c.said[customersEnd], c.said[homesEnd]), odd: odd}
+	now.odd = c.said[customersEnd] != c.said[homesEnd] && !c.odd
+	c.odd = c.odd || now.odd
+	return now
 }
 
-// isLate is asked when a word has waited for long. True: it is that of a home, and nobody has said so yet.
-func (b *book) isLate(from int, number uint64, c *call) bool {
+// isLate is asked when a word has waited for long. True: it is that of a home. odd: nobody has said so yet.
+func (b *book) isLate(from int, number uint64, c *call) (isLate, odd bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if !c.waits || b.calls[number] != c {
-		return false
+		return false, false
 	}
 	c.waits = false
 	b.waiting[from]--
@@ -170,11 +185,11 @@ func (b *book) isLate(from int, number uint64, c *call) bool {
 		// The home has not claimed it. Its number may still be used.
 		delete(b.calls, number)
 		b.order = slices.DeleteFunc(b.order, func(n uint64) bool { return n == number })
-		return false
+		return false, false
 	}
-	odd := !c.odd
+	odd = !c.odd
 	c.odd = true
-	return odd
+	return true, odd
 }
 
 // forget drops the oldest calls, but none that waits.
@@ -200,6 +215,22 @@ func (b *book) forget() {
 type trust struct {
 	mu   sync.Mutex
 	with map[string]map[string]*odds
+	owed map[[2]string]int // calls of a home that wait for the word of a customer's end, over all connections of the two
+}
+
+// owes counts calls that wait, and says how many there are.
+func (t *trust) owes(who, provider string, more int) int {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.owed == nil {
+		t.owed = map[[2]string]int{}
+	}
+	two := [2]string{who, provider}
+	now := t.owed[two] + more
+	if t.owed[two] = now; now <= 0 {
+		delete(t.owed, two)
+	}
+	return now
 }
 
 type odds struct {
@@ -283,7 +314,14 @@ func (h *home) count(from int, m direct.Message) {
 		return
 	}
 	id := callID(k.id, s.Call)
-	now := k.hear(from, s, func() { h.odd(id, "the customer's end says nothing") })
+	owes := func(more int) { h.customer.service.trust.owes(h.customer.to.Who, h.run.ProviderID, more) }
+	now := k.hear(from, s, func(odd bool) {
+		owes(-1)
+		if odd {
+			h.odd(id, "the customer's end says nothing")
+		}
+	})
+	owes(now.owed)
 	if from == customersEnd && now.taken {
 		h.sayHome(m) // the home serves on when it sees that its calls are signed
 	}

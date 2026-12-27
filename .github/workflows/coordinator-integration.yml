@@ -15,6 +15,7 @@ on:
       - 'coordinator/**'
       # The computer's end of the line to a program is tested together with ours, and built here.
       - 'daemon/crates/line/**'
+      - 'daemon/crates/direct/**'
       - 'daemon/crates/workload-program/**'
       - 'scripts/*go-integration*'
       - 'scripts/with-s3.sh'
@@ -24,6 +25,7 @@ on:
       - 'coordinator/**'
       # The computer's end of the line to a program is tested together with ours, and built here.
       - 'daemon/crates/line/**'
+      - 'daemon/crates/direct/**'
       - 'daemon/crates/workload-program/**'
       # A test of billing-svc runs the SQL of section 10.4.
       - 'docs/RUNBOOKS.md'

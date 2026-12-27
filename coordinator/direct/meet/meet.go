@@ -248,7 +248,7 @@ func (c *customer) read(ctx context.Context) error {
 
 var (
 	errFlood  = errors.New("meet: too many messages")
-	errUnpaid = errors.New("meet: nothing is held for this connection")
+	errUnpaid = errors.New("meet: nobody pays for this connection now")
 )
 
 func (c *customer) at(slot byte) *home {
@@ -481,11 +481,17 @@ func (h *home) fromHome(ctx context.Context, m direct.Message) error {
 	switch m.Kind {
 	case direct.Ready:
 		if c.to.Counter != nil {
+			id := connectionID(c.cert, m.Cert)
+			// A new connection does not begin while so many calls of the ones before are not signed: else somebody
+			// would come again and again with another certificate, and never sign. An old one may come back to do it.
+			if !c.service.books.has(id) && c.service.trust.owes(c.to.Who, h.run.ProviderID, 0) >= oddCalls {
+				return errUnpaid
+			}
 			units, err := c.to.Counter.Budget(ctx, h.run)
 			if err != nil {
 				return errors.Join(errUnpaid, err) // the customer's end asks us as before
 			}
-			k, done := c.service.books.open(connectionID(c.cert, m.Cert))
+			k, done := c.service.books.open(id)
 			context.AfterFunc(ctx, done)
 			h.mu.Lock()
 			h.counted = &counted{book: k, cert: m.Cert, budget: units}

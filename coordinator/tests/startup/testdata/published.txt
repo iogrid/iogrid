@@ -119,6 +119,8 @@ program-gateway POST /v1/programs/{id}/http/{...} 503 x
 program-gateway POST /v1/ai/chat/completions 503 {}
 program-gateway POST /v1/ai/audio/transcriptions 503 x
 program-gateway POST /v1/ai/audio/speech 503 {}
+program-gateway GET /v1/programs/{id}/direct 404
+program-gateway GET /v1/ai/direct 404
 
 gateway-bff GET /healthz 200
 gateway-bff GET /status/transparency 200

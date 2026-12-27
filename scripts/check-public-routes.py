@@ -128,7 +128,8 @@ PUBLISHED = {
     (API, "program-gateway"): ["/v1/line"], # of a computer, with its credential (ADR 0015)
     (BUILD, "program-gateway"): [ # with a customer's key (ADR 0014)
         "/v1/programs/{id}/http", "/v1/programs/{id}/http/{...}",
-        "/v1/ai/chat/completions", "/v1/ai/audio/transcriptions", "/v1/ai/audio/speech"],
+        "/v1/ai/chat/completions", "/v1/ai/audio/transcriptions", "/v1/ai/audio/speech",
+        "/v1/programs/{id}/direct", "/v1/ai/direct"], # introduces a customer's end to the computer (ADR 0016)
 }
 
 # Only HTTPRoutes have this host. Its paths are those that the service sees.
