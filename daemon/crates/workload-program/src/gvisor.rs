@@ -1,0 +1,1092 @@
+//! The place on Linux: gVisor, which answers the calls of a program itself, so that the kernel of the owner's
+//! computer never sees them.
+//!
+//! A containerd of our own fetches the images and unpacks them; nothing here knows the owner's Docker. A run
+//! is started by gVisor directly: containerd would write the settings of the customer into its database on
+//! the disk. So they are in memory only, below [`Settings::run`].
+//!
+//! All of this needs root, so it lives in a service of its own (`iogridd place-host`, [`crate::socket`]) and
+//! not in the program that talks with the internet.
+
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::fs;
+use std::io;
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
+use std::sync::Arc;
+use std::time::Duration;
+
+use async_trait::async_trait;
+use bytes::Bytes;
+use parking_lot::Mutex;
+use serde_json::json;
+use tokio::io::AsyncReadExt;
+use tokio::net::{UnixListener, UnixStream};
+use tokio::sync::{watch, Notify};
+use tokio::time::Instant;
+
+use crate::order::{Offer, Order, Processor, RunId};
+use crate::place::{Exit, Log, Place, Stream, Trouble};
+
+mod card;
+mod command;
+mod group;
+mod image;
+
+pub use card::Card;
+use command::{ask, command, must};
+use group::Group;
+pub use group::{make_room, own_group};
+
+/// All space for programs on this computer: images, and what programs write.
+const SPACE_MIB: u32 = 60 * 1024;
+/// The least memory that a program is taken for.
+const LEAST_MEMORY_MIB: u32 = 512;
+/// The part of a log that is kept.
+const LOG_KEPT: usize = 1 << 20;
+/// For everything that takes a moment.
+const SOON: Duration = Duration::from_secs(60);
+/// To fetch and to unpack an image. A computer on a slow line gives up after that.
+const FETCH: Duration = Duration::from_secs(3 * 3600);
+/// Until a run has begun or has failed to.
+const BEGIN: Duration = Duration::from_secs(120);
+/// To open a way to a port.
+const CONNECT: Duration = Duration::from_secs(10);
+/// How long images of runs may be mounted. Never the reason for an end.
+const LEASE: &str = "87600h";
+const NAMESPACE: &str = "iogrid";
+
+/// Where everything is. A test has its own.
+#[derive(Debug, Clone)]
+pub struct Settings {
+    /// gVisor.
+    pub runsc: PathBuf,
+    /// The tool of containerd.
+    pub ctr: PathBuf,
+    /// The socket of our containerd.
+    pub containerd: PathBuf,
+    /// Images, the files of the graphics card's driver, and what programs write.
+    pub disk: PathBuf,
+    /// In memory: what must never be on a disk.
+    pub run: PathBuf,
+    /// The group in which those of the runs are.
+    pub group: PathBuf,
+    /// The top of all groups.
+    pub groups: PathBuf,
+    /// A network that leads nowhere: only its own loopback.
+    pub network: PathBuf,
+    /// Tools of the driver of a graphics card, and of the system.
+    pub nvidia_smi: PathBuf,
+    /// Makes the devices of a card.
+    pub nvidia_modprobe: PathBuf,
+    /// Knows where the files of the driver are.
+    pub ldconfig: PathBuf,
+    /// `/dev`
+    pub dev: PathBuf,
+    /// `/proc`
+    pub proc: PathBuf,
+    /// `/sys`
+    pub sys: PathBuf,
+    /// Without so much free space no program is taken at all.
+    pub to_begin_mib: u32,
+    /// So much stays free for the owner, whatever is ordered.
+    pub keep_free_mib: u32,
+}
+
+impl Settings {
+    /// Those of the service: `tools` has gVisor and containerd, `disk` is a folder of root.
+    pub fn of_the_service(tools: &Path, disk: &Path, run: &Path, group: PathBuf) -> Self {
+        Self {
+            runsc: tools.join("runsc"),
+            ctr: tools.join("ctr"),
+            containerd: run.join("containerd.sock"),
+            disk: disk.into(),
+            run: run.into(),
+            group,
+            groups: "/sys/fs/cgroup".into(),
+            network: "/run/netns/iogrid-programs".into(),
+            nvidia_smi: "nvidia-smi".into(),
+            nvidia_modprobe: "nvidia-modprobe".into(),
+            ldconfig: "ldconfig".into(),
+            dev: "/dev".into(),
+            proc: "/proc".into(),
+            sys: "/sys".into(),
+            to_begin_mib: 25 * 1024,
+            keep_free_mib: 10 * 1024,
+        }
+    }
+}
+
+/// See the top of this file.
+pub struct Gvisor {
+    settings: Settings,
+    processor: Processor,
+    runs: Mutex<HashMap<RunId, Arc<Run>>>,
+    /// One image at a time, so that each one knows how much space it takes.
+    fetching: tokio::sync::Mutex<()>,
+    /// The images here, the one that was used last at the end.
+    images: Mutex<Vec<String>>,
+    /// What lies in our folder on the disk.
+    used_mib: AtomicU32,
+    /// Cards that could not be emptied. No program gets them before a restart.
+    broken: Mutex<HashSet<String>>,
+    connections: AtomicU64,
+}
+
+/// What a run has, from the moment that its image is fetched.
+struct Run {
+    cpus: u32,
+    memory_mib: u32,
+    /// Still to come: its image, and what it writes.
+    disk_mib: u32,
+    image: String,
+    group: Group,
+    began: Mutex<Option<Began>>,
+}
+
+/// What it has in addition once it was started.
+#[derive(Clone)]
+struct Began {
+    log: Arc<Mutex<Tail>>,
+    /// `Some` when it is over; an error is one of this computer.
+    end: watch::Receiver<Option<Result<Exit, String>>>,
+    kill: Arc<Notify>,
+    stop_signal: String,
+    card: Option<Card>,
+}
+
+/// The end of what a program has written.
+#[derive(Default)]
+struct Tail {
+    bytes: VecDeque<u8>,
+    /// So much it was in all.
+    all: u64,
+}
+
+impl Tail {
+    fn add(&mut self, part: &[u8]) {
+        self.all += part.len() as u64;
+        self.bytes.extend(part);
+        let much = self.bytes.len().saturating_sub(LOG_KEPT);
+        self.bytes.drain(..much);
+    }
+
+    fn from(&self, from: u64) -> Log {
+        let first = self.all - self.bytes.len() as u64;
+        let skip = usize::try_from(from.saturating_sub(first)).unwrap_or(usize::MAX);
+        let bytes: Vec<u8> = self.bytes.iter().skip(skip).copied().collect();
+        Log {
+            bytes: Bytes::from(bytes),
+            next: self.all,
+        }
+    }
+}
+
+/// What a program may write: as much as its image, and 2 GB.
+fn writes_mib(order: &Order) -> u32 {
+    order.image_mib.saturating_add(2048)
+}
+
+/// The packed image, the image, and what the program writes (docs/contracts/programs-v1.md, section 3).
+fn needs_mib(order: &Order) -> u32 {
+    order.image_mib.saturating_mul(3).saturating_add(2048)
+}
+
+fn here(e: impl std::fmt::Display) -> Trouble {
+    Trouble::Here(e.to_string())
+}
+
+/// The space on the disk of this folder that nobody uses, in MiB.
+fn free_mib(folder: &Path) -> io::Result<u32> {
+    let disk = rustix::fs::statvfs(folder)?;
+    let bytes = disk.f_bavail.saturating_mul(disk.f_frsize);
+    Ok(u32::try_from(bytes >> 20).unwrap_or(u32::MAX))
+}
+
+/// What a folder takes on the disk, in MiB. Links are not followed and no other disk is counted.
+fn size_mib(folder: &Path) -> u32 {
+    let Ok(disk) = fs::metadata(folder).map(|m| m.dev()) else {
+        return 0;
+    };
+    let (mut folders, mut blocks) = (vec![folder.to_path_buf()], 0u64);
+    while let Some(folder) = folders.pop() {
+        for entry in fs::read_dir(&folder).into_iter().flatten().flatten() {
+            let Ok(about) = entry.metadata() else {
+                continue;
+            };
+            if about.dev() != disk {
+                continue;
+            }
+            blocks += about.blocks();
+            if about.is_dir() {
+                folders.push(entry.path());
+            }
+        }
+    }
+    u32::try_from(blocks / 2048).unwrap_or(u32::MAX)
+}
+
+/// A folder that only root reads.
+fn folder(at: &Path) -> io::Result<()> {
+    fs::DirBuilder::new().recursive(true).mode(0o700).create(at)
+}
+
+fn write_new(at: &Path, text: &str, mode: u32) -> io::Result<()> {
+    let mut file = fs::File::options();
+    let file = file
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(mode)
+        .open(at)?;
+    io::Write::write_all(&mut &file, text.as_bytes())
+}
+
+fn remove_folder(at: &Path) -> io::Result<()> {
+    match fs::remove_dir_all(at) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        done => done,
+    }
+}
+
+impl Gvisor {
+    /// The place, with nothing in it. An error is a sentence for the owner.
+    pub fn new(settings: Settings) -> Result<Self, String> {
+        let processor = Processor::of_this_computer()
+            .ok_or("ioGrid has no programs for the processor of this computer.")?;
+        for part in [settings.disk.join("runs"), settings.run.join("runs")] {
+            folder(&part).map_err(|e| format!("{}: {e}", part.display()))?;
+        }
+        let used = size_mib(&settings.disk);
+        Ok(Self {
+            settings,
+            processor,
+            runs: Mutex::default(),
+            fetching: tokio::sync::Mutex::default(),
+            images: Mutex::default(),
+            used_mib: AtomicU32::new(used),
+            broken: Mutex::default(),
+            connections: AtomicU64::new(0),
+        })
+    }
+
+    /// The graphics cards of this computer, each with the reason if no program can have it.
+    pub async fn cards(&self) -> Result<Vec<Card>, String> {
+        let mut cards = card::all(&self.settings).await?;
+        for card in &mut cards {
+            if self.broken.lock().contains(&card.uuid) {
+                card.cannot =
+                    "The graphics card could not be emptied after a program. Please restart the \
+                               computer."
+                        .into();
+            }
+        }
+        Ok(cards)
+    }
+
+    fn ctr(&self, words: &[&str]) -> tokio::process::Command {
+        let mut ctr = command(&self.settings.ctr);
+        ctr.arg("--address").arg(&self.settings.containerd);
+        ctr.args(["--namespace", NAMESPACE]).args(words);
+        ctr
+    }
+
+    fn runsc(&self, words: &[&str]) -> tokio::process::Command {
+        let mut runsc = command(&self.settings.runsc);
+        runsc.arg("--root").arg(self.settings.run.join("runsc"));
+        runsc.args(words);
+        runsc
+    }
+
+    /// In memory.
+    fn run_folder(&self, run: &str) -> PathBuf {
+        self.settings.run.join("runs").join(run)
+    }
+
+    fn disk_folder(&self, run: &str) -> PathBuf {
+        self.settings.disk.join("runs").join(run)
+    }
+
+    fn run(&self, id: &RunId) -> Result<Arc<Run>, Trouble> {
+        self.runs.lock().get(id).cloned().ok_or(Trouble::Gone)
+    }
+
+    fn began(&self, id: &RunId) -> Result<Began, Trouble> {
+        self.run(id)?.began.lock().clone().ok_or(Trouble::Gone)
+    }
+
+    async fn measure(&self) {
+        let disk = self.settings.disk.clone();
+        if let Ok(used) = tokio::task::spawn_blocking(move || size_mib(&disk)).await {
+            self.used_mib.store(used, Relaxed);
+        }
+    }
+
+    /// The space for one more run, if the images that nobody uses go.
+    fn space_mib(&self) -> io::Result<u32> {
+        let promised = self
+            .runs
+            .lock()
+            .values()
+            .fold(0u32, |all, r| all.saturating_add(r.disk_mib));
+        let free = free_mib(&self.settings.disk)?.saturating_sub(self.settings.keep_free_mib);
+        let used = self.used_mib.load(Relaxed);
+        Ok(free
+            .min(SPACE_MIB.saturating_sub(used))
+            .saturating_sub(promised))
+    }
+
+    /// Removes the image that nobody has used for longest. `false`: there is none.
+    async fn forget_an_image(&self) -> bool {
+        let oldest = {
+            let (runs, mut images) = (self.runs.lock(), self.images.lock());
+            let in_use = |i: &String| runs.values().any(|r| &r.image == i);
+            let free = images.iter().position(|i| !in_use(i));
+            free.map(|at| images.remove(at))
+        };
+        let Some(image) = oldest else { return false };
+        let done = must(&mut self.ctr(&["images", "rm", "--sync", &image]), SOON).await;
+        if let Err(e) = done {
+            tracing::warn!(error = %e, "an image could not be removed");
+        }
+        self.measure().await;
+        true
+    }
+
+    /// What an interrupted fetch has left. The leases of mounted images have the path of their folder.
+    async fn forget_what_was_begun(&self) -> Result<(), String> {
+        let all = must(&mut self.ctr(&["leases", "ls", "-q"]), SOON)
+            .await?
+            .text();
+        for lease in all.lines().map(str::trim).filter(|l| !l.is_empty()) {
+            if !lease.starts_with('/') {
+                must(&mut self.ctr(&["leases", "rm", "--sync", lease]), SOON).await?;
+            }
+        }
+        Ok(())
+    }
+
+    async fn images_here(&self) -> Result<Vec<String>, String> {
+        let all = must(&mut self.ctr(&["images", "ls", "-q"]), SOON).await?;
+        Ok(all
+            .text()
+            .lines()
+            .map(|l| l.trim().to_string())
+            .filter(|l| !l.is_empty())
+            .collect())
+    }
+
+    async fn fetch(&self, order: &Order) -> Result<(), Trouble> {
+        let need = needs_mib(order);
+        // That of this run is in what is promised.
+        while self.space_mib().map_err(here)? == 0 && self.forget_an_image().await {}
+        let before = free_mib(&self.settings.disk).map_err(here)?;
+        let used = self.used_mib.load(Relaxed);
+        let keep = self.settings.keep_free_mib;
+        if before < need.saturating_add(keep) || used.saturating_add(need) > SPACE_MIB {
+            return Err(here("there is not enough space for this image"));
+        }
+        // Others may write meanwhile what they were promised.
+        let most = self
+            .runs
+            .lock()
+            .values()
+            .fold(0u32, |all, r| all.saturating_add(r.disk_mib));
+        let platform = format!("linux/{}", self.processor.word());
+        let words = [
+            "images",
+            "pull",
+            "--local",
+            "--platform",
+            &platform,
+            &order.image,
+        ];
+        let mut pull = self.ctr(&words);
+        let pull = ask(&mut pull, FETCH);
+        tokio::pin!(pull);
+        // An image can be larger than anybody has said, above all unpacked.
+        let mut look = tokio::time::interval(Duration::from_secs(1));
+        let answer = loop {
+            tokio::select! {
+                answer = &mut pull => break answer.map_err(here)?,
+                _ = look.tick() => {
+                    let free = free_mib(&self.settings.disk).map_err(here)?;
+                    if before.saturating_sub(free) > most || free < keep / 2 {
+                        // The owner may have filled his disk himself, so the image is not blamed.
+                        return Err(here("the image takes more space than was free for it"));
+                    }
+                }
+            }
+        };
+        if answer.code == 0 {
+            return Ok(());
+        }
+        Err(if is_of_the_image(&answer.err) {
+            Trouble::Image(answer.err)
+        } else {
+            here(answer.err)
+        })
+    }
+
+    async fn config(&self, image: &str) -> Result<image::Config, Trouble> {
+        let mut digest = image::digest(image)?.to_string();
+        // An index, a manifest, and what it says. An index in an index is allowed, and nobody does it.
+        for _ in 0..4 {
+            let mut get = self.ctr(&["content", "get", &digest]);
+            let text = must(&mut get, SOON).await.map_err(here)?.out;
+            match image::Manifest::read(&text)?.next(self.processor)? {
+                image::Next::Manifest(next) => digest = next,
+                image::Next::Config(config) => {
+                    let mut get = self.ctr(&["content", "get", &config]);
+                    let config =
+                        image::Config::read(&must(&mut get, SOON).await.map_err(here)?.out)?;
+                    config.fits(self.processor)?;
+                    return Ok(config);
+                }
+            }
+        }
+        Err(Trouble::Image("its manifest leads nowhere".into()))
+    }
+
+    fn is_mounted(&self, at: &Path) -> bool {
+        let mounts = fs::read_to_string(self.settings.proc.join("self/mountinfo"));
+        let at = at.display().to_string();
+        let mounts = mounts.unwrap_or_default();
+        mounts
+            .lines()
+            .any(|l| l.split(' ').nth(4) == Some(at.as_str()))
+    }
+
+    /// A card that nobody uses and that has enough memory; the smallest one of these.
+    async fn free_card(&self, order: &Order) -> Result<Card, Trouble> {
+        let taken = self.cards_in_use();
+        let cards = self.cards().await.map_err(here)?.into_iter();
+        let fits = |c: &Card| c.offers() >= order.card_memory_mib && !taken.contains(&c.uuid);
+        cards
+            .filter(fits)
+            .min_by_key(|c| c.memory_mib)
+            .ok_or_else(|| here("the graphics card is not free"))
+    }
+
+    fn cards_in_use(&self) -> HashSet<String> {
+        let runs = self.runs.lock();
+        let cards = runs
+            .values()
+            .filter_map(|r| r.began.lock().as_ref()?.card.clone());
+        cards.map(|c| c.uuid).collect()
+    }
+
+    /// What gVisor reads. It has the settings of the customer in it, so it is in memory only.
+    async fn write_the_spec(
+        &self,
+        order: &Order,
+        run: &Run,
+        config: &image::Config,
+        card: Option<&Card>,
+    ) -> Result<(), Trouble> {
+        let (memory, disk) = (
+            self.run_folder(order.run_id.as_str()),
+            self.disk_folder(order.run_id.as_str()),
+        );
+        let root = disk.join("image");
+        let text = |name: &str, text: &str| {
+            let at = memory.join(name);
+            write_new(&at, text, 0o644).map_err(here)?;
+            Ok::<_, Trouble>(at)
+        };
+        let hosts = text("hosts", "127.0.0.1 localhost program\n::1 localhost\n")?;
+        let bind = |from: &Path, to: &str, how: &[&str]| {
+            let options: Vec<&str> = ["rbind", "nosuid", "nodev"]
+                .iter()
+                .chain(how)
+                .copied()
+                .collect();
+            json!({"destination": to, "type": "bind", "source": from, "options": options})
+        };
+        let shared = u64::from(order.memory_mib) / 2;
+        let mut mounts = vec![
+            json!({"destination": "/proc", "type": "proc", "source": "proc"}),
+            json!({"destination": "/dev", "type": "tmpfs", "source": "tmpfs",
+                "options": ["nosuid", "strictatime", "mode=755", "size=65536k"]}),
+            json!({"destination": "/dev/pts", "type": "devpts", "source": "devpts",
+                "options": ["nosuid", "noexec", "newinstance", "ptmxmode=0666", "mode=0620"]}),
+            // Models hand their data from one process to the other here.
+            json!({"destination": "/dev/shm", "type": "tmpfs", "source": "shm",
+                "options": ["nosuid", "nodev", "mode=1777", format!("size={shared}m")]}),
+            json!({"destination": "/sys", "type": "sysfs", "source": "sysfs",
+                "options": ["nosuid", "noexec", "nodev", "ro"]}),
+            bind(&hosts, "/etc/hosts", &["ro"]),
+        ];
+        // gVisor would put a /tmp that is empty into the memory of the program.
+        if image::is_empty_in(&root, "tmp") {
+            let tmp = disk.join("tmp");
+            fs::create_dir_all(&tmp).map_err(here)?;
+            fs::set_permissions(&tmp, std::os::unix::fs::PermissionsExt::from_mode(0o1777))
+                .map_err(here)?;
+            mounts.push(bind(&tmp, "/tmp", &["rw"]));
+        }
+        let (mut devices, mut more) = (Vec::new(), Vec::new());
+        if let Some(card) = card {
+            let files = card::libraries(&self.settings, &card.driver)
+                .await
+                .map_err(here)?;
+            mounts.push(bind(&files, card::LIBRARIES, &["ro"]));
+            for d in card::devices(&self.settings, card).await.map_err(here)? {
+                devices.push(
+                    json!({"path": d.path, "type": "c", "major": d.major, "minor": d.minor,
+                    "fileMode": 0o666, "uid": 0, "gid": 0}),
+                );
+            }
+            more = vec![
+                ("LD_LIBRARY_PATH", card::LIBRARIES.to_string()),
+                ("NVIDIA_VISIBLE_DEVICES", card.uuid.clone()),
+                // gVisor refuses more than it passes on, whatever the image says.
+                ("NVIDIA_DRIVER_CAPABILITIES", "compute,utility".into()),
+            ];
+        }
+        let mut process = config.process(order, &root, &more)?;
+        if card.is_some() {
+            process
+                .env
+                .retain(|e| !e.starts_with("NVIDIA_DRIVER_CAPABILITIES="));
+            process
+                .env
+                .push("NVIDIA_DRIVER_CAPABILITIES=compute,utility".into());
+        }
+        // Rights inside of gVisor only: what an image needs that begins as root and goes on as another user.
+        let rights = [
+            "CAP_CHOWN",
+            "CAP_DAC_OVERRIDE",
+            "CAP_FOWNER",
+            "CAP_FSETID",
+            "CAP_KILL",
+            "CAP_NET_BIND_SERVICE",
+            "CAP_SETGID",
+            "CAP_SETPCAP",
+            "CAP_SETUID",
+            "CAP_SYS_CHROOT",
+        ];
+        let spec = json!({
+            "ociVersion": "1.1.0",
+            "hostname": "program",
+            "process": {
+                "terminal": false,
+                "user": {"uid": process.uid, "gid": process.gid, "additionalGids": process.groups},
+                "args": process.args,
+                "env": process.env,
+                "cwd": process.cwd,
+                "noNewPrivileges": true,
+                "capabilities": {"bounding": rights, "effective": rights, "permitted": rights},
+                "rlimits": [{"type": "RLIMIT_NOFILE", "hard": 65536, "soft": 65536}],
+            },
+            "root": {"path": root, "readonly": false},
+            "mounts": mounts,
+            "linux": {
+                "cgroupsPath": run.group.name(&self.settings.groups),
+                "devices": devices,
+                "namespaces": [
+                    {"type": "pid"}, {"type": "ipc"}, {"type": "uts"}, {"type": "mount"},
+                    {"type": "network", "path": self.settings.network},
+                ],
+            },
+        });
+        write_new(&memory.join("config.json"), &spec.to_string(), 0o600).map_err(here)
+    }
+
+    /// Starts gVisor and does not wait for anything.
+    fn begin(
+        &self,
+        order: &Order,
+        config: &image::Config,
+        card: Option<Card>,
+    ) -> io::Result<Began> {
+        let id = order.run_id.as_str();
+        let (memory, disk) = (self.run_folder(id), self.disk_folder(id));
+        let writes = disk.join("writes");
+        folder(&writes)?;
+        // Half for /tmp and half for the rest: each has its own limit.
+        let each = u64::from(writes_mib(order)) << 19;
+        let overlay = format!("all:dir={},size={each}", writes.display());
+        let (from_it, out) = io::pipe()?;
+        let mut run = self.runsc(&[
+            "--log-format=json",
+            "--network=sandbox",
+            "--platform=systrap",
+            // Files are opened by a second process of gVisor, so the first one needs no rights at all.
+            "--directfs=false",
+            "--host-uds=none",
+            "--overlay2",
+            &overlay,
+        ]);
+        run.arg("--log").arg(memory.join("log"));
+        run.arg("run").arg("--bundle").arg(&memory).arg(id);
+        run.stdout(Stdio::from(out.try_clone()?))
+            .stderr(Stdio::from(out));
+        let mut child = run.spawn()?;
+        drop(run); // It has our end of the pipe, which would keep it open.
+
+        let mut from_it = tokio::net::unix::pipe::Receiver::from_owned_fd(from_it.into())?;
+        let log = Arc::<Mutex<Tail>>::default();
+        let (tail, kill) = (Arc::clone(&log), Arc::<Notify>::default());
+        let killed = Arc::clone(&kill);
+        let (tell, end) = watch::channel(None);
+        let group = Group::of(&self.settings.group, id);
+        tokio::spawn(async move {
+            let read = async move {
+                let mut part = vec![0; 16 << 10];
+                while let Ok(n @ 1..) = from_it.read(&mut part).await {
+                    tail.lock().add(&part[..n]);
+                }
+            };
+            let read = tokio::spawn(read);
+            let status = tokio::select! {
+                status = child.wait() => status,
+                () = killed.notified() => {
+                    let _ = child.start_kill();
+                    child.wait().await
+                }
+            };
+            // What was written last; something that keeps the pipe open does not hold this up.
+            let _ = tokio::time::timeout(Duration::from_secs(2), read).await;
+            let words = failure(&memory.join("log"));
+            let more_memory = group.wanted_more_memory();
+            let code = status.ok().and_then(|s| s.code()).unwrap_or(137);
+            tell.send_replace(Some(match words {
+                Some(words) if code == 128 && !more_memory => Err(words),
+                _ => Ok(Exit {
+                    code,
+                    memory: more_memory,
+                }),
+            }));
+        });
+        Ok(Began {
+            log,
+            end,
+            kill,
+            stop_signal: config.stop_signal(),
+            card,
+        })
+    }
+
+    /// Waits until the program runs, or has run and is over already.
+    async fn has_begun(&self, run: &RunId, began: &Began) -> Result<(), Trouble> {
+        let until = Instant::now() + BEGIN;
+        loop {
+            if let Some(end) = began.end.borrow().clone() {
+                return match end {
+                    Ok(_) => Ok(()),
+                    Err(words) if is_of_the_command(&words) => Err(Trouble::Start(words)),
+                    Err(words) => Err(here(words)),
+                };
+            }
+            let mut state = self.runsc(&["state", run.as_str()]);
+            let state = ask(&mut state, SOON).await.map_err(here)?;
+            let says: serde_json::Value = serde_json::from_slice(&state.out).unwrap_or_default();
+            if state.code == 0 && says["status"] == "running" {
+                return Ok(());
+            }
+            if Instant::now() > until {
+                return Err(here("gVisor has not started the program in time"));
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    }
+
+    async fn signal(&self, run: &RunId, signal: &str) {
+        let mut kill = self.runsc(&["kill", run.as_str(), signal]);
+        if let Err(e) = must(&mut kill, SOON).await {
+            // It may have ended a moment before.
+            tracing::debug!(%run, error = %e, "gVisor did not pass a signal on");
+        }
+    }
+
+    /// Ends what is left of a run, by the kernel.
+    async fn end(&self, group: &Group, began: Option<&Began>) -> Result<(), Trouble> {
+        group.kill().map_err(here)?;
+        if let Some(began) = began {
+            let mut end = began.end.clone();
+            let over = tokio::time::timeout(Duration::from_secs(10), end.wait_for(Option::is_some));
+            if over.await.is_err() {
+                began.kill.notify_one();
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether the card of a run is empty again; if not even a new start of it helps, nobody gets it any more.
+    async fn empty_the_card(&self, card: &Card) {
+        for _ in 0..10 {
+            if card::is_empty(&self.settings, card).await == Ok(true) {
+                return;
+            }
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+        let done = card::reset(&self.settings, card).await;
+        if done.is_err() || card::is_empty(&self.settings, card).await != Ok(true) {
+            tracing::error!(
+                ?done,
+                "a graphics card could not be emptied, no program gets it any more"
+            );
+            self.broken.lock().insert(card.uuid.clone());
+        }
+    }
+
+    /// What one more program can have of the processors and the memory. A quarter of both stays with the owner.
+    fn processors_and_memory(&self) -> Result<(u32, u32), String> {
+        let cpus = std::thread::available_parallelism().map_or(1, usize::from);
+        let cpus = u32::try_from(cpus).unwrap_or(u32::MAX);
+        let text = fs::read_to_string(self.settings.proc.join("meminfo"));
+        let text = text.map_err(|e| format!("ioGrid cannot read how much memory is free: {e}"))?;
+        let word = |name: &str| {
+            let line = text.lines().find_map(|l| l.strip_prefix(name))?;
+            line.split_whitespace().next()?.parse::<u64>().ok()
+        };
+        let mib = |name| u32::try_from(word(name).unwrap_or(0) / 1024).unwrap_or(u32::MAX);
+        let (all, free) = (mib("MemTotal:"), mib("MemAvailable:"));
+        let runs = self.runs.lock();
+        let promised: u32 = runs.values().map(|r| r.memory_mib).sum();
+        let in_use: u32 = runs
+            .values()
+            .map(|r| r.group.memory_mib().min(r.memory_mib))
+            .sum();
+        let taken: u32 = runs.values().map(|r| r.cpus).sum();
+        let of_all = (all - all / 4).saturating_sub(promised);
+        let now = free.saturating_sub(1024).saturating_sub(promised - in_use);
+        let cpus = (cpus - (cpus / 4).max(1).min(cpus - 1)).saturating_sub(taken);
+        Ok((cpus, of_all.min(now)))
+    }
+}
+
+/// Whether another computer would hear the same from the registry.
+fn is_of_the_image(words: &str) -> bool {
+    let words = words.to_ascii_lowercase();
+    [
+        "not found",
+        "no match for platform",
+        "insufficient_scope",
+        "authorization failed",
+        "pull access denied",
+        "401 unauthorized",
+        "403 forbidden",
+        "unexpected media type",
+        "failed to extract layer",
+        "failed size validation",
+        "unexpected commit digest",
+    ]
+    .iter()
+    .any(|w| words.contains(w))
+}
+
+/// Whether the command of the image is at fault.
+fn is_of_the_command(words: &str) -> bool {
+    let words = words.to_ascii_lowercase();
+    // Everything before that is done by this computer.
+    words.contains("starting root container")
+        && [
+            "no such file or directory",
+            "$path",
+            "executable",
+            "permission denied",
+            "exec format error",
+            "failed to load",
+            "is a directory",
+            "not a directory",
+        ]
+        .iter()
+        .any(|w| words.contains(w))
+}
+
+/// Why gVisor could not do it: the last error in its log.
+fn failure(log: &Path) -> Option<String> {
+    let text = fs::read_to_string(log).ok()?;
+    let errors = text
+        .lines()
+        .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok());
+    let error = errors.rev().find(|l| l["level"] == "error")?;
+    let words: String = error["msg"].as_str()?.chars().take(400).collect();
+    Some(words)
+}
+
+#[async_trait]
+impl Place for Gvisor {
+    fn name(&self) -> &'static str {
+        "gvisor"
+    }
+
+    async fn offer(&self) -> Result<Offer, String> {
+        if UnixStream::connect(&self.settings.containerd)
+            .await
+            .is_err()
+        {
+            return Err(
+                "The part of ioGrid that fetches programs does not run. It starts again by itself."
+                    .into(),
+            );
+        }
+        let trouble = |e| format!("ioGrid cannot read how much space is free: {e}");
+        let free = free_mib(&self.settings.disk).map_err(trouble)?;
+        let least = self.settings.to_begin_mib;
+        if free.saturating_add(self.used_mib.load(Relaxed)) < least {
+            return Err(format!(
+                "Programs need {} GB of free disk space, and this computer has {} GB.",
+                least / 1024,
+                free / 1024
+            ));
+        }
+        let (cpus, memory_mib) = self.processors_and_memory()?;
+        if memory_mib < LEAST_MEMORY_MIB && self.runs.lock().is_empty() {
+            return Err("Too little memory is free on this computer for a program.".into());
+        }
+        let taken = self.cards_in_use();
+        let card = match self.cards().await {
+            Ok(cards) => cards
+                .iter()
+                .filter(|c| !taken.contains(&c.uuid))
+                .map(Card::offers)
+                .max(),
+            Err(e) => {
+                tracing::warn!(error = %e, "no graphics card is offered");
+                None
+            }
+        };
+        Ok(Offer {
+            processor: self.processor,
+            cpus,
+            memory_mib,
+            card_memory_mib: card.unwrap_or(0),
+            disk_mib: self.space_mib().map_err(trouble)?,
+            // Not before it is shown on a real computer that a program reaches neither it nor its home.
+            internet: false,
+        })
+    }
+
+    async fn prepare(&self, order: &Order) -> Result<(), Trouble> {
+        if order.processor != self.processor {
+            return Err(here("it has other processors"));
+        }
+        if order.internet {
+            return Err(here("programs have no internet here"));
+        }
+        image::digest(&order.image)?;
+        let id = order.run_id.clone();
+        let run = |disk_mib| {
+            Arc::new(Run {
+                cpus: order.cpus,
+                memory_mib: order.memory_mib,
+                disk_mib,
+                image: order.image.clone(),
+                group: Group::of(&self.settings.group, id.as_str()),
+                began: Mutex::new(None),
+            })
+        };
+        self.runs.lock().insert(id.clone(), run(needs_mib(order)));
+        let _alone = self.fetching.lock().await;
+        let there = self.images_here().await.map_err(here)?;
+        if !there.contains(&order.image) {
+            if let Err(why) = self.fetch(order).await {
+                self.forget_what_was_begun().await.map_err(here)?;
+                let _ = ask(
+                    &mut self.ctr(&["images", "rm", "--sync", &order.image]),
+                    SOON,
+                )
+                .await;
+                self.measure().await;
+                return Err(why);
+            }
+            self.measure().await;
+        }
+        {
+            let mut images = self.images.lock();
+            images.retain(|i| i != &order.image);
+            images.push(order.image.clone());
+        }
+        self.config(&order.image).await?;
+        // The image is there now, and is counted there.
+        let mut runs = self.runs.lock();
+        if let Some(now) = runs.get_mut(&id) {
+            *now = run(writes_mib(order));
+        }
+        Ok(())
+    }
+
+    async fn start(&self, order: &Order) -> Result<(), Trouble> {
+        let id = &order.run_id;
+        let run = self.run(id)?;
+        let config = self.config(&order.image).await?;
+        let (memory, disk) = (self.run_folder(id.as_str()), self.disk_folder(id.as_str()));
+        folder(&memory).map_err(here)?;
+        let root = disk.join("image");
+        folder(&root).map_err(here)?;
+        let (platform, at) = (
+            format!("linux/{}", self.processor.word()),
+            root.display().to_string(),
+        );
+        let mount = [
+            "images",
+            "mount",
+            "--expiration",
+            LEASE,
+            "--platform",
+            &platform,
+            &order.image,
+            &at,
+        ];
+        must(&mut self.ctr(&mount), SOON).await.map_err(here)?;
+
+        let card = match order.card_memory_mib {
+            0 => None,
+            _ => Some(self.free_card(order).await?),
+        };
+        self.write_the_spec(order, &run, &config, card.as_ref())
+            .await?;
+        run.group.make(order).map_err(here)?;
+        let began = self.begin(order, &config, card).map_err(here)?;
+        *run.began.lock() = Some(began.clone());
+        self.has_begun(id, &began).await
+    }
+
+    async fn connect(&self, run: &RunId, port: u16) -> Result<Box<dyn Stream>, Trouble> {
+        let began = self.began(run)?;
+        if began.end.borrow().is_some() {
+            return Err(Trouble::Gone);
+        }
+        let number = self.connections.fetch_add(1, Relaxed);
+        let socket = self.run_folder(run.as_str()).join(format!("c{number}"));
+        let listener = UnixListener::bind(&socket).map_err(here)?;
+        let at = socket.display().to_string();
+        // gVisor connects to the socket, passes it in, and copies between it and the port.
+        let mut forward = self.runsc(&[
+            "port-forward",
+            "--stream",
+            &at,
+            run.as_str(),
+            &port.to_string(),
+        ]);
+        let done = async {
+            must(&mut forward, CONNECT).await?;
+            let way = tokio::time::timeout(CONNECT, listener.accept()).await;
+            way.map_err(|e| e.to_string())?.map_err(|e| e.to_string())
+        };
+        let done = done.await;
+        let _ = fs::remove_file(&socket);
+        match done {
+            Ok((way, _)) => Ok(Box::new(way)),
+            Err(_) if began.end.borrow().is_some() => Err(Trouble::Gone),
+            Err(e) => Err(here(e)),
+        }
+    }
+
+    async fn ended(&self, run: &RunId) -> Result<Exit, Trouble> {
+        let mut end = self.began(run)?.end;
+        let end = end
+            .wait_for(Option::is_some)
+            .await
+            .map_err(|_| Trouble::Gone)?
+            .clone();
+        end.ok_or(Trouble::Gone)?.map_err(here)
+    }
+
+    async fn log(&self, run: &RunId, from: u64) -> Result<Log, Trouble> {
+        let log = self.began(run)?.log;
+        let part = log.lock().from(from);
+        Ok(part)
+    }
+
+    async fn stop(&self, run: &RunId, grace: Duration) -> Result<(), Trouble> {
+        let Ok(began) = self.began(run) else {
+            return Ok(());
+        };
+        let mut end = began.end.clone();
+        if end.borrow().is_some() {
+            return Ok(());
+        }
+        self.signal(run, &began.stop_signal).await;
+        if tokio::time::timeout(grace, end.wait_for(Option::is_some))
+            .await
+            .is_ok()
+        {
+            return Ok(());
+        }
+        self.signal(run, "SIGKILL").await;
+        let group = Group::of(&self.settings.group, run.as_str());
+        if tokio::time::timeout(Duration::from_secs(3), end.wait_for(Option::is_some))
+            .await
+            .is_err()
+        {
+            self.end(&group, Some(&began)).await?;
+        }
+        Ok(())
+    }
+
+    async fn clean(&self, run: &RunId) -> Result<(), Trouble> {
+        let id = run.as_str();
+        let began = self.began(run).ok();
+        let group = Group::of(&self.settings.group, id);
+        self.end(&group, began.as_ref()).await?;
+        if self.settings.run.join("runsc").exists() {
+            // It says that there is none if it is gone already.
+            let _ = ask(&mut self.runsc(&["delete", "--force", id]), SOON).await;
+        }
+        group
+            .remove()
+            .await
+            .map_err(|e| here(format!("the group of a run: {e}")))?;
+
+        let (memory, disk) = (self.run_folder(id), self.disk_folder(id));
+        let root = disk.join("image");
+        let at = root.display().to_string();
+        if self.is_mounted(&root) {
+            must(&mut self.ctr(&["images", "unmount", "--rm", &at]), SOON)
+                .await
+                .map_err(here)?;
+        }
+        if self.is_mounted(&root) {
+            return Err(here("the image of a run is still in use"));
+        }
+        if disk.exists() {
+            // Both are gone already after a clean end.
+            let _ = ask(&mut self.ctr(&["snapshots", "rm", &at]), SOON).await;
+            let _ = ask(&mut self.ctr(&["leases", "rm", "--sync", &at]), SOON).await;
+        }
+        let folders = tokio::task::spawn_blocking(move || {
+            remove_folder(&memory)?;
+            remove_folder(&disk)
+        });
+        folders.await.map_err(here)?.map_err(here)?;
+
+        if let Some(card) = began.and_then(|b| b.card) {
+            // It stays with this run until it is empty.
+            self.empty_the_card(&card).await;
+        }
+        if self.runs.lock().remove(run).is_some() {
+            self.measure().await;
+        }
+        Ok(())
+    }
+
+    async fn leftovers(&self) -> Result<Vec<RunId>, Trouble> {
+        let mut names = group::names(&self.settings.group);
+        for part in [&self.settings.disk, &self.settings.run] {
+            for entry in fs::read_dir(part.join("runs")).map_err(here)?.flatten() {
+                names.extend(entry.file_name().into_string());
+            }
+        }
+        names.extend(self.runs.lock().keys().map(|r| r.as_str().to_string()));
+        names.sort();
+        names.dedup();
+        // What was fetched before stays, and is the first to go. Without containerd there is nothing to clean.
+        if self.images.lock().is_empty() {
+            let there = self.images_here().await.map_err(here)?;
+            *self.images.lock() = there;
+        }
+        Ok(names
+            .into_iter()
+            .filter_map(|n| RunId::try_from(n).ok())
+            .collect())
+    }
+}
+
+#[cfg(test)]
+mod tests;

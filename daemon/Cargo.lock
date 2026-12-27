@@ -1342,13 +1342,17 @@ name = "iogrid-workload-program"
 version = "0.1.9"
 dependencies = [
  "async-trait",
+ "axum",
  "bytes",
  "http-body-util",
  "hyper",
  "hyper-util",
  "parking_lot",
+ "reqwest",
+ "rustix",
  "serde",
  "serde_json",
+ "tempfile",
  "thiserror",
  "tokio",
  "tracing",
