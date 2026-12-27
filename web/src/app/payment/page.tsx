@@ -2,7 +2,7 @@ import type { Metadata, Route } from "next";
 import { redirect } from "next/navigation";
 
 import { auth } from "@/lib/auth";
-import { MY } from "@/lib/door";
+import { MY, ownPage } from "@/lib/door";
 import { Outside } from "@/outside/frame";
 import { Payment } from "./payment";
 
@@ -22,8 +22,7 @@ export default async function PaymentPage({
 }: {
   searchParams: Promise<{ callbackUrl?: string | string[] }>;
 }) {
-  const wanted = String((await searchParams).callbackUrl ?? "");
-  const back = /^\/(?![/\\])/.test(wanted) ? wanted : MY.balance;
+  const back = ownPage((await searchParams).callbackUrl) ?? MY.balance;
   if ((await auth())?.user) redirect(back as Route);
   return (
     <Outside>

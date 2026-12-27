@@ -15,14 +15,36 @@ afterEach(() => {
 });
 
 const ORDER = "/balance?workspace=w&topup=0f0f0f0f-0000-4000-8000-000000000001";
+/** What an address may look like, and the page of this website that it names. */
+const ADDRESSES = [
+  [ORDER, ORDER],
+  [`https://iogrid.org${ORDER}`, ORDER],
+  ["", "/balance"],
+  ["https://other.example/", "/balance"],
+  ["https://iogrid.org.other.example/x", "/balance"],
+  ["https://iogrid.org@other.example/x", "/balance"],
+  ["//other.example", "/balance"],
+  ["///other.example", "/balance"],
+  ["/\\other.example", "/balance"],
+  ["\\\\other.example", "/balance"],
+  ["/\t/other.example", "/balance"],
+  ["/\n/other.example", "/balance"],
+  ["/\r\\other.example", "/balance"],
+  ["\t//other.example", "/balance"],
+  ["/.//other.example", "/balance"],
+  ["https://iogrid.org//other.example", "/balance"],
+  ["javascript:alert(1)", "/balance"],
+  // Encoded, they are letters in a path of this website.
+  ["/%2F%2Fother.example", "/%2F%2Fother.example"],
+  ["/%5Cother.example", "/%5Cother.example"],
+  ["/%09/other.example", "/%09/other.example"],
+] as const;
 
 describe("back from a payment without a session", () => {
-  it.each([
-    [{ callbackUrl: ORDER }, ORDER],
+  it.each<[{ callbackUrl?: string | string[] }, string]>([
     [{}, "/balance"],
-    [{ callbackUrl: "https://other.example/" }, "/balance"],
-    [{ callbackUrl: "//other.example" }, "/balance"],
-    [{ callbackUrl: "/\\other.example" }, "/balance"],
+    [{ callbackUrl: [ORDER, "/x"] }, "/balance"],
+    ...ADDRESSES.map(([callbackUrl, back]): [{ callbackUrl: string }, string] => [{ callbackUrl }, back]),
   ])("speaks about the payment and leads to the sign-in: %j", async (searchParams, back) => {
     render(await PaymentPage({ searchParams: Promise.resolve(searchParams) }));
     expect(screen.getByRole("heading", { level: 1, name: "If you have paid, your payment is with Ping." })).toBeVisible();
@@ -34,11 +56,7 @@ describe("back from a payment without a session", () => {
     expect(screen.getByRole("main")).not.toHaveTextContent(/beta|invit/i);
   });
 
-  it.each([
-    [ORDER, ORDER],
-    ["https://other.example/", "/balance"],
-    ["/\\other.example", "/balance"],
-  ])("goes straight on for whoever is signed in by now: %s", async (callbackUrl, to) => {
+  it.each(ADDRESSES)("goes straight on for whoever is signed in by now: %j", async (callbackUrl, to) => {
     session.now = { user: { email: "person@example.com" } };
     const gone: unknown = await PaymentPage({ searchParams: Promise.resolve({ callbackUrl }) }).catch((e: unknown) => e);
     expect((gone as { digest: string }).digest).toContain(`;${to};`);
