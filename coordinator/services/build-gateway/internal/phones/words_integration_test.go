@@ -1,0 +1,51 @@
+//go:build integration
+
+package phones
+
+import (
+	"testing"
+
+	"github.com/iogrid/iogrid/coordinator/shared/erasetest"
+)
+
+// What every column that can hold words is for, and what becomes of it when a person leaves. This
+// package has the tables of all others.
+func TestEveryColumnWithWordsIsThoughtAbout(t *testing.T) {
+	erasetest.Words(t, newEnv(t).pool, map[string]string{
+		"goes: a round deletes the row of a closed workspace, or the row that it hangs on": `
+			build_gateway_app_certificates.app build_gateway_app_certificates.sha256 build_gateway_app_certificates.workspace_id build_gateway_demo_gaps.demo_id
+			build_gateway_demo_link_apps.app build_gateway_demo_link_apps.app_id build_gateway_demo_link_apps.artifact build_gateway_demo_link_apps.build_id
+			build_gateway_demo_link_apps.id build_gateway_demo_link_apps.link_id build_gateway_demo_links.app build_gateway_demo_links.artifact
+			build_gateway_demo_links.build_id build_gateway_demo_links.ended_why build_gateway_demo_links.id build_gateway_demo_links.made_by
+			build_gateway_demo_links.made_with build_gateway_demo_links.platform build_gateway_demo_links.reference_sha256 build_gateway_demo_links.workspace_id
+			build_gateway_demos.again_key_sha256 build_gateway_demos.apps build_gateway_demos.data_key_sha256 build_gateway_demos.data_url
+			build_gateway_demos.device_key_sha256 build_gateway_demos.ends_why build_gateway_demos.id build_gateway_demos.link_id build_gateway_demos.order_id
+			build_gateway_demos.person build_gateway_demos.phone_id build_gateway_demos.reason build_gateway_demos.relay build_gateway_demos.status
+			build_gateway_demos.viewer_key_sha256 build_gateway_demos.workspace_id build_gateway_files.build_id build_gateway_files.key build_gateway_files.place
+			build_gateway_files.workspace_id build_gateway_install_addresses.address_hash build_gateway_install_addresses.reference_hash
+			build_gateway_install_files.attempt_id build_gateway_install_files.build_id build_gateway_install_files.bundle_id build_gateway_install_files.facts
+			build_gateway_install_files.id build_gateway_install_files.provider_id build_gateway_install_files.refusal_code
+			build_gateway_install_files.refusal_detail build_gateway_install_files.result build_gateway_install_files.result_sha256
+			build_gateway_install_files.rights build_gateway_install_files.sha256 build_gateway_install_files.state build_gateway_install_files.statement
+			build_gateway_install_files.workspace_id build_gateway_install_links.build_id build_gateway_install_links.end_reason
+			build_gateway_install_links.file_id build_gateway_install_links.id build_gateway_install_links.kind build_gateway_install_links.maker_id
+			build_gateway_install_links.reference_hash build_gateway_installations.bundle_id build_gateway_installations.end_reason
+			build_gateway_installations.file_id build_gateway_installations.key_hash build_gateway_installations.kind build_gateway_installations.link_id
+			build_gateway_installations.maker_id build_gateway_logs.build_id build_gateway_logs.stream build_gateway_logs.text build_gateway_makers.mark
+			build_gateway_makers.workspace_id build_gateway_orders.build_id build_gateway_orders.fingerprint build_gateway_orders.key
+			build_gateway_orders.workspace_id build_gateway_phone_files.phone_id build_gateway_phone_files.place build_gateway_phone_files.platform_version
+			build_gateway_phone_files.recipe build_gateway_phone_files.sha256 build_gateway_phone_files.workspace_id build_gateway_phone_openings.demo_id
+			build_gateway_phone_openings.key_sha256 build_gateway_phone_openings.last_sha256 build_gateway_phone_openings.phone_id
+			build_gateway_phone_openings.why build_gateway_phones.app build_gateway_phones.build_id build_gateway_phones.data_key build_gateway_phones.demo_id
+			build_gateway_phones.id build_gateway_phones.link_id build_gateway_phones.name build_gateway_phones.platform build_gateway_phones.workspace_id
+			build_gateway_secrets.build_id build_gateway_secrets.sealed
+		`,
+		"goes: Build.forget empties what the customer wrote; the times, the computer and the payment stay": `
+			build_gateway_builds.record
+		`,
+		"stays: a number without a name, or a word of ours": `
+			build_gateway_builds.credit build_gateway_builds.id build_gateway_builds.job build_gateway_builds.status build_gateway_builds.workspace_id
+			build_gateway_closed_workspaces.workspace_id
+		`,
+	})
+}
