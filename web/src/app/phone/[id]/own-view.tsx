@@ -14,7 +14,7 @@ import { secondsLeft, STEPS, usualSeconds } from "@/lib/demo/progress";
 import { useVoice } from "@/lib/demo/voice";
 import { TELLS_YOU } from "@/lib/demo/words";
 import { useLayout } from "@/lib/phone-layout";
-import { aheadOf, billingOf, FOR_GOOD, inLine, inMinutes, type Phone } from "@/lib/phones";
+import { aheadOf, billingOf, forGood, inLine, inMinutes, type Phone } from "@/lib/phones";
 import { platformOf } from "@/lib/platform";
 import { useSettled } from "@/lib/use-settled";
 import { cn } from "@/lib/utils";
@@ -338,7 +338,7 @@ const OwnQuestion: Look["Question"] = React.forwardRef(function OwnQuestion({ on
   const { question } = useVoice();
   const { phone } = useMine();
   const ready = useSettled(`${asked} ${ends}`); // the picture can come while he reads
-  const gone = phone?.stays === false ? ` ${FOR_GOOD}` : "";
+  const gone = phone?.stays === false ? ` ${forGood(phone)}` : "";
   const words = {
     phone: { ...question, no: "Keep it open" },
     line: { title: "Stop waiting?", text: `You lose your place in the line.${gone}`, yes: "Stop waiting", no: "Keep waiting" },

@@ -21,7 +21,7 @@ import {
   billingOf,
   clock,
   DELETED,
-  GONE,
+  goneOf,
   isLost,
   isPause,
   isPausedHere,
@@ -226,7 +226,7 @@ export function OwnPhone({ buildUrl, id, workspace }: { buildUrl: string; id: st
     onePhone(workspace, id)
       .then(
         (p) => (p.state === "deleted" ? DELETED : undefined),
-        (e: unknown) => (e instanceof ApiError && e.code === "not_found" ? GONE : undefined),
+        (e: unknown) => (e instanceof ApiError && e.code === "not_found" ? goneOf(phone) : undefined),
       )
       .then((other) => {
         if (other) instead(other);
@@ -248,7 +248,7 @@ export function OwnPhone({ buildUrl, id, workspace }: { buildUrl: string; id: st
       onePhone(workspace, id).then(
         (p) => p.state !== "running" && tell(noLonger(p)),
         // Nothing else says how the phone is, and the next look comes soon.
-        (e: unknown) => e instanceof ApiError && e.code === "not_found" && tell(GONE),
+        (e: unknown) => e instanceof ApiError && e.code === "not_found" && tell(goneOf(known.current)),
       );
     };
     look();

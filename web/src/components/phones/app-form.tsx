@@ -33,8 +33,9 @@ export function platformOfFile(name: string): Platform | undefined {
 const NOT_AN_APP = ["wrong_file", "no_app", "package_not_an_app"];
 const FILE = /^(app_|package_|too_large$|other_phone$)/;
 
-function noOf(e: unknown, app: App, kind: Platform): No {
+function noOf(e: unknown, app: App | undefined, kind: Platform): No {
   const code = e instanceof ApiError ? e.code : "";
+  if (!app) return { title: "That did not work.", text: why(e), file: false };
   const name = isFile(app) ? app.name : app.artifact;
   if (NOT_AN_APP.includes(code)) return { title: `There is no app for this phone in “${name}”.`, text: `${TAKES[kind]}${kind === "ios" ? " An app from the App Store does not work." : ""}`, file: true };
   if (FILE.test(code) && code !== "app_without_name") return { title: `“${name}” does not go on it.`, text: why(e), file: true };
@@ -91,23 +92,23 @@ export function useSend(workspace: string, kind: Platform) {
     return () => window.removeEventListener("beforeunload", asks);
   }, [busy]);
 
-  /** `then`: what becomes of it here. What that fails with is said, and he can try again. */
-  const send = async (app: App, then: (sent: Sent) => Promise<void>) => {
-    const wrong = noBefore(app, kind, most);
+  /** `then`: what becomes of it here. What that fails with is said, and he can try again. Without an app only that is done. */
+  const send = async <A extends App | undefined>(app: A, then: (sent: A extends App ? Sent : undefined) => Promise<void>) => {
+    const wrong = app && noBefore(app, kind, most);
     setNo(wrong);
     if (wrong) return;
     const control = (stop.current = new AbortController());
-    setShare(isFile(app) ? 0 : 1);
+    setShare(app && isFile(app) ? 0 : 1);
     try {
-      let sent: Sent;
-      if (isFile(app)) {
+      let sent: Sent | undefined;
+      if (app && isFile(app)) {
         sent = arrived.current?.file === app ? arrived.current.sent : await sendApp(workspace, app, setShare, control.signal);
         arrived.current = { file: app, sent };
         setShare(1);
       } else {
         sent = app;
       }
-      await then({ build_id: sent.build_id, artifact: sent.artifact });
+      await then((sent && { build_id: sent.build_id, artifact: sent.artifact }) as Parameters<typeof then>[0]);
     } catch (e) {
       if (!wasStopped(e)) setNo(noOf(e, app, kind));
     }

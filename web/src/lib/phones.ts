@@ -37,7 +37,7 @@ export interface Phone {
   saves_until?: string;
   /** A deleted one can be brought back until then. */
   gone_at?: string;
-  /** All that are on it, the oldest first. `app` is the first of them. */
+  /** All that he has put on it, the oldest first. `app` is the first of them. It may have none: then it has what the system brings. */
   apps?: AppOnPhone[];
   /** Not there while nobody can say it, and for a phone that is open since before phones had two prices. */
   cost?: PhoneCost;
@@ -115,6 +115,8 @@ export interface Phones {
   keeps_data?: Platform[];
   /** These have a home screen, and as many apps as their owner puts on them. Others have one app, and nothing else. */
   whole?: Platform[];
+  /** These need no app: one can come later, and the last one can go. A service that does not say it gives no phone without one. */
+  without_app?: Platform[];
   /** Not there while nobody can say it. */
   credit?: PhoneCredit;
   /** What a phone costs that is made now. */
@@ -130,7 +132,8 @@ const api = () => browserApi();
 export const listPhones = (workspace: string) => api().get<Phones>(of(workspace));
 export const onePhone = (workspace: string, id: string) => api().get<Phone>(of(workspace, `/${id}`));
 export const listApps = (workspace: string) => api().get<{ apps: PhoneApp[]; most_bytes: number }>(of(workspace, "/apps"));
-export const makePhone = (workspace: string, what: { build_id: string; artifact: string; name: string; temporary: boolean }) =>
+/** With an app, which says what kind of phone it is, or without one. */
+export const makePhone = (workspace: string, what: { name: string; temporary: boolean } & (Sent | { platform: Platform })) =>
   api().post<Phone>(PLACE, { workspace_id: workspace, ...what });
 export const renamePhone = (workspace: string, id: string, name: string) => api().patch<Phone>(of(workspace, `/${id}`), { name });
 export const deletePhone = (workspace: string, id: string) => api().del<void>(of(workspace, `/${id}`));
@@ -189,6 +192,9 @@ export async function sendApp(workspace: string, file: File, share: (n: number) 
 
 // ---- words ----------------------------------------------------------------
 
+/** The names of the apps on it. A service from before there was a list says one. */
+export const namesOn = ({ apps, app }: Pick<Phone, "apps" | "app">): string[] => (apps ? apps.map((a) => a.app) : [app]);
+
 /** What a phone is called by its kind. */
 export const KIND: Record<Platform, string> = { android: "Android", ios: "iPhone" };
 
@@ -225,7 +231,8 @@ const REFUSED: Record<string, string> = {
   too_many_apps: PHONE_IS_FULL,
   apps_too_large: PHONE_IS_FULL,
   other_phone: "This app is for the other kind of phone.",
-  last_app: "A phone needs one app for now. Bring another one first.",
+  last_app: "This phone needs one app. Bring another one first.",
+  app_needed: "This phone needs an app for now. Put yours on it first.",
   transfer_broke_off: BROKE_OFF,
   bad_permit: BROKE_OFF,
   too_many_for_workspace: "You have as many phones open as you can have at a time. Pause one, then this one opens.",
@@ -329,7 +336,7 @@ export function stopped(reason = "", phone?: Its): Over {
     case "moving":
       return say("The Mac under it went away.", `It gets a new version of ioGrid. ${goesOn(phone)}`);
     case "start_failed":
-      return say(`${name} did not open.`, `Its Mac brought no picture in time. ${free}, and your phone is as you left it. If that happens again, an app on it may not work here.`);
+      return say(`${name} did not open.`, `Its Mac brought no picture in time. ${free}, and your phone is as you left it. If that happens again, ${hasNone(phone) ? "write to us" : "an app on it may not work here"}.`);
     case "no_machine":
       return say("No Mac is free right now.", `All of them were busy for a long time. ${free}.`);
     case "no_room":
@@ -370,7 +377,7 @@ export function refusedToOpen(e: unknown, phone?: Its): Over {
     case "app_gone":
       return stopped("app_gone", phone);
     case "not_found":
-      return GONE;
+      return goneOf(phone);
     case "phone_deleted":
       return DELETED;
     default:
@@ -414,7 +421,7 @@ const happens = (s: DemoState, device?: string): string => {
 // ---- what is saved ----------------------------------------------------------
 
 /** Said wherever somebody could think that his work is safe. */
-const NOT_KEPT = "What you do on it is not kept: each time you open it, its app starts fresh.";
+const NOT_KEPT = "What you do on it is not kept: each time you open it, it starts fresh.";
 
 /** "14:32" */
 export const clock = (iso: string) => new Date(iso).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
@@ -466,9 +473,9 @@ export function warnsOf(phone: Phone, credit?: PhoneCredit): string | undefined 
 }
 
 /** An Android phone is saved with its apps, an iPhone without them. */
-function tooLarge({ platform, apps = [] }: Phone): string {
+function tooLarge({ platform, app, apps = [{ id: "", app, build_id: "", artifact: "" }] }: Phone): string {
   const large = "elete large files on it, such as downloads.";
-  if (platform !== "android") return `there is more on it than we can save. D${large}`;
+  if (platform !== "android" || hasNone({ apps })) return `there is more on it than we can save. D${large}`;
   if (apps.length < 2) return `there is more on it than we can save, and its app counts too. D${large}`;
   return `there is more on it than we can save, and its apps count too. Take one off that you do not need, or d${large}`;
 }
@@ -503,22 +510,24 @@ export const OWNER: Voice = {
   unknown: paused(undefined, "paused"),
 };
 
+/** He has put no app on it. Without a list nobody knows that. */
+const hasNone = (phone?: Its) => phone?.apps?.length === 0;
 /** The app outlives its phone: he finds it where he makes a new one. */
 const ITS_APP = "Its app is still here.";
+const whatIsLeft = (phone?: Its) => (hasNone(phone) ? "You can make a new one at any time." : phone ? ITS_APP : "The apps that you have brought are still here.");
 /** Said where a temporary phone was, whoever has closed it. */
-export const wasTemporary = (it: string) => `${it} was made for one time and is gone. ${ITS_APP}`;
-export const GONE = say("This phone was made for one time and is gone.", ITS_APP, false);
+export const wasTemporary = (it: string, phone?: Its) => `${it} was made for one time and is gone. ${whatIsLeft(phone)}`;
+export const goneOf = (phone?: Its) => say("This phone was made for one time and is gone.", whatIsLeft(phone), false);
 export const DELETED = say("This phone is deleted.", "You can bring it back for 7 days, on the page with your phones.", false);
 /** A temporary phone goes with its one opening, whatever has ended that. */
-export const FOR_GOOD = `It was made for one time, so it goes for good. ${ITS_APP}`;
+export const forGood = (phone?: Its) => `It was made for one time, so it goes for good${hasNone(phone) ? "." : `. ${ITS_APP}`}`;
 
 /** To the owner of this phone, with what pausing does to it. When its Mac has no line, one that is saved can go on elsewhere. */
 export function ownerOf(phone?: Phone): Voice {
   if (!phone) return OWNER;
-  const fresh = !phone.last;
-  const several = (phone.apps?.length ?? 0) > 1;
+  const goes = hasNone(phone) ? "It gets ready" : (phone.apps?.length ?? 0) > 1 ? "Your apps go on it" : "Your app goes on it";
   const its: Partial<Voice> = {
-    ...(fresh && { installs: several ? "Your apps go on it." : "Your app goes on it.", steps: { ...OWNER.steps, install: several ? "Your apps go on it" : "Your app goes on it" } }),
+    ...(!phone.last && { installs: `${goes}.`, steps: { ...OWNER.steps, install: goes } }),
     ended: ({ reason }) => stopped(reason, phone),
     unknown: paused(phone, "paused"),
   };
@@ -534,13 +543,13 @@ export function ownerOf(phone?: Phone): Voice {
   return {
     ...OWNER,
     ...its,
-    question: { ...OWNER.question, title: `Pause ${phone.name}?`, text: FOR_GOOD },
+    question: { ...OWNER.question, title: `Pause ${phone.name}?`, text: forGood(phone) },
     ended: ({ reason }) => {
       const words = stopped(reason, phone);
       if (reason === "app_gone") return words; // its app is not here either
-      return isPause(words) ? GONE : say(words.title, wasTemporary("This phone"), false, isUsedUp(words) ? "used_up_and_gone" : undefined);
+      return isPause(words) ? goneOf(phone) : say(words.title, wasTemporary("This phone", phone), false, isUsedUp(words) ? "used_up_and_gone" : undefined);
     },
-    unknown: GONE,
+    unknown: goneOf(phone),
   };
 }
 
