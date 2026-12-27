@@ -289,6 +289,11 @@ type Mac struct {
 	// one that the Mac has done, or -1 for a program that knows no such order. See Off.
 	OffOrder, OffDone int64
 	OffPlatforms      []string
+	// Program is what it can give to one more customer's program now, as it says. Country is that of its
+	// address, from providers-svc, and Address where the poll came from (server.Caller). Both are only kept of
+	// a computer that takes programs.
+	Program          Offer
+	Country, Address string
 }
 
 // Hears reports whether its owner can switch something off on the website.
@@ -424,8 +429,11 @@ func (p *ProgramSpec) timeout() time.Duration {
 	if p.EndsAfterSecs == 0 {
 		return programStays
 	}
-	return time.Duration(p.EndsAfterSecs)*time.Second + programBegins
+	return p.Ends() + programBegins
 }
+
+// Ends is how long it may run once it is ready, and 0 for one that stays.
+func (p *ProgramSpec) Ends() time.Duration { return time.Duration(p.EndsAfterSecs) * time.Second }
 
 type Result struct {
 	TerminalStatus string // succeeded|failed|timed_out|cancelled
@@ -447,6 +455,8 @@ type Result struct {
 	// and checks them. Text, because a JSONB column takes no JSON with \u0000 in it.
 	Failure  string `json:",omitempty"`
 	Measured string `json:",omitempty"`
+	// Retry: a program that was not ready yet, and the fault was at the computer. Another one may do it.
+	Retry bool `json:",omitempty"`
 }
 
 // Assignment is one dispatch attempt against a specific provider.
@@ -470,6 +480,8 @@ type Assignment struct {
 	// Image is the one with which the Mac runs the build. Empty: the one that the build
 	// names. LastBuildAttempts always fills it in.
 	Image string
+	// Stage is how far a program is there.
+	Stage string
 }
 
 // BuildAttempt is an attempt at a build.
@@ -507,6 +519,8 @@ type ListOptions struct {
 
 // Store is the workloads-svc persistence interface.
 type Store interface {
+	ProgramStore
+
 	CreateWorkload(ctx context.Context, w *Workload) error
 	GetWorkload(ctx context.Context, id string) (*Workload, error)
 	ListWorkloads(ctx context.Context, opts ListOptions) ([]*Workload, string, error)
@@ -523,7 +537,7 @@ type Store interface {
 	// then on, and the poll as a sign of life (#843).
 	DeliverAssignments(ctx context.Context, providerID string) ([]*Assignment, error)
 	// LastBuildAttempts returns up to n attempts of a provider at builds, the
-	// newest first.
+	// newest first. A customer's program is none here.
 	LastBuildAttempts(ctx context.Context, providerID string, n int) ([]BuildAttempt, error)
 	// ClaimBuild writes a, the attempt with which a provider gets the queued build
 	// a.WorkloadID. It returns ErrInvalidState, and changes nothing, if the build is
@@ -531,7 +545,7 @@ type Store interface {
 	// number of replicas may try at the same time.
 	ClaimBuild(ctx context.Context, a *Assignment, max int) error
 	// KindsOfBuilds returns a build for each different demand among those that were
-	// submitted since then: only its type, its image and LabelAnyOf.
+	// submitted since then: only its type, its image and LabelAnyOf. No customers' programs.
 	KindsOfBuilds(ctx context.Context, since time.Time) ([]*Workload, error)
 	// SaveMac records a poll and fills in what the poll does not say: MacOS, OffOrder and
 	// OffPlatforms. OffDone never goes back: a Mac whose settings are new has done them all.
@@ -576,6 +590,7 @@ type memStore struct {
 	workloads   map[string]*Workload
 	assignments map[string]*Assignment
 	macs        map[string]Mac
+	hours       map[string]map[time.Time]bool // of the computers for programs
 	events      []Event
 	watchers    watchers
 
@@ -588,6 +603,7 @@ func NewInMemory() Store {
 		workloads:   make(map[string]*Workload),
 		assignments: make(map[string]*Assignment),
 		macs:        make(map[string]Mac),
+		hours:       make(map[string]map[time.Time]bool),
 		subs:        make(map[string][]chan Event),
 	}
 }
@@ -832,7 +848,7 @@ func (m *memStore) LastBuildAttempts(_ context.Context, providerID string, n int
 	defer m.mu.RUnlock()
 	out := []BuildAttempt{}
 	for _, a := range m.assignments {
-		if w := m.workloads[a.WorkloadID]; a.ProviderID == providerID && w != nil && w.IsBuild() {
+		if w := m.workloads[a.WorkloadID]; a.ProviderID == providerID && w != nil && w.IsBuild() && w.Type != TypeProgram {
 			cp := *a
 			cp.Image = cmp.Or(cp.Image, w.BuildImage())
 			out = append(out, BuildAttempt{Assignment: &cp, Started: !w.StartedAt.IsZero()})
@@ -871,7 +887,10 @@ func (m *memStore) KindsOfBuilds(_ context.Context, since time.Time) ([]*Workloa
 	defer m.mu.RUnlock()
 	seen, out := map[[3]string]bool{}, []*Workload{}
 	for _, w := range m.workloads {
-		if kind := [3]string{w.Type, w.BuildImage(), w.Labels[LabelAnyOf]}; w.IsBuild() && !w.SubmittedAt.Before(since) && !seen[kind] {
+		if !w.IsBuild() || w.Type == TypeProgram {
+			continue
+		}
+		if kind := [3]string{w.Type, w.BuildImage(), w.Labels[LabelAnyOf]}; !w.SubmittedAt.Before(since) && !seen[kind] {
 			seen[kind] = true
 			out = append(out, kindOf(kind[0], kind[1], kind[2]))
 		}
@@ -881,12 +900,9 @@ func (m *memStore) KindsOfBuilds(_ context.Context, since time.Time) ([]*Workloa
 
 func kindOf(typ, image, anyOf string) *Workload {
 	w := &Workload{Type: typ, Labels: map[string]string{LabelAnyOf: anyOf}}
-	switch typ {
-	case TypeAndroidBuild:
+	if typ == TypeAndroidBuild {
 		w.AndroidBuild = &AndroidBuildSpec{Image: image, AnyOwner: true}
-	case TypeProgram:
-		w.Program = &ProgramSpec{Image: image}
-	default:
+	} else {
 		w.IOSBuild = &IOSBuildSpec{TartImage: image}
 	}
 	return w
@@ -901,6 +917,7 @@ func (m *memStore) SaveMac(_ context.Context, mac *Mac) error {
 		mac.OffDone = max(mac.OffDone, known.OffDone)
 	}
 	m.macs[mac.ProviderID] = *mac
+	m.saveHour(mac)
 	return nil
 }
 

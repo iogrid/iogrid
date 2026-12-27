@@ -84,6 +84,10 @@ func NewHTTPBuildGatewayForwarder(baseURL, dispatchToken string) *HTTPBuildGatew
 // call does a short request to /internal/v1/builds/{id}/{what} and decodes the
 // answer into out unless that is nil.
 func (f *HTTPBuildGatewayForwarder) call(ctx context.Context, method, buildID, what string, in, out any) error {
+	return f.callAt(ctx, method, f.url(buildID, what), what, in, out)
+}
+
+func (f *HTTPBuildGatewayForwarder) callAt(ctx context.Context, method, target, what string, in, out any) error {
 	var body io.Reader
 	if in != nil {
 		raw, err := json.Marshal(in)
@@ -92,7 +96,7 @@ func (f *HTTPBuildGatewayForwarder) call(ctx context.Context, method, buildID, w
 		}
 		body = bytes.NewReader(raw)
 	}
-	req, err := http.NewRequestWithContext(ctx, method, f.url(buildID, what), body)
+	req, err := http.NewRequestWithContext(ctx, method, target, body)
 	if err != nil {
 		return fmt.Errorf("build-gateway %s: %w", what, err)
 	}
