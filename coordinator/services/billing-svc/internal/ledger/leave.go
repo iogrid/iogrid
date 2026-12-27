@@ -14,6 +14,7 @@ type Open struct {
 	Orders  int // builds, phones and programs that run now
 	TopUps  int // payments that may still bring something
 	Payouts int // approved, and not at their end
+	Calls   int // holds of calls for AI that the computers of the owner answer: what they earn is written when one closes
 	Balance int64
 	Earned  int64
 }
@@ -26,9 +27,10 @@ func (l *Ledger) OpenOf(ctx context.Context, owner uuid.UUID, workspaces []uuid.
 		SELECT (SELECT count(*) FROM credit_hold WHERE workspace_id = ANY($2) AND closed_at IS NULL AND kind <> $4),
 		       (SELECT count(*) FROM topup t WHERE t.workspace_id = ANY($2) AND (`+unfinished+` OR t.payment_id = '' AND t.asked_at > now() - interval '16 minutes')),
 		       (SELECT count(*) FROM owner_payout WHERE owner_user_id = $1 AND paid_at IS NULL AND returned_at IS NULL),
+		       (SELECT count(*) FROM ai_hold a JOIN credit_hold h USING (build_id) WHERE a.owner_user_id = $1 AND h.closed_at IS NULL),
 		       (SELECT coalesce(sum(available + reserved), 0)::bigint FROM credit_account WHERE workspace_id = ANY($2)),
 		       (SELECT coalesce(sum(amount), 0)::bigint FROM earning_now WHERE owner_user_id = $1 AND state = ANY($3))`,
-		owner, workspaces, []string{Held, Waiting, Payable}, aiKind).Scan(&o.Orders, &o.TopUps, &o.Payouts, &o.Balance, &o.Earned)
+		owner, workspaces, []string{Held, Waiting, Payable}, aiKind).Scan(&o.Orders, &o.TopUps, &o.Payouts, &o.Calls, &o.Balance, &o.Earned)
 	return o, err
 }
 

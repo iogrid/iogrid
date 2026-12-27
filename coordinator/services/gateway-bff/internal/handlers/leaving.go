@@ -6,6 +6,8 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"net/url"
+	"slices"
 	"strconv"
 	"time"
 
@@ -33,6 +35,7 @@ type open struct {
 	Orders       int   `json:"orders"`       // builds, phones and programs that run now
 	TopUps       int   `json:"topups"`       // payments on their way in
 	Payouts      int   `json:"payouts"`      // on their way out
+	Calls        int   `json:"calls"`        // for AI, that their computers answer now
 	Subscription bool  `json:"subscription"` // a card that is charged each month
 	Balance      int64 `json:"balance,string"`
 	Earned       int64 `json:"earned,string"` // and in no balance yet
@@ -56,7 +59,10 @@ func (o open) inTheWay(givesUp int64) string {
 }
 
 // The words that the page explains. Each comes with a sentence for whoever reads the answer itself.
-const othersInTeam = "others_in_team" // as identity-svc says it
+const (
+	othersInTeam = "others_in_team" // as identity-svc says it
+	works        = "working"        // only on the day itself: until then a computer may work
+)
 
 var wayOut = map[string]string{
 	"orders":       "something still runs for you: end it first",
@@ -235,11 +241,19 @@ func (a *API) leave(ctx context.Context, who due) (step string, err error) {
 		return tell(ctx, "identity-svc", a.Clients.IdentityRaw, method, path+what, in, nil)
 	}
 	if !who.Begun {
+		// Before billing-svc is asked: what ends in between is an earning there.
+		working, err := a.working(ctx, who.UserID)
+		if err != nil {
+			return "look", err
+		}
 		o, err := a.openOf(ctx, who.UserID, who.Workspaces)
 		if err != nil {
 			return "look", err
 		}
 		why := o.inTheWay(who.GivesUp)
+		if why == "" && (working || o.Calls > 0) {
+			why = works
+		}
 		if why == "" {
 			// Nobody comes back from half of it, so it does not begin while one of them is away.
 			for _, s := range a.services() {
@@ -265,6 +279,30 @@ func (a *API) leave(ctx context.Context, who due) (step string, err error) {
 		return "gone", identity(http.MethodDelete, "", nil)
 	}
 	return "erased", identity(http.MethodPost, "/erase", nil)
+}
+
+// working says whether a computer of a person works for somebody else now. What that earns is written when it is over, or
+// after some minutes: the person has not given it up, and once the account has gone nobody is paid for it.
+func (a *API) working(ctx context.Context, user uuid.UUID) (bool, error) {
+	if a.BuildsOff {
+		return false, nil
+	}
+	computers, err := a.computersOf(ctx, user)
+	if err != nil || len(computers) == 0 {
+		return false, err
+	}
+	ids := url.Values{}
+	for _, c := range computers {
+		ids.Add("provider", c.GetId().GetValue())
+	}
+	var out struct {
+		Running []running `json:"running"`
+	}
+	if err := tell(ctx, "build-gateway", a.Clients.BuildsRaw, http.MethodGet, "/internal/v1/owners/"+user.String()+"/running?"+ids.Encode(), nil, &out); err != nil {
+		return false, err
+	}
+	// What costs nobody anything earns nothing: a model of ioGrid, or an order whose first minute has not begun.
+	return slices.ContainsFunc(out.Running, func(r running) bool { return !r.Own && r.Charged != "" && r.Charged != "0" }), nil
 }
 
 type service struct {

@@ -15,7 +15,9 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 
+	commonv1 "github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/common/v1"
 	identityv1 "github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/identity/v1"
+	providersv1 "github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/providers/v1"
 	"github.com/iogrid/iogrid/coordinator/services/gateway-bff/internal/auth"
 	"github.com/iogrid/iogrid/coordinator/services/gateway-bff/internal/clients"
 )
@@ -54,7 +56,8 @@ func newWorld(t *testing.T) *world {
 		return clients.IdentityRawForwarder{BaseURL: srv.URL, ServiceToken: "s3cret", HTTPClient: srv.Client()}
 	}
 	w.api = newAPI(t, &clients.Set{IdentityRaw: raw("identity"), BillingRaw: raw("billing"), BuildsRaw: raw("builds"),
-		WorkloadsRaw: raw("workloads"), ProvidersRaw: raw("providers")})
+		WorkloadsRaw: raw("workloads"), ProvidersRaw: raw("providers"),
+		ProvidersRegistration: staticRegistration(&providersv1.Provider{Id: &commonv1.UUID{Value: leaverMac}})})
 	w.api.VPNSvcBaseURL = "" // its calls go to billing's address with another base
 	w.telemetry = raw("telemetry").BaseURL
 	w.api.Workspaces = &stubWorkspaceClient{}
@@ -94,6 +97,7 @@ const (
 func TestLeavingStepByStep(t *testing.T) {
 	const (
 		in    = `{"user_id":"` + leaver + `","workspace_ids":["` + leaverOwn + `"]}`
+		runs  = "builds GET /internal/v1/owners/" + leaver + "/running?provider=" + leaverMac
 		look  = "billing POST /v1/accounts/open " + in
 		begin = "identity POST /internal/v1/leavings/" + leaver + "/begin"
 		erase = "identity POST /internal/v1/leavings/" + leaver + "/erase"
@@ -127,23 +131,30 @@ func TestLeavingStepByStep(t *testing.T) {
 		says map[string]string
 		want []string
 	}{
-		"all is well":          {due(""), nil, slices.Concat([]string{look}, ready, []string{begin}, stop, []string{erase})},
+		"all is well":          {due(""), nil, slices.Concat([]string{runs, look}, ready, []string{begin}, stop, []string{erase})},
 		"it has begun before":  {due(`"begun":true,`), nil, slices.Concat(stop, []string{erase})},
 		"the last look":        {strings.Replace(due(`"begun":true,"erased":true,`), `"zoe@example.org"`, "", 1), nil, slices.Concat(last, []string{gone})},
-		"one is away":          {due(""), map[string]string{"providers GET /readyz": `503 `}, slices.Concat([]string{look}, ready[:2], []string{"failed at look"})},
+		"one is away":          {due(""), map[string]string{"providers GET /readyz": `503 `}, slices.Concat([]string{runs, look}, ready[:2], []string{"failed at look"})},
 		"a key is left":        {due(`"begun":true,`), map[string]string{"identity POST /internal/v1/leavings/" + leaver + "/erase": `409 {"code":"keys_left"}`}, slices.Concat(stop, []string{erase, "failed at erased"})},
 		"a link of theirs":     {due(`"begun":true,`), map[string]string{"builds DELETE /internal/v1/people/" + leaver: `503 `}, slices.Concat(stop[:7], []string{"failed at stop"})},
-		"something runs":       {due(""), map[string]string{"billing POST /v1/accounts/open": `200 {"orders":1,"balance":"0","earned":"0"}`}, []string{look, hold("orders")}},
-		"money comes in":       {due(""), map[string]string{"billing POST /v1/accounts/open": `200 {"topups":1,"balance":"0","earned":"0"}`}, []string{look, hold("topups")}},
-		"money goes out":       {due(""), map[string]string{"billing POST /v1/accounts/open": `200 {"payouts":1,"balance":"0","earned":"0"}`}, []string{look, hold("payouts")}},
-		"a card is charged":    {due(""), map[string]string{"billing POST /v1/accounts/open": `200 {"subscription":true,"balance":"0","earned":"0"}`}, []string{look, hold("subscription")}},
-		"more than given up":   {due(""), map[string]string{"billing POST /v1/accounts/open": `200 {"balance":"3","earned":"3"}`}, []string{look, hold("balance")}},
-		"somebody has joined":  {due(""), map[string]string{"identity POST /internal/v1/leavings/" + leaver + "/begin": `409 {"code":"others_in_team"}`}, slices.Concat([]string{look}, ready, []string{begin, hold("others_in_team")})},
-		"kept a moment ago":    {due(""), map[string]string{"identity POST /internal/v1/leavings/" + leaver + "/begin": `404 {"code":"not_found"}`}, slices.Concat([]string{look}, ready, []string{begin, "failed at begin"})},
-		"billing is away":      {due(""), map[string]string{"billing POST /v1/accounts/open": `503 `}, []string{look, "failed at look"}},
-		"billing has no door":  {due(""), map[string]string{"billing POST /v1/accounts/open": `404 404 page not found`}, []string{look, "failed at look"}},
+		"something runs":       {due(""), map[string]string{"billing POST /v1/accounts/open": `200 {"orders":1,"balance":"0","earned":"0"}`}, []string{runs, look, hold("orders")}},
+		"money comes in":       {due(""), map[string]string{"billing POST /v1/accounts/open": `200 {"topups":1,"balance":"0","earned":"0"}`}, []string{runs, look, hold("topups")}},
+		"money goes out":       {due(""), map[string]string{"billing POST /v1/accounts/open": `200 {"payouts":1,"balance":"0","earned":"0"}`}, []string{runs, look, hold("payouts")}},
+		"a card is charged":    {due(""), map[string]string{"billing POST /v1/accounts/open": `200 {"subscription":true,"balance":"0","earned":"0"}`}, []string{runs, look, hold("subscription")}},
+		"more than given up":   {due(""), map[string]string{"billing POST /v1/accounts/open": `200 {"balance":"3","earned":"3"}`}, []string{runs, look, hold("balance")}},
+		"somebody has joined":  {due(""), map[string]string{"identity POST /internal/v1/leavings/" + leaver + "/begin": `409 {"code":"others_in_team"}`}, slices.Concat([]string{runs, look}, ready, []string{begin, hold("others_in_team")})},
+		"kept a moment ago":    {due(""), map[string]string{"identity POST /internal/v1/leavings/" + leaver + "/begin": `404 {"code":"not_found"}`}, slices.Concat([]string{runs, look}, ready, []string{begin, "failed at begin"})},
+		"billing is away":      {due(""), map[string]string{"billing POST /v1/accounts/open": `503 `}, []string{runs, look, "failed at look"}},
+		"billing has no door":  {due(""), map[string]string{"billing POST /v1/accounts/open": `404 404 page not found`}, []string{runs, look, "failed at look"}},
 		"the builds are away":  {due(`"begun":true,`), map[string]string{"builds DELETE /internal/v1/workspaces/" + leaverOwn: `503 `}, slices.Concat(stop[:5], []string{"failed at stop"})},
 		"the machines go last": {due(`"begun":true,`), map[string]string{"providers DELETE /internal/v1/owners/" + leaver: `503 `}, slices.Concat(stop[:10], []string{"failed at stop"})},
+
+		// What a computer works on for others is earned when that is over. It is asked before billing-svc: what
+		// ends in between stands there.
+		"a computer works":    {due(""), map[string]string{runs: `200 {"running":[{"charged":"9","own":true},{"charged":"0","own":false},{"charged":"7","own":false}]}`}, []string{runs, look, hold("working")}},
+		"it does so for them": {due(""), map[string]string{runs: `200 {"running":[{"charged":"0","own":true}]}`}, slices.Concat([]string{runs, look}, ready, []string{begin}, stop, []string{erase})},
+		"it answers for AI":   {due(""), map[string]string{"billing POST /v1/accounts/open": `200 {"calls":1,"balance":"0","earned":"0"}`}, []string{runs, look, hold("working")}},
+		"nobody knows that":   {due(""), map[string]string{runs: `503 `}, []string{runs, "failed at look"}},
 	} {
 		w := newWorld(t)
 		w.api.VPNSvcBaseURL, w.api.TelemetrySvcURL = w.api.Clients.BillingRaw.BaseURL, w.telemetry

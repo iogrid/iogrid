@@ -112,6 +112,11 @@ describe("deleting the account", () => {
     expect(api.post).toHaveBeenCalledWith("/api/v1/me/leaving", { gives_up: "3000000000" });
   });
 
+  it("says that a computer has to rest before what it earns can go", async () => {
+    show({ leaving: asked({ held: "working" }) });
+    expect(await screen.findByText(/A computer of yours worked for somebody on that day/)).toHaveTextContent("Pause it");
+  });
+
   it("offers nothing any more once it has begun, and nothing at all while nobody can say what would go", async () => {
     show({ leaving: asked({ begun: true }) });
     expect(await screen.findByText("Your account is being deleted.")).toBeInTheDocument();

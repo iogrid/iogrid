@@ -45,7 +45,9 @@ a key (`keys_left`): its row is all that names both.
 **An account goes in seven days.** Until then nothing changes, and one press keeps it. It is refused,
 with a word that the page explains, while an order runs, a payment is on its way in or out, a card is
 charged each month, or others use a workspace. The balance can be given up: exactly the amount that was
-shown. All of that is looked at once more on the last day; what stands in the way then holds it.
+shown. All of that is looked at once more on the last day; what stands in the way then holds it. On that day a
+computer of the person does too, as long as it works for somebody else: what it earns is written when that is
+over, so it is not in the amount that was given up, and afterwards nobody could be paid.
 
 **A saga, orchestrated by `gateway-bff`, with its state in `identity-svc`:** look, begin (from here on
 there is no way back), end everything in the other services, erase the person in `identity-svc`, and ten

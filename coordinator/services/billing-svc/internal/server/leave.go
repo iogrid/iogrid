@@ -64,10 +64,11 @@ func MountLeaving(r chi.Router, s *store.Store, d *CreditDeps, callers *workload
 			Orders       int   `json:"orders"`
 			TopUps       int   `json:"topups"`
 			Payouts      int   `json:"payouts"`
+			Calls        int   `json:"calls"`
 			Subscription bool  `json:"subscription"`
 			Balance      int64 `json:"balance,string"`
 			Earned       int64 `json:"earned,string"`
-		}{o.Orders, o.TopUps, o.Payouts, runs, o.Balance, o.Earned})
+		}{o.Orders, o.TopUps, o.Payouts, o.Calls, runs, o.Balance, o.Earned})
 		return nil
 	}))
 	bff.Post("/v1/accounts/close", door(func(w http.ResponseWriter, r *http.Request, user uuid.UUID, workspaces []uuid.UUID) error {

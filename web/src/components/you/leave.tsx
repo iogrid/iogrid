@@ -73,6 +73,7 @@ const HELD: Record<string, string> = {
   topups: "A payment was on its way into your balance. We look again by ourselves.",
   payouts: "GRID were on their way to your wallet. We look again by ourselves.",
   subscription: "A card is still charged each month. Write to us, and we end it.",
+  working: "A computer of yours worked for somebody on that day, and what it earns would have been lost. Pause it. We look again by ourselves.",
 };
 
 /** /you/leave: what goes, what stays, what has to end first, and seven days to change one's mind. */

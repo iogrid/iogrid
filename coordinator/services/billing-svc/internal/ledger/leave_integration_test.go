@@ -83,8 +83,12 @@ func TestProgramsAndCallsForAIOfAnAccount(t *testing.T) {
 		t.Fatal(err)
 	}
 	l.ends(t, c, 7, 7) // the call was on its way
+
+	// The owner of the computer would lose it if that account went now.
+	l.stillHas(t, c.Owner, Open{Calls: 1})
 	l.ages(t, 11*time.Minute)
 	l.leaves(t, ws, Grid-7*unit, 0)
+	l.stillHas(t, c.Owner, Open{Earned: 7 * unit / 100 * 85})
 	paid := Sum{Builds: 1, Amount: 7 * unit / 100 * 85}
 	l.shows(t, c.Owner, paid, map[string]Sum{Payable: paid})
 }
