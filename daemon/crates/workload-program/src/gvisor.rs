@@ -695,7 +695,8 @@ impl Gvisor {
             let more_memory = group.wanted_more_memory();
             let code = status.ok().and_then(|s| s.code()).unwrap_or(137);
             tell.send_replace(Some(match words {
-                Some(words) if code == 128 && !more_memory => Err(words),
+                // gVisor ends with 1 or 128 when it cannot do it, and so may a program. Only then it has a log.
+                Some(words) if !more_memory => Err(words),
                 _ => Ok(Exit {
                     code,
                     memory: more_memory,
@@ -984,6 +985,9 @@ impl Place for Gvisor {
         let mount = [
             "images",
             "mount",
+            // gVisor makes the places for its mounts in it, for example /etc/hosts, which many small images do not
+            // have. What the program writes does not go there.
+            "--rw",
             "--expiration",
             LEASE,
             "--platform",
@@ -1093,7 +1097,8 @@ impl Place for Gvisor {
         let root = disk.join("image");
         let at = root.display().to_string();
         if self.is_mounted(&root) {
-            must(&mut self.ctr(&["images", "unmount", "--rm", &at]), SOON)
+            // Without --rm: that gives the lease back at once, and containerd forgets the mount some time later.
+            must(&mut self.ctr(&["images", "unmount", &at]), SOON)
                 .await
                 .map_err(here)?;
         }
@@ -1101,7 +1106,8 @@ impl Place for Gvisor {
             return Err(here("the image of a run is still in use"));
         }
         if disk.exists() {
-            // Both are gone already after a clean end.
+            // They are not there if the image was never mounted. With the lease goes all that hangs on it, and
+            // --sync waits for that.
             let _ = ask(&mut self.ctr(&["snapshots", "rm", &at]), SOON).await;
             let _ = ask(&mut self.ctr(&["leases", "rm", "--sync", &at]), SOON).await;
         }

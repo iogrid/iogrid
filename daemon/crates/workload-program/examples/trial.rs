@@ -209,8 +209,14 @@ exec nginx -g 'daemon off;'"#;
         trial.done(&words, ready).is_some()
     }
 
-    /// Ends it as a customer does, and looks what is left of it.
-    async fn end(place: &Remote, order: &Order, grace: Duration, trial: &mut Trial, what: &str) {
+    /// Ends it as a customer does, and looks what is left of it. How long the end took.
+    async fn end(
+        place: &Remote,
+        order: &Order,
+        grace: Duration,
+        trial: &mut Trial,
+        what: &str,
+    ) -> Duration {
         let run = &order.run_id;
         let began = Instant::now();
         let stopped = place.stop(run, grace).await;
@@ -233,6 +239,7 @@ exec nginx -g 'daemon off;'"#;
                 (&cleaned, &left),
             );
         }
+        took
     }
 
     /// Where something answers on this computer or near it, and three addresses that everybody knows.
@@ -339,7 +346,31 @@ exec nginx -g 'daemon off;'"#;
         if begin(place, &deaf, trial, what).await {
             tokio::time::sleep(Duration::from_secs(1)).await;
         }
-        end(place, &deaf, Duration::from_secs(5), trial, what).await;
+        let log = place.log(&deaf.run_id, 0).await;
+        let grace = Duration::from_secs(5);
+        let took = end(place, &deaf, grace, trial, what).await;
+        trial.holds(
+            &format!("{what}: it had its time to end, and used it"),
+            took >= grace && log.as_ref().is_ok_and(|l| l.bytes.starts_with(b"deaf")),
+            (took, &log),
+        );
+
+        for code in [0, 1, 3, 128] {
+            let what = format!("a program that ends by itself with {code}");
+            let words = format!("echo over; exit {code}");
+            let over = order('5', json!({"arguments": ["sh", "-c", words]}));
+            if begin(place, &over, trial, &what).await {
+                let end = tokio::time::timeout(TO_END, place.ended(&over.run_id)).await;
+                let log = place.log(&over.run_id, 0).await;
+                trial.holds(
+                    &format!("{what}: that is said of it, with what it wrote"),
+                    matches!(end, Ok(Ok(ref exit)) if exit.code == code && !exit.memory)
+                        && log.as_ref().is_ok_and(|l| &l.bytes[..] == b"over\n"),
+                    (&end, &log),
+                );
+            }
+            end(place, &over, TO_END, trial, &what).await;
+        }
     }
 
     async fn until_it_offers(place: &Remote) -> Result<(), String> {
@@ -656,11 +687,13 @@ echo end"
         let memory = u64::from(MEMORY_MIB) << 20;
         trial.holds(
             "its group has the limits of the order",
-            word("memory.max") == memory.to_string()
+            word("memory.high") == memory.to_string()
+                && word("memory.max") == (memory + (16 << 20)).to_string()
                 && word("cpu.max") == "100000 100000"
                 && word("pids.max").parse::<u32>().is_ok(),
             (
                 &group,
+                word("memory.high"),
                 word("memory.max"),
                 word("cpu.max"),
                 word("pids.max"),
@@ -715,6 +748,18 @@ echo end"
             trial.holds(
                 &format!("{file} has an end"),
                 words.starts_with('1') && size.is_some_and(|s| s > 500 << 20 && s < 1100 << 20),
+                &said,
+            );
+        }
+        // What it writes waits in the memory for the disk, and that is no memory of the program.
+        let many = "for i in 1 2 3 4; do dd if=/dev/zero of=/tmp/m$i bs=1M count=250 2>/dev/null & done; wait
+cat /tmp/m? | wc -c; rm /tmp/m?";
+        for time in ["once", "and again"] {
+            let said = inside(place, order, many).await;
+            trial.holds(
+                &format!("four that write 1000 MB together do not end it, {time}"),
+                said.as_ref()
+                    .is_ok_and(|s| s == &(1000u64 << 20).to_string()),
                 &said,
             );
         }

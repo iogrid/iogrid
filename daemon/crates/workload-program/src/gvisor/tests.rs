@@ -30,8 +30,18 @@ case "$1 $2" in
   echo "$name" >> "$d/images" ;;
 "content ls") ls "$d/content" 2>/dev/null ;;
 "images rm") grep -vxF "$last" "$d/images" > "$d/images.new"; mv "$d/images.new" "$d/images" ;;
-"images mount") mkdir -p "$last/etc"; echo "1 2 0:1 / $last ro - overlay overlay ro" >> "$d/proc/self/mountinfo" ;;
-"images unmount") : > "$d/proc/self/mountinfo" ;;
+"images mount")
+  if [ -e "$d/activated" ]; then echo "ctr: activate error: mount \"$last\": already exists" >&2; exit 1; fi
+  how=ro
+  case " $* " in *" --rw "*) how=rw ;; esac
+  mkdir -p "$last/etc"; echo "1 2 0:1 / $last $how - overlay overlay $how" >> "$d/proc/self/mountinfo"
+  touch "$d/lease" "$d/activated" ;;
+"images unmount")
+  # With --rm the lease goes at once and what hangs on it some time later.
+  : > "$d/proc/self/mountinfo"; case " $* " in *" --rm "*) rm "$d/lease" ;; esac ;;
+"leases rm")
+  [ -e "$d/lease" ] || { echo "ctr: lease \"$last\": not found" >&2; exit 1; }
+  rm "$d/lease" "$d/activated" ;;
 "content get") cat "$d/content/$last" ;;
 esac
 exit 0
@@ -61,13 +71,19 @@ port-forward)
   while [ ! -f "$d/forwarded" ]; do sleep 0.02; done ;;
 run)
   id=$3; group=$d/group/run-$id; mkdir -p "$root"
+  # It makes the places for its mounts in the image.
+  if grep -q " ro - " "$d/proc/self/mountinfo"; then
+    echo '{"msg":"running container: starting container: setting up network: the sandbox exited before the container started","level":"error"}' > "$log"
+    exit 1
+  fi
   case $(cat "$2/config.json") in
   *'"/broken"'*)
     echo '{"msg":"running container: starting container: starting root container: failed to load /broken: no such file or directory","level":"error"}' > "$log"
     exit 128 ;;
   *'"/fault"'*)
     echo '{"msg":"running container: cannot set up cgroup for root: permission denied","level":"error"}' > "$log"
-    exit 128 ;;
+    exit 1 ;;
+  *'"/own128"'*) echo it was mine; exit 128 ;;
   *'"/greedy"'*) printf 'oom 1\noom_kill 1\n' > "$group/memory.events"; exit 137 ;;
   *'"/short"'*) echo out; echo err >&2; exit 3 ;;
   esac
@@ -215,6 +231,7 @@ impl Computer {
             fs::read_to_string(self.d.join("proc/self/mountinfo")).unwrap(),
             ""
         );
+        assert!(!self.d.join("activated").exists());
         assert!(self.place.runs.lock().is_empty());
     }
 }
@@ -282,7 +299,8 @@ async fn a_program_from_its_image_to_the_last_trace() {
     assert!(!it.calls().contains("very-secret"));
     let limit =
         |name: &str| fs::read_to_string(it.d.join(format!("group/run-{run}")).join(name)).unwrap();
-    assert_eq!(limit("memory.max"), (1024u64 << 20).to_string());
+    assert_eq!(limit("memory.high"), (1024u64 << 20).to_string());
+    assert_eq!(limit("memory.max"), (1056u64 << 20).to_string());
     assert_eq!(limit("cpu.max"), "200000 100000");
     assert_eq!(limit("pids.max"), "4096");
     let calls = it.calls();
@@ -375,6 +393,14 @@ async fn what_goes_wrong_has_its_reason() {
             'f',
             Exit {
                 code: 3,
+                memory: false,
+            },
+        ),
+        (
+            "/own128",
+            '2',
+            Exit {
+                code: 128,
                 memory: false,
             },
         ),
