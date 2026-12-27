@@ -41,7 +41,7 @@ const (
 // Mount adds the routes, all of them for gateway-bff only:
 //
 //	GET    .../phones                   all phones of the workspace, the deleted ones too
-//	POST   .../phones                   make one with the app of a build
+//	POST   .../phones                   make one, with the app of a build or without any
 //	GET    .../phones/apps              what one can be made with
 //	POST   .../phones/apps              a permit to send an app from one's own device
 //	GET    .../phones/{id}
@@ -152,6 +152,8 @@ func (h HTTP) list(w http.ResponseWriter, r *http.Request) {
 		"keeps_data": h.Service.platformsKept(),
 		// The platforms whose phones have a home screen, and as many apps as their owner puts on them.
 		"whole": platforms(h.Service.demos.Whole),
+		// And those that can be made without any app. The page asks for one where this does not stand, as with a service from before.
+		"without_app": platforms(h.Service.demos.Whole),
 	}
 	// The phones are there without billing-svc as well. Then the page says nothing about credit.
 	if credit, err := h.Service.builds.Balance(r.Context(), workspace); err == nil {

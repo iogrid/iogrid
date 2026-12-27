@@ -61,6 +61,7 @@ func TestPhonesForASignedInCustomer(t *testing.T) {
 		"open for others":      {"POST " + path + one + "/open?workspace_id=" + other, "", 403, ""},
 		"delete for others":    {"DELETE " + path + one + "?workspace_id=" + other, "", 403, ""},
 		"rename for others":    {"PATCH " + path + one + "?workspace_id=" + other, `{"name":"x"}`, 403, ""},
+		"make without an app":  {"POST " + path, `{"workspace_id":"` + mine + `","platform":"android","name":"N"}`, 409, "POST " + at + ` {"artifact":"","build_id":"","name":"N","platform":"android","temporary":false,"user":"` + me + `"}`},
 		"make for others":      {"POST " + path, `{"workspace_id":"` + other + `","build_id":"b"}`, 403, ""},
 		"send for others":      {"POST " + path + "/apps", `{"workspace_id":"` + other + `","file_name":"a.apk","bytes":7}`, 403, ""},
 		"no workspace":         {"POST " + path + one + "/open", "", 400, ""},

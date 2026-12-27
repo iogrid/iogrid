@@ -38,6 +38,7 @@ import (
 // Demos is what this package needs of demos.Service.
 type Demos interface {
 	CreateOwned(ctx context.Context, owner auth.Identity, buildID, artifact string, also func(pgx.Tx, *demos.Link) error) (*demos.Link, error)
+	CreateBare(ctx context.Context, owner auth.Identity, platform string, also func(pgx.Tx, *demos.Link) error) (*demos.Link, error)
 	KeepApp(ctx context.Context, buildID string) error
 	KeepApps(ctx context.Context, link string) (seen []string, err error)
 	AppsOf(ctx context.Context, q demos.Reader, links []string) (map[string][]demos.OwnedApp, error)
@@ -85,7 +86,7 @@ const (
 type Phone struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
-	// App and BuildID are those of its oldest app, and Apps are all of them, the oldest first.
+	// App and BuildID are those of its oldest app, and Apps are all of them, the oldest first. A phone may have none.
 	App      string           `json:"app"`
 	Platform string           `json:"platform"`
 	BuildID  string           `json:"build_id"`
@@ -380,6 +381,9 @@ func (s *Service) rows(ctx context.Context, where string, args ...any) (all []ro
 	for i := range all {
 		p := &all[i]
 		p.State, p.Keeps, p.Whole, p.Apps = Paused, p.Stays && s.keeps(p.Platform), p.Stays && s.demos.Whole(p.Platform), apps[p.link]
+		if p.Apps == nil {
+			p.Apps = []demos.OwnedApp{} // the page hears a list, and no null
+		}
 		if p.demo != nil {
 			stand, known := stands[*p.demo] // an old one is forgotten after 90 days
 			switch {
@@ -488,9 +492,11 @@ func (s *Service) Apps(ctx context.Context, workspaceID string) ([]App, error) {
 
 // New is what a new phone is made with.
 type NewPhone struct {
+	// BuildID is the build with its first app. Empty: it has none, and Platform says which phone it is.
 	BuildID string `json:"build_id"`
 	// Artifact names the result with the app. It may be empty if there is only one.
 	Artifact string `json:"artifact"`
+	Platform string `json:"platform"`
 	// Name is what its owner calls it. Empty: see ownName. A phone with one app and nothing else is called as that.
 	Name string `json:"name"`
 	// Temporary: it is gone after its first opening.
@@ -499,7 +505,7 @@ type NewPhone struct {
 	User string `json:"user"`
 }
 
-// Make makes a phone with the app of a finished build. It is not opened by that.
+// Make makes a phone with the app of a finished build, or without any. It is not opened by that.
 func (s *Service) Make(ctx context.Context, workspaceID string, n NewPhone) (*Phone, error) {
 	name := ""
 	if n.Name != "" {
@@ -511,7 +517,7 @@ func (s *Service) Make(ctx context.Context, workspaceID string, n NewPhone) (*Ph
 	id := newID()
 	// Its orders count for a key of the workspace's phones, by this name in billing-svc: whoever is signed in has none.
 	owner := auth.Identity{WorkspaceID: workspaceID, UserID: n.User, KeyName: "phones:" + workspaceID}
-	link, err := s.demos.CreateOwned(ctx, owner, n.BuildID, n.Artifact, func(tx pgx.Tx, l *demos.Link) error {
+	also := func(tx pgx.Tx, l *demos.Link) error {
 		if l.Platform == builds.PlatformIOS && !s.iphones[workspaceID] {
 			return ErrIPhone
 		}
@@ -530,7 +536,14 @@ INSERT INTO build_gateway_phones (id, workspace_id, name, app, platform, build_i
 			return err
 		}
 		return s.many(ctx, tx, workspaceID)
-	})
+	}
+	var link *demos.Link
+	var err error
+	if n.BuildID == "" && n.Artifact == "" && n.Platform != "" {
+		link, err = s.demos.CreateBare(ctx, owner, n.Platform, also)
+	} else {
+		link, err = s.demos.CreateOwned(ctx, owner, n.BuildID, n.Artifact, also)
+	}
 	if err != nil {
 		return nil, err
 	}

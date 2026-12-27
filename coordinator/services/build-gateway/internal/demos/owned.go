@@ -44,17 +44,36 @@ func (s *Service) CreateOwned(ctx context.Context, owner auth.Identity, buildID,
 	if err != nil {
 		return nil, err
 	}
+	l := &Link{BuildID: b.ID, Artifact: found.Name, App: app.name, Platform: b.Platform}
+	return s.insertOwned(ctx, owner, l, func(tx pgx.Tx) error {
+		return insertApp(ctx, tx, l.ID, OwnedApp{ID: l.ID, App: l.App, BuildID: b.ID, Artifact: l.Artifact, Bytes: found.SizeBytes, appID: app.id})
+	}, also)
+}
+
+// CreateBare makes such a link for a phone without any app: its owner has a home screen and what the system brings. So there is none where a
+// phone is locked to its app.
+func (s *Service) CreateBare(ctx context.Context, owner auth.Identity, platform string, also func(pgx.Tx, *Link) error) (*Link, error) {
+	switch {
+	case !s.on || !s.Shows(platform):
+		return nil, ErrOff
+	case !s.Whole(platform):
+		return nil, ErrNeedsApp
+	}
+	return s.insertOwned(ctx, owner, &Link{Platform: platform}, func(pgx.Tx) error { return nil }, also)
+}
+
+func (s *Service) insertOwned(ctx context.Context, owner auth.Identity, l *Link, apps func(pgx.Tx) error, also func(pgx.Tx, *Link) error) (*Link, error) {
+	l.ID = newID()
 	_, nobodys := newKey() // the reference is forgotten here, so nobody can start it as a visitor
-	l := &Link{ID: newID(), BuildID: b.ID, Artifact: found.Name, App: app.name, Platform: b.Platform}
 	expires, starts, _, _ := OwnLimits{}.stored()
 	return l, pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		if err := tx.QueryRow(ctx, `
 INSERT INTO build_gateway_demo_links (id, reference_sha256, build_id, workspace_id, made_by, artifact, app, platform, expires_at, starts_left, made_with, owned)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, TRUE) RETURNING created_at`,
-			l.ID, nobodys, b.ID, owner.WorkspaceID, owner.UserID, l.Artifact, l.App, l.Platform, expires, starts, owner.KeyName).Scan(&l.CreatedAt); err != nil {
+			l.ID, nobodys, l.BuildID, owner.WorkspaceID, owner.UserID, l.Artifact, l.App, l.Platform, expires, starts, owner.KeyName).Scan(&l.CreatedAt); err != nil {
 			return err
 		}
-		if err := insertApp(ctx, tx, l.ID, OwnedApp{ID: l.ID, App: l.App, BuildID: b.ID, Artifact: l.Artifact, Bytes: found.SizeBytes, appID: app.id}); err != nil {
+		if err := apps(tx); err != nil {
 			return err
 		}
 		return also(tx, l)
@@ -225,7 +244,7 @@ type Machine struct {
 	Saves bool
 
 	link string
-	apps []listedApp // of the phone of its owner, nil for one with a single app
+	apps []listedApp // of the phone of its owner, nil for one that is locked to its app
 }
 
 // WithMachine does f with the machine of a demo while nobody else changes the two, and keeps what f has made of Saves.

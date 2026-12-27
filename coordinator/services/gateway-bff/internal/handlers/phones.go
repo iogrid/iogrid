@@ -15,6 +15,7 @@ import (
 //
 //	GET    /api/v1/customer/phones?workspace_id=...
 //	POST   /api/v1/customer/phones {"workspace_id": "...", "build_id": "...", "artifact": "...", "name": "...", "temporary": false}
+//	       or without an app: {"workspace_id": "...", "platform": "android", "name": "...", "temporary": false}
 //	GET    /api/v1/customer/phones/apps?workspace_id=...
 //	POST   /api/v1/customer/phones/apps {"workspace_id": "...", "file_name": "...", "bytes": 1}
 //	GET    /api/v1/customer/phones/{id}?workspace_id=...
@@ -42,14 +43,19 @@ func (a *API) MakePhone(w http.ResponseWriter, r *http.Request) {
 		WorkspaceID string `json:"workspace_id"`
 		BuildID     string `json:"build_id"`
 		Artifact    string `json:"artifact"`
+		Platform    string `json:"platform"`
 		Name        string `json:"name"`
 		Temporary   bool   `json:"temporary"`
 	}
 	if !phoneBody(w, r, &in) {
 		return
 	}
-	body, _ := json.Marshal(map[string]any{
-		"build_id": in.BuildID, "artifact": in.Artifact, "name": in.Name, "temporary": in.Temporary, "user": signedIn(r)})
+	about := map[string]any{
+		"build_id": in.BuildID, "artifact": in.Artifact, "name": in.Name, "temporary": in.Temporary, "user": signedIn(r)}
+	if in.Platform != "" { // a build-gateway from before does not know the word, and refuses a body with it
+		about["platform"] = in.Platform
+	}
+	body, _ := json.Marshal(about)
 	a.asSpender(w, r, in.WorkspaceID, "/phones", body)
 }
 

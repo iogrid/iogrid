@@ -372,7 +372,7 @@ func TestHTTP(t *testing.T) {
 		t.Errorf("open again: %d %v", code, again)
 	}
 	code, list, _ := call("GET", base, "", token...)
-	if code != 200 || len(list["phones"].([]any)) != 1 || len(list["platforms"].([]any)) != 2 || len(list["keeps_data"].([]any)) != 2 {
+	if code != 200 || len(list["phones"].([]any)) != 1 || len(list["platforms"].([]any)) != 2 || len(list["keeps_data"].([]any)) != 2 || len(list["without_app"].([]any)) != 2 {
 		t.Errorf("list: %d %v", code, list)
 	}
 	if c, _ := list["credit"].(map[string]any); c["available"] == nil || c["prices_per_minute"].(map[string]any)["android"] == nil {
