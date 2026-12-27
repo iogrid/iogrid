@@ -1,14 +1,16 @@
-// ai-sound stands in the images for sound in front of a program that knows nothing of OpenAI's API:
-// whisper.cpp, which writes down what is said, and Piper, which speaks.
+// ai-sound stands in the images for sound, and natively on a Mac, in front of a program that knows nothing of
+// OpenAI's API: whisper.cpp, which writes down what is said, and Piper, which speaks.
 //
 //	ai-sound transcribe [-at-once 2] -- whisper-server --model FILE --host 127.0.0.1 --port {port}
 //	ai-sound speak [-at-once 2] -voice ljspeech=FILE -voice norman=FILE -- piper
 //
+// On a Mac both listen on a file, and no port of it is open: -listen unix:FILE, and --host {socket}.
+//
 // It answers POST /v1/audio/transcriptions or POST /v1/audio/speech, and GET /health as soon as it can take a
 // call. Whoever asks has been checked by the door of ioGrid already: there is no key here.
 //
-// A sound lies in the folder -scratch while its call takes, which has to be memory and no disk. Nothing of a
-// call is ever printed, and what the programs behind print is thrown away.
+// A sound lies in the folder -scratch while its call takes, which has to be memory and no disk where there is
+// such a folder. Nothing of a call is ever printed, and what the programs behind print is thrown away.
 package main
 
 import (
@@ -33,6 +35,8 @@ type options struct {
 	ffmpeg  string
 	voices  map[string]string // the file of each voice
 	engine  []string          // the program behind, and its arguments
+	fit     bool              // listen only as long as the sound is
+	warm    string            // a sound of ours, written down once before the first call
 	timeout time.Duration
 }
 
@@ -56,10 +60,12 @@ func run(args []string) error {
 	}
 	o := options{voices: map[string]string{}, timeout: 5 * time.Minute}
 	flags := flag.NewFlagSet("ai-sound "+args[0], flag.ContinueOnError)
-	listen := flags.String("listen", ":8080", "address")
+	listen := flags.String("listen", ":8080", "address, or unix:FILE")
 	flags.IntVar(&o.atOnce, "at-once", 2, "calls that are answered at a time")
 	flags.StringVar(&o.scratch, "scratch", "/dev/shm", "folder in memory for the sound of a call")
 	flags.StringVar(&o.ffmpeg, "ffmpeg", "ffmpeg", "the program that reads and writes the forms of sound")
+	flags.BoolVar(&o.fit, "fit", false, "a short sound is heard as a short one, and not as 30 seconds: faster, and not for a model with a half for the Neural Engine")
+	flags.StringVar(&o.warm, "warm", "", "a sound that is written down once before the first call")
 	flags.Func("voice", "name=file of a voice, more than once", func(s string) error {
 		name, file, ok := strings.Cut(s, "=")
 		if !ok {
@@ -81,7 +87,11 @@ func run(args []string) error {
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 	defer stop()
-	socket, err := net.Listen("tcp", *listen)
+	network, address := "tcp", *listen
+	if file, ok := strings.CutPrefix(address, "unix:"); ok {
+		network, address = "unix", file
+	}
+	socket, err := net.Listen(network, address)
 	if err != nil {
 		return err
 	}

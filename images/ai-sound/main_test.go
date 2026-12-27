@@ -10,10 +10,12 @@ import (
 	"log"
 	"math"
 	"mime/multipart"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -55,9 +57,17 @@ func pretendWhisper(port string) {
 		_, _ = fmt.Fprintf(w, `{"language":%q,"duration":9,"text":"no","segments":[
 			{"id":0,"start":0,"end":1.5,"text":" It is %d","avg_logprob":-0.1,"words":[{"word":" It","start":0,"end":0.5},{"word":" is","start":0.5,"end":0.7},{"word":" %d","start":0.7,"end":1.5}]},
 			{"id":1,"start":1.5,"end":3,"text":" waterfall, 水火","words":[{"word":" water","start":1.5,"end":2},{"word":"fall","start":2,"end":2.5},{"word":",","start":2.5,"end":2.5},{"word":" 水","start":2.5,"end":2.7},{"word":"火","start":2.7,"end":3}]}]}`,
-			r.FormValue("language"), len(wav)-44, len(wav)-44)
+			r.FormValue("language")+r.FormValue("audio_ctx"), len(wav)-44, len(wav)-44)
 	})
-	log.Fatal(http.ListenAndServe("127.0.0.1:"+port, nil))
+	network, address := "tcp", "127.0.0.1:"+port
+	if strings.HasSuffix(port, ".sock") {
+		network, address = "unix", port
+	}
+	l, err := net.Listen(network, address)
+	if err != nil {
+		log.Fatal(err)
+	}
+	log.Fatal(http.Serve(l, nil)) //nolint:gosec // it is a test
 }
 
 // pretendPiper speaks a tenth of a second for each letter.
@@ -208,6 +218,48 @@ func speak(t *testing.T, url, body string) (int, []byte, error) {
 	defer func() { _ = resp.Body.Close() }()
 	sound, err := io.ReadAll(resp.Body)
 	return resp.StatusCode, sound, err
+}
+
+// On a Mac nothing of it has a port, and the first call is our own.
+func TestTranscribeOnAFile(t *testing.T) {
+	o := pretended(t)
+	o.engine = append(o.engine, "pretend-whisper", "{socket}")
+	o.atOnce, o.fit, o.warm = 1, true, filepath.Join(t.TempDir(), "warm.wav")
+	sound := append(tone(16000, 1), make([]byte, perSec/2)...)
+	if err := os.WriteFile(o.warm, append(wavHead(16000, len(sound)), sound...), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	e, err := startTranscribe(t.Context(), o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(o.scratch, "whisper-0.sock")); err != nil {
+		t.Error(err)
+	}
+	a, err := e.(*transcriber).hear(t.Context(), <-e.(*transcriber).free, &asked{language: "en"}, sound)
+	if err != nil || a.Language != "en750" {
+		t.Errorf("%+v, %v", a, err)
+	}
+	o.warm = "/nowhere"
+	if _, err := startTranscribe(t.Context(), o); err == nil {
+		t.Error("it is ready without its first sound")
+	}
+}
+
+func TestWindow(t *testing.T) {
+	quiet, loud := make([]byte, perSec/2), tone(16000, 0.5)
+	for _, c := range []struct {
+		seconds float64
+		end     []byte
+		want    int
+	}{{1, quiet, 750}, {14, quiet, 850}, {20.5, quiet, 1200}, {26, quiet, 1450}, {27, quiet, 0}, {60, quiet, 0}, {14, loud, 0}} {
+		if got := window(append(tone(16000, c.seconds), c.end...)); got != c.want {
+			t.Errorf("%g s: %d, not %d", c.seconds, got, c.want)
+		}
+	}
+	if window(nil) != 750 {
+		t.Error("nothing is a short sound")
+	}
 }
 
 func TestSpeak(t *testing.T) {

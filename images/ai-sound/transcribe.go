@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -35,20 +36,25 @@ const formats = "wav,mp3,mov,matroska,ogg,flac,aac,amr,aiff,caf,mpeg,mpegts"
 // transcriber gives each call to one whisper-server, which does one at a time.
 type transcriber struct {
 	options
-	free   chan string // addresses
+	free   chan *http.Client // one for each whisper-server
 	failed chan error
 }
 
 func startTranscribe(ctx context.Context, o options) (engine, error) {
-	t := &transcriber{options: o, free: make(chan string, o.atOnce), failed: make(chan error, o.atOnce)}
-	for range o.atOnce {
-		port, err := freePort()
-		if err != nil {
-			return nil, err
+	t := &transcriber{options: o, free: make(chan *http.Client, o.atOnce), failed: make(chan error, o.atOnce)}
+	for i := range o.atOnce {
+		var port string
+		network, address := "unix", filepath.Join(o.scratch, fmt.Sprintf("whisper-%d.sock", i))
+		if !slices.Contains(o.engine, "{socket}") {
+			var err error
+			if port, err = freePort(); err != nil {
+				return nil, err
+			}
+			network, address = "tcp", "127.0.0.1:"+port
 		}
 		args := make([]string, len(o.engine))
 		for i, a := range o.engine {
-			args[i] = strings.ReplaceAll(a, "{port}", port)
+			args[i] = strings.NewReplacer("{port}", port, "{socket}", address).Replace(a)
 		}
 		cmd := command(ctx, args[0], args[1:]...)
 		if err := cmd.Start(); err != nil {
@@ -60,13 +66,39 @@ func startTranscribe(ctx context.Context, o options) (engine, error) {
 			ended <- err
 			t.failed <- err
 		}()
-		address := "http://127.0.0.1:" + port
-		if err := healthy(ctx, address, ended); err != nil {
+		server := &http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, network, address)
+		}}}
+		if err := healthy(ctx, server, ended); err != nil {
 			return nil, err
 		}
-		t.free <- address
+		if err := t.warmUp(ctx, server); err != nil {
+			return nil, err
+		}
+		t.free <- server
 	}
 	return t, nil
+}
+
+// warmUp writes down a sound of ours. The first call makes the program ready for the graphics chip, and that
+// takes much longer than a call.
+func (t *transcriber) warmUp(ctx context.Context, server *http.Client) error {
+	if t.warm == "" {
+		return nil
+	}
+	sound, err := os.ReadFile(t.warm)
+	if err != nil {
+		return err
+	}
+	pcm, err := t.plain(ctx, sound)
+	if err != nil {
+		return err
+	}
+	a, err := t.hear(ctx, server, &asked{language: "en", temperature: "0"}, pcm)
+	if err == nil && a.Text == "" {
+		err = errors.New("the model hears nothing")
+	}
+	return err
 }
 
 func (t *transcriber) Failed() <-chan error { return t.failed }
@@ -89,9 +121,9 @@ func freePort() (string, error) {
 }
 
 // healthy waits until the model is loaded, which takes a while from a slow disk.
-func healthy(ctx context.Context, address string, ended <-chan error) error {
+func healthy(ctx context.Context, server *http.Client, ended <-chan error) error {
 	for {
-		if resp, err := http.Get(address + "/health"); err == nil {
+		if resp, err := server.Get("http://whisper/health"); err == nil {
 			_ = resp.Body.Close()
 			if resp.StatusCode == http.StatusOK {
 				return nil
@@ -125,7 +157,7 @@ func (t *transcriber) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), t.timeout)
 	defer cancel()
-	var server string
+	var server *http.Client
 	select {
 	case server = <-t.free:
 		defer func() { t.free <- server }()
@@ -233,23 +265,26 @@ type segment struct {
 }
 
 // hear asks whisper-server.
-func (t *transcriber) hear(ctx context.Context, server string, q *asked, pcm []byte) (*answer, error) {
+func (t *transcriber) hear(ctx context.Context, server *http.Client, q *asked, pcm []byte) (*answer, error) {
 	var body bytes.Buffer
 	form := multipart.NewWriter(&body)
 	for _, f := range [][2]string{{"response_format", "verbose_json"}, {"language", q.language}, {"prompt", q.prompt}, {"temperature", q.temperature},
 		{"no_language_probabilities", "true"}, {"split_on_word", "true"}, {"max_len", "1000"}} {
 		_ = form.WriteField(f[0], f[1]) // a buffer takes everything
 	}
+	if n := window(pcm); t.fit && n > 0 {
+		_ = form.WriteField("audio_ctx", strconv.Itoa(n))
+	}
 	part, _ := form.CreateFormFile("file", "sound.wav")
 	_, _ = part.Write(wavHead(16000, len(pcm)))
 	_, _ = part.Write(pcm)
 	_ = form.Close()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, server+"/inference", &body)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://whisper/inference", &body)
 	if err != nil {
 		return nil, err
 	}
 	req.Header.Set("Content-Type", form.FormDataContentType())
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := server.Do(req)
 	if err != nil {
 		return nil, err
 	}
@@ -276,6 +311,24 @@ func (t *transcriber) hear(ctx context.Context, server string, q *asked, pcm []b
 	}
 	a.Text = strings.TrimSpace(text.String())
 	return a, nil
+}
+
+// window is how much whisper has to listen to, in fiftieths of a second, or 0 for the usual 30 seconds. It is
+// less only for a sound that ends in half a second of silence: without that the model goes on where nobody
+// speaks. The rule was measured with the answers of voice interviews.
+func window(pcm []byte) int {
+	const loud = 330 // a hundredth of the most
+	tail := pcm[max(len(pcm)-perSec/2, 0):]
+	for i := 0; i+1 < len(tail); i += 2 {
+		if v := int16(binary.LittleEndian.Uint16(tail[i:])); v > loud || v < -loud {
+			return 0
+		}
+	}
+	seconds := len(pcm) / perSec
+	if seconds+3 >= 30 {
+		return 0
+	}
+	return 50 * max(15, seconds+3)
 }
 
 // join makes words of the pieces of a segment. A piece with a space before it begins a word; without one it
