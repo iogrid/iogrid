@@ -53,8 +53,8 @@ openssl enc -aes-256-cbc -pbkdf2 -iter 600000 -salt -pass file:key.txt -in app.i
 gh release create testflight-app app.bin --draft --title testflight-app --notes "A locked file on its way."
 ```
 
-`key.txt` holds one line of random letters, and the same line is the secret `TESTFLIGHT_FILE_KEY`. Take the draft away when
-the app has arrived.
+`key.txt` holds one line of random letters, and the same line is the secret `TESTFLIGHT_FILE_KEY`:
+`gh secret set TESTFLIGHT_FILE_KEY < key.txt`. Take the draft away when the app has arrived.
 
 ## The result
 
