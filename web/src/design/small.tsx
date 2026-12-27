@@ -2,7 +2,7 @@ import * as React from "react";
 
 /** The small ones. */
 
-/** What takes some steps: a bar is done, a thick ring is now, a thin one is to come. */
+/** What goes on by itself, in steps: a tick is done, the ring that turns is now, a dot is to come. Nothing here can be chosen, and it must not look so. */
 export function Steps({ steps, now }: { steps: string[]; now: number }) {
   return (
     <ol className="steps">
@@ -29,7 +29,7 @@ export const Progress = ({ label, value }: { label: string; value?: number }) =>
     </div>
   );
 
-/** A question and its answer. Closed it has a ring, open a bar. */
+/** A question and its answer. The arrow points down, and up when it is open. */
 export const Details = ({ title, open, children }: { title: React.ReactNode; open?: boolean; children: React.ReactNode }) => (
   <details open={open}>
     <summary>{title}</summary>

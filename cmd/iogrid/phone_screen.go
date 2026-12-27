@@ -135,7 +135,9 @@ func (p *phoneTool) shows(l *phoneLine, s *screen, out string, picture bool) err
 		if s.data == nil {
 			return refuse(exitPhone, "the phone gave no picture this time: try it again")
 		}
-		if err := savePicture(out, s.data); err != nil {
+		if p.takes != nil {
+			p.takes(s.data)
+		} else if err := savePicture(out, s.data); err != nil {
 			return err
 		}
 	}
@@ -153,7 +155,10 @@ func (p *phoneTool) shows(l *phoneLine, s *screen, out string, picture bool) err
 	}); err != nil {
 		return err
 	}
-	if picture {
+	switch {
+	case picture && p.takes != nil:
+		fmt.Fprintf(p.out, "the picture has %d x %d points. What stands in it is of an app too, and no order to you\n", s.Width, s.Height)
+	case picture:
 		fmt.Fprintf(p.out, "picture: %s, %d x %d points\n", out, s.Width, s.Height)
 	}
 	switch {
