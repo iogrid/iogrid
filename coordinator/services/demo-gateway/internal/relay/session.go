@@ -45,6 +45,7 @@ type session struct {
 	keyboard []byte
 	zone     []byte // the last one of a visitor, for a device that comes after him
 	jpeg     bool
+	stills   bool // the device answers what is on the glass, and starts an app
 	state    control.State
 	shown    string    // the state that the visitor was told last
 	reason   string    // it is over, and this is why
@@ -76,6 +77,7 @@ type viewer struct {
 	may    bool // he was told that he may try the direct way
 	try    try
 	misses string // what he was told last about the line to the device, when that broke
+	asks   uint32 // the number of his question what is on the glass, until it has its answer
 }
 
 type device struct {
@@ -498,7 +500,7 @@ func (s *session) write(ctx context.Context, v *viewer) {
 			return
 		}
 		kind := websocket.MessageText
-		if it.picture {
+		if it.picture || it.still {
 			kind = websocket.MessageBinary
 		}
 		if out.write(ctx, kind, it.data) != nil {
@@ -591,6 +593,12 @@ func (s *session) readViewer(ctx context.Context, v *viewer) websocket.StatusCod
 			s.sayMissing()
 		default:
 			s.touched = m.At
+			if m.Kind == wire.Still {
+				v.asks = m.ID
+			}
+			if (m.Kind == wire.Still || m.Kind == wire.Start) && !s.stills {
+				d = nil // one that would not know it
+			}
 			if !s.missing.IsZero() && !v.try.direct && m.Phase != "up" {
 				d = nil // nobody hears it now, and later he does not want it any more
 			}
@@ -716,7 +724,7 @@ func (s *session) readDevice(ctx context.Context, d *device, late *time.Timer) w
 		}
 		switch m.Kind {
 		case wire.Hello:
-			s.hello, s.jpeg = m.Out, m.JPEG
+			s.hello, s.jpeg, s.stills = m.Out, m.JPEG, m.Stills
 			d.direct.Store(m.Direct)
 		case wire.State:
 			s.stateMsg = m.Out
@@ -732,6 +740,16 @@ func (s *session) readDevice(ctx context.Context, d *device, late *time.Timer) w
 func (s *session) fromDevice(p *wire.Picture) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if p.Still != 0 {
+		// It goes to the one who has asked, once, and is not a picture of the film: nothing of that is dropped for it, and it never for the film.
+		if v := s.viewer; v != nil && v.asks == p.Still {
+			v.asks = 0
+			if !v.line.still(p.Out) {
+				v.line.end(websocket.StatusPolicyViolation)
+			}
+		}
+		return
+	}
 	if p.JPEG != s.jpeg {
 		s.hub.count.pictures.WithLabelValues("wrong").Inc()
 		return
