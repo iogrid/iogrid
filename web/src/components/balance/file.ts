@@ -30,8 +30,8 @@ function row(l: Line): string {
     cell(l.more ?? ""),
     exact(l.amount),
     l.then === null ? "" : exact(l.then),
-    l.paid ? (l.paid.price / 100).toFixed(2) : "",
-    l.paid?.currency.toUpperCase() ?? "",
+    l.paid?.price === undefined ? "" : (l.paid.price / 100).toFixed(2),
+    l.paid?.price === undefined ? "" : l.paid.currency.toUpperCase(),
     l.paid?.id ?? "",
   ].join(",");
 }

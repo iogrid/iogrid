@@ -32,6 +32,18 @@ it("a month as a file has every line of it, exact, with what was paid, and no na
   ]);
 });
 
+it("a purchase from before the oldest line has the price of all its payments, or none where that is not known", () => {
+  const top = (added: string, more: object = {}) =>
+    ({ id: "t-1", amount: "50000000000", price: 400, currency: "usd", added, taken_back: "0", state: "added", created_at: at(3, 9), ...more }) as TopUp;
+  const of = (t: TopUp) => {
+    const [month] = months(history({ lines: [], has: 0n, topups: [t], names: { mac: "", receipt: String }, network: "devnet" }), []);
+    return table(month).split("\r\n")[1];
+  };
+  expect(of(top("50000000000"))).toMatch(/,Bought,"4\.00 dollars, paid with Ping\.",50,,4\.00,USD,t-1$/);
+  expect(of(top("100000000000", { twice: true }))).toMatch(/,Bought,"8\.00 dollars, paid with Ping\.",100,,8\.00,USD,t-1$/);
+  expect(of(top("80000000000", { twice: true }))).toMatch(/,Bought,"Paid with Ping, more than once\.",80,,,,t-1$/);
+});
+
 it.each([[0n], [15n]])("the lines of a file come to what the page says of the month, also with %s GRID used by a phone that is open", (used) => {
   const GRID = 1_000_000_000n;
   const minutesAgo = (n: number) => new Date(Date.now() - n * 60_000).toISOString();

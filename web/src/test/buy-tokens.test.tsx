@@ -762,6 +762,42 @@ describe("an order that is paid in another tab", () => {
     expect(stood).toEqual(["100, waiting", "150, added"]);
   });
 
+  it("says on the page that is still open what is here now when it is paid a second time", async () => {
+    address = `topup=${OWN}`;
+    vi.useFakeTimers();
+    topups.mockResolvedValue(shop([added()]));
+    balance.mockResolvedValue(books(150, [LINE]));
+    render(<Billing />);
+    await passes(0);
+    const card = panel();
+    const twice = "You have paid more than once, so you have got the GRID of each payment.";
+    expect(card).toHaveTextContent(/50 GRID are here\.\s*You have 150 GRID\./);
+    expect(card).not.toHaveTextContent(twice);
+    const stood = watch();
+    await passes(60_000);
+    topups.mockClear();
+    const list = late();
+    topups.mockReturnValue(list.answer);
+    balance.mockResolvedValue(books(200, [{ ...LINE, id: 2 }, LINE]));
+    await passes(20_000);
+    const says = () => {
+      expect(panel(), "the same card at the same place").toBe(card);
+      expect(within(card!).getByRole("heading")).toHaveTextContent("100 GRID are here.");
+      expect(card).toHaveTextContent("You have 200 GRID.");
+      expect(card!.textContent!.split(twice)).toHaveLength(2);
+      expect(stood, "one change, and the order was never on its way again").toEqual(["150, added", "200, added"]);
+    };
+    says();
+    expect(topups, "the list is asked for the rest").toHaveBeenCalled();
+    await list.comes(shop([{ ...added(), added: String(100 * GRID), twice: true }]));
+    await passes(0);
+    says();
+    const asked = topups.mock.calls.length;
+    await passes(300_000);
+    says();
+    expect(topups, "and not for ever").toHaveBeenCalledTimes(asked);
+  });
+
   it("is not called added before the balance has its tokens, and nobody can pay it again meanwhile", async () => {
     const stood = await begins();
     const money = late();
@@ -980,6 +1016,27 @@ describe("the time of a purchase", () => {
     render(<Billing />);
     expect(await within(await screen.findByTestId("history")).findByText(/paid with Ping\./)).toBeInTheDocument();
     expect(screen.getByTestId("history")).toHaveTextContent(`Ordered ${whenOf(now)}`);
+  });
+
+  const SECOND = { ...LINE, id: 2, at: "2026-12-25T11:31:00Z" };
+  const both = `${whenOf(LINE.at)} and ${whenOf(SECOND.at)}`;
+  const grids = (n: number) => String(n * GRID);
+  it.each<[string, object, object[], Record<string, string | undefined>]>([
+    ["one payment", { added: grids(50) }, [LINE], { Bought: "50 GRID", Paid: "4.00 dollars, with Ping", "Paid on": whenOf(LINE.at) }],
+    ["two payments", { added: grids(100), twice: true }, [SECOND, LINE], { Bought: "100 GRID", Paid: "8.00 dollars, in 2 payments, with Ping", "Paid on": both }],
+    ["a second one that only the balance knows of", { added: grids(50) }, [SECOND, LINE], { Bought: "100 GRID", Paid: "8.00 dollars, in 2 payments, with Ping", "Paid on": both }],
+    ["two, one of them given back", { added: grids(50), taken_back: grids(50), twice: true }, [SECOND, LINE], { Bought: "100 GRID", Paid: "8.00 dollars, in 2 payments, with Ping", "Paid on": both }],
+    ["two, both older than the list", { added: grids(100), twice: true }, [], { Bought: "100 GRID", Paid: "8.00 dollars, in 2 payments, with Ping", "Paid on": undefined }],
+    ["two, one older than the list", { added: grids(100), twice: true }, [SECOND], { Bought: "100 GRID", Paid: "8.00 dollars, in 2 payments, with Ping", "Paid on": undefined }],
+    // One of us can book another amount by hand. What was paid for it is not known here.
+    ["two, one of another amount", { added: grids(80), twice: true }, [{ ...SECOND, amount: grids(30) }, LINE], { Bought: "80 GRID", Paid: "More than once, with Ping", "Paid on": both }],
+    ["two that only look like three", { added: grids(150), twice: true }, [{ ...SECOND, amount: grids(100) }, LINE], { Bought: "150 GRID", Paid: "More than once, with Ping", "Paid on": both }],
+  ])("the rows of the receipt count every payment: %s", async (_, order, lines, says) => {
+    topups.mockResolvedValue(shop([top("added", { id: OWN, ...order })]));
+    balance.mockResolvedValue({ ...(await balance()), lines });
+    render(<Paper />);
+    const rows = await facts();
+    expect(Object.fromEntries(Object.keys(says).map((name) => [name, rows[name]]))).toEqual(says);
   });
 });
 

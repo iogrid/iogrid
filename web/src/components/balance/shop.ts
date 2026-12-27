@@ -87,9 +87,33 @@ export function booked({ id }: TopUp, lines: BalanceLine[] = []): bigint | undef
   return own.length ? own.reduce((sum, l) => sum + BigInt(l.amount), 0n) : undefined;
 }
 
-/** The balance knows of a payment that the list of the orders does not know yet. */
+/** The payments of a purchase that the lines of the balance tell of, the first one first. Each has its own line. */
+const payments = ({ id }: TopUp, lines: BalanceLine[] = []) =>
+  lines.filter((l) => l.kind === "topup" && l.topup === id && BigInt(l.amount) > 0n).reverse();
+const sumOf = (lines: BalanceLine[]) => lines.reduce((sum, l) => sum + BigInt(l.amount), 0n);
+
+/** All that has ever come in for a purchase, also what went back to the buyer after that. */
+const everIn = (t: TopUp) => BigInt(t.added) + BigInt(t.taken_back);
+
+/** The balance knows of a payment, the first one or one more, that the list of the orders does not know yet. */
 export const isAhead = (t: TopUp, lines?: BalanceLine[]) =>
-  t.added === "0" && t.taken_back === "0" && t.state !== "help" && t.state !== "closed" && booked(t, lines) !== undefined;
+  t.state !== "help" && t.state !== "closed" && sumOf(payments(t, lines)) > everIn(t);
+
+/**
+ * What somebody has bought and paid with one order, all payments of it together. Our service says only that there
+ * was more than one. Each of them is the whole price for the whole amount, so their number is known where the sum
+ * and the lines of the balance agree on it. Where they do not (one of us has booked another amount by hand),
+ * neither number nor price is said.
+ */
+export function paidFor(t: TopUp, lines?: BalanceLine[]): { grid: string; price?: number; times: number; at: string[] } {
+  const own = payments(t, lines);
+  if (!t.twice) return { grid: t.amount, price: t.price, times: 1, at: own.slice(-1).map((l) => l.at) };
+  const sum = everIn(t);
+  const all = sumOf(own) === sum; // the oldest lines of a long list are not there
+  const times = Number(sum / BigInt(t.amount));
+  const sure = times > 1 && BigInt(t.amount) * BigInt(times) === sum && (!all || own.length === times);
+  return { grid: String(sum), price: sure ? t.price * times : undefined, times, at: all ? own.map((l) => l.at) : [] };
+}
 
 /** So many lines the balance has at most. */
 const LINES = 50;
@@ -99,12 +123,16 @@ const reach = (lines: BalanceLine[], { created_at: at }: TopUp) => lines.length 
 /**
  * A purchase beside the balance. The two are two answers, and either can be the newer one: the one that
  * knows first of a payment takes the other along. So nobody sees his new balance beside an order that still
- * asks for its money, nor an order that is added beside the balance of before.
+ * asks for its money, nor an order that is added beside the balance of before, nor the GRID of one payment beside
+ * the balance after two.
  */
 export function beside(t: TopUp, balance: Shown | null, failed: boolean): TopUp {
-  const sum = booked(t, balance?.books.lines);
-  if (isAhead(t, balance?.books.lines)) {
-    return sum! > 0n ? { ...t, state: "added", added: String(sum) } : { ...t, state: "taken_back", taken_back: t.amount };
+  const lines = balance?.books.lines;
+  const sum = booked(t, lines);
+  if (isAhead(t, lines)) {
+    const own = payments(t, lines);
+    const added = String(sumOf(own) - BigInt(t.taken_back));
+    return { ...t, state: "added", added, twice: t.twice || own.length > 1 };
   }
   // That balance was read for the orders as they were before, or before they were here. The next one is on its way.
   const before = balance && reach(balance.books.lines, t) && !balance.moved.split(",").includes(cameIn(t));
