@@ -162,6 +162,7 @@ func TestPgStore_ProviderCRUD(t *testing.T) {
 			Platform: PlatformMacOS, Architecture: "arm64", OSVersion: "macOS 26.5.1 Tahoe",
 			DaemonVersion: "0.1.4", TotalMemoryMiB: 16384, CPUModel: "Apple M1", CPULogicalCores: 8,
 			GPUModels: []string{},
+			Cards:     []Card{{Name: "a card", MemoryMiB: 12288, Driver: "550.90.12", Cannot: "a sentence"}},
 		},
 		Capabilities: Capability{
 			SupportedTypes:   []string{"bandwidth", "ios_build"},
@@ -169,6 +170,8 @@ func TestPgStore_ProviderCRUD(t *testing.T) {
 			HostMacosVersion: 15, // #746: migration 0003 column round-trip
 
 			AndroidBuildEnabled: true,
+			ProgramEnabled:      true,
+			InternetEnabled:     true,
 		},
 	}
 	if err := s.CreateProvider(ctx, p); err != nil {
@@ -197,8 +200,12 @@ func TestPgStore_ProviderCRUD(t *testing.T) {
 	if !got.Capabilities.AndroidBuildEnabled {
 		t.Fatal("android_build_enabled round-trip")
 	}
+	if !got.Capabilities.ProgramEnabled || !got.Capabilities.InternetEnabled {
+		t.Fatalf("programs round-trip: %+v", got.Capabilities)
+	}
 
 	got.DisplayName, got.Capabilities.AndroidBuildEnabled = "renamed", false
+	got.Capabilities.InternetEnabled = false
 	if err := s.UpdateProvider(ctx, got); err != nil {
 		t.Fatalf("update: %v", err)
 	}
@@ -206,8 +213,16 @@ func TestPgStore_ProviderCRUD(t *testing.T) {
 	if !reflect.DeepEqual(after.HostInfo, p.HostInfo) {
 		t.Fatalf("host info after an update: %+v", after.HostInfo)
 	}
-	if after.DisplayName != "renamed" || after.Capabilities.AndroidBuildEnabled {
+	if after.DisplayName != "renamed" || after.Capabilities.AndroidBuildEnabled ||
+		after.Capabilities.InternetEnabled || !after.Capabilities.ProgramEnabled {
 		t.Fatalf("update did not stick: %q, %+v", after.DisplayName, after.Capabilities)
+	}
+	after.HostInfo.Cards = nil
+	if err := s.UpdateProvider(ctx, after); err != nil {
+		t.Fatalf("a computer without a card: %v", err)
+	}
+	if none, _ := s.GetProvider(ctx, p.ID); len(none.HostInfo.Cards) != 0 {
+		t.Fatalf("cards that are gone: %+v", none.HostInfo.Cards)
 	}
 
 	if _, err := s.GetProvider(ctx, uuid.NewString()); err == nil {
