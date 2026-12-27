@@ -840,7 +840,7 @@ test("each end of a payment has its sentence, and is counted once", async () => 
   await expect(returned).toContainText("Not paid yet");
   await expect(returned.getByRole("link", { name: "Continue to the payment" })).toHaveAttribute("href", new RegExp(payment));
   await at(payment, "expire");
-  await expect(returned).toContainText("Not paid in time", { timeout: 20_000 });
+  await expect(returned).toContainText("Time is over for this order.", { timeout: 20_000 });
   expect(await credit(ws)).toBe(217.5);
   // His money arrives after that, and then a second time.
   await pays(payment);
@@ -890,7 +890,7 @@ test("a buyer cancels an order, and money that comes after all is still his", as
   await expect(returned.getByRole("alert")).toContainText("nothing has changed");
   await grid.gateway.start();
   await returned.getByRole("button", { name: "Cancel this order" }).click();
-  await expect(page.getByRole("status").filter({ hasText: "The order is cancelled. Nothing was charged." })).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: "The order is cancelled. Nothing was charged. If the payment tab is still open, close it." })).toBeVisible();
   await expect(returned).toHaveCount(0);
   await expect(page.getByTestId("top-up").filter({ hasText: "Not paid yet" })).toHaveCount(0);
   await forCustomers(page, MONEY);
@@ -921,7 +921,7 @@ test("back on a device without a session, the page says what became of the payme
     const way = `/balance?workspace=${first.workspace}&topup=${topup}&payment=made-up`;
     await page.goto(`${grid.webUrl}${way}`);
     await expect(page).toHaveURL((url) => url.pathname === "/payment" && url.searchParams.get("callbackUrl") === way);
-    await expect(page.getByRole("heading", { name: "Thank you." })).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1, name: says })).toBeVisible();
     const main = page.locator("main");
     await expect(main.getByRole("link", { name: "Sign in" })).toHaveAttribute("href", `/in?${new URLSearchParams({ to: way })}`);
     await expect(main.getByRole("status")).toContainText(says);
@@ -1033,6 +1033,7 @@ test("a customer connects his Ping wallet with a code, and only his own yes coun
   await forCustomers(page, ["[data-testid=wallet]"]);
 
   await card.getByRole("button", { name: /^Disconnect/ }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Disconnect" }).click();
   await expect(card).toContainText("Your wallet is disconnected.");
   await expect(card.getByRole("button", { name: "Connect my Ping wallet" })).toBeVisible();
 

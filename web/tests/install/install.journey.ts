@@ -506,7 +506,7 @@ test("the preview of a messenger tells nothing, and everybody gets the same page
     const { status, body } = await get(`/install/${system}`);
     expect([status, body === readFileSync(path.join(__dirname, "../../public/install", system), "utf8")], system).toEqual([200, true]);
   }
-  expect((await get("/install")).body).toContain("Install iogrid");
+  expect((await get("/install")).body).toContain("Install ioGrid");
   const apple = await get("/.well-known/apple-app-site-association");
   expect([apple.status, apple.type]).toEqual([200, "application/json"]);
   expect(apple.body).not.toContain("/install/");

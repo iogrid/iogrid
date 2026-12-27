@@ -282,6 +282,29 @@ describe("one balance", () => {
     expect(screen.getByTestId("late")).toHaveTextContent("+70 not in your balance yet. It comes by itself; if that takes more than an hour");
   });
 
+  it("lets him change where it goes before he has earned anything", async () => {
+    const wallet = { id: "w", address: "9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin", set_at: "", usable_at: "", usable: true };
+    const nothing = { earned: sum(0, 0), waiting: sum(0, 0), payable: sum(0, 0), in_balance: "0" };
+    answers[`${EARNED}/wallet`] = { network: "devnet", wallet };
+    answers["/api/v1/customer/billing/sends"] = { offered: true, least: grid(1), most: grid(100), waits: "0", today: grid(5000) };
+    const open = async (goes_to: "balance" | "wallet") => {
+      answers[EARNED] = earnings({ ...nothing, goes_to });
+      const page = render(
+        <WalletProvider>
+          <SendPage person={PERSON} />
+        </WalletProvider>,
+      );
+      await passes(0);
+      await passes(0);
+      return page;
+    };
+    const { unmount } = await open("wallet");
+    expect(within(screen.getByTestId("always")).getByRole("button", { name: "Keep it here" })).toBeVisible();
+    unmount();
+    await open("balance"); // nothing earned and nothing to turn back
+    expect(screen.queryByTestId("always")).toBeNull();
+  });
+
   it("sends what he earns to his wallet by itself when he wants that", async () => {
     const wallet = { id: "w", address: "9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin", set_at: "", usable_at: "", usable: true };
     answers[`${EARNED}/wallet`] = { network: "devnet", wallet, connects_ping: true };
@@ -449,8 +472,7 @@ describe("one balance", () => {
     expect(says()).toContain("12 on the way to your wallet right now.");
     expect(says()).toContain("10 GRID are held back while an account is looked at. They are not in the number.");
     expect(history().getByRole("link", { name: "What my Macs earned" })).toHaveAttribute("href", "/balance/earned");
-    expect(history().getByRole("link", { name: "What I used, day by day" })).toHaveAttribute("href", "/balance/used");
-    expect(history().getByRole("link", { name: "My wallets" })).toHaveAttribute("href", "/balance/wallets");
+    expect(history().getByRole("link", { name: "My wallet" })).toHaveAttribute("href", "/balance/earned#wallet");
   });
 
   it("leaves what he earned out of the balance of a company, and says where it is", async () => {

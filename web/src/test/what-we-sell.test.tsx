@@ -607,7 +607,7 @@ describe("work that cannot be ordered is not sold", () => {
 
   it("finds the pages", () => {
     expect(SIGNED_IN.map((p) => p.route)).toEqual(
-      expect.arrayContaining(["/macs", "/balance/earned", "/balance/wallets", "/you"]),
+      expect.arrayContaining(["/macs", "/balance/earned", "/you"]),
     );
     expect(PUBLIC.map((p) => p.route)).toEqual(
       expect.arrayContaining(["/", ...KEYS.map((k) => product(k).page)]),

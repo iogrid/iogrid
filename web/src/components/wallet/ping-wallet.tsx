@@ -3,9 +3,10 @@
 import * as React from "react";
 import { isPhone } from "@/components/wallet/get-wallet";
 import { WalletProblem, type Problem } from "@/components/wallet/problem";
-import { Button } from "@/components/ui/button";
+import { Button, ButtonLink, Sheet } from "@/design";
 import { ApiError, browserApi } from "@/lib/api";
 import { formatWhen } from "@/lib/format";
+import { goes } from "@/lib/home/keep";
 import { SIZE, qrPath } from "@/lib/install/qr";
 import type { OwnerWallet, PingAsk } from "@/lib/types";
 import { useSettled } from "@/lib/use-settled";
@@ -32,7 +33,8 @@ export function PingWallet({
   heading = "h3",
 }: {
   mine: OwnerWallet;
-  onChange: (mine: OwnerWallet) => void;
+  /** `words`: what became of it, for a page that puts something else where this part stood. */
+  onChange: (mine: OwnerWallet, words?: string) => void;
   /** This page, for a new sign-in. */
   here: string;
   /** Connecting is the first thing to do here. */
@@ -43,6 +45,7 @@ export function PingWallet({
   const [asked, setAsked] = React.useState<PingAsk | null>(null);
   const [silent, setSilent] = React.useState(false);
   const [busy, setBusy] = React.useState(false);
+  const [asks, setAsks] = React.useState(false);
   const [problem, setProblem] = React.useState<Problem | null>(null);
   const [done, setDone] = React.useState("");
   const news = React.useRef<HTMLParagraphElement>(null);
@@ -136,6 +139,7 @@ export function PingWallet({
       if (code !== "ask_expired") setProblem({ text: inPlainWords(err), signIn: code === "sign_in_again" });
     } finally {
       setBusy(false);
+      setAsks(false);
     }
   }
   const ask = () => step(async () => show(await browserApi().post<PingAsk>(CONNECT, {})));
@@ -160,8 +164,15 @@ export function PingWallet({
     });
   const disconnect = (id: string) =>
     step(async () => {
-      change.current(await browserApi().post<OwnerWallet>(`${WALLET}/disconnect`, { id }));
-      setDone("Your wallet is disconnected. Nothing more is sent to it.");
+      const now = await browserApi().post<OwnerWallet>(`${WALLET}/disconnect`, { id });
+      // To a wallet that he connects one day, nothing goes by itself before he says so.
+      const back = await goes("balance").then(
+        () => "",
+        () => " If what your Macs earn went to it by itself, that now waits for your next wallet.",
+      );
+      const words = `Your wallet is disconnected. Nothing more is sent to it.${back}`;
+      change.current(now, words);
+      setDone(words);
     });
 
   const { wallet } = mine;
@@ -169,8 +180,8 @@ export function PingWallet({
   const ready = useSettled(`${asked?.state} ${wallet?.id}`);
   const waiting = busy || !ready;
   return (
-    <div className="mt-3 text-sm">
-      <p ref={news} tabIndex={-1} role="status" className={done ? "mb-3" : "sr-only"}>
+    <div style={{ marginTop: 14 }}>
+      <p ref={news} tabIndex={-1} role="status" className={done ? "outline-none" : "vh"} style={done ? { marginBottom: 14 } : undefined}>
         {done}
       </p>
       {asked ? (
@@ -185,20 +196,30 @@ export function PingWallet({
           onAgain={ask}
         />
       ) : (
-        <div className="flex flex-wrap gap-2">
+        <div className="row">
           {mine.connects_ping && !wallet?.ping ? (
-            <Button type="button" variant={first ? "default" : "outline"} size={first ? "lg" : undefined} disabled={waiting} onClick={ask}>
+            <Button look={first ? "full" : "line"} disabled={waiting} onClick={ask}>
               Connect my Ping wallet
             </Button>
           ) : null}
           {wallet ? (
-            <Button type="button" variant="outline" disabled={waiting} onClick={() => disconnect(wallet.id)}>
+            <Button look="line" disabled={waiting} onClick={() => setAsks(true)} about={`the wallet that ends in ${lastFour(wallet.address)}`}>
               Disconnect
-              <span className="sr-only"> the wallet that ends in {lastFour(wallet.address)}</span>
             </Button>
           ) : null}
         </div>
       )}
+      {wallet ? (
+        <Sheet open={asks} title={`Disconnect the wallet that ends in ${lastFour(wallet.address)}?`} onClose={() => setAsks(false)}>
+          <p className="soft">Then nothing more is sent to it. What is in it stays yours.</p>
+          <div className="row" style={{ marginTop: 20 }}>
+            <Button onClick={() => setAsks(false)}>Keep it</Button>
+            <Button look="line" busy={busy} onClick={() => disconnect(wallet.id)}>
+              Disconnect
+            </Button>
+          </div>
+        </Sheet>
+      ) : null}
       <WalletProblem problem={problem} here={here} />
     </div>
   );
@@ -236,54 +257,57 @@ function Asked({
   const code = link && qrPath(link);
   const title =
     state === "proven" ? `Connect the wallet that starts with ${starts_with} and ends in ${ends_in}?` : state === "too_old" ? "This code is no longer good." : "Connect your Ping wallet";
+  const cancel = (word: string) => (
+    <Button look="line" disabled={busy} onClick={() => onNo("Nothing was connected.")}>
+      {word}
+    </Button>
+  );
   return (
-    <div ref={box} role="group" aria-labelledby={id} className="rounded-md border border-border-strong p-4">
-      <Heading id={id} ref={head} tabIndex={-1} className="font-medium">
+    <div ref={box} role="group" aria-labelledby={id} className="card" style={{ maxWidth: "36rem" }}>
+      <Heading id={id} ref={head} tabIndex={-1} className="h3 outline-none">
         {title}
       </Heading>
-      <p role="status" className="sr-only">
+      <p role="status" className="vh">
         {state === "waiting" ? "" : title}
       </p>
 
       {state === "proven" ? (
         <>
-          <p className="mt-1 text-muted-foreground">
+          <p className="soft" style={{ marginTop: 6 }}>
             Ping shows you the same eight characters. GRID can be sent to this wallet, nothing can be taken from it.
             {replaces && !(replaces.startsWith(starts_with ?? "") && lastFour(replaces) === ends_in)
               ? ` It takes the place of the one that starts with ${replaces.slice(0, 4)} and ends in ${lastFour(replaces)}.`
               : ""}
           </p>
-          <div className="mt-3 flex flex-wrap gap-2">
-            <Button type="button" disabled={busy} onClick={onYes}>
+          <div className="row" style={{ marginTop: 16 }}>
+            <Button disabled={busy} onClick={onYes}>
               Yes
             </Button>
-            <Button type="button" variant="outline" disabled={busy} onClick={() => onNo("Nothing was connected.")}>
-              No, this is not my wallet
-            </Button>
+            {cancel("No, this is not my wallet")}
           </div>
         </>
       ) : state === "too_old" ? (
-        <div className="mt-3 flex flex-wrap gap-2">
-          <Button type="button" disabled={busy} onClick={onAgain}>
+        <div className="row" style={{ marginTop: 16 }}>
+          <Button disabled={busy} onClick={onAgain}>
             Get a new one
           </Button>
-          <Button type="button" variant="outline" disabled={busy} onClick={() => onNo("Nothing was connected.")}>
-            Cancel
-          </Button>
+          {cancel("Cancel")}
         </div>
       ) : (
         <>
           {/* This part comes after a press, so there is a navigator. */}
           {isPhone() ? (
             <>
-              <p className="mt-1 text-muted-foreground">Ping asks you once. Then come back to this page.</p>
-              <Button asChild size="lg" className="mt-3 w-full sm:w-auto">
-                <a href={link}>Open Ping</a>
-              </Button>
+              <p className="soft" style={{ margin: "6px 0 14px" }}>
+                Ping asks you once. Then come back to this page.
+              </p>
+              <ButtonLink plain href={link ?? ""}>
+                Open Ping
+              </ButtonLink>
             </>
           ) : (
             <>
-              <p className="mt-1 text-muted-foreground">
+              <p className="soft" style={{ marginTop: 6 }}>
                 {code ? "Point the camera of your phone at this code. Ping asks you once." : "Open this page on your phone."}
               </p>
               {code ? (
@@ -293,23 +317,21 @@ function Asked({
                   <path d={code} fill="#000" shapeRendering="crispEdges" />
                 </svg>
               ) : null}
-              <p className="mt-3">
-                <a href={link} className="underline underline-offset-4">
-                  Ping is on this device
-                </a>
+              <p style={{ marginTop: 14 }}>
+                <a href={link}>Ping is on this device</a>
               </p>
             </>
           )}
           {link ? <CopyLink link={link} /> : null}
-          <p className="mt-3 text-muted-foreground">
+          <p className="soft" style={{ marginTop: 14 }}>
             This page goes on by itself.{good_until ? ` The code is good until ${formatWhen(good_until)}.` : ""}
           </p>
-          <p role="status" className={silent ? "mt-1 text-muted-foreground" : "sr-only"}>
+          <p role="status" className={silent ? "soft" : "vh"}>
             {silent ? "There is no answer right now. This page keeps trying." : ""}
           </p>
-          <Button type="button" variant="outline" className="mt-3" disabled={busy} onClick={() => onNo("Nothing was connected.")}>
-            Cancel
-          </Button>
+          <div className="row" style={{ marginTop: 14 }}>
+            {cancel("Cancel")}
+          </div>
         </>
       )}
     </div>
@@ -329,14 +351,12 @@ function CopyLink({ link }: { link: string }) {
     }
   };
   return (
-    <div className="mt-3">
-      <p className="text-muted-foreground">
-        Is Ping on one of your phones at ioGrid? Copy the link, then paste it there: “Menu”, “Open a link”.
-      </p>
-      <Button type="button" variant="outline" className="mt-2" onClick={copy}>
+    <div style={{ marginTop: 14 }}>
+      <p className="soft">Is Ping on one of your phones at ioGrid? Copy the link, then paste it there: “Menu”, “Open a link”.</p>
+      <Button look="line" small onClick={copy} style={{ marginTop: 8 }}>
         Copy the link
       </Button>
-      <p role="status" className="mt-1 text-muted-foreground">
+      <p role="status" className="soft">
         {said}
       </p>
     </div>

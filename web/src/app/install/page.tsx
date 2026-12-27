@@ -1,39 +1,34 @@
-import Link from "next/link";
-import { Outside } from "@/outside/frame";
-import { Head } from "@/design";
 import { CLOSED } from "@/content/products";
+import { ButtonLink, CodeLine, Head, Section } from "@/design";
 import { apiUrl, macDownloadUrl, siteUrl } from "@/lib/hosts";
 import { installCommand, SYSTEMS, type SystemId } from "@/lib/pairing";
+import { Outside } from "@/outside/frame";
 
 /**
- * /install — what the install command does, for people who are not signed in.
- * The command itself, with its code, comes from /macs/new/get.
+ * /install: what the line for a Mac or PC does, for people who are not signed in.
+ * The line itself, with its code, comes from /macs/new/get.
  */
 export const metadata = {
-  title: { absolute: "Install iogrid — Mac, Windows and Linux" },
-  description:
-    "Add a Mac, Linux or Windows machine to iogrid with one command: sign in, copy the command, run it on the machine.",
+  title: { absolute: "Install ioGrid — Mac, Windows and Linux" },
+  description: "Connect a Mac or PC to ioGrid with one line: sign in, copy the line, paste it on that Mac or PC.",
 };
 
 const RELEASES = "https://releases.iogrid.org/latest/";
 
-/** The packages of a release; nothing that is not built. */
-const DETAILS: Record<
-  SystemId,
-  { runsOn: string; packages: { label: string; file: string }[] }
-> = {
+/** What it runs on, and the files of a release; nothing that is not built. */
+const DETAILS: Record<SystemId, { runsOn: string; files: { label: string; file: string }[] }> = {
   mac: {
-    runsOn: "macOS 13 or later, Apple Silicon and Intel",
+    runsOn: "macOS 13 or later, with an Apple or an Intel chip.",
     // One file for both, and only with Apple's signature: see macDownloadUrl().
-    packages: [],
+    files: [],
   },
   win: {
-    runsOn: "Windows 10 and 11, x64",
-    packages: [{ label: "x64 (.msi)", file: "iogrid-windows-x64.msi" }],
+    runsOn: "Windows 10 and 11, x64. It can be connected, but there is no work for it yet.",
+    files: [{ label: "x64 (.msi)", file: "iogrid-windows-x64.msi" }],
   },
   linux: {
-    runsOn: "amd64 and arm64, with systemd",
-    packages: [
+    runsOn: "amd64 and arm64, with systemd. It can be connected, but there is no work for it yet.",
+    files: [
       { label: "amd64 (.deb)", file: "iogrid-linux-amd64.deb" },
       { label: "arm64 (.deb)", file: "iogrid-linux-arm64.deb" },
       { label: "x86_64 (.rpm)", file: "iogrid-linux-x86_64.rpm" },
@@ -42,134 +37,94 @@ const DETAILS: Record<
   },
 };
 
+/** What is left to do after a file was opened. */
+const AFTER_THE_FILE: Record<SystemId, string> = {
+  mac: "It opens your browser at its end, and there you connect the Mac.",
+  win: "It installs the program only: start the line afterwards to connect it. Windows warns about this file, because it is not signed yet.",
+  linux: "It installs the program only: start the line afterwards to connect it.",
+};
+
+const STEPS = [
+  { title: "Sign in and choose the system", more: "You get a line with a code in it, for one Mac or PC. Start it within 30 minutes." },
+  { title: "Paste the line on that Mac or PC", more: "It downloads the program, checks it, connects it to your account and starts it." },
+  { title: "It appears on the page", more: "As soon as it is there. You need not look for it." },
+];
+
 export default function InstallPage() {
   const installation = { site: siteUrl(), api: apiUrl() };
   const macDownload = macDownloadUrl();
-  const packages = (id: SystemId) => [
-    ...(id === "mac" && macDownload ? [{ label: "Apple Silicon and Intel (.pkg)", href: macDownload }] : []),
-    ...DETAILS[id].packages.map((p) => ({ label: p.label, href: RELEASES + p.file })),
+  const files = (id: SystemId) => [
+    ...(id === "mac" && macDownload ? [{ label: "for every Mac (.pkg)", href: macDownload }] : []),
+    ...DETAILS[id].files.map((p) => ({ label: p.label, href: RELEASES + p.file })),
   ];
   return (
     <Outside>
-      <Head
-        title="Install iogrid"
-        lead="One command per machine. It downloads the program, checks it, connects it to your account and starts it."
-      />
-
-      <div className="mx-auto max-w-3xl space-y-12 px-4 py-12 sm:px-6">
-        <section aria-labelledby="add">
-          <h2 id="add" className="text-xl font-semibold tracking-tight">
-            Add a machine
-          </h2>
-          <p className="mt-2 text-muted-foreground">
-            {CLOSED}{" "}
-            <Link href="/ask?for=mac" className="underline">
-              Ask for an invitation
-            </Link>
-          </p>
-          <ol className="mt-4 list-decimal space-y-2 pl-6 text-foreground">
-            <li>Sign in and choose the system. You get a command with a code in it, for one machine. Start it within 30 minutes.</li>
-            <li>Run the command on the machine.</li>
-            <li>The page shows the machine as soon as it is online.</li>
-          </ol>
-          <Link
-            href="/macs/new/get"
-            className="mt-6 inline-flex items-center justify-center rounded-md bg-foreground px-4 py-2 text-sm font-medium text-background transition-colors hover:bg-foreground/90"
-          >
-            Sign in and get the command
-          </Link>
-        </section>
-
-        <div className="space-y-6">
-          <p className="text-muted-foreground">
-            This is the command for each system. The page behind the button puts
-            your code in place of YOUR-CODE.
-          </p>
-          {SYSTEMS.map((s) => (
-            <section
-              key={s.id}
-              id={s.id}
-              aria-labelledby={`install-${s.id}`}
-              className="rounded-lg border border-border p-4 sm:p-6"
-            >
-              <h2
-                id={`install-${s.id}`}
-                className="text-xl font-semibold tracking-tight"
-              >
-                {s.label}
-              </h2>
-              <p className="mt-1 text-sm text-muted-foreground">
-                {DETAILS[s.id].runsOn}. Paste the command into {s.shell}.{" "}
-                {s.rights}
-              </p>
-              <Command text={installCommand(s.id, installation, "YOUR-CODE")} />
-              {packages(s.id).length > 0 ? (
-                <>
-                  <h3 className="mt-4 text-sm font-semibold">Packages</h3>
-                  <ul className="mt-2 flex flex-wrap gap-2">
-                    {packages(s.id).map((p) => (
-                      <li key={p.href}>
-                        <a
-                          href={p.href}
-                          className="inline-block rounded-md border border-border px-3 py-2 text-sm hover:bg-muted"
-                        >
-                          {p.label}
-                        </a>
-                      </li>
-                    ))}
-                  </ul>
-                </>
-              ) : null}
-            </section>
+      <Head title="Install ioGrid" lead={`One line per Mac or PC. ${CLOSED}`}>
+        <ol className="ol mt-7">
+          {STEPS.map(({ title, more }) => (
+            <li key={title}>
+              <b>{title}</b>
+              <p className="soft mt-1">{more}</p>
+            </li>
           ))}
-          <p className="text-sm text-muted-foreground">
-            {macDownload
-              ? "The package for a Mac opens your browser at its end, and there you connect the Mac. "
-              : ""}
-            The packages for Windows and Linux install the program only; run the command on that
-            machine afterwards to connect it to your account. Windows warns about its package,
-            because it is not signed yet.
-          </p>
+        </ol>
+        <div className="row mt-7">
+          <ButtonLink href="/macs/new/get">Sign in and get the line</ButtonLink>
+          <ButtonLink look="line" href="/ask?for=mac">
+            Ask for an invitation
+          </ButtonLink>
         </div>
+      </Head>
 
-        <section aria-labelledby="update">
-          <h2 id="update" className="text-xl font-semibold tracking-tight">
-            Update a machine
-          </h2>
-          <p className="mt-2 text-muted-foreground">
-            On a machine that is connected already, run the command without a
-            code. It updates the program and restarts it; the connection to your
-            account and the settings stay. On any other machine it installs
-            nothing.
+      {SYSTEMS.map((s) => (
+        <Section key={s.id} id={s.id} title={s.label}>
+          <p className="soft mt-3">
+            {DETAILS[s.id].runsOn} Paste the line into {s.shell}. {s.rights}
           </p>
-          <p className="mt-2 text-muted-foreground">
-            An update never switches on iPhone builds. A Mac takes part only
-            after a yes of its owner: put IOGRID_IOS_RUNNER=tart in front of sh
-            for yes, IOGRID_IOS_RUNNER=off for no.
-          </p>
-          {SYSTEMS.map((s) => (
-            <div key={s.id} className="mt-4">
-              <h3 className="text-sm font-semibold">{s.label}</h3>
-              <Command text={installCommand(s.id, installation)} />
-            </div>
-          ))}
-        </section>
+          <div className="mt-4">
+            <CodeLine>{installCommand(s.id, installation, "YOUR-CODE")}</CodeLine>
+          </div>
+          {files(s.id).length > 0 ? (
+            <>
+              <h3 className="h3 mt-5">Or the program as a file</h3>
+              <p className="soft mt-1">{AFTER_THE_FILE[s.id]}</p>
+              <ul className="row mt-3">
+                {files(s.id).map((p) => (
+                  <li key={p.href}>
+                    <ButtonLink plain small look="line" href={p.href}>
+                      <span className="vh">{s.label} </span>
+                      {p.label}
+                    </ButtonLink>
+                  </li>
+                ))}
+              </ul>
+            </>
+          ) : null}
+        </Section>
+      ))}
 
-        <p className="text-sm text-muted-foreground">
-          Came for the VPN?{" "}
-          <Link href="/soon/vpn" className="underline">
-            It is not open yet
-          </Link>
+      <Section id="update" title="Update a Mac or PC">
+        <p className="soft mt-3">
+          On one that is connected already, start the line without a code. It updates the program and starts it again; the connection to your account and the
+          settings stay. On any other it installs nothing.
         </p>
-      </div>
+        <p className="soft mt-3">
+          An update never switches on iPhone builds. A Mac takes part only after a yes of its owner: put <code className="break-words">IOGRID_IOS_RUNNER=tart</code> in front of sh for
+          yes, <code className="break-words">IOGRID_IOS_RUNNER=off</code> for no.
+        </p>
+        {SYSTEMS.map((s) => (
+          <div key={s.id} className="mt-5">
+            <h3 className="h3 mb-2">{s.label}</h3>
+            <CodeLine>{installCommand(s.id, installation)}</CodeLine>
+          </div>
+        ))}
+        <p className="soft mt-7">
+          Came for the VPN?{" "}
+          <ButtonLink look="word" href="/soon/vpn">
+            It is not open yet
+          </ButtonLink>
+        </p>
+      </Section>
     </Outside>
-  );
-}
-
-function Command({ text }: { text: string }) {
-  return (
-    <pre className="mt-2 whitespace-pre-wrap break-all rounded-md bg-muted px-3 py-2 font-mono text-sm text-foreground">
-      <code>{text}</code>
-    </pre>
   );
 }

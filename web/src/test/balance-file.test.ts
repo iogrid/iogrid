@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 
 import { table } from "@/components/balance/file";
-import { history, months, running } from "@/components/balance/lines";
+import { FULL, history, minutesOf, months, running } from "@/components/balance/lines";
 import type { TopUp } from "@/components/balance/shop";
 import type { BalanceLine, CustomerCredit } from "@/lib/types";
 
@@ -60,4 +60,25 @@ it.each([[0n], [15n]])("the lines of a file come to what the page says of the mo
     expect(nano.reduce((a, b) => a + b, 0n)).toBe(month.sums!.came - month.sums!.went);
   }
   expect(shown.some((month) => table(month).includes("It goes on, so this is not all of it yet."))).toBe(used > 0n);
+});
+
+it("a month says for how long phones were open and apps were built, and says nothing where not every line of it is there", () => {
+  const close = (id: number, on: string, minutes: number, phone: boolean) => ({ id, at: on, kind: "close", amount: String(-minutes), minutes, phone });
+  const november = new Date(2025, 10, 20, 12).toISOString();
+  const of = (lines: object[]) =>
+    months(
+      history({ lines: lines as BalanceLine[], has: 0n, topups: [], names: { mac: "", receipt: String }, network: "devnet" }),
+      lines as BalanceLine[],
+    ).map((m) => m.minutes);
+  const all = [close(4, at(5), 20, true), close(3, at(4), 14, true), close(2, at(3), 12, false), close(1, november, 7, false)];
+  expect(of(all)).toEqual([{ phones: 34, apps: 12 }, { phones: 0, apps: 7 }]);
+  // The server gives so many lines of a kind at once; what is older is not all there yet.
+  const full = Array.from({ length: FULL }, (_, i) => close(100 - i, at(5), 1, true));
+  expect(of(full)).toEqual([undefined]);
+  expect(of([...full.slice(1), close(2, november, 7, false)])).toEqual([{ phones: FULL - 1, apps: 0 }, undefined]);
+  expect(of([{ id: 1, at: at(1), kind: "topup", amount: "5", topup: "t" }])).toEqual([undefined]);
+
+  expect(minutesOf({ minutes: { phones: 34, apps: 12 } })).toBe("Phones were open for 34 minutes, and apps were built for 12 minutes.");
+  expect(minutesOf({ minutes: { phones: 1, apps: 0 } })).toBe("Phones were open for one minute.");
+  expect(minutesOf({ minutes: { phones: 0, apps: 7 } })).toBe("Apps were built for 7 minutes.");
 });

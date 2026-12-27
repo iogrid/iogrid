@@ -40,7 +40,7 @@ test.describe("/install + proxy onboarding surface", () => {
       ),
     ).toBeVisible();
     await expect(
-      page.getByRole("link", { name: /sign in and get the command/i }),
+      page.getByRole("link", { name: /sign in and get the line/i }),
     ).toHaveAttribute("href", "/macs/new/get");
   });
 

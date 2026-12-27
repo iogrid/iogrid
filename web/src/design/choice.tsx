@@ -38,6 +38,27 @@ export function Choice({ title, more, kind = "radio", className, ...rest }: Choi
   );
 }
 
+export interface OneOfProps<T extends string> {
+  label: string;
+  /** Undefined until it is known which one is taken. */
+  now?: T;
+  all: { value: T; word: string }[];
+  onPick: (value: T) => void;
+}
+
+/** A few words side by side, one of them holds. */
+export function OneOf<T extends string>({ label, now, all, onPick }: OneOfProps<T>) {
+  return (
+    <div className="seg3" role="group" aria-label={label}>
+      {all.map(({ value, word }) => (
+        <button key={value} type="button" aria-pressed={value === now} onClick={() => onPick(value)}>
+          {word}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 export interface SwitchProps extends Omit<React.ButtonHTMLAttributes<HTMLButtonElement>, "onChange"> {
   on: boolean;
   /** What it switches. Stands beside it for whoever sees it, and is its name for everybody else. */

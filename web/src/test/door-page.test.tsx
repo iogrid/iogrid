@@ -82,6 +82,8 @@ describe("the page that was wanted", () => {
     ["https://other.example/x", "/home"],
     ["//other.example/x", "/home"],
     ["/\\other.example/x", "/home"],
+    ["/\t/other.example/x", "/home"],
+    ["/.//other.example/x", "/home"],
     ["https://grid.example//other.example", "/home"],
     ["javascript:alert(1)", "/home"],
     // never the door again

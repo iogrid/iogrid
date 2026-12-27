@@ -4,7 +4,7 @@
  * are stand-ins; nothing leaves the browser.
  */
 import { expect, test, type Page } from "@playwright/test";
-import { signIn } from "../session";
+import { asOwner } from "../owner";
 
 const ALPHABET = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
 function base58(bytes: Uint8Array): string {
@@ -44,14 +44,16 @@ async function standIns(page: Page) {
     }),
   );
 
-  await page.route("**/api/v1/account/wallets**", (route) => {
+  const soon = "2099-01-01T00:00:00Z";
+  await page.route("**/api/v1/provide/earnings/wallet**", (route) => {
     const req = route.request();
-    if (req.url().endsWith("/challenge")) return route.fulfill({ json: { nonce: "n-1", challenge: "iogrid asks: is this yours?", expiresAt: "2099-01-01T00:00:00Z" } });
+    if (req.url().endsWith("/ask")) return route.fulfill({ json: { number: "n-1", text: "ioGrid asks: is this yours?", good_until: soon } });
+    let wallet: object | null = null;
     if (req.method() === "POST") {
       seen.bound.push(req.postDataJSON());
-      return route.fulfill({ json: { walletAddress: owner, chain: "solana", boundAt: "2026-12-24T00:00:00Z" } });
+      wallet = { id: "7", address: owner, set_at: soon, usable_at: soon, usable: false };
     }
-    return route.fulfill({ json: { wallets: [] } });
+    return route.fulfill({ json: { network: "devnet", wallet } });
   });
   return seen;
 }
@@ -59,17 +61,15 @@ async function standIns(page: Page) {
 for (const [kind, old] of [["a browser of today", false], ["a browser without crypto.randomUUID", true]] as const) {
   test(`${kind}: connects and signs`, async ({ page, context }) => {
     if (old) await page.addInitScript(() => Object.defineProperty(Crypto.prototype, "randomUUID", { value: undefined }));
+    await asOwner(page, context);
     const seen = await standIns(page);
-    await signIn(context, { id: "00000000-0000-4000-8000-000000000001", email: "wallet@iogrid.test" });
-    await page.goto("/balance/wallets");
-    await page.getByTestId("wallet-connect-button").click();
-    await page.getByRole("button", { name: /Solflare/ }).click();
-
-    await expect(page.getByTestId("wallet-connect-button")).toHaveAttribute("data-connected", "true");
-    await page.getByTestId("wallet-bind-button").click();
+    await page.goto("/balance/earned");
+    await page.getByRole("button", { name: "Connect a wallet" }).click();
+    await page.getByRole("dialog").getByRole("button", { name: /Solflare/ }).click();
+    await page.getByRole("button", { name: /^Use the one that ends in/ }).click();
     await expect.poll(() => seen.bound.length).toBe(1);
-    expect(seen.bound[0]).toEqual({ walletAddress: owner, nonce: "n-1", signature: signature(1) });
-    expect(seen.wallet.map((m) => m.text)).toContain("iogrid asks: is this yours?");
+    expect(seen.bound[0]).toEqual({ wallet: owner, number: "n-1", signature: signature(1) });
+    expect(seen.wallet.map((m) => m.text)).toContain("ioGrid asks: is this yours?");
 
     expect(seen.rpc, "the page says nothing about another network").toEqual([]);
     const ids = seen.wallet.map((m) => String(m.id));

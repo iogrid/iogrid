@@ -115,6 +115,7 @@ export async function asOwner(
       payable: sum(2, 15.3),
       held: sum(0, 0),
       in_payout: sum(0, 0),
+      goes_to: "wallet",
       paid: sum(0, 0),
       next_payable_at: ago(-4),
       stopped: false,
@@ -140,19 +141,6 @@ export async function asOwner(
       ? route.fulfill({ json: answers[what] })
       : route.fulfill({ contentType: "text/event-stream", body: ":open\n\n" });
   });
-  await page.route("**/api/v1/account/wallets", (route) =>
-    route.fulfill({
-      json: {
-        wallets: [
-          {
-            walletAddress: "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM",
-            chain: "solana",
-            boundAt: ago(5000),
-          },
-        ],
-      },
-    }),
-  );
 }
 
 export const oneMac = [mac];

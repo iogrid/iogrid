@@ -1,5 +1,6 @@
 import { browserApi } from "@/lib/api";
-import { formatLedgerGrid, formatWhen } from "@/lib/format";
+import { short } from "@/design/amount";
+import { when } from "@/lib/phones";
 import type { EarningBuild, EarningBuildsPage, EarningState } from "@/lib/types";
 
 export const BUILDS = "/api/v1/provide/earnings/builds";
@@ -58,25 +59,28 @@ export function countOf(n: number): string {
   return n === 1 ? "1 build or phone" : `${n} builds and phones`;
 }
 
+/** "0.43 GRID", of an amount of the ledger. */
+export const grid = (units: string) => `${short(BigInt(units))} GRID`;
+
 /** Where the owner's share of a build or a phone is on its way to him. */
 export function stateOf(b: EarningBuild): string {
   switch (b.state) {
     case "waiting":
-      return `Can be paid out from ${formatWhen(b.waits_until ?? b.payable_from)}`;
+      return `Ready ${when(b.waits_until ?? b.payable_from)}`;
     case "payable":
-      return "Can be paid out";
+      return "Ready, it comes by itself";
     case "in_payout":
-      return "On its way";
+      return "On its way to your wallet";
     case "paid":
-      return "Paid";
+      return "In your wallet";
     case "credited":
       return "In your balance";
     case "held":
       return "Held back while an account is looked at";
     case "refunded":
-      return "Refunded to the customer";
+      return "The money went back";
     case "own":
-      return "Your own order, earns nothing";
+      return "Your own order, it earns nothing";
     case "several":
       return partsOf(b);
     default:
@@ -84,28 +88,27 @@ export function stateOf(b: EarningBuild): string {
   }
 }
 
-/** "0.85 GRID paid, 2.125 GRID can be paid out, 1.7 GRID from 06:59". */
+/** "0.85 GRID in your wallet, 2.13 GRID ready, 1.7 GRID ready at 06:59". */
 function partsOf(b: EarningBuild): string {
   if (b.payable === undefined) {
     // billing-svc from before these fields.
-    return b.paid === "0" ? "Nothing paid yet" : `${formatLedgerGrid(b.paid)} paid so far`;
+    return b.paid === "0" ? "Nothing is in your wallet yet" : `${grid(b.paid)} in your wallet so far`;
   }
   const payable = Number(b.payable);
   const waiting = Number(b.waiting);
   const onItsWay = Number(b.in_payout);
   const paid = Number(b.paid);
   const credited = Number(b.credited ?? "0");
-  const from = b.waits_until ? ` from ${formatWhen(b.waits_until)}` : "";
   const parts: [amount: number, where: string][] = [
-    [paid, "paid"],
+    [paid, "in your wallet"],
     [credited, "in your balance"],
     [onItsWay, "on its way"],
-    [payable, "can be paid out"],
-    [waiting, payable > 0 ? from.trim() : `can be paid out${from}`],
+    [payable, "ready"],
+    [waiting, b.waits_until ? `ready ${when(b.waits_until)}` : "waiting a little"],
     [Number(b.amount) - paid - credited - onItsWay - payable - waiting, "held back"],
   ];
   return parts
     .filter(([amount]) => amount > 0)
-    .map(([amount, where]) => `${formatLedgerGrid(String(amount))} ${where}`)
+    .map(([amount, where]) => `${grid(String(amount))} ${where}`)
     .join(", ");
 }

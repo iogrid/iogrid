@@ -8,7 +8,7 @@ import type { OwnerPayout } from "@/lib/types";
 import { useWorkspaceLink } from "@/lib/use-workspace";
 import { total, type Wallet } from "@/lib/wallet";
 import { save } from "./file";
-import { FULL, history, months, running } from "./lines";
+import { FULL, history, minutesOf, months, running } from "./lines";
 import { About } from "./orders";
 import { isOpen, nameOf, type TopUp } from "./shop";
 import { dayOf, whenOf } from "./words";
@@ -27,7 +27,7 @@ export function Books({
   read: Wallet;
   topups: TopUp[];
   /** The order that stands above already. */
-  shown?: string;
+  shown: readonly (string | undefined)[];
   mac?: string;
   /** Where what was sent can be seen. */
   network?: string;
@@ -50,13 +50,13 @@ export function Books({
   // Half a month has no sums and no file. The newest of them is named, for the others are before it.
   const cut = all.filter((month) => !month.sums);
   let room = older ? many : FIRST;
-  const unpaid = topups.filter((t) => t.id !== shown && !isOpen(t) && t.added === "0" && t.taken_back === "0");
+  const unpaid = topups.filter((t) => !shown.includes(t.id) && !isOpen(t) && t.added === "0" && t.taken_back === "0");
   const payouts = own ? (earnings?.payouts ?? []) : [];
   return (
     <div className="sec" style={{ paddingTop: "1.25rem" }} data-testid="history">
       {!balance ? null : many === 0 ? (
         <Section title="What came and went">
-          <p className="soft" style={{ marginTop: "0.625rem" }}>
+          <p className="soft" style={{ margin: "0.625rem 0 1.25rem" }}>
             Nothing yet. The first line comes when you buy GRID, or when a Mac of yours earns.
           </p>
         </Section>
@@ -78,6 +78,11 @@ export function Books({
               }
             >
               <Ledger lines={lines} sums={month.sums} />
+              {month.minutes ? (
+                <p className="soft small" style={{ marginTop: 8 }} data-testid="minutes">
+                  {minutesOf(month)}
+                </p>
+              ) : null}
             </Section>
           ) : null;
         })
@@ -124,11 +129,8 @@ export function Books({
         <ButtonLink look="word" href="/balance/earned">
           What my Macs earned
         </ButtonLink>
-        <ButtonLink look="word" href={link("/balance/used")}>
-          What I used, day by day
-        </ButtonLink>
-        <ButtonLink look="word" href="/balance/wallets">
-          My wallets
+        <ButtonLink look="word" href="/balance/earned#wallet">
+          My wallet
         </ButtonLink>
       </nav>
     </div>
