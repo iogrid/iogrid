@@ -15,7 +15,7 @@ var Undrawn = 5 * time.Second
 var picture = regexp.MustCompile(`Hist +#\d+: ActivityRecord\{\S+ \S+ (\S+/\S+) [^}]*\}\s+state=(\w+).*\s+.*reportedDrawn=(\w+)`)
 
 // Drawn returns when the home screen has its first picture. Without it its owner would get a phone that is black between its two bars, and
-// Home does not help them: SEEN on a Mac on 27 December 2026, twice in nine openings of a phone as a tablet, for as long as it was open.
+// Home does not help them: SEEN on a Mac on 27 December 2026, in 2 of 17 openings as a tablet once more, for as long as it was open.
 //
 // READ, not proven: the launcher holds that back itself. When it begins it lets nothing be drawn (mOnInitialBindListener in Launcher.java of
 // Android 14, r29) until its loader has read the icons and has given them to it (onInitialBindComplete). When that does not come it waits for ever,
