@@ -3,13 +3,12 @@
 //! `programs` in the settings is false until the owner has said yes, and a yes to builds is none to these.
 //! The place that locks a program in is a service of root of its own (`iogridd place-host`); this program
 //! asks it over a socket and keeps no rights. Only Linux has such a place today.
+#![cfg_attr(not(target_os = "linux"), allow(dead_code))]
 
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
-use std::sync::Arc;
 use std::time::Duration;
 
-use iogrid_scheduler::SchedulerHandle;
 use iogrid_workload_program::worker::Allowed;
 
 use crate::capability_report::{Card, Programs};
@@ -121,14 +120,15 @@ async fn cards() -> Option<Vec<Card>> {
 pub(crate) fn spawn(
     config: &DaemonConfig,
     http: reqwest::Client,
-    scheduler: SchedulerHandle,
-    renewal: Arc<Renewal>,
+    scheduler: iogrid_scheduler::SchedulerHandle,
+    renewal: std::sync::Arc<Renewal>,
     tell: impl Fn(String) + Send + Sync + 'static,
 ) -> (
     tokio::sync::watch::Sender<bool>,
     tokio::task::JoinHandle<()>,
 ) {
     use iogrid_workload_program::{host::SOCKET, poll::Service, socket::Remote, worker::Worker};
+    use std::sync::Arc;
     let (end, ends) = tokio::sync::watch::channel(false);
     let (state_dir, internet) = (config.state_dir.clone(), config.share_connection);
     let service = Service::new(http, &config.coordinator_url, &config.provider_id);
@@ -177,7 +177,7 @@ mod tests {
     use super::*;
 
     fn renewal() -> Renewal {
-        Renewal::new(Arc::default())
+        Renewal::new(std::sync::Arc::default())
     }
 
     #[test]
