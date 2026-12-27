@@ -30,7 +30,7 @@
 .stage.pub > .field.night {
   padding-left: max(44px, 3.6vw);
 }
-.stage.pub h2 {
+.stage.pub :is(h1, h2) {
   font-size: clamp(2.375rem, 1rem + 3.2vw, 3.625rem);
 }
 .pub > .field.sun h2 {
@@ -53,7 +53,7 @@ ul.say {
   flex-wrap: wrap;
   gap: 6px 22px;
 }
-.pub > .night > :is(h2, .say, .acts) {
+.pub > .night > :is(h1, .say, .acts) {
   max-width: calc(100% - 300px);
 }
 .pub .pr {
@@ -421,6 +421,10 @@ ul.say {
 .page-top {
   height: 52px;
 }
+/* a field follows at once: the line at the top has its own height */
+.page-top.line {
+  height: 76px;
+}
 /* the long texts: terms, privacy */
 .words {
   max-width: 720px;
@@ -563,6 +567,9 @@ a.inline-flex {
 }
 
 @media (max-width: 860px) {
+  .page-top.line {
+    height: 62px;
+  }
   .uses {
     grid-template-columns: 1fr;
     gap: 1.875rem;
@@ -586,10 +593,10 @@ a.inline-flex {
     order: 3;
     padding: 40px 20px 30px;
   }
-  .stage.pub h2 {
+  .stage.pub :is(h1, h2) {
     font-size: 2.25rem;
   }
-  .pub > .night > :is(h2, .say, .acts) {
+  .pub > .night > :is(h1, .say, .acts) {
     max-width: none;
   }
   .say {
@@ -676,18 +683,28 @@ a.inline-flex {
   }
 }
 @media (min-width: 861px) and (max-width: 1160px) {
-  .stage.pub > .lk {
+  /* the plate would lie on the button: the price stands below it, as on a mobile */
+  .stage.pub > :is(.lk, .plate) {
     display: none;
+  }
+  .pub .pr {
+    display: block;
+    margin-top: 14px;
+    max-width: calc(100% - 210px);
+    color: var(--soft);
+  }
+  .stage.pub :is(h1, h2) {
+    font-size: clamp(2.0625rem, 3.9vw, 2.75rem);
   }
   .pub .pic .ph {
     font-size: 5.2px !important;
   }
-  .pub > .night > :is(h2, .say, .acts) {
+  .pub > .night > :is(h1, .say, .acts) {
     max-width: calc(100% - 210px);
   }
 }
 @media (max-width: 350px) {
-  .stage.pub h2 {
+  .stage.pub :is(h1, h2) {
     font-size: 1.9375rem;
   }
 }

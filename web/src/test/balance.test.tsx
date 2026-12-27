@@ -287,6 +287,7 @@ describe("the balance", () => {
   });
 
   it("says why a month that is shown in part has no file", async () => {
+    vi.setSystemTime(new Date(2026, 11, 27, 12)); // a month of another year is named with its year
     const lines = Array.from({ length: 50 }, (_, i) => ({
       id: 100 - i,
       at: new Date(Date.parse(at) - i * 60_000).toISOString(),

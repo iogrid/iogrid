@@ -68,7 +68,7 @@ func (h *hall) sees(what string, n int, ok func(got) bool) int {
 // visited is a demo whose visitor sees the picture of the relay, and now wants the direct way.
 func visited(t *testing.T, codec string) *hall { return visitedAt(newWorld(t), codec) }
 
-func visitedAt(w *world, codec string) *hall {
+func visitedAt(w *world, codec string, says ...string) *hall {
 	h, t := &hall{world: w}, w.t
 	h.connected()
 	if hello := h.next(); hello.message["direct"] != true {
@@ -77,6 +77,7 @@ func visitedAt(w *world, codec string) *hall {
 	if codec == "jpeg" {
 		h.send(`{"t":"codec","want":"jpeg"}`)
 	}
+	h.send(says...)
 	runs, seen := false, false // the two come from two sides
 	h.until("a picture of the app that runs", func(g got) bool {
 		runs, seen = runs || isState(running)(g), seen || isKeyFrame(g)
@@ -186,6 +187,28 @@ func TestDirectWay(t *testing.T) {
 		if strings.Contains(h.log.String(), secret) {
 			t.Errorf("the log has %q", secret)
 		}
+	}
+}
+
+// On a line that is known to be narrow the first pictures go over one way only, or each would take twice as long. When he does not see them, the
+// relay goes on with a key frame.
+func TestDirectWay_OnANarrowLine(t *testing.T) {
+	h := visitedAt(newWorld(t), "h264", `{"t":"quality","kbps":700}`)
+	n := len(h.since(0))
+	if p := h.picture(); !p.Key {
+		t.Error("the first picture is no key frame")
+	}
+	time.Sleep(soLong / 2)
+	if all := h.since(n); len(all) > 1 && slices.ContainsFunc(all[1:], isPicture) { // one may have been on its way
+		t.Error("the relay gets pictures too")
+	}
+	h.has("screen: kbps 700", "screen: keyframe", "screen: kbps 700")
+	n = h.sees("pictures of the relay", len(h.since(0)), isPicture)
+	if !isKeyFrame(h.since(n - 1)[0]) {
+		t.Error("they begin without a key frame")
+	}
+	if err := h.end(); err != nil {
+		t.Error(err)
 	}
 }
 

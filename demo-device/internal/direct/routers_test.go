@@ -65,7 +65,7 @@ func internet(t *testing.T, home, his vnet.NATType) {
 		must(wan.AddRouter(router))
 		return own
 	}
-	network = inside(homeOuter, "192.168.1.0/24", "192.168.1.10", home)
+	Network = inside(homeOuter, "192.168.1.0/24", "192.168.1.10", home)
 	visitor.Network = inside(hisOuter, "10.1.0.0/24", "10.1.0.20", his)
 	must(wan.Start())
 	conn, err := outside.ListenPacket("udp4", server+":3478")
@@ -76,7 +76,7 @@ func internet(t *testing.T, home, his vnet.NATType) {
 		if err := wan.Stop(); err != nil {
 			t.Error(err)
 		}
-		network, visitor.Network = nil, nil
+		Network, visitor.Network = nil, nil
 	})
 }
 

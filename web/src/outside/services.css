@@ -1,0 +1,299 @@
+/*
+ * The five services on the start page, each in the same shape: what one shares at the left, what one gets at the right,
+ * and one picture that lies over the seam (pictures.tsx). Values come from src/design/design.css.
+ */
+:where(.io) {
+  .ser > .t {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px 16px;
+  }
+  .ser > .t > svg {
+    width: 2.75rem;
+    height: 2.75rem;
+    flex: none;
+  }
+  .ser .st {
+    margin-left: auto;
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    font: 600 1rem/1.2 var(--fd);
+    color: var(--soft);
+  }
+  /* it runs: the bar of the logo */
+  .ser.runs .st {
+    color: var(--ink);
+  }
+  .ser.runs .st::before {
+    content: "";
+    width: 5px;
+    height: 1.125rem;
+    border-radius: 3px;
+    background: #17b26a;
+  }
+  .both {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    margin-top: 20px;
+    border-radius: 30px;
+    overflow: hidden;
+  }
+  .both > .field {
+    min-width: 0;
+    padding: 34px 0;
+    display: grid;
+    align-items: center;
+    column-gap: 20px;
+  }
+  .both > .gv {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.55fr);
+    padding-left: 36px;
+  }
+  .both > .gv > .tx {
+    order: -1;
+  }
+  .both > .gt {
+    grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr);
+    padding-right: 36px;
+  }
+  .pict {
+    display: block;
+    width: 100%;
+    height: auto;
+    font-family: var(--fd);
+  }
+  .pict .way {
+    fill: none;
+    stroke: var(--fg);
+    stroke-width: 5;
+    stroke-linecap: round;
+    stroke-dasharray: 0.1 12;
+  }
+  .runs .pict .way {
+    stroke-width: 4;
+    stroke-dasharray: none;
+  }
+  .pict .tip {
+    fill: var(--fg);
+  }
+  .both .tx > p {
+    color: var(--soft);
+    line-height: 1.4;
+  }
+  .both .tx > .who {
+    font: 600 1rem/1.2 var(--fd);
+    color: var(--soft);
+  }
+  .both .tx > .big {
+    margin: 8px 0 4px;
+    font: 600 1.5rem/1.16 var(--fd);
+    letter-spacing: -0.018em;
+    text-wrap: balance;
+    color: var(--fg);
+  }
+  .both .tx > .oss {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin: 16px 0;
+    color: var(--fg);
+  }
+  .both .oss > .os {
+    font-size: 1.875rem;
+  }
+  /* it is a computer of yours too, and this work is not for it */
+  .both .oss > .not {
+    opacity: 0.32;
+  }
+  .both .tx > .btn {
+    margin-top: 18px;
+  }
+
+  /* the first screen: what one can use, as large as there is room beside the computers */
+  .svs {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 12px 8px;
+  }
+  .svs > li {
+    display: grid;
+    align-content: start;
+  }
+  .svs svg {
+    width: 52px;
+    height: 52px;
+    margin-bottom: 10px;
+  }
+  .svs b {
+    font: 600 0.9063rem/1.25 var(--fd);
+    letter-spacing: -0.012em;
+    white-space: nowrap;
+  }
+  .svs :is(em, small) {
+    font: 400 0.8438rem/1.35 var(--fs);
+    color: var(--soft);
+  }
+
+  /* your computers, whatever they are */
+  .yours {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.28em;
+  }
+
+  /* both sides are one balance */
+  .trio .sg {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 14px;
+    color: var(--fg);
+  }
+  .trio .sg > .os {
+    font-size: 46px;
+  }
+  .trio > .c > .word {
+    font-size: 2.75rem;
+  }
+  .trio .sg > svg {
+    width: 38px;
+    height: 38px;
+  }
+
+  @media (min-width: 861px) {
+    .five > .field > .svs {
+      margin-block: auto;
+    }
+  }
+  /* three, and two below them */
+  @media (min-width: 861px) and (max-width: 1260px), (max-width: 359px) {
+    .svs {
+      display: grid;
+      grid-template-columns: repeat(3, auto);
+    }
+    .svs svg {
+      width: 38px;
+      height: 38px;
+      margin-bottom: 5px;
+    }
+    .svs b {
+      font-size: 0.8125rem;
+    }
+  }
+  @media (min-width: 360px) and (max-width: 860px) {
+    .svs {
+      max-width: 30rem;
+    }
+    .svs svg {
+      width: 44px;
+      height: 44px;
+      margin-bottom: 7px;
+    }
+    .svs b {
+      font-size: 0.8125rem;
+    }
+  }
+  @media (max-width: 1160px) {
+    .yours {
+      font-size: min(6.5rem, 10.5vw);
+    }
+    .trio > div {
+      padding-inline: 8px;
+    }
+    .trio > .c {
+      padding-inline: 14px;
+    }
+    .trio .sg {
+      gap: 10px 6px;
+    }
+    .trio .sg > .os {
+      font-size: 26px;
+    }
+    .trio .sg > svg {
+      width: 26px;
+      height: 26px;
+    }
+    .trio > .c > .word {
+      font-size: 2.25rem;
+    }
+  }
+  @media (max-width: 1100px) {
+    .both > .field {
+      padding: 26px 0 30px;
+      grid-template-columns: minmax(0, 1fr);
+      align-content: start;
+      row-gap: 16px;
+    }
+    .both > .gv > .tx {
+      order: 0;
+      padding: 0 20px 0 28px;
+    }
+    .both > .gt > .tx {
+      padding: 0 28px 0 24px;
+    }
+    .pict {
+      max-width: 340px;
+    }
+    .gv > .pict {
+      justify-self: end;
+    }
+  }
+  @media (max-width: 860px) {
+    /* the state stands below the name: beside it there is no room for more than one word */
+    .ser > .t {
+      display: grid;
+      grid-template-columns: auto minmax(0, 1fr);
+      gap: 4px 12px;
+    }
+    .ser > .t > svg {
+      width: 2.5rem;
+      height: 2.5rem;
+      grid-row: 1 / 3;
+    }
+    .ser .st {
+      margin-left: 0;
+    }
+    .trio > .c > .word {
+      font-size: min(2rem, 11vw);
+    }
+    .both {
+      margin-inline: -20px;
+      margin-top: 16px;
+      border-radius: 0;
+    }
+    .both > .gv > .tx {
+      padding: 0 14px 0 20px;
+    }
+    .both > .gt > .tx {
+      padding: 0 16px;
+    }
+    .both .tx > .big {
+      font-size: 1.25rem;
+    }
+    .both .tx > p {
+      font-size: 0.9688rem;
+    }
+    .both .oss > .os {
+      font-size: 1.5rem;
+    }
+    .yours {
+      font-size: 5rem;
+    }
+  }
+  /* very large letters on a small screen: one below the other */
+  @media (max-width: 18em) {
+    .both {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+  @media (forced-colors: active) {
+    .both {
+      border: 1px solid;
+    }
+  }
+}

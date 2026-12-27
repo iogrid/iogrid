@@ -308,10 +308,12 @@ test("without the relay there is no direct way either", async ({ browser }) => {
   const page = await start();
   await shows(page, "direct");
   const comes = await film(page);
+  other.ways = false; // or it would be there again before anybody has looked
   other.cut();
   await shows(page, "relay");
   await isOn(page, "through iogrid");
   const came = await comes();
+  other.allow(true);
   console.log(`the relay is cut: ${said(came)}`);
   expect(changes(came).map((t) => t.from), "the last picture stays").toEqual(["direct", "relay"]);
   expect(other.relayed.filter((m) => m.t === "view")).toHaveLength(2);

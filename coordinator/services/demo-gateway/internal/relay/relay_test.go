@@ -240,6 +240,43 @@ func TestLine_HasAnEnd(t *testing.T) {
 	}
 }
 
+// A key frame needs longer on a narrow line than a picture may wait. Dropping those behind it would take another key frame, and then the next.
+func TestLine_BehindAKeyFrame(t *testing.T) {
+	put := func(l *line, key bool) (dropped int, ask bool) {
+		return l.picture(&wire.Picture{Out: make([]byte, 100), Key: key})
+	}
+	p := newPaced(nil, time.Second, nil)
+	l := newLine(10 * time.Millisecond)
+	l.waitsFor(p.behind)
+	put(l, true)
+	if _, _, err := l.next(bg); err != nil {
+		t.Fatal(err)
+	}
+	p.sent = 100
+	p.keyed(time.Now())
+	put(l, false)
+	time.Sleep(30 * time.Millisecond)
+	if dropped, ask := put(l, false); dropped != 0 || ask {
+		t.Errorf("a key frame is on its way: %d dropped, asks %v", dropped, ask)
+	}
+	p.mu.Lock()
+	p.reads(p.key, time.Now())
+	p.mu.Unlock()
+	if long := p.behind(); long < 30*time.Millisecond {
+		t.Errorf("it has taken %v", long)
+	}
+	p.rests()
+	if dropped, ask := put(l, false); dropped != 3 || !ask {
+		t.Errorf("nothing is in the way any more: %d dropped, asks %v", dropped, ask)
+	}
+	// It has an end all the same.
+	p.sent = 200
+	p.keyed(time.Now().Add(-time.Hour))
+	if long := l.may(); long != 2*longest*l.oldest {
+		t.Errorf("a key frame that never comes: %v", long)
+	}
+}
+
 // Short messages are never dropped, so their number has an end.
 func TestLine_ShortMessagesHaveAnEnd(t *testing.T) {
 	l := newLine(second)
@@ -1146,7 +1183,7 @@ func TestEnds(t *testing.T) {
 				time.Sleep(second)
 			}
 		}()
-		e.eventually("the answer", v.has(`{"t":"line"}`))
+		e.eventually("the answer", v.has(`{"t":"line","paces":true}`))
 		if d.has(`"line"`)() {
 			t.Error("the device got it")
 		}
@@ -1402,23 +1439,115 @@ func TestManyAtOnce(t *testing.T) {
 	e.eventually("it still runs", v.has(`"state":"running"`))
 }
 
-// He answered long ago, and since then nothing moved. That is no visitor who takes nothing.
 func TestPaced(t *testing.T) {
-	for range 200 {
-		answer := make(chan struct{})
-		close(answer)
-		p := &paced{second: time.Millisecond, answer: answer, asked: time.Now().Add(-time.Hour), bytes: 10 * onTheWay}
-		if err := p.ready(bg); err != nil {
-			t.Fatal(err)
+	const second = 20 * time.Millisecond
+	p := newPaced(nil, second, nil)
+	waits := func(what string, want bool) {
+		t.Helper()
+		if wait, _ := p.full(time.Now()); wait != want {
+			t.Errorf("%s: %t", what, wait)
 		}
 	}
-	p := &paced{second: 10 * time.Millisecond, answer: make(chan struct{}), asked: time.Now()}
-	if err := p.ready(bg); err != nil {
-		t.Errorf("a little is on the way: %v", err)
-	}
-	p.bytes = onTheWay
+	waits("nothing is on the way", false)
+	// He answered long ago, and since then nothing moved. That is no visitor who takes nothing.
+	old := mark{time.Now().Add(-time.Hour), 100}
+	p.marks, p.sent = []mark{old}, 100
+	p.answered(old, old.at.Add(time.Millisecond))
+	waits("an answer of an hour ago", false)
+	p.marks, p.sent = []mark{{time.Now().Add(-5 * time.Millisecond), 200}}, 200
+	waits("one picture is on the way, and may be large", false)
+	// The line explains a millisecond. What waits for longer than that and a little more stands in a queue.
+	p.marks, p.sent = append(p.marks, mark{time.Now().Add(-4 * time.Millisecond), 300}), 300
+	waits("the second one waits for the first", true)
+	p.marks[1].at = time.Now().Add(time.Millisecond)
+	waits("and not yet for long", false)
+	p.sent = p.taken + onTheWay
+	waits("much is on the way", true)
 	begin := time.Now()
-	if err := p.ready(bg); err == nil || time.Since(begin) < 100*time.Millisecond {
-		t.Errorf("much is on the way, and no answer comes: %v after %v", err, time.Since(begin))
+	if err := p.ready(bg); err == nil || time.Since(begin) < (viewerTakes-5)*second {
+		t.Errorf("no answer comes: %v after %v", err, time.Since(begin))
+	}
+	p.marks[0].at, p.sent = time.Now(), 300
+	go p.answered(p.marks[1], time.Now())
+	if err := p.ready(bg); err != nil {
+		t.Errorf("he has answered: %v", err)
+	}
+}
+
+// line is what a visitor's line does with pictures, and what the relay learns from it: carries is kbit/s. It returns the rate, and how long
+// a picture has waited at the most.
+func (f *flow) line(p *paced, from time.Time, long time.Duration, carries float64) (kbps int, queue time.Duration) {
+	const way = 20 * time.Millisecond
+	type due struct {
+		m  mark
+		at time.Time
+	}
+	var on []due
+	free := from
+	for now := from; now.Before(from.Add(long)); now = now.Add(time.Second / 30) {
+		for len(on) > 0 && !on[0].at.After(now) {
+			p.answered(on[0].m, on[0].at)
+			on = on[1:]
+		}
+		if wait, _ := p.full(now); wait {
+			p.late(now)
+			continue
+		}
+		size := f.kbps * 1000 / 8 / 30
+		start := now
+		if free.After(now) {
+			start = free
+		}
+		queue = max(queue, start.Sub(now))
+		free = start.Add(time.Duration(float64(size) * 8 / carries * float64(time.Millisecond)))
+		p.sent += int64(size)
+		m := mark{now, p.sent}
+		p.marks = append(p.marks, m)
+		on = append(on, due{m, free.Add(2 * way)})
+	}
+	for _, d := range on {
+		p.answered(d.m, d.at)
+	}
+	return f.kbps, queue
+}
+
+func TestFlow(t *testing.T) {
+	var told []int
+	f := newFlow(0, func(kbps int) { told = append(told, kbps) })
+	p := newPaced(nil, time.Second, f.heard)
+	at := time.Now()
+	goes := func(long time.Duration, carries float64) (int, time.Duration) {
+		at = at.Add(long)
+		return f.line(p, at.Add(-long), long, carries)
+	}
+	if kbps, _ := goes(5*time.Second, 20_000); kbps != usualKbps || len(told) > 0 {
+		t.Errorf("%d kbit/s on a wide line, and the device hears %v", kbps, told)
+	}
+	if kbps, _ := goes(time.Second, 700); kbps > 700 {
+		t.Errorf("%d kbit/s, a second after the line has become one of 700", kbps)
+	}
+	goes(time.Second, 700)
+	for range 10 {
+		if kbps, queue := goes(time.Second, 700); kbps < 350 || queue > 200*time.Millisecond {
+			t.Errorf("then %d kbit/s, and a picture waits for %v", kbps, queue)
+		}
+	}
+	if kbps, _ := goes(4*time.Second, 20_000); kbps != usualKbps || told[len(told)-1] != usualKbps {
+		t.Errorf("%d kbit/s, 4 s after the line is wide again; the device hears %v", kbps, told)
+	}
+	// The page has a slow browser. Then the line is good for less than that, and wide again.
+	if got := f.asks(1500); got != 1500 || f.now() != 0 {
+		t.Errorf("%d for the device, and %d against the line", got, f.now())
+	}
+	goes(2*time.Second, 700)
+	if f.now() == 0 || f.now() > 800 {
+		t.Errorf("%d kbit/s", f.now())
+	}
+	if goes(5*time.Second, 20_000); f.now() != 0 || told[len(told)-1] != 1500 {
+		t.Errorf("%d kbit/s, the device hears %v", f.now(), told)
+	}
+	// The next visitor of the same phone begins with what the device was told.
+	if f = newFlow(500, nil); f.now() != 500 || f.asked() != usualKbps {
+		t.Errorf("%d of %d", f.now(), f.asked())
 	}
 }

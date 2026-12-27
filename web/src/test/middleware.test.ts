@@ -79,7 +79,7 @@ describe("the middleware of a closed website", () => {
     },
   );
 
-  it.each(["/macs/new", "/macs/new/mac", "/macs/new/gets", "/macs/new/small"])("shows %s to everybody", async (path) => {
+  it.each(["/phone", "/macs/new", "/macs/new/mac", "/macs/new/gets", "/macs/new/small"])("shows %s to everybody", async (path) => {
     expect((await ask(path)).passes).toBe(true);
   });
 

@@ -50,7 +50,8 @@ type Message struct {
 
 	// The direct way: direct, answer, candidate, way.
 	Try         int      `json:"try"`
-	Stun        []string `json:"stun"` // direct: host:port
+	GoesOn      int      `json:"goes_on"` // direct: with the connection that this try has made
+	Stun        []string `json:"stun"`    // direct: host:port
 	Ufrag       string   `json:"ufrag"`
 	Pwd         string   `json:"pwd"`
 	Fingerprint string   `json:"fingerprint"`

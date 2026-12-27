@@ -27,8 +27,8 @@ const (
 // Alive goes over the channel, and the page sends it back as it is. A side that has heard nothing for
 // Silent goes back to the relay.
 const (
-	AliveEvery = 200 // milliseconds
-	Silent     = 1200
+	AliveEvery = 100 // milliseconds
+	Silent     = 500
 	// HandsASecond of the visitor count; what is more comes through the relay, which slows it down.
 	HandsASecond = 120
 	// Candidates of each side count in one try.
@@ -42,15 +42,26 @@ type End struct {
 	Fingerprint string // SHA-256 of the certificate, as AB:CD:...
 }
 
-// Offer is our end of a try.
-func Offer(try int, e End) []byte {
+// EndOf takes the password of a description that the library here has made. print is of the certificate.
+func EndOf(sdp, print string) End {
+	field := func(name string) string {
+		_, after, _ := strings.Cut(sdp, "a="+name+":")
+		value, _, _ := strings.Cut(after, "\r\n")
+		return value
+	}
+	return End{Ufrag: field("ice-ufrag"), Pwd: field("ice-pwd"), Fingerprint: print}
+}
+
+// Offer is our end of a try. goesOn: with the connection that this try has made, and 0 for a new one.
+func Offer(try, goesOn int, e End) []byte {
 	return write(struct {
 		T           string `json:"t"`
 		Try         int    `json:"try"`
+		GoesOn      int    `json:"goes_on,omitempty"`
 		Ufrag       string `json:"ufrag"`
 		Pwd         string `json:"pwd"`
 		Fingerprint string `json:"fingerprint"`
-	}{"offer", try, e.Ufrag, e.Pwd, strings.ToUpper(e.Fingerprint)})
+	}{"offer", try, goesOn, e.Ufrag, e.Pwd, strings.ToUpper(e.Fingerprint)})
 }
 
 // Candidate is where this machine may be reached.
@@ -84,7 +95,7 @@ func Sent(try, pictures, bytes int) []byte {
 
 // Alive is the word that the page sends back.
 func Alive(n uint32) []byte {
-	return []byte(`{"t":"alive","n":` + strconv.FormatUint(uint64(n), 10) + `}`)
+	return []byte(`{"t":"alive","n":` + strconv.FormatUint(uint64(n), 10) + `,"every":` + strconv.Itoa(AliveEvery) + `}`)
 }
 
 // CandidateLine is the candidate m as ICE writes it. All are of one kind: the address that a server
@@ -157,6 +168,7 @@ func ReadDirect(raw []byte) (m Message, ok bool, err error) {
 		}
 		return slices.Contains(list, *into), nil
 	}
+	_ = f.get("try", &m.Try) // only where the connection goes on after a try
 	switch m.T {
 	case "alive", "restart":
 		ok = true

@@ -11,7 +11,7 @@ on:
       step:
         description: look changes nothing at Apple
         type: choice
-        options: [look, profiles, upload, declare, invite]
+        options: [look, identifiers, profiles, upload, declare, invite]
         default: look
 
 permissions:

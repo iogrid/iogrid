@@ -117,6 +117,9 @@ func (s *session) enters(ctx context.Context, d *device, m *wire.Short) websocke
 		go func() { _ = old.conn.Close(wire.CloseReplaced, "") }()
 		s.breaks(old.conn.lastPong())
 	}
+	if d.again && s.line == 0 {
+		defer s.rates(usualKbps) // another pod may have told it to take less, and this one would never tell it more
+	}
 	s.device, s.had, s.line, s.came, s.missing, s.before = d, true, m.Line, time.Now(), time.Time{}, ""
 	d.asked = m.Again != ""
 	s.counts(s.came)
