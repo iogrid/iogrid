@@ -224,6 +224,11 @@ func xcrun(args []string) error {
 			fmt.Printf("%s: %d\n", homeScreen, board)
 			return nil
 		}
+		if os.Getenv("STAND_IN_SCREEN") == "rests" { // ofOwner has opened it
+			_, pid := d.front()
+			fmt.Printf("%s: %d\n", args[len(args)-1], cmp.Or(pid, 1))
+			return nil
+		}
 		// The sign says that it is seen.
 		if args[len(args)-1] == safari && os.Getenv("STAND_IN_SIGN") != "no" {
 			info, err := infoIn(filepath.Join(runtimeRoot(os.Getenv(standInFolder)), "Applications", "MobileSafari.app"))
@@ -599,7 +604,16 @@ func fakeScreen(args []string) error {
 	}
 	var mu sync.Mutex
 	kind, width, height, key, shown := byte(1), 800, 1744, true, false
-	form := true
+	form, last := true, time.Now()
+	// The glass of a real one stands still but for its keeper, and then there is no picture.
+	rests := func() bool {
+		if os.Getenv("STAND_IN_SCREEN") != "rests" || form || key || time.Since(last) < 100*time.Millisecond {
+			return false
+		}
+		d, _ := theDevice()
+		id, _ := d.front()
+		return id != "io.iogrid.keeper"
+	}
 	send := func(kind, flags byte, data []byte) {
 		head := binary.BigEndian.AppendUint32(nil, uint32(len(data)+2))
 		_, _ = os.Stdout.Write(append(append(head, kind, flags), data...))
@@ -616,7 +630,7 @@ func fakeScreen(args []string) error {
 		for range time.Tick(5 * time.Millisecond) {
 			mu.Lock()
 			look()
-			if shown {
+			if shown && !rests() {
 				if form {
 					codec := map[byte]string{1: "avc1.42e028", 2: "jpeg"}[kind]
 					raw, _ := json.Marshal(map[string]any{"width": width, "height": height, "codec": codec})
@@ -647,6 +661,7 @@ func fakeScreen(args []string) error {
 			}
 		}
 		mu.Lock()
+		last = time.Now()
 		switch words := strings.Fields(lines.Text()); words[0] {
 		case "show":
 			if os.Getenv("STAND_IN_SCREEN") == "ends" {

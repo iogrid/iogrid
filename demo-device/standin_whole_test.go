@@ -226,13 +226,19 @@ func (d device) ofOwner(args []string) (others bool, err error) {
 		fmt.Println(string(is))
 		return false, nil
 	case "launch":
+		_, notAsked := os.Stat(d.beside("asked for"))
+		if os.Getenv("STAND_IN_SCREEN") == "rests" { // the trial with a program, in which apps open by their names
+			notAsked = nil
+		}
 		if id := args[len(args)-1]; isTrial() && id == "io.iogrid.second" {
 			return false, d.comes(id)
-		} else if id != homeScreen && isTrial() {
+		} else if id == "com.apple.Preferences" && notAsked == nil { // iOS's own app has no window here
+			return false, d.goesHome()
+		} else if id != homeScreen && isTrial() && notAsked != nil {
 			// Locked to it. One that runs only comes to the front.
 			return id != lockedApp() || !slices.ContainsFunc(d.programs(), func(one process) bool { return one.command == itsProgram() }), nil
 		} else if id != homeScreen {
-			if _, err := os.Stat(d.beside("asked for")); err != nil {
+			if notAsked != nil {
 				return false, fmt.Errorf("nobody but its owner opens %s", id)
 			}
 			if _, err := os.Stat(d.programOf(id)); err != nil {
@@ -284,6 +290,11 @@ func (d device) front() (id string, pid int) {
 
 // comes is a finger on an icon.
 func (d device) comes(id string) error {
+	if was, _ := d.front(); was != "" && was != id {
+		if err := d.goesHome(); err != nil {
+			return err
+		}
+	}
 	pid := 0
 	its, _ := d.ofPhone()
 	for _, one := range its {

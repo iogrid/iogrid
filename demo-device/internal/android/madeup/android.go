@@ -404,6 +404,22 @@ const ownIcons = `-101|0|0|0|1|1|#Intent;component=com.android.contacts/.activit
 
 var newIcon = regexp.MustCompile(`package=(\S+?);component=(\S+?);end'\\'',-100,(\d+),(\d+),(\d+),1,1,0 from favorites;`)
 
+// itsTexts is what the glass has for a trial: the icons of its apps on the home screen, the field of the second app, and a title for each other one.
+func itsTexts(written string) string {
+	front, all := asks("front"), []string{`{"p":-1,"c":"android.widget.FrameLayout","i":"","b":[0,0,720,1280]}`}
+	switch {
+	case strings.HasPrefix(front, theirs[0].name+"/"):
+		for i, name := range []string{"Keeper", "Probe"} {
+			all = append(all, fmt.Sprintf(`{"p":0,"c":"android.widget.TextView","i":"p","b":[%d,300,%d,460],"t":%q}`, 80+200*i, 240+200*i, name))
+		}
+	case strings.HasPrefix(front, probe+"/"):
+		all = append(all, fmt.Sprintf(`{"p":0,"c":"android.widget.EditText","i":"pef","b":[0,50,720,210],"h":"Write here","t":%q}`, written))
+	default:
+		all = append(all, `{"p":0,"c":"android.widget.TextView","i":"","b":[0,50,720,210],"t":"A title"}`)
+	}
+	return `{"w":720,"h":1280,"all":[` + strings.Join(all, ",") + "]}"
+}
+
 // itsIcons is the launcher's list. Those of the apps stand in "icon list", each as "component page x y".
 func itsIcons(script string) error {
 	if asks("icon list") == "broken" {
@@ -712,7 +728,11 @@ func eye() error {
 					_ = say("front", homeOf())
 				}
 			case "texts":
-				if is := asks("texts"); is != "never" {
+				is := asks("texts")
+				if is == "" {
+					is = itsTexts(asks("typed"))
+				}
+				if is != "never" {
 					fmt.Printf("texts %s %s\n", words[1], is)
 				}
 			case "text":
