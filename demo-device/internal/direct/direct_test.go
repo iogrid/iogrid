@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -45,9 +46,10 @@ func (p *madeUp) Way(w Way)     { p.note(func() { p.ways = append(p.ways, w) }) 
 func (p *madeUp) KeyFrame()     { p.note(func() { p.keys++ }) }
 func (p *madeUp) Rate(kbps int) { p.note(func() { p.rates = append(p.rates, kbps) }) }
 func (p *madeUp) Say(b []byte) {
-	p.note(func() { p.said = append(p.said, string(b)) })
-	if p.out != nil {
-		p.out(b)
+	var out func([]byte)
+	p.note(func() { p.said, out = append(p.said, string(b)), p.out })
+	if out != nil {
+		out(b)
 	}
 }
 func (p *madeUp) logf(format string, args ...any) {
@@ -78,6 +80,7 @@ type demo struct {
 
 	stun    []string
 	between func([]byte) []byte // what becomes of his messages on the way
+	deaf    atomic.Bool         // he hears nothing
 }
 
 func (d *demo) relay(raw string) {
@@ -131,6 +134,9 @@ func (d *demo) meet(try int) {
 		d.relay(string(b))
 	})
 	carry(toHim, func(b []byte) {
+		if d.deaf.Load() {
+			return
+		}
 		if err := him.Take(b); err != nil {
 			d.Errorf("he cannot take %s: %v", b, err)
 		}
@@ -153,6 +159,23 @@ func (d *demo) direct() {
 	d.opens()
 	d.him.Sees()
 	d.phone.has(d.T, "the direct way alone", func() bool { return d.phone.ways[len(d.phone.ways)-1] == Direct })
+}
+
+// films is a glass that moves, up to the end of the test. The visitor's browser speaks of each packet, whatever his page does.
+func (d *demo) films() {
+	over := make(chan struct{})
+	var film sync.WaitGroup
+	film.Go(func() {
+		for i := 1; ; i++ {
+			d.ways.Show(picture(i%30 == 1, 3000, i))
+			select {
+			case <-over:
+				return
+			case <-time.After(33 * time.Millisecond):
+			}
+		}
+	})
+	d.Cleanup(func() { close(over); film.Wait() })
 }
 
 // back waits until all goes through the relay again, and says how long that took.
@@ -294,7 +317,7 @@ func TestDirect_Ends(t *testing.T) {
 			d.direct()
 			_ = d.him.Hand(`{"t":"touch","phase":"down","x":0.5,"y":0.5,"id":0,"n":1}`)
 			d.phone.has(t, "a finger", func() bool { return len(d.phone.did) == 1 })
-			d.ways.Show(picture(true, 1000, 1))
+			d.films()
 			<-d.him.Pictures
 			c.do(d)
 			if took := d.back(); took > 2*time.Second {
@@ -338,6 +361,7 @@ func TestDirect_Again(t *testing.T) {
 	default:
 	}
 	d.phone.note(func() { d.phone.did = nil })
+	<-d.him.Open
 	_ = d.him.Hand(`{"t":"key","key":"tab","n":1}`) // counted from 1 again
 	d.phone.has(t, "a key", func() bool { return slices.Equal(d.phone.did, []string{"keytab"}) })
 	d.relay(`{"t":"way","try":1,"way":"relay"}`) // is about the first

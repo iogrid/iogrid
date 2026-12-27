@@ -210,12 +210,14 @@ type pace struct {
 
 func newPace() *pace { return &pace{asked: usualKbps, now: usualKbps} }
 
-// ask is the visitor's choice.
-func (p *pace) ask(kbps int) int {
+// ask is what the visitor or his line can take. While the line from here to the relay carries less, that goes on.
+func (p *pace) ask(kbps int, at time.Time) int {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.asked = min(mostKbps, max(leastKbps, kbps))
-	p.now = p.asked
+	if p.now > p.asked || at.Sub(p.changed) > 5*time.Second {
+		p.now = p.asked
+	}
 	return p.now
 }
 

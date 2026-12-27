@@ -27,7 +27,7 @@ func TestZone_BeforeTheDevice(t *testing.T) {
 	v.send(muscat)
 	v.send(`{"t":"zone","name":"UTC;id"}`)
 	v.send(`{"t":"line"}`)
-	e.eventually("the relay has read all of it", v.has(`{"t":"line"}`))
+	e.eventually("the relay has read all of it", v.has(`{"t":"line","paces":true}`))
 	d := e.device(b)
 	d.send(hello)
 	e.eventually("the last one", d.has(muscat))
@@ -56,7 +56,7 @@ func TestZone_WhileThePhoneRuns(t *testing.T) {
 	e.eventually("he is told", v.has(isMissing))
 	v.send(tokyo)
 	v.send(`{"t":"line"}`)
-	e.eventually("the relay has read it", v.has(`{"t":"line"}`))
+	e.eventually("the relay has read it", v.has(`{"t":"line","paces":true}`))
 	d = e.back(p, 2)
 	e.eventually("the new one", d.has(tokyo))
 	if all := d.all(); slices.Index(all, `{"t":"gone"}`) > slices.Index(all, tokyo) || d.count(`{"t":"gone"}`) != 1 || d.has(muscat)() {

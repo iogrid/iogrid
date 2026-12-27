@@ -59,9 +59,9 @@ export type FromServer =
   | { t: "state"; state: string } // of the device, or of the relay about it: see isCut
   | { t: "keyboard"; shown: boolean }
   | Linked
-  | { t: "line" } // the relay has read ours
+  | { t: "line"; paces?: boolean } // the relay has read ours. `paces`: it sees itself what this line carries
   | Ways
-  | ({ t: "offer"; try: number } & End)
+  | Offer
   | Candidate
   | Way;
 
@@ -78,6 +78,9 @@ export interface End {
   pwd: string;
   fingerprint: string;
 }
+
+/** The device's end of a try. `goes_on`: with the connection that this try has made, over another way. */
+export type Offer = { t: "offer"; try: number; goes_on?: number } & End;
 
 /** Where one side may be reached. */
 export interface Candidate {
@@ -110,7 +113,7 @@ export type Does = (
 export type ToServer =
   | { t: "view"; key: string }
   | Does
-  | { t: "direct"; try: number }
+  | { t: "direct"; try: number; goes_on?: number }
   | ({ t: "answer"; try: number } & End)
   | Candidate
   | Way
@@ -135,7 +138,7 @@ const known: Record<string, (m: Fields) => boolean> = {
   link: (m) => number(m.id) && (LINKED as readonly unknown[]).includes(m.is),
   line: () => true,
   ways: (m) => m.direct === false || (m.direct === true && Array.isArray(m.stun) && m.stun.every(text)),
-  offer: (m) => number(m.try) && text(m.ufrag) && text(m.pwd) && text(m.fingerprint),
+  offer: (m) => number(m.try) && (m.goes_on === undefined || number(m.goes_on)) && text(m.ufrag) && text(m.pwd) && text(m.fingerprint),
   candidate: (m) => number(m.try) && text(m.ip) && number(m.port),
   way: (m) => number(m.try) && (m.way === "direct" || m.way === "relay"),
 };

@@ -13,14 +13,17 @@ import (
 // What may wait for one visitor. A picture that is older than a second is of no use to
 // somebody who touches things.
 const (
-	lineMessages = 45
+	lineMessages = 90
 	lineBytes    = 2 << 20
 	lineShorts   = 64
+	// longest is how long a picture may wait behind a key frame at the most.
+	longest = 3
 )
 
 type item struct {
 	data    []byte
 	picture bool // of the film
+	key     bool // and one that can be shown without others
 	still   bool // an answer with a picture in it
 	at      time.Time
 }
@@ -29,6 +32,9 @@ type item struct {
 // never slows the device down: he misses pictures up to the next key frame.
 type line struct {
 	oldest time.Duration // that a picture may wait
+	// behind is how long the last key frame has taken, or takes already, when pictures may still wait because of it. A narrow line needs a
+	// second and more for one. Whoever dropped what waits meanwhile would need another key frame, and after that one the next, for ever.
+	behind func() time.Duration
 
 	mu      sync.Mutex
 	items   []item
@@ -43,6 +49,19 @@ func newLine(oldest time.Duration) *line {
 	return &line{oldest: oldest, needKey: true, more: make(chan struct{}, 1)}
 }
 
+// waitsFor says who knows how long a key frame takes.
+func (l *line) waitsFor(behind func() time.Duration) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.behind = behind
+}
+
+func (l *line) empty() bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.bytes == 0
+}
+
 // picture puts one in. dropped is how many were dropped for it, itself included. ask: the
 // visitor cannot go on without a key frame.
 func (l *line) picture(p *wire.Picture) (dropped int, ask bool) {
@@ -55,7 +74,7 @@ func (l *line) picture(p *wire.Picture) (dropped int, ask bool) {
 	if p.Key {
 		dropped = l.dropPictures()
 	} else {
-		if !l.needKey && (len(l.items) >= lineMessages || l.bytes+len(p.Out) > lineBytes || l.waitsSince(now) > l.oldest) {
+		if !l.needKey && (len(l.items) >= lineMessages || l.bytes+len(p.Out) > lineBytes || l.waitsSince(now) > l.may()) {
 			dropped = l.dropPictures()
 			l.needKey = true
 		}
@@ -64,10 +83,19 @@ func (l *line) picture(p *wire.Picture) (dropped int, ask bool) {
 		}
 	}
 	l.needKey = false
-	l.items = append(l.items, item{data: p.Out, picture: true, at: now})
+	l.items = append(l.items, item{data: p.Out, picture: true, key: p.Key, at: now})
 	l.bytes += len(p.Out)
 	l.wake()
 	return dropped, false
+}
+
+// may is how long a picture may wait now: twice as long as the key frame before it needs, because the pictures that have waited for that one
+// go out after it, and get smaller only by and by.
+func (l *line) may() time.Duration {
+	if l.behind == nil {
+		return l.oldest
+	}
+	return max(l.oldest, min(2*l.behind(), 2*longest*l.oldest))
 }
 
 // short puts a short message in. It is never dropped; false means that the visitor takes

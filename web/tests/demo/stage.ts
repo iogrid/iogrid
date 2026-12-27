@@ -267,7 +267,13 @@ async function startEdge(port: number, to: { builds: number; demos: number }) {
   const visitors = new Set<{ a: net.Socket; b: net.Socket }>();
   const machines = new Set<net.Socket>();
   let machine = true;
+  /** Visitors who come while nobody is let in: they wait at the door, and hear nothing. */
+  let waiting: (() => void)[] | undefined;
   server.on("upgrade", (req, a: net.Socket, head: Buffer) => {
+    if (waiting && req.url!.endsWith("/view")) return void waiting.push(() => a.destroyed || goes(req, a, head));
+    goes(req, a, head);
+  });
+  const goes = (req: http.IncomingMessage, a: net.Socket, head: Buffer) => {
     if (req.url!.endsWith("/device")) {
       if (!machine) return void a.end("HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n");
       machines.add(a);
@@ -288,12 +294,18 @@ async function startEdge(port: number, to: { builds: number; demos: number }) {
       s.on("error", () => (a.destroy(), b.destroy()));
       s.on("close", () => (a.destroy(), b.destroy(), open.delete(s)));
     }
-  });
+  };
   await new Promise<void>((listens, fails) => server.once("error", fails).listen(port, "127.0.0.1", listens));
   return {
     asked,
     lines: {
       cut: () => visitors.forEach(({ a }) => a.destroy()),
+      /** Whether a visitor who comes gets to the relay. */
+      visitor(to: boolean) {
+        const all = waiting ?? [];
+        waiting = to ? undefined : all;
+        if (to) all.forEach((goes) => goes());
+      },
       /** Whether the machines have a line to the relay. */
       machine(to: boolean) {
         machine = to;

@@ -298,14 +298,18 @@ test("whoever leaves the relay loses the direct way, also when his page wants to
   const before = await came();
   await sleep(500);
   expect(await came(), "pictures come").toBeGreaterThan(before);
+  stage.lines.visitor(false);
   stage.lines.cut();
   await sleep(1_500);
   const last = await came();
-  await sleep(2_000);
+  await sleep(3_000);
   expect(await came(), "nothing comes any more").toBe(last);
-  // He is there again, and gets a new one.
+  // He is there again, and goes on with the same one.
+  stage.lines.visitor(true);
   await isOn(page, "direct");
   await isLive(page);
+  expect(await came()).toBeGreaterThan(last);
+  expect(await page.evaluate(() => (window as unknown as { kept: unknown[] }).kept.length)).toBe(1);
   await end();
 });
 

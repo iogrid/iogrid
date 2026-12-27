@@ -128,17 +128,46 @@ func TestRate(t *testing.T) {
 	}
 	second(0)
 	few := second(60)
-	if err := e.Rate(6000); err != nil {
+	if err := e.Rate(30, 6000); err != nil {
 		t.Fatal(err)
 	}
 	many := second(120)
-	if err := e.Rate(400); err != nil {
+	if err := e.Rate(30, 400); err != nil {
 		t.Fatal(err)
 	}
 	second(180)
 	again := second(240)
 	if many < 2*few || again > many/2 || few > 2*400*1000/8*3/2 {
 		t.Errorf("400 kbit/s: %d bytes in 2 s, 6000: %d, 400 again: %d", few, many, again)
+	}
+}
+
+// Told that fewer pictures come, it gives each of them more: what is left out for want of room is what the visitor sees as a stop.
+func TestFewer(t *testing.T) {
+	left := func(told int) (out int) {
+		e, err := Open(lib(t), wide, high, told, 1500)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer e.Close()
+		if err := e.Rate(told, 1500); err != nil {
+			t.Fatal(err)
+		}
+		for n := range 40 {
+			data, _, err := e.Encode(glass(n), false, time.Duration(n)*time.Second/10)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(data) == 0 {
+				out++
+			}
+		}
+		return out
+	}
+	thirty, ten := left(30), left(10)
+	t.Logf("of 40 pictures, 10 a second: %d are left out when it expects 30 a second, and %d when it knows", thirty, ten)
+	if ten > 2 || ten > thirty {
+		t.Error("it leaves pictures out")
 	}
 }
 

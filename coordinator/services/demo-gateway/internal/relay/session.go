@@ -44,6 +44,7 @@ type session struct {
 	stateMsg []byte
 	keyboard []byte
 	zone     []byte // the last one of a visitor, for a device that comes after him
+	kbps     int    // what the device was told last, 0: nothing
 	jpeg     bool
 	stills   bool // the device answers what is on the glass, and starts an app
 	state    control.State
@@ -71,6 +72,7 @@ type session struct {
 type viewer struct {
 	conn   *socket
 	line   *line
+	flow   *flow
 	number int  // each comes after the ones before
 	bye    bool // his browser has closed the connection itself
 
@@ -82,7 +84,9 @@ type viewer struct {
 
 type device struct {
 	conn *socket
-	ask  chan struct{}        // for a key frame
+	ask  chan struct{} // for a key frame
+	rate chan struct{} // there is a new kbps
+	kbps atomic.Int32
 	why  websocket.StatusCode // it broke the rules, and has to hear this code, whoever closes
 	bye  bool                 // it has ended the connection itself, or said yes to our end: it does not come back
 	told bool                 // that its demo is over
@@ -431,8 +435,15 @@ func (s *session) askKey() {
 func (s *session) serveViewer(ctx context.Context, conn *socket) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	v := &viewer{conn: conn, line: newLine(s.hub.Second)}
+	v := &viewer{conn: conn, line: newLine(s.hub.Second / 2)}
 	s.mu.Lock()
+	v.flow = newFlow(s.kbps, func(kbps int) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if s.viewer == v && !v.try.direct {
+			s.rates(kbps)
+		}
+	})
 	if s.closed {
 		s.mu.Unlock()
 		_ = conn.Close(websocket.StatusServiceRestart, "")
@@ -488,12 +499,17 @@ func (s *session) serveViewer(ctx context.Context, conn *socket) {
 
 // write sends what is in the line of the visitor.
 func (s *session) write(ctx context.Context, v *viewer) {
-	out := &paced{conn: v.conn.Conn, second: s.hub.Second}
+	out := newPaced(v.conn.Conn, s.hub.Second, v.flow.heard)
+	out.begins(ctx)
+	v.line.waitsFor(out.behind)
 	for {
 		err := out.ready(ctx)
 		var it item
 		var code websocket.StatusCode
 		if err == nil {
+			if v.line.empty() {
+				out.rests()
+			}
 			it, code, err = v.line.next(ctx)
 		}
 		if err != nil {
@@ -508,8 +524,12 @@ func (s *session) write(ctx context.Context, v *viewer) {
 		if it.picture || it.still {
 			kind = websocket.MessageBinary
 		}
+		at := time.Now()
 		if out.write(ctx, kind, it.data) != nil {
 			return // the connection is closed by that, and readViewer ends
+		}
+		if it.key {
+			out.keyed(at)
 		}
 		if it.picture {
 			s.hub.count.pictures.WithLabelValues("sent").Inc()
@@ -582,12 +602,18 @@ func (s *session) readViewer(ctx context.Context, v *viewer) websocket.StatusCod
 			s.askKey()
 			d = nil
 		case wire.Line: // the page does that by itself too, and wants to hear it back
-			s.toViewer(m.Out, false)
+			s.toViewer(wire.Paces, false)
 			d = nil
 		case wire.Stay:
 			s.touched = time.Now()
 			d = nil
-		case wire.Quality, wire.Codec: // the page does that by itself
+		case wire.Quality: // the page does that by itself
+			kbps := v.flow.asks(m.Kbps)
+			if v.try.direct {
+				kbps = m.Kbps
+			}
+			s.kbps, m.Out = kbps, wire.Kbps(kbps)
+		case wire.Codec: // and this
 		case wire.Zone: // and this, mostly before there is a device
 			s.zone = m.Out
 		case wire.Direct, wire.Answer, wire.Candidate, wire.Way: // and so does it these
@@ -641,7 +667,7 @@ func (s *session) written(ctx context.Context, d *device, data []byte, at time.T
 func (s *session) serveDevice(ctx context.Context, conn *socket, again bool) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	d := &device{conn: conn, from: time.Now(), ask: make(chan struct{}, 1), yes: make(chan bool, 1), again: again}
+	d := &device{conn: conn, from: time.Now(), ask: make(chan struct{}, 1), rate: make(chan struct{}, 1), yes: make(chan bool, 1), again: again}
 	var tooLate websocket.StatusCode = wire.CloseNoFirst
 	if again {
 		tooLate = websocket.StatusServiceRestart // a bad line, and no reason to end a phone
@@ -662,6 +688,7 @@ func (s *session) serveDevice(ctx context.Context, conn *socket, again bool) {
 		}
 	}()
 	go s.askDevice(ctx, d)
+	go s.ratesDevice(ctx, d)
 
 	code := s.readDevice(ctx, d, late)
 	bye := s.agreed(d)

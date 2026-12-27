@@ -147,6 +147,7 @@ const (
 	bt709          = 1
 	unknownFormat  = 5
 
+	optionFPS     = 4
 	optionBitrate = 5
 	optionTrace   = 25
 	allLayers     = 4
@@ -203,7 +204,8 @@ func Open(file string, width, height, fps, kbps int) (*Encoder, error) {
 	p.sceneChange = false
 	p.idStrategy = 0
 	p.skip = true // it leaves a picture out rather than going over the rate
-	p.leastQP, p.mostQP = 12, 42
+	// While much moves on a slow line many blurred pictures are better than a few sharp ones: it gets sharp again as soon as it stands.
+	p.leastQP, p.mostQP = 12, 48
 	p.background, p.adaptiveQuant = false, false // for a camera, not for a glass
 	one := &p.layers[0]
 	one.width, one.height, one.rate, one.bitrate, one.mostBitrate = p.width, p.height, p.rate, p.bitrate, p.mostBitrate
@@ -237,8 +239,12 @@ func (e *Encoder) call(method int, what string, args ...uintptr) error {
 	return nil
 }
 
-// Rate changes the rate from the next picture on.
-func (e *Encoder) Rate(kbps int) error {
+// Rate changes how many pictures a second come at the most, 30 or fewer, and what all of them may have, from the next one on.
+func (e *Encoder) Rate(fps, kbps int) error {
+	often := new(float32(fps))
+	if err := e.call(setOption, "this many pictures", optionFPS, uintptr(unsafe.Pointer(often))); err != nil {
+		return err
+	}
 	to := &struct{ layer, bits int32 }{allLayers, bits(kbps)}
 	return e.call(setOption, "this rate", optionBitrate, uintptr(unsafe.Pointer(to)))
 }

@@ -15,7 +15,10 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -35,6 +38,9 @@ func TestWhatItCanNeverDo(t *testing.T) {
 			if strings.HasPrefix(what, "DELETE") {
 				t.Errorf("%s: %s takes something away", step, what)
 			}
+			if step == "identifiers" && (what == "POST /v1/bundleIds" || what == "POST /v1/bundleIdCapabilities") {
+				continue
+			}
 			for _, no := range []string{"certificates", "devices", "bundleId", "users", "appStore", "Submission", "/v1/apps", "/v1/builds"} {
 				if strings.Contains(what, no) && (step != "declare" || what != "PATCH /v1/builds/{id}") {
 					t.Errorf("%s: %s", step, what)
@@ -42,7 +48,7 @@ func TestWhatItCanNeverDo(t *testing.T) {
 			}
 		}
 	}
-	if changes != 11 || len(writes["look"]) != 0 {
+	if changes != 13 || len(writes["look"]) != 0 {
 		t.Errorf("%d changes are possible, %d of them while it looks", changes, len(writes["look"]))
 	}
 	for _, c := range []struct {
@@ -56,7 +62,22 @@ func TestWhatItCanNeverDo(t *testing.T) {
 		{"look", "POST", "/v2/appAvailabilities", false},
 		{"look", "GET", "/v1/devices", false},
 		{"look", "POST", "/v1/profiles", false},
+		{"look", "POST", "/v1/bundleIds", false},
+		{"look", "GET", "/v1/apps/1/betaAppReviewDetail", true},
+		{"look", "PATCH", "/v1/betaAppReviewDetails/1", false},
 		{"upload", "POST", "/v1/profiles", false},
+		{"identifiers", "POST", "/v1/bundleIds", true},
+		{"identifiers", "POST", "/v1/bundleIdCapabilities", true},
+		{"identifiers", "GET", "/v1/bundleIds/ab/profiles", true},
+		{"identifiers", "PATCH", "/v1/bundleIds/ab", false},
+		{"identifiers", "DELETE", "/v1/bundleIds/ab", false},
+		{"identifiers", "PATCH", "/v1/bundleIdCapabilities/ab", false},
+		{"identifiers", "DELETE", "/v1/bundleIdCapabilities/ab", false},
+		{"identifiers", "POST", "/v1/profiles", false},
+		{"identifiers", "POST", "/v1/apps", false},
+		{"identifiers", "POST", "/v1/certificates", false},
+		{"profiles", "POST", "/v1/bundleIds", false},
+		{"profiles", "POST", "/v1/bundleIdCapabilities", false},
 		{"profiles", "POST", "/v1/profiles", true},
 		{"profiles", "DELETE", "/v1/profiles/ab", false},
 		{"profiles", "DELETE", "/v1/certificates/ab", false},
@@ -84,8 +105,10 @@ type stand struct {
 	things  map[string][]map[string]any // by path
 	changes []string
 	file    []byte
-	states  []string // of the upload, one for each question
-	busy    int      // so many answers are 503 first
+	states  []string          // of the upload, one for each question
+	busy    int               // so many answers are 503 first
+	late    int               // so many times what was just made is not there yet
+	refuse  map[string]string // by method and path: the status, and what Apple says
 }
 
 func entry(kind, id string, fields map[string]any) map[string]any {
@@ -93,7 +116,7 @@ func entry(kind, id string, fields map[string]any) map[string]any {
 }
 
 func newStand(t *testing.T) *stand {
-	s := &stand{t: t, things: map[string][]map[string]any{
+	s := &stand{t: t, refuse: map[string]string{}, things: map[string][]map[string]any{
 		"/v1/apps": {entry("apps", "a1", map[string]any{"bundleId": "org.example.app"}),
 			entry("apps", "a2", map[string]any{"bundleId": "org.example.app.longer"})},
 		"/v1/bundleIds": {entry("bundleIds", "b1", map[string]any{"identifier": "org.example.app"}),
@@ -145,6 +168,26 @@ func (s *stand) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.t.Errorf("%s without a token", r.URL.Path)
 	}
 	say := func(v any) { _ = json.NewEncoder(w).Encode(map[string]any{"data": v}) }
+	if no := s.refuse[r.Method+" "+r.URL.Path]; no != "" {
+		status, _ := strconv.Atoi(no[:3])
+		w.WriteHeader(status)
+		_, _ = fmt.Fprintf(w, `{"errors":[{"code":"REFUSED","title":"No.","detail":%q}]}`, no[4:])
+		return
+	}
+	if strings.HasSuffix(r.URL.Path, "/territoryAvailabilities") && r.URL.Query().Get("include") != "territory" {
+		s.t.Error("without include=territory nobody knows which country it is")
+	}
+	if r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/bundleIdCapabilities") {
+		if s.late > 0 {
+			s.late--
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		if r.URL.Query().Has("limit") { // so does Apple, against its own description
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+	}
 	if r.Method == http.MethodGet {
 		switch all, is := s.things[r.URL.Path]; {
 		case r.URL.Path == "/v1/buildUploads/u1":
@@ -153,8 +196,22 @@ func (s *stand) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				s.states = s.states[1:]
 			}
 			say(entry("buildUploads", "u1", map[string]any{"state": map[string]any{"state": state, "errors": []any{map[string]any{"code": "90000", "description": "why"}}}}))
-		case is && strings.HasSuffix(r.URL.Path, "/appAvailabilityV2"):
+		case is && len(all) > 0 && slices.Contains([]string{"appAvailabilityV2", "appPriceSchedule", "betaAppReviewDetail", "betaLicenseAgreement"}, path.Base(r.URL.Path)):
 			say(all[0])
+		case r.URL.Path == "/v1/betaTesters" && r.URL.Query().Get("filter[betaGroups]") != "":
+			in := []map[string]any{}
+			for _, g := range strings.Split(r.URL.Query().Get("filter[betaGroups]"), ",") {
+				in = append(in, s.things["/v1/betaGroups/"+g+"/betaTesters"]...)
+			}
+			say(in)
+		case r.URL.Path == "/v1/builds" && r.URL.Query().Get("include") == "buildBetaDetail":
+			beta := []any{}
+			for _, b := range all {
+				id := "beta-" + b["id"].(string)
+				b["relationships"] = map[string]any{"buildBetaDetail": map[string]any{"data": link{"buildBetaDetails", id}}}
+				beta = append(beta, entry("buildBetaDetails", id, map[string]any{"internalBuildState": "IN_BETA_TESTING", "externalBuildState": "NOT_APPLICABLE"}))
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"data": all, "included": beta})
 		case r.URL.Path == "/v1/builds/new/buildBetaDetail":
 			say(entry("buildBetaDetails", "new", map[string]any{"internalBuildState": "IN_BETA_TESTING"}))
 		case strings.HasPrefix(r.URL.Path, "/v1/profiles/"):
@@ -171,20 +228,35 @@ func (s *stand) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.changes = append(s.changes, r.Method+" "+r.URL.Path+" "+string(body))
 	w.WriteHeader(http.StatusCreated)
 	var sent struct {
-		Data struct{ Attributes map[string]any }
+		Data struct {
+			Attributes    map[string]any
+			Relationships struct{ BundleID struct{ Data link } }
+		}
 	}
 	_ = json.Unmarshal(body, &sent)
 	switch r.URL.Path {
 	case "/v1/profiles":
-		id := "org.example.app"
-		if strings.Contains(string(body), `"b2"`) {
-			id += ".tunnel"
+		id := ""
+		for _, b := range s.things["/v1/bundleIds"] {
+			if strings.Contains(string(body), `"id":"`+b["id"].(string)+`"`) {
+				id = b["attributes"].(map[string]any)["identifier"].(string)
+			}
 		}
 		f := sent.Data.Attributes
 		f["profileState"], f["profileContent"] = "ACTIVE", base64.StdEncoding.EncodeToString([]byte("<string>TEAM."+id+"</string>packet-tunnel-provider"))
 		p := entry("profiles", fmt.Sprintf("p%d", len(s.changes)), f)
 		s.things[r.URL.Path] = append(s.things[r.URL.Path], p)
 		say(p)
+	case "/v1/bundleIds":
+		b := entry("bundleIds", fmt.Sprintf("new%d", len(s.things[r.URL.Path])), sent.Data.Attributes)
+		sent.Data.Attributes["platform"] = "UNIVERSAL" // so Apple shows it, also if IOS was ordered
+		s.things[r.URL.Path] = append(s.things[r.URL.Path], b)
+		s.things[r.URL.Path+"/"+b["id"].(string)+"/profiles"] = []map[string]any{}
+		s.on(b["id"].(string), byApple...)
+		say(b)
+	case "/v1/bundleIdCapabilities":
+		s.on(sent.Data.Relationships.BundleID.Data.ID, sent.Data.Attributes["capabilityType"].(string))
+		say(entry("bundleIdCapabilities", "x", sent.Data.Attributes))
 	case "/v1/buildUploads":
 		say(entry("buildUploads", "u1", nil))
 	case "/v1/buildUploadFiles":
@@ -208,6 +280,14 @@ func (s *stand) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// on switches capabilities on for an identifier.
+func (s *stand) on(id string, names ...string) {
+	at := "/v1/bundleIds/" + id + "/bundleIdCapabilities"
+	for _, name := range names {
+		s.things[at] = append(s.things[at], entry("bundleIdCapabilities", id+"_"+name, map[string]any{"capabilityType": name}))
+	}
+}
+
 func (s *stand) job(t *testing.T, step string) (*job, *bytes.Buffer, map[string][]byte) {
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
@@ -221,7 +301,7 @@ func (s *stand) job(t *testing.T, step string) (*job, *bytes.Buffer, map[string]
 	out, kept := &bytes.Buffer{}, map[string][]byte{}
 	return &job{apple: a, out: out, parts: s.srv.Client(),
 		keep: func(name string, content []byte) error { kept[name] = content; return nil },
-		plan: &plan{Targets: []target{{"org.example.app", "App 2"}, {"org.example.app.tunnel", "Tunnel 2"}}, Serial: "ab",
+		plan: &plan{Targets: []target{{Identifier: "org.example.app", Profile: "App 2"}, {Identifier: "org.example.app.tunnel", Profile: "Tunnel 2"}}, Serial: "ab",
 			Version: "2.0.0", Build: "1000", SHA256: hex.EncodeToString(sum[:]), Group: "First", Internal: true, Tester: "sam@example.com",
 			Encryption: &encryption{"a try", &no, &yes, &no}}}, out, kept
 }
@@ -236,6 +316,7 @@ func wants(t *testing.T, err error, words string) {
 func TestLook_ChangesNothing(t *testing.T) {
 	s := newStand(t)
 	s.busy = 2
+	s.things["/v1/builds"] = []map[string]any{entry("builds", "new", map[string]any{"version": "7"})}
 	j, out, _ := s.job(t, "look")
 	if err := j.look(bg); err != nil {
 		t.Fatal(err)
@@ -243,8 +324,8 @@ func TestLook_ChangesNothing(t *testing.T) {
 	if len(s.changes) != 0 {
 		t.Errorf("it changed something: %v", s.changes)
 	}
-	for _, words := range []string{"somebody@example.com", "1 countries: available=true [PROCESSING_TO_AVAILABLE]",
-		"2 countries: available=false [CANNOT_SELL]", "nobody has said yet where"} {
+	for _, words := range []string{"for internal testers IN_BETA_TESTING, for external ones NOT_APPLICABLE", "1 countries: available=true [PROCESSING_TO_AVAILABLE]",
+		"2 countries: available=false [CANNOT_SELL]", "prices: not there"} {
 		if !strings.Contains(out.String(), words) {
 			t.Errorf("it does not say %q:\n%s", words, out)
 		}
