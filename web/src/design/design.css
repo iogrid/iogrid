@@ -1132,8 +1132,11 @@
   .ph.f-tablet .scr {
     border-radius: 2.8em;
   }
+  .ph.f-small .hs .knd > .os {
+    font-size: 14em;
+  }
   .ph.f-small .hs .ics:not(.dock) {
-    top: 12em;
+    top: 23em;
   }
   .ph.f-tablet .hs .ics:not(.dock) {
     top: 34em;
