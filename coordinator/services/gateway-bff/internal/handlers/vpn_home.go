@@ -26,9 +26,10 @@ import (
 
 // MountVPNHome puts them under /api/v1/vpn.
 func (a *API) MountVPNHome(r chi.Router) {
-	r.Get("/home", a.vpnHome)
-	r.Post("/home/devices", a.addVPNDevice)
-	r.Delete("/home/devices/{id}", a.endVPNDevice)
+	const home = "/home"
+	r.Get(home, a.vpnHome)
+	r.Post(home+"/devices", a.addVPNDevice)
+	r.Delete(home+"/devices/{id}", a.endVPNDevice)
 }
 
 // vpnComputer is one of the person's computers for the page.

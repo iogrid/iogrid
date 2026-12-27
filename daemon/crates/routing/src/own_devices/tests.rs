@@ -190,7 +190,7 @@ async fn nothing_goes_into_the_home_to_the_router_to_us_or_to_a_mail_server() {
     );
     never.extend([OUTSIDE.to_string(), SERVER.to_string()]);
     // IPv6 that is on the internet: a router answers on such an address from the inside.
-    never.push("2606:2800:21f::1".into());
+    never.push("2606:4700:4700::1111".into());
     for (i, address) in never.iter().enumerate() {
         let literal = match address.parse::<IpAddr>().unwrap() {
             IpAddr::V4(v4) => format!("{v4}:443"),
@@ -254,10 +254,7 @@ async fn it_says_why_there_is_no_connection() {
         why(&door, "nowhere.example:443").await,
         said("not_found", 502)
     );
-    assert_eq!(
-        why(&door, "93.184.216.99:443").await,
-        said("no_answer", 504)
-    );
+    assert_eq!(why(&door, "9.9.9.9:443").await, said("no_answer", 504));
 
     let mut all = Vec::new();
     for _ in 0..MOST_OPEN {
