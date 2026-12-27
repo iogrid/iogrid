@@ -22,6 +22,7 @@ import {
   phoneDay,
   type Product,
 } from "@/content/products";
+import { COMING } from "@/lib/services";
 
 /**
  * Nobody may be sold work that he cannot use. What can be used stands in
@@ -81,7 +82,7 @@ const WORDS: Record<Key, RegExp> = {
   iosBuild:
     /\biOS\b[\s/-]*(?:(?:macOS|apps?)\s+)?(?:builds?|built|CI)\b|\bbuil[dt]\w*\s+(?:\S+\s+){0,3}(?:iOS|iPhone|iPad)\b|\bxcode|\bmac(?:OS)?[\s-]+(?:CI|builds?|minutes?|hours?|time|runners?)\b|\bbuild CI\b/i,
   containers: /\bdocker\b|\bcontainers?\b|\bkubernetes\b|\bOCI\b|\bv?CPUs?\b|\bgVisor\b|\bcompute\b/i,
-  gpu: /\bGPUs?\b|\bgraphics cards?\b|\binference\b|\bfine-tuning\b|\bLLMs?\b|\bNVIDIA\b|\bCUDA\b/i,
+  gpu: /\bGPUs?\b|\bgraphics (?:card|chip)s?\b|\binference\b|\bfine-tuning\b|\bLLMs?\b|\bNVIDIA\b|\bCUDA\b/i,
 };
 
 /** The same words where they are no offer. */
@@ -216,6 +217,8 @@ function stateIsAround(el: Element, k: Key): boolean {
         onlyState.test(row.children[column].textContent!.trim()),
     );
   }
+  // The five services: "Coming" stands in the same line, as a word of its own.
+  if (!byInvitation(k) && [...(el.closest("li")?.querySelectorAll("em") ?? [])].some((e) => textOf(e) === COMING)) return true;
   return blocks(el.closest("tr") ?? cardOf(el)).some(
     (b) =>
       (b.el.closest(HEADING) && state.test(b.text)) ||
@@ -646,6 +649,8 @@ describe("the rules themselves", () => {
     "<p>iOS builds, by invitation, cost 0.5 GRID per started minute, or $0.04.</p>",
     "<table><tr><td>iOS builds</td><td>Planned</td></tr></table>",
     "<h3>Containers</h3><p>By invitation</p>",
+    "<ul><li><div>Runs an AI model on a graphics card</div></li><li><div>AI models <em>Coming</em></div></li></ul>",
+    "<ul><li><div>Runs an AI model on a graphics card, 2 dollars an hour</div><div>AI models <em>Coming</em></div></li></ul>",
     "<p>Half the price of any other Mac CI, by invitation.</p>",
     "<p>A phone in your browser, by invitation: 0.3 GRID a minute.</p>",
     "<p>A phone in your browser, by invitation: 0.5 GRID a minute, 9 dollars a month.</p>",
@@ -691,6 +696,7 @@ describe("the rules themselves", () => {
     "<p>0.425 GRID for each minute of an iOS build, by invitation.</p>",
     "<h3>What we plan</h3><p>A container runs on an idle PC.</p>",
     "<h3>Containers</h3><p>Planned</p><a href='/soon/box'>Containers: our plan</a>",
+    "<ul><li><div>Runs an AI model on a graphics card</div><div>AI models <em>Coming</em></div></li></ul>",
     "<p>Bright Data asks for $5–20/GB.</p>",
     "<p>No more than 10 requests/second.</p>",
   ])("leave %s alone", (html) => {

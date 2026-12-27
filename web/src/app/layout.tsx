@@ -45,11 +45,11 @@ export const dynamic = "force-dynamic";
 export const generateMetadata = (): Metadata => ({
   metadataBase: new URL(siteUrl()),
   title: {
-    default: "ioGrid: a phone in your browser, and a Mac that earns",
+    default: "ioGrid: share your computer, use what others share",
     template: "%s — ioGrid",
   },
   description:
-    `By invitation: an iPhone or Android in your browser, with your own app on it if you like. It runs on the Mac of somebody who earns with it. ${TEST_MONEY} A product of Manassa.`,
+    `One network of people’s own computers. By invitation: an iPhone or Android in your browser, and app builds. They run on the Macs of people who earn with them. ${TEST_MONEY} A product of Manassa.`,
   applicationName: "ioGrid",
   publisher: "Manassa Technologies",
   icons: {

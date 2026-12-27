@@ -625,6 +625,16 @@ export function nextMinutes(cost: PhoneCost): string {
   return `${now} Never more than ${mostOfDay(cost)} a day.`;
 }
 
+/** Under the price of this minute, "−0.5 a minute": how long it is that, and what comes then. */
+export function howLongSo(cost: PhoneCost): string {
+  const { first_minutes: all, first_minutes_left: left, day_ends_at: ends } = cost;
+  const [first, low] = [plain(cost.price_per_minute), plain(cost.low_price_per_minute)];
+  if (cost.free || first === low || !ends) return `${minutePrice(cost)}.`;
+  if (left > 0) return `For ${left} more ${left === 1 ? "minute" : "minutes"}, then ${low}.`;
+  return `${capital(until(ends))}. Then ${all} minutes at ${first}.`;
+}
+const capital = (text: string) => text[0]!.toUpperCase() + text.slice(1);
+
 /** Before a phone is made or opened: the whole price, but for what stands apart from it ("Never more than 24.2 a day."). `cents`: of the first price. */
 export function firstMinutes(cost: PhoneCost, cents?: string): string {
   const [first, low] = [plain(cost.price_per_minute), plain(cost.low_price_per_minute)];

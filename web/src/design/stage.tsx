@@ -23,39 +23,44 @@ export interface StageProps {
   /** The `Plate`. */
   children: React.ReactNode;
   busy?: boolean;
-  /** How much room the sides had the last time (`useShape`): they take it while it is looked up what is on them. */
-  last?: { folded: "in" | "out" | null; heights: [number, number] } | null;
+  /** The lines of the services: from the left half through the plate to the right one. */
+  lines?: React.ReactNode;
 }
 
 /** In, balance, out: always in this order. On a computer from left to right, on a mobile from top to bottom. */
-export const Stage = React.forwardRef<HTMLDivElement, StageProps>(function Stage({ in: comes, out: goes, children, busy, last }, ref) {
-  const was = busy ? last : null;
-  const folded = was ? was.folded : comes.folded ? "in" : goes.folded ? "out" : null;
-  const seam = folded === "in" ? "30%" : folded === "out" ? "70%" : "50%";
-  const side = (at: "in" | "out", { tone: of, on, fresh, children: inside }: StageSide) => (
+export function Stage({ in: comes, out: goes, children, busy, lines }: StageProps) {
+  const seam = comes.folded ? "30%" : goes.folded ? "70%" : "50%";
+  const side = (at: "in" | "out", { tone: of, on, folded, fresh, children: inside }: StageSide) => (
     <section
-      className={cn(tone(of, on), at, folded === at && "fold", fresh && "fresh")}
-      style={was ? { minHeight: was.heights[at === "in" ? 0 : 1] } : undefined}
+      className={cn(tone(of, on), at, folded && "fold", fresh && "fresh")}
       aria-label={at === "in" ? "What comes in" : "What goes out"}
     >
       {inside}
     </section>
   );
   return (
-    <div ref={ref} className={cn("stage home", busy && "ld")} aria-busy={busy || undefined} style={{ "--seam": seam } as React.CSSProperties}>
+    <div className={cn("stage home", busy && "ld", lines && "five")} aria-busy={busy || undefined} style={{ "--seam": seam } as React.CSSProperties}>
+      {lines ? (
+        <>
+          <div className={cn(tone(comes.tone, comes.on), "half")} />
+          <div className={cn(tone(goes.tone, goes.on), "half r")} />
+          <div className="plate plbg" />
+        </>
+      ) : null}
       {side("in", comes)}
       {children}
       {side("out", goes)}
+      {lines}
     </div>
   );
-});
+}
 
 /** A name in the headline of a side: on a computer it has lines of its own, two at most. */
 export const Name = ({ children }: { children: React.ReactNode }) => <span className="nm">{children}</span>;
 
 /** The headline of a side: it says what is so, and leads to what it speaks of. */
-export const News = ({ href, children }: { href?: string; children: React.ReactNode }) => (
-  <h2>{href ? <Link href={href as Route}>{children}</Link> : children}</h2>
+export const News = ({ href, long, children }: { href?: string; /** So many words that they are set smaller. */ long?: boolean; children: React.ReactNode }) => (
+  <h2 className={long ? "long" : undefined}>{href ? <Link href={href as Route}>{children}</Link> : children}</h2>
 );
 
 export interface PlateProps {
@@ -96,7 +101,9 @@ export const Plate = React.forwardRef<HTMLElement, PlateProps>(function Plate(
   const shown = balance ?? last ?? null;
   const size = { "--len": shown === null ? 1 : width(shown).toFixed(2) } as React.CSSProperties;
   const parts =
-    loading || balance === null || !earned || earned <= 0n || bought == null ? null : bought > 0n ? (
+    loading || balance === null || bought == null || balance === 0n ? null : !earned || earned <= 0n ? (
+      <p className="eq">All of it {boughtWord}</p>
+    ) : bought > 0n ? (
       <p className="eq">
         <b>{atMost(bought)}</b> {boughtWord} + <b>{atMost(earned)}</b> earned
       </p>
