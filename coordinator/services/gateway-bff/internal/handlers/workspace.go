@@ -12,6 +12,7 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 
@@ -163,6 +164,11 @@ func (a *API) DeleteWorkspace(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	// A session that somebody has left open on a shared computer does not close a workspace.
+	if claims, _ := auth.FromContext(r.Context()); !claims.SignedInNow(time.Now()) {
+		writeError(w, http.StatusForbidden, "sign_in_again", signInAgain)
+		return
+	}
 	var body struct {
 		StepUpToken string `json:"step_up_token"`
 	}
@@ -237,9 +243,10 @@ func (a *API) AddMember(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, resp)
 }
 
-// RemoveMember evicts a member.
+// RemoveMember takes a member out, or lets one leave. The keys that they have made here end too.
 //
 //	DELETE /api/v1/workspaces/{id}/members/{userID}
+//	-> 204, or 202 {"keys":"end_soon"}: they are out, and their keys end within minutes
 func (a *API) RemoveMember(w http.ResponseWriter, r *http.Request) {
 	if !a.requireAuthed(w, r) || !a.requireWorkspaceClient(w) {
 		return
@@ -260,10 +267,14 @@ func (a *API) RemoveMember(w http.ResponseWriter, r *http.Request) {
 		writeUpstreamError(w, r, err)
 		return
 	}
+	if !a.endKeysNow(r, wsID) {
+		writeJSON(w, http.StatusAccepted, map[string]any{"keys": "end_soon"})
+		return
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// UpdateMemberRole changes a member's role.
+// UpdateMemberRole changes a member's role. Who only looks from now on has no key any more.
 //
 //	PATCH /api/v1/workspaces/{id}/members/{userID}  { role }
 func (a *API) UpdateMemberRole(w http.ResponseWriter, r *http.Request) {
@@ -293,6 +304,9 @@ func (a *API) UpdateMemberRole(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeUpstreamError(w, r, err)
 		return
+	}
+	if !mayBuy(resp.GetMembership().GetRole()) {
+		a.endKeysNow(r, wsID)
 	}
 	writeJSON(w, http.StatusOK, resp)
 }

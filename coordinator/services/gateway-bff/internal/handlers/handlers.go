@@ -72,6 +72,8 @@ type API struct {
 	// ProxyEndpoint is the host:port that a new customer is given for the
 	// proxy. Empty: this installation offers none, and the answer says so.
 	ProxyEndpoint string
+	// BuildsOff: this installation has no build-gateway, so nothing ends there with an account.
+	BuildsOff bool
 }
 
 // New constructs an API. logger defaults to slog.Default(). store

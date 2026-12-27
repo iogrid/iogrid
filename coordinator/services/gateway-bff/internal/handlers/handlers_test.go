@@ -969,7 +969,8 @@ func TestUpdateProviderSchedule_CamelCasePayload(t *testing.T) {
 // --- customer ------------------------------------------------------------
 
 func TestCreateAndListAPIKeys(t *testing.T) {
-	api := newAPI(t, &clients.Set{})
+	api := newWorld(t).api
+	api.Workspaces = allowAllWorkspaces{}
 	wsID := uuid.NewString()
 	body, _ := json.Marshal(map[string]string{"workspace_id": wsID, "label": "ci"})
 	r := withAuth(httptest.NewRequest(http.MethodPost, "/api/v1/customer/api-keys", bytes.NewReader(body)))
