@@ -176,6 +176,7 @@ func programs(t *testing.T, w *world) {
 	at := func(home string) *computer {
 		c := &computer{w.mac(t, 1), home}
 		c.trust(t) // because the program has settings
+		c.agrees(t)
 		return c
 	}
 	first, second, third := at("192.0.2.1"), at("192.0.2.2"), at("192.0.2.3")
@@ -192,6 +193,11 @@ func programs(t *testing.T, w *world) {
 	}
 	if got := (&computer{old, "192.0.2.9"}).polls(t, "protocol=2&platforms=ios,android&max_builds=2&memory_mib=65536"); len(got) != 0 {
 		t.Fatalf("a computer that takes builds alone got %+v", got)
+	}
+	notAsked := &computer{w.mac(t, 1), "192.0.2.4"}
+	notAsked.trust(t)
+	if got := notAsked.polls(t, takesPrograms); len(got) != 0 {
+		t.Fatalf("a computer whose owner has not agreed to it got %+v", got)
 	}
 
 	one, two := first.gets(t), second.gets(t)
@@ -272,6 +278,7 @@ func programNobodyCanRun(t *testing.T, w *world) {
 	p := w.programs(t, "POST", "", `{"image":"`+someImage+`","stays":true}`, 201)
 	for i := range 3 {
 		c := &computer{w.mac(t, 1), fmt.Sprintf("192.0.2.%d", 11+i)}
+		c.agrees(t)
 		run := c.gets(t)
 		if run.ProgramID != p.ID {
 			t.Fatalf("computer %d got %+v", i, run)

@@ -106,6 +106,21 @@ type Trust struct {
 	Paused   bool   `json:"paused"` // by its owner on the website
 	// Country is where the address of the machine is, two capital letters, "" if nobody knows.
 	Country string `json:"country"`
+	// Programs: its owner has said yes to the terms that name programs of others and AI. Until then only the owner's own go
+	// there. nil: providers-svc is from before that question; then no new ones go there, and those that run go on.
+	Programs *bool `json:"programs"`
+}
+
+// agreed: programs of others may go there.
+func (t Trust) agreed() bool { return t.Programs != nil && *t.Programs }
+
+// mayNotHave: the machine must not have this program, also when it runs there already.
+func (t Trust) mayNotHave(w *store.Workload) bool {
+	return w.Type == store.TypeProgram && t.Programs != nil && !*t.Programs && !t.ofItsOwner(w)
+}
+
+func (t Trust) ofItsOwner(w *store.Workload) bool {
+	return t.OwnerUserID != "" && w.SubmittedByUserID == t.OwnerUserID
 }
 
 // nothingNew says why a machine gets nothing new, or nothing. What runs there goes to its end.
@@ -384,6 +399,10 @@ func (d *D) Poll(ctx context.Context, m store.Mac) (active []string, handovers [
 	}
 	m.CannotStart = append(m.CannotStart, resting...)
 	m.LastPollAt = now
+	offer := m.Program
+	if trustErr == nil && !t.agreed() {
+		m.Program = store.Offer{} // for everybody else it is no computer for programs
+	}
 	if err := d.Store.SaveMac(ctx, &m); err != nil {
 		return nil, nil, err
 	}
@@ -404,6 +423,11 @@ func (d *D) Poll(ctx context.Context, m store.Mac) (active []string, handovers [
 		w, err := d.Store.GetWorkload(ctx, a.WorkloadID)
 		if err != nil {
 			return nil, nil, err
+		}
+		if t.mayNotHave(w) {
+			if err := d.takeProgram(ctx, a, "its computer is not for programs any more"); err == nil {
+				continue
+			}
 		}
 		if a.LatestStatus != store.StatusDispatched {
 			if w.Type == store.TypeProgram && trustErr == nil && w.NeedsTrustedMac() && !m.Trusted {
@@ -511,7 +535,8 @@ func (d *D) Poll(ctx context.Context, m store.Mac) (active []string, handovers [
 	}
 	// What it can give to a program it has said before it knew of these.
 	if len(handovers) == 0 && trustErr == nil {
-		if h, err := d.programFor(ctx, m); err != nil {
+		m.Program = offer
+		if h, err := d.programFor(ctx, m, t); err != nil {
 			return nil, nil, err
 		} else if h != nil {
 			active, handovers = append(active, h.Attempt.ID), append(handovers, *h)

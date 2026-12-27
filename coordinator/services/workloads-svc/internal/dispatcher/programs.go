@@ -171,7 +171,7 @@ func income(w *store.Workload) int64 {
 // programFor gives m the program that is best for its owner, or nil. Our own programs (priority high) and
 // those of the owner himself come first, then the one that brings him the most in a minute; of equal ones
 // the one that waits the longest. He has one switch and chooses nothing.
-func (d *D) programFor(ctx context.Context, m store.Mac) (*Handover, error) {
+func (d *D) programFor(ctx context.Context, m store.Mac, t Trust) (*Handover, error) {
 	if !m.Takes(store.PlatformProgram) || m.Protocol < minProtocol {
 		return nil, nil
 	}
@@ -179,7 +179,9 @@ func (d *D) programFor(ctx context.Context, m store.Mac) (*Handover, error) {
 	if err != nil {
 		return nil, err
 	}
-	queue = slices.DeleteFunc(queue, func(w *store.Workload) bool { return programFit(m, w) != fits })
+	queue = slices.DeleteFunc(queue, func(w *store.Workload) bool {
+		return programFit(m, w) != fits || !t.agreed() && !t.ofItsOwner(w)
+	})
 	if len(queue) == 0 {
 		return nil, nil
 	}

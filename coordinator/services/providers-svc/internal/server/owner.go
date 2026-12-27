@@ -41,6 +41,37 @@ func askForCheck(st store.Store) http.HandlerFunc {
 	}
 }
 
+// getTerms tells what a person has answered to the terms for owners, as store.OwnerTerms.
+func getTerms(st store.Store) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		terms, err := st.OwnerTerms(r.Context(), chi.URLParam(r, "user"))
+		if err != nil {
+			answerOwner(w, r, err)
+			return
+		}
+		answerJSON(w, terms)
+	}
+}
+
+// answerTerms keeps the yes or the no of a person to one version of them, for all machines of this person:
+//
+//	{"version": "2026-12-28", "yes": true}
+func answerTerms(st store.Store) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			Version string `json:"version"`
+			Yes     *bool  `json:"yes"`
+		}
+		err := json.NewDecoder(r.Body).Decode(&in)
+		user, idErr := uuid.Parse(chi.URLParam(r, "user"))
+		if err != nil || idErr != nil || !termsVersion.MatchString(in.Version) || in.Yes == nil {
+			svcauth.Error(w, http.StatusBadRequest, "invalid_argument", `the date of the terms in "version" and "yes" (true or false) are needed`)
+			return
+		}
+		answerOwner(w, r, st.AnswerTerms(r.Context(), user.String(), in.Version, *in.Yes))
+	}
+}
+
 // removeProvider takes a machine out of its owner's account: {"by": "<user id>"}
 func removeProvider(st store.Store) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {

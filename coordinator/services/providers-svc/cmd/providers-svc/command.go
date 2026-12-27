@@ -89,6 +89,18 @@ func listen(ctx context.Context, st store.Store, machine, list string, out io.Wr
 	return nil
 }
 
+// notAgreed is why a computer gets no calls, whatever it reports itself.
+const notAgreed = "its owner has not said yes on the website to the terms of " + store.TermsForPrograms
+
+func agreed(ctx context.Context, st store.Store, computer string) (bool, error) {
+	p, err := st.GetProvider(ctx, computer)
+	if err != nil {
+		return false, err
+	}
+	terms, err := st.OwnerTerms(ctx, p.OwnerUserID)
+	return terms.ForPrograms(), err
+}
+
 // computers lists the reports about AI (docs/operator/ai-models.md): a line for each model that a computer has
 // measured, for each version of iogridd, the newest first. Times are in milliseconds.
 func computers(ctx context.Context, st store.Store, out io.Writer) error {
@@ -97,15 +109,29 @@ func computers(ctx context.Context, st store.Store, out io.Writer) error {
 		return err
 	}
 	table := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
-	_, _ = fmt.Fprintln(table, "MACHINE\tNAME\tVERSION\tAT\tCHIP\tMACOS\tMEMORY\tFOR GRAPHICS\tMODEL\tON\tMIDDLE\tSLOWEST\tFIRST\tLOADED\tSPEED\tWRONG\tWHY NOT")
+	_, _ = fmt.Fprintln(table, "MACHINE\tNAME\tVERSION\tAT\tCHIP\tMACOS\tMEMORY\tFOR GRAPHICS\tMODEL\tON\tMIDDLE\tSLOWEST\tFIRST\tLOADED\tSPEED\tLONGEST SOUND\tWRONG\tWHY NOT")
+	computer := ""
 	for _, c := range all {
+		if c.ProviderID != computer {
+			computer = c.ProviderID
+			agreed, err := agreed(ctx, st, computer)
+			if err != nil {
+				return err
+			}
+			if !agreed {
+				c.Missing = append([]string{notAgreed}, c.Missing...)
+			}
+		}
 		about := fmt.Sprintf("%s\t%s\t%s\t%s\t%s, %d+%d cores, %d for graphics\t%s\t%d MiB\t%d MiB",
 			c.ProviderID, oneLine(c.Name), oneLine(c.Version), minute(c.SaidAt), oneLine(c.Chip), c.FastCores, c.Cores-c.FastCores, c.GraphicsCores,
 			oneLine(c.MacOS), c.MemoryMiB, c.GraphicsMiB)
 		for _, m := range c.Measured {
-			on, wrong, speed := "graphics", "-", "-"
+			on, wrong, speed, longest := "graphics", "-", "-", "-"
 			if m.Neural {
 				on = "neural engine"
+			}
+			if m.LongestSoundS > 0 {
+				longest = (time.Duration(m.LongestSoundS) * time.Second).String()
 			}
 			if m.WrongPercent != nil {
 				wrong = fmt.Sprintf("%d %%", *m.WrongPercent)
@@ -115,14 +141,14 @@ func computers(ctx context.Context, st store.Store, out io.Writer) error {
 			} else if m.Work > 0 {
 				speed = fmt.Sprintf("%.1f times real time", per)
 			}
-			_, _ = fmt.Fprintf(table, "%s\t%s\t%s\t%d\t%d\t%d\t%d\t%s\t%s\t%s\n",
-				about, oneLine(m.Model), on, m.MiddleMS, m.SlowMS, m.FirstMS, m.LoadedMS, speed, wrong, oneLine(m.Why))
+			_, _ = fmt.Fprintf(table, "%s\t%s\t%s\t%d\t%d\t%d\t%d\t%s\t%s\t%s\t%s\n",
+				about, oneLine(m.Model), on, m.MiddleMS, m.SlowMS, m.FirstMS, m.LoadedMS, speed, longest, wrong, oneLine(m.Why))
 		}
 		for _, why := range c.Missing {
-			_, _ = fmt.Fprintf(table, "%s\t-\t-\t-\t-\t-\t-\t-\t-\t%s\n", about, oneLine(why))
+			_, _ = fmt.Fprintf(table, "%s\t-\t-\t-\t-\t-\t-\t-\t-\t-\t%s\n", about, oneLine(why))
 		}
 		if len(c.Measured)+len(c.Missing) == 0 {
-			_, _ = fmt.Fprintf(table, "%s\t-\t-\t-\t-\t-\t-\t-\t-\t-\n", about)
+			_, _ = fmt.Fprintf(table, "%s\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\n", about)
 		}
 	}
 	return table.Flush()

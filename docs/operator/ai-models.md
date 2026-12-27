@@ -79,6 +79,8 @@ Another model of transcribe.cpp is an entry in `list.rs` and a line in `models.t
 
 A model without a copy answers `503 model_not_ready`; when all copies are busy it is `503 model_busy`. Both say in `Retry-After` when to come back.
 
+**When a computer has no calls**, although it is switched on: `providers-svc ai` says that the yes of its owner to the terms is missing, or that a model breaks there again and again and rests, up to a day. That the Mac runs on its battery, or needs its memory for itself, stands only in `iogridd status` there.
+
 ## The first Mac, step by step
 
 `<machine>` is its id in the owner's list, `<ours>` the workspace of ioGrid's own programs, `<customer>` the one that asks. A key stands in a file of mode 600 with the one line `Authorization: Bearer ...`, never in a command: `curl -H @<file>`. The times are expected and not measured; step 4 measures.
@@ -137,6 +139,8 @@ As long as the website is older than the release, it answers "need a computer wi
 
 *Back:* the same line with `IOGRID_PROGRAMS=0`. It ends the programs and deletes their files.
 
+**The owner's yes** (a minute, by its owner, on the website): whoever joined before the terms of 2026-12-28 is asked at "My computers" whether they are all right. Without that yes the queue gives this Mac no program of others, which then waits with "no computer for programs is connected", and the door sends it no call. `ai` says so under `WHY NOT`. *Back:* there is nothing to take back, a yes starts nothing by itself.
+
 **4. It fetches and measures itself** (3.5 GB, so 10 minutes with 50 Mbit/s, and then about 5; not while a build or a phone is on it). `iogridd status` on the Mac says how far it is. Then `ai` shows its numbers. **Go on only when each of the two models has a line with numbers and nothing under `WHY NOT`:** the listener with few words `WRONG`, the voice with its `FIRST` sound in ms. Otherwise that column says what is wrong.
 
 **5. Orders and the line** (5 minutes). In `build-gateway-config`: `BUILD_GATEWAY_PROGRAMS: "on"` and `BUILD_GATEWAY_PROGRAMS_OURS: "<ours>"`. Restart `build-gateway`. In the Deployment of `program-gateway`: `PROGRAM_GATEWAY_LINE` to `"on"`, and then `replicas: 1`, never more: a computer has one line, and only the pod that holds it reaches the computer. Whoever applies its folder again later puts both back, so write them into the file that is applied. From now on every workspace with a key can order programs; they wait as long as no Linux computer offers a place.
@@ -182,7 +186,7 @@ curl -sS -D - https://build.iogrid.org/v1/ai/audio/speech -H @<file with his key
   --data-raw '{"model":"zonos3-mini","voice":"savannah","input":"Take your time. There is no wrong answer here.","response_format":"mp3"}' -o said.mp3
 ```
 
-Then the same call with a sound of 15 minutes, the longest that is taken, **as a compressed file**: `ffmpeg -i long.wav -ac 1 -ar 16000 -b:a 64k long.mp3` makes 7 MB of it. The door takes 25 MB, and 15 minutes as WAV (16 kHz, one channel) are 28.8 MB: that one gets `413 too_large` from 13.6 minutes on. Tell his developers as well. Nobody has seen its answer from a Mac yet. The door waits 2 minutes for it, so the Mac has to be 7.5 times as fast as the speaker; a slower one gives `504 too_slow`, and its customers have to send shorter pieces.
+Then the same call with a sound of 15 minutes, the longest that is taken, **as a compressed file**: `ffmpeg -i long.wav -ac 1 -ar 16000 -b:a 64k long.mp3` makes 7 MB of it. The door takes 25 MB, and 15 minutes as WAV (16 kHz, one channel) are 28.8 MB: that one gets `413 too_large` from 13.6 minutes on. Tell his developers as well. Nobody has seen its answer from a Mac yet. The door waits 2 minutes for it. How long a sound the Mac takes it has measured in step 4: `LONGEST SOUND` in `ai`. It takes 15 minutes when it writes down 11 times as fast as the speaker, for a quarter of the time is kept. A slower one says no at once, `413 too_slow` with the length that it takes in `Iogrid-Longest-Sound-S`, and its customers send shorter pieces.
 
 `Iogrid-Computed-On: graphics` and `Iogrid-Compute-Ms` or `Iogrid-First-Sound-Ms` are what the Mac says itself. A `503` has its reason in `Iogrid-Error`: `model_not_ready` (no copy, or not on one of his computers: step 6), `model_busy` (all are working: `Retry-After`).
 

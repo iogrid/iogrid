@@ -40,7 +40,8 @@ func testAI(t *testing.T, s Store) {
 		Version: "0.1.9", Chip: "Apple M1", MacOS: "15.7", Cores: 8, FastCores: 4, GraphicsCores: 8, MemoryMiB: 8192, GraphicsMiB: 5461,
 		Models: []string{"whisper-small.en"}, Missing: []string{"a sentence"},
 		Measured: []AIMeasured{
-			{Model: "whisper-small.en", LoadedMS: 900, MiddleMS: 700, SlowMS: 800, FirstMS: 690, Work: 20000, WrongPercent: new(0)},
+			{Model: "whisper-small.en", LoadedMS: 900, MiddleMS: 700, SlowMS: 800, FirstMS: 690, Work: 20000,
+				LongMS: 4000, LongWork: 120000, LongestSoundS: 900, WrongPercent: new(0)},
 			{Model: "whisper-small.en", Neural: true, Why: "a reason"},
 		},
 	}

@@ -34,7 +34,24 @@ func (w *world) pc(t *testing.T) *mac {
 	m.pair(t)
 	m.run(t, "configure", "--programs", "true")
 	m.settle(t)
+	m.agrees(t)
 	return m
+}
+
+// agrees: its owner says yes on the website to the terms that name programs of others and AI.
+func (m *mac) agrees(t *testing.T) {
+	t.Helper()
+	const version = "2026-12-28"
+	if code, body := m.w.website(t, m.owner, "POST", "/provide/terms", `{"version":"`+version+`","yes":true}`); code != 204 {
+		t.Fatalf("yes to the terms: %d %s", code, body)
+	}
+	var mine struct {
+		Terms struct{ Accepted, Answered string }
+	}
+	m.w.page(t, m.owner, "GET", "/provide/dashboard", 200, &mine)
+	if mine.Terms.Accepted != version || mine.Terms.Answered != version {
+		t.Fatalf("after a yes the website reads %+v", mine.Terms)
+	}
 }
 
 // silent says that nobody has heard of this computer for two minutes.
@@ -82,7 +99,16 @@ func (w *world) door(t *testing.T, key, method, path, contentType, body string) 
 // page is what a page of the website gets for somebody who is signed in: the website says who he is.
 func (w *world) page(t *testing.T, who user, method, path string, want int, into any) {
 	t.Helper()
-	req, err := http.NewRequestWithContext(t.Context(), method, w.pages.url()+"/api/v1"+path, nil)
+	code, body := w.website(t, who, method, path, "")
+	if err := json.Unmarshal([]byte(body), into); code != want || err != nil {
+		t.Fatalf("%s %s: %d, %v", method, path, code, err)
+	}
+}
+
+// website is a call as the website sends it for somebody who is signed in.
+func (w *world) website(t *testing.T, who user, method, path, body string) (int, string) {
+	t.Helper()
+	req, err := http.NewRequestWithContext(t.Context(), method, w.pages.url()+"/api/v1"+path, strings.NewReader(body))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -93,9 +119,11 @@ func (w *world) page(t *testing.T, who user, method, path string, want int, into
 		t.Fatal(err)
 	}
 	defer resp.Body.Close()
-	if err := json.NewDecoder(resp.Body).Decode(into); resp.StatusCode != want || err != nil {
-		t.Fatalf("%s %s: %d, %v", method, path, resp.StatusCode, err)
+	raw, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
 	}
+	return resp.StatusCode, string(raw)
 }
 
 // runningNow is what an owner reads of something that runs on his computer.

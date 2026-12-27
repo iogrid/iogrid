@@ -62,7 +62,8 @@ func buildAI(ctx context.Context, p parts, lines line.Lines) (func(chi.Router), 
 	}).Mount, nil
 }
 
-// askForComputers asks providers-svc whose computer it is, and whether ioGrid has checked it.
+// askForComputers asks providers-svc whose computer it is, and whether a customer's words may go there: ioGrid has
+// checked it, and its owner has said yes to the terms that name AI.
 func askForComputers(providersURL, serviceToken string) func(context.Context, string) (ai.Computer, error) {
 	client := &http.Client{Timeout: 2 * time.Second, Transport: svcauth.Transport(serviceToken, nil)}
 	return func(ctx context.Context, providerID string) (ai.Computer, error) {
@@ -82,8 +83,9 @@ func askForComputers(providersURL, serviceToken string) func(context.Context, st
 		var said struct {
 			Trusted bool   `json:"trusted"`
 			Owner   string `json:"owner_user_id"`
+			Agreed  bool   `json:"programs"`
 		}
 		err = json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&said)
-		return ai.Computer{Owner: said.Owner, Checked: said.Trusted}, err
+		return ai.Computer{Owner: said.Owner, Checked: said.Trusted && said.Agreed}, err
 	}
 }

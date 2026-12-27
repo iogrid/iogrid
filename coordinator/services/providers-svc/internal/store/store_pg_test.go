@@ -24,6 +24,7 @@ import (
 	"net/url"
 	"os"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -146,6 +147,61 @@ func TestPgStore_Programs(t *testing.T) {
 	pool, _, cleanup := pgFixture(t)
 	defer cleanup()
 	testPrograms(t, NewPostgres(pool))
+}
+
+func TestPgStore_OwnerTerms(t *testing.T) {
+	pool, _, cleanup := pgFixture(t)
+	defer cleanup()
+	testOwnerTerms(t, NewPostgres(pool))
+
+	// The same answer twice is one row, and nothing that was said is ever written over.
+	ctx, st, owner := context.Background(), NewPostgres(pool), uuid.NewString()
+	for _, yes := range []bool{true, true, false, false, true} {
+		if err := st.AnswerTerms(ctx, owner, TermsForPrograms, yes); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var said []bool
+	if err := pool.QueryRow(ctx, `SELECT array_agg(yes ORDER BY id) FROM owner_terms WHERE owner_user_id = $1`, owner).Scan(&said); err != nil ||
+		!slices.Equal(said, []bool{true, false, true}) {
+		t.Errorf("%v, %v", said, err)
+	}
+}
+
+// Who has asked for the check of a Mac before there was a place for the answers has said yes already.
+func TestPgStore_OwnerTermsFromBefore(t *testing.T) {
+	pool, _, cleanup := pgFixture(t)
+	defer cleanup()
+	ctx, st := context.Background(), NewPostgres(pool)
+	early, late := uuid.NewString(), uuid.NewString()
+	for owner, version := range map[string]string{early: "2026-12-26", late: TermsForPrograms} {
+		mac := &Provider{OwnerUserID: owner, DisplayName: "mac", PublicKey: []byte(owner), Capabilities: Capability{IOSBuildEnabled: true}}
+		if err := st.CreateProvider(ctx, mac); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := st.AskForCheck(ctx, mac.ID, owner, version); err != nil {
+			t.Fatal(err)
+		}
+	}
+	raw, err := pdb.Migrations.ReadFile("migrations/0014_owner_terms.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	up, down, _ := strings.Cut(string(raw), "-- +goose Down")
+	for _, part := range []string{down, up, up} { // as before it, and then as two pods that start at the same time
+		if _, err := pool.Exec(ctx, part); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for owner, want := range map[string]bool{early: false, late: true} {
+		if got, err := st.OwnerTerms(ctx, owner); err != nil || got.ForPrograms() != want || got.Accepted == "" {
+			t.Errorf("%+v, want for programs %v, %v", got, want, err)
+		}
+	}
+	rows := 0
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM owner_terms`).Scan(&rows); err != nil || rows != 2 {
+		t.Errorf("%d rows, %v", rows, err)
+	}
 }
 
 func TestPgStore_AI(t *testing.T) {

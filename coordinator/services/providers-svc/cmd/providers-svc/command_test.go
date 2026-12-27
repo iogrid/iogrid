@@ -65,14 +65,14 @@ func TestVersions(t *testing.T) {
 
 func TestComputers(t *testing.T) {
 	st := store.NewInMemory()
-	const mac = "22222222-2222-4222-8222-222222222222"
-	if err := st.CreateProvider(t.Context(), &store.Provider{ID: mac, DisplayName: "Studio\x1b[2J", OwnerUserID: "11111111-1111-4111-8111-111111111111"}); err != nil {
+	const mac, owner = "22222222-2222-4222-8222-222222222222", "11111111-1111-4111-8111-111111111111"
+	if err := st.CreateProvider(t.Context(), &store.Provider{ID: mac, DisplayName: "Studio\x1b[2J", OwnerUserID: owner}); err != nil {
 		t.Fatal(err)
 	}
 	for _, r := range []store.AIReport{
 		{Version: "0.1.9", Chip: "Apple M1", MacOS: "15.7", Cores: 8, FastCores: 4, GraphicsCores: 7, MemoryMiB: 8192, GraphicsMiB: 5461,
 			Missing: []string{"no room for a larger one"}, Measured: []store.AIMeasured{
-				{Model: "whisper-small.en", MiddleMS: 700, SlowMS: 811, FirstMS: 690, LoadedMS: 900, Work: 20000, WrongPercent: new(2)},
+				{Model: "whisper-small.en", MiddleMS: 700, SlowMS: 811, FirstMS: 690, LoadedMS: 900, Work: 20000, LongestSoundS: 150, WrongPercent: new(2)},
 				{Model: "whisper-small.en", Neural: true, Why: "a \x1b reason"},
 				{Model: "gemma-4-e2b", Kind: "chat", MiddleMS: 2000, Work: 64},
 			}},
@@ -102,11 +102,21 @@ func TestComputers(t *testing.T) {
 	if err := computers(t.Context(), st, &out); err != nil {
 		t.Fatal(err)
 	}
+	if strings.Count(out.String(), notAgreed) != 1 {
+		t.Errorf("not once that its owner has not agreed:\n%s", out.String())
+	}
+	if err := st.AnswerTerms(t.Context(), owner, store.TermsForPrograms, true); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	if err := computers(t.Context(), st, &out); err != nil || strings.Contains(out.String(), notAgreed) {
+		t.Errorf("after the yes (%v):\n%s", err, out.String())
+	}
 	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
 	if len(lines) != 6 || strings.Contains(out.String(), "\x1b") {
 		t.Errorf("%d lines:\n%s", len(lines), out.String())
 	}
-	for _, words := range []string{"Apple M1, 4+4 cores, 7 for graphics", "5461 MiB", "graphics       700     811      690    900     28.6 times real time  2 %", "neural engine", "32 tokens a second", "a reason", "no room for a larger one", "0.1.10"} {
+	for _, words := range []string{"Apple M1, 4+4 cores, 7 for graphics", "5461 MiB", "graphics       700     811      690    900     28.6 times real time  2m30s          2 %", "neural engine", "32 tokens a second", "a reason", "no room for a larger one", "0.1.10"} {
 		if !strings.Contains(out.String(), words) {
 			t.Errorf("it does not say %q:\n%s", words, out.String())
 		}

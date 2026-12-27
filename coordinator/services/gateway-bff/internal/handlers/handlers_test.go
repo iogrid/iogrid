@@ -724,6 +724,59 @@ func TestGetProviderDashboard_WhatTheMacsSay(t *testing.T) {
 	}
 }
 
+// The website asks an owner for a yes to the terms only when it knows what was answered before.
+func TestGetProviderDashboard_WhatTheOwnerHasAgreedTo(t *testing.T) {
+	for name, c := range map[string]struct {
+		status       int
+		answer, want string
+	}{
+		"agreed":      {200, `{"accepted":"2026-12-26","answered":"2026-12-28"}`, `{"accepted":"2026-12-26","answered":"2026-12-28"}`},
+		"never asked": {200, `{"accepted":"","answered":""}`, `{"accepted":"","answered":""}`},
+		"an old one":  {404, `404 page not found`, `null`},
+		"in trouble":  {503, `{}`, `null`},
+		"not JSON":    {200, `x`, `null`},
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/internal/v1/programs" {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				return
+			}
+			if r.URL.Path != "/internal/v1/owners/"+fakeUserID+"/terms" || r.Method != http.MethodGet || r.Header.Get("Authorization") != "Bearer s3cret" {
+				t.Errorf("providers-svc is asked %s %s with %q", r.Method, r.URL, r.Header.Get("Authorization"))
+			}
+			w.WriteHeader(c.status)
+			_, _ = w.Write([]byte(c.answer))
+		}))
+		api := newAPI(t, &clients.Set{
+			ProvidersRaw: clients.IdentityRawForwarder{BaseURL: srv.URL, ServiceToken: "s3cret", HTTPClient: srv.Client()},
+			ProvidersDashboard: &mockDashboard{
+				earningsSummary: func(context.Context, *providersv1.GetEarningsSummaryRequest) (*providersv1.GetEarningsSummaryResponse, error) {
+					return &providersv1.GetEarningsSummaryResponse{}, nil
+				},
+				listEvents: func(context.Context, *providersv1.ListAuditEventsRequest) (*providersv1.ListAuditEventsResponse, error) {
+					return &providersv1.ListAuditEventsResponse{}, nil
+				},
+			},
+			ProvidersScheduling: &mockScheduling{
+				getState: func(context.Context, *providersv1.GetCurrentStateRequest) (*providersv1.GetCurrentStateResponse, error) {
+					return &providersv1.GetCurrentStateResponse{}, nil
+				},
+			},
+			ProvidersRegistration: staticRegistration(&providersv1.Provider{Id: &commonv1.UUID{Value: uuid.NewString()}}),
+		})
+		w := httptest.NewRecorder()
+		api.GetProviderDashboard(w, withAuth(httptest.NewRequest(http.MethodGet, "/api/v1/provide/dashboard", nil)))
+		srv.Close()
+		var env struct {
+			Terms json.RawMessage `json:"terms"`
+		}
+		mustReadJSON(t, w.Body, &env)
+		if w.Code != http.StatusOK || string(env.Terms) != c.want {
+			t.Errorf("%s: %d, terms %s, want %s", name, w.Code, env.Terms, c.want)
+		}
+	}
+}
+
 // The owner reads what runs on his Macs, and nothing about who ordered it. Without build-gateway,
 // or with an older one, he reads all the rest.
 func TestGetProviderDashboard_WhatRuns(t *testing.T) {

@@ -65,6 +65,8 @@ func MountGuarded(deps Deps, serviceToken string) func(chi.Router) {
 			r.Post("/internal/v1/providers/{id}/build-check", askForCheck(deps.Store))
 			r.Post("/internal/v1/providers/{id}/removal", removeProvider(deps.Store))
 			r.Post("/internal/v1/providers/{id}/pause", pauseProvider(deps.Store))
+			r.Get("/internal/v1/owners/{user}/terms", getTerms(deps.Store))
+			r.Post("/internal/v1/owners/{user}/terms", answerTerms(deps.Store))
 			r.Post("/api/v1/providers/{id}/program", tellVersion(deps.Store))
 			r.Post("/internal/v1/providers/{id}/program", ownerProgram(deps.Store))
 			r.Post("/api/v1/providers/{id}/ai", tellAI(deps.Store))
