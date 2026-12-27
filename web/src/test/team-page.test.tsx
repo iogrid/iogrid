@@ -53,10 +53,10 @@ describe("the page of a team", () => {
     await show("o");
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("3 people use my balance.");
     const people = within(screen.getByRole("list", { name: "Who is in it" })).getAllByRole("listitem");
-    expect(people.map((p) => p.textContent)).toEqual([
-      "You, ann@example.orgOwner",
-      "bob@example.orgAdminMake a member bob@example.orgTake out bob@example.org",
-      "carol@example.orgMemberMake an admin carol@example.orgTake out carol@example.org",
+    expect(people.map((p) => p.textContent?.replaceAll(/@example\.org/g, "@ "))).toEqual([
+      "You, ann@ Owner",
+      "bob@ AdminMake a member bob@ Take out bob@ ",
+      "carol@ MemberMake an admin carol@ Take out carol@ ",
     ]);
     fireEvent.click(button(/^Make an admin/));
     await waitFor(() => expect(api.patch).toHaveBeenCalledWith(`/api/v1/workspaces/${WS}/members/m`, { role: "ADMIN" }));
