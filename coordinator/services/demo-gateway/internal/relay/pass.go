@@ -64,7 +64,7 @@ func (h *Hub) passOn(ctx context.Context, conn *socket, holder string, a *contro
 
 // copy passes messages on until one end closes, and gives its code to the other.
 func (h *Hub) copy(ctx context.Context, from, to *socket) {
-	out := &paced{conn: to.Conn, second: h.Second}
+	out := newPaced(to.Conn, h.Second, nil)
 	for {
 		if out.ready(ctx) != nil {
 			_ = to.CloseNow()

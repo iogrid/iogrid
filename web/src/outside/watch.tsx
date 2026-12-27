@@ -68,18 +68,15 @@ export function Watch({ size, children, below }: { size: number; children: React
     const timer = setTimeout(() => setLeft(left > 0 ? left - 1 : null), left > 0 ? 100 : 1_500);
     return () => clearTimeout(timer);
   }, [left]);
-  const open = () => {
+  const show = React.useCallback(() => {
     setSeen(true);
     setLeft(SECONDS);
-  };
-  // The first look leads here with "See one open": then it opens, without a second press.
-  React.useEffect(() => {
-    const led = (e: MouseEvent) => {
-      if (e.target instanceof Element && e.target.closest(`a[href$="#${SHOWN}"]`)) open();
-    };
-    document.addEventListener("click", led);
-    return () => document.removeEventListener("click", led);
+    phone.current?.scrollIntoView?.({ block: "nearest" });
   }, []);
+  // The start page leads here with "See one open": then it opens, without a second press.
+  React.useEffect(() => {
+    if (window.location.hash === `#${SHOWN}`) show();
+  }, [show]);
   const now = STEPS.findIndex(([until]) => (left ?? 0) > until);
   return (
     <>
@@ -87,10 +84,7 @@ export function Watch({ size, children, below }: { size: number; children: React
         {children}
         <Button
           look="word"
-          onClick={() => {
-            open();
-            phone.current?.scrollIntoView?.({ block: "nearest" });
-          }}
+          onClick={show}
         >
           Watch one open
         </Button>

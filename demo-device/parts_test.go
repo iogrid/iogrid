@@ -189,7 +189,11 @@ func TestPace(t *testing.T) {
 	if p.kbps() != leastKbps {
 		t.Fatal("below the least:", p.kbps())
 	}
-	if p.ask(1) != leastKbps || p.ask(900000) != mostKbps {
+	if p.ask(900000, at.Add(time.Second)) != leastKbps {
+		t.Fatal("the line from here does not carry more because the visitor can take it")
+	}
+	at = at.Add(10 * time.Second)
+	if p.ask(1, at) != leastKbps || p.ask(900000, at) != mostKbps {
 		t.Fatal("no limits")
 	}
 }
