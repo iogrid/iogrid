@@ -172,8 +172,10 @@ func (d *demo) show(ctx context.Context) (err error) {
 	var apps *awake // of the phone of its owner, from when he has it
 	// The screen program ends with the visit. On an iPad it goes on until the apps have left the glass, because it has the button for that (allLeave).
 	seeing, blind := ctx, func() {}
+	var home func()
 	if d.whole != nil && p.model.tablet {
 		seeing, blind = context.WithCancel(context.WithoutCancel(ctx))
+		home = func() { d.tell("home") }
 	}
 	defer blind()
 	defer func() {
@@ -186,10 +188,6 @@ func (d *demo) show(ctx context.Context) (err error) {
 		off := func(ctx context.Context) error { return p.off(ctx, d.process()) }
 		if apps != nil {
 			defer apps.stop()
-			var home func()
-			if p.model.tablet {
-				home = func() { d.tell("home") }
-			}
 			off = func(ctx context.Context) error { return p.offWhole(ctx, d.whole, apps, home) }
 		}
 		if lost := d.kept.end(ctx, p.takeAtOnce, off, p.take); lost != nil {
