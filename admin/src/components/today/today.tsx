@@ -1,6 +1,8 @@
 "use client";
 
 import * as React from "react";
+import { useRouter } from "next/navigation";
+import type { Route } from "next";
 
 import { ButtonLink, Head, Section, Trouble } from "@/design";
 import { useNow } from "@/lib/look";
@@ -15,6 +17,8 @@ import { Alarms, useAlarms } from "../money/alarms";
 import { useBalances } from "../money/balances";
 import { Receipts, useReceipts } from "../money/receipts";
 import { useWaitingMoney, WaitingMoney } from "../money/waiting-money";
+import { search } from "../people/find";
+import { Find } from "../people/search";
 import { Now, version, VersionNow } from "./now";
 
 /** So many who ask stand here; all of them on their own page. */
@@ -35,6 +39,7 @@ export function headline(found: (number | null)[], trouble: boolean): string {
  */
 export function Today() {
   const now = useNow();
+  const router = useRouter();
   const alarms = useAlarms();
   const { look: receipts, more } = useReceipts();
   const money = useWaitingMoney();
@@ -81,7 +86,15 @@ export function Today() {
             {trouble ? "A part of it did not answer. It is tried again by itself." : at ? `Looked at ${ago(at, Math.max(now, at))}.` : "It is being looked at."}
           </>
         }
-      />
+      >
+        <Find
+          onFind={(text) => {
+            if (!text) return;
+            search.carry(text);
+            router.push("/people" as Route);
+          }}
+        />
+      </Head>
       <div className="sec end">
         <div className="two rg">
           <div>
@@ -107,7 +120,7 @@ export function Today() {
                 ))}
               </ul>
               <p style={{ marginTop: 12 }}>
-                <ButtonLink href="/asked" look="word">
+                <ButtonLink href="/people/asked" look="word">
                   {ask && ask.length > FIRST ? `All ${ask.length} who ask` : "All who left an address"}
                 </ButtonLink>
               </p>

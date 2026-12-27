@@ -13,6 +13,14 @@ const nextConfig: NextConfig = {
   typedRoutes: true,
   output: "standalone",
   outputFileTracingRoot: __dirname,
+  // The addresses from before the page Today: they stand in mails, bookmarks and the runbook.
+  redirects: async () =>
+    [
+      ["/alarms", "/"],
+      ["/asked", "/people/asked"],
+      ["/providers", "/people/macs"],
+      ["/credit", "/people/balances"],
+    ].map(([source, destination]) => ({ source: source!, destination: destination!, permanent: false })),
 };
 
 export default nextConfig;

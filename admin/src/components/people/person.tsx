@@ -1,0 +1,205 @@
+"use client";
+
+import * as React from "react";
+import Link from "next/link";
+import type { Route } from "next";
+
+import { Big, Button, ButtonLink, Facts, Head, Section, Trouble } from "@/design";
+import { formatGrid } from "@/lib/grid";
+import { read, useLook, useNow } from "@/lib/look";
+import { ago, when } from "@/lib/words";
+
+import { writeTo } from "../asked/people";
+import { DoneRows } from "../asked/row";
+import { useDone } from "../cases";
+import { macLine } from "../macs/list";
+import { idOf, nameOf, useMacs } from "../macs/macs";
+import { useBalances } from "../money/balances";
+import { Give, Stop, TakeBack } from "../money/give";
+import { Happened, type History } from "../money/happened";
+import { RefundSheet } from "../money/refund";
+import { pageOfMac, recall } from "./find";
+
+/** Whose history somebody opens is written down, so this looks once and after what he does, and not every half a minute. */
+const NEVER = 2 ** 31 - 1;
+
+/**
+ * A person: his balance, what happened, what he has, and what one of us can do about it. His address is known here only
+ * right after somebody has found him by it: this page has only his numbers in its address.
+ */
+export function Person({ user, balance }: { user?: string; balance?: string }) {
+  const [him, setHim] = React.useState<ReturnType<typeof recall>>();
+  React.useEffect(() => setHim(recall(user, balance)), [user, balance]);
+  const title = him?.mail ?? (user ? "A person" : "A balance");
+  return (
+    <>
+      <Head
+        title={title}
+        lead={
+          him
+            ? `${him.user ? `Here since ${when(him.since)}. ` : ""}${him.invited ? "Is invited." : "Is not on the list of the invited."}`
+            : user
+              ? "To see his address, look for it: it is kept nowhere on this page."
+              : "Whose it is does not stand here. Look for his address, and his page has it."
+        }
+        back={{ href: "/people", word: "People" }}
+      >
+        {him ? (
+          <a className="btn line" href={writeTo(him.mail)}>
+            Write to them
+          </a>
+        ) : null}
+      </Head>
+      <div className="sec end">{balance ? <Balance key={balance} balance={balance} user={user} /> : <Macs user={user!} alone />}</div>
+    </>
+  );
+}
+
+function Balance({ balance, user }: { balance: string; user?: string }) {
+  const history = useLook(() => read<History>(`/api/v1/admin/credit/accounts/${encodeURIComponent(balance)}/balance`), NEVER);
+  const balances = useBalances();
+  const now = useNow();
+  const done = useDone(history.at);
+  const [build, setBuild] = React.useState<string | null>(null);
+  const account = balances.data?.accounts.find((a) => a.workspace_id === balance);
+  const holds = balances.data?.open_holds.filter((h) => h.workspace_id === balance) ?? [];
+  const again = () => void Promise.all([history.again(), balances.again()]);
+  const said = (says: string) => {
+    done.say(`${Date.now()}`, says);
+    again();
+  };
+  const h = history.data;
+  const unused = h && h.lines.length === 0 && h.available === "0" && h.reserved === "0";
+  const common = { balance, onDone: said, onNot: again };
+
+  return (
+    <div className="two rg first">
+      <div>
+        <Section
+          title="Balance"
+          more={
+            <Button look="word" onClick={again}>
+              Look again
+            </Button>
+          }
+        >
+          {history.error ? <Trouble>The balance could not be loaded: {history.error}</Trouble> : null}
+          {h ? (
+            <>
+              <p className="num" data-testid="balance">
+                <Big nano={BigInt(h.available)} /> <span className="unit">GRID</span>
+              </p>
+              <p className="soft">
+                {h.reserved === "0" ? "Nothing is held." : `${formatGrid(h.reserved)} more are held for what runs now.`} Looked at {ago(history.at ?? undefined, now)}.
+              </p>
+              {h.frozen ? (
+                <p style={{ marginTop: 8 }}>
+                  <b style={{ color: "var(--bad)" }}>It is stopped{account?.frozen_at ? ` since ${when(account.frozen_at)}` : ""}.</b> {account?.frozen_why}
+                </p>
+              ) : null}
+              {unused ? (
+                <Trouble>Nothing has ever happened with a balance of this number. Check the number: nobody else does.</Trouble>
+              ) : null}
+            </>
+          ) : history.error ? null : (
+            <p className="soft none">It is being looked at.</p>
+          )}
+        </Section>
+      </div>
+      <div className="side">
+        <Section title="Give GRID back">
+          <ul className="list bare" aria-live="polite">
+            <DoneRows done={done} />
+          </ul>
+          <Give {...common} />
+          <div className="row" style={{ marginTop: 24 }}>
+            <TakeBack {...common} />
+            {h ? <Stop stopped={h.frozen} {...common} /> : null}
+          </div>
+        </Section>
+        {user ? <Macs user={user} /> : null}
+      </div>
+      <div>
+        {holds.length ? (
+          <Section title="What holds GRID now">
+            <ul className="list">
+              {holds.map((hold) => (
+                <li key={hold.build_id} className="stk1">
+                  <div className="w">
+                    <b>
+                      {hold.phone_id ? "A phone" : "A build"}, {formatGrid(hold.reserved)}
+                    </b>
+                    <span>
+                      Since {ago(hold.created_at, now)}. {hold.build_id}
+                    </span>
+                  </div>
+                  <Button small look="line" about={`of ${hold.build_id}`} onClick={() => setBuild(hold.build_id)}>
+                    Give the GRID back
+                  </Button>
+                </li>
+              ))}
+            </ul>
+          </Section>
+        ) : null}
+        {h ? (
+          <Section title="What happened">
+            <Happened lines={h.lines} />
+          </Section>
+        ) : null}
+        <Facts
+          className="numbers"
+          facts={[
+            account?.earned && account.earned !== "0" ? { name: "Came in as earned, in all", value: formatGrid(account.earned) } : null,
+            { name: "Number of the balance", value: balance },
+            user ? { name: "Number of the person", value: user } : null,
+          ]}
+        />
+      </div>
+      <RefundSheet
+        build={build}
+        onClose={() => setBuild(null)}
+        onDone={(says) => {
+          setBuild(null);
+          said(says);
+        }}
+      />
+    </div>
+  );
+}
+
+/** What he has with us, as far as one of us can see it: never what is on a phone. */
+function Macs({ user, alone }: { user: string; alone?: boolean }) {
+  const look = useMacs();
+  const his = look.data?.macs.filter((m) => m.ownerUserId?.value === user);
+  return (
+    <>
+      <Section title="His Macs">
+        {look.error ? <Trouble>His Macs could not be loaded: {look.error}</Trouble> : null}
+        {his?.length === 0 ? <p className="soft none">He has none{look.data?.more ? " among those that can be named at once" : ""}.</p> : null}
+        <ul className="list">
+          {his?.map((mac) => (
+            <li key={idOf(mac)} className="stk1">
+              <div className="w">
+                <b>
+                  <Link href={pageOfMac(idOf(mac)) as Route}>{nameOf(mac)}</Link>
+                </b>
+                <span>{macLine(mac)}</span>
+              </div>
+              <ButtonLink small look="line" href={pageOfMac(idOf(mac))} about={nameOf(mac)}>
+                Open
+              </ButtonLink>
+            </li>
+          ))}
+        </ul>
+      </Section>
+      {alone ? (
+        <>
+          <Section title="His balance">
+            <p className="soft none">A Mac names its owner by a number, and his balance has another one. Look for his address: then both stand on one page.</p>
+          </Section>
+          <Facts className="numbers" facts={[{ name: "Number of the person", value: user }]} />
+        </>
+      ) : null}
+    </>
+  );
+}

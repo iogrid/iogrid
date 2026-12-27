@@ -4,10 +4,12 @@ import * as React from "react";
 
 import { Button, ButtonLink, Trouble } from "@/design";
 import { browserApi } from "@/lib/api";
+import { isBuild, isUuid } from "@/lib/ids";
 import { read, useLook, type Look } from "@/lib/look";
 import { ago } from "@/lib/words";
 
 import { Cases, useDone, useSend } from "../cases";
+import { pageOfMac } from "../people/find";
 import { RefundSheet } from "./refund";
 
 export type Alarm = {
@@ -24,8 +26,6 @@ export const useAlarms = () => useLook(() => read<{ alarms: Alarm[] }>("/api/v1/
 
 /** billing-svc names no more than these. */
 const MOST = 200;
-const BUILD = /^[0-9a-f]{32}$/;
-const ID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 
 /** What an alarm is about, by the beginning of its kind. The first that fits. */
 const ABOUT: [kind: RegExp, about: string][] = [
@@ -80,8 +80,8 @@ export function Alarms({ look, now }: { look: Look<{ alarms: Alarm[] }>; now: nu
 function One({ alarm, now, end, onRefund }: { alarm: Alarm; now: number; end: (a: Alarm, says: string) => Promise<void>; onRefund: () => void }) {
   const { busy, send } = useSend();
   const { kind = "", reference = "" } = alarm;
-  const held = (kind === "old_hold" || kind === "build_not_closed") && BUILD.test(reference);
-  const mac = kind === "earning_stays" && ID.test(reference);
+  const held = (kind === "old_hold" || kind === "build_not_closed") && isBuild(reference);
+  const mac = kind === "earning_stays" && isUuid(reference);
   return (
     <li className="case card" data-testid="alarm">
       <h3>{about(kind)}</h3>
@@ -97,7 +97,7 @@ function One({ alarm, now, end, onRefund }: { alarm: Alarm; now: number; end: (a
           </Button>
         ) : null}
         {mac ? (
-          <ButtonLink small href="/providers">
+          <ButtonLink small href={pageOfMac(reference)}>
             Look at the Mac
           </ButtonLink>
         ) : null}

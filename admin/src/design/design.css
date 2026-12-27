@@ -900,7 +900,8 @@
     grid-template-columns: minmax(0, 1.42fr) minmax(0, 1fr);
   }
   .find {
-    width: 20rem;
+    width: 25rem;
+    max-width: 25rem;
   }
 
   /* One thing that somebody has to decide. */
@@ -1004,6 +1005,53 @@
     display: block;
     color: var(--soft);
     font-size: 0.9688rem;
+  }
+
+  /* The search stands in the dark head, its field is light. */
+  .find label {
+    display: block;
+    margin-bottom: 8px;
+    font-weight: 600;
+  }
+  .find > .row {
+    flex-wrap: nowrap;
+    gap: 10px;
+  }
+  .find .inp {
+    min-width: 0;
+    flex: 1;
+  }
+  /* What stands at the right comes second, so that a phone has it right below the first part. */
+  @media (min-width: 861px) {
+    .first {
+      grid-template-rows: auto 1fr;
+      row-gap: 2.75rem;
+    }
+    .first > .side {
+      grid-column: 2;
+      grid-row: 1 / span 2;
+    }
+  }
+  .part > .between > .txt {
+    margin-block: -0.5rem;
+  }
+  .part > h2 + details {
+    margin-top: 1rem;
+  }
+  .num .unit {
+    font-size: 1.25rem;
+    letter-spacing: 0;
+  }
+  .part > .num {
+    margin: 1rem 0 0.75rem;
+    font-size: 4rem;
+  }
+  .numbers {
+    margin-top: 2.75rem;
+    font-size: 0.9375rem;
+  }
+  .bare > li {
+    border: 0;
   }
 
   /* A table as wide as it needs, in a frame that moves by itself. */

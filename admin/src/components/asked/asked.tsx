@@ -1,10 +1,11 @@
 "use client";
 
 import { Section, Trouble } from "@/design";
-import { asking, people, useWishes } from "@/components/asked/people";
-import { DoneRows, PersonRow } from "@/components/asked/row";
-import { useDone } from "@/components/cases";
 import { useNow } from "@/lib/look";
+
+import { useDone } from "../cases";
+import { asking, people, useWishes } from "./people";
+import { DoneRows, PersonRow } from "./row";
 
 /**
  * Who has left an address at the website. Anybody can type any address there, so a row proves

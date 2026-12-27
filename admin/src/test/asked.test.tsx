@@ -4,7 +4,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { toast } from "sonner";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
-import { AskedPanel } from "@/app/asked/panel";
+import { AskedPanel } from "@/components/asked/asked";
 import * as api from "@/lib/api";
 import type { ApiClient } from "@/lib/api";
 

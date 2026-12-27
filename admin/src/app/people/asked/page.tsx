@@ -1,10 +1,10 @@
+import { AskedPanel } from "@/components/asked/asked";
 import { Shell } from "@/components/layout/shell";
 import { Head } from "@/design";
-import { AskedPanel } from "./panel";
 
 export const metadata = { title: "Who asked" };
 
-/** /asked: who wants an invitation, or to hear when something opens, and the button that invites. */
+/** Who wants an invitation, or to hear when something opens, and the button that invites. */
 export default function AskedPage() {
   return (
     <Shell here="people">

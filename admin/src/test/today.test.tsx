@@ -12,6 +12,8 @@ import * as api from "@/lib/api";
 import { ApiError, type ApiClient } from "@/lib/api";
 
 // A press that comes at once is taken: nobody waits a second here (lib/use-settled.ts).
+const push = vi.hoisted(() => vi.fn());
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push }) }));
 vi.mock("@/lib/use-settled", () => ({ useSettled: () => true }));
 
 const id = (n: number) => `${n}1111111-0000-4000-8000-000000000001`;
