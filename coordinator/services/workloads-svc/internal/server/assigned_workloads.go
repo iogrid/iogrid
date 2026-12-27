@@ -167,17 +167,22 @@ func assignment(m store.Mac, h dispatcher.Handover) map[string]any {
 			a[k] = v
 		}
 	}
-	switch b, box, ios := h.Build.AndroidBuild, h.Build.Container, h.Build.IOSBuild; {
+	switch b, program, ios := h.Build.AndroidBuild, h.Build.Program, h.Build.IOSBuild; {
 	case b != nil:
 		a["repo_url"], a["git_ref"], a["build_command"] = b.RepoURL, b.GitRef, b.BuildCommand
 		a["image"], a["cpu"], a["memory_mib"] = b.Image, b.CPU, b.MemoryMiB
 		// These mean the machine of the iPhone, whoever put them into the job.
 		delete(a, "tart_image")
 		delete(a, "xcode_version")
-	case box != nil:
-		a["image"], a["cpu"], a["memory_mib"] = box.Image, box.CPU, box.MemoryMiB
-		for _, k := range []string{"repo_url", "git_ref", "build_command", "tart_image", "xcode_version"} {
-			delete(a, k) // these mean a build
+	case program != nil:
+		// Its arguments and settings are in the job; these are what the queue has decided by.
+		for k, v := range map[string]any{
+			"run_id": h.Build.Labels["build_id"], "program_id": program.ProgramID, "copy": program.Copy,
+			"image": program.Image, "image_mib": program.ImageMiB, "processor": program.Processor,
+			"cpus": program.CPUs, "memory_mib": program.MemoryMiB, "card_memory_mib": program.CardMemoryMiB,
+			"ends_after_secs": program.EndsAfterSecs, "port": program.Port, "ready": program.Ready, "internet": program.Internet,
+		} {
+			a[k] = v
 		}
 	case ios != nil:
 		image := cmp.Or(h.Attempt.Image, ios.TartImage)

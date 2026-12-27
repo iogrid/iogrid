@@ -81,6 +81,126 @@ proto3.util.setEnumType(BuildSource, "iogrid.workloads.v1.BuildSource", [
 ]);
 
 /**
+ * Processor is the one that a program was built for.
+ *
+ * @generated from enum iogrid.workloads.v1.Processor
+ */
+export enum Processor {
+  /**
+   * @generated from enum value: PROCESSOR_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * Intel and AMD, 64 bits.
+   *
+   * @generated from enum value: PROCESSOR_AMD64 = 1;
+   */
+  AMD64 = 1,
+
+  /**
+   * Arm, 64 bits: every Mac since 2020.
+   *
+   * @generated from enum value: PROCESSOR_ARM64 = 2;
+   */
+  ARM64 = 2,
+}
+// Retrieve enum metadata with: proto3.getEnumType(Processor)
+proto3.util.setEnumType(Processor, "iogrid.workloads.v1.Processor", [
+  { no: 0, name: "PROCESSOR_UNSPECIFIED" },
+  { no: 1, name: "PROCESSOR_AMD64" },
+  { no: 2, name: "PROCESSOR_ARM64" },
+]);
+
+/**
+ * ProgramState is how far one run of a program is (docs/contracts/programs-v1.md, "States").
+ *
+ * @generated from enum iogrid.workloads.v1.ProgramState
+ */
+export enum ProgramState {
+  /**
+   * @generated from enum value: PROGRAM_STATE_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * No computer has it yet.
+   *
+   * @generated from enum value: PROGRAM_STATE_WAITING = 1;
+   */
+  WAITING = 1,
+
+  /**
+   * A computer fetches its image. Not paid.
+   *
+   * @generated from enum value: PROGRAM_STATE_FETCHING = 2;
+   */
+  FETCHING = 2,
+
+  /**
+   * It runs and is not ready yet. Not paid.
+   *
+   * @generated from enum value: PROGRAM_STATE_STARTING = 3;
+   */
+  STARTING = 3,
+
+  /**
+   * It works, and takes requests if it has a port. Paid from here on.
+   *
+   * @generated from enum value: PROGRAM_STATE_READY = 4;
+   */
+  READY = 4,
+
+  /**
+   * It has been told to end.
+   *
+   * @generated from enum value: PROGRAM_STATE_STOPPING = 5;
+   */
+  STOPPING = 5,
+
+  /**
+   * It has ended by itself, with an exit code.
+   *
+   * @generated from enum value: PROGRAM_STATE_ENDED = 6;
+   */
+  ENDED = 6,
+
+  /**
+   * Its customer, its time or his credit has ended it.
+   *
+   * @generated from enum value: PROGRAM_STATE_STOPPED = 7;
+   */
+  STOPPED = 7,
+
+  /**
+   * Its computer has gone. The program goes on in another run.
+   *
+   * @generated from enum value: PROGRAM_STATE_GONE = 8;
+   */
+  GONE = 8,
+
+  /**
+   * It could not be run. The words say why.
+   *
+   * @generated from enum value: PROGRAM_STATE_FAILED = 9;
+   */
+  FAILED = 9,
+}
+// Retrieve enum metadata with: proto3.getEnumType(ProgramState)
+proto3.util.setEnumType(ProgramState, "iogrid.workloads.v1.ProgramState", [
+  { no: 0, name: "PROGRAM_STATE_UNSPECIFIED" },
+  { no: 1, name: "PROGRAM_STATE_WAITING" },
+  { no: 2, name: "PROGRAM_STATE_FETCHING" },
+  { no: 3, name: "PROGRAM_STATE_STARTING" },
+  { no: 4, name: "PROGRAM_STATE_READY" },
+  { no: 5, name: "PROGRAM_STATE_STOPPING" },
+  { no: 6, name: "PROGRAM_STATE_ENDED" },
+  { no: 7, name: "PROGRAM_STATE_STOPPED" },
+  { no: 8, name: "PROGRAM_STATE_GONE" },
+  { no: 9, name: "PROGRAM_STATE_FAILED" },
+]);
+
+/**
  * BandwidthRequest: HTTPS proxy / SOCKS5 relay job.
  *
  * @generated from message iogrid.workloads.v1.BandwidthRequest
@@ -163,7 +283,7 @@ export class BandwidthRequest extends Message<BandwidthRequest> {
 }
 
 /**
- * DockerRequest: ephemeral container workload.
+ * DockerRequest: never ran, and is refused. A customer's program is a ProgramRequest.
  *
  * @generated from message iogrid.workloads.v1.DockerRequest
  */
@@ -518,86 +638,183 @@ export class AndroidBuildRequest extends Message<AndroidBuildRequest> {
 }
 
 /**
- * ContainerRequest: the machine for one container (docs/adr/0014, docs/contracts/builds-v1,
- * section 9).
+ * ProgramRequest: one run of a customer's program on one computer (docs/adr/0014,
+ * docs/contracts/programs-v1.md).
  *
- * Only what the queue decides by. Which container runs in that machine, with which arguments and
- * settings and for how long, the queue asks build-gateway for at the hand-over, as it does for a
- * build. The label `build_id` says to which order of build-gateway a report belongs. Every value
- * that is not set is refused.
+ * Only what the queue decides by. The arguments, and the values of the settings, the queue asks
+ * build-gateway for at the hand-over: they stand in no table of the queue and in no log. The
+ * label `build_id` is the id of this run at build-gateway. What is not set and has no meaning
+ * here is refused.
  *
- * @generated from message iogrid.workloads.v1.ContainerRequest
+ * @generated from message iogrid.workloads.v1.ProgramRequest
  */
-export class ContainerRequest extends Message<ContainerRequest> {
+export class ProgramRequest extends Message<ProgramRequest> {
   /**
-   * Name of the MACHINE's image, for example "iogrid-box:1", and not of the customer's. Only a
-   * provider that has said that it has it gets the order.
+   * The program of the customer, and which of its copies this run is, from 1 on. Two copies of
+   * one program never run at one owner or behind one home address.
    *
-   * @generated from field: string image = 1;
+   * @generated from field: string program_id = 1;
+   */
+  programId = "";
+
+  /**
+   * @generated from field: uint32 copy = 2;
+   */
+  copy = 0;
+
+  /**
+   * @generated from field: uint32 copies = 3;
+   */
+  copies = 0;
+
+  /**
+   * Always with its digest: "docker.io/library/nginx@sha256:...".
+   *
+   * @generated from field: string image = 4;
    */
   image = "";
 
   /**
-   * What the machine gets. That is more memory than the container may use.
-   *
-   * @generated from field: uint32 cpu = 2;
+   * @generated from field: iogrid.workloads.v1.Processor processor = 5;
    */
-  cpu = 0;
+  processor = Processor.UNSPECIFIED;
 
   /**
-   * @generated from field: uint32 memory_mib = 3;
+   * What the program itself gets. What its place needs beside that is the computer's matter.
+   *
+   * @generated from field: uint32 cpus = 6;
+   */
+  cpus = 0;
+
+  /**
+   * @generated from field: uint32 memory_mib = 7;
    */
   memoryMib = 0;
 
   /**
-   * From "running" to the final status: to fetch the image, to run it, and its files.
+   * Memory of the graphics card that it needs at least. 0: it needs none, and gets none.
    *
-   * @generated from field: uint32 timeout_secs = 4;
+   * @generated from field: uint32 card_memory_mib = 8;
    */
-  timeoutSecs = 0;
+  cardMemoryMib = 0;
 
   /**
-   * The customer knows that any owner may get it. An order without it is refused as long as
-   * no container has anything private.
+   * How long it runs, from "ready" on.
    *
-   * @generated from field: bool any_owner = 5;
+   * @generated from oneof iogrid.workloads.v1.ProgramRequest.runs
    */
-  anyOwner = false;
+  runs: {
+    /**
+     * @generated from field: uint32 ends_after_secs = 9;
+     */
+    value: number;
+    case: "endsAfterSecs";
+  } | {
+    /**
+     * Until its customer stops it.
+     *
+     * @generated from field: bool stays = 10;
+     */
+    value: boolean;
+    case: "stays";
+  } | { case: undefined; value?: undefined } = { case: undefined };
 
-  constructor(data?: PartialMessage<ContainerRequest>) {
+  /**
+   * Where it listens for HTTP, in its own place and never on the computer. 0: it takes no requests.
+   *
+   * @generated from field: uint32 port = 11;
+   */
+  port = 0;
+
+  /**
+   * The path that answers 2xx when it is ready, for example "/health". Empty: it is ready when
+   * the port takes a connection, or without a port when it runs.
+   *
+   * @generated from field: string ready = 12;
+   */
+  ready = "";
+
+  /**
+   * It may use the internet, and then runs only at an owner who allows that. Not set: no network.
+   *
+   * @generated from field: bool internet = 13;
+   */
+  internet = false;
+
+  /**
+   * Only on a computer that ioGrid has checked.
+   *
+   * @generated from field: bool checked = 14;
+   */
+  checked = false;
+
+  /**
+   * Only in this country, ISO 3166-1 alpha-2, for example "DE". Empty: anywhere.
+   *
+   * @generated from field: string country = 15;
+   */
+  country = "";
+
+  /**
+   * The names of its settings, never their values.
+   *
+   * @generated from field: repeated string env_names = 16;
+   */
+  envNames: string[] = [];
+
+  /**
+   * How large its image is, packed, so that a computer without the space does not get it.
+   *
+   * @generated from field: uint32 image_mib = 17;
+   */
+  imageMib = 0;
+
+  constructor(data?: PartialMessage<ProgramRequest>) {
     super();
     proto3.util.initPartial(data, this);
   }
 
   static readonly runtime: typeof proto3 = proto3;
-  static readonly typeName = "iogrid.workloads.v1.ContainerRequest";
+  static readonly typeName = "iogrid.workloads.v1.ProgramRequest";
   static readonly fields: FieldList = proto3.util.newFieldList(() => [
-    { no: 1, name: "image", kind: "scalar", T: 9 /* ScalarType.STRING */ },
-    { no: 2, name: "cpu", kind: "scalar", T: 13 /* ScalarType.UINT32 */ },
-    { no: 3, name: "memory_mib", kind: "scalar", T: 13 /* ScalarType.UINT32 */ },
-    { no: 4, name: "timeout_secs", kind: "scalar", T: 13 /* ScalarType.UINT32 */ },
-    { no: 5, name: "any_owner", kind: "scalar", T: 8 /* ScalarType.BOOL */ },
+    { no: 1, name: "program_id", kind: "scalar", T: 9 /* ScalarType.STRING */ },
+    { no: 2, name: "copy", kind: "scalar", T: 13 /* ScalarType.UINT32 */ },
+    { no: 3, name: "copies", kind: "scalar", T: 13 /* ScalarType.UINT32 */ },
+    { no: 4, name: "image", kind: "scalar", T: 9 /* ScalarType.STRING */ },
+    { no: 5, name: "processor", kind: "enum", T: proto3.getEnumType(Processor) },
+    { no: 6, name: "cpus", kind: "scalar", T: 13 /* ScalarType.UINT32 */ },
+    { no: 7, name: "memory_mib", kind: "scalar", T: 13 /* ScalarType.UINT32 */ },
+    { no: 8, name: "card_memory_mib", kind: "scalar", T: 13 /* ScalarType.UINT32 */ },
+    { no: 9, name: "ends_after_secs", kind: "scalar", T: 13 /* ScalarType.UINT32 */, oneof: "runs" },
+    { no: 10, name: "stays", kind: "scalar", T: 8 /* ScalarType.BOOL */, oneof: "runs" },
+    { no: 11, name: "port", kind: "scalar", T: 13 /* ScalarType.UINT32 */ },
+    { no: 12, name: "ready", kind: "scalar", T: 9 /* ScalarType.STRING */ },
+    { no: 13, name: "internet", kind: "scalar", T: 8 /* ScalarType.BOOL */ },
+    { no: 14, name: "checked", kind: "scalar", T: 8 /* ScalarType.BOOL */ },
+    { no: 15, name: "country", kind: "scalar", T: 9 /* ScalarType.STRING */ },
+    { no: 16, name: "env_names", kind: "scalar", T: 9 /* ScalarType.STRING */, repeated: true },
+    { no: 17, name: "image_mib", kind: "scalar", T: 13 /* ScalarType.UINT32 */ },
   ]);
 
-  static fromBinary(bytes: Uint8Array, options?: Partial<BinaryReadOptions>): ContainerRequest {
-    return new ContainerRequest().fromBinary(bytes, options);
+  static fromBinary(bytes: Uint8Array, options?: Partial<BinaryReadOptions>): ProgramRequest {
+    return new ProgramRequest().fromBinary(bytes, options);
   }
 
-  static fromJson(jsonValue: JsonValue, options?: Partial<JsonReadOptions>): ContainerRequest {
-    return new ContainerRequest().fromJson(jsonValue, options);
+  static fromJson(jsonValue: JsonValue, options?: Partial<JsonReadOptions>): ProgramRequest {
+    return new ProgramRequest().fromJson(jsonValue, options);
   }
 
-  static fromJsonString(jsonString: string, options?: Partial<JsonReadOptions>): ContainerRequest {
-    return new ContainerRequest().fromJsonString(jsonString, options);
+  static fromJsonString(jsonString: string, options?: Partial<JsonReadOptions>): ProgramRequest {
+    return new ProgramRequest().fromJsonString(jsonString, options);
   }
 
-  static equals(a: ContainerRequest | PlainMessage<ContainerRequest> | undefined, b: ContainerRequest | PlainMessage<ContainerRequest> | undefined): boolean {
-    return proto3.util.equals(ContainerRequest, a, b);
+  static equals(a: ProgramRequest | PlainMessage<ProgramRequest> | undefined, b: ProgramRequest | PlainMessage<ProgramRequest> | undefined): boolean {
+    return proto3.util.equals(ProgramRequest, a, b);
   }
 }
 
 /**
- * GpuRequest: compute-heavy GPU workload (CUDA, MLX, ROCm).
+ * GpuRequest: never ran, and is refused. A ProgramRequest names the memory of a graphics card.
  *
  * @generated from message iogrid.workloads.v1.GpuRequest
  */
@@ -770,10 +987,10 @@ export class Workload extends Message<Workload> {
     case: "androidBuild";
   } | {
     /**
-     * @generated from field: iogrid.workloads.v1.ContainerRequest container = 25;
+     * @generated from field: iogrid.workloads.v1.ProgramRequest program = 25;
      */
-    value: ContainerRequest;
-    case: "container";
+    value: ProgramRequest;
+    case: "program";
   } | { case: undefined; value?: undefined } = { case: undefined };
 
   constructor(data?: PartialMessage<Workload>) {
@@ -799,7 +1016,7 @@ export class Workload extends Message<Workload> {
     { no: 22, name: "ios_build", kind: "message", T: IosBuildRequest, oneof: "payload" },
     { no: 23, name: "gpu", kind: "message", T: GpuRequest, oneof: "payload" },
     { no: 24, name: "android_build", kind: "message", T: AndroidBuildRequest, oneof: "payload" },
-    { no: 25, name: "container", kind: "message", T: ContainerRequest, oneof: "payload" },
+    { no: 25, name: "program", kind: "message", T: ProgramRequest, oneof: "payload" },
   ]);
 
   static fromBinary(bytes: Uint8Array, options?: Partial<BinaryReadOptions>): Workload {

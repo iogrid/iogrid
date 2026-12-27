@@ -88,9 +88,9 @@ func (p *pgStore) CreateWorkload(ctx context.Context, w *Workload) error {
 	if err != nil {
 		return fmt.Errorf("marshal android_build spec: %w", err)
 	}
-	container, err := marshalSpec(w.Container)
+	program, err := marshalSpec(w.Program)
 	if err != nil {
-		return fmt.Errorf("marshal container spec: %w", err)
+		return fmt.Errorf("marshal program spec: %w", err)
 	}
 	res, err := marshalSpec(w.Result)
 	if err != nil {
@@ -101,7 +101,7 @@ func (p *pgStore) CreateWorkload(ctx context.Context, w *Workload) error {
 		INSERT INTO workloads (
 			id, workspace_id, submitted_by_user_id, type, priority, status,
 			submitted_at, started_at, finished_at, labels,
-			bandwidth_spec, docker_spec, gpu_spec, ios_build_spec, android_build_spec, container_spec, result
+			bandwidth_spec, docker_spec, gpu_spec, ios_build_spec, android_build_spec, program_spec, result
 		) VALUES (
 			$1, $2, $3, $4, $5, $6,
 			$7, $8, $9, $10,
@@ -113,7 +113,7 @@ func (p *pgStore) CreateWorkload(ctx context.Context, w *Workload) error {
 		if _, err := tx.Exec(ctx, q,
 			w.ID, w.WorkspaceID, w.SubmittedByUserID, w.Type, w.Priority, string(w.Status),
 			w.SubmittedAt, nullTime(w.StartedAt), nullTime(w.FinishedAt), labels,
-			bw, dk, gp, ios, android, container, res,
+			bw, dk, gp, ios, android, program, res,
 		); err != nil {
 			return fmt.Errorf("insert workload: %w", err)
 		}
@@ -124,12 +124,12 @@ func (p *pgStore) CreateWorkload(ctx context.Context, w *Workload) error {
 const workloadCols = `
 	id, workspace_id, submitted_by_user_id, type, priority, status,
 	submitted_at, started_at, finished_at, labels,
-	bandwidth_spec, docker_spec, gpu_spec, ios_build_spec, android_build_spec, container_spec, result, given_back, not_begun, given_back_at`
+	bandwidth_spec, docker_spec, gpu_spec, ios_build_spec, android_build_spec, program_spec, result, given_back, not_begun, given_back_at`
 
 // builds are the types of Workload.IsBuild, and machineImage is Workload.BuildImage.
 const (
-	builds       = `('ios_build', 'android_build', 'container')`
-	machineImage = `COALESCE(ios_build_spec->>'TartImage', android_build_spec->>'Image', container_spec->>'Image', '')`
+	builds       = `('ios_build', 'android_build', 'program')`
+	machineImage = `COALESCE(ios_build_spec->>'TartImage', android_build_spec->>'Image', program_spec->>'Image', '')`
 )
 
 func (p *pgStore) GetWorkload(ctx context.Context, id string) (*Workload, error) {
@@ -700,14 +700,14 @@ func scanWorkload(row scannable) (*Workload, error) {
 		startedAt, finishedAt, back *time.Time
 		labels                      []byte
 		bwBlob, dkBlob, gpBlob      []byte
-		iosBlob, androidBlob, box   []byte
+		iosBlob, androidBlob, prog  []byte
 		resBlob                     []byte
 		statusStr                   string
 	)
 	err := row.Scan(
 		&w.ID, &w.WorkspaceID, &w.SubmittedByUserID, &w.Type, &w.Priority, &statusStr,
 		&w.SubmittedAt, &startedAt, &finishedAt, &labels,
-		&bwBlob, &dkBlob, &gpBlob, &iosBlob, &androidBlob, &box, &resBlob, &w.GivenBack, &w.NotBegun, &back,
+		&bwBlob, &dkBlob, &gpBlob, &iosBlob, &androidBlob, &prog, &resBlob, &w.GivenBack, &w.NotBegun, &back,
 	)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -743,8 +743,8 @@ func scanWorkload(row scannable) (*Workload, error) {
 	if err := unmarshalInto(androidBlob, &w.AndroidBuild); err != nil {
 		return nil, fmt.Errorf("unmarshal android_build spec: %w", err)
 	}
-	if err := unmarshalInto(box, &w.Container); err != nil {
-		return nil, fmt.Errorf("unmarshal container spec: %w", err)
+	if err := unmarshalInto(prog, &w.Program); err != nil {
+		return nil, fmt.Errorf("unmarshal program spec: %w", err)
 	}
 	if err := unmarshalInto(resBlob, &w.Result); err != nil {
 		return nil, fmt.Errorf("unmarshal result: %w", err)
@@ -863,7 +863,7 @@ func isNilPtr(v any) bool {
 		return p == nil
 	case *AndroidBuildSpec:
 		return p == nil
-	case *ContainerSpec:
+	case *ProgramSpec:
 		return p == nil
 	case *Result:
 		return p == nil

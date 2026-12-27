@@ -1,0 +1,78 @@
+{
+  "orders": [
+    {
+      "order": {"image": "ghcr.io/example/app:1", "stays": true, "port": 8080},
+      "complete": {"image": "ghcr.io/example/app:1", "processor": "amd64", "cpus": 1, "memory_mib": 2048, "stays": true, "port": 8080, "copies": 1},
+      "size": 1
+    },
+    {
+      "order": {"name": "speech", "image": "ghcr.io/example/speech@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "cpus": 4, "memory_mib": 8192, "card_memory_mib": 4096, "stays": true, "port": 9000, "ready": "/health", "copies": 2, "country": "DE", "settings": {"MODEL": "small"}},
+      "complete": {"name": "speech", "image": "ghcr.io/example/speech@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "processor": "amd64", "cpus": 4, "memory_mib": 8192, "card_memory_mib": 4096, "stays": true, "port": 9000, "ready": "/health", "checked": true, "copies": 2, "country": "DE", "settings": {"MODEL": "small"}, "setting_names": ["MODEL"]},
+      "size": 4
+    },
+    {
+      "order": {"image": "busybox", "processor": "arm64", "cpus": 1, "memory_mib": 5000, "ends_after_secs": 600, "arguments": ["echo", "hello"]},
+      "complete": {"image": "busybox", "processor": "arm64", "cpus": 1, "memory_mib": 5000, "ends_after_secs": 600, "copies": 1, "arguments": ["echo", "hello"]},
+      "size": 3
+    }
+  ],
+  "wrong_orders": [
+    {"order": {"stays": true}, "field": "image"},
+    {"order": {"image": "https://example.org/app", "stays": true}, "field": "image"},
+    {"order": {"image": "busybox"}, "field": "stays"},
+    {"order": {"image": "busybox", "stays": true, "ends_after_secs": 60}, "field": "stays"},
+    {"order": {"image": "busybox", "ends_after_secs": 100000}, "field": "ends_after_secs"},
+    {"order": {"image": "busybox", "stays": true, "processor": "riscv64"}, "field": "processor"},
+    {"order": {"image": "busybox", "stays": true, "cpus": 64}, "field": "cpus"},
+    {"order": {"image": "busybox", "stays": true, "ready": "/health"}, "field": "ready"},
+    {"order": {"image": "busybox", "stays": true, "port": 80, "ready": "health"}, "field": "ready"},
+    {"order": {"image": "busybox", "ends_after_secs": 60, "copies": 2}, "field": "copies"},
+    {"order": {"image": "busybox", "stays": true, "country": "Germany"}, "field": "country"},
+    {"order": {"image": "busybox", "stays": true, "settings": {"A-B": "x"}}, "field": "settings"}
+  ],
+  "assignments": [
+    {
+      "request": {"programId": "11111111111111111111111111111111", "copy": 2, "copies": 2, "image": "ghcr.io/example/speech@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "processor": "PROCESSOR_AMD64", "cpus": 4, "memoryMib": 8192, "cardMemoryMib": 4096, "stays": true, "port": 9000, "ready": "/health", "checked": true, "country": "DE", "envNames": ["MODEL"], "imageMib": 3000},
+      "run": "22222222222222222222222222222222",
+      "job": {"arguments": ["--fast"], "settings": {"MODEL": "small"}},
+      "assignment": {
+        "platform": "program", "run_id": "22222222222222222222222222222222", "program_id": "11111111111111111111111111111111", "copy": 2,
+        "image": "ghcr.io/example/speech@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "image_mib": 3000,
+        "processor": "amd64", "cpus": 4, "memory_mib": 8192, "card_memory_mib": 4096, "ends_after_secs": 0,
+        "port": 9000, "ready": "/health", "internet": false, "arguments": ["--fast"], "settings": {"MODEL": "small"}
+      }
+    },
+    {
+      "request": {"programId": "33333333333333333333333333333333", "copy": 1, "copies": 1, "image": "docker.io/library/busybox@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "processor": "PROCESSOR_ARM64", "cpus": 1, "memoryMib": 2048, "endsAfterSecs": 600, "internet": true},
+      "run": "44444444444444444444444444444444",
+      "job": {"arguments": ["echo", "hello"]},
+      "assignment": {
+        "platform": "program", "run_id": "44444444444444444444444444444444", "program_id": "33333333333333333333333333333333", "copy": 1,
+        "image": "docker.io/library/busybox@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "image_mib": 0,
+        "processor": "arm64", "cpus": 1, "memory_mib": 2048, "card_memory_mib": 0, "ends_after_secs": 600,
+        "port": 0, "ready": "", "internet": true, "arguments": ["echo", "hello"]
+      }
+    }
+  ],
+  "polls": [
+    {
+      "offer": {"processor": "amd64", "cpus": 6, "memory_mib": 12288, "card_memory_mib": 12282, "disk_mib": 40000, "internet": true},
+      "query": "protocol=2&platforms=program&processor=amd64&program_cpus=6&program_memory_mib=12288&program_card_memory_mib=12282&program_disk_mib=40000&program_internet=true"
+    },
+    {
+      "offer": {"processor": "arm64", "cpus": 0, "memory_mib": 0, "card_memory_mib": 0, "disk_mib": 0, "internet": false},
+      "query": "protocol=2&platforms=program&processor=arm64&program_cpus=0&program_memory_mib=0&program_card_memory_mib=0&program_disk_mib=0&program_internet=false"
+    }
+  ],
+  "reports": [
+    {"stage": "fetching", "body": {"status": "running", "stage": "fetching"}},
+    {"stage": "starting", "body": {"status": "running", "stage": "starting"}},
+    {"stage": "ready", "body": {"status": "running", "stage": "ready"}},
+    {"end": {"exit_code": 0}, "body": {"status": "succeeded", "exit_code": 0}},
+    {"end": {"exit_code": 3}, "body": {"status": "failed", "exit_code": 3, "failure": "program"}},
+    {"end": {"failure": "image"}, "body": {"status": "failed", "exit_code": -1, "failure": "image"}},
+    {"end": {"failure": "owner"}, "body": {"status": "failed", "exit_code": -1, "failure": "owner"}},
+    {"end": {"failure": "time"}, "body": {"status": "timed_out", "exit_code": -1, "failure": "time"}},
+    {"end": {}, "body": {"status": "cancelled", "exit_code": -1}}
+  ]
+}

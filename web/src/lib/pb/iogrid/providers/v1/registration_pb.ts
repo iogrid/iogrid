@@ -196,6 +196,13 @@ export class HostInfo extends Message<HostInfo> {
    */
   tartAvailable = false;
 
+  /**
+   * The graphics cards on which a customer's program can run. gpu_models has their names too.
+   *
+   * @generated from field: repeated iogrid.providers.v1.Card cards = 11;
+   */
+  cards: Card[] = [];
+
   constructor(data?: PartialMessage<HostInfo>) {
     super();
     proto3.util.initPartial(data, this);
@@ -214,6 +221,7 @@ export class HostInfo extends Message<HostInfo> {
     { no: 8, name: "gpu_models", kind: "scalar", T: 9 /* ScalarType.STRING */, repeated: true },
     { no: 9, name: "docker_available", kind: "scalar", T: 8 /* ScalarType.BOOL */ },
     { no: 10, name: "tart_available", kind: "scalar", T: 8 /* ScalarType.BOOL */ },
+    { no: 11, name: "cards", kind: "message", T: Card, repeated: true },
   ]);
 
   static fromBinary(bytes: Uint8Array, options?: Partial<BinaryReadOptions>): HostInfo {
@@ -230,6 +238,71 @@ export class HostInfo extends Message<HostInfo> {
 
   static equals(a: HostInfo | PlainMessage<HostInfo> | undefined, b: HostInfo | PlainMessage<HostInfo> | undefined): boolean {
     return proto3.util.equals(HostInfo, a, b);
+  }
+}
+
+/**
+ * Card is one graphics card, as its own driver names it.
+ *
+ * @generated from message iogrid.providers.v1.Card
+ */
+export class Card extends Message<Card> {
+  /**
+   * For example "NVIDIA GeForce RTX 3060".
+   *
+   * @generated from field: string name = 1;
+   */
+  name = "";
+
+  /**
+   * All of its memory.
+   *
+   * @generated from field: uint64 memory_mib = 2;
+   */
+  memoryMib = protoInt64.zero;
+
+  /**
+   * Version of the driver, for example "570.86.15".
+   *
+   * @generated from field: string driver = 3;
+   */
+  driver = "";
+
+  /**
+   * Why no program can use it, in words for its owner. Empty: it can.
+   *
+   * @generated from field: string cannot = 4;
+   */
+  cannot = "";
+
+  constructor(data?: PartialMessage<Card>) {
+    super();
+    proto3.util.initPartial(data, this);
+  }
+
+  static readonly runtime: typeof proto3 = proto3;
+  static readonly typeName = "iogrid.providers.v1.Card";
+  static readonly fields: FieldList = proto3.util.newFieldList(() => [
+    { no: 1, name: "name", kind: "scalar", T: 9 /* ScalarType.STRING */ },
+    { no: 2, name: "memory_mib", kind: "scalar", T: 4 /* ScalarType.UINT64 */ },
+    { no: 3, name: "driver", kind: "scalar", T: 9 /* ScalarType.STRING */ },
+    { no: 4, name: "cannot", kind: "scalar", T: 9 /* ScalarType.STRING */ },
+  ]);
+
+  static fromBinary(bytes: Uint8Array, options?: Partial<BinaryReadOptions>): Card {
+    return new Card().fromBinary(bytes, options);
+  }
+
+  static fromJson(jsonValue: JsonValue, options?: Partial<JsonReadOptions>): Card {
+    return new Card().fromJson(jsonValue, options);
+  }
+
+  static fromJsonString(jsonString: string, options?: Partial<JsonReadOptions>): Card {
+    return new Card().fromJsonString(jsonString, options);
+  }
+
+  static equals(a: Card | PlainMessage<Card> | undefined, b: Card | PlainMessage<Card> | undefined): boolean {
+    return proto3.util.equals(Card, a, b);
   }
 }
 
@@ -361,12 +434,20 @@ export class CapabilityInventory extends Message<CapabilityInventory> {
   androidBuildEnabled = false;
 
   /**
-   * True iff the machine can run containers in machines of their own (docs/adr/0014) AND its
-   * owner has switched them on. A yes to builds is none to these.
+   * True iff the computer has a safe place for customers' programs (docs/adr/0014) AND its owner
+   * lets it work for others. An older yes, to builds alone, is none to these.
    *
-   * @generated from field: bool container_enabled = 6;
+   * @generated from field: bool program_enabled = 6;
    */
-  containerEnabled = false;
+  programEnabled = false;
+
+  /**
+   * The owner's separate yes: customers' programs may use his internet connection. Without it a
+   * program there has no network at all.
+   *
+   * @generated from field: bool internet_enabled = 7;
+   */
+  internetEnabled = false;
 
   constructor(data?: PartialMessage<CapabilityInventory>) {
     super();
@@ -381,7 +462,8 @@ export class CapabilityInventory extends Message<CapabilityInventory> {
     { no: 3, name: "ios_build_enabled", kind: "scalar", T: 8 /* ScalarType.BOOL */ },
     { no: 4, name: "host_macos_version", kind: "scalar", T: 13 /* ScalarType.UINT32 */ },
     { no: 5, name: "android_build_enabled", kind: "scalar", T: 8 /* ScalarType.BOOL */ },
-    { no: 6, name: "container_enabled", kind: "scalar", T: 8 /* ScalarType.BOOL */ },
+    { no: 6, name: "program_enabled", kind: "scalar", T: 8 /* ScalarType.BOOL */ },
+    { no: 7, name: "internet_enabled", kind: "scalar", T: 8 /* ScalarType.BOOL */ },
   ]);
 
   static fromBinary(bytes: Uint8Array, options?: Partial<BinaryReadOptions>): CapabilityInventory {

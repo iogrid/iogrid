@@ -1,11 +1,14 @@
 package handlers
 
 import (
+	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
 
 	"connectrpc.com/connect"
@@ -57,7 +60,7 @@ func (h *SubmissionHandler) SubmitWorkload(
 	if err := validateWorkload(w); err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, err)
 	}
-	if err := cmp.Or(validateAndroidBuild(w, in.GetAndroidBuild()), validateContainer(w)); err != nil {
+	if err := cmp.Or(validateAndroidBuild(w, in.GetAndroidBuild()), validateProgram(w, in.GetProgram())); err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, err)
 	}
 	w.Status = store.StatusQueued
@@ -352,11 +355,11 @@ func validateWorkload(w *store.Workload) error {
 	if w.AndroidBuild != nil {
 		specs++
 	}
-	if w.Container != nil {
+	if w.Program != nil {
 		specs++
 	}
 	if specs != 1 {
-		return errors.New("exactly one of bandwidth|docker|gpu|ios_build|android_build|container payloads must be set")
+		return errors.New("exactly one of bandwidth|docker|gpu|ios_build|android_build|program payloads must be set")
 	}
 	switch w.Type {
 	case store.TypeBandwidth:
@@ -368,7 +371,7 @@ func validateWorkload(w *store.Workload) error {
 		}
 	case store.TypeDocker:
 		// The provider program has no runner for either (#864): a job that was
-		// accepted would never run. TypeContainer is what runs one.
+		// accepted would never run. TypeProgram is what runs one.
 		return errors.New("containers cannot be ordered yet, see https://iogrid.org/compute")
 	case store.TypeGPU:
 		return errors.New("GPU jobs cannot be ordered yet, see https://iogrid.org/gpu")
@@ -390,9 +393,9 @@ func validateWorkload(w *store.Workload) error {
 		if w.AndroidBuild == nil {
 			return errors.New("workload.type=android_build requires android_build payload")
 		}
-	case store.TypeContainer:
-		if w.Container == nil {
-			return errors.New("workload.type=container requires container payload")
+	case store.TypeProgram:
+		if w.Program == nil {
+			return errors.New("workload.type=program requires program payload")
 		}
 	default:
 		return errors.New("unknown workload.type")
@@ -437,25 +440,40 @@ func validateAndroidBuild(w *store.Workload, in *workloadsv1.AndroidBuildRequest
 	return nil
 }
 
-// validateContainer refuses an order that leaves something open. build-gateway has checked the rest.
-func validateContainer(w *store.Workload) error {
-	c := w.Container
+// validateProgram refuses an order that leaves something open, or that could be read in two ways.
+// build-gateway has asked the registry and the customer's balance.
+func validateProgram(w *store.Workload, in *workloadsv1.ProgramRequest) error {
+	p := w.Program
+	_, digest, pinned := strings.Cut(in.GetImage(), "@sha256:")
 	switch {
-	case w.Type != store.TypeContainer:
+	case w.Type != store.TypeProgram:
 		return nil
-	case c.Image == "":
-		return errors.New("container.image required")
-	case c.CPU == 0 || c.MemoryMiB == 0 || c.TimeoutSecs == 0:
-		return errors.New("container.cpu, memory_mib and timeout_secs required")
-	case c.MemoryMiB > maxMachineMiB || c.TimeoutSecs > maxBuildSecs:
-		return errors.New("container: more memory or time than a machine can have")
-	case !c.AnyOwner:
-		return errors.New("container.any_owner required: nothing in it is private")
-	case w.Labels["build_id"] == "":
-		return errors.New("container needs the label build_id")
+	case p.ProgramID == "" || w.Labels["build_id"] == "":
+		return errors.New("program.program_id and the label build_id required")
+	case p.Copy == 0 || p.Copy > p.Copies || p.Copies > maxCopies:
+		return fmt.Errorf("program.copy must be one of its copies, at most %d", maxCopies)
+	case !pinned || len(digest) != 64 || strings.Trim(digest, "0123456789abcdef") != "":
+		return errors.New("program.image must have its digest")
+	case p.Processor == "":
+		return errors.New("program.processor required")
+	case p.CPUs == 0 || p.MemoryMiB == 0:
+		return errors.New("program.cpus and memory_mib required")
+	case p.MemoryMiB > maxMachineMiB || p.CardMemoryMiB > maxMachineMiB || p.EndsAfterSecs > maxBuildSecs:
+		return errors.New("program: more memory or time than a computer can give")
+	case in.GetStays() == (p.EndsAfterSecs > 0):
+		return errors.New("program: exactly one of ends_after_secs and stays required")
+	case p.Port > 65535:
+		return errors.New("program.port is no port")
+	case p.Ready != "" && (p.Port == 0 || !strings.HasPrefix(p.Ready, "/")):
+		return errors.New("program.ready must be a path, and needs a port")
+	case p.Country != "" && (len(p.Country) != 2 || strings.Trim(p.Country, "ABCDEFGHIJKLMNOPQRSTUVWXYZ") != ""):
+		return errors.New("program.country must be two capital letters")
 	}
 	return nil
 }
+
+// maxCopies of one program.
+const maxCopies = 10
 
 // Far above what build-gateway orders. A number beyond them is a mistake, and could turn
 // into a negative one where it is added up.

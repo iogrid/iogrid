@@ -35,20 +35,20 @@ const (
 	TypeIOSBuild  = "ios_build"
 	// TypeAndroidBuild is a build or a demo for Android (docs/contracts/builds-v1).
 	TypeAndroidBuild = "android_build"
-	// TypeContainer is a container in a machine of its own (docs/adr/0014). TypeDocker is another
-	// matter, which never ran.
-	TypeContainer = "container"
+	// TypeProgram is a customer's own program on somebody's computer (docs/adr/0014). TypeDocker is
+	// another matter, which never ran.
+	TypeProgram = "program"
 )
 
 // The platforms of what waits for a machine. A provider names those that it takes in its poll.
 const (
-	PlatformIOS       = "ios"
-	PlatformAndroid   = "android"
-	PlatformContainer = "container"
+	PlatformIOS     = "ios"
+	PlatformAndroid = "android"
+	PlatformProgram = "program"
 )
 
 // Platforms are all of them.
-var Platforms = []string{PlatformIOS, PlatformAndroid, PlatformContainer}
+var Platforms = []string{PlatformIOS, PlatformAndroid, PlatformProgram}
 
 // Status mirrors workloads/v1.WorkloadStatus.
 type Status string
@@ -95,8 +95,8 @@ type Workload struct {
 	// AndroidBuild says what build-gateway demands in fields. A label means nothing for it.
 	AndroidBuild *AndroidBuildSpec
 
-	// Container is said in fields as well.
-	Container *ContainerSpec
+	// Program is said in fields as well.
+	Program *ProgramSpec
 
 	Result *Result
 
@@ -111,20 +111,20 @@ type Workload struct {
 func (w *Workload) Round() int { return w.GivenBack + w.NotBegun }
 
 // IsBuild: it waits in the queue that the Macs poll, and only build-gateway may submit it. For
-// that queue a container is a build like the others.
+// that queue a customer's program is a build like the others.
 func (w *Workload) IsBuild() bool { return w.Type == TypeIOSBuild || w.onLinux() }
 
 // onLinux: its machine runs Linux, and its order says all that build-gateway demands in fields.
 // What that is for an iPhone build travels as labels (ADR 0003).
-func (w *Workload) onLinux() bool { return w.Type == TypeAndroidBuild || w.Type == TypeContainer }
+func (w *Workload) onLinux() bool { return w.Type == TypeAndroidBuild || w.Type == TypeProgram }
 
 // Platform is that of a build.
 func (w *Workload) Platform() string {
 	switch w.Type {
 	case TypeAndroidBuild:
 		return PlatformAndroid
-	case TypeContainer:
-		return PlatformContainer
+	case TypeProgram:
+		return PlatformProgram
 	}
 	return PlatformIOS
 }
@@ -134,8 +134,8 @@ func (w *Workload) BuildImage() string {
 	switch {
 	case w.AndroidBuild != nil:
 		return w.AndroidBuild.Image
-	case w.Container != nil:
-		return w.Container.Image
+	case w.Program != nil:
+		return w.Program.Image
 	case w.IOSBuild != nil:
 		return w.IOSBuild.TartImage
 	}
@@ -189,8 +189,8 @@ func (w *Workload) BuildMemoryMiB() int {
 	switch {
 	case w.AndroidBuild != nil:
 		return int(w.AndroidBuild.MemoryMiB)
-	case w.Container != nil:
-		return int(w.Container.MemoryMiB)
+	case w.Program != nil:
+		return int(w.Program.MemoryMiB)
 	}
 	return iosBuildMiB
 }
@@ -198,7 +198,7 @@ func (w *Workload) BuildMemoryMiB() int {
 // NeedsTrustedMac: only a Mac that an administrator marked may get the build.
 func (w *Workload) NeedsTrustedMac() bool {
 	if w.onLinux() {
-		anyOwner := w.AndroidBuild != nil && w.AndroidBuild.AnyOwner || w.Container != nil && w.Container.AnyOwner
+		anyOwner := w.AndroidBuild != nil && w.AndroidBuild.AnyOwner || w.Program != nil && !w.Program.Checked
 		return !anyOwner
 	}
 	return w.Labels["needs_trusted_mac"] == "true"
@@ -221,6 +221,9 @@ func (w *Workload) Demo() bool {
 // HasSecrets: what its Mac says in its own words may hold one of them. An order in fields
 // does not say it, only that it has private code or secrets.
 func (w *Workload) HasSecrets() bool {
+	if w.Program != nil && len(w.Program.EnvNames) > 0 {
+		return true
+	}
 	if w.onLinux() {
 		return w.NeedsTrustedMac()
 	}
@@ -233,8 +236,8 @@ func (w *Workload) Timeout() time.Duration {
 	if w.AndroidBuild != nil && w.AndroidBuild.TimeoutSecs > 0 {
 		return time.Duration(w.AndroidBuild.TimeoutSecs) * time.Second
 	}
-	if w.Container != nil && w.Container.TimeoutSecs > 0 {
-		return time.Duration(w.Container.TimeoutSecs) * time.Second
+	if w.Program != nil {
+		return w.Program.timeout()
 	}
 	if s, err := strconv.Atoi(w.Labels["timeout_secs"]); !w.onLinux() && err == nil && s > 0 {
 		return time.Duration(s) * time.Second
@@ -387,15 +390,41 @@ type AndroidBuildSpec struct {
 	Demo     bool
 }
 
-// ContainerSpec is ContainerRequest of the proto: the machine. What runs in it is not known here,
-// it comes from build-gateway when a Mac gets the order.
-type ContainerSpec struct {
-	Image       string
-	CPU         uint32
-	MemoryMiB   uint32
-	TimeoutSecs uint32
-	// AnyOwner: nothing in it is private.
-	AnyOwner bool
+// ProgramSpec is ProgramRequest of the proto: one run of a customer's program. Its arguments and the
+// values of its settings are not known here, they come from build-gateway at the hand-over.
+type ProgramSpec struct {
+	ProgramID    string
+	Copy, Copies uint32
+	// Image has its digest.
+	Image string
+	// Processor is amd64 or arm64.
+	Processor string
+	CPUs      uint32
+	MemoryMiB uint32
+	// CardMemoryMiB is 0 for a program without a graphics card.
+	CardMemoryMiB uint32
+	// EndsAfterSecs is 0 for one that stays until its customer stops it.
+	EndsAfterSecs uint32
+	Port          uint32
+	Ready         string
+	// Internet and Checked: only at an owner who allows it, only on a computer that ioGrid has checked.
+	Internet, Checked bool
+	Country           string
+	EnvNames          []string
+	ImageMiB          uint32
+}
+
+// programStays is the time limit of a program without one, two years, as for phones.
+const programStays = 2 * 365 * 24 * time.Hour
+
+// programBegins is how long a program that ends may take before it is ready: its time counts from there.
+const programBegins = 30 * time.Minute
+
+func (p *ProgramSpec) timeout() time.Duration {
+	if p.EndsAfterSecs == 0 {
+		return programStays
+	}
+	return time.Duration(p.EndsAfterSecs)*time.Second + programBegins
 }
 
 type Result struct {
@@ -855,8 +884,8 @@ func kindOf(typ, image, anyOf string) *Workload {
 	switch typ {
 	case TypeAndroidBuild:
 		w.AndroidBuild = &AndroidBuildSpec{Image: image, AnyOwner: true}
-	case TypeContainer:
-		w.Container = &ContainerSpec{Image: image, AnyOwner: true}
+	case TypeProgram:
+		w.Program = &ProgramSpec{Image: image}
 	default:
 		w.IOSBuild = &IOSBuildSpec{TartImage: image}
 	}

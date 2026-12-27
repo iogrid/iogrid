@@ -48,6 +48,20 @@ message HostInfo {
   bool docker_available = 9;
   // True iff Tart is installed (macOS only).
   bool tart_available = 10;
+  // The graphics cards on which a customer's program can run. gpu_models has their names too.
+  repeated Card cards = 11;
+}
+
+// Card is one graphics card, as its own driver names it.
+message Card {
+  // For example "NVIDIA GeForce RTX 3060".
+  string name = 1;
+  // All of its memory.
+  uint64 memory_mib = 2;
+  // Version of the driver, for example "570.86.15".
+  string driver = 3;
+  // Why no program can use it, in words for its owner. Empty: it can.
+  string cannot = 4;
 }
 
 // NetworkInfo summarises the egress posture of the provider. Updated on
@@ -84,9 +98,12 @@ message CapabilityInventory {
   // True iff the machine can run Android builds AND its owner has switched them on. A yes to
   // iOS builds is none to these.
   bool android_build_enabled = 5;
-  // True iff the machine can run containers in machines of their own (docs/adr/0014) AND its
-  // owner has switched them on. A yes to builds is none to these.
-  bool container_enabled = 6;
+  // True iff the computer has a safe place for customers' programs (docs/adr/0014) AND its owner
+  // lets it work for others. An older yes, to builds alone, is none to these.
+  bool program_enabled = 6;
+  // The owner's separate yes: customers' programs may use his internet connection. Without it a
+  // program there has no network at all.
+  bool internet_enabled = 7;
 }
 
 // ProviderStatus is the lifecycle of a provider account on the platform.

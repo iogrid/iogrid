@@ -166,8 +166,8 @@ func waitingFor(w *store.Workload, f fit) string {
 	switch w.Type {
 	case store.TypeAndroidBuild:
 		return waitingForAndroid[f]
-	case store.TypeContainer:
-		return waitingForContainer[f]
+	case store.TypeProgram:
+		return waitingForProgram[f]
 	}
 	return waitingForIOS[f]
 }
@@ -201,18 +201,18 @@ var waitingForAndroid = map[fit]string{
 	fits:        "it waits for a free machine",
 }
 
-var waitingForContainer = map[fit]string{
-	noMac:       "no machine is connected",
-	notOffered:  "no machine for containers is connected",
-	notTrusted:  "no trusted machine for containers is connected",
-	oldProgram:  "the program on the connected machines is too old; it waits for one that is updated",
-	noVM:        "the connected machines have no virtual machine for each container",
-	cannotBuild: "the machines that could run it have a problem at the moment",
-	noRoom:      "the machines that could run it are not ready for containers yet",
-	noMemory:    "the connected machines have too little memory for it",
+var waitingForProgram = map[fit]string{
+	noMac:       "no computer is connected",
+	notOffered:  "no computer for programs is connected",
+	notTrusted:  "no checked computer for programs is connected",
+	oldProgram:  "the ioGrid program on the connected computers is too old; it waits for one that is updated",
+	noVM:        "the connected computers have no safe place for a program",
+	cannotBuild: "the computers that could run it have a problem at the moment",
+	noRoom:      "the computers that could run it have no space for its image",
+	noMemory:    "the connected computers have too little memory for it",
 	phones:      takenByPhones + "; it starts when one is ended",
-	preparing:   "a machine is being prepared for containers; it waits until that is done",
-	fits:        "it waits for a free machine",
+	preparing:   "a computer is being prepared for programs; it waits until that is done",
+	fits:        "it waits for a free computer",
 }
 
 // entrusted is the part of fits that is about what a Mac may see and what it understands. It
@@ -220,7 +220,9 @@ var waitingForContainer = map[fit]string{
 // take an Android build for one of its own.
 func entrusted(m store.Mac, w *store.Workload) fit {
 	switch {
-	case !m.Takes(w.Platform()):
+	// Nobody compares the processor, the card and the owner's yes to the internet yet. Until that is
+	// done no computer gets a program, whatever it says.
+	case !m.Takes(w.Platform()) || w.Type == store.TypeProgram:
 		return notOffered
 	case w.NeedsTrustedMac() && !m.Trusted:
 		return notTrusted
@@ -283,8 +285,9 @@ func (d *D) fitsWith(m store.Mac, w *store.Workload, image string) fit {
 	if m.CannotBuild != "" {
 		return cannotBuild
 	}
-	// Only an image for the iPhone is loaded because of an order. The others are there or not.
-	if (m.CannotFetch != "" || w.Type != store.TypeIOSBuild) && !slices.Contains(m.Images, image) {
+	// Only an image for the iPhone is loaded because of an order. That for Android is there or not.
+	// A customer's own image is no matter of ours: his computer fetches it, and has none before.
+	if (m.CannotFetch != "" || w.Type == store.TypeAndroidBuild) && w.Type != store.TypeProgram && !slices.Contains(m.Images, image) {
 		return noRoom
 	}
 	if !hasMemory(m, w, 0) {

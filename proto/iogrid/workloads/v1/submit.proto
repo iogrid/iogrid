@@ -37,7 +37,7 @@ message BandwidthRequest {
   iogrid.common.v1.Money max_spend = 6;
 }
 
-// DockerRequest: ephemeral container workload.
+// DockerRequest: never ran, and is refused. A customer's program is a ProgramRequest.
 message DockerRequest {
   // Image reference, including digest if the customer pinned it
   // (e.g. "ghcr.io/example/scraper@sha256:abc..."). Plain tags accepted
@@ -141,28 +141,83 @@ message AndroidBuildRequest {
   bool demo = 10;
 }
 
-// ContainerRequest: the machine for one container (docs/adr/0014, docs/contracts/builds-v1,
-// section 9).
-//
-// Only what the queue decides by. Which container runs in that machine, with which arguments and
-// settings and for how long, the queue asks build-gateway for at the hand-over, as it does for a
-// build. The label `build_id` says to which order of build-gateway a report belongs. Every value
-// that is not set is refused.
-message ContainerRequest {
-  // Name of the MACHINE's image, for example "iogrid-box:1", and not of the customer's. Only a
-  // provider that has said that it has it gets the order.
-  string image = 1;
-  // What the machine gets. That is more memory than the container may use.
-  uint32 cpu = 2;
-  uint32 memory_mib = 3;
-  // From "running" to the final status: to fetch the image, to run it, and its files.
-  uint32 timeout_secs = 4;
-  // The customer knows that any owner may get it. An order without it is refused as long as
-  // no container has anything private.
-  bool any_owner = 5;
+// Processor is the one that a program was built for.
+enum Processor {
+  PROCESSOR_UNSPECIFIED = 0;
+  // Intel and AMD, 64 bits.
+  PROCESSOR_AMD64 = 1;
+  // Arm, 64 bits: every Mac since 2020.
+  PROCESSOR_ARM64 = 2;
 }
 
-// GpuRequest: compute-heavy GPU workload (CUDA, MLX, ROCm).
+// ProgramState is how far one run of a program is (docs/contracts/programs-v1.md, "States").
+enum ProgramState {
+  PROGRAM_STATE_UNSPECIFIED = 0;
+  // No computer has it yet.
+  PROGRAM_STATE_WAITING = 1;
+  // A computer fetches its image. Not paid.
+  PROGRAM_STATE_FETCHING = 2;
+  // It runs and is not ready yet. Not paid.
+  PROGRAM_STATE_STARTING = 3;
+  // It works, and takes requests if it has a port. Paid from here on.
+  PROGRAM_STATE_READY = 4;
+  // It has been told to end.
+  PROGRAM_STATE_STOPPING = 5;
+  // It has ended by itself, with an exit code.
+  PROGRAM_STATE_ENDED = 6;
+  // Its customer, its time or his credit has ended it.
+  PROGRAM_STATE_STOPPED = 7;
+  // Its computer has gone. The program goes on in another run.
+  PROGRAM_STATE_GONE = 8;
+  // It could not be run. The words say why.
+  PROGRAM_STATE_FAILED = 9;
+}
+
+// ProgramRequest: one run of a customer's program on one computer (docs/adr/0014,
+// docs/contracts/programs-v1.md).
+//
+// Only what the queue decides by. The arguments, and the values of the settings, the queue asks
+// build-gateway for at the hand-over: they stand in no table of the queue and in no log. The
+// label `build_id` is the id of this run at build-gateway. What is not set and has no meaning
+// here is refused.
+message ProgramRequest {
+  // The program of the customer, and which of its copies this run is, from 1 on. Two copies of
+  // one program never run at one owner or behind one home address.
+  string program_id = 1;
+  uint32 copy = 2;
+  uint32 copies = 3;
+  // Always with its digest: "docker.io/library/nginx@sha256:...".
+  string image = 4;
+  Processor processor = 5;
+  // What the program itself gets. What its place needs beside that is the computer's matter.
+  uint32 cpus = 6;
+  uint32 memory_mib = 7;
+  // Memory of the graphics card that it needs at least. 0: it needs none, and gets none.
+  uint32 card_memory_mib = 8;
+  // How long it runs, from "ready" on.
+  oneof runs {
+    uint32 ends_after_secs = 9;
+    // Until its customer stops it.
+    bool stays = 10;
+  }
+  // Where it listens for HTTP, in its own place and never on the computer. 0: it takes no requests.
+  uint32 port = 11;
+  // The path that answers 2xx when it is ready, for example "/health". Empty: it is ready when
+  // the port takes a connection, or without a port when it runs.
+  string ready = 12;
+  // It may use the internet, and then runs only at an owner who allows that. Not set: no network.
+  bool internet = 13;
+  // Only on a computer that ioGrid has checked.
+  bool checked = 14;
+  // Only in this country, ISO 3166-1 alpha-2, for example "DE". Empty: anywhere.
+  string country = 15;
+  // The names of its settings, never their values.
+  repeated string env_names = 16;
+  // How large its image is, packed, so that a computer without the space does not get it.
+  uint32 image_mib = 17;
+}
+
+// GpuRequest: never ran, and is refused. A ProgramRequest names the memory of a graphics card.
 message GpuRequest {
   string image = 1;
   repeated string command = 2;
@@ -200,7 +255,7 @@ message Workload {
     IosBuildRequest ios_build = 22;
     GpuRequest gpu = 23;
     AndroidBuildRequest android_build = 24;
-    ContainerRequest container = 25;
+    ProgramRequest program = 25;
   }
 }
 
