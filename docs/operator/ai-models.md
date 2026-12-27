@@ -83,7 +83,14 @@ A model without a copy answers `503 model_not_ready`; when all copies are busy i
 
 `<machine>` is its id in the owner's list, `<ours>` the workspace of ioGrid's own programs, `<customer>` the one that asks. A key stands in a file of mode 600 with the one line `Authorization: Bearer ...`, never in a command: `curl -H @<file>`. The times are expected and not measured; step 4 measures.
 
-Before it: the services of this version run with every switch below off (tables of `providers-svc` 0013 and `workloads-svc` 00009 come by themselves), a version of iogridd with AI is released, and the Mac is [checked and marked as trusted](../RUNBOOKS.md#74-check-a-mac-and-mark-it-as-trusted). The tables only grow, so the way back from all of it is the images from before.
+Before it, and with every switch below off:
+
+- **The edge:** `kubectl apply -f infra/k8s/traefik/middlewares.yaml`, and only then `ingressroutes.yaml`. The route of `releases.iogrid.org` names a new middleware, and a route whose middleware is missing answers nothing: then no download of ours works. Look at an old one afterwards: `curl -sI https://releases.iogrid.org/latest/SHA256SUMS` leads to GitHub.
+- **The services** of this version: `providers-svc`, `workloads-svc`, `build-gateway` with `program-gateway`. The tables 0013 and 00009 come by themselves.
+- **iogridd** 0.1.10 or newer is released. A Mac that gets it changes nothing by itself: without its owner's `IOGRID_PROGRAMS=1` it fetches no model, measures nothing and offers nothing.
+- **The Mac** is [checked and marked as trusted](../RUNBOOKS.md#74-check-a-mac-and-mark-it-as-trusted).
+
+The tables only grow, so the way back from all of it is the images from before.
 
 Nothing of this has run on a real graphics chip yet, so the first Mac is a trial: steps 1 to 4 change nothing for a customer, and step 7 is the first that one can notice. What is open stands in [ADR 0019](../adr/0019-ai-on-a-macs-own-chip.md#what-is-not-proven).
 
