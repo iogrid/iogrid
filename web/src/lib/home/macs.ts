@@ -1,4 +1,5 @@
 import { FIRST_MINUTES, MAC_NEEDS, MINUTE_GRID, onlyPhones } from "@/content/products";
+import type { Os, OsMark } from "@/design";
 import type { HomeMac } from "@/lib/home/answer";
 import type { Lacks } from "@/lib/machine";
 import { clock, inMinutes } from "@/lib/phones";
@@ -16,6 +17,10 @@ export const small = (n: number) => count(n).toLowerCase();
 
 /** It earns: what runs on it is somebody else's. What its owner orders himself is free, and brings nothing. */
 export const earns = (m: HomeMac) => m.state === "works" && m.now.some((r) => !r.own);
+/** Its sign: Apple, Windows or Linux. */
+export const osOf = (m: HomeMac): Os => (m.mac ? "mac" : /windows/i.test(`${m.about.system ?? ""} ${m.about.program?.platform ?? ""}`) ? "win" : "linux");
+/** What the small mark on its sign says. */
+export const markOf = (m: HomeMac): OsMark | undefined => (m.state === "silent" || m.state === "paused" ? m.state : undefined);
 export const inTrouble = (m: HomeMac) => ["silent", "refused", "stopped", "old"].includes(m.state);
 
 export const day = (ms: number) => new Date(ms).toLocaleDateString("en-GB", { day: "numeric", month: "long" });
@@ -95,7 +100,7 @@ function paused(m: HomeMac): Says {
   return { ...it, text: `${you}. ${rest}` };
 }
 
-/** "Phones and app builds need 16 GB of memory, and this Mac has 8." */
+/** "Phones and app builds need 8 GB of memory, and this Mac has 4." */
 export const needs = (m: HomeMac, { needs, has }: Lacks) => `Phones and app builds need ${needs}, and this ${kind(m)} ${has}.`;
 
 function tooSmall(m: HomeMac): string {

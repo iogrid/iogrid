@@ -463,7 +463,7 @@ describe("before there is a line", () => {
     expect(cards()).toEqual([
       ["Windows Connects today, work is coming", "/macs/new/get?system=win"],
       ["Linux Connects today, work is coming", "/macs/new/get?system=linux"],
-      ["Mac Earns today", "/macs/new/mac"],
+      ["Mac Earns today, with an Apple chip", "/macs/new/mac"],
     ]);
     cleanup();
     // The one at which somebody sits comes first, and says so.
@@ -471,7 +471,7 @@ describe("before there is a line", () => {
     expect(cards().map(([says]) => says)).toEqual([
       "Linux This computerConnects today, work is coming",
       "Windows Connects today, work is coming",
-      "Mac Earns today",
+      "Mac Earns today, with an Apple chip",
     ]);
   });
 

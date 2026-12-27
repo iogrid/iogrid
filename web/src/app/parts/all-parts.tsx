@@ -4,7 +4,7 @@ import * as React from "react";
 
 import {
   AppSign, Bar, Button, ButtonLink, Choice, Choices, CodeInput, CodeLine, Details, Face, Field, Flow, Foot, GRID, Head,
-  HomeDrawing, Input, Ledger, LinkBox, MacDrawing, Name, News, Phone, PhoneCard, Plate, Progress, Rate, Receipt, Row, Rows, Said,
+  HomeDrawing, Input, Ledger, LinkBox, Name, News, OsSign, Phone, PhoneCard, Plate, Progress, Rate, Receipt, Row, Rows, Said,
   Section, Sheet, Shelf, Skip, Stage, Steps, Stepper, Switch, Tag, TopLine, UseBar, useSay,
 } from "@/design";
 
@@ -41,8 +41,8 @@ function Shown() {
                   <Name>Mac mini</Name> is earning.
                 </News>
                 <div className="lane">
-                  <span className="macl">
-                    <MacDrawing width={214} lit />
+                  <span className="macl" style={{ fontSize: 120 }}>
+                    <OsSign os="mac" />
                   </span>
                   <Flow kind="i" on />
                 </div>
@@ -228,11 +228,13 @@ function Shown() {
 
         <Section title="Drawings">
           <div className="row" style={{ marginTop: 20, alignItems: "flex-end" }}>
-            {(["mini", "studio", "book", "imac"] as const).map((look) => (
-              <MacDrawing key={look} look={look} width={140} lit />
-            ))}
-            <MacDrawing width={140} />
-            <MacDrawing width={140} gone />
+            <span className="row" style={{ fontSize: 72 }}>
+              {(["win", "linux", "mac", "android"] as const).map((os) => (
+                <OsSign key={os} os={os} />
+              ))}
+              <OsSign os="mac" mark="paused" />
+              <OsSign os="mac" mark="silent" />
+            </span>
             <HomeDrawing />
             <Phone size={2} kind="ios" state="starts" />
             <Phone size={2} state="new" />

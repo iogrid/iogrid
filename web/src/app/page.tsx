@@ -3,7 +3,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 
 import { OWNER_PERCENT, TEST_MONEY } from "@/content/products";
-import { ButtonLink, Details, Field, Flow, MacDrawing, Row, Rows, Section } from "@/design";
+import { ButtonLink, Details, Field, Flow, OsSign, Row, Rows, Section } from "@/design";
 import { auth } from "@/lib/auth";
 import { isClosed } from "@/lib/closed";
 import { ask, door, MY } from "@/lib/door";
@@ -14,7 +14,7 @@ import { Outside } from "@/outside/frame";
 import { WhatAPhoneCosts, WhatWorksToday } from "@/outside/sections";
 import { SHOWN } from "@/outside/shown";
 import { Uses } from "@/outside/uses";
-import { SmallPhone, Watch } from "@/outside/watch";
+import { Watch } from "@/outside/watch";
 
 export const metadata: Metadata = {
   title: { absolute: "ioGrid: share your computer, use what others share" },
@@ -76,7 +76,7 @@ export default async function PublicPage() {
             </ButtonLink>
           </div>
           <div className="macp">
-            <MacDrawing width={312} lit />
+            <OsSign os="mac" />
           </div>
         </Field>
         <div className="lk a field night on">
@@ -105,7 +105,7 @@ export default async function PublicPage() {
             aria-label="What the Mac earns and what the phone costs meet in one balance"
           >
             <Field as="div" tone="sun" on>
-              <MacDrawing width={104} lit />
+              <OsSign os="mac" />
               <b>+0.43</b>
               <span>a minute</span>
             </Field>
@@ -114,7 +114,7 @@ export default async function PublicPage() {
               <span>GRID</span>
             </div>
             <Field as="div" tone="night" on>
-              <SmallPhone size={2.1} />
+              <OsSign os="android" />
               <b>−0.5</b>
               <span>a minute</span>
             </Field>
@@ -128,8 +128,8 @@ export default async function PublicPage() {
         <div className="two">
           <div>
             <h2 className="h1">Your Mac stays yours.</h2>
-            <div style={{ marginTop: 30, color: "var(--i)" }}>
-              <MacDrawing look="studio" width={210} lit />
+            <div className="yours">
+              <OsSign os="mac" />
             </div>
           </div>
           <Rows>

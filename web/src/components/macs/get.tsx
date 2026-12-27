@@ -4,7 +4,7 @@ import * as React from "react";
 import Link from "next/link";
 import type { Route } from "next";
 
-import { Button, ButtonLink, Choice, Choices, Details, Foot, Head, PLACES, Section } from "@/design";
+import { Button, ButtonLink, Choice, Choices, Details, Foot, Head, OsSign, PLACES, Section } from "@/design";
 import { BEFORE } from "@/content/before-switches";
 import { CONNECTION, CONNECTION_OF_A_MAC } from "@/content/products";
 import { ApiError, browserApi } from "@/lib/api";
@@ -177,7 +177,7 @@ export function Get({ initialSystem, installation, macDownload = "", switches = 
             <p className="mb-4">A computer with Windows or Linux can be connected too. It earns nothing yet.</p>
             <Choices label="Which system does it have?">
               {SYSTEMS.map((s) => (
-                <Choice key={s.id} name="system" value={s.id} title={s.label} checked={s.id === system} onChange={() => setSystem(s.id)} />
+                <Choice key={s.id} name="system" value={s.id} picture={<OsSign os={s.id} />} title={s.label} checked={s.id === system} onChange={() => setSystem(s.id)} />
               ))}
             </Choices>
           </Details>

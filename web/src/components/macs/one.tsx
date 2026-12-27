@@ -38,7 +38,7 @@ export function OneMac({ mac, pauses, switches, others }: { mac: HomeMac; pauses
       <Head
         tone={inTrouble(mac) ? "bad" : "sun"}
         on={on}
-        picture={<Picture mac={mac} width={340} />}
+        picture={<Picture mac={mac} />}
         back={others ? { href: PLACES.macs, word: "All of them" } : undefined}
         title={<Headline mac={mac} />}
       >

@@ -9,7 +9,7 @@ const line = (day: string, amount: string, kind = "earned") => ({ id: 1, at: `${
 describe("what a computer says on Home", () => {
   it.each([
     ["You paused it. It takes no work until you say so.", "You paused it. It takes no work until you say so."],
-    ["Phones and app builds need 16 GB of memory, and this Mac has 8. Its turn comes with the VPN, by sharing a little of your internet. That is not open yet.", "Phones and app builds need 16 GB of memory, and this Mac has 8."],
+    ["Phones and app builds need 8 GB of memory, and this Mac has 4. Its turn comes with the VPN, by sharing a little of your internet. That is not open yet.", "Phones and app builds need 8 GB of memory, and this Mac has 4."],
     // How it goes on, and that nothing is lost, is never cut away.
     ["It was paused at the computer itself. It goes on only there: “iogridd resume” in its Terminal.", "It was paused at the computer itself. It goes on only there: “iogridd resume” in its Terminal."],
     ["No sign since 24 December, 09:12. It sleeps, is off, or has no internet. What it earned is safe.", "No sign since 24 December, 09:12. It sleeps, is off, or has no internet. What it earned is safe."],

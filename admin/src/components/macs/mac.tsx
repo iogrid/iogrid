@@ -4,7 +4,7 @@ import * as React from "react";
 import Link from "next/link";
 import type { Route } from "next";
 
-import { Button, Facts, Head, Section, Trouble } from "@/design";
+import { Button, Facts, Head, OsSign, Section, Trouble } from "@/design";
 import { useNow } from "@/lib/look";
 import { ago, sentence, when } from "@/lib/words";
 
@@ -39,7 +39,14 @@ export function OneMac({ id }: { id: string }) {
   return (
     <>
       <Head
-        title={mac ? nameOf(mac) : look.data ? "A Mac that is not in the list" : "A Mac"}
+        title={
+          mac ? (
+            <span className="withos">
+              <OsSign platform={mac.hostInfo?.platform} />
+              {nameOf(mac)}
+            </span>
+          ) : look.data ? "A Mac that is not in the list" : "A Mac"
+        }
         lead={mac ? `${sentence(state!.says)} Heard ${ago(mac.lastSeenAt, now)}.` : look.error ? "It could not be looked at." : look.data ? id : "It is being looked at."}
         back={{ href: "/people/macs", word: "Macs" }}
       />

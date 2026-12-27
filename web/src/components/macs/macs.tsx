@@ -103,7 +103,7 @@ function List({ macs, pauses }: { macs: HomeMac[]; pauses: Pauses }) {
             return (
               <li className="stk" key={m.id}>
                 <Link className="macs" href={at} tabIndex={-1} aria-hidden="true">
-                  <Picture mac={m} width={96} />
+                  <Picture mac={m} />
                 </Link>
                 <div className="w">
                   <b>

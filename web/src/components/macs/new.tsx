@@ -2,7 +2,7 @@ import * as React from "react";
 import Link from "next/link";
 import type { Route } from "next";
 
-import { ButtonLink, Details, Foot, Head, MacDrawing, PLACES, Row, Rows, Section } from "@/design";
+import { ButtonLink, Details, Foot, Head, OsSign, PLACES, Row, Rows, Section } from "@/design";
 import { KINDS } from "@/components/home/kinds";
 import { BEFORE } from "@/content/before-switches";
 import { MAC_NEEDS, OWNER_PHONE } from "@/content/products";
@@ -36,10 +36,12 @@ const Page = ({ children }: { children: React.ReactNode }) => (
 
 const { memory, macos, phones, android, withXcode, withoutXcode } = MAC_NEEDS;
 
-const option = (href: string, drawing: React.ReactNode, title: string, more: string, here = false) => (
+const option = (href: string, sign: React.ReactNode, title: string, more: string, here = false) => (
   <li key={title}>
     <Link className="bigopt" href={href as Route}>
-      <span className="bm">{drawing}</span>
+      <span className="bm" aria-hidden="true">
+        {sign}
+      </span>
       <span>
         <b>{title}</b> {here ? <em>This computer</em> : null}
         <small>{more}</small>
@@ -55,8 +57,8 @@ export function WhichComputer({ here }: { here: SystemId | null }) {
     <Page>
       <Head tone="sun" title="Which computer is it?">
         <ul className="bigopts three">
-          {kinds.map(({ look, name, earns, href, system }) =>
-            option(href, <MacDrawing look={look} width={120} lit={earns} className={look === "mini" ? "low" : undefined} />, name, earns ? "Earns today" : "Connects today, work is coming", system === here),
+          {kinds.map(({ name, earns, href, system }) =>
+            option(href, <OsSign os={system} />, name, earns ? "Earns today, with an Apple chip" : "Connects today, work is coming", system === here),
           )}
         </ul>
         <p className="small soft mt-6 max-w-[40rem]">
@@ -68,14 +70,21 @@ export function WhichComputer({ here }: { here: SystemId | null }) {
   );
 }
 
+/** Two Macs look alike from outside: here the number is what one has to see first. */
+const Memory = ({ gb }: { gb: number }) => (
+  <span className="num">
+    {gb} <small>GB</small>
+  </span>
+);
+
 /** /macs/new/mac */
 export function WhichMac({ switches }: Pick<Visitor, "switches">) {
   return (
     <Page>
       <Head tone="sun" title="Which Mac is it?" back={{ href: NEW.which, word: "Another computer" }}>
         <ul className="bigopts">
-          {option(NEW.gets, <MacDrawing look="mini" width={168} lit />, `${memory} GB of memory or more`, "Can earn today")}
-          {option(NEW.small, <MacDrawing look="book" width={128} />, `${phones.memory} GB of memory`, switches ? "Can earn today, with Android phones" : "Welcome today, earns later")}
+          {option(NEW.gets, <Memory gb={memory} />, `${memory} GB of memory or more`, "Can earn today")}
+          {option(NEW.small, <Memory gb={phones.memory} />, `${phones.memory} GB of memory`, switches ? "Can earn today, with Android phones" : "Welcome today, earns later")}
         </ul>
         <div className="mt-7 max-w-[40rem]">
           <Details title="I do not know">
@@ -150,7 +159,7 @@ export function SmallMac(visitor: Visitor) {
           tone="sun"
           title="Welcome, small Mac."
           back={{ href: NEW.mac, word: "Another Mac" }}
-          picture={<MacDrawing look="book" width={300} />}
+          picture={<OsSign os="mac" />}
           lead={`With ${phones.memory} GB it runs Android phones that others use in their browser, one at a time, and earns with them. Building apps and iPhones need ${memory}.`}
         >
           <div className="row acts1">
@@ -182,7 +191,7 @@ export function SmallMac(visitor: Visitor) {
         tone="sun"
         title="Welcome, small Mac."
         back={{ href: NEW.mac, word: "Another Mac" }}
-        picture={<MacDrawing look="book" width={300} />}
+        picture={<OsSign os="mac" />}
         lead={`With ${phones.memory} GB it can earn nothing yet: phones and app builds need ${memory}.`}
       >
         <div className="row acts1">

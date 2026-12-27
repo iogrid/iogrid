@@ -1,5 +1,7 @@
 import * as React from "react";
 
+import { OsSign, type Os } from "./os";
+
 /** The small ones. */
 
 /** What goes on by itself, in steps: a tick is done, the ring that turns is now, a dot is to come. Nothing here can be chosen, and it must not look so. */
@@ -49,9 +51,10 @@ export const Face = ({ name }: { name: string }) => (
 export const initial = (name: string) => (Array.from(name.trim())[0] ?? "?").toUpperCase();
 
 /** The sign of an app: its first letter, until its file tells its own sign. */
-export const AppSign = ({ name }: { name: string }) => (
+export const AppSign = ({ name, os }: { name: string; os?: Os }) => (
   <span className="aic" aria-hidden="true" style={{ color: "#0E1A1E", fontWeight: 700 }}>
     {initial(name)}
+    {os ? <OsSign os={os} /> : null}
   </span>
 );
 

@@ -17,14 +17,8 @@
     gap: 2.5rem 5.25rem;
     align-items: center;
   }
-  .mhead .mp {
-    width: 21.25rem;
-    max-width: 100%;
-  }
-  .mhead .mp svg {
-    width: 100%;
-    height: auto;
-    display: block;
+  .mhead .mp > .os {
+    font-size: 13rem;
   }
   .mhead h1 {
     overflow-wrap: anywhere;
@@ -84,9 +78,20 @@
     box-shadow: inset 0 0 0 3px var(--fg);
   }
   .bigopt .bm {
-    height: 6rem;
+    height: 6.5rem;
     display: flex;
     align-items: flex-end;
+    font-size: 6.25rem;
+  }
+  .bigopt .num {
+    font: 700 1em/0.8 var(--fd);
+    letter-spacing: -0.05em;
+    white-space: nowrap;
+  }
+  .bigopt .num small {
+    font: 600 0.28em/1 var(--fd);
+    letter-spacing: 0;
+    margin-left: -0.2em;
   }
   .bigopt b {
     display: block;
@@ -98,18 +103,10 @@
     color: var(--soft);
   }
 
-  /* Windows, Linux and Mac: about one size for the three drawings, and the one at which somebody sits says so */
+  /* Windows, Linux and Mac: the three signs, and the one at which somebody sits says so */
   .bigopts.three {
     grid-template-columns: repeat(3, minmax(0, 1fr));
     max-width: 66rem;
-  }
-  .three .bm svg {
-    height: 100%;
-    width: auto;
-    max-width: 100%;
-  }
-  .three .bm .low {
-    height: 72%;
   }
   .three .bigopt {
     position: relative;
@@ -225,8 +222,8 @@
     .mhead .in1 {
       gap: 2.25rem;
     }
-    .mhead .mp {
-      width: 15rem;
+    .mhead .mp > .os {
+      font-size: 10rem;
     }
   }
 
@@ -235,8 +232,8 @@
       grid-template-columns: minmax(0, 1fr);
       gap: 1.375rem;
     }
-    .mhead .mp {
-      width: 12.5rem;
+    .mhead .mp > .os {
+      font-size: 5.5rem;
     }
     .two.apart {
       row-gap: 3.25rem;
@@ -254,30 +251,28 @@
       margin-top: 1.375rem;
     }
     .bigopt {
-      grid-template-columns: 7rem 1fr;
+      grid-template-columns: 5.25rem 1fr;
       align-items: center;
       padding: 1.375rem 1.25rem;
       border-radius: 1.5rem;
       gap: 1.125rem;
     }
     .bigopt .bm {
-      height: 4rem;
+      height: 4.25rem;
+      font-size: 4.25rem;
     }
-    .bigopt .bm svg {
-      width: 6.5rem;
+    /* The words beside it say GB. */
+    .bigopt .num {
+      font-size: 0.9em;
+    }
+    .bigopt .num small {
+      display: none;
     }
     .bigopt b {
       font-size: 1.25rem;
     }
     .bigopts.three {
       grid-template-columns: 1fr;
-    }
-    .three .bigopt .bm {
-      height: 4.5rem;
-    }
-    .three .bigopt .bm svg {
-      width: auto;
-      max-width: 6.5rem;
     }
     .three em {
       position: static;
