@@ -236,6 +236,7 @@ func wants(t *testing.T, err error, words string) {
 func TestLook_ChangesNothing(t *testing.T) {
 	s := newStand(t)
 	s.busy = 2
+	s.things["/v1/builds"] = []map[string]any{entry("builds", "new", map[string]any{"version": "7"})}
 	j, out, _ := s.job(t, "look")
 	if err := j.look(bg); err != nil {
 		t.Fatal(err)
@@ -243,7 +244,7 @@ func TestLook_ChangesNothing(t *testing.T) {
 	if len(s.changes) != 0 {
 		t.Errorf("it changed something: %v", s.changes)
 	}
-	for _, words := range []string{"somebody@example.com", "1 countries: available=true [PROCESSING_TO_AVAILABLE]",
+	for _, words := range []string{`the build stands at {"internalBuildState":"IN_BETA_TESTING"}`, "somebody@example.com", "1 countries: available=true [PROCESSING_TO_AVAILABLE]",
 		"2 countries: available=false [CANNOT_SELL]", "nobody has said yet where"} {
 		if !strings.Contains(out.String(), words) {
 			t.Errorf("it does not say %q:\n%s", words, out)
