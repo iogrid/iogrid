@@ -50,6 +50,8 @@ let machines: string[] | null;
 let runs = 0;
 /** What the Mac says to the server, once it has said something. */
 let cannotBuild: string | undefined;
+/** What stands at /api/v1/vpn/home. */
+let vpn: object;
 const leave = vi.fn();
 
 const of = (email: string) => ({ id: `id of ${email}`, email });
@@ -84,6 +86,7 @@ beforeEach(() => {
   machines = [MACHINE];
   runs = 0;
   cannotBuild = undefined;
+  vpn = { on: false };
   leave.mockClear();
   refresh.mockClear();
   on("MacIntel");
@@ -98,6 +101,7 @@ beforeEach(() => {
           running: Array.from({ length: runs }, () => ({ provider_id: MACHINE })),
         });
       }
+      if (String(path).endsWith("/vpn/home")) return Response.json(vpn);
       if (init?.method !== "POST") {
         return Response.json({ state: "online", machine: { id: MACHINE, name: "Mac mini (2)" } });
       }
@@ -130,6 +134,8 @@ describe("what stands behind the #", () => {
       android: "off",
       machine: MACHINE,
     });
+    expect(readThisMac(facts({ own: "on" }))!.own).toBe("on");
+    expect(readThisMac(facts({ own: "yes" }))!.own, "as if it had said nothing").toBeUndefined();
   });
 
   it("is nothing if it is from somewhere else", () => {
@@ -172,7 +178,7 @@ describe("/connect", () => {
     }
     // The third one is not open: a word, and no switch that does nothing.
     expect(screen.getAllByRole("switch")).toHaveLength(2);
-    expect(document.body).toHaveTextContent("Your internet, for the VPNNot open yet. It stays off until you switch it on yourself.");
+    expect(document.body).toHaveTextContent("Your internet, for othersNot open yet. It stays off until you switch it on yourself.");
     expect(document.body).toHaveTextContent(/carries nobody's traffic unless you switch that on/);
     expect(screen.queryByText("Before you say yes")).toBeNull();
 
@@ -322,6 +328,65 @@ describe("/connect", () => {
     expect(screen.getByTestId("last-customers")).toHaveTextContent(
       /It stops when the last one on it has ended\. ?2 builds or phones are still on\./,
     );
+  });
+
+  describe("lets his own iPhone out through it", () => {
+    const OWN = "Your own iPhone, through this internet";
+    const own = () => screen.queryByRole("switch", { name: OWN });
+
+    it("while that is open, and with a program that knows of it", async () => {
+      const none = [
+        [{ on: false }, { own: "off" }],
+        [{ on: true }, {}],
+        [{ on: true, computers: [{ id: MACHINE, offered: false }] }, { own: "off", machine: MACHINE }],
+      ] as const;
+      for (const [is, says] of none) {
+        vpn = is;
+        await open(facts(says));
+        expect(own(), JSON.stringify([is, says])).toBeNull();
+      }
+      await press("Save");
+      expect(wentTo().part, "nothing was asked, so nothing is said").toEqual({ s: SECRET, token: "", iphone: "off", android: "off" });
+    });
+
+    it("off, until he switches it on", async () => {
+      vpn = { on: true, not_offered_in: [], computers: [] };
+      await open(facts({ own: "off" }));
+      expect(own()).not.toBeChecked();
+      expect(own()!.closest("li")).toHaveTextContent("Only for you.");
+      fireEvent.click(own()!);
+      await press(CONNECT);
+      expect(wentTo().part).toMatchObject({ token: "token1", iphone: "off", android: "off", own: "on" });
+      await open("#connected");
+      expect(screen.getByRole("link", { name: "Add your iPhone" })).toHaveAttribute("href", "/use/vpn");
+    });
+
+    it("and what he has said is not said again by the page", async () => {
+      vpn = { on: true };
+      await open(facts({ own: "on", machine: MACHINE }));
+      expect(own()).toBeChecked();
+      await press("Save");
+      expect(wentTo().part).not.toHaveProperty("own");
+      leave.mockClear();
+      // Somewhere else it can still be switched off.
+      vpn = { on: true, computers: [{ id: MACHINE, offered: false }] };
+      await open(facts({ own: "on", machine: MACHINE }));
+      fireEvent.click(own()!);
+      await press("Save");
+      expect(wentTo().part).toMatchObject({ own: "off" });
+      await open("#connected");
+      expect(screen.queryByRole("link", { name: "Add your iPhone" })).toBeNull();
+    });
+
+    it("anew in another account", async () => {
+      vpn = { on: true };
+      machines = [];
+      await open(facts({ own: "on", machine: MACHINE }));
+      expect(heading()).toBe("Connect this Mac?");
+      expect(own(), "somebody else has said yes").not.toBeChecked();
+      await press(LATER);
+      expect(wentTo().part).not.toHaveProperty("own");
+    });
   });
 
   it("says when the last customer has ended", async () => {

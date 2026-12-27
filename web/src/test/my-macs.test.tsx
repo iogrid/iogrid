@@ -68,12 +68,14 @@ let macs: Record<string, object>;
 let programs: Record<string, MachineProgram> | undefined;
 let builds: EarningBuild[];
 let states: Record<string, object>;
+let vpn: object;
 const get = vi.fn(async (path: string) => {
   const [at, asked] = path.split("?");
   if (at === "/api/v1/provide/dashboard") {
     const id = new URLSearchParams(asked).get("provider_id") ?? providers[0]?.id?.value ?? "";
     return { has_provider: providers.length > 0, providers, running, macs, programs, state: states[id] ?? null };
   }
+  if (at === "/api/v1/vpn/home") return vpn;
   if (at === "/api/v1/provide/earnings/builds") return { builds, more: false };
   if (at === "/api/v1/provide/earnings") {
     return { network: "devnet", share: 85, earned: sum(78), held: sum(0), waiting: sum(8), payable: sum(70), in_payout: sum(0), paid: sum(0), stopped: false, payouts: [] };
@@ -92,6 +94,7 @@ beforeEach(() => {
   programs = undefined;
   builds = [];
   states = {};
+  vpn = { on: false };
   post.mockResolvedValue({});
   del.mockResolvedValue(undefined);
   vi.spyOn(api, "browserApi").mockReturnValue({ get: withHome(get), post, del } as unknown as ApiClient);
@@ -482,6 +485,15 @@ describe("what it may do", () => {
     expect(box()).toHaveTextContent(/iPhones and builds.*On\./);
     expect(box()).not.toHaveTextContent(/off from anywhere/);
     expect(box()).toHaveTextContent(`curl -fsSL ${window.location.origin}/install/mac | IOGRID_IOS_RUNNER=tart sh`);
+  });
+
+  it("has a line for the owner's own iPhone, once that is open", async () => {
+    await open();
+    expect(box()).not.toHaveTextContent("Your own iPhone");
+    vpn = { on: true, computers: [{ id: MAC, there: true, yes: true, offered: true }], devices: [] };
+    await open();
+    expect(box()).toHaveTextContent("Your own iPhone, through this internetOn. No device uses it yet. It brings nothing and costs nothing.");
+    expect(within(box()).getByRole("link", { name: "My devices" })).toHaveAttribute("href", "/use/vpn");
   });
 
   it("names the internet connection, which only the Mac itself changes", async () => {

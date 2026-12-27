@@ -1,5 +1,5 @@
 /**
- * The VPN through a person's own computer at home (docs/adr/0016-the-vpn-through-ones-own-home.md). No DOM here
+ * The VPN through a person's own computer at home (docs/adr/0020-the-vpn-through-ones-own-home.md). No DOM here
  * but the navigator of the browser.
  */
 
@@ -100,18 +100,6 @@ export function whyNoFile(hash: string): string | undefined {
   return NO_FILE[word] ?? FAILED;
 }
 export const isReason = (word: unknown): word is string => typeof word === "string" && /^[a-z_]{1,40}$/.test(word);
-
-/**
- * What a computer says about it on its way to /connect, behind the "#": on, off, or undefined for a program of
- * before that knows nothing of it. That one refuses an order with a word that it does not know, so it gets none.
- */
-export function ownIn(hash: string): boolean | undefined {
-  const said = new URLSearchParams(hash.replace(/^#/, "")).get("own");
-  return said === "on" ? true : said === "off" ? false : undefined;
-}
-
-/** The address back to the computer (doorOf in this-mac.ts) with the owner's word about it. */
-export const withOwn = (address: string, before: boolean | undefined, yes: boolean) => (before === undefined ? address : `${address}&own=${yes ? "on" : "off"}`);
 
 /** "1.2 GB", "340 MB". */
 export function amountOf(bytes: number): string {

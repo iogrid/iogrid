@@ -1,6 +1,6 @@
 /**
  * POST /api/v1/vpn/home/devices, for the form on /use/vpn: makes the settings file for one device and gives it to
- * the browser, once (docs/adr/0016). An iPhone takes such a file only as the answer to a change of page, so this
+ * the browser, once (docs/adr/0020). An iPhone takes such a file only as the answer to a change of page, so this
  * is a form and no call of a script. Nothing of the file stands in an address, and no script of ours sees it.
  */
 import { NextRequest } from "next/server";

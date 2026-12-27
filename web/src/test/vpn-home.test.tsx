@@ -10,7 +10,9 @@ import { GET } from "@/app/api/v1/vpn/home/route";
 import { OwnDevicesRow, OwnDevicesSwitch } from "@/components/vpn/at-computer";
 import { ThroughHome } from "@/components/vpn/through-home";
 import { Said } from "@/design";
-import { amountOf, isWhereNotOffered, ownIn, thisDevice, whyNoFile, withOwn, type VpnComputer, type VpnDevice, type VpnHome } from "@/lib/vpn";
+import { clock } from "@/lib/phones";
+import { amountOf, isWhereNotOffered, thisDevice, whyNoFile, type VpnComputer, type VpnDevice, type VpnHome } from "@/lib/vpn";
+import { mainDevice, wayOf, wordsOf } from "@/lib/vpn-ways";
 
 import { settles } from "./settles";
 
@@ -43,10 +45,18 @@ const fetched = vi.fn(async (url: string, init: RequestInit = {}) => {
 });
 
 const IPHONE = { userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 26_1 like Mac OS X)", platform: "iPhone", maxTouchPoints: 5 };
+const MAC = { userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)", platform: "MacIntel", maxTouchPoints: 0 };
 const WINDOWS = { userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64)", platform: "Win32", maxTouchPoints: 0 };
 const on = (device: typeof IPHONE) => {
   for (const [name, value] of Object.entries(device)) Object.defineProperty(navigator, name, { configurable: true, get: () => value });
 };
+/** Midnight in UTC, on the clock of whoever reads it. */
+const midnight = () => {
+  const now = new Date();
+  return clock(new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1)).toISOString());
+};
+const BEFORE = "2026-12-27T01:00:00Z";
+const AWAY = "take the settings away on it: Settings, General, “VPN & Device Management”";
 const isAt = (timeZone: string) => vi.spyOn(Intl, "DateTimeFormat").mockReturnValue({ resolvedOptions: () => ({ timeZone }) } as Intl.DateTimeFormat);
 const render = (page: React.ReactNode) => draw(<Said>{page}</Said>);
 const heading = () => screen.findByRole("heading", { level: 1 });
@@ -73,6 +83,46 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
+});
+
+describe("how it stands with a device", () => {
+  const now = () => new Date().toISOString();
+  const spent = { today: 10e9 };
+  // What lasts longest is said first, whatever else there is.
+  it.each<[string, Partial<VpnComputer> | null, Partial<VpnDevice>, string, string | undefined]>([
+    ["can", {}, {}, "My iPhone can go through Study.", undefined],
+    ["can", {}, { used_at: BEFORE, today: 10e9 - 1 }, "My iPhone can go through Study.", undefined],
+    ["now", {}, { used_at: "now" }, "My iPhone goes through Study.", undefined],
+    // A line that is open says more than a report that is late.
+    ["now", { there: false }, { used_at: "now" }, "My iPhone goes through Study.", undefined],
+    ["shut", { yes: false }, { used_at: "now" }, "Study lets nobody out right now.", "Study lets nobody out right now"],
+    ["asleep", { yes: false, there: false }, { used_at: "now" }, "Study is asleep.", "Study is asleep"],
+    ["used-up", {}, { used_at: "now", ...spent }, "My iPhone has used its 10 GB of today.", "its 10 GB begin anew at "],
+    ["used-up", { yes: false, there: false }, spent, "My iPhone has used its 10 GB of today.", "its 10 GB begin anew at "],
+    ["not-offered", { offered: false }, spent, "We do not offer the VPN where Study is.", "we do not offer the VPN where Study is"],
+    ["gone", null, spent, "Old name is not in your account any more.", "its computer is not in your account any more"],
+  ])("%s: %o, %o", (way, computer, device, title, none) => {
+    const vpn = { gb_a_day: 10, computers: computer ? [study(computer)] : [] };
+    const d = phone({ computer_name: "Old name", ...device, ...(device.used_at === "now" && { used_at: now() }) });
+    const words = wordsOf(d, vpn);
+    expect([wayOf(d, vpn), words.title]).toEqual([way, title]);
+    if (!none) return expect(words).toEqual({ title });
+    expect(words.none).toBe(way === "used-up" ? none + midnight() : none);
+    // Whoever has no internet reads until when, and how to get it back.
+    expect(words.lead).toContain("no internet until ");
+    expect(words.lead).toContain(AWAY);
+  });
+
+  it("speaks of the one that has used up its day, and else of the one that was used last", () => {
+    const vpn = { gb_a_day: 10, computers: [study()] };
+    const a = phone({ id: "a", used_at: BEFORE });
+    const b = phone({ id: "b", used_at: now() });
+    const added = phone({ id: "c", made_at: "2026-12-27T02:00:00Z" });
+    expect(mainDevice([], vpn)).toBeUndefined();
+    expect(mainDevice([a, b], vpn)).toBe(b);
+    expect(mainDevice([a, added], vpn)).toBe(added);
+    expect(mainDevice([b, { ...a, ...spent }], vpn)?.id).toBe("a");
+  });
 });
 
 describe("the page", () => {
@@ -122,10 +172,107 @@ describe("the page", () => {
     render(<ThroughHome />);
     await says("Say yes at your computer.");
     const list = screen.getByRole("list", { name: "Computers" });
-    expect(list).toHaveTextContent("iogridd configure --own-devices yes");
-    expect(list).toHaveTextContent("Press the ioGrid sign");
+    // What stands at the icon (installer/macos/statusbar), and where the installers put the program.
+    expect(list).toHaveTextContent('PowerShell as administrator and run this line:& "$env:ProgramFiles\\iogrid\\iogridd.exe" configure --own-devices yes');
+    expect(list).toHaveTextContent("Press the ioGrid sign at the top of its screen, then “Choose what this Mac does for others”.");
     expect(list).toHaveTextContent("It is silent.");
     offersNothing();
+    cleanup();
+    home!.computers = [study({ system: "linux", yes: false })];
+    render(<ThroughHome />);
+    await says("Say yes at your computer.");
+    expect(screen.getByRole("listitem")).toHaveTextContent("Run this line on it:iogridd configure --own-devices yes");
+  });
+
+  it("does not ask for a yes at a computer that sleeps", async () => {
+    home!.computers = [study({ yes: false, there: false })];
+    render(<ThroughHome />);
+    await says("Study is asleep.");
+    expect(document.body).toHaveTextContent("Wake it first. Then say yes at it: only the computer itself can say it");
+    cleanup();
+    home!.computers.push(study({ id: "b", name: "Laptop", yes: false, there: false }));
+    render(<ThroughHome />);
+    await says("Your computers are asleep.");
+    offersNothing();
+  });
+
+  it("says that the computer of the device sleeps, also when another one is ready", async () => {
+    home!.devices = [phone({ used_at: BEFORE })];
+    home!.computers = [study({ yes: false, there: false })];
+    render(<ThroughHome />);
+    await says("Study is asleep.");
+    expect(document.body).toHaveTextContent(`My iPhone has no internet until then, or until you ${AWAY}.`);
+    expect(document.body, "the yes may well stand").not.toHaveTextContent(/say it|This page goes on by itself/);
+    expect(screen.getByRole("list", { name: "Devices" })).toHaveTextContent("No internet now: Study is asleep. Through Study.");
+    offersNothing();
+    cleanup();
+    home!.computers.unshift(study({ id: "b", name: "Laptop" }));
+    render(<ThroughHome />);
+    await says("Study is asleep.");
+    expect(document.querySelector(".field.night")).not.toHaveClass("on");
+    expect(new FormData(document.querySelector("form")!).get("computer")).toBe("b");
+  });
+
+  it("asks again at a computer that is awake and lets nobody out", async () => {
+    home!.devices = [phone({ used_at: BEFORE })];
+    home!.computers = [study({ id: "b", name: "Laptop" }), study({ yes: false }), study({ id: "c", name: "Mac mini", yes: false })];
+    render(<ThroughHome />);
+    await says("Study lets nobody out right now.");
+    expect(within(screen.getByRole("list", { name: "Computers" })).getAllByRole("listitem").map((li) => li.querySelector("b")!.textContent)).toEqual(["Study"]);
+  });
+
+  it("says before and after it what the end of the gigabytes means", async () => {
+    render(<ThroughHome />);
+    await says("Study is ready.");
+    expect(document.body).toHaveTextContent(`Each device has 10 GB a day. When they are used up, it has no internet until a new day begins at ${midnight()}.`);
+    expect(document.body).toHaveTextContent("What if the 10 GB of a day are used up?");
+    cleanup();
+    home!.devices = [phone({ id: "x", name: "iPad", used_at: new Date().toISOString() }), phone({ used_at: BEFORE, today: 10e9 })];
+    render(<ThroughHome />);
+    await says("My iPhone has used its 10 GB of today.");
+    expect(document.querySelector(".field.night")).toHaveTextContent(`It has no internet until ${midnight()}, or until you ${AWAY}.`);
+    expect(document.querySelector(".field.night")).not.toHaveTextContent("it costs nothing");
+    expect(document.querySelector(".field.night")).not.toHaveClass("on");
+  });
+
+  it("gives no file to the very computer that is at home", async () => {
+    on(MAC);
+    window.history.replaceState(null, "", "/use/vpn#no_line");
+    home!.computers = [study({ name: "Mac mini", system: "mac" })];
+    render(<ThroughHome />);
+    await says("Mac mini is ready.");
+    offersNothing();
+    expect(screen.getByRole("heading", { name: "Now add your iPhone or iPad" })).toBeInTheDocument();
+    expect(document.body).toHaveTextContent("Mac mini is the computer at home, and never goes out through itself.");
+    expect(screen.getByRole("alert"), "what came back with the address").toHaveTextContent("This computer does not answer right now.");
+    fireEvent.click(button("This is another Mac")!);
+    expect(new FormData(document.querySelector("form")!).get("computer")).toBe(STUDY);
+    expect(document.querySelector("form")).toHaveTextContent("Not on Mac mini: a computer never goes out through itself.");
+    cleanup();
+    // Through a PC it may go, and a Mac that may be itself is not in the list before somebody says that it is not.
+    home!.computers.push(study({ id: "b", name: "PC" }));
+    render(<ThroughHome />);
+    await says("Mac mini is ready.");
+    expect(new FormData(document.querySelector("form")!).get("computer")).toBe("b");
+    expect(document.querySelector("form")).toHaveTextContent("Mac mini is not offered here: a computer never goes out through itself.");
+    fireEvent.click(button("This is another Mac")!);
+    expect(screen.getAllByRole("radio")).toHaveLength(2);
+    cleanup();
+    on(IPHONE);
+    render(<ThroughHome />);
+    await says("Mac mini is ready.");
+    expect(screen.getAllByRole("radio")).toHaveLength(2);
+    expect(document.body).not.toHaveTextContent("never goes out through itself");
+  });
+
+  it("lets somebody end what went through a computer that is gone", async () => {
+    home!.computers = [];
+    home!.devices = [phone()];
+    render(<ThroughHome />);
+    await says("Study is not in your account any more.");
+    expect(document.body).toHaveTextContent(`My iPhone has no internet until you ${AWAY}.`);
+    expect(screen.getByRole("link", { name: "Connect a computer" })).toBeInTheDocument();
+    expect(button("End it My iPhone")).toBeInTheDocument();
   });
 
   it("gives the file as the answer to a form, and never to a script", async () => {
@@ -198,6 +345,12 @@ describe("at the computer", () => {
     home!.devices = [phone(), phone({ id: "x", name: "iPad" }), phone({ id: "y", name: "Other", computer: "b" })];
     render(<OwnDevicesRow computer={STUDY} />);
     expect(await screen.findByRole("listitem")).toHaveTextContent("On, for My iPhone, iPad.");
+    for (const [there, line] of [[true, /Off\. You can switch it on at the computer itself\..*Off$/], [false, /It is silent, so nobody goes out through it now\..*My devices$/]] as const) {
+      cleanup();
+      home = { ...home!, computers: [study({ yes: false, there })] };
+      render(<OwnDevicesRow computer={STUDY} />);
+      expect(await screen.findByRole("listitem")).toHaveTextContent(line);
+    }
     cleanup();
     for (const nothing of [{ on: false }, { ...home!, computers: [study({ offered: false })] }]) {
       home = nothing;
@@ -210,14 +363,7 @@ describe("at the computer", () => {
     }
   });
 
-  it("asks a program of before nothing that it does not know", () => {
-    const address = "http://127.0.0.1:7777/connect#s=1";
-    expect(ownIn("#v=1&own=on")).toBe(true);
-    expect(ownIn("#v=1&own=off")).toBe(false);
-    expect(ownIn("#v=1")).toBeUndefined();
-    expect(withOwn(address, undefined, true)).toBe(address);
-    expect(withOwn(address, false, true)).toBe(`${address}&own=on`);
-    expect(withOwn(address, true, false)).toBe(`${address}&own=off`);
+  it("has a switch at the computer itself", () => {
     const press = vi.fn();
     render(<OwnDevicesSwitch on={false} onSwitch={press} />);
     fireEvent.click(screen.getByRole("switch"));

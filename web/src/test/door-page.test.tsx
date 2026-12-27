@@ -101,6 +101,7 @@ describe("the page that was wanted", () => {
     expect(after("/phones")).toBe("Then you are at your phones.");
     expect(after("/macs/new/get?system=mac")).toBe("Then you get ioGrid for your Mac.");
     expect(after("/connect")).toBe("Then we connect this Mac.");
+    expect(after("/use/vpn")).toBe("Then your iPhone gets its way through your own home.");
     expect(after("/home")).toBe("");
   });
 

@@ -19,17 +19,19 @@ export function OwnDevicesRow({ computer }: { computer: string }) {
   const its = value?.on ? value.computers?.find((c) => c.id === computer) : undefined;
   if (!its?.offered) return null;
   const devices = value?.devices?.filter((d) => d.computer === computer).map((d) => d.name) ?? [];
+  // The yes lies at the computer, and one that is silent does not say it.
+  const is = its.yes ? "On" : its.there ? "Off" : null;
   return (
     <Row
       title={NAME}
       more={
         <>
-          {its.yes ? (devices.length > 0 ? `On, for ${devices.join(", ")}.` : "On. No device uses it yet.") : "Off. You can switch it on at the computer itself."} It brings nothing and costs nothing.{" "}
-          <Link href={VPN_PAGE as Route}>{its.yes ? "My devices" : "How it works"}</Link>
+          {is === "Off" ? "Off. You can switch it on at the computer itself." : is === null ? "It is silent, so nobody goes out through it now." : devices.length > 0 ? `On, for ${devices.join(", ")}.` : "On. No device uses it yet."} It
+          brings nothing and costs nothing. <Link href={VPN_PAGE as Route}>{its.yes || devices.length > 0 ? "My devices" : "How it works"}</Link>
         </>
       }
     >
-      <Tag>{its.yes ? "On" : "Off"}</Tag>
+      {is ? <Tag>{is}</Tag> : null}
     </Row>
   );
 }

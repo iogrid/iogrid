@@ -34,7 +34,7 @@ import { buildUrl } from "@/lib/hosts";
  */
 const { auth } = NextAuth(authConfig);
 
-const PROTECTED_PREFIXES = ["/home", "/macs", "/phones", "/balance", "/builds", "/you", "/phone", "/show"];
+const PROTECTED_PREFIXES = ["/home", "/macs", "/phones", "/balance", "/builds", "/you", "/phone", "/show", "/use"];
 
 /** What it takes to share a Mac, and what it brings: everybody may read that before he signs in. */
 const OPEN = ["/macs/new", "/macs/new/gets", "/macs/new/small"];
@@ -156,6 +156,7 @@ export const config = {
     "/macs/:path*",
     "/phones/:path*",
     "/show/:path*",
+    "/use/:path*",
     "/balance/:path*",
     "/builds/:path*",
     "/you/:path*",
