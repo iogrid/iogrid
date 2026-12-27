@@ -416,9 +416,14 @@ mod tests {
     async fn a_keeper_is_not_in_the_group_of_iogridd() {
         let folder = tempfile::tempdir().unwrap();
         let iogridd = folder.path().join("iogridd");
-        std::fs::write(&iogridd, "#!/bin/sh\nps -o pgid= -p $$ >&2\necho $$ >&2\n").unwrap();
-        let mode = std::os::unix::fs::PermissionsExt::from_mode(0o755);
-        std::fs::set_permissions(&iogridd, mode).unwrap();
+        // A shell writes it, not we: a program that another test starts in that moment would hold it open
+        // for writing too, and such a file cannot be started ("Text file busy").
+        let text = "#!/bin/sh\nps -o pgid= -p $$ >&2\necho $$ >&2\n";
+        let written = std::process::Command::new("/bin/sh")
+            .args(["-c", r#"printf %s "$2" > "$1" && chmod 755 "$1""#, "sh"])
+            .args([iogridd.as_os_str(), text.as_ref()])
+            .status();
+        assert!(written.unwrap().success());
         let files = Files::new(folder.path(), reqwest::Client::new());
         let (says, mut said) = tokio::sync::mpsc::unbounded_channel();
         let words = move |line: &str| says.send(line.trim().to_string()).unwrap();
