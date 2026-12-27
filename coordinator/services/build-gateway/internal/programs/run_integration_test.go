@@ -204,7 +204,7 @@ func newWorld(t *testing.T) *world {
 // service is another pod on the same database.
 func (w *world) service(l Limits) *Service {
 	w.Helper()
-	s, err := New(w.Context(), Options{Pool: w.pool, Queue: w.queue, Ledger: w.ledger, Owner: w.owner, Key: someKey, Limits: l, Ours: []string{ours},
+	s, err := New(w.Context(), Options{Pool: w.pool, Queue: w.queue, Ledger: w.ledger, Owner: w.owner, Key: someKey, Limits: l, Ours: []string{ours}, Everybody: true,
 		Images: images(func(i, p string) (Image, error) { return w.images(i, p) }),
 		Base:   "https://programs.example", Logger: slog.New(slog.DiscardHandler), Now: w.now})
 	if err != nil {

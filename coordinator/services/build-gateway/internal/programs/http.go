@@ -251,6 +251,8 @@ func (h HTTP) answer(w http.ResponseWriter, r *http.Request, status int, body an
 		Refuse(w, no.Status, no.Code, no.Message, "")
 	case errors.As(err, &wrong):
 		Refuse(w, http.StatusBadRequest, "bad_order", wrong.Message, wrong.Field)
+	case errors.Is(err, errOff):
+		Off(w)
 	case errors.Is(err, ErrNotFound):
 		Refuse(w, http.StatusNotFound, "not_found", "There is no such program.", "")
 	case errors.Is(err, ErrOver):

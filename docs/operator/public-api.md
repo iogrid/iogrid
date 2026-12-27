@@ -226,7 +226,7 @@ else. Handlers are in
 | | `POST /v1/demos/{id}/state` | the key that the start gave to this visitor |
 | | WebSocket `/v1/demos/{id}/view` (demo-gateway) | the same key in the first message, within 5 s, and the `Origin` of the website |
 | | WebSocket `/v1/demos/{id}/device` (demo-gateway) | the key of the device, once; no `Origin` |
-| | `POST`, `GET /v1/programs`, `GET`, `DELETE /v1/programs/{id}`, `GET …/logs` | the same API key; the programs of its workspace only ([the contract](../contracts/programs-v1.md)). 503 `programs_off` while `BUILD_GATEWAY_PROGRAMS` is off |
+| | `POST`, `GET /v1/programs`, `GET`, `DELETE /v1/programs/{id}`, `GET …/logs` | the same API key; the programs of its workspace only ([the contract](../contracts/programs-v1.md)). 503 `programs_off` while `BUILD_GATEWAY_PROGRAMS` is off, and for every workspace that is neither in `BUILD_GATEWAY_PROGRAMS_OURS` nor in `BUILD_GATEWAY_PROGRAMS_FOR` |
 | | any method on `/v1/programs/{id}/http` and below (program-gateway) | the same API key, which does not go on to the program. The rest of the path is the customer's own: **whatever writes down requests at the edge must leave it out** |
 | | `POST /v1/ai/chat/completions`, `…/audio/transcriptions`, `…/audio/speech` (program-gateway) | the same API key. 503 `programs_off` while `PROGRAM_GATEWAY_AI` is off ([the models](ai-models.md)). Questions, sounds and answers are in no log and no table: **nothing at the edge may keep bodies** |
 | | `/v1/phones`, `/v1/phones/apps`, `/v1/phones/{phone}`, `…/apps`, `…/open`, `…/pause` | the API key of a workspace, as for a build. It reaches only phones that were made with a key of the same workspace, never one that a person has made ([ADR 0013](../adr/0013-an-agent-uses-a-phone.md)) |

@@ -37,6 +37,10 @@ type programParts struct {
 //	                                 DATABASE_URL, WORKLOADS_SVC_URL, PROVIDERS_SVC_URL and
 //	                                 BUILD_GATEWAY_SECRETS_KEY, and workloads-svc and billing-svc that know
 //	                                 programs. Off leaves those that run alone: stop them before.
+//	BUILD_GATEWAY_PROGRAMS_FOR       who may order beside _OURS: the ids of workspaces, separated by commas.
+//	                                 Their programs run on checked computers only, whatever an order says.
+//	                                 "everybody" opens it to every workspace, and to unchecked computers.
+//	                                 Without it nobody else may.
 //	BUILD_GATEWAY_PROGRAMS_RUNS      copies of programs of a workspace at the same time, default 20.
 //	BUILD_GATEWAY_PROGRAMS_PER_HOUR  orders of a workspace in an hour, default 60.
 //	BUILD_GATEWAY_PROGRAMS_GRID      what the programs of a workspace may cost in a day, in GRID, default 500.
@@ -66,10 +70,22 @@ func buildPrograms(p programParts) (func(chi.Router), func(context.Context, stri
 			refuse(p.logger, "BUILD_GATEWAY_PROGRAMS_OURS: "+err.Error())
 		}
 	}
+	var invited []string
+	everybody := false
+	switch list := strings.TrimSpace(os.Getenv("BUILD_GATEWAY_PROGRAMS_FOR")); list {
+	case "":
+	case "everybody":
+		everybody = true
+	default:
+		var err error
+		if invited, err = workspaces(list, ""); err != nil {
+			refuse(p.logger, "BUILD_GATEWAY_PROGRAMS_FOR: "+err.Error())
+		}
+	}
 	usual := programs.UsualLimits
 	s, err := programs.New(p.ctx, programs.Options{
 		Pool: p.pool, Queue: queue, Ledger: p.ledger, Images: programs.NewRegistry(), Owner: ownerOf(providers, os.Getenv(svcauth.EnvVar)),
-		Key: os.Getenv("BUILD_GATEWAY_SECRETS_KEY"), Ours: ours, Base: publicBase(p.logger), Logger: p.logger,
+		Key: os.Getenv("BUILD_GATEWAY_SECRETS_KEY"), Ours: ours, Invited: invited, Everybody: everybody, Base: publicBase(p.logger), Logger: p.logger,
 		Limits: programs.Limits{
 			Runs:    cmp.Or(int(numberEnv(p.logger, "BUILD_GATEWAY_PROGRAMS_RUNS")), usual.Runs),
 			PerHour: cmp.Or(int(numberEnv(p.logger, "BUILD_GATEWAY_PROGRAMS_PER_HOUR")), usual.PerHour),
@@ -81,7 +97,7 @@ func buildPrograms(p programParts) (func(chi.Router), func(context.Context, stri
 	}
 	maps.Copy(server.LargerBodies, programs.LargerBodies)
 	go s.Run(p.ctx)
-	p.logger.InfoContext(p.ctx, "customers' programs", "ours", len(ours))
+	p.logger.InfoContext(p.ctx, "customers' programs", "ours", len(ours), "invited", len(invited), "everybody", everybody)
 	h.Service = s
 	return h.Mount, s.RunningOn
 }

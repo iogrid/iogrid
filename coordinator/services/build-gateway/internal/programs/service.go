@@ -54,7 +54,8 @@ type Limits struct {
 // UsualLimits are those without settings.
 var UsualLimits = Limits{Runs: 20, PerHour: 60, PerDay: 500 * credit.Grid}
 
-// Options of a Service. Ours are the workspaces whose programs are ioGrid's own.
+// Options of a Service. Ours are the workspaces whose programs are ioGrid's own. Beside them only those that are
+// Invited may order, and theirs run on checked computers alone; or Everybody may, and it is as each order says.
 type Options struct {
 	Pool   *pgxpool.Pool
 	Queue  Queue
@@ -65,6 +66,10 @@ type Options struct {
 	Key    string // of the service, for what customers keep secret
 	Limits Limits
 	Ours   []string
+
+	Invited   []string
+	Everybody bool
+
 	Base   string // https://<host>, where requests to a program go
 	Logger *slog.Logger
 	Now    func() time.Time
@@ -142,6 +147,17 @@ func New(ctx context.Context, o Options) (*Service, error) {
 
 func (s *Service) now() time.Time { return s.Now() }
 
+// errOff: programs are not switched on for this workspace.
+var errOff = errors.New("programs: not for this workspace")
+
+func (s *Service) isOurs(workspaceID string) bool {
+	return slices.Contains(s.Ours, strings.ToLower(workspaceID))
+}
+
+func (s *Service) mayOrder(workspaceID string) bool {
+	return s.Everybody || s.isOurs(workspaceID) || slices.Contains(s.Invited, strings.ToLower(workspaceID))
+}
+
 // Refusal is a "no" of the routes: their code, and one sentence.
 type Refusal struct {
 	Status        int
@@ -175,6 +191,9 @@ func (s *Service) Order(ctx context.Context, c Customer, orderKey string, o Orde
 	if err := credit.Workspace(c.WorkspaceID); err != nil {
 		return nil, false, errBilling
 	}
+	if !s.mayOrder(c.WorkspaceID) {
+		return nil, false, errOff
+	}
 	mark, err := s.sealer.print(o)
 	if err != nil {
 		return nil, false, err
@@ -188,7 +207,10 @@ func (s *Service) Order(ctx context.Context, c Customer, orderKey string, o Orde
 	}
 
 	p := &program{ID: newID(), WorkspaceID: c.WorkspaceID, UserID: c.UserID, KeyName: c.KeyName, State: Waiting, CreatedAt: s.now(),
-		Ours: slices.Contains(s.Ours, strings.ToLower(c.WorkspaceID))}
+		Ours: s.isOurs(c.WorkspaceID)}
+	if !s.Everybody && !p.Ours {
+		o.Checked = true
+	}
 	if err := s.affordable(ctx, p, o); err != nil {
 		return nil, false, err
 	}
@@ -421,7 +443,11 @@ const mostListed = 500
 
 // List are the programs of a workspace, the newest first, those that are over for 30 days.
 func (s *Service) List(ctx context.Context, workspaceID string) ([]*Program, error) {
-	return s.views(ctx, `p.workspace_id = $1 AND (p.ended_at IS NULL OR p.ended_at > $2)`, workspaceID, s.now().Add(-overKept))
+	all, err := s.views(ctx, `p.workspace_id = $1 AND (p.ended_at IS NULL OR p.ended_at > $2)`, workspaceID, s.now().Add(-overKept))
+	if err == nil && len(all) == 0 && !s.mayOrder(workspaceID) {
+		return nil, errOff // who had some before still sees and stops them
+	}
+	return all, err
 }
 
 // views are programs as the routes answer them.
