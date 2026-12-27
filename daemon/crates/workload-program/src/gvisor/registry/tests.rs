@@ -437,7 +437,7 @@ async fn no_registry_leads_to_this_computer_or_its_home() {
         let shop = Shop::new(|_, _, _| unreachable!());
         let said = Registry::of(&shop.internet, &name)
             .unwrap()
-            .manifest(&digest_of(b""))
+            .text("manifests", &digest_of(b""))
             .await;
         assert!(said.is_err(), "{name}");
     }
@@ -477,7 +477,10 @@ async fn nobody_is_asked_at_the_address_of_the_home_or_behind_its_vpn() {
             for registry in [host, "registry.example"] {
                 let name = format!("{registry}/web@{}", digest_of(b""));
                 let mut registry = Registry::of(&shop.internet, &name).unwrap();
-                let said = registry.manifest(&digest_of(b"")).await.unwrap_err();
+                let said = registry
+                    .text("manifests", &digest_of(b""))
+                    .await
+                    .unwrap_err();
                 let is_here = matches!(&said, Trouble::Here(w) if w.contains(why));
                 assert!(is_here, "{host}, {why}: {said}");
             }
@@ -642,6 +645,34 @@ async fn a_part_whose_digest_is_none_is_of_the_image() {
             matches!(done, Err(Trouble::Image(_))),
             "{} letters",
             digest.len()
+        );
+    }
+}
+
+/// The tool of containerd and we read the settings of an image as a whole, into the memory that is there for all
+/// programs. Whoever makes an image says how long they are.
+#[tokio::test]
+async fn settings_without_an_end_are_of_the_image() {
+    let mut config = br#"{"config": {"Cmd": ["/serve"]}}"#.to_vec();
+    config.resize(LONGEST_MANIFEST + 1, b' ');
+    // Also when its manifest calls them short: they may be here already, as the layer of another image.
+    for said in [config.len(), 1] {
+        let manifest =
+            json!({"layers": [], "config": {"digest": digest_of(&config), "size": said}});
+        let manifest = manifest.to_string().into_bytes();
+        let name = format!("registry.example/web@{}", digest_of(&manifest));
+        let config = config.clone();
+        let shop = Shop::new(move |_, path, _| match path {
+            path if path.contains("/manifests/") => (200, vec![], manifest.clone()),
+            _ => (200, vec![], config.clone()),
+        });
+        let mut registry = registry(&shop, &name);
+        registry.minute = Duration::from_secs(20);
+        let own = Processor::of_this_computer().unwrap();
+        let done = registry.look(&name, own).await;
+        assert!(
+            matches!(done, Err(Trouble::Image(_))),
+            "{said} bytes, as it says"
         );
     }
 }

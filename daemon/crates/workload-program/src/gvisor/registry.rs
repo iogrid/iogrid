@@ -199,7 +199,7 @@ impl Registry {
         processor: Processor,
     ) -> Result<Image, Trouble> {
         let top = digest(image)?.to_string();
-        let text = self.manifest(&top).await?;
+        let text = self.text("manifests", &top).await?;
         let mut manifest = Manifest::read(&text)?;
         let kind = if manifest.is_an_index() {
             "application/vnd.oci.image.index.v1+json"
@@ -215,12 +215,18 @@ impl Registry {
         let mut parts = loop {
             let parts = manifest.blobs();
             match manifest.next(processor)? {
-                Next::Config(_) => break parts,
+                // The tool of containerd and we read it as a whole, so it is no longer than a manifest, whatever that
+                // one says of it.
+                Next::Config(config) => {
+                    let text = self.text("blobs", &config).await?;
+                    texts.push((config, text));
+                    break parts;
+                }
                 Next::Manifest(_) if texts.len() == 4 => {
                     return Err(Trouble::Image("its manifest leads nowhere".into()));
                 }
                 Next::Manifest(next) => {
-                    let text = self.manifest(&next).await?;
+                    let text = self.text("manifests", &next).await?;
                     manifest = Manifest::read(&text)?;
                     texts.push((next, text));
                 }
@@ -230,7 +236,7 @@ impl Registry {
         for part in &parts {
             check(&part.digest)?;
         }
-        let mut known = HashSet::new();
+        let mut known: HashSet<_> = texts.iter().map(|(digest, _)| digest.clone()).collect();
         parts.retain(|part| known.insert(part.digest.clone()));
         Ok(Image {
             index: index.to_string(),
@@ -301,9 +307,10 @@ impl Registry {
         })
     }
 
-    async fn manifest(&mut self, digest: &str) -> Result<Vec<u8>, Trouble> {
+    /// A manifest, or what an image says about its program.
+    async fn text(&mut self, kind: &str, digest: &str) -> Result<Vec<u8>, Trouble> {
         check(digest)?;
-        let answer = self.ask(&format!("manifests/{digest}"), 0).await?;
+        let answer = self.ask(&format!("{kind}/{digest}"), 0).await?;
         let text = self.whole(answer, LONGEST_MANIFEST).await?;
         if of(Sha256::new_with_prefix(&text)) != digest {
             return Err(Trouble::Image(WRONG.into()));
@@ -390,7 +397,7 @@ pub(super) struct Image {
     /// What the archive begins with. The name is in it.
     index: String,
     texts: Vec<(String, Vec<u8>)>,
-    /// Each one once.
+    /// Each one once, without the texts.
     pub(super) parts: Vec<Blob>,
 }
 

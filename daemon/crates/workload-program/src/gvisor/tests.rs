@@ -395,12 +395,12 @@ async fn a_program_from_its_image_to_the_last_trace() {
     assert_eq!(it.calls().matches(" images import ").count(), 1);
     let asked = it.shop.asked.lock().len();
     assert_eq!(asked, 4, "an index, a manifest, and two parts");
-    // Of another one that has parts in common only the rest is fetched.
+    // Of another one that has its layers in common only its texts are fetched.
     place.clean(run).await.unwrap();
     let other = self::order('c', json!({"image": image("other")}));
     place.prepare(&other).await.unwrap();
     let asked = it.shop.asked.lock().split_off(asked);
-    assert!(asked.iter().all(|a| a.contains("/manifests/")), "{asked:?}");
+    assert_eq!(asked.len(), 3, "{asked:?}");
 }
 
 #[tokio::test]
