@@ -1144,12 +1144,13 @@ describe("the page of a phone", () => {
     expect(Socket.all).toHaveLength(1);
   });
 
+  // What a day is called is asked when the test runs, as the page does. When the file is loaded it can be the day before.
   it.each([
-    ["the save takes long", { data }, 45_000, `Do not wait, open it as ${when(data.saved_at)}`],
-    ["its Mac has gone", { data, last: { at: data.saved_at, reason: "device_lost" } }, 0, `Do not wait, open it as ${when(data.saved_at)}`],
-    ["he has paused it, and its Mac had no line", { data, last: { at: data.saved_at, reason: "ended_by_visitor", away: true } }, 0, `Do not wait, open it as ${when(data.saved_at)}`],
-    ["nothing is saved yet", { last: { at: data.saved_at, reason: "device_lost" } }, 0, "Do not wait, open it fresh"],
-  ])("lets him go on without the last save, and says what that costs: %s", async (_, part, ms, button) => {
+    ["the save takes long", { data }, 45_000, () => `Do not wait, open it as ${when(data.saved_at)}`],
+    ["its Mac has gone", { data, last: { at: data.saved_at, reason: "device_lost" } }, 0, () => `Do not wait, open it as ${when(data.saved_at)}`],
+    ["he has paused it, and its Mac had no line", { data, last: { at: data.saved_at, reason: "ended_by_visitor", away: true } }, 0, () => `Do not wait, open it as ${when(data.saved_at)}`],
+    ["nothing is saved yet", { last: { at: data.saved_at, reason: "device_lost" } }, 0, () => "Do not wait, open it fresh"],
+  ])("lets him go on without the last save, and says what that costs: %s", async (_, part, ms, words) => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     refused["POST /open"] = [409, "saving"];
     state = "saving";
@@ -1158,6 +1159,7 @@ describe("the page of a phone", () => {
     begins();
     await show();
     await later(ms);
+    const button = words();
     expect(screen.queryAllByText(/is being saved/).length === 0, "nobody knows that of a Mac that has gone").toBe(ms === 0);
     expect(screen.getByRole("button", { name: button })).toHaveAccessibleDescription("If you do not wait, everything that the Mac has not saved yet is lost.");
     if (ms === 0) expect(screen.getByText(new RegExp(`We wait for it until ${clock(until)}\\.`))).toBeVisible();
