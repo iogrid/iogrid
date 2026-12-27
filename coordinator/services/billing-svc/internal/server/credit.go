@@ -19,6 +19,7 @@ import (
 	"github.com/iogrid/iogrid/coordinator/services/billing-svc/internal/ledger"
 	"github.com/iogrid/iogrid/coordinator/services/billing-svc/internal/ping"
 	"github.com/iogrid/iogrid/coordinator/shared/fault"
+	"github.com/iogrid/iogrid/coordinator/shared/programprice"
 	"github.com/iogrid/iogrid/coordinator/shared/svcauth"
 	"github.com/iogrid/iogrid/coordinator/shared/workload"
 )
@@ -123,6 +124,9 @@ func (d *CreditDeps) balance(w http.ResponseWriter, r *http.Request) {
 		Reason  string     `json:"reason,omitempty"`
 		Builds  int        `json:"builds,omitempty"` // what was earned came from so many builds
 		Phones  int        `json:"phones,omitempty"` // and from so many openings of a phone
+
+		Program  bool `json:"program,omitempty"`  // a customer's program
+		Programs int  `json:"programs,omitempty"` // and from so many runs of programs
 	}
 	b, err := d.Ledger.Balance(r.Context(), workspace)
 	out := struct {
@@ -147,6 +151,7 @@ type holdJSON struct {
 	BuildID         string     `json:"build_id"`
 	WorkspaceID     uuid.UUID  `json:"workspace_id"`
 	State           string     `json:"state"` // open or closed
+	Kind            string     `json:"kind"`  // build (also a phone), program or ai
 	PricePerMinute  int64      `json:"price_per_minute,string"`
 	PhoneID         string     `json:"phone_id,omitempty"`                    // of "My phones"
 	LowPrice        int64      `json:"low_price_per_minute,omitempty,string"` // of a phone: of a further minute of its day
@@ -171,7 +176,7 @@ func toJSON(h ledger.Hold) holdJSON {
 		state = "closed"
 	}
 	return holdJSON{
-		BuildID: h.BuildID, WorkspaceID: h.WorkspaceID, State: state, PricePerMinute: h.Price,
+		BuildID: h.BuildID, WorkspaceID: h.WorkspaceID, State: state, Kind: h.Kind, PricePerMinute: h.Price,
 		ReservedMinutes: h.ReservedMinutes, Reserved: h.Reserved(),
 		ChargedMinutes: h.ChargedMinutes, Charged: h.Charged(), Refunded: h.Refunded,
 		RefundedAmount: h.RefundedAmount, Slice: h.Slice, EarnedMinutes: h.EarnedMinutes,
@@ -308,9 +313,25 @@ func (d *CreditDeps) reserve(w http.ResponseWriter, r *http.Request) {
 		Renewable bool `json:"renewable"`
 		// The phone of "My phones" that it opens, whose day has its own price. Without it, none.
 		PhoneID string `json:"phone_id"`
+		// A customer's program of this size. It has no platform and no phone.
+		Program *struct {
+			CPUs          int  `json:"cpus"`
+			MemoryMiB     int  `json:"memory_mib"`
+			CardMemoryMiB int  `json:"card_memory_mib"`
+			Stays         bool `json:"stays"`
+		} `json:"program"`
 	}
 	if !ok || !read(w, r, &in) {
 		return
+	}
+	var program *programprice.Size
+	if p := in.Program; p != nil {
+		if in.Platform != "" || in.PhoneID != "" || p.Stays != in.Renewable ||
+			p.CPUs < 1 || p.CPUs > 1024 || p.MemoryMiB < 1 || p.MemoryMiB > 4<<20 || p.CardMemoryMiB < 0 || p.CardMemoryMiB > 4<<20 {
+			badRequest(w, "a program has cpus, memory_mib and card_memory_mib, stays when the hold is renewable, and no platform or phone")
+			return
+		}
+		program = &programprice.Size{CPUs: p.CPUs, MemoryMiB: p.MemoryMiB, CardMemoryMiB: p.CardMemoryMiB, Stays: p.Stays}
 	}
 	if !slices.Contains([]string{"", "ios", "android"}, in.Platform) {
 		badRequest(w, `platform must be "ios" or "android"`)
@@ -327,6 +348,7 @@ func (d *CreditDeps) reserve(w http.ResponseWriter, r *http.Request) {
 	h, err := d.Ledger.Reserve(r.Context(), ledger.Order{
 		BuildID: id, Platform: in.Platform, WorkspaceID: in.WorkspaceID, APIKey: in.APIKey,
 		Minutes: ledger.StartedMinutes(time.Duration(in.TimeoutSecs) * time.Second), Renewable: in.Renewable, PhoneID: in.PhoneID,
+		Program: program,
 	})
 	d.answer(w, r, toJSON(h), err)
 }
@@ -565,6 +587,10 @@ func (d *CreditDeps) account(w http.ResponseWriter, r *http.Request) {
 	if err == nil {
 		phones, err = d.Ledger.Phones(r.Context(), workspace)
 	}
+	var programs programprice.Prices
+	if err == nil {
+		programs, err = d.Ledger.ProgramPrices(r.Context())
+	}
 	d.answer(w, r, struct {
 		WorkspaceID uuid.UUID  `json:"workspace_id"`
 		Available   int64      `json:"available,string"`
@@ -572,7 +598,18 @@ func (d *CreditDeps) account(w http.ResponseWriter, r *http.Request) {
 		Frozen      bool       `json:"frozen"`
 		Prices      pricesJSON `json:"prices_per_minute"`
 		Phones      phonesJSON `json:"phones"`
-	}{a.WorkspaceID, a.Available, a.Reserved, a.FrozenAt != nil, prices, toPhonesJSON(phones)}, err)
+		// What a minute of a program costs, by its size (shared/programprice).
+		Programs programPricesJSON `json:"program_prices"`
+		// What the programs that run have been charged so far. It is a part of Reserved.
+		ProgramsUsed int64 `json:"programs_used,string"`
+	}{a.WorkspaceID, a.Available, a.Reserved, a.FrozenAt != nil, prices, toPhonesJSON(phones),
+		programPricesJSON{programs.Ends, programs.Stays, programs.Card}, a.ProgramsUsed}, err)
+}
+
+type programPricesJSON struct {
+	Ends  int64 `json:"ends,string"`
+	Stays int64 `json:"stays,string"`
+	Card  int64 `json:"card,string"`
 }
 
 // phonesJSON is what a phone of "My phones" costs: the first minutes of its day at the price of
@@ -614,6 +651,8 @@ type accountJSON struct {
 	FrozenAt    *time.Time `json:"frozen_at,omitempty"`
 	FrozenWhy   string     `json:"frozen_why,omitempty"`
 	UpdatedAt   time.Time  `json:"updated_at"`
+	// What the programs that run have been charged so far, a part of Reserved.
+	ProgramsUsed int64 `json:"programs_used,string"`
 }
 
 // overview is what an operator sees: the balances and the open holds, oldest first.

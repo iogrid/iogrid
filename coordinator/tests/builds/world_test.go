@@ -59,12 +59,17 @@ func random() string {
 func eventually(t *testing.T, what string, ok func() bool) {
 	t.Helper()
 	// Longer than the minute for which a Mac counts as connected after its last poll.
-	for deadline := time.Now().Add(90 * time.Second); time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
+	within(t, 90*time.Second, what, ok)
+}
+
+func within(t *testing.T, long time.Duration, what string, ok func() bool) {
+	t.Helper()
+	for deadline := time.Now().Add(long); time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
 		if ok() {
 			return
 		}
 	}
-	t.Fatalf("waited 90 s for %s", what)
+	t.Fatalf("waited %s for %s", long, what)
 }
 
 // output is what a program printed.
@@ -169,7 +174,7 @@ func newWorld(t *testing.T) *world {
 		"BUILD_GATEWAY_S3_ACCESS_KEY_ID=test", "BUILD_GATEWAY_S3_SECRET_ACCESS_KEY=test-secret",
 		// Two, for that of a Mac that has gone keeps its place until everybody is sure of it.
 		"BUILD_GATEWAY_DEMO_ORDERS=2", "BUILD_GATEWAY_DEMOS=on", "BUILD_GATEWAY_DEMO_PAGE_URL=" + website + "/demo", "BUILD_GATEWAY_DEMO_KIT=" + kit,
-		"BUILD_GATEWAY_ANDROID=on", "BUILD_GATEWAY_DEMO_KIT_ANDROID=" + kit, "BUILD_GATEWAY_PHONES_WHOLE=android",
+		"BUILD_GATEWAY_PROGRAMS=on", "BUILD_GATEWAY_ANDROID=on", "BUILD_GATEWAY_DEMO_KIT_ANDROID=" + kit, "BUILD_GATEWAY_PHONES_WHOLE=android",
 		"BUILD_GATEWAY_DEMO_DEVICE_URL=" + strings.Replace(w.front.build, "https://", "wss://", 1), "DEMO_GATEWAY_TOKEN=" + demoToken,
 	}, common...)
 	w.demos.env = []string{"BUILD_GATEWAY_URL=" + w.gateway.url(), "DEMO_GATEWAY_TOKEN=" + demoToken,

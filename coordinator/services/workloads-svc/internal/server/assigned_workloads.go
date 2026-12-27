@@ -70,17 +70,31 @@ func macFromQuery(providerID string, q url.Values) store.Mac {
 	}
 	m.SaysMemory = q.Has("memory_mib")
 	m.MemoryMiB, m.MachinesMiB = mebibytes(q.Get("memory_mib")), mebibytes(q.Get("machines_mib"))
+	m.Program = store.Offer{
+		CPUs: min(mebibytes(q.Get("program_cpus")), 4096), MemoryMiB: mebibytes(q.Get("program_memory_mib")),
+		CardMemoryMiB: mebibytes(q.Get("program_card_memory_mib")), DiskMiB: min(max(atoi(q.Get("program_disk_mib")), 0), maxDiskMiB),
+		Internet: q.Get("program_internet") == "true",
+	}
+	if p := q.Get("processor"); p == "amd64" || p == "arm64" {
+		m.Program.Processor = p
+	}
 	return m
 }
 
-// mebibytes is 0 for what is no number.
-func mebibytes(s string) int {
-	mib, _ := strconv.Atoi(s)
-	return min(max(mib, 0), maxMemoryMiB)
+// atoi is 0 for what is no number.
+func atoi(s string) int {
+	n, _ := strconv.Atoi(s)
+	return n
 }
 
-// maxMemoryMiB is more than any Mac has.
-const maxMemoryMiB = 16 << 20
+// mebibytes is 0 for what is no number.
+func mebibytes(s string) int { return min(max(atoi(s), 0), maxMemoryMiB) }
+
+// maxMemoryMiB is more than any Mac has, and maxDiskMiB as much as the database takes.
+const (
+	maxMemoryMiB = 16 << 20
+	maxDiskMiB   = 1<<31 - 1
+)
 
 // maxImages is more than fit on a Mac.
 const maxImages = 50
@@ -126,6 +140,7 @@ func shortened(s string, limit int) string {
 func assignedWorkloadsHandler(deps Deps) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		m := macFromQuery(chi.URLParam(r, "providerID"), r.URL.Query())
+		m.Address = sharedserver.Caller(sharedserver.ClientIP(r.Header, r.RemoteAddr))
 		until, stop := sharedserver.UntilStop(r.Context())
 		defer stop()
 		until, cancel := context.WithTimeout(until, deps.PollWait)
@@ -255,6 +270,8 @@ func assignedWorkloadStatusHandler(deps Deps) http.HandlerFunc {
 		// Failure and Measured, see store.Result. A program from before them leaves them out.
 		Failure  string          `json:"failure"`
 		Measured json.RawMessage `json:"measured"`
+		// Stage comes with "running" for a customer's program: fetching, starting, ready.
+		Stage string `json:"stage"`
 	}
 	return func(w http.ResponseWriter, r *http.Request) {
 		var in statusReq
@@ -281,6 +298,12 @@ func assignedWorkloadStatusHandler(deps Deps) http.HandlerFunc {
 		note := in.Note
 		if wl.HasSecrets() {
 			note = ""
+		}
+		if wl.Type == store.TypeProgram {
+			programStatus(deps, w, r, a, dispatcher.ProgramReport{
+				Status: st, Stage: in.Stage, ExitCode: in.ExitCode, Failure: in.Failure, Note: note, Retry: in.Retry,
+			})
+			return
 		}
 		var back bool
 		var err error
@@ -330,6 +353,9 @@ func assignedWorkloadLogsHandler(deps Deps) http.HandlerFunc {
 		Stream string   `json:"stream"`
 		Text   string   `json:"text"`
 		Lines  []string `json:"lines"`
+		// From is where Text begins in all that a customer's program has written. With it a part that
+		// comes twice is kept once.
+		From *uint64 `json:"from"`
 	}
 	return func(w http.ResponseWriter, r *http.Request) {
 		var in logReq
@@ -343,8 +369,16 @@ func assignedWorkloadLogsHandler(deps Deps) http.HandlerFunc {
 			lines = append(lines, in.Text)
 		}
 		lines = append(lines, in.Lines...)
-		a, wl := ownAttempt(deps, w, r, false)
+		a, wl := ownAttempt(deps, w, r, true)
 		if a == nil {
+			return
+		}
+		if wl.Type == store.TypeProgram {
+			programLogs(deps, w, r, a, wl, in.From, strings.Join(lines, "\n"))
+			return
+		}
+		if a.LatestStatus.Terminal() || wl.Status.Terminal() {
+			http.Error(w, "the build has already ended", http.StatusConflict)
 			return
 		}
 		forwarded := 0

@@ -40,6 +40,8 @@ type Deps struct {
 	// BuildGateway passes status, log and files of iOS builds on to the
 	// build-gateway's internal API. nil == not configured.
 	BuildGateway handlers.BuildGatewayForwarder
+	// ProgramLogs passes on what a customer's program has written. nil == not configured.
+	ProgramLogs handlers.ProgramLogs
 	// PollWait is how long a Mac waits for its answer while there is nothing new for it, see
 	// dispatcher.Ask. 0: not at all.
 	PollWait time.Duration

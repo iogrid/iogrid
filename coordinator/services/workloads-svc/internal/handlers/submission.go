@@ -164,6 +164,11 @@ func (h *SubmissionHandler) buildState(ctx context.Context, w *store.Workload) (
 	if n := w.Round(); n > 0 {
 		out.Workload.Labels["given_back"] = strconv.Itoa(n)
 	}
+	if w.Program != nil {
+		if err := h.programState(ctx, w, out.Workload.Labels); err != nil {
+			return nil, err
+		}
+	}
 	if w.Status == store.StatusQueued && h.Dispatcher != nil {
 		place, reason, err := h.Dispatcher.Waiting(ctx, w)
 		if err != nil {

@@ -145,6 +145,8 @@ func Load() (*Config, error) {
 		OpenBuilds:          number("IOGRID_CREDIT_OPEN_BUILDS", 10),
 		BuildsPerHour:       number("IOGRID_CREDIT_BUILDS_PER_HOUR", 100),
 		WorkspaceOpenBuilds: number("IOGRID_CREDIT_WORKSPACE_OPEN_BUILDS", 20),
+		OpenPrograms:        number("IOGRID_CREDIT_OPEN_PROGRAMS", 50),
+		ProgramsPerHour:     number("IOGRID_CREDIT_PROGRAMS_PER_HOUR", 500),
 		GrantMax:            int64(number("IOGRID_CREDIT_GRANT_MAX", 1000)) * ledger.Grid,
 		GrantsPerDay:        int64(number("IOGRID_CREDIT_GRANTS_PER_DAY", 10000)) * ledger.Grid,
 		BookedPerDay:        int64(number("IOGRID_CREDIT_BOOKED_PER_DAY", 10000)) * ledger.Grid,
