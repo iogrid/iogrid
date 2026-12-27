@@ -42,7 +42,9 @@ The secret `TESTFLIGHT_PLAN`. It names a person, so it lies in no file of a repo
 
 The first target is the app: its identifier has to have an entry in App Store Connect, which only a person can make, on
 Apple's website. `internal` is for a member of the team: Apple then reviews nothing. **Whoever writes `encryption` answers
-for it**; when the app itself says it (`ITSAppUsesNonExemptEncryption`), the step is not needed.
+for it**; when the app itself says it (`ITSAppUsesNonExemptEncryption`), the step is not needed. For an algorithm of one's
+own, and for standard ones in France, Apple gets a declaration. For the rest it takes none, and the build is marked as one
+that needs no document ([Apple's table](https://developer.apple.com/help/app-store-connect/reference/app-information/export-compliance-documentation-for-encryption)).
 
 ## The file
 
@@ -53,8 +55,8 @@ openssl enc -aes-256-cbc -pbkdf2 -iter 600000 -salt -pass file:key.txt -in app.i
 gh release create testflight-app app.bin --draft --title testflight-app --notes "A locked file on its way."
 ```
 
-`key.txt` holds one line of random letters, and the same line is the secret `TESTFLIGHT_FILE_KEY`. Take the draft away when
-the app has arrived.
+`key.txt` holds one line of random letters, and the same line is the secret `TESTFLIGHT_FILE_KEY`:
+`gh secret set TESTFLIGHT_FILE_KEY < key.txt`. Take the draft away when the app has arrived.
 
 ## The result
 

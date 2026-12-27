@@ -36,13 +36,13 @@ func TestWhatItCanNeverDo(t *testing.T) {
 				t.Errorf("%s: %s takes something away", step, what)
 			}
 			for _, no := range []string{"certificates", "devices", "bundleId", "users", "appStore", "Submission", "/v1/apps", "/v1/builds"} {
-				if strings.Contains(what, no) {
+				if strings.Contains(what, no) && (step != "declare" || what != "PATCH /v1/builds/{id}") {
 					t.Errorf("%s: %s", step, what)
 				}
 			}
 		}
 	}
-	if changes != 10 || len(writes["look"]) != 0 {
+	if changes != 11 || len(writes["look"]) != 0 {
 		t.Errorf("%d changes are possible, %d of them while it looks", changes, len(writes["look"]))
 	}
 	for _, c := range []struct {
@@ -64,6 +64,9 @@ func TestWhatItCanNeverDo(t *testing.T) {
 		{"upload", "PATCH", "/v1/buildUploadFiles/a_b-1", true},
 		{"upload", "PATCH", "/v1/buildUploadFiles/a/../b", false},
 		{"upload", "PATCH", "/v1/builds/ab", false},
+		{"invite", "PATCH", "/v1/builds/ab", false},
+		{"declare", "PATCH", "/v1/builds/ab", true},
+		{"declare", "DELETE", "/v1/builds/ab", false},
 	} {
 		if got := (&apple{step: c.step}).allowed(c.method, c.path); got != c.may {
 			t.Errorf("%s: %s %s: %v", c.step, c.method, c.path, got)
@@ -327,9 +330,24 @@ func TestInviteAndDeclare(t *testing.T) {
 	if err := j.declare(bg); err != nil {
 		t.Fatal(err)
 	}
-	if len(s.changes) != 2 || !strings.Contains(s.changes[0], `"containsThirdPartyCryptography":true`) || !strings.Contains(s.changes[0], `"availableOnFrenchStore":false`) {
-		t.Errorf("%v", s.changes)
+	if len(s.changes) != 1 || s.changes[0] != `PATCH /v1/builds/new {"data":{"attributes":{"usesNonExemptEncryption":false},"id":"new","type":"builds"}}` {
+		t.Errorf("standard algorithms and not in France: %v", s.changes)
 	}
+	for said, words := range map[bool]string{false: "", true: "says that Apple needs a document"} {
+		s.changes, s.things["/v1/builds"][0]["attributes"].(map[string]any)["usesNonExemptEncryption"] = nil, said
+		if err := j.declare(bg); (err == nil) != (words == "") || err != nil && !strings.Contains(err.Error(), words) || len(s.changes) != 0 {
+			t.Errorf("a build that says %t itself: %v %v", said, err, s.changes)
+		}
+	}
+	yes, no := true, false
+	for name, e := range map[string]*encryption{"in France": {"a try", &no, &yes, &yes}, "an algorithm of its own": {"a try", &yes, &no, &no}} {
+		s.changes, j.plan.Encryption = nil, e
+		if err := j.declare(bg); err != nil || len(s.changes) != 2 || !strings.HasPrefix(s.changes[0], "POST /v1/appEncryptionDeclarations ") ||
+			!strings.Contains(s.changes[1], `"id":"new"`) {
+			t.Errorf("%s: %v %v", name, err, s.changes)
+		}
+	}
+	s.changes = nil
 	j, out, _ := s.job(t, "invite")
 	s.changes = nil
 	if err := j.invite(bg); err != nil {

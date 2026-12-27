@@ -38,6 +38,8 @@ run() {
     look | declare | invite) ;;
     profiles) call+=(--out "$result/profiles") ;;
     upload)
+      # A secret that was set from a file keeps the end of its line, and openssl would take that for a letter of the key.
+      TESTFLIGHT_FILE_KEY=${TESTFLIGHT_FILE_KEY%$'\n'}
       if ! openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -pass env:TESTFLIGHT_FILE_KEY -in "$work/locked/app.bin" -out "$work/app.ipa"; then
         echo "It stopped before the first call to Apple: the locked file of the app is not there or does not open."
         exit 2
