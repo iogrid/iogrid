@@ -11,7 +11,7 @@ export const metadata: Metadata = {
 // /privacy (Closes #462). Plain-language privacy notice describing
 // each data flow + the GDPR / CCPA / Turkish KVKK obligations attached.
 
-const LAST_UPDATED = "2026-12-27";
+const LAST_UPDATED = "2026-12-28";
 
 const SECTIONS = [
   {
@@ -24,7 +24,7 @@ const SECTIONS = [
   },
   {
     h: "3. What we collect — customers",
-    body: "Your mail address and your workspaces. For each sign-in the IP address and the browser, so that you can see it and end it. API keys that you make on the website, as hashes. The source, the settings and the results of your builds, and the apps that you send for your phones. How long they ran, and how much traffic your VPN carried. What you do in a phone of yours, where its card says that it is saved: what its apps and the phone itself keep, and with it what you typed into them. We save it encrypted, with a key of its own for each phone. Whoever owns the machine that your phone runs on could look at it while the phone is open. Your balance and your payments, and the address of a Solana wallet if you connect one.",
+    body: "Your mail address and your workspaces. For each sign-in the IP address and the browser, so that you can see it and end it. API keys that you make on the website, as hashes. The source, the settings and the results of your builds, and the apps that you send for your phones. How long they ran, and how much traffic your VPN carried. What you do in a phone of yours, where its card says that it is saved: what its apps and the phone itself keep, and with it what you typed into them. We save it encrypted, with a key of its own for each phone. Whoever owns the machine that your phone runs on could look at it while the phone is open. What you send to our AI models, a sound or a text, goes to a computer that ioGrid has checked, and neither it nor the answer is kept: we write down which model it was, how much it was and what it cost. Your balance and your payments, and the address of a Solana wallet if you connect one.",
   },
   {
     h: "4. What we collect — visitors",
