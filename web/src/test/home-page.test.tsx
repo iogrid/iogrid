@@ -453,8 +453,9 @@ describe("the five services", () => {
     await open();
     expect(services()[4]).toBe("VPN My iPhone, through my own home");
     expect(five()[4]).toHaveClass("runs");
+    expect(five()[4]).toHaveTextContent("Lets my iPhone out only if I say yes");
     expect(within(five()[4]!).getAllByRole("link").map((l) => l.getAttribute("href"))).toEqual(["/use/vpn", "/use/vpn"]);
-    expect(within(five()[4]!).getByRole("link", { name: "Add my iPhone" })).toBeInTheDocument();
+    expect(within(five()[4]!).getByRole("link", { name: "Add a device" })).toBeInTheDocument();
     expect(within(five()[4]!).queryByRole("button")).toBeNull();
     // What opens there says nothing of the others.
     expect(services().slice(2, 4).every((s) => s.includes("Coming"))).toBe(true);
