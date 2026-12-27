@@ -129,7 +129,7 @@ export async function checkPass(text: string, keys: Keys, needs: Needs, now = Da
 async function signed(text: string, keys: Keys): Promise<Pass> {
   const parts = text.split(".");
   const head = bytesOf(parts[0]);
-  const id = head && HEAD.exec(new TextDecoder().decode(head))?.[1];
+  const id = head && HEAD.exec(new TextDecoder("utf-8", { ignoreBOM: true }).decode(head))?.[1];
   if (text.length > LONGEST_TEXT || parts.length !== 3 || !bytesOf(id, 32) || !bytesOf(parts[2], 64)) {
     throw new Refused("form");
   }
@@ -148,14 +148,38 @@ async function signed(text: string, keys: Keys): Promise<Pass> {
   return pass;
 }
 
+const FIELDS = ["iss", "jti", "iat", "exp", "order", "run", "level", "checked", "version", "room"];
+
+/**
+ * Whether each field is there once and the times are written as whole numbers. JSON.parse does not say it: it takes
+ * the last one of a field that comes twice, and 1.8e9 for 1800000000. `json` is an object that it has read.
+ */
+function writtenAsWeDo(json: string): boolean {
+  const parts = json.match(/"(?:[^"\\]|\\.)*"|[{}[\]:,]|[^\s"{}[\]:,]+/g) ?? [];
+  const seen: string[] = [];
+  let depth = 0;
+  for (const [i, part] of parts.entries()) {
+    if (part === "}" || part === "]") depth--;
+    if (depth === 1 && parts[i + 1] === ":") {
+      const name = JSON.parse(part) as string;
+      if (FIELDS.includes(name)) seen.push(name);
+      if ((name === "iat" || name === "exp") && !/^\d+$/.test(parts[i + 2])) return false;
+    }
+    if (part === "{" || part === "[") depth++;
+  }
+  return seen.length === FIELDS.length && new Set(seen).size === FIELDS.length;
+}
+
 function read(body: Uint8Array): Pass | undefined {
   let b: Record<string, unknown> | null;
+  let json: string;
   try {
-    b = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(body));
+    json = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(body);
+    b = JSON.parse(json);
   } catch {
     return undefined;
   }
-  if (typeof b !== "object" || b === null) return undefined;
+  if (typeof b !== "object" || b === null || !writtenAsWeDo(json)) return undefined;
   const { iss, jti, iat, exp, order, run, level, checked, version, room } = b;
   const isId = (v: unknown): v is string => typeof v === "string" && ID.test(v);
   const isTime = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) > 0;

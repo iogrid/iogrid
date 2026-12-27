@@ -144,7 +144,9 @@ impl Keys {
         UnparsedPublicKey::new(&ED25519, key)
             .verify(signed.as_bytes(), &signature)
             .map_err(|_| Refusal::Signature)?;
-        let pass: Pass = serde_json::from_slice(&decode(body).ok_or(form)?).map_err(|_| form)?;
+        // Read as text first: in a field that it does not know, the library passes over bytes that are none.
+        let body = String::from_utf8(decode(body).ok_or(form)?).map_err(|_| form)?;
+        let pass: Pass = serde_json::from_str(&body).map_err(|_| form)?;
         let good = pass.iss == "iogrid"
             && [&pass.jti, &pass.order, &pass.run]
                 .into_iter()

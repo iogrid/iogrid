@@ -65,7 +65,7 @@ func (k *Keys) UnmarshalJSON(raw []byte) error {
 	}
 	var public []ed25519.PublicKey
 	for _, one := range set.Keys {
-		x, err := b64.DecodeString(one.X)
+		x, err := decode(one.X)
 		if err == nil && len(x) == ed25519.PublicKeySize && one.Kty == "OKP" && one.Crv == "Ed25519" && one.Use == "sig" && one.Kid == KeyID(x) {
 			public = append(public, x)
 		}

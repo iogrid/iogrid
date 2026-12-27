@@ -57,7 +57,7 @@ A signed text of RFC 7515 with three parts: `<head>.<body>.<signature>`, each in
 {"alg":"EdDSA","kid":"<id of the key>","typ":"iogrid-pass+jwt"}
 ```
 
-**The body** is one JSON object. Every field is needed. One that a door does not know is left out; one that it has to understand will come with another `typ`.
+**The body** is one JSON object. Every field is needed, and one that comes twice is refused. Names are compared to the letter, and a time is written with digits only. One that a door does not know is left out; one that it has to understand will come with another `typ`.
 
 | Field | |
 |---|---|

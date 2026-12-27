@@ -127,6 +127,11 @@ func makePasses() []aPass {
 	add("a fourth part", Form, between, good+".", nil)
 	add("with = at the end", Form, between, good+"==", nil)
 	add("its last letter written in another way", Form, between, otherLastLetter(good), nil)
+	add("with a line end", Form, between, good+"\n", nil)
+	add("a line end in its signature", Form, between, good[:len(good)-4]+"\r\n"+good[len(good)-4:], nil)
+	add("a line end in its head", Form, between, good[:4]+"\n"+good[4:], nil)
+	add("a mark of the byte order before its head", Form, between, withHead("\ufeff"+head, aBody(nil), ours), nil)
+	add("a mark of the byte order before its body", Form, between, withHead(head, append([]byte("\ufeff"), aBody(nil)...), ours), nil)
 	add("without an algorithm", Form, between, withHead(strings.Replace(head, "EdDSA", "none", 1), aBody(nil), ours), nil)
 	add("our public key as a password", Form, between, withHead(strings.Replace(head, "EdDSA", "HS256", 1), aBody(nil), func(s []byte) []byte {
 		mac := hmac.New(sha256.New, ourKey.Public().(ed25519.PublicKey))
@@ -140,6 +145,22 @@ func makePasses() []aPass {
 	for _, name := range []string{"iss", "jti", "iat", "exp", "order", "run", "level", "checked", "version", "room"} {
 		signed("without "+name, Form, map[string]any{name: nil})
 	}
+	signed("ORDER and no order", Form, map[string]any{"order": nil, "ORDER": anOrder})
+	// The K in it is the sign for Kelvin, which some readers of JSON take for a k.
+	signed("a field that only looks like checked", NotChecked, map[string]any{"checked": false, "chec\u212aed": true})
+	written := func(name, before, after string) {
+		body := string(aBody(nil))
+		if strings.Count(body, before) != 1 {
+			panic(name)
+		}
+		add(name, Form, between, sign([]byte(strings.Replace(body, before, after, 1)), ourKey), nil)
+	}
+	order := `"order":"` + anOrder + `"`
+	written("two orders, and the last one is right", order, `"order":"`+another+`",`+order)
+	written("two orders, and the first one is right", order, order+`,"order":"`+another+`"`)
+	written("a time with an exponent", `"iat":1800000000`, `"iat":1.8e9`)
+	written("a time with a point", `"iat":1800000000`, `"iat":1800000000.0`)
+	written("bytes that are no text", order, order+",\"later\":\"\xff\"")
 	signed("of somebody else", Form, map[string]any{"iss": "other"})
 	signed("good for 601 s", Form, map[string]any{"exp": begins + 601})
 	signed("ends before it begins", Form, map[string]any{"exp": begins - 1})

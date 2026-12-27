@@ -9,6 +9,7 @@
 package room
 
 import (
+	"bytes"
 	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
@@ -18,6 +19,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // Level says what a computer has shown of itself. Each one includes those before it.
@@ -112,8 +114,20 @@ type body struct {
 
 var (
 	idRe = regexp.MustCompile(`^[0-9a-f]{32}$`)
-	b64  = base64.RawURLEncoding.Strict() // one way to write each value
+	b64  = base64.RawURLEncoding.Strict()
+
+	// fields are the names of a body. All are needed.
+	fields = []string{"iss", "jti", "iat", "exp", "order", "run", "level", "checked", "version", "room"}
 )
+
+// decode reads base64url, and there is one way to write each value. The library passes over line ends, also when
+// it is strict. Then one pass would have many texts, and an envelope be closed for one that no room has.
+func decode(s string) ([]byte, error) {
+	if strings.ContainsAny(s, "\r\n") {
+		return nil, errors.New("room: a line end in base64url")
+	}
+	return b64.DecodeString(s)
+}
 
 // Check returns the pass if one of our keys has signed it and it is what the door needs now. The error is
 // a Refusal.
@@ -157,7 +171,7 @@ func (k Keys) read(text string) (Pass, error) {
 	if key, known := k.byID[keyID]; !known || !ed25519.Verify(key, []byte(signed), signature) {
 		return Pass{}, Signature
 	}
-	raw, err := b64.DecodeString(signed[strings.IndexByte(signed, '.')+1:])
+	raw, err := decode(signed[strings.IndexByte(signed, '.')+1:])
 	if err != nil {
 		return Pass{}, Form
 	}
@@ -175,25 +189,57 @@ func split(text string) (keyID string, signature []byte, ok bool) {
 	if len(text) > longest || len(parts) != 3 {
 		return "", nil, false
 	}
-	head, err := b64.DecodeString(parts[0])
+	head, err := decode(parts[0])
 	if err != nil {
 		return "", nil, false
 	}
 	keyID, before := strings.CutPrefix(string(head), headBefore)
 	keyID, after := strings.CutSuffix(keyID, headAfter)
-	if id, err := b64.DecodeString(keyID); !before || !after || err != nil || len(id) != keySize {
+	if id, err := decode(keyID); !before || !after || err != nil || len(id) != keySize {
 		return "", nil, false
 	}
-	signature, err = b64.DecodeString(parts[2])
+	signature, err = decode(parts[2])
 	return keyID, signature, err == nil && len(signature) == ed25519.SignatureSize
 }
 
+// known returns the fields of a body, each as it is written. The library reads more than the other languages do:
+// ORDER for order, the last one of a field that comes twice, and bytes that are no text.
+func known(raw []byte) (map[string]json.RawMessage, bool) {
+	if !utf8.Valid(raw) || !json.Valid(raw) {
+		return nil, false
+	}
+	read := json.NewDecoder(bytes.NewReader(raw))
+	if first, err := read.Token(); err != nil || first != json.Delim('{') {
+		return nil, false
+	}
+	all := map[string]json.RawMessage{}
+	for read.More() {
+		token, err := read.Token()
+		var value json.RawMessage
+		if err != nil || read.Decode(&value) != nil {
+			return nil, false
+		}
+		name, _ := token.(string)
+		if _, twice := all[name]; twice {
+			return nil, false
+		}
+		if slices.Contains(fields, name) {
+			all[name] = value
+		}
+	}
+	return all, len(all) == len(fields)
+}
+
 func parse(raw []byte) (Pass, bool) {
-	var b body
-	if err := json.Unmarshal(raw, &b); err != nil {
+	known, ok := known(raw)
+	if !ok {
 		return Pass{}, false
 	}
-	key, err := b64.DecodeString(b.Room)
+	var b body
+	if raw, err := json.Marshal(known); err != nil || json.Unmarshal(raw, &b) != nil {
+		return Pass{}, false
+	}
+	key, err := decode(b.Room)
 	_, version := parseVersion(b.Version)
 	if err != nil || len(key) != keySize || !version || b.Issuer != issuer || b.Checked == nil || !b.Level.AtLeast(Standard) ||
 		!idRe.MatchString(b.ID) || !idRe.MatchString(b.Order) || !idRe.MatchString(b.Run) ||
