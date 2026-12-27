@@ -29,3 +29,4 @@
 - [0014 — A customer's own program runs on somebody's computer](./0014-programs-on-somebodys-computer.md)
 - [0015 — The line: a computer connects outwards, and requests come back over it](./0015-the-line.md)
 - [0019 — AI on a Mac's own graphics chip](./0019-ai-on-a-macs-own-chip.md)
+- [0021 — The pass of a room, and the closed envelope](./0021-the-pass-of-a-room.md)
