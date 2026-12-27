@@ -85,8 +85,8 @@ func TestProgramsAndCallsForAIOfAnAccount(t *testing.T) {
 	l.ends(t, c, 7, 7) // the call was on its way
 	l.ages(t, 11*time.Minute)
 	l.leaves(t, ws, Grid-7*unit, 0)
-	his := Sum{Builds: 1, Amount: 7 * unit / 100 * 85}
-	l.shows(t, c.Owner, his, map[string]Sum{Payable: his})
+	paid := Sum{Builds: 1, Amount: 7 * unit / 100 * 85}
+	l.shows(t, c.Owner, paid, map[string]Sum{Payable: paid})
 }
 
 // After the end nothing is paid to them any more, and what is no record of money is gone.
