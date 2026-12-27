@@ -53,13 +53,14 @@ pub async fn host(folder: &Path, model: &str, neural: bool, run: &str) -> Result
         own = files.pack(); // everything of it is there
     }
     let scratch = files.scratch(run);
-    let command = in_sandbox(&model.command(&files.pack(), &own, &scratch), |name| {
-        match name {
+    let command = in_sandbox(
+        &model.command(&files.pack(), &own, &scratch),
+        |name| match name {
             "PACK" => files.pack(),
             "MODEL" => own.clone(),
             _ => scratch.clone(),
-        }
-    });
+        },
+    );
     limit()?;
     let program = start(command, &scratch, model.speaks)?;
     let exit = hold(program, tokio::io::stdin(), model.memory_limit_mib()).await;
@@ -154,7 +155,14 @@ async fn hold(mut program: Child, mut life: impl AsyncRead + Unpin, most_mib: u6
     let ended = match ended {
         Some(ended) => ended,
         None => {
-            let _ = killpg(group, if memory { Signal::SIGKILL } else { Signal::SIGTERM });
+            let _ = killpg(
+                group,
+                if memory {
+                    Signal::SIGKILL
+                } else {
+                    Signal::SIGTERM
+                },
+            );
             match tokio::time::timeout(GRACE, program.wait()).await {
                 Ok(ended) => ended,
                 Err(_) => {
@@ -377,7 +385,12 @@ mod tests {
     #[tokio::test]
     async fn only_a_model_of_the_list_and_a_plain_run() {
         let here = tempfile::tempdir().unwrap();
-        for (model, run) in [("sh", "a"), ("piper", ""), ("piper", "../a"), ("piper", "a b")] {
+        for (model, run) in [
+            ("sh", "a"),
+            ("piper", ""),
+            ("piper", "../a"),
+            ("piper", "a b"),
+        ] {
             assert!(host(here.path(), model, false, run).await.is_err());
         }
     }

@@ -495,7 +495,7 @@ mod tests {
         // One that is longer is read no further than the list says.
         file = leaked(WORDS, "longer.bin");
         files.fetch(&file, 1, &|_| ()).await.unwrap();
-        file = leaked(WORDS, "missing.bin");
+        file = leaked(b"others", "missing.bin");
         let why = files.fetch(&file, 1, &|_| ()).await.unwrap_err();
         assert!(why.contains("404"), "{why}");
     }

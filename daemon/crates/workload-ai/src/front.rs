@@ -232,8 +232,7 @@ async fn ask(
     request: Request<Full<Bytes>>,
 ) -> Result<(Response<Incoming>, JoinSet<()>), BodyError> {
     let way = UnixStream::connect(socket).await?;
-    let (mut sender, connection) =
-        hyper::client::conn::http1::handshake(TokioIo::new(way)).await?;
+    let (mut sender, connection) = hyper::client::conn::http1::handshake(TokioIo::new(way)).await?;
     let mut way = JoinSet::new();
     way.spawn(async move {
         let _ = connection.await;

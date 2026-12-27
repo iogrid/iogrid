@@ -6,7 +6,8 @@ use http_body_util::{BodyExt, Full};
 use hyper::service::service_fn;
 use hyper::{Request, Response, StatusCode};
 use hyper_util::rt::TokioIo;
-use iogrid_workload_program::{is_ready, request, Body};
+use iogrid_workload_program::place::{is_ready, request};
+use iogrid_workload_program::Body;
 use serde_json::{json, Value};
 use tokio::net::UnixListener;
 use tokio::task::JoinSet;
@@ -84,7 +85,10 @@ impl Program for Pretended {
     }
 }
 
-struct Hosts(Arc<Engine>, watch::Sender<Option<i32>>);
+/// How each program ends, in the order in which they began.
+type Exits = Arc<Mutex<Vec<watch::Sender<Option<i32>>>>>;
+
+struct Hosts(Arc<Engine>, Exits);
 
 impl Host for Hosts {
     fn has(&self, model: &Model) -> bool {
@@ -124,8 +128,9 @@ impl Host for Hosts {
                 });
             }
         });
-        self.1.send_replace(None);
-        Ok(Box::new(Pretended(all, self.1.clone())))
+        let exit = watch::Sender::new(None);
+        self.1.lock().push(exit.clone());
+        Ok(Box::new(Pretended(all, exit)))
     }
     fn scratch(&self, run: &str) -> PathBuf {
         self.0.folder.path().join(run)
@@ -178,15 +183,15 @@ struct Set {
     place: Arc<AiPlace>,
     taken: Arc<AtomicBool>,
     waits: Arc<watch::Sender<bool>>,
-    exits: watch::Sender<Option<i32>>,
+    exits: Exits,
 }
 
 fn set(room_mib: u32) -> Set {
     let engine = Engine::new();
     let mac = Shared2::default();
     let (taken, waits) = (Arc::clone(&mac.taken), Arc::clone(&mac.waits));
-    let exits = watch::Sender::new(None);
-    let host = Hosts(Arc::clone(&engine), exits.clone());
+    let exits = Exits::default();
+    let host = Hosts(Arc::clone(&engine), Arc::clone(&exits));
     Set {
         engine,
         place: Arc::new(AiPlace::new(Arc::new(host), Arc::new(mac), room_mib)),
@@ -241,10 +246,13 @@ async fn a_model_answers_like_any_program() {
     let sound = set.begin("whisper-small.en", 1).await;
     set.engine.gate.add_permits(1);
     let (status, said) = set.call(&sound, "a sound").await.unwrap();
-    assert_eq!((status, &said["asked"]), (StatusCode::OK, &json!("a sound")));
+    assert_eq!(
+        (status, &said["asked"]),
+        (StatusCode::OK, &json!("a sound"))
+    );
     // Its own words are the only ones in its log.
     let log = set.place.log(&sound.run_id, 0).await.unwrap();
-    assert_eq!((log.bytes, log.next), (b"ready\n".to_vec(), 6));
+    assert_eq!((&log.bytes[..], log.next), (&b"ready\n"[..], 6));
     for path in ["/", "/slots", "/v1/chat/completions", "/inference"] {
         let (status, _) = ask(&set.place, &sound.run_id, path, String::new()).await;
         assert_eq!(status, StatusCode::NOT_FOUND, "{path}");
@@ -345,7 +353,9 @@ async fn an_order_brings_nothing_but_a_name() {
         with(&|o| o.image = "iogrid.org/ai/../../bin/sh".into()),
         with(&|o| o.arguments.0 = vec!["--model".into(), "/etc/passwd".into()]),
         with(&|o| {
-            o.settings.0.insert("DYLD_INSERT_LIBRARIES".into(), "x".into());
+            o.settings
+                .0
+                .insert("DYLD_INSERT_LIBRARIES".into(), "x".into());
         }),
         with(&|o| o.internet = true),
         with(&|o| o.port = 22),
@@ -371,10 +381,7 @@ async fn a_mac_takes_what_fits_and_what_it_has() {
     assert_eq!(set.place.could_take(), small);
     let _sound = set.begin("whisper-small.en", 1).await;
     // Not a second copy of one program, and not more than fits beside it.
-    assert_eq!(
-        set.place.could_take(),
-        ["piper", "whisper-large-v3-turbo"]
-    );
+    assert_eq!(set.place.could_take(), ["piper", "whisper-large-v3-turbo"]);
     set.engine.has.lock().retain(|m| *m != "piper");
     assert_eq!(set.place.could_take(), ["whisper-large-v3-turbo"]);
     let why = set.place.prepare(&order("piper", 2)).await;
@@ -391,7 +398,7 @@ async fn a_mac_takes_what_fits_and_what_it_has() {
 async fn a_program_that_ends_by_itself_goes_elsewhere() {
     let set = set(8000);
     let voice = set.begin("piper", 1).await;
-    set.exits.send_replace(Some(0));
+    set.exits.lock()[0].send_replace(Some(0));
     let over = set.place.ended(&voice.run_id).await;
     assert!(matches!(over, Err(Trouble::Here(w)) if w == "piper has ended by itself with 0"));
     assert!(!set.taken.load(SeqCst));

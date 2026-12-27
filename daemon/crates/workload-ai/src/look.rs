@@ -49,9 +49,7 @@ pub async fn chip() -> Chip {
         &["-r", "-d", "1", "-w", "0", "-c", "IOAccelerator"],
     );
     Chip {
-        chip: sysctl("machdep.cpu.brand_string")
-            .await
-            .unwrap_or_default(),
+        chip: sysctl("machdep.cpu.brand_string").await.unwrap_or_default(),
         macos: say("/usr/bin/sw_vers", &["-productVersion"])
             .await
             .unwrap_or_default(),

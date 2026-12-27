@@ -172,7 +172,8 @@ impl Call {
                 (format!("multipart/form-data; boundary={edge}"), body, text)
             }
             Kind::Speech => {
-                let body = json!({"input": SENTENCE, "voice": model.voices[0], "response_format": "wav"});
+                let body =
+                    json!({"input": SENTENCE, "voice": model.voices[0], "response_format": "wav"});
                 (json, body.to_string().into_bytes(), String::new())
             }
             Kind::Chat => {
@@ -248,8 +249,7 @@ async fn ask(
     let host = hyper::header::HeaderValue::from_static("localhost");
     request.headers_mut().insert(HOST, host);
     let way = tokio::net::UnixStream::connect(socket).await?;
-    let (mut sender, connection) =
-        hyper::client::conn::http1::handshake(TokioIo::new(way)).await?;
+    let (mut sender, connection) = hyper::client::conn::http1::handshake(TokioIo::new(way)).await?;
     let mut connections = tokio::task::JoinSet::new();
     connections.spawn(connection);
     let mut answer = sender.send_request(request).await?;
@@ -312,9 +312,15 @@ mod tests {
 
     #[test]
     fn words_are_counted_and_not_their_form() {
-        assert_eq!(wrong_percent("One, two three four.", "one two THREE four"), 0);
+        assert_eq!(
+            wrong_percent("One, two three four.", "one two THREE four"),
+            0
+        );
         assert_eq!(wrong_percent("one two three four", "one two four"), 25);
-        assert_eq!(wrong_percent("one two three four", "one two tree four five"), 50);
+        assert_eq!(
+            wrong_percent("one two three four", "one two tree four five"),
+            50
+        );
         assert_eq!(wrong_percent("one two three four", ""), 100);
         assert_eq!(wrong_percent("", ""), 0);
     }

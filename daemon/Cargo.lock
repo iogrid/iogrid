@@ -1314,6 +1314,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "iogrid-workload-ai"
+version = "0.1.9"
+dependencies = [
+ "async-trait",
+ "axum",
+ "bytes",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "iogrid-workload-program",
+ "nix",
+ "parking_lot",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "tokio",
+ "tokio-stream",
+ "tracing",
+]
+
+[[package]]
 name = "iogrid-workload-ios"
 version = "0.1.9"
 dependencies = [
