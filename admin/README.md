@@ -6,10 +6,14 @@ Independent Next.js 15 App Router for `admin.iogrid.org` (EPIC #422 Phase 1).
 
 Admin-only staff console. Surfaces:
 
-- `/` — the open alarms of billing-svc, until somebody closes them.
-- `/providers` — paired daemon roster + per-provider transparency audit.
-- `/credit` — what the workspaces have to pay iOS builds from: grant, refund, freeze, the open holds ([`docs/RUNBOOKS.md` §8](../docs/RUNBOOKS.md#8-credit-for-ios-builds-and-alarms)).
+- `/` — Today: the open alarms, money that is in no balance, new Macs that wait for a yes, who asks to come in, a few numbers, the version that is given out. It looks again every 30 seconds.
+- `/people` — a search for a person (by the whole address only), a Mac, a balance, a build or a payment that waits. Below it: `/people/person` (a balance and what happened, giving and taking back GRID, stopping), `/people/macs` with a page for each Mac, `/people/balances`, `/people/asked` ([`docs/RUNBOOKS.md` §8](../docs/RUNBOOKS.md#8-credit-for-ios-builds-and-alarms)).
+- `/versions` — which version each machine has, and giving one out ([§11](../docs/RUNBOOKS.md#11-new-versions-of-the-provider-program)).
 - `/abuse` — the filter rules of antiabuse-svc.
+
+`/alarms`, `/asked`, `/providers` and `/credit` lead on to these (`next.config.ts`).
+
+An address, a name and a text of a person are strange input. An address is looked for in the body of a request, and what one has typed is kept in the memory of the page (`src/components/people/find.ts`): never in an address of ours, never in the browser's storage, never in a log line.
 
 This codebase is **deliberately separate** from `web/`. Strict-separation invariant: never renders `/provide` / `/customer` / `/vpn` — those live in the user-facing `web/` app on `iogrid.org` (Phase 3 will move user-facing from `iogrid.org` → `iogrid.org` apex).
 
@@ -68,9 +72,9 @@ Every secret can also come from a file (`X_FILE`, `DATABASE_BINDING_DIR`): [`doc
 
 In the cluster these come from `infra/k8s/base/admin`. Which Secret holds which key: [`docs/runbooks/2026-05-24-admin-auth-bootstrap.md`](../docs/runbooks/2026-05-24-admin-auth-bootstrap.md).
 
-## What lands in Phase 2.3
+## How it looks
 
-Visual identity (Linear / Notion / Vercel premium-minimal aesthetic) lands in EPIC #422 Phase 2.3. Until then, the chrome here mirrors `web/`'s zinc-on-white shadcn defaults so the move feels lossless. Components in `src/components/ui/` and `src/components/layout/admin-shell.tsx` are the redesign surface.
+The parts in `src/design/` and the values in `src/styles/design-tokens.css` are copies of those in `web/src`, because the two apps are separate packages. Whoever changes a part or a value there changes it here too. Light or dark is what the device says.
 
 ## Refs
 

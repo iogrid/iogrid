@@ -51,7 +51,7 @@ export function OneMac({ id }: { id: string }) {
             below.
           </p>
         ) : null}
-        <div className="two rg">
+        <div className="two rg first">
           <div>
             {mac ? (
               <Section title="What it is">
@@ -63,9 +63,8 @@ export function OneMac({ id }: { id: string }) {
                 ) : null}
               </Section>
             ) : null}
-            <Happens id={id} />
           </div>
-          <div>
+          <div className="side">
             {mac ? (
               <Section title="May it work?">
                 {said ? <Done>{said}</Done> : null}
@@ -109,6 +108,9 @@ export function OneMac({ id }: { id: string }) {
                 {programs.error ? <Trouble>What its program says could not be loaded: {programs.error}</Trouble> : null}
               </Section>
             ) : null}
+          </div>
+          <div>
+            <Happens id={id} />
           </div>
         </div>
       </div>

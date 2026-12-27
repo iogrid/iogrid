@@ -16,18 +16,6 @@
   --color-bad: var(--bad);
   --color-bad-pale: var(--bad-pale);
 
-  /* The old names on the new values, for the pages that are not rebuilt yet. */
-  --color-background: var(--paper);
-  --color-foreground: var(--ink);
-  --color-border: var(--line);
-  --color-muted: var(--line);
-  --color-muted-foreground: var(--soft);
-  --color-destructive: var(--bad);
-  --color-destructive-foreground: var(--ink);
-  --color-success: var(--o);
-  --color-warning: var(--i);
-  --color-warning-foreground: var(--in);
-
   --font-display: var(--fd);
   --font-sans: var(--fs);
   --font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;

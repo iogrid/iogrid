@@ -86,7 +86,7 @@ function whatOf(kind: string, event: AuditEvent): string {
   const more = event.metadata ?? {};
   if (kind === "EVENT_KIND_SCHEDULER_TRANSITION") {
     const [from, to] = [more.from ?? more.from_state, more.to ?? more.to_state];
-    return [from && to ? `From ${from} to ${to}` : "Its state has changed", more.reason].filter(Boolean).join(": ");
+    return [from && to ? `From ${from} to ${to}` : "It does not say from what to what", more.reason].filter(Boolean).join(": ");
   }
   if (/WORKLOAD|ABUSE|EARNINGS/.test(kind)) {
     const bytes = event.bytes && event.bytes !== "0" ? formatBytes(event.bytes) : "";

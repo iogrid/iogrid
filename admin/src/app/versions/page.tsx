@@ -11,6 +11,7 @@ export default function AdminVersionsPage() {
       <Head
         title="Versions"
         lead="Which version of the program each machine has, and which one it should have."
+        back={{ href: "/", word: "Today" }}
       />
       <div className="sec end">
         <Versions />
