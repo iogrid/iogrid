@@ -665,7 +665,7 @@ What it does and why stands in [ADR 0016](adr/0016-a-team-and-leaving.md). It ha
 
 1. The network policies, the ConfigMaps and the token volume of `build-gateway`. `providers-svc` and `build-gateway` get `IDENTITY_SVC_URL`; `billing-svc` has it.
 2. `identity-svc`. In its database `SELECT max(version_id) FROM goose_db_version WHERE is_applied;` says 14.
-3. `billing-svc`, `providers-svc`, `workloads-svc`, `build-gateway`, `telemetry-svc`, `vpn-svc`: each gets the calls by which it forgets somebody. `gateway-bff` looks only whether they are ready, not whether they know these calls, and an older one would stop a deletion in the middle until it is replaced.
+3. `billing-svc`, `providers-svc`, `workloads-svc`, `build-gateway`, `telemetry-svc`, `vpn-svc`: each gets the calls by which it forgets somebody. `gateway-bff` looks only whether they are ready, not whether they know these calls, and an older one would stop a deletion in the middle until it is replaced. With the first release nothing is due for seven days, so there these may also come after `gateway-bff`.
 4. `gateway-bff`. From here on whoever only looks changes nothing any more, `DELETE /api/v1/me` answers 410, and every two minutes it looks for accounts whose seven days are over.
 5. `web` and `admin`.
 
