@@ -105,8 +105,9 @@ spec:
                 configMapKeyRef: {name: build-gateway-config, key: BUILD_GATEWAY_STATIC_PLAN, optional: true}
             - name: PROGRAM_GATEWAY_LINE
               value: "off"
-            # Answers, transcripts and speech (docs/operator/ai-models.md). The two after it say whose the
-            # programs with the models are, and which model is which program.
+            # Answers, transcripts and speech (docs/operator/ai-models.md). The three after it say whose the
+            # programs with the models are, which model is which program, and to which computers the calls of
+            # each customer may go. Without the last one nobody gets an answer.
             - name: PROGRAM_GATEWAY_AI
               value: "off"
             - name: PROGRAM_GATEWAY_AI_WORKSPACE

@@ -154,8 +154,10 @@ func (w *world) End(_ context.Context, call, ws string, units int) error {
 // newWorld opens the door for one model with so many copies.
 func newWorld(t *testing.T, model string, answers ...http.HandlerFunc) *world {
 	w := &world{t: t, held: map[string]Charge{}, paid: map[string]int{}}
+	var all []string
 	for i, a := range answers {
-		w.homes = append(w.homes, &home{run: programs.Run{ID: fmt.Sprintf("%032x", i+1), ProviderID: fmt.Sprintf("pc-%d", i+1)}, model: a, checked: true})
+		all = append(all, fmt.Sprintf("pc-%d", i+1))
+		w.homes = append(w.homes, &home{run: programs.Run{ID: fmt.Sprintf("%032x", i+1), ProviderID: all[i]}, model: a, checked: true})
 	}
 	customers := auth.NewStaticValidator()
 	customers.Add(aKey, auth.Identity{WorkspaceID: workspace, UserID: "u", KeyName: "ci"})
@@ -166,6 +168,7 @@ func newWorld(t *testing.T, model string, answers ...http.HandlerFunc) *world {
 			return Computer{Owner: "owner of " + id, Checked: w.home(id).checked}, nil
 		},
 		Workspace: "own", Programs: map[string][]string{model: {strings.Repeat("b", 32), strings.Repeat("a", 32)}}, // the first one is not there
+		OnlyOn: map[string][]string{workspace: all, other: all},
 	})
 	r := chi.NewRouter()
 	d.Mount(r)
@@ -632,11 +635,37 @@ func TestAWorkspaceIsBoundToComputers(t *testing.T) {
 	if a, b, c := w.homes[0].asked, w.homes[1].asked, w.homes[2].asked; a != 0 || b != 10 || c != 0 {
 		t.Errorf("the computers got %d, %d and %d calls, want none, 10 and none", a, b, c)
 	}
-	w.door.OnlyOn = map[string][]string{"33333333-3333-4333-8333-333333333333": {"pc-2"}} // somebody else's rule
-	if resp := w.ask(""); resp.StatusCode != http.StatusOK {
-		t.Errorf("%d", resp.StatusCode)
+	w.costs(4, 4, 4, 4, 4, 4, 4, 4)
+}
+
+// A workspace that nobody has named computers for reaches none, whatever it asks: a voice must not come to a stranger's
+// computer because a setting is missing.
+func TestAWorkspaceWithoutComputersReachesNone(t *testing.T) {
+	for model, ask := range map[string]func(w *world) *http.Response{
+		"gpt-oss-20b": func(w *world) *http.Response { return w.ask("") },
+		"whisper-large-v3-turbo": func(w *world) *http.Response {
+			sound, contentType := form([]byte(secretWord), "model", "whisper-large-v3-turbo")
+			return w.post("/v1/ai/audio/transcriptions", contentType, sound)
+		},
+		"zonos3-mini": func(w *world) *http.Response {
+			return w.post("/v1/ai/audio/speech", "application/json", strings.NewReader(`{"model":"zonos3-mini","voice":"savannah","input":"`+secretWord+`"}`))
+		},
+	} {
+		for name, setting := range map[string]map[string][]string{
+			"no setting": nil, "nobody in it": {}, "no computer beside it": {workspace: nil}, "somebody else's": {other: {"pc-1", "pc-2"}},
+		} {
+			w := newWorld(t, model, answers, answers)
+			w.door.OnlyOn = setting
+			says(t, ask(w), http.StatusServiceUnavailable, "model_not_ready")
+			if a, b := w.homes[0].asked, w.homes[1].asked; a != 0 || b != 0 {
+				t.Errorf("%s, %s: its words went to %d computers", model, name, a+b)
+			}
+			w.costs()
+			if !strings.Contains(w.logged(), workspace) {
+				t.Errorf("%s, %s: nobody reads why", model, name)
+			}
+		}
 	}
-	w.costs(4, 4, 4, 4, 4, 4, 4, 4, 4)
 }
 
 func TestTheSettingOfTheComputers(t *testing.T) {

@@ -26,7 +26,7 @@ import (
 //	BILLING_SVC_URL                 the ledger, which every call is charged in
 //	PROGRAM_GATEWAY_AI_WORKSPACE    ioGrid's own workspace, which the programs with the models belong to
 //	PROGRAM_GATEWAY_AI_MODELS       which model is which program: gpt-oss-20b=<id> piper=<id>
-//	PROGRAM_GATEWAY_AI_ONLY_ON      may be empty: <workspace>=<computer>,<computer>, whose calls go to no other computer
+//	PROGRAM_GATEWAY_AI_ONLY_ON      <workspace>=<computer>,<computer>: the only workspaces that get answers, each from its computers
 func buildAI(ctx context.Context, p parts, lines line.Lines) (func(chi.Router), error) {
 	switch on, err := isOn("PROGRAM_GATEWAY_AI"); {
 	case err != nil:
@@ -52,6 +52,9 @@ func buildAI(ctx context.Context, p parts, lines line.Lines) (func(chi.Router), 
 	only, err := ai.OnlyOn(os.Getenv("PROGRAM_GATEWAY_AI_ONLY_ON"))
 	if err != nil {
 		return nil, fmt.Errorf("PROGRAM_GATEWAY_AI_ONLY_ON: %w", err)
+	}
+	if len(only) == 0 {
+		p.logger.ErrorContext(ctx, "nobody gets answers for AI: PROGRAM_GATEWAY_AI_ONLY_ON names no workspace")
 	}
 	for workspace, computers := range only {
 		p.logger.InfoContext(ctx, "the calls of a workspace go to named computers only", "workspace_id", workspace, "computers", len(computers))

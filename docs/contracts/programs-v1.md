@@ -136,6 +136,7 @@ The form of OpenAI's API, so that their libraries work with another address and 
 | `POST /v1/ai/audio/transcriptions` | multipart, `file` up to 25 MB (15 minutes as WAV with 16 kHz have 28.8 MB: send mp3 or opus); `json`, `text`, `verbose_json` |
 | `POST /v1/ai/audio/speech` | sound: `mp3`, `wav`, `opus` |
 
+- **Your calls go only to the computers that ioGrid has named for your workspace.** Without such a list each call is `503 model_not_ready`, free, and goes nowhere.
 - Behind each model stands one of **our own** programs, which stays, on checked computers only. Which model is which program is a list in the settings of program-gateway: name, kind, id of the program.
 - Refusals here have OpenAI's form: `{"error": {"message", "type", "code"}}`, and the code again in the header `Iogrid-Error`. An unknown model is `404 model_not_found`.
 - **When a computer goes away or is full before it has answered, the door asks one other copy**, once: a question changes nothing anywhere. It is one call and one price. After the first byte of an answer nothing is asked again.

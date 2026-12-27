@@ -25,7 +25,8 @@ func (noLines) Alive(string) bool { return false }
 func (noLines) Await(context.Context, ...string) bool { return false }
 
 func TestBuildAI(t *testing.T) {
-	p := parts{logger: slog.New(slog.DiscardHandler), customers: auth.NewStaticValidator()}
+	var log strings.Builder
+	p := parts{logger: slog.New(slog.NewTextHandler(&log, nil)), customers: auth.NewStaticValidator()}
 	ask := func(mount func(chi.Router)) (int, string) {
 		r := chi.NewRouter()
 		mount(r)
@@ -61,6 +62,10 @@ func TestBuildAI(t *testing.T) {
 			t.Errorf("without %s: %v", name, err)
 		}
 		t.Setenv(name, good[name])
+	}
+	// Without a rule it opens, and nobody gets an answer: TestAWorkspaceWithoutComputersReachesNone.
+	if !strings.Contains(log.String(), "PROGRAM_GATEWAY_AI_ONLY_ON names no workspace") {
+		t.Errorf("without a rule about computers: %s", log.String())
 	}
 	t.Setenv("PROGRAM_GATEWAY_AI_ONLY_ON", "a workspace")
 	if _, err := buildAI(t.Context(), p, noLines{}); err == nil || !strings.Contains(err.Error(), "PROGRAM_GATEWAY_AI_ONLY_ON") {

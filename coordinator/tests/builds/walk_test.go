@@ -269,10 +269,11 @@ func wholeWayAI(t *testing.T, w *world) {
 	}
 	p := w.programsBy(t, w.ownKey, "POST", "", `{"image":"`+someImage+`","stays":true,"port":8080,"ready":"/health","checked":true}`, 201)
 
-	// The new version of program-gateway knows the models. The computer comes to it by itself.
+	// The new version of program-gateway knows the models, and the computers of one customer. They come to it by themselves.
+	second := w.pc(t)
 	w.lines.kill()
 	w.lines.env = append(w.lines.env, "PROGRAM_GATEWAY_AI=on", "PROGRAM_GATEWAY_AI_WORKSPACE="+ownWorkspace, "BILLING_SVC_URL="+w.billing.url(),
-		"PROGRAM_GATEWAY_AI_MODELS=gpt-oss-20b="+p.ID+" whisper-large-v3-turbo="+p.ID)
+		"PROGRAM_GATEWAY_AI_MODELS=gpt-oss-20b="+p.ID+" whisper-large-v3-turbo="+p.ID, "PROGRAM_GATEWAY_AI_ONLY_ON="+workspace+"="+first.id+","+second.id)
 	w.lines.start(t, w.bin)
 
 	before := w.balance(t, w.apiKey)
@@ -292,6 +293,12 @@ func wholeWayAI(t *testing.T, w *world) {
 	eventually(t, "the first answer", answers) // 1,200 tokens in and 300 out: 4 units
 	if _, on := w.runsOn(t, p.ID); on != first.id {
 		t.Fatalf("the model is on %s, want %s", on, first.id)
+	}
+	// The computer is ready, and still nobody else's words go there: no setting names it for them.
+	for whose, key := range map[string]string{"somebody else": w.foreignKey, "ioGrid itself": w.ownKey} {
+		if code, answer, _ := w.door(t, key, "POST", "/v1/ai/chat/completions", "application/json", chat); code != 503 || !strings.Contains(answer, "model_not_ready") {
+			t.Errorf("%s: %d %s", whose, code, answer)
+		}
 	}
 	code, answer, _ := w.door(t, w.apiKey, "POST", "/v1/ai/chat/completions", "application/json", strings.Replace(chat, "{", `{"stream":true,`, 1))
 	if code != 200 || strings.Count(answer, `"content":`) != 2 || !strings.HasSuffix(answer, "data: [DONE]\n\n") {
@@ -318,7 +325,6 @@ func wholeWayAI(t *testing.T, w *world) {
 		code, answer, _ := w.door(t, w.apiKey, "POST", "/v1/ai/chat/completions", "application/json", chat)
 		return code == 503 && strings.Contains(answer, "model_not_ready")
 	})
-	second := w.pc(t)
 	second.trust(t)
 	second.start(t)
 	first.silent(t)

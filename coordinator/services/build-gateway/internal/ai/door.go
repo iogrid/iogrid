@@ -45,8 +45,8 @@ type Options struct {
 	Workspace string
 	// Programs has the programs of each model that is offered.
 	Programs map[string][]string
-	// OnlyOn has, for a workspace, the only computers that its calls may go to. One that is not in it uses every
-	// computer that ioGrid has checked.
+	// OnlyOn has, for a workspace, the only computers that its calls may go to. The calls of one that is not in it go
+	// to none: nobody's words reach somebody's computer because a setting was forgotten.
 	OnlyOn map[string][]string
 }
 
@@ -201,6 +201,11 @@ func (d *Door) ask(ctx context.Context, c call) (*answer, *failure) {
 
 func (d *Door) pick(ctx context.Context, c call, tried map[string]bool) (programs.Run, string, *failure) {
 	m := c.model
+	only := d.OnlyOn[strings.ToLower(c.who.WorkspaceID)]
+	if len(only) == 0 {
+		d.Logger.ErrorContext(ctx, "a workspace gets no answers for AI: no computers are named for it", "workspace_id", c.who.WorkspaceID)
+		return programs.Run{}, "", noComputers
+	}
 	var runs []programs.Run
 	for _, program := range d.Programs[m.Name] {
 		some, err := d.Directory.Ready(ctx, d.Workspace, program)
@@ -209,9 +214,7 @@ func (d *Door) pick(ctx context.Context, c call, tried map[string]bool) (program
 		}
 		runs = append(runs, some...)
 	}
-	if only, bound := d.OnlyOn[strings.ToLower(c.who.WorkspaceID)]; bound {
-		runs = slices.DeleteFunc(runs, func(r programs.Run) bool { return !slices.Contains(only, strings.ToLower(r.ProviderID)) })
-	}
+	runs = slices.DeleteFunc(runs, func(r programs.Run) bool { return !slices.Contains(only, strings.ToLower(r.ProviderID)) })
 	var left []string
 	for _, run := range runs {
 		if !tried[run.ID] {

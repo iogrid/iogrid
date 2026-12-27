@@ -86,6 +86,9 @@ var (
 	noKey  = &failure{status: http.StatusUnauthorized, code: "invalid_api_key", message: "This needs an API key of ioGrid: Authorization: Bearer <key>."}
 	nobody = &failure{status: http.StatusServiceUnavailable, code: "model_not_ready", again: 30 * time.Second,
 		message: "No computer with this model is there at the moment. Please try again in 30 seconds."}
+	// No setting names computers for this workspace, so to come again soon does not help.
+	noComputers = &failure{status: http.StatusServiceUnavailable, code: "model_not_ready", again: time.Hour,
+		message: "No computers are set up for AI in your workspace yet. Please write to ioGrid."}
 	full = &failure{status: http.StatusServiceUnavailable, code: "model_busy", again: 5 * time.Second,
 		message: "All computers with this model are at work. Please try again in 5 seconds."}
 	broken = &failure{status: http.StatusBadGateway, code: "model_failed", again: 5 * time.Second,
