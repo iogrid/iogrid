@@ -11,8 +11,9 @@ import { read, useNow } from "@/lib/look";
 import { ago, count, sentence } from "@/lib/words";
 
 import { pageOfMac } from "../people/find";
-import { idOf, type Mac, MOST_MACS, nameOf, useMacs, waits } from "./macs";
-import { NewMacs } from "./new-macs";
+import { type About, Steady, useStanding } from "../standing";
+import { idOf, type Mac, type MacList, MOST_MACS, nameOf, useMacs, waits } from "./macs";
+import { NEW_MACS, NewMacs } from "./new-macs";
 
 /** Whether it may work, in two words, and "removed" before everything. */
 export function stateOf(mac: Mac): { says: string; bad?: boolean } {
@@ -60,20 +61,30 @@ function useEarned(ids: string[]): Record<string, Earned | null> {
 export const earnedWords = (earned: Earned | null | undefined) =>
   earned === undefined ? "being looked at" : earned === null ? "could not be loaded" : earned.builds || earned.grid !== "0 GRID" ? `${earned.grid} for ${count(earned.builds, "build")}` : "nothing yet";
 
+const ALL: About<MacList, Mac> = { rows: ({ macs }) => macs, key: idOf, gone: () => "It does not stand in the list any more." };
+
 /** Every machine that was ever added, who waits for a yes on top. */
-export function Macs() {
+export const Macs = () => (
+  <Steady>
+    <Everything />
+  </Steady>
+);
+
+function Everything() {
   const look = useMacs();
+  const wait = useStanding(look, NEW_MACS);
+  const all = useStanding(look, ALL);
   const now = useNow();
   const [part, setPart] = React.useState("");
   const macs = look.data?.macs ?? [];
   const text = part.trim().toLowerCase();
-  const shown = macs.filter((m) => [m.displayName, idOf(m), m.ownerUserId?.value].some((f) => f?.toLowerCase().includes(text)));
+  const shown = all.places?.map((p) => p.row).filter((m) => [m.displayName, idOf(m), m.ownerUserId?.value].some((f) => f?.toLowerCase().includes(text))) ?? [];
   const earned = useEarned(macs.map(idOf));
   return (
     <>
       <Section title="Wait for a yes">
-        {look.data && !macs.some(waits) ? <p className="soft none">Nobody waits for a yes.</p> : null}
-        <NewMacs look={look} now={now} />
+        {wait.places?.length === 0 ? <p className="soft none">Nobody waits for a yes.</p> : null}
+        <NewMacs list={wait} now={now} />
       </Section>
       <Section title="All of them" more={look.data ? <span className="soft">{count(macs.length, "machine")}{look.data.more ? " or more" : ""}</span> : null}>
         {look.data && macs.length === 0 ? <p className="soft none">No machine is here yet.</p> : null}

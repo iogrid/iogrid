@@ -226,6 +226,21 @@ describe("a person with a balance", () => {
     ]);
   });
 
+  it("can be stopped also when what happened cannot be read", async () => {
+    const all = get.getMockImplementation()!;
+    get.mockImplementation(async (path: string) => {
+      if (path.endsWith("/balance")) throw new Error("no answer");
+      return all(path);
+    });
+    render(<Person balance={BALANCE} />);
+    expect(await screen.findByRole("alert")).toHaveTextContent("The balance could not be loaded: no answer");
+    press("Stop the balance");
+    type("Stop the balance", "Why, for our record", "abuse");
+    submit("Stop the balance");
+    expect(await screen.findByText("The balance is stopped.")).toBeInTheDocument();
+    expect(sent()).toEqual([[`/api/v1/admin/credit/accounts/${BALANCE}/freeze`, { frozen: true, reason: "abuse" }]]);
+  });
+
   it("gives back what holds GRID", async () => {
     await open();
     fireEvent.click(await screen.findByRole("button", { name: `Give the GRID back of ${BUILD}` }));

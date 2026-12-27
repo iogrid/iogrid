@@ -7,7 +7,7 @@ import { formatGrid, formatUnits } from "@/lib/grid";
 import { read, useLook, type Look } from "@/lib/look";
 import { ago, count, when } from "@/lib/words";
 
-import { Cases, useDone } from "../cases";
+import { type About, Cases, type Standing, useSteady } from "../standing";
 import { Book, End } from "./decide";
 
 export type Receipt = {
@@ -66,30 +66,37 @@ export function useReceipts(): { look: Look<ReceiptPage>; more: () => Promise<vo
 export const amountOf = (r: Receipt) =>
   `${formatUnits(r.amount, r.decimals, r.token)}${r.transfers > 1 ? ` in ${count(r.transfers, "transfer")}` : ""}`;
 
+const keyOf = (r: Receipt) => `ping-${r.id}`;
+
+export const RECEIPTS: About<ReceiptPage, Receipt> = {
+  rows: ({ receipts }) => receipts,
+  key: keyOf,
+  gone: (r) => `${amountOf(r)} through Ping: it does not wait any more.`,
+};
+
 /**
  * Money that came through Ping and is in no balance: what is wrong with each, everything that a person needs to
  * decide, and what can be done. Nothing to see while nothing waits.
  */
-export function Receipts({ look, more, now }: { look: Look<ReceiptPage>; more: () => Promise<void>; now: number }) {
-  const done = useDone(look.at);
-  const receipts = look.data?.receipts.filter((r) => !done.hides(String(r.id))) ?? null;
+export function Receipts({ list, more, now }: { list: Standing<ReceiptPage, Receipt>; more: () => Promise<void>; now: number }) {
+  const { look, places, say } = list;
+  const { show } = useSteady();
   return (
     <>
       {look.error ? <Trouble>The payments through Ping could not be loaded, so some may wait: {look.error}</Trouble> : null}
-      {receipts?.length || done.lines.length ? (
-        <Cases keys={receipts?.map((r) => String(r.id)) ?? null} done={done}>
-          {receipts?.map((r) => (
+      {places?.length ? (
+        <Cases list={list} testId="receipt">
+          {(r) => (
             <One
-              key={r.id}
               receipt={r}
               now={now}
               onDone={(says) => {
-                done.say(String(r.id), says);
+                say(keyOf(r), says);
                 void look.again();
               }}
               onNot={() => void look.again()}
             />
-          ))}
+          )}
         </Cases>
       ) : null}
       {look.data?.next ? (
@@ -97,7 +104,7 @@ export function Receipts({ look, more, now }: { look: Look<ReceiptPage>; more: (
           <span className="soft small">
             {look.data.receipts.length} of {count(look.data.all, "payment")}
           </span>
-          <Button look="word" onClick={() => void more()}>
+          <Button look="word" onClick={() => void more().then(show)}>
             Show more
           </Button>
         </p>
@@ -112,7 +119,7 @@ function One({ receipt: r, now, onDone, onNot }: { receipt: Receipt; now: number
   const many = r.transfers > 1;
   const common = { path: `${PATH}/${r.id}`, name, onDone, onNot };
   return (
-    <li className="case card" data-testid="receipt">
+    <>
       <h3>{amount} came through Ping, and is in no balance</h3>
       <p className="soft small">
         {many ? "The newest arrived" : "Arrived"} {ago(r.received_at, now)}
@@ -158,6 +165,6 @@ function One({ receipt: r, now, onDone, onNot }: { receipt: Receipt; now: number
           />
         </Details>
       </div>
-    </li>
+    </>
   );
 }

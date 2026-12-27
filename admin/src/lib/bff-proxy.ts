@@ -218,7 +218,8 @@ export async function proxyToBff(
   // Non-stream: buffer + re-emit. Preserves the upstream JSON code +
   // message envelope so ApiClient's error parser sees the same shape
   // it would have from a direct call.
-  const text = await upstream.text();
+  // A 204 has no body, not even an empty one: Response refuses it.
+  const text = [204, 205, 304].includes(upstream.status) ? null : await upstream.text();
   const respHeaders = new Headers();
   const ct = upstream.headers.get("content-type");
   if (ct) respHeaders.set("content-type", ct);

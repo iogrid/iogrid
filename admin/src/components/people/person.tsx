@@ -10,8 +10,7 @@ import { read, useLook, useNow } from "@/lib/look";
 import { ago, when } from "@/lib/words";
 
 import { writeTo } from "../asked/people";
-import { DoneRows } from "../asked/row";
-import { useDone } from "../cases";
+import { Done } from "../cases";
 import { macLine } from "../macs/list";
 import { idOf, nameOf, useMacs } from "../macs/macs";
 import { useBalances } from "../money/balances";
@@ -59,16 +58,18 @@ function Balance({ balance, user }: { balance: string; user?: string }) {
   const history = useLook(() => read<History>(`/api/v1/admin/credit/accounts/${encodeURIComponent(balance)}/balance`), NEVER);
   const balances = useBalances();
   const now = useNow();
-  const done = useDone(history.at);
+  const [done, setDone] = React.useState<{ key: number; says: string }[]>([]);
   const [build, setBuild] = React.useState<string | null>(null);
   const account = balances.data?.accounts.find((a) => a.workspace_id === balance);
   const holds = balances.data?.open_holds.filter((h) => h.workspace_id === balance) ?? [];
   const again = () => void Promise.all([history.again(), balances.again()]);
   const said = (says: string) => {
-    done.say(`${Date.now()}`, says);
+    setDone((all) => [...all, { key: all.length, says }]);
     again();
   };
   const h = history.data;
+  // The list of the balances names every stopped one, so it knows this too when the history cannot be read.
+  const stopped = h && !(history.error && balances.data) ? h.frozen : !!account?.frozen_at;
   const unused = h && h.lines.length === 0 && h.available === "0" && h.reserved === "0";
   const common = { balance, onDone: said, onNot: again };
 
@@ -94,11 +95,6 @@ function Balance({ balance, user }: { balance: string; user?: string }) {
                 {formatGrid(h.available) === `${atMost(BigInt(h.available)).replace("−", "-")} GRID` ? "" : `Exactly ${formatGrid(h.available)}. `}
                 {h.reserved === "0" ? "Nothing is held." : `${formatGrid(h.reserved)} more are held for what runs now.`} Looked at {ago(history.at ?? undefined, now)}.
               </p>
-              {h.frozen ? (
-                <p style={{ marginTop: 8 }}>
-                  <b style={{ color: "var(--bad)" }}>It is stopped{account?.frozen_at ? ` since ${when(account.frozen_at)}` : ""}.</b> {account?.frozen_why}
-                </p>
-              ) : null}
               {unused ? (
                 <Trouble>Nothing has ever happened with a balance of this number. Check the number: nobody else does.</Trouble>
               ) : null}
@@ -106,18 +102,28 @@ function Balance({ balance, user }: { balance: string; user?: string }) {
           ) : history.error ? null : (
             <p className="soft none">It is being looked at.</p>
           )}
+          {stopped ? (
+            <p style={{ marginTop: 8 }}>
+              <b style={{ color: "var(--bad)" }}>It is stopped{account?.frozen_at ? ` since ${when(account.frozen_at)}` : ""}.</b> {account?.frozen_why}
+            </p>
+          ) : null}
         </Section>
       </div>
       <div className="side">
         <Section title="Give GRID back">
-          <ul className="list bare" aria-live="polite">
-            <DoneRows done={done} />
-          </ul>
           <Give {...common} />
           <div className="row" style={{ marginTop: 24 }}>
             <TakeBack {...common} />
-            {h ? <Stop stopped={h.frozen} {...common} /> : null}
+            {h || history.error || balances.data ? <Stop stopped={stopped} {...common} /> : null}
           </div>
+          {/* Below, so that no button goes away from under a finger. */}
+          <ul className="list bare" aria-live="polite">
+            {done.map(({ key, says }) => (
+              <li key={key} className="stk1">
+                <Done>{says}</Done>
+              </li>
+            ))}
+          </ul>
         </Section>
         {user ? <Macs user={user} /> : null}
       </div>

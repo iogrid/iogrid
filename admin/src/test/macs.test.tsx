@@ -141,6 +141,7 @@ describe("one machine", () => {
     macs = [mac(1, asked("2026-12-26T08:00:00Z"))];
     await open();
     fireEvent.click(button(ask));
+    expect(screen.getByLabelText("What its owner reads")).toHaveValue("");
     write(" ");
     const sheet = within(screen.getByRole("dialog"));
     fireEvent.click(sheet.getByRole("button", { name: answer }));

@@ -5,11 +5,12 @@ import * as React from "react";
 import { Button, ButtonLink, Trouble } from "@/design";
 import { browserApi } from "@/lib/api";
 import { isBuild, isUuid } from "@/lib/ids";
-import { read, useLook, type Look } from "@/lib/look";
+import { read, useLook } from "@/lib/look";
 import { ago } from "@/lib/words";
 
-import { Cases, useDone, useSend } from "../cases";
+import { sayProblem, useSend } from "../cases";
 import { pageOfMac } from "../people/find";
+import { type About, Cases, type Standing } from "../standing";
 import { RefundSheet } from "./refund";
 
 export type Alarm = {
@@ -22,7 +23,8 @@ export type Alarm = {
   mailed_at?: string;
 };
 
-export const useAlarms = () => useLook(() => read<{ alarms: Alarm[] }>("/api/v1/admin/alarms"));
+type Alarmed = { alarms: Alarm[] };
+export const useAlarms = () => useLook(() => read<Alarmed>("/api/v1/admin/alarms"));
 
 /** billing-svc names no more than these. */
 const MOST = 200;
@@ -40,17 +42,24 @@ const ABOUT: [kind: RegExp, about: string][] = [
 
 const about = (kind = "") => ABOUT.find(([is]) => is.test(kind))?.[1] ?? "Something is not as it should be";
 
+const keyOf = (alarm: Alarm) => `alarm-${alarm.id}`;
+
+export const ALARMS: About<Alarmed, Alarm> = {
+  rows: ({ alarms }) => alarms,
+  key: keyOf,
+  gone: ({ kind }) => `Somebody has closed it already: ${about(kind)}.`,
+};
+
 /** The open alarms. Each stays until somebody closes it, also when no mail about it could be sent. */
-export function Alarms({ look, now }: { look: Look<{ alarms: Alarm[] }>; now: number }) {
-  const done = useDone(look.at);
+export function Alarms({ list, now }: { list: Standing<Alarmed, Alarm>; now: number }) {
+  const { look, say } = list;
   const [refund, setRefund] = React.useState<Alarm | null>(null);
-  const alarms = look.data?.alarms.filter((a) => !done.hides(String(a.id))) ?? null;
   const close = (alarm: Alarm) => browserApi().post(`/api/v1/admin/alarms/${alarm.id}/close`, {});
 
   /** Closes it and says so. An alarm that somebody else has closed is closed: that is no mistake. */
   async function end(alarm: Alarm, says: string) {
     await close(alarm);
-    done.say(String(alarm.id), says);
+    say(keyOf(alarm), says);
     await look.again();
   }
 
@@ -58,19 +67,20 @@ export function Alarms({ look, now }: { look: Look<{ alarms: Alarm[] }>; now: nu
     <>
       {look.error ? <Trouble>The alarms could not be loaded, so there may be some: {look.error}</Trouble> : null}
       {look.data && look.data.alarms.length >= MOST ? <p className="soft small">Only the {MOST} newest alarms stand here.</p> : null}
-      <Cases keys={alarms?.map((a) => String(a.id)) ?? null} done={done}>
-        {alarms?.map((alarm) => (
-          <One key={alarm.id} alarm={alarm} now={now} end={end} onRefund={() => setRefund(alarm)} />
-        ))}
+      <Cases list={list} testId="alarm">
+        {(alarm) => <One alarm={alarm} now={now} end={end} onRefund={() => setRefund(alarm)} />}
       </Cases>
       <RefundSheet
         build={refund?.reference ?? null}
+        more="The alarm is closed with it."
         onClose={() => setRefund(null)}
         onDone={(says) => {
           const alarm = refund!;
           setRefund(null);
-          // The GRID are back. When the alarm does not close, it stays, and says so by standing there.
-          end(alarm, says).catch(() => look.again());
+          end(alarm, says).catch((e) => {
+            sayProblem(e, `${says} But the alarm is still open: `);
+            void look.again();
+          });
         }}
       />
     </>
@@ -83,7 +93,7 @@ function One({ alarm, now, end, onRefund }: { alarm: Alarm; now: number; end: (a
   const held = (kind === "old_hold" || kind === "build_not_closed") && isBuild(reference);
   const mac = kind === "earning_stays" && isUuid(reference);
   return (
-    <li className="case card" data-testid="alarm">
+    <>
       <h3>{about(kind)}</h3>
       <p className="soft small">
         {ago(alarm.created_at, now)}
@@ -105,6 +115,6 @@ function One({ alarm, now, end, onRefund }: { alarm: Alarm; now: number; end: (a
           Close
         </Button>
       </div>
-    </li>
+    </>
   );
 }

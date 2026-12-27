@@ -12,7 +12,7 @@ import { idOf, type Mac, nameOf, readMacs, waits } from "./macs";
 export type Kind = "yes" | "no" | "back";
 
 /** Somebody else has answered since the page was read. Then that answer stands, and nothing is sent. */
-function already(kind: Kind, mac: Mac | undefined): string | null {
+export function already(kind: Kind, mac: Mac | undefined): string | null {
   if (!mac) return null;
   const check = mac.buildCheck;
   if (kind === "back") return check?.checked ? null : `${nameOf(mac)} may not work any more: somebody has done it already.`;
@@ -23,9 +23,9 @@ function already(kind: Kind, mac: Mac | undefined): string | null {
 }
 
 const WORDS = {
-  yes: { title: "Let it work?", button: "Let it work", first: "We have looked at your Mac. It may work now." },
-  no: { title: "Not yet, and why?", button: "Tell the owner", first: "" },
-  back: { title: "Take the yes back?", button: "Take it back", first: "" },
+  yes: { title: "Let it work?", button: "Let it work" },
+  no: { title: "Not yet, and why?", button: "Tell the owner" },
+  back: { title: "Take the yes back?", button: "Take it back" },
 } as const;
 
 export interface AnswerSheetProps {
@@ -47,7 +47,7 @@ export function AnswerSheet({ ask, onClose, onDone }: AnswerSheetProps) {
 
 function Answer({ mac, kind, onClose, onDone }: { mac: Mac; kind: Kind; onClose: () => void; onDone: (says: string) => void }) {
   const words = WORDS[kind];
-  const [reason, setReason] = React.useState<string>(words.first);
+  const [reason, setReason] = React.useState("");
   const [missing, setMissing] = React.useState(0);
   const [busy, setBusy] = React.useState(false);
   const field = React.useRef<HTMLTextAreaElement>(null);

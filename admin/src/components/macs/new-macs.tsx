@@ -4,11 +4,10 @@ import * as React from "react";
 
 import { Button, Details, Facts, Trouble } from "@/design";
 import { hostInfoLines } from "@/lib/host-info";
-import type { Look } from "@/lib/look";
 import { ago, count, when } from "@/lib/words";
 
-import { Cases, useDone } from "../cases";
-import { AnswerSheet, type Kind } from "./answer";
+import { type About, Cases, type Standing } from "../standing";
+import { already, AnswerSheet, type Kind } from "./answer";
 import { idOf, type Mac, type MacList, MOST_MACS, nameOf, type Program, waiting } from "./macs";
 
 const DAY = 86_400_000;
@@ -17,20 +16,25 @@ const FIVE_MINUTES = 300_000;
 const MEMORY = 16 * 1024;
 
 /** The owners who wait for our yes, the longest first. We promise an answer within a day. */
-export function NewMacs({ look, programs, now }: { look: Look<MacList>; programs?: Program[]; now: number }) {
-  const done = useDone(look.at);
+export const NEW_MACS: About<MacList, Mac> = {
+  rows: ({ macs }) => waiting(macs),
+  key: idOf,
+  gone: (mac, { macs }) => already("yes", macs.find((m) => idOf(m) === idOf(mac))) ?? `${nameOf(mac)} does not wait any more.`,
+};
+
+export function NewMacs({ list, programs, now }: { list: Standing<MacList, Mac>; programs?: Program[]; now: number }) {
+  const { look, say } = list;
   const [ask, setAsk] = React.useState<{ mac: Mac; kind: Kind } | null>(null);
   const macs = look.data?.macs ?? [];
-  const open = look.data ? waiting(macs).filter((mac) => !done.hides(idOf(mac))) : null;
   return (
     <>
       {look.error ? <Trouble>The Macs could not be loaded, so somebody may wait: {look.error}</Trouble> : null}
       {look.data?.more ? (
         <Trouble>There are more machines than these {MOST_MACS}. Who of the others waits does not stand here.</Trouble>
       ) : null}
-      <Cases keys={open?.map(idOf) ?? null} done={done}>
-        {open?.map((mac) => (
-          <li key={idOf(mac)} className="case card" data-testid="new-mac">
+      <Cases list={list} testId="new-mac">
+        {(mac) => (
+          <>
             <h3>{nameOf(mac)}</h3>
             <Asked at={mac.buildCheck!.askedAt!} now={now} />
             <MacFacts mac={mac} all={macs} program={programs?.find((p) => p.provider_id === idOf(mac))} now={now} />
@@ -42,14 +46,14 @@ export function NewMacs({ look, programs, now }: { look: Look<MacList>; programs
                 Not yet, and why
               </Button>
             </div>
-          </li>
-        ))}
+          </>
+        )}
       </Cases>
       <AnswerSheet
         ask={ask}
         onClose={() => setAsk(null)}
         onDone={(says) => {
-          done.say(idOf(ask!.mac), says);
+          say(idOf(ask!.mac), says);
           setAsk(null);
           void look.again();
         }}

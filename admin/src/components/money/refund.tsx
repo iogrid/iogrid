@@ -28,14 +28,29 @@ export async function refund(build: string, reason: string): Promise<string> {
     : `${formatGrid(hold.refunded_amount ?? hold.charged)} given back, once for this build.`;
 }
 
-/** The question before the GRID of a build go back. */
-export function RefundSheet({ build, onClose, onDone }: { build: string | null; onClose: () => void; onDone: (says: string) => void }) {
-  const [reason, setReason] = React.useState("");
+interface RefundSheetProps {
+  /** Null: no question. */
+  build: string | null;
+  /** What else happens with it. */
+  more?: string;
+  onClose: () => void;
+  onDone: (says: string) => void;
+}
+
+/** The question before the GRID of a build go back. It names the build: a list may have moved before the press. */
+export function RefundSheet({ build, more, onClose, onDone }: RefundSheetProps) {
+  // A reason is about one build. It outlives the sheet, and is not there for another build.
+  const [typed, setTyped] = React.useState({ build, reason: "" });
+  const reason = typed.build === build ? typed.reason : "";
+  const setReason = (reason: string) => setTyped({ build, reason });
   const { busy, send } = useSend();
   return (
     <Sheet open={build !== null} title="Give the GRID back?" onClose={onClose}>
       <p className="soft">
-        All that this build was charged goes back. One that has not ended ends its hold with this, and costs nothing.
+        All that this build was charged goes back. One that has not ended ends its hold with this, and costs nothing.{more ? ` ${more}` : ""}
+      </p>
+      <p className="soft small" style={{ marginTop: 8, overflowWrap: "anywhere" }}>
+        Build {build}
       </p>
       <form
         className="form"

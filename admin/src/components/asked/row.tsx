@@ -5,14 +5,14 @@ import * as React from "react";
 import { Button, Sheet } from "@/design";
 import { ago } from "@/lib/words";
 
-import { type DoneList, Done, useSend } from "../cases";
-import { forget, invite, type Person, writeTo } from "./people";
+import { useSend } from "../cases";
+import { type About, type Place, PlaceRow, type Standing } from "../standing";
+import { asking, forget, invite, people, type Person, type Wishes, writeTo } from "./people";
 
 interface Props {
-  person: Person;
+  place: Place<Person>;
   now: number;
-  done: DoneList;
-  again: () => Promise<void>;
+  list: Standing<Wishes, Person>;
   /** Also with "Delete", for a person who wants that. */
   whole?: boolean;
 }
@@ -24,16 +24,31 @@ export const Invited = ({ mail }: { mail: string }) => (
   </>
 );
 
+/** Everybody who has left an address. */
+export const EVERYBODY: About<Wishes, Person> = {
+  rows: ({ wishes }) => people(wishes),
+  key: ({ mail }) => mail,
+  gone: ({ mail }) => `${mail} does not stand in the list any more.`,
+};
+
+/** Who asks to come in and has no answer. */
+export const ASKING: About<Wishes, Person> = {
+  rows: ({ wishes }) => asking(people(wishes)),
+  key: ({ mail }) => mail,
+  gone: (p, data) => (people(data.wishes).some(({ mail, invited }) => mail === p.mail && invited) ? <Invited mail={p.mail} /> : EVERYBODY.gone(p, data)),
+};
+
 /** Somebody who has left an address. Anybody can type any address at the website, so a row proves nothing. */
-export function PersonRow({ person: p, now, done, again, whole }: Props) {
+export function PersonRow({ place, now, list: { look, say }, whole }: Props) {
+  const p = place.row;
   const { busy, send } = useSend();
   const [asks, setAsks] = React.useState(false);
   const act = async (call: () => Promise<unknown>, says: React.ReactNode) => {
-    if (await send(call)) done.say(p.mail, says);
-    await again();
+    if (await send(call)) say(p.mail, says);
+    await look.again();
   };
   return (
-    <li className="stk1">
+    <PlaceRow place={place} className="stk1">
       <div className="w">
         <b>{whole ? <a href={writeTo(p.mail)}>{p.mail}</a> : p.mail}</b>
         <span>
@@ -75,17 +90,6 @@ export function PersonRow({ person: p, now, done, again, whole }: Props) {
           </div>
         </Sheet>
       ) : null}
-    </li>
+    </PlaceRow>
   );
 }
-
-/** What was just done here, on top of the list. */
-export const DoneRows = ({ done }: { done: DoneList }) => (
-  <>
-    {done.lines.map((line) => (
-      <li key={`done ${line.key}`} className="stk1">
-        <Done>{line.says}</Done>
-      </li>
-    ))}
-  </>
-);

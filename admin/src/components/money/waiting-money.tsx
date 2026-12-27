@@ -6,10 +6,11 @@ import { toast } from "sonner";
 import { Button, Details, Facts, Input, Sentence, Trouble } from "@/design";
 import { ApiError, browserApi } from "@/lib/api";
 import { formatGrid, parseGrid } from "@/lib/grid";
-import { read, useLook, type Look } from "@/lib/look";
+import { read, useLook } from "@/lib/look";
 import { ago, when } from "@/lib/words";
 
-import { Cases, useDone, useSend } from "../cases";
+import { useSend } from "../cases";
+import { type About, Cases, type Standing } from "../standing";
 import { Book, End } from "./decide";
 
 type Entry = {
@@ -30,10 +31,17 @@ const LETTERS = "[1-9A-HJ-NP-Za-km-z]";
 /** Money that came to our own wallet, written down by a person, and in no balance yet. */
 export const useWaitingMoney = () => useLook(() => read<Waiting>(PATH));
 
+const keyOf = (m: Entry) => `money-${m.id}`;
+
+export const MONEY: About<Waiting, Entry> = {
+  rows: ({ money }) => money,
+  key: keyOf,
+  gone: (m) => `${formatGrid(m.amount)} in our wallet: they do not wait any more.`,
+};
+
 /** Each waits here until a person has put it into a balance, or has ended it without. */
-export function WaitingMoney({ look, now }: { look: Look<Waiting>; now: number }) {
-  const done = useDone(look.at);
-  const money = look.data?.money.filter((m) => !done.hides(String(m.id))) ?? null;
+export function WaitingMoney({ list, now }: { list: Standing<Waiting, Entry>; now: number }) {
+  const { look, places, say } = list;
   return (
     <>
       {look.error ? <Trouble>The money in our wallet could not be loaded, so some may wait: {look.error}</Trouble> : null}
@@ -42,20 +50,19 @@ export function WaitingMoney({ look, now }: { look: Look<Waiting>; now: number }
           {look.data.money.length} of {look.data.all} that wait stand here.
         </p>
       ) : null}
-      {money?.length || done.lines.length ? (
-        <Cases keys={money?.map((m) => String(m.id)) ?? null} done={done}>
-          {money?.map((m) => (
+      {places?.length ? (
+        <Cases list={list} testId="money">
+          {(m) => (
             <One
-              key={m.id}
               entry={m}
               now={now}
               onDone={(says) => {
-                done.say(String(m.id), says);
+                say(keyOf(m), says);
                 void look.again();
               }}
               onNot={() => void look.again()}
             />
-          ))}
+          )}
         </Cases>
       ) : null}
     </>
@@ -66,7 +73,7 @@ function One({ entry: m, now, onDone, onNot }: { entry: Entry; now: number; onDo
   const amount = formatGrid(m.amount);
   const common = { path: `${PATH}/${m.id}`, name: `${amount}, entry ${m.id}`, onDone, onNot };
   return (
-    <li className="case card" data-testid="money">
+    <>
       <h3>{amount} came to our wallet, and are in no balance</h3>
       <p className="soft small">
         Written down {ago(m.created_at, now)} by {m.noted_by}
@@ -91,7 +98,7 @@ function One({ entry: m, now, onDone, onNot }: { entry: Entry; now: number; onDo
           />
         </Details>
       </div>
-    </li>
+    </>
   );
 }
 

@@ -5,9 +5,10 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { toast } from "sonner";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { Alarms, useAlarms } from "@/components/money/alarms";
-import { Receipts, useReceipts } from "@/components/money/receipts";
-import { useWaitingMoney, WaitingMoney, WriteDown } from "@/components/money/waiting-money";
+import { Alarms, ALARMS, useAlarms } from "@/components/money/alarms";
+import { Receipts, RECEIPTS, useReceipts } from "@/components/money/receipts";
+import { MONEY, useWaitingMoney, WaitingMoney, WriteDown } from "@/components/money/waiting-money";
+import { Steady, useStanding } from "@/components/standing";
 import * as api from "@/lib/api";
 import { ApiError, type ApiClient } from "@/lib/api";
 
@@ -35,17 +36,24 @@ const type = (form: string, label: string, value: string) =>
   fireEvent.change(within(screen.getByRole("form", { name: form, hidden: true })).getByLabelText(label), { target: { value } });
 const submit = (form: string) => fireEvent.submit(screen.getByRole("form", { name: form, hidden: true }));
 
-function Page() {
+function Lists() {
   const { look, more } = useReceipts();
+  const receipts = useStanding(look, RECEIPTS);
   const money = useWaitingMoney();
+  const waiting = useStanding(money, MONEY);
   return (
     <>
-      <Receipts look={look} more={more} now={Date.now()} />
-      <WaitingMoney look={money} now={Date.now()} />
+      <Receipts list={receipts} more={more} now={Date.now()} />
+      <WaitingMoney list={waiting} now={Date.now()} />
       <WriteDown onDone={() => void money.again()} />
     </>
   );
 }
+const Page = () => (
+  <Steady>
+    <Lists />
+  </Steady>
+);
 
 describe("money that is in no balance", () => {
   let money: object[];
@@ -298,9 +306,12 @@ describe("money that is in no balance", () => {
   });
 });
 
-function AllAlarms() {
-  return <Alarms look={useAlarms()} now={Date.now()} />;
-}
+const TheAlarms = () => <Alarms list={useStanding(useAlarms(), ALARMS)} now={Date.now()} />;
+const AllAlarms = () => (
+  <Steady>
+    <TheAlarms />
+  </Steady>
+);
 
 describe("the alarms of the first page", () => {
   const alarms = [
@@ -329,6 +340,7 @@ describe("the alarms of the first page", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Give the GRID back" }));
     expect(post).not.toHaveBeenCalled();
     const form = "Give the GRID of a build back";
+    expect(screen.getByRole("dialog")).toHaveTextContent(`The alarm is closed with it.Build ${build}`);
     type(form, "Why, for our record", " it ended long ago ");
     post.mockResolvedValue({ charged: "6000000000", refunded_amount: "5500000000" });
     submit(form);
@@ -338,6 +350,28 @@ describe("the alarms of the first page", () => {
       ["/api/v1/admin/alarms/9/close", {}],
     ]);
     await waitFor(() => expect(screen.queryByText("Build b9 holds credit.")).toBeNull());
+  });
+
+  it("keep a reason for its own build, and say when the GRID are back and the alarm is still open", async () => {
+    const [a, b] = ["a", "b"].map((letter) => letter.repeat(32)) as [string, string];
+    get.mockResolvedValue({ alarms: [a, b].map((reference, id) => ({ id, kind: "old_hold", reference, text: `Build ${reference}.`, created_at: now })) });
+    render(<AllAlarms />);
+    const back = await screen.findAllByRole("button", { name: "Give the GRID back" });
+    const form = "Give the GRID of a build back";
+    const why = () => within(screen.getByRole("form", { name: form })).getByLabelText("Why, for our record");
+    fireEvent.click(back[0]!);
+    type(form, "Why, for our record", "it ended long ago");
+    fireEvent.click(screen.getByRole("button", { name: "Not now" }));
+    fireEvent.click(back[1]!);
+    expect(screen.getByRole("dialog")).toHaveTextContent(`Build ${b}`);
+    expect(why()).toHaveValue("");
+    fireEvent.click(screen.getByRole("button", { name: "Not now" }));
+    fireEvent.click(back[0]!);
+    type(form, "Why, for our record", "our store was away");
+    post.mockResolvedValueOnce({ charged: "6000000000" }).mockRejectedValueOnce(new Error("no answer"));
+    submit(form);
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith("6 GRID given back, once for this build. But the alarm is still open: no answer"));
+    expect(screen.getAllByTestId("alarm")).toHaveLength(2);
   });
 
   it("are not said to be none when nobody knows", async () => {
