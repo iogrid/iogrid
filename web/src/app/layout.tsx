@@ -49,7 +49,7 @@ export const generateMetadata = (): Metadata => ({
     template: "%s — ioGrid",
   },
   description:
-    `By invitation: an iPhone or Android in your browser, with the app you bring. It runs on the Mac of somebody who earns with it. ${TEST_MONEY} A product of Manassa.`,
+    `By invitation: an iPhone or Android in your browser, with your own app on it if you like. It runs on the Mac of somebody who earns with it. ${TEST_MONEY} A product of Manassa.`,
   applicationName: "ioGrid",
   publisher: "Manassa Technologies",
   icons: {
