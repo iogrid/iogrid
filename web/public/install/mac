@@ -27,9 +27,7 @@
 #                               virtual machine of its own (tart), or straight
 #                               on this Mac, without isolation (native), or not
 #                               at all (off). Without it the installer asks once
-#                               where somebody can answer, and otherwise it is off.
-#                               A Mac with 8 GB of memory builds nothing: there the
-#                               installer asks whether it may run Android phones
+#                               where somebody can answer, and otherwise it is off
 #   IOGRID_VPN=1              * Linux: be a VPN exit, so that customers use the
 #                               internet through this machine's connection.
 #                               Installs a system service; the machine needs a
@@ -691,16 +689,14 @@ ask_about_vpn() {
 ask_about_ios() {
     IOS_HINT=
     CANNOT=
-    ANDROID= # "true" is a yes to Android phones on a Mac that runs nothing else
     [ "$OS" = darwin ] || return 0
-    CANNOT=$(why_nothing)
+    CANNOT=$(why_no_builds)
     [ -z "$CANNOT" ] || IOS_HINT=small
     [ "$ARCH" = arm64 ] || return 0
     runner=${IOGRID_IOS_RUNNER:-}
-    if [ -z "$runner" ] || only_phones; then
+    if [ -z "$runner" ]; then
         read_config "${ADOPT:-$STATE}"
-        runner=${runner:-$(ios_runner_in "$said")}
-        if only_phones && ! has_android "$said"; then IOS_HINT=phones; fi
+        runner=$(ios_runner_in "$said")
     fi
     case "$runner" in
         native)
@@ -710,7 +706,7 @@ ask_about_ios() {
         off) return 0 ;;
         # 'iogridd status' says why it cannot.
         tart)
-            [ "$IOS_HINT" = phones ] || IOS_HINT=
+            IOS_HINT=
             CANNOT=
             return 0
             ;;
@@ -720,10 +716,6 @@ ask_about_ios() {
     # nobody. The new one does that for nobody who has not chosen it.
     IOGRID_IOS_RUNNER=off
     [ -z "$CANNOT" ] || return 0
-    if only_phones; then
-        ask_about_phones
-        return 0
-    fi
     IOS_HINT=off
     can_answer || return 0
     if has_own_xcode; then
@@ -768,54 +760,10 @@ Build iPhone apps for others on this Mac? [y/N] "
     esac
 }
 
-# The same for a Mac with too little memory for builds and iPhones, and enough for one Android phone.
-ask_about_phones() {
-    [ "$IOS_HINT" = phones ] || return 0
-    can_answer || return 0
-    room=
-    free=$(df -Pk / 2>/dev/null | awk 'NR == 2 { print int($4 / 1048576) }')
-    if [ -n "$free" ] && [ "$free" -lt 48 ]; then
-        room="
-    This Mac has $free GB free. Until you make room it runs no phone and earns nothing."
-    fi
-    question="
-This Mac has $memory GB: it runs Android phones. Building apps and iPhones need 16.
-Other people use such a phone in their browser. You get 85 % of what a customer pays
-for it, in GRID. GRID is on a test network and has no value today. Before you say yes:
-
-  - Programs of people whom you do not know run on this Mac. Each one runs in a
-    closed virtual machine that is deleted afterwards. It uses your internet line,
-    but it reaches neither this Mac nor the other devices in your home.
-  - It takes 8 GB of the disk for good, and 48 GB have to be free now. Apple's Rosetta is
-    installed with it, under Apple's licence.$room
-  - While a phone runs, it takes 4 GB of memory and up to 4 processors. One runs at a time,
-    and no new one begins while macOS is short of memory.
-  - First the Mac prepares itself, for an hour or more. It gets orders only while it is
-    awake.
-  - Phones come only after ioGrid has checked this Mac.
-  - ioGrid keeps itself up to date on this Mac. An update never switches anything on.
-  - Two tools are installed for it, Tart and Softnet. Softnet, which keeps the
-    phones away from your home network, gets administrator rights.
-
-You can end it at any time with 'iogridd connect', or pause it.
-Run Android phones for others on this Mac? [y/N] "
-    answer_to "$question"
-    case "$reply" in
-        [yY] | [yY][eE][sS])
-            ANDROID=true
-            IOS_HINT=
-            ;;
-    esac
-}
-
 # The line for a Mac that builds nothing for others: why that is so, or how to switch it on.
 # 'iogridd connect' and the switch for the network came with the service that gets the tools.
 ios_hint() {
-    hint=${IOS_HINT:-}
-    if [ "$KNOWS_PHONES" = 0 ] && { [ "$hint" = phones ] || [ -n "$ANDROID" ]; }; then hint=old; fi
-    case "$hint-$KNOWS_TOOLS" in
-        old-*) echo "This Mac has $memory GB: it runs Android phones, from version 0.1.9 of the program on. This one is older, so it earns nothing yet." ;;
-        phones-*) echo "This Mac has $memory GB: it runs Android phones. Building apps and iPhones need 16. It does nothing for others yet, so it earns nothing. To switch the phones on: iogridd connect" ;;
+    case "${IOS_HINT:-}-$KNOWS_TOOLS" in
         small-1) echo "Building apps and running phones needs $CANNOT. It is ready for sharing its network; that is not open yet, and you switch it on yourself when it is. Until then it earns nothing." ;;
         small-0) echo "Building apps and running phones needs $CANNOT. Today it earns nothing." ;;
         off-1) echo "It does nothing for others yet, so it earns nothing. To choose what it may do: iogridd connect" ;;
@@ -824,29 +772,21 @@ ios_hint() {
     esac
 }
 
-# <text of config.toml>
+# ios_runner_in <text of config.toml>
 ios_runner_in() { printf '%s\n' "$1" | sed -n 's/^ios_runner = "\(.*\)"$/\1/p'; }
-has_android() { printf '%s\n' "$1" | grep -qx 'android_builds = true'; }
 
-# What it needs for any of it and this Mac has not, or nothing. The same limits as in the program
+# What it needs and this Mac has not, or nothing. The same limits as in the program
 # (daemon/crates/workload-ios/src/lib.rs) and on the website (MAC_NEEDS).
-why_nothing() {
-    memory=$((($(sysctl -n hw.memsize) + 1073741823) / 1073741824))
+why_no_builds() {
+    memory=$(($(sysctl -n hw.memsize) / 1073741824))
     major=$(macos_major)
     if [ "$ARCH" != arm64 ]; then
         echo "an Apple chip, and this Mac has none"
-    elif [ "$memory" -lt 8 ]; then
-        echo "8 GB of memory, and this Mac has $memory"
+    elif [ "$memory" -lt 16 ]; then
+        echo "16 GB of memory, and this Mac has $memory"
     elif [ "$major" -lt 15 ]; then
         echo "macOS 15 or newer, and this Mac has $major"
     fi
-}
-
-# Whether this Mac runs Android phones and neither iPhones nor builds. $memory is what it has.
-only_phones() {
-    [ "$OS" = darwin ] || return 1
-    memory=$((($(sysctl -n hw.memsize) + 1073741823) / 1073741824))
-    [ "$memory" -lt 16 ] && [ -z "$(why_nothing)" ]
 }
 
 # The versions of Xcode for which iogrid has builds. The program has the same ones
@@ -1108,11 +1048,8 @@ choose_softnet() {
 wants_vms() {
     [ "$OS-$ARCH" = darwin-arm64 ] || return 1
     read_config "$STATE"
-    has_android "$said" || { [ "$(ios_runner_in "$said")" = tart ] && ! only_phones; }
+    [ "$(ios_runner_in "$said")" = tart ] || printf '%s\n' "$said" | grep -qx 'android_builds = true'
 }
-
-# What the tools are for, for a person.
-what_for() { if only_phones; then echo "Android phones"; else echo "iOS builds"; fi; }
 
 # What $TOOLS/made-of has to say. The group is in it, because Softnet starts for it only.
 made_of() { printf 'tart %s\nsoftnet %s\nfor %s\n' "$TART_SUM" "$SOFTNET_SUM" "$(id -g "$SERVICE_USER")"; }
@@ -1175,20 +1112,20 @@ get_vm_tools() {
     fetch_vm_tools && return 0
     again="iogridd tries it again by itself."
     [ "$KNOWS_TOOLS" = 1 ] || again="Run this installer again."
-    warn "So $(what_for) stay off. $again"
+    warn "So iOS builds stay off. $again"
 }
 
 # It says why when it does not work.
 fetch_vm_tools() {
     choose_softnet
     ! has_vm_tools || return 0
-    say "Getting the tools for $(what_for): Tart $TART and Softnet $SOFTNET"
+    say "Getting the tools for iOS builds: Tart $TART and Softnet $SOFTNET"
     if ! { download "$TOOLS_FROM/tart/releases/download/$TART/tart.tar.gz" "$WORK/tart.tar.gz" \
         && download "$TOOLS_FROM/softnet/releases/download/$SOFTNET/softnet.tar.gz" "$WORK/softnet.tar.gz"; }; then
         warn "The download of Tart and Softnet failed."
         return 1
     fi
-    say "They go into $TOOLS, and Softnet gets administrator rights: it keeps $(what_for) away from this Mac and your home network"
+    say "They go into $TOOLS, and Softnet gets administrator rights: it keeps iOS builds away from this Mac and your home network"
     root=sudo
     if [ "$(id -u)" = 0 ]; then root=; fi
     if ! $root /bin/sh -c "$PUT_TOOLS" - "$TOOLS" "$(id -g "$SERVICE_USER")" "$WORK/tart.tar.gz" "$TART_SUM" \
@@ -1310,8 +1247,6 @@ fetch() {
     # Up to 0.1.6 it does not know the two services of root.
     if as_user "$PERSON" "$NEW" tools-host --help >/dev/null 2>&1; then KNOWS_TOOLS=1; fi
     if as_user "$PERSON" "$NEW" update-host --help >/dev/null 2>&1; then KNOWS_UPDATES=1; fi
-    # Up to 0.1.8 it runs nothing on a Mac below 16 GB.
-    case "$version" in "iogridd 0.1."[0-8]" "*) ;; *) KNOWS_PHONES=1 ;; esac
 }
 
 # ---------------------------------------------------------------------------
@@ -1542,7 +1477,6 @@ configure() {
     [ -z "${IOGRID_REGION:-}" ] || set -- "$@" "IOGRID_REGION=$IOGRID_REGION"
     [ -z "${IOGRID_KEEP_AWAKE:-}" ] || set -- "$@" "IOGRID_KEEP_AWAKE=$IOGRID_KEEP_AWAKE"
     [ -z "${IOGRID_IOS_RUNNER:-}" ] || set -- "$@" "IOGRID_IOS_RUNNER=$IOGRID_IOS_RUNNER"
-    [ -z "$ANDROID" ] || set -- "$@" "IOGRID_ANDROID_BUILDS=$ANDROID"
     [ $# -gt 0 ] || return 0
     answer=$(as_service env "IOGRID_STATE_DIR=$STATE" "$@" "$NEW" configure 2>&1) \
         || die 1 "The program does not take these options: $answer"
@@ -1743,7 +1677,7 @@ launch_daemon() {
     # macOS slows down what is in the background, also the reading of an image. The owner of a
     # Mac that can build may say yes to that later.
     kind=Background
-    [ -n "$(why_nothing)" ] || kind=Standard
+    [ -n "$(why_no_builds)" ] || kind=Standard
     launchd_file "$LABEL" "$(in_its_account)
   <key>ProgramArguments</key>
   <array>
@@ -2462,7 +2396,6 @@ main() {
     RAN=0        # a program ran before
     KNOWS_TOOLS=0 # the new program has the service that gets the tools
     KNOWS_UPDATES=0 # and the one that gets new versions
-    KNOWS_PHONES=0 # it runs Android phones on a Mac that is too small for all else
     HAD_UPDATER=0 # the old one has it
     MADE_PUBLIC=0 # the folder for everybody is new
     MADE_LOG=0    # the folder with the log is new
@@ -2527,11 +2460,9 @@ the_end() {
     if [ "$VPN" = 1 ] && [ "${STATUS#*VPN exit: closed}" = "$STATUS" ]; then
         tell "VPN exit: the internet must reach UDP port 51820 of this machine. Open it in the firewall of the machine and of the hoster, and forward it if there is a router."
     fi
-    if [ -n "$ANDROID" ] || { [ "$OS" = darwin ] && [ "${IOGRID_IOS_RUNNER:-}" = tart ] && [ "$IOS_HINT" != phones ]; }; then
-        none=$(printf '%s\n' "$STATUS" | sed -n -e '/^[a-zA-Z]* builds: none/p' -e '/^Android phones: none/p')
-        what="builds and phones"
-        if only_phones; then what="Android phones"; fi
-        tell "${none:-It now gets ready for $what by itself, for an hour or more. Leave it switched on and awake.}"
+    if [ "$OS" = darwin ] && [ "${IOGRID_IOS_RUNNER:-}" = tart ]; then
+        none=$(printf '%s\n' "$STATUS" | sed -n '/^[a-zA-Z]* builds: none/p')
+        tell "${none:-It now gets ready for builds and phones by itself, for an hour or more. Leave it switched on and awake.}"
     fi
     tell "$(ios_hint)"
     if [ "$OS" = darwin ] && fdesetup status 2>/dev/null | grep -q "FileVault is On"; then

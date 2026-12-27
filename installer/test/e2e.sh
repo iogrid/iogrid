@@ -361,10 +361,10 @@ if [ "$os" = darwin ]; then
     # missing or could be replaced.
     for _ in $(seq 30); do
         is_up || true
-        if grep -q '^\(iOS builds\|Android phones\): ' "$work/status"; then break; fi
+        if grep -q '^iOS builds: ' "$work/status"; then break; fi
         sleep 1
     done
-    grep -q '^\(iOS builds\|Android phones\): .*\(GB of memory\|processors\|too little space\|it runs Android phones\)' "$work/status" \
+    grep -q '^iOS builds: .*\(GB of memory\|processors\|too little space\)' "$work/status" \
         || fail "iOS builds: $(cat "$work/status")"
     # Whoever else than root can change these, can lead root somewhere else in them.
     ls -ld /private/var /private/var/log "/Library/Application Support" /Library/LaunchDaemons /usr/local /usr/local/libexec
