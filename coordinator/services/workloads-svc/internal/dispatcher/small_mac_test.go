@@ -1,7 +1,10 @@
 package dispatcher
 
 import (
+	"fmt"
+	"slices"
 	"testing"
+	"time"
 
 	"github.com/iogrid/iogrid/coordinator/services/workloads-svc/internal/store"
 )
@@ -71,6 +74,126 @@ func TestMemory_BuildsBelow16GB(t *testing.T) {
 	small.MachinesMiB = 4096
 	e.gets(d, small)
 	e.says(d, iphone, waitingForIOS[noMemory])
+}
+
+// It is no second Mac for the builds: with DemosWaitOneMac the only one that can run them still takes
+// them before a phone that was ordered earlier. Small ones that are free take that phone, and also
+// while the large one has not been seen for a while, or could take nothing, nothing goes before the builds.
+func TestQueue_SmallMacsAreNoSecondOneForBuilds(t *testing.T) {
+	const problem, paused = "not now", "the owner has paused it"
+	for _, c := range []struct {
+		name  string
+		large string   // cannot_build of the large Mac until it asks for the build, or "new": it was never here
+		small []string // cannot_build of each small one, or "gone"
+	}{
+		{"one", "", []string{""}},
+		{"two", "", []string{"", ""}},
+		{"one that is paused", "", []string{paused}},
+		{"two, and one is paused", "", []string{paused, ""}},
+		{"one that is gone", "", []string{"gone"}},
+		{"two, and one is gone", "", []string{"gone", ""}},
+		{"one, and the large one comes back", problem, []string{""}},
+		{"two, and the large one comes back", problem, []string{"", ""}},
+		{"two, and the large one is new", "new", []string{"", ""}},
+	} {
+		for platform, order := range map[string]func(e *buildEnv, d *D) *store.Workload{
+			"iPhone":  func(e *buildEnv, d *D) *store.Workload { return e.submit(d) },
+			"Android": func(e *buildEnv, d *D) *store.Workload { return e.android(d, 12288, nil) },
+		} {
+			t.Run(c.name+", a build for "+platform, func(t *testing.T) {
+				e := newBuildEnv(t)
+				d := e.replica()
+				d.DemosWait = DemosWaitOneMac
+				large := e.androidMac("large", 1, 12288)
+				large.MachinesMiB = 12288
+				var small []store.Mac
+				for i, is := range c.small {
+					m := e.smallMac(4096)
+					m.ProviderID = fmt.Sprint("small-", i)
+					e.trusted[m.ProviderID] = Trust{Trusted: true}
+					if is == "gone" {
+						e.gets(d, m)
+						continue
+					}
+					m.CannotBuild = is
+					small = append(small, m)
+				}
+				if slices.Contains(c.small, "gone") {
+					e.elapsed += 2 * connectedFor
+				}
+				for _, m := range small {
+					e.gets(d, m)
+				}
+				if c.large != "new" {
+					m := large
+					m.CannotBuild = c.large
+					e.gets(d, m)
+				}
+				phone := e.android(d, 4096, demo)
+				e.elapsed += time.Second
+				build := order(e, d)
+
+				e.gets(d, large, build)
+				for _, m := range small {
+					if m.CannotBuild == "" {
+						e.gets(d, m, phone)
+						return
+					}
+					e.gets(d, m)
+				}
+				e.want(phone, store.StatusQueued)
+			})
+		}
+	}
+}
+
+// Two that can run the builds, as ever: each order in its turn.
+func TestQueue_TwoLargeMacsBesideASmallOne(t *testing.T) {
+	e := newBuildEnv(t)
+	d := e.replica()
+	d.DemosWait = DemosWaitOneMac
+	large := func(id string) store.Mac {
+		m := e.androidMac(id, 1, 12288)
+		m.MachinesMiB = 12288
+		return m
+	}
+	for _, m := range []store.Mac{large("a"), large("b"), e.smallMac(4096)} {
+		e.gets(d, m)
+	}
+	phone := e.android(d, 4096, demo)
+	e.elapsed += time.Second
+	build := e.submit(d)
+	e.gets(d, large("a"), phone)
+	e.gets(d, e.smallMac(4096))
+	e.gets(d, large("b"), build)
+}
+
+// What the visitor of a phone reads: a small Mac that is free takes the phone at once, whatever builds
+// wait. One that has a phone already is no help, and then the builds of the large one count.
+func TestBuildsBefore_WithASmallMac(t *testing.T) {
+	e := newBuildEnv(t)
+	d := e.replica()
+	d.DemosWait = DemosWaitOneMac
+	large := e.androidMac("large", 1, 12288)
+	large.MachinesMiB = 12288
+	first := e.submit(d)
+	e.report(d, e.gets(d, large, first)[0], store.StatusRunning)
+	large.MemoryMiB -= 8192
+	e.gets(d, large)
+	e.gets(d, e.smallMac(4096))
+	e.submit(d)
+	phone := e.android(d, 4096, demo)
+	before := func(w *store.Workload, want, wantNext int) {
+		t.Helper()
+		got, next, err := d.BuildsBefore(bg, w)
+		if err != nil || got != want || next != wantNext {
+			t.Errorf("before it %d and before the next one %d, want %d and %d (%v)", got, next, want, wantNext, err)
+		}
+	}
+	before(phone, 0, 0)
+	e.report(d, e.gets(d, e.smallMac(4096), phone)[0], store.StatusRunning)
+	e.gets(d, e.smallMac(0))
+	before(e.android(d, 4096, demo), 2, 2)
 }
 
 func TestMemory_NoIPhoneOn15GB(t *testing.T) {

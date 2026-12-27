@@ -89,7 +89,8 @@ An iPhone order needs its 8 GB like any other: a provider that has less free get
 is one for the iPhone alone and gets its orders as ever.
 
 **A Mac below 16 GB runs phones and nothing else** (from version 0.1.9 of the program on; before, it was refused as too small). With 8 GB, 4 are left beside the owner: one demo.
-A build for Android takes 12, and a machine with macOS 8, so it says `platforms=android` alone, and the service needs no rule of its own for it. It makes the same image, in a machine of
+A build for Android takes 12, and a machine with macOS 8, so it says `platforms=android` alone, and the service gives it nothing else. With `WORKLOADS_SVC_DEMOS_WAIT=one-mac`
+it is no second Mac: there only those count that could also run one of the builds that wait. It makes the same image, in a machine of
 4 GB instead of 8. A second image without what only builds need (Java, Node, the compilers) would be about 1 GB smaller (INFERRED) and a second recipe to keep, so there is none.
 The owner's yes is one of its own: neither an update nor an older yes to iPhone builds switches the phones on. On such a Mac no phone and no making of the image begins
 while macOS itself reports memory pressure (`kern.memorystatus_vm_pressure_level` above 1); what runs goes on.

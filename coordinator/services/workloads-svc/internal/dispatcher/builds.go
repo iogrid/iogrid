@@ -76,7 +76,7 @@ const (
 type DemosWait string
 
 const (
-	// DemosWaitOneMac: while no more than one connected Mac can run the demo.
+	// DemosWaitOneMac: while no more than one connected Mac can run the demo and a build that waits.
 	DemosWaitOneMac DemosWait = "one-mac"
 	DemosWaitAlways DemosWait = "always"
 	DemosWaitNever  DemosWait = "never"
@@ -626,6 +626,11 @@ func (d *D) queued(ctx context.Context) ([]*store.Workload, error) {
 		if macs, _, err = d.connected(ctx); err != nil {
 			return nil, err
 		}
+		// One that can run none of the builds that wait, like a Mac with 8 GB, is no second one for them. Where no
+		// Mac can, they stay in front: that keeps nobody from a demo, and a Mac that comes back begins with them.
+		macs = slices.DeleteFunc(macs, func(m store.Mac) bool {
+			return !slices.ContainsFunc(queue, func(w *store.Workload) bool { return !w.Demo() && d.fits(m, w) == fits })
+		})
 	}
 	// One Mac may be all that there is for one platform, and there are more for the other.
 	var byArrival, demos []*store.Workload
@@ -710,6 +715,12 @@ func (d *D) BuildsBefore(ctx context.Context, w *store.Workload) (before, next i
 	macs = slices.DeleteFunc(macs, func(m store.Mac) bool { return d.fits(m, w) != fits })
 	before = d.buildsInTheWay(macs, loads, w)
 	next = before
+	// One that has room takes the demo now, whatever builds wait that only the others can run.
+	if free := slices.DeleteFunc(slices.Clone(macs), func(m store.Mac) bool {
+		return d.roomFor(m, loads[m.ProviderID], w) == 0
+	}); len(free) > 0 {
+		macs = free
+	}
 	place := slices.IndexFunc(queue, func(q *store.Workload) bool { return q.ID == w.ID })
 	for i, q := range queue {
 		// While there is no Mac for demos, nobody knows what the next one can run.
@@ -731,15 +742,20 @@ func (d *D) buildsInTheWay(macs []store.Mac, loads map[string]load, w *store.Wor
 	for _, m := range macs {
 		l := loads[m.ProviderID]
 		n += l.builds
-		if !hasMemory(m, w, l.memory) {
-			continue
-		}
-		room += max(d.room(m)-l.all, 0)
+		room += d.roomFor(m, l, w)
 	}
 	if room > 0 {
 		return 1 - room
 	}
 	return min(n, 1)
+}
+
+// roomFor is how many more a Mac gets beside what it has, if w is the next one.
+func (d *D) roomFor(m store.Mac, l load, w *store.Workload) int {
+	if !hasMemory(m, w, l.memory) {
+		return 0
+	}
+	return max(d.room(m)-l.all, 0)
 }
 
 // giveBack puts a build that its Mac cannot finish back in its place in the
