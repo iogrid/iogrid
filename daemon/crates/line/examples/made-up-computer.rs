@@ -39,7 +39,7 @@ async fn main() {
         port: Box::new(|_| Some(8080)),
     });
     let (up, mut stands) = watch::channel(false);
-    tokio::spawn(async move {
+    let says = tokio::spawn(async move {
         while stands.changed().await.is_ok() {
             println!("{}", if *stands.borrow() { "up" } else { "down" });
         }
@@ -50,5 +50,7 @@ async fn main() {
         let _ = end.send(true);
     });
     iogrid_line::keep_open(address, authorization, door, up, ends).await;
+    // `up` is gone with it, so this ends after its last word.
+    let _ = says.await;
     println!("over");
 }
