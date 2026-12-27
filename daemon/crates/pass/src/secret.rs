@@ -80,11 +80,69 @@ fn put<T>(page: &Allocation, make: impl FnOnce() -> T) {
     unsafe { page.as_ptr::<T>().cast_mut().write(make()) }
 }
 
-/// Overwrites the stack below the caller, where the functions before have left parts of a key: Rust moves values
-/// and does not wipe the place that they come from. To be called directly after such a function.
+/// Overwrites the stack below the caller. Rust moves values and does not wipe the place that they come from, so a
+/// function that had a key can leave a copy there. To be called directly after such a function.
+///
+/// It is there for the day when a library or the compiler changes: with those of today tests/memory.rs finds no
+/// copy on the stack, also without it.
 #[inline(never)]
 pub(crate) fn burn() {
     let mut below = [0xa5_u8; 32 * 1024];
     below.zeroize();
     std::hint::black_box(&below);
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use std::fs::File;
+    use std::hint::black_box;
+    use std::os::unix::fs::FileExt;
+    use std::sync::mpsc::channel;
+    use std::thread;
+
+    use super::*;
+
+    const LEFT: usize = 16 * 1024;
+
+    /// Leaves a pattern on the stack and says where.
+    #[inline(never)]
+    fn leaves() -> u64 {
+        let mut here = [0_u8; LEFT];
+        for (i, b) in here.iter_mut().enumerate() {
+            *b = pattern(i);
+        }
+        black_box(&mut here).as_ptr() as u64
+    }
+
+    fn pattern(i: usize) -> u8 {
+        (i % 251) as u8 + 3
+    }
+
+    /// How many bytes of the pattern are still there, seen from another thread while this one stands still.
+    fn left_after(then: fn()) -> usize {
+        let (says, heard) = channel();
+        let (go_on, hears) = channel::<()>();
+        let other = thread::spawn(move || {
+            let at = leaves();
+            then();
+            says.send(at).unwrap();
+            hears.recv().unwrap();
+        });
+        let at = heard.recv().unwrap();
+        let mut seen = vec![0; LEFT];
+        let memory = File::open("/proc/self/mem").unwrap();
+        memory.read_exact_at(&mut seen, at).unwrap();
+        go_on.send(()).unwrap();
+        other.join().unwrap();
+        let is_left = |(i, b): &(usize, &u8)| **b == pattern(*i);
+        seen.iter().enumerate().filter(is_left).count()
+    }
+
+    #[test]
+    fn burn_wipes_what_a_function_has_left_on_the_stack() {
+        let without = left_after(|| {});
+        assert!(without > LEFT / 2, "only {without} bytes were left");
+        let with = left_after(burn);
+        assert!(with < 100, "{with} bytes are left");
+    }
 }

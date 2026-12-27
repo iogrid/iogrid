@@ -15,7 +15,7 @@ import (
 	"github.com/iogrid/iogrid/coordinator/shared/room"
 )
 
-// The same rules on a real Postgres, and what is deleted. It needs an empty throwaway database in DATABASE_URL.
+// The same rules on a real Postgres, and what is deleted. It needs a throwaway database in DATABASE_URL.
 func TestRecords_Postgres(t *testing.T) {
 	dsn := os.Getenv("DATABASE_URL")
 	if dsn == "" {
@@ -88,7 +88,7 @@ func TestRecords_Postgres(t *testing.T) {
 			t.Fatal(err)
 		}
 		var rooms, challenges int
-		if err := pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM rooms WHERE provider_id = $1), (SELECT count(*) FROM room_challenges)`, mine).
+		if err := pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM rooms WHERE provider_id = $1), (SELECT count(*) FROM room_challenges WHERE provider_id = $1)`, mine).
 			Scan(&rooms, &challenges); err != nil {
 			t.Fatal(err)
 		}
