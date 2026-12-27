@@ -13,6 +13,18 @@ export const OWNER_YES = [
   "Two tools are installed for it, Tart and Softnet. Softnet, which keeps the builds away from your home network, gets administrator rights.",
 ] as const;
 
+const { phones } = MAC_NEEDS;
+const [PROGRAMS, , PREPARES, , UPDATES] = OWNER_YES;
+/** The same of a Mac that runs Android phones and nothing else. */
+export const OWNER_YES_PHONES = [
+  PROGRAMS,
+  `While a phone runs, it takes ${phones.memoryInUse} GB of memory and up to ${phones.processorsInUse} processors. One runs at a time, and no new one begins while macOS is short of memory.`,
+  PREPARES,
+  "Phones come only after ioGrid has checked this Mac.",
+  UPDATES,
+  "Two tools are installed for it, Tart and Softnet. Softnet, which keeps the phones away from your home network, gets administrator rights.",
+] as const;
+
 export const NO_VALUE_TODAY = "GRID is on a test network and has no value today.";
 
 /** What the iPhone takes of the disk. A Mac without an Xcode fetches a larger image. */

@@ -126,7 +126,8 @@ fresh Tart VM (`crates/workload-ios`). The contract with the coordinator is
   program ends. After a crash or a restart of the Mac, the next start does it. Only VMs
   and folders named `iogridd-ios-<attempt id>` or `iogridd-android-<attempt id>` are ever
   deleted.
-- It needs macOS 15 or newer, 16 GB of memory (24 GB for two iPhone builds at a time), and
+- It needs macOS 15 or newer, 16 GB of memory (24 GB for two iPhone builds at a time; from 8 GB
+  on a Mac runs [Android phones alone](#a-mac-with-8-gb)), and
   Tart and Softnet in `/usr/local/libexec/iogrid`, where `installer/install.sh` puts them. A
   Tart of the owner is not used and not touched. Nobody has to be signed in.
 - launchd starts each VM, by the service `org.iogrid.vm-host`: macOS gives the keys of its
@@ -240,6 +241,12 @@ nothing of it is left afterwards. What differs is in `crates/workload-ios/src/pl
 - An order says how much memory it needs, and it gets no more than is left beside the builds
   that run and 4 GB for the owner. With `ios_max_builds = 2` a demo (4 GB) runs beside an
   iPhone build (8 GB) on a Mac with 16 GB. An Android build (12 GB) has such a Mac to itself.
+- <a id="a-mac-with-8-gb"></a>A Mac with less than 16 GB, and at least 8, runs Android phones and
+  nothing else: beside the 4 GB of its owner there is room for one. It never offers a build or an
+  iPhone, and gives one back that comes all the same. It makes its image in a VM of 4 GB. Only
+  `android_builds` switches the phones on; `ios_runner = "tart"` alone switches on nothing there.
+  No new phone begins while macOS reports memory pressure. While its own phone runs it does not ask:
+  that phone takes half of the memory.
 - Where two VMs may run at the same time, each gets half of the processors that the owner
   leaves (all but two), and at least four: 4 and 4 of 8. So with `ios_max_builds = 2` an iPhone
   build on such a Mac has 4 instead of 6, also when nothing runs beside it.

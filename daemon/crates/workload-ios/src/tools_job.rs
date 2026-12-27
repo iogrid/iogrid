@@ -46,8 +46,8 @@ impl Settings {
     /// What this Mac needs from root for the choice of its owner. `None`: nothing, or it can
     /// do nothing with it.
     pub async fn missing(&self, choice: RunnerChoice) -> Option<Order> {
-        let plan = choice.with_android(self.android, HostTools::detect());
-        if !matches!(plan, Ok((RunnerKind::Tart, _))) || self.host.most_vms().is_err() {
+        let plan = self.plan(choice, HostTools::detect());
+        if !matches!(plan, Ok((RunnerKind::Tart, _))) {
             return None;
         }
         self.missing_now().await.err().map(|(order, _)| order)

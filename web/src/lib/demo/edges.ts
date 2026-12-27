@@ -1,3 +1,12 @@
+/**
+ * A window takes a moment to turn with its phone, and meanwhile has the shape of before. So the phone is not seen for that
+ * moment, and then is there, large and turned. Only its opacity changes: a touch finds the picture where it is.
+ */
+function appears(phone: HTMLElement): void {
+  if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+  phone.animate?.([{ opacity: 0 }, { opacity: 0, offset: 0.35 }, { opacity: 1 }], { duration: 340, easing: "ease-out" });
+}
+
 /** So many colours along an edge of the picture, and so many across all of the screen. */
 const ALONG = 64;
 const ACROSS = 4;
@@ -11,8 +20,9 @@ const MOST = 2;
  * What lies around the picture where it fills the screen. A visitor's phone is rarely as wide and
  * high as the simulated one, and the picture is never stretched or cut. The stripes that are left
  * have the colours of the picture's own edge: a few points of it, which the browser draws large and
- * soft behind the picture. Where they would be larger than the picture, as on a computer that opens
- * no window for the phone, one could not see any more where the phone ends: there is nothing then.
+ * soft behind the picture. Where they would be larger than the picture, as beside an upright one on
+ * a mobile that lies on its side, one could not see any more where the phone ends: there is nothing
+ * then. A phone in its body (body.tsx) has none.
  */
 export class Edges {
   private from?: HTMLCanvasElement | HTMLVideoElement;
@@ -28,9 +38,14 @@ export class Edges {
     window.addEventListener("resize", this.again);
   }
 
-  /** In the same step as the size of the canvas, or one could see the picture out of shape. */
+  /** In the same step as the size of the canvas, or one could see the picture out of shape. Its body turns in that step too. */
   shape(width: number, height: number): void {
-    this.box.style.setProperty("--shape", String(width / height));
+    const { box } = this;
+    const wide = width > height;
+    const turns = box.style.getPropertyValue("--shape") !== "" && wide !== box.hasAttribute("data-wide");
+    box.style.setProperty("--shape", String(width / height));
+    box.toggleAttribute("data-wide", wide);
+    if (turns && box.dataset.held) appears(box);
   }
 
   /** There is something new in `from`. */

@@ -16,7 +16,7 @@ import { chromium, devices, expect, test, type Browser, type BrowserContext, typ
 import { when, type AppOnPhone, type Phone, type PhoneCredit } from "../../src/lib/phones";
 import type { Platform } from "../../src/lib/platform";
 import { signIn } from "../session";
-import { dot, press } from "./pages";
+import { above, dot, places, press } from "./pages";
 import { PretendPhone } from "./pretend-phone";
 import { startWebsite } from "./stage";
 
@@ -287,7 +287,7 @@ for (const on of ["computer", "mobile", "iphone"] as const) {
     const room = await page.evaluate(() => ({ width: window.innerWidth, height: window.innerHeight }));
     if (on === "computer") {
       // Not a window of its own: then what it costs stands at its left, what he can do at its right, and it has the full height.
-      expect(room.height - whole.height, "the full height").toBeLessThanOrEqual(2);
+      expect(room.height - (await places(page)).body.height, "the full height, but for a narrow edge").toBeLessThanOrEqual(34);
       await expect(page.getByTestId("used")).toContainText("1.5 GRID so far");
       await expect(page.getByRole("button", { name: "Pause", exact: true })).toBeVisible();
     } else {
@@ -305,8 +305,10 @@ for (const on of ["computer", "mobile", "iphone"] as const) {
       await expect(glass(its)).toBeVisible();
       await expect(dot(its)).toBeVisible();
       expect(his.openings(), "it is the same opening").toBe(1);
-      const [shape, inside] = [(await glass(its).boundingBox())!, await its.evaluate(() => ({ width: window.innerWidth, height: window.innerHeight }))];
-      expect(Math.min(inside.width - shape.width, inside.height - shape.height), "it fills its window").toBeLessThanOrEqual(2);
+      const { page: inside, body } = await places(its);
+      expect(Math.min(inside.width - body.width, inside.height - body.y - body.height), "it fills its window, but for a narrow edge").toBeLessThanOrEqual(34);
+      await expect(above(its), "whose it is, what it costs, and the usual things").toHaveText(/^Corner shop1\.5 GRID so far.*Home/);
+      await accessible(its, "the phone in its window");
       await keep(its, `${on}-5-window`);
       his.credit.balance = his.credit.available = grid(14.5);
       await expect(card(page)).toContainText("Open, 3 minutes so far", { timeout: 10_000 });
@@ -320,7 +322,8 @@ for (const on of ["computer", "mobile", "iphone"] as const) {
       await dot(page).click();
       await expect(page.getByRole("dialog")).toBeVisible();
       await expect(page.getByTestId("used")).toContainText("1.5 GRID so far");
-      await expect(page.getByTestId("used")).toContainText("100 GRID left, enough for 3 hours");
+      await expect(page.getByTestId("used")).toContainText("100 left");
+      await expect(page.getByTitle("100 GRID left, enough for 3 hours"), "how long that is, for whoever asks").toBeVisible();
       await accessible(page, "the menu");
       await keep(page, `${on}-6-menu`);
       await page.keyboard.press("Escape");
@@ -423,7 +426,8 @@ for (const on of ["computer", "mobile"] as const) {
     await expect(glass(its)).toBeVisible();
 
     await dot(its).click();
-    await expect(its.getByTestId("used")).toContainText("6.5 GRID left, enough for 6 minutes, for both phones that are open");
+    await expect(its.getByTestId("used")).toContainText("6.5 left");
+    await expect(its.getByTitle("6.5 GRID left, enough for 6 minutes, for both phones that are open")).toBeVisible();
     await accessible(its, "the menu with two phones");
     await keep(its, `${on}-16-menu-of-two`);
     await its.keyboard.press("Escape");
@@ -490,13 +494,14 @@ for (const [on, kind] of [["computer", "ios"], ["mobile", "android"], ["iphone",
     await its.waitForTimeout(700);
     await keep(its, `${on}-24-an-app`);
     await dot(its).click();
-    const entries = its.getByRole("dialog").getByRole("listitem").filter({ visible: true });
-    await expect(entries.first()).toContainText("All its apps");
-    expect((await entries.allInnerTexts()).some((t) => t.startsWith("Back"))).toBe(kind === "android");
-    await expect(its.getByRole("button", { name: "Start the app again" })).toHaveCount(0);
+    const signs = (on === "computer" ? above(its) : its.getByRole("dialog")).getByRole("listitem").filter({ visible: true });
+    await expect(signs.first()).toContainText("Home");
+    expect((await signs.allInnerTexts()).some((t) => t.startsWith("Back"))).toBe(kind === "android");
+    await expect(its.getByRole("button", { name: "Restart app" })).toHaveCount(0);
     await accessible(its, "the menu of a whole phone");
     await keep(its, `${on}-25-menu`);
-    await its.getByRole("button", { name: "All its apps", exact: true }).click();
+    if (on === "computer") await its.keyboard.press("Escape");
+    await its.getByRole("button", { name: "Home", exact: true }).click();
     await expect.poll(() => his.device.said.filter((m) => m.t === "button")).toEqual([expect.objectContaining({ name: "home" })]);
     await expect(picture).toBeFocused();
 
@@ -507,16 +512,16 @@ for (const [on, kind] of [["computer", "ios"], ["mobile", "android"], ["iphone",
     await its.evaluate((text) => navigator.clipboard.writeText(text), long);
     if (on === "computer") {
       // On the picture, and on the button that has the focus after the menu was open: there it used to be lost.
-      for (const has of [picture, its.getByRole("button", { name: "Menu", exact: true })]) {
+      for (const has of [picture, dot(its)]) {
         await has.press("ControlOrMeta+v");
         await expect.poll(typed).toBe(long);
         his.device.said.length = 0;
       }
     }
-    await press(its, "Paste text");
+    await press(its, "Paste");
     await expect.poll(typed).toBe(long);
     await his.context.clearPermissions();
-    await press(its, "Open a link");
+    await press(its, "Open link");
     await its.getByRole("dialog").getByRole("textbox").fill("example.org");
     await accessible(its, "the field for a link or a page");
     await keep(its, `${on}-28-link`);
@@ -525,9 +530,9 @@ for (const [on, kind] of [["computer", "ios"], ["mobile", "android"], ["iphone",
     await expect(its.getByText(/^The link is open\./)).toBeInViewport({ ratio: 1 });
 
     // While it is open, on the page about it. The phone's own menu leads there, and stays.
-    await dot(its).click();
-    const [list] = await Promise.all([his.context.waitForEvent("page"), its.getByRole("dialog").getByRole("link", { name: /^Bring an app/ }).click()]);
-    await its.keyboard.press("Escape");
+    if (on !== "computer") await dot(its).click();
+    const [list] = await Promise.all([his.context.waitForEvent("page"), its.getByRole("link", { name: "Add app", exact: true }).click()]);
+    if (on !== "computer") await its.keyboard.press("Escape");
     await expect(list.getByText(/^Your phone is open: the app is there the next time you open it\./)).toBeVisible();
     await field(list).setInputFiles(app(1, kind === "ios" ? "Books.zip" : "Books.apk"));
     await expect(rows(list).nth(3)).toContainText("On it the next time you open the phone.");
@@ -815,14 +820,16 @@ test("on a computer the picture is as large as its tab lets it be, also when he 
     await page.getByRole("button", { name: "Open it", exact: true }).click();
     await expect(glass(page)).toBeVisible({ timeout: 20_000 });
     const free = async () => {
-      const b = (await glass(page).boundingBox())!;
-      return [b.width > b.height ? "turned" : "upright", Math.min(width - b.width, height - b.height) <= 2 ? "as large as it can be" : `${b.width} x ${b.height}`];
+      const { body: b, picture, bar } = await places(page);
+      const turned = picture.width > picture.height;
+      expect(turned, "its body is turned with it").toBe(b.width > b.height);
+      return [turned ? "turned" : "upright", Math.min(width - b.width, height - bar.height - b.height) <= 34 ? "as large as it can be" : `${b.width} x ${b.height}`];
     };
     await expect.poll(free, `${width} x ${height}`).toEqual(["upright", "as large as it can be"]);
-    await page.getByRole("button", { name: "Turn it", exact: true }).click();
+    await press(page, "Turn");
     await expect.poll(free, `${width} x ${height}, turned`).toEqual(["turned", "as large as it can be"]);
     await fits(page);
-    await press(page, "Turn it");
+    await press(page, "Turn");
     await expect.poll(free, `${width} x ${height}, turned back`).toEqual(["upright", "as large as it can be"]);
     await his.end();
   }

@@ -179,8 +179,10 @@ try {
     say("and now it does again"); // the last try has just come to nothing: the next one is a minute later
     report.direct_again = await until("direct", 90_000);
   }
-  await page.getByRole("button", { name: /Menu$/ }).click();
-  await page.getByRole("button", { name: "End the demo" }).click();
+  // On a computer it stands above the phone, on a mobile in its menu.
+  const ends = page.getByRole("button", { name: "End the demo" });
+  if (!(await ends.isVisible())) await page.getByRole("button", { name: /Menu$/ }).click();
+  await ends.click();
   await page.getByRole("button", { name: "End it" }).click();
   await sleep(3_000);
 } catch (e) {

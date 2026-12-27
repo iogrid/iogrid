@@ -139,12 +139,12 @@ test("the picture and the fingers go over to the direct way, and back when the l
   expect((await look(page)).size).toBe("874x402");
   await press(page, "Turn");
   await shows(page, "start", true);
-  await press(page, "Start the app again");
+  await press(page, "Restart app");
   await expect(page.getByRole("status").first()).toHaveText("The app is opening.");
   await expect(page.getByRole("status").first()).toHaveText("Shop is running.");
   await shows(page, "start", true);
 
-  await press(page, "Open a link in the app");
+  await press(page, "Open link");
   await page.getByRole("dialog").getByRole("textbox").fill("example://connect");
   await page.getByRole("button", { name: "Open the link" }).click();
   await expect(page.getByText("The link is open.")).toBeVisible();

@@ -619,6 +619,12 @@ fn run_configure(state_dir: &Path, cli: &Cli, share_connection: Option<bool>) ->
     config.share_connection = share_connection.unwrap_or(config.share_connection);
     config.save()?;
     println!("settings saved in {}", config.config_path().display());
+    if let Some(why) = config.ios_settings().only_phones(config.ios_runner) {
+        println!("{why}.");
+        if !config.android_builds {
+            println!("To switch the phones on: --android-builds true");
+        }
+    }
     Ok(())
 }
 

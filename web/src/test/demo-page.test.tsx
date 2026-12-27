@@ -58,9 +58,11 @@ const press = async (name: string) => {
   });
 };
 
-/** What lies in the menu behind the dot. */
+const has = (name: string) => screen.queryByRole("button", { name }) !== null;
+/** On a phone all of it lies in the menu behind the dot, and what few need behind "More" in there. On a computer that is above the phone, with the rest. */
 const choose = async (name: string) => {
-  await press("Menu");
+  if (has("Menu")) await press("Menu");
+  if (!has(name)) await press("More");
   await press(name);
 };
 
@@ -75,11 +77,17 @@ const visible = (now: boolean) => {
   vi.spyOn(document, "visibilityState", "get").mockReturnValue(now ? "visible" : "hidden");
   return act(async () => void document.dispatchEvent(new Event("visibilitychange")));
 };
-const isPhone = () => vi.stubGlobal("matchMedia", (what: string) => ({ matches: what === "(pointer: coarse)" }));
+const isPhone = () => {
+  vi.stubGlobal("matchMedia", (what: string) => ({ matches: what === "(pointer: coarse)" }));
+  size(390, 844);
+};
+/** So large is the page. */
+const size = (innerWidth: number, innerHeight: number) => Object.assign(window, { innerWidth, innerHeight });
 
 beforeEach(() => {
   sessionStorage.clear();
   localStorage.clear();
+  size(1024, 768);
   Socket.all = [];
   fetched.mockClear();
   answer = () => json(201, started);
@@ -513,18 +521,25 @@ describe("on a phone the app has the whole screen", () => {
     const menu = sheet();
     await press("Menu");
     expect(menu.open).toBe(true);
-    expect(menu, "no clock").toHaveTextContent(/^ShopConnection: through iogrid/);
-    expect(buttons()).toEqual([
-      "Menu", "Close the menu", "Turn", "Use your own keyboard", "Paste text", "Start the app again", "Open a link in the app", "Move the menu button",
-      "Two fingers", "Tap with keys", "End the demo",
-    ]);
-    const more = screen.getByText("Without a touch screen").closest("details")!;
-    expect([more.open, more.querySelectorAll("button").length], "what a finger does not need stays folded").toEqual([false, 2]);
+    expect(menu, "no clock").toHaveTextContent(/^Shop/);
+    expect(within(menu).queryByRole("timer")).toBeNull();
+    const usual = ["Menu", "Close the menu", "Turn", "Keyboard", "Paste", "Open link", "Restart app", "More"];
+    expect(buttons(), "each is a sign and one or two words").toEqual([...usual, "End the demo"]);
+    for (const [name, line] of [["Turn", /^Turns the phone\./], ["Paste", /^Types what you have copied/], ["Restart app", /^If the app hangs/], ["End the demo", /If you only close this page, the phone goes on/]] as const) {
+      expect(screen.getByRole("button", { name }), "the sentence is for whoever asks for it").toHaveAccessibleDescription(line);
+    }
+    expect(menu.querySelectorAll("li p, li small"), "and stands nowhere").toHaveLength(0);
+    expect(screen.getByRole("button", { name: "More" })).toHaveAttribute("aria-expanded", "false");
+    await press("More");
+    expect(buttons(), "what few need").toEqual([...usual, "Two fingers", "Tap with keys", "Move button", "End the demo"]);
+    expect(within(menu).getByText("Good to know").closest("details")).not.toHaveAttribute("open");
+    expect(menu).toHaveTextContent(/Connection: through iogrid$/);
     await press("Turn");
     expect([menu.open, sent().at(-1)]).toEqual([false, { t: "rotate", to: "landscape" }]);
     expect(app).toHaveFocus();
     await press("Menu");
-    await press("Start the app again");
+    expect(screen.queryByRole("button", { name: "Two fingers" }), "folded again").toBeNull();
+    await press("Restart app");
     expect(sent().at(-1)).toEqual({ t: "restart" });
     expect(screen.getAllByText("The app is opening."), "over the picture, and for a screen reader").toHaveLength(2);
     say({ t: "state", state: "running" });
@@ -544,8 +559,7 @@ describe("on a phone the app has the whole screen", () => {
     const over = () => screen.queryByText(/^(The phone opens the link|The link is open|The app does not open|The phone could not open|Nothing came back)/);
     const link = "example://connect?to=a&ask=b";
     const ask = async (typed = link) => {
-      await press("Menu");
-      await press("Open a link in the app");
+      await choose("Open link");
       const field = screen.getByRole("textbox", { name: /^A link of the app itself/ });
       fireEvent.input(field, { target: { value: typed } });
       await press("Open the link");
@@ -649,7 +663,7 @@ describe("on a phone the app has the whole screen", () => {
 
     it("stays where he pastes it, in a field of this page or behind its menu", async () => {
       await begin();
-      await choose("Use your own keyboard");
+      await choose("Keyboard");
       const field = screen.getByRole("textbox");
       paste(field);
       expect(fireEvent(field, new Event("beforepaste", { bubbles: true, cancelable: true }))).toBe(true);
@@ -662,7 +676,7 @@ describe("on a phone the app has the whole screen", () => {
     it("is typed by the menu, for whoever has no such keys", async () => {
       const app = await begin();
       copied(async () => LONG);
-      await choose("Paste text");
+      await choose("Paste");
       expect(pasted()).toBe(LONG);
       expect(app).toHaveFocus();
       expect(screen.queryByRole("textbox")).toBeNull();
@@ -675,7 +689,7 @@ describe("on a phone the app has the whole screen", () => {
     ])("has a field to paste it into when %s", async (_, readText) => {
       await begin();
       copied(readText);
-      await choose("Paste text");
+      await choose("Paste");
       const field = screen.getByRole("textbox");
       expect(field).toHaveFocus();
       expect(field).toHaveAttribute("placeholder", "Paste here");
@@ -687,8 +701,7 @@ describe("on a phone the app has the whole screen", () => {
   it("his own keyboard, only when he asks for it", async () => {
     const app = await begin();
     expect(screen.queryByRole("textbox")).toBeNull();
-    await press("Menu");
-    await press("Use your own keyboard");
+    await choose("Keyboard");
     const field = screen.getByRole("textbox");
     expect(field).toHaveFocus();
     fireEvent.input(field, { target: { value: "é" } });
@@ -716,7 +729,7 @@ describe("on a phone the app has the whole screen", () => {
 
   it("the phone ends soon while he types: neither the message nor closing it takes his keyboard away", async () => {
     await begin();
-    await choose("Use your own keyboard");
+    await choose("Keyboard");
     const field = screen.getByRole("textbox");
     say({ t: "warning", reason: "no_credit", seconds: 300 });
     expect(screen.getByText(/^This phone ends/)).toBeVisible();
@@ -784,8 +797,7 @@ describe("on a phone the app has the whole screen", () => {
     Object.defineProperty(turns, "type", { get: () => type });
     vi.stubGlobal("screen", { orientation: turns });
     const app = await begin({ platform: "android", device: "Android" });
-    await press("Menu");
-    await press("Use your own keyboard");
+    await choose("Keyboard");
     const field = screen.getByRole("textbox");
     fireEvent.input(field, { target: { value: "half" } });
     const was = sent().length;
@@ -798,7 +810,7 @@ describe("on a phone the app has the whole screen", () => {
     fireEvent.keyDown(field, { key: "Enter" });
     fireEvent.keyDown(app, { key: "a" });
     fireEvent.paste(app, { clipboardData: { getData: () => "from elsewhere" } });
-    for (const name of ["Back", "Turn", "Paste text", "Start the app again", "Open a link in the app", "Open the link", "Delete", "Enter"]) expect(screen.getByRole("button", { name, hidden: true })).toBeDisabled();
+    for (const name of ["Back", "Turn", "Paste", "Restart app", "Open link", "Open the link", "Delete", "Enter"]) expect(screen.getByRole("button", { name, hidden: true })).toBeDisabled();
     type = "landscape-primary";
     act(() => void turns.dispatchEvent(new Event("change")));
     expect([sent().length, (field as HTMLInputElement).value]).toEqual([was, "half"]);
@@ -855,7 +867,7 @@ describe("on a phone the app has the whole screen", () => {
 
   it("two fingers are two fingers, wherever they are on the screen", async () => {
     const app = await begin();
-    const surface = app.parentElement!.parentElement!;
+    const surface = app.closest("[data-glass]")!;
     Object.assign(surface, { setPointerCapture() {} });
     const down = (pointerId: number, clientX: number, clientY: number) =>
       fireEvent(surface, Object.assign(new MouseEvent("pointerdown", { bubbles: true, cancelable: true, clientX, clientY }), { pointerId }));
@@ -886,8 +898,7 @@ describe("on a phone the app has the whole screen", () => {
     pointer("pointerup", 100, 300);
     fireEvent.click(dot);
     expect([menu.open, dot.style.left, dot.style.top]).toEqual([false, "20px", "300px"]);
-    await press("Menu");
-    await press("Move the menu button");
+    await choose("Move button");
     expect(dot.style.left).toBe(`${window.innerWidth - 20}px`);
   });
 });
@@ -1112,8 +1123,8 @@ describe("a demo", () => {
     say({ t: "state", state: "booting" });
     expect(screen.getByRole("status")).toHaveTextContent("The simulated Android phone is starting up.");
     const canvas = await picture({ platform: "android" });
-    await press("Menu");
-    expect(screen.getByText(/has no Google services/)).toBeVisible();
+    await press("More");
+    expect(screen.getByText(/has no Google services/).closest("dialog")).toHaveAttribute("open");
     await press("Back");
     expect(Socket.all[0]!.sent.at(-1)).toEqual({ t: "button", name: "back" });
     expect(canvas, "the keyboard is the app's again").toHaveFocus();
@@ -1122,7 +1133,6 @@ describe("a demo", () => {
 
   it.each([{}, { platform: "ios" }])("an iPhone has no such button: %j", async (more) => {
     await picture(more);
-    await press("Menu");
     expect(screen.getByRole("button", { name: "Turn" })).toBeVisible();
     expect(screen.queryByRole("button", { name: "Back" })).toBeNull();
     expect(screen.queryByText(/Google/)).toBeNull();
@@ -1131,7 +1141,6 @@ describe("a demo", () => {
   it("only the device says which phone it is", async () => {
     await picture();
     say({ t: "demo", ...demo, platform: "android", state: "running" });
-    await press("Menu");
     expect(screen.queryByRole("button", { name: "Back" })).toBeNull();
   });
 
@@ -1157,7 +1166,7 @@ describe("a demo", () => {
   });
 
   it.each([
-    ["the menu", "Menu", "Turn"],
+    ["the menu", "More", "Two fingers"],
     ["the question before the end", "", "End it"],
   ])("a warning does not lie behind %s", async (_, first, inside) => {
     await picture();
@@ -1169,8 +1178,8 @@ describe("a demo", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(screen.getByRole("button", { name: "I am still here" })).toBeVisible();
     // He may still open it while that is there.
-    await press("Menu");
-    expect(screen.getByRole("button", { name: "Turn" })).toBeVisible();
+    await press("More");
+    expect(screen.getByRole("button", { name: "Two fingers" })).toBeVisible();
   });
 
   it("no finger stays down when the window is left", async () => {
@@ -1237,14 +1246,14 @@ describe("a demo", () => {
 
   it("whatever he chose in the menu, his next key is for the app. Only a menu he closes leaves him on its button", async () => {
     const canvas = await picture({ platform: "android" });
-    const dot = screen.getByRole("button", { name: "Menu" });
+    const dot = screen.getByRole("button", { name: "More" });
     // A browser gives the focus back to the button that opened the dialog.
     vi.spyOn(HTMLDialogElement.prototype, "close").mockImplementation(function (this: HTMLDialogElement) {
       this.open = false;
       dot.focus();
       this.dispatchEvent(new Event("close"));
     });
-    for (const name of ["Back", "Turn", "Start the app again", "Move the menu button", "Two fingers", "Tap with keys"]) {
+    for (const name of ["Back", "Turn", "Restart app", "Two fingers", "Tap with keys"]) {
       await choose(name);
       expect(canvas, name).toHaveFocus();
     }
@@ -1335,10 +1344,9 @@ describe("a demo", () => {
 
     it("leaves him where he is: at the menu, and at the question", async () => {
       await picture();
-      await press("Menu");
+      await press("More");
       warn("no_credit", 300);
-      const turn = screen.getByRole("button", { name: "Turn" });
-      expect(turn.closest("dialog")).toHaveAttribute("open");
+      expect(screen.getByRole("button", { name: "Two fingers" }).closest("dialog")).toHaveAttribute("open");
       await press("End the demo");
       warn("time_over", 60);
       expect(screen.getByRole("button", { name: "End it" }).closest("dialog")).toHaveAttribute("open");
@@ -1626,7 +1634,7 @@ describe("an app that starts again", () => {
 
   it("when that takes long he reads why, without a clock, and may end it", async () => {
     const sent = () => Socket.all.at(-1)!.sent;
-    await choose("Use a text field");
+    await choose("Keyboard");
     is("reconnecting");
     expect(screen.queryByRole("button", { name: "End it" }), "a moment is no reason to end it").toBeNull();
     const was = sent().length;
@@ -1640,11 +1648,11 @@ describe("an app that starts again", () => {
     expect(field).toHaveAccessibleDescription("You can type again when the phone is back.");
     fireEvent.keyDown(canvas, { key: "a" });
     fireEvent.keyDown(field, { key: "Backspace" });
-    for (const name of ["Turn", "Start the app again", "Delete", "Enter"]) expect(screen.getByRole("button", { name, hidden: true })).toBeDisabled();
+    for (const name of ["Turn", "Restart app", "Delete", "Enter"]) expect(screen.getByRole("button", { name, hidden: true })).toBeDisabled();
     expect(sent()).toHaveLength(was);
     is("running");
     expect(says()).toEqual(nothing);
-    for (const name of ["Turn", "Start the app again", "Delete", "Enter"]) expect(screen.getByRole("button", { name, hidden: true })).toBeEnabled();
+    for (const name of ["Turn", "Restart app", "Delete", "Enter"]) expect(screen.getByRole("button", { name, hidden: true })).toBeEnabled();
     is("away");
     await press("End it");
     const question = screen.getByRole("dialog", { name: "End the demo?" });
@@ -1653,7 +1661,7 @@ describe("an app that starts again", () => {
   });
 
   it("from the press on, also when the device is still at something else", async () => {
-    await choose("Start the app again");
+    await choose("Restart app");
     expect(says()).toEqual(both(OPENS));
     fireEvent(canvas, new MouseEvent("pointerdown", { button: 0, clientX: 50, clientY: 100, bubbles: true }));
     expect(touches()).toEqual([]);
@@ -1662,7 +1670,7 @@ describe("an app that starts again", () => {
     is("running");
     expect(says()).toEqual(nothing);
 
-    await choose("Start the app again");
+    await choose("Restart app");
     lose(); // nobody knows whether the wish got there: the new line says how it is
     say({ t: "demo", ...demo, state: "running" });
     is("running");

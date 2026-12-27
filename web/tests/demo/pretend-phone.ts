@@ -156,13 +156,15 @@ export class PretendPhone {
       this.moves = Date.now() + 500;
     }
     else if (m.t === "link") this.tell({ t: "link", id: m.id, is: "opened" });
-    else if (m.t === "rotate") {
-      if (!this.turns) return;
-      this.wide = m.to === "landscape";
-      const { width, height } = this.size;
-      await this.page.setViewportSize({ width: width / 2, height: height / 2 });
-      this.greet();
-    }
+    else if (m.t === "rotate" && this.turns) await this.turn(m.to === "landscape");
+  }
+
+  /** Its picture is turned: because the visitor has turned the phone, or by the app itself. */
+  async turn(wide: boolean): Promise<void> {
+    this.wide = wide;
+    const { width, height } = this.size;
+    await this.page.setViewportSize({ width: width / 2, height: height / 2 });
+    this.greet();
   }
 
   private greet(): void {

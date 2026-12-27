@@ -92,7 +92,7 @@ function Answer({ mac, kind, onClose, onDone }: { mac: Mac; kind: Kind; onClose:
           <p className="soft">It gets the private apps and the secrets of people, and its owner could read them. So only when all of this is true:</p>
           <ul className="rules">
             <li>One of us knows its owner, and we have invited them.</li>
-            <li>It has 16 GB of memory or more.</li>
+            <li>It has 16 GB of memory or more, or 8 GB: then it runs Android phones and nothing else.</li>
             <li>It runs the newest version of ioGrid that is released.</li>
           </ul>
         </>

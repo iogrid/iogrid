@@ -121,7 +121,8 @@ impl Connector {
         // Before the token is used up.
         choose(&mut config.clone(), order.iphone, order.android)?;
         if order.wants_something() {
-            if let Some(why) = config.ios_settings().why_never() {
+            let iphone = order.iphone == Some(true);
+            if let Some(why) = config.ios_settings().why_never(iphone) {
                 return Err(format!("{why}. Switch it off and try again."));
             }
         }
@@ -358,6 +359,10 @@ fn address(config: &DaemonConfig, looks: &Looks, secret: &str) -> anyhow::Result
         if status::is_paired(config) {
             part.append_pair("machine", &config.provider_id);
         }
+        // A program that says nothing here takes no Mac below 16 GB, for phones neither.
+        if looks.only_phones {
+            part.append_pair("only", "phones");
+        }
     }
     page.set_fragment(part.query());
     Ok(page.into())
@@ -376,6 +381,7 @@ mod tests {
             cpus: 10,
             free_gb: Some(212),
             xcode: false,
+            only_phones: false,
         }
     }
 
@@ -428,6 +434,15 @@ mod tests {
         // Whatever this machine is called, the address stays one word for the shell and for
         // AppleScript.
         assert!(!text.contains(|c: char| c.is_whitespace() || "\"'\\`$".contains(c)));
+
+        let small = Looks {
+            memory_gb: 8,
+            only_phones: true,
+            ..looks()
+        };
+        let text = address(&config, &small, "abc").unwrap();
+        assert!(text.contains("&memory=8&"), "{text}");
+        assert!(text.ends_with("&free=212&only=phones"), "{text}");
 
         config.ios_runner = RunnerChoice::Native;
         config.android_builds = true;

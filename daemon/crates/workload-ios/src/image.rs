@@ -109,7 +109,7 @@ pub async fn make_android(
     settings: &Settings,
     say: impl Fn(&str) + Send + Sync + Clone + 'static,
 ) -> Result<(), String> {
-    settings.host.most_vms()?;
+    settings.host.carries_a_phone()?;
     let images = Images::new(settings);
     match images.wanted(Platform::Android).await? {
         Some(job) => run(&images, &job, say).await,

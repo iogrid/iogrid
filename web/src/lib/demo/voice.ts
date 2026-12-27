@@ -24,6 +24,8 @@ export interface Voice {
   /** The button that stops the phone, and the question behind it. Without `asks` it stops at once: nothing is lost by it. `open`: nothing is lost before it is open. */
   asks: boolean | "open";
   end: string;
+  /** The same in one word, where there is little room. */
+  brief: string;
   question: { title: string; text: string; yes: string };
   /** Under that button: what closing the page does instead. */
   untilWhen(state: DemoState | undefined, page: "page" | "window"): string;
@@ -37,8 +39,6 @@ export interface Voice {
   because: Record<string, string>;
   /** Where whoever pays for it buys tokens. It opens beside the phone, so that this stays. */
   buy?: string;
-  /** What it has used so far, in the menu. */
-  used?: React.ReactNode;
   /** Over the picture that stands still: the page has lost its line, and the phone goes on. */
   cut: string;
   /** The end was wanted. It is over when the service says so, and until then the phone runs and somebody pays. */
@@ -70,6 +70,7 @@ export const VISITOR: Voice = {
   waits: "Waiting for a free machine",
   asks: true,
   end: "End the demo",
+  brief: "End",
   question: {
     title: "End the demo?",
     text: "The machine will be deleted, with everything in it. Starting again will take time.",
