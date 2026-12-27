@@ -10,7 +10,8 @@ import { goFull, hold, isApple, useFull, useSideways } from "@/lib/demo/full-scr
 import { fit, isOwnWindow } from "@/lib/demo/own-window";
 import { BUTTONS, textMessages, type DemoState, type Hello, type Linked, type PhoneButton, type ToServer } from "@/lib/demo/protocol";
 import type { Route } from "@/lib/demo/ways";
-import { platformOf } from "@/lib/platform";
+import { useLayout } from "@/lib/phone-layout";
+import { platformOf, type Platform } from "@/lib/platform";
 
 import type { WaitingProps, Warned } from "./parts";
 
@@ -55,6 +56,57 @@ export interface ViewProps extends WaitingProps {
   children: React.ReactNode;
 }
 
+/** A picture that does not come any more does not hold the page. */
+const NOT_LONGER = 600;
+
+/**
+ * The shape for which the page and its window are made. The phone says that it is turned a moment before the first turned
+ * picture is there. Until then all stays as it is, so that bar, body, window and picture turn in one step.
+ */
+function useShape(told: number, picture: boolean): number {
+  const [shown, setShown] = React.useState<number>();
+  const waits = picture && shown !== undefined && shown > 1 !== told > 1;
+  React.useLayoutEffect(() => {
+    const glass = document.querySelector("[data-glass]");
+    const turned = () => glass?.hasAttribute("data-wide") === told > 1;
+    if (!waits || !glass || turned()) return setShown(told);
+    const watch = new MutationObserver(() => turned() && setShown(told));
+    watch.observe(glass, { attributeFilter: ["data-wide"] });
+    const late = setTimeout(() => setShown(told), NOT_LONGER);
+    return () => {
+      watch.disconnect();
+      clearTimeout(late);
+    };
+  }, [waits, told]);
+  return waits ? shown : told;
+}
+
+/** So long an app has for its answer to a turn, and so long one reads that there was none. */
+const TURNS_WITHIN = 2_500;
+const READS = 5_000;
+
+/** He has turned the phone, and what is open on it stays as it is: some apps do. */
+function useStays(told: number) {
+  const [stays, setStays] = React.useState(false);
+  const timer = React.useRef<ReturnType<typeof setTimeout>>();
+  React.useEffect(() => {
+    setStays(false);
+    return () => clearTimeout(timer.current);
+  }, [told]);
+  const asked = () => {
+    clearTimeout(timer.current);
+    setStays(false);
+    timer.current = setTimeout(() => {
+      setStays(true);
+      timer.current = setTimeout(() => setStays(false), READS);
+    }, TURNS_WITHIN);
+  };
+  return { stays, asked };
+}
+
+/** The shape of a phone until it has said its own. */
+const USUAL = 0.46;
+
 /** All that one can do with an open phone beside touching it, for whatever stands around the picture. */
 export function useView({ hello, picture, locked, warning, question, onBack, onLetter, tell, toApp }: ViewProps) {
   const menu = React.useRef<HTMLDialogElement>(null);
@@ -70,7 +122,12 @@ export function useView({ hello, picture, locked, warning, question, onBack, onL
   const pages = whole && hello.browser === true;
   const buttons: readonly PhoneButton[] = whole ? BUTTONS.filter((b) => hello.buttons!.includes(b)) : android ? ["back"] : [];
   const push = (name: PhoneButton) => tell({ t: "button", name });
-  const shape = hello ? hello.width / hello.height : 1;
+  const told = hello ? hello.width / hello.height : USUAL;
+  const shape = useShape(told, picture);
+  const { stays, asked: turns } = useStays(told);
+  const kind = android ? "android" : "ios";
+  /** What stands around the picture, and whether that is the body of a phone. */
+  const { layout, held } = useLayout(shape, kind);
 
   // The button of his phone to go back, or a swipe from its edge, belongs to the app.
   const back = React.useRef(() => {});
@@ -108,26 +165,28 @@ export function useView({ hello, picture, locked, warning, question, onBack, onL
     }
   }, [full, question]);
 
-  // He turns his phone: the simulated one turns with it, or as soon as it can be reached again. Only the first time its own
-  // shape counts: when he turns back at once, its word about the turn before is still on its way.
+  // He turns his phone: the simulated one turns with it, or as soon as it can be reached again. Not one in a body of its own:
+  // that lies on a tablet as on a table. Only the first time its own shape counts: when he turns back at once, its word about the turn before is still on its way.
   const wide = React.useRef(false);
-  wide.current = shape > 1;
+  wide.current = told > 1;
   const turned = React.useRef<boolean>();
   React.useEffect(() => {
-    if (!isPhone() || !picture || locked || turned.current === sideways) return;
+    if (held || !isPhone() || !picture || locked || turned.current === sideways) return;
     const first = turned.current === undefined;
     turned.current = sideways;
     if (!first || sideways !== wide.current) tell({ t: "rotate", to: sideways ? "landscape" : "portrait" });
-  }, [picture, locked, sideways, tell]);
+  }, [held, picture, locked, sideways, tell]);
 
-  // The window of its own has the shape of the phone, also when that is turned.
-  const shown = React.useRef<number>();
+  // The window of its own has the shape of the phone, also when that is turned. On the whole screen it is no window: it gets its
+  // shape after that. And a size that he has given it himself stays until the phone has another shape.
+  const fitted = React.useRef<number>();
   const said = hello !== undefined;
   React.useEffect(() => {
-    if (!said || !isOwnWindow()) return;
-    fit(shape, shown.current !== undefined && shown.current > 1 !== shape > 1);
-    shown.current = shape;
-  }, [said, shape]);
+    const { current: before } = fitted;
+    if (!said || full || before === shape || !isOwnWindow()) return;
+    fit(shape, kind, before !== undefined && before > 1 !== shape > 1);
+    fitted.current = shape;
+  }, [said, shape, kind, full]);
 
   // Behind an open menu nobody could see, press or hear it.
   const asked = warning?.reason === "idle" ? warning.at : undefined;
@@ -141,6 +200,7 @@ export function useView({ hello, picture, locked, warning, question, onBack, onL
   const turn = () => {
     const to = wide.current ? "portrait" : "landscape";
     tell({ t: "rotate", to });
+    turns();
     if (full) void hold(to);
   };
   const move = () => {
@@ -166,5 +226,5 @@ export function useView({ hello, picture, locked, warning, question, onBack, onL
     what();
     toApp();
   };
-  return { menu, link, typing, setTyping, spot, setSpot, full, android, whole, pages, buttons, push, shape, asked, turn, move, type, paste, chosen };
+  return { menu, link, layout, held: held ? (kind as Platform) : undefined, typing, setTyping, spot, setSpot, full, android, whole, pages, buttons, push, shape, stays, asked, turn, move, type, paste, chosen };
 }

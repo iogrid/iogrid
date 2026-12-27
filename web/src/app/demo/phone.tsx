@@ -7,6 +7,8 @@ import { KeyFinger } from "@/lib/demo/key-finger";
 import { isLost, keyMessage, textMessages, type ToServer } from "@/lib/demo/protocol";
 import { cn } from "@/lib/utils";
 
+import { measures, Shell, useHeld } from "./body";
+
 interface Props {
   /** On the canvas while the pictures come directly (screen.ts). */
   video: React.Ref<HTMLVideoElement>;
@@ -47,6 +49,7 @@ export const Phone = React.forwardRef<HTMLCanvasElement, Props>(function Phone({
   const [pair, setPair] = React.useState<Point[]>([]);
   const [point, setPoint] = React.useState<Point>({ x: 0.5, y: 0.5 });
   const tabbed = useTabbed();
+  const held = useHeld();
   const escaped = React.useRef(-TWICE);
   const { fingers, keyFinger } = React.useMemo(() => {
     const place = () => own.current!.getBoundingClientRect();
@@ -122,6 +125,7 @@ export const Phone = React.forwardRef<HTMLCanvasElement, Props>(function Phone({
         role="application"
         aria-label={`Screen of ${app}`}
         aria-describedby={`${help} ${keysHelp}`}
+        data-tabbed={tabbed || undefined}
         className={cn(
           "block h-full w-full cursor-pointer touch-none select-none outline-none",
           tabbed && "focus-visible:ring-4 focus-visible:ring-inset focus-visible:ring-ring",
@@ -167,11 +171,19 @@ export const Phone = React.forwardRef<HTMLCanvasElement, Props>(function Phone({
     </>
   );
 
-  // The box around the picture has its shape, and is as large as the screen of the visitor lets it.
+  // The box around the picture has its shape, and is as large as the screen of the visitor lets it. On a mobile a finger may
+  // come from beside it: the picture goes to the edge of the glass. In its body only the picture itself is touched, all of it:
+  // its corners are round to the eye, and the box around them still takes what is pressed there.
+  // Both ways it is the same canvas in the same place of the tree, so that it lives on when the page changes its size.
   return (
-    <div ref={surface} data-glass="" className="absolute inset-0 touch-none bg-black" {...pointer}>
-      <canvas ref={edges} aria-hidden="true" className="absolute inset-0 h-full w-full" />
-      <div className="absolute inset-0 m-auto aspect-[var(--shape,0.46)] w-[min(100cqw,calc(100cqh*var(--shape,0.46)))]">{screen}</div>
+    <div ref={surface} data-glass="" data-held={held} className={cn("absolute inset-0 touch-none", !held && "bg-black")} {...(held ? undefined : pointer)}>
+      <canvas ref={edges} aria-hidden="true" className={held ? "hidden" : "absolute inset-0 h-full w-full"} />
+      <div className={held ? "op-body" : "absolute inset-0 m-auto aspect-[var(--shape,0.46)] w-[min(100cqw,calc(100cqh*var(--shape,0.46)))]"} style={held && measures(held)}>
+        {held ? <Shell kind={held} /> : null}
+        <div className={held ? "op-glass" : "absolute inset-0"} {...(held ? pointer : undefined)}>
+          {screen}
+        </div>
+      </div>
     </div>
   );
 });

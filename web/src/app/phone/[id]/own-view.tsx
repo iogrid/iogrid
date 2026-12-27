@@ -2,30 +2,31 @@
 
 import * as React from "react";
 
+import { HeldIn } from "@/app/demo/body";
+import { Bar, barHigh, controlsOf, Menu, More, Stop, Tiles, useBar } from "@/app/demo/controls";
 import { Dot } from "@/app/demo/dot";
 import { AppLink } from "@/app/demo/link";
-import { Countdown, TypeField, useSoon, Warning, type Warned } from "@/app/demo/parts";
+import { Countdown, Stays, TypeField, useSoon, Warning, type Warned } from "@/app/demo/parts";
 import type { Look } from "@/app/demo/player";
 import { useView, type ViewProps } from "@/app/demo/use-view";
 import { Button, Logo, short, Still } from "@/design";
+import { CrossSign, PauseSign } from "@/design/icons";
+import { bodyOf } from "@/lib/demo/body";
 import { isPhone } from "@/lib/demo/calls";
-import { fromHomeScreen, goFull, mayBeFull } from "@/lib/demo/full-screen";
+import { fromHomeScreen } from "@/lib/demo/full-screen";
+import { isOwnWindow } from "@/lib/demo/own-window";
 import { secondsLeft, STEPS, usualSeconds } from "@/lib/demo/progress";
 import { useVoice } from "@/lib/demo/voice";
 import { TELLS_YOU } from "@/lib/demo/words";
-import { useLayout } from "@/lib/phone-layout";
 import { aheadOf, billingOf, forGood, inLine, inMinutes, type Phone } from "@/lib/phones";
 import { platformOf } from "@/lib/platform";
 import { useSettled } from "@/lib/use-settled";
 import { cn } from "@/lib/utils";
 
-import { AllPhones, Told, useMine, Way, Whole } from "./frame";
-import { BringAnApp, BUTTON, Cross, Entry, Money, OwnMenu } from "./own-menu";
+import { aboutIt, AllPhones, Told, useMine, Way, Whole } from "./frame";
 import { Rise } from "./rise";
 import { useCost, type Cost } from "./use-cost";
 
-/** The shape of a phone until it has said its own. */
-const USUAL = 0.46;
 /** After so many seconds without a Mac it is a line, and no moment any more. */
 const A_LINE = 10;
 
@@ -34,17 +35,20 @@ const FREE_YET = "It costs nothing until it is open.";
 
 /** An open phone on the page of its owner: first how it opens, then the phone, and beside it what it costs and what one can do. */
 function OwnView(props: ViewProps) {
-  const { state, picture, notThere, stopped, locked, away, lost, cut, warning, two, keys, tell, toApp, onEnd } = props;
-  const { menu, link, typing, setTyping, spot, setSpot, full, android, whole, pages, buttons, push, shape, asked, turn, move, type, paste, chosen } = useView(props);
+  const { state, picture, notThere, stopped, locked, away, lost, cut, warning, keys, tell, toApp, onEnd } = props;
+  const view = useView(props);
+  const { menu, link, layout, held, typing, setTyping, spot, setSpot, android, whole, pages, shape, stays, asked, type, chosen } = view;
   const { workspace, id, phone } = useMine();
   const voice = useVoice();
   const { cost, again } = useCost(workspace, id);
-  const glass = props.hello ? shape : USUAL;
-  const layout = useLayout(glass);
   const soon = useSoon(picture && asked === undefined ? warning : undefined);
   const name = voice.name ?? props.app;
   const touch = isPhone();
   const cols = layout === "cols";
+  const bar = layout === "bar";
+  const { first, seldom } = controlsOf(props, view, { dot: layout === "only", add: whole && phone?.stays ? aboutIt({ workspace, id }, true) : undefined });
+  const { n, two, high } = useBar(first.map((c) => c.name));
+  const until = voice.untilWhen(state, isOwnWindow() ? "window" : "page");
 
   const more = () => {
     again();
@@ -55,16 +59,11 @@ function OwnView(props: ViewProps) {
     // He may be typing into the text field: the keyboard of his phone stays.
     if (!(document.activeElement instanceof HTMLInputElement)) toApp();
   }} /> : null;
-  const pause = (small: boolean) => (
-    <Button small={small} onClick={onEnd}>
-      {voice.end}
-    </Button>
-  );
 
   return (
     <Whole of={picture ? "app" : "wait"}>
       {/* It has its place before it is seen: the colour beside the picture comes from the first one, and a still app sends no second. */}
-      <div className={cn("ph1 field night on", layout, glass > 1 && "turned", layout === "only" && "only !bg-black", !picture && "invisible")} style={{ "--glass": glass } as React.CSSProperties}>
+      <div className={cn("ph1 field night on", bar ? "op-below" : layout, shape > 1 && "turned", layout === "only" && "!bg-black", !picture && "invisible")} style={bar ? barHigh(high) : held ? aspect(bodyOf(shape, held)) : undefined}>
         {cols ? (
           <div className="s1">
             <Way />
@@ -74,32 +73,25 @@ function OwnView(props: ViewProps) {
           </div>
         ) : null}
         <div key="hold" className="hold">
-          {props.children}
+          <HeldIn value={held}>{props.children}</HeldIn>
         </div>
+        {/* After the picture, so that the Tab key leads from there to it. */}
+        {bar && picture ? (
+          <Bar name={name} under={<small>{cost?.free ? "On your own Mac" : cost?.used === undefined ? null : `${short(cost.used)} GRID so far`}</small>} first={first.slice(0, n)} two={two} high={high} onMore={more}>
+            <Stop sign={PauseSign} says={until} brief onClick={onEnd} />
+          </Bar>
+        ) : null}
         {cols ? (
           <div className="ctl outline-none" tabIndex={-1} data-out="">
-            {pause(false)}
-            <p className="soft small">{voice.untilWhen(state, "page")}</p>
-            <ul className="quiet">
-              {buttons.map((b) => (
-                <Entry key={b} name={BUTTON[b].name} off={locked} onClick={chosen(() => push(b))} />
-              ))}
-              {whole && phone?.stays ? (
-                <BringAnApp />
-              ) : null}
-              <Entry name="Turn it" off={locked} onClick={chosen(turn)} />
-              <li>
-                <button type="button" aria-haspopup="dialog" onClick={more}>
-                  More
-                </button>
-              </li>
-            </ul>
-            {touch ? null : <p className="soft small">What you type goes to the phone. Escape twice brings you back here.</p>}
+            <Stop sign={PauseSign} says={until} className="large" onClick={onEnd} />
+            <Tiles of={first}>
+              <More onClick={more} />
+            </Tiles>
           </div>
         ) : null}
         {layout === "under" || layout === "beside" ? (
           <div className="thinw">
-            <div className="thin">
+            <div className="thin outline-none" tabIndex={-1} data-out="">
               <Way className="gohome">
                 <Logo />
                 <span className="vh">io Grid</span>
@@ -107,10 +99,10 @@ function OwnView(props: ViewProps) {
               <span className="tx">
                 <Line cost={cost} name={name} />
               </span>
-              <button type="button" className="mr" data-out="" aria-haspopup="dialog" onClick={more}>
-                More
-              </button>
-              {pause(true)}
+              <ul className="op-tiles">
+                <More onClick={more} />
+              </ul>
+              <Stop sign={PauseSign} says={until} brief onClick={onEnd} />
             </div>
           </div>
         ) : null}
@@ -126,14 +118,14 @@ function OwnView(props: ViewProps) {
           {layout === "only" ? <Dot shape={shape} spot={spot} onSpot={setSpot} onOpen={more} /> : null}
         </>
       ) : null}
-      <div className="over1 select-text">
+      <div className="over1 select-text" style={bar ? { top: `${high}rem` } : undefined}>
         {typing && picture ? (
           <div className="note1 flex items-start gap-2">
             <div className="min-w-0 flex-1">
               <TypeField tell={tell} wanted={props.wanted} locked={locked} pastes={typing === "paste"} />
             </div>
             <button type="button" className="xx" aria-label="Close the text field" onClick={chosen(() => setTyping(undefined))}>
-              <Cross />
+              <CrossSign />
             </button>
           </div>
         ) : null}
@@ -172,40 +164,65 @@ function OwnView(props: ViewProps) {
         ) : null}
         <AppLink ref={link} whole={whole} pages={pages} android={android} locked={locked} linked={props.linked} tell={tell} toApp={toApp} />
         {asked !== undefined ? <Warning key={asked} seconds={warning!.seconds} at={asked} onStay={chosen(() => tell({ t: "stay" }))} /> : null}
+        {picture ? <Stays now={stays && !lost && !notThere} className="note1" /> : null}
         {/* It is there before it says something: only then a screen reader reads that out. And not each minute. */}
         <p role="status" className="vh">
           {soon.shown ? `${soon.last ? "Less than a minute left." : "Your phone closes soon."} ${after(soon, phone)}` : ""}
         </p>
         {cols ? null : low}
       </div>
-      <OwnMenu
+      {/* What stands beside or above the phone already is not in it a second time. */}
+      <Menu
         ref={menu}
-        name={name}
+        title={held ? "More" : name}
+        cost={cols ? null : <Money cost={cost} buy={billingOf(workspace)} />}
+        first={cols ? [] : bar ? first.slice(n) : first}
+        seldom={seldom}
+        at={bar ? high : cols ? "side" : "below"}
         state={state}
         route={props.route}
-        cost={cost}
         android={android}
-        locked={locked}
-        two={two}
-        keys={keys}
         whole={whole}
-        pages={pages}
-        beside={cols}
-        onFull={touch && mayBeFull() && !full ? chosen(() => void goFull()) : undefined}
-        buttons={buttons}
-        onButton={(b) => chosen(() => push(b))()}
-        onTurn={chosen(turn)}
-        onType={() => type("type")}
-        onPaste={() => void paste()}
-        // An app that ends shows the home screen, and is opened again there.
-        onRestart={whole ? undefined : chosen(props.onRestart)}
-        onLink={() => link.current!.showModal()}
-        onMove={layout === "only" ? chosen(move) : undefined}
-        onTwo={chosen(() => props.onTwo(!two))}
-        onKeys={chosen(() => props.onKeys(!keys))}
-        onEnd={onEnd}
-      />
+      >
+        {held ? null : (
+          <Stop
+            sign={PauseSign}
+            says={until}
+            className="large"
+            onClick={() => {
+              menu.current!.close();
+              onEnd();
+            }}
+          />
+        )}
+      </Menu>
     </Whole>
+  );
+}
+
+/** So wide the phone is for its height. */
+const aspect = ({ width, height }: { width: number; height: number }) => ({ "--aspect": width / height }) as React.CSSProperties;
+
+/** One short line, and where he buys more: that opens beside the phone. */
+function Money({ cost, buy }: { cost?: Cost; buy: string }) {
+  if (!cost) return null;
+  const { used, free, left, enough } = cost;
+  return (
+    <div className="op-money" data-testid="used">
+      <p title={enough && `${left} GRID left, ${enough}`}>
+        {used === undefined ? null : (
+          <b>
+            {short(used)} GRID so far{free ? ", on your own Mac" : ""}
+          </b>
+        )}
+        {left === undefined ? null : <span> {left} left</span>}
+      </p>
+      {left === undefined || free ? null : (
+        <a href={buy} target="_blank" rel="noopener">
+          Buy GRID
+        </a>
+      )}
+    </div>
   );
 }
 
@@ -269,7 +286,7 @@ function Low({ soon, phone, buy, flat, onClose }: { soon: Soon; phone?: Phone; b
       ) : null}
       {onClose ? (
         <button type="button" className="xx" aria-label="Close this message" onMouseDown={(e) => e.preventDefault()} onClick={onClose}>
-          <Cross />
+          <CrossSign />
         </button>
       ) : null}
     </div>

@@ -9,7 +9,6 @@ import type { Progress } from "@/lib/demo/progress";
 import { isPhone } from "@/lib/demo/calls";
 import { typed, type DemoState, type ToServer } from "@/lib/demo/protocol";
 import { useVoice } from "@/lib/demo/voice";
-import type { Route } from "@/lib/demo/ways";
 import { LEAVE_IT_OPEN, LOCKED, clock, soon, stayHere } from "@/lib/demo/words";
 import { cn } from "@/lib/utils";
 
@@ -31,19 +30,15 @@ export function Countdown({ from, at, up = false }: { from: number; at: number; 
   );
 }
 
-/** Which way the picture comes. */
-export function Status({ route, className }: { route: Route; className?: string }) {
-  return (
-    <p className={cn("text-sm text-muted-foreground", className)}>
-      <span className="sr-only">Connection: </span>
-      {route === "direct" ? "direct" : "through iogrid"}
-    </p>
-  );
-}
+export const NOTICE = "mt-3 rounded-md border border-border bg-muted px-4 py-3 text-sm";
+export const Notice = ({ className, children }: { className?: string; children: React.ReactNode }) => <p className={cn(NOTICE, className)}>{children}</p>;
 
-export function Notice({ className, children }: { className?: string; children: React.ReactNode }) {
-  return <p className={cn("mt-3 rounded-md border border-border bg-muted px-4 py-3 text-sm", className)}>{children}</p>;
-}
+/** It was turned, and what is open on it stays as it is. The line is there before it says something: only then it is read aloud. */
+export const Stays = ({ now, className }: { now: boolean; className: string }) => (
+  <div role="status" className={now ? className : "sr-only"}>
+    {now ? "What is open now does not turn." : null}
+  </div>
+);
 
 /** Only a maker who has set an end for a demo that nobody uses has it asked. */
 export function Warning({ seconds, at, onStay }: { seconds: number; at: number; onStay(): void }) {

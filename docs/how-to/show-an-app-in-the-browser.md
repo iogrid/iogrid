@@ -133,15 +133,18 @@ picture, Enter taps there, and Shift with an arrow swipes. What is *inside* the 
 be read by a screen reader: it is a film of your app, so describe the app to a visitor who does
 not see.
 
-Whatever he can do besides lies in **the menu**, behind one half-transparent dot at the edge, which he can move. In it: **Turn**,
-**Start the app again**, which way the picture takes, and **End the demo**; for an Android app also **Back**; on a phone also **Use
-your own keyboard**, and **Full screen** where its browser has that.
+Whatever he can do besides are signs with one or two words: **Back** (Android), **Turn**, **Paste**, **Open link**, **Full
+screen** where his browser has that, **Restart app**, and **End the demo**. On a computer they stand above the phone; on a mobile
+they lie in **the menu**, behind one half-transparent dot at the edge, which he can move, with **Keyboard** for his own one. A
+sentence about each is its tooltip, and is read by a screen reader. **More** has what few need, and which way the picture takes.
 
 ### On a computer
 
-The phone has a window of its own, in the shape of the phone and as high as his screen, with nothing in it but your app and the
-dot. He can make it smaller, and the whole phone stays in it. The page that opened it says where the phone is, brings it to the
-front, and can end the demo too. Where his browser opens no window of its own, the phone stands in the page, at full height.
+The phone has a window of its own, as high as his screen, with nothing in it but the phone and a slim bar above it. The picture
+lies in a drawn body, one for an iPhone and one for an Android phone. When the phone is turned, by him or by your app, the window
+turns with it; an app that stays upright on an Android phone leaves all as it is, and he reads that. He can make it smaller,
+and the whole phone stays in it. The page that opened it says where the phone is, brings it to the front, and can end the demo
+too. Where his browser opens no window of its own, the phone stands in the page, as high as that.
 
 ### On a phone
 
