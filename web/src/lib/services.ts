@@ -21,6 +21,8 @@ export interface Service {
   runs: boolean;
   /** The same in words, to be said once for each. */
   today: string;
+  /** What it costs, as the price list says it. Only of what runs. */
+  price?: string;
   /** Its page for whoever is signed in. */
   page: string;
   /** Its name in "Tell me when": for what does not run. */
@@ -35,7 +37,12 @@ const soon = (key: SoonKey) => ({ runs: false, today: COMING, soon: key, page: `
 const sold = (key: keyof typeof PRODUCTS, page: string, closed?: SoonKey) => {
   const product = PRODUCTS[key] as Product;
   if (closed && !("price" in product)) return soon(closed);
-  return { runs: "price" in product, today: product.state === "available" ? "Runs today" : "Runs today, by invitation", page };
+  return {
+    runs: "price" in product,
+    today: product.state === "available" ? "Runs today" : "Runs today, by invitation",
+    price: "price" in product ? product.price : undefined,
+    page,
+  };
 };
 const ANY: readonly SystemId[] = ["win", "linux", "mac"];
 
