@@ -64,6 +64,8 @@ type Store interface {
 	// each one.
 	// An app that somebody has sent from his device is in no such list, see SourceDevice.
 	List(ctx context.Context, workspaceID string, status Status, limit int) ([]*Build, error)
+	// ListForKeys is List without the openings of phones, see Build.OpensPhone.
+	ListForKeys(ctx context.Context, workspaceID string, status Status, limit int) ([]*Build, error)
 	// ListReturned returns the newest builds of a workspace that have succeeded and whose results are
 	// still there, without the machines of demos and with the apps from devices. They have no EnvVars.
 	ListReturned(ctx context.Context, workspaceID string, limit int) ([]*Build, error)
@@ -591,9 +593,9 @@ func (s *Service) Get(ctx context.Context, workspaceID, id string) (*Build, erro
 	return s.store.Get(ctx, workspaceID, id)
 }
 
-// List returns recent builds for the workspace, at most Limits.List.
+// List returns recent builds for the workspace, at most Limits.List, as a key of it sees them: the openings of phones are not there.
 func (s *Service) List(ctx context.Context, f ListFilter) ([]*Build, error) {
-	return s.store.List(ctx, f.WorkspaceID, f.Status, min(cmp.Or(f.Limit, s.limits.List), s.limits.List))
+	return s.store.ListForKeys(ctx, f.WorkspaceID, f.Status, min(cmp.Or(f.Limit, s.limits.List), s.limits.List))
 }
 
 // Returned are the newest builds of a workspace whose results somebody can still use.

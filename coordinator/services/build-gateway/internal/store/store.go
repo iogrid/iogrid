@@ -252,6 +252,11 @@ func (s *InMemory) List(_ context.Context, workspaceID string, status builds.Sta
 	return s.list(workspaceID, status, limit, func(b *builds.Build) bool { return b.Source != builds.SourceDevice }), nil
 }
 
+// ListForKeys implements Store.
+func (s *InMemory) ListForKeys(_ context.Context, workspaceID string, status builds.Status, limit int) ([]*builds.Build, error) {
+	return s.list(workspaceID, status, limit, func(b *builds.Build) bool { return b.Source != builds.SourceDevice && !b.OpensPhone() }), nil
+}
+
 func (s *InMemory) list(workspaceID string, status builds.Status, limit int, want func(*builds.Build) bool) []*builds.Build {
 	s.mu.RLock()
 	defer s.mu.RUnlock()

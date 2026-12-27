@@ -114,6 +114,7 @@ async function begin(settings: Record<string, string>, inner: boolean, around?: 
   await sql.unsafe("CREATE DATABASE journey_demo");
   await sql.end();
   db.pathname = "/journey_demo";
+  const orders = postgres(db.href, { max: 1, onnotice: () => {} });
 
   const [builds, demos, pods, web, edge] = await Promise.all([freePort(), freePort(), freePort(), freePort(), freePort()]);
   const site = around?.site ?? `http://localhost:${web}`;
@@ -170,6 +171,7 @@ async function begin(settings: Record<string, string>, inner: boolean, around?: 
 
   const stop = async () => {
     front.close();
+    await orders.end({ timeout: 1 });
     await Promise.all(Object.values(all).map((s) => s.stop()));
     rmSync(tmp, { recursive: true, force: true });
   };
@@ -215,7 +217,9 @@ async function begin(settings: Record<string, string>, inner: boolean, around?: 
       let order: Order | undefined;
       let job = { env: {} as Record<string, string>, secrets: {} as Record<string, string>, source_sha256: "" };
       await eventually("the order of a demo", async () => {
-        const { builds: list } = (await (await call("GET", "/v1/builds")).json()) as { builds: Order[] };
+        // From the table: no key sees the machine of a phone of "My phones" (ADR 0013).
+        const list = await orders<Order[]>`
+          SELECT id, status FROM build_gateway_builds WHERE job->>'source' IS DISTINCT FROM 'device' ORDER BY submitted_at DESC`;
         // Like workloads-svc: no Mac hears of an order before its credit is reserved, which takes a moment.
         const notForAMac = ["awaiting_credit", "succeeded", "failed", "cancelled", "timed_out", "rejected"];
         order = list.find((b) => !taken.has(b.id) && !notForAMac.includes(b.status));

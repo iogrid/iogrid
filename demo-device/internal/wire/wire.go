@@ -27,18 +27,20 @@ var Clock = []byte(`{"t":"clock"}`)
 // Message is one from the visitor, or one from the relay itself: keyframe, gone, kept, clock, and what it says when the
 // visitor's page is to try a direct way.
 type Message struct {
-	T     string  `json:"t"`
-	Phase string  `json:"phase"` // touch: down, move, up
-	X     float64 `json:"x"`
-	Y     float64 `json:"y"`
-	ID    int     `json:"id"`
-	Text  string  `json:"text"`
-	Key   string  `json:"key"`
-	Name  string  `json:"name"` // button: home, back. zone: his time zone, never into a log
-	To    string  `json:"to"`   // rotate: portrait, landscape
-	Link  string  `json:"link"` // link: with the number ID. It can hold a secret: never into a log
-	Want  string  `json:"want"` // codec: h264, jpeg
-	Kbps  int     `json:"kbps"`
+	T     string   `json:"t"`
+	Phase string   `json:"phase"` // touch: down, move, up
+	X     float64  `json:"x"`
+	Y     float64  `json:"y"`
+	ID    int      `json:"id"`
+	Text  string   `json:"text"`
+	Key   string   `json:"key"`
+	Name  string   `json:"name"` // button: home, back. zone: his time zone, never into a log
+	To    string   `json:"to"`   // rotate: portrait, landscape
+	Link  string   `json:"link"` // link: with the number ID. It can hold a secret: never into a log
+	App   string   `json:"app"`  // start: the name of an app, with the number ID
+	Of    []string `json:"of"`   // still: what is asked for, with the number ID
+	Want  string   `json:"want"` // codec: h264, jpeg
+	Kbps  int      `json:"kbps"`
 	// N is the number of a thing that the visitor does (Order), 0 when the page gives none.
 	N uint32 `json:"n"`
 	// At is when it came to the relay, in ms since this side has connected. 0: a relay of before.
@@ -82,6 +84,8 @@ type Device struct {
 	Buttons []string
 	// Browser: a link may be the address of a web page. A phone that is locked to its app has no browser.
 	Browser bool
+	// Still is what it can say of its glass to a program (still.go). A phone that is locked to its app says nothing.
+	Still []string
 }
 
 // Line is for the relay alone.
@@ -110,9 +114,10 @@ func FirstHello(f Form, d Device, l Line) []byte {
 		Platform string   `json:"platform,omitempty"`
 		Buttons  []string `json:"buttons,omitempty"`
 		Browser  bool     `json:"browser,omitempty"`
+		Still    []string `json:"still,omitempty"`
 		Again    string   `json:"again,omitempty"`
 		Line     int      `json:"line,omitempty"`
-	}{"hello", f.Width, f.Height, d.Scale, f.Codec, d.Name, d.Direct, d.Platform, d.Buttons, d.Browser, l.Again, l.Number})
+	}{"hello", f.Width, f.Height, d.Scale, f.Codec, d.Name, d.Direct, d.Platform, d.Buttons, d.Browser, d.Still, l.Again, l.Number})
 }
 
 func State(state string) []byte {

@@ -36,19 +36,22 @@ func (f fields) link() (*Short, error) {
 }
 
 // linked reads the answer of the device.
-func (f fields) linked() (*Short, error) {
+func (f fields) linked() (*Short, error) { return f.answered(Link, linked) }
+
+// answered reads what became of something with a number.
+func (f fields) answered(kind Kind, words []string) (*Short, error) {
 	m := struct {
 		T  Kind   `json:"t"`
 		ID uint32 `json:"id"`
 		Is string `json:"is"`
-	}{T: Link}
+	}{T: kind}
 	if !f.get("id", &m.ID) || m.ID == 0 {
 		return nil, ErrBroken
 	}
-	is, err := f.word(Link, "is", linked)
+	is, err := f.word(kind, "is", words)
 	if err != nil || is == nil {
 		return nil, err
 	}
 	_ = f.get("is", &m.Is)
-	return &Short{Kind: Link, Out: encode(m)}, nil
+	return &Short{Kind: kind, Out: encode(m)}, nil
 }
