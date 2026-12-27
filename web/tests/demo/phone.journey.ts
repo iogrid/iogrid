@@ -228,7 +228,7 @@ for (const [name, platform, options] of PHONES) {
     await menu.getByRole("button", { name: "More" }).tap();
     await expect(menu.getByRole("button", { name: "Move button" })).toBeVisible();
     await menu.getByText("Good to know", { exact: true }).tap();
-    await expect(menu.getByText("If you only close this page, the phone goes on: open the same link in this browser to come back.")).toBeVisible();
+    await expect(menu.getByRole("group").getByText("If you only close this page, the phone goes on: open the same link in this browser to come back.")).toBeVisible();
     await accessible(page, "all of the menu");
     await end();
   });

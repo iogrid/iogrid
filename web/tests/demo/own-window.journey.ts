@@ -99,6 +99,7 @@ const sizes = (own: Page) =>
  * other shape (`only` false) the phone is whole, in the middle, and as large as it can be.
  */
 async function fills(own: Page, only = true) {
+  await expect(glass(own), "the picture is there").toBeVisible();
   await expect
     .poll(async () => {
       const { page, body, picture, bar, scrolls } = await places(own);
@@ -282,7 +283,7 @@ for (const platform of ["ios", "android"] as const) {
     const { page, phone, end } = await visitor(browser, platform);
     const own = await openPhone(page);
     await fills(own);
-    await expect(own, "before that nothing is for the app").toHaveTitle(/ is ready$/);
+    await expect(own, "before that nothing is for the app").toHaveTitle(/^Corner shop is ready/);
     const downs = () => phone.said.flatMap((m) => (m.t === "touch" && m.phase === "down" ? [[m.x, m.y]] : []));
     for (const wide of [false, true]) {
       if (wide) {

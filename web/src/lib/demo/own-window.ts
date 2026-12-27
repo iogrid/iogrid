@@ -24,7 +24,6 @@ const ADDRESS = "/demo?window";
 /** The shape of an iPhone. The window takes the right one as soon as the machine has said it. */
 const USUAL = 402 / 874;
 
-
 /** Where windows may be: without the bars of the system. `availLeft` and `availTop` are for whoever has two screens. */
 function desk() {
   const { availWidth: width, availHeight: height, availLeft: left = 0, availTop: top = 0 } = window.screen as Screen & {
