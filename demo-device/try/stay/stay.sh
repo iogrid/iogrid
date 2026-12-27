@@ -11,6 +11,7 @@
 # env WHOLE=1 SHORT=early bash stay.sh: paused while his apps still go onto it, then opened again, about 3 minutes.
 # env WHOLE=1 SHORT=look bash stay.sh: how it looks, with pictures: a phone that is older than its look, a new one, and a visitor's, about 6 minutes.
 # env WHOLE=1 SHORT=sizes bash stay.sh: a phone that comes back in each other size, about 4 minutes.
+# env WHOLE=1 SHORT=turns bash stay.sh: a phone that is a tablet in every second opening, about 10 minutes.
 # env WHOLE=1 SHORT=agent bash stay.sh: a program uses it with our tool "iogrid phone", about 4 minutes. With WEB=1 also a web page.
 # A phone.data beside it (from the results of this on another Mac) is the first phone that is opened.
 cd "$(dirname "$0")" || exit 1
@@ -26,4 +27,5 @@ echo "=== the cases"
 grep -E '^(GOOD|BAD )' out/log.txt
 tail -2 out/log.txt
 grep '^ALL ' out/log.txt
+[ ! -d out/tells ] || (cd out && tar -czf tells.tar.gz tells && mv tells ../build/)
 exit 0 # results come back only from an order that ends so

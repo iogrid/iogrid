@@ -231,6 +231,9 @@ func (t *trial) runWhole(o ofOwner) error {
 	if g, ok := o.(interface{ sizes(*owned) error }); ok && os.Getenv("SHORT") == "sizes" {
 		return g.sizes(&owned{opens: opens, finds: finds, first: keeper, second: second})
 	}
+	if g, ok := o.(interface{ byTurns(*owned) error }); ok && os.Getenv("SHORT") == "turns" {
+		return g.byTurns(&owned{opens: opens, finds: finds, first: keeper, second: second})
+	}
 	if g, ok := o.(interface{ early(*owned) error }); ok && os.Getenv("SHORT") == "early" {
 		return g.early(&owned{opens: opens, finds: finds, first: keeper, second: second})
 	}

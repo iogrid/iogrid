@@ -199,7 +199,7 @@ func read(folder, name string) string {
 // at is where something stands. What the phone still knows after it was off is in its data: the apps, and which programs are off.
 func at(folder, name string) string {
 	kind, _, _ := strings.Cut(name, " of ")
-	if slices.Contains([]string{"apps", "off", "home", "icon", "icon list", "own icons", "grid", "adb is off", "lock", "no erasing", "keys", "path", "setting", "sum", "version", "broken",
+	if slices.Contains([]string{"apps", "off", "home", "icon", "icon list", "own icons", "grid", "last list", "adb is off", "lock", "no erasing", "keys", "path", "setting", "sum", "version", "broken",
 		"modes", "used", "battery", "rights", "shut", "browser"}, kind) {
 		return filepath.Join(folder, "data", "system", name)
 	}
@@ -315,11 +315,20 @@ func inside(args []string) error {
 		return nil
 	case args[1] == "/system/bin/sh":
 		return shell(args[3], true)
-	case len(args) == 7 && args[1] == "/iogrid-inside" && args[2] == "word" && args[4] == "idp_grid_name":
-		if asks("grid") != args[5] {
-			return nil
+	case len(args) > 4 && args[1] == "/iogrid-inside" && args[2] == "word":
+		for one := range slices.Chunk(args[4:], 3) {
+			what := map[string]string{"idp_grid_name": "grid", "migration_src_db_file": "last list"}[one[0]]
+			if what == "" {
+				return fmt.Errorf("the launcher has no word %q", one[0])
+			}
+			if asks(what) != one[1] {
+				continue
+			}
+			if err := say(what, one[2]); err != nil {
+				return err
+			}
 		}
-		return say("grid", args[6])
+		return nil
 	}
 	return fmt.Errorf("docker exec %v", args)
 }

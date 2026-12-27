@@ -235,7 +235,7 @@ func shell(script string, root bool) error {
 	}
 	if root && strings.Contains(script, "idp_grid_name") {
 		fmt.Println(divided())
-		return say("grid", divided())
+		return errors.Join(begins(divided()), say("grid", divided()))
 	}
 	if root && asks("off") == "" && asks("rest") == "stays" {
 		return nil // Android has taken it, and nothing has changed
@@ -491,6 +491,18 @@ func iconsOf(grid string) (ofApps, ofAndroid string) {
 		return "icon list", "own icons"
 	}
 	return "icon list of " + grid, "own icons of " + grid
+}
+
+// begins is the launcher that hears late that the phone is unlocked. When its last list was another one it empties this one, and says it nowhere but
+// in Android's log.
+func begins(grid string) error {
+	if last := asks("last list"); last != "" && last != lists[grid] {
+		list, itsOwn := iconsOf(grid)
+		if err := errors.Join(note("the launcher: resetting launcher database"), say(list, ""), say(itsOwn, "")); err != nil {
+			return err
+		}
+	}
+	return say("last list", lists[grid])
 }
 
 // itsIcons is the launcher's list. Those of the apps stand in "icon list", each as "component page x y", and those of Android in "own icons".

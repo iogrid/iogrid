@@ -49,18 +49,27 @@ func (f Form) tablet() bool { return min(f.Width, f.Height)*160/f.DPI >= 600 }
 const (
 	ofLauncher = "/data/data/" + launcher
 	itsWords   = ofLauncher + "/shared_prefs/" + launcher + ".prefs.xml"
+	itsGrid    = "idp_grid_name"
+	itsLast    = "migration_src_db_file"
 )
 
-// again gives the launcher of a phone that was a tablet the word that it had before. The one of a tablet is not for a phone, and then it takes what
-// fits the glass best: a list that is new, with Android's own icons, where nothing is as its owner has put it. It reads the word when it begins, so
+// again tells the launcher which list it goes on with, when a phone has become a tablet or a tablet a phone. It reads these words when it begins, so
 // this comes before that. Without it the phone opens all the same.
+//
+//   - How a tablet is divided is not for a phone, and then it takes what fits the glass best: a list that is new, with Android's own icons.
+//   - It has written down which list it had the last time. When that is another one it wants to bring the icons from there into this one. But it has
+//     this one open already, and then it empties it: "migrateGridIfNeeded - target db is same as current", "resetting launcher database"
+//     (ModelDbController and LoaderTask of Android 14). It would write the new name down itself, as soon as it hears that the phone is unlocked.
+//     Mostly that comes before it looks, and one time in some it does not.
 func (p *Phone) again(ctx context.Context) {
-	if p.tablet() { // not p.Grid: an opening as a tablet can have ended before that was known, and the launcher has written its word all the same
-		return
+	phone, tablet := grids[usualGrid].list, grids[tabletGrid].list
+	words := []string{itsLast, tablet, phone, itsGrid, string(tabletGrid), string(usualGrid)}
+	if p.tablet() { // not p.Grid: an opening can have ended before that was known, and the launcher has written its words all the same
+		words = []string{itsLast, phone, tablet}
 	}
 	// Android's own programs cannot run yet: there is no loader for them.
-	if _, err := docker(ctx, 20*time.Second, "exec", name, insideThere, "word", itsWords, "idp_grid_name", string(tabletGrid), string(usualGrid)); err != nil {
-		p.Log("the home screen may not be as it was before the phone was a tablet: %v", err)
+	if _, err := docker(ctx, 20*time.Second, append([]string{"exec", name, insideThere, "word", itsWords}, words...)...); err != nil {
+		p.Log("the home screen may not be as its owner has left it: %v", err)
 	}
 }
 
@@ -70,7 +79,7 @@ var LauncherTakes = 10 * time.Second
 // divides asks the launcher. What it says from before counts only when it can be for this phone: the word is changed when the launcher begins.
 func (p *Phone) divides(ctx context.Context) (is Grid, err error) {
 	for from := time.Now(); ; wait(ctx, 200*time.Millisecond) {
-		said, wrong := p.Root(ctx, time.Minute, `sed -n 's/.*name="idp_grid_name">\([^<]*\)<.*/\1/p' `+itsWords)
+		said, wrong := p.Root(ctx, time.Minute, `sed -n 's/.*name="`+itsGrid+`">\([^<]*\)<.*/\1/p' `+itsWords)
 		is = Grid(strings.TrimSpace(said))
 		if _, known := grids[is]; wrong == nil && known && (is == tabletGrid) == p.tablet() {
 			return is, nil
@@ -221,6 +230,7 @@ func (p *Phone) Icons(ctx context.Context, apps []string) error {
 		if err != nil {
 			return errors.Join(errors.New("the icons are not on the home screen"), err)
 		}
+		p.Log("the home screen of %s was changed for %d apps", now, len(done))
 	}
 	p.Grid, p.Placed = now, append(placed, done...)
 	return nil

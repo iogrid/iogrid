@@ -5,7 +5,7 @@
 //	inside begin <program> <argument>...   closes the way past every network, and becomes that program
 //	inside kernel                          says whether that way is closed for whoever starts this
 //	inside network <address:port>...       says which of these places can be reached from here, and whether root can be had
-//	inside word <file> <name> <was> <value>  changes one word in the settings of an app, before Android has begun
+//	inside word <file> (<name> <was> <value>)...  changes words in the settings of an app, before Android has begun
 //
 // kernel and network say one line for each thing: "open <what>" or "shut <what>". Before them "works", when this program has reached something
 // that is open for sure: one that reaches nothing at all would prove nothing.
@@ -21,6 +21,7 @@ import (
 	"os"
 	"os/exec"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -42,13 +43,13 @@ func main() {
 		kernel()
 	case len(args) > 1 && args[0] == "network":
 		network(args[1:])
-	case len(args) == 5 && args[0] == "word":
-		if err := word(args[1], args[2], args[3], args[4]); err != nil {
+	case len(args) > 2 && len(args)%3 == 2 && args[0] == "word":
+		if err := word(args[1], args[2:]); err != nil {
 			fmt.Fprintln(os.Stderr, "inside:", err)
 			os.Exit(1)
 		}
 	default:
-		fmt.Fprintln(os.Stderr, "usage: inside begin <program> <argument>... | kernel | network <address:port>... | word <file> <name> <was> <value>")
+		fmt.Fprintln(os.Stderr, "usage: inside begin <program> <argument>... | kernel | network <address:port>... | word <file> (<name> <was> <value>)...")
 		os.Exit(2)
 	}
 }
@@ -92,8 +93,13 @@ func begin(program []string) error {
 	return fmt.Errorf("%s does not begin: %w", program[0], syscall.Exec(program[0], program, os.Environ()))
 }
 
-// word changes a string that is there already. The file stays the same one, with its owner and its rights: the app has to read it.
-func word(file, name, was, value string) error {
+// word changes strings that are there already: each name that has the one word gets the other. The file stays the same one, with its owner and its
+// rights: the app has to read it.
+func word(file string, changes []string) error {
+	// Somebody has ended the app while it wrote this file. Android then goes on with the one from before, and throws this one away.
+	if _, err := os.Stat(file + ".bak"); err == nil {
+		file += ".bak"
+	}
 	raw, err := os.ReadFile(file)
 	if errors.Is(err, os.ErrNotExist) { // a phone that is new
 		return nil
@@ -101,15 +107,22 @@ func word(file, name, was, value string) error {
 	if err != nil {
 		return err
 	}
-	before, rest, is := strings.Cut(string(raw), `<string name="`+name+`">`)
-	_, after, ends := strings.Cut(rest, "</string>")
-	if !is || !ends {
-		return fmt.Errorf("%s does not have %s", file, name)
+	text := string(raw)
+	for one := range slices.Chunk(changes, 3) {
+		begins := `<string name="` + one[0] + `">`
+		before, rest, is := strings.Cut(text, begins)
+		now, after, ends := strings.Cut(rest, "</string>")
+		if !is || !ends {
+			return fmt.Errorf("%s does not have %s", file, one[0])
+		}
+		if now == one[1] {
+			text = before + begins + one[2] + "</string>" + after
+		}
 	}
-	if now, _, _ := strings.Cut(rest, "</string>"); now != was {
+	if text == string(raw) {
 		return nil
 	}
-	return os.WriteFile(file, []byte(before+`<string name="`+name+`">`+value+"</string>"+after), 0o600)
+	return os.WriteFile(file, []byte(text), 0o600)
 }
 
 func kernel() {
