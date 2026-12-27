@@ -141,7 +141,7 @@ function Show({ workspace, first }: { workspace: string; first?: Partial<Sent> }
           <h2 style={{ marginTop: "2rem" }}>Which app?</h2>
           <Rows label="Which app?">
             {apps.map((a) => (
-              <Row key={keyOf(a)} picture={<AppSign name={a.name} />} title={a.name} more={a.more}>
+              <Row key={keyOf(a)} picture={<AppSign name={a.name} os={a.platform} />} title={a.name} more={a.more}>
                 <Button
                   small
                   look="line"
@@ -220,7 +220,7 @@ function Form({ workspace, app, all, ready, onMade, onOther }: { workspace: stri
             </div>
             {onOther ? (
               <div className="appl">
-                <AppSign name={app.name} />
+                <AppSign name={app.name} os={app.platform} />
                 <span className="w">
                   <b>{app.name}</b>
                   <span>{app.more}</span>
@@ -327,7 +327,7 @@ const Ticket = ({ name, platform, more }: { name: string; platform: Platform; mo
   <div className="hide-m">
     <div className="ticket" aria-hidden="true">
       <span className="tk">
-        <AppSign name={name} />
+        <AppSign name={name} os={platform} />
       </span>
       <span className="tm">
         <b>{name}</b>

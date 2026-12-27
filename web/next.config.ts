@@ -50,8 +50,8 @@ const nextConfig: NextConfig = {
         // It is open: such a Mac runs Android phones.
         "/soon/small": "/macs/new/small",
       }).map(([source, destination]) => ({ source, destination, permanent: false })),
-      // Short enough to type at the Mac, for whoever has the page on his phone.
-      { source: "/mac", destination: "/macs/new/get", permanent: false },
+      // Short enough to type at the computer, for whoever has the page on his phone.
+      { source: "/:at(mac|pc)", destination: "/macs/new/get", permanent: false },
       // Its keys are made where all keys are. Not for good: the VPN gets a page of its own when it opens.
       { source: "/customer/vpn", destination: "/builds", permanent: false },
       // Placeholders of May 2026 that said other things than these pages.

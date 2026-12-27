@@ -8,6 +8,7 @@ export * from "./field";
 export * from "./frame";
 export * from "./input";
 export * from "./marks";
+export * from "./os";
 export * from "./phone";
 export * from "./places";
 export * from "./rows";

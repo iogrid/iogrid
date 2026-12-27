@@ -2,6 +2,7 @@ import * as React from "react";
 
 import { cn } from "@/lib/utils";
 import { LogoSign } from "./marks";
+import { OsSign } from "./os";
 
 export type PhoneKind = "ios" | "android";
 
@@ -28,12 +29,15 @@ const Sign = ({ children }: { children: React.ReactNode }) => (
   </span>
 );
 
-/** Its own home screen, drawn: we keep no picture of what somebody did on his phone. */
-const HomeScreen = ({ kind, apps }: { kind: PhoneKind; apps: string[] }) => (
+/** Its own home screen, drawn, with the sign of its kind: we keep no picture of what somebody did on their phone. */
+const HomeScreen = ({ kind, apps, paused }: { kind: PhoneKind; apps: string[]; paused: boolean }) => (
   <div className={cn("hs", kind === "android" && "an")}>
     <div className="hill" />
     <div className="hill b" />
     <i className={cn("isl", kind === "android" && "eye")} />
+    <div className="knd">
+      <OsSign os={kind} mark={paused ? "paused" : undefined} />
+    </div>
     <div className="ics">
       {apps.slice(0, 8).map((app, i) => (
         <span className="tile" key={`${app}${i}`}>
@@ -80,7 +84,7 @@ export function Phone({ kind = "ios", size, state = "open", apps = [], children,
             <LogoSign />
           </div>
         ) : (
-          (children ?? <HomeScreen kind={kind} apps={apps} />)
+          (children ?? <HomeScreen kind={kind} apps={apps} paused={state === "paused"} />)
         )}
       </div>
     </div>

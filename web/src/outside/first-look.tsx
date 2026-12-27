@@ -3,7 +3,7 @@ import type { Route } from "next";
 
 import { KINDS } from "@/components/home/kinds";
 import { SIGNS } from "@/components/home/signs";
-import { ButtonLink, Field, MacDrawing, Phone, PhoneCard, Shelf, tone, Wire } from "@/design";
+import { ButtonLink, Field, OsSign, tone, Wire } from "@/design";
 import { ask, door, MY } from "@/lib/door";
 import { cn } from "@/lib/utils";
 import { COMING, SERVICES, toYou, type Service } from "@/lib/services";
@@ -28,11 +28,11 @@ export const FirstLook = ({ closed }: { closed: boolean }) => (
       </p>
       <h2>Share your computer.</h2>
       <ul className="comps" aria-label="Computers you can share">
-        {KINDS.map(({ look, name, says, width, earns }) => (
+        {KINDS.map(({ system, name, says }) => (
           <li key={name}>
             <div className="c">
               <span className="pic">
-                <MacDrawing look={look} width={width} lit={earns} />
+                <OsSign os={system} />
               </span>
               <b>{name}</b> <small>{says}</small>
             </div>
@@ -40,7 +40,7 @@ export const FirstLook = ({ closed }: { closed: boolean }) => (
         ))}
       </ul>
       <div className="says">
-        <p className="what">A Mac earns with an Apple chip and 16 GB.</p>
+        <p className="what">A Mac earns with an Apple chip, from 8 GB on.</p>
         <ButtonLink small href={closed ? ask("mac") : MY.newMac} about={closed ? "with my computer" : undefined}>
           {closed ? "Ask for an invitation" : "Add a computer"}
         </ButtonLink>
@@ -64,16 +64,18 @@ export const FirstLook = ({ closed }: { closed: boolean }) => (
         <b>You use</b> and pay
       </p>
       <h2>Use what others share.</h2>
-      <Shelf label="Phones you can open">
+      <ul className="comps" aria-label="Phones you can open">
         {([["ios", "iPhone"], ["android", "Android"]] as const).map(([kind, name]) => (
-          <PhoneCard
-            key={kind}
-            name={name}
-            says="in your browser"
-            picture={<Phone kind={kind} size={1.45} state="open" apps={["Shop", "Notes"]} />}
-          />
+          <li key={kind}>
+            <div className="c">
+              <span className="pic">
+                <OsSign os={kind} />
+              </span>
+              <b>{name}</b> <small>in your browser</small>
+            </div>
+          </li>
         ))}
-      </Shelf>
+      </ul>
       <div className="says">
         <p className="what">A phone is the first thing to try.</p>
         <ButtonLink small href={closed ? ask("phone") : door(MY.phones)} about={closed ? "with a phone" : undefined}>

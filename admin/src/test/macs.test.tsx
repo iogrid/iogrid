@@ -110,6 +110,9 @@ describe("all machines", () => {
     expect(first).toHaveTextContent("Apple M1 · 8 processors · 16 GB memory");
     await waitFor(() => expect(first).toHaveTextContent("Settled on the chain: 0.85 GRID for 7 builds."));
     expect(second).toHaveTextContent("It has not said what it is.");
+    // Its sign is seen first. Of one that has not said what it is, the place stays empty.
+    expect(first!.querySelector(".os")).toHaveClass("mac");
+    expect(second!.querySelector(".os")).toBeEmptyDOMElement();
     await waitFor(() => expect(second).toHaveTextContent("could not be loaded"));
   });
 
