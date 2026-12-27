@@ -41,7 +41,7 @@ func TestWhoCallsIsCounted(t *testing.T) {
 		}, "X-Iogrid-Dispatch-Token", workload.WorkloadsSvc)
 	}
 	const links = "/builds/" + id + "/install-links"
-	for path, method := range map[string]string{links: "POST", links + "?file=App.ipa": "DELETE", links + "/" + id: "DELETE", "/credit": "GET"} {
+	for path, method := range map[string]string{links: "POST", links + "?file=App.ipa": "DELETE", links + "/" + id: "DELETE", "/credit": "GET", "/builds": "GET"} {
 		cluster.Door(t, workload.BuildGateway, r, func() *http.Request {
 			req := httptest.NewRequest(method, "/internal/v1/workspaces/ws"+path, nil)
 			req.Header.Set("Authorization", "Bearer s3cret")

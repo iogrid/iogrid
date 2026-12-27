@@ -46,8 +46,27 @@ describe("the connection of a visitor", () => {
 
   it("shows the key in the first message, and nowhere else", () => {
     last().onopen!();
-    expect(last().sent).toEqual(['{"t":"view","key":"the-key"}']);
+    expect(last().sent[0]).toBe('{"t":"view","key":"the-key"}');
+    expect(last().sent.join().split("the-key")).toHaveLength(2);
     expect(last().url + last().protocol).not.toContain("the-key");
+  });
+
+  it("says the time zone of the visitor behind the key, with each connection, and nothing when the browser has none", () => {
+    const format = vi.spyOn(Intl, "DateTimeFormat");
+    const is = (timeZone?: string) => format.mockReturnValue({ resolvedOptions: () => ({ timeZone }) } as unknown as Intl.DateTimeFormat);
+    const opens = () => {
+      last().onopen!();
+      return last().sent.slice(1);
+    };
+    is("Asia/Muscat");
+    expect(opens()).toEqual(['{"t":"zone","name":"Asia/Muscat"}']);
+    for (const [zone, said] of [["Asia/Tokyo", ['{"t":"zone","name":"Asia/Tokyo"}']], [undefined, []]] as const) {
+      is(zone);
+      last().onclose!({ code: 1006 });
+      vi.advanceTimersByTime(10_000);
+      expect(opens()).toEqual(said);
+    }
+    format.mockRestore();
   });
 
   it("connects again, slower each time, and at once when the network is back", () => {

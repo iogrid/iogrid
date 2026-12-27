@@ -21,6 +21,9 @@ func (t *trial) run() error {
 		return err
 	}
 	defer t.anew()
+	if os.Getenv("SHORT") == "zone" {
+		return t.zone(app)
+	}
 	short := os.Getenv("SHORT") != ""
 	same := func(more ...string) map[string]string {
 		want := map[string]string{"sign-in": "SAME", "database": "ok", "shared": "SAME"}

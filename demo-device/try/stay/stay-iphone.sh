@@ -3,6 +3,7 @@
 # Made by: bash kit.sh --stay <folder>
 # All that is in the simulated iPhone of the machine is taken away for it, so only for a machine that is thrown away.
 # env SHORT=1 bash stay.sh: three openings only, about 5 minutes.
+# env SHORT=zone bash stay.sh: only that the phone has the time zone of its visitor, about 3 minutes.
 # env WHOLE=1 bash stay.sh: the phone of its owner, with two apps and its home screen, about 8 minutes.
 # env WHOLE=1 SHORT=pauses bash stay.sh: used and paused three times in a row, then off by itself twice, about 10 minutes.
 # env WHOLE=1 WEB=1 bash stay.sh: only its browser: a web page by a link, and a long address that is pasted, about 3 minutes.

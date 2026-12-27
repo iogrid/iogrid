@@ -682,6 +682,7 @@ func TestStayTrial(t *testing.T) {
 	withVideo(t)
 	t.Run("locked", func(t *testing.T) { stayTrial(t, "the first Mac", "another one") })
 	t.Run("whole", func(t *testing.T) { stayTrial(t, "the first Mac", "another one", "WHOLE=1") })
+	t.Run("zone", func(t *testing.T) { stayTrial(t, "the first Mac", "", "SHORT=zone") })
 	t.Run("short", func(t *testing.T) { stayTrial(t, "the first Mac", "another one", "WHOLE=1", "SHORT=1") })
 	t.Run("pauses", func(t *testing.T) { stayTrial(t, "the first Mac", "another one", "WHOLE=1", "SHORT=pauses") })
 	t.Run("rights", func(t *testing.T) { stayTrial(t, "the first Mac", "another one", "WHOLE=1", "SHORT=rights") })
@@ -711,6 +712,9 @@ func stayTrial(t *testing.T, first, another string, more ...string) {
 		t.Logf("%s: %v\n%s", name, err, said)
 		if err != nil {
 			t.Fail()
+		}
+		if another == "" {
+			return
 		}
 		must(t, os.Rename(filepath.Join(out, "phone.data"), filepath.Join(folder, "phone.data")))
 	}

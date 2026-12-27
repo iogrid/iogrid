@@ -968,6 +968,7 @@ func TestIPhoneStayTrial(t *testing.T) {
 	t.Setenv("STAND_IN_GROUPS", "group.shop")
 	t.Setenv("STAND_IN_KEEPER", "yes")
 	t.Run("locked", func(t *testing.T) { iPhoneTrial(t, try, apps) })
+	t.Run("zone", func(t *testing.T) { iPhoneTrial(t, try, apps, "SHORT=zone") })
 	t.Setenv("STAND_IN_OWNER", "yes")
 	t.Run("whole", func(t *testing.T) { iPhoneTrial(t, try, apps, "WHOLE=1") })
 	t.Run("pauses", func(t *testing.T) { iPhoneTrial(t, try, apps, "WHOLE=1", "SHORT=pauses") })
@@ -991,6 +992,9 @@ func iPhoneTrial(t *testing.T, try, apps string, more ...string) {
 		t.Logf("%s: %v\n%s", name, err, said)
 		if err != nil {
 			t.Fail()
+		}
+		if slices.Contains(more, "SHORT=zone") { // it takes nothing to another Mac
+			return
 		}
 		must(t, os.Rename(filepath.Join(out, "phone.data"), filepath.Join(apps, "phone.data")))
 	}

@@ -171,7 +171,7 @@ describe("the page with all phones", () => {
   let answer: Partial<Phones>;
   // One function for all tests: the client keeps the first one it gets.
   const fetched = async (url: string) =>
-    Response.json(url.includes("/apps") ? { apps: [], most_bytes: 1 } : { platforms: ["android"], limit: 10, credit: credit(100), ...answer });
+    Response.json(url.includes("/customer/links") ? { links: [], counted_days: 90 } : url.includes("/apps") ? { apps: [], most_bytes: 1 } : { platforms: ["android"], limit: 10, credit: credit(100), ...answer });
   const show = async (all: Partial<Phones>) => {
     answer = all;
     vi.stubGlobal("fetch", fetched);

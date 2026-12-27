@@ -127,8 +127,8 @@ test("on a phone: the code, read somewhere else, leads to the page that she want
   await expect(phone).toHaveURL(`${grid.webUrl}/builds?from=phone`);
   // The same session as after a link: her workspace is there, and a key can be made.
   expect((await session(phone)).email).toBe(ANN);
-  await phone.getByLabel("Label").fill("a key");
-  await phone.getByRole("button", { name: "Create key" }).click();
+  await phone.getByLabel("What is the new key for?").fill("a key");
+  await phone.getByRole("button", { name: "Make a key" }).click();
   await expect(phone.getByTestId("api-keys-list")).toContainText("a key");
   expect(await workspacesOf(ANN)).toHaveLength(1);
   const cookies = await phone.context().cookies();

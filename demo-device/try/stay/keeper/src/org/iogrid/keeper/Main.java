@@ -3,7 +3,10 @@ package org.iogrid.keeper;
 import android.Manifest;
 import android.app.Activity;
 import android.app.role.RoleManager;
+import android.content.BroadcastReceiver;
 import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.database.Cursor;
@@ -27,6 +30,7 @@ import java.io.FileOutputStream;
 import java.io.RandomAccessFile;
 import java.nio.charset.StandardCharsets;
 import java.security.KeyStore;
+import java.util.TimeZone;
 import java.util.UUID;
 import javax.crypto.Cipher;
 import javax.crypto.KeyGenerator;
@@ -62,6 +66,13 @@ public final class Main extends Activity {
         say("found sign-in=" + sign + " database=" + whole + " touches=" + one("SELECT count(*) FROM touches")
                 + " note=" + notes.getInt("note", 0) + " left=" + notes.getInt("left", 0) + " shared=" + shared()
                 + " version=" + version + " phone=" + Settings.Secure.getString(getContentResolver(), Settings.Secure.ANDROID_ID) + may());
+        say("zone " + TimeZone.getDefault().getID());
+        registerReceiver(new BroadcastReceiver() {
+            @Override
+            public void onReceive(Context context, Intent intent) {
+                say("zone " + TimeZone.getDefault().getID());
+            }
+        }, new IntentFilter(Intent.ACTION_TIMEZONE_CHANGED));
         setContentView(new Moving(this));
         if (getIntent().hasExtra("asks")) {
             requestPermissions(new String[] {Manifest.permission.CAMERA, Manifest.permission.POST_NOTIFICATIONS,

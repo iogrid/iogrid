@@ -74,7 +74,7 @@ func TestContract(t *testing.T) {
 		"a picture of H.264 between key frames": func() []byte { return Picture(H264, false, 8, 11_000_000, []byte{0, 0, 0, 1, 0x41}) },
 		"a JPEG":                                func() []byte { return Picture(JPEG, true, 9, 12_000_000, []byte{0xff, 0xd8, 0xff, 0xd9}) },
 	}
-	known := " touch text key button rotate restart link quality codec keyframe direct answer candidate way "
+	known := " touch text key button rotate restart link zone quality codec keyframe direct answer candidate way "
 	words := " down move up enter escape delete tab arrow-right arrow-left arrow-down arrow-up home portrait landscape h264 jpeg direct relay "
 	for _, m := range file.Relay {
 		if m.To == "device" {
@@ -115,6 +115,9 @@ func TestContract(t *testing.T) {
 			fields.DisallowUnknownFields()
 			if err := fields.Decode(&Message{}); err != nil {
 				t.Errorf("%s: %v", v.Name, err)
+			}
+			if m.T == "zone" {
+				m.Name = "" // which of these there is, the zone files say
 			}
 			// The words that the program compares with.
 			for _, word := range []string{m.Phase, m.Key, m.Name, m.To, m.Want, m.Way} {

@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"strings"
 )
 
 // The app of the trial for a phone that stays (try/stay/keeper), so that this trial can be tried without a phone, too.
@@ -31,6 +32,15 @@ func keeperFinds() error {
 		may += fmt.Sprintf(" %s=%s", word, map[bool]string{true: "yes", false: "no"}[value == keeper])
 	}
 	return errors.Join(say(files+"sign-in", "yes"), say(shared, "yes"), say(phone, id), say("moves", "yes"),
-		say("keeper", fmt.Sprintf("found sign-in=%s database=ok touches=%s note=%s left=%s shared=%s version=%s phone=%s%s\n",
-			sign, touches, touches, cmp.Or(asks(files+"left"), "0"), theirs, asks("version of "+keeper), id, may)))
+		say("keeper", fmt.Sprintf("found sign-in=%s database=ok touches=%s note=%s left=%s shared=%s version=%s phone=%s%s\nzone %s\n",
+			sign, touches, touches, cmp.Or(asks(files+"left"), "0"), theirs, asks("version of "+keeper), id, may, itsZone())))
+}
+
+// itsZone is the last one that the phone got.
+func itsZone() string {
+	all := strings.Fields(asks("zone"))
+	if len(all) == 0 {
+		return "GMT"
+	}
+	return all[len(all)-1]
 }

@@ -43,6 +43,7 @@ type session struct {
 	hello    []byte // the last ones, for a visitor who comes again
 	stateMsg []byte
 	keyboard []byte
+	zone     []byte // the last one of a visitor, for a device that comes after him
 	jpeg     bool
 	state    control.State
 	shown    string    // the state that the visitor was told last
@@ -580,6 +581,8 @@ func (s *session) readViewer(ctx context.Context, v *viewer) websocket.StatusCod
 			s.touched = time.Now()
 			d = nil
 		case wire.Quality, wire.Codec: // the page does that by itself
+		case wire.Zone: // and this, mostly before there is a device
+			s.zone = m.Out
 		case wire.Direct, wire.Answer, wire.Candidate, wire.Way: // and so does it these
 			if m.Out = s.fromHim(v, m); m.Out == nil {
 				d = nil

@@ -283,6 +283,14 @@ func shell(script string, root bool) error {
 				return errors.New("java.lang.SecurityException: You need MANAGE_USERS permission")
 			}
 			err = say("no erasing", "yes")
+		case what == "cmd alarm set-timezone":
+			if !root {
+				return errors.New("java.lang.SecurityException: SET_TIME_ZONE")
+			}
+			err = say("zone", asks("zone")+strings.Trim(last, "'")+" ")
+			if said := asks("keeper"); said != "" { // Android tells the apps that run
+				err = errors.Join(err, say("keeper", said+"zone "+itsZone()+"\n"))
+			}
 		case strings.HasPrefix(what, "pm default-state"):
 			err = say("off", strings.Join(slices.DeleteFunc(strings.Fields(asks("off")), func(one string) bool { return one == last }), " "))
 		case words[0] == "sha256sum":
