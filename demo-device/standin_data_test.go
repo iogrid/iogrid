@@ -476,7 +476,14 @@ func (d device) keeper() error {
 		shared = keeps(filepath.Join(groups[0][1], "kept.txt"), "kept")
 	}
 	keys := number(d.beside("keychain in use"))
-	said := fmt.Sprintf("found sign-in=%s shared=%s file=%s database=ok moment=ok phone=%s version=%s", keeps(filepath.Join(documents, "keys"), keys),
+	// Its sign-in lies in the keychain and beside it in a file. What an app has in the keychain stays there when the app goes.
+	sign, item := keeps(filepath.Join(documents, "keys"), keys), filepath.Join(d.data, keychains, "item of the trial")
+	if _, err := os.Stat(item); err == nil && sign == "NEW" {
+		sign = "LOST-another-file"
+	} else if err := os.WriteFile(item, []byte("yes"), 0o600); err != nil {
+		return err
+	}
+	said := fmt.Sprintf("found sign-in=%s shared=%s file=%s database=ok moment=ok phone=%s version=%s", sign,
 		shared, keeps(filepath.Join(documents, "kept.txt"), "kept"), keys, version)
 	if number(filepath.Join(documents, "left")) != number(filepath.Join(documents, "asked")) {
 		return errors.New("it has not left as the app of the trial does")

@@ -68,7 +68,12 @@ func adb(args []string) error {
 		if err := say("icon list", list); err != nil {
 			return err
 		}
-		return errors.Join(say("apps", strings.Join(apps, " ")), say("keys of "+args[1], ""))
+		// With all that it had, in its own folder and in the one that it has on the shared storage.
+		gone := os.RemoveAll(at(os.Getenv(folderName), "files of "+args[1]))
+		if args[1] == keeper {
+			gone = errors.Join(gone, say("files of shared.txt", ""))
+		}
+		return errors.Join(gone, say("apps", strings.Join(apps, " ")), say("keys of "+args[1], ""))
 	case "logcat":
 		if args[len(args)-1] == "KEEPER:I" {
 			fmt.Print(asks("keeper"))

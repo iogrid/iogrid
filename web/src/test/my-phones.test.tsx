@@ -1177,12 +1177,14 @@ describe("the apps of a phone", () => {
     all.without_app = ["android", "ios"];
     all.phones = [phone({ name: "For Ada", app: "", apps: [], data: { version: 1, saved_at: "2026-12-26T10:00:00Z" }, keeps_data: true })];
     render(<OnePhone id={ONE} />);
+    await screen.findByRole("button", { name: "Delete For Ada" });
     await press("Delete For Ada");
     const asks = screen.getByRole("dialog", { name: "Delete For Ada?" });
     expect(asks).toHaveTextContent("After that it is gone for good, with all that is saved on it.");
     cleanup();
     delete all.phones[0]!.data;
     render(<OnePhone id={ONE} />);
+    await screen.findByRole("button", { name: "Delete For Ada" });
     await press("Delete For Ada");
     expect(screen.getByRole("dialog", { name: "Delete For Ada?" })).toHaveTextContent("After that it is gone for good.");
     cleanup();
@@ -1288,7 +1290,7 @@ describe("words", () => {
       ...["too_large", "too_much_stored", "store_full", "store_unavailable", "transfer_broke_off", "busy"].filter((c) => read("server/routes.go").includes(`"${c}"`)),
       ...["NotAnApp", "UnsafePath", "Ambiguous", "TooLarge", "Damaged"].map((n) => all("archive/archive.go", new RegExp(`\\b${n} += "([a-z_]+)"`, "g"))[0]!),
     ];
-    expect(new Set(codes).size).toBe(41);
+    expect(new Set(codes).size).toBe(42);
     expect(codes.filter((c) => why(new ApiError(422, c, "")) === unknown)).toEqual([]);
   });
 

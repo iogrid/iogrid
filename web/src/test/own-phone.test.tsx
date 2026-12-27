@@ -837,7 +837,7 @@ describe("the page of a phone", () => {
     });
 
     it("says nothing of an app when it has none", async () => {
-      more = { app: "", apps: [] };
+      more = { app: "", apps: [], last: undefined };
       await show();
       await act(async () => Socket.all[0]!.onopen!());
       expect(screen.getAllByRole("listitem").map((li) => li.textContent)).toContain("It gets ready");

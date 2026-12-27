@@ -85,7 +85,11 @@ func (t *trial) bare(o ofOwner, its *owned) error {
 	if v, err = its.opens(its.first); err != nil {
 		return err
 	}
-	its.finds(v, "it begins anew", "sign-in", "NEW", "touches", "0", "shared", "NEW")
+	sign := "NEW"
+	if _, is := o.(*iPhone); is { // there the keychain keeps what an app had in it, also when the app is deleted, and it finds that again
+		sign = "LOST-another-file"
+	}
+	its.finds(v, "it begins anew", "sign-in", sign, "touches", "0", "shared", "NEW")
 	saved(v, `{"last_save":1}`)
 	return t.newest("phone.data")
 }
