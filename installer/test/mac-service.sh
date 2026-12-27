@@ -777,7 +777,7 @@ snapshot "$old" >"$work/before"
 go other
 same "$(run_with pgrep -U 451 | wc -l)" 1 "what runs in the account of the service after the update"
 same "$(run_with pgrep -U 450 | wc -l)" 1 "what runs in another account"
-same "$(grep "^\[iogrid\]" "$work/out" | tail -n 1)" "[iogrid] After a restart, log in once: ioGrid starts then." "what FileVault means"
+same "$(grep "^\[iogrid\]" "$work/out" | tail -n 1)" "[iogrid] No restart is needed. If this Mac is ever restarted, log in once and ioGrid starts again." "what FileVault means"
 if grep -qi "encrypt\|FileVault\|memory_cap\|provider" "$work/out"; then fail "words that nobody needs at the end: $(cat "$work/out")"; fi
 same "$(grep -c "can look into" "$work/out")" 1 "open home folders"
 grep -q "can look into $MAC/Users/me," "$work/out" || fail "it does not name the open home folder"

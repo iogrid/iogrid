@@ -2535,7 +2535,7 @@ the_end() {
     fi
     tell "$(ios_hint)"
     if [ "$OS" = darwin ] && fdesetup status 2>/dev/null | grep -q "FileVault is On"; then
-        tell "After a restart, log in once: ioGrid starts then."
+        tell "No restart is needed. If this Mac is ever restarted, log in once and ioGrid starts again."
     fi
 }
 
