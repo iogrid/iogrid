@@ -1,8 +1,10 @@
 package inside
 
 import (
+	"bufio"
 	"context"
 	"crypto/tls"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -69,6 +71,61 @@ func TestProxyForTheProgramsOfThisComputer(t *testing.T) {
 	}
 	if err := Proxy(open, nil); err == nil || !strings.Contains(err.Error(), "own") {
 		t.Errorf("it serves the whole network: %v", err)
+	}
+}
+
+// A site answers while the request is still coming: here the second half is sent only when the answer to the first one is
+// there.
+func TestAnAnswerThatBeginsBeforeTheRequestHasEnded(t *testing.T) {
+	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		both := http.NewResponseController(w)
+		if err := both.EnableFullDuplex(); err != nil {
+			t.Error(err)
+		}
+		for part := make([]byte, 4096); ; {
+			n, err := r.Body.Read(part)
+			_, _ = w.Write(part[:n])
+			_ = both.Flush()
+			if err != nil {
+				return
+			}
+		}
+	}))
+	defer site.Close()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = l.Close() }()
+	go func() {
+		_ = Proxy(l, func(ctx context.Context, network, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, network, site.Listener.Addr().String())
+		})
+	}()
+	c, err := net.Dial("tcp", l.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = c.Close() }()
+	_ = c.SetDeadline(time.Now().Add(10 * time.Second))
+	half := strings.Repeat("half of it ", 5_000)
+	if _, err := fmt.Fprintf(c, "POST http://plain.example/ HTTP/1.1\r\nHost: plain.example\r\nContent-Length: %d\r\n\r\n%s", 2*len(half), half); err != nil {
+		t.Fatal(err)
+	}
+	resp, err := http.ReadResponse(bufio.NewReader(c), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	got := make([]byte, len(half))
+	if n, err := io.ReadFull(resp.Body, got); err != nil || string(got) != half {
+		t.Fatalf("%d bytes of the first half, %v", n, err)
+	}
+	if _, err := io.WriteString(c, half); err != nil {
+		t.Fatal(err)
+	}
+	if rest, err := io.ReadAll(resp.Body); err != nil || string(rest) != half {
+		t.Errorf("%d bytes of the second half, %v", len(rest), err)
 	}
 }
 

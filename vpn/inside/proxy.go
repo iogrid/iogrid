@@ -205,6 +205,12 @@ func httpProxy(dial Dial) http.Handler {
 				http.Error(w, "This is a proxy for the programs of this computer.", http.StatusBadRequest)
 				return
 			}
+			// A site may answer while the request is still coming. Without this the rest of the request would be thrown away
+			// as soon as the answer begins.
+			if err := http.NewResponseController(w).EnableFullDuplex(); err != nil {
+				failed(w, r, err)
+				return
+			}
 			plain.ServeHTTP(w, r)
 			return
 		}
