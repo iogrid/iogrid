@@ -3,8 +3,7 @@ import { notFound } from "next/navigation";
 
 import { SOON, type SoonKey } from "@/content/products";
 import { Field, HomeDrawing, Row, Rows } from "@/design";
-import { auth } from "@/lib/auth";
-import { hasSession } from "@/lib/has-session";
+import { whoIsHere } from "@/lib/has-session";
 import { tellMe } from "@/outside/actions";
 import { Outside } from "@/outside/frame";
 import { TellMe } from "@/outside/tell-me";
@@ -25,7 +24,7 @@ export async function generateMetadata(props: Props): Promise<Metadata> {
 export default async function SoonPage(props: Props) {
   const key = await find(props);
   const { closed, what, more } = SOON[key];
-  const mail = (await hasSession()) ? (await auth())?.user?.email : undefined;
+  const mail = (await whoIsHere())?.email;
   return (
     <Outside>
       <Field tone="night" className="head">

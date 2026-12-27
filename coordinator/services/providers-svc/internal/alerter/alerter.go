@@ -40,7 +40,7 @@
 // Why this is the right shape for the iogridd-side architectural fix:
 //   - It runs entirely on the coordinator side; ships independently
 //     of any daemon change. So a fix lands even when the broken
-//     daemon's host (Hatice's Mac) is unreachable.
+//     daemon's host is unreachable.
 //   - The structured log line is the alert primitive — log-ingest
 //     (Loki / Mimir) routes WARN-level `provider.heartbeat_loss`
 //     events to operator notification channels in a follow-up wire-up.

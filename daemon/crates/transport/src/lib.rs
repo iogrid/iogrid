@@ -606,7 +606,7 @@ impl Channel {
         // `providers.last_seen_at` frozen even after every other
         // wire-level blocker (TLS hang #327, port parse #346,
         // Traefik h2c IngressRoute #353, proxy passthrough #350)
-        // was cleared. Diagnosed on Hatices-Mac-mini-2 2026-05-20.
+        // was cleared. Diagnosed on a Mac mini 2026-05-20.
         //
         // We KEEP `connect_timeout(10s)` because it only gates the
         // initial TCP+TLS handshake — once the channel is open it
@@ -1546,7 +1546,7 @@ pub fn spawn_live_dispatch(cfg: ConnectConfig, hello: DispatchHello) -> LiveDisp
                 // `client.dispatch()` — meaning a channel-connect
                 // failure left zero breadcrumbs in the daemon log,
                 // making "spawned but never opens the RPC" undebuggable
-                // without source-side rebuild. Hatice's Mac sat in this
+                // without source-side rebuild. One Mac sat in this
                 // exact state from 2026-05-19 through 2026-05-24.
                 tracing::info!(
                     target: "dispatch_bridge",

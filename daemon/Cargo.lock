@@ -1441,15 +1441,21 @@ dependencies = [
  "http-body-util",
  "hyper",
  "hyper-util",
+ "iogrid-routing",
  "parking_lot",
+ "rcgen",
  "reqwest",
  "rustix",
+ "rustls",
  "serde",
  "serde_json",
+ "sha2",
  "tempfile",
  "thiserror",
  "tokio",
+ "tokio-rustls",
  "tracing",
+ "url",
 ]
 
 [[package]]

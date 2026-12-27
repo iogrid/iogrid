@@ -1,6 +1,7 @@
 //! With pretended tools: what is asked of them, and what becomes of their answers. That gVisor locks a program
 //! in is shown by `tests/real-linux.sh`, on a real computer with root.
 
+use super::registry::tests::{digest_of, Image, Shop};
 use super::*;
 use std::os::unix::fs::PermissionsExt;
 use tokio::io::AsyncWriteExt;
@@ -13,11 +14,21 @@ for last; do :; done
 case "$1 $2" in
 "images ls") [ ! -f "$d/images" ] || cat "$d/images" ;;
 "images pull")
-  case $last in
-  *missing*) echo "ctr: failed to resolve reference \"$last\": $last: not found" >&2; exit 1 ;;
-  *away*) echo "ctr: dial tcp: lookup away: i/o timeout" >&2; exit 1 ;;
+  exit 99 ;; # it would follow a redirect wherever it leads
+"images import")
+  rm -rf "$d/in"; mkdir -p "$d/in" "$d/content"; tar -xf - -C "$d/in" || exit 98
+  name=$(sed 's/.*"io.containerd.image.name":"\([^"]*\)".*/\1/' "$d/in/index.json")
+  layer='ctr: failed to extract layer (application/vnd.oci.image.layer.v1.tar+zstd sha256:0) to overlayfs as "x"'
+  case $name in
+  *full*) echo "$layer: failed to write file /a: no space left on device" >&2; exit 1 ;;
+  *worn*) echo "$layer: read /a: input/output error" >&2; exit 1 ;;
+  *strange*) echo "$layer: something new" >&2; exit 1 ;;
+  *garbled*) echo "$layer: archive/tar: invalid tar header" >&2; exit 1 ;;
+  *large*) at=$d/disk/containerd/io.containerd.snapshotter; mkdir -p "$at"; fallocate -l 2300M "$at/layer"; exec sleep 60 ;;
   esac
-  echo "$last" >> "$d/images" ;;
+  for part in "$d"/in/blobs/sha256/*; do cp "$part" "$d/content/sha256:${part##*/}"; done
+  echo "$name" >> "$d/images" ;;
+"content ls") ls "$d/content" 2>/dev/null ;;
 "images rm") grep -vxF "$last" "$d/images" > "$d/images.new"; mv "$d/images.new" "$d/images" ;;
 "images mount") mkdir -p "$last/etc"; echo "1 2 0:1 / $last ro - overlay overlay ro" >> "$d/proc/self/mountinfo" ;;
 "images unmount") : > "$d/proc/self/mountinfo" ;;
@@ -82,6 +93,7 @@ esac
 /// A pretended computer.
 struct Computer {
     place: Arc<Gvisor>,
+    shop: Shop,
     d: PathBuf,
     _folder: tempfile::TempDir,
     _containerd: UnixListener,
@@ -98,8 +110,9 @@ fn tool(at: &Path, text: &str) -> PathBuf {
     at.into()
 }
 
-fn hex(c: char) -> String {
-    format!("sha256:{}", c.to_string().repeat(64))
+/// The registry has this one under many names.
+fn image(repository: &str) -> String {
+    Image::new(json!({})).name(repository)
 }
 
 impl Computer {
@@ -111,18 +124,12 @@ impl Computer {
             d.join("proc/meminfo"),
             "MemTotal: 16777216 kB\nMemFree: 1 kB\nMemAvailable: 12582912 kB\n",
         );
-        let own = Processor::of_this_computer().unwrap().word();
-        let index = json!({"manifests": [
-            {"digest": hex('0'), "platform": {"os": "linux", "architecture": "other"}},
-            {"digest": hex('1'), "platform": {"os": "linux", "architecture": own}},
-        ]});
-        put(d.join("content").join(hex('a')), &index.to_string());
-        put(
-            d.join("content").join(hex('1')),
-            &json!({"config": {"digest": hex('2')}}).to_string(),
-        );
-        let config = json!({"architecture": own, "config": {"Cmd": ["/serve"], "Env": ["LANG=C"]}});
-        put(d.join("content").join(hex('2')), &config.to_string());
+        let its = Image::new(json!({}));
+        let shop = Shop::new(move |_, path, _| match path {
+            missing if missing.contains("missing") => (404, vec![], vec![]),
+            away if away.contains("away") => (503, vec![], vec![]),
+            path => (200, vec![], its.part(path).unwrap().clone()),
+        });
         let settings = Settings {
             runsc: tool(&d.join("runsc"), RUNSC),
             ctr: tool(&d.join("ctr"), CTR),
@@ -143,7 +150,8 @@ impl Computer {
         };
         Self {
             _containerd: UnixListener::bind(&settings.containerd).unwrap(),
-            place: Arc::new(Gvisor::new(settings).unwrap()),
+            place: Arc::new(Gvisor::with(settings, shop.internet.clone()).unwrap()),
+            shop,
             d,
             _folder: folder,
         }
@@ -214,7 +222,7 @@ impl Computer {
 fn order(run: char, more: serde_json::Value) -> Order {
     let mut order = json!({
         "run_id": run.to_string().repeat(32), "program_id": "p", "copy": 1,
-        "image": format!("registry.example/web@{}", hex('a')), "image_mib": 1,
+        "image": image("web"), "image_mib": 1,
         "processor": Processor::of_this_computer().unwrap(), "cpus": 2, "memory_mib": 1024, "card_memory_mib": 0,
         "ends_after_secs": 0, "port": 8080, "settings": {"KEY": "very-secret"},
     });
@@ -309,7 +317,15 @@ async fn a_program_from_its_image_to_the_last_trace() {
 
     // The image has stayed, and nobody fetches it again.
     place.prepare(&order).await.unwrap();
-    assert_eq!(it.calls().matches(" images pull ").count(), 1);
+    assert_eq!(it.calls().matches(" images import ").count(), 1);
+    let asked = it.shop.asked.lock().len();
+    assert_eq!(asked, 4, "an index, a manifest, and two parts");
+    // Of another one that has parts in common only the rest is fetched.
+    place.clean(run).await.unwrap();
+    let other = self::order('c', json!({"image": image("other")}));
+    place.prepare(&other).await.unwrap();
+    let asked = it.shop.asked.lock().split_off(asked);
+    assert!(asked.iter().all(|a| a.contains("/manifests/")), "{asked:?}");
 }
 
 #[tokio::test]
@@ -321,12 +337,15 @@ async fn what_goes_wrong_has_its_reason() {
     } else {
         "arm64"
     };
-    let missing = format!("registry.example/missing@{}", hex('a'));
-    let away = format!("away.example/web@{}", hex('a'));
+    let other_digest = format!("registry.example/missing@{}", digest_of(b""));
     for (more, is_the_image) in [
-        (json!({"image": missing}), true),
+        (json!({"image": other_digest}), true),
         (json!({"image": "registry.example/web:1"}), true),
-        (json!({"image": away}), false),
+        (json!({"image": image("away")}), false),
+        (json!({"image": image("full")}), false),
+        (json!({"image": image("worn")}), false),
+        (json!({"image": image("strange")}), false),
+        (json!({"image": image("garbled")}), true),
         (json!({"internet": true}), false),
         (json!({"processor": other}), false),
         (json!({"image_mib": 100_000}), false),
@@ -563,9 +582,7 @@ fn a_log_keeps_its_last_mib() {
 #[tokio::test]
 async fn the_oldest_image_goes_first_and_never_one_in_use() {
     let it = Computer::new();
-    let names: Vec<_> = ["one", "two", "three"]
-        .map(|n| format!("registry.example/{n}@{}", hex('a')))
-        .into();
+    let names: Vec<_> = ["one", "two", "three"].map(image).into();
     for (name, run) in names.iter().zip(['1', '2', '3']) {
         let order = order(run, json!({"image": name}));
         it.place.prepare(&order).await.unwrap();
@@ -581,4 +598,124 @@ async fn the_oldest_image_goes_first_and_never_one_in_use() {
     assert!(it.place.forget_an_image().await);
     assert!(!it.place.forget_an_image().await);
     assert_eq!(it.place.images_here().await.unwrap(), [names[0].clone()]);
+}
+
+/// Unpacked it is as large on every computer. This takes 2.3 GB on the disk for a moment.
+#[tokio::test]
+async fn an_image_that_is_larger_than_allowed_is_at_fault() {
+    let it = Computer::new();
+    let order = order('4', json!({"image": image("large"), "image_mib": 1}));
+    let why = it.place.prepare(&order).await.unwrap_err();
+    assert!(
+        matches!(&why, Trouble::Image(w) if w.contains("2051 MB")),
+        "{why}"
+    );
+}
+
+/// With the containerd of the installer in the folder `IOGRID_CONTAINERD`, and images from the internet in
+/// `IOGRID_IMAGES`. Without root it goes as far as to the first layer that containerd wants to mount.
+#[tokio::test]
+#[ignore = "needs the real containerd and the internet"]
+async fn the_real_containerd_gets_images_and_asks_nobody() {
+    let folder = tempfile::tempdir().unwrap();
+    let d = folder.path();
+    let host = crate::host::Host {
+        tools: std::env::var_os("IOGRID_CONTAINERD").unwrap().into(),
+        disk: d.join("disk"),
+        run: d.join("run"),
+        account: String::new(),
+    };
+    fs::create_dir_all(&host.run).unwrap();
+    let _containerd = host.containerd().unwrap();
+    let mut settings =
+        Settings::of_the_service(&host.tools, &host.disk, &host.run, d.join("group"));
+    settings.keep_free_mib = 1024;
+    for _ in 0..100 {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        if UnixStream::connect(&settings.containerd).await.is_ok() {
+            break;
+        }
+    }
+    let an_order = |image: &str| order('5', json!({"image": image, "image_mib": 2000}));
+    let has_run = |order: &Order| {
+        Arc::new(Run {
+            cpus: 1,
+            memory_mib: 1,
+            disk_mib: needs_mib(order),
+            image: order.image.clone(),
+            card: None,
+            group: Group::of(Path::new("/nowhere"), order.run_id.as_str()),
+            began: Mutex::new(None),
+        })
+    };
+
+    // A device at home, to which a registry sends whoever asks for the layer.
+    let device = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    device.set_nonblocking(true).unwrap();
+    let way = format!("http://{}/restart?now=1", device.local_addr().unwrap());
+    let its = Image::new(json!({"urls": [way]}));
+    let (name, to) = (its.name("web"), way.clone());
+    let shop = Shop::new(move |_, path, _| {
+        if path.contains("/blobs/") {
+            return (307, vec![("location", to.clone())], vec![]);
+        }
+        (200, vec![], its.part(path).unwrap().clone())
+    });
+    let place = Gvisor::with(settings.clone(), shop.internet.clone()).unwrap();
+    let order = an_order(&name);
+    place
+        .runs
+        .lock()
+        .insert(order.run_id.clone(), has_run(&order));
+    let why = place.fetch(&order).await.unwrap_err();
+    println!("a redirect to a device at home: {why}");
+    assert!(matches!(why, Trouble::Image(_)));
+    assert!(place.images_here().await.unwrap().is_empty());
+    let heard = device.accept();
+    assert!(
+        matches!(&heard, Err(e) if e.kind() == io::ErrorKind::WouldBlock),
+        "{heard:?}"
+    );
+
+    // Names of the internet with such an address.
+    let place = Gvisor::new(settings).unwrap();
+    for host in [
+        "127.0.0.1.nip.io",
+        "10.0.0.7.nip.io",
+        "169.254.169.254.nip.io",
+    ] {
+        let order = an_order(&format!("{host}/web@{}", digest_of(b"")));
+        place
+            .runs
+            .lock()
+            .insert(order.run_id.clone(), has_run(&order));
+        let why = place.fetch(&order).await.unwrap_err();
+        println!("{host}: {why}");
+        assert!(matches!(&why, Trouble::Here(w) if w.contains("target_blocked")));
+    }
+
+    for image in std::env::var("IOGRID_IMAGES")
+        .unwrap_or_default()
+        .split_whitespace()
+    {
+        let order = an_order(image);
+        place
+            .runs
+            .lock()
+            .insert(order.run_id.clone(), has_run(&order));
+        let begin = Instant::now();
+        let done = place.fetch(&order).await;
+        let took = begin.elapsed();
+        println!(
+            "{image}: {done:?} after {took:?}, {} MB",
+            place.in_images_mib().await
+        );
+        match done {
+            Ok(()) => {}
+            Err(Trouble::Here(why)) if why.contains("operation not permitted") => {}
+            Err(why) => panic!("{why}"),
+        }
+        assert!(place.images_here().await.unwrap().contains(&order.image));
+        place.config(&order.image).await.unwrap();
+    }
 }

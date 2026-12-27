@@ -461,7 +461,7 @@ const (
 		    memory_mib = EXCLUDED.memory_mib, off_done = GREATEST(build_macs.off_done, EXCLUDED.off_done), renews = EXCLUDED.renews`
 	setPrograms = `processor = EXCLUDED.processor, program_cpus = EXCLUDED.program_cpus, program_memory_mib = EXCLUDED.program_memory_mib,
 		    program_card_memory_mib = EXCLUDED.program_card_memory_mib, program_disk_mib = EXCLUDED.program_disk_mib,
-		    program_internet = EXCLUDED.program_internet, country = EXCLUDED.country, address = EXCLUDED.address,
+		    program_internet = EXCLUDED.program_internet, country = CASE WHEN $26 THEN build_macs.country ELSE EXCLUDED.country END, address = EXCLUDED.address,
 		    program_ai = EXCLUDED.program_ai, program_poll_at = EXCLUDED.program_poll_at`
 )
 
@@ -502,12 +502,14 @@ func (p *pgStore) SaveMac(ctx context.Context, m *Mac) error {
 		VALUES ($1, $2, $3, $4, $5, $6, COALESCE($7::text[], '{}'), COALESCE($8::text[], '{}'), $9, $10, $11, COALESCE($12::text[], '{ios}'), $13, $14, $15,
 		        $16, $17, $18, $19, $20, $21, $22, $23, COALESCE($24::text[], '{}'), $25)
 		ON CONFLICT (provider_id) DO UPDATE
-		SET protocol = EXCLUDED.protocol, trusted = EXCLUDED.trusted, owner_user_id = EXCLUDED.owner_user_id, `+sets+`
+		SET protocol = EXCLUDED.protocol,
+		    trusted = CASE WHEN $26 THEN build_macs.trusted ELSE EXCLUDED.trusted END,
+		    owner_user_id = CASE WHEN $26 THEN build_macs.owner_user_id ELSE EXCLUDED.owner_user_id END, `+sets+`
 		RETURNING macos, off_order, off_platforms, off_done`,
 		m.ProviderID, m.Protocol, m.Native, m.MaxBuilds, m.CannotBuild, m.CannotFetch, m.Images, m.CannotStart, builds,
 		m.Trusted, m.OwnerUserID, platforms, mib, m.OffDone, m.Renews,
 		m.Program.Processor, m.Program.CPUs, m.Program.MemoryMiB, m.Program.CardMemoryMiB, m.Program.DiskMiB, m.Program.Internet,
-		m.Country, m.Address, m.Program.AI, programs).Scan(&m.MacOS, &m.OffOrder, &m.OffPlatforms, &m.OffDone)
+		m.Country, m.Address, m.Program.AI, programs, m.TrustUnknown).Scan(&m.MacOS, &m.OffOrder, &m.OffPlatforms, &m.OffDone)
 	if err != nil {
 		return fmt.Errorf("save Mac: %w", err)
 	}

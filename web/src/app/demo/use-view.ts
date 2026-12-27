@@ -6,7 +6,7 @@ import { flushSync } from "react-dom";
 import { holdBack } from "@/lib/demo/back";
 import { isPhone } from "@/lib/demo/calls";
 import { snaps, restsAt, type Spot } from "@/lib/demo/dot";
-import { goFull, hold, isApple, useFull, useSideways } from "@/lib/demo/full-screen";
+import { goFull, hold, isApple, isFull, useFull, useSideways } from "@/lib/demo/full-screen";
 import { fit, isOwnWindow } from "@/lib/demo/own-window";
 import { BUTTONS, textMessages, type DemoState, type Hello, type Linked, type PhoneButton, type ToServer } from "@/lib/demo/protocol";
 import type { Route } from "@/lib/demo/ways";
@@ -85,23 +85,40 @@ function useShape(told: number, picture: boolean): number {
 const TURNS_WITHIN = 2_500;
 const READS = 5_000;
 
-/** He has turned the phone, and what is open on it stays as it is: some apps do. */
-function useStays(told: number) {
+/**
+ * He has turned the phone, and what is open on it stays as it is: its home screen does, and some apps do. The phone itself
+ * has kept the turn, and the next app would open lying on its side. So a turn that nobody saw is taken back, once he has
+ * read of it: until then a slow one can still come.
+ */
+function useStays(told: number, lay: (sideways: boolean) => void) {
   const [stays, setStays] = React.useState(false);
   const timer = React.useRef<ReturnType<typeof setTimeout>>();
+  /** Whether the phone lies on its side. It begins upright, and an app can show itself otherwise: a game that is always wide. */
+  const lies = React.useRef(false);
+  /** The turn that he has asked for, until it is seen or taken back. */
+  const asks = React.useRef<boolean>();
   React.useEffect(() => {
     setStays(false);
+    if (asks.current === told > 1) lies.current = asks.current;
+    asks.current = undefined;
     return () => clearTimeout(timer.current);
   }, [told]);
-  const asked = () => {
+  const turn = (sideways: boolean) => {
     clearTimeout(timer.current);
     setStays(false);
+    asks.current = sideways;
+    lay(sideways);
     timer.current = setTimeout(() => {
       setStays(true);
-      timer.current = setTimeout(() => setStays(false), READS);
+      timer.current = setTimeout(() => {
+        setStays(false);
+        const back = asks.current !== lies.current;
+        asks.current = undefined;
+        if (back) lay(lies.current);
+      }, READS);
     }, TURNS_WITHIN);
   };
-  return { stays, asked };
+  return { stays, turn, lies, asks };
 }
 
 /** The shape of a phone until it has said its own. */
@@ -124,7 +141,11 @@ export function useView({ hello, picture, locked, warning, question, onBack, onL
   const push = (name: PhoneButton) => tell({ t: "button", name });
   const told = hello ? hello.width / hello.height : USUAL;
   const shape = useShape(told, picture);
-  const { stays, asked: turns } = useStays(told);
+  const { stays, turn: turns, lies, asks } = useStays(told, (sideways) => {
+    const to = sideways ? "landscape" : "portrait";
+    tell({ t: "rotate", to });
+    if (isFull()) void hold(to);
+  });
   const kind = android ? "android" : "ios";
   /** What stands around the picture, and whether that is the body of a phone. */
   const { layout, held } = useLayout(shape, kind);
@@ -174,8 +195,11 @@ export function useView({ hello, picture, locked, warning, question, onBack, onL
     if (held || !isPhone() || !picture || locked || turned.current === sideways) return;
     const first = turned.current === undefined;
     turned.current = sideways;
+    // On the whole screen "Turn" holds his own phone like the simulated one, which knows of it already.
+    if (isFull() && asks.current === sideways) return;
+    lies.current = sideways;
     if (!first || sideways !== wide.current) tell({ t: "rotate", to: sideways ? "landscape" : "portrait" });
-  }, [held, picture, locked, sideways, tell]);
+  }, [held, picture, locked, sideways, tell, lies, asks]);
 
   // The window of its own has the shape of the phone, also when that is turned. On the whole screen it is no window: it gets its
   // shape after that. And a size that he has given it himself stays until the phone has another shape.
@@ -197,12 +221,7 @@ export function useView({ hello, picture, locked, warning, question, onBack, onL
     if (question.current?.open) question.current.close();
   }, [asked, question]);
 
-  const turn = () => {
-    const to = wide.current ? "portrait" : "landscape";
-    tell({ t: "rotate", to });
-    turns();
-    if (full) void hold(to);
-  };
+  const turn = () => turns(!wide.current);
   const move = () => {
     const room = { width: window.innerWidth, height: window.innerHeight };
     const { x, y } = spot ?? restsAt(room, shape);

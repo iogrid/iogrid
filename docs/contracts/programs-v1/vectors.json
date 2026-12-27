@@ -78,5 +78,32 @@
     {"end": {"failure": "owner"}, "body": {"status": "failed", "exit_code": -1, "failure": "owner"}},
     {"end": {"failure": "time"}, "body": {"status": "timed_out", "exit_code": -1, "failure": "time"}},
     {"end": {}, "body": {"status": "cancelled", "exit_code": -1}}
+  ],
+  "ends": [
+    {"why": "the fault is here, or the owner wants the computer back", "stays": true, "body": {"status": "failed", "exit_code": -1, "failure": "owner", "retry": true}, "copy": "waiting", "counts": true, "again": false},
+    {"why": "the ioGrid program was interrupted", "stays": true, "body": {"status": "failed", "exit_code": -1, "failure": "owner"}, "copy": "waiting", "counts": true, "again": false},
+    {"why": "the same after it was ready, or its owner took it back", "stays": true, "ready": true, "body": {"status": "failed", "exit_code": -1, "failure": "owner"}, "copy": "waiting", "counts": false, "again": true},
+    {"why": "its image is wrong", "stays": true, "body": {"status": "failed", "exit_code": -1, "failure": "image"}, "copy": "failed"},
+    {"why": "it has no such command", "stays": true, "body": {"status": "failed", "exit_code": -1, "failure": "start"}, "copy": "failed"},
+    {"why": "it is never ready", "stays": true, "body": {"status": "failed", "exit_code": -1, "failure": "ready"}, "copy": "failed"},
+    {"why": "it wants too much memory", "stays": true, "body": {"status": "failed", "exit_code": -1, "failure": "memory"}, "copy": "failed"},
+    {"why": "it ends before it is ready", "stays": true, "body": {"status": "failed", "exit_code": 3, "failure": "program"}, "copy": "ended"},
+    {"why": "another computer could fetch the image", "stays": true, "before": true, "body": {"status": "failed", "exit_code": -1, "failure": "image"}, "copy": "waiting", "counts": true, "again": false},
+    {"why": "another computer could start it", "stays": true, "before": true, "body": {"status": "failed", "exit_code": -1, "failure": "start"}, "copy": "waiting", "counts": true, "again": false},
+    {"why": "another computer was fast enough", "stays": true, "before": true, "body": {"status": "failed", "exit_code": -1, "failure": "ready"}, "copy": "waiting", "counts": true, "again": false},
+    {"why": "another computer had it ready", "stays": true, "before": true, "body": {"status": "failed", "exit_code": 3, "failure": "program"}, "copy": "waiting", "counts": true, "again": false},
+    {"why": "it stays, and has ended by itself", "stays": true, "ready": true, "body": {"status": "succeeded", "exit_code": 0}, "copy": "waiting", "counts": true, "again": false},
+    {"why": "the same with an error", "stays": true, "ready": true, "body": {"status": "failed", "exit_code": 3, "failure": "program"}, "copy": "waiting", "counts": true, "again": false},
+    {"why": "its memory was full after a while", "stays": true, "ready": true, "body": {"status": "failed", "exit_code": -1, "failure": "memory"}, "copy": "waiting", "counts": true, "again": false},
+    {"why": "it was ready, so this cannot be", "stays": true, "ready": true, "body": {"status": "failed", "exit_code": -1, "failure": "image"}, "copy": "waiting", "counts": true, "again": false},
+    {"why": "nor this", "stays": true, "ready": true, "body": {"status": "failed", "exit_code": -1, "failure": "ready"}, "copy": "waiting", "counts": true, "again": false},
+    {"why": "nobody has stopped it", "stays": true, "ready": true, "body": {"status": "cancelled", "exit_code": -1}, "copy": "waiting", "counts": true, "again": false},
+    {"why": "it has no time that could be up", "stays": true, "ready": true, "body": {"status": "timed_out", "exit_code": -1, "failure": "time"}, "copy": "waiting", "counts": true, "again": false},
+    {"why": "the fault is here, or the owner wants the computer back", "stays": false, "body": {"status": "failed", "exit_code": -1, "failure": "owner", "retry": true}, "copy": "waiting", "counts": true, "again": false},
+    {"why": "the owner took it back", "stays": false, "ready": true, "body": {"status": "failed", "exit_code": -1, "failure": "owner"}, "copy": "waiting", "counts": false, "again": true},
+    {"why": "nobody has stopped it", "stays": false, "ready": true, "body": {"status": "cancelled", "exit_code": -1}, "copy": "waiting", "counts": true, "again": false},
+    {"why": "it is done", "stays": false, "ready": true, "body": {"status": "succeeded", "exit_code": 0}, "copy": "ended"},
+    {"why": "it has failed", "stays": false, "ready": true, "body": {"status": "failed", "exit_code": 3, "failure": "program"}, "copy": "ended"},
+    {"why": "its time was up", "stays": false, "ready": true, "body": {"status": "timed_out", "exit_code": -1, "failure": "time"}, "copy": "stopped"}
   ]
 }

@@ -32,6 +32,10 @@ const PER_REQUEST: u32 = 256 << 10;
 const PER_ANSWER: usize = 128 << 10;
 /// The most that the headers of a request have.
 const MAX_HEADERS: u32 = 64 << 10;
+/// The most that those of an answer have, as HTTP/2 counts them. Our end takes 64 KB, and what is far over that
+/// is for it a fault of the whole line and not of one request: then all programs here would lose theirs. So
+/// this stays safely below. What comes after a body has 16 KB at most, by hyper.
+const MAX_ANSWER_HEADERS: usize = 48 << 10;
 
 /// Where this computer says that an answer is its own and not the program's.
 const SAY: HeaderName = HeaderName::from_static("iogrid-line");
@@ -181,6 +185,11 @@ async fn answer(door: &dyn Door, request: Request<Incoming>) -> Response<Body> {
         Ok(mut answer) if !answer.status().is_informational() => {
             end_to_end(answer.headers_mut());
             answer.headers_mut().remove(SAY);
+            let size = size_of(answer.headers());
+            if size > MAX_ANSWER_HEADERS {
+                tracing::debug!(%run, size, "the headers of an answer are too large");
+                return own(StatusCode::BAD_GATEWAY, "program");
+            }
             answer
         }
         Err(Trouble::Gone) => own(StatusCode::NOT_FOUND, "no-run"),
@@ -211,6 +220,13 @@ fn target(uri: &Uri) -> Option<(RunId, Uri)> {
         return None;
     }
     Some((run, Uri::builder().path_and_query(path).build().ok()?))
+}
+
+/// How HTTP/2 counts headers: 32 bytes more for each (RFC 9113, 6.5.2), and the status is one of them.
+fn size_of(headers: &HeaderMap) -> usize {
+    let each = headers.iter();
+    let each = each.map(|(name, value)| name.as_str().len() + value.len() + 32);
+    each.sum::<usize>() + ":status200".len() + 32
 }
 
 /// Takes out the headers that end at each hop (RFC 9110, 7.6.1).
@@ -290,6 +306,16 @@ mod tests {
         ] {
             assert!(target(&wrong.parse().unwrap()).is_none(), "{wrong}");
         }
+    }
+
+    /// As golang.org/x/net/http2 counts them, with the status.
+    #[test]
+    fn headers_are_counted_as_http2_does() {
+        let mut h = HeaderMap::new();
+        assert_eq!(size_of(&h), 42);
+        h.append("x-a", HeaderValue::from_static("12345"));
+        h.append("x-a", HeaderValue::from_static(""));
+        assert_eq!(size_of(&h), 42 + 40 + 35);
     }
 
     #[test]

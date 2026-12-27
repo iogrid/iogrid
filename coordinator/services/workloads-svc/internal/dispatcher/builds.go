@@ -368,8 +368,11 @@ func (d *D) Poll(ctx context.Context, m store.Mac) (active []string, handovers [
 		m.CannotBuild = why // whatever its program says of itself
 		m.Program = store.Offer{}
 	}
-	m.Trusted, m.OwnerUserID = t.Trusted, t.OwnerUserID
-	if m.Takes(store.PlatformProgram) {
+	// Without an answer nobody is trusted here, and the store keeps what was known: the copies of a program are kept
+	// apart by it.
+	m.Trusted, m.OwnerUserID, m.TrustUnknown = t.Trusted, t.OwnerUserID, trustErr != nil
+	// Also of one that takes nothing new at the moment: its programs go on.
+	if slices.Contains(m.Platforms, store.PlatformProgram) {
 		m.Country = t.Country
 	} else {
 		m.Address = ""

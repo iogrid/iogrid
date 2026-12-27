@@ -136,7 +136,7 @@ daemon/
 │   ├── line/           the line outwards, over which requests reach the programs on a computer (ADR 0015)
 │   ├── workload-program/ a customer's own program: the order, and the place that locks it in (ADR 0014)
 │   ├── workload-ios/   macOS Tart VM driver (objc2 + Virtualization.framework)
-│   ├── anti-abuse/     local pre-flight filters (mirror of server-side filters; provider can audit locally)
+│   ├── anti-abuse/     what a refusal is, for the parts that carry traffic (the check itself: §9.1)
 │   ├── scheduler/      cap + calendar + idle-detect logic (combined)
 │   ├── ui-bridge/      localhost HTTP server for the management plane to talk to the daemon
 │   └── platform-{mac,linux,windows}/ OS-specific bits (idle detection, install location, service registration)
@@ -181,7 +181,7 @@ Daemon establishes a single long-lived gRPC stream to the coordinator. WireGuard
 | GPU | Same as Docker but `--gpus`/MLX scoped; vRAM limited per workload |
 | iOS build | Tart-spawned ephemeral macOS VM, hypervisor isolation, destroyed at end of build |
 
-Anti-abuse pre-flight filters (CSAM hash, PhishTank lookup) run locally in the daemon BEFORE traffic is relayed. We mirror the server's filter so the provider can verify their daemon is filtering — provider can dump the daemon's filter rules from the local UI bridge.
+Where a request may go is checked by the coordinator, before a provider gets it ([§9.1](#91-threat-malicious-customer)). The daemon itself lets traffic out to the public internet only: never to the provider's computer, never to the network that it is in (`daemon/crates/routing/src/egress.rs`).
 
 ---
 
@@ -200,7 +200,7 @@ Each microservice is a separate Go module. Communication via gRPC (internal) + N
 | **identity-svc** | Identity | Google OAuth, magic-link issuance via Stalwart SMTP, identity merging on verified-email match, JWT issuance |
 | **providers-svc** | Providers | Registration, capability inventory, scheduling state, opt-ins, transparency dashboard backend, audit log |
 | **workloads-svc** | Workloads | Customer workload submission, scheduling, dispatch, retry/failover, result delivery |
-| **antiabuse-svc** | Anti-abuse | Pre-flight filtering (CSAM, fraud, port restrictions, rate limits), abuse detection, customer flagging |
+| **antiabuse-svc** | Anti-abuse | Says for each request of the proxy, by its destination, whether it may go out: lists of harmful addresses, kinds of websites, ports, rate limits. Abuse reports, customer flagging |
 | **billing-svc** | Billing | API keys, metering aggregation, the ledger of prepaid credit with a hold for each build and each phone in the browser ([ADR 0004](./adr/0004-paying-for-builds.md)), the alarms for operators, the record of sessions and builds in $GRID, invoice generation. It keeps what each owner of a Mac has earned and approves his payouts ([ADR 0009](./adr/0009-providers-earn.md)); it holds no key and sends none. The Stripe and MoonPay adapters are switched off: no key is set |
 | **telemetry-svc** | Observability | Metric collection, log/trace ingestion, alerting rules |
 | **gateway-bff** | Web BFF | Backend-for-Frontend for the management plane: aggregates calls across services, handles real-time SSE/WebSocket streams to web clients |
@@ -411,7 +411,7 @@ A workspace can have multiple users with role-based permissions (owner / admin /
 - Customer specifies geo (country) and session ID.
 - Scheduler picks an eligible provider matching geo + opt-in + load.
 - Coordinator establishes a 3-hop route: customer → coordinator → WireGuard tunnel → provider → destination.
-- Anti-abuse pre-flight: destination domain checked against CSAM hash, fraud blocklist, customer's allowed-categories.
+- Before anything is sent: `proxy-gateway` asks `antiabuse-svc` about the destination (§9.1). Nobody looks into the content.
 - Bandwidth metered at coordinator (out + in), attributed to customer (for billing) and provider (for payout).
 - Session sticky to same provider for up to 30 minutes (configurable).
 
@@ -569,7 +569,7 @@ A customer submits malicious code to be executed (Docker workload) or pushes tra
 
 **Mitigations:**
 
-- Pre-flight URL/domain check via CSAM hash, PhishTank, OpenPhish (every bandwidth request).
+- The destination of every bandwidth request is checked before it goes to a provider, by its address and not by its content.
 - Container submission requires approved image source OR sandboxed signed-by-iogrid container builder.
 - Outbound port restrictions: no SMTP (25; for the proxy also 465 and 587), no IRC (6667), no ports of protocols that home routers take part in, such as FTP and SIP (`RefusedPorts` in `coordinator/shared/publicnet`), no SSH brute-force patterns.
 - Per-customer rate limits, abuse-flag escalation.
@@ -1013,6 +1013,6 @@ The architecture above IS the end state. Phase 0 implementation ships a subset:
 - Daemon: `core` + `transport` + `routing` (bandwidth only) crates.
 - Coordinator: `identity-svc` + `providers-svc` + `workloads-svc` + `antiabuse-svc` + `proxy-gateway` + `gateway-bff`.
 - Web plane: `/account/*` + `/provide/*` (basic dashboard) only; `/customer/*` deferred until first paying customer.
-- One internal customer (`vcard-api`) consuming the proxy-gateway for LinkedIn enrichment.
+- One internal customer consuming the proxy-gateway.
 
 Subsequent modules (Docker workload, GPU workload, iOS-build, VPN gateway, customer-facing dashboard, billing) plug into the same architecture without redesign.

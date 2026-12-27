@@ -44,24 +44,29 @@ const SteadyFor = 14 * 24 * time.Hour
 // ProgramRun is a run of a program that a computer has or had.
 type ProgramRun struct {
 	WorkloadID, ProviderID string
-	// OwnerUserID and Address are those of the computer now.
+	// OwnerUserID and Address are the last known ones of the computer.
 	OwnerUserID, Address string
 	Live                 bool
-	// HandedBack: the fault was at the computer, and it said so before the program was ready there.
+	// HandedBack is that of Result.
 	HandedBack bool
 	EndedAt    time.Time
 }
+
+// MaybeSame reports whether two owners, or two addresses, may be the same one: what is not known counts as the same.
+func MaybeSame(a, b string) bool { return a == "" || b == "" || a == b }
 
 // ProgramStore is the part of Store for programs.
 type ProgramStore interface {
 	// ClaimProgram writes a, the attempt with which a computer gets the queued run a.WorkloadID. It returns
 	// ErrInvalidState, and changes nothing, if the run is not in the queue any more, if the computer has a
 	// run that it has not begun, or if a copy of the same program is at the same owner or behind the same
-	// address. Any number of replicas may try at the same time.
+	// address, or may be (MaybeSame). Any number of replicas may try at the same time.
 	ClaimProgram(ctx context.Context, a *Assignment) error
 	// ProgramRuns returns the runs of a program that a computer has or had since then.
 	ProgramRuns(ctx context.Context, programID string, since time.Time) ([]ProgramRun, error)
-	// HandedBack counts the different programs that a computer has given back since then.
+	// HandedBack counts the customers whose programs a computer has handed back since then before they were ready,
+	// and which were ready on another computer. So neither orders that no computer can take nor the orders of one
+	// customer say anything about a computer.
 	HandedBack(ctx context.Context, providerID string, since time.Time) (int, error)
 	// HoursThere counts for each of the computers the hours since then in which it has asked for programs.
 	HoursThere(ctx context.Context, providerIDs []string, since time.Time) (map[string]int, error)
@@ -104,7 +109,9 @@ func (p *pgStore) ClaimProgram(ctx context.Context, a *Assignment) error {
 			         LEFT JOIN build_macs gets ON gets.provider_id = $1
 			        WHERE w.type = 'program' AND w.program_spec->>'ProgramID' = $2 AND w.id <> $3
 			          AND w.status IN ('dispatched', 'running') AND a.latest_status IN ('dispatched', 'running')
-			          AND (a.provider_id = $1 OR has.owner_user_id = gets.owner_user_id OR has.address = gets.address))`,
+			          AND (a.provider_id = $1
+			               OR COALESCE(has.owner_user_id, '') IN ('', gets.owner_user_id) OR COALESCE(gets.owner_user_id, '') = ''
+			               OR COALESCE(has.address, '') IN ('', gets.address) OR COALESCE(gets.address, '') = ''))`,
 			a.ProviderID, programID, a.WorkloadID).Scan(&inTheWay); err != nil {
 			return fmt.Errorf("read the other copies: %w", err)
 		}
@@ -121,7 +128,7 @@ func (p *pgStore) ClaimProgram(ctx context.Context, a *Assignment) error {
 func (p *pgStore) ProgramRuns(ctx context.Context, programID string, since time.Time) ([]ProgramRun, error) {
 	rows, err := p.pool.Query(ctx, `
 		SELECT w.id::text, a.provider_id, COALESCE(m.owner_user_id, ''), COALESCE(m.address, ''),
-		       w.status IN ('dispatched', 'running'), COALESCE((w.result->>'Retry')::boolean, false), w.finished_at
+		       w.status IN ('dispatched', 'running'), COALESCE((w.result->>'HandedBack')::boolean, false), w.finished_at
 		  FROM workloads w JOIN workload_assignments a ON a.workload_id = w.id
 		  LEFT JOIN build_macs m ON m.provider_id = a.provider_id
 		 WHERE w.type = 'program' AND w.program_spec->>'ProgramID' = $1
@@ -141,10 +148,14 @@ func (p *pgStore) ProgramRuns(ctx context.Context, programID string, since time.
 
 func (p *pgStore) HandedBack(ctx context.Context, providerID string, since time.Time) (n int, err error) {
 	err = p.pool.QueryRow(ctx, `
-		SELECT COUNT(DISTINCT w.program_spec->>'ProgramID')
+		SELECT COUNT(DISTINCT w.workspace_id)
 		  FROM workload_assignments a JOIN workloads w ON w.id = a.workload_id
 		 WHERE a.provider_id = $1 AND a.created_at >= $2::timestamptz - interval '1 day'
-		   AND w.type = 'program' AND w.finished_at >= $2 AND (w.result->>'Retry')::boolean`, providerID, since).Scan(&n)
+		   AND w.type = 'program' AND w.finished_at >= $2 AND (w.result->>'HandedBack')::boolean AND w.started_at IS NULL
+		   AND EXISTS (
+		       SELECT 1 FROM workloads o JOIN workload_assignments oa ON oa.workload_id = o.id
+		        WHERE o.type = 'program' AND o.program_spec->>'ProgramID' = w.program_spec->>'ProgramID'
+		          AND o.started_at IS NOT NULL AND oa.provider_id <> $1)`, providerID, since).Scan(&n)
 	if err != nil {
 		return 0, fmt.Errorf("count what a computer gave back: %w", err)
 	}
@@ -202,7 +213,7 @@ func (m *memStore) ClaimProgram(_ context.Context, a *Assignment) error {
 			return ErrInvalidState
 		}
 		if ow.Program.ProgramID == w.Program.ProgramID &&
-			(other.ProviderID == a.ProviderID || has.OwnerUserID == gets.OwnerUserID || has.Address == gets.Address) {
+			(other.ProviderID == a.ProviderID || MaybeSame(has.OwnerUserID, gets.OwnerUserID) || MaybeSame(has.Address, gets.Address)) {
 			return ErrInvalidState
 		}
 	}
@@ -223,7 +234,7 @@ func (m *memStore) ProgramRuns(_ context.Context, programID string, since time.T
 		}
 		mac := m.macs[a.ProviderID]
 		out = append(out, ProgramRun{WorkloadID: w.ID, ProviderID: a.ProviderID, OwnerUserID: mac.OwnerUserID, Address: mac.Address,
-			Live: !w.Status.Terminal(), HandedBack: w.Result != nil && w.Result.Retry, EndedAt: w.FinishedAt})
+			Live: !w.Status.Terminal(), HandedBack: w.Result != nil && w.Result.HandedBack, EndedAt: w.FinishedAt})
 	}
 	return out, nil
 }
@@ -231,14 +242,20 @@ func (m *memStore) ProgramRuns(_ context.Context, programID string, since time.T
 func (m *memStore) HandedBack(_ context.Context, providerID string, since time.Time) (int, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	programs := map[string]bool{}
+	elsewhere, customers := map[string]bool{}, map[string]bool{} // programs that were ready on another computer
 	for _, a := range m.assignments {
-		w := m.workloads[a.WorkloadID]
-		if a.ProviderID == providerID && w != nil && w.Program != nil && w.Result != nil && w.Result.Retry && !w.FinishedAt.Before(since) {
-			programs[w.Program.ProgramID] = true
+		if w := m.workloads[a.WorkloadID]; a.ProviderID != providerID && w != nil && w.Program != nil && !w.StartedAt.IsZero() {
+			elsewhere[w.Program.ProgramID] = true
 		}
 	}
-	return len(programs), nil
+	for _, a := range m.assignments {
+		w := m.workloads[a.WorkloadID]
+		if a.ProviderID == providerID && w != nil && w.Program != nil && w.StartedAt.IsZero() && elsewhere[w.Program.ProgramID] &&
+			w.Result != nil && w.Result.HandedBack && !w.FinishedAt.Before(since) {
+			customers[w.WorkspaceID] = true
+		}
+	}
+	return len(customers), nil
 }
 
 func (m *memStore) HoursThere(_ context.Context, providerIDs []string, since time.Time) (map[string]int, error) {

@@ -65,12 +65,19 @@ func TestPrograms_PollsAndReportsOfTheContract(t *testing.T) {
 			}
 			Body json.RawMessage
 		}
+		Ends []struct {
+			Why                  string
+			Stays, Ready, Before bool
+			Body                 json.RawMessage
+			Copy                 string
+			Again                bool
+		}
 	}
 	if err := json.Unmarshal(raw, &v); err != nil {
 		t.Fatal(err)
 	}
-	if len(v.Polls) == 0 || len(v.Reports) == 0 {
-		t.Fatal("the vectors have no polls or no reports")
+	if len(v.Polls) == 0 || len(v.Reports) == 0 || len(v.Ends) == 0 {
+		t.Fatal("the vectors have no polls, no reports or no ends")
 	}
 	for _, c := range v.Polls {
 		q, err := url.ParseQuery(c.Query)
@@ -108,11 +115,12 @@ func TestPrograms_PollsAndReportsOfTheContract(t *testing.T) {
 		b, _ := io.ReadAll(resp.Body)
 		return resp.StatusCode, string(b)
 	}
+	ends := uint32(0)
 	begin := func() (*store.Workload, string) {
 		t.Helper()
 		id := uuid.NewString()
 		w := &store.Workload{ID: id, Type: store.TypeProgram, SubmittedByUserID: "owner", Labels: map[string]string{"build_id": "run of " + id},
-			Program: &store.ProgramSpec{ProgramID: id, Copy: 1, Copies: 1, Image: "x@sha256:1", Processor: "amd64", CPUs: 1, MemoryMiB: 512}}
+			Program: &store.ProgramSpec{ProgramID: id, Copy: 1, Copies: 1, Image: "x@sha256:1", Processor: "amd64", CPUs: 1, MemoryMiB: 512, EndsAfterSecs: ends}}
 		if err := st.CreateWorkload(context.Background(), w); err != nil {
 			t.Fatal(err)
 		}
@@ -157,6 +165,39 @@ func TestPrograms_PollsAndReportsOfTheContract(t *testing.T) {
 			t.Errorf("%s: %s, %+v", c.Body, got.Status, got.Result)
 		}
 	}
+
+	// How a run ends: build-gateway reads the words of the computer as they are, and the computer does not get a
+	// program again that it has not kept for long.
+	for _, c := range v.Ends {
+		ends = 0
+		if !c.Stays {
+			ends = 3600
+		}
+		w, attempt := begin()
+		if c.Ready {
+			if code, body := call(http.MethodPost, attempt+"/status", `{"status":"running","stage":"ready"}`); code != http.StatusOK {
+				t.Fatalf("%s: %d %s", c.Why, code, body)
+			}
+		}
+		if code, body := call(http.MethodPost, attempt+"/status", string(c.Body)); code != http.StatusOK {
+			t.Fatalf("%s: %d %s", c.Why, code, body)
+		}
+		var said struct {
+			Status, Failure string
+			Retry           bool
+		}
+		if err := json.Unmarshal(c.Body, &said); err != nil {
+			t.Fatal(err)
+		}
+		got := state(w)
+		if string(got.Status) != said.Status || got.Result.Failure != said.Failure || got.Result.Retry != said.Retry || got.StartedAt.IsZero() == c.Ready {
+			t.Errorf("%s: %s, %+v", c.Why, got.Status, got.Result)
+		}
+		if c.Copy == "waiting" && got.Result.HandedBack == c.Again {
+			t.Errorf("%s: may the computer have it again? %+v", c.Why, got.Result)
+		}
+	}
+	ends = 0
 
 	// What it has written, also in the seconds in which it ends.
 	w, attempt = begin()

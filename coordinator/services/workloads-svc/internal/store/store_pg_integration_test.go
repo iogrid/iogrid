@@ -604,8 +604,8 @@ func TestPostgres_TwoAskOnOneComputer(t *testing.T) {
 			if err := s.SetMacOS(ctx, "mac-1", 26); err != nil {
 				t.Fatal(err)
 			}
-			builds := Mac{ProviderID: "mac-1", Protocol: 2, MaxBuilds: 2, Images: []string{"an image"}, OwnerUserID: "me", MemoryMiB: 8192, SaysMemory: true, LastPollAt: now}
-			programs := Mac{ProviderID: "mac-1", Protocol: 2, Platforms: []string{PlatformProgram}, OwnerUserID: "me", OffDone: -1, Country: "DE", Address: "a home",
+			builds := Mac{ProviderID: "mac-1", Protocol: 2, MaxBuilds: 2, Images: []string{"an image"}, Trusted: true, OwnerUserID: "me", MemoryMiB: 8192, SaysMemory: true, LastPollAt: now}
+			programs := Mac{ProviderID: "mac-1", Protocol: 2, Platforms: []string{PlatformProgram}, Trusted: true, OwnerUserID: "me", OffDone: -1, Country: "DE", Address: "a home",
 				Program: Offer{Processor: "arm64", AI: []string{"piper"}}, LastPollAt: now.Add(time.Second)}
 			save := func(m Mac) {
 				t.Helper()
@@ -628,6 +628,14 @@ func TestPostgres_TwoAskOnOneComputer(t *testing.T) {
 				m, err := s.Mac(ctx, "mac-1")
 				if err != nil || !m.Takes(PlatformIOS) || !m.Takes(PlatformProgram) || m.Takes(PlatformAndroid) || m.MaxBuilds != 2 || !slices.Equal(m.Images, builds.Images) ||
 					m.MemoryMiB != 8192 || !m.Hears() || !slices.Equal(m.Program.AI, []string{"piper"}) || m.Country != "DE" || m.Address != "a home" || !m.LastPollAt.Equal(programs.LastPollAt) {
+					t.Errorf("%+v, %v", m, err)
+				}
+			}
+			// For one poll nobody says whose computer it is: whichever half asks, what was known stays.
+			for _, m := range []Mac{builds, programs} {
+				m.TrustUnknown, m.Trusted, m.OwnerUserID, m.Country = true, false, "", ""
+				save(m)
+				if m, err := s.Mac(ctx, "mac-1"); err != nil || !m.Trusted || m.OwnerUserID != "me" || m.Country != "DE" || m.TrustUnknown {
 					t.Errorf("%+v, %v", m, err)
 				}
 			}

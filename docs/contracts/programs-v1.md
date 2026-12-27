@@ -18,9 +18,9 @@ How requests get there: [the line](./line-v1.md). Tests on all sides read [`prog
 | `starting` | both | it runs and is not ready yet | no |
 | `ready` | both | it is ready | yes |
 | `stopping` | both | it has 10 s to end by itself | yes |
-| `ended` | both | by itself, with an exit code | |
+| `ended` | both | by itself, with an exit code: one that ends, or one that stays and was never ready | |
 | `stopped` | both | by its customer, because its time was up, or for want of credit | |
-| `gone` | run | its computer went away, or the owner took it back | |
+| `gone` | run | its computer did not go on with it; the copy looks for another one | |
 | `failed` | both | `reason` says why | |
 
 A program has the state of its best copy. A copy whose run is `gone` is `waiting` again.
@@ -69,8 +69,9 @@ A computer gets a run only if all of this is so:
 1. It has named `program` in this poll, with protocol 2. **An old program of an owner never does, and never gets one.**
 2. It can give the processor, processors, memory, memory of the card and disk (image times 3, plus 2 GB).
 3. `internet`: its owner has said yes. `checked`: ioGrid has marked it. `country`: providers-svc says so, by its address, not the computer itself.
-4. No other copy of the program is at the same owner or behind the same address.
+4. No other copy of the program is at the same owner or behind the same address. An owner or an address that is not known counts as the same. When providers-svc does not answer, the last known owner, country and mark stay for this comparison; nobody counts as checked by them.
 5. For a program that stays: it was there in most hours of the last 14 days. Is there none, the best one gets it.
+6. It has not handed back this program in the last 30 minutes: ended it before it was ready, or less than 10 minutes after that (but not with `owner`, which is no reason once it was ready). One that could not run the programs of three customers in 30 minutes, which others could, gets nothing for so long. An order that no computer can take says nothing about a computer.
 
 At most one program for each answer. Our own programs and those of the owner himself come first.
 
@@ -99,7 +100,13 @@ A card is given to one run at a time: while one has it, `program_card_memory_mib
 | the time was up | `{"status":"timed_out","exit_code":-1,"failure":"time"}` |
 | its customer stopped it | `{"status":"cancelled","exit_code":-1}` |
 
-`"retry": true` beside a `failed` before `ready` means: the fault is here, give it to another computer. After three computers it is `failed`.
+`"retry": true` beside a `failed` before `ready` means: the fault is here, give it to another computer. The ioGrid program sends it with `owner`.
+
+**What an end makes of the copy** stands word for word in `ends` of the vectors, for all sides: `ready` = it was ready on this computer, `before` = on another one before that, `counts` = this computer is one of the three, `again` = it may have the program again at once.
+
+- **Only its customer, the want of credit and, for a program that ends, its own end or its time end a copy.** `cancelled` that nobody asked for, `timed_out` of one that stays, and every other end of one that stays and was ready on some computer send it to another one.
+- A program that was never ready is over with `image`, `start`, `ready`, `memory` or an exit code: that is most likely its own fault. With `owner` it goes to another computer.
+- **After three different computers it is `failed`**, also when they say `owner`. A run that was ready for 10 minutes begins the count anew. Computers that go silent, or are taken back after `ready`, do not count as one of the three, but after 10 runs in a row without those 10 minutes it is `failed` as well. One that ends is also `failed` when it was `ready` three times and did not get to its end.
 
 - **Stop:** an attempt that is missing in `active` of an answer to the poll is stopped, with 10 s to end. A poll that fails means nothing.
 - **The owner takes his computer back:** the program gets 30 s, then `failure: owner`; the copy goes on elsewhere.
@@ -149,7 +156,7 @@ Rows of the table `price`, so another price is no new version. In nanoGRID:
 
 - **A size** is one processor or 2 GB of memory, whichever gives more (`Order.Size`). What a program with a card wants beyond 4 processors and 8 GB is counted in sizes at `program_minute`.
 - **Units:** a chat 1 for each 1,000 tokens in and 2 for each 1,000 out; a transcription 5 for each minute of sound; speech 10 for each 1,000 characters. What is begun counts in full, and a call is at least 1.
-- **From `ready` until the end**, or until the last sign of life if the computer went away: its last poll or report that the queue has had, not that of its line. Each minute that is begun counts. Each copy is charged by itself.
+- **From `ready` until the end**, or until the last sign of life if the computer went away: its last poll or report that the queue has had, not that of its line. Each minute that is begun counts. Each copy is charged by itself. A slice, too, charges only until that sign of life.
 - **In slices, as phones are:** when a run is ready, 10 minutes are held; 5 minutes before they are used up, the next 10. Is there no credit for a slice, the run ends with it: `stopped`, "Your GRID are used up." One day before that the customer hears of it.
 - A program that ends holds the whole of its time at the order, as a build does, and gets back what it did not use.
 - **85 % go to the owner** of the computer, for each slice that is closed. **On your own computer it is free.**

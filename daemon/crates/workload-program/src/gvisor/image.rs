@@ -20,16 +20,17 @@ pub(super) fn digest(image: &str) -> Result<&str, Trouble> {
     let (name, digest) = image.split_once('@').ok_or_else(bad)?;
     let of_a_name = |b: u8| b.is_ascii_alphanumeric() || b"._-/:".contains(&b);
     let first = name.bytes().next().ok_or_else(bad)?;
-    let hex = digest.strip_prefix("sha256:").ok_or_else(bad)?;
-    let is_hex = hex.len() == 64
-        && hex
-            .bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
-    if first.is_ascii_alphanumeric() && name.bytes().all(of_a_name) && is_hex {
+    if first.is_ascii_alphanumeric() && name.bytes().all(of_a_name) && is_digest(digest) {
         Ok(digest)
     } else {
         Err(bad())
     }
+}
+
+pub(super) fn is_digest(digest: &str) -> bool {
+    let of_hex = |b: u8| b.is_ascii_digit() || (b'a'..=b'f').contains(&b);
+    let hex = digest.strip_prefix("sha256:");
+    hex.is_some_and(|hex| hex.len() == 64 && hex.bytes().all(of_hex))
 }
 
 /// An index of images for several processors, or the manifest of one.
@@ -38,11 +39,16 @@ pub(super) struct Manifest {
     #[serde(default)]
     manifests: Vec<Entry>,
     config: Option<Blob>,
+    #[serde(default)]
+    layers: Vec<Blob>,
 }
 
-#[derive(Deserialize)]
-struct Blob {
-    digest: String,
+/// A part of an image.
+#[derive(Debug, Clone, Deserialize)]
+pub(super) struct Blob {
+    pub(super) digest: String,
+    #[serde(default)]
+    pub(super) size: u64,
 }
 
 #[derive(Deserialize)]
@@ -69,6 +75,15 @@ pub(super) enum Next {
 impl Manifest {
     pub(super) fn read(json: &[u8]) -> Result<Self, Trouble> {
         serde_json::from_slice(json).map_err(|e| Trouble::Image(format!("its manifest: {e}")))
+    }
+
+    pub(super) fn is_an_index(&self) -> bool {
+        self.config.is_none()
+    }
+
+    /// What one image is made of.
+    pub(super) fn blobs(&self) -> Vec<Blob> {
+        self.config.iter().chain(&self.layers).cloned().collect()
     }
 
     pub(super) fn next(self, processor: Processor) -> Result<Next, Trouble> {

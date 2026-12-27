@@ -280,6 +280,8 @@ type Mac struct {
 	// Trusted and OwnerUserID are what providers-svc said at that poll.
 	Trusted     bool
 	OwnerUserID string
+	// TrustUnknown: it said nothing at that poll. SaveMac then keeps the last known Trusted, OwnerUserID and Country.
+	TrustUnknown bool
 	// MacOS is the major version, 0 if unknown.
 	MacOS uint32
 	// Renews: its owner has changed what it does for others. It takes nothing more, and its
@@ -502,6 +504,9 @@ type Result struct {
 	Measured string `json:",omitempty"`
 	// Retry: a program that was not ready yet, and the fault was at the computer. Another one may do it.
 	Retry bool `json:",omitempty"`
+	// HandedBack: the computer has ended a program that had not run there for long yet, whatever it says for a reason. It
+	// gets the same program again only after a while.
+	HandedBack bool `json:",omitempty"`
 }
 
 // Assignment is one dispatch attempt against a specific provider.
@@ -977,6 +982,10 @@ func (m *memStore) SaveMac(_ context.Context, mac *Mac) error {
 	case PartAll:
 		next.ProgramPollAt = mac.LastPollAt
 	}
+	if mac.TrustUnknown {
+		next.Trusted, next.OwnerUserID, next.Country = known.Trusted, known.OwnerUserID, known.Country
+	}
+	next.TrustUnknown = false
 	m.macs[mac.ProviderID] = next
 	m.saveHour(mac)
 	return nil

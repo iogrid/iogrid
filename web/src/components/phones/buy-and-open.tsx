@@ -5,19 +5,21 @@ import * as React from "react";
 import { Button } from "@/design";
 import { payAndOpen, useCameBack, type Offer } from "@/lib/pay-and-open";
 import { why } from "@/lib/phones";
+import { isRefused, usePurchase } from "@/lib/purchase";
 
 /** For a phone that has no GRID left: he pays on the page of Ping, comes back into the phone, and it opens. */
 export function BuyAndOpen({ workspace, id, offer, goesOn }: { workspace: string; id: string; offer: Offer; goesOn?: boolean }) {
   const [busy, setBusy] = React.useState(false);
   const [mistake, setMistake] = React.useState<string>();
-  const purchase = React.useRef(crypto.randomUUID());
+  const purchase = usePurchase(workspace, "phone");
   useCameBack(() => setBusy(false));
   const go = async () => {
     setBusy(true);
     setMistake(undefined);
     try {
-      await payAndOpen(offer, workspace, id, purchase.current);
+      await payAndOpen(offer, workspace, id, purchase.id(offer.units, offer.shop));
     } catch (e) {
+      if (isRefused(e)) purchase.over();
       setBusy(false);
       setMistake(why(e));
     }

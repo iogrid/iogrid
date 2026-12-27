@@ -196,6 +196,53 @@ func TestPrograms_CopiesLiveInDifferentHomes(t *testing.T) {
 	e.hands(d, e.computer("a", "owner a"), again)
 }
 
+// providers-svc does not answer for one poll of the computer that has the first copy. Its owner stays known, so the
+// other copy does not go to another computer of the same owner.
+func TestPrograms_CopiesStayApartWhileNobodySaysWhoseComputersTheyAre(t *testing.T) {
+	e := newBuildEnv(t)
+	d := e.programs()
+	first, second := e.run(d, "p", 1, 2, nil), e.run(d, "p", 2, 2, nil)
+	e.elapsed = betterFirst
+	e.stage(d, e.hands(d, e.computer("a", "owner a"), first), store.StageReady)
+	e.hands(d, e.computer("a2", "owner a"))
+
+	known := func(id string) store.Mac {
+		t.Helper()
+		m, err := e.st.Mac(bg, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return m
+	}
+	a := e.computer("a", "owner a")
+	e.trusted["a"] = Trust{OwnerUserID: "owner a", Country: "DE", Trusted: true}
+	e.hands(d, a)
+	trust := e.trusted["a"]
+	e.trusted["a"], e.trustErr = Trust{}, errors.New("away")
+	e.hands(d, a)
+	e.trusted["a"], e.trustErr = trust, nil
+	if m := known("a"); m.OwnerUserID != "owner a" || m.Country != "DE" || !m.Trusted {
+		t.Errorf("after a poll without an answer about it: %+v", m)
+	}
+	e.hands(d, e.computer("a2", "owner a"))
+
+	// Nor does it go anywhere as long as the owner or the home of the first copy is not known at all.
+	b := e.computer("b", "owner b")
+	for name, unknown := range map[string]store.Mac{"owner": {Address: "home of a"}, "home": {OwnerUserID: "owner a"}} {
+		unknown.ProviderID, unknown.Platforms, unknown.LastPollAt = "a", []string{store.PlatformProgram}, d.now()
+		if err := e.st.SaveMac(bg, &unknown); err != nil {
+			t.Fatal(err)
+		}
+		e.hands(d, b)
+		claim := &store.Assignment{ID: uuid.NewString(), WorkloadID: second.ID, ProviderID: "b", LatestStatus: store.StatusDispatched, CreatedAt: d.now()}
+		if err := e.st.ClaimProgram(bg, claim); !errors.Is(err, store.ErrInvalidState) {
+			t.Errorf("its %s is not known, and the store gives the other copy away: %v", name, err)
+		}
+	}
+	e.hands(d, a)
+	e.hands(d, b, second)
+}
+
 // Both copies wait, and both computers of one owner ask two replicas at the same moment.
 func TestPrograms_TwoReplicasKeepTheCopiesApart(t *testing.T) {
 	e := newBuildEnv(t)
@@ -431,25 +478,125 @@ func TestPrograms_AComputerThatGivesItBack(t *testing.T) {
 	e := newBuildEnv(t)
 	d := e.programs()
 	broken := e.computer("broken", "owner a")
-	back := ProgramReport{Status: store.StatusFailed, ExitCode: -1, Failure: "start", Retry: true}
-	w := e.run(d, "p", 1, 1, nil)
-	e.tells(d, e.hands(d, broken, w), back)
-	if got := e.now(w); !got.Result.Retry || got.Status != store.StatusFailed {
-		t.Fatalf("%s, %+v", got.Status, got.Result)
+	back := ProgramReport{Status: store.StatusFailed, ExitCode: -1, Failure: failureOwner, Retry: true}
+	of := func(customer string) func(*store.Workload) {
+		return func(w *store.Workload) { w.WorkspaceID = customer }
 	}
-	// Not the same one again at once, but any other computer.
-	again := e.run(d, "p", 1, 1, nil)
-	e.elapsed = betterFirst
-	e.hands(d, broken)
-	e.tells(d, e.hands(d, e.computer("b", "owner b"), again), back)
-	// One on which nothing starts gets nothing more for a while.
-	for _, p := range []string{"q", "r"} {
-		e.tells(d, e.hands(d, broken, e.run(d, p, 1, 1, nil)), back)
+	// Not the same one again at once, but any other computer. Two programs of one customer say no more than one.
+	for _, c := range [][2]string{{"p", "1"}, {"q", "1"}, {"r", "2"}, {"s", "3"}} {
+		w := e.run(d, c[0], 1, 1, of(c[1]))
+		e.tells(d, e.hands(d, broken, w), back)
+		if got := e.now(w); !got.Result.Retry || got.Status != store.StatusFailed {
+			t.Fatalf("%s, %+v", got.Status, got.Result)
+		}
+		again := e.run(d, c[0], 1, 1, of(c[1]))
+		e.hands(d, broken)
+		if c[0] == "p" {
+			e.waits(d, again, 1, waitingForProgram[handedBack])
+		}
+		e.stage(d, e.hands(d, e.computer("works", "owner b"), again), store.StageReady)
 	}
-	last := e.run(d, "s", 1, 1, nil)
+	// One that could not run what others can gets nothing more for a while.
+	last := e.run(d, "t", 1, 1, nil)
 	e.hands(d, broken)
 	e.elapsed += programRest + time.Minute
 	e.hands(d, broken, last)
+}
+
+// Customers order programs that no computer can take, and pay more for them than the others. Each computer hands
+// them back, again and again. That stops nobody else.
+func TestPrograms_OrdersThatNoComputerCanTakeStopNobody(t *testing.T) {
+	e := newBuildEnv(t)
+	d := e.programs()
+	order := func(name, income string) *store.Workload {
+		return e.run(d, name, 1, 1, func(w *store.Workload) {
+			w.WorkspaceID, w.Labels[LabelIncome] = "customer of "+name, income
+			w.SubmittedAt = w.SubmittedAt.Add(-betterFirst)
+		})
+	}
+	const bad = 4
+	for i := range bad {
+		order("bad "+strconv.Itoa(i), "200")
+	}
+	var good *store.Workload
+	for minute := range 100 {
+		e.elapsed = time.Duration(minute) * time.Minute
+		if minute == 45 {
+			good = order("good", "100")
+		}
+		for c := range 5 {
+			got := e.poll(d, e.computer("c"+strconv.Itoa(c), "owner "+strconv.Itoa(c)))
+			if len(got) == 0 {
+				continue
+			}
+			if got[0].Build.Program.ProgramID == "good" {
+				if waited := e.elapsed - 45*time.Minute; waited > bad*time.Minute {
+					t.Errorf("it waited %s", waited)
+				}
+				return
+			}
+			e.tells(d, got[0].Attempt, ProgramReport{Status: store.StatusFailed, ExitCode: -1, Failure: failureOwner, Retry: true})
+			order(got[0].Build.Program.ProgramID, "200")
+		}
+	}
+	t.Errorf("a good program waits for %s beside 5 computers: %+v", e.elapsed-45*time.Minute, e.now(good))
+}
+
+// After it was ready, a program goes to another computer that is there, and back to the same one if there is none.
+// What a computer says of its end changes nothing about that, if it had it for long.
+func TestPrograms_WhoMayHaveItAgain(t *testing.T) {
+	for _, c := range []struct {
+		says  ProgramReport
+		after time.Duration
+		again bool
+	}{
+		{ProgramReport{Status: store.StatusFailed, Failure: failureOwner}, time.Minute, true},
+		{ProgramReport{Status: store.StatusFailed, Failure: failureGone}, time.Minute, true}, // it cannot say so, that is ours
+		{ProgramReport{Status: store.StatusCancelled}, time.Minute, false},
+		{ProgramReport{Status: store.StatusTimedOut, Failure: "time"}, time.Minute, false},
+		{ProgramReport{Status: store.StatusFailed, Failure: "ready"}, time.Minute, false},
+		{ProgramReport{Status: store.StatusFailed, Failure: failureProgram, ExitCode: 1}, time.Minute, false},
+		{ProgramReport{Status: store.StatusFailed, Failure: failureProgram, ExitCode: 1}, programWorked, true},
+		{ProgramReport{Status: store.StatusCancelled}, programWorked, true},
+	} {
+		t.Run(string(c.says.Status)+" "+c.says.Failure+" after "+c.after.String(), func(t *testing.T) {
+			e := newBuildEnv(t)
+			d := e.programs()
+			m := e.computer("a", "owner a")
+			w := e.run(d, "p", 1, 1, nil)
+			a := e.hands(d, m, w)
+			e.stage(d, a, store.StageReady)
+			e.elapsed += c.after
+			e.tells(d, a, c.says)
+			if got := e.now(w); got.Result.HandedBack == c.again || got.Result.Failure == failureGone {
+				t.Errorf("%+v", got.Result)
+			}
+			next := e.run(d, "p", 1, 1, nil)
+			other := e.computer("b", "owner b")
+			other.Program = store.Offer{}
+			if c.again {
+				e.hands(d, other)
+				e.hands(d, m, next)
+				return
+			}
+			e.hands(d, m)
+			e.elapsed += betterFirst
+			e.hands(d, m)
+			e.hands(d, e.computer("b", "owner b"), next)
+		})
+	}
+
+	// Another computer goes first.
+	e := newBuildEnv(t)
+	d := e.programs()
+	m, other := e.computer("a", "owner a"), e.computer("b", "owner b")
+	a := e.hands(d, m, e.run(d, "p", 1, 1, nil))
+	e.stage(d, a, store.StageReady)
+	e.hands(d, other)
+	e.tells(d, a, ProgramReport{Status: store.StatusFailed, Failure: failureOwner})
+	next := e.run(d, "p", 1, 1, nil)
+	e.hands(d, m)
+	e.hands(d, other, next)
 }
 
 func TestPrograms_LimitsOfTime(t *testing.T) {
