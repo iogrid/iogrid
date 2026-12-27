@@ -667,10 +667,10 @@ type connectWorkloadStream struct {
 	s *connect.ServerStreamForClient[workloadsv1.WorkloadEvent]
 }
 
-func (s *connectWorkloadStream) Receive() bool                    { return s.s.Receive() }
-func (s *connectWorkloadStream) Msg() *workloadsv1.WorkloadEvent  { return s.s.Msg() }
-func (s *connectWorkloadStream) Err() error                       { return s.s.Err() }
-func (s *connectWorkloadStream) Close() error                     { return s.s.Close() }
+func (s *connectWorkloadStream) Receive() bool                   { return s.s.Receive() }
+func (s *connectWorkloadStream) Msg() *workloadsv1.WorkloadEvent { return s.s.Msg() }
+func (s *connectWorkloadStream) Err() error                      { return s.s.Err() }
+func (s *connectWorkloadStream) Close() error                    { return s.s.Close() }
 
 func (a *workloadsAdapter) StreamWorkloadEvents(ctx context.Context, req *workloadsv1.StreamWorkloadEventsRequest) (WorkloadEventStream, error) {
 	s, err := a.c.StreamWorkloadEvents(ctx, connect.NewRequest(req))

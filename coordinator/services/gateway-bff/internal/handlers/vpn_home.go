@@ -1,7 +1,9 @@
 package handlers
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -13,6 +15,7 @@ import (
 
 	providersv1 "github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/providers/v1"
 	"github.com/iogrid/iogrid/coordinator/services/gateway-bff/internal/auth"
+	"github.com/iogrid/iogrid/coordinator/services/gateway-bff/internal/clients"
 )
 
 // The VPN through a person's own computer at home (docs/adr/0020). program-gateway has the devices and their
@@ -154,6 +157,57 @@ func (a *API) passOnVPN(w http.ResponseWriter, r *http.Request, method, path str
 	}
 	w.WriteHeader(resp.StatusCode)
 	_, _ = io.Copy(w, resp.Body)
+}
+
+// vpnEndsWithin is for all tries of endVPN.
+const vpnEndsWithin = 10 * time.Second
+
+// endVPN ends all devices of a person who leaves, on both ways: through our server at program-gateway, and directly at
+// vpn-svc (docs/contracts/vpn-way-v1.md). Both take it also while their way is switched off, and more than once.
+func (a *API) endVPN(ctx context.Context, owner string) error {
+	direct := a.Clients.ProgramsRaw
+	direct.BaseURL = a.VPNSvcBaseURL
+	ways := []struct {
+		at   clients.IdentityRawForwarder
+		path string
+	}{
+		{a.Clients.ProgramsRaw, vpnPath(owner, "")},
+		{direct, "/internal/v1/vpn/accounts/" + url.PathEscape(owner)},
+	}
+	var failed error
+	for _, way := range ways {
+		if way.at.BaseURL == "" {
+			continue // this installation has no such service
+		}
+		failed = errors.Join(failed, retry(ctx, func() error {
+			resp, err := callService(ctx, way.at, http.MethodDelete, way.path, nil)
+			if err != nil {
+				return err
+			}
+			defer func() { _ = resp.Body.Close() }()
+			if resp.StatusCode != http.StatusNoContent {
+				return fmt.Errorf("%s answered %s", way.path, resp.Status)
+			}
+			return nil
+		}))
+	}
+	return failed
+}
+
+// retry tries it three times.
+func retry(ctx context.Context, try func() error) error {
+	var err error
+	for i := range 3 {
+		if err = try(); err == nil {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return err
+		case <-time.After(time.Duration(i+1) * 200 * time.Millisecond):
+		}
+	}
+	return err
 }
 
 func vpnCaller(w http.ResponseWriter, r *http.Request) (string, bool) {

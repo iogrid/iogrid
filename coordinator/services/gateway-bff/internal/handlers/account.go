@@ -1,6 +1,8 @@
 package handlers
 
 import (
+	"context"
+	"log/slog"
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
@@ -295,6 +297,13 @@ func (a *API) DeleteMyAccount(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeUpstreamError(w, r, err)
 		return
+	}
+	// The account is gone, also when whoever asked does not wait for the answer. So nobody can ask again.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), vpnEndsWithin)
+	defer cancel()
+	if err := a.endVPN(ctx, claims.UserID().String()); err != nil {
+		a.Logger.Error("an account is deleted, and its VPN devices are not",
+			slog.String("user_id", claims.UserID().String()), slog.String("error", err.Error()))
 	}
 	writeJSON(w, http.StatusOK, resp)
 }
