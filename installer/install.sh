@@ -113,7 +113,7 @@ TOOLS=/usr/local/libexec/iogrid
 # person, as those of Homebrew do: what is in there would run in the account of the service.
 MAC_PATH=$TOOLS:/usr/bin:/bin:/usr/sbin:/sbin
 # All that iogridd may have in its state folder. The same names are in service.rs.
-STATE_NAMES='config.toml connect.json cert.pem key.pem bearer.txt wg.key signing.key provider_id adopted-from paused run ios-builds iogridd.log vm.sock update-wanted ios-image tart tart-incoming ai Library .CFUserTextEncoding'
+STATE_NAMES='config.toml connect.json cert.pem key.pem bearer.txt wg.key signing.key provider_id adopted-from paused run ios-builds iogridd.log vm.sock update-wanted ios-image tart tart-incoming ai ai-marks Library .CFUserTextEncoding'
 
 # Nobody may be reading any more (ssh is gone, "| tee" was stopped): go on. In a shell
 # of its own, because the sh of macOS (bash 3.2) keeps a line that it could not write,

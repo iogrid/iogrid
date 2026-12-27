@@ -33,6 +33,8 @@ const LOOK: Duration = Duration::from_secs(1);
 const GONE: Duration = Duration::from_secs(5);
 /// Of 100 words that were said, more wrong ones than this are no transcript but a fault of this Mac.
 const TOO_MANY_WRONG: u32 = 20;
+/// Longer than this, in ms, nobody shall wait for a program that begins again, if there is another way.
+const LOADS_LONG: u32 = 120_000;
 
 /// All of this Mac, beside its builds and phones.
 pub(crate) struct Beside(pub WholeMac);
@@ -147,11 +149,19 @@ struct Said<'a> {
 }
 
 /// Of the two ways to run a model the one that is to be used, `true` for the Neural Engine; `None`: neither.
-/// The slowest call counts first, because a customer waits for each one and not for the middle of five.
+/// The slowest call counts first, because a customer waits for each one and not for the middle of five. macOS
+/// turns the half for the Neural Engine into its own form when it loads it, which can take minutes.
 fn faster(all: &[Measured], model: &str) -> Option<bool> {
     let ways = all.iter().filter(|m| m.model == model && right(m));
-    ways.min_by_key(|m| (m.slowest_ms, m.middle_ms, m.neural))
-        .map(|m| m.neural)
+    ways.min_by_key(|m| {
+        (
+            m.loaded_ms > LOADS_LONG,
+            m.slowest_ms,
+            m.middle_ms,
+            m.neural,
+        )
+    })
+    .map(|m| m.neural)
 }
 
 /// Whether it writes down what was said. A fault of a chip or of its driver can also be words that nobody said.
@@ -220,6 +230,8 @@ pub(crate) struct GetReady {
     pub allowed: Arc<dyn Fn() -> Allowed + Send + Sync>,
     /// The last report that the service has: the same one is not sent again.
     pub told: Mutex<String>,
+    /// What Metal has said, in MiB. It is asked once.
+    pub graphics: Mutex<Option<u64>>,
 }
 
 impl GetReady {
@@ -279,14 +291,22 @@ impl GetReady {
                 return Went::Missing;
             }
         }
+        let known = *self.graphics.lock();
         let graphics = async {
+            if let Some(mib) = known {
+                return Ok(mib);
+            }
             let _mark = self.keepers.marks.begin("graphics", "looks")?;
             let mib = look::graphics_mib(&self.files).await;
             mib.map_err(|e| format!("this Mac does not let them use its graphics chip: {e}"))
         };
-        match graphics.await {
-            Ok(mib) => chip.graphics_mib = mib,
-            Err(why) => {
+        match self.in_quiet(graphics).await {
+            None => return Went::Busy,
+            Some(Ok(mib)) => {
+                *self.graphics.lock() = Some(mib);
+                chip.graphics_mib = mib;
+            }
+            Some(Err(why)) => {
                 self.say(&chip, &[], &[], &BTreeMap::new(), &[why]).await;
                 return Went::Missing;
             }
@@ -349,17 +369,19 @@ impl GetReady {
                     }
                 }
             }
-            match faster(&kept.measured, model.name) {
-                Some(neural) => {
-                    self.keepers.measured.lock().insert(model.name, neural);
-                }
-                None if !busy => missing.push(no_good(model, &kept.measured, faults)),
-                None => {}
+            if !busy && faster(&kept.measured, model.name).is_none() {
+                missing.push(no_good(model, &kept.measured, faults));
             }
             self.say(&chip, &fits, &kept.measured, faults, &missing)
                 .await;
         }
-        // Also what is missing for the last of them.
+        // All of them now, and not each when it is measured: customers of the first one would wait for the
+        // measurements of the others, because this Mac works on one call at a time.
+        for model in &fits {
+            if let Some(neural) = faster(&kept.measured, model.name) {
+                self.keepers.measured.lock().insert(model.name, neural);
+            }
+        }
         self.say(&chip, &fits, &kept.measured, faults, &missing)
             .await;
         match (busy, missing.is_empty()) {
@@ -551,6 +573,7 @@ pub(crate) fn spawn(
             words: words.clone(),
             allowed: allows,
             told: Mutex::default(),
+            graphics: Mutex::default(),
         };
         renewal.set_work(Work::Programs, 0, false);
         let door = worker.door();
@@ -622,6 +645,7 @@ mod tests {
             words: Arc::new(Words::new(|_| {})),
             allowed: Arc::new(Allowed::default),
             told: Mutex::default(),
+            graphics: Mutex::default(),
         }
     }
 
@@ -656,6 +680,11 @@ mod tests {
                 want
             );
         }
+        // Faster, and four minutes until it begins.
+        let mut slow = numbers("w", true, 100, 200, 0);
+        slow.loaded_ms = 240_000;
+        assert_eq!(faster(&[graphics, slow.clone()], "w"), Some(false));
+        assert_eq!(faster(&[slow], "w"), Some(true));
         assert_eq!(faster(&[numbers("w", false, 9, 9, 90)], "w"), None);
         assert_eq!(faster(&[other], "w"), None);
     }
@@ -869,6 +898,7 @@ mod tests {
             })),
             allowed: Arc::new(Allowed::default),
             told: Mutex::default(),
+            graphics: Mutex::default(),
         };
         let mut faults = BTreeMap::new();
         println!("WENT {:?}, {faults:?}", ready.once(&mut faults).await);
@@ -923,7 +953,11 @@ mod tests {
                     let body = [head.as_bytes(), &sound, b"\r\n--e--\r\n"].concat();
                     ("multipart/form-data; boundary=e", body)
                 }
-                Kind::Speech => (json, br#"{"input":"Good evening."}"#.to_vec()),
+                Kind::Speech => {
+                    let asks =
+                        serde_json::json!({"input": "Good evening.", "voice": model.voices[0]});
+                    (json, asks.to_string().into_bytes())
+                }
                 Kind::Chat => {
                     let asks = r#"{"max_tokens":40,"messages":[{"role":"user","content":"Name three rivers of Europe. Only the names."}]}"#;
                     (json, asks.as_bytes().to_vec())

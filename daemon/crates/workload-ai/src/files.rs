@@ -105,10 +105,14 @@ impl Files {
             && (!neural || model.neural.as_ref().is_some_and(half))
     }
 
-    /// Fetches the programs, if they are not here. An error is one sentence for the owner.
+    /// Fetches the programs, if they are not here or not those of the list. An error is one sentence for the owner.
     pub async fn fetch_pack(&self, says: &(dyn Fn(String) + Send + Sync)) -> Result<(), String> {
         if self.has_pack() {
-            return Ok(());
+            let pack = self.pack();
+            match blocking(move || check_pack(&PACK, &pack)).await {
+                Ok(()) => return Ok(()),
+                Err(e) => tracing::warn!(error = %e, "the programs for AI come again"),
+            }
         }
         let archive = self.fetch(&PACK.archive, 3, says).await?;
         let new = self.folder.join("pack").join("new");
@@ -151,7 +155,13 @@ impl Files {
                 continue;
             }
             let came = self.fetch(file, 1, says).await?;
-            fs::rename(came, &place).map_err(cannot)?;
+            // From here on only its length is looked at. So all of it has to be on the disk before it has its name:
+            // the first thing that happens to it can take the Mac down.
+            let whole = came.clone();
+            let whole = blocking(move || fs::File::open(whole)?.sync_all()).await;
+            whole
+                .and_then(|()| fs::rename(came, &place))
+                .map_err(cannot)?;
         }
         if let (true, Some(half)) = (neural, &model.neural) {
             let came = self.fetch(half, 2, says).await?;
@@ -498,6 +508,20 @@ mod tests {
         file = leaked(b"others", "missing.bin");
         let why = files.fetch(&file, 1, &|_| ()).await.unwrap_err();
         assert!(why.contains("404"), "{why}");
+    }
+
+    /// One of an older version, or one that a crash has damaged.
+    #[tokio::test]
+    async fn a_wrong_pack_comes_again() {
+        let (_folder, files, asked) = files(0).await;
+        fs::create_dir_all(files.pack()).unwrap();
+        fs::write(files.pack().join("files.sha256"), "").unwrap();
+        assert!(files.has_pack());
+        let why = files.fetch_pack(&|_| ()).await.unwrap_err();
+        assert!(
+            why.contains("404") && asked.load(Ordering::Relaxed) > 0,
+            "{why}"
+        );
     }
 
     #[tokio::test]

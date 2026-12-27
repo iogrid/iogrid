@@ -67,7 +67,9 @@ impl Engine {
     }
 }
 
+/// It ends with this code, or for memory with [`MEMORY`].
 struct Pretended(JoinSet<()>, watch::Sender<Option<i32>>);
+const MEMORY: i32 = -1;
 
 #[async_trait]
 impl Program for Pretended {
@@ -80,7 +82,7 @@ impl Program for Pretended {
         let code = over.wait_for(Option::is_some).await.unwrap().unwrap();
         Exit {
             code,
-            memory: false,
+            memory: code == MEMORY,
         }
     }
 }
@@ -438,12 +440,17 @@ async fn a_mac_takes_what_fits_and_what_it_has() {
 
 #[tokio::test]
 async fn a_program_that_ends_by_itself_goes_elsewhere() {
-    let set = set(8000);
-    let voice = set.begin("zonos3-mini", 1).await;
-    set.exits.lock()[0].send_replace(Some(0));
-    let over = set.place.ended(&voice.run_id).await;
-    assert!(matches!(over, Err(Trouble::Here(w)) if w == "zonos3-mini has ended by itself with 0"));
-    assert!(!set.taken.load(SeqCst));
+    for (code, why) in [
+        (0, "zonos3-mini has ended by itself with 0"),
+        (MEMORY, "zonos3-mini needed too much memory"),
+    ] {
+        let set = set(8000);
+        let voice = set.begin("zonos3-mini", 1).await;
+        set.exits.lock()[0].send_replace(Some(code));
+        let over = set.place.ended(&voice.run_id).await;
+        assert!(matches!(over, Err(Trouble::Here(w)) if w == why));
+        assert!(!set.taken.load(SeqCst));
+    }
 }
 
 #[test]

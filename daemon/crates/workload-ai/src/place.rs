@@ -413,13 +413,14 @@ async fn attend(run: Arc<Run>, mut program: Box<dyn Program>, shared: Shared) {
     let (grace, why) = tokio::select! {
         biased;
         exit = program.ended() => {
-            let over = if exit.memory {
-                Ok(exit)
+            // Our own program has a fault here. Another Mac may do better: nobody orders the copy again.
+            let name = run.model.name;
+            let why = if exit.memory {
+                format!("{name} needed too much memory")
             } else {
-                // Our own program has a fault here. Another Mac may do better.
-                Err(format!("{} has ended by itself with {}", run.model.name, exit.code))
+                format!("{name} has ended by itself with {}", exit.code)
             };
-            finish(&run, stay, over);
+            finish(&run, stay, Err(why));
             return;
         }
         asked = stop.wait_for(Option::is_some) => {

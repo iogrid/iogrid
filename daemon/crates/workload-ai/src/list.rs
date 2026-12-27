@@ -35,10 +35,10 @@ pub const PACK: Pack = Pack {
     name: "ai-mac-1",
     archive: File {
         name: "ai-mac-1.tar.gz",
-        bytes: 22_541_042,
-        sha256: "868194200cb93b40f93730a35903659865a9d48ae7882c4391695f9bfba16837",
+        bytes: 22_517_833,
+        sha256: "e2eee3b60b542c6a4614586d31b6a8a65bb6cb191adef01f3e442b7695fca282",
     },
-    files_sha256: "9a012b07307824ffb7a9b5703eb1658bc9151c8afae76251f91f3ec0a06228b8",
+    files_sha256: "8f1ed084409fdd590f14f85ab6fbd82ecdeb015677063a5e84a5e2881b13ce8f",
 };
 
 /// What a model does. Each kind takes calls at one address.
@@ -175,6 +175,8 @@ pub static MODELS: &[Model] = &[
         command: &[
             "{pack}/bin/ai-sound",
             "transcribe",
+            "-longest",
+            "15m",
             "-listen",
             "unix:{scratch}/ai.sock",
             "-at-once",
@@ -303,6 +305,8 @@ pub static MODELS: &[Model] = &[
         command: &[
             "{pack}/bin/ai-sound",
             "transcribe",
+            "-longest",
+            "15m",
             "-listen",
             "unix:{scratch}/ai.sock",
             "-at-once",

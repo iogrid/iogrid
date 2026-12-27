@@ -4,6 +4,10 @@
 //! pack, starts the program of the model in the sandbox `native.sb` as a process group of its own, and ends the
 //! whole group when the program ends, when it takes too much memory, when iogridd closes the input, or when
 //! iogridd is gone, however that happened: macOS has no word for "end with my parent".
+//!
+//! The keeper is in a group of its own too. launchd kills what is left in the group of iogridd, and a keeper that
+//! goes in the same moment could end nobody any more. If the keeper itself is killed, `ai-sound` sees that its
+//! parent has changed, and ends its group.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -16,6 +20,7 @@ use nix::sys::signal::{killpg, Signal};
 use nix::unistd::Pid;
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, BufReader};
 use tokio::process::{Child, ChildStdin, Command};
+use tokio::signal::unix::{signal, SignalKind};
 
 use crate::files::{check_pack, Files};
 use crate::list::{self, Model, PACK};
@@ -62,8 +67,9 @@ pub async fn host(folder: &Path, model: &str, neural: bool, run: &str) -> Result
         },
     );
     limit()?;
+    let life = life().map_err(|e| format!("it cannot hear when it has to end: {e}"))?;
     let program = start(command, &scratch, model.speaks)?;
-    let exit = hold(program, tokio::io::stdin(), model.memory_limit_mib()).await;
+    let exit = hold(program, life, model.memory_limit_mib()).await;
     if exit.memory {
         println!("{MEMORY}");
     }
@@ -124,8 +130,37 @@ fn start(
     command.spawn().map_err(|e| format!("it cannot start: {e}"))
 }
 
-/// With a program until it is over. `life` ends when it is not wanted any more.
-async fn hold(mut program: Child, mut life: impl AsyncRead + Unpin, most_mib: u64) -> Exit {
+/// Returns when the program is not wanted any more: iogridd closes the input of this process, or somebody asks
+/// this process to end. To be called before the program begins.
+fn life() -> std::io::Result<impl std::future::Future<Output = ()>> {
+    let mut asked = [
+        signal(SignalKind::terminate())?,
+        signal(SignalKind::interrupt())?,
+        signal(SignalKind::hangup())?,
+    ];
+    Ok(async move {
+        let [term, int, hup] = &mut asked;
+        tokio::select! {
+            () = closed(tokio::io::stdin()) => {}
+            _ = term.recv() => {}
+            _ = int.recv() => {}
+            _ = hup.recv() => {}
+        }
+    })
+}
+
+/// Returns when the other end is closed.
+async fn closed(mut input: impl AsyncRead + Unpin) {
+    let mut nothing = [0; 64];
+    while !matches!(input.read(&mut nothing).await, Ok(0) | Err(_)) {}
+}
+
+/// With a program until it is over, or until `life` returns.
+async fn hold(
+    mut program: Child,
+    life: impl std::future::Future<Output = ()>,
+    most_mib: u64,
+) -> Exit {
     let group = program.id().and_then(|id| i32::try_from(id).ok());
     let Some(group) = group.map(Pid::from_raw) else {
         return Exit {
@@ -135,15 +170,11 @@ async fn hold(mut program: Child, mut life: impl AsyncRead + Unpin, most_mib: u6
     };
     let mut memory = false;
     let mut look = tokio::time::interval(LOOK);
-    let mut nothing = [0; 64];
+    tokio::pin!(life);
     let ended = loop {
         tokio::select! {
             ended = program.wait() => break Some(ended),
-            read = life.read(&mut nothing) => {
-                if matches!(read, Ok(0) | Err(_)) {
-                    break None;
-                }
-            }
+            () = &mut life => break None,
             _ = look.tick() => {
                 if group_mib(group).await > most_mib {
                     memory = true;
@@ -224,7 +255,8 @@ impl Kept {
         command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
+            .stderr(Stdio::piped())
+            .process_group(0);
         let mut keeper = command
             .spawn()
             .map_err(|e| format!("iogridd cannot start the keeper of a program: {e}"))?;
@@ -309,7 +341,7 @@ mod tests {
         let (folder, program) =
             sh("trap '' TERM; (trap '' TERM; echo $$ > other; sleep 60 & echo $! > child; wait) & wait");
         let (ours, life) = tokio::io::duplex(8);
-        let held = tokio::spawn(hold(program, life, 1 << 20));
+        let held = tokio::spawn(hold(program, closed(life), 1 << 20));
         let child = written(&folder.path().join("child")).await;
         assert!(lives(&child) && !held.is_finished());
         drop(ours);
@@ -317,11 +349,60 @@ mod tests {
         assert!(gone(&child).await, "a child of the program lives on");
     }
 
+    /// Not a test: the keeper of the next one, in a process of its own.
+    #[tokio::test]
+    #[ignore = "the_keeper_is_asked_to_end starts it"]
+    async fn a_keeper() {
+        let life = life().unwrap();
+        let (folder, program) = sh("sleep 60 & echo $! > child; wait");
+        let child = written(&folder.path().join("child")).await;
+        std::fs::write(std::env::var("CHILD").unwrap(), child).unwrap();
+        hold(program, life, 1 << 20).await;
+    }
+
+    /// Not iogridd closes the input, but somebody ends the keeper: launchd, the owner, a restart.
+    #[tokio::test]
+    async fn the_keeper_is_asked_to_end() {
+        for asked in [Signal::SIGTERM, Signal::SIGINT, Signal::SIGHUP] {
+            let folder = tempfile::tempdir().unwrap();
+            let file = folder.path().join("child");
+            let mut keeper = Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "keeper::tests::a_keeper", "--ignored"])
+                .env("CHILD", &file)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::null())
+                .spawn()
+                .unwrap();
+            let child = written(&file).await;
+            assert!(lives(&child));
+            let pid = Pid::from_raw(keeper.id().unwrap().try_into().unwrap());
+            nix::sys::signal::kill(pid, asked).unwrap();
+            assert!(gone(&child).await, "{asked}: the program lives on");
+            keeper.wait().await.unwrap();
+        }
+    }
+
+    /// What launchd kills with iogridd is the group of iogridd.
+    #[tokio::test]
+    async fn a_keeper_is_not_in_the_group_of_iogridd() {
+        let folder = tempfile::tempdir().unwrap();
+        let iogridd = folder.path().join("iogridd");
+        std::fs::write(&iogridd, "#!/bin/sh\nps -o pgid= -p $$ >&2\necho $$ >&2\n").unwrap();
+        let mode = std::os::unix::fs::PermissionsExt::from_mode(0o755);
+        std::fs::set_permissions(&iogridd, mode).unwrap();
+        let files = Files::new(folder.path(), reqwest::Client::new());
+        let (says, mut said) = tokio::sync::mpsc::unbounded_channel();
+        let words = move |line: &str| says.send(line.trim().to_string()).unwrap();
+        let model = list::find("whisper-small.en").unwrap();
+        let mut kept = Kept::start(&iogridd, &files, model, false, "a", words).unwrap();
+        kept.ended().await;
+        assert_eq!(said.recv().await.unwrap(), said.recv().await.unwrap());
+    }
+
     #[tokio::test]
     async fn what_a_program_leaves_behind_ends_with_it() {
         let (folder, program) = sh("sleep 60 & echo $! > child; exit 3");
-        let (_ours, life) = tokio::io::duplex(8);
-        let exit = hold(program, life, 1 << 20).await;
+        let exit = hold(program, std::future::pending(), 1 << 20).await;
         assert!(exit.code == 3 && !exit.memory);
         assert!(gone(&written(&folder.path().join("child")).await).await);
     }
@@ -329,16 +410,15 @@ mod tests {
     #[tokio::test]
     async fn too_much_memory_is_its_end() {
         let (_folder, program) = sh("sleep 60");
-        let (_ours, life) = tokio::io::duplex(8);
-        let exit = hold(program, life, 0).await;
+        let exit = hold(program, std::future::pending(), 0).await;
         assert!(exit.memory && exit.code == KILLED, "{exit:?}");
     }
 
     #[tokio::test]
     async fn a_program_gets_nothing_of_our_environment() {
         let (folder, program) = sh("env > all.new; mv all.new all; echo >> all");
-        let (_ours, life) = tokio::io::duplex(8);
-        assert_eq!(hold(program, life, 1 << 20).await.code, 0);
+        let held = hold(program, std::future::pending(), 1 << 20);
+        assert_eq!(held.await.code, 0);
         let all = written(&folder.path().join("all")).await;
         let known = ["PATH", "HOME", "TMPDIR", "PWD", "SHLVL", "OLDPWD", "_"];
         for line in all.lines().filter(|l| !l.is_empty()) {
