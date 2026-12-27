@@ -1,0 +1,392 @@
+//! With a made-up place and a pretended service.
+
+use super::*;
+use crate::made_up::MadeUp;
+use crate::{Body, Door};
+use axum::extract::{Path, Query, State};
+use axum::http::StatusCode;
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use http_body_util::{BodyExt, Empty};
+use hyper::Request;
+use tokio::task::JoinHandle;
+
+/// What the service has heard and what it says.
+#[derive(Default)]
+struct Office {
+    polls: Vec<HashMap<String, String>>,
+    /// Goes out with the next answer, once.
+    orders: Vec<Value>,
+    /// What it counts on; `None`: every attempt that was handed out.
+    active: Option<Vec<String>>,
+    handed_out: Vec<String>,
+    reports: Vec<(String, Value)>,
+    lines: Vec<String>,
+    /// So many reports are not taken.
+    away: usize,
+}
+
+type Shared = Arc<Mutex<Office>>;
+
+async fn poll(State(o): State<Shared>, Query(q): Query<HashMap<String, String>>) -> Json<Value> {
+    let mut o = o.lock();
+    let takes = q["program_cpus"] != "0";
+    o.polls.push(q);
+    let orders = if takes {
+        std::mem::take(&mut o.orders)
+    } else {
+        Vec::new()
+    };
+    for order in &orders {
+        o.handed_out
+            .push(order["attempt_id"].as_str().unwrap().into());
+    }
+    let active = o.active.clone().unwrap_or(o.handed_out.clone());
+    Json(json!({"assignments": orders, "active": active}))
+}
+
+async fn status(
+    State(o): State<Shared>,
+    Path((_, attempt)): Path<(String, String)>,
+    Json(body): Json<Value>,
+) -> StatusCode {
+    let mut o = o.lock();
+    if o.away > 0 {
+        o.away -= 1;
+        return StatusCode::SERVICE_UNAVAILABLE;
+    }
+    if body["status"] != "running" {
+        o.handed_out.retain(|a| *a != attempt);
+    }
+    o.reports.push((attempt, body));
+    StatusCode::OK
+}
+
+async fn logs(State(o): State<Shared>, Json(body): Json<Value>) -> StatusCode {
+    let lines = body["lines"].as_array().unwrap().iter();
+    o.lock()
+        .lines
+        .extend(lines.map(|l| l.as_str().unwrap().to_string()));
+    StatusCode::ACCEPTED
+}
+
+struct Trial {
+    office: Shared,
+    place: Arc<MadeUp>,
+    door: Arc<OpenDoor<MadeUp>>,
+    allowed: Arc<Mutex<Allowed>>,
+    line: watch::Sender<bool>,
+    states: Arc<Mutex<Vec<Now>>>,
+    end: watch::Sender<bool>,
+    work: JoinHandle<()>,
+}
+
+async fn begin(ready_after: Duration, office: Office) -> Trial {
+    let office = Arc::new(Mutex::new(office));
+    let of_a_computer = "/v1/providers/:computer/assigned-workloads";
+    let routes = Router::new()
+        .route(of_a_computer, get(poll))
+        .route(&format!("{of_a_computer}/:attempt/status"), post(status))
+        .route(&format!("{of_a_computer}/:attempt/logs"), post(logs))
+        .with_state(Arc::clone(&office));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}/", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, routes).await });
+    let http = reqwest::Client::builder().no_proxy().build().unwrap();
+    let place = Arc::new(MadeUp::new(ready_after));
+    let allowed = Arc::<Mutex<Allowed>>::default();
+    let (line, up) = watch::channel(true);
+    let now = Arc::clone(&allowed);
+    let service = Service::new(http, &base, "computer");
+    let worker = Worker::new(Arc::clone(&place), service, move || now.lock().clone(), up);
+    let door = worker.door();
+    let states = Arc::<Mutex<Vec<Now>>>::default();
+    let (end, ends) = watch::channel(false);
+    let told = Arc::clone(&states);
+    let work = tokio::spawn(worker.run(move |now| told.lock().push(now), ends));
+    Trial {
+        office,
+        place,
+        door,
+        allowed,
+        line,
+        states,
+        end,
+        work,
+    }
+}
+
+impl Trial {
+    /// Waits until the service has heard the end of this attempt, and returns all its reports.
+    async fn reports(&self, attempt: &str) -> Vec<Value> {
+        self.until(|o| {
+            o.reports
+                .iter()
+                .any(|(a, b)| a == attempt && b["status"] != "running")
+        })
+        .await;
+        let office = self.office.lock();
+        let of_it = office.reports.iter().filter(|(a, _)| a == attempt);
+        of_it.map(|(_, b)| b.clone()).collect()
+    }
+
+    async fn until(&self, what: impl Fn(&Office) -> bool) {
+        let wait = async {
+            while !what(&self.office.lock()) {
+                sleep(Duration::from_millis(20)).await;
+            }
+        };
+        if timeout(Duration::from_secs(60), wait).await.is_err() {
+            panic!("it did not come: {:?}", self.office.lock().reports);
+        }
+    }
+
+    async fn is_empty(&self) {
+        let wait = async {
+            while !self.place.leftovers().await.unwrap().is_empty() {
+                sleep(Duration::from_millis(20)).await;
+            }
+        };
+        timeout(Duration::from_secs(5), wait)
+            .await
+            .expect("something is left");
+    }
+}
+
+fn order(attempt: &str, image: &str, more: Value) -> Value {
+    let run = format!(
+        "{:032x}",
+        attempt.bytes().fold(7u64, |all, b| all * 31 + u64::from(b))
+    );
+    let mut order = json!({
+        "attempt_id": attempt, "platform": "program", "run_id": run, "program_id": "p", "copy": 1,
+        "image": image, "processor": "amd64", "cpus": 1, "memory_mib": 512, "card_memory_mib": 0,
+        "ends_after_secs": 0, "port": 8080, "ready": "/health", "arguments": null, "settings": {"KEY": "secret"},
+    });
+    for (k, v) in more.as_object().unwrap() {
+        order[k] = v.clone();
+    }
+    order
+}
+
+fn with(orders: Vec<Value>) -> Office {
+    Office {
+        orders,
+        ..Office::default()
+    }
+}
+
+fn stages(reports: &[Value]) -> Vec<&str> {
+    reports.iter().filter_map(|r| r["stage"].as_str()).collect()
+}
+
+#[tokio::test]
+async fn a_program_that_stays_until_its_customer_stops_it() {
+    let it = begin(
+        Duration::from_millis(300),
+        with(vec![order("a", "web", json!({}))]),
+    )
+    .await;
+    it.until(|o| o.reports.iter().any(|(_, b)| b["stage"] == "ready"))
+        .await;
+    let run: RunId = order("a", "web", json!({}))["run_id"]
+        .as_str()
+        .unwrap()
+        .to_string()
+        .try_into()
+        .unwrap();
+    let ask = || {
+        let body: Body = Empty::new().map_err(|e| match e {}).boxed();
+        Request::get("/hello").body(body).unwrap()
+    };
+    let answer = it.door.request(&run, ask()).await.unwrap();
+    assert_eq!(answer.status(), 200);
+    it.until(|o| o.lines.iter().any(|l| l == "GET /hello"))
+        .await;
+    assert_eq!(it.office.lock().lines[0], "started");
+
+    it.office.lock().active = Some(vec![]);
+    let reports = it.reports("a").await;
+    assert_eq!(stages(&reports), ["fetching", "starting", "ready"]);
+    assert_eq!(reports[3], json!({"status": "cancelled", "exit_code": -1}));
+    it.is_empty().await;
+    assert!(matches!(
+        it.door.request(&run, ask()).await,
+        Err(Trouble::Gone)
+    ));
+    let first = &it.office.lock().polls[0];
+    assert_eq!(
+        (first["platforms"].as_str(), first["protocol"].as_str()),
+        ("program", "2")
+    );
+    // The place could give the internet, and the owner has not said yes.
+    assert_eq!(first["program_internet"], "false");
+}
+
+#[tokio::test]
+async fn each_end_has_its_words() {
+    let mut office = with(vec![
+        order("short", "short", json!({"port": 0})),
+        order("greedy", "greedy", json!({"port": 0})),
+        order("missing", "missing", json!({})),
+        order("broken", "broken", json!({})),
+        order("time", "web", json!({"ends_after_secs": 1})),
+        order("large", "web", json!({"memory_mib": 1_000_000})),
+        order("internet", "web", json!({"internet": true})),
+        order("strange", "web", json!({"run_id": "../x"})),
+    ]);
+    // Reports go out again until they are taken.
+    office.away = 2;
+    let it = begin(Duration::from_millis(100), office).await;
+    for (attempt, was_ready, want) in [
+        (
+            "short",
+            true,
+            json!({"status": "failed", "exit_code": 3, "failure": "program"}),
+        ),
+        (
+            "greedy",
+            true,
+            json!({"status": "failed", "exit_code": -1, "failure": "memory"}),
+        ),
+        (
+            "missing",
+            false,
+            json!({"status": "failed", "exit_code": -1, "failure": "image"}),
+        ),
+        (
+            "broken",
+            false,
+            json!({"status": "failed", "exit_code": -1, "failure": "start"}),
+        ),
+        (
+            "time",
+            true,
+            json!({"status": "timed_out", "exit_code": -1, "failure": "time"}),
+        ),
+        (
+            "large",
+            false,
+            json!({"status": "failed", "exit_code": -1, "failure": "owner", "retry": true}),
+        ),
+        (
+            "internet",
+            false,
+            json!({"status": "failed", "exit_code": -1, "failure": "owner", "retry": true}),
+        ),
+        (
+            "strange",
+            false,
+            json!({"status": "failed", "exit_code": -1, "failure": "owner", "retry": true}),
+        ),
+    ] {
+        let reports = it.reports(attempt).await;
+        assert_eq!(reports.last(), Some(&want), "{attempt}");
+        assert_eq!(
+            stages(&reports).contains(&"ready"),
+            was_ready,
+            "{attempt}: {reports:?}"
+        );
+    }
+    it.is_empty().await;
+}
+
+#[tokio::test]
+async fn the_owner_takes_his_computer_back() {
+    let it = begin(Duration::ZERO, with(vec![order("a", "web", json!({}))])).await;
+    it.until(|o| o.reports.iter().any(|(_, b)| b["stage"] == "ready"))
+        .await;
+    *it.allowed.lock() = Allowed {
+        nothing_new: Some("you have paused it".into()),
+        nothing_at_all: true,
+        internet: true,
+    };
+    let reports = it.reports("a").await;
+    // It was ready, so the copy begins anew elsewhere and this one is over.
+    assert_eq!(
+        reports.last().unwrap(),
+        &json!({"status": "failed", "exit_code": -1, "failure": "owner"})
+    );
+    it.is_empty().await;
+    it.until(|o| o.polls.last().unwrap()["program_cpus"] == "0")
+        .await;
+    let paused = |s: &Now| s.at_rest && s.state == "not now: you have paused it";
+    let wait = async {
+        while !it.states.lock().iter().any(paused) {
+            sleep(Duration::from_millis(20)).await;
+        }
+    };
+    timeout(Duration::from_secs(20), wait).await.unwrap();
+}
+
+#[tokio::test]
+async fn without_its_line_it_takes_nothing() {
+    let it = begin(Duration::ZERO, Office::default()).await;
+    it.line.send_replace(false);
+    it.until(|o| o.polls.last().is_some_and(|p| p["program_cpus"] == "0"))
+        .await;
+    it.office.lock().orders = vec![order("a", "web", json!({}))];
+    it.line.send_replace(true);
+    it.until(|o| o.reports.iter().any(|(_, b)| b["stage"] == "ready"))
+        .await;
+}
+
+#[tokio::test]
+async fn an_attempt_that_nobody_here_knows_is_reported_as_over() {
+    let office = Office {
+        active: Some(vec!["old".into()]),
+        ..Office::default()
+    };
+    let it = begin(Duration::ZERO, office).await;
+    let reports = it.reports("old").await;
+    assert_eq!(
+        reports,
+        [json!({"status": "failed", "exit_code": -1, "failure": "owner"})]
+    );
+}
+
+#[tokio::test]
+async fn when_this_program_ends_nothing_is_left() {
+    let it = begin(Duration::ZERO, with(vec![order("a", "web", json!({}))])).await;
+    it.until(|o| o.reports.iter().any(|(_, b)| b["stage"] == "ready"))
+        .await;
+    it.end.send_replace(true);
+    timeout(Duration::from_secs(20), it.work)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(it.place.leftovers().await.unwrap().is_empty());
+    assert_eq!(
+        it.office.lock().reports.last().unwrap().1["failure"],
+        "owner"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn lines_wait_for_their_end_but_not_long() {
+    let mut lines = Lines::default();
+    lines.add(b"one\r\ntwo\nthr", 12);
+    let (part, used) = lines.part(false);
+    assert_eq!(part, ["one", "two"]);
+    lines.forget(used);
+    assert!(lines.part(false).0.is_empty());
+    assert_eq!(lines.part(true).0, ["thr"]);
+    lines.add(b"ee", 14);
+    sleep(LOG).await;
+    let (part, used) = lines.part(false);
+    assert_eq!(part, ["three"]);
+    lines.forget(used);
+    lines.add(b"\n", 15);
+    assert_eq!(lines.part(false).0, [""]);
+
+    let mut long = Lines::default();
+    long.add(&vec![b'x'; LONG_LINE + 5], 0);
+    assert_eq!(
+        long.part(false)
+            .0
+            .iter()
+            .map(String::len)
+            .collect::<Vec<_>>(),
+        [LONG_LINE]
+    );
+}

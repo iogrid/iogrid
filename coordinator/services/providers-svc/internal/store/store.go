@@ -67,6 +67,18 @@ type HostInfo struct {
 	GPUModels       []string
 	DockerAvailable bool
 	TartAvailable   bool
+	// Cards are the graphics cards on which a customer's program can run, with their sentence
+	// for the owner where one cannot.
+	Cards []Card
+}
+
+// Card is one graphics card, as its own driver names it (providers/v1.Card).
+type Card struct {
+	Name      string `json:"name"`
+	MemoryMiB uint64 `json:"memory_mib"`
+	Driver    string `json:"driver"`
+	// Cannot is why no program gets it, one sentence for the owner. Empty: programs can.
+	Cannot string `json:"cannot"`
 }
 
 // NetworkInfo is the persisted projection of providers/v1.NetworkInfo.
@@ -94,6 +106,11 @@ type Capability struct {
 	HostMacosVersion uint32
 	// AndroidBuildEnabled is the owner's own yes to builds of Android apps.
 	AndroidBuildEnabled bool
+	// ProgramEnabled: the computer has a safe place for customers' programs, and its owner lets
+	// it work for others. A yes to builds is none to these.
+	ProgramEnabled bool
+	// InternetEnabled is his separate yes: these programs may use his line.
+	InternetEnabled bool
 }
 
 // Provider is the persisted projection used by the registration RPCs.

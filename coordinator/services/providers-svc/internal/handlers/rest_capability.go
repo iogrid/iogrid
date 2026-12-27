@@ -26,7 +26,9 @@
 package handlers
 
 import (
+	"cmp"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"slices"
@@ -59,6 +61,12 @@ type capabilityRESTRequest struct {
 	// AndroidBuildEnabled: the owner has said yes to builds of Android apps, apart from iOS. A
 	// program sends it only where it is so.
 	AndroidBuildEnabled bool `json:"android_build_enabled"`
+	// ProgramEnabled: the computer has a safe place for customers' programs and its owner lets it
+	// work for others. InternetEnabled is his separate yes to the use of his line. Cards are its
+	// graphics cards. A program sends all three only where it has the first.
+	ProgramEnabled  bool         `json:"program_enabled"`
+	InternetEnabled bool         `json:"internet_enabled"`
+	Cards           []store.Card `json:"cards"`
 	// Nil if the report has none of them: programs before 0.1.4 do not say them.
 	*HostFacts
 }
@@ -82,11 +90,47 @@ const (
 	maxMemoryMiB    = 64 << 20 // 64 TiB
 	maxLogicalCores = 4096
 	maxMacosVersion = 999
+	maxCards        = 16
+	maxSentenceLen  = 400 // why no program gets a card
 )
+
+// printable: at most so many characters, and none that hides or turns the direction of a line around.
+func printable(name, value string, most int) error {
+	hidden := func(r rune) bool { return !unicode.IsPrint(r) }
+	if utf8.RuneCountInString(value) > most || strings.ContainsFunc(value, hidden) {
+		return fmt.Errorf("%s: at most %d printable characters", name, most)
+	}
+	return nil
+}
+
+func checkCards(cards []store.Card) error {
+	if len(cards) > maxCards {
+		return fmt.Errorf("cards: at most %d", maxCards)
+	}
+	for _, c := range cards {
+		if err := cmp.Or(
+			printable("cards: name", c.Name, maxFactLen),
+			printable("cards: driver", c.Driver, maxFactLen),
+			printable("cards: cannot", c.Cannot, maxSentenceLen),
+		); err != nil {
+			return err
+		}
+		if c.Name == "" {
+			return errors.New("cards: each one needs a name")
+		}
+		if c.MemoryMiB > maxMemoryMiB {
+			return fmt.Errorf("cards: memory_mib: at most %d", maxMemoryMiB)
+		}
+	}
+	return nil
+}
 
 func (in *capabilityRESTRequest) check() error {
 	if in.HostMacosVersion > maxMacosVersion {
 		return fmt.Errorf("host_macos_version: at most %d", maxMacosVersion)
+	}
+	if err := checkCards(in.Cards); err != nil {
+		return err
 	}
 	f := in.HostFacts
 	if f == nil {
@@ -99,10 +143,8 @@ func (in *capabilityRESTRequest) check() error {
 		{"daemon_version", f.DaemonVersion},
 		{"cpu_model", f.CPUModel},
 	} {
-		// Letters that turn the direction of a line around are not printable either.
-		hidden := func(r rune) bool { return !unicode.IsPrint(r) }
-		if utf8.RuneCountInString(text.value) > maxFactLen || strings.ContainsFunc(text.value, hidden) {
-			return fmt.Errorf("%s: at most %d printable characters", text.name, maxFactLen)
+		if err := printable(text.name, text.value, maxFactLen); err != nil {
+			return err
 		}
 	}
 	if f.TotalMemoryMiB > maxMemoryMiB {
@@ -166,6 +208,8 @@ func (h *RegistrationHandler) CapabilityReportREST(w http.ResponseWriter, r *htt
 		HostMacosVersion: in.HostMacosVersion,
 
 		AndroidBuildEnabled: in.AndroidBuildEnabled,
+		ProgramEnabled:      in.ProgramEnabled,
+		InternetEnabled:     in.ProgramEnabled && in.InternetEnabled,
 	}
 	for _, s := range in.SupportedTypes {
 		s = strings.ToLower(strings.TrimSpace(s))
@@ -175,6 +219,15 @@ func (h *RegistrationHandler) CapabilityReportREST(w http.ResponseWriter, r *htt
 		}
 	}
 	host := func(is *store.HostInfo) {
+		// Only a computer that takes programs looks at its cards.
+		is.Cards = nil
+		if in.ProgramEnabled {
+			is.Cards = in.Cards
+			is.GPUModels = make([]string, 0, len(in.Cards))
+			for _, c := range in.Cards {
+				is.GPUModels = append(is.GPUModels, c.Name)
+			}
+		}
 		if in.HostFacts == nil {
 			// An older program runs there now, and does not say which one.
 			is.DaemonVersion = ""
