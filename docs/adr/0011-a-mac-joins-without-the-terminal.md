@@ -61,7 +61,9 @@ program -> browser: https://iogrid.org/connect#connected
 
 **Two switches, iPhone and Android, both off.** They take very different things of a Mac: 50
 to 85 GB against 8 GB. Each one says what it needs, takes and pays. What a Mac can never do is
-grey, with the reason. The words of the yes are those of the question in the Terminal; a test
+grey, with the reason. A Mac below 16 GB is offered one switch, "Android phones": the program
+says `only=phones` behind the "#" from version 0.1.9 on, and without it the page asks for the
+newer program first. The words of the yes are those of the question in the Terminal; a test
 holds them against each other. A choice that the owner has made in another way
 (`ios_runner = "native"`) is shown and never changed.
 

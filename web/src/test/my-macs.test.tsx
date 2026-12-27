@@ -51,7 +51,9 @@ const mac = (more: Partial<ProviderRef> = {}): ProviderRef => ({
 });
 /** So a Mac begins that has nothing ready yet (without_image in tart.rs). */
 const FIRST = "preparing: this Mac has no image yet: ";
-const small = { hostInfo: { ...mac().hostInfo, totalMemoryMib: "8192" }, capabilities: {} };
+const small = { hostInfo: { ...mac().hostInfo, totalMemoryMib: "8192", daemonVersion: "0.1.9" }, capabilities: {} };
+const older = (daemonVersion: string) => ({ ...small, hostInfo: { ...small.hostInfo, daemonVersion } });
+const intel = { hostInfo: { ...mac().hostInfo, architecture: "ARCHITECTURE_AMD64" }, capabilities: {} };
 const program = (more: Partial<MachineProgram> = {}): MachineProgram => ({
   version: "0.1.7", platform: "macos", state: "current", customers: 0, can: true, always: false, refused: false, ...more,
 });
@@ -197,7 +199,18 @@ describe("what a Mac says of itself", () => {
     ["with a fault of its own", {}, { cannot_build: "the disk is read-only" }, "Mac mini cannot work right now.", /It says: the disk is read-only\. It tries again by itself/],
     ["silent", { lastSeenAt: "2026-12-26T06:00:00Z" }, { cannot_build: "" }, "Mac mini is silent.", /No sign since.*What it earned is safe.*Wake it.*Look at its internet.*Sign in on it once/],
     ["stopped by us", { status: "PROVIDER_STATUS_SUSPENDED" }, { cannot_build: "" }, "Mac mini takes no work.", /ioGrid has stopped it\. Write to us/],
-    ["too small", small, undefined, "Mac mini is connected.", /need 16 GB of memory, and this Mac has 8\. Its turn comes with the VPN/],
+    ["of another kind", intel, undefined, "Mac mini is connected.", /need an Apple chip, and this Mac has none\. Its turn comes with the VPN/],
+    ["small, and everything off", small, undefined, "Mac mini is switched off.",
+      /This Mac has 8 GB: it runs Android phones\. Building apps and iPhones need 16\. They are off, so it earns nothing\. Only you can switch them on, at the Mac itself/],
+    ["small, with a program that runs nothing there", older("0.1.8"), undefined, "Mac mini is switched off.",
+      /it runs Android phones\..*First it needs version 0\.1\.9 of the program\. Then only you can switch the phones on/],
+    ["small, and it gets ready", { ...small, capabilities: { androidBuildEnabled: true } }, { cannot_build: `${FIRST}making the image for Android` },
+      "Mac mini is getting ready.", /That takes an hour or more\./],
+    ["small, and nobody has looked at it", { ...small, capabilities: { androidBuildEnabled: true }, buildCheck: { checked: false } }, { cannot_build: "" },
+      "Mac mini waits for our look.", /Ask us, the answer comes within a day\. Until then nothing runs on it\./],
+    ["small, and it reports a little less", { ...older("0.1.9"), hostInfo: { ...older("0.1.9").hostInfo, totalMemoryMib: "8100" } }, undefined,
+      "Mac mini is switched off.", /This Mac has 8 GB: it runs Android phones\./],
+    ["small, and its phones are on", { ...small, capabilities: { androidBuildEnabled: true } }, { cannot_build: "" }, "Mac mini is ready.", /Nobody needs it right now/],
     ["with everything off", { capabilities: {} }, undefined, "Mac mini is switched off.", /Only you can switch that on, at the Mac itself/],
     ["changing over", {}, { cannot_build: "", renews: true }, "Mac mini is changing over.", /The last work there goes to its end/],
     ["taking a new version", {}, { cannot_build: UPDATES }, "Mac mini is changing over.", /Then it takes its new version/],
@@ -223,8 +236,40 @@ describe("what a Mac says of itself", () => {
     expect(bar()).toHaveClass("moves");
   });
 
-  it("a small one hears one friendly sentence, and nothing that sounds as if it was for nothing", async () => {
+  it("a Mac with 8 GB has one switch, for Android phones", async () => {
+    const names = () => screen.getAllByRole("switch").map((s) => s.getAttribute("aria-label"));
     providers = [mac(small)];
+    macs = {};
+    await open();
+    expect(names()).toEqual(["Android phones"]);
+    expect(page()).toHaveTextContent(/Android phonesOff\. You can switch it on at the Mac itself\..*How to switch it on.*iogridd connect/);
+    expect(page()).not.toHaveTextContent(/IOGRID_IOS_RUNNER|Not on this one|0\.1\.9 of/);
+
+    // One version before: nothing says that it can be switched on today.
+    providers = [mac(older("0.1.8"))];
+    await open();
+    expect(names()).toEqual(["Android phones"]);
+    expect(page()).toHaveTextContent(/Android phonesOff\. It needs version 0\.1\.9 of the program first\./);
+    expect(page()).toHaveTextContent(/First it needs version 0\.1\.9 of the program\. This page says when that is there for it\.\s*Then run this/);
+    expect(page()).not.toHaveTextContent(/You can switch it on at the Mac itself|install\/mac/);
+
+    // It was connected when nothing ran on it, and its program does not even know the switches.
+    providers = [mac(older("0.1.6"))];
+    await open();
+    expect(page()).toHaveTextContent(/First it needs version 0\.1\.9 of the program\. Run this line in the Terminal of the Mac:curl -fsSL \S+\/install\/mac \| sh/);
+    expect(page()).not.toHaveTextContent("IOGRID_IOS_RUNNER");
+
+    // What can never run there can be switched off.
+    providers = [mac({ ...small, capabilities: { iosBuildEnabled: true, androidBuildEnabled: true } })];
+    macs = { [MAC]: { cannot_build: "", hears: true } };
+    await open();
+    expect(names()).toEqual(["Android phones", "iPhones and builds"]);
+    expect(page()).toHaveTextContent("On. Uses 8 GB of the disk, and 4 GB of memory while a phone runs.");
+    expect(page()).not.toHaveTextContent("How to switch it on");
+  });
+
+  it("one that can never do it hears one friendly sentence, and nothing that sounds as if it was for nothing", async () => {
+    providers = [mac(intel)];
     macs = {};
     await open();
     expect(page()).not.toHaveTextContent(/pointless|useless|earns nothing|cannot earn|too small/);

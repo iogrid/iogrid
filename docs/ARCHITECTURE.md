@@ -877,8 +877,8 @@ The limits in `config.toml` (idle time, GB per month, processor, memory) do not 
 | Service | LaunchDaemons `org.iogrid.daemon` and `org.iogrid.vm-host` in `/Library/LaunchDaemons`, account `_iogrid`; `org.iogrid.tools` and `org.iogrid.update`, root, only while they get the tools or a new version | systemd user unit `~/.config/systemd/user/iogridd.service`; a VPN exit: system unit `iogridd.service`, account `iogrid` | Windows service `iogridd`, account LocalService |
 | Identity and settings | `/private/var/iogrid`, only for that account | `~/.iogrid`; a VPN exit: `/var/lib/iogrid` | `%ProgramData%\iogrid` |
 | Log | `/private/var/log/iogrid/iogridd.log` | the journal | `%ProgramData%\iogrid\iogridd.log` |
-| Only after a yes to builds: tools | `/usr/local/libexec/iogrid`, owned by root | — | — |
-| Only after a yes to builds: VMs and images | `/private/var/iogrid/tart`, 50 GB or more for the iPhone, 8 GB for Android | — | — |
+| Only after a yes to builds or phones: tools | `/usr/local/libexec/iogrid`, owned by root | — | — |
+| Only after a yes to builds or phones: VMs and images | `/private/var/iogrid/tart`, 50 GB or more for the iPhone, 8 GB for Android | — | — |
 
 The installer does not install Docker (container work is switched off in the program). Options, exit codes and tests:
 [`installer/README.md`](../installer/README.md).

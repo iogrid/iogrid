@@ -264,7 +264,7 @@ func TestAndroid_EndsByTheSweep(t *testing.T) {
 }
 
 // While one Mac is all that there is for a platform, its demos wait behind the builds. For
-// the other platform, with two Macs, they do not.
+// the other platform, with two Macs, they do not, once both could run one of these builds.
 func TestAndroid_DemosOfEachPlatform(t *testing.T) {
 	e := newBuildEnv(t)
 	d := e.replica()
@@ -298,20 +298,26 @@ func TestAndroid_DemosOfEachPlatform(t *testing.T) {
 	}
 	both, iphone := e.androidMac("both", 1, 12288), newMac("iphone")
 	for _, m := range []*store.Mac{&both, &iphone} {
-		m.LastPollAt = d.now()
+		m.LastPollAt, m.Trusted = d.now(), true
 		if err := e.st.SaveMac(bg, m); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if got := order(); !slices.Equal(got, []string{forIPhone.ID, build.ID, forAndroid.ID}) {
-		t.Errorf("order %v, want the iPhone, the build, Android", got)
+	// The second Mac can run a demo for the iPhone, and not the build: that needs the first one.
+	if got := order(); !slices.Equal(got, []string{build.ID, forAndroid.ID, forIPhone.ID}) {
+		t.Errorf("order %v, want the build first", got)
+	}
+	e.elapsed += time.Second
+	second := e.submit(d)
+	if got := order(); !slices.Equal(got, []string{forIPhone.ID, build.ID, second.ID, forAndroid.ID}) {
+		t.Errorf("order %v, want the iPhone, the builds, Android", got)
 	}
 	before, next, err := d.BuildsBefore(bg, forAndroid)
-	if err != nil || before != 1 || next != 1 {
+	if err != nil || before != 2 || next != 2 {
 		t.Errorf("before the demo: %d, %d, %v", before, next, err)
 	}
 	d.DemosWait = DemosFirst
-	if got := order(); !slices.Equal(got, []string{forAndroid.ID, forIPhone.ID, build.ID}) {
+	if got := order(); !slices.Equal(got, []string{forAndroid.ID, forIPhone.ID, build.ID, second.ID}) {
 		t.Errorf("order %v, want both demos before the build", got)
 	}
 }

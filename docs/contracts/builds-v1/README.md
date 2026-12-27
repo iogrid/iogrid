@@ -67,6 +67,10 @@ provider is trusted, or the order has `any_owner`; `images` has its image and `c
 is not more than the poll's; there is room in `max_builds`. An iPhone order needs 8192, and a poll with `memory_mib` that says less gets none. The memory of
 all orders in one answer is added up.
 
+A Mac with 8 GB has 4096 MiB for others: one phone. From version 0.1.9 on its program says `platforms=android`, `max_builds=1`, `memory_mib=4096` and
+`machines_mib=4096`, and so it gets phones and nothing else; every order that is no demo it gives back (`failed`, `-1`, `retry`), whatever memory that names.
+The same holds for each Mac below 16 GB, with what is left beside the 4096 for itself.
+
 An order that waits only because the memory is taken holds back those behind it in the line: such a one goes to this provider only if it would also fit beside the
 one that waits. So smaller orders never take the memory for which a bigger one waits. Only builds do go past where the one that waits could not begin beside the demos that run there, as nobody knows when a demo ends. Where that memory is only still taken by a machine whose order is over,
 the poll brings nothing from behind the one that waits: the next poll finds the memory free. That needs `machines_mib`; without it a smaller one may still go first.
