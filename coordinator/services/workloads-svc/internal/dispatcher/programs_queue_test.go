@@ -243,6 +243,32 @@ func TestPrograms_CopiesStayApartWhileNobodySaysWhoseComputersTheyAre(t *testing
 	e.hands(d, b, second)
 }
 
+// Two people live in one home, and one of their computers comes over IPv4, the other over IPv6. Nobody can see from
+// these addresses whether it is one home, so the second copy waits for one of which it can be seen.
+func TestPrograms_AHomeHasTwoKindsOfAddresses(t *testing.T) {
+	e := newBuildEnv(t)
+	d := e.programs()
+	at := func(id, address string) store.Mac {
+		m := e.computer(id, "owner "+id)
+		m.Address = address
+		return m
+	}
+	first, second := e.run(d, "p", 1, 2, nil), e.run(d, "p", 2, 2, nil)
+	e.elapsed = betterFirst
+	a := e.hands(d, at("a", "2001:db8:1:2::/64"), first)
+	e.stage(d, a, store.StageReady)
+	for id, address := range map[string]string{"b": "192.0.2.7", "c": "2001:db8:1:3::/64"} {
+		m := at(id, address)
+		e.hands(d, m)
+		claim := &store.Assignment{ID: uuid.NewString(), WorkloadID: second.ID, ProviderID: id, LatestStatus: store.StatusDispatched, CreatedAt: d.now()}
+		if err := e.st.ClaimProgram(bg, claim); !errors.Is(err, store.ErrInvalidState) {
+			t.Errorf("the store gives the other copy to %s: %v", address, err)
+		}
+	}
+	e.waits(d, second, 1, waitingForProgram[sameHome])
+	e.hands(d, at("d", "2001:db8:2::/64"), second)
+}
+
 // Both copies wait, and both computers of one owner ask two replicas at the same moment.
 func TestPrograms_TwoReplicasKeepTheCopiesApart(t *testing.T) {
 	e := newBuildEnv(t)

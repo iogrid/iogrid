@@ -128,14 +128,14 @@ func programFit(m store.Mac, w *store.Workload) fit {
 }
 
 // apart reports whether m may have w beside the other copies of the program: never at the same owner,
-// and never behind the same address. What is not known counts as the same.
+// and never in the same home. What is not known counts as the same.
 func apart(m store.Mac, w *store.Workload, runs []store.ProgramRun) bool {
 	if w.Program.Copies > 1 && (m.Address == "" || m.OwnerUserID == "") {
 		return false
 	}
 	return !slices.ContainsFunc(runs, func(r store.ProgramRun) bool {
 		return r.Live && r.WorkloadID != w.ID &&
-			(r.ProviderID == m.ProviderID || store.MaybeSame(r.OwnerUserID, m.OwnerUserID) || store.MaybeSame(r.Address, m.Address))
+			(r.ProviderID == m.ProviderID || store.MaybeSame(r.OwnerUserID, m.OwnerUserID) || store.MaybeOneHome(r.Address, m.Address))
 	})
 }
 
