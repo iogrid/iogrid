@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -626,27 +627,196 @@ func TestATranscript(t *testing.T) {
 	for _, more := range []int{1, 1000 << 10} {
 		body, contentType = form(make([]byte, maxSound+more), "model", "whisper-large-v3-turbo")
 		all, _ := io.ReadAll(body)
-		conn, err := net.Dial("tcp", strings.TrimPrefix(w.url, "http://"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer func() { _ = conn.Close() }()
-		_, err = fmt.Fprintf(conn, "POST /v1/ai/audio/transcriptions HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer %s\r\nContent-Type: %s\r\nContent-Length: %d\r\n\r\n", aKey, contentType, len(all))
-		for _, part := range [][]byte{all[:maxSound+more/2], all[maxSound+more/2:]} {
-			if err == nil {
-				_, err = conn.Write(part)
-			}
-			time.Sleep(700 * time.Millisecond)
-		}
-		if err != nil {
-			t.Errorf("%d bytes too many: they cannot be sent: %v", more, err)
-		}
-		resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
-		if err != nil {
-			t.Fatalf("%d bytes too many: %v", more, err)
-		}
-		says(t, resp, http.StatusRequestEntityTooLarge, "too_large")
+		says(t, w.sendsFirst("/v1/ai/audio/transcriptions", aKey, contentType, all, maxSound+more/2), http.StatusRequestEntityTooLarge, "too_large")
 	}
+}
+
+// sendsFirst is a customer who sends everything before looking for an answer, as most programs do, and the
+// end of it late.
+func (w *world) sendsFirst(path, key, contentType string, body []byte, at int) *http.Response {
+	w.t.Helper()
+	conn, err := net.Dial("tcp", strings.TrimPrefix(w.url, "http://"))
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	w.t.Cleanup(func() { _ = conn.Close() })
+	_, err = fmt.Fprintf(conn, "POST %s HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer %s\r\nContent-Type: %s\r\nContent-Length: %d\r\n\r\n", path, key, contentType, len(body))
+	for _, part := range [][]byte{body[:at], body[at:]} {
+		if err == nil {
+			_, err = conn.Write(part)
+		}
+		time.Sleep(700 * time.Millisecond)
+	}
+	if err != nil {
+		w.t.Errorf("%s: it cannot be sent: %v", path, err)
+	}
+	resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	if err != nil {
+		w.t.Fatalf("%s: %v", path, err)
+	}
+	return resp
+}
+
+// broken is a check of keys that does not answer.
+type brokenKeys struct{}
+
+func (brokenKeys) Validate(context.Context, string) (auth.Identity, error) {
+	return auth.Identity{}, errors.New("no answer")
+}
+
+// Whatever the no is about, the customer reads it and does not find a broken connection.
+func TestANoIsHeardByWhoStillSends(t *testing.T) {
+	w := newWorld(t, "whisper-large-v3-turbo", answers)
+	sound, contentType := form(make([]byte, 3<<20), "model", "whisper-large-v3-turbo", "language", "English")
+	recording, _ := io.ReadAll(sound)
+	sent := func(path, key string) *http.Response {
+		if strings.HasSuffix(path, "transcriptions") {
+			return w.sendsFirst(path, key, contentType, recording, 1<<20)
+		}
+		return w.sendsFirst(path, key, "application/json", make([]byte, 3<<20), 1<<20)
+	}
+	for _, path := range []string{"/v1/ai/audio/transcriptions", "/v1/ai/audio/speech", "/v1/ai/chat/completions"} {
+		says(t, sent(path, "a-wrong-key-of-somebody-00"), http.StatusUnauthorized, "invalid_api_key")
+	}
+	says(t, sent("/v1/ai/audio/transcriptions", aKey), http.StatusBadRequest, "bad_request") // the language stands before the sound
+	w.door.mu.Lock()
+	w.door.bytes += maxBodies
+	w.door.mu.Unlock()
+	for _, path := range []string{"/v1/ai/audio/transcriptions", "/v1/ai/chat/completions"} {
+		says(t, sent(path, aKey), http.StatusServiceUnavailable, "model_busy")
+	}
+	w.door.mu.Lock()
+	w.door.bytes -= maxBodies
+	w.door.mu.Unlock()
+	w.door.Customers = brokenKeys{}
+	says(t, sent("/v1/ai/audio/transcriptions", aKey), http.StatusServiceUnavailable, "try_again_later")
+}
+
+// plainSound is a WAV of that length, with something else before it. A second of it has a hundred bytes.
+func plainSound(seconds int) []byte {
+	b := []byte("RIFF....WAVEfmt \x10\x00\x00\x00\x01\x00\x01\x00\x64\x00\x00\x00\x64\x00\x00\x00\x01\x00\x08\x00LIST\x03\x00\x00\x00abc\x00data")
+	b = binary.LittleEndian.AppendUint32(b, uint32(100*seconds))
+	return append(b, bytes.Repeat([]byte("s"), 100*seconds)...)
+}
+
+// slow is a Mac that takes a sound of so many seconds, as it has measured, and refuses each one that is sent here.
+func slow(seconds string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		w.Header().Set("Iogrid-Longest-Sound-S", seconds)
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = io.WriteString(w, `{"error":{"message":"A sound may be x minutes long. Please send it in parts."}}`)
+	}
+}
+
+func hears(w http.ResponseWriter, r *http.Request) {
+	_, _ = io.Copy(io.Discard, r.Body)
+	_, _ = io.WriteString(w, `{"duration":61.2,"text":"runs"}`)
+}
+
+// A sound that is too long for a slow Mac goes to a faster one. Where there is none the customer hears it soon, and
+// how long it may be.
+func TestASoundThatIsTooLongForAComputer(t *testing.T) {
+	const model = "whisper-large-v3-turbo"
+	send := func(w *world, sound []byte) *http.Response {
+		w.t.Helper()
+		body, contentType := form(sound, "model", model)
+		return w.post("/v1/ai/audio/transcriptions", contentType, body)
+	}
+	refused := func(w *world, sound []byte, seconds, minutes string) {
+		w.t.Helper()
+		resp := send(w, sound)
+		raw, _ := io.ReadAll(resp.Body)
+		resp.Body = io.NopCloser(bytes.NewReader(raw))
+		says(w.t, resp, http.StatusRequestEntityTooLarge, "too_slow")
+		if got := resp.Header.Get("Iogrid-Longest-Sound-S"); got != seconds || !strings.Contains(string(raw), "at most "+minutes+" minutes") {
+			w.t.Errorf("the customer reads %q and %s, want %s", got, raw, seconds)
+		}
+	}
+	packed := []byte("a packed sound: nobody knows its length before it is read")
+
+	t.Run("a faster one takes it", func(t *testing.T) {
+		gone := func(http.ResponseWriter, *http.Request) { panic(http.ErrAbortHandler) }
+		w := newWorld(t, model, slow("150"), slow("300"), gone, hears)
+		w.homes[3].checked = true
+		for range 12 { // a no because of the length is none of the two attempts
+			if resp := send(w, packed); resp.StatusCode != http.StatusOK {
+				t.Errorf("%d", resp.StatusCode)
+			}
+		}
+		for w.homes[0].asked == 0 || w.homes[1].asked == 0 { // each has said by then how long it may be
+			_ = send(w, packed)
+		}
+		asked := w.homes[0].asked + w.homes[1].asked
+		for range 8 {
+			if resp := send(w, plainSound(301)); resp.StatusCode != http.StatusOK {
+				t.Errorf("%d", resp.StatusCode)
+			}
+		}
+		if now := w.homes[0].asked + w.homes[1].asked; now != asked {
+			t.Errorf("a sound whose length is known went %d times to a Mac that does not take it", now-asked)
+		}
+		// All others are at work: then it is worth to come again.
+		w.homes[2].err, w.homes[3].err = line.ErrBusy, line.ErrBusy
+		says(t, send(w, plainSound(301)), http.StatusServiceUnavailable, "model_busy")
+	})
+	t.Run("there is none", func(t *testing.T) {
+		w := newWorld(t, model, slow("150"), slow("300"))
+		refused(w, packed, "300", "5")
+		if a, b := w.homes[0].asked, w.homes[1].asked; b != 1 || a > 1 {
+			t.Errorf("they were asked %d and %d times", a, b)
+		}
+		w.homes[1].gone = true
+		refused(w, packed, "150", "2.5")
+		before := w.homes[0].asked
+		refused(w, plainSound(151), "150", "2.5")
+		if w.homes[0].asked != before {
+			t.Error("the sound was sent although its length is known")
+		}
+		w.costs()
+	})
+	t.Run("a shorter one goes there", func(t *testing.T) {
+		says := "150"
+		w := newWorld(t, model, func(rw http.ResponseWriter, r *http.Request) {
+			if says != "" {
+				rw.Header().Set("Iogrid-Longest-Sound-S", says)
+			}
+			hears(rw, r)
+		})
+		// The first one tells it, and nothing of that goes to the customer.
+		for _, sound := range [][]byte{plainSound(60), plainSound(150)} {
+			if resp := send(w, sound); resp.StatusCode != http.StatusOK || resp.Header.Get("Iogrid-Longest-Sound-S") != "" {
+				t.Errorf("%d %v", resp.StatusCode, resp.Header)
+			}
+		}
+		refused(w, plainSound(200), "150", "2.5")
+		says = "" // it has measured itself anew, and takes as long ones as any
+		for _, sound := range [][]byte{plainSound(60), plainSound(200)} {
+			if resp := send(w, sound); resp.StatusCode != http.StatusOK {
+				t.Errorf("%d", resp.StatusCode)
+			}
+		}
+	})
+	t.Run("an old word does not count", func(t *testing.T) {
+		w := newWorld(t, model, hears)
+		w.door.longest["pc-1/"+model] = takes{time.Second, time.Now().Add(-2 * time.Hour)}
+		if resp := send(w, plainSound(200)); resp.StatusCode != http.StatusOK {
+			t.Errorf("%d", resp.StatusCode)
+		}
+	})
+	for _, wrong := range []string{"", "0", "-1", "1e3", "99999"} {
+		w := newWorld(t, model, slow(wrong))
+		says(t, send(w, packed), http.StatusBadRequest, "bad_request")
+	}
+	t.Run("it was too slow", func(t *testing.T) {
+		never := func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusGatewayTimeout) }
+		w := newWorld(t, model, never, never)
+		says(t, send(w, packed), http.StatusGatewayTimeout, "too_slow")
+		if asked := w.homes[0].asked + w.homes[1].asked; asked != 1 {
+			t.Errorf("the customer waited %d times", asked)
+		}
+		w.costs()
+	})
 }
 
 // What a computer says about its own work comes from somebody's home.
@@ -676,6 +846,21 @@ func TestHowLongASoundCanBe(t *testing.T) {
 	}
 	if got := (&recording{sound: make([]byte, 7500)}).longest(); got != 10*time.Second {
 		t.Errorf("7500 bytes of packed sound can be %s", got)
+	}
+	// Its own length, where nothing else in the file counts.
+	endless := plainSound(61)
+	copy(endless[52:], "\xff\xff\xff\xff") // as a program writes it that does not know the end
+	for name, c := range map[string]struct {
+		sound []byte
+		want  time.Duration
+	}{
+		"a plain one": {plainSound(61), 61 * time.Second}, "with a name behind it": {append(plainSound(61), plainSound(9)...), 61 * time.Second},
+		"without a length": {endless, 61 * time.Second}, "it breaks off": {plainSound(61)[:46], 0}, "packed": {make([]byte, 7500), 0},
+		"no rate": {append([]byte("RIFF....WAVEfmt \x10\x00\x00\x00\x01\x00\x00\x00"), make([]byte, 90)...), 0},
+	} {
+		if got := (&recording{sound: c.sound}).plain(); got != c.want {
+			t.Errorf("%s: %s, want %s", name, got, c.want)
+		}
 	}
 }
 

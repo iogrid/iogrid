@@ -29,7 +29,7 @@ import (
 // Computer is what the door has to know of a computer before a customer's words go there.
 type Computer struct {
 	Owner string // he earns 85 % of what is charged
-	// Checked by ioGrid. No other computer gets a call, whatever the queue has put there.
+	// Checked by ioGrid, and its owner has agreed. No other computer gets a call, whatever the queue has put there.
 	Checked bool
 }
 
@@ -57,6 +57,7 @@ type Door struct {
 	open      map[string]int // calls that a run has now
 	bytes     int64          // of the bodies in memory
 	computers map[string]known
+	longest   map[string]takes // by computer and model
 }
 
 type known struct {
@@ -64,8 +65,14 @@ type known struct {
 	at time.Time
 }
 
+// takes is how long a sound may be for a computer that takes no longer ones.
+type takes struct {
+	most time.Duration
+	at   time.Time
+}
+
 func New(o Options) *Door {
-	return &Door{Options: o, open: map[string]int{}, computers: map[string]known{}}
+	return &Door{Options: o, open: map[string]int{}, computers: map[string]known{}, longest: map[string]takes{}}
 }
 
 // Mount attaches the three routes. Whoever sends or takes nothing for idle is not waited for.
@@ -148,6 +155,7 @@ type call struct {
 	contentType string
 	body        []byte
 	within      time.Duration
+	atLeast     time.Duration // so long is the sound; 0: nobody knows before it is read
 }
 
 // answer is what a copy says. end has to be called, with what is charged: 0 for a call that failed.
@@ -160,19 +168,30 @@ type answer struct {
 func (d *Door) ask(ctx context.Context, c call) (*answer, *failure) {
 	tried := map[string]bool{}
 	var last *failure
-	for range attempts {
+	for left := attempts; left > 0; {
 		run, owner, no := d.pick(ctx, c, tried)
 		if no != nil {
-			if last != nil {
+			// One that takes such a sound is at work, or those that are left take a longer one than the last.
+			better := last != nil && last.longest > 0 && (no == full || no.longest > last.longest)
+			if last != nil && !better {
 				no = last
 			}
 			return nil, no
 		}
 		tried[run.ID] = true
 		a, no, again := d.try(ctx, c, run, owner)
-		if no == nil {
+		switch {
+		case no == nil:
 			return a, nil
+		case no.longest > 0:
+			// It has not worked on it, so this is no attempt. Whoever takes no more than that is not asked.
+			c.atLeast = max(c.atLeast, no.longest+1)
+			if last == nil || last.longest > 0 && last.longest < no.longest {
+				last = no
+			}
+			continue
 		}
+		left--
 		if last = no; !again || ctx.Err() != nil {
 			return nil, no
 		}
@@ -202,6 +221,7 @@ func (d *Door) pick(ctx context.Context, c call, tried map[string]bool) (program
 	d.Lines.Await(ctx, left...)
 	mathrand.Shuffle(len(runs), func(i, j int) { runs[i], runs[j] = runs[j], runs[i] })
 	owners := map[string]string{}
+	var longest time.Duration // of those for which it is too long
 	for _, run := range runs {
 		if tried[run.ID] || !d.Lines.Alive(run.ProviderID) {
 			continue
@@ -210,12 +230,19 @@ func (d *Door) pick(ctx context.Context, c call, tried map[string]bool) (program
 		case err != nil:
 			d.Logger.WarnContext(ctx, "a computer with a model gets no calls: it is not known", "provider_id", run.ProviderID, "error", err.Error())
 		case !pc.Checked || pc.Owner == "":
-			d.Logger.ErrorContext(ctx, "a computer with a model gets no calls: ioGrid has not checked it", "provider_id", run.ProviderID)
+			d.Logger.ErrorContext(ctx, "a computer with a model gets no calls: ioGrid has not checked it, or its owner has not agreed to the terms", "provider_id", run.ProviderID)
 		default:
+			if most := d.takes(run.ProviderID, m); most > 0 && most < c.atLeast {
+				longest = max(longest, most)
+				continue
+			}
 			owners[run.ID] = pc.Owner
 		}
 	}
 	if len(owners) == 0 {
+		if longest > 0 {
+			return programs.Run{}, "", tooLong(longest)
+		}
 		return programs.Run{}, "", nobody
 	}
 	d.mu.Lock()
@@ -239,6 +266,34 @@ func (d *Door) release(run string) {
 	if d.open[run]--; d.open[run] <= 0 {
 		delete(d.open, run)
 	}
+}
+
+// says keeps what a computer says about the longest sound that it takes, and returns it. A computer that takes
+// as long ones as any says nothing: 0.
+func (d *Door) says(provider string, m Model, h http.Header) time.Duration {
+	if m.Kind != Transcript {
+		return 0
+	}
+	n, err := strconv.ParseUint(h.Get(longestSound), 10, 12)
+	most := time.Duration(n) * time.Second
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if err != nil || most == 0 {
+		delete(d.longest, provider+"/"+m.Name)
+		return 0
+	}
+	d.longest[provider+"/"+m.Name] = takes{most, time.Now()}
+	return most
+}
+
+// takes is what says has kept, for an hour: a computer may have measured itself anew.
+func (d *Door) takes(provider string, m Model) time.Duration {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if t, ok := d.longest[provider+"/"+m.Name]; ok && time.Since(t.at) < time.Hour {
+		return t.most
+	}
+	return 0
 }
 
 // computer asks once a minute. While nobody answers, the last answer counts for ten.
@@ -312,6 +367,7 @@ func (d *Door) try(ctx context.Context, c call, run programs.Run, owner string) 
 		return nil, broken, true
 	}
 	if resp.StatusCode < 300 {
+		d.says(run.ProviderID, c.model, resp.Header)
 		return &answer{resp, func(units int) {
 			_ = resp.Body.Close()
 			finish(units, "answered")
@@ -323,7 +379,14 @@ func (d *Door) try(ctx context.Context, c call, run programs.Run, owner string) 
 	switch {
 	case resp.StatusCode == http.StatusServiceUnavailable, resp.StatusCode == http.StatusTooManyRequests:
 		return nil, full, true
+	case resp.StatusCode == http.StatusGatewayTimeout: // it has worked on it for as long as we wait
+		return nil, late, false
 	case resp.StatusCode == http.StatusBadRequest && said != "":
+		if resp.Header.Get(longestSound) != "" {
+			if most := d.says(run.ProviderID, c.model, resp.Header); most > 0 {
+				return nil, tooLong(most), true
+			}
+		}
 		return nil, bad(said), false
 	}
 	return nil, broken, true

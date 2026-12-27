@@ -261,6 +261,53 @@ func TestWhatTheDoorSaysItself(t *testing.T) {
 	w.nothingOpen()
 }
 
+// A customer who sends a whole request before looking for the answer, and the end of it late, reads our no and
+// does not find a broken connection.
+func TestANoIsHeardByWhoStillSends(t *testing.T) {
+	w := newWorld(t, func(http.ResponseWriter, *http.Request) { t.Error("it came to the program") })
+	const size = 2 << 20
+	no := func(what, program, key string, status int, code string) {
+		t.Helper()
+		conn, err := net.Dial("tcp", strings.TrimPrefix(strings.Split(w.url, "/v1")[0], "http://"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = conn.Close() }()
+		_, err = fmt.Fprintf(conn, "POST /v1/programs/%s/http/ HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer %s\r\nContent-Length: %d\r\n\r\n", program, key, size)
+		for range 2 {
+			if err == nil {
+				_, err = conn.Write(make([]byte, size/2))
+			}
+			time.Sleep(500 * time.Millisecond)
+		}
+		if err != nil {
+			t.Errorf("%s: it cannot be sent: %v", what, err)
+		}
+		_ = conn.SetReadDeadline(time.Now().Add(soon))
+		resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+		if err != nil || resp.StatusCode != status || resp.Header.Get("Iogrid-Error") != code {
+			t.Errorf("%s: %+v, %v, want %d %s", what, resp, err, status, code)
+		}
+	}
+	no("a wrong key", program, key+"x", http.StatusUnauthorized, "invalid_api_key")
+	no("no such program", strings.Repeat("0", 32), key, http.StatusNotFound, "not_found")
+	free := make([]func(), atOnce)
+	for i := range free {
+		free[i], _ = w.door.enter("mine/"+program, atOnce)
+	}
+	no("sixteen at once", program, key, http.StatusTooManyRequests, "too_many")
+	for _, f := range free {
+		f()
+	}
+	w.homes["one"] = nil
+	no("no computer", program, key, http.StatusServiceUnavailable, "computer_gone")
+	w.runs = nil
+	no("nothing ready", program, key, http.StatusServiceUnavailable, "not_ready")
+	w.err = errors.New("the database is away")
+	no("no database", program, key, http.StatusServiceUnavailable, "unavailable")
+	w.nothingOpen()
+}
+
 func TestEightMegabytesEachWay(t *testing.T) {
 	w := newWorld(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/long" {

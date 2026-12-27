@@ -2,9 +2,12 @@ package ai
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strconv"
 	"time"
+
+	sharedserver "github.com/iogrid/iogrid/coordinator/shared/server"
 )
 
 // failure is an answer that says no, in the form of OpenAI's.
@@ -12,6 +15,7 @@ type failure struct {
 	status        int
 	code, message string
 	again         time.Duration // when it is worth to come back; 0: that is not said
+	longest       time.Duration // the sound was longer than this, which is what the computer takes; 0: that is not it
 }
 
 // The words that OpenAI's libraries know for a kind of error.
@@ -44,11 +48,33 @@ func (f *failure) write(w http.ResponseWriter) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Iogrid-Error", f.code) // as at the other doors, for whoever reads no JSON
+	if f.longest > 0 {
+		w.Header().Set(longestSound, strconv.Itoa(int(f.longest.Seconds())))
+	}
 	if f.again > 0 {
 		w.Header().Set("Retry-After", strconv.Itoa(int(f.again.Seconds())))
 	}
 	w.WriteHeader(f.status)
 	_, _ = w.Write(f.body())
+}
+
+// refuse says no before the call has gone to a computer. Whoever is still sending a sound hears it too.
+func (f *failure) refuse(w http.ResponseWriter, r *http.Request) {
+	if f.status != http.StatusRequestTimeout {
+		sharedserver.ReadOn(w, r, 2*maxSound)
+	}
+	f.write(w)
+}
+
+// longestSound is the header in which a computer says how long a sound may be that it takes, in seconds: as much
+// as it can write down in time, by what it has measured itself. The customer reads it with our no.
+const longestSound = "Iogrid-Longest-Sound-S"
+
+// tooLong is no server's error: with one of those the libraries of OpenAI send the same sound again.
+func tooLong(most time.Duration) *failure {
+	return &failure{status: http.StatusRequestEntityTooLarge, code: "too_slow", longest: most,
+		message: fmt.Sprintf("The computers with this model that are there now write down at most %.3g minutes of sound in one call. "+
+			"Please send it in parts. This call is free.", most.Minutes())}
 }
 
 func bad(message string) *failure {

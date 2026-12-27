@@ -78,6 +78,10 @@ func pretendWhisper(port string) {
 		if r.FormValue("prompt") == "end" {
 			os.Exit(3)
 		}
+		if r.FormValue("prompt") == "wait" {
+			<-r.Context().Done()
+			return
+		}
 		if r.FormValue("language") == "xx" {
 			w.WriteHeader(http.StatusUnprocessableEntity) // transcribe-server alone says this
 			return
@@ -293,9 +297,21 @@ func TestTranscribe(t *testing.T) {
 	for seconds, want := range map[int]int{60: http.StatusOK, 61: http.StatusBadRequest} {
 		long := make([]byte, seconds*perSec)
 		status, body := hear(t, url, append(wavHead(16000, len(long)), long...))
-		if status != want || (want != http.StatusOK && !strings.Contains(body, "may be 1 minutes long")) {
+		if status != want || (want != http.StatusOK && !strings.Contains(body, `"A sound may be 1 minutes long. Please send it in parts."`)) { // iogridd reads its beginning
 			t.Errorf("%d seconds of 60: %d %s", seconds, status, body)
 		}
+	}
+	clean(t, o.scratch)
+
+	// Too slow is no fault of the program, and the next call goes on.
+	hurried := o
+	hurried.timeout = 2 * time.Second
+	inTime, _ := opened(t, startTranscribe, hurried)
+	if status, body := hear(t, inTime, whole, "prompt", "wait"); status != http.StatusGatewayTimeout || !strings.Contains(body, "It took too long.") {
+		t.Errorf("a call without an end: %d %s", status, body)
+	}
+	if status, body := hear(t, inTime, whole); status != http.StatusOK {
+		t.Errorf("the next one: %d %s", status, body)
 	}
 	clean(t, o.scratch)
 

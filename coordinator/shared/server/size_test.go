@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -184,6 +185,34 @@ func TestBodySize_SendsFirst(t *testing.T) {
 	_ = conn.SetReadDeadline(time.Now().Add(readOnWithin / 2))
 	if resp, err := http.ReadResponse(bufio.NewReader(conn), nil); err != nil || resp.StatusCode != http.StatusRequestEntityTooLarge {
 		t.Errorf("who asks before: %+v, %v", resp, err)
+	}
+}
+
+// Who sends a little now and then is not waited for longer than the others, also where a file may take its time.
+func TestReadOn_AnEndlessBody(t *testing.T) {
+	t.Parallel()
+	srv := httptest.NewServer(IdleLimit(time.Minute)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ReadOn(w, r, 1<<20)
+		w.WriteHeader(http.StatusUnauthorized)
+	})))
+	t.Cleanup(srv.Close)
+	conn, err := net.Dial("tcp", srv.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	_, _ = fmt.Fprintf(conn, "POST / HTTP/1.1\r\nHost: x\r\nContent-Length: %d\r\n\r\n", 1<<20)
+	go func() {
+		for { // until it is closed
+			if _, err := conn.Write([]byte("x")); err != nil {
+				return
+			}
+			time.Sleep(readOnWithin / 20)
+		}
+	}()
+	_ = conn.SetReadDeadline(time.Now().Add(3 * readOnWithin))
+	if resp, err := http.ReadResponse(bufio.NewReader(conn), nil); err != nil || resp.StatusCode != http.StatusUnauthorized {
+		t.Errorf("%+v, %v", resp, err)
 	}
 }
 

@@ -18,7 +18,6 @@ import (
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/auth"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/line"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/programs"
-	sharedserver "github.com/iogrid/iogrid/coordinator/shared/server"
 )
 
 const (
@@ -51,35 +50,34 @@ func New(log *slog.Logger, customers auth.Validator, directory programs.Director
 }
 
 func (d *Door) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	headers := r.Header.Clone()
+	headers, no := r.Header.Clone(), early{w, r}
 	who, err := d.customers.Validate(r.Context(), takeKey(headers))
 	if errors.Is(err, auth.ErrInvalidKey) {
-		refuse(w, http.StatusUnauthorized, "invalid_api_key", "This needs one of your ioGrid keys, in Authorization or in X-Iogrid-Api-Key.")
+		refuse(no, http.StatusUnauthorized, "invalid_api_key", "This needs one of your ioGrid keys, in Authorization or in X-Iogrid-Api-Key.")
 		return
 	}
 	if err != nil {
-		d.fault(w, r, "a key could not be checked", err)
+		d.fault(no, r, "a key could not be checked", err)
 		return
 	}
 	program := chi.URLParam(r, "id")
 	path, ok := strings.CutPrefix(r.URL.EscapedPath(), "/v1/programs/"+program+"/http")
 	if !ok || !isID(program) {
-		notFound(w)
+		notFound(no)
 		return
 	}
 	switch {
 	case r.Method == http.MethodConnect:
-		refuse(w, http.StatusMethodNotAllowed, "bad_method", "CONNECT does not reach a program.")
+		refuse(no, http.StatusMethodNotAllowed, "bad_method", "CONNECT does not reach a program.")
 		return
 	case r.ContentLength > maxBody || size(headers) > maxHeaders:
-		sharedserver.ReadOn(w, r, 2*maxBody)
-		tooLarge(w)
+		tooLarge(no)
 		return
 	}
 
 	free, ok := d.enter(who.WorkspaceID+"/"+program, atOnce)
 	if !ok {
-		tooMany(w)
+		tooMany(no)
 		return
 	}
 	defer free()
@@ -101,7 +99,7 @@ func (d *Door) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_ = up.conn.SetReadDeadline(time.Now().Add(d.within + time.Second))
 	}
 
-	run, freeRun, ok := d.pick(ctx, w, r, who.WorkspaceID, program)
+	run, freeRun, ok := d.pick(ctx, no, r, who.WorkspaceID, program)
 	if !ok {
 		return
 	}
@@ -151,6 +149,16 @@ func (d *Door) pick(ctx context.Context, w http.ResponseWriter, r *http.Request,
 	}
 	d.lines.Await(ctx, computers...)
 
+	run, free := d.freest(runs)
+	if free == nil {
+		computerGone(w)
+		return programs.Run{}, nil, false
+	}
+	return run, free, true
+}
+
+// freest takes a place at the copy with the fewest open requests. No function: none of them is there.
+func (d *Door) freest(runs []programs.Run) (programs.Run, func()) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	var best *programs.Run
@@ -160,11 +168,10 @@ func (d *Door) pick(ctx context.Context, w http.ResponseWriter, r *http.Request,
 		}
 	}
 	if best == nil {
-		computerGone(w)
-		return programs.Run{}, nil, false
+		return programs.Run{}, nil
 	}
 	free, _ := d.enterLocked(best.ID, atOnce)
-	return *best, free, true
+	return *best, free
 }
 
 // enter counts one more open request, up to most. Who gets in calls the function when it is over; a second call

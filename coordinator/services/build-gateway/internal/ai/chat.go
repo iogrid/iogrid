@@ -133,12 +133,12 @@ type usage struct {
 func (d *Door) chat(w http.ResponseWriter, r *http.Request) {
 	who, no := d.customer(r)
 	if no != nil {
-		no.write(w)
+		no.refuse(w, r)
 		return
 	}
 	free, no := d.room(r.ContentLength, maxQuestion)
 	if no != nil {
-		no.write(w)
+		no.refuse(w, r)
 		return
 	}
 	defer free()

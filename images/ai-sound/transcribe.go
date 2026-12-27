@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"mime/multipart"
 	"net/http"
 	"os"
@@ -110,7 +111,7 @@ func (t *transcriber) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	pcm, err := t.plain(ctx, q.sound)
 	if err != nil {
-		failed(w, "The sound could not be read here.", err)
+		t.failed504(ctx, w, "The sound could not be read here.", err)
 		return
 	}
 	if len(pcm) < perSec/10 {
@@ -118,6 +119,7 @@ func (t *transcriber) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if len(pcm) > int(t.longest.Seconds()*perSec) {
+		// iogridd knows this refusal by its first words (daemon/crates/workload-ai/src/front.rs).
 		refuse(w, http.StatusBadRequest, fmt.Sprintf("A sound may be %g minutes long. Please send it in parts.", t.longest.Minutes()))
 		return
 	}
@@ -128,12 +130,22 @@ func (t *transcriber) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		if r.Context().Err() == nil {
-			failed(w, "The sound could not be written down.", err)
+			t.failed504(ctx, w, "The sound could not be written down.", err)
 		}
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(a)
+}
+
+// failed504 is failed, and a call that had no more time is told so: it was slow here, and nothing broke.
+func (t *transcriber) failed504(ctx context.Context, w http.ResponseWriter, what string, err error) {
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		log.Printf("a sound was not written down within %s", t.timeout)
+		refuse(w, http.StatusGatewayTimeout, "It took too long.")
+		return
+	}
+	failed(w, what, err)
 }
 
 // readForm takes the four fields that a customer may set, each within its limits. Every other one is left out,

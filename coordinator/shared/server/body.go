@@ -55,9 +55,13 @@ func ReadOn(w http.ResponseWriter, r *http.Request, most int64) {
 	if r.Body == nil || r.Body == http.NoBody || r.Header.Get("Expect") != "" {
 		return
 	}
+	rest := io.Reader(r.Body)
+	if b, ok := rest.(idleBody); ok {
+		rest = b.ReadCloser // or each piece would begin its time anew
+	}
 	// The error is ignored: a test's recorder has no deadlines.
 	_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(readOnWithin))
-	_, _ = io.CopyN(io.Discard, r.Body, most)
+	_, _ = io.CopyN(io.Discard, rest, most)
 }
 
 // plainLate gives a handler plain words for a body that is late, because a handler answers
