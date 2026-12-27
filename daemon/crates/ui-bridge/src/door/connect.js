@@ -34,6 +34,7 @@ async function connect() {
       token: part.get("token") ?? "",
       iphone: wish("iphone"),
       android: wish("android"),
+      own: wish("own"),
     }),
   });
   const said = await answer.json();

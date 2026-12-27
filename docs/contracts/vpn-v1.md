@@ -1,0 +1,124 @@
+# The VPN through one's own home, version 1
+
+An iPhone, iPad or Mac goes into the internet through a computer of the same person at home. Websites then see that home. Why it is so: [ADR 0016](../adr/0016-the-vpn-through-ones-own-home.md).
+The tests of both ends read [`vpn-v1/vectors.json`](./vpn-v1/vectors.json). A message changes there first.
+
+**State:** built, off, and never tried on a real iPhone. Section 7 says what it takes to switch it on.
+
+```
+iPhone ──HTTP/2, CONNECT──▶ program-gateway ──the line──▶ the computer at home ──▶ the website
+        with its pass                         POST /open     its guard
+```
+
+| Part | Code |
+|---|---|
+| The door for the devices, the passes, the settings file | `coordinator/services/build-gateway/internal/vpn` |
+| The computer's end and its guard | `daemon/crates/routing/src/own_devices.rs`, `egress.rs` |
+| Who asks, and where a computer stands | `coordinator/services/gateway-bff/internal/handlers/vpn_home.go` |
+| The page | `web/src/app/(mine)/use/vpn`, `web/src/components/vpn` |
+
+## 1. The words
+
+- A **device** is one iPhone, iPad or Mac that has a settings file.
+- A **pass** lets one device through one computer. It has 43 letters, stands in the settings file, and we keep only its SHA-256.
+- The **yes** is the owner's, given at the computer itself. No server of ours can give it.
+
+## 2. The settings file
+
+Apple's settings for a relay (`com.apple.relay.managed`, from iOS 17 and macOS 14 on), with one address of ours for HTTP/2, the pass in the header `Iogrid-Pass`, and our own website left out, so that the page can always be reached.
+It is made with the pass, goes out in the answer to that one `POST`, and is kept nowhere. There is no way to get it a second time: a new one is a new pass.
+
+## 3. From the device to us
+
+HTTP/2 over TLS on port 443, at a name of its own, which the edge passes on without opening it.
+
+```
+:method CONNECT
+:authority shop.example:443
+iogrid-pass <43 letters>
+```
+
+`200` and then the bytes of the connection in both directions. Anything else is a refusal, with `Proxy-Status` (RFC 9209):
+
+| Status | `error=` | When |
+|---|---|---|
+| `403` | `http_request_denied` | no pass, a pass that was ended, the computer is somebody else's by now, or today's amount is used up |
+| `403` | `destination_ip_prohibited` | a target that is refused, here or at the computer |
+| `400` | `http_request_error` | no target |
+| `502` | `dns_error` | there is no such name |
+| `503` | `destination_unavailable` | the computer is silent, asleep, paused or switched off |
+| `503` | `connection_limit_reached` | more than 128 connections at once |
+| `504` | `connection_timeout` | the website does not answer |
+
+No other method, no HTTP/1.1. No UDP in version 1: calls and some games do not go through.
+
+## 4. From us to the computer
+
+One request over [the line](./line-v1.md) for each connection, to the run `6f776e2d646576696365732d76312d31` ("own-devices-v1-1"). No order ever has this id. Another kind of customer would get another id, and this version of the program does not know it.
+
+```
+POST /open
+Iogrid-To: shop.example:443
+```
+
+The body of the request is what the device sends, the body of the answer is what the website sends. Both flow as they come, and HTTP/2 slows a sender down. The end of the request's body closes the way to the website and leaves the way back open.
+
+`200` when the connection stands, else the word in `Iogrid-Why`:
+
+| `Iogrid-Why` | Status | |
+|---|---|---|
+| `refused` | `403` | the guard lets nobody there |
+| `not_found` | `502` | |
+| `no_answer` | `504` | not within 10 s |
+| `busy` | `503` | 128 are open |
+| `not_yet` | `503` | the computer does not know yet under which address the home is seen, so it cannot tell what belongs to it |
+
+Without the owner's yes, and while the computer is paused, the run is not there: `404` with `Iogrid-Line: no-run`.
+A `POST /open` without a target asks only whether the yes stands. `refused` means that it does, `Iogrid-Line: no-run` that it does not.
+
+**It needs more than 16 connections at once**, which line-v1 allows for each run: a phone opens dozens. So this run has the 128 of a line.
+
+**One line for all of the computer.** The same line carries the requests for customers' programs; the id of the run tells them apart (`own_devices::keep`).
+
+## 5. The guard at the computer
+
+It is the last word: also a server of ours that has been taken over gets no further. It looks a name up once and connects to exactly the address that it has checked. Refused are
+
+- every address that is not of the public internet, and all of IPv6;
+- the networks of the computer, the address of the home and the 256 around it: the router answers on it from the inside;
+- the address of our server;
+- names that only the home knows;
+- the ports for mail (25, 465, 587, 2525) and those that routers take part in.
+
+Nothing leaves before the home's address is known. When the yes is taken back, everything that is open ends at once.
+
+**No target is written down**, neither at the computer nor by us: no log, no table, no trace. We keep for each device how many bytes went through, and when it was last used.
+
+## 6. The routes for our page
+
+At program-gateway, with the service token. gateway-bff says who asks.
+
+| Route | Does |
+|---|---|
+| `GET /internal/v1/owners/{owner}/vpn?computer=…` | `on`, `not_offered_in`, `gb_a_day`; `lines`: which of these computers have said yes and are there; `devices` |
+| `POST /internal/v1/owners/{owner}/vpn/devices` | `{"computer", "computer_name", "country", "name"}`: `201` and the settings file, once |
+| `DELETE /internal/v1/owners/{owner}/vpn/devices/{id}` | `204`. What is open ends at once |
+
+Refusals: `503 vpn_off`, `403 not_offered` (the law of the country), `403 not_yours`, `409 no_line` (no yes yet, or asleep), `409 too_many` (10 devices), `400 bad_request`.
+
+A device has 10 GB a day, both directions together, until midnight UTC.
+
+## 7. What an installation sets
+
+`PROGRAM_GATEWAY_URL` at gateway-bff. Without it the page says that the VPN is not open.
+
+| Setting of program-gateway | |
+|---|---|
+| `PROGRAM_GATEWAY_VPN` | `on` or `off` (default). Off: no port is open, every route says `vpn_off`, and the page says so |
+| `VPN_ADDRESS` | the name for the devices, for example `home.example.org` |
+| `VPN_LISTEN_ADDR` | `:8443` |
+| `VPN_CERT_FILE`, `VPN_KEY_FILE` | its certificate, as files. They are read again when they change |
+| `VPN_OUR_DOMAINS` | our own domains, with commas: they go around the VPN, and nobody reaches them through it |
+| `VPN_NOT_OFFERED_IN` | countries, in place of the list in `internal/vpn/country.go` |
+
+And at the edge that name on port 443, passed on without opening TLS, to port 8443. A NodePort is never needed.

@@ -33,6 +33,8 @@ pub use vpn_listener::VpnListener;
 
 pub mod egress;
 
+pub mod own_devices;
+
 mod stun;
 pub use egress::{EgressError, EgressGuard};
 

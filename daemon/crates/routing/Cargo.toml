@@ -40,6 +40,10 @@ bytes = { workspace = true }
 rand = "0.8"
 iogrid-anti-abuse = { workspace = true }
 iogrid-scheduler = { workspace = true }
+# The door through which requests come in over the line; `own_devices` is one.
+iogrid-workload-program = { workspace = true }
+http-body-util = "0.1"
+hyper = { workspace = true }
 
 # VPN-6 (#510): ICE candidate discovery + reporting.
 # `if-addrs` is a tiny pure-Rust crate that wraps getifaddrs / iphlpapi
@@ -90,6 +94,9 @@ blake2 = { version = "0.10", optional = true }
 libc = { version = "0.2", optional = true }
 
 [dev-dependencies]
+futures = { workspace = true }
+hyper = { workspace = true, features = ["http2", "server"] }
+tempfile = "3"
 tokio = { workspace = true, features = ["test-util", "macros", "rt-multi-thread"] }
 tracing-subscriber = { workspace = true }
 

@@ -1,0 +1,39 @@
+{
+  "run": "6f776e2d646576696365732d76312d31",
+  "path": "/open",
+  "to": "iogrid-to",
+  "why": "iogrid-why",
+  "pass": "iogrid-pass",
+  "answers": [
+    {"why": "refused", "status": 403},
+    {"why": "not_found", "status": 502},
+    {"why": "no_answer", "status": 504},
+    {"why": "busy", "status": 503},
+    {"why": "not_yet", "status": 503}
+  ],
+  "refused_ports": [21, 25, 465, 587, 2525, 5060],
+  "targets": [
+    {"to": "shop.example:443", "host": "shop.example", "port": 443},
+    {"to": "SHOP.example.:80", "host": "shop.example", "port": 80},
+    {"to": "93.184.216.34:443", "host": "93.184.216.34", "port": 443},
+    {"to": "[2606:2800:21f::1]:443", "host": "2606:2800:21f::1", "port": 443}
+  ],
+  "wrong_targets": [
+    "",
+    "shop.example",
+    "shop.example:0",
+    "shop.example:65536",
+    "shop.example:https",
+    ":443",
+    "a b:443",
+    "user@shop.example:443",
+    "shop.example/x:443",
+    "2606:2800:21f::1:443",
+    "[fe80::1%en0]:443"
+  ],
+  "private": [
+    "0.0.0.0", "10.0.0.1", "100.64.0.1", "127.0.0.1", "169.254.169.254", "172.16.0.1", "172.31.255.254",
+    "192.0.0.1", "192.0.2.1", "192.168.1.1", "198.18.0.1", "198.51.100.1", "203.0.113.1", "224.0.0.1", "255.255.255.255",
+    "::", "::1", "fc00::1", "fd12:3456::1", "fe80::1", "ff02::1", "::ffff:192.168.1.1", "64:ff9b::a00:1", "2002:c0a8:101::1"
+  ]
+}

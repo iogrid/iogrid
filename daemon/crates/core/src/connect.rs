@@ -18,6 +18,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use chrono::Utc;
+use iogrid_routing::own_devices;
 use iogrid_transport::identity::write_private;
 use iogrid_ui_bridge::door::{Answer, Door, Order};
 use iogrid_ui_bridge::{constant_time_eq, BridgeState};
@@ -148,6 +149,11 @@ impl Connector {
                 format!("{but} could not store what you have chosen: {e:#}")
             })?;
             *again = true;
+        }
+        // Last, because it counts at once and needs no new start.
+        if let Some(yes) = order.own {
+            own_devices::choose(&self.state_dir, yes)
+                .map_err(|e| format!("This Mac could not store what you have chosen: {e}"))?;
         }
         Ok(())
     }
@@ -363,6 +369,10 @@ fn address(config: &DaemonConfig, looks: &Looks, secret: &str) -> anyhow::Result
         if looks.only_phones {
             part.append_pair("only", "phones");
         }
+        // Whether the person's own phone goes out through here. A page that finds nothing here
+        // must not send a word about it: a program of before refuses the whole order then.
+        let own = own_devices::chosen(&config.state_dir);
+        part.append_pair("own", on_off(own));
     }
     page.set_fragment(part.query());
     Ok(page.into())
@@ -371,7 +381,7 @@ fn address(config: &DaemonConfig, looks: &Looks, secret: &str) -> anyhow::Result
 #[cfg(test)]
 mod tests {
     use super::*;
-    use iogrid_transport::identity::IdentityError;
+    use iogrid_transport::identity::{IdentityBundle, IdentityError};
 
     fn looks() -> Looks {
         Looks {
@@ -391,6 +401,7 @@ mod tests {
             token: token.into(),
             iphone: None,
             android: None,
+            own: None,
         }
     }
 
@@ -427,7 +438,7 @@ mod tests {
         assert!(part.starts_with("v=1&s=abc&name="), "{part}");
         assert!(
             part.ends_with(
-                "&apple=1&macos=26&memory=16&cpus=10&xcode=0&iphone=off&android=off&free=212"
+                "&apple=1&macos=26&memory=16&cpus=10&xcode=0&iphone=off&android=off&free=212&own=off"
             ),
             "{part}"
         );
@@ -442,7 +453,7 @@ mod tests {
         };
         let text = address(&config, &small, "abc").unwrap();
         assert!(text.contains("&memory=8&"), "{text}");
-        assert!(text.ends_with("&free=212&only=phones"), "{text}");
+        assert!(text.ends_with("&free=212&only=phones&own=off"), "{text}");
 
         config.ios_runner = RunnerChoice::Native;
         config.android_builds = true;
@@ -569,6 +580,37 @@ mod tests {
         assert!(!dir.path().join("key.pem").exists(), "the token is unused");
         let third = secret_in(&answer.next);
         assert!(connector.take(&third) && !renewal.is_due());
+    }
+
+    #[tokio::test]
+    async fn the_own_phone_goes_out_from_the_click_on() {
+        let dir = tempfile::tempdir().unwrap();
+        let (connector, renewal) = connector(&DaemonConfig {
+            provider_id: "a-machine".into(),
+            ..config(&dir)
+        });
+        let pem = |kind| format!("-----BEGIN {kind}-----\nx\n-----END {kind}-----\n");
+        let paired = IdentityBundle {
+            cert_pem: pem("CERTIFICATE").into_bytes(),
+            key_pem: pem("PRIVATE KEY").into_bytes(),
+        };
+        paired.save(dir.path()).unwrap();
+        for yes in [true, false] {
+            let secret = secret_in(&connector.address().await.unwrap());
+            let answer = connector.connect(Order {
+                own: Some(yes),
+                ..order(&secret, "")
+            });
+            let answer = answer.await;
+            assert!(answer.ok, "{answer:?}");
+            assert_eq!(own_devices::chosen(dir.path()), yes);
+            let page = connector.address().await.unwrap();
+            assert!(page.ends_with(if yes { "&own=on" } else { "&own=off" }));
+            // Whoever says nothing about it changes nothing.
+            let answer = connector.connect(order(&secret_in(&page), "")).await;
+            assert!(answer.ok && own_devices::chosen(dir.path()) == yes);
+        }
+        assert!(!renewal.is_due(), "nothing has to start again");
     }
 
     #[tokio::test]
