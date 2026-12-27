@@ -213,7 +213,7 @@ pub static MODELS: &[Model] = &[
             "400",
         ],
         speaks: true,
-        // 1,635 MiB were in use with 15 minutes of sound; the limit is half as much again.
+        // 1,635 MiB were in use in the first 50 seconds of a call with 15 minutes of sound; the limit is half as much again.
         memory_mib: 1400,
         voices: &[],
     },
