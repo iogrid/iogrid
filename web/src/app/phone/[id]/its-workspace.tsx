@@ -39,7 +39,7 @@ export function ItsWorkspace({ buildUrl, id }: { buildUrl: string; id: string })
   // One value for the same list, so that nobody is asked twice.
   const ids = all.map((w) => w.id).join(" ");
   React.useEffect(() => {
-    if (!first) return;
+    if (!first || found) return; // the new address gives `first` another value
     let gone = false;
     find(id, ids ? ids.split(" ") : [first]).then(
       (workspace) => {
@@ -57,7 +57,7 @@ export function ItsWorkspace({ buildUrl, id }: { buildUrl: string; id: string })
     return () => {
       gone = true;
     };
-  }, [id, ids, first]);
+  }, [id, ids, first, found]);
 
   if (found) return <OwnPhone buildUrl={buildUrl} id={id} workspace={found} />;
   if (failed || error)

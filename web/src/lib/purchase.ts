@@ -13,7 +13,6 @@ import { ApiError } from "@/lib/api";
 interface Kept {
   id: string;
   workspace: string;
-  units: number;
   at: number;
 }
 
@@ -41,7 +40,7 @@ export function usePurchase(workspace: string, from: From) {
       /** The id for this press. It is kept before the order goes out. */
       id(units: number, shop: Shop): string {
         if (kept.current === undefined) kept.current = read(workspace, from);
-        if (!kept.current || !goesOn(kept.current, units, shop)) kept.current = { id: crypto.randomUUID(), workspace, units, at: Date.now() };
+        if (!kept.current || !goesOn(kept.current, units, shop)) kept.current = { id: crypto.randomUUID(), workspace, at: Date.now() };
         write(from, kept.current);
         return kept.current.id;
       },
