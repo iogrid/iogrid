@@ -5,6 +5,7 @@ Each has one model in it, answers in the form of OpenAI's API on port 8080, says
 | Folder | What it is |
 |---|---|
 | `ai-chat/` | llama.cpp's server, one target of the Dockerfile for each model |
+| `ai-mac/` | What a Mac runs itself, without a virtual machine: how its programs are built and tried |
 | `ai-sound/` | A small program in Go that turns the calls of OpenAI's API into those of whisper.cpp and of Piper, and the Dockerfiles of both images |
 
 ## Building them
@@ -16,6 +17,8 @@ docker build --target gpt-oss-20b -t REGISTRY/ai-gpt-oss-20b images/ai-chat     
 docker build -f images/ai-sound/transcription.Dockerfile -t REGISTRY/ai-transcription images/ai-sound
 docker build -f images/ai-sound/speech.Dockerfile -t REGISTRY/ai-speech images/ai-sound
 ```
+
+`ai-mac/build.sh` builds the same programs for the graphics chip of a Mac, in one archive that iogridd starts natively ([ADR 0019](../docs/adr/0019-ai-on-a-macs-own-chip.md)). `ai-mac/try.sh` builds it, puts its checksums into `daemon/crates/workload-ai/src/list.rs`, and tries everything with real models. Both run on a Mac with Xcode and Homebrew, in the folder of the repository, for example in an order: `iogrid build --platform ios --command "bash images/ai-mac/try.sh" --result "out/*"`.
 
 The tests of `ai-sound` need nothing: `cd images/ai-sound && go test -race ./...`
 

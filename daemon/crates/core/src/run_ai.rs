@@ -645,4 +645,130 @@ mod tests {
         std::fs::write(ready.place_of_kept(), "{").unwrap();
         assert!(ready.kept(&newer).measured.is_empty());
     }
+
+    /// All of it on a real Mac: fetches the pack and the models from `AI_TRY_FROM` into `AI_TRY_FOLDER`, measures
+    /// them with the program `AI_TRY_IOGRIDD`, prints what the service would hear, and lets each model that works
+    /// answer a call as one of an order. images/ai-mac/try.sh has the rest.
+    #[tokio::test]
+    #[ignore = "needs a Mac and a server with the files: images/ai-mac/try.sh"]
+    async fn everything_on_a_mac() {
+        use iogrid_workload_program::Place;
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let at = |name: &str| std::env::var(name).unwrap_or_else(|_| panic!("{name} is missing"));
+        let hears = axum::routing::post(
+            |axum::Json(said): axum::Json<serde_json::Value>| async move {
+                println!("THE SERVICE HEARS {said}");
+            },
+        );
+        let service = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = format!("http://{}/ai", service.local_addr().unwrap());
+        let app = axum::Router::new().route("/ai", hears);
+        tokio::spawn(async move { axum::serve(service, app).await });
+
+        let http = reqwest::Client::new();
+        let files = Files::new(at("AI_TRY_FOLDER"), http.clone()).from(&at("AI_TRY_FROM"), 1 << 30);
+        let keepers = Arc::new(Keepers {
+            iogridd: at("AI_TRY_IOGRIDD").into(),
+            files: files.clone(),
+            measured: Mutex::default(),
+        });
+        let mac = Arc::new(iogrid_workload_ai::place::Alone);
+        let place = Arc::new(AiPlace::new(keepers.clone(), mac, 0));
+        let ready = GetReady {
+            files,
+            keepers,
+            place: place.clone(),
+            service: (http, address),
+            words: Arc::new(Words::new(|text| {
+                if !text.contains('%') {
+                    println!("STATUS {}", text.replace('\n', " | "));
+                }
+            })),
+            allowed: Arc::new(Allowed::default),
+        };
+        let mut faults = BTreeMap::new();
+        println!("WENT {:?}, {faults:?}", ready.once(&mut faults).await);
+
+        let models = place.could_take();
+        println!("OFFERED {models:?}");
+        assert!(models.contains(&"whisper-small.en"));
+        for (n, name) in models.into_iter().enumerate() {
+            let model = iogrid_workload_ai::list::find(name).unwrap();
+            let order = serde_json::from_value(serde_json::json!({
+                "run_id": format!("{n:032x}"), "program_id": "p", "copy": 1, "image": model.image(),
+                "processor": "arm64", "cpus": 1, "memory_mib": 512, "card_memory_mib": 0, "ends_after_secs": 0,
+                "port": 8080, "ready": "/health",
+            }));
+            let order: iogrid_workload_program::Order = order.unwrap();
+            place.prepare(&order).await.unwrap();
+            place.start(&order).await.unwrap();
+            let call = |line: &str, form: &str, body: Vec<u8>| {
+                let (place, run) = (place.clone(), order.run_id.clone());
+                let head = format!(
+                    "{line} HTTP/1.1\r\nHost: x\r\nConnection: close\r\nContent-Type: {form}\r\nContent-Length: {}\r\n\r\n",
+                    body.len()
+                );
+                async move {
+                    let mut way = place.connect(&run, 8080).await.ok()?;
+                    way.write_all(&[head.as_bytes(), &body].concat())
+                        .await
+                        .ok()?;
+                    let mut answer = Vec::new();
+                    way.read_to_end(&mut answer).await.ok()?;
+                    Some(answer)
+                }
+            };
+            let began = std::time::Instant::now();
+            loop {
+                let health = call("GET /health", "text/plain", Vec::new()).await;
+                if health.is_some_and(|a| a.starts_with(b"HTTP/1.1 200")) {
+                    break;
+                }
+                assert!(
+                    began.elapsed() < Duration::from_secs(300),
+                    "{name} is not ready"
+                );
+                tokio::time::sleep(Duration::from_millis(500)).await;
+            }
+            println!("{name} is ready after {:?}", began.elapsed());
+            let json = "application/json";
+            let (form, body) = match model.kind {
+                Kind::Transcription => {
+                    let sound = std::fs::read(ready.files.pack().join("sample.wav")).unwrap();
+                    let head = "--e\r\nContent-Disposition: form-data; name=\"file\"; filename=\"s\"\r\n\r\n";
+                    let body = [head.as_bytes(), &sound, b"\r\n--e--\r\n"].concat();
+                    ("multipart/form-data; boundary=e", body)
+                }
+                Kind::Speech => (json, br#"{"input":"Good evening."}"#.to_vec()),
+                Kind::Chat => {
+                    let asks = r#"{"max_tokens":40,"messages":[{"role":"user","content":"Name three rivers of Europe. Only the names."}]}"#;
+                    (json, asks.as_bytes().to_vec())
+                }
+            };
+            let began = std::time::Instant::now();
+            let answer = call(&format!("POST {}", model.kind.path()), form, body)
+                .await
+                .unwrap();
+            let words = String::from_utf8_lossy(&answer);
+            let shown: String = words
+                .chars()
+                .filter(|c| !c.is_control())
+                .take(900)
+                .collect();
+            println!(
+                "{name} answers after {:?} with {} bytes: {shown}",
+                began.elapsed(),
+                answer.len()
+            );
+            assert!(answer.starts_with(b"HTTP/1.1 200"));
+            place
+                .stop(&order.run_id, Duration::from_secs(5))
+                .await
+                .unwrap();
+            println!("{name} ended: {:?}", place.ended(&order.run_id).await);
+            place.clean(&order.run_id).await.unwrap();
+        }
+        assert!(place.leftovers().await.unwrap().is_empty());
+    }
 }
