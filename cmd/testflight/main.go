@@ -1,10 +1,11 @@
 // testflight brings one signed app to one tester through TestFlight, without a Mac.
 //
-//	testflight look     --plan plan.json                     what the entry has: builds, groups, people
-//	testflight profiles --plan plan.json --out folder        the App Store profiles for the plan's certificate
-//	testflight upload   --plan plan.json --file app.ipa      the signed file to Apple, until Apple is through with it
-//	testflight declare  --plan plan.json                     the plan's answer about encryption, for that build
-//	testflight invite   --plan plan.json                     the build to the plan's group, with the plan's tester alone in it
+//	testflight look        --plan plan.json                  what the entry has: builds, groups, people
+//	testflight identifiers --plan plan.json                  the plan's identifiers that are not there, with their capabilities
+//	testflight profiles    --plan plan.json --out folder     the App Store profiles for the plan's certificate
+//	testflight upload      --plan plan.json --file app.ipa   the signed file to Apple, until Apple is through with it
+//	testflight declare     --plan plan.json                  the plan's answer about encryption, for that build
+//	testflight invite      --plan plan.json                  the build to the plan's group, with the plan's tester alone in it
 //
 // Each step can be started again: it takes what is there already. apple.go has the list of all that
 // it can send to Apple. The steps for a person: docs/how-to/testflight-without-a-mac.md.
@@ -35,11 +36,11 @@ func main() {
 
 func run(ctx context.Context, args []string, getenv func(string) string, out io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("the first word is look, profiles, upload, declare or invite")
+		return errors.New("the first word is look, identifiers, profiles, upload, declare or invite")
 	}
 	step := args[0]
 	if _, known := writes[step]; !known {
-		return fmt.Errorf("there is no step %q: look, profiles, upload, declare or invite", step)
+		return fmt.Errorf("there is no step %q: look, identifiers, profiles, upload, declare or invite", step)
 	}
 	flags := flag.NewFlagSet(step, flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
@@ -70,6 +71,8 @@ func run(ctx context.Context, args []string, getenv func(string) string, out io.
 	switch step {
 	case "look":
 		return j.look(ctx)
+	case "identifiers":
+		return j.identifiers(ctx)
 	case "profiles":
 		return j.profiles(ctx)
 	case "upload":
