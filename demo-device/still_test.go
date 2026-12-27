@@ -91,7 +91,7 @@ func TestStillOfAndroid(t *testing.T) {
 	o.phone.Say("moves", "")
 
 	// An app that says nothing, and one with nothing to say.
-	for i, one := range []string{"never", "", "no list"} {
+	for i, one := range []string{"never", "nothing", "no list"} {
 		o.phone.Say("texts", one)
 		o.send(fmt.Sprintf(`{"t":"still","id":%d,"of":["texts","picture"]}`, 20+i))
 		if s, picture = answered(t, o.until("an answer without texts", isAnswer(uint32(20+i)))); picture == nil || !slices.Equal(s.Failed, []string{"texts"}) || s.Texts != nil {

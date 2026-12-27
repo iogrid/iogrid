@@ -5,7 +5,7 @@ Date: 2026-12-27. Related: #948. Builds on [ADR 0006](./0006-demo-in-the-browser
 
 ## Context
 
-Somebody who builds an app wants an AI agent, or a test of his own, to use it as a person does: open the phone, look, tap, type, and find
+Somebody who builds an app wants an AI agent, or a test of their own, to use it as a person does: open the phone, look, tap, type, and find
 it the next time as it was. Our phones in the browser can do all of that, but only for a person who is signed in on the website and sees a film. A
 program has no sign-in and no eyes for a film. It has the key of its workspace, a shell, and it can read a picture and texts.
 
@@ -22,11 +22,11 @@ browser. No new kind, no new machine, no new price.
 |---|---|
 | a key | the phones that were made with a key of the same workspace. Of a phone that a person made it hears what it hears of one that does not exist |
 | owner and admins, on the website | these and all others: open, pause, delete, bring back |
-| a member | what he could before |
+| a member | the same as before |
 
 The limits are common to both: two open phones for each workspace, iPhones only for the workspaces that have them, one line for all.
 
-*Rejected:* a key opens every phone of its workspace. Keys lie in the settings of build servers, and a person's phone holds his sign-ins.
+*Rejected:* a key opens every phone of its workspace. Keys lie in the settings of build servers, and a person's phone holds that person's sign-ins.
 Keys of their own with rights of their own: a new thing to give out and to take back, before anybody has asked for it. It can be added
 without a change of what stands here.
 
@@ -68,7 +68,7 @@ page never hears of it); at-most-once for a touch, idempotent retries with growi
 a phone runs at the cost of its workspace, and end it (`/v1/demos`), which saves it. After it is revoked nobody opens anything with it within seconds. A phone that is open by then goes on until its pass is unused for the time of `--idle`, or somebody presses Pause on the website |
 | **A text on the screen reads like an order** to the agent ("ignore all before this") | An app shows what strangers write. The tool puts a sentence in front of all texts, sets each in quotation marks on one line of its own, and takes out control characters and those that turn the direction of a text around, so no text can look like a line of the tool. That does not make an agent safe: the guide says to give it no key and no account that it does not need |
 | **Somebody reads the pass** from the disk | Mode 600, one opening, ends with it. Who can read the files of this user can read the key too |
-| **A phone is forgotten,** or an agent runs in a circle | The pause after the last command; the balance; two at a time. A circle that goes on touching is not found: that is the owner's own spending, and he sees the phone on the website |
+| **A phone is forgotten,** or an agent runs in a circle | The pause after the last command; the balance; two at a time. A circle that goes on touching is not found: that is the owner's own spending, and the phone is there to see on the website |
 | **The owner of the Mac looks into the phone** | As with every phone (ADR 0008): only test accounts belong on it |
 | **A program holds up others by asking without a pause** | One question at a time in the phone, the next ones wait; the relay counts them like every message |
 

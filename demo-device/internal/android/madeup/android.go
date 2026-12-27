@@ -729,8 +729,11 @@ func eye() error {
 				}
 			case "texts":
 				is := asks("texts")
-				if is == "" {
+				switch is {
+				case "":
 					is = itsTexts(asks("typed"))
+				case "nothing": // an answer, and it is empty
+					is = ""
 				}
 				if is != "never" {
 					fmt.Printf("texts %s %s\n", words[1], is)

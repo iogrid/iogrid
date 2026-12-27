@@ -231,7 +231,7 @@ func (p *phoneTool) ended(is *pass, err error) error {
 	case websocket.StatusNormalClosure, 4401:
 		return p.over(is, "")
 	case 4409:
-		return refuse(exitPhone, "somebody else has this phone in front of him now, on the website or with this tool: look at it again before you go on")
+		return refuse(exitPhone, "somebody else uses this phone now, on the website or with this tool: look at it again before you go on")
 	}
 	return errAgain{err}
 }
@@ -350,7 +350,7 @@ func (p *phoneLine) answer(ctx context.Context, is func(heardOf) bool) (heardOf,
 		case err != nil && ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded):
 			return m, fmt.Errorf("the phone does not answer: %s", lookFirst)
 		case err != nil && websocket.CloseStatus(err) == 4409:
-			return m, refuse(exitPhone, "somebody else has this phone in front of him now, on the website or with this tool: %s", lookFirst)
+			return m, refuse(exitPhone, "somebody else uses this phone now, on the website or with this tool: %s", lookFirst)
 		case err != nil:
 			return m, lineEnded(err)
 		case p.broken:
