@@ -1,0 +1,77 @@
+# 0019 - AI on a Mac's own graphics chip
+
+Date: 2026-12-27. Refs #20. Builds on [ADR 0014](./0014-programs-on-somebodys-computer.md) (programs, places), [ADR 0015](./0015-the-line.md) (how a call reaches a computer) and [ADR 0011](./0011-a-mac-joins-without-the-terminal.md) (the account of the service). What the messages look like: [`programs-v1.md`](../contracts/programs-v1.md). The models, their files and licences: [`ai-models.md`](../operator/ai-models.md).
+
+**Nothing of this has run at an owner yet.** What was tried ran in virtual machines, where the graphics chip is another one. Section "What is not proven" says what is open.
+
+## Context
+
+A Mac runs customers' programs in a virtual machine, and rightly: they are strangers' code. For AI that is the wrong place. whisper with `small.en` took about 3 times as long on the graphics chip of a virtual machine as on its processor (5.5 s against 1.5 s, the middle of 60 answers, on an M1), and the virtual chip lacks operations that a voice needs. On the Mac itself the same chip is the fast way.
+
+A customer of `/v1/ai` sends sound or text and never code. So what runs can be ours alone.
+
+## Decision
+
+1. **A second place on a Mac, "ours, natively"**, beside the one for customers' programs in virtual machines. It is the same trait (`Place`), so the queue, the line, the door and the bill do not change. An order for it names the image `iogrid.org/ai/<model>` and nothing else: no arguments, no settings, no internet. Only ioGrid's own workspaces can order one, and only a computer that has named the model in its poll gets it.
+2. **A fixed list, compiled into iogridd** (`daemon/crates/workload-ai/src/list.rs`): programs, models and voices, each file with its size and its SHA-256, and the whole command line. An order chooses a model and a call chooses a voice, both by name. No file, path, address or argument comes from outside. A new entry is a new version of iogridd.
+3. **The engines:** whisper.cpp writes down (Metal, and the Neural Engine where this Mac has measured that it is faster), audio.cpp speaks (ZONOS3-Mini, Metal, sound while it is made), Piper speaks without a graphics chip, llama.cpp answers. In front of the first three stands our small `ai-sound`, the same program as in the images for Linux. It takes only sound, words before, language, text and voice, checks their size, and writes the call to the engine itself. The engines have more calls (whisper-server's `/load` opens any file, audio.cpp's options name files), and nobody outside reaches one of them.
+4. **Each program in a sandbox** (`native.sb`, `sandbox-exec`), as the account `_iogrid`, which has no password, no home and no rights. Everything is forbidden that the profile does not name: it reads its programs, its model and what Apple gives to every program; it writes only into a folder of its own that goes with it; it has no network at all, not even a port of this Mac. Its calls come over a socket that is a file in that folder.
+5. **A keeper for each program** (`iogridd ai-host`), because macOS has no "end with my parent". It compares every program file with the list before each start, sets the limits (size of a file, open files, no core dumps), looks at the memory every two seconds, and ends the whole process group when it is too much, when iogridd wants it, or when iogridd is gone.
+6. **One call at a time per Mac, the others wait in line**, whichever model they are for. A build or a phone comes first: AI finishes the call that it works on (60 seconds at most), leaves, and the queue gives its copies to other computers. The reverse holds too: AI waits until the Mac is free.
+7. **Nothing stays of a call.** Sounds lie in the scratch folder only while the call takes. The programs' own logs are switched off, or say only what `ai-sound` says, which has no word of a customer in it.
+8. **The Mac measures itself and tells us.** After an update of iogridd or macOS it takes about 20 seconds of our own sound and our own sentences, five times each: the middle and the slowest, the time to the first sound, how much sound or how many tokens, and of 100 words how many were wrong. Speech to text is measured with the graphics chip alone and with the Neural Engine, and the way whose slowest call is shorter is kept. The numbers go to providers-svc with the version, the chip, its cores and the memory that Metal allows. **A model that this Mac has not measured, or that wrote more than 20 of 100 words wrong, is not offered.** So nobody ever has to log in to an owner's Mac, and a chip that refuses costs a sentence and not a customer.
+9. **The owner has one switch**, `IOGRID_PROGRAMS=1`, and it counts for both places. With it iogridd fetches from our own releases what fits: at least 4 GB of memory and 25 GB of the disk stay his. For each thing that is missing `iogridd status` has one plain sentence.
+
+macOS 15 or newer, an Apple chip, 8 GB of memory or more.
+
+## Pattern
+
+- **Ports and adapters** at `Place`: the second adapter for the same port. **Allow list** instead of validation: an order can only point at an entry.
+- **Defence in depth**, each layer without trust in the next: our own small parser, the sandbox, an account without rights, the limits.
+- **Supervisor per process**, with a pipe as the sign of life: closed means end.
+- **Bulkhead of one** (a semaphore for calls) with a queue, and **pre-emption** by what comes first.
+- **Capability by evidence:** a computer offers what it has shown, not what its data sheet says.
+- **Content-addressed downloads** that go on where they broke off.
+
+## Threats (STRIDE)
+
+| | Threat | What stands against it | What is left |
+|---|---|---|---|
+| Spoofing | Somebody orders `iogrid.org/ai/...` to get at owners' Macs | Only workspaces that the operator has named; a Mac takes only models that it has named | A stolen account of ours can start our own models, nothing else |
+| Tampering | A changed file from the release server, or changed on the disk | SHA-256 of every file in iogridd itself; the programs again before each start | The model files are compared when they come, and by length afterwards |
+| Tampering | A sound or a text that breaks into an engine | Our parser first, the sandbox, no rights, a new folder for each start | See "What this does not cover" |
+| Repudiation | A Mac says that it has done what it has not | The ledger counts at the door, not at the Mac | An owner can send wrong answers: only checked computers get these orders |
+| Information disclosure | The owner or another program reads a customer's sound | Nothing is kept, no content in logs, folder with mode 700, no core dumps | The administrator of a Mac can read the memory of every program. That is so on every computer of an owner ([0014](./0014-programs-on-somebodys-computer.md), 6); only checked ones get these orders |
+| Information disclosure | A broken engine reads the owner's files and sends them away | It can read none of his files, and has no network. Its only way out is the answer of the call | An answer with facts about the system that every program may read, `/etc/passwd` among them |
+| Denial of service | A call that never ends, a file of a million channels, too much memory | Limits for size, time, memory and files; the keeper ends it; one call at a time | The graphics chip is shared with the owner's screen: a long call can make it less smooth |
+| Elevation of privilege | Out of the engine into the account, or to root | Sandbox, account `_iogrid`, no setuid program can be started | A fault in macOS itself |
+
+## What this does not cover
+
+- **A fault in the kernel or in the driver of the graphics chip.** A program that may use the chip talks to a large driver. A virtual machine has a smaller one; this is the price of the speed. It is the reason why a stranger's code never gets this place.
+- **`sandbox-exec` is deprecated.** Apple has said so for years and starts its own services by the same rules. When a macOS refuses it, the programs do not start, the measurement fails, and the Mac offers nothing. Then this record needs a successor.
+- **What the sandbox lets through** (tried in an order, macOS 15): the clock, facts about the machine (`sysctl`), the libraries of the system, `/etc/passwd`, which has no passwords, the compiler for the graphics chip, and signals among its own processes. Refused were homes, `/Applications`, other folders of iogridd, every network call, name lookups, other programs, AppleScript, and signals to its parent.
+- **A sound on the disk while its call takes.** The disk of the Mac may be encrypted or not.
+
+## What is not proven
+
+- The profile and the engines on a real chip and with the Neural Engine. The virtual chip lacks the operation `NORM`, so ZONOS3 was heard there only on the processor.
+- Speed on any owner's Mac. The first report after a release says it.
+- That a voice stays clean over many hours, and how a Mac without a fan does after an hour of calls.
+
+## Rejected
+
+- **In the virtual machine, like everything else:** three times slower than its own processor, see above.
+- **Without a sandbox, because the programs are ours:** they are C and C++ that read strangers' files. The account alone could still reach the network of the owner's home.
+- **MLX in Python:** an interpreter with hundreds of files is a long list to answer for, and all of it would read strangers' input.
+- **Apple's own speech and language models:** they come and change with macOS, so our list could not name them. Whether their terms allow a service to others was not read.
+- **Letting an order name a model file with its checksum:** a model file is input for a C++ parser too. The list stays ours.
+- **Logging in to a Mac to measure it:** we do not do that at owners.
+
+## Consequences
+
+- A new model, voice or engine needs a release of iogridd and one of the files (`ai-mac-<number>`). That is slow on purpose.
+- The pack contains Piper with eSpeak-ng (GPL-3.0) and ffmpeg with LAME (LGPL). They run as programs of their own; their licences lie in the pack, and `images/ai-mac/build.sh` names every source.
+- Owners who have switched programs on need up to 16 GB of their disk for it, by what fits.
+
+**Status:** Accepted

@@ -15,6 +15,7 @@ They answer at `/v1/ai/…` in the form of OpenAI's API ([the contract](../contr
 
 - What is begun counts in full: 1,000 tokens, a minute, 1,000 characters. On a customer's own computer a call is free.
 - The memory of the card is an estimate by the size of the files. Nothing here has been measured on a card yet.
+- On a Mac there is no card: the graphics chip shares the memory of the Mac. What each model needs there stands in [`list.rs`](../../daemon/crates/workload-ai/src/list.rs), and a Mac of 8 GB runs speech to text and ZONOS3 side by side.
 - A test compares this table with the one that the door uses (`coordinator/services/build-gateway/internal/ai/models.go`).
 
 ## Where the files come from
@@ -27,10 +28,26 @@ The files under [`images/`](../../images) name each file with its version and it
 | `qwen3.8-27b` | `ggml-org/Qwen3.8-27B-GGUF`, 4 bits | llama.cpp, MIT |
 | `gemma-4-12b` | `google/gemma-4-12B-it-qat-q4_0-gguf`, 4 bits | llama.cpp, MIT |
 | `whisper-large-v3-turbo` | `ggerganov/whisper.cpp` | whisper.cpp, MIT; ffmpeg, LGPL and GPL |
+| `gemma-4-e2b` (Mac) | `google/gemma-4-E2B-it-qat-q4_0-gguf`, 4 bits | llama.cpp, MIT |
+| `whisper-small.en` (Mac) | `ggerganov/whisper.cpp`, with the half for the Neural Engine | whisper.cpp, MIT; ffmpeg, LGPL |
+| `zonos3-mini` (Mac) | `Zyphra/ZONOS3-Mini`, folder `gguf`; voices `savannah` (female) and `wyatt` (male) | audio.cpp, Apache-2.0; ffmpeg, LGPL |
 | `piper` | `rhasspy/piper-voices`: `ljspeech` and `norman`, both English | Piper, MIT, with espeak-ng, GPL-3.0; ffmpeg |
 
 - **A new model** needs a licence that lets everybody sell its answers. For a voice, read its `MODEL_CARD` too: the licence of the recordings, and that of the voice it was trained on. Many voices of Piper come from recordings for research only and are not allowed here. The newer free ones, also the German ones, need Piper 1.5, which has the GPL-3.0; this image has the last one under the MIT licence.
 - Whoever gives an image with espeak-ng or ffmpeg to others owes them the source of these programs.
+
+- The maker of ZONOS3 gives the voices away with the model and does not say who spoke them.
+
+## On a Mac
+
+A Mac runs the same models natively on its graphics chip, and not as images ([ADR 0019](../adr/0019-ai-on-a-macs-own-chip.md)). Its owner has said yes with `IOGRID_PROGRAMS=1` in front of the install command; iogridd fetches the rest.
+
+1. **The files.** They are a release of their own, `ai-mac-1`: the pack from `images/ai-mac/build.sh`, and every model file of `list.rs` under the name that it has there. GitHub takes no file of 2 GiB or more, so a larger one is cut into pieces of 2,000,000,000 bytes: `<name>.part1`, `<name>.part2`, and so on. `releases.iogrid.org/ai-mac-1/` leads there (`infra/k8s/traefik/`).
+2. **The program.** Order it like the others, with `iogrid.org/ai/<model>` as the image: `"processor": "arm64"`, `"checked": true`, `"port": 8080`, `"ready": "/health"`, no arguments, no settings, no internet, and it stays. Only the workspaces in `BUILD_GATEWAY_PROGRAMS_OURS` can do this.
+3. **The door.** One model may be several programs, for example images on Linux and copies on Macs: `PROGRAM_GATEWAY_AI_MODELS` with `zonos3-mini=<id> zonos3-mini=<other id>`.
+4. **How fast each Mac is** says `providers-svc ai` in the pod of providers-svc: the middle and the slowest call, the first sound, the memory for graphics, and one sentence for each thing that is missing. A Mac measures again after each update.
+
+A new voice of ZONOS3 is one more file and one more line in `list.rs`, and the name in `models.go`. Another engine for speech is another entry with its own command: `ai-sound` works with every server that has OpenAI's call for speech and gives its sound as events.
 
 ## Switching it on
 
