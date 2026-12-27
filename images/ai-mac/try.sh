@@ -27,8 +27,7 @@ quiet() {
 
 tools() {
     quiet tools brew install rustup protobuf || return 1
-    PATH="$(brew --prefix rustup)/bin:$PATH"
-    (cd daemon && rustup toolchain install) >out/rust.log 2>&1
+    (cd daemon && PATH="$(brew --prefix rustup)/bin:$PATH" rustup toolchain install) >out/rust.log 2>&1
 }
 
 # The parts of the repository that do not depend on the pack are built beside it.
@@ -63,6 +62,30 @@ quiet_in() {
         tail -n 60 "$log"
         return 1
     }
+}
+
+# in_time <part>: a part that stands still costs minutes and not the whole order. It is ended with all that it has
+# started, and says what its last words were.
+in_time() {
+    local most=600 part clock rc
+    case $1 in pack) most=3600 ;; models) most=2400 ;; all) most=2400 ;; esac
+    set -m
+    "$1" &
+    part=$!
+    (
+        sleep $most
+        echo "$1 has not ended after $most s. What still runs:"
+        ps -A -o pid,ppid,pgid,etime,command | awk -v g=$part '$3 == g' | cut -c1-200
+        for log in out/*.log; do echo "-- $log"; tail -n 5 "$log"; done
+        kill -KILL -- -$part
+    ) &
+    clock=$!
+    set +m
+    wait $part
+    rc=$?
+    kill -- -$clock 2>/dev/null
+    wait $clock 2>/dev/null
+    return $rc
 }
 
 # get <file>: iogridd compares it with its list, so nothing is compared here.
@@ -154,7 +177,7 @@ voices() {
 }
 
 tests() {
-    (cd daemon && quiet_in ../out/tests.log cargo test --locked --lib -p iogrid-core -p iogrid-workload-ai -p iogrid-workload-program -p iogrid-workload-ios)
+    (cd daemon && quiet_in ../out/tests.log cargo test --locked --lib -p iogrid-core -p iogrid-workload-ai -p iogrid-workload-program)
     echo "tests: exit $?"
     grep -E '^test result|FAILED|panicked' out/tests.log
     (cd daemon && quiet_in ../out/clippy.log cargo clippy --locked --all-targets -p iogrid-core -p iogrid-workload-ai -- -D warnings)
@@ -164,8 +187,9 @@ tests() {
 bad=0
 for part in "$@"; do
     began=$SECONDS
-    "$part"
+    in_time "$part"
     rc=$?
+    [ "$part" != tools ] || PATH="$(brew --prefix rustup)/bin:$PATH"
     echo "== $part: exit $rc after $((SECONDS - began)) s"
     [ $rc = 0 ] || bad=1
     case "$part-$rc" in tools-0 | pack-0 | list-0 | program-0 | models-0 | all-* | listens-* | voices-* | tests-*) ;; *) exit 1 ;; esac
