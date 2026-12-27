@@ -27,7 +27,8 @@ const TEXT = `# ioGrid
 
 ## Pages
 
-- [Start](https://iogrid.org/): what it is, for both sides.
+- [Start](https://iogrid.org/): the five services, for both sides.
+- [A phone in your browser](https://iogrid.org/phone), by invitation: what it is good for, what it costs, and what is asked often.
 - [Prices](https://iogrid.org/prices)
 - [What works today](https://iogrid.org/today), and what is not open yet
 - [Ask for an invitation](https://iogrid.org/ask)
