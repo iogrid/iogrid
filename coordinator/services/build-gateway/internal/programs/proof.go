@@ -11,7 +11,7 @@ import (
 // That a program is ready is the word of its computer. For one with a port we see it ourselves: program-gateway
 // asks it through the line, the way that its customer's requests take, and what those get counts as well. Charged
 // is only the time in which it answers. So a computer earns nothing by saying "ready", and a customer pays nothing
-// while his requests cannot get in, also when that is our fault.
+// while its requests cannot get in, also when that is our fault.
 const (
 	// AskEvery is how often a program that answers is asked.
 	AskEvery = time.Minute
@@ -97,6 +97,17 @@ func (r *run) counts(p *program, at time.Time) time.Duration {
 		return 0
 	}
 	return max(at.Sub(*from)-time.Duration(r.idle(p, at))*time.Second, 0)
+}
+
+// paidTo is until when a run is charged, at most until at: until its end, or until its customer has stopped it. The
+// queue may hear of that later, when it was away, and its computer runs it until then.
+func (r *run) paidTo(p *program, at time.Time) time.Time {
+	for _, end := range []*time.Time{r.EndedAt, p.StopAt} {
+		if end != nil {
+			at = earlier(at, *end)
+		}
+	}
+	return at
 }
 
 // shown is until when, at most until seen, it is sure that the time counts. After its last answer it is not yet.

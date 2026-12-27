@@ -734,6 +734,9 @@ func (s *Service) settle(ctx context.Context, p *program, r *run) error {
 
 func (s *Service) settled(ctx context.Context, p *program, r *run) error {
 	from := r.begins(p)
+	if from != nil && p.StopAt != nil && from.After(*p.StopAt) {
+		from = nil // nobody wanted it any more
+	}
 	if p.Ours || from == nil && p.Order.Stays && r.Hold == "" {
 		r.Settled = true // no credit was ever asked for
 		return nil
@@ -765,7 +768,8 @@ func (s *Service) settled(ctx context.Context, p *program, r *run) error {
 		r.Settled = true // there was no credit for its first minute
 		return oerr
 	}
-	ran := &credit.Run{Started: *from, Finished: later(*r.EndedAt, *from), IdleSeconds: r.idle(p, *r.EndedAt),
+	until := r.paidTo(p, *r.EndedAt)
+	ran := &credit.Run{Started: *from, Finished: later(until, *from), IdleSeconds: r.idle(p, until),
 		ProviderID: r.ProviderID, OwnerID: r.OwnerID, OrderedBy: p.UserID}
 	if ran.OwnerID == nobody {
 		ran.OwnerID = ""
@@ -784,7 +788,7 @@ func (s *Service) lastSlice(ctx context.Context, p *program, r *run) error {
 	if r.Hold == holdClosed || !p.Order.Stays {
 		return nil
 	}
-	minutes := startedMinutes(r.counts(p, *r.EndedAt))
+	minutes := startedMinutes(r.counts(p, r.paidTo(p, *r.EndedAt)))
 	// Two, because the answer to the first one may have been lost before: then its number is used up, and
 	// stands for fewer minutes.
 	for range 2 {
@@ -796,6 +800,9 @@ func (s *Service) lastSlice(ctx context.Context, p *program, r *run) error {
 		cancel()
 		if err != nil {
 			return fmt.Errorf("hold the last minutes of a run: %w", err)
+		}
+		if refused == credit.Closed {
+			r.Hold = holdOpen // closed before, and that was not stored here: Close says again what it has cost
 		}
 		if refused != "" {
 			return nil

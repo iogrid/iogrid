@@ -1,7 +1,6 @@
 package programs
 
 import (
-	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -540,14 +539,7 @@ func (r *run) costs(p *program, now time.Time) int64 {
 	if r.begins(p) == nil || r.Hold == holdClosed || p.Ours || r.onOwnComputer(p) {
 		return 0
 	}
-	return p.Price * int64(min(startedMinutes(r.counts(p, cmp.Or(deref(r.EndedAt), now))), max(r.ReservedMinutes, 1)))
-}
-
-func deref(t *time.Time) (out time.Time) {
-	if t != nil {
-		out = *t
-	}
-	return out
+	return p.Price * int64(min(startedMinutes(r.counts(p, r.paidTo(p, now))), max(r.ReservedMinutes, 1)))
 }
 
 func utc(t *time.Time) *time.Time {

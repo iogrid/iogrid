@@ -11,6 +11,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -38,7 +39,10 @@ type aQueue struct {
 	order   []string
 	cancels int
 	lose    func(step string) error // instead of the answer
+	away    atomic.Bool
 }
+
+var errAway = errors.New("connection refused")
 
 type queued struct {
 	workloadclient.ProgramRun
@@ -63,6 +67,9 @@ func (q *aQueue) SubmitProgram(_ context.Context, r workloadclient.ProgramRun) (
 }
 
 func (q *aQueue) LookupProgram(_ context.Context, id string) (workloadclient.ProgramState, error) {
+	if q.away.Load() {
+		return workloadclient.ProgramState{}, errAway
+	}
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	r := q.runs[id]
@@ -77,6 +84,9 @@ func final(status string) bool {
 }
 
 func (q *aQueue) Cancel(_ context.Context, id, _ string) error {
+	if q.away.Load() {
+		return errAway
+	}
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	switch r := q.runs[id]; {
@@ -807,6 +817,90 @@ func (w *world) silent(run string) time.Time {
 	return seen
 }
 
+// The customer stops it, and the queue is away. Its computer hears of that an hour later.
+func TestNothingIsChargedAfterTheStop(t *testing.T) {
+	for name, c := range map[string]struct {
+		port, minutes int
+		late          bool // it is ready only after the stop
+	}{"without a port": {0, 4, false}, "with a port": {80, 4, false}, "ready after the stop": {0, 0, true}} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t)
+			p := w.orders(Order{Image: "app", Stays: true, Port: c.port})
+			run := w.newestRun(p.ID, 1)
+			if c.late {
+				w.comesTo(run, "a", "starting")
+			} else {
+				w.comesTo(run, "a", "ready")
+			}
+			w.goes(3*time.Minute + 10*time.Second)
+			// The queue does not hear of the stop for an hour, and so its computer does not either.
+			w.queue.away.Store(true)
+			if _, err := w.s.Stop(t.Context(), home, p.ID); err != nil {
+				t.Fatal(err)
+			}
+			w.goes(time.Hour)
+			if c.late {
+				w.queue.mu.Lock()
+				w.queue.runs[run].Status, w.queue.runs[run].ReadyAt = "running", w.now()
+				w.queue.mu.Unlock()
+			}
+			want := grid(int64(stays) * int64(c.minutes))
+			if got := w.program(p.ID).Charged; got != want {
+				t.Errorf("while it stops its customer reads %s, want %s", got, want)
+			}
+			w.queue.away.Store(false)
+			w.goes(time.Minute)
+			p = w.program(p.ID)
+			w.isAt(p, Stopped, Stopped)
+			if h := w.ledger.Hold(run); c.minutes == 0 {
+				if h != nil && h.Charged != 0 {
+					t.Errorf("charged %s", h.Charged)
+				}
+			} else {
+				w.charged(run, c.minutes, stays, "owner of a")
+			}
+			if p.Charged != want {
+				t.Errorf("its customer reads %s, want %s", p.Charged, want)
+			}
+			w.quiet()
+		})
+	}
+}
+
+// The pod is gone in the moment in which a hold is closed that was opened in the same step. The next one finds out what
+// it has cost.
+func TestAPodIsGoneWhileItCloses(t *testing.T) {
+	w := newWorld(t)
+	p := w.orders(Order{Image: "app", Stays: true})
+	run := w.newestRun(p.ID, 1)
+	w.ledger.Away(true)
+	w.comesTo(run, "a", "ready")
+	w.goes(90 * time.Second)
+	if _, err := w.s.Stop(t.Context(), home, p.ID); err != nil {
+		t.Fatal(err)
+	}
+	w.goes(20 * time.Second)
+	dies, die := context.WithCancel(t.Context())
+	w.ledger.Lose(func(step, _ string, done bool) error {
+		if step == credittest.Close && done {
+			die()
+		}
+		return nil
+	})
+	w.later(time.Minute)
+	w.s.Pass(dies)
+	if dies.Err() == nil {
+		t.Fatal("nothing was closed")
+	}
+	w.ledger.Lose(nil)
+	w.goes(5 * time.Minute)
+	w.charged(run, 2, stays, "owner of a")
+	if got := w.program(p.ID).Charged; got != "0.004" {
+		t.Errorf("its customer reads %s", got)
+	}
+	w.quiet()
+}
+
 // The computer is cut off in the moment in which a slice is due. The slice charges nothing after that.
 func TestNothingIsChargedAfterTheLastSignOfLife(t *testing.T) {
 	w := newWorld(t)
@@ -937,7 +1031,7 @@ func TestACopyThatDoesNotAnswerGoesElsewhere(t *testing.T) {
 	w.quiet()
 }
 
-// A copy has to move while other orders of its customer hold his credit. It waits for what they give back, in the queue
+// A copy has to move while other orders of its customer hold its credit. It waits for what they give back, in the queue
 // or before it, and is stopped only when there is really none.
 func TestACopyThatMovesWaitsForItsCredit(t *testing.T) {
 	holds := "Your other orders hold your GRID. It goes on when enough of them are back."
