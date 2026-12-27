@@ -81,7 +81,7 @@ export const above = (mine: TeamRole | undefined, theirs: TeamRole) => mine !== 
 export const WORD: Record<TeamRole, string> = { OWNER: "Owner", ADMIN: "Admin", BILLING_ONLY: "Member", READ_ONLY: "Member" };
 
 export const MAY = {
-  ADMIN: "Uses this balance: opens phones, orders builds, starts programs, makes keys, buys GRID. Brings members in and takes them out.",
+  ADMIN: "Uses this balance: opens phones and sees what is on them, orders builds, starts programs, makes keys, buys GRID. Brings members in and takes them out.",
   READ_ONLY: "Sees the balance, the list of phones, the builds, and the programs with what they write. A member cannot open, order or start one yet.",
 };
 
