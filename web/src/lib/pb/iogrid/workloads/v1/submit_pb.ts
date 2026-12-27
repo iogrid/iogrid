@@ -518,6 +518,85 @@ export class AndroidBuildRequest extends Message<AndroidBuildRequest> {
 }
 
 /**
+ * ContainerRequest: the machine for one container (docs/adr/0014, docs/contracts/builds-v1,
+ * section 9).
+ *
+ * Only what the queue decides by. Which container runs in that machine, with which arguments and
+ * settings and for how long, the queue asks build-gateway for at the hand-over, as it does for a
+ * build. The label `build_id` says to which order of build-gateway a report belongs. Every value
+ * that is not set is refused.
+ *
+ * @generated from message iogrid.workloads.v1.ContainerRequest
+ */
+export class ContainerRequest extends Message<ContainerRequest> {
+  /**
+   * Name of the MACHINE's image, for example "iogrid-box:1", and not of the customer's. Only a
+   * provider that has said that it has it gets the order.
+   *
+   * @generated from field: string image = 1;
+   */
+  image = "";
+
+  /**
+   * What the machine gets. That is more memory than the container may use.
+   *
+   * @generated from field: uint32 cpu = 2;
+   */
+  cpu = 0;
+
+  /**
+   * @generated from field: uint32 memory_mib = 3;
+   */
+  memoryMib = 0;
+
+  /**
+   * From "running" to the final status: to fetch the image, to run it, and its files.
+   *
+   * @generated from field: uint32 timeout_secs = 4;
+   */
+  timeoutSecs = 0;
+
+  /**
+   * The customer knows that any owner may get it. An order without it is refused as long as
+   * no container has anything private.
+   *
+   * @generated from field: bool any_owner = 5;
+   */
+  anyOwner = false;
+
+  constructor(data?: PartialMessage<ContainerRequest>) {
+    super();
+    proto3.util.initPartial(data, this);
+  }
+
+  static readonly runtime: typeof proto3 = proto3;
+  static readonly typeName = "iogrid.workloads.v1.ContainerRequest";
+  static readonly fields: FieldList = proto3.util.newFieldList(() => [
+    { no: 1, name: "image", kind: "scalar", T: 9 /* ScalarType.STRING */ },
+    { no: 2, name: "cpu", kind: "scalar", T: 13 /* ScalarType.UINT32 */ },
+    { no: 3, name: "memory_mib", kind: "scalar", T: 13 /* ScalarType.UINT32 */ },
+    { no: 4, name: "timeout_secs", kind: "scalar", T: 13 /* ScalarType.UINT32 */ },
+    { no: 5, name: "any_owner", kind: "scalar", T: 8 /* ScalarType.BOOL */ },
+  ]);
+
+  static fromBinary(bytes: Uint8Array, options?: Partial<BinaryReadOptions>): ContainerRequest {
+    return new ContainerRequest().fromBinary(bytes, options);
+  }
+
+  static fromJson(jsonValue: JsonValue, options?: Partial<JsonReadOptions>): ContainerRequest {
+    return new ContainerRequest().fromJson(jsonValue, options);
+  }
+
+  static fromJsonString(jsonString: string, options?: Partial<JsonReadOptions>): ContainerRequest {
+    return new ContainerRequest().fromJsonString(jsonString, options);
+  }
+
+  static equals(a: ContainerRequest | PlainMessage<ContainerRequest> | undefined, b: ContainerRequest | PlainMessage<ContainerRequest> | undefined): boolean {
+    return proto3.util.equals(ContainerRequest, a, b);
+  }
+}
+
+/**
  * GpuRequest: compute-heavy GPU workload (CUDA, MLX, ROCm).
  *
  * @generated from message iogrid.workloads.v1.GpuRequest
@@ -689,6 +768,12 @@ export class Workload extends Message<Workload> {
      */
     value: AndroidBuildRequest;
     case: "androidBuild";
+  } | {
+    /**
+     * @generated from field: iogrid.workloads.v1.ContainerRequest container = 25;
+     */
+    value: ContainerRequest;
+    case: "container";
   } | { case: undefined; value?: undefined } = { case: undefined };
 
   constructor(data?: PartialMessage<Workload>) {
@@ -714,6 +799,7 @@ export class Workload extends Message<Workload> {
     { no: 22, name: "ios_build", kind: "message", T: IosBuildRequest, oneof: "payload" },
     { no: 23, name: "gpu", kind: "message", T: GpuRequest, oneof: "payload" },
     { no: 24, name: "android_build", kind: "message", T: AndroidBuildRequest, oneof: "payload" },
+    { no: 25, name: "container", kind: "message", T: ContainerRequest, oneof: "payload" },
   ]);
 
   static fromBinary(bytes: Uint8Array, options?: Partial<BinaryReadOptions>): Workload {

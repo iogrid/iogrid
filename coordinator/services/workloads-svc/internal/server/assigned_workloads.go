@@ -58,7 +58,7 @@ func macFromQuery(providerID string, q url.Values) store.Mac {
 	if q.Has("platforms") {
 		m.Platforms = []string{}
 		for _, p := range strings.Split(q.Get("platforms"), ",") {
-			if (p == store.PlatformIOS || p == store.PlatformAndroid) && !slices.Contains(m.Platforms, p) {
+			if slices.Contains(store.Platforms, p) && !slices.Contains(m.Platforms, p) {
 				m.Platforms = append(m.Platforms, p)
 			}
 		}
@@ -167,13 +167,18 @@ func assignment(m store.Mac, h dispatcher.Handover) map[string]any {
 			a[k] = v
 		}
 	}
-	switch b, ios := h.Build.AndroidBuild, h.Build.IOSBuild; {
+	switch b, box, ios := h.Build.AndroidBuild, h.Build.Container, h.Build.IOSBuild; {
 	case b != nil:
 		a["repo_url"], a["git_ref"], a["build_command"] = b.RepoURL, b.GitRef, b.BuildCommand
 		a["image"], a["cpu"], a["memory_mib"] = b.Image, b.CPU, b.MemoryMiB
 		// These mean the machine of the iPhone, whoever put them into the job.
 		delete(a, "tart_image")
 		delete(a, "xcode_version")
+	case box != nil:
+		a["image"], a["cpu"], a["memory_mib"] = box.Image, box.CPU, box.MemoryMiB
+		for _, k := range []string{"repo_url", "git_ref", "build_command", "tart_image", "xcode_version"} {
+			delete(a, k) // these mean a build
+		}
 	case ios != nil:
 		image := cmp.Or(h.Attempt.Image, ios.TartImage)
 		for k, v := range map[string]any{

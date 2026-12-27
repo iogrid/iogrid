@@ -46,6 +46,8 @@ func workloadTypeSlug(t commonv1.WorkloadType) string {
 		return store.TypeIOSBuild
 	case commonv1.WorkloadType_WORKLOAD_TYPE_ANDROID_BUILD:
 		return store.TypeAndroidBuild
+	case commonv1.WorkloadType_WORKLOAD_TYPE_CONTAINER:
+		return store.TypeContainer
 	default:
 		return ""
 	}
@@ -63,6 +65,8 @@ func slugToWorkloadType(s string) commonv1.WorkloadType {
 		return commonv1.WorkloadType_WORKLOAD_TYPE_IOS_BUILD
 	case store.TypeAndroidBuild:
 		return commonv1.WorkloadType_WORKLOAD_TYPE_ANDROID_BUILD
+	case store.TypeContainer:
+		return commonv1.WorkloadType_WORKLOAD_TYPE_CONTAINER
 	default:
 		return commonv1.WorkloadType_WORKLOAD_TYPE_UNSPECIFIED
 	}
@@ -176,6 +180,11 @@ func workloadFromProto(in *workloadsv1.Workload) *store.Workload {
 			Demo:         a.GetDemo(),
 		}
 	}
+	if c := in.GetContainer(); c != nil {
+		w.Container = &store.ContainerSpec{
+			Image: c.GetImage(), CPU: c.GetCpu(), MemoryMiB: c.GetMemoryMib(), TimeoutSecs: c.GetTimeoutSecs(), AnyOwner: c.GetAnyOwner(),
+		}
+	}
 	return w
 }
 
@@ -261,6 +270,11 @@ func workloadToProto(w *store.Workload) *workloadsv1.Workload {
 		out.Payload = &workloadsv1.Workload_AndroidBuild{AndroidBuild: &workloadsv1.AndroidBuildRequest{
 			Source: source, RepoUrl: b.RepoURL, GitRef: b.GitRef, BuildCommand: b.BuildCommand, Image: b.Image,
 			Cpu: b.CPU, MemoryMib: b.MemoryMiB, TimeoutSecs: b.TimeoutSecs, AnyOwner: b.AnyOwner, Demo: b.Demo,
+		}}
+	}
+	if c := w.Container; c != nil {
+		out.Payload = &workloadsv1.Workload_Container{Container: &workloadsv1.ContainerRequest{
+			Image: c.Image, Cpu: c.CPU, MemoryMib: c.MemoryMiB, TimeoutSecs: c.TimeoutSecs, AnyOwner: c.AnyOwner,
 		}}
 	}
 	return out

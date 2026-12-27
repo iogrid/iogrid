@@ -360,6 +360,14 @@ export class CapabilityInventory extends Message<CapabilityInventory> {
    */
   androidBuildEnabled = false;
 
+  /**
+   * True iff the machine can run containers in machines of their own (docs/adr/0014) AND its
+   * owner has switched them on. A yes to builds is none to these.
+   *
+   * @generated from field: bool container_enabled = 6;
+   */
+  containerEnabled = false;
+
   constructor(data?: PartialMessage<CapabilityInventory>) {
     super();
     proto3.util.initPartial(data, this);
@@ -373,6 +381,7 @@ export class CapabilityInventory extends Message<CapabilityInventory> {
     { no: 3, name: "ios_build_enabled", kind: "scalar", T: 8 /* ScalarType.BOOL */ },
     { no: 4, name: "host_macos_version", kind: "scalar", T: 13 /* ScalarType.UINT32 */ },
     { no: 5, name: "android_build_enabled", kind: "scalar", T: 8 /* ScalarType.BOOL */ },
+    { no: 6, name: "container_enabled", kind: "scalar", T: 8 /* ScalarType.BOOL */ },
   ]);
 
   static fromBinary(bytes: Uint8Array, options?: Partial<BinaryReadOptions>): CapabilityInventory {

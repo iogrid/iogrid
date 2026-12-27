@@ -57,7 +57,7 @@ func (h *SubmissionHandler) SubmitWorkload(
 	if err := validateWorkload(w); err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, err)
 	}
-	if err := validateAndroidBuild(w, in.GetAndroidBuild()); err != nil {
+	if err := cmp.Or(validateAndroidBuild(w, in.GetAndroidBuild()), validateContainer(w)); err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, err)
 	}
 	w.Status = store.StatusQueued
@@ -352,8 +352,11 @@ func validateWorkload(w *store.Workload) error {
 	if w.AndroidBuild != nil {
 		specs++
 	}
+	if w.Container != nil {
+		specs++
+	}
 	if specs != 1 {
-		return errors.New("exactly one of bandwidth|docker|gpu|ios_build|android_build payloads must be set")
+		return errors.New("exactly one of bandwidth|docker|gpu|ios_build|android_build|container payloads must be set")
 	}
 	switch w.Type {
 	case store.TypeBandwidth:
@@ -365,7 +368,7 @@ func validateWorkload(w *store.Workload) error {
 		}
 	case store.TypeDocker:
 		// The provider program has no runner for either (#864): a job that was
-		// accepted would never run.
+		// accepted would never run. TypeContainer is what runs one.
 		return errors.New("containers cannot be ordered yet, see https://iogrid.org/compute")
 	case store.TypeGPU:
 		return errors.New("GPU jobs cannot be ordered yet, see https://iogrid.org/gpu")
@@ -386,6 +389,10 @@ func validateWorkload(w *store.Workload) error {
 	case store.TypeAndroidBuild:
 		if w.AndroidBuild == nil {
 			return errors.New("workload.type=android_build requires android_build payload")
+		}
+	case store.TypeContainer:
+		if w.Container == nil {
+			return errors.New("workload.type=container requires container payload")
 		}
 	default:
 		return errors.New("unknown workload.type")
@@ -426,6 +433,26 @@ func validateAndroidBuild(w *store.Workload, in *workloadsv1.AndroidBuildRequest
 		return errors.New("android_build: more memory or time than a machine can have")
 	case w.Labels["build_id"] == "":
 		return errors.New("android_build needs the label build_id")
+	}
+	return nil
+}
+
+// validateContainer refuses an order that leaves something open. build-gateway has checked the rest.
+func validateContainer(w *store.Workload) error {
+	c := w.Container
+	switch {
+	case w.Type != store.TypeContainer:
+		return nil
+	case c.Image == "":
+		return errors.New("container.image required")
+	case c.CPU == 0 || c.MemoryMiB == 0 || c.TimeoutSecs == 0:
+		return errors.New("container.cpu, memory_mib and timeout_secs required")
+	case c.MemoryMiB > maxMachineMiB || c.TimeoutSecs > maxBuildSecs:
+		return errors.New("container: more memory or time than a machine can have")
+	case !c.AnyOwner:
+		return errors.New("container.any_owner required: nothing in it is private")
+	case w.Labels["build_id"] == "":
+		return errors.New("container needs the label build_id")
 	}
 	return nil
 }

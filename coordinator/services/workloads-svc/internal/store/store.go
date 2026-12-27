@@ -35,13 +35,20 @@ const (
 	TypeIOSBuild  = "ios_build"
 	// TypeAndroidBuild is a build or a demo for Android (docs/contracts/builds-v1).
 	TypeAndroidBuild = "android_build"
+	// TypeContainer is a container in a machine of its own (docs/adr/0014). TypeDocker is another
+	// matter, which never ran.
+	TypeContainer = "container"
 )
 
-// The platforms of a build. A provider names those that it takes in its poll.
+// The platforms of what waits for a machine. A provider names those that it takes in its poll.
 const (
-	PlatformIOS     = "ios"
-	PlatformAndroid = "android"
+	PlatformIOS       = "ios"
+	PlatformAndroid   = "android"
+	PlatformContainer = "container"
 )
+
+// Platforms are all of them.
+var Platforms = []string{PlatformIOS, PlatformAndroid, PlatformContainer}
 
 // Status mirrors workloads/v1.WorkloadStatus.
 type Status string
@@ -88,6 +95,9 @@ type Workload struct {
 	// AndroidBuild says what build-gateway demands in fields. A label means nothing for it.
 	AndroidBuild *AndroidBuildSpec
 
+	// Container is said in fields as well.
+	Container *ContainerSpec
+
 	Result *Result
 
 	// GivenBack counts the Macs that began this build and disappeared, NotBegun
@@ -100,13 +110,21 @@ type Workload struct {
 // they had begun or not. The build-gateway knows by it which files and times still count.
 func (w *Workload) Round() int { return w.GivenBack + w.NotBegun }
 
-// IsBuild: it waits in the queue that the Macs poll, and only build-gateway may submit it.
-func (w *Workload) IsBuild() bool { return w.Type == TypeIOSBuild || w.Type == TypeAndroidBuild }
+// IsBuild: it waits in the queue that the Macs poll, and only build-gateway may submit it. For
+// that queue a container is a build like the others.
+func (w *Workload) IsBuild() bool { return w.Type == TypeIOSBuild || w.onLinux() }
+
+// onLinux: its machine runs Linux, and its order says all that build-gateway demands in fields.
+// What that is for an iPhone build travels as labels (ADR 0003).
+func (w *Workload) onLinux() bool { return w.Type == TypeAndroidBuild || w.Type == TypeContainer }
 
 // Platform is that of a build.
 func (w *Workload) Platform() string {
-	if w.Type == TypeAndroidBuild {
+	switch w.Type {
+	case TypeAndroidBuild:
 		return PlatformAndroid
+	case TypeContainer:
+		return PlatformContainer
 	}
 	return PlatformIOS
 }
@@ -116,6 +134,8 @@ func (w *Workload) BuildImage() string {
 	switch {
 	case w.AndroidBuild != nil:
 		return w.AndroidBuild.Image
+	case w.Container != nil:
+		return w.Container.Image
 	case w.IOSBuild != nil:
 		return w.IOSBuild.TartImage
 	}
@@ -155,7 +175,7 @@ func (w *Workload) VersionOf(image string) string {
 
 // Host is what a customer reads for the computer that has his build.
 func (w *Workload) Host() string {
-	if w.Type == TypeAndroidBuild {
+	if w.onLinux() {
 		return "machine"
 	}
 	return "Mac"
@@ -166,41 +186,42 @@ const iosBuildMiB = 8192
 
 // BuildMemoryMiB is the memory of the machine for a build.
 func (w *Workload) BuildMemoryMiB() int {
-	if w.AndroidBuild != nil {
+	switch {
+	case w.AndroidBuild != nil:
 		return int(w.AndroidBuild.MemoryMiB)
+	case w.Container != nil:
+		return int(w.Container.MemoryMiB)
 	}
 	return iosBuildMiB
 }
 
-// What build-gateway demands for an iOS build travels as labels (ADR 0003), and for an
-// Android build in its fields.
-
 // NeedsTrustedMac: only a Mac that an administrator marked may get the build.
 func (w *Workload) NeedsTrustedMac() bool {
-	if w.Type == TypeAndroidBuild {
-		return w.AndroidBuild == nil || !w.AndroidBuild.AnyOwner
+	if w.onLinux() {
+		anyOwner := w.AndroidBuild != nil && w.AndroidBuild.AnyOwner || w.Container != nil && w.Container.AnyOwner
+		return !anyOwner
 	}
 	return w.Labels["needs_trusted_mac"] == "true"
 }
 
 // NeedsVM: it never runs outside a VM. For an iPhone build that is so when it brings a
-// signing certificate, for an Android build always.
+// signing certificate, for the others always.
 func (w *Workload) NeedsVM() bool {
-	return w.Type == TypeAndroidBuild || w.Labels["needs_vm"] == "true"
+	return w.onLinux() || w.Labels["needs_vm"] == "true"
 }
 
 // Demo: it is the machine of a demo in the browser (ADR 0006), see dispatcher.DemosWait.
 func (w *Workload) Demo() bool {
-	if w.Type == TypeAndroidBuild {
+	if w.onLinux() {
 		return w.AndroidBuild != nil && w.AndroidBuild.Demo
 	}
 	return w.Labels["demo"] == "true"
 }
 
-// HasSecrets: what its Mac says in its own words may hold one of them. An Android order
+// HasSecrets: what its Mac says in its own words may hold one of them. An order in fields
 // does not say it, only that it has private code or secrets.
 func (w *Workload) HasSecrets() bool {
-	if w.Type == TypeAndroidBuild {
+	if w.onLinux() {
 		return w.NeedsTrustedMac()
 	}
 	return w.Labels["has_secrets"] == "true"
@@ -212,7 +233,10 @@ func (w *Workload) Timeout() time.Duration {
 	if w.AndroidBuild != nil && w.AndroidBuild.TimeoutSecs > 0 {
 		return time.Duration(w.AndroidBuild.TimeoutSecs) * time.Second
 	}
-	if s, err := strconv.Atoi(w.Labels["timeout_secs"]); w.Type != TypeAndroidBuild && err == nil && s > 0 {
+	if w.Container != nil && w.Container.TimeoutSecs > 0 {
+		return time.Duration(w.Container.TimeoutSecs) * time.Second
+	}
+	if s, err := strconv.Atoi(w.Labels["timeout_secs"]); !w.onLinux() && err == nil && s > 0 {
 		return time.Duration(s) * time.Second
 	}
 	return 2 * time.Hour // the most that the build-gateway allows
@@ -361,6 +385,17 @@ type AndroidBuildSpec struct {
 	// AnyOwner: public code without secrets, so also for a Mac that is not trusted.
 	AnyOwner bool
 	Demo     bool
+}
+
+// ContainerSpec is ContainerRequest of the proto: the machine. What runs in it is not known here,
+// it comes from build-gateway when a Mac gets the order.
+type ContainerSpec struct {
+	Image       string
+	CPU         uint32
+	MemoryMiB   uint32
+	TimeoutSecs uint32
+	// AnyOwner: nothing in it is private.
+	AnyOwner bool
 }
 
 type Result struct {
@@ -817,9 +852,12 @@ func (m *memStore) KindsOfBuilds(_ context.Context, since time.Time) ([]*Workloa
 
 func kindOf(typ, image, anyOf string) *Workload {
 	w := &Workload{Type: typ, Labels: map[string]string{LabelAnyOf: anyOf}}
-	if typ == TypeAndroidBuild {
+	switch typ {
+	case TypeAndroidBuild:
 		w.AndroidBuild = &AndroidBuildSpec{Image: image, AnyOwner: true}
-	} else {
+	case TypeContainer:
+		w.Container = &ContainerSpec{Image: image, AnyOwner: true}
+	default:
 		w.IOSBuild = &IOSBuildSpec{TartImage: image}
 	}
 	return w

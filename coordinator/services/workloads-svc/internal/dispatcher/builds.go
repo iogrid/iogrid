@@ -163,8 +163,11 @@ const takenByPhones = "all places are taken by phones in use"
 
 // waitingFor is what the customer reads about a build that waits.
 func waitingFor(w *store.Workload, f fit) string {
-	if w.Type == store.TypeAndroidBuild {
+	switch w.Type {
+	case store.TypeAndroidBuild:
 		return waitingForAndroid[f]
+	case store.TypeContainer:
+		return waitingForContainer[f]
 	}
 	return waitingForIOS[f]
 }
@@ -198,6 +201,20 @@ var waitingForAndroid = map[fit]string{
 	fits:        "it waits for a free machine",
 }
 
+var waitingForContainer = map[fit]string{
+	noMac:       "no machine is connected",
+	notOffered:  "no machine for containers is connected",
+	notTrusted:  "no trusted machine for containers is connected",
+	oldProgram:  "the program on the connected machines is too old; it waits for one that is updated",
+	noVM:        "the connected machines have no virtual machine for each container",
+	cannotBuild: "the machines that could run it have a problem at the moment",
+	noRoom:      "the machines that could run it are not ready for containers yet",
+	noMemory:    "the connected machines have too little memory for it",
+	phones:      takenByPhones + "; it starts when one is ended",
+	preparing:   "a machine is being prepared for containers; it waits until that is done",
+	fits:        "it waits for a free machine",
+}
+
 // entrusted is the part of fits that is about what a Mac may see and what it understands. It
 // is checked again each time a build is handed over: a program that knows no platforms would
 // take an Android build for one of its own.
@@ -219,7 +236,7 @@ func entrusted(m store.Mac, w *store.Workload) fit {
 // next build brings, so that is only for builds of the owner. That the Mac is trusted
 // changes nothing: it speaks for the Mac, not for the strangers whose builds it runs.
 func nativeAllowed(m store.Mac, w *store.Workload) bool {
-	return w.Type != store.TypeAndroidBuild && m.OwnerUserID != "" && m.OwnerUserID == w.SubmittedByUserID
+	return w.Type == store.TypeIOSBuild && m.OwnerUserID != "" && m.OwnerUserID == w.SubmittedByUserID
 }
 
 func (d *D) fits(m store.Mac, w *store.Workload) fit {
@@ -266,8 +283,8 @@ func (d *D) fitsWith(m store.Mac, w *store.Workload, image string) fit {
 	if m.CannotBuild != "" {
 		return cannotBuild
 	}
-	// The image for Android is only there or not: no Mac loads it because of an order.
-	if (m.CannotFetch != "" || w.Type == store.TypeAndroidBuild) && !slices.Contains(m.Images, image) {
+	// Only an image for the iPhone is loaded because of an order. The others are there or not.
+	if (m.CannotFetch != "" || w.Type != store.TypeIOSBuild) && !slices.Contains(m.Images, image) {
 		return noRoom
 	}
 	if !hasMemory(m, w, 0) {
