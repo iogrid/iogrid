@@ -5,7 +5,7 @@ const PROVIDE =
   "Only what you have switched on yourself, and you can stop the program at any time. Bandwidth, measured in bytes: sharing your internet connection is not open yet. From version 0.1.7 of the program on, it carries nobody's traffic but that of the builds and phones below until you switch it on. There is no cap yet. Idle computing time: CPU and GPU cycles for containers, which are planned, and iOS builds on a Mac, by invitation and only with your yes.";
 
 const AI =
-  " ioGrid's own AI models, for speech today, come to your Mac only when you have said yes to them during the installation. They are programs of ours, not of a customer, and they run without a virtual machine, because only there can they use the graphics chip of the Mac. macOS locks each one in: it cannot open your files, and it has no network. A customer sends it a sound or a text and gets the answer; nothing of either stays on your Mac after the call. They also work while you use the Mac, and wait while a build or a phone runs on it. When you switch them off, they end and their files are deleted.";
+  " ioGrid's own AI models, for speech today, are not open to all customers yet; products of our own company use them. They come to your Mac only when you have said yes to them during the installation. They are programs of ours, never of a customer, and they run without a virtual machine, because inside one they are too slow. macOS locks each one in: it cannot open your files, and it has no network. It is sent a sound or a text and gives the answer; nothing of either stays on your Mac after the call. They also work while you use the Mac, and wait while a build or a phone runs on it. When you switch them off, they end and their files are deleted.";
 
 const PHONES =
   "For the minutes of a phone in the browser, by invitation, you get the same share; what its customer pays to keep the data of the phone is not shared. ";
@@ -28,7 +28,7 @@ export const ownerTerms = (switches: boolean) => [
   },
   {
     h: "P3. The check of your Mac",
-    body: `${switches ? "Private apps, phones, and what customers send to our AI models come" : "Private apps and phones come"} only to a Mac that ioGrid has checked. You ask for the check on your overview page. A person at ioGrid looks at it and answers there within a day, with the reason if it is a no. It is a yes when we have invited you and know you, when the Mac has the memory and the disk for the work, and when it runs the current version of the program. When you ask, you promise this: you do not look into the apps and data of customers, and you keep none of them. The yes holds for this Mac as long as it stays in your account. We can take it back, and then we tell you why.`,
+    body: `${switches ? "Private apps, phones, and the sounds and texts for our own programs come" : "Private apps and phones come"} only to a Mac that ioGrid has checked. You ask for the check on your overview page. A person at ioGrid looks at it and answers there within a day, with the reason if it is a no. It is a yes when we have invited you and know you, when the Mac has the memory and the disk for the work, and when it runs the current version of the program. When you ask, you promise this: you do not look into the apps and data of customers, and you keep none of them. The yes holds for this Mac as long as it stays in your account. We can take it back, and then we tell you why.`,
   },
   {
     h: "P4. Your share",
