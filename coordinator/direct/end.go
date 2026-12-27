@@ -27,8 +27,8 @@ type Config struct {
 	Model   string
 	Version string // of the program that this is in
 	HTTP    *http.Client
-	// Hidden looks for no direct way. No STUN server is asked, and no home learns the address of this computer: it
-	// sees that of our service. The connection is encrypted from end to end as every other one.
+	// Hidden looks for no direct way. No STUN server is asked, and no home learns the address of this computer. The
+	// connection goes over our service, encrypted from end to end as every other one.
 	Hidden bool
 	// Changed is called when a home was reached or lost, or has another way now. It returns at once.
 	Changed func()
