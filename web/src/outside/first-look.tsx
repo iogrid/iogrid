@@ -6,12 +6,8 @@ import { SIGNS } from "@/components/home/signs";
 import { ButtonLink, Field, OsSign, tone, Wire } from "@/design";
 import { ask, door, MY } from "@/lib/door";
 import { cn } from "@/lib/utils";
-import { COMING, SERVICES, toYou, type Service } from "@/lib/services";
-import { SHOWN } from "@/outside/shown";
-
-/** One step for each: what runs is shown, what is coming can be asked for. */
-const next = (s: Service): [word: string, href: string] =>
-  s.key === "phones" ? ["See one open", `#${SHOWN}`] : s.runs ? ["What it costs", "/prices"] : ["Tell me when", s.page];
+import { COMING, SERVICES, toYou } from "@/lib/services";
+import { next } from "@/outside/next";
 
 /**
  * The first look of a stranger, built as Home is: at the left the computers that somebody can share, at the right

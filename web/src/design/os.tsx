@@ -68,3 +68,9 @@ export const OsSign = ({ os, mark, className }: OsSignProps) => (
     ) : null}
   </span>
 );
+
+/** The same sign inside a drawing: in the middle of (x, y), so many units high. */
+export const OsInside = ({ os, x, y, size }: { os: Os; x: number; y: number; size: number }) => {
+  const box = { x: x - size / 2, y: y - size / 2, width: size, height: size };
+  return os === "linux" ? <image href="/signs/tux.svg" {...box} /> : React.cloneElement(SIGN[os] as React.ReactElement<React.SVGProps<SVGSVGElement>>, box);
+};

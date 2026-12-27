@@ -1,8 +1,19 @@
 import type { SystemId } from "@/lib/pairing";
+import { SERVICES } from "@/lib/services";
 
-/** What a computer that is not connected yet can be, and where its way begins. Only a Mac has work today. */
-export const KINDS: { system: SystemId; name: string; says: string; earns?: boolean; href: string }[] = [
-  { system: "win", name: "Windows", says: "work is coming", href: "/macs/new/get?system=win" },
-  { system: "linux", name: "Linux", says: "work is coming", href: "/macs/new/get?system=linux" },
-  { system: "mac", name: "Mac", says: "earns today", earns: true, href: "/macs/new/mac" },
+/** Whether there is a service today whose work such a computer can do. */
+const earns = (system: SystemId) => SERVICES.some((s) => s.runs && s.on.includes(system));
+const kind = (system: SystemId, name: string, href: string) => ({
+  system,
+  name,
+  says: earns(system) ? "earns today" : "work is coming",
+  earns: earns(system),
+  href,
+});
+
+/** What a computer that is not connected yet can be, and where its way begins. */
+export const KINDS = [
+  kind("win", "Windows", "/macs/new/get?system=win"),
+  kind("linux", "Linux", "/macs/new/get?system=linux"),
+  kind("mac", "Mac", "/macs/new/mac"),
 ];

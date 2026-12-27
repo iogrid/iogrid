@@ -53,7 +53,7 @@ const ownerOf = (grid: number) => `${Number(((grid * OWNER_PERCENT) / 100).toFix
 export const PRODUCTS = {
   phones: {
     name: "Phones in the browser",
-    page: "/",
+    page: "/phone",
     summary:
       "Your Android app, or your iPhone app made for the simulator, on a phone that you use in your browser. The phone stays until you delete it.",
     state: "by invitation",

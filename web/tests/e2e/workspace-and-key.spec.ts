@@ -20,17 +20,25 @@ test.describe("Public marketing routes", () => {
   test("the public page: what to share, what to use, and the way to each", async ({ page }) => {
     await page.goto("/", { waitUntil: "domcontentloaded" });
     await expect(page.getByRole("heading", { name: "One network of people’s own computers.", level: 1 })).toBeVisible();
-    for (const name of ["Share your computer.", "Use what others share.", "A phone in your browser."]) {
-      await expect(page.getByRole("heading", { name, level: 2 })).toBeVisible();
+    for (const name of ["Share your computer.", "Use what others share.", "Computers", "AI models", "VPN", "Phones", "App builds"]) {
+      await expect(page.getByRole("heading", { name, level: 2, exact: true })).toBeVisible();
     }
-    await expect(page.getByRole("heading", { name: "Your Mac earns while it rests.", level: 2 })).toBeVisible();
     for (const href of ["/prices", "/today", "/help", "/soon/vpn"]) {
       await expect(page.locator(`a[href="${href}"]`).first()).toBeVisible();
     }
     // Open to everybody here: the phones are behind the door, and what a Mac would bring everybody may read.
     await expect(page.getByRole("link", { name: "Open a phone" }).first()).toHaveAttribute("href", /^\/in\?to=/);
     await expect(page.getByRole("link", { name: "Add a computer" })).toHaveAttribute("href", "/macs/new");
-    await expect(page.getByRole("link", { name: "Share my Mac" }).first()).toHaveAttribute("href", "/macs/new");
+    await expect(page.getByRole("link", { name: "Share a computer" })).toHaveAttribute("href", "/macs/new");
+  });
+
+  test("from there to the phones without signing in, where one opens by itself", async ({ page }) => {
+    await page.goto("/");
+    await page.getByRole("link", { name: /^See one open/ }).first().click();
+    await expect(page).toHaveURL(/\/phone#open$/);
+    await expect(page.getByRole("heading", { name: "A phone in your browser.", level: 1 })).toBeVisible();
+    await expect(page.getByText(/^(?:An Android opens|It is open)\. Shown ten times faster/)).toBeAttached();
+    await expect(page.getByRole("heading", { name: "Your Mac earns while it rests.", level: 2 })).toBeVisible();
   });
 
   test("non-existent page returns 404 not a server crash", async ({ page }) => {
