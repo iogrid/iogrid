@@ -94,7 +94,7 @@ llama() {
     cp "$WORK/llama.cpp/LICENSE" "$PACK/licences/llama.cpp.txt"
 }
 
-# audio.cpp speaks, with only the two families of voices that list.rs names. It has no way to fetch or to manage
+# audio.cpp speaks, with only the family of voices that list.rs names. It has no way to fetch or to manage
 # models, and no eSpeak. Its own part for the Neural Engine uses what Apple has not published, so it is left out.
 audio() {
     need_cmake
@@ -102,7 +102,7 @@ audio() {
     quietly audio cmake -S "$WORK/audio.cpp" -B "$WORK/b-audio" "${MAC[@]}" -DGGML_METAL_EMBED_LIBRARY=ON -DGGML_OPENMP=OFF \
         -DENGINE_ENABLE_METAL=ON -DENGINE_ENABLE_NATIVE_CPU=OFF -DENGINE_ENABLE_OPENMP=OFF -DENGINE_ENABLE_ANE=OFF \
         -DENGINE_ENABLE_CUDA=OFF -DENGINE_ENABLE_VULKAN=OFF -DAUDIOCPP_DEPLOYMENT_BUILD=ON \
-        -DAUDIOCPP_BUILD_NATIVE_MODEL_MANAGER=OFF -DAUDIOCPP_MODEL_SET=custom -DAUDIOCPP_MODELS=gradium_phonon,zonos3
+        -DAUDIOCPP_BUILD_NATIVE_MODEL_MANAGER=OFF -DAUDIOCPP_MODEL_SET=custom -DAUDIOCPP_MODELS=zonos3
     quietly audio cmake --build "$WORK/b-audio" --target audiocpp_server -j "$JOBS"
     cp "$WORK/b-audio/bin/audiocpp_server" "$PACK/bin/"
     cp "$WORK/audio.cpp/LICENSE" "$PACK/licences/audio.cpp.txt"

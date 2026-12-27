@@ -614,7 +614,7 @@ func TestPrograms_OurOwnModels(t *testing.T) {
 		return func(w *store.Workload) { w.Program.Image, w.Program.Processor = store.OwnAI+model, "arm64" }
 	}
 	listens := e.run(d, "listens", 1, 1, ours("whisper-small.en"))
-	speaks := e.run(d, "speaks", 1, 1, ours("phonon-31m"))
+	speaks := e.run(d, "speaks", 1, 1, ours("zonos3-mini"))
 	customer := e.run(d, "p", 1, 1, func(w *store.Workload) { w.Program.Processor = "arm64" })
 
 	usual := e.computer("usual", "owner a")
@@ -622,7 +622,7 @@ func TestPrograms_OurOwnModels(t *testing.T) {
 	e.hands(d, usual, customer)
 
 	native := e.computer("native", "owner b")
-	native.Program = store.Offer{Processor: "arm64", AI: []string{"piper", "phonon-31m"}}
+	native.Program = store.Offer{Processor: "arm64", AI: []string{"piper", "zonos3-mini"}}
 	e.stage(d, e.hands(d, native, speaks), store.StageReady)
 	native.Program.AI = []string{"piper"}
 	e.hands(d, native)

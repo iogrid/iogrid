@@ -384,11 +384,10 @@ func TestSpeakWhileItIsMade(t *testing.T) {
 		t.Fatal(err)
 	}
 	rest, err := io.ReadAll(resp.Body)
-	if n := len(first) + len(rest); err != nil || n < 2*48000+4800 || n > 2*48000+4800+4096 {
-		t.Errorf("%d bytes, %v", n, err)
-	}
-	if end := rest[len(rest)-4800:]; !bytes.Equal(end, make([]byte, 4800)) {
-		t.Error("there is no silence at the end")
+	// Every sample that the engine made, and then its last one goes to silence.
+	said, end := bytes.Repeat([]byte{0x40, 0x1f}, 2*24000), tail(24000, 8000)
+	if whole := append(first, rest...); err != nil || !bytes.HasSuffix(whole, append(said, end...)) || len(whole) > len(said)+len(end)+4096 {
+		t.Errorf("%d bytes, %v", len(whole), err)
 	}
 	for _, text := range []string{"Fail please.", "Break off."} {
 		if status, _, err := speak(t, url, `{"input":"`+text+`","voice":"a","response_format":"wav"}`); status == http.StatusOK && err == nil {
@@ -404,16 +403,21 @@ func TestSpeakWhileItIsMade(t *testing.T) {
 	}
 }
 
-func TestFade(t *testing.T) {
-	sound := bytes.Repeat([]byte{0x18, 0xfc}, 5) // -1000
-	fade(sound)
-	want := []int16{-800, -600, -400, -200, 0}
-	for i, v := range want {
-		if got := int16(binary.LittleEndian.Uint16(sound[2*i:])); got != v {
-			t.Errorf("%d: %d, not %d", i, got, v)
+// A voice that stops in the middle of a wave: no jump that is heard as a click, and then a quarter of a second of silence.
+func TestTail(t *testing.T) {
+	for _, last := range []int{32767, -32768, 1000, 0} {
+		sound, before := tail(44100, last), last
+		if len(sound) != 2*(220+11025) {
+			t.Fatalf("%d bytes", len(sound))
+		}
+		for i := range len(sound) / 2 {
+			v := int(int16(binary.LittleEndian.Uint16(sound[2*i:])))
+			if step := v - before; max(step, -step) > 150 || max(v, -v) > max(last, -last) || i >= 219 && v != 0 {
+				t.Fatalf("after %d, sample %d is %d after %d", last, i, v, before)
+			}
+			before = v
 		}
 	}
-	fade(nil)
 }
 
 func TestSentences(t *testing.T) {

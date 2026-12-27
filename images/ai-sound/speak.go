@@ -98,10 +98,7 @@ func (s *spoken) say(ctx context.Context, voice, text string, hear func(int, []b
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("the engine answers %d", resp.StatusCode)
 	}
-	// The last hundredth of a second stays here until the end is known. Some voices stop in the middle of a wave,
-	// and that is heard as a click: so the end is made softer, and a little silence follows.
-	var last []byte
-	soft := s.rate / 100 * 2
+	var last []byte // the last sample of what was heard, and what is no whole one yet
 	events := bufio.NewReader(resp.Body)
 	for {
 		line, err := events.ReadBytes('\n')
@@ -125,16 +122,16 @@ func (s *spoken) say(ctx context.Context, voice, text string, hear func(int, []b
 			if err != nil {
 				return errors.New("a piece of the sound is broken")
 			}
-			last = append(last, piece...)
-			if ready := len(last) - soft; ready > 0 {
-				if err := hear(s.rate, last[:ready]); err != nil {
-					return err
-				}
-				last = append([]byte(nil), last[ready:]...)
+			if err := hear(s.rate, piece); err != nil {
+				return err
 			}
+			last = append(last, piece...)
+			last = append([]byte(nil), last[max(0, len(last)-2):]...)
 		case "speech.audio.done":
-			fade(last)
-			return hear(s.rate, append(last, make([]byte, s.rate/10*2)...))
+			if len(last) < 2 {
+				return errors.New("the engine made no sound")
+			}
+			return hear(s.rate, tail(s.rate, int(int16(binary.LittleEndian.Uint16(last)))))
 		default:
 			// Its own words are not repeated: there may be some of the customer in them.
 			return errors.New("the engine could not finish")
@@ -142,13 +139,16 @@ func (s *spoken) say(ctx context.Context, voice, text string, hear func(int, []b
 	}
 }
 
-// fade makes a plain sound go to silence.
-func fade(sound []byte) {
-	n := len(sound) / 2
-	for i := range n {
-		v := int(int16(binary.LittleEndian.Uint16(sound[2*i:])))
-		binary.LittleEndian.PutUint16(sound[2*i:], uint16(int16(v*(n-1-i)/n)))
+// tail is what follows the last sample of a voice. ZONOS3 sometimes stops in the middle of a wave, right after the
+// last word: that is heard as a click, and as somebody who was cut off. Nothing of the voice is changed. The wave
+// goes to zero in five milliseconds, and then it is quiet for a quarter of a second, as after every sentence.
+func tail(rate, last int) []byte {
+	down := rate / 200
+	sound := make([]byte, 2*(down+rate/4))
+	for i := range down {
+		binary.LittleEndian.PutUint16(sound[2*i:], uint16(int16(last*(down-1-i)/down)))
 	}
+	return sound
 }
 
 // piper is one that runs. It reads a line of JSON for each sentence, writes the sound into the file that the
