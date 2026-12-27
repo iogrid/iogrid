@@ -19,6 +19,8 @@ import (
 	"context"
 	"log/slog"
 	"os"
+	"os/signal"
+	"syscall"
 	"time"
 
 	"github.com/google/uuid"
@@ -27,6 +29,7 @@ import (
 	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/auth"
 	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/config"
 	idb "github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/db"
+	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/mails"
 	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/notice"
 	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/oauth/google"
 	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/ratelimit"
@@ -204,6 +207,13 @@ func main() {
 		logger.Info("this installation is closed: only the invited sign in")
 	}
 
+	// --- mails that people need -------------------------------------
+	box, err := mails.New(pool, sender, cfg.SiteURL, cfg.Mails, logger)
+	if err != nil {
+		logger.Error("IOGRID_SITE_URL is not good", slog.String("error", err.Error()))
+		os.Exit(1)
+	}
+
 	// --- auth service + handlers ------------------------------------
 	authSvc := auth.New(auth.Options{
 		Store:                     st,
@@ -216,6 +226,7 @@ func main() {
 		AllowedReturnHosts:        cfg.AllowedReturnHosts,
 		InvitedOnly:               cfg.InvitedOnly,
 		Notices:                   notices,
+		TellInvited:               box.Invited,
 		MagicLinkTTL:              cfg.MagicLinkTTL,
 		RefreshTokenTTL:           cfg.RefreshTokenTTL,
 		StepUpTTL:                 cfg.StepUpTTL,
@@ -236,6 +247,7 @@ func main() {
 	}
 
 	api := handlers.New(authSvc, st, logger)
+	api.Mails = box
 	wsHandler := handlers.NewWorkspaceHandler(st)
 	// idHandler ships the RemoveIdentifier + DeleteAccount RPCs that
 	// back /account/identifiers + /account/danger-zone in the web plane.
@@ -252,6 +264,20 @@ func main() {
 	cleanupCtx, cancelCleanup := context.WithCancel(ctx)
 	defer cancelCleanup()
 	go runSessionCleaner(cleanupCtx, st, logger)
+
+	// --- background: the outbox of mails ----------------------------
+	// It stops at the same signal as the server, so that the mail in hand has all of the time that a
+	// pod gets to end.
+	mailCtx, stopMails := signal.NotifyContext(ctx, syscall.SIGINT, syscall.SIGTERM)
+	defer stopMails()
+	mailsDone := make(chan struct{})
+	go func() {
+		defer close(mailsDone)
+		box.Run(mailCtx)
+	}()
+	if box.On() {
+		logger.Info("people get mails about what they need to know")
+	}
 
 	hr.MarkReady()
 
@@ -270,7 +296,9 @@ func main() {
 			Callers:      workload.NewReceiver(workload.IdentitySvc, logger),
 		}),
 	})
+	stopMails()
 	authSvc.Wait()
+	<-mailsDone
 	if err != nil {
 		logger.Error("server exited with error", slog.String("error", err.Error()))
 		os.Exit(1)
@@ -301,6 +329,9 @@ func runSessionCleaner(ctx context.Context, st *store.Store, logger *slog.Logger
 			}
 			if _, err := st.PurgeSignInCodes(ctx); err != nil {
 				logger.Warn("purge old sign-in codes failed", slog.String("error", err.Error()))
+			}
+			if err := mails.Purge(ctx, st.Pool); err != nil {
+				logger.Warn("purge old mails failed", slog.String("error", err.Error()))
 			}
 		}
 	}

@@ -9,13 +9,16 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"mime"
 	"mime/quotedprintable"
 	"net"
 	"net/mail"
 	"net/smtp"
+	"net/textproto"
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 )
 
 // Message is the payload Sender accepts. Without an HTMLBody it goes out as plain text.
@@ -24,6 +27,36 @@ type Message struct {
 	Subject  string
 	HTMLBody string
 	TextBody string
+
+	// ID is for a mail that a program writes by itself: it names the mail, the same at every try,
+	// so that a mailbox can tell a second copy. Without one there is no such header.
+	ID string
+	// Handover is called when the server has the text and waits for the dot that ends it. After the
+	// dot the mail is the server's, whatever it answers. An error here keeps the dot back, and so
+	// the mail.
+	Handover func(context.Context) error
+}
+
+// What a caller that tries again must tell apart. Every other error of Send is one after which the
+// server does not have the mail and may take it later.
+var (
+	// ErrRefused: the server will not take this mail for this address, now or later.
+	ErrRefused = errors.New("mail: refused for good")
+	// ErrNoAnswer: the server has the whole mail and has not said whether it takes it.
+	ErrNoAnswer = errors.New("mail: the server has the mail and did not answer")
+)
+
+// answered says what an error at an address or at the end of a mail means, in the words of the error.
+type answered struct {
+	error
+	means error
+}
+
+func (a answered) Unwrap() []error { return []error{a.error, a.means} }
+
+func refusal(err error) bool {
+	var said *textproto.Error
+	return errors.As(err, &said) && said.Code >= 500
 }
 
 // Sender abstracts the SMTP transport so unit tests don't need a network
@@ -103,10 +136,10 @@ func (s *SMTPSender) Send(ctx context.Context, msg Message) error {
 		return fmt.Errorf("mail: dial %s: %w", addr, err)
 	}
 	defer func() { _ = conn.Close() }()
-	return s.talk(ctx, conn, to, body)
+	return s.talk(ctx, conn, to, body, msg.Handover)
 }
 
-func (s *SMTPSender) talk(ctx context.Context, conn net.Conn, to string, body []byte) error {
+func (s *SMTPSender) talk(ctx context.Context, conn net.Conn, to string, body []byte, handover func(context.Context) error) error {
 	deadline := time.Now().Add(s.cfg.Timeout)
 	if earlier, ok := ctx.Deadline(); ok && earlier.Before(deadline) {
 		deadline = earlier
@@ -141,7 +174,11 @@ func (s *SMTPSender) talk(ctx context.Context, conn net.Conn, to string, body []
 		return fmt.Errorf("mail: MAIL FROM: %w", err)
 	}
 	if err := c.Rcpt(to); err != nil {
-		return fmt.Errorf("mail: RCPT TO: %w", err)
+		err = fmt.Errorf("mail: RCPT TO: %w", err)
+		if refusal(err) {
+			return answered{err, ErrRefused}
+		}
+		return err
 	}
 
 	wr, err := c.Data()
@@ -151,8 +188,23 @@ func (s *SMTPSender) talk(ctx context.Context, conn net.Conn, to string, body []
 	if _, err := wr.Write(body); err != nil {
 		return fmt.Errorf("mail: write body: %w", err)
 	}
+	if handover != nil {
+		if err := handover(ctx); err != nil {
+			// The QUIT that follows would write the dot first. Without a connection it cannot.
+			_ = conn.Close()
+			return fmt.Errorf("mail: not handed over: %w", err)
+		}
+	}
 	if err := wr.Close(); err != nil {
-		return fmt.Errorf("mail: close DATA: %w", err)
+		err = fmt.Errorf("mail: close DATA: %w", err)
+		var said *textproto.Error
+		switch {
+		case !errors.As(err, &said):
+			return answered{err, ErrNoAnswer}
+		case refusal(err):
+			return answered{err, ErrRefused}
+		}
+		return err
 	}
 	return nil
 }
@@ -176,9 +228,20 @@ func buildMIME(cfg Config, msg Message) ([]byte, error) {
 		return nil, errNotOneLine("From")
 	}
 	var b bytes.Buffer
-	for _, header := range [][2]string{{"From", from}, {"To", msg.To}, {"Subject", msg.Subject}} {
+	headers := [][2]string{{"From", from}, {"To", msg.To}, {"Subject", msg.Subject}}
+	if msg.ID != "" {
+		sender, err := mail.ParseAddress(cfg.From)
+		if err != nil {
+			return nil, fmt.Errorf("mail: parse from: %w", err)
+		}
+		headers = append(headers, [2]string{"Message-ID", "<" + msg.ID + "@" + domainOf(sender.Address) + ">"}, [2]string{"Auto-Submitted", "auto-generated"})
+	}
+	for _, header := range headers {
 		if !oneLine(header[1]) {
 			return nil, errNotOneLine(header[0])
+		}
+		if header[0] == "Subject" {
+			header[1] = mime.QEncoding.Encode("utf-8", header[1]) // changes nothing in one of plain ASCII
 		}
 		fmt.Fprintf(&b, "%s: %s\r\n", header[0], header[1])
 	}
@@ -195,18 +258,35 @@ func buildMIME(cfg Config, msg Message) ([]byte, error) {
 	fmt.Fprintf(&b, "Content-Type: multipart/alternative; boundary=\"%s\"\r\n", boundary)
 	fmt.Fprintf(&b, "\r\n")
 
-	fmt.Fprintf(&b, "--%s\r\n", boundary)
-	fmt.Fprintf(&b, "Content-Type: text/plain; charset=\"utf-8\"\r\n\r\n")
-	b.WriteString(msg.TextBody)
-	fmt.Fprintf(&b, "\r\n")
-
-	fmt.Fprintf(&b, "--%s\r\n", boundary)
-	fmt.Fprintf(&b, "Content-Type: text/html; charset=\"utf-8\"\r\n\r\n")
-	b.WriteString(msg.HTMLBody)
-	fmt.Fprintf(&b, "\r\n")
-
+	for _, part := range [][2]string{{"text/plain", msg.TextBody}, {"text/html", msg.HTMLBody}} {
+		fmt.Fprintf(&b, "--%s\r\nContent-Type: %s; charset=\"utf-8\"\r\n", boundary, part[0])
+		// The mails with a link, which have no ID, leave as they always did.
+		if msg.ID == "" || plain(part[1]) {
+			fmt.Fprintf(&b, "\r\n%s\r\n", part[1])
+			continue
+		}
+		fmt.Fprintf(&b, "Content-Transfer-Encoding: quoted-printable\r\n\r\n")
+		w := quotedprintable.NewWriter(&b)
+		if _, err := w.Write([]byte(part[1])); err != nil {
+			return nil, err
+		}
+		if err := w.Close(); err != nil {
+			return nil, err
+		}
+		fmt.Fprintf(&b, "\r\n")
+	}
 	fmt.Fprintf(&b, "--%s--\r\n", boundary)
 	return b.Bytes(), nil
+}
+
+// plain reports whether every server takes a text as it is: ASCII, and no line near the limit of 998.
+func plain(text string) bool {
+	for line := range strings.SplitSeq(text, "\n") {
+		if len(line) > 900 || strings.ContainsFunc(line, func(r rune) bool { return r > unicode.MaxASCII }) {
+			return false
+		}
+	}
+	return true
 }
 
 // --- in-memory sender (tests) --------------------------------------------
@@ -221,7 +301,7 @@ type MemorySender struct {
 }
 
 // Send implements Sender. It takes the recipients that SMTPSender takes.
-func (m *MemorySender) Send(_ context.Context, msg Message) error {
+func (m *MemorySender) Send(ctx context.Context, msg Message) error {
 	if _, err := Address(msg.To); err != nil {
 		return err
 	}
@@ -229,6 +309,11 @@ func (m *MemorySender) Send(_ context.Context, msg Message) error {
 	defer m.sending.Unlock()
 	if m.Fail != nil {
 		return m.Fail
+	}
+	if msg.Handover != nil {
+		if err := msg.Handover(ctx); err != nil {
+			return err
+		}
 	}
 	m.Inbox = append(m.Inbox, msg)
 	return nil

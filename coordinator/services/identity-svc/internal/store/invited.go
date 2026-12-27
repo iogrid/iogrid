@@ -29,6 +29,18 @@ func (s *Store) Invite(ctx context.Context, address string) (bool, error) {
 	return tag.RowsAffected() > 0, err
 }
 
+// InviteAnd is Invite, and does what follows from a new invitation in the same transaction.
+func (s *Store) InviteAnd(ctx context.Context, address string, then func(context.Context, pgx.Tx, string) error) (isNew bool, err error) {
+	err = pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, `INSERT INTO invited_addresses (address) VALUES ($1) ON CONFLICT DO NOTHING`, address)
+		if isNew = err == nil && tag.RowsAffected() > 0; isNew {
+			err = then(ctx, tx, address)
+		}
+		return err
+	})
+	return isNew && err == nil, err
+}
+
 // Uninvite takes a plain address off the list and reports whether it was there.
 func (s *Store) Uninvite(ctx context.Context, address string) (bool, error) {
 	tag, err := s.Pool.Exec(ctx, `DELETE FROM invited_addresses WHERE address = $1`, address)

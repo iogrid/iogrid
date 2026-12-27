@@ -17,6 +17,7 @@ import (
 	authmw "github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/server/middleware"
 	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/tokens"
 	"github.com/iogrid/iogrid/coordinator/shared/fault"
+	"github.com/iogrid/iogrid/coordinator/shared/news"
 	"github.com/iogrid/iogrid/coordinator/shared/workload"
 )
 
@@ -105,6 +106,7 @@ func MountFunc(cfg MountConfig) func(r chi.Router) {
 		r.Get("/internal/v1/wishes", cfg.API.InternalWishes(cfg.ServiceToken, cfg.Callers))
 		r.Post("/internal/v1/wishes/invite", cfg.API.InternalInvite(cfg.ServiceToken, cfg.Callers))
 		r.Post("/internal/v1/wishes/forget", cfg.API.InternalForgetWishes(cfg.ServiceToken, cfg.Callers))
+		r.Post(news.Path, cfg.API.InternalNews(cfg.ServiceToken, cfg.Callers))
 		r.Post("/internal/v1/people/find", cfg.API.InternalFindPerson(cfg.ServiceToken, cfg.Callers))
 		cfg.API.MountLeaving(r, cfg.ServiceToken, cfg.Callers)
 		cfg.API.MountKeys(r, cfg.ServiceToken, cfg.Callers)
