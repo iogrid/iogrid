@@ -86,7 +86,7 @@ export function usePauses({ macs, again }: Pick<Wallet, "macs" | "again">): Paus
     const failed = done.flatMap((d, i) => (d.status === "rejected" ? [{ id: ids[i]!, reason: d.reason as unknown }] : []));
     if (failed.length) setPressed((was) => Object.fromEntries(Object.entries(was).filter(([id]) => !failed.some((f) => f.id === id))));
     setBusy((was) => was.filter((id) => !ids.includes(id)));
-    const name = which.length === 1 ? which[0]!.name : `${count(which.length)} Macs`;
+    const name = which.length === 1 ? which[0]!.name : `${count(which.length)} computers`;
     const works = which.some((m) => m.now.length > 0);
     say(
       failed[0]

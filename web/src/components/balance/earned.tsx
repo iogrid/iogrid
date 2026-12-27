@@ -50,9 +50,9 @@ export function Earned() {
     return (
       <>
         <section className="sec">
-          <p className="lead">None of your Macs is connected, so nothing is earned here yet.</p>
+          <p className="lead">None of your computers is connected, so nothing is earned here yet.</p>
           <div className="row" style={{ marginTop: 20 }}>
-            <ButtonLink href="/macs/new">Connect a Mac</ButtonLink>
+            <ButtonLink href="/macs/new">Add a computer</ButtonLink>
           </div>
         </section>
         {wallet}
@@ -108,7 +108,7 @@ function Sums({ sums, failed, mine }: { sums: OwnerEarnings | null; failed: bool
         </p>
         <p role="status" className="soft">
           {failed || late
-            ? "What your Macs earned does not answer right now. Nothing of it is lost, and we ask again by ourselves."
+            ? "What your computers earned does not answer right now. Nothing of it is lost, and we ask again by ourselves."
             : "One moment."}
         </p>
       </>

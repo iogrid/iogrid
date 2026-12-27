@@ -73,25 +73,22 @@
   .plist .th {
     display: block;
     flex: none;
-    width: 3.875rem;
-    height: 3.875rem;
-    overflow: hidden;
-    border-radius: 0.625rem 0.625rem 0 0;
+    width: 3.25rem;
     color: inherit;
-    padding: 2px 2px 0;
-  }
-  .plist .th .ph {
-    font-size: calc((3.875rem - 4px) / 39);
+    text-align: center;
+    text-decoration: none;
+    font-size: 2.75rem;
+    line-height: 1;
   }
   .plist .w a {
     font: 600 1.0938rem/1.3 var(--fd);
   }
   .gph {
     flex: none;
-    display: block;
-  }
-  .gph .ph {
-    font-size: 0.72px;
+    width: 2.5rem;
+    text-align: center;
+    font-size: 2rem;
+    line-height: 1;
   }
 
   /* which phone */
@@ -276,6 +273,11 @@
   }
   .phd > .big .ph {
     font-size: 5px;
+  }
+  .phd .kindm {
+    font-size: 3.75rem;
+    line-height: 1;
+    margin-bottom: 0.875rem;
   }
   .phd h2 {
     margin-top: 2.375rem;

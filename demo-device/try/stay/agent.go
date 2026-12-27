@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -28,6 +29,7 @@ import (
 // service and back comes on top, a few times for each command. With WEB=1 also a web page.
 type agent struct {
 	*trial
+	its        *owned
 	v          *visit
 	tool, home string // its program and its own folder
 	*httptest.Server
@@ -45,7 +47,7 @@ func (t *trial) agent(o ofOwner, its *owned) error {
 	if err != nil {
 		return err
 	}
-	a := &agent{trial: t, v: v, tool: tool, paused: make(chan bool, 1)}
+	a := &agent{trial: t, its: its, v: v, tool: tool, paused: make(chan bool, 1)}
 	if a.home, err = os.MkdirTemp("", "agent"); err != nil {
 		return err
 	}
@@ -96,17 +98,29 @@ func (t *trial) agent(o ofOwner, its *owned) error {
 	touches := v.touches() // nothing touches it after this
 	a.runs(0, "pressed home", "key", "Trial", "home")
 	t.verdict(soon(10*time.Second, o.atHome), "the key home leads to the home screen")
+	if hasTexts { // Android would lose letters, and open its search with one of them
+		a.runs(5, "so nothing was typed", "type", "Trial", "hello")
+		t.verdict(o.atHome(), "a text without a field does nothing")
+	}
 	a.runs(7, "", "start", "Trial", "org.example.none")
-	a.runs(0, "started", "start", "Trial", its.second.ID, "--look", a.file("second"))
+	a.runs(7, a.its.second.ID, "start", "Trial", "No such app")
+	a.runs(0, "started", "start", "Trial", its.second.Name, "--look", a.file("second"))
 	t.verdict(soon(10*time.Second, func() bool { return !o.atHome() }), "an app opens by its name")
 	if hasTexts {
+		a.runs(5, "tap a field first", "type", "Trial", "hello")
 		a.runs(0, "tapped", "tap", "Trial", "--text", "Write here")
-		a.runs(0, `"me@example.org"`, "type", "Trial", "me@example.org", "--look", "-")
+		a.runs(0, "the keyboard is open, from 0.", "look", "Trial", "--out", a.file("keyboard"))
+		a.runs(0, "typed 5 characters\n", "type", "Trial", "hello")
+		a.runs(0, `"hello and  a space"`, "type", "Trial", " and  a space", "--look", "-")
+		a.runs(0, "emptied the field", "key", "Trial", "clear", "--look", a.file("empty"))
+		a.runs(0, "typed 14 characters\n", "type", "Trial", "me@example.org")
+		a.runs(0, `"you@example.org"`, "type", "Trial", "--clear", "you@example.org", "--look", "-")
 		a.runs(0, "", "start", "Trial", "com.android.settings", "--look", a.file("settings"))
 		a.runs(0, "swiped", "swipe", "Trial", "up", "--look", a.file("settings-further-down"))
 		a.runs(0, "pressed back", "key", "Trial", "back")
 	} else {
 		a.runs(7, "no button back", "key", "Trial", "back")
+		a.runs(7, "Select All", "key", "Trial", "clear")
 	}
 
 	// What a program does most: it touches something and looks at what has become of it. Not in our own app, whose picture never stands still.
@@ -188,7 +202,11 @@ func (a *agent) serve(w http.ResponseWriter, r *http.Request) {
 	kind := map[bool]string{true: "ios", false: "android"}[runtime.GOOS == "darwin" || os.Getenv("STAY_PHONE") == "darwin"]
 	switch phone := "/v1/phones/" + agentsPhone; r.Method + " " + r.URL.Path {
 	case "GET /v1/phones":
-		_, _ = io.WriteString(w, `{"phones":[{"id":"`+agentsPhone+`","name":"Trial","platform":"`+kind+`","state":"running"}]}`)
+		var apps []map[string]string
+		for _, one := range []wanted{a.its.first, a.its.second} {
+			apps = append(apps, map[string]string{"app": one.Name, "app_id": one.ID})
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"phones": []any{map[string]any{"id": agentsPhone, "name": "Trial", "platform": kind, "state": "running", "apps": apps}}})
 	case "POST " + phone + "/open":
 		w.WriteHeader(http.StatusCreated)
 		_, _ = io.WriteString(w, `{"id":"opening","viewer_key":"pass-of-the-trial"}`)

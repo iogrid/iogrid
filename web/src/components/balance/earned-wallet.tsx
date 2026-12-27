@@ -115,7 +115,7 @@ export function EarnedWallet({
               <>
                 <p className="soft mt-3" style={{ maxWidth: "62ch" }}>
                   {goesTo === "balance"
-                    ? "You have none here, and you need none: what your Macs earn comes into your balance. With a wallet you can also send GRID out of ioGrid."
+                    ? "You have none here, and you need none: what your computers earn comes into your balance. With a wallet you can also send GRID out of ioGrid."
                     : "You have none here yet. Nothing can be sent to you before you connect one."}
                 </p>
                 <GetWallet>
@@ -155,7 +155,7 @@ export function EarnedWallet({
                 : "We ask you to confirm in your wallet that it is yours. That sends nothing and costs nothing."}
             </p>
             <p className="small" style={{ marginTop: 8, maxWidth: "62ch" }}>
-              From then on what your Macs earn goes to that wallet, not into your balance. You change that under{" "}
+              From then on what your computers earn goes to that wallet, not into your balance. You change that under{" "}
               {wallet ? <Link href="/balance/send">Send to my wallet</Link> : "Send to my wallet"}, with “Keep it here”.
               {/* His yes to Ping is for sending only: our service leaves the choice as it is. */}
               {goesTo === "balance" && mine.connects_ping && !wallet?.ping
@@ -186,14 +186,14 @@ function whatItIsFor(goesTo: OwnerEarnings["goes_to"], wallet: NonNullable<Owner
   const from = `from ${whenOf(wallet.usable_at)} on`;
   if (goesTo === "balance") {
     return wallet.usable
-      ? "What your Macs earn comes into your balance, and from there you can send GRID to this wallet."
-      : `What your Macs earn comes into your balance. You can send GRID to this wallet ${from}.`;
+      ? "What your computers earn comes into your balance, and from there you can send GRID to this wallet."
+      : `What your computers earn comes into your balance. You can send GRID to this wallet ${from}.`;
   }
   // Where it goes is not known yet.
   if (!goesTo) return wallet.usable ? "" : `Nothing is sent to it before ${whenOf(wallet.usable_at)}.`;
   return wallet.usable
-    ? "What your Macs earn goes to it."
-    : `What your Macs earn goes to it ${from}. Nothing is sent before.`;
+    ? "What your computers earn goes to it."
+    : `What your computers earn goes to it ${from}. Nothing is sent before.`;
 }
 
 /** The wallet did not sign. Its words are for programmers. */

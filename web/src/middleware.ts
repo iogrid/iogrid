@@ -36,8 +36,8 @@ const { auth } = NextAuth(authConfig);
 
 const PROTECTED_PREFIXES = ["/home", "/macs", "/phones", "/programs", "/balance", "/builds", "/you", "/phone", "/show"];
 
-/** What it takes to share a Mac, and what it brings: everybody may read that before he signs in. */
-const OPEN = ["/macs/new", "/macs/new/gets", "/macs/new/small", "/macs/new/pc"];
+/** What it takes to share a computer, and what it brings: everybody may read that before he signs in. */
+const OPEN = ["/macs/new", "/macs/new/mac", "/macs/new/gets", "/macs/new/small"];
 
 /**
  * The pages of the app. While the website is closed, somebody without a session gets to the door

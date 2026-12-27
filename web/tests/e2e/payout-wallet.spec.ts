@@ -72,7 +72,7 @@ test("he refuses, then signs, sees from when on he is paid, and disconnects it",
 
   await page.evaluate(() => Object.assign(window, { refuses: false }));
   await page.getByRole("button", { name: /^Use the one that ends in ELFx/ }).click();
-  await expect(card).toContainText(/It ends in ELFx\. What your Macs earn goes to it from Today, \d{1,2}:\d{2}.* on\. Nothing is sent before\./);
+  await expect(card).toContainText(/It ends in ELFx\. What your computers earn goes to it from Today, \d{1,2}:\d{2}.* on\. Nothing is sent before\./);
   await expect(page.getByText(/Your new wallet is used from Today, \d{1,2}:\d{2}.* on, and nothing is sent before\./)).toBeVisible();
   await expect(card.getByRole("alert")).toHaveCount(0);
   expect(sent[2]).toMatchObject({ wallet: HIS, number: "n-1" });

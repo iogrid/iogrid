@@ -568,6 +568,9 @@ func TestAppThatIOSDoesNotTake(t *testing.T) {
 	if !strings.Contains(o.log.String(), `"The app" (com.example.films) is not on the phone: `) {
 		t.Error("the log does not say which app, and why")
 	}
+	if is := service.Refused(); len(is) != 1 || is[theFilms] == "" {
+		t.Errorf("the service has heard %q", is)
+	}
 	o.ends(`{"last_save":1,"apps":{"com.example.films":"not_installed"}}`)
 	t.Setenv("STAND_IN_REFUSES", "")
 

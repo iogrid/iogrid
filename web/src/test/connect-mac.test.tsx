@@ -413,7 +413,7 @@ describe("/connect", () => {
     await open(facts({ machine: MACHINE, iphone: "on" }));
     expect(heading()).toBe("Connect this Mac?");
     expect(document.body).toHaveTextContent("to the account a@example.org.");
-    expect(document.body).toHaveTextContent("It was connected before, but it is not among your Macs now.");
+    expect(document.body).toHaveTextContent("It was connected before, but it is not among your computers now.");
     await press(CONNECT);
     expect(posts).toBe(1);
     expect(wentTo().part).toMatchObject({ token: "token1", iphone: "on" });

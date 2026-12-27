@@ -94,8 +94,10 @@ func TestPhone(t *testing.T) {
 	m.does(0, "stop")
 	m.Has("docker run", "docker stop --time 2 iogrid-phone", "docker rm")
 	m.does(0, "stop")
-	// Nothing of a demo happens to the phone of a customer's test.
-	if slices.ContainsFunc(m.Calls(), func(c string) bool { return strings.Contains(c, "disable-") || strings.Contains(c, "install -r") }) {
+	// Nothing of a demo happens to the phone of a customer's test, and it looks as it always has.
+	if slices.ContainsFunc(m.Calls(), func(c string) bool {
+		return strings.Contains(c, "disable-") || strings.Contains(c, "install -r") || strings.Contains(c, "overlay")
+	}) {
 		t.Error("the phone is not as it came")
 	}
 }

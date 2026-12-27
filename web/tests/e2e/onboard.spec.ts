@@ -42,8 +42,7 @@ test("a person connects a computer, signing in on the way, and sees it appear", 
 
   // Without a session: sign in first, then back to where one came from.
   await page.goto("/macs/new");
-  await page.getByRole("link", { name: /^A Linux computer/ }).click();
-  await page.getByRole("link", { name: "Connect my Linux computer" }).click();
+  await page.getByRole("link", { name: "Linux" }).click();
   await expect(page).toHaveURL(/\/in\?to=%2Fmacs%2Fnew%2Fget%3Fsystem%3Dlinux$/);
   await signIn(context, user());
   await page.goto(new URL(page.url()).searchParams.get("to")!);
@@ -162,7 +161,7 @@ test("the pages fit a screen 360 pixels wide", async ({ page, context }) => {
     }),
   );
   await page.setViewportSize({ width: 360, height: 740 });
-  for (const path of ["/macs/new", "/macs/new/gets", "/macs/new/small", "/macs/new/get?system=mac"]) {
+  for (const path of ["/macs/new", "/macs/new/mac", "/macs/new/gets", "/macs/new/small", "/macs/new/get?system=mac"]) {
     await page.goto(path);
     await expectNoSidewaysScroll(page);
   }
@@ -179,7 +178,7 @@ test("the pages fit a screen 360 pixels wide", async ({ page, context }) => {
 
 test("old links with a code lead to the page with the line", async ({ page, context }) => {
   await signIn(context, user());
-  for (const old of ["/mac", "/onboard", "/onboard/ABC123", "/onboard/redirect?token=ABC123"]) {
+  for (const old of ["/mac", "/pc", "/onboard", "/onboard/ABC123", "/onboard/redirect?token=ABC123"]) {
     await page.goto(old);
     expect(new URL(page.url()).pathname).toBe("/macs/new/get");
     await expect(
