@@ -437,6 +437,29 @@ func TestPhone_TapsNothing(t *testing.T) {
 }
 
 // A number is one of the newest list that somebody has read. What the tool has only asked for itself has none.
+// A list that is longer than the screen: when its first row is deleted the next one comes in from below. There are as many
+// buttons as before, at the same places, and each belongs to another row.
+func TestPhone_ARowThatIsGone(t *testing.T) {
+	rows := func(names ...string) (all []thing) {
+		for i, name := range names {
+			y := 0.2 + 0.2*float64(i)
+			all = append(all, thing{Text: name, Kind: "text", X: 0.3, Y: y}, thing{Text: "Delete", Kind: "button", X: 0.9, Y: y, Press: true})
+		}
+		return all
+	}
+	c, k := newCloud(t)
+	c.set(func() { c.texts = rows("Milk", "Eggs", "Bread") })
+	k.does(0, "is open", "open", aPhone)
+	k.does(0, `4  button   0.900 0.400  "Delete"`, "look", aPhone)
+	k.does(0, `tapped "Delete"`, "tap", aPhone, "--n", "2")
+	c.set(func() { c.texts = rows("Eggs", "Bread", "Flour") })
+	c.touched()
+	k.does(5, "nothing was tapped", "tap", aPhone, "--n", "4") // it was the button of Eggs, and is that of Bread now
+	if got := c.touched(); len(got) != 0 {
+		t.Errorf("the phone got %s", got)
+	}
+}
+
 func TestPhone_NumbersOfTheListThatWasShown(t *testing.T) {
 	c, k := newCloud(t)
 	k.does(0, "", "open", aPhone)

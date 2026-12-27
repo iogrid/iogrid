@@ -38,6 +38,7 @@ type lastLook struct {
 type spot struct {
 	Mark  string  `json:"mark"`
 	Twins int     `json:"twins,omitempty"` // how many others on that screen had the same mark
+	Near  string  `json:"near,omitempty"`  // the marks of what stands before and behind it, for one with twins
 	X     float64 `json:"x"`
 	Y     float64 `json:"y"`
 }

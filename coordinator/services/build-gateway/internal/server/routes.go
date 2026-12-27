@@ -35,6 +35,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -529,7 +530,11 @@ func onlyIDs(next http.Handler) http.Handler {
 func (h *handlers) noPhones(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		id, _ := auth.IdentityFrom(r.Context())
-		switch b, err := h.deps.Service.Get(r.Context(), id.WorkspaceID, chi.URLParam(r, "id")); {
+		// The limits of the routes begin behind this, and some of them have none.
+		ask, cancel := context.WithTimeout(r.Context(), time.Minute)
+		b, err := h.deps.Service.Get(ask, id.WorkspaceID, chi.URLParam(r, "id"))
+		cancel()
+		switch {
 		case err != nil: // nobody knows what it is
 			h.serviceError(w, r, err)
 		case b.OpensPhone():
