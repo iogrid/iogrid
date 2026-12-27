@@ -580,7 +580,7 @@ function OnePhone({ phone, children }: { phone: MyPhone; children: React.ReactNo
     <PhoneCard
       name={name}
       says={phoneSays(phone)}
-      picture={<Phone kind={platform === "android" ? "android" : "ios"} size={1.45} state={isOpen(phone) ? "open" : "paused"} apps={namesOn(phone)} />}
+      picture={<Phone kind={platform === "android" ? "android" : "ios"} form={phone.size} size={1.45} state={isOpen(phone) ? "open" : "paused"} apps={namesOn(phone)} />}
     >
       {children}
     </PhoneCard>

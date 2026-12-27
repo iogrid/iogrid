@@ -63,8 +63,9 @@ type Phone struct {
 	// Listed are the names of the apps that the phone of an owner shall have. They go with its data.
 	Listed []string
 
-	// Placed are those of them that have got their icon. That goes with the data, too.
+	// Placed are those of them that have got their icon, and Grid is the home screen where they have it. That goes with the data, too.
 	Placed []string
+	Grid   Grid
 
 	home    string // the home screen that is in front when no app is
 	address string // of the container

@@ -12,6 +12,7 @@ import path from "node:path";
 import AxeBuilder from "@axe-core/playwright";
 import { chromium, devices, expect, test, type Browser, type BrowserContext, type BrowserContextOptions, type Locator, type Page } from "@playwright/test";
 
+import type { PhoneSize } from "../../src/lib/phone-size";
 import { above, dot, openPhone, places, press, starts } from "./pages";
 import { PretendPhone } from "./pretend-phone";
 import { startWebsite } from "./stage";
@@ -54,8 +55,8 @@ const on = ({ width, height }: { width: number; height: number }) => ({
 const computer = (screen: { width: number; height: number }) => chromium.launch(on(screen));
 
 /** Opens the link, and answers all that the page and the window ask outside. */
-async function visitor(browser: Browser, platform: "ios" | "android" = "ios", options: BrowserContextOptions = { viewport: null }, his?: BrowserContext) {
-  const phone = await PretendPhone.start(browser, platform);
+async function visitor(browser: Browser, platform: "ios" | "android" = "ios", options: BrowserContextOptions = { viewport: null }, his?: BrowserContext, size?: PhoneSize) {
+  const phone = await PretendPhone.start(browser, platform, size);
   const context = his ?? (await browser.newContext(options));
   const wrong: string[] = [];
   const started: string[] = [];
@@ -176,6 +177,29 @@ for (const [screen, name] of [[LAPTOP, "laptop"], [DESKTOP, "desktop"]] as const
       await browser.close();
     });
   }
+}
+
+for (const size of ["normal", "large", "tablet"] as const) {
+  test(`an Android of the size "${size}": the body, the window and the bar follow its shape, turned too`, async () => {
+    const browser = await computer(LAPTOP);
+    const { page, end } = await visitor(browser, "android", undefined, undefined, size);
+    const own = await openPhone(page);
+    for (const wide of [false, true]) {
+      if (wide) await press(own, "Turn");
+      await isTurned(own, wide);
+      await fills(own);
+      const { body, picture } = await places(own);
+      const beside = (body.width - picture.width) / Math.min(picture.width, picture.height);
+      // A tablet has the same rim all around, a phone more of it above and below its picture.
+      const above = (body.height - picture.height) / Math.min(picture.width, picture.height);
+      if (size === "tablet") expect(Math.abs(beside - above), "the rim of a tablet").toBeLessThan(0.01);
+      else expect(wide ? beside - above : above - beside, "the rim of a phone").toBeGreaterThan(0.05);
+      await accessible(own, `${size}${wide ? ", turned" : ""}`);
+      await keep(own, `window-laptop-${size}${wide ? "-turned" : ""}`);
+    }
+    await end();
+    await browser.close();
+  });
 }
 
 test("a window that he makes smaller or wider shows the whole phone", async () => {

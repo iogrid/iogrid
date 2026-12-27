@@ -28,6 +28,9 @@ var (
 // ofOwner makes the next phone one of an owner.
 var ofOwner *whole
 
+// ofSize says the size of the next phone, as its order does.
+var ofSize string
+
 // apps is an owner's list. An app comes under its own name, but for those in under.
 func apps(all ...madeup.APK) func(*madeup.Phone) *whole {
 	return func(phone *madeup.Phone) *whole {

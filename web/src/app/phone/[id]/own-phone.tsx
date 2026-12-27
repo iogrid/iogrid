@@ -387,6 +387,7 @@ function Opening({ held, at, seconds, title, first }: { held: boolean; at: numbe
       at={paid ? 1 : at}
       note={`It costs nothing until it is open.${isPhone() && !held ? " Touch the page now and then, so that your screen stays on." : ""}`}
       kind={phone?.platform}
+      form={phone?.size}
     />
   );
 }

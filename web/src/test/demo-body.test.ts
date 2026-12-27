@@ -2,11 +2,12 @@
 import { describe, expect, it } from "vitest";
 
 import { inBar } from "@/app/demo/controls";
-import { around, barOf, belowBar, BODIES, bodyOf, largest, LEAST, oneRow, shortSide } from "@/lib/demo/body";
+import { around, barOf, belowBar, BODIES, bodyOf, frameOf, largest, LEAST, oneRow, shortSide } from "@/lib/demo/body";
 
 const REM = 16;
 const [IPHONE, ANDROID] = [402 / 874, 720 / 1280];
-const PHONES = [["ios", IPHONE], ["android", ANDROID]] as const;
+const TABLET = 1000 / 1600;
+const PHONES = [["ios", IPHONE], ["android", ANDROID], ["android", 720 / 1600], ["android", TABLET]] as const;
 
 describe("the body of a phone", () => {
   it.each(PHONES)("%s: turned it is the same body, on its side", (kind, shape) => {
@@ -14,8 +15,14 @@ describe("the body of a phone", () => {
     expect(turned.width).toBeCloseTo(upright.height);
     expect(turned.height).toBeCloseTo(upright.width);
     // So much of it is not the picture.
-    expect(upright.width - 1).toBeCloseTo(2 * BODIES[kind].side);
-    expect(upright.height - 1 / shape).toBeCloseTo(BODIES[kind].top + BODIES[kind].bottom);
+    expect(upright.width - 1).toBeCloseTo(2 * BODIES[frameOf(shape, kind)].side);
+    expect(upright.height - 1 / shape).toBeCloseTo(BODIES[frameOf(shape, kind)].top + BODIES[frameOf(shape, kind)].bottom);
+  });
+
+  it("a tablet has a body of its own, upright and turned, and no phone has it", () => {
+    for (const [shape, frame] of [[TABLET, "tablet"], [ANDROID, "android"], [720 / 1600, "android"], [784 / 1744, "android"]] as const)
+      expect([frameOf(shape, "android"), frameOf(1 / shape, "android")]).toEqual([frame, frame]);
+    expect(frameOf(3 / 4, "ios")).toBe("ios");
   });
 
   it.each(PHONES)("%s: it is as large as its room, and not larger", (kind, shape) => {

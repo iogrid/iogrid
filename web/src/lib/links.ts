@@ -1,6 +1,7 @@
 import { short } from "@/design/amount";
 import { browserApi } from "@/lib/api";
 import { inMinutes, when, type Sent } from "@/lib/phones";
+import { ON, type PhoneSize } from "@/lib/phone-size";
 import type { Platform } from "@/lib/platform";
 
 /** The links that show an app of a workspace to others (docs/adr/0006-demo-in-the-browser.md). */
@@ -9,6 +10,8 @@ export interface ShownLink extends Sent {
   id: string;
   app: string;
   platform: Platform;
+  /** Of the phones that it opens. Not there where there is no choice. */
+  size?: PhoneSize;
   created_at: string;
   /** What its maker has allowed. Not there: as much as they like. */
   expires_at?: string;
@@ -43,7 +46,7 @@ const of = (workspace: string, rest = "") => `${PLACE}${rest}?${new URLSearchPar
 export const linksAt = (workspace: string) => of(workspace);
 export const listLinks = (workspace: string) => browserApi().get<ShownLinks>(of(workspace));
 /** The one answer with the address: nobody can say it a second time. */
-export const makeLink = (workspace: string, { build_id, artifact }: Sent, allows: Allows) =>
+export const makeLink = (workspace: string, { build_id, artifact }: Sent, allows: Allows & { size?: PhoneSize }) =>
   browserApi().post<{ id: string; url: string; app: string }>(PLACE, { workspace_id: workspace, build_id, artifact, ...allows });
 /** It opens nothing any more, and whoever has it open is out. */
 export const endLink = (workspace: string, id: string) => browserApi().del<void>(of(workspace, `/${id}`));
@@ -83,5 +86,6 @@ export function standing(l: ShownLink): string {
       ]
         .filter(Boolean)
         .join(" ");
-  return [cost, open, rule, `Made ${when(l.created_at)}.`].filter(Boolean).join(" ");
+  const size = !l.size || l.size === "normal" ? "" : `It opens on ${ON[l.size]}.`;
+  return [cost, open, rule, size, `Made ${when(l.created_at)}.`].filter(Boolean).join(" ");
 }

@@ -92,6 +92,8 @@ const picture = async (hello: object = {}) => {
   const data = Uint8Array.from({ length: 20 }, (_, i) => (i === 0 ? 2 : i === 1 ? 1 : 0)).buffer;
   await act(async () => Socket.all.at(-1)!.onmessage!({ data }));
 };
+/** What the machine says of an Android with this form. */
+const form = (width: number, height: number, density: number) => ({ width, height, scale: density / 160 });
 const closed = vi.fn();
 /** It is used with a finger. Else it is a computer: there the phone lies in its body, and what one can do stands above it. */
 const mobile = () => vi.stubGlobal("matchMedia", (q: string) => ({ matches: q === "(pointer: coarse)" }));
@@ -198,6 +200,30 @@ describe("the page of a phone", () => {
     await say({ t: "warning", reason: "no_credit", seconds: 300 });
     all.push(document.body.textContent);
     expect(all.join(" ")).not.toMatch(/demo|maker|visitor|deleted|token|machine|workspace/i);
+  });
+
+  it("says it in one sentence when it did not open in the size that he has chosen", async () => {
+    more = { size: "tablet" };
+    begins();
+    await show();
+    await picture(form(720, 1280, 320));
+    expect(screen.getByText("This time it opened as a small phone: the Mac under it cannot do a tablet yet. All that is on it is the same.")).toBeVisible();
+    await press("Close this message");
+    expect(screen.queryByText(/This time it opened as/)).toBeNull();
+  });
+
+  it.each([
+    ["his size", { size: "tablet" }, form(1000, 1600, 200)],
+    ["his size, turned", { size: "normal" }, form(1600, 720, 280)],
+    ["the size of this opening, while the next one has another", { size: "tablet", opening: { number: 1, ...demo, size: "small" } }, form(720, 1280, 320)],
+    ["an iPhone", {}, { ...form(1206, 2622, 480), platform: "ios" }],
+  ] as [string, Partial<Phone>, object][])("says nothing about the size when it is %s", async (_, its, hello) => {
+    more = its;
+    begins();
+    await show();
+    await picture(hello);
+    expect(screen.getByRole("button", { name: "Pause" })).toBeInTheDocument();
+    expect(screen.queryByText(/This time it opened as/)).toBeNull();
   });
 
   describe("while it opens", () => {

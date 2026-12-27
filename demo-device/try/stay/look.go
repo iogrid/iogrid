@@ -11,6 +11,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/iogrid/iogrid/demo-device/internal/android"
 )
 
 // WHOLE=1 SHORT=look, on an Android: how the phone of its owner looks, in pictures, and that everything can still be used. First a phone without
@@ -18,8 +20,9 @@ import (
 // owner has gone back to the three buttons, and at last the phone of a visitor. A phone.data that was brought along comes before all of them.
 
 const (
-	itsList = `while read -r what name value; do [ "$what" = export ] && export "$name=$value"; done < /init.environ.rc; sqlite3 /data/data/com.android.launcher3/databases/launcher_4_by_4.db `
-	places  = itsList + `"select container,screen,cellX,cellY,intent from favorites order by container,screen,cellY,cellX"`
+	lists   = `while read -r what name value; do [ "$what" = export ] && export "$name=$value"; done < /init.environ.rc; sqlite3 /data/data/com.android.launcher3/databases/`
+	itsList = lists + "launcher_4_by_4.db "
+	places  = `"select container,screen,cellX,cellY,intent from favorites order by container,screen,cellY,cellX"`
 	moved   = itsList + `"update favorites set screen=0,cellX=3,cellY=2 where intent like '%;component=org.iogrid.keeper/%'" && am force-stop com.android.launcher3`
 )
 
@@ -37,7 +40,11 @@ var opensWhat = regexp.MustCompile(`^(\S+?)\|#Intent;.*component=([^/;]+)/`)
 
 // icons is where each program has its icon: container, page, column and row.
 func (g *green) icons() map[string]string {
-	said, err := inRoot(places)
+	list := "launcher_4_by_4.db "
+	if g.form == android.Sized("tablet") {
+		list = "launcher_6_by_5.db "
+	}
+	said, err := inRoot(lists + list + places)
 	if err != nil {
 		g.t.verdict(false, "the list of the icons: %v", err)
 	}

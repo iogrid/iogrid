@@ -59,14 +59,17 @@ func adb(args []string) error {
 			return errors.New("Failure [DELETE_FAILED_DEVICE_POLICY_MANAGER]")
 		}
 		apps := slices.DeleteFunc(strings.Fields(asks("apps")), func(one string) bool { return one == args[1] })
-		var list string
-		for line := range strings.Lines(asks("icon list")) {
-			if !strings.HasPrefix(line, args[1]+"/") {
-				list += line
+		for grid := range lists {
+			is, _ := iconsOf(grid)
+			var list string
+			for line := range strings.Lines(asks(is)) {
+				if !strings.HasPrefix(line, args[1]+"/") {
+					list += line
+				}
 			}
-		}
-		if err := say("icon list", list); err != nil {
-			return err
+			if err := say(is, list); err != nil {
+				return err
+			}
 		}
 		// With all that it had, in its own folder and in the one that it has on the shared storage.
 		gone := os.RemoveAll(at(os.Getenv(folderName), "files of "+args[1]))
@@ -229,6 +232,10 @@ func shell(script string, root bool) error {
 			os.Exit(134)
 		}
 		return itsIcons(script)
+	}
+	if root && strings.Contains(script, "idp_grid_name") {
+		fmt.Println(divided())
+		return say("grid", divided())
 	}
 	if root && asks("off") == "" && asks("rest") == "stays" {
 		return nil // Android has taken it, and nothing has changed
@@ -402,6 +409,13 @@ const ownIcons = `-101|0|0|0|1|1|#Intent;component=org.chromium.webview_shell/.W
 -101|3|3|0|1|1|#Intent;component=com.android.settings/.Settings;end
 `
 
+// On a tablet they stand in the middle of six places.
+const ofTablet = `-101|1|1|0|1|1|#Intent;component=org.chromium.webview_shell/.WebViewBrowserActivity;end
+-101|2|2|0|1|1|#Intent;component=com.android.gallery3d/.app.GalleryActivity;end
+-101|3|3|0|1|1|#Intent;component=com.android.documentsui/.LauncherActivity;end
+-101|4|4|0|1|1|#Intent;component=com.android.settings/.Settings;end
+`
+
 // OldIcons is what it had before that, as measured: three in that row, and one on the first page. It is for "own icons".
 const OldIcons = `-101|0|0|0|1|1|#Intent;component=com.android.contacts/.activities.PeopleActivity;end
 -101|2|2|0|1|1|#Intent;component=org.chromium.webview_shell/.WebViewBrowserActivity;end
@@ -453,15 +467,48 @@ func itsTexts(written string) string {
 	return fmt.Sprintf(`{"w":720,"h":1280,"cursor":%t,"windows":[%s{"at":[[0,0,720,1280]],"all":[%s]}]}`, cursor, keys, strings.Join(all, ","))
 }
 
+// divided is how the launcher divides its pages: a phone as it began, which a test can say in "grid", and a tablet in its own way.
+func divided() string {
+	width, height, density := form()
+	switch was := asks("grid"); {
+	case min(width, height)*160/density >= 600:
+		return "6_by_5"
+	case was != "" && was != "6_by_5":
+		return was
+	}
+	return "4_by_4"
+}
+
+// lists are the names of the files. Each division has its own.
+var lists = map[string]string{"4_by_4": "launcher_4_by_4.db", "5_by_5": "launcher.db", "6_by_5": "launcher_6_by_5.db"}
+
+// iconsOf is what a test calls the two parts of a list.
+func iconsOf(grid string) (ofApps, ofAndroid string) {
+	if grid == "4_by_4" {
+		return "icon list", "own icons"
+	}
+	return "icon list of " + grid, "own icons of " + grid
+}
+
 // itsIcons is the launcher's list. Those of the apps stand in "icon list", each as "component page x y", and those of Android in "own icons".
 func itsIcons(script string) error {
-	if asks("icon list") == "broken" {
+	grid := divided()
+	list, itsOwn := iconsOf(grid)
+	file := "/databases/" + lists[grid]
+	if !strings.Contains(script, file+" ") {
+		return errors.New("exit 1")
+	}
+	if asks(list) == "broken" {
 		return errors.New("Error: file is not a database")
 	}
-	own := cmp.Or(asks("own icons"), ownIcons)
+	first := ownIcons
+	if grid == "6_by_5" {
+		first = ofTablet
+	}
+	own := cmp.Or(asks(itsOwn), first)
 	if strings.Contains(script, "select container") {
-		fmt.Print(own)
-		for line := range strings.Lines(asks("icon list")) {
+		fmt.Print(strings.TrimPrefix(own, "\n")) // one that is only this has none
+		for line := range strings.Lines(asks(list)) {
 			words := strings.Fields(line)
 			fmt.Printf("-100|%s|%s|%s|1|1|#Intent;package=its;component=%s;end\n", words[1], words[2], words[3], words[0])
 		}
@@ -470,14 +517,14 @@ func itsIcons(script string) error {
 	if !strings.HasSuffix(script, " && am force-stop com.android.launcher3") {
 		return errors.New("the launcher does not see it")
 	}
-	_, script, _ = strings.Cut(strings.ReplaceAll(script, `'\''`, `'`), "launcher_4_by_4.db '")
-	all, list := orders(script), asks("icon list")
+	_, script, _ = strings.Cut(strings.ReplaceAll(script, `'\''`, `'`), file+" '")
+	all, his := orders(script), asks(list)
 	if len(all) < 3 || all[0] != "begin immediate" || all[len(all)-1] != "commit" {
 		return fmt.Errorf("not in one piece: %q", all)
 	}
 	for _, order := range all[1 : len(all)-1] {
 		if is := adds.FindStringSubmatch(order); is != nil && is[3] == "-100" {
-			list += fmt.Sprintf("%s %s %s %s\n", is[2], is[4], is[5], is[6])
+			his += fmt.Sprintf("%s %s %s %s\n", is[2], is[4], is[5], is[6])
 		} else if is != nil {
 			own += fmt.Sprintf("%s|%s|%s|%s|1|1|%s\n", is[3], is[4], is[5], is[6], is[1])
 		} else if is := deletes.FindStringSubmatch(order); is != nil {
@@ -502,7 +549,7 @@ func itsIcons(script string) error {
 			return fmt.Errorf("Error: near %q: syntax error", order)
 		}
 	}
-	return errors.Join(say("icon list", list), say("own icons", own))
+	return errors.Join(say(list, his), say(itsOwn, own))
 }
 
 // When the home app is off the interface of the real one ends too, a moment later, and is back after another one.
@@ -660,6 +707,15 @@ const (
 	room          = 64 // bytes behind each row
 )
 
+// form is that of the phone that runs, or of the usual one.
+func form() (width, height, density int) {
+	var fps int
+	if n, _ := fmt.Sscanf(asks("container"), "%dx%dx%dx%d", &width, &height, &density, &fps); n != 4 {
+		return Width, Height, 320
+	}
+	return width, height, density
+}
+
 type glass struct {
 	wide    bool
 	front   string
@@ -668,9 +724,9 @@ type glass struct {
 }
 
 func (g glass) paint() (width, height, stride int, pixels []byte) {
-	width, height = Width, Height
+	width, height, _ = form()
 	if g.wide {
-		width, height = Height, Width
+		width, height = height, width
 	}
 	stride = 4*width + room
 	pixels = make([]byte, stride*height)

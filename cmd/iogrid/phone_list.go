@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 )
@@ -14,6 +15,7 @@ type phoneView struct {
 	ID       string     `json:"id"`
 	Name     string     `json:"name"`
 	Platform string     `json:"platform"`
+	Size     string     `json:"size"`  // for its next opening, where there is a choice
 	State    string     `json:"state"` // paused, running, saving, deleted
 	Apps     []phoneApp `json:"apps"`
 	Cost     *phoneCost `json:"cost"` // when it was asked for, and there is a price
@@ -152,19 +154,38 @@ func grid(amount int64) string {
 
 func phonePath(id string) string { return "/v1/phones/" + url.PathEscape(id) }
 
-func (p *phoneTool) phones(ctx context.Context, query string) ([]phoneView, error) {
-	var all struct {
-		Phones []phoneView `json:"phones"`
+type phonesView struct {
+	Phones []phoneView         `json:"phones"`
+	Sizes  map[string][]string `json:"sizes"` // for each platform where there is a choice
+}
+
+func (p *phoneTool) phones(ctx context.Context, query string) (all phonesView, err error) {
+	return all, p.call(ctx, true, http.MethodGet, "/v1/phones"+query, nil, &all)
+}
+
+// sized asks the service whether it has such phones of this size, before anything is sent or made.
+func (p *phoneTool) sized(ctx context.Context, platform, size string) error {
+	all, err := p.phones(ctx, "")
+	if err != nil {
+		return err
 	}
-	return all.Phones, p.call(ctx, true, http.MethodGet, "/v1/phones"+query, nil, &all)
+	has := all.Sizes[platform]
+	if len(has) == 0 {
+		return refuse(exitRefused, "the service has one size of phone for %s: leave --size out", platform)
+	}
+	if !slices.Contains(has, size) {
+		return usagef("--size is one of %s", strings.Join(has, ", "))
+	}
+	return nil
 }
 
 // phone finds the one that is meant: by its id, or by its name.
 func (p *phoneTool) phone(ctx context.Context, who string) (*phoneView, error) {
-	all, err := p.phones(ctx, "")
+	list, err := p.phones(ctx, "")
 	if err != nil {
 		return nil, err
 	}
+	all := list.Phones
 	var found []*phoneView
 	for i := range all {
 		if all[i].ID == who {
@@ -192,10 +213,10 @@ func (p *phoneTool) list(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if len(all) == 0 {
+	if len(all.Phones) == 0 {
 		fmt.Fprintln(p.out, "no phones yet: \"iogrid phone new\" makes one")
 	}
-	for _, one := range all {
+	for _, one := range all.Phones {
 		state, more := printable(one.State), ""
 		switch one.State {
 		case "running":
@@ -204,6 +225,9 @@ func (p *phoneTool) list(ctx context.Context) error {
 			state, more = "paused", "  its files are still being saved"
 		}
 		fmt.Fprintf(p.out, "%s  %-8s %-8s %s%s\n", printable(one.ID), printable(one.Platform), state, quote(one.Name), more)
+		if one.Size != "" {
+			fmt.Fprintf(p.out, "    size: %s\n", printable(one.Size))
+		}
 		if len(one.Apps) > 0 {
 			fmt.Fprintf(p.out, "    apps: %s\n", one.apps())
 		}
