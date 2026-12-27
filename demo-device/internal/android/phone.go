@@ -63,8 +63,9 @@ type Phone struct {
 	// Listed are the names of the apps that the phone shall have. They go with its data.
 	Listed []string
 
-	// Placed are those of them that have got their icon. That goes with the data, too.
+	// Placed are those of them that have got their icon, and Grid is the home screen where they have it. That goes with the data, too.
 	Placed []string
+	Grid   Grid
 
 	home    string // the home screen that is in front when no app is
 	address string // of the container
@@ -104,6 +105,7 @@ func (p *Phone) Start(ctx context.Context) (err error) {
 		if err := p.run(ctx); err != nil {
 			return err
 		}
+		p.again(ctx)
 	}
 	// It is closed before Android has started, so no app of an earlier start was ever quicker.
 	if err := p.close(ctx); err != nil {

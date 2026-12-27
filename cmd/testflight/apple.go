@@ -20,6 +20,7 @@ const appleHost = "https://api.appstoreconnect.apple.com"
 var reads = map[string]bool{
 	"GET /v1/apps":                                true,
 	"GET /v1/appEncryptionDeclarations":           true,
+	"GET /v1/apps/{id}/appAvailabilityV2":         true,
 	"GET /v1/apps/{id}/appStoreVersions":          true,
 	"GET /v1/apps/{id}/buildUploads":              true,
 	"GET /v1/betaGroups":                          true,
@@ -34,6 +35,8 @@ var reads = map[string]bool{
 	"GET /v1/profiles":                            true,
 	"GET /v1/profiles/{id}/certificates":          true,
 	"GET /v1/users":                               true,
+
+	"GET /v2/appAvailabilities/{id}/territoryAvailabilities": true,
 }
 
 // And all that a step can change there, besides reading. Nothing here takes anything away: no
@@ -74,7 +77,7 @@ func sleep(ctx context.Context, d time.Duration) error {
 	}
 }
 
-var numbered = regexp.MustCompile(`^(/v1/[A-Za-z]+)/[A-Za-z0-9_-]{1,64}((?:/[A-Za-z]+)*)$`)
+var numbered = regexp.MustCompile(`^(/v[12]/[A-Za-z]+)/[A-Za-z0-9_-]{1,64}((?:/[A-Za-z]+(?:V2)?)*)$`)
 
 // allowed says whether this step may send that.
 func (a *apple) allowed(method, path string) bool {

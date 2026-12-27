@@ -42,11 +42,13 @@ type robot struct {
 	front string        // the activity on the glass
 	runs  bool          // the app
 
+	shut bool // the phone has opened at the lock of its owner
+
 	backs []time.Time // when the app was brought back lately; only watch has it
 }
 
 func (d *demo) forAndroid() error {
-	form := android.Usual
+	form := android.Sized(d.size)
 	r := &robot{demo: d, news: make(chan struct{}, 1), phone: &android.Phone{Form: form, Style: android.CleanBar, Programs: d.sources, Log: d.log}}
 	r.paint = &paint.Painter{New: encoder(d.sources), Picture: d.picture, Form: func(f wire.Form) { d.said(heard{Form: f}) }}
 	r.paint.Start(d.pace.kbps())
@@ -164,6 +166,9 @@ func (r *robot) show(ctx context.Context) (err error) {
 		}
 	})
 	beside.Go(func() { r.watch(ctx) })
+	if r.shut {
+		beside.Go(func() { r.isUnlocked(ctx) })
+	}
 	beside.Go(func() { r.act(ctx) })
 	beside.Go(func() { r.answersAll(ctx) })
 	beside.Go(func() { r.kept.inUse(ctx, r.phone.TakeInUse) })
@@ -224,13 +229,11 @@ func (r *robot) brings(ctx context.Context) error {
 			}
 		}
 	}
-	// An app that is in this phone and has got its icon gets no second one: where it is, or that he has taken it away, he has decided himself.
+	// An app that has gone since then gets a new icon when it comes back.
 	r.phone.Placed = slices.DeleteFunc(r.phone.Placed, func(app string) bool { return !r.whole.has(app) || !slices.Contains(is, app) })
 	var icons []string
 	for _, one := range r.whole.apps {
-		if !slices.Contains(r.phone.Placed, one.ID) {
-			icons = append(icons, one.ID)
-		}
+		icons = append(icons, one.ID)
 		if err := r.phone.Bring(ctx, one.ID, one.File, r.work); err != nil {
 			if ctx.Err() != nil {
 				return ctx.Err()
@@ -251,9 +254,36 @@ func (r *robot) brings(ctx context.Context) error {
 		return err
 	} else if shut {
 		r.log("its owner has set a screen lock, and opens it himself")
+		r.shut = true
 		return nil
 	}
-	return r.phone.Home(ctx)
+	if err := r.phone.Home(ctx); err != nil {
+		return err
+	}
+	r.isDrawn(ctx)
+	return nil
+}
+
+// isDrawn sees to it that the home screen is not black. One that stays so ends nothing: its owner has the rest of the phone.
+func (r *robot) isDrawn(ctx context.Context) {
+	if err := r.phone.Drawn(ctx); err != nil && ctx.Err() == nil {
+		r.log("the home screen may be black: %v", err)
+	}
+}
+
+// isUnlocked is for a phone that has opened at the lock of its owner: its home screen begins when they have opened that.
+func (r *robot) isUnlocked(ctx context.Context) {
+	for each := time.NewTicker(time.Second); ; {
+		select {
+		case <-ctx.Done():
+			return
+		case <-each.C:
+		}
+		if shut, err := r.phone.Shut(ctx); err == nil && !shut {
+			r.isDrawn(ctx)
+			return
+		}
+	}
 }
 
 // comesBack gives the phone the data that it had the last time. fetched: there was some.
@@ -272,7 +302,7 @@ func (r *robot) comesBack(ctx context.Context) (fetched bool, err error) {
 		return false, err
 	}
 	from := time.Now()
-	r.phone.Signer, r.phone.Placed, r.before = head.Signer, head.Placed, head.Apps
+	r.phone.Signer, r.phone.Placed, r.phone.Grid, r.before = head.Signer, head.Placed, android.Grid(head.Grid), head.Apps
 	if err := r.phone.Put(ctx, r.kept.file); err != nil {
 		return false, r.kept.because(err)
 	}

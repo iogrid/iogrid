@@ -13,7 +13,7 @@ import (
 // build-gateway. The one to POST has the secret of the link, once; it goes into no log here, and no path or query has it.
 //
 //	GET    /api/v1/customer/links?workspace_id=...
-//	POST   /api/v1/customer/links {"workspace_id": "...", "build_id": "...", "artifact": "...", "max_minutes": 0, "starts": 0, "expires_at": null}
+//	POST   /api/v1/customer/links {"workspace_id": "...", "build_id": "...", "artifact": "...", "size": "normal", "max_minutes": 0, "starts": 0, "expires_at": null}
 //	DELETE /api/v1/customer/links/{id}?workspace_id=...
 //	DELETE /api/v1/customer/links/{id}/visits/{visit}?workspace_id=...
 
@@ -33,6 +33,7 @@ func (a *API) MakeLink(w http.ResponseWriter, r *http.Request) {
 		WorkspaceID string     `json:"workspace_id"`
 		BuildID     string     `json:"build_id"`
 		Artifact    string     `json:"artifact"`
+		Size        string     `json:"size"`
 		MaxMinutes  int        `json:"max_minutes"`
 		Starts      int        `json:"starts"`
 		ExpiresAt   *time.Time `json:"expires_at"`
@@ -40,8 +41,12 @@ func (a *API) MakeLink(w http.ResponseWriter, r *http.Request) {
 	if !phoneBody(w, r, &in) {
 		return
 	}
-	body, _ := json.Marshal(map[string]any{"build_id": in.BuildID, "artifact": in.Artifact,
-		"max_minutes": in.MaxMinutes, "starts": in.Starts, "expires_at": in.ExpiresAt, "user": signedIn(r)})
+	about := map[string]any{"build_id": in.BuildID, "artifact": in.Artifact,
+		"max_minutes": in.MaxMinutes, "starts": in.Starts, "expires_at": in.ExpiresAt, "user": signedIn(r)}
+	if in.Size != "" { // as MakePhone
+		about["size"] = in.Size
+	}
+	body, _ := json.Marshal(about)
 	a.ofMembers(w, r, in.WorkspaceID, "/links", body)
 }
 

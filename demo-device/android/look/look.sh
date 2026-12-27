@@ -23,8 +23,13 @@ trap 'rm -rf "$work"' EXIT
 
 keytool -genkeypair -keystore "$work/key" -storepass android -keypass android -alias look -dname "CN=iogrid-look" \
   -keyalg EC -groupname secp256r1 -validity 3650 2> /dev/null
-mkdir -p "$work/drawn/drawable-nodpi-v34"
-java -Djava.awt.headless=true "$here/Wallpaper.java" "$work/drawn/drawable-nodpi-v34/default_wallpaper.jpg"
+# Android has another wallpaper for a tablet, and that one goes before each that is for no size.
+draws() { # <for which> <width> <height>
+  mkdir -p "$work/drawn/$1"
+  java -Djava.awt.headless=true "$here/Wallpaper.java" "$work/drawn/$1/default_wallpaper.jpg" "$2" "$3"
+}
+draws drawable-nodpi-v34 1080 1920
+draws drawable-sw720dp-nodpi-v34 1200 1920
 
 over() { # <folder here> <the program of Android>
   local w="$work/$1"

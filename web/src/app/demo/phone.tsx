@@ -176,7 +176,7 @@ export const Phone = React.forwardRef<HTMLCanvasElement, Props>(function Phone({
   // its corners are round to the eye, and the box around them still takes what is pressed there.
   // Both ways it is the same canvas in the same place of the tree, so that it lives on when the page changes its size.
   return (
-    <div ref={surface} data-glass="" data-held={held} className={cn("absolute inset-0 touch-none", !held && "bg-black")} {...(held ? undefined : pointer)}>
+    <div ref={surface} data-glass="" data-held={held === "tablet" ? "android" : held} className={cn("absolute inset-0 touch-none", !held && "bg-black")} {...(held ? undefined : pointer)}>
       <canvas ref={edges} aria-hidden="true" className={held ? "hidden" : "absolute inset-0 h-full w-full"} />
       <div className={held ? "op-body" : "absolute inset-0 m-auto aspect-[var(--shape,0.46)] w-[min(100cqw,calc(100cqh*var(--shape,0.46)))]"} style={held && measures(held)}>
         {held ? <Shell kind={held} /> : null}

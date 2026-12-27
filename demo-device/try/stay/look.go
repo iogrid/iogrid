@@ -18,9 +18,10 @@ import (
 // owner has gone back to the three buttons, and at last the phone of a visitor. A phone.data that was brought along comes before all of them.
 
 const (
-	itsList = `while read -r what name value; do [ "$what" = export ] && export "$name=$value"; done < /init.environ.rc; sqlite3 /data/data/com.android.launcher3/databases/launcher_4_by_4.db `
-	places  = itsList + `"select container,screen,cellX,cellY,intent from favorites order by container,screen,cellY,cellX"`
-	moved   = itsList + `"update favorites set screen=0,cellX=3,cellY=2 where intent like '%;component=org.iogrid.keeper/%'" && am force-stop com.android.launcher3`
+	lists   = `while read -r what name value; do [ "$what" = export ] && export "$name=$value"; done < /init.environ.rc; sqlite3 /data/data/com.android.launcher3/databases/`
+	itsList = lists + "launcher_4_by_4.db "
+	places  = `"select container,screen,cellX,cellY,intent from favorites order by container,screen,cellY,cellX"`
+	moves   = itsList + `"update favorites set screen=0,cellX=3,cellY=2 where intent like '%;component=org.iogrid.keeper/%'" && am force-stop com.android.launcher3`
 )
 
 // The two ways to get home and back, as Android names them.
@@ -37,8 +38,9 @@ var opensWhat = regexp.MustCompile(`^(\S+?)\|#Intent;.*component=([^/;]+)/`)
 
 // icons is where each program has its icon: container, page, column and row.
 func (g *green) icons() map[string]string {
-	said, err := inRoot(places)
-	if err != nil {
+	list := map[string]string{"4_by_4": "launcher_4_by_4.db ", "5_by_5": "launcher.db ", "6_by_5": "launcher_6_by_5.db "}[g.divided()]
+	said, err := inRoot(lists + list + places)
+	if err != nil || list == "" {
 		g.t.verdict(false, "the list of the icons: %v", err)
 	}
 	all := map[string]string{}
@@ -48,6 +50,12 @@ func (g *green) icons() map[string]string {
 		}
 	}
 	return all
+}
+
+// divided is what the launcher says of its pages. What is on the glass stands in the list of that division, and in no other.
+func (g *green) divided() string {
+	said, _ := inRoot(`sed -n 's/.*name="idp_grid_name">\([^<]*\)<.*/\1/p' /data/data/com.android.launcher3/shared_prefs/com.android.launcher3.prefs.xml`)
+	return strings.TrimSpace(said)
 }
 
 func (g *green) looked(o *owned) error {
@@ -86,7 +94,7 @@ func (g *green) looked(o *owned) error {
 	o.finds(v, "a new phone is empty", isEmpty...)
 	g.walks(v, false)
 	g.programs(v)
-	if _, err := inRoot(moved); err != nil {
+	if _, err := inRoot(moves); err != nil {
 		return err
 	}
 	v.goesHome(g)
