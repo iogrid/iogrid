@@ -1,4 +1,4 @@
-/** PUT /api/v1/admin/providers/{id}/build-trust: the answer to an owner who asked for the check of his Mac. */
+/** PUT /api/v1/admin/providers/{id}/build-trust: the answer to an owner who asked for the check of a Mac. */
 import { NextRequest } from "next/server";
 
 import { proxyToBff } from "@/lib/bff-proxy";

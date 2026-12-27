@@ -3,7 +3,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
 
-import { howFar, Versions, type Machine, type Order, type View } from "@/app/versions/versions";
+import { Versions } from "@/app/versions/versions";
+import type { Order, Program as Machine, Programs as View } from "@/components/macs/macs";
+import { howFar } from "@/components/macs/orders";
 
 const toasted = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
 vi.mock("sonner", () => ({ toast: toasted }));
@@ -65,11 +67,11 @@ describe("the versions of the machines", () => {
     expect(await screen.findByRole("heading", { name: "0.1.7: 2 machines, 0.1.6: 1 machine" })).toBeVisible();
     const [first, second, third] = screen.getAllByTestId("machine");
     expect(first).toHaveTextContent("Mac 1 macos");
-    expect(first).toHaveTextContent("the sameup to date");
-    expect(second).toHaveTextContent(/0\.1\.8.*failed.*it does not start/);
-    expect(third).toHaveTextContent("needs the command once");
-    expect(screen.getByText(/\(insisted\)/)).toBeInTheDocument();
-    expect(screen.getByTestId("order")).toHaveTextContent(/0\.1\.8 for 100 % of the Macs\. Tell the owner: he decides.*Phones start faster\..*somebody: all/);
+    expect(first).toHaveTextContent("Has 0.1.7. Up to date.");
+    expect(second).toHaveTextContent(/Has 0\.1\.7, should have 0\.1\.8\. Failed\..*it does not start\./);
+    expect(third).toHaveTextContent("Needs the command once");
+    expect(screen.getByText(/Somebody insisted/)).toBeInTheDocument();
+    expect(screen.getByTestId("order")).toHaveTextContent(/0\.1\.8 for 100 % of the Macs\. ?The owner is told, and decides.*Phones start faster\..*somebody: all/);
   });
 
   it.each<[Partial<Machine>, string]>([
@@ -84,7 +86,7 @@ describe("the versions of the machines", () => {
     write("Version", "0.1.8");
     write("What is new, for the owner", "Phones start faster.");
     write(/^Of 100 Macs/, "10");
-    write("Why, for the log", "first ones");
+    write("Why, for our record", "first ones");
     fireEvent.click(give());
     await waitFor(() => expect(toasted.success).toHaveBeenCalledWith("0.1.8 is meant for 2 machines that have an older one."));
     expect(sent).toEqual([
@@ -101,7 +103,7 @@ describe("the versions of the machines", () => {
     write("What is new, for the owner", "A fault is repaired.");
     write("From then on it gets no orders without it", "2026-12-28T09:00");
     write(/^Of 100 Macs/, "100");
-    write("Why, for the log", "danger");
+    write("Why, for our record", "danger");
     fireEvent.click(give());
     await waitFor(() => expect(sent).toHaveLength(1));
     expect(sent[0]).toMatchObject({ way: "must", now: false, due: new Date("2026-12-28T09:00").toISOString() });
@@ -118,7 +120,7 @@ describe("the versions of the machines", () => {
     write("Version", "0.1.8");
     write("What is new, for the owner", "Phones start faster.");
     write(/^Of 100 Macs/, "100");
-    write("Why, for the log", "all");
+    write("Why, for our record", "all");
     answer = () => Response.json({ code: "insist", message: "no Mac has run 0.1.8" }, { status: 409 });
     fireEvent.click(give());
     expect(await screen.findByRole("alert")).toHaveTextContent("Not ordered yet: no Mac has run 0.1.8.");

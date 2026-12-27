@@ -198,6 +198,7 @@ gateway-bff GET /api/v1/admin/credit?workspace_id=11111111-1111-4111-8111-111111
 gateway-bff POST /api/v1/admin/credit/grants fault {"id":"11111111-1111-4111-8111-111111111111","workspace_id":"11111111-1111-4111-8111-111111111111","amount":"1","reason":"r"}
 gateway-bff POST /api/v1/admin/credit/holds/{id}/refund fault {"reason":"r"}
 gateway-bff POST /api/v1/admin/credit/accounts/{id}/freeze fault {"frozen":true,"reason":"r"}
+gateway-bff GET /api/v1/admin/credit/accounts/{id}/balance fault
 gateway-bff GET /api/v1/admin/credit/money fault
 gateway-bff POST /api/v1/admin/credit/money fault {"transaction":"1111111111111111111111111111111111111111111111111111111111111111","amount":"5","reason":"r","looked":true}
 gateway-bff POST /api/v1/admin/credit/money/{id}/book fault {"workspace_id":"11111111-1111-4111-8111-111111111111","reason":"r"}
@@ -214,6 +215,7 @@ gateway-bff POST /api/v1/admin/earnings/{id}/stop fault {"stopped":true,"reason"
 gateway-bff GET /api/v1/admin/wishes fault
 gateway-bff POST /api/v1/admin/wishes/invite fault {"mail":"a@example.org"}
 gateway-bff POST /api/v1/admin/wishes/forget fault {"mail":"a@example.org"}
+gateway-bff POST /api/v1/admin/people/find fault {"mail":"a@example.org"}
 gateway-bff POST /api/v1/transparency/publish 202 {"year":2026,"quarter":3}
 gateway-bff GET /api/v1/workspaces fault
 gateway-bff POST /api/v1/workspaces fault {"name":"n"}

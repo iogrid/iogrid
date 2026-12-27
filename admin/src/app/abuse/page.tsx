@@ -1,25 +1,21 @@
-import { AdminShell } from "@/components/layout/admin-shell";
-import { ADMIN_NAV } from "@/app/nav";
+import { Shell } from "@/components/layout/shell";
+import { Head } from "@/design";
 import { AbusePanel } from "./panel";
 
-export const metadata = { title: "Abuse rules — iogrid admin" };
+export const metadata = { title: "Rules" };
 
-/**
- * /abuse — the filter rules of antiabuse-svc, so on-call can verify what is
- * being blocked now.
- *
- * Moved out of web/src/app/admin/abuse/ in EPIC #422 Phase 1.
- */
+/** The filter rules of antiabuse-svc, so that one of us can see what is blocked now. */
 export default function AdminAbusePage() {
   return (
-    <AdminShell
-      badge="Admin"
-      title="Abuse rules"
-      subtitle="What antiabuse-svc blocks now. There is no queue of flagged events yet."
-      nav={ADMIN_NAV}
-      activeHref="/abuse"
-    >
-      <AbusePanel />
-    </AdminShell>
+    <Shell>
+      <Head
+        title="Rules"
+        lead="What ioGrid blocks now. There is no list yet of what the rules have caught."
+        back={{ href: "/", word: "Today" }}
+      />
+      <div className="sec end">
+        <AbusePanel />
+      </div>
+    </Shell>
   );
 }

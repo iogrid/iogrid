@@ -59,8 +59,8 @@ test.afterAll(() => grid?.stop());
 const atAdmin = (page: Page) => page.url().startsWith(grid.adminUrl);
 
 async function fillIn(page: Page, email: string) {
-  await page.getByLabel(atAdmin(page) ? "Email" : "Your mail address").fill(email);
-  await page.getByRole("button", { name: atAdmin(page) ? "Send magic link" : "Send me the link" }).click();
+  await page.getByLabel("Your mail address").fill(email);
+  await page.getByRole("button", { name: "Send me the link" }).click();
 }
 
 /** Asks for a link on the sign-in page and returns it from the mail. */
@@ -489,21 +489,29 @@ test("a person who does not wait for the answer gets the mail, and one count for
 test("an administrator on the list signs in to admin, nobody else", async () => {
   const page = await (await browser.newContext()).newPage();
   await page.goto(await askForLink(page, `${grid.adminUrl}/providers`, ADMINISTRATOR));
-  await expect(page).toHaveURL(`${grid.adminUrl}/providers`);
-  await expect(page.getByText("another machine")).toBeVisible();
+  await expect(page).toHaveURL(`${grid.adminUrl}/people/macs`); // an old address leads on
+  await expect(page.getByTestId("mac").filter({ hasText: "another machine" })).toBeVisible();
   const { body } = await ask(page, "POST", "/api/v1/providers/list", {});
-  await page.getByLabel("Provider UUID").fill(body.providers[0].id.value);
-  await page.getByRole("button", { name: "Audit", exact: true }).click();
-  await expect(page.getByTestId("audit-status-line")).toHaveAttribute("data-status", "open");
+  const machine = body.providers[0].id.value;
+  await page.getByTestId("mac").locator(`a.btn[href$="${machine}"]`).click();
+  await expect(page).toHaveURL(`${grid.adminUrl}/people/macs/${machine}`);
+  await expect(page.getByRole("region", { name: "What it does" }).getByRole("status")).toHaveAttribute("data-status", "open");
   await page.goto(`${grid.adminUrl}/abuse`);
   await expect(page.getByText("ports.default")).toBeVisible();
 
-  await page.goto(`${grid.adminUrl}/credit`);
-  const give = page.getByRole("form", { name: "Give credit" });
-  await give.getByLabel("Workspace").fill(first.workspace);
-  await give.getByLabel("Amount in GRID").fill("12.5");
-  await give.getByLabel("Reason").fill("a trial");
+  // A person is found by the address, which stands in no address of ours, and gets GRID.
+  await page.getByRole("link", { name: "People", exact: true }).click();
+  await page.getByRole("searchbox").fill(FIRST);
+  await page.getByRole("button", { name: "Find", exact: true }).click();
+  await page.getByRole("status").getByRole("link", { name: "Open" }).click();
+  await expect(page).toHaveURL(`${grid.adminUrl}/people/person?u=${first.id}&b=${first.workspace}`);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(FIRST);
+  const give = page.getByRole("form", { name: "Give GRID" });
+  await give.getByLabel("How many GRID").fill("12.5");
+  await give.getByLabel("Why, for our record").fill("a trial");
   await give.getByRole("button").click();
+  await expect(page.getByTestId("balance")).toHaveText("12.5 GRID");
+  await page.goto(`${grid.adminUrl}/credit`);
   await expect(page.getByRole("region", { name: "Balances" })).toContainText("12.5 GRID");
   const entries = await inside("billing", (sql) => sql`SELECT available, who, why FROM credit_entry`);
   expect([...entries]).toEqual([{ available: "12500000000", who: await userId(page), why: "a trial" }]);
@@ -512,10 +520,31 @@ test("an administrator on the list signs in to admin, nobody else", async () => 
     await sql`INSERT INTO alarm (kind, reference, text) VALUES ('test', '1', 'Something to look at.')`;
   });
   await page.goto(grid.adminUrl);
-  const alarms = page.getByRole("region", { name: "Alarms" });
-  await expect(alarms).toContainText("Something to look at.");
+  const alarms = page.getByRole("region", { name: "Before people notice" });
+  await expect(alarms.getByTestId("alarm")).toContainText("Something to look at.");
   await alarms.getByRole("button", { name: "Close" }).click();
-  await expect(alarms).toContainText("No open alarms.");
+  await expect(alarms.getByRole("status")).toContainText("Closed");
+  await expect(alarms.getByTestId("alarm")).toHaveCount(0);
+  await page.reload();
+  await expect(alarms).toContainText("No alarm, and no money that waits.");
+
+  // Whoever asks is invited once, however often the button is pressed, and nobody else is.
+  const asks = ["one", "two", "three"].map((name) => `${name}.${run}@example.org`);
+  await inside("identity", async (sql) => {
+    for (const address of asks) await sql`INSERT INTO wishes (address, what, wants) VALUES (${address}, 'invitation', 'mac')`;
+  });
+  await page.reload();
+  const middle = page.getByRole("region", { name: "They ask to come in" }).getByRole("listitem").nth(1);
+  const address = (await middle.locator("b").first().innerText()).trim();
+  const button = middle.getByRole("button", { name: `Invite ${address}` });
+  await button.click({ trial: true }); // scrolls there, and waits until it takes a press
+  const { x, y, width, height } = (await button.boundingBox())!;
+  await page.mouse.click(x + width / 2, y + height / 2);
+  await page.waitForTimeout(400);
+  await page.mouse.click(x + width / 2, y + height / 2);
+  await expect(middle.getByRole("status")).toContainText(`${address} Can sign in now.`);
+  const list = await inside("identity", (sql) => sql`SELECT address FROM invited_addresses WHERE address = ANY(${asks})`);
+  expect(list.map((row) => row.address)).toEqual([address]);
 
   // Somebody else sees the same page and gets no mail. Without identity-svc nobody
   // counts, so an administrator gets none either.
@@ -632,7 +661,8 @@ async function fitsAPhone(page: Page) {
 async function accessible(page: Page, include: string[], schemes: ("light" | "dark")[]) {
   for (const colorScheme of schemes) {
     await page.emulateMedia({ colorScheme });
-    await expect(page.locator("html.dark")).toHaveCount(colorScheme === "dark" ? 1 : 0);
+    // The website says it with a class, and admin has only what the browser asks for.
+    if (!atAdmin(page)) await expect(page.locator("html.dark")).toHaveCount(colorScheme === "dark" ? 1 : 0);
     // A button fades from one scheme to the other. Halfway its colours are nobody's. It is asked how far each one is:
     // the promise `finished` never comes for what lies in a closed `details`, because the browser draws nothing there.
     const fading = () =>
@@ -647,7 +677,7 @@ async function accessible(page: Page, include: string[], schemes: ("light" | "da
   }
 }
 
-/** What a customer sees works on his phone and in both colour schemes. An operator sits at a desk. */
+/** What somebody sees works on a phone and in both colour schemes. */
 async function forCustomers(page: Page, include: string[]) {
   await fitsAPhone(page);
   await accessible(page, include, ["light", "dark"]);
@@ -1324,7 +1354,7 @@ test("an operator settles what is no credit by itself", async () => {
   await page.getByRole("button", { name: "Pay", exact: true }).click();
 
   const admin = await (await browser.newContext()).newPage();
-  await admin.goto(await askForLink(admin, `${grid.adminUrl}/credit`, ADMINISTRATOR));
+  await admin.goto(await askForLink(admin, grid.adminUrl, ADMINISTRATOR));
   const waiting = admin.getByTestId("receipt").filter({ hasText: payment });
   await expect(async () => {
     await admin.reload();
@@ -1332,16 +1362,18 @@ test("an operator settles what is no credit by itself", async () => {
   }).toPass();
   await expect(waiting).toContainText("We know no top-up for it.");
   await expect(waiting).toContainText("It is a test payment: nobody was charged.");
-  await accessible(admin, ["[data-testid=receipt]"], ["light"]); // admin has no other
+  await expect(admin.locator(".still[aria-disabled]")).toHaveCount(0); // what has just come takes no press for a moment
+  await waiting.getByText("Put 30 GRID into a balance").click();
+  await forCustomers(admin, ["[data-testid=receipt]"]);
 
-  const book = waiting.getByRole("form", { name: /^Book 30 GRID/ });
-  await expect(book.getByLabel("Workspace that gets the credit")).toHaveValue(ws);
-  await book.getByLabel("Reason").fill("the top-up was lost");
+  const book = waiting.getByRole("form", { name: /^Put 30 GRID into a balance, for/ });
+  await expect(book.getByLabel("The number of the balance")).toHaveValue(ws);
+  await book.getByLabel("Why, for our record").fill("the top-up was lost");
   await book.getByRole("button").click();
   await expect(waiting).toHaveCount(0);
   expect(await credit(ws)).toBe(277.5);
 
   await admin.goto(grid.adminUrl);
-  const alarms = admin.getByRole("region", { name: "Alarms" });
+  const alarms = admin.getByRole("region", { name: "Before people notice" });
   await expect(alarms).toContainText("2.40 USD arrived through Ping and is no credit");
 });

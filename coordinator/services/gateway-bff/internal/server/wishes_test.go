@@ -34,7 +34,7 @@ func TestWishes(t *testing.T) {
 		IdentityRaw: clients.IdentityRawForwarder{BaseURL: identity.URL, ServiceToken: "s3cret", HTTPClient: identity.Client()},
 	}})(r)
 
-	const own = "/internal/v1/wishes"
+	const own, find = "/internal/v1/wishes", "/internal/v1/people/find"
 	const nobody, she, operator = "", "she", "an operator"
 	for name, c := range map[string]struct {
 		who, method, path, body string
@@ -54,6 +54,11 @@ func TestWishes(t *testing.T) {
 		"invites":                 {operator, "POST", "/admin/wishes/invite", `{"mail":"a@example.org"}`, 204, 204, "POST " + own + `/invite {"mail":"a@example.org","by":"` + person + `"}`},
 		"invites as another":      {operator, "POST", "/admin/wishes/invite", `{"mail":"a@example.org","by":"x"}`, 204, 400, ""},
 		"forgets":                 {operator, "POST", "/admin/wishes/forget", `{"mail":"a@example.org"}`, 204, 204, "POST " + own + `/forget {"mail":"a@example.org","by":"` + person + `"}`},
+		"finds, a stranger":       {nobody, "POST", "/admin/people/find", `{"mail":"a@example.org"}`, 200, 401, ""},
+		"finds, signed in":        {she, "POST", "/admin/people/find", `{"mail":"she@example.org"}`, 200, 403, ""},
+		"finds":                   {operator, "POST", "/admin/people/find", `{"mail":"a@example.org"}`, 200, 200, "POST " + find + ` {"mail":"a@example.org","by":"` + person + `"}`},
+		"finds as another":        {operator, "POST", "/admin/people/find", `{"mail":"a@example.org","by":"x"}`, 200, 400, ""},
+		"an address in the query": {operator, "GET", "/admin/people/find?mail=a@example.org", "", 200, 405, ""},
 	} {
 		got, status = "", c.says
 		req := httptest.NewRequest(c.method, "/api/v1"+c.path, strings.NewReader(c.body))

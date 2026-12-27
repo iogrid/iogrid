@@ -53,19 +53,6 @@ export const EventKindNames: Record<number, string> = {
 };
 
 /**
- * `iogrid.common.v1.WorkloadType` — mirrors
- * `proto/iogrid/common/v1/types.proto::WorkloadType`.
- */
-export const WorkloadTypeNames: Record<number, string> = {
-  0: "WORKLOAD_TYPE_UNSPECIFIED",
-  1: "WORKLOAD_TYPE_BANDWIDTH",
-  2: "WORKLOAD_TYPE_DOCKER",
-  3: "WORKLOAD_TYPE_GPU",
-  4: "WORKLOAD_TYPE_IOS_BUILD",
-  5: "WORKLOAD_TYPE_ANDROID_BUILD",
-};
-
-/**
  * Resolve a proto enum value (either the numeric tag from a `json.Marshal`
  * wire payload or the canonical string from a proto3-JSON wire payload)
  * to its canonical SCREAMING_SNAKE_CASE proto name.

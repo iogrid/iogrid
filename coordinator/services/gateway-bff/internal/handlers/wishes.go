@@ -80,6 +80,11 @@ func (a *API) Wishes(what string) http.HandlerFunc {
 
 // toWishes asks identity-svc, which keeps the list and its limits, and passes the answer back.
 func (a *API) toWishes(w http.ResponseWriter, r *http.Request, method, path string, in *wish) {
+	a.toIdentity(w, r, method, "/internal/v1/wishes"+path, in)
+}
+
+// toIdentity asks identity-svc something about an address, which stands in the body.
+func (a *API) toIdentity(w http.ResponseWriter, r *http.Request, method, path string, in *wish) {
 	if a.Clients == nil || a.Clients.IdentityRaw.BaseURL == "" || a.Clients.IdentityRaw.ServiceToken == "" || a.Clients.IdentityRaw.HTTPClient == nil {
 		writeError(w, http.StatusServiceUnavailable, "identity_svc_unavailable", "identity-svc forwarder not configured")
 		return
@@ -97,5 +102,5 @@ func (a *API) toWishes(w http.ResponseWriter, r *http.Request, method, path stri
 	if at := r.Header.Values("X-Forwarded-For"); len(at) > 0 {
 		from["X-Forwarded-For"] = at
 	}
-	passOn(w, r, a.Clients.IdentityRaw, "identity-svc", method, "/internal/v1/wishes"+path, from, bytes.NewReader(body))
+	passOn(w, r, a.Clients.IdentityRaw, "identity-svc", method, path, from, bytes.NewReader(body))
 }

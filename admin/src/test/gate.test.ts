@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("@/lib/auth", () => ({ auth: vi.fn() }));
 
 import { GET as abuseQueue } from "@/app/api/v1/admin/abuse-queue/route";
+import { POST as invite } from "@/app/api/v1/admin/wishes/invite/route";
 import { POST as listProviders } from "@/app/api/v1/providers/list/route";
 import { authConfig } from "@/auth.config";
 import { isAdminEmail } from "@/lib/admin-emails";
@@ -109,4 +110,18 @@ describe.each([
     if (method === "GET") expect(new URL(String(url)).pathname).toBe(path);
     expect(init?.headers).toMatchObject({ "x-iogrid-user-roles": "ADMIN" });
   });
+});
+
+it("an answer without a body arrives as one: a service says 204 when it has done what was asked", async () => {
+  signedIn("first@example.org");
+  vi.mocked(fetch).mockImplementation(async () => new Response(null, { status: 204 }));
+  const asks = (path: string) =>
+    new NextRequest(`http://localhost${path}`, {
+      method: "POST",
+      headers: { "content-type": "application/json", origin: "http://localhost" },
+      body: JSON.stringify({ mail: "person@example.com" }),
+    });
+  const answer = await invite(asks("/api/v1/admin/wishes/invite"));
+  expect([answer.status, answer.body]).toEqual([204, null]);
+  expect((await listProviders(asks("/api/v1/providers/list"))).status).toBe(204);
 });

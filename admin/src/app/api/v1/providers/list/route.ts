@@ -105,7 +105,8 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const text = await upstream.text();
+  // A 204 has no body, not even an empty one: Response refuses it.
+  const text = [204, 205, 304].includes(upstream.status) ? null : await upstream.text();
   const headers = new Headers();
   const ct = upstream.headers.get("content-type");
   if (ct) headers.set("content-type", ct);
