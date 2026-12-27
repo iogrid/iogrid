@@ -9,7 +9,7 @@ const line = (day: string, amount: string, kind = "earned") => ({ id: 1, at: `${
 describe("what a computer says on Home", () => {
   it.each([
     ["You paused it. It takes no work until you say so.", "You paused it. It takes no work until you say so."],
-    ["Phones and app builds need 16 GB of memory, and this Mac has 8. Its turn comes with the VPN. That is not open yet.", "Phones and app builds need 16 GB of memory, and this Mac has 8."],
+    ["Phones and app builds need 16 GB of memory, and this Mac has 8. Its turn comes with the VPN, by sharing a little of your internet. That is not open yet.", "Phones and app builds need 16 GB of memory, and this Mac has 8."],
     ["It takes no work until it has version 0.1.9.", "It takes no work until it has version 0.1.9."],
     ["It says: no end", "It says: no end"],
     ["", ""],
