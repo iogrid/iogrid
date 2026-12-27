@@ -292,7 +292,7 @@ coordinator deduped on (`owner_user_id`, `display_name`), every daemon
 reinstall on the same machine inserted a NEW row in `providers` (fresh
 UUID, fresh public key, fresh display_name like
 `provider-a7a93576-…`). Operators saw two or more rows per host in
-`/admin/providers` — Hatice's Mac appeared as both `Hatice's Mac`
+`/admin/providers` — one Mac appeared as both `Sam's Mac`
 (legacy, never re-heartbeated) and `provider-a7a93576-…` (the live row).
 
 Today the key of the machine decides (#502, #859): the same key is the same
