@@ -40,7 +40,7 @@ export function Way({ className = "logo", children }: { className?: string; chil
   const inside = children ?? (
     <>
       <Logo />
-      <span className="vh">io </span>Grid
+      <span className="vh">io Grid</span>
     </>
   );
   if (useOwnWindow())

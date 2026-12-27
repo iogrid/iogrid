@@ -450,16 +450,19 @@
   .logo {
     display: inline-flex;
     align-items: center;
-    gap: 2px;
     min-height: 44px;
-    font: 700 1.5625rem/1 var(--fd);
-    letter-spacing: -0.03em;
     text-decoration: none;
   }
   .logo svg {
-    height: 23px;
+    height: 1.6875rem;
     width: auto;
-    margin-right: 1px;
+  }
+  .lit {
+    fill: var(--lit, #17B26A);
+  }
+  /* On the full sun this green would not be seen: there it is a deeper one. */
+  &:has(> .stage.home > .field.in.sun.on) > .top {
+    --lit: #08703F;
   }
   .me {
     display: flex;
@@ -1076,7 +1079,7 @@
     color: #fff;
   }
   .wake svg {
-    width: 11em;
+    width: 8em;
     height: auto;
   }
   .ph.ghost {
