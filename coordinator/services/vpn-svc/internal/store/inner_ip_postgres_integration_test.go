@@ -72,19 +72,14 @@ func newPostgresFixture(t *testing.T) (*pgxpool.Pool, func()) {
 		t.Skipf("postgres ping failed (DATABASE_URL=%q): %v", dsn, err)
 	}
 
-	// Wipe + re-migrate. We drop the goose marker table too so Apply
-	// re-runs from scratch every test run — these tests are
-	// destructive by design, so DATABASE_URL must point at a throwaway
-	// database.
+	// Wipe + re-migrate: everything, so that a new migration needs no line
+	// here. These tests are destructive by design, so DATABASE_URL must
+	// point at a throwaway database.
 	wipeCtx, wipeCancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer wipeCancel()
 	dropStmts := []string{
-		`DROP TABLE IF EXISTS vpn_provider_inner_ip_alloc CASCADE`,
-		`DROP TABLE IF EXISTS grid_payment_escrow CASCADE`,
-		`DROP TABLE IF EXISTS ice_candidates CASCADE`,
-		`DROP TABLE IF EXISTS vpn_providers CASCADE`,
-		`DROP TABLE IF EXISTS vpn_sessions CASCADE`,
-		`DROP TABLE IF EXISTS goose_db_version CASCADE`,
+		`DROP SCHEMA public CASCADE`,
+		`CREATE SCHEMA public`,
 	}
 	for _, s := range dropStmts {
 		if _, err := pool.Exec(wipeCtx, s); err != nil {
