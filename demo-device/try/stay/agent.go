@@ -49,7 +49,7 @@ func (t *trial) agent(o ofOwner, its *owned) error {
 	if a.home, err = os.MkdirTemp("", "agent"); err != nil {
 		return err
 	}
-	defer os.RemoveAll(a.home)
+	defer func() { _ = os.RemoveAll(a.home) }()
 	a.Server = httptest.NewServer(http.HandlerFunc(a.serve))
 	defer a.Close()
 	hasTexts := slices.Contains(o.buttons(), "back") // an Android
@@ -255,7 +255,7 @@ func (a *agent) browses(p webs, hasTexts bool) error {
 <p><input type="password" aria-label="Password" value="never-said"><p><a href="/pressed"><button>Press me</button></a>`)
 	})}
 	go func() { _ = site.Serve(l) }()
-	defer site.Close()
+	defer func() { _ = site.Close() }()
 	a.runs(0, "opened the link", "link", "Trial", fmt.Sprintf("http://127.0.0.1:%d/", port), "--look", a.file("a-web-page"))
 	if !hasTexts {
 		return nil

@@ -89,8 +89,9 @@ build-gateway POST /v1/demos/{id}/state fault
 build-gateway GET /v1/demos fault
 build-gateway DELETE /v1/demos/{id} fault
 build-gateway GET /v1/phones fault
-build-gateway POST /v1/phones fault {"platform":"android"}
-build-gateway POST /v1/phones/apps fault {"file_name":"a.apk","bytes":1}
+build-gateway POST /v1/phones fault {"build_id":"b"}
+# 403 while the key is remembered as good, for 5 seconds: only an iPhone is set up in the test, and this file is for Android.
+build-gateway POST /v1/phones/apps fault|403 {"file_name":"a.apk","bytes":1}
 build-gateway GET /v1/phones/{link} fault
 build-gateway DELETE /v1/phones/{link} fault
 build-gateway POST /v1/phones/{link}/apps fault {"build_id":"b"}
