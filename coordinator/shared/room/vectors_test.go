@@ -59,10 +59,12 @@ type envelope struct {
 	PrivateKey string `json:"private_key"`
 	Run        string `json:"run,omitempty"`
 	Pass       string `json:"pass,omitempty"`
-	Order      string `json:"order,omitempty"`
-	Length     int    `json:"length"`
-	SHA256     string `json:"sha256"`
-	Envelope   string `json:"envelope"`
+	// Kind is "key" for the key of an order, and else empty.
+	Kind     string `json:"kind,omitempty"`
+	Order    string `json:"order,omitempty"`
+	Length   int    `json:"length"`
+	SHA256   string `json:"sha256"`
+	Envelope string `json:"envelope"`
 }
 
 // changed is one that must not open where the good one of the name Of does. It is another envelope, or the
@@ -169,6 +171,9 @@ func (e envelope) openAs(t *testing.T, raw []byte) ([]byte, error) {
 		return open(raw, markOrder, infoOrder+e.Order, key.PublicKey().Bytes(), private)
 	}
 	sum := sha256.Sum256([]byte(e.Pass))
+	if e.Kind == "key" {
+		return open(raw, markKey, infoKey+e.Run, sum[:], private)
+	}
 	return open(raw, markRoom, infoRoom+e.Run, sum[:], private)
 }
 

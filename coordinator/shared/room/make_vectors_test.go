@@ -229,8 +229,9 @@ func makeEnvelopes(t *testing.T, good string) ([]envelope, []changed) {
 	})
 	order.PrivateKey, order.Run, order.Pass, order.Order = b64.EncodeToString(orderPair), "", "", anOrder
 	handed := `{"order":"` + anOrder + `","key":"` + b64.EncodeToString(orderPair) + `"}`
-	envelopes := []envelope{few, room("nothing", nil), two, order,
-		entry("the key of the order", []byte(handed), func(to *bytes.Buffer) error { return pass.HandOver(to, orderPair) })}
+	key := entry("the key of the order", []byte(handed), func(to *bytes.Buffer) error { return pass.HandOver(to, orderPair) })
+	key.Kind = "key"
+	envelopes := []envelope{few, room("nothing", nil), two, order, key}
 
 	fewSize, twoSize := len(bytesOf(t, few.Envelope)), len(bytesOf(t, two.Envelope))
 	const headSize, first = 72, 72 + pieceSize + 16
@@ -266,8 +267,19 @@ func makeEnvelopes(t *testing.T, good string) ([]envelope, []changed) {
 		crafted("an encapsulated key of nothing", few.Name, b64.EncodeToString(slices.Concat([]byte(markRoom), sum[:], make([]byte, 32), make([]byte, 40)))),
 		crafted("an envelope for the order in place of one for the room", few.Name, order.Envelope),
 		crafted("an envelope for the room in place of one for the order", order.Name, few.Envelope),
+		crafted("the key of the order in place of content", few.Name, key.Envelope),
+		crafted("the key of the order in place of content, with a changed mark", few.Name, remark(t, key.Envelope, markRoom)),
+		crafted("content in place of the key of the order", key.Name, room("", []byte(handed)).Envelope),
+		crafted("content in place of the key of the order, with a changed mark", key.Name, remark(t, room("", []byte(handed)).Envelope, markKey)),
 		crafted("closed for another order", order.Name, sealed(markOrder, infoOrder+another, publicOf(orderPair), publicOf(orderPair), hpke.AES256GCM(), words, []byte{last})),
 	}
+}
+
+// remark writes another mark in front of an envelope.
+func remark(t *testing.T, envelope, mark string) string {
+	raw := bytesOf(t, envelope)
+	copy(raw, mark)
+	return b64.EncodeToString(raw)
 }
 
 // relabel writes another pass into the head of an envelope.

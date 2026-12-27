@@ -15,6 +15,8 @@ interface Envelope {
   private_key: string;
   run?: string;
   pass?: string;
+  /** "key": the key of an order. */
+  kind?: string;
   order?: string;
   length: number;
   sha256: string;
@@ -45,9 +47,10 @@ async function open(e: Envelope, envelope: Uint8Array): Promise<Uint8Array> {
   const which = order
     ? await suite.SerializePublicKey((await publicOf(e.private_key)) as never)
     : new Uint8Array(sha256(e.pass!).digest());
-  const head = Buffer.concat([Buffer.from(order ? "IOGRIDO1" : "IOGRIDR1"), which]);
+  const isKey = e.kind === "key";
+  const head = Buffer.concat([Buffer.from(order ? "IOGRIDO1" : isKey ? "IOGRIDK1" : "IOGRIDR1"), which]);
   if (envelope.length < 72 || Buffer.compare(head, envelope.subarray(0, 40)) !== 0) throw new Error("not for us");
-  const words = order ? `iogrid envelope 1 order\0${e.order}` : `iogrid envelope 1 room\0${e.run}`;
+  const words = order ? `iogrid envelope 1 order\0${e.order}` : `iogrid envelope 1 ${isKey ? "key" : "room"}\0${e.run}`;
   const info = new Uint8Array(Buffer.concat([Buffer.from(words), which]));
   const ctx = await suite.SetupRecipient(key, envelope.slice(40, 72), { info });
   const out: Uint8Array[] = [];

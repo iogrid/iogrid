@@ -106,14 +106,18 @@ fn open(e: &Value, raw: &[u8]) -> Result<Vec<u8>, Error> {
         let room = room(clock());
         room.take(text(e, "pass"), &keys(), Duration::ZERO).unwrap();
         assert_eq!(decode(text(e, "private_key")).unwrap(), ROOM);
-        room.open(raw, &mut content)?;
+        if text(e, "kind") == "key" {
+            room.open_as(&envelope::KEY, raw, &mut content)?;
+        } else {
+            room.open(raw, &mut content)?;
+        }
         return Ok(content);
     }
     let room = room(clock());
     let pass = sign(&OURS, BEGINS, "sealed", RUN);
     room.take(&pass, &keys(), Duration::ZERO).unwrap();
     let key = json!({"order": text(e, "order"), "key": text(e, "private_key")}).to_string();
-    let handed = close_for_room(&room, &pass, key.as_bytes());
+    let handed = hand_over(&room, &pass, key.as_bytes());
     room.open_with(&handed[..], raw, &mut content)?;
     Ok(content)
 }
@@ -150,6 +154,12 @@ fn close(
 pub(crate) fn close_for_room(room: &Room, pass: &str, content: &[u8]) -> Vec<u8> {
     let which = sha256(&[pass.as_bytes()]);
     close(&envelope::ROOM, room.run(), &which, &room.public(), content).unwrap()
+}
+
+/// What whoever keeps the key of an order closes for a room.
+fn hand_over(room: &Room, pass: &str, words: &[u8]) -> Vec<u8> {
+    let which = sha256(&[pass.as_bytes()]);
+    close(&envelope::KEY, room.run(), &which, &room.public(), words).unwrap()
 }
 
 #[test]
@@ -344,11 +354,24 @@ fn an_order_key_for_another_order_opens_nothing() {
     room.take(&pass, &keys(), Duration::ZERO).unwrap();
     let public = envelope::public_of(&PrivateKey::from_bytes(&[6; 32]).unwrap());
     let big = close(&envelope::ORDER, ORDER, &public, &public, b"words").unwrap();
-    let handed = |words: String| close_for_room(&room, &pass, words.as_bytes());
-    let good = handed(json!({"order": ORDER, "key": encode(&[6; 32])}).to_string());
+    let handed = |words: String| hand_over(&room, &pass, words.as_bytes());
+    let words = json!({"order": ORDER, "key": encode(&[6; 32])}).to_string();
+    let good = handed(words.clone());
     let mut to = Vec::new();
     room.open_with(&good[..], &big[..], &mut to).unwrap();
     assert_eq!(to, b"words");
+    // It never comes out as content, and no content is taken for it.
+    let mut to = Vec::new();
+    assert!(matches!(
+        room.open(&good[..], &mut to),
+        Err(Error::NotForUs)
+    ));
+    let content = close_for_room(&room, &pass, words.as_bytes());
+    assert!(matches!(
+        room.open_with(&content[..], &big[..], &mut to),
+        Err(Error::NotForUs)
+    ));
+    assert!(to.is_empty());
     for wrong in [
         json!({"order": RUN, "key": encode(&[6; 32])}).to_string(),
         json!({"order": ORDER, "key": encode(&[5; 32])}).to_string(),

@@ -12,7 +12,7 @@ use serde::Deserialize;
 use zeroize::Zeroizing;
 
 use crate::check::{self, Keys, Needs};
-use crate::envelope::{self, Head, PrivateKey, ORDER, ROOM};
+use crate::envelope::{self, Head, Kind, PrivateKey, KEY, ORDER, ROOM};
 use crate::secret::{burn, Locked};
 use crate::{clock, decode, is_id, sha256, Error};
 
@@ -193,7 +193,16 @@ impl Room {
     /// Opens an envelope that was closed for this room, and returns how long the content is.
     ///
     /// **What `to` has got counts only when this returns `Ok`.** It says nothing about who closed it.
-    pub fn open(&self, from: impl Read, mut to: impl Write) -> Result<u64, Error> {
+    pub fn open(&self, from: impl Read, to: impl Write) -> Result<u64, Error> {
+        self.open_as(&ROOM, from, to)
+    }
+
+    pub(crate) fn open_as(
+        &self,
+        kind: &Kind,
+        from: impl Read,
+        mut to: impl Write,
+    ) -> Result<u64, Error> {
         let mut from = BufReader::new(from);
         let head = Head::read(&mut from)?;
         if !self.is_open() {
@@ -202,10 +211,10 @@ impl Room {
         let context = {
             let state = self.state.lock();
             let key = state.key.as_ref().ok_or(Error::Closed)?;
-            if !head.is(&ROOM) || !state.passes.contains(&head.which) {
+            if !head.is(kind) || !state.passes.contains(&head.which) {
                 return Err(Error::NotForUs);
             }
-            head.begin(key.get(), &ROOM, &self.run)
+            head.begin(key.get(), kind, &self.run)
         };
         burn();
         envelope::pieces(context?, &mut from, &mut to, || self.is_open())
@@ -222,7 +231,7 @@ impl Room {
         // It has room for all of it, so that no part stays behind where the list was before.
         let mut words = Zeroizing::new(Vec::with_capacity(envelope::PIECE));
         // Far more than it can hold.
-        self.open(handed.take(envelope::PIECE as u64), &mut *words)?;
+        self.open_as(&KEY, handed.take(envelope::PIECE as u64), &mut *words)?;
         let handed: Handed = serde_json::from_slice(&words).map_err(|_| Error::Changed)?;
         if handed.order != self.order {
             return Err(Error::NotForUs);

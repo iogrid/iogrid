@@ -25,6 +25,11 @@ pub(crate) const ROOM: Kind = Kind {
     mark: b"IOGRIDR1",
     info: b"iogrid envelope 1 room\0",
 };
+/// The key of an order. It is a kind of its own, so that it never comes out as content: a program may print that.
+pub(crate) const KEY: Kind = Kind {
+    mark: b"IOGRIDK1",
+    info: b"iogrid envelope 1 key\0",
+};
 pub(crate) const ORDER: Kind = Kind {
     mark: b"IOGRIDO1",
     info: b"iogrid envelope 1 order\0",

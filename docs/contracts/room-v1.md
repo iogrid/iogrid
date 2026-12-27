@@ -127,17 +127,19 @@ HPKE (RFC 9180) in base mode: DHKEM(X25519, HKDF-SHA256), HKDF-SHA256, AES-256-G
 
 | Bytes | |
 |---|---|
-| 8 | `IOGRIDR1`: for a room. `IOGRIDO1`: for an order, section 8 |
+| 8 | `IOGRIDR1`: content for a room. `IOGRIDK1`: the key of an order, for a room. `IOGRIDO1`: content for an order. Section 8 |
 | 32 | for which key: the SHA-256 of the whole text of the pass. For an order: its public key |
 | 32 | the encapsulated key of HPKE |
 | the rest | the pieces |
 
 Whoever closes one checks the pass first. A public key of small order (`cannot_close` in the vectors) closes nothing: with it everybody would know the secret.
 
-- **`info` of HPKE** is `iogrid envelope 1 room` `00` | run, 32 letters | the 32 bytes above. For an order: `iogrid envelope 1 order` `00` | order, 32 letters | the 32 bytes above. So an envelope opens only in the room, for the run and with the pass that it was closed for. If somebody shows the customer a pass of another level than the room has, nothing opens.
+- **`info` of HPKE** is `iogrid envelope 1 room` `00` | run, 32 letters | the 32 bytes above. For the key of an order: `iogrid envelope 1 key` `00`, and the same. For an order: `iogrid envelope 1 order` `00` | order, 32 letters | the 32 bytes above. So an envelope opens only in the room, for the run and with the pass that it was closed for. If somebody shows the customer a pass of another level than the room has, nothing opens.
 - **Pieces** hold 16,384 bytes of content each, the last one what is left, and 16 bytes more. They are closed one after the other in one HPKE context, which counts them. The additional data (`aad`) of a piece is one byte: `00` if another one follows, `01` for the last. An empty piece stands only alone, for empty content.
 - **What has been opened counts only when the last piece has been opened.** Before that the end can be missing. Until then nothing acts on it.
 - A room opens an envelope for each pass that it has had, as long as its present pass is good.
+- **It opens one only as what it expects.** The key of an order never comes out as content, and content is never taken for that key. Otherwise somebody on the way could bring the key to the program as its input, and what a program prints is not closed yet. Whoever adds a use of an envelope (settings, a file, a call) that must not be mixed up with another one adds a mark and words of its own.
+- **Whole envelopes can be held back, brought twice or in another order.** Only the pieces inside of one are counted. Whoever sends several that depend on each other numbers them, inside.
 
 **An envelope does not say who closed it.** Everybody who has the pass can close one, also we. So what works together belongs into **one** envelope: which program, its arguments and its settings. Whoever puts a file into one of its own writes the SHA-256 of the file into the first. Otherwise a foreign program could get the customer's settings.
 
@@ -175,7 +177,7 @@ Somebody orders, and only later a computer takes the work. Until then there is n
 
 **Ways 1 and 2 are as good as our signature** (section 3, point 3). We could read the content only with a false pass, signed for a key of our own. Whoever has closed something holds that pass, with our signature on it, as evidence. And a page of our website is a tool that we deliver anew each time: who does not want to rely on that takes the order tool.
 
-**The key of an order** is another X25519 pair, made by the customer's tool. The big envelope (`IOGRIDO1`) is closed for it once and can lie anywhere. Whoever keeps the private half checks a pass (order, level, checked, version, as the customer has said at the order) and closes this for the room, in an envelope `IOGRIDR1`:
+**The key of an order** is another X25519 pair, made by the customer's tool. The big envelope (`IOGRIDO1`) is closed for it once and can lie anywhere. Whoever keeps the private half checks a pass (order, level, checked, version, as the customer has said at the order) and closes this for the room, in an envelope `IOGRIDK1`:
 
 ```
 {"order":"<id of the order>","key":"<private half, base64url>"}

@@ -13,11 +13,14 @@ import (
 	"slices"
 )
 
-// The two kinds of envelopes: contract, section 6.
+// The three kinds of envelopes: contract, section 6. The key of an order has one of its own. Otherwise somebody
+// on the way could bring it to the room as content, and a program may print its content.
 const (
 	markRoom  = "IOGRIDR1"
+	markKey   = "IOGRIDK1"
 	markOrder = "IOGRIDO1"
 	infoRoom  = "iogrid envelope 1 room\x00"
+	infoKey   = "iogrid envelope 1 key\x00"
 	infoOrder = "iogrid envelope 1 order\x00"
 
 	// pieceSize is how much content one piece holds.
@@ -31,11 +34,15 @@ const (
 //
 // An envelope does not say who closed it, so what works together belongs into one.
 func (p Pass) Close(to io.Writer, content io.Reader) error {
+	return p.close(to, content, markRoom, infoRoom)
+}
+
+func (p Pass) close(to io.Writer, content io.Reader, mark, info string) error {
 	if p.text == "" {
 		return errors.New("room: nothing is closed for a pass that was not checked")
 	}
 	sum := sha256.Sum256([]byte(p.text))
-	return closeFor(to, content, markRoom, infoRoom+p.Run, sum[:], p.Room)
+	return closeFor(to, content, mark, info+p.Run, sum[:], p.Room)
 }
 
 // NewOrderKey makes the pair of keys of an order, for content that is closed before anybody knows the
@@ -71,7 +78,7 @@ func (p Pass) HandOver(to io.Writer, private []byte) error {
 	if err != nil {
 		return err
 	}
-	return p.Close(to, bytes.NewReader(raw))
+	return p.close(to, bytes.NewReader(raw), markKey, infoKey)
 }
 
 func closeFor(to io.Writer, content io.Reader, mark, info string, which, public []byte) error {
