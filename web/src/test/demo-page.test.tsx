@@ -791,19 +791,23 @@ describe("on a phone the app has the whole screen", () => {
     expect(turned().slice(2)).toEqual([{ t: "rotate", to: "landscape" }, { t: "rotate", to: "portrait" }]);
   });
 
-  it("a turn that nothing on the phone has shown is taken back, so that the next app does not open lying on its side", async () => {
+  const turned = () => sent().flatMap((m) => (m.t === "rotate" ? [m.to] : []));
+  /** The relay answers the page all the while: its line does not break. */
+  const passes = async (ms: number) => {
+    for (let i = 0; i < ms; i += 100) {
+      say({ t: "line" });
+      await act(async () => void (await vi.advanceTimersByTimeAsync(100)));
+    }
+  };
+  const shows = (wide: boolean) => say({ t: "hello", width: wide ? 400 : 200, height: wide ? 200 : 400, codec: "jpeg", platform: "android", device: "Android" });
+  const android = async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     await begin({ platform: "android", device: "Android" });
     await act(async () => Socket.all[0]!.onopen!());
-    const turned = () => sent().flatMap((m) => (m.t === "rotate" ? [m.to] : []));
-    // The relay answers the page all the while: its line does not break.
-    const passes = async (ms: number) => {
-      for (let i = 0; i < ms; i += 100) {
-        say({ t: "line" });
-        await act(async () => void (await vi.advanceTimersByTimeAsync(100)));
-      }
-    };
-    const shows = (wide: boolean) => say({ t: "hello", width: wide ? 400 : 200, height: wide ? 200 : 400, codec: "jpeg", platform: "android", device: "Android" });
+  };
+
+  it("a turn that nothing on the phone has shown is taken back, so that the next app does not open lying on its side", async () => {
+    await android();
     // Its home screen stays as it is.
     await choose("Turn");
     await passes(2_600);
@@ -828,6 +832,54 @@ describe("on a phone the app has the whole screen", () => {
     shows(false);
     await passes(10_000);
     expect(turned().slice(4)).toEqual(["portrait"]);
+  });
+
+  it("a game that is always wide does not lay the phone on its side when he turns that", async () => {
+    await android();
+    shows(true);
+    await choose("Turn");
+    await passes(10_000);
+    expect(turned()).toEqual(["portrait"]);
+  });
+
+  /** His own phone, whose browser holds it as the page wants, but only on the whole screen. */
+  const inHisHand = () => {
+    let type = "portrait-primary";
+    const orientation = new EventTarget();
+    Object.defineProperty(orientation, "type", { get: () => type });
+    const lies = (to: string) => {
+      type = `${to}-primary`;
+      act(() => void orientation.dispatchEvent(new Event("change")));
+    };
+    const lock = vi.fn(async (to: string) => {
+      if (!whole) throw new Error("not on the whole screen");
+      lies(to);
+    });
+    vi.stubGlobal("screen", { orientation: Object.assign(orientation, { lock }) });
+    return { lock, lies };
+  };
+
+  it("on the whole screen his own phone comes back with it, each time", async () => {
+    const { lock } = inHisHand();
+    await android();
+    for (let i = 1; i < 3; i++) {
+      await choose("Turn");
+      await passes(10_000);
+      expect(lock.mock.calls.flat().slice(-2)).toEqual(["landscape", "portrait"]);
+      expect(turned().at(-1), "and so does the simulated one").toBe("portrait");
+      expect(turned().filter((to) => to === "landscape")).toHaveLength(i);
+    }
+  });
+
+  it("his own hand counts more: what he has laid on its side himself stays so", async () => {
+    const { lies } = inHisHand();
+    ask.mockReset(); // no whole screen
+    await android();
+    await choose("Turn");
+    await passes(1_000);
+    lies("landscape");
+    await passes(10_000);
+    expect(turned().at(-1)).toBe("landscape");
   });
 
   it("while the phone cannot be reached he is told, can end it, and nothing that he does gets lost", async () => {
