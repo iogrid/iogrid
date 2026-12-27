@@ -187,9 +187,21 @@ func TestWhoHasAnAccountWaitsForNobody(t *testing.T) {
 //   - who has an account gets a mail for each ask, or has had three in this hour,
 //   - who is refused has had three,
 //   - a mailbox without an account gets six at a door, however it is spelled.
+//
+// A draw may hold hardly an ask for one of the three. It says nothing, and the next one is made.
 func TestWhateverIsAskedFor(t *testing.T) {
-	seed := mathrand.Uint64()
-	t.Logf("seed %d", seed)
+	for range 10 {
+		seed := mathrand.Uint64()
+		t.Logf("seed %d", seed)
+		if whateverIsAskedFor(t, seed) {
+			return
+		}
+	}
+	t.Error("ten draws in a row say nothing")
+}
+
+func whateverIsAskedFor(t *testing.T, seed uint64) (says bool) {
+	t.Helper()
 	accounts := []string{"kate@example.org", "boss@bücher.example", "ann+news@example.org"}
 	with, without := asksByChance(t, seed, accounts...), asksByChance(t, seed)
 	boxes := map[string]int{}
@@ -217,9 +229,11 @@ func TestWhateverIsAskedFor(t *testing.T) {
 	}
 	for _, email := range accounts {
 		if n := boxes["website "+mailbox(email)]; n < 3 {
-			t.Errorf("%d mails to %s: these asks say nothing", n, email)
+			t.Logf("%d mails to %s: these asks say nothing", n, email)
+			return false
 		}
 	}
+	return true
 }
 
 // chanceAsk is one ask: what was seen, how many mails left for it, and how many had
