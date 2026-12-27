@@ -100,7 +100,7 @@ export function Get({ initialSystem, installation, macDownload = "", switches = 
 
   return (
     <main id="page" tabIndex={-1} className="io one outline-none">
-      <Head tone="sun" title={`Connect this ${it}`} back={{ href: `${PLACES.macs}/new`, word: "Another Mac" }}>
+      <Head tone="sun" title={`Connect this ${it}`} back={{ href: `${PLACES.macs}/new`, word: "Another computer" }}>
         <div className="two mt-7">
           <ol className="ol">
             {download ? (
@@ -240,7 +240,7 @@ function Status({ watch: { machine, end, expired, failing }, it }: { watch: Mach
     }
     return failing ? (
       <p>
-        The time for this line is over, and we could not find out whether somebody has used it. <Link href="/macs">See your Macs</Link>
+        The time for this line is over, and we could not find out whether somebody has used it. <Link href="/macs">See your computers</Link>
       </p>
     ) : (
       <p>The time for this line is over, and nobody has used it.</p>

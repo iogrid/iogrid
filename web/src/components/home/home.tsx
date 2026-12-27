@@ -18,7 +18,7 @@ import { phoneWindow } from "@/lib/demo/own-window";
 import { computerLook, Headline, PauseButton } from "@/components/macs/parts";
 import type { HomeMac } from "@/lib/home/answer";
 import { addedThisMonth } from "@/lib/home/came";
-import { allMacs, brief, count, earns, inTrouble, macSays, macsSay, shareOf } from "@/lib/home/macs";
+import { brief, count, earns, inTrouble, macSays, macsSay, shareOf } from "@/lib/home/macs";
 import { usePauses, type Pauses } from "@/lib/home/use-pauses";
 import { inOrder, isOpen, phoneSays } from "@/lib/home/words";
 import { useApart } from "@/lib/home/apart";
@@ -161,7 +161,7 @@ const Have = React.forwardRef<HTMLElement, { read: Wallet; whose?: React.ReactNo
             <b>{atMost(has)}</b> bought
           </p>
           <p className="eq" role="status">
-            What your Mac earned does not answer right now, so there is no sum. Nothing of it is lost, and we ask again.
+            What you earned does not answer right now, so there is no sum. Nothing of it is lost, and we ask again.
           </p>
         </>
       ) : read.failed && read.at ? (
@@ -198,7 +198,7 @@ function Keep({ macs, leave, again }: { macs: number; leave: () => void; again: 
   return (
     <div className="askp">
       <p>
-        <b>{macs > 1 ? "Your Macs’ GRID go to your wallet." : "Your Mac’s GRID go to your wallet."}</b> Keep them here, so that you can use them?
+        <b>{macs > 1 ? "Your computers’ GRID go to your wallet." : "Your Mac’s GRID go to your wallet."}</b> Keep them here, so that you can use them?
       </p>
       <div className="row">
         <Button small busy={state === "busy"} onClick={keep}>
@@ -398,7 +398,7 @@ function comes(read: Wallet, pauses: Pauses | null, first: boolean): StageSide {
           <div className="acts row">
             {!one ? (
               macs.length >= SHOWN ? (
-                <ButtonLink look="line" small className={macs.length > SHOWN ? "hide-m" : "only-mid"} href={PLACES.macs} about={allMacs(macs) ? "Macs" : "computers"}>
+                <ButtonLink look="line" small className={macs.length > SHOWN ? "hide-m" : "only-mid"} href={PLACES.macs} about="computers">
                   See all {macs.length}
                 </ButtonLink>
               ) : null

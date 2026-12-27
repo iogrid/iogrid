@@ -245,4 +245,4 @@ export const sumNow = (read: Wallet): Sum => sumOf(read.failed ? { ...read, bala
 export const missing = ({ bought }: Sum) =>
   bought === null
     ? "Your balance cannot be read right now. Your tokens are not lost."
-    : "What you earned with a Mac cannot be read right now, so there is no sum here. Nothing of it is lost.";
+    : "What you earned cannot be read right now, so there is no sum here. Nothing of it is lost.";

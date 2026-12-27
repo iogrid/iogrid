@@ -1,5 +1,5 @@
 /**
- * My Macs: what each does now and why, what it earned, and what its owner can do with it from any device. The
+ * My computers: what each does now and why, what it earned, and what its owner can do with it from any device. The
  * answers are those of today's services, put together as the server of the website does it.
  */
 import fs from "node:fs";
@@ -285,7 +285,7 @@ describe("a pause", () => {
     programs = { [MAC]: program({ paused_at: new Date().toISOString() }) };
     macs = { [MAC]: { cannot_build: "you have paused this machine", hears: true } };
     await open();
-    expect(page()).toHaveTextContent(/You paused it at \S+( PM)?, and it was paused at the Mac itself too\. That one ends only there/);
+    expect(page()).toHaveTextContent(/You paused it at \S+( PM)?, and it was paused at the Mac itself too: that one ends only there, with “iogridd resume”/);
     await press("Go on Mac mini");
     expect(headline()).toBe("Mac mini is paused.");
     expect(page()).toHaveTextContent("It was paused at the Mac itself. It goes on only there");
@@ -693,7 +693,7 @@ describe("several Macs", () => {
     running = [order()];
     builds = [ran()];
     await open();
-    expect(headline()).toBe("One of two Macs earns.");
+    expect(headline()).toBe("One of two computers earns.");
     expect(page()).toHaveTextContent("+5.95 so far with what runs on them now.");
     const rows = within(screen.getByRole("list", { name: "Two of them" })).getAllByRole("listitem");
     expect(within(rows[0]!).getByRole("link", { name: "Studio is silent." })).toHaveAttribute("href", `/macs/${OTHER}`);
@@ -720,7 +720,7 @@ describe("several Macs", () => {
     expect(headline()).toBe("Studio is ready.");
     expect(screen.getByRole("link", { name: "All of them" })).toHaveAttribute("href", "/macs");
     await open({ id: "55555555-5555-4555-8555-555555555555" });
-    expect(headline()).toBe("This Mac is not in your account.");
+    expect(headline()).toBe("This computer is not in your account.");
   });
 });
 
@@ -740,7 +740,7 @@ it("shows them also while his workspaces do not answer: they are the person's", 
 it("without an answer it says so, and no number", async () => {
   get.mockRejectedValue(new ApiError(503, "unavailable", ""));
   await open();
-  expect(headline()).toBe("Your Macs do not answer right now.");
+  expect(headline()).toBe("Your computers do not answer right now.");
   expect(page()).not.toHaveTextContent(/\d/);
 });
 

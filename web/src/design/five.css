@@ -491,9 +491,11 @@
       width: 100%;
       grid-template-columns: auto minmax(0, 1fr) auto;
       grid-template-rows: 1fr 1fr;
+      column-gap: 8px;
     }
     .five .pcard:not(:only-child) > .n {
       grid-column: 2;
+      font-size: clamp(0.875rem, 1.66vw, 1rem);
       align-self: end;
       margin: 0;
     }
@@ -509,6 +511,7 @@
       grid-area: 1/3/3/4;
       align-self: center;
       margin: 0;
+      padding: 0 11px;
       max-width: 5.75rem;
       white-space: normal;
     }
@@ -529,14 +532,23 @@
       width: 82px;
     }
     .five .fresh .comps b {
-      font-size: 0.9375rem;
+      font-size: clamp(0.8125rem, 1.62vw, 0.9375rem);
+    }
+    /* A long name has two lines here, and is not cut. */
+    .comps b {
+      font-size: clamp(0.8125rem, 1.62vw, 0.9375rem);
+      white-space: normal;
+      overflow-wrap: anywhere;
+    }
+    .comps .add {
+      flex-grow: 1;
+    }
+    .comps .add a {
+      padding-inline: 9px;
     }
     /* Of his own the first stays, which is the one in trouble. The way to all of them is in the last line then. */
     .comps > li:nth-child(2):has(+ .add) {
       display: none;
-    }
-    .comps .add b {
-      white-space: normal;
     }
     .comps .add .pic {
       gap: 4px;

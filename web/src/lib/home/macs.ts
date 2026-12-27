@@ -90,7 +90,7 @@ function paused(m: HomeMac): Says {
   const { here, at, there } = m.paused ?? { here: false, there: true };
   if (!here) return { ...it, text: `It was paused at the ${kind(m)} itself. ${AT_THE_MAC}` };
   const you = `You paused it${at ? ` ${when(at)}` : ""}`;
-  if (there) return { ...it, text: `${you}, and it was paused at the ${kind(m)} itself too. That one ends only there: “iogridd resume” in its Terminal.` };
+  if (there) return { ...it, text: `${you}, and it was paused at the ${kind(m)} itself too: that one ends only there, with “iogridd resume” in its Terminal.` };
   const rest = m.now.length > 0 ? "What runs on it goes to its end, then it takes no work until you say so." : "It takes no work until you say so.";
   return { ...it, text: `${you}. ${rest}` };
 }
@@ -197,15 +197,12 @@ export function press(m: HomeMac): "pause" | "go on" | undefined {
   return iphone || android || connection ? "pause" : undefined;
 }
 
-export const allMacs = (macs: HomeMac[]) => macs.every((m) => m.mac);
-
-/** "Two of five Macs earn." */
+/** "Two of five computers earn." */
 export function macsSay(macs: HomeMac[]): string {
   const earn = macs.filter(earns).length;
-  const what = allMacs(macs) ? "Macs" : "computers";
-  if (earn === 0) return `None of your ${small(macs.length)} ${what} earns right now.`;
-  if (earn === macs.length) return `All ${small(earn)} ${what} earn.`;
-  return `${count(earn)} of ${small(macs.length)} ${what} earn${earn === 1 ? "s" : ""}.`;
+  if (earn === 0) return `None of your ${small(macs.length)} computers earns right now.`;
+  if (earn === macs.length) return `All ${small(earn)} computers earn.`;
+  return `${count(earn)} of ${small(macs.length)} computers earn${earn === 1 ? "s" : ""}.`;
 }
 
 /** Of what the ledger has for one of them: what has not arrived yet. What is held back is in no sum. */

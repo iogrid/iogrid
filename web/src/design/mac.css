@@ -98,6 +98,39 @@
     color: var(--soft);
   }
 
+  /* Windows, Linux and Mac: about one size for the three drawings, and the one at which somebody sits says so */
+  .bigopts.three {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    max-width: 66rem;
+  }
+  .three .bm svg {
+    height: 100%;
+    width: auto;
+    max-width: 100%;
+  }
+  .three .bm .low {
+    height: 72%;
+  }
+  .three .bigopt {
+    position: relative;
+    align-content: start;
+  }
+  .three small {
+    display: block;
+    line-height: 1.35;
+    text-wrap: balance;
+  }
+  .three em {
+    position: absolute;
+    top: 1.25rem;
+    right: 1.25rem;
+    padding: 0.375rem 0.75rem;
+    border-radius: 1rem;
+    background: var(--fg);
+    color: var(--bg);
+    font: 600 0.875rem/1.2 var(--fd);
+  }
+
   /* what it would bring */
   .gives .num {
     display: block;
@@ -235,6 +268,21 @@
     }
     .bigopt b {
       font-size: 1.25rem;
+    }
+    .bigopts.three {
+      grid-template-columns: 1fr;
+    }
+    .three .bigopt .bm {
+      height: 4.5rem;
+    }
+    .three .bigopt .bm svg {
+      width: auto;
+      max-width: 6.5rem;
+    }
+    .three em {
+      position: static;
+      display: inline-block;
+      margin: 0.375rem 0;
     }
     .gives .num {
       font-size: 5.75rem;

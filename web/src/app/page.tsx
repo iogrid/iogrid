@@ -174,6 +174,7 @@ export default async function PublicPage() {
             Macs with an Apple chip and 16 GB of memory. Free on the disk: 48 GB for Android, 90 to 125 GB for the iPhone. Smaller ones
             are welcome: they connect today, and their work comes later.
           </Details>
+          <Details title="I have Windows or Linux">They connect today, and earn nothing yet: their work is coming.</Details>
         </div>
       </Section>
 

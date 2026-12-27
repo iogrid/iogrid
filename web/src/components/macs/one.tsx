@@ -242,7 +242,7 @@ function ThisMac({ mac, again, others }: { mac: HomeMac; again: () => void; othe
       </div>
       <p className="mt-6">
         <ButtonLink look="line" href={`${PLACES.macs}/new`}>
-          Connect another Mac
+          Add another computer
         </ButtonLink>
       </p>
       <Question

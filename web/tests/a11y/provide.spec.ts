@@ -200,10 +200,11 @@ for (const colorScheme of ["light", "dark"] as const) {
 }
 
 const OWNER_PAGES: [path: string, loaded: string][] = [
-  ["/macs", "One of two Macs earns."],
+  ["/macs", "One of two computers earns."],
   ["/macs/11111111-0000-4000-8000-000000000000", "What it may do"],
   ["/macs/22222222-0000-4000-8000-000000000000", "What you can do"],
-  ["/macs/new", "Which Mac is it?"],
+  ["/macs/new", "Which computer is it?"],
+  ["/macs/new/mac", "Which Mac is it?"],
   ["/macs/new/gets", "Before you say yes"],
   ["/macs/new/small", "Welcome, small Mac."],
   ["/balance/earned", "Your own order, it earns nothing"],
@@ -315,8 +316,8 @@ test("WCAG 2.2 AA — one Mac, the questions before something ends", async ({ pa
 });
 
 for (const [path, problem] of [
-  ["/macs", "Your Macs do not answer right now."],
-  ["/balance/earned", "What your Macs earned does not answer right now."],
+  ["/macs", "Your computers do not answer right now."],
+  ["/balance/earned", "What your computers earned does not answer right now."],
 ] as const) {
   test(`WCAG 2.2 AA — ${path}, when the server gives no answer`, async ({ page, context }) => {
     await asOwner(page, context);

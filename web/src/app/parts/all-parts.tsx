@@ -239,7 +239,7 @@ function Shown() {
           </div>
         </Section>
 
-        <Head tone="bad" title="Mac mini is silent." lead="No sign since 09:12. It sleeps, is off, or has no internet." back={{ href: "/parts", word: "My Macs" }} />
+        <Head tone="bad" title="Mac mini is silent." lead="No sign since 09:12. It sleeps, is off, or has no internet." back={{ href: "/parts", word: "My computers" }} />
         <Foot />
       </main>
       <Sheet open={open} title="Take My Android away?" onClose={() => setOpen(false)}>

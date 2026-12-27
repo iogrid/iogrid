@@ -13,6 +13,7 @@ describe("what a computer says on Home", () => {
     // How it goes on, and that nothing is lost, is never cut away.
     ["It was paused at the computer itself. It goes on only there: “iogridd resume” in its Terminal.", "It was paused at the computer itself. It goes on only there: “iogridd resume” in its Terminal."],
     ["No sign since 24 December, 09:12. It sleeps, is off, or has no internet. What it earned is safe.", "No sign since 24 December, 09:12. It sleeps, is off, or has no internet. What it earned is safe."],
+    ["You paused it on 24 December, 09:12, and it was paused at the Mac itself too: that one ends only there, with “iogridd resume” in its Terminal.", "You paused it on 24 December, 09:12, and it was paused at the Mac itself too: that one ends only there, with “iogridd resume” in its Terminal."],
     ["It takes no work until it has version 0.1.9.", "It takes no work until it has version 0.1.9."],
     ["It says: no end", "It says: no end"],
     ["", ""],

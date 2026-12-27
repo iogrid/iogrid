@@ -10,12 +10,12 @@ const unknown = (read: Wallet) => (read.loading ? "one moment" : "no answer");
 
 export function macSide(read: Wallet): Side {
   const { macs } = read;
-  if (!macs) return { name: "Macs", says: unknown(read), on: false };
-  if (macs.length === 0) return { name: "Macs", says: "none yet", on: false };
+  if (!macs) return { name: "Computers", says: unknown(read), on: false };
+  if (macs.length === 0) return { name: "Computers", says: "none yet", on: false };
   const on = macs.some(earns);
   const trouble = !on && macs.some(inTrouble);
-  if (macs.length > 1) return { name: "Macs", says: `${macs.filter(earns).length} of ${macs.length} earn`, on, trouble };
-  return { name: macs[0]!.mac ? "Mac" : "Machine", says: macSays(macs[0]!).short, on, trouble };
+  if (macs.length > 1) return { name: "Computers", says: `${macs.filter(earns).length} of ${macs.length} earn`, on, trouble };
+  return { name: macs[0]!.mac ? "Mac" : "Computer", says: macSays(macs[0]!).short, on, trouble };
 }
 
 export const isOpen = (p: Phone) => p.state === "running";
