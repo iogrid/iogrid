@@ -113,7 +113,7 @@ func phoneOfAProgram(t *testing.T, w *world) {
 	a.does(4, "tap", id[1], "0.5", "0.5")
 	a.does(0, "open", id[1]) // it waits until all is saved
 	a.does(0, "tap", id[1], "--text", "Shop")
-	a.says(a.does(0, "look", id[1]), `"Part typed"`) // where it was
+	a.says(a.does(0, "look", id[1]), `"Part tapped"`) // where it was
 	w.asOwner(t, "POST", "/"+id[1]+"/pause", "", 204, nil)
 	a.says(a.does(4, "look", id[1]), "paused")
 	eventually(t, "all to be saved", func() bool {
