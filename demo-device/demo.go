@@ -81,6 +81,8 @@ type demo struct {
 	ways    *direct.Ways // ways.go
 	goes    direct.Way   // by which of them the pictures go
 	carries int          // kbit/s of the direct one
+	alone   bool         // at Both the relay gets none for a while
+	trial   *time.Timer  // until then
 
 	telling sync.Mutex // so the last order to the screen about its rate or its codec is the right one
 

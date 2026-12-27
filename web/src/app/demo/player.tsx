@@ -133,6 +133,8 @@ export function Player({ buildUrl, id, viewerKey, first, held, apart, end, onOve
           return setKeyboard(m.shown);
         case "link":
           return setLinked(m);
+        case "line":
+          return screen.paced(m.paces === true);
         case "warning":
           return setWarning(m.reason === "none" ? undefined : { ...m, at: Date.now() });
         default:
@@ -176,7 +178,7 @@ export function Player({ buildUrl, id, viewerKey, first, held, apart, end, onOve
       screen.use(to);
       setRoute(to);
     };
-    const ways = new Ways(video.current!, (m) => connection.send(m), goes, !apart);
+    const ways = new Ways(video.current!, (m) => connection.send(m), goes, !apart, connection.doubt);
     send.current = (m) => ways.send(m);
     connection.start();
     // Whoever looks at the page again is there, before he has touched the app.

@@ -70,8 +70,9 @@ type Ways struct {
 	log     func(format string, args ...any)
 	allowed bool
 
-	heard atomic.Int64         // when the relay was there
-	film  atomic.Pointer[film] // that needs the pictures
+	heard   atomic.Int64         // when the relay was there
+	film    atomic.Pointer[film] // that needs the pictures
+	through atomic.Int32         // kbit/s that the way through the relay carries
 
 	mu     sync.Mutex // also around each call of the phone
 	order  wire.Order
@@ -79,6 +80,7 @@ type Ways struct {
 	late   bool // the last thing that he did came too late
 	way    Way
 	try    *try          // the one that goes on
+	rested *try          // one that is over, whose connection waits for the visitor to come back from another network
 	last   int           // the number of the last one in this connection of the visitor
 	rests  chan struct{} // closed when nothing is left of the last one
 	away   bool          // there is no connection to the relay
@@ -114,11 +116,11 @@ func (w *Ways) Relayed(m wire.Message) bool {
 		}
 		w.do(w.order.Relay(m))
 	case "gone":
-		w.end("the visitor is not there any more", false)
+		w.rest("the visitor is not there any more", false)
 		w.do(w.order.Gone())
 		w.last = 0
 	case "direct":
-		w.end("another try", false)
+		w.rest("another try", false)
 		w.order.Begin() // the page counts from 1 now, whatever comes of it
 		if !w.closed {
 			w.begin(m)
@@ -131,7 +133,7 @@ func (w *Ways) Relayed(m wire.Message) bool {
 		switch {
 		case w.try == nil || w.try.number != m.Try:
 		case m.Way == "relay":
-			w.end("the visitor wants the relay", false)
+			w.rest("the visitor wants the relay", false)
 		case m.Way == "direct" && w.way == Both:
 			w.log("direct: the visitor sees the picture after %.1f s", time.Since(w.try.begun).Seconds())
 			w.turn(Direct)
@@ -166,11 +168,24 @@ func (w *Ways) begin(m wire.Message) {
 		return
 	}
 	w.last = m.Try
+	if t := w.rested; t != nil {
+		w.rested = nil
+		if m.GoesOn == t.id {
+			w.try, t.number, t.begun = t, m.Try, time.Now()
+			t.film.anew(w.first())
+			select {
+			case t.goesOn <- struct{}{}:
+			default: // it has not come to that yet, and looks at the number then
+			}
+			return
+		}
+		t.stop()
+	}
 	t := newTry(w, m.Try)
 	before := w.rests
-	w.try, w.rests = t, t.rests
+	w.try, w.rests = t, t.gone
 	go func() {
-		defer close(t.rests)
+		defer close(t.gone)
 		if before != nil {
 			<-before // so there is never a second connection
 		}
@@ -178,15 +193,35 @@ func (w *Ways) begin(m wire.Message) {
 	}()
 }
 
-// end is the end of the try that goes on, if there is one. tell: this side ends it, and the visitor has to hear that.
+// end is the end of the try that goes on, if there is one, and of its connection. tell: this side ends it, and the visitor has to hear that.
 func (w *Ways) end(why string, tell bool) {
+	if t := w.try; t != nil {
+		w.over(t, why, tell)
+		t.stop()
+	}
+}
+
+// rest is the end of a try whose connection had stood. It may be that only the way is gone, because the visitor has walked out of his Wi-Fi.
+// So for keepFor the two ends still know each other: no picture goes to him and nothing that comes from him counts, and when he says that he
+// goes on they only have to look for another way.
+func (w *Ways) rest(why string, tell bool) {
 	t := w.try
-	if t == nil {
+	if t == nil || !t.stood {
+		w.end(why, tell)
 		return
 	}
+	w.over(t, why, tell)
+	t.takes, t.since = false, time.Now()
+	t.film.anew(w.first())
+	if w.rested != nil {
+		w.rested.stop()
+	}
+	w.rested = t
+}
+
+func (w *Ways) over(t *try, why string, tell bool) {
 	w.try = nil
 	w.film.Store(nil)
-	t.stop()
 	pictures, bytes := w.sent(t)
 	if tell {
 		w.phone.Say(wire.ByRelay(t.number))
@@ -223,6 +258,17 @@ func (w *Ways) Show(p Picture) {
 	if f := w.film.Load(); f != nil {
 		f.put(p)
 	}
+}
+
+// Through says what the way through the relay carries, in kbit/s. A try begins with that: often both ways share one narrow line.
+func (w *Ways) Through(kbps int) { w.through.Store(int32(min(kbps, mostKbps))) }
+
+// first is the rate with which a try begins.
+func (w *Ways) first() int {
+	if known := int(w.through.Load()); known > 0 {
+		return max(leastKbps, min(known, usualKbps))
+	}
+	return usualKbps
 }
 
 // Heard says that the relay is there: a message or a ping has come. After 40 s without one the direct way is closed.
@@ -273,6 +319,10 @@ func (w *Ways) Back() {
 func (w *Ways) Close() {
 	w.mu.Lock()
 	w.end("the connection to the relay is over", false)
+	if w.rested != nil {
+		w.rested.stop()
+		w.rested = nil
+	}
 	w.do(w.order.Gone())
 	w.closed = true
 	rests := w.rests

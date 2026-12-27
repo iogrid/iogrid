@@ -54,7 +54,7 @@ describe("the contract", () => {
     { t: "zone", name: "Asia/Muscat" }, { t: "keyframe" }, { t: "line" }, { t: "text", text: 'Grüße "1" <b> 👋' },
     { t: "touch", phase: "down", x: 0.5, y: 0.25, id: 0, n: 1 }, { t: "text", text: "hello", n: 4294967295 }, { t: "key", key: "enter", n: 3 },
     { t: "button", name: "home", n: 4 }, { t: "rotate", to: "landscape", n: 5 }, { t: "restart", n: 6 },
-    { t: "direct", try: 1 }, { t: "candidate", try: 1, ip: "198.51.100.9", port: 61000 },
+    { t: "direct", try: 1 }, { t: "direct", try: 2, goes_on: 1 }, { t: "candidate", try: 1, ip: "198.51.100.9", port: 61000 },
     { t: "answer", try: 1, ufrag: "ViS/", pwd: "visitor+Visitor/123456", fingerprint: Array(32).fill("B1").join(":") },
     { t: "way", try: 1, way: "direct" }, { t: "way", try: 1, way: "relay" }, { t: "button", name: "back" },
     { t: "link", id: 3, link: "example://connect?to=a&ask=b" }, { t: "link", id: 5, link: "example://a?b='\"$(id)`id`;&|<>\\*~#" },

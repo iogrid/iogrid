@@ -99,8 +99,9 @@ class Peer {
 describe("both ways", () => {
   let said: ToServer[];
   let routes: string[];
+  let doubts: number;
   let video: HTMLVideoElement;
-  let first: () => void;
+  let first: (now?: number, frame?: { receiveTime: number }) => void;
   let ways: Ways;
   const play = vi.fn();
   const peer = () => Peer.all.at(-1)!;
@@ -113,7 +114,8 @@ describe("both ways", () => {
     ways?.close();
     said = [];
     routes = [];
-    ways = new Ways(video, (m) => said.push(m), (r) => routes.push(r), wanted);
+    doubts = 0;
+    ways = new Ways(video, (m) => said.push(m), (r) => routes.push(r), wanted, () => doubts++);
   };
   const allowed = (stun = ["stun.example:3478"]) => ways.message({ t: "ways", direct: true, stun });
   const begins = () => {
@@ -143,7 +145,7 @@ describe("both ways", () => {
     Peer.takes = "recvonly";
     play.mockReset().mockResolvedValue(undefined);
     video = document.createElement("video");
-    Object.assign(video, { play, requestVideoFrameCallback: (f: () => void) => (first = f) });
+    Object.assign(video, { play, requestVideoFrameCallback: (f: typeof first) => (first = f) });
     Object.defineProperty(video, "srcObject", { value: null, writable: true });
     make();
   });
@@ -223,7 +225,7 @@ describe("both ways", () => {
     expect(peer().hands.sent).toEqual(['{"t":"text","text":"a","n":2}', '{"t":"restart","n":4}', '{"t":"link","id":1,"link":"example:a","n":5}']);
   });
 
-  it("goes over when the first picture is seen, and back when it hears nothing for 1.2 s", async () => {
+  it("goes over when the first picture is seen, and back when it hears nothing for 0.7 s", async () => {
     begins();
     await offers();
     opens();
@@ -233,30 +235,117 @@ describe("both ways", () => {
     expect(peer().receiver).toEqual({ jitterBufferTarget: 0, playoutDelayHint: 0 });
     expect(said.at(-1)).toEqual({ t: "way", try: 1, way: "direct" });
     // For longer than a try may last without a picture.
-    for (let i = 0; i < 20; i++) {
-      vi.advanceTimersByTime(1_000);
+    for (let i = 0; i < 40; i++) {
+      vi.advanceTimersByTime(500);
       alive(i);
     }
-    expect(peer().hands.sent.at(-1), "back as it was").toBe('{"t":"alive","n":19}');
+    expect(peer().hands.sent.at(-1), "back as it was").toBe('{"t":"alive","n":39}');
     peer().hands.onmessage!({ data: '{"t":"x"}' });
-    expect(peer().hands.sent).toHaveLength(20);
-    vi.advanceTimersByTime(1_199);
-    expect(routes).toEqual(["both", "direct"]);
-    const { closed } = peer();
+    expect(peer().hands.sent).toHaveLength(40);
+    vi.advanceTimersByTime(699);
+    expect([routes, doubts]).toEqual([["both", "direct"], 0]);
+    said = [];
     vi.advanceTimersByTime(1);
-    expect([closed, peer().closed, video.srcObject]).toEqual([false, true, null]);
-    expect(said.at(-1)).toEqual({ t: "way", try: 1, way: "relay" });
-    expect(routes).toEqual(["both", "direct", "relay"]);
-    ways.send(touch);
+    // It had worked, so the next one is tried at once, and goes on with the same line.
+    expect(said).toEqual([{ t: "way", try: 1, way: "relay" }, { t: "direct", try: 2, goes_on: 1 }]);
+    expect([routes, doubts]).toEqual([["both", "direct", "relay", "both"], 1]);
+  });
+
+  it("notices it sooner when the device says that it speaks ten times a second, and a picture that comes is a word too", async () => {
+    begins();
+    await offers();
+    opens();
+    let rtpTimestamp = 1;
+    Object.assign(peer().receiver, { getSynchronizationSources: () => [{ rtpTimestamp }] });
+    sees();
+    peer().hands.onmessage!({ data: '{"t":"alive","n":1,"every":100}' });
+    for (let i = 0; i < 20; i++) {
+      vi.advanceTimersByTime(400);
+      rtpTimestamp += 3000;
+    }
+    vi.advanceTimersByTime(500);
+    expect([routes, doubts]).toEqual([["both", "direct"], 0]);
+    vi.advanceTimersByTime(50);
+    expect([routes, doubts]).toEqual([["both", "direct", "relay"], 1]);
+  });
+
+  /** A line that has worked, and then falls silent. */
+  const loses = async (after = 500) => {
+    begins();
+    await offers();
+    opens();
+    sees();
+    for (let i = 0; i < after; i += 500) {
+      vi.advanceTimersByTime(500);
+      alive(i);
+    }
+    vi.advanceTimersByTime(700);
+  };
+
+  it("another way for the same line: nothing is made anew, and he is counted from 1", async () => {
+    await loses(10_000);
+    const line = peer();
+    expect([line.closed, Boolean(video.srcObject), said.at(-1)]).toEqual([false, true, { t: "direct", try: 2, goes_on: 1 }]);
+    ways.send(touch); // the device has not answered yet
     expect(said.at(-1)).toEqual(touch);
-    // It is tried again after 5 s, and he is counted from 1 again.
-    vi.advanceTimersByTime(4_999);
-    expect(said.at(-1)).toEqual(touch);
-    vi.advanceTimersByTime(1);
-    expect(said.at(-1)).toEqual({ t: "direct", try: 2 });
-    await offers(2);
+    vi.advanceTimersByTime(3_000); // no word comes, and that is no news
+    expect(routes.at(-1)).toBe("both");
+    said = [];
+    line.told = [];
+    line.hands.sent = [];
+    const old = first;
+    ways.message({ ...offer, try: 2, goes_on: 1 });
+    await settle();
+    ways.message({ t: "candidate", try: 2, ip: "203.0.113.8", port: 50001 });
+    await settle();
+    expect(Peer.all).toHaveLength(1);
+    expect(line.told).toEqual([text(sdp.offer.sdp), lineOf({ ip: "203.0.113.8", port: 50001 })]);
+    expect(said).toEqual([{ ...answer, try: 2 }, { ...vector<object>(sdp.candidate.from), try: 2 }]);
     ways.send(touch);
     expect(said.at(-1)).toEqual({ ...touch, n: 1 });
+    // Something of the try before may still be on its way in the same channel, so each says to which it belongs.
+    expect(JSON.parse(line.hands.sent.at(-1)!)).toEqual({ ...touch, n: 1, try: 2 });
+    old(); // of the way before
+    first(0, { receiveTime: performance.now() - 1 }); // that one too: the tab has not shown it yet
+    expect(routes.at(-1)).toBe("both");
+    first(0, { receiveTime: performance.now() });
+    expect([routes.at(-1), said.at(-1)]).toEqual(["direct", { t: "way", try: 2, way: "direct" }]);
+    // And again. The device knows the line by the try that has made it.
+    vi.advanceTimersByTime(700);
+    vi.advanceTimersByTime(5_000);
+    expect(said.at(-1)).toEqual({ t: "direct", try: 3, goes_on: 1 });
+    ways.message({ ...offer, try: 3 }); // the device has begun anew, and does not know it any more
+    await settle();
+    expect([Peer.all.length, line.closed, peer().closed]).toEqual([2, true, false]);
+  });
+
+  it("a line that has lost its way is kept for 28 s, and one that breaks meanwhile no longer", async () => {
+    await loses();
+    visible(false);
+    vi.advanceTimersByTime(27_999);
+    expect(peer().closed).toBe(false);
+    Object.assign(peer(), { connectionState: "failed" }).onconnectionstatechange!(); // it has no way, and nobody has said another thing
+    expect(peer().closed).toBe(false);
+    vi.advanceTimersByTime(1);
+    expect([peer().closed, video.srcObject]).toEqual([true, null]);
+    visible(true);
+    expect(said.at(-1)).toEqual({ t: "direct", try: 2 });
+
+    make();
+    await loses();
+    peer().hands.onclose!(); // the device has given it up
+    expect([peer().closed, routes.at(-1)]).toEqual([true, "relay"]);
+    vi.advanceTimersByTime(5_000);
+    expect(said.at(-1)).toEqual({ t: "direct", try: 2 });
+  });
+
+  it("after one that was soon gone it waits for 5 s", async () => {
+    await loses();
+    expect(said.at(-1)).toEqual({ t: "way", try: 1, way: "relay" });
+    vi.advanceTimersByTime(4_999);
+    expect(routes.at(-1)).toBe("relay");
+    vi.advanceTimersByTime(1);
+    expect(said.at(-1)).toEqual({ t: "direct", try: 2, goes_on: 1 });
   });
 
   it("the last picture is still in the video when the glass goes back", async () => {
@@ -266,7 +355,7 @@ describe("both ways", () => {
     begins();
     await offers();
     sees();
-    peer().hands.onclose!();
+    ways.close();
     expect([had, video.srcObject]).toEqual([[false, true, true], null]);
   });
 
@@ -274,11 +363,11 @@ describe("both ways", () => {
     begins();
     await offers();
     opens();
-    for (let i = 0; i < 9; i++) {
-      vi.advanceTimersByTime(1_000);
+    for (let i = 0; i < 19; i++) {
+      vi.advanceTimersByTime(500);
       alive();
     }
-    vi.advanceTimersByTime(999);
+    vi.advanceTimersByTime(499);
     expect(routes).toEqual(["both"]);
     vi.advanceTimersByTime(1);
     expect(said.at(-1)).toEqual({ t: "way", try: 1, way: "relay" });
@@ -312,12 +401,13 @@ describe("both ways", () => {
     ways.message({ t: "way", try: 4, way: "relay" });
     expect(routes).toEqual(["both", "direct"]);
     end();
-    expect([routes.at(-1), peer().closed]).toEqual(["relay", true]);
+    // The line is of use for as long as nobody has said that it is not.
+    expect([routes.at(-1), peer().closed]).toEqual(["relay", who === "the operator"]);
     // The device need not hear what it has said itself.
     expect(said.at(-1)).toEqual({ t: "way", try: 1, way: who === "the device" ? "direct" : "relay" });
     said = [];
     vi.advanceTimersByTime(5_000);
-    expect(said).toEqual(who === "the operator" ? [] : [{ t: "direct", try: 2 }]);
+    expect(said).toEqual(who === "the operator" ? [] : [{ t: "direct", try: 2, goes_on: 1 }]);
   });
 
   it("ends with the connection to the relay, and begins with the next one", async () => {
@@ -326,12 +416,11 @@ describe("both ways", () => {
     sees();
     said = [];
     ways.anew();
-    expect([said, routes.at(-1), peer().closed]).toEqual([[], "relay", true]);
-    vi.advanceTimersByTime(60_000);
+    expect([said, routes.at(-1), peer().closed]).toEqual([[], "relay", false]);
     allowed();
     expect(said, "no picture yet").toEqual([]);
     ways.picture();
-    expect(said, "never a number twice").toEqual([{ t: "direct", try: 2 }]);
+    expect(said, "at once, and never a number twice").toEqual([{ t: "direct", try: 2, goes_on: 1 }]);
   });
 
   it("10 tries in one connection", () => {
