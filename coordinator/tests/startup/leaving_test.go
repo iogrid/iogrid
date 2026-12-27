@@ -230,6 +230,31 @@ func TestAColleagueIsGoneForGood(t *testing.T) {
 		t.Fatalf("%d keys, so this proves nothing", n)
 	}
 
+	// A program of theirs waits in the team, and programs are switched off, as after a way back. The deletion waits.
+	programs := p.runs["build-gateway"]
+	ends := func(want int) {
+		t.Helper()
+		req, err := http.NewRequestWithContext(t.Context(), "DELETE", "http://"+programs.health+"/internal/v1/people/"+other, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+p.identity.value["IOGRID_SERVICE_TOKEN"])
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := resp.Body.Close(); err != nil || resp.StatusCode != want {
+			t.Errorf("what they had in the team ends: %d, want %d: %v", resp.StatusCode, want, err)
+		}
+	}
+	programs.query(t, `INSERT INTO programs (id, workspace_id, user_id, key_name, spec, port, state)
+		VALUES ('of the team', $1, $2, 'k', '{}', 0, 'waiting')`, somebody, other)
+	programs.query(t, `INSERT INTO program_runs (id, program_id, copy, state) VALUES ('of the team run', 'of the team', 1, 'waiting')`)
+	ends(503)
+	programs.query(t, `UPDATE program_runs SET state = 'stopped', settled = true, ended_at = now() WHERE program_id = 'of the team'`)
+	programs.query(t, `UPDATE programs SET state = 'stopped', ended_at = now() WHERE id = 'of the team'`)
+	ends(204)
+
 	p.as(t, other, "POST", "/api/v1/me/leaving", `{"gives_up":"900000000000000"}`, 201)
 	p.round(t, "erased_at IS NULL")
 	if n := alive(); n != 1 || !p.opens(t, own) {

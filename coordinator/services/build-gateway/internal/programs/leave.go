@@ -34,10 +34,15 @@ func (s *Service) EndWorkspace(ctx context.Context, workspaceID string) error {
 	return s.tables.EndWorkspace(ctx, workspaceID)
 }
 
+// orderedBy is a person, whose id a key in the settings may have in capitals. What ioGrid runs for its customers, as
+// the models of AI, costs no workspace anything and is not that of whoever has ordered it: it ends with its
+// workspace, or when somebody stops it.
+const orderedBy = `lower(p.user_id) = lower($1) AND NOT p.ours`
+
 // EndPerson ends what a person has ordered in the workspaces of others, which would go on paying for it. It
 // stays in their list as every other program that is over, and says why it has ended.
 func (s *Service) EndPerson(ctx context.Context, person string) error {
-	return s.endAll(ctx, ordererGone, `lower(p.user_id) = lower($1)`, person)
+	return s.endAll(ctx, ordererGone, orderedBy, person)
 }
 
 // endAll stops the programs that where names and returns when all of their runs are settled.
@@ -93,7 +98,23 @@ UPDATE programs SET stop_at = $%d, stop_why = $%d, state = 'stopping', reason = 
 }
 
 // errNotOver: only a Service can end a run and pay for it.
-var errNotOver = errors.New("programs: some of this workspace are not over, or not charged. Programs have to be switched on for that")
+var errNotOver = errors.New("programs: some are not over, or not charged. Programs have to be switched on for that")
+
+// EndPerson is that of a Service for where programs are off. What is over stays in the list of the others, so it
+// forgets nothing: it returns an error while a run is not over or not charged, or the account would go and
+// leave them with it.
+func (t *Tables) EndPerson(ctx context.Context, person string) error {
+	var left bool
+	if err := t.pool.QueryRow(ctx, `
+SELECT EXISTS (SELECT FROM programs p WHERE `+orderedBy+` AND (p.ended_at IS NULL
+    OR EXISTS (SELECT FROM program_runs r WHERE r.program_id = p.id AND NOT r.settled)))`, person).Scan(&left); err != nil {
+		return fmt.Errorf("programs: what is left of a person: %w", err)
+	}
+	if left {
+		return errNotOver
+	}
+	return nil
+}
 
 // EndWorkspace is that of a Service for where programs are off, and its last step where they are on: it
 // forgets what is over.

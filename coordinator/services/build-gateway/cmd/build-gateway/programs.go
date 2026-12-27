@@ -53,12 +53,13 @@ func buildPrograms(p programParts) (func(chi.Router), func(context.Context, stri
 		Callers:      p.callers,
 	}
 	if !onOff(p.logger, "BUILD_GATEWAY_PROGRAMS") {
-		if p.pool != nil { // what ran before goes with its workspace all the same
+		if p.pool != nil { // what ran before goes with its workspace all the same, and holds back whoever has ordered it
 			tables := programs.NewTables(p.pool)
 			if err := tables.EnsureAll(p.ctx); err != nil {
 				refuse(p.logger, err.Error())
 			}
 			p.builds.EndsWith(tables.EndWorkspace)
+			p.builds.EndsWithPerson(tables.EndPerson)
 		}
 		return h.Mount, nil // which says that they are off
 	}

@@ -279,6 +279,65 @@ func TestAWorkspaceWithProgramsOff(t *testing.T) {
 	}
 }
 
+// Where programs are switched off nobody can end what a person has ordered in the team of others. So the deletion
+// waits, as it does for a workspace, and does not leave the team with a program that goes on when they are on again.
+func TestAPersonWithProgramsOff(t *testing.T) {
+	w := newWorld(t)
+	w.ledger.Grant(team, 10*credit.Grid)
+	off := NewTables(w.pool)
+	hers := Customer{WorkspaceID: team, UserID: strings.ToUpper(customer), KeyName: "programs:" + team}
+	p := w.ordersAs(hers, "", Order{Image: "app", Stays: true})
+	if err := off.EndPerson(t.Context(), colleague); err != nil {
+		t.Fatalf("a colleague has ordered nothing: %v", err)
+	}
+	if err := off.EndPerson(t.Context(), customer); !errors.Is(err, errNotOver) {
+		t.Fatalf("one still waits: %v", err)
+	}
+	w.sql(`UPDATE programs SET ended_at = now() WHERE id = $1`, p.ID)
+	if err := off.EndPerson(t.Context(), customer); !errors.Is(err, errNotOver) {
+		t.Fatalf("one is over, and nobody has paid for it: %v", err)
+	}
+	w.sql(`UPDATE programs SET ended_at = NULL WHERE id = $1`, p.ID)
+	if _, err := w.s.Stop(t.Context(), team, p.ID); err != nil {
+		t.Fatal(err)
+	}
+	w.pass()
+	if err := off.EndPerson(t.Context(), customer); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.s.Get(t.Context(), team, p.ID); err != nil {
+		t.Errorf("it stays in the list of the team: %v", err)
+	}
+}
+
+// What ioGrid runs for its customers, as the models of AI, does not end with the one who has pressed the button.
+func TestAPersonWhoHasOrderedForIoGrid(t *testing.T) {
+	w := newWorld(t)
+	p := w.ordersAs(Customer{WorkspaceID: ours, UserID: customer, KeyName: "ours"}, "", Order{Image: "app", Stays: true})
+	w.comesTo(w.newestRun(p.ID, 1), "a", "ready")
+	for name, end := range map[string]func(context.Context, string) error{"on": w.s.EndPerson, "off": NewTables(w.pool).EndPerson} {
+		if err := end(t.Context(), customer); err != nil {
+			t.Errorf("programs are %s: %v", name, err)
+		}
+	}
+	if now, err := w.s.Get(t.Context(), ours, p.ID); err != nil || now.State != "ready" {
+		t.Errorf("%+v, %v", now, err)
+	}
+	w.closes(ours) // but with its workspace
+	if err := w.endsWorkspace(ours, 10*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	w.quiet()
+}
+
+// sql changes a row as nothing here would.
+func (w *world) sql(text string, args ...any) {
+	w.Helper()
+	if tag, err := w.pool.Exec(w.Context(), text, args...); err != nil || tag.RowsAffected() != 1 {
+		w.Fatalf("%s: %v, %v", text, tag, err)
+	}
+}
+
 // The queue has lost a run, as after an error of ours: it ends here all the same.
 func TestAWorkspaceWhoseRunTheQueueDoesNotKnow(t *testing.T) {
 	w := newWorld(t)
