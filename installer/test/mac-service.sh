@@ -77,7 +77,7 @@ echo 26.5.1
 EOF
 stand_in sysctl <<'EOF'
 #!/bin/sh
-[ ! -e "$MAC/small" ] || { echo 8589934592; exit; }
+[ ! -e "$MAC/small" ] || { echo $(($(cat "$MAC/small") * 1073741824)); exit; }
 echo 17179869184
 EOF
 stand_in sleep <<'EOF'
@@ -803,12 +803,26 @@ grep -q "too little memory" "$work/out" || fail "it does not say why the Mac doe
 if grep -q "gets ready for builds" "$work/out"; then fail "it promises a system for builds"; fi
 # The program does not know that switching builds on does not help here.
 echo "iOS builds: off; the install command with IOGRID_IOS_RUNNER=tart turns them on" >"$MAC/says"
-touch "$MAC/small"
+echo 8 >"$MAC/small"
+go me IOGRID_IOS_RUNNER=off
+same "$rc" 0 "a Mac for Android phones, and a program from before"
+grep -q "has 8 GB: it runs Android phones, from version 0.1.9 of the program on. This one is older" "$work/out" \
+    || fail "it does not say that the program is too old for a small Mac"
+if grep -q "turns them on" "$work/out"; then fail "it says how to switch on what this Mac cannot do"; fi
+echo 4 >"$MAC/small"
 go me IOGRID_IOS_RUNNER=off
 same "$rc" 0 "a Mac that is too small"
-grep -q "needs 16 GB of memory, and this Mac has 8. It is ready for sharing its network" "$work/out" || fail "it does not say that the Mac is too small"
+grep -q "needs 8 GB of memory, and this Mac has 4. It is ready for sharing its network" "$work/out" || fail "it does not say that the Mac is too small"
 if grep -q "turns them on" "$work/out"; then fail "it says how to switch on what this Mac cannot do"; fi
 grep -q "<string>Background</string>" "$daemons/org.iogrid.daemon.plist" || fail "a Mac that cannot build has no need for speed"
+echo 8 >"$MAC/small"
+offer 0.1.9
+go me IOGRID_IOS_RUNNER=off
+same "$rc" 0 "a Mac for Android phones"
+grep -q "has 8 GB: it runs Android phones. Building apps and iPhones need 16. .* To switch the phones on: iogridd connect" "$work/out" \
+    || fail "it does not say what a small Mac can do: $(cat "$work/out")"
+if grep -q "turns them on" "$work/out"; then fail "it says how to switch on what this Mac cannot do"; fi
+grep -q "<string>Standard</string>" "$daemons/org.iogrid.daemon.plist" || fail "macOS slows down the phones of a small Mac"
 rm "$MAC/small"
 echo "passed: an update changes neither the machine nor who installed it"
 
