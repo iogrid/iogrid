@@ -90,7 +90,12 @@ func (l *held) take(runID string) (free func(), err error) {
 	if l.draining || l.requests == nil {
 		return nil, ErrGone
 	}
-	if l.all >= mostOnLine || l.runs[runID] >= AtOnce {
+	own, its := l.runs[OwnDevices], l.runs[runID]
+	if runID == OwnDevices {
+		if own >= ownAtOnce {
+			return nil, ErrBusy
+		}
+	} else if l.all-own >= mostOnLine || its >= AtOnce {
 		return nil, ErrBusy
 	}
 	l.all++

@@ -4,7 +4,6 @@ An iPhone, iPad or Mac goes into the internet through a computer of the same per
 The tests of both ends read [`vpn-v1/vectors.json`](./vpn-v1/vectors.json). A message changes there first.
 
 **State:** built, off, and never tried on a real iPhone. Section 7 says what it takes to switch it on, and section 8 what only a real device can show.
-The line does not count the run of section 4 apart yet, and has to before that.
 
 ```
 iPhone ──HTTP/2, CONNECT──▶ program-gateway ──the line──▶ the computer at home ──▶ the website

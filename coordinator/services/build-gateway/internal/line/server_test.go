@@ -239,7 +239,7 @@ func newComputer(t *testing.T, p *pod, key string, programs http.HandlerFunc) *c
 			}
 		}
 	}()
-	go (&http2.Server{MaxConcurrentStreams: 128, MaxUploadBufferPerConnection: 32 << 20, MaxUploadBufferPerStream: perAnswer}).
+	go (&http2.Server{MaxConcurrentStreams: mostOnLine + ownAtOnce, MaxUploadBufferPerConnection: 64 << 20, MaxUploadBufferPerStream: perAnswer}).
 		ServeConn(c, &http2.ServeConnOpts{Handler: programs})
 	eventually(t, "the line", func() bool {
 		l := p.line()
@@ -423,6 +423,48 @@ func TestOnlySoManyAtOnce(t *testing.T) {
 	}
 	for _, resp := range append(open, resp) {
 		_ = resp.Body.Close()
+	}
+}
+
+// The phone of the owner has every place that it can get, and then the customers do.
+func TestTheOwnDevicesTakeNoPlaceOfACustomer(t *testing.T) {
+	t.Parallel()
+	for _, first := range []string{"the phone", "the customers"} {
+		t.Run(first+" first", func(t *testing.T) {
+			t.Parallel()
+			p := newPod(t, &table{})
+			newComputer(t, p, "", func(w http.ResponseWriter, r *http.Request) {
+				_ = http.NewResponseController(w).Flush()
+				<-r.Context().Done()
+			})
+			fill := func(who string, most int, id func(i int) string) (last *http.Response) {
+				for i := range most {
+					resp, err := p.Do(t.Context(), home, id(i), ask("GET", "/", nil))
+					if err != nil {
+						t.Fatalf("%s, request %d: %v", who, i, err)
+					}
+					last = resp
+				}
+				if _, err := p.Do(t.Context(), home, id(most), ask("GET", "/", nil)); !errors.Is(err, ErrBusy) {
+					t.Errorf("%s, one more: %v", who, err)
+				}
+				return last
+			}
+			phone := func() *http.Response { return fill("the phone", ownAtOnce, func(int) string { return OwnDevices }) }
+			customers := func() *http.Response {
+				return fill("the customers", mostOnLine, func(i int) string { return fmt.Sprintf("%032x", i/AtOnce) })
+			}
+			if first == "the phone" {
+				phone()
+				customers()
+			} else {
+				_ = customers().Body.Close()
+				phone()
+				if _, err := p.Do(t.Context(), home, run, ask("GET", "/", nil)); err != nil {
+					t.Errorf("a place of a customer that is free again: %v", err)
+				}
+			}
+		})
 	}
 }
 

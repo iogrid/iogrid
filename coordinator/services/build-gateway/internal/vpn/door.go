@@ -24,7 +24,7 @@ import (
 // The words between us and the computer (docs/contracts/vpn-v1.md, section 4).
 const (
 	// run is the id under which a computer takes connections of its owner's own devices, "own-devices-v1-1".
-	run      = "6f776e2d646576696365732d76312d31"
+	run      = line.OwnDevices
 	openPath = "/open"
 	toHeader = "Iogrid-To"
 	whyName  = "Iogrid-Why"
@@ -434,7 +434,7 @@ func (d *Door) Yes(ctx context.Context, computer string) bool {
 	}
 	resp, err := d.Lines.Do(ctx, computer, run, req)
 	if err != nil {
-		return false
+		return errors.Is(err, line.ErrBusy) // so many of its owner's devices are out
 	}
 	_ = resp.Body.Close()
 	return resp.Header.Get(noRun) == "" && resp.Header.Get(whyName) == "refused"
@@ -488,7 +488,9 @@ func (d *Door) carry(w http.ResponseWriter, r *http.Request, v *visit, to string
 			refuse(w, http.StatusGatewayTimeout, "connection_timeout")
 		case v.ends.Err() != nil:
 			refuse(w, http.StatusForbidden, "http_request_denied")
-		default: // line.ErrGone, or the device has hung up
+		case errors.Is(err, line.ErrBusy):
+			busy(w)
+		default: // line.ErrGone or line.ErrNoRun, or the device has hung up
 			refuse(w, http.StatusServiceUnavailable, "destination_unavailable")
 		}
 		return
