@@ -358,6 +358,37 @@ func TestAnAnswerBeforeTheEndOfTheRequest(t *testing.T) {
 	}
 }
 
+// Who sends the next request as soon as he has an answer finds his place free, with and without a length.
+func TestSixteenCustomersOneAfterAnother(t *testing.T) {
+	w := newWorld(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/chunks" {
+			_ = http.NewResponseController(w).Flush()
+		}
+		_, _ = io.WriteString(w, "all of it")
+	})
+	client := &http.Client{Transport: &http.Transport{MaxIdleConnsPerHost: atOnce}, Timeout: soon}
+	var all sync.WaitGroup
+	for i := range atOnce {
+		all.Go(func() {
+			path := []string{"/", "/chunks"}[i%2]
+			for range 200 {
+				resp, err := client.Do(w.ask("GET", path, nil))
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				b, err := io.ReadAll(resp.Body)
+				_ = resp.Body.Close()
+				if resp.StatusCode != http.StatusOK || string(b) != "all of it" || err != nil {
+					t.Errorf("%s: %d %s, %v", path, resp.StatusCode, b, err)
+					return
+				}
+			}
+		})
+	}
+	all.Wait()
+}
+
 func TestSixteenAtOnceAndTheFreestCopy(t *testing.T) {
 	let := make(chan struct{})
 	w := newWorld(t, func(w http.ResponseWriter, r *http.Request) {

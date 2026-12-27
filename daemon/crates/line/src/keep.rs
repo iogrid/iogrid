@@ -98,7 +98,7 @@ impl Stands {
     fn new(up: &Arc<Up>) -> Self {
         let mut count = up.0.lock();
         *count += 1;
-        up.1.send_replace(true);
+        set(&up.1, true);
         Self(up.clone())
     }
 }
@@ -107,8 +107,13 @@ impl Drop for Stands {
     fn drop(&mut self) {
         let mut count = self.0 .0.lock();
         *count -= 1;
-        self.0 .1.send_replace(*count > 0);
+        set(&self.0 .1, *count > 0);
     }
+}
+
+/// Whoever watches it hears of changes only.
+fn set(up: &watch::Sender<bool>, now: bool) {
+    up.send_if_modified(|was| std::mem::replace(was, now) != now);
 }
 
 /// Why there is no line.
@@ -140,7 +145,7 @@ impl Keeper {
             other => return Err(format!("{other} is no way to ioGrid")),
         };
         let roots = RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-        up.send_replace(false);
+        set(&up, false);
         Ok(Self {
             url,
             ws,

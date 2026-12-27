@@ -106,11 +106,11 @@ func (d *Door) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_ = up.conn.SetReadDeadline(time.Now().Add(d.within + time.Second))
 	}
 
-	run, free, ok := d.pick(ctx, w, r, who.WorkspaceID, program)
+	run, freeRun, ok := d.pick(ctx, w, r, who.WorkspaceID, program)
 	if !ok {
 		return
 	}
-	defer free()
+	defer freeRun()
 	out := &http.Request{Method: r.Method, URL: target(path, r.URL), Header: headers, ContentLength: r.ContentLength, Body: http.NoBody}
 	if r.ContentLength != 0 {
 		out.Body = up
@@ -125,7 +125,11 @@ func (d *Door) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		refuse(w, http.StatusBadGateway, "program_failed", "The answer of the program is larger than 8 MB.")
 		return
 	}
-	pass(w, resp)
+	pass(w, resp, func() {
+		_ = resp.Body.Close()
+		freeRun()
+		free()
+	})
 }
 
 // pick finds the copy with the fewest open requests whose computer is there. It is false when there is none,
@@ -165,7 +169,8 @@ func (d *Door) pick(ctx context.Context, w http.ResponseWriter, r *http.Request,
 	return *best, free, true
 }
 
-// enter counts one more open request, up to most. Who gets in calls the function when it is over.
+// enter counts one more open request, up to most. Who gets in calls the function when it is over; a second call
+// of it does nothing.
 func (d *Door) enter(name string, most int) (func(), bool) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -177,17 +182,19 @@ func (d *Door) enterLocked(name string, most int) (func(), bool) {
 		return nil, false
 	}
 	d.open[name]++
-	return func() {
+	return sync.OnceFunc(func() {
 		d.mu.Lock()
 		defer d.mu.Unlock()
 		if d.open[name]--; d.open[name] == 0 {
 			delete(d.open, name)
 		}
-	}, true
+	}), true
 }
 
-// pass gives the customer the answer as it comes. One that breaks off here breaks off at his end too.
-func pass(w http.ResponseWriter, resp *http.Response) {
+// pass gives the customer the answer as it comes. One that breaks off here breaks off at his end too. It calls
+// over before the customer can know that he has all of it: then his place is free for the next request, which he
+// may send at once.
+func pass(w http.ResponseWriter, resp *http.Response, over func()) {
 	h := w.Header()
 	line.EndToEnd(resp.Header)
 	resp.Header.Del("Iogrid-Error") // that one is ours
@@ -206,10 +213,16 @@ func pass(w http.ResponseWriter, resp *http.Response) {
 		_ = conn.Flush()
 	}
 	buf := make([]byte, 32<<10)
-	for left := maxBody; ; {
+	for got := 0; ; {
 		n, err := resp.Body.Read(buf)
-		if left -= n; left < 0 {
+		if got += n; got > maxBody {
 			panic(http.ErrAbortHandler)
+		}
+		if err == nil && int64(got) == resp.ContentLength {
+			_, err = resp.Body.Read(make([]byte, 1)) // its end, or what is wrong with it
+		}
+		if errors.Is(err, io.EOF) {
+			over()
 		}
 		if n > 0 {
 			if _, err := w.Write(buf[:n]); err != nil {
