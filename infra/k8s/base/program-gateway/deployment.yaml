@@ -115,6 +115,9 @@ spec:
             - name: PROGRAM_GATEWAY_AI_MODELS
               valueFrom:
                 configMapKeyRef: {name: build-gateway-config, key: PROGRAM_GATEWAY_AI_MODELS, optional: true}
+            - name: PROGRAM_GATEWAY_AI_ONLY_ON
+              valueFrom:
+                configMapKeyRef: {name: build-gateway-config, key: PROGRAM_GATEWAY_AI_ONLY_ON, optional: true}
             - name: BILLING_SVC_URL
               value: http://billing-svc.iogrid.svc.cluster.local:8080
           resources:

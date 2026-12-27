@@ -437,6 +437,51 @@ func TestTheCallsGoToTheFreeCopies(t *testing.T) {
 	says(t, w.ask(""), http.StatusServiceUnavailable, "model_not_ready")
 }
 
+// A workspace that is bound to computers never reaches another one, also when its own ones are gone, at work, or fail
+// in the middle: its words must not get there.
+func TestAWorkspaceIsBoundToComputers(t *testing.T) {
+	w := newWorld(t, "gpt-oss-20b", answers, answers, answers)
+	w.door.OnlyOn = map[string][]string{workspace: {"pc-2"}}
+	for range 8 {
+		if resp := w.ask(""); resp.StatusCode != http.StatusOK {
+			t.Errorf("%d", resp.StatusCode)
+		}
+	}
+	w.homes[1].err = line.ErrBusy
+	says(t, w.ask(""), http.StatusServiceUnavailable, "model_busy")
+	w.homes[1].err = line.ErrNoRun
+	says(t, w.ask(""), http.StatusServiceUnavailable, "model_not_ready")
+	w.homes[1].err, w.homes[1].gone = nil, true
+	says(t, w.ask(""), http.StatusServiceUnavailable, "model_not_ready")
+	w.door.OnlyOn = map[string][]string{workspace: {"pc-9"}} // it is not there at all
+	says(t, w.ask(""), http.StatusServiceUnavailable, "model_not_ready")
+	if a, b, c := w.homes[0].asked, w.homes[1].asked, w.homes[2].asked; a != 0 || b != 10 || c != 0 {
+		t.Errorf("the computers got %d, %d and %d calls, want none, 10 and none", a, b, c)
+	}
+	w.door.OnlyOn = map[string][]string{"33333333-3333-4333-8333-333333333333": {"pc-2"}} // somebody else's rule
+	if resp := w.ask(""); resp.StatusCode != http.StatusOK {
+		t.Errorf("%d", resp.StatusCode)
+	}
+	w.costs(4, 4, 4, 4, 4, 4, 4, 4, 4)
+}
+
+func TestTheSettingOfTheComputers(t *testing.T) {
+	ws, a, b := workspace, "aaaaaaaa-1111-4222-8333-444444444444", "bbbbbbbb-1111-4222-8333-444444444444"
+	got, err := OnlyOn(" " + ws + "=" + a + "," + b + "\n" + a + "=" + b)
+	if err != nil || len(got) != 2 || !slices.Equal(got[ws], []string{a, b}) || !slices.Equal(got[a], []string{b}) {
+		t.Errorf("%v, %v", got, err)
+	}
+	if got, err := OnlyOn(""); err != nil || len(got) != 0 {
+		t.Errorf("no rule: %v, %v", got, err)
+	}
+	for _, wrong := range []string{ws, ws + "=", "x=" + a, ws + "=x", ws + "=" + a + ",", ws + "=" + a + ", " + b, ws + "=" + a + " " + ws + "=" + b,
+		strings.ToUpper(a) + "=" + b} {
+		if _, err := OnlyOn(wrong); err == nil {
+			t.Errorf("%q is taken", wrong)
+		}
+	}
+}
+
 func TestTheLedgerSaysNo(t *testing.T) {
 	for _, c := range []struct {
 		err    error

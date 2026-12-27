@@ -11,7 +11,9 @@ import (
 	"log/slog"
 	mathrand "math/rand/v2"
 	"net/http"
+	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -43,6 +45,9 @@ type Options struct {
 	Workspace string
 	// Programs has the programs of each model that is offered.
 	Programs map[string][]string
+	// OnlyOn has, for a workspace, the only computers that its calls may go to. One that is not in it uses every
+	// computer that ioGrid has checked.
+	OnlyOn map[string][]string
 }
 
 // Door answers the calls.
@@ -156,7 +161,7 @@ func (d *Door) ask(ctx context.Context, c call) (*answer, *failure) {
 	tried := map[string]bool{}
 	var last *failure
 	for range attempts {
-		run, owner, no := d.pick(ctx, c.model, tried)
+		run, owner, no := d.pick(ctx, c, tried)
 		if no != nil {
 			if last != nil {
 				no = last
@@ -175,7 +180,8 @@ func (d *Door) ask(ctx context.Context, c call) (*answer, *failure) {
 	return nil, last
 }
 
-func (d *Door) pick(ctx context.Context, m Model, tried map[string]bool) (programs.Run, string, *failure) {
+func (d *Door) pick(ctx context.Context, c call, tried map[string]bool) (programs.Run, string, *failure) {
+	m := c.model
 	var runs []programs.Run
 	for _, program := range d.Programs[m.Name] {
 		some, err := d.Directory.Ready(ctx, d.Workspace, program)
@@ -183,6 +189,9 @@ func (d *Door) pick(ctx context.Context, m Model, tried map[string]bool) (progra
 			d.Logger.ErrorContext(ctx, "the copies of a model are not known", "model", m.Name, "error", err.Error())
 		}
 		runs = append(runs, some...)
+	}
+	if only, bound := d.OnlyOn[strings.ToLower(c.who.WorkspaceID)]; bound {
+		runs = slices.DeleteFunc(runs, func(r programs.Run) bool { return !slices.Contains(only, strings.ToLower(r.ProviderID)) })
 	}
 	var left []string
 	for _, run := range runs {

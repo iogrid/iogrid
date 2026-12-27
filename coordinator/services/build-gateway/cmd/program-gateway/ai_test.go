@@ -62,6 +62,10 @@ func TestBuildAI(t *testing.T) {
 		}
 		t.Setenv(name, good[name])
 	}
+	t.Setenv("PROGRAM_GATEWAY_AI_ONLY_ON", "a workspace")
+	if _, err := buildAI(t.Context(), p, noLines{}); err == nil || !strings.Contains(err.Error(), "PROGRAM_GATEWAY_AI_ONLY_ON") {
+		t.Errorf("a wrong rule about computers: %v", err)
+	}
 }
 
 func TestAskForComputers(t *testing.T) {

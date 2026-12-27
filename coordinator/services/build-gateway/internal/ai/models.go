@@ -9,6 +9,7 @@ package ai
 import (
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -94,6 +95,30 @@ func Programs(setting string) (map[string][]string, error) {
 		return nil, errors.New("no model is named")
 	}
 	return programs, nil
+}
+
+var id = regexp.MustCompile(`^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$`)
+
+// OnlyOn reads the setting "<workspace>=<computer>,<computer> <workspace>=<computer>": the calls of such a workspace go
+// to no other computer. Anything that is not right in it is an error, so that nobody believes in a rule that is not there.
+func OnlyOn(setting string) (map[string][]string, error) {
+	only := map[string][]string{}
+	for _, one := range strings.Fields(setting) {
+		workspace, computers, _ := strings.Cut(one, "=")
+		if !id.MatchString(workspace) {
+			return nil, fmt.Errorf("%q is no id of a workspace", workspace)
+		}
+		if only[workspace] != nil {
+			return nil, fmt.Errorf("the workspace %s is there twice", workspace)
+		}
+		for _, computer := range strings.Split(computers, ",") {
+			if !id.MatchString(computer) {
+				return nil, fmt.Errorf("%q is no id of a computer, for the workspace %s", computer, workspace)
+			}
+			only[workspace] = append(only[workspace], computer)
+		}
+	}
+	return only, nil
 }
 
 func find(name string) (Model, bool) {
