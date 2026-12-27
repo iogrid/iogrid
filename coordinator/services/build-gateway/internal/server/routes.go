@@ -72,6 +72,9 @@ type Deps struct {
 	DispatchToken string // shared-secret guarding internal/artifacts
 	Logger        *slog.Logger
 
+	// Programs returns the customers' programs that run on these computers of an owner. nil while they are off.
+	Programs func(ctx context.Context, owner string, computers []string) ([]builds.Running, error)
+
 	// Installs brings apps to phones. Without it those routes answer 503.
 	Installs *install.Service
 	// InstallBase is https://<host> of the page behind a link, and PublicBase that of this

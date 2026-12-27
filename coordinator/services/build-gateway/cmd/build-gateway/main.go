@@ -206,8 +206,10 @@ func main() {
 	validator := keys.Validator(logger)
 	callers := workload.NewReceiver(workload.BuildGateway, logger)
 
+	mountPrograms, runningPrograms := buildPrograms(programParts{ctx: ctx, logger: logger, pool: pool, validator: validator, ledger: ledger, callers: callers})
 	mount := server.New(server.Deps{
 		Service:       svc,
+		Programs:      runningPrograms,
 		Callers:       callers,
 		Validator:     validator,
 		DispatchToken: os.Getenv("BUILD_GATEWAY_DISPATCH_TOKEN"),
@@ -219,7 +221,6 @@ func main() {
 	})
 	mountDemos, demo := buildDemos(ctx, logger, pool, svc, validator)
 	mountPhones := buildPhones(ctx, logger, pool, svc, demo, storage, ledger, callers, validator)
-	mountPrograms := buildPrograms(programParts{ctx: ctx, logger: logger, pool: pool, validator: validator, ledger: ledger, callers: callers})
 
 	err = sharedserver.Run(ctx, sharedserver.Options{
 		ServiceName: serviceName,

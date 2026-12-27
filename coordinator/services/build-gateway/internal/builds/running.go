@@ -6,12 +6,13 @@ import (
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/credit"
 )
 
-// Running is a build or a phone that runs on a Mac now, as the owner of that Mac reads it. It does
-// not say who ordered it or which app it is.
+// Running is a build, a phone or a customer's program that runs on a computer now, as the owner of that
+// computer reads it. It does not say who ordered it or what it is.
 type Running struct {
 	BuildID    string `json:"build_id"`
 	ProviderID string `json:"provider_id"`
 	Phone      bool   `json:"phone"`
+	Program    bool   `json:"program,omitempty"`
 	// Minutes counts the one that has begun. 0: none counts yet.
 	Minutes int `json:"minutes"`
 	// Charged is what its customer pays if it ends now, with what is booked already.

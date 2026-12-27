@@ -50,6 +50,9 @@ const MINUTE = BigInt(MINUTE_GRID * 1e9);
 function works(m: HomeMac): Says {
   const paid = m.now.filter((r) => !r.own);
   if (paid.length === 0) {
+    if (m.now.some((r) => r.program)) {
+      return { is: "runs your program.", text: `Your own program on your own ${kind(m)}: it costs you nothing, and brings nothing.`, short: "runs your program" };
+    }
     const phone = m.now.some((r) => r.phone);
     return phone
       ? { is: "runs your phone.", text: "Your own phone on your own Mac: it costs you nothing, and brings nothing.", short: "runs your phone" }
@@ -59,8 +62,9 @@ function works(m: HomeMac): Says {
 }
 
 function whatRuns(paid: RunningNow[]): string {
-  if (paid.length > 1) return `${count(paid.length)} phones and apps of others are on it.`;
-  const { phone, minutes, charged } = paid[0]!;
+  if (paid.length > 1) return `${count(paid.length)} ${paid.some((r) => r.program) ? "orders" : "phones and apps"} of others are on it.`;
+  const { phone, program, minutes, charged } = paid[0]!;
+  if (program) return minutes === 0 ? "Somebody’s program. It is just starting." : `Somebody’s program, ${inMinutes(minutes)} so far.`;
   if (minutes === 0) return phone ? "Somebody’s phone. It is just opening." : "It begins to build somebody’s app.";
   if (!phone) return `It builds somebody’s app, ${inMinutes(minutes)} so far.`;
   // Its owner sees that it goes slower now, and reads why.
