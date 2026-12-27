@@ -15,7 +15,7 @@ func TestEveryColumnWithWordsIsThoughtAbout(t *testing.T) {
 		"goes: a round deletes the row of a closed workspace, or the row that it hangs on": `
 			build_gateway_app_certificates.app build_gateway_app_certificates.sha256 build_gateway_app_certificates.workspace_id build_gateway_demo_gaps.demo_id
 			build_gateway_demo_link_apps.app build_gateway_demo_link_apps.app_id build_gateway_demo_link_apps.artifact build_gateway_demo_link_apps.build_id
-			build_gateway_demo_link_apps.id build_gateway_demo_link_apps.link_id build_gateway_demo_links.app build_gateway_demo_links.artifact
+			build_gateway_demo_link_apps.id build_gateway_demo_link_apps.link_id build_gateway_demo_link_apps.why build_gateway_demo_links.app build_gateway_demo_links.artifact
 			build_gateway_demo_links.build_id build_gateway_demo_links.ended_why build_gateway_demo_links.id
 			build_gateway_demo_links.made_with build_gateway_demo_links.platform build_gateway_demo_links.reference_sha256 build_gateway_demo_links.workspace_id
 			build_gateway_demos.again_key_sha256 build_gateway_demos.apps build_gateway_demos.data_key_sha256 build_gateway_demos.data_url
