@@ -43,7 +43,6 @@ export function Rise({ title, seconds, share = 0, steps, at, note, warn, kind, s
         {up ? (
           <span className="logo">
             <Logo />
-            Grid
           </span>
         ) : (
           <Way />

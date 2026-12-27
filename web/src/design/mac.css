@@ -7,6 +7,7 @@
 .io:has(+ main > .head.field.sun.on:first-child) .top {
   --tl: #0E1A1E;
   --tr: #0E1A1E;
+  --lit: #08703F;
 }
 
 :where(.io) {

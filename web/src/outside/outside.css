@@ -5,7 +5,12 @@
 
 /* the public page: a Mac that earns, a phone in the browser, and the price between them */
 .io {
+  --public-lit: #08703F; /* the bar of the logo */
   --public-left: #0e1a1e; /* the logo lies on the full sun, in the dark too */
+}
+
+.io:has(.stage.pub) > .top {
+  --lit: var(--public-lit);
 }
 .stage.pub {
   grid-template-columns: 1fr 1fr;
@@ -541,6 +546,7 @@ a.inline-flex {
 
 @media (max-width: 860px) {
   .io {
+    --public-lit: #17b26a;
     --public-left: #fff; /* on a mobile the night is on top */
   }
   .uses {
