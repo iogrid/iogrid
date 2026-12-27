@@ -14,9 +14,10 @@ import { withHome } from "./home-answer";
 
 const OWN = "22222222-2222-4222-8222-222222222222";
 const PERSON = "11111111-1111-4111-8111-111111111111";
+let person = PERSON;
 let all = [{ id: OWN, name: "sam", own: true }];
 vi.mock("@/lib/use-workspace", () => ({
-  useWorkspace: () => ({ id: OWN, error: null, person: PERSON, all }),
+  useWorkspace: () => ({ id: OWN, error: null, person, all }),
   useWorkspaceLink: () => (href: string) => href,
 }));
 let at = "/home";
@@ -68,11 +69,13 @@ const get = vi.fn(async (path: string) => {
 });
 const post = vi.fn();
 const put = vi.fn();
+const tellMe = vi.fn();
 
 beforeEach(() => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   window.localStorage.clear();
   at = "/home";
+  person = PERSON;
   all = [{ id: OWN, name: "sam", own: true }];
   answers = { [BALANCE]: books(100), [EARNED]: earnings(), [DASHBOARD]: dashboard([mac()], [order()]), [PHONES]: phones(phone()) };
   vi.spyOn(api, "browserApi").mockReturnValue({ get: withHome(get), post, put } as unknown as ApiClient);
@@ -84,13 +87,14 @@ afterEach(() => {
   get.mockClear();
   post.mockReset();
   put.mockReset();
+  tellMe.mockReset();
 });
 
 const passes = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
 async function open() {
   const page = render(
     <Frame me="Sam">
-      <Home />
+      <Home tellMe={tellMe} />
     </Frame>,
   );
   await passes(0);
@@ -100,6 +104,7 @@ async function open() {
 const comes = () => screen.getByRole("region", { name: "What comes in" });
 const goes = () => screen.getByRole("region", { name: "What goes out" });
 const plate = () => screen.getByRole("region", { name: "Balance" });
+const five = () => within(screen.getByRole("list", { name: "The five services" })).getAllByRole("listitem");
 const bar = () => within(screen.getByRole("navigation", { name: "Main" })).getAllByRole("link");
 const text = (e: Element) => e.textContent!.replace(/\s+/g, " ").trim();
 const says = (e: HTMLElement) => [...e.querySelectorAll("h2, p")].map(text).join(" ");
@@ -113,7 +118,7 @@ describe("home", () => {
     expect(plate()).toHaveTextContent("test money");
     expect(plate()).not.toHaveTextContent("on its way");
     expect(within(comes()).getByRole("link", { name: /Mac mini is earning\./ })).toHaveAttribute("href", `/macs/${MAC}`);
-    expect(comes()).toHaveTextContent("+5.95 so far");
+    expect(comes()).toHaveTextContent("so far+5.95");
     expect(comes()).toHaveTextContent("Somebody’s phone, 14 minutes so far.");
     expect(within(goes()).getByRole("link", { name: /My iPhone is open\./ })).toHaveAttribute("href", "/phones");
     expect(goes()).toHaveTextContent("−0.5 a minute");
@@ -231,7 +236,8 @@ describe("home", () => {
     expect(screen.getByTestId("balance")).toHaveTextContent(/^178$/);
     expect(comes()).toHaveTextContent("They do not answer right now.");
     expect(goes()).toHaveTextContent("They are not lost");
-    expect(document.body).not.toHaveTextContent(/No phone yet|No Mac yet|Open a phone/);
+    expect(goes()).not.toHaveTextContent(/Use what others share|Open a phone/);
+    expect(comes()).not.toHaveTextContent(/Share a computer/);
     cleanup();
     answers = {};
     await open();
@@ -293,8 +299,25 @@ describe("what a Mac says", () => {
     answers[DASHBOARD] = dashboard([mac(), other], [order()]);
     await open();
     expect(within(comes()).getByRole("link", { name: "One of two Macs earns." })).toHaveAttribute("href", "/macs");
-    expect(comes()).toHaveTextContent("Studio is silent.");
+    expect(within(comes()).getAllByRole("listitem").map(text)).toEqual(["Studio is silent", "Mac mini earns", "Add a computer Windows, Linux or Mac"]);
     expect(text(bar()[0]!)).toBe("Macs 1 of 2 earn");
+    expect(within(comes()).getByRole("link", { name: "See all 2 Macs" }), "the middle width shows one").toHaveAttribute("href", "/macs");
+  });
+
+  it.each([
+    ["silent", LATE, ""],
+    ["cannot work", {}, "Xcode is missing"],
+  ])("one in trouble is never left out for those that earn: %s", async (_, more, cannot) => {
+    const id = (n: number) => ({ id: { value: String(n).repeat(36) } });
+    const list = [mac({ ...id(4), displayName: "One" }), mac({ ...id(5), displayName: "Two" }), mac({ ...id(6), displayName: "Studio", ...more })];
+    answers[DASHBOARD] = { ...dashboard(list, [order({ provider_id: id(4).id.value }), order({ build_id: "c", provider_id: id(5).id.value })]),
+      macs: { [id(4).id.value]: { cannot_build: "" }, [id(5).id.value]: { cannot_build: "" }, [id(6).id.value]: { cannot_build: cannot } } };
+    await open();
+    expect(within(comes()).getByRole("link", { name: "Two of three Macs earn." })).toBeInTheDocument();
+    const [first] = within(comes()).getAllByRole("listitem");
+    expect(first).toHaveTextContent(/^Studio (is silent|not now)$/);
+    expect(within(first!).getByRole("link")).toHaveAttribute("href", `/macs/${id(6).id.value}`);
+    expect(within(comes()).getByRole("link", { name: "See all 3 Macs" })).toHaveAttribute("href", "/macs");
   });
 });
 
@@ -335,8 +358,7 @@ describe("the phones", () => {
     await open();
     expect(goes()).toHaveTextContent("My iPhone is open.");
     expect(within(goes()).queryByRole("button", { name: /^Pause/ })).toBeNull();
-    // The first one's button is there twice, for a mobile and for a computer, and one of them is hidden.
-    expect(within(goes()).getAllByRole("button").map((b) => text(b))).toEqual([expect.stringMatching(/^Go in/), expect.stringMatching(/^Open/), expect.stringMatching(/^Go in/)]);
+    expect(within(goes()).getAllByRole("button").map((b) => text(b))).toEqual(["Go in My iPhone", "Open Old one"]);
   });
 
   it("lead with too little GRID to the page of that phone, where paying opens it", async () => {
@@ -363,12 +385,16 @@ describe("whoever has nothing yet", () => {
 
   it("is offered both, and hears what a phone costs before he has something to spend", async () => {
     await open();
+    for (const half of [comes(), goes()]) expect(half, "the invitation has its full colours").toHaveClass("on");
     expect(screen.getByTestId("balance")).toHaveTextContent(/^0$/);
     expect(plate()).toHaveTextContent("Nothing yet.");
     expect(within(goes()).getByRole("link", { name: "See what one costs" })).toHaveAttribute("href", "/phones");
-    expect(within(comes()).getByRole("link", { name: "Connect a Mac" })).toHaveAttribute("href", "/macs/new");
-    expect(within(comes()).getByRole("link", { name: /Have a Mac\?/ })).toHaveAttribute("href", "/macs/new");
-    expect(screen.getByRole("heading", { name: "How it hangs together" })).toBeVisible();
+    expect(within(comes()).getByRole("link", { name: "Add a computer" })).toHaveAttribute("href", "/macs/new");
+    const kinds = within(within(comes()).getByRole("list", { name: "Computers you can share" })).getAllByRole("link");
+    expect(kinds.map((l) => [text(l), l.getAttribute("href")])).toEqual([
+      ["Windows work is coming", "/macs/new/get?system=win"], ["Linux work is coming", "/macs/new/get?system=linux"], ["Mac earns today", "/macs/new"],
+    ]);
+    expect(comes()).toHaveTextContent("A Mac earns with an Apple chip and 16 GB.");
     expect(bar().map(text)).toEqual(["Macs none yet", "0 GRID", "Phones none yet"]);
   });
 
@@ -376,11 +402,174 @@ describe("whoever has nothing yet", () => {
     answers[BALANCE] = books(25);
     answers[DASHBOARD] = dashboard([mac()]);
     await open();
-    expect(within(goes()).getByRole("link")).toHaveTextContent("No phone yet. Open one with what you have");
+    expect(within(goes()).getByRole("link", { name: "Open a phone" })).toHaveAttribute("href", "/phones");
     cleanup();
     answers[BALANCE] = books(0);
     await open();
-    expect(within(goes()).getByRole("link")).toHaveTextContent("No phone yet. See what one costs");
+    expect(within(goes()).getByRole("link", { name: "See what one costs" })).toHaveAttribute("href", "/phones");
+  });
+});
+
+describe("the five services", () => {
+  const EMPTY = { [BALANCE]: books(0), [EARNED]: earnings(nothing), [DASHBOARD]: dashboard([]), [PHONES]: phones() };
+  const services = () => five().map((li) => text(within(li).getAllByRole("link")[0]!));
+
+  it("are the same lines for everybody, and what does not run says so without a price or a day", async () => {
+    const same = [
+      "Phones An iPhone or Android in my browser", "App builds My code becomes a finished app", "Computers Coming A website, a bot, my AI assistant",
+      "AI models Coming Answers, pictures, speech", "VPN Coming Internet through another home",
+    ];
+    for (const one of [answers, EMPTY, {}]) {
+      answers = one as typeof answers;
+      await open();
+      expect(services()).toEqual(same);
+      for (const li of five().slice(2)) {
+        expect(li).not.toHaveTextContent(/GRID|\d|\$|soon|week|month|buy/i);
+        expect(within(li).getByRole("button", { name: /^Tell me when/ })).toBeEnabled();
+      }
+      cleanup();
+    }
+  });
+
+  it("lead to the one next step", async () => {
+    answers = EMPTY as typeof answers;
+    await open();
+    expect(five().slice(0, 2).map((li) => within(li).getAllByRole("link").map((l) => l.getAttribute("href")))).toEqual([["/phones", "/phones/new"], ["/builds", "/builds"]]);
+    expect(five().slice(2).map((li) => within(li).getByRole("link").getAttribute("href"))).toEqual(["/soon/box", "/soon/gpu", "/soon/vpn"]);
+    cleanup();
+    answers = { ...EMPTY, [PHONES]: phones(phone()) } as typeof answers;
+    await open();
+    expect(within(five()[0]!).getByRole("link", { name: "My phones" })).toHaveAttribute("href", "/phones");
+  });
+
+  it("say what of somebody else runs on my Mac now, and never my own", async () => {
+    await open();
+    expect(five()[0]).toHaveTextContent("Runs a phone one now, on Mac mini");
+    expect(five()[1]).toHaveTextContent("Builds an app on a Mac");
+    cleanup();
+    answers[DASHBOARD] = dashboard([mac()], [order({ phone: false }), order({ build_id: "c", own: true })]);
+    await open();
+    expect(five()[0]).toHaveTextContent("Runs a phone on a Mac");
+    expect(five()[1]).toHaveTextContent("Builds an app one now, on Mac mini");
+  });
+
+  it("write a wish down with one press, once", async () => {
+    let answer: (told: object) => void = () => {};
+    tellMe.mockImplementation(() => new Promise((ok) => (answer = ok)));
+    await open();
+    fireEvent.click(within(five()[2]!).getByRole("button", { name: "Tell me when computers open" }));
+    fireEvent.click(within(five()[2]!).getByRole("button"));
+    expect(tellMe).toHaveBeenCalledTimes(1);
+    expect(Object.fromEntries(tellMe.mock.calls[0]![0] as FormData)).toEqual({ what: "box" });
+    await act(async () => answer({ mail: "sam@example.com", at: 1 }));
+    expect(five()[2]).toHaveTextContent("We write to you");
+    expect(screen.getAllByRole("status").map((s) => s.textContent)).toContain("One mail to sam@example.com on the day it opens. Nothing else.");
+    cleanup();
+    await open();
+    expect(five()[2]).toHaveTextContent("We write to you");
+    expect(within(five()[3]!).getByRole("button", { name: /^Tell me when/ })).toBeEnabled();
+    cleanup();
+    person = "55555555-5555-4555-8555-555555555555";
+    await open();
+    expect(five()[2], "somebody else at the same browser has not asked").not.toHaveTextContent("We write to you");
+  });
+
+  it("say why a wish was not written down, and can be asked again", async () => {
+    for (const told of [async () => ({ problem: "Try it again in a minute.", at: 1 }), async () => Promise.reject(new Error("offline"))]) {
+      tellMe.mockImplementationOnce(told);
+      await open();
+      fireEvent.click(within(five()[4]!).getByRole("button"));
+      await passes(0);
+      expect(screen.getAllByRole("status").map((s) => s.textContent).join(" ")).toContain("Try it again in a minute.");
+      expect(within(five()[4]!).getByRole("button", { name: "Tell me when the VPN opens" })).toBeEnabled();
+      cleanup();
+    }
+  });
+});
+
+describe("the two halves", () => {
+  it("of whoever only uses, only shares, or has a PC that no work is there for", async () => {
+    answers = { [BALANCE]: books(96.5), [EARNED]: earnings(nothing), [DASHBOARD]: dashboard([]), [PHONES]: phones(phone()) };
+    await open();
+    expect(comes()).toHaveTextContent("Share a computer.");
+    expect(comes(), "he has things, and nothing earns").not.toHaveClass("on");
+    expect(plate()).toHaveTextContent(/All of it bought(?! or given)/);
+    expect(within(goes()).getByRole("button", { name: "Go in My iPhone" })).toBeEnabled();
+    cleanup();
+    answers = { [BALANCE]: books(0), [EARNED]: earnings(), [DASHBOARD]: dashboard([mac()], [order()]), [PHONES]: phones() };
+    await open();
+    expect(comes()).toHaveTextContent("Mac mini is earning.");
+    expect(goes()).toHaveTextContent("Use what others share.");
+    cleanup();
+    const pc = mac({ displayName: "Gaming PC", hostInfo: { ...mac().hostInfo, platform: "PLATFORM_WINDOWS", osVersion: "Windows 11" }, capabilities: { supportedWorkloadTypes: ["WORKLOAD_TYPE_BANDWIDTH"] } });
+    answers[DASHBOARD] = dashboard([pc], [], undefined);
+    await open();
+    expect(within(comes()).getAllByRole("link", { name: /Gaming PC/ })).toHaveLength(2);
+    expect(comes()).not.toHaveTextContent(/earn(s|ing)\b/);
+  });
+
+  it("show two phones at the most, and lead to all of them", async () => {
+    const paused = (n: number) => phone({ id: String(n).repeat(32), name: `Phone ${n}`, state: "paused", opening: undefined });
+    answers[PHONES] = phones(paused(1), paused(2), paused(3));
+    await open();
+    expect(goes()).toHaveTextContent("My phones are paused.");
+    expect(within(goes()).getAllByRole("listitem")).toHaveLength(2);
+    expect(within(goes()).getByRole("link", { name: "All 3 phones" })).toHaveAttribute("href", "/phones");
+    cleanup();
+    answers[PHONES] = phones(phone(), paused(2), paused(3));
+    await open();
+    expect(within(goes()).getByRole("link", { name: "All 3 phones" })).toHaveAttribute("href", "/phones");
+    expect(within(goes()).getByRole("button", { name: "Pause My iPhone" })).toBeEnabled();
+  });
+
+  it("say what all open phones cost in this minute, and never that an open one is paused", async () => {
+    const two = (more: object) => phones(phone(), phone({ id: "b".repeat(32), name: "My Android", platform: "android", ...more }));
+    const cost = phone().cost;
+    for (const [has, says] of [
+      [phones(phone()), "−0.5 a minuteFor 6 more minutes, then 0.01."],
+      [phones(phone({ cost: { ...cost, first_minutes_left: 1 } })), "−0.5 a minuteFor 1 more minute, then 0.01."],
+      [two({}), "−1 a minuteBoth together."],
+      [two({ cost: { ...cost, first_minutes_left: 0 } }), "−0.51 a minuteBoth together."],
+      [two({ cost: { ...cost, free: true } }), "−0.5 a minuteBoth together."],
+      [two({ cost: undefined }), ""],
+      [phones(phone({ cost: { ...cost, free: true } })), "It runs on your own Mac, so its minutes cost nothing."],
+      [phones(phone({ state: "saving", opening: undefined })), ""],
+      [phones(phone({ state: "paused", opening: undefined })), "Paused, its minutes cost nothing."],
+    ] as const) {
+      answers[PHONES] = has;
+      await open();
+      expect(text(goes().querySelector(".says > div")!)).toBe(says);
+      cleanup();
+    }
+  });
+
+  it("have what this month has added, and never more than the middle calls earned", async () => {
+    vi.setSystemTime(new Date("2026-12-27T10:00:00Z"));
+    const day = (id: number, at: string, n: number) => ({ id, at, kind: "earned", amount: grid(n), builds: 0, phones: 1 });
+    answers[DASHBOARD] = dashboard([mac({ lastSeenAt: new Date().toISOString() })]);
+    answers[BALANCE] = books(178, { lines: [day(3, "2026-12-27T00:00:00Z", 4.25), day(2, "2026-12-03T00:00:00Z", 10), day(1, "2026-11-30T00:00:00Z", 99)] });
+    await open();
+    expect(text(comes())).toContain("added in December+14.25");
+    expect(comes()).not.toHaveTextContent(/so far|today/);
+    cleanup();
+    answers[EARNED] = earnings({ in_balance: grid(3), payable: sum(0, 0), waiting: sum(0, 0) });
+    await open();
+    expect(plate()).toHaveTextContent("175 bought + 3 earned");
+    expect(comes()).not.toHaveTextContent("added in");
+  });
+
+  it("never call bought what may be a present older than the books show", async () => {
+    answers[EARNED] = earnings(nothing);
+    answers[BALANCE] = books(100, { lines: Array.from({ length: 50 }, (_, i) => ({ id: i + 1, at: "2026-12-26T12:51:00Z", kind: "close", amount: `-${grid(1)}` })) });
+    await open();
+    expect(plate()).toHaveTextContent("All of it bought or given");
+  });
+
+  it("say in the middle that the GRID of a stopped account cannot be used", async () => {
+    answers[BALANCE] = books(100, { frozen: true });
+    await open();
+    expect(plate()).toHaveTextContent("Your GRID cannot be used right now. Write to us, and we tell you why.");
+    expect(within(plate()).getByRole("link", { name: "Write to us" })).toHaveAttribute("href", "/help");
   });
 });
 

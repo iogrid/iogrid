@@ -5,6 +5,8 @@ import { cn } from "@/lib/utils";
 /** The drawings: things, never scenes. All are hidden from who listens to the page, for a word stands beside each. */
 
 export type MacLook = "mini" | "studio" | "book" | "imac";
+/** A computer that is no Mac: with Windows it is a gaming PC, with Linux a screen and its box. Drawings of our own, never a mark of theirs. */
+export type ComputerLook = MacLook | "tower" | "linux";
 
 const MARK = ({ x, y, by }: { x: number; y: number; by: number }) => (
   <g className="mk" transform={`translate(${x} ${y}) scale(${by})`}>
@@ -20,7 +22,59 @@ const Ports = ({ x, y }: { x: number; y: number }) => (
   </>
 );
 
-const MACS: Record<MacLook, { box: string; drawing: React.ReactNode }> = {
+const MACS: Record<ComputerLook, { box: string; drawing: React.ReactNode }> = {
+  tower: {
+    box: "0 0 160 180",
+    drawing: (
+      <>
+        <rect className="sh" x="12" y="173" width="136" height="7" rx="3.5" />
+        <rect className="dk" x="20" y="164" width="24" height="11" rx="3" />
+        <rect className="dk" x="116" y="164" width="24" height="11" rx="3" />
+        <rect className="bd" x="5" y="4" width="150" height="164" rx="13" fill="#24343A" />
+        <rect className="gl" x="13" y="12" width="90" height="148" rx="7" />
+        <rect x="23" y="22" width="70" height="72" rx="5" fill="#7FA4AC" opacity=".22" />
+        <circle className="dk" cx="49" cy="55" r="20" />
+        <circle className="mk" cx="49" cy="55" r="14.5" fill="none" stroke="currentColor" strokeWidth="4.5" />
+        <path d="M78 36v38M86 36v38" stroke="#7FA4AC" strokeWidth="4.5" strokeLinecap="round" />
+        <rect className="al2" x="13" y="103" width="84" height="23" rx="4" />
+        <rect className="al1" x="13" y="103" width="84" height="6" rx="3" />
+        <rect className="dk" x="22" y="113" width="60" height="7" rx="3.5" />
+        <path className="mk" d="M26 116.5h34" stroke="currentColor" strokeWidth="4" strokeLinecap="round" />
+        <path className="dk" d="M13 138h90v15a7 7 0 0 1-7 7H20a7 7 0 0 1-7-7z" />
+        <path d="M24 149h22" stroke="#4F656B" strokeWidth="4" strokeLinecap="round" />
+        <circle className="dk" cx="129" cy="33" r="19.5" />
+        <circle className="mk" cx="129" cy="33" r="14.5" fill="none" stroke="currentColor" strokeWidth="5.5" />
+        <circle cx="129" cy="33" r="4.5" fill="#7FA4AC" />
+        <circle className="dk" cx="129" cy="78" r="19.5" />
+        <circle className="mk" cx="129" cy="78" r="14.5" fill="none" stroke="currentColor" strokeWidth="5.5" />
+        <circle cx="129" cy="78" r="4.5" fill="#7FA4AC" />
+        <circle className="dk" cx="129" cy="123" r="19.5" />
+        <circle className="mk" cx="129" cy="123" r="14.5" fill="none" stroke="currentColor" strokeWidth="5.5" />
+        <circle cx="129" cy="123" r="4.5" fill="#7FA4AC" />
+        <circle className="lamp" cx="129" cy="154" r="4" />
+      </>
+    ),
+  },
+  linux: {
+    box: "0 0 240 172",
+    drawing: (
+      <>
+        <rect className="sh" x="46" y="165" width="190" height="7" rx="3.5" />
+        <rect className="dk" x="92" y="136" width="20" height="26" />
+        <rect className="dk" x="62" y="157" width="80" height="9" rx="4.5" />
+        <rect className="dk bd" x="6" y="6" width="192" height="134" rx="12" />
+        <rect className="gl" x="14" y="14" width="176" height="118" rx="6" />
+        <g fill="none" strokeWidth="8" strokeLinecap="round" strokeLinejoin="round">
+        <path className="mk" d="M36 40l16 14-16 14" stroke="currentColor" />
+        <path d="M66 70h36" stroke="#fff" />
+        </g>
+        <path d="M36 94h88M36 112h56" stroke="#7FA4AC" strokeWidth="6" strokeLinecap="round" />
+        <rect x="205" y="66" width="32" height="100" rx="7" fill="#24343A" />
+        <path d="M213 82h16M213 93h16" stroke="#7FA4AC" strokeWidth="4" strokeLinecap="round" />
+        <circle className="lamp" cx="221" cy="149" r="4.5" />
+      </>
+    ),
+  },
   mini: {
     box: "0 0 240 108",
     drawing: (
@@ -81,7 +135,7 @@ const MACS: Record<MacLook, { box: string; drawing: React.ReactNode }> = {
 };
 
 export interface MacDrawingProps {
-  look?: MacLook;
+  look?: ComputerLook;
   width: number;
   /** Its lamp is lit: it earns now. */
   lit?: boolean;
@@ -106,6 +160,13 @@ export const HomeDrawing = ({ large }: { large?: boolean }) => (
     <path d="M22 46v56h76V46" strokeWidth="7" strokeLinejoin="round" />
     <circle cx="60" cy="72" r="13" strokeWidth="9" />
   </svg>
+);
+
+/** The way of one service, from who gives to who gets. `on`: something goes along it now. `soon`: nobody can use it yet. */
+export const Wire = ({ on, soon }: { on?: boolean; soon?: boolean }) => (
+  <span className={cn("wire", on && "on", soon && "soon")} aria-hidden="true">
+    <i />
+  </span>
 );
 
 /**
