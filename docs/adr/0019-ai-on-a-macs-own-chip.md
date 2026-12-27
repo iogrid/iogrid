@@ -25,7 +25,7 @@ A customer of `/v1/ai` sends sound or text and never code. So what runs can be o
 
 macOS 15 or newer, an Apple chip, 8 GB of memory or more.
 
-**The first version hears and speaks** (`whisper-small.en`, `zonos3-mini`: `FIRST` in `daemon/crates/core/src/run_ai.rs`). The larger models of the list, and customers' programs in virtual machines on the same switch, come after the first numbers from real Macs.
+**The first version hears and speaks** (`whisper-small.en` and `zonos3-mini`, and with 16 GB of memory `whisper-large-v3-turbo` too: `comes` in `daemon/crates/core/src/run_ai.rs`). The chat models of the list, and customers' programs in virtual machines on the same switch, come after the first numbers from real Macs.
 
 ## Pattern
 
@@ -75,6 +75,6 @@ macOS 15 or newer, an Apple chip, 8 GB of memory or more.
 
 - A new model, voice or engine needs a release of iogridd and one of the files (`ai-mac-<number>`). That is slow on purpose.
 - The pack contains Piper with eSpeak-ng (GPL-3.0) and ffmpeg with LAME (LGPL). They run as programs of their own; their licences lie in the pack, and `images/ai-mac/build.sh` names every source.
-- The first version takes up to 3 GB of an owner's disk, the whole list up to 16 GB, by what fits.
+- The first version takes about 2 GB of an owner's disk, 5 GB on a Mac with 16 GB of memory; the whole list up to 16 GB. The installer says the number that counts for his Mac before it changes anything.
 
 **Status:** Accepted

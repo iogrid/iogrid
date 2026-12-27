@@ -45,9 +45,10 @@
 #                               is not touched. 0 ends it and removes all of that.
 #                               Mac with an Apple chip: answer with ioGrid's own AI
 #                               models on its graphics chip, each program in a
-#                               sandbox. They take up to 3 GB of the disk, and only
-#                               while 40 GB stay free. The program fetches them
-#                               itself; 0 ends it and deletes them
+#                               sandbox. They take about 2 GB of the disk, 5 GB on
+#                               a Mac with 16 GB of memory, and only while 40 GB
+#                               stay free. The program fetches them itself; 0 ends
+#                               it and deletes them
 #   IOGRID_STATE_DIR            state folder, normally ~/.iogrid, on a Mac
 #                               /private/var/iogrid; an update finds the one that
 #                               the service uses
@@ -593,7 +594,7 @@ check_service() {
             || die 1 "ioGrid's AI models need $CANNOT. Nothing was changed. To go on without them: IOGRID_PROGRAMS=0"
         [ "$WANT_VPN" != 1 ] || die 1 "A VPN exit needs Linux."
         [ "$WANT_PROGRAMS" != 1 ] \
-            || say "ioGrid's AI models will take up to 3 GB of this Mac's disk, and only while 40 GB stay free. To install without them: IOGRID_PROGRAMS=0"
+            || say "ioGrid's AI models will take about $(ai_gb) GB of this Mac's disk, and only while 40 GB stay free. To install without them: IOGRID_PROGRAMS=0"
         check_folder "$(dirname "$PROGRAM")"
         repair="Repair it"
         for folder in "$PUBLIC" "$(dirname "$LOG")"; do check_above "$folder" "$repair"; done
@@ -886,6 +887,12 @@ why_nothing() {
     elif [ "$major" -lt 15 ]; then
         echo "macOS 15 or newer, and this Mac has $major"
     fi
+}
+
+# What ioGrid's AI models take of the disk, in GB. The program decides it in the same way (run_ai.rs).
+ai_gb() {
+    memory=$((($(sysctl -n hw.memsize) + 1073741823) / 1073741824))
+    if [ "$memory" -lt 16 ]; then echo 2; else echo 5; fi
 }
 
 # Whether this Mac runs Android phones and neither iPhones nor builds. $memory is what it has.
@@ -2784,7 +2791,7 @@ the_end() {
         tell "Programs of customers can run here, each one locked in. How it is: sudo iogridd status. To end it: IOGRID_PROGRAMS=0 in front of 'sh'."
         tell "$card"
     elif [ "$WANT_PROGRAMS" = 1 ]; then
-        tell "It now fetches ioGrid's AI models by itself (up to 3 GB) and measures how fast it is with them, for up to an hour. How it is: iogridd status. To end it: IOGRID_PROGRAMS=0 in front of 'sh'."
+        tell "It now fetches ioGrid's AI models by itself (about $(ai_gb) GB) and measures how fast it is with them, for up to an hour. How it is: iogridd status. To end it: IOGRID_PROGRAMS=0 in front of 'sh'."
     fi
     if [ -n "$ANDROID" ] || { [ "$OS" = darwin ] && [ "${IOGRID_IOS_RUNNER:-}" = tart ] && [ "$IOS_HINT" != phones ]; }; then
         none=$(printf '%s\n' "$STATUS" | sed -n -e '/^[a-zA-Z]* builds: none/p' -e '/^Android phones: none/p')

@@ -852,8 +852,10 @@ for memory in 8 16; do
     offer 0.2.0
     go me IOGRID_PAIR_CODE=good IOGRID_IOS_RUNNER=off IOGRID_PROGRAMS=1
     same "$rc" 0 "AI models on a Mac with $memory GB"
-    grep -q "will take up to 3 GB of this Mac's disk, and only while 40 GB stay free" "$work/out" || fail "it does not say what they take"
-    grep -q "It now fetches ioGrid's AI models by itself" "$work/out" || fail "it does not say what comes now"
+    gb=2
+    [ "$memory" = 8 ] || gb=5
+    grep -q "will take about $gb GB of this Mac's disk, and only while 40 GB stay free" "$work/out" || fail "it does not say what they take"
+    grep -q "It now fetches ioGrid's AI models by itself (about $gb GB)" "$work/out" || fail "it does not say what comes now"
     if grep -q "earns nothing" "$work/out"; then fail "it says that a Mac with AI models does nothing"; fi
     grep -qx 'programs = "1"' "$state/config.toml" || fail "the settings do not say it"
     grep -q "<string>Standard</string>" "$daemons/org.iogrid.daemon.plist" || fail "macOS slows down the AI models"

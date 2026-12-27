@@ -221,8 +221,15 @@ pub(crate) fn away(state_dir: &std::path::Path) {
 // ---- getting ready ----
 
 /// What a Mac gets in this version of the list: it hears and it speaks. The larger models come after the first
-/// numbers of real Macs.
+/// numbers of real Macs. `installer/install.sh` tells the owner how much of his disk they take (`ai_gb`).
 const FIRST: [&str; 2] = ["whisper-small.en", "zonos3-mini"];
+/// It writes fewer words wrong. A Mac with at least so much memory, in MiB, gets it too.
+const LARGER: (&str, u64) = ("whisper-large-v3-turbo", 16 << 10);
+
+/// Whether a Mac with so much memory gets this model by itself.
+fn comes(model: &Model, memory_mib: u64) -> bool {
+    FIRST.contains(&model.name) || (model.name == LARGER.0 && memory_mib >= LARGER.1)
+}
 
 /// What was possible in one go.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -320,8 +327,8 @@ impl GetReady {
         let room = room_mib(chip.memory_mib, chip.graphics_mib);
         self.place.set_room(room);
         let mut kept = self.kept(&chip);
-        let first = |m: &&Model| FIRST.contains(&m.name) && m.memory_mib <= room;
-        let fits: Vec<&'static Model> = MODELS.iter().filter(first).collect();
+        let ours = |m: &&Model| comes(m, chip.memory_mib) && m.memory_mib <= room;
+        let fits: Vec<&'static Model> = MODELS.iter().filter(ours).collect();
         let mut busy = false;
         for model in &fits {
             let half = async {
@@ -740,6 +747,19 @@ mod tests {
     fn it_hears_and_speaks_beside_each_other_with_8_gb() {
         let model = |name: &&str| iogrid_workload_ai::list::find(name).unwrap().memory_mib;
         assert!(FIRST.iter().map(model).sum::<u32>() <= room_mib(8192, 5461));
+    }
+
+    /// What the installer says before the owner's yes, in GB: 2 with 8 GB of memory, 5 with 16.
+    #[test]
+    fn the_owner_has_read_how_much_of_his_disk_it_takes() {
+        for (memory_mib, names, gb) in [(8 << 10, 2, 2.2), (16 << 10, 3, 5.0)] {
+            let ours: Vec<_> = MODELS.iter().filter(|m| comes(m, memory_mib)).collect();
+            assert_eq!(ours.len(), names);
+            let files = ours.iter().flat_map(|m| m.files.iter().chain(&m.neural));
+            let pack = &iogrid_workload_ai::list::PACK.archive;
+            let all: u64 = files.chain([pack]).map(|f| f.bytes).sum();
+            assert!(all as f64 / 1e9 < gb, "{all} bytes with {memory_mib} MiB");
+        }
     }
 
     /// Another version of iogridd or of macOS measures again.
