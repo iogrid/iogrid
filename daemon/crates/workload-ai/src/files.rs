@@ -25,7 +25,7 @@ pub const RELEASES: &str = "https://releases.iogrid.org";
 /// `.part1` and so on behind its name.
 pub const PART: u64 = 2_000_000_000;
 /// This much of the disk stays free for the owner, and for the builds that he may have allowed.
-pub const STAYS_FREE: u64 = 25 << 30;
+pub const STAYS_FREE: u64 = 40 << 30;
 /// A download that brings nothing for so long is begun again.
 const SILENT: Duration = Duration::from_secs(60);
 /// So often without a single new byte, and so long after each.

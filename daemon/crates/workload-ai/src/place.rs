@@ -188,9 +188,14 @@ impl AiPlace {
         self.room_mib.store(room_mib, Relaxed);
     }
 
+    /// Whether nothing else works on this Mac: no build, no phone, no making of an image.
+    pub fn is_quiet(&self) -> bool {
+        self.mac.is_free() || self.shared().is_some()
+    }
+
     /// The models that it could begin with now. A poll names them, and gets no other.
     pub fn could_take(&self) -> Vec<&'static str> {
-        if !self.mac.is_free() && self.shared().is_none() {
+        if !self.is_quiet() {
             return Vec::new();
         }
         let runs = self.runs.lock();

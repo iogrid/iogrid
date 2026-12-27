@@ -28,6 +28,8 @@ const SOON: Duration = Duration::from_secs(60);
 const LATER: Duration = Duration::from_secs(3600);
 /// How often it looks whether the owner still allows it.
 const LOOK: Duration = Duration::from_secs(1);
+/// Between the owner's no and the end of the files: what fetches or runs has gone by then.
+const GONE: Duration = Duration::from_secs(5);
 /// Of 100 words that were said, more wrong ones than this are no transcript but a fault of this Mac.
 const TOO_MANY_WRONG: u32 = 20;
 
@@ -170,7 +172,57 @@ fn nothing(model: &Model, neural: bool) -> Measured {
     }
 }
 
+// ---- a Mac that goes down ----
+
+/// Stands on the disk while something is tried for the first time. A fault in the driver of a graphics chip can
+/// take the whole Mac down. Then this is still there after the restart, and the same thing is not tried again
+/// before another version of iogridd: an owner may lose his Mac to us once, and never in a circle.
+struct Trying(PathBuf);
+
+impl Trying {
+    fn begin(files: &Files, what: &str) -> Result<Self, String> {
+        let folder = files.folder().join("trying");
+        let mark = folder.join(format!("{}-{what}", env!("CARGO_PKG_VERSION")));
+        if mark.exists() {
+            return Err(
+                "this Mac or iogridd went down while it was tried, so this version leaves it alone"
+                    .into(),
+            );
+        }
+        let write = || {
+            std::fs::create_dir_all(&folder)?;
+            std::fs::File::create(&mark)?.sync_all()?;
+            std::fs::File::open(&folder)?.sync_all()
+        };
+        write()
+            .map_err(|e| format!("nothing can be written into the folder of the models: {e}"))?;
+        Ok(Self(mark))
+    }
+}
+
+impl Drop for Trying {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+/// Deletes the programs and the models. The owner has said no, or never yes.
+pub(crate) fn away(state_dir: &std::path::Path) {
+    let folder = state_dir.join("ai");
+    match std::fs::remove_dir_all(&folder) {
+        Ok(()) => tracing::info!("the AI models are deleted: programs are switched off"),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        Err(e) => {
+            tracing::warn!(error = %e, "the AI models are switched off and still on the disk")
+        }
+    }
+}
+
 // ---- getting ready ----
+
+/// What a Mac gets in this version of the list: it hears and it speaks. The larger models come after the first
+/// numbers of real Macs.
+const FIRST: [&str; 2] = ["whisper-small.en", "zonos3-mini"];
 
 /// What was possible in one go.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -225,13 +277,36 @@ impl GetReady {
         }
     }
 
+    /// Fetches something as long as no build and no phone is here: they need the disk and the line. What has come
+    /// stays, and the next time goes on there. `None`: one of them has come.
+    async fn in_quiet<T>(&self, fetches: impl std::future::Future<Output = T>) -> Option<T> {
+        let taken = async {
+            while self.place.is_quiet() {
+                tokio::time::sleep(LOOK).await;
+            }
+        };
+        tokio::select! {
+            biased;
+            () = taken => None,
+            done = fetches => Some(done),
+        }
+    }
+
     async fn once(&self, faults: &mut BTreeMap<(&'static str, bool), String>) -> Went {
         let words = Arc::clone(&self.words);
         let says = move |now: String| words.change(|p| p.now = now);
         let mut missing = Vec::new();
         let mut chip = look::chip().await;
+        match self.in_quiet(self.files.fetch_pack(&says)).await {
+            None => return Went::Busy,
+            Some(Ok(())) => {}
+            Some(Err(why)) => {
+                self.say(&chip, &[], &[], &BTreeMap::new(), &[why]).await;
+                return Went::Missing;
+            }
+        }
         let graphics = async {
-            self.files.fetch_pack(&says).await?;
+            let _trying = Trying::begin(&self.files, "graphics")?;
             let mib = look::graphics_mib(&self.files).await;
             mib.map_err(|e| format!("this Mac does not let them use its graphics chip: {e}"))
         };
@@ -245,17 +320,28 @@ impl GetReady {
         let room = room_mib(chip.memory_mib, chip.graphics_mib);
         self.place.set_room(room);
         let mut kept = self.kept(&chip);
-        let fits: Vec<&'static Model> = MODELS.iter().filter(|m| m.memory_mib <= room).collect();
+        let first = |m: &&Model| FIRST.contains(&m.name) && m.memory_mib <= room;
+        let fits: Vec<&'static Model> = MODELS.iter().filter(first).collect();
         let mut busy = false;
         for model in &fits {
-            if let Err(why) = self.files.fetch_model(model, false, &says).await {
-                missing.push(why);
-                continue;
-            }
-            // Without its other half it runs on the graphics chip alone.
-            let both = match &model.neural {
-                Some(_) => self.files.fetch_model(model, true, &says).await,
-                None => Err(String::new()),
+            let half = async {
+                self.files.fetch_model(model, false, &says).await?;
+                // Without its other half it runs on the graphics chip alone.
+                Ok(match &model.neural {
+                    Some(_) => self.files.fetch_model(model, true, &says).await,
+                    None => Err(String::new()),
+                })
+            };
+            let both: Result<(), String> = match self.in_quiet(half).await {
+                None => {
+                    busy = true;
+                    continue;
+                }
+                Some(Ok(both)) => both,
+                Some(Err(why)) => {
+                    missing.push(why);
+                    continue;
+                }
             };
             for neural in [false, true] {
                 let done = kept.measured.iter().any(|m| {
@@ -269,8 +355,15 @@ impl GetReady {
                     "measuring how fast this Mac is with {}",
                     model.name
                 ));
+                let way = if neural { "neural" } else { "graphics" };
+                let trying = Trying::begin(&self.files, &format!("{}-{way}", model.name));
                 let sample = self.files.pack();
-                match self.place.measure(model, neural, &sample).await {
+                let measured = match &trying {
+                    Ok(_) => self.place.measure(model, neural, &sample).await,
+                    Err(why) => Some(Err(why.clone())),
+                };
+                drop(trying);
+                match measured {
                     None => busy = true,
                     Some(Ok(m)) => {
                         tracing::info!(measured = ?m, "this Mac has measured a model");
@@ -413,7 +506,7 @@ pub(crate) fn spawn(
 
     use iogrid_workload_ai::both::Both;
     use iogrid_workload_ai::place::Alone;
-    use iogrid_workload_program::{poll::Service, worker::Worker, Place};
+    use iogrid_workload_program::{poll::Service, worker::Worker};
 
     use crate::renewal::Work;
     use crate::run_programs::{allowed, watch_the_yes};
@@ -439,13 +532,9 @@ pub(crate) fn spawn(
         };
         // Without room until it is known how much the graphics chip may use.
         let ai = Arc::new(AiPlace::new(keepers.clone(), mac, 0));
-        let machines = runner.as_ref().and_then(|runner| {
-            let place = iogrid_workload_ios::TartPlace::beside(runner);
-            let no = |why: &String| tracing::info!(%why, "no programs of customers on this Mac");
-            place.inspect_err(no).ok()
-        });
-        let machines = machines.map(|m| Arc::new(m) as Arc<dyn Place>);
-        let place = Arc::new(Both::new(ai.clone(), machines));
+        // Customers' programs in virtual machines (`iogrid_workload_ios::TartPlace`) have the second seat here.
+        // It stays empty until our own programs have shown on real Macs that they are good neighbours.
+        let place = Arc::new(Both::new(ai.clone(), None));
 
         let yes = Arc::new(AtomicBool::new(true));
         let allows: Arc<dyn Fn() -> Allowed + Send + Sync> = {
@@ -489,7 +578,11 @@ pub(crate) fn spawn(
             },
             ends,
         );
-        let watch = watch_the_yes(&config.state_dir, &yes);
+        let watch = async {
+            watch_the_yes(&config.state_dir, &yes).await;
+            tokio::time::sleep(GONE).await;
+            away(&config.state_dir);
+        };
         let beside = async {
             tokio::join!(line, watch, ready.run());
         };
@@ -618,6 +711,30 @@ mod tests {
                 ],
             })
         );
+    }
+
+    #[test]
+    fn a_mac_that_went_down_does_not_try_it_again() {
+        let folder = tempfile::tempdir().unwrap();
+        let files = Files::new(folder.path().join("ai"), reqwest::Client::new());
+        drop(Trying::begin(&files, "w-graphics").unwrap());
+        let trying = Trying::begin(&files, "w-graphics").unwrap();
+        // The Mac loses its power: nobody takes the mark away.
+        std::mem::forget(trying);
+        let why = Trying::begin(&files, "w-graphics").err().unwrap();
+        assert!(why.contains("went down while it was tried"), "{why}");
+        assert!(Trying::begin(&files, "w-neural").is_ok());
+        // The owner switches it off: nothing stays.
+        away(folder.path());
+        assert!(!folder.path().join("ai").exists());
+        away(folder.path());
+        assert!(Trying::begin(&files, "w-graphics").is_ok());
+    }
+
+    #[test]
+    fn it_hears_and_speaks_beside_each_other_with_8_gb() {
+        let model = |name: &&str| iogrid_workload_ai::list::find(name).unwrap().memory_mib;
+        assert!(FIRST.iter().map(model).sum::<u32>() <= room_mib(8192, 5461));
     }
 
     /// Another version of iogridd or of macOS measures again.

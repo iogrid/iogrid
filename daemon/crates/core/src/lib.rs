@@ -1007,6 +1007,9 @@ impl Supervisor {
                         self.renewal.clone(),
                         move |words| view.lock().programs = words,
                     ));
+                } else {
+                    let state_dir = self.config.state_dir.clone();
+                    tokio::task::spawn_blocking(move || run_ai::away(&state_dir));
                 }
                 if let Some(runner) = runner {
                     let (tx, rx) = tokio::sync::watch::channel(false);

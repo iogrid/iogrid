@@ -70,17 +70,13 @@ get() { curl -sSfL --retry 9 --retry-all-errors -C - -o "$B/files/$NAME/$1" "htt
 models() {
     local one
     for one in ggml-small.en.bin ggml-small.en-encoder.mlmodelc.zip backbone-ptq.gguf zac-keep2.gguf spk-encoder.gguf \
-        zonos3-savannah.codes.npy zonos3-wyatt.codes.npy gemma-4-E2B_q4_0-it.gguf; do
+        zonos3-savannah.codes.npy zonos3-wyatt.codes.npy; do
         get $one || return 1
     done
-    # As in the release: no file of 2 GiB or more.
-    local large="$B/files/$NAME/gemma-4-E2B_q4_0-it.gguf"
-    head -c 2000000000 "$large" >"$large.part1" && tail -c +2000000001 "$large" >"$large.part2" && rm "$large"
     ls -l "$B/files/$NAME"
 }
 
-# What the service would hear, and one answer of each model that works. whisper-large-v3-turbo is not there: that
-# is one sentence for the owner.
+# What the service would hear, and one answer of each model that works.
 all() {
     python3 -m http.server 8899 --bind 127.0.0.1 --directory "$B/files" >out/server.log 2>&1 &
     local server=$!

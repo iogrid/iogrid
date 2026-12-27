@@ -20,9 +20,12 @@ A customer of `/v1/ai` sends sound or text and never code. So what runs can be o
 6. **One call at a time per Mac, the others wait in line**, whichever model they are for. A build or a phone comes first: AI finishes the call that it works on (60 seconds at most), leaves, and the queue gives its copies to other computers. The reverse holds too: AI waits until the Mac is free.
 7. **Nothing stays of a call.** Sounds lie in the scratch folder only while the call takes. The programs' own logs are switched off, or say only what `ai-sound` says, which has no word of a customer in it.
 8. **The Mac measures itself and tells us.** After an update of iogridd or macOS it takes about 20 seconds of our own sound and our own sentences, five times each: the middle and the slowest, the time to the first sound, how much sound or how many tokens, and of 100 words how many were wrong. Speech to text is measured with the graphics chip alone and with the Neural Engine, and the way whose slowest call is shorter is kept. The numbers go to providers-svc with the version, the chip, its cores and the memory that Metal allows. **A model that this Mac has not measured, or that wrote more than 20 of 100 words wrong, is not offered.** So nobody ever has to log in to an owner's Mac, and a chip that refuses costs a sentence and not a customer.
-9. **The owner has one switch**, `IOGRID_PROGRAMS=1`, and it counts for both places. With it iogridd fetches from our own releases what fits: at least 4 GB of memory and 25 GB of the disk stay his. For each thing that is missing `iogridd status` has one plain sentence.
+9. **A Mac that goes down is not tried again.** A fault in the driver of a graphics chip can take the whole computer with it. So a mark stands on the disk while a model is tried for the first time. If it is still there after a restart, this version of iogridd leaves that model alone and says so.
+10. **The owner has one switch**, `IOGRID_PROGRAMS=1`. Off ends everything at once and deletes the files. With it iogridd fetches from our own releases what fits: at least 4 GB of memory and 40 GB of the disk stay his, and nothing is fetched while a build or a phone is on the Mac. For each thing that is missing `iogridd status` has one plain sentence.
 
 macOS 15 or newer, an Apple chip, 8 GB of memory or more.
+
+**The first version hears and speaks** (`whisper-small.en`, `zonos3-mini`: `FIRST` in `daemon/crates/core/src/run_ai.rs`). The larger models of the list, and customers' programs in virtual machines on the same switch, come after the first numbers from real Macs.
 
 ## Pattern
 
@@ -72,6 +75,6 @@ macOS 15 or newer, an Apple chip, 8 GB of memory or more.
 
 - A new model, voice or engine needs a release of iogridd and one of the files (`ai-mac-<number>`). That is slow on purpose.
 - The pack contains Piper with eSpeak-ng (GPL-3.0) and ffmpeg with LAME (LGPL). They run as programs of their own; their licences lie in the pack, and `images/ai-mac/build.sh` names every source.
-- Owners who have switched programs on need up to 16 GB of their disk for it, by what fits.
+- The first version takes up to 3 GB of an owner's disk, the whole list up to 16 GB, by what fits.
 
 **Status:** Accepted
