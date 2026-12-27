@@ -49,9 +49,11 @@ CREATE INDEX IF NOT EXISTS program_runs_due ON program_runs (next_at) WHERE NOT 
 CREATE TABLE IF NOT EXISTS program_logs (
     run_id TEXT   NOT NULL REFERENCES program_runs (id) ON DELETE CASCADE,
     begins BIGINT NOT NULL,
-    text   BYTEA  NOT NULL,
+    text   BYTEA  NOT NULL,                   -- empty, but in parts from before there was "sealed"
     PRIMARY KEY (run_id, begins)
-);`)
+);
+ALTER TABLE program_logs
+    ADD COLUMN IF NOT EXISTS sealed BYTEA;    -- the text, encrypted`)
 	if err != nil {
 		return fmt.Errorf("programs: ensure the rest of the schema: %w", err)
 	}
@@ -77,6 +79,9 @@ type program struct {
 
 const programColumns = `p.id, p.workspace_id, p.user_id, p.key_name, p.spec, p.state, p.reason, p.created_at, p.stop_at, p.ended_at,
 	p.image_mib, p.price, p.ours, p.lasts_until`
+
+// someSettings stands in the table and in the queue in place of the names of the settings: that there are some.
+const someSettings = "*"
 
 func (p *program) columns() []any {
 	return []any{&p.ID, &p.WorkspaceID, &p.UserID, &p.KeyName, &p.Order, &p.State, &p.Reason, &p.CreatedAt, &p.StopAt, &p.EndedAt,
@@ -293,15 +298,15 @@ DELETE FROM programs p WHERE p.ended_at < $1 AND NOT EXISTS (SELECT FROM program
 	return err
 }
 
-// ownWords are the arguments and the settings of an order. They are in no table in the clear, in no answer
-// and in no log, and go to the computer alone.
+// ownWords are the arguments and the settings of an order. They are in no table in the clear and in no log, and
+// go to the computer alone. An answer has the names of the settings, as long as the program is not over.
 type ownWords struct {
 	Arguments []string          `json:"arguments,omitempty"`
 	Settings  map[string]string `json:"settings,omitempty"`
 }
 
-// sealer encrypts them with AES-256-GCM, bound to the id of the program, so that a row copied to another one
-// cannot be opened. Its second key is for the print of an order.
+// sealer encrypts them and what a program writes, with AES-256-GCM, bound to the id of the program or to the place
+// in the log, so that a row copied to another one cannot be opened. Its second key is for the print of an order.
 type sealer struct {
 	aead   cipher.AEAD
 	prints []byte
@@ -330,23 +335,38 @@ func (s *sealer) seal(programID string, words ownWords) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	return s.lock(programID, plain)
+}
+
+func (s *sealer) open(programID string, sealed []byte) (words ownWords, err error) {
+	plain, err := s.unlock(programID, sealed)
+	if err != nil {
+		return words, fmt.Errorf("programs: the settings of a program: %w", err)
+	}
+	return words, json.Unmarshal(plain, &words)
+}
+
+// lock encrypts, and it can be read only where it belongs. It makes a text longer by sealedMore bytes.
+func (s *sealer) lock(where string, plain []byte) ([]byte, error) {
 	nonce := make([]byte, s.aead.NonceSize())
 	if _, err := rand.Read(nonce); err != nil {
 		return nil, err
 	}
-	return s.aead.Seal(nonce, nonce, plain, []byte(programID)), nil
+	return s.aead.Seal(nonce, nonce, plain, []byte(where)), nil
 }
 
-func (s *sealer) open(programID string, sealed []byte) (words ownWords, err error) {
+const sealedMore = 12 + 16
+
+func (s *sealer) unlock(where string, sealed []byte) ([]byte, error) {
 	n := s.aead.NonceSize()
 	if len(sealed) < n {
-		return words, errors.New("programs: the settings of a program are gone")
+		return nil, errors.New("it is gone")
 	}
-	plain, err := s.aead.Open(nil, sealed[:n], sealed[n:], []byte(programID))
+	plain, err := s.aead.Open(nil, sealed[:n], sealed[n:], []byte(where))
 	if err != nil {
-		return words, fmt.Errorf("programs: the settings of a program cannot be read: %w", err)
+		return nil, fmt.Errorf("it cannot be read: %w", err)
 	}
-	return words, json.Unmarshal(plain, &words)
+	return plain, nil
 }
 
 // print tells whether two orders are the same, and says nothing about their settings to who reads the table.

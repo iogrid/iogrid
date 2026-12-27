@@ -356,7 +356,7 @@ func TestAHomeThatGoesAwayInEachState(t *testing.T) {
 	second := w.newestRun(p.ID, 2)
 	w.comesTo(second, "b", "ready")
 	r := w.queue.runs[second]
-	if r.Request.GetCopies() != 2 || r.Request.GetImage() != pinned || !r.Request.GetChecked() || fmt.Sprint(r.Request.GetEnvNames()) != "[PASSWORD]" ||
+	if r.Request.GetCopies() != 2 || r.Request.GetImage() != pinned || !r.Request.GetChecked() || fmt.Sprint(r.Request.GetEnvNames()) != "[*]" ||
 		strings.Contains(r.Request.String(), "secret") || r.Income != int64(stays) {
 		t.Fatalf("the queue got %+v", r)
 	}
@@ -1348,6 +1348,9 @@ func TestWhatIsSecretIsNowhere(t *testing.T) {
 	if strings.Contains(row+fmt.Sprintf("%+v", p)+w.queue.runs[run].Request.String(), "hidden") {
 		t.Error("a setting or an argument can be read")
 	}
+	if strings.Contains(row+w.queue.runs[run].Request.String(), "TOKEN") {
+		t.Error("the name of a setting is in a table or in the queue")
+	}
 	if fmt.Sprint(p.Order.SettingNames) != "[TOKEN]" {
 		t.Errorf("the answer has %v", p.Order.SettingNames)
 	}
@@ -1355,6 +1358,13 @@ func TestWhatIsSecretIsNowhere(t *testing.T) {
 	job, err := w.s.Job(t.Context(), run)
 	if err != nil || fmt.Sprint(job) != "{[--word hidden-argument] map[TOKEN:hidden-value]}" {
 		t.Errorf("its computer gets %v, %v", job, err)
+	}
+	if err := w.s.TakeLog(t.Context(), run, nil, []byte("hidden-output")); err != nil {
+		t.Fatal(err)
+	}
+	var logs string
+	if err := w.pool.QueryRow(t.Context(), `SELECT string_agg(encode(l.text, 'escape') || encode(l.sealed, 'escape'), '') FROM program_logs l`).Scan(&logs); err != nil || logs == "" || strings.Contains(logs, "output") {
+		t.Errorf("what it has written can be read in the table: %q, %v", logs, err)
 	}
 	if _, err := w.s.Job(t.Context(), "none"); !errors.Is(err, ErrNotFound) {
 		t.Errorf("an unknown run: %v", err)
@@ -1369,6 +1379,39 @@ func TestWhatIsSecretIsNowhere(t *testing.T) {
 	var gone bool
 	if err := w.pool.QueryRow(t.Context(), `SELECT sealed IS NULL FROM programs WHERE id = $1`, p.ID).Scan(&gone); err != nil || !gone {
 		t.Errorf("after its end the settings are still there, %v", err)
+	}
+	if names := w.program(p.ID).Order.SettingNames; names != nil {
+		t.Errorf("after its end the names of its settings are still there: %v", names)
+	}
+}
+
+// Parts from before they were encrypted, and one that somebody has put elsewhere in the table.
+func TestAPartOfALogIsReadOnlyWhereItBelongs(t *testing.T) {
+	w := newWorld(t)
+	p := w.orders(Order{Image: "app", EndsAfterSecs: 3600})
+	run := w.newestRun(p.ID, 1)
+	w.comesTo(run, "a", "ready")
+	if _, err := w.pool.Exec(t.Context(), `INSERT INTO program_logs (run_id, begins, text) VALUES ($1, 0, 'before ')`, run); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.pool.Exec(t.Context(), `UPDATE program_runs SET log_end = 7, log_got = 7 WHERE id = $1`, run); err != nil {
+		t.Fatal(err)
+	}
+	for _, text := range []string{"one ", "two"} {
+		if err := w.s.TakeLog(t.Context(), run, nil, []byte(text)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for from, want := range map[int64]string{0: "before one two", 3: "ore one two", 8: "ne two", 12: "wo"} {
+		if l, err := w.s.ReadLog(t.Context(), home, p.ID, 1, from, 0); err != nil || string(l.Text) != want {
+			t.Errorf("from %d: %q, %v", from, l.Text, err)
+		}
+	}
+	if _, err := w.pool.Exec(t.Context(), `UPDATE program_logs SET sealed = (SELECT sealed FROM program_logs WHERE begins = 7) WHERE begins = 11`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.s.ReadLog(t.Context(), home, p.ID, 1, 0, 0); err == nil {
+		t.Error("a part that belongs elsewhere is read")
 	}
 }
 

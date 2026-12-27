@@ -45,12 +45,16 @@ func (s *Service) TakeLog(ctx context.Context, runID string, from *uint64, text 
 		if cut := len(text) - logKept; cut > 0 {
 			text, end = text[cut:], end+int64(cut)
 		}
-		if _, err := tx.Exec(ctx, `INSERT INTO program_logs (run_id, begins, text) VALUES ($1, $2, $3)`, runID, end, text); err != nil {
+		sealed, err := s.sealer.lock(ofLog(runID, end), text)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO program_logs (run_id, begins, text, sealed) VALUES ($1, $2, '', $3)`, runID, end, sealed); err != nil {
 			return err
 		}
 		end += int64(len(text))
 		if begins = max(begins, end-logKept); begins > 0 {
-			if _, err := tx.Exec(ctx, `DELETE FROM program_logs WHERE run_id = $1 AND begins + octet_length(text) <= $2`, runID, begins); err != nil {
+			if _, err := tx.Exec(ctx, `DELETE FROM program_logs WHERE run_id = $1 AND `+logEnds+` <= $2`, runID, begins); err != nil {
 				return err
 			}
 		}
@@ -62,6 +66,12 @@ func (s *Service) TakeLog(ctx context.Context, runID string, from *uint64, text 
 	}
 	return err
 }
+
+// ofLog is where a part of a log belongs, for the sealer.
+func ofLog(runID string, begins int64) string { return fmt.Sprintf("log %s %d", runID, begins) }
+
+// logEnds is where a part ends in all that its run has written.
+var logEnds = fmt.Sprintf(`begins + coalesce(octet_length(sealed) - %d, octet_length(text))`, sealedMore)
 
 // Log is a part of what the newest run of a copy has written.
 type Log struct {
@@ -108,16 +118,21 @@ SELECT r.id, r.log_begin, r.log_end, r.ended_at FROM program_runs r JOIN program
 }
 
 func (s *Service) logText(ctx context.Context, runID string, from, until int64) ([]byte, error) {
-	rows, err := s.pool.Query(ctx, `SELECT begins, text FROM program_logs WHERE run_id = $1 AND begins + octet_length(text) > $2 AND begins < $3 ORDER BY begins`, runID, from, until)
+	rows, err := s.pool.Query(ctx, `SELECT begins, text, sealed FROM program_logs WHERE run_id = $1 AND `+logEnds+` > $2 AND begins < $3 ORDER BY begins`, runID, from, until)
 	if err != nil {
 		return nil, fmt.Errorf("programs: read a log: %w", err)
 	}
 	var (
-		all    []byte
-		begins int64
-		part   []byte
+		all          []byte
+		begins       int64
+		part, sealed []byte
 	)
-	_, err = pgx.ForEachRow(rows, []any{&begins, &part}, func() error {
+	_, err = pgx.ForEachRow(rows, []any{&begins, &part, &sealed}, func() (err error) {
+		if sealed != nil {
+			if part, err = s.sealer.unlock(ofLog(runID, begins), sealed); err != nil {
+				return err
+			}
+		}
 		all = append(all, part[max(from-begins, 0):]...)
 		return nil
 	})

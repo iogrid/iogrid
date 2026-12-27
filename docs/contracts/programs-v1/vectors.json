@@ -12,7 +12,7 @@
     },
     {
       "order": {"image": "busybox", "processor": "arm64", "cpus": 1, "memory_mib": 5000, "ends_after_secs": 600, "arguments": ["echo", "hello"]},
-      "complete": {"image": "busybox", "processor": "arm64", "cpus": 1, "memory_mib": 5000, "ends_after_secs": 600, "copies": 1, "arguments": ["echo", "hello"]},
+      "complete": {"image": "busybox", "processor": "arm64", "cpus": 1, "memory_mib": 5000, "ends_after_secs": 600, "copies": 1, "checked": true, "arguments": ["echo", "hello"]},
       "size": 3
     }
   ],
@@ -26,6 +26,7 @@
     {"order": {"image": "busybox", "stays": true, "cpus": 64}, "field": "cpus"},
     {"order": {"image": "busybox", "stays": true, "ready": "/health"}, "field": "ready"},
     {"order": {"image": "busybox", "stays": true, "port": 80, "ready": "health"}, "field": "ready"},
+    {"order": {"image": "busybox", "stays": true, "port": 80, "ready": "/health?key=1"}, "field": "ready"},
     {"order": {"image": "busybox", "ends_after_secs": 60, "copies": 2}, "field": "copies"},
     {"order": {"image": "busybox", "stays": true, "country": "Germany"}, "field": "country"},
     {"order": {"image": "busybox", "stays": true, "settings": {"A-B": "x"}}, "field": "settings"}

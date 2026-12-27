@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -226,6 +227,9 @@ func (s *Service) Order(ctx context.Context, c Customer, orderKey string, o Orde
 		return nil, false, err
 	}
 	p.ImageMiB = image.MiB
+	if len(o.Settings) > 0 {
+		o.SettingNames = []string{someSettings}
+	}
 	o.Image, o.Arguments, o.Settings = image.Name, nil, nil
 	p.Order = o
 
@@ -452,13 +456,26 @@ func (s *Service) List(ctx context.Context, workspaceID string) ([]*Program, err
 
 // views are programs as the routes answer them.
 func (s *Service) views(ctx context.Context, where string, args ...any) ([]*Program, error) {
-	rows, err := s.pool.Query(ctx, `SELECT `+programColumns+` FROM programs p WHERE `+where+` ORDER BY p.created_at DESC, p.id LIMIT `+fmt.Sprint(mostListed), args...)
+	rows, err := s.pool.Query(ctx, `SELECT `+programColumns+`, p.sealed FROM programs p WHERE `+where+` ORDER BY p.created_at DESC, p.id LIMIT `+fmt.Sprint(mostListed), args...)
 	if err != nil {
 		return nil, fmt.Errorf("programs: read: %w", err)
 	}
 	all, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (*program, error) {
 		var p program
-		return &p, row.Scan(p.columns()...)
+		var sealed []byte
+		if err := row.Scan(append(p.columns(), &sealed)...); err != nil || !slices.Contains(p.Order.SettingNames, someSettings) {
+			return &p, err
+		}
+		p.Order.SettingNames = nil
+		if sealed == nil { // it is over
+			return &p, nil
+		}
+		words, err := s.sealer.open(p.ID, sealed)
+		if err != nil { // its customer must still see and stop it
+			s.Logger.ErrorContext(ctx, "an answer without the names of the settings", "program_id", p.ID, "err", err)
+		}
+		p.Order.SettingNames = slices.Sorted(maps.Keys(words.Settings))
+		return &p, nil
 	})
 	if err != nil {
 		return nil, fmt.Errorf("programs: read: %w", err)

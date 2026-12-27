@@ -70,7 +70,7 @@ func TestPrograms_TheAssignmentIsThatOfTheContract(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if w.HasSecrets() != (len(p.GetEnvNames()) > 0) || w.NeedsTrustedMac() != p.GetChecked() {
+		if !w.HasSecrets() || w.NeedsTrustedMac() != p.GetChecked() {
 			t.Errorf("run %s: secrets %v, checked %v", c.Run, w.HasSecrets(), w.NeedsTrustedMac())
 		}
 		told, err := json.Marshal(assignment(store.Mac{Protocol: 2}, dispatcher.Handover{Attempt: &store.Assignment{ID: "a"}, Build: w, Job: c.Job}))

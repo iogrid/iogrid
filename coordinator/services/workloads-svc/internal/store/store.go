@@ -221,7 +221,7 @@ func (w *Workload) Demo() bool {
 // HasSecrets: what its Mac says in its own words may hold one of them. An order in fields
 // does not say it, only that it has private code or secrets.
 func (w *Workload) HasSecrets() bool {
-	if w.Program != nil && len(w.Program.EnvNames) > 0 {
+	if w.Program != nil { // its arguments as well, and nobody says here whether it has some
 		return true
 	}
 	if w.onLinux() {

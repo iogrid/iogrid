@@ -47,14 +47,14 @@ At the host for builds, with the same API key, in `Authorization: Bearer` or `X-
 | `processor` | `amd64` | or `arm64` |
 | `cpus`, `memory_mib` | 1; 2048 for each | up to 32 and 131072 |
 | `card_memory_mib` | 0: no card | what the graphics card must have at least |
-| `port`, `ready` | no requests; ready as soon as the port is open | `ready` is a path that answers with 2xx |
+| `port`, `ready` | no requests; ready as soon as the port is open | `ready` is a path that answers with 2xx, without a `?` |
 | `internet` | `false`: no network at all | `true` only runs at owners who have said yes to the use of their line |
-| `checked` | `false` | only on computers that ioGrid has checked. **With `settings` it is always so,** and with every order as long as only invited workspaces may order. Without a `port` nobody but its computer sees that a program runs: who does not want to pay on that computer's word alone takes `checked` |
+| `checked` | `false` | only on computers that ioGrid has checked. **With `settings` or `arguments` it is always so,** and with every order as long as only invited workspaces may order. Without a `port` nobody but its computer sees that a program runs: who does not want to pay on that computer's word alone takes `checked` |
 | `copies`, `country` | 1, any | more than one only with `stays`. The country is where the computer's address is |
 | `arguments`, `settings` | those of the image | `settings` are environment variables |
 | `name` | none | |
 
-**The values of `settings` and the `arguments`** are encrypted in the tables of build-gateway and go only to the computer that runs the program. The queue, the answers and the logs have the names of the settings and nothing else.
+**The `settings` with their names and the `arguments`** are encrypted in the tables of build-gateway until the program is over, then they are deleted. They go only to the computer that runs the program. The queue and our own logs hear only that there are some; an answer has their names as long as the program is not over. **What a program writes** is encrypted in the tables as well.
 
 **A refusal** is `{"error": code, "message": one sentence, "field": …}`: `400 bad_order` with its field, `401 invalid_api_key`, `402 insufficient_credit`, `404 not_found`, `409 idempotency_conflict`, `429 too_many`, `503 programs_off` (also for a workspace that may not order yet); and `503 registry_unavailable` or `billing_unavailable`: the image could not be looked up, or the credit not be held, so try again. An `Idempotency-Key` makes that safe.
 

@@ -142,6 +142,9 @@ describe("the order", () => {
     const safe = screen.getByRole("group", { name: "How safe?" });
     expect(within(safe).getByRole("radio", { name: /^One computer/ })).toBeChecked();
     expect(main()).toHaveTextContent("Day and night, until you stop it. When it ends, it begins again.");
+    // What is not protected is said before the order.
+    expect(main()).toHaveTextContent("somebody with full rights on that computer could look into it while it runs");
+    expect(main()).toHaveTextContent("Requests and answers pass through our servers and are not kept. What your program writes is kept there, encrypted, until 7 days after its end.");
     expect(safe).toHaveTextContent("When it goes off, your program starts anew on another one. 0.002 GRID a minute.");
     expect(safe).toHaveTextContent("2 copies run at the same time, each in another home. 0.004 GRID a minute.");
     const also = screen.getByRole("group", { name: "And also" });

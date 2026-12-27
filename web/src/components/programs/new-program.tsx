@@ -221,11 +221,11 @@ function Form({ workspace }: { workspace: string }) {
                   <Button look="line" small onClick={() => setSettings((all) => [...all, { name: "", value: "" }])}>
                     {settings.length ? "One more setting" : "Add a setting"}
                   </Button>
-                  <p className="small soft">Only the computer that runs it gets the values. A program with settings runs only on computers that ioGrid has looked at.</p>
                   <label className="lab">
                     <span style={{ display: "block", fontWeight: 600, marginBottom: 8 }}>What it gets at the start, one on each line</span>
                     <textarea className="inp" rows={3} spellCheck={false} value={words} onChange={(e) => setWords(e.target.value)} />
                   </label>
+                  <p className="small soft">Only the computer that runs it gets the settings and this. With any of them your program runs only on computers that ioGrid has looked at.</p>
                 </div>
               </Details>
             </div>
@@ -235,6 +235,11 @@ function Form({ workspace }: { workspace: string }) {
                 <h2>How safe?</h2>
                 <p className="soft" style={{ marginTop: 8 }}>
                   It is somebody’s computer: it can be switched off at any time.
+                </p>
+                <p className="small soft" style={{ marginTop: 8 }}>
+                  No other customer sees your program. The owner of the computer is not shown it, but somebody with full rights on that computer could look into it
+                  while it runs: for what is private, take one that ioGrid has looked at. Requests and answers pass through our servers and are not kept. What your
+                  program writes is kept there, encrypted, until 7 days after its end.
                 </p>
               </div>
               <Choices label="How safe?">
