@@ -141,6 +141,7 @@ describe("the order", () => {
     await show(<NewProgram />);
     const safe = screen.getByRole("group", { name: "How safe?" });
     expect(within(safe).getByRole("radio", { name: /^One computer/ })).toBeChecked();
+    expect(main()).toHaveTextContent("Day and night, until you stop it. When it ends, it begins again.");
     expect(safe).toHaveTextContent("When it goes off, your program starts anew on another one. 0.002 GRID a minute.");
     expect(safe).toHaveTextContent("2 copies run at the same time, each in another home. 0.004 GRID a minute.");
     const also = screen.getByRole("group", { name: "And also" });
@@ -227,6 +228,7 @@ describe("one program", () => {
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("speech runs.");
     expect(main()).toHaveTextContent("1.2 GRID so far");
     expect(main()).toHaveTextContent("0.03 GRID for each minute that it runs.");
+    expect(main()).toHaveTextContent("it stays until you stop it. When it ends, it begins again");
     expect(main()).toHaveTextContent("https://p-abc.example.org");
     expect(main()).toHaveTextContent('curl -H "Authorization: Bearer $IOGRID_API_KEY" https://p-abc.example.org');
     expect(main()).toHaveTextContent("4 processors, 8 GB of memory, a graphics card with 8 GB");

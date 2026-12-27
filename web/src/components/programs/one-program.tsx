@@ -42,7 +42,7 @@ function One({ workspace, id }: { workspace: string; id: string }) {
   const facts = [
     ["Image", <span key="i" style={{ overflowWrap: "anywhere" }}>{order.image}</span>],
     ["Size", sizeOf(order)],
-    ["How long", order.stays ? "it stays until you stop it" : order.ends_after_secs ? `at most ${Math.round(order.ends_after_secs / 60)} minutes` : undefined],
+    ["How long", order.stays ? "it stays until you stop it. When it ends, it begins again" : order.ends_after_secs ? `at most ${Math.round(order.ends_after_secs / 60)} minutes` : undefined],
     ["Copies", (order.copies ?? 1) > 1 ? `${order.copies}, each in another home` : undefined],
     ["Country", order.country && (countryOf(order.country) ?? order.country)],
     ["Internet", order.internet ? "yes" : "none, it has no network"],

@@ -27,7 +27,7 @@ import (
 const programUsage = `iogrid up, run, ls, logs, stop — your own program on somebody's computer
 
 Usage:
-  iogrid up IMAGE [--port 8080] [options] [-- ARGUMENTS]   it stays until you stop it
+  iogrid up IMAGE [--port 8080] [options] [-- ARGUMENTS]   it stays until you stop it: when it ends, it begins again
   iogrid run IMAGE [--for 1h] [options] [-- ARGUMENTS]     it ends by itself
   iogrid ls [--all]                     what you have, --all also what is over
   iogrid logs PROGRAM [-f] [--copy N]   what it has written, -f goes on until it is over

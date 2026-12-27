@@ -152,7 +152,7 @@ function Form({ workspace }: { workspace: string }) {
               <div>
                 <p className="q">
                   <span>
-                    How long? <small>{stays ? "Day and night, until you stop it." : `It ends by itself, after ${hours === 1 ? "an hour" : `${hours} hours`} at the latest.`}</small>
+                    How long? <small>{stays ? "Day and night, until you stop it. When it ends, it begins again." : `It ends by itself, after ${hours === 1 ? "an hour" : `${hours} hours`} at the latest.`}</small>
                   </span>
                 </p>
                 <OneOf
