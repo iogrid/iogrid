@@ -67,7 +67,7 @@ A run is a workload of the type `WORKLOAD_TYPE_PROGRAM` (6) with the payload `Pr
 A computer gets a run only if all of this is so:
 
 1. It has named `program` in this poll, with protocol 2. **An old program of an owner never does, and never gets one.**
-2. It can give the processor, processors, memory, memory of the card and disk (image times 3, plus 2 GB).
+2. It can give the processor, processors, memory, memory of the card and disk (image times 3, plus 2 GB). Images that nobody uses any more count as free space: they go when it is needed.
 3. `internet`: its owner has said yes. `checked`: ioGrid has marked it. `country`: providers-svc says so, by its address, not the computer itself.
 4. No other copy of the program is at the same owner or in the same home. A home is known by its address: that of IPv4, or the /48 of IPv6. An owner or an address that is not known counts as the same, and so does an address of IPv4 beside one of IPv6, for a home may have both. When providers-svc does not answer, the last known owner, country and mark stay for this comparison; nobody counts as checked by them.
 5. For a program that stays: it was there in most hours of the last 14 days. Is there none, the best one gets it.

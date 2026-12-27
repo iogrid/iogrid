@@ -589,6 +589,13 @@ exec nginx -g 'daemon off;'"#;
 
         let images = shell(&["du", "-sh", DISK]).1;
         println!("      the images stay until something else needs their space: {images}");
+        let now = place.offer().await;
+        trial.holds(
+            "their space is on offer again",
+            now.as_ref()
+                .is_ok_and(|n| n.disk_mib + 50 > offer.disk_mib),
+            (&offer.disk_mib, &now),
+        );
         if trial.bad == 0 {
             println!("all {} are GOOD", trial.all);
             Ok(())

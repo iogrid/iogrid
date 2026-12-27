@@ -152,6 +152,8 @@ pub struct Gvisor {
     images: Mutex<Vec<String>>,
     /// What lies in our folder on the disk.
     used_mib: AtomicU32,
+    /// What images take of that.
+    images_mib: AtomicU32,
     /// Cards that could not be emptied. No program gets them before a restart.
     broken: Mutex<HashSet<String>>,
     connections: AtomicU64,
@@ -164,6 +166,8 @@ struct Run {
     /// Still to come: its image, and what it writes.
     disk_mib: u32,
     image: String,
+    /// The image takes at most so much.
+    image_mib: u32,
     /// `None`: it is here.
     coming: Option<Arc<Coming>>,
     /// containerd has it in hand at the moment.
@@ -291,6 +295,18 @@ fn size_mib(folder: &Path) -> u32 {
     u32::try_from(blocks / 2048).unwrap_or(u32::MAX)
 }
 
+/// What containerd has on this disk, packed and unpacked. Only a fetch makes it more: what programs write is
+/// elsewhere. The other folders there are places where it mounts the same files once more.
+fn in_images_mib(disk: &Path) -> u32 {
+    let parts = fs::read_dir(disk.join("containerd")).into_iter();
+    let of_a_plugin = |name: &str| name.starts_with("io.containerd.");
+    parts
+        .flatten()
+        .flatten()
+        .filter(|p| p.file_name().to_str().is_some_and(of_a_plugin))
+        .fold(0u32, |all, p| all.saturating_add(size_mib(&p.path())))
+}
+
 /// A folder that only root reads.
 fn folder(at: &Path) -> io::Result<()> {
     fs::DirBuilder::new().recursive(true).mode(0o700).create(at)
@@ -331,6 +347,7 @@ impl Gvisor {
             folder(&part).map_err(|e| format!("{}: {e}", part.display()))?;
         }
         let used = size_mib(&settings.disk);
+        let in_images = in_images_mib(&settings.disk);
         Ok(Self {
             settings,
             internet,
@@ -341,6 +358,7 @@ impl Gvisor {
             choosing: tokio::sync::Mutex::default(),
             images: Mutex::default(),
             used_mib: AtomicU32::new(used),
+            images_mib: AtomicU32::new(in_images),
             broken: Mutex::default(),
             connections: AtomicU64::new(0),
         })
@@ -394,10 +412,22 @@ impl Gvisor {
     /// Without what is on its way: that is in what its runs were promised.
     async fn measure(&self) {
         let (disk, coming) = (self.settings.disk.clone(), self.folder_for_coming());
-        let size = move || size_mib(&disk).saturating_sub(size_mib(&coming));
-        if let Ok(used) = tokio::task::spawn_blocking(size).await {
+        let size = move || {
+            let used = size_mib(&disk).saturating_sub(size_mib(&coming));
+            (used, in_images_mib(&disk))
+        };
+        if let Ok((used, in_images)) = tokio::task::spawn_blocking(size).await {
             self.used_mib.store(used, Relaxed);
+            self.images_mib.store(in_images, Relaxed);
         }
+    }
+
+    /// At least so much comes free as soon as somebody needs it: the images that nobody uses.
+    fn unused_mib(&self) -> i64 {
+        let runs = self.all_runs();
+        let in_use: HashMap<_, _> = runs.iter().map(|r| (&r.image, r.image_mib)).collect();
+        let in_use: i64 = in_use.into_values().map(i64::from).sum();
+        (i64::from(self.images_mib.load(Relaxed)) - in_use).max(0)
     }
 
     fn folder_for_coming(&self) -> PathBuf {
@@ -560,17 +590,9 @@ impl Gvisor {
         Ok(all.text().lines().map(|l| l.trim().into()).collect())
     }
 
-    /// What containerd has on the disk, packed and unpacked. Only a fetch makes it more: what programs write is
-    /// elsewhere. The other folders there are places where it mounts the same files once more.
     async fn in_images_mib(&self) -> u32 {
-        let all = self.settings.disk.join("containerd");
-        let size = tokio::task::spawn_blocking(move || {
-            let parts = fs::read_dir(all).into_iter().flatten().flatten();
-            let of_a_plugin = |name: &str| name.starts_with("io.containerd.");
-            parts
-                .filter(|p| p.file_name().to_str().is_some_and(of_a_plugin))
-                .fold(0u32, |all, p| all.saturating_add(size_mib(&p.path())))
-        });
+        let disk = self.settings.disk.clone();
+        let size = tokio::task::spawn_blocking(move || in_images_mib(&disk));
         size.await.unwrap_or(0)
     }
 
@@ -1145,7 +1167,7 @@ impl Place for Gvisor {
             cpus: some(left.cpus),
             memory_mib,
             card_memory_mib: card.unwrap_or(0),
-            disk_mib: some(left.disk_mib),
+            disk_mib: some(left.disk_mib + self.unused_mib()),
             // Not before it is shown on a real computer that a program reaches neither it nor its home.
             internet: false,
             ai: Vec::new(),
@@ -1167,6 +1189,7 @@ impl Place for Gvisor {
                 memory_mib: order.memory_mib,
                 disk_mib,
                 image: order.image.clone(),
+                image_mib: needs_mib(order),
                 coming,
                 unpacks: AtomicBool::new(false),
                 gives_way: Notify::new(),
@@ -1186,8 +1209,14 @@ impl Place for Gvisor {
                 let has_it = |r: &Run| r.card.as_ref().is_some_and(|c| c.uuid == card.uuid);
                 while self.one_gives_way(id, has_it) {}
             }
-            let run = new(needs_mib(order), card, Some(Arc::clone(&coming)));
-            self.runs.lock().insert(id.clone(), Arc::clone(&run));
+            let run = {
+                let mut runs = self.runs.lock();
+                let is_here = self.images.lock().contains(&order.image);
+                let most = if is_here { writes_mib } else { needs_mib };
+                let run = new(most(order), card, Some(Arc::clone(&coming)));
+                runs.insert(id.clone(), Arc::clone(&run));
+                run
+            };
             self.make_room(id).await?;
             run
         };

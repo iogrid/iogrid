@@ -683,6 +683,48 @@ async fn the_oldest_image_goes_first_and_never_one_in_use() {
     assert_eq!(it.place.images_here().await.unwrap(), [names[0].clone()]);
 }
 
+/// They go when the next one needs their place. If they were missing in the offer, no order would come any more
+/// that is too large for the rest, and none would make them go.
+#[tokio::test]
+async fn images_that_nobody_uses_are_on_offer() {
+    let it = Computer::new();
+    let place = &it.place;
+    let is_full = || {
+        place.used_mib.store(SPACE_MIB, Relaxed);
+        place.images_mib.store(SPACE_MIB, Relaxed);
+    };
+    let old = order('1', json!({"image": image("old")}));
+    place.prepare(&old).await.unwrap();
+    place.clean(&old.run_id).await.unwrap();
+    is_full();
+    assert_eq!(place.offer().await.unwrap().disk_mib, SPACE_MIB);
+
+    // Of one in use it is not known what it takes, but the most is.
+    place.used_mib.store(0, Relaxed);
+    let used = order('2', json!({"image": image("used"), "image_mib": 1000}));
+    place.prepare(&used).await.unwrap();
+    is_full();
+    let offer = place.offer().await.unwrap().disk_mib;
+    assert_eq!(offer, SPACE_MIB - needs_mib(&used) - writes_mib(&used));
+
+    place.clean(&used.run_id).await.unwrap();
+
+    // One that is here already needs only what it writes, and no other goes for it.
+    let again = order('3', json!({"image": image("old"), "image_mib": 1000}));
+    place
+        .used_mib
+        .store(SPACE_MIB - writes_mib(&again), Relaxed);
+    place.prepare(&again).await.unwrap();
+    assert!(place.images_here().await.unwrap().contains(&used.image));
+
+    // And what the offer says, it keeps.
+    is_full();
+    let next = order('4', json!({"image": image("next"), "image_mib": 1000}));
+    assert!(needs_mib(&next) < place.offer().await.unwrap().disk_mib);
+    place.prepare(&next).await.unwrap();
+    assert!(!place.images_here().await.unwrap().contains(&used.image));
+}
+
 /// A stranger's registry can take its time, but only its own.
 #[tokio::test]
 async fn an_image_on_its_way_keeps_nobody_waiting() {
