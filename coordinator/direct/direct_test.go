@@ -494,6 +494,32 @@ func TestQuestionsToAModel(t *testing.T) {
 	}
 }
 
+// Who hangs up in the middle of an answer has not seen its count. The home has, as far as it went.
+func TestWhoHangsUpPaysForWhatHeGot(t *testing.T) {
+	t.Parallel()
+	s, book := near(port, port), &ledger{budget: 1000}
+	s.counted = book
+	w := newWorld(t, s)
+	end := w.connect(func(c *direct.Config) { c.Model = "small" })
+	if _, now := w.waitFor(end, direct.ByDirect, 5*time.Second); now == nil {
+		t.Fatal("no direct way")
+	}
+	ai := httptest.NewServer(&direct.LocalAI{Door: w.door(), Key: "key", HTTP: w.client().Transport, Connect: func(string) (*direct.End, error) { return end, nil }})
+	defer ai.Close()
+	question := `{"model":"small","stream":true,"messages":[{"role":"user","content":"without end"}]}`
+	answer := must[*http.Response](t)(http.Post(ai.URL+"/v1/chat/completions", "application/json", strings.NewReader(question))) //nolint:gosec,noctx // ours
+	first := make([]byte, 40)
+	if _, err := io.ReadFull(answer.Body, first); err != nil || !strings.HasPrefix(string(first), "data: ") {
+		t.Fatalf("%q %v", first, err)
+	}
+	_ = answer.Body.Close()
+	for began := time.Now(); book.all() != "[3] 0"; time.Sleep(10 * time.Millisecond) { // 1 for the question, 2 for the answer
+		if time.Since(began) > 3*time.Second {
+			t.Fatalf("charged: %s, %d at the door", book.all(), w.doors.Load())
+		}
+	}
+}
+
 // The ordinary way, from our service to the home, is a direct one as well as soon as it can be.
 func TestOurServiceIsNearAsWell(t *testing.T) {
 	t.Parallel()

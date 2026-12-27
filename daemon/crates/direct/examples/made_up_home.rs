@@ -1,4 +1,4 @@
-//! A computer at home, for the tests of the customer's end (coordinator/direct/tryout). Everything around it is
+//! A computer at home, for the tests of the customer's end (coordinator/direct). Everything around it is
 //! made up: the line is plain HTTP/2 on this computer, the network is a program that plays the routers, and the
 //! program of the customer is a few lines here.
 //!
@@ -114,14 +114,29 @@ async fn program(r: Request<Incoming>) -> Result<Response<Body>, Infallible> {
                     format!(r#"{{"choices":[{{"message":{{"content":"hello"}}}}],{usage}}}"#);
                 return Ok(Response::new(whole(text.into())));
             }
+            let kind = hyper::header::HeaderValue::from_static("text/event-stream");
+            if asked.contains("without end") {
+                let (to, from) = tokio::sync::mpsc::channel(1);
+                tokio::spawn(async move {
+                    let piece = "data: {\"choices\":[{\"delta\":{\"content\":\"on\"}}]}\n\n";
+                    let piece = Bytes::from_static(piece.as_bytes());
+                    while to
+                        .send(Ok::<_, Failure>(Frame::data(piece.clone())))
+                        .await
+                        .is_ok()
+                    {
+                        tokio::time::sleep(Duration::from_millis(5)).await;
+                    }
+                });
+                let mut answer = Response::new(BodyExt::boxed(StreamBody::new(Channel(from))));
+                answer.headers_mut().insert("content-type", kind);
+                return Ok(answer);
+            }
             let events = format!(
                 "data: {{\"choices\":[{{\"delta\":{{\"content\":\"hel\"}}}}]}}\n\ndata: {{\"choices\":[{{\"delta\":{{\"content\":\"lo\"}}}}]}}\n\ndata: {{\"choices\":[],{usage}}}\n\ndata: [DONE]\n\n"
             );
             let mut answer = Response::new(whole(events.into()));
-            answer.headers_mut().insert(
-                "content-type",
-                hyper::header::HeaderValue::from_static("text/event-stream"),
-            );
+            answer.headers_mut().insert("content-type", kind);
             return Ok(answer);
         }
         // Everything else says what it got.
