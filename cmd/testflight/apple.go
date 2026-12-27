@@ -43,7 +43,8 @@ var writes = map[string][]string{
 	"look":     nil,
 	"profiles": {"POST /v1/profiles"},
 	"upload":   {"POST /v1/buildUploads", "POST /v1/buildUploadFiles", "PATCH /v1/buildUploadFiles/{id}"},
-	"declare":  {"POST /v1/appEncryptionDeclarations", "POST /v1/appEncryptionDeclarations/{id}/relationships/builds"},
+	// The third one could also end a build for its testers. noPapers is the only one that sends it, and it does not.
+	"declare": {"POST /v1/appEncryptionDeclarations", "POST /v1/appEncryptionDeclarations/{id}/relationships/builds", "PATCH /v1/builds/{id}"},
 	"invite": {"POST /v1/betaGroups", "POST /v1/betaTesters", "POST /v1/betaGroups/{id}/relationships/betaTesters",
 		"POST /v1/betaGroups/{id}/relationships/builds"},
 }

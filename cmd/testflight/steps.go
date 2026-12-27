@@ -637,11 +637,14 @@ func (j *job) declare(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	e := j.plan.Encryption
+	if !*e.Proprietary && (!*e.ThirdParty || !*e.France) {
+		return j.noPapers(ctx, build)
+	}
 	all, err := j.list(ctx, "/v1/appEncryptionDeclarations", url.Values{"filter[app]": {app.ID}})
 	if err != nil {
 		return err
 	}
-	e := j.plan.Encryption
 	var id string
 	for _, t := range all {
 		var f struct {
@@ -671,6 +674,36 @@ func (j *job) declare(ctx context.Context) error {
 	}
 	if _, err := j.send(ctx, http.MethodPost, "/v1/appEncryptionDeclarations/"+id+"/relationships/builds", []link{{"builds", build}}); err != nil {
 		return err
+	}
+	return j.stands(ctx, build)
+}
+
+// noPapers is the answer for an app of which Apple wants no document: no algorithm that no body of standards has accepted, and
+// standard ones beside those of iOS only outside of France ("Export compliance documentation for encryption"). Apple takes no
+// declaration then, and calls such encryption exempt ("Complying with encryption export regulations").
+func (j *job) noPapers(ctx context.Context, build string) error {
+	all, err := j.list(ctx, "/v1/builds", url.Values{"filter[id]": {build}})
+	if err != nil {
+		return err
+	}
+	if len(all) != 1 || all[0].ID != build {
+		return errors.New("the build is not in Apple's list")
+	}
+	var f struct{ UsesNonExemptEncryption *bool }
+	if err := all[0].read(&f); err != nil {
+		return err
+	}
+	switch {
+	case f.UsesNonExemptEncryption == nil:
+		if _, err := j.send(ctx, http.MethodPatch, "/v1/builds/"+build, map[string]any{"type": "builds", "id": build,
+			"attributes": map[string]bool{"usesNonExemptEncryption": false}}); err != nil {
+			return err
+		}
+		j.say("the answer about encryption: Apple needs no document")
+	case *f.UsesNonExemptEncryption:
+		return errors.New("the build itself says that Apple needs a document about its encryption, and the plan says that it needs none")
+	default:
+		j.say("the build says already that Apple needs no document about its encryption")
 	}
 	return j.stands(ctx, build)
 }

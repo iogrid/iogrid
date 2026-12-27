@@ -42,7 +42,9 @@ The secret `TESTFLIGHT_PLAN`. It names a person, so it lies in no file of a repo
 
 The first target is the app: its identifier has to have an entry in App Store Connect, which only a person can make, on
 Apple's website. `internal` is for a member of the team: Apple then reviews nothing. **Whoever writes `encryption` answers
-for it**; when the app itself says it (`ITSAppUsesNonExemptEncryption`), the step is not needed.
+for it**; when the app itself says it (`ITSAppUsesNonExemptEncryption`), the step is not needed. For an algorithm of one's
+own, and for standard ones in France, Apple gets a declaration. For the rest it takes none, and the build is marked as one
+that needs no document ([Apple's table](https://developer.apple.com/help/app-store-connect/reference/app-information/export-compliance-documentation-for-encryption)).
 
 ## The file
 
