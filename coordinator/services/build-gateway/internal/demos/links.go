@@ -311,12 +311,13 @@ type Phone struct {
 	PictureAt *time.Time `json:"picture_at,omitempty"`
 }
 
-// Phones returns the demos of a workspace that have not ended, the newest first.
+// Phones returns the demos of the links of a workspace that have not ended, the newest first. The phones of "My phones" are not among them:
+// this is what a key hears, and one of them may be a person's (ADR 0013).
 func (s *Service) Phones(ctx context.Context, workspaceID string) ([]Phone, error) {
 	rows, err := s.pool.Query(ctx, `
-SELECT d.id, CASE WHEN l.owned THEN '' ELSE l.id END, l.build_id, l.app, l.platform, d.status, d.created_at, d.picture_at
+SELECT d.id, l.id, l.build_id, l.app, l.platform, d.status, d.created_at, d.picture_at
   FROM build_gateway_demos d JOIN build_gateway_demo_links l ON l.id = d.link_id
- WHERE d.workspace_id = $1 AND d.status <> 'ended' ORDER BY d.created_at DESC LIMIT 100`, workspaceID)
+ WHERE d.workspace_id = $1 AND d.status <> 'ended' AND NOT l.owned ORDER BY d.created_at DESC LIMIT 100`, workspaceID)
 	if err != nil {
 		return nil, err
 	}
@@ -327,12 +328,13 @@ SELECT d.id, CASE WHEN l.owned THEN '' ELSE l.id END, l.build_id, l.app, l.platf
 	return phones, err
 }
 
-// EndPhone ends one demo of a workspace, and leaves its link alone. Ending it again changes
+// EndPhone ends one demo of a link of a workspace, and leaves its link alone. Ending it again changes
 // nothing. It also works while demos are switched off, and for one whose visitor has gone.
 func (s *Service) EndPhone(ctx context.Context, workspaceID, id string) error {
 	var own bool
 	if err := s.pool.QueryRow(ctx, `
-SELECT EXISTS (SELECT FROM build_gateway_demos WHERE id = $1 AND workspace_id = $2)`, id, workspaceID).Scan(&own); err != nil {
+SELECT EXISTS (SELECT FROM build_gateway_demos d JOIN build_gateway_demo_links l ON l.id = d.link_id
+                WHERE d.id = $1 AND d.workspace_id = $2 AND NOT l.owned)`, id, workspaceID).Scan(&own); err != nil {
 		return err
 	}
 	if !own {

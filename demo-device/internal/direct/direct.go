@@ -106,7 +106,7 @@ func (w *Ways) Relayed(m wire.Message) bool {
 		m.Till = now.Add(ofUse - old)
 	}
 	switch m.T {
-	case "touch", "text", "key", "button", "rotate", "restart", "link":
+	case "touch", "text", "key", "button", "rotate", "restart", "link", "start", "still":
 		if late := old > ofUse; late != w.late {
 			if w.late = late; late {
 				w.log("what the visitor does comes %.1f s late, and is not done", old.Seconds())

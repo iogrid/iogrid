@@ -218,8 +218,8 @@ func main() {
 		ServiceToken:  strings.TrimSpace(os.Getenv(svcauth.EnvVar)),
 	})
 	mountDemos, demo := buildDemos(ctx, logger, pool, svc, validator)
-	mountPhones := buildPhones(ctx, logger, pool, svc, demo, storage, ledger, callers)
-	mountPrograms := buildPrograms(programParts{ctx: ctx, logger: logger, pool: pool, validator: validator, ledger: ledger})
+	mountPhones := buildPhones(ctx, logger, pool, svc, demo, storage, ledger, callers, validator)
+	mountPrograms := buildPrograms(programParts{ctx: ctx, logger: logger, pool: pool, validator: validator, ledger: ledger, callers: callers})
 
 	err = sharedserver.Run(ctx, sharedserver.Options{
 		ServiceName: serviceName,

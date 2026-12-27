@@ -17,7 +17,8 @@ import { useWorkspaceLink } from "@/lib/use-workspace";
 import { useWallet } from "@/lib/wallet";
 import { AskUs, canAsk } from "./look";
 import { May } from "./may";
-import { Headline, PauseButton, Picture, Question } from "./parts";
+import { Headline, Picture, Question } from "./parts";
+import { InternetLine, ShareSwitch } from "./share";
 import { ByItself, NewVersion } from "./update";
 
 /** What is done stands before what it does now. */
@@ -50,13 +51,12 @@ export function OneMac({ mac, pauses, switches, others }: { mac: HomeMac; pauses
         {fresh && !(mac.state === "prepares" && mac.adds) ? <Steps steps={steps(looked)} now={mac.state === "prepares" && !looked ? 1 : 2} /> : null}
         {mac.state === "checked" && ask ? (
           <AskUs mac={mac} switches={switches} again={again} />
-        ) : (
+        ) : mac.state === "silent" || mac.state === "off" ? (
           <div className="row acts1">
-            {mac.state === "silent" ? <LookAgain again={again} /> : null}
-            {mac.state === "off" ? <ButtonLink href="#on" plain>How to switch it on</ButtonLink> : null}
-            <PauseButton mac={mac} pauses={pauses} look={fresh || mac.state === "silent" ? "line" : undefined} />
+            {mac.state === "silent" ? <LookAgain again={again} /> : <ButtonLink href="#on" plain>How to switch it on</ButtonLink>}
           </div>
-        )}
+        ) : null}
+        <ShareSwitch mac={mac} pauses={pauses} />
       </Head>
 
       {mac.state === "silent" ? <WhatToDo mac={mac} /> : null}
@@ -73,7 +73,18 @@ export function OneMac({ mac, pauses, switches, others }: { mac: HomeMac; pauses
       <WhatRan mac={mac} />
       <Section>
         <div className={never(mac) ? undefined : "two apart"}>
-          <May mac={mac} again={again} />
+          <div>
+            <InternetLine mac={mac} />
+            {!mac.mac && never(mac) ? null : (
+              <div className="mt-6">
+                <Details title="Never do a kind of work" open={mac.state === "off" || !!mac.space || never(mac)}>
+                  <div style={{ color: "var(--fg)" }}>
+                    <May mac={mac} again={again} />
+                  </div>
+                </Details>
+              </div>
+            )}
+          </div>
           {never(mac) ? null : <WhenNot mac={mac} />}
         </div>
       </Section>
@@ -189,7 +200,7 @@ function WhenNot({ mac }: { mac: HomeMac }) {
     <div>
       <h2>When it takes no work</h2>
       <Rows>
-        <Row title="You pause it" more="One press, from any device. It goes on while you work at it, so pause it when you need all of it." />
+        <Row title="You switch it off" more="One press, from any device. It goes on while you work at it, so switch it off when you need all of it." />
         <Row
           title="Its disk is nearly full"
           more={mac.space ? `${mac.space.free} GB are free now. With enough room it goes on by itself.` : "With enough room it goes on by itself."}
@@ -242,7 +253,7 @@ function ThisMac({ mac, again, others }: { mac: HomeMac; again: () => void; othe
       </div>
       <p className="mt-6">
         <ButtonLink look="line" href={`${PLACES.macs}/new`}>
-          Connect another Mac
+          Connect another computer
         </ButtonLink>
       </p>
       <Question

@@ -15,6 +15,7 @@ import (
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/auth"
 	"github.com/iogrid/iogrid/coordinator/shared/fault"
 	"github.com/iogrid/iogrid/coordinator/shared/svcauth"
+	"github.com/iogrid/iogrid/coordinator/shared/workload"
 )
 
 // The routes of docs/contracts/programs-v1.md, section 2:
@@ -53,6 +54,7 @@ type HTTP struct {
 	Validator auth.Validator
 	// ServiceToken is what our own services send, QueueToken what the queue sends.
 	ServiceToken, QueueToken string
+	Callers                  *workload.Receiver // counts who calls
 }
 
 var idForm = regexp.MustCompile(`^[0-9a-f]{32}$`)
@@ -76,6 +78,7 @@ func (h HTTP) Mount(r chi.Router) {
 					svcauth.Refuse(w, h.ServiceToken)
 					return
 				}
+				h.Callers.Count(r, workload.GatewayBFF)
 				next.ServeHTTP(w, r)
 			})
 		}, h.on)
@@ -91,6 +94,7 @@ func (h HTTP) Mount(r chi.Router) {
 					Refuse(w, http.StatusUnauthorized, "unauthorized", "the dispatch token is missing or wrong", "")
 					return
 				}
+				h.Callers.Count(r, workload.WorkloadsSvc)
 				next.ServeHTTP(w, r)
 			})
 		}, h.on)

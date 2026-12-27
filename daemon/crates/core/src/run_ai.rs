@@ -564,7 +564,8 @@ pub(crate) fn spawn(
         };
         renewal.set_work(Work::Programs, 0, false);
         let door = worker.door();
-        let line_ends = ends.clone();
+        // The line stays open until the last call here is over.
+        let (end_line, line_ends) = tokio::sync::watch::channel(false);
         let line = async {
             if let Some(authorization) = crate::authorization(&config) {
                 let base = config.coordinator_url.clone();
@@ -584,12 +585,16 @@ pub(crate) fn spawn(
             away(&config.state_dir);
         };
         let beside = async {
-            tokio::join!(line, watch, ready.run());
+            tokio::join!(watch, ready.run());
         };
-        tokio::select! {
-            () = work => {}
-            () = beside => {}
-        }
+        let work = async {
+            tokio::select! {
+                () = work => {}
+                () = beside => {}
+            }
+            end_line.send_replace(true);
+        };
+        tokio::join!(work, line);
     });
     (end, task)
 }

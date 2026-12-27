@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"image"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -57,6 +58,8 @@ func (d *demo) forAndroid() error {
 	}
 	if d.whole != nil {
 		d.device.Buttons, d.device.Browser = []string{"back", "home"}, true
+		d.glance = glance{since: r.paint.Since, picture: r.now, texts: func(ctx context.Context) ([]wire.Text, bool, error) { return r.hand.Texts(ctx) }}
+		d.device.Still = d.glance.can()
 		r.phone.Listed = d.whole.ids()
 	}
 	return nil
@@ -150,6 +153,7 @@ func (r *robot) show(ctx context.Context) (err error) {
 	})
 	beside.Go(func() { r.watch(ctx) })
 	beside.Go(func() { r.act(ctx) })
+	beside.Go(func() { r.answersAll(ctx) })
 	beside.Go(func() { r.kept.inUse(ctx, r.phone.TakeInUse) })
 	select {
 	case <-ctx.Done():
@@ -396,10 +400,17 @@ func (r *robot) his() bool {
 // act does what the visitor wants, one thing after the other.
 func (r *robot) act(ctx context.Context) {
 	var down [2]bool // fingers
+	var hand time.Time
 	for {
 		m, err := r.hands.take(ctx)
 		if err != nil {
 			return
+		}
+		if m.T == "still" {
+			if r.whole != nil {
+				r.ask(m, hand)
+			}
+			continue
 		}
 		if m.T == "touch" && (m.ID < 0 || m.ID >= len(down)) {
 			continue
@@ -446,8 +457,36 @@ func (r *robot) act(ctx context.Context) {
 			r.restart(ctx)
 		case "link":
 			r.openLink(ctx, m)
+		case "start":
+			r.startsApp(ctx, m, r.openApp)
 		}
+		hand = time.Now()
 	}
+}
+
+// now is what is on the glass: the eye brings each change, so it is here already.
+func (r *robot) now(context.Context) (*image.RGBA, error) {
+	if is := r.paint.Now(); is != nil {
+		return is, nil
+	}
+	return nil, errors.New("nothing has come from the phone yet")
+}
+
+// openApp opens an app of the phone, also one that came with Android or that its owner has installed himself.
+func (r *robot) openApp(ctx context.Context, name string) error {
+	if shut, err := r.phone.Shut(ctx); err != nil {
+		return err
+	} else if shut {
+		return errors.New("its owner has set a screen lock, and has not opened it")
+	}
+	app, err := r.phone.Named(ctx, name)
+	if errors.Is(err, android.ErrNoActivity) {
+		return errNotThere
+	}
+	if err != nil {
+		return err
+	}
+	return r.phone.Open(ctx, app, false)
 }
 
 // write types a text. The ends of its lines and fields are keys for an app, never letters.

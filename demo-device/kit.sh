@@ -62,6 +62,7 @@ if [ "$1" = --stay ]; then
   fill "$to/demo"
   ready "$to/demo"
   build ./try/stay "$to/stay"
+  (cd "$here/../cmd/iogrid" && GOWORK=off CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -buildvcs=false -ldflags='-s -w' -o "$to/iogrid" .)
   mkdir -p "$to/keeper"
   install -m 0644 "$here"/try/stay/keeper-ios/* "$to/keeper/"
   install -m 0755 "$here/try/stay/stay-iphone.sh" "$to/stay.sh"

@@ -33,6 +33,8 @@ passwords there. A phone that you made as a temporary one keeps nothing.
 
 Where we do not keep the data of phones, the page says so, and the app starts fresh each time. The rest of this page is about links for others.
 
+**For an AI agent or a test of yours** there is the same phone by commands: [Let an agent test your app on a phone](./test-with-an-agent.md).
+
 ## Make the link
 
 1. Build for the simulator, with the app as a result. Say nothing about the signature: Xcode signs the app locally, and
@@ -96,7 +98,7 @@ Where we do not keep the data of phones, the page says so, and the app starts fr
 | `GET /v1/builds/{id}/demo-links` | the links of a build with the limits that you have set, without their `url`. `ended_why: "app_does_not_start"`: see below |
 | `PUT /v1/builds/{id}/demo-links/{link}` | gives a link other limits, all of them at once: what you leave out has none any more. `200` with the link; `404` when it is over |
 | `DELETE /v1/builds/{id}/demo-links/{link}` | ends a link at once, and the demo that runs with it: `204` |
-| `GET /v1/demos` | your phones that run now, whoever has started them: `{"demos": [{"id", "link_id", "build_id", "app", "platform", "state", "created_at", "picture_at"}]}` |
+| `GET /v1/demos` | the phones of your links that run now, whoever has started them: `{"demos": [{"id", "link_id", "build_id", "app", "platform", "state", "created_at", "picture_at"}]}` |
 | `DELETE /v1/demos/{id}` | ends one of them: `204`, also when it has ended already |
 
 | Answer | Why |
@@ -196,7 +198,7 @@ A simulated iPhone has no camera, no push messages, no VPN and no phone calls.
 | your demos at a time | 2: in all your workspaces together, and in one workspace for all its people together |
 | the app, packed | 250 MB |
 
-A demo runs as a build of your workspace: it is in `GET /v1/builds`, its minutes count like
+A demo of a link runs as a build of your workspace: it is in `GET /v1/builds`, its minutes count like
 those of a build, and its log is yours to read. It costs 0.5 GRID for each minute that has begun, however long it is open: only a phone of "My phones" gets
 cheaper after 20 minutes. **You pay from the moment in which the phone is there** (its first picture) to the end, without the time in
 which its connection was broken. The start of the machine costs nothing, and neither does a phone that never comes. For that a Mac works without pay, so

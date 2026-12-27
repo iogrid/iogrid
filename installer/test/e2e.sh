@@ -103,6 +103,18 @@ script_for() { # NAME=value ...
         *) echo "$script" ;;
     esac
 }
+# What a Mac gets depends on its memory: 7 GB on the one of a pull request, 8 on the one of a release.
+# Each of them has to go both ways, so the script is served with 8 and with 16 GB in the place of
+# that number, and nothing else is different. The program itself always sees what there is.
+if [ "$os" = darwin ]; then
+    for memory in 8 16; do
+        sed 's/[$](sysctl -n hw[.]memsize)/'"$((memory * 1073741824))/" "$here/../install.sh" >"$work/www/with-$memory-GB"
+        if grep -n memsize "$work/www/with-$memory-GB" || cmp -s "$here/../install.sh" "$work/www/with-$memory-GB"; then
+            echo "install.sh asks in another way for the memory" >&2
+            exit 1
+        fi
+    done
+fi
 offer() { # <program file>: what the download server has from now on
     cp "$1" "$work/www/latest/$file"
     (cd "$work/www/latest" && { sha256sum "$file" 2>/dev/null || shasum -a 256 "$file"; } >"$file.sha256")
@@ -213,6 +225,15 @@ by_hand() { # <command...>
     (cd "$work/by hand" && exec nohup "$@" </dev/null >"$work/hand.log" 2>&1) &
 }
 only_the_service() { same "$(processes)" "$(service_pid)" "$1: running programs"; }
+# On a Mac: the real ones, from the releases of their maker.
+tools_are_right() {
+    same "$(stat -f %u:%Sg:%Mp%Lp "$tools/softnet")" 0:_iogrid:4750 "owner and rights of Softnet"
+    same "$(stat -f %u:%Mp%Lp "$tools")" 0:0755 "owner and rights of $tools"
+    sudo -u _iogrid "$tools/softnet" --version || fail "Softnet does not start in the account of the service"
+    same "$("$tools/tart.app/Contents/MacOS/tart" --version)" "$(sed -n 's/^TART=//p' "$here/../install.sh")" "version of Tart"
+    codesign --verify --strict "$tools/tart.app" || fail "the signature of Tart"
+    if "$tools/softnet" --version 2>/dev/null; then fail "Softnet starts in every account"; fi
+}
 
 # ------------------------------------------------------------------ the way
 step "No code and not paired: nothing is installed"
@@ -302,7 +323,7 @@ if [ "$os" = darwin ]; then
     # Files of somebody else, for example of a tunnel to this Mac.
     echo "not of iogrid" >"$state/id_ed25519"
     # Nothing has moved when the new program does not come up.
-    script=install
+    script=with-16-GB
     offer "$work/broken"
     install_with IOGRID_IOS_RUNNER=tart
     same "$rc" 3 "exit code of a try that fails"
@@ -322,6 +343,7 @@ same "$(provider_id)" "$id" "provider id"
 same "$(hash_of "$state/key.pem")" "$key" "key"
 same "$(machines_of "$owner")" "$machines" "machines on the server"
 if [ "$os" = darwin ]; then
+    script=install
     same "$(ls -A "$HOME/.iogrid")" id_ed25519 "files left in the folder of the person"
     same "$(cat "$HOME/.iogrid/id_ed25519")" "not of iogrid" "the file of somebody else"
     rm -r "$HOME/.iogrid"
@@ -350,13 +372,7 @@ if [ "$os" = darwin ]; then
     launchctl print system/org.iogrid.update >/dev/null || fail "the service that gets new versions is not loaded"
     same "$(sudo stat -f %Su:%Lp "/Library/Application Support/iogrid/tools.sock")" _iogrid:600 "owner and rights of the socket for the tools"
     same "$(sudo stat -f %Su:%Lp "/Library/Application Support/iogrid/vm.sock")" _iogrid:600 "owner and rights of its socket"
-    # The real ones, from the releases of their maker.
-    same "$(stat -f %u:%Sg:%Mp%Lp "$tools/softnet")" 0:_iogrid:4750 "owner and rights of Softnet"
-    same "$(stat -f %u:%Mp%Lp "$tools")" 0:0755 "owner and rights of $tools"
-    sudo -u _iogrid "$tools/softnet" --version || fail "Softnet does not start in the account of the service"
-    same "$("$tools/tart.app/Contents/MacOS/tart" --version)" "$(sed -n 's/^TART=//p' "$here/../install.sh")" "version of Tart"
-    codesign --verify --strict "$tools/tart.app" || fail "the signature of Tart"
-    if "$tools/softnet" --version 2>/dev/null; then fail "Softnet starts in every account"; fi
+    tools_are_right
     # This Mac is too small for builds. What the program must not say is that a tool is
     # missing or could be replaced.
     for _ in $(seq 30); do
@@ -385,6 +401,28 @@ fi
 nothing_runs
 sudo rm "$program"
 nothing_installed "after uninstall"
+
+if [ "$os" = darwin ]; then
+    step "A Mac with 8 GB, the same IOGRID_IOS_RUNNER=tart: it is too small for that and gets no tools, until its owner says yes to phones"
+    script=with-8-GB
+    install_with "IOGRID_PAIR_CODE=$(code)" IOGRID_IOS_RUNNER=tart
+    script=install
+    same "$rc" 0 "exit code"
+    is_up || fail "status: $(cat "$work/status")"
+    [ ! -e "$tools" ] || fail "a program with the rights of root is here, and nothing that needs it"
+    grep -q "This Mac has 8 GB: it runs Android phones\. Building apps and iPhones need 16\. .* To switch the phones on: iogridd connect" "$work/out" \
+        || fail "it does not say what this Mac can do"
+    as_state grep -q '^ios_runner = "tart"' "$state/config.toml" || fail "it lost the answer"
+    if as_state grep '^android_builds = true' "$state/config.toml"; then fail "a yes to builds is none to phones"; fi
+    # After the yes in the browser launchd starts this as root (daemon/crates/workload-ios/src/tools_job.rs).
+    # shellcheck disable=SC2024 # everybody can read the script
+    sudo env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin /bin/sh -s vm-tools put <"$here/../install.sh" || fail "root cannot get the tools"
+    tools_are_right
+    "$program" uninstall
+    nothing_runs
+    sudo rm "$program"
+    nothing_installed "after uninstall"
+fi
 
 step "First installation: the code is on no command line and not in root's environment"
 offer "$work/seen/program"

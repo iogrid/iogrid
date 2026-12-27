@@ -184,6 +184,13 @@ func (d *Door) pick(ctx context.Context, m Model, tried map[string]bool) (progra
 		}
 		runs = append(runs, some...)
 	}
+	var left []string
+	for _, run := range runs {
+		if !tried[run.ID] {
+			left = append(left, run.ProviderID)
+		}
+	}
+	d.Lines.Await(ctx, left...)
 	mathrand.Shuffle(len(runs), func(i, j int) { runs[i], runs[j] = runs[j], runs[i] })
 	owners := map[string]string{}
 	for _, run := range runs {
@@ -246,9 +253,6 @@ func (d *Door) computer(ctx context.Context, id string) (Computer, error) {
 	return now, nil
 }
 
-// lineHeader is set by the line and never by a program (docs/contracts/line-v1.md, section 5).
-const lineHeader = "Iogrid-Line"
-
 // try makes the call at one copy. again: another copy may be asked.
 func (d *Door) try(ctx context.Context, c call, run programs.Run, owner string) (_ *answer, no *failure, again bool) {
 	id := newID()
@@ -288,8 +292,13 @@ func (d *Door) try(ctx context.Context, c call, run programs.Run, owner string) 
 	resp, err := d.Lines.Do(within, run.ProviderID, run.ID, req)
 	if err != nil {
 		finish(0, "gone")
-		if errors.Is(err, context.DeadlineExceeded) {
+		switch {
+		case errors.Is(err, context.DeadlineExceeded):
 			return nil, late, false
+		case errors.Is(err, line.ErrBusy):
+			return nil, full, true
+		case errors.Is(err, line.ErrNoRun): // its model has just ended
+			return nil, nobody, true
 		}
 		return nil, broken, true
 	}
@@ -300,10 +309,7 @@ func (d *Door) try(ctx context.Context, c call, run programs.Run, owner string) 
 		}}, nil, false
 	}
 	defer func() { _ = resp.Body.Close() }()
-	said := ""
-	if resp.Header.Get(lineHeader) == "" {
-		said = message(resp.Body)
-	}
+	said := message(resp.Body)
 	finish(0, "status "+strconv.Itoa(resp.StatusCode)) // not its text, which is the computer's
 	switch {
 	case resp.StatusCode == http.StatusServiceUnavailable, resp.StatusCode == http.StatusTooManyRequests:

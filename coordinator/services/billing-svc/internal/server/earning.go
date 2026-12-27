@@ -70,6 +70,7 @@ type earningJSON struct {
 	State       string     `json:"state"`
 	Phone       bool       `json:"phone"`
 	Program     bool       `json:"program,omitempty"`
+	AI          bool       `json:"ai,omitempty"`
 	Running     bool       `json:"running"`
 	ClosedAt    time.Time  `json:"closed_at"`
 	PayableFrom time.Time  `json:"payable_from"`

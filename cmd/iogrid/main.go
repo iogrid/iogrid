@@ -1,9 +1,12 @@
-// iogrid — customer-facing CLI: builds of iPhone and Android apps, and the P2P VPN.
+// iogrid — customer-facing CLI: builds of iPhone and Android apps, phones for a program, programs on other
+// people's computers, and the P2P VPN.
 //
 // Customers download the binary (installer/install-cli.sh, or the newest
 // GitHub release), then:
 //
 //	iogrid build --command "xcodebuild ..."  # build the present folder, see build.go
+//	iogrid phone open "My Android phone"     # a phone in the cloud, see phone.go
+//	iogrid up IMAGE --port 8080              # an own program that stays, see programs.go
 //	iogrid login --api-key=KEY --customer-id=ID  # stores the key for the VPN
 //	iogrid vpn connect --region us-east-1   # bring tunnel up
 //	iogrid vpn status                       # show current session
@@ -47,10 +50,10 @@ type credentials struct {
 }
 
 type sessionState struct {
-	SessionID  string    `json:"session_id"`
-	Region     string    `json:"region"`
-	InterfaceName string `json:"interface_name"`
-	ConnectedAt time.Time `json:"connected_at"`
+	SessionID     string    `json:"session_id"`
+	Region        string    `json:"region"`
+	InterfaceName string    `json:"interface_name"`
+	ConnectedAt   time.Time `json:"connected_at"`
 }
 
 func main() {
@@ -62,6 +65,10 @@ func main() {
 	switch os.Args[1] {
 	case "build":
 		os.Exit(cmdBuild(os.Args[2:]))
+	case "phone":
+		os.Exit(cmdPhone(os.Args[2:]))
+	case "up", "run", "ls", "logs", "stop":
+		os.Exit(cmdProgram(os.Args[1], os.Args[2:]))
 	case "login":
 		cmdLogin(os.Args[2:])
 	case "logout":
@@ -101,11 +108,15 @@ func main() {
 }
 
 func printUsage() {
-	fmt.Fprintln(os.Stderr, `iogrid — builds of iPhone and Android apps, and a P2P VPN for residential exit IPs
+	fmt.Fprintln(os.Stderr, `iogrid — builds of iPhone and Android apps, phones to test them on, your programs on other people's computers, and a P2P VPN
 
 Usage:
   iogrid build --command CMD      # build the app in this folder ("iogrid build --help")
-  iogrid login --api-key=KEY --customer-id=ID    # for the VPN; builds take IOGRID_API_KEY
+  iogrid phone new|open|look|tap  # use a phone in the cloud ("iogrid phone --help")
+  iogrid up IMAGE --port 8080     # your program on somebody's computer, it stays ("iogrid up --help")
+  iogrid run IMAGE -- ARGUMENTS   # the same, and it ends by itself
+  iogrid ls | logs PROGRAM | stop PROGRAM
+  iogrid login --api-key=KEY --customer-id=ID    # for the VPN; the others take IOGRID_API_KEY
   iogrid vpn connect --region <r> [--coordinator=URL]
   iogrid vpn run --region <r>     # connect + heartbeat-loop (recommended)
   iogrid vpn regions              # list available regions

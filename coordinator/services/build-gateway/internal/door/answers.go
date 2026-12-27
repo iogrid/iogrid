@@ -21,7 +21,7 @@ func refuse(w http.ResponseWriter, status int, code, message string) {
 }
 
 func notFound(w http.ResponseWriter) {
-	refuse(w, http.StatusNotFound, "not_found", "There is no such program here, or it takes no requests because it has no port.")
+	refuse(w, http.StatusNotFound, "not_found", "There is no such program here.")
 }
 
 func notReady(w http.ResponseWriter) {

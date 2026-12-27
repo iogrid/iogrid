@@ -211,6 +211,10 @@ What keeps an app from the machine (adb, its services, the sockets) is the same 
 - **At the end of an iPhone** the home screen comes to the front and iOS is asked, by its own log, which apps still run: the last one gets the time to write down what it has,
   as on a phone in the hand. That log is read from before the owner gets the phone, or an app that he opened first would be missed.
 
+- **What is on the glass now** (`still.go`; [the contract](../docs/contracts/demo-v1/README.md#what-is-on-the-glass-now)) is for a program that uses the phone. On Android the picture is
+  the newest one of the film, before it is packed (`internal/paint/still.go`); of an iPhone it is a screenshot by `simctl`. Both are made smaller here. The texts of an Android come from `Reader.java` through Android's own
+  accessibility service, and `internal/android/texts.go` makes of them what a person would read and press. One question at a time, beside the film and the fingers.
+
 ## A phone that stays
 
 The machine under a phone is new each time. When the order has `PHONE_DATA_URL` and `PHONE_KEY`, the phone's data comes from the service before
@@ -277,5 +281,6 @@ versions before stay as they are, and the service decides which one is next.
 | `TRIAL=1 bash check.sh -run AndroidTrial .` | the trial below against the made-up phone, two minutes |
 | `bash kit-android.sh --try <folder>`, then in a Debian 13 machine for arm64 `bash try.sh` | the whole demo with a small app against a stand-in for relay and visitor, and then `iogrid-phone`: start, touch to picture, text in several scripts, the edges of the glass, the ways out of the app, what the app reaches of the machine, turning, a page inside the app, pictures a second, a crash. Lines that begin with `WRONG` say what is; numbers, pictures and films are in `build/` |
 | `TRIAL=1 bash check.sh -run StayTrial .` | the next two against the made-up phones, four minutes |
+| `env WHOLE=1 SHORT=agent WEB=1 bash stay.sh`, in the folders of the next two | a program uses the phone with our tool `iogrid phone`, which the kit puts beside the trial: looks, taps by a text, types, opens an app and a web page by its name, pauses. It says how long a tap and a look take |
 | `bash kit-android.sh --stay <folder>`, then in a Debian 13 machine for arm64 `bash stay.sh` | a phone that stays, against a stand-in for the service: an app that keeps a sign-in, a database and a count is opened, saved in use and at the end, and opened again in a phone that is new; the machine vanishes; the program is ended; the next version of the app and the one before it; data that is broken; an app without a signature. Each case prints `GOOD` or `BAD`. The phone's data lies in `out/phone.data`: beside `stay.sh` in the next machine, it is the first phone that is opened there |
 | `bash kit.sh --stay <folder>`, then on a Mac in a machine for one order `bash stay.sh` | the same cases with an iPhone. The app keeps things in the keychain, a setting, a file, a shared folder, a database and a file in its memory, and writes without a pause, so that a copy that is not of one moment is seen. For each new machine all that was in the iPhone of the machine at first is laid back, so an opening takes as long as in a new one: only for a machine that is thrown away. `env SHORT=1 bash stay.sh`: three openings only |

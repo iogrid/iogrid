@@ -33,26 +33,19 @@ const (
 	comeAgain = "5"
 )
 
-// Lines are the computers that are connected. line.Server has them.
-type Lines interface {
-	line.Lines
-	// Await says whether one of these computers is there, and waits for them when this pod is new.
-	Await(ctx context.Context, providerIDs ...string) bool
-}
-
 // Door is the handler of /v1/programs/{id}/http and everything below it.
 type Door struct {
 	log       *slog.Logger
 	customers auth.Validator
 	directory programs.Directory
-	lines     Lines
+	lines     line.Lines
 	within    time.Duration // answerWithin; shorter in tests
 
 	mu   sync.Mutex
 	open map[string]int // the requests that are open, by program and by run
 }
 
-func New(log *slog.Logger, customers auth.Validator, directory programs.Directory, lines Lines) *Door {
+func New(log *slog.Logger, customers auth.Validator, directory programs.Directory, lines line.Lines) *Door {
 	return &Door{log: log, customers: customers, directory: directory, lines: lines, within: answerWithin, open: map[string]int{}}
 }
 
@@ -139,6 +132,9 @@ func (d *Door) pick(ctx context.Context, w http.ResponseWriter, r *http.Request,
 	switch {
 	case errors.Is(err, programs.ErrNotFound):
 		notFound(w)
+		return programs.Run{}, nil, false
+	case errors.Is(err, programs.ErrNoPort):
+		refuse(w, http.StatusConflict, "no_port", "This program takes no requests: it was ordered without a port.")
 		return programs.Run{}, nil, false
 	case err != nil:
 		d.fault(w, r, "the runs of a program could not be read", err)

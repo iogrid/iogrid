@@ -127,6 +127,7 @@ func (d *CreditDeps) balance(w http.ResponseWriter, r *http.Request) {
 
 		Program  bool `json:"program,omitempty"`  // a customer's program
 		Programs int  `json:"programs,omitempty"` // and from so many runs of programs
+		AI       bool `json:"ai,omitempty"`       // answers of AI; of what was earned: some of it
 	}
 	b, err := d.Ledger.Balance(r.Context(), workspace)
 	out := struct {

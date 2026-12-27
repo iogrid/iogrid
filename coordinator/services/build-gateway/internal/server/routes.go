@@ -35,6 +35,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -145,7 +146,7 @@ func (h *handlers) mount(r chi.Router) {
 			h.balance(w, r, id.WorkspaceID)
 		})
 		r.Group(func(r chi.Router) {
-			r.Use(onlyIDs)
+			r.Use(onlyIDs, h.noPhones)
 			r.With(limit).Get("/{id}", h.getBuild)
 			r.With(limit).Delete("/{id}", h.cancelBuild)
 			r.With(limit).Delete("/{id}/lease", h.endLease)
@@ -154,6 +155,11 @@ func (h *handlers) mount(r chi.Router) {
 			r.With(idle).Get("/{id}/logs", h.streamLogs)
 			r.With(idle).Get("/{id}/artifacts/{name}", h.getArtifact(h.deps.Service.OpenResult))
 			r.With(idle).Get("/{id}/artifacts-on-failure/{name}", h.getArtifact(h.deps.Service.OpenOnFailure))
+		})
+		// Without noPhones: a phone has no results, so there is no link to it, and nothing here reaches its machine.
+		// These routes read the whole body before they ask the database.
+		r.Group(func(r chi.Router) {
+			r.Use(onlyIDs)
 			h.linkRoutes(r.With(h.needInstalls, limit), makerWaits, func(r *http.Request) string {
 				id, _ := auth.IdentityFrom(r.Context())
 				return id.WorkspaceID
@@ -521,6 +527,26 @@ func onlyIDs(next http.Handler) http.Handler {
 			return
 		}
 		next.ServeHTTP(w, r)
+	})
+}
+
+// noPhones: the opening of a phone of "My phones" is no build for a key. A person may be signed in on that phone, and whoever cancels its
+// machine here ends it without a last save. A key has its own phones at /v1/phones (ADR 0013).
+func (h *handlers) noPhones(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		id, _ := auth.IdentityFrom(r.Context())
+		// The limits of the routes begin behind this, and some of them have none.
+		ask, cancel := context.WithTimeout(r.Context(), time.Minute)
+		b, err := h.deps.Service.Get(ask, id.WorkspaceID, chi.URLParam(r, "id"))
+		cancel()
+		switch {
+		case err != nil: // nobody knows what it is
+			h.serviceError(w, r, err)
+		case b.OpensPhone():
+			notFound(w)
+		default:
+			next.ServeHTTP(w, r)
+		}
 	})
 }
 

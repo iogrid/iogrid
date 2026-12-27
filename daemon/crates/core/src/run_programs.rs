@@ -102,10 +102,19 @@ async fn cards() -> Option<Vec<Card>> {
     None
 }
 
+/// Whether the place is one that is made up, for coordinator/tests/builds. Never so in a release.
+#[cfg(target_os = "linux")]
+fn is_a_test() -> bool {
+    cfg!(feature = "stand-in-mac") && std::env::var_os("IOGRID_TEST_PLACE").is_some()
+}
+
 /// The service of root may start a little later than this program. `None`: it is not there.
 #[cfg(target_os = "linux")]
 async fn cards() -> Option<Vec<Card>> {
     use iogrid_workload_program::{host::SOCKET, socket::Remote};
+    if is_a_test() {
+        return Some(Vec::new());
+    }
     let place = Remote::new(SOCKET);
     for _ in 0..12 {
         match place.cards().await {
@@ -137,20 +146,41 @@ pub(crate) fn spawn(
     tokio::sync::watch::Sender<bool>,
     tokio::task::JoinHandle<()>,
 ) {
+    use iogrid_workload_program::{host::SOCKET, socket::Remote};
+    #[cfg(feature = "stand-in-mac")]
+    if is_a_test() {
+        let place = iogrid_workload_program::made_up::MadeUp::new(Duration::from_millis(500));
+        return spawn_in(place, config, http, scheduler, renewal, tell);
+    }
+    spawn_in(Remote::new(SOCKET), config, http, scheduler, renewal, tell)
+}
+
+#[cfg(target_os = "linux")]
+fn spawn_in(
+    place: impl iogrid_workload_program::Place,
+    config: &DaemonConfig,
+    http: reqwest::Client,
+    scheduler: iogrid_scheduler::SchedulerHandle,
+    renewal: std::sync::Arc<Renewal>,
+    tell: impl Fn(String) + Send + Sync + 'static,
+) -> (
+    tokio::sync::watch::Sender<bool>,
+    tokio::task::JoinHandle<()>,
+) {
     use crate::renewal::Work;
-    use iogrid_workload_program::{host::SOCKET, poll::Service, socket::Remote, worker::Worker};
+    use iogrid_workload_program::{poll::Service, worker::Worker};
     use std::sync::Arc;
-    let (end, ends) = tokio::sync::watch::channel(false);
+    use tokio::sync::watch;
+    let (end, ends) = watch::channel(false);
     let (state_dir, internet) = (config.state_dir.clone(), config.share_connection);
     let service = Service::new(http, &config.coordinator_url, &config.provider_id);
+    let base_url = config.coordinator_url.clone();
+    // Without one nothing of this works, and the log has said so.
+    let credential = crate::provider_token(config).unwrap_or_default();
     let task = tokio::spawn(async move {
-        // Whoever has a program with an address keeps a line open to us, and asks `Worker::door` for each
-        // request. The line is a part of its own (iogrid-line, docs/contracts/line-v1.md): `keep_open` gets
-        // `worker.door()` and `up`. Until it is here nothing says that the line stands, and so this computer
-        // names no program that it could take.
-        let (up, line) = tokio::sync::watch::channel(false);
+        let (up, line) = watch::channel(false);
         let yes = Arc::new(AtomicBool::new(true));
-        let place = Arc::new(Remote::new(SOCKET));
+        let place = Arc::new(place);
         let (says, now) = (Arc::clone(&yes), Arc::clone(&renewal));
         let allows = move || {
             allowed(
@@ -161,6 +191,16 @@ pub(crate) fn spawn(
             )
         };
         let worker = Worker::new(place, service, allows, line);
+        // Requests to the programs come in through the line (docs/contracts/line-v1.md). It stays open until
+        // the last program has ended, and while it does not stand this computer takes none.
+        let (end_line, line_ends) = watch::channel(false);
+        let door = worker.door();
+        let line = async {
+            match reqwest::header::HeaderValue::try_from(format!("Bearer {credential}")) {
+                Ok(it) => iogrid_line::keep_open(base_url, it, door, up, line_ends).await,
+                Err(_) => tracing::error!("the credential of this computer is not one"),
+            }
+        };
         let cards = cards().await.unwrap_or_default();
         renewal.set_work(Work::Programs, 0, false);
         let work = worker.run(
@@ -174,11 +214,14 @@ pub(crate) fn spawn(
             watch_the_yes(&state_dir, &yes).await;
             std::future::pending::<()>().await;
         };
-        tokio::select! {
-            () = work => {}
-            () = watch => {}
-        }
-        drop(up);
+        let work = async {
+            tokio::select! {
+                () = work => {}
+                () = watch => {}
+            }
+            end_line.send_replace(true);
+        };
+        tokio::join!(work, line);
     });
     (end, task)
 }

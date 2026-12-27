@@ -144,7 +144,10 @@ impl Keeper {
             "http" => url.as_str().replacen("http", "ws", 1),
             other => return Err(format!("{other} is no way to ioGrid")),
         };
-        let roots = RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+        #[allow(unused_mut)]
+        let mut roots = RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+        #[cfg(feature = "test-ca")]
+        trust_the_test(&mut roots)?;
         set(&up, false);
         Ok(Self {
             url,
@@ -325,6 +328,17 @@ impl Keeper {
         }
         Err(last)
     }
+}
+
+/// The certificate authority of a test, whose services have no public name.
+#[cfg(feature = "test-ca")]
+fn trust_the_test(roots: &mut RootCertStore) -> Result<(), String> {
+    use rustls::pki_types::{pem::PemObject, CertificateDer};
+    let Some(file) = std::env::var_os("IOGRID_TEST_CA") else {
+        return Ok(());
+    };
+    let authority = CertificateDer::from_pem_file(file).map_err(|e| e.to_string())?;
+    roots.add(authority).map_err(|e| e.to_string())
 }
 
 /// With the certificates that this program brings along, as for its other calls (see the workspace's
