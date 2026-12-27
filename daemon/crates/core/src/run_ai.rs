@@ -23,6 +23,8 @@ use iogrid_workload_program::worker::Allowed;
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 
+use crate::run_programs;
+
 /// Before the next try when something else has this Mac, or its owner has paused it.
 const SOON: Duration = Duration::from_secs(60);
 /// Before the next try when something is missing: space on the disk, or our releases do not answer.
@@ -550,6 +552,22 @@ fn marks_of(state_dir: &std::path::Path, boot: &str) -> io::Result<Marks> {
     Marks::open(state_dir.join("ai-marks"), env!("CARGO_PKG_VERSION"), boot)
 }
 
+/// What the owner allows our own models at this moment. One of them never ends by itself, so a new version of
+/// iogridd would wait for it for ever, and with it every build and phone. It leaves for that as well, and comes
+/// back after it. A customer's program does not: see [`run_programs::allowed`].
+fn allowed(
+    yes: bool,
+    paused: Option<String>,
+    renewal: &crate::renewal::Renewal,
+    internet: bool,
+) -> Allowed {
+    let now = run_programs::allowed(yes, paused, renewal, internet);
+    Allowed {
+        nothing_at_all: now.nothing_new.is_some(),
+        ..now
+    }
+}
+
 /// Begins to get the models ready and to ask for programs. It ends, with everything that runs here, when `true`
 /// is sent.
 pub(crate) fn spawn(
@@ -570,7 +588,7 @@ pub(crate) fn spawn(
     use iogrid_workload_program::{poll::Service, worker::Worker};
 
     use crate::renewal::Work;
-    use crate::run_programs::{allowed, watch_the_yes};
+    use crate::run_programs::watch_the_yes;
 
     let (end, ends) = tokio::sync::watch::channel(false);
     let config = config.clone();
@@ -684,6 +702,22 @@ mod tests {
 
     fn marks(state_dir: &std::path::Path, boot: &str) -> Marks {
         marks_of(state_dir, boot).unwrap()
+    }
+
+    #[test]
+    fn our_models_leave_for_a_new_version() {
+        use crate::renewal::{Hold, Renewal};
+        let renewal = Renewal::new(Arc::default());
+        let ours = || allowed(true, None, &renewal, false);
+        assert_eq!(ours(), Allowed::default());
+        renewal.hold(Hold::New);
+        assert!(ours().nothing_at_all && ours().nothing_new.is_some());
+        // A customer's program stays until it has ended.
+        assert!(!run_programs::allowed(true, None, &renewal, false).nothing_at_all);
+        renewal.hold(Hold::No);
+        assert_eq!(ours(), Allowed::default());
+        assert!(allowed(true, Some("paused".into()), &renewal, false).nothing_at_all);
+        assert!(allowed(false, None, &renewal, false).nothing_at_all);
     }
 
     fn ready(state_dir: &std::path::Path, boot: &str) -> GetReady {
