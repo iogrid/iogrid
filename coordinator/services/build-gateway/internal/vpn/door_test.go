@@ -3,6 +3,7 @@ package vpn
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -11,7 +12,10 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/iotest"
 	"time"
+
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/line"
 )
 
 func TestTheWordsAreThoseOfTheContract(t *testing.T) {
@@ -309,6 +313,45 @@ func TestAComputerThatGoesAway(t *testing.T) {
 	// It comes back, and nobody has to do anything.
 	w.its.connect(t, w.line)
 	w.phone(pass).mustConnect(t, "shop.example:443").says(t, "again")
+}
+
+// cutLine ends in the middle of an answer, as a WebSocket does whose other end is gone.
+type cutLine struct{ line.Lines }
+
+func (l cutLine) Do(ctx context.Context, id, run string, r *http.Request) (*http.Response, error) {
+	resp, err := l.Lines.Do(ctx, id, run, r)
+	if err == nil && resp.StatusCode == http.StatusOK {
+		half := io.MultiReader(strings.NewReader("half a page"), iotest.ErrReader(fmt.Errorf("read a frame: %w", io.EOF)))
+		resp.Body = struct {
+			io.Reader
+			io.Closer
+		}{half, resp.Body}
+	}
+	return resp, err
+}
+
+func TestALineThatIsCutIsNotTheLastWordOfTheWebsite(t *testing.T) {
+	w := newWorld(t)
+	w.Lines = cutLine{w.line}
+	w.its.connect(t, w.line)
+	_, pass := w.device(t)
+	w.phone(pass).mustConnect(t, "shop.example:443").breaksOff(t)
+}
+
+// A phone holds a connection open for minutes in which nothing comes.
+func TestAConnectionThatIsSilentGoesOn(t *testing.T) {
+	w := newWorld(t)
+	w.its.connect(t, w.line)
+	_, pass := w.device(t)
+	conn := w.phone(pass).mustConnect(t, "shop.example:443")
+	conn.says(t, "hello")
+	for range 3 {
+		w.forget()
+	}
+	conn.says(t, "still here")
+	if w.all()[pass] == nil {
+		t.Error("the device is in no list")
+	}
 }
 
 func TestManyConnectionsAtOnce(t *testing.T) {

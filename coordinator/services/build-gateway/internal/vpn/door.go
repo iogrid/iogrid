@@ -516,7 +516,8 @@ func (d *Door) carry(w http.ResponseWriter, r *http.Request, v *visit, to string
 				return
 			}
 		}
-		if errors.Is(err, io.EOF) {
+		// Only io.EOF itself is the last word of the website. A line that is cut may have one inside of its error.
+		if err == io.EOF {
 			return
 		}
 		if err != nil {
