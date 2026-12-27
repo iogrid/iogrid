@@ -685,6 +685,21 @@ SELECT count(*) FROM users u WHERE deleted_at IS NOT NULL
 
 **What becomes of a deletion:** `SELECT user_id, ends_at, held, begun_at, erased_at, next_at FROM leavings ORDER BY next_at;` in the database of `identity-svc`. `held` is what stands in the way, and the person reads it on the page. A row with `begun_at` and no `erased_at` for longer than some minutes: the log of `gateway-bff` names the service that does not answer. It goes on by itself when that service is back. In the log of `build-gateway`, `runs are not over yet, or not charged` means that `workloads-svc`, `providers-svc` or `billing-svc` does not answer it; and `Programs have to be switched on for that` means that programs were switched off while some still ran: set `BUILD_GATEWAY_PROGRAMS=on` again until the row is gone. A row with `erased_at` goes ten minutes later.
 
+**After a restore of the databases** the accounts that were deleted since that copy are there again, with name and address, and nothing notices it by itself. So, before people come in again:
+
+1. Who were they? Their numbers stay in `identity-svc` for ever. Ask the database from before the restore, and when it cannot be read any more the newest copy that can: `SELECT id FROM users WHERE deleted_at > '<time of the restored copy>';`. For the hours after that newest copy, the log of `gateway-bff` has the line `an account that its owner deletes` with the `user_id`.
+2. In the restored database of `identity-svc`, with these numbers:
+
+```sql
+INSERT INTO leavings (user_id, ends_at, next_at, gives_up)
+SELECT id, now(), now(), 9223372036854775807 FROM users
+ WHERE deleted_at IS NULL AND id = ANY ('{<id>,<id>}'::uuid[])
+ON CONFLICT (user_id) DO UPDATE SET ends_at = now(), next_at = now(), gives_up = EXCLUDED.gives_up, held = ''
+ WHERE leavings.begun_at IS NULL;
+```
+
+`gateway-bff` deletes them in its next round, within minutes, as on their last day. Look at the table as above: `held` says what stands in the way of one of them, and here nobody else will end it.
+
 **Way back,** the last one first: `web` and `admin`, `gateway-bff`, then the others in any order. The images before are enough: leave the tables. While an account is on its way out (`begun_at` is set) keep `gateway-bff` until the row is gone, or nobody goes on with it. An account whose row has `erased_at` cannot be brought back by any image, only by a backup. Never run `0013` backwards: it takes the names of who made which key, and the wishes to go.
 
 ### Mails that people need
