@@ -36,12 +36,20 @@ const (
 const passHeader = "Iogrid-Pass"
 
 const (
-	// maxOpen is how many connections of one device are open at once: what one line carries.
-	maxOpen = 128
+	// places is how many connections are open at once through one computer, all devices of its owner together.
+	// They have places of their own on its line and take none from the programs of customers (the contract,
+	// section 4). Fewer than the line and the computer have for them, so that a question gets through as well
+	// (Yes), and a connection that ends there a moment later than here is in nobody's way.
+	places = 96
+	// waitsFor is how long a connection waits for one of them. A phone that waits goes on loading, and one that
+	// is refused at once shows a mistake.
+	waitsFor = 10 * time.Second
+	// maxAsked is what one device has open and waiting at the same time.
+	maxAsked = 128
 	// openWithin is a little more than what the computer has to look a name up and to connect.
 	openWithin = 12 * time.Second
-	// goodFor is how long a pass and the owner of a computer count without being looked up again, and how
-	// often what is open is counted and looked at.
+	// goodFor is how long a pass and its computer count without being looked up again, and how often what is
+	// open is counted and looked at.
 	goodFor = 10 * time.Second
 	// lookWithin is what one question to the database or to providers-svc has.
 	lookWithin = 3 * time.Second
@@ -52,124 +60,206 @@ const (
 // handInMail are the ports over which a mail program hands in its mail; 25 is where servers do.
 var handInMail = []uint16{25, 465, 587, 2525}
 
-// Owner says whose a computer is. Empty: nobody's any more.
-type Owner func(ctx context.Context, providerID string) (string, error)
+// Computer is what providers-svc knows of one.
+type Computer struct {
+	// Owner is empty when it is nobody's any more.
+	Owner string
+	// Country is where its address is, two capital letters, or empty if nobody knows.
+	Country string
+}
 
 // Door is where the devices come in.
 type Door struct {
 	Lines  line.Lines
 	Passes Passes
-	Owner  Owner
+	// Computer asks for one. Nobody else says whose it is and where it stands, also not our page.
+	Computer func(ctx context.Context, id string) (Computer, error)
+	// NotOfferedIn are countries: no computer there takes a device out.
+	NotOfferedIn []string
 	// Ours are our own domains. They go around the VPN, and who asks for them all the same is refused.
 	Ours []string
 	// GBADay is what a device may use in a day, both ways together.
 	GBADay int64
 	Logger *slog.Logger
 
+	// mu is held for a moment only, and never while a device is waited for.
 	mu      sync.Mutex
 	devices map[string]*device // by the pass
+	ways    map[string]*way    // by the computer
 }
 
-// device is one that has come in lately.
+// device is one that has come in lately. It is in the list of the door until it is gone, and both change together
+// while mu is held (drop). A connection is let in and counted while mu is held as well (enter). So there is none
+// that the list does not know, whatever happens at the same moment.
 type device struct {
 	mu    sync.Mutex // held while it is looked up, so that many connections at once ask once
+	gone  bool
+	why   error // it is gone, for those that waited for mu. nil: begin again
+	known bool
 	is    Device
 	good  time.Time // until then nobody has to look it up again
-	known bool
-
-	open  atomic.Int64
-	moved atomic.Int64 // bytes that are not in the table yet
-	today atomic.Int64
-	// ends is closed when everything that is open has to end. A new one takes its place.
+	doubt error     // nobody has answered the last time
+	// ends is over when everything that is open has to end. A new one takes its place.
 	ends context.Context
 	end  context.CancelCauseFunc
+
+	open  atomic.Int64 // and waiting
+	moved atomic.Int64 // bytes that are not in the table yet
+	today atomic.Int64
 }
 
 var (
-	errEnded  = errors.New("the pass was taken back")
 	errUsedUp = errors.New("the amount of today is used up")
+	errMany   = errors.New("too many connections at once")
+
+	// Why a computer does not take a device out, whatever its line says.
+	errNotTheirs  = errors.New("the computer is not in the account of this person")
+	errNotOffered = errors.New("we do not offer it in the country of the computer")
 )
 
 func (d *Door) limit() int64 { return d.GBADay * 1_000_000_000 }
 
-// enter returns the device with this pass if it may open a connection now.
-func (d *Door) enter(ctx context.Context, pass string) (*device, error) {
+// mayUse says whether the devices of a person may go out through a computer now. It is asked when a device is
+// added, when one comes in, and every goodFor for what is open: a laptop is taken to another country, a computer
+// goes to another account, and a country is added to the list. nil, errNotTheirs, errNotOffered, or that nobody
+// answers.
+func (d *Door) mayUse(ctx context.Context, owner, computer string) error {
+	its, err := d.Computer(ctx, computer)
+	switch {
+	case err != nil:
+		return err
+	case owner == "" || its.Owner != owner:
+		return errNotTheirs
+	case !offeredIn(its.Country, d.NotOfferedIn):
+		return errNotOffered
+	}
+	return nil
+}
+
+// isNo tells a no from a question that nobody has answered.
+func isNo(err error) bool {
+	return errors.Is(err, ErrNone) || errors.Is(err, errNotTheirs) || errors.Is(err, errNotOffered)
+}
+
+// visit is one connection of a device, from the moment it is let in.
+type visit struct {
+	dev      *device
+	computer string
+	// ends is over when the connection has to end.
+	ends context.Context
+}
+
+func (v *visit) leave() { v.dev.open.Add(-1) }
+
+// enter lets one connection of the device with this pass in, until it leaves.
+func (d *Door) enter(ctx context.Context, pass string) (*visit, error) {
 	if len(pass) != passLetters {
 		return nil, ErrNone
 	}
-	d.mu.Lock()
-	if d.devices == nil {
-		d.devices = map[string]*device{}
+	for {
+		if v, err := d.letIn(ctx, pass, d.listed(pass)); v != nil || err != nil {
+			return v, err
+		}
 	}
+}
+
+// listed returns the device with this pass, a new one if there is none.
+func (d *Door) listed(pass string) *device {
+	d.mu.Lock()
+	defer d.mu.Unlock()
 	dev, there := d.devices[pass]
 	if !there {
 		dev = &device{}
 		dev.ends, dev.end = context.WithCancelCause(context.Background())
+		if d.devices == nil {
+			d.devices = map[string]*device{}
+		}
 		d.devices[pass] = dev
 	}
-	d.mu.Unlock()
+	return dev
+}
 
+// letIn decides about one connection. Neither a visit nor an error: the device went out of the list meanwhile,
+// and the connection begins again.
+func (d *Door) letIn(ctx context.Context, pass string, dev *device) (*visit, error) {
 	dev.mu.Lock()
 	defer dev.mu.Unlock()
-	if now := time.Now(); !dev.known || now.After(dev.good) {
-		is, err := d.look(ctx, pass)
-		if err != nil {
+	if dev.gone {
+		return nil, dev.why
+	}
+	if !dev.known || time.Now().After(dev.good) {
+		if err := ctx.Err(); err != nil { // it was given up while it waited
 			if !dev.known {
-				d.forget(pass, dev)
+				d.drop(pass, dev, nil)
 			}
 			return nil, err
 		}
-		dev.is, dev.known, dev.good = is, true, now.Add(goodFor)
-		dev.today.Store(is.Today)
+		switch is, err := d.look(ctx, pass); {
+		case err == nil:
+			dev.is, dev.known, dev.good, dev.doubt = is, true, time.Now().Add(goodFor), nil
+			dev.today.Store(is.Today)
+		case dev.known && !isNo(err):
+			// Nobody answers. What is open goes on, and those that wait now need not ask as well.
+			dev.good, dev.doubt = time.Now().Add(time.Second), err
+		default: // a no counts at once, also for what is open
+			d.drop(pass, dev, err)
+			return nil, err
+		}
 	}
-	if dev.ends.Err() != nil {
-		return nil, context.Cause(dev.ends)
-	}
-	if dev.today.Load()+dev.moved.Load() >= d.limit() {
+	switch {
+	case dev.doubt != nil:
+		return nil, dev.doubt
+	case dev.today.Load()+dev.moved.Load() >= d.limit():
 		return nil, errUsedUp
+	case dev.open.Load() >= maxAsked:
+		return nil, errMany
 	}
-	return dev, nil
+	dev.open.Add(1)
+	return &visit{dev: dev, computer: dev.is.Computer, ends: dev.ends}, nil
 }
 
-// look asks for a pass, and whether the computer is still its owner's.
+// look asks for a pass, and whether its computer may be used. Others wait for the same answer, so it does not end
+// when the connection that asks is given up.
 func (d *Door) look(ctx context.Context, pass string) (Device, error) {
-	ctx, cancel := context.WithTimeout(ctx, lookWithin)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), lookWithin)
 	defer cancel()
 	is, err := d.Passes.Find(ctx, pass)
 	if err != nil {
 		return is, err
 	}
-	owner, err := d.Owner(ctx, is.Computer)
-	if err != nil {
-		return is, err
-	}
-	if owner != is.Owner {
-		return is, ErrNone
-	}
-	return is, nil
+	return is, d.mayUse(ctx, is.Owner, is.Computer)
 }
 
-func (d *Door) forget(pass string, dev *device) {
+// drop ends what a device has open and takes it out of the list. dev.mu is held, and dev is not gone.
+func (d *Door) drop(pass string, dev *device, why error) {
+	dev.gone, dev.why = true, why
+	dev.end(why)
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if d.devices[pass] == dev {
-		delete(d.devices, pass)
+	delete(d.devices, pass)
+}
+
+// dropIf does it if that is still true when nobody else decides about the device.
+func (d *Door) dropIf(pass string, dev *device, why error, is func() bool) {
+	dev.mu.Lock()
+	defer dev.mu.Unlock()
+	if !dev.gone && is() {
+		d.drop(pass, dev, why)
 	}
 }
 
-// End ends at once what a device has open here. Its pass is taken back in the table before that.
+// End ends at once what a device has open here. Its pass is taken back in the table before that: whoever looks it
+// up in this moment is through before dropIf looks, and whoever comes later finds none.
 func (d *Door) End(id string) {
 	for pass, dev := range d.all() {
-		// Whoever looks it up now has read the table before that, and is through when this gets the lock.
-		dev.mu.Lock()
-		its := dev.known && dev.is.ID == id
-		if its {
-			dev.end(errEnded)
-		}
-		dev.mu.Unlock()
-		if its {
-			d.forget(pass, dev)
-		}
+		d.dropIf(pass, dev, ErrNone, func() bool { return dev.known && dev.is.ID == id })
+	}
+}
+
+// EndAll does it for all devices of a person.
+func (d *Door) EndAll(owner string) {
+	for pass, dev := range d.all() {
+		d.dropIf(pass, dev, ErrNone, func() bool { return dev.known && dev.is.Owner == owner })
 	}
 }
 
@@ -181,7 +271,7 @@ func (d *Door) all() map[string]*device {
 }
 
 // Keep counts what goes through, and ends what is open for a pass that was taken back somewhere else, for a
-// computer that is somebody else's now, or when the amount of today is used up. It ends with its context.
+// computer that may not be used any more, or when the amount of today is used up. It ends with its context.
 func (d *Door) Keep(ctx context.Context) {
 	tick := time.NewTicker(goodFor)
 	defer tick.Stop()
@@ -207,38 +297,37 @@ func (d *Door) count(ctx context.Context) {
 
 func (d *Door) countOne(ctx context.Context, pass string, dev *device) {
 	dev.mu.Lock()
-	is, known, old := dev.is, dev.known, time.Now().After(dev.good)
+	is, known, old := dev.is, dev.known && !dev.gone, time.Now().After(dev.good)
 	dev.mu.Unlock()
 	if !known {
 		return
 	}
-	moved := dev.moved.Swap(0)
-	if moved == 0 && dev.open.Load() == 0 {
+	idle := func() bool { return dev.open.Load() == 0 && dev.moved.Load() == 0 }
+	if idle() {
 		if old {
-			d.forget(pass, dev)
+			d.dropIf(pass, dev, nil, idle)
 		}
 		return
 	}
 	ctx, cancel := context.WithTimeout(ctx, lookWithin)
 	defer cancel()
+	moved := dev.moved.Swap(0)
 	today, err := d.Passes.Count(ctx, is.ID, moved)
 	switch {
 	case errors.Is(err, ErrNone):
-		dev.end(errEnded)
-		d.forget(pass, dev)
+		d.dropIf(pass, dev, err, func() bool { return true })
 		return
 	case err != nil:
 		dev.moved.Add(moved) // the next time
 		d.Logger.WarnContext(ctx, "vpn: what went through is not counted yet", slog.String("error", err.Error()))
-		return
+	default:
+		dev.today.Store(today)
+		if today >= d.limit() {
+			d.stop(dev, errUsedUp)
+		}
 	}
-	dev.today.Store(today)
-	if today >= d.limit() {
-		d.stop(dev, errUsedUp)
-	}
-	if owner, err := d.Owner(ctx, is.Computer); err == nil && owner != is.Owner {
-		dev.end(errEnded)
-		d.forget(pass, dev)
+	if err := d.mayUse(ctx, is.Owner, is.Computer); isNo(err) {
+		d.dropIf(pass, dev, err, func() bool { return true })
 	}
 }
 
@@ -246,8 +335,50 @@ func (d *Door) countOne(ctx context.Context, pass string, dev *device) {
 func (d *Door) stop(dev *device, why error) {
 	dev.mu.Lock()
 	defer dev.mu.Unlock()
-	dev.end(why)
-	dev.ends, dev.end = context.WithCancelCause(context.Background())
+	if !dev.gone {
+		dev.end(why)
+		dev.ends, dev.end = context.WithCancelCause(context.Background())
+	}
+}
+
+// way is the way out through one computer, for all devices of its owner.
+type way struct {
+	taken chan struct{}
+	users int // that have a place or wait for one; under the lock of the door
+}
+
+// place waits for a place on the way through a computer. Whoever waits longest gets the next one.
+func (d *Door) place(ctx context.Context, computer string) (free func(), err error) {
+	d.mu.Lock()
+	w, there := d.ways[computer]
+	if !there {
+		w = &way{taken: make(chan struct{}, places)}
+		if d.ways == nil {
+			d.ways = map[string]*way{}
+		}
+		d.ways[computer] = w
+	}
+	w.users++
+	d.mu.Unlock()
+	leave := func() {
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		if w.users--; w.users == 0 {
+			delete(d.ways, computer)
+		}
+	}
+	late := time.NewTimer(waitsFor)
+	defer late.Stop()
+	select {
+	case w.taken <- struct{}{}:
+		return func() { <-w.taken; leave() }, nil
+	case <-late.C:
+		err = errMany
+	case <-ctx.Done():
+		err = context.Cause(ctx)
+	}
+	leave()
+	return nil, err
 }
 
 // ServeHTTP takes one connection of a device.
@@ -265,16 +396,20 @@ func (d *Door) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		refuse(w, http.StatusForbidden, "http_request_denied")
 		return
 	}
-	dev, err := d.enter(r.Context(), passes[0])
+	v, err := d.enter(r.Context(), passes[0])
 	switch {
-	case errors.Is(err, ErrNone), errors.Is(err, errEnded), errors.Is(err, errUsedUp):
+	case isNo(err), errors.Is(err, errUsedUp):
 		refuse(w, http.StatusForbidden, "http_request_denied")
+		return
+	case errors.Is(err, errMany):
+		busy(w)
 		return
 	case err != nil:
 		d.Logger.WarnContext(r.Context(), "vpn: a pass cannot be looked up", slog.String("error", err.Error()))
 		refuse(w, http.StatusServiceUnavailable, "destination_unavailable")
 		return
 	}
+	defer v.leave()
 	to, ok := target(r.Host)
 	if !ok {
 		refuse(w, http.StatusBadRequest, "http_request_error")
@@ -284,13 +419,7 @@ func (d *Door) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		refuse(w, http.StatusForbidden, "destination_ip_prohibited")
 		return
 	}
-	if dev.open.Add(1) > maxOpen {
-		dev.open.Add(-1)
-		refuse(w, http.StatusServiceUnavailable, "connection_limit_reached")
-		return
-	}
-	defer dev.open.Add(-1)
-	d.carry(w, r, dev, to)
+	d.carry(w, r, v, to)
 }
 
 // Yes says whether a computer lets its owner's devices out now. A computer that has a line for something else
@@ -313,22 +442,44 @@ func (d *Door) Yes(ctx context.Context, computer string) bool {
 	return resp.Header.Get(noRun) == "" && resp.Header.Get(whyName) == "refused"
 }
 
+// whenOver calls do when ctx is over. What it returns has to be called before the handler returns: from then on do
+// is not called, or it is through. So do may use what the handler has got, and which is nobody's after it.
+func whenOver(ctx context.Context, do func()) (leave func()) {
+	through := make(chan struct{})
+	stop := context.AfterFunc(ctx, func() {
+		defer close(through)
+		do()
+	})
+	return func() {
+		if !stop() {
+			<-through
+		}
+	}
+}
+
 // carry opens the connection at the computer and passes the bytes on, both ways.
-func (d *Door) carry(w http.ResponseWriter, r *http.Request, dev *device, to string) {
-	dev.mu.Lock()
-	computer, ends := dev.is.Computer, dev.ends
-	dev.mu.Unlock()
+func (d *Door) carry(w http.ResponseWriter, r *http.Request, v *visit, to string) {
 	ctx, cancel := context.WithCancelCause(r.Context())
 	defer cancel(nil)
-	defer context.AfterFunc(ends, func() { cancel(context.Cause(ends)) })()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://localhost"+openPath, counted{r.Body, &dev.moved})
+	defer whenOver(v.ends, func() { cancel(context.Cause(v.ends)) })()
+	free, err := d.place(ctx, v.computer)
+	switch {
+	case errors.Is(err, errMany):
+		busy(w)
+		return
+	case err != nil: // its pass was ended, or it has hung up and hears nothing
+		refuse(w, http.StatusForbidden, "http_request_denied")
+		return
+	}
+	defer free()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://localhost"+openPath, counted{r.Body, &v.dev.moved})
 	if err != nil {
 		refuse(w, http.StatusBadRequest, "http_request_error")
 		return
 	}
 	req.Header.Set(toHeader, to)
 	late := time.AfterFunc(openWithin, func() { cancel(errLate) })
-	resp, err := d.Lines.Do(ctx, computer, run, req)
+	resp, err := d.Lines.Do(ctx, v.computer, run, req)
 	if !late.Stop() && err == nil {
 		err = errLate
 		_ = resp.Body.Close()
@@ -337,7 +488,7 @@ func (d *Door) carry(w http.ResponseWriter, r *http.Request, dev *device, to str
 		switch {
 		case errors.Is(context.Cause(ctx), errLate):
 			refuse(w, http.StatusGatewayTimeout, "connection_timeout")
-		case errors.Is(context.Cause(ctx), errEnded):
+		case v.ends.Err() != nil:
 			refuse(w, http.StatusForbidden, "http_request_denied")
 		default: // line.ErrGone, or the device has hung up
 			refuse(w, http.StatusServiceUnavailable, "destination_unavailable")
@@ -352,7 +503,7 @@ func (d *Door) carry(w http.ResponseWriter, r *http.Request, dev *device, to str
 	}
 	// A device that does not read must not hold up the end.
 	conn := http.NewResponseController(w)
-	defer context.AfterFunc(ctx, func() { _ = conn.SetWriteDeadline(time.Now()) })()
+	defer whenOver(ctx, func() { _ = conn.SetWriteDeadline(time.Now()) })()
 	w.WriteHeader(http.StatusOK)
 	if conn.Flush() != nil {
 		return
@@ -362,7 +513,7 @@ func (d *Door) carry(w http.ResponseWriter, r *http.Request, dev *device, to str
 	for {
 		n, err := resp.Body.Read(buf[:])
 		if n > 0 {
-			dev.moved.Add(int64(n))
+			v.dev.moved.Add(int64(n))
 			if _, err := w.Write(buf[:n]); err != nil || conn.Flush() != nil {
 				return
 			}
@@ -391,6 +542,12 @@ func (c counted) Read(p []byte) (int, error) {
 	n, err := c.ReadCloser.Read(p)
 	c.bytes.Add(int64(n))
 	return n, err
+}
+
+// busy says that all places are taken, and that it is worth a try in a moment.
+func busy(w http.ResponseWriter) {
+	w.Header().Set("Retry-After", "1")
+	refuse(w, http.StatusServiceUnavailable, "connection_limit_reached")
 }
 
 // refuse answers in the words of RFC 9209.

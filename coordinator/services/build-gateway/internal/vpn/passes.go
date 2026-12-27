@@ -1,5 +1,5 @@
 // Package vpn lets an iPhone, iPad or Mac into the internet through a computer of the same person at home
-// (docs/adr/0016, docs/contracts/vpn-v1.md). The device asks for each connection with HTTP/2 CONNECT, and the
+// (docs/adr/0020, docs/contracts/vpn-v1.md). The device asks for each connection with HTTP/2 CONNECT, and the
 // computer opens it, over the line that it holds to us.
 //
 // Nobody writes down where a device goes to: no target stands in a log, a table or a trace here, and no pass.
@@ -16,6 +16,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -32,12 +33,15 @@ type Passes interface {
 	Make(ctx context.Context, owner, computer, computerName, name string) (Device, string, error)
 	// Of returns the devices of a person, the newest first.
 	Of(ctx context.Context, owner string) ([]Device, error)
-	// End takes the pass of a device back. A device that is not this person's is ErrNone.
+	// End takes the pass of a device back, and nothing of the device stays. A device that is not this person's
+	// is ErrNone.
 	End(ctx context.Context, owner, id string) error
+	// EndAll does it for all devices of a person. None is no error.
+	EndAll(ctx context.Context, owner string) error
 	// Find returns the device that has this pass.
 	Find(ctx context.Context, pass string) (Device, error)
 	// Count adds what went through a device and returns what that makes today. A pass that was taken back
-	// is ErrNone; its bytes are counted all the same.
+	// is ErrNone.
 	Count(ctx context.Context, id string, bytes int64) (today int64, err error)
 }
 
@@ -61,10 +65,9 @@ CREATE TABLE IF NOT EXISTS vpn_devices (
     used_at       TIMESTAMPTZ,            -- when something went through last
     day           DATE,                   -- the day of day_bytes, in UTC
     day_bytes     BIGINT NOT NULL DEFAULT 0,
-    all_bytes     BIGINT NOT NULL DEFAULT 0,
-    ended_at      TIMESTAMPTZ
+    all_bytes     BIGINT NOT NULL DEFAULT 0
 );
-CREATE INDEX IF NOT EXISTS vpn_devices_owner ON vpn_devices (owner_id) WHERE ended_at IS NULL;`)
+CREATE INDEX IF NOT EXISTS vpn_devices_owner ON vpn_devices (owner_id);`)
 	if err != nil {
 		return fmt.Errorf("vpn: ensure schema: %w", err)
 	}
@@ -108,7 +111,7 @@ func (p *Table) Make(ctx context.Context, owner, computer, computerName, name st
 			return err
 		}
 		var have int
-		if err := tx.QueryRow(ctx, `SELECT count(*) FROM vpn_devices WHERE owner_id = $1 AND ended_at IS NULL`, owner).Scan(&have); err != nil {
+		if err := tx.QueryRow(ctx, `SELECT count(*) FROM vpn_devices WHERE owner_id = $1`, owner).Scan(&have); err != nil {
 			return err
 		}
 		if have >= maxDevices {
@@ -124,7 +127,7 @@ VALUES ($1, $2, $3, $4, $5, $6) RETURNING `+columns, uuid.NewString(), owner, co
 }
 
 func (p *Table) Of(ctx context.Context, owner string) ([]Device, error) {
-	rows, err := p.pool.Query(ctx, `SELECT `+columns+` FROM vpn_devices WHERE owner_id = $1 AND ended_at IS NULL ORDER BY made_at DESC, id`, owner)
+	rows, err := p.pool.Query(ctx, `SELECT `+columns+` FROM vpn_devices WHERE owner_id = $1 ORDER BY made_at DESC, id`, owner)
 	if err != nil {
 		return nil, fmt.Errorf("vpn: devices: %w", err)
 	}
@@ -136,7 +139,7 @@ func (p *Table) Of(ctx context.Context, owner string) ([]Device, error) {
 }
 
 func (p *Table) End(ctx context.Context, owner, id string) error {
-	tag, err := p.pool.Exec(ctx, `UPDATE vpn_devices SET ended_at = now() WHERE id = $1 AND owner_id = $2 AND ended_at IS NULL`, id, owner)
+	tag, err := p.pool.Exec(ctx, `DELETE FROM vpn_devices WHERE id = $1 AND owner_id = $2`, id, owner)
 	if err != nil {
 		return fmt.Errorf("vpn: end: %w", err)
 	}
@@ -146,9 +149,21 @@ func (p *Table) End(ctx context.Context, owner, id string) error {
 	return nil
 }
 
+// EndAll works also where the VPN was never switched on, and there is no table.
+func (p *Table) EndAll(ctx context.Context, owner string) error {
+	_, err := p.pool.Exec(ctx, `DELETE FROM vpn_devices WHERE owner_id = $1`, owner)
+	if no, ok := errors.AsType[*pgconn.PgError](err); ok && no.Code == "42P01" {
+		return nil // undefined_table
+	}
+	if err != nil {
+		return fmt.Errorf("vpn: end all: %w", err)
+	}
+	return nil
+}
+
 func (p *Table) Find(ctx context.Context, pass string) (d Device, err error) {
 	hash := sha256.Sum256([]byte(pass))
-	err = p.pool.QueryRow(ctx, `SELECT `+columns+` FROM vpn_devices WHERE pass_hash = $1 AND ended_at IS NULL`, hash[:]).Scan(d.fields()...)
+	err = p.pool.QueryRow(ctx, `SELECT `+columns+` FROM vpn_devices WHERE pass_hash = $1`, hash[:]).Scan(d.fields()...)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return d, ErrNone
 	}
@@ -159,15 +174,14 @@ func (p *Table) Find(ctx context.Context, pass string) (d Device, err error) {
 }
 
 func (p *Table) Count(ctx context.Context, id string, bytes int64) (today int64, err error) {
-	var ended bool
 	err = p.pool.QueryRow(ctx, `UPDATE vpn_devices SET
     day_bytes = CASE WHEN day = (now() AT TIME ZONE 'UTC')::date THEN day_bytes ELSE 0 END + $2,
     day = (now() AT TIME ZONE 'UTC')::date,
     all_bytes = all_bytes + $2,
     used_at = CASE WHEN $2 > 0 THEN now() ELSE used_at END
-WHERE id = $1 RETURNING day_bytes, ended_at IS NOT NULL`, id, bytes).Scan(&today, &ended)
-	if errors.Is(err, pgx.ErrNoRows) || err == nil && ended {
-		return today, ErrNone
+WHERE id = $1 RETURNING day_bytes`, id, bytes).Scan(&today)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, ErrNone
 	}
 	if err != nil {
 		return 0, fmt.Errorf("vpn: count: %w", err)

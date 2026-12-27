@@ -35,7 +35,7 @@ func (d *Door) Listen(ctx context.Context, on net.Listener, certFile, keyFile st
 		TLSConfig: &tls.Config{GetCertificate: certs.get, MinVersion: tls.VersionTLS12},
 		Protocols: only2,
 		HTTP2: &http.HTTP2Config{
-			MaxConcurrentStreams:          maxOpen,
+			MaxConcurrentStreams:          maxAsked,
 			MaxReceiveBufferPerStream:     256 << 10,
 			MaxReceiveBufferPerConnection: 4 << 20,
 			// A phone that has left its network says nothing any more.

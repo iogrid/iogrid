@@ -15,8 +15,8 @@ import (
 	"github.com/iogrid/iogrid/coordinator/services/gateway-bff/internal/auth"
 )
 
-// The VPN through a person's own computer at home (docs/adr/0016). program-gateway has the devices and their
-// passes; here it becomes known whose they are, and in which country a computer stands.
+// The VPN through a person's own computer at home (docs/adr/0020). program-gateway has the devices and their
+// passes, and decides; here it becomes known who asks.
 //
 //	GET    /api/v1/vpn/home               what the page shows
 //	POST   /api/v1/vpn/home/devices       {"computer": "...", "name": "..."} -> 201 with the settings file, once
@@ -41,7 +41,8 @@ type vpnComputer struct {
 	There bool `json:"there"`
 	// Yes: its owner has said yes at it, and it lets a device out now.
 	Yes bool `json:"yes"`
-	// Offered: not in a country that forbids it. False as well where nobody knows the country.
+	// Offered: not in a country that forbids it. False as well where nobody knows the country. This is for the
+	// words of the page: program-gateway looks by itself, also while a device is out.
 	Offered bool `json:"offered"`
 }
 
@@ -116,7 +117,7 @@ func (a *API) addVPNDevice(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.passOnVPN(w, r, http.MethodPost, vpnPath(owner, "/devices"), map[string]string{
-		"computer": id.String(), "computer_name": vpnNameOf(machines[at]), "country": countryOf(machines[at]), "name": in.Name,
+		"computer": id.String(), "computer_name": vpnNameOf(machines[at]), "name": in.Name,
 	})
 }
 

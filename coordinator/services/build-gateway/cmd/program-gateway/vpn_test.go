@@ -10,6 +10,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/vpn"
 	"github.com/iogrid/iogrid/coordinator/shared/svcauth"
 )
 
@@ -47,7 +48,7 @@ func TestTheVPNIsOffUntilItIsSwitchedOn(t *testing.T) {
 	}
 }
 
-func TestWhoseAComputerIs(t *testing.T) {
+func TestWhoseAComputerIsAndWhere(t *testing.T) {
 	asked := 0
 	providers := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		asked++
@@ -56,9 +57,11 @@ func TestWhoseAComputerIs(t *testing.T) {
 		}
 		switch r.URL.Path {
 		case "/internal/v1/providers/one/build-trust":
-			_, _ = w.Write([]byte(`{"trusted":true,"owner_user_id":"somebody","later":1}`))
+			_, _ = w.Write([]byte(`{"trusted":true,"owner_user_id":"somebody","country":"DE","later":1}`))
 		case "/internal/v1/providers/taken-out/build-trust":
-			_, _ = w.Write([]byte(`{"owner_user_id":"somebody","removed":true}`))
+			_, _ = w.Write([]byte(`{"owner_user_id":"somebody","country":"DE","removed":true}`))
+		case "/internal/v1/providers/nowhere/build-trust":
+			_, _ = w.Write([]byte(`{"owner_user_id":"somebody"}`))
 		case "/internal/v1/providers/none/build-trust":
 			w.WriteHeader(http.StatusNotFound)
 		default:
@@ -66,18 +69,20 @@ func TestWhoseAComputerIs(t *testing.T) {
 		}
 	}))
 	defer providers.Close()
-	owner := ownerOf(providers.URL+"/", "the-token")
+	computer := computerOf(providers.URL+"/", "the-token")
 	for range 2 {
-		for id, want := range map[string]string{"one": "somebody", "taken-out": "", "none": ""} {
-			if got, err := owner(t.Context(), id); got != want || err != nil {
-				t.Errorf("%s: %q, %v", id, got, err)
+		for id, want := range map[string]vpn.Computer{
+			"one": {Owner: "somebody", Country: "DE"}, "nowhere": {Owner: "somebody"}, "taken-out": {}, "none": {},
+		} {
+			if got, err := computer(t.Context(), id); got != want || err != nil {
+				t.Errorf("%s: %+v, %v", id, got, err)
 			}
 		}
 	}
-	if asked != 3 {
+	if asked != 4 {
 		t.Errorf("asked %d times", asked)
 	}
-	if _, err := owner(t.Context(), "broken"); err == nil {
+	if _, err := computer(t.Context(), "broken"); err == nil {
 		t.Error("an error is taken for an answer")
 	}
 }

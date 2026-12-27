@@ -14,6 +14,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"maps"
 	"math/big"
 	"net"
 	"net/http"
@@ -259,7 +260,6 @@ func (c *computer) hasAsked() []string {
 type inMemory struct {
 	mu    sync.Mutex
 	has   map[string]*Device // by the pass
-	ended map[string]bool
 	fails error
 }
 
@@ -276,7 +276,7 @@ func (m *inMemory) Make(_ context.Context, owner, computer, computerName, name s
 		raw[i] = 'a' + raw[i]%26
 	}
 	if m.has == nil {
-		m.has, m.ended = map[string]*Device{}, map[string]bool{}
+		m.has = map[string]*Device{}
 	}
 	m.has[string(raw)] = &d
 	return d, string(raw), m.fails
@@ -287,7 +287,7 @@ func (m *inMemory) Of(_ context.Context, owner string) ([]Device, error) {
 	defer m.mu.Unlock()
 	var all []Device
 	for _, d := range m.has {
-		if d.Owner == owner && !m.ended[d.ID] {
+		if d.Owner == owner {
 			all = append(all, *d)
 		}
 	}
@@ -297,20 +297,27 @@ func (m *inMemory) Of(_ context.Context, owner string) ([]Device, error) {
 func (m *inMemory) End(_ context.Context, owner, id string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	for _, d := range m.has {
-		if d.ID == id && d.Owner == owner && !m.ended[id] {
-			m.ended[id] = true
+	for pass, d := range m.has {
+		if d.ID == id && d.Owner == owner {
+			delete(m.has, pass)
 			return m.fails
 		}
 	}
 	return ErrNone
 }
 
+func (m *inMemory) EndAll(_ context.Context, owner string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	maps.DeleteFunc(m.has, func(_ string, d *Device) bool { return d.Owner == owner })
+	return m.fails
+}
+
 func (m *inMemory) Find(_ context.Context, pass string) (Device, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	d := m.has[pass]
-	if d == nil || m.ended[d.ID] {
+	if d == nil {
 		return Device{}, ErrNone
 	}
 	return *d, m.fails
@@ -325,9 +332,6 @@ func (m *inMemory) Count(_ context.Context, id string, bytes int64) (int64, erro
 	for _, d := range m.has {
 		if d.ID == id {
 			d.Today += bytes
-			if m.ended[id] {
-				return d.Today, ErrNone
-			}
 			return d.Today, nil
 		}
 	}
@@ -339,7 +343,7 @@ func (m *inMemory) today(id string) int64 {
 	return n
 }
 
-// place is a door with everything around it.
+// world is a door with everything around it.
 type world struct {
 	*Door
 	table *inMemory
@@ -356,12 +360,27 @@ func newWorld(t *testing.T) *world {
 	w := &world{table: &inMemory{}, line: newMadeUpLine(t), log: &syncBuffer{}}
 	w.its = &computer{yes: true, website: website(t)}
 	w.Door = &Door{
-		Lines: w.line, Passes: w.table, Ours: []string{"iogrid.example"}, GBADay: 10,
+		Lines: w.line, Passes: w.table, Ours: []string{"iogrid.example"}, NotOfferedIn: NotOffered, GBADay: 10,
 		Logger: slog.New(slog.NewTextHandler(w.log, &slog.HandlerOptions{Level: slog.LevelDebug})),
-		Owner:  func(context.Context, string) (string, error) { return owner, nil },
 	}
+	w.stands(owner, "DE", nil)
 	w.open(t)
 	return w
+}
+
+// stands says whose the computer is from now on, and where.
+func (w *world) stands(owner, country string, err error) {
+	w.Computer = func(context.Context, string) (Computer, error) { return Computer{Owner: owner, Country: country}, err }
+}
+
+// forget lets what the door knows be old, and does what Keep does then.
+func (w *world) forget() {
+	for _, dev := range w.all() {
+		dev.mu.Lock()
+		dev.good = time.Time{}
+		dev.mu.Unlock()
+	}
+	w.count(context.Background())
 }
 
 // open lets devices in.

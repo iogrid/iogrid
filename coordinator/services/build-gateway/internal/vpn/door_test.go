@@ -144,12 +144,12 @@ func TestNobodyGetsInWithoutAPass(t *testing.T) {
 		t.Error(resp.Status, resp.Header)
 	}
 	// The computer is somebody else's by now.
-	w.Owner = func(context.Context, string) (string, error) { return "somebody else", nil }
+	w.stands("somebody else", "DE", nil)
 	if status, why := p.refusal(t, "shop.example:443"); status != 403 || why != denied {
 		t.Errorf("another owner: %d, %s", status, why)
 	}
 	// Whoever cannot tell lets nobody in.
-	w.Owner = func(context.Context, string) (string, error) { return "", errors.New("no answer") }
+	w.stands("", "", errors.New("no answer"))
 	if status, _ := p.refusal(t, "shop.example:443"); status != 503 {
 		t.Errorf("unknown owner: %d", status)
 	}
@@ -189,16 +189,49 @@ func TestAPassThatIsTakenBackEndsWhatIsOpen(t *testing.T) {
 	}
 }
 
-func TestAComputerOfSomebodyElseEndsWhatIsOpen(t *testing.T) {
+// Whose a computer is and where it stands counts for as long as a connection is open, not only when it is opened
+// or when the device was added.
+func TestAComputerThatMayNotBeUsedEndsWhatIsOpen(t *testing.T) {
+	for what, now := range map[string]Computer{
+		"it is nobody's":        {Country: "DE"},
+		"it is somebody else's": {Owner: "somebody else", Country: "DE"},
+		"it was taken abroad":   {Owner: owner, Country: "OM"},
+		"nobody knows where":    {Owner: owner},
+	} {
+		t.Run(what, func(t *testing.T) {
+			w := newWorld(t)
+			w.its.connect(t, w.line)
+			_, pass := w.device(t)
+			p := w.phone(pass)
+			conn := p.mustConnect(t, "shop.example:443")
+			conn.says(t, "hello")
+			w.count(t.Context())
+			w.stands("", "", errors.New("no answer"))
+			w.count(t.Context())
+			conn.says(t, "nobody has said no")
+			w.stands(now.Owner, now.Country, nil)
+			w.table.fails = errors.New("the database is away") // that holds nothing up
+			w.count(t.Context())
+			conn.breaksOff(t)
+			w.table.fails = nil
+			if status, why := p.refusal(t, "shop.example:443"); status != 403 || why != "iogrid; error=http_request_denied" {
+				t.Error(status, why)
+			}
+			// Its pass is not lost: at home again, it goes on by itself.
+			w.stands(owner, "DE", nil)
+			p.mustConnect(t, "shop.example:443").says(t, "hello again")
+		})
+	}
+	// Also a no that a new connection hears first.
 	w := newWorld(t)
 	w.its.connect(t, w.line)
 	_, pass := w.device(t)
 	conn := w.phone(pass).mustConnect(t, "shop.example:443")
-	conn.says(t, "hello")
-	w.count(t.Context())
-	conn.says(t, "hello")
-	w.Owner = func(context.Context, string) (string, error) { return "", nil }
-	w.count(t.Context())
+	w.stands(owner, "OM", nil)
+	w.devices[pass].good = time.Time{}
+	if status, _ := w.phone(pass).refusal(t, "shop.example:443"); status != 403 {
+		t.Error(status)
+	}
 	conn.breaksOff(t)
 }
 
@@ -304,7 +337,7 @@ func TestManyConnectionsAtOnce(t *testing.T) {
 	if got := dev.moved.Load(); got != 200<<20 {
 		t.Errorf("%d bytes are counted", got)
 	}
-	dev.open.Store(maxOpen)
+	dev.open.Store(maxAsked)
 	if status, why := w.phone(pass).refusal(t, "shop.example:443"); status != 503 || why != "iogrid; error=connection_limit_reached" {
 		t.Error(status, why)
 	}

@@ -18,22 +18,26 @@ import (
 
 // Routes are what our page needs, for gateway-bff, which says who asks (docs/contracts/vpn-v1.md, section 6).
 type Routes struct {
-	// Door is nil while the VPN is off. Then every route says so.
-	Door *Door
+	// Door is nil while the VPN is off. Then every route says so, but the one that ends all devices of a person:
+	// whoever leaves us leaves no device behind, on or off.
+	Door   *Door
+	Passes Passes
+	Logger *slog.Logger
 	// Address is our name for the devices, without a port.
 	Address string
-	// NotOfferedIn are countries.
+	// NotOfferedIn are countries, for the words of the page. The door has them as well, and decides.
 	NotOfferedIn []string
 	ServiceToken string
 }
 
-const place = "/internal/v1/owners/{owner}/vpn"
+const ofOwner = "/internal/v1/owners/{owner}/vpn"
 
 // Mount puts them on a router.
 func (s *Routes) Mount(r chi.Router) {
-	r.Get(place, s.guarded(s.show))
-	r.Post(place+"/devices", s.guarded(s.add))
-	r.Delete(place+"/devices/{id}", s.guarded(s.end))
+	r.Get(ofOwner, s.guarded(s.show))
+	r.Delete(ofOwner, s.guarded(s.endAll))
+	r.Post(ofOwner+"/devices", s.guarded(s.add))
+	r.Delete(ofOwner+"/devices/{id}", s.guarded(s.end))
 }
 
 func (s *Routes) guarded(next func(w http.ResponseWriter, r *http.Request, owner string)) http.HandlerFunc {
@@ -76,7 +80,7 @@ func (s *Routes) show(w http.ResponseWriter, r *http.Request, owner string) {
 	state := State{NotOfferedIn: s.NotOfferedIn, Lines: []string{}, Devices: []Device{}}
 	if s.Door != nil {
 		state.On, state.GBADay = true, s.Door.GBADay
-		all, err := s.Door.Passes.Of(r.Context(), owner)
+		all, err := s.Passes.Of(r.Context(), owner)
 		if err != nil {
 			s.fault(w, r, err)
 			return
@@ -118,7 +122,6 @@ func (s *Routes) add(w http.ResponseWriter, r *http.Request, owner string) {
 	var in struct {
 		Computer     string `json:"computer"`
 		ComputerName string `json:"computer_name"`
-		Country      string `json:"country"`
 		Name         string `json:"name"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
@@ -131,23 +134,22 @@ func (s *Routes) add(w http.ResponseWriter, r *http.Request, owner string) {
 		no(w, http.StatusBadRequest, "bad_request", `"computer", "computer_name" and "name" are needed`)
 		return
 	}
-	if !offeredIn(in.Country, s.NotOfferedIn) {
+	switch err := s.Door.mayUse(r.Context(), owner, computer.String()); {
+	case errors.Is(err, errNotTheirs):
+		no(w, http.StatusForbidden, "not_yours", "This computer is not in your account.")
+		return
+	case errors.Is(err, errNotOffered):
 		no(w, http.StatusForbidden, "not_offered", "We do not offer the VPN in the country of this computer.")
 		return
-	}
-	switch its, err := s.Door.Owner(r.Context(), computer.String()); {
 	case err != nil:
 		s.fault(w, r, err)
-		return
-	case its != owner:
-		no(w, http.StatusForbidden, "not_yours", "This computer is not in your account.")
 		return
 	}
 	if !s.Door.Yes(r.Context(), computer.String()) {
 		no(w, http.StatusConflict, "no_line", "This computer is not there, or its owner has not said yes on it.")
 		return
 	}
-	device, pass, err := s.Door.Passes.Make(r.Context(), owner, computer.String(), computerName, name)
+	device, pass, err := s.Passes.Make(r.Context(), owner, computer.String(), computerName, name)
 	if errors.Is(err, ErrTooMany) {
 		no(w, http.StatusConflict, "too_many", "You have ten devices already. End one of them first.")
 		return
@@ -173,7 +175,7 @@ func (s *Routes) end(w http.ResponseWriter, r *http.Request, owner string) {
 		return
 	}
 	id := chi.URLParam(r, "id")
-	switch err := s.Door.Passes.End(r.Context(), owner, id); {
+	switch err := s.Passes.End(r.Context(), owner, id); {
 	case errors.Is(err, ErrNone):
 		no(w, http.StatusNotFound, "not_found", "There is no such device.")
 		return
@@ -185,8 +187,20 @@ func (s *Routes) end(w http.ResponseWriter, r *http.Request, owner string) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// endAll is for whoever deletes their account. It may be called again and again.
+func (s *Routes) endAll(w http.ResponseWriter, r *http.Request, owner string) {
+	if err := s.Passes.EndAll(r.Context(), owner); err != nil {
+		s.fault(w, r, err)
+		return
+	}
+	if s.Door != nil {
+		s.Door.EndAll(owner)
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 func (s *Routes) fault(w http.ResponseWriter, r *http.Request, err error) {
-	s.Door.Logger.ErrorContext(r.Context(), "vpn: a call for the page failed", slog.String("error", err.Error()))
+	s.Logger.ErrorContext(r.Context(), "vpn: a call for the page failed", slog.String("error", err.Error()))
 	no(w, http.StatusServiceUnavailable, "try_again", "That did not work. Please try again.")
 }
 

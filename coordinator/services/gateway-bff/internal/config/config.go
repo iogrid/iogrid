@@ -42,7 +42,7 @@ type Config struct {
 	TelemetrySvcURL  string `env:"TELEMETRY_SVC_URL"  envDefault:"http://telemetry-svc:8080"`
 	// BuildGatewayURL is where the links that install an app on an iPhone are made.
 	BuildGatewayURL  string `env:"BUILD_GATEWAY_URL"  envDefault:"http://build-gateway:8080"`
-	// ProgramGatewayURL is where a phone goes out through its owner's computer (docs/adr/0016). Without it
+	// ProgramGatewayURL is where a phone goes out through its owner's computer (docs/adr/0020). Without it
 	// the page says that this is not open yet.
 	ProgramGatewayURL string `env:"PROGRAM_GATEWAY_URL"`
 

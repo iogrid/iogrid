@@ -1,7 +1,6 @@
 package vpn
 
 import (
-	"context"
 	"encoding/json"
 	"encoding/xml"
 	"errors"
@@ -43,10 +42,15 @@ func refusedWith(t *testing.T, w *httptest.ResponseRecorder, status int, code st
 	}
 }
 
-const order = `{"computer":"` + home + `","computer_name":"Study","country":"DE","name":"My iPhone"}`
+const order = `{"computer":"` + home + `","computer_name":"Study","name":"My iPhone"}`
+
+func (w *world) routes() *Routes {
+	return &Routes{Door: w.Door, Passes: w.table, Logger: w.Logger, Address: "home.example", NotOfferedIn: NotOffered}
+}
 
 func TestWhileItIsOff(t *testing.T) {
-	s := &Routes{NotOfferedIn: NotOffered}
+	table := &inMemory{}
+	s := &Routes{Passes: table, NotOfferedIn: NotOffered}
 	w := call(t, s, "GET", ownerPath+"?computer="+home, "")
 	var is State
 	if err := json.Unmarshal(w.Body.Bytes(), &is); err != nil || is.On || is.Lines == nil || is.Devices == nil || !slices.Contains(is.NotOfferedIn, "OM") {
@@ -54,12 +58,46 @@ func TestWhileItIsOff(t *testing.T) {
 	}
 	refusedWith(t, call(t, s, "POST", ownerPath+"/devices", order), 503, "vpn_off")
 	refusedWith(t, call(t, s, "DELETE", ownerPath+"/devices/x", ""), 503, "vpn_off")
+	// Whoever leaves us leaves nothing behind, also not from the time when it was on.
+	_, _, _ = table.Make(t.Context(), owner, home, "Study", "iPhone")
+	if w := call(t, s, "DELETE", ownerPath, ""); w.Code != http.StatusNoContent || len(table.has) != 0 {
+		t.Errorf("%d %s, %d are left", w.Code, w.Body, len(table.has))
+	}
+}
+
+func TestAllDevicesOfAPersonEnd(t *testing.T) {
+	w := newWorld(t)
+	w.its.connect(t, w.line)
+	_, one := w.device(t)
+	_, two := w.device(t)
+	other, _, _ := w.table.Make(t.Context(), "somebody else", home, "Study", "iPhone")
+	var open []*tunnel
+	for _, pass := range []string{one, two} {
+		conn := w.phone(pass).mustConnect(t, "shop.example:443")
+		conn.says(t, "hello")
+		open = append(open, conn)
+	}
+	s := w.routes()
+	w.table.fails = errors.New("the database is away")
+	refusedWith(t, call(t, s, "DELETE", ownerPath, ""), 503, "try_again")
+	w.table.fails = nil
+	for range 2 { // the one who asks may ask again
+		if gone := call(t, s, "DELETE", ownerPath, ""); gone.Code != http.StatusNoContent {
+			t.Error(gone.Code, gone.Body)
+		}
+	}
+	for _, conn := range open {
+		conn.breaksOff(t)
+	}
+	if left, _ := w.table.Of(t.Context(), "somebody else"); len(w.table.has) != 1 || len(left) != 1 || left[0].ID != other.ID {
+		t.Errorf("%+v is left", w.table.has)
+	}
 }
 
 func TestOnlyOurServices(t *testing.T) {
 	r := chi.NewRouter()
 	(&Routes{ServiceToken: token}).Mount(r)
-	for _, path := range []string{"GET " + ownerPath, "POST " + ownerPath + "/devices", "DELETE " + ownerPath + "/devices/x"} {
+	for _, path := range []string{"GET " + ownerPath, "DELETE " + ownerPath, "POST " + ownerPath + "/devices", "DELETE " + ownerPath + "/devices/x"} {
 		method, path, _ := strings.Cut(path, " ")
 		w := httptest.NewRecorder()
 		r.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), method, path, nil))
@@ -71,7 +109,7 @@ func TestOnlyOurServices(t *testing.T) {
 
 func TestADeviceIsAddedAndEnded(t *testing.T) {
 	w := newWorld(t)
-	s := &Routes{Door: w.Door, Address: "home.example", NotOfferedIn: NotOffered}
+	s := w.routes()
 	devices := ownerPath + "/devices"
 	refusedWith(t, call(t, s, "POST", devices, order), 409, "no_line")
 	w.its.yes = false
@@ -80,18 +118,21 @@ func TestADeviceIsAddedAndEnded(t *testing.T) {
 	refusedWith(t, call(t, s, "POST", devices, order), 409, "no_line")
 	w.its.yes = true
 
-	for _, no := range []string{"OM", "", "de", "Germany"} {
-		refusedWith(t, call(t, s, "POST", devices, strings.Replace(order, "DE", no, 1)), 403, "not_offered")
+	// Only providers-svc says where a computer stands. What the caller says of it counts for nothing.
+	for _, country := range []string{"OM", "", "de", "Germany"} {
+		w.stands(owner, country, nil)
+		refusedWith(t, call(t, s, "POST", devices, strings.Replace(order, "{", `{"country":"DE",`, 1)), 403, "not_offered")
 	}
+	w.stands(owner, "DE", nil)
 	for _, wrong := range []string{"", "{}", strings.Replace(order, home, "x", 1), strings.Replace(order, "My iPhone", " \\n ", 1)} {
 		refusedWith(t, call(t, s, "POST", devices, wrong), 400, "bad_request")
 	}
 	refusedWith(t, call(t, s, "GET", "/internal/v1/owners/me/vpn", ""), 400, "bad_request")
-	w.Owner = func(context.Context, string) (string, error) { return "somebody else", nil }
+	w.stands("somebody else", "DE", nil)
 	refusedWith(t, call(t, s, "POST", devices, order), 403, "not_yours")
-	w.Owner = func(context.Context, string) (string, error) { return "", errors.New("no answer") }
+	w.stands("", "", errors.New("no answer"))
 	refusedWith(t, call(t, s, "POST", devices, order), 503, "try_again")
-	w.Owner = func(context.Context, string) (string, error) { return owner, nil }
+	w.stands(owner, "DE", nil)
 	if len(w.table.has) != 0 {
 		t.Fatal("a pass was made")
 	}
@@ -130,8 +171,10 @@ func TestADeviceIsAddedAndEnded(t *testing.T) {
 	conn.breaksOff(t)
 	refusedWith(t, call(t, s, "DELETE", devices+"/"+id, ""), 404, "not_found")
 
-	for range maxDevices - 1 {
-		call(t, s, "POST", devices, order)
+	for range maxDevices {
+		if one := call(t, s, "POST", devices, order); one.Code != http.StatusCreated {
+			t.Error(one.Code, one.Body)
+		}
 	}
 	refusedWith(t, call(t, s, "POST", devices, order), 409, "too_many")
 }

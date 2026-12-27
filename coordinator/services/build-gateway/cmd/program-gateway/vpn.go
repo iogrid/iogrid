@@ -43,7 +43,8 @@ func buildVPN(ctx context.Context, p parts, lines line.Lines) (func(chi.Router),
 		return nil, err
 	}
 	token := strings.TrimSpace(os.Getenv(svcauth.EnvVar))
-	routes := &vpn.Routes{NotOfferedIn: countries, ServiceToken: token}
+	passes := vpn.NewTable(p.pool)
+	routes := &vpn.Routes{Passes: passes, NotOfferedIn: countries, ServiceToken: token, Logger: p.logger}
 	switch on, err := isOn("PROGRAM_GATEWAY_VPN"); {
 	case err != nil:
 		return nil, err
@@ -58,13 +59,12 @@ func buildVPN(ctx context.Context, p parts, lines line.Lines) (func(chi.Router),
 	if routes.Address == "" || cert == "" || key == "" || len(ours) == 0 {
 		return nil, errors.New("PROGRAM_GATEWAY_VPN is on: VPN_ADDRESS, VPN_CERT_FILE, VPN_KEY_FILE and VPN_OUR_DOMAINS must be set")
 	}
-	passes := vpn.NewTable(p.pool)
 	if err := passes.EnsureSchema(ctx); err != nil {
 		return nil, err
 	}
 	routes.Door = &vpn.Door{
-		Lines: lines, Passes: passes, Ours: ours, GBADay: gbADay, Logger: p.logger,
-		Owner: ownerOf(os.Getenv("PROVIDERS_SVC_URL"), token),
+		Lines: lines, Passes: passes, Ours: ours, NotOfferedIn: countries, GBADay: gbADay, Logger: p.logger,
+		Computer: computerOf(os.Getenv("PROVIDERS_SVC_URL"), token),
 	}
 	address := os.Getenv("VPN_LISTEN_ADDR")
 	if address == "" {
@@ -99,13 +99,14 @@ func domains(setting string) []string {
 	return all
 }
 
-// ownerFor is how long the owner of a computer counts without being asked for again.
-const ownerFor = time.Minute
+// computerFor is how long the owner and the country of a computer count without being asked for again.
+const computerFor = time.Minute
 
-// ownerOf asks providers-svc whose a computer is. One that was taken out of its account is nobody's.
-func ownerOf(providersURL, serviceToken string) vpn.Owner {
+// computerOf asks providers-svc whose a computer is and where it stands. One that was taken out of its account is
+// nobody's.
+func computerOf(providersURL, serviceToken string) func(ctx context.Context, id string) (vpn.Computer, error) {
 	type entry struct {
-		owner string
+		is    vpn.Computer
 		until time.Time
 	}
 	var (
@@ -113,42 +114,43 @@ func ownerOf(providersURL, serviceToken string) vpn.Owner {
 		known  = map[string]entry{}
 		client = &http.Client{Timeout: 2 * time.Second, Transport: svcauth.Transport(serviceToken, nil)}
 	)
-	return func(ctx context.Context, providerID string) (string, error) {
+	return func(ctx context.Context, id string) (is vpn.Computer, err error) {
 		mu.Lock()
-		e, ok := known[providerID]
+		e, ok := known[id]
 		mu.Unlock()
 		if ok && time.Now().Before(e.until) {
-			return e.owner, nil
+			return e.is, nil
 		}
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet,
-			strings.TrimRight(providersURL, "/")+"/internal/v1/providers/"+url.PathEscape(providerID)+"/build-trust", nil)
+			strings.TrimRight(providersURL, "/")+"/internal/v1/providers/"+url.PathEscape(id)+"/build-trust", nil)
 		if err != nil {
-			return "", err
+			return is, err
 		}
 		resp, err := client.Do(req)
 		if err != nil {
-			return "", err
+			return is, err
 		}
 		defer func() { _ = resp.Body.Close() }()
-		var is struct {
+		var says struct {
 			Owner   string `json:"owner_user_id"`
 			Removed bool   `json:"removed"`
+			Country string `json:"country"`
 		}
 		switch resp.StatusCode {
 		case http.StatusOK:
-			if err := json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&is); err != nil {
-				return "", err
+			if err := json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&says); err != nil {
+				return is, err
 			}
 		case http.StatusNotFound, http.StatusConflict: // stopped, or paired away
 		default:
-			return "", fmt.Errorf("providers-svc answered %s", resp.Status)
+			return is, fmt.Errorf("providers-svc answered %s", resp.Status)
 		}
-		if is.Removed {
-			is.Owner = ""
+		if !says.Removed {
+			is = vpn.Computer{Owner: says.Owner, Country: says.Country}
 		}
 		mu.Lock()
 		defer mu.Unlock()
-		known[providerID] = entry{owner: is.Owner, until: time.Now().Add(ownerFor)}
-		return is.Owner, nil
+		known[id] = entry{is: is, until: time.Now().Add(computerFor)}
+		return is, nil
 	}
 }

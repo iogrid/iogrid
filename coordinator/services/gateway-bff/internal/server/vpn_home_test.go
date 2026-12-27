@@ -114,8 +114,8 @@ func TestVPNThroughOnesOwnHome(t *testing.T) {
 	if w.Code != http.StatusCreated || w.Body.String() != body || w.Header().Get("Content-Type") != "application/x-apple-aspen-config" || w.Header().Get("Content-Disposition") != "attachment" {
 		t.Errorf("%d %v %s", w.Code, w.Header(), w.Body)
 	}
-	// The country and the name of the computer are ours to say.
-	if want := []string{"POST " + internal + `/devices {"computer":"` + study + `","computer_name":"Study","country":"DE","name":"My iPhone"}`}; !slices.Equal(calls, want) {
+	// The name of the computer is ours to say.
+	if want := []string{"POST " + internal + `/devices {"computer":"` + study + `","computer_name":"Study","name":"My iPhone"}`}; !slices.Equal(calls, want) {
 		t.Errorf("%q", calls)
 	}
 	for _, wrong := range []struct {
