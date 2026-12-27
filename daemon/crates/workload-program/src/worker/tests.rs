@@ -11,6 +11,32 @@ use http_body_util::{BodyExt, Empty};
 use hyper::Request;
 use tokio::task::JoinHandle;
 
+/// The owner of the computer reads its log. A command can have a password in it.
+#[test]
+fn the_log_has_no_words_of_a_customer() {
+    let image = format!("registry.example/their/app@sha256:{}", "0".repeat(64));
+    let order: Order = serde_json::from_value(json!({
+        "run_id": "a".repeat(32), "program_id": "p", "copy": 1, "image": image, "image_mib": 1,
+        "processor": "amd64", "cpus": 1, "memory_mib": 256, "card_memory_mib": 0, "ends_after_secs": 0, "port": 0,
+        "arguments": ["/bin/theirs"],
+    }))
+    .unwrap();
+    let words = "failed to load /bin/theirs: no such file".to_string();
+    for (why, says) in [
+        (Trouble::Start(words.clone()), "its command"),
+        (Trouble::Image(words), "its image"),
+        (Trouble::Gone, "no such run"),
+        (
+            Trouble::Here(format!(
+                "{image}: the disk is full, registry.example/their/app"
+            )),
+            "this computer: its image: the disk is full, its image",
+        ),
+    ] {
+        assert_eq!(for_the_log(&why, &order), says);
+    }
+}
+
 /// What the service has heard and what it says.
 #[derive(Default)]
 struct Office {

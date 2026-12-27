@@ -520,7 +520,7 @@ impl<P: Place> Run<P> {
         match begun {
             Ok(true) => {}
             Ok(false) => return (end_of(End::Stopped, false), None),
-            Err(why) => return (fault(&why, false), None),
+            Err(why) => return (fault(&why, &self.order, false), None),
         }
 
         let mut written = Written::default();
@@ -537,7 +537,7 @@ impl<P: Place> Run<P> {
         };
         let end = match end {
             Ok(Ok(end)) => end_of(end, false),
-            Ok(Err(why)) => fault(&why, was_ready),
+            Ok(Err(why)) => fault(&why, &self.order, was_ready),
             Err(why) => {
                 self.ready.lock().remove(&self.order.run_id);
                 let grace = if why == Why::Owner {
@@ -681,9 +681,24 @@ fn exited(exit: Exit) -> End {
     }
 }
 
+/// What the log of this computer says of it: its owner reads that. What is wrong with an image or a command is
+/// the matter of the customer, and can have a part of the command in it. An image is not named either.
+fn for_the_log(why: &Trouble, order: &Order) -> String {
+    match why {
+        Trouble::Image(_) => "its image".into(),
+        Trouble::Start(_) => "its command".into(),
+        Trouble::Here(_) | Trouble::Gone => {
+            let name = order.image.split('@').next().unwrap_or_default();
+            let words = why.to_string().replace(&order.image, "its image");
+            words.replace(name, "its image")
+        }
+    }
+}
+
 /// The report about something that could not be done.
-fn fault(why: &Trouble, was_ready: bool) -> Value {
-    tracing::warn!(error = %why, "a program could not go on");
+fn fault(why: &Trouble, order: &Order, was_ready: bool) -> Value {
+    let error = for_the_log(why, order);
+    tracing::warn!(run = %order.run_id, error, "a program could not go on");
     match why {
         Trouble::Image(_) => end_of(End::Failed(Failure::Image), false),
         Trouble::Start(_) => end_of(End::Failed(Failure::Start), false),
