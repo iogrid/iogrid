@@ -243,6 +243,8 @@ func sentence(s way.Status) (line string, final bool) {
 		return "The computer at home is not the one of the first time. If you have set it up anew, let this one join again with a new code.", true
 	case "refused":
 		return "The computer at home does not know this one any more. It can join again with a new code.", true
+	case "not_offered":
+		return "We may not offer this VPN in the country where the computer at home stands.", true
 	case "which_home":
 		return "There are several computers at home. Choose one with -home.", true
 	case "home_away":

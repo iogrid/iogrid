@@ -80,7 +80,7 @@ func TestWhatItSays(t *testing.T) {
 	}
 	seen := map[string]bool{}
 	for _, s := range []way.Status{{}, {Server: true, Connected: true}, {Connected: true}, {Connected: true, Direct: true}, {Problem: "removed"},
-		{Problem: "other_key"}, {Problem: "refused"}, {Problem: "which_home"}, {Problem: "home_away"}, {Problem: "home_off"}} {
+		{Problem: "other_key"}, {Problem: "refused"}, {Problem: "which_home"}, {Problem: "home_away"}, {Problem: "home_off"}, {Problem: "not_offered"}} {
 		line, _ := sentence(s)
 		if seen[line] {
 			t.Errorf("%+v: said already", s)

@@ -89,8 +89,8 @@ type Status struct {
 	// RTT is the time to the home and back on the direct way.
 	RTT time.Duration `json:"rtt,omitempty"`
 	// Problem is one of: removed (this device has to join again), home_away, home_off, other_key (the home is not the
-	// one of the first time), refused (the home knows another key of this device),
-	// which_home (there are several, and none is chosen).
+	// one of the first time), refused (the home knows another key of this device), not_offered (the home stands in a
+	// country where we may not offer it), which_home (there are several, and none is chosen).
 	Problem string `json:"problem,omitempty"`
 }
 
