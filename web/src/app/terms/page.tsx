@@ -18,7 +18,7 @@ const LAST_UPDATED = "2026-12-26";
 
 /** What the signs of others ask for (design/os.tsx, web/THIRD_PARTY.md). The sentence about the robot is Google's own. */
 const SIGNS = [
-  "Tux, the penguin that stands for Linux, was drawn by Larry Ewing (lewing@isc.tamu.edu) with The GIMP, and drawn again as lines by Simon Budig and Garrett LeSage.",
+  "Tux, the penguin that stands for Linux, was drawn by Larry Ewing with The GIMP, and drawn again as lines by Simon Budig and Garrett LeSage.",
   "The Android robot is reproduced or modified from work created and shared by Google and used according to terms described in the Creative Commons 3.0 Attribution License.",
   "Windows and its logo are trademarks of Microsoft. Apple, its logo, Mac and iPhone are trademarks of Apple. Android is a trademark of Google. Linux is the registered trademark of Linus Torvalds.",
   "We show these signs only to say which kind of computer or phone is meant. None of these companies and people has made, checked or recommended ioGrid.",
