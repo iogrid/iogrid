@@ -27,6 +27,8 @@ type APIKey struct {
 	// Plaintext is set ONLY in the immediate response to Create. The
 	// store NEVER returns it on subsequent Get/List.
 	Plaintext   string `json:"plaintext,omitempty"`
+	// NoMaker is set in a list only, see ListAPIKeys.
+	NoMaker bool `json:"no_maker,omitempty"`
 }
 
 // APIKeyStore is the persistence interface. Phase 0 ships the in-memory

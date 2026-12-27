@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -19,8 +20,9 @@ import (
 
 // Invitations passes on what a team has asked people for, and what a person was asked for:
 //
-//	GET    /api/v1/workspaces/{id}/invitations               200 {"invitations":[{"id","address","role","asked_at"}]}
+//	GET    /api/v1/workspaces/{id}/invitations               200 {"invitations":[{"id","address","role","asked_at"}], "opens"}
 //	POST   /api/v1/workspaces/{id}/invitations               {"user_email", "role"} 201; nothing is mailed to anybody
+//	                                                         "opens" false: only whom ioGrid has invited can sign in with it
 //	DELETE /api/v1/workspaces/{id}/invitations/{invitation}  204 it is taken back
 //	GET    /api/v1/invitations                               200 {"invitations":[{"id","workspace","role","from","asked_at"}]}
 //	POST   /api/v1/invitations/{invitation}                  204 yes, I join
@@ -83,27 +85,40 @@ func (a *API) noteKey(ctx context.Context, key madeKey, maker uuid.UUID) error {
 }
 
 // endKeys ends the keys whose makers are in the team no more, or only look now: of this workspace,
-// or with uuid.Nil of all. It can be called again, and by several at once.
+// or with uuid.Nil of all. It can be called again, and by several at once. nil says that there is none
+// left: identity-svc names some at a time, so it is asked until it names none that is new.
 func (a *API) endKeys(ctx context.Context, workspace uuid.UUID) error {
 	path := "/internal/v1/keys/to-end"
 	if workspace != uuid.Nil {
 		path += "?workspace=" + url.QueryEscape(workspace.String())
 	}
-	var out struct {
-		Keys []madeKey `json:"keys"`
-	}
-	if err := tell(ctx, "identity-svc", a.Clients.IdentityRaw, http.MethodGet, path, nil, &out); err != nil {
-		return err
-	}
+	tried := map[uuid.UUID]bool{}
 	var failed error
-	for _, key := range out.Keys {
-		err := a.APIKeyStore.End(ctx, key.ID)
-		if err == nil || errors.Is(err, ErrAPIKeyNotFound) {
-			err = tell(ctx, "identity-svc", a.Clients.IdentityRaw, http.MethodDelete, "/internal/v1/keys/"+key.ID.String(), nil, nil)
+	for {
+		var out struct {
+			Keys []madeKey `json:"keys"`
 		}
-		failed = errors.Join(failed, err) // and the others end all the same
+		if err := tell(ctx, "identity-svc", a.Clients.IdentityRaw, http.MethodGet, path, nil, &out); err != nil {
+			return errors.Join(failed, err)
+		}
+		before := len(tried)
+		for _, key := range out.Keys {
+			if tried[key.ID] {
+				continue
+			}
+			tried[key.ID] = true
+			err := a.APIKeyStore.End(ctx, key.ID)
+			if err == nil || errors.Is(err, ErrAPIKeyNotFound) {
+				err = tell(ctx, "identity-svc", a.Clients.IdentityRaw, http.MethodDelete, "/internal/v1/keys/"+key.ID.String(), nil, nil)
+			}
+			if err != nil {
+				failed = fmt.Errorf("key %s: %w", key.ID, err) // the last one says enough, and the others end all the same
+			}
+		}
+		if len(tried) == before {
+			return failed
+		}
 	}
-	return failed
 }
 
 // endKeysNow is endKeys right after somebody has gone or was given a lower role. It says whether all

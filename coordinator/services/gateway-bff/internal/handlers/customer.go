@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"maps"
 	"net/http"
 	"slices"
@@ -50,7 +51,7 @@ func (a *API) CreateAPIKey(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if !a.mayHaveKeys(w, r, wsID) {
+	if !a.mayChange(w, r, wsID) {
 		return
 	}
 	k, err := a.APIKeyStore.Create(r.Context(), wsID, body.Label)
@@ -65,7 +66,8 @@ func (a *API) CreateAPIKey(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, k)
 }
 
-// ListAPIKeys returns every key for a workspace (plaintexts stripped).
+// ListAPIKeys returns every key for a workspace (plaintexts stripped). "no_maker" marks one from before
+// ioGrid wrote down who makes a key: it does not end when its maker goes.
 //
 //	GET /api/v1/customer/api-keys?workspace_id=<UUID>
 func (a *API) ListAPIKeys(w http.ResponseWriter, r *http.Request) {
@@ -84,6 +86,16 @@ func (a *API) ListAPIKeys(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeFault(w, r, err)
 		return
+	}
+	var made struct {
+		Keys []uuid.UUID `json:"keys"`
+	}
+	if err := tell(r.Context(), "identity-svc", a.Clients.IdentityRaw, http.MethodGet, "/internal/v1/keys/made?workspace="+wsID.String(), nil, &made); err != nil {
+		a.Logger.Warn("nobody could tell which keys have a maker", slog.String("workspace_id", wsID.String()), slog.String("error", err.Error()))
+	} else {
+		for i, k := range keys {
+			keys[i].NoMaker = !slices.Contains(made.Keys, k.ID)
+		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"keys": keys})
 }
@@ -104,7 +116,7 @@ func (a *API) DeleteAPIKey(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if !a.mayHaveKeys(w, r, wsID) {
+	if !a.mayChange(w, r, wsID) {
 		return
 	}
 	if err := a.APIKeyStore.Delete(r.Context(), wsID, id); err != nil {
@@ -116,17 +128,6 @@ func (a *API) DeleteAPIKey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
-}
-
-// mayHaveKeys lets only an owner or admin make and end a key, because it spends the balance of the
-// workspace. The others see that there are some.
-func (a *API) mayHaveKeys(w http.ResponseWriter, r *http.Request, workspace uuid.UUID) bool {
-	role, ok := a.workspaceRole(w, r, workspace)
-	if ok && !mayBuy(role) {
-		writeError(w, http.StatusForbidden, "owner_or_admin_only", "only an owner or admin of the workspace makes and ends its keys")
-		return false
-	}
-	return ok
 }
 
 // usageRow is the /customer/usage wire shape the web client consumes
@@ -267,7 +268,7 @@ func (a *API) SubmitWorkload(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if !a.requireWorkspaceAccess(w, r, wsID) { // #688 IDOR guard
+	if !a.mayChange(w, r, wsID) {
 		return
 	}
 	for key := range workload.GetLabels() {

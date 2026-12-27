@@ -35,6 +35,9 @@ func refused(err error, code string) bool {
 	return errors.As(err, &said) && said.code() == code
 }
 
+// errNoDoor says that this version of a service does not know what it was asked for.
+var errNoDoor = errors.New("another version of it")
+
 // tell calls an internal door, and reads the answer into out. The time of the context is all that
 // bounds it: some doors need longer than the calls that a page waits for.
 func tell(ctx context.Context, service string, to clients.IdentityRawForwarder, method, path string, in, out any) error {
@@ -77,7 +80,7 @@ func tell(ctx context.Context, service string, to clients.IdentityRawForwarder, 
 		return said
 	case resp.StatusCode == http.StatusNotFound, resp.StatusCode == http.StatusMethodNotAllowed:
 		// Not one of its own answers: this version of it has no such door yet.
-		return fault.Away(fmt.Sprintf("%s has no %s %s", service, method, path))
+		return fmt.Errorf("%w (%w)", fault.Away(fmt.Sprintf("%s has no %s %s", service, method, path)), errNoDoor)
 	case resp.StatusCode == http.StatusBadGateway, resp.StatusCode == http.StatusServiceUnavailable, resp.StatusCode == http.StatusGatewayTimeout:
 		return fault.Away(fmt.Sprintf("%s: %s %.200s", service, resp.Status, answer))
 	}

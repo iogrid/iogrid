@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -25,7 +26,9 @@ type world struct {
 	t     *testing.T
 	api   *API
 	calls []string
-	says  map[string]string // "DELETE /path" -> "409 {…}"; "*" in a path stands for the rest
+	says  map[string]string // "DELETE /path" -> "409 {…}"
+	// telemetry is the address of telemetry-svc, which an installation may have or not.
+	telemetry string
 }
 
 func newWorld(t *testing.T) *world {
@@ -53,6 +56,7 @@ func newWorld(t *testing.T) *world {
 	w.api = newAPI(t, &clients.Set{IdentityRaw: raw("identity"), BillingRaw: raw("billing"), BuildsRaw: raw("builds"),
 		WorkloadsRaw: raw("workloads"), ProvidersRaw: raw("providers")})
 	w.api.VPNSvcBaseURL = "" // its calls go to billing's address with another base
+	w.telemetry = raw("telemetry").BaseURL
 	w.api.Workspaces = &stubWorkspaceClient{}
 	w.says["identity GET /internal/v1/keys/to-end"] = `200 {"keys":[]}`
 	return w
@@ -63,21 +67,19 @@ func (w *world) round(due string) []string {
 	w.t.Helper()
 	const take = "identity POST /internal/v1/leavings/take"
 	w.calls, w.says[take] = nil, "200 "+due
-	ctx := context.Background()
-	var in struct {
-		UserID     uuid.UUID      `json:"user_id"`
-		GivesUp    int64          `json:"gives_up"`
-		Begun      bool           `json:"begun"`
-		Erased     bool           `json:"erased"`
-		Workspaces []ownWorkspace `json:"workspaces"`
-	}
-	if err := json.Unmarshal([]byte(due), &in); err != nil {
-		w.t.Fatal(err)
-	}
-	if step, err := w.api.leave(ctx, in.UserID, in.Workspaces, in.GivesUp, in.Begun, in.Erased); err != nil {
+	who := asDue(w.t, due)
+	if step, err := w.api.leave(context.Background(), who); err != nil {
 		w.calls = append(w.calls, "failed at "+step)
 	}
 	return w.calls
+}
+
+func asDue(t *testing.T, text string) (who due) {
+	t.Helper()
+	if err := json.Unmarshal([]byte(text), &who); err != nil {
+		t.Fatal(err)
+	}
+	return who
 }
 
 const (
@@ -100,6 +102,7 @@ func TestLeavingStepByStep(t *testing.T) {
 	hold := func(why string) string {
 		return "identity POST /internal/v1/leavings/" + leaver + `/hold {"why":"` + why + `"}`
 	}
+	ready := []string{"workloads GET /readyz", "providers GET /readyz", "builds GET /readyz", "billing GET /readyz", "telemetry GET /readyz"}
 	stop := []string{
 		"billing POST /v1/accounts/close " + in,
 		"identity GET /internal/v1/keys/to-end",
@@ -107,35 +110,43 @@ func TestLeavingStepByStep(t *testing.T) {
 		"billing POST /v1/vpn/customers/" + leaverOwn + `/sessions/terminate-all {"reason":"account_deleted"}`,
 		"builds DELETE /internal/v1/workspaces/" + leaverOwn,
 		"workloads DELETE /internal/v1/workspaces/" + leaverOwn,
+		"builds DELETE /internal/v1/people/" + leaver,
+		"workloads DELETE /internal/v1/people/" + leaver,
+		`telemetry POST /internal/v1/people/forget {"mails":["zoe@example.org"]}`,
 		"providers DELETE /internal/v1/owners/" + leaver,
 		"workloads POST /internal/v1/providers/" + leaverMac + "/release",
 	}
 	due := func(more string) string {
-		return `{"user_id":"` + leaver + `","gives_up":5,` + more + `"workspaces":[{"id":"` + leaverOwn + `"}]}`
+		return `{"user_id":"` + leaver + `","gives_up":5,` + more + `"mails":["zoe@example.org"],"workspaces":[{"id":"` + leaverOwn + `"}]}`
 	}
+	// At the last look identity-svc has forgotten the addresses.
+	last := slices.Delete(slices.Clone(stop), 8, 9)
 	nothing := `200 {"orders":0,"topups":0,"payouts":0,"subscription":false,"balance":"3","earned":"2"}`
 	for name, c := range map[string]struct {
 		due  string
 		says map[string]string
 		want []string
 	}{
-		"all is well":          {due(""), nil, slices.Concat([]string{look, begin}, stop, []string{erase})},
+		"all is well":          {due(""), nil, slices.Concat([]string{look}, ready, []string{begin}, stop, []string{erase})},
 		"it has begun before":  {due(`"begun":true,`), nil, slices.Concat(stop, []string{erase})},
-		"the last look":        {due(`"begun":true,"erased":true,`), nil, slices.Concat(stop, []string{gone})},
+		"the last look":        {strings.Replace(due(`"begun":true,"erased":true,`), `"zoe@example.org"`, "", 1), nil, slices.Concat(last, []string{gone})},
+		"one is away":          {due(""), map[string]string{"providers GET /readyz": `503 `}, slices.Concat([]string{look}, ready[:2], []string{"failed at look"})},
+		"a key is left":        {due(`"begun":true,`), map[string]string{"identity POST /internal/v1/leavings/" + leaver + "/erase": `409 {"code":"keys_left"}`}, slices.Concat(stop, []string{erase, "failed at erased"})},
+		"a link of theirs":     {due(`"begun":true,`), map[string]string{"builds DELETE /internal/v1/people/" + leaver: `503 `}, slices.Concat(stop[:7], []string{"failed at stop"})},
 		"something runs":       {due(""), map[string]string{"billing POST /v1/accounts/open": `200 {"orders":1,"balance":"0","earned":"0"}`}, []string{look, hold("orders")}},
 		"money comes in":       {due(""), map[string]string{"billing POST /v1/accounts/open": `200 {"topups":1,"balance":"0","earned":"0"}`}, []string{look, hold("topups")}},
 		"money goes out":       {due(""), map[string]string{"billing POST /v1/accounts/open": `200 {"payouts":1,"balance":"0","earned":"0"}`}, []string{look, hold("payouts")}},
 		"a card is charged":    {due(""), map[string]string{"billing POST /v1/accounts/open": `200 {"subscription":true,"balance":"0","earned":"0"}`}, []string{look, hold("subscription")}},
 		"more than given up":   {due(""), map[string]string{"billing POST /v1/accounts/open": `200 {"balance":"3","earned":"3"}`}, []string{look, hold("balance")}},
-		"somebody has joined":  {due(""), map[string]string{"identity POST /internal/v1/leavings/" + leaver + "/begin": `409 {"code":"others_in_team"}`}, []string{look, begin, hold("others_in_team")}},
-		"kept a moment ago":    {due(""), map[string]string{"identity POST /internal/v1/leavings/" + leaver + "/begin": `404 {"code":"not_found"}`}, []string{look, begin, "failed at begin"}},
+		"somebody has joined":  {due(""), map[string]string{"identity POST /internal/v1/leavings/" + leaver + "/begin": `409 {"code":"others_in_team"}`}, slices.Concat([]string{look}, ready, []string{begin, hold("others_in_team")})},
+		"kept a moment ago":    {due(""), map[string]string{"identity POST /internal/v1/leavings/" + leaver + "/begin": `404 {"code":"not_found"}`}, slices.Concat([]string{look}, ready, []string{begin, "failed at begin"})},
 		"billing is away":      {due(""), map[string]string{"billing POST /v1/accounts/open": `503 `}, []string{look, "failed at look"}},
 		"billing has no door":  {due(""), map[string]string{"billing POST /v1/accounts/open": `404 404 page not found`}, []string{look, "failed at look"}},
 		"the builds are away":  {due(`"begun":true,`), map[string]string{"builds DELETE /internal/v1/workspaces/" + leaverOwn: `503 `}, slices.Concat(stop[:5], []string{"failed at stop"})},
-		"the machines go last": {due(`"begun":true,`), map[string]string{"providers DELETE /internal/v1/owners/" + leaver: `503 `}, slices.Concat(stop[:7], []string{"failed at stop"})},
+		"the machines go last": {due(`"begun":true,`), map[string]string{"providers DELETE /internal/v1/owners/" + leaver: `503 `}, slices.Concat(stop[:10], []string{"failed at stop"})},
 	} {
 		w := newWorld(t)
-		w.api.VPNSvcBaseURL = w.api.Clients.BillingRaw.BaseURL
+		w.api.VPNSvcBaseURL, w.api.TelemetrySvcURL = w.api.Clients.BillingRaw.BaseURL, w.telemetry
 		w.says["billing POST /v1/accounts/open"] = nothing
 		w.says["providers DELETE /internal/v1/owners/"+leaver] = `200 {"machines":["` + leaverMac + `"]}`
 		for call, answer := range c.says {
@@ -258,12 +269,12 @@ func TestKeysGoWithTheirMaker(t *testing.T) {
 	if status, body := remove(); status != 202 || !strings.Contains(body, "end_soon") || count() != 1 {
 		t.Errorf("identity-svc is away: %d %s, %d keys", status, body, count())
 	}
-	// One that is no more, and this one.
+	// One that is no more, and this one. identity-svc is asked again until it names no new one.
 	w.says[toEnd] = `200 {"keys":[{"id":"` + theirKey + `","workspace_id":"` + leaverOwn + `"},{"id":"` + made.ID.String() + `","workspace_id":"` + leaverOwn + `"}]}`
 	if status, body := remove(); status != 204 || count() != 0 {
 		t.Errorf("%d %s, %d keys", status, body, count())
 	}
-	if want := []string{toEnd, "identity DELETE /internal/v1/keys/" + theirKey, "identity DELETE /internal/v1/keys/" + made.ID.String()}; !slices.Equal(w.calls, want) {
+	if want := []string{toEnd, "identity DELETE /internal/v1/keys/" + theirKey, "identity DELETE /internal/v1/keys/" + made.ID.String(), toEnd}; !slices.Equal(w.calls, want) {
 		t.Errorf("%q", w.calls)
 	}
 	w.calls = nil
@@ -274,6 +285,142 @@ func TestKeysGoWithTheirMaker(t *testing.T) {
 	// Somebody at an open computer closes no workspace.
 	if status, body := do(w.api.DeleteWorkspace, "DELETE", "/w/{id}", "/w/"+leaverOwn, ""); status != 403 || !strings.Contains(body, "sign_in_again") || team.lastDelReq != nil {
 		t.Errorf("a workspace: %d %s", status, body)
+	}
+}
+
+// With 1,200 keys to end, of which identity-svc names 500 at a time, all of them end in one call. One that
+// does not end stops none of the others, and the call says so.
+func TestKeysEndUntilNoneIsLeft(t *testing.T) {
+	const stuck = 7
+	for _, one := range []bool{false, true} {
+		w := newWorld(t)
+		keys := &counted{ended: map[uuid.UUID]bool{}}
+		w.api.APIKeyStore = keys
+		var left []madeKey
+		for range 1200 {
+			left = append(left, madeKey{uuid.New(), uuid.MustParse(leaverOwn)})
+		}
+		if one {
+			keys.never = left[stuck].ID
+		}
+		identity := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+			if r.Method == http.MethodGet {
+				_ = json.NewEncoder(rw).Encode(map[string]any{"keys": left[:min(500, len(left))]})
+				return
+			}
+			id := uuid.MustParse(strings.TrimPrefix(r.URL.Path, "/internal/v1/keys/"))
+			if !keys.ended[id] {
+				t.Errorf("identity-svc forgets %s, which still works", id)
+			}
+			left = slices.DeleteFunc(left, func(k madeKey) bool { return k.ID == id })
+			rw.WriteHeader(http.StatusNoContent)
+		}))
+		defer identity.Close()
+		w.api.Clients.IdentityRaw.BaseURL = identity.URL
+		want := 1200
+		if one {
+			want--
+		}
+		if err := w.api.endKeys(t.Context(), uuid.Nil); (err != nil) != one || len(keys.ended) != want || len(left) != 1200-want {
+			t.Errorf("one does not end %t: %d of 1200 have ended, %d are left, %v", one, len(keys.ended), len(left), err)
+		}
+	}
+}
+
+// counted remembers which keys have ended. One of them never does.
+type counted struct {
+	MemoryAPIKeyStore
+	ended map[uuid.UUID]bool
+	never uuid.UUID
+}
+
+func (c *counted) End(_ context.Context, id uuid.UUID) error {
+	if id == c.never {
+		return errors.New("billing-svc does not answer")
+	}
+	c.ended[id] = true
+	return nil
+}
+
+// A list says of a key whether somebody is known who has made it.
+func TestKeysWithoutAMaker(t *testing.T) {
+	w := newWorld(t)
+	ws := uuid.MustParse(leaverOwn)
+	old, err := w.api.APIKeyStore.Create(t.Context(), ws, "old")
+	if err != nil {
+		t.Fatal(err)
+	}
+	made, err := w.api.APIKeyStore.Create(t.Context(), ws, "new")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for answer, want := range map[string]map[uuid.UUID]bool{
+		`200 {"keys":["` + made.ID.String() + `"]}`: {old.ID: true, made.ID: false},
+		`503 `: {old.ID: false, made.ID: false}, // nobody knows, so nothing is said
+	} {
+		w.says["identity GET /internal/v1/keys/made?workspace="+leaverOwn] = answer
+		rec := httptest.NewRecorder()
+		w.api.ListAPIKeys(rec, withAuth(httptest.NewRequest("GET", "/api-keys?workspace_id="+leaverOwn, nil)))
+		var got struct{ Keys []APIKey }
+		if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil || rec.Code != 200 || len(got.Keys) != 2 {
+			t.Fatalf("%d %s, %v", rec.Code, rec.Body, err)
+		}
+		for _, k := range got.Keys {
+			if k.NoMaker != want[k.ID] {
+				t.Errorf("identity-svc says %q: %s has no maker: %t", answer, k.Label, k.NoMaker)
+			}
+		}
+	}
+}
+
+// A sign-in outlives the account. Whoever is gone changes nothing and reads nothing, and is not asked about
+// at each call. While identity-svc is away the last answer counts for some minutes.
+func TestStillHere(t *testing.T) {
+	w := newWorld(t)
+	now := time.Now()
+	w.api.people.now = func() time.Time { return now }
+	ask := "identity GET /internal/v1/users/" + fakeUserID + "/gone"
+	served := 0
+	h := w.api.StillHere(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { served++ }))
+	for _, c := range []struct {
+		what   string
+		later  time.Duration
+		says   string
+		method string
+		status int
+		asked  int
+	}{
+		{"nobody knows yet, and it is away", 0, "503 ", "POST", 503, 1},
+		{"but they can read", 0, "503 ", "GET", 200, 1},
+		{"here", 0, `200 {"gone":false}`, "POST", 200, 1},
+		{"a moment later", 20 * time.Second, `200 {"gone":true}`, "POST", 200, 0},
+		{"it is away", 2 * time.Minute, "503 ", "DELETE", 200, 1},
+		{"for a longer time", 3 * time.Minute, "503 ", "DELETE", 503, 1},
+		{"a version without this door", 0, "404 404 page not found", "PUT", 200, 1},
+		{"gone", 0, `200 {"gone":true}`, "POST", 401, 1},
+		{"gone, and reads", 0, `200 {"gone":true}`, "GET", 401, 1},
+	} {
+		now = now.Add(c.later)
+		w.calls, w.says[ask], served = nil, c.says, 0
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, withAuth(httptest.NewRequest(c.method, "/", nil)))
+		if rec.Code != c.status || (served == 1) != (c.status == 200) || len(w.calls) != c.asked {
+			t.Errorf("%s: %d %s, served %d times, asked %q", c.what, rec.Code, rec.Body, served, w.calls)
+		}
+	}
+	// Who is not signed in is no business of it.
+	w.calls = nil
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest("POST", "/", nil))
+	if rec.Code != 200 || len(w.calls) != 0 {
+		t.Errorf("nobody: %d, %q", rec.Code, w.calls)
+	}
+	// It does not grow for ever.
+	for range herePeople + 5 {
+		w.api.people.note(uuid.New())
+	}
+	if n := len(w.api.people.here); n > herePeople {
+		t.Errorf("%d people are remembered", n)
 	}
 }
 

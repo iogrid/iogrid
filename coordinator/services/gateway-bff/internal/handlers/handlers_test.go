@@ -35,7 +35,6 @@ type mockIdentity struct {
 	getUser          func(context.Context, *identityv1.GetUserRequest) (*identityv1.GetUserResponse, error)
 	updateUser       func(context.Context, *identityv1.UpdateUserRequest) (*identityv1.UpdateUserResponse, error)
 	removeIdentifier func(context.Context, *identityv1.RemoveIdentifierRequest) (*identityv1.RemoveIdentifierResponse, error)
-	deleteAccount    func(context.Context, *identityv1.DeleteAccountRequest) (*identityv1.DeleteAccountResponse, error)
 }
 
 func (m *mockIdentity) GetUser(ctx context.Context, req *identityv1.GetUserRequest) (*identityv1.GetUserResponse, error) {
@@ -60,12 +59,6 @@ func (m *mockIdentity) EnsureIdentifier(ctx context.Context, req *identityv1.Ens
 		},
 		Created: true,
 	}, nil
-}
-func (m *mockIdentity) DeleteAccount(ctx context.Context, req *identityv1.DeleteAccountRequest) (*identityv1.DeleteAccountResponse, error) {
-	if m.deleteAccount == nil {
-		return &identityv1.DeleteAccountResponse{}, nil
-	}
-	return m.deleteAccount(ctx, req)
 }
 
 type mockAuth struct {
@@ -452,42 +445,12 @@ func TestDeleteMyAccount_RequiresAuth(t *testing.T) {
 	}
 }
 
-func TestDeleteMyAccount_ForwardsToIdentity(t *testing.T) {
-	called := false
-	set := &clients.Set{
-		Identity: &mockIdentity{
-			getUser: func(_ context.Context, _ *identityv1.GetUserRequest) (*identityv1.GetUserResponse, error) {
-				return &identityv1.GetUserResponse{}, nil
-			},
-			updateUser: func(_ context.Context, _ *identityv1.UpdateUserRequest) (*identityv1.UpdateUserResponse, error) {
-				return &identityv1.UpdateUserResponse{}, nil
-			},
-			deleteAccount: func(_ context.Context, req *identityv1.DeleteAccountRequest) (*identityv1.DeleteAccountResponse, error) {
-				called = true
-				if req.UserId == nil || req.UserId.Value != fakeUserID {
-					t.Fatalf("unexpected user_id %#v", req.UserId)
-				}
-				if req.Reason != "switching to other provider" {
-					t.Fatalf("unexpected reason %q", req.Reason)
-				}
-				return &identityv1.DeleteAccountResponse{SessionsRevoked: 2}, nil
-			},
-		},
-	}
-	api := newAPI(t, set)
-	body, _ := json.Marshal(map[string]string{"reason": "switching to other provider"})
-	r := withAuth(httptest.NewRequest(http.MethodDelete, "/api/v1/me", bytes.NewReader(body)))
+// It deletes nothing: no service is there that it could ask.
+func TestDeleteMyAccount_PointsToTheNewWay(t *testing.T) {
 	w := httptest.NewRecorder()
-	api.DeleteMyAccount(w, r)
-	if !called {
-		t.Fatal("identity.DeleteAccount not called")
-	}
-	if w.Code != http.StatusOK {
-		t.Fatalf("want 200, got %d body=%s", w.Code, w.Body.String())
-	}
-	if !strings.Contains(w.Body.String(), `"sessions_revoked":2`) &&
-		!strings.Contains(w.Body.String(), `"sessionsRevoked":2`) {
-		t.Fatalf("missing sessions_revoked in body: %s", w.Body.String())
+	newAPI(t, &clients.Set{}).DeleteMyAccount(w, withAuth(httptest.NewRequest(http.MethodDelete, "/api/v1/me", strings.NewReader(`{"step_up_token":"x"}`))))
+	if w.Code != http.StatusGone || !strings.Contains(w.Body.String(), "/api/v1/me/leaving") {
+		t.Fatalf("%d %s", w.Code, w.Body)
 	}
 }
 

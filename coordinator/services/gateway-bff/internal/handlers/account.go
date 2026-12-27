@@ -263,38 +263,14 @@ func (a *API) RemoveMyIdentifier(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, resp)
 }
 
-// DeleteMyAccount soft-deletes the caller's user record + revokes every
-// session. Requires the body to carry a step_up_token minted within the
-// last 5 minutes by identity-svc (/v1/auth/step-up/*). A session of the
-// website has none, so the website does not offer this.
+// DeleteMyAccount says where an account is deleted now, see Leaving. The way that was here before marked the
+// user as deleted and went past everything that has to end first.
 //
-//	DELETE /api/v1/me  { step_up_token, reason? }
-//	-> 200 {deleted_at, sessions_revoked}
-//	   401 unauthenticated
-//	   403 step_up_required (no/expired step_up_token)
+//	DELETE /api/v1/me
+//	-> 410 moved, 401 unauthenticated
 func (a *API) DeleteMyAccount(w http.ResponseWriter, r *http.Request) {
-	claims, ok := auth.FromContext(r.Context())
-	if !ok {
-		writeError(w, http.StatusUnauthorized, "unauthenticated", "valid Bearer token required")
+	if !a.requireAuthed(w, r) {
 		return
 	}
-	var body struct {
-		StepUpToken string `json:"step_up_token"`
-		Reason      string `json:"reason"`
-	}
-	// Body is optional — we still call identity-svc which will reject
-	// the request when step_up_token is missing. Keeping the decode
-	// best-effort means the surface still returns the upstream's
-	// canonical error envelope.
-	_ = decodeJSON(r, &body)
-	resp, err := a.Clients.Identity.DeleteAccount(r.Context(), &identityv1.DeleteAccountRequest{
-		UserId:      &commonv1.UUID{Value: claims.UserID().String()},
-		StepUpToken: body.StepUpToken,
-		Reason:      body.Reason,
-	})
-	if err != nil {
-		writeUpstreamError(w, r, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, resp)
+	writeError(w, http.StatusGone, "moved", "an account is deleted with POST /api/v1/me/leaving: it goes in seven days, and until then it can be kept")
 }

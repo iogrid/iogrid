@@ -112,7 +112,7 @@ gateway-bff GET /status/transparency/2026/4 404
 gateway-bff GET /status/posture 200
 gateway-bff GET /status/uptime?service=x fault
 gateway-bff GET /api/v1/me fault
-gateway-bff DELETE /api/v1/me 403 {}
+gateway-bff DELETE /api/v1/me 410 {}
 gateway-bff POST /api/v1/me/identifiers fault {"kind":"IDENTIFIER_KIND_MAGIC_LINK","verified_email":"ada@example.org"}
 gateway-bff DELETE /api/v1/me/identifiers/{id} fault
 gateway-bff GET /api/v1/me/leaving fault

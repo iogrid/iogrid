@@ -157,12 +157,13 @@ func Mount(deps Deps) func(chi.Router) {
 				limit := ratelimit.Middleware(deps.AuthedLimiter, deps.AnonLimiter, unknown, deps.Logger)
 				r.Use(exceptOurServices(limit, deps.Config.ServiceToken, deps.TransparencyPublishToken))
 			}
+			r.Use(api.StillHere)
 
 			// /me ---------------------------------------------------------
 			r.Get("/me", api.GetMe)
-			// DELETE /me triggers identity-svc soft-delete + cascade
-			// (closes #197). DELETE /me/identifiers/{id} unbinds one
-			// identifier without orphaning the account (closes #196).
+			// DELETE /me only points to /me/leaving. DELETE
+			// /me/identifiers/{id} unbinds one identifier without
+			// orphaning the account (closes #196).
 			r.Delete("/me", api.DeleteMyAccount)
 			// EnsureMyIdentifier takes the e-mail or wallet it stores as
 			// verified from the body, so only the web's server may call it.

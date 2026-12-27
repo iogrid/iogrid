@@ -74,6 +74,8 @@ type API struct {
 	ProxyEndpoint string
 	// BuildsOff: this installation has no build-gateway, so nothing ends there with an account.
 	BuildsOff bool
+
+	people people // whose account was still here, see StillHere
 }
 
 // New constructs an API. logger defaults to slog.Default(). store
@@ -91,6 +93,7 @@ func New(c *clients.Set, store APIKeyStore, logger *slog.Logger) *API {
 		APIKeyStore:   store,
 		VPNSvcBaseURL: os.Getenv("VPN_SVC_URL"),
 		HTTPClient:    &http.Client{Timeout: 5 * time.Second},
+		people:        people{here: map[uuid.UUID]time.Time{}, now: time.Now},
 	}
 }
 
