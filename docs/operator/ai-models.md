@@ -87,7 +87,7 @@ A model without a copy answers `503 model_not_ready`; when all copies are busy i
 
 Before it, and with every switch below off:
 
-- **The services** of this version: `billing-svc`, through which the door charges a call, `providers-svc`, `workloads-svc` and `build-gateway`. The tables 0025 (billing), 0013 (providers) and 00009 (workloads) come by themselves.
+- **The services** of this version: `billing-svc`, through which the door charges a call, `providers-svc`, `workloads-svc` and `build-gateway`. The tables 0025 (billing), 0014 (providers) and 00009 (workloads) come by themselves. **Where a Mac serves AI already, in this order:** `providers-svc`, `gateway-bff` and `web`; then its owner says yes to the new terms on the website; then `workloads-svc` and `program-gateway`. The last two give nothing to a Mac without that yes, and take its programs away.
 - **program-gateway** is new and does not exist until somebody applies it, and with it the rules that let it reach the others. Its file says no pod, and both settings are off. From `main`, once the build of this version has written its image into `infra/k8s/base/program-gateway/deployment.yaml`; look with `kubectl diff` first:
 
   ```bash
