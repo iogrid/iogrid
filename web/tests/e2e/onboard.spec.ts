@@ -172,7 +172,7 @@ test("the pages fit a screen 360 pixels wide", async ({ page, context }) => {
     timeout: 10_000,
   });
   await expectNoSidewaysScroll(page);
-  await page.goto("/install");
+  await page.goto("/install?files");
   await expectNoSidewaysScroll(page);
 });
 

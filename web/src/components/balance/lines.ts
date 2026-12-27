@@ -80,6 +80,9 @@ export function title(l: BalanceLine, names: Pick<Names, "mac"> = {}): [string, 
   }
 }
 
+/** What a Mac earned and what a phone kept is booked by the day, everything else by the minute. */
+export const whenLine = ({ kind, at }: Pick<BalanceLine, "kind" | "at">) => (kind === "earned" || kind === "storage" ? dayOf(at) : whenOf(at));
+
 export interface Line extends LedgerLine {
   /** When it was, to put it into its month. */
   at: string;
@@ -154,7 +157,7 @@ export function history({
       then: then.get(l.id) ?? null,
       title: name,
       more: about,
-      when: l.kind === "earned" || l.kind === "storage" ? dayOf(l.at) : whenOf(l.at),
+      when: whenLine(l),
       ...(l.kind === "topup" && top && paidOnce(top, l.amount)),
       link:
         l.kind === "topup" && top
