@@ -72,6 +72,12 @@ async fn program(r: Request<Incoming>) -> Result<Response<Body>, Infallible> {
             });
             BodyExt::boxed(StreamBody::new(Blocks(blocks)))
         }
+        // A header of as many bytes as the path says.
+        p if p.starts_with("/header/") => {
+            let long = "x".repeat(p[8..].parse().unwrap_or(0));
+            let answer = Response::builder().header("x-long", long);
+            return Ok(answer.body(whole(Bytes::new())).unwrap_or_default());
+        }
         // A piece every 100 ms, with its number.
         "/ticks" => {
             let (to, from) = tokio::sync::mpsc::channel(1);

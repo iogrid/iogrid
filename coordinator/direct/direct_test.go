@@ -374,6 +374,14 @@ func TestWhatAProgramCanDo(t *testing.T) {
 		t.Fatalf("a large body came back with %d bytes", len(body))
 	}
 
+	// Headers are kept whole in memory, here and at our service: as many as over the door.
+	for size, want := range map[int]int{60_000: http.StatusOK, 70_000: http.StatusBadGateway} {
+		answer := must[*http.Response](t)(http.Get(fmt.Sprintf("%s/header/%d", url, size))) //nolint:gosec,noctx // ours
+		if _ = answer.Body.Close(); answer.StatusCode != want {
+			t.Errorf("a header of %d bytes: %s", size, answer.Status)
+		}
+	}
+
 	conn := must[net.Conn](t)(net.Dial("tcp", strings.TrimPrefix(url, "http://"))) //nolint:noctx // ours
 	defer func() { _ = conn.Close() }()
 	_, _ = fmt.Fprintf(conn, "GET /upgrade HTTP/1.1\r\nHost: %s\r\nConnection: Upgrade\r\nUpgrade: echo\r\n\r\n", strings.TrimPrefix(url, "http://"))
