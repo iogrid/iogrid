@@ -161,6 +161,23 @@ func (d *demo) direct() {
 	d.phone.has(d.T, "the direct way alone", func() bool { return d.phone.ways[len(d.phone.ways)-1] == Direct })
 }
 
+// films is a glass that moves, up to the end of the test. The visitor's browser speaks of each packet, whatever his page does.
+func (d *demo) films() {
+	over := make(chan struct{})
+	var film sync.WaitGroup
+	film.Go(func() {
+		for i := 1; ; i++ {
+			d.ways.Show(picture(i%30 == 1, 3000, i))
+			select {
+			case <-over:
+				return
+			case <-time.After(33 * time.Millisecond):
+			}
+		}
+	})
+	d.Cleanup(func() { close(over); film.Wait() })
+}
+
 // back waits until all goes through the relay again, and says how long that took.
 func (d *demo) back() time.Duration {
 	d.Helper()
@@ -300,7 +317,7 @@ func TestDirect_Ends(t *testing.T) {
 			d.direct()
 			_ = d.him.Hand(`{"t":"touch","phase":"down","x":0.5,"y":0.5,"id":0,"n":1}`)
 			d.phone.has(t, "a finger", func() bool { return len(d.phone.did) == 1 })
-			d.ways.Show(picture(true, 1000, 1))
+			d.films()
 			<-d.him.Pictures
 			c.do(d)
 			if took := d.back(); took > 2*time.Second {

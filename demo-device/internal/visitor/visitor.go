@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/pion/ice/v4"
@@ -22,6 +23,7 @@ import (
 	"github.com/pion/rtcp"
 	"github.com/pion/rtp/codecs"
 	"github.com/pion/transport/v5"
+	"github.com/pion/transport/v5/stdnet"
 	"github.com/pion/webrtc/v4"
 
 	"github.com/iogrid/iogrid/demo-device/internal/wire"
@@ -50,9 +52,9 @@ type Visitor struct {
 	peer  *webrtc.PeerConnection
 	hands *webrtc.DataChannel
 	print string
+	cut   atomic.Bool // his line
 
 	mu       sync.Mutex
-	quiet    bool
 	ssrc     uint32
 	answered bool
 	early    []webrtc.ICECandidateInit
@@ -95,7 +97,13 @@ func Meet(try int, stun []string, say func(message []byte)) (*Visitor, error) {
 	log := logging.NewDefaultLoggerFactory()
 	log.Writer = nowhere{}
 	s := webrtc.SettingEngine{LoggerFactory: log}
-	s.SetNet(Network)
+	own := Network
+	if own == nil {
+		if own, err = stdnet.NewNet(); err != nil {
+			return nil, err
+		}
+	}
+	s.SetNet(cable{own, &v.cut})
 	s.SetNetworkTypes([]webrtc.NetworkType{webrtc.NetworkTypeUDP4, webrtc.NetworkTypeUDP6})
 	s.SetICEMulticastDNSMode(ice.MulticastDNSModeDisabled)
 	s.SetIncludeLoopbackCandidate(wire.InnerToo)
@@ -138,9 +146,10 @@ func Meet(try int, stun []string, say func(message []byte)) (*Visitor, error) {
 // Again is for a visitor who comes back over another way, with the connection that he has. goesOn is the try that has made it.
 func (v *Visitor) Again(try, goesOn int, stun []string) {
 	v.mu.Lock()
-	v.try, v.answered, v.early, v.mine, v.done, v.quiet = try, false, nil, nil, false, false
+	v.try, v.answered, v.early, v.mine, v.done = try, false, nil, nil, false
 	v.Over = make(chan struct{})
 	v.mu.Unlock()
+	v.cut.Store(false)
 	v.says(map[string]any{"t": "direct", "stun": stun, "goes_on": goesOn})
 }
 
@@ -223,12 +232,7 @@ func (v *Visitor) Take(raw []byte) error {
 func (v *Visitor) message(x webrtc.DataChannelMessage) {
 	var m struct{ T string }
 	if json.Unmarshal(x.Data, &m) == nil && m.T == "alive" {
-		v.mu.Lock()
-		quiet := v.quiet
-		v.mu.Unlock()
-		if !quiet {
-			_ = v.hands.SendText(string(x.Data))
-		}
+		_ = v.hands.SendText(string(x.Data))
 		return
 	}
 	select {
@@ -305,12 +309,9 @@ func (v *Visitor) Plead() {
 	_ = v.peer.WriteRTCP([]rtcp.Packet{&rtcp.PictureLossIndication{MediaSSRC: ssrc}})
 }
 
-// Quiet makes him send no `alive` any more, as when his line is cut.
-func (v *Visitor) Quiet() {
-	v.mu.Lock()
-	defer v.mu.Unlock()
-	v.quiet = true
-}
+// Quiet cuts his line. That his page says no `alive` any more is not enough: his browser speaks of the packets of the picture by itself,
+// and for the machine that is a word, too.
+func (v *Visitor) Quiet() { v.cut.Store(true) }
 
 // Peer is the connection itself, for what a page would not do.
 func (v *Visitor) Peer() *webrtc.PeerConnection { return v.peer }
