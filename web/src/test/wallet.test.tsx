@@ -251,7 +251,7 @@ describe("one balance", () => {
     expect(top()).toHaveTextContent(/^170$/);
     expect(parts()).toMatch(/^170GRID, yours to use=100bought, still here\+70earned by your Macs, still here/);
     expect(screen.getByTestId("coming")).toHaveTextContent(
-      "+8 on its way from your Macs. It waits a little first, in case somebody gets his money back.",
+      "+8 on its way from your Macs. It waits a little first, in case somebody gets their money back.",
     );
   });
 
@@ -554,7 +554,7 @@ it("says of earned tokens that are stuck that they are not in the balance yet, a
   answers[EARNED] = earnings({ waiting: sum(8), payable: sum(0, 0), in_balance: grid(70), goes_to: "balance" });
   await open();
   expect(screen.getByTestId("coming")).toHaveTextContent(
-    "+8 on its way from your Macs. It waits a little first, in case somebody gets his money back.",
+    "+8 on its way from your Macs. It waits a little first, in case somebody gets their money back.",
   );
   expect(screen.queryByTestId("late")).toBeNull();
 });

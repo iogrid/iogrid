@@ -135,7 +135,7 @@ function Places({ sums, mine }: { sums: OwnerEarnings; mine: OwnerWallet | null 
   const here = sums.goes_to === "balance";
   const next = sums.next_payable_at ? ` The next is ready ${when(sums.next_payable_at)}.` : "";
   const places: { name: string; sum?: EarningSum; why: string }[] = [
-    { name: "It waits a little", sum: sums.waiting, why: `In case somebody gets his money back.${next}` },
+    { name: "It waits a little", sum: sums.waiting, why: `In case somebody gets their money back.${next}` },
     { name: here ? "Not in your balance yet" : "Not in your wallet yet", sum: sums.payable, why: whatComes(sums, mine) },
     { name: "On its way to your wallet", sum: sums.in_payout, why: "It leaves us right now." },
     { name: "Came into your balance", sum: sums.credited, why: "There it pays for phones and builds." },

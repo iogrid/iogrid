@@ -103,16 +103,17 @@ export const isAhead = (t: TopUp, lines?: BalanceLine[]) =>
  * What somebody has bought and paid with one order, all payments of it together. Our service says only that there
  * was more than one. Each of them is the whole price for the whole amount, so their number is known where the sum
  * and the lines of the balance agree on it. Where they do not (one of us has booked another amount by hand),
- * neither number nor price is said.
+ * neither number nor price is said. An order that is not paid yet is what it asks for.
  */
 export function paidFor(t: TopUp, lines?: BalanceLine[]): { grid: string; price?: number; times: number; at: string[] } {
   const own = payments(t, lines);
-  if (!t.twice) return { grid: t.amount, price: t.price, times: 1, at: own.slice(-1).map((l) => l.at) };
-  const sum = everIn(t);
+  const one = BigInt(t.amount);
+  const sum = everIn(t) || one;
+  const whole = sum % one === 0n && own.every((l) => BigInt(l.amount) === one);
+  const times = Number(sum / one);
+  if (!t.twice) return { grid: String(sum), price: whole && times === 1 ? t.price : undefined, times: 1, at: own.slice(-1).map((l) => l.at) };
   const all = sumOf(own) === sum; // the oldest lines of a long list are not there
-  const times = Number(sum / BigInt(t.amount));
-  const sure = times > 1 && BigInt(t.amount) * BigInt(times) === sum && (!all || own.length === times);
-  return { grid: String(sum), price: sure ? t.price * times : undefined, times, at: all ? own.map((l) => l.at) : [] };
+  return { grid: String(sum), price: whole && times > 1 ? t.price * times : undefined, times, at: all ? own.map((l) => l.at) : [] };
 }
 
 /** So many lines the balance has at most. */

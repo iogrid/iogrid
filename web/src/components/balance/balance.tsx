@@ -407,7 +407,7 @@ function Coming({ read, sum, from }: { read: Wallet; sum: Sum; from: string }) {
           <In />
           <span>
             <b>+{short(waiting)}</b> on its way {here ? `from ${from}` : `from ${from} to your wallet`}. It waits a little
-            first, in case somebody gets his money back.
+            first, in case somebody gets their money back.
           </span>
         </p>
       ) : null}

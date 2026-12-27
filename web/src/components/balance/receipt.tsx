@@ -54,13 +54,14 @@ function One({ workspace, id }: { workspace: string; id: string }) {
   }
   const paid = BigInt(top.added) > 0n || top.state === "taken_back";
   const { grid, price, times, at } = paidFor(top, books);
-  const sum = price === undefined ? "More than once" : dollars(price, top.currency) + (times > 1 ? `, in ${many(times, "payment")}` : "");
+  // A price that is not known here is not guessed: then only the way of paying is said.
+  const sum = price === undefined ? top.twice && "More than once" : dollars(price, top.currency) + (times > 1 ? `, in ${many(times, "payment")}` : "");
   return (
     <div style={{ maxWidth: "36rem", marginTop: "1.25rem" }} data-testid="receipt">
       <Receipt
         facts={[
           { name: "Bought", value: <span className="num">{formatGrid(grid)}</span> },
-          paid ? { name: "Paid", value: `${sum}, with Ping` } : { name: "Price", value: dollars(top.price, top.currency) },
+          paid ? { name: "Paid", value: sum ? `${sum}, with Ping` : "With Ping" } : { name: "Price", value: dollars(top.price, top.currency) },
           ...(at.length ? [{ name: "Paid on", value: at.map((one) => whenOf(one)).join(" and ") }] : []),
           { name: "Ordered", value: whenOf(top.created_at) },
           ...(paid ? [] : [{ name: "Now", value: nameOf(top) }]),

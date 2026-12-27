@@ -307,7 +307,7 @@ const dayOf = (at: string | number) => new Date(at).toLocaleDateString(undefined
 /** It goes on elsewhere, from what was saved last. */
 const goesOn = (phone?: Its) => {
   const at = phone?.keeps_data !== false && phone?.data && when(phone.data.saved_at);
-  return `${at ? `${nameOf(phone)} was saved ${at}. ` : ""}Open it again: it takes another Mac${at ? " and goes on from there" : ""}.`;
+  return `${at ? `${nameOf(phone)} was saved ${at}. ` : ""}Open it again${at ? ": it goes on from there" : ""}.`;
 };
 
 /** Why a phone does not run, for each reason of the service (docs/adr/0008-phones-that-stay.md). */

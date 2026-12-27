@@ -941,7 +941,7 @@ describe("the page about a phone", () => {
   it.each<[string, Partial<Phone>, RegExp]>([
     ["paused", { keeps_data: true, data, last: { at: today.toISOString(), reason: "paused" } }, /^Paused at .*\. Everything is kept, it opens as you left it\.$/],
     ["did not open", { last: { at: today.toISOString(), reason: "start_failed" } }, /^Shop did not open\. Its Mac brought no picture in time\. It cost you nothing/],
-    ["its Mac went away", { keeps_data: true, data, last: gone }, /^The Mac under it went away\. That was not your fault\. Shop was saved at .*Open it again: it takes another Mac and goes on from there\.$/],
+    ["its Mac went away", { keeps_data: true, data, last: gone }, /^The Mac under it went away\. That was not your fault\. Shop was saved at .*Open it again: it goes on from there\.$/],
     ["lost its place", { last: { at: today.toISOString(), reason: "left" } }, /^You lost your place\. /],
     ["an unknown word", { last: { at: today.toISOString(), reason: "a_new_word" } }, /^Shop has stopped\. /],
     ["in line", { state: "running", opening: { ...running, state: "waiting" } }, /^It waits for a Mac\. It costs nothing until it is open\.$/],

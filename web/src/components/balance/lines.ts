@@ -110,15 +110,19 @@ function daysTogether(lines: Line[]): Line[] {
   return all;
 }
 
-/** "8.00 dollars, paid with Ping." That is one payment: each has its own line. */
-const paid = (t: Pick<TopUp, "price" | "currency" | "late">) => `${dollars(t.price, t.currency)}, ${t.late ? "paid late" : "paid"} with Ping.`;
+/** "8.00 dollars, paid with Ping." Without a price where it is not known. Which one of two was late, the order does not say. */
+function paid({ id, currency, late, twice }: TopUp, price?: number): Pick<Line, "more" | "paid"> {
+  const how = late && !twice ? "paid late with Ping." : "paid with Ping.";
+  return { more: price === undefined ? capital(how) : `${dollars(price, currency)}, ${how}`, paid: { id, currency, price } };
+}
 
-/** "16.00 dollars, paid with Ping." for an order of which only the sum of its payments is known here. */
+/** One payment: each has its own line. One of us can book another amount by hand, and then its price is not known here. */
+const paidOnce = (t: TopUp, amount: string) => paid(t, amount === t.amount ? t.price : undefined);
+
+/** An order of which only the sum of its payments is known here. That sum is what is left, and the price was for all of it. */
 function paidInAll(t: TopUp): Pick<Line, "more" | "paid"> {
-  const { price } = paidFor(t);
-  const { id, currency } = t;
-  if (price === undefined) return { more: "Paid with Ping, more than once.", paid: { id, currency } };
-  return { more: paid({ ...t, price }), paid: { id, currency, price } };
+  const price = t.taken_back === "0" ? paidFor(t).price : undefined;
+  return { ...paid(t, price), ...(price === undefined && t.twice && { more: "Paid with Ping, more than once." }) };
 }
 
 /** Everything that has changed the balance, newest first. */
@@ -149,9 +153,9 @@ export function history({
       amount: BigInt(l.amount),
       then: then.get(l.id) ?? null,
       title: name,
-      more: l.kind === "topup" && top ? paid(top) : about,
+      more: about,
       when: l.kind === "earned" || l.kind === "storage" ? dayOf(l.at) : whenOf(l.at),
-      paid: l.kind === "topup" ? top : undefined,
+      ...(l.kind === "topup" && top && paidOnce(top, l.amount)),
       link:
         l.kind === "topup" && top
           ? { href: names.receipt(top.id), word: "receipt" }

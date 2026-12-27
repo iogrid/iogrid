@@ -19,7 +19,7 @@ const PROTECTED: [string, string][] = [
   ],
   [
     "The home where a Mac stands",
-    "Its owner says what may run there: what he does not switch on never runs. He sees what kind of work it was, how long it took and how much data, and he can pause his Mac at any time.",
+    "You say what may run on your Mac: what you do not switch on never runs. You see what kind of work it was, how long it took and how much data, and you can pause your Mac at any time.",
   ],
   [
     "Your account",
@@ -50,7 +50,7 @@ export default function HelpPage() {
               Usually it takes a minute. It cannot get lost. <Link href={door(MY.balance) as Route}>See where it is</Link>
             </Details>
             <Details title="A phone does not open">
-              Open it once more: it takes another Mac. A phone that did not open costs nothing.
+              Open it once more. A phone that did not open costs nothing.
             </Details>
             <Details title="The code does not come">
               Look in the spam folder. With several mails, the newest code counts. It is good for 10 minutes, in the browser where you
