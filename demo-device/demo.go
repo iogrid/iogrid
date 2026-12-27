@@ -30,13 +30,10 @@ const (
 	appStopped = "app_stopped"
 )
 
-// scale is how many points of the picture one point of the phone has.
-const scale = 2
-
 type settings struct {
 	url, key string
 	app      string // the zip
-	size     string // of an Android phone, as the order says it
+	size     string // as the order says it
 	sources  string // the folder with our programs in Swift
 	work     string // an empty folder
 	reports  string // the folder for all that the compiler says
@@ -113,10 +110,9 @@ type eye interface {
 func newDemo(s settings) *demo {
 	s.silence = cmp.Or(s.silence, 40*time.Second)
 	d := &demo{settings: s, begun: time.Now(), pace: newPace(), hands: newHands(), letters: newLetters(), line: line.New(s.url, s.key, s.first), zones: make(chan string, 1), asks: make(chan question, 1), state: booting, codec: "h264",
-		device: wire.Device{Name: "iPhone", Scale: scale, Direct: direct.Allowed()},
-		// The size and codec that an iPhone 17 will have. The first picture brings the real ones.
-		form: wire.Form{Width: 800, Height: longestSide, Codec: "avc1.42e028"}, sign: filepath.Join(s.work, "sign-is-seen")}
+		device: wire.Device{Name: "iPhone", Direct: direct.Allowed()}, sign: filepath.Join(s.work, "sign-is-seen")}
 	d.visit = d.show
+	d.tells(modelOf(s.size, s.whole != nil))
 	if d.whole != nil {
 		d.device.Buttons, d.device.Browser = []string{"home"}, true
 		d.glance = d.ofIPhone()
@@ -169,7 +165,7 @@ func (d *demo) run(ctx context.Context) error {
 func (d *demo) show(ctx context.Context) (err error) {
 	ctx, stop := context.WithCancelCause(ctx)
 	var beside sync.WaitGroup
-	p := &phone{whole: d.whole != nil, log: d.log}
+	p := &phone{whole: d.whole != nil, model: modelOf(d.size, d.whole != nil), log: d.log}
 	if p.whole {
 		p.shall = d.whole.ids()
 	}
@@ -247,10 +243,11 @@ func (d *demo) show(ctx context.Context) (err error) {
 	if err := p.find(ctx); err != nil {
 		return err
 	}
+	d.tells(p.model)
 	came := make(chan error, 1)
 	var keeps *belongings
 	if d.kept != nil {
-		keeps = &belongings{work: d.work, log: d.log, whole: d.whole}
+		keeps = &belongings{work: d.work, log: d.log, whole: d.whole, tablet: p.model.tablet}
 		d.kept.rest = forSettings
 		beside.Go(func() { came <- d.comesBack(ctx, keeps, p.system) })
 	} else {
@@ -521,7 +518,7 @@ func (d *demo) close(ctx context.Context, p *phone, signProgram string) error {
 }
 
 func (d *demo) openScreen(ctx context.Context, program string) (*screen, <-chan error, error) {
-	return startScreen(ctx, program, d.phone.udid, d.pace.kbps(), d.said, d.picture)
+	return startScreen(ctx, program, d.phone.udid, d.phone.model.picture[1], d.pace.kbps(), d.said, d.picture)
 }
 
 // give lets the visitor see the phone and touch it.

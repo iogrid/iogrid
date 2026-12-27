@@ -220,6 +220,10 @@
   --y: 0.62;
   --h: 0.11;
 }
+.op-shell.ios.small > i:nth-of-type(4) {
+  --y: 0.46;
+  --h: 0.15;
+}
 .op-shell.ios.small > b {
   left: 33%;
   top: calc(var(--s) * 0.147);

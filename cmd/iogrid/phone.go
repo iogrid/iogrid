@@ -56,7 +56,7 @@ Usage:
 PHONE is the name of a phone or its id. Only phones that were made with an API key are here,
 never one that a person made on the website.
 
-SIZE is small, normal, large or tablet, for an Android phone; without it a new phone is normal.
+SIZE is small, normal, large or tablet, which for ios is an iPad; without it a new phone is normal.
 
 An app is an .apk for Android, and for an iPhone the .app of a build for the simulator in a .zip.
 

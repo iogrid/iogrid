@@ -31,7 +31,9 @@ export const Shell = ({ kind, onHome }: { kind: Frame; onHome(): void }) => (
     <i />
     <i />
     <i />
-    {kind === "ios" || kind === "ios-large" ? <i /> : <b />}
+    {kind === "ios" || kind === "ios-small" || kind === "ios-large" ? <i /> : null}
+    {/* The camera, where the picture does not have it. */}
+    {kind === "ios" || kind === "ios-large" ? null : <b />}
     {/* The keys stay with the picture. */}
     {kind === "ios-small" ? <button type="button" tabIndex={-1} onPointerDown={(e) => e.preventDefault()} onMouseDown={(e) => e.preventDefault()} onClick={onHome} /> : null}
   </div>

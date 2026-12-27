@@ -26,6 +26,14 @@ func (p *iPhone) buttons() []string              { return []string{"home"} }
 // The iPhone has the net of this machine. The place of the line is measured on a picture of an iPhone 17 with iOS 26.5.
 func (p *iPhone) reaches(int) error           { return nil }
 func (p *iPhone) addressLine() (x, y float64) { return 0.5, 0.933 }
+
+// places is where an icon is on the glass. Measured on a picture of an iPhone 17 with iOS 26.5: four in a row.
+func (p *iPhone) places(place int) (x, y float64) {
+	if at, there := others[p.model]; there {
+		return at.x + at.wide*float64(place%at.row), at.y + at.high*float64(place/at.row)
+	}
+	return 0.155 + 0.2298*float64(place%4), 0.14 + 0.1143*float64(place/4)
+}
 func (p *iPhone) hasBrowser() (string, bool) {
 	front, err := p.inFront()
 	return fmt.Sprintf("%q %v", front, err), slices.Contains(front, "com.apple.mobilesafari")
@@ -161,8 +169,8 @@ func (p *iPhone) icon(v *visit) (x, y float64, err error) {
 		time.Sleep(1200 * time.Millisecond)
 	}
 	p.shot("the-page-with-its-icon")
-	// Measured on a picture of an iPhone 17 with iOS 26.5: four in a row.
-	return 0.155 + 0.2298*float64(place%4), 0.14 + 0.1143*float64(place/4), nil
+	x, y = p.places(place)
+	return x, y, nil
 }
 
 func (p *iPhone) launches() error { _, err := simctl("launch", p.now, keeperID); return err }

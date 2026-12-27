@@ -76,7 +76,7 @@ var mcpTools = []mcpTool{
 	{"list", "The phones of the workspace that were made with an API key: id, kind, state, name, size, apps with their package names, what a minute costs now and what it has cost today.", nil, mcpReads},
 	{"new", "Makes a phone that stays: its apps and what they have saved are there again at every opening. This starts nothing and costs nothing yet.", []mcpArg{
 		{name: "platform", about: "the usual one is that of the app, or android", is: "string", one: []string{"android", "ios"}, option: "--platform"},
-		{name: "size", about: "of an Android phone, the usual one is normal", is: "string", one: []string{"small", "normal", "large", "tablet"}, option: "--size"},
+		{name: "size", about: "of an Android phone or an iPhone, where tablet is an iPad; the usual one is normal", is: "string", one: []string{"small", "normal", "large", "tablet"}, option: "--size"},
 		{name: "name", is: "string", option: "--name"},
 		{name: "apps", about: "files on this computer, as whole paths, each " + mcpApp, is: "array", option: "--app"},
 	}, mcpKeeps},
