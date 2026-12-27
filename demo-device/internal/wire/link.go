@@ -14,12 +14,14 @@ const (
 )
 
 // Linked is the answer to the link with this number.
-func Linked(id int, is string) []byte {
+func Linked(id int, is string) []byte { return answered("link", id, is) }
+
+func answered(what string, id int, is string) []byte {
 	return write(struct {
 		T  string `json:"t"`
 		ID int    `json:"id"`
 		Is string `json:"is"`
-	}{"link", id, is})
+	}{what, id, is})
 }
 
 const maxLink = 2048 // characters

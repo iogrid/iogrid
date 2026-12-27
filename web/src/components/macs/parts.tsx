@@ -2,7 +2,7 @@
 
 import * as React from "react";
 
-import { Button, CodeLine, MacDrawing, Name, Sheet, useSay, type MacLook } from "@/design";
+import { Button, CodeLine, MacDrawing, Name, Sheet, useSay, type ComputerLook, type MacLook } from "@/design";
 import type { HomeMac } from "@/lib/home/answer";
 import { earns, macSays, press } from "@/lib/home/macs";
 import { whyNot, type Pauses } from "@/lib/home/use-pauses";
@@ -25,8 +25,12 @@ export const lookOf = (name: string, chip = ""): MacLook => {
   return /studio/i.test(name) || /(Max|Ultra)$/.test(chip) ? "studio" : "mini";
 };
 
+/** The same for each computer: with Windows it is a PC, with Linux a screen and its box. */
+export const computerLook = (m: HomeMac): ComputerLook =>
+  m.mac ? lookOf(m.name, m.about.chip) : /windows/i.test(`${m.about.system ?? ""} ${m.about.program?.platform ?? ""}`) ? "tower" : "linux";
+
 export const Picture = ({ mac, width }: { mac: HomeMac; width: number }) => (
-  <MacDrawing look={lookOf(mac.name, mac.about.chip)} width={width} lit={earns(mac)} gone={mac.state === "silent"} />
+  <MacDrawing look={computerLook(mac)} width={width} lit={earns(mac)} gone={mac.state === "silent"} />
 );
 
 /** "Pause", or "Go on" where it is this website that has paused it. */

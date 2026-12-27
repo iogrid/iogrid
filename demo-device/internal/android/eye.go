@@ -38,6 +38,9 @@ type Eye struct {
 
 	mu sync.Mutex
 	in io.WriteCloser
+
+	asked  int // for the texts (texts.go): the number of the last question
+	answer chan<- string
 }
 
 var eyeTime = 30 * time.Second // until it sees; another one in tests
@@ -93,6 +96,7 @@ func (p *Phone) Look(ctx context.Context, seen Seen) (*Eye, error) {
 func (e *Eye) listen(out io.Reader, pixels []byte, seen Seen, ready func(), log func(string, ...any)) error {
 	faults := 0
 	lines := bufio.NewScanner(out)
+	lines.Buffer(nil, 8<<20) // the texts of a long page are one line
 	for lines.Scan() {
 		what, rest, _ := strings.Cut(lines.Text(), " ")
 		switch what {
@@ -109,6 +113,8 @@ func (e *Eye) listen(out io.Reader, pixels []byte, seen Seen, ready func(), log 
 			seen.Front(rest)
 		case "alive":
 			seen.Alive(rest == "1")
+		case "texts":
+			e.answers(rest)
 		case "fault":
 			if faults++; faults <= 20 {
 				log("our program in the phone: %s", command.Tail(rest, 300))

@@ -68,6 +68,7 @@ case "$1" in
     to="$(mkdir -p "$2" && cd "$2" && pwd)"
     demo "$to/demo"
     build ./try/stay "$to/stay"
+    (cd "$here/../cmd/iogrid" && GOWORK=off CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -buildvcs=false -ldflags='-s -w' -o "$to/iogrid" .)
     export SOURCES="$here/try/stay/keeper" KEY="$work/key-of-the-trial"
     UNSIGNED="$to/keeper-unsigned.apk" bash "$here/android/apk.sh" "$to/keeper.apk"
     VERSION=2 bash "$here/android/apk.sh" "$to/keeper-2.apk"

@@ -2,7 +2,10 @@ module github.com/iogrid/iogrid/cmd/iogrid
 
 go 1.26.12
 
-require github.com/iogrid/iogrid/sdks/go/vpn v0.0.0
+require (
+	github.com/coder/websocket v1.8.17
+	github.com/iogrid/iogrid/sdks/go/vpn v0.0.0
+)
 
 require (
 	github.com/vishvananda/netlink v1.3.0 // indirect

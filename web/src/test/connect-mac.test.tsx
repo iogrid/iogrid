@@ -128,10 +128,8 @@ describe("what stands behind the #", () => {
       xcode: false,
       iphone: "own",
       android: "off",
-      onlyPhones: false,
       machine: MACHINE,
     });
-    expect(readThisMac(facts({ only: "phones" }))!.onlyPhones).toBe(true);
   });
 
   it("is nothing if it is from somewhere else", () => {
@@ -150,8 +148,7 @@ describe("what stands behind the #", () => {
 
   it.each([
     [{ apple: "0" }, "an Apple chip, and this Mac has none"],
-    [{ memory: "7" }, "8 GB of memory, and this Mac has 7"],
-    [{ memory: "8" }, null],
+    [{ memory: "8" }, "16 GB of memory, and this Mac has 8"],
     [{ macos: "14" }, "macOS 15 or newer, and this Mac has 14"],
     [{ cpus: "4" }, "6 processors, and this Mac has 4"],
     [{ free: "3" }, null],
@@ -238,92 +235,25 @@ describe("/connect", () => {
     expect(screen.getByTestId("machine-status")).toHaveTextContent("Mac mini (2) has given its first sign.");
   });
 
-  it("says what a Mac cannot do, in one line and without a switch, and lets it join all the same", async () => {
+  it("says what a small Mac cannot do, in one line and without a switch, and lets it join all the same", async () => {
     // One that has something on can still switch it off.
-    await open(facts({ macos: "14", iphone: "on" }));
+    await open(facts({ memory: "8", iphone: "on" }));
     expect(screen.getByRole("switch", { name: IPHONE })).toBeEnabled();
     expect(screen.getByRole("switch", { name: ANDROID })).toBeDisabled();
-    expect(screen.getByRole("switch", { name: ANDROID })).toHaveAccessibleDescription("Not on this Mac: it needs macOS 15 or newer, and this Mac has 14.");
+    expect(screen.getByRole("switch", { name: ANDROID })).toHaveAccessibleDescription("Not on this Mac: it needs 16 GB of memory, and this Mac has 8.");
 
-    await open(facts({ macos: "14" }));
+    await open(facts({ memory: "8" }));
     expect(screen.queryByRole("switch")).toBeNull();
-    expect(document.body).toHaveTextContent("Phones and app buildsThey need macOS 15 or newer, and this Mac has 14.Not on this one");
+    expect(document.body).toHaveTextContent("Phones and app buildsThey need 16 GB of memory, and this Mac has 8.Not on this one");
     await press(CONNECT);
     expect(wentTo().part).toMatchObject({ iphone: "off", android: "off" });
     expect(document.body, "what it cannot earn").not.toHaveTextContent("GRID a minute");
-    const ready = "Building apps and running phones needs macOS 15 or newer, and this Mac has 14. It is ready for sharing its network;";
+    const ready = "Building apps and running phones needs 16 GB of memory, and this Mac has 8. It is ready for sharing its network;";
     expect(document.body).toHaveTextContent(ready);
 
     await open("#connected");
     expect(document.body).toHaveTextContent(ready);
     expect(document.body).not.toHaveTextContent("It does nothing for others");
-  });
-
-  describe("a Mac with 8 GB", () => {
-    const RUNS = "This Mac has 8 GB: it runs Android phones. Building apps and iPhones need 16.";
-    const PHONES = "Android phones";
-
-    it("is offered Android phones alone", async () => {
-      await open(facts({ memory: "8", only: "phones" }));
-      expect(document.body).toHaveTextContent(RUNS);
-      expect(screen.getAllByRole("switch").map((s) => s.getAttribute("aria-label"))).toEqual([PHONES]);
-      const one = screen.getByRole("switch", { name: PHONES });
-      expect(one).not.toBeChecked();
-      expect(one).toHaveAccessibleDescription(
-        "Uses 8 GB of the disk, and 4 of its 8 GB of memory while a phone runs. Earns up to 0.425 GRID a minute.",
-      );
-      expect(document.body).not.toHaveTextContent(/sharing its network|A build brings/);
-      expect(document.body).toHaveTextContent(`A phone brings you ${OWNER_PHONE}.`);
-
-      fireEvent.click(one);
-      const yes = screen.getByRole("region", { name: "Before you say yes" });
-      expect(yes).toHaveTextContent(/it takes 4 GB of memory and up to 4 processors\. One runs at a time/);
-      expect(yes).toHaveTextContent(/It takes 8 GB of the disk for good.*Rosetta/);
-      expect(yes).not.toHaveTextContent(/8 GB of memory|a build|Private apps/);
-      await press(CONNECT);
-      expect(wentTo().part).toMatchObject({ token: "token1", iphone: "off", android: "on" });
-      await open("#connected");
-      expect(document.body).toHaveTextContent(/gets ready by itself.*an hour or more/);
-    });
-
-    it("may stay without them", async () => {
-      await open(facts({ memory: "8", only: "phones" }));
-      await press(LATER);
-      await open("#connected");
-      expect(document.body).toHaveTextContent(/It does nothing for others, so it earns nothing\..*iogridd connect/);
-      expect(document.body).not.toHaveTextContent("sharing its network");
-    });
-
-    it("never gets an iPhone, also when its settings speak of one", async () => {
-      await open(facts({ memory: "8", only: "phones", machine: MACHINE, iphone: "on", android: "on" }));
-      expect(screen.getAllByRole("switch")).toHaveLength(1);
-      await press("Save");
-      expect(wentTo().part).toMatchObject({ iphone: "off", android: "on" });
-      await open("#connected");
-      expect(screen.queryByTestId("last-customers"), "none ever ran there").toBeNull();
-    });
-
-    it("hears that its program is too old for that, and joins all the same", async () => {
-      await open(facts({ memory: "8" }));
-      expect(document.body).toHaveTextContent(RUNS);
-      const one = screen.getByRole("switch", { name: PHONES });
-      expect(one).toBeDisabled();
-      expect(one).toHaveAccessibleDescription(
-        "Not yet: the program on it has to be version 0.1.9 or newer. Connect it, and its page says when that is there for it. Then open this page again.",
-      );
-      await press(CONNECT);
-      expect(wentTo().part).toMatchObject({ iphone: "off", android: "off" });
-      await open("#connected");
-      expect(document.body).toHaveTextContent(`${RUNS} For that the program on it has to be version 0.1.9 or newer. Its page says when that is there for it; then open`);
-    });
-
-    it.each([undefined, "phones"])("that builds for its owner without a virtual machine hears why not, whatever its version: %s", async (only) => {
-      await open(facts({ memory: "8", iphone: "own", ...(only && { only }) }));
-      expect(screen.getByRole("switch", { name: PHONES })).toHaveAccessibleDescription(
-        "Not on this Mac: this Mac builds your own iPhone apps without a virtual machine, and Android needs the other way.",
-      );
-      expect(document.body).not.toHaveTextContent("0.1.9");
-    });
   });
 
   it("says when there is too little space, and does not forbid it", async () => {

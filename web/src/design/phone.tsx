@@ -1,7 +1,7 @@
 import * as React from "react";
 
 import { cn } from "@/lib/utils";
-import { Logo } from "./marks";
+import { LogoSign } from "./marks";
 
 export type PhoneKind = "ios" | "android";
 
@@ -77,7 +77,7 @@ export function Phone({ kind = "ios", size, state = "open", apps = [], children,
           </svg>
         ) : state === "starts" ? (
           <div className="wake">
-            <Logo />
+            <LogoSign />
           </div>
         ) : (
           (children ?? <HomeScreen kind={kind} apps={apps} />)

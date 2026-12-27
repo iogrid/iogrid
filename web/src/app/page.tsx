@@ -9,32 +9,42 @@ import { isClosed } from "@/lib/closed";
 import { ask, door, MY } from "@/lib/door";
 import { hasSession } from "@/lib/has-session";
 import { START } from "@/lib/landing";
+import { FirstLook } from "@/outside/first-look";
 import { Outside } from "@/outside/frame";
 import { WhatAPhoneCosts, WhatWorksToday } from "@/outside/sections";
+import { SHOWN } from "@/outside/shown";
 import { Uses } from "@/outside/uses";
 import { SmallPhone, Watch } from "@/outside/watch";
 
 export const metadata: Metadata = {
-  title: { absolute: "ioGrid: a phone in your browser, and a Mac that earns" },
+  title: { absolute: "ioGrid: share your computer, use what others share" },
   description:
-    "By invitation: an iPhone or Android in your browser, with your own app on it if you like. It runs on the Mac of somebody who earns with it. Test money today.",
+    "One network of people’s own computers. By invitation: an iPhone or Android in your browser, and app builds. They run on the Macs of people who earn with them. Test money today.",
 };
 
 /** What somebody wants a second phone for. */
 const USES = ["Try your app on an iPhone you do not own.", "Show it to a friend with a link.", "Keep a second phone."];
 
 /**
- * The public page: a Mac that earns, a phone in the browser, the price between them. While ioGrid
- * is closed its button asks for an invitation, for every other one would end at a shut door.
+ * The public page: what somebody can share and what he can use, as Home shows it, then what runs today. While
+ * ioGrid is closed its button asks for an invitation, for every other one would end at a shut door.
  */
 export default async function PublicPage() {
   if ((await hasSession()) && (await auth())?.user) redirect(START as Route);
   const closed = isClosed();
   return (
     <Outside left="var(--public-left)" right="#fff">
-      <div className="stage pub">
+      <FirstLook closed={closed} />
+
+      <section className="sec">
+        <h2 className="h1">Two of the five run today.</h2>
+        <p className="lead" style={{ margin: "14px 0 40px" }}>
+          Phones and app builds, by invitation. Both run on Macs. Here is a phone.
+        </p>
+      </section>
+      <div className="stage pub" id={SHOWN}>
         <Field tone="night" on aria-label="A phone in your browser">
-          <h1>A phone in your browser.</h1>
+          <h2>A phone in your browser.</h2>
           <ul className="say">
             {USES.map((use) => (
               <li key={use}>{use}</li>
@@ -55,15 +65,6 @@ export default async function PublicPage() {
           <p className="cost">
             <b className="num">0.5</b>
             <span>GRID, 4 cents, for each of the first 20 minutes of a day. Then nearly nothing.</span>
-          </p>
-          <p className="inv">
-            {closed ? (
-              <>
-                For invited people today, with test money. <Link href={door() as Route}>Invited? Sign in</Link>
-              </>
-            ) : (
-              "With test money today."
-            )}
           </p>
         </div>
         <Field tone="sun" on aria-label="Your Mac earns">
@@ -87,9 +88,6 @@ export default async function PublicPage() {
       </div>
 
       <section className="sec">
-        <p style={{ marginBottom: 40 }}>
-          Came for the VPN? <Link href="/soon/vpn">It is not open yet</Link>
-        </p>
         <Uses />
       </section>
 
@@ -173,8 +171,8 @@ export default async function PublicPage() {
             passwords there that matter elsewhere.
           </Details>
           <Details title="Which Macs can earn today?">
-            Macs with an Apple chip and 16 GB of memory. One with 8 GB runs Android phones, one at a time, and neither iPhones nor app
-            builds. Free on the disk: 48 GB for Android, 90 to 125 GB for the iPhone.
+            Macs with an Apple chip and 16 GB of memory. Free on the disk: 48 GB for Android, 90 to 125 GB for the iPhone. Smaller ones
+            are welcome: they connect today, and their work comes later.
           </Details>
         </div>
       </Section>

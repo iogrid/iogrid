@@ -2,13 +2,12 @@ import fs from "node:fs";
 import path from "node:path";
 import { expect, it } from "vitest";
 
-import { ANDROID_TAKES, iphoneTakes, NO_VALUE_TODAY, OWNER_YES, OWNER_YES_PHONES } from "@/content/owner-yes";
+import { ANDROID_TAKES, iphoneTakes, NO_VALUE_TODAY, OWNER_YES } from "@/content/owner-yes";
 import {
   CONNECTION_OF_A_MAC,
   SINCE,
   MAC_NEEDS,
   MAC_NEEDS_WORDS,
-  onlyPhones,
   OWNER_MINUTE,
   OWNER_PHONE,
   OWNER_SHARE,
@@ -20,14 +19,10 @@ const read = (file: string) => fs.readFileSync(path.resolve(__dirname, "../../..
 
 // The page before the command and the question in the Terminal are read one after the other.
 it("the installer names the same needs and the same share as the website", () => {
-  const { macos, memory, memoryInUse, phones, android, withXcode, withoutXcode } = MAC_NEEDS;
+  const { macos, memory, memoryInUse, withXcode, withoutXcode } = MAC_NEEDS;
   const installer = read("web/public/install/mac");
   for (const words of [
     `"$memory" -lt ${memory} `,
-    `"$memory" -lt ${phones.memory} `,
-    `"$free" -lt ${android.free} `,
-    `from version ${phones.since} of the program on`,
-    onlyPhones(8).replace("has 8", "has $memory"),
     `"$major" -lt ${macos} `,
     `it takes ${memoryInUse} GB of memory`,
     `takes ${withXcode.taken} GB of the disk for good, ${withXcode.free} GB have to be free`,
@@ -51,9 +46,9 @@ it("reads what a Mac says about its disk", () => {
 
 // Apple's installer says it before it asks for the password.
 it("the package for a Mac names the same needs", () => {
-  const { macos, phones } = MAC_NEEDS;
+  const { macos, memory } = MAC_NEEDS;
   const script = read("installer/macos/distribution.xml");
-  expect(script).toContain(`memory < ${phones.memory})`);
+  expect(script).toContain(`memory < ${memory})`);
   expect(script).toContain(`major < ${macos})`);
   expect(script).toContain(READY_FOR_NETWORK);
   const welcome = read("installer/macos/Resources/Welcome.html");
@@ -65,7 +60,7 @@ it("the package for a Mac names the same needs", () => {
 // Whoever connects his Mac in the browser says yes to the same thing (/connect).
 it("the page asks for the yes in the words of the question in the Terminal", () => {
   const text = read("web/public/install/mac").replace(/\s+/g, " ");
-  for (const words of [...OWNER_YES, ...OWNER_YES_PHONES, NO_VALUE_TODAY, iphoneTakes(true), iphoneTakes(false), ANDROID_TAKES]) {
+  for (const words of [...OWNER_YES, NO_VALUE_TODAY, iphoneTakes(true), iphoneTakes(false)]) {
     expect(text).toContain(words);
   }
 });
@@ -74,10 +69,8 @@ it("the program has the same limits", () => {
   const source = (file: string) => read(`daemon/crates/workload-ios/src/${file}.rs`);
   const number = (file: string, name: string) =>
     Number(new RegExp(`const ${name}: \\w+ = (\\d+);`).exec(source(file))?.[1]);
-  const { memory, macos, processors, phones, android, withXcode } = MAC_NEEDS;
+  const { memory, macos, processors, android, withXcode } = MAC_NEEDS;
   expect(source("lib")).toContain(`const MEMORY_FOR_ONE: u64 = ${memory};`);
-  expect(number("lib", "MEMORY_FOR_A_PHONE")).toBe(phones.memory);
-  expect(number("platform", "PHONE_MIB")).toBe(phones.memoryInUse * 1024);
   expect(source("lib")).toContain(`host.macos_major < ${macos} =>`);
   expect(number("tart", "FEWEST_CPUS") + number("lib", "CPUS_FOR_THE_OWNER")).toBe(processors);
 

@@ -1,4 +1,4 @@
-import { FIRST_MINUTES, MAC_NEEDS, MINUTE_GRID, onlyPhones } from "@/content/products";
+import { FIRST_MINUTES, MINUTE_GRID } from "@/content/products";
 import type { HomeMac } from "@/lib/home/answer";
 import type { Lacks } from "@/lib/machine";
 import { clock, inMinutes } from "@/lib/phones";
@@ -12,7 +12,7 @@ import type { EarningBuild, RunningNow } from "@/lib/types";
 
 const NUMBERS = ["No", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten"];
 export const count = (n: number) => NUMBERS[n] ?? String(n);
-const small = (n: number) => count(n).toLowerCase();
+export const small = (n: number) => count(n).toLowerCase();
 
 /** It earns: what runs on it is somebody else's. What its owner orders himself is free, and brings nothing. */
 export const earns = (m: HomeMac) => m.state === "works" && m.now.some((r) => !r.own);
@@ -27,7 +27,10 @@ const when = (iso: string) => `${today(iso) ? "at" : "on"} ${onThatDay(iso)}`;
 
 const nano = (amount: string) => (/^\d+$/.test(amount) ? BigInt(amount) : 0n);
 
-/** What is paid for these, and how much of it is their owner's, in the unit of the ledger. */
+/**
+ * What was paid for these since each began, and how much of it is their owner's, in the unit of the ledger. A part
+ * of it may be booked already: this is never added to a sum of the books.
+ */
 export const shareOf = (now: RunningNow[], share: number | undefined): bigint =>
   share === undefined ? 0n : (now.filter((r) => !r.own).reduce((sum, r) => sum + nano(r.charged), 0n) * BigInt(Math.round(share))) / 100n;
 
@@ -65,6 +68,17 @@ function whatRuns(paid: RunningNow[]): string {
   return `Somebody’s phone, ${inMinutes(minutes)} so far.${cheaper ? ` A phone brings most in the first ${FIRST_MINUTES} minutes of its day.` : ""}`;
 }
 
+/** Two or three lines of it, in whole sentences, for Home: the page of the computer has the rest. */
+export function brief(text: string): string {
+  const [first = text, ...rest] = text.match(/.+?[.!?](?=\s+[A-Z“]|$)\s*/gs) ?? [text];
+  let said = first;
+  for (const one of rest) {
+    if ((said + one).trim().length > 100) break;
+    said += one;
+  }
+  return said.trim();
+}
+
 /** Windows and Linux computers can be connected too. */
 export const kind = (m: HomeMac) => (m.mac ? "Mac" : "computer");
 
@@ -94,7 +108,7 @@ function tooSmall(m: HomeMac): string {
 /** Whether ioGrid has looked at it, before phones and private apps come. */
 function look(m: HomeMac): Says {
   const { askedAt, answeredAt, reason } = m.about.check ?? {};
-  const until = m.about.phonesAlone && !m.about.does.iphone ? "Until then nothing runs on it." : "Until then it builds only apps whose code is public.";
+  const until = "Until then it builds only apps whose code is public.";
   if (askedAt && !answeredAt) {
     return { before: "We look at", text: `You asked ${when(askedAt)}, and the answer comes here within a day. ${until}`, short: "we look at it" };
   }
@@ -136,7 +150,7 @@ export function macSays(m: HomeMac): Says {
       const it = "Leave it switched on and awake. You can close this page.";
       return m.adds
         ? { is: "sets up more.", text: `What it could do before is ready. Nothing new comes to it until this is done, in ten minutes or more. ${it}`, short: "sets up more" }
-        : { is: "is getting ready.", text: `That takes ${m.about.does.iphone || m.about.phonesAlone ? "an hour" : "ten minutes"} or more. ${it}`, short: "gets ready" };
+        : { is: "is getting ready.", text: `That takes ${m.about.does.iphone ? "an hour" : "ten minutes"} or more. ${it}`, short: "gets ready" };
     }
     case "changes":
       return { is: "is changing over.", text: m.why ?? "", short: "changes over" };
@@ -147,9 +161,7 @@ export function macSays(m: HomeMac): Says {
         is: "is switched off.",
         text: m.lacks
           ? `${needs(m, m.lacks)} Bring macOS up to date, then switch it on at the Mac itself.`
-          : m.about.phonesAlone
-            ? `${onlyPhones(m.about.memory ?? MAC_NEEDS.phones.memory)} ${m.about.phonesAlone === "newer" ? `First it needs version ${MAC_NEEDS.phones.since} of the program. Then only you can switch the phones on, at the Mac itself.` : "They are off, so it earns nothing. Only you can switch them on, at the Mac itself."}`
-            : "It builds no apps and runs no phones, so it earns nothing. Only you can switch that on, at the Mac itself.",
+          : "It builds no apps and runs no phones, so it earns nothing. Only you can switch that on, at the Mac itself.",
         step: "How to switch it on",
         short: "is off",
       };

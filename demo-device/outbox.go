@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"slices"
 	"sync"
 	"time"
 
@@ -13,7 +14,8 @@ const tooOld = 500 * time.Millisecond
 
 type parcel struct {
 	data    []byte
-	picture bool
+	picture bool // of the film
+	still   bool // an answer with a picture in it
 	at      time.Time
 }
 
@@ -49,6 +51,14 @@ func (o *outbox) message(data []byte) {
 	o.wake()
 }
 
+// still is the answer to a question. It waits like a message, and takes the place of one before it that still waits.
+func (o *outbox) still(data []byte) {
+	o.mu.Lock()
+	o.waiting = append(slices.DeleteFunc(o.waiting, func(p parcel) bool { return p.still }), parcel{data: data, still: true})
+	o.mu.Unlock()
+	o.wake()
+}
+
 func (o *outbox) picture(data []byte, key bool) {
 	o.mu.Lock()
 	if o.alone { // that is not a slow line
@@ -77,7 +87,7 @@ func (o *outbox) picture(data []byte, key bool) {
 	if o.needKey {
 		o.dropped++
 	} else {
-		o.waiting = append(o.waiting, parcel{data, true, now})
+		o.waiting = append(o.waiting, parcel{data: data, picture: true, at: now})
 	}
 	o.mu.Unlock()
 	if behind || tooLarge {

@@ -47,6 +47,7 @@ type Painter struct {
 	glass       sync.Mutex // around the picture as it came
 	last        *image.RGBA
 	top, bottom int // the rows that have changed since the last one was made
+	moved       time.Time
 
 	mu      sync.Mutex // around the orders
 	open    bool
@@ -123,6 +124,7 @@ func (p *Painter) Take(width, height, stride int, pixels []byte) {
 	}
 	if first < end {
 		p.top, p.bottom = min(p.top, first), max(p.bottom, end)
+		p.moved = time.Now()
 	}
 	if p.top < p.bottom {
 		p.wake()
