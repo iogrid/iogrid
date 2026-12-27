@@ -445,6 +445,19 @@ exec nginx -g 'daemon off;'"#;
         find(Path::new("/sys/fs/cgroup"), &format!("run-{run}")).pop()
     }
 
+    /// The numbers of the processes in a group and in all below it.
+    fn members(group: &Path) -> HashSet<String> {
+        let (mut all, mut groups) = (HashSet::new(), vec![group.to_path_buf()]);
+        while let Some(folder) = groups.pop() {
+            let text = fs::read_to_string(folder.join("cgroup.procs")).unwrap_or_default();
+            all.extend(text.lines().map(String::from));
+            let below = fs::read_dir(&folder).into_iter().flatten().flatten();
+            let is_group = |e: &fs::DirEntry| e.file_type().is_ok_and(|t| t.is_dir());
+            groups.extend(below.filter(is_group).map(|e| e.path()));
+        }
+        all
+    }
+
     /// The processes that have this word on their command line, with their numbers.
     fn processes(word: &str) -> Vec<(String, String)> {
         let own = std::process::id().to_string();
@@ -708,20 +721,7 @@ echo end"
             ),
         );
         // The processes of gVisor for this run. One waits outside for the end; it does nothing for the program.
-        let mut inside_it: HashSet<String> = HashSet::new();
-        let mut groups = vec![group.clone()];
-        while let Some(folder) = groups.pop() {
-            let text = fs::read_to_string(folder.join("cgroup.procs")).unwrap_or_default();
-            inside_it.extend(text.lines().map(String::from));
-            groups.extend(
-                fs::read_dir(&folder)
-                    .into_iter()
-                    .flatten()
-                    .flatten()
-                    .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
-                    .map(|e| e.path()),
-            );
-        }
+        let inside_it = members(&group);
         let outside: Vec<_> = processes(order.run_id.as_str())
             .into_iter()
             .filter(|(pid, _)| !inside_it.contains(pid))
@@ -730,6 +730,30 @@ echo end"
             "gVisor and its helper are in that group",
             inside_it.len() >= 2 && outside.len() <= 1,
             (&inside_it, &outside),
+        );
+
+        // What is in their memory comes from customers.
+        let service = Path::new("/sys/fs/cgroup/system.slice/iogrid-programs.service");
+        let all = members(service);
+        let swap = |folder: &Path| fs::read_to_string(folder.join("memory.swap.max"));
+        let swaps = [swap(service), swap(&group)];
+        trial.holds(
+            "none of it goes into swap",
+            swaps.iter().flatten().all(|s| s.trim() == "0"),
+            &swaps,
+        );
+        let dumped: Vec<_> = all
+            .iter()
+            .filter(|pid| {
+                let limits = fs::read_to_string(format!("/proc/{pid}/limits")).unwrap_or_default();
+                let core = limits.lines().find(|l| l.starts_with("Max core file size"));
+                core.is_some_and(|l| l.split_whitespace().nth(4) != Some("1"))
+            })
+            .collect();
+        trial.holds(
+            "and none on the disk after a crash",
+            all.is_superset(&inside_it) && all.len() > inside_it.len() && dumped.is_empty(),
+            &dumped,
         );
 
         let busy = "for i in 1 2 3 4; do timeout 9 sh -c 'while :; do :; done' >/dev/null 2>&1 & done; echo busy";

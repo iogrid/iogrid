@@ -683,6 +683,8 @@ place_runs() { # <what>
     [ -e "$L/units/place/enabled" ] || fail "$1: the place does not start by itself"
     same "$(cat "$L/place-is")" root "$1: the account of the place"
     same "$(ls -d "$tools"*)" "$tools" "$1: folders of tools"
+    # What customers bring stays in its memory.
+    for line in MemorySwapMax=0 LimitCORE=1; do grep -qx "$line" "$place_unit" || fail "$1: the unit has no $line"; done
 }
 # Who has the program already gets a service of the system and stays the same provider.
 new_machine

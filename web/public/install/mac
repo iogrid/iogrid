@@ -1933,6 +1933,10 @@ Delegate=yes
 OOMPolicy=continue
 TasksMax=infinity
 LimitNOFILE=1048576
+# What customers bring lies in its memory, and goes from there to no disk: neither as swap nor after a crash. With
+# a limit of 0 the kernel still hands the memory to a program that collects crashes, with 1 it does not.
+MemorySwapMax=0
+LimitCORE=1
 # First it cleans up after the programs, and for that it needs what it has started.
 KillMode=mixed
 TimeoutStopSec=90
