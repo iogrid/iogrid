@@ -259,7 +259,8 @@ func (d *demo) show(ctx context.Context) (err error) {
 		return ctx.Err()
 	}
 
-	if p.isNew {
+	// Only covers need a start before them (learn). The phone of its owner has none, and in three of its sizes it is one that never ran.
+	if p.isNew && d.whole == nil {
 		from = time.Now()
 		if err := p.learn(ctx, d.log); err != nil {
 			return err
@@ -343,7 +344,11 @@ func (d *demo) show(ctx context.Context) (err error) {
 	if err := p.ready(ctx); err != nil {
 		return err
 	}
-	said, err := p.names(ctx, soon)
+	most := soon
+	if p.isNew {
+		most = toLearn
+	}
+	said, err := p.names(ctx, most)
 	d.keep(said)
 	if errors.Is(err, errForgot) && !p.isNew {
 		d.log("this phone ran before and names no Safari: it is erased, and has its first start once more")

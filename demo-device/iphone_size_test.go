@@ -74,6 +74,9 @@ func TestIPhoneSizes(t *testing.T) {
 				t.Errorf("the page hears of an %q", name)
 			}
 			o.has("xcrun simctl boot "+o.udid, fmt.Sprintf("screen %s %d 30 ", o.udid, height))
+			if n := o.times("xcrun simctl boot " + o.udid); n != 1 {
+				t.Errorf("its owner waits for %d starts", n)
+			}
 			o.ends(`{"last_save":1}`)
 		})
 	}
