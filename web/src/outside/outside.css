@@ -350,6 +350,11 @@ ul.say {
   gap: 7px;
   margin-top: 24px;
 }
+.rings .o {
+  border-radius: 50%;
+  mask: none;
+  opacity: 0.9;
+}
 .rings .rest {
   flex: 1 1 60px;
   height: 2px;

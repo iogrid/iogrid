@@ -28,7 +28,7 @@ export const WhatAPhoneCosts = ({ page }: { page?: boolean }) => (
           <i className="rest" />
         </div>
         <p className="small soft" style={{ marginTop: 12 }}>
-          Each ring is a minute for 0.5. Its day lasts 24 hours, from the first minute that you pay. Then it begins anew.{" "}
+          Each dot is a minute for 0.5. Its day lasts 24 hours, from the first minute that you pay. Then it begins anew.{" "}
           <b style={{ color: "var(--ink)" }}>Never more than {MAX_DAY} GRID a day.</b>
         </p>
       </div>

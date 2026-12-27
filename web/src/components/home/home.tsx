@@ -5,30 +5,37 @@ import Link from "next/link";
 import type { Route } from "next";
 
 import { WorkspaceNotice } from "@/components/dashboard/workspace-notice";
+import { Services } from "@/components/home/services";
 import { useInSight, useMe } from "@/components/layout/frame";
 import { title } from "@/components/balance/lines";
 import {
-  atMost, Button, ButtonLink, Flow, Foot, Ledger, Name, News, Phone, PhoneCard, PLACES, Plate, Rate, Section, Shelf, Stage, TopLine, useSay,
-  type LedgerLine, type StageSide,
+  atMost, Button, ButtonLink, Foot, Ledger, MacDrawing, Name, News, Phone, PhoneCard, PLACES, Plate, Rate, Section, Shelf, signed, Stage, TopLine, useSay,
+  type ComputerLook, type LedgerLine, type StageSide,
 } from "@/design";
+import { PlusSign } from "@/design/icons";
 import { phoneWindow } from "@/lib/demo/own-window";
-import { Headline, PauseButton, Picture } from "@/components/macs/parts";
+import { computerLook, Headline, PauseButton } from "@/components/macs/parts";
 import type { HomeMac } from "@/lib/home/answer";
+import { cameIn } from "@/lib/home/came";
 import { allMacs, count, earns, inTrouble, macSays, macsSay, shareOf } from "@/lib/home/macs";
 import { usePauses, type Pauses } from "@/lib/home/use-pauses";
 import { inOrder, isOpen, phoneSays } from "@/lib/home/words";
 import { useApart } from "@/lib/home/apart";
 import { goes as earnedGoes, useAsks } from "@/lib/home/keep";
-import { aboutOf, clock, goToPhone, minutePrice, namesOn, needsTokens, pausePhone, pausesHere, when, why, type Phone as MyPhone } from "@/lib/phones";
+import { aboutOf, clock, goToPhone, KIND, minutePrice, namesOn, needsTokens, pausePhone, pausesHere, when, why, type Phone as MyPhone } from "@/lib/phones";
 import { useLate } from "@/lib/use-late";
 import { useWorkspace, useWorkspaceLink } from "@/lib/use-workspace";
-import { sumOf, total, useWallet, type Wallet } from "@/lib/wallet";
+import { isStopped, sumOf, total, useWallet, type Wallet } from "@/lib/wallet";
+import type { Told } from "@/outside/actions";
 
 /** Where a new Mac and a new phone begin. */
 const NEW_MAC = `${PLACES.macs}/new`;
 
-/** Home: what comes in, what I have, what goes out. */
-export function Home() {
+/** `tellMe`: the step on the server that writes a wish down, which the page passes. */
+export type TellMe = (form: FormData) => Promise<Told>;
+
+/** Home: what comes in, what I have, what goes out, and the five services between the two. */
+export function Home({ tellMe }: { tellMe: TellMe }) {
   const { id, error } = useWorkspace();
   if (!id && error) {
     return (
@@ -38,10 +45,10 @@ export function Home() {
       </main>
     );
   }
-  return <Mine key={id ?? ""} workspace={id ?? ""} />;
+  return <Mine key={id ?? ""} workspace={id ?? ""} tellMe={tellMe} />;
 }
 
-function Mine({ workspace }: { workspace: string }) {
+function Mine({ workspace, tellMe }: { workspace: string; tellMe: TellMe }) {
   const me = useMe();
   const read = useWallet();
   const link = useWorkspaceLink();
@@ -51,12 +58,11 @@ function Mine({ workspace }: { workspace: string }) {
   const phones = usePhones(workspace, read);
   const pauses = usePauses(read);
 
-  const none = read.macs?.length === 0 && phones.list?.length === 0;
   const open = phones.list?.filter(isOpen) ?? [];
   const working = pauses.macs?.filter((m) => m.state === "works") ?? [];
   const on = working.length + open.length;
-  const left = comes({ ...read, macs: pauses.macs }, none, on > 1 ? null : pauses);
-  const right = goes({ read, phones, workspace, none, link });
+  const left = comes({ ...read, macs: pauses.macs }, on > 1 ? null : pauses);
+  const right = goes({ read, phones, workspace, link });
   const pauseAll = () => {
     if (open.length) phones.pause(open);
     if (working.length) pauses.press(working, true);
@@ -65,7 +71,12 @@ function Mine({ workspace }: { workspace: string }) {
     <main id="page" tabIndex={-1} className="io has-bar outline-none">
       <h1 className="sr-only">Home</h1>
       <TopLine me={me} left={ink(left)} right={ink(right)} />
-      <Stage in={left} out={right} busy={read.loading}>
+      <Stage
+        in={left}
+        out={right}
+        busy={read.loading}
+        lines={<Services macs={pauses.macs} phones={phones.list} left={left} right={right} link={link} tellMe={tellMe} />}
+      >
         <Have
           ref={plate}
           read={read}
@@ -84,12 +95,12 @@ function Mine({ workspace }: { workspace: string }) {
           }
         />
       </Stage>
-      {none ? <Together /> : null}
       <Last read={read} href={link(PLACES.balance)} />
       <Foot />
     </main>
   );
 }
+
 
 /** What the words of a place are written in: the line at the top stands on it. */
 function ink({ tone, on }: StageSide): string | undefined {
@@ -153,8 +164,12 @@ const Have = React.forwardRef<HTMLElement, { read: Wallet; whose?: React.ReactNo
         <p className="eq" role="status">
           This was so at {clock(read.at)}. We cannot reach ioGrid right now, and try again.
         </p>
+      ) : read.balance && isStopped(read.balance) ? (
+        <p className="eq" role="status">
+          Your GRID cannot be used right now. <Link href={PLACES.help as Route}>Write to us</Link>, and we tell you why.
+        </p>
       ) : sum.all === 0n ? (
-        <p className="eq">Nothing yet.</p>
+        <p className="eq">Nothing yet. It grows when I share, and I use it here.</p>
       ) : apart && !asks ? (
         <p className="eq">What is on its way stands apart from now on, so the number is smaller. Nothing is lost.</p>
       ) : null}
@@ -223,134 +238,179 @@ function Whose({ workspace }: { workspace: string }) {
 
 // ---- what comes in ---------------------------------------------------------
 
-const Fold = ({ href, title, word }: { href: string; title: string; word: string }) => (
-  <Link className="foldl" href={href as Route}>
-    <b>{title}</b> <u>{word}</u>
-  </Link>
+const Give = () => (
+  <p className="which">
+    <b>I share</b> and earn GRID
+  </p>
 );
 
-/** Whole on a computer, one line on a mobile: whoever has neither came for the phone more often. */
-const onMobile = (short: React.ReactNode, long: React.ReactNode) => (
-  <>
-    <div className="only-m">{short}</div>
-    <div className="hide-m">{long}</div>
-  </>
-);
+/** What a computer that is not connected yet can be, and where its way begins. Only a Mac has work today. */
+const KINDS: { look: ComputerLook; name: string; says: string; width: number; href: string }[] = [
+  { look: "tower", name: "Windows", says: "can connect", width: 60, href: `${NEW_MAC}/get?system=win` },
+  { look: "linux", name: "Linux", says: "can connect", width: 88, href: `${NEW_MAC}/get?system=linux` },
+  { look: "mini", name: "Mac", says: "earns today", width: 100, href: NEW_MAC },
+];
+
+/** So many of his own stand on Home. All of them are one press away. */
+const SHOWN = 2;
+
+/** My computers beside each other, lit while they earn, and beside them the place of the next one. */
+function Computers({ macs }: { macs: HomeMac[] }) {
+  if (macs.length === 0) {
+    return (
+      <ul className="comps" aria-label="Computers you can share">
+        {KINDS.map(({ look, name, says, width, href }) => (
+          <li key={name}>
+            <Link href={href as Route}>
+              <span className="pic">
+                <MacDrawing look={look} width={width} lit={look === "mini"} />
+              </span>
+              <b>{name}</b>{" "}
+              <small>{says}</small>
+            </Link>
+          </li>
+        ))}
+      </ul>
+    );
+  }
+  const first = [...macs.filter(earns), ...macs.filter((m) => !earns(m) && inTrouble(m)), ...macs.filter((m) => !earns(m) && !inTrouble(m))];
+  return (
+    <ul className="comps" aria-label="My computers">
+      {first.slice(0, SHOWN).map((m) => (
+        <li key={m.id} className={inTrouble(m) ? "bad" : undefined}>
+          <Link href={`${PLACES.macs}/${m.id}` as Route}>
+            <span className="pic">
+              <MacDrawing look={computerLook(m)} width={m.mac ? 96 : 78} lit={earns(m)} />
+            </span>
+            <b>{m.name}</b> <small>{macSays(m).short}</small>
+          </Link>
+        </li>
+      ))}
+      <li className="add">
+        <Link href={NEW_MAC as Route}>
+          <span className="pic">
+            <MacDrawing look="tower" width={36} />
+            <MacDrawing look="linux" width={52} />
+            {macs.length < SHOWN ? <MacDrawing look="mini" width={62} /> : null}
+            <PlusSign />
+          </span>
+          <b>Add a computer</b> <small>Windows, Linux or Mac</small>
+        </Link>
+      </li>
+    </ul>
+  );
+}
+
+/** What runs now, what came today, what came in this month: each where the answers have it. */
+function Came({ now, read }: { now: bigint; read: Wallet }) {
+  const { today, month } = read.own ? cameIn(read.balance?.books.lines ?? []) : {};
+  const name = new Date().toLocaleDateString("en-GB", { month: "long", timeZone: "UTC" });
+  const all: [bigint | undefined, string][] = [[now, "running now"], [today, "today"], [month, `in ${name}`]];
+  const there = all.filter((one): one is [bigint, string] => !!one[0] && one[0] > 0n);
+  if (there.length === 0) return null;
+  return (
+    <dl className="came">
+      {there.map(([nano, when]) => (
+        <div key={when}>
+          <dt>{when}</dt>
+          <dd>{signed(nano)}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
 
 /** `pauses`: null while two things are on, for then all of them are paused at once, in the middle. */
-function comes(read: Wallet, none: boolean, pauses: Pauses | null): StageSide {
+function comes(read: Wallet, pauses: Pauses | null): StageSide {
   const { macs, loading, own } = read;
-  if (loading) return { tone: "sun", children: null };
-  if (!own && macs?.length) return { tone: "sun", folded: true, children: <Fold href={PLACES.home} title="Macs earn for your own balance." word="See my own" /> };
+  if (loading) return { tone: "sun", children: <Give /> };
+  if (!own && macs?.length) {
+    return {
+      tone: "sun",
+      children: (
+        <>
+          <Give />
+          <News href={PLACES.home}>My computers earn for my own balance.</News>
+          <div className="says">
+            <ButtonLink look="line" small href={PLACES.home}>
+              See my own
+            </ButtonLink>
+          </div>
+        </>
+      ),
+    };
+  }
   if (!macs) {
     return {
       tone: "sun",
       children: (
         <>
-          <News href={PLACES.macs}>Your Macs</News>
+          <Give />
+          <News href={PLACES.macs}>My computers</News>
           <p className="what">They do not answer right now. We ask again.</p>
         </>
       ),
     };
   }
   if (macs.length === 0) {
-    if (!none) return { tone: "sun", folded: true, children: <Fold href={NEW_MAC} title="No Mac yet." word="Let one earn" /> };
     return {
       tone: "sun",
       fresh: true,
-      children: onMobile(
-        <Fold href={NEW_MAC} title="Have a Mac?" word="Let it earn" />,
+      children: (
         <>
-          <News>Let a Mac earn.</News>
-          <p className="big">A Mac with an Apple chip runs phones and builds apps for others while you do not need it.</p>
-          <div className="acts row">
-            <ButtonLink href={NEW_MAC}>Connect a Mac</ButtonLink>
+          <Give />
+          <News>Share a computer.</News>
+          <Computers macs={macs} />
+          <div className="says">
+            <p className="what">Work for Windows and Linux is coming.</p>
+            <ButtonLink small href={NEW_MAC}>
+              Add a computer
+            </ButtonLink>
           </div>
-        </>,
+        </>
       ),
     };
   }
-  return macs.length === 1 ? oneMac(macs[0]!, read, pauses) : manyMacs(macs, read);
-}
-
-function oneMac(m: HomeMac, read: Wallet, pauses: Pauses | null): StageSide {
-  const says = macSays(m);
-  const on = earns(m);
-  const brought = shareOf(m.now, read.earnings?.share);
-  const page = `${PLACES.macs}/${m.id}`;
-  return {
-    tone: inTrouble(m) ? "bad" : "sun",
-    on,
-    children: (
-      <>
-        <News href={page}>
-          <Headline mac={m} />
-        </News>
-        {m.mac ? (
-          <div className="lane">
-            <span className="macl">
-              <Picture mac={m} width={214} />
-            </span>
-            <Flow kind="i" on={on} />
-          </div>
-        ) : null}
-        {brought > 0n ? (
-          <Rate nano={brought} per="so far">
-            {says.text}
-          </Rate>
-        ) : (
-          <p className="what">{says.text}</p>
-        )}
-        <div className="acts row">
-          {says.step ? (
-            <ButtonLink look="line" small href={page}>
-              {says.step}
-            </ButtonLink>
-          ) : pauses ? (
-            <PauseButton mac={m} pauses={pauses} look="line" small />
-          ) : null}
-        </div>
-      </>
-    ),
-  };
-}
-
-function manyMacs(macs: HomeMac[], read: Wallet): StageSide {
+  const one = macs.length === 1 ? macs[0]! : null;
   const on = macs.some(earns);
   const brought = shareOf(macs.flatMap((m) => m.now), read.earnings?.share);
-  const trouble = macs.filter(inTrouble);
-  const shown = [...macs.filter(earns), ...macs.filter((m) => !earns(m))].slice(0, 3);
+  const says = one && macSays(one);
+  const news = one ? "" : macsSay(macs);
+  const page = one ? `${PLACES.macs}/${one.id}` : PLACES.macs;
   return {
-    tone: "sun",
+    tone: one && inTrouble(one) ? "bad" : "sun",
     on,
     children: (
       <>
-        <News href={PLACES.macs}>{macsSay(macs)}</News>
-        <div className="lane">
-          <span className="macl" style={{ display: "flex", gap: 10, alignItems: "end" }}>
-            {shown.map((m) => (
-              <Picture key={m.id} mac={m} width={86} />
-            ))}
-          </span>
-          <Flow kind="i" on={on} />
-        </div>
-        {brought > 0n ? <Rate nano={brought} per="so far" /> : null}
-        {trouble.slice(0, 2).map((m) => (
-          <p key={m.id} className="what">
-            <Link href={`${PLACES.macs}/${m.id}` as Route}>
-              <b>{m.name}</b> {macSays(m).is}
-            </Link>
-          </p>
-        ))}
-        <div className="acts row">
-          <ButtonLink look="line" small href={PLACES.macs}>
-            All {macs.length} {allMacs(macs) ? "Macs" : "computers"}
-          </ButtonLink>
+        <Give />
+        <News href={page} long={news.length > 30}>{one ? <Headline mac={one} /> : news}</News>
+        {says ? <p className="what">{says.text}</p> : null}
+        <Computers macs={macs} />
+        <div className="says">
+          <div>
+            <Came now={brought} read={read} />
+          </div>
+          <div className="acts row">
+            {!one ? (
+              macs.length > SHOWN ? (
+                <ButtonLink look="line" small href={PLACES.macs} about={allMacs(macs) ? "Macs" : "computers"}>
+                  See all {macs.length}
+                </ButtonLink>
+              ) : null
+            ) : says?.step ? (
+              <ButtonLink look="line" small href={page}>
+                {says.step}
+              </ButtonLink>
+            ) : pauses ? (
+              <PauseButton mac={one} pauses={pauses} look="line" small />
+            ) : null}
+          </div>
         </div>
       </>
     ),
   };
 }
+
 
 // ---- what goes out ---------------------------------------------------------
 
@@ -388,16 +448,23 @@ function usePhones(workspace: string, read: Wallet): MyPhones {
   return { list, busy, pause: (phones) => void pause(phones) };
 }
 
-function goes({ read, phones, workspace, none, link }: { read: Wallet; phones: MyPhones; workspace: string; none: boolean; link: (href: string) => string }): StageSide {
+const Take = () => (
+  <p className="which">
+    <b>I use</b> and pay with GRID
+  </p>
+);
+
+function goes({ read, phones, workspace, link }: { read: Wallet; phones: MyPhones; workspace: string; link: (href: string) => string }): StageSide {
   const { list } = phones;
   const all = link(PLACES.phones);
-  if (read.loading) return { tone: "night", children: null };
+  if (read.loading) return { tone: "night", children: <Take /> };
   if (!list) {
     return {
       tone: "night",
       children: (
         <>
-          <News href={all}>Your phones</News>
+          <Take />
+          <News href={all}>My phones</News>
           <p className="what">
             {read.missing.phones === "refused"
               ? "Only an owner or admin of this workspace uses its phones, because they cost GRID."
@@ -409,16 +476,23 @@ function goes({ read, phones, workspace, none, link }: { read: Wallet; phones: M
   }
   if (list.length === 0) {
     const has = read.balance !== null && total(read.balance) > 0n;
-    if (!none) return { tone: "night", folded: true, children: <Fold href={all} title="No phone yet." word={has ? "Open one with what you have" : "See what one costs"} /> };
     return {
       tone: "night",
       fresh: true,
       children: (
         <>
-          <News>Open a phone.</News>
-          <p className="big">An iPhone or an Android phone, here in your browser, with your own app on it if you like.</p>
-          <div className="acts row">
-            <ButtonLink href={all}>{has ? "Open a phone" : "See what one costs"}</ButtonLink>
+          <Take />
+          <News>Use what others share.</News>
+          <Shelf label="Phones you can open">
+            {(["ios", "android"] as const).map((kind) => (
+              <PhoneCard key={kind} name={KIND[kind]} says="in my browser" picture={<Phone kind={kind} size={1.45} state="open" apps={["Shop", "Notes"]} />} />
+            ))}
+          </Shelf>
+          <div className="says">
+            <p className="what">A phone is the first thing to try.</p>
+            <ButtonLink small href={all}>
+              {has ? "Open a phone" : "See what one costs"}
+            </ButtonLink>
           </div>
         </>
       ),
@@ -426,7 +500,7 @@ function goes({ read, phones, workspace, none, link }: { read: Wallet; phones: M
   }
   const open = list.filter(isOpen);
   const first = list[0]!;
-  const shown = list.slice(0, Math.max(2, Math.min(open.length, 4)));
+  const shown = list.slice(0, 2);
   const news =
     open.length > 1 ? (
       `${count(open.length)} phones are open.`
@@ -435,7 +509,7 @@ function goes({ read, phones, workspace, none, link }: { read: Wallet; phones: M
         <Name>{first.name}</Name> {isOpen(first) ? (phoneSays(first) === "Open" ? "is open." : "is starting.") : first.state === "saving" ? "is being saved." : "is paused."}
       </>
     ) : (
-      "Your phones are paused."
+      "My phones are paused."
     );
   const cost = open.length === 1 ? first.cost : undefined;
   const price = cost && !cost.free ? BigInt(cost.first_minutes_left > 0 ? cost.price_per_minute : cost.low_price_per_minute) : 0n;
@@ -444,49 +518,48 @@ function goes({ read, phones, workspace, none, link }: { read: Wallet; phones: M
     on: open.length > 0,
     children: (
       <>
+        <Take />
         <News href={all}>{news}</News>
-        <div className="lane">
-          <Flow kind="o" on={open.length > 0} />
-          <Shelf label="My phones">
-            {shown.map((p, i) => (
-              <OnePhone key={p.id} phone={p} apart={i === 0}>
-                <GoIn phone={p} workspace={workspace} read={read} />
-              </OnePhone>
-            ))}
-          </Shelf>
-        </div>
-        {price > 0n && cost ? <Rate nano={-price}>{minutePrice(cost)}.</Rate> : null}
-        <div className="acts row under">
-          <span className="only-m">
-            <GoIn phone={first} workspace={workspace} read={read} />
-          </span>
-          {open.length === 1 && first.stays ? (
-            <Button look="line" small about={first.name} busy={phones.busy} onClick={() => phones.pause([first])}>
-              Pause
-            </Button>
-          ) : null}
-          <ButtonLink look="word" href={all}>
-            {list.length > shown.length ? `All ${list.length} phones` : "My phones"}
-          </ButtonLink>
+        <Shelf label="My phones">
+          {shown.map((p) => (
+            <OnePhone key={p.id} phone={p}>
+              <GoIn phone={p} workspace={workspace} read={read} />
+            </OnePhone>
+          ))}
+        </Shelf>
+        <div className="says">
+          <div>{price > 0n && cost ? <Rate nano={-price}>{minutePrice(cost)}.</Rate> : <p className="what">Paused, their minutes cost nothing.</p>}</div>
+          <div className="acts row">
+            {open.length === 1 && first.stays ? (
+              <Button look="line" small about={first.name} busy={phones.busy} onClick={() => phones.pause([first])}>
+                Pause
+              </Button>
+            ) : list.length > shown.length ? (
+              <ButtonLink look="line" small href={all}>
+                All {list.length} phones
+              </ButtonLink>
+            ) : null}
+          </div>
         </div>
       </>
     ),
   };
 }
 
-/** `apart`: on a mobile its button stands below the headline already. */
-function OnePhone({ phone, apart, children }: { phone: MyPhone; apart: boolean; children: React.ReactNode }) {
+
+function OnePhone({ phone, children }: { phone: MyPhone; children: React.ReactNode }) {
   const { name, platform } = phone;
   return (
     <PhoneCard
       name={name}
       says={phoneSays(phone)}
-      picture={<Phone kind={platform === "android" ? "android" : "ios"} size={3} state={isOpen(phone) ? "open" : "paused"} apps={namesOn(phone)} />}
+      picture={<Phone kind={platform === "android" ? "android" : "ios"} size={1.45} state={isOpen(phone) ? "open" : "paused"} apps={namesOn(phone)} />}
     >
-      {apart ? <span className="hide-m grid">{children}</span> : children}
+      {children}
     </PhoneCard>
   );
 }
+
 
 /** The one button that opens a phone, or leads into the one that is open. With too little for a minute it leads to its page, where paying opens it. */
 function GoIn({ phone, workspace, read }: { phone: MyPhone; workspace: string; read: Wallet }) {
@@ -508,31 +581,6 @@ function GoIn({ phone, workspace, read }: { phone: MyPhone; workspace: string; r
 
 // ---- below -----------------------------------------------------------------
 
-/** For whoever has nothing yet: the one idea, in three lines. */
-const Together = () => (
-  <Section title="How it hangs together">
-    <ul className="list" aria-label="How it hangs together">
-      <li className="stk1">
-        <div className="w">
-          <b>A Mac earns GRID</b>
-          <span>while others open phones on it or build apps on it.</span>
-        </div>
-      </li>
-      <li className="stk1">
-        <div className="w">
-          <b>You have one balance</b>
-          <span>for what you bought and for what you earned. It is test money today, and has no value outside of ioGrid.</span>
-        </div>
-      </li>
-      <li className="stk1">
-        <div className="w">
-          <b>A phone uses GRID</b>
-          <span>while it is open. Paused, it costs nothing for its minutes.</span>
-        </div>
-      </li>
-    </ul>
-  </Section>
-);
 
 /** The last five lines of the books. What is not in them yet is not here. */
 function Last({ read, href }: { read: Wallet; href: string }) {
