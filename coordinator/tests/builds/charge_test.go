@@ -19,6 +19,7 @@ import (
 const (
 	workspace        = "44444444-4444-4444-8444-444444444444" // the customer's
 	foreignWorkspace = "55555555-5555-4555-8555-555555555555"
+	ownWorkspace     = "66666666-6666-4666-8666-666666666666" // of ioGrid
 
 	grid   = 1_000_000_000 // one GRID, in the unit of the ledger
 	minute = grid / 2      // what one minute costs, on a Mac for either platform

@@ -106,13 +106,15 @@ type world struct {
 	serviceToken string
 	apiKey       string // the customer's
 	foreignKey   string // of somebody else, in a workspace of his own
+	ownKey       string // ioGrid's
 	customer     user
 	foreigner    user
 	client       *http.Client
 	*front
 
 	identity, providers, workloads, billing, gateway *service
-	demos                                            *service // it has no database
+	demos, pages                                     *service // they have no database; pages is gateway-bff
+	lines                                            *service // program-gateway, with the database of build-gateway
 }
 
 func (w *world) services() []*service {
@@ -132,7 +134,7 @@ func newWorld(t *testing.T) *world {
 	if err != nil {
 		t.Fatal(err)
 	}
-	w := &world{bin: t.TempDir(), standIn: standIn, apiKey: random(), foreignKey: random(), serviceToken: random()}
+	w := &world{bin: t.TempDir(), standIn: standIn, apiKey: random(), foreignKey: random(), ownKey: random(), serviceToken: random()}
 	w.compile(t)
 
 	w.identity = &service{name: "identity-svc", addr: freeport.Addr(t)}
@@ -141,7 +143,9 @@ func newWorld(t *testing.T) *world {
 	w.billing = &service{name: "billing-svc", addr: freeport.Addr(t)}
 	w.gateway = &service{name: "build-gateway", addr: freeport.Addr(t)}
 	w.demos = &service{name: "demo-gateway", addr: freeport.Addr(t)}
-	w.front = newFront(t, append(w.services(), w.demos)...)
+	w.pages = &service{name: "gateway-bff", addr: freeport.Addr(t)}
+	w.lines = &service{name: "program-gateway", addr: freeport.Addr(t)}
+	w.front = newFront(t, append(w.services(), w.demos, w.pages, w.lines)...)
 	w.client = w.front.client(t)
 
 	demoToken := random()
@@ -163,26 +167,44 @@ func newWorld(t *testing.T) *world {
 	t.Cleanup(w.identity.kill)
 	w.identity.start(t, w.bin)
 	w.customer, w.foreigner = w.user(t), w.user(t)
+	if _, err := w.identity.db.Exec(t.Context(), `WITH w AS (INSERT INTO workspaces (id, owner_user_id, name) VALUES ($1, $2, 'a test') RETURNING id)
+		INSERT INTO workspace_members (workspace_id, user_id, role) SELECT id, $2, 'OWNER' FROM w`, workspace, w.customer.id); err != nil {
+		t.Fatal(err)
+	}
+	keys := []string{
+		"BUILD_GATEWAY_STATIC_WORKSPACE=" + workspace, "BUILD_GATEWAY_STATIC_API_KEY=" + w.apiKey, "BUILD_GATEWAY_STATIC_USER=" + w.customer.id,
+		"BUILD_GATEWAY_STATIC_PLAN=pro", "BUILD_GATEWAY_STATIC_API_KEYS=" + w.foreignKey + "=" + foreignWorkspace + ":" + w.foreigner.id + ":pro;" +
+			w.ownKey + "=" + ownWorkspace + ":" + w.user(t).id + ":pro",
+	}
 	kit := w.kit(t) // the made-up device plays both phones
 	w.gateway.env = append([]string{
 		"WORKLOADS_SVC_URL=" + w.workloads.url(), "PROVIDERS_SVC_URL=" + w.providers.url(),
-		"BILLING_SVC_URL=" + w.billing.url(), "BUILD_GATEWAY_STATIC_WORKSPACE=" + workspace,
-		"BUILD_GATEWAY_STATIC_API_KEY=" + w.apiKey, "BUILD_GATEWAY_STATIC_USER=" + w.customer.id, "BUILD_GATEWAY_STATIC_PLAN=pro",
-		"BUILD_GATEWAY_STATIC_API_KEYS=" + w.foreignKey + "=" + foreignWorkspace + ":" + w.foreigner.id + ":pro",
+		"BILLING_SVC_URL=" + w.billing.url(),
 		"BUILD_GATEWAY_SECRETS_KEY=" + random() + random(), "BUILD_GATEWAY_PHONES_KEY=" + random() + random(), "BUILD_GATEWAY_REAP_INTERVAL=1s",
 		"BUILD_GATEWAY_S3_ENDPOINT=" + s3, "BUILD_GATEWAY_S3_REGION=us-east-1", "BUILD_GATEWAY_S3_BUCKET=builds",
 		"BUILD_GATEWAY_S3_ACCESS_KEY_ID=test", "BUILD_GATEWAY_S3_SECRET_ACCESS_KEY=test-secret",
 		// Two, for that of a Mac that has gone keeps its place until everybody is sure of it.
 		"BUILD_GATEWAY_DEMO_ORDERS=2", "BUILD_GATEWAY_DEMOS=on", "BUILD_GATEWAY_DEMO_PAGE_URL=" + website + "/demo", "BUILD_GATEWAY_DEMO_KIT=" + kit,
-		"BUILD_GATEWAY_PROGRAMS=on", "BUILD_GATEWAY_ANDROID=on", "BUILD_GATEWAY_DEMO_KIT_ANDROID=" + kit, "BUILD_GATEWAY_PHONES_WHOLE=android",
+		"BUILD_GATEWAY_PROGRAMS=on", "BUILD_GATEWAY_PROGRAMS_OURS=" + ownWorkspace, "BUILD_GATEWAY_ANDROID=on", "BUILD_GATEWAY_DEMO_KIT_ANDROID=" + kit, "BUILD_GATEWAY_PHONES_WHOLE=android",
 		"BUILD_GATEWAY_DEMO_DEVICE_URL=" + strings.Replace(w.front.build, "https://", "wss://", 1), "DEMO_GATEWAY_TOKEN=" + demoToken,
-	}, common...)
+	}, append(keys, common...)...)
 	w.demos.env = []string{"BUILD_GATEWAY_URL=" + w.gateway.url(), "DEMO_GATEWAY_TOKEN=" + demoToken,
 		"POD_IP=127.0.0.1", "DEMO_GATEWAY_PODS_ADDR=" + freeport.Addr(t), "GOMEMLIMIT=200MiB"}
 	t.Cleanup(w.demos.kill)
 	w.demos.start(t, w.bin)
 	for _, s := range []*service{w.providers, w.workloads, w.billing, w.gateway} {
 		s.database(t)
+		t.Cleanup(s.kill)
+		s.start(t, w.bin)
+	}
+	w.pages.env = append([]string{
+		"IDENTITY_SVC_URL=" + w.identity.url(), "JWKS_URL=" + w.identity.url() + "/v1/.well-known/jwks.json", "PROVIDERS_SVC_URL=" + w.providers.url(),
+		"WORKLOADS_SVC_URL=" + w.workloads.url(), "BILLING_SVC_URL=" + w.billing.url(), "BUILD_GATEWAY_URL=" + w.gateway.url(),
+	}, common...)
+	w.lines.env = append([]string{
+		"DATABASE_URL=" + w.gateway.db.Config().ConnString(), "PROVIDERS_SVC_URL=" + w.providers.url(), "PROGRAM_GATEWAY_LINE=on",
+	}, append(keys, common...)...)
+	for _, s := range []*service{w.pages, w.lines} {
 		t.Cleanup(s.kill)
 		s.start(t, w.bin)
 	}
@@ -218,8 +240,9 @@ func (w *world) compile(t *testing.T) {
 	for name, pkg := range map[string]string{
 		"identity-svc": "../../services/identity-svc/cmd/identity-svc", "providers-svc": "../../services/providers-svc/cmd/providers-svc",
 		"workloads-svc": "../../services/workloads-svc/cmd/workloads-svc", "build-gateway": "../../services/build-gateway/cmd/build-gateway",
-		"billing-svc":  "../../services/billing-svc/cmd/billing-svc",
-		"demo-gateway": "../../services/demo-gateway/cmd/demo-gateway", "made-up-device": "../../../demo-device/internal/made-up-device",
+		"billing-svc": "../../services/billing-svc/cmd/billing-svc", "gateway-bff": "../../services/gateway-bff/cmd/gateway-bff",
+		"program-gateway": "../../services/build-gateway/cmd/program-gateway",
+		"demo-gateway":    "../../services/demo-gateway/cmd/demo-gateway", "made-up-device": "../../../demo-device/internal/made-up-device",
 		"make-apk": "../../services/build-gateway/internal/apk/apktest/make-apk", "iogrid": "../../../cmd/iogrid",
 	} {
 		builds[name] = func() error {

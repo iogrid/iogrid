@@ -13,8 +13,9 @@ import (
 	"time"
 )
 
-// A customer's own program (docs/adr/0014) from the order to both balances, with the real services. The
-// computers are played by the test: they ask and report as docs/contracts/programs-v1.md says.
+// Two copies of a customer's own program (docs/adr/0014) from the order to both balances, with the real services.
+// The computers are played by the test: they ask and report as docs/contracts/programs-v1.md says. So each of them
+// can have an address of its own. walk_test.go goes the whole way with the real iogridd.
 
 // someImage is small, for every processor, and in a registry that everybody can read. The order asks there.
 const someImage = "registry.k8s.io/pause:3.10"
@@ -129,11 +130,17 @@ type programView struct {
 	}
 }
 
-func (w *world) programs(t *testing.T, method, path, body string, want int) (p programView) {
+func (w *world) programs(t *testing.T, method, path, body string, want int) programView {
 	t.Helper()
-	code, answer := call(t, w.client, method, w.front.build+"/v1/programs"+path, w.apiKey, body)
-	if code == http.StatusServiceUnavailable && strings.Contains(answer, "registry_unavailable") {
-		t.Skip("the registry of the image does not answer from here")
+	return w.programsBy(t, w.apiKey, method, path, body, want)
+}
+
+func (w *world) programsBy(t *testing.T, key, method, path, body string, want int) (p programView) {
+	t.Helper()
+	code, answer := call(t, w.client, method, w.front.build+"/v1/programs"+path, key, body)
+	for end := time.Now().Add(time.Minute); strings.Contains(answer, "registry_unavailable") && time.Now().Before(end); {
+		time.Sleep(5 * time.Second)
+		code, answer = call(t, w.client, method, w.front.build+"/v1/programs"+path, key, body)
 	}
 	if err := json.Unmarshal([]byte(answer), &p); code != want || err != nil {
 		t.Fatalf("%s /v1/programs%s: %d %s", method, path, code, answer)
@@ -209,12 +216,7 @@ func programs(t *testing.T, w *world) {
 
 	// The first computer has run it for 3 minutes and 10 seconds, and nobody has heard of it for the last two.
 	w.readySince(t, one.RunID, 3*time.Minute+10*time.Second)
-	for _, sql := range []string{`UPDATE workload_assignments SET last_seen_at = now() - interval '121 seconds' WHERE provider_id = $1`,
-		`UPDATE build_macs SET last_poll_at = now() - interval '121 seconds' WHERE provider_id = $1`} {
-		if _, err := w.workloads.db.Exec(t.Context(), sql, first.id); err != nil {
-			t.Fatal(err)
-		}
-	}
+	first.silent(t)
 	// A queue that has just begun waits until it has watched for these two minutes itself.
 	within(t, 3*time.Minute, "the copy to look for another computer", func() bool {
 		p = w.programs(t, "GET", "/"+p.ID, "", 200)

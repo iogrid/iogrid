@@ -84,7 +84,6 @@ var parts = [][]struct {
 		{"AndroidDemoInTheBrowser", androidDemo},
 		{"PhoneKeepsItsData", phoneKeepsItsData},
 		{"PhoneWithSeveralApps", phoneWithSeveralApps},
-		{"Programs", programs},
 	},
 	{
 		{"NoCredit", noCredit}, // before anybody gives the foreign workspace credit
@@ -98,6 +97,11 @@ var parts = [][]struct {
 		{"VersionThatMust", versionThatMust},
 		{"PhoneUsesUpItsCredit", phoneUsesUp},
 		{"PhoneWhileBillingIsAway", phoneWhileBillingIsAway},
+	},
+	{
+		{"Programs", programs},
+		{"ProgramAllTheWay", wholeWay},
+		{"AIAllTheWay", wholeWayAI},
 	},
 }
 
@@ -171,7 +175,7 @@ func (w *world) end(t *testing.T) {
 		}
 	}
 	if t.Failed() {
-		for _, s := range w.services() {
+		for _, s := range append(w.services(), w.pages, w.lines) {
 			out := s.out.String()
 			t.Logf("--- %s\n%s", s.name, out[max(0, len(out)-20_000):])
 		}
