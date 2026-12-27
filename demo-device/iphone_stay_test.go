@@ -68,7 +68,7 @@ func opensIPhone(t *testing.T, service *depot.Service, before ...func(*visitOnMa
 	s := settings{url: "ws" + strings.TrimPrefix(o.relay.URL, "http"), key: key, app: "app.zip", sources: "swift",
 		work: t.TempDir(), reports: filepath.Join(o.folder, "build"), first: 2 * time.Second, whole: ofOwner}
 	ofOwner = nil
-	if s.whole != nil {
+	if s.whole != nil && len(s.whole.apps) > 0 {
 		s.app = s.whole.apps[0].File
 	}
 	stopped, stop := context.WithCancel(context.Background())

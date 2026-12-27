@@ -156,8 +156,9 @@ async function customer(browser: Browser, on: keyof typeof DEVICES, tokens = 100
     if (!which) {
       const open = phones.filter((p) => p.state === "running").length;
       const together = open ? { phones: open, price_per_minute: grid(open / 2), minutes: Math.floor(Number(credit.balance) / Number(grid(open / 2))) } : null;
-      if (method === "GET") return route.fulfill({ json: { phones: phones.map((p, i) => ({ apps: [onPhone(i, p.app)], ...p })), platforms: [kind], keeps_data: [kind], whole: [kind], credit, together } });
+      if (method === "GET") return route.fulfill({ json: { phones: phones.map((p, i) => ({ apps: [onPhone(i, p.app)], ...p })), platforms: [kind], keeps_data: [kind], whole: [kind], without_app: [kind], credit, together } });
       const made: Phone = { id: id(phones.length + 1), name: (body.name as string) || "Corner shop", app: "Corner shop", platform: "android", stays: !body.temporary, keeps_data: !body.temporary, state: "paused" };
+      if (body.platform) Object.assign(made, { name: (body.name as string) || NO_APP[body.platform as Platform], app: "", apps: [], platform: body.platform });
       phones.push(made);
       return route.fulfill({ status: 201, json: made });
     }
@@ -220,6 +221,8 @@ async function customer(browser: Browser, on: keyof typeof DEVICES, tokens = 100
   };
 }
 
+/** What our service calls a phone that is made without an app and without a name. */
+const NO_APP: Record<Platform, string> = { android: "My Android phone", ios: "My iPhone" };
 const card = (page: Page, name = "Corner shop") => page.getByRole("article", { name });
 const glass = (page: Page, name = "Corner shop") => page.getByRole("application", { name: `Screen of ${name}` });
 const app = (megabytes: number, name = "Corner-shop.apk") => ({ name, mimeType: "application/octet-stream", buffer: Buffer.alloc(megabytes << 20, 7) });
@@ -539,6 +542,65 @@ for (const [on, kind] of [["computer", "ios"], ["mobile", "android"], ["iphone",
     await accessible(list, "what is there the next time, and what did not go on it");
     await keep(list, `${on}-27-open`);
     expect(his.said.filter((s) => s.includes("apps"))).toEqual(["POST apps", "POST For Ada/apps", "POST apps", "POST For Ada/apps", "DELETE For Ada/apps"]);
+    await his.end();
+    await browser.close();
+  });
+}
+
+for (const [on, kind] of [["computer", "ios"], ["mobile", "android"], ["iphone", "ios"]] as const) {
+  test(`${on}: a phone without an app takes one press, and his first app comes and goes`, async () => {
+    const browser = await chromium.launch({ channel: "chromium" });
+    const his = await customer(browser, on, 100, kind);
+    const { page, phones } = his;
+    const name = NO_APP[kind];
+    await expect(page).toHaveURL(/\/phones\/new\?/);
+    await expect(page.getByText(/^Or later\./)).toBeVisible();
+    await expect(page.getByRole("button", { name: "Put my app on it" })).toBeVisible();
+    await accessible(page, "a new phone, with an app as an offer");
+    await keep(page, `${on}-31-offer`);
+    // A file that is no app holds nobody up.
+    await field(page).setInputFiles(app(1, "Shop.ipa"));
+    await expect(page.getByRole("alert").filter({ hasText: "real iPhone" })).toBeVisible();
+    await fits(page);
+    await keep(page, `${on}-32-wrong-file`);
+    await page.getByRole("button", { name: "Without an app" }).click();
+    await expect(page.getByRole("alert").filter({ hasText: "real iPhone" })).toHaveCount(0);
+
+    await page.evaluate(() => void (window.open = () => null));
+    await page.getByRole("button", { name: "Open it", exact: true }).click();
+    await expect(glass(page, name)).toBeVisible({ timeout: 30_000 });
+    await expect(page).toHaveTitle(new RegExp(`^${name} is ready`));
+    expect(his.said).toEqual(["POST ", `POST ${name}/open`]);
+    await page.waitForTimeout(500);
+    await accessible(page, "an open phone without an app");
+    await keep(page, `${on}-33-its-home-screen`);
+    his.pause(phones[0]!, "paused");
+    await expect(page.getByRole("heading", { name: `${name} is paused.` })).toBeVisible();
+    await keep(page, `${on}-34-paused`);
+
+    await his.list();
+    await expect(card(page, name)).toBeVisible();
+    await expect(page.getByText("No app of yours is on a phone.")).toBeVisible();
+    await accessible(page, "the page with a phone without an app");
+    await fits(page);
+    await keep(page, `${on}-35-list`);
+    await page.getByRole("link", { name: "Bring an app" }).click();
+    await expect(page.getByText(/^Its browser, its settings and what else comes with an .*\. No app of yours\.$/)).toBeVisible();
+    await accessible(page, "about a phone without an app");
+    await field(page).setInputFiles(app(1, kind === "ios" ? "Cinema.zip" : "Cinema.apk"));
+    const rows = page.getByRole("list", { name: "Apps on it" }).getByRole("listitem");
+    await expect(rows).toHaveCount(1);
+    await expect(page.getByText("“Cinema” is there the next time you open the phone.")).toBeVisible();
+    // And off again: the phone stays.
+    await page.waitForTimeout(500);
+    await rows.getByRole("button", { name: "Take it off Cinema" }).click();
+    await page.waitForTimeout(500);
+    await page.getByRole("dialog").getByRole("button", { name: "Take it off" }).click();
+    await expect(page.getByText(/No app of yours\.$/)).toBeVisible();
+    await expect(page.getByRole("button", { name: `Open ${name}` })).toBeVisible();
+    await fits(page);
+    await keep(page, `${on}-36-about`);
+    expect(his.said.slice(2)).toEqual(["POST apps", `POST ${name}/apps`, `DELETE ${name}/apps`]);
     await his.end();
     await browser.close();
   });
