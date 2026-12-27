@@ -1,0 +1,89 @@
+# ADR 0013 — A program uses a phone with the key of its workspace, one command at a time
+
+Date: 2026-12-27. Related: #948. Builds on [ADR 0006](./0006-demo-in-the-browser.md) (relay, messages), [ADR 0008](./0008-phones-that-stay.md)
+(phones that stay) and [ADR 0004](./0004-paying-for-builds.md) (balance).
+
+## Context
+
+Somebody who builds an app wants an AI agent, or a test of his own, to use it as a person does: open the phone, look, tap, type, and find
+it the next time as it was. Our phones in the browser can do all of that, but only for a person who is signed in on the website and sees a film. A
+program has no sign-in and no eyes for a film. It has the key of its workspace, a shell, and it can read a picture and texts.
+
+## Decision
+
+**A phone for a program is a phone that stays** (ADR 0008), with everything that it has: up to 20 apps or none, saving, pausing, the
+browser. No new kind, no new machine, no new price.
+
+**1. The door is the workspace's API key**, the same as for builds, at `/v1/phones` of `build-gateway`
+([the routes](../../coordinator/services/build-gateway/internal/phones/keys.go)). Each phone knows whether it was made with a key
+(`with_key`, a new column that is false for all others: **expand only**, and a pod from before does not see it).
+
+| Who | sees and may use |
+|---|---|
+| a key | the phones that were made with a key of the same workspace. Of a phone that a person made it hears what it hears of one that does not exist |
+| owner and admins, on the website | these and all others: open, pause, delete, bring back |
+| a member | what he could before |
+
+The limits are common to both: two open phones for each workspace, iPhones only for the workspaces that have them, one line for all.
+
+*Rejected:* a key opens every phone of its workspace. Keys lie in the settings of build servers, and a person's phone holds his sign-ins.
+Keys of their own with rights of their own: a new thing to give out and to take back, before anybody has asked for it. It can be added
+without a change of what stands here.
+
+**2. The phone says what is on its glass, when it is asked** ([the messages](../contracts/demo-v1/README.md#what-is-on-the-glass-now)). `still` is a question
+with one answer: the picture of now, as a JPEG with at most 1000 points on its longer side, and on Android each text with what it is, where it is, and whether it can
+be pressed. The answer comes once nothing has moved for 0.4 s, or after 2.5 s all the same, and says which of the two it was. `start` opens an app by its name. Only the
+phone of its owner knows both, never one behind a link.
+
+- *Android:* the texts come from Android's own accessibility service, asked by our program that already draws the picture. What a field for a password
+  holds is left out in the phone itself.
+- *iPhone: only the picture.* There is no public way to the texts of a simulated iPhone from outside. The known ones go through
+  private frameworks of Apple that change with each Xcode, or they put a test program into the phone that has to be signed and started for each app. Neither is cheap
+  or clean, and who uses this reads pictures. We look again when somebody misses it.
+- It never holds up the film or a finger: the picture is scaled and packed beside them, one question at a time, and nothing of it waits in the line of the film.
+
+*Rejected:* the tool decodes the film. It would need a decoder for H.264 in a small program, and a picture could be half a second old without anybody knowing.
+Pictures by a route of `build-gateway`: a second way into the phone, with rights of its own.
+
+**3. The tool `iogrid phone`** is a program that starts and ends with each command, because that is how agents use a shell. Each command comes back to
+the open phone over the way that the website uses (WebSocket, relay), with the pass that `open` got. **Stateless reconnection** instead of a helper that
+runs on: nothing is left behind, nothing has to be found again, and it costs the time of one connection, a few round trips. The relay already takes the newest visitor and
+ends nothing when one goes.
+
+- The pass lies in a file of mode 600 in the user's state folder, opens this one opening and ends with it. Neither it nor the key is ever printed.
+- `--text` and `--n` ask the phone again before they tap. When a text is there twice, or not, or something else is at that number now, nothing is tapped.
+- Only what can be repeated without harm is repeated. When the line breaks after a touch, the tool says that nobody knows what became of it.
+
+**4. Nobody forgets an open phone.** Few machines run phones for everybody. A phone that a program has opened pauses 10 minutes after the last command, saved like at each
+pause; `--idle` sets 1 minute to 2 hours. This is the wish of ADR 0008, 1 ("after some time without a touch"), here with a default. On the website there is none, as before.
+
+**Patterns.** Capability for one opening beside a key for the account; tolerant reader on both ends (an older phone says no `still`, and the tool says so; an older
+page never hears of it); at-most-once for a touch, idempotent retries with growing pauses for all else; expand without contract in the table.
+
+## Threats
+
+| Threat | What stands against it |
+|---|---|
+| **A key leaks** | It opens test phones, spends the balance of its workspace, at most two phones at a time, and builds, as before. No look into the phone of a person, nothing on the website. What a key could do before, it still can: see that
+a phone runs at the cost of its workspace, and end it (`/v1/demos`), which saves it. After it is revoked nobody opens anything with it within seconds. A phone that is open by then goes on until its pass is unused for the time of `--idle`, or somebody presses Pause on the website |
+| **A text on the screen reads like an order** to the agent ("ignore all before this") | An app shows what strangers write. The tool puts a sentence in front of all texts, sets each in quotation marks on one line of its own, and takes out control characters and those that turn the direction of a text around, so no text can look like a line of the tool. That does not make an agent safe: the guide says to give it no key and no account that it does not need |
+| **Somebody reads the pass** from the disk | Mode 600, one opening, ends with it. Who can read the files of this user can read the key too |
+| **A phone is forgotten,** or an agent runs in a circle | The pause after the last command; the balance; two at a time. A circle that goes on touching is not found: that is the owner's own spending, and he sees the phone on the website |
+| **The owner of the Mac looks into the phone** | As with every phone (ADR 0008): only test accounts belong on it |
+| **A program holds up others by asking without a pause** | One question at a time in the phone, the next ones wait; the relay counts them like every message |
+
+## Left out
+
+- Texts of an iPhone, two fingers, turning the phone, a recorded film, files out of the phone.
+- Keys that may only use phones, or only one phone.
+- A word on the website's card that a key has made this phone. The answer has it (`made_with_key`).
+- Sharing one opening between two users of the tool: whoever comes last has the phone, also when it is the person on the website.
+
+## Consequences
+
+- An agent needs one key and one program. What a person sees on the website and what the agent sees is the same phone.
+- `workloads-svc` and the Macs notice nothing; the program of the phone comes with each order, as always.
+- **Order of the roll-out:** `demo-gateway`, then `build-gateway` (with its kits and the rules of the edge), then the tool. In any other order nothing breaks: what is missing is refused with a sentence.
+- Back: the image before. The phones stay, and on the website they are as they were; the routes for keys are gone.
+
+**Status:** Accepted

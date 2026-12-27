@@ -33,6 +33,8 @@ passwords there. A phone that you made as a temporary one keeps nothing.
 
 Where we do not keep the data of phones, the page says so, and the app starts fresh each time. The rest of this page is about links for others.
 
+**For an AI agent or a test of yours** there is the same phone by commands: [Let an agent test your app on a phone](./test-with-an-agent.md).
+
 ## Make the link
 
 1. Build for the simulator, with the app as a result. Say nothing about the signature: Xcode signs the app locally, and

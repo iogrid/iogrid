@@ -4,7 +4,8 @@ A visitor tries an iPhone app in the browser. The app runs in a simulator on a M
 one demo. Both ends connect to `demo-gateway` with a WebSocket, and it passes the messages on. Beside that both look for a
 [direct way](#the-direct-way) to each other; pictures and fingers move over to it when there is one. Why it is so:
 [ADR 0006](../../adr/0006-demo-in-the-browser.md). [`vectors.json`](./vectors.json) has examples of every message and
-what the relay does with each. Its own tests, those of the page and those of the program for the device use that file.
+what the relay does with each. Its own tests, those of the page and those of the program for the device use that file. What only a
+program says and hears has [its own](./vectors-still.json).
 
 | Who | Socket | Shows |
 |---|---|---|
@@ -17,7 +18,7 @@ The sub-protocol of both is `iogrid-demo.v1`. There is no compression.
 
 | Bytes | What (big endian) |
 |---|---|
-| 0 | kind: `1` H.264 access unit (Annex B; SPS and PPS in front of each key frame), `2` JPEG |
+| 0 | kind: `1` H.264 access unit (Annex B; SPS and PPS in front of each key frame), `2` JPEG. `3` is no picture of the film: [an answer](#what-is-on-the-glass-now) |
 | 1 | flags: bit 0 = key frame |
 | 2 to 3 | free; the relay sets them to 0 |
 | 4 to 7 | number of the picture |
@@ -277,6 +278,47 @@ locked to its app.
   his begins before he has unlocked it, so a link gets `failed` until then.
 
 A page or a relay that does not know `buttons` has no Home button; the finger from the lower edge works.
+
+## What is on the glass now
+
+For a program that uses the phone of its owner ([ADR 0013](../../adr/0013-an-agent-uses-a-phone.md)). It does not watch the film, it asks. Our page sends none of
+this. [`vectors-still.json`](./vectors-still.json) has examples.
+
+- `hello` has `"still":["picture","texts"]`, behind `browser`: the phone answers these questions. An iPhone has `["picture"]`. A phone that is
+  locked to its app never has the field, and answers neither of the two messages below. The relay leaves out words that it does not know.
+- **`{"t":"still","id":7,"of":["picture","texts"]}`**, visitor to device: what is on the glass, once it is quiet? `id` is a number from 1 that the asker gives it. `of` can
+  be empty or missing: then the answer says only that it is quiet. The device answers when the picture has not changed for 0.4 s, and after 2.5 s all the same. It takes the question in
+  its turn with the fingers and the keys: what was sent before it has been done.
+- **`{"t":"start","id":8,"app":"org.example.shop"}`**, visitor to device: open this app, by its package or its bundle identifier (a letter, then letters, digits, `. _ -`, up to 200).
+  The answer is `{"t":"start","id":8,"is":"opened"}`, `not_there` or `failed`.
+- Both count as a touch: the time without one begins again. While the relay does not reach the device they are dropped, like a touch.
+
+The answer to `still` is binary, device to visitor, and comes always over the relay. One connection may get the end of an answer to a question of the one before, so the asker
+looks at the number.
+
+| Bytes | What (big endian) |
+|---|---|
+| 0 | `3` |
+| 1 to 3 | free; the relay sets them to 0 |
+| 4 to 7 | the `id` of the question |
+| 8 to 15 | time in microseconds, on the clock of the film |
+| 16 to 19 | length of the JSON that follows |
+| 20 | the JSON, and behind it the picture. All of it together up to 1 MiB |
+
+```json
+{"quiet": true, "picture": "jpeg", "width": 562, "height": 1000,
+ "texts": [{"text": "Sign in", "kind": "button", "x": 0.5, "y": 0.8, "w": 0.9, "h": 0.06, "press": true}]}
+```
+
+| Field | |
+|---|---|
+| `quiet` | `false`: it was still moving after 2.5 s |
+| `picture`, `width`, `height` | only with a picture: upright as somebody sees it, at most 1000 points on its longer side |
+| `texts` | only when they were asked for, and `[]` when there are none. Of each: `text`, one line of up to 300 characters; `kind`: `text`, `button`, `field`, `checkbox`, `switch`, `choice` or `image`; the middle `x`, `y` and the size `w`, `h` as parts of the picture. When they are so: `press` it can be pressed, `focus` it has the cursor, `on` true or false for what can be on, `disabled`, `secret` a field for a password, **whose content is never there**, `hint` what an empty field asks for, `name` the app's own name of a thing without any text |
+| `cut` | `true`: there are more texts than these 400 |
+| `failed` | what was asked for and could not be had: `picture`, `texts` |
+
+A text is what the app shows, so whatever a stranger has written there. The device takes out what cannot be seen, and the asker must not take any of it for a word of ours.
 
 ## What the order gives the program of the device
 
