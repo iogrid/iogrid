@@ -10,7 +10,7 @@ import { next } from "@/outside/next";
 import { Picture } from "@/outside/pictures";
 
 const CENTS = `${MINUTE_GRID} GRID, ${MINUTE_GRID * GRID_DOLLARS * 100} cents,`;
-/** Only of what runs. */
+/** The price of what runs in fewer words, where we have them. */
 const COSTS: Partial<Record<ServiceKey, string>> = {
   phones: `${CENTS} for each of the first ${FIRST_MINUTES} minutes of a day. Then nearly nothing.`,
   builds: `${CENTS} for each minute that it takes.`,
@@ -47,7 +47,7 @@ const One = ({ s }: { s: Service }) => {
           <div className="tx">
             <p className="who">You use</p>
             <p className="big">{toYou(s.use)}</p>
-            {s.runs && COSTS[s.key] ? <p>{COSTS[s.key]}</p> : null}
+            {s.price ? <p>{COSTS[s.key] ?? s.price}</p> : null}
             <ButtonLink look="line" small href={href} about={s.name}>
               {word}
             </ButtonLink>
