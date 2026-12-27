@@ -23,7 +23,7 @@ const (
 	lists   = `while read -r what name value; do [ "$what" = export ] && export "$name=$value"; done < /init.environ.rc; sqlite3 /data/data/com.android.launcher3/databases/`
 	itsList = lists + "launcher_4_by_4.db "
 	places  = `"select container,screen,cellX,cellY,intent from favorites order by container,screen,cellY,cellX"`
-	moved   = itsList + `"update favorites set screen=0,cellX=3,cellY=2 where intent like '%;component=org.iogrid.keeper/%'" && am force-stop com.android.launcher3`
+	moves   = itsList + `"update favorites set screen=0,cellX=3,cellY=2 where intent like '%;component=org.iogrid.keeper/%'" && am force-stop com.android.launcher3`
 )
 
 // The two ways to get home and back, as Android names them.
@@ -93,7 +93,7 @@ func (g *green) looked(o *owned) error {
 	o.finds(v, "a new phone is empty", isEmpty...)
 	g.walks(v, false)
 	g.programs(v)
-	if _, err := inRoot(moved); err != nil {
+	if _, err := inRoot(moves); err != nil {
 		return err
 	}
 	v.goesHome(g)

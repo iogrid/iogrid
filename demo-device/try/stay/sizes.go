@@ -14,9 +14,9 @@ import (
 )
 
 // WHOLE=1 SHORT=sizes, on an Android: a phone from before the sizes and the look, where its owner has moved an icon, and then the same phone in each
-// size with the look. The page hears the new form, his apps are on the first page of the home screen, a finger finds them there, what they saved is
-// there, and so is the icon where he has put it. The look is whole in each size, with the four icons of its lowest row. At last a new phone of the
-// size that a customer gets when he says none, and a new large one. There are pictures of all of it.
+// size with the look. The page hears the new form, the owner's apps are on the first page of the home screen, a finger finds them there, what the
+// apps have saved is there, and so is the icon at its new place. The look is whole in each size, with the four icons of its lowest row. At last a
+// new phone of the size that a customer gets without a word, and a new large one. There are pictures of all of it.
 
 func (g *green) sizes(its *owned) error {
 	t, look := g.t, filepath.Join(g.t.apps, "demo", "look")
@@ -28,7 +28,7 @@ func (g *green) sizes(its *owned) error {
 
 	listed := map[string]bool{}
 	// one opens the phone in a size, and says what is there.
-	one := func(name, size, his string, more ...string) error {
+	one := func(name, size, at string, more ...string) error {
 		fmt.Printf("--- %s, as %q\n", name, size)
 		g.form = android.Sized(size)
 		t.env = []string{"DEMO_SIZE=" + size}
@@ -50,14 +50,14 @@ func (g *green) sizes(its *owned) error {
 		if size == "tablet" {
 			want = maps.Clone(ofTablet)
 		}
-		want[keeper], want[second] = his, "-100|0|1|1"
+		want[keeper], want[second] = at, "-100|0|1|1"
 		has := g.icons()
 		t.verdict(maps.Equal(has, want), "each icon is in its place: %v", has)
 		if _, err := os.Stat(look); err == nil {
 			g.isLaid(gestures)
 		}
-		its.finds(v, "his first app opens", more...)
-		g.shot("his-app-as-" + size)
+		its.finds(v, "the first app opens", more...)
+		g.shot("an-app-as-" + size)
 		v.goesHome(g)
 		time.Sleep(2 * time.Second)
 		g.shot("home-as-" + size)
@@ -76,8 +76,8 @@ func (g *green) sizes(its *owned) error {
 			v.goesHome(g)
 		}
 		if name == "as they all were" {
-			_, err := inRoot(moved)
-			t.verdict(err == nil, "he moves an icon: %v", err)
+			_, err := inRoot(moves)
+			t.verdict(err == nil, "its owner moves an icon: %v", err)
 			t.verdict(soon(15*time.Second, g.atHome), "the home screen is back")
 		}
 		t.verdict(v.close() == nil && t.service.Done() == `{"last_save":1}`, "it is saved at the end: %s", t.service.Done())
@@ -87,7 +87,7 @@ func (g *green) sizes(its *owned) error {
 	if err := os.Rename(look, look+"-later"); err != nil {
 		return err
 	}
-	const first, his = "-100|0|0|1", "-100|0|3|2"
+	const first, moved = "-100|0|0|1", "-100|0|3|2"
 	if err := one("as they all were", "small", first, isEmpty...); err != nil {
 		return err
 	}
@@ -95,7 +95,7 @@ func (g *green) sizes(its *owned) error {
 		return err
 	}
 	for _, size := range []string{"tablet", "normal", "large", "small", "tablet"} {
-		at := his
+		at := moved
 		if size == "tablet" { // it has a list of its own
 			at = first
 		}

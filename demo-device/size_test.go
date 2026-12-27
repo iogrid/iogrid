@@ -144,7 +144,7 @@ func TestOlderPhoneInAnotherSize(t *testing.T) {
 	normal.ends(`{"last_save":1}`)
 }
 
-// He has taken everything from his home screen. That is no list that is new, so nobody waits for the launcher to fill it.
+// Its owner has taken everything from the home screen. That is no new list, so nobody waits for the launcher to fill it.
 func TestEmptyHomeScreen(t *testing.T) {
 	service := newPhones(t)
 	first := home(t, service, apps(theApp))
