@@ -706,7 +706,17 @@ func (j *job) join(ctx context.Context, g *group) error {
 		}
 		if strings.EqualFold(f.Email, j.plan.Tester) {
 			_, err := j.send(ctx, http.MethodPost, "/v1/betaGroups/"+g.id+"/relationships/betaTesters", []link{{"betaTesters", t.ID}})
-			return err
+			if err == nil {
+				return nil
+			}
+			// Apple refuses with 409 to link an existing record to an internal group when that record is an
+			// e-mail tester of other apps. A fresh record for this group is the other way Apple offers; try it once.
+			var no *refused
+			if !errors.As(err, &no) || no.status != http.StatusConflict {
+				return err
+			}
+			j.say("linking the tester's existing record to the group was refused (409); making a fresh record for this group instead")
+			break
 		}
 	}
 	_, err = j.send(ctx, http.MethodPost, "/v1/betaTesters", map[string]any{
