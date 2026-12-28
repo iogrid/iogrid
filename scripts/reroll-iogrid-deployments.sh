@@ -131,7 +131,12 @@ for workload in "${SERVICES[@]/#/deploy/}" "${FOLLOWERS[@]/#/deploy/}" "${CRONJO
   echo "ROLL  ${svc}: ${live_img##*@} -> ${gitops_img##*@}"
   changed=$((changed + 1))
   if [[ "${DRY_RUN:-0}" == "1" ]] || kubectl -n "$NS" set image "$workload" "${cn}=${gitops_img}"; then
-    [[ "$workload" == cronjob/* ]] || present+=("$svc")
+    if [[ "$workload" != cronjob/* ]]; then
+      present+=("$svc")
+      # Reveal WHICH machine runs this reroll (an unknown host rolls the cluster). Annotation on the
+      # Deployment object only -- never the pod template -- so it causes no roll. Nothing hardcoded; runtime only.
+      [[ "${DRY_RUN:-0}" == "1" ]] || kubectl -n "$NS" annotate "$workload" "iogrid.org/rolled-from=$(id -un)@$(hostname), $(date -u +%FT%TZ)" --overwrite >/dev/null 2>&1 || true
+    fi
   else
     echo "warn  ${svc}: the cluster refused the new image"
     unfinished+=("$svc")
