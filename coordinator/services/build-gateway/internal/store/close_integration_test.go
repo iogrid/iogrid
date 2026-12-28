@@ -1,0 +1,105 @@
+//go:build integration
+
+package store
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/builds"
+)
+
+// Orders that arrive while a workspace is closed: each is there when Close returns, for its caller
+// to end, or it is refused. None comes later, and no key of an order stays.
+func TestClose_WhileOrdersArrive(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	s := NewPostgres(testPool(t), nil)
+	if err := s.EnsureSchema(ctx); err != nil {
+		t.Fatal(err)
+	}
+	name := fmt.Sprintf("closing-%d", time.Now().UnixNano())
+	order := func(workspace string, n int) error {
+		return s.Create(ctx, &builds.Build{ID: fmt.Sprintf("%s-%d", workspace, n), WorkspaceID: workspace,
+			Job: builds.Job{Order: &builds.Order{Key: fmt.Sprint(n), Fingerprint: []byte("f")}}}, 1000)
+	}
+	count := func(table, workspace string) (n int) {
+		t.Helper()
+		if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM `+table+` WHERE workspace_id = $1`, workspace).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	var all sync.WaitGroup
+	var taken atomic.Int64
+	for n := range 40 {
+		all.Go(func() {
+			switch err := order(name, n); {
+			case err == nil:
+				taken.Add(1)
+			case !errors.Is(err, builds.ErrWorkspaceClosed):
+				t.Error(err)
+			}
+		})
+	}
+	if err := errors.Join(order(name+"-other", 0), s.Close(ctx, name)); err != nil {
+		t.Fatal(err)
+	}
+	there := count("build_gateway_builds", name)
+	all.Wait()
+	if after := count("build_gateway_builds", name); after != there || int64(after) != taken.Load() {
+		t.Errorf("%d orders were there when the workspace was closed, %d are there now, %d were taken", there, after, taken.Load())
+	}
+	if err := errors.Join(s.Close(ctx, name), order(name+"-other", 1)); err != nil {
+		t.Error(err)
+	}
+	if n := count("build_gateway_orders", name); n != 0 {
+		t.Errorf("%d keys of orders stay", n)
+	}
+	if n := count("build_gateway_orders", name+"-other"); n != 2 {
+		t.Errorf("somebody else has %d keys of orders, want 2", n)
+	}
+	if err := order(name, 41); !errors.Is(err, builds.ErrWorkspaceClosed) {
+		t.Errorf("an order afterwards: %v", err)
+	}
+}
+
+// What a person has ordered and what is not over yet, in whatever workspace. The machine of a phone is
+// not among it.
+func TestListLiveOf(t *testing.T) {
+	s := NewPostgres(testPool(t), nil)
+	if err := s.EnsureSchema(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	she := fmt.Sprintf("she-%d", time.Now().UnixNano())
+	memory := NewInMemory(nil)
+	for n, b := range []builds.Build{
+		{SubmittedByUserID: she, Status: builds.StatusRunning},
+		{SubmittedByUserID: she, Status: builds.StatusQueued},
+		{SubmittedByUserID: she, Status: builds.StatusSucceeded},
+		{SubmittedByUserID: she, Status: builds.StatusRunning, Job: builds.Job{DemoID: "a-phone"}},
+		{SubmittedByUserID: "another", Status: builds.StatusRunning},
+	} {
+		b.ID, b.WorkspaceID = fmt.Sprintf("%s-%d", she, n), fmt.Sprintf("ws-%s-%d", she, n)
+		if err := errors.Join(s.Create(t.Context(), &b, 1000), memory.Create(t.Context(), &b, 1000)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, st := range map[string]builds.Store{"PostgreSQL": s, "memory": memory} {
+		live, err := st.ListLiveOf(t.Context(), she)
+		var ids []string
+		for _, b := range live {
+			ids = append(ids, b.ID)
+		}
+		slices.Sort(ids)
+		if want := []string{she + "-0", she + "-1"}; err != nil || !slices.Equal(ids, want) {
+			t.Errorf("%s: %q, %v, want %q", name, ids, err, want)
+		}
+	}
+}

@@ -29,6 +29,7 @@ import (
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/keys"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/line"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/programs"
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/store"
 	"github.com/iogrid/iogrid/coordinator/shared/db"
 	"github.com/iogrid/iogrid/coordinator/shared/log"
 	"github.com/iogrid/iogrid/coordinator/shared/otel"
@@ -121,13 +122,14 @@ func connect(ctx context.Context, logger *slog.Logger) (parts, error) {
 		return parts{}, err
 	}
 	tables := programs.NewTables(pool)
-	if err := errors.Join(tables.EnsureSchema(ctx), line.NewStore(pool).EnsureSchema(ctx)); err != nil {
+	if err := errors.Join(tables.EnsureSchema(ctx), line.NewStore(pool).EnsureSchema(ctx), store.EnsureClosed(ctx, pool)); err != nil {
 		pool.Close()
 		return parts{}, err
 	}
 	return parts{
 		logger: logger, pool: pool, directory: tables,
-		customers: keys.Validator(logger), computers: providerauth.RemoteKeys(providers, token),
+		// The keys are settings, and outlive the account of whoever had them.
+		customers: auth.WhileOpen(keys.Validator(logger), store.Closed(pool)), computers: providerauth.RemoteKeys(providers, token),
 	}, nil
 }
 

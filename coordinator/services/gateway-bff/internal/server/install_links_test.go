@@ -42,6 +42,7 @@ func (m membership) GetWorkspace(_ context.Context, r *identityv1.GetWorkspaceRe
 // hears nothing of any other.
 func TestInstallLinksForASignedInCustomer(t *testing.T) {
 	const mine, other, build = "22222222-2222-4222-8222-222222222222", "33333333-3333-4333-8333-333333333333", "0123456789abcdef0123456789abcdef"
+	admin := membership{of: mine, role: identityv1.Role_ROLE_ADMIN}
 	const link = `{"link":"https://example.org/install/b#secret"}`
 	var got []string
 	builds := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -67,31 +68,31 @@ func TestInstallLinksForASignedInCustomer(t *testing.T) {
 		"the credit of others":    {"GET " + balance + "?workspace_id=" + other, "a login", "", membership{of: mine}, 403, ""},
 		"the credit for nobody":   {"GET " + balance + in, "", "", membership{of: mine}, 401, ""},
 		"the credit of nowhere":   {"GET " + balance, "a login", "", membership{of: mine}, 400, ""},
-		"take all back":           {"DELETE " + path + in, "a login", "", membership{of: mine}, 202, "DELETE " + at + " Bearer s3cret"},
-		"take one file back":      {"DELETE " + path + in + "&file=A%26b.ipa", "a login", "", membership{of: mine}, 202, "DELETE " + at + "?file=A%26b.ipa Bearer s3cret"},
-		"a slip in the word":      {"DELETE " + path + in + "&flie=A.ipa", "a login", "", membership{of: mine}, 202, "DELETE " + at + "?flie=A.ipa Bearer s3cret"},
-		"no name":                 {"DELETE " + path + in + "&file=", "a login", "", membership{of: mine}, 202, "DELETE " + at + "?file= Bearer s3cret"},
-		"two names":               {"DELETE " + path + in + "&file=A.ipa&file=B.ipa", "a login", "", membership{of: mine}, 202, "DELETE " + at + "?file=A.ipa&file=B.ipa Bearer s3cret"},
-		"no query at all":         {"DELETE " + path + in + "&file=%zz", "a login", "", membership{of: mine}, 400, ""},
-		"take one link back":      {"DELETE " + path + one + in, "a login", "", membership{of: mine}, 202, "DELETE " + at + one + " Bearer s3cret"},
-		"the links of others":     {"GET " + path + "?workspace_id=" + other, "a login", "", membership{of: mine}, 403, ""},
-		"take back from others":   {"DELETE " + path + "?workspace_id=" + other, "a login", "", membership{of: mine}, 403, ""},
-		"take a link from others": {"DELETE " + path + one + "?workspace_id=" + other, "a login", "", membership{of: mine}, 403, ""},
-		"take back as nobody":     {"DELETE " + path + one + in, "", "", membership{of: mine}, 401, ""},
-		"take back from nowhere":  {"DELETE " + path + one, "a login", "", membership{of: mine}, 400, ""},
-		"a link as path":          {"DELETE " + path + "/%2e%2e" + in, "a login", "", membership{of: mine}, 400, ""},
-		"no such method":          {"PUT " + path + in, "a login", "", membership{of: mine}, 405, ""},
-		"mine":                    {path, "a login", `{"workspace_id":"` + mine + `"}`, membership{of: mine}, 202, `{"file":""}`},
-		"one of several":          {path, "a login", `{"workspace_id":"` + mine + `","file":"A.ipa"}`, membership{of: mine}, 202, `{"file":"A.ipa"}`},
-		"nobody":                  {path, "", `{"workspace_id":"` + mine + `"}`, membership{of: mine}, 401, ""},
-		"of others":               {path, "a login", `{"workspace_id":"` + other + `"}`, membership{of: mine}, 403, ""},
+		"take all back":           {"DELETE " + path + in, "a login", "", admin, 202, "DELETE " + at + " Bearer s3cret"},
+		"take one file back":      {"DELETE " + path + in + "&file=A%26b.ipa", "a login", "", admin, 202, "DELETE " + at + "?file=A%26b.ipa Bearer s3cret"},
+		"a slip in the word":      {"DELETE " + path + in + "&flie=A.ipa", "a login", "", admin, 202, "DELETE " + at + "?flie=A.ipa Bearer s3cret"},
+		"no name":                 {"DELETE " + path + in + "&file=", "a login", "", admin, 202, "DELETE " + at + "?file= Bearer s3cret"},
+		"two names":               {"DELETE " + path + in + "&file=A.ipa&file=B.ipa", "a login", "", admin, 202, "DELETE " + at + "?file=A.ipa&file=B.ipa Bearer s3cret"},
+		"no query at all":         {"DELETE " + path + in + "&file=%zz", "a login", "", admin, 400, ""},
+		"take one link back":      {"DELETE " + path + one + in, "a login", "", admin, 202, "DELETE " + at + one + " Bearer s3cret"},
+		"the links of others":     {"GET " + path + "?workspace_id=" + other, "a login", "", admin, 403, ""},
+		"take back from others":   {"DELETE " + path + "?workspace_id=" + other, "a login", "", admin, 403, ""},
+		"take a link from others": {"DELETE " + path + one + "?workspace_id=" + other, "a login", "", admin, 403, ""},
+		"take back as nobody":     {"DELETE " + path + one + in, "", "", admin, 401, ""},
+		"take back from nowhere":  {"DELETE " + path + one, "a login", "", admin, 400, ""},
+		"a link as path":          {"DELETE " + path + "/%2e%2e" + in, "a login", "", admin, 400, ""},
+		"no such method":          {"PUT " + path + in, "a login", "", admin, 405, ""},
+		"mine":                    {path, "a login", `{"workspace_id":"` + mine + `"}`, admin, 202, `{"file":""}`},
+		"one of several":          {path, "a login", `{"workspace_id":"` + mine + `","file":"A.ipa"}`, admin, 202, `{"file":"A.ipa"}`},
+		"nobody":                  {path, "", `{"workspace_id":"` + mine + `"}`, admin, 401, ""},
+		"of others":               {path, "a login", `{"workspace_id":"` + other + `"}`, admin, 403, ""},
 		"nobody can say":          {path, "a login", `{"workspace_id":"` + mine + `"}`, membership{err: connect.NewError(connect.CodeUnavailable, errors.New("away"))}, 503, ""},
-		"no workspace":            {path, "a login", `{}`, membership{of: mine}, 400, ""},
-		"a workspace as path":     {path, "a login", `{"workspace_id":"../x"}`, membership{of: mine}, 400, ""},
-		"no body":                 {path, "a login", ``, membership{of: mine}, 400, ""},
-		"very long":               {path, "a login", `{"file":"` + strings.Repeat("x", 64<<10) + `"}`, membership{of: mine}, 413, ""},
-		"a field nobody knows":    {path, "a login", `{"workspace_id":"` + mine + `","user":"x"}`, membership{of: mine}, 400, ""},
-		"a build as path":         {"/api/v1/customer/builds/%2e%2e/install-links", "a login", `{"workspace_id":"` + mine + `"}`, membership{of: mine}, 400, ""},
+		"no workspace":            {path, "a login", `{}`, admin, 400, ""},
+		"a workspace as path":     {path, "a login", `{"workspace_id":"../x"}`, admin, 400, ""},
+		"no body":                 {path, "a login", ``, admin, 400, ""},
+		"very long":               {path, "a login", `{"file":"` + strings.Repeat("x", 64<<10) + `"}`, admin, 413, ""},
+		"a field nobody knows":    {path, "a login", `{"workspace_id":"` + mine + `","user":"x"}`, admin, 400, ""},
+		"a build as path":         {"/api/v1/customer/builds/%2e%2e/install-links", "a login", `{"workspace_id":"` + mine + `"}`, admin, 400, ""},
 	} {
 		got = nil
 		jwt := anyJWT{}

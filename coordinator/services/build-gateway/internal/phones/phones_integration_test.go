@@ -96,7 +96,7 @@ func newEnv(t *testing.T) *env {
 	if err := errors.Join(pg.EnsureSchema(ctx), e.demos().EnsureSchema(ctx), e.pod().EnsureSchema(ctx), e.pod().EnsureSchema(ctx)); err != nil {
 		t.Fatal(err)
 	}
-	e.sql(`TRUNCATE build_gateway_phones, build_gateway_phone_openings, build_gateway_phone_files, build_gateway_builds, build_gateway_files, build_gateway_demo_links CASCADE`)
+	e.sql(`TRUNCATE build_gateway_phones, build_gateway_phone_openings, build_gateway_phone_files, build_gateway_builds, build_gateway_files, build_gateway_demo_links, build_gateway_closed_workspaces CASCADE`)
 	return e
 }
 

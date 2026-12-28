@@ -18,6 +18,7 @@ import (
 
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/credit"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/credit/credittest"
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/store"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/workloadclient"
 )
 
@@ -163,7 +164,10 @@ func newWorld(t *testing.T) *world {
 	w.images = func(string, string) (Image, error) { return Image{Name: pinned, MiB: 5}, nil }
 	w.ledger.Grant(home, 100*credit.Grid)
 	w.s = w.service(Limits{})
-	if _, err := pool.Exec(t.Context(), `TRUNCATE programs CASCADE`); err != nil {
+	if err := store.NewPostgres(pool, nil).EnsureSchema(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(t.Context(), `TRUNCATE programs, build_gateway_closed_workspaces CASCADE`); err != nil {
 		t.Fatal(err)
 	}
 	return w
@@ -886,7 +890,7 @@ func TestALeaseEnds(t *testing.T) {
 	w := newWorld(t)
 	p := w.orders(Order{Image: "app", Stays: true})
 	w.later(time.Minute)
-	ids, until, err := w.s.claim(t.Context(), 10)
+	ids, until, err := w.s.claim(t.Context(), 10, `true`)
 	if err != nil || len(ids) != 1 {
 		t.Fatalf("%v, %v", ids, err)
 	}

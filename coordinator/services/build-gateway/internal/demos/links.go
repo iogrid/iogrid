@@ -393,6 +393,63 @@ UPDATE build_gateway_demo_links SET ended_at = COALESCE(ended_at, now()), ended_
 	return nil
 }
 
+// EndWorkspace ends all links of a workspace and the demos that run on them, because its owner
+// deletes the account. The rows go in the next hour, see tidy. Those of its phones are not here:
+// phones.EraseWorkspace ends them.
+func (s *Service) EndWorkspace(ctx context.Context, workspaceID string) error {
+	rows, err := s.pool.Query(ctx, `
+SELECT id, build_id FROM build_gateway_demo_links l WHERE workspace_id = $1 AND (ended_at IS NULL
+    OR EXISTS (SELECT FROM build_gateway_demos d WHERE d.link_id = l.id AND d.status <> 'ended'))`, workspaceID)
+	if err != nil {
+		return err
+	}
+	type link struct{ ID, BuildID string }
+	links, err := pgx.CollectRows(rows, pgx.RowToStructByPos[link])
+	if err != nil {
+		return err
+	}
+	for _, l := range links {
+		if err := s.EndLink(ctx, workspaceID, l.BuildID, l.ID); err != nil && !errors.Is(err, ErrNoLink) {
+			return err
+		}
+	}
+	return nil
+}
+
+// EndPerson ends the links that a person has made and pauses the phones that they have open, in
+// whatever workspace, because they delete the account. A phone that stays belongs to its workspace:
+// it is there for the others, with its data.
+func (s *Service) EndPerson(ctx context.Context, person string) error {
+	rows, err := s.pool.Query(ctx, `
+SELECT id, build_id, workspace_id, FALSE FROM build_gateway_demo_links l WHERE made_by = $1 AND NOT owned AND (ended_at IS NULL
+    OR EXISTS (SELECT FROM build_gateway_demos d WHERE d.link_id = l.id AND d.status <> 'ended'))
+ UNION ALL
+SELECT l.id, l.build_id, l.workspace_id, TRUE FROM build_gateway_demos d JOIN build_gateway_demo_links l ON l.id = d.link_id
+ WHERE d.person = $1 AND l.owned AND d.status <> 'ended'`, person)
+	if err != nil {
+		return err
+	}
+	type link struct {
+		ID, BuildID, Workspace string
+		Owned                  bool
+	}
+	links, err := pgx.CollectRows(rows, pgx.RowToStructByPos[link])
+	if err != nil {
+		return err
+	}
+	for _, l := range links {
+		if l.Owned {
+			err = s.PauseOwned(ctx, l.ID, func(pgx.Tx) error { return nil })
+		} else {
+			err = s.EndLink(ctx, l.Workspace, l.BuildID, l.ID)
+		}
+		if err != nil && !errors.Is(err, ErrNoLink) {
+			return err
+		}
+	}
+	return nil
+}
+
 // findApp returns the result that is an app for the phone of a demo, and the name of the app.
 func (s *Service) findApp(ctx context.Context, b *builds.Build, artifact string) (*builds.Artifact, theApp, error) {
 	no := func(why error) (*builds.Artifact, theApp, error) { return nil, theApp{}, why }

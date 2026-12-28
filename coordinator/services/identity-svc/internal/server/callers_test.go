@@ -72,6 +72,12 @@ func TestWhoCallsIsCounted(t *testing.T) {
 		cluster.Door(t, workload.IdentitySvc, r, call("POST", "/internal/v1/"+path, ""), "Authorization", workload.GatewayBFF)
 	}
 
+	for _, path := range []string{"users/" + user + "/leaving", "leavings/" + user + "/hold"} {
+		cluster.Door(t, workload.IdentitySvc, r, call("POST", "/internal/v1/"+path, ""), "Authorization", workload.GatewayBFF)
+	}
+	cluster.Door(t, workload.IdentitySvc, r, call("POST", "/internal/v1/people/unknown", ""), "Authorization", workload.Web)
+	cluster.Door(t, workload.IdentitySvc, r, call("POST", "/internal/v1/keys", ""), "Authorization", workload.GatewayBFF)
+
 	for name, c := range map[string]func() *http.Request{
 		"nobody is named": call("GET", "/v1/workspaces", ""),
 		"no user id":      call("GET", "/v1/workspaces", "", "X-Iogrid-User-Id", "root"),

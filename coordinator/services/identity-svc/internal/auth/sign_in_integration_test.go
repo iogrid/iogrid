@@ -29,6 +29,12 @@ type people struct {
 	db     *pgxpool.Pool
 }
 
+// delete marks somebody as deleted, as it is while the account goes.
+func (p people) delete(user uuid.UUID) error {
+	_, err := p.db.Exec(p.Context(), `UPDATE users SET deleted_at = now() WHERE id = $1`, user)
+	return err
+}
+
 func newPeople(t *testing.T) people {
 	pool, cleanup := pgFixture(t)
 	t.Cleanup(cleanup)
@@ -212,7 +218,7 @@ func TestLongNames(t *testing.T) {
 func TestDeletedAccountStaysDeleted(t *testing.T) {
 	p := newPeople(t)
 	gone := p.webLink("gone@example.org")
-	if err := p.svc.Store.SoftDeleteUser(context.Background(), nil, gone.ID); err != nil {
+	if err := p.delete(gone.ID); err != nil {
 		t.Fatal(err)
 	}
 	back := p.web(SignIn{Kind: store.KindMagicLink, Email: "gone@example.org", WebID: gone.ID})

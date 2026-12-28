@@ -17,19 +17,29 @@ interface Props {
   whole?: boolean;
 }
 
-/** What is so after an invitation: no mail has left, so somebody writes. */
-export const MayComeIn = ({ mail }: { mail: string }) => (
-  <>
-    Can sign in now. No mail has left. <a href={writeTo(mail)}>Write to them</a>
-  </>
-);
+interface MayProps {
+  mail: string;
+  /** Whether a mail tells them. Not known when somebody else has pressed it. */
+  mailed?: boolean;
+}
+
+/** What is so after an invitation. Where no mail tells them, somebody writes. */
+export const MayComeIn = ({ mail, mailed }: MayProps) =>
+  mailed ? (
+    <>Can sign in now. A mail tells them.</>
+  ) : (
+    <>
+      Can sign in now. {mailed === false ? "No mail has left. " : null}
+      <a href={writeTo(mail)}>Write to them</a>
+    </>
+  );
 
 /** The same as a row, with the form of the one that it takes the place of. */
-export const Invited = ({ mail }: { mail: string }) => (
+export const Invited = ({ mail, mailed }: MayProps) => (
   <div className="w">
     <b>{mail}</b>{" "}
     <span>
-      <MayComeIn mail={mail} />
+      <MayComeIn mail={mail} mailed={mailed} />
     </span>
   </div>
 );
@@ -53,8 +63,8 @@ export function PersonRow({ place, now, list: { look, say }, whole }: Props) {
   const p = place.row;
   const { busy, send } = useSend();
   const [asks, setAsks] = React.useState(false);
-  const act = async (call: () => Promise<unknown>, says: React.ReactNode) => {
-    if (await send(call)) say(p.mail, says);
+  const act = async <T,>(call: () => Promise<T>, says: (answer: T) => React.ReactNode) => {
+    await send(async () => say(p.mail, says(await call())));
     await look.again();
   };
   return (
@@ -70,7 +80,7 @@ export function PersonRow({ place, now, list: { look, say }, whole }: Props) {
       </div>
       <div className="row">
         {p.invited ? null : (
-          <Button small about={p.mail} busy={busy} onClick={() => void act(() => invite(p.mail), <Invited mail={p.mail} />)}>
+          <Button small about={p.mail} busy={busy} onClick={() => void act(() => invite(p.mail), (mailed) => <Invited mail={p.mail} mailed={mailed} />)}>
             Invite
           </Button>
         )}
@@ -92,7 +102,7 @@ export function PersonRow({ place, now, list: { look, say }, whole }: Props) {
               busy={busy}
               onClick={() => {
                 setAsks(false);
-                void act(() => forget(p.mail), `What ${p.mail} has asked for is deleted.`);
+                void act(() => forget(p.mail), () => `What ${p.mail} has asked for is deleted.`);
               }}
             >
               Delete it

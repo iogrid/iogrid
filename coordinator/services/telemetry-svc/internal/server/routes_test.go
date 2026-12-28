@@ -12,6 +12,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/iogrid/iogrid/coordinator/services/telemetry-svc/internal/config"
+	"github.com/iogrid/iogrid/coordinator/services/telemetry-svc/internal/incidents"
 	"github.com/iogrid/iogrid/coordinator/services/telemetry-svc/internal/slo"
 	"github.com/iogrid/iogrid/coordinator/shared/svcauth"
 )
@@ -105,6 +106,45 @@ func TestAdminTakesTheServiceTokenOnly(t *testing.T) {
 				t.Errorf("answered %d, want %d", rec.Code, c.want)
 			}
 		})
+	}
+}
+
+// Whoever deletes the account gets no more mails about incidents, whichever way the address was written.
+func TestForget(t *testing.T) {
+	const token = "the-service-token"
+	store := incidents.NewInMemory()
+	r := newRouter(t, Deps{Cat: &slo.Catalogue{}, ServiceToken: token, Store: store})
+	first := map[string]string{}
+	for _, mail := range []string{"zoe@example.org", "max@example.org"} {
+		s, err := store.UpsertSubscription(t.Context(), incidents.SubscribeInput{Email: mail})
+		if err != nil {
+			t.Fatal(err)
+		}
+		first[mail] = s.ID.String()
+	}
+	for _, c := range []struct {
+		credential, body string
+		want             int
+	}{
+		{"x", `{"mails":["max@example.org"]}`, 401},
+		{token, `{}`, 400},
+		{token, `{"mails":["max@example.org"`, 400},
+		{token, `{"mails":[" Zoe@Example.org ","nobody@example.org"]}`, 204},
+		{token, `{"mails":["zoe@example.org"]}`, 204},
+	} {
+		req := httptest.NewRequest("POST", "/internal/v1/people/forget", strings.NewReader(c.body))
+		req.Header.Set("Authorization", "Bearer "+c.credential)
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, req)
+		if rec.Code != c.want {
+			t.Errorf("%s: %d %s, want %d", c.body, rec.Code, rec.Body, c.want)
+		}
+	}
+	for mail, id := range first {
+		s, err := store.UpsertSubscription(t.Context(), incidents.SubscribeInput{Email: mail})
+		if err != nil || (s.ID.String() == id) != (mail == "max@example.org") {
+			t.Errorf("%s: it was %s, and is %s now, %v", mail, id, s.ID, err)
+		}
 	}
 }
 

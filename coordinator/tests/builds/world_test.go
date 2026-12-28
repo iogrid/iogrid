@@ -106,6 +106,7 @@ type world struct {
 	serviceToken string
 	apiKey       string // the customer's
 	foreignKey   string // of somebody else, in a workspace of his own
+	guestKey     string // of the same person, in the workspace of the customer
 	ownKey       string // ioGrid's
 	customer     user
 	foreigner    user
@@ -134,7 +135,7 @@ func newWorld(t *testing.T) *world {
 	if err != nil {
 		t.Fatal(err)
 	}
-	w := &world{bin: t.TempDir(), standIn: standIn, apiKey: random(), foreignKey: random(), ownKey: random(), serviceToken: random()}
+	w := &world{bin: t.TempDir(), standIn: standIn, apiKey: random(), foreignKey: random(), guestKey: random(), ownKey: random(), serviceToken: random()}
 	w.compile(t)
 
 	w.identity = &service{name: "identity-svc", addr: freeport.Addr(t)}
@@ -174,6 +175,7 @@ func newWorld(t *testing.T) *world {
 	keys := []string{
 		"BUILD_GATEWAY_STATIC_WORKSPACE=" + workspace, "BUILD_GATEWAY_STATIC_API_KEY=" + w.apiKey, "BUILD_GATEWAY_STATIC_USER=" + w.customer.id,
 		"BUILD_GATEWAY_STATIC_PLAN=pro", "BUILD_GATEWAY_STATIC_API_KEYS=" + w.foreignKey + "=" + foreignWorkspace + ":" + w.foreigner.id + ":pro;" +
+			w.guestKey + "=" + workspace + ":" + w.foreigner.id + ":pro;" +
 			w.ownKey + "=" + ownWorkspace + ":" + w.user(t).id + ":pro",
 	}
 	kit := w.kit(t) // the made-up device plays both phones

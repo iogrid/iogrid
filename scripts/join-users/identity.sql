@@ -42,6 +42,15 @@ BEGIN
     END IF;
   END LOOP;
   UPDATE workspace_members SET user_id = b WHERE user_id = a;
+  -- A key ends when its maker is in the workspace no more: it goes over with the membership.
+  UPDATE key_makers SET user_id = b WHERE user_id = a;
+  UPDATE asked_in SET owner_user_id = b WHERE owner_user_id = a;
+  UPDATE mails SET user_id = b WHERE user_id = a;
+  -- A wish to delete the account was for what it was before.
+  IF EXISTS (SELECT 1 FROM leavings WHERE user_id IN (a, b) AND begun_at IS NOT NULL) THEN
+    RAISE EXCEPTION 'one of the two accounts is being deleted: nothing is joined';
+  END IF;
+  DELETE FROM leavings WHERE user_id IN (a, b);
 
   UPDATE identifiers SET user_id = b WHERE user_id = a;
   UPDATE users SET roles = ARRAY(

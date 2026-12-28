@@ -193,7 +193,27 @@ func (p *pgStore) saveHour(ctx context.Context, m *Mac) error {
 	return nil
 }
 
+func (p *pgStore) ForgetPlace(ctx context.Context, providerID string) error {
+	if _, err := p.pool.Exec(ctx, `
+		WITH hours AS (DELETE FROM computer_hours WHERE provider_id = $1)
+		UPDATE build_macs SET address = '', country = '' WHERE provider_id = $1 AND (address <> '' OR country <> '')`, providerID); err != nil {
+		return fmt.Errorf("forget where a computer was: %w", err)
+	}
+	return nil
+}
+
 // --- in memory ----------------------------------------------------------------
+
+func (m *memStore) ForgetPlace(_ context.Context, providerID string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if mac, ok := m.macs[providerID]; ok {
+		mac.Address, mac.Country = "", ""
+		m.macs[providerID] = mac
+	}
+	delete(m.hours, providerID)
+	return nil
+}
 
 func (m *memStore) ClaimProgram(_ context.Context, a *Assignment) error {
 	m.mu.Lock()

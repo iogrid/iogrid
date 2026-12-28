@@ -183,6 +183,16 @@ func (m *InMemory) ListRecent(_ context.Context, since time.Duration) ([]Inciden
 	return out, nil
 }
 
+// Forget implements Store.
+func (m *InMemory) Forget(_ context.Context, emails []string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, e := range addresses(emails) {
+		delete(m.subscriptions, e)
+	}
+	return nil
+}
+
 // UpsertSubscription is idempotent on (lower(email)).
 func (m *InMemory) UpsertSubscription(_ context.Context, in SubscribeInput) (*Subscription, error) {
 	email := strings.TrimSpace(strings.ToLower(in.Email))

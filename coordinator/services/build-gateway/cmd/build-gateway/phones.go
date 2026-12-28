@@ -43,8 +43,10 @@ import (
 //	                                 half of a share.
 //	BUILD_GATEWAY_DEMO_DEVICE_URL    see demos.go: a browser sends an app to the same host, and a machine the data.
 //	BUILD_GATEWAY_DEMO_PAGE_URL      see demos.go: its website is the only one whose pages may do that.
+//	IDENTITY_SVC_URL                 is told when the GRID of a workspace with phones are nearly used up. It writes the mail, when
+//	                                 IOGRID_MAILS is on there. Not set: nobody is told.
 func buildPhones(ctx context.Context, logger *slog.Logger, pool *pgxpool.Pool, svc *builds.Service, demo *demos.Service, storage s3artifact.Storage, ledger *credit.Client, callers *workload.Receiver, keys auth.Validator) func(chi.Router) {
-	h := phones.HTTP{Token: strings.TrimSpace(os.Getenv(svcauth.EnvVar)), Callers: callers, Keys: keys}
+	h := phones.HTTP{Token: strings.TrimSpace(os.Getenv(svcauth.EnvVar)), Callers: callers, Keys: auth.WhileOpen(keys, svc.Closed)}
 	// The host that the machines of demos connect to is this service for everybody outside: wss is https there.
 	h.Base = "http" + strings.TrimRight(strings.TrimPrefix(os.Getenv("BUILD_GATEWAY_DEMO_DEVICE_URL"), "ws"), "/")
 	if u, err := url.Parse(os.Getenv("BUILD_GATEWAY_DEMO_PAGE_URL")); err == nil && u.Host != "" {
@@ -80,7 +82,9 @@ func buildPhones(ctx context.Context, logger *slog.Logger, pool *pgxpool.Pool, s
 			refuse(logger, err.Error())
 		}
 	}
+	svc.EndsWith(s.EraseWorkspace)
 	go s.Run(ctx)
+	go s.TellNews(ctx, os.Getenv("IDENTITY_SVC_URL"), h.Token)
 	logger.InfoContext(ctx, "phones in the browser that stay", "iphone_workspaces", len(iphones), "data", o.Data != nil)
 	h.Service = s
 	return h.Mount

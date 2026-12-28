@@ -183,14 +183,24 @@ func ExtractAPIKey(r *http.Request) string {
 func Middleware(v Validator, writeErr func(http.ResponseWriter, int, string, string)) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			refuse := func(status int, code, message string) {
+				w.Header().Set("Cache-Control", "no-store")
+				writeErr(w, status, code, message)
+			}
 			key := ExtractAPIKey(r)
 			if key == "" {
-				writeErr(w, http.StatusUnauthorized, "missing_api_key", "Authorization header or X-Iogrid-Api-Key required")
+				refuse(http.StatusUnauthorized, "missing_api_key", "Authorization header or X-Iogrid-Api-Key required")
 				return
 			}
 			id, err := v.Validate(r.Context(), key)
 			if err != nil {
-				writeErr(w, http.StatusUnauthorized, "invalid_api_key", "API key rejected")
+				var unsure cannotTell
+				if errors.As(err, &unsure) {
+					w.Header().Set("Cache-Control", "no-store")
+					answerCannotTell(w, r, err, writeErr)
+					return
+				}
+				refuse(http.StatusUnauthorized, "invalid_api_key", "API key rejected")
 				return
 			}
 			next.ServeHTTP(w, r.WithContext(WithIdentity(r.Context(), id)))

@@ -110,7 +110,7 @@ func TestFindPerson(t *testing.T) {
 	if got := found("bob@example.org"); !strings.HasPrefix(got, bob.String()+" ") {
 		t.Errorf("his own: %s", got)
 	}
-	if err := st.SoftDeleteUser(ctx, nil, bob); err != nil {
+	if _, err := st.Pool.Exec(ctx, `UPDATE users SET deleted_at = now() WHERE id = $1`, bob); err != nil {
 		t.Fatal(err)
 	}
 	is("a deleted account", "bob@example.org", nobody)

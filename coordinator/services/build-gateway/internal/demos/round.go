@@ -317,11 +317,11 @@ UPDATE build_gateway_demo_links l SET ended_at = now(), ended_why = $1
  WHERE ended_at IS NULL AND NOT owned AND starts_left = 0 AND expires_at > now()
    AND NOT EXISTS (SELECT 1 FROM build_gateway_demos d WHERE d.link_id = l.id AND (d.status <> 'ended' OR d.ended_at > now() - $2::interval))`, ErrLinkUsedUp.Code, overFor)
 	if err == nil {
-		_, err = s.pool.Exec(ctx, `DELETE FROM build_gateway_demos WHERE order_done AND ended_at < now() - $1::interval`, s.limits.KeepStatistics)
+		_, err = s.pool.Exec(ctx, `DELETE FROM build_gateway_demos d WHERE order_done AND (ended_at < now() - $1::interval OR status = 'ended' AND `+closed("d")+`)`, s.limits.KeepStatistics)
 	}
 	if err == nil {
 		_, err = s.pool.Exec(ctx, `
-DELETE FROM build_gateway_demo_links l WHERE COALESCE(ended_at, expires_at) < now() - $1::interval
+DELETE FROM build_gateway_demo_links l WHERE (COALESCE(ended_at, expires_at) < now() - $1::interval OR ended_at IS NOT NULL AND `+closed("l")+`)
    AND NOT EXISTS (SELECT 1 FROM build_gateway_demos d WHERE d.link_id = l.id AND NOT d.order_done)`, s.limits.KeepStatistics)
 	}
 	if err == nil {
@@ -331,6 +331,12 @@ DELETE FROM build_gateway_demo_links l WHERE COALESCE(ended_at, expires_at) < no
 		s.tidied.Store(now)
 	}
 	return err
+}
+
+// closed holds for the row of a workspace whose owner has deleted the account: nobody looks at how
+// often it has shown an app.
+func closed(row string) string {
+	return `EXISTS (SELECT 1 FROM build_gateway_closed_workspaces c WHERE c.workspace_id = ` + row + `.workspace_id)`
 }
 
 // letGo gives the results of a build a last day when the last of its links has ended by itself.

@@ -7,12 +7,14 @@ import (
 	"sort"
 	"time"
 
+	"github.com/google/uuid"
 	"golang.org/x/sync/errgroup"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/iogrid/iogrid/coordinator/services/gateway-bff/internal/auth"
 	"github.com/iogrid/iogrid/coordinator/services/gateway-bff/internal/sse"
+	"github.com/iogrid/iogrid/coordinator/shared/fault"
 	sharedserver "github.com/iogrid/iogrid/coordinator/shared/server"
 
 	commonv1 "github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/common/v1"
@@ -544,21 +546,32 @@ func (a *API) listOwnedProviders(w http.ResponseWriter, r *http.Request, callerU
 	if !ok {
 		return nil, false
 	}
-	var owned []*providersv1.Provider
+	owned, err := a.computersOf(r.Context(), uid)
+	if err != nil {
+		writeUpstreamError(w, r, err)
+		return nil, false
+	}
+	return owned, true
+}
+
+// computersOf asks providers-svc for all computers of a person.
+func (a *API) computersOf(ctx context.Context, owner uuid.UUID) (owned []*providersv1.Provider, err error) {
+	if a.Clients == nil || a.Clients.ProvidersRegistration == nil {
+		return nil, fault.Away("providers-svc is not configured")
+	}
 	page := &commonv1.PageRequest{PageSize: 200} // the most that providers-svc gives
 	for {
-		resp, err := a.Clients.ProvidersRegistration.ListProviders(r.Context(), &providersv1.ListProvidersRequest{
-			OwnerUserId: &commonv1.UUID{Value: uid.String()},
+		resp, err := a.Clients.ProvidersRegistration.ListProviders(ctx, &providersv1.ListProvidersRequest{
+			OwnerUserId: &commonv1.UUID{Value: owner.String()},
 			Page:        page,
 		})
 		if err != nil {
-			writeUpstreamError(w, r, err)
-			return nil, false
+			return nil, err
 		}
 		owned = append(owned, resp.GetProviders()...)
 		next := resp.GetPage().GetNextPageToken()
 		if next == "" {
-			return owned, true
+			return owned, nil
 		}
 		page = &commonv1.PageRequest{PageSize: page.PageSize, PageToken: next}
 	}

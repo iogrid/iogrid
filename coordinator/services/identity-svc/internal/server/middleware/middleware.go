@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/tokens"
+	"github.com/iogrid/iogrid/coordinator/shared/fault"
 	"github.com/iogrid/iogrid/coordinator/shared/svcauth"
 	"github.com/iogrid/iogrid/coordinator/shared/workload"
 )
@@ -71,8 +72,26 @@ const (
 //
 // callers counts who names a user in the header: only the website and
 // gateway-bff do.
-func VerifyBearer(signer *tokens.Signer, callers *workload.Receiver) func(http.Handler) http.Handler {
+//
+// gone says whether an account is deleted. Its access token lives on for some
+// minutes and a cookie of the website for some weeks, and nothing may be written
+// for it once everything about it was deleted. nil asks nobody.
+func VerifyBearer(signer *tokens.Signer, callers *workload.Receiver, gone func(context.Context, uuid.UUID) (bool, error)) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
+		as := func(ctx context.Context, user uuid.UUID, w http.ResponseWriter, r *http.Request) {
+			if gone != nil {
+				is, err := gone(ctx, user)
+				if err != nil {
+					a := fault.New(r, err, fault.TryAgain)
+					svcauth.Error(w, a.Status, a.Code, a.Message)
+					return
+				}
+				if is { // as without a sign-in: the way to a new account stays open
+					ctx = r.Context()
+				}
+			}
+			next.ServeHTTP(w, r.WithContext(ctx))
+		}
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			authz := r.Header.Get("Authorization")
 			if !strings.HasPrefix(strings.ToLower(authz), "bearer ") {
@@ -104,9 +123,9 @@ func VerifyBearer(signer *tokens.Signer, callers *workload.Receiver) func(http.H
 					}
 				}
 				// We deliberately do NOT inject Claims here: step-up
-				// gated routes (DeleteAccount, payout change) MUST
-				// continue to require a real JWT with `step_up=true`.
-				next.ServeHTTP(w, r.WithContext(ctx))
+				// gated routes MUST continue to require a real JWT
+				// with `step_up=true`.
+				as(ctx, id, w, r)
 				return
 			}
 
@@ -131,7 +150,7 @@ func VerifyBearer(signer *tokens.Signer, callers *workload.Receiver) func(http.H
 					ctx = context.WithValue(ctx, ctxSessionID, sid)
 				}
 			}
-			next.ServeHTTP(w, r.WithContext(ctx))
+			as(ctx, id, w, r)
 		})
 	}
 }

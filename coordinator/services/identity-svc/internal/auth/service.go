@@ -62,6 +62,9 @@ type Service struct {
 	// Notices mails the sign-in codes. Without it nobody signs in with one.
 	Notices Notices
 
+	// TellInvited is that of the Options.
+	TellInvited func(ctx context.Context, tx pgx.Tx, address string) error
+
 	// SiwsChallenges persists outstanding SIWS challenges with a 5-minute
 	// TTL. Production wires the Redis-backed implementation; dev / tests
 	// fall back to an in-memory store on first use.
@@ -91,6 +94,9 @@ type Options struct {
 	AllowedReturnHosts []string
 	InvitedOnly        bool
 	Notices            Notices
+	// TellInvited writes the mail to an address that an operator has just invited, in the transaction
+	// of the invitation. Without it none is written.
+	TellInvited func(ctx context.Context, tx pgx.Tx, address string) error
 
 	MagicLinkTTL              time.Duration
 	RefreshTokenTTL           time.Duration
@@ -145,6 +151,7 @@ func New(o Options) *Service {
 		AllowedReturnHosts:        hosts,
 		InvitedOnly:               o.InvitedOnly,
 		Notices:                   o.Notices,
+		TellInvited:               o.TellInvited,
 		MagicLinkTTL:              o.MagicLinkTTL,
 		RefreshTokenTTL:           o.RefreshTokenTTL,
 		StepUpTTL:                 o.StepUpTTL,
