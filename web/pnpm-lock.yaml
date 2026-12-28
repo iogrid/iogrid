@@ -52,6 +52,9 @@ importers:
       drizzle-orm:
         specifier: ^0.45.4
         version: 0.45.4(gel@2.2.1)(postgres@3.4.11)
+      hpke:
+        specifier: 1.1.10
+        version: 1.1.10
       jose:
         specifier: 6.3.1
         version: 6.3.1
@@ -3402,6 +3405,9 @@ packages:
 
   hermes-compiler@260318099.0.9:
     resolution: {integrity: sha512-nr70mKlNGwd88hfoo8tto9tGI6eqkFwX2Jx14q4+zfWCgbEX9wjHcGh1LnCtcg+KxDdctBfkJ8aSjuZ8Micmug==}
+
+  hpke@1.1.10:
+    resolution: {integrity: sha512-7jncBw+ZrgPtUt9CTe70sghBMggZQ1EwcIY32pwBuvRG7FMmBwmFzRUEfDEAOHnCVMafLKnW0D383USoTo5ukA==}
 
   html-encoding-sniffer@6.0.0:
     resolution: {integrity: sha512-CV9TW3Y3f8/wT0BRFc1/KAVQ3TUHiXmaAb6VW9vtiMFf7SLoMd1PdAc4W3KFOFETBJUb90KatHqlsZMWV+R9Gg==}
@@ -8303,6 +8309,8 @@ snapshots:
       function-bind: 1.1.2
 
   hermes-compiler@260318099.0.9: {}
+
+  hpke@1.1.10: {}
 
   html-encoding-sniffer@6.0.0(@noble/hashes@2.5.1):
     dependencies:

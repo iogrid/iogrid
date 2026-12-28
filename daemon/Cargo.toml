@@ -5,6 +5,7 @@ members = [
     "crates/transport",
     "crates/routing",
     "crates/line",
+    "crates/pass",
     "crates/workload-ai",
     "crates/workload-ios",
     "crates/workload-program",
@@ -115,6 +116,7 @@ iogrid-core = { path = "crates/core" }
 iogrid-transport = { path = "crates/transport" }
 iogrid-routing = { path = "crates/routing" }
 iogrid-line = { path = "crates/line" }
+iogrid-pass = { path = "crates/pass" }
 iogrid-workload-ai = { path = "crates/workload-ai" }
 iogrid-workload-ios = { path = "crates/workload-ios" }
 iogrid-workload-program = { path = "crates/workload-program" }

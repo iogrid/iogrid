@@ -31,3 +31,5 @@
 - [0016 — A team by invitation, and an account that goes for good](./0016-a-team-and-leaving.md)
 - [0017 — One mail for one event, from the service that knows the address](./0017-mails-that-people-need.md)
 - [0019 — AI on a Mac's own graphics chip](./0019-ai-on-a-macs-own-chip.md)
+- [0021 — The pass of a room, and the closed envelope](./0021-the-pass-of-a-room.md)
+- [0022 — What keeps a customer's content from the owner of a computer](./0022-what-keeps-content-from-the-owner.md)

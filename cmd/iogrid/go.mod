@@ -4,6 +4,7 @@ go 1.26.12
 
 require (
 	github.com/coder/websocket v1.8.17
+	github.com/iogrid/iogrid/coordinator/shared v0.0.0
 	github.com/iogrid/iogrid/sdks/go/vpn v0.0.0
 )
 
@@ -18,3 +19,6 @@ require (
 )
 
 replace github.com/iogrid/iogrid/sdks/go/vpn => ../../sdks/go/vpn
+
+// The pass of a room and the closed envelope: docs/contracts/room-v1.md
+replace github.com/iogrid/iogrid/coordinator/shared => ../../coordinator/shared
