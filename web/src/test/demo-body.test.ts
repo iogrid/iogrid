@@ -7,7 +7,9 @@ import { around, barOf, belowBar, BODIES, bodyOf, frameOf, largest, LEAST, oneRo
 const REM = 16;
 const [IPHONE, ANDROID] = [402 / 874, 720 / 1280];
 const TABLET = 1000 / 1600;
-const PHONES = [["ios", IPHONE], ["android", ANDROID], ["android", 720 / 1600], ["android", TABLET]] as const;
+/** The pictures of the machines: the small iPhone, and the iPad. */
+const [SMALL, IPAD] = [736 / 1312, 1200 / 1728];
+const PHONES = [["ios", IPHONE], ["ios", SMALL], ["ios", IPAD], ["android", ANDROID], ["android", 720 / 1600], ["android", TABLET]] as const;
 
 describe("the body of a phone", () => {
   it.each(PHONES)("%s: turned it is the same body, on its side", (kind, shape) => {
@@ -22,7 +24,15 @@ describe("the body of a phone", () => {
   it("a tablet has a body of its own, upright and turned, and no phone has it", () => {
     for (const [shape, frame] of [[TABLET, "tablet"], [ANDROID, "android"], [720 / 1600, "android"], [784 / 1744, "android"]] as const)
       expect([frameOf(shape, "android"), frameOf(1 / shape, "android")]).toEqual([frame, frame]);
-    expect(frameOf(3 / 4, "ios")).toBe("ios");
+    for (const [shape, frame] of [[IPAD, "ios-tablet"], [SMALL, "ios-small"], [IPHONE, "ios"], [800 / 1744, "ios"]] as const)
+      expect([frameOf(shape, "ios"), frameOf(1 / shape, "ios")]).toEqual([frame, frame]);
+  });
+
+  it("a large iPhone has the body of a usual one with other corners, and nothing else gets them", () => {
+    expect(frameOf(800 / 1744, "ios", "large")).toBe("ios-large");
+    expect([frameOf(IPAD, "ios", "tablet"), frameOf(SMALL, "ios", "small"), frameOf(IPHONE, "ios", "normal"), frameOf(ANDROID, "android", "large")]).toEqual(["ios-tablet", "ios-small", "ios", "android"]);
+    const [usual, large] = [BODIES.ios, BODIES["ios-large"]];
+    expect([large.side, large.top, large.bottom], "what counts with the shape alone is right for both").toEqual([usual.side, usual.top, usual.bottom]);
   });
 
   it.each(PHONES)("%s: it is as large as its room, and not larger", (kind, shape) => {

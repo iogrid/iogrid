@@ -26,6 +26,18 @@ func (p *iPhone) buttons() []string              { return []string{"home"} }
 // The iPhone has the net of this machine. The place of the line is measured on a picture of an iPhone 17 with iOS 26.5.
 func (p *iPhone) reaches(int) error           { return nil }
 func (p *iPhone) addressLine() (x, y float64) { return 0.5, 0.933 }
+
+// places is where an icon is on the glass. Measured on a picture of an iPhone 17 with iOS 26.5: four in a row.
+func (p *iPhone) places(place int) (x, y float64) {
+	at, there := others[p.model]
+	if p.widgets && there && p.model == names["tablet"] {
+		at = newTablet
+	}
+	if there {
+		return at.x + at.wide*float64(place%at.row), at.y + at.high*float64(place/at.row)
+	}
+	return 0.155 + 0.2298*float64(place%4), 0.14 + 0.1143*float64(place/4)
+}
 func (p *iPhone) hasBrowser() (string, bool) {
 	front, err := p.inFront()
 	return fmt.Sprintf("%q %v", front, err), slices.Contains(front, "com.apple.mobilesafari")
@@ -107,7 +119,7 @@ func (p *iPhone) atHome() bool {
 	return err == nil && len(front) == 0
 }
 
-// pages are iOS's list of its icons.
+// pages are iOS's list of its icons. What is no app has only a word here, that of a widget says whose it is.
 func (p *iPhone) pages() ([][]any, string, error) {
 	said, err := command.Run(context.Background(), 10*time.Second, "", "plutil", "-convert", "json", "-o", "-", filepath.Join(p.data, "Library/SpringBoard/IconState.plist"))
 	if err != nil {
@@ -117,6 +129,15 @@ func (p *iPhone) pages() ([][]any, string, error) {
 		Pages [][]any `json:"iconLists"`
 	}
 	err = json.Unmarshal([]byte(said), &state)
+	p.widgets = false
+	for _, page := range state.Pages {
+		for i, one := range page {
+			if is, more := one.(map[string]any); more {
+				page[i] = fmt.Sprintf("a widget or folder of %v", is["containerBundleIdentifier"])
+				p.widgets = true
+			}
+		}
+	}
 	return state.Pages, said, err
 }
 
@@ -148,6 +169,9 @@ func (p *iPhone) icon(v *visit) (x, y float64, err error) {
 		for i, one := range pages {
 			if at := slices.Index(one, any(keeperID)); at >= 0 {
 				page, place = i, at
+				if put, there := p.put[p.model == names["tablet"]]; there {
+					place = put
+				}
 			}
 		}
 		return page >= 0
@@ -161,8 +185,8 @@ func (p *iPhone) icon(v *visit) (x, y float64, err error) {
 		time.Sleep(1200 * time.Millisecond)
 	}
 	p.shot("the-page-with-its-icon")
-	// Measured on a picture of an iPhone 17 with iOS 26.5: four in a row.
-	return 0.155 + 0.2298*float64(place%4), 0.14 + 0.1143*float64(place/4), nil
+	x, y = p.places(place)
+	return x, y, nil
 }
 
 func (p *iPhone) launches() error { _, err := simctl("launch", p.now, keeperID); return err }

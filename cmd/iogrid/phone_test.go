@@ -113,9 +113,9 @@ func (c *cloud) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		say(200, `{"phones":`+phones+`,"platforms":["android"]`+c.sizes+`}`)
 	case "POST /v1/phones":
-		var asked struct{ Size string }
+		var asked struct{ Size, Platform string }
 		_ = json.Unmarshal(body, &asked)
-		say(201, `{"id":"`+aPhone+`","name":"Test phone","platform":"android","state":"paused","size":"`+asked.Size+`"}`)
+		say(201, `{"id":"`+aPhone+`","name":"Test phone","platform":"`+asked.Platform+`","state":"paused","size":"`+asked.Size+`"}`)
 	case "POST /v1/phones/apps":
 		n := len(c.files) + 1
 		path := fmt.Sprintf("/v1/phones/apps/%d", n)
@@ -1156,6 +1156,13 @@ func TestPhone_ItsSize(t *testing.T) {
 		t.Errorf("the service was asked %q", c.calls)
 	}
 	k.does(0, "\n    size: large\n    apps: ", "list")
+	c.set(func() {
+		c.sizes, c.calls = `,"sizes":{"android":["small","normal","large","tablet"],"ios":["small","normal","large","tablet"]}`, nil
+	})
+	k.does(0, `made "Test phone", ios tablet, id `+aPhone, "new", "--platform", "ios", "--size", "tablet")
+	if want := []string{"GET /v1/phones", `POST /v1/phones {"name":"","platform":"ios","size":"tablet"}`}; !slices.Equal(c.calls, want) {
+		t.Errorf("the service was asked %q", c.calls)
+	}
 }
 
 // The line to the phone breaks. Before anything was done it is only tried again, and after that nothing is done twice.

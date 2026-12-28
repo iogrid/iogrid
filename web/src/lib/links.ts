@@ -86,6 +86,6 @@ export function standing(l: ShownLink): string {
       ]
         .filter(Boolean)
         .join(" ");
-  const size = !l.size || l.size === "normal" ? "" : `It opens on ${ON[l.size]}.`;
+  const size = !l.size || l.size === "normal" ? "" : `It opens on ${ON[l.platform][l.size]}.`;
   return [cost, open, rule, size, `Made ${when(l.created_at)}.`].filter(Boolean).join(" ");
 }

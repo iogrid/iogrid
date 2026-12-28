@@ -4,6 +4,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -28,6 +29,7 @@ import (
 type visitOnMac struct {
 	*world
 	device
+	udid    string
 	service *depot.Service
 	stop    func() // somebody ends the program
 	hello   map[string]any
@@ -51,7 +53,8 @@ func opensIPhone(t *testing.T, service *depot.Service, before ...func(*visitOnMa
 	t.Helper()
 	address, phoneKey := service.Open()
 	o := &visitOnMac{world: &world{t: t, folder: standInsFor(t), relay: newRelay(t), ended: make(chan error, 1), log: &safe{}}, service: service}
-	o.device = device{filepath.Join(o.folder, "Devices/SEVENTEEN/data")}
+	o.udid = cmp.Or(map[string]string{"small": "SMALL", "large": "PROMAX", "tablet": "IPAD"}[ofSize], "SEVENTEEN")
+	o.device = device{filepath.Join(o.folder, "Devices", o.udid, "data")}
 	must(t, os.MkdirAll(o.data, 0o700))
 	t.Setenv("STAND_IN_DATA", o.data)
 	t.Cleanup(o.kills)
@@ -66,8 +69,8 @@ func opensIPhone(t *testing.T, service *depot.Service, before ...func(*visitOnMa
 		does(o)
 	}
 	s := settings{url: "ws" + strings.TrimPrefix(o.relay.URL, "http"), key: key, app: "app.zip", sources: "swift",
-		work: t.TempDir(), reports: filepath.Join(o.folder, "build"), first: 2 * time.Second, whole: ofOwner}
-	ofOwner = nil
+		work: t.TempDir(), reports: filepath.Join(o.folder, "build"), first: 2 * time.Second, whole: ofOwner, size: ofSize}
+	ofOwner, ofSize = nil, ""
 	if s.whole != nil && len(s.whole.apps) > 0 {
 		s.app = s.whole.apps[0].File
 	}

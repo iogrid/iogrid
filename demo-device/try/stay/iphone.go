@@ -34,7 +34,11 @@ type iPhone struct {
 	now, name, data  string
 	home, shared, at string // the folders of the app, and what has come out of a package
 	shots            int
-	front            []string // what inFront has found, with its process and since when
+	model, next      string       // which one it is, and which one the next opening has (iphone_sizes.go). Empty: the usual one
+	kind, system     string       // what simctl makes another one of
+	widgets          bool         // its home screen has some, as that of a new iPad
+	put              map[bool]int // where the owner has put the icon of the first app, on a tablet and on a phone: iOS leaves a gap before it
+	front            []string     // what inFront has found, with its process and since when
 }
 
 func newIPhone(t *trial) phone { return &iPhone{t: t} }
@@ -46,15 +50,15 @@ func simctl(args ...string) (string, error) {
 
 func (p *iPhone) app(name string) string { return filepath.Join(p.t.apps, name+".zip") }
 
-type listedPhone struct{ UDID, Name, State, DataPath, LastBootedAt string }
+type listedPhone struct{ UDID, Name, State, DataPath, LastBootedAt, DeviceTypeIdentifier, system string }
 
 var (
 	ofIOS = regexp.MustCompile(`\.iOS-(\d+)-(\d+)`)
 	plain = regexp.MustCompile(`^iPhone (\d+)$`)
 )
 
-// chosen is the phone that a demo takes: the newest iOS, a plain iPhone with the highest number.
-func chosen() (best listedPhone, err error) {
+// chosen is the phone that a demo takes: the newest iOS, there the one with this name, or a plain iPhone with the highest number.
+func chosen(name string) (best listedPhone, err error) {
 	said, err := simctl("list", "devices", "available", "--json")
 	if err != nil {
 		return best, err
@@ -67,25 +71,34 @@ func chosen() (best listedPhone, err error) {
 	for system, phones := range all.Devices {
 		for _, one := range phones {
 			var rank []int
-			for _, m := range slices.Concat(ofIOS.FindStringSubmatch(system), plain.FindStringSubmatch(one.Name)) {
+			number := plain.FindStringSubmatch(one.Name)
+			if name != "" {
+				number = nil
+				if one.Name == name {
+					number = []string{"0"}
+				}
+			}
+			for _, m := range slices.Concat(ofIOS.FindStringSubmatch(system), number) {
 				if n, err := strconv.Atoi(m); err == nil {
 					rank = append(rank, n)
 				}
 			}
 			if len(rank) == 3 && slices.Compare(rank, most) > 0 {
 				best, most = one, rank
+				best.system = system
 			}
 		}
 	}
 	if best.UDID == "" {
-		return best, errors.New("this machine has no iPhone")
+		return best, fmt.Errorf("this machine has no iPhone %s", name)
 	}
 	return best, nil
 }
 
 func (p *iPhone) takes() error {
-	one, err := chosen()
+	one, err := chosen(p.model)
 	p.now, p.name, p.data = one.UDID, one.Name, one.DataPath
+	p.kind, p.system = one.DeviceTypeIdentifier, one.system
 	p.home, p.shared = "", ""
 	return err
 }
@@ -154,6 +167,9 @@ func (p *iPhone) goesOff() {
 }
 
 func (p *iPhone) gone() error {
+	if p.model != "" {
+		return p.goneOther()
+	}
 	from := time.Now()
 	p.goesOff()
 	if p.at != "" {
@@ -185,12 +201,12 @@ func (p *iPhone) gone() error {
 }
 
 func (p *iPhone) last() string {
-	one, _ := chosen()
+	one, _ := chosen(p.model)
 	return one.LastBootedAt
 }
 
 func (p *iPhone) off() bool {
-	one, err := chosen()
+	one, err := chosen(p.model)
 	return err == nil && one.State == "Shutdown"
 }
 

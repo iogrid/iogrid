@@ -308,7 +308,8 @@ func (s *Service) EnsureSchema(ctx context.Context) error {
   ADD COLUMN IF NOT EXISTS ends_why TEXT NOT NULL DEFAULT '', ADD COLUMN IF NOT EXISTS data_url TEXT NOT NULL DEFAULT '',
   ADD COLUMN IF NOT EXISTS data_key_sha256 BYTEA, ADD COLUMN IF NOT EXISTS saves BOOLEAN NOT NULL DEFAULT FALSE,
   ADD COLUMN IF NOT EXISTS again_key_sha256 BYTEA, ADD COLUMN IF NOT EXISTS apps JSONB,
-  ADD COLUMN IF NOT EXISTS phone_id TEXT NOT NULL DEFAULT '', ADD COLUMN IF NOT EXISTS size TEXT NOT NULL DEFAULT 'small'`)
+  ADD COLUMN IF NOT EXISTS phone_id TEXT NOT NULL DEFAULT '', ADD COLUMN IF NOT EXISTS size TEXT NOT NULL DEFAULT 'small',
+  ADD COLUMN IF NOT EXISTS sized BOOLEAN NOT NULL DEFAULT FALSE`)
 	if err != nil {
 		return fmt.Errorf("demos: ensure schema: %w", err)
 	}
@@ -384,6 +385,7 @@ CREATE TABLE IF NOT EXISTS build_gateway_demos (
     ends_why           TEXT NOT NULL DEFAULT '',
     apps               JSONB, -- of the phone of its owner, as its order has them. NULL: one for visitors, or it has no order yet
     size               TEXT NOT NULL DEFAULT 'small', -- as it was opened: see size.go
+    sized              BOOLEAN NOT NULL DEFAULT FALSE, -- whoever wrote it knew that an iPhone has a choice: see Size.On
     -- For a phone that keeps its data, see owned.go.
     phone_id           TEXT NOT NULL DEFAULT '', -- the phone of its owner that this opens: its day decides the price. '': none
     data_url           TEXT NOT NULL DEFAULT '', -- where its machine fetches and saves it. '': it does not

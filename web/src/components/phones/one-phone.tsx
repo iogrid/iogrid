@@ -481,8 +481,8 @@ function OnIt({ workspace, phone, takes, lastGoes, bring, again }: { workspace: 
 const stays = (phone: Phone) => phone.stays;
 const KIND_OF = { android: "an Android", ios: "an iPhone" };
 
-/** Another size is there from the next opening on: Android cannot change under an app that is open. */
-function ItsSize({ workspace, phone: { id, opening }, now, all, again }: { workspace: string; phone: Phone; now: PhoneSize; all: PhoneSize[]; again(): void }) {
+/** Another size is there from the next opening on: neither system changes under an app that is open. */
+function ItsSize({ workspace, phone: { id, opening, platform }, now, all, again }: { workspace: string; phone: Phone; now: PhoneSize; all: PhoneSize[]; again(): void }) {
   const [to, setTo] = React.useState<PhoneSize>();
   const [busy, setBusy] = React.useState(false);
   const [mistake, setMistake] = React.useState<string>();
@@ -498,7 +498,7 @@ function ItsSize({ workspace, phone: { id, opening }, now, all, again }: { works
   if (!edits) {
     const waits = opening?.size && opening.size !== now;
     return (
-      <Row title="Its size" more={waits ? `${SIZE[now]} from the next time you open it. Now it is open as ${ON[opening.size!]}.` : SIZE[now]}>
+      <Row title="Its size" more={waits ? `${SIZE[now]} from the next time you open it. Now it is open as ${ON[platform][opening.size!]}.` : SIZE[now]}>
         <Button ref={change} look="line" small about="its size" onClick={() => setTo(now)}>
           Change
         </Button>
@@ -534,7 +534,7 @@ function ItsSize({ workspace, phone: { id, opening }, now, all, again }: { works
           if (e.key === "Escape") close();
         }}
       >
-        <Sizes all={all} now={to} label="Its size" disabled={busy} onPick={setTo} />
+        <Sizes kind={platform} all={all} now={to} label="Its size" disabled={busy} onPick={setTo} />
         <p className="small soft">{opening ? "It is open now, and has the new size the next time you open it. " : ""}All that is on it stays.</p>
         {mistake ? (
           <p role="alert" className="mistake">

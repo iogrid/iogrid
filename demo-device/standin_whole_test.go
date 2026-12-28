@@ -254,9 +254,21 @@ func (d device) ofOwner(args []string) (others bool, err error) {
 		if os.Getenv("STAND_IN_HOMESCREEN") == "later" && os.Mkdir(d.beside("tried"), 0o700) == nil {
 			return false, errors.New("not yet")
 		}
+		if os.Getenv("STAND_IN_WINDOWS") != "" {
+			return false, os.MkdirAll(d.beside("aside"), 0o700)
+		}
 		return false, d.goesHome()
 	}
 	return true, nil
+}
+
+// pressed is the button Home. With STAND_IN_WINDOWS the app lies in a window as on an iPad: the first time that moves it aside, where it goes on,
+// and the second time it leaves the glass. Whoever opens the home screen only moves it aside.
+func (d device) pressed() error {
+	if id, _ := d.front(); id != "" && os.Getenv("STAND_IN_WINDOWS") != "" && os.Mkdir(d.beside("aside"), 0o700) == nil {
+		return nil
+	}
+	return d.goesHome()
 }
 
 // board is the program of the home screen, and first the one that all others come from.
@@ -314,7 +326,7 @@ func (d device) comes(id string) error {
 			return err
 		}
 	}
-	return errors.Join(os.WriteFile(d.beside("in front"), fmt.Appendf(nil, "%s %d", id, pid), 0o600),
+	return errors.Join(os.RemoveAll(d.beside("aside")), os.WriteFile(d.beside("in front"), fmt.Appendf(nil, "%s %d", id, pid), 0o600),
 		saysIOS("Application process state changed for %s: <SBApplicationProcessState: 0x600000c0; pid: %d; taskState: Running; visibility: Foreground>", id, pid))
 }
 
@@ -392,7 +404,7 @@ func (d device) ordered(order string) error {
 	}
 	switch {
 	case order == "home":
-		return d.goesHome()
+		return d.pressed()
 	case strings.HasPrefix(order, "touch up"):
 		if id, _ := d.front(); id != "" {
 			return nil

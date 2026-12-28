@@ -92,7 +92,7 @@ type Phone struct {
 	// App and BuildID are those of its oldest app, and Apps are all of them, the oldest first. A phone may have none.
 	App      string `json:"app"`
 	Platform string `json:"platform"`
-	// Size is the one that it opens with the next time, where there is a choice. Opening says the one that it has now.
+	// Size is the one that it opens with the next time. Opening says the one that it has now.
 	Size    demos.Size       `json:"size,omitempty"`
 	BuildID string           `json:"build_id"`
 	Apps    []demos.OwnedApp `json:"apps"`
@@ -280,7 +280,7 @@ func (s *Service) EnsureSchema(ctx context.Context) error {
   ADD COLUMN IF NOT EXISTS version_before BIGINT NOT NULL DEFAULT 0, ADD COLUMN IF NOT EXISTS versions BIGINT NOT NULL DEFAULT 0,
   ADD COLUMN IF NOT EXISTS data_key BYTEA, ADD COLUMN IF NOT EXISTS stored_on DATE, ADD COLUMN IF NOT EXISTS stored_asked_at TIMESTAMPTZ,
   ADD COLUMN IF NOT EXISTS unpaid_since TIMESTAMPTZ, ADD COLUMN IF NOT EXISTS with_key BOOLEAN NOT NULL DEFAULT FALSE,
-  ADD COLUMN IF NOT EXISTS size TEXT NOT NULL DEFAULT 'small'`)
+  ADD COLUMN IF NOT EXISTS size TEXT NOT NULL DEFAULT 'small', ADD COLUMN IF NOT EXISTS sized BOOLEAN NOT NULL DEFAULT FALSE`)
 	if err != nil {
 		return fmt.Errorf("phones: ensure schema: %w", err)
 	}
@@ -309,7 +309,8 @@ CREATE TABLE IF NOT EXISTS build_gateway_phones (
     stored_asked_at TIMESTAMPTZ, -- when a pod asked for the next one
     unpaid_since    TIMESTAMPTZ, -- the credit was not enough for a day, and since then for none
     with_key        BOOLEAN NOT NULL DEFAULT FALSE, -- made with a key of the workspace
-    size            TEXT NOT NULL DEFAULT 'small'   -- for its next opening, see demos/size.go. Without a word: as it was before there were sizes
+    size            TEXT NOT NULL DEFAULT 'small',  -- for its next opening, see demos/size.go. Without a word: as it was before there were sizes
+    sized           BOOLEAN NOT NULL DEFAULT FALSE  -- whoever wrote it knew that an iPhone has a choice: see demos.Size.On
 );
 CREATE INDEX IF NOT EXISTS idx_build_gateway_phones_workspace ON build_gateway_phones (workspace_id);
 CREATE INDEX IF NOT EXISTS idx_build_gateway_phones_due ON build_gateway_phones (id) WHERE deleted_at IS NOT NULL OR NOT stays OR NOT app_kept;
@@ -342,7 +343,7 @@ type row struct {
 }
 
 const columns = `id, workspace_id, name, app, platform, build_id, link_id, stays, opening, demo_id, created_at, deleted_at, version, version_before, begun, done, why,
-  saved_at, bytes, before_saved_at, before_bytes, unpaid_since, with_key, size`
+  saved_at, bytes, before_saved_at, before_bytes, unpaid_since, with_key, size, sized`
 
 // table is that of the phones, with the newest opening of each and what is kept of its data.
 const table = `(SELECT p.*, o.key_sha256 IS NOT NULL AS begun, o.done_at IS NOT NULL AS done, COALESCE(o.why, '') AS why,
@@ -356,9 +357,10 @@ func scan(r pgx.CollectableRow) (p row, err error) {
 	var version, before int64
 	var savedAt, beforeAt *time.Time
 	var bytes, beforeBytes *int64
+	var sized bool
 	err = r.Scan(&p.ID, &p.workspace, &p.Name, &p.App, &p.Platform, &p.BuildID, &p.link, &p.Stays, &p.opening, &p.demo, &p.CreatedAt, &p.deletedAt, &version, &before, &p.begun, &p.done, &p.why,
-		&savedAt, &bytes, &beforeAt, &beforeBytes, &p.UnpaidSince, &p.WithKey, &p.Size)
-	p.Size = p.Size.On(p.Platform)
+		&savedAt, &bytes, &beforeAt, &beforeBytes, &p.UnpaidSince, &p.WithKey, &p.Size, &sized)
+	p.Size = p.Size.On(p.Platform, sized)
 	if savedAt != nil {
 		p.Data = &Kept{Version: version, SavedAt: *savedAt, Bytes: *bytes}
 	}
@@ -580,7 +582,7 @@ func (s *Service) Make(ctx context.Context, workspaceID string, n NewPhone) (*Ph
 			}
 		}
 		if _, err := tx.Exec(ctx, `
-INSERT INTO build_gateway_phones (id, workspace_id, name, app, platform, build_id, link_id, stays, with_key, size) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+INSERT INTO build_gateway_phones (id, workspace_id, name, app, platform, build_id, link_id, stays, with_key, size, sized) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, TRUE)`,
 			id, workspaceID, name, l.App, l.Platform, l.BuildID, l.ID, !n.Temporary, s.ofKeys, size); err != nil {
 			return err
 		}
@@ -771,7 +773,7 @@ func (s *Service) Change(ctx context.Context, workspaceID, id, name string, size
 		}
 	}
 	if _, err := s.pool.Exec(ctx, `
-UPDATE build_gateway_phones SET name = COALESCE(NULLIF($3, ''), name), size = COALESCE(NULLIF($4, ''), size)
+UPDATE build_gateway_phones SET name = COALESCE(NULLIF($3, ''), name), size = COALESCE(NULLIF($4, ''), size), sized = sized OR $4 <> ''
  WHERE id = $1 AND workspace_id = $2 AND deleted_at IS NULL`, id, workspaceID, name, size); err != nil {
 		return nil, err
 	}

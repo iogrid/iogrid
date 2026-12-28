@@ -12,6 +12,7 @@ import { fit, isOwnWindow } from "@/lib/demo/own-window";
 import { BUTTONS, textMessages, type DemoState, type Hello, type Linked, type PhoneButton, type ToServer } from "@/lib/demo/protocol";
 import type { Route } from "@/lib/demo/ways";
 import { useLayout } from "@/lib/phone-layout";
+import { sizeOf } from "@/lib/phone-size";
 import { platformOf } from "@/lib/platform";
 
 import type { WaitingProps, Warned } from "./parts";
@@ -246,5 +247,5 @@ export function useView({ hello, picture, locked, warning, question, onBack, onL
     what();
     toApp();
   };
-  return { menu, link, layout, held: held ? frameOf(shape, kind) : undefined, typing, setTyping, spot, setSpot, full, android, whole, pages, buttons, push, shape, stays, asked, turn, move, type, paste, chosen };
+  return { menu, link, layout, held: held ? frameOf(shape, kind, hello && sizeOf(hello)) : undefined, typing, setTyping, spot, setSpot, full, android, whole, pages, buttons, push, shape, stays, asked, turn, move, type, paste, chosen };
 }

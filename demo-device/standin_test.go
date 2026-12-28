@@ -131,6 +131,12 @@ func xcrun(args []string) error {
 		if os.Getenv("STAND_IN_PLACE") == "no" {
 			return errors.New("no location today")
 		}
+	case "create":
+		if os.Getenv("STAND_IN_CREATE") == "no" {
+			return errors.New("Invalid device type: " + args[3])
+		}
+		fmt.Println("SMALL")
+		return os.WriteFile(d.beside("made"), nil, 0o600)
 	case "erase":
 		return errors.Join(os.Remove(theList()), os.WriteFile(theList()+" erased", nil, 0o600))
 	case "bootstatus":
@@ -148,7 +154,12 @@ func xcrun(args []string) error {
 				{"identifier":"com.apple.CoreSimulator.SimRuntime.iOS-26-5","runtimeRoot":%q}]}`, runtimeRoot(os.Getenv(standInFolder)))
 			return nil
 		}
-		said := strings.ReplaceAll(phones, `"name":"iPhone 17",`, fmt.Sprintf(`"name":"iPhone 17","dataPath":%q,`, d.data))
+		// The one that is ours, by the name of its folder. Xcode has not made the small one.
+		its, all := `"udid":"`+filepath.Base(filepath.Dir(d.data))+`",`, phones
+		if _, err := os.Stat(d.beside("made")); err == nil {
+			all = strings.Replace(all, `{"udid":"PRO",`, `{"udid":"SMALL","name":"iPhone SE (3rd generation)","state":"Shutdown"},{"udid":"PRO",`, 1)
+		}
+		said := strings.ReplaceAll(all, its, its+fmt.Sprintf(`"dataPath":%q,`, d.data))
 		if os.Getenv("STAND_IN_PHONE") == "new" {
 			if _, err := os.Stat(theList()); err != nil {
 				said = strings.ReplaceAll(said, `"lastBootedAt":"2026-12-24T23:47:13Z",`, "")
@@ -156,6 +167,9 @@ func xcrun(args []string) error {
 		}
 		if at, err := os.ReadFile(d.beside("ran at")); err == nil {
 			said = strings.ReplaceAll(said, "2026-12-24T23:47:13Z", string(at))
+			if !strings.Contains(its, "SEVENTEEN") {
+				said = strings.ReplaceAll(said, its, its+fmt.Sprintf(`"lastBootedAt":%q,`, at))
+			}
 		}
 		fmt.Println(said)
 	case "spawn":
@@ -603,7 +617,8 @@ func fakeScreen(args []string) error {
 		time.Sleep(time.Minute)
 	}
 	var mu sync.Mutex
-	kind, width, height, key, shown := byte(1), 800, 1744, true, false
+	kind, key, shown := byte(1), true, false
+	width, height := whatIsShown(args[0], args[1])
 	form, last := true, time.Now()
 	// The glass of a real one stands still but for its keeper, and then there is no picture.
 	rests := func() bool {
@@ -685,9 +700,20 @@ func fakeScreen(args []string) error {
 	return nil
 }
 
+// glasses are the points of the screens, as Xcode has them, and whatIsShown is what screen.swift makes of one (Maker.size).
+var glasses = map[string][2]int{"SMALL": {750, 1334}, "SEVENTEEN": {1206, 2622}, "PROMAX": {1320, 2868}, "IPAD": {1640, 2360}}
+
+func whatIsShown(udid, longest string) (width, height int) {
+	most, _ := strconv.Atoi(longest)
+	glass := glasses[udid]
+	part := min(1, float64(most)/float64(glass[1]))
+	return int(float64(glass[0])*part) &^ 15, int(float64(glass[1])*part) &^ 15
+}
+
 const phones = `{"devices":{
  "com.apple.CoreSimulator.SimRuntime.watchOS-26-5":[{"udid":"W","name":"Apple Watch","state":"Shutdown"}],
  "com.apple.CoreSimulator.SimRuntime.iOS-18-6":[{"udid":"OLD","name":"iPhone 19","state":"Shutdown"}],
  "com.apple.CoreSimulator.SimRuntime.iOS-26-5":[
+  {"udid":"IPAD","name":"iPad (A16)","state":"Shutdown"},{"udid":"PROMAX","name":"iPhone 17 Pro Max","state":"Shutdown"},
   {"udid":"PRO","name":"iPhone 17 Pro","state":"Shutdown"},{"udid":"E","name":"iPhone 17e","state":"Shutdown"},
   {"udid":"SEVENTEEN","name":"iPhone 17","lastBootedAt":"2026-12-24T23:47:13Z","state":"Shutdown"},{"udid":"SIXTEEN","name":"iPhone 16","state":"Shutdown"}]}}`
