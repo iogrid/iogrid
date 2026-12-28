@@ -18,6 +18,8 @@ on:
       - 'cmd/iogrid/**'
       - 'cmd/adhoc/**'
       - 'cmd/onecert/**'
+      - 'cmd/deviceoff/**'
+      - '.github/workflows/device-off.yml'
       - 'images/ai-sound/**'
       - 'images/ai-mac/transcribe-server/**'
       - 'cmd/testflight/**'
@@ -39,6 +41,8 @@ on:
       - 'daemon/crates/workload-ios/testdata/**'
       - 'cmd/adhoc/**'
       - 'cmd/onecert/**'
+      - 'cmd/deviceoff/**'
+      - '.github/workflows/device-off.yml'
       - 'images/ai-sound/**'
       - 'images/ai-mac/transcribe-server/**'
       - 'cmd/testflight/**'
@@ -115,17 +119,18 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-  # Three can make things at Apple. What they can never do is what their tests say (cmd/adhoc and cmd/testflight:
-  # touch a certificate; cmd/onecert: revoke one, or order two), so no change of them goes in without. The
-  # tests need no secret and get none: Apple is a stand-in on the same machine. The fourth is the program in
+  # Four can change things at Apple. What they can never do is what their tests say (cmd/adhoc and cmd/testflight:
+  # touch a certificate; cmd/onecert: revoke one, or order two; cmd/deviceoff: anything but switch one iPhone
+  # off), so no change of them goes in without. The
+  # tests need no secret and get none: Apple is a stand-in on the same machine. The fifth is the program in
   # the images for transcripts and speech (images/README.md): its models are stand-ins too.
-  # The fifth writes speech down on a Mac, and is tested without its library.
+  # The sixth writes speech down on a Mac, and is tested without its library.
   adhoc:
     name: ${{ matrix.folder }}
     strategy:
       fail-fast: false
       matrix:
-        folder: [cmd/adhoc, cmd/onecert, cmd/testflight, images/ai-sound, images/ai-mac/transcribe-server]
+        folder: [cmd/adhoc, cmd/onecert, cmd/deviceoff, cmd/testflight, images/ai-sound, images/ai-mac/transcribe-server]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

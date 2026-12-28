@@ -1,0 +1,81 @@
+# Switches one registered iPhone off at Apple with cmd/deviceoff, found by its model. A person starts
+# it by hand, first without "off": that look says how many profiles name it, and "off" wants the number.
+#
+# Everybody can read the log of this repository, so it has numbers only. Which profiles they are is
+# in the artifact, and only the owner of the key that belongs to ADHOC_RECIPIENT can open it.
+name: device-off
+
+on:
+  workflow_dispatch:
+    inputs:
+      model:
+        description: The model as Apple shows it, for example iPhone 15 Pro Max
+        type: string
+        required: true
+      off:
+        description: Switch it off. Without it the job only looks.
+        type: boolean
+        default: false
+      profiles:
+        description: With off, the number of profiles that the look has shown
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: adhoc-profiles # both read and change the same things at Apple
+  cancel-in-progress: false
+
+jobs:
+  device:
+    name: one iPhone
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: cmd/deviceoff/go.mod
+          cache: false
+
+      # Before any secret is there. The tests say what the program can never do.
+      - name: Test and build
+        working-directory: cmd/deviceoff
+        run: go test -short -count=1 ./... && go build -trimpath -o "$RUNNER_TEMP/deviceoff" .
+
+      - name: Look, or switch off
+        shell: bash
+        env:
+          MODEL: ${{ inputs.model }}
+          SWITCH_OFF: ${{ inputs.off }}
+          PROFILES: ${{ inputs.profiles }}
+          APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          APP_STORE_CONNECT_PRIVATE_KEY: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
+        run: |
+          umask 077
+          mkdir -p "$RUNNER_TEMP/result"
+          call=(--model "$MODEL" --out "$RUNNER_TEMP/result/private.txt")
+          if [ "$SWITCH_OFF" = true ]; then call+=(--off --profiles "$PROFILES"); fi
+          "$RUNNER_TEMP/deviceoff" "${call[@]}" 2>&1 | tee "$RUNNER_TEMP/result/output.txt"
+
+      - name: Lock what came out
+        if: always()
+        env:
+          ADHOC_RECIPIENT: ${{ vars.ADHOC_RECIPIENT }}
+        run: exec bash scripts/adhoc-profiles.sh lock
+
+      - name: Keep it, locked
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: adhoc-profiles
+          path: ${{ runner.temp }}/adhoc-profiles.cms
+          if-no-files-found: error
+          retention-days: 3

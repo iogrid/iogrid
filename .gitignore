@@ -56,6 +56,7 @@ apple-says.txt
 *adhoc-plan*.json
 /cmd/adhoc/adhoc
 /cmd/onecert/onecert
+/cmd/deviceoff/deviceoff
 /cmd/testflight/testflight
 *testflight-plan*.json
 *.ipa.bin
