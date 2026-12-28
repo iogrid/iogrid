@@ -44,7 +44,8 @@ jobs:
   integration:
     name: Go integration tests (Postgres, Valkey)
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    # The suite legitimately runs ~24-29m; a 30m cap cancels healthy runs on normal runner variance.
+    timeout-minutes: 45
     services:
       postgres:
         # Same major version as infra/k8s/base/data/postgres.yaml.
