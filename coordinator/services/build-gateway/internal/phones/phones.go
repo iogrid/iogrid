@@ -165,8 +165,11 @@ var (
 	ErrDeleted = &demos.Refusal{Code: "phone_deleted", Text: "the phone is deleted; bring it back first"}
 	// ErrTemporary: one more app is there at the next opening, and this phone has none.
 	ErrTemporary = &demos.Refusal{Code: "phone_temporary", Text: "a temporary phone is gone after its first opening, so it takes no other app; make one that stays"}
-	ErrName      = &demos.Refusal{Code: "wrong_name", Text: fmt.Sprintf("a name has 1 to %d characters", longestName)}
-	ErrMany      = &demos.Refusal{Code: "too_many_phones", Text: "the workspace has too many phones; delete one first"}
+	// ErrResizeKept: the size of a phone that stays may not change until the Mac trial iphone-sizes-1 proves a kept phone's
+	// apps, files, settings and icons survive the reshape (Refs #1062 rollout). A new phone may be any size.
+	ErrResizeKept = &demos.Refusal{Code: "resize_kept", Text: "the size of a kept phone cannot change yet"}
+	ErrName       = &demos.Refusal{Code: "wrong_name", Text: fmt.Sprintf("a name has 1 to %d characters", longestName)}
+	ErrMany       = &demos.Refusal{Code: "too_many_phones", Text: "the workspace has too many phones; delete one first"}
 	// ErrIPhone: whether other companies may use an iPhone in the browser is a question of Apple's licence (#865).
 	ErrIPhone  = &demos.Refusal{Code: "iphone_not_open", Text: "iPhones in the browser are not open for this workspace yet; phones with Android are"}
 	ErrAndroid = &demos.Refusal{Code: "android_not_open", Text: "phones with Android are switched off; iPhones are open for this workspace"}
@@ -197,7 +200,11 @@ type Options struct {
 	Data *Data
 	// Ledger charges for that data. nil: it costs nothing.
 	Ledger Ledger
-	Logger *slog.Logger
+	// ResizeKept lets the size of a phone that stays change. It is off until the Mac trial iphone-sizes-1 proves a kept
+	// phone's apps, files, settings and icons survive the phone↔tablet reshape (Refs #1062 rollout); until then Change
+	// refuses it. A new phone, and a temporary one, are not touched by this.
+	ResizeKept bool
+	Logger     *slog.Logger
 }
 
 // Service is the owner of the phones.
@@ -221,7 +228,8 @@ type Service struct {
 	each    int64           // bytes of one package
 	places  *builds.Places
 
-	ofKeys bool // see OfKeys
+	resizeKept bool // see Options.ResizeKept: off until the Mac trial, so Change refuses a kept phone's resize
+	ofKeys     bool // see OfKeys
 }
 
 // New checks the options.
@@ -243,7 +251,7 @@ func New(o Options) (*Service, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &Service{pool: o.Pool, demos: o.Demos, builds: o.Builds, ledger: o.Ledger, key: key, permits: permits, iphones: map[string]bool{}, log: o.Logger}
+	s := &Service{pool: o.Pool, demos: o.Demos, builds: o.Builds, ledger: o.Ledger, key: key, permits: permits, iphones: map[string]bool{}, resizeKept: o.ResizeKept, log: o.Logger}
 	for _, w := range o.IPhones {
 		s.iphones[w] = true
 	}
@@ -770,6 +778,11 @@ func (s *Service) Change(ctx context.Context, workspaceID, id, name string, size
 		}
 		if size, err = demos.SizeOf(p.Platform, size); err != nil {
 			return nil, err
+		}
+		if p.Stays && size != p.Size && !s.resizeKept {
+			// Resizing a phone that stays reshapes a home screen that already holds apps, files, settings and icons.
+			// It is withheld until the Mac trial iphone-sizes-1 proves they survive the reshape (Refs #1062 rollout).
+			return nil, ErrResizeKept
 		}
 	}
 	if _, err := s.pool.Exec(ctx, `
