@@ -11,9 +11,7 @@ import (
 	"log/slog"
 	mathrand "math/rand/v2"
 	"net/http"
-	"slices"
 	"strconv"
-	"strings"
 	"sync"
 	"time"
 
@@ -68,12 +66,13 @@ func New(o Options) *Door {
 	return &Door{Options: o, open: map[string]int{}, computers: map[string]known{}}
 }
 
-// Mount attaches the three routes. Whoever sends or takes nothing for idle is not waited for.
+// Mount attaches the routes. Whoever sends or takes nothing for idle is not waited for.
 func (d *Door) Mount(r chi.Router) {
 	r = r.With(sharedserver.IdleLimit(idle))
 	r.Post("/v1/ai/chat/completions", d.chat)
 	r.Post("/v1/ai/audio/transcriptions", d.transcribe)
 	r.Post("/v1/ai/audio/speech", d.speak)
+	r.Get("/v1/ai/models", d.models)
 }
 
 const (
@@ -182,17 +181,7 @@ func (d *Door) ask(ctx context.Context, c call) (*answer, *failure) {
 
 func (d *Door) pick(ctx context.Context, c call, tried map[string]bool) (programs.Run, string, *failure) {
 	m := c.model
-	var runs []programs.Run
-	for _, program := range d.Programs[m.Name] {
-		some, err := d.Directory.Ready(ctx, d.Workspace, program)
-		if err != nil {
-			d.Logger.ErrorContext(ctx, "the copies of a model are not known", "model", m.Name, "error", err.Error())
-		}
-		runs = append(runs, some...)
-	}
-	if only, bound := d.OnlyOn[strings.ToLower(c.who.WorkspaceID)]; bound {
-		runs = slices.DeleteFunc(runs, func(r programs.Run) bool { return !slices.Contains(only, strings.ToLower(r.ProviderID)) })
-	}
+	runs := d.readyRuns(ctx, c.who.WorkspaceID, m)
 	var left []string
 	for _, run := range runs {
 		if !tried[run.ID] {
