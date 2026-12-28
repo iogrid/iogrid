@@ -40,6 +40,9 @@ func TestPgStore_NothingIsLeftOfAnOwner(t *testing.T) {
 		"earnings_entries": "the number of a computer and what it did",
 		"programs":         "the number of a computer and its version",
 		"program_orders":   "what an operator has ordered for computers",
+		"proofs":           "the last proof a computer showed of itself, by its provider id; EndOwner deletes it with the computer",
+		"room_challenges":  "what a proof must cover, by the computer's provider id; EndOwner deletes it with the computer",
+		"rooms":            "one room per run, by the computer's provider id; no customer, no content; EndOwner deletes it with the computer",
 	}
 	erasetest.Knows(t, pool, nobody, marks...)
 	if _, err := s.(Leaver).EndOwner(ctx, owner); err != nil {

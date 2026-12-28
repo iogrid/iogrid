@@ -80,7 +80,7 @@ func (p *pgStore) EndOwner(ctx context.Context, owner string) ([]string, error) 
 			 WHERE owner_user_id = $1 AND removed_at IS NOT NULL`, id); err != nil {
 			return err
 		}
-		for _, table := range []string{"scheduling_configs", "ai_computers", "ai_listeners"} {
+		for _, table := range []string{"scheduling_configs", "ai_computers", "ai_listeners", "proofs", "room_challenges", "rooms"} {
 			if _, err := tx.Exec(ctx, `
 				DELETE FROM `+table+`
 				 WHERE provider_id IN (SELECT id FROM providers WHERE owner_user_id = $1 AND removed_at IS NOT NULL)`, id); err != nil {
