@@ -49,6 +49,7 @@ var notOfAWorkspace = map[string]string{
 		DELETE /api/v1/provide/earnings/wallet/connect/{id}
 		PUT /api/v1/provide/payout-method
 		PUT /api/v1/provide/primary-provider
+		POST /api/v1/provide/terms
 		POST /api/v1/provide/machines/{id}/build-check
 		POST /api/v1/provide/machines/{id}/switch-off
 		POST /api/v1/provide/machines/{id}/program
