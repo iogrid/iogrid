@@ -77,12 +77,12 @@ func (j *job) look(ctx context.Context) error {
 	}
 	if app != nil && j.plan.Tester != "" {
 		read("the access of the tester", func() error {
-			found, allApps, appVisible, err := j.access(ctx, app.ID)
+			uid, allApps, appVisible, err := j.access(ctx, app.ID)
 			if err != nil {
 				return err
 			}
 			j.say("the access of the tester: a team user with the tester's address: %s; sees all apps (allAppsVisible): %v; the app of the plan among its visibleApps: %s",
-				yesno(found), allApps, yesno(appVisible))
+				yesno(uid != ""), allApps, yesno(appVisible))
 			return nil
 		})
 	}
@@ -313,37 +313,36 @@ func (j *job) lookAtTeam(ctx context.Context) error {
 // access tells, for the team user whose address is the tester's, whether such a user exists, whether it sees all
 // apps, and whether the app of the plan is among the apps it may see. It names nobody and reads only. An internal
 // group takes only a team member who may see the app, so these three decide whether the tester can be added at all.
-func (j *job) access(ctx context.Context, appID string) (found, allApps, appVisible bool, err error) {
+func (j *job) access(ctx context.Context, appID string) (uid string, allApps, appVisible bool, err error) {
 	all, err := j.list(ctx, "/v1/users", url.Values{"fields[users]": {"username,allAppsVisible"}})
 	if err != nil {
-		return false, false, false, err
+		return "", false, false, err
 	}
-	var uid string
 	for _, t := range all {
 		var f struct {
 			Username       string
 			AllAppsVisible bool
 		}
 		if err := t.read(&f); err != nil {
-			return false, false, false, err
+			return "", false, false, err
 		}
 		if strings.EqualFold(f.Username, j.plan.Tester) {
-			found, allApps, uid = true, f.AllAppsVisible, t.ID
+			uid, allApps = t.ID, f.AllAppsVisible
 		}
 	}
-	if !found || allApps {
-		return found, allApps, allApps, nil
+	if uid == "" || allApps {
+		return uid, allApps, allApps, nil
 	}
 	vis, err := j.list(ctx, "/v1/users/"+uid+"/relationships/visibleApps", nil)
 	if err != nil {
-		return found, allApps, false, err
+		return uid, allApps, false, err
 	}
 	for _, v := range vis {
 		if v.ID == appID {
 			appVisible = true
 		}
 	}
-	return found, allApps, appVisible, nil
+	return uid, allApps, appVisible, nil
 }
 
 func yesno(b bool) string {
