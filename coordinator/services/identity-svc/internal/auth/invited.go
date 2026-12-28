@@ -44,6 +44,19 @@ func (s *Service) Invite(ctx context.Context, typed string) (address string, isN
 	return address, isNew, err
 }
 
+// InviteAndWrite is Invite for an operator at the website of the operators: whoever is new on the
+// list gets a mail that says so, where the installation writes such mails.
+func (s *Service) InviteAndWrite(ctx context.Context, typed string) (isNew bool, err error) {
+	address, err := plainAddress(typed)
+	if err != nil {
+		return false, err
+	}
+	if s.TellInvited == nil {
+		return s.Store.Invite(ctx, address)
+	}
+	return s.Store.InviteAnd(ctx, address, s.TellInvited)
+}
+
 // FindPerson says who is behind an address and whether it is invited, for the operators. It looks
 // for exactly this one, as a link to it would be addressed.
 func (s *Service) FindPerson(ctx context.Context, typed string) (store.Person, error) {

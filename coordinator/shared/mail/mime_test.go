@@ -210,7 +210,7 @@ func TestSMTPSender_HowLongAServerMayTake(t *testing.T) {
 			})
 			ctx, cancel := context.WithTimeout(t.Context(), c.within)
 			defer cancel()
-			err = sender.talk(ctx, ours, "y@y.y", []byte("hi"))
+			err = sender.talk(ctx, ours, "y@y.y", []byte("hi"), nil)
 			_ = ours.Close()
 			server.Wait()
 			if (err == nil) != c.want {

@@ -152,8 +152,8 @@ else. Handlers are in
 | | who orders | ignored, set by us |
 | `GET /customer/builds` | workspace id | member of the workspace; for anybody else it is not there (404). Without the address of the code, the command and the settings of an order |
 | | build id, name of a result, id of a link | build-gateway answers only for builds and links of that workspace, anything else gets 404 |
-| `GET`, `POST /customer/api-keys` | workspace id | member of the workspace |
-| `DELETE /customer/api-keys/{id}` | workspace id, key id | member of the workspace, and the key is one of its newest 200 |
+| `GET`, `POST /customer/api-keys` | workspace id | member of the workspace to see them; its owner or an admin to make one. identity-svc writes down who makes it before anybody gets it |
+| `DELETE /customer/api-keys/{id}` | workspace id, key id | owner or admin of the workspace, and the key is one of its newest 200 |
 | `GET /customer/credit`, `/customer/billing/balance` | workspace id | member of the workspace; to which wallet something was sent, with which transfer and why it came back only its owner or admin |
 | `GET /customer/billing/topups` | workspace id | member of the workspace; who is not its owner or admin gets an answer that nothing is sold |
 | | `returned`, the id of an order | only an order of that workspace is read again; any other id changes nothing and shows nothing |
@@ -185,12 +185,15 @@ else. Handlers are in
 | `POST /provide/machines/{id}/switch-off` | provider id, `ios` or `android` | workloads-svc notes it only for the owner of the machine (`SwitchOff`), anybody else gets 404. There is no route that switches something on: only the Mac can |
 | `DELETE /provide/machines/{id}` | provider id | providers-svc removes it only for its owner (`RemoveProvider`), anybody else gets 404. A machine that ioGrid has stopped stays stopped |
 | `/workspaces/{id}`, `/workspaces/{id}/members`, `…/{userID}` | workspace id, user id | identity-svc `workspace.go`: member to read, ADMIN to change, OWNER to delete |
+| `GET`, `POST /workspaces/{id}/invitations`, `DELETE …/{invitation}` | workspace id, mail address, role | identity-svc `team.go`: its owner or an admin, and only for a role below their own. The answer never says whether the address has an account |
+| `GET /invitations`, `POST`, `DELETE /invitations/{id}` | id of an invitation | identity-svc: it was sent to an address that the user has proven |
+| `GET`, `POST`, `DELETE /me/leaving` | amount that is given up | only about the user from the login. `DELETE /me` answers 410 and names it |
 | `POST /me/identifiers` | e-mail or account that is stored as verified | service token only. The web's server calls it after the sign-in |
 | `DELETE /me/identifiers/{id}` | identifier id | identity-svc: one of the user's own |
 | `DELETE /account/sessions/{id}` | session id | identity-svc: one of the user's own |
 | `POST /account/wallets`, `/wallets/challenge`, `DELETE /wallets/{address}` | wallet address | the wallet's signature; to remove one, bound to the user |
-| `POST /account/notifications` | map `prefs` | none needed: stored for the user, given back to him, no service reads its keys |
-| `POST /onboard/customer` | workspace handle | not taken by another user |
+| `POST /account/notifications` | map `prefs` | none needed: stored for the user, given back to him. identity-svc reads `email` of the four kinds of mail that can be switched off, and nothing else |
+| `POST /onboard/customer` | workspace handle | not taken by another user. identity-svc makes the workspace, for the user from the login |
 | `POST /offramp/start` | wallet address, return URL | passed on to the partner; the request is stored for the user from the login |
 | `GET /offramp/status/{id}` | request id | started by the user |
 | `GET /admin/providers/{id}/earnings`, `/audit/stream` | any id | ADMIN role |

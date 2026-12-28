@@ -30,13 +30,10 @@ const (
 	appStopped = "app_stopped"
 )
 
-// scale is how many points of the picture one point of the phone has.
-const scale = 2
-
 type settings struct {
 	url, key string
 	app      string // the zip
-	size     string // of an Android phone, as the order says it
+	size     string // as the order says it
 	sources  string // the folder with our programs in Swift
 	work     string // an empty folder
 	reports  string // the folder for all that the compiler says
@@ -113,10 +110,9 @@ type eye interface {
 func newDemo(s settings) *demo {
 	s.silence = cmp.Or(s.silence, 40*time.Second)
 	d := &demo{settings: s, begun: time.Now(), pace: newPace(), hands: newHands(), letters: newLetters(), line: line.New(s.url, s.key, s.first), zones: make(chan string, 1), asks: make(chan question, 1), state: booting, codec: "h264",
-		device: wire.Device{Name: "iPhone", Scale: scale, Direct: direct.Allowed()},
-		// The size and codec that an iPhone 17 will have. The first picture brings the real ones.
-		form: wire.Form{Width: 800, Height: longestSide, Codec: "avc1.42e028"}, sign: filepath.Join(s.work, "sign-is-seen")}
+		device: wire.Device{Name: "iPhone", Direct: direct.Allowed()}, sign: filepath.Join(s.work, "sign-is-seen")}
 	d.visit = d.show
+	d.tells(modelOf(s.size, s.whole != nil))
 	if d.whole != nil {
 		d.device.Buttons, d.device.Browser = []string{"home"}, true
 		d.glance = d.ofIPhone()
@@ -169,11 +165,19 @@ func (d *demo) run(ctx context.Context) error {
 func (d *demo) show(ctx context.Context) (err error) {
 	ctx, stop := context.WithCancelCause(ctx)
 	var beside sync.WaitGroup
-	p := &phone{whole: d.whole != nil, log: d.log}
+	p := &phone{whole: d.whole != nil, model: modelOf(d.size, d.whole != nil), log: d.log}
 	if p.whole {
 		p.shall = d.whole.ids()
 	}
 	var apps *awake // of the phone of its owner, from when he has it
+	// The screen program ends with the visit. On an iPad it goes on until the apps have left the glass, because it has the button for that (allLeave).
+	seeing, blind := ctx, func() {}
+	var home func()
+	if d.whole != nil && p.model.tablet {
+		seeing, blind = context.WithCancel(context.WithoutCancel(ctx))
+		home = func() { d.tell("home") }
+	}
+	defer blind()
 	defer func() {
 		// A step that was stopped knows only that it was stopped.
 		if cause := context.Cause(ctx); err != nil && cause != nil {
@@ -184,7 +188,7 @@ func (d *demo) show(ctx context.Context) (err error) {
 		off := func(ctx context.Context) error { return p.off(ctx, d.process()) }
 		if apps != nil {
 			defer apps.stop()
-			off = func(ctx context.Context) error { return p.offWhole(ctx, d.whole, apps) }
+			off = func(ctx context.Context) error { return p.offWhole(ctx, d.whole, apps, home) }
 		}
 		if lost := d.kept.end(ctx, p.takeAtOnce, off, p.take); lost != nil {
 			err = lost
@@ -247,10 +251,11 @@ func (d *demo) show(ctx context.Context) (err error) {
 	if err := p.find(ctx); err != nil {
 		return err
 	}
+	d.tells(p.model)
 	came := make(chan error, 1)
 	var keeps *belongings
 	if d.kept != nil {
-		keeps = &belongings{work: d.work, log: d.log, whole: d.whole}
+		keeps = &belongings{work: d.work, log: d.log, whole: d.whole, tablet: p.model.tablet}
 		d.kept.rest = forSettings
 		beside.Go(func() { came <- d.comesBack(ctx, keeps, p.system) })
 	} else {
@@ -262,7 +267,8 @@ func (d *demo) show(ctx context.Context) (err error) {
 		return ctx.Err()
 	}
 
-	if p.isNew {
+	// Only covers need a start before them (learn). The phone of its owner has none, and in three of its sizes it is one that never ran.
+	if p.isNew && d.whole == nil {
 		from = time.Now()
 		if err := p.learn(ctx, d.log); err != nil {
 			return err
@@ -300,17 +306,21 @@ func (d *demo) show(ctx context.Context) (err error) {
 		err    error
 	}
 	screens := make(chan opened, 1)
+	opens := func() (*screen, <-chan error, error) {
+		defer context.AfterFunc(ctx, blind)() // one that is not ready yet does not outlive the visit
+		return d.openScreen(seeing, screenProgram)
+	}
 	beside.Go(func() {
 		from := time.Now()
 		var o opened
-		o.screen, o.ended, o.err = d.openScreen(ctx, screenProgram)
+		o.screen, o.ended, o.err = opens()
 		select {
 		case <-up:
 		case <-ctx.Done():
 		}
 		if o.err != nil && ctx.Err() == nil {
 			d.log("too early for the screen: %v", o.err)
-			o.screen, o.ended, o.err = d.openScreen(ctx, screenProgram)
+			o.screen, o.ended, o.err = opens()
 		}
 		if o.err == nil {
 			d.connects(o.screen)
@@ -346,7 +356,11 @@ func (d *demo) show(ctx context.Context) (err error) {
 	if err := p.ready(ctx); err != nil {
 		return err
 	}
-	said, err := p.names(ctx, soon)
+	most := soon
+	if p.isNew {
+		most = toLearn
+	}
+	said, err := p.names(ctx, most)
 	d.keep(said)
 	if errors.Is(err, errForgot) && !p.isNew {
 		d.log("this phone ran before and names no Safari: it is erased, and has its first start once more")
@@ -470,7 +484,7 @@ func (d *demo) show(ctx context.Context) (err error) {
 				return err
 			}
 			d.log("%v; it starts again", err)
-			if s, ended, err = d.openScreen(ctx, screenProgram); err != nil {
+			if s, ended, err = opens(); err != nil {
 				return err
 			}
 			d.connects(s)
@@ -521,7 +535,7 @@ func (d *demo) close(ctx context.Context, p *phone, signProgram string) error {
 }
 
 func (d *demo) openScreen(ctx context.Context, program string) (*screen, <-chan error, error) {
-	return startScreen(ctx, program, d.phone.udid, d.pace.kbps(), d.said, d.picture)
+	return startScreen(ctx, program, d.phone.udid, d.phone.model.picture[1], d.pace.kbps(), d.said, d.picture)
 }
 
 // give lets the visitor see the phone and touch it.

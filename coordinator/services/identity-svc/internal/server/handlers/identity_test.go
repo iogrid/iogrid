@@ -9,6 +9,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"connectrpc.com/connect"
@@ -76,22 +77,22 @@ func TestIdentityHandler_DeleteAccount_RequiresBearer(t *testing.T) {
 	}
 }
 
-func TestIdentityHandler_DeleteAccount_RejectsCrossUser(t *testing.T) {
+// The old way deletes nothing, also with a fresh second proof, and says where the new one is. It has no
+// store here: whatever it touched would break the test.
+func TestIdentityHandler_DeleteAccount_PointsToTheNewWay(t *testing.T) {
 	h := NewIdentityHandler(nil)
 	r := chi.NewRouter()
-	r.Route("/v1", func(r chi.Router) {
-		h.MountIdentityJSON(r)
-	})
-
-	authed := uuid.New()
-	other := uuid.New().String()
-	req := httptest.NewRequest(http.MethodDelete, "/v1/users/"+other+"/", nil)
-	req = req.WithContext(authmw.WithAuthedUser(req.Context(), authed))
+	r.Route("/v1", h.MountIdentityJSON)
+	user := uuid.New()
+	ctx := authmw.WithAuthedClaims(authmw.WithAuthedUser(t.Context(), user), &tokens.AccessClaims{StepUp: true})
 	w := httptest.NewRecorder()
-	r.ServeHTTP(w, req)
-
-	if w.Code != http.StatusForbidden {
-		t.Fatalf("expected 403, got %d body=%s", w.Code, w.Body.String())
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodDelete, "/v1/users/"+user.String()+"/", nil).WithContext(ctx))
+	if w.Code != http.StatusGone || !strings.Contains(w.Body.String(), "/api/v1/me/leaving") {
+		t.Errorf("%d %s", w.Code, w.Body)
+	}
+	_, err := h.DeleteAccount(ctx, connect.NewRequest(&identityv1.DeleteAccountRequest{UserId: &commonv1.UUID{Value: user.String()}, StepUpToken: "x"}))
+	if connect.CodeOf(err) != connect.CodeFailedPrecondition || !strings.Contains(err.Error(), "/api/v1/me/leaving") {
+		t.Errorf("the RPC: %v", err)
 	}
 }
 
@@ -163,25 +164,6 @@ func TestIdentityHandler_GetUser_NilStoreReturnsInternal(t *testing.T) {
 	}
 	if got := connect.CodeOf(err); got != connect.CodeInternal {
 		t.Fatalf("expected CodeInternal, got %s", got)
-	}
-}
-
-func TestIdentityHandler_DeleteAccount_RequiresStepUp(t *testing.T) {
-	h := NewIdentityHandler(nil)
-	r := chi.NewRouter()
-	r.Route("/v1", func(r chi.Router) {
-		h.MountIdentityJSON(r)
-	})
-
-	authed := uuid.New()
-	req := httptest.NewRequest(http.MethodDelete, "/v1/users/"+authed.String()+"/", nil)
-	// Authed but no step-up claim attached.
-	req = req.WithContext(authmw.WithAuthedUser(req.Context(), authed))
-	w := httptest.NewRecorder()
-	r.ServeHTTP(w, req)
-
-	if w.Code != http.StatusForbidden {
-		t.Fatalf("expected 403 (step_up_required), got %d body=%s", w.Code, w.Body.String())
 	}
 }
 

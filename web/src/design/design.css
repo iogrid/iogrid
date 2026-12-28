@@ -1148,6 +1148,74 @@
     left: 15em;
     right: 15em;
   }
+  /* And those of an iPhone, to the same scale. The normal one is the .ph that every page draws. */
+  .ph.i-small {
+    width: 36.7em;
+    height: 75.5em;
+    border-radius: 5.7em;
+    padding: 9.4em 2.4em;
+    --fit: 1.06;
+  }
+  .ph.i-small .scr {
+    border-radius: 0.2em;
+  }
+  .ph.i-small .isl {
+    display: none;
+  }
+  .ph.i-small::before,
+  .ph.i-small::after {
+    content: "";
+    position: absolute;
+    left: 50%;
+    translate: -50% 0;
+    border-radius: 3em;
+  }
+  .ph.i-small::before {
+    top: 4.4em;
+    width: 5.4em;
+    height: 0.8em;
+    background: #2A2F33;
+  }
+  .ph.i-small::after {
+    bottom: 1.7em;
+    width: 5.9em;
+    height: 5.9em;
+    box-shadow: inset 0 0 0 0.4em #3E464B;
+  }
+  .ph.i-large {
+    width: 42.5em;
+    height: 87.4em;
+    --fit: 0.915;
+  }
+  .ph.i-tablet {
+    width: 97.9em;
+    height: 133.6em;
+    border-radius: 8.4em;
+    padding: 5.9em;
+    --fit: 0.398;
+  }
+  .ph.i-tablet .scr {
+    border-radius: 2.6em;
+  }
+  .ph.i-tablet .isl {
+    display: none;
+  }
+  .ph.i-small .hs .knd > .os {
+    font-size: 14em;
+  }
+  .ph.i-small .hs .ics:not(.dock) {
+    top: 23em;
+  }
+  .ph.i-tablet .hs .ics:not(.dock) {
+    top: 38em;
+    left: 9em;
+    right: 9em;
+    grid-template-columns: repeat(6, 1fr);
+  }
+  .ph.i-tablet .hs .ics.dock {
+    left: 22em;
+    right: 22em;
+  }
   .ph.ghost {
     background: transparent;
     box-shadow: inset 0 0 0 1.5px var(--edge);

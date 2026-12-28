@@ -102,8 +102,8 @@ var screenTime = 5 * time.Minute // another one in tests
 
 // startScreen starts it and returns when it knows the screen of the phone; iOS may still be starting then.
 // on gets each picture, and said what else it says, one after the other.
-func startScreen(ctx context.Context, program, udid string, kbps int, said func(heard), on func(kind byte, key bool, data []byte)) (*screen, <-chan error, error) {
-	cmd := exec.CommandContext(ctx, program, udid, strconv.Itoa(longestSide), strconv.Itoa(perSecond), strconv.Itoa(kbps))
+func startScreen(ctx context.Context, program, udid string, longest, kbps int, said func(heard), on func(kind byte, key bool, data []byte)) (*screen, <-chan error, error) {
+	cmd := exec.CommandContext(ctx, program, udid, strconv.Itoa(longest), strconv.Itoa(perSecond), strconv.Itoa(kbps))
 	cmd.Stderr = os.Stderr
 	cmd.WaitDelay = 2 * time.Second
 	in, err := cmd.StdinPipe()

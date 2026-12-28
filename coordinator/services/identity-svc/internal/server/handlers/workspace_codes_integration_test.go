@@ -72,13 +72,24 @@ func TestWorkspace_TheCodesMeanWhatTheySay(t *testing.T) {
 		{bob, http.MethodGet, "/members", "", 403, "permission_denied"},
 		{bob, http.MethodPatch, "", `{"name":"n"}`, 403, "permission_denied"},
 		{bob, http.MethodDelete, "", "", 403, "permission_denied"},
-		{alice, http.MethodPost, "/members", bobs, 201, ""},
 		{alice, http.MethodPost, "/members", bobs, 409, "already_exists"},
 		{alice, http.MethodPatch, "/members/" + alice.String(), `{"role":"ADMIN"}`, 400, "failed_precondition"},
 		{alice, http.MethodDelete, "/members/" + alice.String(), "", 400, "failed_precondition"},
 		{alice, http.MethodDelete, "/members/" + uuid.NewString(), "", 404, "not_found"},
 	}
-	for _, c := range calls {
+	outside := calls[:4] // before he is a member
+	for _, c := range outside {
+		if status, code := call(c.as, c.method, c.path, c.body); status != c.status || code != c.code {
+			t.Errorf("%s %q: %d %q, want %d %q", c.method, c.path, status, code, c.status, c.code)
+		}
+	}
+	for range 2 { // he may be asked again
+		if status, code := call(alice, http.MethodPost, "/members", bobs); status != 201 {
+			t.Fatalf("bob is asked in: %d %q", status, code)
+		}
+	}
+	joins(t, st, bob)
+	for _, c := range calls[len(outside):] {
 		if status, code := call(c.as, c.method, c.path, c.body); status != c.status || code != c.code {
 			t.Errorf("%s %q %s: %d %q, want %d %q", c.method, c.path, c.body, status, code, c.status, c.code)
 		}

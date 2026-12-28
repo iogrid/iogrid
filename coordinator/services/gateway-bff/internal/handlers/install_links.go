@@ -96,7 +96,8 @@ func (a *API) CustomerCredit(w http.ResponseWriter, r *http.Request) {
 	a.toBuilds(w, r, r.URL.Query().Get("workspace_id"), "/credit", nil)
 }
 
-// toBuilds asks build-gateway about a workspace, if the person is a member of it.
+// toBuilds asks build-gateway about a workspace, if the person is a member of it. Every member may look;
+// only an owner or admin makes, changes and ends something, whatever it is.
 func (a *API) toBuilds(w http.ResponseWriter, r *http.Request, workspaceID, path string, body []byte) {
 	a.toBuildsWith(w, r, workspaceID, path, body, nil)
 }
@@ -104,7 +105,14 @@ func (a *API) toBuilds(w http.ResponseWriter, r *http.Request, workspaceID, path
 // toBuildsWith is toBuilds with more headers for build-gateway.
 func (a *API) toBuildsWith(w http.ResponseWriter, r *http.Request, workspaceID, path string, body []byte, with http.Header) {
 	workspace, ok := parseUUIDParam(w, workspaceID, "workspace_id")
-	if !ok || !a.requireWorkspaceAccess(w, r, workspace) {
+	if !ok {
+		return
+	}
+	may := a.mayChange
+	if r.Method == http.MethodGet {
+		may = a.requireWorkspaceAccess
+	}
+	if !may(w, r, workspace) {
 		return
 	}
 	fwd := a.Clients.BuildsRaw

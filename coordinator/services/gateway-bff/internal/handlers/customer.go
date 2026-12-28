@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"maps"
 	"net/http"
 	"slices"
@@ -33,7 +34,8 @@ import (
 //	  { workspace_id, label }
 //	-> 201 { id, workspace_id, label, prefix, created_at, plaintext }
 func (a *API) CreateAPIKey(w http.ResponseWriter, r *http.Request) {
-	if _, ok := auth.FromContext(r.Context()); !ok {
+	claims, ok := auth.FromContext(r.Context())
+	if !ok {
 		writeError(w, http.StatusUnauthorized, "unauthenticated", "valid Bearer token required")
 		return
 	}
@@ -49,7 +51,7 @@ func (a *API) CreateAPIKey(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if !a.requireWorkspaceAccess(w, r, wsID) { // #688 IDOR guard
+	if !a.mayChange(w, r, wsID) {
 		return
 	}
 	k, err := a.APIKeyStore.Create(r.Context(), wsID, body.Label)
@@ -57,10 +59,15 @@ func (a *API) CreateAPIKey(w http.ResponseWriter, r *http.Request) {
 		writeFault(w, r, err)
 		return
 	}
+	if err := a.noteKey(r.Context(), madeKey{k.ID, wsID}, claims.UserID()); err != nil {
+		writeTold(w, r, err)
+		return
+	}
 	writeJSON(w, http.StatusCreated, k)
 }
 
-// ListAPIKeys returns every key for a workspace (plaintexts stripped).
+// ListAPIKeys returns every key for a workspace (plaintexts stripped). "no_maker" marks one from before
+// ioGrid wrote down who makes a key: it does not end when its maker goes.
 //
 //	GET /api/v1/customer/api-keys?workspace_id=<UUID>
 func (a *API) ListAPIKeys(w http.ResponseWriter, r *http.Request) {
@@ -79,6 +86,16 @@ func (a *API) ListAPIKeys(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeFault(w, r, err)
 		return
+	}
+	var made struct {
+		Keys []uuid.UUID `json:"keys"`
+	}
+	if err := tell(r.Context(), "identity-svc", a.Clients.IdentityRaw, http.MethodGet, "/internal/v1/keys/made?workspace="+wsID.String(), nil, &made); err != nil {
+		a.Logger.Warn("nobody could tell which keys have a maker", slog.String("workspace_id", wsID.String()), slog.String("error", err.Error()))
+	} else {
+		for i, k := range keys {
+			keys[i].NoMaker = !slices.Contains(made.Keys, k.ID)
+		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"keys": keys})
 }
@@ -99,7 +116,7 @@ func (a *API) DeleteAPIKey(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if !a.requireWorkspaceAccess(w, r, wsID) { // #688 IDOR guard
+	if !a.mayChange(w, r, wsID) {
 		return
 	}
 	if err := a.APIKeyStore.Delete(r.Context(), wsID, id); err != nil {
@@ -251,7 +268,7 @@ func (a *API) SubmitWorkload(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if !a.requireWorkspaceAccess(w, r, wsID) { // #688 IDOR guard
+	if !a.mayChange(w, r, wsID) {
 		return
 	}
 	for key := range workload.GetLabels() {

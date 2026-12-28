@@ -122,7 +122,8 @@ const (
 	other    = "22222222-2222-4222-8222-222222222222"
 )
 
-func startAll(t *testing.T, w *world) *all {
+// Each test that starts them has a name of its own, for its databases.
+func startAll(t *testing.T, w *world, as string) *all {
 	a := &all{w: w, runs: map[string]*run{}, doors: map[string]map[string]*door{"database": {}, "Valkey": {}, "NATS": {}},
 		// Of nobody in particular: the words of the drivers, of the system and of Go.
 		inner: map[string]string{}}
@@ -136,7 +137,7 @@ func startAll(t *testing.T, w *world) *all {
 			s.secrets = []string{"IOGRID_SERVICE_TOKEN"}
 		}
 		name := s.name
-		s.name += "-answers"
+		s.name += "-" + as
 		r := newRun(t, w, s)
 		a.runs[name] = r
 		way := func(kind, to string) string {
@@ -227,6 +228,7 @@ func startAll(t *testing.T, w *world) *all {
 		t.Fatalf("no API key: %s", answer)
 	}
 	a.names["{apiKey}"] = made.PlaintextKey
+	a.names["{invitation}"] = other
 	return a
 }
 
@@ -538,7 +540,7 @@ var numbered = regexp.MustCompile(`this did not work just now, and it is not you
 // work, with a number, and the log of the service says the rest with the same number.
 func TestNoAnswerSaysWhatIsInside(t *testing.T) {
 	t.Parallel()
-	a := startAll(t, newWorld(t))
+	a := startAll(t, newWorld(t), "answers")
 	routes, connects := published(t), methods()
 	numbers := map[string]string{}
 
@@ -571,6 +573,9 @@ func TestNoAnswerSaysWhatIsInside(t *testing.T) {
 					numbers[found[1]] = state + ", " + c.String()
 					faults++
 				}
+				if strings.Contains(answer, `"account_deleted"`) { // then this test sees only the gate
+					t.Errorf("%s: %s: the account of everybody here is gone", state, c)
+				}
 				low := strings.ToLower(numbered.ReplaceAllString(answer, ""))
 				for word, what := range a.inner {
 					if has(low, strings.ToLower(word)) {
@@ -578,7 +583,16 @@ func TestNoAnswerSaysWhatIsInside(t *testing.T) {
 					}
 				}
 				if want := judge(c, status, answer); want != "" {
-					t.Errorf("%s: %s: %d, want %s:\n%s", state, c, status, want, answer)
+					why := ""
+					if found := numbered.FindStringSubmatch(answer); found != nil {
+						time.Sleep(300 * time.Millisecond) // the log comes through a pipe
+						for line := range strings.Lines(everyLog(a)) {
+							if strings.Contains(line, found[1]) {
+								why += line
+							}
+						}
+					}
+					t.Errorf("%s: %s: %d, want %s:\n%s\n%s", state, c, status, want, answer, why)
 				}
 			})
 		}
@@ -693,4 +707,13 @@ func btoi(b bool) int {
 		return 1
 	}
 	return 0
+}
+
+// everyLog is what all services have written so far: a fault of one passes through another.
+func everyLog(a *all) string {
+	var text strings.Builder
+	for _, r := range a.runs {
+		text.WriteString(r.out.String())
+	}
+	return text.String()
 }

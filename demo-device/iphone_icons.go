@@ -27,10 +27,9 @@ const iconsToCome = "Library/SpringBoard/DesiredIconState.plist"
 // besideHis are the apps of iOS that a new phone has behind his. iOS adds the others by itself.
 var besideHis = []string{"com.apple.Preferences", "com.apple.mobileslideshow", "com.apple.DocumentsApp", "com.apple.mobilecal"}
 
-const onePage = 24 // icons, on an iPhone 17
-
 // arranges gives his apps their icons. In a phone that comes back only those that it did not have the last time: where the others are, or that
-// one has none, he has decided himself.
+// one has none, he has decided himself. One that was a tablet the last time, or is one now and was none, has a home screen that may not know all
+// of them: there each one gets a place that has none.
 func (p *phone) arranges(ctx context.Context) error {
 	if !filepath.IsAbs(p.data) {
 		return errors.New("simctl does not say where the phone has its data")
@@ -39,8 +38,10 @@ func (p *phone) arranges(ctx context.Context) error {
 		return err
 	}
 	file := filepath.Join(p.data, iconList)
-	if b := p.keeps; b != nil && b.file != "" && slices.Contains(b.head.Own, "home-screen") {
-		return adds(ctx, file, slices.DeleteFunc(slices.Clone(p.shall), func(app string) bool { return slices.Contains(b.head.Homes, app) }))
+	if b := p.keeps; b != nil {
+		if has, last := b.hadHome(); has {
+			return p.adds(ctx, file, slices.DeleteFunc(slices.Clone(p.shall), func(app string) bool { return last && slices.Contains(b.head.Homes, app) }))
+		}
 	}
 	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
 		return err
@@ -64,7 +65,7 @@ func newList(his []string) string {
 }
 
 // adds puts them behind what is on the first page, as long as there is room. All others iOS places itself.
-func adds(ctx context.Context, file string, apps []string) error {
+func (p *phone) adds(ctx context.Context, file string, apps []string) error {
 	if len(apps) == 0 {
 		return nil
 	}
@@ -83,13 +84,13 @@ func adds(ctx context.Context, file string, apps []string) error {
 	}
 	full := 0
 	for _, icon := range is.Pages[0] {
-		full += places(icon)
+		full += p.model.takesUp(icon)
 	}
 	for _, app := range apps {
 		if strings.Contains(said, `"`+app+`"`) {
 			continue
 		}
-		if full++; full > onePage {
+		if full++; full > p.model.places {
 			return nil
 		}
 		if _, err := run(ctx, time.Minute, "", "plutil", "-insert", "iconLists.0", "-string", app, "-append", file); err != nil {
@@ -99,8 +100,8 @@ func adds(ctx context.Context, file string, apps []string) error {
 	return nil
 }
 
-// places is how many icons would be where this one is: a widget is larger.
-func places(icon any) int {
+// takesUp is how many icons would be where this one is: a widget is larger.
+func (m model) takesUp(icon any) int {
 	it, _ := icon.(map[string]any)
 	switch size, _ := it["gridSize"].(string); size {
 	case "":
@@ -110,5 +111,5 @@ func places(icon any) int {
 	case "medium":
 		return 8
 	}
-	return onePage
+	return m.places
 }

@@ -293,13 +293,13 @@ func TestQuieten(t *testing.T) {
 }
 
 func TestChoose(t *testing.T) {
-	if p, err := choose(phones); err != nil || p.UDID != "SEVENTEEN" {
+	if p, err := choose(phones, ""); err != nil || p.UDID != "SEVENTEEN" {
 		t.Fatalf("%+v, %v", p, err)
 	}
-	if p, err := choose(strings.ReplaceAll(phones, "iPhone 1", "iPhone Air 1")); err != nil || p.UDID != "E" && p.UDID != "PRO" && p.UDID != "SEVENTEEN" && p.UDID != "SIXTEEN" {
+	if p, err := choose(strings.ReplaceAll(phones, "iPhone 1", "iPhone Air 1"), ""); err != nil || !strings.HasPrefix(p.UDID, "PRO") && p.UDID != "E" && p.UDID != "SEVENTEEN" && p.UDID != "SIXTEEN" {
 		t.Fatalf("no plain one: %+v, %v", p, err)
 	}
-	if _, err := choose(`{"devices":{}}`); err == nil {
+	if _, err := choose(`{"devices":{}}`, ""); err == nil {
 		t.Fatal("no phone, no error")
 	}
 }

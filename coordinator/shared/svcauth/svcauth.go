@@ -34,6 +34,11 @@ func FromEnv(log *slog.Logger) string {
 // of it is worth nothing without a place inside the cluster.
 const OutsideHeader = "X-Iogrid-From-Outside"
 
+// UserTokenHeader carries the access token of a user himself, beside the service token. The
+// service token says which of us calls, and that service only names a user. This one proves
+// that he is there: identity-svc has signed it, so it is worth the same wherever it comes from.
+const UserTokenHeader = "X-Iogrid-User-Token"
+
 // Bearer returns the credential of an "Authorization: Bearer" header, or "".
 func Bearer(h http.Header) string {
 	const scheme = "bearer "

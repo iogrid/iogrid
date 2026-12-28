@@ -25,6 +25,7 @@ type programParts struct {
 	ctx       context.Context
 	logger    *slog.Logger
 	pool      *pgxpool.Pool // nil without a database
+	builds    *builds.Service
 	validator auth.Validator
 	ledger    *credit.Client
 	callers   *workload.Receiver
@@ -46,12 +47,20 @@ type programParts struct {
 // The second answer is what of them runs on some computers, nil while they are off.
 func buildPrograms(p programParts) (func(chi.Router), func(context.Context, string, []string) ([]builds.Running, error)) {
 	h := programs.HTTP{
-		Validator:    p.validator,
+		Validator:    auth.WhileOpen(p.validator, p.builds.Closed),
 		ServiceToken: strings.TrimSpace(os.Getenv(svcauth.EnvVar)),
 		QueueToken:   os.Getenv("BUILD_GATEWAY_DISPATCH_TOKEN"),
 		Callers:      p.callers,
 	}
 	if !onOff(p.logger, "BUILD_GATEWAY_PROGRAMS") {
+		if p.pool != nil { // what ran before goes with its workspace all the same, and holds back whoever has ordered it
+			tables := programs.NewTables(p.pool)
+			if err := tables.EnsureAll(p.ctx); err != nil {
+				refuse(p.logger, err.Error())
+			}
+			p.builds.EndsWith(tables.EndWorkspace)
+			p.builds.EndsWithPerson(tables.EndPerson)
+		}
 		return h.Mount, nil // which says that they are off
 	}
 	queue, ok := buildDispatcher(p.logger).(programs.Queue)
@@ -80,6 +89,8 @@ func buildPrograms(p programParts) (func(chi.Router), func(context.Context, stri
 		refuse(p.logger, "BUILD_GATEWAY_PROGRAMS: "+err.Error())
 	}
 	maps.Copy(server.LargerBodies, programs.LargerBodies)
+	p.builds.EndsWith(s.EndWorkspace)
+	p.builds.EndsWithPerson(s.EndPerson)
 	go s.Run(p.ctx)
 	p.logger.InfoContext(p.ctx, "customers' programs", "ours", len(ours))
 	h.Service = s

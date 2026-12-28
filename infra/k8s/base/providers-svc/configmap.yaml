@@ -11,6 +11,9 @@ metadata:
     app.kubernetes.io/part-of: iogrid
     app.kubernetes.io/component: providers
 data:
+  # Hears when a computer is ready or silent, for a mail to its owner
+  # (docs/adr/0017-mails-that-people-need.md).
+  IDENTITY_SVC_URL: "http://identity-svc.iogrid.svc.cluster.local:8080"
   GEOIP_DB_PATH: "/var/lib/iogrid/geoip/dbip-city-lite.mmdb"
   # Addresses and CIDR ranges of carriers' NATs, with commas between them. Homes
   # behind any other address that three or more owners share are not told it and

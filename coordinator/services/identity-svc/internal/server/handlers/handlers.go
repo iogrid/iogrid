@@ -15,6 +15,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/auth"
+	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/mails"
 	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/oauth/google"
 	authmw "github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/server/middleware"
 	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/store"
@@ -35,6 +36,8 @@ type API struct {
 	Auth   *auth.Service
 	Store  *store.Store
 	Logger *slog.Logger
+	// Mails is the outbox of what people need to know. Without one nothing is written.
+	Mails *mails.Box
 }
 
 // New constructs an API.
@@ -625,7 +628,7 @@ func (a *API) getNotificationPrefs(w http.ResponseWriter, r *http.Request) {
 	if user.NotificationPrefs != nil && *user.NotificationPrefs != "" {
 		prefs = json.RawMessage(*user.NotificationPrefs)
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"prefs": prefs})
+	writeJSON(w, http.StatusOK, map[string]any{"prefs": prefs, "mails": a.Mails.On()})
 }
 
 // setNotificationPrefs persists the caller's notification preferences.

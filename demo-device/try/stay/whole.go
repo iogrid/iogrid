@@ -163,6 +163,11 @@ func (t *trial) runWhole(o ofOwner) error {
 		if err := v.ready(); err != nil {
 			return nil, err
 		}
+		if one, ok := o.(interface{ took() error }); ok {
+			if err := one.took(); err != nil {
+				return nil, err
+			}
+		}
 		if unlocks != nil {
 			unlocks(v)
 		}

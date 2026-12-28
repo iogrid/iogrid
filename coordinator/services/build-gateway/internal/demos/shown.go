@@ -57,7 +57,7 @@ HAVING count(*) FILTER (WHERE d.status <> 'ended') > 0
 		err = row.Scan(&l.ID, &l.BuildID, &l.Artifact, &l.App, &l.Platform, &l.Size, &l.CreatedAt, &expires, &starts, &l.IdleSeconds, &l.MaxMinutes, &l.EndedAt, &l.EndedWhy,
 			&l.Over, &l.Visits, &l.Orders, &open, &since)
 		l.setLimits(expires, starts)
-		l.Size = l.Size.On(l.Platform)
+		l.Size = l.Size.OfLink(l.Platform)
 		if open != nil {
 			l.Open = &Visit{ID: *open, Since: since}
 		}

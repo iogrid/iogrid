@@ -76,7 +76,7 @@ const HomeScreen = ({ kind, apps, paused }: { kind: PhoneKind; apps: string[]; p
 export function Phone({ kind = "ios", form, size, state = "open", apps = [], children, className }: PhoneProps) {
   const fresh = state === "new";
   return (
-    <div className={cn("ph", form && `f-${form}`, state === "paused" && "dim", fresh && "ghost", className)} style={size === undefined ? undefined : { fontSize: form ? `calc(${size}px * var(--fit, 1))` : size }} aria-hidden="true">
+    <div className={cn("ph", form && `${kind === "ios" ? "i" : "f"}-${form}`, state === "paused" && "dim", fresh && "ghost", className)} style={size === undefined ? undefined : { fontSize: form ? `calc(${size}px * var(--fit, 1))` : size }} aria-hidden="true">
       <div className="scr">
         {fresh ? (
           <svg viewBox="0 0 24 24" width={(size ?? 3) * 11} fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round">

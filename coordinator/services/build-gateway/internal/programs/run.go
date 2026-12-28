@@ -93,8 +93,11 @@ func (s *Service) wake() {
 }
 
 // Pass looks once at the runs that are due now, and says how many there were.
-func (s *Service) Pass(ctx context.Context) int {
-	ids, until, err := s.claim(ctx, atOnce)
+func (s *Service) Pass(ctx context.Context) int { return s.pass(ctx, `true`) }
+
+// pass is Pass for the runs that where names.
+func (s *Service) pass(ctx context.Context, where string, args ...any) int {
+	ids, until, err := s.claim(ctx, atOnce, where, args...)
 	if err != nil {
 		if ctx.Err() == nil {
 			s.Logger.WarnContext(ctx, "the runs that are due are not known", "err", err)
@@ -265,7 +268,7 @@ func (s *Service) end(p *program, r *run, st workloadclient.ProgramState, now ti
 		r.State = Ended
 		return nil
 	case p.StopAt != nil:
-		r.State, r.Reason = Stopped, "You stopped it."
+		r.State, r.Reason = Stopped, cmp.Or(p.StopWhy, "You stopped it.")
 		return nil
 	case r.Refused != "":
 		r.State, r.Reason = Stopped, whyStopped(r.Refused)

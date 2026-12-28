@@ -107,6 +107,12 @@ func main() {
 		logger.Warn("apiKeyStore: in-memory fallback (BILLING_SVC_URL unset) — keys won't validate against vpn-svc/proxy-gateway")
 	}
 
+	// Accounts whose time has come, and the keys of whoever has left a team.
+	rounds := handlers.New(clientSet, apiKeyStore, logger)
+	rounds.BuildsOff = cfg.BuildsOff
+	rounds.TelemetrySvcURL = cfg.TelemetrySvcURL
+	go rounds.Rounds(ctx)
+
 	hr := health.New()
 	hr.MarkReady()
 

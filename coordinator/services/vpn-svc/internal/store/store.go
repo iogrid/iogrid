@@ -95,7 +95,9 @@ type Store interface {
 	// ConfirmWorkingCandidate marks a candidate as the preferred one for a session.
 	ConfirmWorkingCandidate(ctx context.Context, sessionID uuid.UUID, candidate *pb.IceCandidate) error
 
-	// CleanupExpiredCandidates deletes expired ICE candidates.
+	// CleanupExpiredCandidates deletes the network addresses that a
+	// computer reported and that nothing reads any more: they have expired,
+	// and an hour later the middle latency of a region no longer counts them.
 	CleanupExpiredCandidates(ctx context.Context) error
 
 	// CleanupStaleSessions marks sessions terminated if they haven't
