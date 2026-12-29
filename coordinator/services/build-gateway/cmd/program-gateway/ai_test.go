@@ -68,6 +68,14 @@ func TestBuildAI(t *testing.T) {
 	}
 }
 
+func TestTheLineNeedsBilling(t *testing.T) {
+	t.Setenv("PROGRAM_GATEWAY_LINE", "on")
+	t.Setenv("BILLING_SVC_URL", "")
+	if _, _, err := buildLine(t.Context(), parts{logger: slog.New(slog.DiscardHandler), settings: auth.NewStaticValidator()}); err == nil || !strings.Contains(err.Error(), "BILLING_SVC_URL") {
+		t.Errorf("without billing-svc no key of the website could ever be let in: %v", err)
+	}
+}
+
 func TestAskForComputers(t *testing.T) {
 	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/internal/v1/providers/pc-1/build-trust" || r.Header.Get("Authorization") == "" {

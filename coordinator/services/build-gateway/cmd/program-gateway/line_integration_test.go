@@ -371,6 +371,7 @@ func build(t *testing.T) *house {
 	t.Cleanup(providers.Close)
 	h.env = []string{
 		"DATABASE_URL=" + dsn, "PROVIDERS_SVC_URL=" + providers.URL, "IOGRID_SERVICE_TOKEN=" + token, "PROGRAM_GATEWAY_LINE=on",
+		"BILLING_SVC_URL=http://127.0.0.1:1", // the keys here are of the settings, and need nobody
 		"BUILD_GATEWAY_STATIC_API_KEYS=" + mine + "=" + mySpace + ":u;" + his + "=" + hisSpace + ":u", "GORACE=halt_on_error=1",
 	}
 	if h.db, err = pgxpool.New(t.Context(), dsn); err != nil {

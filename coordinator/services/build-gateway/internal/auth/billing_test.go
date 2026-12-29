@@ -101,6 +101,50 @@ func TestBilling(t *testing.T) {
 	}
 }
 
+// forOne lets each key in for one scope alone.
+type forOne struct {
+	billingv1connect.UnimplementedApiKeyServiceHandler
+	scope string
+}
+
+func (f forOne) ValidateApiKey(_ context.Context, r *connect.Request[billingv1.ValidateApiKeyRequest]) (*connect.Response[billingv1.ValidateApiKeyResponse], error) {
+	id := func(v string) *commonv1.UUID { return &commonv1.UUID{Value: v} }
+	return connect.NewResponse(&billingv1.ValidateApiKeyResponse{Valid: r.Msg.GetScope() == f.scope, WorkspaceId: id("ws"), KeyId: id("key"), UserId: id("person")}), nil
+}
+
+// What one door has let in and remembers opens no other, and a workspace that is over has no key at any.
+func TestCustomers(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.Handle(billingv1connect.NewApiKeyServiceHandler(forOne{scope: "ai"}))
+	s := httptest.NewServer(mux)
+	defer s.Close()
+	var over bool
+	closed := func(context.Context, string) (bool, error) { return over, nil }
+	settings := NewStaticValidator()
+	settings.Add("a key of the settings", Identity{WorkspaceID: "ours", KeyName: "settings:ours/"})
+	ai, programs := Customers(settings, s.URL, "ai", nil, closed), Customers(settings, s.URL, "programs", nil, closed)
+	key := "iog_" + strings.Repeat("a", 64)
+	for range 2 {
+		if got, err := ai.Validate(t.Context(), key); err != nil || got.WorkspaceID != "ws" {
+			t.Errorf("a key for the AI at the AI: %+v, %v", got, err)
+		}
+		if got, err := programs.Validate(t.Context(), key); !errors.Is(err, ErrInvalidKey) || got != (Identity{}) {
+			t.Errorf("a key for the AI at the programs: %+v, %v", got, err)
+		}
+	}
+	for _, door := range []Validator{ai, programs} {
+		if got, err := door.Validate(t.Context(), "a key of the settings"); err != nil || got.WorkspaceID != "ours" {
+			t.Errorf("a key of the settings: %+v, %v", got, err)
+		}
+	}
+	over = true
+	for _, k := range []string{key, "a key of the settings"} {
+		if _, err := ai.Validate(t.Context(), k); !errors.Is(err, ErrInvalidKey) {
+			t.Errorf("the workspace is over: %v", err)
+		}
+	}
+}
+
 type busy struct {
 	billingv1connect.UnimplementedApiKeyServiceHandler
 	now, most atomic.Int64

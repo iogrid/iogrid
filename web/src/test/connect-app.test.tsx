@@ -188,6 +188,19 @@ describe("the code", () => {
     expect(screen.getByLabelText("The code")).toHaveValue("");
   });
 
+  it("that wants to run programs says that they go on without the key", async () => {
+    open();
+    await heading("Connect “Agenity”?");
+    expect(screen.queryByText("What stays")).toBeNull();
+    cleanup();
+    answers["/api/v1/customer/connect/look"] = () => Response.json({ name: "Agenity", scope: "programs", code: CODE, until: "2030-01-02T03:04:05Z" });
+    open();
+    await heading("Connect “Agenity”?");
+    expect(screen.getByText(/wants to run programs on ioGrid, and you pay for it/)).toBeInTheDocument();
+    expect(screen.getByText(/goes on and costs until it is stopped, also when the key has ended/)).toBeInTheDocument();
+    expect(screen.getByText(/^At most 500 GRID a day/)).toBeInTheDocument();
+  });
+
   it("of something that this page has no words for gets no yes", async () => {
     answers["/api/v1/customer/connect/look"] = () => Response.json({ name: "Agenity", scope: "everything", code: CODE, until: "2030-01-02T03:04:05Z" });
     open();

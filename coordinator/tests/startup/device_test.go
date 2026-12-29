@@ -15,7 +15,10 @@ import (
 // knows whose it is. It opens one thing, and goes with whoever has said yes.
 func TestAProgramGetsItsKeyByAYes(t *testing.T) {
 	t.Parallel()
-	p := startPeople(t, "device")
+	p := startPeople(t, "device", func(a *all) {
+		a.runs["build-gateway"].env["BUILD_GATEWAY_PROGRAMS"] = "on"
+		a.runs["program-gateway"].env["PROGRAM_GATEWAY_LINE"] = "on"
+	})
 	p.joins(t)
 	program := func(path, body string, want int) map[string]any {
 		t.Helper()
@@ -30,9 +33,9 @@ func TestAProgramGetsItsKeyByAYes(t *testing.T) {
 		}
 		return said
 	}
-	asks := func() (seen, comes string) {
+	asks := func(scope string) (seen, comes string) {
 		t.Helper()
-		asked := program("/v1/device/code", `{"client_id":"agenity","client_name":"mark-of-a-program","scope":"ai"}`, 200)
+		asked := program("/v1/device/code", `{"client_id":"agenity","client_name":"mark-of-a-program","scope":"`+scope+`"}`, 200)
 		seen, _ = asked["user_code"].(string)
 		mine, _ := asked["device_code"].(string)
 		return seen, `{"grant_type":"urn:ietf:params:oauth:grant-type:device_code","client_id":"agenity","device_code":"` + mine + `"}`
@@ -59,7 +62,7 @@ func TestAProgramGetsItsKeyByAYes(t *testing.T) {
 		return `{"code":"` + code + `","yes":true,"workspace_id":"` + somebody + `"}`
 	}
 
-	code, comes := asks()
+	code, comes := asks("ai")
 	if said := program("/v1/device/token", comes, 400); said["error"] != "authorization_pending" {
 		t.Fatalf("before the yes: %v", said)
 	}
@@ -80,25 +83,52 @@ func TestAProgramGetsItsKeyByAYes(t *testing.T) {
 	if list := p.as(t, somebody, "GET", "/api/v1/customer/api-keys?workspace_id="+somebody, "", 200); !strings.Contains(string(list), "mark-of-a-program") || strings.Contains(string(list), key) {
 		t.Fatalf("the keys of the workspace: %s", list)
 	}
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+p.runs["build-gateway"].health+"/v1/builds", nil)
-	if err != nil {
-		t.Fatal(err)
+
+	// The key for programs opens both doors for programs, that of build-gateway and that of program-gateway.
+	code, comes = asks("programs")
+	into(t, p.as(t, other, "POST", customer+"/look", `{"code":"`+code+`"}`, 200), &ask)
+	if ask.Scope != "programs" {
+		t.Fatalf("the person sees %+v", ask)
 	}
-	req.Header.Set("Authorization", "Bearer "+key)
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatal(err)
+	p.as(t, other, "POST", customer, yes(code), 204)
+	forPrograms, _ := program("/v1/device/token", comes, 200)["access_token"].(string)
+	if !opens(forPrograms, "programs") || opens(forPrograms, "ai") || opens(forPrograms, "") {
+		t.Fatal("the key is good for programs, and for nothing else")
 	}
-	if _ = resp.Body.Close(); resp.StatusCode/100 != 4 {
-		t.Errorf("a key for the AI sees the builds: %d", resp.StatusCode)
+	byHand := p.key(t, other) // for nothing in particular
+	if !opens(byHand, "ai") || opens(byHand, "programs") {
+		t.Error("nobody has said yes to programs for a key that names nothing")
+	}
+	for _, c := range []struct {
+		service, path string
+		ai, programs  int
+	}{
+		{"build-gateway", "/v1/programs", 401, 200},
+		{"program-gateway", "/v1/programs/" + strings.Repeat("a", 32) + "/http/", 401, 404}, // there is no such program
+		{"build-gateway", "/v1/builds", 401, 401},
+	} {
+		for as, want := range map[string]int{key: c.ai, forPrograms: c.programs, byHand: 401} {
+			req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+p.runs[c.service].health+c.path, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.Header.Set("Authorization", "Bearer "+as)
+			resp, err := http.DefaultClient.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _ = resp.Body.Close(); resp.StatusCode != want {
+				t.Errorf("%s %s: %d, want %d; the key for programs: %t", c.service, c.path, resp.StatusCode, want, as == forPrograms)
+			}
+		}
 	}
 
 	// They leave the team. The key ends in that call, and a yes that they have just said brings none.
-	code, comes = asks()
+	code, comes = asks("ai")
 	p.as(t, other, "POST", customer, yes(code), 204)
 	p.as(t, somebody, "DELETE", "/api/v1/workspaces/"+somebody+"/members/"+other, "", 204)
-	if opens(key, "ai") {
-		t.Error("the key of somebody who has left still opens")
+	if opens(key, "ai") || opens(forPrograms, "programs") {
+		t.Error("a key of somebody who has left still opens")
 	}
 	if said := program("/v1/device/token", comes, 400); said["error"] != "access_denied" {
 		t.Errorf("a yes of somebody who has left: %v", said)

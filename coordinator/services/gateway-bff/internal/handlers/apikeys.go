@@ -21,12 +21,13 @@ type APIKey struct {
 	// Prefix is the first 8 chars of the secret — used by the UI to
 	// show "iog_abcd...xyz" so the user can identify the key after
 	// creation without re-fetching the plaintext.
-	Prefix      string    `json:"prefix"`
-	CreatedAt   time.Time `json:"created_at"`
-	LastUsedAt  *time.Time `json:"last_used_at,omitempty"`
+	Prefix     string     `json:"prefix"`
+	Scope      string     `json:"scope,omitempty"` // "ai" or "programs": what alone it is good for
+	CreatedAt  time.Time  `json:"created_at"`
+	LastUsedAt *time.Time `json:"last_used_at,omitempty"`
 	// Plaintext is set ONLY in the immediate response to Create. The
 	// store NEVER returns it on subsequent Get/List.
-	Plaintext   string `json:"plaintext,omitempty"`
+	Plaintext string `json:"plaintext,omitempty"`
 	// NoMaker is set in a list only, see ListAPIKeys.
 	NoMaker bool `json:"no_maker,omitempty"`
 }

@@ -18,9 +18,9 @@ interface Ask {
 }
 
 /** What a key of each kind is good for, in words. A kind that is not here is not given away with this page. */
-const MAY: Record<string, { lead: string; what: string }> = {
+const MAY: Record<string, { lead: string; what: string; after?: string; most?: string }> = {
   ai: { lead: "use the AI of ioGrid", what: "Talk, listen and write with the AI of ioGrid. Nothing else." },
-  programs: { lead: "run programs on ioGrid", what: "Start programs on computers of ioGrid, look at them and stop them. Nothing else." },
+  programs: { lead: "run programs on ioGrid", what: "Start programs on computers of ioGrid, and use, see and stop all programs of this balance, also those that others have started. Nothing else.", after: "A program that runs goes on and costs until it is stopped, also when the key has ended. You see and stop them under “Computers”.", most: "At most 500 GRID a day for all programs of this balance together, and never more than the balance." },
 };
 
 const GONE = "Nobody waits with this code. It is good for ten minutes and for one answer: start again in your program, and it shows a new one.";
@@ -212,6 +212,8 @@ function Question({
         <Rows label="What a yes means">
           <Row title="What it may do" more={may.what} />
           <Row title="How long" more={`Until you end the key “${ask.name}” under “Builds and keys”.`} />
+          {may.after ? <Row title="What stays" more={may.after} /> : null}
+          {may.most ? <Row title="What it can cost" more={may.most} /> : null}
           <Row title="Who pays" more={all.length > 1 ? "The balance that you choose here." : `Your balance${account ? `, ${account}` : ""}.`} />
         </Rows>
         {all.length > 1 ? (

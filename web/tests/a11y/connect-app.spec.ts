@@ -34,6 +34,14 @@ const STATES: Record<string, State> = {
       await expect(page.getByRole("button", { name: "Yes, connect it" }), "as he sees it after a second").toBeEnabled();
     },
   },
+  programs: {
+    path: `/connect/app?code=${CODE}`,
+    look: { status: 200, json: { ...ASK, scope: "programs" } },
+    then: async (page) => {
+      await expect(page.getByText(/goes on and costs until it is stopped/)).toBeVisible();
+      await expect(page.getByRole("button", { name: "Yes, connect it" })).toBeEnabled();
+    },
+  },
   teams: { path: `/connect/app?code=${CODE}`, teams: true, then: (page) => expect(page.getByRole("radio", { name: "Garden" })).toBeVisible() },
   yes: {
     path: "/connect/app",

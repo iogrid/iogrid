@@ -204,7 +204,7 @@ func newWorld(t *testing.T) *world {
 		"WORKLOADS_SVC_URL=" + w.workloads.url(), "BILLING_SVC_URL=" + w.billing.url(), "BUILD_GATEWAY_URL=" + w.gateway.url(),
 	}, common...)
 	w.lines.env = append([]string{
-		"DATABASE_URL=" + w.gateway.db.Config().ConnString(), "PROVIDERS_SVC_URL=" + w.providers.url(), "PROGRAM_GATEWAY_LINE=on",
+		"DATABASE_URL=" + w.gateway.db.Config().ConnString(), "PROVIDERS_SVC_URL=" + w.providers.url(), "PROGRAM_GATEWAY_LINE=on", "BILLING_SVC_URL=" + w.billing.url(),
 	}, append(keys, common...)...)
 	for _, s := range []*service{w.pages, w.lines} {
 		t.Cleanup(s.kill)

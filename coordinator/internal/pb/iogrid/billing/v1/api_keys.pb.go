@@ -56,7 +56,7 @@ type ApiKey struct {
 	LastUsedAt *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=last_used_at,json=lastUsedAt,proto3" json:"last_used_at,omitempty"`
 	// Set when the key was revoked; nil when active.
 	RevokedAt *timestamppb.Timestamp `protobuf:"bytes,8,opt,name=revoked_at,json=revokedAt,proto3" json:"revoked_at,omitempty"`
-	// The one thing that the key is good for, "ai" or "programs"; empty: everything.
+	// The one thing that the key is good for, "ai" or "programs"; empty: all but programs.
 	Scope string `protobuf:"bytes,9,opt,name=scope,proto3" json:"scope,omitempty"`
 }
 
@@ -162,7 +162,7 @@ type CreateApiKeyRequest struct {
 
 	WorkspaceId *v1.UUID `protobuf:"bytes,1,opt,name=workspace_id,json=workspaceId,proto3" json:"workspace_id,omitempty"`
 	Label       string   `protobuf:"bytes,2,opt,name=label,proto3" json:"label,omitempty"`
-	// The one thing that the key is good for, "ai" or "programs"; empty: everything.
+	// The one thing that the key is good for, "ai" or "programs"; empty: all but programs.
 	Scope string `protobuf:"bytes,3,opt,name=scope,proto3" json:"scope,omitempty"`
 	// The person who makes it. A call at this person's own computer is free, and the key ends with
 	// the person's account. Empty when the caller does not say.

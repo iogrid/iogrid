@@ -32,7 +32,8 @@ type programParts struct {
 }
 
 // buildPrograms returns the routes for a customer's own programs (docs/contracts/programs-v1.md). The requests
-// to a program are not here: program-gateway passes them on.
+// to a program are not here: program-gateway passes them on. Both take the keys that the operator gives out, and
+// those from the website that are good for programs.
 //
 //	BUILD_GATEWAY_PROGRAMS           on or off (default). Orders are taken only when this is on. It needs
 //	                                 DATABASE_URL, WORKLOADS_SVC_URL, PROVIDERS_SVC_URL and
@@ -41,13 +42,15 @@ type programParts struct {
 //	BUILD_GATEWAY_PROGRAMS_RUNS      copies of programs of a workspace at the same time, default 20.
 //	BUILD_GATEWAY_PROGRAMS_PER_HOUR  orders of a workspace in an hour, default 60.
 //	BUILD_GATEWAY_PROGRAMS_GRID      what the programs of a workspace may cost in a day, in GRID, default 500.
+//	                                 The page /connect/app names the 500 before a yes.
 //	BUILD_GATEWAY_PROGRAMS_OURS      the workspaces of ioGrid's own programs, separated by commas. They go
 //	                                 first, have no limits and cost nothing. Without it there are none.
 //
 // The second answer is what of them runs on some computers, nil while they are off.
 func buildPrograms(p programParts) (func(chi.Router), func(context.Context, string, []string) ([]builds.Running, error)) {
+	billing := os.Getenv("BILLING_SVC_URL") // buildCredit has refused to start without it
 	h := programs.HTTP{
-		Validator:    auth.WhileOpen(p.validator, p.builds.Closed),
+		Validator:    auth.Customers(p.validator, billing, "programs", svcauth.Transport(os.Getenv(svcauth.EnvVar), workload.Transport(nil, map[string]string{workload.BillingSvc: billing})), p.builds.Closed),
 		ServiceToken: strings.TrimSpace(os.Getenv(svcauth.EnvVar)),
 		QueueToken:   os.Getenv("BUILD_GATEWAY_DISPATCH_TOKEN"),
 		Callers:      p.callers,

@@ -44,8 +44,8 @@ func TestAKeyForOneThing(t *testing.T) {
 		by    *commonv1.UUID
 		good  map[string]bool
 	}{
-		{"", person, map[string]bool{"": true, "ai": true, "programs": true}},
-		{"", nil, map[string]bool{"": true, "ai": true, "programs": true}}, // as a gateway-bff from before makes it
+		{"", person, map[string]bool{"": true, "ai": true, "programs": false}},
+		{"", nil, map[string]bool{"": true, "ai": true, "programs": false}}, // as a gateway-bff from before makes it
 		{"ai", person, map[string]bool{"": false, "ai": true, "programs": false, "AI": false}},
 		{"programs", person, map[string]bool{"": false, "ai": false, "programs": true}},
 	} {
