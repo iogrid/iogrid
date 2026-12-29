@@ -221,7 +221,7 @@ func TestOneYesIsForOneKeyAlsoWhenItIsLost(t *testing.T) {
 	w.comes(a, ErrLate)
 	w.keys.err = nil
 	w.later(pause)
-	w.comes(a, ErrGrant)
+	w.comes(a, ErrLate) // also when it had hung up the first time
 }
 
 func TestWhoMayGiveNoKeyAwayAnyMoreGivesNone(t *testing.T) {

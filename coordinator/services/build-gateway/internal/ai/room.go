@@ -21,8 +21,8 @@ const (
 	maxSite = 100 << 20
 
 	// whole is how long a body may take to arrive. idle alone ends none that sends a byte now and then, and so
-	// keeps the memory from the others. The largest sound needs a line of 1.2 Mbit/s.
-	whole = 3 * time.Minute
+	// keeps the memory from the others. The largest sound needs a line of 0.7 Mbit/s.
+	whole = 5 * time.Minute
 )
 
 var errNoRoom = errors.New("ai: there is no memory for this body now")

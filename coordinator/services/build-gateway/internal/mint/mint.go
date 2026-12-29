@@ -91,11 +91,17 @@ func (m *Maker) Mint(ctx context.Context, workspaceID, userID, name, scope strin
 	return made.Msg.GetPlaintextKey(), nil
 }
 
-// never says that billing-svc has made no key for sure: it says so itself, or nobody has reached it. After any other
-// error it may have made one, and only its answer is lost.
+// never says that billing-svc has made no key for sure: it has refused the question, or nobody has reached it. After
+// any other error it may have made one: only its answer is lost, or it had a fault when the key was written down.
 func never(err error) bool {
-	op, ok := errors.AsType[*net.OpError](err)
-	return connect.IsWireError(err) || ok && op.Op == "dial"
+	if op, ok := errors.AsType[*net.OpError](err); ok && op.Op == "dial" {
+		return true
+	}
+	switch connect.CodeOf(err) {
+	case connect.CodeInvalidArgument, connect.CodeUnauthenticated, connect.CodePermissionDenied, connect.CodeFailedPrecondition:
+		return connect.IsWireError(err)
+	}
+	return false
 }
 
 // note tells identity-svc who has made the key.

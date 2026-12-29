@@ -161,7 +161,7 @@ func (s *Service) Token(ctx context.Context, client, device string) (string, err
 	case errors.Is(err, ErrMaybe):
 		// One yes is for one key. The program begins again, and so does the person.
 		s.logger.ErrorContext(ctx, "a yes is used up without a key", slog.String("error", err.Error()))
-		err = ErrLate
+		next, err = lost, ErrLate
 	case err != nil:
 		next = allowed // the person has said yes, so the program may come for it again
 	}
@@ -251,6 +251,7 @@ const (
 	making  = "making"  // it came, and the key is being made
 	done    = "done"    // it has it
 	refused = "refused"
+	lost    = "lost" // there may be a key, and nobody has it
 )
 
 // Tables are the questions in the database.
@@ -333,7 +334,7 @@ SELECT client, state, ends_at, asked_at, pause_s, workspace_id, user_id, name, s
 		case state == refused:
 			answer = ErrNo
 			return nil
-		case !now.Before(ends):
+		case state == lost || !now.Before(ends):
 			answer = ErrLate
 			return nil
 		case last != nil && now.Before(last.Add(time.Duration(seconds)*time.Second-early)):

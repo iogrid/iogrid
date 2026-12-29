@@ -145,25 +145,36 @@ export function ConnectApp({ code, account }: { code: string; account: string })
 /**
  * Whether this page has been in front for a second without a break. Somebody else's page can lead itself here behind a
  * small window of its own and ask for a double click: the first closes the window, and the second would be our yes.
+ * A window that floats above all others takes no focus away, so the second also begins again when a mouse comes in, and
+ * with each press that is too early. Such a press lands here, so the page is in front, also in a browser that does not say so.
  */
 function useInFront() {
   const [is, setIs] = React.useState(false);
   React.useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const begin = () => {
+    let ready = false;
+    const begin = (pressed = false) => {
       clearTimeout(timer);
+      ready = false;
       setIs(false);
-      if (document.visibilityState === "visible" && document.hasFocus()) timer = setTimeout(() => setIs(true), 1_000);
+      if (document.visibilityState !== "visible" || !(pressed || document.hasFocus())) return;
+      timer = setTimeout(() => {
+        ready = true;
+        setIs(true);
+      }, 1_000);
     };
     begin();
-    window.addEventListener("focus", begin);
-    window.addEventListener("blur", begin);
-    document.addEventListener("visibilitychange", begin);
+    const stop = new AbortController();
+    const { signal } = stop;
+    // The first four come only for the window and the page themselves, and not for what is in it.
+    window.addEventListener("focus", () => begin(), { signal });
+    window.addEventListener("blur", () => begin(), { signal });
+    document.addEventListener("visibilitychange", () => begin(), { signal });
+    document.documentElement.addEventListener("pointerenter", (e) => e.pointerType === "mouse" && begin(true), { signal });
+    document.addEventListener("pointerdown", () => ready || begin(true), { signal, capture: true });
     return () => {
       clearTimeout(timer);
-      window.removeEventListener("focus", begin);
-      window.removeEventListener("blur", begin);
-      document.removeEventListener("visibilitychange", begin);
+      stop.abort();
     };
   }, []);
   return is;

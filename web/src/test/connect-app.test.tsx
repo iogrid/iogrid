@@ -116,6 +116,32 @@ describe("a program that asks for a key", () => {
     expect(asked).toHaveLength(1);
   });
 
+  it("gets no yes from a mouse that has just come in, nor from quick clicks, and one in a browser that never says it is in front", async () => {
+    front = false;
+    open();
+    await heading(/Connect/);
+    const wait = (ms: number) => act(() => new Promise<void>((done) => setTimeout(done, ms)));
+    const press = () => fireEvent.pointerDown(button("Yes, connect it"));
+    await wait(1_100);
+    expect(button("Yes, connect it")).toBeDisabled();
+    for (let i = 0; i < 4; i++) {
+      press();
+      await wait(400);
+    }
+    expect(button("Yes, connect it"), "each press begins the second again").toBeDisabled();
+    await wait(700);
+    expect(button("Yes, connect it"), "he is here: he has pressed").toBeEnabled();
+    press();
+    expect(button("Yes, connect it"), "and this press counts").toBeEnabled();
+    fireEvent(document.documentElement, Object.assign(new Event("pointerenter"), { pointerType: "touch" }));
+    expect(button("Yes, connect it"), "a finger comes in with every press").toBeEnabled();
+    fireEvent(document.documentElement, Object.assign(new Event("pointerenter"), { pointerType: "mouse" }));
+    expect(button("Yes, connect it"), "a window that floated above it has closed").toBeDisabled();
+    await wait(1_100);
+    await yes();
+    await heading("Connected.");
+  });
+
   it("gets no yes before it is known who pays, and a no at any time", async () => {
     mine = { id: null, error: "HTTP 503", all: [] };
     open();

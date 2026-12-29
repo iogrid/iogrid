@@ -125,7 +125,9 @@ func TestMintSaysWhenThereMayBeAKey(t *testing.T) {
 		lost  string // the call whose answer does not arrive
 		maybe bool
 	}{
-		"billing-svc says no":                       {both{refuse: connect.NewError(connect.CodeUnavailable, errors.New("away"))}, "", false},
+		"billing-svc says no":                       {both{refuse: connect.NewError(connect.CodePermissionDenied, errors.New("no"))}, "", false},
+		"billing-svc has a fault":                   {both{refuse: connect.NewError(connect.CodeInternal, errors.New("read it again"))}, "", true},
+		"its database goes away":                    {both{refuse: connect.NewError(connect.CodeUnavailable, errors.New("away"))}, "", true},
 		"the answer with the key is lost":           {both{text: "the key", status: http.StatusNoContent}, "CreateApiKey", true},
 		"it is not noted, and ends":                 {both{text: "the key", status: http.StatusInternalServerError}, "", false},
 		"it is not noted, and nobody knows its end": {both{text: "the key", status: http.StatusInternalServerError}, "RevokeApiKey", true},
