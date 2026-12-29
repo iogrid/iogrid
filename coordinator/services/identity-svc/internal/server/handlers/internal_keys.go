@@ -13,7 +13,8 @@ import (
 )
 
 // Who has made which API key, so that it ends with the membership of its maker. gateway-bff says it
-// here when it has made one, and ends those that this service names:
+// here when it has made one, and ends those that this service names. build-gateway only says it, of a
+// key for a program that its maker has said yes to:
 //
 //	POST   /internal/v1/keys {"id", "workspace_id", "maker"}   204; 403 permission_denied: end it at once
 //	GET    /internal/v1/keys/to-end?workspace={id}             200 {"keys":[{"id","workspace_id"}]}; without one: of all.
@@ -23,17 +24,17 @@ import (
 
 // MountKeys attaches them, outside of the bearer tokens of people.
 func (a *API) MountKeys(r chi.Router, serviceToken string, callers *workload.Receiver) {
-	bff := func(do http.HandlerFunc) http.HandlerFunc {
+	from := func(do http.HandlerFunc, services ...string) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
 			if !svcauth.Allowed(r, serviceToken) {
 				svcauth.Refuse(w, serviceToken)
 				return
 			}
-			callers.Count(r, workload.GatewayBFF)
+			callers.Count(r, append(services, workload.GatewayBFF)...)
 			do(w, r)
 		}
 	}
-	r.Post("/internal/v1/keys", bff(func(w http.ResponseWriter, r *http.Request) {
+	r.Post("/internal/v1/keys", from(func(w http.ResponseWriter, r *http.Request) {
 		var in struct {
 			store.MadeKey
 			Maker uuid.UUID `json:"maker"`
@@ -47,8 +48,8 @@ func (a *API) MountKeys(r chi.Router, serviceToken string, callers *workload.Rec
 			return
 		}
 		w.WriteHeader(http.StatusNoContent)
-	}))
-	r.Get("/internal/v1/keys/to-end", bff(func(w http.ResponseWriter, r *http.Request) {
+	}, workload.BuildGateway))
+	r.Get("/internal/v1/keys/to-end", from(func(w http.ResponseWriter, r *http.Request) {
 		of := uuid.Nil
 		if q := r.URL.Query().Get("workspace"); q != "" {
 			var err error
@@ -64,7 +65,7 @@ func (a *API) MountKeys(r chi.Router, serviceToken string, callers *workload.Rec
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"keys": append([]store.MadeKey{}, keys...)})
 	}))
-	r.Get("/internal/v1/keys/made", bff(func(w http.ResponseWriter, r *http.Request) {
+	r.Get("/internal/v1/keys/made", from(func(w http.ResponseWriter, r *http.Request) {
 		workspace, err := uuid.Parse(r.URL.Query().Get("workspace"))
 		if err != nil {
 			writeError(w, http.StatusBadRequest, "invalid_argument", "invalid workspace id")
@@ -77,7 +78,7 @@ func (a *API) MountKeys(r chi.Router, serviceToken string, callers *workload.Rec
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"keys": append([]uuid.UUID{}, keys...)})
 	}))
-	r.Delete("/internal/v1/keys/{id}", bff(func(w http.ResponseWriter, r *http.Request) {
+	r.Delete("/internal/v1/keys/{id}", from(func(w http.ResponseWriter, r *http.Request) {
 		id, err := uuid.Parse(chi.URLParam(r, "id"))
 		if err != nil {
 			writeError(w, http.StatusBadRequest, "invalid_argument", "invalid key id")

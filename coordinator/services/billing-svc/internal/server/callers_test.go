@@ -107,13 +107,9 @@ func TestWhoCallsIsCounted(t *testing.T) {
 	}
 
 	// These take no service token yet, so there is no wrong one either.
-	for _, c := range [][3]string{
-		{"POST", "/iogrid.billing.v1.ApiKeyService/CreateApiKey", workload.GatewayBFF},
-		{"POST", "/iogrid.billing.v1.ApiKeyService/ListApiKeys", workload.GatewayBFF},
-		{"POST", "/iogrid.billing.v1.ApiKeyService/RevokeApiKey", workload.GatewayBFF},
-	} {
-		cluster.Door(t, workload.BillingSvc, r, call(c[0], c[1]), "", c[2])
-	}
+	cluster.Door(t, workload.BillingSvc, r, call("POST", "/iogrid.billing.v1.ApiKeyService/CreateApiKey"), "", workload.GatewayBFF, workload.BuildGateway)
+	cluster.Door(t, workload.BillingSvc, r, call("POST", "/iogrid.billing.v1.ApiKeyService/RevokeApiKey"), "", workload.GatewayBFF, workload.BuildGateway)
+	cluster.Door(t, workload.BillingSvc, r, call("POST", "/iogrid.billing.v1.ApiKeyService/ListApiKeys"), "", workload.GatewayBFF)
 	// The older ones have other callers too, which show nothing.
 	for _, c := range [][2]string{
 		{"POST", "/iogrid.billing.v1.ApiKeyService/ValidateApiKey"}, {"POST", "/iogrid.billing.v1.ApiKeyService/RegisterConsumerAccount"},
