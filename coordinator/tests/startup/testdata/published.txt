@@ -59,6 +59,8 @@ vpn-svc GET /v1/vpn/providers/{id}/assigned-sessions fault
 vpn-svc GET /v1/vpn/providers/{id}/bound-sessions fault
 
 build-gateway GET /v1/xcode-versions 200
+build-gateway POST /v1/device/code fault|429 {"client_id":"agenity","client_name":"Agenity","scope":"ai"}
+build-gateway POST /v1/device/token fault {"grant_type":"urn:ietf:params:oauth:grant-type:device_code","client_id":"agenity","device_code":"none"}
 build-gateway GET /v1/builds fault
 build-gateway POST /v1/builds fault {"git_url":"https://example.org/a.git","git_ref":"main","build_command":"true"}
 build-gateway GET /v1/builds/credit fault

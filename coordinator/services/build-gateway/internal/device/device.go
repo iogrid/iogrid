@@ -46,8 +46,9 @@ const (
 	mostOpen = 5000
 )
 
-// Scopes are what a key can be for. A question has exactly one.
-var Scopes = []string{"ai", "programs"}
+// Scopes are what a key can be for, and a question has exactly one. "programs" is not here: billing-svc knows it, but
+// the routes for programs take no key from the website yet, so it would open nothing.
+var Scopes = []string{"ai"}
 
 // The answers to a program that has no key (yet), in the words of RFC 8628 and RFC 6749.
 var (

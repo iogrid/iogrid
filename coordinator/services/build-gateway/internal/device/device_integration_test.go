@@ -320,11 +320,12 @@ func TestTheRoutes(t *testing.T) {
 	refuses("/v1/device/token", doc, token(""), "invalid_request")
 	refuses("/v1/device/token", doc, `[]`, "invalid_request")
 	refuses("/v1/device/code", doc, `{"client_id":"agenity","client_name":"Agenity","scope":"all"}`, "invalid_scope")
+	refuses("/v1/device/code", doc, `{"client_id":"agenity","client_name":"Agenity","scope":"programs"}`, "invalid_scope") // until it opens a door
 	refuses("/v1/device/code", doc, `{"client_id":"agenity","client_name":7,"scope":"ai"}`, "invalid_request")
 
 	for _, c := range []struct{ kind, body string }{
-		{doc, `{"client_id":"agenity","client_name":"Agenity","scope":"programs","more":[1]}`},
-		{form, url.Values{"client_id": {"agenity"}, "client_name": {"Agenity"}, "scope": {"programs"}}.Encode()},
+		{doc, `{"client_id":"agenity","client_name":"Agenity","scope":"ai","more":[1]}`},
+		{form, url.Values{"client_id": {"agenity"}, "client_name": {"Agenity"}, "scope": {"ai"}}.Encode()},
 	} {
 		code, asked := call("/v1/device/code", c.kind, c.body)
 		mine, _ := asked["device_code"].(string)
@@ -346,7 +347,7 @@ func TestTheRoutes(t *testing.T) {
 			}
 		}
 		ours := []string{"Authorization", "Bearer ours"}
-		if code, said := call("/internal/v1/device/look", doc, look, ours...); code != 200 || said["name"] != "Agenity" || said["scope"] != "programs" || said["code"] != seen || said["until"] == nil {
+		if code, said := call("/internal/v1/device/look", doc, look, ours...); code != 200 || said["name"] != "Agenity" || said["scope"] != "ai" || said["code"] != seen || said["until"] == nil {
 			t.Fatalf("look: %d %v", code, said)
 		}
 		if code, said := call("/internal/v1/device/answer", doc, `{"code":"`+seen+`","yes":true}`, ours...); code != 400 {
@@ -363,7 +364,7 @@ func TestTheRoutes(t *testing.T) {
 		w.later(time.Minute)
 		code, got := call("/v1/device/token", form, url.Values{"grant_type": {grantType}, "device_code": {mine}, "client_id": {"agenity"}}.Encode())
 		key, _ := got["access_token"].(string)
-		if code != 200 || !strings.HasSuffix(key, home+" "+person+" Agenity programs") || got["token_type"] != "Bearer" || len(got) != 2 {
+		if code != 200 || !strings.HasSuffix(key, home+" "+person+" Agenity ai") || got["token_type"] != "Bearer" || len(got) != 2 {
 			t.Fatalf("the key: %d %v", code, got)
 		}
 		refuses("/v1/device/token", doc, token(mine), "invalid_grant")

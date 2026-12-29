@@ -173,7 +173,7 @@ var sentences = map[refusal]string{
 	ErrNo:      "The person has said no.",
 	ErrLate:    "The time for an answer is over. Begin again.",
 	ErrGrant:   "There is no such code, or its key was handed out.",
-	ErrScope:   "scope must be ai or programs, one of them.",
+	ErrScope:   "scope must be ai. There is nothing else yet.",
 	ErrRequest: "client_id (small letters, digits, -), client_name (1 to 40 letters), scope, and for a key grant_type and device_code must be there.",
 }
 

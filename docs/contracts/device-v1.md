@@ -12,7 +12,7 @@ Address: `https://build.iogrid.org`. Both calls are a `POST` without a key, with
 |---|---|
 | `client_id` | the program, in small letters, digits and `-`, at most 40: `agenity` |
 | `client_name` | what the person reads, 1 to 40 letters: `Agenity`. The key gets this name |
-| `scope` | `ai` or `programs`, exactly one |
+| `scope` | `ai`. `programs` is refused with `invalid_scope` until its door takes such a key |
 
 ```json
 {
