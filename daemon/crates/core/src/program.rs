@@ -314,8 +314,9 @@ fn over(since: SystemTime, time: Duration) -> bool {
     since.elapsed().map_or(true, |it| it >= time)
 }
 
-/// Keep a Mac awake so long, on mains power only. With a group of its own it outlives this program, whose place the new
-/// one takes in the middle of it.
+/// Keep a Mac awake so long. On its battery it only does not fall asleep by itself, and closing the lid still ends that;
+/// on mains power nothing sends it to sleep. With a group of its own it outlives this program, whose place the new one
+/// takes in the middle of it.
 fn stay_awake(time: Duration) {
     #[cfg(target_os = "macos")]
     {
