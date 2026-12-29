@@ -211,7 +211,7 @@ mod tests {
     #[test]
     fn the_page_says_what_it_costs_him() {
         let text = "An iPhone that you let in here can sign in to Apple through \
-            this Mac. It learns this Mac's serial number and keeps nothing. Apple sees this Mac each time and may \
+            this Mac. It learns this Mac's serial number and forgets it after a minute at most. Apple sees this Mac each time and may \
             block it: then iCloud, iMessage and the App Store can stop working on it, also for you. Apple's terms \
             do not provide for this. You can switch it off at any time; the serial number cannot be taken back.";
         let words: Vec<&str> = PAGE.split_whitespace().collect();

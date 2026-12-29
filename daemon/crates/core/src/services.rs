@@ -262,6 +262,9 @@ impl Services {
                 self.help.switch(on).map_err(not_stored)?;
             }
             What::LetIn => {
+                if let Some(why) = why_no_help(looks, installed) {
+                    return Err(why);
+                }
                 let code = self.help.invite().and_then(|code| Code::new(&code));
                 return code
                     .map(Some)
@@ -628,6 +631,23 @@ mod tests {
         assert_eq!(nobody(&person.secret, What::Look).await, None);
     }
 
+    /// Whoever listens in the place of the service while it starts again hears the secret of the page that is open.
+    #[tokio::test]
+    async fn a_secret_from_before_a_new_start_opens_nothing() {
+        let service = Service::new(true);
+        pair(&service);
+        let before = Person::opens(&service).await;
+        before.clicks(&service, What::Look).await.unwrap();
+        before.command.abort();
+        let service = service.starts_again();
+        let now = Person::opens(&service).await;
+        for what in [What::Look, What::Help { on: true }, What::LetIn] {
+            assert_eq!(before.clicks(&service, what).await, None);
+        }
+        assert!(!service.services.help.see().on);
+        now.clicks(&service, What::Look).await.unwrap();
+    }
+
     #[tokio::test]
     async fn the_command_hears_when_a_reader_is_needed() {
         let service = Service::new(true);
@@ -673,6 +693,10 @@ mod tests {
         let now = person.clicks(&service, What::Models { on: true }).await;
         assert_eq!(now.unwrap()["models"]["on"], true);
         service.services.help.switch(true).unwrap();
+        // The iPhone would get what macOS says in the name of the other one.
+        let now = person.clicks(&service, What::LetIn).await.unwrap();
+        assert!(now["wrong"].as_str().unwrap().contains("installed ioGrid"));
+        assert!(now["code"].is_null() && !service.services.help.see().waits);
         let now = person.clicks(&service, What::Help { on: false }).await;
         assert_eq!(now.unwrap()["help"]["on"], false);
     }

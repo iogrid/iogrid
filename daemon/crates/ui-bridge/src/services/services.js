@@ -3,11 +3,11 @@
 
 const AGAIN =
   "Click the ioGrid icon at the top of the screen. If there is none, run this in the Terminal: iogridd services";
-const CLOSED = `This page is closed. To open it again: ${AGAIN}`;
+const CLOSED = `This page is closed. If a new one has opened, go on there. To open one: ${AGAIN}`;
 /** Between two looks, in ms. */
 const LOOK = 2000;
 /** The program starts again when the first switch changes, and nobody answers for a while: it is gone after so
- * many looks. When it says that it knows no such page, a sixth of them is enough. */
+ * many looks. When it is back it knows this page no more, and `iogridd services` opens a new one. */
 const PATIENCE = 36;
 
 const by = (id) => document.getElementById(id);
@@ -152,8 +152,8 @@ function wants(what) {
       missed = 0;
       show(now);
     } else {
-      missed += now === null ? PATIENCE / 6 : 1;
-      if (missed >= PATIENCE) {
+      missed += 1;
+      if (now === null || missed >= PATIENCE) {
         by("parts").hidden = true;
         say(words, CLOSED);
         return;

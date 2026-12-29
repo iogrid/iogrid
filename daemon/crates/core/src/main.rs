@@ -833,8 +833,8 @@ async fn run_services(_: &Path, _: bool) -> Result<()> {
     anyhow::bail!("only a Mac has such a page")
 }
 
-/// Open the page "What this Mac does", and stay for as long as it counts: it goes on when the
-/// service starts again, and ends with this program. When the service needs somebody who asks
+/// Open the page "What this Mac does", and stay for as long as it counts: it opens anew when the
+/// service has started again, and ends with this program. When the service needs somebody who asks
 /// macOS, that is put into the session of this person. `sign_in`: the page begins at that switch.
 #[cfg(unix)]
 async fn run_services(state_dir: &Path, sign_in: bool) -> Result<()> {
@@ -842,6 +842,8 @@ async fn run_services(state_dir: &Path, sign_in: bool) -> Result<()> {
     use iogrid_core::services::{is_this_page, Secret, PUT_READER};
     /// The service starts again when the first switch changes, and launchd may take a while.
     const STARTS: std::time::Duration = std::time::Duration::from_secs(120);
+    /// A service that ends again and again shall not fill the browser with pages.
+    const PAGES: u32 = 5;
 
     let socket = service_socket(state_dir).context("only a Mac has such a page")?;
     let me = my_uid()?;
@@ -849,19 +851,23 @@ async fn run_services(state_dir: &Path, sign_in: bool) -> Result<()> {
         me != 0,
         "run this without sudo: the page opens in your own browser"
     );
-    let secret = Secret::default();
-    let question = Ask::Services {
-        secret: secret.clone(),
-    };
     let put_reader = || -> Result<()> {
         let home = std::env::var_os("HOME").context("there is no home folder")?;
         let program = std::env::current_exe()?;
         let mac = iogrid_platform_mac::service::Mac::default();
         Ok(mac.put_agent(Path::new(&home), me, &program)?)
     };
-    let mut opened = false;
+    let mut pages = 0;
     let mut answered = std::time::Instant::now();
     loop {
+        // A new one each time. While the service starts again, a program of another account can listen in its
+        // place, and the page that is open says its secret to whoever does. So that one must be worth nothing
+        // to the service that comes.
+        let secret = Secret::default();
+        let question = Ask::Services {
+            secret: secret.clone(),
+        };
+        let mut opened = false;
         let hear = |line: &str| {
             answered = std::time::Instant::now();
             if line == PUT_READER {
@@ -870,6 +876,7 @@ async fn run_services(state_dir: &Path, sign_in: bool) -> Result<()> {
                 }
             } else if !opened {
                 opened = true;
+                pages += 1;
                 let done = if is_this_page(line) {
                     let at = if sign_in { "&help" } else { "" };
                     open_in_browser(&format!("{line}#{}{at}", secret.as_str()))
@@ -886,7 +893,7 @@ async fn run_services(state_dir: &Path, sign_in: bool) -> Result<()> {
         match ask(&socket, &question, hear).await {
             Answer::Done(_) => return Ok(()),
             Answer::No(why) => anyhow::bail!(why),
-            Answer::Nobody(why) if !opened || answered.elapsed() > STARTS => {
+            Answer::Nobody(why) if pages == 0 || pages == PAGES || answered.elapsed() > STARTS => {
                 println!("iogridd does not run: {why}");
                 std::process::exit(Health::NotRunning(why).exit_code());
             }

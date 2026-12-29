@@ -63,7 +63,7 @@ pub enum Ask {
     /// Where does the browser of this person choose what this Mac does? The page opens only with
     /// this secret, see [`crate::services`].
     Services {
-        /// From whoever asks, so that the page goes on when this service starts again.
+        /// From whoever asks: only he and the page that he opens have it. A new one for each start of this service.
         secret: Secret,
     },
     /// Not a question: this one asks macOS for the service, see [`crate::reader`].
