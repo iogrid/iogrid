@@ -22,10 +22,10 @@ on:
         description: "Version, for example 0.1.7. The release provider-v<version> has to exist."
         required: true
       step:
-        description: "package: make it of the signed programs. try: Apple looks at the signed package. publish: the same, and then everybody gets it."
+        description: "look: does Apple answer us at all. package: make it of the signed programs. try: Apple looks at the signed package. publish: the same, and then everybody gets it."
         required: true
         type: choice
-        options: [package, try, publish]
+        options: [look, package, try, publish]
       sha256:
         description: "For try and publish: archive_sha256 of the signed package, from the log of the signing service."
         default: ""
@@ -38,6 +38,22 @@ env:
   TEAM: ${{ vars.APPLE_TEAM_ID }}
 
 jobs:
+  # It needs no version that is there, and changes nothing.
+  look:
+    name: does Apple answer us
+    if: inputs.step == 'look' && github.ref == 'refs/heads/main'
+    runs-on: macos-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - run: exec installer/macos/signed.sh look "$VERSION"
+        env:
+          APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          APP_STORE_CONNECT_PRIVATE_KEY: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
+
   package:
     name: package ${{ inputs.version }}
     if: inputs.step == 'package' && github.ref == 'refs/heads/main'
@@ -82,7 +98,7 @@ jobs:
 
   notarize:
     name: notarize ${{ inputs.version }}
-    if: inputs.step != 'package' && github.ref == 'refs/heads/main'
+    if: (inputs.step == 'try' || inputs.step == 'publish') && github.ref == 'refs/heads/main'
     runs-on: macos-latest
     timeout-minutes: 90
     outputs:
