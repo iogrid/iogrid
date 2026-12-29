@@ -39,7 +39,6 @@ fn file(program: &str) -> String {
 
 impl Mac {
     /// Puts the agent into this home folder and starts it in the session of this account, also when it was there.
-    #[cfg(unix)]
     pub fn put_agent(&self, home: &Path, uid: u32, program: &Path) -> io::Result<()> {
         use std::os::unix::fs::PermissionsExt;
         let error = |why: &str| io::Error::other(why.to_owned());

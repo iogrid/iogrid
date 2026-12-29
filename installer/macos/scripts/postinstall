@@ -19,10 +19,7 @@ if [ -z "$person" ]; then
     exit 1
 fi
 
-home=$(dscl . -read "/Users/$person" NFSHomeDirectory | sed 's/^NFSHomeDirectory: //')
 number=$(id -u "$person")
-domain=gui/$number
-as_person() { sudo -u "$person" -H -- "$@"; }
 # In the session of the person at the screen: only there is his browser.
 at_screen() { launchctl asuser "$number" sudo -u "$person" -H -- "$@"; }
 
@@ -54,14 +51,9 @@ if [ "$code" != 0 ]; then
 fi
 rm -f "$words"
 
-# The menu bar app. iogrid works without it, so it never stops the installation.
-agent=$home/Library/LaunchAgents/io.iogrid.statusbar.plist
-as_person mkdir -p "$home/Library/LaunchAgents" "$home/Library/Logs/iogrid"
-sed "s|__USER_HOME__|$home|g" "$here/io.iogrid.statusbar.plist" | as_person tee "$agent" >/dev/null
-as_person launchctl bootout "$domain/io.iogrid.statusbar" 2>/dev/null || true
-sleep 1
-as_person launchctl bootstrap "$domain" "$agent" \
-    || echo "[iogrid] The menu bar icon appears at the next login."
+# The icon at the top of the screen. iogrid works without it, so it never stops the installation.
+SUDO_USER=$person sh "$here/install.sh" icon "$here/io.iogrid.statusbar.plist" \
+    || echo "[iogrid] The ioGrid icon at the top of the screen does not start."
 
 # A Mac that is in an account already stays there, and nobody is asked anything. Any other one
 # opens the page that connects it. If that fails, its icon at the top of the screen does it.

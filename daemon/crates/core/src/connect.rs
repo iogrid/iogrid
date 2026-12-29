@@ -154,6 +154,7 @@ impl Connector {
 
     /// ioGrid's AI models on this Mac, for the page on it ([`crate::services`]). Off counts at once, on when
     /// this program has started again, which it does by itself.
+    #[cfg(unix)]
     pub(crate) async fn switch_programs(&self, on: bool) -> Result<(), String> {
         let _one = self.one.lock().await;
         let change = || {
