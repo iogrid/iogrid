@@ -1185,3 +1185,174 @@ func TestKeep(t *testing.T) {
 		t.Errorf("results that are gone: %v", err)
 	}
 }
+
+// An account is deleted: what runs in its workspace ends, what its owner made goes, and what a
+// build cost stays.
+func TestCloseWorkspace(t *testing.T) {
+	e := newRestartEnv(t)
+	req := validSubmit()
+	req.ArtifactPaths, req.ArtifactPathsOnFailure = []string{"build/**"}, []string{"logs/**"}
+	req.WebhookURL, req.WebhookSecret = "https://hooks.example.com/ada", "long-enough-for-a-hook"
+	req.EnvVars = map[string]string{"TEAM": "Ada"}
+	order := 0
+	built := func(workspace string) *builds.Build {
+		t.Helper()
+		order++
+		req.Key = fmt.Sprintf("order-%d", order)
+		b, err := e.gateway().Submit(bg, workspace, "u-1", "free", req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		e.report(t, b.ID, builds.StatusRunning, 0)
+		if _, err := e.gateway().PutResult(bg, b.ID, "App.txt", sumOf("x"), -1, builds.Origin{ProviderID: "mac-1"}, strings.NewReader("x")); err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	finished, other := built("ws-1"), built("ws-2")
+	e.clock.Advance(7 * time.Minute)
+	for _, b := range []*builds.Build{finished, other} {
+		e.report(t, b.ID, builds.StatusSucceeded, 0)
+	}
+	until := e.clock.Now().Add(7 * 24 * time.Hour)
+	if err := e.gateway().Keep(bg, finished.ID, &until); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.store.Update(bg, finished.ID, func(b *builds.Build) error {
+		b.Statement = &builds.Envelope{Payload: []byte("which repository")}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	running := built("ws-1")
+
+	away := errors.New("the phones are away")
+	var seen []string
+	withdraw := func(_ context.Context, id string) error {
+		seen = append(seen, id)
+		return away
+	}
+	if err := e.gateway().CloseWorkspace(bg, "ws-1", withdraw); !errors.Is(err, away) {
+		t.Fatalf("an app that is still on a phone: %v", err)
+	}
+	// Already now nothing begins there, whatever may still have to end.
+	for _, key := range []string{"", "a-new-one", "order-1", req.Key} {
+		again := req
+		again.Key = key
+		if b, err := e.gateway().Submit(bg, "ws-1", "u-1", "free", again); !errors.Is(err, builds.ErrWorkspaceClosed) {
+			t.Errorf("a new order with the key %q: %+v %v", key, b, err)
+		}
+	}
+	for workspace, want := range map[string]bool{"ws-1": true, "ws-2": false} {
+		if closed, err := e.gateway().Closed(bg, workspace); err != nil || closed != want {
+			t.Errorf("%s is closed: %v %v", workspace, closed, err)
+		}
+	}
+	away = nil
+	for range 2 {
+		if err := e.gateway().CloseWorkspace(bg, "ws-1", withdraw); err != nil {
+			t.Fatal(err)
+		}
+	}
+	slices.Sort(seen)
+	if want := slices.Sorted(slices.Values([]string{finished.ID, running.ID})); !slices.Equal(slices.Compact(slices.Clone(seen)), want) || len(seen) != 3 {
+		t.Errorf("taken back from the phones: %v, want %v, the one that failed twice", seen, want)
+	}
+	if c := e.disp.Cancels(); slices.Contains(c, other.ID) || slices.Contains(c, finished.ID) || !slices.Contains(c, running.ID) {
+		t.Errorf("cancelled: %v", c)
+	}
+	if err := e.gateway().Keep(bg, finished.ID, &until); !errors.Is(err, builds.ErrNoSuchFile) {
+		t.Fatalf("a new link keeps the files: %v", err)
+	}
+	forgotten := func(what, id string) {
+		t.Helper()
+		b := e.stored(t, id)
+		if b.GitURL+b.GitRef+b.BuildCommand+b.SigningTeamID+b.StatusNote != "" || b.Webhook != nil || len(b.EnvVars) != 0 || len(b.ArtifactPaths)+len(b.ArtifactPathsOnFailure) != 0 || b.Statement != nil {
+			t.Errorf("%s: what the customer wrote is still there: %+v", what, b)
+		}
+	}
+	forgotten("a build that had ended, before its files go", finished.ID)
+
+	purge := func() {
+		t.Helper()
+		if err := e.gateway().Purge(bg); err != nil {
+			t.Fatal(err)
+		}
+	}
+	files := func(id string) bool {
+		return slices.ContainsFunc(e.files.Keys(""), func(k string) bool { return strings.Contains(k, id) })
+	}
+	gone := func(what, id string) {
+		t.Helper()
+		b := e.stored(t, id)
+		if files(id) || b.PurgedAt == nil || len(b.Artifacts) != 0 {
+			t.Errorf("%s: its files are still there: %+v", what, b)
+		}
+		forgotten(what, id)
+	}
+	purge()
+	gone("a build that had ended", finished.ID)
+	if b := e.stored(t, finished.ID); b.Status != builds.StatusSucceeded || b.FinishedAt.Sub(*b.StartedAt) != 7*time.Minute || b.ProviderID != "mac-1" {
+		t.Errorf("what was paid for is no longer to be seen: %+v", b)
+	}
+	if b := e.stored(t, running.ID); b.PurgedAt != nil || b.GitURL == "" {
+		t.Errorf("the machine still works on it: %+v", b)
+	}
+	e.report(t, running.ID, builds.StatusCancelled, -1)
+	forgotten("a build that has just ended", running.ID)
+	purge()
+	gone("a build that was running", running.ID)
+	if b := e.stored(t, other.ID); !files(other.ID) || b.GitURL == "" || len(b.EnvVars) == 0 || b.PurgedAt != nil {
+		t.Errorf("somebody else's build: %+v", b)
+	}
+	built("ws-2")
+}
+
+// Whoever deletes the account leaves nothing running in the workspace of somebody else. Everything
+// there that is of the others, and what is over, stays.
+func TestEndPerson(t *testing.T) {
+	e := newRestartEnv(t)
+	order := func(person string) *builds.Build {
+		t.Helper()
+		b, err := e.gateway().Submit(bg, "a-team", person, "free", validSubmit())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	over, live, other := order("she"), order("she"), order("he")
+	e.report(t, over.ID, builds.StatusRunning, 0)
+	e.report(t, over.ID, builds.StatusSucceeded, 0)
+	s, away := e.gateway(), errors.New("her phones are away")
+	var ended []string
+	s.EndsWithPerson(func(_ context.Context, person string) error {
+		ended = append(ended, person)
+		return away
+	})
+	if err := s.EndPerson(bg, "she"); !errors.Is(err, away) {
+		t.Errorf("a phone that does not end: %v", err)
+	}
+	away = nil
+	for range 2 {
+		if err := s.EndPerson(bg, "she"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A key that is a setting names the person too, and opens nothing any more (auth.WhileOpen).
+	for id, want := range map[string]bool{"she": true, "he": false, "a-team": false} {
+		if over, err := s.Closed(bg, id); over != want || err != nil {
+			t.Errorf("%s is over: %t, %v", id, over, err)
+		}
+	}
+	if want := []string{"she", "she", "she"}; !slices.Equal(ended, want) {
+		t.Errorf("ended %q", ended)
+	}
+	if c := e.disp.Cancels(); !slices.Equal(slices.Compact(slices.Clone(c)), []string{live.ID}) {
+		t.Errorf("cancelled: %v, want only %s", c, live.ID)
+	}
+	for id, want := range map[string]bool{over.ID: false, live.ID: true, other.ID: false} {
+		if got := e.stored(t, id).StatusNote == "cancel requested: whoever ordered it has deleted the account"; got != want {
+			t.Errorf("%s is being cancelled: %t, want %t", id, got, want)
+		}
+	}
+}

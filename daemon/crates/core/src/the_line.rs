@@ -1,25 +1,28 @@
 //! The two ways on which something comes to this computer: the one line over which our service brings requests
-//! (docs/contracts/line-v1.md), for the owner's own devices and for customers' programs, and beside it the direct way of
-//! the owner's own devices (docs/adr/0017). Both ways of the devices wait for the owner's one yes.
+//! (docs/contracts/line-v1.md), for the owner's own devices, for customers' programs and for help with signing in, and
+//! beside it the direct way of the owner's own devices (docs/adr/0024). Both ways of the devices wait for the owner's
+//! one yes.
 
 use std::future::Future;
 use std::sync::Arc;
 
-use iogrid_line::{own_devices, Share};
+use iogrid_line::{own_devices, Helps, Share};
 use iogrid_routing::EgressGuard;
 use iogrid_scheduler::SchedulerHandle;
 use tokio::sync::watch;
 
 use crate::{authorization, provider_token, vpn_wiring, why_paused, DaemonConfig};
 
-/// The share of the line that customers' programs have, and what keeps it open while somebody wants it.
+/// The share of the line that customers' programs have, and what keeps it open while somebody wants it. `help` is
+/// asked over the same line, and wants it while it is switched on.
 pub(crate) fn of_this_computer(
     config: &DaemonConfig,
     guard: Arc<EgressGuard>,
     scheduler: SchedulerHandle,
+    help: Option<Arc<dyn Helps>>,
 ) -> (Share, impl Future<Output = ()>) {
     let (up, stands) = watch::channel(false);
-    let (share, others) = Share::new(stands);
+    let (share, others) = Share::new(stands, help.as_ref().map(|help| help.place()));
     let (base, credential) = (config.coordinator_url.clone(), authorization(config));
     let state_dir = config.state_dir.clone();
     let keeps = async move {
@@ -27,7 +30,12 @@ pub(crate) fn of_this_computer(
         let Some(credential) = credential else { return };
         let paused = move || why_paused(&scheduler).is_some();
         own_devices::keep(state_dir, guard, paused, Some(others), move |door, end| {
-            iogrid_line::keep_open(base.clone(), credential.clone(), door, up.clone(), end)
+            let (base, credential) = (base.clone(), credential.clone());
+            let (help, up) = (help.clone(), up.clone());
+            async move {
+                // `true`: another program has the line, and the log has said so.
+                let _ = iogrid_line::keep_open(base, credential, Some(door), help, up, end).await;
+            }
         })
         .await;
     };
@@ -122,7 +130,7 @@ mod tests {
         std::fs::write(dir.path().join("key.pem"), key.serialize_pem()).unwrap();
         let guard = Arc::new(EgressGuard::new(&config.coordinator_url, None));
         let scheduler = SchedulerHandle::new(config.scheduler());
-        let (_share, keeps) = of_this_computer(&config, guard.clone(), scheduler);
+        let (_share, keeps) = of_this_computer(&config, guard.clone(), scheduler, None);
         let mut both = tokio::task::JoinSet::new();
         both.spawn(keeps);
         both.spawn(direct_way(config, guard.clone()));

@@ -16,19 +16,19 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// ensureMore adds what only the service writes to the tables that the doors see as well (programs.go).
-func (s *Service) ensureMore(ctx context.Context) error {
-	if err := s.tables.EnsureSchema(ctx); err != nil {
+// EnsureAll adds what only build-gateway writes to the tables that the doors see as well (programs.go).
+func (t *Tables) EnsureAll(ctx context.Context) error {
+	if err := t.EnsureSchema(ctx); err != nil {
 		return err
 	}
-	_, err := s.pool.Exec(ctx, `
+	_, err := t.pool.Exec(ctx, `
 SELECT pg_advisory_xact_lock(hashtextextended('build-schema', 0));
 ALTER TABLE programs
     ADD COLUMN IF NOT EXISTS order_print BYTEA,                       -- what was ordered, to tell the same order from another one
     ADD COLUMN IF NOT EXISTS image_mib   INTEGER NOT NULL DEFAULT 0,
     ADD COLUMN IF NOT EXISTS price       BIGINT  NOT NULL DEFAULT 0,  -- of a minute of one copy, in 0.000000001 GRID
-    ADD COLUMN IF NOT EXISTS ours        BOOLEAN NOT NULL DEFAULT false, -- one of ioGrid's own: it goes first and costs nothing
-    ADD COLUMN IF NOT EXISTS lasts_until TIMESTAMPTZ;                 -- set from one day before the credit ends
+    ADD COLUMN IF NOT EXISTS lasts_until TIMESTAMPTZ,                 -- set from one day before the credit ends
+    ADD COLUMN IF NOT EXISTS stop_why    TEXT NOT NULL DEFAULT '';    -- a sentence of ours; empty: its customer stopped it
 ALTER TABLE program_runs
     ADD COLUMN IF NOT EXISTS owner_id         TEXT    NOT NULL DEFAULT '', -- of the computer
     ADD COLUMN IF NOT EXISTS hold             TEXT    NOT NULL DEFAULT '', -- open or closed; empty: none was asked for
@@ -49,9 +49,11 @@ CREATE INDEX IF NOT EXISTS program_runs_due ON program_runs (next_at) WHERE NOT 
 CREATE TABLE IF NOT EXISTS program_logs (
     run_id TEXT   NOT NULL REFERENCES program_runs (id) ON DELETE CASCADE,
     begins BIGINT NOT NULL,
-    text   BYTEA  NOT NULL,
+    text   BYTEA  NOT NULL,                   -- empty, but in parts from before there was "sealed"
     PRIMARY KEY (run_id, begins)
-);`)
+);
+ALTER TABLE program_logs
+    ADD COLUMN IF NOT EXISTS sealed BYTEA;    -- the text, encrypted`)
 	if err != nil {
 		return fmt.Errorf("programs: ensure the rest of the schema: %w", err)
 	}
@@ -66,19 +68,24 @@ type program struct {
 	Reason                           string
 	CreatedAt                        time.Time
 	StopAt, EndedAt                  *time.Time
+	StopWhy                          string
 	ImageMiB                         int
 	Price                            int64
 	Ours                             bool
 	LastsUntil                       *time.Time
-	// WasReady: a copy of it was ready on some computer, so it can be done. Only one fills it in.
+	// WasReady: a copy of it was ready on some computer, and has answered there if it has a port. So it can be done.
+	// Only one fills it in.
 	WasReady bool
 }
 
-const programColumns = `p.id, p.workspace_id, p.user_id, p.key_name, p.spec, p.state, p.reason, p.created_at, p.stop_at, p.ended_at,
+const programColumns = `p.id, p.workspace_id, p.user_id, p.key_name, p.spec, p.state, p.reason, p.created_at, p.stop_at, p.stop_why, p.ended_at,
 	p.image_mib, p.price, p.ours, p.lasts_until`
 
+// someSettings stands in the table and in the queue in place of the names of the settings: that there are some.
+const someSettings = "*"
+
 func (p *program) columns() []any {
-	return []any{&p.ID, &p.WorkspaceID, &p.UserID, &p.KeyName, &p.Order, &p.State, &p.Reason, &p.CreatedAt, &p.StopAt, &p.EndedAt,
+	return []any{&p.ID, &p.WorkspaceID, &p.UserID, &p.KeyName, &p.Order, &p.State, &p.Reason, &p.CreatedAt, &p.StopAt, &p.StopWhy, &p.EndedAt,
 		&p.ImageMiB, &p.Price, &p.Ours, &p.LastsUntil}
 }
 
@@ -97,14 +104,24 @@ type run struct {
 	Retry, Settled                        bool
 	NextAt                                time.Time
 	BusyUntil                             *time.Time
+	AnswersFrom, AnswersTo                *time.Time // these five are program-gateway's (proof.go)
+	SilentSecs                            int
+	AskedSince, AskedAt                   *time.Time
 }
 
 const runColumns = `r.id, r.program_id, r.workload_id, r.provider_id, r.copy, r.state, r.reason, r.exit_code, r.created_at, r.ready_at,
-	r.ended_at, r.owner_id, r.hold, r.refused, r.slice, r.reserved_minutes, r.charged, r.unanswered_since, r.retry, r.settled, r.next_at, r.busy_until`
+	r.ended_at, r.owner_id, r.hold, r.refused, r.slice, r.reserved_minutes, r.charged, r.unanswered_since, r.retry, r.settled, r.next_at, r.busy_until, ` + answerColumns
+
+const answerColumns = `r.answers_from, r.answers_to, r.silent_secs, r.asked_since, r.asked_at`
+
+func (r *run) answers() []any {
+	return []any{&r.AnswersFrom, &r.AnswersTo, &r.SilentSecs, &r.AskedSince, &r.AskedAt}
+}
 
 func (r *run) columns() []any {
-	return []any{&r.ID, &r.ProgramID, &r.WorkloadID, &r.ProviderID, &r.Copy, &r.State, &r.Reason, &r.ExitCode, &r.CreatedAt, &r.ReadyAt,
-		&r.EndedAt, &r.OwnerID, &r.Hold, &r.Refused, &r.Slice, &r.ReservedMinutes, &r.Charged, &r.UnansweredSince, &r.Retry, &r.Settled, &r.NextAt, &r.BusyUntil}
+	return append([]any{&r.ID, &r.ProgramID, &r.WorkloadID, &r.ProviderID, &r.Copy, &r.State, &r.Reason, &r.ExitCode, &r.CreatedAt, &r.ReadyAt,
+		&r.EndedAt, &r.OwnerID, &r.Hold, &r.Refused, &r.Slice, &r.ReservedMinutes, &r.Charged, &r.UnansweredSince, &r.Retry, &r.Settled, &r.NextAt, &r.BusyUntil},
+		r.answers()...)
 }
 
 const (
@@ -122,14 +139,16 @@ const (
 	stepWait = time.Minute
 )
 
-// claim gives this pod some runs that are due, each to one pod only.
-func (s *Service) claim(ctx context.Context, most int) ([]string, time.Time, error) {
+// claim gives this pod some runs that are due, each to one pod only: of those that where names, with args from
+// $1 on.
+func (s *Service) claim(ctx context.Context, most int, where string, args ...any) ([]string, time.Time, error) {
 	now := s.now().Truncate(time.Microsecond) // as the database keeps it
 	until := now.Add(lease)
-	rows, err := s.pool.Query(ctx, `
-UPDATE program_runs SET busy_until = $2, poked = false WHERE id IN (
-    SELECT id FROM program_runs WHERE NOT settled AND (next_at <= $1 OR poked) AND (busy_until IS NULL OR busy_until <= $1)
-     ORDER BY next_at LIMIT $3 FOR UPDATE SKIP LOCKED) RETURNING id`, now, until, most)
+	n := len(args)
+	rows, err := s.pool.Query(ctx, fmt.Sprintf(`
+UPDATE program_runs SET busy_until = $%[2]d, poked = false WHERE id IN (
+    SELECT id FROM program_runs WHERE NOT settled AND (next_at <= $%[1]d OR poked) AND (busy_until IS NULL OR busy_until <= $%[1]d) AND %[4]s
+     ORDER BY next_at LIMIT $%[3]d FOR UPDATE SKIP LOCKED) RETURNING id`, n+1, n+2, n+3, where), append(args, now, until, most)...)
 	if err != nil {
 		return nil, until, fmt.Errorf("programs: claim: %w", err)
 	}
@@ -145,7 +164,8 @@ func (s *Service) one(ctx context.Context, runID string) (*program, *run, error)
 	var p program
 	var r run
 	err := s.pool.QueryRow(ctx, `
-SELECT `+programColumns+`, `+runColumns+`, EXISTS (SELECT FROM program_runs w WHERE w.program_id = p.id AND w.ready_at IS NOT NULL)
+SELECT `+programColumns+`, `+runColumns+`, EXISTS (SELECT FROM program_runs w WHERE w.program_id = p.id AND w.ready_at IS NOT NULL
+       AND (p.port = 0 OR p.ours OR w.answers_from IS NOT NULL))
   FROM program_runs r JOIN programs p ON p.id = r.program_id WHERE r.id = $1`,
 		runID).Scan(append(append(p.columns(), r.columns()...), &p.WasReady)...)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -168,17 +188,18 @@ func (s *Service) save(ctx context.Context, p *program, r *run, successor *run) 
 		if p.StopAt != nil && !r.State.Over() {
 			r.State, r.Reason = Stopping, "" // stopped while we looked at it
 		}
-		tag, err := tx.Exec(ctx, `
-UPDATE program_runs SET workload_id = $3, provider_id = $4, state = $5, reason = $6, exit_code = $7, ready_at = $8, ended_at = $9, owner_id = $10,
+		// What it has answered comes back: once the end is written it stays the same, and so does the charge.
+		err := tx.QueryRow(ctx, `
+UPDATE program_runs r SET workload_id = $3, provider_id = $4, state = $5, reason = $6, exit_code = $7, ready_at = $8, ended_at = $9, owner_id = $10,
        hold = $11, refused = CASE WHEN $12 = '' AND $8::timestamptz IS NULL THEN refused ELSE $12 END, slice = $13, reserved_minutes = $14, charged = $15, unanswered_since = $16, retry = $17, settled = $18, next_at = $19
- WHERE id = $1 AND busy_until = $2`,
+ WHERE id = $1 AND busy_until = $2 RETURNING `+answerColumns,
 			r.ID, r.BusyUntil, r.WorkloadID, r.ProviderID, r.State, r.Reason, r.ExitCode, r.ReadyAt, r.EndedAt, r.OwnerID,
-			r.Hold, r.Refused, r.Slice, r.ReservedMinutes, r.Charged, r.UnansweredSince, r.Retry, r.Settled, r.NextAt)
+			r.Hold, r.Refused, r.Slice, r.ReservedMinutes, r.Charged, r.UnansweredSince, r.Retry, r.Settled, r.NextAt).Scan(r.answers()...)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return errLost
+		}
 		if err != nil {
 			return err
-		}
-		if tag.RowsAffected() == 0 {
-			return errLost
 		}
 		// A copy of a program that was stopped meanwhile does not go on.
 		if successor != nil && p.StopAt == nil {
@@ -280,15 +301,15 @@ DELETE FROM programs p WHERE p.ended_at < $1 AND NOT EXISTS (SELECT FROM program
 	return err
 }
 
-// ownWords are the arguments and the settings of an order. They are in no table in the clear, in no answer
-// and in no log, and go to the computer alone.
+// ownWords are the arguments and the settings of an order. They are in no table in the clear and in no log, and
+// go to the computer alone. An answer has the names of the settings, as long as the program is not over.
 type ownWords struct {
 	Arguments []string          `json:"arguments,omitempty"`
 	Settings  map[string]string `json:"settings,omitempty"`
 }
 
-// sealer encrypts them with AES-256-GCM, bound to the id of the program, so that a row copied to another one
-// cannot be opened. Its second key is for the print of an order.
+// sealer encrypts them and what a program writes, with AES-256-GCM, bound to the id of the program or to the place
+// in the log, so that a row copied to another one cannot be opened. Its second key is for the print of an order.
 type sealer struct {
 	aead   cipher.AEAD
 	prints []byte
@@ -317,23 +338,38 @@ func (s *sealer) seal(programID string, words ownWords) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	return s.lock(programID, plain)
+}
+
+func (s *sealer) open(programID string, sealed []byte) (words ownWords, err error) {
+	plain, err := s.unlock(programID, sealed)
+	if err != nil {
+		return words, fmt.Errorf("programs: the settings of a program: %w", err)
+	}
+	return words, json.Unmarshal(plain, &words)
+}
+
+// lock encrypts, and it can be read only where it belongs. It makes a text longer by sealedMore bytes.
+func (s *sealer) lock(where string, plain []byte) ([]byte, error) {
 	nonce := make([]byte, s.aead.NonceSize())
 	if _, err := rand.Read(nonce); err != nil {
 		return nil, err
 	}
-	return s.aead.Seal(nonce, nonce, plain, []byte(programID)), nil
+	return s.aead.Seal(nonce, nonce, plain, []byte(where)), nil
 }
 
-func (s *sealer) open(programID string, sealed []byte) (words ownWords, err error) {
+const sealedMore = 12 + 16
+
+func (s *sealer) unlock(where string, sealed []byte) ([]byte, error) {
 	n := s.aead.NonceSize()
 	if len(sealed) < n {
-		return words, errors.New("programs: the settings of a program are gone")
+		return nil, errors.New("it is gone")
 	}
-	plain, err := s.aead.Open(nil, sealed[:n], sealed[n:], []byte(programID))
+	plain, err := s.aead.Open(nil, sealed[:n], sealed[n:], []byte(where))
 	if err != nil {
-		return words, fmt.Errorf("programs: the settings of a program cannot be read: %w", err)
+		return nil, fmt.Errorf("it cannot be read: %w", err)
 	}
-	return words, json.Unmarshal(plain, &words)
+	return plain, nil
 }
 
 // print tells whether two orders are the same, and says nothing about their settings to who reads the table.

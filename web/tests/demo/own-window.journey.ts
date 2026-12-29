@@ -179,10 +179,12 @@ for (const [screen, name] of [[LAPTOP, "laptop"], [DESKTOP, "desktop"]] as const
   }
 }
 
-for (const size of ["normal", "large", "tablet"] as const) {
-  test(`an Android of the size "${size}": the body, the window and the bar follow its shape, turned too`, async () => {
+/** So much more of the body is above and below the picture than beside it, in parts of its shorter side. */
+const RIMS = { android: { normal: 0.084, large: 0.084, tablet: 0 }, ios: { small: 0.438, normal: 0, large: 0, tablet: 0 } } as const;
+for (const [platform, size] of [["android", "normal"], ["android", "large"], ["android", "tablet"], ["ios", "small"], ["ios", "large"], ["ios", "tablet"]] as const) {
+  test(`${platform} of the size "${size}": the body, the window and the bar follow its shape, turned too`, async () => {
     const browser = await computer(LAPTOP);
-    const { page, end } = await visitor(browser, "android", undefined, undefined, size);
+    const { page, phone, end } = await visitor(browser, platform, undefined, undefined, size);
     const own = await openPhone(page);
     for (const wide of [false, true]) {
       if (wide) await press(own, "Turn");
@@ -190,12 +192,18 @@ for (const size of ["normal", "large", "tablet"] as const) {
       await fills(own);
       const { body, picture } = await places(own);
       const beside = (body.width - picture.width) / Math.min(picture.width, picture.height);
-      // A tablet has the same rim all around, a phone more of it above and below its picture.
       const above = (body.height - picture.height) / Math.min(picture.width, picture.height);
-      if (size === "tablet") expect(Math.abs(beside - above), "the rim of a tablet").toBeLessThan(0.01);
-      else expect(wide ? beside - above : above - beside, "the rim of a phone").toBeGreaterThan(0.05);
-      await accessible(own, `${size}${wide ? ", turned" : ""}`);
-      await keep(own, `window-laptop-${size}${wide ? "-turned" : ""}`);
+      const rims: Partial<Record<PhoneSize, number>> = RIMS[platform];
+      expect(Math.abs((wide ? beside - above : above - beside) - rims[size]!), `the rim: ${beside} beside, ${above} above and below`).toBeLessThan(0.02);
+      await accessible(own, `${platform} ${size}${wide ? ", turned" : ""}`);
+      await keep(own, `window-laptop-${platform}-${size}${wide ? "-turned" : ""}`);
+      if (platform !== "ios" || size !== "small") continue;
+      // Its Home button is one. The keys stay with the picture.
+      const pushes = () => phone.said.filter((m) => m.t === "button" && m.name === "home").length;
+      const before = pushes();
+      await own.locator(".op-shell > button").click();
+      await expect.poll(pushes).toBe(before + 1);
+      await expect(own.locator("[data-glass] canvas[role=application]")).toBeFocused();
     }
     await end();
     await browser.close();

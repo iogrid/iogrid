@@ -212,11 +212,20 @@ describe("the page of a phone", () => {
     expect(screen.queryByText(/This time it opened as/)).toBeNull();
   });
 
+  it("says it of an iPhone that is none of the size, also when the program of its machine is from before", async () => {
+    more = { platform: "ios", size: "tablet" };
+    begins();
+    await show();
+    await picture({ ...form(800, 1744, 320), platform: "ios" });
+    expect(screen.getByText("This time it opened as a normal iPhone: the Mac under it cannot do an iPad yet. All that is on it is the same.")).toBeVisible();
+  });
+
   it.each([
     ["the chosen size", { size: "tablet" }, form(1000, 1600, 200)],
     ["the chosen size, turned", { size: "normal" }, form(1600, 720, 280)],
     ["the size of this opening, while the next one has another", { size: "tablet", opening: { number: 1, ...demo, size: "small" } }, form(720, 1280, 320)],
-    ["an iPhone", {}, { ...form(1206, 2622, 480), platform: "ios" }],
+    ["an iPhone at a service without sizes for it", { platform: "ios" }, { ...form(1206, 2622, 480), platform: "ios" }],
+    ["an iPhone of the chosen size", { platform: "ios", size: "normal" }, { ...form(800, 1744, 320), platform: "ios" }],
   ] as [string, Partial<Phone>, object][])("says nothing about the size when it is %s", async (_, its, hello) => {
     more = its;
     begins();

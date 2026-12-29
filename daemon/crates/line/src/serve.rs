@@ -21,11 +21,13 @@ use tokio::time::{interval_at, timeout, Instant, MissedTickBehavior};
 use tokio_tungstenite::tungstenite::Message as WsMessage;
 
 use crate::keep::{Socket, Stands};
-use crate::{Message, Why, GONE_AFTER, MAX_BINARY, MOVE_WITHIN, SIGN_EVERY};
+use crate::{help, Helps, Message, Why, GONE_AFTER, MAX_BINARY, MOVE_WITHIN, SIGN_EVERY};
 
 /// The requests that are open at once on a line, as the service counts them: 128 for the programs of customers,
 /// and 128 beside them for the owner's own devices (docs/contracts/vpn-v1.md, section 4).
 const MOST: u32 = 256;
+/// The questions for help with signing in beside them.
+const MOST_QUESTIONS: u32 = 4;
 /// How much of a request waits here for a program that reads slowly. Then its sender has to wait, and nobody
 /// else: the whole line has room for all of them.
 const PER_REQUEST: u32 = 256 << 10;
@@ -52,11 +54,19 @@ pub(crate) struct Line {
     pub(crate) stands: Stands,
 }
 
+/// What answers behind the line.
+#[derive(Clone)]
+pub(crate) struct Within {
+    /// To the programs. `None`: there are none here.
+    pub(crate) door: Option<Arc<dyn Door>>,
+    pub(crate) help: Option<Arc<dyn Helps>>,
+}
+
 /// Serves a line until it is over, and says why if the service said so. `moved` is told when a second line is
 /// to be opened; this one then goes on for [`MOVE_WITHIN`] at most. All that is open ends with it.
 pub(crate) async fn serve(
     line: Line,
-    door: Arc<dyn Door>,
+    within: Within,
     moved: oneshot::Sender<()>,
     second: f64,
 ) -> Option<Why> {
@@ -66,7 +76,7 @@ pub(crate) async fn serve(
     let (from_http, to_http) = tokio::io::split(ours);
     let tasks = Tasks::default();
     let http = hyper::server::conn::http2::Builder::new(tasks.clone())
-        .max_concurrent_streams(MOST)
+        .max_concurrent_streams(MOST + MOST_QUESTIONS)
         .initial_stream_window_size(PER_REQUEST)
         .initial_connection_window_size(MOST * PER_REQUEST)
         .max_send_buf_size(PER_ANSWER)
@@ -78,8 +88,8 @@ pub(crate) async fn serve(
         .serve_connection(
             TokioIo::new(its),
             hyper::service::service_fn(move |request| {
-                let door = door.clone();
-                async move { Ok::<_, Infallible>(answer(door.as_ref(), request).await) }
+                let within = within.clone();
+                async move { Ok::<_, Infallible>(within.answer(request).await) }
             }),
         );
     let why = tokio::select! {
@@ -169,6 +179,18 @@ impl<F: std::future::Future<Output = ()> + Send + 'static> Executor<F> for Tasks
         let mut tasks = self.0.lock();
         while tasks.try_join_next().is_some() {}
         tasks.spawn(task);
+    }
+}
+
+impl Within {
+    async fn answer(&self, request: Request<Incoming>) -> Response<Body> {
+        if let (Some(helps), Some((wish, place))) = (&self.help, help::target(&request)) {
+            return help::answer(helps.as_ref(), wish, &place, request.into_body()).await;
+        }
+        match &self.door {
+            Some(door) => answer(door.as_ref(), request).await,
+            None => own(StatusCode::NOT_FOUND, "no-run"),
+        }
     }
 }
 

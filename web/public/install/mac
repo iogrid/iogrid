@@ -107,13 +107,15 @@ DAEMONS=/Library/LaunchDaemons
 # Everybody sees it: the socket for 'iogridd status' and 'iogridd pause', and who has
 # installed this and may use them.
 PUBLIC="/Library/Application Support/iogrid"
+# What launchd knows of the icon at the top of the screen, in the home folder of the person.
+ICON=Library/LaunchAgents/io.iogrid.statusbar.plist
 # The tools for iOS builds. The folder belongs to root, and so do those above it.
 TOOLS=/usr/local/libexec/iogrid
 # The PATH of the service: Tart finds Softnet through it. No folder that may belong to a
 # person, as those of Homebrew do: what is in there would run in the account of the service.
 MAC_PATH=$TOOLS:/usr/bin:/bin:/usr/sbin:/sbin
 # All that iogridd may have in its state folder. The same names are in service.rs.
-STATE_NAMES='config.toml connect.json cert.pem key.pem bearer.txt wg.key signing.key provider_id adopted-from paused run ios-builds iogridd.log vm.sock update-wanted ios-image tart tart-incoming ai ai-marks Library .CFUserTextEncoding'
+STATE_NAMES='config.toml connect.json cert.pem key.pem bearer.txt wg.key signing.key provider_id adopted-from paused run ios-builds iogridd.log vm.sock update-wanted ios-image tart tart-incoming ai ai-marks sign-in-help.json Library .CFUserTextEncoding'
 
 # Nobody may be reading any more (ssh is gone, "| tee" was stopped): go on. In a shell
 # of its own, because the sh of macOS (bash 3.2) keeps a line that it could not write,
@@ -1908,8 +1910,9 @@ WantedBy=multi-user.target
 EOF
 }
 
-# It is root, because only root can lock a program in and hold it to its limits. It asks nobody on
-# the internet but the registries that the images are in, and answers only the account of the program.
+# It is root, because only root can lock a program in and hold it to its limits. On the internet it asks
+# only the registries that the images are in, and ioGrid's server which address this home has. It answers
+# only the account of the program, and reads in its folder which server that is.
 place_unit() {
     cat <<EOF
 [Unit]
@@ -1921,6 +1924,7 @@ StartLimitIntervalSec=0
 
 [Service]
 ExecStart=$PLACE_TOOLS/iogrid-place place-host --account $SERVICE_USER
+Environment="IOGRID_STATE_DIR=$STATE"
 RuntimeDirectory=iogrid-programs
 RuntimeDirectoryMode=0755
 Restart=always
@@ -1931,6 +1935,10 @@ Delegate=yes
 OOMPolicy=continue
 TasksMax=infinity
 LimitNOFILE=1048576
+# What customers bring lies in its memory, and goes from there to no disk: neither as swap nor after a crash. With
+# a limit of 0 the kernel still hands the memory to a program that collects crashes, with 1 it does not.
+MemorySwapMax=0
+LimitCORE=1
 # First it cleans up after the programs, and for that it needs what it has started.
 KillMode=mixed
 TimeoutStopSec=90
@@ -2624,16 +2632,43 @@ start_updates() {
     fi
 }
 
-# put_app <new one>: the menu bar app, where there is one. iogridd works without it. An
+# show_icon <its file for launchd>: the icon at the top of the screen, in the session of the person
+# now, or when he signs in. The package puts it there with this too (macos/scripts/postinstall). It
+# is noted that it was there: whoever throws it away does not get it back with an update.
+show_icon() {
+    domain=gui/$(id -u "$PERSON")
+    as_person mkdir -p "$PERSON_HOME/Library/LaunchAgents" "$PERSON_HOME/Library/Logs/iogrid" || return 1
+    sed "s|__USER_HOME__|$PERSON_HOME|g" "$1" | as_person tee "$PERSON_HOME/$ICON" >/dev/null || return 1
+    touch "$PUBLIC/icon" || return 1
+    as_person launchctl bootout "$domain/io.iogrid.statusbar" 2>/dev/null || true
+    sleep 1
+    as_person launchctl bootstrap "$domain" "$PERSON_HOME/$ICON" 2>/dev/null \
+        || say "The ioGrid icon at the top of the screen appears at the next login."
+}
+
+# put_app <folder of the new version>: the app of that icon. iogridd works without it. An
 # administrator can put anything into /Applications without a password, so root gets it ready where
-# it lies: in the folder that nobody else can open.
+# it lies: in the folder that nobody else can open. A Mac that has never had the icon gets it now:
+# there its owner finds what this Mac can do, without the Terminal.
 put_app() {
-    app=/Applications/iogridd.app
-    if [ ! -d "$app" ] || [ ! -d "$1" ]; then return 0; fi
-    if chown -R root:wheel "$1" && rm -rf "$app" && mv "$1" "$app" && [ ! -e "$app/iogridd.app" ]; then
+    app=/Applications/iogridd.app new=$1/Applications/iogridd.app file=$1/../Scripts/io.iogrid.statusbar.plist
+    [ -d "$new" ] || return 0
+    first=0
+    if [ ! -d "$app" ]; then
+        first=1
+        # Versions before this one have not noted it. Their file for launchd says it too.
+        if as_person test -e "$PERSON_HOME/$ICON"; then touch "$PUBLIC/icon"; fi
+        if [ -e "$PUBLIC/icon" ] || [ "$PERSON" = root ] || [ ! -f "$file" ]; then return 0; fi
+    fi
+    if ! { chown -R root:wheel "$new" && rm -rf "$app" && mv "$new" "$app" && [ ! -e "$app/iogridd.app" ]; }; then
+        return 1
+    fi
+    if [ "$first" = 0 ]; then
+        touch "$PUBLIC/icon"
         launchctl kickstart -k "gui/$(stat -f %u /dev/console)/io.iogrid.statusbar" 2>/dev/null || true
-    else
-        warn "The icon at the top of the screen is not the new one."
+    elif ! show_icon "$file"; then
+        rm -rf "$app"
+        return 1
     fi
 }
 
@@ -2677,6 +2712,7 @@ main() {
         exit 0
     fi
     if [ "${1:-}" = place-unit ]; then
+        STATE=/var/lib/iogrid
         place_unit
         exit 0
     fi
@@ -2689,6 +2725,12 @@ main() {
         umask 022
         vm_tools "${2:-}"
         exit 0
+    fi
+    if [ "${1:-}" = icon ]; then
+        umask 022
+        look_around
+        show_icon "${2:-}"
+        exit
     fi
     [ "${1:-}" != update ] || begin_update "${2:-}"
 
@@ -2761,7 +2803,7 @@ main() {
         [ -n "${IOGRID_BIN_DIR:-}" ] || link_program
         look_at_homes
         name_old_logs
-        [ "$BY_ITSELF" = 0 ] || put_app "$2/Applications/iogridd.app"
+        [ "$BY_ITSELF" = 0 ] || (put_app "$2") || warn "The icon at the top of the screen is not the new one."
     fi
     [ -z "$CODE" ] || pair
 

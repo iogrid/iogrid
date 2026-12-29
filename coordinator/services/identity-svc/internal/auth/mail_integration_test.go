@@ -121,7 +121,7 @@ func TestWhoHasAnAccountWaitsForNobody(t *testing.T) {
 		p.webLink("kate+shop@example.org")
 		p.webLink("ann@xn--bcher-kva.example")
 		gone := p.webLink("gone@example.org")
-		if err := p.svc.Store.SoftDeleteUser(context.Background(), nil, gone.ID); err != nil {
+		if err := p.delete(gone.ID); err != nil {
 			t.Fatal(err)
 		}
 		ben := p.webLink("ben@example.org").ID

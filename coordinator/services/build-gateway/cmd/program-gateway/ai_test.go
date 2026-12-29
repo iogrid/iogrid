@@ -20,12 +20,17 @@ type noLines struct{}
 func (noLines) Do(context.Context, string, string, *http.Request) (*http.Response, error) {
 	panic("nobody asks")
 }
+func (noLines) Help(context.Context, string, string, []byte) (*http.Response, error) {
+	panic("nobody asks")
+}
 func (noLines) Alive(string) bool { return false }
+func (noLines) Helps(string) bool { return false }
 
 func (noLines) Await(context.Context, ...string) bool { return false }
 
 func TestBuildAI(t *testing.T) {
-	p := parts{logger: slog.New(slog.DiscardHandler), customers: auth.NewStaticValidator()}
+	var log strings.Builder
+	p := parts{logger: slog.New(slog.NewTextHandler(&log, nil)), settings: auth.NewStaticValidator(), closed: func(context.Context, string) (bool, error) { return false, nil }}
 	ask := func(mount func(chi.Router)) (int, string) {
 		r := chi.NewRouter()
 		mount(r)
@@ -62,19 +67,37 @@ func TestBuildAI(t *testing.T) {
 		}
 		t.Setenv(name, good[name])
 	}
+	// Without a rule it opens, and nobody gets an answer: TestAWorkspaceWithoutComputersReachesNone.
+	if !strings.Contains(log.String(), "PROGRAM_GATEWAY_AI_ONLY_ON names no workspace") {
+		t.Errorf("without a rule about computers: %s", log.String())
+	}
 	t.Setenv("PROGRAM_GATEWAY_AI_ONLY_ON", "a workspace")
 	if _, err := buildAI(t.Context(), p, noLines{}); err == nil || !strings.Contains(err.Error(), "PROGRAM_GATEWAY_AI_ONLY_ON") {
 		t.Errorf("a wrong rule about computers: %v", err)
 	}
 }
 
+func TestTheLineNeedsBilling(t *testing.T) {
+	t.Setenv("PROGRAM_GATEWAY_LINE", "on")
+	t.Setenv("BILLING_SVC_URL", "")
+	if _, _, err := buildLine(t.Context(), parts{logger: slog.New(slog.DiscardHandler), settings: auth.NewStaticValidator()}); err == nil || !strings.Contains(err.Error(), "BILLING_SVC_URL") {
+		t.Errorf("without billing-svc no key of the website could ever be let in: %v", err)
+	}
+}
+
 func TestAskForComputers(t *testing.T) {
 	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/internal/v1/providers/pc-1/build-trust" || r.Header.Get("Authorization") == "" {
+		says := map[string]string{
+			"pc-1": `{"trusted":true,"owner_user_id":"u","programs":true}`,
+			"pc-3": `{"trusted":true,"owner_user_id":"u","programs":false}`,
+			"pc-4": `{"trusted":true,"owner_user_id":"u"}`, // from before the question
+			"pc-5": `{"trusted":false,"owner_user_id":"u","programs":true}`,
+		}[strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/internal/v1/providers/"), "/build-trust")]
+		if says == "" || r.Header.Get("Authorization") == "" {
 			w.WriteHeader(http.StatusNotFound)
 			return
 		}
-		_, _ = w.Write([]byte(`{"trusted":true,"owner_user_id":"u"}`))
+		_, _ = w.Write([]byte(says))
 	}))
 	defer s.Close()
 	computer := askForComputers(s.URL+"/", "t")
@@ -83,5 +106,10 @@ func TestAskForComputers(t *testing.T) {
 	}
 	if got, err := computer(t.Context(), "pc-2"); err == nil || got.Checked {
 		t.Errorf("one that nobody knows: %+v, %v", got, err)
+	}
+	for _, id := range []string{"pc-3", "pc-4", "pc-5"} {
+		if got, err := computer(t.Context(), id); err != nil || got.Checked {
+			t.Errorf("%s gets the words of customers: %+v, %v", id, got, err)
+		}
 	}
 }

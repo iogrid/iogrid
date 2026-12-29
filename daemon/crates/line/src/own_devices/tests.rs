@@ -375,9 +375,11 @@ async fn the_line_stands_as_long_as_somebody_wants_it() {
 
     let paused = Arc::new(AtomicBool::new(false));
     let (programs, want) = watch::channel(false);
+    let (help, place) = watch::channel(None);
     let others = Others {
         door: Arc::new(Program),
         want,
+        help: Some(place),
     };
     let pause = paused.clone();
     let (now, lines) = watch::channel::<Option<Arc<dyn Door>>>(None);
@@ -447,5 +449,18 @@ async fn the_line_stands_as_long_as_somebody_wants_it() {
     programs.send_replace(false);
     becomes(false).await;
     assert_eq!(opened.load(Ordering::SeqCst), 3);
+
+    // Help with signing in has a line as long as it has a place, and that is no yes to anything else.
+    help.send_replace(Some(Place::try_from("7".repeat(32)).unwrap()));
+    let door = becomes(true).await.unwrap();
+    assert!(!own_way(door).await);
+    // The same line stays for a program that comes meanwhile, and after the help.
+    programs.send_replace(true);
+    help.send_replace(None);
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(becomes(true).await.is_some());
+    programs.send_replace(false);
+    becomes(false).await;
+    assert_eq!(opened.load(Ordering::SeqCst), 4);
     keeps.abort();
 }

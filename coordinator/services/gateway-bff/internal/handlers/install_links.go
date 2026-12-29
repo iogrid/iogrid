@@ -29,7 +29,7 @@ var buildID = regexp.MustCompile(`^[0-9a-f-]{1,36}$`)
 // minute. It stands in front of the sign-in and of the limits, which refuse as well.
 func NoStore(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.Contains(r.URL.Path, "/install-links") || strings.HasSuffix(r.URL.Path, "/customer/credit") || strings.Contains(r.URL.Path, "/customer/phones") || strings.Contains(r.URL.Path, "/customer/links") || strings.Contains(r.URL.Path, "/customer/programs") || strings.Contains(r.URL.Path, "/customer/api-keys") || strings.HasSuffix(r.URL.Path, "/customer/builds") {
+		if strings.Contains(r.URL.Path, "/install-links") || strings.HasSuffix(r.URL.Path, "/customer/credit") || strings.Contains(r.URL.Path, "/customer/phones") || strings.Contains(r.URL.Path, "/customer/links") || strings.Contains(r.URL.Path, "/customer/programs") || strings.Contains(r.URL.Path, "/customer/api-keys") || strings.Contains(r.URL.Path, "/customer/connect") || strings.HasSuffix(r.URL.Path, "/customer/builds") {
 			w.Header().Set("Cache-Control", "no-store")
 		}
 		next.ServeHTTP(w, r)
@@ -96,7 +96,8 @@ func (a *API) CustomerCredit(w http.ResponseWriter, r *http.Request) {
 	a.toBuilds(w, r, r.URL.Query().Get("workspace_id"), "/credit", nil)
 }
 
-// toBuilds asks build-gateway about a workspace, if the person is a member of it.
+// toBuilds asks build-gateway about a workspace, if the person is a member of it. Every member may look;
+// only an owner or admin makes, changes and ends something, whatever it is.
 func (a *API) toBuilds(w http.ResponseWriter, r *http.Request, workspaceID, path string, body []byte) {
 	a.toBuildsWith(w, r, workspaceID, path, body, nil)
 }
@@ -104,7 +105,14 @@ func (a *API) toBuilds(w http.ResponseWriter, r *http.Request, workspaceID, path
 // toBuildsWith is toBuilds with more headers for build-gateway.
 func (a *API) toBuildsWith(w http.ResponseWriter, r *http.Request, workspaceID, path string, body []byte, with http.Header) {
 	workspace, ok := parseUUIDParam(w, workspaceID, "workspace_id")
-	if !ok || !a.requireWorkspaceAccess(w, r, workspace) {
+	if !ok {
+		return
+	}
+	may := a.mayChange
+	if r.Method == http.MethodGet {
+		may = a.requireWorkspaceAccess
+	}
+	if !may(w, r, workspace) {
 		return
 	}
 	fwd := a.Clients.BuildsRaw

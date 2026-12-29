@@ -65,8 +65,8 @@ export const notHereYet = (all: Person[]) => all.filter((p) => p.invited && !p.a
 
 export const useWishes = () => useLook(() => read<Wishes>(PATH));
 
-/** Puts an address on the list of who may sign in. It mails nothing, and is the same however often. */
-export const invite = (mail: string) => browserApi().post(`${PATH}/invite`, { mail });
+/** Puts an address on the list of who may sign in, and says whether a mail tells the person. The same however often. */
+export const invite = async (mail: string) => (await browserApi().post<{ mailed?: boolean } | undefined>(`${PATH}/invite`, { mail }))?.mailed === true;
 /** Deletes what was left with an address. An invitation stays. */
 export const forget = (mail: string) => browserApi().post(`${PATH}/forget`, { mail });
 

@@ -10,6 +10,7 @@ use parking_lot::RwLock;
 use tokio::sync::watch;
 
 use crate::own_devices::Others;
+use crate::Place;
 
 /// The line as customers' programs see it.
 #[derive(Clone)]
@@ -39,13 +40,18 @@ impl Door for Later {
 }
 
 impl Share {
-    /// `stands` says whether the line stands. The second half is for whoever holds it.
-    pub fn new(stands: watch::Receiver<bool>) -> (Self, Others) {
+    /// `stands` says whether the line stands, and `help` where this computer helps with signing in. The second half
+    /// is for whoever holds the line.
+    pub fn new(
+        stands: watch::Receiver<bool>,
+        help: Option<watch::Receiver<Option<Place>>>,
+    ) -> (Self, Others) {
         let door = Arc::new(Later::default());
         let (want, wanted) = watch::channel(false);
         let others = Others {
             door: door.clone(),
             want: wanted,
+            help,
         };
         (Self { door, want, stands }, others)
     }
@@ -83,7 +89,7 @@ mod tests {
 
     #[tokio::test]
     async fn programs_have_the_line_while_they_run() {
-        let (share, mut others) = Share::new(watch::channel(false).1);
+        let (share, mut others) = Share::new(watch::channel(false).1, None);
         let door = others.door.clone();
         let asks = || async {
             let run = RunId::try_from("0".repeat(32)).unwrap();

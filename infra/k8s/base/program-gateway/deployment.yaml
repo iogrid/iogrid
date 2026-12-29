@@ -36,7 +36,7 @@ spec:
         # image digest is cache-identical. Treated as an opaque
         # ISO-8601 string by the deploy-bot — do not hand-edit
         # unless you intend to roll the pods. Refs #335.
-        kubectl.kubernetes.io/restartedAt: "2026-12-27T19:36:38Z"
+        kubectl.kubernetes.io/restartedAt: "2026-12-29T13:13:33Z"
         prometheus.io/port: "8080"
         prometheus.io/path: "/metrics"
     spec:
@@ -56,7 +56,7 @@ spec:
         - name: program-gateway
           # The image of build-gateway, which has both programs (docs/adr/0015-the-line.md): a new one is
           # written into both files by .github/workflows/coordinator-ci.yml.
-          image: harbor.openova.io/iogrid/build-gateway@sha256:14502cb8a39b19cb413dd01a90c9332b179f91a3f2dd940efb776093608ec3e9
+          image: harbor.openova.io/iogrid/build-gateway@sha256:0e14971779e8a7bbf71660ea8cd152ad0ebebab85f61c23a613b7e87d788b009
           command: ["/usr/local/bin/program-gateway"]
           imagePullPolicy: Always
           ports:
@@ -109,8 +109,9 @@ spec:
                 configMapKeyRef: {name: build-gateway-config, key: BUILD_GATEWAY_STATIC_PLAN, optional: true}
             - name: PROGRAM_GATEWAY_LINE
               value: "off"
-            # Answers, transcripts and speech (docs/operator/ai-models.md). The two after it say whose the
-            # programs with the models are, and which model is which program.
+            # Answers, transcripts and speech (docs/operator/ai-models.md). The three after it say whose the
+            # programs with the models are, which model is which program, and to which computers the calls of
+            # each customer may go. Without the last one nobody gets an answer.
             - name: PROGRAM_GATEWAY_AI
               value: "off"
             - name: PROGRAM_GATEWAY_AI_WORKSPACE
@@ -136,6 +137,9 @@ spec:
               value: /etc/iogrid/home-tls/tls.key
             - name: VPN_OUR_DOMAINS
               value: iogrid.org
+            # The way of an iPhone to the Mac of its own person (docs/contracts/sign-in-help-v1.md). It needs the line.
+            - name: PROGRAM_GATEWAY_SIGN_IN_HELP
+              value: "off"
           resources:
             requests:
               cpu: 50m

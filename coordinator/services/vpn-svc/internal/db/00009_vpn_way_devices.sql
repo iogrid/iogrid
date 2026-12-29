@@ -1,6 +1,6 @@
 -- +goose Up
 -- +goose StatementBegin
--- The owner's own devices for the VPN through their own computer (docs/contracts/vpn-way-v1.md, ADR 0017).
+-- The owner's own devices for the VPN through their own computer (docs/contracts/vpn-way-v1.md, ADR 0024).
 -- A device is one row until its owner removes it. The secret that it shows is kept as its hash only.
 CREATE TABLE vpn_way_devices (
     id           UUID PRIMARY KEY,

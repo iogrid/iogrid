@@ -63,6 +63,9 @@ const (
 	// minProtocol is ADR 0003. A program from before that reads neither the time limit
 	// nor what is to be returned, and may begin without a word.
 	minProtocol = 2
+	// minGuard is what a computer needs for a customer's program: no way from an image into the home of its owner, no
+	// words of the customer in its log, no swap and no crash dump (docs/adr/0022). Our own models are no such program.
+	minGuard = 1
 	// A Mac that did not begin the last restAfter builds with an image gets none with
 	// that image for restFor. restLook attempts are looked at for that.
 	restAfter = 3
@@ -106,6 +109,21 @@ type Trust struct {
 	Paused   bool   `json:"paused"` // by its owner on the website
 	// Country is where the address of the machine is, two capital letters, "" if nobody knows.
 	Country string `json:"country"`
+	// Programs: its owner has said yes to the terms that name programs of others and AI. Until then only the owner's own go
+	// there. nil: providers-svc is from before that question; then no new ones go there, and those that run go on.
+	Programs *bool `json:"programs"`
+}
+
+// agreed: programs of others may go there.
+func (t Trust) agreed() bool { return t.Programs != nil && *t.Programs }
+
+// mayNotHave: the machine must not have this program, also when it runs there already.
+func (t Trust) mayNotHave(w *store.Workload) bool {
+	return w.Type == store.TypeProgram && t.Programs != nil && !*t.Programs && !t.ofItsOwner(w)
+}
+
+func (t Trust) ofItsOwner(w *store.Workload) bool {
+	return t.OwnerUserID != "" && w.SubmittedByUserID == t.OwnerUserID
 }
 
 // nothingNew says why a machine gets nothing new, or nothing. What runs there goes to its end.
@@ -342,7 +360,7 @@ func (d *D) connected(ctx context.Context) ([]store.Mac, map[string]load, error)
 // queue as long as it has room. Both are only about what the poll asks for (store.Part):
 // a Mac gives back what it does not know, so it must not hear of what its other half has.
 func (d *D) Poll(ctx context.Context, m store.Mac) (active []string, handovers []Handover, err error) {
-	live, err := d.Store.DeliverAssignments(ctx, m.ProviderID, m.Part())
+	live, err := d.Store.DeliverAssignments(ctx, m.ProviderID, m.Part(), m.Runs)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -359,7 +377,7 @@ func (d *D) Poll(ctx context.Context, m store.Mac) (active []string, handovers [
 			slog.String("provider_id", m.ProviderID), slog.String("error", trustErr.Error()))
 	}
 	if t.Removed {
-		return nil, nil, d.release(ctx, m.ProviderID, "the owner of the %s has taken it out of ioGrid")
+		return nil, nil, d.takenOut(ctx, m.ProviderID)
 	}
 	if t.Cut {
 		return nil, nil, d.release(ctx, m.ProviderID, "the %s had to get an urgent new version of ioGrid's program")
@@ -384,6 +402,10 @@ func (d *D) Poll(ctx context.Context, m store.Mac) (active []string, handovers [
 	}
 	m.CannotStart = append(m.CannotStart, resting...)
 	m.LastPollAt = now
+	offer := m.Program
+	if trustErr == nil && !t.agreed() {
+		m.Program = store.Offer{} // for everybody else it is no computer for programs
+	}
 	if err := d.Store.SaveMac(ctx, &m); err != nil {
 		return nil, nil, err
 	}
@@ -404,6 +426,11 @@ func (d *D) Poll(ctx context.Context, m store.Mac) (active []string, handovers [
 		w, err := d.Store.GetWorkload(ctx, a.WorkloadID)
 		if err != nil {
 			return nil, nil, err
+		}
+		if t.mayNotHave(w) {
+			if err := d.takeProgram(ctx, a, "its computer is not for programs any more"); err == nil {
+				continue
+			}
 		}
 		if a.LatestStatus != store.StatusDispatched {
 			if w.Type == store.TypeProgram && trustErr == nil && w.NeedsTrustedMac() && !m.Trusted {
@@ -511,7 +538,8 @@ func (d *D) Poll(ctx context.Context, m store.Mac) (active []string, handovers [
 	}
 	// What it can give to a program it has said before it knew of these.
 	if len(handovers) == 0 && trustErr == nil {
-		if h, err := d.programFor(ctx, m); err != nil {
+		m.Program = offer
+		if h, err := d.programFor(ctx, m, t); err != nil {
 			return nil, nil, err
 		} else if h != nil {
 			active, handovers = append(active, h.Attempt.ID), append(handovers, *h)
@@ -972,8 +1000,18 @@ func (d *D) Sweep(ctx context.Context) error {
 		d.sweepingSince = now
 	}
 	sweeping := now.Sub(d.sweepingSince)
+	reachable := sweeping
+	if slices.ContainsFunc(builds, func(w *store.Workload) bool { return w.Type == store.TypeProgram }) {
+		if reachable, err = d.reachable(ctx, now, sweeping); err != nil {
+			return err
+		}
+	}
 	for _, w := range builds {
-		if err := d.sweepBuild(ctx, w, now, sweeping); err != nil && !errors.Is(err, errUnchanged) {
+		able := sweeping
+		if w.Type == store.TypeProgram {
+			able = reachable
+		}
+		if err := d.sweepBuild(ctx, w, now, able); err != nil && !errors.Is(err, errUnchanged) {
 			d.Log.Warn("sweep build failed",
 				slog.String("workload_id", w.ID), slog.String("error", err.Error()))
 		}

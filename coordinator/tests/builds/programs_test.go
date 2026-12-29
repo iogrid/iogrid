@@ -71,7 +71,7 @@ func (c *computer) polls(t *testing.T, query string) []runOnComputer {
 	return got.Assignments
 }
 
-const takesPrograms = "protocol=2&platforms=program&processor=amd64&program_cpus=4&program_memory_mib=8192&program_disk_mib=40000"
+const takesPrograms = "protocol=2&platforms=program&processor=amd64&program_guard=1&program_cpus=4&program_memory_mib=8192&program_disk_mib=40000"
 
 // stays lets the computer go on asking, as a real one does all the time, until the test ends.
 func (c *computer) stays(t *testing.T) {
@@ -148,15 +148,18 @@ func (w *world) programsBy(t *testing.T, key, method, path, body string, want in
 	return p
 }
 
-// readySince says that a run was ready so long ago.
+// readySince says that a run was ready so long ago, and has answered since then if it has a port. The first hold of one
+// that stays comes soon after its first answer, and only then it can be long ago.
 func (w *world) readySince(t *testing.T, run string, ago time.Duration) {
 	t.Helper()
 	if _, err := w.workloads.db.Exec(t.Context(), `UPDATE workloads SET started_at = now() - $2::interval WHERE labels->>'build_id' = $1`, run, ago); err != nil {
 		t.Fatal(err)
 	}
 	eventually(t, "a moment in which nobody looks at the run", func() bool {
-		tag, err := w.gateway.db.Exec(context.Background(), `UPDATE program_runs SET ready_at = now() - $2::interval, poked = true
-			WHERE id = $1 AND ready_at IS NOT NULL AND busy_until IS NULL`, run, ago)
+		tag, err := w.gateway.db.Exec(context.Background(), `UPDATE program_runs r SET ready_at = now() - $2::interval, poked = true,
+			       answers_from = CASE WHEN p.port > 0 THEN now() - $2::interval END
+			  FROM programs p WHERE r.id = $1 AND p.id = r.program_id AND r.ready_at IS NOT NULL AND r.busy_until IS NULL AND r.hold <> ''
+			   AND (p.port = 0 OR r.answers_from IS NOT NULL)`, run, ago)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -176,6 +179,7 @@ func programs(t *testing.T, w *world) {
 	at := func(home string) *computer {
 		c := &computer{w.mac(t, 1), home}
 		c.trust(t) // because the program has settings
+		c.agrees(t)
 		return c
 	}
 	first, second, third := at("192.0.2.1"), at("192.0.2.2"), at("192.0.2.3")
@@ -192,6 +196,11 @@ func programs(t *testing.T, w *world) {
 	}
 	if got := (&computer{old, "192.0.2.9"}).polls(t, "protocol=2&platforms=ios,android&max_builds=2&memory_mib=65536"); len(got) != 0 {
 		t.Fatalf("a computer that takes builds alone got %+v", got)
+	}
+	notAsked := &computer{w.mac(t, 1), "192.0.2.4"}
+	notAsked.trust(t)
+	if got := notAsked.polls(t, takesPrograms); len(got) != 0 {
+		t.Fatalf("a computer whose owner has not agreed to it got %+v", got)
 	}
 
 	one, two := first.gets(t), second.gets(t)
@@ -272,6 +281,7 @@ func programNobodyCanRun(t *testing.T, w *world) {
 	p := w.programs(t, "POST", "", `{"image":"`+someImage+`","stays":true}`, 201)
 	for i := range 3 {
 		c := &computer{w.mac(t, 1), fmt.Sprintf("192.0.2.%d", 11+i)}
+		c.agrees(t)
 		run := c.gets(t)
 		if run.ProgramID != p.ID {
 			t.Fatalf("computer %d got %+v", i, run)
@@ -294,13 +304,105 @@ func programNobodyCanRun(t *testing.T, w *world) {
 	}
 }
 
-// costs waits for the charge of a run, and compares it with what it has to be.
+// costs waits for the charge of a run, and compares it with what it has to be. A run that stays asks for its hold
+// when it has answered. One that is stopped at that moment gets it at its end.
 func (w *world) costs(t *testing.T, run string, by *computer, minutes int) {
 	t.Helper()
+	w.costsOf(t, w.customer, run, by, minutes)
+}
+
+func (w *world) costsOf(t *testing.T, orderer user, run string, by *computer, minutes int) {
+	t.Helper()
+	eventually(t, "the hold of a run", func() (held bool) {
+		if err := w.billing.db.QueryRow(t.Context(), `SELECT EXISTS (SELECT FROM credit_hold WHERE build_id = $1)`, run).Scan(&held); err != nil {
+			t.Fatal(err)
+		}
+		return held
+	})
 	var c charge
 	eventually(t, "the charge of a run", func() bool { c = w.charge(t, run); return c.closed })
 	amount := int64(minutes) * programMinute
-	if want := (charge{closed: true, minutes: minutes, closes: 1, amount: amount, earned: amount * 85 / 100, mac: by.id, owner: by.owner.id, orderer: w.customer.id}); c != want {
+	if want := (charge{closed: true, minutes: minutes, closes: 1, amount: amount, earned: amount * 85 / 100, mac: by.id, owner: by.owner.id, orderer: orderer.id}); c != want {
 		t.Errorf("charge of %s = %+v, want %+v", run, c, want)
+	}
+}
+
+// programsOfAnAccountThatGoes: somebody has a program in a workspace of their own and one in the team of the
+// customer, and deletes the account. Both computers are paid, the keys of the closed workspace open nothing,
+// and of what was ordered there nothing is left. The team reads why its program has ended. One with a port that has
+// never answered goes as well, and has cost nothing.
+func programsOfAnAccountThatGoes(t *testing.T, w *world) {
+	w.grant(t, foreignWorkspace, 10*grid)
+	begins := func(key, name, port, home string) (string, runOnComputer, *computer) {
+		p := w.programsBy(t, key, "POST", "", `{"image":"`+someImage+`","stays":true,"name":"`+name+`"`+port+`}`, 201)
+		c := &computer{w.mac(t, 1), home}
+		c.agrees(t)
+		run := c.gets(t)
+		if run.ProgramID != p.ID {
+			t.Fatalf("the computer got %+v", run)
+		}
+		c.isReady(t, run)
+		return p.ID, run, c
+	}
+	runs := func(key, name, home string) (string, runOnComputer, *computer) {
+		id, run, c := begins(key, name, "", home)
+		w.readySince(t, run.RunID, 3*time.Minute+10*time.Second)
+		return id, run, c
+	}
+	mine, first, one := runs(w.foreignKey, "a-name-of-mine", "192.0.2.21")
+	team, second, two := runs(w.guestKey, "a-name-of-the-team", "192.0.2.22")
+	_, unheard, three := begins(w.foreignKey, "a-name-of-mine-too", `,"port":8080`, "192.0.2.23")
+	if code, _, refused := w.door(t, w.foreignKey, "GET", "/v1/programs/"+mine+"/http/", "", ""); refused == "invalid_api_key" {
+		t.Fatalf("the key of an open workspace: %d %s", code, refused)
+	}
+
+	forget := func(service *service, what string) {
+		t.Helper()
+		if code, body := call(t, http.DefaultClient, "DELETE", service.url()+"/internal/v1/"+what, w.serviceToken, ""); code != http.StatusNoContent {
+			t.Fatalf("%s: %s: %d %s", service.name, what, code, body)
+		}
+	}
+	for range 2 { // gateway-bff does all of it once more after ten minutes
+		forget(w.gateway, "workspaces/"+foreignWorkspace)
+		forget(w.workloads, "workspaces/"+foreignWorkspace)
+		forget(w.gateway, "people/"+w.foreigner.id)
+		forget(w.workloads, "people/"+w.foreigner.id)
+	}
+
+	w.costsOf(t, w.foreigner, first.RunID, one, 4)
+	w.costsOf(t, w.foreigner, second.RunID, two, 4)
+	var cost, open int64
+	if err := w.billing.db.QueryRow(t.Context(), `SELECT coalesce(sum(price * charged_minutes), 0)::bigint, count(*) FILTER (WHERE closed_at IS NULL) FROM credit_hold WHERE build_id = $1`, unheard.RunID).
+		Scan(&cost, &open); err != nil || cost != 0 || open != 0 {
+		t.Errorf("what never answered has cost %d, %d holds are open, %v", cost, open, err)
+	}
+	var left int64
+	if err := w.billing.db.QueryRow(t.Context(), `SELECT available FROM credit_account WHERE workspace_id = $1 AND reserved = 0`, foreignWorkspace).Scan(&left); err != nil ||
+		left != 10*grid-4*programMinute {
+		t.Errorf("%d are left, %v", left, err)
+	}
+	if code, body := call(t, w.client, "GET", w.front.build+"/v1/programs", w.foreignKey, ""); code != http.StatusUnauthorized {
+		t.Errorf("the key still reads: %d %s", code, body)
+	}
+	if code, _, refused := w.door(t, w.foreignKey, "GET", "/v1/programs/"+mine+"/http/", "", ""); code != http.StatusUnauthorized || refused != "invalid_api_key" {
+		t.Errorf("the key at the door: %d %s", code, refused)
+	}
+	for what, q := range map[string]string{
+		"build-gateway": `SELECT count(*) FROM programs p FULL JOIN program_runs r ON r.program_id = p.id WHERE p.workspace_id = $1 OR r.id = $2`,
+		"workloads-svc": `SELECT count(*) FROM workloads WHERE (workspace_id = $1 OR labels->>'build_id' = $2) AND (program_spec->>'Image' <> '' OR program_spec::text LIKE '%a-name-of-mine%')`,
+	} {
+		db := map[string]*service{"build-gateway": w.gateway, "workloads-svc": w.workloads}[what].db
+		var n int
+		if err := db.QueryRow(t.Context(), q, foreignWorkspace, first.RunID).Scan(&n); err != nil || n != 0 {
+			t.Errorf("%s still has %d of it, %v", what, n, err)
+		}
+	}
+	if p := w.programs(t, "GET", "/"+team, "", 200); p.State != "stopped" || p.Reason != "Whoever ordered it has deleted the account." || p.Copies[0].Runs != 1 {
+		t.Errorf("the team reads %+v", p)
+	}
+	for _, c := range []*computer{one, two, three} {
+		if got := c.polls(t, takesPrograms+"&renews=true"); len(got) != 0 {
+			t.Errorf("the computer still has %+v", got)
+		}
 	}
 }

@@ -23,11 +23,12 @@ daemon/
     ├── transport/             bidi gRPC stream to coordinator (tonic, rustls mTLS)
     ├── routing/               WireGuard tunnel + SOCKS5 acceptor (boringtun + socks5-server, feature-gated)
     ├── line/                  the line outwards, over which requests reach the programs here
+    ├── sign-in-help/          help with signing in to Apple: who is let in, the question, the closed answer
     ├── workload-program/      a customer's own program: the order, and the place that locks it in
     ├── workload-ios/          iOS builds, each in its own Tart VM; used on macOS only
     ├── anti-abuse/            local pre-flight filters mirroring antiabuse-svc
     ├── scheduler/             caps + calendar + idle state machine
-    ├── ui-bridge/             axum HTTP+SSE on 127.0.0.1:7777 (`/state`, `/audit`, `/config`; `/connect`, the way back from the browser)
+    ├── ui-bridge/             axum HTTP+SSE on 127.0.0.1:7777 (`/state`, `/audit`, `/config`; `/connect`, the way back from the browser; `/services`, the page "What this Mac does")
     ├── platform-mac/          IOKit idle, the service of macOS and its account
     ├── platform-linux/        systemd user unit paths, XScreenSaver idle (cfg-gated)
     └── platform-windows/      Windows Service paths, GetLastInputInfo idle (cfg-gated)
@@ -57,11 +58,12 @@ cargo run -p iogrid-core --bin iogridd -- run
 | `iogridd pair` | gets this machine its identity, with a token from <https://iogrid.org/onboard>. It asks for the token, or reads it from `IOGRID_PAIR_CODE` or the standard input: other people can read a command line. The same token again is the same machine. `--check` only asks whether the server would accept it. Exit code 5: the machine is in another account, `--change-account` moves it |
 | `iogridd status` | says whether it is up and paired, and on a Mac whether it builds iOS apps. Exit code 0: both, 3: not running, 4: running but not paired |
 | `iogridd connect` | opens the page in the browser that connects this Mac with an account, or changes what a connected one does for others ([ADR 0011](../docs/adr/0011-a-mac-joins-without-the-terminal.md)). The icon at the top of the screen does the same. `--print` only says the address, which has a secret for 30 minutes in it |
+| `iogridd services` | opens the page "What this Mac does", on this Mac alone: voice and other AI of ioGrid, and help with signing in to Apple ([the contract](../docs/contracts/sign-in-help-v1.md)), each off until the owner switches it on. Without `sudo`. It stays until the page is given up, ten minutes after the last click. `--sign-in` opens it at that switch. The icon at the top of the screen does the same |
 | `iogridd pause`, `iogridd resume` | takes no new work until `resume`, also after a restart |
 | `iogridd [options] configure` | keeps the options in `config.toml`, those of the service that runs here. On a Mac and for a Linux system service with `sudo`, on Windows as administrator |
 | `iogridd configure --own-devices yes` | lets the owner's own iPhone, iPad and Mac into the internet through this computer ([ADR 0020](../docs/adr/0020-the-vpn-through-ones-own-home.md)); `no` ends it at once. It is a file of its own, not a line in `config.toml`, and goes when the computer joins another account. On a Mac the page of `iogridd connect` does the same |
 | `iogridd signing-key` | prints the public key with which this Mac signs what builds return, and its fingerprint |
-| `iogridd uninstall` | removes the service, the identity and the settings, from the state folder that the service uses. A Linux system service: with `sudo`. On a Mac it asks for the password, and removes the VMs, the images, the tools and the account too |
+| `iogridd uninstall` | removes the service, the identity and the settings, from the state folder that the service uses. A Linux system service: with `sudo`. On a Mac it asks for the password, and removes the VMs, the images, the tools, the account and the icon at the top of the screen too |
 
 The state folder is `~/.iogrid`, on Windows `%ProgramData%\iogrid`; `--state-dir` or
 `IOGRID_STATE_DIR` names another one. On a Mac the service has `/private/var/iogrid`, and the

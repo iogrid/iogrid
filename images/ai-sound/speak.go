@@ -305,8 +305,12 @@ func (f *flushed) Write(p []byte) (int, error) {
 	return n, err
 }
 
-// tempo changes the speed and not the height of the voice. One filter of ffmpeg goes from 0.5 on.
+// tempo changes the speed and not the height of the voice. One filter of ffmpeg goes from 0.5 on. At the usual speed
+// there is none: it would hold back the first sound, and lose the last samples.
 func tempo(speed float64) string {
+	if speed == 1 {
+		return "anull"
+	}
 	if speed < 0.5 {
 		return fmt.Sprintf("atempo=0.5,atempo=%g", speed/0.5)
 	}

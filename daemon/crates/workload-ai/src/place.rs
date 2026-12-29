@@ -6,6 +6,7 @@
 //! or a customer's own program has the Mac nothing begins here, and when one comes the call that is worked on
 //! gets its end, then all of this leaves, and the copies go on elsewhere or wait in the queue of the service.
 
+use std::any::Any;
 use std::collections::{BTreeMap, HashMap};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -16,13 +17,15 @@ use std::time::Duration;
 use async_trait::async_trait;
 use iogrid_workload_program::{Exit, Log, Offer, Order, Place, Processor, RunId, Stream, Trouble};
 use parking_lot::Mutex;
-use tokio::sync::{watch, Semaphore};
+use tokio::sync::watch;
+use tokio::time::Instant;
 
+use crate::brake::{Brake, GaveUp};
 use crate::files::{remove, Files};
-use crate::front::{Front, Turn};
+use crate::front::{Front, Together};
 use crate::keeper::Kept;
-use crate::list::{self, Model, MODELS, PORT, READY, SOCKET};
-use crate::marks::{Mark, Marks};
+use crate::list::{self, How, Model, MODELS, PORT, READY, SOCKET};
+use crate::marks::Marks;
 
 /// Whatever else may have this Mac, and comes first: builds, phones and customers' own programs.
 pub trait Mac: Send + Sync + 'static {
@@ -63,20 +66,25 @@ impl Mac for Alone {
 pub trait Host: Send + Sync + 'static {
     /// Whether the programs and all files of the model are on this Mac, and it has shown that they work.
     fn has(&self, model: &Model) -> bool;
-    /// Whether it starts with its half for the Neural Engine.
-    fn neural(&self, model: &Model) -> bool;
+    /// How this Mac runs it, by its own measurement.
+    fn how(&self, model: &Model) -> How;
+    /// Says on the disk that the model is at work now, until the value is dropped. An error: it must not.
+    fn risk(&self, model: &Model, run: &str) -> Result<Risk, String>;
     /// Starts the program of a model in a new folder `scratch`, where its socket will be. `words` gets what it
     /// says.
     fn begin(
         &self,
         model: &'static Model,
-        neural: Option<bool>,
+        how: How,
         run: &str,
         words: Words,
     ) -> Result<Box<dyn Program>, String>;
     /// The folder of a run.
     fn scratch(&self, run: &str) -> PathBuf;
 }
+
+/// A program is at work on the graphics chip as long as this is there: see [`crate::marks`].
+pub type Risk = Box<dyn Any + Send + Sync>;
 
 /// Takes what a program says, line by line.
 pub type Words = Box<dyn Fn(&str) + Send + Sync>;
@@ -97,42 +105,41 @@ pub struct Keepers {
     pub iogridd: PathBuf,
     /// The files on this Mac.
     pub files: Files,
-    /// The models that this Mac has measured: only they are offered. `true`: it is faster with its half for the
-    /// Neural Engine.
-    pub measured: Mutex<BTreeMap<&'static str, bool>>,
+    /// The models that this Mac has measured, and how it runs them best: only they are offered.
+    pub measured: Mutex<BTreeMap<&'static str, How>>,
     /// Which of them this Mac went down with.
     pub marks: Marks,
 }
 
-/// A program with its mark, from before it begins until it is over.
-struct Marked {
-    kept: Kept,
-    mark: Option<Mark>,
-}
-
 impl Host for Keepers {
     fn has(&self, model: &Model) -> bool {
-        self.measured.lock().contains_key(model.name)
-            && !self.marks.went_down(model.name)
-            && self.files.has_pack()
-            && (model.files.is_empty() || self.files.has(model, false))
+        let how = self.measured.lock().get(model.name).copied();
+        how.is_some_and(|how| {
+            !self.marks.went_down(model.name)
+                && self.files.has_pack()
+                && (model.files.is_empty() || self.files.has(model, how.neural))
+        })
     }
 
-    fn neural(&self, model: &Model) -> bool {
-        self.measured.lock().get(model.name) == Some(&true) && self.files.has(model, true)
+    fn how(&self, model: &Model) -> How {
+        let measured = self.measured.lock().get(model.name).copied();
+        measured.unwrap_or_default()
+    }
+
+    fn risk(&self, model: &Model, run: &str) -> Result<Risk, String> {
+        let mark = self.marks.begin(model.name, run)?;
+        Ok(Box::new(mark))
     }
 
     fn begin(
         &self,
         model: &'static Model,
-        neural: Option<bool>,
+        how: How,
         run: &str,
         words: Words,
     ) -> Result<Box<dyn Program>, String> {
-        let neural = neural.unwrap_or_else(|| self.neural(model));
-        let mark = Some(self.marks.begin(model.name, run)?);
-        let kept = Kept::start(&self.iogridd, &self.files, model, neural, run, words)?;
-        Ok(Box::new(Marked { kept, mark }))
+        let kept = Kept::start(&self.iogridd, &self.files, model, how, run, words)?;
+        Ok(Box::new(kept))
     }
 
     fn scratch(&self, run: &str) -> PathBuf {
@@ -141,19 +148,47 @@ impl Host for Keepers {
 }
 
 #[async_trait]
-impl Program for Marked {
+impl Program for Kept {
     fn end(&mut self) {
-        self.kept.end();
+        Kept::end(self);
     }
     async fn ended(&mut self) -> Exit {
-        let exit = self.kept.ended().await;
-        self.mark = None;
-        exit
+        Kept::ended(self).await
+    }
+}
+
+/// A program that ends when this is dropped, and what is given back only when it has ended.
+pub(crate) struct Held(Option<(Box<dyn Program>, Box<dyn Any + Send + Sync>)>);
+
+impl Held {
+    pub(crate) fn new(program: Box<dyn Program>, after: impl Any + Send + Sync) -> Self {
+        Self(Some((program, Box::new(after))))
+    }
+
+    pub(crate) fn program(&mut self) -> &mut dyn Program {
+        // It goes only with `drop`.
+        &mut *self.0.as_mut().expect("a program until the end").0
+    }
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        let runtime = tokio::runtime::Handle::try_current();
+        if let (Some((mut program, after)), Ok(runtime)) = (self.0.take(), runtime) {
+            runtime.spawn(async move {
+                program.end();
+                program.ended().await;
+                drop(after);
+            });
+        }
     }
 }
 
 /// What the call that is worked on has for its end when a build waits. Most take some seconds.
 const GRACE: Duration = Duration::from_secs(60);
+/// A program that is not ready after so long does not get ready here. Without this the service would stop it a
+/// minute later, and nobody would know that it was a fault.
+const LOADS_FOR_EVER: Duration = Duration::from_secs(9 * 60);
 /// So much of what a program says is kept.
 const LOG: usize = 64 << 10;
 
@@ -166,7 +201,8 @@ pub struct AiPlace {
     mac: Arc<dyn Mac>,
     /// Memory for models, in MiB.
     room_mib: AtomicU32,
-    pub(crate) turn: Turn,
+    pub(crate) together: Arc<Together>,
+    pub(crate) brake: Arc<Brake>,
     runs: Mutex<HashMap<RunId, Arc<Run>>>,
     stay: Shared,
 }
@@ -175,7 +211,9 @@ pub struct AiPlace {
 type Shared = Arc<Mutex<Option<Weak<dyn Stay>>>>;
 
 struct Run {
+    id: RunId,
     model: &'static Model,
+    how: How,
     front: Arc<Front>,
     /// From [`Place::prepare`] to [`Place::start`]; then [`attend`] has it.
     stay: Mutex<Option<Arc<dyn Stay>>>,
@@ -187,6 +225,19 @@ struct Run {
     over: watch::Sender<Option<Result<Exit, String>>>,
 }
 
+impl Run {
+    /// Starts its program, the first one or a fresh one. The mark stands while it loads.
+    fn begin(&self, host: &dyn Host) -> Result<(Risk, Box<dyn Program>), String> {
+        let id = self.id.as_str();
+        new_folder(&host.scratch(id))
+            .map_err(|e| format!("the folder of a program cannot be made: {e}"))?;
+        let log = Arc::clone(&self.log);
+        let words = Box::new(move |line: &str| log.lock().push(line));
+        let risk = host.risk(self.model, id)?;
+        Ok((risk, host.begin(self.model, self.how, id, words)?))
+    }
+}
+
 impl AiPlace {
     /// `room_mib` is the memory that models may take here, see [`room_mib`].
     pub fn new(host: Arc<dyn Host>, mac: Arc<dyn Mac>, room_mib: u32) -> Self {
@@ -194,7 +245,8 @@ impl AiPlace {
             host,
             mac,
             room_mib: room_mib.into(),
-            turn: Arc::new(Semaphore::new(1)),
+            together: Arc::default(),
+            brake: Arc::default(),
             runs: Mutex::default(),
             stay: Arc::default(),
         }
@@ -203,6 +255,17 @@ impl AiPlace {
     /// So much memory may models take from now on. What runs stays.
     pub fn set_room(&self, room_mib: u32) {
         self.room_mib.store(room_mib, Relaxed);
+    }
+
+    /// Why a model that breaks here again and again gets no customers, and when it may be measured again. `None`:
+    /// it is no such model.
+    pub fn gave_up(&self, model: &Model) -> Option<GaveUp> {
+        self.brake.gave_up(model.name)
+    }
+
+    /// Returns when one of the programs has ended by a fault since the last call.
+    pub async fn one_broke(&self) {
+        self.brake.one_broke().await;
     }
 
     /// Whether nothing else works on this Mac: no build, no phone, no making of an image.
@@ -227,6 +290,9 @@ impl AiPlace {
         let taken: u32 = runs.values().map(|r| r.model.memory_mib).sum();
         if taken + model.memory_mib > self.room_mib.load(Relaxed) {
             return Some(format!("there is no memory left for {}", model.name));
+        }
+        if self.brake.holds(model.name) {
+            return Some(format!("{} has just broken here, and rests", model.name));
         }
         (!self.host.has(model)).then(|| format!("the files of {} are not here yet", model.name))
     }
@@ -314,12 +380,22 @@ impl Place for AiPlace {
             return Err(Trouble::Here(why));
         }
         let scratch = self.host.scratch(id.as_str());
-        new_folder(&scratch)
-            .map_err(|e| Trouble::Here(format!("the folder of a program cannot be made: {e}")))?;
-        let on = model.works_on(self.host.neural(model));
-        let front = Front::new(scratch.join(SOCKET), model.kind, on, Arc::clone(&self.turn));
+        let how = self.host.how(model);
+        let (host, name) = (Arc::clone(&self.host), id.clone());
+        let risk = move || match host.risk(model, name.as_str()) {
+            Ok(risk) => Some(risk),
+            Err(why) => {
+                // The disk is full, for instance. The customer waits for an answer, and not for this.
+                tracing::warn!(%why, "a call goes on without a mark");
+                None
+            }
+        };
+        let together = Arc::clone(&self.together);
+        let front = Front::new(scratch.join(SOCKET), model, how, together, Arc::new(risk));
         let run = Run {
+            id: id.clone(),
             model,
+            how,
             front: Arc::new(front),
             stay: Mutex::new(Some(stay)),
             begun: watch::Sender::new(false),
@@ -333,14 +409,13 @@ impl Place for AiPlace {
 
     async fn start(&self, order: &Order) -> Result<(), Trouble> {
         let run = self.run(&order.run_id)?;
-        let log = Arc::clone(&run.log);
-        let words = Box::new(move |line: &str| log.lock().push(line));
-        let program = self
-            .host
-            .begin(run.model, None, order.run_id.as_str(), words);
-        let program = program.map_err(Trouble::Here)?;
+        let begun = run.begin(&*self.host).map_err(|why| {
+            self.brake.broke(run.model.name, Duration::ZERO, &why);
+            Trouble::Here(why)
+        })?;
         run.begun.send_replace(true);
-        tokio::spawn(attend(run, program, Arc::clone(&self.stay)));
+        let (stay, brake) = (Arc::clone(&self.stay), Arc::clone(&self.brake));
+        tokio::spawn(attend(run, Arc::clone(&self.host), begun, stay, brake));
         Ok(())
     }
 
@@ -400,38 +475,86 @@ async fn ended(run: &Run) -> Result<Exit, Trouble> {
     over.ok_or(Trouble::Gone)?.map_err(Trouble::Here)
 }
 
-/// With a program until it is over.
-async fn attend(run: Arc<Run>, mut program: Box<dyn Program>, shared: Shared) {
+/// With a run until it is over, and with one program after the other of it.
+async fn attend(
+    run: Arc<Run>,
+    host: Arc<dyn Host>,
+    (risk, mut program): (Risk, Box<dyn Program>),
+    shared: Shared,
+    brake: Arc<Brake>,
+) {
     let stay = run.stay.lock().take();
-    let leaves = async {
-        match &stay {
-            Some(stay) => stay.leaves().await,
-            None => std::future::pending().await,
-        }
-    };
+    let began = Instant::now();
+    let broke = |why: &str| brake.broke(run.model.name, began.elapsed(), why);
+    let mut risk = Some(risk);
     let mut stop = run.stop.subscribe();
-    let (grace, why) = tokio::select! {
+    let (grace, why) = loop {
+        let leaves = async {
+            match &stay {
+                Some(stay) => stay.leaves().await,
+                None => std::future::pending().await,
+            }
+        };
+        // Whether the program is still a good one when this is over.
+        let works = async {
+            let loaded = tokio::time::timeout(LOADS_FOR_EVER, run.front.loaded()).await;
+            risk = None;
+            if loaded.is_ok() {
+                run.front.gate.serve().await;
+            }
+            loaded.is_ok()
+        };
+        tokio::select! {
         biased;
         exit = program.ended() => {
             // Our own program has a fault here. Another Mac may do better: nobody orders the copy again.
             let name = run.model.name;
+            let last = run.log.lock().last_line();
             let why = if exit.memory {
                 format!("{name} needed too much memory")
-            } else {
+            } else if matches!(last.as_str(), "" | "ready") {
                 format!("{name} has ended by itself with {}", exit.code)
+            } else {
+                format!("{name} has ended by itself with {}: {last}", exit.code)
             };
+            broke(&why);
+            drop(risk);
             finish(&run, stay, Err(why));
             return;
         }
         asked = stop.wait_for(Option::is_some) => {
-            (asked.ok().and_then(|s| *s).unwrap_or_default(), None)
+            break (asked.ok().and_then(|s| *s).unwrap_or_default(), None);
         }
         () = leaves => {
             shared.lock().take();
-            (GRACE, Some(GIVES_WAY.to_string()))
+            break (GRACE, Some(GIVES_WAY.to_string()));
         }
         () = run.front.broken() => {
-            (Duration::ZERO, Some(format!("{} does not answer any more", run.model.name)))
+            let why = format!("{} does not answer any more", run.model.name);
+            broke(&why);
+            break (Duration::ZERO, Some(why));
+        }
+        good = works => {
+            if !good {
+                let why = format!("{} was not ready after {} minutes", run.model.name, LOADS_FOR_EVER.as_secs() / 60);
+                broke(&why);
+                break (Duration::ZERO, Some(why));
+            }
+        }
+        }
+        // It belongs to a customer who has gone, or makes way for another one. All of it goes, with its memory.
+        program.end();
+        program.ended().await;
+        match run.begin(&*host) {
+            Ok(fresh) => {
+                tracing::debug!(model = run.model.name, "a fresh program for AI begins");
+                (risk, program) = (Some(fresh.0), fresh.1);
+            }
+            Err(why) => {
+                broke(&why);
+                finish(&run, stay, Err(why));
+                return;
+            }
         }
     };
     // The call that is worked on, unless the program ends before it.
@@ -444,12 +567,14 @@ async fn attend(run: Arc<Run>, mut program: Box<dyn Program>, shared: Shared) {
     .await;
     program.end();
     let exit = program.ended().await;
+    drop(risk);
     finish(&run, stay, why.map_or(Ok(exit), Err));
 }
 
 /// The Mac is free for others before anybody hears that the run is over.
 fn finish(run: &Run, stay: Option<Arc<dyn Stay>>, over: Result<Exit, String>) {
     tracing::info!(model = run.model.name, ?over, "a program for AI is over");
+    run.front.shut();
     drop(stay);
     run.over.send_replace(Some(over));
 }
@@ -457,7 +582,7 @@ fn finish(run: &Run, stay: Option<Arc<dyn Stay>>, over: Result<Exit, String>) {
 pub(crate) fn new_folder(folder: &Path) -> io::Result<()> {
     use std::os::unix::fs::DirBuilderExt;
     remove(folder)?;
-    // Only for this account: a sound lies in it while its call takes.
+    // Only for this account: whoever opens the sockets in it could ask the program.
     std::fs::DirBuilder::new()
         .recursive(true)
         .mode(0o700)
@@ -473,11 +598,26 @@ struct Tail {
 
 impl Tail {
     fn push(&mut self, line: &str) {
+        // Each fresh program says that it is ready. How often that is belongs into no log.
+        if line == self.last_line() {
+            return;
+        }
         self.kept.extend(line.as_bytes());
         self.kept.push(b'\n');
         self.all += line.len() as u64 + 1;
         let over = self.kept.len().saturating_sub(LOG);
         self.kept.drain(..over);
+    }
+
+    /// It is one of ours, and never one of a customer.
+    fn last_line(&self) -> String {
+        let all = String::from_utf8_lossy(&self.kept);
+        all.lines()
+            .last()
+            .unwrap_or_default()
+            .chars()
+            .take(200)
+            .collect()
     }
 
     fn from(&self, at: u64) -> Log {

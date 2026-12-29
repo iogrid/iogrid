@@ -21,7 +21,7 @@ func (m allowAllWorkspaces) GetWorkspace(ctx context.Context, req *identityv1.Ge
 	if m.denyAll {
 		return nil, connect.NewError(connect.CodePermissionDenied, context.Canceled)
 	}
-	return &identityv1.GetWorkspaceResponse{}, nil
+	return &identityv1.GetWorkspaceResponse{CallerRole: identityv1.Role_ROLE_OWNER}, nil
 }
 func (m allowAllWorkspaces) CreateWorkspace(context.Context, *identityv1.CreateWorkspaceRequest) (*identityv1.CreateWorkspaceResponse, error) {
 	return &identityv1.CreateWorkspaceResponse{}, nil

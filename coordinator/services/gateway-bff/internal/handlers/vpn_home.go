@@ -159,9 +159,6 @@ func (a *API) passOnVPN(w http.ResponseWriter, r *http.Request, method, path str
 	_, _ = io.Copy(w, resp.Body)
 }
 
-// vpnEndsWithin is for all tries of endVPN.
-const vpnEndsWithin = 10 * time.Second
-
 // endVPN ends all devices of a person who leaves, on both ways: through our server at program-gateway, and directly at
 // vpn-svc (docs/contracts/vpn-way-v1.md). Both take it also while their way is switched off, and more than once.
 func (a *API) endVPN(ctx context.Context, owner string) error {

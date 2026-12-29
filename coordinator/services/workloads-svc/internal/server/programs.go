@@ -21,6 +21,9 @@ const programOver = "the program has already ended here"
 // when its customer stops it, and writes something then.
 const lastWords = 2 * time.Minute
 
+// longAgo, in seconds, is longer than any program runs: a run ends at the earliest when it was ready.
+const longAgo = int64(10 * 365 * 24 * time.Hour / time.Second)
+
 func programStatus(deps Deps, w http.ResponseWriter, r *http.Request, a *store.Assignment, said dispatcher.ProgramReport) {
 	switch {
 	case said.Status == store.StatusRunning && !dispatcher.KnownStage(said.Stage):

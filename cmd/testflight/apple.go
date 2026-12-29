@@ -18,28 +18,29 @@ const appleHost = "https://api.appstoreconnect.apple.com"
 
 // All that this program can ask Apple for. {id} stands for one of Apple's numbers.
 var reads = map[string]bool{
-	"GET /v1/apps":                                true,
-	"GET /v1/appEncryptionDeclarations":           true,
-	"GET /v1/apps/{id}/appAvailabilityV2":         true,
-	"GET /v1/apps/{id}/appPriceSchedule":          true,
-	"GET /v1/apps/{id}/appStoreVersions":          true,
-	"GET /v1/apps/{id}/betaAppLocalizations":      true,
-	"GET /v1/apps/{id}/betaAppReviewDetail":       true,
-	"GET /v1/apps/{id}/betaLicenseAgreement":      true,
-	"GET /v1/apps/{id}/buildUploads":              true,
-	"GET /v1/betaGroups":                          true,
-	"GET /v1/betaGroups/{id}/betaTesters":         true,
-	"GET /v1/betaTesters":                         true,
-	"GET /v1/buildUploads/{id}":                   true,
-	"GET /v1/builds":                              true,
-	"GET /v1/builds/{id}/buildBetaDetail":         true,
-	"GET /v1/bundleIds":                           true,
-	"GET /v1/bundleIds/{id}/bundleIdCapabilities": true,
-	"GET /v1/bundleIds/{id}/profiles":             true,
-	"GET /v1/certificates":                        true,
-	"GET /v1/profiles":                            true,
-	"GET /v1/profiles/{id}/certificates":          true,
-	"GET /v1/users":                               true,
+	"GET /v1/apps":                                 true,
+	"GET /v1/appEncryptionDeclarations":            true,
+	"GET /v1/apps/{id}/appAvailabilityV2":          true,
+	"GET /v1/apps/{id}/appPriceSchedule":           true,
+	"GET /v1/apps/{id}/appStoreVersions":           true,
+	"GET /v1/apps/{id}/betaAppLocalizations":       true,
+	"GET /v1/apps/{id}/betaAppReviewDetail":        true,
+	"GET /v1/apps/{id}/betaLicenseAgreement":       true,
+	"GET /v1/apps/{id}/buildUploads":               true,
+	"GET /v1/betaGroups":                           true,
+	"GET /v1/betaGroups/{id}/betaTesters":          true,
+	"GET /v1/betaTesters":                          true,
+	"GET /v1/buildUploads/{id}":                    true,
+	"GET /v1/builds":                               true,
+	"GET /v1/builds/{id}/buildBetaDetail":          true,
+	"GET /v1/bundleIds":                            true,
+	"GET /v1/bundleIds/{id}/bundleIdCapabilities":  true,
+	"GET /v1/bundleIds/{id}/profiles":              true,
+	"GET /v1/certificates":                         true,
+	"GET /v1/profiles":                             true,
+	"GET /v1/profiles/{id}/certificates":           true,
+	"GET /v1/users":                                true,
+	"GET /v1/users/{id}/relationships/visibleApps": true,
 
 	"GET /v2/appAvailabilities/{id}/territoryAvailabilities": true,
 }
@@ -55,8 +56,10 @@ var writes = map[string][]string{
 	"upload":      {"POST /v1/buildUploads", "POST /v1/buildUploadFiles", "PATCH /v1/buildUploadFiles/{id}"},
 	// The third one could also end a build for its testers. noPapers is the only one that sends it, and it does not.
 	"declare": {"POST /v1/appEncryptionDeclarations", "POST /v1/appEncryptionDeclarations/{id}/relationships/builds", "PATCH /v1/builds/{id}"},
+	// The last one only adds one app to the apps a team member may see, so an internal tester can be added for an app
+	// that was just made. It adds nothing else to a user, takes nothing away, and changes no role.
 	"invite": {"POST /v1/betaGroups", "POST /v1/betaTesters", "POST /v1/betaGroups/{id}/relationships/betaTesters",
-		"POST /v1/betaGroups/{id}/relationships/builds"},
+		"POST /v1/betaGroups/{id}/relationships/builds", "POST /v1/users/{id}/relationships/visibleApps"},
 }
 
 // apple is the only way to Apple's API.

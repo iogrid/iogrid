@@ -1,5 +1,5 @@
 // Package way is a person's end of the VPN through their own computer at home: a WireGuard tunnel that goes straight to
-// it, and through our server only while no direct way is open (ADR 0017, docs/contracts/vpn-way-v1.md). The home's end
+// it, and through our server only while no direct way is open (ADR 0024, docs/contracts/vpn-way-v1.md). The home's end
 // is daemon/crates/home-vpn.
 //
 // The tunnel itself is wireguard-go's, unchanged. This package is the network under it (its conn.Bind): to WireGuard

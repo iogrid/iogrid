@@ -41,6 +41,8 @@
 #   BILLING_SVC_URL    -> where the credit of a build is reserved and charged
 #                         (docs/adr/0004-paying-for-builds.md). Without it the
 #                         service does not start.
+#   IDENTITY_SVC_URL   -> hears when the GRID of a workspace are nearly used up,
+#                         for a mail to its owner (docs/adr/0017-mails-that-people-need.md).
 #   PROVIDERS_SVC_URL  -> whether a Mac is trusted, for the links to an iPhone.
 #   NATS_URL           -> the minutes of a build, for the usage page.
 #   BUILD_GATEWAY_STATIC_WORKSPACE / _USER / _PLAN -> the workspace+user the
@@ -57,6 +59,7 @@ metadata:
 data:
   WORKLOADS_SVC_URL: "http://workloads-svc.iogrid.svc.cluster.local:8080"
   BILLING_SVC_URL: "http://billing-svc.iogrid.svc.cluster.local:8080"
+  IDENTITY_SVC_URL: "http://identity-svc.iogrid.svc.cluster.local:8080"
   PROVIDERS_SVC_URL: "http://providers-svc.iogrid.svc.cluster.local:8080"
   BUILD_GATEWAY_PHONES_WHOLE: "android,ios"
   NATS_URL: "nats://nats.iogrid.svc.cluster.local:4222"

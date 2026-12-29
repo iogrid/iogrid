@@ -158,6 +158,38 @@ impl Connector {
         Ok(())
     }
 
+    /// ioGrid's AI models on this Mac, for the page on it ([`crate::services`]). Off counts at once, on when
+    /// this program has started again, which it does by itself.
+    #[cfg(unix)]
+    pub(crate) async fn switch_programs(&self, on: bool) -> Result<(), String> {
+        let _one = self.one.lock().await;
+        let change = || {
+            let mut config = DaemonConfig::read(&self.state_dir)?;
+            let new = config.programs != on;
+            config.programs = on;
+            if new {
+                config.save()?;
+            }
+            anyhow::Ok(new)
+        };
+        let new = change()
+            .map_err(|e| format!("This Mac could not store what you have chosen: {e:#}"))?;
+        if new {
+            tracing::info!(on, "the owner has chosen about our AI models at this Mac");
+            self.start_again();
+        }
+        Ok(())
+    }
+
+    /// The browser hears first how it went.
+    fn start_again(&self) {
+        let renewal = self.renewal.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(LAST_WORDS).await;
+            renewal.ask();
+        });
+    }
+
     /// Put into the settings what the owner has switched off on the website, and say whether
     /// that is something new.
     fn put_off(&self, off: SwitchOff) -> anyhow::Result<bool> {
@@ -301,11 +333,7 @@ impl Door for Connector {
         let mut again = false;
         let done = self.go(&order, &mut again).await;
         if again {
-            let renewal = self.renewal.clone();
-            tokio::spawn(async move {
-                tokio::time::sleep(LAST_WORDS).await;
-                renewal.ask();
-            });
+            self.start_again();
         }
         match done {
             Ok(()) => {

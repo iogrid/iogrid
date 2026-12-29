@@ -1,4 +1,4 @@
-# 0017 - The VPN on the direct way: WireGuard straight to one's own computer
+# 0024 - The VPN on the direct way: WireGuard straight to one's own computer
 
 Date: 2026-12-27. Refs #20. The messages: [`docs/contracts/vpn-way-v1.md`](../contracts/vpn-way-v1.md).
 

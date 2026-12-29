@@ -6,6 +6,8 @@ members = [
     "crates/routing",
     "crates/line",
     "crates/home-vpn",
+    "crates/pass",
+    "crates/sign-in-help",
     "crates/workload-ai",
     "crates/workload-ios",
     "crates/workload-program",
@@ -15,10 +17,11 @@ members = [
     "crates/platform-mac",
     "crates/platform-linux",
     "crates/platform-windows",
+    "crates/wipe",
 ]
 
 [workspace.package]
-version = "0.1.10"
+version = "0.1.12"
 edition = "2021"
 rust-version = "1.95"
 license = "Apache-2.0"
@@ -117,6 +120,9 @@ iogrid-transport = { path = "crates/transport" }
 iogrid-routing = { path = "crates/routing" }
 iogrid-line = { path = "crates/line" }
 iogrid-home-vpn = { path = "crates/home-vpn" }
+iogrid-pass = { path = "crates/pass" }
+iogrid-wipe = { path = "crates/wipe" }
+iogrid-sign-in-help = { path = "crates/sign-in-help" }
 iogrid-workload-ai = { path = "crates/workload-ai" }
 iogrid-workload-ios = { path = "crates/workload-ios" }
 iogrid-workload-program = { path = "crates/workload-program" }
@@ -132,7 +138,9 @@ lto = "fat"
 codegen-units = 1
 strip = "symbols"
 opt-level = 3
-panic = "abort"
+# The place for programs of customers needs it: one fault there must not end all of them. The other commands of
+# iogridd end at a fault, by a hook in its main.rs.
+panic = "unwind"
 debug = false
 incremental = false
 

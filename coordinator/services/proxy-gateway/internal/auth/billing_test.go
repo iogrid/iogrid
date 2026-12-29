@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
-	"time"
 
 	"connectrpc.com/connect"
 	billingv1 "github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/billing/v1"
@@ -110,55 +109,23 @@ func TestConnect_EmptyKeyRejected(t *testing.T) {
 	}
 }
 
-func TestConnect_CacheHit(t *testing.T) {
+// A key that worked a moment ago opens no connection once billing-svc calls it revoked.
+func TestConnect_RevokedKeyEndsAtOnce(t *testing.T) {
 	svc := &fakeBillingSvc{
 		resp: &billingv1.ValidateApiKeyResponse{
 			Valid:       true,
-			WorkspaceId: &commonv1.UUID{Value: "ws-cached"},
+			WorkspaceId: &commonv1.UUID{Value: "ws-ada"},
 		},
 	}
 	v, stop := startFakeBilling(svc)
 	defer stop()
 
-	// First call populates the cache.
-	if _, err := v.Validate(context.Background(), "sk_cached"); err != nil {
-		t.Fatalf("first call: %v", err)
+	if _, err := v.Validate(context.Background(), "sk_ada"); err != nil {
+		t.Fatalf("a good key: %v", err)
 	}
-	// Second call must be served from cache — upstream hit count stays at 1.
-	if _, err := v.Validate(context.Background(), "sk_cached"); err != nil {
-		t.Fatalf("second call: %v", err)
-	}
-	if svc.hits != 1 {
-		t.Fatalf("expected 1 upstream hit (cache served 2nd), got %d", svc.hits)
-	}
-}
-
-func TestConnect_CacheExpiry(t *testing.T) {
-	svc := &fakeBillingSvc{
-		resp: &billingv1.ValidateApiKeyResponse{
-			Valid:       true,
-			WorkspaceId: &commonv1.UUID{Value: "ws-expiry"},
-		},
-	}
-	v, stop := startFakeBilling(svc)
-	defer stop()
-
-	// Populate cache and then forcibly expire the entry.
-	if _, err := v.Validate(context.Background(), "sk_expiry"); err != nil {
-		t.Fatalf("first call: %v", err)
-	}
-	v.mu.Lock()
-	e := v.cache["sk_expiry"]
-	e.expiry = time.Now().Add(-time.Second) // backdate expiry
-	v.cache["sk_expiry"] = e
-	v.mu.Unlock()
-
-	// Second call must go upstream because the cache entry is expired.
-	if _, err := v.Validate(context.Background(), "sk_expiry"); err != nil {
-		t.Fatalf("second call after expiry: %v", err)
-	}
-	if svc.hits != 2 {
-		t.Fatalf("expected 2 upstream hits (expiry evicted cache), got %d", svc.hits)
+	svc.resp = &billingv1.ValidateApiKeyResponse{Valid: false}
+	if _, err := v.Validate(context.Background(), "sk_ada"); !errors.Is(err, ErrInvalidKey) {
+		t.Fatalf("the same key after it was revoked: %v, want ErrInvalidKey", err)
 	}
 }
 

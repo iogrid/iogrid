@@ -38,7 +38,7 @@ const key = (label: string) => ({ id: KEY, workspace_id: WORKSPACE, label, prefi
 
 let builds: Ordered[];
 // As in handlers/apikeys.go of gateway-bff.
-let keys: { id: string; workspace_id: string; label: string; prefix: string; created_at: string }[];
+let keys: { id: string; workspace_id: string; label: string; prefix: string; scope?: string; created_at: string }[];
 let refused: Record<string, [number, string]>;
 let asked: { call: string; body?: unknown }[];
 
@@ -204,5 +204,24 @@ describe("keys", () => {
     expect(sent(`DELETE /api-keys/${KEY}`)).toHaveLength(1);
     expect(await screen.findByText("The key “my computer” is ended.")).toBeVisible();
     expect(await screen.findByText("No key yet")).toBeVisible();
+  });
+
+  it("that have the same name say what each is for, and what goes on without the key", async () => {
+    keys = [
+      { ...key("Agenity"), scope: "ai" },
+      { ...key("Agenity"), id: `${KEY.slice(0, -1)}3`, scope: "programs" },
+      { ...key("Agenity"), id: `${KEY.slice(0, -1)}4` },
+    ];
+    render(<Builds />);
+    const [ai, programs, byHand] = within(await screen.findByRole("list", { name: "Keys" })).getAllByRole("listitem");
+    expect(ai).toHaveTextContent("For the AI of ioGrid. iog_…-key");
+    expect(programs).toHaveTextContent("For programs on computers. iog_…-key");
+    expect(byHand).not.toHaveTextContent("For ");
+    const goesOn = /What it has started goes on, and costs/;
+    fireEvent.click(button("End it Agenity", ai));
+    expect(screen.getByRole("dialog", { name: "End the key “Agenity”?" })).not.toHaveTextContent(goesOn);
+    await press("Keep it");
+    fireEvent.click(button("End it Agenity", programs));
+    expect(screen.getByRole("dialog", { name: "End the key “Agenity”?" })).toHaveTextContent(goesOn);
   });
 });

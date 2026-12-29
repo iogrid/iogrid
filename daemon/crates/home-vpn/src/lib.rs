@@ -1,4 +1,4 @@
-//! The home's end of a VPN for the owner's own devices (ADR 0017, docs/contracts/vpn-way-v1.md).
+//! The home's end of a VPN for the owner's own devices (ADR 0024, docs/contracts/vpn-way-v1.md).
 //!
 //! A phone or a laptop on the road opens a WireGuard tunnel straight to the owner's computer at home, and goes into
 //! the internet from there. Our server introduces the two ends to each other and passes the encrypted packets on only

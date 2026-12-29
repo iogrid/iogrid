@@ -76,6 +76,8 @@ jobs:
           cache-dependency-path: coordinator/services/*/go.sum
 
       - name: Run real E2E flows
+        env:
+          IOGRID_PROGRAM_HAS_SWITCHES: "true" # as the live website has it
         run: bash tests/e2e/with-backend.sh pnpm exec playwright test --project=chromium tests/e2e
 
       - name: Upload Playwright HTML report

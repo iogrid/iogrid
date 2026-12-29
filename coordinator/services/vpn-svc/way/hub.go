@@ -1,5 +1,5 @@
 // Package way introduces a person's own devices to their own computers for the VPN through their home, and passes the
-// encrypted packets on while no direct way between them is open (docs/contracts/vpn-way-v1.md, ADR 0017).
+// encrypted packets on while no direct way between them is open (docs/contracts/vpn-way-v1.md, ADR 0024).
 //
 // What passes here is WireGuard's, between keys that never leave the two ends, so nobody here can read it. The
 // addresses of the two ends come sealed as well: this service passes them on without knowing them, and keeps and logs

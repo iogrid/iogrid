@@ -228,7 +228,7 @@ function Form({ workspace, all, has, from }: { workspace: string; all: Phones; h
                   </p>
                 </div>
               )}
-              {sizes ? <Sizes all={sizes} now={size} disabled={busy || !!made.current} onPick={setSize} /> : null}
+              {sizes ? <Sizes kind={kind} all={sizes} now={size} disabled={busy || !!made.current} onPick={setSize} /> : null}
               <ChooseApp
                 word="Put my app on it"
                 hint={!bare ? "A phone needs one app for now." : temporary ? "" : "Or later."}

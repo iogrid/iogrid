@@ -1,7 +1,7 @@
 //! Asks for programs, runs them in the place of this computer, and says how it is with them
 //! (docs/contracts/programs-v1.md, section 4). It knows no place: gVisor, a virtual machine, or a made-up one.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -63,6 +63,35 @@ pub struct Now {
 /// The runs that take requests, each with its port.
 type Ready = Arc<Mutex<HashMap<RunId, u16>>>;
 
+/// The attempts that have not ended here. Every question names them, for no other one has a sign of life by it.
+type Going = Arc<Mutex<BTreeSet<String>>>;
+
+/// How a run has ended here. The service may hear it late, and counts the time only until then.
+#[derive(Debug, Clone)]
+struct Over {
+    body: Value,
+    at: Instant,
+}
+
+impl Over {
+    fn now(body: Value) -> Self {
+        let at = Instant::now();
+        Self { body, at }
+    }
+
+    /// The report, as it is at this moment.
+    fn report(&self) -> Value {
+        late(&self.body, self.at.elapsed())
+    }
+}
+
+/// The report about an end so long ago.
+fn late(body: &Value, ago: Duration) -> Value {
+    let mut body = body.clone();
+    body["ended_secs_ago"] = json!(ago.as_secs());
+    body
+}
+
 /// See the top of this file.
 pub struct Worker<P> {
     place: Arc<P>,
@@ -71,13 +100,16 @@ pub struct Worker<P> {
     /// Whether requests can come in. Without the line this computer takes no program.
     line: watch::Receiver<bool>,
     ready: Ready,
+    going: Going,
     runs: HashMap<String, watch::Sender<Option<Why>>>,
     /// What each task does. One that breaks off cannot say it.
-    tasks: JoinSet<Value>,
+    tasks: JoinSet<Over>,
     attempts: HashMap<Id, String>,
     /// How runs have ended here.
-    ends: HashMap<String, Value>,
+    ends: HashMap<String, Over>,
     answered: bool,
+    /// Since then this program lives. What an earlier one had has ended before.
+    began: Instant,
 }
 
 /// Why a run ends otherwise than by itself.
@@ -105,11 +137,13 @@ impl<P: Place> Worker<P> {
             allowed: Arc::new(allowed),
             line,
             ready: Ready::default(),
+            going: Going::default(),
             runs: HashMap::new(),
             tasks: JoinSet::new(),
             attempts: HashMap::new(),
             ends: HashMap::new(),
             answered: false,
+            began: Instant::now(),
         }
     }
 
@@ -161,9 +195,10 @@ impl<P: Place> Worker<P> {
             let asked = async {
                 ticker.tick().await;
                 let offer = self.offer(&allowed).await;
+                let going: Vec<String> = self.going.lock().iter().cloned().collect();
                 let query = match &offer {
-                    Ok(offer) => offer.query(),
-                    Err(_) => nothing().query(),
+                    Ok(offer) => offer.query(&going),
+                    Err(_) => nothing().query(&going),
                 };
                 (offer, self.service.ask(&query).await)
             };
@@ -257,6 +292,7 @@ impl<P: Place> Worker<P> {
             };
             if let Some(attempt) = self.attempts.remove(&id) {
                 self.runs.remove(&attempt);
+                self.going.lock().remove(&attempt);
                 self.ends.extend(end.map(|e| (attempt, e)));
             }
         }
@@ -285,7 +321,9 @@ impl<P: Place> Worker<P> {
                 } else if first {
                     // It ran when this program was killed, and nobody else can tell it.
                     tracing::warn!(%attempt, "this program was interrupted");
-                    self.only_report(attempt, end_of(End::Failed(Failure::Owner), false));
+                    let body = end_of(End::Failed(Failure::Owner), false);
+                    let at = self.began;
+                    self.only_report(attempt, Over { body, at });
                 }
             }
         }
@@ -300,7 +338,8 @@ impl<P: Place> Worker<P> {
             let fits = |o: &Order| offer.is_some_and(|offer| fits(o, offer));
             let Some(order) = order.filter(fits) else {
                 tracing::error!(%attempt, "gave a program back that this computer cannot take");
-                self.only_report(attempt, end_of(End::Failed(Failure::Owner), true));
+                let end = Over::now(end_of(End::Failed(Failure::Owner), true));
+                self.only_report(attempt, end);
                 continue;
             };
             tracing::info!(%attempt, run = %order.run_id, "took a program");
@@ -311,13 +350,15 @@ impl<P: Place> Worker<P> {
                 attempt: attempt.clone(),
                 order,
                 ready: Arc::clone(&self.ready),
+                going: Arc::clone(&self.going),
                 stopped,
             };
+            self.going.lock().insert(attempt.clone());
             self.begin(attempt, stop, run.whole());
         }
     }
 
-    fn only_report(&mut self, attempt: String, end: Value) {
+    fn only_report(&mut self, attempt: String, end: Over) {
         let (stop, _) = watch::channel(None);
         let (service, name) = (self.service.clone(), attempt.clone());
         self.begin(attempt, stop, async move {
@@ -330,7 +371,7 @@ impl<P: Place> Worker<P> {
         &mut self,
         attempt: String,
         stop: watch::Sender<Option<Why>>,
-        task: impl std::future::Future<Output = Value> + Send + 'static,
+        task: impl std::future::Future<Output = Over> + Send + 'static,
     ) {
         self.runs.insert(attempt.clone(), stop);
         self.attempts.insert(self.tasks.spawn(task).id(), attempt);
@@ -371,10 +412,10 @@ fn end_of(end: End, back: bool) -> Value {
     body
 }
 
-async fn report_the_end(service: &Service, attempt: &str, body: &Value) {
-    tracing::info!(%attempt, %body, "a program is over");
+async fn report_the_end(service: &Service, attempt: &str, end: &Over) {
+    tracing::info!(%attempt, body = %end.body, "a program is over");
     let until = Instant::now() + REPORT;
-    while let Said::Later(pause) = service.report(attempt, body).await {
+    while let Said::Later(pause) = service.report(attempt, &end.report()).await {
         if Instant::now() + pause > until {
             return;
         }
@@ -389,12 +430,15 @@ struct Run<P> {
     attempt: String,
     order: Order,
     ready: Ready,
+    going: Going,
     stopped: watch::Receiver<Option<Why>>,
 }
 
 impl<P: Place> Run<P> {
-    async fn whole(mut self) -> Value {
+    async fn whole(mut self) -> Over {
         let (body, began) = self.work().await;
+        let end = Over::now(body);
+        self.going.lock().remove(&self.attempt);
         let id = &self.order.run_id;
         self.ready.lock().remove(id);
         if let Some(log) = began {
@@ -403,10 +447,10 @@ impl<P: Place> Run<P> {
         }
         // The next one need not wait until the service has heard it.
         tokio::join!(
-            report_the_end(&self.service, &self.attempt, &body),
+            report_the_end(&self.service, &self.attempt, &end),
             self.clean()
         );
-        body
+        end
     }
 
     async fn clean(&self) {
@@ -476,7 +520,7 @@ impl<P: Place> Run<P> {
         match begun {
             Ok(true) => {}
             Ok(false) => return (end_of(End::Stopped, false), None),
-            Err(why) => return (fault(&why, false), None),
+            Err(why) => return (fault(&why, &self.order, false), None),
         }
 
         let mut written = Written::default();
@@ -493,7 +537,7 @@ impl<P: Place> Run<P> {
         };
         let end = match end {
             Ok(Ok(end)) => end_of(end, false),
-            Ok(Err(why)) => fault(&why, was_ready),
+            Ok(Err(why)) => fault(&why, &self.order, was_ready),
             Err(why) => {
                 self.ready.lock().remove(&self.order.run_id);
                 let grace = if why == Why::Owner {
@@ -637,9 +681,27 @@ fn exited(exit: Exit) -> End {
     }
 }
 
+/// What the log of this computer says of it: its owner reads that. What is wrong with an image or a command is
+/// the matter of the customer, and can have a part of the command in it. An image is not named either.
+fn for_the_log(why: &Trouble, order: &Order) -> String {
+    match why {
+        Trouble::Image(_) => "its image".into(),
+        Trouble::Start(_) => "its command".into(),
+        Trouble::Here(_) | Trouble::Gone => without_its_name(&why.to_string(), &order.image),
+    }
+}
+
+/// These words without the name of the image, also where it stands without its digest.
+pub(crate) fn without_its_name(words: &str, image: &str) -> String {
+    let name = image.split('@').next().unwrap_or(image);
+    let words = words.replace(image, "its image");
+    words.replace(name, "its image")
+}
+
 /// The report about something that could not be done.
-fn fault(why: &Trouble, was_ready: bool) -> Value {
-    tracing::warn!(error = %why, "a program could not go on");
+fn fault(why: &Trouble, order: &Order, was_ready: bool) -> Value {
+    let error = for_the_log(why, order);
+    tracing::warn!(run = %order.run_id, error, "a program could not go on");
     match why {
         Trouble::Image(_) => end_of(End::Failed(Failure::Image), false),
         Trouble::Start(_) => end_of(End::Failed(Failure::Start), false),

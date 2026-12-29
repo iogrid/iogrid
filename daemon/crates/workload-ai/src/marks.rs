@@ -1,17 +1,20 @@
 //! A Mac that went down while a model was on its graphics chip does not get that model again.
 //!
 //! A fault in the driver of a graphics chip can take the whole computer down, at the first try or after hours of
-//! customers' calls. So a mark stands on the disk for as long as a program of ours runs, with the boot session of
-//! the Mac in it. A mark of another session says that the Mac ended before the program did. Then this version of
-//! iogridd leaves the model alone. A mark of the same session says only that iogridd has ended, and goes.
+//! customers' calls. So a mark stands on the disk while a program of ours loads, while it works on a call and
+//! while it is measured, with the boot session of the Mac in it. A mark of another session says that the Mac ended
+//! in the middle of that. Then this version of iogridd leaves the model alone. A mark of the same session says
+//! only that iogridd has ended, and goes.
 //!
-//! A power cut looks the same as a fault, so it costs this Mac the models that ran, until the next version.
-//! When iogridd is told to end, as at every ordinary restart, the marks go first.
+//! A power cut looks the same as a fault. It costs this Mac a model only when it comes in the middle of that
+//! work, and then until the next version; a program that only waits for calls has no mark. When iogridd is told
+//! to end, as at every ordinary restart, the marks go first.
 
 use std::collections::BTreeSet;
 use std::fs::{self, File};
 use std::io::{self, Write};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::Arc;
 
 use parking_lot::Mutex;
@@ -30,9 +33,11 @@ pub struct Marks {
     down: BTreeSet<String>,
     /// The marks that stand now; `None` once iogridd ends.
     stand: Arc<Mutex<Option<BTreeSet<PathBuf>>>>,
+    /// So many were made. Each has its own name: that of a call may go only after the next call has its own.
+    made: AtomicU64,
 }
 
-/// One program runs. The mark goes with this value.
+/// A program is at work. The mark goes with this value.
 #[derive(Debug)]
 pub struct Mark {
     file: PathBuf,
@@ -50,7 +55,7 @@ impl Marks {
                 fs::remove_file(entry.path())?;
                 continue;
             }
-            // "<version> <model> <run>". The marks of other versions stay: one of them may come back.
+            // "<version> <model> <run> <number>". The marks of other versions stay: one of them may come back.
             let name = entry.file_name();
             let mut words = name.to_str().unwrap_or_default().split(' ');
             if let (Some(of), Some(model)) = (words.next(), words.next()) {
@@ -68,6 +73,7 @@ impl Marks {
             boot: boot.into(),
             down,
             stand: Arc::new(Mutex::new(Some(BTreeSet::new()))),
+            made: AtomicU64::new(0),
         })
     }
 
@@ -76,12 +82,14 @@ impl Marks {
         self.down.contains(model)
     }
 
-    /// To be called before `model` begins. When this returns the mark is on the disk, and not only on its way.
+    /// To be called before `model` goes to work. When this returns the mark is on the disk, and not only on its way.
     pub fn begin(&self, model: &str, run: &str) -> Result<Mark, String> {
         if self.went_down(model) {
             return Err(WENT_DOWN.into());
         }
-        let file = self.folder.join(format!("{} {model} {run}", self.version));
+        let number = self.made.fetch_add(1, Relaxed);
+        let name = format!("{} {model} {run} {number}", self.version);
+        let file = self.folder.join(name);
         let mut stand = self.stand.lock();
         // At the end of iogridd nothing new is marked: what still begins ends in the same moment.
         if let Some(stand) = stand.as_mut() {
@@ -176,12 +184,12 @@ mod tests {
     }
 
     #[test]
-    fn two_programs_of_one_model_have_a_mark_each() {
+    fn two_calls_of_one_program_have_a_mark_each() {
         let folder = tempfile::tempdir().unwrap();
         let first = marks(folder.path(), "1.0", "boot-1");
         let (one, two) = (
             first.begin("m", "a").unwrap(),
-            first.begin("m", "b").unwrap(),
+            first.begin("m", "a").unwrap(),
         );
         drop(one);
         std::mem::forget(two);

@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -34,6 +35,9 @@ import (
 //	BUILD_GATEWAY_PHONES_KEY         random text of at least 32 characters, for the data of the phones: with it the key of each
 //	                                 phone is encrypted. It never changes: without it nobody can read that data again.
 //	                                 Not set: a phone stays, but its data is not kept.
+//	BUILD_GATEWAY_PHONES_RESIZE_KEPT true lets the size of a phone that stays change. Default off until the Mac trial
+//	                                 iphone-sizes-1 proves a kept phone's apps, files, settings and icons survive the
+//	                                 reshape (Refs #1062 rollout); until then Change refuses it. A new phone may be any size.
 //	BUILD_GATEWAY_PHONES_DATA        the platforms whose data is kept, default android,ios; off for none.
 //	BUILD_GATEWAY_PHONES_MAX_STORED_MB
 //	                                 what is kept of all phones together, default 1000. It lies beside the files of builds
@@ -43,8 +47,10 @@ import (
 //	                                 half of a share.
 //	BUILD_GATEWAY_DEMO_DEVICE_URL    see demos.go: a browser sends an app to the same host, and a machine the data.
 //	BUILD_GATEWAY_DEMO_PAGE_URL      see demos.go: its website is the only one whose pages may do that.
+//	IDENTITY_SVC_URL                 is told when the GRID of a workspace with phones are nearly used up. It writes the mail, when
+//	                                 IOGRID_MAILS is on there. Not set: nobody is told.
 func buildPhones(ctx context.Context, logger *slog.Logger, pool *pgxpool.Pool, svc *builds.Service, demo *demos.Service, storage s3artifact.Storage, ledger *credit.Client, callers *workload.Receiver, keys auth.Validator) func(chi.Router) {
-	h := phones.HTTP{Token: strings.TrimSpace(os.Getenv(svcauth.EnvVar)), Callers: callers, Keys: keys}
+	h := phones.HTTP{Token: strings.TrimSpace(os.Getenv(svcauth.EnvVar)), Callers: callers, Keys: auth.WhileOpen(keys, svc.Closed)}
 	// The host that the machines of demos connect to is this service for everybody outside: wss is https there.
 	h.Base = "http" + strings.TrimRight(strings.TrimPrefix(os.Getenv("BUILD_GATEWAY_DEMO_DEVICE_URL"), "ws"), "/")
 	if u, err := url.Parse(os.Getenv("BUILD_GATEWAY_DEMO_PAGE_URL")); err == nil && u.Host != "" {
@@ -59,6 +65,13 @@ func buildPhones(ctx context.Context, logger *slog.Logger, pool *pgxpool.Pool, s
 		refuse(logger, "BUILD_GATEWAY_PHONES_IPHONE_WORKSPACES: "+err.Error())
 	}
 	o := phones.Options{Pool: pool, Demos: demo, Builds: svc, Secret: secret, IPhones: iphones, Logger: logger}
+	if v := os.Getenv("BUILD_GATEWAY_PHONES_RESIZE_KEPT"); v != "" {
+		on, err := strconv.ParseBool(v)
+		if err != nil {
+			refuse(logger, "BUILD_GATEWAY_PHONES_RESIZE_KEPT must be true or false")
+		}
+		o.ResizeKept = on
+	}
 	if ledger != nil {
 		o.Ledger = ledger
 	}
@@ -80,7 +93,9 @@ func buildPhones(ctx context.Context, logger *slog.Logger, pool *pgxpool.Pool, s
 			refuse(logger, err.Error())
 		}
 	}
+	svc.EndsWith(s.EraseWorkspace)
 	go s.Run(ctx)
+	go s.TellNews(ctx, os.Getenv("IDENTITY_SVC_URL"), h.Token)
 	logger.InfoContext(ctx, "phones in the browser that stay", "iphone_workspaces", len(iphones), "data", o.Data != nil)
 	h.Service = s
 	return h.Mount

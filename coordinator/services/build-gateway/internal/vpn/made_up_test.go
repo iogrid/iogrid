@@ -128,6 +128,12 @@ func (l *madeUpLine) Await(_ context.Context, ids ...string) bool {
 	return slices.ContainsFunc(ids, l.Alive)
 }
 
+func (*madeUpLine) Helps(string) bool { return false }
+
+func (*madeUpLine) Help(context.Context, string, string, []byte) (*http.Response, error) {
+	panic("nobody asks for help with signing in")
+}
+
 func (l *madeUpLine) Do(ctx context.Context, id, run string, r *http.Request) (*http.Response, error) {
 	l.mu.Lock()
 	via := l.via

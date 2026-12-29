@@ -27,7 +27,7 @@ func (e *buildEnv) twoPlaces(demosWait DemosWait) *D {
 // the answer again, and that is left out here.
 func (e *buildEnv) gets(d *D, m store.Mac, want ...*store.Workload) []*store.Assignment {
 	e.t.Helper()
-	before, err := e.st.DeliverAssignments(bg, m.ProviderID, store.PartAll)
+	before, err := e.st.DeliverAssignments(bg, m.ProviderID, store.PartAll, nil)
 	if err != nil {
 		e.t.Fatal(err)
 	}

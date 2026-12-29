@@ -11,6 +11,32 @@ use http_body_util::{BodyExt, Empty};
 use hyper::Request;
 use tokio::task::JoinHandle;
 
+/// The owner of the computer reads its log. A command can have a password in it.
+#[test]
+fn the_log_has_no_words_of_a_customer() {
+    let image = format!("registry.example/their/app@sha256:{}", "0".repeat(64));
+    let order: Order = serde_json::from_value(json!({
+        "run_id": "a".repeat(32), "program_id": "p", "copy": 1, "image": image, "image_mib": 1,
+        "processor": "amd64", "cpus": 1, "memory_mib": 256, "card_memory_mib": 0, "ends_after_secs": 0, "port": 0,
+        "arguments": ["/bin/theirs"],
+    }))
+    .unwrap();
+    let words = "failed to load /bin/theirs: no such file".to_string();
+    for (why, says) in [
+        (Trouble::Start(words.clone()), "its command"),
+        (Trouble::Image(words), "its image"),
+        (Trouble::Gone, "no such run"),
+        (
+            Trouble::Here(format!(
+                "{image}: the disk is full, registry.example/their/app"
+            )),
+            "this computer: its image: the disk is full, its image",
+        ),
+    ] {
+        assert_eq!(for_the_log(&why, &order), says);
+    }
+}
+
 /// What the service has heard and what it says.
 #[derive(Default)]
 struct Office {
@@ -26,6 +52,8 @@ struct Office {
     lost_answers: usize,
     /// So many reports are not taken.
     away: usize,
+    /// The service takes no report at all.
+    gone: bool,
 }
 
 type Shared = Arc<Mutex<Office>>;
@@ -53,8 +81,8 @@ async fn status(
     Json(body): Json<Value>,
 ) -> StatusCode {
     let mut o = o.lock();
-    if o.away > 0 {
-        o.away -= 1;
+    if o.away > 0 || o.gone {
+        o.away = o.away.saturating_sub(1);
         return StatusCode::SERVICE_UNAVAILABLE;
     }
     if body["status"] != "running" {
@@ -124,8 +152,16 @@ async fn begin(ready_after: Duration, office: Office) -> Trial {
 }
 
 impl Trial {
-    /// Waits until the service has heard the end of this attempt, and returns all its reports.
+    /// Waits until the service has heard the end of this attempt, and returns all its reports. How long ago it
+    /// ended is taken off: here it is heard at once.
     async fn reports(&self, attempt: &str) -> Vec<Value> {
+        let mut all = self.with_ago(attempt).await;
+        let end = all.last_mut().unwrap().as_object_mut().unwrap();
+        assert!(end.remove("ended_secs_ago").unwrap().as_u64().unwrap() < 20);
+        all
+    }
+
+    async fn with_ago(&self, attempt: &str) -> Vec<Value> {
         self.until(|o| {
             o.reports
                 .iter()
@@ -335,6 +371,48 @@ async fn without_its_line_it_takes_nothing() {
     it.line.send_replace(true);
     it.until(|o| o.reports.iter().any(|(_, b)| b["stage"] == "ready"))
         .await;
+}
+
+/// The service is away when a program ends. Until it hears of the end, no question names the program, and the report
+/// says how long ago it was.
+#[tokio::test]
+async fn an_end_that_is_heard_late() {
+    let it = begin(Duration::ZERO, with(vec![order("a", "web", json!({}))])).await;
+    it.until(|o| o.reports.iter().any(|(_, b)| b["stage"] == "ready"))
+        .await;
+    let asked = it.office.lock().polls.len();
+    it.until(|o| o.polls.len() > asked).await;
+    assert_eq!(it.office.lock().polls.last().unwrap()["runs"], "a");
+
+    it.office.lock().gone = true;
+    *it.allowed.lock() = Allowed {
+        nothing_at_all: true,
+        ..Allowed::default()
+    };
+    it.until(|o| o.polls.last().unwrap()["runs"].is_empty())
+        .await;
+    let since = Instant::now();
+    sleep(Duration::from_secs(3)).await;
+    it.office.lock().gone = false;
+    let end = it.with_ago("a").await.pop().unwrap();
+    let heard = since.elapsed().as_secs();
+    let ago = end["ended_secs_ago"].as_u64().unwrap();
+    assert!((2..=heard + 20).contains(&ago), "{end} after {heard} s");
+    assert_eq!(end["failure"], "owner");
+}
+
+#[test]
+fn a_late_report_is_that_of_the_contract() {
+    let all: Value = serde_json::from_str(include_str!(
+        "../../../../../docs/contracts/programs-v1/vectors.json"
+    ))
+    .unwrap();
+    let late_ones = all["late"].as_array().unwrap();
+    assert!(!late_ones.is_empty());
+    for v in late_ones {
+        let ago = Duration::from_secs(v["ago"].as_u64().unwrap());
+        assert_eq!(late(&v["end"], ago), v["body"]);
+    }
 }
 
 #[tokio::test]

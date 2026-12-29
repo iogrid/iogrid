@@ -30,6 +30,8 @@ use tokio::sync::{mpsc, watch, OwnedSemaphorePermit, Semaphore};
 
 use iogrid_routing::egress::{EgressError, EgressGuard, ADDRESS_UNKNOWN, NOT_FOR_OWN_DEVICES};
 
+use crate::Place;
+
 /// The id under which the service asks for this way, "own-devices-v1-1". No order of a customer has it, and
 /// customers of another kind would come with another one, which this version does not know.
 pub const RUN: &str = "6f776e2d646576696365732d76312d31";
@@ -71,12 +73,16 @@ pub fn choose(state_dir: &Path, yes: bool) -> std::io::Result<()> {
     }
 }
 
-/// What else on this computer takes requests from the line, which is one for all of it: customers' programs.
+/// What else on this computer takes requests from the line, which is one for all of it: customers' programs, and
+/// help with signing in.
 pub struct Others {
     /// Gets every request that is not for this way.
     pub door: Arc<dyn Door>,
     /// Whether they want a line now.
     pub want: watch::Receiver<bool>,
+    /// Where this computer helps its own person with signing in: it wants a line while it has a place. Whoever opens
+    /// the line gives it the help itself ([`keep_open`](crate::keep_open)).
+    pub help: Option<watch::Receiver<Option<Place>>>,
 }
 
 /// Keeps the way open as long as the owner's yes stands and this computer is not `paused`, and the line of
@@ -95,7 +101,10 @@ pub async fn keep<L, F>(
     L: Fn(Arc<dyn Door>, watch::Receiver<bool>) -> F,
     F: Future<Output = ()> + Send + 'static,
 {
-    let (door, mut want) = others.map_or((None, None), |o| (Some(o.door), Some(o.want)));
+    let (door, mut want, mut help) = match others {
+        Some(o) => (Some(o.door), Some(o.want), o.help),
+        None => (None, None, None),
+    };
     let door = Arc::new(Doors {
         own: OwnDevices::new(guard.clone()),
         others: door,
@@ -113,7 +122,9 @@ pub async fn keep<L, F>(
             );
             was = own;
         }
-        if own || want.as_ref().is_some_and(|want| *want.borrow()) {
+        let others = want.as_ref().is_some_and(|want| *want.borrow())
+            || help.as_ref().is_some_and(|place| place.borrow().is_some());
+        if own || others {
             open.get_or_insert_with(|| {
                 let (end, ends) = watch::channel(false);
                 (end, tokio::spawn(line(door.clone(), ends)))
@@ -125,19 +136,22 @@ pub async fn keep<L, F>(
                 task.abort();
             }
         }
-        let others_say = async {
-            let said = match want.as_mut() {
-                Some(want) => want.changed().await.is_ok(),
-                None => false,
-            };
-            if !said {
-                std::future::pending::<()>().await;
-            }
-        };
         tokio::select! {
             () = tokio::time::sleep(LOOKS_EVERY) => {}
-            () = others_say => {}
+            () = says(&mut want) => {}
+            () = says(&mut help) => {}
         }
+    }
+}
+
+/// Returns when somebody has something new to say. Whoever is not there, or has gone, says nothing.
+async fn says<T>(who: &mut Option<watch::Receiver<T>>) {
+    let said = match who {
+        Some(who) => who.changed().await.is_ok(),
+        None => false,
+    };
+    if !said {
+        std::future::pending::<()>().await;
     }
 }
 

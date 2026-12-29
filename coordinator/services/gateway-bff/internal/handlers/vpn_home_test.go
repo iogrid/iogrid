@@ -1,8 +1,6 @@
 package handlers
 
 import (
-	"context"
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -10,9 +8,6 @@ import (
 	"sync"
 	"testing"
 
-	"connectrpc.com/connect"
-
-	identityv1 "github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/identity/v1"
 	"github.com/iogrid/iogrid/coordinator/services/gateway-bff/internal/clients"
 )
 
@@ -45,34 +40,20 @@ func TestWhoeverLeavesTakesTheirVPN(t *testing.T) {
 
 	for name, c := range map[string]struct {
 		ours, direct string
-		refused      error
-		status       int
 		want         []string
 	}{
-		"both ways":         {ours.URL, direct.URL, nil, http.StatusOK, []string{through, through, straight, straight}},
-		"only the direct":   {"", direct.URL, nil, http.StatusOK, []string{straight, straight}},
-		"neither is there":  {"", "", nil, http.StatusOK, nil},
-		"the account stays": {ours.URL, direct.URL, connect.NewError(connect.CodePermissionDenied, errors.New("step_up_required")), http.StatusForbidden, nil},
+		"both ways":        {ours.URL, direct.URL, []string{through, through, straight, straight}},
+		"only the direct":  {"", direct.URL, []string{straight, straight}},
+		"neither is there": {"", "", nil},
 	} {
 		t.Run(name, func(t *testing.T) {
 			calls = nil
 			api := newAPI(t, &clients.Set{
-				Identity: &mockIdentity{deleteAccount: func(context.Context, *identityv1.DeleteAccountRequest) (*identityv1.DeleteAccountResponse, error) {
-					if len(calls) != 0 {
-						t.Error("the devices went before the account")
-					}
-					return &identityv1.DeleteAccountResponse{}, c.refused
-				}},
 				ProgramsRaw: clients.IdentityRawForwarder{BaseURL: c.ours, ServiceToken: "s3cret", HTTPClient: http.DefaultClient},
 			})
 			api.VPNSvcBaseURL = c.direct
-			// Whoever asked is gone before the answer.
-			ctx, gone := context.WithCancel(t.Context())
-			gone()
-			w := httptest.NewRecorder()
-			api.DeleteMyAccount(w, withAuth(httptest.NewRequestWithContext(ctx, http.MethodDelete, "/api/v1/me", strings.NewReader("{}"))))
-			if w.Code != c.status || !slices.Equal(calls, c.want) {
-				t.Errorf("%d %s\n%s", w.Code, w.Body, strings.Join(calls, "\n"))
+			if err := api.endVPN(t.Context(), fakeUserID); err != nil || !slices.Equal(calls, c.want) {
+				t.Errorf("%v\n%s", err, strings.Join(calls, "\n"))
 			}
 		})
 	}

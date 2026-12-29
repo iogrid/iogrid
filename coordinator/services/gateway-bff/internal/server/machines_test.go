@@ -33,6 +33,7 @@ func TestOwnMachine(t *testing.T) {
 				Version   string   `json:"version"`
 				Always    bool     `json:"always"`
 				On        *bool    `json:"on"`
+				Yes       *bool    `json:"yes"`
 			}
 			_ = json.Unmarshal(raw, &body)
 			words := append([]string{name, r.Method, strings.TrimPrefix(r.URL.Path, "/internal/v1/providers/"+mac), body.By, body.Terms, body.Version}, body.Platforms...)
@@ -41,6 +42,9 @@ func TestOwnMachine(t *testing.T) {
 			}
 			if body.On != nil {
 				words = append(words, strconv.FormatBool(*body.On))
+			}
+			if body.Yes != nil {
+				words = append(words, strconv.FormatBool(*body.Yes))
 			}
 			calls = append(calls, strings.Join(slices.DeleteFunc(words, func(s string) bool { return s == "" }), " "))
 			if r.Header.Get("Authorization") != "Bearer s3cret" {
@@ -64,6 +68,7 @@ func TestOwnMachine(t *testing.T) {
 
 	const path = "/api/v1/provide/machines/" + mac
 	asks, removes := "providers POST /build-check "+owner+" 2026-12-26", "providers POST /removal "+owner
+	agrees := "providers POST /internal/v1/owners/" + owner + "/terms 2026-12-28"
 	off := "workloads POST /switch-off " + owner + " ios android"
 	for _, c := range []struct {
 		name, method, path, login, body string
@@ -76,6 +81,12 @@ func TestOwnMachine(t *testing.T) {
 		{"without a body", "POST", path + "/build-check", "x", ``, 204, 204, 400, nil},
 		{"it is not his", "POST", path + "/build-check", "x", `{"terms":"2026-12-26"}`, 404, 204, 404, []string{asks}},
 		{"it takes no builds", "POST", path + "/build-check", "x", `{"terms":"2026-12-26"}`, 409, 204, 409, []string{asks}},
+		{"a yes to the terms", "POST", "/api/v1/provide/terms", "x", `{"version":"2026-12-28","yes":true}`, 204, 204, 204, []string{agrees + " true"}},
+		{"a no", "POST", "/api/v1/provide/terms", "x", `{"version":"2026-12-28","yes":false}`, 204, 204, 204, []string{agrees + " false"}},
+		{"neither", "POST", "/api/v1/provide/terms", "x", `{"version":"2026-12-28"}`, 400, 204, 400, []string{agrees}},
+		{"a yes for somebody else", "POST", "/api/v1/provide/terms", "x", `{"version":"2026-12-28","yes":true,"by":"x"}`, 204, 204, 400, nil},
+		{"nobody agrees", "POST", "/api/v1/provide/terms", "", `{"version":"2026-12-28","yes":true}`, 204, 204, 401, nil},
+		{"it cannot be kept", "POST", "/api/v1/provide/terms", "x", `{"version":"2026-12-28","yes":true}`, 503, 204, 503, []string{agrees + " true"}},
 		{"he switches off", "POST", path + "/switch-off", "x", `{"platforms":["ios","android"]}`, 204, 204, 204, []string{off}},
 		{"nobody switches off", "POST", path + "/switch-off", "", `{"platforms":["ios","android"]}`, 204, 204, 401, nil},
 		{"he switches off one that is not his", "POST", path + "/switch-off", "x", `{"platforms":["ios","android"]}`, 204, 404, 404, []string{off}},

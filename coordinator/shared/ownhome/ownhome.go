@@ -1,6 +1,6 @@
 // Package ownhome says whether the devices of a person may go into the internet through a computer: only through one
 // that is their own, and not in a country where we do not offer it. Both ways of the VPN ask it, the one through our
-// server (docs/adr/0020) and the direct one (docs/adr/0017).
+// server (docs/adr/0020) and the direct one (docs/adr/0024).
 package ownhome
 
 import (

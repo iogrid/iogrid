@@ -138,12 +138,16 @@ Good to know:
   ([auto-update/](./auto-update/README.md)).
 - `iogridd status` says whether the Mac builds, and if not, why: too little space or
   memory, no protection of the network, or an image that is still being made.
+- **The icon at the top of the screen** comes with the `.pkg`. A Mac that was set up in the
+  Terminal gets it with the first new version that comes by itself, out of that signed package,
+  once: `/Library/Application Support/iogrid/icon` notes that it was there, and whoever throws it
+  away does not get it back. The command in the Terminal brings none.
 - **`iogridd uninstall`** on a Mac asks for the password and removes its services, the build
   VMs and the images and all else that iogridd has in its state folder, the two tools, the
-  log, the account and its group. macOS lets an account be deleted only by a program that may
-  administer the computer, and asks for that in the Terminal; over `ssh` the account can stay
-  with its group, without password and shell, and the uninstall prints the line that deletes
-  it. If something that is not iogridd's lies in the state
+  log, the icon at the top of the screen, the account and its group. macOS lets an account be
+  deleted only by a program that may administer the computer, and asks for that in the
+  Terminal; over `ssh` the account can stay with its group, without password and shell, and the
+  uninstall prints the line that deletes it. If something that is not iogridd's lies in the state
   folder, that and the folder stay. It says what stays, and what it could not delete with the
   command for it. In a folder of a person it removes with the rights of that person, never
   as root; so does Linux. If `~/.iogrid` is a link to a folder of another account, the link
@@ -220,7 +224,8 @@ already it opens nothing and asks nothing.
 
    `try` and `publish` need a Mac of GitHub. When it has none ("The job was not acquired by Runner
    of type hosted"), press "Re-run failed jobs" at that run: what is done stays done, and a package that
-   Apple has accepted is not sent again.
+   Apple has accepted is not sent again. It is the Macs with an Apple chip that run out. So when that
+   does not help, start the step again with `mac` set to `macos-15-intel`.
 
    All steps are red without the variable `APPLE_TEAM_ID` of the repository, the team at Apple
    that has to have signed it. They run from `main` only, with the scripts on `main`, so a fault in

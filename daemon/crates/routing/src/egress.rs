@@ -3,9 +3,10 @@
 //! Traffic of a customer (proxy or VPN) that leaves through this machine
 //! reaches the public internet only: never this machine, never the network it
 //! stands in, never another private or special address. Every path that opens
-//! a connection or forwards a packet for a customer asks [`EgressGuard`]. What
-//! this machine fetches itself because a customer has named it, the image of a
-//! program, goes to [`public_addresses`] only.
+//! a connection or forwards a packet for a customer asks [`EgressGuard`]. So
+//! does what this machine fetches itself because a customer has named it, the
+//! image of a program: with a guard of its own, for that needs no yes to the
+//! sharing of the connection ([`EgressGuard::public_addresses`]).
 //!
 //! - **Only when the owner shares his connection.** That is off until
 //!   [`EgressGuard::share`] says otherwise, and off again at once: what is open
@@ -218,48 +219,12 @@ fn interfaces() -> io::Result<Vec<Range>> {
         .collect())
 }
 
-/// Why this machine does not go to `ip` when it fetches something itself that a
-/// customer has named, such as the image of a program; `None` when it does.
-///
-/// No traffic of customers leaves through the home then, so the connection need
-/// not be shared and the home's address not be known: no [`EgressGuard`] is
-/// asked. The rest is as there: IPv4 only, so also no form of IPv6 that carries
-/// an IPv4 address; no range of [`NOT_PUBLIC`]; no network of this machine.
+/// Why no home reaches `ip` for a customer, whichever home it is; `None` when
+/// that depends on the home, and then its [`EgressGuard`] says it.
 pub fn not_public(ip: IpAddr) -> Option<&'static str> {
-    let IpAddr::V4(ip) = ip else {
-        return Some("ipv6");
-    };
-    if let Some(range) = special(ip) {
-        return Some(range);
-    }
-    let Ok(own) = interfaces() else {
-        return Some("own_address_unknown");
-    };
-    // Length 0 must not stand for the whole internet.
-    let is_in = |(own, len): Range| within(ip, (own, if len == 0 { 32 } else { len }));
-    own.into_iter().any(is_in).then_some("own_network")
-}
-
-/// Looks `target` (`host:port`) up, once, and returns the addresses that
-/// [`not_public`] has nothing against. Whoever calls this connects to these and
-/// does not look the name up again.
-pub async fn public_addresses(target: &str) -> Result<Vec<SocketAddr>, EgressError> {
-    if only_known_at_home(target) {
-        return Err(EgressError::Blocked("local_name"));
-    }
-    let answers = tokio::net::lookup_host(target).await;
-    let mut refused = None;
-    let mut public = Vec::new();
-    for addr in answers.map_err(EgressError::Resolve)? {
-        match not_public(addr.ip()) {
-            None => public.push(addr),
-            reason => refused = reason,
-        }
-    }
-    match refused {
-        _ if !public.is_empty() => Ok(public),
-        Some(reason) => Err(EgressError::Blocked(reason)),
-        None => Err(EgressError::Resolve(io::Error::other("no addresses"))),
+    match ip {
+        IpAddr::V4(ip) => special(ip),
+        IpAddr::V6(_) => Some("ipv6"),
     }
 }
 
@@ -596,12 +561,12 @@ impl EgressGuard {
         if let Some(reason) = self.no_yes(whose) {
             return Some(reason);
         }
+        if let Some(range) = not_public(ip) {
+            return Some(range);
+        }
         let IpAddr::V4(ip) = ip else {
             return Some("ipv6");
         };
-        if let Some(range) = special(ip) {
-            return Some(range);
-        }
         let way = {
             let home = self.home.read().unwrap_or_else(PoisonError::into_inner);
             let (Some(interfaces), Some(_), Some(Answered { server, way, .. })) =
@@ -687,6 +652,12 @@ impl EgressGuard {
             Some(reason) => EgressError::Blocked(reason),
             None => EgressError::Resolve(io::Error::other("no addresses")),
         })
+    }
+
+    /// [`EgressGuard::resolve`] for a client that connects by itself: to these
+    /// addresses, at once, and without looking the name up again.
+    pub async fn public_addresses(&self, target: &str) -> Result<Vec<SocketAddr>, EgressError> {
+        Ok(self.resolve(target).await?.checked)
     }
 
     /// Connect to the first checked address that answers. Those before it may
@@ -1368,10 +1339,10 @@ mod tests {
         }
     }
 
-    /// What this machine fetches itself for a customer: the same ranges, and this
-    /// machine's own networks.
+    /// What this machine fetches itself for a customer, by a client of its own.
     #[tokio::test]
     async fn what_a_customer_names_is_fetched_from_public_addresses_only() {
+        let (_, guard) = home();
         for (address, reason) in [
             ("127.0.0.1", "loopback"),
             ("10.0.0.7", "private"),
@@ -1385,18 +1356,21 @@ mod tests {
         ] {
             assert_eq!(not_public(ip(address)), Some(reason), "{address}");
             let target = SocketAddr::new(ip(address), 443).to_string();
-            let found = public_addresses(&target).await;
+            let found = guard.public_addresses(&target).await;
             let refused = matches!(found, Err(EgressError::Blocked(r)) if r == reason);
             assert!(refused, "{address}: {found:?}");
         }
-        for (own, len) in interfaces().unwrap() {
-            assert!(not_public(own.into()).is_some(), "{own}/{len}");
-        }
-        assert_eq!(not_public(ip(PUBLIC)), None);
-        let found = public_addresses(&format!("{PUBLIC}:443")).await.unwrap();
-        assert_eq!(found, [format!("{PUBLIC}:443").parse().unwrap()]);
+        // Only this home does not go to its router, seen from outside.
+        assert_eq!(not_public(OUTSIDE.into()), None);
+        let found = guard.public_addresses(&format!("{OUTSIDE}:443")).await;
+        assert!(
+            matches!(found, Err(EgressError::Blocked("own_address"))),
+            "{found:?}"
+        );
+        let found = guard.public_addresses(&format!("{PUBLIC}:443")).await;
+        assert_eq!(found.unwrap(), [format!("{PUBLIC}:443").parse().unwrap()]);
         for name in ["localhost:443", "router:443", "printer.local:443"] {
-            let found = public_addresses(name).await;
+            let found = guard.public_addresses(name).await;
             let refused = matches!(found, Err(EgressError::Blocked("local_name")));
             assert!(refused, "{name}: {found:?}");
         }

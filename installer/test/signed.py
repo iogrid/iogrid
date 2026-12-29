@@ -89,7 +89,11 @@ elif name == "notarytool":
     if key.stat().st_mode & 0o777 != 0o600 or key.read_text() != tale["key"]:
         sys.exit("the key is not there, or not for us alone")
     id = "11111111-2222-3333-4444-555555555555"
-    if words[0] == "submit":
+    if words[0] == "history":
+        if not tale["takes"]:
+            sys.exit("403 A required agreement is missing or has expired")
+        print(json.dumps({"history": [{"id": id}]}))
+    elif words[0] == "submit":
         shutil.copy(words[1], stage / "sent")
         if not tale["takes"]:
             sys.exit("401 Unauthorized")
@@ -257,7 +261,7 @@ class Release:
             env["SHA256"] = self.sum
         if step == "publish":
             env["SHA256"] = given.read_text().removeprefix("sha256=").strip()
-        if step == "notarize":
+        if step in ("notarize", "look"):
             given.write_text("")
             env["GITHUB_OUTPUT"] = given
             env.update(APP_STORE_CONNECT_KEY_ID="KEYID", APP_STORE_CONNECT_ISSUER_ID="issuer", APP_STORE_CONNECT_PRIVATE_KEY=SECRET)
@@ -277,7 +281,7 @@ class Release:
 def refused(release, step, why, **env):
     code, said, calls = release.run(step, **env)
     assert code != 0 and why in said, f"expected {why!r}, got {code}: {said}"
-    kept = {"order": "macos", "package": "iogrid-unsigned.pkg", "check": "iogrid-signed.pkg", "notarize": "iogrid.pkg", "publish": ""}[step]
+    kept = {"order": "macos", "package": "iogrid-unsigned.pkg", "check": "iogrid-signed.pkg", "notarize": "iogrid.pkg", "publish": "", "look": ""}[step]
     assert not kept or not (release.out / kept).exists(), f"{why}: and yet {kept} goes on"
     assert step != "notarize" or not (release.stage / "given").read_text()
     assert not (release.stage / "published").exists()
@@ -442,6 +446,16 @@ def notarizes(new):
     print("passed: only what Apple has accepted gets out, the same with a ticket behind it, and the key is gone")
 
 
+def looks(new):
+    code, said, calls = new().run("look")
+    assert code == 0 and "Packages that it knows of us: 1" in said, said
+    assert "submit" not in calls and "stapler" not in calls, calls
+    one = new()
+    one.tale(takes=False)
+    refused(one, "look", "A required agreement is missing")
+    print("passed: whether Apple answers us, without a package")
+
+
 def publishes(new):
     def ready(**tale):
         one = new()
@@ -479,34 +493,43 @@ def workflow():
     assert list(whole[True]) == ["workflow_dispatch"], "a run that nobody has started by hand"
     assert whole["permissions"] == {"contents": "read"}
     jobs = whole["jobs"]
+    # Only machines of GitHub, by their names: GitHub refuses a run with another word.
+    mac = whole[True]["workflow_dispatch"]["inputs"]["mac"]
+    assert mac["type"] == "choice" and mac["options"] == ["macos-latest", "macos-15-intel"], "a key on another machine"
+    assert mac["default"] == "macos-latest"
+    on = {name: job["runs-on"] for name, job in jobs.items()}
+    assert on.pop("package") == "ubuntu-latest" and set(on.values()) == {"${{ inputs.mac }}"}, on
     asks = jobs["notarize"]
     assert "permissions" not in asks and "concurrency" not in asks
-    for name in ("package", "notarize"):
+    for name in ("look", "package", "notarize"):
         assert jobs[name]["if"].endswith(" && github.ref == 'refs/heads/main'"), "started somewhere else"
     for name, job in jobs.items():
         # What runs is main, the commit of the run. The tag has a folder of its own, and nothing in it is started.
         out = [step["with"] for step in job["steps"] if step.get("uses", "").startswith("actions/checkout@")]
         assert job["steps"][0]["with"] == out[0] and not {"ref", "path", "repository"} & set(out[0]), name
-        assert all(one["path"] == "release" for one in out[1:]) and len(out) == (1 if name == "publish" else 2), name
+        assert all(one["path"] == "release" for one in out[1:]) and len(out) == (1 if name in ("look", "publish") else 2), name
         assert all(not one["persist-credentials"] for one in out)
-        assert name == "publish" or out[0]["fetch-depth"] == 0, "it cannot see whether the release is on main"
+        assert name in ("look", "publish") or out[0]["fetch-depth"] == 0, "it cannot see whether the release is on main"
         for step in job["steps"]:
             assert "release" not in step.get("run", "") and "working-directory" not in step
             assert step.get("env", {}).get("SOURCE", "${{ github.workspace }}/release") == "${{ github.workspace }}/release"
     with_key = [(name, step) for name, job in jobs.items() for step in job["steps"] if "secrets." in json.dumps(step)]
-    assert [name for name, _ in with_key] == ["package", "notarize"], "each key is in one step alone"
-    (_, order), (_, step) = with_key
+    assert [name for name, _ in with_key] == ["look", "package", "notarize"], "each key is in one step alone"
+    (_, look), (_, order), (_, step) = with_key
+    assert set(look) == {"run", "env"} and look["run"] == 'exec installer/macos/signed.sh look "$VERSION"'
+    assert look["env"] == {name: value for name, value in step["env"].items() if name != "OUT"}
     assert order["uses"] == "./.github/actions/ios-build" and "env" not in order
     assert "secrets.IOGRID_API_KEY" in order["with"]["api-key"] and order["with"]["signed-by"] == ".github/our-macs.pub"
     assert set(step) == {"name", "id", "run", "env"} and step["run"] == 'exec installer/macos/signed.sh notarize "$VERSION"'
     assert "GH_TOKEN" not in step["env"]
-    assert len([name for name in step["env"] if name.startswith("APP_STORE")]) == 3 and text.count("secrets.") == 4
+    assert len([name for name in step["env"] if name.startswith("APP_STORE")]) == 3 and text.count("secrets.") == 7
     for step in (step for job in jobs.values() for step in job["steps"] if step != order):
         assert re.fullmatch("actions/[a-z-]+@[0-9a-f]{40}", step.get("uses", f"actions/none@{0:040}")), step
         assert "${{" not in step.get("run", ""), "an input in a script"
     last = jobs["publish"]
+    assert asks["if"].startswith("(inputs.step == 'try' || inputs.step == 'publish') && ")
     assert last["needs"] == "notarize" and last["if"] == "inputs.step == 'publish'", "a trial ends before that"
-    assert asks["outputs"] == {"sha256": "${{ steps.apple.outputs.sha256 }}"} and with_key[1][1]["id"] == "apple"
+    assert asks["outputs"] == {"sha256": "${{ steps.apple.outputs.sha256 }}"} and with_key[2][1]["id"] == "apple"
     assert last["steps"][-1]["env"]["SHA256"] == "${{ needs.notarize.outputs.sha256 }}"
     print("passed: mac-release.yml runs the scripts of main, keeps the key to one step, and a trial publishes nothing")
 
@@ -572,6 +595,7 @@ def main():
         checks(new)
         notarizes(new)
         publishes(new)
+        looks(new)
     workflow()
     builders()
 

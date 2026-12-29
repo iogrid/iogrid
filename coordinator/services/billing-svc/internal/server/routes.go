@@ -120,17 +120,19 @@ func Mount(d Deps) func(chi.Router) {
 		// the helper attaches via the outer r).
 		mountGrid(r, d.Grid)
 		mountCredit(r, d.Credit, d.Callers)
+		MountLeaving(r, d.Store, d.Credit, d.Callers)
 	}
 }
 
-// countKeyCalls counts what only gateway-bff does with the keys of customers. The
-// other calls of ApiKeyService come from the services that check a key.
+// countKeyCalls counts what only gateway-bff does with the keys of customers, and build-gateway, which
+// makes one for a program that a person has said yes to, and ends it when it is not whole. The other calls
+// of ApiKeyService come from the services that check a key.
 func countKeyCalls(callers *workload.Receiver, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
-		case billingv1connect.ApiKeyServiceCreateApiKeyProcedure,
-			billingv1connect.ApiKeyServiceListApiKeysProcedure,
-			billingv1connect.ApiKeyServiceRevokeApiKeyProcedure:
+		case billingv1connect.ApiKeyServiceCreateApiKeyProcedure, billingv1connect.ApiKeyServiceRevokeApiKeyProcedure:
+			callers.Count(r, workload.GatewayBFF, workload.BuildGateway)
+		case billingv1connect.ApiKeyServiceListApiKeysProcedure:
 			callers.Count(r, workload.GatewayBFF)
 		}
 		next.ServeHTTP(w, r)

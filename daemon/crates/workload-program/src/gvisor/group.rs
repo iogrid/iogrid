@@ -36,8 +36,13 @@ impl Group {
     /// Makes it with the limits of the order. gVisor joins a group that is there and changes nothing in it.
     pub(super) fn make(&self, order: &Order) -> io::Result<()> {
         fs::create_dir_all(&self.folder)?;
+        // Above what was ordered the kernel first slows a program down, and makes it write to the disk what waits
+        // for that. Who writes a lot would else be ended for what the kernel keeps meanwhile. A program that
+        // really wants more has ended a moment later.
         let memory = u64::from(order.memory_mib) << 20;
-        self.set("memory.max", &memory.to_string())?;
+        let end = memory + (u64::from((order.memory_mib / 32).clamp(16, 256)) << 20);
+        self.set("memory.high", &memory.to_string())?;
+        self.set("memory.max", &end.to_string())?;
         // The kernel ends all of the run, and not one part of it.
         self.set("memory.oom.group", "1")?;
         // Only where the computer has swap.
@@ -51,7 +56,7 @@ impl Group {
         self.set("pids.max", &THREADS.to_string())?;
         // A kernel that rounds or refuses says so here and not in the middle of a run.
         let has = self.get("memory.max")?.parse::<u64>().unwrap_or(u64::MAX);
-        if has > memory {
+        if has > end {
             return Err(io::Error::other("the limit of the memory does not hold"));
         }
         Ok(())

@@ -23,11 +23,13 @@ type buildTrust struct {
 	Removed     bool   `json:"removed,omitempty"` // by its owner
 	// MustHave is a version that the machine needs before it gets orders, and Cut: it also loses
 	// those that it has (docs/adr/0012).
-	MustHave  string     `json:"must_have,omitempty"`
-	Cut       bool       `json:"cut,omitempty"`
-	Paused    bool       `json:"paused,omitempty"`  // by its owner on the website
-	Country   string     `json:"country,omitempty"` // of its address, two capital letters
-	Earns     bool       `json:"earns"`             // store.Store.Earns
+	MustHave string `json:"must_have,omitempty"`
+	Cut      bool   `json:"cut,omitempty"`
+	Paused   bool   `json:"paused,omitempty"`  // by its owner on the website
+	Country  string `json:"country,omitempty"` // of its address, two capital letters
+	Earns    bool   `json:"earns"`             // store.Store.Earns
+	// Programs: its owner has said yes to the terms that name programs and AI. Without it none goes there.
+	Programs  bool       `json:"programs"`
 	TrustedAt *time.Time `json:"trusted_at,omitempty"`
 	TrustedBy string     `json:"trusted_by,omitempty"`
 }
@@ -68,8 +70,12 @@ func putBuildTrust(st store.Store) http.HandlerFunc {
 
 func answerBuildTrust(w http.ResponseWriter, r *http.Request, st store.Store, p *store.Provider, must string, cut bool, err error) {
 	var earns bool
+	var terms store.OwnerTerms
 	if err == nil {
 		earns, err = st.Earns(r.Context(), p)
+	}
+	if err == nil {
+		terms, err = st.OwnerTerms(r.Context(), p.OwnerUserID)
 	}
 	switch {
 	case errors.Is(err, store.ErrNotFound):
@@ -82,7 +88,7 @@ func answerBuildTrust(w http.ResponseWriter, r *http.Request, st store.Store, p 
 		a := fault.New(r, err, fault.TryAgain)
 		svcauth.Error(w, a.Status, a.Code, a.Message)
 	default:
-		out := buildTrust{Trusted: p.Trusted(), OwnerUserID: p.OwnerUserID, Removed: p.Removed(), MustHave: must, Cut: cut, Paused: p.Paused(), Country: p.NetworkInfo.CountryCode, Earns: earns}
+		out := buildTrust{Trusted: p.Trusted(), OwnerUserID: p.OwnerUserID, Removed: p.Removed(), MustHave: must, Cut: cut, Paused: p.Paused(), Country: p.NetworkInfo.CountryCode, Earns: earns, Programs: terms.ForPrograms()}
 		if out.Trusted {
 			out.TrustedAt, out.TrustedBy = &p.BuildTrust.At, p.BuildTrust.By
 		}

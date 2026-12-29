@@ -39,6 +39,6 @@ The price of the first row: a new build of build-gateway also rolls program-gate
 
 - When the pod falls without a word, all programs are out of reach until the computers are back, some seconds later. The programs themselves run on.
 - The VPN can become the second user of the line.
-- What the edge writes down of a request must leave out the path below `/http`: it is the customer's.
+- What the edge writes down of a request must leave out the path below `/http`: it is the customer's. Traefik cannot leave out a part of a path, so that rule has no access log at all (`infra/k8s/traefik/ingressroutes.yaml`), and `scripts/check-public-routes.py` refuses one that has.
 
 **Status:** Accepted

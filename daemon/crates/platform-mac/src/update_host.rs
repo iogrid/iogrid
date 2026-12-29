@@ -671,7 +671,7 @@ impl Host {
     }
 
     fn apps(&self) -> PathBuf {
-        self.mac.at("/Applications/iogridd.app")
+        self.mac.at(crate::service::APP)
     }
 
     /// A file that nobody can delete is one in a copy too, also for root.
@@ -958,8 +958,9 @@ impl Mac {
         let person = self.call("/usr/bin/stat", &["-f", "%u", "/dev/console"]);
         let person = heard(person, PATIENCE.answer).map(|(_, words)| words);
         let icon = format!(
-            "gui/{}/io.iogrid.statusbar",
-            person.unwrap_or_default().trim()
+            "gui/{}/{}",
+            person.unwrap_or_default().trim(),
+            crate::service::ICON_LABEL
         );
         self.works("/bin/launchctl", &["kickstart", "-k", &icon]);
     }

@@ -124,7 +124,7 @@ func (h HTTP) links(w http.ResponseWriter, r *http.Request) {
 		// A visit that ended earlier is in no number.
 		"counted_days": int(h.Service.demos.CountsFor() / (24 * time.Hour)),
 		// What a new one can say, see list.
-		"sizes": demos.Sizes,
+		"sizes": demos.SizesOfLinks,
 	})
 }
 

@@ -13,10 +13,11 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use iogrid_workload_ai::files::Files;
-use iogrid_workload_ai::list::{find, Kind, Model};
+use iogrid_workload_ai::list::{find, How, Kind, Model};
 use iogrid_workload_ai::look::{self, Chip};
 use iogrid_workload_ai::marks::{Marks, WENT_DOWN};
 use iogrid_workload_ai::measure::Measured;
+use iogrid_workload_ai::owner;
 use iogrid_workload_ai::place::{room_mib, AiPlace, Keepers, Mac, Stay};
 use iogrid_workload_ios::{Whole, WholeMac};
 use iogrid_workload_program::worker::Allowed;
@@ -38,6 +39,8 @@ const LOOK: Duration = Duration::from_secs(1);
 const GONE: Duration = Duration::from_secs(5);
 /// Of 100 words that were said, more wrong ones than this are no transcript but a fault of this Mac.
 const TOO_MANY_WRONG: u32 = 20;
+/// A Mac that cannot write down so much sound in the time of a call is too slow for a model.
+const SHORTEST: Duration = Duration::from_secs(60);
 /// Longer than this, in ms, nobody shall wait for a program that begins again, if there is another way.
 const LOADS_LONG: u32 = 120_000;
 
@@ -149,14 +152,16 @@ struct Report<'a> {
 struct Said<'a> {
     #[serde(flatten)]
     numbers: &'a Measured,
+    /// In seconds; 0: it writes nothing down.
+    longest_sound_s: u64,
     #[serde(skip_serializing_if = "str::is_empty")]
     why: &'a str,
 }
 
-/// Of the two ways to run a model the one that is to be used, `true` for the Neural Engine; `None`: neither.
-/// The slowest call counts first, because a customer waits for each one and not for the middle of five. macOS
-/// turns the half for the Neural Engine into its own form when it loads it, which can take minutes.
-fn faster(all: &[Measured], model: &str) -> Option<bool> {
+/// Of the two ways to run a model the one that is to be used; `None`: neither. The slowest call counts first,
+/// because a customer waits for each one and not for the middle of five. macOS turns the half for the Neural
+/// Engine into its own form when it loads it, which can take minutes.
+fn faster(all: &[Measured], model: &str) -> Option<How> {
     let ways = all.iter().filter(|m| m.model == model && right(m));
     ways.min_by_key(|m| {
         (
@@ -166,12 +171,17 @@ fn faster(all: &[Measured], model: &str) -> Option<bool> {
             m.neural,
         )
     })
-    .map(|m| m.neural)
+    .map(Measured::how)
 }
 
-/// Whether it writes down what was said. A fault of a chip or of its driver can also be words that nobody said.
+/// Whether it writes down what was said, and in time. A fault of a chip or of its driver can also be words that
+/// nobody said.
 fn right(m: &Measured) -> bool {
-    m.wrong_percent.unwrap_or(0) <= TOO_MANY_WRONG
+    m.wrong_percent.unwrap_or(0) <= TOO_MANY_WRONG && !too_slow(m)
+}
+
+fn too_slow(m: &Measured) -> bool {
+    m.how().longest_sound < SHORTEST
 }
 
 fn nothing(model: &Model, neural: bool) -> Measured {
@@ -184,6 +194,8 @@ fn nothing(model: &Model, neural: bool) -> Measured {
         slowest_ms: 0,
         first_ms: 0,
         work: 0,
+        long_ms: 0,
+        long_work: 0,
         wrong_percent: None,
     }
 }
@@ -205,6 +217,14 @@ pub(crate) fn away(state_dir: &std::path::Path) {
 /// What writes speech down, the best one first. A Mac has one of them, unless an operator names others for it.
 /// `installer/install.sh` tells the owner how much of his disk all of it takes (`ai_gb`).
 const LISTENERS: [&str; 2] = ["cohere-transcribe-2.0", "whisper-small.en"];
+/// So much of the disk, in GB. `ai_gb` in `installer/install.sh` says the same.
+pub(crate) fn disk_gb(memory_gb: u64) -> u8 {
+    if memory_gb < 16 {
+        2
+    } else {
+        5
+    }
+}
 /// What speaks.
 const VOICE: &str = "zonos3-mini";
 
@@ -288,6 +308,8 @@ impl GetReady {
             tokio::select! {
                 () = rest => {}
                 () = self.others_wanted() => {}
+                // A file of it was wrong and has to come again, or it does not work here any more.
+                () = self.place.one_broke() => {}
             }
             self.until(true).await;
         }
@@ -346,6 +368,12 @@ impl GetReady {
         };
         self.wants.lock().clone_from(&wants);
         let mut chip = look::chip().await;
+        if look::swap_is_open().await {
+            let why =
+                "this Mac would write what is in its memory to the disk without encrypting it";
+            self.say(&chip, &[], &BTreeMap::new(), &[why.into()]).await;
+            return Went::Missing;
+        }
         match self.in_quiet(self.files.fetch_pack(&says)).await {
             None => return Went::Busy,
             Some(Ok(())) => {}
@@ -387,6 +415,10 @@ impl GetReady {
                 missing.push(format!("{} is not used: {WENT_DOWN}", model.name));
                 continue;
             }
+            if let Some(rests) = self.rests(model, &mut kept) {
+                missing.push(rests);
+                continue;
+            }
             let half = async {
                 self.files.fetch_model(model, false, &says).await?;
                 // Without its other half it runs on the graphics chip alone.
@@ -424,9 +456,7 @@ impl GetReady {
                     Some(Ok(m)) => {
                         tracing::info!(measured = ?m, "this Mac has measured a model");
                         kept.measured.push(m);
-                        if let Err(e) = self.keep(&kept) {
-                            tracing::warn!(error = %e, "what this Mac has measured is not kept");
-                        }
+                        self.write(&kept);
                     }
                     Some(Err(why)) => {
                         tracing::warn!(model = model.name, neural, %why, "a model does not work on this Mac");
@@ -442,8 +472,11 @@ impl GetReady {
         // All of them when all are measured, and not each by itself: customers of the first one would wait for the
         // measurements of the others, because this Mac works on one call at a time.
         for model in ours.iter().filter(|_| !busy) {
-            if let Some(neural) = faster(&kept.measured, model.name) {
-                self.keepers.measured.lock().insert(model.name, neural);
+            if self.place.gave_up(model).is_some() {
+                continue; // it rests, or it has broken again since it was measured
+            }
+            if let Some(how) = faster(&kept.measured, model.name) {
+                self.keepers.measured.lock().insert(model.name, how);
             }
         }
         self.say(&chip, &kept.measured, faults, &missing).await;
@@ -452,6 +485,23 @@ impl GetReady {
             (_, true) => Went::Ready,
             (_, false) => Went::Missing,
         }
+    }
+
+    /// Takes a model that breaks again and again from the customers, until it is measured anew. `Some`: it is too
+    /// early for that, and a sentence for the owner.
+    fn rests(&self, model: &'static Model, kept: &mut Kept) -> Option<String> {
+        let gave_up = self.place.gave_up(model)?;
+        self.keepers.measured.lock().remove(model.name);
+        // On the disk too: another start of iogridd measures it first as well.
+        kept.measured.retain(|m| m.model != model.name);
+        self.write(kept);
+        let hours = gave_up.rests.as_secs().div_ceil(3600);
+        (hours > 0).then(|| {
+            format!(
+                "{} does not work on this Mac: {}. ioGrid tries it again in {hours} h",
+                model.name, gave_up.why
+            )
+        })
     }
 
     /// Tells the owner and the service how it is.
@@ -473,9 +523,14 @@ impl GetReady {
             .collect();
         let right = measured.iter().map(|m| Said {
             numbers: m,
+            longest_sound_s: longest_sound_s(m),
             why: "",
         });
-        let wrong = failed.iter().map(|(m, why)| Said { numbers: m, why });
+        let wrong = failed.iter().map(|(m, why)| Said {
+            numbers: m,
+            longest_sound_s: 0,
+            why,
+        });
         let report = Report {
             version: env!("CARGO_PKG_VERSION"),
             chip,
@@ -522,6 +577,19 @@ impl GetReady {
         std::fs::create_dir_all(self.files.folder())?;
         std::fs::write(self.place_of_kept(), serde_json::to_vec_pretty(kept)?)
     }
+
+    fn write(&self, kept: &Kept) {
+        if let Err(e) = self.keep(kept) {
+            tracing::warn!(error = %e, "what this Mac has measured is not kept");
+        }
+    }
+}
+
+fn longest_sound_s(m: &Measured) -> u64 {
+    match m.kind {
+        Kind::Transcription => m.longest_sound().as_secs(),
+        Kind::Speech | Kind::Chat => 0,
+    }
 }
 
 /// Why a model that is here gets no customers, in one sentence for the owner.
@@ -531,7 +599,15 @@ fn no_good(
     faults: &BTreeMap<(&'static str, bool), String>,
 ) -> String {
     let name = model.name;
-    let heard = measured.iter().find(|m| m.model == name && !right(m));
+    let mut its = measured.iter().filter(|m| m.model == name);
+    if let Some(m) = its.clone().find(|m| too_slow(m)) {
+        return format!(
+            "{name} is not used: this Mac needs {} seconds for {} seconds of sound",
+            m.long_ms / 1000,
+            m.long_work / 1000
+        );
+    }
+    let heard = its.find(|m| !right(m));
     if let (Kind::Transcription, Some(m)) = (model.kind, heard) {
         return format!(
             "{name} is not used: of 100 words it writes down {} wrong on this Mac",
@@ -554,13 +630,16 @@ fn marks_of(state_dir: &std::path::Path, boot: &str) -> io::Result<Marks> {
 
 /// What the owner allows our own models at this moment. One of them never ends by itself, so a new version of
 /// iogridd would wait for it for ever, and with it every build and phone. It leaves for that as well, and comes
-/// back after it. A customer's program does not: see [`run_programs::allowed`].
+/// back after it. A customer's program does not: see [`run_programs::allowed`]. `needs`: the owner needs all of
+/// this Mac, see [`owner::Needs`].
 fn allowed(
     yes: bool,
     paused: Option<String>,
+    needs: Option<&str>,
     renewal: &crate::renewal::Renewal,
     internet: bool,
 ) -> Allowed {
+    let paused = paused.or_else(|| needs.map(Into::into));
     let now = run_programs::allowed(yes, paused, renewal, internet);
     Allowed {
         nothing_at_all: now.nothing_new.is_some(),
@@ -625,12 +704,22 @@ pub(crate) fn spawn(
         let place = Arc::new(Both::new(ai.clone(), None));
 
         let yes = Arc::new(AtomicBool::new(true));
+        let needs = Arc::new(Mutex::new(None));
         let allows: Arc<dyn Fn() -> Allowed + Send + Sync> = {
             let (yes, renewal, internet) = (yes.clone(), renewal.clone(), config.share_connection);
+            let needs = Arc::clone(&needs);
             Arc::new(move || {
                 let paused = crate::why_paused(&scheduler);
-                allowed(yes.load(Relaxed), paused, &renewal, internet)
+                allowed(yes.load(Relaxed), paused, *needs.lock(), &renewal, internet)
             })
+        };
+        let owner_first = async {
+            let mut looks = owner::Needs::default();
+            loop {
+                let now = looks.look().await;
+                *needs.lock() = now;
+                tokio::time::sleep(owner::LOOK).await;
+            }
         };
         let words = Arc::new(Words::new(tell));
         let service = Service::new(http.clone(), &config.coordinator_url, &config.provider_id);
@@ -681,6 +770,7 @@ pub(crate) fn spawn(
             tokio::select! {
                 () = work => {}
                 () = beside => {}
+                () = owner_first => {}
             }
             end_line.send_replace(true);
         };
@@ -703,7 +793,7 @@ mod tests {
     fn our_models_leave_for_a_new_version() {
         use crate::renewal::{Hold, Renewal};
         let renewal = Renewal::new(Arc::default());
-        let ours = || allowed(true, None, &renewal, false);
+        let ours = || allowed(true, None, None, &renewal, false);
         assert_eq!(ours(), Allowed::default());
         renewal.hold(Hold::New);
         assert!(ours().nothing_at_all && ours().nothing_new.is_some());
@@ -711,8 +801,12 @@ mod tests {
         assert!(!run_programs::allowed(true, None, &renewal, false).nothing_at_all);
         renewal.hold(Hold::No);
         assert_eq!(ours(), Allowed::default());
-        assert!(allowed(true, Some("paused".into()), &renewal, false).nothing_at_all);
-        assert!(allowed(false, None, &renewal, false).nothing_at_all);
+        assert!(allowed(true, Some("paused".into()), None, &renewal, false).nothing_at_all);
+        assert!(allowed(false, None, None, &renewal, false).nothing_at_all);
+        // Somebody works at it who needs the memory, or it runs on its battery.
+        let needs = allowed(true, None, Some("its battery"), &renewal, false);
+        assert!(needs.nothing_at_all);
+        assert_eq!(needs.nothing_new.as_deref(), Some("its battery"));
     }
 
     fn ready(state_dir: &std::path::Path, boot: &str) -> GetReady {
@@ -747,6 +841,8 @@ mod tests {
             slowest_ms,
             first_ms: middle_ms,
             work: 20_000,
+            long_ms: 30_000,
+            long_work: 120_000,
             wrong_percent: Some(wrong),
         }
     }
@@ -763,18 +859,26 @@ mod tests {
             // Fast, and not what was said.
             (numbers("w", true, 20, 30, 80), Some(false)),
         ] {
-            assert_eq!(
-                faster(&[other.clone(), graphics.clone(), neural], "w"),
-                want
-            );
+            let way = faster(&[other.clone(), graphics.clone(), neural], "w");
+            assert_eq!(way.map(|w| w.neural), want);
         }
+        let way = |all: &[Measured]| faster(all, "w").map(|w| w.neural);
         // Faster, and four minutes until it begins.
         let mut slow = numbers("w", true, 100, 200, 0);
         slow.loaded_ms = 240_000;
-        assert_eq!(faster(&[graphics, slow.clone()], "w"), Some(false));
-        assert_eq!(faster(&[slow], "w"), Some(true));
-        assert_eq!(faster(&[numbers("w", false, 9, 9, 90)], "w"), None);
-        assert_eq!(faster(&[other], "w"), None);
+        assert_eq!(way(&[graphics.clone(), slow.clone()]), Some(false));
+        assert_eq!(way(&[slow]), Some(true));
+        assert_eq!(way(&[numbers("w", false, 9, 9, 90)]), None);
+        assert_eq!(way(&[other]), None);
+        // How long a sound may be is of the way that is used: here 5.5 minutes, and not 11.
+        let mut neural = numbers("w", true, 600, 1000, 0);
+        neural.long_ms = 15_000;
+        let how = faster(&[neural, graphics.clone()], "w").unwrap();
+        assert_eq!(how.longest_sound, Duration::from_secs(330));
+        // One that cannot write down a minute in the time of a call has no customers.
+        let mut slow = graphics;
+        slow.long_ms = 170_000;
+        assert_eq!(way(&[slow]), None);
     }
 
     #[test]
@@ -806,6 +910,12 @@ mod tests {
         let deaf = [numbers(model.name, false, 9, 9, 90)];
         let mut faults = BTreeMap::new();
         assert!(no_good(model, &deaf, &faults).contains("of 100 words it writes down 90 wrong"));
+        let mut slow = [numbers(model.name, false, 9, 9, 0)];
+        slow[0].long_ms = 170_500;
+        assert_eq!(
+            no_good(model, &slow, &faults),
+            "whisper-small.en is not used: this Mac needs 170 seconds for 120 seconds of sound"
+        );
         faults.insert((model.name, true), "no such device".to_string());
         assert_eq!(
             no_good(model, &[], &faults),
@@ -837,10 +947,12 @@ mod tests {
             measured: vec![
                 Said {
                     numbers: &numbers,
+                    longest_sound_s: longest_sound_s(&numbers),
                     why: "",
                 },
                 Said {
                     numbers: &failed,
+                    longest_sound_s: longest_sound_s(&failed),
                     why: "no such device",
                 },
             ],
@@ -852,9 +964,11 @@ mod tests {
                 "graphics_cores": 8, "memory_mib": 8192, "graphics_mib": 5461, "models": ["w"], "missing": ["space"],
                 "measured": [
                     {"model": "w", "kind": "transcription", "neural": true, "loaded_ms": 900, "middle_ms": 500,
-                     "slowest_ms": 900, "first_ms": 500, "work": 20000, "wrong_percent": 1},
+                     "slowest_ms": 900, "first_ms": 500, "work": 20000, "wrong_percent": 1,
+                     "long_ms": 30000, "long_work": 120_000, "longest_sound_s": 330},
                     {"model": "zonos3-mini", "kind": "speech", "neural": false, "loaded_ms": 0, "middle_ms": 0,
-                     "slowest_ms": 0, "first_ms": 0, "work": 0, "wrong_percent": null, "why": "no such device"},
+                     "slowest_ms": 0, "first_ms": 0, "work": 0, "wrong_percent": null,
+                     "long_ms": 0, "long_work": 0, "longest_sound_s": 0, "why": "no such device"},
                 ],
             })
         );
@@ -888,14 +1002,81 @@ mod tests {
 
         let after = ready(folder.path(), "boot-2");
         let kept = after.kept(&chip);
-        assert_eq!(faster(&kept.measured, "whisper-small.en"), Some(false));
+        assert!(faster(&kept.measured, "whisper-small.en").is_some());
         assert_eq!(faster(&kept.measured, "zonos3-mini"), None);
         // Nor does it come in by another way.
         let model = iogrid_workload_ai::list::find("zonos3-mini").unwrap();
-        after.keepers.measured.lock().insert(model.name, false);
+        let how = How::default();
+        after.keepers.measured.lock().insert(model.name, how);
         assert!(!after.keepers.has(model));
-        let begun = after.keepers.begin(model, None, "b", Box::new(|_| {}));
-        assert_eq!(begun.err().unwrap(), WENT_DOWN);
+        assert_eq!(after.keepers.risk(model, "b").err().unwrap(), WENT_DOWN);
+    }
+
+    /// It breaks three times, one soon after the other. The owner reads why, and it comes back only when this Mac
+    /// has measured it anew.
+    #[tokio::test(start_paused = true)]
+    async fn a_model_that_breaks_again_and_again_is_taken_away() {
+        use iogrid_workload_program::Place;
+        let folder = tempfile::tempdir().unwrap();
+        // Its program iogridd is not there, so nothing starts.
+        let ready = ready(folder.path(), "boot-1");
+        let model = iogrid_workload_ai::list::find("whisper-small.en").unwrap();
+        let chip = Chip::default();
+        let mut kept = ready.kept(&chip);
+        kept.measured.push(numbers(model.name, false, 500, 900, 0));
+        ready.keep(&kept).unwrap();
+        ready
+            .keepers
+            .measured
+            .lock()
+            .insert(model.name, How::default());
+        std::fs::create_dir_all(ready.files.pack()).unwrap();
+        std::fs::write(ready.files.pack().join("files.sha256"), "").unwrap();
+        let its = ready.files.model(model, false);
+        std::fs::create_dir_all(&its).unwrap();
+        for f in model.files {
+            // It has the length, and takes no room.
+            let file = std::fs::File::create(its.join(f.name)).unwrap();
+            file.set_len(f.bytes).unwrap();
+        }
+        ready.place.set_room(4000);
+        let order: iogrid_workload_program::Order = serde_json::from_value(serde_json::json!({
+            "run_id": format!("{:032x}", 1), "program_id": "p", "copy": 1, "image": model.image(),
+            "processor": "arm64", "cpus": 1, "memory_mib": 512, "card_memory_mib": 0, "ends_after_secs": 0,
+            "port": 8080, "ready": "/health",
+        }))
+        .unwrap();
+        for rest in [60, 300, 3600] {
+            assert_eq!(ready.rests(model, &mut kept), None);
+            assert_eq!(ready.place.could_take(), [model.name]);
+            ready.place.prepare(&order).await.unwrap();
+            assert!(ready.place.start(&order).await.is_err());
+            ready.place.clean(&order.run_id).await.unwrap();
+            assert!(ready.place.could_take().is_empty());
+            if rest < 3600 {
+                tokio::time::advance(Duration::from_secs(rest)).await;
+            }
+        }
+        // GetReady hears of it at once.
+        ready.place.one_broke().await;
+        let says = ready.rests(model, &mut kept).unwrap();
+        assert!(
+            says.starts_with(
+                "whisper-small.en does not work on this Mac: iogridd cannot start the keeper"
+            ),
+            "{says}"
+        );
+        assert!(
+            says.ends_with("3 times one soon after the other. ioGrid tries it again in 1 h"),
+            "{says}"
+        );
+        assert!(kept.measured.is_empty() && ready.kept(&chip).measured.is_empty());
+        // Nor does the owner read that it is ready.
+        assert!(ready.keepers.measured.lock().is_empty());
+        tokio::time::advance(Duration::from_secs(3600)).await;
+        // Now it may be measured, and no customer gets it before that.
+        assert_eq!(ready.rests(model, &mut kept), None);
+        assert!(ready.place.could_take().is_empty());
     }
 
     /// With 8 and with 16 GB of memory.
@@ -1082,10 +1263,10 @@ mod tests {
             let order: iogrid_workload_program::Order = order.unwrap();
             place.prepare(&order).await.unwrap();
             place.start(&order).await.unwrap();
-            let call = |line: &str, form: &str, body: Vec<u8>| {
+            let call = |whose: &str, line: &str, form: &str, body: Vec<u8>| {
                 let (place, run) = (place.clone(), order.run_id.clone());
                 let head = format!(
-                    "{line} HTTP/1.1\r\nHost: x\r\nConnection: close\r\nContent-Type: {form}\r\nContent-Length: {}\r\n\r\n",
+                    "{line} HTTP/1.1\r\nHost: x\r\nIogrid-For: {whose}\r\nConnection: close\r\nContent-Type: {form}\r\nContent-Length: {}\r\n\r\n",
                     body.len()
                 );
                 async move {
@@ -1100,7 +1281,7 @@ mod tests {
             };
             let began = std::time::Instant::now();
             loop {
-                let health = call("GET /health", "text/plain", Vec::new()).await;
+                let health = call("a", "GET /health", "text/plain", Vec::new()).await;
                 if health.is_some_and(|a| a.starts_with(b"HTTP/1.1 200")) {
                     break;
                 }
@@ -1129,22 +1310,33 @@ mod tests {
                     (json, asks.as_bytes().to_vec())
                 }
             };
-            let began = std::time::Instant::now();
-            let answer = call(&format!("POST {}", model.kind.path()), form, body)
-                .await
-                .unwrap();
-            let words = String::from_utf8_lossy(&answer);
-            let shown: String = words
-                .chars()
-                .filter(|c| !c.is_control())
-                .take(900)
-                .collect();
-            println!(
-                "{name} answers after {:?} with {} bytes: {shown}",
-                began.elapsed(),
-                answer.len()
-            );
-            assert!(answer.starts_with(b"HTTP/1.1 200"));
+            // The second call of a customer finds the program warm. The first one of another customer waits until a fresh
+            // one is loaded: ten seconds, because the other one may come back, and then as long as that takes.
+            for whose in ["a", "a", "b"] {
+                let began = std::time::Instant::now();
+                let line = format!("POST {}", model.kind.path());
+                let answer = call(whose, &line, form, body.clone()).await.unwrap();
+                let words = String::from_utf8_lossy(&answer);
+                let shown: String = words
+                    .chars()
+                    .filter(|c| !c.is_control())
+                    .take(900)
+                    .collect();
+                println!(
+                    "{name} answers {whose} after {:?} with {} bytes: {shown}",
+                    began.elapsed(),
+                    answer.len()
+                );
+                assert!(answer.starts_with(b"HTTP/1.1 200"));
+                let scratch = ready.files.scratch(order.run_id.as_str());
+                for one in std::fs::read_dir(scratch).unwrap() {
+                    let one = one.unwrap();
+                    println!("IN ITS FOLDER {:?} {:?}", one.file_name(), one.file_type());
+                    assert!(
+                        !one.file_type().unwrap().is_file() || one.metadata().unwrap().len() == 0
+                    );
+                }
+            }
             place
                 .stop(&order.run_id, Duration::from_secs(5))
                 .await

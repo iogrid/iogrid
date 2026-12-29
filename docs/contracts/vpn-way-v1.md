@@ -1,7 +1,7 @@
 # The way of the VPN between one's own devices and one's own home, version 1
 
 A phone or a laptop on the road opens a **WireGuard tunnel straight to its owner's computer at home**. Our server introduces the two ends to each other. It passes their encrypted packets on only while no direct way is open, and it can read neither the packets nor the addresses.
-Why it is so: [ADR 0017](../adr/0017-the-vpn-on-the-direct-way.md). The tests of both ends read [`vpn-way-v1/vectors.json`](./vpn-way-v1/vectors.json); this text explains it.
+Why it is so: [ADR 0024](../adr/0024-the-vpn-on-the-direct-way.md). The tests of both ends read [`vpn-way-v1/vectors.json`](./vpn-way-v1/vectors.json); this text explains it.
 
 | End | Code |
 |---|---|
@@ -114,7 +114,7 @@ Each end decides for itself what it sends. Each question to an address is a rand
 | One end is hard, the other is not | after 0.7 s the hard one opens 256 sockets (at most a quarter of what the program may open), asks from all and says `many`; the other one then asks 1200 random ports of its address, 600 a second. They meet with 99 in 100. Again after 60 s |
 | Both are hard, without IPv6; or a network without UDP | through us |
 
-**Direct is not always the faster way.** We take it whenever it is open, and do not compare it with the way through us. Mostly it is quicker. When the two providers have a bad way between them it can be longer, and when that way loses packets, what the device sends is slower than through us: with 40 ms and 1 packet in 100 lost we measured 2.7 Mbit/s against 19.8 ([ADR 0017](../adr/0017-the-vpn-on-the-direct-way.md)). It stays the rule all the same: what goes directly passes no computer of ours, and does not end when we do.
+**Direct is not always the faster way.** We take it whenever it is open, and do not compare it with the way through us. Mostly it is quicker. When the two providers have a bad way between them it can be longer, and when that way loses packets, what the device sends is slower than through us: with 40 ms and 1 packet in 100 lost we measured 2.7 Mbit/s against 19.8 ([ADR 0024](../adr/0024-the-vpn-on-the-direct-way.md)). It stays the rule all the same: what goes directly passes no computer of ours, and does not end when we do.
 
 ## 6. What an owner is told
 

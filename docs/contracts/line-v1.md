@@ -34,7 +34,7 @@ Without that subprotocol the answer is `400`. The credential is in the header an
 
 | `t` | From | Fields | Meaning |
 |---|---|---|---|
-| `hello` | computer | `version`; `key`, if it has one | Its first message |
+| `hello` | computer | `version`; `key`, if it has one; `help`, if it has one | Its first message |
 | `welcome` | us | `number`, `key` | The line stands. `key` is for the next line, once |
 | `alive` | both | | Every 2 s, whatever else is sent |
 | `move` | us | | Open a second line now. This one ends when its requests are done, after 30 s at the latest |
@@ -46,12 +46,14 @@ A computer has one line. Each new one gets a **number**, from the database and n
 
 - **With a key** the same running program comes back: after a break in the network, or because of `move`. The key is spent with that; `welcome` brings the next one.
 - **Without a key** a program has just started. It gets the line as well, for a computer whose program fell over must come back at once.
-- An older line then gets `bye` with `replaced`. Every 10 s a pod writes down that its lines live, and learns there if another pod has a newer one.
+- An older line then gets `bye` with `replaced`. When the new one came to another pod (section 6), or with the key and another `help` than before, the old one first serves what is open on it, for 30 s at most. Else it ends at once. Every 10 s a pod writes down that its lines live, and learns there if another pod has a newer one.
 - Who gets `replaced` on his **newest** line stays away until the program is started again: another program works with the same credential. On an older line it means nothing.
 - `why` = `key`: the key was spent before (the answer to it may have been lost). Come again at once, without one.
 - `why` = `words`: something came that this version does not have. Again after 60 s at the earliest.
 
 The computer keeps the key in memory only.
+
+**`help`** is the place, 32 hex digits in lower case, at which this computer helps its own person with signing in ([sign-in-help-v1](./sign-in-help-v1.md)). It is there only while its owner has that switched on; anything else in the field is as if it were not there. We keep it in memory, as long as the line stands. When he switches it on or off, the computer opens a new line with its key, as after `move`. The place belongs to the newest line of that computer, and another computer that names it does not get it. A place stands in no log. A computer that only helps, without programs, has a line just while `help` is on.
 
 ## 4. Alive and gone
 
@@ -76,6 +78,14 @@ Whatever comes counts as a sign of life. After **6 s with nothing** an end close
 - `404` with the header `Iogrid-Line: no-run`: this run is not here, or takes no requests now. We answer `503`. The customer's program cannot send this header: the computer takes it out of its answers.
 - `502` with `Iogrid-Line: program`: the program did not answer. We answer `502` and `program_failed`.
 - No CONNECT, no WebSocket, no push in version 1.
+
+### For help with signing in
+
+```
+POST /v1/help/<help>/join        or /ask
+```
+
+The body has at most 1 KB, the answer 8 KB. Both are those of [sign-in-help-v1](./sign-in-help-v1.md), unchanged, and so is the status. Nothing of the caller goes along, no header and no address. Any other path or method is `404` with `Iogrid-Line: no-run`. These requests have places of their own, so they take none from a run.
 
 ## 6. When we bring a new version
 

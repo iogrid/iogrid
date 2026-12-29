@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -67,6 +68,45 @@ func TestOwnerAsksForTheCheck(t *testing.T) {
 	if check["answeredAt"] == nil || check["checked"] != nil || check["reason"] != "the disk is full" {
 		t.Errorf("answered: %v", check)
 	}
+}
+
+// Nothing but the owner's own yes to the terms that name programs opens a computer for them.
+func TestOwnerAnswersTheTerms(t *testing.T) {
+	base, st := startGuarded(t, svcToken)
+	id, cred := pair(t, base, st, "mac")
+	url := base + "/internal/v1/owners/" + owner + "/terms"
+	is := func(when, terms string, programs bool) {
+		t.Helper()
+		if code, answer := call(t, http.MethodGet, url, svcToken, ""); code != http.StatusOK || strings.TrimSpace(answer) != terms {
+			t.Errorf("%s: %d %s, want %s", when, code, answer, terms)
+		}
+		code, answer := call(t, http.MethodGet, base+"/internal/v1/providers/"+id+"/build-trust", svcToken, "")
+		if want := fmt.Sprintf(`"programs":%v`, programs); code != http.StatusOK || !strings.Contains(answer, want) {
+			t.Errorf("%s: %d %s, want %s", when, code, answer, want)
+		}
+	}
+	answers := func(when, url, token, body string, want int) {
+		t.Helper()
+		if code, answer := call(t, http.MethodPost, url, token, body); code != want {
+			t.Errorf("%s: %d %s, want %d", when, code, answer, want)
+		}
+	}
+	is("nobody asked", `{"accepted":"","answered":""}`, false)
+	yes := `{"version":"` + store.TermsForPrograms + `","yes":true}`
+	answers("nobody", url, "", yes, http.StatusUnauthorized)
+	answers("the program itself", url, cred, yes, http.StatusUnauthorized)
+	for _, bad := range []string{"", "{}", `{"version":"2026-12-28"}`, `{"yes":true}`, `{"version":"the newest","yes":true}`, `{"version":"2026-12-28","yes":"yes"}`} {
+		answers("bad: "+bad, url, svcToken, bad, http.StatusBadRequest)
+	}
+	answers("nobody's", base+"/internal/v1/owners/me/terms", svcToken, yes, http.StatusBadRequest)
+	is("after all that", `{"accepted":"","answered":""}`, false)
+	answers("another one", base+"/internal/v1/owners/"+stranger+"/terms", svcToken, yes, http.StatusNoContent)
+	answers("the terms from before", url, svcToken, `{"version":"2026-12-26","yes":true}`, http.StatusNoContent)
+	is("the terms from before", `{"accepted":"2026-12-26","answered":"2026-12-26"}`, false)
+	answers("no", url, svcToken, strings.Replace(yes, "true", "false", 1), http.StatusNoContent)
+	is("no", `{"accepted":"2026-12-26","answered":"2026-12-28"}`, false)
+	answers("yes", url, svcToken, yes, http.StatusNoContent)
+	is("yes", `{"accepted":"2026-12-28","answered":"2026-12-28"}`, true)
 }
 
 func TestOwnerRemovesAMachine(t *testing.T) {
