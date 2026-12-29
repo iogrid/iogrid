@@ -25,7 +25,7 @@ func (noLines) Alive(string) bool { return false }
 func (noLines) Await(context.Context, ...string) bool { return false }
 
 func TestBuildAI(t *testing.T) {
-	p := parts{logger: slog.New(slog.DiscardHandler), customers: auth.NewStaticValidator()}
+	p := parts{logger: slog.New(slog.DiscardHandler), settings: auth.NewStaticValidator(), closed: func(context.Context, string) (bool, error) { return false, nil }}
 	ask := func(mount func(chi.Router)) (int, string) {
 		r := chi.NewRouter()
 		mount(r)

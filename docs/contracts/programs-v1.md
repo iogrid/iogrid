@@ -128,7 +128,7 @@ A card is given to one run at a time: while one has it, `program_card_memory_mib
 
 ## 6. The door for AI
 
-The form of OpenAI's API, so that their libraries work with another address and our key.
+The form of OpenAI's API, so that their libraries work with another address and our key. A key that is made on the website is good here too, when ioGrid knows who has made it, as of every key since 29 December 2026: an older one gets `401`, so make a new one; one that is made for AI alone (scope `ai`) is good for nothing else.
 
 | Route | Answers |
 |---|---|

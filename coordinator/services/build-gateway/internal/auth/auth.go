@@ -43,6 +43,8 @@ type Identity struct {
 	// "enterprise"). Webhook delivery and longer artifact retention are
 	// gated on plan.
 	Plan string
+	// Given says that the operator has given the key out, by the settings. Everybody can make one on the website.
+	Given bool
 }
 
 // ErrInvalidKey indicates the credential was malformed, expired, or

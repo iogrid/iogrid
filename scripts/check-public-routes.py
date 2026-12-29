@@ -107,6 +107,7 @@ PUBLISHED = {
         "/healthz", "/api/v1", "/api/v1/{...}", "/api/v1/me", "/api/v1/provide/pairing-tokens/{id}", "/api/v1/webhooks/ping", "/api/v1/wallet-proofs",
         "/status", "/status/{...}", "/status/transparency/2026/4"],
     (BUILD, "build-gateway"): [
+        "/v1/device/code", "/v1/device/token", # a program that wants a key (ADR 0023)
         "/v1/xcode-versions", "/v1/builds", "/v1/builds/{id}", "/v1/builds/{id}/logs", "/v1/builds/{id}/source",
         "/v1/builds/credit", # what the key's workspace has left (ADR 0004)
         "/v1/installs/current", "/v1/installs/events",

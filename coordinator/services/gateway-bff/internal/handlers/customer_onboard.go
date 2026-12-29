@@ -226,7 +226,7 @@ func (a *API) OnboardCustomer(w http.ResponseWriter, r *http.Request) {
 			"api key store not wired")
 		return
 	}
-	key, err := a.APIKeyStore.Create(r.Context(), wsID, label)
+	key, err := a.APIKeyStore.Create(r.Context(), wsID, claims.UserID(), label)
 	if err != nil {
 		writeFault(w, r, err)
 		return

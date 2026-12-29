@@ -393,11 +393,11 @@ func (c *counted) End(_ context.Context, id uuid.UUID) error {
 func TestKeysWithoutAMaker(t *testing.T) {
 	w := newWorld(t)
 	ws := uuid.MustParse(leaverOwn)
-	old, err := w.api.APIKeyStore.Create(t.Context(), ws, "old")
+	old, err := w.api.APIKeyStore.Create(t.Context(), ws, uuid.New(), "old")
 	if err != nil {
 		t.Fatal(err)
 	}
-	made, err := w.api.APIKeyStore.Create(t.Context(), ws, "new")
+	made, err := w.api.APIKeyStore.Create(t.Context(), ws, uuid.New(), "new")
 	if err != nil {
 		t.Fatal(err)
 	}

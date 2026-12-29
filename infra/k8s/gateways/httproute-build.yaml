@@ -41,6 +41,9 @@ spec:
             value: /v1/xcode-versions
         - path:
             type: RegularExpression
+            value: "^/v1/device/(code|token)$"
+        - path:
+            type: RegularExpression
             value: "^/v1/install-links/(lookup|download)$"
         - path:
             # An app for Android. The first part is a secret for ten minutes: whatever writes

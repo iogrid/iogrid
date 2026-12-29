@@ -12,7 +12,7 @@ import (
 func TestEveryColumnWithWordsIsThoughtAbout(t *testing.T) {
 	erasetest.Words(t, fresh(t, wide).pool, map[string]string{
 		"goes: Store.CloseAccount empties or deletes it": `
-			api_key.label payout_methods.charity_id payout_methods.destination_address payout_methods.kind
+			api_key.label api_key.user_id payout_methods.charity_id payout_methods.destination_address payout_methods.kind
 		`,
 		"goes: Store.CloseAccount or CloseOwner deletes the row": `
 			payout_methods.user_id payout_wallet_ask.owner_user_id wallet_connect.id wallet_connect.owner_user_id
@@ -40,7 +40,7 @@ func TestEveryColumnWithWordsIsThoughtAbout(t *testing.T) {
 			wallet_connect.message wallet_connect.signature wallet_connect.wallet
 		`,
 		"stays: a key that is revoked opens nothing, and only its hash is here": `
-			api_key.allowed_categories api_key.geo_target api_key.key_hash api_key.last_four api_key.tier
+			api_key.allowed_categories api_key.geo_target api_key.key_hash api_key.last_four api_key.scope api_key.tier
 		`,
 		"stays for the law of money: a wallet, and the proof of what went to it or came from it, with no name": `
 			credit_money.sender credit_money.transaction grid_build_settlement.customer_wallet grid_build_settlement.provider_wallet

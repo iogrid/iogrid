@@ -149,6 +149,8 @@ else. Handlers are in
 | `GET`, `POST /customer/phones`, `GET`, `POST …/apps`, `GET`, `PATCH`, `DELETE …/{id}`, `POST …/{id}/open`, `…/pause`, `…/bring-back`, `…/apps`, `DELETE …/{id}/apps/{app}` | workspace id | member of the workspace to see them; its owner or an admin for everything else, because the workspace pays for the minutes. For anybody else the workspace is not there (404) |
 | `GET`, `POST /customer/links`, `DELETE …/{id}`, `DELETE …/{id}/visits/{visit}` | workspace id | member of the workspace to see them; its owner or an admin to make and end one, because the workspace pays for its visitors. For anybody else the workspace is not there (404). Only the answer to `POST` has the address of a link |
 | `GET`, `POST /customer/programs`, `GET`, `DELETE …/{id}`, `GET …/{id}/logs` | workspace id | member of the workspace to see them; its owner or an admin to start and stop one, because the workspace pays. For anybody else the workspace is not there (404). 503 `programs_off` while programs are off |
+| `POST /customer/connect/look` | the code that a program shows | any person who is signed in and has the code, 20 calls in ten minutes. It says what the program calls itself and what it asks for ([ADR 0023](../adr/0023-a-program-asks-for-its-key.md)) |
+| `POST /customer/connect` | the code, yes or no, workspace id with a yes | the same; a yes only by the owner or an admin of the workspace, because it pays. The key goes to the program, never to this caller |
 | | who orders | ignored, set by us |
 | `GET /customer/builds` | workspace id | member of the workspace; for anybody else it is not there (404). Without the address of the code, the command and the settings of an order |
 | | build id, name of a result, id of a link | build-gateway answers only for builds and links of that workspace, anything else gets 404 |
@@ -229,6 +231,7 @@ else. Handlers are in
 | | `POST /v1/demos/{id}/state` | the key that the start gave to this visitor |
 | | WebSocket `/v1/demos/{id}/view` (demo-gateway) | the same key in the first message, within 5 s, and the `Origin` of the website |
 | | WebSocket `/v1/demos/{id}/device` (demo-gateway) | the key of the device, once; no `Origin` |
+| | `POST /v1/device/code`, `POST /v1/device/token` | nobody has a key here: this is how a program gets one, after a person has said yes on the website ([the contract](../contracts/device-v1.md)). 404 while `BUILD_GATEWAY_DEVICE` is off |
 | | `POST`, `GET /v1/programs`, `GET`, `DELETE /v1/programs/{id}`, `GET …/logs` | the same API key; the programs of its workspace only ([the contract](../contracts/programs-v1.md)). 503 `programs_off` while `BUILD_GATEWAY_PROGRAMS` is off |
 | | any method on `/v1/programs/{id}/http` and below (program-gateway) | the same API key, which does not go on to the program. The rest of the path is the customer's own: **whatever writes down requests at the edge must leave it out** |
 | | `POST /v1/ai/chat/completions`, `…/audio/transcriptions`, `…/audio/speech`, `GET …/models` (program-gateway) | the same API key. 503 `programs_off` while `PROGRAM_GATEWAY_AI` is off ([the models](ai-models.md)); `GET /v1/ai/models` is free and names each model's `ready`. Questions, sounds and answers are in no log and no table: **nothing at the edge may keep bodies** |

@@ -96,6 +96,7 @@
 //	BUILD_GATEWAY_DEMOS, _DEMO_*    demos in the browser, see demos.go.
 //	BUILD_GATEWAY_PHONES_*          the phones in the browser that stay, see phones.go.
 //	BUILD_GATEWAY_PROGRAMS          customers' own programs, see programs.go.
+//	BUILD_GATEWAY_DEVICE            keys for programs without typing one, see device.go.
 package main
 
 import (
@@ -221,12 +222,13 @@ func main() {
 	})
 	mountDemos, demo := buildDemos(ctx, logger, pool, svc, validator)
 	mountPhones := buildPhones(ctx, logger, pool, svc, demo, storage, ledger, callers, validator)
+	mountDevice := buildDevice(ctx, logger, pool, svc, callers)
 
 	err = sharedserver.Run(ctx, sharedserver.Options{
 		ServiceName: serviceName,
 		Logger:      logger,
 		Health:      hr,
-		Mount:       func(r chi.Router) { mountDemos(r); mountPhones(r); mountPrograms(r); mount(r) },
+		Mount:       func(r chi.Router) { mountDemos(r); mountPhones(r); mountPrograms(r); mountDevice(r); mount(r) },
 		// Files and the live log take longer than the limits for a plain request;
 		// internal/server sets its own.
 		LongLivedStreams: true,
