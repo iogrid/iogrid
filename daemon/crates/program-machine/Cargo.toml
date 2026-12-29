@@ -1,0 +1,37 @@
+[package]
+name = "iogrid-program-machine"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+description = "The small Linux machine in which a customer's program runs on a Mac, and what it says to iogridd."
+
+[lib]
+name = "iogrid_program_machine"
+path = "src/lib.rs"
+
+[[bin]]
+name = "iogrid-machine"
+path = "src/main.rs"
+
+[features]
+# For tests: a machine that is none. It is in no release.
+stand-in = []
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+# Only the machine has them. All are Rust without a line of C, so that it is one static file.
+[target.'cfg(target_os = "linux")'.dependencies]
+flate2 = "1"
+nix = { version = "0.31", default-features = false, features = ["fs", "hostname", "kmod", "mount", "process", "reboot", "resource", "sched", "signal", "socket", "uio", "user"] }
+ruzstd = "0.9"
+rustix = { version = "1", features = ["fs", "net", "stdio", "thread"] }
+tar = { version = "0.4", default-features = false }
+
+[dev-dependencies]
+iogrid-program-machine = { path = ".", features = ["stand-in"] }
+tempfile = "3"

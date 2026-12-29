@@ -10,6 +10,7 @@ members = [
     "crates/workload-ai",
     "crates/workload-ios",
     "crates/workload-program",
+    "crates/program-machine",
     "crates/anti-abuse",
     "crates/scheduler",
     "crates/ui-bridge",
