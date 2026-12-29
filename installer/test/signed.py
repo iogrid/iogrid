@@ -493,6 +493,12 @@ def workflow():
     assert list(whole[True]) == ["workflow_dispatch"], "a run that nobody has started by hand"
     assert whole["permissions"] == {"contents": "read"}
     jobs = whole["jobs"]
+    # Only machines of GitHub, by their names: GitHub refuses a run with another word.
+    mac = whole[True]["workflow_dispatch"]["inputs"]["mac"]
+    assert mac["type"] == "choice" and mac["options"] == ["macos-latest", "macos-15-intel"], "a key on another machine"
+    assert mac["default"] == "macos-latest"
+    on = {name: job["runs-on"] for name, job in jobs.items()}
+    assert on.pop("package") == "ubuntu-latest" and set(on.values()) == {"${{ inputs.mac }}"}, on
     asks = jobs["notarize"]
     assert "permissions" not in asks and "concurrency" not in asks
     for name in ("look", "package", "notarize"):

@@ -220,7 +220,8 @@ already it opens nothing and asks nothing.
 
    `try` and `publish` need a Mac of GitHub. When it has none ("The job was not acquired by Runner
    of type hosted"), press "Re-run failed jobs" at that run: what is done stays done, and a package that
-   Apple has accepted is not sent again.
+   Apple has accepted is not sent again. It is the Macs with an Apple chip that run out. So when that
+   does not help, start the step again with `mac` set to `macos-15-intel`.
 
    All steps are red without the variable `APPLE_TEAM_ID` of the repository, the team at Apple
    that has to have signed it. They run from `main` only, with the scripts on `main`, so a fault in

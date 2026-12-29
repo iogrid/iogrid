@@ -11,7 +11,9 @@ name: mac-release
 # main. The job cannot write into the repository, one of its steps alone gets the key, and there is
 # no action in it but GitHub's own, each by its commit. installer/test/signed.py holds this file to that.
 # "package" needs a Mac, and no key of Apple's: ioGrid lends one, as for the programs in
-# installer-ci.yml. The other two wait for a Mac of GitHub.
+# installer-ci.yml. The others wait for a Mac of GitHub. It has too few with an Apple chip at times and
+# cancels a job that got none within 15 minutes: then start it again with "mac: macos-15-intel".
+# Apple's tools do the same on both.
 # The variable APPLE_TEAM_ID of the repository is the number of our account at Apple; without it
 # nothing goes on.
 
@@ -29,6 +31,11 @@ on:
       sha256:
         description: "For try and publish: archive_sha256 of the signed package, from the log of the signing service."
         default: ""
+      mac:
+        description: "Which Mac of GitHub. The one with Intel, when no other is free."
+        type: choice
+        options: [macos-latest, macos-15-intel]
+        default: macos-latest
 
 permissions:
   contents: read
@@ -42,7 +49,7 @@ jobs:
   look:
     name: does Apple answer us
     if: inputs.step == 'look' && github.ref == 'refs/heads/main'
-    runs-on: macos-latest
+    runs-on: ${{ inputs.mac }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -99,7 +106,7 @@ jobs:
   notarize:
     name: notarize ${{ inputs.version }}
     if: (inputs.step == 'try' || inputs.step == 'publish') && github.ref == 'refs/heads/main'
-    runs-on: macos-latest
+    runs-on: ${{ inputs.mac }}
     timeout-minutes: 90
     outputs:
       sha256: ${{ steps.apple.outputs.sha256 }}
@@ -157,7 +164,7 @@ jobs:
     name: publish ${{ inputs.version }}
     needs: notarize
     if: inputs.step == 'publish'
-    runs-on: macos-latest
+    runs-on: ${{ inputs.mac }}
     timeout-minutes: 30
     # It writes into provider-latest, like the job "publish" of installer-ci.yml.
     concurrency:
