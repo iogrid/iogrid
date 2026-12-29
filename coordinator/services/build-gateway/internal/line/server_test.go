@@ -249,6 +249,7 @@ func newComputerOf(t *testing.T, p *pod, id, key string, programs http.HandlerFu
 			}
 		}
 	}()
+	//nolint:staticcheck // one connection, and no listener
 	go (&http2.Server{MaxConcurrentStreams: mostOnLine + helpAtOnce, MaxUploadBufferPerConnection: 32 << 20, MaxUploadBufferPerStream: perAnswer}).
 		ServeConn(c, &http2.ServeConnOpts{Handler: programs})
 	eventually(t, "the line", func() bool {

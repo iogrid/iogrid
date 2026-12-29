@@ -159,7 +159,7 @@ func (h *house) mac(pod *started, name, id, credential string) *mac {
 	}()
 	go func() {
 		// As many as a line has: 128 requests of customers, and 4 questions.
-		(&http2.Server{MaxConcurrentStreams: 132}).ServeConn(m, &http2.ServeConnOpts{Handler: m})
+		(&http2.Server{MaxConcurrentStreams: 132}).ServeConn(m, &http2.ServeConnOpts{Handler: m}) //nolint:staticcheck // one connection, and no listener
 		close(m.ended)
 	}()
 	for ; stands() == before; time.Sleep(10 * time.Millisecond) {
