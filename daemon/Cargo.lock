@@ -1506,6 +1506,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "iogrid-sign-in-help"
+version = "0.1.10"
+dependencies = [
+ "async-trait",
+ "chrono",
+ "hpke",
+ "iogrid-line",
+ "iogrid-pass",
+ "iogrid-transport",
+ "parking_lot",
+ "rand 0.8.6",
+ "ring",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "zeroize",
+]
+
+[[package]]
 name = "iogrid-transport"
 version = "0.1.10"
 dependencies = [

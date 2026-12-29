@@ -1,7 +1,7 @@
 //! The room's side of docs/contracts/room-v1.md: a piece of work on this computer gets a key pair of its own, asks
 //! for a pass that says so, renews it, and opens what customers have closed for it (docs/adr/0021).
 //!
-//! **Nothing uses it yet**, and nothing here can prove more than the level `standard`.
+//! **No room uses it yet**, and nothing here can prove more than the level `standard`.
 //!
 //! What it promises about the private key: it lies in one page of memory that the system neither writes to the
 //! swap nor (on Linux) into a core dump or a child process, and it is wiped when the room closes. What it cannot
@@ -18,9 +18,13 @@ mod secret;
 mod vectors;
 
 pub use check::{Keys, Needs, Pass, Refusal};
+// The same care for a key and for what is closed, for the crate `sign-in-help`.
+pub use clock::now;
+pub use envelope::close;
 pub use lease::{keep, Over, Proof, Proves};
 pub use office::{Ask, No, Office, Service};
 pub use room::Room;
+pub use secret::{burn, Locked};
 
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
@@ -29,7 +33,7 @@ use base64::Engine;
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     /// The system does not keep the page of the key in memory, or gives none.
-    #[error("the system does not lock the memory for the key of a room: {0}")]
+    #[error("the system does not lock the memory for a key: {0}")]
     Memory(String),
     /// The id of an order or a run has another form.
     #[error("an id has 32 hex digits")]
@@ -51,11 +55,12 @@ pub enum Error {
 }
 
 /// base64url without `=`. It refuses a second way to write the same bytes.
-fn decode(text: &str) -> Option<Vec<u8>> {
+pub fn decode(text: &str) -> Option<Vec<u8>> {
     URL_SAFE_NO_PAD.decode(text).ok()
 }
 
-fn encode(bytes: &[u8]) -> String {
+/// base64url without `=`.
+pub fn encode(bytes: &[u8]) -> String {
     URL_SAFE_NO_PAD.encode(bytes)
 }
 

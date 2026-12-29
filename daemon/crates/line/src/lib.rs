@@ -57,6 +57,39 @@ impl From<Key> for String {
     }
 }
 
+/// Where help with signing in is to be found (docs/contracts/sign-in-help-v1.md): it says which computer, and
+/// nothing about it. Who knows it can knock there, so it stands in no log.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct Place(String);
+
+impl Place {
+    /// Its 32 letters.
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Debug for Place {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Place(hidden)")
+    }
+}
+
+impl TryFrom<String> for Place {
+    type Error = &'static str;
+    fn try_from(s: String) -> Result<Self, Self::Error> {
+        let good = s.len() == 32 && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+        good.then_some(Self(s)).ok_or("a place has 32 hex digits")
+    }
+}
+
+impl From<Place> for String {
+    fn from(place: Place) -> Self {
+        place.0
+    }
+}
+
 /// One text message. Binary messages are the bytes of one HTTP/2 connection and no matter of it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "t", rename_all = "lowercase")]

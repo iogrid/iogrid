@@ -3,8 +3,9 @@
 
 use std::time::Duration;
 
+/// How long it runs. Only the difference of two of them means something.
 #[cfg(unix)]
-pub(crate) fn now() -> Duration {
+pub fn now() -> Duration {
     use rustix::time::{clock_gettime, ClockId};
     // On Linux the monotonic clock stands still during sleep. On a Mac it does not.
     #[cfg(any(target_os = "linux", target_os = "android"))]
@@ -20,7 +21,7 @@ pub(crate) fn now() -> Duration {
 
 /// Windows counts the time of sleep in its performance counter, which is what `Instant` reads.
 #[cfg(not(unix))]
-pub(crate) fn now() -> Duration {
+pub fn now() -> Duration {
     use std::sync::OnceLock;
     use std::time::Instant;
     static BEGAN: OnceLock<Instant> = OnceLock::new();
