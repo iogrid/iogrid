@@ -18,6 +18,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -44,6 +45,9 @@ func NewApiKeyHandler(s *store.Store) *ApiKeyHandler {
 
 // keyPrefix is the human-recognisable identifier on every iogrid API key.
 const keyPrefix = "iog_"
+
+// scopes are what a key can be good for alone.
+var scopes = []string{"ai", "programs"}
 
 // keyEntropyBytes is the random material per key; 32 bytes = 256 bits.
 const keyEntropyBytes = 32
@@ -82,6 +86,19 @@ func (h *ApiKeyHandler) CreateApiKey(
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("label required"))
 	}
 
+	scope := req.Msg.GetScope()
+	if scope != "" && !slices.Contains(scopes, scope) {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("scope is ai or programs, or empty"))
+	}
+	var userID *uuid.UUID
+	if req.Msg.GetUserId().GetValue() != "" {
+		id, err := parseUUID(req.Msg.GetUserId())
+		if err != nil {
+			return nil, connect.NewError(connect.CodeInvalidArgument, err)
+		}
+		userID = &id
+	}
+
 	plaintext, keyHash, lastFour, err := mintPlaintextKey()
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
@@ -101,6 +118,8 @@ func (h *ApiKeyHandler) CreateApiKey(
 		LastFour:    lastFour,
 		Tier:        tier,
 		CreatedAt:   time.Now().UTC(),
+		Scope:       scope,
+		UserID:      userID,
 	}
 	if err := h.Store.InsertApiKey(ctx, row); err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
@@ -188,6 +207,12 @@ func (h *ApiKeyHandler) ValidateApiKey(
 		}
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
+	if row.Scope != "" && row.Scope != req.Msg.GetScope() {
+		return connect.NewResponse(&billingv1.ValidateApiKeyResponse{
+			Valid:      false,
+			ResolvedAt: timestamppb.Now(),
+		}), nil
+	}
 
 	// Resolve the workspace's subscription status. A row exists, the key
 	// is not revoked, but the workspace can still be suspended (billing
@@ -207,8 +232,14 @@ func (h *ApiKeyHandler) ValidateApiKey(
 		_ = h.Store.TouchApiKeyLastUsed(bg, row.ID)
 	}()
 
+	var userID *commonv1.UUID
+	if row.UserID != nil {
+		userID = &commonv1.UUID{Value: row.UserID.String()}
+	}
 	return connect.NewResponse(&billingv1.ValidateApiKeyResponse{
 		Valid:             true,
+		KeyId:             &commonv1.UUID{Value: row.ID.String()},
+		UserId:            userID,
 		WorkspaceId:       &commonv1.UUID{Value: row.WorkspaceID.String()},
 		CustomerId:        &commonv1.UUID{Value: row.WorkspaceID.String()}, // alias for now
 		Tier:              tierFromString(row.Tier),
@@ -230,6 +261,7 @@ func apiKeyToProto(k store.ApiKey) *billingv1.ApiKey {
 		LastFour:    k.LastFour,
 		Tier:        tierFromString(k.Tier),
 		CreatedAt:   timestamppb.New(k.CreatedAt),
+		Scope:       k.Scope,
 	}
 	if k.LastUsedAt != nil {
 		out.LastUsedAt = timestamppb.New(*k.LastUsedAt)

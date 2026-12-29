@@ -35,7 +35,8 @@ type APIKey struct {
 // implementation; a Postgres-backed store will land when the
 // corresponding proto is defined.
 type APIKeyStore interface {
-	Create(ctx context.Context, workspaceID uuid.UUID, label string) (APIKey, error)
+	// Create makes a key for a workspace; maker is the person who does it.
+	Create(ctx context.Context, workspaceID, maker uuid.UUID, label string) (APIKey, error)
 	List(ctx context.Context, workspaceID uuid.UUID) ([]APIKey, error)
 	Delete(ctx context.Context, workspaceID, id uuid.UUID) error
 	// End ends a key by its id alone, for this service itself and not for a person who names one.
@@ -61,7 +62,7 @@ func NewMemoryAPIKeyStore() *MemoryAPIKeyStore {
 
 // Create generates a fresh API key with a random 32-byte secret encoded
 // as URL-safe base64. The plaintext is returned ONCE in the result.
-func (s *MemoryAPIKeyStore) Create(_ context.Context, workspaceID uuid.UUID, label string) (APIKey, error) {
+func (s *MemoryAPIKeyStore) Create(_ context.Context, workspaceID, _ uuid.UUID, label string) (APIKey, error) {
 	buf := make([]byte, 32)
 	if _, err := rand.Read(buf); err != nil {
 		return APIKey{}, err

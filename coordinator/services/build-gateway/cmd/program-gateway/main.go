@@ -46,6 +46,10 @@ type parts struct {
 	logger    *slog.Logger
 	pool      *pgxpool.Pool
 	customers auth.Validator
+	// settings are the keys that the operator gives out, and closed says which workspace is over: the door for
+	// AI takes the keys from the website beside them.
+	settings  auth.Validator
+	closed    func(ctx context.Context, id string) (bool, error)
 	computers providerauth.KeyFunc
 	directory programs.Directory
 }
@@ -126,10 +130,11 @@ func connect(ctx context.Context, logger *slog.Logger) (parts, error) {
 		pool.Close()
 		return parts{}, err
 	}
+	given := keys.Validator(logger)
 	return parts{
-		logger: logger, pool: pool, directory: tables,
+		logger: logger, pool: pool, directory: tables, closed: store.Closed(pool), settings: given,
 		// The keys are settings, and outlive the account of whoever had them.
-		customers: auth.WhileOpen(keys.Validator(logger), store.Closed(pool)), computers: providerauth.RemoteKeys(providers, token),
+		customers: auth.WhileOpen(given, store.Closed(pool)), computers: providerauth.RemoteKeys(providers, token),
 	}, nil
 }
 
