@@ -81,10 +81,11 @@ pub(crate) async fn short_of_memory() -> bool {
 }
 
 /// Whether this Mac would write memory to its disk as it is. No program can keep its own memory out of that. But
-/// macOS encrypts what it writes there, with a key that is gone at the next start, and says so.
+/// macOS encrypts what it writes there, with a key that is gone at the next start, and says so. Without an answer
+/// nobody knows it, and that counts as open.
 pub async fn swap_is_open() -> bool {
     let words = say("/usr/sbin/sysctl", &["-n", "vm.swapusage"]).await;
-    words.is_some_and(|w| in_the_clear(&w))
+    words.is_none_or(|w| in_the_clear(&w))
 }
 
 /// Memory for the graphics part, in MiB. An error is why our programs cannot use it, in their own words.

@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-chi/chi/v5"
+
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/auth"
 )
 
@@ -19,6 +21,7 @@ import (
 func TestABodyThatDoesNotComeTakesNoRoom(t *testing.T) {
 	w := newWorld(t, "gpt-oss-20b", answers)
 	const stranger = "a-key-from-the-website-without-credit"
+	w.door.OnlyOn["33333333-3333-4333-8333-333333333333"] = []string{"pc-1"}
 	w.door.Customers.(*auth.StaticValidator).Add(stranger, auth.Identity{WorkspaceID: "33333333-3333-4333-8333-333333333333", KeyName: "44444444-4444-4444-8444-444444444444"})
 	for _, head := range []string{
 		"audio/transcriptions HTTP/1.1\r\nContent-Type: multipart/form-data; boundary=x\r\nTransfer-Encoding: chunked",
@@ -41,6 +44,48 @@ func TestABodyThatDoesNotComeTakesNoRoom(t *testing.T) {
 	said, _ := io.ReadAll(resp.Body)
 	if resp.StatusCode != http.StatusOK {
 		t.Errorf("another customer gets %d %s", resp.StatusCode, said)
+	}
+}
+
+// whatIsKept is a sound of 20 MB that looks, while it is read, at how much the door keeps.
+type whatIsKept struct {
+	door *Door
+	left int
+	most int64
+}
+
+func (k *whatIsKept) Read(p []byte) (int, error) {
+	k.door.mu.Lock()
+	k.most = max(k.most, k.door.bytes)
+	k.door.mu.Unlock()
+	if k.left == 0 {
+		return 0, io.EOF
+	}
+	n := min(k.left, len(p))
+	k.left -= n
+	return n, nil
+}
+
+// Of a customer without a computer nothing is kept: the answer is no, whatever the call says.
+func TestWhoHasNoComputerTakesNoRoom(t *testing.T) {
+	for _, path := range []string{"chat/completions", "audio/transcriptions", "audio/speech"} {
+		for named, takes := range map[bool]bool{true: true, false: false} {
+			w := newWorld(t, "gpt-oss-20b", answers)
+			if !named {
+				w.door.OnlyOn = nil
+			}
+			r := chi.NewRouter()
+			w.door.Mount(r)
+			sound := &whatIsKept{door: w.door, left: 20 << 20}
+			ask := httptest.NewRequest(http.MethodPost, "/v1/ai/"+path, io.MultiReader(strings.NewReader("--x\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a\"\r\n\r\n"), sound))
+			ask.Header.Set("Authorization", "Bearer "+aKey)
+			ask.Header.Set("Content-Type", "multipart/form-data; boundary=x")
+			got := httptest.NewRecorder()
+			r.ServeHTTP(got, ask)
+			if (sound.most > 0) != takes || !named && got.Code != http.StatusServiceUnavailable {
+				t.Errorf("%s, a computer is named: %v: %d, and %d bytes were kept", path, named, got.Code, sound.most)
+			}
+		}
 	}
 }
 

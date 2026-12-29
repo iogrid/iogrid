@@ -110,6 +110,24 @@ func (d *Door) customer(r *http.Request) (auth.Identity, *failure) {
 	return who, nil
 }
 
+// caller is the customer of a call for an answer. Nothing of a call is read, or kept in memory, for one whom no
+// computer is named for.
+func (d *Door) caller(r *http.Request) (auth.Identity, *failure) {
+	who, no := d.customer(r)
+	if no == nil {
+		no = d.nobodyFor(r.Context(), who)
+	}
+	return who, no
+}
+
+func (d *Door) nobodyFor(ctx context.Context, who auth.Identity) *failure {
+	if len(d.OnlyOn[strings.ToLower(who.WorkspaceID)]) > 0 {
+		return nil
+	}
+	d.Logger.ErrorContext(ctx, "a workspace gets no answers for AI: no computers are named for it", "workspace_id", who.WorkspaceID)
+	return noComputers
+}
+
 func (d *Door) model(name string, kind Kind) (Model, *failure) {
 	// A client asks with an empty body whether somebody is here, and takes a 404 for "nobody".
 	if name == "" {
@@ -193,9 +211,8 @@ func (d *Door) ask(ctx context.Context, c call) (*answer, *failure) {
 
 func (d *Door) pick(ctx context.Context, c call, tried map[string]bool) (programs.Run, string, *failure) {
 	m := c.model
-	if len(d.OnlyOn[strings.ToLower(c.who.WorkspaceID)]) == 0 {
-		d.Logger.ErrorContext(ctx, "a workspace gets no answers for AI: no computers are named for it", "workspace_id", c.who.WorkspaceID)
-		return programs.Run{}, "", noComputers
+	if no := d.nobodyFor(ctx, c.who); no != nil {
+		return programs.Run{}, "", no
 	}
 	runs := d.readyRuns(ctx, c.who.WorkspaceID, m)
 	var left []string
