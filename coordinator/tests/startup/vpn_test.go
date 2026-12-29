@@ -27,6 +27,7 @@ func TestStartWithTheVPN(t *testing.T) {
 	ca, cert, key := serverCertificate(t, name)
 	for setting, value := range map[string]string{
 		"PROGRAM_GATEWAY_LINE": "on", "PROGRAM_GATEWAY_VPN": "on",
+		"BILLING_SVC_URL": "http://" + freeport.Addr(t), // it knows the keys of customers, and nobody asks for one here
 		"VPN_ADDRESS": name, "VPN_LISTEN_ADDR": address, "VPN_OUR_DOMAINS": "iogrid.example",
 		"VPN_CERT_PATH": writeFile(t, dir, "tls.crt", cert), "VPN_KEY_PATH": writeFile(t, dir, "tls.key", key),
 	} {
