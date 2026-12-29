@@ -529,6 +529,46 @@ mod tests {
         );
     }
 
+    /// So the owner sees it when somebody else was faster, with a photo of the code.
+    #[tokio::test]
+    async fn an_iphone_that_joins_is_on_the_page_with_the_next_look() {
+        use iogrid_pass::{decode, encode};
+        use ring::{hmac, signature::KeyPair};
+        let service = Service::new(true);
+        pair(&service);
+        let person = Person::opens(&service).await;
+        let click = |what| person.clicks(&service, what);
+        click(What::Help { on: true }).await.unwrap();
+        click(What::LetIn).await.unwrap();
+        // The page has the drawing alone, so this takes the text of the next one.
+        let code = service.services.help.invite().unwrap();
+        assert!(!click(What::Look).await.unwrap()["code"].is_null());
+
+        let parts: Vec<&str> = code.split(':').collect();
+        let (mac, secret) = (decode(parts[3]).unwrap(), decode(parts[4]).unwrap());
+        let phone = ring::signature::Ed25519KeyPair::from_seed_unchecked(&[7; 32]).unwrap();
+        let phone = phone.public_key().as_ref();
+        let over = [
+            b"iogrid sign-in help 1 join\0",
+            parts[2].as_bytes(),
+            &mac,
+            phone,
+        ]
+        .concat();
+        let proof = hmac::sign(&hmac::Key::new(hmac::HMAC_SHA256, &secret), &over);
+        let body =
+            serde_json::json!({"v": 1, "phone": encode(phone), "proof": encode(proof.as_ref())});
+        let joined = service
+            .services
+            .help
+            .join(parts[2], body.to_string().as_bytes());
+        joined.unwrap();
+        let now = click(What::Look).await.unwrap();
+        assert!(now["code"].is_null(), "the code is gone");
+        assert_eq!(now["help"]["phones"][0]["key"], encode(phone));
+        assert_eq!(now["help"]["phones"].as_array().unwrap().len(), 1);
+    }
+
     /// Without the secret, after the command, after ten minutes, and when a newer one is open.
     #[tokio::test]
     async fn a_page_counts_as_long_as_its_command() {

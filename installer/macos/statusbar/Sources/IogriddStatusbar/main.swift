@@ -40,6 +40,7 @@ final class IogriddStatusbarAppDelegate: NSObject, NSApplicationDelegate, NSMenu
     private var servicesItem: NSMenuItem!
     private var pageItem: NSMenuItem!
     private var whatItem: NSMenuItem!
+    private var helpItem: NSMenuItem!
     private var updateItem: NSMenuItem!
     private var connection = Connection.unknown
     /// The account and what is on, as `IogriddIPC.Reply.machine`. Empty: this Mac is not connected.
@@ -101,6 +102,11 @@ final class IogriddStatusbarAppDelegate: NSObject, NSApplicationDelegate, NSMenu
         whatItem.target = self
         menu.addItem(whatItem)
 
+        // The app on the iPhone sends people to exactly this name.
+        helpItem = NSMenuItem(title: "Help with signing in…", action: #selector(openHelp(_:)), keyEquivalent: "")
+        helpItem.target = self
+        menu.addItem(helpItem)
+
         updateItem = NSMenuItem(title: "", action: #selector(takeUpdate(_:)), keyEquivalent: "")
         updateItem.target = self
         menu.addItem(updateItem)
@@ -150,7 +156,9 @@ final class IogriddStatusbarAppDelegate: NSObject, NSApplicationDelegate, NSMenu
         pageItem?.isEnabled = canOpen
 
         // Not for an older service, and not before this Mac is connected: there is no such page.
-        whatItem?.isHidden = !hasPage || machine?.isEmpty ?? true
+        let noPage = !hasPage || machine?.isEmpty ?? true
+        whatItem?.isHidden = noPage
+        helpItem?.isHidden = noPage
         let used = machine?.dropFirst().contains { ["programs", "help"].contains($0) } ?? false
         whatItem?.title = used ? "What this Mac does…" : "New: voice and help with signing in…"
 
@@ -240,7 +248,15 @@ final class IogriddStatusbarAppDelegate: NSObject, NSApplicationDelegate, NSMenu
     }
 
     @objc private func openWhat(_ sender: Any?) {
-        IogriddIPC.openServices { why in
+        openServices(atSignIn: false)
+    }
+
+    @objc private func openHelp(_ sender: Any?) {
+        openServices(atSignIn: true)
+    }
+
+    private func openServices(atSignIn: Bool) {
+        IogriddIPC.openServices(atSignIn: atSignIn) { why in
             DispatchQueue.main.async { Self.say("The page does not open", why) }
         }
     }

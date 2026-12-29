@@ -22,9 +22,10 @@ menu was open. The app keeps what he has seen in its own preferences.
 
 The item below it opens the page "What this Mac does": voice and other AI of ioGrid, and help with
 signing in to Apple, each with its switch. It says "New: voice and help with signing in…" until one
-of them is on. The app starts `/usr/local/iogrid/iogridd services` for it, in the account of the
-person: that opens his browser, and puts the part that asks macOS into his session. The item is not
-there with an older `iogridd`, or before the Mac is connected.
+of them is on. "Help with signing in…" opens the same page at that switch; the app on the iPhone
+sends people to this name. For both the icon starts `/usr/local/iogrid/iogridd services`, in the
+account of the person: that opens his browser, and puts the part that asks macOS into his session.
+The two items are not there with an older `iogridd`, or before the Mac is connected.
 
 Each click asks `iogridd` for a new address, so the item works today, after a restart and in
 a year. Below them are "Open iogrid.org", "About iogrid" and "Quit iogrid".

@@ -13,7 +13,7 @@ const PATIENCE = 36;
 const by = (id) => document.getElementById(id);
 const words = by("words");
 
-const secret = location.hash.slice(1);
+const [secret, at] = location.hash.slice(1).split("&");
 // Neither the address bar nor the history keeps it.
 history.replaceState(null, "", location.pathname);
 
@@ -56,14 +56,23 @@ function draw({ size, path }) {
   return picture;
 }
 
+/** When this page has seen an iPhone come. The Mac keeps the day only, so those of before have no time here. */
+let came;
+
+function whoCame(phones) {
+  const now = new Date().toLocaleTimeString([], { timeStyle: "short" });
+  came = new Map(phones.map(({ key }) => [key, !came ? null : came.has(key) ? came.get(key) : now]));
+}
+
 function row(phone, number) {
   const line = document.createElement("li");
   const name = document.createElement("span");
-  name.textContent = `iPhone ${number + 1}, let in on ${phone.day}`;
+  const time = came.get(phone.key);
+  name.textContent = `iPhone ${number + 1}, let in on ${phone.day}${time ? ` at ${time}` : ""}`;
   const out = document.createElement("button");
   out.type = "button";
-  out.textContent = "Take out";
-  out.setAttribute("aria-label", `Take out iPhone ${number + 1}`);
+  out.textContent = "Remove";
+  out.setAttribute("aria-label", `Remove iPhone ${number + 1}`);
   out.addEventListener("click", () => wants({ do: "take-out", key: phone.key }));
   line.append(name, out);
   return line;
@@ -112,6 +121,7 @@ function help(now) {
   by("help-more").hidden = !on;
   by("code").hidden = !(on && waits && now.code);
   renew("drawing", now.code, () => (now.code ? [draw(now.code)] : []));
+  whoCame(phones);
   renew("phones", phones, () => phones.map(row));
 }
 
@@ -120,7 +130,12 @@ function show(now) {
   words.classList.toggle("wrong", now.wrong !== null);
   models(now.models);
   help(now);
+  const first = by("parts").hidden;
   by("parts").hidden = false;
+  if (first && at === "help") {
+    by("help-on").focus();
+    by("help").scrollIntoView();
+  }
 }
 
 let missed = 0;

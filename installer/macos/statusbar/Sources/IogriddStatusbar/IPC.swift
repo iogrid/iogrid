@@ -65,12 +65,12 @@ enum IogriddIPC {
     private static let program = "/usr/local/iogrid/iogridd"
 
     /// Open the page "What this Mac does". `iogridd services` does it in the account of this person: it opens
-    /// the browser and stays for as long as the page counts, so nobody waits for it here. `failed` hears why
-    /// there is no page.
-    static func openServices(failed: @escaping (String) -> Void) {
+    /// the browser and stays for as long as the page counts, so nobody waits for it here. `atSignIn`: the page
+    /// begins at the switch for help with signing in. `failed` hears why there is no page.
+    static func openServices(atSignIn: Bool, failed: @escaping (String) -> Void) {
         let page = Process()
         page.executableURL = URL(fileURLWithPath: program)
-        page.arguments = ["services"]
+        page.arguments = atSignIn ? ["services", "--sign-in"] : ["services"]
         page.standardInput = FileHandle.nullDevice
         page.standardOutput = FileHandle.nullDevice
         let errors = Pipe()

@@ -231,7 +231,11 @@ enum Cmd {
     /// Open the page "What this Mac does" in your browser: ioGrid's AI models, and help with
     /// signing in to Apple. Both are off until you switch them on there. The page counts for as
     /// long as this runs. Only on a Mac.
-    Services,
+    Services {
+        /// Open it at the switch for help with signing in.
+        #[arg(long)]
+        sign_in: bool,
+    },
     /// What launchd starts in the session of the person who installed iogridd, while help with
     /// signing in is on: it asks macOS for the service.
     #[cfg(target_os = "macos")]
@@ -464,7 +468,7 @@ async fn dispatch(cli: Cli) -> Result<()> {
         }
         Some(Cmd::Installer) => unreachable!("main does it"),
         Some(Cmd::Connect { print }) => run_connect(&state_dir, print).await,
-        Some(Cmd::Services) => run_services(&state_dir).await,
+        Some(Cmd::Services { sign_in }) => run_services(&state_dir, sign_in).await,
         #[cfg(target_os = "macos")]
         Some(Cmd::SignInReader | Cmd::SignInValues) => unreachable!("main does it"),
         Some(Cmd::Uninstall) => run_uninstall(cli.state_dir).await,
@@ -825,15 +829,15 @@ fn open_in_browser(address: &str) -> Result<()> {
 }
 
 #[cfg(not(unix))]
-async fn run_services(_: &Path) -> Result<()> {
+async fn run_services(_: &Path, _: bool) -> Result<()> {
     anyhow::bail!("only a Mac has such a page")
 }
 
 /// Open the page "What this Mac does", and stay for as long as it counts: it goes on when the
 /// service starts again, and ends with this program. When the service needs somebody who asks
-/// macOS, that is put into the session of this person.
+/// macOS, that is put into the session of this person. `sign_in`: the page begins at that switch.
 #[cfg(unix)]
-async fn run_services(state_dir: &Path) -> Result<()> {
+async fn run_services(state_dir: &Path, sign_in: bool) -> Result<()> {
     use iogrid_core::control::{ask, Answer, Ask};
     use iogrid_core::services::{is_this_page, Secret, PUT_READER};
     /// The service starts again when the first switch changes, and launchd may take a while.
@@ -867,7 +871,8 @@ async fn run_services(state_dir: &Path) -> Result<()> {
             } else if !opened {
                 opened = true;
                 let done = if is_this_page(line) {
-                    open_in_browser(&format!("{line}#{}", secret.as_str()))
+                    let at = if sign_in { "&help" } else { "" };
+                    open_in_browser(&format!("{line}#{}{at}", secret.as_str()))
                 } else {
                     Err(anyhow::anyhow!("the service did not answer with its page"))
                 };
