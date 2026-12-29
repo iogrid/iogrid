@@ -45,6 +45,9 @@ func leaver(t *testing.T, s Store) (owner, code string, machines []*Provider) {
 	if err := s.RemoveProvider(ctx, owner, machines[1].ID); err != nil {
 		t.Fatal(err)
 	}
+	if err := s.AnswerTerms(ctx, owner, TermsForPrograms, true); err != nil {
+		t.Fatal(err)
+	}
 	return owner, token(), machines
 }
 
@@ -72,6 +75,9 @@ func testEndOwner(t *testing.T, s Store) {
 		if err := s.Pair(ctx, code, &Provider{DisplayName: "late", PublicKey: []byte("late")}); err == nil {
 			t.Errorf("%s: an old code still pairs a computer", when)
 		}
+		if terms, err := s.OwnerTerms(ctx, owner); err != nil || terms != (OwnerTerms{}) {
+			t.Errorf("%s: the answers to the terms are still there: %+v, %v", when, terms, err)
+		}
 	}
 	if p, err := s.GetProvider(ctx, theirs[0].ID); err != nil || p.Removed() || p.DisplayName != "zoe's one" || p.NetworkInfo.PublicIP == "" {
 		t.Errorf("somebody else's: %+v, %v", p, err)
@@ -81,6 +87,9 @@ func testEndOwner(t *testing.T, s Store) {
 	}
 	if models, err := s.AIListeners(ctx, theirs[0].ID); err != nil || !slices.Equal(models, []string{"piper"}) {
 		t.Errorf("what somebody else's computer shall have: %q, %v", models, err)
+	}
+	if terms, err := s.OwnerTerms(ctx, theirs[0].OwnerUserID); err != nil || !terms.ForPrograms() {
+		t.Errorf("what somebody else has agreed to: %+v, %v", terms, err)
 	}
 	if err := s.Pair(ctx, theirCode, &Provider{DisplayName: "new", PublicKey: []byte("new")}); err != nil {
 		t.Errorf("somebody else's code: %v", err)
