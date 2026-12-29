@@ -95,6 +95,10 @@ func TestAProgramGetsItsKeyByAYes(t *testing.T) {
 	if !opens(forPrograms, "programs") || opens(forPrograms, "ai") || opens(forPrograms, "") {
 		t.Fatal("the key is good for programs, and for nothing else")
 	}
+	byHand := p.key(t, other) // for nothing in particular
+	if !opens(byHand, "ai") || opens(byHand, "programs") {
+		t.Error("nobody has said yes to programs for a key that names nothing")
+	}
 	for _, c := range []struct {
 		service, path string
 		ai, programs  int
@@ -103,7 +107,7 @@ func TestAProgramGetsItsKeyByAYes(t *testing.T) {
 		{"program-gateway", "/v1/programs/" + strings.Repeat("a", 32) + "/http/", 401, 404}, // there is no such program
 		{"build-gateway", "/v1/builds", 401, 401},
 	} {
-		for as, want := range map[string]int{key: c.ai, forPrograms: c.programs} {
+		for as, want := range map[string]int{key: c.ai, forPrograms: c.programs, byHand: 401} {
 			req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+p.runs[c.service].health+c.path, nil)
 			if err != nil {
 				t.Fatal(err)

@@ -31,7 +31,7 @@ At the host for builds, with the same API key or with one from the website that 
 
 | Route | Does |
 |---|---|
-| `POST /v1/programs` | Takes an order: `201` and the program. With `Idempotency-Key` the same order twice is one program, and the second answer is `200` |
+| `POST /v1/programs` | Takes an order: `201` and the program. With `Idempotency-Key` the same order twice is one program, and the second answer is `200`. It counts for the whole workspace: whoever has several programs of his own that order puts something of each into it |
 | `GET /v1/programs` | `{"programs": […]}`, the newest first, those that are over for 30 days |
 | `GET /v1/programs/{id}` | One |
 | `DELETE /v1/programs/{id}` | Stops it: `202` and the program. Again: the same |
@@ -56,7 +56,7 @@ At the host for builds, with the same API key or with one from the website that 
 
 **The values of `settings` and the `arguments`** are encrypted in the tables of build-gateway and go only to the computer that runs the program. The queue, the answers and the logs have the names of the settings and nothing else.
 
-**A refusal** is `{"error": code, "message": one sentence, "field": …}`: `400 bad_order` with its field, `401 invalid_api_key`, `402 insufficient_credit`, `404 not_found`, `409 idempotency_conflict`, `410 workspace_closed` (its owner is deleting the account; from then on its keys are `401` as unknown ones are), `429 too_many`, `503 programs_off`; and `503 registry_unavailable` or `billing_unavailable`: the image could not be looked up, or the credit not be held, so try again. An `Idempotency-Key` makes that safe.
+**A refusal** is `{"error": code, "message": one sentence, "field": …}`: `400 bad_order` with its field, `401 invalid_api_key`, `402 insufficient_credit`, `404 not_found`, `409 idempotency_conflict`, `410 workspace_closed` (its owner is deleting the account; from then on its keys are `401` as unknown ones are), `429 too_many`, `503 programs_off`; and `503 registry_unavailable` or `billing_unavailable`: the image could not be looked up, or the credit not be held, so try again; `503 unavailable`: nobody could check the key just now, and it may well be good. An `Idempotency-Key` makes that safe.
 
 **For our pages** gateway-bff has checked who asks, and then uses the same routes at `/internal/v1/workspaces/{workspace}/programs…` with the service token. Bodies and answers are the same.
 

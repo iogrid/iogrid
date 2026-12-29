@@ -210,7 +210,9 @@ func (h *ApiKeyHandler) ValidateApiKey(
 		}
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
-	if row.Scope != "" && row.Scope != req.Msg.GetScope() {
+	// A key that names nothing is good for all but programs: those run on somebody's computer and cost until they
+	// are stopped, so whoever made the key must have said that it is for them.
+	if asked := req.Msg.GetScope(); row.Scope != asked && (row.Scope != "" || asked == "programs") {
 		return connect.NewResponse(&billingv1.ValidateApiKeyResponse{
 			Valid:      false,
 			ResolvedAt: timestamppb.Now(),

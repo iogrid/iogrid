@@ -42,6 +42,7 @@ type programParts struct {
 //	BUILD_GATEWAY_PROGRAMS_RUNS      copies of programs of a workspace at the same time, default 20.
 //	BUILD_GATEWAY_PROGRAMS_PER_HOUR  orders of a workspace in an hour, default 60.
 //	BUILD_GATEWAY_PROGRAMS_GRID      what the programs of a workspace may cost in a day, in GRID, default 500.
+//	                                 The page /connect/app names the 500 before a yes.
 //	BUILD_GATEWAY_PROGRAMS_OURS      the workspaces of ioGrid's own programs, separated by commas. They go
 //	                                 first, have no limits and cost nothing. Without it there are none.
 //

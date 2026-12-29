@@ -79,7 +79,7 @@ export class ApiKey extends Message<ApiKey> {
   revokedAt?: Timestamp;
 
   /**
-   * The one thing that the key is good for, "ai" or "programs"; empty: everything.
+   * The one thing that the key is good for, "ai" or "programs"; empty: all but programs.
    *
    * @generated from field: string scope = 9;
    */
@@ -136,7 +136,7 @@ export class CreateApiKeyRequest extends Message<CreateApiKeyRequest> {
   label = "";
 
   /**
-   * The one thing that the key is good for, "ai" or "programs"; empty: everything.
+   * The one thing that the key is good for, "ai" or "programs"; empty: all but programs.
    *
    * @generated from field: string scope = 3;
    */

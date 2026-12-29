@@ -198,6 +198,7 @@ describe("the code", () => {
     await heading("Connect “Agenity”?");
     expect(screen.getByText(/wants to run programs on ioGrid, and you pay for it/)).toBeInTheDocument();
     expect(screen.getByText(/goes on and costs until it is stopped, also when the key has ended/)).toBeInTheDocument();
+    expect(screen.getByText(/^At most 500 GRID a day/)).toBeInTheDocument();
   });
 
   it("of something that this page has no words for gets no yes", async () => {

@@ -63,12 +63,17 @@ var idForm = regexp.MustCompile(`^[0-9a-f]{32}$`)
 func (h HTTP) Mount(r chi.Router) {
 	limit := middleware.Timeout(time.Minute)
 	r.Route(outside, func(r chi.Router) {
-		r.Use(limit, h.noStore, h.on, auth.Middleware(h.Validator, func(w http.ResponseWriter, status int, _, message string) {
-			Refuse(w, status, "invalid_api_key", message, "")
+		r.Use(limit, h.noStore, h.on, auth.Middleware(h.Validator, func(w http.ResponseWriter, status int, code, message string) {
+			if status == http.StatusUnauthorized { // a missing key too
+				code = "invalid_api_key"
+			}
+			Refuse(w, status, code, message, "")
 		}))
 		h.routes(r, func(r *http.Request) Customer {
 			id, _ := auth.IdentityFrom(r.Context())
-			return Customer{WorkspaceID: id.WorkspaceID, UserID: id.UserID, KeyName: id.KeyName}
+			// As a name and not as the id of a key: billing-svc gives nothing more to an order whose key has ended,
+			// and the programs of a team would stop when the person leaves who has connected something.
+			return Customer{WorkspaceID: id.WorkspaceID, UserID: id.UserID, KeyName: "programs:" + id.KeyName}
 		})
 	})
 	r.Route(inside, func(r chi.Router) {

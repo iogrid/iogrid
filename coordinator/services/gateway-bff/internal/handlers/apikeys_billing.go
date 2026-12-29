@@ -164,6 +164,7 @@ func apiKeyFromProto(pb *billingv1.ApiKey) (APIKey, error) {
 		WorkspaceID: ws,
 		Label:       pb.GetLabel(),
 		Prefix:      prefix,
+		Scope:       pb.GetScope(),
 	}
 	if t := pb.GetCreatedAt(); t != nil {
 		out.CreatedAt = t.AsTime()
