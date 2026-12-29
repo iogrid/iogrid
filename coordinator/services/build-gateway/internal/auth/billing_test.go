@@ -3,10 +3,14 @@ package auth
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"connectrpc.com/connect"
 
@@ -64,8 +68,9 @@ func TestBilling(t *testing.T) {
 	}
 
 	for name, change := range map[string]func(*billingv1.ValidateApiKeyResponse){
-		"not valid": func(a *billingv1.ValidateApiKeyResponse) { a.Valid = false },
-		"suspended": func(a *billingv1.ValidateApiKeyResponse) { a.Suspended = true },
+		"not valid":                              func(a *billingv1.ValidateApiKeyResponse) { a.Valid = false },
+		"suspended":                              func(a *billingv1.ValidateApiKeyResponse) { a.Suspended = true },
+		"from before its maker was written down": func(a *billingv1.ValidateApiKeyResponse) { a.UserId = nil },
 	} {
 		l.answer = good()
 		change(l.answer)
@@ -93,5 +98,41 @@ func TestBilling(t *testing.T) {
 	asked := len(l.asked)
 	if got, err := v.Validate(t.Context(), "a key of the settings"); err != nil || got.WorkspaceID != "ours" || len(l.asked) != asked {
 		t.Errorf("a key of the settings needs nobody: %+v, %v", got, err)
+	}
+}
+
+type busy struct {
+	billingv1connect.UnimplementedApiKeyServiceHandler
+	now, most atomic.Int64
+}
+
+func (b *busy) ValidateApiKey(context.Context, *connect.Request[billingv1.ValidateApiKeyRequest]) (*connect.Response[billingv1.ValidateApiKeyResponse], error) {
+	n := b.now.Add(1)
+	defer b.now.Add(-1)
+	for was := b.most.Load(); n > was && !b.most.CompareAndSwap(was, n); was = b.most.Load() {
+	}
+	time.Sleep(2 * time.Millisecond)
+	return connect.NewResponse(&billingv1.ValidateApiKeyResponse{}), nil
+}
+
+// Keys that somebody makes up do not fill billing-svc, and each gets its answer.
+func TestMadeUpKeysWaitForTheirTurn(t *testing.T) {
+	b := &busy{}
+	mux := http.NewServeMux()
+	mux.Handle(billingv1connect.NewApiKeyServiceHandler(b))
+	s := httptest.NewServer(mux)
+	defer s.Close()
+	v := Billing(s.URL, "ai", nil)
+	var wg sync.WaitGroup
+	for i := range 200 {
+		wg.Go(func() {
+			if _, err := v.Validate(t.Context(), fmt.Sprintf("iog_%064x", i)); !errors.Is(err, ErrInvalidKey) {
+				t.Errorf("made up: %v", err)
+			}
+		})
+	}
+	wg.Wait()
+	if most := b.most.Load(); most > atOnce || most < 2 {
+		t.Errorf("%d questions at once", most)
 	}
 }

@@ -18,12 +18,19 @@ import (
 type billing struct {
 	client billingv1connect.ApiKeyServiceClient
 	scope  string
+	open   chan struct{}
 }
+
+// atOnce is how many questions are open at the same time: whoever makes keys up keeps the ledger, which is in
+// the same service, from nothing. Each takes some milliseconds, and the next one waits for its turn.
+const atOnce = 8
+
+const patience = 3 * time.Second
 
 // Billing asks billing-svc for each key. scope is what this service lets a key in for: a key that is good for
 // something else alone is refused like an unknown one.
 func Billing(baseURL, scope string, transport http.RoundTripper) Validator {
-	return billing{billingv1connect.NewApiKeyServiceClient(&http.Client{Timeout: 3 * time.Second, Transport: transport}, baseURL), scope}
+	return billing{billingv1connect.NewApiKeyServiceClient(&http.Client{Timeout: patience, Transport: transport}, baseURL), scope, make(chan struct{}, atOnce)}
 }
 
 // aKey is the form of a key from the website. Nothing else is worth a question: the account numbers of the
@@ -34,6 +41,14 @@ var aKey = regexp.MustCompile(`^iog_[0-9a-f]{64}$`)
 func (v billing) Validate(ctx context.Context, key string) (Identity, error) {
 	if !aKey.MatchString(key) {
 		return Identity{}, ErrInvalidKey
+	}
+	ctx, cancel := context.WithTimeout(ctx, patience)
+	defer cancel()
+	select {
+	case v.open <- struct{}{}:
+		defer func() { <-v.open }()
+	case <-ctx.Done():
+		return Identity{}, cannotTell{fmt.Errorf("auth: too many keys are asked about: %w", ctx.Err())}
 	}
 	answer, err := v.client.ValidateApiKey(ctx, connect.NewRequest(&billingv1.ValidateApiKeyRequest{ApiKey: key, Scope: v.scope}))
 	if err != nil {
@@ -47,6 +62,11 @@ func (v billing) Validate(ctx context.Context, key string) (Identity, error) {
 	if id.WorkspaceID == "" || id.KeyName == "" {
 		// A billing-svc from before this version. Without its id the limits of a key would be those of all.
 		return Identity{}, cannotTell{errors.New("auth: billing-svc does not name the key")}
+	}
+	if id.UserID == "" {
+		// Nobody could tell a call at one's own computer, which is free, from one that its owner earns from: the
+		// customer would pay, and the owner would never get his part. A new key has its maker.
+		return Identity{}, ErrInvalidKey
 	}
 	return id, nil
 }

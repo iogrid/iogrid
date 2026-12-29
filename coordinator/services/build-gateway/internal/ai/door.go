@@ -53,7 +53,9 @@ type Door struct {
 	Options
 	mu        sync.Mutex
 	open      map[string]int // calls that a run has now
-	bytes     int64          // of the bodies in memory
+	bytes     int64          // of the bodies in memory (room.go)
+	site      int64          // those of them with a key from the website
+	shares    map[string]int64
 	computers map[string]known
 }
 
@@ -63,7 +65,7 @@ type known struct {
 }
 
 func New(o Options) *Door {
-	return &Door{Options: o, open: map[string]int{}, computers: map[string]known{}}
+	return &Door{Options: o, open: map[string]int{}, shares: map[string]int64{}, computers: map[string]known{}}
 }
 
 // Mount attaches the routes. Whoever sends or takes nothing for idle is not waited for.
@@ -78,8 +80,6 @@ func (d *Door) Mount(r chi.Router) {
 const (
 	maxQuestion = 8 << 20  // of a question, and of an answer
 	maxSound    = 25 << 20 // of a sound to write down
-	// maxBodies is what all bodies together may take of the memory of this process.
-	maxBodies = 160 << 20
 
 	// attempts at another copy, when the first one goes away before it answers. A question changes nothing
 	// anywhere, so it may be asked twice; a request to a customer's own program may not.
@@ -94,6 +94,7 @@ func (d *Door) customer(r *http.Request) (auth.Identity, *failure) {
 		return who, noKey
 	}
 	if err != nil {
+		d.Logger.WarnContext(r.Context(), "a key cannot be judged now, so its call is refused", "error", err.Error())
 		return who, noLedger
 	}
 	return who, nil
@@ -110,25 +111,10 @@ func (d *Door) model(name string, kind Kind) (Model, *failure) {
 	return m, nil
 }
 
-// room keeps memory for a body of this length, or of the most it may have when nobody says it.
-func (d *Door) room(length, most int64) (free func(), no *failure) {
-	if length < 0 || length > most {
-		length = most
-	}
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	if d.bytes+length > maxBodies {
-		return nil, full
-	}
-	d.bytes += length
-	return func() {
-		d.mu.Lock()
-		defer d.mu.Unlock()
-		d.bytes -= length
-	}, nil
-}
-
 func unread(err error) *failure {
+	if errors.Is(err, errNoRoom) {
+		return full
+	}
 	switch status := sharedserver.BodyStatus(err); status {
 	case http.StatusRequestEntityTooLarge:
 		return &failure{status: status, code: "too_large", message: "The request is too large. A question may have 8 MB, a sound 25 MB."}

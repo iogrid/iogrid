@@ -93,6 +93,9 @@ func (h *ApiKeyHandler) CreateApiKey(
 	var userID *uuid.UUID
 	if req.Msg.GetUserId().GetValue() != "" {
 		id, err := parseUUID(req.Msg.GetUserId())
+		if err == nil && id == uuid.Nil {
+			err = errors.New("user_id is nobody")
+		}
 		if err != nil {
 			return nil, connect.NewError(connect.CodeInvalidArgument, err)
 		}

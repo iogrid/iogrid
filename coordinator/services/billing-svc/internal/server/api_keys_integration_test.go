@@ -88,7 +88,9 @@ func TestAKeyForOneThing(t *testing.T) {
 			t.Errorf("a key for %q: %v", scope, err)
 		}
 	}
-	if _, err := create("ai", &commonv1.UUID{Value: "nobody"}); connect.CodeOf(err) != connect.CodeInvalidArgument {
-		t.Errorf("made by nobody: %v", err)
+	for _, nobody := range []string{"nobody", uuid.Nil.String()} {
+		if _, err := create("ai", &commonv1.UUID{Value: nobody}); connect.CodeOf(err) != connect.CodeInvalidArgument {
+			t.Errorf("made by %s: %v", nobody, err)
+		}
 	}
 }
