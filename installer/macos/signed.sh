@@ -41,6 +41,11 @@
 #   signed.sh publish <version>    installs it here, and gives it to everybody. SHA256 is the
 #                                  sum that "notarize" gave. Needs gh
 #
+# And one that needs no version of its own and changes nothing:
+#
+#   signed.sh look <version>       does Apple's look at packages answer us at all? Needs the same three
+#                                  as "notarize"
+#
 # gh needs GH_TOKEN and GITHUB_REPOSITORY. Whatever is not signed as macOS wants it stops here,
 # and nobody gets it.
 set -euo pipefail
@@ -168,13 +173,27 @@ staple() {
 
 notary() { xcrun notarytool "$@" --key "$work/key.p8" --key-id "$APP_STORE_CONNECT_KEY_ID" --issuer "$APP_STORE_CONNECT_ISSUER_ID"; }
 
-ask_apple() {
-    local said id status
+lay_key() {
     # A program that prints takes no argument here: printf belongs to the shell.
     (umask 077 && printf '%s' "$secret" | base64 --decode >"$work/key.p8" 2>/dev/null) || true
     secret=
     grep -q '^-----BEGIN PRIVATE KEY-----' "$work/key.p8" ||
         fail "the secret APP_STORE_CONNECT_PRIVATE_KEY is not the .p8 file as base64. Nothing was sent"
+}
+
+# An agreement that waits for the owner of the account, or a key without the right, shows here and not
+# on the day of the first package.
+look_at_apple() {
+    local said
+    lay_key
+    said=$(notary history --output-format json) || fail "Apple does not answer us. Its words stand above"
+    rm -f "$work/key.p8"
+    echo "signed.sh: Apple answers us. Packages that it knows of us: $(jq '.history | length' <<<"$said")"
+}
+
+ask_apple() {
+    local said id status
+    lay_key
     said=$(notary submit "$OUT/iogrid-signed.pkg" --output-format json) || fail "Apple has not taken the package: $said"
     id=$(jq -r '.id // empty' <<<"$said")
     [[ "$id" =~ ^[0-9A-Fa-f-]{36}$ ]] || fail "Apple gives no number for it: $said"
@@ -244,9 +263,10 @@ case "$step" in
     add) add_package ;;
     check) check_package ;;
     notarize) notarize_package ;;
+    look) look_at_apple ;;
     publish) publish_package ;;
     *)
-        echo "usage: signed.sh order|package|add|check|notarize|publish <version>" >&2
+        echo "usage: signed.sh order|package|add|check|notarize|publish|look <version>" >&2
         exit 2
         ;;
 esac
