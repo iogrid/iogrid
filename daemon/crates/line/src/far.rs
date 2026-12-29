@@ -575,6 +575,10 @@ async fn a_new_line_says_where_it_helps_now() {
         let (mut third, with, help_at) = greeted(&listener).await;
         assert_eq!((with, help_at), (Some(key('B')), Some(place("b"))));
         tell(&mut third, welcome('C')).await;
+        // Nothing has changed: a second line would only end what is open on this one.
+        help.0.send_replace(Some(place("b")));
+        let none = timeout(Duration::from_millis(200), listener.accept()).await;
+        assert!(none.is_err(), "another line opens");
         drop((first, second));
         help.0.send_replace(None);
         if has_programs {

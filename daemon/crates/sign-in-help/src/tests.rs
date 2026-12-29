@@ -738,6 +738,24 @@ async fn off_a_pause_and_taking_out_count_at_once() {
     assert_eq!(mac.at(), old, "it was on");
 }
 
+/// With each change that is announced the line opens anew, and customers lose what is open on the older one.
+#[tokio::test]
+async fn only_a_real_change_is_announced() {
+    let mac = Mac::new();
+    let mut place = mac.help.place();
+    for (on, changes) in [
+        (false, false),
+        (true, true),
+        (true, false),
+        (false, true),
+        (false, false),
+    ] {
+        mac.help.switch(on).unwrap();
+        assert_eq!(place.has_changed().unwrap(), changes, "{on}");
+        assert_eq!(place.borrow_and_update().is_some(), on);
+    }
+}
+
 #[tokio::test]
 async fn forty_questions_in_thirty_minutes_and_then_a_wait() {
     let mac = Mac::on(&[public(&PHONE), public(&[8; 32])]);

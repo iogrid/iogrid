@@ -286,7 +286,8 @@ impl Help {
         }
     }
 
-    /// Where it is to be found, while it is on.
+    /// Where it is to be found, while it is on. Only a real change is announced: with each one the line opens
+    /// anew, and what is open on the older one has to end.
     pub fn place(&self) -> watch::Receiver<Option<Place>> {
         self.place.subscribe()
     }
@@ -319,7 +320,7 @@ impl Help {
         let mut state = self.state.lock();
         if !on {
             *state = State::default();
-            self.place.send_replace(None);
+            self.place.send_if_modified(|place| place.take().is_some());
             remove(&self.file)?;
             tracing::info!("help with signing in is switched off");
             return Ok(());

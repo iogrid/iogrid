@@ -190,13 +190,13 @@ impl Keeper {
         };
         loop {
             let now = self.needed(&mut place).await;
-            let opened = timeout(self.of(OPEN_WITHIN), self.open(&mut key, now)).await;
+            let opened = timeout(self.of(OPEN_WITHIN), self.open(&mut key, now.clone())).await;
             let wait = match opened.unwrap_or_else(|_| Err(No::Later("no answer".into()))) {
                 Ok(line) => {
                     let (number, since) = (line.number, Instant::now());
                     let (tell, told) = oneshot::channel();
                     let task = lines.spawn(serve(line, self.within.clone(), tell, self.second));
-                    match over(lines, task.id(), told, &mut place).await {
+                    match over(lines, task.id(), told, &now, &mut place).await {
                         Over::Move => {
                             tracing::info!(line = number, "ioGrid is renewed, a second line opens");
                             (tries, next_pod) = (0, Some(Instant::now() + self.of(MOVE_WITHIN)));
@@ -396,11 +396,13 @@ enum Over {
     End(Option<Why>),
 }
 
-/// Returns when the newest line is over, or when there has to be another one. An older one may end meanwhile; that means nothing.
+/// Returns when the newest line is over, or when there has to be another one: `said` is the place in its hello, and
+/// with the same one there is no reason for another line. An older one may end meanwhile; that means nothing.
 async fn over(
     lines: &mut JoinSet<Option<Why>>,
     newest: tokio::task::Id,
     told: oneshot::Receiver<()>,
+    said: &Option<Place>,
     place: &mut watch::Receiver<Option<Place>>,
 ) -> Over {
     let mut told = std::pin::pin!(async {
@@ -409,7 +411,7 @@ async fn over(
         }
     });
     let mut changed = std::pin::pin!(async {
-        if place.changed().await.is_err() {
+        if place.wait_for(|now| now != said).await.is_err() {
             std::future::pending::<()>().await; // it cannot any more
         }
     });
