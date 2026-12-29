@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"strings"
 	"time"
@@ -24,6 +25,9 @@ import (
 
 // ErrMayNot says that the person may make no key for this workspace any more.
 var ErrMayNot = errors.New("mint: this person may make no key for this workspace")
+
+// ErrMaybe says that there may be a key all the same. Nobody has its text; whoever asks again would leave one more.
+var ErrMaybe = errors.New("mint: there may be a key of which nobody has the text")
 
 // Making and ending a key have this long each. A caller who hangs up in the middle changes nothing: a key that
 // is half made would be left in the list of the workspace.
@@ -63,7 +67,11 @@ func (m *Maker) Mint(ctx context.Context, workspaceID, userID, name, scope strin
 		WorkspaceId: &commonv1.UUID{Value: workspaceID}, UserId: &commonv1.UUID{Value: userID}, Label: name, Scope: scope,
 	}))
 	if err != nil {
-		return "", fmt.Errorf("mint: billing-svc makes no key: %w", err)
+		err = fmt.Errorf("mint: billing-svc makes no key: %w", err)
+		if !never(err) {
+			err = errors.Join(ErrMaybe, err)
+		}
+		return "", err
 	}
 	id := made.Msg.GetApiKey().GetId()
 	switch {
@@ -75,10 +83,19 @@ func (m *Maker) Mint(ctx context.Context, workspaceID, userID, name, scope strin
 		err = m.note(making, id.GetValue(), workspaceID, userID)
 	}
 	if err != nil {
-		m.end(ctx, id)
+		if !m.end(ctx, id) {
+			err = errors.Join(ErrMaybe, err)
+		}
 		return "", err
 	}
 	return made.Msg.GetPlaintextKey(), nil
+}
+
+// never says that billing-svc has made no key for sure: it says so itself, or nobody has reached it. After any other
+// error it may have made one, and only its answer is lost.
+func never(err error) bool {
+	op, ok := errors.AsType[*net.OpError](err)
+	return connect.IsWireError(err) || ok && op.Op == "dial"
 }
 
 // note tells identity-svc who has made the key.
@@ -106,10 +123,13 @@ func (m *Maker) note(ctx context.Context, id, workspaceID, userID string) error 
 	return fmt.Errorf("mint: identity-svc does not take who made a key: status %d", resp.StatusCode)
 }
 
-func (m *Maker) end(ctx context.Context, id *commonv1.UUID) {
+// end says whether the key has ended.
+func (m *Maker) end(ctx context.Context, id *commonv1.UUID) bool {
 	ctx, cancel := context.WithTimeout(ctx, within)
 	defer cancel()
 	if _, err := m.keys.RevokeApiKey(ctx, connect.NewRequest(&billingv1.RevokeApiKeyRequest{Id: id})); err != nil {
 		m.logger.ErrorContext(ctx, "a key that nobody has seen did not end", slog.String("key_id", id.GetValue()), slog.Any("error", err))
+		return false
 	}
+	return true
 }

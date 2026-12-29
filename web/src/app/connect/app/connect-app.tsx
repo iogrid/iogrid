@@ -142,6 +142,33 @@ export function ConnectApp({ code, account }: { code: string; account: string })
   );
 }
 
+/**
+ * Whether this page has been in front for a second without a break. Somebody else's page can lead itself here behind a
+ * small window of its own and ask for a double click: the first closes the window, and the second would be our yes.
+ */
+function useInFront() {
+  const [is, setIs] = React.useState(false);
+  React.useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const begin = () => {
+      clearTimeout(timer);
+      setIs(false);
+      if (document.visibilityState === "visible" && document.hasFocus()) timer = setTimeout(() => setIs(true), 1_000);
+    };
+    begin();
+    window.addEventListener("focus", begin);
+    window.addEventListener("blur", begin);
+    document.addEventListener("visibilitychange", begin);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener("focus", begin);
+      window.removeEventListener("blur", begin);
+      document.removeEventListener("visibilitychange", begin);
+    };
+  }, []);
+  return is;
+}
+
 function Question({
   ask,
   account,
@@ -156,6 +183,7 @@ function Question({
   answer: (yes: boolean, workspace?: string) => Promise<void>;
 }) {
   const { id, all, error } = useWorkspace();
+  const inFront = useInFront();
   const [picked, setPicked] = React.useState<string>();
   const pays = picked ?? id ?? undefined;
   const nameOf = (w: { name: string; own?: boolean }) => (w.own ? "My own" : w.name);
@@ -195,7 +223,7 @@ function Question({
           </p>
         ) : null}
         <div className="row" style={{ marginTop: 24 }}>
-          <Button busy={busy === "yes"} disabled={!pays || busy === "no"} onClick={() => void answer(true, pays)}>
+          <Button busy={busy === "yes"} disabled={!pays || !inFront || busy === "no"} onClick={() => void answer(true, pays)}>
             Yes, connect it
           </Button>
           <Button look="line" busy={busy === "no"} disabled={busy === "yes"} onClick={() => void answer(false)}>

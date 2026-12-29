@@ -46,7 +46,7 @@ Before that, 400 with `{"error": "...", "error_description": "..."}`:
 | `authorization_pending` | nobody has answered yet: go on |
 | `slow_down` | wait 5 seconds longer between two calls, from now on |
 | `access_denied` | the person has said no: stop |
-| `expired_token` | the ten minutes are over: ask anew, if the person wants |
+| `expired_token` | the ten minutes are over, or the key was lost on our side: ask anew, if the person wants |
 | `invalid_grant` | there is no such code, or its key was handed out: stop |
 | `invalid_request`, `invalid_scope`, `unsupported_grant_type` | a mistake of the program |
 

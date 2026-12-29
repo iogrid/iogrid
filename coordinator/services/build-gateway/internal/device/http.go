@@ -38,7 +38,8 @@ type HTTP struct {
 	ServiceToken string
 	Callers      *workload.Receiver // counts who calls
 
-	limit limiter
+	limit   limiter
+	unknown server.UnknownCallers
 }
 
 const grantType = "urn:ietf:params:oauth:grant-type:device_code"
@@ -81,6 +82,7 @@ func (h *HTTP) code(w http.ResponseWriter, r *http.Request) {
 	who, most := server.Caller(server.ClientIP(r.Header, r.RemoteAddr)), mostOfOne
 	if who == "" {
 		most = mostOfUnknown
+		h.unknown.Seen(h.Service.logger, r.RemoteAddr)
 	}
 	if !h.limit.allow(who, most, time.Now()) {
 		w.Header().Set("Retry-After", "600")
