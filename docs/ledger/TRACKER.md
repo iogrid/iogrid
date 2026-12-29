@@ -1,6 +1,6 @@
 # Tracker: what works, what is being built, what is planned
 
-State of 26 December 2026, by the code on `main`, the merged pull requests and the open issues. A pull request that
+State of 29 December 2026, by the code on `main`, the merged pull requests and the open issues. A pull request that
 changes a row changes it here too. The complete list is always [the open issues](https://github.com/iogrid/iogrid/issues).
 Older entries, until 24 December 2026, are in Git's history: `git log -- docs/ledger/TRACKER.md`.
 
@@ -39,6 +39,8 @@ running service; walks of that kind are recorded in [TRUST.md](./TRUST.md).
 | My phones | A signed-in customer brings an app file, makes a phone that stays, opens and pauses it. What is done in it is saved, sealed, where the installation has a key for that, and comes back on another Mac. iPhones only for workspaces that the operator names | [#987](https://github.com/iogrid/iogrid/pull/987) |
 | A whole phone in the browser | It begins at its home screen, has up to 20 apps of its owner, and the phone's own browser. Walked on the running service on 26 December, Android and iPhone: a second app added, Home, a pause and a note that was there afterwards. An iPhone needs about two and a half minutes to open | [#992](https://github.com/iogrid/iogrid/pull/992) |
 | Android apps by order | The same order tool as for iPhone builds, with `--platform android`; the result is unsigned | [#904](https://github.com/iogrid/iogrid/issues/904) |
+| New versions of the Mac program | A Mac fetches a new version by itself, checks that it is signed by us and accepted by Apple, waits until no customer is there, changes, and goes back when the new one does not work. Seen on two Macs of our own on 29 December, 0.1.8 to 0.1.10 and 0.1.10 to 0.1.11. Not seen yet: with the lid closed. Linux and Windows need the install command again | [#1076](https://github.com/iogrid/iogrid/pull/1076), [#1081](https://github.com/iogrid/iogrid/pull/1081), [#951](https://github.com/iogrid/iogrid/issues/951), [ADR 0012](../adr/0012-a-mac-gets-new-versions-from-us.md) |
+| Help with signing in to Apple | A person's own Mac helps their iPhone at the sign-in. Off until the owner switches it on at that Mac; no server can | [#1079](https://github.com/iogrid/iogrid/pull/1079) |
 
 ## Being built
 
@@ -46,10 +48,13 @@ running service; walks of that kind are recorded in [TRUST.md](./TRUST.md).
 |---|---|---|
 | Residential proxy | The gateway, its limits and the counting of traffic are in the code. It is not switched on: it needs a store of its own for the counts first | [#880](https://github.com/iogrid/iogrid/pull/880), [gateway](../../coordinator/services/proxy-gateway/README.md) |
 | More Macs for iPhone builds | The release of the Mac program that builds each app in a virtual machine of its own | [#885](https://github.com/iogrid/iogrid/pull/885), [#861](https://github.com/iogrid/iogrid/issues/861) |
+| Customers' programs on somebody's computer | The services run since 29 December, for ioGrid's own programs only. The place that locks a program in exists for Linux only, and no Linux computer is connected; a place on a Mac comes next | [#1057](https://github.com/iogrid/iogrid/pull/1057), [#1081](https://github.com/iogrid/iogrid/pull/1081), [ADR 0014](../adr/0014-programs-on-somebodys-computer.md) |
+| Speech on a Mac's own chip | It ran for one named customer on one named Mac on 28 December. No Mac offers it now: it needs 40 GB of free disk and the owner's yes | [ADR 0019](../adr/0019-ai-on-a-macs-own-chip.md) |
+| AI on the Mac of every owner who agrees | Reviewed, on its way to `main`; needs version 0.1.13 of the program | [#1060](https://github.com/iogrid/iogrid/pull/1060) |
+| VPN through one's own home | Through our server, or directly where both networks allow it. Written and reviewed, switched off | [#1058](https://github.com/iogrid/iogrid/pull/1058) |
 | Signed iPhone apps | A run with a real certificate, up to TestFlight. The code already takes a certificate as a secret of the build | [#861](https://github.com/iogrid/iogrid/issues/861) |
 | A finished app installed from the iPhone alone | The page that a browser shows for such a link, which is written and whose checks are green, not merged yet; and the app that installs, a project of its own | [#929](https://github.com/iogrid/iogrid/pull/929), [#866](https://github.com/iogrid/iogrid/issues/866) |
 | A phone that opens faster | What the phone needs of us travels to the Mac at every opening, and is compiled there | [#904](https://github.com/iogrid/iogrid/issues/904) |
-| New versions of the Mac program | An owner is told and presses one button, or it updates by itself when nobody uses the Mac, or it has to by a day that we name. Today the owner runs the command again | [#951](https://github.com/iogrid/iogrid/issues/951) |
 | Prices by the day | A low price for a phone that is on for long, and storage only while it is paused | [#987](https://github.com/iogrid/iogrid/pull/987) |
 | Sign-in with Google and Apple | An own application at both; the code is written | [#646](https://github.com/iogrid/iogrid/issues/646) |
 | A failed iOS build that a program can read and repair | Machine-readable reasons of a failure | [#869](https://github.com/iogrid/iogrid/issues/869) |
