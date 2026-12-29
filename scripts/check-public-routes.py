@@ -334,11 +334,12 @@ def too_open(rule, service):
 
 
 def of_a_customer(rule):
-    """What a Traefik rule lets through to the program of a customer: an example for each host."""
-    theirs, named = "^/v1/programs/[^/]+/http", {h.lower() for name, given in read(rule)[0] if name == "Host" for h in given}
-    for h in sorted(named | {"any.other.host"}):
-        if path := beyond(lambda takes: takes(theirs) and matches(rule, h, takes), [*paths_in(rule), theirs], []):
-            yield h + path
+    """What a Traefik rule lets through to the program of a customer, or to somebody's own Mac: an example of each for each host."""
+    named = {h.lower() for name, given in read(rule)[0] if name == "Host" for h in given}
+    for theirs in ("^/v1/programs/[^/]+/http", "^/v1/sign-in-help/"):
+        for h in sorted(named | {"any.other.host"}):
+            if path := beyond(lambda takes: takes(theirs) and matches(rule, h, takes), [*paths_in(rule), theirs], []):
+                yield h + path
 
 
 def other_tokens(node):

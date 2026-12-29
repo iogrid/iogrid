@@ -454,9 +454,22 @@ spec:
     services:
     - name: program-gateway
       port: 8080
-  # The door for AI, and an iPhone's way to the Mac of its own person: these paths say nothing of a customer.
+  # An iPhone's way to the Mac of its own person. The path has the place of that Mac, which stands in no log
+  # (docs/contracts/sign-in-help-v1.md), so the edge writes nothing down here either.
   - kind: Rule
-    match: Host(`build.iogrid.org`) && (PathRegexp(`^/v1/ai/(models|chat/completions|audio/(transcriptions|speech))$`) || PathRegexp(`^/v1/sign-in-help/[0-9a-f]{32}/(join|ask)$`))
+    match: Host(`build.iogrid.org`) && PathRegexp(`^/v1/sign-in-help/[0-9a-f]{32}/(join|ask)$`)
+    middlewares:
+    - name: from-outside
+    observability:
+      accessLogs: false
+      tracing: false
+    priority: 100
+    services:
+    - name: program-gateway
+      port: 8080
+  # The door for AI: its paths say nothing of a customer.
+  - kind: Rule
+    match: Host(`build.iogrid.org`) && PathRegexp(`^/v1/ai/(models|chat/completions|audio/(transcriptions|speech))$`)
     middlewares:
     - name: from-outside
     priority: 100
