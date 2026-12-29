@@ -49,7 +49,7 @@ func TestEveryColumnWithWordsIsThoughtAbout(t *testing.T) {
 			build_gateway_secrets.build_id build_gateway_secrets.sealed
 		`,
 		"goes: programs.EndWorkspace deletes the program with its runs and logs, once each run is over and its hold is closed": `
-			program_logs.run_id program_logs.text program_runs.hold program_runs.id program_runs.program_id program_runs.provider_id
+			program_logs.run_id program_logs.sealed program_logs.text program_runs.hold program_runs.id program_runs.program_id program_runs.provider_id
 			program_runs.reason program_runs.refused program_runs.state program_runs.workload_id programs.id programs.order_key
 			programs.order_print programs.reason programs.sealed programs.spec programs.state programs.stop_why programs.workspace_id
 		`,
