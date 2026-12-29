@@ -1,0 +1,164 @@
+// Package signinhelp lets an iPhone ask the Mac of its own person for help with signing in
+// (docs/contracts/sign-in-help-v1.md). The Mac checks who asks, and only this iPhone can read the answer. ioGrid is
+// the way between them: it repeats no question, and no log, trace or metric says which Mac was asked, or by whom.
+package signinhelp
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"mime"
+	"net/http"
+	"time"
+
+	"github.com/go-chi/chi/v5"
+
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/line"
+	sharedserver "github.com/iogrid/iogrid/coordinator/shared/server"
+)
+
+const (
+	// maxQuestion is the most that a question has, and maxAnswer an answer.
+	maxQuestion = 1 << 10
+	maxAnswer   = 8 << 10
+	// A question has questionWithin to arrive, and then the Mac has answerWithin: 15 s in all.
+	questionWithin = 3 * time.Second
+	answerWithin   = 12 * time.Second
+
+	paths = "/v1/sign-in-help/{place}/"
+	words = "application/json"
+)
+
+// kinds is what a Mac answers to each question.
+var kinds = map[string]string{"join": words, "ask": "application/octet-stream"}
+
+// codes are the refusals of a Mac.
+var codes = map[int]string{
+	http.StatusForbidden:       "not_let_in",
+	http.StatusConflict:        "clock",
+	http.StatusLocked:          "off",
+	http.StatusUpgradeRequired: "macos",
+	http.StatusTooManyRequests: "enough",
+	http.StatusBadGateway:      "mac_failed",
+}
+
+// answer is what the iPhone gets. code is what the log says about it.
+type answer struct {
+	status     int
+	code, kind string
+	body       []byte
+}
+
+func refusal(status int, code, message string) answer {
+	body, _ := json.Marshal(map[string]any{"error": map[string]string{"code": code, "message": message}})
+	return answer{status, code, words, body}
+}
+
+// The refusals of ours.
+var (
+	macGone   = refusal(http.StatusServiceUnavailable, "mac_gone", "Your Mac sleeps, is off, or does not help any more. Wake it up.")
+	enough    = refusal(http.StatusTooManyRequests, "enough", "That was too often. Try again in ten minutes.")
+	macFailed = refusal(http.StatusBadGateway, "mac_failed", "Your Mac could not say it.")
+)
+
+func (a answer) write(w http.ResponseWriter) {
+	w.Header().Set("Content-Type", a.kind)
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(a.status)
+	_, _ = w.Write(a.body)
+}
+
+// Door answers the questions.
+type Door struct {
+	log     *slog.Logger
+	lines   line.Lines
+	limit   limiter
+	unknown sharedserver.UnknownCallers
+}
+
+func New(log *slog.Logger, lines line.Lines) *Door { return &Door{log: log, lines: lines} }
+
+// Mount attaches the routes.
+func (d *Door) Mount(r chi.Router) {
+	for what := range kinds {
+		r.Post(paths+what, func(w http.ResponseWriter, r *http.Request) { d.serve(w, r, what) })
+	}
+}
+
+// Off attaches them where this is not switched on: no Mac can be asked.
+func Off(r chi.Router) {
+	for what := range kinds {
+		r.Post(paths+what, func(w http.ResponseWriter, _ *http.Request) { macGone.write(w) })
+	}
+}
+
+func (d *Door) serve(w http.ResponseWriter, r *http.Request, what string) {
+	who := sharedserver.Caller(sharedserver.ClientIP(r.Header, r.RemoteAddr))
+	if who == "" {
+		d.unknown.Seen(d.log, r.RemoteAddr)
+	}
+	ok, first := d.limit.allow(who)
+	if first {
+		d.log.Warn("so many questions for help with signing in come from one address, or in all, that some are refused in this minute")
+	}
+	if !ok {
+		enough.write(w)
+		return
+	}
+	a := d.ask(w, r, what)
+	d.log.Info("a question for help with signing in", slog.String("ended", a.code))
+	a.write(w)
+}
+
+func (d *Door) ask(w http.ResponseWriter, r *http.Request, what string) answer {
+	conn := http.NewResponseController(w)
+	_ = conn.SetReadDeadline(time.Now().Add(questionWithin)) // a test's recorder has none
+	question, err := io.ReadAll(io.LimitReader(r.Body, maxQuestion+1))
+	if err != nil {
+		return refusal(sharedserver.BodyStatus(err), "bad_question", "The question did not arrive.")
+	}
+	_ = conn.SetReadDeadline(time.Time{})
+	if len(question) > maxQuestion {
+		return refusal(http.StatusRequestEntityTooLarge, "bad_question", "A question has at most 1 KB.")
+	}
+
+	// The question goes on when the iPhone goes away: see line.Server.Help.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), answerWithin)
+	defer cancel()
+	resp, err := d.lines.Help(ctx, chi.URLParam(r, "place"), what, question)
+	switch {
+	case errors.Is(err, line.ErrGone):
+		return macGone
+	case errors.Is(err, line.ErrBusy):
+		return enough
+	case err != nil:
+		return macFailed
+	}
+	defer func() { _ = resp.Body.Close() }()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxAnswer+1))
+	if err != nil || len(body) > maxAnswer {
+		return macFailed
+	}
+	return passes(what, resp, body)
+}
+
+// passes takes from a Mac what the contract has, with its bytes as they are, and nothing else: no header, and no
+// other status.
+func passes(what string, resp *http.Response, body []byte) answer {
+	kind, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type"))
+	if resp.StatusCode == http.StatusOK && kind == kinds[what] {
+		return answer{resp.StatusCode, "answered", kind, body}
+	}
+	var said struct {
+		Error struct {
+			Code string `json:"code"`
+		} `json:"error"`
+	}
+	code, ok := codes[resp.StatusCode]
+	if !ok || kind != words || json.Unmarshal(body, &said) != nil || said.Error.Code != code {
+		return macFailed
+	}
+	return answer{resp.StatusCode, code, kind, body}
+}

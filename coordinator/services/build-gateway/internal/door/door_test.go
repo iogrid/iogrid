@@ -71,6 +71,10 @@ func (w *world) Await(_ context.Context, ids ...string) bool {
 	return slices.ContainsFunc(ids, w.Alive)
 }
 
+func (w *world) Help(context.Context, string, string, []byte) (*http.Response, error) {
+	panic("nobody asks")
+}
+
 // Do is HTTP to the program, with the rules of a line.
 func (w *world) Do(ctx context.Context, id, run string, r *http.Request) (*http.Response, error) {
 	w.mu.Lock()

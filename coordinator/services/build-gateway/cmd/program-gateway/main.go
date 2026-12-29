@@ -12,6 +12,7 @@
 //	                                the door for AI need it
 //	PROGRAM_GATEWAY_LINE            on or off (default): the line and the door to a program, see line.go
 //	PROGRAM_GATEWAY_AI              on or off (default): the door for AI, see ai.go
+//	PROGRAM_GATEWAY_SIGN_IN_HELP    on or off (default): an iPhone asks the Mac of its own person, see help.go
 package main
 
 import (
@@ -44,7 +45,7 @@ import (
 
 const serviceName = "program-gateway"
 
-// parts is what the two files beside this one build from.
+// parts is what the files beside this one build from.
 type parts struct {
 	logger *slog.Logger
 	pool   *pgxpool.Pool
@@ -85,6 +86,10 @@ func run(ctx context.Context, logger *slog.Logger) error {
 	if err != nil {
 		return fmt.Errorf("the door for AI: %w", err)
 	}
+	help, err := buildHelp(p, lines)
+	if err != nil {
+		return fmt.Errorf("the help with signing in: %w", err)
+	}
 	// What the lines have to go to the next pod, and what a request that is open has to end. A handler hears of
 	// the stop at once by sharedserver.UntilStop. The pod's terminationGracePeriodSeconds is a little more.
 	var stay time.Duration
@@ -93,9 +98,10 @@ func run(ctx context.Context, logger *slog.Logger) error {
 	}
 	return sharedserver.Run(ctx, sharedserver.Options{
 		ServiceName: serviceName, Logger: logger, LongLivedStreams: true, StayFor: stay, LargerBodies: largerBodies(),
-		// What stands below a program's address is its customer's and in no trace.
-		SecretPaths: []string{"/v1/programs/"},
-		Mount:       func(r chi.Router) { door(r); ai(r) },
+		// What stands below a program's address is its customer's and in no trace. And nothing says which Mac helps
+		// whom with signing in.
+		SecretPaths: []string{"/v1/programs/", "/v1/sign-in-help/"},
+		Mount:       func(r chi.Router) { door(r); ai(r); help(r) },
 	})
 }
 

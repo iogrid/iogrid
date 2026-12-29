@@ -1,6 +1,7 @@
 package line
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -19,6 +20,7 @@ import (
 type held struct {
 	s      *Server
 	id     string // of the computer
+	place  Place  // where it helps with signing in, if it does
 	number uint64
 	ws     *websocket.Conn
 	log    *slog.Logger
@@ -33,7 +35,10 @@ type held struct {
 	requests *http2.ClientConn
 	all      int
 	runs     map[string]int // the requests that are open, by run
-	draining bool           // it gets no new ones
+	helping  int            // the questions for help that are open
+	asked    int            // how many of them came since minute
+	minute   time.Time
+	draining bool // it gets no new ones
 }
 
 // say sends a text message.
@@ -76,7 +81,7 @@ func (l *held) drain() {
 	l.s.drop(l)
 	l.mu.Lock()
 	l.draining = true
-	idle := l.all == 0
+	idle := l.all+l.helping == 0
 	l.mu.Unlock()
 	if idle {
 		l.end(ByeReplaced, "a newer one is at another pod")
@@ -95,18 +100,43 @@ func (l *held) take(runID string) (free func(), err error) {
 	}
 	l.all++
 	l.runs[runID]++
-	return sync.OnceFunc(func() {
-		l.mu.Lock()
+	return l.over(func() {
 		l.all--
 		if l.runs[runID]--; l.runs[runID] == 0 {
 			delete(l.runs, runID)
 		}
-		last := l.draining && l.all == 0
+	}), nil
+}
+
+// takeHelp is take for a question for help. They have places of their own, so none of a run is gone for them.
+func (l *held) takeHelp() (free func(), err error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.draining || l.requests == nil {
+		return nil, ErrGone
+	}
+	if now := time.Now(); now.Sub(l.minute) >= l.s.of(time.Minute) {
+		l.minute, l.asked = now, 0
+	}
+	if l.helping >= helpAtOnce || l.asked >= helpAMinute {
+		return nil, ErrBusy
+	}
+	l.helping++
+	l.asked++
+	return l.over(func() { l.helping-- }), nil
+}
+
+// over returns what is to be called when a request is over. The last one ends a line that takes no new ones.
+func (l *held) over(count func()) func() {
+	return sync.OnceFunc(func() {
+		l.mu.Lock()
+		count()
+		last := l.draining && l.all+l.helping == 0
 		l.mu.Unlock()
 		if last {
 			l.end(ByeReplaced, "a newer one is at another pod")
 		}
-	}), nil
+	})
 }
 
 func (l *held) do(ctx context.Context, runID string, r *http.Request) (*http.Response, error) {
@@ -131,6 +161,27 @@ func (l *held) do(ctx context.Context, runID string, r *http.Request) (*http.Res
 	_ = resp.Body.Close()
 	free()
 	return nil, err
+}
+
+// help sends a question. Nothing in it but its bytes comes from outside: whatever HTTP/2 at the other end takes for
+// a fault of ours would end the line, with the requests of customers on it.
+func (l *held) help(ctx context.Context, path string, question []byte) (*http.Response, error) {
+	r, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://localhost"+path, bytes.NewReader(question))
+	if err != nil {
+		return nil, err
+	}
+	r.Header = http.Header{"Content-Type": {"application/json"}, "User-Agent": {""}} // else ours goes there
+	free, err := l.takeHelp()
+	if err != nil {
+		return nil, err
+	}
+	resp, err := l.requests.RoundTrip(r)
+	if err != nil {
+		free()
+		return nil, l.reason(ctx, err)
+	}
+	resp.Body = &answer{resp.Body, free}
+	return resp, nil
 }
 
 // reason says why a request has no answer.

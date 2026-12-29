@@ -20,6 +20,9 @@ type noLines struct{}
 func (noLines) Do(context.Context, string, string, *http.Request) (*http.Response, error) {
 	panic("nobody asks")
 }
+func (noLines) Help(context.Context, string, string, []byte) (*http.Response, error) {
+	panic("nobody asks")
+}
 func (noLines) Alive(string) bool { return false }
 
 func (noLines) Await(context.Context, ...string) bool { return false }

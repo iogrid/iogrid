@@ -76,7 +76,7 @@ var identity, _ = ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 
 func publicKey(_ context.Context, id string) ([]byte, error) {
 	switch id {
-	case home:
+	case home, away:
 		return x509.MarshalPKIXPublicKey(&identity.PublicKey)
 	case strings.Repeat("0", 8) + home[8:]:
 		return nil, errors.New("nobody can say")
@@ -206,17 +206,27 @@ func (c *computer) overWith(t *testing.T) string {
 	}
 }
 
-// newComputer opens a line to a pod. Its programs are the handler, with the path as it is on the line.
-func newComputer(t *testing.T, p *pod, key string, programs http.HandlerFunc) *computer {
+// newComputer opens a line to a pod. Its programs are the handler, with the path as it is on the line. It helps
+// with signing in if there is a place.
+func newComputer(t *testing.T, p *pod, key string, programs http.HandlerFunc, place ...Place) *computer {
 	t.Helper()
-	ws, _, err := dial(t, p, home)
+	return newComputerOf(t, p, home, key, programs, place...)
+}
+
+func newComputerOf(t *testing.T, p *pod, id, key string, programs http.HandlerFunc, place ...Place) *computer {
+	t.Helper()
+	ws, _, err := dial(t, p, id)
 	if err != nil {
 		t.Fatal(err)
 	}
 	ws.SetReadLimit(MaxBinary)
 	c := &computer{ws: ws, quiet: make(chan struct{}), moved: make(chan struct{}), ended: make(chan struct{})}
 	t.Cleanup(func() { _ = ws.CloseNow() })
-	c.say(t, Message{Kind: Hello, Version: "0.2.0", Key: key})
+	hello := Message{Kind: Hello, Version: "0.2.0", Key: key}
+	if len(place) > 0 {
+		hello.Help = place[0]
+	}
+	c.say(t, hello)
 	_, raw, err := ws.Read(t.Context())
 	if err != nil {
 		t.Fatal(err)
@@ -239,19 +249,21 @@ func newComputer(t *testing.T, p *pod, key string, programs http.HandlerFunc) *c
 			}
 		}
 	}()
-	go (&http2.Server{MaxConcurrentStreams: 128, MaxUploadBufferPerConnection: 32 << 20, MaxUploadBufferPerStream: perAnswer}).
+	go (&http2.Server{MaxConcurrentStreams: mostOnLine + helpAtOnce, MaxUploadBufferPerConnection: 32 << 20, MaxUploadBufferPerStream: perAnswer}).
 		ServeConn(c, &http2.ServeConnOpts{Handler: programs})
 	eventually(t, "the line", func() bool {
-		l := p.line()
+		l := p.lineOf(id)
 		return l != nil && l.number >= m.Number
 	})
 	return c
 }
 
-func (p *pod) line() *held {
+func (p *pod) line() *held { return p.lineOf(home) }
+
+func (p *pod) lineOf(id string) *held {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return p.lines[home]
+	return p.lines[id]
 }
 
 func ask(method, target string, body io.Reader) *http.Request {
@@ -542,9 +554,6 @@ func TestTheNewestLineCounts(t *testing.T) {
 	t.Parallel()
 	n := &table{}
 	p := newPod(t, n)
-	says := func(what string) http.HandlerFunc {
-		return func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, what) }
-	}
 	first := newComputer(t, p, "", says("first"))
 	// A program that has just started, or another one with the same credential.
 	second := newComputer(t, p, "", says("second"))
