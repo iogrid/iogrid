@@ -501,6 +501,9 @@ jobs:
       cancel-in-progress: false
     permissions:
       contents: write
+      # For the statement about the programs for a Mac.
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -523,6 +526,10 @@ jobs:
         with:
           name: mac-programs
           path: mac
+      # GitHub signs that this workflow has made it, of the commit of this tag, so that the signing service can ask for it.
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: mac/Mac.tar.gz
       - name: The Mac programs, for the signing service
         working-directory: mac
         env:

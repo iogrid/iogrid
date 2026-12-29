@@ -385,8 +385,12 @@ impl Host {
         let mut signature = self.mac.call(PKGUTIL, &["--check-signature"]);
         signature.arg(&package);
         let (code, words) = heard(signature, self.patience.answer)?;
+        if code.is_none() {
+            return Err(No::Later("macOS did not say whose the package is".into()));
+        }
         if code != Some(0) || !signed_by(&words, team) {
-            return refused("the package is not signed by us".into());
+            let it = what_it_says(&words);
+            return refused(format!("the package is not signed by us. macOS says: {it}"));
         }
         let new = self.file("new");
         remove(&new)?;
@@ -815,6 +819,20 @@ fn signed_by(words: &str, team: &str) -> bool {
         && has(&|l| {
             l.starts_with("1. Developer ID Installer: ") && l.ends_with(&format!(" ({team})"))
         })
+}
+
+/// What macOS says of a package, in its own words: a broken file, an unknown signature and a
+/// missing yes of Apple are three different faults, and nobody of us sees that Mac.
+fn what_it_says(words: &str) -> String {
+    let lines = words.lines().map(str::trim);
+    let says: Vec<_> = lines
+        .filter(|l| l.starts_with("Status: ") || l.starts_with("Notarization: "))
+        .collect();
+    match (&says[..], words.trim().lines().last()) {
+        ([], None) => "nothing".into(),
+        ([], Some(last)) => last.trim().into(),
+        _ => says.join("; "),
+    }
 }
 
 /// The rule for `codesign`: a program of this name, with a Developer ID of this team from Apple.

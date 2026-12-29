@@ -1,9 +1,12 @@
 name: mac-release
 
-# The package for Macs of a released version. Started by hand: with "package" when the signed
-# programs lie in the release, and with "publish" when the signed package does. "try" is "publish"
-# without its end: Apple looks at the package, and nobody gets it but as a result of the run.
-# installer/macos/signed.sh says what waits where, and checks all of it.
+# The package for Macs of a released version. The signing service can start it once it has put a file into the
+# release: "package" with mac-programs-signed, and "publish" with mac-package-signed. It says the version, and with
+# the package its sum. The right to write into a release is enough for that, and it needs no other. By hand the same
+# steps start with their names. "try" is "publish" without its end: Apple looks at the package, and nobody gets it
+# but as a result of the run. installer/macos/signed.sh says what waits where, and checks all of it.
+#
+# This is no brake: whatever has our signature and Apple's goes out. The brake is at the signing service, before it signs.
 #
 # The keys that sign are not here. The job "notarize" has one for App Store Connect. So this runs
 # from main only, and what runs is the script on main. The tag of the release has its own folder,
@@ -36,12 +39,14 @@ on:
         type: choice
         options: [macos-latest, macos-15-intel]
         default: macos-latest
+  repository_dispatch:
+    types: [mac-programs-signed, mac-package-signed]
 
 permissions:
   contents: read
 
 env:
-  VERSION: ${{ inputs.version }}
+  VERSION: ${{ inputs.version || github.event.client_payload.version }}
   TEAM: ${{ vars.APPLE_TEAM_ID }}
 
 jobs:
@@ -49,7 +54,7 @@ jobs:
   look:
     name: does Apple answer us
     if: inputs.step == 'look' && github.ref == 'refs/heads/main'
-    runs-on: ${{ inputs.mac }}
+    runs-on: ${{ inputs.mac || 'macos-latest' }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -62,12 +67,15 @@ jobs:
           APP_STORE_CONNECT_PRIVATE_KEY: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
 
   package:
-    name: package ${{ inputs.version }}
-    if: inputs.step == 'package' && github.ref == 'refs/heads/main'
+    name: package ${{ inputs.version || github.event.client_payload.version }}
+    if: (inputs.step == 'package' || github.event.action == 'mac-programs-signed') && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 120
     permissions:
       contents: write
+      # For the statement about the package.
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -75,7 +83,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          ref: refs/tags/provider-v${{ inputs.version }}
+          ref: refs/tags/provider-v${{ env.VERSION }}
           path: release
           persist-credentials: false
       - run: installer/macos/signed.sh order "$VERSION"
@@ -89,7 +97,7 @@ jobs:
           project-directory: ${{ runner.temp }}/order
           command: bash macos/signed.sh package "$VERSION"
           env: |
-            VERSION=${{ inputs.version }}
+            VERSION=${{ env.VERSION }}
             TEAM=${{ vars.APPLE_TEAM_ID }}
           results: |
             iogrid-unsigned.pkg
@@ -98,15 +106,19 @@ jobs:
           xcode-version: '26.5'
           timeout: 20m
           max-wait: 90m
+      # GitHub signs that this file has made it, on main, so that the signing service can ask for it.
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: iogrid-results/iogrid-unsigned.pkg
       - run: installer/macos/signed.sh add "$VERSION"
         env:
           OUT: ${{ github.workspace }}/iogrid-results
           GH_TOKEN: ${{ github.token }}
 
   notarize:
-    name: notarize ${{ inputs.version }}
-    if: (inputs.step == 'try' || inputs.step == 'publish') && github.ref == 'refs/heads/main'
-    runs-on: ${{ inputs.mac }}
+    name: notarize ${{ inputs.version || github.event.client_payload.version }}
+    if: (inputs.step == 'try' || inputs.step == 'publish' || github.event.action == 'mac-package-signed') && github.ref == 'refs/heads/main'
+    runs-on: ${{ inputs.mac || 'macos-latest' }}
     timeout-minutes: 90
     outputs:
       sha256: ${{ steps.apple.outputs.sha256 }}
@@ -117,7 +129,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          ref: refs/tags/provider-v${{ inputs.version }}
+          ref: refs/tags/provider-v${{ env.VERSION }}
           path: release
           persist-credentials: false
 
@@ -126,7 +138,7 @@ jobs:
         env:
           OUT: ${{ runner.temp }}/out
           SOURCE: ${{ github.workspace }}/release
-          SHA256: ${{ inputs.sha256 }}
+          SHA256: ${{ inputs.sha256 || github.event.client_payload.sha256 }}
           GH_TOKEN: ${{ github.token }}
 
       - name: Apple looks at it
@@ -161,10 +173,10 @@ jobs:
           retention-days: 7
 
   publish:
-    name: publish ${{ inputs.version }}
+    name: publish ${{ inputs.version || github.event.client_payload.version }}
     needs: notarize
-    if: inputs.step == 'publish'
-    runs-on: ${{ inputs.mac }}
+    if: inputs.step == 'publish' || github.event.action == 'mac-package-signed'
+    runs-on: ${{ inputs.mac || 'macos-latest' }}
     timeout-minutes: 30
     # It writes into provider-latest, like the job "publish" of installer-ci.yml.
     concurrency:
