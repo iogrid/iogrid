@@ -171,26 +171,3 @@ pub(crate) fn remove(file: &Path) -> io::Result<()> {
         _ => Ok(()),
     }
 }
-
-/// One line for `iogridd status`; empty while the service is off.
-pub fn words(state_dir: &Path) -> String {
-    let on = match On::read(&state_dir.join(FILE)) {
-        Ok(Some(on)) => on,
-        Ok(None) => return String::new(),
-        Err(_) => return "off, because its settings cannot be read".into(),
-    };
-    let phones = match on.phones.len() {
-        0 => "no iPhone is let in".into(),
-        1 => "1 iPhone is let in".into(),
-        more => format!("{more} iPhones are let in"),
-    };
-    let helped = on.helped.and_then(|at| {
-        let at = chrono::DateTime::from_timestamp(i64::try_from(at).ok()?, 0)?;
-        let at = at.with_timezone(&chrono::Local);
-        Some(format!(
-            ", it helped last on {}",
-            at.format("%Y-%m-%d at %H:%M")
-        ))
-    });
-    format!("on, {phones}{}", helped.unwrap_or_default())
-}

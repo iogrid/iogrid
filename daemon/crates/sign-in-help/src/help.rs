@@ -31,14 +31,15 @@ const MAX_QUESTION: usize = 1 << 10;
 const APART: u64 = 30;
 /// How long a nonce is known. A question is refused by its time long before that.
 const NONCE_IS_KNOWN: Duration = Duration::from_secs(2 * 60);
-/// What one iPhone may ask from its first question on, and how long it waits then.
+/// What one iPhone may ask from its first question on, and how long it waits after the last of them. Somebody who
+/// waits for a code of Apple on another device needs some minutes.
 const QUESTIONS: u32 = 40;
-const QUESTIONS_WITHIN: Duration = Duration::from_secs(2 * 60);
+const QUESTIONS_WITHIN: Duration = Duration::from_secs(30 * 60);
 const THEN_WAITS: Duration = Duration::from_secs(10 * 60);
 /// What the Mac has to say its values, with the time that a question waits for the one before.
 const WITHIN: Duration = Duration::from_secs(10);
 /// The most bytes of the values. An answer has 8 KB at most.
-const MAX_VALUES: usize = 4 << 10;
+pub const MAX_VALUES: usize = 4 << 10;
 
 /// Why there is no answer: contract, section 5.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -53,6 +54,8 @@ pub enum No {
     Macos,
     /// Too many questions.
     Enough,
+    /// It cannot be read, or is too long.
+    Question,
     /// Everything else. Never why: a reason could hold a value.
     Failed,
 }
@@ -61,6 +64,7 @@ impl No {
     /// Of HTTP.
     pub fn status(self) -> u16 {
         match self {
+            Self::Question => 400,
             Self::NotLetIn => 403,
             Self::Clock => 409,
             Self::Off => 423,
@@ -78,6 +82,7 @@ impl No {
             Self::Off => "off",
             Self::Macos => "macos",
             Self::Enough => "enough",
+            Self::Question => "bad_question",
             Self::Failed => "mac_failed",
         }
     }
@@ -90,6 +95,7 @@ impl No {
             Self::Off => "Help with signing in is switched off or paused at your Mac.",
             Self::Macos => "The macOS of your Mac does not give what is needed.",
             Self::Enough => "Try again in ten minutes.",
+            Self::Question => "The question did not arrive whole. Ask again.",
             Self::Failed => "Your Mac could not say it.",
         }
     }
@@ -141,6 +147,7 @@ pub struct Help {
 struct State {
     on: Option<On>,
     code: Option<Code>,
+    joined: Option<Joined>,
     /// Those of questions with a good signature only.
     nonces: Vec<([u8; 16], Duration)>,
 }
@@ -148,6 +155,15 @@ struct State {
 /// What the QR code holds beside the place and the key.
 struct Code {
     secret: Zeroizing<[u8; 32]>,
+    until: Duration,
+}
+
+/// Who was let in last: the answer to that can get lost on the way, and is given again as long as the code would
+/// have been good.
+struct Joined {
+    phone: [u8; 32],
+    /// ioGrid has carried it, so it is no secret.
+    proof: [u8; 32],
     until: Duration,
 }
 
@@ -164,6 +180,27 @@ pub struct Seen {
     pub phones: Vec<Phone>,
     /// The minute in which it helped last, in seconds since 1970.
     pub helped: Option<u64>,
+}
+
+impl Seen {
+    /// One line for `iogridd status`; `None` while it is off.
+    pub fn words(&self) -> Option<String> {
+        let phones = match self.phones.len() {
+            0 => "no iPhone is let in".into(),
+            1 => "1 iPhone is let in".into(),
+            more => format!("{more} iPhones are let in"),
+        };
+        let helped = self.helped.and_then(|at| {
+            let at = chrono::DateTime::from_timestamp(i64::try_from(at).ok()?, 0)?;
+            let at = at.with_timezone(&chrono::Local);
+            Some(
+                at.format(", it helped last on %Y-%m-%d at %H:%M")
+                    .to_string(),
+            )
+        });
+        self.on
+            .then(|| format!("on, {phones}{}", helped.unwrap_or_default()))
+    }
 }
 
 /// One iPhone in [`Seen`].
@@ -203,15 +240,15 @@ struct Asked {
 /// It says of no text what is wrong with it.
 fn read<'a, T: Deserialize<'a>>(body: &'a [u8]) -> Result<T, No> {
     if body.len() > MAX_QUESTION {
-        return Err(No::Failed);
+        return Err(No::Question);
     }
-    serde_json::from_slice(body).map_err(|_| No::Failed)
+    serde_json::from_slice(body).map_err(|_| No::Question)
 }
 
 fn bytes<const N: usize>(text: &str) -> Result<[u8; N], No> {
     decode(text)
         .and_then(|b| b.try_into().ok())
-        .ok_or(No::Failed)
+        .ok_or(No::Question)
 }
 
 impl Help {
@@ -347,10 +384,24 @@ impl Help {
         let phone: [u8; 32] = bytes(&ask.phone)?;
         let proof: [u8; 32] = bytes(&ask.proof)?;
         if ask.v != 1 {
-            return Err(No::Failed);
+            return Err(No::Question);
         }
         let state = &mut *state;
-        let (Some(on), Some(code)) = (&mut state.on, &state.code) else {
+        let Some(on) = &mut state.on else {
+            return Err(No::Off);
+        };
+        let answer = |on: &On| {
+            let sig = encode(&on.sign(&words::joined(&on.place, &phone)));
+            Ok(serde_json::json!({"v": 1, "sig": sig}).to_string())
+        };
+        state.joined.take_if(|last| now.runs >= last.until);
+        let last = state.joined.as_ref();
+        if last.is_some_and(|last| last.phone == phone && last.proof == proof)
+            && on.phone(&phone).is_some()
+        {
+            return answer(on);
+        }
+        let Some(code) = &state.code else {
             return Err(No::NotLetIn);
         };
         // Who guesses takes the code from nobody.
@@ -361,6 +412,7 @@ impl Help {
         if now.runs >= code.until || has_seen_it.is_err() {
             return Err(No::NotLetIn);
         }
+        let until = code.until;
         state.code = None;
         let day = chrono::Local::now().format("%Y-%m-%d").to_string();
         on.phones.retain(|p| p.key != phone);
@@ -374,8 +426,12 @@ impl Help {
             tracing::warn!("an iPhone was not let in: this Mac could not store it");
             return Err(No::Failed);
         }
-        let sig = encode(&on.sign(&words::joined(&on.place, &phone)));
-        Ok(serde_json::json!({"v": 1, "sig": sig}).to_string())
+        state.joined = Some(Joined {
+            phone,
+            proof,
+            until,
+        });
+        answer(on)
     }
 
     /// Answers a question with the bytes of the contract, section 4.
@@ -417,7 +473,7 @@ impl Help {
         let fresh: [u8; 32] = bytes(&ask.fresh)?;
         let sig: [u8; 64] = bytes(&ask.sig)?;
         if ask.v != 1 {
-            return Err(No::Failed);
+            return Err(No::Question);
         }
         let state = &mut *state;
         let on = state.on.as_mut().ok_or(No::Off)?;
@@ -483,17 +539,20 @@ impl Helps for Help {
 
 /// Counts one more question of an iPhone, if it may ask now.
 fn count(questions: &mut Option<Questions>, now: Duration) -> Result<(), No> {
-    let over = |q: &Questions| q.full.unwrap_or(q.first + QUESTIONS_WITHIN);
+    let counts = |q: &Questions| match q.full {
+        Some(full) => now < full + THEN_WAITS,
+        None => now <= q.first + QUESTIONS_WITHIN,
+    };
     let q = match questions {
-        Some(q) if now < over(q) + THEN_WAITS => q,
-        // The first one, or it has waited.
+        Some(q) if counts(q) => q,
+        // The first one, or the first of a new count.
         _ => questions.insert(Questions {
             first: now,
             count: 0,
             full: None,
         }),
     };
-    if q.count > 0 && now >= over(q) {
+    if q.full.is_some() {
         return Err(No::Enough);
     }
     q.count += 1;

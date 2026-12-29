@@ -6,15 +6,18 @@
 //! * **No value, key, nonce or place stands in a log, in an error or in what `Debug` prints.** So a refusal never
 //!   says why, and the error of a library that quotes what it has read is left out.
 //!
-//! What asks Apple's framework is behind [`ThisMac`]: it needs a Mac, and the account of its owner.
+//! What asks Apple's framework is behind [`ThisMac`]: it needs a Mac, and the account of its owner
+//! ([`this_mac`]).
 
-#![forbid(unsafe_code)]
+// Only what speaks with that framework needs it.
+#![deny(unsafe_code)]
 
 mod help;
 mod state;
 #[cfg(test)]
 mod tests;
+pub mod this_mac;
 mod words;
 
-pub use help::{Help, No, Phone, Seen, ThisMac, MOST_PHONES};
-pub use state::{words, FILE};
+pub use help::{Help, No, Phone, Seen, ThisMac, MAX_VALUES, MOST_PHONES};
+pub use state::FILE;

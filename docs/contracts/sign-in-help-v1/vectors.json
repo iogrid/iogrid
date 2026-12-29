@@ -62,6 +62,11 @@
       "status": 429
     },
     {
+      "body": "{\"error\":{\"code\":\"bad_question\",\"message\":\"The question did not arrive whole. Ask again.\"}}",
+      "code": "bad_question",
+      "status": 400
+    },
+    {
       "body": "{\"error\":{\"code\":\"mac_failed\",\"message\":\"Your Mac could not say it.\"}}",
       "code": "mac_failed",
       "status": 502
@@ -124,15 +129,15 @@
     },
     {
       "body": "{\"phone\":\"gTl3Dqh9F19Wo1Rmw0x-zMuNipG07jeiXfYPW4_Js5Q\",\"proof\":\"bS-snyclD3A0PmgLZrqoT5Sn7kQ9bx8IdXjIgZdAdoc\",\"v\":2}",
-      "code": "mac_failed",
+      "code": "bad_question",
       "name": "another version",
-      "status": 502
+      "status": 400
     },
     {
       "body": "{\"phone\":\"gTl3Dqh9F19Wo1Rmw0x-zMuNipG07jeiXfYPW4_Js5Q\",\"v\":1}",
-      "code": "mac_failed",
+      "code": "bad_question",
       "name": "without a proof",
-      "status": 502
+      "status": 400
     }
   ],
   "wrong_questions": [
@@ -187,31 +192,31 @@
     },
     {
       "body": "{\"fresh\":\"Xf7dO2vUf2-ijuFdlp1bsOpTd01Ii9r53xxuASSz7yI\",\"nonce\":\"BQUFBQUFBQUFBQUFBQUF\",\"phone\":\"gTl3Dqh9F19Wo1Rmw0x-zMuNipG07jeiXfYPW4_Js5Q\",\"sig\":\"46Q6tD5H9UW2fExoKL-2PeCJSP4RMqamYeAPSO75DtyhVpw3AFTUrG4-sPE5K3L5ruXjCtebVIK9MOEVDlOqAg\",\"time\":1800000000,\"v\":1}",
-      "code": "mac_failed",
+      "code": "bad_question",
       "name": "a nonce of 15 bytes",
       "now": 1800000000,
-      "status": 502
+      "status": 400
     },
     {
       "body": "{\"fresh\":\"Xf7dO2vUf2-ijuFdlp1bsOpTd01Ii9r53xxuASSz7yI\",\"nonce\":\"BQUFBQUFBQUFBQUFBQUFBQ==\",\"phone\":\"gTl3Dqh9F19Wo1Rmw0x-zMuNipG07jeiXfYPW4_Js5Q\",\"sig\":\"46Q6tD5H9UW2fExoKL-2PeCJSP4RMqamYeAPSO75DtyhVpw3AFTUrG4-sPE5K3L5ruXjCtebVIK9MOEVDlOqAg\",\"time\":1800000000,\"v\":1}",
-      "code": "mac_failed",
+      "code": "bad_question",
       "name": "a nonce with = at its end",
       "now": 1800000000,
-      "status": 502
+      "status": 400
     },
     {
       "body": "{\"fresh\":\"Xf7dO2vUf2-ijuFdlp1bsOpTd01Ii9r53xxuASSz7yI\",\"nonce\":\"BQUFBQUFBQUFBQUFBQUFBQ\",\"phone\":\"gTl3Dqh9F19Wo1Rmw0x-zMuNipG07jeiXfYPW4_Js5Q\",\"sig\":\"46Q6tD5H9UW2fExoKL-2PeCJSP4RMqamYeAPSO75DtyhVpw3AFTUrG4-sPE5K3L5ruXjCtebVIK9MOEVDlOqAg\",\"time\":1800000000,\"v\":2}",
-      "code": "mac_failed",
+      "code": "bad_question",
       "name": "another version",
       "now": 1800000000,
-      "status": 502
+      "status": 400
     },
     {
       "body": "{\"fresh\":\"Xf7dO2vUf2-ijuFdlp1bsOpTd01Ii9r53xxuASSz7yI\",\"nonce\":\"BQUFBQUFBQUFBQUFBQUFBQ\",\"phone\":\"gTl3Dqh9F19Wo1Rmw0x-zMuNipG07jeiXfYPW4_Js5Q\",\"sig\":null,\"time\":1800000000,\"v\":1}",
-      "code": "mac_failed",
+      "code": "bad_question",
       "name": "without a signature",
       "now": 1800000000,
-      "status": 502
+      "status": 400
     }
   ]
 }

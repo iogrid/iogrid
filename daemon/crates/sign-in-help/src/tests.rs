@@ -29,12 +29,13 @@ const NONCE: [u8; 16] = [5; 16];
 const TIME: u64 = 1_800_000_000;
 const VALUES: &str = r#"{"one_time_password":"bWFkZS11cC1wYXNzd29yZA==","machine_id":"bWFkZS11cC1tYWNoaW5l","serial_number":"MADEUP000001","machine_number":"00000000-0000-4000-8000-000000000001","model":"MadeUp1,1","macos":"26.0.1","build":"99Z999","cfnetwork":"9999.1.2","darwin":"25.9.9","version":1,"time":1800000000}"#;
 
-const ALL: [No; 6] = [
+const ALL: [No; 7] = [
     No::NotLetIn,
     No::Clock,
     No::Off,
     No::Macos,
     No::Enough,
+    No::Question,
     No::Failed,
 ];
 
@@ -238,7 +239,7 @@ impl Mac {
 
 // ---- the vectors ----
 
-fn vectors() -> Value {
+pub(crate) fn vectors() -> Value {
     serde_json::from_str(include_str!(
         "../../../../docs/contracts/sign-in-help-v1/vectors.json"
     ))
@@ -313,20 +314,25 @@ fn make_vectors() {
             "a nonce of 15 bytes",
             TIME,
             changed("nonce", encode(&[5; 15]).into()),
-            No::Failed,
+            No::Question,
         ),
         refused(
             "a nonce with = at its end",
             TIME,
             changed("nonce", format!("{}==", encode(&NONCE)).into()),
-            No::Failed,
+            No::Question,
         ),
-        refused("another version", TIME, changed("v", 2.into()), No::Failed),
+        refused(
+            "another version",
+            TIME,
+            changed("v", 2.into()),
+            No::Question,
+        ),
         refused(
             "without a signature",
             TIME,
             changed("sig", Value::Null),
-            No::Failed,
+            No::Question,
         ),
     ];
     let proven = |phone: &[u8; 32], secret: &[u8; 32], place: &Place, mac: &[u8; 32]| {
@@ -366,12 +372,12 @@ fn make_vectors() {
         refused(
             "another version",
             join_body(&phone, &good_proof).replace("\"v\":1", "\"v\":2"),
-            No::Failed,
+            No::Question,
         ),
         refused(
             "without a proof",
             json!({"v": 1, "phone": encode(&phone)}).to_string(),
-            No::Failed,
+            No::Question,
         ),
     ];
     let info = words::info(&here, &NONCE, &fresh);
@@ -462,7 +468,6 @@ async fn joining_is_as_the_vectors_say() {
     let seen = mac.help.see();
     assert_eq!(seen.phones[0].key, text(&v["phone"], "public_key"));
     assert!(!seen.waits, "it is good once");
-    assert_eq!(mac.help.join(PLACE, body.as_bytes()), Err(No::NotLetIn));
 
     let here = place(text(&v, "place"));
     let (mac, phone) = (public(&MAC), public(&PHONE));
@@ -508,7 +513,10 @@ async fn a_question_is_as_the_vectors_say() {
     let answer = mac.help.ask(PLACE, body).await.unwrap();
     let opened = opens(&public(&MAC), &place(PLACE), &NONCE, &answer).unwrap();
     assert_eq!(opened, VALUES.as_bytes());
-    assert_eq!(mac.help.see().helped, Some(TIME));
+    let seen = mac.help.see();
+    assert_eq!(seen.helped, Some(TIME));
+    let words = seen.words().unwrap();
+    assert!(words.starts_with("on, 1 iPhone is let in, it helped last on 2027-01-1"));
     // Twice is once.
     assert_eq!(mac.help.ask(PLACE, body).await, Err(No::Failed));
 }
@@ -587,10 +595,10 @@ async fn iogrid_itself_is_not_let_in() {
     assert_ne!(good, swapped);
     assert_eq!(mac.help.join(&at, swapped.as_bytes()), Err(No::NotLetIn));
     mac.help.join(&at, good.as_bytes()).unwrap();
-    // What it has seen is worth nothing afterwards, also not with the next code.
-    assert_eq!(mac.help.join(&at, good.as_bytes()), Err(No::NotLetIn));
+    // What it has seen is worth nothing to it afterwards, also not with the next code.
+    assert_eq!(mac.help.join(&at, swapped.as_bytes()), Err(No::NotLetIn));
     mac.help.invite().unwrap();
-    assert_eq!(mac.help.join(&at, good.as_bytes()), Err(No::NotLetIn));
+    assert_eq!(mac.help.join(&at, swapped.as_bytes()), Err(No::NotLetIn));
     let keys: Vec<_> = mac.help.see().phones.into_iter().map(|p| p.key).collect();
     assert_eq!(keys, [ours]);
     assert_eq!(mac.framework.asked.load(SeqCst), 0);
@@ -631,6 +639,55 @@ async fn a_code_is_good_for_five_minutes_and_five_iphones_get_in() {
         .map(|s| encode(&public(&[s; 32])))
         .into();
     assert_eq!(keys, want);
+}
+
+/// The code is used up, and the person stands there with an iPhone that has heard nothing.
+#[tokio::test]
+async fn a_lost_answer_is_given_again_to_the_same_iphone_only() {
+    let mac = Mac::on(&[]);
+    let list = || std::fs::read_to_string(mac.dir.path().join(FILE)).unwrap();
+    let code = mac.help.invite().unwrap();
+    let (first, other) = (joins(&code, &PHONE), joins(&code, &[9; 32]));
+    let join = |body: &str| mac.help.join(PLACE, body.as_bytes());
+    let answer = join(&first).unwrap();
+    mac.asks(1).await.unwrap();
+    let before = list();
+    mac.wait(299);
+    assert_eq!(join(&first).as_ref(), Ok(&answer));
+    assert_eq!(join(&first).as_ref(), Ok(&answer), "as often as it asks");
+    assert_eq!(list(), before);
+    assert_eq!(mac.help.see().phones.len(), 1);
+    // The same code with another iPhone, and the same iPhone with another proof.
+    let wrong = join_body(&public(&PHONE), &encode(&[7; 32]));
+    for body in [&other, &wrong] {
+        assert_eq!(join(body), Err(No::NotLetIn));
+    }
+    // The owner makes the next code meanwhile. That one stays for the next iPhone.
+    let next = mac.help.invite().unwrap();
+    assert_eq!(join(&first).as_ref(), Ok(&answer));
+    assert!(mac.help.see().waits);
+    mac.paused.store(true, SeqCst);
+    assert_eq!(join(&first), Err(No::Off));
+    mac.paused.store(false, SeqCst);
+    mac.wait(1);
+    assert_eq!(join(&first), Err(No::NotLetIn), "five minutes are over");
+
+    // Taken out is out. Only a new code lets it in again.
+    let again = joins(&next, &PHONE);
+    join(&again).unwrap();
+    mac.help.take_out(&encode(&public(&PHONE))).unwrap();
+    assert_eq!(join(&again), Err(No::NotLetIn));
+    assert!(mac.help.see().phones.is_empty());
+
+    // Only the last one is remembered, and nothing over a new start.
+    let bodies = [10, 11].map(|seed| joins(&mac.help.invite().unwrap(), &[seed; 32]));
+    assert_eq!(join(&bodies[0]), Err(No::NotLetIn), "a newer code is there");
+    join(&bodies[1]).unwrap();
+    let after = mac.after_a_new_start().join(PLACE, bodies[1].as_bytes());
+    assert_eq!(after, Err(No::NotLetIn));
+    let last = joins(&mac.help.invite().unwrap(), &[12; 32]);
+    join(&last).unwrap();
+    assert_eq!(join(&bodies[1]), Err(No::NotLetIn));
 }
 
 #[tokio::test(start_paused = true)]
@@ -682,7 +739,7 @@ async fn off_a_pause_and_taking_out_count_at_once() {
 }
 
 #[tokio::test]
-async fn forty_questions_in_two_minutes_and_then_a_wait() {
+async fn forty_questions_in_thirty_minutes_and_then_a_wait() {
     let mac = Mac::on(&[public(&PHONE), public(&[8; 32])]);
     for number in 0..40 {
         mac.asks(number).await.unwrap();
@@ -699,14 +756,27 @@ async fn forty_questions_in_two_minutes_and_then_a_wait() {
     mac.wait(599);
     assert_eq!(mac.asks(41).await, Err(No::Enough));
     mac.wait(1);
-    mac.asks(42).await.unwrap();
-    // Two minutes after the first one it is over as well.
-    mac.wait(119);
-    mac.asks(43).await.unwrap();
+    // A new count. Whoever waits long for a code of Apple is not locked out.
+    for number in 42..81 {
+        mac.asks(number).await.unwrap();
+    }
+    mac.wait(30 * 60);
+    mac.asks(81).await.unwrap();
+    // That was the 40th, in the last second. The wait is not shorter for that.
     mac.wait(1);
-    assert_eq!(mac.asks(44).await, Err(No::Enough));
-    mac.wait(600);
-    mac.asks(45).await.unwrap();
+    assert_eq!(mac.asks(82).await, Err(No::Enough));
+    mac.wait(599);
+    mac.asks(83).await.unwrap();
+
+    // Later than 30 minutes after the first one there is a new count, without a wait.
+    for number in 84..122 {
+        mac.asks(number).await.unwrap();
+    }
+    mac.wait(30 * 60 + 1);
+    for number in 122..162 {
+        mac.asks(number).await.unwrap();
+    }
+    assert_eq!(mac.asks(162).await, Err(No::Enough));
 }
 
 #[tokio::test]
@@ -755,8 +825,8 @@ async fn a_question_that_is_none() {
     mac.help.ask(PLACE, body.as_bytes()).await.unwrap();
     long["later"] = "x".repeat(1024).into();
     for body in [long.to_string().as_bytes(), b"", b"[]", b"\xff"] {
-        assert_eq!(mac.help.ask(PLACE, body).await, Err(No::Failed));
-        assert_eq!(mac.help.join(PLACE, body), Err(No::Failed));
+        assert_eq!(mac.help.ask(PLACE, body).await, Err(No::Question));
+        assert_eq!(mac.help.join(PLACE, body), Err(No::Question));
     }
     // With this key everybody could open the answer.
     let small = Question {
@@ -774,16 +844,17 @@ async fn its_file_is_closed_for_everybody_else_and_whole() {
     use std::os::unix::fs::PermissionsExt;
     let mac = Mac::new();
     let file = mac.dir.path().join(FILE);
-    assert_eq!(crate::words(mac.dir.path()), "");
+    let words = || mac.help.see().words();
+    assert_eq!(words(), None);
     mac.help.switch(true).unwrap();
-    assert_eq!(crate::words(mac.dir.path()), "on, no iPhone is let in");
+    assert_eq!(words().unwrap(), "on, no iPhone is let in");
     let mode = || std::fs::metadata(&file).unwrap().permissions().mode() & 0o777;
     assert_eq!(mode(), 0o600);
     let code = mac.help.invite().unwrap();
     let body = joins(&code, &PHONE);
     mac.help.join(&mac.at(), body.as_bytes()).unwrap();
     assert_eq!(mode(), 0o600);
-    assert_eq!(crate::words(mac.dir.path()), "on, 1 iPhone is let in");
+    assert_eq!(words().unwrap(), "on, 1 iPhone is let in");
     // The secret of a code is nowhere on the disk.
     let secret = code.rsplit_once(':').unwrap().1;
     let on_disk = std::fs::read_to_string(&file).unwrap();
@@ -809,5 +880,4 @@ async fn its_file_is_closed_for_everybody_else_and_whole() {
     // What cannot be read is off.
     let broken = mac.after_a_new_start();
     assert!(!broken.see().on && broken.place().borrow().is_none());
-    assert!(crate::words(mac.dir.path()).starts_with("off, because"));
 }

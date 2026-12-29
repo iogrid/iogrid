@@ -16,7 +16,7 @@ use hyper::Request;
 use hyper_util::rt::{TokioExecutor, TokioIo};
 use iogrid_line::{Message, PROTOCOL};
 use iogrid_pass::{decode, encode};
-use iogrid_sign_in_help::{words, Help, No, ThisMac, FILE};
+use iogrid_sign_in_help::{Help, No, ThisMac, FILE};
 use parking_lot::Mutex;
 use ring::hmac;
 use ring::signature::{Ed25519KeyPair, KeyPair};
@@ -217,15 +217,19 @@ async fn nothing_of_it_stands_in_a_log_or_an_error() {
     let mut said = Vec::new();
     let mut refused = Vec::new();
     let mut phone = IPhone::new();
-    let joins = phone.reads(&help.invite().unwrap());
+    let code = help.invite().unwrap();
+    let joins = phone.reads(&code);
+    let mut late = IPhone::new();
+    let comes_late = late.reads(&code);
     assert_eq!(phone.place, place);
     let other = joins.replace("\"proof\":\"", "\"proof\":\"AA");
     for (body, want) in [
-        ("{}", 502),
-        (&other, 502),
+        ("{}", 400),
+        (&other, 400),
         (&joins, 200),
-        // The code is good once.
-        (&joins, 403),
+        // The answer can get lost, and the code is good for one iPhone.
+        (&joins, 200),
+        (&comes_late, 403),
     ] {
         let (status, body) = service.post("join", &place, body).await;
         assert_eq!(status, want);
@@ -233,6 +237,7 @@ async fn nothing_of_it_stands_in_a_log_or_an_error() {
             said.push(String::from_utf8(body).unwrap());
         }
     }
+    phone.secrets.append(&mut late.secrets);
     let good = phone.asks(|_| {});
     let (status, answer) = service.post("ask", &place, &good).await;
     assert_eq!((status, &answer[..8]), (200, &b"IOGRIDH1"[..]));
@@ -240,9 +245,9 @@ async fn nothing_of_it_stands_in_a_log_or_an_error() {
     refused.push((good, No::Failed));
     for (name, value, no) in [
         ("time", json!(1), No::NotLetIn),
-        ("nonce", json!("AAAA"), No::Failed),
-        ("phone", json!("AAAA"), No::Failed),
-        ("v", json!(2), No::Failed),
+        ("nonce", json!("AAAA"), No::Question),
+        ("phone", json!("AAAA"), No::Question),
+        ("v", json!(2), No::Question),
     ] {
         refused.push((phone.asks(|body| body[name] = value), no));
     }
@@ -250,11 +255,11 @@ async fn nothing_of_it_stands_in_a_log_or_an_error() {
     let secrets: Vec<String> = phone.secrets.iter().map(|s| encode(s)).collect();
     for secret in &secrets {
         for name in ["v", "time"] {
-            refused.push((phone.asks(|body| body[name] = json!(secret)), No::Failed));
+            refused.push((phone.asks(|body| body[name] = json!(secret)), No::Question));
         }
         let wrong = json!({"v": 1, "phone": [secret], "proof": {secret: 1}});
-        refused.push((wrong.to_string(), No::Failed));
-        refused.push((format!("{{\"{secret}"), No::Failed));
+        refused.push((wrong.to_string(), No::Question));
+        refused.push((format!("{{\"{secret}"), No::Question));
     }
     for (body, want) in refused {
         let (status, body) = service.post("ask", &place, &body).await;
@@ -270,7 +275,7 @@ async fn nothing_of_it_stands_in_a_log_or_an_error() {
     let (status, _) = service.post("ask", &elsewhere, "{}").await;
     assert_eq!(status, No::Off.status());
     said.push(format!("{:?}", help.place()));
-    said.push(words(dir.path()));
+    said.push(help.see().words().unwrap());
 
     // Files that are half right.
     let text = std::fs::read_to_string(&file).unwrap();
@@ -289,7 +294,6 @@ async fn nothing_of_it_stands_in_a_log_or_an_error() {
         wrong[name] = value;
         std::fs::write(&file, wrong.to_string()).unwrap();
         assert!(!open().see().on, "{name}");
-        said.push(words(dir.path()));
     }
     help.switch(false).unwrap();
     end.send_replace(true);

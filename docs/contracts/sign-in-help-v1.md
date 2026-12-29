@@ -10,6 +10,8 @@ An iPhone asks the Mac of its own person for nine values that signing in to Appl
 
 All keys and random bytes are base64url without `=`. In what is signed, `|` puts bytes one after the other and `00` is one zero byte; keys, the secret and the nonce are their raw bytes, `place` is its 32 letters, and a number has 8 bytes, the highest first.
 
+The iPhone calls `https://build.iogrid.org`.
+
 ## 1. Keys
 
 | Key | Whose | Where |
@@ -38,6 +40,8 @@ iogrid-help:1:<place>:<mac>:<secret, 32 random bytes>
 
 The answer is `{"v": 1, "sig": "..."}`, signed by `mac` over `iogrid sign-in help 1 joined` `00` | place | phone. The iPhone keeps `place` and `mac` only when that is right.
 
+An answer can get lost on the way. So the Mac gives the same answer again to the same `phone` with the same `proof`, until the five minutes of the code are over, unless the iPhone has been taken out meanwhile. That lets nobody else in and changes nothing in the list. Another `phone` gets nothing with a used code. The Mac knows this of the last iPhone that it has let in, in memory only.
+
 A wrong proof does not end the code. The Mac takes five iPhones. Its page shows each with the day, and one click takes it out.
 
 ## 3. A question
@@ -53,11 +57,11 @@ A wrong proof does not end the code. The Mac takes five iPhones. Its page shows 
 The Mac looks at these in this order and answers when all of them hold:
 
 1. The service is on, the Mac is not paused, and `place` is its own. Else `off`.
-2. The question has at most 1 KB and all its fields. Else `mac_failed`. A field that the Mac does not know is left out.
+2. The question has at most 1 KB, `v` is 1, and all its fields are there and of the right length. Else `bad_question`. A field that the Mac does not know is left out.
 3. The iPhone is let in and the signature is right. Else `not_let_in`.
 4. `time` is at most 30 s from its own clock. Else `clock`.
 5. The nonce is new. It is kept for 2 minutes, and not over a restart of the Mac's service. Else `mac_failed`.
-6. Fewer than 40 questions of this iPhone since its first, and that was less than 2 minutes ago. Else `enough`: after the 40th question, or 2 minutes after the first, the iPhone waits 10 minutes.
+6. This iPhone has asked fewer than 40 questions within 30 minutes from the first one. Else `enough`: after the 40th it waits 10 minutes, and then a new count begins. A question that comes later than 30 minutes after the first begins a new count too, but not during that wait.
 
 Before it answers it looks again whether the service is on and the iPhone still let in: off, a pause and taking out count at once.
 
@@ -84,7 +88,7 @@ Inside is JSON, nine texts and two numbers:
 | `time` | when they were read, in seconds since 1970 |
 | `version` | 1 |
 
-**The iPhone checks the signature first, opens, uses it for one request and wipes it.** Nothing of it goes to the Keychain, the disk, a log or the text of an error.
+**The iPhone checks the signature first, opens, uses it for at most one minute, in memory only, and wipes it.** Nothing of it goes to the Keychain, the disk, a log or the text of an error.
 
 ## 5. When there is no answer
 
@@ -98,6 +102,7 @@ Inside is JSON, nine texts and two numbers:
 | 423 | `off` | Mac | Switched off or paused at the Mac |
 | 426 | `macos` | Mac | This macOS does not give it. The Mac's program knows macOS 15 to 26 |
 | 429 | `enough` | Mac or ioGrid | Again in ten minutes |
+| 400, 408, 413 | `bad_question` | Mac or ioGrid | The question did not arrive whole, cannot be read, or is too long. The Mac says 400 for all of these |
 | 502 | `mac_failed` | Mac or ioGrid | The Mac could not say it. Never why: a reason could hold a value. Also when its owner has not signed in at the Mac since its last start |
 
 ioGrid repeats no question. A question has at most 1 KB, an answer 8 KB. ioGrid's own limit is 60 questions in a minute for each `place`.
