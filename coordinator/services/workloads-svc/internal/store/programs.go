@@ -25,6 +25,9 @@ type Offer struct {
 	DiskMiB       int
 	// Internet: its owner has said yes to the use of his line.
 	Internet bool
+	// Guard is how far the program there protects its owner and the customer from each other, 0 if it does not say
+	// (docs/contracts/programs-v1.md, 3).
+	Guard int
 	// AI are the models that it could begin with now, by our own programs outside of any place for customers'
 	// code (docs/adr/0019). What such an order needs beside the name the computer knows itself.
 	AI []string

@@ -35,7 +35,7 @@ func (e *buildEnv) computer(id, owner string) store.Mac {
 	defer e.mu.Unlock()
 	e.trusted[id] = Trust{OwnerUserID: owner, Country: "DE"}
 	return store.Mac{ProviderID: id, Protocol: 2, Platforms: []string{store.PlatformProgram}, Address: "home of " + id,
-		Program: store.Offer{Processor: "amd64", CPUs: 4, MemoryMiB: 8192, DiskMiB: 50000}}
+		Program: store.Offer{Processor: "amd64", CPUs: 4, MemoryMiB: 8192, DiskMiB: 50000, Guard: 1}}
 }
 
 // run orders a copy of a program that stays.
@@ -109,6 +109,7 @@ func TestPrograms_OnlyAComputerThatCanGiveAllOfIt(t *testing.T) {
 		{"its owner has paused it", nil, func(_ *store.Mac, t *Trust) { t.Paused = true }, notOffered},
 		{"it needs a new version first", nil, func(_ *store.Mac, t *Trust) { t.MustHave = "0.2.0" }, notOffered},
 		{"it does not understand protocol 2", nil, func(m *store.Mac, _ *Trust) { m.Protocol = 1 }, oldProgram},
+		{"it is from before the protections for a customer's program", nil, func(m *store.Mac, _ *Trust) { m.Program.Guard = 0 }, oldProgram},
 		{"another processor", order(func(p *store.ProgramSpec) { p.Processor = "arm64" }), nil, wrongProcessor},
 		{"too few processors", order(func(p *store.ProgramSpec) { p.CPUs = 5 }), nil, noMemory},
 		{"as many as it has", order(func(p *store.ProgramSpec) { p.CPUs, p.MemoryMiB = 4, 8192 }), nil, fits},
@@ -950,7 +951,7 @@ func TestPrograms_TakeNoPlaceOfABuild(t *testing.T) {
 	m := e.androidMac("mac", 1, 32<<10)
 	e.trusted["mac"] = Trust{Trusted: true, OwnerUserID: "owner a"}
 	m.Platforms = append(m.Platforms, store.PlatformProgram)
-	m.Address, m.Program = "home", store.Offer{Processor: "arm64", CPUs: 4, MemoryMiB: 8192, DiskMiB: 50000}
+	m.Address, m.Program = "home", store.Offer{Processor: "arm64", CPUs: 4, MemoryMiB: 8192, DiskMiB: 50000, Guard: 1}
 	arm := func(w *store.Workload) { w.Program.Processor = "arm64" }
 	first := e.run(d, "p", 1, 1, arm)
 	e.stage(d, e.hands(d, m, first), store.StageReady)

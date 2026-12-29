@@ -71,7 +71,7 @@ func (c *computer) polls(t *testing.T, query string) []runOnComputer {
 	return got.Assignments
 }
 
-const takesPrograms = "protocol=2&platforms=program&processor=amd64&program_cpus=4&program_memory_mib=8192&program_disk_mib=40000"
+const takesPrograms = "protocol=2&platforms=program&processor=amd64&program_guard=1&program_cpus=4&program_memory_mib=8192&program_disk_mib=40000"
 
 // stays lets the computer go on asking, as a real one does all the time, until the test ends.
 func (c *computer) stays(t *testing.T) {
