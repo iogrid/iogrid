@@ -437,7 +437,7 @@ spec:
   # Requests to a customer's own program on somebody's computer, whatever path it has, and to the door for AI
   # (ADR 0014). The orders for programs are above, at build-gateway.
   - kind: Rule
-    match: Host(`build.iogrid.org`) && (PathRegexp(`^/v1/programs/[^/]+/http(/.*)?$`) || PathRegexp(`^/v1/ai/(chat/completions|audio/(transcriptions|speech))$`))
+    match: Host(`build.iogrid.org`) && (PathRegexp(`^/v1/programs/[^/]+/http(/.*)?$`) || PathRegexp(`^/v1/ai/(models|chat/completions|audio/(transcriptions|speech))$`))
     middlewares:
     - name: from-outside
     priority: 100

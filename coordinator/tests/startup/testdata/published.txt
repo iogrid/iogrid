@@ -116,6 +116,7 @@ build-gateway GET /v1/programs/{id}/logs 503
 program-gateway GET /v1/line 503
 program-gateway GET /v1/programs/{id}/http 503
 program-gateway POST /v1/programs/{id}/http/{...} 503 x
+program-gateway GET /v1/ai/models 503
 program-gateway POST /v1/ai/chat/completions 503 {}
 program-gateway POST /v1/ai/audio/transcriptions 503 x
 program-gateway POST /v1/ai/audio/speech 503 {}
