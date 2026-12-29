@@ -1,0 +1,33 @@
+[package]
+name = "iogrid-sign-in-help"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+description = "Help with signing in: an iPhone asks the Mac of its own person for nine values, and only it can read them."
+
+[lib]
+name = "iogrid_sign_in_help"
+path = "src/lib.rs"
+
+[dependencies]
+async-trait = { workspace = true }
+chrono = { workspace = true }
+iogrid-line = { workspace = true }
+iogrid-pass = { workspace = true }
+iogrid-transport = { workspace = true }
+parking_lot = { workspace = true }
+rand = "0.8"
+ring = "0.17"
+serde = { workspace = true }
+serde_json = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+zeroize = "1"
+
+[dev-dependencies]
+hpke = { version = "0.15", default-features = false, features = ["aes", "alloc", "x25519"] }
+tempfile = "3"
+tokio = { workspace = true, features = ["test-util"] }

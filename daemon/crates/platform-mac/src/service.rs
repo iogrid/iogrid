@@ -32,6 +32,11 @@ pub const ADMINS: u32 = 80;
 /// What the person may see: the folder belongs to root, and `run` in it to the service.
 pub(crate) const PUBLIC: &str = "/Library/Application Support/iogrid";
 const LOGS: &str = "/private/var/log/iogrid";
+/// The icon at the top of the screen. The package brings it, or an update.
+pub(crate) const APP: &str = "/Applications/iogridd.app";
+/// What launchd knows of it, in the session of the person.
+#[cfg(unix)]
+pub(crate) const ICON_LABEL: &str = "io.iogrid.statusbar";
 
 /// Files of iogridd in the folder `~/.iogrid` of a person, where older versions ran. The
 /// person's own files may lie beside them.
@@ -50,7 +55,9 @@ const FILES: [&str; 10] = [
 const FOLDERS: [&str; 2] = ["run", "ios-builds"];
 /// What else the service has in its state folder. That is also the home of its account, and
 /// the last two are what macOS puts there. `installer/install.sh` has all these names too.
-const OF_THE_SERVICE: [&str; 11] = [
+const OF_THE_SERVICE: [&str; 12] = [
+    // Help with signing in (the crate sign-in-help).
+    "sign-in-help.json",
     "connect.json",
     "iogridd.log",
     "update-wanted",
@@ -227,7 +234,7 @@ impl Mac {
         self.end_account()?;
         say("removed the service".into());
         self.empty(state, &mut left, say);
-        for folder in [&self.at(PUBLIC), &self.at(LOGS)] {
+        for folder in [&self.at(PUBLIC), &self.at(LOGS), &self.at(APP)] {
             if folder.exists() && remove(folder, &mut left) {
                 say(format!("removed {}", folder.display()));
             }
@@ -425,9 +432,9 @@ impl Mac {
         }
     }
 
-    /// Take away what older versions left in the account of a person, but nothing that is
-    /// not iogridd's. What stays goes into `left`.
-    /// Returns whether there was anything.
+    /// Take away what older versions left in the account of a person, and what this one has
+    /// there ([`crate::agent`] and the icon), but nothing that is not iogridd's. What stays goes
+    /// into `left`. Returns whether there was anything.
     #[cfg(unix)]
     fn remove_agent(
         &self,
@@ -438,7 +445,13 @@ impl Mac {
     ) -> bool {
         let mut found = false;
         let agents = self.real(&home.join("Library/LaunchAgents"), uid);
-        for name in ["org.iogrid.daemon", "io.iogrid.daemon", "org.iogrid"] {
+        for name in [
+            "org.iogrid.daemon",
+            "io.iogrid.daemon",
+            "org.iogrid",
+            crate::agent::LABEL,
+            ICON_LABEL,
+        ] {
             let Some(agents) = &agents else { break };
             let file = agents.join(format!("{name}.plist"));
             if !file.exists() {
@@ -715,6 +728,8 @@ esac
                 "usr/local/iogrid/update/0.1.8.pkg",
                 "Library/Application Support/iogrid/installed-by",
                 "private/var/log/iogrid/iogridd.log",
+                "Applications/iogridd.app/Contents/MacOS/iogridd-statusbar",
+                "Applications/Another.app/Contents/Info.plist",
                 "private/var/iogrid/key.pem",
                 "private/var/iogrid/tart/vms/iogridd-image-26.5-one/disk.img",
             ] {
@@ -785,6 +800,8 @@ esac
             assert_eq!(test.read("account"), "");
             assert!(!test.path("private/var/iogrid").exists());
             assert!(!test.path("private/var/log/iogrid").exists());
+            assert!(!test.path("Applications/iogridd.app").exists());
+            assert!(test.path("Applications/Another.app").exists());
             assert!(!test.mac().has_service());
             // Of the programs only the one stays that the person has started.
             let programs = std::fs::read_dir(test.path("usr/local/iogrid")).unwrap();
@@ -897,8 +914,14 @@ esac
         test.put("home/.iogrid/signing.key", "");
         test.put("home/.iogrid/ios-builds/iogridd-ios-x/a", "");
         test.put("home/.iogrid/id_ed25519", "mine");
-        test.put(&format!("{agents}/org.iogrid.daemon.plist"), "");
-        test.put(&format!("{agents}/com.example.plist"), "");
+        let ours = [
+            "org.iogrid.daemon",
+            "org.iogrid.sign-in-help",
+            "io.iogrid.statusbar",
+        ];
+        for name in ours.iter().chain(&["com.example"]) {
+            test.put(&format!("{agents}/{name}.plist"), "");
+        }
         let mut said = String::new();
         let mut say = |line: String| said += &line;
         let mut left = Vec::new();
@@ -906,9 +929,10 @@ esac
         test.mac().remove_agent(&home, 501, &mut left, &mut say);
         assert_eq!(left, [""; 0]);
         assert!(said.contains("other files are there"), "{said}");
-        assert!(test
-            .read("calls")
-            .contains("launchctl bootout gui/501/org.iogrid.daemon"));
+        for name in ours {
+            let call = format!("launchctl bootout gui/501/{name}\n");
+            assert!(test.read("calls").contains(&call), "{name}");
+        }
         let there = |folder: &str| {
             let entries = std::fs::read_dir(test.path(folder)).unwrap();
             let names = entries.map(|e| e.unwrap().file_name().into_string().unwrap());

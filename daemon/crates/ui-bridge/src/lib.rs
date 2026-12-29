@@ -10,6 +10,8 @@
 //!  * `GET  /healthz`        — liveness probe (used by installers).
 //!  * `GET  /connect`        — the way back from the website, see [`door`]. Only where the
 //!    program has a [`Door`].
+//!  * `GET  /services`       — what the owner lets this Mac do, see [`services`]. Only where the
+//!    program has it.
 //!
 //! Binds to `127.0.0.1:7777` by default (loopback only). The pairing
 //! endpoint enforces a one-shot token; every subsequent call to a
@@ -26,6 +28,7 @@
 #![deny(missing_docs)]
 
 pub mod door;
+pub mod services;
 
 use std::convert::Infallible;
 use std::sync::Arc;
@@ -48,6 +51,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast;
 
 pub use door::Door;
+pub use services::Services;
 
 /// One audit-stream event.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -201,6 +205,8 @@ pub struct BridgeState {
     pub pair_handler: Option<Arc<dyn PairHandler>>,
     /// Lets the browser of this machine connect it. When `None`, there is no such page.
     pub door: Option<Arc<dyn Door>>,
+    /// What this Mac does, for its owner. When `None`, there is no such page.
+    pub services: Option<Arc<dyn Services>>,
     /// Pairing-derived bearer token (#438). When `Some(token)`, every
     /// protected route (`/state`, `/config`, `/earnings`, `/audit/*`)
     /// requires `Authorization: Bearer <token>` and
@@ -231,6 +237,7 @@ impl Default for BridgeState {
             filter: None,
             pair_handler: None,
             door: None,
+            services: None,
             bearer_token: Arc::new(Mutex::new(None)),
         }
     }
@@ -402,6 +409,9 @@ pub async fn serve(listener: tokio::net::TcpListener, state: BridgeState) -> std
     let mut routes = router(state.clone());
     if let Some(door) = state.door {
         routes = routes.merge(door::router(door, &address.to_string()));
+    }
+    if let Some(services) = state.services {
+        routes = routes.merge(services::router(services, &address.to_string()));
     }
     axum::serve(listener, routes)
         .await

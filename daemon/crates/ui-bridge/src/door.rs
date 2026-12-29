@@ -112,18 +112,25 @@ impl Here {
     }
 }
 
-fn is(headers: &HeaderMap, name: header::HeaderName, value: &str) -> bool {
+/// Whether a page of this program has sent it: `address` is the one on which it listens.
+pub(crate) fn is_from(headers: &HeaderMap, address: &str) -> bool {
+    let own = format!("http://{address}");
+    is(headers, header::HOST, address) && is(headers, header::ORIGIN, &own)
+}
+
+/// Whether there is one header of that name, and it says that.
+pub(crate) fn is(headers: &HeaderMap, name: header::HeaderName, value: &str) -> bool {
     let mut all = headers.get_all(name).iter();
     let first = all.next().is_some_and(|v| v.as_bytes() == value.as_bytes());
     first && all.next().is_none()
 }
 
 /// Nobody hears more than that.
-fn nothing() -> Response {
+pub(crate) fn nothing() -> Response {
     StatusCode::NOT_FOUND.into_response()
 }
 
-fn answer(status: StatusCode, kind: &'static str, body: impl IntoResponse) -> Response {
+pub(crate) fn answer(status: StatusCode, kind: &'static str, body: impl IntoResponse) -> Response {
     let headers = [
         (header::CONTENT_TYPE, kind),
         (header::CACHE_CONTROL, "no-store"),
@@ -159,8 +166,7 @@ async fn style(State(here): State<Here>, headers: HeaderMap) -> Response {
 }
 
 async fn order(State(here): State<Here>, headers: HeaderMap, Json(order): Json<Order>) -> Response {
-    let own = format!("http://{}", here.address);
-    if !here.is_asked(&headers) || !is(&headers, header::ORIGIN, &own) {
+    if !is_from(&headers, &here.address) {
         return nothing();
     }
     let done = here.door.connect(order).await;

@@ -6,6 +6,7 @@ members = [
     "crates/routing",
     "crates/line",
     "crates/pass",
+    "crates/sign-in-help",
     "crates/workload-ai",
     "crates/workload-ios",
     "crates/workload-program",
@@ -18,7 +19,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.1.10"
+version = "0.1.11"
 edition = "2021"
 rust-version = "1.95"
 license = "Apache-2.0"
@@ -117,6 +118,7 @@ iogrid-transport = { path = "crates/transport" }
 iogrid-routing = { path = "crates/routing" }
 iogrid-line = { path = "crates/line" }
 iogrid-pass = { path = "crates/pass" }
+iogrid-sign-in-help = { path = "crates/sign-in-help" }
 iogrid-workload-ai = { path = "crates/workload-ai" }
 iogrid-workload-ios = { path = "crates/workload-ios" }
 iogrid-workload-program = { path = "crates/workload-program" }

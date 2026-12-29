@@ -5,9 +5,10 @@ use std::io::{BufRead, ErrorKind, Read, Write};
 use hpke::aead::{AeadCtxR, AesGcm256};
 use hpke::kdf::HkdfSha256;
 use hpke::kem::X25519HkdfSha256;
-use hpke::{Deserializable, Kem, OpModeR, Serializable};
+use hpke::{Deserializable, Kem, OpModeR, OpModeS, Serializable};
 use zeroize::Zeroizing;
 
+use crate::secret::burn;
 use crate::Error;
 
 pub(crate) type PrivateKey = <X25519HkdfSha256 as Kem>::PrivateKey;
@@ -47,6 +48,26 @@ pub(crate) fn bytes_of(key: &PublicKey) -> [u8; 32] {
     let mut out = [0; 32];
     key.write_exact(&mut out);
     out
+}
+
+/// Closes `content` in one piece for a public key, without additional data. Returns the encapsulated key and the
+/// closed bytes. `None`: with this public key everybody would know the secret.
+///
+/// This is no envelope of a room: `info` has to say what it is, and for whom.
+pub fn close(public: &[u8; 32], info: &[u8], content: &[u8]) -> Option<([u8; 32], Vec<u8>)> {
+    let public = PublicKey::from_bytes(public).ok()?;
+    let begun = hpke::setup_sender::<AesGcm256, HkdfSha256, X25519HkdfSha256>(
+        &OpModeS::Base,
+        &public,
+        info,
+    );
+    let (key, mut context) = begun.ok()?;
+    let closed = context.seal(content, &[]).ok();
+    drop(context);
+    burn();
+    let mut encapsulated = [0; 32];
+    key.write_exact(&mut encapsulated);
+    Some((encapsulated, closed?))
 }
 
 /// The first 72 bytes.
