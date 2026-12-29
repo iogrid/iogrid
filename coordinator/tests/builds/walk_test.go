@@ -243,7 +243,7 @@ func wholeWayAI(t *testing.T, w *world) {
 
 	// The new version of program-gateway knows the models. The computer comes to it by itself.
 	w.lines.kill()
-	w.lines.env = append(w.lines.env, "PROGRAM_GATEWAY_AI=on", "PROGRAM_GATEWAY_AI_WORKSPACE="+ownWorkspace, "BILLING_SVC_URL="+w.billing.url(),
+	w.lines.env = append(w.lines.env, "PROGRAM_GATEWAY_AI=on", "PROGRAM_GATEWAY_AI_WORKSPACE="+ownWorkspace,
 		"PROGRAM_GATEWAY_AI_MODELS=gpt-oss-20b="+p.ID+" whisper-large-v3-turbo="+p.ID)
 	w.lines.start(t, w.bin)
 
