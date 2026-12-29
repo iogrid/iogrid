@@ -63,6 +63,9 @@ const (
 	// minProtocol is ADR 0003. A program from before that reads neither the time limit
 	// nor what is to be returned, and may begin without a word.
 	minProtocol = 2
+	// minGuard is what a computer needs for a customer's program: no way from an image into the home of its owner, no
+	// words of the customer in its log, no swap and no crash dump (docs/adr/0022). Our own models are no such program.
+	minGuard = 1
 	// A Mac that did not begin the last restAfter builds with an image gets none with
 	// that image for restFor. restLook attempts are looked at for that.
 	restAfter = 3

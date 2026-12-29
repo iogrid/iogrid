@@ -66,7 +66,7 @@ A run is a workload of the type `WORKLOAD_TYPE_PROGRAM` (6) with the payload `Pr
 
 A computer gets a run only if all of this is so:
 
-1. It has named `program` in this poll, with protocol 2. **An old program of an owner never does, and never gets one.**
+1. It has named `program` in this poll, with protocol 2. **An old program of an owner never does, and never gets one.** For a customer's image it also says `program_guard=1` or more: no way from an image into the home of its owner, no words of the customer in its log, no swap and no crash dump ([ADR 0022](../adr/0022-what-keeps-content-from-the-owner.md)). One that does not say so gets our own models only.
 2. It can give the processor, processors, memory, memory of the card and disk (image times 3, plus 2 GB). Images that nobody uses any more count as free space: they go when it is needed.
 3. `internet`: its owner has said yes. `checked`: ioGrid has marked it. `country`: providers-svc says so, by its address, not the computer itself.
 4. No other copy of the program is at the same owner or in the same home. A home is known by its address: that of IPv4, or the /48 of IPv6. An owner or an address that is not known counts as the same, and so does an address of IPv4 beside one of IPv6, for a home may have both. When providers-svc does not answer, the last known owner, country and mark stay for this comparison; nobody counts as checked by them.
@@ -81,7 +81,7 @@ At most one program for each answer. Our own programs and those of the owner him
 
 ```
 protocol=2&platforms=program&processor=amd64&program_cpus=6&program_memory_mib=12288
-&program_card_memory_mib=12282&program_disk_mib=40000&program_internet=true&runs=<attempt>,<attempt>
+&program_card_memory_mib=12282&program_disk_mib=40000&program_internet=true&program_guard=1&runs=<attempt>,<attempt>
 ```
 
 A card is given to one run at a time: while one has it, `program_card_memory_mib=0`.

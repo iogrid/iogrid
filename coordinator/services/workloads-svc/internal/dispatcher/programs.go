@@ -115,6 +115,8 @@ func programFit(m store.Mac, w *store.Workload) fit {
 		return noModel
 	}
 	switch {
+	case has.Guard < minGuard:
+		return oldProgram
 	case p.Internet && !has.Internet:
 		return noInternet
 	case int(p.CardMemoryMiB) > has.CardMemoryMiB:

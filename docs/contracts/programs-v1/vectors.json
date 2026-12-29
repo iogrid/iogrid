@@ -59,17 +59,17 @@
     {
       "offer": {"processor": "amd64", "cpus": 6, "memory_mib": 12288, "card_memory_mib": 12282, "disk_mib": 40000, "internet": true},
       "runs": [],
-      "query": "protocol=2&platforms=program&processor=amd64&program_cpus=6&program_memory_mib=12288&program_card_memory_mib=12282&program_disk_mib=40000&program_internet=true&runs="
+      "query": "protocol=2&platforms=program&processor=amd64&program_cpus=6&program_memory_mib=12288&program_card_memory_mib=12282&program_disk_mib=40000&program_internet=true&program_guard=1&runs="
     },
     {
       "offer": {"processor": "arm64", "cpus": 0, "memory_mib": 0, "card_memory_mib": 0, "disk_mib": 0, "internet": false},
       "runs": ["55555555-5555-4555-8555-555555555555", "66666666-6666-4666-8666-666666666666"],
-      "query": "protocol=2&platforms=program&processor=arm64&program_cpus=0&program_memory_mib=0&program_card_memory_mib=0&program_disk_mib=0&program_internet=false&runs=55555555-5555-4555-8555-555555555555,66666666-6666-4666-8666-666666666666"
+      "query": "protocol=2&platforms=program&processor=arm64&program_cpus=0&program_memory_mib=0&program_card_memory_mib=0&program_disk_mib=0&program_internet=false&program_guard=1&runs=55555555-5555-4555-8555-555555555555,66666666-6666-4666-8666-666666666666"
     },
     {
       "offer": {"processor": "arm64", "cpus": 0, "memory_mib": 0, "card_memory_mib": 0, "disk_mib": 0, "internet": false, "ai": ["whisper-small.en", "zonos3-mini"]},
       "runs": [],
-      "query": "protocol=2&platforms=program&processor=arm64&program_cpus=0&program_memory_mib=0&program_card_memory_mib=0&program_disk_mib=0&program_internet=false&ai=whisper-small.en,zonos3-mini&runs="
+      "query": "protocol=2&platforms=program&processor=arm64&program_cpus=0&program_memory_mib=0&program_card_memory_mib=0&program_disk_mib=0&program_internet=false&program_guard=1&ai=whisper-small.en,zonos3-mini&runs="
     }
   ],
   "reports": [

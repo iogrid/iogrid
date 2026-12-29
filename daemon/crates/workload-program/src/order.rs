@@ -161,13 +161,19 @@ pub struct Offer {
     pub ai: Vec<String>,
 }
 
+/// How far this program protects the owner and a customer's program from each other: no way from an image into the
+/// home, no words of the customer in the log here, no swap and no crash dump. The queue gives a customer's program to
+/// nobody who says less than it asks for (docs/contracts/programs-v1.md, 3). A new protection that a customer has to
+/// have raises it.
+const GUARD: u32 = 1;
+
 impl Offer {
     /// The question of the poll. A computer that does not run programs never asks it, so it never gets one. `runs`
     /// are the attempts that have not ended here.
     pub fn query(&self, runs: &[String]) -> String {
         let mut query = format!(
             "protocol=2&platforms=program&processor={}&program_cpus={}&program_memory_mib={}&\
-             program_card_memory_mib={}&program_disk_mib={}&program_internet={}",
+             program_card_memory_mib={}&program_disk_mib={}&program_internet={}&program_guard={GUARD}",
             self.processor.word(),
             self.cpus,
             self.memory_mib,
