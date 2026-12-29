@@ -16,3 +16,7 @@ spec:
       port: 8080
       targetPort: http
       protocol: TCP
+    - name: own-devices
+      port: 8443
+      targetPort: own-devices
+      protocol: TCP

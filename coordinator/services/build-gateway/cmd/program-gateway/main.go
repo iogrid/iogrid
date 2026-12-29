@@ -12,6 +12,7 @@
 //	                                the door for AI need it
 //	PROGRAM_GATEWAY_LINE            on or off (default): the line and the door to a program, see line.go
 //	PROGRAM_GATEWAY_AI              on or off (default): the door for AI, see ai.go
+//	PROGRAM_GATEWAY_VPN             on or off (default): the door for the owner's own devices, see vpn.go
 //	PROGRAM_GATEWAY_SIGN_IN_HELP    on or off (default): an iPhone asks the Mac of its own person, see help.go
 package main
 
@@ -90,6 +91,10 @@ func run(ctx context.Context, logger *slog.Logger) error {
 	if err != nil {
 		return fmt.Errorf("the door for AI: %w", err)
 	}
+	vpn, err := buildVPN(ctx, p, lines)
+	if err != nil {
+		return fmt.Errorf("the door for own devices: %w", err)
+	}
 	help, err := buildHelp(p, lines)
 	if err != nil {
 		return fmt.Errorf("the help with signing in: %w", err)
@@ -105,7 +110,7 @@ func run(ctx context.Context, logger *slog.Logger) error {
 		// What stands below a program's address is its customer's and in no trace. And nothing says which Mac helps
 		// whom with signing in.
 		SecretPaths: []string{"/v1/programs/", "/v1/sign-in-help/"},
-		Mount:       func(r chi.Router) { door(r); ai(r); help(r) },
+		Mount:       func(r chi.Router) { door(r); ai(r); vpn(r); help(r) },
 	})
 }
 

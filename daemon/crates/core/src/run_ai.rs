@@ -12,7 +12,6 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use iogrid_line::Helps;
 use iogrid_workload_ai::files::Files;
 use iogrid_workload_ai::list::{find, How, Kind, Model};
 use iogrid_workload_ai::look::{self, Chip};
@@ -648,28 +647,15 @@ fn allowed(
     }
 }
 
-/// The line for help with signing in alone, while nothing else on this Mac needs one: a Mac has one line.
-pub(crate) async fn line_for_help(
-    config: &crate::DaemonConfig,
-    help: Option<Arc<dyn Helps>>,
-    ends: tokio::sync::watch::Receiver<bool>,
-) {
-    if let (Some(help), Some(authorization)) = (help, crate::authorization(config)) {
-        let base = config.coordinator_url.clone();
-        let (up, _) = tokio::sync::watch::channel(false);
-        iogrid_line::keep_open(base, authorization, None, Some(help), up, ends).await;
-    }
-}
-
 /// Begins to get the models ready and to ask for programs. It ends, with everything that runs here, when `true`
-/// is sent. `help` is asked over the same line.
+/// is sent.
 pub(crate) fn spawn(
     config: &crate::DaemonConfig,
-    help: Option<Arc<dyn Helps>>,
     http: reqwest::Client,
     runner: Option<Arc<iogrid_workload_ios::Runner>>,
     scheduler: iogrid_scheduler::SchedulerHandle,
     renewal: Arc<crate::renewal::Renewal>,
+    the_line: iogrid_line::Share,
     tell: impl Fn(String) + Send + Sync + 'static,
 ) -> (
     tokio::sync::watch::Sender<bool>,
@@ -691,7 +677,7 @@ pub(crate) fn spawn(
             Ok(marks) => marks,
             Err(e) => {
                 tell(format!("AI models: they do not start, because iogridd cannot read whether this Mac went down with one of them: {e}"));
-                return line_for_help(&config, help, ends).await;
+                return;
             }
         };
         // Not that of the service: our releases lie somewhere else, and must not see the credential of this Mac.
@@ -736,10 +722,9 @@ pub(crate) fn spawn(
             }
         };
         let words = Arc::new(Words::new(tell));
-        let (up, line) = tokio::sync::watch::channel(false);
         let service = Service::new(http.clone(), &config.coordinator_url, &config.provider_id);
         let asks = Arc::clone(&allows);
-        let worker = Worker::new(place, service, move || asks(), line);
+        let worker = Worker::new(place, service, move || asks(), the_line.stands());
         let base = config.coordinator_url.trim_end_matches('/');
         let ready = GetReady {
             files,
@@ -759,14 +744,7 @@ pub(crate) fn spawn(
         let door = worker.door();
         // The line stays open until the last call here is over.
         let (end_line, line_ends) = tokio::sync::watch::channel(false);
-        let line = async {
-            let Some(authorization) = crate::authorization(&config) else {
-                return false;
-            };
-            let base = config.coordinator_url.clone();
-            let help = help.clone();
-            iogrid_line::keep_open(base, authorization, Some(door), help, up, line_ends).await
-        };
+        let line = the_line.serves(door, line_ends);
         let worker_ends = ends.clone();
         let work = worker.run(
             |now| {
@@ -796,11 +774,7 @@ pub(crate) fn spawn(
             }
             end_line.send_replace(true);
         };
-        let ((), another_has_it) = tokio::join!(work, line);
-        // The owner has switched the models off, and this has nothing to do with them.
-        if !another_has_it {
-            line_for_help(&config, help, ends).await;
-        }
+        tokio::join!(work, line);
     });
     (end, task)
 }

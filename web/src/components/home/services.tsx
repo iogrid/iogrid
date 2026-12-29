@@ -14,7 +14,9 @@ import { runsNow } from "@/lib/home/runs";
 import { isOpen } from "@/lib/home/words";
 import type { Phone } from "@/lib/phones";
 import { useWorkspace } from "@/lib/use-workspace";
-import { canAsk, COMING, SERVICES, type Service, type ServiceKey } from "@/lib/services";
+import { useFresh } from "@/lib/use-while-seen";
+import { canAsk, COMING, SERVICES, throughMyHome, type Service, type ServiceKey } from "@/lib/services";
+import { VPN_HOME, type VpnHome } from "@/lib/vpn";
 
 interface ServicesProps {
   /** Null: they are not known. */
@@ -29,9 +31,10 @@ interface ServicesProps {
 /** The five services as lines: what my computers give, the service, and what I get or can do next. */
 export function Services({ macs, phones, left, right, link, tellMe }: ServicesProps) {
   const [asked, ask, busy] = useWishes(tellMe);
+  const vpn = useFresh<VpnHome>(VPN_HOME).value;
   return (
     <ul className="svcs" aria-label="The five services">
-      {SERVICES.map((s) => {
+      {(vpn?.on ? SERVICES.map(throughMyHome) : SERVICES).map((s) => {
         const Sign = SIGNS[s.key];
         const now = runsNow(s.key, macs);
         const [does, which] = s.gives;
@@ -74,7 +77,7 @@ function Next({ service, phones, link, asked, busy, ask }: { service: Service; p
   if (service.runs) {
     return (
       <ButtonLink look="word" href={link(service.page)}>
-        {service.key === "computers" ? "My programs" : "Build an app"}
+        {service.key === "computers" ? "My programs" : service.key === "vpn" ? "Add a device" : "Build an app"}
       </ButtonLink>
     );
   }

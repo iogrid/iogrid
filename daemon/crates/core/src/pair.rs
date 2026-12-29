@@ -149,6 +149,13 @@ pub async fn run_pair(
             return Err(e.into());
         }
     };
+    // Another id is another machine for everybody, and it may be another person's. Their own
+    // devices go out through it when they have said so themselves. Not only a change of the
+    // account brings one: a machine that its owner took out of the account may join any.
+    if cfg.provider_id != answer.provider_id {
+        iogrid_line::own_devices::choose(state_dir, false)
+            .context("take back the yes to the devices of the owner before")?;
+    }
     // In another account it is another machine, and what the customers of the old owner
     // trust must not sign for the new one. Without the old id nobody knows whose it was.
     if change_account && cfg.provider_id != answer.provider_id {

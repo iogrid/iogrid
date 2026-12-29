@@ -38,6 +38,7 @@ pub mod run_programs;
 #[cfg(unix)]
 pub mod services;
 pub mod status;
+mod the_line;
 pub mod tunnel;
 pub mod vpn_wiring;
 pub mod workloads;
@@ -1026,25 +1027,39 @@ impl Supervisor {
                 // runs them. Only spawned on a host that can actually build
                 // iOS (advertises the type); this branch has a provider id.
                 let runner = self.ios.take().map(Arc::new);
+                // The owner's own devices, customers' programs and help with signing in share the one line of this computer.
+                #[cfg(not(target_os = "macos"))]
+                let help = None;
+                let (line, keeps) = the_line::of_this_computer(
+                    &self.config,
+                    guard.clone(),
+                    self.scheduler.clone(),
+                    help,
+                );
+                tasks.spawn(async move {
+                    keeps.await;
+                    Ok(())
+                });
+                let (config, own) = (self.config.clone(), guard.clone());
+                tasks.spawn(async move {
+                    the_line::direct_way(config, own).await;
+                    Ok(())
+                });
                 #[cfg(target_os = "macos")]
                 if run_programs::is_on(&self.config) {
                     let view = self.bridge.view.clone();
                     self.programs = Some(run_ai::spawn(
                         &self.config,
-                        help,
                         coordinator_http(&self.config),
                         runner.clone(),
                         self.scheduler.clone(),
                         self.renewal.clone(),
+                        line.clone(),
                         move |words| view.lock().programs = words,
                     ));
                 } else {
                     let state_dir = self.config.state_dir.clone();
                     tokio::task::spawn_blocking(move || run_ai::away(&state_dir));
-                    let (end, ends) = tokio::sync::watch::channel(false);
-                    let config = self.config.clone();
-                    let line = async move { run_ai::line_for_help(&config, help, ends).await };
-                    self.programs = Some((end, tokio::spawn(line)));
                 }
                 if let Some(runner) = runner {
                     let (tx, rx) = tokio::sync::watch::channel(false);
@@ -1077,6 +1092,7 @@ impl Supervisor {
                         coordinator_http(&self.config),
                         self.scheduler.clone(),
                         self.renewal.clone(),
+                        line.clone(),
                         move |words| view.lock().programs = words,
                     ));
                 }
@@ -1202,6 +1218,8 @@ impl Supervisor {
         // see the cancellation token.
         wait_for_shutdown(self.shutdown.clone()).await;
         tracing::info!("iogridd shutdown requested");
+        // Their devices hear at once that this computer is gone.
+        self.guard.let_own_devices(false);
         for (cancel, _) in self.build_poller.iter().chain(&self.programs) {
             let _ = cancel.send(true);
         }

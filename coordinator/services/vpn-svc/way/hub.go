@@ -1,0 +1,508 @@
+// Package way introduces a person's own devices to their own computers for the VPN through their home, and passes the
+// encrypted packets on while no direct way between them is open (docs/contracts/vpn-way-v1.md, ADR 0024).
+//
+// What passes here is WireGuard's, between keys that never leave the two ends, so nobody here can read it. The
+// addresses of the two ends come sealed as well: this service passes them on without knowing them, and keeps and logs
+// none.
+//
+// Everything lives in the memory of one process, like the lines themselves: after a restart both ends come back, and
+// a direct way between them does not notice.
+package way
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/binary"
+	"errors"
+	"log/slog"
+	"maps"
+	"slices"
+	"sync"
+	"time"
+
+	"github.com/coder/websocket"
+	"github.com/prometheus/client_golang/prometheus"
+	"golang.org/x/time/rate"
+
+	"github.com/iogrid/iogrid/coordinator/shared/ownhome"
+)
+
+const (
+	protocol = "iogrid-vpn-1"
+	// mostWaiting is how many bytes of packets wait for one end. More would only make everything late.
+	mostWaiting = 256 << 10
+	// mostMessage is the most that one message has.
+	mostMessage = 64<<10 + 4096
+	// mostMeetings is how many introductions one device has at the same time.
+	mostMeetings = 4
+
+	pingEvery = 15 * time.Second
+	silent    = 40 * time.Second
+	recheck   = time.Minute
+)
+
+// Config is what a Hub needs. Only STUN, the rates, Log and Metrics may be left out.
+type Config struct {
+	Store Store
+	// Home answers which computer shows this credential.
+	Home func(ctx context.Context, credential string) (id string, err error)
+	// Computer says whose a computer is and where it stands. It is asked when a home comes and as long as it is here.
+	Computer func(ctx context.Context, id string) (ownhome.Computer, error)
+	// NotOfferedIn are countries: no device goes out through a computer there.
+	NotOfferedIn []string
+	// ServiceToken opens the routes for the other services of ours.
+	ServiceToken string
+	// STUN are the servers that tell both ends their address outside.
+	STUN []string
+	// RelayRate is how many bytes a second one line may send through us; AllRate is that for all of them together.
+	RelayRate, AllRate int
+	Log                *slog.Logger
+	Metrics            prometheus.Registerer
+
+	// Recheck is how often it is asked again whose a computer is, where it is, and which devices an account has; 0: a
+	// minute.
+	Recheck time.Duration
+}
+
+// Hub holds the lines of all homes and devices.
+type Hub struct {
+	cfg Config
+	all *rate.Limiter
+
+	mu       sync.Mutex
+	homes    map[string]*line // by the id of the computer
+	devices  map[string]*line // by the id of the device
+	meetings map[uint32]*meeting
+	last     uint32
+	lines    uint32
+
+	relayed *prometheus.CounterVec
+	ways    *prometheus.CounterVec
+	tries   limiters
+}
+
+// line is one end's connection.
+type line struct {
+	home    bool
+	id      string
+	account string
+	key     []byte // the WireGuard key
+	name    string
+	// barred: it stands where we do not offer the VPN. It is here, and nobody is brought to it.
+	barred bool
+	// number is another one for each line, so that a device sees that a home has come anew and needs a new introduction.
+	number uint32
+
+	socket *websocket.Conn
+	limit  *rate.Limiter
+	asks   *rate.Limiter
+
+	mu      sync.Mutex
+	queue   [][]byte
+	words   [][]byte
+	waiting int
+	ready   chan struct{}
+	close   context.CancelCauseFunc
+}
+
+// meeting is one introduction.
+type meeting struct {
+	home, device *line
+	direct       bool
+}
+
+// New makes a hub.
+func New(cfg Config) *Hub {
+	if cfg.Log == nil {
+		cfg.Log = slog.Default()
+	}
+	if len(cfg.STUN) == 0 {
+		cfg.STUN = []string{"stun.cloudflare.com:3478", "stun.l.google.com:19302"}
+	}
+	if cfg.RelayRate == 0 {
+		cfg.RelayRate = 25_000_000 / 8
+	}
+	if cfg.AllRate == 0 {
+		cfg.AllRate = 400_000_000 / 8
+	}
+	if cfg.Recheck == 0 {
+		cfg.Recheck = recheck
+	}
+	h := &Hub{
+		cfg: cfg, all: rate.NewLimiter(rate.Limit(cfg.AllRate), max(cfg.AllRate/4, mostMessage)),
+		homes: map[string]*line{}, devices: map[string]*line{}, meetings: map[uint32]*meeting{},
+		// The ends take a higher number for a newer one, also after a restart of this service.
+		last: uint32(time.Now().Unix()),
+		relayed: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "vpn_way_relayed_bytes_total",
+			Help: "Encrypted bytes passed on because no direct way was open."}, []string{"from"}),
+		ways: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "vpn_way_changes_total",
+			Help: "How often a home has said that its way to a device is now a direct one, or not."}, []string{"direct"}),
+	}
+	if cfg.Metrics != nil {
+		cfg.Metrics.MustRegister(h.relayed, h.ways, prometheus.NewGaugeFunc(prometheus.GaugeOpts{
+			Name: "vpn_way_homes", Help: "Homes that are here now."}, func() float64 { homes, _ := h.count(); return float64(homes) }),
+			prometheus.NewGaugeFunc(prometheus.GaugeOpts{
+				Name: "vpn_way_devices", Help: "Devices that are here now."}, func() float64 { _, devices := h.count(); return float64(devices) }))
+	}
+	return h
+}
+
+func (h *Hub) count() (homes, devices int) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return len(h.homes), len(h.devices)
+}
+
+// say sends words. They go before the packets that wait.
+func (l *line) say(w words) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if len(l.words) > 1000 {
+		return // nobody reads there; the line ends by itself
+	}
+	l.words = append(l.words, w.bytes())
+	l.wake()
+}
+
+// packets hands on a message; when too much waits, it is lost, as on any line that is full.
+func (l *line) packets(message []byte) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.waiting+len(message) > mostWaiting {
+		return
+	}
+	l.waiting += len(message)
+	l.queue = append(l.queue, message)
+	l.wake()
+}
+
+func (l *line) wake() {
+	select {
+	case l.ready <- struct{}{}:
+	default:
+	}
+}
+
+func (l *line) next() (kind websocket.MessageType, message []byte) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if len(l.words) > 0 {
+		message, l.words = l.words[0], l.words[1:]
+		return websocket.MessageText, message
+	}
+	if len(l.queue) > 0 {
+		message, l.queue = l.queue[0], l.queue[1:]
+		l.waiting -= len(message)
+		return websocket.MessageBinary, message
+	}
+	return 0, nil
+}
+
+// serve runs a line until it ends.
+func (h *Hub) serve(ctx context.Context, l *line) error {
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	l.close = cancel
+	l.limit = rate.NewLimiter(rate.Limit(h.cfg.RelayRate), max(h.cfg.RelayRate/4, mostMessage))
+	l.asks = rate.NewLimiter(1, 10)
+	l.socket.SetReadLimit(mostMessage)
+
+	defer h.leave(l)
+	known, ok := h.enter(ctx, l)
+	if !ok {
+		return errors.New("way: it is not one of its account any more, or that cannot be asked now")
+	}
+	go func() { cancel(l.write(ctx)) }()
+	go func() { cancel(l.ping(ctx)) }()
+	go func() { cancel(h.check(ctx, l, known)) }()
+
+	for {
+		kind, message, err := l.socket.Read(ctx)
+		if err != nil {
+			return errors.Join(context.Cause(ctx), err)
+		}
+		if kind == websocket.MessageBinary {
+			// Whoever sends more than they may waits here, and their own program sees that the line is full. Nothing
+			// is thrown away for that.
+			if err := l.limit.WaitN(ctx, len(message)); err != nil {
+				return err
+			}
+			if err := h.all.WaitN(ctx, len(message)); err != nil {
+				return err
+			}
+			h.relay(l, message)
+			continue
+		}
+		if err := h.hear(ctx, l, message); err != nil {
+			return err
+		}
+	}
+}
+
+func (l *line) write(ctx context.Context) error {
+	for {
+		kind, message := l.next()
+		if message == nil {
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-l.ready:
+				continue
+			}
+		}
+		limited, cancel := context.WithTimeout(ctx, silent)
+		err := l.socket.Write(limited, kind, message)
+		cancel()
+		if err != nil {
+			return err
+		}
+	}
+}
+
+func (l *line) ping(ctx context.Context) error {
+	for {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(pingEvery):
+		}
+		limited, cancel := context.WithTimeout(ctx, silent-pingEvery)
+		err := l.socket.Ping(limited)
+		cancel()
+		if err != nil {
+			return err
+		}
+	}
+}
+
+// check looks as long as a line stands whether what let it in is still so. Whoever does not answer has not said no.
+// `known` are the devices of its account that it has been told of.
+func (h *Hub) check(ctx context.Context, l *line, known []string) error {
+	for {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(h.cfg.Recheck):
+		}
+		if l.home {
+			if is, err := h.cfg.Computer(ctx, l.id); err == nil && (is.Owner != l.account || h.bars(l.account, is) != l.barred) {
+				h.shut(ctx, l)
+				return errors.New("way: the computer is somebody else's, or in another country")
+			}
+		}
+		if now, ok := h.devicesOf(ctx, l.account); ok {
+			h.end(l.account, known, now)
+			known = now
+		}
+	}
+}
+
+// bars says whether nobody may go out through a computer of this account where it stands.
+func (h *Hub) bars(account string, is ownhome.Computer) bool {
+	return is.MayUse(account, h.cfg.NotOfferedIn) != nil
+}
+
+// shut ends everything of a home at once, also what goes straight to it. When its line has ended it comes again, and
+// is then what it is by now.
+func (h *Hub) shut(ctx context.Context, l *line) {
+	h.leave(l)
+	l.say(words{T: "welcome", STUN: h.cfg.STUN, Devices: &[]string{}})
+	select { // until it has heard that
+	case <-ctx.Done():
+	case <-time.After(2 * time.Second):
+	}
+}
+
+// devicesOf are the ids of the devices of an account.
+func (h *Hub) devicesOf(ctx context.Context, account string) (ids []string, ok bool) {
+	limited, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	devices, err := h.cfg.Store.Devices(limited, account)
+	if err != nil {
+		h.cfg.Log.Warn("the devices of an account cannot be read", slog.String("error", err.Error()))
+		return nil, false
+	}
+	ids = make([]string, 0, len(devices))
+	for _, d := range devices {
+		ids = append(ids, d.ID)
+	}
+	return ids, true
+}
+
+// end ends everything of the devices that were there before and are not now.
+func (h *Hub) end(account string, before, now []string) {
+	for _, id := range before {
+		if !slices.Contains(now, id) {
+			h.removed(account, id)
+		}
+	}
+}
+
+// enter puts the line in its place; an older one of the same end leaves it. It returns the devices of its account.
+func (h *Hub) enter(ctx context.Context, l *line) (devices []string, ok bool) {
+	before, ok := h.devicesOf(ctx, l.account)
+	if !ok || !l.home && !slices.Contains(before, l.id) {
+		return nil, false
+	}
+	h.place(l, before)
+	// Whoever was removed in between is out as well: the owner's word has found no line here then.
+	now, ok := h.devicesOf(ctx, l.account)
+	if !ok {
+		return nil, false
+	}
+	h.end(l.account, before, now)
+	return now, l.home || slices.Contains(now, l.id)
+}
+
+func (h *Hub) place(l *line, devices []string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	places := h.devices
+	if l.home {
+		places = h.homes
+	}
+	if old := places[l.id]; old != nil {
+		h.forget(old)
+		old.close(errors.New("way: the same end has come again"))
+	}
+	places[l.id] = l
+	h.lines++
+	l.number = h.lines
+	welcome := words{T: "welcome", STUN: h.cfg.STUN}
+	if l.home {
+		if l.barred {
+			devices = []string{}
+		}
+		welcome.Devices = &devices
+		l.say(welcome)
+		h.tellHomes(l.account)
+	} else {
+		welcome.Homes = h.homesOf(l.account)
+		l.say(welcome)
+	}
+}
+
+func (h *Hub) leave(l *line) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.forget(l)
+	if l.home && h.homes[l.id] == l {
+		delete(h.homes, l.id)
+		h.tellHomes(l.account)
+	}
+	if !l.home && h.devices[l.id] == l {
+		delete(h.devices, l.id)
+	}
+}
+
+// forget ends all introductions of a line. Nobody is told: a direct way goes on without us, and an end that comes back
+// asks for a new introduction.
+func (h *Hub) forget(l *line) {
+	maps.DeleteFunc(h.meetings, func(_ uint32, m *meeting) bool { return m.home == l || m.device == l })
+}
+
+func (h *Hub) homesOf(account string) *[]homeHere {
+	homes := []homeHere{}
+	for id, l := range h.homes {
+		if l.account == account && !l.barred {
+			homes = append(homes, homeHere{ID: id, Line: l.number})
+		}
+	}
+	slices.SortFunc(homes, func(a, b homeHere) int { return compare(a.ID, b.ID) })
+	return &homes
+}
+
+func (h *Hub) tellHomes(account string) {
+	homes := h.homesOf(account)
+	for _, l := range h.devices {
+		if l.account == account {
+			l.say(words{T: "homes", Homes: homes})
+		}
+	}
+}
+
+// relay passes a message on to the other end of its introduction.
+func (h *Hub) relay(l *line, message []byte) {
+	if len(message) < 4 {
+		return
+	}
+	h.mu.Lock()
+	m := h.meetings[binary.BigEndian.Uint32(message)]
+	h.mu.Unlock()
+	switch {
+	case m == nil:
+	case m.home == l:
+		m.device.packets(message)
+		h.relayed.WithLabelValues("home").Add(float64(len(message)))
+	case m.device == l:
+		m.home.packets(message)
+		h.relayed.WithLabelValues("device").Add(float64(len(message)))
+	}
+}
+
+// introduce makes the two ends known to each other: each one gets the other's key and a secret that both have only for
+// this one introduction.
+func (h *Hub) introduce(device *line, home string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.devices[device.id] != device {
+		return
+	}
+	var to *line
+	why, many := "home_away", false
+	for id, l := range h.homes {
+		// Whoever asks for somebody else's learns nothing about it.
+		if l.account != device.account || home != "" && home != id {
+			continue
+		}
+		if l.barred {
+			why = "not_offered"
+			continue
+		}
+		to, many = l, to != nil
+	}
+	if to == nil || many {
+		device.say(words{T: "no", Why: why})
+		return
+	}
+	var own []uint32
+	for id, m := range h.meetings {
+		if m.device == device {
+			own = append(own, id)
+		}
+	}
+	if len(own) >= mostMeetings {
+		delete(h.meetings, slices.Min(own))
+	}
+	secret := make([]byte, 32)
+	_, _ = rand.Read(secret) // it never fails
+	h.last++
+	id := h.last
+	h.meetings[id] = &meeting{home: to, device: device}
+	psk := base64.StdEncoding.EncodeToString(secret)
+	to.say(words{T: "meet", Conn: id, Key: base64.StdEncoding.EncodeToString(device.key), PSK: psk, Device: device.id, Name: device.name})
+	device.say(words{T: "meet", Conn: id, Key: base64.StdEncoding.EncodeToString(to.key), PSK: psk, Home: to.id})
+}
+
+// removed ends everything of a device at once.
+func (h *Hub) removed(account, id string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for conn, m := range h.meetings {
+		if m.device.id == id && m.device.account == account {
+			m.home.say(words{T: "gone", Conn: conn, Why: "removed"})
+			delete(h.meetings, conn)
+		}
+	}
+	// A home may still have a direct way from an introduction that this process does not know any more.
+	for _, l := range h.homes {
+		if l.account == account {
+			l.say(words{T: "removed", Device: id})
+		}
+	}
+	if l := h.devices[id]; l != nil && l.account == account {
+		l.say(words{T: "gone", Why: "removed"})
+		time.AfterFunc(2*time.Second, func() { l.close(ErrNoDevice) })
+	}
+}

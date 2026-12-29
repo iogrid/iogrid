@@ -15,3 +15,5 @@ data:
   LISTEN_ADDR: ":8080"
   BILLING_SVC_URL: "http://billing-svc.iogrid.svc.cluster.local:8080"
   NATS_URL: "nats://nats.iogrid.svc.cluster.local:4222"
+  # The direct way between a person's own devices and their own computer (docs/contracts/vpn-way-v1.md).
+  VPN_DIRECT: "off"
