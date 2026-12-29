@@ -52,12 +52,15 @@ a day, at an amount.
 A phone that was never opened is `paused` with nothing saved. **One phone has one opening at a time.** Each opening gets the next number
 of that phone, and only the opening with the newest number may save (lease with fencing number, as in ADR 0006, 3).
 
-**A phone has a size, and an opening keeps the one that it began with** (27 December 2026). Whoever makes an Android phone, or a link that shows an app, chooses small,
+**A phone has a size, and an opening keeps the one that it began with** (27 December 2026). Whoever makes a phone, or a link that shows an Android app, chooses small,
 normal, large or tablet: four words that everybody knows, and no list of models that is old in a year. What an app sees of a size is its points, 360 by 640, 411 by 914,
-448 by 996 and 800 by 1280, so those four show whether it fits. The size belongs to the phone like its name. A change counts from the next opening on, and what is saved goes
+448 by 996 and 800 by 1280 on Android, so those four show whether it fits. The size belongs to the phone like its name. A change counts from the next opening on, and what is saved goes
 along: it belongs to no size. The order says the word alone (`DEMO_SIZE`, [demo-v1](../contracts/demo-v1/README.md)), and the program of the device, which comes with each order,
 knows the form. So no owner of a Mac has to update anything for it. What was made before there were sizes stays small, which is the form that it had.
-An iPhone has one size until its other models are measured.
+An iPhone has the same four words: 375 by 667, with a Home button, 402 by 874, 440 by 956, and an iPad with 820 by 1180. Each is another simulated device, and nothing that is
+kept belongs to one (`demo-device/iphone_stay.go`): the next opening lays the same folders into the other model of the same iOS. Only the home screen of an iPad has a list
+of its own, which goes along beside that of the phone, so both are there on the way back. An iPhone behind a link keeps its one size, because the parts of the glass that are
+closed there are measured for that alone.
 
 **Who may open it.** The owner's workspace, by sign-in. Whoever has a link that the owner made for this phone: a capability of 256
 random bits, stored as SHA-256, behind the `#`, as in ADR 0006, 4. A link has a name ("the designer"), an end or none, and a mark if it

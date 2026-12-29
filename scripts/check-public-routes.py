@@ -108,6 +108,7 @@ PUBLISHED = {
         "/healthz", "/api/v1", "/api/v1/{...}", "/api/v1/me", "/api/v1/provide/pairing-tokens/{id}", "/api/v1/webhooks/ping", "/api/v1/wallet-proofs",
         "/status", "/status/{...}", "/status/transparency/2026/4"],
     (BUILD, "build-gateway"): [
+        "/v1/device/code", "/v1/device/token", # a program that wants a key (ADR 0023)
         "/v1/xcode-versions", "/v1/builds", "/v1/builds/{id}", "/v1/builds/{id}/logs", "/v1/builds/{id}/source",
         "/v1/builds/credit", # what the key's workspace has left (ADR 0004)
         "/v1/installs/current", "/v1/installs/events",
@@ -127,9 +128,11 @@ PUBLISHED = {
     ],
     (BUILD, "demo-gateway"): ["/v1/demos/{id}/view", "/v1/demos/{id}/device"],
     (API, "program-gateway"): ["/v1/line"], # of a computer, with its credential (ADR 0015)
-    (BUILD, "program-gateway"): [ # with a customer's key (ADR 0014)
+    (BUILD, "program-gateway"): [
+        "/v1/sign-in-help/{link}/join", "/v1/sign-in-help/{link}/ask", # of an iPhone, to the Mac of its own person
+        # with a customer's key (ADR 0014)
         "/v1/programs/{id}/http", "/v1/programs/{id}/http/{...}",
-        "/v1/ai/chat/completions", "/v1/ai/audio/transcriptions", "/v1/ai/audio/speech"],
+        "/v1/ai/models", "/v1/ai/chat/completions", "/v1/ai/audio/transcriptions", "/v1/ai/audio/speech"],
 }
 
 # Only HTTPRoutes have this host. Its paths are those that the service sees.

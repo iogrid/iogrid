@@ -89,7 +89,8 @@ func (a *API) GetVPNAccount(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// UpgradeVPN starts a Stripe Checkout session for the upgraded tier.
+// UpgradeVPN starts a Stripe Checkout session for the upgraded tier. An owner or admin only: the
+// workspace pays for it.
 //
 //	POST /api/v1/vpn/upgrade
 //	  { workspace_id, tier, success_url, cancel_url }
@@ -113,7 +114,7 @@ func (a *API) UpgradeVPN(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if !a.requireWorkspaceAccess(w, r, wsID) { // #688 IDOR guard
+	if !a.mayChange(w, r, wsID) {
 		return
 	}
 	tier, ok := parseTier(body.Tier)

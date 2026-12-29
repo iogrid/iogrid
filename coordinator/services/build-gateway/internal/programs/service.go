@@ -17,7 +17,9 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/builds"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/credit"
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/store"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/workloadclient"
 	"github.com/iogrid/iogrid/coordinator/shared/programprice"
 )
@@ -142,7 +144,7 @@ func New(ctx context.Context, o Options) (*Service, error) {
 	}
 	s := &Service{Options: o, pool: o.Pool, tables: NewTables(o.Pool), sealer: seal, news: make(chan struct{}, 1),
 		lookups: lookups{atOnce: make(chan struct{}, lookupsAtOnce)}}
-	return s, s.ensureMore(ctx)
+	return s, s.tables.EnsureAll(ctx)
 }
 
 func (s *Service) now() time.Time { return s.Now() }
@@ -177,6 +179,7 @@ func tooMany(message string) *Refusal {
 var (
 	errFrozen  = &Refusal{http.StatusPaymentRequired, "insufficient_credit", "The credit of this workspace is frozen."}
 	errBilling = &Refusal{http.StatusServiceUnavailable, "billing_unavailable", "Your GRID cannot be checked at the moment. Nothing was charged. Try it again in a few seconds."}
+	errClosed  = &Refusal{http.StatusGone, "workspace_closed", "This workspace is closed, its owner has deleted the account."}
 	errImages  = &Refusal{http.StatusServiceUnavailable, "registry_unavailable", "The registry of the image does not answer. Nothing was charged. Try it again in a few seconds."}
 )
 
@@ -398,6 +401,12 @@ SELECT count(*) FILTER (WHERE r.ended_at IS NULL), count(DISTINCT p.id) FILTER (
 // order may come twice at the same moment.
 func (s *Service) insert(ctx context.Context, p *program, orderKey string, mark, sealed []byte, runs []*run) (id string, err error) {
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		// What is there when the workspace is closed is ended with it, and nothing comes later.
+		if err := store.KeepOpen(ctx, tx, p.WorkspaceID); errors.Is(err, builds.ErrWorkspaceClosed) {
+			return errClosed
+		} else if err != nil {
+			return err
+		}
 		// One order of a workspace after the other, so that none passes the limits beside another.
 		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('programs of ' || $1, 0))`, p.WorkspaceID); err != nil {
 			return err
@@ -555,18 +564,8 @@ func grid(a int64) string { return strings.TrimSuffix(credit.Amount(a).String(),
 
 // Stop stops a program of a workspace. Again it is the same.
 func (s *Service) Stop(ctx context.Context, workspaceID, id string) (*Program, error) {
-	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		tag, err := tx.Exec(ctx, `UPDATE programs SET stop_at = $3, state = 'stopping', reason = '' WHERE id = $1 AND workspace_id = $2 AND stop_at IS NULL AND ended_at IS NULL`,
-			id, workspaceID, s.now())
-		if err != nil || tag.RowsAffected() == 0 {
-			return err
-		}
-		// No new requests from here on. What it costs goes on until it has ended.
-		_, err = tx.Exec(ctx, `UPDATE program_runs SET poked = true, state = 'stopping', reason = '' WHERE program_id = $1 AND ended_at IS NULL`, id)
-		return err
-	})
-	if err != nil {
-		return nil, fmt.Errorf("programs: stop: %w", err)
+	if _, err := s.halt(ctx, "", `p.id = $1 AND p.workspace_id = $2`, id, workspaceID); err != nil {
+		return nil, err
 	}
 	s.wake()
 	return s.Get(ctx, workspaceID, id)

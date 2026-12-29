@@ -63,6 +63,13 @@ it("says of a guest who was taken off the list that this is no newcomer, and whi
   expect(screen.getByText("Only 3 of 501 wishes are shown, the newest first.")).toBeInTheDocument();
 });
 
+it("invites, and says so when a mail tells the person", async () => {
+  post.mockResolvedValueOnce({ mailed: true });
+  render(<AskedPanel />);
+  fireEvent.click(await screen.findByRole("button", { name: "Invite a@example.org" }));
+  await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent(/^a@example.org Can sign in now. A mail tells them.$/));
+});
+
 it("invites, and says that no mail has left", async () => {
   render(<AskedPanel />);
   fireEvent.click(await screen.findByRole("button", { name: "Invite a@example.org" }));

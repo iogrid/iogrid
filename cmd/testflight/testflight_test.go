@@ -41,14 +41,18 @@ func TestWhatItCanNeverDo(t *testing.T) {
 			if step == "identifiers" && (what == "POST /v1/bundleIds" || what == "POST /v1/bundleIdCapabilities") {
 				continue
 			}
+			// Two writes name a resource of the forbidden list on purpose: declare answers for a build, and invite
+			// adds one app (and nothing else) to what a team member may see. Both only add.
+			ok := step == "declare" && what == "PATCH /v1/builds/{id}" ||
+				step == "invite" && what == "POST /v1/users/{id}/relationships/visibleApps"
 			for _, no := range []string{"certificates", "devices", "bundleId", "users", "appStore", "Submission", "/v1/apps", "/v1/builds"} {
-				if strings.Contains(what, no) && (step != "declare" || what != "PATCH /v1/builds/{id}") {
+				if strings.Contains(what, no) && !ok {
 					t.Errorf("%s: %s", step, what)
 				}
 			}
 		}
 	}
-	if changes != 13 || len(writes["look"]) != 0 {
+	if changes != 14 || len(writes["look"]) != 0 {
 		t.Errorf("%d changes are possible, %d of them while it looks", changes, len(writes["look"]))
 	}
 	for _, c := range []struct {
@@ -85,6 +89,9 @@ func TestWhatItCanNeverDo(t *testing.T) {
 		{"invite", "DELETE", "/v1/betaGroups/ab/relationships/betaTesters", false},
 		{"invite", "POST", "/v1/betaGroups/ab/relationships/betaTesters", true},
 		{"invite", "DELETE", "/v1/betaTesters/ab", false},
+		{"invite", "POST", "/v1/users/ab/relationships/visibleApps", true},
+		{"invite", "DELETE", "/v1/users/ab/relationships/visibleApps", false},
+		{"look", "POST", "/v1/users/ab/relationships/visibleApps", false},
 		{"upload", "PATCH", "/v1/buildUploadFiles/a_b-1", true},
 		{"upload", "PATCH", "/v1/buildUploadFiles/a/../b", false},
 		{"upload", "PATCH", "/v1/builds/ab", false},
@@ -461,6 +468,51 @@ func TestInviteAndDeclare(t *testing.T) {
 	wants(t, j.invite(bg), "INVALID")
 	if len(s.changes) != 0 {
 		t.Errorf("a refusal changed something: %v", s.changes)
+	}
+}
+
+// A member who may see only named apps, and not the app of the plan, gets that one app added, so an internal
+// tester can be added for an app that was just made. Nothing else about the member changes.
+func TestInvite_GrantsTheAppToAMemberWhoCannotSeeIt(t *testing.T) {
+	s := newStand(t)
+	s.things["/v1/builds"] = []map[string]any{entry("builds", "new", map[string]any{"processingState": "VALID"})}
+	s.things["/v1/users"] = []map[string]any{entry("users", "u1", map[string]any{"username": "sam@example.com", "allAppsVisible": false})}
+	s.things["/v1/users/u1/relationships/visibleApps"] = []map[string]any{} // the app of the plan is not among them
+	j, out, _ := s.job(t, "invite")
+	if err := j.invite(bg); err != nil {
+		t.Fatal(err)
+	}
+	changed(t, s, `POST /v1/betaGroups `,
+		`POST /v1/users/u1/relationships/visibleApps {"data":[{"type":"apps","id":"a1"}]}`,
+		`POST /v1/betaGroups/made/relationships/betaTesters `,
+		`POST /v1/betaGroups/made/relationships/builds `)
+	says(t, out, "may see", "the tester is INVITED")
+
+	// A member who already sees the app is left alone: no app is added.
+	s.changes = nil
+	s.things["/v1/users/u1/relationships/visibleApps"] = []map[string]any{entry("apps", "a1", nil)}
+	s.things["/v1/betaGroups"], s.things["/v1/betaGroups/made/betaTesters"] = s.things["/v1/betaGroups"][:1], nil
+	if err := j.invite(bg); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range s.changes {
+		if strings.Contains(c, "visibleApps") {
+			t.Errorf("it added an app to a member that already saw it: %v", s.changes)
+		}
+	}
+
+	// One that sees all apps is left alone, too.
+	s.changes = nil
+	s.things["/v1/users"][0]["attributes"].(map[string]any)["allAppsVisible"] = true
+	s.things["/v1/users/u1/relationships/visibleApps"] = []map[string]any{}
+	s.things["/v1/betaGroups"], s.things["/v1/betaGroups/made/betaTesters"] = s.things["/v1/betaGroups"][:1], nil
+	if err := j.invite(bg); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range s.changes {
+		if strings.Contains(c, "visibleApps") {
+			t.Errorf("it added an app to a member that sees all apps: %v", s.changes)
+		}
 	}
 }
 

@@ -9,6 +9,7 @@ import type { Words } from "@/lib/demo/words";
 import { formatGrid } from "@/lib/grid";
 import type { PhoneSize } from "@/lib/phone-size";
 import type { Platform } from "@/lib/platform";
+import { NOT_A_MEMBER } from "@/lib/team";
 
 /** The phones in the browser that belong to a workspace (docs/adr/0008-phones-that-stay.md). */
 
@@ -249,14 +250,15 @@ const REFUSED: Record<string, string> = {
   too_much_stored: `${NO_ROOM} What its app took is free 7 days later.`,
   store_full: NO_FILES,
   store_unavailable: NO_FILES,
-  owner_or_admin_only: "Only an owner or an admin of the team can do this. Ask one of them.",
+  owner_or_admin_only: NOT_A_MEMBER,
   saving: "What you did on it is still being saved. A moment.",
   data_unavailable: "We cannot reach what is saved. It is safe. Try again later.",
   data_unreadable: "The phone does not start with what was saved last.",
   no_such_version: "This older state is not there any more.",
   wrong_name: "A name has 1 to 60 signs.",
   wrong_size: "We do not have this size. Take another one.",
-  one_size: "There is one size of iPhone here. Only an Android can be smaller or larger.",
+  resize_kept: "The size of a phone that you keep cannot change yet.",
+  one_size: "An iPhone behind a link has one size. Only an Android can be smaller or larger there.",
   iphone_not_open: "iPhones are not open for your account yet. Android works today.",
   android_not_open: "Android phones are closed for a moment. An iPhone works.",
   switched_off: CLOSED,

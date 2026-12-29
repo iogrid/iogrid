@@ -34,7 +34,7 @@ import { buildUrl } from "@/lib/hosts";
  */
 const { auth } = NextAuth(authConfig);
 
-const PROTECTED_PREFIXES = ["/home", "/macs", "/phones", "/programs", "/balance", "/builds", "/you", "/phone", "/show"];
+const PROTECTED_PREFIXES = ["/home", "/macs", "/phones", "/programs", "/balance", "/builds", "/you", "/phone", "/show", "/connect/app"];
 
 /** What a phone in the browser is, what it takes to share a computer, and what that brings: everybody may read it before signing in. */
 const OPEN = ["/phone", "/macs/new", "/macs/new/mac", "/macs/new/gets", "/macs/new/small"];
@@ -145,8 +145,9 @@ export default async function middleware(
   if (pathname === "/connect") return visitorPage(request, true);
   const answer = await gate(request, event);
   answer?.headers.delete("set-cookie");
-  // Only for whoever is signed in; the others are on their way to do that.
-  if (pathname.startsWith("/phone/") && answer?.headers.get("x-middleware-next")) return visitorPage(request, true);
+  // Only for whoever is signed in; the others are on their way to do that. /connect/app gives a key away: it must
+  // not stand in a frame of somebody else.
+  if ((pathname.startsWith("/phone/") || pathname === "/connect/app") && answer?.headers.get("x-middleware-next")) return visitorPage(request, true);
   return answer;
 }
 
@@ -163,6 +164,7 @@ export const config = {
     "/account/:path*",
     "/demo",
     "/connect",
+    "/connect/app",
     "/phone/:path*",
     "/install/:path+",
   ],

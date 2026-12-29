@@ -177,6 +177,9 @@ spec:
             value: /v1/xcode-versions
         - path:
             type: RegularExpression
+            value: "^/v1/device/(code|token)$"
+        - path:
+            type: RegularExpression
             value: "^/v1/install-links/(lookup|download)$"
         - path:
             # An app for Android. The first part is a secret for ten minutes: whatever writes
@@ -220,15 +223,18 @@ spec:
         - name: demo-gateway
           port: 8080
           weight: 100
-    # Requests to a customer's own program on somebody's computer, whatever path it has, and to the door
-    # for AI (ADR 0014). The service has its own limit of time.
+    # Requests to a customer's own program on somebody's computer, whatever path it has, to the door for AI
+    # (ADR 0014), and of an iPhone to the Mac of its own person. The service has its own limit of time.
     - matches:
         - path:
             type: RegularExpression
             value: "^/v1/programs/[^/]+/http(/.*)?$"
         - path:
             type: RegularExpression
-            value: "^/v1/ai/(chat/completions|audio/(transcriptions|speech))$"
+            value: "^/v1/ai/(models|chat/completions|audio/(transcriptions|speech))$"
+        - path:
+            type: RegularExpression
+            value: "^/v1/sign-in-help/[0-9a-f]{32}/(join|ask)$"
       timeouts:
         request: 0s
       filters:

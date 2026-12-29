@@ -16,19 +16,19 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// ensureMore adds what only the service writes to the tables that the doors see as well (programs.go).
-func (s *Service) ensureMore(ctx context.Context) error {
-	if err := s.tables.EnsureSchema(ctx); err != nil {
+// EnsureAll adds what only build-gateway writes to the tables that the doors see as well (programs.go).
+func (t *Tables) EnsureAll(ctx context.Context) error {
+	if err := t.EnsureSchema(ctx); err != nil {
 		return err
 	}
-	_, err := s.pool.Exec(ctx, `
+	_, err := t.pool.Exec(ctx, `
 SELECT pg_advisory_xact_lock(hashtextextended('build-schema', 0));
 ALTER TABLE programs
     ADD COLUMN IF NOT EXISTS order_print BYTEA,                       -- what was ordered, to tell the same order from another one
     ADD COLUMN IF NOT EXISTS image_mib   INTEGER NOT NULL DEFAULT 0,
     ADD COLUMN IF NOT EXISTS price       BIGINT  NOT NULL DEFAULT 0,  -- of a minute of one copy, in 0.000000001 GRID
-
-    ADD COLUMN IF NOT EXISTS lasts_until TIMESTAMPTZ;                 -- set from one day before the credit ends
+    ADD COLUMN IF NOT EXISTS lasts_until TIMESTAMPTZ,                 -- set from one day before the credit ends
+    ADD COLUMN IF NOT EXISTS stop_why    TEXT NOT NULL DEFAULT '';    -- a sentence of ours; empty: its customer stopped it
 ALTER TABLE program_runs
     ADD COLUMN IF NOT EXISTS owner_id         TEXT    NOT NULL DEFAULT '', -- of the computer
     ADD COLUMN IF NOT EXISTS hold             TEXT    NOT NULL DEFAULT '', -- open or closed; empty: none was asked for
@@ -68,6 +68,7 @@ type program struct {
 	Reason                           string
 	CreatedAt                        time.Time
 	StopAt, EndedAt                  *time.Time
+	StopWhy                          string
 	ImageMiB                         int
 	Price                            int64
 	Ours                             bool
@@ -77,14 +78,14 @@ type program struct {
 	WasReady bool
 }
 
-const programColumns = `p.id, p.workspace_id, p.user_id, p.key_name, p.spec, p.state, p.reason, p.created_at, p.stop_at, p.ended_at,
+const programColumns = `p.id, p.workspace_id, p.user_id, p.key_name, p.spec, p.state, p.reason, p.created_at, p.stop_at, p.stop_why, p.ended_at,
 	p.image_mib, p.price, p.ours, p.lasts_until`
 
 // someSettings stands in the table and in the queue in place of the names of the settings: that there are some.
 const someSettings = "*"
 
 func (p *program) columns() []any {
-	return []any{&p.ID, &p.WorkspaceID, &p.UserID, &p.KeyName, &p.Order, &p.State, &p.Reason, &p.CreatedAt, &p.StopAt, &p.EndedAt,
+	return []any{&p.ID, &p.WorkspaceID, &p.UserID, &p.KeyName, &p.Order, &p.State, &p.Reason, &p.CreatedAt, &p.StopAt, &p.StopWhy, &p.EndedAt,
 		&p.ImageMiB, &p.Price, &p.Ours, &p.LastsUntil}
 }
 
@@ -138,14 +139,16 @@ const (
 	stepWait = time.Minute
 )
 
-// claim gives this pod some runs that are due, each to one pod only.
-func (s *Service) claim(ctx context.Context, most int) ([]string, time.Time, error) {
+// claim gives this pod some runs that are due, each to one pod only: of those that where names, with args from
+// $1 on.
+func (s *Service) claim(ctx context.Context, most int, where string, args ...any) ([]string, time.Time, error) {
 	now := s.now().Truncate(time.Microsecond) // as the database keeps it
 	until := now.Add(lease)
-	rows, err := s.pool.Query(ctx, `
-UPDATE program_runs SET busy_until = $2, poked = false WHERE id IN (
-    SELECT id FROM program_runs WHERE NOT settled AND (next_at <= $1 OR poked) AND (busy_until IS NULL OR busy_until <= $1)
-     ORDER BY next_at LIMIT $3 FOR UPDATE SKIP LOCKED) RETURNING id`, now, until, most)
+	n := len(args)
+	rows, err := s.pool.Query(ctx, fmt.Sprintf(`
+UPDATE program_runs SET busy_until = $%[2]d, poked = false WHERE id IN (
+    SELECT id FROM program_runs WHERE NOT settled AND (next_at <= $%[1]d OR poked) AND (busy_until IS NULL OR busy_until <= $%[1]d) AND %[4]s
+     ORDER BY next_at LIMIT $%[3]d FOR UPDATE SKIP LOCKED) RETURNING id`, n+1, n+2, n+3, where), append(args, now, until, most)...)
 	if err != nil {
 		return nil, until, fmt.Errorf("programs: claim: %w", err)
 	}

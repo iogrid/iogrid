@@ -8,12 +8,14 @@ import type { HomeMac } from "@/lib/home/answer";
 import { count } from "@/lib/home/macs";
 import { GOES_ON } from "@/lib/machine";
 import { signedOut } from "@/lib/signed-out";
+import { NOT_A_MEMBER } from "@/lib/team";
 import type { Wallet } from "@/lib/wallet";
 
 /** What a call on one machine has against it, in words for its owner. */
 export function whyNot(e: unknown): string {
   if (e instanceof ApiError && e.status === 401) signedOut();
   if (e instanceof ApiError && e.status === 404) return "It is not in your account any more, so nothing was changed.";
+  if (e instanceof ApiError && e.code === "owner_or_admin_only") return NOT_A_MEMBER;
   return "That did not work, and nothing was changed. Try again in a moment.";
 }
 

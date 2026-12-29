@@ -7,8 +7,8 @@
 // Authorization model:
 //   - Every RPC except CreateWorkspace + ListWorkspaces requires the
 //     caller to be a member of the workspace.
-//   - UpdateWorkspace / Add/Remove/UpdateMember require role rank
-//     OWNER or ADMIN.
+//   - UpdateWorkspace requires role rank OWNER or ADMIN. Who may change the team
+//     says store/team.go.
 //   - DeleteWorkspace requires OWNER.
 //
 // The Connect handler reads the authed user from the same bearer-token
@@ -34,7 +34,6 @@ import (
 	"github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/identity/v1/identityv1connect"
 	authmw "github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/server/middleware"
 	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/store"
-	"github.com/iogrid/iogrid/coordinator/shared/mail"
 )
 
 // WorkspaceHandler implements identityv1connect.WorkspaceServiceHandler
@@ -53,20 +52,7 @@ func NewWorkspaceHandler(s *store.Store) *WorkspaceHandler {
 
 // roleRank assigns an ordinal so we can compare permissions terselly.
 // Higher = more privilege. Unknown roles map to -1 (denied).
-func roleRank(r store.Role) int {
-	switch r {
-	case store.RoleOwner:
-		return 40
-	case store.RoleAdmin:
-		return 30
-	case store.RoleBillingOnly:
-		return 20
-	case store.RoleReadOnly:
-		return 10
-	default:
-		return -1
-	}
-}
+func roleRank(r store.Role) int { return r.Rank() }
 
 // requireMembership returns the caller's role within the workspace.
 // Errors with PermissionDenied when the caller isn't a member.
@@ -380,74 +366,22 @@ func (h *WorkspaceHandler) AddMember(
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, err)
 	}
-	callerID, role, err := h.requireMembership(ctx, wsID)
-	if err != nil {
-		return nil, err
+	callerID, ok := authmw.AuthedUser(ctx)
+	if !ok {
+		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("missing bearer token"))
 	}
-	if err := requireRank(role, roleRank(store.RoleAdmin)); err != nil {
-		return nil, err
-	}
-	email, err := mail.Address(strings.ToLower(req.Msg.GetUserEmail()))
-	if err != nil {
-		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("user_email: %w", err))
-	}
-	memberRole := protoToRole(req.Msg.GetRole())
-	if memberRole == "" {
-		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("role required"))
-	}
-	if memberRole == store.RoleOwner {
-		return nil, connect.NewError(connect.CodeInvalidArgument,
-			errors.New("cannot add a second OWNER; transfer ownership instead"))
-	}
-	// Try to resolve the email to an existing user. Identifiers table
-	// indexes verified emails; we look there first.
-	identifiers, err := h.Store.FindIdentifiersByEmail(ctx, nil, email)
-	if err != nil {
-		return nil, connect.NewError(connect.CodeInternal, err)
-	}
-	var targetUserID uuid.UUID
-	for _, idnt := range identifiers {
-		if idnt.Verified {
-			targetUserID = idnt.UserID
-			break
-		}
-	}
-	if targetUserID == uuid.Nil {
-		// Fall back to an invite row — the user gets the membership on
-		// their next sign-in (see store.ConsumeInvitesForEmail).
-		inv := &store.WorkspaceInvite{
-			WorkspaceID:  wsID,
-			InviteeEmail: email,
-			Role:         memberRole,
-			InvitedBy:    callerID,
-		}
-		if err := h.Store.CreateInvite(ctx, nil, inv); err != nil {
-			return nil, connect.NewError(connect.CodeInternal, err)
-		}
-		return connect.NewResponse(&identityv1.AddMemberResponse{
-			Membership: &identityv1.Membership{
-				WorkspaceId: &commonv1.UUID{Value: wsID.String()},
-				UserId:      &commonv1.UUID{Value: ""},
-				Role:        roleToProto(memberRole),
-				JoinedAt:    timestamppb.New(inv.CreatedAt),
-			},
-			Pending: true,
-		}), nil
-	}
-	m := &store.WorkspaceMember{
-		WorkspaceID: wsID,
-		UserID:      targetUserID,
-		Role:        memberRole,
-	}
-	if err := h.Store.AddMember(ctx, nil, m); err != nil {
-		if errors.Is(err, store.ErrTaken) {
-			return nil, connect.NewError(connect.CodeAlreadyExists, errors.New("already a member of this workspace"))
-		}
-		return nil, connect.NewError(connect.CodeInternal, err)
+	inv := &store.WorkspaceInvite{WorkspaceID: wsID, InviteeEmail: req.Msg.GetUserEmail(), Role: protoToRole(req.Msg.GetRole()), InvitedBy: callerID}
+	if err := h.askIn(ctx, inv); err != nil {
+		return nil, teamConnect(err)
 	}
 	return connect.NewResponse(&identityv1.AddMemberResponse{
-		Membership: membershipToProto(*m),
-		Pending:    false,
+		Membership: &identityv1.Membership{
+			WorkspaceId: &commonv1.UUID{Value: wsID.String()},
+			UserId:      &commonv1.UUID{Value: ""},
+			Role:        roleToProto(inv.Role),
+			JoinedAt:    timestamppb.New(inv.CreatedAt),
+		},
+		Pending: true,
 	}), nil
 }
 
@@ -465,30 +399,31 @@ func (h *WorkspaceHandler) RemoveMember(
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, err)
 	}
-	callerID, role, err := h.requireMembership(ctx, wsID)
-	if err != nil {
-		return nil, err
+	callerID, ok := authmw.AuthedUser(ctx)
+	if !ok {
+		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("missing bearer token"))
 	}
-	// Self-removal is always allowed (except for the last OWNER, which
-	// the store layer blocks). Otherwise require ADMIN+.
-	if callerID != uID {
-		if err := requireRank(role, roleRank(store.RoleAdmin)); err != nil {
-			return nil, err
-		}
-	}
-	if err := h.Store.RemoveMember(ctx, nil, wsID, uID); err != nil {
-		if errors.Is(err, store.ErrNotFound) {
-			return nil, connect.NewError(connect.CodeNotFound, err)
-		}
-		if errors.Is(err, store.ErrOnlyOwner) {
-			return nil, connect.NewError(connect.CodeFailedPrecondition, err)
-		}
-		return nil, connect.NewError(connect.CodeInternal, err)
+	if err := h.Store.TakeOut(ctx, wsID, callerID, uID); err != nil {
+		return nil, teamConnect(err)
 	}
 	return connect.NewResponse(&identityv1.RemoveMemberResponse{}), nil
 }
 
 // --- Connect handler: ListMembers ---------------------------------------
+
+// shownTo takes the addresses and names of the other members out for a reader who only looks. Who the owner and
+// the admins are stays, because they are the ones to ask, and that the others are there. Who runs a team sees all.
+func shownTo(reader uuid.UUID, role store.Role, team []store.WorkspaceMemberDetail) []store.WorkspaceMemberDetail {
+	if role.Rank() >= store.RoleAdmin.Rank() {
+		return team
+	}
+	for i := range team {
+		if d := &team[i]; d.Member.UserID != reader && d.Member.Role.Rank() < store.RoleAdmin.Rank() {
+			d.PrimaryEmail, d.DisplayName = "", ""
+		}
+	}
+	return team
+}
 
 func (h *WorkspaceHandler) ListMembers(
 	ctx context.Context,
@@ -498,7 +433,8 @@ func (h *WorkspaceHandler) ListMembers(
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, err)
 	}
-	if _, _, err := h.requireMembership(ctx, wsID); err != nil {
+	reader, role, err := h.requireMembership(ctx, wsID)
+	if err != nil {
 		return nil, err
 	}
 	limit := int(req.Msg.GetPage().GetPageSize())
@@ -513,7 +449,7 @@ func (h *WorkspaceHandler) ListMembers(
 		Members: make([]*identityv1.MemberDetail, 0, len(rows)),
 		Page:    &commonv1.PageResponse{NextPageToken: ""},
 	}
-	for _, d := range rows {
+	for _, d := range shownTo(reader, role, rows) {
 		out.Members = append(out.Members, &identityv1.MemberDetail{
 			Membership:   membershipToProto(d.Member),
 			PrimaryEmail: d.PrimaryEmail,
@@ -537,31 +473,17 @@ func (h *WorkspaceHandler) UpdateMemberRole(
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, err)
 	}
-	_, role, err := h.requireMembership(ctx, wsID)
+	callerID, ok := authmw.AuthedUser(ctx)
+	if !ok {
+		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("missing bearer token"))
+	}
+	newRole, err := givenRole(protoToRole(req.Msg.GetRole()))
 	if err != nil {
-		return nil, err
+		return nil, teamConnect(err)
 	}
-	if err := requireRank(role, roleRank(store.RoleAdmin)); err != nil {
-		return nil, err
-	}
-	newRole := protoToRole(req.Msg.GetRole())
-	if newRole == "" {
-		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("role required"))
-	}
-	if newRole == store.RoleOwner {
-		// Transferring ownership is a separate, step-up-gated flow.
-		return nil, connect.NewError(connect.CodeInvalidArgument,
-			errors.New("use transfer-ownership flow to grant OWNER"))
-	}
-	m, err := h.Store.UpdateMemberRole(ctx, nil, wsID, uID, newRole)
+	m, err := h.Store.SetRole(ctx, wsID, callerID, uID, newRole)
 	if err != nil {
-		if errors.Is(err, store.ErrNotFound) {
-			return nil, connect.NewError(connect.CodeNotFound, err)
-		}
-		if errors.Is(err, store.ErrOnlyOwner) {
-			return nil, connect.NewError(connect.CodeFailedPrecondition, err)
-		}
-		return nil, connect.NewError(connect.CodeInternal, err)
+		return nil, teamConnect(err)
 	}
 	return connect.NewResponse(&identityv1.UpdateMemberRoleResponse{
 		Membership: membershipToProto(*m),
@@ -587,7 +509,14 @@ func (h *WorkspaceHandler) MountWorkspaceJSON(r chi.Router) {
 		r.Post("/{id}/members", h.jsonAddMember)
 		r.Patch("/{id}/members/{userID}", h.jsonUpdateMemberRole)
 		r.Delete("/{id}/members/{userID}", h.jsonRemoveMember)
+		r.Get("/{id}/invitations", h.jsonListAsked)
+		r.Post("/{id}/invitations", h.jsonAddMember)
+		r.Delete("/{id}/invitations/{invitation}", h.jsonTakeBack)
 	})
+	// Those to the caller.
+	r.Get("/invitations", h.jsonInvitations)
+	r.Post("/invitations/{invitation}", h.jsonAnswer(true))
+	r.Delete("/invitations/{invitation}", h.jsonAnswer(false))
 }
 
 // jsonMembership answers 403 to who is not a member.
@@ -810,7 +739,8 @@ func (h *WorkspaceHandler) jsonListMembers(w http.ResponseWriter, r *http.Reques
 		writeError(w, http.StatusUnauthorized, "unauthenticated", "missing bearer token")
 		return
 	}
-	if _, ok := h.jsonMembership(w, r, id, userID); !ok {
+	me, ok := h.jsonMembership(w, r, id, userID)
+	if !ok {
 		return
 	}
 	rows, err := h.Store.ListMembers(r.Context(), nil, id, 50, 0)
@@ -819,7 +749,7 @@ func (h *WorkspaceHandler) jsonListMembers(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	out := make([]map[string]any, 0, len(rows))
-	for _, d := range rows {
+	for _, d := range shownTo(userID, me.Role, rows) {
 		out = append(out, memberDetailToJSON(d))
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"members": out})
@@ -841,84 +771,23 @@ func (h *WorkspaceHandler) jsonAddMember(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusUnauthorized, "unauthenticated", "missing bearer token")
 		return
 	}
-	cm, ok := h.jsonMembership(w, r, wsID, callerID)
-	if !ok {
-		return
-	}
-	if roleRank(cm.Role) < roleRank(store.RoleAdmin) {
-		writeError(w, http.StatusForbidden, "permission_denied", "ADMIN or OWNER required")
-		return
-	}
 	var req addMemberJSONReq
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeFailure(w, r, http.StatusBadRequest, "invalid_argument", err)
 		return
 	}
-	email, err := mail.Address(strings.ToLower(req.UserEmail))
-	if err != nil {
-		writeFailure(w, r, http.StatusBadRequest, "invalid_argument", fmt.Errorf("user_email: %w", err))
-		return
-	}
-	role := store.Role(strings.ToUpper(req.Role))
-	switch role {
-	case store.RoleAdmin, store.RoleBillingOnly, store.RoleReadOnly:
-	case store.RoleOwner:
-		writeError(w, http.StatusBadRequest, "invalid_argument", "cannot add a second OWNER")
-		return
-	default:
-		writeError(w, http.StatusBadRequest, "invalid_argument", "unknown role")
-		return
-	}
-	identifiers, err := h.Store.FindIdentifiersByEmail(r.Context(), nil, email)
-	if err != nil {
-		writeFault(w, r, err)
-		return
-	}
-	var targetUserID uuid.UUID
-	for _, idnt := range identifiers {
-		if idnt.Verified {
-			targetUserID = idnt.UserID
-			break
-		}
-	}
-	if targetUserID == uuid.Nil {
-		inv := &store.WorkspaceInvite{
-			WorkspaceID:  wsID,
-			InviteeEmail: email,
-			Role:         role,
-			InvitedBy:    callerID,
-		}
-		if err := h.Store.CreateInvite(r.Context(), nil, inv); err != nil {
-			writeFault(w, r, err)
-			return
-		}
-		writeJSON(w, http.StatusCreated, map[string]any{
-			"pending":      true,
-			"workspace_id": wsID.String(),
-			"user_email":   email,
-			"role":         string(role),
-		})
-		return
-	}
-	m := &store.WorkspaceMember{
-		WorkspaceID: wsID,
-		UserID:      targetUserID,
-		Role:        role,
-	}
-	if err := h.Store.AddMember(r.Context(), nil, m); err != nil {
-		if errors.Is(err, store.ErrTaken) {
-			writeError(w, http.StatusConflict, "already_exists", "already a member of this workspace")
-			return
-		}
-		writeFault(w, r, err)
+	inv := &store.WorkspaceInvite{WorkspaceID: wsID, InviteeEmail: req.UserEmail, Role: store.Role(strings.ToUpper(req.Role)), InvitedBy: callerID}
+	if err := h.askIn(r.Context(), inv); err != nil {
+		writeTeam(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusCreated, map[string]any{
-		"pending":      false,
-		"workspace_id": m.WorkspaceID.String(),
-		"user_id":      m.UserID.String(),
-		"role":         string(m.Role),
-		"joined_at":    m.JoinedAt.UTC().Format(time.RFC3339Nano),
+		"pending":      true,
+		"id":           inv.ID.String(),
+		"workspace_id": wsID.String(),
+		"user_email":   inv.InviteeEmail,
+		"role":         string(inv.Role),
+		"opens":        inv.Opens,
 	})
 }
 
@@ -942,37 +811,19 @@ func (h *WorkspaceHandler) jsonUpdateMemberRole(w http.ResponseWriter, r *http.R
 		writeError(w, http.StatusUnauthorized, "unauthenticated", "missing bearer token")
 		return
 	}
-	cm, ok := h.jsonMembership(w, r, wsID, callerID)
-	if !ok {
-		return
-	}
-	if roleRank(cm.Role) < roleRank(store.RoleAdmin) {
-		writeError(w, http.StatusForbidden, "permission_denied", "ADMIN or OWNER required")
-		return
-	}
 	var req updateMemberRoleJSONReq
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeFailure(w, r, http.StatusBadRequest, "invalid_argument", err)
 		return
 	}
-	role := store.Role(strings.ToUpper(req.Role))
-	switch role {
-	case store.RoleAdmin, store.RoleBillingOnly, store.RoleReadOnly:
-	case store.RoleOwner:
-		writeError(w, http.StatusBadRequest, "invalid_argument",
-			"use transfer-ownership flow to grant OWNER")
-		return
-	default:
-		writeError(w, http.StatusBadRequest, "invalid_argument", "unknown role")
+	role, err := givenRole(store.Role(strings.ToUpper(req.Role)))
+	if err != nil {
+		writeTeam(w, r, err)
 		return
 	}
-	m, err := h.Store.UpdateMemberRole(r.Context(), nil, wsID, uID, role)
+	m, err := h.Store.SetRole(r.Context(), wsID, callerID, uID, role)
 	if err != nil {
-		if errors.Is(err, store.ErrNotFound) {
-			writeError(w, http.StatusNotFound, "not_found", "member not found")
-			return
-		}
-		writeFailure(w, r, http.StatusBadRequest, "failed_precondition", err)
+		writeTeam(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -981,41 +832,4 @@ func (h *WorkspaceHandler) jsonUpdateMemberRole(w http.ResponseWriter, r *http.R
 		"role":         string(m.Role),
 		"joined_at":    m.JoinedAt.UTC().Format(time.RFC3339Nano),
 	})
-}
-
-func (h *WorkspaceHandler) jsonRemoveMember(w http.ResponseWriter, r *http.Request) {
-	wsID, err := uuid.Parse(chi.URLParam(r, "id"))
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_argument", "bad workspace id")
-		return
-	}
-	uID, err := uuid.Parse(chi.URLParam(r, "userID"))
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_argument", "bad user id")
-		return
-	}
-	callerID, ok := authmw.AuthedUser(r.Context())
-	if !ok {
-		writeError(w, http.StatusUnauthorized, "unauthenticated", "missing bearer token")
-		return
-	}
-	cm, ok := h.jsonMembership(w, r, wsID, callerID)
-	if !ok {
-		return
-	}
-	if callerID != uID {
-		if roleRank(cm.Role) < roleRank(store.RoleAdmin) {
-			writeError(w, http.StatusForbidden, "permission_denied", "ADMIN or OWNER required")
-			return
-		}
-	}
-	if err := h.Store.RemoveMember(r.Context(), nil, wsID, uID); err != nil {
-		if errors.Is(err, store.ErrNotFound) {
-			writeError(w, http.StatusNotFound, "not_found", "member not found")
-			return
-		}
-		writeFailure(w, r, http.StatusBadRequest, "failed_precondition", err)
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
 }

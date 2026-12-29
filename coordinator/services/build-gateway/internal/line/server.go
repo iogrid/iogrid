@@ -24,6 +24,10 @@ const (
 	// AtOnce is how many requests a run takes at the same time, and mostOnLine all runs of one computer.
 	AtOnce     = 16
 	mostOnLine = 128
+	// helpAtOnce is how many questions for help with signing in a computer takes at the same time beside them,
+	// and helpAMinute how many in a minute.
+	helpAtOnce  = 4
+	helpAMinute = 60
 	// perAnswer is how much of an answer waits here for a customer who reads slowly. Then his program has to
 	// wait, and nobody else: 256 KB are 40 Mbit/s to a home that is 50 ms away.
 	perAnswer = 256 << 10
@@ -45,7 +49,7 @@ const (
 
 // What Do returns beside ErrGone and the error of the context.
 var (
-	// ErrBusy: so many requests are open that this one was not sent.
+	// ErrBusy: so many requests are open, or came in this minute, that this one was not sent.
 	ErrBusy = errors.New("line: too many requests at once")
 	// ErrNoRun: the computer is there, and does not have this run or lets no requests in to it now.
 	ErrNoRun = errors.New("line: the computer does not have this run")
@@ -74,9 +78,10 @@ type Server struct {
 	second    time.Duration // shorter in tests
 	stops     atomic.Bool   // it takes no lines any more
 
-	mu    sync.Mutex
-	lines map[string]*held // by the computer: the newest here, while it takes new requests
-	came  chan struct{}    // closed, and made anew, when a line is there
+	mu     sync.Mutex
+	lines  map[string]*held // by the computer: the newest here, while it takes new requests
+	places map[Place]*held  // those of them that help with signing in
+	came   chan struct{}    // closed, and made anew, when a line is there
 }
 
 func NewServer(log *slog.Logger, computers providerauth.KeyFunc, numbers Numbers) (*Server, error) {
@@ -93,7 +98,7 @@ func NewServer(log *slog.Logger, computers providerauth.KeyFunc, numbers Numbers
 	requests.StrictMaxConcurrentStreams = true
 	return &Server{
 		log: log, computers: computers, numbers: numbers, requests: requests, began: time.Now(), second: time.Second,
-		lines: map[string]*held{}, came: make(chan struct{}),
+		lines: map[string]*held{}, places: map[Place]*held{}, came: make(chan struct{}),
 	}, nil
 }
 
@@ -169,7 +174,7 @@ func (s *Server) open(ctx context.Context, id string, ws *websocket.Conn) *held 
 	}
 
 	l := &held{
-		s: s, id: id, number: number, ws: ws, since: time.Now(), gone: make(chan struct{}), runs: map[string]int{},
+		s: s, id: id, place: m.Help, back: m.Key != "", number: number, ws: ws, since: time.Now(), gone: make(chan struct{}), runs: map[string]int{},
 		log: log.With(slog.Uint64("line", number), slog.String("version", m.Version[:min(len(m.Version), 40)])),
 	}
 	l.silent = time.AfterFunc(s.of(GoneAfter), func() { l.end("", "it is silent") })
@@ -186,7 +191,7 @@ func (s *Server) open(ctx context.Context, id string, ws *websocket.Conn) *held 
 	l.requests = requests
 	l.mu.Unlock()
 	if !s.put(l) {
-		l.end(ByeReplaced, "a newer one is here")
+		l.end(ByeReplaced, aNewer)
 		return nil
 	}
 	l.log.Info("a computer has a line")
@@ -199,7 +204,7 @@ func (s *Server) bye(ws *websocket.Conn, why string) {
 	_ = ws.Close(websocket.StatusNormalClosure, "")
 }
 
-// put makes a line the one of its computer, and ends the one before. It is false when a newer one is there.
+// put makes a line the one of its computer. The one before ends. It is false when a newer one is there.
 func (s *Server) put(l *held) bool {
 	s.mu.Lock()
 	old := s.lines[l.id]
@@ -211,12 +216,22 @@ func (s *Server) put(l *held) bool {
 	case <-l.gone: // meanwhile
 	default:
 		s.lines[l.id] = l
+		// The first computer keeps a place. Another one that names it hears nothing of that, and gets no questions.
+		if has := s.places[l.place]; l.place != "" && (has == nil || has.id == l.id) {
+			s.places[l.place] = l
+		}
 		close(s.came)
 		s.came = make(chan struct{})
 	}
 	s.mu.Unlock()
-	if old != nil {
-		old.end(ByeReplaced, "a newer one is here")
+	switch {
+	case old == nil:
+	case l.back && l.place != old.place:
+		// Its owner has switched the help with signing in on or off: it has opened this line beside the old one,
+		// and still answers there. Without a change the old one is dead, and nobody has to wait to hear that.
+		old.drain()
+	default:
+		old.end(ByeReplaced, aNewer)
 	}
 	return true
 }
@@ -227,6 +242,9 @@ func (s *Server) drop(l *held) {
 	defer s.mu.Unlock()
 	if s.lines[l.id] == l {
 		delete(s.lines, l.id)
+	}
+	if s.places[l.place] == l {
+		delete(s.places, l.place)
 	}
 }
 
@@ -274,9 +292,6 @@ func (s *Server) keep(l *held, stop <-chan struct{}) {
 			}
 			if !newest {
 				sign.Stop()
-				if over == nil {
-					over = time.After(s.of(MoveWithin))
-				}
 				l.drain()
 			}
 		case <-over:
@@ -350,6 +365,26 @@ func (s *Server) Do(ctx context.Context, providerID, runID string, r *http.Reque
 		return nil, gone(ctx)
 	}
 	return l.do(ctx, runID, r)
+}
+
+// Helps implements Lines.
+func (s *Server) Helps(place string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.places[Place(place)] != nil
+}
+
+// Help implements Lines. It returns ErrGone when no computer has this place, and else what Do returns but ErrNoRun.
+// Whoever asks must not end ctx because his own caller has gone: a request that is taken back is a word on the line
+// too, and a computer may take many of them for an attack and end the line.
+func (s *Server) Help(ctx context.Context, place, what string, question []byte) (*http.Response, error) {
+	s.mu.Lock()
+	l := s.places[Place(place)]
+	s.mu.Unlock()
+	if l == nil {
+		return nil, ErrGone
+	}
+	return l.help(ctx, HelpPath(place, what), question)
 }
 
 func gone(ctx context.Context) error {

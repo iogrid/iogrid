@@ -52,6 +52,7 @@ func (d *D) Check(ctx context.Context, c *Connection) (stays bool) {
 //   - A customer's program goes on elsewhere, as if the machine had gone away.
 //   - A phone in use ends. The one who had it pays the minutes until now, and the owner gets his
 //     share of them. A phone that has not begun gets another Mac.
+//   - Where it was is forgotten: its address, its country, and the hours in which it was there.
 //
 // The machine learns it with its next poll, which names no attempt any more, and deletes its
 // virtual machines.
@@ -63,7 +64,15 @@ func (d *D) Release(ctx context.Context, providerID string) error {
 	if !t.Removed {
 		return ErrNotRemoved
 	}
-	return d.release(ctx, providerID, "the owner of the %s has taken it out of ioGrid")
+	return d.takenOut(ctx, providerID)
+}
+
+func (d *D) takenOut(ctx context.Context, providerID string) error {
+	if err := d.release(ctx, providerID, "the owner of the %s has taken it out of ioGrid"); err != nil {
+		return err
+	}
+	// Last: the copies of a program that it still has are kept apart by the address.
+	return d.Store.ForgetPlace(ctx, providerID)
 }
 
 // release takes everything from a machine. why is for its customers: %s is "Mac" or "machine".

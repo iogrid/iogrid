@@ -170,6 +170,9 @@ func forLimiter(ctx context.Context) (context.Context, context.CancelFunc) {
 	return context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
 }
 
+// PlainAddress is the address that somebody typed, as every list and every code here has it.
+func PlainAddress(typed string) (string, error) { return plainAddress(typed) }
+
 // plainAddress is the address a link goes to: in small letters and one Unicode
 // form, as plainAddress of the website (web/src/lib/address.ts), and with the
 // letters of a domain that came as xn--.

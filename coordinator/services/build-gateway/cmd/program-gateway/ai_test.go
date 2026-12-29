@@ -20,12 +20,16 @@ type noLines struct{}
 func (noLines) Do(context.Context, string, string, *http.Request) (*http.Response, error) {
 	panic("nobody asks")
 }
+func (noLines) Help(context.Context, string, string, []byte) (*http.Response, error) {
+	panic("nobody asks")
+}
 func (noLines) Alive(string) bool { return false }
+func (noLines) Helps(string) bool { return false }
 
 func (noLines) Await(context.Context, ...string) bool { return false }
 
 func TestBuildAI(t *testing.T) {
-	p := parts{logger: slog.New(slog.DiscardHandler), customers: auth.NewStaticValidator()}
+	p := parts{logger: slog.New(slog.DiscardHandler), settings: auth.NewStaticValidator(), closed: func(context.Context, string) (bool, error) { return false, nil }}
 	ask := func(mount func(chi.Router)) (int, string) {
 		r := chi.NewRouter()
 		mount(r)
@@ -65,6 +69,14 @@ func TestBuildAI(t *testing.T) {
 	t.Setenv("PROGRAM_GATEWAY_AI_ONLY_ON", "a workspace")
 	if _, err := buildAI(t.Context(), p, noLines{}); err == nil || !strings.Contains(err.Error(), "PROGRAM_GATEWAY_AI_ONLY_ON") {
 		t.Errorf("a wrong rule about computers: %v", err)
+	}
+}
+
+func TestTheLineNeedsBilling(t *testing.T) {
+	t.Setenv("PROGRAM_GATEWAY_LINE", "on")
+	t.Setenv("BILLING_SVC_URL", "")
+	if _, _, err := buildLine(t.Context(), parts{logger: slog.New(slog.DiscardHandler), settings: auth.NewStaticValidator()}); err == nil || !strings.Contains(err.Error(), "BILLING_SVC_URL") {
+		t.Errorf("without billing-svc no key of the website could ever be let in: %v", err)
 	}
 }
 

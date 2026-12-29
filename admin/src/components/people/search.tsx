@@ -77,7 +77,7 @@ function Person({ mail }: { mail: string }) {
   const [found, setFound] = React.useState<Found | null>(null);
   const [problem, setProblem] = React.useState<{ says: string; again: boolean } | null>(null);
   const [round, again] = React.useReducer((n: number) => n + 1, 0);
-  const [invited, setInvited] = React.useState(false);
+  const [invited, setInvited] = React.useState<{ mailed: boolean } | null>(null);
   const { busy, send } = useSend();
 
   React.useEffect(() => {
@@ -114,7 +114,7 @@ function Person({ mail }: { mail: string }) {
   }
   if (!found) return <p className="soft">It is being looked for.</p>;
 
-  const mayComeIn = found.invited || invited;
+  const mayComeIn = found.invited || invited !== null;
   return (
     <Section title={found.user ? "One person" : mayComeIn ? "Not here yet" : "Nobody with this address"}>
       <div className="case card" role="status" style={{ marginTop: 16 }}>
@@ -130,13 +130,13 @@ function Person({ mail }: { mail: string }) {
         </p>
         {invited ? (
           <Done>
-            <MayComeIn mail={mail} />
+            <MayComeIn mail={mail} {...invited} />
           </Done>
         ) : null}
         <div className="row">
           {found.user ? <ButtonLink href={pageOf(found)}>Open</ButtonLink> : null}
           {mayComeIn ? null : (
-            <Button look={found.user ? "line" : undefined} busy={busy} onClick={() => void send(() => invite(mail)).then((worked) => worked && setInvited(true))}>
+            <Button look={found.user ? "line" : undefined} busy={busy} onClick={() => void send(async () => setInvited({ mailed: await invite(mail) }))}>
               Invite
             </Button>
           )}

@@ -15,6 +15,12 @@ import (
 const usage = `usage: identity-svc invited add <address>...     may sign in while the installation is closed
        identity-svc invited remove <address>...  no longer; open sessions end within minutes
        identity-svc invited list
+       identity-svc mails list                   what became of the mails of the last weeks
+       identity-svc mails opened <what>          who waits to hear that vpn, small, box, gpu or home is open
+       identity-svc mails opened <what> --send   tells them now, each once and for ever
+           --page /vpn    the page of the website that the button opens, instead of the first one
+           --everybody    also addresses without an account and without an invitation. Anybody can
+                          have typed them, and mails to strangers harm the sender of the sign-in codes
 `
 
 // command runs what an operator asks for in the pod of the service, with its
@@ -22,6 +28,9 @@ const usage = `usage: identity-svc invited add <address>...     may sign in whil
 //
 //	kubectl -n iogrid exec deploy/identity-svc -- /usr/local/bin/identity-svc invited add person@example.org
 func command(args []string, out, errs io.Writer) int {
+	if args[0] == "mails" {
+		return mailsCommand(args[1:], out, errs)
+	}
 	if len(args) < 2 || args[0] != "invited" || (args[1] == "list") != (len(args) == 2) {
 		_, _ = fmt.Fprint(errs, usage)
 		return 2

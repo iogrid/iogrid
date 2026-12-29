@@ -167,12 +167,7 @@ func (d *Door) transcribe(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// The sound is here twice: as it came, and in the form for the model.
-	free, no := d.room(2*r.ContentLength, 2*(maxSound+1<<20))
-	if no != nil {
-		no.write(w)
-		return
-	}
-	defer free()
+	defer d.keep(r, who, 2)()
 	q, no := readRecording(r)
 	if no != nil {
 		no.write(w)
@@ -246,6 +241,7 @@ func (d *Door) speak(w http.ResponseWriter, r *http.Request) {
 		no.write(w)
 		return
 	}
+	defer d.keep(r, who, 1)()
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
 		unread(err).write(w)

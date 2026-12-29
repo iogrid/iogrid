@@ -20,6 +20,8 @@ spec:
         - podSelector: {matchLabels: {app.kubernetes.io/name: admin}}
         - podSelector: {matchLabels: {app.kubernetes.io/name: gateway-bff}}
         - podSelector: {matchLabels: {app.kubernetes.io/name: billing-svc}}
+        - podSelector: {matchLabels: {app.kubernetes.io/name: providers-svc}}
+        - podSelector: {matchLabels: {app.kubernetes.io/name: build-gateway}}
       ports: [{protocol: TCP, port: 8080}]
   egress:
     - to:

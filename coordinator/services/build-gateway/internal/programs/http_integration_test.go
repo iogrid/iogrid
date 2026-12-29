@@ -33,9 +33,13 @@ func asker(t *testing.T, s *Service) func(method, path, body string, headers ...
 	t.Helper()
 	r := chi.NewRouter()
 	r.Use(sharedserver.BodySize(LargerBodies))
-	HTTP{Service: s, ServiceToken: "ours", QueueToken: "queue", Validator: keys{
-		"mine": {WorkspaceID: home, UserID: customer, KeyName: "key"}, "other": {WorkspaceID: ours, KeyName: "key"},
-	}}.Mount(r)
+	known := keys{"mine": {WorkspaceID: home, UserID: customer, KeyName: keyID}, "other": {WorkspaceID: ours, KeyName: "key"}, "unsure": {WorkspaceID: "unsure"}}
+	HTTP{Service: s, ServiceToken: "ours", QueueToken: "queue", Validator: auth.WhileOpen(known, func(_ context.Context, id string) (bool, error) {
+		if id == "unsure" {
+			return false, context.DeadlineExceeded
+		}
+		return false, nil
+	})}.Mount(r)
 	srv := httptest.NewServer(r)
 	t.Cleanup(srv.Close)
 	return func(method, path, body string, headers ...string) (int, string, http.Header) {
@@ -60,7 +64,28 @@ func asker(t *testing.T, s *Service) func(method, path, body string, headers ...
 	}
 }
 
-const mine = "Bearer mine"
+const (
+	mine  = "Bearer mine"
+	keyID = "aaaaaaaa-0000-4000-8000-000000000001" // as billing-svc names a key from the website
+)
+
+// Whoever ends a key ends no program: what runs goes on until somebody stops it.
+func TestAnEndedKeyStopsNoProgram(t *testing.T) {
+	w := newWorld(t)
+	code, body, _ := asker(t, w.s)("POST", "/v1/programs", `{"image":"app","stays":true}`, "Authorization", mine)
+	var p Program
+	if err := json.Unmarshal([]byte(body), &p); err != nil || code != 201 {
+		t.Fatalf("%d %s, %v", code, body, err)
+	}
+	w.goes(time.Second)
+	w.comesTo(w.newestRun(p.ID, 1), "a", "ready")
+	w.goes(20 * time.Minute)
+	w.ledger.Revoke(keyID)
+	w.goes(20 * time.Minute)
+	if now := w.program(p.ID); now.State != Ready {
+		t.Errorf("20 minutes after the end of its key: %s %q", now.State, now.Reason)
+	}
+}
 
 func TestTheRoutes(t *testing.T) {
 	w := newWorld(t)
@@ -77,6 +102,9 @@ func TestTheRoutes(t *testing.T) {
 	order := `{"image":"app","stays":true,"settings":{"A":"hidden"}}`
 	is(401, `"invalid_api_key"`)(ask("GET", "/v1/programs", ""))
 	is(401, `"invalid_api_key"`)(ask("POST", "/v1/programs", order, "Authorization", "Bearer wrong"))
+	if body, _ := is(503, `"unavailable"`)(ask("GET", "/v1/programs", "", "Authorization", "Bearer unsure")); strings.Contains(body, "invalid_api_key") {
+		t.Errorf("a key that nobody could check is called wrong, and a program throws it away: %s", body)
+	}
 	body, _ := is(201, `"state":"waiting"`)(ask("POST", "/v1/programs", order, "Authorization", mine, "Idempotency-Key", "one"))
 	var p Program
 	if err := json.Unmarshal([]byte(body), &p); err != nil || strings.Contains(body, "hidden") || p.Order.Image != pinned {

@@ -14,7 +14,8 @@ import { useWorkspaceLink } from "@/lib/use-workspace";
 
 const PLACE = "/api/v1/customer/api-keys";
 
-const madeOn = ({ prefix, created_at }: APIKey) => `${prefix}, made on ${new Date(created_at).toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" })}`;
+const FOR = { ai: "For the AI of ioGrid", programs: "For programs on computers" };
+const madeOn = ({ prefix, scope, created_at }: APIKey) => `${scope && FOR[scope] ? `${FOR[scope]}. ` : ""}${prefix}, made on ${new Date(created_at).toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" })}`;
 
 /** The keys with which a program is signed in for this workspace. Each is shown once, and ended after a question. */
 export function Keys({ workspace }: { workspace: string }) {
@@ -62,7 +63,7 @@ export function Keys({ workspace }: { workspace: string }) {
   return (
     <Section title="Keys">
       <p className="soft" style={{ margin: "6px 0 18px", maxWidth: "42rem" }}>
-        A key signs in a program instead of you. Those that you make here are for the program of the VPN, which some people test. A key that orders builds comes from us:{" "}
+        A key signs in a program instead of you. Those that you make here are for the program of the VPN, which some people test, and for the AI of ioGrid. A key that orders builds comes from us:{" "}
         <Link href={"/help" as Route}>write to us</Link>.
       </p>
       {!value ? (
@@ -124,6 +125,7 @@ export function Keys({ workspace }: { workspace: string }) {
       </div>
       <Sheet open={!!asks} title={`End the key “${last.current?.label ?? ""}”?`} onClose={() => setAsks(undefined)}>
         <p>Within a minute, a program that has it is not let in any more. The key cannot be brought back, but you can make a new one.</p>
+        {last.current?.scope === "programs" ? <p style={{ marginTop: 10 }}>What it has started goes on, and costs, until you stop it under “Computers”.</p> : null}
         <div className="row" style={{ marginTop: 22 }}>
           <Button onClick={() => setAsks(undefined)}>Keep it</Button>
           <Button look="line" onClick={() => void end(last.current!)}>

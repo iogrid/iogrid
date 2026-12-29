@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 
+	identityv1 "github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/identity/v1"
 	"github.com/iogrid/iogrid/coordinator/services/gateway-bff/internal/auth"
 	"github.com/iogrid/iogrid/coordinator/shared/config"
 )
@@ -24,10 +25,10 @@ import (
 //  1. The browser hits POST /api/v1/onboard/customer with a workspace
 //     handle + display name + optional billing-contact email.
 //  2. The BFF validates the handle (kebab-case, 3-32 chars, unique-ish).
-//  3. The BFF asks identity-svc to create a Workspace bound to the
-//     authenticated user (the agent shipping identity-svc.Workspace
-//     fills this in; until then we stub to a deterministic UUID).
-//  4. The BFF mints a customer API key + returns the plaintext ONCE.
+//  3. The BFF asks identity-svc to create a Workspace that belongs to the
+//     authenticated user, so that it ends with their account.
+//  4. The BFF mints a customer API key, writes down who made it, and
+//     returns the plaintext ONCE.
 //
 // Returning the API key in this response is the canonical "first key" UX —
 // the same key surfaces in /api/v1/customer/api-keys afterwards (with the
@@ -45,8 +46,9 @@ var customerHandleFormat = regexp.MustCompile(`^[a-z][a-z0-9-]{1,30}[a-z0-9]$`)
 // so the swap is mechanical.
 type CustomerOnboardStore interface {
 	// Reserve atomically reserves a handle for a user. Returns
-	// ErrHandleTaken if some other workspace already owns it.
-	Reserve(handle, userID string) (workspaceID uuid.UUID, err error)
+	// ErrHandleTaken if some other workspace already owns it. create makes
+	// the workspace of a handle that is new.
+	Reserve(handle, userID string, create func() (uuid.UUID, error)) (workspaceID uuid.UUID, err error)
 	// LookupByHandle resolves a workspace id from a handle.
 	LookupByHandle(handle string) (uuid.UUID, bool)
 }
@@ -76,8 +78,9 @@ func NewMemoryCustomerOnboardStore() *MemoryCustomerOnboardStore {
 
 // Reserve atomically reserves a handle for a user. Returns the new
 // workspace UUID; returns ErrHandleTaken when the handle is already
-// bound to a different user.
-func (s *MemoryCustomerOnboardStore) Reserve(handle, userID string) (uuid.UUID, error) {
+// bound to a different user. Whoever comes meanwhile waits, for as long as
+// create takes.
+func (s *MemoryCustomerOnboardStore) Reserve(handle, userID string, create func() (uuid.UUID, error)) (uuid.UUID, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if e, exists := s.byHandle[handle]; exists {
@@ -87,7 +90,10 @@ func (s *MemoryCustomerOnboardStore) Reserve(handle, userID string) (uuid.UUID, 
 		}
 		return uuid.Nil, ErrHandleTaken
 	}
-	id := uuid.New()
+	id, err := create()
+	if err != nil {
+		return uuid.Nil, err
+	}
 	s.byHandle[handle] = customerWorkspaceEntry{
 		workspaceID: id,
 		userID:      userID,
@@ -190,21 +196,26 @@ func (a *API) OnboardCustomer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if !a.requireWorkspaceClient(w) {
+		return
+	}
+
 	userID := claims.UserID().String()
-	wsID, err := a.CustomerOnboardStore.Reserve(handle, userID)
+	wsID, err := a.CustomerOnboardStore.Reserve(handle, userID, func() (uuid.UUID, error) {
+		made, err := a.Workspaces.CreateWorkspace(r.Context(), &identityv1.CreateWorkspaceRequest{Name: displayName})
+		if err != nil {
+			return uuid.Nil, err
+		}
+		return uuid.Parse(made.GetWorkspace().GetId().GetValue())
+	})
 	if err != nil {
 		if errors.Is(err, ErrHandleTaken) {
 			writeFailure(w, r, http.StatusConflict, "conflict", err)
 			return
 		}
-		writeFault(w, r, err)
+		writeUpstreamError(w, r, err)
 		return
 	}
-
-	// TODO(#identity-workspace): call identity-svc.CreateWorkspace here
-	// once the proto + RPC land (the workspace agent's PR). For now we
-	// hold the handle → uuid mapping in-process and the workspace just
-	// exists by virtue of an API key being bound to its uuid.
 
 	label := strings.TrimSpace(body.InitialAPIKeyLab)
 	if label == "" {
@@ -215,9 +226,13 @@ func (a *API) OnboardCustomer(w http.ResponseWriter, r *http.Request) {
 			"api key store not wired")
 		return
 	}
-	key, err := a.APIKeyStore.Create(r.Context(), wsID, label)
+	key, err := a.APIKeyStore.Create(r.Context(), wsID, claims.UserID(), label)
 	if err != nil {
 		writeFault(w, r, err)
+		return
+	}
+	if err := a.noteKey(r.Context(), madeKey{key.ID, wsID}, claims.UserID()); err != nil {
+		writeTold(w, r, err)
 		return
 	}
 

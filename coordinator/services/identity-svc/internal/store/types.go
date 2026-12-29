@@ -181,4 +181,6 @@ type WorkspaceInvite struct {
 	InvitedBy    uuid.UUID
 	CreatedAt    time.Time
 	ConsumedAt   *time.Time
+	// Opens: the invitation lets the address into ioGrid, see AskIn.
+	Opens bool
 }

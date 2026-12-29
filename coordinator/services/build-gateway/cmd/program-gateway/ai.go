@@ -18,7 +18,6 @@ import (
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/credit"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/line"
 	"github.com/iogrid/iogrid/coordinator/shared/svcauth"
-	"github.com/iogrid/iogrid/coordinator/shared/workload"
 )
 
 // buildAI returns the routes for AI in the form of OpenAI (docs/contracts/programs-v1.md). When it is on:
@@ -32,12 +31,16 @@ func buildAI(ctx context.Context, p parts, lines line.Lines) (func(chi.Router), 
 	case err != nil:
 		return nil, err
 	case !on:
-		return off("/v1/ai/chat/completions", "/v1/ai/audio/transcriptions", "/v1/ai/audio/speech"), nil
+		return off("/v1/ai/models", "/v1/ai/chat/completions", "/v1/ai/audio/transcriptions", "/v1/ai/audio/speech"), nil
 	case lines == nil:
 		return nil, errors.New("PROGRAM_GATEWAY_AI needs PROGRAM_GATEWAY_LINE: the models are on people's computers")
 	}
 	token, billing := os.Getenv(svcauth.EnvVar), os.Getenv("BILLING_SVC_URL")
-	ledger, err := ai.NewBilling(billing, svcauth.Transport(token, workload.Transport(nil, map[string]string{workload.BillingSvc: billing})))
+	customers, err := p.customers("ai")
+	if err != nil {
+		return nil, err
+	}
+	ledger, err := ai.NewBilling(billing, toBilling(billing))
 	if err != nil {
 		return nil, err
 	}
@@ -57,7 +60,7 @@ func buildAI(ctx context.Context, p parts, lines line.Lines) (func(chi.Router), 
 		p.logger.InfoContext(ctx, "the calls of a workspace go to named computers only", "workspace_id", workspace, "computers", len(computers))
 	}
 	return ai.New(ai.Options{
-		Logger: p.logger, Customers: p.customers, Directory: p.tables, Lines: lines, Ledger: ledger,
+		Logger: p.logger, Customers: customers, Directory: p.tables, Lines: lines, Ledger: ledger,
 		Computer: askForComputers(os.Getenv("PROVIDERS_SVC_URL"), token), Workspace: workspace, Programs: models, OnlyOn: only,
 	}).Mount, nil
 }

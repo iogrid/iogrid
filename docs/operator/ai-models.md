@@ -184,7 +184,7 @@ curl -sS -D - https://build.iogrid.org/v1/ai/audio/speech -H @<file with his key
 
 Then the same call with a sound of 15 minutes, the longest that is taken, **as a compressed file**: `ffmpeg -i long.wav -ac 1 -ar 16000 -b:a 64k long.mp3` makes 7 MB of it. The door takes 25 MB, and 15 minutes as WAV (16 kHz, one channel) are 28.8 MB: that one gets `413 too_large` from 13.6 minutes on. Tell his developers as well. Nobody has seen its answer from a Mac yet. The door waits 2 minutes for it, so the Mac has to be 7.5 times as fast as the speaker; a slower one gives `504 too_slow`, and its customers have to send shorter pieces.
 
-`Iogrid-Computed-On: graphics` and `Iogrid-Compute-Ms` or `Iogrid-First-Sound-Ms` are what the Mac says itself. A `503` has its reason in `Iogrid-Error`: `model_not_ready` (no copy, or not on one of his computers: step 6), `model_busy` (all are working: `Retry-After`).
+`Iogrid-Computed-On: graphics` and `Iogrid-Compute-Ms` or `Iogrid-First-Sound-Ms` are what the Mac says itself. A `503` has its reason in `Iogrid-Error`: `model_not_ready` (no copy, or not on one of his computers: step 6), `model_busy` (all are working: `Retry-After`). To see which models a computer serves right now, without a paid call, `GET https://build.iogrid.org/v1/ai/models` with his key (free): each model with `ready` true or false, and a speaking model with its `voices`.
 
 **A new version of iogridd** comes to such a Mac like to any other. Our models leave for it, the Mac changes, measures them again and takes them back. For these minutes the calls that may go to this Mac only get `503 model_not_ready`.
 

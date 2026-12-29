@@ -45,20 +45,21 @@ const (
 )
 
 type env struct {
-	t         *testing.T
-	pool      *pgxpool.Pool
-	builds    *builds.Service
-	macs      *workloadclient.InMemory
-	files     *s3artifact.InMemory
-	credit    *credittest.Ledger
-	off       bool // demos are switched off
-	noAndroid bool
-	places    int // for phones at a time; 0 is the default, one
-	whole     []string
-	appsMost  int64              // of all apps of a phone together
-	noKeep    bool               // the results of a build cannot be kept
-	free      bool               // nothing is charged for data
-	looks     func(build string) // before the service looks for a build
+	t          *testing.T
+	pool       *pgxpool.Pool
+	builds     *builds.Service
+	macs       *workloadclient.InMemory
+	files      *s3artifact.InMemory
+	credit     *credittest.Ledger
+	off        bool // demos are switched off
+	noAndroid  bool
+	places     int // for phones at a time; 0 is the default, one
+	whole      []string
+	appsMost   int64              // of all apps of a phone together
+	noKeep     bool               // the results of a build cannot be kept
+	free       bool               // nothing is charged for data
+	resizeKept bool               // the size of a phone that stays may change (the Mac trial has passed)
+	looks      func(build string) // before the service looks for a build
 
 	data    *s3artifact.InMemory // of the phones
 	real    s3artifact.Storage   // in its place
@@ -96,7 +97,7 @@ func newEnv(t *testing.T) *env {
 	if err := errors.Join(pg.EnsureSchema(ctx), e.demos().EnsureSchema(ctx), e.pod().EnsureSchema(ctx), e.pod().EnsureSchema(ctx)); err != nil {
 		t.Fatal(err)
 	}
-	e.sql(`TRUNCATE build_gateway_phones, build_gateway_phone_openings, build_gateway_phone_files, build_gateway_builds, build_gateway_files, build_gateway_demo_links CASCADE`)
+	e.sql(`TRUNCATE build_gateway_phones, build_gateway_phone_openings, build_gateway_phone_files, build_gateway_builds, build_gateway_files, build_gateway_demo_links, build_gateway_closed_workspaces CASCADE`)
 	return e
 }
 
@@ -121,7 +122,7 @@ func (e *env) pod() *Service { return e.podWith(e.demos(), secret) }
 
 func (e *env) podWith(d Demos, secret string) *Service {
 	e.t.Helper()
-	o := Options{Pool: e.pool, Demos: d, Builds: e.builds, Secret: secret, IPhones: []string{ours}, Logger: slog.New(slog.DiscardHandler)}
+	o := Options{Pool: e.pool, Demos: d, Builds: e.builds, Secret: secret, IPhones: []string{ours}, ResizeKept: e.resizeKept, Logger: slog.New(slog.DiscardHandler)}
 	if e.dataKey != "" {
 		var store s3artifact.Storage = e.data
 		if e.real != nil {

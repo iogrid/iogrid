@@ -88,6 +88,12 @@ func (w *world) Await(_ context.Context, ids ...string) bool {
 	return slices.ContainsFunc(ids, w.Alive)
 }
 
+func (w *world) Helps(string) bool { return false }
+
+func (w *world) Help(context.Context, string, string, []byte) (*http.Response, error) {
+	panic("nobody asks")
+}
+
 // Do is a line of one hop: the answer begins when the model writes its first piece, and a model that panics
 // is a computer that goes away.
 func (w *world) Do(ctx context.Context, provider, run string, r *http.Request) (*http.Response, error) {
@@ -578,6 +584,17 @@ func TestAWrongQuestion(t *testing.T) {
 	if w.homes[0].asked != 1 {
 		t.Errorf("the model was asked %d times, want once", w.homes[0].asked)
 	}
+	for path, bodies := range map[string][]string{
+		"/v1/ai/chat/completions": {`{"messages":[{"role":"user","content":"x"}]}`, `{"model":"","messages":[{"role":"user","content":"x"}]}`},
+		"/v1/ai/audio/speech":     {`{}`, `{"model":"","input":"x","voice":"y"}`, `{"model":null}`},
+	} {
+		for _, body := range bodies {
+			says(t, w.post(path, "application/json", strings.NewReader(body)), http.StatusBadRequest, "bad_request")
+		}
+	}
+	says(t, w.post("/v1/ai/audio/speech", "application/json", strings.NewReader(`{"model":"tts-9","input":"x"}`)), http.StatusNotFound, "model_not_found")
+	recording, contentType := form([]byte("a sound"))
+	says(t, w.post("/v1/ai/audio/transcriptions", contentType, recording), http.StatusBadRequest, "bad_request")
 	resp, err := http.Post(w.url+"/v1/ai/audio/speech", "application/json", strings.NewReader(`{}`))
 	if err != nil {
 		t.Fatal(err)

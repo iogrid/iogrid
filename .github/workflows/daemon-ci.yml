@@ -9,6 +9,7 @@ on:
   pull_request:
     paths:
       - "daemon/**"
+      - "docs/contracts/room-v1/**" # the tests of crates/pass read it
       - ".github/workflows/daemon-ci.yml"
 
 concurrency:

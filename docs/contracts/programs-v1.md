@@ -27,11 +27,11 @@ A program has the state of its best copy. A copy whose run is `gone` is `waiting
 
 ## 2. The routes for customers
 
-At the host for builds, with the same API key, in `Authorization: Bearer` or `X-Iogrid-Api-Key`. A key sees the programs of its workspace and no other; anything else is `404`.
+At the host for builds, with the same API key or with one from the website that is good for `programs` ([how a program gets it](./device-v1.md)), in `Authorization: Bearer` or `X-Iogrid-Api-Key`. **A key that ends stops no program:** what runs goes on, and costs, until it is stopped here or on the website. A key sees the programs of its workspace and no other; anything else is `404`.
 
 | Route | Does |
 |---|---|
-| `POST /v1/programs` | Takes an order: `201` and the program. With `Idempotency-Key` the same order twice is one program, and the second answer is `200` |
+| `POST /v1/programs` | Takes an order: `201` and the program. With `Idempotency-Key` the same order twice is one program, and the second answer is `200`. It counts for the whole workspace: whoever has several programs of his own that order puts something of each into it |
 | `GET /v1/programs` | `{"programs": […]}`, the newest first, those that are over for 30 days |
 | `GET /v1/programs/{id}` | One |
 | `DELETE /v1/programs/{id}` | Stops it: `202` and the program. Again: the same |
@@ -56,7 +56,7 @@ At the host for builds, with the same API key, in `Authorization: Bearer` or `X-
 
 **The `settings` with their names and the `arguments`** are encrypted in the tables of build-gateway until the program is over, then they are deleted. They go only to the computer that runs the program. The queue and our own logs hear only that there are some; an answer has their names as long as the program is not over. **What a program writes** is encrypted in the tables as well.
 
-**A refusal** is `{"error": code, "message": one sentence, "field": …}`: `400 bad_order` with its field, `401 invalid_api_key`, `402 insufficient_credit`, `404 not_found`, `409 idempotency_conflict`, `429 too_many`, `503 programs_off` (also for a workspace that may not order yet); and `503 registry_unavailable` or `billing_unavailable`: the image could not be looked up, or the credit not be held, so try again. An `Idempotency-Key` makes that safe.
+**A refusal** is `{"error": code, "message": one sentence, "field": …}`: `400 bad_order` with its field, `401 invalid_api_key`, `402 insufficient_credit`, `404 not_found`, `409 idempotency_conflict`, `410 workspace_closed` (its owner is deleting the account; from then on its keys are `401` as unknown ones are), `429 too_many`, `503 programs_off` (also for a workspace that may not order yet); and `503 registry_unavailable` or `billing_unavailable`: the image could not be looked up, or the credit not be held, so try again; `503 unavailable`: nobody could check the key just now, and it may well be good. An `Idempotency-Key` makes that safe.
 
 **For our pages** gateway-bff has checked who asks, and then uses the same routes at `/internal/v1/workspaces/{workspace}/programs…` with the service token. Bodies and answers are the same.
 
@@ -136,13 +136,14 @@ A card is given to one run at a time: while one has it, `program_card_memory_mib
 
 ## 6. The door for AI
 
-The form of OpenAI's API, so that their libraries work with another address and our key.
+The form of OpenAI's API, so that their libraries work with another address and our key. A key that is made on the website is good here too, when ioGrid knows who has made it, as of every key since 29 December 2026: an older one gets `401`, so make a new one; one that is made for AI alone (scope `ai`) is good for nothing else.
 
 | Route | Answers |
 |---|---|
 | `POST /v1/ai/chat/completions` | as there, also with `"stream": true` |
-| `POST /v1/ai/audio/transcriptions` | multipart, `file` up to 25 MB (15 minutes as WAV with 16 kHz have 28.8 MB: send mp3 or opus); `json`, `text`, `verbose_json` |
+| `POST /v1/ai/audio/transcriptions` | multipart, `file` up to 25 MB (15 minutes as WAV with 16 kHz have 28.8 MB: send mp3 or opus), and five minutes to arrive; `json`, `text`, `verbose_json` |
 | `POST /v1/ai/audio/speech` | sound: `mp3`, `wav`, `opus` |
+| `GET /v1/ai/models` | the models this installation offers, each with `ready` (a checked computer serves it right now) and, for one that speaks, its `voices`. Needs a key; never charged. So a caller sees what a call would reach without paying for a word |
 
 - Behind each model stands one of **our own** programs, which stays, on checked computers only. Which model is which program is a list in the settings of program-gateway: name, kind, id of the program.
 - Refusals here have OpenAI's form: `{"error": {"message", "type", "code"}}`, and the code again in the header `Iogrid-Error`. An unknown model is `404 model_not_found`.

@@ -11,9 +11,7 @@ import (
 	"log/slog"
 	mathrand "math/rand/v2"
 	"net/http"
-	"slices"
 	"strconv"
-	"strings"
 	"sync"
 	"time"
 
@@ -53,9 +51,12 @@ type Options struct {
 // Door answers the calls.
 type Door struct {
 	Options
+	whole     time.Duration // a test has less time
 	mu        sync.Mutex
 	open      map[string]int // calls that a run has now
-	bytes     int64          // of the bodies in memory
+	bytes     int64          // of the bodies in memory (room.go)
+	site      int64          // those of them with a key from the website
+	shares    map[string]int64
 	computers map[string]known
 }
 
@@ -65,22 +66,21 @@ type known struct {
 }
 
 func New(o Options) *Door {
-	return &Door{Options: o, open: map[string]int{}, computers: map[string]known{}}
+	return &Door{Options: o, whole: whole, open: map[string]int{}, shares: map[string]int64{}, computers: map[string]known{}}
 }
 
-// Mount attaches the three routes. Whoever sends or takes nothing for idle is not waited for.
+// Mount attaches the routes. Whoever sends or takes nothing for idle is not waited for.
 func (d *Door) Mount(r chi.Router) {
 	r = r.With(sharedserver.IdleLimit(idle))
 	r.Post("/v1/ai/chat/completions", d.chat)
 	r.Post("/v1/ai/audio/transcriptions", d.transcribe)
 	r.Post("/v1/ai/audio/speech", d.speak)
+	r.Get("/v1/ai/models", d.models)
 }
 
 const (
 	maxQuestion = 8 << 20  // of a question, and of an answer
 	maxSound    = 25 << 20 // of a sound to write down
-	// maxBodies is what all bodies together may take of the memory of this process.
-	maxBodies = 160 << 20
 
 	// attempts at another copy, when the first one goes away before it answers. A question changes nothing
 	// anywhere, so it may be asked twice; a request to a customer's own program may not.
@@ -95,12 +95,17 @@ func (d *Door) customer(r *http.Request) (auth.Identity, *failure) {
 		return who, noKey
 	}
 	if err != nil {
+		d.Logger.WarnContext(r.Context(), "a key cannot be judged now, so its call is refused", "error", err.Error())
 		return who, noLedger
 	}
 	return who, nil
 }
 
 func (d *Door) model(name string, kind Kind) (Model, *failure) {
+	// A client asks with an empty body whether somebody is here, and takes a 404 for "nobody".
+	if name == "" {
+		return Model{}, bad("model is missing.")
+	}
 	m, ok := find(name)
 	if ok && m.Kind != kind && len(d.Programs[name]) > 0 {
 		return m, bad("The model " + name + " is not for this address: it is for " + string(m.Kind) + ".")
@@ -111,25 +116,10 @@ func (d *Door) model(name string, kind Kind) (Model, *failure) {
 	return m, nil
 }
 
-// room keeps memory for a body of this length, or of the most it may have when nobody says it.
-func (d *Door) room(length, most int64) (free func(), no *failure) {
-	if length < 0 || length > most {
-		length = most
-	}
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	if d.bytes+length > maxBodies {
-		return nil, full
-	}
-	d.bytes += length
-	return func() {
-		d.mu.Lock()
-		defer d.mu.Unlock()
-		d.bytes -= length
-	}, nil
-}
-
 func unread(err error) *failure {
+	if errors.Is(err, errNoRoom) {
+		return full
+	}
 	switch status := sharedserver.BodyStatus(err); status {
 	case http.StatusRequestEntityTooLarge:
 		return &failure{status: status, code: "too_large", message: "The request is too large. A question may have 8 MB, a sound 25 MB."}
@@ -182,17 +172,7 @@ func (d *Door) ask(ctx context.Context, c call) (*answer, *failure) {
 
 func (d *Door) pick(ctx context.Context, c call, tried map[string]bool) (programs.Run, string, *failure) {
 	m := c.model
-	var runs []programs.Run
-	for _, program := range d.Programs[m.Name] {
-		some, err := d.Directory.Ready(ctx, d.Workspace, program)
-		if err != nil {
-			d.Logger.ErrorContext(ctx, "the copies of a model are not known", "model", m.Name, "error", err.Error())
-		}
-		runs = append(runs, some...)
-	}
-	if only, bound := d.OnlyOn[strings.ToLower(c.who.WorkspaceID)]; bound {
-		runs = slices.DeleteFunc(runs, func(r programs.Run) bool { return !slices.Contains(only, strings.ToLower(r.ProviderID)) })
-	}
+	runs := d.readyRuns(ctx, c.who.WorkspaceID, m)
 	var left []string
 	for _, run := range runs {
 		if !tried[run.ID] {

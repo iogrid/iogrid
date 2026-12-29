@@ -27,6 +27,7 @@ import (
 	pdb "github.com/iogrid/iogrid/coordinator/services/providers-svc/internal/db"
 	"github.com/iogrid/iogrid/coordinator/services/providers-svc/internal/geoip"
 	"github.com/iogrid/iogrid/coordinator/services/providers-svc/internal/homeaddr"
+	"github.com/iogrid/iogrid/coordinator/services/providers-svc/internal/mailnews"
 	"github.com/iogrid/iogrid/coordinator/services/providers-svc/internal/server"
 	"github.com/iogrid/iogrid/coordinator/services/providers-svc/internal/store"
 	"github.com/iogrid/iogrid/coordinator/services/providers-svc/internal/transparency"
@@ -72,6 +73,7 @@ func main() {
 	// DATABASE_URL set → Postgres-backed store + embedded migrations.
 	// DATABASE_URL empty → in-memory store (unit tests, local dev).
 	var st store.Store
+	serviceToken := svcauth.FromEnv(logger)
 	databaseURL := os.Getenv("DATABASE_URL")
 	if databaseURL != "" {
 		pool, err := db.Connect(ctx, db.Config{URL: databaseURL})
@@ -88,6 +90,8 @@ func main() {
 			os.Exit(1)
 		}
 		st = store.NewPostgres(pool)
+		// Their owners get a mail about it when IOGRID_MAILS is on at identity-svc.
+		go mailnews.Run(ctx, pool, os.Getenv("IDENTITY_SVC_URL"), serviceToken, logger)
 		logger.Info("providers store ready", slog.String("store", "postgres"))
 	} else {
 		st = store.NewInMemory()
@@ -173,7 +177,7 @@ func main() {
 			CarrierNAT: carrierNAT,
 			Released:   released(),
 			Log:        logger,
-		}, svcauth.FromEnv(logger)),
+		}, serviceToken),
 		LongLivedStreams: true,
 		LargerBodies:     server.LargerBodies,
 	}); err != nil {

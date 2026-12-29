@@ -68,7 +68,7 @@ type Head struct {
 	App    string   `json:"app,omitempty"`    // iPhone: whose folder it is, by its bundle identifier
 	Apps   []string `json:"apps,omitempty"`   // Android: the names that the order had, of a phone that is locked to its app the one. One that the next order has not goes, once the phone is a whole one
 	Placed []string `json:"placed,omitempty"` // of a whole phone: the apps that have got their icon. Where it is now, or that there is none, is its owner's own doing
-	Grid   string   `json:"grid,omitempty"`   // of a whole Android: how the home screen is divided where they have it. Without it: 4_by_4
+	Grid   string   `json:"grid,omitempty"`   // of a whole Android: how the home screen is divided where they have it. Without it: 4_by_4. Of a whole iPhone: tablet, when it was one
 	Own    []string `json:"own,omitempty"`    // a whole iPhone: which folders of the phone itself (Own), in the order of the parts
 	Homes  []string `json:"homes,omitempty"`  // a whole iPhone: whose folders they are, by bundle identifiers, in the order of the parts
 	Groups []string `json:"groups,omitempty"` // iPhone: the names of the folders that apps of one maker share, in the order of the parts

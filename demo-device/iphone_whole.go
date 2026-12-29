@@ -186,8 +186,16 @@ func (a *awake) stop() {
 // Another one in tests.
 var forItsOwn = 10 * time.Second
 
-// allLeave takes the app in front off the glass (leaves, iphone_stay.go) and returns when all that were there are at rest. apps is iOS's list.
-func (p *phone) allLeave(ctx context.Context, a *awake, apps map[string]any) error {
+// On an iPad an app may lie in a window. Whoever opens the home screen only moves that aside, where the app goes on, and as often as one likes;
+// the button takes it off the glass, the second time at the latest (measured with iPadOS 26.5). It is not pressed more than a few times: an app
+// may also go on for something of its own. Not faster either, for two at once are another order for iOS. Another one in tests.
+var toPressAgain = 2 * time.Second
+
+const presses = 4
+
+// allLeave takes the app in front off the glass (leaves, iphone_stay.go) and returns when all that were there are at rest. apps is iOS's list,
+// and home presses the button of an iPad.
+func (p *phone) allLeave(ctx context.Context, a *awake, apps map[string]any, home func()) error {
 	ctx, cancel := context.WithTimeout(ctx, toRest)
 	defer cancel()
 	from := time.Now()
@@ -205,7 +213,7 @@ func (p *phone) allLeave(ctx context.Context, a *awake, apps map[string]any) err
 		}
 		return is
 	}
-	for ; ; wait(ctx, 100*time.Millisecond) {
+	for pressed, last := 0, time.Now(); ; wait(ctx, 100*time.Millisecond) {
 		late := time.Since(from) >= forItsOwn
 		left := a.names(func(name string) bool { return !late && seen(name) })
 		if len(left) == 0 {
@@ -218,12 +226,16 @@ func (p *phone) allLeave(ctx context.Context, a *awake, apps map[string]any) err
 		if ctx.Err() != nil {
 			return fmt.Errorf("iOS has not put %s to rest in %.0f s", strings.Join(left, ", "), time.Since(from).Seconds())
 		}
+		if home != nil && pressed < presses && time.Since(last) >= toPressAgain {
+			home()
+			pressed, last = pressed+1, time.Now()
+		}
 	}
 }
 
 // offWhole is off for the phone of its owner: all apps leave the glass, end, and then iOS. When he has switched it off himself all of that is
 // done.
-func (p *phone) offWhole(ctx context.Context, w *whole, a *awake) error {
+func (p *phone) offWhole(ctx context.Context, w *whole, a *awake, home func()) error {
 	all, err := processes(ctx)
 	if err == nil && len(p.of(all)) == 0 {
 		p.keeps.log("the phone is off already")
@@ -237,7 +249,7 @@ func (p *phone) offWhole(ctx context.Context, w *whole, a *awake) error {
 	} else {
 		apps = nil
 	}
-	if err := p.allLeave(ctx, a, apps); err != nil {
+	if err := p.allLeave(ctx, a, apps, home); err != nil {
 		p.keeps.log("what an app writes when it leaves the glass may not be in this save: %v", err)
 	}
 	a.stop() // iOS says nothing more when it goes off, and that is no fault

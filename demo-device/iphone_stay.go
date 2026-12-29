@@ -41,8 +41,9 @@ type belongings struct {
 	next string       // where it is unpacked
 	came keep.Folders // and what of it has no place in this phone, or not yet
 
-	whole *whole       // nil: locked to one app
-	in    keep.Folders // what is in the phone: where iOS has put the folders of the apps
+	whole  *whole       // nil: locked to one app
+	tablet bool         // its home screen is that of a tablet (iphone_size.go)
+	in     keep.Folders // what is in the phone: where iOS has put the folders of the apps
 
 	stands time.Duration // for a save while he uses it the phone may stand still so long
 }
@@ -95,15 +96,15 @@ func (b *belongings) brings(ctx context.Context, data string) error {
 	if b.whole == nil {
 		return nil
 	}
-	own := b.came.Own
+	own, places := b.came.Own, b.own()
 	b.came.Own = nil
 	for _, one := range own {
-		to := slices.IndexFunc(keep.Own, func(o keep.Named) bool { return o.Name == one.Name })
+		to := slices.IndexFunc(places, func(o keep.Named) bool { return o.Name == one.Name })
 		if to < 0 {
 			b.came.Own = append(b.came.Own, one)
 			continue
 		}
-		if err := instead(filepath.Join(data, keep.Own[to].Folder), one.Folder, b.work); err != nil {
+		if err := instead(filepath.Join(data, places[to].Folder), one.Folder, b.work); err != nil {
 			return err
 		}
 	}
@@ -521,12 +522,12 @@ func (p *phone) takeRunning(ctx context.Context, file string, most int64, stands
 // keepsNow is what there is to save, and the head for it.
 func (p *phone) keepsNow() ([]keep.Part, keep.Head) {
 	b := p.keeps
-	head := keep.Head{Recipe: b.recipe(), System: p.system}
+	head := keep.Head{Recipe: b.recipe(), System: p.system, Grid: b.grid()}
 	is := keep.Folders{Keychain: b.in.Keychain, Homes: b.in.Homes, Groups: b.in.Groups}
 	if b.whole != nil {
 		// He removes apps on the phone, and with them go their folders. And iOS makes some of its own only when it needs them.
 		is.Homes, is.Groups = there(is.Homes), there(is.Groups)
-		for _, one := range keep.Own {
+		for _, one := range b.own() {
 			is.Own = append(is.Own, keep.Named{Name: one.Name, Folder: filepath.Join(p.data, one.Folder)})
 		}
 		is.Own = there(is.Own)

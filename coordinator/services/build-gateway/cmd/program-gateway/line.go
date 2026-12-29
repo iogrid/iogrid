@@ -20,11 +20,15 @@ func buildLine(ctx context.Context, p parts) (line.Lines, func(chi.Router), erro
 	case !on:
 		return nil, off(line.Path, "/v1/programs/{id}/http", "/v1/programs/{id}/http/*"), nil
 	}
+	customers, err := p.customers("programs")
+	if err != nil {
+		return nil, nil, err
+	}
 	lines, err := line.NewServer(p.logger, p.computers, line.NewStore(p.pool))
 	if err != nil {
 		return nil, nil, err
 	}
-	toProgram := door.New(p.logger, p.customers, p.tables, lines)
+	toProgram := door.New(p.logger, customers, p.tables, lines)
 	toProgram.Asker = door.NewAsker(p.logger, p.tables, lines)
 	go toProgram.Asker.Run(ctx)
 	return lines, func(r chi.Router) {

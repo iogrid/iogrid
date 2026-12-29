@@ -39,6 +39,10 @@ spec:
               value: debug
             - name: LISTEN_ADDR
               value: ":8080"
+            # Fixture value. gateway-bff asks with it whether an account is still
+            # there, and changes nothing for somebody signed in without the answer.
+            - name: IOGRID_SERVICE_TOKEN
+              value: "e2e-service-token-not-a-real-secret"
             - name: DATABASE_URL
               valueFrom:
                 secretKeyRef: { name: postgres-credentials, key: IDENTITY_DSN }

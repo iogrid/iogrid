@@ -1,0 +1,39 @@
+[package]
+name = "iogrid-pass"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+description = "The key of a room, its pass, and the envelopes that only this room opens. Used by nothing yet."
+
+[lib]
+name = "iogrid_pass"
+path = "src/lib.rs"
+
+[dependencies]
+# Both are behind hpke. They are named here for one thing: that they wipe the keys they were given.
+aes = { version = "0.9", default-features = false, features = ["zeroize"] }
+aes-gcm = { version = "0.11", default-features = false, features = ["aes", "zeroize"] }
+async-trait = { workspace = true }
+base64 = "0.22"
+hpke = { version = "0.15", default-features = false, features = ["aes", "alloc", "getrandom", "x25519"] }
+parking_lot = { workspace = true }
+rand = "0.8"
+region = "4.1"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+ring = "0.17"
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+zeroize = "1"
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["mm", "time"] }
+
+[dev-dependencies]
+axum = { workspace = true }
+tokio = { workspace = true, features = ["test-util"] }

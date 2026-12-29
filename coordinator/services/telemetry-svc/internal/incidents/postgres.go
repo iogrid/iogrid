@@ -253,6 +253,23 @@ func (p *Postgres) UpsertSubscription(ctx context.Context, in SubscribeInput) (*
 	return &s, nil
 }
 
+// Forget implements Store.
+func (p *Postgres) Forget(ctx context.Context, emails []string) error {
+	if _, err := p.Pool.Exec(ctx, `DELETE FROM status_subscriptions WHERE LOWER(email) = ANY($1)`, addresses(emails)); err != nil {
+		return fmt.Errorf("forget subscriptions: %w", err)
+	}
+	return nil
+}
+
+// addresses are written as UpsertSubscription writes them.
+func addresses(emails []string) []string {
+	out := make([]string, len(emails))
+	for i, e := range emails {
+		out[i] = strings.TrimSpace(strings.ToLower(e))
+	}
+	return out
+}
+
 func (p *Postgres) RecordSample(ctx context.Context, sample UptimeSample) error {
 	if sample.Service == "" || sample.Day == "" {
 		return fmt.Errorf("incidents: service + day required")

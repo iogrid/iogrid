@@ -19,10 +19,12 @@ interface Body {
   bottom: number;
   /** How round the picture's own corners are. */
   corner: number;
+  /** And those of the body, where they are not around the picture's. */
+  round?: number;
 }
 
-/** Whose body it is. A tablet is an Android, too, and has another one. */
-export type Frame = Platform | "tablet";
+/** Whose body it is. A tablet is an Android, too, and has another one. So have the iPhones that are no usual ones: a small one with a Home button, a large one and an iPad. */
+export type Frame = Platform | "tablet" | "ios-small" | "ios-large" | "ios-tablet";
 
 export const BODIES: Record<Frame, Body> = {
   // The same all around, and round corners: 62 of 402 points. Its picture has the island in it.
@@ -31,10 +33,25 @@ export const BODIES: Record<Frame, Body> = {
   android: { side: 0.034, top: 0.09, bottom: 0.062, corner: 0.045 },
   // The same all around, so wide that a thumb has room there. The camera is in it.
   tablet: { side: 0.05, top: 0.05, bottom: 0.05, corner: 0.022 },
+  // An iPhone with a Home button: its picture has corners, and above and below it is as much as the button needs.
+  "ios-small": { side: 0.075, top: 0.294, bottom: 0.294, corner: 0, round: 0.18 },
+  // The corners of the usual one, in a wider picture.
+  "ios-large": { side: 0.037, top: 0.037, bottom: 0.037, corner: 0.141 },
+  // The same all around. Its camera is in the middle of the long side.
+  "ios-tablet": { side: 0.068, top: 0.068, bottom: 0.068, corner: 0.03 },
 };
 
-/** A tablet is wider for its height than each phone: 16 to 10, where the widest phone has 16 to 9. Its picture says that, so nobody else has to. */
-export const frameOf = (shape: number, kind: Platform): Frame => (kind === "android" && Math.max(shape, 1 / shape) < 1.7 ? "tablet" : kind);
+/**
+ * A tablet is wider for its height than each phone: 16 to 10, where the widest phone has 16 to 9. An iPad is wider still, and an iPhone with
+ * a Home button has 16 to 9. The picture says that, so nobody else has to. Only a large iPhone has the shape of a usual one: its size says it.
+ */
+export function frameOf(shape: number, kind: Platform, size?: string): Frame {
+  const long = Math.max(shape, 1 / shape);
+  if (kind === "android") return long < 1.7 ? "tablet" : kind;
+  if (long < 1.7) return "ios-tablet";
+  if (long < 1.95) return "ios-small";
+  return size === "large" ? "ios-large" : kind;
+}
 
 /** The whole phone, where the shorter side of its picture is 1. */
 export function bodyOf(shape: number, kind: Platform): Size {

@@ -40,10 +40,11 @@ func NewBillingAPIKeyStore(client billingv1connect.ApiKeyServiceClient) *Billing
 // Create proxies to billing-svc.CreateApiKey + maps the response into
 // the gateway-bff APIKey wire shape. The plaintext is returned
 // once, exactly as the existing handler contract promises.
-func (s *BillingAPIKeyStore) Create(ctx context.Context, workspaceID uuid.UUID, label string) (APIKey, error) {
+func (s *BillingAPIKeyStore) Create(ctx context.Context, workspaceID, maker uuid.UUID, label string) (APIKey, error) {
 	resp, err := s.client.CreateApiKey(ctx, connect.NewRequest(&billingv1.CreateApiKeyRequest{
 		WorkspaceId: &commonv1.UUID{Value: workspaceID.String()},
 		Label:       label,
+		UserId:      &commonv1.UUID{Value: maker.String()},
 	}))
 	if err != nil {
 		return APIKey{}, fmt.Errorf("billing.CreateApiKey: %w", err)
@@ -120,7 +121,12 @@ func (s *BillingAPIKeyStore) Delete(ctx context.Context, workspaceID, id uuid.UU
 	if !slices.ContainsFunc(keys, func(k *billingv1.ApiKey) bool { return k.GetId().GetValue() == id.String() }) {
 		return ErrAPIKeyNotFound
 	}
-	_, err = s.client.RevokeApiKey(ctx, connect.NewRequest(&billingv1.RevokeApiKeyRequest{
+	return s.End(ctx, id)
+}
+
+// End proxies to billing-svc.RevokeApiKey, which takes a key that has ended already too.
+func (s *BillingAPIKeyStore) End(ctx context.Context, id uuid.UUID) error {
+	_, err := s.client.RevokeApiKey(ctx, connect.NewRequest(&billingv1.RevokeApiKeyRequest{
 		Id: &commonv1.UUID{Value: id.String()},
 	}))
 	if err == nil {
@@ -158,6 +164,7 @@ func apiKeyFromProto(pb *billingv1.ApiKey) (APIKey, error) {
 		WorkspaceID: ws,
 		Label:       pb.GetLabel(),
 		Prefix:      prefix,
+		Scope:       pb.GetScope(),
 	}
 	if t := pb.GetCreatedAt(); t != nil {
 		out.CreatedAt = t.AsTime()

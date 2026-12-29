@@ -32,10 +32,14 @@ func (s *Store) CreateWorkspace(ctx context.Context, q Querier, w *Workspace) er
 	}
 	row := q.QueryRow(ctx, `
 		INSERT INTO workspaces (owner_user_id, name, plan, billing_customer_id_stripe)
-		VALUES ($1, $2, $3, $4)
+		SELECT id, $2, $3, $4 FROM users WHERE id = $1 AND deleted_at IS NULL
 		RETURNING id, created_at, updated_at`,
 		w.OwnerUserID, w.Name, string(w.Plan), w.BillingCustomerIDStripe)
-	if err := row.Scan(&w.ID, &w.CreatedAt, &w.UpdatedAt); err != nil {
+	err := row.Scan(&w.ID, &w.CreatedAt, &w.UpdatedAt)
+	if errors.Is(err, pgx.ErrNoRows) { // the account is deleted
+		return ErrNotFound
+	}
+	if err != nil {
 		return err
 	}
 	// Owner Membership is part of the same logical operation.

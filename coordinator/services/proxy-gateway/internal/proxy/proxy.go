@@ -87,6 +87,11 @@ type Server struct {
 	// proxy-gateway — preamble protocol mismatch".
 	EnableForwarderPreamble bool
 
+	// KeyEvery is how often the key of an open connection is looked up again.
+	// A connection ends with its key: a key that is revoked, or whose workspace
+	// is closed, carries nothing on for longer than this. Default one minute.
+	KeyEvery time.Duration
+
 	// listener captured for graceful shutdown.
 	mu       sync.Mutex
 	listener net.Listener
@@ -100,8 +105,9 @@ func New(cfg config.Config, logger *slog.Logger) *Server {
 		logger = slog.Default()
 	}
 	return &Server{
-		Config: cfg,
-		Logger: logger,
+		Config:   cfg,
+		Logger:   logger,
+		KeyEvery: time.Minute,
 		Dialer: func(ctx context.Context, network, addr string) (net.Conn, error) {
 			d := &net.Dialer{Timeout: cfg.DialTimeout}
 			return d.DialContext(ctx, network, addr)
@@ -398,7 +404,7 @@ func (s *Server) handleSocks5(ctx context.Context, conn net.Conn, br *bufio.Read
 		TraceID:     traceID,
 	})
 
-	counters := s.runRelay(ctx, conn, providerConn, customer, asg)
+	counters := s.runRelay(ctx, apiKey, conn, providerConn, customer, asg)
 	s.emitAudit(ctx, audit.AuditEvent{
 		EventKind:   "relay_ended",
 		Protocol:    "socks5",
@@ -566,7 +572,7 @@ func (s *Server) handleHTTPConnect(ctx context.Context, conn net.Conn, br *bufio
 		TraceID:     traceID,
 	})
 
-	counters := s.runRelay(ctx, conn, providerConn, customer, asg)
+	counters := s.runRelay(ctx, req.APIKey, conn, providerConn, customer, asg)
 	s.emitAudit(ctx, audit.AuditEvent{
 		EventKind:   "relay_ended",
 		Protocol:    "http_connect",
@@ -807,8 +813,12 @@ func writeForwarderPreamble(c net.Conn, attemptID, host string, port uint32, tim
 	return err
 }
 
-// runRelay runs the bidirectional copy and reports its traffic.
-func (s *Server) runRelay(ctx context.Context, customer, provider net.Conn, c *auth.Customer, asg *dispatch.Assignment) relay.Counters {
+// runRelay runs the bidirectional copy for as long as the key counts, and
+// reports its traffic.
+func (s *Server) runRelay(ctx context.Context, apiKey string, customer, provider net.Conn, c *auth.Customer, asg *dispatch.Assignment) relay.Counters {
+	ctx, end := context.WithCancel(ctx)
+	defer end()
+	go s.endWithKey(ctx, end, apiKey)
 	counters, _ := relay.Run(ctx, customer, provider, relay.Options{IdleTimeout: s.Config.IdleTimeout})
 	if s.Emitter != nil {
 		s.Emitter.EmitUsage(audit.Relay{
@@ -820,6 +830,31 @@ func (s *Server) runRelay(ctx context.Context, customer, provider net.Conn, c *a
 		})
 	}
 	return counters
+}
+
+// endWithKey calls end once the key does not count any more, and returns when
+// ctx is over. Only a clear no ends a connection: while nobody says what a key
+// is worth, what is open stays open.
+func (s *Server) endWithKey(ctx context.Context, end context.CancelFunc, apiKey string) {
+	if s.KeyEvery <= 0 {
+		return
+	}
+	tick := time.NewTicker(s.KeyEvery)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+		asked, cancel := context.WithTimeout(ctx, s.dialTimeout())
+		_, err := s.validate(asked, apiKey)
+		cancel()
+		if errors.Is(err, auth.ErrInvalidKey) || errors.Is(err, auth.ErrSuspended) {
+			end()
+			return
+		}
+	}
 }
 
 func (s *Server) dialTimeout() time.Duration {

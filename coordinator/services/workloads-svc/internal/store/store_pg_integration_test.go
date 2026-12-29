@@ -707,6 +707,11 @@ func TestPostgres_TwoAskOnOneComputer(t *testing.T) {
 			}
 		})
 	}
+	for name, s := range map[string]Store{"postgres": NewPostgres(pool), "memory": NewInMemory()} {
+		t.Run("a computer that is taken out: "+name, func(t *testing.T) {
+			testForgetPlace(t, s)
+		})
+	}
 	// A pod of the release before has one question for everything, and does not write when it was for programs.
 	if _, err := pool.Exec(ctx, `INSERT INTO build_macs (provider_id, platforms, processor, last_poll_at) VALUES ('older pod', '{program}', 'amd64', $1)`, now); err != nil {
 		t.Fatal(err)

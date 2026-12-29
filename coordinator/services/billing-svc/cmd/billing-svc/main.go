@@ -25,6 +25,7 @@ import (
 	"github.com/iogrid/iogrid/coordinator/services/billing-svc/internal/config"
 	"github.com/iogrid/iogrid/coordinator/services/billing-svc/internal/grid"
 	"github.com/iogrid/iogrid/coordinator/services/billing-svc/internal/ledger"
+	"github.com/iogrid/iogrid/coordinator/services/billing-svc/internal/mailnews"
 	"github.com/iogrid/iogrid/coordinator/services/billing-svc/internal/metering"
 	"github.com/iogrid/iogrid/coordinator/services/billing-svc/internal/offramp"
 	"github.com/iogrid/iogrid/coordinator/services/billing-svc/internal/offramp/moonpay"
@@ -171,6 +172,8 @@ func startCredit(ctx context.Context, cfg *config.Config, pool *pgxpool.Pool, lo
 	credit.Credits(outside.New(cfg.IdentityURL, cfg.ProvidersURL, serviceToken))
 	operators, owners := mails(cfg, logger)
 	go credit.Watch(ctx, operators, owners, logger)
+	// Those whom it concerns get a mail about it when IOGRID_MAILS is on at identity-svc.
+	go mailnews.Run(ctx, pool, cfg.IdentityURL, serviceToken, logger)
 	go credit.WatchAI(ctx, logger)
 	switch {
 	case cfg.ChainError != nil:

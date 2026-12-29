@@ -1,8 +1,9 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!--
-  The menu bar app, in the desktop session of the person. The postinstall script
-  of the package fills in __USER_HOME__ and puts this in ~/Library/LaunchAgents.
+  The menu bar app, in the desktop session of the person. install.sh (show_icon) fills
+  in __USER_HOME__ and puts this in ~/Library/LaunchAgents: for the package, and for an
+  update of a Mac that has never had it.
 -->
 <plist version="1.0">
 <dict>

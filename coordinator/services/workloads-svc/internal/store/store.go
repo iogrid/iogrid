@@ -622,6 +622,9 @@ type Store interface {
 	SaveMac(ctx context.Context, m *Mac) error
 	// Mac returns what a provider said in its last poll, or ErrNotFound.
 	Mac(ctx context.Context, providerID string) (Mac, error)
+	// ForgetPlace is for a computer that its owner has taken out: the address of its home, the country and
+	// the hours in which it was there go. It can be repeated.
+	ForgetPlace(ctx context.Context, providerID string) error
 	// SwitchOff notes that its owner wants these platforms switched off, see Mac.Off. It returns
 	// ErrNotFound for a Mac that he does not have, and ErrInvalidState for one that does not hear
 	// it, see Mac.Hears.
