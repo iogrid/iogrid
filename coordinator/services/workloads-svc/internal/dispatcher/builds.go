@@ -342,7 +342,7 @@ func (d *D) connected(ctx context.Context) ([]store.Mac, map[string]load, error)
 // queue as long as it has room. Both are only about what the poll asks for (store.Part):
 // a Mac gives back what it does not know, so it must not hear of what its other half has.
 func (d *D) Poll(ctx context.Context, m store.Mac) (active []string, handovers []Handover, err error) {
-	live, err := d.Store.DeliverAssignments(ctx, m.ProviderID, m.Part())
+	live, err := d.Store.DeliverAssignments(ctx, m.ProviderID, m.Part(), m.Runs)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -972,8 +972,18 @@ func (d *D) Sweep(ctx context.Context) error {
 		d.sweepingSince = now
 	}
 	sweeping := now.Sub(d.sweepingSince)
+	reachable := sweeping
+	if slices.ContainsFunc(builds, func(w *store.Workload) bool { return w.Type == store.TypeProgram }) {
+		if reachable, err = d.reachable(ctx, now, sweeping); err != nil {
+			return err
+		}
+	}
 	for _, w := range builds {
-		if err := d.sweepBuild(ctx, w, now, sweeping); err != nil && !errors.Is(err, errUnchanged) {
+		able := sweeping
+		if w.Type == store.TypeProgram {
+			able = reachable
+		}
+		if err := d.sweepBuild(ctx, w, now, able); err != nil && !errors.Is(err, errUnchanged) {
 			d.Log.Warn("sweep build failed",
 				slog.String("workload_id", w.ID), slog.String("error", err.Error()))
 		}

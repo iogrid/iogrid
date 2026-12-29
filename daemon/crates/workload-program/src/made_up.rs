@@ -96,6 +96,7 @@ impl Place for MadeUp {
         if order.image.contains("missing") {
             return Err(Trouble::Image("the registry does not know it".into()));
         }
+        assert!(!order.image.contains("fault"), "a fault of ours");
         Ok(())
     }
 

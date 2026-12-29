@@ -816,7 +816,7 @@ type ProgramRequest struct {
 	Checked bool `protobuf:"varint,14,opt,name=checked,proto3" json:"checked,omitempty"`
 	// Only in this country, ISO 3166-1 alpha-2, for example "DE". Empty: anywhere.
 	Country string `protobuf:"bytes,15,opt,name=country,proto3" json:"country,omitempty"`
-	// The names of its settings, never their values.
+	// "*" when it has settings, and nothing else about them.
 	EnvNames []string `protobuf:"bytes,16,rep,name=env_names,json=envNames,proto3" json:"env_names,omitempty"`
 	// How large its image is, packed, so that a computer without the space does not get it.
 	ImageMib uint32 `protobuf:"varint,17,opt,name=image_mib,json=imageMib,proto3" json:"image_mib,omitempty"`

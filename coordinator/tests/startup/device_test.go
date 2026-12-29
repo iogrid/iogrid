@@ -17,6 +17,7 @@ func TestAProgramGetsItsKeyByAYes(t *testing.T) {
 	t.Parallel()
 	p := startPeople(t, "device", func(a *all) {
 		a.runs["build-gateway"].env["BUILD_GATEWAY_PROGRAMS"] = "on"
+		a.runs["build-gateway"].env["BUILD_GATEWAY_PROGRAMS_FOR"] = "everybody"
 		a.runs["program-gateway"].env["PROGRAM_GATEWAY_LINE"] = "on"
 	})
 	p.joins(t)

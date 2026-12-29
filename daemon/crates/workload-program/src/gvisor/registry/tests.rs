@@ -1,7 +1,7 @@
 //! With a registry that is made up, over https and with a certificate that only the test knows.
 
 use std::convert::Infallible;
-use std::net::SocketAddr;
+use std::net::{Ipv4Addr, SocketAddr};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::task::{Context, Poll};
@@ -12,6 +12,8 @@ use hyper::body::{Body, Frame, Incoming};
 use hyper::header::HeaderMap;
 use hyper::{Request, Response as Said};
 use hyper_util::rt::TokioIo;
+use iogrid_routing::egress::{Network, Seen};
+use iogrid_routing::EgressGuard;
 use parking_lot::Mutex;
 use tokio_rustls::TlsAcceptor;
 
@@ -20,8 +22,14 @@ use super::*;
 /// A status, headers, and a body.
 pub(in crate::gvisor) type Answer = (u16, Vec<(&'static str, String)>, Vec<u8>);
 
+/// A header of an answer that has no end: after its body nothing comes, and the connection stays.
+pub(in crate::gvisor) const STANDS: &str = "x-stands";
+
 /// A body that does not say how long it is, so that a header can say more than there is.
-struct Unmeasured(Full<Bytes>);
+struct Unmeasured {
+    body: Full<Bytes>,
+    stands: bool,
+}
 
 impl Body for Unmeasured {
     type Data = Bytes;
@@ -31,7 +39,71 @@ impl Body for Unmeasured {
         mut self: Pin<&mut Self>,
         cx: &mut Context<'_>,
     ) -> Poll<Option<Result<Frame<Bytes>, Infallible>>> {
-        Pin::new(&mut self.0).poll_frame(cx)
+        match Pin::new(&mut self.body).poll_frame(cx) {
+            Poll::Ready(None) if self.stands => Poll::Pending,
+            next => next,
+        }
+    }
+}
+
+/// A home that is seen from outside under `HOME`, with a VPN that alone reaches `OF_THE_VPN`.
+pub(in crate::gvisor) struct Home {
+    /// Whether our server tells the address.
+    pub(in crate::gvisor) known: bool,
+}
+
+const HOME: Ipv4Addr = Ipv4Addr::new(93, 184, 215, 14);
+const OF_THE_VPN: Ipv4Addr = Ipv4Addr::new(93, 184, 217, 9);
+const LOCAL: Ipv4Addr = Ipv4Addr::new(192, 168, 1, 9);
+
+#[async_trait::async_trait]
+impl Network for Home {
+    async fn resolve(&self, target: &str) -> std::io::Result<Vec<SocketAddr>> {
+        let ip = match target.strip_suffix(":443").unwrap() {
+            "router.example" => HOME,
+            "intranet.example" => OF_THE_VPN,
+            literal => literal.parse().unwrap(),
+        };
+        Ok(vec![(ip, 443).into()])
+    }
+
+    async fn dial(&self, _: SocketAddr) -> std::io::Result<tokio::net::TcpStream> {
+        unreachable!("the client connects by itself")
+    }
+
+    fn interfaces(&self) -> std::io::Result<Vec<(Ipv4Addr, u8)>> {
+        Ok(vec![(LOCAL, 24)])
+    }
+
+    fn source(&self, to: Ipv4Addr) -> std::io::Result<Ipv4Addr> {
+        Ok(if to == OF_THE_VPN {
+            Ipv4Addr::new(10, 8, 0, 2)
+        } else {
+            LOCAL
+        })
+    }
+
+    fn interface_of(&self, _: Ipv4Addr) -> Option<String> {
+        None
+    }
+
+    async fn ask_outside(&self) -> std::io::Result<Seen> {
+        if !self.known {
+            return Err(std::io::ErrorKind::TimedOut.into());
+        }
+        Ok(Seen {
+            addresses: vec![HOME],
+            server: Ipv4Addr::new(93, 184, 220, 1),
+            way: LOCAL,
+        })
+    }
+}
+
+impl Home {
+    pub(in crate::gvisor) fn guard(self) -> Arc<EgressGuard> {
+        let guard = EgressGuard::with_network(Arc::new(self), None);
+        guard.share(true);
+        Arc::new(guard)
     }
 }
 
@@ -46,6 +118,13 @@ pub(in crate::gvisor) struct Shop {
 impl Shop {
     /// `answer` is given the host, the path with its query, and the headers.
     pub(in crate::gvisor) fn new(
+        answer: impl Fn(&str, &str, &HeaderMap) -> Answer + Send + Sync + 'static,
+    ) -> Self {
+        Self::at(Home { known: true }, answer)
+    }
+
+    fn at(
+        home: Home,
         answer: impl Fn(&str, &str, &HeaderMap) -> Answer + Send + Sync + 'static,
     ) -> Self {
         let names = ["registry.example", "files.example"];
@@ -78,11 +157,15 @@ impl Shop {
                         let line = format!("{host} {path} {range}");
                         note.lock().push(line.trim_end().into());
                         let (status, headers, body) = answer(host, path, r.headers());
+                        let body = Unmeasured {
+                            body: Full::new(body.into()),
+                            stands: headers.iter().any(|(name, _)| *name == STANDS),
+                        };
                         let mut said = Said::builder().status(status);
                         for (name, value) in headers {
                             said = said.header(name, value);
                         }
-                        let said = said.body(Unmeasured(Full::new(body.into()))).unwrap();
+                        let said = said.body(body).unwrap();
                         async move { Ok::<_, Infallible>(said) }
                     });
                     let http = hyper::server::conn::http1::Builder::new();
@@ -94,7 +177,7 @@ impl Shop {
         let client = Client::builder().add_root_certificate(root);
         let client = names.iter().fold(client, |c, name| c.resolve(name, at));
         Self {
-            internet: Internet::with(client).unwrap(),
+            internet: Internet::with(client, home.guard()).unwrap(),
             asked,
         }
     }
@@ -162,17 +245,32 @@ impl Image {
     }
 }
 
+/// Without the long pauses between two tries.
+fn registry(shop: &Shop, name: &str) -> Registry {
+    let mut registry = Registry::of(&shop.internet, name).unwrap();
+    registry.minute = Duration::from_millis(300);
+    registry
+}
+
+/// The archive that containerd would get.
 async fn copy(shop: &Shop, image: &Image) -> Result<Vec<u8>, Trouble> {
     let name = image.name("web");
-    let registry = Registry::of(&shop.internet, &name)?;
+    let mut registry = registry(shop, &name);
     let own = Processor::of_this_computer().unwrap();
-    let (nothing, mut archive) = (HashSet::new(), Vec::new());
-    let done = registry.copy(&name, own, &nothing, &mut archive).await;
-    match done {
-        Ok(()) => Ok(archive),
-        Err(Broken::Trouble(why)) => Err(why),
+    let image = registry.look(&name, own).await?;
+    let (folder, mut archive) = (tempfile::tempdir().unwrap(), Vec::new());
+    for part in &image.parts {
+        let mut bytes = Vec::new();
+        registry.part(part, &mut bytes, |_| {}).await?;
+        std::fs::write(file_of(folder.path(), part), bytes).unwrap();
+    }
+    match image.write(folder.path(), &mut archive).await {
+        Ok(()) => {}
+        Err(Broken::Trouble(why)) => return Err(why),
         Err(Broken::Reader) => unreachable!("it writes into the memory"),
     }
+    assert_eq!(std::fs::read_dir(folder.path()).unwrap().count(), 0);
+    Ok(archive)
 }
 
 /// The files of an archive.
@@ -339,7 +437,7 @@ async fn no_registry_leads_to_this_computer_or_its_home() {
         let shop = Shop::new(|_, _, _| unreachable!());
         let said = Registry::of(&shop.internet, &name)
             .unwrap()
-            .manifest(&digest_of(b""))
+            .text("manifests", &digest_of(b""))
             .await;
         assert!(said.is_err(), "{name}");
     }
@@ -350,22 +448,129 @@ async fn no_registry_leads_to_this_computer_or_its_home() {
     assert_eq!(heard.load(Relaxed), 0);
 }
 
-/// A name is looked at when its addresses are known. These are not looked up at all.
+/// A name is looked at when its addresses are known. Those without a dot are not looked up at all. What only this
+/// home may not reach, another one may.
 #[tokio::test]
-async fn a_name_of_the_home_is_not_looked_up() {
-    let internet = Internet::new().unwrap();
-    for host in ["localhost", "router", "printer.local"] {
-        let image = format!("{host}/web@{}", digest_of(b""));
-        let said = Registry::of(&internet, &image)
-            .unwrap()
-            .manifest(&digest_of(b""))
-            .await;
-        let said = said.unwrap_err();
-        // Another home may know it as something else.
-        assert!(
-            matches!(&said, Trouble::Here(w) if w.contains("local_name")),
-            "{said}"
-        );
+async fn nobody_is_asked_at_the_address_of_the_home_or_behind_its_vpn() {
+    let ways = [
+        ("localhost", "local_name"),
+        ("router", "local_name"),
+        ("printer.local", "local_name"),
+        ("router.example", "own_address"),
+        ("93.184.215.14", "own_address"),
+        ("93.184.215.201", "own_address"),
+        ("intranet.example", "not_by_the_internet"),
+        ("93.184.217.9", "not_by_the_internet"),
+    ];
+    for known in [true, false] {
+        for (host, why) in ways {
+            let why = match why {
+                "local_name" => why,
+                _ if known => why,
+                _ => "own_address_unknown",
+            };
+            // As the registry, and as the place that one sends us on to.
+            let to = format!("https://{host}/");
+            let shop = Shop::at(Home { known }, move |_, _, _| {
+                (307, vec![("location", to.clone())], vec![])
+            });
+            for registry in [host, "registry.example"] {
+                let name = format!("{registry}/web@{}", digest_of(b""));
+                let mut registry = Registry::of(&shop.internet, &name).unwrap();
+                let said = registry
+                    .text("manifests", &digest_of(b""))
+                    .await
+                    .unwrap_err();
+                let is_here = matches!(&said, Trouble::Here(w) if w.contains(why));
+                assert!(is_here, "{host}, {why}: {said}");
+            }
+            assert_eq!(shop.asked.lock().len(), 1, "{host}");
+        }
+    }
+}
+
+/// The token is the registry's. A store that sees it beside the signature in its address may refuse both.
+#[tokio::test]
+async fn what_the_registry_gives_out_goes_to_nobody_else() {
+    let image = Image::new(json!({}));
+    let (its, seen) = (image.clone(), Arc::<Mutex<Vec<String>>>::default());
+    let note = Arc::clone(&seen);
+    let shop = Shop::new(move |host, path, headers| {
+        let to = |to: &str| (307, vec![("location", to.to_string())], vec![]);
+        if path.starts_with("/token") {
+            return (200, vec![], br#"{"token": "for-everybody"}"#.into());
+        }
+        let has_it = headers.contains_key("authorization");
+        note.lock().push(format!("{host} {has_it}"));
+        assert!(!headers.contains_key("referer"), "{headers:?}");
+        let part = its.part(path).unwrap();
+        match (host, path) {
+            ("registry.example", _) if !has_it => {
+                let realm = r#"Bearer realm="https://files.example/token""#;
+                (401, vec![("www-authenticate", realm.into())], vec![])
+            }
+            ("registry.example", path) if path.starts_with("/v2/") => to(&format!("/here{path}")),
+            ("registry.example", path) => to(&format!("https://files.example/first{path}?key=x")),
+            (_, path) if path.starts_with("/first") => to(&path.replace("/first", "/second")),
+            _ => (200, vec![], part.clone()),
+        }
+    });
+    copy(&shop, &image).await.unwrap();
+    let seen = seen.lock().clone();
+    assert_eq!(
+        seen[..5],
+        [
+            "registry.example false",
+            "registry.example true",
+            "registry.example true",
+            "files.example false",
+            "files.example false"
+        ]
+    );
+    assert!(
+        !seen.contains(&"files.example true".to_string()),
+        "{seen:?}"
+    );
+
+    // Not for ever.
+    let shop = Shop::new(|_, path, _| (307, vec![("location", format!("{path}x"))], vec![]));
+    let why = copy(&shop, &image).await.unwrap_err();
+    assert!(
+        matches!(&why, Trouble::Image(w) if w.contains("again and again")),
+        "{why}"
+    );
+    assert_eq!(shop.asked.lock().len(), 1 + REDIRECTS);
+}
+
+/// A registry that gives a byte for each connection, or one that says no more: after some tries it is over.
+#[tokio::test]
+async fn a_registry_that_drips_is_not_waited_for() {
+    let image = Image::new(json!({}));
+    for stands in [false, true] {
+        let its = image.clone();
+        let shop = Shop::new(move |_, path, headers| {
+            let part = its.part(path).unwrap();
+            if part.len() < 100_000 {
+                return (200, vec![], part.clone());
+            }
+            let from = headers.get("range").map_or(0, |r| {
+                let r = r.to_str().unwrap().strip_prefix("bytes=").unwrap();
+                r.strip_suffix('-').unwrap().parse().unwrap()
+            });
+            let mut more = vec![("content-length", (part.len() - from).to_string())];
+            if stands {
+                more.push((STANDS, "1".into()));
+            }
+            let status = if from > 0 { 206 } else { 200 };
+            (status, more, part[from..=from].to_vec())
+        });
+        let why = timeout(Duration::from_secs(60), copy(&shop, &image)).await;
+        let why = why.expect("it goes on and on").unwrap_err();
+        assert!(matches!(why, Trouble::Here(_)), "{why}");
+        let layer = digest_of(&image.layer);
+        let asked = shop.asked.lock();
+        let asked = asked.iter().filter(|a| a.contains(&layer)).count();
+        assert_eq!(asked, TRIES as usize);
     }
 }
 
@@ -434,17 +639,63 @@ async fn a_part_whose_digest_is_none_is_of_the_image() {
             path if path.contains("/manifests/") => (200, vec![], manifest.clone()),
             _ => (200, vec![], config.clone()),
         });
-        let registry = Registry::of(&shop.internet, &name).unwrap();
         let own = Processor::of_this_computer().unwrap();
-        let (nothing, mut archive) = (HashSet::new(), Vec::new());
-        let done = registry.copy(&name, own, &nothing, &mut archive).await;
-        let is_the_image = matches!(done, Err(Broken::Trouble(Trouble::Image(_))));
+        let done = registry(&shop, &name).look(&name, own).await;
         assert!(
-            is_the_image && archive.is_empty(),
+            matches!(done, Err(Trouble::Image(_))),
             "{} letters",
             digest.len()
         );
     }
+}
+
+/// The tool of containerd and we read the settings of an image as a whole, into the memory that is there for all
+/// programs. Whoever makes an image says how long they are.
+#[tokio::test]
+async fn settings_without_an_end_are_of_the_image() {
+    let mut config = br#"{"config": {"Cmd": ["/serve"]}}"#.to_vec();
+    config.resize(LONGEST_MANIFEST + 1, b' ');
+    // Also when its manifest calls them short: they may be here already, as the layer of another image.
+    for said in [config.len(), 1] {
+        let manifest =
+            json!({"layers": [], "config": {"digest": digest_of(&config), "size": said}});
+        let manifest = manifest.to_string().into_bytes();
+        let name = format!("registry.example/web@{}", digest_of(&manifest));
+        let config = config.clone();
+        let shop = Shop::new(move |_, path, _| match path {
+            path if path.contains("/manifests/") => (200, vec![], manifest.clone()),
+            _ => (200, vec![], config.clone()),
+        });
+        let mut registry = registry(&shop, &name);
+        registry.minute = Duration::from_secs(20);
+        let own = Processor::of_this_computer().unwrap();
+        let done = registry.look(&name, own).await;
+        assert!(
+            matches!(done, Err(Trouble::Image(_))),
+            "{said} bytes, as it says"
+        );
+    }
+}
+
+/// While containerd writes the same bytes once more.
+#[tokio::test]
+async fn a_part_gives_its_space_back_on_the_way() {
+    let folder = tempfile::tempdir().unwrap();
+    let (size, layer) = (100 << 20, digest_of(b""));
+    let part: Blob = serde_json::from_value(json!({"digest": layer, "size": size})).unwrap();
+    let from = file_of(folder.path(), &part);
+    std::fs::write(&from, vec![7u8; size]).unwrap();
+    let (mut its, mut ours) = tokio::io::duplex(1 << 20);
+    let at = from.clone();
+    let writes = tokio::spawn(async move { pour(&at, size as u64, &mut its).await.is_ok() });
+    let mut piece = vec![0; 80 << 20];
+    ours.read_exact(&mut piece).await.unwrap();
+    let left = std::os::unix::fs::MetadataExt::blocks(&std::fs::metadata(&from).unwrap()) * 512;
+    assert!(left <= 40 << 20, "{left} bytes are still there");
+    let mut rest = Vec::new();
+    ours.read_to_end(&mut rest).await.unwrap();
+    assert!(writes.await.unwrap() && !from.exists());
+    assert!(piece.len() + rest.len() == size && piece.iter().chain(&rest).all(|b| *b == 7));
 }
 
 #[test]

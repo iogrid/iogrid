@@ -11,37 +11,41 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs;
+use std::future::Future;
 use std::io;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
+use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 use async_trait::async_trait;
 use bytes::Bytes;
+use iogrid_routing::EgressGuard;
 use parking_lot::Mutex;
 use serde_json::json;
-use tokio::io::AsyncReadExt;
+use tokio::io::{AsyncReadExt, AsyncWriteExt, BufWriter};
 use tokio::net::{UnixListener, UnixStream};
-use tokio::sync::{watch, Notify};
+use tokio::sync::{watch, MutexGuard, Notify};
 use tokio::time::Instant;
 
 use crate::order::{Offer, Order, Processor, RunId};
 use crate::place::{Exit, Log, Place, Stream, Trouble};
 
 mod card;
+mod coming;
 mod command;
 mod group;
 mod image;
 mod registry;
 
 pub use card::Card;
+use coming::Coming;
 use command::{ask, command, feed, must};
 use group::Group;
 pub use group::{make_room, own_group};
-use registry::{Broken, Internet, Registry};
+use registry::{file_of, Broken, Internet, Registry};
 
 /// All space for programs on this computer: images, and what programs write.
 const SPACE_MIB: u32 = 60 * 1024;
@@ -55,6 +59,10 @@ const LOOK_AGAIN_MIB: u32 = 1024;
 const SOON: Duration = Duration::from_secs(60);
 /// To fetch and to unpack an image. A computer on a slow line gives up after that.
 const FETCH: Duration = Duration::from_secs(3 * 3600);
+/// Until an image is late of which nothing has come ([`coming`]).
+const PATIENCE: Duration = Duration::from_secs(5 * 60);
+/// So often parts of an image may vanish that were there when the others were fetched.
+const VANISHED: u32 = 5;
 /// Until a run has begun or has failed to.
 const BEGIN: Duration = Duration::from_secs(120);
 /// To open a way to a port.
@@ -98,6 +106,12 @@ pub struct Settings {
     pub to_begin_mib: u32,
     /// So much stays free for the owner, whatever is ordered.
     pub keep_free_mib: u32,
+    /// So long an image may take, and longer the more of it has come.
+    pub patience: Duration,
+    /// How many files can still be made on a disk, and how many it can have.
+    pub files: fn(&Path) -> io::Result<(u64, u64)>,
+    /// How many processors the computer has.
+    pub cpus: fn() -> usize,
 }
 
 impl Settings {
@@ -120,6 +134,9 @@ impl Settings {
             sys: "/sys".into(),
             to_begin_mib: 25 * 1024,
             keep_free_mib: 10 * 1024,
+            patience: PATIENCE,
+            files: files_of,
+            cpus: || std::thread::available_parallelism().map_or(1, usize::from),
         }
     }
 }
@@ -130,14 +147,19 @@ pub struct Gvisor {
     internet: Internet,
     processor: Processor,
     runs: Mutex<HashMap<RunId, Arc<Run>>>,
-    /// One image at a time, so that each one knows how much space it takes.
-    fetching: tokio::sync::Mutex<()>,
-    /// One card is chosen at a time, so that two runs that come at once never get the same one.
+    /// The images on their way.
+    coming: Mutex<HashMap<String, Weak<Coming>>>,
+    /// containerd unpacks one image at a time, so that each one knows how much space it takes. While it is on
+    /// its way, an image holds nobody else's up.
+    unpacking: tokio::sync::Mutex<()>,
+    /// One run is taken at a time, so that two that come at once never get the same card or the same space.
     choosing: tokio::sync::Mutex<()>,
     /// The images here, the one that was used last at the end.
     images: Mutex<Vec<String>>,
     /// What lies in our folder on the disk.
     used_mib: AtomicU32,
+    /// What images take of that.
+    images_mib: AtomicU32,
     /// Cards that could not be emptied. No program gets them before a restart.
     broken: Mutex<HashSet<String>>,
     connections: AtomicU64,
@@ -150,10 +172,43 @@ struct Run {
     /// Still to come: its image, and what it writes.
     disk_mib: u32,
     image: String,
+    /// The image takes at most so much.
+    image_mib: u32,
+    /// `None`: it is here.
+    coming: Option<Arc<Coming>>,
+    /// containerd has it in hand at the moment.
+    unpacks: AtomicBool,
+    /// Another program gets its place.
+    gives_way: Notify,
     /// Its own from now until it is cleaned.
     card: Option<Card>,
     group: Group,
     began: Mutex<Option<Began>>,
+}
+
+impl Run {
+    /// What it holds is on offer. See [`coming`].
+    fn is_late(&self) -> bool {
+        self.coming.as_ref().is_some_and(|c| c.late())
+    }
+}
+
+/// What is left on this computer beside some runs. Less than 0: more is promised than there is.
+struct Left {
+    cpus: i64,
+    memory_mib: i64,
+    disk_mib: i64,
+}
+
+/// The folder of an image on its way. It goes with the one that fetches it.
+struct Folder(PathBuf);
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        if let Err(e) = remove_folder(&self.0) {
+            tracing::warn!(error = %e, "what has come of an image is not gone");
+        }
+    }
 }
 
 /// What it has in addition once it was started.
@@ -207,11 +262,31 @@ fn here(e: impl std::fmt::Display) -> Trouble {
     Trouble::Here(e.to_string())
 }
 
+fn gave_way() -> Trouble {
+    here("its image comes slower than over an ordinary line, and another program needs the place")
+}
+
+/// For an offer: what is promised twice is none.
+fn some(left: i64) -> u32 {
+    u32::try_from(left.max(0)).unwrap_or(u32::MAX)
+}
+
 /// The space on the disk of this folder that nobody uses, in MiB.
 fn free_mib(folder: &Path) -> io::Result<u32> {
     let disk = rustix::fs::statvfs(folder)?;
     let bytes = disk.f_bavail.saturating_mul(disk.f_frsize);
     Ok(u32::try_from(bytes >> 20).unwrap_or(u32::MAX))
+}
+
+fn files_of(folder: &Path) -> io::Result<(u64, u64)> {
+    let disk = rustix::fs::statvfs(folder)?;
+    Ok((disk.f_favail, disk.f_files))
+}
+
+/// Of the files that a disk can have so many stay free: 5 %. Many file systems have a fixed number of them, and an
+/// empty one counts as well. One that has no such number says 0.
+fn kept_files((_, all): (u64, u64)) -> u64 {
+    all / 20
 }
 
 /// What a folder takes on the disk, in MiB. Links are not followed and no other disk is counted.
@@ -235,6 +310,18 @@ fn size_mib(folder: &Path) -> u32 {
         }
     }
     u32::try_from(blocks / 2048).unwrap_or(u32::MAX)
+}
+
+/// What containerd has on this disk, packed and unpacked. Only a fetch makes it more: what programs write is
+/// elsewhere. The other folders there are places where it mounts the same files once more.
+fn in_images_mib(disk: &Path) -> u32 {
+    let parts = fs::read_dir(disk.join("containerd")).into_iter();
+    let of_a_plugin = |name: &str| name.starts_with("io.containerd.");
+    parts
+        .flatten()
+        .flatten()
+        .filter(|p| p.file_name().to_str().is_some_and(of_a_plugin))
+        .fold(0u32, |all, p| all.saturating_add(size_mib(&p.path())))
 }
 
 /// A folder that only root reads.
@@ -261,27 +348,34 @@ fn remove_folder(at: &Path) -> io::Result<()> {
 }
 
 impl Gvisor {
-    /// The place, with nothing in it. An error is a sentence for the owner.
-    pub fn new(settings: Settings) -> Result<Self, String> {
-        Self::with(settings, Internet::new()?)
+    /// The place, with nothing in it. `home` says which addresses belong to this home. An error is a sentence
+    /// for the owner.
+    pub fn new(settings: Settings, home: Arc<EgressGuard>) -> Result<Self, String> {
+        Self::with(settings, Internet::new(home)?)
     }
 
     fn with(settings: Settings, internet: Internet) -> Result<Self, String> {
         let processor = Processor::of_this_computer()
             .ok_or("ioGrid has no programs for the processor of this computer.")?;
+        // Nobody goes on with what an earlier service has begun to fetch.
+        let begun = settings.disk.join("coming");
+        remove_folder(&begun).map_err(|e| format!("{}: {e}", begun.display()))?;
         for part in [settings.disk.join("runs"), settings.run.join("runs")] {
             folder(&part).map_err(|e| format!("{}: {e}", part.display()))?;
         }
         let used = size_mib(&settings.disk);
+        let in_images = in_images_mib(&settings.disk);
         Ok(Self {
             settings,
             internet,
             processor,
             runs: Mutex::default(),
-            fetching: tokio::sync::Mutex::default(),
+            coming: Mutex::default(),
+            unpacking: tokio::sync::Mutex::default(),
             choosing: tokio::sync::Mutex::default(),
             images: Mutex::default(),
             used_mib: AtomicU32::new(used),
+            images_mib: AtomicU32::new(in_images),
             broken: Mutex::default(),
             connections: AtomicU64::new(0),
         })
@@ -332,28 +426,155 @@ impl Gvisor {
         self.run(id)?.began.lock().clone().ok_or(Trouble::Gone)
     }
 
+    /// Without what is on its way: that is in what its runs were promised.
     async fn measure(&self) {
-        let disk = self.settings.disk.clone();
-        if let Ok(used) = tokio::task::spawn_blocking(move || size_mib(&disk)).await {
+        let (disk, coming) = (self.settings.disk.clone(), self.folder_for_coming());
+        let size = move || {
+            let used = size_mib(&disk).saturating_sub(size_mib(&coming));
+            (used, in_images_mib(&disk))
+        };
+        if let Ok((used, in_images)) = tokio::task::spawn_blocking(size).await {
             self.used_mib.store(used, Relaxed);
+            self.images_mib.store(in_images, Relaxed);
         }
     }
 
-    /// The space for one more run, if the images that nobody uses go.
-    fn space_mib(&self) -> io::Result<u32> {
-        let promised = self
-            .runs
-            .lock()
-            .values()
-            .fold(0u32, |all, r| all.saturating_add(r.disk_mib));
-        let free = free_mib(&self.settings.disk)?.saturating_sub(self.settings.keep_free_mib);
-        let used = self.used_mib.load(Relaxed);
-        Ok(free
-            .min(SPACE_MIB.saturating_sub(used))
-            .saturating_sub(promised))
+    /// At least so much comes free as soon as somebody needs it: the images that nobody uses.
+    fn unused_mib(&self) -> i64 {
+        let runs = self.all_runs();
+        let in_use: HashMap<_, _> = runs.iter().map(|r| (&r.image, r.image_mib)).collect();
+        let in_use: i64 = in_use.into_values().map(i64::from).sum();
+        (i64::from(self.images_mib.load(Relaxed)) - in_use).max(0)
     }
 
-    /// Removes the image that nobody has used for longest. `false`: there is none.
+    fn folder_for_coming(&self) -> PathBuf {
+        self.settings.disk.join("coming")
+    }
+
+    fn files(&self) -> io::Result<(u64, u64)> {
+        (self.settings.files)(&self.settings.disk)
+    }
+
+    /// The free space, as if nothing were on its way.
+    fn free_without_coming_mib(&self) -> io::Result<u32> {
+        let free = free_mib(&self.settings.disk)?;
+        Ok(free.saturating_add(size_mib(&self.folder_for_coming())))
+    }
+
+    /// The runs whose place is not on offer.
+    fn held(&self) -> Vec<Arc<Run>> {
+        let runs = self.runs.lock();
+        runs.values().filter(|r| !r.is_late()).cloned().collect()
+    }
+
+    fn all_runs(&self) -> Vec<Arc<Run>> {
+        self.runs.lock().values().cloned().collect()
+    }
+
+    /// What is left beside these runs. A quarter of the processors and of the memory stays with the owner.
+    fn left(&self, runs: &[Arc<Run>]) -> Result<Left, String> {
+        let sum = |of: fn(&Run) -> u32| runs.iter().map(|r| i64::from(of(r))).sum::<i64>();
+        let cpus = i64::try_from((self.settings.cpus)()).unwrap_or(i64::MAX);
+        let cpus = cpus - (cpus / 4).max(1).min(cpus - 1);
+
+        let text = fs::read_to_string(self.settings.proc.join("meminfo"));
+        let text = text.map_err(|e| format!("ioGrid cannot read how much memory is free: {e}"))?;
+        let mib = |name: &str| {
+            let line = text.lines().find_map(|l| l.strip_prefix(name));
+            let kib = line.and_then(|l| l.split_whitespace().next()?.parse::<i64>().ok());
+            kib.unwrap_or(0) / 1024
+        };
+        let (all, free) = (mib("MemTotal:"), mib("MemAvailable:"));
+        let promised = sum(|r| r.memory_mib);
+        let in_use = sum(|r| r.group.memory_mib().min(r.memory_mib));
+
+        let disk = self.free_without_coming_mib();
+        let disk = disk.map_err(|e| format!("ioGrid cannot read how much space is free: {e}"))?;
+        let disk = i64::from(disk) - i64::from(self.settings.keep_free_mib);
+        let of_ours = i64::from(SPACE_MIB) - i64::from(self.used_mib.load(Relaxed));
+        Ok(Left {
+            cpus: cpus - sum(|r| r.cpus),
+            memory_mib: (all - all / 4 - promised).min(free - 1024 - (promised - in_use)),
+            disk_mib: disk.min(of_ours) - sum(|r| r.disk_mib),
+        })
+    }
+
+    /// Makes room for a run that has just been taken: first an image goes that nobody uses, then one that is
+    /// late.
+    async fn make_room(&self, for_it: &RunId) -> Result<(), Trouble> {
+        loop {
+            let left = self.left(&self.all_runs()).map_err(here)?;
+            let no_space = left.disk_mib < 0;
+            if !no_space && left.cpus >= 0 && left.memory_mib >= 0 {
+                return Ok(());
+            }
+            if no_space {
+                let _turn = self.turn(for_it, None).await;
+                if self.forget_an_image().await {
+                    continue;
+                }
+            }
+            if self.one_gives_way(for_it, |_| true) {
+                continue;
+            }
+            return Err(here(if no_space {
+                "there is not enough space for this image"
+            } else {
+                "its processors or its memory are not free any more"
+            }));
+        }
+    }
+
+    /// Ends the fetch of the run that is late for longest. `false`: there is none like that.
+    fn one_gives_way(&self, for_it: &RunId, which: impl Fn(&Run) -> bool) -> bool {
+        let mut runs = self.runs.lock();
+        let late = |(id, run): &(&RunId, &Arc<Run>)| *id != for_it && run.is_late() && which(run);
+        let until = |run: &Run| run.coming.as_ref().map(|c| c.until());
+        let first = runs.iter().filter(late).min_by_key(|(_, r)| until(r));
+        let Some(id) = first.map(|(id, _)| id.clone()) else {
+            return false;
+        };
+        tracing::info!(run = %id, %for_it, "a program whose image is late gives way");
+        if let Some(run) = runs.remove(&id) {
+            run.gives_way.notify_one();
+        }
+        true
+    }
+
+    /// The turn at containerd. An image is not late because it waits for that, and one that is late does not
+    /// keep the others waiting.
+    async fn turn(&self, for_it: &RunId, coming: Option<&Coming>) -> MutexGuard<'_, ()> {
+        let turn = self.unpacking.lock();
+        tokio::pin!(turn);
+        loop {
+            let a_while = Duration::from_secs(1);
+            tokio::select! {
+                biased;
+                turn = &mut turn => return turn,
+                () = tokio::time::sleep(a_while) => {
+                    if let Some(coming) = coming {
+                        coming.more(a_while);
+                    }
+                    self.one_gives_way(for_it, |r| r.unpacks.load(Relaxed));
+                }
+            }
+        }
+    }
+
+    /// The image of an order, on its way for one run or for several.
+    fn coming(&self, image: &str) -> Arc<Coming> {
+        let mut coming = self.coming.lock();
+        coming.retain(|_, c| c.strong_count() > 0);
+        if let Some(there) = coming.get(image).and_then(Weak::upgrade) {
+            return there;
+        }
+        let new = Arc::new(Coming::new(self.settings.patience));
+        coming.insert(image.into(), Arc::downgrade(&new));
+        new
+    }
+
+    /// Removes the image that nobody has used for longest. `false`: there is none. Whoever calls this has the
+    /// [`turn`](Self::turn), for an image that is unpacked may count on its parts.
     async fn forget_an_image(&self) -> bool {
         let oldest = {
             let (runs, mut images) = (self.runs.lock(), self.images.lock());
@@ -364,6 +585,7 @@ impl Gvisor {
         let Some(image) = oldest else { return false };
         let done = must(&mut self.ctr(&["images", "rm", "--sync", &image]), SOON).await;
         if let Err(e) = done {
+            let e = crate::worker::without_its_name(&e, &image);
             tracing::warn!(error = %e, "an image could not be removed");
         }
         self.measure().await;
@@ -389,17 +611,9 @@ impl Gvisor {
         Ok(all.text().lines().map(|l| l.trim().into()).collect())
     }
 
-    /// What containerd has on the disk, packed and unpacked. Only a fetch makes it more: what programs write is
-    /// elsewhere. The other folders there are places where it mounts the same files once more.
     async fn in_images_mib(&self) -> u32 {
-        let all = self.settings.disk.join("containerd");
-        let size = tokio::task::spawn_blocking(move || {
-            let parts = fs::read_dir(all).into_iter().flatten().flatten();
-            let of_a_plugin = |name: &str| name.starts_with("io.containerd.");
-            parts
-                .filter(|p| p.file_name().to_str().is_some_and(of_a_plugin))
-                .fold(0u32, |all, p| all.saturating_add(size_mib(&p.path())))
-        });
+        let disk = self.settings.disk.clone();
+        let size = tokio::task::spawn_blocking(move || in_images_mib(&disk));
         size.await.unwrap_or(0)
     }
 
@@ -413,30 +627,121 @@ impl Gvisor {
             .collect())
     }
 
-    async fn fetch(&self, order: &Order) -> Result<(), Trouble> {
-        let need = needs_mib(order);
-        // That of this run is in what is promised.
-        while self.space_mib().map_err(here)? == 0 && self.forget_an_image().await {}
-        let before = free_mib(&self.settings.disk).map_err(here)?;
-        let used = self.used_mib.load(Relaxed);
-        let keep = self.settings.keep_free_mib;
-        if before < need.saturating_add(keep) || used.saturating_add(need) > SPACE_MIB {
-            return Err(here("there is not enough space for this image"));
+    /// Gets the image, unless it is there. Meanwhile others get theirs; only what containerd does with them goes
+    /// one after the other.
+    async fn fetch(&self, order: &Order, coming: &Coming, run: &Run) -> Result<(), Trouble> {
+        let there = self.images_here().await.map_err(here)?;
+        if there.contains(&order.image) {
+            return Ok(());
         }
-        // Others may write meanwhile what they were promised.
-        let mut most = self
-            .runs
-            .lock()
-            .values()
-            .fold(0u32, |all, r| all.saturating_add(r.disk_mib));
-        let platform = format!("linux/{}", self.processor.word());
-        let registry = Registry::of(&self.internet, &order.image)?;
+        let folder = Folder(self.folder_for_coming().join(order.run_id.as_str()));
+        self::folder(&folder.0).map_err(here)?;
+        let mut registry = Registry::of(&self.internet, &order.image)?;
+        let image = registry.look(&order.image, self.processor).await?;
+        for _ in 0..VANISHED {
+            let parts = self.bring(order, &mut registry, &image, &folder.0, coming);
+            self.unless_full(parts).await?;
+            let _turn = self.turn(&order.run_id, Some(coming)).await;
+            // Another image that had some of them may be gone.
+            if !self.missing(&image, &folder.0).await?.is_empty() {
+                continue;
+            }
+            coming.unpacks(order.image_mib);
+            run.unpacks.store(true, Relaxed);
+            // Of those that were ended in the middle.
+            self.forget_what_was_begun().await.map_err(here)?;
+            let done = self.unpack(order, &image, &folder.0).await;
+            if done.is_err() {
+                self.forget_what_was_begun().await.map_err(here)?;
+                let mut remove = self.ctr(&["images", "rm", "--sync", &order.image]);
+                let _ = ask(&mut remove, SOON).await;
+            }
+            self.measure().await;
+            return done;
+        }
+        Err(here(
+            "parts of this image went again and again with other images",
+        ))
+    }
+
+    /// Gets the parts that are missing.
+    async fn bring(
+        &self,
+        order: &Order,
+        registry: &mut Registry,
+        image: &registry::Image,
+        folder: &Path,
+        coming: &Coming,
+    ) -> Result<(), Trouble> {
+        let missing = self.missing(image, folder).await?;
+        let bytes = missing
+            .iter()
+            .fold(0u64, |all, p| all.saturating_add(p.size));
+        if bytes >> 20 > u64::from(needs_mib(order)) {
+            return Err(too_large(order));
+        }
+        for part in missing {
+            let file = tokio::fs::File::create(file_of(folder, part)).await;
+            let mut file = BufWriter::with_capacity(1 << 20, file.map_err(here)?);
+            let comes = |bytes| coming.bytes(bytes);
+            registry.part(part, &mut file, comes).await?;
+            file.flush().await.map_err(here)?;
+        }
+        Ok(())
+    }
+
+    /// What neither containerd has of an image nor the folder.
+    async fn missing<'a>(
+        &self,
+        image: &'a registry::Image,
+        folder: &Path,
+    ) -> Result<Vec<&'a image::Blob>, Trouble> {
         let there = self.parts_here().await.map_err(here)?;
+        let is_missing =
+            |p: &&image::Blob| !there.contains(&p.digest) && !file_of(folder, p).exists();
+        Ok(image.parts.iter().filter(is_missing).collect())
+    }
+
+    /// Until somebody else has filled the disk.
+    async fn unless_full<T>(
+        &self,
+        work: impl Future<Output = Result<T, Trouble>>,
+    ) -> Result<T, Trouble> {
+        let has_space = || {
+            free_mib(&self.settings.disk).is_ok_and(|m| m >= self.settings.keep_free_mib / 2)
+                && self.files().is_ok_and(|f| f.0 >= kept_files(f))
+        };
+        let full = async {
+            while has_space() {
+                tokio::time::sleep(Duration::from_secs(1)).await;
+            }
+        };
+        tokio::select! {
+            biased;
+            done = work => done,
+            () = full => Err(here("the disk of this computer became full")),
+        }
+    }
+
+    /// Gives containerd the image whose parts are in the folder.
+    async fn unpack(
+        &self,
+        order: &Order,
+        image: &registry::Image,
+        folder: &Path,
+    ) -> Result<(), Trouble> {
+        let (need, keep) = (needs_mib(order), self.settings.keep_free_mib);
+        // Others may write meanwhile what they were promised.
+        let promised = self.all_runs();
+        let promised = promised.iter().map(|r| r.disk_mib);
+        let mut most = promised.fold(0u32, u32::saturating_add);
+        let platform = format!("linux/{}", self.processor.word());
+        let before = self.free_without_coming_mib().map_err(here)?;
+        let files = self.files().map_err(here)?.0;
         let in_images = self.in_images_mib().await;
         let mut import = self.ctr(&["images", "import", "--local", "--platform", &platform, "-"]);
         let import = feed(&mut import, FETCH, |mut its| async move {
-            let done = registry.copy(&order.image, self.processor, &there, &mut its);
-            done.await
+            image.write(folder, &mut its).await
         });
         tokio::pin!(import);
         // An image can be larger than anybody has said, above all unpacked.
@@ -445,17 +750,25 @@ impl Gvisor {
             tokio::select! {
                 done = &mut import => break done.map_err(here)?,
                 _ = look.tick() => {
+                    let now = self.files().map_err(here)?;
+                    if now.0 < kept_files(now) {
+                        // They are as many on every other computer.
+                        return Err(if files.saturating_sub(now.0) > kept_files(now) {
+                            Trouble::Image("it has too many files".into())
+                        } else {
+                            here("the disk of this computer became full")
+                        });
+                    }
                     let free = free_mib(&self.settings.disk).map_err(here)?;
-                    let gone = before.saturating_sub(free);
+                    let now = self.free_without_coming_mib().map_err(here)?;
+                    let gone = before.saturating_sub(now);
                     if gone <= most && free >= keep / 2 {
                         continue;
                     }
                     let its = self.in_images_mib().await.saturating_sub(in_images);
                     // A file with two names counts twice there. It is as large on every other computer.
                     if its.min(gone) > need {
-                        return Err(Trouble::Image(format!(
-                            "unpacked it needs more than {need} MB, which is the most for an image of its size"
-                        )));
+                        return Err(too_large(order));
                     }
                     // Something else has filled the disk, so the image is not blamed.
                     if free < keep / 2 {
@@ -507,21 +820,16 @@ impl Gvisor {
             .any(|l| l.split(' ').nth(4) == Some(at.as_str()))
     }
 
-    /// A card that nobody uses and that has enough memory; the smallest one of these.
+    /// A card that nobody uses and that has enough memory; the smallest one of these. If there is none, one of
+    /// a run whose image is late.
     async fn free_card(&self, order: &Order) -> Result<Card, Trouble> {
-        let taken = self.cards_in_use();
+        let (taken, held) = (cards_of(&self.all_runs()), cards_of(&self.held()));
         let cards = self.cards().await.map_err(here)?.into_iter();
-        let fits = |c: &Card| c.offers() >= order.card_memory_mib && !taken.contains(&c.uuid);
+        let fits = |c: &Card| c.offers() >= order.card_memory_mib && !held.contains(&c.uuid);
         cards
             .filter(fits)
-            .min_by_key(|c| c.memory_mib)
+            .min_by_key(|c| (taken.contains(&c.uuid), c.memory_mib))
             .ok_or_else(|| here("the graphics card is not free"))
-    }
-
-    fn cards_in_use(&self) -> HashSet<String> {
-        let runs = self.runs.lock();
-        let cards = runs.values().filter_map(|r| r.card.clone());
-        cards.map(|c| c.uuid).collect()
     }
 
     /// What gVisor reads. It has the settings of the customer in it, so it is in memory only.
@@ -695,7 +1003,8 @@ impl Gvisor {
             let more_memory = group.wanted_more_memory();
             let code = status.ok().and_then(|s| s.code()).unwrap_or(137);
             tell.send_replace(Some(match words {
-                Some(words) if code == 128 && !more_memory => Err(words),
+                // gVisor ends with 1 or 128 when it cannot do it, and so may a program. Only then it has a log.
+                Some(words) if !more_memory => Err(words),
                 _ => Ok(Exit {
                     code,
                     memory: more_memory,
@@ -772,31 +1081,18 @@ impl Gvisor {
             self.broken.lock().insert(card.uuid.clone());
         }
     }
+}
 
-    /// What one more program can have of the processors and the memory. A quarter of both stays with the owner.
-    fn processors_and_memory(&self) -> Result<(u32, u32), String> {
-        let cpus = std::thread::available_parallelism().map_or(1, usize::from);
-        let cpus = u32::try_from(cpus).unwrap_or(u32::MAX);
-        let text = fs::read_to_string(self.settings.proc.join("meminfo"));
-        let text = text.map_err(|e| format!("ioGrid cannot read how much memory is free: {e}"))?;
-        let word = |name: &str| {
-            let line = text.lines().find_map(|l| l.strip_prefix(name))?;
-            line.split_whitespace().next()?.parse::<u64>().ok()
-        };
-        let mib = |name| u32::try_from(word(name).unwrap_or(0) / 1024).unwrap_or(u32::MAX);
-        let (all, free) = (mib("MemTotal:"), mib("MemAvailable:"));
-        let runs = self.runs.lock();
-        let promised: u32 = runs.values().map(|r| r.memory_mib).sum();
-        let in_use: u32 = runs
-            .values()
-            .map(|r| r.group.memory_mib().min(r.memory_mib))
-            .sum();
-        let taken: u32 = runs.values().map(|r| r.cpus).sum();
-        let of_all = (all - all / 4).saturating_sub(promised);
-        let now = free.saturating_sub(1024).saturating_sub(promised - in_use);
-        let cpus = (cpus - (cpus / 4).max(1).min(cpus - 1)).saturating_sub(taken);
-        Ok((cpus, of_all.min(now)))
-    }
+fn cards_of(runs: &[Arc<Run>]) -> HashSet<String> {
+    let cards = runs.iter().filter_map(|r| r.card.as_ref());
+    cards.map(|c| c.uuid.clone()).collect()
+}
+
+fn too_large(order: &Order) -> Trouble {
+    let need = needs_mib(order);
+    Trouble::Image(format!(
+        "unpacked it needs more than {need} MB, which is the most for an image of its size"
+    ))
 }
 
 /// Whether another computer could not unpack it either. Its bytes are the right ones, so that is only what is
@@ -874,6 +1170,14 @@ impl Place for Gvisor {
             );
         }
         let trouble = |e| format!("ioGrid cannot read how much space is free: {e}");
+        let files = self.files().map_err(trouble)?;
+        if files.0 < kept_files(files) {
+            // With each question an image goes that nobody uses, until there are enough.
+            if let Ok(_turn) = self.unpacking.try_lock() {
+                self.forget_an_image().await;
+            }
+            return Err("Hardly any new file fits on the disk of this computer.".into());
+        }
         let free = free_mib(&self.settings.disk).map_err(trouble)?;
         let least = self.settings.to_begin_mib;
         if free.saturating_add(self.used_mib.load(Relaxed)) < least {
@@ -883,15 +1187,17 @@ impl Place for Gvisor {
                 free / 1024
             ));
         }
-        let (cpus, memory_mib) = self.processors_and_memory()?;
-        if memory_mib < LEAST_MEMORY_MIB && self.runs.lock().is_empty() {
+        let held = self.held();
+        let left = self.left(&held)?;
+        let memory_mib = some(left.memory_mib);
+        if memory_mib < LEAST_MEMORY_MIB && held.is_empty() {
             return Err("Too little memory is free on this computer for a program.".into());
         }
-        let taken = self.cards_in_use();
+        let held = cards_of(&held);
         let card = match self.cards().await {
             Ok(cards) => cards
                 .iter()
-                .filter(|c| !taken.contains(&c.uuid))
+                .filter(|c| !held.contains(&c.uuid))
                 .map(Card::offers)
                 .max(),
             Err(e) => {
@@ -901,10 +1207,10 @@ impl Place for Gvisor {
         };
         Ok(Offer {
             processor: self.processor,
-            cpus,
+            cpus: some(left.cpus),
             memory_mib,
             card_memory_mib: card.unwrap_or(0),
-            disk_mib: self.space_mib().map_err(trouble)?,
+            disk_mib: some(left.disk_mib + self.unused_mib()),
             // Not before it is shown on a real computer that a program reaches neither it nor its home.
             internet: false,
             ai: Vec::new(),
@@ -919,53 +1225,65 @@ impl Place for Gvisor {
             return Err(here("programs have no internet here"));
         }
         image::digest(&order.image)?;
-        let id = order.run_id.clone();
-        let run = |disk_mib, card| {
+        let id = &order.run_id;
+        let new = |disk_mib, card, coming| {
             Arc::new(Run {
                 cpus: order.cpus,
                 memory_mib: order.memory_mib,
                 disk_mib,
                 image: order.image.clone(),
+                image_mib: needs_mib(order),
+                coming,
+                unpacks: AtomicBool::new(false),
+                gives_way: Notify::new(),
                 card,
                 group: Group::of(&self.settings.group, id.as_str()),
                 began: Mutex::new(None),
             })
         };
-        {
+        let coming = self.coming(&order.image);
+        let run = {
             let _one = self.choosing.lock().await;
             let card = match order.card_memory_mib {
                 0 => None,
                 _ => Some(self.free_card(order).await?),
             };
-            let run = run(needs_mib(order), card);
-            self.runs.lock().insert(id.clone(), run);
-        }
-        let _alone = self.fetching.lock().await;
-        let there = self.images_here().await.map_err(here)?;
-        if !there.contains(&order.image) {
-            if let Err(why) = self.fetch(order).await {
-                self.forget_what_was_begun().await.map_err(here)?;
-                let _ = ask(
-                    &mut self.ctr(&["images", "rm", "--sync", &order.image]),
-                    SOON,
-                )
-                .await;
-                self.measure().await;
-                return Err(why);
+            if let Some(card) = &card {
+                let has_it = |r: &Run| r.card.as_ref().is_some_and(|c| c.uuid == card.uuid);
+                while self.one_gives_way(id, has_it) {}
             }
-            self.measure().await;
-        }
-        {
-            let mut images = self.images.lock();
-            images.retain(|i| i != &order.image);
-            images.push(order.image.clone());
-        }
-        self.config(&order.image).await?;
+            let run = {
+                let mut runs = self.runs.lock();
+                let is_here = self.images.lock().contains(&order.image);
+                let most = if is_here { writes_mib } else { needs_mib };
+                let run = new(most(order), card, Some(Arc::clone(&coming)));
+                runs.insert(id.clone(), Arc::clone(&run));
+                run
+            };
+            self.make_room(id).await?;
+            run
+        };
+        let fetched = async {
+            let _one = coming.one.lock().await;
+            self.fetch(order, &coming, &run).await?;
+            {
+                let mut images = self.images.lock();
+                images.retain(|i| i != &order.image);
+                images.push(order.image.clone());
+            }
+            self.config(&order.image).await
+        };
+        tokio::select! {
+            biased;
+            () = run.gives_way.notified() => return Err(gave_way()),
+            done = tokio::time::timeout(FETCH, fetched) => {
+                done.map_err(|_| here("its image has not come within three hours"))??
+            }
+        };
         // The image is there now, and is counted there.
         let mut runs = self.runs.lock();
-        if let Some(now) = runs.get_mut(&id) {
-            *now = run(writes_mib(order), now.card.clone());
-        }
+        let now = runs.get_mut(id).ok_or_else(gave_way)?;
+        *now = new(writes_mib(order), now.card.clone(), None);
         Ok(())
     }
 
@@ -984,6 +1302,9 @@ impl Place for Gvisor {
         let mount = [
             "images",
             "mount",
+            // gVisor makes the places for its mounts in it, for example /etc/hosts, which many small images do not
+            // have. What the program writes does not go there.
+            "--rw",
             "--expiration",
             LEASE,
             "--platform",
@@ -1093,7 +1414,8 @@ impl Place for Gvisor {
         let root = disk.join("image");
         let at = root.display().to_string();
         if self.is_mounted(&root) {
-            must(&mut self.ctr(&["images", "unmount", "--rm", &at]), SOON)
+            // Without --rm: that gives the lease back at once, and containerd forgets the mount some time later.
+            must(&mut self.ctr(&["images", "unmount", &at]), SOON)
                 .await
                 .map_err(here)?;
         }
@@ -1101,7 +1423,8 @@ impl Place for Gvisor {
             return Err(here("the image of a run is still in use"));
         }
         if disk.exists() {
-            // Both are gone already after a clean end.
+            // They are not there if the image was never mounted. With the lease goes all that hangs on it, and
+            // --sync waits for that.
             let _ = ask(&mut self.ctr(&["snapshots", "rm", &at]), SOON).await;
             let _ = ask(&mut self.ctr(&["leases", "rm", "--sync", &at]), SOON).await;
         }

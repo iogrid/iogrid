@@ -756,7 +756,7 @@ export class ProgramRequest extends Message<ProgramRequest> {
   country = "";
 
   /**
-   * The names of its settings, never their values.
+   * "*" when it has settings, and nothing else about them.
    *
    * @generated from field: repeated string env_names = 16;
    */

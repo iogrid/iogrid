@@ -379,6 +379,14 @@ fn main() -> Result<()> {
         use std::io::Write;
         return Ok(std::io::stdout().write_all(INSTALLER.as_bytes())?);
     }
+    // Before the service of Windows, which runs all of its life in the next lines.
+    if !goes_on_after_a_fault(cli.command.as_ref()) {
+        let say = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |fault| {
+            say(fault);
+            std::process::abort();
+        }));
+    }
     #[cfg(windows)]
     if matches!(cli.command, None | Some(Cmd::Run)) && windows_service::run_as_service()? {
         return Ok(());
@@ -386,6 +394,18 @@ fn main() -> Result<()> {
     init_tracing(matches!(cli.command, Some(Cmd::SigningKey)));
     tracing::debug!(version = env!("CARGO_PKG_VERSION"), "iogridd begins");
     runtime()?.block_on(dispatch(cli))
+}
+
+/// Half of a daemon is worse than none: its service manager starts it again, whole. The place for programs is
+/// the exception, because the programs of all customers on this computer end with it.
+fn goes_on_after_a_fault(command: Option<&Cmd>) -> bool {
+    #[cfg(target_os = "linux")]
+    return matches!(command, Some(Cmd::PlaceHost { .. }));
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = command;
+        false
+    }
 }
 
 fn runtime() -> Result<tokio::runtime::Runtime> {
@@ -445,11 +465,18 @@ async fn dispatch(cli: Cli) -> Result<()> {
             disk,
             run,
         }) => {
+            // As in the program that asks it. Without them the usual server says which address this home has.
+            let config = DaemonConfig::read(&state_dir).unwrap_or_else(|_| {
+                tracing::warn!("the settings of iogridd cannot be read, the usual ones count");
+                DaemonConfig::default()
+            });
             let host = iogrid_workload_program::host::Host {
                 tools,
                 disk,
                 run,
                 account,
+                server: config.coordinator_url,
+                public_ip: config.vpn.public_ip.trim().parse().ok(),
             };
             host.work().await.map_err(anyhow::Error::msg)
         }

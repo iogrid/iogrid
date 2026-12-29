@@ -141,6 +141,10 @@ describe("the order", () => {
     await show(<NewProgram />);
     const safe = screen.getByRole("group", { name: "How safe?" });
     expect(within(safe).getByRole("radio", { name: /^One computer/ })).toBeChecked();
+    expect(main()).toHaveTextContent("Day and night, until you stop it. When it ends, it begins again.");
+    // What is not protected is said before the order.
+    expect(main()).toHaveTextContent("somebody with full rights on that computer could look into it while it runs");
+    expect(main()).toHaveTextContent("Requests and answers pass through our servers and are not kept. What your program writes is kept there, encrypted, until 7 days after its end.");
     expect(safe).toHaveTextContent("When it goes off, your program starts anew on another one. 0.002 GRID a minute.");
     expect(safe).toHaveTextContent("2 copies run at the same time, each in another home. 0.004 GRID a minute.");
     const also = screen.getByRole("group", { name: "And also" });
@@ -159,11 +163,14 @@ describe("the order", () => {
     fireEvent.click(screen.getByRole("radio", { name: /^It goes on when one goes off/ }));
     fireEvent.click(screen.getByRole("checkbox", { name: /^Only in one country/ }));
     fill("Which country?", "de");
+    const looked = screen.getByRole("checkbox", { name: /^Only a computer that ioGrid has looked at/ });
+    expect(looked).not.toBeChecked();
+    fireEvent.click(looked);
     expect(main()).toHaveTextContent("Germany");
     expect(main()).toHaveTextContent("0.06 GRID a minute, 86.4 a day");
     await press("Start it");
     expect(sent()).toEqual({
-      image: "ghcr.io/example/speech:1", cpus: 4, memory_mib: 8192, card_memory_mib: 8192, stays: true, port: 8080, copies: 2, country: "DE",
+      image: "ghcr.io/example/speech:1", cpus: 4, memory_mib: 8192, card_memory_mib: 8192, stays: true, port: 8080, copies: 2, country: "DE", checked: true,
     });
     expect(post.mock.calls[0]![0]).toBe(`${AT}?workspace_id=${W}`);
     expect(push).toHaveBeenCalledWith(`/programs/${ID}`);
@@ -175,6 +182,9 @@ describe("the order", () => {
     fireEvent.click(screen.getByRole("button", { name: "It ends" }));
     expect(screen.getByRole("radio", { name: /^It goes on when one goes off/ })).toBeDisabled();
     expect(main()).toHaveTextContent("0.02 GRID a minute, at most 1.2 in all");
+    // Nobody but its computer sees that it runs, and that stands where it is ordered.
+    expect(main()).toHaveTextContent("Without a port only its computer sees that your program runs, and you pay on its word.");
+    expect(main()).toHaveTextContent("You pay from the moment it is ready.");
     fill(/^What it gets at the start/, "echo\nhello world\n");
     await press("Start it");
     expect(sent()).toEqual({ image: "busybox", cpus: 1, memory_mib: 2048, ends_after_secs: 3600, arguments: ["echo", "hello world"] });
@@ -221,6 +231,7 @@ describe("one program", () => {
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("speech runs.");
     expect(main()).toHaveTextContent("1.2 GRID so far");
     expect(main()).toHaveTextContent("0.03 GRID for each minute that it runs.");
+    expect(main()).toHaveTextContent("it stays until you stop it. When it ends, it begins again");
     expect(main()).toHaveTextContent("https://p-abc.example.org");
     expect(main()).toHaveTextContent('curl -H "Authorization: Bearer $IOGRID_API_KEY" https://p-abc.example.org');
     expect(main()).toHaveTextContent("4 processors, 8 GB of memory, a graphics card with 8 GB");

@@ -308,6 +308,13 @@ func (s *Server) Alive(providerID string) bool {
 	return s.lines[providerID] != nil
 }
 
+// Any says whether any computer at all has a line here.
+func (s *Server) Any() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.lines) > 0
+}
+
 // Await says whether one of these computers is there. When this pod is new and none is, it waits for those
 // that had a line to the pod before. Do does the same for its computer.
 func (s *Server) Await(ctx context.Context, providerIDs ...string) bool {

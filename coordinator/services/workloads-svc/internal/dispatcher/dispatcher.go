@@ -146,6 +146,8 @@ type D struct {
 	// sweepingSince is when this replica started to sweep without an error;
 	// only the sweeper goroutine touches it (see Sweep).
 	sweepingSince time.Time
+	// cutOffUntil is when computers were last cut off from us (see cutOff), also only of the sweeper goroutine.
+	cutOffUntil time.Time
 	// saidIdle is by Mac, and only of the sweeper goroutine too (see SayIdle).
 	saidIdle map[string]time.Time
 }

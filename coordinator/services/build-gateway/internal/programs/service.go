@@ -1,13 +1,13 @@
 package programs
 
 import (
-	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -56,7 +56,8 @@ type Limits struct {
 // UsualLimits are those without settings.
 var UsualLimits = Limits{Runs: 20, PerHour: 60, PerDay: 500 * credit.Grid}
 
-// Options of a Service. Ours are the workspaces whose programs are ioGrid's own.
+// Options of a Service. Ours are the workspaces whose programs are ioGrid's own. Beside them only those that are
+// Invited may order, and theirs run on checked computers alone; or Everybody may, and it is as each order says.
 type Options struct {
 	Pool   *pgxpool.Pool
 	Queue  Queue
@@ -67,6 +68,10 @@ type Options struct {
 	Key    string // of the service, for what customers keep secret
 	Limits Limits
 	Ours   []string
+
+	Invited   []string
+	Everybody bool
+
 	Base   string // https://<host>, where requests to a program go
 	Logger *slog.Logger
 	Now    func() time.Time
@@ -144,6 +149,17 @@ func New(ctx context.Context, o Options) (*Service, error) {
 
 func (s *Service) now() time.Time { return s.Now() }
 
+// errOff: programs are not switched on for this workspace.
+var errOff = errors.New("programs: not for this workspace")
+
+func (s *Service) isOurs(workspaceID string) bool {
+	return slices.Contains(s.Ours, strings.ToLower(workspaceID))
+}
+
+func (s *Service) mayOrder(workspaceID string) bool {
+	return s.Everybody || s.isOurs(workspaceID) || slices.Contains(s.Invited, strings.ToLower(workspaceID))
+}
+
 // Refusal is a "no" of the routes: their code, and one sentence.
 type Refusal struct {
 	Status        int
@@ -178,6 +194,9 @@ func (s *Service) Order(ctx context.Context, c Customer, orderKey string, o Orde
 	if err := credit.Workspace(c.WorkspaceID); err != nil {
 		return nil, false, errBilling
 	}
+	if !s.mayOrder(c.WorkspaceID) {
+		return nil, false, errOff
+	}
 	mark, err := s.sealer.print(o)
 	if err != nil {
 		return nil, false, err
@@ -191,7 +210,10 @@ func (s *Service) Order(ctx context.Context, c Customer, orderKey string, o Orde
 	}
 
 	p := &program{ID: newID(), WorkspaceID: c.WorkspaceID, UserID: c.UserID, KeyName: c.KeyName, State: Waiting, CreatedAt: s.now(),
-		Ours: slices.Contains(s.Ours, strings.ToLower(c.WorkspaceID))}
+		Ours: s.isOurs(c.WorkspaceID)}
+	if !s.Everybody && !p.Ours {
+		o.Checked = true
+	}
 	if err := s.affordable(ctx, p, o); err != nil {
 		return nil, false, err
 	}
@@ -207,6 +229,9 @@ func (s *Service) Order(ctx context.Context, c Customer, orderKey string, o Orde
 		return nil, false, err
 	}
 	p.ImageMiB = image.MiB
+	if len(o.Settings) > 0 {
+		o.SettingNames = []string{someSettings}
+	}
 	o.Image, o.Arguments, o.Settings = image.Name, nil, nil
 	p.Order = o
 
@@ -430,18 +455,35 @@ const mostListed = 500
 
 // List are the programs of a workspace, the newest first, those that are over for 30 days.
 func (s *Service) List(ctx context.Context, workspaceID string) ([]*Program, error) {
-	return s.views(ctx, `p.workspace_id = $1 AND (p.ended_at IS NULL OR p.ended_at > $2)`, workspaceID, s.now().Add(-overKept))
+	all, err := s.views(ctx, `p.workspace_id = $1 AND (p.ended_at IS NULL OR p.ended_at > $2)`, workspaceID, s.now().Add(-overKept))
+	if err == nil && len(all) == 0 && !s.mayOrder(workspaceID) {
+		return nil, errOff // who had some before still sees and stops them
+	}
+	return all, err
 }
 
 // views are programs as the routes answer them.
 func (s *Service) views(ctx context.Context, where string, args ...any) ([]*Program, error) {
-	rows, err := s.pool.Query(ctx, `SELECT `+programColumns+` FROM programs p WHERE `+where+` ORDER BY p.created_at DESC, p.id LIMIT `+fmt.Sprint(mostListed), args...)
+	rows, err := s.pool.Query(ctx, `SELECT `+programColumns+`, p.sealed FROM programs p WHERE `+where+` ORDER BY p.created_at DESC, p.id LIMIT `+fmt.Sprint(mostListed), args...)
 	if err != nil {
 		return nil, fmt.Errorf("programs: read: %w", err)
 	}
 	all, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (*program, error) {
 		var p program
-		return &p, row.Scan(p.columns()...)
+		var sealed []byte
+		if err := row.Scan(append(p.columns(), &sealed)...); err != nil || !slices.Contains(p.Order.SettingNames, someSettings) {
+			return &p, err
+		}
+		p.Order.SettingNames = nil
+		if sealed == nil { // it is over
+			return &p, nil
+		}
+		words, err := s.sealer.open(p.ID, sealed)
+		if err != nil { // its customer must still see and stop it
+			s.Logger.ErrorContext(ctx, "an answer without the names of the settings", "program_id", p.ID, "err", err)
+		}
+		p.Order.SettingNames = slices.Sorted(maps.Keys(words.Settings))
+		return &p, nil
 	})
 	if err != nil {
 		return nil, fmt.Errorf("programs: read: %w", err)
@@ -503,17 +545,10 @@ SELECT DISTINCT ON (r.program_id, r.copy) `+runColumns+`, count(*) FILTER (WHERE
 
 // costs is what a run costs until now that is not settled yet, as its end will charge it.
 func (r *run) costs(p *program, now time.Time) int64 {
-	if r.ReadyAt == nil || r.Hold == holdClosed || p.Ours || r.onOwnComputer(p) {
+	if r.begins(p) == nil || r.Hold == holdClosed || p.Ours || r.onOwnComputer(p) {
 		return 0
 	}
-	return p.Price * int64(min(startedMinutes(cmp.Or(deref(r.EndedAt), now).Sub(*r.ReadyAt)), max(r.ReservedMinutes, 1)))
-}
-
-func deref(t *time.Time) (out time.Time) {
-	if t != nil {
-		out = *t
-	}
-	return out
+	return p.Price * int64(min(startedMinutes(r.counts(p, r.paidTo(p, now))), max(r.ReservedMinutes, 1)))
 }
 
 func utc(t *time.Time) *time.Time {
@@ -566,6 +601,21 @@ func (s *Service) Job(ctx context.Context, runID string) (ownWords, error) {
 // ErrOver: the run has ended, or may not begin.
 var ErrOver = errors.New("programs: this run is over")
 
+// enough says whether there is credit for so many minutes of one copy: "" if so, credit.TryLater if other orders
+// of the workspace hold it, and it may come back.
+func enough(a credit.Account, p *program, minutes int) string {
+	needed := credit.Amount(p.Price * int64(minutes))
+	switch {
+	case a.Frozen:
+		return credit.Frozen
+	case a.Available >= needed:
+		return ""
+	case a.Available+a.Reserved-a.ProgramsUsed >= needed:
+		return credit.TryLater
+	}
+	return credit.Insufficient
+}
+
 // mayBegin asks before a computer gets a run whether there is still credit: "" if so.
 func (s *Service) mayBegin(ctx context.Context, p *program, r *run) (string, error) {
 	if p.Ours {
@@ -577,15 +627,10 @@ func (s *Service) mayBegin(ctx context.Context, p *program, r *run) (string, err
 		return s.Ledger.Good(ctx, r.ID)
 	}
 	a, err := s.Ledger.Account(ctx, p.WorkspaceID)
-	switch {
-	case err != nil:
+	if err != nil {
 		return "", err
-	case a.Frozen:
-		return credit.Frozen, nil
-	case int64(a.Available) < p.Price:
-		return credit.Insufficient, nil
 	}
-	return "", nil
+	return enough(a, p, 1), nil
 }
 
 func newID() string {

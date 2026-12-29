@@ -416,6 +416,20 @@ func TestBothEndsOfALine(t *testing.T) {
 	home := h.computer()
 	whole := h // what the steps leave behind belongs to it
 
+	// Nobody has sent a request yet: program-gateway asks by itself whether the program answers.
+	for deadline := time.Now().Add(soon); ; time.Sleep(200 * time.Millisecond) {
+		var answers bool
+		if err := h.db.QueryRow(t.Context(), `SELECT answers_from IS NOT NULL FROM program_runs WHERE id = $1`, itsRun).Scan(&answers); err != nil {
+			t.Fatal(err)
+		}
+		if answers {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("nobody sees that the program answers")
+		}
+	}
+
 	step := func(name string, f func(h *house)) {
 		t.Run(name, func(t *testing.T) {
 			here := *h

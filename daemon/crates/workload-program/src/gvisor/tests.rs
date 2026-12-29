@@ -1,7 +1,7 @@
 //! With pretended tools: what is asked of them, and what becomes of their answers. That gVisor locks a program
 //! in is shown by `tests/real-linux.sh`, on a real computer with root.
 
-use super::registry::tests::{digest_of, Image, Shop};
+use super::registry::tests::{digest_of, Image, Shop, STANDS};
 use super::*;
 use std::os::unix::fs::PermissionsExt;
 use tokio::io::AsyncWriteExt;
@@ -24,14 +24,31 @@ case "$1 $2" in
   *worn*) echo "$layer: read /a: input/output error" >&2; exit 1 ;;
   *strange*) echo "$layer: something new" >&2; exit 1 ;;
   *garbled*) echo "$layer: archive/tar: invalid tar header" >&2; exit 1 ;;
+  *many*) echo "10 1000" > "$d/files.new"; mv "$d/files.new" "$d/files"; exec sleep 60 ;;
   *large*) at=$d/disk/containerd/io.containerd.snapshotter; mkdir -p "$at"; fallocate -l 2300M "$at/layer"; exec sleep 60 ;;
+  *waits*) while [ ! -f "$d/go" ]; do sleep 0.02; done ;;
   esac
   for part in "$d"/in/blobs/sha256/*; do cp "$part" "$d/content/sha256:${part##*/}"; done
   echo "$name" >> "$d/images" ;;
-"content ls") ls "$d/content" 2>/dev/null ;;
+"content ls")
+  # After so many answers all of it is gone.
+  n=$(cat "$d/vanishes" 2>/dev/null || echo 99)
+  [ "$n" = 0 ] && exit 0
+  [ "$n" = 99 ] || echo $((n - 1)) > "$d/vanishes"
+  ls "$d/content" 2>/dev/null ;;
 "images rm") grep -vxF "$last" "$d/images" > "$d/images.new"; mv "$d/images.new" "$d/images" ;;
-"images mount") mkdir -p "$last/etc"; echo "1 2 0:1 / $last ro - overlay overlay ro" >> "$d/proc/self/mountinfo" ;;
-"images unmount") : > "$d/proc/self/mountinfo" ;;
+"images mount")
+  if [ -e "$d/activated" ]; then echo "ctr: activate error: mount \"$last\": already exists" >&2; exit 1; fi
+  how=ro
+  case " $* " in *" --rw "*) how=rw ;; esac
+  mkdir -p "$last/etc"; echo "1 2 0:1 / $last $how - overlay overlay $how" >> "$d/proc/self/mountinfo"
+  touch "$d/lease" "$d/activated" ;;
+"images unmount")
+  # With --rm the lease goes at once and what hangs on it some time later.
+  : > "$d/proc/self/mountinfo"; case " $* " in *" --rm "*) rm "$d/lease" ;; esac ;;
+"leases rm")
+  [ -e "$d/lease" ] || { echo "ctr: lease \"$last\": not found" >&2; exit 1; }
+  rm "$d/lease" "$d/activated" ;;
 "content get") cat "$d/content/$last" ;;
 esac
 exit 0
@@ -61,13 +78,19 @@ port-forward)
   while [ ! -f "$d/forwarded" ]; do sleep 0.02; done ;;
 run)
   id=$3; group=$d/group/run-$id; mkdir -p "$root"
+  # It makes the places for its mounts in the image.
+  if grep -q " ro - " "$d/proc/self/mountinfo"; then
+    echo '{"msg":"running container: starting container: setting up network: the sandbox exited before the container started","level":"error"}' > "$log"
+    exit 1
+  fi
   case $(cat "$2/config.json") in
   *'"/broken"'*)
     echo '{"msg":"running container: starting container: starting root container: failed to load /broken: no such file or directory","level":"error"}' > "$log"
     exit 128 ;;
   *'"/fault"'*)
     echo '{"msg":"running container: cannot set up cgroup for root: permission denied","level":"error"}' > "$log"
-    exit 128 ;;
+    exit 1 ;;
+  *'"/own128"'*) echo it was mine; exit 128 ;;
   *'"/greedy"'*) printf 'oom 1\noom_kill 1\n' > "$group/memory.events"; exit 137 ;;
   *'"/short"'*) echo out; echo err >&2; exit 3 ;;
   esac
@@ -110,6 +133,13 @@ fn tool(at: &Path, text: &str) -> PathBuf {
     at.into()
 }
 
+/// What the file `files` beside the disk says.
+fn files_beside(disk: &Path) -> io::Result<(u64, u64)> {
+    let text = fs::read_to_string(disk.with_file_name("files"))?;
+    let (free, all) = text.trim().split_once(' ').unwrap();
+    Ok((free.parse().unwrap(), all.parse().unwrap()))
+}
+
 /// The registry has this one under many names.
 fn image(repository: &str) -> String {
     Image::new(json!({})).name(repository)
@@ -119,6 +149,7 @@ impl Computer {
     fn new() -> Self {
         let folder = tempfile::tempdir().unwrap();
         let d = folder.path().to_path_buf();
+        put(d.join("files"), "900 1000");
         put(d.join("proc/self/mountinfo"), "");
         put(
             d.join("proc/meminfo"),
@@ -128,7 +159,13 @@ impl Computer {
         let shop = Shop::new(move |_, path, _| match path {
             missing if missing.contains("missing") => (404, vec![], vec![]),
             away if away.contains("away") => (503, vec![], vec![]),
-            path => (200, vec![], its.part(path).unwrap().clone()),
+            path => match its.part(path).unwrap() {
+                // The rest of a layer never comes.
+                part if path.contains("slow") && !part.starts_with(b"{") => {
+                    (200, vec![(STANDS, "1".into())], vec![7])
+                }
+                part => (200, vec![], part.clone()),
+            },
         });
         let settings = Settings {
             runsc: tool(&d.join("runsc"), RUNSC),
@@ -147,6 +184,9 @@ impl Computer {
             sys: d.join("sys"),
             to_begin_mib: 0,
             keep_free_mib: 0,
+            patience: PATIENCE,
+            files: files_beside,
+            cpus: || 16,
         };
         Self {
             _containerd: UnixListener::bind(&settings.containerd).unwrap(),
@@ -188,6 +228,42 @@ impl Computer {
         it
     }
 
+    /// Prepares it meanwhile, and returns when that has come so far.
+    async fn begins(&self, order: &Order, so_far: impl Fn(&Self) -> bool) -> Preparing {
+        let (place, order) = (Arc::clone(&self.place), order.clone());
+        let preparing = tokio::spawn(async move { place.prepare(&order).await });
+        self.until(so_far).await;
+        preparing
+    }
+
+    async fn until(&self, so_far: impl Fn(&Self) -> bool) {
+        let wait = async {
+            while !so_far(self) {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(60), wait)
+            .await
+            .expect("it does not come so far");
+    }
+
+    /// So many files can still be made on its disk, of 1000.
+    fn has_files_left(&self, many: u32) {
+        put(self.d.join("files.new"), &format!("{many} 1000"));
+        fs::rename(self.d.join("files.new"), self.d.join("files")).unwrap();
+    }
+
+    /// The registry was asked for a part of it.
+    fn comes(&self, repository: &str) -> bool {
+        let part = format!("/{repository}/blobs/");
+        self.shop.asked.lock().iter().any(|a| a.contains(&part))
+    }
+
+    fn on_its_way(&self, order: &Order) -> Arc<Coming> {
+        let run = self.place.run(&order.run_id).unwrap();
+        Arc::clone(run.coming.as_ref().unwrap())
+    }
+
     fn calls(&self) -> String {
         fs::read_to_string(self.d.join("calls")).unwrap_or_default()
     }
@@ -215,8 +291,25 @@ impl Computer {
             fs::read_to_string(self.d.join("proc/self/mountinfo")).unwrap(),
             ""
         );
+        assert!(!self.d.join("activated").exists());
         assert!(self.place.runs.lock().is_empty());
     }
+}
+
+type Preparing = tokio::task::JoinHandle<Result<(), Trouble>>;
+
+/// Within a minute, where it would take hours.
+async fn soon<T>(what: impl Future<Output = T>) -> T {
+    let done = tokio::time::timeout(Duration::from_secs(60), what).await;
+    done.expect("it takes too long")
+}
+
+fn has_given_way(done: Result<(), Trouble>) {
+    let why = done.unwrap_err();
+    assert!(
+        matches!(&why, Trouble::Here(w) if w.contains("slower")),
+        "{why}"
+    );
 }
 
 fn order(run: char, more: serde_json::Value) -> Order {
@@ -252,7 +345,7 @@ async fn a_program_from_its_image_to_the_last_trace() {
     // A quarter of 16 GB stays with the owner, and 12 GB are free, of which 1 GB stays free.
     assert_eq!(first.memory_mib, 11264);
     assert!(
-        first.cpus >= 1 && first.card_memory_mib == 0 && !first.internet,
+        first.cpus == 12 && first.card_memory_mib == 0 && !first.internet,
         "{first:?}"
     );
 
@@ -282,7 +375,8 @@ async fn a_program_from_its_image_to_the_last_trace() {
     assert!(!it.calls().contains("very-secret"));
     let limit =
         |name: &str| fs::read_to_string(it.d.join(format!("group/run-{run}")).join(name)).unwrap();
-    assert_eq!(limit("memory.max"), (1024u64 << 20).to_string());
+    assert_eq!(limit("memory.high"), (1024u64 << 20).to_string());
+    assert_eq!(limit("memory.max"), (1056u64 << 20).to_string());
     assert_eq!(limit("cpu.max"), "200000 100000");
     assert_eq!(limit("pids.max"), "4096");
     let calls = it.calls();
@@ -320,12 +414,12 @@ async fn a_program_from_its_image_to_the_last_trace() {
     assert_eq!(it.calls().matches(" images import ").count(), 1);
     let asked = it.shop.asked.lock().len();
     assert_eq!(asked, 4, "an index, a manifest, and two parts");
-    // Of another one that has parts in common only the rest is fetched.
+    // Of another one that has its layers in common only its texts are fetched.
     place.clean(run).await.unwrap();
     let other = self::order('c', json!({"image": image("other")}));
     place.prepare(&other).await.unwrap();
     let asked = it.shop.asked.lock().split_off(asked);
-    assert!(asked.iter().all(|a| a.contains("/manifests/")), "{asked:?}");
+    assert_eq!(asked.len(), 3, "{asked:?}");
 }
 
 #[tokio::test]
@@ -375,6 +469,14 @@ async fn what_goes_wrong_has_its_reason() {
             'f',
             Exit {
                 code: 3,
+                memory: false,
+            },
+        ),
+        (
+            "/own128",
+            '2',
+            Exit {
+                code: 128,
                 memory: false,
             },
         ),
@@ -600,6 +702,273 @@ async fn the_oldest_image_goes_first_and_never_one_in_use() {
     assert_eq!(it.place.images_here().await.unwrap(), [names[0].clone()]);
 }
 
+/// They go when the next one needs their place. If they were missing in the offer, no order would come any more
+/// that is too large for the rest, and none would make them go.
+#[tokio::test]
+async fn images_that_nobody_uses_are_on_offer() {
+    let it = Computer::new();
+    let place = &it.place;
+    let is_full = || {
+        place.used_mib.store(SPACE_MIB, Relaxed);
+        place.images_mib.store(SPACE_MIB, Relaxed);
+    };
+    let old = order('1', json!({"image": image("old")}));
+    place.prepare(&old).await.unwrap();
+    place.clean(&old.run_id).await.unwrap();
+    is_full();
+    assert_eq!(place.offer().await.unwrap().disk_mib, SPACE_MIB);
+
+    // Of one in use it is not known what it takes, but the most is.
+    place.used_mib.store(0, Relaxed);
+    let used = order('2', json!({"image": image("used"), "image_mib": 1000}));
+    place.prepare(&used).await.unwrap();
+    is_full();
+    let offer = place.offer().await.unwrap().disk_mib;
+    assert_eq!(offer, SPACE_MIB - needs_mib(&used) - writes_mib(&used));
+
+    place.clean(&used.run_id).await.unwrap();
+
+    // One that is here already needs only what it writes, and no other goes for it.
+    let again = order('3', json!({"image": image("old"), "image_mib": 1000}));
+    place
+        .used_mib
+        .store(SPACE_MIB - writes_mib(&again), Relaxed);
+    place.prepare(&again).await.unwrap();
+    assert!(place.images_here().await.unwrap().contains(&used.image));
+
+    // And what the offer says, it keeps.
+    is_full();
+    let next = order('4', json!({"image": image("next"), "image_mib": 1000}));
+    assert!(needs_mib(&next) < place.offer().await.unwrap().disk_mib);
+    place.prepare(&next).await.unwrap();
+    assert!(!place.images_here().await.unwrap().contains(&used.image));
+}
+
+/// A stranger's registry can take its time, but only its own.
+#[tokio::test]
+async fn an_image_on_its_way_keeps_nobody_waiting() {
+    let it = Computer::new();
+    let slow = order('1', json!({"image": image("slow")}));
+    let preparing = it.begins(&slow, |it| it.comes("slow")).await;
+    let other = order('2', json!({}));
+    soon(it.place.prepare(&other)).await.unwrap();
+    // Both have what they were promised.
+    let offer = it.place.offer().await.unwrap();
+    assert_eq!(offer.memory_mib, 11264 - 2 * 1024);
+    // Nothing is left of one that its customer stops.
+    let folder = it.d.join("disk/coming").join(slow.run_id.as_str());
+    assert!(folder.exists() && !preparing.is_finished());
+    preparing.abort();
+    assert!(preparing.await.unwrap_err().is_cancelled() && !folder.exists());
+    // Nor of a service that was ended.
+    put(folder.join("part"), "x");
+    let internet = it.shop.internet.clone();
+    let again = Gvisor::with(it.place.settings.clone(), internet).unwrap();
+    assert!(!folder.exists());
+    drop(again);
+}
+
+/// Nobody pays for it yet. So what its order holds is there for others as soon as it comes slower than over an
+/// ordinary line.
+#[tokio::test]
+async fn a_late_image_holds_nothing_that_another_program_needs() {
+    let it = Computer::with_a_card();
+    let place = &it.place;
+    // They all have the same parts. As if they had not:
+    put(it.d.join("vanishes"), "0");
+    let slow = |run, more: serde_json::Value| {
+        let mut slow = json!({"image": image(&format!("slow{run}")), "memory_mib": 8000});
+        slow.as_object_mut()
+            .unwrap()
+            .extend(more.as_object().unwrap().clone());
+        order(run, slow)
+    };
+    let first = slow('1', json!({"card_memory_mib": 4096}));
+    let preparing = it.begins(&first, |it| it.comes("slow1")).await;
+    let offer = place.offer().await.unwrap();
+    assert_eq!((offer.memory_mib, offer.card_memory_mib), (3264, 0));
+    it.on_its_way(&first).is_up();
+    let offer = place.offer().await.unwrap();
+    assert_eq!((offer.memory_mib, offer.card_memory_mib), (11264, 12000));
+
+    // One that fits beside it does not end it.
+    let small = order('2', json!({}));
+    soon(place.prepare(&small)).await.unwrap();
+    assert!(!preparing.is_finished());
+    let with_the_card = order('3', json!({"card_memory_mib": 1}));
+    soon(place.prepare(&with_the_card)).await.unwrap();
+    has_given_way(soon(preparing).await.unwrap());
+    let offer = place.offer().await.unwrap();
+    assert_eq!((offer.memory_mib, offer.card_memory_mib), (9216, 0));
+
+    // The same for the memory and for the space. Of two the one goes that is late for longer.
+    for (run, more) in [
+        ('4', json!({"memory_mib": 9000})),
+        ('5', json!({"image_mib": 1000})),
+    ] {
+        let mut one = slow('6', json!({}));
+        let other = slow('7', json!({"memory_mib": 100}));
+        if run == '5' {
+            (one.memory_mib, one.image_mib) = (100, 1000);
+            place.used_mib.store(SPACE_MIB - 13_000, Relaxed);
+        }
+        let first = it
+            .begins(&one, |it| it.place.run(&one.run_id).is_ok())
+            .await;
+        it.on_its_way(&one).is_up();
+        let second = it
+            .begins(&other, |it| it.place.run(&other.run_id).is_ok())
+            .await;
+        it.on_its_way(&other).is_up();
+        let needs_it = order(run, more);
+        soon(place.prepare(&needs_it)).await.unwrap();
+        has_given_way(soon(first).await.unwrap());
+        assert!(!second.is_finished());
+        second.abort();
+        let _ = second.await;
+        for run in [&one.run_id, &other.run_id, &needs_it.run_id] {
+            place.clean(run).await.unwrap();
+        }
+    }
+    for run in [&first, &small, &with_the_card] {
+        place.clean(&run.run_id).await.unwrap();
+    }
+    it.is_clean();
+}
+
+#[tokio::test]
+async fn a_late_image_that_comes_after_all_holds_its_place_again() {
+    let it = Computer::new();
+    let late = order('1', json!({"image": image("waits"), "memory_mib": 8000}));
+    let imports = |it: &Computer| it.calls().contains(" images import ");
+    let preparing = it.begins(&late, imports).await;
+    it.on_its_way(&late).is_up();
+    assert_eq!(it.place.offer().await.unwrap().memory_mib, 11264);
+    put(it.d.join("go"), "");
+    soon(preparing).await.unwrap().unwrap();
+    assert_eq!(it.place.offer().await.unwrap().memory_mib, 3264);
+    // One that was ordered a moment before that finds no place.
+    let other = order('2', json!({"memory_mib": 8000}));
+    let why = it.place.prepare(&other).await.unwrap_err();
+    assert!(
+        matches!(&why, Trouble::Here(w) if w.contains("not free any more")),
+        "{why}"
+    );
+    it.place.start(&late).await.unwrap();
+    for order in [&late, &other] {
+        it.place.clean(&order.run_id).await.unwrap();
+    }
+    it.is_clean();
+}
+
+#[tokio::test]
+async fn containerd_does_not_wait_for_one_that_is_late() {
+    let it = Computer::new();
+    let one = order('1', json!({"image": image("waits")}));
+    let imports = |it: &Computer| it.calls().contains(" images import ");
+    let first = it.begins(&one, imports).await;
+    let other = order('2', json!({}));
+    let second = it.begins(&other, |it| it.comes("web")).await;
+    // The one that waits for its turn has no less time for that.
+    let its = it.on_its_way(&other);
+    let until = its.until();
+    it.until(|_| its.until() > until + Duration::from_secs(1))
+        .await;
+    assert!(!first.is_finished() && !second.is_finished());
+    it.on_its_way(&one).is_up();
+    has_given_way(soon(first).await.unwrap());
+    soon(second).await.unwrap().unwrap();
+}
+
+/// Otherwise one that has come fast and is made to unpack slowly would hold up all others for as long as it saved.
+#[tokio::test]
+async fn an_image_has_its_own_time_to_unpack() {
+    let it = Computer::new();
+    let one = order('1', json!({"image": image("waits"), "image_mib": 3200}));
+    let turn = it.place.unpacking.lock().await;
+    let preparing = it.begins(&one, |it| it.comes("waits")).await;
+    let its = it.on_its_way(&one);
+    its.more(Duration::from_secs(5000));
+    drop(turn);
+    it.until(|it| it.calls().contains(" images import ")).await;
+    let left = its.until() - Instant::now();
+    let most = PATIENCE + Duration::from_secs(100);
+    assert!(
+        left <= most && left > most - Duration::from_secs(60),
+        "{left:?}"
+    );
+    put(it.d.join("go"), "");
+    soon(preparing).await.unwrap().unwrap();
+}
+
+/// Many file systems have a fixed number of files, and an image can have millions that are empty.
+#[tokio::test]
+async fn no_image_takes_all_files_that_the_disk_can_have() {
+    let it = Computer::new();
+    let place = &it.place;
+    let many = order('1', json!({"image": image("many")}));
+    let why = soon(place.prepare(&many)).await.unwrap_err();
+    assert!(
+        matches!(&why, Trouble::Image(w) if w.contains("files")),
+        "{why}"
+    );
+
+    // Together those that nobody uses can have too many. One goes with each question.
+    it.has_files_left(900);
+    for (run, name) in [('2', "one"), ('3', "two")] {
+        let order = order(run, json!({"image": image(name)}));
+        place.prepare(&order).await.unwrap();
+        place.clean(&order.run_id).await.unwrap();
+    }
+    it.has_files_left(10);
+    assert!(place.offer().await.unwrap_err().contains("file"));
+    assert_eq!(place.images_here().await.unwrap(), [image("two")]);
+    it.has_files_left(900);
+    place.offer().await.unwrap();
+
+    // Somebody else takes them, while an image comes and while one is unpacked: no image is at fault.
+    for (run, name) in [('4', "slow"), ('5', "waits")] {
+        it.has_files_left(60);
+        let order = order(run, json!({"image": image(name)}));
+        let so_far = |it: &Computer| match name {
+            "slow" => it.comes("slow"),
+            _ => it.calls().matches(" images import ").count() == 4,
+        };
+        put(it.d.join("vanishes"), "0");
+        let preparing = it.begins(&order, so_far).await;
+        it.has_files_left(40);
+        let why = soon(preparing).await.unwrap().unwrap_err();
+        assert!(
+            matches!(&why, Trouble::Here(w) if w.contains("full")),
+            "{name}: {why}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn an_image_for_two_programs_is_fetched_once() {
+    let it = Computer::new();
+    let (one, other) = (order('1', json!({})), order('2', json!({})));
+    let (first, second) = tokio::join!(it.place.prepare(&one), it.place.prepare(&other));
+    first.unwrap();
+    second.unwrap();
+    assert_eq!(it.shop.asked.lock().len(), 4);
+    assert_eq!(it.calls().matches(" images import ").count(), 1);
+}
+
+/// They were there when the rest was fetched, and went with another image.
+#[tokio::test]
+async fn parts_that_vanish_are_fetched() {
+    let it = Computer::new();
+    let web = order('1', json!({}));
+    it.place.prepare(&web).await.unwrap();
+    it.place.clean(&web.run_id).await.unwrap();
+    put(it.d.join("vanishes"), "1");
+    let other = order('2', json!({"image": image("other")}));
+    it.place.prepare(&other).await.unwrap();
+    assert!(it.comes("other"));
+}
+
 /// Unpacked it is as large on every computer. This takes 2.3 GB on the disk for a moment.
 #[tokio::test]
 async fn an_image_that_is_larger_than_allowed_is_at_fault() {
@@ -624,6 +993,8 @@ async fn the_real_containerd_gets_images_and_asks_nobody() {
         disk: d.join("disk"),
         run: d.join("run"),
         account: String::new(),
+        server: "https://api.iogrid.org".into(),
+        public_ip: None,
     };
     fs::create_dir_all(&host.run).unwrap();
     let _containerd = host.containerd().unwrap();
@@ -637,17 +1008,17 @@ async fn the_real_containerd_gets_images_and_asks_nobody() {
         }
     }
     let an_order = |image: &str| order('5', json!({"image": image, "image_mib": 2000}));
-    let has_run = |order: &Order| {
-        Arc::new(Run {
-            cpus: 1,
-            memory_mib: 1,
-            disk_mib: needs_mib(order),
-            image: order.image.clone(),
-            card: None,
-            group: Group::of(Path::new("/nowhere"), order.run_id.as_str()),
-            began: Mutex::new(None),
-        })
-    };
+    // As far as it goes without root: what a fetch that fails takes away stays here to be looked at.
+    async fn fetch(place: &Gvisor, order: &Order) -> Result<(), Trouble> {
+        let folder = tempfile::tempdir().unwrap();
+        let mut registry = Registry::of(&place.internet, &order.image)?;
+        let image = registry.look(&order.image, place.processor).await?;
+        let coming = Coming::new(PATIENCE);
+        place
+            .bring(order, &mut registry, &image, folder.path(), &coming)
+            .await?;
+        place.unpack(order, &image, folder.path()).await
+    }
 
     // A device at home, to which a registry sends whoever asks for the layer.
     let device = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -662,12 +1033,7 @@ async fn the_real_containerd_gets_images_and_asks_nobody() {
         (200, vec![], its.part(path).unwrap().clone())
     });
     let place = Gvisor::with(settings.clone(), shop.internet.clone()).unwrap();
-    let order = an_order(&name);
-    place
-        .runs
-        .lock()
-        .insert(order.run_id.clone(), has_run(&order));
-    let why = place.fetch(&order).await.unwrap_err();
+    let why = fetch(&place, &an_order(&name)).await.unwrap_err();
     println!("a redirect to a device at home: {why}");
     assert!(matches!(why, Trouble::Image(_)));
     assert!(place.images_here().await.unwrap().is_empty());
@@ -678,18 +1044,16 @@ async fn the_real_containerd_gets_images_and_asks_nobody() {
     );
 
     // Names of the internet with such an address.
-    let place = Gvisor::new(settings).unwrap();
+    let home = EgressGuard::new(&host.server, None);
+    home.share(true);
+    let place = Gvisor::new(settings, Arc::new(home)).unwrap();
     for host in [
         "127.0.0.1.nip.io",
         "10.0.0.7.nip.io",
         "169.254.169.254.nip.io",
     ] {
         let order = an_order(&format!("{host}/web@{}", digest_of(b"")));
-        place
-            .runs
-            .lock()
-            .insert(order.run_id.clone(), has_run(&order));
-        let why = place.fetch(&order).await.unwrap_err();
+        let why = fetch(&place, &order).await.unwrap_err();
         println!("{host}: {why}");
         assert!(matches!(&why, Trouble::Here(w) if w.contains("target_blocked")));
     }
@@ -699,12 +1063,8 @@ async fn the_real_containerd_gets_images_and_asks_nobody() {
         .split_whitespace()
     {
         let order = an_order(image);
-        place
-            .runs
-            .lock()
-            .insert(order.run_id.clone(), has_run(&order));
         let begin = Instant::now();
-        let done = place.fetch(&order).await;
+        let done = fetch(&place, &order).await;
         let took = begin.elapsed();
         println!(
             "{image}: {done:?} after {took:?}, {} MB",

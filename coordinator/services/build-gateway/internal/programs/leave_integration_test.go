@@ -50,7 +50,7 @@ func (w *world) rows(words ...string) (found []string) {
 	for _, table := range []string{"programs", "program_runs", "program_logs"} {
 		text := "x::text"
 		if table == "program_logs" {
-			text = "x.run_id || encode(x.text, 'escape')"
+			text = "x.run_id || encode(x.text, 'escape') || encode(coalesce(x.sealed, ''), 'escape')"
 		}
 		for _, word := range words {
 			var n int
@@ -102,7 +102,12 @@ func TestAWorkspaceEndsWithItsPrograms(t *testing.T) {
 	say(other, "of the team")
 	w.goes(3*time.Minute + 10*time.Second)
 
-	marks := []string{home, "their-order", "their-name", "their-path", "THEIR_SETTING", "their-log", first, second, atHome.ID, job.ID, waits.ID, over.ID}
+	// What a program writes and the names of its settings are encrypted, so nobody finds them in the tables at any time.
+	hidden := []string{"THEIR_SETTING", "their-log", "of the team"}
+	if found := w.rows(hidden...); len(found) > 0 {
+		t.Errorf("in clear: %v", found)
+	}
+	marks := []string{home, "their-order", "their-name", "their-path", first, second, atHome.ID, job.ID, waits.ID, over.ID}
 	if found := w.rows(marks...); len(found) < len(marks) {
 		t.Fatalf("not all of it is there, so this proves nothing: %v", found)
 	}
@@ -143,7 +148,7 @@ func TestAWorkspaceEndsWithItsPrograms(t *testing.T) {
 		t.Fatal(err)
 	}
 	w.isAt(p, Ready, Ready)
-	if found := w.rows(theirs.ID, other, "of the team"); len(found) != 5 {
+	if found := w.rows(theirs.ID, other); len(found) != 4 {
 		t.Errorf("of the other workspace: %v", found)
 	}
 	w.quiet()

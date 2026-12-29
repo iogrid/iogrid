@@ -12,7 +12,7 @@
     },
     {
       "order": {"image": "busybox", "processor": "arm64", "cpus": 1, "memory_mib": 5000, "ends_after_secs": 600, "arguments": ["echo", "hello"]},
-      "complete": {"image": "busybox", "processor": "arm64", "cpus": 1, "memory_mib": 5000, "ends_after_secs": 600, "copies": 1, "arguments": ["echo", "hello"]},
+      "complete": {"image": "busybox", "processor": "arm64", "cpus": 1, "memory_mib": 5000, "ends_after_secs": 600, "copies": 1, "checked": true, "arguments": ["echo", "hello"]},
       "size": 3
     }
   ],
@@ -26,6 +26,7 @@
     {"order": {"image": "busybox", "stays": true, "cpus": 64}, "field": "cpus"},
     {"order": {"image": "busybox", "stays": true, "ready": "/health"}, "field": "ready"},
     {"order": {"image": "busybox", "stays": true, "port": 80, "ready": "health"}, "field": "ready"},
+    {"order": {"image": "busybox", "stays": true, "port": 80, "ready": "/health?key=1"}, "field": "ready"},
     {"order": {"image": "busybox", "ends_after_secs": 60, "copies": 2}, "field": "copies"},
     {"order": {"image": "busybox", "stays": true, "country": "Germany"}, "field": "country"},
     {"order": {"image": "busybox", "stays": true, "settings": {"A-B": "x"}}, "field": "settings"}
@@ -57,15 +58,18 @@
   "polls": [
     {
       "offer": {"processor": "amd64", "cpus": 6, "memory_mib": 12288, "card_memory_mib": 12282, "disk_mib": 40000, "internet": true},
-      "query": "protocol=2&platforms=program&processor=amd64&program_cpus=6&program_memory_mib=12288&program_card_memory_mib=12282&program_disk_mib=40000&program_internet=true"
+      "runs": [],
+      "query": "protocol=2&platforms=program&processor=amd64&program_cpus=6&program_memory_mib=12288&program_card_memory_mib=12282&program_disk_mib=40000&program_internet=true&runs="
     },
     {
       "offer": {"processor": "arm64", "cpus": 0, "memory_mib": 0, "card_memory_mib": 0, "disk_mib": 0, "internet": false},
-      "query": "protocol=2&platforms=program&processor=arm64&program_cpus=0&program_memory_mib=0&program_card_memory_mib=0&program_disk_mib=0&program_internet=false"
+      "runs": ["55555555-5555-4555-8555-555555555555", "66666666-6666-4666-8666-666666666666"],
+      "query": "protocol=2&platforms=program&processor=arm64&program_cpus=0&program_memory_mib=0&program_card_memory_mib=0&program_disk_mib=0&program_internet=false&runs=55555555-5555-4555-8555-555555555555,66666666-6666-4666-8666-666666666666"
     },
     {
       "offer": {"processor": "arm64", "cpus": 0, "memory_mib": 0, "card_memory_mib": 0, "disk_mib": 0, "internet": false, "ai": ["whisper-small.en", "zonos3-mini"]},
-      "query": "protocol=2&platforms=program&processor=arm64&program_cpus=0&program_memory_mib=0&program_card_memory_mib=0&program_disk_mib=0&program_internet=false&ai=whisper-small.en,zonos3-mini"
+      "runs": [],
+      "query": "protocol=2&platforms=program&processor=arm64&program_cpus=0&program_memory_mib=0&program_card_memory_mib=0&program_disk_mib=0&program_internet=false&ai=whisper-small.en,zonos3-mini&runs="
     }
   ],
   "reports": [
@@ -78,6 +82,10 @@
     {"end": {"failure": "owner"}, "body": {"status": "failed", "exit_code": -1, "failure": "owner"}},
     {"end": {"failure": "time"}, "body": {"status": "timed_out", "exit_code": -1, "failure": "time"}},
     {"end": {}, "body": {"status": "cancelled", "exit_code": -1}}
+  ],
+  "late": [
+    {"ago": 0, "end": {"status": "succeeded", "exit_code": 0}, "body": {"status": "succeeded", "exit_code": 0, "ended_secs_ago": 0}},
+    {"ago": 3420, "end": {"status": "failed", "exit_code": 3, "failure": "program"}, "body": {"status": "failed", "exit_code": 3, "failure": "program", "ended_secs_ago": 3420}}
   ],
   "ends": [
     {"why": "the fault is here, or the owner wants the computer back", "stays": true, "body": {"status": "failed", "exit_code": -1, "failure": "owner", "retry": true}, "copy": "waiting", "counts": true, "again": false},

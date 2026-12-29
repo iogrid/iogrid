@@ -185,6 +185,56 @@ func TestTheRoutes(t *testing.T) {
 	is(409, `"over"`)(ask("GET", ofRun+"/job", "", token...))
 }
 
+// Until everybody may order, only ioGrid's own workspaces do and those that are invited, and what these order runs
+// on checked computers alone.
+func TestOnlyWhoIsInvitedMayOrder(t *testing.T) {
+	const plain = `{"image": "app", "stays": true}`
+	w := newWorld(t)
+	w.ledger.Grant(ours, 100*credit.Grid)
+	theirs := []string{"Authorization", mine}
+	before := w.orders(Order{Image: "app", Stays: true})
+	if _, err := w.s.Stop(t.Context(), home, before.ID); err != nil {
+		t.Fatal(err)
+	}
+	w.goes(time.Minute)
+
+	w.s.Everybody = false
+	ask := asker(t, w.s)
+	if code, body, _ := ask("POST", "/v1/programs", plain, theirs...); code != 503 || !strings.Contains(body, `"programs_off"`) {
+		t.Errorf("a workspace that nobody has invited orders: %d %s", code, body)
+	}
+	if code, body, _ := ask("GET", "/v1/programs/"+before.ID, "", theirs...); code != 200 {
+		t.Errorf("it had one before: %d %s", code, body)
+	}
+	if code, body, _ := ask("GET", "/v1/programs", "", theirs...); code != 200 || !strings.Contains(body, before.ID) {
+		t.Errorf("it had one before: %d %s", code, body)
+	}
+	if _, err := w.pool.Exec(t.Context(), `TRUNCATE programs CASCADE`); err != nil {
+		t.Fatal(err)
+	}
+	if code, body, _ := ask("GET", "/v1/programs", "", theirs...); code != 503 || !strings.Contains(body, `"programs_off"`) {
+		t.Errorf("a workspace that nobody has invited: %d %s", code, body)
+	}
+	if code, body, _ := ask("POST", "/v1/programs", plain, "Authorization", "Bearer other"); code != 201 || strings.Contains(body, `"checked"`) {
+		t.Errorf("one of our own workspaces: %d %s", code, body)
+	}
+
+	w.s.Invited = []string{home}
+	code, body, _ := ask("POST", "/v1/programs", plain, theirs...)
+	var p Program
+	if err := json.Unmarshal([]byte(body), &p); code != 201 || err != nil || !p.Order.Checked {
+		t.Fatalf("an invited workspace: %d %s", code, body)
+	}
+	if !w.queue.runs[w.newestRun(p.ID, 1)].Request.GetChecked() {
+		t.Error("the queue may give its program to an unchecked computer")
+	}
+
+	w.s.Everybody = true
+	if code, body, _ := ask("POST", "/v1/programs", plain, theirs...); code != 201 || strings.Contains(body, `"checked"`) {
+		t.Errorf("open to everybody it is as the order says: %d %s", code, body)
+	}
+}
+
 func TestProgramsAreOff(t *testing.T) {
 	ask := asker(t, nil)
 	for _, c := range [][3]string{

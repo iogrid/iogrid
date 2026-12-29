@@ -351,20 +351,21 @@ func (p *pgStore) AssignmentsForWorkload(ctx context.Context, workloadID string)
 	return scanAssignments(rows)
 }
 
-func (p *pgStore) DeliverAssignments(ctx context.Context, providerID string, part Part) ([]*Assignment, error) {
+func (p *pgStore) DeliverAssignments(ctx context.Context, providerID string, part Part, runs []string) ([]*Assignment, error) {
 	// One UPDATE both stamps and returns the rows, so an attempt is either
 	// delivered here or released by the sweep (UpdateAttempt), never both: the
 	// loser waits on the row lock and then no longer matches. Mirrors memStore.
 	rows, err := p.pool.Query(ctx, `
 		UPDATE workload_assignments
-		   SET last_seen_at = $2, delivered_at = COALESCE(delivered_at, $2)
+		   SET last_seen_at = CASE WHEN $3::text[] IS NULL OR latest_status = 'dispatched' OR id::text = ANY ($3) THEN $2 ELSE last_seen_at END,
+		       delivered_at = COALESCE(delivered_at, $2)
 		 WHERE provider_id = $1
 		   AND latest_status IN ('dispatched', 'running')
 		   AND workload_id IN (
 		       SELECT id FROM workloads
 		        WHERE type IN `+typesOf[part]+` AND status IN ('dispatched', 'running'))
 		RETURNING `+assignmentCols,
-		providerID, time.Now().UTC())
+		providerID, time.Now().UTC(), runs)
 	if err != nil {
 		return nil, fmt.Errorf("deliver assignments: %w", err)
 	}
@@ -636,13 +637,19 @@ func (p *pgStore) UpdateAttempt(ctx context.Context, workloadID, attemptID strin
 		if err != nil {
 			return err
 		}
+		w.forget(next)
 		res, err := marshalSpec(w.Result)
 		if err != nil {
 			return fmt.Errorf("marshal result: %w", err)
 		}
+		program, err := marshalSpec(w.Program)
+		if err != nil {
+			return fmt.Errorf("marshal the program: %w", err)
+		}
 		if _, err := tx.Exec(ctx,
-			`UPDATE workloads SET status = $2, started_at = $3, finished_at = $4, result = $5, given_back = $6, not_begun = $7, given_back_at = $8 WHERE id = $1`,
-			wid, string(w.Status), nullTime(w.StartedAt), nullTime(w.FinishedAt), res, w.GivenBack, w.NotBegun, nullTime(w.GivenBackAt)); err != nil {
+			`UPDATE workloads SET status = $2, started_at = $3, finished_at = $4, result = $5, given_back = $6, not_begun = $7, given_back_at = $8,
+			        program_spec = $9 WHERE id = $1`,
+			wid, string(w.Status), nullTime(w.StartedAt), nullTime(w.FinishedAt), res, w.GivenBack, w.NotBegun, nullTime(w.GivenBackAt), program); err != nil {
 			return fmt.Errorf("update workload: %w", err)
 		}
 		if next != nil {
@@ -660,7 +667,7 @@ func writeAttempt(ctx context.Context, tx pgx.Tx, a *Assignment) error {
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
 		ON CONFLICT (id) DO UPDATE
 		SET accepted = EXCLUDED.accepted, latest_status = EXCLUDED.latest_status,
-		    rejection_reason = EXCLUDED.rejection_reason,
+		    rejection_reason = EXCLUDED.rejection_reason, image = EXCLUDED.image,
 		    delivered_at = EXCLUDED.delivered_at, last_seen_at = EXCLUDED.last_seen_at, stage = EXCLUDED.stage`,
 		a.ID, a.WorkloadID, a.ProviderID, a.CreatedAt, nullTime(a.Deadline),
 		a.Accepted, string(a.LatestStatus), a.RejectionReason,

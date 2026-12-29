@@ -1910,8 +1910,9 @@ WantedBy=multi-user.target
 EOF
 }
 
-# It is root, because only root can lock a program in and hold it to its limits. It asks nobody on
-# the internet but the registries that the images are in, and answers only the account of the program.
+# It is root, because only root can lock a program in and hold it to its limits. On the internet it asks
+# only the registries that the images are in, and ioGrid's server which address this home has. It answers
+# only the account of the program, and reads in its folder which server that is.
 place_unit() {
     cat <<EOF
 [Unit]
@@ -1923,6 +1924,7 @@ StartLimitIntervalSec=0
 
 [Service]
 ExecStart=$PLACE_TOOLS/iogrid-place place-host --account $SERVICE_USER
+Environment="IOGRID_STATE_DIR=$STATE"
 RuntimeDirectory=iogrid-programs
 RuntimeDirectoryMode=0755
 Restart=always
@@ -1933,6 +1935,10 @@ Delegate=yes
 OOMPolicy=continue
 TasksMax=infinity
 LimitNOFILE=1048576
+# What customers bring lies in its memory, and goes from there to no disk: neither as swap nor after a crash. With
+# a limit of 0 the kernel still hands the memory to a program that collects crashes, with 1 it does not.
+MemorySwapMax=0
+LimitCORE=1
 # First it cleans up after the programs, and for that it needs what it has started.
 KillMode=mixed
 TimeoutStopSec=90
@@ -2706,6 +2712,7 @@ main() {
         exit 0
     fi
     if [ "${1:-}" = place-unit ]; then
+        STATE=/var/lib/iogrid
         place_unit
         exit 0
     fi
