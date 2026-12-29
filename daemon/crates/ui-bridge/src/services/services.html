@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>What this Mac does</title>
+    <link rel="stylesheet" href="/services.css" />
+    <script src="/services.js" defer></script>
+  </head>
+  <body>
+    <main>
+      <h1>What this Mac does</h1>
+      <p id="words" role="status">One moment.</p>
+      <div id="parts" hidden>
+        <section aria-labelledby="models-title">
+          <h2 id="models-title">Voice and other AI of ioGrid</h2>
+          <p>
+            ioGrid's AI models write down speech and speak, on the graphics chip of this Mac, for customers of
+            ioGrid. They take about <span id="models-gb"></span> GB of this Mac's disk, and only while 40 GB stay
+            free. You can switch it off at any time; then they are deleted.
+          </p>
+          <label><input id="models-on" type="checkbox" role="switch" /> Voice and other AI</label>
+          <p id="models-how" class="how"></p>
+        </section>
+        <section aria-labelledby="help-title">
+          <h2 id="help-title">Help with signing in to Apple</h2>
+          <p>
+            Help with signing in to Apple. An iPhone that you let in here can sign in to Apple through this Mac. It
+            learns this Mac's serial number and keeps nothing. Apple sees this Mac each time and may block it: then
+            iCloud, iMessage and the App Store can stop working on it, also for you. Apple's terms do not provide
+            for this. You can switch it off at any time; the serial number cannot be taken back.
+          </p>
+          <label><input id="help-on" type="checkbox" role="switch" /> Help with signing in</label>
+          <p id="help-how" class="how"></p>
+          <div id="help-more" hidden>
+            <button id="let-in" type="button">Let an iPhone in</button>
+            <div id="code" hidden>
+              <p>
+                Scan this with the app on the iPhone within five minutes. It lets one iPhone in. Show it to nobody
+                else.
+              </p>
+              <div id="drawing"></div>
+            </div>
+            <ul id="phones"></ul>
+          </div>
+        </section>
+      </div>
+      <noscript><p>This page needs JavaScript. Switch it on in your browser and try again.</p></noscript>
+    </main>
+  </body>
+</html>

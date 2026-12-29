@@ -24,7 +24,7 @@ The iPhone calls `https://build.iogrid.org`.
 
 ## 2. Letting an iPhone in
 
-The switch, the list of the iPhones and the QR code stand on one page that only the Mac itself can open. No server of ours and no page of our website can switch it on. The code is good for five minutes and once, and a newer one ends it:
+The switch, the list of the iPhones and the QR code stand on one page that only the Mac itself can open. No server of ours and no page of our website can switch it on. Only the person who installed ioGrid can, from his own account there; for macOS a program that runs in that account is that person ([ADR 0011](../adr/0011-a-mac-joins-without-the-terminal.md)), so the icon at the top of the screen says when something was switched on. The code is good for five minutes and once, and a newer one ends it:
 
 ```
 iogrid-help:1:<place>:<mac>:<secret, 32 random bytes>

@@ -28,11 +28,15 @@ pub mod ios_image;
 mod log_file;
 pub mod pair;
 pub mod program;
+#[cfg(unix)]
+pub mod reader;
 pub mod renewal;
 #[cfg(unix)]
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod run_ai;
 pub mod run_programs;
+#[cfg(unix)]
+pub mod services;
 pub mod status;
 pub mod tunnel;
 pub mod vpn_wiring;
@@ -656,6 +660,25 @@ impl Supervisor {
         Ok(())
     }
 
+    /// The page of that name, and what helps with signing in.
+    #[cfg(unix)]
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    fn what_this_mac_does(&self) -> Arc<services::Services> {
+        let reader = Arc::new(reader::Reader::default());
+        let scheduler = self.scheduler.clone();
+        let paused = move || why_paused(&scheduler).is_some();
+        let state_dir = &self.config.state_dir;
+        let help = iogrid_sign_in_help::Help::open(state_dir, reader.clone(), paused);
+        Arc::new(services::Services::new(
+            &self.config,
+            self.connector.clone(),
+            self.renewal.clone(),
+            self.bridge.view.clone(),
+            Arc::new(help),
+            reader,
+        ))
+    }
+
     /// Drive the supervisor to completion. Returns when shutdown is
     /// requested (SIGINT / SIGTERM on Unix, Ctrl+C on Windows, or `quit` on
     /// the control socket of the macOS service).
@@ -683,6 +706,9 @@ impl Supervisor {
             keep_awake();
         }
 
+        // Help with signing in, which only the service of a Mac has.
+        #[cfg(target_os = "macos")]
+        let mut help: Option<Arc<dyn iogrid_line::Helps>> = None;
         // Only the service of macOS may write into the folder of this socket.
         #[cfg(target_os = "macos")]
         {
@@ -692,7 +718,11 @@ impl Supervisor {
                     self.close_the_local_port()?;
                     let files = program::Files::of_the_service(&self.config.state_dir);
                     self.program.use_files(files);
+                    let services = self.what_this_mac_does();
+                    help = Some(services.help.clone());
+                    self.bridge.services = Some(services.clone());
                     let control = control::Control {
+                        services,
                         state_dir: self.config.state_dir.clone(),
                         scheduler: self.scheduler.clone(),
                         shutdown: self.shutdown.clone(),
@@ -1001,6 +1031,7 @@ impl Supervisor {
                     let view = self.bridge.view.clone();
                     self.programs = Some(run_ai::spawn(
                         &self.config,
+                        help,
                         coordinator_http(&self.config),
                         runner.clone(),
                         self.scheduler.clone(),
@@ -1010,6 +1041,10 @@ impl Supervisor {
                 } else {
                     let state_dir = self.config.state_dir.clone();
                     tokio::task::spawn_blocking(move || run_ai::away(&state_dir));
+                    let (end, ends) = tokio::sync::watch::channel(false);
+                    let config = self.config.clone();
+                    let line = async move { run_ai::line_for_help(&config, help, ends).await };
+                    self.programs = Some((end, tokio::spawn(line)));
                 }
                 if let Some(runner) = runner {
                     let (tx, rx) = tokio::sync::watch::channel(false);

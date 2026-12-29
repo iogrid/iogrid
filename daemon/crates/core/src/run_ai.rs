@@ -12,6 +12,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
+use iogrid_line::Helps;
 use iogrid_workload_ai::files::Files;
 use iogrid_workload_ai::list::{find, Kind, Model};
 use iogrid_workload_ai::look::{self, Chip};
@@ -205,6 +206,14 @@ pub(crate) fn away(state_dir: &std::path::Path) {
 /// What writes speech down, the best one first. A Mac has one of them, unless an operator names others for it.
 /// `installer/install.sh` tells the owner how much of his disk all of it takes (`ai_gb`).
 const LISTENERS: [&str; 2] = ["cohere-transcribe-2.0", "whisper-small.en"];
+/// So much of the disk, in GB. `ai_gb` in `installer/install.sh` says the same.
+pub(crate) fn disk_gb(memory_gb: u64) -> u8 {
+    if memory_gb < 16 {
+        2
+    } else {
+        5
+    }
+}
 /// What speaks.
 const VOICE: &str = "zonos3-mini";
 
@@ -568,10 +577,24 @@ fn allowed(
     }
 }
 
+/// The line for help with signing in alone, while nothing else on this Mac needs one: a Mac has one line.
+pub(crate) async fn line_for_help(
+    config: &crate::DaemonConfig,
+    help: Option<Arc<dyn Helps>>,
+    ends: tokio::sync::watch::Receiver<bool>,
+) {
+    if let (Some(help), Some(authorization)) = (help, crate::authorization(config)) {
+        let base = config.coordinator_url.clone();
+        let (up, _) = tokio::sync::watch::channel(false);
+        iogrid_line::keep_open(base, authorization, None, Some(help), up, ends).await;
+    }
+}
+
 /// Begins to get the models ready and to ask for programs. It ends, with everything that runs here, when `true`
-/// is sent.
+/// is sent. `help` is asked over the same line.
 pub(crate) fn spawn(
     config: &crate::DaemonConfig,
+    help: Option<Arc<dyn Helps>>,
     http: reqwest::Client,
     runner: Option<Arc<iogrid_workload_ios::Runner>>,
     scheduler: iogrid_scheduler::SchedulerHandle,
@@ -597,7 +620,7 @@ pub(crate) fn spawn(
             Ok(marks) => marks,
             Err(e) => {
                 tell(format!("AI models: they do not start, because iogridd cannot read whether this Mac went down with one of them: {e}"));
-                return;
+                return line_for_help(&config, help, ends).await;
             }
         };
         // Not that of the service: our releases lie somewhere else, and must not see the credential of this Mac.
@@ -656,10 +679,12 @@ pub(crate) fn spawn(
         // The line stays open until the last call here is over.
         let (end_line, line_ends) = tokio::sync::watch::channel(false);
         let line = async {
-            if let Some(authorization) = crate::authorization(&config) {
-                let base = config.coordinator_url.clone();
-                iogrid_line::keep_open(base, authorization, Some(door), None, up, line_ends).await;
-            }
+            let Some(authorization) = crate::authorization(&config) else {
+                return false;
+            };
+            let base = config.coordinator_url.clone();
+            let help = help.clone();
+            iogrid_line::keep_open(base, authorization, Some(door), help, up, line_ends).await
         };
         let worker_ends = ends.clone();
         let work = worker.run(
@@ -689,7 +714,11 @@ pub(crate) fn spawn(
             }
             end_line.send_replace(true);
         };
-        tokio::join!(work, line);
+        let ((), another_has_it) = tokio::join!(work, line);
+        // The owner has switched the models off, and this has nothing to do with them.
+        if !another_has_it {
+            line_for_help(&config, help, ends).await;
+        }
     });
     (end, task)
 }

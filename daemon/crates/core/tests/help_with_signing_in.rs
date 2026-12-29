@@ -1,22 +1,34 @@
-//! An iPhone asks a Mac over a real line, and no value, key, nonce or place gets into a log, an error or what
+//! An iPhone asks a Mac over a real line, and what this Mac says comes from a program in the session of its owner,
+//! over the control socket. The page is open beside that. No value, key, nonce or place gets into a log, an error or what
 //! `Debug` prints. The test reads all that is written meanwhile, with `RUST_LOG=trace`, at which every library says
 //! everything. It is the only one of this file: `tracing` remembers for the whole process whether anybody listens.
 //!
 //! The iPhone here is written after the text of the contract, and knows nothing of the crate.
 
+#![cfg(unix)]
+
 use std::io::Write;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use async_trait::async_trait;
 use bytes::{Bytes, BytesMut};
 use futures_util::{SinkExt, StreamExt};
 use http_body_util::{BodyExt, Full};
 use hyper::client::conn::http2::SendRequest;
 use hyper::Request;
 use hyper_util::rt::{TokioExecutor, TokioIo};
+use iogrid_core::connect::Connector;
+use iogrid_core::control::{self, Ask, Control, People};
+use iogrid_core::program::Program;
+use iogrid_core::reader::{self, Reader};
+use iogrid_core::renewal::Renewal;
+use iogrid_core::services::{Secret, Services};
+use iogrid_core::{BridgeState, DaemonConfig, SchedulerHandle};
 use iogrid_line::{Message, PROTOCOL};
 use iogrid_pass::{decode, encode};
-use iogrid_sign_in_help::{Help, No, ThisMac, FILE};
+use iogrid_sign_in_help::{Help, No, FILE};
+use iogrid_transport::identity::IdentityBundle;
 use parking_lot::Mutex;
 use ring::hmac;
 use ring::signature::{Ed25519KeyPair, KeyPair};
@@ -26,20 +38,112 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::watch;
 use tokio_tungstenite::tungstenite::handshake::server;
 use tokio_tungstenite::tungstenite::Message as WsMessage;
-use zeroize::Zeroizing;
 
 const VALUES: &str = r#"{"one_time_password":"bWFkZS11cC1wYXNzd29yZA==","machine_id":"bWFkZS11cC1tYWNoaW5l","serial_number":"MADEUP000001","version":1,"time":1800000000}"#;
 
-struct MadeUp(Mutex<Option<No>>);
+/// What stands for `iogridd sign-in-values`. It says them where nobody shall read them, too.
+fn iogridd(dir: &Path) -> PathBuf {
+    let (script, program) = (dir.join("script"), dir.join("iogridd"));
+    let how = dir.join("how");
+    let text = format!(
+        "#!/bin/sh\nprintf %s '{VALUES}' >&2\nprintf %s '{VALUES}'\nexit $(cat {})\n",
+        how.display()
+    );
+    std::fs::write(&how, "0").unwrap();
+    std::fs::write(&script, text).unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    // Another process writes it, so nobody has it open when it starts.
+    let mut copy = std::process::Command::new("/bin/cp");
+    let copied = copy.arg("-p").arg(&script).arg(&program).status();
+    assert!(copied.unwrap().success());
+    program
+}
 
-#[async_trait]
-impl ThisMac for MadeUp {
-    async fn values(&self) -> Result<Zeroizing<Vec<u8>>, No> {
-        match *self.0.lock() {
-            Some(no) => Err(no),
-            None => Ok(Zeroizing::new(VALUES.into())),
-        }
+/// The service of a Mac that is in an account, with its control socket and its page.
+async fn service(dir: &Path) -> (Arc<Help>, Arc<Reader>, String) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let config = DaemonConfig {
+        state_dir: dir.into(),
+        ui_listen: listener.local_addr().unwrap(),
+        provider_id: "p1".into(),
+        ..DaemonConfig::default()
+    };
+    config.save().unwrap();
+    let identity = IdentityBundle {
+        cert_pem: b"-----BEGIN CERTIFICATE-----\nx\n-----END CERTIFICATE-----\n".to_vec(),
+        key_pem: b"-----BEGIN PRIVATE KEY-----\nx\n-----END PRIVATE KEY-----\n".to_vec(),
+    };
+    identity.save(dir).unwrap();
+    let me = dir.metadata().unwrap().uid();
+    std::fs::write(dir.join("installed-by"), me.to_string()).unwrap();
+
+    let renewal = Arc::new(Renewal::new(Arc::default()));
+    let connector = Arc::new(Connector::new(&config, renewal.clone()));
+    let reader = Arc::new(Reader::default());
+    let help = Arc::new(Help::open(dir, reader.clone(), || false));
+    let services = Arc::new(Services::new(
+        &config,
+        connector.clone(),
+        renewal.clone(),
+        Arc::default(),
+        help.clone(),
+        reader.clone(),
+    ));
+    let bridge = BridgeState {
+        services: Some(services.clone()),
+        ..BridgeState::default()
+    };
+    tokio::spawn(iogrid_ui_bridge::serve(listener, bridge));
+    let control = Control {
+        state_dir: dir.into(),
+        scheduler: SchedulerHandle::new(config.scheduler()),
+        shutdown: Arc::default(),
+        connector,
+        services,
+        program: Arc::new(Program::new(renewal)),
+        people: People {
+            installed_by: dir.join("installed-by"),
+            admins: 4_000_000_000,
+        },
+    };
+    let socket = control::listen(&dir.join("sock")).unwrap();
+    tokio::spawn(control::serve(socket, Arc::new(control)));
+    (help, reader, format!("http://{}", config.ui_listen))
+}
+
+/// `iogridd services` and the page that it opens: a click, one with a wrong secret, and nonsense with the right one.
+async fn page(dir: &Path, own: &str) -> String {
+    let secret = Secret::default();
+    let text = secret.as_str().to_owned();
+    let socket = dir.join("sock");
+    let (opened, opens) = tokio::sync::oneshot::channel();
+    tokio::spawn(async move {
+        let mut opened = Some(opened);
+        let hear = |line: &str| {
+            if let Some(opened) = opened.take() {
+                opened.send(line.to_owned()).unwrap();
+            }
+        };
+        control::ask(&socket, &Ask::Services { secret }, hear).await
+    });
+    let address = opens.await.unwrap();
+    assert_eq!(address, format!("{own}/services"));
+    let click = |body: String| {
+        let ask = reqwest::Client::new().post(&address).header("origin", own);
+        let ask = ask.header("content-type", "application/json").body(body);
+        async move { ask.send().await.unwrap().status().as_u16() }
+    };
+    let good = json!({"secret": &text, "what": {"do": "look"}}).to_string();
+    assert_eq!(click(good.clone()).await, 200);
+    assert_eq!(click(good.replace(&text, &text.to_uppercase())).await, 404);
+    for wrong in [
+        json!({"secret": [&text], "what": {"do": "look"}}),
+        json!({"secret": "", "what": {"do": &text}}),
+        json!({&text: 1}),
+    ] {
+        assert_eq!(click(wrong.to_string()).await, 404);
     }
+    text
 }
 
 struct IPhone {
@@ -194,9 +298,9 @@ async fn nothing_of_it_stands_in_a_log_or_an_error() {
 
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join(FILE);
-    let mac = Arc::new(MadeUp(Mutex::new(None)));
-    let open = || Help::open(dir.path(), mac.clone(), || false);
-    let help = Arc::new(open());
+    let (help, reader, own) = service(dir.path()).await;
+    let open = || Help::open(dir.path(), reader.clone(), || false);
+    let secret_of_the_page = page(dir.path(), &own).await;
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
     let (end, ends) = watch::channel(false);
@@ -211,6 +315,8 @@ async fn nothing_of_it_stands_in_a_log_or_an_error() {
     let line = tokio::spawn(line);
     assert!(!help.see().on);
     help.switch(true).unwrap();
+    let (socket, program) = (dir.path().join("sock"), iogridd(dir.path()));
+    let person = tokio::spawn(async move { reader::read(&socket, &program).await });
     let (service, place) = comes(&listener).await;
 
     // Let in, answered, and refused in each way.
@@ -266,8 +372,8 @@ async fn nothing_of_it_stands_in_a_log_or_an_error() {
         assert_eq!((status, &body[..]), (want.status(), want.body().as_bytes()));
         said.push(format!("{want:?} {}", want.body()));
     }
-    for no in [No::Macos, No::Failed] {
-        *mac.0.lock() = Some(no);
+    for (no, code) in [(No::Macos, "3"), (No::Failed, "1")] {
+        std::fs::write(dir.path().join("how"), code).unwrap();
         let (status, _) = service.post("ask", &place, &phone.asks(|_| {})).await;
         assert_eq!(status, no.status());
     }
@@ -298,9 +404,14 @@ async fn nothing_of_it_stands_in_a_log_or_an_error() {
     help.switch(false).unwrap();
     end.send_replace(true);
     assert!(!line.await.unwrap());
+    assert!(
+        person.await.unwrap().unwrap(),
+        "the reader takes itself away"
+    );
 
     let log = String::from_utf8_lossy(&log.0.lock()).into_owned();
     for word in [
+        "asked on the control socket",
         "switched on",
         "switched off",
         "cannot be read",
@@ -316,6 +427,7 @@ async fn nothing_of_it_stands_in_a_log_or_an_error() {
     let mut never: Vec<String> = phone.secrets.iter().flat_map(|s| forms(s)).collect();
     never.extend(forms(place.as_bytes()));
     never.extend([place.to_uppercase(), place, elsewhere]);
+    never.extend([secret_of_the_page.to_uppercase(), secret_of_the_page]);
     let values: Value = serde_json::from_str(VALUES).unwrap();
     let strings = values
         .as_object()

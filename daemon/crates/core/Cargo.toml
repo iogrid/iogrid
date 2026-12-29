@@ -83,6 +83,9 @@ iogrid-workload-program = { workspace = true }
 iogrid-line = { workspace = true }
 iogrid-sign-in-help = { workspace = true }
 clap = { version = "4", features = ["derive", "env"] }
+# The code that an iPhone scans at this Mac.
+qrcodegen = "1.8"
+zeroize = "1"
 futures = { workspace = true }
 # Memory and processors of this machine. The scheduler reads the load with it.
 sysinfo = "0.32"
@@ -99,7 +102,6 @@ iogrid-pass = { workspace = true }
 rand = "0.8"
 ring = "0.17"
 tokio-tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
-zeroize = "1"
 tempfile = "3"
 tokio = { workspace = true, features = ["test-util"] }
 
