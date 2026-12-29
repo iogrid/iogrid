@@ -52,7 +52,7 @@ func buildDirect(pool *pgxpool.Pool, serviceToken string, logger *slog.Logger) (
 		cfg.Metrics = prometheus.DefaultRegisterer
 		return way.New(cfg).Mount, nil
 	case pool == nil:
-		return func(chi.Router) {}, nil // nothing was ever kept
+		cfg.Store = way.Nothing{} // nothing was ever kept, and whoever leaves us hears just that
 	}
 	return way.New(cfg).MountOff, nil
 }

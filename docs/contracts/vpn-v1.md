@@ -160,7 +160,7 @@ And at the edge that name on port 443, passed on without opening TLS, to port 84
 4. A version of iogridd that has this way, on the computers at home. Without the owner's yes there it opens nothing.
 5. `PROGRAM_GATEWAY_URL` at gateway-bff. Now the page offers it.
 
-Back: take step 5 away, then `PROGRAM_GATEWAY_VPN=off`. The devices keep their settings and have no internet until these are taken away: the page has to say so before.
+Back: take step 5 away, then `PROGRAM_GATEWAY_VPN=off`. `PROGRAM_GATEWAY_URL` stays at gateway-bff as long as `vpn_devices` has a row: without it an account that is deleted leaves its devices there. The devices keep their settings and have no internet until these are taken away: the page has to say so before.
 
 ## 8. What only a real device can show
 

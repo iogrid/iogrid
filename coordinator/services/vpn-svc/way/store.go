@@ -49,6 +49,13 @@ type Store interface {
 	Seen(ctx context.Context, id string) error
 }
 
+// Nothing is the store of a service without a database, where no device was ever kept. It is for [Hub.MountOff], which
+// asks for nothing else.
+type Nothing struct{ Store }
+
+// RemoveAll implements [Store].
+func (Nothing) RemoveAll(context.Context, string) ([]string, error) { return nil, nil }
+
 // Postgres is the store of the service.
 type Postgres struct{ Pool *pgxpool.Pool }
 

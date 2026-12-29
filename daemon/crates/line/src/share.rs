@@ -63,12 +63,19 @@ impl Share {
 
     /// Wants the line and lets the requests for programs in at the door, until `end` is true.
     pub async fn serves(&self, door: Arc<dyn Door>, mut end: watch::Receiver<bool>) {
+        /// Also when the programs break off in the middle, nobody wants the line for them any more.
+        struct Ends<'a>(&'a Share);
+        impl Drop for Ends<'_> {
+            fn drop(&mut self) {
+                self.0.want.send_replace(false);
+                *self.0.door.0.write() = None;
+            }
+        }
         *self.door.0.write() = Some(door);
         self.want.send_replace(true);
+        let _ends = Ends(self);
         // An error: whoever could have said it is gone.
         let _ = end.wait_for(|end| *end).await;
-        self.want.send_replace(false);
-        *self.door.0.write() = None;
     }
 }
 
@@ -98,11 +105,22 @@ mod tests {
         };
         assert!(!*others.want.borrow() && matches!(asks().await, Trouble::Gone));
         let (end, ends) = watch::channel(false);
-        let programs = tokio::spawn(async move { share.serves(Arc::new(Program), ends).await });
+        let programs = tokio::spawn(async move {
+            share.serves(Arc::new(Program), ends).await;
+            share
+        });
         others.want.wait_for(|want| *want).await.unwrap();
         assert!(matches!(asks().await, Trouble::Start(_)));
         end.send_replace(true);
-        programs.await.unwrap();
+        let share = programs.await.unwrap();
+        assert!(!*others.want.borrow() && matches!(asks().await, Trouble::Gone));
+
+        // They break off, and nobody has said the end.
+        let (_end, ends) = watch::channel(false);
+        let programs = tokio::spawn(async move { share.serves(Arc::new(Program), ends).await });
+        others.want.wait_for(|want| *want).await.unwrap();
+        programs.abort();
+        assert!(programs.await.is_err());
         assert!(!*others.want.borrow() && matches!(asks().await, Trouble::Gone));
     }
 }

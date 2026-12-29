@@ -121,6 +121,19 @@ func TestTheDirectWayIsOffUntilItIsSwitchedOn(t *testing.T) {
 			t.Errorf("%q: nobody can forget a person: %d", off, got)
 		}
 	}
+	// Without a database none was ever kept. That is an answer: with a refusal an account could never go.
+	mount, err := buildDirect(nil, token, slog.Default())
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, w := chi.NewRouter(), httptest.NewRecorder()
+	mount(r)
+	leaves := httptest.NewRequestWithContext(t.Context(), "DELETE", account, nil)
+	leaves.Header.Set("Authorization", "Bearer "+token)
+	r.ServeHTTP(w, leaves)
+	if w.Code != http.StatusNoContent {
+		t.Errorf("without a database: %d", w.Code)
+	}
 	for _, wrong := range []struct{ name, value, says string }{
 		{"VPN_DIRECT", "yes", "neither on nor off"},
 		{"VPN_NOT_OFFERED_IN", "France", "no country code"},
