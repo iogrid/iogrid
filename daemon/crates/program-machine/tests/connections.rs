@@ -3,7 +3,7 @@
 
 use std::fs::File;
 use std::io::{Read, Write};
-use std::net::{Shutdown, TcpListener};
+use std::net::{Ipv4Addr, Shutdown, SocketAddrV4, TcpListener};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::Path;
 use std::sync::Arc;
@@ -13,6 +13,7 @@ use iogrid_program_machine::stand_in::StandIn;
 use iogrid_program_machine::{
     frame, read_head, words, Ask, Kind, No, Say, Start, Tell, HEAD, LONGEST,
 };
+use rustix::net;
 
 struct Machine {
     folder: tempfile::TempDir,
@@ -217,7 +218,12 @@ fn a_customer_who_goes_away_is_gone_for_the_program() {
     assert_eq!(said(&mut stream), Say::Open);
     stream.write_all(&frame(Kind::Bye, b"")).unwrap();
     assert_eq!(program.read(&mut [0; 1]).unwrap(), 0);
-    drop(port);
+    // A port that is taken, but nobody listens there.
+    let (inet, stream) = (net::AddressFamily::INET, net::SocketType::STREAM);
+    let nobody = net::socket(inet, stream, None).unwrap();
+    net::bind(&nobody, &SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let nobody = TcpListener::from(nobody);
+    let number = nobody.local_addr().unwrap().port();
     let mut nobody = machine.ask(&Ask::Connect(number));
     assert!(matches!(said(&mut nobody), Say::No(No::Start(_))));
     assert!(!machine.it.is_off(), "only the first one is its life");

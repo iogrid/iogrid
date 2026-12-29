@@ -9,6 +9,7 @@ use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
+use std::time::Duration;
 
 use nix::sys::signal::{killpg, Signal};
 use nix::unistd::Pid;
@@ -67,7 +68,8 @@ impl Inside for StandIn {
         // One of the image, and otherwise one of this computer.
         let its = root.join(first.trim_start_matches('/'));
         let program = if its.exists() { its } else { first.into() };
-        let child = Command::new(program)
+        let mut program = Command::new(program);
+        program
             .args(&start.args[1..])
             .env_clear()
             .envs(start.env.iter().filter_map(|e| e.split_once('=')))
@@ -75,9 +77,17 @@ impl Inside for StandIn {
             .stdin(Stdio::null())
             .stdout(log.try_clone().map_err(here)?)
             .stderr(log)
-            .process_group(0)
-            .spawn()
-            .map_err(|e| No::Start(e.to_string()))?;
+            .process_group(0);
+        let child = loop {
+            match program.spawn() {
+                // Another thread of the test starts a program at this moment, and that one still has the file open
+                // which was just unpacked.
+                Err(e) if e.kind() == io::ErrorKind::ExecutableFileBusy => {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                child => break child.map_err(|e| No::Start(e.to_string()))?,
+            }
+        };
         let _ = self.program.set(Pid::from_raw(child.id() as i32));
         Ok(child)
     }
