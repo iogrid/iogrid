@@ -88,6 +88,12 @@ func (w *world) Await(_ context.Context, ids ...string) bool {
 	return slices.ContainsFunc(ids, w.Alive)
 }
 
+func (w *world) Helps(string) bool { return false }
+
+func (w *world) Help(context.Context, string, string, []byte) (*http.Response, error) {
+	panic("nobody asks")
+}
+
 // Do is a line of one hop: the answer begins when the model writes its first piece, and a model that panics
 // is a computer that goes away.
 func (w *world) Do(ctx context.Context, provider, run string, r *http.Request) (*http.Response, error) {

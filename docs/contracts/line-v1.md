@@ -46,7 +46,7 @@ A computer has one line. Each new one gets a **number**, from the database and n
 
 - **With a key** the same running program comes back: after a break in the network, or because of `move`. The key is spent with that; `welcome` brings the next one.
 - **Without a key** a program has just started. It gets the line as well, for a computer whose program fell over must come back at once.
-- An older line then gets `bye` with `replaced`. Every 10 s a pod writes down that its lines live, and learns there if another pod has a newer one.
+- An older line then gets `bye` with `replaced`. When the new one came to another pod (section 6), or with the key and another `help` than before, the old one first serves what is open on it, for 30 s at most. Else it ends at once. Every 10 s a pod writes down that its lines live, and learns there if another pod has a newer one.
 - Who gets `replaced` on his **newest** line stays away until the program is started again: another program works with the same credential. On an older line it means nothing.
 - `why` = `key`: the key was spent before (the answer to it may have been lost). Come again at once, without one.
 - `why` = `words`: something came that this version does not have. Again after 60 s at the earliest.
