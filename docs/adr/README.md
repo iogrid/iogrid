@@ -33,3 +33,4 @@
 - [0019 — AI on a Mac's own graphics chip](./0019-ai-on-a-macs-own-chip.md)
 - [0021 — The pass of a room, and the closed envelope](./0021-the-pass-of-a-room.md)
 - [0022 — What keeps a customer's content from the owner of a computer](./0022-what-keeps-content-from-the-owner.md)
+- [0023 — A program asks for its key, and a person says yes](./0023-a-program-asks-for-its-key.md)

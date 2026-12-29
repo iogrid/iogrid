@@ -108,6 +108,8 @@ func Mount(deps Deps) func(chi.Router) {
 	}
 	// Ten install commands per user and hour, on each replica.
 	pairingLimiter := ratelimit.NewPer(10, time.Hour)
+	// Whoever guesses the code of a program that waits has so many tries. One yes takes two calls.
+	connectLimiter := ratelimit.NewPer(20, 10*time.Minute)
 	// The proofs of Ping, on each replica: many phones may share the address of one carrier, and
 	// one ask needs one proof, or a few when an answer was lost.
 	proofsOfCaller, proofsOfAsk := ratelimit.NewPer(60, 10*time.Minute), ratelimit.NewPer(10, time.Minute)
@@ -286,6 +288,9 @@ func Mount(deps Deps) func(chi.Router) {
 				r.Post("/api-keys", api.CreateAPIKey)
 				r.Get("/api-keys", api.ListAPIKeys)
 				r.Delete("/api-keys/{id}", api.DeleteAPIKey)
+				// A program asks for a key, and a person answers (ADR 0023).
+				r.With(ratelimit.PerUser(connectLimiter)).Post("/connect/look", api.LookAtProgram)
+				r.With(ratelimit.PerUser(connectLimiter)).Post("/connect", api.AnswerProgram)
 				r.Get("/usage", api.GetCustomerUsage)
 				r.Post("/workloads", api.SubmitWorkload)
 				r.Get("/workloads", api.ListWorkloads)
