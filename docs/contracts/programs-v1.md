@@ -27,7 +27,7 @@ A program has the state of its best copy. A copy whose run is `gone` is `waiting
 
 ## 2. The routes for customers
 
-At the host for builds, with the same API key, in `Authorization: Bearer` or `X-Iogrid-Api-Key`. A key sees the programs of its workspace and no other; anything else is `404`.
+At the host for builds, with the same API key or with one from the website that is good for `programs` ([how a program gets it](./device-v1.md)), in `Authorization: Bearer` or `X-Iogrid-Api-Key`. **A key that ends stops no program:** what runs goes on, and costs, until it is stopped here or on the website. A key sees the programs of its workspace and no other; anything else is `404`.
 
 | Route | Does |
 |---|---|

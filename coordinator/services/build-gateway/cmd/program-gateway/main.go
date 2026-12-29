@@ -7,7 +7,9 @@
 //	DATABASE_URL                    that of build-gateway
 //	PROVIDERS_SVC_URL               where the public keys of the computers are
 //	IOGRID_SERVICE_TOKEN            for the calls to the other services
-//	BUILD_GATEWAY_STATIC_*          the API keys of the customers, as in build-gateway
+//	BUILD_GATEWAY_STATIC_*          the API keys that the operator gives out, as in build-gateway
+//	BILLING_SVC_URL                 the API keys that customers make on the website, and the ledger. The line and
+//	                                the door for AI need it
 //	PROGRAM_GATEWAY_LINE            on or off (default): the line and the door to a program, see line.go
 //	PROGRAM_GATEWAY_AI              on or off (default): the door for AI, see ai.go
 package main
@@ -37,17 +39,17 @@ import (
 	sharedserver "github.com/iogrid/iogrid/coordinator/shared/server"
 	"github.com/iogrid/iogrid/coordinator/shared/settings"
 	"github.com/iogrid/iogrid/coordinator/shared/svcauth"
+	"github.com/iogrid/iogrid/coordinator/shared/workload"
 )
 
 const serviceName = "program-gateway"
 
 // parts is what the two files beside this one build from.
 type parts struct {
-	logger    *slog.Logger
-	pool      *pgxpool.Pool
-	customers auth.Validator
-	// settings are the keys that the operator gives out, and closed says which workspace is over: the door for
-	// AI takes the keys from the website beside them.
+	logger *slog.Logger
+	pool   *pgxpool.Pool
+	// settings are the keys that the operator gives out, and closed says which workspace is over. customers has
+	// the keys from the website beside them.
 	settings  auth.Validator
 	closed    func(ctx context.Context, id string) (bool, error)
 	computers providerauth.KeyFunc
@@ -130,12 +132,24 @@ func connect(ctx context.Context, logger *slog.Logger) (parts, error) {
 		pool.Close()
 		return parts{}, err
 	}
-	given := keys.Validator(logger)
 	return parts{
-		logger: logger, pool: pool, directory: tables, closed: store.Closed(pool), settings: given,
-		// The keys are settings, and outlive the account of whoever had them.
-		customers: auth.WhileOpen(given, store.Closed(pool)), computers: providerauth.RemoteKeys(providers, token),
+		logger: logger, pool: pool, directory: tables, closed: store.Closed(pool), settings: keys.Validator(logger),
+		computers: providerauth.RemoteKeys(providers, token),
 	}, nil
+}
+
+// customers says whose key it is, for the door that scope is the name of.
+func (p parts) customers(scope string) (auth.Validator, error) {
+	billing := os.Getenv("BILLING_SVC_URL")
+	if billing == "" {
+		return nil, errors.New("BILLING_SVC_URL must be set: it knows the keys that customers make on the website")
+	}
+	return auth.Customers(p.settings, billing, scope, toBilling(billing), p.closed), nil
+}
+
+// toBilling shows billing-svc who asks.
+func toBilling(url string) http.RoundTripper {
+	return svcauth.Transport(os.Getenv(svcauth.EnvVar), workload.Transport(nil, map[string]string{workload.BillingSvc: url}))
 }
 
 // off are the routes of something that is not switched on: each of them says so.

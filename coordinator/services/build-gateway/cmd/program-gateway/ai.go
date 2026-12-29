@@ -15,11 +15,9 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/ai"
-	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/auth"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/credit"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/line"
 	"github.com/iogrid/iogrid/coordinator/shared/svcauth"
-	"github.com/iogrid/iogrid/coordinator/shared/workload"
 )
 
 // buildAI returns the routes for AI in the form of OpenAI (docs/contracts/programs-v1.md). When it is on:
@@ -38,14 +36,14 @@ func buildAI(ctx context.Context, p parts, lines line.Lines) (func(chi.Router), 
 		return nil, errors.New("PROGRAM_GATEWAY_AI needs PROGRAM_GATEWAY_LINE: the models are on people's computers")
 	}
 	token, billing := os.Getenv(svcauth.EnvVar), os.Getenv("BILLING_SVC_URL")
-	toBilling := svcauth.Transport(token, workload.Transport(nil, map[string]string{workload.BillingSvc: billing}))
-	ledger, err := ai.NewBilling(billing, toBilling)
+	customers, err := p.customers("ai")
 	if err != nil {
 		return nil, err
 	}
-	// The keys of the settings come first and need nobody. Those that customers make on the website are asked
-	// at billing-svc, and remembered for some seconds.
-	customers := auth.WhileOpen(auth.Beside(p.settings, auth.NewCachingValidator(auth.Billing(billing, "ai", toBilling), 0)), p.closed)
+	ledger, err := ai.NewBilling(billing, toBilling(billing))
+	if err != nil {
+		return nil, err
+	}
 	workspace := os.Getenv("PROGRAM_GATEWAY_AI_WORKSPACE")
 	if err := credit.Workspace(workspace); err != nil {
 		return nil, fmt.Errorf("PROGRAM_GATEWAY_AI_WORKSPACE: %w", err)

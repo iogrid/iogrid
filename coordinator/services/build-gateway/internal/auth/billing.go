@@ -82,6 +82,13 @@ func plan(t billingv1.SubscriptionTier) string {
 	}
 }
 
+// Customers lets in whoever has a key of the settings, or one from the website that is good for scope, as long as
+// the workspace and the person are there (WhileOpen). A key from the website is remembered for some seconds, for
+// this scope alone: each door has Customers of its own, so what one of them lets in opens no other.
+func Customers(settings Validator, billingURL, scope string, transport http.RoundTripper, closed func(ctx context.Context, id string) (bool, error)) Validator {
+	return WhileOpen(Beside(settings, NewCachingValidator(Billing(billingURL, scope, transport), 0)), closed)
+}
+
 // Beside asks first, and then only for a key that first does not know. While then does not answer, the keys of
 // first go on.
 func Beside(first, then Validator) Validator { return beside{first, then} }

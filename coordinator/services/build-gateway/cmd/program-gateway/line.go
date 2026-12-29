@@ -19,11 +19,15 @@ func buildLine(_ context.Context, p parts) (line.Lines, func(chi.Router), error)
 	case !on:
 		return nil, off(line.Path, "/v1/programs/{id}/http", "/v1/programs/{id}/http/*"), nil
 	}
+	customers, err := p.customers("programs")
+	if err != nil {
+		return nil, nil, err
+	}
 	lines, err := line.NewServer(p.logger, p.computers, line.NewStore(p.pool))
 	if err != nil {
 		return nil, nil, err
 	}
-	toProgram := door.New(p.logger, p.customers, p.directory, lines)
+	toProgram := door.New(p.logger, customers, p.directory, lines)
 	return lines, func(r chi.Router) {
 		r.Handle(line.Path, lines)
 		r.Handle("/v1/programs/{id}/http", toProgram)
