@@ -55,6 +55,46 @@ func (l *Ledger) ages(t *testing.T, by time.Duration) {
 	}
 }
 
+// A loop of a customer cannot use up all of its credit in an hour: the calls of a workspace have a limit for a day,
+// whichever key and model they have. What is open counts with the most that it may cost.
+func TestCallsForAIHaveALimitForADay(t *testing.T) {
+	limits := wide
+	limits.AIPerDay = 100 * unit
+	l := fresh(t, limits)
+	ws := l.funded(t, 20)
+	refused := func(c AICall) {
+		t.Helper()
+		no := (*Refusal)(nil)
+		if _, err := l.BeginAI(t.Context(), c); !errors.As(err, &no) || no.Code != DailyLimitReached || no.Needed != 100*unit {
+			t.Errorf("%d units more: %v", c.Units, err)
+		}
+	}
+
+	first, other := aCall(ws, 60), aCall(ws, 40)
+	other.APIKey = "another"
+	l.begins(t, first)
+	refused(aCall(ws, 41))
+	l.begins(t, other)
+	refused(first.next(1))
+	l.begins(t, other)     // one that is open goes on, also when it is asked twice
+	l.ends(t, first, 5, 5) // it gives back what it did not use
+	l.begins(t, first.next(55))
+	refused(first.next(1))
+	l.begins(t, aCall(l.funded(t, 20), 100)) // another workspace has its own
+
+	// A day after the end of a hold its calls count no more.
+	l.ends(t, other, 40, 40)
+	l.ages(t, 31*time.Minute) // the open one is lost, and free
+	if _, err := l.pool.Exec(t.Context(), `UPDATE credit_hold SET closed_at = closed_at - interval '23 hours'`); err != nil {
+		t.Fatal(err)
+	}
+	refused(aCall(ws, 56))
+	if _, err := l.pool.Exec(t.Context(), `UPDATE credit_hold SET closed_at = closed_at - interval '2 hours'`); err != nil {
+		t.Fatal(err)
+	}
+	l.begins(t, aCall(ws, 100))
+}
+
 // leaves checks what can be spent and what is held.
 func (l *Ledger) leaves(t *testing.T, ws uuid.UUID, available, reserved int64) {
 	t.Helper()

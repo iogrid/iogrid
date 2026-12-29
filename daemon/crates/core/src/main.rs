@@ -17,12 +17,14 @@
 //!  * `iogridd stop`              — end the running daemon.
 //!  * `iogridd connect`           — open the page that connects this Mac with an account, or
 //!    where the owner of a connected one chooses what it does.
+//!  * `iogridd services`          — open the page on which the owner of a Mac lets it run ioGrid's
+//!    AI models and help his iPhone with signing in.
 //!  * `iogridd update`            — take the new version that is there.
 //!  * `iogridd uninstall`         — remove service unit + state dir.
 //!  * `iogridd version`           — print version + commit + target triple.
 //!
 //! On macOS the daemon is a service with an account of its own. `status`, `signing-key`,
-//! `pause`, `resume`, `stop`, `update` and `ios-image` reach it through its socket ([`ask_service`]),
+//! `pause`, `resume`, `stop`, `connect`, `services`, `update` and `ios-image` reach it through its socket ([`ask_service`]),
 //! and what writes into its state folder needs sudo ([`as_the_service`]).
 
 use std::path::{Path, PathBuf};
@@ -230,6 +232,23 @@ enum Cmd {
         #[arg(long)]
         print: bool,
     },
+    /// Open the page "What this Mac does" in your browser: ioGrid's AI models, and help with
+    /// signing in to Apple. Both are off until you switch them on there. The page counts for as
+    /// long as this runs. Only on a Mac.
+    Services {
+        /// Open it at the switch for help with signing in.
+        #[arg(long)]
+        sign_in: bool,
+    },
+    /// What launchd starts in the session of the person who installed iogridd, while help with
+    /// signing in is on: it asks macOS for the service.
+    #[cfg(target_os = "macos")]
+    #[command(hide = true)]
+    SignInReader,
+    /// What that starts for each question.
+    #[cfg(target_os = "macos")]
+    #[command(hide = true)]
+    SignInValues,
     /// What launchd starts for each virtual machine.
     #[cfg(unix)]
     #[command(hide = true)]
@@ -359,9 +378,31 @@ fn main() -> Result<()> {
         let state_dir = cli.state_dir.unwrap_or_else(default_state_dir);
         return Ok(iogrid_platform_mac::update_host::host(&state_dir)?);
     }
+    // Before there is a log: nothing of what they carry gets into one.
+    #[cfg(target_os = "macos")]
+    if matches!(cli.command, Some(Cmd::SignInValues)) {
+        use std::io::Write;
+        std::process::exit(match iogrid_sign_in_help::this_mac::values() {
+            Ok(values) => i32::from(std::io::stdout().write_all(&values).is_err()),
+            Err(iogrid_sign_in_help::No::Macos) => iogrid_core::reader::NOT_THIS_MACOS,
+            Err(_) => 1,
+        });
+    }
+    #[cfg(target_os = "macos")]
+    if matches!(cli.command, Some(Cmd::SignInReader)) {
+        return runtime()?.block_on(sign_in_reader());
+    }
     if matches!(cli.command, Some(Cmd::Installer)) {
         use std::io::Write;
         return Ok(std::io::stdout().write_all(INSTALLER.as_bytes())?);
+    }
+    // Before the service of Windows, which runs all of its life in the next lines.
+    if !goes_on_after_a_fault(cli.command.as_ref()) {
+        let say = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |fault| {
+            say(fault);
+            std::process::abort();
+        }));
     }
     #[cfg(windows)]
     if matches!(cli.command, None | Some(Cmd::Run)) && windows_service::run_as_service()? {
@@ -370,6 +411,18 @@ fn main() -> Result<()> {
     init_tracing(matches!(cli.command, Some(Cmd::SigningKey)));
     tracing::debug!(version = env!("CARGO_PKG_VERSION"), "iogridd begins");
     runtime()?.block_on(dispatch(cli))
+}
+
+/// Half of a daemon is worse than none: its service manager starts it again, whole. The place for programs is
+/// the exception, because the programs of all customers on this computer end with it.
+fn goes_on_after_a_fault(command: Option<&Cmd>) -> bool {
+    #[cfg(target_os = "linux")]
+    return matches!(command, Some(Cmd::PlaceHost { .. }));
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = command;
+        false
+    }
 }
 
 fn runtime() -> Result<tokio::runtime::Runtime> {
@@ -429,11 +482,18 @@ async fn dispatch(cli: Cli) -> Result<()> {
             disk,
             run,
         }) => {
+            // As in the program that asks it. Without them the usual server says which address this home has.
+            let config = DaemonConfig::read(&state_dir).unwrap_or_else(|_| {
+                tracing::warn!("the settings of iogridd cannot be read, the usual ones count");
+                DaemonConfig::default()
+            });
             let host = iogrid_workload_program::host::Host {
                 tools,
                 disk,
                 run,
                 account,
+                server: config.coordinator_url,
+                public_ip: config.vpn.public_ip.trim().parse().ok(),
             };
             host.work().await.map_err(anyhow::Error::msg)
         }
@@ -452,6 +512,9 @@ async fn dispatch(cli: Cli) -> Result<()> {
         }
         Some(Cmd::Installer) => unreachable!("main does it"),
         Some(Cmd::Connect { print }) => run_connect(&state_dir, print).await,
+        Some(Cmd::Services { sign_in }) => run_services(&state_dir, sign_in).await,
+        #[cfg(target_os = "macos")]
+        Some(Cmd::SignInReader | Cmd::SignInValues) => unreachable!("main does it"),
         Some(Cmd::Uninstall) => run_uninstall(cli.state_dir).await,
         #[cfg(target_os = "macos")]
         Some(Cmd::CleanUp) => {
@@ -639,7 +702,7 @@ fn not_as_root_in_a_home(state_dir: &Path) -> Result<()> {
     Ok(())
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(unix)]
 fn my_uid() -> Result<u32> {
     let out = std::process::Command::new("/usr/bin/id")
         .arg("-u")
@@ -777,7 +840,6 @@ fn is_our_page(address: &str) -> bool {
 
 /// Open the page for this Mac in the browser of the person who runs this.
 async fn run_connect(state_dir: &Path, print: bool) -> Result<()> {
-    use std::io::Write;
     let socket = service_socket(state_dir)
         .context("this is for the service of a Mac. Get the command for this machine at https://iogrid.org/onboard")?;
     let mut address = String::new();
@@ -790,8 +852,13 @@ async fn run_connect(state_dir: &Path, print: bool) -> Result<()> {
         is_our_page(&address),
         "the service did not answer with a page of https://iogrid.org, so nothing is opened"
     );
-    // Everybody on this Mac can read a command line, and the secret is in the address. So it
-    // goes over the standard input.
+    open_in_browser(&address)
+}
+
+/// Everybody on this Mac can read a command line, and there is a secret in the address. So it
+/// goes over the standard input.
+fn open_in_browser(address: &str) -> Result<()> {
+    use std::io::Write;
     let mut child = std::process::Command::new(OSASCRIPT)
         .arg("-")
         .stdin(std::process::Stdio::piped())
@@ -802,6 +869,96 @@ async fn run_connect(state_dir: &Path, print: bool) -> Result<()> {
     drop(to);
     anyhow::ensure!(child.wait()?.success(), "the browser did not open");
     println!("Your browser opens. Go on there.");
+    Ok(())
+}
+
+#[cfg(not(unix))]
+async fn run_services(_: &Path, _: bool) -> Result<()> {
+    anyhow::bail!("only a Mac has such a page")
+}
+
+/// Open the page "What this Mac does", and stay for as long as it counts: it opens anew when the
+/// service has started again, and ends with this program. When the service needs somebody who asks
+/// macOS, that is put into the session of this person. `sign_in`: the page begins at that switch.
+#[cfg(unix)]
+async fn run_services(state_dir: &Path, sign_in: bool) -> Result<()> {
+    use iogrid_core::control::{ask, Answer, Ask};
+    use iogrid_core::services::{is_this_page, Secret, PUT_READER};
+    /// The service starts again when the first switch changes, and launchd may take a while.
+    const STARTS: std::time::Duration = std::time::Duration::from_secs(120);
+    /// A service that ends again and again shall not fill the browser with pages.
+    const PAGES: u32 = 5;
+
+    let socket = service_socket(state_dir).context("only a Mac has such a page")?;
+    let me = my_uid()?;
+    anyhow::ensure!(
+        me != 0,
+        "run this without sudo: the page opens in your own browser"
+    );
+    let put_reader = || -> Result<()> {
+        let home = std::env::var_os("HOME").context("there is no home folder")?;
+        let program = std::env::current_exe()?;
+        let mac = iogrid_platform_mac::service::Mac::default();
+        Ok(mac.put_agent(Path::new(&home), me, &program)?)
+    };
+    let mut pages = 0;
+    let mut answered = std::time::Instant::now();
+    loop {
+        // A new one each time. While the service starts again, a program of another account can listen in its
+        // place, and the page that is open says its secret to whoever does. So that one must be worth nothing
+        // to the service that comes.
+        let secret = Secret::default();
+        let question = Ask::Services {
+            secret: secret.clone(),
+        };
+        let mut opened = false;
+        let hear = |line: &str| {
+            answered = std::time::Instant::now();
+            if line == PUT_READER {
+                if let Err(e) = put_reader() {
+                    eprintln!("The part that asks macOS for this Mac does not start: {e:#}");
+                }
+            } else if !opened {
+                opened = true;
+                pages += 1;
+                let done = if is_this_page(line) {
+                    let at = if sign_in { "&help" } else { "" };
+                    open_in_browser(&format!("{line}#{}{at}", secret.as_str()))
+                } else {
+                    Err(anyhow::anyhow!("the service did not answer with its page"))
+                };
+                if let Err(e) = done {
+                    // Without a page there is nothing to wait for.
+                    eprintln!("Error: {e:#}");
+                    std::process::exit(1);
+                }
+            }
+        };
+        match ask(&socket, &question, hear).await {
+            Answer::Done(_) => return Ok(()),
+            Answer::No(why) => anyhow::bail!(why),
+            Answer::Nobody(why) if pages == 0 || pages == PAGES || answered.elapsed() > STARTS => {
+                println!("iogridd does not run: {why}");
+                std::process::exit(Health::NotRunning(why).exit_code());
+            }
+            Answer::Nobody(_) => tokio::time::sleep(std::time::Duration::from_millis(500)).await,
+        }
+    }
+}
+
+/// See [`iogrid_core::reader`]. launchd starts it again whenever it ends.
+#[cfg(target_os = "macos")]
+async fn sign_in_reader() -> Result<()> {
+    use iogrid_platform_mac::service;
+    println!("started");
+    let program = std::env::current_exe()?;
+    let ended = iogrid_core::reader::read(&service::socket(), &program).await;
+    println!("ended");
+    // It is switched off, or ioGrid is not on this Mac any more.
+    if matches!(ended, Ok(true)) || !service::installed_by().exists() {
+        let home = std::env::var_os("HOME").context("there is no home folder")?;
+        service::Mac::default().take_agent(Path::new(&home), my_uid()?)?;
+    }
     Ok(())
 }
 

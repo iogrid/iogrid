@@ -351,20 +351,21 @@ func (p *pgStore) AssignmentsForWorkload(ctx context.Context, workloadID string)
 	return scanAssignments(rows)
 }
 
-func (p *pgStore) DeliverAssignments(ctx context.Context, providerID string, part Part) ([]*Assignment, error) {
+func (p *pgStore) DeliverAssignments(ctx context.Context, providerID string, part Part, runs []string) ([]*Assignment, error) {
 	// One UPDATE both stamps and returns the rows, so an attempt is either
 	// delivered here or released by the sweep (UpdateAttempt), never both: the
 	// loser waits on the row lock and then no longer matches. Mirrors memStore.
 	rows, err := p.pool.Query(ctx, `
 		UPDATE workload_assignments
-		   SET last_seen_at = $2, delivered_at = COALESCE(delivered_at, $2)
+		   SET last_seen_at = CASE WHEN $3::text[] IS NULL OR latest_status = 'dispatched' OR id::text = ANY ($3) THEN $2 ELSE last_seen_at END,
+		       delivered_at = COALESCE(delivered_at, $2)
 		 WHERE provider_id = $1
 		   AND latest_status IN ('dispatched', 'running')
 		   AND workload_id IN (
 		       SELECT id FROM workloads
 		        WHERE type IN `+typesOf[part]+` AND status IN ('dispatched', 'running'))
 		RETURNING `+assignmentCols,
-		providerID, time.Now().UTC())
+		providerID, time.Now().UTC(), runs)
 	if err != nil {
 		return nil, fmt.Errorf("deliver assignments: %w", err)
 	}
@@ -462,7 +463,7 @@ const (
 	setPrograms = `processor = EXCLUDED.processor, program_cpus = EXCLUDED.program_cpus, program_memory_mib = EXCLUDED.program_memory_mib,
 		    program_card_memory_mib = EXCLUDED.program_card_memory_mib, program_disk_mib = EXCLUDED.program_disk_mib,
 		    program_internet = EXCLUDED.program_internet, country = CASE WHEN $26 THEN build_macs.country ELSE EXCLUDED.country END, address = EXCLUDED.address,
-		    program_ai = EXCLUDED.program_ai, program_poll_at = EXCLUDED.program_poll_at`
+		    program_ai = EXCLUDED.program_ai, program_poll_at = EXCLUDED.program_poll_at, program_guard = EXCLUDED.program_guard`
 )
 
 // saysNoMemory is the memory_mib of a Mac that did not say it.
@@ -498,9 +499,9 @@ func (p *pgStore) SaveMac(ctx context.Context, m *Mac) error {
 	}
 	err := p.pool.QueryRow(ctx, `
 		INSERT INTO build_macs (provider_id, protocol, native, max_builds, cannot_build, cannot_fetch, images, cannot_start, last_poll_at, trusted, owner_user_id, platforms, memory_mib, off_done, renews,
-		                        processor, program_cpus, program_memory_mib, program_card_memory_mib, program_disk_mib, program_internet, country, address, program_ai, program_poll_at)
+		                        processor, program_cpus, program_memory_mib, program_card_memory_mib, program_disk_mib, program_internet, country, address, program_ai, program_poll_at, program_guard)
 		VALUES ($1, $2, $3, $4, $5, $6, COALESCE($7::text[], '{}'), COALESCE($8::text[], '{}'), $9, $10, $11, COALESCE($12::text[], '{ios}'), $13, $14, $15,
-		        $16, $17, $18, $19, $20, $21, $22, $23, COALESCE($24::text[], '{}'), $25)
+		        $16, $17, $18, $19, $20, $21, $22, $23, COALESCE($24::text[], '{}'), $25, $27)
 		ON CONFLICT (provider_id) DO UPDATE
 		SET protocol = EXCLUDED.protocol,
 		    trusted = CASE WHEN $26 THEN build_macs.trusted ELSE EXCLUDED.trusted END,
@@ -509,7 +510,7 @@ func (p *pgStore) SaveMac(ctx context.Context, m *Mac) error {
 		m.ProviderID, m.Protocol, m.Native, m.MaxBuilds, m.CannotBuild, m.CannotFetch, m.Images, m.CannotStart, builds,
 		m.Trusted, m.OwnerUserID, platforms, mib, m.OffDone, m.Renews,
 		m.Program.Processor, m.Program.CPUs, m.Program.MemoryMiB, m.Program.CardMemoryMiB, m.Program.DiskMiB, m.Program.Internet,
-		m.Country, m.Address, m.Program.AI, programs, m.TrustUnknown).Scan(&m.MacOS, &m.OffOrder, &m.OffPlatforms, &m.OffDone)
+		m.Country, m.Address, m.Program.AI, programs, m.TrustUnknown, m.Program.Guard).Scan(&m.MacOS, &m.OffOrder, &m.OffPlatforms, &m.OffDone)
 	if err != nil {
 		return fmt.Errorf("save Mac: %w", err)
 	}
@@ -554,7 +555,7 @@ const selectMacs = `
 		SELECT provider_id, protocol, native, max_builds, cannot_build, cannot_fetch, images, cannot_start, last_poll_at, trusted, owner_user_id, macos, platforms, memory_mib,
 		       off_order, off_platforms, off_done, renews,
 		       processor, program_cpus, program_memory_mib, program_card_memory_mib, program_disk_mib, program_internet, country, address,
-		       program_ai, program_poll_at
+		       program_ai, program_poll_at, program_guard
 		  FROM build_macs`
 
 func scanMac(row pgx.CollectableRow) (Mac, error) {
@@ -564,7 +565,7 @@ func scanMac(row pgx.CollectableRow) (Mac, error) {
 		&m.CannotStart, &builds, &m.Trusted, &m.OwnerUserID, &m.MacOS, &m.Platforms, &m.MemoryMiB,
 		&m.OffOrder, &m.OffPlatforms, &m.OffDone, &m.Renews,
 		&m.Program.Processor, &m.Program.CPUs, &m.Program.MemoryMiB, &m.Program.CardMemoryMiB, &m.Program.DiskMiB, &m.Program.Internet,
-		&m.Country, &m.Address, &m.Program.AI, &programs)
+		&m.Country, &m.Address, &m.Program.AI, &programs, &m.Program.Guard)
 	if builds != nil {
 		m.LastPollAt = *builds
 	}
@@ -636,13 +637,19 @@ func (p *pgStore) UpdateAttempt(ctx context.Context, workloadID, attemptID strin
 		if err != nil {
 			return err
 		}
+		w.forget(next)
 		res, err := marshalSpec(w.Result)
 		if err != nil {
 			return fmt.Errorf("marshal result: %w", err)
 		}
+		program, err := marshalSpec(w.Program)
+		if err != nil {
+			return fmt.Errorf("marshal the program: %w", err)
+		}
 		if _, err := tx.Exec(ctx,
-			`UPDATE workloads SET status = $2, started_at = $3, finished_at = $4, result = $5, given_back = $6, not_begun = $7, given_back_at = $8 WHERE id = $1`,
-			wid, string(w.Status), nullTime(w.StartedAt), nullTime(w.FinishedAt), res, w.GivenBack, w.NotBegun, nullTime(w.GivenBackAt)); err != nil {
+			`UPDATE workloads SET status = $2, started_at = $3, finished_at = $4, result = $5, given_back = $6, not_begun = $7, given_back_at = $8,
+			        program_spec = $9 WHERE id = $1`,
+			wid, string(w.Status), nullTime(w.StartedAt), nullTime(w.FinishedAt), res, w.GivenBack, w.NotBegun, nullTime(w.GivenBackAt), program); err != nil {
 			return fmt.Errorf("update workload: %w", err)
 		}
 		if next != nil {
@@ -660,7 +667,7 @@ func writeAttempt(ctx context.Context, tx pgx.Tx, a *Assignment) error {
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
 		ON CONFLICT (id) DO UPDATE
 		SET accepted = EXCLUDED.accepted, latest_status = EXCLUDED.latest_status,
-		    rejection_reason = EXCLUDED.rejection_reason,
+		    rejection_reason = EXCLUDED.rejection_reason, image = EXCLUDED.image,
 		    delivered_at = EXCLUDED.delivered_at, last_seen_at = EXCLUDED.last_seen_at, stage = EXCLUDED.stage`,
 		a.ID, a.WorkloadID, a.ProviderID, a.CreatedAt, nullTime(a.Deadline),
 		a.Accepted, string(a.LatestStatus), a.RejectionReason,

@@ -78,6 +78,13 @@ export class ApiKey extends Message<ApiKey> {
    */
   revokedAt?: Timestamp;
 
+  /**
+   * The one thing that the key is good for, "ai" or "programs"; empty: all but programs.
+   *
+   * @generated from field: string scope = 9;
+   */
+  scope = "";
+
   constructor(data?: PartialMessage<ApiKey>) {
     super();
     proto3.util.initPartial(data, this);
@@ -94,6 +101,7 @@ export class ApiKey extends Message<ApiKey> {
     { no: 6, name: "created_at", kind: "message", T: Timestamp },
     { no: 7, name: "last_used_at", kind: "message", T: Timestamp },
     { no: 8, name: "revoked_at", kind: "message", T: Timestamp },
+    { no: 9, name: "scope", kind: "scalar", T: 9 /* ScalarType.STRING */ },
   ]);
 
   static fromBinary(bytes: Uint8Array, options?: Partial<BinaryReadOptions>): ApiKey {
@@ -127,6 +135,21 @@ export class CreateApiKeyRequest extends Message<CreateApiKeyRequest> {
    */
   label = "";
 
+  /**
+   * The one thing that the key is good for, "ai" or "programs"; empty: all but programs.
+   *
+   * @generated from field: string scope = 3;
+   */
+  scope = "";
+
+  /**
+   * The person who makes it. A call at this person's own computer is free, and the key ends with
+   * the person's account. Empty when the caller does not say.
+   *
+   * @generated from field: iogrid.common.v1.UUID user_id = 4;
+   */
+  userId?: UUID;
+
   constructor(data?: PartialMessage<CreateApiKeyRequest>) {
     super();
     proto3.util.initPartial(data, this);
@@ -137,6 +160,8 @@ export class CreateApiKeyRequest extends Message<CreateApiKeyRequest> {
   static readonly fields: FieldList = proto3.util.newFieldList(() => [
     { no: 1, name: "workspace_id", kind: "message", T: UUID },
     { no: 2, name: "label", kind: "scalar", T: 9 /* ScalarType.STRING */ },
+    { no: 3, name: "scope", kind: "scalar", T: 9 /* ScalarType.STRING */ },
+    { no: 4, name: "user_id", kind: "message", T: UUID },
   ]);
 
   static fromBinary(bytes: Uint8Array, options?: Partial<BinaryReadOptions>): CreateApiKeyRequest {
@@ -374,6 +399,14 @@ export class ValidateApiKeyRequest extends Message<ValidateApiKeyRequest> {
    */
   apiKey = "";
 
+  /**
+   * What the caller lets this key in for: "ai" or "programs". A key with a scope is valid only for a
+   * caller that names this scope, so one that names nothing never takes it.
+   *
+   * @generated from field: string scope = 2;
+   */
+  scope = "";
+
   constructor(data?: PartialMessage<ValidateApiKeyRequest>) {
     super();
     proto3.util.initPartial(data, this);
@@ -383,6 +416,7 @@ export class ValidateApiKeyRequest extends Message<ValidateApiKeyRequest> {
   static readonly typeName = "iogrid.billing.v1.ValidateApiKeyRequest";
   static readonly fields: FieldList = proto3.util.newFieldList(() => [
     { no: 1, name: "api_key", kind: "scalar", T: 9 /* ScalarType.STRING */ },
+    { no: 2, name: "scope", kind: "scalar", T: 9 /* ScalarType.STRING */ },
   ]);
 
   static fromBinary(bytes: Uint8Array, options?: Partial<BinaryReadOptions>): ValidateApiKeyRequest {
@@ -473,6 +507,20 @@ export class ValidateApiKeyResponse extends Message<ValidateApiKeyResponse> {
    */
   resolvedAt?: Timestamp;
 
+  /**
+   * The id of the key, never the key.
+   *
+   * @generated from field: iogrid.common.v1.UUID key_id = 10;
+   */
+  keyId?: UUID;
+
+  /**
+   * Who has made the key; empty when nobody knows.
+   *
+   * @generated from field: iogrid.common.v1.UUID user_id = 11;
+   */
+  userId?: UUID;
+
   constructor(data?: PartialMessage<ValidateApiKeyResponse>) {
     super();
     proto3.util.initPartial(data, this);
@@ -490,6 +538,8 @@ export class ValidateApiKeyResponse extends Message<ValidateApiKeyResponse> {
     { no: 7, name: "kyc_verified", kind: "scalar", T: 8 /* ScalarType.BOOL */ },
     { no: 8, name: "suspended", kind: "scalar", T: 8 /* ScalarType.BOOL */ },
     { no: 9, name: "resolved_at", kind: "message", T: Timestamp },
+    { no: 10, name: "key_id", kind: "message", T: UUID },
+    { no: 11, name: "user_id", kind: "message", T: UUID },
   ]);
 
   static fromBinary(bytes: Uint8Array, options?: Partial<BinaryReadOptions>): ValidateApiKeyResponse {

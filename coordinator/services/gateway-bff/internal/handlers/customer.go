@@ -54,7 +54,7 @@ func (a *API) CreateAPIKey(w http.ResponseWriter, r *http.Request) {
 	if !a.mayChange(w, r, wsID) {
 		return
 	}
-	k, err := a.APIKeyStore.Create(r.Context(), wsID, body.Label)
+	k, err := a.APIKeyStore.Create(r.Context(), wsID, claims.UserID(), body.Label)
 	if err != nil {
 		writeFault(w, r, err)
 		return

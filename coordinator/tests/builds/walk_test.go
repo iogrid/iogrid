@@ -54,6 +54,16 @@ func (m *mac) agrees(t *testing.T) {
 	}
 }
 
+// alone says that the computers of the parts before this one have been gone for days. They all ended in the same second,
+// and the queue would take that for an outage of ours: for ten minutes no program would leave its computer.
+func (w *world) alone(t *testing.T) {
+	t.Helper()
+	if _, err := w.workloads.db.Exec(t.Context(), `UPDATE build_macs SET last_poll_at = last_poll_at - interval '2 days',
+		program_poll_at = program_poll_at - interval '2 days'`); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // silent says that nobody has heard of this computer for two minutes.
 func (m *mac) silent(t *testing.T) {
 	t.Helper()
@@ -145,6 +155,7 @@ func (w *world) running(t *testing.T, owner user) []runningNow {
 // wholeWay: a customer orders with the tool. His pages show the program and the door leads to it. Its computer
 // vanishes, another one takes over, and all three balances are right.
 func wholeWay(t *testing.T, w *world) {
+	w.alone(t)
 	tool := func(args ...string) *tool {
 		return w.program(t, t.TempDir(), nil, filepath.Join(w.bin, "iogrid"), args...)
 	}
@@ -193,7 +204,7 @@ func wholeWay(t *testing.T, w *world) {
 		logs := tool("logs", "echo")
 		logs.exits(t, 0)
 		log := logs.log.String()
-		return strings.HasPrefix(log, "started\n") && strings.HasSuffix(log, "POST /a/b?c=d\n")
+		return strings.HasPrefix(log, "started\n") && strings.Contains(log, "\nPOST /a/b?c=d\n")
 	})
 
 	// It has run for 3 minutes and 10 seconds when somebody pulls the plug, and nobody has heard of the computer in
@@ -260,6 +271,7 @@ func wholeWay(t *testing.T, w *world) {
 // wholeWayAI: the same for the door for AI. The model is one of ioGrid's own programs on a computer that ioGrid has
 // checked, and a customer pays for the answers alone.
 func wholeWayAI(t *testing.T, w *world) {
+	w.alone(t)
 	first := w.pc(t)
 	first.trust(t)
 	first.start(t)
@@ -272,7 +284,7 @@ func wholeWayAI(t *testing.T, w *world) {
 	// The new version of program-gateway knows the models, and the computers of one customer. They come to it by themselves.
 	second := w.pc(t)
 	w.lines.kill()
-	w.lines.env = append(w.lines.env, "PROGRAM_GATEWAY_AI=on", "PROGRAM_GATEWAY_AI_WORKSPACE="+ownWorkspace, "BILLING_SVC_URL="+w.billing.url(),
+	w.lines.env = append(w.lines.env, "PROGRAM_GATEWAY_AI=on", "PROGRAM_GATEWAY_AI_WORKSPACE="+ownWorkspace,
 		"PROGRAM_GATEWAY_AI_MODELS=gpt-oss-20b="+p.ID+" whisper-large-v3-turbo="+p.ID, "PROGRAM_GATEWAY_AI_ONLY_ON="+workspace+"="+first.id+","+second.id)
 	w.lines.start(t, w.bin)
 

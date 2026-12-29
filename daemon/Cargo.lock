@@ -1323,7 +1323,7 @@ dependencies = [
 
 [[package]]
 name = "iogrid-anti-abuse"
-version = "0.1.10"
+version = "0.1.12"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1338,23 +1338,30 @@ dependencies = [
 
 [[package]]
 name = "iogrid-core"
-version = "0.1.10"
+version = "0.1.12"
 dependencies = [
  "anyhow",
  "async-trait",
  "axum",
  "base64",
  "boringtun",
+ "bytes",
  "chrono",
  "clap",
  "futures",
+ "futures-util",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
  "iogrid-anti-abuse",
  "iogrid-line",
+ "iogrid-pass",
  "iogrid-platform-linux",
  "iogrid-platform-mac",
  "iogrid-platform-windows",
  "iogrid-routing",
  "iogrid-scheduler",
+ "iogrid-sign-in-help",
  "iogrid-transport",
  "iogrid-ui-bridge",
  "iogrid-wipe",
@@ -1362,8 +1369,11 @@ dependencies = [
  "iogrid-workload-ios",
  "iogrid-workload-program",
  "parking_lot",
+ "qrcodegen",
+ "rand 0.8.6",
  "rcgen",
  "reqwest",
+ "ring",
  "rustls",
  "serde",
  "serde_json",
@@ -1373,16 +1383,18 @@ dependencies = [
  "thiserror",
  "tokio",
  "tokio-stream",
+ "tokio-tungstenite",
  "toml",
  "tracing",
  "tracing-subscriber",
  "uuid",
  "windows-service",
+ "zeroize",
 ]
 
 [[package]]
 name = "iogrid-line"
-version = "0.1.10"
+version = "0.1.12"
 dependencies = [
  "async-trait",
  "bytes",
@@ -1409,7 +1421,7 @@ dependencies = [
 
 [[package]]
 name = "iogrid-pass"
-version = "0.1.10"
+version = "0.1.12"
 dependencies = [
  "aes",
  "aes-gcm",
@@ -1433,7 +1445,7 @@ dependencies = [
 
 [[package]]
 name = "iogrid-platform-linux"
-version = "0.1.10"
+version = "0.1.12"
 dependencies = [
  "anyhow",
  "serde",
@@ -1444,7 +1456,7 @@ dependencies = [
 
 [[package]]
 name = "iogrid-platform-mac"
-version = "0.1.10"
+version = "0.1.12"
 dependencies = [
  "anyhow",
  "libc",
@@ -1457,7 +1469,7 @@ dependencies = [
 
 [[package]]
 name = "iogrid-platform-windows"
-version = "0.1.10"
+version = "0.1.12"
 dependencies = [
  "anyhow",
  "serde",
@@ -1468,7 +1480,7 @@ dependencies = [
 
 [[package]]
 name = "iogrid-routing"
-version = "0.1.10"
+version = "0.1.12"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1495,7 +1507,7 @@ dependencies = [
 
 [[package]]
 name = "iogrid-scheduler"
-version = "0.1.10"
+version = "0.1.12"
 dependencies = [
  "chrono",
  "parking_lot",
@@ -1507,8 +1519,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "iogrid-sign-in-help"
+version = "0.1.12"
+dependencies = [
+ "async-trait",
+ "chrono",
+ "hpke",
+ "iogrid-line",
+ "iogrid-pass",
+ "iogrid-transport",
+ "parking_lot",
+ "rand 0.8.6",
+ "ring",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "zeroize",
+]
+
+[[package]]
 name = "iogrid-transport"
-version = "0.1.10"
+version = "0.1.12"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1543,7 +1576,7 @@ dependencies = [
 
 [[package]]
 name = "iogrid-ui-bridge"
-version = "0.1.10"
+version = "0.1.12"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1567,11 +1600,11 @@ dependencies = [
 
 [[package]]
 name = "iogrid-wipe"
-version = "0.1.10"
+version = "0.1.12"
 
 [[package]]
 name = "iogrid-workload-ai"
-version = "0.1.10"
+version = "0.1.12"
 dependencies = [
  "async-trait",
  "axum",
@@ -1594,7 +1627,7 @@ dependencies = [
 
 [[package]]
 name = "iogrid-workload-ios"
-version = "0.1.10"
+version = "0.1.12"
 dependencies = [
  "axum",
  "base64",
@@ -1618,7 +1651,7 @@ dependencies = [
 
 [[package]]
 name = "iogrid-workload-program"
-version = "0.1.10"
+version = "0.1.12"
 dependencies = [
  "async-trait",
  "axum",
@@ -2076,6 +2109,12 @@ checksum = "52c2c1bf36ddb1a1c396b3601a3cec27c2462e45f07c386894ec3ccf5332bd16"
 dependencies = [
  "prost",
 ]
+
+[[package]]
+name = "qrcodegen"
+version = "1.8.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4339fc7a1021c9c1621d87f5e3505f2805c8c105420ba2f2a4df86814590c142"
 
 [[package]]
 name = "quinn"

@@ -127,7 +127,15 @@ CREATE TABLE IF NOT EXISTS program_runs (
     ended_at     TIMESTAMPTZ
 );
 CREATE UNIQUE INDEX IF NOT EXISTS program_runs_live ON program_runs (program_id, copy) WHERE ended_at IS NULL;
-CREATE INDEX IF NOT EXISTS program_runs_provider ON program_runs (provider_id) WHERE ended_at IS NULL;`)
+CREATE INDEX IF NOT EXISTS program_runs_provider ON program_runs (provider_id) WHERE ended_at IS NULL;
+ALTER TABLE programs
+    ADD COLUMN IF NOT EXISTS ours         BOOLEAN NOT NULL DEFAULT false; -- one of ioGrid's own: it goes first and costs nothing
+ALTER TABLE program_runs                                            -- all by program-gateway, for one with a port (proof.go)
+    ADD COLUMN IF NOT EXISTS answers_from TIMESTAMPTZ,              -- its first good answer
+    ADD COLUMN IF NOT EXISTS answers_to   TIMESTAMPTZ,              -- its last one
+    ADD COLUMN IF NOT EXISTS silent_secs  INTEGER NOT NULL DEFAULT 0, -- between the two, without any
+    ADD COLUMN IF NOT EXISTS asked_since  TIMESTAMPTZ,              -- the first question in a row without a good answer
+    ADD COLUMN IF NOT EXISTS asked_at     TIMESTAMPTZ;              -- the last question`)
 	if err != nil {
 		return fmt.Errorf("programs: ensure schema: %w", err)
 	}

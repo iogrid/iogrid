@@ -61,6 +61,9 @@ func (f *failure) write(w http.ResponseWriter) {
 // refuse says no before the call has gone to a computer. Whoever is still sending a sound hears it too.
 func (f *failure) refuse(w http.ResponseWriter, r *http.Request) {
 	if f.status != http.StatusRequestTimeout {
+		if b, ok := r.Body.(*body); ok { // what is only read away takes no memory (room.go)
+			r.Body = b.ReadCloser
+		}
 		sharedserver.ReadOn(w, r, 2*maxSound)
 	}
 	f.write(w)

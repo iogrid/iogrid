@@ -17,6 +17,7 @@ path = "src/lib.rs"
 test-ca = []
 
 [dependencies]
+async-trait = { workspace = true }
 bytes = { workspace = true }
 futures-util = { version = "0.3", default-features = false, features = ["sink"] }
 http-body-util = "0.1"
@@ -37,7 +38,6 @@ url = { workspace = true }
 webpki-roots = "1"
 
 [dev-dependencies]
-async-trait = { workspace = true }
 hyper = { workspace = true, features = ["client"] }
 iogrid-workload-program = { workspace = true, features = ["made-up"] }
 rcgen = { version = "0.13", default-features = false, features = ["pem", "ring"] }

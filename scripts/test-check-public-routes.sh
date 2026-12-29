@@ -144,7 +144,7 @@ http_route() { # <filters of the rule> [<filters of the backend>]
 }
 
 build_route() { # <what may stand behind the id> <filters of the rule> [<the last call of an iPhone>] [<one more match>]
-  printf -- '---\nkind: HTTPRoute\nmetadata: {name: extra, namespace: iogrid}\nspec: {hostnames: [build.iogrid.org], rules: [{matches: [{path: {type: RegularExpression, value: "^/v1/builds(/[^/]+(%s)?)?$"}}, {path: {type: Exact, value: /v1/xcode-versions}}, {path: {type: RegularExpression, value: "^/v1/demos(/[^/]+(/state)?)?$"}}, {path: {type: RegularExpression, value: "^/v1/programs(/[^/]+(/logs)?)?$"}}, {path: {type: RegularExpression, value: "^/v1/phones(/apps(/[0-9a-f]{32})?|/[0-9a-f]{32}(/(apps|open|pause)|/openings/[0-9]{1,18}/(begin|data|apps|done))?)?$"}}, {path: {type: RegularExpression, value: "^/v1/install-links/(lookup|download)$"}}, {path: {type: RegularExpression, value: "^/v1/install-files/[^/]+/[^/]+$"}}, {path: {type: Exact, value: /v1/installs}}, {path: {type: Exact, value: /v1/installs/events}}, {path: {type: Exact, value: /v1/installs/current}}, {path: {type: Exact, value: /v1/installs/current/app}}, {path: {type: Exact, value: %s}}%s], filters: [%s], backendRefs: [{name: build-gateway}]}]}\n' \
+  printf -- '---\nkind: HTTPRoute\nmetadata: {name: extra, namespace: iogrid}\nspec: {hostnames: [build.iogrid.org], rules: [{matches: [{path: {type: RegularExpression, value: "^/v1/builds(/[^/]+(%s)?)?$"}}, {path: {type: Exact, value: /v1/xcode-versions}}, {path: {type: RegularExpression, value: "^/v1/device/(code|token)$"}}, {path: {type: RegularExpression, value: "^/v1/demos(/[^/]+(/state)?)?$"}}, {path: {type: RegularExpression, value: "^/v1/programs(/[^/]+(/logs)?)?$"}}, {path: {type: RegularExpression, value: "^/v1/phones(/apps(/[0-9a-f]{32})?|/[0-9a-f]{32}(/(apps|open|pause)|/openings/[0-9]{1,18}/(begin|data|apps|done))?)?$"}}, {path: {type: RegularExpression, value: "^/v1/install-links/(lookup|download)$"}}, {path: {type: RegularExpression, value: "^/v1/install-files/[^/]+/[^/]+$"}}, {path: {type: Exact, value: /v1/installs}}, {path: {type: Exact, value: /v1/installs/events}}, {path: {type: Exact, value: /v1/installs/current}}, {path: {type: Exact, value: /v1/installs/current/app}}, {path: {type: Exact, value: %s}}%s], filters: [%s], backendRefs: [{name: build-gateway}]}]}\n' \
     "$1" "${3:-/v1/installs/current/rights}" "${4:+, {path: $4\}}" "$2"
 }
 
@@ -237,6 +237,21 @@ late() { # <what it does>
 for change in 'stripPrefix: {prefixes: [/v1]}' 'stripPrefixRegex: {regex: [/v1]}' 'replacePath: {path: /metrics}' 'replacePathRegex: {regex: ., replacement: /}' 'addPrefix: {prefix: /internal}' 'chain: {middlewares: [{name: x}]}' 'plugin: {x: {}}' 'somethingNew: {}' 'headers: {}, stripPrefix: {prefixes: [/v1]}'; do
   written fail "a middleware with ${change%%:*}" "leads to a service through late, which may change the path" "$built"' && Path(`/v1/builds`)' '' late "$(late "$change")"
 done
+# What the edge writes down of a request to a customer's own program.
+kept() { # <pass|fail> <name> <text> <rule for program-gateway> [<more in the route>]
+  expect "$1" "$2" "$3" "$(printf -- "---\nkind: IngressRoute\nmetadata: {name: extra, namespace: iogrid}\nspec: {routes: [{%s match: '%s', priority: 1, services: [{name: program-gateway}], middlewares: [{name: from-outside}]}]}\n" "${5:-}" "$4")"
+}
+theirs='PathRegexp(`^/v1/programs/[^/]+/http(/.*)?$`)' ai='PathRegexp(`^/v1/ai/(chat/completions|audio/speech)$`)' down='lets the edge write down build.iogrid.org/v1/programs/a/http,'
+kept pass "a program of a customer that the edge does not write down" ", 0 wrong" "$built && $theirs" 'observability: {accessLogs: false, tracing: false},'
+kept fail "one that it writes down" "$down" "$built && $theirs"
+kept fail "one that it writes down in a trace" "$down" "$built && $theirs" 'observability: {accessLogs: false},'
+kept fail "one that it writes down in its log" "$down" "$built && $theirs" 'observability: {accessLogs: true, tracing: false},'
+kept fail "one beside the door for AI" "$down" "$built && ($ai || $theirs)"
+kept pass "the door for AI alone" ", 0 wrong" "$built && $ai"
+place='PathRegexp(`^/v1/sign-in-help/[0-9a-f]{32}/(join|ask)$`)' down='lets the edge write down build.iogrid.org/v1/sign-in-help/'
+kept pass "the way to somebody's own Mac that the edge does not write down" ", 0 wrong" "$built && $place" 'observability: {accessLogs: false, tracing: false},'
+kept fail "one that it writes down in its log" "$down" "$built && $place" 'observability: {tracing: false},'
+kept fail "one to somebody's own Mac beside the door for AI" "$down" "$built && ($ai || $place)"
 written fail "a middleware that is in no file" "through late, which may change the path behind this check, or is in no file" "$built"' && Path(`/v1/builds`)' '' late
 for both in 'rateLimit: {average: 10}=stripPrefix: {prefixes: [/v1]}' 'stripPrefix: {prefixes: [/v1]}=rateLimit: {average: 10}'; do
   written fail "two middlewares of one name, first ${both%%:*}" "leads to a service through late, which may change the path" \

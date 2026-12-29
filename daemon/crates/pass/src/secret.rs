@@ -9,7 +9,8 @@ use zeroize::Zeroize;
 
 use crate::Error;
 
-pub(crate) struct Locked<T> {
+/// See the module. It has no `Debug`, on purpose.
+pub struct Locked<T> {
     // The page is unlocked before it is given back.
     _lock: LockGuard,
     page: Allocation,
@@ -23,7 +24,7 @@ unsafe impl<T: Sync> Sync for Locked<T> {}
 
 impl<T> Locked<T> {
     /// Locks a page first and then lets `make` make the value for it.
-    pub(crate) fn new(make: impl FnOnce() -> T) -> Result<Self, Error> {
+    pub fn new(make: impl FnOnce() -> T) -> Result<Self, Error> {
         let failed = |e: region::Error| Error::Memory(e.to_string());
         let size = size_of::<T>().max(1);
         let page = region::alloc(size, Protection::READ_WRITE).map_err(failed)?;
@@ -39,7 +40,8 @@ impl<T> Locked<T> {
         })
     }
 
-    pub(crate) fn get(&self) -> &T {
+    /// The value, where it lies.
+    pub fn get(&self) -> &T {
         // SAFETY: `new` has put a T there, and it stays until `drop`.
         unsafe { &*self.page.as_ptr::<T>() }
     }
@@ -86,7 +88,7 @@ fn put<T>(page: &Allocation, make: impl FnOnce() -> T) {
 /// It is there for the day when a library or the compiler changes: with those of today tests/memory.rs finds no
 /// copy on the stack, also without it.
 #[inline(never)]
-pub(crate) fn burn() {
+pub fn burn() {
     let mut below = [0xa5_u8; 32 * 1024];
     below.zeroize();
     std::hint::black_box(&below);

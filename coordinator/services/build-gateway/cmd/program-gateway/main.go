@@ -7,9 +7,12 @@
 //	DATABASE_URL                    that of build-gateway
 //	PROVIDERS_SVC_URL               where the public keys of the computers are
 //	IOGRID_SERVICE_TOKEN            for the calls to the other services
-//	BUILD_GATEWAY_STATIC_*          the API keys of the customers, as in build-gateway
+//	BUILD_GATEWAY_STATIC_*          the API keys that the operator gives out, as in build-gateway
+//	BILLING_SVC_URL                 the API keys that customers make on the website, and the ledger. The line and
+//	                                the door for AI need it
 //	PROGRAM_GATEWAY_LINE            on or off (default): the line and the door to a program, see line.go
 //	PROGRAM_GATEWAY_AI              on or off (default): the door for AI, see ai.go
+//	PROGRAM_GATEWAY_SIGN_IN_HELP    on or off (default): an iPhone asks the Mac of its own person, see help.go
 package main
 
 import (
@@ -17,6 +20,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
 	"os"
 	"strings"
@@ -29,6 +33,7 @@ import (
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/keys"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/line"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/programs"
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/signinhelp"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/store"
 	"github.com/iogrid/iogrid/coordinator/shared/db"
 	"github.com/iogrid/iogrid/coordinator/shared/log"
@@ -37,17 +42,21 @@ import (
 	sharedserver "github.com/iogrid/iogrid/coordinator/shared/server"
 	"github.com/iogrid/iogrid/coordinator/shared/settings"
 	"github.com/iogrid/iogrid/coordinator/shared/svcauth"
+	"github.com/iogrid/iogrid/coordinator/shared/workload"
 )
 
 const serviceName = "program-gateway"
 
-// parts is what the two files beside this one build from.
+// parts is what the files beside this one build from.
 type parts struct {
-	logger    *slog.Logger
-	pool      *pgxpool.Pool
-	customers auth.Validator
+	logger *slog.Logger
+	pool   *pgxpool.Pool
+	// settings are the keys that the operator gives out, and closed says which workspace is over. customers has
+	// the keys from the website beside them.
+	settings  auth.Validator
+	closed    func(ctx context.Context, id string) (bool, error)
 	computers providerauth.KeyFunc
-	directory programs.Directory
+	tables    *programs.Tables
 }
 
 func main() {
@@ -71,6 +80,8 @@ func run(ctx context.Context, logger *slog.Logger) error {
 		return err
 	}
 	defer p.pool.Close()
+	ctx, cancel := context.WithCancel(ctx) // what goes on by itself ends before the database is closed
+	defer cancel()
 	lines, door, err := buildLine(ctx, p)
 	if err != nil {
 		return fmt.Errorf("the line: %w", err)
@@ -78,6 +89,10 @@ func run(ctx context.Context, logger *slog.Logger) error {
 	ai, err := buildAI(ctx, p, lines)
 	if err != nil {
 		return fmt.Errorf("the door for AI: %w", err)
+	}
+	help, err := buildHelp(p, lines)
+	if err != nil {
+		return fmt.Errorf("the help with signing in: %w", err)
 	}
 	// What the lines have to go to the next pod, and what a request that is open has to end. A handler hears of
 	// the stop at once by sharedserver.UntilStop. The pod's terminationGracePeriodSeconds is a little more.
@@ -87,9 +102,10 @@ func run(ctx context.Context, logger *slog.Logger) error {
 	}
 	return sharedserver.Run(ctx, sharedserver.Options{
 		ServiceName: serviceName, Logger: logger, LongLivedStreams: true, StayFor: stay, LargerBodies: largerBodies(),
-		// What stands below a program's address is its customer's and in no trace.
-		SecretPaths: []string{"/v1/programs/"},
-		Mount:       func(r chi.Router) { door(r); ai(r) },
+		// What stands below a program's address is its customer's and in no trace. And nothing says which Mac helps
+		// whom with signing in.
+		SecretPaths: []string{"/v1/programs/", "/v1/sign-in-help/"},
+		Mount:       func(r chi.Router) { door(r); ai(r); help(r) },
 	})
 }
 
@@ -105,6 +121,7 @@ func largerBodies() map[string]int64 {
 		larger[method+" /v1/programs/{id}/http"] = sharedserver.OwnSize
 		larger[method+" /v1/programs/{id}/http/*"] = sharedserver.OwnSize
 	}
+	maps.Copy(larger, signinhelp.LargerBodies)
 	return larger
 }
 
@@ -127,10 +144,23 @@ func connect(ctx context.Context, logger *slog.Logger) (parts, error) {
 		return parts{}, err
 	}
 	return parts{
-		logger: logger, pool: pool, directory: tables,
-		// The keys are settings, and outlive the account of whoever had them.
-		customers: auth.WhileOpen(keys.Validator(logger), store.Closed(pool)), computers: providerauth.RemoteKeys(providers, token),
+		logger: logger, pool: pool, tables: tables, closed: store.Closed(pool), settings: keys.Validator(logger),
+		computers: providerauth.RemoteKeys(providers, token),
 	}, nil
+}
+
+// customers says whose key it is, for the door that scope is the name of.
+func (p parts) customers(scope string) (auth.Validator, error) {
+	billing := os.Getenv("BILLING_SVC_URL")
+	if billing == "" {
+		return nil, errors.New("BILLING_SVC_URL must be set: it knows the keys that customers make on the website")
+	}
+	return auth.Customers(p.settings, billing, scope, toBilling(billing), p.closed), nil
+}
+
+// toBilling shows billing-svc who asks.
+func toBilling(url string) http.RoundTripper {
+	return svcauth.Transport(os.Getenv(svcauth.EnvVar), workload.Transport(nil, map[string]string{workload.BillingSvc: url}))
 }
 
 // off are the routes of something that is not switched on: each of them says so.

@@ -36,7 +36,7 @@ func Validator(logger *slog.Logger) auth.Validator {
 	// add takes the key's owner as its name, so all keys of one user count as one, also after
 	// a key was replaced.
 	add := func(key string, id auth.Identity) {
-		id.KeyName = "settings:" + id.WorkspaceID + "/" + id.UserID
+		id.KeyName, id.Given = "settings:"+id.WorkspaceID+"/"+id.UserID, true
 		static.Add(key, id)
 		registered++
 		if err := credit.Workspace(id.WorkspaceID); err != nil {

@@ -71,7 +71,7 @@ func (c *computer) polls(t *testing.T, query string) []runOnComputer {
 	return got.Assignments
 }
 
-const takesPrograms = "protocol=2&platforms=program&processor=amd64&program_cpus=4&program_memory_mib=8192&program_disk_mib=40000"
+const takesPrograms = "protocol=2&platforms=program&processor=amd64&program_guard=1&program_cpus=4&program_memory_mib=8192&program_disk_mib=40000"
 
 // stays lets the computer go on asking, as a real one does all the time, until the test ends.
 func (c *computer) stays(t *testing.T) {
@@ -148,15 +148,18 @@ func (w *world) programsBy(t *testing.T, key, method, path, body string, want in
 	return p
 }
 
-// readySince says that a run was ready so long ago.
+// readySince says that a run was ready so long ago, and has answered since then if it has a port. The first hold of one
+// that stays comes soon after its first answer, and only then it can be long ago.
 func (w *world) readySince(t *testing.T, run string, ago time.Duration) {
 	t.Helper()
 	if _, err := w.workloads.db.Exec(t.Context(), `UPDATE workloads SET started_at = now() - $2::interval WHERE labels->>'build_id' = $1`, run, ago); err != nil {
 		t.Fatal(err)
 	}
 	eventually(t, "a moment in which nobody looks at the run", func() bool {
-		tag, err := w.gateway.db.Exec(context.Background(), `UPDATE program_runs SET ready_at = now() - $2::interval, poked = true
-			WHERE id = $1 AND ready_at IS NOT NULL AND busy_until IS NULL`, run, ago)
+		tag, err := w.gateway.db.Exec(context.Background(), `UPDATE program_runs r SET ready_at = now() - $2::interval, poked = true,
+			       answers_from = CASE WHEN p.port > 0 THEN now() - $2::interval END
+			  FROM programs p WHERE r.id = $1 AND p.id = r.program_id AND r.ready_at IS NOT NULL AND r.busy_until IS NULL AND r.hold <> ''
+			   AND (p.port = 0 OR r.answers_from IS NOT NULL)`, run, ago)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -301,7 +304,8 @@ func programNobodyCanRun(t *testing.T, w *world) {
 	}
 }
 
-// costs waits for the charge of a run, and compares it with what it has to be.
+// costs waits for the charge of a run, and compares it with what it has to be. A run that stays asks for its hold
+// when it has answered. One that is stopped at that moment gets it at its end.
 func (w *world) costs(t *testing.T, run string, by *computer, minutes int) {
 	t.Helper()
 	w.costsOf(t, w.customer, run, by, minutes)
@@ -309,6 +313,12 @@ func (w *world) costs(t *testing.T, run string, by *computer, minutes int) {
 
 func (w *world) costsOf(t *testing.T, orderer user, run string, by *computer, minutes int) {
 	t.Helper()
+	eventually(t, "the hold of a run", func() (held bool) {
+		if err := w.billing.db.QueryRow(t.Context(), `SELECT EXISTS (SELECT FROM credit_hold WHERE build_id = $1)`, run).Scan(&held); err != nil {
+			t.Fatal(err)
+		}
+		return held
+	})
 	var c charge
 	eventually(t, "the charge of a run", func() bool { c = w.charge(t, run); return c.closed })
 	amount := int64(minutes) * programMinute
@@ -319,22 +329,29 @@ func (w *world) costsOf(t *testing.T, orderer user, run string, by *computer, mi
 
 // programsOfAnAccountThatGoes: somebody has a program in a workspace of their own and one in the team of the
 // customer, and deletes the account. Both computers are paid, the keys of the closed workspace open nothing,
-// and of what was ordered there nothing is left. The team reads why its program has ended.
+// and of what was ordered there nothing is left. The team reads why its program has ended. One with a port that has
+// never answered goes as well, and has cost nothing.
 func programsOfAnAccountThatGoes(t *testing.T, w *world) {
 	w.grant(t, foreignWorkspace, 10*grid)
-	runs := func(key, name, home string) (string, runOnComputer, *computer) {
-		p := w.programsBy(t, key, "POST", "", `{"image":"`+someImage+`","stays":true,"port":8080,"name":"`+name+`"}`, 201)
+	begins := func(key, name, port, home string) (string, runOnComputer, *computer) {
+		p := w.programsBy(t, key, "POST", "", `{"image":"`+someImage+`","stays":true,"name":"`+name+`"`+port+`}`, 201)
 		c := &computer{w.mac(t, 1), home}
+		c.agrees(t)
 		run := c.gets(t)
 		if run.ProgramID != p.ID {
 			t.Fatalf("the computer got %+v", run)
 		}
 		c.isReady(t, run)
-		w.readySince(t, run.RunID, 3*time.Minute+10*time.Second)
 		return p.ID, run, c
+	}
+	runs := func(key, name, home string) (string, runOnComputer, *computer) {
+		id, run, c := begins(key, name, "", home)
+		w.readySince(t, run.RunID, 3*time.Minute+10*time.Second)
+		return id, run, c
 	}
 	mine, first, one := runs(w.foreignKey, "a-name-of-mine", "192.0.2.21")
 	team, second, two := runs(w.guestKey, "a-name-of-the-team", "192.0.2.22")
+	_, unheard, three := begins(w.foreignKey, "a-name-of-mine-too", `,"port":8080`, "192.0.2.23")
 	if code, _, refused := w.door(t, w.foreignKey, "GET", "/v1/programs/"+mine+"/http/", "", ""); refused == "invalid_api_key" {
 		t.Fatalf("the key of an open workspace: %d %s", code, refused)
 	}
@@ -354,6 +371,11 @@ func programsOfAnAccountThatGoes(t *testing.T, w *world) {
 
 	w.costsOf(t, w.foreigner, first.RunID, one, 4)
 	w.costsOf(t, w.foreigner, second.RunID, two, 4)
+	var cost, open int64
+	if err := w.billing.db.QueryRow(t.Context(), `SELECT coalesce(sum(price * charged_minutes), 0)::bigint, count(*) FILTER (WHERE closed_at IS NULL) FROM credit_hold WHERE build_id = $1`, unheard.RunID).
+		Scan(&cost, &open); err != nil || cost != 0 || open != 0 {
+		t.Errorf("what never answered has cost %d, %d holds are open, %v", cost, open, err)
+	}
 	var left int64
 	if err := w.billing.db.QueryRow(t.Context(), `SELECT available FROM credit_account WHERE workspace_id = $1 AND reserved = 0`, foreignWorkspace).Scan(&left); err != nil ||
 		left != 10*grid-4*programMinute {
@@ -378,7 +400,7 @@ func programsOfAnAccountThatGoes(t *testing.T, w *world) {
 	if p := w.programs(t, "GET", "/"+team, "", 200); p.State != "stopped" || p.Reason != "Whoever ordered it has deleted the account." || p.Copies[0].Runs != 1 {
 		t.Errorf("the team reads %+v", p)
 	}
-	for _, c := range []*computer{one, two} {
+	for _, c := range []*computer{one, two, three} {
 		if got := c.polls(t, takesPrograms+"&renews=true"); len(got) != 0 {
 			t.Errorf("the computer still has %+v", got)
 		}

@@ -44,6 +44,7 @@ const (
 	program   = "0123456789abcdef0123456789abcdef"
 	itsRun    = "fedcba9876543210fedcba9876543210"
 	computer  = "11111111-1111-4111-8111-111111111111"
+	another   = "44444444-4444-4444-8444-444444444444"
 	eight     = 8 << 20
 	soon      = 30 * time.Second
 	mySpace   = "22222222-2222-4222-8222-222222222222"
@@ -229,7 +230,8 @@ type house struct {
 	gateway       string
 	env           []string
 	way, customer *cable
-	credential    string
+	credential    string // of computer
+	anothers      string // of another
 	example       string
 	db            *pgxpool.Pool
 }
@@ -335,21 +337,6 @@ func build(t *testing.T) *house {
 	if out, err := exec.Command("go", "build", "-race", "-o", h.gateway, ".").CombinedOutput(); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	cargo := exec.Command("cargo", "build", "--locked", "-p", "iogrid-line", "--example", "made-up-computer", "--message-format=json")
-	cargo.Dir = "../../../../../daemon"
-	var wrong bytes.Buffer
-	cargo.Stderr = &wrong
-	out, err := cargo.Output()
-	if err != nil {
-		t.Fatalf("the daemon's end of the line: %v\n%s", err, &wrong)
-	}
-	for line := range bytes.Lines(out) {
-		var made struct{ Executable string }
-		if json.Unmarshal(line, &made) == nil && made.Executable != "" {
-			h.example = made.Executable
-		}
-	}
-
 	pair, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -361,8 +348,12 @@ func build(t *testing.T) *house {
 	if h.credential, err = providerauth.Token(computer, pair); err != nil {
 		t.Fatal(err)
 	}
+	if h.anothers, err = providerauth.Token(another, pair); err != nil {
+		t.Fatal(err)
+	}
 	providers := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/internal/v1/providers/"+computer+"/public-key" || r.Header.Get("Authorization") != "Bearer "+token {
+		known := r.URL.Path == "/internal/v1/providers/"+computer+"/public-key" || r.URL.Path == "/internal/v1/providers/"+another+"/public-key"
+		if !known || r.Header.Get("Authorization") != "Bearer "+token {
 			http.NotFound(w, r)
 			return
 		}
@@ -371,6 +362,7 @@ func build(t *testing.T) *house {
 	t.Cleanup(providers.Close)
 	h.env = []string{
 		"DATABASE_URL=" + dsn, "PROVIDERS_SVC_URL=" + providers.URL, "IOGRID_SERVICE_TOKEN=" + token, "PROGRAM_GATEWAY_LINE=on",
+		"BILLING_SVC_URL=http://127.0.0.1:1", // the keys here are of the settings, and need nobody
 		"BUILD_GATEWAY_STATIC_API_KEYS=" + mine + "=" + mySpace + ":u;" + his + "=" + hisSpace + ":u", "GORACE=halt_on_error=1",
 	}
 	if h.db, err = pgxpool.New(t.Context(), dsn); err != nil {
@@ -378,6 +370,34 @@ func build(t *testing.T) *house {
 	}
 	t.Cleanup(h.db.Close)
 	return h
+}
+
+// daemon builds the computer's end of the line.
+func (h *house) daemon() {
+	h.Helper()
+	cargo := exec.Command("cargo", "build", "--locked", "-p", "iogrid-line", "--example", "made-up-computer", "--message-format=json")
+	cargo.Dir = "../../../../../daemon"
+	var wrong bytes.Buffer
+	cargo.Stderr = &wrong
+	out, err := cargo.Output()
+	if err != nil {
+		h.Fatalf("the daemon's end of the line: %v\n%s", err, &wrong)
+	}
+	for line := range bytes.Lines(out) {
+		var made struct{ Executable string }
+		if json.Unmarshal(line, &made) == nil && made.Executable != "" {
+			h.example = made.Executable
+		}
+	}
+}
+
+// order puts a program of mine on the computer. The first pod has made the tables.
+func (h *house) order() {
+	h.Helper()
+	h.exec(`DELETE FROM programs WHERE id = $1`, program)
+	h.exec(`DELETE FROM program_lines WHERE provider_id = $1`, computer)
+	h.exec(`INSERT INTO programs (id, workspace_id, user_id, key_name, spec, port, state) VALUES ($1, $2, 'u', 'k', '{}', 8080, 'ready')`, program, mySpace)
+	h.exec(`INSERT INTO program_runs (id, program_id, copy, provider_id, state) VALUES ($1, $2, 1, $3, 'ready')`, itsRun, program, computer)
 }
 
 func (h *house) exec(sql string, args ...any) {
@@ -389,14 +409,26 @@ func (h *house) exec(sql string, args ...any) {
 
 func TestBothEndsOfALine(t *testing.T) {
 	h := build(t)
-	pod, addr := h.pod() // it makes the tables
+	h.daemon()
+	pod, addr := h.pod()
 	h.way, h.customer = newCable(t, addr), newCable(t, addr)
-	h.exec(`DELETE FROM programs WHERE id = $1`, program)
-	h.exec(`DELETE FROM program_lines WHERE provider_id = $1`, computer)
-	h.exec(`INSERT INTO programs (id, workspace_id, user_id, key_name, spec, port, state) VALUES ($1, $2, 'u', 'k', '{}', 8080, 'ready')`, program, mySpace)
-	h.exec(`INSERT INTO program_runs (id, program_id, copy, provider_id, state) VALUES ($1, $2, 1, $3, 'ready')`, itsRun, program, computer)
+	h.order()
 	home := h.computer()
 	whole := h // what the steps leave behind belongs to it
+
+	// Nobody has sent a request yet: program-gateway asks by itself whether the program answers.
+	for deadline := time.Now().Add(soon); ; time.Sleep(200 * time.Millisecond) {
+		var answers bool
+		if err := h.db.QueryRow(t.Context(), `SELECT answers_from IS NOT NULL FROM program_runs WHERE id = $1`, itsRun).Scan(&answers); err != nil {
+			t.Fatal(err)
+		}
+		if answers {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("nobody sees that the program answers")
+		}
+	}
 
 	step := func(name string, f func(h *house)) {
 		t.Run(name, func(t *testing.T) {

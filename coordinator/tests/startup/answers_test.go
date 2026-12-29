@@ -123,7 +123,7 @@ const (
 )
 
 // Each test that starts them has a name of its own, for its databases.
-func startAll(t *testing.T, w *world, as string) *all {
+func startAll(t *testing.T, w *world, as string, before ...func(*all)) *all {
 	a := &all{w: w, runs: map[string]*run{}, doors: map[string]map[string]*door{"database": {}, "Valkey": {}, "NATS": {}},
 		// Of nobody in particular: the words of the drivers, of the system and of Go.
 		inner: map[string]string{}}
@@ -197,6 +197,9 @@ func startAll(t *testing.T, w *world, as string) *all {
 	maps.Copy(a.runs["workloads-svc"].env, map[string]string{"BUILD_GATEWAY_INTERNAL_URL": at("build-gateway"),
 		"BUILD_GATEWAY_DISPATCH_TOKEN_FILE": build["BUILD_GATEWAY_DISPATCH_TOKEN_FILE"]})
 
+	for _, do := range before {
+		do(a)
+	}
 	for name, r := range a.runs {
 		r.start(t, name)
 	}

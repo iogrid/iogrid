@@ -136,15 +136,10 @@ func (d *Door) chat(w http.ResponseWriter, r *http.Request) {
 		no.refuse(w, r)
 		return
 	}
-	free, no := d.room(r.ContentLength, maxQuestion)
-	if no != nil {
-		no.refuse(w, r)
-		return
-	}
-	defer free()
+	defer d.keep(r, who, 1)()
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
-		unread(err).write(w)
+		unread(err).refuse(w, r)
 		return
 	}
 	q, no := readQuestion(body)

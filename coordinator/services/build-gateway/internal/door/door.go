@@ -40,6 +40,8 @@ type Door struct {
 	directory programs.Directory
 	lines     line.Lines
 	within    time.Duration // answerWithin; shorter in tests
+	// Asker hears of each answer of a program. nil: nobody does.
+	Asker *Asker
 
 	mu   sync.Mutex
 	open map[string]int // the requests that are open, by program and by run
@@ -114,6 +116,7 @@ func (d *Door) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer func() { _ = resp.Body.Close() }()
+	d.Asker.answered(run.ID, resp.StatusCode)
 	if resp.ContentLength > maxBody && r.Method != http.MethodHead && resp.StatusCode != http.StatusNotModified {
 		refuse(w, http.StatusBadGateway, "program_failed", "The answer of the program is larger than 8 MB.")
 		return

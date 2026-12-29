@@ -624,6 +624,8 @@ export interface APIKey {
   label: string;
   /** Its beginning and its last four characters. */
   prefix: string;
+  /** What alone it is good for. Without it: the VPN and the AI. */
+  scope?: "ai" | "programs";
   created_at: string;
   /** Plaintext is only returned on create. */
   plaintext?: string;

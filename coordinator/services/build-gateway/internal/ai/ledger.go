@@ -105,7 +105,7 @@ func (b *Billing) call(ctx context.Context, path string, in, out any) error {
 	}
 	_ = json.Unmarshal(raw, &no)
 	switch no.Code {
-	case credit.Insufficient, credit.Frozen, credit.KeyRevoked, credit.TryLater, credit.Closed, credit.OtherContent, unknownCall:
+	case credit.Insufficient, credit.Frozen, credit.KeyRevoked, credit.TryLater, credit.DailyLimit, credit.Closed, credit.OtherContent, unknownCall:
 		r := &credit.Refusal{Code: no.Code, Message: no.Message, Reason: no.Reason, Needed: no.Needed, Available: no.Available}
 		if n, err := strconv.Atoi(resp.Header.Get("Retry-After")); err == nil && n > 0 {
 			r.RetryAfter = time.Duration(n) * time.Second
@@ -131,6 +131,9 @@ func refusedBy(err error) *failure {
 		return &failure{status: http.StatusForbidden, code: "account_frozen", message: "Your credit was stopped. Please write to us."}
 	case credit.KeyRevoked:
 		return noKey
+	case credit.DailyLimit:
+		return &failure{status: http.StatusTooManyRequests, code: "daily_limit_reached", again: time.Hour,
+			message: fmt.Sprintf("Your calls may cost at most %s in 24 hours. Try it again later, or ask us for more.", no.Needed)}
 	case credit.TryLater:
 		return &failure{status: http.StatusTooManyRequests, code: "credit_in_use", again: max(no.RetryAfter, time.Second),
 			message: "Your other work holds your GRID at the moment. Please try again when some of it has ended."}

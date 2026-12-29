@@ -59,6 +59,8 @@ var notOfAWorkspace = map[string]string{
 	"it makes a workspace that belongs to them": `
 		POST /api/v1/onboard/customer
 		POST /api/v1/workspaces`,
+	"it only shows what a program asks for, and the answer is another call": `
+		POST /api/v1/customer/connect/look`,
 	"it is their own answer to an invitation": `
 		POST /api/v1/invitations/{invitation}
 		DELETE /api/v1/invitations/{invitation}`,

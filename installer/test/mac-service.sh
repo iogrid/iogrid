@@ -401,6 +401,8 @@ case "$1" in
     bootstrap)
         case "$2" in
             system) [ "$ME_NOW" = root ] || { echo "Bootstrap failed: 5" >&2; exit 5; } ;;
+            # With a file $MAC/nobody no person is signed in at the screen.
+            *) [ ! -e "$MAC/nobody" ] || { echo "Bootstrap failed: 125" >&2; exit 125; } ;;
         esac
         python3 "$MAC/../bin/bootstrap.py" "$3" "$(job "$2/")" ;;
     bootout)
@@ -419,7 +421,7 @@ with open(sys.argv[1], "rb") as file:
 to = sys.argv[2] + job["Label"]
 if os.path.exists(to):
     sys.exit("Bootstrap failed: 37: already in progress")
-if "Sockets" in job:
+if "Sockets" in job or job["Label"] == "io.iogrid.statusbar":
     open(to, "w").close()
     sys.exit()
 who = job.get("UserName", "root" if "/system_" in to else "me")
@@ -623,7 +625,7 @@ by_root() { # <words for the script>
     : >"$MAC/calls"
     # As it comes from launchd: with no variable but the PATH, and those of the stand-ins.
     env -i "PATH=$work/bin:/usr/bin:/bin" "MAC=$MAC" "WWW=$work/www" "ME_NOW=${who:-root}" "TMPDIR=$work/tmp" \
-        "IOGRID_BIN_DIR=$MAC/usr/local/iogrid" \
+        "IOGRID_BIN_DIR=$MAC/usr/local/iogrid" ${for_person:+"SUDO_USER=$for_person"} \
         timeout 60 bash --posix -s "$@" <"$work/install.sh" >"$work/out" 2>&1 || rc=$?
     same "$(ls "$work/tmp")" "" "$*: what is left"
 }
@@ -973,18 +975,19 @@ has_two "back to the older program"
 echo "passed: the services of root come only with a program that knows them"
 }
 
-# The service of root has got a new version, and puts it in with the script that this carries.
-part_by_itself() {
 programs=$MAC/usr/local/iogrid
 payload=$programs/update/new/iogrid-component.pkg/Payload
 app=$MAC/Applications/iogridd.app
 fetched() { # <version> [how it is broken]: what lies there when the script starts
     offer "$@"
-    mkdir -p "$payload/usr/local/iogrid/package" "$payload/Applications/iogridd.app/Contents"
+    mkdir -p "$payload/usr/local/iogrid/package" "$payload/Applications/iogridd.app/Contents" "$payload/../Scripts"
     install -m 755 "$work/www/latest/iogridd-darwin-arm64" "$payload/usr/local/iogrid/package/iogridd"
     echo "$1" >"$payload/Applications/iogridd.app/Contents/of"
+    cp "$here/../macos/launchagents/io.iogrid.statusbar.plist" "$payload/../Scripts/"
     echo "{}" >"$programs/update/journal"
 }
+# The service of root has got a new version, and puts it in with the script that this carries.
+part_by_itself() {
 update_job() { cat "$MAC/jobs/system_org.iogrid.update"; }
 new_mac
 offer 0.1.7
@@ -1085,6 +1088,99 @@ same "$rc" 0 "an update when somebody is quicker with the icon"
 grep -q "The icon at the top of the screen is not the new one" "$work/out" || fail "it does not say that the icon is missing"
 ! grep -q "launchctl kickstart -k gui/" "$MAC/calls" || fail "it starts an icon that is not there"
 echo "passed: a new version comes without a person, and goes when it does not come up"
+}
+
+# A Mac that was set up in the Terminal has no icon. A new version that comes by itself brings it, once.
+part_icon() {
+icon=$home/Library/LaunchAgents/io.iogrid.statusbar.plist
+runs=$MAC/jobs/gui_501_io.iogrid.statusbar
+has_no_icon() {
+    for path in "$app" "$icon" "$runs"; do [ ! -e "$path" ] || fail "$1: $path is there"; done
+}
+a_mac() { # one that has never had the icon
+    new_mac
+    mkdir -p "$MAC/Applications"
+    offer 0.1.7
+    go me IOGRID_PAIR_CODE=good IOGRID_IOS_RUNNER=off
+    same "$rc" 0 "a new Mac"
+    has_no_icon "a Mac that was set up in the Terminal"
+}
+updated() { # <version> <what this is>
+    fetched "$1"
+    by_root update "$payload"
+    same "$rc" 0 "$2"
+    same "$("$programs/iogridd" version)" "iogridd $1 (test)" "$2: the program"
+}
+a_mac
+updated 0.1.8 "the first update"
+same "$(cat "$app/Contents/of")" 0.1.8 "the icon that the first update brings"
+[ -e "$runs" ] || fail "the icon does not start in the session of the person"
+grep -qF "<string>$home/Library/Logs/iogrid/iogridd-statusbar.log</string>" "$icon" || fail "not the home folder of the person"
+! grep -q "<string>[^<]*__USER_HOME__" "$icon" || fail "nobody has filled in the home folder"
+grep -q "^sudo -u me -H -- tee $icon" "$MAC/calls" || fail "root writes into the folder of the person"
+grep -q "^sudo -u me -H -- launchctl bootstrap gui/501 $icon" "$MAC/calls" || fail "root starts the icon"
+grep -q "/iogridd.app.root:wheel\$" "$MAC/owners" || fail "the icon is not root's"
+updated 0.1.9 "the second update"
+same "$(cat "$app/Contents/of")" 0.1.9 "the icon after the second update"
+# He throws the app away, and later its file for launchd too.
+rm -r "$app"
+updated 0.1.10 "an update after the app was thrown away"
+[ ! -e "$app" ] || fail "the app comes back"
+rm "$icon" "$runs"
+updated 0.1.11 "an update after all of it was thrown away"
+has_no_icon "all of it was thrown away"
+
+# Nobody is signed in at the screen: it is there at the next login.
+a_mac
+touch "$MAC/nobody"
+updated 0.1.8 "an update while nobody is signed in"
+[ -e "$icon" ] || fail "nothing starts the icon at the next login"
+grep -q "appears at the next login" "$work/out" || fail "it does not say when the icon appears"
+
+# A version before this one had brought it, which nobody has noted, and he has thrown the app away.
+a_mac
+echo "of an older version" >"$icon"
+updated 0.1.8 "an update of a Mac that has had the icon"
+[ ! -e "$app" ] || fail "the app comes back to somebody who has thrown it away"
+same "$(cat "$icon")" "of an older version" "the file for launchd"
+rm "$icon"
+updated 0.1.9 "one more"
+has_no_icon "an older version had brought it, and he has thrown all of it away"
+
+# Nobody knows who has installed it, or the package has no such file: no icon, and all else works.
+a_mac
+echo 777 >"$public/installed-by"
+updated 0.1.8 "an update of a Mac whose person is gone"
+has_no_icon "there is no person"
+echo 501 >"$public/installed-by"
+fetched 0.1.9
+rm "$payload/../Scripts/io.iogrid.statusbar.plist"
+by_root update "$payload"
+same "$rc" 0 "an update without the file for launchd"
+has_no_icon "there is no file for launchd"
+updated 0.1.10 "the next update"
+[ -e "$runs" ] || fail "the icon does not come with the next update"
+
+# By hand in the Terminal it never comes, and one that does not come up brings none.
+a_mac
+offer 0.1.8
+go me
+same "$rc" 0 "an update by hand"
+has_no_icon "an update by hand"
+fetched 0.1.9 broken
+by_root update "$payload"
+same "$rc" 3 "an update to a program that does not come up"
+has_no_icon "going back"
+
+# The script of the package does it with the same lines.
+a_mac
+for_person=me by_root icon "$here/../macos/launchagents/io.iogrid.statusbar.plist"
+same "$rc" 0 "the icon of the package"
+[ -e "$runs" ] || fail "the icon of the package does not start"
+rm "$icon" "$runs"
+updated 0.1.8 "an update after the icon of the package was thrown away"
+has_no_icon "the package had brought it, and he has thrown it away"
+echo "passed: the icon comes with an update, once, and only from the signed package"
 }
 
 # An update that fails: all is as it was.

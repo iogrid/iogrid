@@ -23,8 +23,8 @@ type people struct {
 
 func mailOf(person string) string { return person + "@example.org" }
 
-func startPeople(t *testing.T, name string) people {
-	a := startAll(t, newWorld(t), name)
+func startPeople(t *testing.T, name string, before ...func(*all)) people {
+	a := startAll(t, newWorld(t), name, before...)
 	p := people{all: a, identity: a.runs["identity-svc"], bff: a.runs["gateway-bff"]}
 	for name := range a.runs {
 		if a.runs[name].db != nil {

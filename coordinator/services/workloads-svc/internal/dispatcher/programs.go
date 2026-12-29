@@ -34,7 +34,9 @@ const (
 	steadyHours = int(store.SteadyFor/time.Hour) / 2
 	betterFirst = time.Minute
 	// A computer that could not run the programs of programRests customers within programRest, which others could,
-	// gets none for so long. It also does not get a program again within that time that it has handed back.
+	// gets for so long only what no other computer has taken for betterFirst: three accounts of one person are three
+	// customers too, so their word takes no computer away from everybody. It also does not get a program again within
+	// that time that it has handed back.
 	programRests = 3
 	programRest  = 30 * time.Minute
 	// modelRest is the same for a model of ours on a Mac. It gives way to each build and phone, says itself in
@@ -113,6 +115,8 @@ func programFit(m store.Mac, w *store.Workload) fit {
 		return noModel
 	}
 	switch {
+	case has.Guard < minGuard:
+		return oldProgram
 	case p.Internet && !has.Internet:
 		return noInternet
 	case int(p.CardMemoryMiB) > has.CardMemoryMiB:
@@ -126,14 +130,14 @@ func programFit(m store.Mac, w *store.Workload) fit {
 }
 
 // apart reports whether m may have w beside the other copies of the program: never at the same owner,
-// and never behind the same address. What is not known counts as the same.
+// and never in the same home. What is not known counts as the same.
 func apart(m store.Mac, w *store.Workload, runs []store.ProgramRun) bool {
 	if w.Program.Copies > 1 && (m.Address == "" || m.OwnerUserID == "") {
 		return false
 	}
 	return !slices.ContainsFunc(runs, func(r store.ProgramRun) bool {
 		return r.Live && r.WorkloadID != w.ID &&
-			(r.ProviderID == m.ProviderID || store.MaybeSame(r.OwnerUserID, m.OwnerUserID) || store.MaybeSame(r.Address, m.Address))
+			(r.ProviderID == m.ProviderID || store.MaybeSame(r.OwnerUserID, m.OwnerUserID) || store.MaybeOneHome(r.Address, m.Address))
 	})
 }
 
@@ -186,8 +190,12 @@ func (d *D) programFor(ctx context.Context, m store.Mac, t Trust) (*Handover, er
 		return nil, nil
 	}
 	now := d.now()
-	if n, err := d.Store.HandedBack(ctx, m.ProviderID, now.Add(-programRest)); err != nil || n >= programRests {
+	back, err := d.Store.HandedBack(ctx, m.ProviderID, now.Add(-programRest))
+	if err != nil {
 		return nil, err
+	}
+	if back >= programRests {
+		queue = slices.DeleteFunc(queue, func(w *store.Workload) bool { return now.Sub(w.SubmittedAt) < betterFirst })
 	}
 	rank := func(w *store.Workload) int {
 		switch {
@@ -308,6 +316,8 @@ type ProgramReport struct {
 	Note     string
 	// Retry: the fault is at the computer, another one may do it.
 	Retry bool
+	// Ago is how long before this report the run has ended there. The computer could not say it earlier.
+	Ago time.Duration
 }
 
 var stages = []string{"", store.StageFetching, store.StageStarting, store.StageReady}
@@ -317,7 +327,8 @@ func KnownStage(s string) bool { return s != "" && slices.Contains(stages, s) }
 
 // ReportProgram applies what a computer says about a run of a program. The customer pays from the first
 // "ready" on (StartedAt) until the end (FinishedAt). A repeated final report is accepted without effect; one
-// about a run that ended differently, or was given up, returns store.ErrInvalidState.
+// about a run that ended differently, or was given up, returns store.ErrInvalidState. What it says of an earlier
+// end can only make the time shorter that the customer pays and its owner is paid for, so that is believed.
 func (d *D) ReportProgram(ctx context.Context, workloadID, attemptID string, r ProgramReport) error {
 	now := d.now()
 	if r.Failure == failureGone {
@@ -336,6 +347,7 @@ func (d *D) ReportProgram(ctx context.Context, workloadID, attemptID string, r P
 		if a.DeliveredAt.IsZero() {
 			a.DeliveredAt = now
 		}
+		heard := a.LastSeenAt
 		a.LastSeenAt, a.Accepted = now, true
 		if r.Status == store.StatusRunning {
 			a.LatestStatus, w.Status = store.StatusRunning, store.StatusRunning
@@ -350,16 +362,19 @@ func (d *D) ReportProgram(ctx context.Context, workloadID, attemptID string, r P
 		}
 		// A computer that says after "ready" that another one should do it means the same as one whose
 		// owner takes it back: the copy goes on elsewhere either way.
-		wasReady := !w.StartedAt.IsZero()
+		wasReady, at := !w.StartedAt.IsZero(), now.Add(-max(r.Ago, 0))
+		if r.Failure == failureOwner && !heard.IsZero() && heard.Before(at) {
+			at = heard // also said when its ioGrid was killed and begins anew: then nobody knows how long it ran after this
+		}
 		retry := r.Retry && r.Status == store.StatusFailed && !wasReady
 		// Whatever it says, it does not get again at once what it has not kept for long. But one whose owner has taken
 		// it back for a moment, or whose ioGrid has begun anew, may go on with a program that was ready there. And a
 		// program that ends has ended.
-		back := !wasReady || r.Failure != failureOwner && now.Sub(w.StartedAt) < programWorked
+		back := !wasReady || r.Failure != failureOwner && at.Sub(w.StartedAt) < programWorked
 		if byItself := r.Status == store.StatusSucceeded || r.Failure == failureProgram; byItself && w.Program.EndsAfterSecs > 0 {
 			back = false
 		}
-		endProgram(w, a, r.Status, now, now, store.Result{ExitCode: r.ExitCode, Failure: r.Failure, Note: r.Note, Retry: retry, HandedBack: back})
+		endProgram(w, a, r.Status, at, now, store.Result{ExitCode: r.ExitCode, Failure: r.Failure, Note: r.Note, Retry: retry, HandedBack: back})
 		return a, nil
 	})
 	if errors.Is(err, errUnchanged) {
@@ -405,7 +420,80 @@ func (d *D) takeProgram(ctx context.Context, a *store.Assignment, why string) er
 	return err
 }
 
-// sweepProgram is sweepAttempt for a run.
+const (
+	// togetherWithin: computers that were heard for the last time within so much of each other fell silent together.
+	// Each asks every ten seconds, and a question waits as long for its answer.
+	togetherWithin = 30 * time.Second
+	// cutOffFor is how long the programs of computers that fell silent together stay where they are although others
+	// are heard, which could take them.
+	cutOffFor = 10 * time.Minute
+)
+
+// reachable says for how long the computers have been able to reach us: sweeping, or less if most of them were cut
+// off meanwhile. The silence of a computer counts from then on, so their programs stay where they run.
+func (d *D) reachable(ctx context.Context, now time.Time, sweeping time.Duration) (time.Duration, error) {
+	macs, err := d.Store.Macs(ctx, now.Add(-24*time.Hour))
+	if err != nil {
+		return 0, err
+	}
+	if cutOff(macs, now) {
+		if now.Sub(d.cutOffUntil) > 2*SweepInterval {
+			d.Log.Error("most computers fell silent at the same moment: their programs stay where they are, for the fault is likely ours")
+		}
+		d.cutOffUntil = now
+	}
+	return min(sweeping, now.Sub(d.cutOffUntil)), nil
+}
+
+// cutOff reports whether the computers cannot reach us, by those that were there in the last day: the computers of
+// several owners fell silent within the same seconds, and more of them than are heard now. One owner may have one line,
+// but several homes do not fail in the same moment. When nobody at all is heard, no other computer could take a program
+// either, so that lasts until somebody is there again, and two computers are enough, whoever they belong to.
+func cutOff(macs []store.Mac, now time.Time) bool {
+	anybody := slices.ContainsFunc(macs, func(m store.Mac) bool { return now.Sub(later(m.LastPollAt, m.ProgramPollAt)) < connectedFor })
+	last := map[string]time.Time{}
+	for _, m := range macs {
+		who := m.OwnerUserID
+		if !anybody {
+			who = m.ProviderID
+		}
+		if at := later(m.LastPollAt, m.ProgramPollAt); who != "" && at.After(last[who]) {
+			last[who] = at
+		}
+	}
+	heard := 0
+	var silent []time.Time
+	for _, at := range last {
+		if now.Sub(at) < connectedFor {
+			heard++
+		} else {
+			silent = append(silent, at)
+		}
+	}
+	slices.SortFunc(silent, time.Time.Compare)
+	for i, from := range silent {
+		n := 0
+		for _, at := range silent[i:] {
+			if at.Sub(from) <= togetherWithin {
+				n++
+			}
+		}
+		newest := silent[i+n-1]
+		if n >= 2 && n > heard && (heard == 0 || now.Sub(newest) < cutOffFor) {
+			return true
+		}
+	}
+	return false
+}
+
+func later(a, b time.Time) time.Time {
+	if b.After(a) {
+		return b
+	}
+	return a
+}
+
+// sweepProgram is sweepAttempt for a run. sweeping is how long the computers have been able to reach us.
 func sweepProgram(w *store.Workload, a *store.Assignment, now time.Time, sweeping time.Duration) (*store.Assignment, string) {
 	if a == nil || a.LatestStatus.Terminal() {
 		// In the queue. One that stays waits until a computer comes or its customer stops it.
@@ -421,6 +509,9 @@ func sweepProgram(w *store.Workload, a *store.Assignment, now time.Time, sweepin
 		loseProgram(w, a, "the computer has not been heard of since it was given the program", now)
 	case silent >= ProgramSilentLimit:
 		loseProgram(w, a, "its computer went away", now)
+	case sweeping < programEndsWithin:
+		// It may just be telling what it could not tell before.
+		return nil, ""
 	case w.StartedAt.IsZero() && now.Sub(a.DeliveredAt) >= programReadyWithin:
 		endProgram(w, a, store.StatusFailed, now, now, store.Result{ExitCode: -1, Failure: "ready", Abandoned: true, Retry: true, HandedBack: true,
 			Note: "the program was not ready on its computer within 3 hours"})

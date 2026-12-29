@@ -49,7 +49,7 @@ async fn main() {
         let _ = tokio::io::stdin().read_to_end(&mut Vec::new()).await;
         let _ = end.send(true);
     });
-    iogrid_line::keep_open(address, authorization, door, up, ends).await;
+    iogrid_line::keep_open(address, authorization, Some(door), None, up, ends).await;
     // `up` is gone with it, so this ends after its last word.
     let _ = says.await;
     println!("over");

@@ -92,6 +92,12 @@ func (w *world) Await(_ context.Context, ids ...string) bool {
 	return slices.ContainsFunc(ids, w.Alive)
 }
 
+func (w *world) Helps(string) bool { return false }
+
+func (w *world) Help(context.Context, string, string, []byte) (*http.Response, error) {
+	panic("nobody asks")
+}
+
 // Do is a line of one hop: the answer begins when the model writes its first piece, and a model that panics
 // is a computer that goes away.
 func (w *world) Do(ctx context.Context, provider, run string, r *http.Request) (*http.Response, error) {
@@ -693,6 +699,7 @@ func TestTheLedgerSaysNo(t *testing.T) {
 	}{
 		{&credit.Refusal{Code: credit.Insufficient, Needed: 9 * credit.Grid / 1000}, http.StatusPaymentRequired, "insufficient_credit"},
 		{&credit.Refusal{Code: credit.TryLater}, http.StatusTooManyRequests, "credit_in_use"},
+		{&credit.Refusal{Code: credit.DailyLimit, Needed: 500 * credit.Grid}, http.StatusTooManyRequests, "daily_limit_reached"},
 		{&credit.Refusal{Code: credit.Frozen}, http.StatusForbidden, "account_frozen"},
 		{&credit.Refusal{Code: credit.KeyRevoked}, http.StatusUnauthorized, "invalid_api_key"},
 		{errors.New("no connection"), http.StatusServiceUnavailable, "try_again_later"},
@@ -702,6 +709,27 @@ func TestTheLedgerSaysNo(t *testing.T) {
 		says(t, w.ask(""), c.status, c.code)
 		if w.homes[0].asked != 0 {
 			t.Errorf("%s: the model was asked", c.code)
+		}
+	}
+}
+
+// Each "no" of billing-svc comes through as one, and nothing else does.
+func TestWhatBillingSays(t *testing.T) {
+	var says string
+	far := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = io.WriteString(w, `{"code":"`+says+`","needed":"500000000000"}`)
+	}))
+	defer far.Close()
+	b, err := NewBilling(far.URL, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, says = range []string{credit.Insufficient, credit.Frozen, credit.KeyRevoked, credit.TryLater, credit.DailyLimit, credit.Closed, "a word from later", ""} {
+		_, err := b.Begin(t.Context(), Charge{Call: strings.Repeat("a", 32)})
+		no := (*credit.Refusal)(nil)
+		if known := errors.As(err, &no); known != (says != "" && says != "a word from later") || known && (no.Code != says || no.Needed != 500*credit.Grid) {
+			t.Errorf("%q: %v", says, err)
 		}
 	}
 }
@@ -745,6 +773,17 @@ func TestAWrongQuestion(t *testing.T) {
 	if w.homes[0].asked != 1 {
 		t.Errorf("the model was asked %d times, want once", w.homes[0].asked)
 	}
+	for path, bodies := range map[string][]string{
+		"/v1/ai/chat/completions": {`{"messages":[{"role":"user","content":"x"}]}`, `{"model":"","messages":[{"role":"user","content":"x"}]}`},
+		"/v1/ai/audio/speech":     {`{}`, `{"model":"","input":"x","voice":"y"}`, `{"model":null}`},
+	} {
+		for _, body := range bodies {
+			says(t, w.post(path, "application/json", strings.NewReader(body)), http.StatusBadRequest, "bad_request")
+		}
+	}
+	says(t, w.post("/v1/ai/audio/speech", "application/json", strings.NewReader(`{"model":"tts-9","input":"x"}`)), http.StatusNotFound, "model_not_found")
+	recording, contentType := form([]byte("a sound"))
+	says(t, w.post("/v1/ai/audio/transcriptions", contentType, recording), http.StatusBadRequest, "bad_request")
 	resp, err := http.Post(w.url+"/v1/ai/audio/speech", "application/json", strings.NewReader(`{}`))
 	if err != nil {
 		t.Fatal(err)

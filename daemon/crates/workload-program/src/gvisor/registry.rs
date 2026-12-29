@@ -2,21 +2,25 @@
 //!
 //! A customer has written the name of that registry. So a stranger says where a part lies, who gives out the
 //! token and what the parts are, and none of that may lead to this computer or into its home. There is one way
-//! out, [`Internet`]: https on port 443 to public addresses, looked at after a name was looked up and again at
-//! each redirect. `ctr` follows a redirect wherever it leads, so it gets an archive and no address.
+//! out, [`Internet`]: https on port 443 to addresses that the guard of this home lets a customer reach, looked
+//! at after a name was looked up and again at each redirect. `ctr` follows a redirect wherever it leads, so it
+//! gets an archive and no address.
 
 use std::collections::{BTreeMap, HashSet};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
 use bytes::Buf;
-use iogrid_routing::egress::{not_public, public_addresses};
+use iogrid_routing::egress::{not_public, EgressGuard};
 use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 use reqwest::{header, redirect, Client, ClientBuilder, Response, StatusCode, Url};
+use rustix::fs::{fallocate, FallocateFlags};
 use serde::Deserialize;
 use serde_json::json;
 use sha2::{Digest, Sha256};
-use tokio::io::{AsyncWrite, AsyncWriteExt};
+use tokio::io::{AsyncReadExt, AsyncWrite, AsyncWriteExt};
+use tokio::time::{timeout, Instant};
 
 use super::here;
 use super::image::{digest, is_digest, Blob, Manifest, Next};
@@ -28,8 +32,10 @@ const LONGEST_MANIFEST: usize = 4 << 20;
 const LONGEST_TOKEN: usize = 64 << 10;
 /// A registry sends us to the one that has its files, and that one perhaps once more.
 const REDIRECTS: usize = 5;
-/// So often in a row a part may break off without a byte.
+/// So often in a row a part may break off before it has brought [`LEAST`].
 const TRIES: u32 = 5;
+/// Less than that in a minute is no line, and a registry that gives byte for byte would go on for ever.
+const LEAST: u64 = 1 << 20;
 const MANIFESTS: &str = "application/vnd.oci.image.index.v1+json, \
                          application/vnd.docker.distribution.manifest.list.v2+json, \
                          application/vnd.oci.image.manifest.v1+json, \
@@ -37,69 +43,86 @@ const MANIFESTS: &str = "application/vnd.oci.image.index.v1+json, \
 const NOT_FOR_EVERYBODY: &str = "it is not in a registry that everybody can read";
 
 /// The only way from here to a registry. See the top of this file.
-#[derive(Debug, Clone)]
-pub(super) struct Internet(Client);
+#[derive(Clone)]
+pub(super) struct Internet {
+    client: Client,
+    /// Knows what belongs to this home, also seen from outside, and what only its VPN reaches.
+    home: Arc<EgressGuard>,
+}
 
 impl Internet {
-    pub(super) fn new() -> Result<Self, String> {
-        Self::with(Client::builder())
+    pub(super) fn new(home: Arc<EgressGuard>) -> Result<Self, String> {
+        Self::with(Client::builder(), home)
     }
 
     /// A test gives one that knows a name and a certificate more. What is not allowed stays so.
-    pub(super) fn with(client: ClientBuilder) -> Result<Self, String> {
-        let redirects = redirect::Policy::custom(|next| {
-            if next.previous().len() > REDIRECTS {
-                return next.error("too many redirects");
-            }
-            match refused(next.url()) {
-                Some(why) => next.error(why),
-                None => next.follow(),
-            }
-        });
-        client
+    pub(super) fn with(client: ClientBuilder, home: Arc<EgressGuard>) -> Result<Self, String> {
+        let client = client
             .user_agent(concat!("iogridd/", env!("CARGO_PKG_VERSION")))
             .https_only(true)
             // It would look the name up itself, and nobody would see the address.
             .no_proxy()
-            .dns_resolver(Arc::new(PublicOnly))
-            .redirect(redirects)
+            .dns_resolver(Arc::new(PublicOnly(Arc::clone(&home))))
+            .redirect(redirect::Policy::none())
             .connect_timeout(Duration::from_secs(10))
             .read_timeout(Duration::from_secs(60))
             .build()
-            .map(Self)
-            .map_err(|e| words(&e))
+            .map_err(|e| words(&e))?;
+        Ok(Self { client, home })
     }
 
-    async fn get(&self, to: Url, more: header::HeaderMap) -> Result<Response, Trouble> {
-        if let Some(why) = refused(&to) {
-            return Err(Trouble::Image(format!("its registry is refused: {why}")));
-        }
-        let answer = self.0.get(to).headers(more).send().await;
-        answer.map_err(|e| {
-            if e.is_redirect() {
+    /// Goes where it is sent on to, itself: what a registry gives out for its own use (`Authorization`) goes to
+    /// no other host, and does not come back at the next step on that one.
+    async fn get(&self, mut to: Url, mut more: header::HeaderMap) -> Result<Response, Trouble> {
+        let mut how = "is refused";
+        for _ in 0..=REDIRECTS {
+            if let Some(why) = refused(&to) {
                 // Every computer is sent there.
-                Trouble::Image(format!("its registry leads away: {}", words(&e)))
-            } else {
-                here(words(&e))
+                return Err(Trouble::Image(format!("its registry {how}: {why}")));
             }
-        })
+            if let Some(url::Host::Ipv4(ip)) = to.host() {
+                // Nobody looks an address up, so nobody has looked at it either.
+                let allowed = self.home.public_addresses(&format!("{ip}:443")).await;
+                allowed.map_err(here)?;
+            }
+            let answer = self.client.get(to.clone()).headers(more.clone()).send();
+            let answer = answer.await.map_err(|e| here(words(&e)))?;
+            let Some(next) = leads_to(&answer, &to) else {
+                return Ok(answer);
+            };
+            if next.host() != to.host() {
+                more.remove(header::AUTHORIZATION);
+            }
+            (to, how) = (next, "leads away");
+        }
+        Err(Trouble::Image(
+            "its registry leads away, again and again".into(),
+        ))
     }
 }
 
+fn leads_to(answer: &Response, from: &Url) -> Option<Url> {
+    let sent_on = matches!(answer.status().as_u16(), 301 | 302 | 303 | 307 | 308);
+    let to = answer.headers().get(header::LOCATION).filter(|_| sent_on)?;
+    from.join(to.to_str().ok()?).ok()
+}
+
 /// Connections go to what this returns and to nothing else.
-struct PublicOnly;
+struct PublicOnly(Arc<EgressGuard>);
 
 impl Resolve for PublicOnly {
     fn resolve(&self, name: Name) -> Resolving {
+        let home = Arc::clone(&self.0);
         Box::pin(async move {
-            let addresses = public_addresses(&format!("{}:443", name.as_str())).await?;
+            let target = format!("{}:443", name.as_str());
+            let addresses = home.public_addresses(&target).await?;
             Ok(Box::new(addresses.into_iter()) as Addrs)
         })
     }
 }
 
-/// Why nobody asks there. A name is looked at once more when its addresses are known ([`PublicOnly`]); an
-/// address in the place of a name is never looked up, so it is looked at here.
+/// Why nobody asks there, whichever home it is. The guard of this one is asked in addition, about a name when
+/// its addresses are known ([`PublicOnly`]).
 fn refused(to: &Url) -> Option<&'static str> {
     if to.scheme() != "https" || to.port_or_known_default() != Some(443) {
         return Some("only https on port 443 is allowed");
@@ -128,7 +151,7 @@ fn words(e: &(dyn std::error::Error + 'static)) -> String {
     all.join(": ")
 }
 
-/// Why an image is not written to its end.
+/// Why an archive is not written to its end.
 pub(super) enum Broken {
     /// Whoever reads the archive has stopped, and says why.
     Reader,
@@ -146,6 +169,8 @@ pub(super) struct Registry {
     internet: Internet,
     base: String,
     token: Option<String>,
+    /// In that time [`LEAST`] comes. A test has a shorter one.
+    minute: Duration,
 }
 
 impl Registry {
@@ -163,20 +188,18 @@ impl Registry {
             internet: internet.clone(),
             base: format!("https://{host}/v2/{repository}"),
             token: None,
+            minute: Duration::from_secs(60),
         })
     }
 
-    /// Writes the image for this processor as an archive (OCI image layout) that has the name in it. Parts
-    /// that are `there` already are left out.
-    pub(super) async fn copy(
-        mut self,
+    /// What the image for this processor consists of.
+    pub(super) async fn look(
+        &mut self,
         image: &str,
         processor: Processor,
-        there: &HashSet<String>,
-        to: &mut (impl AsyncWrite + Unpin),
-    ) -> Result<(), Broken> {
+    ) -> Result<Image, Trouble> {
         let top = digest(image)?.to_string();
-        let text = self.manifest(&top).await?;
+        let text = self.text("manifests", &top).await?;
         let mut manifest = Manifest::read(&text)?;
         let kind = if manifest.is_an_index() {
             "application/vnd.oci.image.index.v1+json"
@@ -189,40 +212,37 @@ impl Registry {
         }]});
         let mut texts = vec![(top, text)];
         // As when it is read: see `Gvisor::config`.
-        let blobs = loop {
-            let blobs = manifest.blobs();
+        let mut parts = loop {
+            let parts = manifest.blobs();
             match manifest.next(processor)? {
-                Next::Config(_) => break blobs,
+                // The tool of containerd and we read it as a whole, so it is no longer than a manifest, whatever that
+                // one says of it.
+                Next::Config(config) => {
+                    let text = self.text("blobs", &config).await?;
+                    texts.push((config, text));
+                    break parts;
+                }
                 Next::Manifest(_) if texts.len() == 4 => {
-                    return Err(Trouble::Image("its manifest leads nowhere".into()).into());
+                    return Err(Trouble::Image("its manifest leads nowhere".into()));
                 }
                 Next::Manifest(next) => {
-                    let text = self.manifest(&next).await?;
+                    let text = self.text("manifests", &next).await?;
                     manifest = Manifest::read(&text)?;
                     texts.push((next, text));
                 }
             }
         };
-        // Before the first byte: a digest is the name of a file in the archive, and a stranger wrote it.
-        for blob in &blobs {
-            check(&blob.digest)?;
+        // Before the first byte: a digest becomes the name of a file, and a stranger wrote it.
+        for part in &parts {
+            check(&part.digest)?;
         }
-
-        file(to, "oci-layout", br#"{"imageLayoutVersion":"1.0.0"}"#).await?;
-        file(to, "index.json", index.to_string().as_bytes()).await?;
-        for (digest, text) in &texts {
-            file(to, &place_of(digest), text).await?;
-        }
-        let mut written = HashSet::new();
-        for blob in blobs {
-            if there.contains(&blob.digest) || !written.insert(blob.digest.clone()) {
-                continue;
-            }
-            head(to, &place_of(&blob.digest), blob.size).await?;
-            self.blob(&blob, to).await?;
-            fill(to, blob.size).await?;
-        }
-        write(to, &[0; 1024]).await
+        let mut known: HashSet<_> = texts.iter().map(|(digest, _)| digest.clone()).collect();
+        parts.retain(|part| known.insert(part.digest.clone()));
+        Ok(Image {
+            index: index.to_string(),
+            texts,
+            parts,
+        })
     }
 
     /// Asks for one part, from this byte on.
@@ -277,7 +297,7 @@ impl Registry {
         });
         let to = to.ok_or_else(|| Trouble::Image(NOT_FOR_EVERYBODY.into()))?;
         let answer = good(self.internet.get(to, header::HeaderMap::new()).await?)?;
-        let text = whole(answer, LONGEST_TOKEN).await?;
+        let text = self.whole(answer, LONGEST_TOKEN).await?;
         let token: Token = serde_json::from_slice(&text)
             .map_err(|_| here("its registry gives out something that is no token"))?;
         Ok(if token.token.is_empty() {
@@ -287,76 +307,157 @@ impl Registry {
         })
     }
 
-    async fn manifest(&mut self, digest: &str) -> Result<Vec<u8>, Trouble> {
+    /// A manifest, or what an image says about its program.
+    async fn text(&mut self, kind: &str, digest: &str) -> Result<Vec<u8>, Trouble> {
         check(digest)?;
-        let answer = self.ask(&format!("manifests/{digest}"), 0).await?;
-        let text = whole(answer, LONGEST_MANIFEST).await?;
+        let answer = self.ask(&format!("{kind}/{digest}"), 0).await?;
+        let text = self.whole(answer, LONGEST_MANIFEST).await?;
         if of(Sha256::new_with_prefix(&text)) != digest {
             return Err(Trouble::Image(WRONG.into()));
         }
         Ok(text)
     }
 
-    /// The bytes of one part. A line at home breaks, so it goes on where it was.
-    async fn blob(
+    async fn whole(&self, answer: Response, most: usize) -> Result<Vec<u8>, Trouble> {
+        let whole = timeout(self.minute, whole(answer, most)).await;
+        whole.map_err(|_| here(SLOW))?
+    }
+
+    /// Writes the bytes of one part and says each time how many have come. A line at home breaks, so it goes on
+    /// where it was.
+    pub(super) async fn part(
         &mut self,
-        blob: &Blob,
+        part: &Blob,
         to: &mut (impl AsyncWrite + Unpin),
-    ) -> Result<(), Broken> {
-        check(&blob.digest)?;
+        comes: impl Fn(usize),
+    ) -> Result<(), Trouble> {
         let (mut at, mut sum, mut tries) = (0, Sha256::new(), 0);
-        while at < blob.size {
+        while at < part.size {
             let before = at;
-            let why = match self.ask(&format!("blobs/{}", blob.digest), at).await {
+            let why = match self.ask(&format!("blobs/{}", part.digest), at).await {
                 Err(why @ Trouble::Here(_)) => why,
-                Err(why) => return Err(why.into()),
+                Err(why) => return Err(why),
                 Ok(mut answer) => {
                     // Not every registry can begin in the middle.
                     let mut skip = match answer.status() {
                         StatusCode::PARTIAL_CONTENT => 0,
                         _ => at,
                     };
+                    let (mut since, mut came) = (Instant::now(), 0);
                     loop {
-                        match answer.chunk().await {
-                            Ok(Some(mut piece)) => {
+                        match timeout(self.minute, answer.chunk()).await {
+                            Ok(Ok(Some(mut piece))) => {
+                                came += piece.len() as u64;
                                 let known =
                                     piece.len().min(usize::try_from(skip).unwrap_or(usize::MAX));
                                 piece.advance(known);
                                 skip -= known as u64;
-                                if piece.len() as u64 > blob.size - at {
-                                    return Err(Trouble::Image(WRONG.into()).into());
+                                if piece.len() as u64 > part.size - at {
+                                    return Err(Trouble::Image(WRONG.into()));
                                 }
-                                write(to, &piece).await?;
+                                to.write_all(&piece).await.map_err(here)?;
                                 sum.update(&piece);
                                 at += piece.len() as u64;
+                                comes(piece.len());
+                                if came >= LEAST {
+                                    (since, came) = (Instant::now(), 0);
+                                } else if since.elapsed() > self.minute && at < part.size {
+                                    break here(SLOW);
+                                }
                             }
-                            Ok(None) => break here("its registry has stopped in the middle"),
-                            Err(e) => break here(words(&e)),
+                            Ok(Ok(None)) => break here("its registry has stopped in the middle"),
+                            Ok(Err(e)) => break here(words(&e)),
+                            Err(_) => break here(SLOW),
                         }
                     }
                 }
             };
-            if at == before {
+            if at - before < LEAST {
                 tries += 1;
-                if tries == TRIES {
-                    return Err(why.into());
-                }
             } else {
                 tries = 0;
             }
-            if at < blob.size {
+            if at < part.size {
+                if tries == TRIES {
+                    return Err(why);
+                }
                 tracing::debug!(%why, at, "a part of an image is asked for again");
-                tokio::time::sleep(Duration::from_secs(1 << tries)).await;
+                tokio::time::sleep(self.minute / 60 * (1 << tries)).await;
             }
         }
-        if of(sum) != blob.digest {
-            return Err(Trouble::Image(WRONG.into()).into());
+        if of(sum) != part.digest {
+            return Err(Trouble::Image(WRONG.into()));
         }
         Ok(())
     }
 }
 
+/// An image, as its registry has it.
+pub(super) struct Image {
+    /// What the archive begins with. The name is in it.
+    index: String,
+    texts: Vec<(String, Vec<u8>)>,
+    /// Each one once, without the texts.
+    pub(super) parts: Vec<Blob>,
+}
+
+impl Image {
+    /// Writes it as an archive (OCI image layout). A part that is in none of the files is at containerd already.
+    /// The files are used up by that: containerd writes the same bytes once more, and twice there is no room.
+    pub(super) async fn write(
+        &self,
+        folder: &Path,
+        to: &mut (impl AsyncWrite + Unpin),
+    ) -> Result<(), Broken> {
+        file(to, "oci-layout", br#"{"imageLayoutVersion":"1.0.0"}"#).await?;
+        file(to, "index.json", self.index.as_bytes()).await?;
+        for (digest, text) in &self.texts {
+            file(to, &place_of(digest), text).await?;
+        }
+        for part in &self.parts {
+            let from = file_of(folder, part);
+            if !from.exists() {
+                continue;
+            }
+            head(to, &place_of(&part.digest), part.size).await?;
+            pour(&from, part.size, to).await?;
+            fill(to, part.size).await?;
+        }
+        write(to, &[0; 1024]).await
+    }
+}
+
+/// Where a part lies until containerd has it.
+pub(super) fn file_of(folder: &Path, part: &Blob) -> PathBuf {
+    folder.join(part.digest.replace(':', "-"))
+}
+
+/// Writes a file and gives its space back on the way.
+async fn pour(from: &Path, size: u64, to: &mut (impl AsyncWrite + Unpin)) -> Result<(), Broken> {
+    let mut file = tokio::fs::File::options();
+    let file = file.read(true).write(true).open(from).await;
+    let mut file = file.map_err(here)?;
+    let (mut at, mut gone, mut piece) = (0, 0, vec![0; 1 << 20]);
+    while at < size {
+        let n = file.read(&mut piece).await.map_err(here)?;
+        if n == 0 {
+            return Err(here("a part of an image is not whole any more").into());
+        }
+        write(to, &piece[..n]).await?;
+        at += n as u64;
+        if at - gone >= 32 << 20 {
+            // A disk that cannot do that has the space again when the part is over.
+            let hole = FallocateFlags::PUNCH_HOLE | FallocateFlags::KEEP_SIZE;
+            let _ = fallocate(&file, hole, gone, at - gone);
+            gone = at;
+        }
+    }
+    tokio::fs::remove_file(from).await.map_err(here)?;
+    Ok(())
+}
+
 const WRONG: &str = "its registry sends something else than its digest says";
+const SLOW: &str = "its registry sends less than a MiB in a minute";
 
 fn check(digest: &str) -> Result<(), Trouble> {
     if is_digest(digest) {

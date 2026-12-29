@@ -566,6 +566,21 @@ func (j *job) invite(ctx context.Context) error {
 		g = &group{id: made.ID, Name: j.plan.Group, IsInternalGroup: true}
 		j.say("group %q: made now", g.Name)
 	}
+	// An internal group takes only a team member who may see the app. A member whose access is limited to named
+	// apps cannot see one that was just made, and Apple then refuses to add the tester. The one app is added to
+	// what that one member may see; nothing else about the member changes.
+	if j.plan.Tester != "" {
+		uid, allApps, appVisible, err := j.access(ctx, app.ID)
+		if err != nil {
+			return err
+		}
+		if uid != "" && !allApps && !appVisible {
+			if _, err := j.send(ctx, http.MethodPost, "/v1/users/"+uid+"/relationships/visibleApps", []link{{"apps", app.ID}}); err != nil {
+				return err
+			}
+			j.say("the app of the plan was added to the apps the tester's team user may see; without it an internal tester cannot be added")
+		}
+	}
 	if err := j.join(ctx, g); err != nil {
 		return err
 	}
@@ -706,7 +721,17 @@ func (j *job) join(ctx context.Context, g *group) error {
 		}
 		if strings.EqualFold(f.Email, j.plan.Tester) {
 			_, err := j.send(ctx, http.MethodPost, "/v1/betaGroups/"+g.id+"/relationships/betaTesters", []link{{"betaTesters", t.ID}})
-			return err
+			if err == nil {
+				return nil
+			}
+			// Apple refuses with 409 to link an existing record to an internal group when that record is an
+			// e-mail tester of other apps. A fresh record for this group is the other way Apple offers; try it once.
+			var no *refused
+			if !errors.As(err, &no) || no.status != http.StatusConflict {
+				return err
+			}
+			j.say("linking the tester's existing record to the group was refused (409); making a fresh record for this group instead")
+			break
 		}
 	}
 	_, err = j.send(ctx, http.MethodPost, "/v1/betaTesters", map[string]any{

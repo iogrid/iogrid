@@ -295,7 +295,7 @@ func TestPostgres_CrossReplicaAssignmentSurvives(t *testing.T) {
 	_ = replicaA.UpdateWorkloadStatus(ctx, w.ID, StatusDispatched, "dispatched to provider")
 
 	// The daemon polls A and gets exactly this one assignment.
-	pending, err := replicaA.DeliverAssignments(ctx, "808ce330-prov", PartAll)
+	pending, err := replicaA.DeliverAssignments(ctx, "808ce330-prov", PartAll, nil)
 	if err != nil || len(pending) != 1 || pending[0].ID != attemptID {
 		t.Fatalf("A DeliverAssignments = %+v (err %v), want the one attempt %s", pending, err, attemptID)
 	}
@@ -346,7 +346,7 @@ func TestPostgres_CrossReplicaAssignmentSurvives(t *testing.T) {
 	}
 
 	// And the assignment has drained off the poll list (no re-run on restart).
-	pendingAfter, _ := replicaA.DeliverAssignments(ctx, "808ce330-prov", PartAll)
+	pendingAfter, _ := replicaA.DeliverAssignments(ctx, "808ce330-prov", PartAll, nil)
 	if len(pendingAfter) != 0 {
 		t.Errorf("assignment still pending after terminal drain: %+v", pendingAfter)
 	}
@@ -432,6 +432,59 @@ func TestPostgres_MigrationMarksLiveAttemptsDelivered(t *testing.T) {
 // TestPostgres_DeliverOrRelease (#843) has many replicas release attempts while
 // their provider's polls collect them. For each build exactly one side may win;
 // if both did, two Macs would run it.
+// What was said of a program goes with its end. The migration does that for those that were over before.
+func TestPostgres_MigrationForgetsProgramsThatAreOver(t *testing.T) {
+	pool, closePool := newPostgresPool(t)
+	defer closePool()
+	wipeAndMigrate(t, pool)
+	st := NewPostgres(pool)
+	ctx := t.Context()
+	const image = "registry.example/theirs"
+	add := func(w *Workload) *Assignment {
+		t.Helper()
+		w.ID, w.SubmittedByUserID, w.Priority, w.SubmittedAt = uuid.NewString(), "customer", "normal", time.Now().UTC()
+		a := &Assignment{ID: uuid.NewString(), WorkloadID: w.ID, ProviderID: "a computer", CreatedAt: w.SubmittedAt, LatestStatus: w.Status}
+		if err := errors.Join(st.CreateWorkload(ctx, w), st.CreateAssignment(ctx, a)); err != nil {
+			t.Fatal(err)
+		}
+		// As a computer has got it.
+		if _, err := pool.Exec(ctx, `UPDATE workload_assignments SET image = $1 WHERE id = $2`, image, a.ID); err != nil {
+			t.Fatal(err)
+		}
+		return a
+	}
+	program := func(s Status) *Workload {
+		return &Workload{Type: TypeProgram, Status: s, Program: &ProgramSpec{ProgramID: "p", Image: image, Ready: "/theirs", EnvNames: []string{"THEIRS"}, MemoryMiB: 1024}}
+	}
+	over, runs := program(StatusFailed), program(StatusRunning)
+	build := &Workload{Type: TypeIOSBuild, Status: StatusFailed, IOSBuild: &IOSBuildSpec{TartImage: image}}
+	attempts := []*Assignment{add(over), add(runs), add(build)}
+
+	if _, err := pool.Exec(ctx, `DELETE FROM goose_db_version WHERE version_id >= 10`); err != nil {
+		t.Fatal(err)
+	}
+	if err := wdb.Apply(ctx, postgresDSN()); err != nil {
+		t.Fatal(err)
+	}
+	for i, w := range []*Workload{over, runs, build} {
+		got, err := st.GetWorkload(ctx, w.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		a, err := st.GetAssignment(ctx, attempts[i].ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want, wantImage := w.Program, image
+		if w == over {
+			want, wantImage = &ProgramSpec{ProgramID: "p", MemoryMiB: 1024}, ""
+		}
+		if !reflect.DeepEqual(got.Program, want) || a.Image != wantImage {
+			t.Errorf("%s, %s: %+v and an attempt with %q", w.Type, w.Status, got.Program, a.Image)
+		}
+	}
+}
+
 func TestPostgres_DeliverOrRelease(t *testing.T) {
 	pool, cleanup := newPostgresPool(t)
 	defer cleanup()
@@ -485,7 +538,7 @@ func TestPostgres_DeliverOrRelease(t *testing.T) {
 	go func() {
 		defer wg.Done()
 		time.Sleep(5 * time.Millisecond) // let some releases through first
-		got, err := s.DeliverAssignments(ctx, "mac-1", PartAll)
+		got, err := s.DeliverAssignments(ctx, "mac-1", PartAll, nil)
 		if err != nil {
 			t.Errorf("deliver: %v", err)
 		}
@@ -539,7 +592,7 @@ func TestPostgres_AndroidBuild(t *testing.T) {
 			t.Errorf("%s: %v; both count for the room of a Mac", b.Type, err)
 		}
 	}
-	if live, err := s.DeliverAssignments(ctx, "mac-1", PartAll); err != nil || len(live) != 1 || live[0].WorkloadID != w.ID {
+	if live, err := s.DeliverAssignments(ctx, "mac-1", PartAll, nil); err != nil || len(live) != 1 || live[0].WorkloadID != w.ID {
 		t.Errorf("delivered %+v, %v", live, err)
 	}
 	if last, err := s.LastBuildAttempts(ctx, "mac-1", 5); err != nil || len(last) != 1 || last[0].Image != "iogrid-android:1" {
@@ -606,7 +659,7 @@ func TestPostgres_TwoAskOnOneComputer(t *testing.T) {
 			}
 			builds := Mac{ProviderID: "mac-1", Protocol: 2, MaxBuilds: 2, Images: []string{"an image"}, Trusted: true, OwnerUserID: "me", MemoryMiB: 8192, SaysMemory: true, LastPollAt: now}
 			programs := Mac{ProviderID: "mac-1", Protocol: 2, Platforms: []string{PlatformProgram}, Trusted: true, OwnerUserID: "me", OffDone: -1, Country: "DE", Address: "a home",
-				Program: Offer{Processor: "arm64", AI: []string{"piper"}}, LastPollAt: now.Add(time.Second)}
+				Program: Offer{Processor: "arm64", Guard: 1, AI: []string{"piper"}}, LastPollAt: now.Add(time.Second)}
 			save := func(m Mac) {
 				t.Helper()
 				if err := s.SaveMac(ctx, &m); err != nil {
@@ -627,7 +680,7 @@ func TestPostgres_TwoAskOnOneComputer(t *testing.T) {
 				}
 				m, err := s.Mac(ctx, "mac-1")
 				if err != nil || !m.Takes(PlatformIOS) || !m.Takes(PlatformProgram) || m.Takes(PlatformAndroid) || m.MaxBuilds != 2 || !slices.Equal(m.Images, builds.Images) ||
-					m.MemoryMiB != 8192 || !m.Hears() || !slices.Equal(m.Program.AI, []string{"piper"}) || m.Country != "DE" || m.Address != "a home" || !m.LastPollAt.Equal(programs.LastPollAt) {
+					m.MemoryMiB != 8192 || !m.Hears() || !slices.Equal(m.Program.AI, []string{"piper"}) || m.Program.Guard != 1 || m.Country != "DE" || m.Address != "a home" || !m.LastPollAt.Equal(programs.LastPollAt) {
 					t.Errorf("%+v, %v", m, err)
 				}
 			}

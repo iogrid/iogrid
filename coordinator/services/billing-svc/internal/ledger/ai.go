@@ -87,7 +87,14 @@ func (l *Ledger) BeginAI(ctx context.Context, c AICall) (free bool, err error) {
 		} else if err != nil {
 			return nil, err
 		}
-		if needed := price * int64(c.Units); a.available < needed {
+		needed := price * int64(c.Units)
+		if spent, err := aiSpent(ctx, tx, c.Workspace); err != nil {
+			return nil, err
+		} else if spent+needed > l.limits.AIPerDay {
+			return &Refusal{Code: DailyLimitReached, Needed: l.limits.AIPerDay,
+				Message: "the calls for AI of this workspace may cost " + GridText(l.limits.AIPerDay) + " in 24 hours"}, nil
+		}
+		if a.available < needed {
 			if a.available+a.reserved < needed {
 				return refuse(InsufficientCredit, needed, a.available), nil
 			}
@@ -106,6 +113,16 @@ func (l *Ledger) BeginAI(ctx context.Context, c AICall) (free bool, err error) {
 		}
 		return nil, cover(ctx, tx, h.BuildID)
 	})
+}
+
+// aiSpent is what the calls for AI of a workspace have cost in the last 24 hours, with the most that its open ones may
+// still cost. A hold counts in full until a day after its end, so that nobody has to add up thousands of calls for each
+// new one.
+func aiSpent(ctx context.Context, tx pgx.Tx, workspace uuid.UUID) (spent int64, err error) {
+	return spent, tx.QueryRow(ctx, `
+		SELECT coalesce(sum(price * CASE WHEN closed_at IS NULL THEN reserved_minutes ELSE charged_minutes END), 0)::bigint
+		  FROM credit_hold WHERE workspace_id = $1 AND kind = $2 AND (closed_at IS NULL OR closed_at > clock_timestamp() - interval '24 hours')`,
+		workspace, aiKind).Scan(&spent)
 }
 
 // openAI returns the hold that takes this call, nil when a new one is needed.

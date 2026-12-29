@@ -6,6 +6,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/device"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/line"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/programs"
 	"github.com/iogrid/iogrid/coordinator/shared/erasetest"
@@ -15,7 +16,7 @@ import (
 // that build-gateway and program-gateway have in their database.
 func TestEveryColumnWithWordsIsThoughtAbout(t *testing.T) {
 	pool := newEnv(t).pool
-	if err := errors.Join(programs.NewTables(pool).EnsureAll(t.Context()), line.NewStore(pool).EnsureSchema(t.Context())); err != nil {
+	if err := errors.Join(programs.NewTables(pool).EnsureAll(t.Context()), line.NewStore(pool).EnsureSchema(t.Context()), device.NewTables(pool).EnsureSchema(t.Context())); err != nil {
 		t.Fatal(err)
 	}
 	erasetest.Words(t, pool, map[string]string{
@@ -48,12 +49,16 @@ func TestEveryColumnWithWordsIsThoughtAbout(t *testing.T) {
 			build_gateway_secrets.build_id build_gateway_secrets.sealed
 		`,
 		"goes: programs.EndWorkspace deletes the program with its runs and logs, once each run is over and its hold is closed": `
-			program_logs.run_id program_logs.text program_runs.hold program_runs.id program_runs.program_id program_runs.provider_id
+			program_logs.run_id program_logs.sealed program_logs.text program_runs.hold program_runs.id program_runs.program_id program_runs.provider_id
 			program_runs.reason program_runs.refused program_runs.state program_runs.workload_id programs.id programs.order_key
 			programs.order_print programs.reason programs.sealed programs.spec programs.state programs.stop_why programs.workspace_id
 		`,
 		"goes with its workspace, or 30 days after it has ended. In the workspace of somebody else it is until then the id of a person who is gone, and leads to nobody": `
 			program_runs.owner_id programs.key_name programs.user_id
+		`,
+		"goes with its workspace, with the person who has answered, or an hour after its time is over": `
+			build_gateway_asks.client build_gateway_asks.code_hash build_gateway_asks.name build_gateway_asks.scope build_gateway_asks.state
+			build_gateway_asks.user_code build_gateway_asks.user_id build_gateway_asks.workspace_id
 		`,
 		"stays: the number of a computer, and the hash of a key that opens nothing for one that was given back": `
 			program_lines.key_hash program_lines.provider_id

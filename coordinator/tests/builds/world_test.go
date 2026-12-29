@@ -187,7 +187,7 @@ func newWorld(t *testing.T) *world {
 		"BUILD_GATEWAY_S3_ACCESS_KEY_ID=test", "BUILD_GATEWAY_S3_SECRET_ACCESS_KEY=test-secret",
 		// Two, for that of a Mac that has gone keeps its place until everybody is sure of it.
 		"BUILD_GATEWAY_DEMO_ORDERS=2", "BUILD_GATEWAY_DEMOS=on", "BUILD_GATEWAY_DEMO_PAGE_URL=" + website + "/demo", "BUILD_GATEWAY_DEMO_KIT=" + kit,
-		"BUILD_GATEWAY_PROGRAMS=on", "BUILD_GATEWAY_PROGRAMS_OURS=" + ownWorkspace, "BUILD_GATEWAY_ANDROID=on", "BUILD_GATEWAY_DEMO_KIT_ANDROID=" + kit, "BUILD_GATEWAY_PHONES_WHOLE=android",
+		"BUILD_GATEWAY_PROGRAMS=on", "BUILD_GATEWAY_PROGRAMS_FOR=everybody", "BUILD_GATEWAY_PROGRAMS_OURS=" + ownWorkspace, "BUILD_GATEWAY_ANDROID=on", "BUILD_GATEWAY_DEMO_KIT_ANDROID=" + kit, "BUILD_GATEWAY_PHONES_WHOLE=android",
 		"BUILD_GATEWAY_DEMO_DEVICE_URL=" + strings.Replace(w.front.build, "https://", "wss://", 1), "DEMO_GATEWAY_TOKEN=" + demoToken,
 	}, append(keys, common...)...)
 	w.demos.env = []string{"BUILD_GATEWAY_URL=" + w.gateway.url(), "DEMO_GATEWAY_TOKEN=" + demoToken,
@@ -204,7 +204,7 @@ func newWorld(t *testing.T) *world {
 		"WORKLOADS_SVC_URL=" + w.workloads.url(), "BILLING_SVC_URL=" + w.billing.url(), "BUILD_GATEWAY_URL=" + w.gateway.url(),
 	}, common...)
 	w.lines.env = append([]string{
-		"DATABASE_URL=" + w.gateway.db.Config().ConnString(), "PROVIDERS_SVC_URL=" + w.providers.url(), "PROGRAM_GATEWAY_LINE=on",
+		"DATABASE_URL=" + w.gateway.db.Config().ConnString(), "PROVIDERS_SVC_URL=" + w.providers.url(), "PROGRAM_GATEWAY_LINE=on", "BILLING_SVC_URL=" + w.billing.url(),
 	}, append(keys, common...)...)
 	for _, s := range []*service{w.pages, w.lines} {
 		t.Cleanup(s.kill)

@@ -369,6 +369,8 @@ type ApiKey struct {
 	CreatedAt         time.Time
 	LastUsedAt        *time.Time
 	RevokedAt         *time.Time
+	Scope             string     // the one thing it is good for; "" = everything
+	UserID            *uuid.UUID // who has made it; nil when nobody knows
 }
 
 // InsertApiKey persists a freshly-minted key. Caller is responsible for
@@ -378,8 +380,8 @@ func (s *Store) InsertApiKey(ctx context.Context, k ApiKey) error {
 INSERT INTO api_key (
     id, workspace_id, label, key_hash, last_four, tier,
     allowed_categories, geo_target, kyc_verified,
-    created_at, last_used_at, revoked_at
-) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`
+    created_at, last_used_at, revoked_at, scope, user_id
+) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`
 	if k.ID == uuid.Nil {
 		k.ID = uuid.New()
 	}
@@ -389,7 +391,7 @@ INSERT INTO api_key (
 	_, err := s.pool.Exec(ctx, q,
 		k.ID, k.WorkspaceID, k.Label, k.KeyHash, k.LastFour, k.Tier,
 		k.AllowedCategories, k.GeoTarget, k.KYCVerified,
-		k.CreatedAt, k.LastUsedAt, k.RevokedAt,
+		k.CreatedAt, k.LastUsedAt, k.RevokedAt, k.Scope, k.UserID,
 	)
 	return err
 }
@@ -400,7 +402,7 @@ func (s *Store) LookupApiKeyByHash(ctx context.Context, keyHash string) (*ApiKey
 	const q = `
 SELECT id, workspace_id, label, key_hash, last_four, tier,
        allowed_categories, geo_target, kyc_verified,
-       created_at, last_used_at, revoked_at
+       created_at, last_used_at, revoked_at, scope, user_id
   FROM api_key
  WHERE key_hash = $1
    AND revoked_at IS NULL`
@@ -408,7 +410,7 @@ SELECT id, workspace_id, label, key_hash, last_four, tier,
 	err := s.pool.QueryRow(ctx, q, keyHash).Scan(
 		&k.ID, &k.WorkspaceID, &k.Label, &k.KeyHash, &k.LastFour, &k.Tier,
 		&k.AllowedCategories, &k.GeoTarget, &k.KYCVerified,
-		&k.CreatedAt, &k.LastUsedAt, &k.RevokedAt,
+		&k.CreatedAt, &k.LastUsedAt, &k.RevokedAt, &k.Scope, &k.UserID,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
@@ -426,7 +428,7 @@ func (s *Store) ListApiKeysByWorkspace(ctx context.Context, workspaceID uuid.UUI
 	const q = `
 SELECT id, workspace_id, label, key_hash, last_four, tier,
        allowed_categories, geo_target, kyc_verified,
-       created_at, last_used_at, revoked_at
+       created_at, last_used_at, revoked_at, scope, user_id
   FROM api_key
  WHERE workspace_id = $1
  ORDER BY created_at DESC
@@ -442,7 +444,7 @@ SELECT id, workspace_id, label, key_hash, last_four, tier,
 		if err := rows.Scan(
 			&k.ID, &k.WorkspaceID, &k.Label, &k.KeyHash, &k.LastFour, &k.Tier,
 			&k.AllowedCategories, &k.GeoTarget, &k.KYCVerified,
-			&k.CreatedAt, &k.LastUsedAt, &k.RevokedAt,
+			&k.CreatedAt, &k.LastUsedAt, &k.RevokedAt, &k.Scope, &k.UserID,
 		); err != nil {
 			return nil, err
 		}
@@ -457,14 +459,14 @@ func (s *Store) GetApiKey(ctx context.Context, id uuid.UUID) (*ApiKey, error) {
 	const q = `
 SELECT id, workspace_id, label, key_hash, last_four, tier,
        allowed_categories, geo_target, kyc_verified,
-       created_at, last_used_at, revoked_at
+       created_at, last_used_at, revoked_at, scope, user_id
   FROM api_key
  WHERE id = $1`
 	var k ApiKey
 	err := s.pool.QueryRow(ctx, q, id).Scan(
 		&k.ID, &k.WorkspaceID, &k.Label, &k.KeyHash, &k.LastFour, &k.Tier,
 		&k.AllowedCategories, &k.GeoTarget, &k.KYCVerified,
-		&k.CreatedAt, &k.LastUsedAt, &k.RevokedAt,
+		&k.CreatedAt, &k.LastUsedAt, &k.RevokedAt, &k.Scope, &k.UserID,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound

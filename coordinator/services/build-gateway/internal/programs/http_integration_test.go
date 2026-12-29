@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 
@@ -32,9 +33,13 @@ func asker(t *testing.T, s *Service) func(method, path, body string, headers ...
 	t.Helper()
 	r := chi.NewRouter()
 	r.Use(sharedserver.BodySize(LargerBodies))
-	HTTP{Service: s, ServiceToken: "ours", QueueToken: "queue", Validator: keys{
-		"mine": {WorkspaceID: home, UserID: customer, KeyName: "key"}, "other": {WorkspaceID: ours, KeyName: "key"},
-	}}.Mount(r)
+	known := keys{"mine": {WorkspaceID: home, UserID: customer, KeyName: keyID}, "other": {WorkspaceID: ours, KeyName: "key"}, "unsure": {WorkspaceID: "unsure"}}
+	HTTP{Service: s, ServiceToken: "ours", QueueToken: "queue", Validator: auth.WhileOpen(known, func(_ context.Context, id string) (bool, error) {
+		if id == "unsure" {
+			return false, context.DeadlineExceeded
+		}
+		return false, nil
+	})}.Mount(r)
 	srv := httptest.NewServer(r)
 	t.Cleanup(srv.Close)
 	return func(method, path, body string, headers ...string) (int, string, http.Header) {
@@ -59,7 +64,28 @@ func asker(t *testing.T, s *Service) func(method, path, body string, headers ...
 	}
 }
 
-const mine = "Bearer mine"
+const (
+	mine  = "Bearer mine"
+	keyID = "aaaaaaaa-0000-4000-8000-000000000001" // as billing-svc names a key from the website
+)
+
+// Whoever ends a key ends no program: what runs goes on until somebody stops it.
+func TestAnEndedKeyStopsNoProgram(t *testing.T) {
+	w := newWorld(t)
+	code, body, _ := asker(t, w.s)("POST", "/v1/programs", `{"image":"app","stays":true}`, "Authorization", mine)
+	var p Program
+	if err := json.Unmarshal([]byte(body), &p); err != nil || code != 201 {
+		t.Fatalf("%d %s, %v", code, body, err)
+	}
+	w.goes(time.Second)
+	w.comesTo(w.newestRun(p.ID, 1), "a", "ready")
+	w.goes(20 * time.Minute)
+	w.ledger.Revoke(keyID)
+	w.goes(20 * time.Minute)
+	if now := w.program(p.ID); now.State != Ready {
+		t.Errorf("20 minutes after the end of its key: %s %q", now.State, now.Reason)
+	}
+}
 
 func TestTheRoutes(t *testing.T) {
 	w := newWorld(t)
@@ -76,6 +102,9 @@ func TestTheRoutes(t *testing.T) {
 	order := `{"image":"app","stays":true,"settings":{"A":"hidden"}}`
 	is(401, `"invalid_api_key"`)(ask("GET", "/v1/programs", ""))
 	is(401, `"invalid_api_key"`)(ask("POST", "/v1/programs", order, "Authorization", "Bearer wrong"))
+	if body, _ := is(503, `"unavailable"`)(ask("GET", "/v1/programs", "", "Authorization", "Bearer unsure")); strings.Contains(body, "invalid_api_key") {
+		t.Errorf("a key that nobody could check is called wrong, and a program throws it away: %s", body)
+	}
 	body, _ := is(201, `"state":"waiting"`)(ask("POST", "/v1/programs", order, "Authorization", mine, "Idempotency-Key", "one"))
 	var p Program
 	if err := json.Unmarshal([]byte(body), &p); err != nil || strings.Contains(body, "hidden") || p.Order.Image != pinned {
@@ -154,6 +183,56 @@ func TestTheRoutes(t *testing.T) {
 	w.pass()
 	is(200, `"state":"stopped"`)(ask("GET", one, "", "Authorization", mine))
 	is(409, `"over"`)(ask("GET", ofRun+"/job", "", token...))
+}
+
+// Until everybody may order, only ioGrid's own workspaces do and those that are invited, and what these order runs
+// on checked computers alone.
+func TestOnlyWhoIsInvitedMayOrder(t *testing.T) {
+	const plain = `{"image": "app", "stays": true}`
+	w := newWorld(t)
+	w.ledger.Grant(ours, 100*credit.Grid)
+	theirs := []string{"Authorization", mine}
+	before := w.orders(Order{Image: "app", Stays: true})
+	if _, err := w.s.Stop(t.Context(), home, before.ID); err != nil {
+		t.Fatal(err)
+	}
+	w.goes(time.Minute)
+
+	w.s.Everybody = false
+	ask := asker(t, w.s)
+	if code, body, _ := ask("POST", "/v1/programs", plain, theirs...); code != 503 || !strings.Contains(body, `"programs_off"`) {
+		t.Errorf("a workspace that nobody has invited orders: %d %s", code, body)
+	}
+	if code, body, _ := ask("GET", "/v1/programs/"+before.ID, "", theirs...); code != 200 {
+		t.Errorf("it had one before: %d %s", code, body)
+	}
+	if code, body, _ := ask("GET", "/v1/programs", "", theirs...); code != 200 || !strings.Contains(body, before.ID) {
+		t.Errorf("it had one before: %d %s", code, body)
+	}
+	if _, err := w.pool.Exec(t.Context(), `TRUNCATE programs CASCADE`); err != nil {
+		t.Fatal(err)
+	}
+	if code, body, _ := ask("GET", "/v1/programs", "", theirs...); code != 503 || !strings.Contains(body, `"programs_off"`) {
+		t.Errorf("a workspace that nobody has invited: %d %s", code, body)
+	}
+	if code, body, _ := ask("POST", "/v1/programs", plain, "Authorization", "Bearer other"); code != 201 || strings.Contains(body, `"checked"`) {
+		t.Errorf("one of our own workspaces: %d %s", code, body)
+	}
+
+	w.s.Invited = []string{home}
+	code, body, _ := ask("POST", "/v1/programs", plain, theirs...)
+	var p Program
+	if err := json.Unmarshal([]byte(body), &p); code != 201 || err != nil || !p.Order.Checked {
+		t.Fatalf("an invited workspace: %d %s", code, body)
+	}
+	if !w.queue.runs[w.newestRun(p.ID, 1)].Request.GetChecked() {
+		t.Error("the queue may give its program to an unchecked computer")
+	}
+
+	w.s.Everybody = true
+	if code, body, _ := ask("POST", "/v1/programs", plain, theirs...); code != 201 || strings.Contains(body, `"checked"`) {
+		t.Errorf("open to everybody it is as the order says: %d %s", code, body)
+	}
 }
 
 func TestProgramsAreOff(t *testing.T) {

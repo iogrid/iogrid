@@ -23,8 +23,8 @@ use tokio_tungstenite::tungstenite::Message as WsMessage;
 use tokio_tungstenite::WebSocketStream;
 
 use crate::keep::{Keeper, Stands};
-use crate::serve::{serve, Line};
-use crate::{Key, Message, Why, PATH, PROTOCOL};
+use crate::serve::{serve, Line, Within};
+use crate::{Helps, Key, Message, Place, Said, Why, Wish, PATH, PROTOCOL};
 
 const SOON: Duration = Duration::from_secs(20);
 const RUN: &str = "0123456789abcdef0123456789abcdef";
@@ -55,12 +55,18 @@ async fn next(listener: &TcpListener, status: StatusCode) -> Option<Ws> {
 }
 
 async fn hello(listener: &TcpListener) -> (Ws, Option<Key>) {
+    let (ws, key, help) = greeted(listener).await;
+    assert_eq!(help, None);
+    (ws, key)
+}
+
+async fn greeted(listener: &TcpListener) -> (Ws, Option<Key>, Option<Place>) {
     let mut ws = next(listener, StatusCode::SWITCHING_PROTOCOLS)
         .await
         .unwrap();
     match timeout(SOON, ws.next()).await.unwrap() {
         Some(Ok(WsMessage::Text(text))) => match Message::read(&text) {
-            Ok(Message::Hello { key, .. }) => (ws, key),
+            Ok(Message::Hello { key, help, .. }) => (ws, key, help),
             other => panic!("{other:?}"),
         },
         other => panic!("{other:?}"),
@@ -79,7 +85,7 @@ async fn it_comes_again_as_the_contract_says() {
     let mut keeper = Keeper::new(
         &url,
         "Bearer it".parse().unwrap(),
-        Arc::new(Programs::new()),
+        only(Programs::new()),
         up,
     )
     .unwrap();
@@ -166,7 +172,7 @@ async fn it_stays_away_for_a_while() {
         let mut keeper = Keeper::new(
             &url,
             "Bearer it".parse().unwrap(),
-            Arc::new(Programs::new()),
+            only(Programs::new()),
             up,
         )
         .unwrap();
@@ -254,6 +260,13 @@ struct Service {
     cut: Option<mpsc::Sender<()>>,
 }
 
+fn only(programs: Programs) -> Within {
+    Within {
+        door: Some(Arc::new(programs)),
+        help: None,
+    }
+}
+
 async fn service() -> Service {
     let programs = Programs::new();
     let dropped = programs.dropped.clone();
@@ -265,7 +278,11 @@ async fn service() -> Service {
         ws,
         stands: Stands::first(up),
     };
-    let served = tokio::spawn(serve(line, Arc::new(programs), oneshot::channel().0, 1.0));
+    let within = Within {
+        help: Some(Arc::new(MadeUpHelp(watch::Sender::new(None)))),
+        ..only(programs)
+    };
+    let served = tokio::spawn(serve(line, within, oneshot::channel().0, 1.0));
 
     let ws = WebSocketStream::from_raw_socket(ours, Role::Server, None).await;
     let (mut out, mut r#in) = ws.split();
@@ -435,7 +452,7 @@ async fn silence_ends_it() {
     let since = Instant::now();
     let why = timeout(
         SOON,
-        serve(line, Arc::new(Programs::new()), oneshot::channel().0, 0.05),
+        serve(line, only(Programs::new()), oneshot::channel().0, 0.05),
     )
     .await
     .unwrap();
@@ -444,4 +461,138 @@ async fn silence_ends_it() {
         "{:?}",
         since.elapsed()
     );
+}
+
+/// It says what it was asked.
+struct MadeUpHelp(watch::Sender<Option<Place>>);
+
+#[async_trait::async_trait]
+impl Helps for MadeUpHelp {
+    fn place(&self) -> watch::Receiver<Option<Place>> {
+        self.0.subscribe()
+    }
+    async fn answer(&self, wish: Wish, place: &str, question: &[u8]) -> Said {
+        Said {
+            status: if wish == Wish::Join { 409 } else { 200 },
+            is_json: wish == Wish::Join,
+            body: [format!("{wish:?} {place} ").as_bytes(), question].concat(),
+        }
+    }
+}
+
+#[tokio::test]
+async fn questions_for_help_go_to_nobody_else() {
+    let s = service().await;
+    let send = |method: Method, path: &str, b: Body| {
+        let ask = Request::builder()
+            .method(method)
+            .uri(format!("http://localhost{path}"));
+        let mut requests = s.requests.clone();
+        let sent = requests.send_request(ask.body(b).unwrap());
+        async move {
+            let (head, body) = timeout(SOON, sent).await.unwrap().unwrap().into_parts();
+            let body = body.collect().await.unwrap().to_bytes();
+            let kind = head
+                .headers
+                .get("content-type")
+                .map(|v| v.to_str().unwrap().to_string());
+            (
+                head.status.as_u16(),
+                kind,
+                String::from_utf8(body.to_vec()).unwrap(),
+            )
+        }
+    };
+    let text = |b: &'static str| Full::new(Bytes::from(b)).map_err(|e| match e {}).boxed();
+    let want = (409, Some("application/json".into()), "Join abc x".into());
+    assert_eq!(
+        send(Method::POST, "/v1/help/abc/join", text("x")).await,
+        want
+    );
+    let binary = Some("application/octet-stream".to_string());
+    let want = (200, binary.clone(), "Ask  y".into());
+    assert_eq!(send(Method::POST, "/v1/help//ask", text("y")).await, want);
+    // Too much of it is no question.
+    let got = send(Method::POST, "/v1/help/abc/ask", body(3000)).await;
+    assert_eq!(got, (200, binary, "Ask abc ".into()));
+    for (method, path) in [
+        (Method::GET, "/v1/help/abc/ask"),
+        (Method::POST, "/v1/help/abc/else"),
+        (Method::POST, "/v1/help/abc"),
+    ] {
+        let got = send(method, path, body(1)).await;
+        assert_eq!(got, (404, None, String::new()), "{path}");
+    }
+}
+
+#[tokio::test]
+async fn a_new_line_says_where_it_helps_now() {
+    for has_programs in [false, true] {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let help = Arc::new(MadeUpHelp(watch::Sender::new(None)));
+        let (up, mut stands) = watch::channel(false);
+        let programs = only(Programs::new());
+        let within = Within {
+            door: programs.door.filter(|_| has_programs),
+            help: Some(help.clone()),
+        };
+        let mut keeper = Keeper::new(&url, "Bearer it".parse().unwrap(), within, up).unwrap();
+        keeper.second = 0.1;
+        let kept = tokio::spawn(async move { keeper.keep(&mut JoinSet::new()).await });
+        let place = |letter: &str| -> Place { letter.repeat(32).try_into().unwrap() };
+        let mut number = 0;
+        let mut welcome = |letter| {
+            number += 1;
+            Message::Welcome {
+                number: number.try_into().unwrap(),
+                key: key(letter),
+            }
+        };
+        let mut first = None;
+        if has_programs {
+            let (mut ws, _) = hello(&listener).await;
+            tell(&mut ws, welcome('A')).await;
+            stands.wait_for(|up| *up).await.unwrap();
+            first = Some(ws);
+        } else {
+            // Nothing needs a line.
+            let none = timeout(Duration::from_millis(300), listener.accept()).await;
+            assert!(none.is_err());
+        }
+        help.0.send_replace(Some(place("a")));
+        let (mut second, with, help_at) = greeted(&listener).await;
+        assert_eq!(
+            (with, help_at),
+            (first.is_some().then(|| key('A')), Some(place("a")))
+        );
+        // What was open on the older one goes on until the service ends it.
+        assert_eq!(*stands.borrow(), has_programs);
+        tell(&mut second, welcome('B')).await;
+        stands.wait_for(|up| *up).await.unwrap();
+        // Off and on again.
+        help.0.send_replace(Some(place("b")));
+        let (mut third, with, help_at) = greeted(&listener).await;
+        assert_eq!((with, help_at), (Some(key('B')), Some(place("b"))));
+        tell(&mut third, welcome('C')).await;
+        // Nothing has changed: a second line would only end what is open on this one.
+        help.0.send_replace(Some(place("b")));
+        let none = timeout(Duration::from_millis(200), listener.accept()).await;
+        assert!(none.is_err(), "another line opens");
+        drop((first, second));
+        help.0.send_replace(None);
+        if has_programs {
+            let (_ws, with) = hello(&listener).await;
+            assert_eq!(with, Some(key('C')));
+        } else {
+            timeout(SOON, stands.wait_for(|up| !*up))
+                .await
+                .unwrap()
+                .unwrap();
+            let none = timeout(Duration::from_millis(300), listener.accept()).await;
+            assert!(none.is_err());
+        }
+        assert!(!kept.is_finished());
+        kept.abort();
+    }
 }

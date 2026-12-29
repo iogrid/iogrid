@@ -21,12 +21,13 @@ type APIKey struct {
 	// Prefix is the first 8 chars of the secret — used by the UI to
 	// show "iog_abcd...xyz" so the user can identify the key after
 	// creation without re-fetching the plaintext.
-	Prefix      string    `json:"prefix"`
-	CreatedAt   time.Time `json:"created_at"`
-	LastUsedAt  *time.Time `json:"last_used_at,omitempty"`
+	Prefix     string     `json:"prefix"`
+	Scope      string     `json:"scope,omitempty"` // "ai" or "programs": what alone it is good for
+	CreatedAt  time.Time  `json:"created_at"`
+	LastUsedAt *time.Time `json:"last_used_at,omitempty"`
 	// Plaintext is set ONLY in the immediate response to Create. The
 	// store NEVER returns it on subsequent Get/List.
-	Plaintext   string `json:"plaintext,omitempty"`
+	Plaintext string `json:"plaintext,omitempty"`
 	// NoMaker is set in a list only, see ListAPIKeys.
 	NoMaker bool `json:"no_maker,omitempty"`
 }
@@ -35,7 +36,8 @@ type APIKey struct {
 // implementation; a Postgres-backed store will land when the
 // corresponding proto is defined.
 type APIKeyStore interface {
-	Create(ctx context.Context, workspaceID uuid.UUID, label string) (APIKey, error)
+	// Create makes a key for a workspace; maker is the person who does it.
+	Create(ctx context.Context, workspaceID, maker uuid.UUID, label string) (APIKey, error)
 	List(ctx context.Context, workspaceID uuid.UUID) ([]APIKey, error)
 	Delete(ctx context.Context, workspaceID, id uuid.UUID) error
 	// End ends a key by its id alone, for this service itself and not for a person who names one.
@@ -61,7 +63,7 @@ func NewMemoryAPIKeyStore() *MemoryAPIKeyStore {
 
 // Create generates a fresh API key with a random 32-byte secret encoded
 // as URL-safe base64. The plaintext is returned ONCE in the result.
-func (s *MemoryAPIKeyStore) Create(_ context.Context, workspaceID uuid.UUID, label string) (APIKey, error) {
+func (s *MemoryAPIKeyStore) Create(_ context.Context, workspaceID, _ uuid.UUID, label string) (APIKey, error) {
 	buf := make([]byte, 32)
 	if _, err := rand.Read(buf); err != nil {
 		return APIKey{}, err
