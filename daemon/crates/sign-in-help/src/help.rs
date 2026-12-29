@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use iogrid_line::Place;
+use iogrid_line::{Helps, Place, Said, Wish};
 use iogrid_pass::{burn, close, decode, encode};
 use parking_lot::Mutex;
 use rand::rngs::OsRng;
@@ -445,6 +445,39 @@ impl Help {
             nonce,
             fresh,
         })
+    }
+}
+
+#[async_trait]
+impl Helps for Help {
+    fn place(&self) -> watch::Receiver<Option<Place>> {
+        Help::place(self)
+    }
+
+    async fn answer(&self, wish: Wish, place: &str, question: &[u8]) -> Said {
+        let said = match wish {
+            Wish::Join => self.join(place, question).map(|a| (true, a.into_bytes())),
+            Wish::Ask => self.ask(place, question).await.map(|a| (false, a)),
+        };
+        // More than this gets into no log.
+        match said {
+            Ok((is_json, body)) => {
+                tracing::info!(?wish, "an iPhone was answered");
+                Said {
+                    status: 200,
+                    is_json,
+                    body,
+                }
+            }
+            Err(no) => {
+                tracing::info!(?wish, why = no.code(), "an iPhone was not answered");
+                Said {
+                    status: no.status(),
+                    is_json: true,
+                    body: no.body().into_bytes(),
+                }
+            }
+        }
     }
 }
 

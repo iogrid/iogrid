@@ -197,7 +197,9 @@ fn spawn_in(
         let door = worker.door();
         let line = async {
             match reqwest::header::HeaderValue::try_from(format!("Bearer {credential}")) {
-                Ok(it) => iogrid_line::keep_open(base_url, it, door, up, line_ends).await,
+                Ok(it) => {
+                    iogrid_line::keep_open(base_url, it, Some(door), None, up, line_ends).await;
+                }
                 Err(_) => tracing::error!("the credential of this computer is not one"),
             }
         };

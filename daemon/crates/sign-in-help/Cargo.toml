@@ -31,4 +31,3 @@ zeroize = "1"
 hpke = { version = "0.15", default-features = false, features = ["aes", "alloc", "x25519"] }
 tempfile = "3"
 tokio = { workspace = true, features = ["test-util"] }
-tracing-subscriber = { workspace = true }

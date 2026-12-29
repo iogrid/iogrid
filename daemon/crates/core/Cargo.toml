@@ -81,6 +81,7 @@ iogrid-workload-ai = { workspace = true }
 iogrid-workload-ios = { workspace = true }
 iogrid-workload-program = { workspace = true }
 iogrid-line = { workspace = true }
+iogrid-sign-in-help = { workspace = true }
 clap = { version = "4", features = ["derive", "env"] }
 futures = { workspace = true }
 # Memory and processors of this machine. The scheduler reads the load with it.
@@ -88,6 +89,17 @@ sysinfo = "0.32"
 
 [dev-dependencies]
 axum = { workspace = true }
+# The other end of the line, and an iPhone.
+bytes = { workspace = true }
+futures-util = { version = "0.3", default-features = false, features = ["sink"] }
+http-body-util = "0.1"
+hyper = { workspace = true, features = ["client", "http2"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+iogrid-pass = { workspace = true }
+rand = "0.8"
+ring = "0.17"
+tokio-tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
+zeroize = "1"
 tempfile = "3"
 tokio = { workspace = true, features = ["test-util"] }
 

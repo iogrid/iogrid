@@ -658,7 +658,7 @@ pub(crate) fn spawn(
         let line = async {
             if let Some(authorization) = crate::authorization(&config) {
                 let base = config.coordinator_url.clone();
-                iogrid_line::keep_open(base, authorization, door, up, line_ends).await;
+                iogrid_line::keep_open(base, authorization, Some(door), None, up, line_ends).await;
             }
         };
         let worker_ends = ends.clone();

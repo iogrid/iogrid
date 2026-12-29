@@ -1,6 +1,6 @@
-//! No value, key, nonce or place gets into a log, an error or what `Debug` prints. The test reads all that is
-//! written while the service works, at the level at which every library says everything. It is the only one of this
-//! file: `tracing` remembers for the whole process whether anybody listens.
+//! An iPhone asks a Mac over a real line, and no value, key, nonce or place gets into a log, an error or what
+//! `Debug` prints. The test reads all that is written meanwhile, with `RUST_LOG=trace`, at which every library says
+//! everything. It is the only one of this file: `tracing` remembers for the whole process whether anybody listens.
 //!
 //! The iPhone here is written after the text of the contract, and knows nothing of the crate.
 
@@ -8,12 +8,24 @@ use std::io::Write;
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use bytes::{Bytes, BytesMut};
+use futures_util::{SinkExt, StreamExt};
+use http_body_util::{BodyExt, Full};
+use hyper::client::conn::http2::SendRequest;
+use hyper::Request;
+use hyper_util::rt::{TokioExecutor, TokioIo};
+use iogrid_line::{Message, PROTOCOL};
 use iogrid_pass::{decode, encode};
 use iogrid_sign_in_help::{words, Help, No, ThisMac, FILE};
 use parking_lot::Mutex;
 use ring::hmac;
 use ring::signature::{Ed25519KeyPair, KeyPair};
 use serde_json::{json, Value};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::watch;
+use tokio_tungstenite::tungstenite::handshake::server;
+use tokio_tungstenite::tungstenite::Message as WsMessage;
 use zeroize::Zeroizing;
 
 const VALUES: &str = r#"{"one_time_password":"bWFkZS11cC1wYXNzd29yZA==","machine_id":"bWFkZS11cC1tYWNoaW5l","serial_number":"MADEUP000001","version":1,"time":1800000000}"#;
@@ -83,6 +95,67 @@ impl IPhone {
     }
 }
 
+/// ioGrid's end of a line.
+struct Service(SendRequest<Full<Bytes>>);
+
+/// The Mac that comes, and at which place it helps.
+async fn comes(listener: &TcpListener) -> (Service, String) {
+    let (tcp, _) = listener.accept().await.unwrap();
+    #[allow(clippy::result_large_err)] // the library wants it so
+    let check = |_: &server::Request, mut answer: server::Response| {
+        let headers = answer.headers_mut();
+        headers.insert("sec-websocket-protocol", PROTOCOL.parse().unwrap());
+        Ok(answer)
+    };
+    let mut ws = tokio_tungstenite::accept_hdr_async::<TcpStream, _>(tcp, check)
+        .await
+        .unwrap();
+    let hello = ws.next().await.unwrap().unwrap().into_text().unwrap();
+    let hello: Value = serde_json::from_str(&hello).unwrap();
+    let place = hello["help"].as_str().unwrap().to_string();
+    let welcome = json!({"t": "welcome", "number": 1, "key": "k".repeat(43)});
+    ws.send(WsMessage::text(welcome.to_string())).await.unwrap();
+
+    let (http, bytes) = tokio::io::duplex(64 << 10);
+    tokio::spawn(async move {
+        let (mut from_http, mut to_http) = tokio::io::split(bytes);
+        let mut every = tokio::time::interval(std::time::Duration::from_secs(1));
+        loop {
+            let mut piece = BytesMut::with_capacity(16 << 10);
+            tokio::select! {
+                read = from_http.read_buf(&mut piece) => match read {
+                    Ok(1..) => ws.send(WsMessage::Binary(piece.freeze())).await.unwrap(),
+                    _ => return,
+                },
+                _ = every.tick() => {
+                    let _ = ws.send(WsMessage::text(Message::Alive.write())).await;
+                }
+                came = ws.next() => match came {
+                    Some(Ok(WsMessage::Binary(piece))) => to_http.write_all(&piece).await.unwrap(),
+                    Some(Ok(_)) => {}
+                    _ => return,
+                },
+            }
+        }
+    });
+    let connection =
+        hyper::client::conn::http2::handshake(TokioExecutor::new(), TokioIo::new(http));
+    let (requests, connection) = connection.await.unwrap();
+    tokio::spawn(connection);
+    (Service(requests), place)
+}
+
+impl Service {
+    async fn post(&self, wish: &str, place: &str, body: &str) -> (u16, Vec<u8>) {
+        let ask = Request::post(format!("http://localhost/v1/help/{place}/{wish}"));
+        let ask = ask.body(Full::from(body.to_owned())).unwrap();
+        let answer = self.0.clone().send_request(ask).await.unwrap();
+        let status = answer.status().as_u16();
+        let body = answer.into_body().collect().await.unwrap().to_bytes();
+        (status, body.into())
+    }
+}
+
 #[derive(Clone, Default)]
 struct Log(Arc<Mutex<Vec<u8>>>);
 
@@ -112,8 +185,9 @@ fn forms(bytes: &[u8]) -> [String; 4] {
 async fn nothing_of_it_stands_in_a_log_or_an_error() {
     let log = Log::default();
     let writes = log.clone();
+    std::env::set_var("RUST_LOG", "trace");
     tracing_subscriber::fmt()
-        .with_max_level(tracing::Level::TRACE)
+        .with_env_filter(iogrid_core::log_filter())
         .with_ansi(false)
         .with_writer(move || writes.clone())
         .init();
@@ -122,24 +196,48 @@ async fn nothing_of_it_stands_in_a_log_or_an_error() {
     let file = dir.path().join(FILE);
     let mac = Arc::new(MadeUp(Mutex::new(None)));
     let open = || Help::open(dir.path(), mac.clone(), || false);
-    let help = open();
-    let mut said = Vec::new();
-    let mut phone = IPhone::new();
+    let help = Arc::new(open());
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let (end, ends) = watch::channel(false);
+    let line = iogrid_line::keep_open(
+        url,
+        "Bearer it".parse().unwrap(),
+        None,
+        Some(help.clone()),
+        watch::Sender::new(false),
+        ends,
+    );
+    let line = tokio::spawn(line);
     assert!(!help.see().on);
     help.switch(true).unwrap();
+    let (service, place) = comes(&listener).await;
 
     // Let in, answered, and refused in each way.
+    let mut said = Vec::new();
+    let mut refused = Vec::new();
+    let mut phone = IPhone::new();
     let joins = phone.reads(&help.invite().unwrap());
-    let place = phone.place.clone();
-    said.push(help.join(&place, b"{}").unwrap_err().body());
+    assert_eq!(phone.place, place);
     let other = joins.replace("\"proof\":\"", "\"proof\":\"AA");
-    said.push(help.join(&place, other.as_bytes()).unwrap_err().body());
-    help.join(&place, joins.as_bytes()).unwrap();
-    said.push(help.join(&place, joins.as_bytes()).unwrap_err().body());
+    for (body, want) in [
+        ("{}", 502),
+        (&other, 502),
+        (&joins, 200),
+        // The code is good once.
+        (&joins, 403),
+    ] {
+        let (status, body) = service.post("join", &place, body).await;
+        assert_eq!(status, want);
+        if want != 200 {
+            said.push(String::from_utf8(body).unwrap());
+        }
+    }
     let good = phone.asks(|_| {});
-    let answer = help.ask(&place, good.as_bytes()).await.unwrap();
+    let (status, answer) = service.post("ask", &place, &good).await;
+    assert_eq!((status, &answer[..8]), (200, &b"IOGRIDH1"[..]));
     phone.secrets.push(answer[8..40].into());
-    let mut refused = vec![(good, No::Failed)];
+    refused.push((good, No::Failed));
     for (name, value, no) in [
         ("time", json!(1), No::NotLetIn),
         ("nonce", json!("AAAA"), No::Failed),
@@ -154,25 +252,23 @@ async fn nothing_of_it_stands_in_a_log_or_an_error() {
         for name in ["v", "time"] {
             refused.push((phone.asks(|body| body[name] = json!(secret)), No::Failed));
         }
-        refused.push((
-            json!({"v": 1, "phone": [secret], "proof": {secret: 1}}).to_string(),
-            No::Failed,
-        ));
+        let wrong = json!({"v": 1, "phone": [secret], "proof": {secret: 1}});
+        refused.push((wrong.to_string(), No::Failed));
         refused.push((format!("{{\"{secret}"), No::Failed));
     }
     for (body, want) in refused {
-        let no = help.ask(&place, body.as_bytes()).await.unwrap_err();
-        assert_eq!(no, want, "{body}");
-        said.push(format!("{no:?} {}", no.body()));
-        if want == No::Failed {
-            said.push(help.join(&place, body.as_bytes()).unwrap_err().body());
-        }
+        let (status, body) = service.post("ask", &place, &body).await;
+        assert_eq!((status, &body[..]), (want.status(), want.body().as_bytes()));
+        said.push(format!("{want:?} {}", want.body()));
     }
     for no in [No::Macos, No::Failed] {
         *mac.0.lock() = Some(no);
-        let body = phone.asks(|_| {});
-        assert_eq!(help.ask(&place, body.as_bytes()).await, Err(no));
+        let (status, _) = service.post("ask", &place, &phone.asks(|_| {})).await;
+        assert_eq!(status, no.status());
     }
+    let elsewhere = place.chars().rev().collect::<String>();
+    let (status, _) = service.post("ask", &elsewhere, "{}").await;
+    assert_eq!(status, No::Off.status());
     said.push(format!("{:?}", help.place()));
     said.push(words(dir.path()));
 
@@ -196,14 +292,26 @@ async fn nothing_of_it_stands_in_a_log_or_an_error() {
         said.push(words(dir.path()));
     }
     help.switch(false).unwrap();
+    end.send_replace(true);
+    assert!(!line.await.unwrap());
 
     let log = String::from_utf8_lossy(&log.0.lock()).into_owned();
-    for word in ["switched on", "switched off", "cannot be read"] {
-        assert!(log.contains(word), "nobody has listened: {log}");
+    for word in [
+        "switched on",
+        "switched off",
+        "cannot be read",
+        "the line stands",
+        "an iPhone was answered",
+        "an iPhone was not answered",
+        // A library that says everything.
+        "TRACE",
+    ] {
+        assert!(log.contains(word), "nobody has said: {word}");
     }
     let all = format!("{log}\n{}", said.join("\n"));
     let mut never: Vec<String> = phone.secrets.iter().flat_map(|s| forms(s)).collect();
-    never.extend([place.to_uppercase(), place]);
+    never.extend(forms(place.as_bytes()));
+    never.extend([place.to_uppercase(), place, elsewhere]);
     let values: Value = serde_json::from_str(VALUES).unwrap();
     let strings = values
         .as_object()
@@ -213,6 +321,10 @@ async fn nothing_of_it_stands_in_a_log_or_an_error() {
     never.extend(strings.map(String::from));
     assert!(never.len() > 100);
     for secret in never {
-        assert!(!all.contains(&secret), "{secret} is in: {all}");
+        let Some(at) = all.find(&secret) else {
+            continue;
+        };
+        let line = all[..at].rfind('\n').map_or(0, |n| n + 1);
+        panic!("{secret} is in: {}", all[line..].lines().next().unwrap());
     }
 }

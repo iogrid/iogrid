@@ -3,6 +3,10 @@
     {"text": "{\"t\":\"hello\",\"version\":\"0.2.0\"}", "kind": "hello", "version": "0.2.0"},
     {"text": "{\"t\":\"hello\",\"version\":\"0.2.0\",\"key\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\"}", "kind": "hello", "version": "0.2.0", "key": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"},
     {"text": "{\"t\":\"hello\",\"version\":\"0.3.0\",\"later\":true}", "kind": "hello", "version": "0.3.0"},
+    {"text": "{\"t\":\"hello\",\"version\":\"0.4.0\",\"help\":\"0123456789abcdef0123456789abcdef\"}", "kind": "hello", "version": "0.4.0", "help": "0123456789abcdef0123456789abcdef"},
+    {"text": "{\"t\":\"hello\",\"version\":\"0.4.0\",\"help\":\"0123456789ABCDEF0123456789ABCDEF\"}", "kind": "hello", "version": "0.4.0"},
+    {"text": "{\"t\":\"hello\",\"version\":\"0.4.0\",\"help\":\"123456789abcdef0123456789abcdef\"}", "kind": "hello", "version": "0.4.0"},
+    {"text": "{\"t\":\"hello\",\"version\":\"0.4.0\",\"help\":7}", "kind": "hello", "version": "0.4.0"},
     {"text": "{\"t\":\"welcome\",\"key\":\"BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB\",\"number\":42}", "kind": "welcome", "number": 42, "key": "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"},
     {"text": "{\"t\":\"alive\"}", "kind": "alive"},
     {"text": "{\"t\":\"move\"}", "kind": "move"},
@@ -24,5 +28,9 @@
   "paths": [
     {"run": "0123456789abcdef0123456789abcdef", "path": "/", "line": "/v1/runs/0123456789abcdef0123456789abcdef/http/"},
     {"run": "0123456789abcdef0123456789abcdef", "path": "/a/b?c=d&e", "line": "/v1/runs/0123456789abcdef0123456789abcdef/http/a/b?c=d&e"}
+  ],
+  "help_paths": [
+    {"help": "0123456789abcdef0123456789abcdef", "wish": "join", "line": "/v1/help/0123456789abcdef0123456789abcdef/join"},
+    {"help": "0123456789abcdef0123456789abcdef", "wish": "ask", "line": "/v1/help/0123456789abcdef0123456789abcdef/ask"}
   ]
 }

@@ -1490,12 +1490,25 @@ fn keep_awake() {
     tracing::warn!("keep_awake only works on macOS; set the sleep mode in this system's settings");
 }
 
-/// Initialise structured logging from `RUST_LOG` (defaults to `info`). `to_stderr` is for a
-/// command whose standard output is saved to a file: no line of the log may be in it.
-pub fn init_tracing(to_stderr: bool) {
+/// What gets into the log: `RUST_LOG`, or `info`. The library of the line writes down at `trace` all that goes over
+/// it, with the key of the next line and the place of [help with signing in](iogrid_sign_in_help), so it says
+/// nothing below `info`, whatever `RUST_LOG` wants.
+pub fn log_filter() -> tracing_subscriber::EnvFilter {
     let filter = tracing_subscriber::EnvFilter::try_from_default_env()
         .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info"));
-    let log = tracing_subscriber::fmt().with_env_filter(filter).json();
+    let never =
+        ["tungstenite=info", "tokio_tungstenite=info"].map(|d| d.parse().expect("a directive"));
+    never
+        .into_iter()
+        .fold(filter, tracing_subscriber::EnvFilter::add_directive)
+}
+
+/// Initialise structured logging, see [`log_filter`]. `to_stderr` is for a
+/// command whose standard output is saved to a file: no line of the log may be in it.
+pub fn init_tracing(to_stderr: bool) {
+    let log = tracing_subscriber::fmt()
+        .with_env_filter(log_filter())
+        .json();
     let _ = if to_stderr {
         log.with_writer(std::io::stderr).try_init()
     } else {

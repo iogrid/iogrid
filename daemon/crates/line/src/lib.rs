@@ -1,16 +1,21 @@
 //! The line that this computer opens outwards to ioGrid, so that requests reach the programs on it without an
 //! open port at home (docs/adr/0015, docs/contracts/line-v1.md). Here are its words; the tests of the service
 //! read the same `vectors.json`.
+//!
+//! Over the same line this computer helps its own person with signing in ([`Helps`],
+//! docs/contracts/sign-in-help-v1.md).
 
 #[cfg(test)]
 mod far;
+mod help;
 mod keep;
 mod serve;
 
 use std::time::Duration;
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
+pub use help::{Helps, Said, Wish};
 pub use keep::keep_open;
 
 /// Where the line goes to, at the host that this program knows for its other calls.
@@ -101,6 +106,13 @@ pub enum Message {
         /// From the last [`Message::Welcome`] of this run of the program, once.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         key: Option<Key>,
+        /// Only while this computer helps with signing in. What is no place is as if it were not there.
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "a_place_or_none"
+        )]
+        help: Option<Place>,
     },
     /// The answer.
     Welcome {
@@ -118,6 +130,11 @@ pub enum Message {
         /// Why.
         why: Why,
     },
+}
+
+fn a_place_or_none<'de, D: Deserializer<'de>>(from: D) -> Result<Option<Place>, D::Error> {
+    let place = serde_json::Value::deserialize(from)?;
+    Ok(place.as_str().and_then(|p| p.to_owned().try_into().ok()))
 }
 
 /// Why the service ends a line.
@@ -183,10 +200,17 @@ mod tests {
             let got = Message::read(text).unwrap();
             let key = |k: &Key| k.0.clone();
             let said = match &got {
-                Message::Hello { version, key: k } => {
+                Message::Hello {
+                    version,
+                    key: k,
+                    help,
+                } => {
                     let mut said = serde_json::json!({"kind": "hello", "version": version});
                     if let Some(k) = k {
                         said["key"] = key(k).into();
+                    }
+                    if let Some(place) = help {
+                        said["help"] = place.as_str().into();
                     }
                     said
                 }
@@ -201,7 +225,8 @@ mod tests {
             want.as_object_mut().unwrap().remove("text");
             assert_eq!(said, want);
             assert_eq!(Message::read(&got.write()).unwrap(), got);
-            assert!(!format!("{got:?}").contains("AAAA"));
+            let hidden = format!("{got:?}");
+            assert!(!hidden.contains("AAAA") && !hidden.contains("0123"));
         }
         for text in v["wrong"].as_array().unwrap() {
             let text = text.as_str().unwrap();
