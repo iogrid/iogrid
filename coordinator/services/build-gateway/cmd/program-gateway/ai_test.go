@@ -24,6 +24,7 @@ func (noLines) Help(context.Context, string, string, []byte) (*http.Response, er
 	panic("nobody asks")
 }
 func (noLines) Alive(string) bool { return false }
+func (noLines) Helps(string) bool { return false }
 
 func (noLines) Await(context.Context, ...string) bool { return false }
 

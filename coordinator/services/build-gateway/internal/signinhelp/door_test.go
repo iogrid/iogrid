@@ -1,6 +1,7 @@
 package signinhelp
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"errors"
@@ -38,6 +39,8 @@ type mac struct {
 	says  func(ctx context.Context) (*http.Response, error)
 }
 
+func (m *mac) Helps(p string) bool { return p == place }
+
 func (m *mac) Help(ctx context.Context, place, what string, question []byte) (*http.Response, error) {
 	m.mu.Lock()
 	m.asked = append(m.asked, place+" "+what+" "+string(question))
@@ -67,13 +70,18 @@ func newWorld(t *testing.T, says func(context.Context) (*http.Response, error)) 
 	t.Helper()
 	w := &world{mac: &mac{says: says}}
 	w.door = New(slog.New(slog.NewJSONHandler(&w.log, nil)), w.mac)
-	r := chi.NewRouter()
-	r.Use(sharedserver.BodyWithin(20*time.Second), sharedserver.BodySize(nil)) // as in program-gateway
-	w.door.Mount(r)
-	srv := httptest.NewServer(r)
+	srv := httptest.NewServer(behindTheServer(w.door.Mount))
 	t.Cleanup(srv.Close)
 	w.url = srv.URL + "/v1/sign-in-help/"
 	return w
+}
+
+// behindTheServer has the limits that program-gateway puts before its doors.
+func behindTheServer(mount func(chi.Router)) http.Handler {
+	r := chi.NewRouter()
+	r.Use(sharedserver.BodyWithin(20*time.Second), sharedserver.BodySize(LargerBodies))
+	mount(r)
+	return r
 }
 
 func (w *world) ask(t *testing.T, what, question string) (int, string, http.Header) {
@@ -121,6 +129,7 @@ func TestOnlyWhatTheContractHasComesThrough(t *testing.T) {
 		"off":                      {"join", says(423, words, said("off")), 423, "off", said("off")},
 		"its macOS":                {"ask", says(426, words, said("macos")), 426, "macos", said("macos")},
 		"enough for the Mac":       {"ask", says(429, words, said("enough")), 429, "enough", said("enough")},
+		"it cannot read it":        {"ask", says(400, words, said("bad_question")), 400, "bad_question", said("bad_question")},
 		"it could not":             {"ask", says(502, words, said("mac_failed")), 502, "mac_failed", said("mac_failed")},
 		"no Mac":                   {"ask", no(line.ErrGone), 503, "mac_gone", ""},
 		"enough for the line":      {"ask", no(line.ErrBusy), 429, "enough", ""},
@@ -199,23 +208,150 @@ func TestAQuestionThatIsNone(t *testing.T) {
 	if resp.StatusCode != 405 {
 		t.Errorf("GET: %d", resp.StatusCode)
 	}
+	if len(w.asked) != 1 {
+		t.Errorf("the Mac was asked %d times", len(w.asked))
+	}
+}
 
-	// Who does not send all of it has 3 s, and no place at the Mac meanwhile.
-	conn, err := net.Dial("tcp", strings.TrimPrefix(strings.TrimSuffix(w.url, "/v1/sign-in-help/"), "http://"))
+// pipes are connections in memory, so that the clock of synctest is that of the server.
+type pipes chan net.Conn
+
+func (p pipes) Accept() (net.Conn, error) {
+	if conn, ok := <-p; ok {
+		return conn, nil
+	}
+	return nil, net.ErrClosed
+}
+func (p pipes) Close() error { close(p); return nil }
+func (pipes) Addr() net.Addr { return &net.TCPAddr{} }
+
+// connect returns a connection to a server with these routes, in a bubble of synctest.
+func connect(t *testing.T, mount func(chi.Router)) (net.Conn, *bufio.Reader) {
+	t.Helper()
+	srv, ends := &http.Server{Handler: behindTheServer(mount)}, make(pipes) //nolint:gosec // a server of this test
+	go func() { _ = srv.Serve(ends) }()
+	conn, its := net.Pipe()
+	ends <- its
+	t.Cleanup(func() {
+		_, _ = conn.Close(), srv.Close()
+		time.Sleep(time.Minute) // for what the server still has to end
+	})
+	return conn, bufio.NewReader(conn)
+}
+
+// Whoever sends a part and then nothing is answered, and his connection closed, when the time for a question is
+// over. It does not matter why he is refused.
+func TestWhoStopsInTheMiddle(t *testing.T) {
+	const pieces = "Transfer-Encoding: chunked"
+	long := strings.Repeat("x", maxQuestion+1)
+	for name, c := range map[string]struct {
+		door, how, sent string
+		status          int
+		code            string
+	}{
+		"nothing comes":                {"", "Content-Length: 10", "", 408, "bad_question"},
+		"it breaks off":                {"", "Content-Length: 400", "half", 408, "bad_question"},
+		"too long":                     {"", "Content-Length: 2000", long, 413, "bad_question"},
+		"far too long":                 {"", "Content-Length: 1000000", long, 413, "bad_question"},
+		"too long, and it asked first": {"", "Content-Length: 2000\r\nExpect: 100-continue", long, 413, "bad_question"},
+		"pieces without an end":        {"", pieces, "4\r\nhalf\r\n", 408, "bad_question"},
+		"too many pieces":              {"", pieces, "401\r\n" + long + "\r\n", 413, "bad_question"},
+		"half a piece":                 {"", pieces, "400\r\nhalf", 408, "bad_question"},
+		"over the limit":               {"full", "Content-Length: 400", "half", 429, "enough"},
+		"over the limit, too long":     {"full", "Content-Length: 2000", long, 429, "enough"},
+		"over the limit, in pieces":    {"full", pieces, "4\r\nhalf\r\n", 429, "enough"},
+		"switched off":                 {"off", "Content-Length: 2000", long, 503, "mac_gone"},
+		"switched off, in pieces":      {"off", pieces, "4\r\nhalf\r\n", 503, "mac_gone"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				d := New(slog.New(slog.DiscardHandler), &mac{says: no(line.ErrGone)})
+				mount := d.Mount
+				switch c.door {
+				case "full":
+					for range mostOfOne {
+						d.limit.allow(sharedserver.Caller(address))
+					}
+				case "off":
+					mount = Off
+				}
+				conn, from := connect(t, mount)
+				begin := time.Now()
+				_ = conn.SetReadDeadline(begin.Add(time.Minute))
+				go func() {
+					_, _ = fmt.Fprintf(conn, "POST /v1/sign-in-help/%s/ask HTTP/1.1\r\nHost: x\r\nX-Forwarded-For: %s\r\n%s\r\n\r\n%s", place, address, c.how, c.sent)
+				}()
+				resp, err := http.ReadResponse(from, nil)
+				if err == nil && resp.StatusCode == http.StatusContinue {
+					resp, err = http.ReadResponse(from, nil)
+				}
+				if err != nil {
+					t.Fatalf("no answer after %v: %v", time.Since(begin), err)
+				}
+				body, err := io.ReadAll(resp.Body)
+				if err != nil || resp.StatusCode != c.status || !strings.Contains(string(body), `"code":"`+c.code+`"`) {
+					t.Errorf("%d %s, %v, want %d %s", resp.StatusCode, body, err, c.status, c.code)
+				}
+				_, err = from.ReadByte()
+				if took := time.Since(begin); !errors.Is(err, io.EOF) || took > questionWithin+time.Second {
+					t.Errorf("the connection after %v: %v", took, err)
+				}
+			})
+		})
+	}
+}
+
+// The time for a question is not that of the Mac, and the connection is good for the next one.
+func TestTheMacHasATimeOfItsOwn(t *testing.T) {
+	for name, question := range map[string]string{
+		"in one":    "Content-Length: 4\r\n\r\nslow",
+		"in pieces": "Transfer-Encoding: chunked\r\n\r\n4\r\nslow\r\n0\r\n\r\n",
+		"empty":     "Content-Length: 0\r\n\r\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				d := New(slog.New(slog.DiscardHandler), &mac{says: func(ctx context.Context) (*http.Response, error) {
+					select {
+					case <-time.After(answerWithin - time.Second):
+						return says(200, words, "{}")(ctx)
+					case <-ctx.Done():
+						return nil, ctx.Err()
+					}
+				}})
+				conn, from := connect(t, d.Mount)
+				for i := range 2 {
+					go func() {
+						_, _ = fmt.Fprintf(conn, "POST /v1/sign-in-help/%s/join HTTP/1.1\r\nHost: x\r\n%s", place, question)
+					}()
+					resp, err := http.ReadResponse(from, nil)
+					if err != nil {
+						t.Fatalf("question %d: %v", i, err)
+					}
+					if body, err := io.ReadAll(resp.Body); err != nil || resp.StatusCode != 200 || string(body) != "{}" {
+						t.Errorf("question %d: %d %s, %v", i, resp.StatusCode, body, err)
+					}
+				}
+			})
+		})
+	}
+}
+
+// Whoever guesses places, from however many addresses, shuts out nobody whose Mac is there.
+func TestGuessesCountApart(t *testing.T) {
+	w := newWorld(t, says(200, words, "{}"))
+	for i := range mostInAll {
+		w.door.guesses.allow(fmt.Sprint(i))
+	}
+	resp, err := http.Post(w.url+"ffeeddccbbaa99887766554433221100/join", words, strings.NewReader("{}"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = conn.Close() }()
-	begin := time.Now()
-	_, _ = fmt.Fprintf(conn, "POST /v1/sign-in-help/%s/join HTTP/1.1\r\nHost: x\r\nContent-Length: 10\r\n\r\nhalf", place)
-	_ = conn.SetReadDeadline(time.Now().Add(soon))
-	said := make([]byte, 100)
-	n, err := io.ReadAtLeast(conn, said, 12)
-	if took := time.Since(begin); err != nil || !bytes.HasPrefix(said[:n], []byte("HTTP/1.1 408")) || took < 2*time.Second || took > 10*time.Second {
-		t.Errorf("a half: %q after %v, %v", said[:n], took, err)
+	_ = resp.Body.Close()
+	if resp.StatusCode != 429 {
+		t.Errorf("one more guess: %d", resp.StatusCode)
 	}
-	if len(w.asked) != 1 {
-		t.Errorf("the Mac was asked %d times", len(w.asked))
+	if status, body, _ := w.ask(t, "join", "{}"); status != 200 {
+		t.Errorf("a question to a Mac that is there: %d %s", status, body)
 	}
 }
 

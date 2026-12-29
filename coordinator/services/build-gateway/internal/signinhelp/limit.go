@@ -6,7 +6,7 @@ import (
 )
 
 // How many questions may come in a minute: from one address, from all whose address we do not know together, and in
-// all. An iPhone asks its Mac at most 40 in two minutes, and many iPhones have one address in the net of a carrier.
+// all. An iPhone asks its Mac at most 40 in half an hour, and many iPhones have one address in the net of a carrier.
 // A line has a limit of its own for each place.
 const (
 	mostOfOne     = 120

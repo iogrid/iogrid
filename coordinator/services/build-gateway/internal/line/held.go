@@ -77,15 +77,23 @@ func (l *held) end(why, because string) {
 	})
 }
 
-// drain lets no new request in and ends the line with the last one that is open.
+// aNewer is why a line is over, in the log. It does not say more, for that would say whose owner has just switched
+// the help with signing in on or off.
+const aNewer = "there is a newer one"
+
+// drain lets no new request in and ends the line with the last one that is open, after MoveWithin at the latest.
 func (l *held) drain() {
 	l.s.drop(l)
 	l.mu.Lock()
+	first := !l.draining
 	l.draining = true
 	idle := l.all+l.helping == 0
 	l.mu.Unlock()
-	if idle {
-		l.end(ByeReplaced, "a newer one has taken its place")
+	switch {
+	case idle:
+		l.end(ByeReplaced, aNewer)
+	case first:
+		time.AfterFunc(l.s.of(MoveWithin), func() { l.end(ByeReplaced, aNewer) })
 	}
 }
 
@@ -135,7 +143,7 @@ func (l *held) over(count func()) func() {
 		last := l.draining && l.all+l.helping == 0
 		l.mu.Unlock()
 		if last {
-			l.end(ByeReplaced, "a newer one has taken its place")
+			l.end(ByeReplaced, aNewer)
 		}
 	})
 }

@@ -123,6 +123,8 @@ type Lines interface {
 	Alive(providerID string) bool
 	// Await says whether one of these computers is there, and waits for them when this pod is new.
 	Await(ctx context.Context, providerIDs ...string) bool
+	// Helps says whether a computer has this place.
+	Helps(place string) bool
 	// Help sends one question of an iPhone, "join" or "ask", to the computer that has this place, and returns as
 	// soon as the answer begins. The answer has to be read to its end or closed.
 	Help(ctx context.Context, place, what string, question []byte) (*http.Response, error)

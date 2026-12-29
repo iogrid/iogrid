@@ -118,11 +118,11 @@ spec:
             - name: PROGRAM_GATEWAY_AI_ONLY_ON
               valueFrom:
                 configMapKeyRef: {name: build-gateway-config, key: PROGRAM_GATEWAY_AI_ONLY_ON, optional: true}
+            - name: BILLING_SVC_URL
+              value: http://billing-svc.iogrid.svc.cluster.local:8080
             # The way of an iPhone to the Mac of its own person (docs/contracts/sign-in-help-v1.md). It needs the line.
             - name: PROGRAM_GATEWAY_SIGN_IN_HELP
               value: "off"
-            - name: BILLING_SVC_URL
-              value: http://billing-svc.iogrid.svc.cluster.local:8080
           resources:
             requests:
               cpu: 50m

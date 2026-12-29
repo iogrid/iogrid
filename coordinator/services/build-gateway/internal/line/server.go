@@ -191,7 +191,7 @@ func (s *Server) open(ctx context.Context, id string, ws *websocket.Conn) *held 
 	l.requests = requests
 	l.mu.Unlock()
 	if !s.put(l) {
-		l.end(ByeReplaced, "a newer one is here")
+		l.end(ByeReplaced, aNewer)
 		return nil
 	}
 	l.log.Info("a computer has a line")
@@ -204,8 +204,7 @@ func (s *Server) bye(ws *websocket.Conn, why string) {
 	_ = ws.Close(websocket.StatusNormalClosure, "")
 }
 
-// put makes a line the one of its computer. The one before ends: with its last request, when the same program has
-// come back. It is false when a newer one is there.
+// put makes a line the one of its computer. The one before ends. It is false when a newer one is there.
 func (s *Server) put(l *held) bool {
 	s.mu.Lock()
 	old := s.lines[l.id]
@@ -227,10 +226,12 @@ func (s *Server) put(l *held) bool {
 	s.mu.Unlock()
 	switch {
 	case old == nil:
-	case l.back: // it has opened this one beside the old one, and still answers there
+	case l.back && l.place != old.place:
+		// Its owner has switched the help with signing in on or off: it has opened this line beside the old one,
+		// and still answers there. Without a change the old one is dead, and nobody has to wait to hear that.
 		old.drain()
 	default:
-		old.end(ByeReplaced, "a newer one is here")
+		old.end(ByeReplaced, aNewer)
 	}
 	return true
 }
@@ -291,9 +292,6 @@ func (s *Server) keep(l *held, stop <-chan struct{}) {
 			}
 			if !newest {
 				sign.Stop()
-				if over == nil {
-					over = time.After(s.of(MoveWithin))
-				}
 				l.drain()
 			}
 		case <-over:
@@ -360,6 +358,13 @@ func (s *Server) Do(ctx context.Context, providerID, runID string, r *http.Reque
 		return nil, gone(ctx)
 	}
 	return l.do(ctx, runID, r)
+}
+
+// Helps implements Lines.
+func (s *Server) Helps(place string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.places[Place(place)] != nil
 }
 
 // Help implements Lines. It returns ErrGone when no computer has this place, and else what Do returns but ErrNoRun.

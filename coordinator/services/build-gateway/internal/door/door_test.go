@@ -71,6 +71,8 @@ func (w *world) Await(_ context.Context, ids ...string) bool {
 	return slices.ContainsFunc(ids, w.Alive)
 }
 
+func (w *world) Helps(string) bool { return false }
+
 func (w *world) Help(context.Context, string, string, []byte) (*http.Response, error) {
 	panic("nobody asks")
 }

@@ -582,19 +582,72 @@ func TestTheNewestLineCounts(t *testing.T) {
 	}
 }
 
-// A running program opens a second line when its place for help changes. No request of a customer ends with that.
+// A running program opens a second line beside the first when its owner switches the help with signing in: no request
+// of a customer ends with that. When it comes back without such a change, its first line is dead, and they end at once.
 func TestAProgramThatComesBack(t *testing.T) {
-	t.Parallel()
-	p := newPod(t, &table{})
-	let := make(chan struct{})
-	first := newComputer(t, p, "", func(w http.ResponseWriter, _ *http.Request) {
-		<-let
-		_, _ = io.WriteString(w, "first")
-	}, itsPlace)
-	long := make(chan string, 1)
+	for name, c := range map[string]struct {
+		before, after Place
+		stays         bool
+	}{
+		"help is switched on":             {"", itsPlace, true},
+		"help is switched off":            {itsPlace, "", true},
+		"help is switched off and on":     {itsPlace, "ffeeddccbbaa99887766554433221100", true},
+		"the network was gone":            {"", "", false},
+		"the network was gone, with help": {itsPlace, itsPlace, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			p := newPod(t, &table{})
+			let := make(chan struct{})
+			first := newComputer(t, p, "", func(w http.ResponseWriter, r *http.Request) {
+				select {
+				case <-let:
+					_, _ = io.WriteString(w, "first")
+				case <-r.Context().Done():
+				}
+			}, c.before)
+			long := p.longOne(t)
+			begin := time.Now()
+			newComputer(t, p, first.key, says("second"), c.after)
+			if c.stays {
+				eventually(t, "the old line to take nothing new", func() bool { return !p.Helps(string(c.before)) })
+				if got, err := p.do(t, run, ask("GET", "/", nil)); got != "second" {
+					t.Errorf("a new request: %q, %v", got, err)
+				}
+				select {
+				case <-first.ended:
+					t.Error("the old line has ended before its last request")
+				default:
+				}
+				close(let)
+			}
+			want := "first<nil>"
+			if !c.stays {
+				want = fmt.Sprint(ErrGone)
+			}
+			if got := <-long; got != want {
+				t.Errorf("the one that was open: %s, want %s", got, want)
+			}
+			if took := time.Since(begin); took > p.of(MoveWithin)/2 {
+				t.Errorf("it took %v", took)
+			}
+			if why := first.overWith(t); why != ByeReplaced {
+				t.Errorf("the old line ended with %q", why)
+			}
+			if got := p.Helps(string(c.after)); got != (c.after != "") {
+				t.Errorf("it helps: %v", got)
+			}
+		})
+	}
+}
+
+// longOne sends a request that stays open, and returns when it is on the line.
+func (p *pod) longOne(t *testing.T) (ended chan string) {
+	t.Helper()
+	ended = make(chan string, 1)
 	go func() {
 		got, err := p.do(t, run, ask("GET", "/", nil))
-		long <- fmt.Sprint(got, err)
+		ended <- fmt.Sprint(got, err)
 	}()
 	eventually(t, "the long request", func() bool {
 		l := p.line()
@@ -602,25 +655,30 @@ func TestAProgramThatComesBack(t *testing.T) {
 		defer l.mu.Unlock()
 		return l.all == 1
 	})
-	newComputer(t, p, first.key, says("second")) // it does not help any more
-	eventually(t, "the place to be gone", func() bool {
-		_, err := p.Help(t.Context(), string(itsPlace), "ask", nil)
-		return errors.Is(err, ErrGone)
-	})
-	if got, err := p.do(t, run, ask("GET", "/", nil)); got != "second" {
-		t.Errorf("a new request: %q, %v", got, err)
-	}
-	select {
-	case <-first.ended:
-		t.Error("the old line has ended before its last request")
-	default:
-	}
-	close(let)
-	if got := <-long; got != "first<nil>" {
-		t.Errorf("the one that was open: %s", got)
-	}
+	return ended
+}
+
+// deaf is a database that gives numbers, and then does not answer any more.
+type deaf struct{ *table }
+
+func (deaf) Sign(context.Context, string, uint64) (bool, error) { return false, errors.New("away") }
+
+// An old line does not stay for a request that never ends, also when no database says that there is a newer one.
+func TestAnOldLineHasItsTime(t *testing.T) {
+	t.Parallel()
+	p := newPod(t, deaf{&table{}})
+	first := newComputer(t, p, "", func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() })
+	long := p.longOne(t)
+	begin := time.Now()
+	newComputer(t, p, first.key, says("second"), itsPlace)
 	if why := first.overWith(t); why != ByeReplaced {
 		t.Errorf("the old line ended with %q", why)
+	}
+	if took := time.Since(begin); took < p.of(MoveWithin)-time.Second || took > 3*p.of(MoveWithin) {
+		t.Errorf("it ended after %v", took)
+	}
+	if got := <-long; got != fmt.Sprint(ErrGone) {
+		t.Errorf("its request: %s", got)
 	}
 }
 

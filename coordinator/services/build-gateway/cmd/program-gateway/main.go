@@ -20,6 +20,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
 	"os"
 	"strings"
@@ -32,6 +33,7 @@ import (
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/keys"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/line"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/programs"
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/signinhelp"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/store"
 	"github.com/iogrid/iogrid/coordinator/shared/db"
 	"github.com/iogrid/iogrid/coordinator/shared/log"
@@ -117,6 +119,7 @@ func largerBodies() map[string]int64 {
 		larger[method+" /v1/programs/{id}/http"] = sharedserver.OwnSize
 		larger[method+" /v1/programs/{id}/http/*"] = sharedserver.OwnSize
 	}
+	maps.Copy(larger, signinhelp.LargerBodies)
 	return larger
 }
 

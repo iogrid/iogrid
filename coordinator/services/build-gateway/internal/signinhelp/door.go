@@ -34,8 +34,13 @@ const (
 // kinds is what a Mac answers to each question.
 var kinds = map[string]string{"join": words, "ask": "application/octet-stream"}
 
+// LargerBodies is for the server's option of this name: the door counts for itself, also in a body that does not
+// say its length. Nobody holds more than maxQuestion here, and nobody for longer than questionWithin.
+var LargerBodies = map[string]int64{"POST " + paths + "join": sharedserver.OwnSize, "POST " + paths + "ask": sharedserver.OwnSize}
+
 // codes are the refusals of a Mac.
 var codes = map[int]string{
+	http.StatusBadRequest:      "bad_question",
 	http.StatusForbidden:       "not_let_in",
 	http.StatusConflict:        "clock",
 	http.StatusLocked:          "off",
@@ -75,22 +80,29 @@ type Door struct {
 	log     *slog.Logger
 	lines   line.Lines
 	limit   limiter
+	guesses limiter // for places that nobody has: a flood of them shuts out no iPhone whose Mac is there
 	unknown sharedserver.UnknownCallers
 }
 
 func New(log *slog.Logger, lines line.Lines) *Door { return &Door{log: log, lines: lines} }
 
 // Mount attaches the routes.
-func (d *Door) Mount(r chi.Router) {
-	for what := range kinds {
-		r.Post(paths+what, func(w http.ResponseWriter, r *http.Request) { d.serve(w, r, what) })
-	}
-}
+func (d *Door) Mount(r chi.Router) { mount(r, d.serve) }
 
 // Off attaches them where this is not switched on: no Mac can be asked.
 func Off(r chi.Router) {
+	mount(r, func(w http.ResponseWriter, _ *http.Request, _ string) { macGone.write(w) })
+}
+
+// mount gives each question questionWithin to arrive, whatever becomes of it: the server reads what a refusal has
+// left of it before it sends the refusal, and closes the connection when that comes too late. It ends this limit
+// itself with the last byte. Nobody else may: without it the server waits for the rest for ever.
+func mount(r chi.Router, serve func(w http.ResponseWriter, r *http.Request, what string)) {
 	for what := range kinds {
-		r.Post(paths+what, func(w http.ResponseWriter, _ *http.Request) { macGone.write(w) })
+		r.Post(paths+what, func(w http.ResponseWriter, r *http.Request) {
+			_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(questionWithin)) // a test's recorder has none
+			serve(w, r, what)
+		})
 	}
 }
 
@@ -99,7 +111,11 @@ func (d *Door) serve(w http.ResponseWriter, r *http.Request, what string) {
 	if who == "" {
 		d.unknown.Seen(d.log, r.RemoteAddr)
 	}
-	ok, first := d.limit.allow(who)
+	limit := &d.limit
+	if !d.lines.Helps(chi.URLParam(r, "place")) {
+		limit = &d.guesses
+	}
+	ok, first := limit.allow(who)
 	if first {
 		d.log.Warn("so many questions for help with signing in come from one address, or in all, that some are refused in this minute")
 	}
@@ -113,13 +129,10 @@ func (d *Door) serve(w http.ResponseWriter, r *http.Request, what string) {
 }
 
 func (d *Door) ask(w http.ResponseWriter, r *http.Request, what string) answer {
-	conn := http.NewResponseController(w)
-	_ = conn.SetReadDeadline(time.Now().Add(questionWithin)) // a test's recorder has none
 	question, err := io.ReadAll(io.LimitReader(r.Body, maxQuestion+1))
 	if err != nil {
 		return refusal(sharedserver.BodyStatus(err), "bad_question", "The question did not arrive.")
 	}
-	_ = conn.SetReadDeadline(time.Time{})
 	if len(question) > maxQuestion {
 		return refusal(http.StatusRequestEntityTooLarge, "bad_question", "A question has at most 1 KB.")
 	}

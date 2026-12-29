@@ -312,6 +312,7 @@ func TestAnIPhoneAsksItsMac(t *testing.T) {
 		t.Errorf("the second Mac got %d questions", second.count)
 	}
 
+	h.halves()
 	h.strangers(pod)
 
 	// Nothing of all that is written down anywhere.
@@ -335,17 +336,72 @@ func TestAnIPhoneAsksItsMac(t *testing.T) {
 	}
 	log := pod.log.String()
 	for where, text := range map[string]string{"log": log, "trace": traces.got.String(), "metric": string(metrics)} {
-		for _, not := range []string{itsPlace, noPlace, secretBit, iPhone, stranger, "sign-in-help", "DATA RACE"} {
+		for _, not := range []string{itsPlace, noPlace, secretBit, iPhone, stranger, "198.51.100.", "sign-in-help", "DATA RACE"} {
 			if strings.Contains(text, not) {
 				t.Errorf("%q is in a %s", not, where)
 			}
 		}
 	}
-	for _, ended := range []string{"answered", "not_let_in", "mac_gone", "mac_failed", "enough"} {
+	for _, ended := range []string{"answered", "not_let_in", "mac_gone", "mac_failed", "enough", "bad_question"} {
 		if !strings.Contains(log, `"a question for help with signing in","service":"program-gateway","ended":"`+ended+`"}`) {
 			t.Errorf("the log does not say that a question ended with %s, or says more", ended)
 		}
 	}
+}
+
+// halves send a part of a question and then nothing. Each is answered, and his connection closed.
+func (h *house) halves() {
+	h.Helper()
+	const over = "198.51.100.9" // has asked too often
+	for i := 0; ; i++ {
+		r, err := http.NewRequest("POST", h.customer.url()+"/v1/sign-in-help/"+noPlace+"/ask", strings.NewReader("x"))
+		if err != nil {
+			h.Fatal(err)
+		}
+		r.Header.Set("X-Forwarded-For", over)
+		resp, err := customers.Do(r)
+		if err != nil {
+			h.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode == http.StatusTooManyRequests {
+			break
+		}
+		if i == 300 {
+			h.Fatal("one address may ask without an end")
+		}
+	}
+	long := strings.Repeat("x", 1025)
+	var all sync.WaitGroup
+	for name, c := range map[string]struct {
+		from, how, sent string
+		status          int
+	}{
+		"nothing comes":         {"198.51.100.1", "Content-Length: 10", "", 408},
+		"it breaks off":         {"198.51.100.2", "Content-Length: 400", "half", 408},
+		"too long":              {"198.51.100.3", "Content-Length: 2000", long, 413},
+		"far too long":          {"198.51.100.4", "Content-Length: 1000000", long, 413},
+		"pieces without an end": {"198.51.100.5", "Transfer-Encoding: chunked", "4\r\nhalf\r\n", 408},
+		"too many pieces":       {"198.51.100.6", "Transfer-Encoding: chunked", "401\r\n" + long + "\r\n", 413},
+		"over the limit":        {over, "Content-Length: 2000", long, 429},
+	} {
+		all.Go(func() {
+			conn, err := net.Dial("tcp", strings.TrimPrefix(h.customer.url(), "http://"))
+			if err != nil {
+				h.Error(err)
+				return
+			}
+			defer func() { _ = conn.Close() }()
+			begin := time.Now()
+			_ = conn.SetDeadline(begin.Add(soon))
+			_, _ = fmt.Fprintf(conn, "POST /v1/sign-in-help/%s/ask HTTP/1.1\r\nHost: x\r\nX-Forwarded-For: %s\r\n%s\r\n\r\n%s", noPlace, c.from, c.how, c.sent)
+			said, err := io.ReadAll(conn) // until it is closed
+			if took := time.Since(begin); err != nil || took > 10*time.Second || !strings.HasPrefix(string(said), fmt.Sprint("HTTP/1.1 ", c.status)) {
+				h.Errorf("%s: after %v %v, %.200q", name, took, err, said)
+			}
+		})
+	}
+	all.Wait()
 }
 
 // strangers do at the door whatever comes to their mind, and know the place. The line of the Mac stays, and the
