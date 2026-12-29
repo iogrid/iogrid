@@ -228,7 +228,7 @@ spec:
             value: "^/v1/programs/[^/]+/http(/.*)?$"
         - path:
             type: RegularExpression
-            value: "^/v1/ai/(chat/completions|audio/(transcriptions|speech))$"
+            value: "^/v1/ai/(models|chat/completions|audio/(transcriptions|speech))$"
       timeouts:
         request: 0s
       filters:

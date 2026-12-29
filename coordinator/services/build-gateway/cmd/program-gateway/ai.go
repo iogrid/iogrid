@@ -32,7 +32,7 @@ func buildAI(ctx context.Context, p parts, lines line.Lines) (func(chi.Router), 
 	case err != nil:
 		return nil, err
 	case !on:
-		return off("/v1/ai/chat/completions", "/v1/ai/audio/transcriptions", "/v1/ai/audio/speech"), nil
+		return off("/v1/ai/models", "/v1/ai/chat/completions", "/v1/ai/audio/transcriptions", "/v1/ai/audio/speech"), nil
 	case lines == nil:
 		return nil, errors.New("PROGRAM_GATEWAY_AI needs PROGRAM_GATEWAY_LINE: the models are on people's computers")
 	}
