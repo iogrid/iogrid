@@ -212,6 +212,18 @@ func TestAKeyThatCannotBeMadeIsMadeLater(t *testing.T) {
 	w.comes(a, ErrGrant)
 }
 
+// billing-svc may have made the key, and its answer is lost. A second try would leave a second one.
+func TestOneYesIsForOneKeyAlsoWhenItIsLost(t *testing.T) {
+	w := newWorld(t)
+	a := w.asks()
+	w.says(a.Code, true)
+	w.keys.err = fmt.Errorf("no answer: %w", ErrMaybe)
+	w.comes(a, ErrLate)
+	w.keys.err = nil
+	w.later(pause)
+	w.comes(a, ErrLate) // also when it had hung up the first time
+}
+
 func TestWhoMayGiveNoKeyAwayAnyMoreGivesNone(t *testing.T) {
 	w := newWorld(t)
 	a := w.asks()

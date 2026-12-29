@@ -133,7 +133,7 @@ The form of OpenAI's API, so that their libraries work with another address and 
 | Route | Answers |
 |---|---|
 | `POST /v1/ai/chat/completions` | as there, also with `"stream": true` |
-| `POST /v1/ai/audio/transcriptions` | multipart, `file` up to 25 MB (15 minutes as WAV with 16 kHz have 28.8 MB: send mp3 or opus); `json`, `text`, `verbose_json` |
+| `POST /v1/ai/audio/transcriptions` | multipart, `file` up to 25 MB (15 minutes as WAV with 16 kHz have 28.8 MB: send mp3 or opus), and five minutes to arrive; `json`, `text`, `verbose_json` |
 | `POST /v1/ai/audio/speech` | sound: `mp3`, `wav`, `opus` |
 | `GET /v1/ai/models` | the models this installation offers, each with `ready` (a checked computer serves it right now) and, for one that speaks, its `voices`. Needs a key; never charged. So a caller sees what a call would reach without paying for a word |
 

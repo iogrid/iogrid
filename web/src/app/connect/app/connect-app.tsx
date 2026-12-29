@@ -142,6 +142,44 @@ export function ConnectApp({ code, account }: { code: string; account: string })
   );
 }
 
+/**
+ * Whether this page has been in front for a second without a break. Somebody else's page can lead itself here behind a
+ * small window of its own and ask for a double click: the first closes the window, and the second would be our yes.
+ * A window that floats above all others takes no focus away, so the second also begins again when a mouse comes in, and
+ * with each press that is too early. Such a press lands here, so the page is in front, also in a browser that does not say so.
+ */
+function useInFront() {
+  const [is, setIs] = React.useState(false);
+  React.useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let ready = false;
+    const begin = (pressed = false) => {
+      clearTimeout(timer);
+      ready = false;
+      setIs(false);
+      if (document.visibilityState !== "visible" || !(pressed || document.hasFocus())) return;
+      timer = setTimeout(() => {
+        ready = true;
+        setIs(true);
+      }, 1_000);
+    };
+    begin();
+    const stop = new AbortController();
+    const { signal } = stop;
+    // The first four come only for the window and the page themselves, and not for what is in it.
+    window.addEventListener("focus", () => begin(), { signal });
+    window.addEventListener("blur", () => begin(), { signal });
+    document.addEventListener("visibilitychange", () => begin(), { signal });
+    document.documentElement.addEventListener("pointerenter", (e) => e.pointerType === "mouse" && begin(true), { signal });
+    document.addEventListener("pointerdown", () => ready || begin(true), { signal, capture: true });
+    return () => {
+      clearTimeout(timer);
+      stop.abort();
+    };
+  }, []);
+  return is;
+}
+
 function Question({
   ask,
   account,
@@ -156,6 +194,7 @@ function Question({
   answer: (yes: boolean, workspace?: string) => Promise<void>;
 }) {
   const { id, all, error } = useWorkspace();
+  const inFront = useInFront();
   const [picked, setPicked] = React.useState<string>();
   const pays = picked ?? id ?? undefined;
   const nameOf = (w: { name: string; own?: boolean }) => (w.own ? "My own" : w.name);
@@ -195,7 +234,7 @@ function Question({
           </p>
         ) : null}
         <div className="row" style={{ marginTop: 24 }}>
-          <Button busy={busy === "yes"} disabled={!pays || busy === "no"} onClick={() => void answer(true, pays)}>
+          <Button busy={busy === "yes"} disabled={!pays || !inFront || busy === "no"} onClick={() => void answer(true, pays)}>
             Yes, connect it
           </Button>
           <Button look="line" busy={busy === "no"} disabled={busy === "yes"} onClick={() => void answer(false)}>

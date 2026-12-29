@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"connectrpc.com/connect"
@@ -108,5 +109,59 @@ func TestMintNeedsAll(t *testing.T) {
 		if key, err := m.Mint(t.Context(), a[0], a[1], "a program", a[2]); err == nil || key != "" {
 			t.Errorf("%v: %q, %v", a, key, err)
 		}
+	}
+}
+
+// What is left behind when an answer is lost: whoever asks again must know that there may be a key already.
+func TestMintSaysWhenThereMayBeAKey(t *testing.T) {
+	gone := func(w http.ResponseWriter) {
+		c, _, err := http.NewResponseController(w).Hijack()
+		if err == nil {
+			_ = c.Close()
+		}
+	}
+	for name, c := range map[string]struct {
+		both  both
+		lost  string // the call whose answer does not arrive
+		maybe bool
+	}{
+		"billing-svc says no":                       {both{refuse: connect.NewError(connect.CodePermissionDenied, errors.New("no"))}, "", false},
+		"billing-svc has a fault":                   {both{refuse: connect.NewError(connect.CodeInternal, errors.New("read it again"))}, "", true},
+		"its database goes away":                    {both{refuse: connect.NewError(connect.CodeUnavailable, errors.New("away"))}, "", true},
+		"the answer with the key is lost":           {both{text: "the key", status: http.StatusNoContent}, "CreateApiKey", true},
+		"it is not noted, and ends":                 {both{text: "the key", status: http.StatusInternalServerError}, "", false},
+		"it is not noted, and nobody knows its end": {both{text: "the key", status: http.StatusInternalServerError}, "RevokeApiKey", true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := &c.both
+			b.scope = func(s string) string { return s }
+			mux := http.NewServeMux()
+			path, h := billingv1connect.NewApiKeyServiceHandler(b)
+			mux.HandleFunc(path, func(w http.ResponseWriter, r *http.Request) {
+				if c.lost != "" && strings.HasSuffix(r.URL.Path, c.lost) {
+					h.ServeHTTP(httptest.NewRecorder(), r)
+					gone(w)
+					return
+				}
+				h.ServeHTTP(w, r)
+			})
+			mux.HandleFunc("POST /internal/v1/keys", b.note)
+			s := httptest.NewServer(mux)
+			defer s.Close()
+			m, err := New(s.URL, s.URL, "token", slog.New(slog.DiscardHandler))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if key, err := m.Mint(t.Context(), "workspace", "person", "a program", "ai"); key != "" || err == nil || errors.Is(err, ErrMaybe) != c.maybe {
+				t.Errorf("%q, %v", key, err)
+			}
+		})
+	}
+	m, err := New("http://127.0.0.1:1", "http://127.0.0.1:1", "token", slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Mint(t.Context(), "workspace", "person", "a program", "ai"); err == nil || errors.Is(err, ErrMaybe) {
+		t.Errorf("nobody is there: %v", err)
 	}
 }

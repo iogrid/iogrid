@@ -51,6 +51,7 @@ type Options struct {
 // Door answers the calls.
 type Door struct {
 	Options
+	whole     time.Duration // a test has less time
 	mu        sync.Mutex
 	open      map[string]int // calls that a run has now
 	bytes     int64          // of the bodies in memory (room.go)
@@ -65,7 +66,7 @@ type known struct {
 }
 
 func New(o Options) *Door {
-	return &Door{Options: o, open: map[string]int{}, shares: map[string]int64{}, computers: map[string]known{}}
+	return &Door{Options: o, whole: whole, open: map[string]int{}, shares: map[string]int64{}, computers: map[string]known{}}
 }
 
 // Mount attaches the routes. Whoever sends or takes nothing for idle is not waited for.

@@ -44,6 +44,34 @@ func TestABodyThatDoesNotComeTakesNoRoom(t *testing.T) {
 	}
 }
 
+// Somebody who sends a byte now and then is never idle, and keeps his room from the others for a while, not for good.
+func TestABodyHasAnEnd(t *testing.T) {
+	d := New(Options{})
+	d.whole = 50 * time.Millisecond
+	from, to := io.Pipe()
+	r := httptest.NewRequest(http.MethodPost, "/", from)
+	free := d.keep(r, auth.Identity{WorkspaceID: "a"}, 1)
+	go func() {
+		for {
+			if _, err := to.Write([]byte("x")); err != nil {
+				return
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+	}()
+	_, err := io.Copy(io.Discard, r.Body)
+	_ = from.Close()
+	if no := unread(err); no.status != http.StatusRequestTimeout {
+		t.Errorf("%v: %+v", err, no)
+	}
+	if d.bytes == 0 {
+		t.Error("nothing had arrived, so this proves nothing")
+	}
+	if free(); d.bytes != 0 || d.site != 0 || len(d.shares) != 0 {
+		t.Errorf("afterwards: %d, %d, %v", d.bytes, d.site, d.shares)
+	}
+}
+
 func TestRoom(t *testing.T) {
 	d := New(Options{})
 	of := func(workspace string, given bool) auth.Identity {

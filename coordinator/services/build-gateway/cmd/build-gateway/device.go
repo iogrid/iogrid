@@ -58,8 +58,11 @@ type deviceKeys struct{ *mint.Maker }
 // Mint says in the words of package device that somebody may give no key away any more.
 func (k deviceKeys) Mint(ctx context.Context, workspaceID, userID, name, scope string) (string, error) {
 	key, err := k.Maker.Mint(ctx, workspaceID, userID, name, scope)
-	if errors.Is(err, mint.ErrMayNot) {
+	switch {
+	case errors.Is(err, mint.ErrMayNot):
 		return "", errors.Join(device.ErrNo, err)
+	case errors.Is(err, mint.ErrMaybe):
+		return "", errors.Join(device.ErrMaybe, err)
 	}
 	return key, err
 }

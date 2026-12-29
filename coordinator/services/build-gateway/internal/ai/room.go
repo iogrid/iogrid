@@ -2,8 +2,11 @@ package ai
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
+	"os"
+	"time"
 
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/auth"
 )
@@ -16,6 +19,10 @@ const (
 	// maxSite is what those of all keys from the website may take together. Anybody can make such a key, also
 	// without credit, so the rest stays for the customers whom the operator has given one.
 	maxSite = 100 << 20
+
+	// whole is how long a body may take to arrive. idle alone ends none that sends a byte now and then, and so
+	// keeps the memory from the others. The largest sound needs a line of 0.7 Mbit/s.
+	whole = 5 * time.Minute
 )
 
 var errNoRoom = errors.New("ai: there is no memory for this body now")
@@ -27,17 +34,21 @@ type body struct {
 	who   auth.Identity
 	times int64 // how often the body is in memory
 	has   int64
+	ends  time.Time
 }
 
 // keep counts the body of r from here on. free gives the memory back and has to be called.
 func (d *Door) keep(r *http.Request, who auth.Identity, times int64) (free func()) {
-	b := &body{ReadCloser: r.Body, door: d, who: who, times: times}
+	b := &body{ReadCloser: r.Body, door: d, who: who, times: times, ends: time.Now().Add(d.whole)}
 	r.Body = b
 	return func() { d.free(who, b.has) }
 }
 
 // Read implements io.Reader.
 func (b *body) Read(p []byte) (int, error) {
+	if time.Now().After(b.ends) {
+		return 0, fmt.Errorf("ai: a body took more than %s: %w", b.door.whole, os.ErrDeadlineExceeded)
+	}
 	n, err := b.ReadCloser.Read(p)
 	if more := int64(n) * b.times; more > 0 {
 		if !b.door.take(b.who, more) {

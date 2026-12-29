@@ -27,7 +27,7 @@ import (
 
 // Keys makes a key of a workspace. The key is worth what scope says and nothing else, has name on the list of
 // the workspace, and ends when userID leaves the workspace. An error means that nobody has a key of it; one that is
-// ErrNo, that this person may give none away any more.
+// ErrNo, that this person may give none away any more; one that is ErrMaybe, that a second try could leave a second key.
 type Keys interface {
 	Mint(ctx context.Context, workspaceID, userID, name, scope string) (key string, err error)
 }
@@ -68,6 +68,8 @@ func (r refusal) Error() string { return "device: " + string(r) }
 var (
 	// ErrCode is for the person: nobody waits with this code.
 	ErrCode = errors.New("device: nobody waits with this code")
+	// ErrMaybe: a key may have been made whose text is lost.
+	ErrMaybe = errors.New("device: there may be a key already")
 	// ErrFull: too many questions are open.
 	ErrFull = errors.New("device: too many questions are open")
 )
@@ -156,6 +158,10 @@ func (s *Service) Token(ctx context.Context, client, device string) (string, err
 	switch {
 	case errors.Is(err, ErrNo):
 		next = refused
+	case errors.Is(err, ErrMaybe):
+		// One yes is for one key. The program begins again, and so does the person.
+		s.logger.ErrorContext(ctx, "a yes is used up without a key", slog.String("error", err.Error()))
+		next, err = lost, ErrLate
 	case err != nil:
 		next = allowed // the person has said yes, so the program may come for it again
 	}
@@ -163,14 +169,14 @@ func (s *Service) Token(ctx context.Context, client, device string) (string, err
 	defer cancel()
 	marked := s.tables.made(soon, mine, next)
 	switch {
-	case err != nil && !errors.Is(err, ErrNo):
+	case next == allowed:
 		return "", errors.Join(fmt.Errorf("device: make the key: %w", err), marked)
 	case marked != nil:
 		// It stays at "making", and gets no second key all the same.
 		s.logger.WarnContext(ctx, "the end of a question is not written down", slog.String("error", marked.Error()))
 	}
-	if err != nil {
-		return "", ErrNo
+	if said, ok := errors.AsType[refusal](err); ok {
+		return "", said
 	}
 	return key, nil
 }
@@ -245,6 +251,7 @@ const (
 	making  = "making"  // it came, and the key is being made
 	done    = "done"    // it has it
 	refused = "refused"
+	lost    = "lost" // there may be a key, and nobody has it
 )
 
 // Tables are the questions in the database.
@@ -327,7 +334,7 @@ SELECT client, state, ends_at, asked_at, pause_s, workspace_id, user_id, name, s
 		case state == refused:
 			answer = ErrNo
 			return nil
-		case !now.Before(ends):
+		case state == lost || !now.Before(ends):
 			answer = ErrLate
 			return nil
 		case last != nil && now.Before(last.Add(time.Duration(seconds)*time.Second-early)):

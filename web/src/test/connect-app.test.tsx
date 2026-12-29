@@ -1,5 +1,5 @@
 /** A program asks for a key, and a person answers. With a made-up service; the real one has its tests in Go. */
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -12,6 +12,7 @@ const CODE = "WDJB-MJHT";
 let mine: { id: string | null; error: string | null; all: { id: string; name: string; own?: boolean }[] };
 vi.mock("@/lib/use-workspace", () => ({ useWorkspace: () => mine }));
 
+let front: boolean;
 let asked: { path: string; body: unknown }[];
 let answers: Record<string, () => Response>;
 
@@ -22,6 +23,8 @@ beforeEach(() => {
     "/api/v1/customer/connect/look": () => Response.json({ name: "Agenity", scope: "ai", code: CODE, until: "2030-01-02T03:04:05Z" }),
     "/api/v1/customer/connect": () => new Response(null, { status: 204 }),
   };
+  front = true;
+  vi.spyOn(document, "hasFocus").mockImplementation(() => front);
   vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
     asked.push({ path: url, body: JSON.parse(String(init.body)) });
     return answers[url]!();
@@ -30,11 +33,17 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 const no = (status: number, code: string) => () => Response.json({ code, message: "in words for a developer" }, { status });
 const button = (name: string) => screen.getByRole("button", { name });
 const open = (code = CODE) => render(<ConnectApp code={code} account="ada@example.org" />);
+/** He says yes as soon as he can. */
+const yes = async () => {
+  await waitFor(() => expect(button("Yes, connect it")).toBeEnabled(), { timeout: 3_000 });
+  fireEvent.click(button("Yes, connect it"));
+};
 const heading = (name: string | RegExp) => screen.findByRole("heading", { level: 1, name });
 
 describe("a program that asks for a key", () => {
@@ -49,7 +58,7 @@ describe("a program that asks for a key", () => {
     // Nobody has answered for him.
     expect(asked).toEqual([{ path: "/api/v1/customer/connect/look", body: { code: CODE } }]);
 
-    fireEvent.click(button("Yes, connect it"));
+    await yes();
     await heading("Connected.");
     expect(asked[1]).toEqual({ path: "/api/v1/customer/connect", body: { code: CODE, yes: true, workspace_id: OWN } });
     expect(screen.getByText(/Go back to Agenity/)).toBeVisible();
@@ -71,13 +80,65 @@ describe("a program that asks for a key", () => {
     expect(screen.getByRole("radio", { name: "My own" })).toBeChecked();
     fireEvent.click(screen.getByRole("radio", { name: "the team" }));
     answers["/api/v1/customer/connect"] = no(403, "owner_or_admin_only");
-    fireEvent.click(button("Yes, connect it"));
+    await yes();
     expect(await screen.findByRole("alert")).toHaveTextContent("Only its owner or an admin can say yes for this balance.");
     expect(asked[1]!.body).toEqual({ code: CODE, yes: true, workspace_id: TEAM });
     // The other one still can.
     answers["/api/v1/customer/connect"] = () => new Response(null, { status: 204 });
     fireEvent.click(screen.getByRole("radio", { name: "My own" }));
-    fireEvent.click(button("Yes, connect it"));
+    await yes();
+    await heading("Connected.");
+  });
+
+  it("gets no yes from a click that was meant for a window over the page", async () => {
+    front = false;
+    open();
+    await heading(/Connect/);
+    const wait = (ms: number) => act(() => new Promise<void>((done) => setTimeout(done, ms)));
+    const turn = (to: boolean) => {
+      front = to;
+      fireEvent(window, new Event(to ? "focus" : "blur"));
+    };
+    await wait(1_100);
+    expect(button("Yes, connect it"), "somebody else's window is in front").toBeDisabled();
+    expect(button("No")).toBeEnabled();
+    turn(true); // it has closed, and the second click comes
+    expect(button("Yes, connect it")).toBeDisabled();
+    await wait(500);
+    turn(false);
+    turn(true);
+    await wait(700);
+    expect(button("Yes, connect it"), "the second begins again each time").toBeDisabled();
+    await wait(500);
+    expect(button("Yes, connect it")).toBeEnabled();
+    turn(false);
+    expect(button("Yes, connect it")).toBeDisabled();
+    expect(asked).toHaveLength(1);
+  });
+
+  it("gets no yes from a mouse that has just come in, nor from quick clicks, and one in a browser that never says it is in front", async () => {
+    front = false;
+    open();
+    await heading(/Connect/);
+    const wait = (ms: number) => act(() => new Promise<void>((done) => setTimeout(done, ms)));
+    const press = () => fireEvent.pointerDown(button("Yes, connect it"));
+    await wait(1_100);
+    expect(button("Yes, connect it")).toBeDisabled();
+    for (let i = 0; i < 4; i++) {
+      press();
+      await wait(400);
+    }
+    expect(button("Yes, connect it"), "each press begins the second again").toBeDisabled();
+    await wait(700);
+    expect(button("Yes, connect it"), "he is here: he has pressed").toBeEnabled();
+    press();
+    expect(button("Yes, connect it"), "and this press counts").toBeEnabled();
+    fireEvent(document.documentElement, Object.assign(new Event("pointerenter"), { pointerType: "touch" }));
+    expect(button("Yes, connect it"), "a finger comes in with every press").toBeEnabled();
+    fireEvent(document.documentElement, Object.assign(new Event("pointerenter"), { pointerType: "mouse" }));
+    expect(button("Yes, connect it"), "a window that floated above it has closed").toBeDisabled();
+    await wait(1_100);
+    await yes();
     await heading("Connected.");
   });
 
@@ -121,7 +182,7 @@ describe("the code", () => {
     open();
     await heading("Connect “Agenity”?");
     answers["/api/v1/customer/connect"] = no(404, "code_unknown");
-    fireEvent.click(button("Yes, connect it"));
+    await yes();
     await heading("Connect a program");
     expect(screen.getByRole("alert")).toHaveTextContent("It is good for ten minutes");
     expect(screen.getByLabelText("The code")).toHaveValue("");

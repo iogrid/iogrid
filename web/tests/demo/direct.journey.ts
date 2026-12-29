@@ -266,15 +266,15 @@ test("his network lets nothing through any more, and later it does", async ({ br
   await lose(100);
   const at = Date.now();
   await shows(page, "relay");
+  // It had worked, so it is tried again after 5 s, and not before. To look at the film may take longer than that.
+  const soon = sleep(3_000).then(ways);
+  await lose(0);
   const came = await comes();
   const back = changes(came).at(-1)!.at - at;
   console.log(`the line is cut: ${said(came)}; ${Math.round(back)} ms after the cut`);
   expect(changes(came).map((t) => t.from), "no black glass").toEqual(["direct", "relay"]);
   expect(back).toBeLessThan(2_000);
-  // It had worked, so it is tried again after 5 s.
-  await lose(0);
-  await sleep(3_000);
-  expect(ways()).toEqual(["try 1", "direct 1", "relay 1"]);
+  expect(await soon).toEqual(["try 1", "direct 1", "relay 1"]);
   const before = other.relayed.length;
   await shows(page, "direct");
   await isOn(page, "direct");

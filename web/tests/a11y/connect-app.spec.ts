@@ -31,6 +31,7 @@ const STATES: Record<string, State> = {
     then: async (page) => {
       await title(page, "Connect “Agenity”?");
       await expect(page.getByTestId("its-code")).toHaveText(CODE);
+      await expect(page.getByRole("button", { name: "Yes, connect it" }), "as he sees it after a second").toBeEnabled();
     },
   },
   teams: { path: `/connect/app?code=${CODE}`, teams: true, then: (page) => expect(page.getByRole("radio", { name: "Garden" })).toBeVisible() },
