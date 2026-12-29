@@ -267,7 +267,8 @@ class Release:
             env.update(APP_STORE_CONNECT_KEY_ID="KEYID", APP_STORE_CONNECT_ISSUER_ID="issuer", APP_STORE_CONNECT_PRIVATE_KEY=SECRET)
         # The Mac that makes the package has nothing but its order.
         where, script = (self.out, "macos/signed.sh") if step == "package" else (self.main, "installer/macos/signed.sh")
-        done = subprocess.run([where / script, step, "0.1.7"], cwd=where, env={**env, **other}, capture_output=True, text=True)
+        words = [where / script, step, other.get("VERSION", "0.1.7")]
+        done = subprocess.run(words, cwd=where, env={**env, **other}, capture_output=True, text=True)
         said = done.stdout + done.stderr
         calls = (self.stage / "calls").read_text()
         for secret in (SECRET, KEY, KEY.splitlines()[1]):
@@ -325,6 +326,9 @@ def makes(new):
         assert one.get(name.replace("iogrid", "iogrid-unsigned", 1)).decode() == f"{name} around {size}"
 
     one = ready()
+    # What the signing service says comes from outside.
+    for version in ("0.1.7\nTEAM=Z9Z9Z9Z9Z9", "../0.1.7", "0.1", "-x"):
+        assert "gh" not in refused(one, "order", "is no version", VERSION=version)
     git(one.source, "checkout", "-q", "-f", "origin/other")
     assert "gh" not in refused(one, "order", "is not on main")
     one = ordered()
@@ -486,11 +490,29 @@ def publishes(new):
     print("passed: everybody gets this package, once it runs on a Mac")
 
 
+def starts(says, **known):
+    """What the condition of a job comes to."""
+    says = says.removeprefix("${{").removesuffix("}}").strip()
+    return eval(says.replace("||", "or").replace("&&", "and").replace("!(", "not ("), known)
+
+
+def states(job, file, gives):
+    """The job makes GitHub sign that it has made this file, and only then gives it on."""
+    steps = job["steps"]
+    said = [i for i, step in enumerate(steps) if step.get("uses", "").startswith("actions/attest@")]
+    assert len(said) == 1 and steps[said[0]]["with"] == {"subject-path": file}
+    assert re.fullmatch("actions/attest@[0-9a-f]{40}", steps[said[0]]["uses"])
+    given = [i for i, step in enumerate(steps) if gives in step.get("run", "")]
+    assert given and said[0] < given[0], "it is given on before that"
+    assert job["permissions"] == {"contents": "write", "id-token": "write", "attestations": "write"}
+
+
 def workflow():
     text = (ROOT / ".github/workflows/mac-release.yml").read_text()
     whole = yaml.safe_load(text)
     # YAML reads "on" as a yes.
-    assert list(whole[True]) == ["workflow_dispatch"], "a run that nobody has started by hand"
+    assert list(whole[True]) == ["workflow_dispatch", "repository_dispatch"], "started by something else"
+    assert whole[True]["repository_dispatch"] == {"types": ["mac-programs-signed", "mac-package-signed"]}
     assert whole["permissions"] == {"contents": "read"}
     jobs = whole["jobs"]
     # Only machines of GitHub, by their names: GitHub refuses a run with another word.
@@ -498,9 +520,24 @@ def workflow():
     assert mac["type"] == "choice" and mac["options"] == ["macos-latest", "macos-15-intel"], "a key on another machine"
     assert mac["default"] == "macos-latest"
     on = {name: job["runs-on"] for name, job in jobs.items()}
-    assert on.pop("package") == "ubuntu-latest" and set(on.values()) == {"${{ inputs.mac }}"}, on
+    assert on.pop("package") == "ubuntu-latest" and set(on.values()) == {"${{ inputs.mac || 'macos-latest' }}"}, on
     asks = jobs["notarize"]
     assert "permissions" not in asks and "concurrency" not in asks
+
+    def start(name, step="", says="", ref="refs/heads/main"):
+        """Whether this job runs, when a person starts a step, or the signing service says something."""
+        return starts(jobs[name]["if"], inputs=SimpleNamespace(step=step), github=SimpleNamespace(event=SimpleNamespace(action=says), ref=ref))
+
+    for ways, runs in (
+        ({"step": "look"}, {"look"}),
+        ({"step": "package"}, {"package"}),
+        ({"step": "try"}, {"notarize"}),
+        ({"step": "publish"}, {"notarize", "publish"}),
+        ({"says": "mac-programs-signed"}, {"package"}),
+        ({"says": "mac-package-signed"}, {"notarize", "publish"}),
+        ({"says": "anything"}, set()),
+    ):
+        assert {name for name in jobs if start(name, **ways)} == runs, ways
     for name in ("look", "package", "notarize"):
         assert jobs[name]["if"].endswith(" && github.ref == 'refs/heads/main'"), "started somewhere else"
     for name, job in jobs.items():
@@ -527,8 +564,10 @@ def workflow():
         assert re.fullmatch("actions/[a-z-]+@[0-9a-f]{40}", step.get("uses", f"actions/none@{0:040}")), step
         assert "${{" not in step.get("run", ""), "an input in a script"
     last = jobs["publish"]
-    assert asks["if"].startswith("(inputs.step == 'try' || inputs.step == 'publish') && ")
-    assert last["needs"] == "notarize" and last["if"] == "inputs.step == 'publish'", "a trial ends before that"
+    assert last["needs"] == "notarize"
+    # The signing service gets a file only with a statement about it.
+    states(jobs["package"], "iogrid-results/iogrid-unsigned.pkg", "signed.sh add")
+    assert [name for name, job in jobs.items() if "id-token" in job.get("permissions", {})] == ["package"]
     assert asks["outputs"] == {"sha256": "${{ steps.apple.outputs.sha256 }}"} and with_key[2][1]["id"] == "apple"
     assert last["steps"][-1]["env"]["SHA256"] == "${{ needs.notarize.outputs.sha256 }}"
     print("passed: mac-release.yml runs the scripts of main, keeps the key to one step, and a trial publishes nothing")
@@ -539,10 +578,8 @@ def builders():
     jobs = yaml.safe_load((ROOT / ".github/workflows/installer-ci.yml").read_text())["jobs"]
 
     def runs(name, event, ref):
-        says = jobs[name]["if"].removeprefix("${{").removesuffix("}}").strip()
-        says = says.replace("||", "or").replace("&&", "and").replace("!(", "not (")
         kind = "tag" if ref.startswith("refs/tags/") else "branch"
-        return eval(says, {"github": SimpleNamespace(event_name=event, ref=ref, ref_type=kind)})
+        return starts(jobs[name]["if"], github=SimpleNamespace(event_name=event, ref=ref, ref_type=kind))
 
     for event, ref, release in (
         ("push", "refs/tags/provider-v0.1.7", True),
@@ -555,6 +592,8 @@ def builders():
         assert runs("build-mac", event, ref) != release
         assert runs("publish", event, ref) == ref.startswith("refs/tags/")
     assert [name for name, job in jobs.items() if "IOGRID_API_KEY" in json.dumps(job)] == ["mac"]
+    states(jobs["publish"], "mac/Mac.tar.gz", 'gh release upload "$GITHUB_REF_NAME" Mac.tar.gz')
+    assert [name for name, job in jobs.items() if "id-token" in job.get("permissions", {})] == ["publish"]
     # With a job that did not run, nothing would be published; and what is red stops it.
     assert "mac" in jobs["publish"]["needs"] and not {"build-mac", "e2e-mac", "macos-package"} & set(jobs["publish"]["needs"])
     steps = jobs["mac"]["steps"]

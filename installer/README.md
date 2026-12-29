@@ -214,7 +214,7 @@ already it opens nothing and asks nothing.
    `iogrid-signed.json`, and the seal of that as `iogrid-signed.json.p7s`.
 6. Start `mac-release.yml` again with the step `publish` and with the SHA-256 of the signed
    package. That is `archive_sha256` in the log of the signing service, of its last step before it
-   hands the package out. Never take it from the release. The run compares the package with the order, sends it to Apple, and waits up to an hour for the word.
+   hands the package out. Never take it from the release: whoever can write there could change both. The run compares the package with the order, sends it to Apple, and waits up to an hour for the word.
    Only if Apple says `Accepted` it puts Apple's ticket behind the package, installs it on a Mac,
    and publishes it as `iogrid.pkg`. Otherwise nothing goes out, and `notary-log` among the results
    of the run is Apple's answer. If Apple needs longer, start the step again: a package that Apple
@@ -226,6 +226,29 @@ already it opens nothing and asks nothing.
    of type hosted"), press "Re-run failed jobs" at that run: what is done stays done, and a package that
    Apple has accepted is not sent again. It is the Macs with an Apple chip that run out. So when that
    does not help, start the step again with `mac` set to `macos-15-intel`.
+
+   **Without a hand:** the signing service starts both steps itself, once it has put its files into the release. It
+   needs no more than the right to write there (`contents: write`):
+
+   ```bash
+   gh api repos/iogrid/iogrid/dispatches -f event_type=mac-programs-signed -f 'client_payload[version]=0.1.13'
+   gh api repos/iogrid/iogrid/dispatches -f event_type=mac-package-signed -f 'client_payload[version]=0.1.13' \
+     -f 'client_payload[sha256]=<archive_sha256>'
+   ```
+
+   Before it signs, it can ask GitHub who made a file. `Mac.tar.gz` comes from `installer-ci.yml` at the tag, and
+   `iogrid-unsigned.pkg` from `mac-release.yml` on `main`:
+
+   ```bash
+   gh attestation verify Mac.tar.gz --repo iogrid/iogrid --source-ref refs/tags/provider-v0.1.13 \
+     --signer-workflow iogrid/iogrid/.github/workflows/installer-ci.yml
+   gh attestation verify iogrid-unsigned.pkg --repo iogrid/iogrid --source-ref refs/heads/main \
+     --signer-workflow iogrid/iogrid/.github/workflows/mac-release.yml
+   ```
+
+   That proves which workflow ran, of which commit. It does not prove that the Mac which built it was clean, and whoever
+   can push a tag can have both. So the pause before a signature, the count, and the switch that ends it belong to the
+   signing service.
 
    All steps are red without the variable `APPLE_TEAM_ID` of the repository, the team at Apple
    that has to have signed it. They run from `main` only, with the scripts on `main`, so a fault in

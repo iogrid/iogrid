@@ -256,6 +256,7 @@ publish_package() {
 }
 
 [ -n "$version" ] || step=
+[[ -z "$step" || "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || fail "'$version' is no version"
 [[ -z "$step" || "${TEAM:-}" =~ ^[A-Z0-9]{10}$ ]] || fail "the variable APPLE_TEAM_ID of the repository does not say whose the signature has to be"
 case "$step" in
     order) make_order ;;
