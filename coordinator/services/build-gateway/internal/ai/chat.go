@@ -131,7 +131,7 @@ type usage struct {
 }
 
 func (d *Door) chat(w http.ResponseWriter, r *http.Request) {
-	who, no := d.customer(r)
+	who, no := d.caller(r)
 	if no != nil {
 		no.refuse(w, r)
 		return

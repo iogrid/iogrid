@@ -190,7 +190,7 @@ type heard struct {
 }
 
 func (d *Door) transcribe(w http.ResponseWriter, r *http.Request) {
-	who, no := d.customer(r)
+	who, no := d.caller(r)
 	if no != nil {
 		no.refuse(w, r)
 		return
@@ -265,7 +265,7 @@ var soundTypes = map[string]string{"mp3": "audio/mpeg", "wav": "audio/wav", "opu
 
 // speak is POST /v1/ai/audio/speech: a text in, its sound out, as it is made.
 func (d *Door) speak(w http.ResponseWriter, r *http.Request) {
-	who, no := d.customer(r)
+	who, no := d.caller(r)
 	if no != nil {
 		no.refuse(w, r)
 		return
