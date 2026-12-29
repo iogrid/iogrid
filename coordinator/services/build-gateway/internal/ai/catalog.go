@@ -22,10 +22,8 @@ func (d *Door) readyRuns(ctx context.Context, workspaceID string, m Model) []pro
 		}
 		runs = append(runs, some...)
 	}
-	if only, bound := d.OnlyOn[strings.ToLower(workspaceID)]; bound {
-		runs = slices.DeleteFunc(runs, func(r programs.Run) bool { return !slices.Contains(only, strings.ToLower(r.ProviderID)) })
-	}
-	return runs
+	only := d.OnlyOn[strings.ToLower(workspaceID)] // none: then it has no computer, and no model is ready for it
+	return slices.DeleteFunc(runs, func(r programs.Run) bool { return !slices.Contains(only, strings.ToLower(r.ProviderID)) })
 }
 
 // serving says whether a trusted, connected computer offers model m to this workspace right now — the same

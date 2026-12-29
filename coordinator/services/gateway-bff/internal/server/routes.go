@@ -268,6 +268,8 @@ func Mount(deps Deps) func(chi.Router) {
 				// daemons. PUT body: {"provider_id":"<UUID>"} —
 				// providers-svc validates ownership in SQL.
 				r.Put("/primary-provider", api.SetPrimaryProvider)
+				// Yes or no to a version of the terms for owners.
+				r.Post("/terms", api.AnswerTerms)
 				// What an owner does with one of his machines; providers-svc
 				// checks that it is his.
 				r.Post("/machines/{id}/build-check", api.AskForBuildCheck)

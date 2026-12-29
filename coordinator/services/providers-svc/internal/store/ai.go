@@ -47,6 +47,11 @@ type AIMeasured struct {
 	FirstMS  int  `json:"first_ms"`
 	// Work: milliseconds of sound that one call wrote down or spoke, or tokens that it answered.
 	Work int `json:"work"`
+	// One call more, with a longer sound of LongWork milliseconds, took LongMS.
+	LongMS   int `json:"long_ms,omitempty"`
+	LongWork int `json:"long_work,omitempty"`
+	// LongestSoundS is how long a sound may be that this computer takes, in seconds; it follows from both.
+	LongestSoundS int `json:"longest_sound_s,omitempty"`
 	// WrongPercent of the words in our own sound; nil for a model that writes nothing down.
 	WrongPercent *int `json:"wrong_percent,omitempty"`
 	// Why it could not be measured; the numbers are then 0.

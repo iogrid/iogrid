@@ -40,6 +40,50 @@ func (a *API) AskForBuildCheck(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// AnswerTerms stores what an owner says to a version of the terms for owners, for all machines of this owner:
+//
+//	POST /api/v1/provide/terms {"version": "2026-12-28", "yes": true}
+//	-> 204, also if the same was said before
+//
+// The website asks once for each version. Without a yes to the one that names programs and AI none of others
+// comes to these machines, and nothing else changes; a no after a yes ends what runs there.
+func (a *API) AnswerTerms(w http.ResponseWriter, r *http.Request) {
+	claims, ok := auth.FromContext(r.Context())
+	if !ok {
+		writeError(w, http.StatusUnauthorized, "unauthenticated", "valid Bearer token required")
+		return
+	}
+	var in struct {
+		Version string `json:"version"`
+		Yes     *bool  `json:"yes"`
+	}
+	if err := decodeJSON(r, &in); err != nil {
+		writeFailure(w, r, http.StatusBadRequest, "bad_request", err)
+		return
+	}
+	if a.changed(w, r, a.Clients.ProvidersRaw, "/internal/v1/owners/"+claims.UserID().String()+"/terms", map[string]any{"version": in.Version, "yes": in.Yes}) {
+		w.WriteHeader(http.StatusNoContent)
+	}
+}
+
+// ownerTerms are the newest versions of the terms for owners that somebody has said yes to, and has answered
+// at all. Both are dates, or empty.
+type ownerTerms struct {
+	Accepted string `json:"accepted"`
+	Answered string `json:"answered"`
+}
+
+// termsOf asks providers-svc for them. It returns nil when that does not answer, or is from before this question: then
+// the page asks nothing.
+func (a *API) termsOf(ctx context.Context, owner string) *ownerTerms {
+	var out ownerTerms
+	if err := askService(ctx, a.Clients.ProvidersRaw, "/internal/v1/owners/"+url.PathEscape(owner)+"/terms", &out); err != nil {
+		a.Logger.WarnContext(ctx, "not known which terms an owner has accepted", slog.String("error", err.Error()))
+		return nil
+	}
+	return &out
+}
+
 // SwitchOff switches off what the owner of a Mac lets it do for others:
 //
 //	POST /api/v1/provide/machines/{id}/switch-off {"platforms": ["ios"]}    ios, android
@@ -125,19 +169,27 @@ func (a *API) changeOwnMachine(w http.ResponseWriter, r *http.Request, to client
 		return "", false
 	}
 	body["by"] = claims.UserID().String()
-	resp, err := callService(r.Context(), to, http.MethodPost, "/internal/v1/providers/"+machine.String()+what, body)
+	if !a.changed(w, r, to, "/internal/v1/providers/"+machine.String()+what, body) {
+		return "", false
+	}
+	return machine.String(), true
+}
+
+// changed sends a change to the service that keeps it. Unless that has worked it answers the request itself.
+func (a *API) changed(w http.ResponseWriter, r *http.Request, to clients.IdentityRawForwarder, path string, body any) bool {
+	resp, err := callService(r.Context(), to, http.MethodPost, path, body)
 	if err != nil {
 		writeFault(w, r, err)
-		return "", false
+		return false
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusNoContent {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(resp.StatusCode)
 		_, _ = io.Copy(w, resp.Body)
-		return "", false
+		return false
 	}
-	return machine.String(), true
+	return true
 }
 
 // macSays is what a Mac said about builds and phones when it last asked for some.

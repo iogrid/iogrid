@@ -529,8 +529,16 @@ export interface ProviderDashboard {
   macs?: Record<string, MacSays> | null;
   /** Which version of the program each machine has, by its id. null: not known now. */
   programs?: Record<string, MachineProgram> | null;
+  /** What this person has answered to the terms for owners. null or nothing: not known now. */
+  terms?: OwnerTerms | null;
   /** What runs on all of his machines now. null: not known now. */
   running?: RunningNow[] | null;
+}
+
+/** The newest versions of the terms for owners with a yes, and with an answer at all: dates, or empty. */
+export interface OwnerTerms {
+  accepted: string;
+  answered: string;
 }
 
 /** A build or a phone that runs, counted as its customer pays it. */

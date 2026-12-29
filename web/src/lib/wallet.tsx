@@ -7,7 +7,7 @@ import { WHOLE, type HomeAnswer, type HomeMac, type Missing, type Part } from "@
 import { inTime } from "@/lib/in-time";
 import { listPhones, opensOne, type Phones } from "@/lib/phones";
 import { signedOut } from "@/lib/signed-out";
-import type { CustomerBalance, CustomerCredit, OwnerEarnings } from "@/lib/types";
+import type { CustomerBalance, CustomerCredit, OwnerEarnings, OwnerTerms } from "@/lib/types";
 import { useWorkspace } from "@/lib/use-workspace";
 
 /**
@@ -42,6 +42,7 @@ interface Answers {
   failed: boolean;
   earnings: OwnerEarnings | null;
   macs: HomeMac[] | null;
+  terms: OwnerTerms | null;
   phones: Phones | null;
   /** What did not answer the last time. */
   missing: Missing;
@@ -88,6 +89,7 @@ function useAnswers(workspace: string | null, person: string | undefined, moved:
             // And whoever has never earned anything misses nothing when this one answer does not come.
             earnings: orLast("earnings", came?.earnings, !came?.balance || last?.earnings?.earned.builds === 0 ? last?.earnings : null),
             macs: orLast("macs", came?.macs, last?.macs),
+            terms: orLast("macs", came?.terms, last?.terms),
             phones: orLast("phones", came?.phones, last?.phones),
             missing,
             at: came?.balance ? came.as_of : (last?.at ?? ""),
@@ -126,6 +128,8 @@ export interface Wallet {
   earnings: OwnerEarnings | null;
   /** All of his Macs, and the phones of the workspace. Null: they are not known. */
   macs: HomeMac[] | null;
+  /** What this person has answered to the terms for owners. */
+  terms: OwnerTerms | null;
   phones: Phones | null;
   missing: Missing;
   /** When the balance came, as a time. Empty: never. */
@@ -152,6 +156,7 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
       failed: answers ? answers.failed : error !== null,
       earnings: answers?.earnings ?? null,
       macs: answers?.macs ?? null,
+      terms: answers?.terms ?? null,
       phones: answers?.phones ?? null,
       missing: answers?.missing ?? {},
       at: answers?.at ?? "",

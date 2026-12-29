@@ -4,11 +4,13 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"mime/multipart"
 	"net"
 	"net/http"
@@ -32,6 +34,8 @@ const (
 	aKey       = "a-key-of-a-customer-for-tests"
 	secretWord = "wombat" // what a customer says: in no log
 	workspace  = "22222222-2222-4222-8222-222222222222"
+	otherKey   = "a-key-of-another-customer-for-tests"
+	other      = "33333333-3333-4333-8333-333333333333"
 )
 
 // home is a computer with one copy of a model, which a test pretends.
@@ -156,17 +160,21 @@ func (w *world) End(_ context.Context, call, ws string, units int) error {
 // newWorld opens the door for one model with so many copies.
 func newWorld(t *testing.T, model string, answers ...http.HandlerFunc) *world {
 	w := &world{t: t, held: map[string]Charge{}, paid: map[string]int{}}
+	var all []string
 	for i, a := range answers {
-		w.homes = append(w.homes, &home{run: programs.Run{ID: fmt.Sprintf("%032x", i+1), ProviderID: fmt.Sprintf("pc-%d", i+1)}, model: a, checked: true})
+		all = append(all, fmt.Sprintf("pc-%d", i+1))
+		w.homes = append(w.homes, &home{run: programs.Run{ID: fmt.Sprintf("%032x", i+1), ProviderID: all[i]}, model: a, checked: true})
 	}
 	customers := auth.NewStaticValidator()
 	customers.Add(aKey, auth.Identity{WorkspaceID: workspace, UserID: "u", KeyName: "ci"})
+	customers.Add(otherKey, auth.Identity{WorkspaceID: other, UserID: "v", KeyName: "ci"})
 	d := New(Options{
 		Logger: slog.New(slog.NewTextHandler(&lockedWriter{w}, nil)), Customers: customers, Directory: w, Lines: w, Ledger: w,
 		Computer: func(_ context.Context, id string) (Computer, error) {
 			return Computer{Owner: "owner of " + id, Checked: w.home(id).checked}, nil
 		},
 		Workspace: "own", Programs: map[string][]string{model: {strings.Repeat("b", 32), strings.Repeat("a", 32)}}, // the first one is not there
+		OnlyOn: map[string][]string{workspace: all, other: all},
 	})
 	r := chi.NewRouter()
 	d.Mount(r)
@@ -179,8 +187,11 @@ func newWorld(t *testing.T, model string, answers ...http.HandlerFunc) *world {
 		// nothing, so settled does not wait for it.
 		for end := time.Now().Add(10 * time.Second); ; time.Sleep(5 * time.Millisecond) {
 			d.mu.Lock()
-			left := fmt.Sprintf("%v open calls and %d bytes", d.open, d.bytes)
-			over := len(d.open) == 0 && d.bytes == 0
+			open := 0
+			for _, s := range d.seats {
+				open += s.calls()
+			}
+			left, over := fmt.Sprintf("%d open calls and %d bytes", open, d.bytes), open == 0 && d.bytes == 0
 			d.mu.Unlock()
 			if over {
 				break
@@ -242,12 +253,17 @@ func (w *world) costs(want ...int) {
 
 func (w *world) post(path, contentType string, body io.Reader) *http.Response {
 	w.t.Helper()
+	return w.postAs(aKey, path, contentType, body)
+}
+
+func (w *world) postAs(key, path, contentType string, body io.Reader) *http.Response {
+	w.t.Helper()
 	req, err := http.NewRequestWithContext(w.t.Context(), http.MethodPost, w.url+path, body)
 	if err != nil {
 		w.t.Fatal(err)
 	}
 	req.Header.Set("Content-Type", contentType)
-	req.Header.Set("Authorization", "Bearer "+aKey)
+	req.Header.Set("Authorization", "Bearer "+key)
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		w.t.Fatal(err)
@@ -258,7 +274,12 @@ func (w *world) post(path, contentType string, body io.Reader) *http.Response {
 
 func (w *world) ask(more string) *http.Response {
 	w.t.Helper()
-	return w.post("/v1/ai/chat/completions", "application/json",
+	return w.askAs(aKey, more)
+}
+
+func (w *world) askAs(key, more string) *http.Response {
+	w.t.Helper()
+	return w.postAs(key, "/v1/ai/chat/completions", "application/json",
 		strings.NewReader(`{"model":"gpt-oss-20b","messages":[{"role":"user","content":"`+secretWord+`"}]`+more+`}`))
 }
 
@@ -457,6 +478,148 @@ func TestTheCallsGoToTheFreeCopies(t *testing.T) {
 	says(t, w.ask(""), http.StatusServiceUnavailable, "model_not_ready")
 }
 
+// A copy on a Mac begins anew for another customer. So a workspace stays where it was, and takes one that nobody has.
+func TestAWorkspaceStaysWithItsCopy(t *testing.T) {
+	var at, marks []string
+	var w *world
+	copyAt := func(name string) http.HandlerFunc {
+		return func(rw http.ResponseWriter, r *http.Request) {
+			w.mu.Lock()
+			at, marks = append(at, name), append(marks, r.Header.Get(forWhom))
+			w.mu.Unlock()
+			answers(rw, r)
+		}
+	}
+	w = newWorld(t, "gpt-oss-20b", copyAt("one"), copyAt("two"))
+	for _, key := range []string{aKey, aKey, otherKey, aKey, otherKey, otherKey, aKey, aKey} {
+		if resp := w.askAs(key, ""); resp.StatusCode != http.StatusOK {
+			t.Fatal(resp.StatusCode)
+		}
+		w.settled()
+	}
+	mine, theirs := at[0], at[2]
+	if want := []string{mine, mine, theirs, mine, theirs, theirs, mine, mine}; mine == theirs || !slices.Equal(at, want) {
+		t.Errorf("they were at %v, want %v", at, want)
+	}
+	if marks[0] != marks[7] || marks[2] != marks[5] || marks[0] == marks[2] || len(marks[0]) != 32 {
+		t.Errorf("the marks of two workspaces: %v", marks)
+	}
+	// It has gone: the other copy is better than none, and nobody sees there that it is the same workspace.
+	for _, h := range w.homes {
+		h.gone = h.run.ID == map[string]string{"one": w.homes[0].run.ID, "two": w.homes[1].run.ID}[mine]
+	}
+	if resp := w.ask(""); resp.StatusCode != http.StatusOK || at[8] != theirs || slices.Contains(marks[:8], marks[8]) {
+		t.Errorf("%d at %s with %s", resp.StatusCode, at[8], marks[8])
+	}
+	// After a quiet minute it is nobody's, and the door forgets it.
+	w.settled()
+	w.door.mu.Lock()
+	for id, s := range w.door.seats {
+		s.at = s.at.Add(-quiet)
+		w.door.seats[id] = s
+		if r := s.rank("somebody"); r[0] != 0 {
+			t.Errorf("%s is still of %s: %v", id, s.last, r)
+		}
+	}
+	w.door.mu.Unlock()
+	w.ask("")
+	w.settled()
+	w.door.mu.Lock()
+	defer w.door.mu.Unlock()
+	if len(w.door.seats) != 1 {
+		t.Errorf("the door knows of %v", w.door.seats)
+	}
+}
+
+// Which one of two copies a call of "me" goes to, whatever order they come in.
+func TestWhichCopy(t *testing.T) {
+	now := time.Now()
+	for _, c := range []struct {
+		name string
+		a, b seat
+		want string
+	}{
+		{"where it was before", seat{last: "me", at: now}, seat{}, "a"},
+		{"not where another one is", seat{last: "you", at: now}, seat{}, "b"},
+		{"not where another one is at work", seat{last: "me", at: now, open: map[string]int{"you": 1}}, seat{last: "me", at: now}, "b"},
+		{"where another one was a minute ago", seat{last: "you", at: now.Add(-quiet)}, seat{last: "you", at: now}, "a"},
+		{"where it has fewer calls", seat{last: "me", open: map[string]int{"me": 2}}, seat{open: map[string]int{"me": 1}}, "b"},
+		{"to its own calls before those of another one", seat{last: "me", open: map[string]int{"me": 3}}, seat{last: "you", at: now}, "a"},
+		{"away from one that has failed", seat{last: "me", at: now, failed: true}, seat{}, "b"},
+		{"to one that has failed before another one's", seat{last: "me", at: now, failed: true}, seat{last: "you", at: now}, "a"},
+		{"not where its own calls fill it", seat{last: "me", open: map[string]int{"me": 4}}, seat{last: "you", open: map[string]int{"you": 4}}, "b"},
+		{"nowhere when both are full of its calls", seat{open: map[string]int{"me": 4}}, seat{open: map[string]int{"me": 1, "you": 3}}, ""},
+	} {
+		for _, order := range [][]programs.Run{{{ID: "a"}, {ID: "b"}}, {{ID: "b"}, {ID: "a"}}} {
+			d := &Door{seats: map[string]seat{"a": copied(c.a), "b": copied(c.b)}}
+			if got, ok := d.sit("me", 4, order); got.ID != c.want || ok != (c.want != "") {
+				t.Errorf("%s: it goes to %q", c.name, got.ID)
+			}
+		}
+	}
+}
+
+func copied(s seat) seat {
+	s.open = maps.Clone(s.open)
+	return s
+}
+
+// Whoever was at a copy that breaks goes to another one first, and does not come back to it each time.
+func TestNobodyStaysWithACopyThatFails(t *testing.T) {
+	for name, fails := range map[string]http.HandlerFunc{
+		"it goes away": func(http.ResponseWriter, *http.Request) { panic(http.ErrAbortHandler) },
+		"it breaks":    func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusBadGateway) },
+	} {
+		w := newWorld(t, "gpt-oss-20b", fails, answers)
+		for range 12 {
+			if resp := w.ask(""); resp.StatusCode != http.StatusOK {
+				t.Errorf("%s: %d", name, resp.StatusCode)
+			}
+			w.settled()
+		}
+		if asked := w.homes[0].asked; asked > 1 {
+			t.Errorf("%s: it was asked %d times", name, asked)
+		}
+	}
+}
+
+// One customer has so many calls at the only copy that it is full. Another one waits in line there all the same.
+func TestNobodyIsKeptOutByAnother(t *testing.T) {
+	come, end := make(chan string, 9), make(chan struct{})
+	w := newWorld(t, "gpt-oss-20b", func(rw http.ResponseWriter, r *http.Request) {
+		come <- r.Header.Get(forWhom)
+		<-end
+		answers(rw, r)
+	})
+	var all sync.WaitGroup
+	asks := func(key string, status int) {
+		all.Go(func() {
+			if resp := w.askAs(key, ""); resp.StatusCode != status {
+				t.Errorf("%d, want %d", resp.StatusCode, status)
+			}
+		})
+	}
+	for range 4 { // as many as AtOnce
+		asks(aKey, http.StatusOK)
+	}
+	for range 4 {
+		<-come
+	}
+	says(t, w.ask(""), http.StatusServiceUnavailable, "model_busy")
+	asks(otherKey, http.StatusOK)
+	select {
+	case whose := <-come:
+		if whose != mark(w.homes[0].run.ID, other) {
+			t.Errorf("it is of %s", whose)
+		}
+	case <-time.After(10 * time.Second):
+		t.Error("it is kept out")
+	}
+	says(t, w.askAs(otherKey, ""), http.StatusServiceUnavailable, "model_busy")
+	close(end)
+	all.Wait()
+}
+
 // A workspace that is bound to computers never reaches another one, also when its own ones are gone, at work, or fail
 // in the middle: its words must not get there.
 func TestAWorkspaceIsBoundToComputers(t *testing.T) {
@@ -478,11 +641,37 @@ func TestAWorkspaceIsBoundToComputers(t *testing.T) {
 	if a, b, c := w.homes[0].asked, w.homes[1].asked, w.homes[2].asked; a != 0 || b != 10 || c != 0 {
 		t.Errorf("the computers got %d, %d and %d calls, want none, 10 and none", a, b, c)
 	}
-	w.door.OnlyOn = map[string][]string{"33333333-3333-4333-8333-333333333333": {"pc-2"}} // somebody else's rule
-	if resp := w.ask(""); resp.StatusCode != http.StatusOK {
-		t.Errorf("%d", resp.StatusCode)
+	w.costs(4, 4, 4, 4, 4, 4, 4, 4)
+}
+
+// A workspace that nobody has named computers for reaches none, whatever it asks: a voice must not come to a stranger's
+// computer because a setting is missing.
+func TestAWorkspaceWithoutComputersReachesNone(t *testing.T) {
+	for model, ask := range map[string]func(w *world) *http.Response{
+		"gpt-oss-20b": func(w *world) *http.Response { return w.ask("") },
+		"whisper-large-v3-turbo": func(w *world) *http.Response {
+			sound, contentType := form([]byte(secretWord), "model", "whisper-large-v3-turbo")
+			return w.post("/v1/ai/audio/transcriptions", contentType, sound)
+		},
+		"zonos3-mini": func(w *world) *http.Response {
+			return w.post("/v1/ai/audio/speech", "application/json", strings.NewReader(`{"model":"zonos3-mini","voice":"savannah","input":"`+secretWord+`"}`))
+		},
+	} {
+		for name, setting := range map[string]map[string][]string{
+			"no setting": nil, "nobody in it": {}, "no computer beside it": {workspace: nil}, "somebody else's": {other: {"pc-1", "pc-2"}},
+		} {
+			w := newWorld(t, model, answers, answers)
+			w.door.OnlyOn = setting
+			says(t, ask(w), http.StatusServiceUnavailable, "model_not_ready")
+			if a, b := w.homes[0].asked, w.homes[1].asked; a != 0 || b != 0 {
+				t.Errorf("%s, %s: its words went to %d computers", model, name, a+b)
+			}
+			w.costs()
+			if !strings.Contains(w.logged(), workspace) {
+				t.Errorf("%s, %s: nobody reads why", model, name)
+			}
+		}
 	}
-	w.costs(4, 4, 4, 4, 4, 4, 4, 4, 4)
 }
 
 func TestTheSettingOfTheComputers(t *testing.T) {
@@ -665,27 +854,200 @@ func TestATranscript(t *testing.T) {
 	for _, more := range []int{1, 1000 << 10} {
 		body, contentType = form(make([]byte, maxSound+more), "model", "whisper-large-v3-turbo")
 		all, _ := io.ReadAll(body)
-		conn, err := net.Dial("tcp", strings.TrimPrefix(w.url, "http://"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer func() { _ = conn.Close() }()
-		_, err = fmt.Fprintf(conn, "POST /v1/ai/audio/transcriptions HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer %s\r\nContent-Type: %s\r\nContent-Length: %d\r\n\r\n", aKey, contentType, len(all))
-		for _, part := range [][]byte{all[:maxSound+more/2], all[maxSound+more/2:]} {
-			if err == nil {
-				_, err = conn.Write(part)
-			}
-			time.Sleep(700 * time.Millisecond)
-		}
-		if err != nil {
-			t.Errorf("%d bytes too many: they cannot be sent: %v", more, err)
-		}
-		resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
-		if err != nil {
-			t.Fatalf("%d bytes too many: %v", more, err)
-		}
-		says(t, resp, http.StatusRequestEntityTooLarge, "too_large")
+		says(t, w.sendsFirst("/v1/ai/audio/transcriptions", aKey, contentType, all, maxSound+more/2), http.StatusRequestEntityTooLarge, "too_large")
 	}
+}
+
+// sendsFirst is a customer who sends everything before looking for an answer, as most programs do, and the
+// end of it late.
+func (w *world) sendsFirst(path, key, contentType string, body []byte, at int) *http.Response {
+	w.t.Helper()
+	conn, err := net.Dial("tcp", strings.TrimPrefix(w.url, "http://"))
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	w.t.Cleanup(func() { _ = conn.Close() })
+	_, err = fmt.Fprintf(conn, "POST %s HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer %s\r\nContent-Type: %s\r\nContent-Length: %d\r\n\r\n", path, key, contentType, len(body))
+	for _, part := range [][]byte{body[:at], body[at:]} {
+		if err == nil {
+			_, err = conn.Write(part)
+		}
+		time.Sleep(700 * time.Millisecond)
+	}
+	if err != nil {
+		w.t.Errorf("%s: it cannot be sent: %v", path, err)
+	}
+	resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	if err != nil {
+		w.t.Fatalf("%s: %v", path, err)
+	}
+	return resp
+}
+
+// broken is a check of keys that does not answer.
+type brokenKeys struct{}
+
+func (brokenKeys) Validate(context.Context, string) (auth.Identity, error) {
+	return auth.Identity{}, errors.New("no answer")
+}
+
+// Whatever the no is about, the customer reads it and does not find a broken connection.
+func TestANoIsHeardByWhoStillSends(t *testing.T) {
+	w := newWorld(t, "whisper-large-v3-turbo", answers)
+	sound, contentType := form(make([]byte, 3<<20), "model", "whisper-large-v3-turbo", "language", "English")
+	recording, _ := io.ReadAll(sound)
+	sent := func(path, key string) *http.Response {
+		if strings.HasSuffix(path, "transcriptions") {
+			return w.sendsFirst(path, key, contentType, recording, 1<<20)
+		}
+		return w.sendsFirst(path, key, "application/json", make([]byte, 3<<20), 1<<20)
+	}
+	for _, path := range []string{"/v1/ai/audio/transcriptions", "/v1/ai/audio/speech", "/v1/ai/chat/completions"} {
+		says(t, sent(path, "a-wrong-key-of-somebody-00"), http.StatusUnauthorized, "invalid_api_key")
+	}
+	says(t, sent("/v1/ai/audio/transcriptions", aKey), http.StatusBadRequest, "bad_request") // the language stands before the sound
+	w.door.mu.Lock()
+	w.door.bytes += maxBodies
+	w.door.mu.Unlock()
+	for _, path := range []string{"/v1/ai/audio/transcriptions", "/v1/ai/chat/completions"} {
+		says(t, sent(path, aKey), http.StatusServiceUnavailable, "model_busy")
+	}
+	w.door.mu.Lock()
+	w.door.bytes -= maxBodies
+	w.door.mu.Unlock()
+	w.door.Customers = brokenKeys{}
+	says(t, sent("/v1/ai/audio/transcriptions", aKey), http.StatusServiceUnavailable, "try_again_later")
+}
+
+// plainSound is a WAV of that length, with something else before it. A second of it has a hundred bytes.
+func plainSound(seconds int) []byte {
+	b := []byte("RIFF....WAVEfmt \x10\x00\x00\x00\x01\x00\x01\x00\x64\x00\x00\x00\x64\x00\x00\x00\x01\x00\x08\x00LIST\x03\x00\x00\x00abc\x00data")
+	b = binary.LittleEndian.AppendUint32(b, uint32(100*seconds))
+	return append(b, bytes.Repeat([]byte("s"), 100*seconds)...)
+}
+
+// slow is a Mac that takes a sound of so many seconds, as it has measured, and refuses each one that is sent here.
+func slow(seconds string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		w.Header().Set("Iogrid-Longest-Sound-S", seconds)
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = io.WriteString(w, `{"error":{"message":"A sound may be x minutes long. Please send it in parts."}}`)
+	}
+}
+
+func hears(w http.ResponseWriter, r *http.Request) {
+	_, _ = io.Copy(io.Discard, r.Body)
+	_, _ = io.WriteString(w, `{"duration":61.2,"text":"runs"}`)
+}
+
+// A sound that is too long for a slow Mac goes to a faster one. Where there is none the customer hears it soon, and
+// how long it may be.
+func TestASoundThatIsTooLongForAComputer(t *testing.T) {
+	const model = "whisper-large-v3-turbo"
+	send := func(w *world, sound []byte) *http.Response {
+		w.t.Helper()
+		body, contentType := form(sound, "model", model)
+		return w.post("/v1/ai/audio/transcriptions", contentType, body)
+	}
+	refused := func(w *world, sound []byte, seconds, minutes string) {
+		w.t.Helper()
+		resp := send(w, sound)
+		raw, _ := io.ReadAll(resp.Body)
+		resp.Body = io.NopCloser(bytes.NewReader(raw))
+		says(w.t, resp, http.StatusRequestEntityTooLarge, "too_slow")
+		if got := resp.Header.Get("Iogrid-Longest-Sound-S"); got != seconds || !strings.Contains(string(raw), "at most "+minutes+" minutes") {
+			w.t.Errorf("the customer reads %q and %s, want %s", got, raw, seconds)
+		}
+	}
+	packed := []byte("a packed sound: nobody knows its length before it is read")
+
+	t.Run("a faster one takes it", func(t *testing.T) {
+		gone := func(http.ResponseWriter, *http.Request) { panic(http.ErrAbortHandler) }
+		w := newWorld(t, model, slow("150"), slow("300"), gone, hears)
+		w.homes[3].checked = true
+		for range 12 { // a no because of the length is none of the two attempts
+			if resp := send(w, packed); resp.StatusCode != http.StatusOK {
+				t.Errorf("%d", resp.StatusCode)
+			}
+		}
+		for w.homes[0].asked == 0 || w.homes[1].asked == 0 { // each has said by then how long it may be
+			w.settled()
+			w.door.mu.Lock()
+			clear(w.door.seats) // or it stays with the one that has answered
+			w.door.mu.Unlock()
+			_ = send(w, packed)
+		}
+		asked := w.homes[0].asked + w.homes[1].asked
+		for range 8 {
+			if resp := send(w, plainSound(301)); resp.StatusCode != http.StatusOK {
+				t.Errorf("%d", resp.StatusCode)
+			}
+		}
+		if now := w.homes[0].asked + w.homes[1].asked; now != asked {
+			t.Errorf("a sound whose length is known went %d times to a Mac that does not take it", now-asked)
+		}
+		// All others are at work: then it is worth to come again.
+		w.homes[2].err, w.homes[3].err = line.ErrBusy, line.ErrBusy
+		says(t, send(w, plainSound(301)), http.StatusServiceUnavailable, "model_busy")
+	})
+	t.Run("there is none", func(t *testing.T) {
+		w := newWorld(t, model, slow("150"), slow("300"))
+		refused(w, packed, "300", "5")
+		if a, b := w.homes[0].asked, w.homes[1].asked; b != 1 || a > 1 {
+			t.Errorf("they were asked %d and %d times", a, b)
+		}
+		w.homes[1].gone = true
+		refused(w, packed, "150", "2.5")
+		before := w.homes[0].asked
+		refused(w, plainSound(151), "150", "2.5")
+		if w.homes[0].asked != before {
+			t.Error("the sound was sent although its length is known")
+		}
+		w.costs()
+	})
+	t.Run("a shorter one goes there", func(t *testing.T) {
+		says := "150"
+		w := newWorld(t, model, func(rw http.ResponseWriter, r *http.Request) {
+			if says != "" {
+				rw.Header().Set("Iogrid-Longest-Sound-S", says)
+			}
+			hears(rw, r)
+		})
+		// The first one tells it, and nothing of that goes to the customer.
+		for _, sound := range [][]byte{plainSound(60), plainSound(150)} {
+			if resp := send(w, sound); resp.StatusCode != http.StatusOK || resp.Header.Get("Iogrid-Longest-Sound-S") != "" {
+				t.Errorf("%d %v", resp.StatusCode, resp.Header)
+			}
+		}
+		refused(w, plainSound(200), "150", "2.5")
+		says = "" // it has measured itself anew, and takes as long ones as any
+		for _, sound := range [][]byte{plainSound(60), plainSound(200)} {
+			if resp := send(w, sound); resp.StatusCode != http.StatusOK {
+				t.Errorf("%d", resp.StatusCode)
+			}
+		}
+	})
+	t.Run("an old word does not count", func(t *testing.T) {
+		w := newWorld(t, model, hears)
+		w.door.longest["pc-1/"+model] = takes{time.Second, time.Now().Add(-2 * time.Hour)}
+		if resp := send(w, plainSound(200)); resp.StatusCode != http.StatusOK {
+			t.Errorf("%d", resp.StatusCode)
+		}
+	})
+	for _, wrong := range []string{"", "0", "-1", "1e3", "99999"} {
+		w := newWorld(t, model, slow(wrong))
+		says(t, send(w, packed), http.StatusBadRequest, "bad_request")
+	}
+	t.Run("it was too slow", func(t *testing.T) {
+		never := func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusGatewayTimeout) }
+		w := newWorld(t, model, never, never)
+		says(t, send(w, packed), http.StatusGatewayTimeout, "too_slow")
+		if asked := w.homes[0].asked + w.homes[1].asked; asked != 1 {
+			t.Errorf("the customer waited %d times", asked)
+		}
+		w.costs()
+	})
 }
 
 // What a computer says about its own work comes from somebody's home.
@@ -715,6 +1077,21 @@ func TestHowLongASoundCanBe(t *testing.T) {
 	}
 	if got := (&recording{sound: make([]byte, 7500)}).longest(); got != 10*time.Second {
 		t.Errorf("7500 bytes of packed sound can be %s", got)
+	}
+	// Its own length, where nothing else in the file counts.
+	endless := plainSound(61)
+	copy(endless[52:], "\xff\xff\xff\xff") // as a program writes it that does not know the end
+	for name, c := range map[string]struct {
+		sound []byte
+		want  time.Duration
+	}{
+		"a plain one": {plainSound(61), 61 * time.Second}, "with a name behind it": {append(plainSound(61), plainSound(9)...), 61 * time.Second},
+		"without a length": {endless, 61 * time.Second}, "it breaks off": {plainSound(61)[:46], 0}, "packed": {make([]byte, 7500), 0},
+		"no rate": {append([]byte("RIFF....WAVEfmt \x10\x00\x00\x00\x01\x00\x00\x00"), make([]byte, 90)...), 0},
+	} {
+		if got := (&recording{sound: c.sound}).plain(); got != c.want {
+			t.Errorf("%s: %s, want %s", name, got, c.want)
+		}
 	}
 }
 

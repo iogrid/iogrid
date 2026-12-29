@@ -49,7 +49,6 @@ func readRecording(r *http.Request) (*recording, *failure) {
 				return nil, unread(err)
 			}
 			if len(q.sound) > maxSound {
-				_, _ = io.Copy(io.Discard, r.Body) // or he finds a broken connection in place of the answer
 				return nil, &failure{status: http.StatusRequestEntityTooLarge, code: "too_large", message: "A sound may have 25 MB."}
 			}
 			continue
@@ -118,14 +117,44 @@ func (q *recording) set(name, value string) *failure {
 // longest is how long the sound can be at most: for a plain WAV what it says, for the others what its size
 // allows at 6 kbit/s, the least that speech is packed into.
 func (q *recording) longest() time.Duration {
-	rate := 750
-	if b := q.sound; len(b) > 44 && string(b[:4]) == "RIFF" && string(b[8:16]) == "WAVEfmt " && binary.LittleEndian.Uint16(b[20:]) == 1 {
-		channels, samples, bits := binary.LittleEndian.Uint16(b[22:]), binary.LittleEndian.Uint32(b[24:]), binary.LittleEndian.Uint16(b[34:])
-		if channels <= 8 && samples <= 192_000 && bits <= 32 {
-			rate = max(rate, int(channels)*int(samples)*int(bits)/8)
-		}
+	return lasts(len(q.sound), max(750, q.rate()))
+}
+
+func lasts(size, rate int) time.Duration {
+	return time.Duration(size) * time.Second / time.Duration(rate)
+}
+
+// rate is how many bytes a second of a plain WAV has. 0: it is another file.
+func (q *recording) rate() int {
+	b := q.sound
+	if len(b) <= 44 || string(b[:4]) != "RIFF" || string(b[8:16]) != "WAVEfmt " || binary.LittleEndian.Uint16(b[20:]) != 1 {
+		return 0
 	}
-	return time.Duration(len(q.sound)) * time.Second / time.Duration(rate)
+	channels, samples, bits := binary.LittleEndian.Uint16(b[22:]), binary.LittleEndian.Uint32(b[24:]), binary.LittleEndian.Uint16(b[34:])
+	if channels > 8 || samples > 192_000 || bits > 32 {
+		return 0
+	}
+	return int(channels) * int(samples) * int(bits) / 8
+}
+
+// plain is how long the sound of a plain WAV is, by its length alone. 0: nobody knows before the file is read.
+func (q *recording) plain() time.Duration {
+	rate := q.rate()
+	if rate == 0 {
+		return 0
+	}
+	// Pieces with a name and a length each. The sound is one of them, and pictures and names may be others.
+	for b := q.sound[12:]; len(b) >= 8; {
+		size := int(binary.LittleEndian.Uint32(b[4:]))
+		if string(b[:4]) == "data" {
+			return lasts(min(size, len(b)-8), rate)
+		}
+		if size += size % 2; size > len(b)-8 {
+			break
+		}
+		b = b[8+size:]
+	}
+	return 0
 }
 
 // forModel is the form that the model gets. The name that the file has at the customer stays with us.
@@ -161,16 +190,16 @@ type heard struct {
 }
 
 func (d *Door) transcribe(w http.ResponseWriter, r *http.Request) {
-	who, no := d.customer(r)
+	who, no := d.caller(r)
 	if no != nil {
-		no.write(w)
+		no.refuse(w, r)
 		return
 	}
 	// The sound is here twice: as it came, and in the form for the model.
 	defer d.keep(r, who, 2)()
 	q, no := readRecording(r)
 	if no != nil {
-		no.write(w)
+		no.refuse(w, r)
 		return
 	}
 	m, no := d.model(q.model, Transcript)
@@ -181,7 +210,7 @@ func (d *Door) transcribe(w http.ResponseWriter, r *http.Request) {
 	body, contentType := q.forModel(m)
 	a, no := d.ask(r.Context(), call{
 		who: who, model: m, units: TranscriptUnits(q.longest()),
-		path: "/v1/audio/transcriptions", contentType: contentType, body: body, within: 2 * time.Minute,
+		path: "/v1/audio/transcriptions", contentType: contentType, body: body, within: 2 * time.Minute, atLeast: q.plain(),
 	})
 	if no != nil {
 		no.write(w)
@@ -236,15 +265,15 @@ var soundTypes = map[string]string{"mp3": "audio/mpeg", "wav": "audio/wav", "opu
 
 // speak is POST /v1/ai/audio/speech: a text in, its sound out, as it is made.
 func (d *Door) speak(w http.ResponseWriter, r *http.Request) {
-	who, no := d.customer(r)
+	who, no := d.caller(r)
 	if no != nil {
-		no.write(w)
+		no.refuse(w, r)
 		return
 	}
 	defer d.keep(r, who, 1)()
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
-		unread(err).write(w)
+		unread(err).refuse(w, r)
 		return
 	}
 	var q struct {

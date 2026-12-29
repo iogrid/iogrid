@@ -48,6 +48,8 @@ type providerDashboard struct {
 	// Programs has the version of iogridd on each of his machines, and the one that is wanted
 	// there, by its id. null: providers-svc did not answer.
 	Programs map[string]json.RawMessage `json:"programs"`
+	// Terms are what the caller has answered to the terms for owners. null: providers-svc did not answer.
+	Terms *ownerTerms `json:"terms"`
 }
 
 // providerSchedule mirrors the JSON envelope returned by GET
@@ -129,6 +131,7 @@ func (a *API) GetProviderDashboard(w http.ResponseWriter, r *http.Request) {
 		macs     map[string]macSays
 		runs     []running
 		programs map[string]json.RawMessage
+		terms    *ownerTerms
 	)
 	g.Go(func() error {
 		macs = a.macsOf(ctx, claims.UserID().String())
@@ -140,6 +143,10 @@ func (a *API) GetProviderDashboard(w http.ResponseWriter, r *http.Request) {
 	})
 	g.Go(func() error {
 		programs = a.programsOf(ctx, claims.UserID().String())
+		return nil
+	})
+	g.Go(func() error {
+		terms = a.termsOf(ctx, claims.UserID().String())
 		return nil
 	})
 	g.Go(func() error {
@@ -187,7 +194,7 @@ func (a *API) GetProviderDashboard(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "internal", "failed to encode dashboard")
 		return
 	}
-	out.Macs, out.Running, out.Programs = macs, runs, programs
+	out.Macs, out.Running, out.Programs, out.Terms = macs, runs, programs, terms
 	writeJSON(w, http.StatusOK, out)
 }
 

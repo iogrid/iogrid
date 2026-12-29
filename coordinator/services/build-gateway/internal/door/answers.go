@@ -11,7 +11,19 @@ import (
 
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/line"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/programs"
+	sharedserver "github.com/iogrid/iogrid/coordinator/shared/server"
 )
+
+// early is for a refusal before the program hears of the request: a customer who still sends hears it too.
+type early struct {
+	http.ResponseWriter
+	r *http.Request
+}
+
+func (w early) WriteHeader(status int) {
+	sharedserver.ReadOn(w.ResponseWriter, w.r, 2*maxBody)
+	w.ResponseWriter.WriteHeader(status)
+}
 
 // refuse answers instead of the program. The header says so, whatever the program answers itself.
 func refuse(w http.ResponseWriter, status int, code, message string) {

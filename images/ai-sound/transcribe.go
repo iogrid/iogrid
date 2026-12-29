@@ -8,11 +8,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"mime/multipart"
 	"net/http"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -110,7 +110,7 @@ func (t *transcriber) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	pcm, err := t.plain(ctx, q.sound)
 	if err != nil {
-		failed(w, "The sound could not be read here.", err)
+		t.failed504(ctx, w, "The sound could not be read here.", err)
 		return
 	}
 	if len(pcm) < perSec/10 {
@@ -118,6 +118,7 @@ func (t *transcriber) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if len(pcm) > int(t.longest.Seconds()*perSec) {
+		// iogridd knows this refusal by its first words (daemon/crates/workload-ai/src/front.rs).
 		refuse(w, http.StatusBadRequest, fmt.Sprintf("A sound may be %g minutes long. Please send it in parts.", t.longest.Minutes()))
 		return
 	}
@@ -128,12 +129,22 @@ func (t *transcriber) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		if r.Context().Err() == nil {
-			failed(w, "The sound could not be written down.", err)
+			t.failed504(ctx, w, "The sound could not be written down.", err)
 		}
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(a)
+}
+
+// failed504 is failed, and a call that had no more time is told so: it was slow here, and nothing broke.
+func (t *transcriber) failed504(ctx context.Context, w http.ResponseWriter, what string, err error) {
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		log.Printf("a sound was not written down within %s", t.timeout)
+		refuse(w, http.StatusGatewayTimeout, "It took too long.")
+		return
+	}
+	failed(w, what, err)
 }
 
 // readForm takes the four fields that a customer may set, each within its limits. Every other one is left out,
@@ -179,19 +190,12 @@ func readForm(r *http.Request) (*asked, error) {
 	}
 }
 
-// plain makes 16 kHz out of any sound. No error and no sound: the file is none.
+// plain makes 16 kHz out of any sound. No error and no sound: the file is none. ffmpeg gets it through a pipe, and
+// may open nothing else: a sound is never in a file, and a file that names others gets none of them.
 func (t *transcriber) plain(ctx context.Context, sound []byte) ([]byte, error) {
-	dir, err := os.MkdirTemp(t.scratch, "sound-")
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = os.RemoveAll(dir) }()
-	file := filepath.Join(dir, "in") // and not a pipe: some forms have their list of contents at the end
-	if err := os.WriteFile(file, sound, 0o600); err != nil {
-		return nil, err
-	}
-	cmd := command(ctx, t.ffmpeg, "-nostdin", "-v", "quiet", "-protocol_whitelist", "file", "-format_whitelist", formats,
-		"-i", "file:"+file, "-map", "0:a:0", "-t", strconv.Itoa(int(t.longest.Seconds())+1), "-ac", "1", "-ar", "16000", "-f", "s16le", "-protocol_whitelist", "pipe", "pipe:1")
+	cmd := command(ctx, t.ffmpeg, "-nostdin", "-v", "quiet", "-protocol_whitelist", "pipe", "-format_whitelist", formats,
+		"-i", "pipe:0", "-map", "0:a:0", "-t", strconv.Itoa(int(t.longest.Seconds())+1), "-ac", "1", "-ar", "16000", "-f", "s16le", "-protocol_whitelist", "pipe", "pipe:1")
+	cmd.Stdin = inOrder(sound)
 	out, err := cmd.Output()
 	if no := (*exec.ExitError)(nil); err != nil && !errors.As(err, &no) {
 		return nil, err

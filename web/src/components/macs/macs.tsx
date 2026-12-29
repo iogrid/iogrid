@@ -13,6 +13,7 @@ import { usePauses, type Pauses } from "@/lib/home/use-pauses";
 import { useWallet } from "@/lib/wallet";
 import { OneMac } from "./one";
 import { PauseButton, Picture } from "./parts";
+import { NewTerms } from "./terms";
 
 const NEW = `${PLACES.macs}/new`;
 
@@ -53,7 +54,7 @@ export function Macs({ id, switches }: { id?: string; switches: boolean }) {
       </Plain>
     );
   }
-  return <List macs={macs} pauses={pauses} />;
+  return <List macs={macs} pauses={pauses} switches={switches} />;
 }
 
 const Plain = ({ title, busy, children }: { title: string; busy?: boolean; children?: React.ReactNode }) => (
@@ -68,7 +69,7 @@ const Plain = ({ title, busy, children }: { title: string; busy?: boolean; child
 /** The silent ones first: somebody has to do something there. */
 const inOrder = (macs: HomeMac[]) => [...macs].sort((a, b) => Number(inTrouble(b)) - Number(inTrouble(a)) || Number(earns(b)) - Number(earns(a)));
 
-function List({ macs, pauses }: { macs: HomeMac[]; pauses: Pauses }) {
+function List({ macs, pauses, switches }: { macs: HomeMac[]; pauses: Pauses; switches: boolean }) {
   const { earnings } = useWallet();
   const ran = useRan();
   const on = macs.some(earns);
@@ -93,6 +94,7 @@ function List({ macs, pauses }: { macs: HomeMac[]; pauses: Pauses }) {
           </ButtonLink>
         </div>
       </Head>
+      <NewTerms macs={macs} switches={switches} />
       <Section>
         <ul className="list big" aria-label={`${count(macs.length)} of them`}>
           {inOrder(macs).map((m) => {

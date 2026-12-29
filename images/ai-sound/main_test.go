@@ -18,6 +18,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -77,6 +78,10 @@ func pretendWhisper(port string) {
 		wav, _ := io.ReadAll(file)
 		if r.FormValue("prompt") == "end" {
 			os.Exit(3)
+		}
+		if r.FormValue("prompt") == "wait" {
+			<-r.Context().Done()
+			return
 		}
 		if r.FormValue("language") == "xx" {
 			w.WriteHeader(http.StatusUnprocessableEntity) // transcribe-server alone says this
@@ -166,19 +171,15 @@ func pretendPiper() {
 	}
 }
 
-// pretendFfmpeg passes on a plain sound as it is.
+// pretendFfmpeg passes on a plain sound as it is. The sound of a customer is a WAV, and that of a voice has no head.
 func pretendFfmpeg() {
-	in := io.Reader(os.Stdin)
-	for i, a := range os.Args {
-		if a == "-i" && os.Args[i+1] != "pipe:0" {
-			b, _ := os.ReadFile(strings.TrimPrefix(os.Args[i+1], "file:"))
-			if !bytes.HasPrefix(b, []byte("RIFF")) {
-				os.Exit(1)
-			}
-			in = bytes.NewReader(b[44:])
+	if slices.Contains(os.Args, "-format_whitelist") {
+		head := make([]byte, 44)
+		if _, err := io.ReadFull(os.Stdin, head); err != nil || !bytes.HasPrefix(head, []byte("RIFF")) {
+			os.Exit(1)
 		}
 	}
-	_, _ = io.Copy(os.Stdout, in)
+	_, _ = io.Copy(os.Stdout, os.Stdin)
 }
 
 func tone(rate int, seconds float64) []byte {
@@ -214,22 +215,8 @@ func opened(t *testing.T, start func(context.Context, options) (engine, error), 
 	return s.URL, e
 }
 
-// clean says that no sound of a call has stayed.
-func clean(t *testing.T, dir string) {
-	t.Helper()
-	left, err := os.ReadDir(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, f := range left {
-		if strings.HasPrefix(f.Name(), "sound-") {
-			t.Errorf("%s has stayed", f.Name())
-		}
-	}
-}
-
-func hear(t *testing.T, url string, sound []byte, fields ...string) (int, string) {
-	t.Helper()
+// asForm is the body of a call, and its type.
+func asForm(sound []byte, fields ...string) (io.Reader, string) {
 	var b bytes.Buffer
 	f := multipart.NewWriter(&b)
 	for i := 0; i < len(fields); i += 2 {
@@ -238,7 +225,13 @@ func hear(t *testing.T, url string, sound []byte, fields ...string) (int, string
 	part, _ := f.CreateFormFile("file", "sound")
 	_, _ = part.Write(sound)
 	_ = f.Close()
-	resp, err := http.Post(url+"/v1/audio/transcriptions", f.FormDataContentType(), &b)
+	return &b, f.FormDataContentType()
+}
+
+func hear(t *testing.T, url string, sound []byte, fields ...string) (int, string) {
+	t.Helper()
+	form, kind := asForm(sound, fields...)
+	resp, err := http.Post(url+"/v1/audio/transcriptions", kind, form)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -293,11 +286,21 @@ func TestTranscribe(t *testing.T) {
 	for seconds, want := range map[int]int{60: http.StatusOK, 61: http.StatusBadRequest} {
 		long := make([]byte, seconds*perSec)
 		status, body := hear(t, url, append(wavHead(16000, len(long)), long...))
-		if status != want || (want != http.StatusOK && !strings.Contains(body, "may be 1 minutes long")) {
+		if status != want || (want != http.StatusOK && !strings.Contains(body, `"A sound may be 1 minutes long. Please send it in parts."`)) { // iogridd reads its beginning
 			t.Errorf("%d seconds of 60: %d %s", seconds, status, body)
 		}
 	}
-	clean(t, o.scratch)
+
+	// Too slow is no fault of the program, and the next call goes on.
+	hurried := o
+	hurried.timeout = 2 * time.Second
+	inTime, _ := opened(t, startTranscribe, hurried)
+	if status, body := hear(t, inTime, whole, "prompt", "wait"); status != http.StatusGatewayTimeout || !strings.Contains(body, "It took too long.") {
+		t.Errorf("a call without an end: %d %s", status, body)
+	}
+	if status, body := hear(t, inTime, whole); status != http.StatusOK {
+		t.Errorf("the next one: %d %s", status, body)
+	}
 
 	if status, _ := hear(t, url, append(wavHead(16000, len(sound)), sound...), "prompt", "end"); status != http.StatusInternalServerError {
 		t.Errorf("a whisper that ends: %d", status)
@@ -318,6 +321,45 @@ func speak(t *testing.T, url, body string) (int, []byte, error) {
 	defer func() { _ = resp.Body.Close() }()
 	sound, err := io.ReadAll(resp.Body)
 	return resp.StatusCode, sound, err
+}
+
+// The keeper of a Mac allows no byte in a file, to none of its programs. A call is answered all the same, and an
+// engine that tries to write lives on.
+func TestNothingIsWrittenIntoAFile(t *testing.T) {
+	scratch, me := t.TempDir(), pretended(t)
+	socket, engine := filepath.Join(scratch, "ai.sock"), `echo a word > "$1/left"; shift; exec "$@"`
+	ai := exec.CommandContext(t.Context(), "/bin/sh", "-c", `ulimit -f 0 && exec "$@"`, "sh", os.Args[0], "ai-sound", "transcribe", "-listen", "unix:"+socket,
+		"-at-once", "1", "-scratch", scratch, "-ffmpeg", me.ffmpeg, "--", "/bin/sh", "-c", engine, "sh", scratch, os.Args[0], "pretend-whisper", "{socket}")
+	if err := ai.Start(); err != nil {
+		t.Fatal(err)
+	}
+	ended := make(chan error, 1)
+	go func() { ended <- ai.Wait() }()
+	defer func() { _ = ai.Process.Signal(syscall.SIGTERM); <-ended }()
+	client := &http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, "unix", socket)
+	}}, Timeout: 20 * time.Second}
+	for began := time.Now(); ; time.Sleep(50 * time.Millisecond) {
+		if resp, err := client.Get("http://ai/health"); err == nil {
+			_ = resp.Body.Close()
+			break
+		} else if time.Since(began) > 20*time.Second {
+			t.Fatal(err)
+		}
+	}
+	sound := tone(16000, 1)
+	form, kind := asForm(append(wavHead(16000, len(sound)), sound...))
+	resp, err := client.Post("http://ai/v1/audio/transcriptions", kind, form)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if body, _ := io.ReadAll(resp.Body); resp.StatusCode != http.StatusOK || !strings.Contains(string(body), "waterfall") {
+		t.Errorf("%d %s", resp.StatusCode, body)
+	}
+	if left, err := os.ReadFile(filepath.Join(scratch, "left")); err != nil || len(left) > 0 {
+		t.Errorf("the engine has not tried, or could write: %q, %v", left, err)
+	}
 }
 
 // The keeper was killed before ai-sound could look who its parent is.
@@ -504,6 +546,15 @@ func TestTail(t *testing.T) {
 				t.Fatalf("after %d, sample %d is %d after %d", last, i, v, before)
 			}
 			before = v
+		}
+	}
+}
+
+// At the usual speed no filter may hold back the first sound and lose the last one.
+func TestTempo(t *testing.T) {
+	for speed, want := range map[float64]string{1: "anull", 1.5: "atempo=1.5", 4: "atempo=4", 0.5: "atempo=0.5", 0.25: "atempo=0.5,atempo=0.5"} {
+		if got := tempo(speed); got != want {
+			t.Errorf("%g: %s, want %s", speed, got, want)
 		}
 	}
 }

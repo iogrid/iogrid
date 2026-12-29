@@ -34,7 +34,24 @@ func (w *world) pc(t *testing.T) *mac {
 	m.pair(t)
 	m.run(t, "configure", "--programs", "true")
 	m.settle(t)
+	m.agrees(t)
 	return m
+}
+
+// agrees: its owner says yes on the website to the terms that name programs of others and AI.
+func (m *mac) agrees(t *testing.T) {
+	t.Helper()
+	const version = "2026-12-28"
+	if code, body := m.w.website(t, m.owner, "POST", "/provide/terms", `{"version":"`+version+`","yes":true}`); code != 204 {
+		t.Fatalf("yes to the terms: %d %s", code, body)
+	}
+	var mine struct {
+		Terms struct{ Accepted, Answered string }
+	}
+	m.w.page(t, m.owner, "GET", "/provide/dashboard", 200, &mine)
+	if mine.Terms.Accepted != version || mine.Terms.Answered != version {
+		t.Fatalf("after a yes the website reads %+v", mine.Terms)
+	}
 }
 
 // alone says that the computers of the parts before this one have been gone for days. They all ended in the same second,
@@ -92,7 +109,16 @@ func (w *world) door(t *testing.T, key, method, path, contentType, body string) 
 // page is what a page of the website gets for somebody who is signed in: the website says who he is.
 func (w *world) page(t *testing.T, who user, method, path string, want int, into any) {
 	t.Helper()
-	req, err := http.NewRequestWithContext(t.Context(), method, w.pages.url()+"/api/v1"+path, nil)
+	code, body := w.website(t, who, method, path, "")
+	if err := json.Unmarshal([]byte(body), into); code != want || err != nil {
+		t.Fatalf("%s %s: %d, %v", method, path, code, err)
+	}
+}
+
+// website is a call as the website sends it for somebody who is signed in.
+func (w *world) website(t *testing.T, who user, method, path, body string) (int, string) {
+	t.Helper()
+	req, err := http.NewRequestWithContext(t.Context(), method, w.pages.url()+"/api/v1"+path, strings.NewReader(body))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -103,9 +129,11 @@ func (w *world) page(t *testing.T, who user, method, path string, want int, into
 		t.Fatal(err)
 	}
 	defer resp.Body.Close()
-	if err := json.NewDecoder(resp.Body).Decode(into); resp.StatusCode != want || err != nil {
-		t.Fatalf("%s %s: %d, %v", method, path, resp.StatusCode, err)
+	raw, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
 	}
+	return resp.StatusCode, string(raw)
 }
 
 // runningNow is what an owner reads of something that runs on his computer.
@@ -253,10 +281,11 @@ func wholeWayAI(t *testing.T, w *world) {
 	}
 	p := w.programsBy(t, w.ownKey, "POST", "", `{"image":"`+someImage+`","stays":true,"port":8080,"ready":"/health","checked":true}`, 201)
 
-	// The new version of program-gateway knows the models. The computer comes to it by itself.
+	// The new version of program-gateway knows the models, and the computers of one customer. They come to it by themselves.
+	second := w.pc(t)
 	w.lines.kill()
 	w.lines.env = append(w.lines.env, "PROGRAM_GATEWAY_AI=on", "PROGRAM_GATEWAY_AI_WORKSPACE="+ownWorkspace,
-		"PROGRAM_GATEWAY_AI_MODELS=gpt-oss-20b="+p.ID+" whisper-large-v3-turbo="+p.ID)
+		"PROGRAM_GATEWAY_AI_MODELS=gpt-oss-20b="+p.ID+" whisper-large-v3-turbo="+p.ID, "PROGRAM_GATEWAY_AI_ONLY_ON="+workspace+"="+first.id+","+second.id)
 	w.lines.start(t, w.bin)
 
 	before := w.balance(t, w.apiKey)
@@ -276,6 +305,12 @@ func wholeWayAI(t *testing.T, w *world) {
 	eventually(t, "the first answer", answers) // 1,200 tokens in and 300 out: 4 units
 	if _, on := w.runsOn(t, p.ID); on != first.id {
 		t.Fatalf("the model is on %s, want %s", on, first.id)
+	}
+	// The computer is ready, and still nobody else's words go there: no setting names it for them.
+	for whose, key := range map[string]string{"somebody else": w.foreignKey, "ioGrid itself": w.ownKey} {
+		if code, answer, _ := w.door(t, key, "POST", "/v1/ai/chat/completions", "application/json", chat); code != 503 || !strings.Contains(answer, "model_not_ready") {
+			t.Errorf("%s: %d %s", whose, code, answer)
+		}
 	}
 	code, answer, _ := w.door(t, w.apiKey, "POST", "/v1/ai/chat/completions", "application/json", strings.Replace(chat, "{", `{"stream":true,`, 1))
 	if code != 200 || strings.Count(answer, `"content":`) != 2 || !strings.HasSuffix(answer, "data: [DONE]\n\n") {
@@ -302,7 +337,6 @@ func wholeWayAI(t *testing.T, w *world) {
 		code, answer, _ := w.door(t, w.apiKey, "POST", "/v1/ai/chat/completions", "application/json", chat)
 		return code == 503 && strings.Contains(answer, "model_not_ready")
 	})
-	second := w.pc(t)
 	second.trust(t)
 	second.start(t)
 	first.silent(t)

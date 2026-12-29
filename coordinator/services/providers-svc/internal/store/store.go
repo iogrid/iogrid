@@ -315,6 +315,11 @@ type Store interface {
 	// Programs returns the machines of one owner, or of all: those that nobody has removed.
 	Programs(ctx context.Context, owner string) ([]Program, error)
 
+	// OwnerTerms is what a person has answered to the terms for owners. Nobody there: no answer.
+	OwnerTerms(ctx context.Context, owner string) (OwnerTerms, error)
+	// AnswerTerms keeps the yes or no of an owner to a version of them. Of several answers to one version the last one counts.
+	AnswerTerms(ctx context.Context, owner, version string, yes bool) error
+
 	// Our own programs for AI, natively (docs/adr/0019) -----------------
 	// AISays keeps the last report of a machine for a version of iogridd.
 	AISays(ctx context.Context, id string, r AIReport) error
@@ -361,6 +366,7 @@ type memStore struct {
 	programs      map[string]Program
 	ai            []AIComputer
 	listeners     map[string][]string // which models a machine shall listen with; "": all
+	terms         map[string]map[string]bool // the last answer of an owner to a version of the terms
 
 	subsMu sync.Mutex
 	subs   map[string][]chan AuditEvent

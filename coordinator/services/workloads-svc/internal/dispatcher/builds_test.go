@@ -39,6 +39,7 @@ type buildEnv struct {
 	mu       sync.Mutex
 	trusted  map[string]Trust // what providers-svc says
 	trustErr error
+	oldTrust bool             // it is from before it knew the terms for owners
 	jobErr   map[string]error // by build id
 }
 
@@ -53,7 +54,14 @@ func (e *buildEnv) replica() *D {
 	d.Trust = func(_ context.Context, id string) (Trust, error) {
 		e.mu.Lock()
 		defer e.mu.Unlock()
-		return e.trusted[id], e.trustErr
+		t := e.trusted[id]
+		if t.Programs == nil && !e.oldTrust {
+			t.Programs = new(true)
+		}
+		if e.trustErr != nil {
+			return Trust{}, e.trustErr
+		}
+		return t, nil
 	}
 	d.Job = func(_ context.Context, id string) (map[string]json.RawMessage, error) {
 		e.mu.Lock()

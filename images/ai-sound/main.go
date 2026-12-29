@@ -10,8 +10,10 @@
 // It answers POST /v1/audio/transcriptions or POST /v1/audio/speech, and GET /health as soon as it can take a
 // call. Whoever asks has been checked by the door of ioGrid already: there is no key here.
 //
-// A sound lies in the folder -scratch while its call takes, which has to be memory and no disk where there is
-// such a folder. Nothing of a call is ever printed, and what the programs behind print is thrown away.
+// A sound or a text is never in a file, with one exception: Piper writes what it speaks into the folder -scratch, so
+// that has to be memory and no disk. On a Mac there is no Piper, and iogridd lets nothing here write into a file
+// (daemon/crates/workload-ai/src/keeper.rs). Nothing of a call is ever printed, and what the programs behind print
+// is thrown away.
 package main
 
 import (
@@ -33,7 +35,7 @@ import (
 
 type options struct {
 	atOnce  int
-	scratch string // a folder in memory
+	scratch string // a folder in memory, for sockets and for Piper
 	ffmpeg  string
 	voices  map[string]string // the file of each voice
 	voiceAs string            // the option of a server that gets this file; none: the program behind is Piper
@@ -67,7 +69,7 @@ func run(args []string) error {
 	flags := flag.NewFlagSet("ai-sound "+args[0], flag.ContinueOnError)
 	listen := flags.String("listen", ":8080", "address, or unix:FILE")
 	flags.IntVar(&o.atOnce, "at-once", 2, "calls that are answered at a time")
-	flags.StringVar(&o.scratch, "scratch", "/dev/shm", "folder in memory for the sound of a call")
+	flags.StringVar(&o.scratch, "scratch", "/dev/shm", "folder for the sockets, and for what Piper speaks: memory, and no disk")
 	flags.StringVar(&o.ffmpeg, "ffmpeg", "ffmpeg", "the program that reads and writes the forms of sound")
 	flags.BoolVar(&o.fit, "fit", false, "a short sound is heard as a short one, and not as 30 seconds: faster, and not for a model with a half for the Neural Engine")
 	flags.DurationVar(&o.longest, "longest", time.Hour, "of one sound: the program behind keeps all of it in memory")
@@ -93,6 +95,9 @@ func run(args []string) error {
 		return fmt.Errorf("%q is neither transcribe nor speak", args[0])
 	}
 
+	// Where nothing may write into a file, a program that tries hears no, and goes on. This word of the system would end it.
+	// Those that are started here take it over.
+	signal.Ignore(syscall.SIGXFSZ)
 	// The first of its process group, as on a Mac: then all of the group is ours.
 	if syscall.Getpgrp() == os.Getpid() {
 		// The keeper says who it is: it may be gone before this line.

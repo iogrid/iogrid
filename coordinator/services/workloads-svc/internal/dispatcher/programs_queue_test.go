@@ -928,6 +928,69 @@ func TestPrograms_AComputerThatLosesItsMark(t *testing.T) {
 	}
 }
 
+// Without the yes of its owner to the terms that name them a computer gets no programs of others, and with a no it
+// loses them. Builds, and programs of this owner, have nothing to do with it.
+func TestPrograms_OnlyWithTheYesOfTheOwner(t *testing.T) {
+	e := newBuildEnv(t)
+	d := e.programs()
+	m := e.androidMac("a", 1, 32<<10)
+	m.Platforms = append(m.Platforms, store.PlatformProgram)
+	m.Address, m.Program = "home", store.Offer{Processor: "amd64", CPUs: 4, MemoryMiB: 8192, DiskMiB: 50000, Guard: 1}
+	says := func(yes *bool) {
+		e.oldTrust = yes == nil
+		e.trusted["a"] = Trust{Trusted: true, OwnerUserID: "owner a", Programs: yes}
+	}
+	of := func(id string) store.Offer {
+		t.Helper()
+		known, err := e.st.Mac(bg, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return known.Program
+	}
+	theirs := e.run(d, "p", 1, 1, nil)
+	own := e.run(d, "q", 1, 1, func(w *store.Workload) { w.SubmittedByUserID = "owner a" })
+	says(new(false))
+	e.stage(d, e.hands(d, m, own), store.StageReady)
+	e.hands(d, m)
+	e.waits(d, theirs, 1, waitingForProgram[notOffered])
+	if o := of("a"); o.Processor != "" {
+		t.Errorf("the others see it as a computer for programs: %+v", o)
+	}
+	build := e.submit(d)
+	e.report(d, e.hands(d, m, build), store.StatusRunning)
+
+	says(new(true))
+	e.stage(d, e.hands(d, m, theirs), store.StageReady)
+	begun := e.run(d, "r", 1, 1, nil)
+	e.hands(d, m, begun) // handed over, and not begun
+	later := e.run(d, "s", 1, 1, nil)
+	// A providers-svc that does not answer, or that does not know the question, takes nothing away.
+	e.trustErr = errors.New("away")
+	e.hands(d, m, begun)
+	e.trustErr = nil
+	says(nil)
+	e.hands(d, m, begun)
+	if got := e.now(theirs); got.Status != store.StatusRunning {
+		t.Errorf("without an answer: %s", got.Status)
+	}
+
+	says(new(false))
+	e.hands(d, m)
+	for _, w := range []*store.Workload{theirs, begun} {
+		if got := e.now(w); got.Status != store.StatusFailed || got.Result.Failure != failureGone {
+			t.Errorf("%s: %s, %+v", w.Program.ProgramID, got.Status, got.Result)
+		}
+	}
+	for w, want := range map[*store.Workload]store.Status{own: store.StatusRunning, build: store.StatusRunning, later: store.StatusQueued} {
+		if got := e.now(w); got.Status != want {
+			t.Errorf("%s: %s, want %s", w.ID, got.Status, want)
+		}
+	}
+	says(new(true))
+	e.hands(d, m, later)
+}
+
 // Its owner takes it out of ioGrid.
 func TestPrograms_AComputerIsRemoved(t *testing.T) {
 	e := newBuildEnv(t)

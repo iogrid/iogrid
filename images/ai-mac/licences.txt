@@ -24,8 +24,8 @@ backbone-ptq.gguf, zac-keep2.gguf, spk-encoder.gguf, zonos3-savannah.codes.npy, 
     voices have other file names here (Savannah_en-American_F_1.codes.npy, Wyatt_en-American_M_1.codes.npy).
     https://huggingface.co/Zyphra/ZONOS3-Mini at 8843977b1f3340c2bd8d7082692809ad5189e33c
 
-Programs (ai-mac-1.tar.gz)
---------------------------
+Programs (ai-mac-<number>.tar.gz)
+----------------------------------
 
 Built by images/ai-mac/build.sh in https://github.com/iogrid/iogrid from sources that it pins. None of them is changed.
 Most licences lie in the folder "licences" of the archive as well.
@@ -54,7 +54,7 @@ The commands that build all of it, with their switches: images/ai-mac/build.sh i
 Licence texts
 =============
 
-Those of the other programs lie in the folder "licences" of ai-mac-1.tar.gz.
+Those of the other programs lie in the folder "licences" of ai-mac-<number>.tar.gz.
 
 Whisper
 -------

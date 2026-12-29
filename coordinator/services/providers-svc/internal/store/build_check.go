@@ -84,6 +84,9 @@ func (m *memStore) AskForCheck(ctx context.Context, id, by, termsVersion string)
 		return nil, ErrNotFound
 	}
 	event, err := ask(p, by, termsVersion, m.pairedElsewhere(p))
+	if err == nil {
+		m.acceptTerms(by, termsVersion)
+	}
 	out := *p
 	m.mu.Unlock()
 	if err != nil {
@@ -112,7 +115,14 @@ func (p *pgStore) AskForCheck(ctx context.Context, idStr, by, termsVersion strin
 		if err != nil {
 			return err
 		}
-		if event, err = ask(out, by, termsVersion, elsewhere); err != nil || event == nil {
+		if event, err = ask(out, by, termsVersion, elsewhere); err != nil {
+			return err
+		}
+		person, err := parseUUID("by", by)
+		if err != nil {
+			return err
+		}
+		if err := acceptTerms(ctx, tx, person, termsVersion); err != nil || event == nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, `

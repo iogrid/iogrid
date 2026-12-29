@@ -7,7 +7,7 @@
 //! | `pack/<name>` | the programs of [`PACK`](crate::list::PACK) |
 //! | `models/<name>` | the files of one model; `models/<name>.neural` has the half for the Neural Engine too |
 //! | `fetch` | what is on its way. A download that broke off goes on where it was |
-//! | `run/<run>` | the sockets of a program that runs, and a sound while its call takes |
+//! | `run/<run>` | the sockets of a program that runs. No program can write a byte into a file there |
 
 use std::fs;
 use std::io::{self, Read, Write};
@@ -85,7 +85,7 @@ impl Files {
         }
     }
 
-    /// The folder for what a program writes while it runs.
+    /// The folder for the sockets of a program that runs.
     pub fn scratch(&self, run: &str) -> PathBuf {
         self.folder.join("run").join(run)
     }
@@ -96,12 +96,14 @@ impl Files {
         self.pack().join("files.sha256").is_file()
     }
 
-    /// Whether every file of a model is here. A file gets its name only after its checksum was right.
+    /// Whether every file of a model is here. A file gets its name only after its checksum was right, and
+    /// [`Files::check_model`] looks again before each start.
     pub fn has(&self, model: &Model, neural: bool) -> bool {
         let folder = self.model(model, neural);
         let whole = |f: &File| fs::metadata(folder.join(f.name)).is_ok_and(|m| m.len() == f.bytes);
-        // The archive for the Neural Engine is empty once it is unpacked: it only says that it was.
-        let half = |f: &File| folder.join(f.name).is_file();
+        // In place of the archive for the Neural Engine there is the list of what was in it. An older version has
+        // left an empty file there: then it comes again.
+        let half = |f: &File| fs::metadata(folder.join(f.name)).is_ok_and(|m| m.len() > 0);
         folder.is_dir()
             && model.files.iter().all(whole)
             && (!neural || model.neural.as_ref().is_some_and(half))
@@ -170,7 +172,38 @@ impl Files {
             let unpacked = unpack(&["/usr/bin/ditto", "-xk"], &came, &folder).await;
             let _ = fs::remove_file(&came);
             unpacked.map_err(cannot)?;
-            fs::write(folder.join(half.name), b"").map_err(cannot)?;
+            let (inside, place) = (folder.clone(), folder.join(half.name));
+            let listed = blocking(move || {
+                // Written beside it first: half a list must never look like a whole one.
+                let new = place.with_extension("new");
+                fs::write(&new, list_of(&inside)?)?;
+                fs::File::open(&new)?.sync_all()?;
+                fs::rename(new, place)
+            });
+            listed.await.map_err(cannot)?;
+        }
+        Ok(())
+    }
+
+    /// Compares all of a model with the list, before it starts. A wrong file goes, so that it comes again: a disk
+    /// loses something now and then, and a model with a hole in it answers nonsense.
+    pub fn check_model(&self, model: &Model, neural: bool) -> io::Result<()> {
+        let folder = self.model(model, neural);
+        for file in model.files {
+            if sha256(&folder.join(file.name))? != file.sha256 {
+                // In both folders: it is one file with two names.
+                for half in [false, true] {
+                    remove(&self.model(model, half).join(file.name))?;
+                }
+                return Err(wrong(file.name));
+            }
+        }
+        if let (true, Some(half)) = (neural, &model.neural) {
+            let list = folder.join(half.name);
+            if let Err(e) = check_list(&folder, &fs::read_to_string(&list)?) {
+                remove(&list)?;
+                return Err(e);
+            }
         }
         Ok(())
     }
@@ -279,9 +312,14 @@ impl Files {
         } else {
             file.name.into()
         };
+        let release = if file.name == PACK.archive.name {
+            PACK.name
+        } else {
+            PACK.models
+        };
         let ask = self
             .http
-            .get(format!("{}/{}/{name}", self.from, PACK.name))
+            .get(format!("{}/{release}/{name}", self.from))
             .header(reqwest::header::RANGE, format!("bytes={at}-"))
             .send();
         let mut answer = in_time(ask).await?;
@@ -337,15 +375,21 @@ async fn blocking<T: Send + 'static>(
 
 /// Compares every file of the pack with the list in it, and that list with the checksum in this program.
 pub fn check_pack(pack: &Pack, folder: &Path) -> io::Result<()> {
-    let wrong = |what: &str| {
-        let what = format!("{what} is another file than the one of this version");
-        io::Error::new(io::ErrorKind::InvalidData, what)
-    };
     let list = folder.join("files.sha256");
     if sha256(&list)? != pack.files_sha256 {
         return Err(wrong("files.sha256"));
     }
-    for line in fs::read_to_string(&list)?.lines() {
+    check_list(folder, &fs::read_to_string(&list)?)
+}
+
+fn wrong(what: &str) -> io::Error {
+    let what = format!("{what} is another file than the one of this version");
+    io::Error::new(io::ErrorKind::InvalidData, what)
+}
+
+/// Compares the files of a list, `<sha256>  <name>` in each line, with those in the folder.
+fn check_list(folder: &Path, list: &str) -> io::Result<()> {
+    for line in list.lines() {
         let (sum, name) = line.split_once("  ").ok_or_else(|| wrong(line))?;
         let plain = |c| matches!(c, Component::Normal(_));
         let file = folder.join(name);
@@ -355,6 +399,28 @@ pub fn check_pack(pack: &Pack, folder: &Path) -> io::Result<()> {
         }
     }
     Ok(())
+}
+
+/// Such a list of all files in the folders of this folder. What it names is on the disk, and not on its way.
+fn list_of(folder: &Path) -> io::Result<String> {
+    fn walk(at: &Path, from: &Path, all: &mut Vec<String>) -> io::Result<()> {
+        for one in fs::read_dir(at)? {
+            let one = one?;
+            let (kind, path) = (one.file_type()?, one.path());
+            if kind.is_dir() {
+                walk(&path, from, all)?;
+            } else if at != from {
+                fs::File::open(&path)?.sync_all()?;
+                let name = path.strip_prefix(from).unwrap_or(&path);
+                all.push(format!("{}  {}\n", sha256(&path)?, name.display()));
+            }
+        }
+        Ok(())
+    }
+    let mut all = Vec::new();
+    walk(folder, folder, &mut all)?;
+    all.sort();
+    Ok(all.concat())
 }
 
 fn sha256(file: &Path) -> io::Result<String> {
@@ -449,7 +515,8 @@ mod tests {
             head: HeaderMap,
         ) -> impl IntoResponse {
             asked.fetch_add(1, Ordering::Relaxed);
-            assert_eq!(release, PACK.name);
+            let of = [PACK.models, PACK.name][usize::from(name == PACK.archive.name)];
+            assert_eq!(release, of, "{name}");
             let range = head["range"].to_str().unwrap();
             let from = range.strip_prefix("bytes=").unwrap();
             let from: usize = from.strip_suffix('-').unwrap().parse().unwrap();
@@ -596,6 +663,61 @@ mod tests {
         fs::write(folder.path().join("aside"), "2").unwrap();
         std::os::unix::fs::symlink("aside", folder.path().join("two")).unwrap();
         assert!(check_pack(&pack, folder.path()).is_err());
+    }
+
+    /// A disk loses something now and then. The length stays the same.
+    #[tokio::test]
+    async fn a_damaged_model_does_not_start_and_comes_again() {
+        let (_folder, files, asked) = files(0).await;
+        let model = Model {
+            name: "small",
+            files: Box::leak(Box::new([leaked(WORDS, "model.bin")])),
+            neural: Some(leaked(b"an archive", "half.zip")),
+            ..*crate::list::find("whisper-small.en").unwrap()
+        };
+        files.fetch_model(&model, false, &|_| ()).await.unwrap();
+        files.check_model(&model, false).unwrap();
+        // The other folder has the same file, and what was in the archive.
+        let (graphics, neural) = (files.model(&model, false), files.model(&model, true));
+        fs::create_dir_all(neural.join("half.mlmodelc/weights")).unwrap();
+        fs::hard_link(graphics.join("model.bin"), neural.join("model.bin")).unwrap();
+        for name in ["coremldata.bin", "weights/weight.bin"] {
+            fs::write(neural.join("half.mlmodelc").join(name), name).unwrap();
+        }
+        // An older version left an empty file in place of the archive.
+        fs::write(neural.join("half.zip"), "").unwrap();
+        assert!(!files.has(&model, true));
+        let list = list_of(&neural).unwrap();
+        assert_eq!(list.lines().count(), 2, "{list}");
+        fs::write(neural.join("half.zip"), list).unwrap();
+        assert!(files.has(&model, true));
+        files.check_model(&model, true).unwrap();
+
+        fs::write(
+            neural.join("half.mlmodelc/weights/weight.bin"),
+            "weights/weight.bix",
+        )
+        .unwrap();
+        let why = files.check_model(&model, true).unwrap_err().to_string();
+        assert!(
+            why.starts_with("half.mlmodelc/weights/weight.bin is another file"),
+            "{why}"
+        );
+        assert!(!files.has(&model, true) && files.has(&model, false));
+
+        let before = asked.load(Ordering::Relaxed);
+        fs::write(graphics.join("model.bin"), vec![0; WORDS.len()]).unwrap();
+        assert!(
+            files.has(&model, false),
+            "only its length is looked at here"
+        );
+        let why = files.check_model(&model, false).unwrap_err().to_string();
+        assert!(why.starts_with("model.bin is another file"), "{why}");
+        // It is one file with two names, and the wrong one must not come back from the other folder.
+        assert!(!files.has(&model, false) && !neural.join("model.bin").exists());
+        files.fetch_model(&model, false, &|_| ()).await.unwrap();
+        files.check_model(&model, false).unwrap();
+        assert!(asked.load(Ordering::Relaxed) > before);
     }
 
     #[tokio::test]

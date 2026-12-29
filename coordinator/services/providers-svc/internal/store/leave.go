@@ -10,8 +10,8 @@ import (
 
 // Leaver is what both stores can do for an owner who has deleted the account: every computer is
 // given back as if they had pressed it, no code of theirs pairs one any more, and what would say
-// who and where they were goes: names, addresses, places, hours, and what each computer has said
-// about itself for AI. It returns every computer they ever had. What a computer did and earned stays under its number. It can be repeated.
+// who and where they were goes: names, addresses, places, hours, what each computer has said
+// about itself for AI, and what they answered to the terms for owners. It returns every computer they ever had. What a computer did and earned stays under its number. It can be repeated.
 type Leaver interface {
 	EndOwner(ctx context.Context, owner string) (machines []string, err error)
 }
@@ -23,6 +23,7 @@ func (m *memStore) EndOwner(ctx context.Context, owner string) ([]string, error)
 			delete(m.tokens, token)
 		}
 	}
+	delete(m.terms, owner)
 	machines := []string{}
 	for id, p := range m.providers {
 		if p.OwnerUserID == owner {
@@ -87,7 +88,9 @@ func (p *pgStore) EndOwner(ctx context.Context, owner string) ([]string, error) 
 				return err
 			}
 		}
-		return nil
+		// Last: a question for the check of a Mac, which is a yes too, is over once the computers are given back.
+		_, err := tx.Exec(ctx, `DELETE FROM owner_terms WHERE owner_user_id = $1`, id)
+		return err
 	})
 	if err != nil {
 		return nil, fmt.Errorf("forget where an owner was: %w", err)
