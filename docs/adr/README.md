@@ -34,3 +34,4 @@
 - [0021 — The pass of a room, and the closed envelope](./0021-the-pass-of-a-room.md)
 - [0022 — What keeps a customer's content from the owner of a computer](./0022-what-keeps-content-from-the-owner.md)
 - [0023 — A program asks for its key, and a person says yes](./0023-a-program-asks-for-its-key.md)
+- [0025 — A customer's program on a Mac: one small Linux machine for each run](./0025-a-customers-program-on-a-mac.md)

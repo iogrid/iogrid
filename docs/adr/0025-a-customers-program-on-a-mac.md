@@ -1,0 +1,38 @@
+# 0025 - A customer's program on a Mac: one small Linux machine for each run
+
+Date: 2026-12-30. Refs #864. Builds on [ADR 0014](./0014-programs-on-somebodys-computer.md) (programs, places), [ADR 0001](./0001-ios-build-isolation.md) (Tart, and who starts it), [ADR 0015](./0015-the-line.md) (how a request comes) and [ADR 0022](./0022-what-keeps-content-from-the-owner.md) (guard 1, and point 3: the machine makes the key). What a place has to hold: [`programs-v1.md`](../contracts/programs-v1.md), section 8.
+
+## Decision
+
+The place "tart" starts one Linux machine for each run and deletes it afterwards. Its own kernel is the lock. launchd starts it, as it starts the machines of builds; it is never a child of iogridd.
+
+1. **iogridd fetches the image, the machine unpacks it.** The code that fetches for Linux fetches here too, with the guard that keeps every registry out of this home. The layers go, checked by their digests, into one archive, and the machine gets it as a disk that it can only read. So no byte of a stranger's archive is unpacked on the Mac, and the machine needs no network. The archive stays for the next run, within the owner's space.
+2. **The machine is Debian's own kernel and one program of ours.** Debian 13's `cloud` kernel and boot loader for arm64, four of its modules (the disk, and the socket between machine and Mac), its `mke2fs` and `dmsetup`, and `iogrid-machine` as the first and only process: about 50 MB, no shell, no account, no service. A release builds it from packages that are pinned by checksum at snapshot.debian.org, puts it beside iogridd and compiles its address and SHA-256 in, as with the phone for Android. A Mac fetches it once for each version. The base of the Android machine would have done as well, with 635 MB to fetch, a system that starts forty services, and a driver for the network card.
+3. **One socket, frames with a length, and our side believes nothing.** `tart run` passes each connection to `control.sock` on to port 8080 of the machine's own socket (vsock). `iogrid-machine` (Rust, static) listens there in the place of Tart's agent. One connection starts the program, brings what it writes and at last how it ended; each request to a port is a connection of its own. A frame has a kind and at most 64 KB. An unknown kind, a longer frame or a number out of its range ends the connection. Arguments and settings go only this way and never to a disk. When the first connection breaks, the machine switches itself off.
+4. **A program takes its place in the same room as a build.** That room has as many places as the owner allows machines at a time, and the memory without the 4 GB that stay his. A machine gets the memory of the order, and beside it 192 MB and a sixteenth for its kernel; inside, a control group holds the program at what was ordered. It gets exactly the processors of the order, and two of the Mac's stay free. So the offer is:
+
+| Mac | Without anything else on it | While one build, phone or program runs |
+|---|---|---|
+| 8 GB | up to 3.5 GB | nothing |
+| 16 GB, one at a time | up to 11 GB | nothing |
+| 16 GB, two at a time | up to 11 GB | what the other one leaves |
+
+A build does not end a program, it waits for its place as it does for another build. An image that is late gives its place back; when it is here at last and the place is taken, the copy goes to another computer.
+
+**Off until the owner switches it on at his Mac,** by a switch of its own (`programs_of_others`). His yes to ioGrid's own models was given to a text that says "never of a customer", so it does not count here.
+
+## No network, although there is a card
+
+Tart has no way to start a machine without a network card: `userSpecifiedNetwork(vmDir: vmDir) ?? NetworkShared()` (`Run.swift`, 2.32.1). So three things stand in its place, and each is enough alone: the machine has no driver for the card and loads no module after its start; the program is in a network of its own with nothing but its loopback; and Softnet, in front of the card, refuses every address (`0.0.0.0/0`).
+
+## What it writes
+
+It writes to a disk that is made for the run and deleted with it. The machine encrypts that disk with a key that it makes at its start and that is nowhere else. Deleting a file on a Mac does not take it out of the snapshots of Time Machine; without the key they hold noise.
+
+## Patterns
+
+Virtual machine as bulkhead, one for each tenant. Anti-corruption layer at the socket. Lease: the connection is the machine's right to run. Crypto-shredding. Admission control with one semaphore for all kinds of work. No new framework; new in the build are the crates `tar`, `flate2` and `ruzstd` (MIT or Apache), all in the machine only. Debian's parts are under the GPL and may be given on; their sources lie beside them at snapshot.debian.org, and the release names them.
+
+## Not in this version
+
+The internet (`offer().internet` is false), a graphics card, images for Intel, and a machine that goes to sleep.
