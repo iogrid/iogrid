@@ -102,6 +102,10 @@ func (d *Door) customer(r *http.Request) (auth.Identity, *failure) {
 }
 
 func (d *Door) model(name string, kind Kind) (Model, *failure) {
+	// A client asks with an empty body whether somebody is here, and takes a 404 for "nobody".
+	if name == "" {
+		return Model{}, bad("model is missing.")
+	}
 	m, ok := find(name)
 	if ok && m.Kind != kind && len(d.Programs[name]) > 0 {
 		return m, bad("The model " + name + " is not for this address: it is for " + string(m.Kind) + ".")
