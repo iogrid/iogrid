@@ -174,7 +174,7 @@ func (s *Server) open(ctx context.Context, id string, ws *websocket.Conn) *held 
 	}
 
 	l := &held{
-		s: s, id: id, place: m.Help, number: number, ws: ws, since: time.Now(), gone: make(chan struct{}), runs: map[string]int{},
+		s: s, id: id, place: m.Help, back: m.Key != "", number: number, ws: ws, since: time.Now(), gone: make(chan struct{}), runs: map[string]int{},
 		log: log.With(slog.Uint64("line", number), slog.String("version", m.Version[:min(len(m.Version), 40)])),
 	}
 	l.silent = time.AfterFunc(s.of(GoneAfter), func() { l.end("", "it is silent") })
@@ -204,7 +204,8 @@ func (s *Server) bye(ws *websocket.Conn, why string) {
 	_ = ws.Close(websocket.StatusNormalClosure, "")
 }
 
-// put makes a line the one of its computer, and ends the one before. It is false when a newer one is there.
+// put makes a line the one of its computer. The one before ends: with its last request, when the same program has
+// come back. It is false when a newer one is there.
 func (s *Server) put(l *held) bool {
 	s.mu.Lock()
 	old := s.lines[l.id]
@@ -224,7 +225,11 @@ func (s *Server) put(l *held) bool {
 		s.came = make(chan struct{})
 	}
 	s.mu.Unlock()
-	if old != nil {
+	switch {
+	case old == nil:
+	case l.back: // it has opened this one beside the old one, and still answers there
+		old.drain()
+	default:
 		old.end(ByeReplaced, "a newer one is here")
 	}
 	return true

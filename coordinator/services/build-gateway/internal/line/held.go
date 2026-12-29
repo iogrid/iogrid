@@ -21,6 +21,7 @@ type held struct {
 	s      *Server
 	id     string // of the computer
 	place  Place  // where it helps with signing in, if it does
+	back   bool   // its program was here before, and has come with its key
 	number uint64
 	ws     *websocket.Conn
 	log    *slog.Logger
@@ -84,7 +85,7 @@ func (l *held) drain() {
 	idle := l.all+l.helping == 0
 	l.mu.Unlock()
 	if idle {
-		l.end(ByeReplaced, "a newer one is at another pod")
+		l.end(ByeReplaced, "a newer one has taken its place")
 	}
 }
 
@@ -134,7 +135,7 @@ func (l *held) over(count func()) func() {
 		last := l.draining && l.all+l.helping == 0
 		l.mu.Unlock()
 		if last {
-			l.end(ByeReplaced, "a newer one is at another pod")
+			l.end(ByeReplaced, "a newer one has taken its place")
 		}
 	})
 }

@@ -581,6 +581,48 @@ func TestTheNewestLineCounts(t *testing.T) {
 	}
 }
 
+// A running program opens a second line when its place for help changes. No request of a customer ends with that.
+func TestAProgramThatComesBack(t *testing.T) {
+	t.Parallel()
+	p := newPod(t, &table{})
+	let := make(chan struct{})
+	first := newComputer(t, p, "", func(w http.ResponseWriter, _ *http.Request) {
+		<-let
+		_, _ = io.WriteString(w, "first")
+	}, itsPlace)
+	long := make(chan string, 1)
+	go func() {
+		got, err := p.do(t, run, ask("GET", "/", nil))
+		long <- fmt.Sprint(got, err)
+	}()
+	eventually(t, "the long request", func() bool {
+		l := p.line()
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		return l.all == 1
+	})
+	newComputer(t, p, first.key, says("second")) // it does not help any more
+	eventually(t, "the place to be gone", func() bool {
+		_, err := p.Help(t.Context(), string(itsPlace), "ask", nil)
+		return errors.Is(err, ErrGone)
+	})
+	if got, err := p.do(t, run, ask("GET", "/", nil)); got != "second" {
+		t.Errorf("a new request: %q, %v", got, err)
+	}
+	select {
+	case <-first.ended:
+		t.Error("the old line has ended before its last request")
+	default:
+	}
+	close(let)
+	if got := <-long; got != "first<nil>" {
+		t.Errorf("the one that was open: %s", got)
+	}
+	if why := first.overWith(t); why != ByeReplaced {
+		t.Errorf("the old line ended with %q", why)
+	}
+}
+
 // One pod stops, the next one is there: docs/contracts/line-v1.md, section 6.
 func TestANewVersionOfOurs(t *testing.T) {
 	t.Parallel()
