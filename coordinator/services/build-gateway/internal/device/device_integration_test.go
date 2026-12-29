@@ -333,6 +333,9 @@ func TestTheRoutes(t *testing.T) {
 	refuses("/v1/device/token", doc, `[]`, "invalid_request")
 	refuses("/v1/device/code", doc, `{"client_id":"agenity","client_name":"Agenity","scope":"all"}`, "invalid_scope")
 	refuses("/v1/device/code", doc, `{"client_id":"agenity","client_name":"Agenity","scope":"ai programs"}`, "invalid_scope") // one key is for one thing
+	if got := sentences[ErrScope]; got != "scope must be one of these: ai, programs. A key is for one thing." {
+		t.Errorf("a wrong scope hears %q", got)
+	}
 	refuses("/v1/device/code", doc, `{"client_id":"agenity","client_name":7,"scope":"ai"}`, "invalid_request")
 
 	for _, c := range []struct{ kind, body, scope string }{

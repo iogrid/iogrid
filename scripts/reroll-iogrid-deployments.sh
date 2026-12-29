@@ -21,6 +21,10 @@
 # Usage:
 #   scripts/reroll-iogrid-deployments.sh            # apply
 #   DRY_RUN=1 scripts/reroll-iogrid-deployments.sh  # show what would change
+#
+# To roll a change by hand in an order of its own, hold this script first, on
+# whatever machine it runs (at most 2 hours, it ends by itself):
+#   kubectl annotate ns iogrid iogrid.org/roll-hold=2026-12-29T09:00:00Z --overwrite
 set -euo pipefail
 
 NS="${NS:-iogrid}"
@@ -80,6 +84,22 @@ CRONJOBS=(antiabuse-svc-transparency-report)
 read_live() {
   kubectl -n "$NS" get "$1" -o jsonpath="{range .items[*]}$1/{.metadata.name} {$2.containers[0].name} {$2.containers[0].image}{\"\n\"}{end}"
 }
+
+# held_until — the end of a hold that is on, else nothing. A hold that nobody can
+# read, or that is too long, is none: a slip must not keep new images away.
+held_until() {
+  local until end now
+  until="$(kubectl get ns "$NS" -o 'jsonpath={.metadata.annotations.iogrid\.org/roll-hold}' 2>/dev/null)" || return 0
+  [[ "$until" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] || return 0
+  end="$(date -u -d "$until" +%s 2>/dev/null)" || return 0
+  now="$(date -u +%s)"
+  if ((end > now && end <= now + 7200)); then echo "$until"; fi
+}
+held="$(held_until)"
+if [[ -n "$held" ]]; then
+  echo "HELD until ${held}: somebody rolls by hand, nothing is changed here"
+  exit 3
+fi
 
 # One reading for all. A cluster that cannot be read, or the wrong one, must not
 # look like "nothing is installed, nothing to do".
