@@ -297,7 +297,7 @@ func TestWrongFile(t *testing.T) {
 		"a tag and digest": func(f string) string { return strings.ReplaceAll(f, "billing-svc@", "billing-svc:1@") },
 		"a short digest":   func(f string) string { return strings.ReplaceAll(f, good, good[:len(good)-1]) },
 		"no image":         func(f string) string { return strings.ReplaceAll(f, good, "") },
-		"two containers":   func(f string) string { return f + "      - {name: more, image: \"" + good + "\"}\n" },
+		"two containers":   func(f string) string { return f + "        - {name: more, image: \"" + good + "\"}\n" },
 		"another name":     func(f string) string { return strings.ReplaceAll(f, "name: billing-svc, image", "name: main, image") },
 		"twice":            func(f string) string { return f + "---\n" + f },
 		"another kind":     func(f string) string { return strings.ReplaceAll(f, "Deployment", "StatefulSet") },

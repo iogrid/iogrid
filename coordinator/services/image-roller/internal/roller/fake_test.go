@@ -404,6 +404,7 @@ func (w *world) codeload(r *http.Request) (*http.Response, error) {
 	w.calls++
 	if r.URL.String() != archive || len(r.Header) != 0 {
 		w.t.Errorf("a call to %s with %v", r.URL, r.Header)
+		return answer(404, nil), nil
 	}
 	if w.github != nil {
 		return w.github()

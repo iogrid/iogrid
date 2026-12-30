@@ -194,6 +194,9 @@ jobs:
             manifest: infra/k8s/base/vpn-gateway/deployment.yaml
           - service: vpn-svc
             manifest: infra/k8s/base/vpn-svc/deployment.yaml
+          # The CronJob that brings all these images to the cluster, itself included.
+          - service: image-roller
+            manifest: infra/k8s/base/image-roller/cronjob.yaml
     steps:
       - uses: actions/checkout@v4
 
@@ -356,11 +359,12 @@ jobs:
             # Match either ghcr.io OR harbor.openova.io for the service image
             # so the deploy-bot keeps working after the harbor-mirror cutover
             # (Refs #473 — cluster pulls from harbor, ghcr push still lands
-            # as a backup).
-            img_pat = re.compile(r'(\s+image:\s+)(?:ghcr\.io|harbor\.openova\.io)/iogrid/' + esc + r'[:@][^\s]+')
-            new_src, n_img = img_pat.subn(r'\g<1>' + img, src, count=1)
-            if n_img != 1:
-                print(f"::error::image line substitution count={n_img}, expected 1 for {svc}", file=sys.stderr)
+            # as a backup). Every such line: image-roller has two containers with
+            # its image, and an annotation that tells its pods which one it is.
+            img_pat = re.compile(r'(\s(?:iogrid\.org/)?image:\s+)(?:ghcr\.io|harbor\.openova\.io)/iogrid/' + esc + r'[:@][^\s]+')
+            new_src, n_img = img_pat.subn(r'\g<1>' + img, src)
+            if n_img == 0:
+                print(f"::error::{p} has no image line for {svc}", file=sys.stderr)
                 sys.exit(1)
 
             # kubectl.kubernetes.io/restartedAt: "..."  ->  ... <ts>

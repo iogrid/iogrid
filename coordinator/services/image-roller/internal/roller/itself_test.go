@@ -132,8 +132,9 @@ func TestItself(t *testing.T) {
 		w.changed("image-roller image-roller " + img("image-roller", 1))
 	})
 
-	for name, away := range map[string]time.Duration{"for ten minutes": 10 * time.Minute, "for fifteen": 15 * time.Minute} {
-		in(t, "GitHub is away "+name+" and nobody is to blame", func(t *testing.T, w *world) {
+	// Whichever of the two versions finds it back first.
+	for away := 10 * time.Minute; away <= 15*time.Minute; away += 10 * time.Second {
+		in(t, "GitHub is away for "+away.String()+" and nobody is to blame", func(t *testing.T, w *world) {
 			w.main(Own, img("image-roller", 2))
 			_, _ = w.job("pod-1")
 			back := time.Now().Add(away)

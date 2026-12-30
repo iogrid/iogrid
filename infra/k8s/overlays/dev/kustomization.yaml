@@ -196,6 +196,15 @@ patches:
         path: /spec/replicas
         value: 1
 
+  # Nobody's work in progress is rolled over by what main names.
+  - target:
+      kind: CronJob
+      name: image-roller
+    patch: |-
+      - op: add
+        path: /spec/suspend
+        value: true
+
   # Disable HPAs — they don't make sense at replicas=1 and clutter the
   # `kubectl get` output.
   - target:
