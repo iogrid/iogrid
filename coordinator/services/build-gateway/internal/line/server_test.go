@@ -17,6 +17,7 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -706,6 +707,30 @@ type deaf struct{ *table }
 func (deaf) Sign(context.Context, string, uint64) (bool, error) { return false, errors.New("away") }
 
 // An old line does not stay for a request that never ends, also when no database says that there is a newer one.
+// The computer was set up again, and the program from before still has its line.
+func TestALineEndsWithItsKey(t *testing.T) {
+	t.Parallel()
+	p := newPod(t, &table{})
+	var is atomic.Pointer[error]
+	p.computers = func(ctx context.Context, id string) ([]byte, error) {
+		if err := is.Load(); err != nil {
+			return nil, *err
+		}
+		return publicKey(ctx, id)
+	}
+	c := newComputer(t, p, "", echo)
+	away := errors.New("nobody can say")
+	is.Store(&away)
+	time.Sleep(p.of(askEvery + askEvery/2))
+	if !p.Alive(home) {
+		t.Fatal("it ends although nobody has said that its key counts no more")
+	}
+	is.Store(&providerauth.ErrInvalid)
+	if why := c.overWith(t); why != "" || p.Alive(home) {
+		t.Errorf("%q, %v", why, p.Alive(home))
+	}
+}
+
 func TestAnOldLineHasItsTime(t *testing.T) {
 	t.Parallel()
 	p := newPod(t, deaf{&table{}})

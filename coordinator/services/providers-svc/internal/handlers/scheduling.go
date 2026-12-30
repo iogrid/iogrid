@@ -20,8 +20,12 @@ import (
 	"github.com/iogrid/iogrid/coordinator/services/providers-svc/internal/store"
 	"github.com/iogrid/iogrid/coordinator/shared/providerauth"
 	"github.com/iogrid/iogrid/coordinator/shared/server"
+	"github.com/iogrid/iogrid/coordinator/shared/svcauth"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
+
+// errSetUpAgain ends the stream of the program from before.
+var errSetUpAgain = connect.NewError(connect.CodeUnauthenticated, errors.New("this machine was set up again, and has another key since"))
 
 // SchedulingHandler implements the SchedulingService gRPC.
 type SchedulingHandler struct {
@@ -231,10 +235,15 @@ func (h *SchedulingHandler) StreamHeartbeats(
 			p, err := h.Store.GetProvider(ctx, id)
 			if err == nil {
 				key = p.PublicKey
+				// Between the opening of the stream and its first beat the machine may have been set up again.
+				_, guarded := providerauth.Provider(ctx)
+				if guarded && providerauth.SignedBy(svcauth.Bearer(hdr), func(string) [][]byte { return [][]byte{key} }) != id {
+					return errSetUpAgain
+				}
 			}
 		}
 		if is, err := h.Store.UpdateLastSeen(ctx, id, key, now); errors.Is(err, store.ErrNotFound) && key != nil {
-			return connect.NewError(connect.CodeUnauthenticated, errors.New("this machine was set up again, and has another key since"))
+			return errSetUpAgain
 		} else if err != nil {
 			h.Log.Warn("heartbeat: update last_seen_at failed",
 				slog.String("provider_id", id),

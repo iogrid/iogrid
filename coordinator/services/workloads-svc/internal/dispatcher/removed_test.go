@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/iogrid/iogrid/coordinator/services/workloads-svc/internal/scheduler"
 	"github.com/iogrid/iogrid/coordinator/services/workloads-svc/internal/store"
 )
 
@@ -315,6 +316,65 @@ func TestCheck_AStreamWithNothingNew(t *testing.T) {
 	e.trustErr = nil
 	e.mustHave("mac-1", true)
 	see("at once", false, false)
+}
+
+// The stream of the program from before ends when the machine was set up again, and the new program has only what it
+// has said itself.
+func TestCheck_TheMachineWasSetUpAgain(t *testing.T) {
+	for how, end := range map[string]func(e *buildEnv, d *D, old *Connection){
+		"its next check": func(e *buildEnv, d *D, old *Connection) {
+			if d.Check(bg, old) {
+				t.Error("it stays")
+			}
+		},
+		"the stream of the new one": func(_ *buildEnv, d *D, _ *Connection) {
+			if stays, _ := d.Allowed(bg, "mac-1"); !stays {
+				t.Error("the new program gets no stream")
+			}
+		},
+		"the first question of the new one": func(e *buildEnv, d *D, _ *Connection) { e.poll(d, newMac("mac-1")) },
+	} {
+		t.Run(how, func(t *testing.T) {
+			e := newBuildEnv(t)
+			d := e.replica()
+			old := &Connection{ProviderID: "mac-1", Snapshot: scheduler.ProviderSnapshot{IOSBuildEnabled: true, GPUEnabled: true, SupportedTypes: []string{"gpu", "ios_build"}}}
+			d.Register(old)
+			e.mu.Lock()
+			e.trusted["mac-1"] = Trust{SetUpAt: time.Now().UTC().Add(time.Millisecond)}
+			e.mu.Unlock()
+			time.Sleep(2 * time.Millisecond)
+			end(e, d, old)
+			select {
+			case <-old.Dropped():
+			default:
+				t.Error("the stream of the program from before is open")
+			}
+			next := &Connection{ProviderID: "mac-1"}
+			d.Register(next)
+			if next.Snapshot.IOSBuildEnabled || next.Snapshot.GPUEnabled || len(next.Snapshot.SupportedTypes) > 0 {
+				t.Errorf("the new program has what the old one could do: %+v", next.Snapshot)
+			}
+			if !d.Check(bg, next) {
+				t.Error("the new program loses its stream")
+			}
+		})
+	}
+	// One that a cache has let in with the old key after that: only its key tells it apart.
+	e := newBuildEnv(t)
+	d := e.replica()
+	counts := true
+	late := &Connection{ProviderID: "mac-1", Snapshot: scheduler.ProviderSnapshot{GPUEnabled: true}, Counts: func(context.Context) bool { return counts }}
+	d.Register(late)
+	if stays, _ := d.Allowed(bg, "mac-1"); !stays || !d.Check(bg, late) || d.ConnectionByProviderID("mac-1") != late {
+		t.Error("a stream whose key counts ends")
+	}
+	counts = false
+	if stays, _ := d.Allowed(bg, "mac-1"); !stays || d.ConnectionByProviderID("mac-1") != nil {
+		t.Error("the stream of the old key stays beside the new one")
+	}
+	if d.Check(bg, late) {
+		t.Error("it stays at its next check")
+	}
 }
 
 // A computer with a program is taken out: the program goes on elsewhere, and where the computer was is

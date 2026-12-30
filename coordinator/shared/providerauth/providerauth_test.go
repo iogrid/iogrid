@@ -439,3 +439,86 @@ func TestRemoteKeys_SetUpAgain(t *testing.T) {
 	let("another key after the outage", wrong, ErrInvalid, 1)
 	let("the known one after the outage", newOne, nil, 0)
 }
+
+// A stream asks whether its key still counts. The minute of the cache must not answer for the key from before.
+func TestNewest(t *testing.T) {
+	oldKey, oldDER := newKey(t)
+	newOne, newDER := newKey(t)
+	var again, away atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		der := oldDER
+		if again.Load() {
+			der = newDER
+		}
+		if away.Load() {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(PublicKey{PublicKey: der})
+	}))
+	defer srv.Close()
+	clock := time.Now()
+	keys := remoteKeys(srv.URL, "s3cret", func() time.Time { return clock })
+	old, _ := Token(provA, oldKey)
+	fresh, _ := Token(provA, newOne)
+	ctx := context.Background()
+	still := func(when, token string, want error) {
+		t.Helper()
+		if _, err := Verify(Newest(ctx), token, keys); !errors.Is(err, want) {
+			t.Errorf("%s: %v, want %v", when, err, want)
+		}
+	}
+	if _, err := Verify(ctx, old, keys); err != nil {
+		t.Fatal(err)
+	}
+	clock = clock.Add(keyPause)
+	still("nothing has happened", old, nil)
+	again.Store(true)
+	clock = clock.Add(keyPause)
+	if _, err := Verify(ctx, old, keys); err != nil {
+		t.Errorf("a new call, by the cache: %v", err)
+	}
+	away.Store(true)
+	still("nobody can say", old, errOutage)
+	away.Store(false)
+	clock = clock.Add(keyPause)
+	still("the machine was set up again", old, ErrInvalid)
+	still("its new program", fresh, nil)
+	if _, err := Verify(ctx, old, keys); !errors.Is(err, ErrInvalid) {
+		t.Errorf("a new call after that: %v", err)
+	}
+}
+
+// Whoever waits for an answer that is none, like a 429, must not hear that his credential is wrong: the program then
+// waits ten minutes.
+func TestRemoteKeys_AnAnswerThatIsNone(t *testing.T) {
+	_, oldDER := newKey(t)
+	newOne, _ := newKey(t)
+	var odd atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if odd.Load() {
+			time.Sleep(100 * time.Millisecond)
+			w.WriteHeader(http.StatusTooManyRequests)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(PublicKey{PublicKey: oldDER})
+	}))
+	defer srv.Close()
+	clock := time.Now()
+	keys := remoteKeys(srv.URL, "s3cret", func() time.Time { return clock })
+	tok, _ := Token(provA, newOne)
+	if _, err := Verify(context.Background(), tok, keys); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("decided: %v", err)
+	}
+	clock = clock.Add(keyPause)
+	odd.Store(true)
+	var all sync.WaitGroup
+	for range 10 {
+		all.Go(func() {
+			if _, err := Verify(context.Background(), tok, keys); err == nil || errors.Is(err, ErrInvalid) {
+				t.Errorf("not decided: %v", err)
+			}
+		})
+	}
+	all.Wait()
+}

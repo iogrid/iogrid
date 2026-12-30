@@ -114,7 +114,7 @@ func Verify(ctx context.Context, token string, keys KeyFunc) (string, error) {
 		return id, nil
 	}
 	// A machine that was set up again has a new key, and a cache may have the old one still.
-	newest, err := keys(context.WithValue(ctx, newestKey{}, true), id)
+	newest, err := keys(Newest(ctx), id)
 	if err != nil {
 		return "", err
 	}
@@ -126,6 +126,11 @@ func Verify(ctx context.Context, token string, keys KeyFunc) (string, error) {
 
 // newestKey asks a KeyFunc that has a cache for the key of this moment.
 type newestKey struct{}
+
+// Newest makes Verify count only the key of this moment. It is for a call that stays open, as a stream does: whoever
+// holds it asks about once a minute whether the credential that has opened it still counts, and ends it at an
+// ErrInvalid. Any other error is no answer.
+func Newest(ctx context.Context) context.Context { return context.WithValue(ctx, newestKey{}, true) }
 
 func signed(der []byte, id string, sig []byte) bool {
 	pub, err := x509.ParsePKIXPublicKey(der)
@@ -201,7 +206,7 @@ func remoteKeys(providersURL, serviceToken string, now func() time.Time) KeyFunc
 		key       []byte
 		confirmed time.Time // when providers-svc last returned it
 		askAgain  time.Time
-		// When it was last asked for it, nil or closed once that is over, and whether there was no answer.
+		// When it was last asked for it, nil or closed once that is over, and whether nothing was decided then.
 		asked time.Time
 		over  chan struct{}
 		away  bool
@@ -259,6 +264,9 @@ func remoteKeys(providersURL, serviceToken string, now func() time.Time) KeyFunc
 			if !newest {
 				return e.key, nil
 			}
+		case known:
+			e.away = true // an answer that is none, like a 429: those that wait for it must not hear "invalid"
+			cache[id] = e
 		}
 		return key, err
 	}

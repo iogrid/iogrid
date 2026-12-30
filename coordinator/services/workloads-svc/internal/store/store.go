@@ -301,6 +301,9 @@ type Mac struct {
 	// ProgramPollAt is when it asked for programs alone, see Part. LastPollAt is then that of its other
 	// question, and in what the store returns the later one of both.
 	ProgramPollAt time.Time
+	// SetUpAt is when the computer was set up again, zero if it never was. SaveMac forgets what its other question
+	// said before that: it was another program, and this one has to say itself what it takes. Nobody keeps it.
+	SetUpAt time.Time
 }
 
 // Part is what a question of a computer is about, and so is the answer. A computer may have two that ask: one
@@ -618,7 +621,7 @@ type Store interface {
 	KindsOfBuilds(ctx context.Context, since time.Time) ([]*Workload, error)
 	// SaveMac records a poll and fills in what the poll does not say: MacOS, OffOrder and
 	// OffPlatforms. OffDone never goes back: a Mac whose settings are new has done them all.
-	// A question about one Part changes nothing of the other one.
+	// A question about one Part changes nothing of the other one, see Mac.SetUpAt for the one case.
 	SaveMac(ctx context.Context, m *Mac) error
 	// Mac returns what a provider said in its last poll, or ErrNotFound.
 	Mac(ctx context.Context, providerID string) (Mac, error)
@@ -992,6 +995,11 @@ func (m *memStore) SaveMac(_ context.Context, mac *Mac) error {
 	if !known.LastPollAt.IsZero() {
 		mac.OffDone = max(mac.OffDone, known.OffDone)
 	}
+	for _, at := range []*time.Time{&known.LastPollAt, &known.ProgramPollAt} {
+		if at.Before(mac.SetUpAt) {
+			*at = time.Time{}
+		}
+	}
 	next := *mac
 	switch mac.Part() {
 	case PartPrograms:
@@ -1009,7 +1017,7 @@ func (m *memStore) SaveMac(_ context.Context, mac *Mac) error {
 	if mac.TrustUnknown {
 		next.Trusted, next.OwnerUserID, next.Country = known.Trusted, known.OwnerUserID, known.Country
 	}
-	next.TrustUnknown = false
+	next.TrustUnknown, next.SetUpAt = false, time.Time{}
 	m.macs[mac.ProviderID] = next
 	m.saveHour(mac)
 	return nil

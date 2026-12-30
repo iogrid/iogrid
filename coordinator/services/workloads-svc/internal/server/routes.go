@@ -23,6 +23,7 @@ import (
 	"github.com/iogrid/iogrid/coordinator/services/workloads-svc/internal/handlers"
 	"github.com/iogrid/iogrid/coordinator/services/workloads-svc/internal/store"
 	"github.com/iogrid/iogrid/coordinator/shared/fault"
+	"github.com/iogrid/iogrid/coordinator/shared/providerauth"
 	sharedserver "github.com/iogrid/iogrid/coordinator/shared/server"
 	"github.com/iogrid/iogrid/coordinator/shared/workload"
 )
@@ -47,6 +48,8 @@ type Deps struct {
 	PollWait time.Duration
 	// Callers counts who submits the iOS builds.
 	Callers *workload.Receiver
+	// keys are those of MountGuarded: a Dispatch stream asks for its own again and again.
+	keys providerauth.KeyFunc
 }
 
 // LargerBodies are the routes that take more than the usual size of a body.
@@ -94,6 +97,7 @@ func Mount(deps Deps) func(chi.Router) {
 		disp := handlers.NewDispatchHandler(deps.Store, deps.Dispatcher, deps.Log)
 		disp.ProviderEndpointTemplate = deps.ProviderEndpointTemplate
 		disp.BuildGateway = deps.BuildGateway
+		disp.Keys = deps.keys
 
 		// Any paired machine may open the Dispatch stream, and a message is held in memory.
 		limit := connect.WithReadMaxBytes(4 << 20)

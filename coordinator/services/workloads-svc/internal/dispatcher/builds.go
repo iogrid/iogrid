@@ -385,7 +385,7 @@ func (d *D) Poll(ctx context.Context, m store.Mac) (active []string, handovers [
 	if t.Cut {
 		return nil, nil, d.release(ctx, m.ProviderID, "the %s had to get an urgent new version of ioGrid's program")
 	}
-	if live, err = d.setUpAgain(ctx, t, live); err != nil {
+	if live, err = d.setUpAgain(ctx, m.ProviderID, t, live); err != nil {
 		return nil, nil, err
 	}
 	if why := t.nothingNew(); why != "" {
@@ -394,7 +394,7 @@ func (d *D) Poll(ctx context.Context, m store.Mac) (active []string, handovers [
 	}
 	// Without an answer nobody is trusted here, and the store keeps what was known: the copies of a program are kept
 	// apart by it.
-	m.Trusted, m.OwnerUserID, m.TrustUnknown = t.Trusted, t.OwnerUserID, trustErr != nil
+	m.Trusted, m.OwnerUserID, m.TrustUnknown, m.SetUpAt = t.Trusted, t.OwnerUserID, trustErr != nil, t.SetUpAt
 	// Also of one that takes nothing new at the moment: its programs go on.
 	if slices.Contains(m.Platforms, store.PlatformProgram) {
 		m.Country = t.Country

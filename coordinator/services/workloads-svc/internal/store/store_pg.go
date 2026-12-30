@@ -488,14 +488,16 @@ func (p *pgStore) SaveMac(ctx context.Context, m *Mac) error {
 	if !m.SaysMemory {
 		mib = saysNoMemory
 	}
-	// A new row has nothing of the part that did not ask, and an old one keeps what it has of it.
+	// A new row has nothing of the part that did not ask, and an old one keeps what it has of it since SetUpAt.
 	platforms, builds, programs, sets := m.Platforms, &m.LastPollAt, &m.LastPollAt, setBuilds+`, `+setPrograms
+	since := []any{m.SetUpAt}
 	switch m.Part() {
 	case PartPrograms:
-		platforms, builds, sets = []string{}, nil, setPrograms
+		platforms, builds, sets = []string{}, nil, setPrograms+`, last_poll_at = CASE WHEN build_macs.last_poll_at >= $28 THEN build_macs.last_poll_at END`
 	case PartBuilds:
-		programs, sets = nil, setBuilds
+		programs, sets = nil, setBuilds+`, program_poll_at = CASE WHEN build_macs.program_poll_at >= $28 THEN build_macs.program_poll_at END`
 	case PartAll:
+		since = nil // it says everything anew
 	}
 	err := p.pool.QueryRow(ctx, `
 		INSERT INTO build_macs (provider_id, protocol, native, max_builds, cannot_build, cannot_fetch, images, cannot_start, last_poll_at, trusted, owner_user_id, platforms, memory_mib, off_done, renews,
@@ -507,10 +509,10 @@ func (p *pgStore) SaveMac(ctx context.Context, m *Mac) error {
 		    trusted = CASE WHEN $26 THEN build_macs.trusted ELSE EXCLUDED.trusted END,
 		    owner_user_id = CASE WHEN $26 THEN build_macs.owner_user_id ELSE EXCLUDED.owner_user_id END, `+sets+`
 		RETURNING macos, off_order, off_platforms, off_done`,
-		m.ProviderID, m.Protocol, m.Native, m.MaxBuilds, m.CannotBuild, m.CannotFetch, m.Images, m.CannotStart, builds,
-		m.Trusted, m.OwnerUserID, platforms, mib, m.OffDone, m.Renews,
-		m.Program.Processor, m.Program.CPUs, m.Program.MemoryMiB, m.Program.CardMemoryMiB, m.Program.DiskMiB, m.Program.Internet,
-		m.Country, m.Address, m.Program.AI, programs, m.TrustUnknown, m.Program.Guard).Scan(&m.MacOS, &m.OffOrder, &m.OffPlatforms, &m.OffDone)
+		append([]any{m.ProviderID, m.Protocol, m.Native, m.MaxBuilds, m.CannotBuild, m.CannotFetch, m.Images, m.CannotStart, builds,
+			m.Trusted, m.OwnerUserID, platforms, mib, m.OffDone, m.Renews,
+			m.Program.Processor, m.Program.CPUs, m.Program.MemoryMiB, m.Program.CardMemoryMiB, m.Program.DiskMiB, m.Program.Internet,
+			m.Country, m.Address, m.Program.AI, programs, m.TrustUnknown, m.Program.Guard}, since...)...).Scan(&m.MacOS, &m.OffOrder, &m.OffPlatforms, &m.OffDone)
 	if err != nil {
 		return fmt.Errorf("save Mac: %w", err)
 	}

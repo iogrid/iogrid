@@ -23,18 +23,25 @@ func (d *D) Removed(ctx context.Context, providerID string) bool {
 // stay when the owner has removed the machine, or when it has to get a new version of our program
 // at once (docs/adr/0012). If it has to get one before it takes new orders, or its owner has paused
 // it, what it has goes on. If nobody can say it now, it stays, and what held it back last goes on to.
+//
+// A stream that is still here of the program that was there before the machine was set up again ends now: Register
+// would give the new one what the old one could do, and its owner has said yes to nothing of that there.
 func (d *D) Allowed(ctx context.Context, providerID string) (stays, takesNew bool) {
 	t, err := d.trust(ctx, providerID)
+	if c := d.ConnectionByProviderID(providerID); err == nil && c != nil && c.ofBefore(ctx, t) {
+		d.Drop(c)
+	}
 	return err != nil || !t.Removed && !t.Cut, t.nothingNew() == ""
 }
 
-// Check is Allowed for a stream that is open. If nobody can say it now, all stays as it is.
+// Check is Allowed for a stream that is open. If nobody can say it now, all stays as it is. It also ends the stream of
+// the program from before.
 func (d *D) Check(ctx context.Context, c *Connection) (stays bool) {
 	t, err := d.trust(ctx, c.ProviderID)
 	if err != nil {
 		return true
 	}
-	if t.Removed || t.Cut {
+	if t.Removed || t.Cut || c.ofBefore(ctx, t) {
 		d.Drop(c)
 		return false
 	}
@@ -42,6 +49,12 @@ func (d *D) Check(ctx context.Context, c *Connection) (stays bool) {
 	defer d.mu.Unlock()
 	c.NothingNew = t.nothingNew() != ""
 	return true
+}
+
+// ofBefore: the stream is of a program whose key does not count any more. Its credential is asked for beside the time,
+// because a cache lets the old key in for up to a minute after the machine was set up again.
+func (c *Connection) ofBefore(ctx context.Context, t Trust) bool {
+	return c.connectedAt.Before(t.SetUpAt) || c.Counts != nil && !c.Counts(ctx)
 }
 
 // Release takes everything from a machine that its owner has removed. gateway-bff calls it right
@@ -89,7 +102,10 @@ func (d *D) release(ctx context.Context, providerID, why string) error {
 
 // setUpAgain takes away what a machine got before it was set up again, and returns the rest of live. The new program
 // polls under the same id, so without this a build of the one before would wait until its time is over.
-func (d *D) setUpAgain(ctx context.Context, t Trust, live []*store.Assignment) (rest []*store.Assignment, err error) {
+func (d *D) setUpAgain(ctx context.Context, providerID string, t Trust, live []*store.Assignment) (rest []*store.Assignment, err error) {
+	if c := d.ConnectionByProviderID(providerID); c != nil && c.connectedAt.Before(t.SetUpAt) {
+		d.Drop(c)
+	}
 	var old []*store.Assignment
 	for _, a := range live {
 		if a.DeliveredAt.Before(t.SetUpAt) {
