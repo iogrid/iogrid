@@ -493,7 +493,10 @@ def publishes(new):
 def starts(says, **known):
     """What the condition of a job comes to."""
     says = says.removeprefix("${{").removesuffix("}}").strip()
-    return eval(says.replace("||", "or").replace("&&", "and").replace("!(", "not ("), known)
+    says = re.sub(r"needs\.\*\.result", "list(needs.values())", says)
+    says = re.sub(r"needs\.([a-z0-9-]+)\.result", r"needs['\1']", says)
+    says = re.sub(r"!(?=[a-z(])", " not ", says.replace("||", " or ").replace("&&", " and "))
+    return eval(" ".join(says.split()), {"contains": lambda many, one: one in many, **known})
 
 
 def states(job, file, gives):
@@ -520,7 +523,7 @@ def workflow():
     assert mac["type"] == "choice" and mac["options"] == ["macos-latest", "macos-15-intel"], "a key on another machine"
     assert mac["default"] == "macos-latest"
     on = {name: job["runs-on"] for name, job in jobs.items()}
-    assert on.pop("package") == "ubuntu-latest" and set(on.values()) == {"${{ inputs.mac || 'macos-latest' }}"}, on
+    assert on.pop("add") == "ubuntu-latest" and set(on.values()) == {"${{ inputs.mac || 'macos-latest' }}"}, on
     asks = jobs["notarize"]
     assert "permissions" not in asks and "concurrency" not in asks
 
@@ -530,56 +533,61 @@ def workflow():
 
     for ways, runs in (
         ({"step": "look"}, {"look"}),
-        ({"step": "package"}, {"package"}),
+        ({"step": "package"}, {"package", "add"}),
         ({"step": "try"}, {"notarize"}),
         ({"step": "publish"}, {"notarize", "publish"}),
-        ({"says": "mac-programs-signed"}, {"package"}),
+        ({"says": "mac-programs-signed"}, {"package", "add"}),
         ({"says": "mac-package-signed"}, {"notarize", "publish"}),
         ({"says": "anything"}, set()),
     ):
         assert {name for name in jobs if start(name, **ways)} == runs, ways
-    for name in ("look", "package", "notarize"):
+    for name in ("look", "package", "add", "notarize"):
         assert jobs[name]["if"].endswith(" && github.ref == 'refs/heads/main'"), "started somewhere else"
     for name, job in jobs.items():
         # What runs is main, the commit of the run. The tag has a folder of its own, and nothing in it is started.
         out = [step["with"] for step in job["steps"] if step.get("uses", "").startswith("actions/checkout@")]
         assert job["steps"][0]["with"] == out[0] and not {"ref", "path", "repository"} & set(out[0]), name
-        assert all(one["path"] == "release" for one in out[1:]) and len(out) == (1 if name in ("look", "publish") else 2), name
+        assert all(one["path"] == "release" for one in out[1:]) and len(out) == (1 if name in ("look", "add", "publish") else 2), name
         assert all(not one["persist-credentials"] for one in out)
-        assert name in ("look", "publish") or out[0]["fetch-depth"] == 0, "it cannot see whether the release is on main"
+        assert name in ("look", "add", "publish") or out[0]["fetch-depth"] == 0, "it cannot see whether the release is on main"
         for step in job["steps"]:
             assert "release" not in step.get("run", "") and "working-directory" not in step
             assert step.get("env", {}).get("SOURCE", "${{ github.workspace }}/release") == "${{ github.workspace }}/release"
     with_key = [(name, step) for name, job in jobs.items() for step in job["steps"] if "secrets." in json.dumps(step)]
-    assert [name for name, _ in with_key] == ["look", "package", "notarize"], "each key is in one step alone"
-    (_, look), (_, order), (_, step) = with_key
+    assert [name for name, _ in with_key] == ["look", "notarize"], "the key is in one step alone"
+    (_, look), (_, step) = with_key
     assert set(look) == {"run", "env"} and look["run"] == 'exec installer/macos/signed.sh look "$VERSION"'
     assert look["env"] == {name: value for name, value in step["env"].items() if name != "OUT"}
-    assert order["uses"] == "./.github/actions/ios-build" and "env" not in order
-    assert "secrets.IOGRID_API_KEY" in order["with"]["api-key"] and order["with"]["signed-by"] == ".github/our-macs.pub"
     assert set(step) == {"name", "id", "run", "env"} and step["run"] == 'exec installer/macos/signed.sh notarize "$VERSION"'
     assert "GH_TOKEN" not in step["env"]
-    assert len([name for name in step["env"] if name.startswith("APP_STORE")]) == 3 and text.count("secrets.") == 7
-    for step in (step for job in jobs.values() for step in job["steps"] if step != order):
+    assert len([name for name in step["env"] if name.startswith("APP_STORE")]) == 3 and text.count("secrets.") == 6
+    for step in (step for job in jobs.values() for step in job["steps"]):
         assert re.fullmatch("actions/[a-z-]+@[0-9a-f]{40}", step.get("uses", f"actions/none@{0:040}")), step
         assert "${{" not in step.get("run", ""), "an input in a script"
     last = jobs["publish"]
     assert last["needs"] == "notarize"
     # The signing service gets a file only with a statement about it.
-    states(jobs["package"], "iogrid-results/iogrid-unsigned.pkg", "signed.sh add")
-    assert [name for name, job in jobs.items() if "id-token" in job.get("permissions", {})] == ["package"]
-    assert asks["outputs"] == {"sha256": "${{ steps.apple.outputs.sha256 }}"} and with_key[2][1]["id"] == "apple"
+    states(jobs["add"], "made/iogrid-unsigned.pkg", "signed.sh add")
+    # What builds may not write, and what writes builds nothing: it takes the files of the job before it.
+    assert {name for name, job in jobs.items() if "permissions" in job} == {"add", "publish"} and jobs["add"]["needs"] == "package"
+    assert [step["run"] for step in jobs["add"]["steps"] if "run" in step] == ['installer/macos/signed.sh add "$VERSION"']
+    made, taken = jobs["package"]["steps"][-1]["with"], jobs["add"]["steps"][1]["with"]
+    assert made["name"] == taken["name"] and taken["path"] == "made" and jobs["add"]["steps"][-1]["env"]["OUT"].endswith("/made")
+    assert {Path(line).name for line in made["path"].split("\n") if line} == {"iogrid-unsigned.pkg", "iogrid-unsigned.pkg.order"}
+    assert asks["outputs"] == {"sha256": "${{ steps.apple.outputs.sha256 }}"} and with_key[1][1]["id"] == "apple"
     assert last["steps"][-1]["env"]["SHA256"] == "${{ needs.notarize.outputs.sha256 }}"
     print("passed: mac-release.yml runs the scripts of main, keeps the key to one step, and a trial publishes nothing")
 
 
 def builders():
-    """installer-ci.yml: the Macs of GitHub for a pull request and for main, one order to ioGrid for a release."""
+    """installer-ci.yml: the Macs of GitHub, or for a release one order to ioGrid when the repository says so."""
     jobs = yaml.safe_load((ROOT / ".github/workflows/installer-ci.yml").read_text())["jobs"]
 
-    def runs(name, event, ref):
+    def runs(name, event, ref, given="", **needs):
         kind = "tag" if ref.startswith("refs/tags/") else "branch"
-        return starts(jobs[name]["if"], github=SimpleNamespace(event_name=event, ref=ref, ref_type=kind))
+        return starts(jobs[name]["if"], github=SimpleNamespace(event_name=event, ref=ref, ref_type=kind),
+                      vars=SimpleNamespace(MAC_FILES_FROM=given), needs=needs,
+                      failure=lambda: "failure" in needs.values(), cancelled=lambda: False)  # fmt: skip
 
     for event, ref, release in (
         ("push", "refs/tags/provider-v0.1.7", True),
@@ -588,14 +596,29 @@ def builders():
         ("push", "refs/heads/main", False),
         ("pull_request", "refs/pull/1/merge", False),
     ):
-        assert runs("mac", event, ref) == release, f"{event} of {ref} and the key"
-        assert runs("build-mac", event, ref) != release
-        assert runs("publish", event, ref) == ref.startswith("refs/tags/")
+        assert runs("mac", event, ref, "iogrid") == release, f"{event} of {ref} and the key"
+        assert runs("build-mac", event, ref, "iogrid") != release
+        assert runs("build-mac", event, ref) and not runs("mac", event, ref)
+        # Of the two ways one is enough, and it has to be whole. What is red or cancelled stops it, wherever it is.
+        others = {name: "success" for name in jobs["publish"]["needs"]}
+        github, order = {"build-mac", "e2e-mac", "macos-package"}, {"mac"}
+        assert github | order < set(others)
+        for way, other in ((github, order), (order, github)):
+            well = others | {name: "skipped" for name in other}
+            assert runs("publish", event, ref, **well) == ref.startswith("refs/tags/")
+            for name in others:
+                for end in ("failure", "cancelled"):
+                    assert not runs("publish", event, ref, **well | {name: end}), f"{name}: {end}"
+            for name in way - {"build-mac"}:
+                assert not runs("publish", event, ref, **well | {name: "skipped"}), f"published without {name}"
     assert [name for name, job in jobs.items() if "IOGRID_API_KEY" in json.dumps(job)] == ["mac"]
     states(jobs["publish"], "mac/Mac.tar.gz", 'gh release upload "$GITHUB_REF_NAME" Mac.tar.gz')
     assert [name for name, job in jobs.items() if "id-token" in job.get("permissions", {})] == ["publish"]
-    # With a job that did not run, nothing would be published; and what is red stops it.
-    assert "mac" in jobs["publish"]["needs"] and not {"build-mac", "e2e-mac", "macos-package"} & set(jobs["publish"]["needs"])
+    assert jobs["e2e-mac"]["needs"] == "build-mac" and "build-mac" in jobs["macos-package"]["needs"]
+    # A tag on a commit that is not on main stops in the first job, before anything could be published.
+    first = jobs["version"]["steps"]
+    assert first[0]["with"]["fetch-depth"] == 0 and first[1]["if"] == "github.ref_type == 'tag'"
+    assert first[1]["run"] == 'git merge-base --is-ancestor "$GITHUB_SHA" origin/main' and "version" in jobs["publish"]["needs"]
     steps = jobs["mac"]["steps"]
     order = next(i for i, step in enumerate(steps) if step.get("uses") == "./.github/actions/ios-build")
     assert any("--is-ancestor" in step.get("run", "") for step in steps[:order]), "what is not on main gets the key"
@@ -614,7 +637,7 @@ def builders():
     assert given == programs | gives(jobs["macos-package"]["steps"])
     back = {Path(line).name for line in steps[order]["with"]["results"].split()}
     assert back == set().union(*given.values())
-    print("passed: installer-ci.yml orders the files of a release, and none for a pull request")
+    print("passed: installer-ci.yml has the files of a release from one of two ways, and orders none for a pull request")
 
 
 def main():
