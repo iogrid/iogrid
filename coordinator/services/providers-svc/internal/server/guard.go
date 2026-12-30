@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"regexp"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 
@@ -42,6 +44,7 @@ func MountGuarded(deps Deps, serviceToken string) func(chi.Router) {
 			case own != nil || path == providersv1connect.SchedulingServiceStreamHeartbeatsProcedure:
 				id, ok := providerauth.Authenticate(w, r, keys)
 				if !ok {
+					heardOldKey(r, deps)
 					return
 				}
 				if own != nil && own[1] != id {
@@ -96,6 +99,29 @@ func MountGuarded(deps Deps, serviceToken string) func(chi.Router) {
 				_ = json.NewEncoder(w).Encode(providerauth.PublicKey{PublicKey: p.PublicKey})
 			})
 		})
+	}
+}
+
+// heardOldKey is for a credential that was refused. When a program made it that had this machine before it was set up
+// again, there are two computers: the one that was set up has the entry, and this one had it before. Its owner reads
+// that on his page. The program gets nothing for it but the refusal.
+func heardOldKey(r *http.Request, deps Deps) {
+	now := time.Now()
+	if deps.Now != nil {
+		now = deps.Now()
+	}
+	id := providerauth.SignedBy(svcauth.Bearer(r.Header), func(id string) [][]byte {
+		p, err := deps.Store.GetProvider(r.Context(), id)
+		if err != nil || p.Removed() || p.Stopped() {
+			return nil
+		}
+		return p.KeysBefore(now)
+	})
+	if id == "" {
+		return
+	}
+	if err := deps.Store.OldKeySeen(r.Context(), id); err != nil {
+		deps.Log.Warn("a second computer is not written down", slog.String("provider_id", id), slog.String("error", err.Error()))
 	}
 }
 

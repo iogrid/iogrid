@@ -232,6 +232,90 @@ func testSameComputer(t *testing.T, s Store) {
 		}
 	})
 
+	// The mark of trust ends for what comes after, not for what was done.
+	t.Run("what the program from before had done stays good", func(t *testing.T) {
+		admin := uuid.NewString()
+		trusted := func(t *testing.T, name string, mark HardwareMark) *Provider {
+			t.Helper()
+			p := setUp(t, uuid.NewString(), name, mark)
+			yesToBuilds(t, p)
+			heard(t, p, time.Hour)
+			p, err := s.SetBuildTrust(ctx, p.ID, true, admin, "looked at it")
+			must(t, err)
+			return p
+		}
+		good := func(t *testing.T, id string, want []Period, earned time.Time) {
+			t.Helper()
+			p := get(t, id)
+			if got := p.TrustedBefore(); !slices.EqualFunc(got, want, func(a, b Period) bool { return a.From.Equal(b.From) && a.Until.Equal(b.Until) }) {
+				t.Errorf("trusted before: %v, want %v", got, want)
+			}
+			if got := p.EarnedUntil(); !got.Equal(earned) {
+				t.Errorf("earned until %v, want %v", got, earned)
+			}
+		}
+		never := time.Time{}
+		mark := hardware(uuid.NewString())
+		first := trusted(t, "studio", mark)
+		good(t, first.ID, nil, never)
+		second := setUp(t, first.OwnerUserID, "studio", mark)
+		one := Period{From: first.BuildTrust.At, Until: second.SetUpAt}
+		good(t, first.ID, []Period{one}, second.SetUpAt)
+		if second.Trusted() || earns(t, first.ID) {
+			t.Error("the new program is trusted for what the one before had")
+		}
+		// Nobody has looked at the second program: its end is no period, and nothing that it earned becomes good.
+		third := setUp(t, first.OwnerUserID, "studio", mark)
+		good(t, first.ID, []Period{one}, second.SetUpAt)
+		// A yes, and the end of that one.
+		again, err := s.SetBuildTrust(ctx, first.ID, true, admin, "looked again")
+		must(t, err)
+		if !earns(t, first.ID) {
+			t.Error("it earns nothing after our look")
+		}
+		// A write of the program changes none of it.
+		must(t, s.UpdateProvider(ctx, &Provider{ID: third.ID, OwnerUserID: third.OwnerUserID, DisplayName: "studio", PublicKey: third.PublicKey, Status: StatusActive}))
+		heard(t, third, time.Hour)
+		fourth := setUp(t, first.OwnerUserID, "studio", mark)
+		two := Period{From: again.BuildTrust.At, Until: fourth.SetUpAt}
+		good(t, first.ID, []Period{one, two}, fourth.SetUpAt)
+
+		// While ioGrid has stopped it nothing of it is good, and a no of ioGrid ends all of it.
+		_, err = s.SetBuildTrust(ctx, first.ID, false, admin, "it was not in order")
+		must(t, err)
+		good(t, first.ID, nil, never)
+
+		mark = hardware(uuid.NewString())
+		first = trusted(t, "studio", mark)
+		second = setUp(t, first.OwnerUserID, "studio", mark)
+		must(t, s.DeactivateProvider(ctx, first.ID, "abuse"))
+		good(t, first.ID, nil, never)
+
+		// Its owner removes it: links end, as they do for each Mac that is removed, and what it has earned stays his.
+		mark = hardware(uuid.NewString())
+		first = trusted(t, "studio", mark)
+		second = setUp(t, first.OwnerUserID, "studio", mark)
+		must(t, s.RemoveProvider(ctx, first.OwnerUserID, first.ID))
+		good(t, first.ID, nil, second.SetUpAt)
+
+		// His yes to our question ends the old entry, and it is the same computer: as if we had known it.
+		first = trusted(t, "studio", "")
+		heard(t, first, time.Hour)
+		second = setUp(t, first.OwnerUserID, "studio", "")
+		must(t, s.SameComputer(ctx, first.OwnerUserID, second.ID, first.ID))
+		if got := get(t, first.ID).TrustedBefore(); len(got) != 1 || !got[0].From.Equal(first.BuildTrust.At) || time.Since(got[0].Until).Abs() > time.Minute {
+			t.Errorf("after his yes: %v", got)
+		}
+		if !earns(t, first.ID) || get(t, second.ID).Trusted() {
+			t.Error("after his yes the old one earns nothing, or the new one is trusted")
+		}
+		// One that nobody has trusted has nothing to keep.
+		mark = hardware(uuid.NewString())
+		first = setUp(t, uuid.NewString(), "studio", mark)
+		setUp(t, first.OwnerUserID, "studio", mark)
+		good(t, first.ID, nil, never)
+	})
+
 	t.Run("a question for the check that waits is answered", func(t *testing.T) {
 		owner, mark := uuid.NewString(), hardware(uuid.NewString())
 		first := setUp(t, owner, "studio", mark)
@@ -263,12 +347,24 @@ func testSameComputer(t *testing.T, s Store) {
 		setUp(t, owner, "studio", "")
 		first := setUp(t, owner, "studio", mark)
 		on(t, owner, "studio", "studio (2)")
-		setUp(t, owner, "studio", mark)
+		if got := setUp(t, owner, "studio", mark); got.ID != first.ID {
+			t.Errorf("the number counts as another name: %+v", got)
+		}
 		on(t, owner, "studio", "studio (2)")
-		setUp(t, owner, "", mark)
-		on(t, owner, "studio", "studio (2)")
-		if got := setUp(t, owner, "garage", mark); got.ID != first.ID || got.DisplayName != "garage" {
-			t.Errorf("with another name: %+v", got)
+	})
+
+	t.Run("with another name, or with none, he is asked", func(t *testing.T) {
+		for _, name := range []string{"garage", ""} {
+			owner, mark := uuid.NewString(), hardware(uuid.NewString())
+			first := setUp(t, owner, "studio", mark)
+			heard(t, first, time.Hour)
+			second := setUp(t, owner, name, mark)
+			if q := asked(t, second); second.ID == first.ID || q == nil || q.ID != first.ID {
+				t.Errorf("%q: %+v, he is asked: %+v", name, second, q)
+			}
+			if _, err := s.UpdateLastSeen(ctx, first.ID, first.PublicKey, time.Now().UTC().Add(-time.Hour)); err != nil {
+				t.Errorf("%q: the key of the first one: %v", name, err)
+			}
 		}
 	})
 
@@ -332,12 +428,151 @@ func testSameComputer(t *testing.T, s Store) {
 		if q := asked(t, second); q == nil || q.ID != first.ID || q.Name != "studio" {
 			t.Errorf("he is not asked: %+v", q)
 		}
-		// A third time: the one that is at work stays, the silent one is it.
+		// A third time: there are two with that mark, so he is asked, and about the silent one.
 		heard(t, second, 0)
-		if third := setUp(t, owner, "studio", mark); third.ID != first.ID {
-			t.Errorf("not the silent one: %+v", third)
+		third := setUp(t, owner, "attic", mark)
+		if q := asked(t, third); third.ID == first.ID || third.ID == second.ID || q == nil || q.ID != first.ID {
+			t.Errorf("he is asked about %+v", q)
 		}
-		on(t, owner, "garage", "studio")
+		on(t, owner, "attic", "garage", "studio")
+	})
+
+	// A program that has lost us comes again after a minute at the latest.
+	t.Run("one that was heard a minute ago is at work", func(t *testing.T) {
+		for ago, same := range map[time.Duration]bool{time.Minute: false, 2 * time.Minute: true} {
+			owner, mark := uuid.NewString(), hardware(uuid.NewString())
+			first := setUp(t, owner, "studio", mark)
+			paired(t, s, first.ID, 24*time.Hour)
+			heard(t, first, ago)
+			if second := setUp(t, owner, "studio", mark); (second.ID == first.ID) != same {
+				t.Errorf("silent for %v: one entry: %v, want %v", ago, second.ID == first.ID, same)
+			}
+		}
+	})
+
+	t.Run("after his no nothing is taken without him", func(t *testing.T) {
+		owner, mark := uuid.NewString(), hardware(uuid.NewString())
+		front := setUp(t, owner, "front", mark)
+		heard(t, front, 0)
+		back := setUp(t, owner, "back", mark)
+		heard(t, front, 10*time.Minute)
+		if q := asked(t, back); q == nil || q.ID != front.ID {
+			t.Fatalf("not asked: %+v", q)
+		}
+		must(t, s.OtherComputer(ctx, owner, back.ID))
+		heard(t, back, 9*time.Hour)
+		heard(t, front, 8*time.Hour)
+
+		again := setUp(t, owner, "back", mark)
+		if q := asked(t, again); q == nil || q.ID != back.ID {
+			t.Errorf("he is asked about %+v, want the one with the name", q)
+		}
+		must(t, s.SameComputer(ctx, owner, again.ID, back.ID))
+		on(t, owner, "back", "front")
+		if _, err := s.UpdateLastSeen(ctx, front.ID, front.PublicKey, time.Now().UTC().Add(-time.Hour)); err != nil {
+			t.Errorf("the other computer is thrown out: %v", err)
+		}
+		// It holds for ever, also when the other one has gone.
+		must(t, s.RemoveProvider(ctx, owner, front.ID))
+		heard(t, again, time.Hour)
+		third := setUp(t, owner, "back", mark)
+		if q := asked(t, third); third.ID == again.ID || q == nil || q.ID != again.ID {
+			t.Errorf("the no counts no more: %+v, %+v", third, q)
+		}
+	})
+
+	t.Run("a no to a name says nothing about the mark", func(t *testing.T) {
+		owner, mark := uuid.NewString(), hardware(uuid.NewString())
+		heard(t, setUp(t, owner, "studio", ""), time.Hour)
+		second := setUp(t, owner, "studio", mark)
+		must(t, s.OtherComputer(ctx, owner, second.ID))
+		heard(t, second, time.Hour)
+		if again := setUp(t, owner, "studio", mark); again.ID != second.ID || asked(t, again) != nil {
+			t.Errorf("he is asked again: %+v", again)
+		}
+	})
+
+	t.Run("the old key comes again", func(t *testing.T) {
+		owner, mark := uuid.NewString(), hardware(uuid.NewString())
+		first := setUp(t, owner, "studio", mark)
+		heard(t, first, time.Hour)
+		second := setUp(t, owner, "studio", mark)
+		if second.ID != first.ID {
+			t.Fatal("two entries")
+		}
+		seen := func() time.Time {
+			t.Helper()
+			it, err := s.Program(ctx, second.ID)
+			must(t, err)
+			return it.OldKeySeenAt
+		}
+		if keys := second.KeysBefore(time.Now().Add(time.Minute)); len(keys) != 0 {
+			t.Errorf("a program that ends just now is a second computer: %q", keys)
+		}
+		if keys := second.KeysBefore(time.Now().Add(3 * time.Minute)); len(keys) != 1 || !bytes.Equal(keys[0], first.PublicKey) {
+			t.Errorf("the key from before: %q", keys)
+		}
+		if !seen().IsZero() {
+			t.Error("the page tells of a second computer without one")
+		}
+		for range 2 {
+			must(t, s.OldKeySeen(ctx, second.ID))
+		}
+		if time.Since(seen()).Abs() > time.Minute {
+			t.Errorf("the page does not tell of the second computer: %v", seen())
+		}
+		// He sets that one up, as the page tells him.
+		heard(t, second, time.Hour)
+		other := setUp(t, owner, "studio", mark)
+		if other.ID == second.ID {
+			t.Fatal("the second computer has taken the entry of the first")
+		}
+		if !seen().IsZero() {
+			t.Error("the page still tells of it")
+		}
+		heard(t, other, 2*time.Hour)
+		if third := setUp(t, owner, "studio", mark); third.ID == second.ID || third.ID == other.ID {
+			t.Error("an entry was taken without him")
+		}
+		if err := s.OldKeySeen(ctx, uuid.NewString()); err != nil && !errors.Is(err, ErrNotFound) {
+			t.Error(err)
+		}
+	})
+
+	t.Run("the old key is paired again", func(t *testing.T) {
+		owner, mark := uuid.NewString(), hardware(uuid.NewString())
+		first := setUp(t, owner, "studio", mark)
+		second := setUp(t, owner, "studio", mark)
+		back := &Provider{DisplayName: "studio", PublicKey: first.PublicKey, Hardware: mark}
+		must(t, s.Pair(ctx, issue(t, owner), back))
+		if second.ID != first.ID || back.ID == first.ID {
+			t.Fatal("two computers with two keys have one entry")
+		}
+		on(t, owner, "studio", "studio (2)")
+		must(t, s.RemoveProvider(ctx, owner, back.ID))
+		heard(t, second, time.Hour)
+		if third := setUp(t, owner, "studio", mark); third.ID == first.ID || third.ID == back.ID {
+			t.Error("an entry was taken without him")
+		}
+	})
+
+	t.Run("after his yes there is one, and next time nobody is asked", func(t *testing.T) {
+		for _, name := range []string{"studio", "garage"} {
+			owner, mark := uuid.NewString(), hardware(uuid.NewString())
+			first := setUp(t, owner, "studio", mark)
+			heard(t, first, 0)
+			second := setUp(t, owner, name, mark)
+			if second.ID == first.ID {
+				t.Fatal("one entry only")
+			}
+			heard(t, first, time.Hour)
+			must(t, s.SameComputer(ctx, owner, second.ID, first.ID))
+			on(t, owner, name) // the name that the computer has now, without a number
+			heard(t, second, time.Hour)
+			if third := setUp(t, owner, name, mark); third.ID != second.ID {
+				t.Errorf("%q: he is asked again: %+v", name, third)
+			}
+		}
 	})
 
 	t.Run("one that was only paired is not at work", func(t *testing.T) {
@@ -360,7 +595,7 @@ func testSameComputer(t *testing.T, s Store) {
 		on(t, owner, "studio")
 	})
 
-	t.Run("one on his page goes before one that he has removed", func(t *testing.T) {
+	t.Run("one that he has removed counts too, and he is asked about the one on his page", func(t *testing.T) {
 		owner, mark := uuid.NewString(), hardware(uuid.NewString())
 		gone := setUp(t, owner, "studio", mark)
 		heard(t, gone, 0)
@@ -370,8 +605,9 @@ func testSameComputer(t *testing.T, s Store) {
 		}
 		must(t, s.RemoveProvider(ctx, owner, gone.ID))
 		heard(t, stays, time.Hour)
-		if got := setUp(t, owner, "studio", mark); got.ID != stays.ID {
-			t.Errorf("the removed one came back next to the other: %+v", got)
+		got := setUp(t, owner, "studio", mark)
+		if q := asked(t, got); got.ID == gone.ID || got.ID == stays.ID || q == nil || q.ID != stays.ID {
+			t.Errorf("%+v, he is asked about %+v", got, q)
 		}
 	})
 
@@ -529,6 +765,24 @@ func testSameComputer(t *testing.T, s Store) {
 		}
 		on(t, owner, "studio", "studio (2)")
 	})
+}
+
+// paired moves the last pairing of a machine into the past.
+func paired(t *testing.T, s Store, id string, ago time.Duration) {
+	t.Helper()
+	at := time.Now().UTC().Add(-ago)
+	switch s := s.(type) {
+	case *memStore:
+		for _, pt := range s.tokens {
+			if pt.ConsumedBy == id {
+				pt.ConsumedAt = &at
+			}
+		}
+	case *pgStore:
+		if _, err := s.pool.Exec(context.Background(), `UPDATE pairing_tokens SET consumed_at = $2 WHERE consumed_by = $1`, id, at); err != nil {
+			t.Fatal(err)
+		}
+	}
 }
 
 func primaries(t *testing.T, s Store, owner string) (n int) {

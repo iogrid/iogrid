@@ -39,6 +39,7 @@ func TestPgStore_NothingIsLeftOfAnOwner(t *testing.T) {
 		"ai_listeners":     "the number of a computer and what an operator has chosen for it; EndOwner deletes it all the same",
 		"earnings_entries": "the number of a computer and what it did",
 		"programs":         "the number of a computer and its version",
+		"programs_before":  "the number of a computer and until when what it had earned was good; EndOwner empties the key",
 		"program_orders":   "what an operator has ordered for computers",
 		"proofs":           "the last proof a computer showed of itself, by its provider id; EndOwner deletes it with the computer",
 		"room_challenges":  "what a proof must cover, by the computer's provider id; EndOwner deletes it with the computer",

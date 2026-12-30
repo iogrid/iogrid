@@ -23,6 +23,7 @@ const removedByOwner = "the owner has removed the machine"
 func remove(p *Provider) AuditEvent {
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	p.RemovedAt, p.IsPrimary, p.BuildTrust, p.PausedAt = now, false, BuildTrust{}, time.Time{}
+	p.before = withoutTrust(p.before)
 	if p.Check.Open() {
 		answerCheck(p, false, removedByOwner, now)
 	}
@@ -116,6 +117,9 @@ func (p *pgStore) removeProvider(ctx context.Context, ownerUserID, idStr string,
 			if err := saveAnswer(ctx, tx, pr, ownerUserID); err != nil {
 				return err
 			}
+		}
+		if err := saveBefore(ctx, tx, pr); err != nil {
+			return err
 		}
 		if err := after(tx, pr, wasPrimary); err != nil {
 			return err

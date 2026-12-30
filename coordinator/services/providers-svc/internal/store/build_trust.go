@@ -68,13 +68,17 @@ func earns(p *Provider, words []AuditEvent) bool {
 func (m *memStore) Earns(_ context.Context, p *Provider) (bool, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	var words []AuditEvent
+	return earns(p, m.wordsOf(p.ID)), nil
+}
+
+// wordsOf are the audit entries of a mark. The caller holds the lock.
+func (m *memStore) wordsOf(id string) (words []AuditEvent) {
 	for _, e := range slices.Backward(m.audits) {
-		if e.ProviderID == p.ID && e.Metadata["transition"] == "build_trust" {
+		if e.ProviderID == id && e.Metadata["transition"] == "build_trust" {
 			words = append(words, e)
 		}
 	}
-	return earns(p, words), nil
+	return words
 }
 
 func (p *pgStore) Earns(ctx context.Context, q *Provider) (bool, error) {
@@ -82,8 +86,15 @@ func (p *pgStore) Earns(ctx context.Context, q *Provider) (bool, error) {
 	if err != nil {
 		return false, ErrNotFound
 	}
+	return earnsNow(ctx, p.pool, id, q)
+}
+
+// earnsNow is that, also within a transaction.
+func earnsNow(ctx context.Context, db interface {
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+}, id uuid.UUID, q *Provider) (bool, error) {
 	// Nothing but the newest word of an administrator counts, and whether a pairing came after it.
-	rows, err := p.pool.Query(ctx, `
+	rows, err := db.Query(ctx, `
 		(SELECT occurred_at, metadata FROM audit_events
 		  WHERE provider_id = $1 AND metadata->>'transition' = 'build_trust' AND metadata->>'by' <> $2
 		  ORDER BY occurred_at DESC, id DESC LIMIT 1)
@@ -113,8 +124,14 @@ func markTrust(p *Provider, trusted bool, by, reason string) (AuditEvent, error)
 		return AuditEvent{}, ErrNotTrustable
 	}
 	p.BuildTrust = BuildTrust{}
-	if trusted {
+	switch {
+	case trusted:
 		p.BuildTrust = BuildTrust{At: now, By: by, Key: p.PublicKey}
+	case by != bySetUp && by != byPairing: // a no of ioGrid is one to all that came from this entry
+		p.before = withoutTrust(p.before)
+		for i := range p.before {
+			p.before[i].Earned = false
+		}
 	}
 	answerCheck(p, trusted, reason, now)
 	return AuditEvent{
@@ -179,6 +196,11 @@ func (p *pgStore) SetBuildTrust(ctx context.Context, idStr string, trusted bool,
 		}
 		if out.Check != before {
 			if err := saveAnswer(ctx, tx, out, by); err != nil {
+				return err
+			}
+		}
+		if !trusted {
+			if err := saveBefore(ctx, tx, out); err != nil {
 				return err
 			}
 		}

@@ -30,6 +30,7 @@ import (
 	"io"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -75,18 +76,34 @@ func Token(providerID string, key *ecdsa.PrivateKey) (string, error) {
 	return prefix + providerID + "." + hex.EncodeToString(sig), nil
 }
 
-// Verify checks a token and returns the id of the provider it belongs to.
-func Verify(ctx context.Context, token string, keys KeyFunc) (string, error) {
+// parts reads the id and the signature of a token.
+func parts(token string) (id string, sig []byte, ok bool) {
 	rest, ok := strings.CutPrefix(token, prefix)
 	if !ok {
-		return "", ErrInvalid
+		return "", nil, false
 	}
 	id, sigHex, ok := strings.Cut(rest, ".")
 	if !ok || !idRe.MatchString(id) {
-		return "", ErrInvalid
+		return "", nil, false
 	}
 	sig, err := hex.DecodeString(sigHex)
-	if err != nil {
+	return id, sig, err == nil
+}
+
+// SignedBy returns the provider that a token names if one of the keys of that provider has made it, and else "". It
+// lets nobody in: providers-svc asks it for keys that count no more.
+func SignedBy(token string, keysOf func(providerID string) [][]byte) string {
+	id, sig, ok := parts(token)
+	if !ok || !slices.ContainsFunc(keysOf(id), func(key []byte) bool { return signed(key, id, sig) }) {
+		return ""
+	}
+	return id
+}
+
+// Verify checks a token and returns the id of the provider it belongs to.
+func Verify(ctx context.Context, token string, keys KeyFunc) (string, error) {
+	id, sig, ok := parts(token)
+	if !ok {
 		return "", ErrInvalid
 	}
 	der, err := keys(ctx, id)

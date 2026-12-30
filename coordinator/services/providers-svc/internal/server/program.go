@@ -231,7 +231,14 @@ type MachineProgram struct {
 	// SameAs is there while its owner is asked whether this is a machine from before, set up again. His answers are
 	// removeProvider and otherComputer.
 	SameAs *sameAs `json:"same_as,omitempty"`
+	// OldKeySeenAt is there while another computer says that it is this one, with the key that this one had before it
+	// was set up again: when it said so last. The owner reads what to do.
+	OldKeySeenAt *time.Time `json:"old_key_seen_at,omitempty"`
 }
+
+// tellsOldKey is how long after its last sign the owner reads of a computer with an old key. It says something every
+// minute while it is on, and most are off at night.
+const tellsOldKey = 24 * time.Hour
 
 type sameAs struct {
 	ID     string    `json:"id"`
@@ -253,6 +260,9 @@ func viewOf(orders []store.ProgramOrder, p store.Program, now time.Time) Machine
 	}
 	if p.SameAs != nil {
 		out.SameAs = &sameAs{ID: p.SameAs.ID, Name: p.SameAs.Name, SeenAt: p.SameAs.SeenAt}
+	}
+	if !p.OldKeySeenAt.IsZero() && now.Sub(p.OldKeySeenAt) < tellsOldKey {
+		out.OldKeySeenAt = &p.OldKeySeenAt
 	}
 	if p.SaidAt.IsZero() {
 		out.State = "old"

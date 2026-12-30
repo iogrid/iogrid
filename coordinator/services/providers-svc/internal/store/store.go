@@ -147,6 +147,11 @@ type Provider struct {
 	sameAs string
 	// SetUpAt is when it got its key by being set up again; zero: it still has its first one. Pair alone changes it.
 	SetUpAt time.Time
+	// before are the programs that had this entry earlier, the oldest first. twoComputers and oldKeySeenAt: see
+	// OldKeySeen.
+	before       []programBefore
+	twoComputers bool
+	oldKeySeenAt time.Time
 }
 
 // SchedulingConfig is the persisted desired-state for a single provider.
@@ -302,8 +307,12 @@ type Store interface {
 	// token which it has not used before.
 	//
 	// A machine that is set up again has a new key. With the mark of the hardware in p.Hardware it goes on with the
-	// entry that the owner has of it, see same_computer.go.
+	// entry that the owner has of it where nothing speaks against that, see same_computer.go.
 	Pair(ctx context.Context, token string, p *Provider) error
+	// OldKeySeen keeps that a program has spoken with one of the KeysBefore of a machine: the key that ended when the
+	// machine was set up again is still at work somewhere. So there are two computers, and one had the entry of the
+	// other. Its owner reads that on his page, and from then on he is asked each time.
+	OldKeySeen(ctx context.Context, id string) error
 	// PairingOwner says to whose account Pair would add the machine with this
 	// key, and changes nothing. ErrTokenInvalid as for Pair.
 	PairingOwner(ctx context.Context, token string, publicKey []byte) (string, error)
@@ -456,6 +465,7 @@ func (m *memStore) UpdateProvider(_ context.Context, p *Provider) error {
 	}
 	copy.BuildTrust, copy.Check, copy.RemovedAt, copy.PausedAt = was.BuildTrust, was.Check, was.RemovedAt, was.PausedAt
 	copy.Hardware, copy.mark, copy.sameAs, copy.SetUpAt = "", was.mark, was.sameAs, was.SetUpAt
+	copy.before, copy.twoComputers, copy.oldKeySeenAt = was.before, was.twoComputers, was.oldKeySeenAt
 	m.providers[p.ID] = &copy
 	return nil
 }
@@ -703,11 +713,13 @@ func mergePaired(p *Provider, owned []*Provider, now time.Time, last lastPairing
 			p.mark = was.mark
 		}
 		p.sameAs, p.SetUpAt = was.sameAs, was.SetUpAt
+		p.before, p.twoComputers, p.oldKeySeenAt = was.before, was.twoComputers, was.oldKeySeenAt
 		if name == "" { // the computer does not say it, and it has one
 			name = was.DisplayName
 		}
 	} else {
-		p.sameAs = maybeSame(p, owned)
+		p.sameAs = maybeSame(p, owned, now)
+		besides(p, owned)
 	}
 	taken := make(map[string]bool, len(owned))
 	for _, q := range owned {
@@ -763,7 +775,8 @@ func (m *memStore) pair(token string, p *Provider) (events []AuditEvent, err err
 		return nil, err
 	}
 	if was != nil && !bytes.Equal(was.PublicKey, p.PublicKey) {
-		events = setUpAgain(p, was)
+		events = setUpAgain(p, was, earns(was, m.wordsOf(was.ID)))
+		m.ai = slices.DeleteFunc(m.ai, func(c AIComputer) bool { return c.ProviderID == p.ID })
 		m.programs[p.ID] = Program{Always: m.programs[p.ID].Always}
 	}
 	stored := *p

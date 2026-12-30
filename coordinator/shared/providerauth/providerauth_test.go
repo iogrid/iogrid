@@ -74,6 +74,37 @@ func TestVerify(t *testing.T) {
 	}
 }
 
+func TestSignedBy(t *testing.T) {
+	keyA, derA := newKey(t)
+	keyB, derB := newKey(t)
+	fromA, _ := Token(provA, keyA)
+	fromB, _ := Token(provA, keyB)
+	of := func(keys ...[]byte) func(string) [][]byte {
+		return func(id string) [][]byte {
+			if id != provA {
+				t.Errorf("asked for %q", id)
+			}
+			return keys
+		}
+	}
+	for name, c := range map[string]struct {
+		token string
+		keys  [][]byte
+		want  string
+	}{
+		"one of two":   {fromA, [][]byte{derB, derA}, provA},
+		"none of them": {fromB, [][]byte{derA, {}}, ""},
+		"no key there": {fromA, nil, ""},
+		"no token":     {"iog_1", [][]byte{derA}, ""},
+		"half a token": {fromA[:60], [][]byte{derA}, ""},
+		"empty":        {"", [][]byte{derA}, ""},
+	} {
+		if got := SignedBy(c.token, of(c.keys...)); got != c.want {
+			t.Errorf("%s: %q, want %q", name, got, c.want)
+		}
+	}
+}
+
 // The same format made without this package: OpenSSL signed the message with a
 // key that no longer exists. The daemon signs with ring, in Rust.
 func TestVerifyForeignSignature(t *testing.T) {

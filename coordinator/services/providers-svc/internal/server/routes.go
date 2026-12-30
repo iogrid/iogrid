@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"log/slog"
 	"net/http"
+	"time"
 
 	"connectrpc.com/connect"
 	"github.com/go-chi/chi/v5"
@@ -41,6 +42,8 @@ type Deps struct {
 	// Released answers whether there is a signed package of a version.
 	Released Released
 	Log      *slog.Logger
+	// Now is the clock for what a program with an old key does; nil: time.Now.
+	Now func() time.Time
 }
 
 // LargerBodies are the services that count each message themselves: see limit in Mount.

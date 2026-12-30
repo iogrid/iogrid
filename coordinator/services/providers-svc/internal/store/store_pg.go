@@ -323,7 +323,9 @@ func scanProvider(row pgx.Row) (*Provider, error) {
 		mark                 []byte
 		sameAs               *uuid.UUID
 		setUpAt              *time.Time
-		check                []byte
+		two                  bool
+		oldKeySeenAt         *time.Time
+		check, before        []byte
 	)
 	if err := row.Scan(
 		&id, &owner, &displayName, &status,
@@ -336,7 +338,7 @@ func scanProvider(row pgx.Row) (*Provider, error) {
 		&publicKey, &registeredAt, &lastSeenAt,
 		&isPrimary, &hostMacosVersion, &androidBuild,
 		&program, &internet, &cards,
-		&trustedAt, &trustedBy, &trust.Key, &removedAt, &pausedAt, &mark, &sameAs, &setUpAt, &check,
+		&trustedAt, &trustedBy, &trust.Key, &removedAt, &pausedAt, &mark, &sameAs, &setUpAt, &two, &oldKeySeenAt, &check, &before,
 	); err != nil {
 		return nil, err
 	}
@@ -344,6 +346,10 @@ func scanProvider(row pgx.Row) (*Provider, error) {
 		cards = nil // as everywhere else
 	}
 	asked, err := scanCheck(check)
+	if err != nil {
+		return nil, err
+	}
+	programsBefore, err := scanBefore(before)
 	if err != nil {
 		return nil, err
 	}
@@ -362,6 +368,8 @@ func scanProvider(row pgx.Row) (*Provider, error) {
 		BuildTrust:   trust,
 		Check:        asked,
 		mark:         mark,
+		before:       programsBefore,
+		twoComputers: two,
 		HostInfo: HostInfo{
 			Platform:        Platform(strPtr(platform)),
 			Architecture:    strPtr(arch),
@@ -405,6 +413,9 @@ func scanProvider(row pgx.Row) (*Provider, error) {
 	if setUpAt != nil {
 		p.SetUpAt = setUpAt.UTC()
 	}
+	if oldKeySeenAt != nil {
+		p.oldKeySeenAt = oldKeySeenAt.UTC()
+	}
 	if sameAs != nil {
 		p.sameAs = sameAs.String()
 	}
@@ -422,7 +433,8 @@ const selectProviderCols = `
 	public_key, registered_at, last_seen_at,
 	is_primary, host_macos_version, android_build_enabled,
 	program_enabled, internet_enabled, cards,
-	build_trusted_at, build_trusted_by, build_trusted_key, removed_at, paused_at, computer_mark, maybe_same_as, set_up_at, ` + selectCheck
+	build_trusted_at, build_trusted_by, build_trusted_key, removed_at, paused_at, computer_mark, maybe_same_as, set_up_at,
+	two_computers, old_key_seen_at, ` + selectCheck + `, ` + selectBefore
 
 func (p *pgStore) GetProvider(ctx context.Context, idStr string) (*Provider, error) {
 	id, err := parseUUID("id", idStr)
@@ -726,6 +738,16 @@ func (p *pgStore) Pair(ctx context.Context, token string, pr *Provider) error {
 	}
 	if _, err := tx.Exec(ctx, `UPDATE providers SET computer_mark = $2, maybe_same_as = $3 WHERE id = $1`, pr.ID, pr.mark, nullUUID(pr.sameAs)); err != nil {
 		return fmt.Errorf("keep the mark of the hardware: %w", err)
+	}
+	if was == nil && len(pr.mark) > 0 {
+		for _, q := range append(owned, pr) {
+			if !bytes.Equal(q.mark, pr.mark) {
+				continue
+			}
+			if _, err := tx.Exec(ctx, `UPDATE providers SET two_computers = $2, old_key_seen_at = $3 WHERE id = $1`, q.ID, q.twoComputers, nullTime(q.oldKeySeenAt)); err != nil {
+				return fmt.Errorf("keep that two computers have one mark: %w", err)
+			}
+		}
 	}
 	if _, err := tx.Exec(ctx, `
 		UPDATE pairing_tokens

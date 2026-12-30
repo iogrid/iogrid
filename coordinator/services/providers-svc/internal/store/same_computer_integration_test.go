@@ -160,6 +160,7 @@ func TestSameComputer_WhatIsStored(t *testing.T) {
 	for _, sql := range []string{
 		`INSERT INTO proofs (provider_id, kind, level, shown_at) VALUES ($1, 'a kind', 'sealed', NOW())`,
 		`INSERT INTO room_challenges (provider_id, run, sha256, made_at) VALUES ($1, 'a run', '\x00', NOW())`,
+		`INSERT INTO ai_computers (provider_id, version, said_at, report) VALUES ($1, 'a version', NOW(), '{}')`,
 	} {
 		for _, p := range []*Provider{first, theirs} {
 			if _, err := pool.Exec(ctx, sql, p.ID); err != nil {
@@ -170,7 +171,7 @@ func TestSameComputer_WhatIsStored(t *testing.T) {
 	if again := pair(ownerA); again.ID != first.ID {
 		t.Fatal("not the same entry")
 	}
-	for _, table := range []string{"proofs", "room_challenges"} {
+	for _, table := range []string{"proofs", "room_challenges", "ai_computers"} {
 		var mine, others int
 		if err := pool.QueryRow(ctx, fmt.Sprintf(`SELECT COUNT(*) FILTER (WHERE provider_id = $1), COUNT(*) FILTER (WHERE provider_id = $2) FROM %s`, table),
 			first.ID, theirs.ID).Scan(&mine, &others); err != nil || mine != 0 || others != 1 {
@@ -178,11 +179,18 @@ func TestSameComputer_WhatIsStored(t *testing.T) {
 		}
 	}
 
+	if err := a.s.OldKeySeen(ctx, first.ID); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := a.s.(Leaver).EndOwner(ctx, ownerA); err != nil {
 		t.Fatal(err)
 	}
-	if left := stored(first.ID); left != "" {
-		t.Errorf("the mark of an owner who has left: %s", left)
+	var left int
+	if err := pool.QueryRow(ctx, `
+		SELECT (SELECT COUNT(*) FROM programs_before WHERE provider_id = $1 AND public_key <> '')
+		     + (SELECT COUNT(*) FROM providers WHERE id = $1 AND (computer_mark IS NOT NULL OR two_computers OR old_key_seen_at IS NOT NULL))`,
+		first.ID).Scan(&left); err != nil || left != 0 {
+		t.Errorf("%d rows still tell of the computers of an owner who has left, %v", left, err)
 	}
 	if stored(theirs.ID) != two {
 		t.Error("the mark at the other owner has gone")

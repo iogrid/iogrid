@@ -3,17 +3,21 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
 	"connectrpc.com/connect"
+	"github.com/go-chi/chi/v5"
 
 	commonv1 "github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/common/v1"
 	providersv1 "github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/providers/v1"
 	"github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/providers/v1/providersv1connect"
 	"github.com/iogrid/iogrid/coordinator/services/providers-svc/internal/store"
+	"github.com/iogrid/iogrid/coordinator/shared/providerauth"
 )
 
 // setUpAgain gives the machine to another key, as a pairing with the same mark does.
@@ -91,6 +95,108 @@ func TestSetUpAgain_TheOldKeyEnds(t *testing.T) {
 	}
 	if _, body := call(t, http.MethodGet, url, svcToken, ""); !strings.Contains(body, `"set_up_at":"`) {
 		t.Errorf("workloads-svc does not read it: %s", body)
+	}
+}
+
+// What the other services read of a machine that was trusted and set up again: billing-svc pays what was earned until
+// then, and build-gateway keeps the links.
+func TestSetUpAgain_WhatWasDoneStaysGood(t *testing.T) {
+	base, st := startGuarded(t, svcToken)
+	mark, ctx := store.ReadHardwareMark(strings.Repeat("c6", 32)), context.Background()
+	tok, err := st.IssuePairingToken(ctx, owner, "", time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := &store.Provider{DisplayName: "mac", PublicKey: []byte("a key"), Hardware: mark}
+	if err := st.Pair(ctx, tok, p); err != nil {
+		t.Fatal(err)
+	}
+	url := base + "/internal/v1/providers/" + p.ID + "/build-trust"
+	read := func() (out buildTrust) {
+		t.Helper()
+		code, body := call(t, http.MethodGet, url, svcToken, "")
+		if err := json.Unmarshal([]byte(body), &out); code != http.StatusOK || err != nil {
+			t.Fatalf("%d %s", code, body)
+		}
+		return out
+	}
+	trusted, err := st.SetBuildTrust(ctx, p.ID, true, stranger, "looked at it")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := read(); !got.Earns || got.EarnedUntil != nil || got.TrustedBefore != nil {
+		t.Errorf("before: %+v", got)
+	}
+	again := setUpAgain(t, st, p.ID, strings.Repeat("c6", 32))
+	got := read()
+	if got.Trusted || got.TrustedAt != nil || got.Earns || got.EarnedUntil == nil || !got.EarnedUntil.Equal(again.SetUpAt) ||
+		len(got.TrustedBefore) != 1 || !got.TrustedBefore[0].From.Equal(trusted.BuildTrust.At) || !got.TrustedBefore[0].Until.Equal(again.SetUpAt) {
+		t.Errorf("after it was set up again: %+v", got)
+	}
+}
+
+// Two copies of one disk have one mark and one name, and one of them sleeps while the other is set up. When it wakes,
+// its key is refused, and that is what tells us that there are two: the owner reads it, and what to do.
+func TestTheOldKeyComesAgain(t *testing.T) {
+	base, st := startGuarded(t, svcToken)
+	mark, ctx := strings.Repeat("c5", 32), context.Background()
+	id, cred := pair(t, base, st, "mac")
+	p, err := st.GetProvider(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tok, err := st.IssuePairingToken(ctx, owner, "", time.Minute)
+	if err == nil {
+		err = st.Pair(ctx, tok, &store.Provider{DisplayName: "mac", PublicKey: p.PublicKey, Hardware: store.ReadHardwareMark(mark)})
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	setUpAgain(t, st, id, mark)
+
+	// The same store under a clock that goes ahead.
+	var ahead time.Duration
+	r := chi.NewRouter()
+	MountGuarded(Deps{Store: st, Released: releasedHere, Log: slog.New(slog.DiscardHandler), Now: func() time.Time { return time.Now().Add(ahead) }}, svcToken)(r)
+	srv := httptest.NewServer(r)
+	defer srv.Close()
+	speaks := func(what, cred string) {
+		t.Helper()
+		if code, body := call(t, http.MethodPost, srv.URL+"/api/v1/providers/"+id+"/capabilities", cred, `{}`); code != http.StatusUnauthorized || strings.Contains(body, "second") {
+			t.Errorf("%s: %d %s, want 401 and nothing more", what, code, body)
+		}
+	}
+	reads := func(what string, want bool) {
+		t.Helper()
+		_, body := call(t, http.MethodGet, srv.URL+"/internal/v1/programs?owner="+owner, svcToken, "")
+		if strings.Contains(body, "old_key_seen_at") != want {
+			t.Errorf("%s: the owner reads of it: %v, want %v: %s", what, !want, want, body)
+		}
+	}
+	speaks("the program from before while it ends", cred)
+	reads("while it ends", false)
+	ahead = 3 * time.Minute
+	stranger, _ := newKey(t)
+	forged, err := providerauth.Token(id, stranger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	speaks("a key that it never had", forged)
+	speaks("no credential", "iogridp1."+id+".00")
+	reads("after a forged one", false)
+	speaks("the second computer", cred)
+	reads("after the second computer", true)
+}
+
+func TestOwnerReadsOfASecondComputerForADay(t *testing.T) {
+	now := time.Now()
+	for ago, want := range map[time.Duration]bool{0: true, 23 * time.Hour: true, 25 * time.Hour: false} {
+		if got := viewOf(nil, store.Program{OldKeySeenAt: now.Add(-ago)}, now).OldKeySeenAt != nil; got != want {
+			t.Errorf("%v later: %v, want %v", ago, got, want)
+		}
+	}
+	if viewOf(nil, store.Program{}, now).OldKeySeenAt != nil {
+		t.Error("there never was one")
 	}
 }
 

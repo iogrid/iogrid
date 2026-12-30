@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -19,7 +21,12 @@ import (
 // one of his codes, the same mark lets the new program go on with the entry that is there. What belongs to the
 // computer and its owner stays: the id, the name, the history, what it has earned, what he has set on the website.
 // What belongs to the program that was there ends: its key, each yes that was given at the computer, and the yes of
-// ioGrid to private apps. For a computer without a mark its owner is asked, see SameAs.
+// ioGrid to private apps. All of this ends for what comes after: what that program had done by then stays as good as it
+// was, see programBefore.
+//
+// Two computers can have one mark, for example two copies of one disk. So this happens without a question only where
+// nothing speaks against it, see sameComputer. In every other case, and for a computer without a mark, its owner is
+// asked, see SameAs.
 
 // HardwareMark is the mark as a program has sent it: a hash over the number of the hardware. It shows itself in no
 // log and in no answer, and it is not stored: see of.
@@ -57,8 +64,9 @@ func (m HardwareMark) of(owner string) []byte {
 }
 
 const (
-	// speaks is how long a program that runs is silent at most. It says something every five seconds.
-	speaks = 15 * time.Second
+	// speaks is how long a program that runs is silent at most. It says something every five seconds, and when it
+	// has lost us it waits up to a minute before it comes again (daemon/crates/transport/src/lib.rs).
+	speaks = 90 * time.Second
 	// silent is how long a machine has not been heard when its owner is asked about it.
 	silent = 5 * time.Minute
 	// changesOver is how long the program from before may still speak after the new one is there. One that speaks
@@ -78,21 +86,85 @@ var ErrAnotherComputer = errors.New("store: the machine from before is still at 
 // lastPairing tells when a machine was paired last, and whether another owner has an entry with the same key.
 type lastPairing func(q *Provider) (at time.Time, elsewhere bool, err error)
 
-// sameComputer finds the entry with which p goes on: the same hardware, set up again. nil: there is none.
+// programBefore is a program that had an entry until the computer was set up again. What it has done by EndedAt was
+// done by a computer that ioGrid had looked at, or not, and that does not change any more.
+type programBefore struct {
+	Key     []byte    `json:"key"`
+	EndedAt time.Time `json:"ended_at"`
+	// TrustedFrom is since when it was trusted when it ended (Provider.Trusted); zero: it was not.
+	TrustedFrom time.Time `json:"trusted_from"`
+	// Earned: what had been earned until then was good to be paid (Store.Earns).
+	Earned bool `json:"earned"`
+}
+
+// Period is a time in which a machine was a trusted one: what was begun and finished in it stays good.
+type Period struct {
+	From  time.Time `json:"from"`
+	Until time.Time `json:"until"`
+}
+
+// TrustedBefore are the times in which programs from before were trusted. A no of ioGrid ends them, and so does the
+// owner who removes the machine; that it was set up again does not.
+func (p *Provider) TrustedBefore() (out []Period) {
+	for _, b := range p.before {
+		if !b.TrustedFrom.IsZero() && !p.Stopped() {
+			out = append(out, Period{From: b.TrustedFrom, Until: b.EndedAt})
+		}
+	}
+	return out
+}
+
+// EarnedUntil says until when all that the machine has earned is good to be paid, although Earns says no now: it was
+// good when the program ended that had earned it. Zero: nothing is.
+func (p *Provider) EarnedUntil() (at time.Time) {
+	for _, b := range p.before {
+		if b.Earned && !p.Stopped() && b.EndedAt.After(at) {
+			at = b.EndedAt
+		}
+	}
+	return at
+}
+
+func withoutTrust(before []programBefore) []programBefore {
+	out := slices.Clone(before)
+	for i := range out {
+		out[i].TrustedFrom = time.Time{}
+	}
+	return out
+}
+
+// ends is what stays known of the program that has p now, when it ends at now.
+func ends(p *Provider, earned bool, now time.Time) []programBefore {
+	b := programBefore{Key: p.PublicKey, EndedAt: now, Earned: earned}
+	if p.Trusted() {
+		b.TrustedFrom = p.BuildTrust.At
+	}
+	return append(slices.Clone(p.before), b)
+}
+
+// sameComputer finds the entry with which p goes on without a question: the same hardware, set up again. nil: there is
+// none, and maybeSame says of which one the owner is asked.
 //
-//   - One that ioGrid has stopped stays stopped: ErrBlocked, as for its old key.
-//   - One whose program speaks right now is not taken: that is a copy of a disk, or two computers with one number.
-//     To take it would throw a computer out that works. Its owner is asked later, when it has gone silent. Whoever
-//     was only paired, and has never spoken since, is no such one: of two pairings at once one entry is left.
-//   - One whose key another owner has too is not taken: who may ask for the check of that key is read from its
-//     entries (ErrPairedAway).
-//   - One that its owner has removed comes back, as it does with its old key: the website has promised him that. But
-//     one that stands on his page goes first.
+// Nothing may speak against it, for a copy of a disk has the same mark, and to take the entry of a computer that works
+// throws it out:
+//
+//   - It is the only entry of the owner with this mark, also among those that he has removed. One that he has removed
+//     comes back like this, as it does with its old key: the website has promised him that.
+//   - It has the name that the computer says.
+//   - It is silent. Whoever was only paired, and has never spoken since, is silent: of two pairings at once one entry
+//     is left.
+//   - Nobody knows of a second computer: its owner has never said no to this question, and no old key was heard next to
+//     the new one (OldKeySeen).
+//   - Its key is not at another owner too: who may ask for the check of that key is read from its entries
+//     (ErrPairedAway).
+//
+// Where one of them is stopped by ioGrid, the computer stays stopped: ErrBlocked, as for its old key.
 func sameComputer(p *Provider, owned []*Provider, now time.Time, last lastPairing) (*Provider, error) {
 	if len(p.mark) == 0 {
 		return nil, nil
 	}
-	var best *Provider
+	var it *Provider
+	only := true
 	for _, q := range owned {
 		if !bytes.Equal(q.mark, p.mark) {
 			continue
@@ -100,29 +172,49 @@ func sameComputer(p *Provider, owned []*Provider, now time.Time, last lastPairin
 		if q.Stopped() {
 			return nil, ErrBlocked
 		}
-		at, elsewhere, err := last(q)
-		if err != nil {
-			return nil, err
-		}
-		atWork := !q.Removed() && q.LastSeenAt.After(at) && now.Sub(q.LastSeenAt) < speaks
-		if elsewhere || atWork {
+		only, it = it == nil, q
+	}
+	if it == nil || !only || it.twoComputers || it.had(p.PublicKey) || !sameName(p, it) {
+		return nil, nil
+	}
+	at, elsewhere, err := last(it)
+	if err != nil {
+		return nil, err
+	}
+	if elsewhere || !it.Removed() && it.LastSeenAt.After(at) && now.Sub(it.LastSeenAt) < speaks {
+		return nil, nil
+	}
+	return it, nil
+}
+
+// had reports whether an earlier program of this entry had the key.
+func (p *Provider) had(key []byte) bool {
+	return slices.ContainsFunc(p.before, func(b programBefore) bool { return bytes.Equal(b.Key, key) })
+}
+
+// besides is for a new entry p that has the mark of others: what is known of two computers with this mark holds for p
+// as well. The key of an earlier program that is paired again is the proof that there are two. What the page has said
+// about an old key is done with p.
+func besides(p *Provider, owned []*Provider) {
+	for _, q := range owned {
+		if len(p.mark) == 0 || !bytes.Equal(q.mark, p.mark) {
 			continue
 		}
-		if best == nil || best.Removed() && !q.Removed() || best.Removed() == q.Removed() && q.LastSeenAt.After(best.LastSeenAt) {
-			best = q
-		}
+		q.twoComputers = q.twoComputers || q.had(p.PublicKey)
+		p.twoComputers = p.twoComputers || q.twoComputers
+		q.oldKeySeenAt = time.Time{}
 	}
-	return best, nil
 }
 
 // setUpAgain takes from p what belonged to the program that was there before, and returns the audit entries. was is
-// the entry until now, p the one that goes on.
-func setUpAgain(p, was *Provider) []AuditEvent {
+// the entry until now, p the one that goes on, and earned what Earns said of was.
+func setUpAgain(p, was *Provider, earned bool) []AuditEvent {
 	// Each yes that was given at the computer. The new program asks there again, and says what it was told.
 	p.Capabilities = Capability{}
 	p.HostInfo.DaemonVersion = ""
 	p.SetUpAt = p.LastSeenAt // which is the time of this pairing
 	p.BuildTrust, p.Check = was.BuildTrust, was.Check
+	p.before = ends(was, earned, p.SetUpAt)
 	events := []AuditEvent{{
 		ID:         uuid.NewString(),
 		ProviderID: p.ID,
@@ -147,7 +239,14 @@ func takeOver(ctx context.Context, tx pgx.Tx, p, was *Provider) ([]AuditEvent, e
 	if was, err = lockProvider(ctx, tx, id); err != nil {
 		return nil, fmt.Errorf("lock the entry of a machine that was set up again: %w", err)
 	}
-	events := setUpAgain(p, was)
+	earned, err := earnsNow(ctx, tx, id, was)
+	if err != nil {
+		return nil, err
+	}
+	events := setUpAgain(p, was, earned)
+	if err := saveBefore(ctx, tx, p); err != nil {
+		return nil, err
+	}
 	if _, err := tx.Exec(ctx, `
 		UPDATE providers
 		   SET public_key = $2, set_up_at = $3, build_trusted_at = NULL, build_trusted_by = NULL, build_trusted_key = NULL
@@ -166,9 +265,9 @@ func takeOver(ctx context.Context, tx pgx.Tx, p, was *Provider) ([]AuditEvent, e
 		 WHERE provider_id = $1`, id); err != nil {
 		return nil, fmt.Errorf("forget the program from before: %w", err)
 	}
-	for _, table := range []string{"proofs", "room_challenges"} {
+	for _, table := range []string{"proofs", "room_challenges", "ai_computers"} {
 		if _, err := tx.Exec(ctx, `DELETE FROM `+table+` WHERE provider_id = $1`, id); err != nil {
-			return nil, fmt.Errorf("forget the proofs of the program from before: %w", err)
+			return nil, fmt.Errorf("forget what the program from before has said and proved: %w", err)
 		}
 	}
 	for i := range events {
@@ -222,20 +321,32 @@ var numbered = regexp.MustCompile(` \(\d+\)$`)
 // plainName is a name without the number that mergePaired gives to the second one.
 func plainName(name string) string { return numbered.ReplaceAllString(name, "") }
 
+// sameName reports whether two entries have one name. A computer that does not say its name has none.
+func sameName(p, q *Provider) bool {
+	return p.DisplayName != "" && plainName(p.DisplayName) == plainName(q.DisplayName)
+}
+
 // maybeSame returns the id of the entry of which the owner of the new machine p is asked. It is one that has the same
-// mark and was at work, or one without a mark and with the same name. A name proves nothing: two computers may have
-// the same one, so nothing happens before he has answered.
-func maybeSame(p *Provider, owned []*Provider) string {
+// mark, and if there is none, one without a mark and with the same name. Nothing happens before he has answered. Of
+// several it is one with the same name, then one that is silent, then the one that was heard last. One that he has
+// removed is not asked about: it stands on his page no more.
+func maybeSame(p *Provider, owned []*Provider, now time.Time) string {
 	var best *Provider
-	var bestMark bool
-	name := plainName(p.DisplayName)
+	var most int
 	for _, q := range owned {
-		mark := len(p.mark) > 0 && bytes.Equal(q.mark, p.mark)
-		if q.Removed() || q.Stopped() || !mark && (len(q.mark) > 0 || name == "" || plainName(q.DisplayName) != name) {
+		mark, name := len(p.mark) > 0 && bytes.Equal(q.mark, p.mark), sameName(p, q)
+		if q.Removed() || q.Stopped() || !mark && (len(q.mark) > 0 || !name) {
 			continue
 		}
-		if best == nil || mark && !bestMark || mark == bestMark && q.LastSeenAt.After(best.LastSeenAt) {
-			best, bestMark = q, mark
+		rank := 0
+		for _, speaksFor := range []bool{mark, name, now.Sub(q.LastSeenAt) >= speaks} {
+			rank *= 2
+			if speaksFor {
+				rank++
+			}
+		}
+		if best == nil || rank > most || rank == most && q.LastSeenAt.After(best.LastSeenAt) {
+			best, most = q, rank
 		}
 	}
 	if best == nil {
@@ -263,6 +374,18 @@ func heir(next, old *Provider, owner string, now time.Time) (done bool, err erro
 	return false, nil
 }
 
+// goOn gives to next what it takes over from the entry was, when their owner has said that they are one computer. Its
+// name is the one that the computer says now, and without a number when the old entry had it without. was no longer
+// counts as an entry with this mark: next time there is one, and nobody has to be asked.
+func goOn(next, was *Provider) {
+	if sameName(next, was) {
+		next.DisplayName = was.DisplayName
+	}
+	next.IsPrimary = next.IsPrimary || was.IsPrimary
+	next.twoComputers = next.twoComputers || was.twoComputers
+	was.mark = nil
+}
+
 func (m *memStore) SameComputer(ctx context.Context, ownerUserID, id, old string) error {
 	m.mu.Lock()
 	next, was := m.providers[id], m.providers[old]
@@ -274,8 +397,10 @@ func (m *memStore) SameComputer(ctx context.Context, ownerUserID, id, old string
 		m.mu.Unlock()
 		return err
 	}
-	next.DisplayName, next.IsPrimary = was.DisplayName, next.IsPrimary || was.IsPrimary
+	goOn(next, was)
+	before := ends(was, was.Trusted(), time.Now().UTC())
 	event := remove(was)
+	was.before = before
 	m.mu.Unlock()
 	return m.AppendAuditEvent(ctx, event)
 }
@@ -287,6 +412,9 @@ func (m *memStore) OtherComputer(_ context.Context, ownerUserID, id string) erro
 	if !ok || p.OwnerUserID != ownerUserID || p.Removed() {
 		return ErrNotFound
 	}
+	if q := m.providers[p.sameAs]; q != nil && len(p.mark) > 0 && bytes.Equal(p.mark, q.mark) {
+		p.twoComputers, q.twoComputers = true, true
+	}
 	p.sameAs = ""
 	return nil
 }
@@ -296,15 +424,28 @@ func (p *pgStore) SameComputer(ctx context.Context, ownerUserID, idStr, oldStr s
 	if err != nil {
 		return ErrNotFound
 	}
+	var next *Provider
+	var before []programBefore
 	return p.removeProvider(ctx, ownerUserID, oldStr, func(tx pgx.Tx, old *Provider) (done bool, err error) {
-		next, err := lockProvider(ctx, tx, id)
-		if err != nil {
+		if next, err = lockProvider(ctx, tx, id); err != nil {
 			return false, err
 		}
-		return heir(next, old, old.OwnerUserID, time.Now())
-	}, func(tx pgx.Tx, old *Provider, wasPrimary bool) error {
-		_, err := tx.Exec(ctx, `UPDATE providers SET display_name = $2, is_primary = is_primary OR $3 WHERE id = $1`, id, old.DisplayName, wasPrimary)
-		return err
+		if done, err = heir(next, old, old.OwnerUserID, time.Now()); done || err != nil {
+			return done, err
+		}
+		goOn(next, old)
+		before = ends(old, old.Trusted(), time.Now().UTC())
+		return false, nil
+	}, func(tx pgx.Tx, old *Provider, _ bool) error {
+		if _, err := tx.Exec(ctx, `UPDATE providers SET display_name = $2, is_primary = $3, two_computers = $4 WHERE id = $1`,
+			id, next.DisplayName, next.IsPrimary, next.twoComputers); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE providers SET computer_mark = NULL WHERE id = $1`, old.ID); err != nil {
+			return err
+		}
+		old.before = before
+		return saveBefore(ctx, tx, old)
 	})
 }
 
@@ -317,13 +458,96 @@ func (p *pgStore) OtherComputer(ctx context.Context, ownerUserID, idStr string) 
 	if err != nil {
 		return ErrNotFound
 	}
-	done, err := p.pool.Exec(ctx, `
-		UPDATE providers SET maybe_same_as = NULL WHERE id = $1 AND owner_user_id = $2 AND removed_at IS NULL`, id, owner)
-	if err != nil {
+	err = pgx.BeginFunc(ctx, p.pool, func(tx pgx.Tx) error {
+		if err := lockOwner(ctx, tx, owner); err != nil { // a pairing at this moment sees his no, or he sees its entry
+			return err
+		}
+		if _, err := tx.Exec(ctx, `
+			UPDATE providers q SET two_computers = TRUE
+			  FROM providers it
+			 WHERE it.id = $1 AND it.owner_user_id = $2 AND it.removed_at IS NULL
+			   AND q.owner_user_id = $2 AND q.id IN (it.id, it.maybe_same_as) AND q.computer_mark = it.computer_mark
+			   AND EXISTS (SELECT 1 FROM providers o WHERE o.id = it.maybe_same_as AND o.computer_mark = it.computer_mark)`, id, owner); err != nil {
+			return err
+		}
+		done, err := tx.Exec(ctx, `
+			UPDATE providers SET maybe_same_as = NULL WHERE id = $1 AND owner_user_id = $2 AND removed_at IS NULL`, id, owner)
+		if err == nil && done.RowsAffected() == 0 {
+			err = ErrNotFound
+		}
+		return err
+	})
+	if err != nil && !errors.Is(err, ErrNotFound) {
 		return fmt.Errorf("keep that two machines are two: %w", err)
 	}
-	if done.RowsAffected() == 0 {
+	return err
+}
+
+// KeysBefore are the keys of the last five programs that had this entry before the one that has it now. One that ends
+// just now is not among them: it speaks a last time when the new one is there already.
+func (p *Provider) KeysBefore(now time.Time) (keys [][]byte) {
+	for _, b := range slices.Backward(p.before) {
+		if len(keys) < 5 && now.Sub(b.EndedAt) > changesOver && !bytes.Equal(b.Key, p.PublicKey) {
+			keys = append(keys, b.Key)
+		}
+	}
+	return keys
+}
+
+func (m *memStore) OldKeySeen(_ context.Context, id string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	p, ok := m.providers[id]
+	if !ok || p.Removed() {
 		return ErrNotFound
 	}
+	p.twoComputers, p.oldKeySeenAt = true, time.Now().UTC()
 	return nil
+}
+
+func (p *pgStore) OldKeySeen(ctx context.Context, idStr string) error {
+	id, err := parseUUID("id", idStr)
+	if err != nil {
+		return ErrNotFound
+	}
+	// It comes every few seconds, and once a minute is enough to know.
+	if _, err := p.pool.Exec(ctx, `
+		UPDATE providers SET two_computers = TRUE, old_key_seen_at = NOW()
+		 WHERE id = $1 AND removed_at IS NULL AND (old_key_seen_at IS NULL OR old_key_seen_at < NOW() - INTERVAL '1 minute')`, id); err != nil {
+		return fmt.Errorf("keep that an old key was heard: %w", err)
+	}
+	return nil
+}
+
+// saveBefore stores p.before. The caller holds the lock of the row.
+func saveBefore(ctx context.Context, tx pgx.Tx, p *Provider) error {
+	if _, err := tx.Exec(ctx, `DELETE FROM programs_before WHERE provider_id = $1`, p.ID); err != nil {
+		return fmt.Errorf("keep the programs from before: %w", err)
+	}
+	for _, b := range p.before {
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO programs_before (provider_id, ended_at, public_key, trusted_from, earned) VALUES ($1, $2, $3, $4, $5)`,
+			p.ID, b.EndedAt, b.Key, nullTime(b.TrustedFrom), b.Earned); err != nil {
+			return fmt.Errorf("keep the programs from before: %w", err)
+		}
+	}
+	return nil
+}
+
+// selectBefore is the column with the programs from before of a machine, for scanBefore.
+const selectBefore = `(SELECT jsonb_agg(jsonb_build_object('key', translate(encode(b.public_key, 'base64'), E'\n', ''), 'ended_at', b.ended_at,
+	'trusted_from', b.trusted_from, 'earned', b.earned) ORDER BY b.id)
+	FROM programs_before b WHERE b.provider_id = providers.id)`
+
+func scanBefore(raw []byte) (out []programBefore, err error) {
+	if raw == nil {
+		return nil, nil
+	}
+	if err := json.Unmarshal(raw, &out); err != nil { // null leaves a time zero
+		return nil, fmt.Errorf("read the programs from before: %w", err)
+	}
+	for i := range out {
+		out[i].EndedAt, out[i].TrustedFrom = out[i].EndedAt.UTC(), out[i].TrustedFrom.UTC()
+	}
+	return out, nil
 }

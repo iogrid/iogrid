@@ -4,54 +4,18 @@ package db_test
 
 import (
 	"context"
-	"database/sql"
-	"net/url"
-	"os"
-	"strings"
 	"testing"
 
 	"github.com/google/uuid"
 	_ "github.com/jackc/pgx/v5/stdlib"
 	"github.com/pressly/goose/v3"
-
-	"github.com/iogrid/iogrid/coordinator/services/providers-svc/internal/db"
 )
 
 // Migration 0015 takes over the yes that lay in the question for a check, once for each owner. An account that has been
 // deleted has given all of its computers back, and nothing of it comes back here.
 func TestTheYesOfADeletedAccountStaysAway(t *testing.T) {
-	dsn := os.Getenv("DATABASE_URL")
-	if dsn == "" {
-		t.Skip("DATABASE_URL is not set")
-	}
 	ctx := context.Background()
-	admin, err := sql.Open("pgx", dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer admin.Close()
-	name := "terms_" + strings.ReplaceAll(uuid.NewString(), "-", "")
-	if _, err := admin.ExecContext(ctx, "CREATE DATABASE "+name); err != nil {
-		t.Fatal(err)
-	}
-	own, err := url.Parse(dsn)
-	if err != nil {
-		t.Fatal("DATABASE_URL is no address")
-	}
-	own.Path = "/" + name
-	conn, err := sql.Open("pgx", own.String())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer conn.Close()
-	goose.SetBaseFS(db.Migrations)
-	defer goose.SetBaseFS(nil)
-	if err := goose.SetDialect("postgres"); err != nil {
-		t.Fatal(err)
-	}
-	if err := goose.UpToContext(ctx, conn, "migrations", 14); err != nil {
-		t.Fatal(err)
-	}
+	conn := databaseAt(t, 14)
 
 	here, gone := uuid.NewString(), uuid.NewString()
 	for i, c := range []struct {
