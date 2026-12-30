@@ -25,17 +25,18 @@ export function Top({ children }: { children?: React.ReactNode }) {
 
 const PLACES = [
   ["today", "/", "Today"],
+  ["network", "/network", "Network"],
   ["people", "/people", "People"],
 ] as const;
 
 export interface ShellProps {
-  /** Which of the two places the page belongs to. */
-  here?: "today" | "people";
+  /** Which of the three places the page belongs to. */
+  here?: "today" | "network" | "people";
   children: React.ReactNode;
 }
 
 /**
- * Around every page of the people who look after ioGrid: the logo, the two places, who is signed in, and
+ * Around every page of the people who look after ioGrid: the logo, the three places, who is signed in, and
  * the foot. It shows nothing that the website has: whoever also uses ioGrid does that there, with a
  * sign-in of its own.
  */

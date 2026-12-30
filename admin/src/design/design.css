@@ -965,6 +965,104 @@
   .form > .row > .btn {
     justify-self: start;
   }
+  .cols {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr));
+    column-gap: 4rem;
+  }
+  .part.after {
+    margin-top: 2.75rem;
+  }
+  /* Many rows with the same columns: a computer, a customer, a connection. */
+  .tblbox {
+    margin-top: 1rem;
+    overflow-x: auto;
+  }
+  .tbl {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.9375rem;
+  }
+  .tbl th,
+  .tbl td {
+    padding: 0.6875rem 1.25rem 0.6875rem 0;
+    border-bottom: 1px solid var(--line);
+    text-align: left;
+    vertical-align: top;
+  }
+  .tbl thead th {
+    color: var(--soft);
+    font-weight: 400;
+    white-space: nowrap;
+  }
+  .tbl tbody th {
+    font-weight: 600;
+  }
+  .tbl tr > :last-child {
+    padding-right: 0;
+  }
+  .tbl .n {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  .tbl .nw {
+    white-space: nowrap;
+  }
+  @media (max-width: 860px) {
+    .tbl td {
+      white-space: nowrap;
+    }
+  }
+
+  /* One bar for each day, in one colour. */
+  .charts {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr));
+    gap: 2.25rem 4rem;
+    margin-top: 1rem;
+  }
+  .days {
+    margin: 0;
+    min-width: 0;
+  }
+  .days figcaption {
+    display: flex;
+    justify-content: space-between;
+    gap: 1rem;
+    font-variant-numeric: tabular-nums;
+  }
+  .bars {
+    display: flex;
+    height: 8.5rem;
+    margin-top: 0.75rem;
+    border-bottom: 1px solid var(--line);
+    touch-action: pan-y;
+  }
+  .bars > span {
+    flex: 1;
+    display: flex;
+    align-items: flex-end;
+    padding: 0 1px;
+    height: 100%;
+  }
+  .bars i {
+    flex: 1;
+    max-width: 1.5rem;
+    margin: 0 auto;
+    border-radius: 4px 4px 0 0;
+    background: var(--o);
+  }
+  .bars > .on {
+    background: var(--line);
+  }
+  .days .ends {
+    display: flex;
+    justify-content: space-between;
+    margin: 0.375rem 0 0.75rem;
+    font-size: 0.875rem;
+  }
+
   .fx {
     margin-top: 0.75rem;
   }
@@ -1111,6 +1209,12 @@
     border: 0;
   }
 
+  /* Three places and the initial need the whole line of a small mobile. */
+  @media (max-width: 480px) {
+    .top .tag.tag {
+      display: none;
+    }
+  }
   @media (max-width: 860px) {
     .top .tag {
       margin-left: 8px;
