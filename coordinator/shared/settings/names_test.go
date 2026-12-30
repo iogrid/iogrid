@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -111,6 +112,47 @@ func TestEverySecretInTheCodeHasAFileForm(t *testing.T) {
 	}
 }
 
+// withoutFiles has the programs that need no file, with all that they read from their environment.
+// image-roller may change the workloads, so it has no package of ours or of others that it can do
+// without. A setting that is not named here has to come through LoadOrExit.
+var withoutFiles = map[string][]string{
+	"image-roller": {"IOGRID_KUBERNETES_DIR", "KUBERNETES_SERVICE_HOST", "KUBERNETES_SERVICE_PORT", "POD_IMAGE", "POD_NAME"},
+}
+
+var (
+	environment = regexp.MustCompile(`\b(?:os|syscall)\.(?:Getenv|LookupEnv|Environ|ExpandEnv)\b`)
+	oneSetting  = regexp.MustCompile(`\bos\.Getenv\("([A-Z0-9_]+)"\)`)
+)
+
+func TestProgramsWithoutFiles(t *testing.T) {
+	for service, names := range withoutFiles {
+		seen := map[string]bool{}
+		err := filepath.WalkDir(filepath.Join(services, service), func(path string, d fs.DirEntry, err error) error {
+			if err != nil || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+				return err
+			}
+			src, err := os.ReadFile(path)
+			plain := oneSetting.FindAllSubmatch(src, -1)
+			if len(plain) != len(environment.FindAll(src, -1)) {
+				t.Errorf("%s reads its environment in another way than os.Getenv(\"NAME\")", path)
+			}
+			for _, name := range plain {
+				seen[string(name[1])] = true
+				if !slices.Contains(names, string(name[1])) {
+					t.Errorf("%s reads %s: %s needs settings.LoadOrExit(logger) now", path, name[1], service)
+				}
+			}
+			return err
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(seen) < len(names) {
+			t.Errorf("%s reads only %v of %v", service, seen, names)
+		}
+	}
+}
+
 // Without this call a service would ignore the files without a word.
 func TestEveryServiceLoadsTheFilesFirst(t *testing.T) {
 	mains, err := filepath.Glob(services + "/*/cmd/*/main.go")
@@ -119,6 +161,9 @@ func TestEveryServiceLoadsTheFilesFirst(t *testing.T) {
 	}
 	first := regexp.MustCompile(`func main\(\) \{\n\tlogger := \w+\.Setup\(serviceName\)\n\tsettings\.LoadOrExit\(logger\)\n`)
 	for _, path := range mains {
+		if _, ok := withoutFiles[strings.Split(filepath.ToSlash(path), "/")[3]]; ok {
+			continue // see TestProgramsWithoutFiles
+		}
 		src, err := os.ReadFile(path)
 		if err != nil {
 			t.Fatal(err)
