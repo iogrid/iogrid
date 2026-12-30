@@ -20,8 +20,16 @@ const ACTS: [call: RegExp, words: string][] = [
   [/^POST \/people\/find/, "Searched for a person"],
   [/^GET \/wishes/, "Looked at who asked to come in"],
   [/^GET \/network\/connections/, "Looked at VPN connections"],
+  [/^GET \/network/, "Looked at the network"],
+  [/^POST \/providers\/list/, "Looked at the list of computers"],
+  [/^GET \/programs/, "Looked at the versions of the computers"],
+  [/^GET \/work\/offers/, "Looked at what the computers do"],
+  [/^GET \/abuse-queue/, "Looked at reports of abuse"],
+  [/^GET \/earnings/, "Looked at what somebody earned"],
   [/^GET \/work\/orders/, "Looked at orders"],
   [/^GET \/credit\/accounts/, "Looked at a balance"],
+  [/^GET \/credit\/(money|receipts)/, "Looked at money that waits"],
+  [/^GET \/credit/, "Looked at the balances"],
   [/^POST \/credit\/grants/, "Gave GRID"],
   [/^POST \/credit\/takebacks/, "Took GRID back"],
   [/^POST \/credit\/accounts\/.*freeze/, "Stopped a balance, or let it go on"],
@@ -31,6 +39,9 @@ const ACTS: [call: RegExp, words: string][] = [
   [/build-trust$/, "Said whether a computer may work"],
   [/^GET \/providers/, "Looked at a computer"],
   [/^POST \/programs/, "Ordered a version of the program"],
+  [/^POST \/earnings/, "Stopped payouts, or let them go on"],
+  [/^POST \/wishes\/invite/, "Invited somebody"],
+  [/^POST \/wishes\/forget/, "Deleted a wish to come in"],
 ];
 export const actWords = (act: string) => ACTS.find(([is]) => is.test(act))?.[1] ?? act;
 
@@ -46,7 +57,7 @@ function About({ act, said }: Act) {
 const details = (said?: Record<string, unknown>) =>
   Object.entries(said ?? {})
     .filter(([name]) => name !== "workspace_id")
-    .map(([name, value]) => `${name.replace(/_/g, " ")}: ${name === "amount" && /^\d+$/.test(String(value)) ? formatGrid(String(value)) : typeof value === "object" ? JSON.stringify(value) : String(value)}`)
+    .map(([name, value]) => `${name.replace(/_/g, " ")}: ${value === "(not kept)" ? "not kept here" : name === "amount" && /^\d+$/.test(String(value)) ? formatGrid(String(value)) : typeof value === "object" ? JSON.stringify(value) : String(value)}`)
     .join(", ");
 
 const how = ({ status }: Act) => (status === undefined ? "Not known" : status < 400 ? "Done" : `Refused (${status})`);
@@ -75,7 +86,7 @@ export function Log() {
 
   return (
     <>
-      <Head title="What administrators did" lead="Each act, and each look at a person or a computer. Nobody can change or delete a line." back={{ href: "/network", word: "Network" }} />
+      <Head title="What administrators did" lead="Each act, and each look at people or computers, the same look once an hour. The database refuses to change or delete a line." back={{ href: "/network", word: "Network" }} />
       <div className="sec end">
         {first.error ?? error ? <Trouble>The log could not be loaded: {first.error ?? error}</Trouble> : null}
         {!first.data && !first.error ? <p className="soft none">It is being looked at.</p> : null}

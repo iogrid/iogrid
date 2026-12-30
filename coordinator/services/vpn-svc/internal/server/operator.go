@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strconv"
 	"time"
@@ -145,6 +146,10 @@ func report(w http.ResponseWriter, r *http.Request, t Traffic) {
 		all = append(all, m)
 	}
 	kept, err := t.Add(r.Context(), provider, body.Run, all)
+	if errors.Is(err, store.ErrReporting) {
+		respondError(w, http.StatusTooManyRequests, err.Error())
+		return
+	}
 	if err != nil {
 		respondFault(w, r, err)
 		return

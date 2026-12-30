@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -19,9 +20,28 @@ type Measured struct {
 	HandshakeAt *time.Time
 }
 
-// Traffic keeps what the computers have measured and answers the operator from it. It has reads of its own beside
-// Store, so that a page of ours never slows down or changes the way a phone connects.
+// Traffic keeps what the computers have measured and answers the operator from it. Only the computer itself measures, so
+// a dishonest one can say wrong numbers about its own connections: nothing that costs or blocks may hang on them alone.
+//
+// Give it a small pool of its own. The phones connect through the pool of Store, and neither a page of ours nor a
+// computer that reports without end may take their places in it.
 type Traffic struct{ pool *pgxpool.Pool }
+
+// TrafficConns is how large that pool is.
+const TrafficConns = 3
+
+// ErrReporting says that another report of the same computer is being added. Nothing is lost: the counts only grow, and
+// the next report has them.
+var ErrReporting = errors.New("another report of this computer is being added")
+
+// mostRuns is how often the program of a computer can start anew during one connection. A report of one more run is left out.
+const mostRuns = 100
+
+// total sums up a column. No sum of what computers say, however wrong, may be too large for the page that shows it: it
+// ends at 9 PB, which a browser still counts exactly. A sum of nothing stays nothing: not measured.
+func total(column string) string {
+	return "CASE WHEN sum(" + column + ") IS NOT NULL THEN LEAST(sum(" + column + "), 9000000000000000)::bigint END"
+}
 
 func NewTraffic(pool *pgxpool.Pool) *Traffic { return &Traffic{pool: pool} }
 
@@ -35,14 +55,21 @@ func (t *Traffic) Add(ctx context.Context, provider, run uuid.UUID, all []Measur
 	kept := 0
 	err := pgx.BeginFunc(ctx, t.pool, func(tx pgx.Tx) error {
 		// Two reports of one computer at the same time would both add the same difference to the hour.
-		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1::text, 10))`, provider); err != nil {
+		// The second one does not wait: it would keep a connection to the database busy.
+		var free bool
+		if err := tx.QueryRow(ctx, `SELECT pg_try_advisory_xact_lock(hashtextextended($1::text, 10))`, provider).Scan(&free); err != nil {
 			return err
+		}
+		if !free {
+			return ErrReporting
 		}
 		return tx.QueryRow(ctx, `
 			WITH told AS (
 				SELECT DISTINCT ON (x.id) x.id, x.bytes_in, x.bytes_out, x.shake
 				FROM unnest($3::uuid[], $4::bigint[], $5::bigint[], $6::timestamptz[]) AS x(id, bytes_in, bytes_out, shake)
 				JOIN vpn_sessions s ON s.id = x.id AND $1 IN (s.current_provider_id, s.primary_provider_id)
+				WHERE EXISTS (SELECT FROM vpn_traffic v WHERE v.session_id = x.id AND v.provider_id = $1 AND v.run = $2)
+				   OR (SELECT count(*) FROM vpn_traffic v WHERE v.session_id = x.id AND v.provider_id = $1) < $8
 				ORDER BY x.id, x.bytes_in + x.bytes_out DESC
 			), before AS (
 				SELECT v.session_id, v.bytes_in, v.bytes_out FROM vpn_traffic v JOIN told ON told.id = v.session_id
@@ -63,7 +90,7 @@ func (t *Traffic) Add(ctx context.Context, provider, run uuid.UUID, all []Measur
 				ON CONFLICT (hour, provider_id) DO UPDATE SET
 					bytes_in = h.bytes_in + EXCLUDED.bytes_in, bytes_out = h.bytes_out + EXCLUDED.bytes_out
 			)
-			SELECT count(*) FROM kept`, provider, run, ids, in, out, shakes, "hour").Scan(&kept)
+			SELECT count(*) FROM kept`, provider, run, ids, in, out, shakes, "hour", mostRuns).Scan(&kept)
 	})
 	if err != nil {
 		return 0, fmt.Errorf("add traffic: %w", err)
@@ -103,7 +130,7 @@ func (t *Traffic) Machines(ctx context.Context) ([]Machine, error) {
 		       h.bytes_in, h.bytes_out
 		FROM vpn_providers p
 		LEFT JOIN LATERAL (
-			SELECT count(*) AS hours, sum(bytes_in)::bigint AS bytes_in, sum(bytes_out)::bigint AS bytes_out FROM vpn_traffic_hours
+			SELECT count(*) AS hours, `+total("bytes_in")+` AS bytes_in, `+total("bytes_out")+` AS bytes_out FROM vpn_traffic_hours
 			WHERE provider_id = p.id AND hour >= date_trunc($5, now(), $6)
 		) h ON true
 		ORDER BY online DESC, p.region, p.created_at`,
@@ -140,7 +167,7 @@ func (t *Traffic) Connections(ctx context.Context, w Which) ([]Connection, error
 		       `+open+`, v.handshake_at, v.bytes_in, v.bytes_out
 		FROM vpn_sessions s
 		LEFT JOIN LATERAL (
-			SELECT max(handshake_at) AS handshake_at, sum(bytes_in)::bigint AS bytes_in, sum(bytes_out)::bigint AS bytes_out
+			SELECT max(handshake_at) AS handshake_at, `+total("bytes_in")+` AS bytes_in, `+total("bytes_out")+` AS bytes_out
 			FROM vpn_traffic WHERE session_id = s.id
 		) v ON true
 		WHERE ($1::uuid IS NULL OR s.customer_id = $1) AND ($2::uuid IS NULL OR s.current_provider_id = $2)
@@ -165,9 +192,9 @@ type Customer struct {
 func (t *Traffic) Customers(ctx context.Context, limit int) ([]Customer, error) {
 	return list[Customer](ctx, t.pool, `
 		SELECT s.customer_id, count(*) FILTER (WHERE `+open+`), count(*), max(s.created_at), array_agg(DISTINCT s.region ORDER BY s.region),
-		       sum(v.bytes_in)::bigint, sum(v.bytes_out)::bigint
+		       `+total("v.bytes_in")+`, `+total("v.bytes_out")+`
 		FROM vpn_sessions s
-		LEFT JOIN (SELECT session_id, sum(bytes_in) AS bytes_in, sum(bytes_out) AS bytes_out FROM vpn_traffic GROUP BY session_id) v ON v.session_id = s.id
+		LEFT JOIN LATERAL (SELECT sum(bytes_in) AS bytes_in, sum(bytes_out) AS bytes_out FROM vpn_traffic WHERE session_id = s.id) v ON true
 		WHERE s.created_at >= date_trunc($1, now(), $2) OR `+open+`
 		GROUP BY s.customer_id ORDER BY max(s.created_at) DESC LIMIT $3`, "month", "UTC", limit)
 }
@@ -189,7 +216,7 @@ func (t *Traffic) Days(ctx context.Context, days int) ([]Day, error) {
 			SELECT date_trunc($1, s.created_at, $2) AS day, s.region, count(*) AS connections, count(DISTINCT s.customer_id) AS customers
 			FROM vpn_sessions s, since WHERE s.created_at >= since.at GROUP BY 1, 2
 		), b AS (
-			SELECT date_trunc($1, h.hour, $2) AS day, p.region, sum(h.bytes_in)::bigint AS bytes_in, sum(h.bytes_out)::bigint AS bytes_out
+			SELECT date_trunc($1, h.hour, $2) AS day, p.region, `+total("h.bytes_in")+` AS bytes_in, `+total("h.bytes_out")+` AS bytes_out
 			FROM vpn_traffic_hours h JOIN vpn_providers p ON p.id = h.provider_id, since WHERE h.hour >= since.at GROUP BY 1, 2
 		)
 		SELECT day, region, COALESCE(connections, 0), COALESCE(customers, 0), COALESCE(bytes_in, 0), COALESCE(bytes_out, 0)

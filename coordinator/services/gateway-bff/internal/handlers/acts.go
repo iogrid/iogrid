@@ -10,11 +10,12 @@ import (
 	"log/slog"
 	"maps"
 	"net/http"
-	"slices"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 	"github.com/google/uuid"
 
@@ -24,19 +25,31 @@ import (
 )
 
 // oneLook is how long the same look of the same administrator counts as one: an open page asks again every few seconds.
-const oneLook = 10 * time.Minute
+const oneLook = time.Hour
 
-// kept are the fields of a call that the log of acts keeps with their value. Of any other field it keeps the name:
-// an address of a person must not get in there, it could never be taken out again.
+// kept are the fields that a call of an administrator may have, and whether the log keeps the value. Of the others it
+// says only that they were there: an address of a person or a sentence about him must not get in, it could never be taken
+// out again. (Why something was done stands with the thing itself, at the service that did it.)
+//
+// A call with any other field is refused, so whoever adds one decides here what the log says about it.
 var kept = map[string]bool{
 	"id": true, "workspace_id": true, "amount": true, "frozen": true, "transaction": true, "looked": true, "sent_back": true,
-	"transfers": true, "stopped": true, "reason": true, // ledgerCall
-	"trusted": true,                                                                                               // BuildTrust
-	"version": true, "way": true, "share": true, "machines": true, "every_system": true, "due": true, "now": true, // Programs
+	"transfers": true, "stopped": true, "sender": false, "reason": false, "by": false, // ledgerCall
+	"trusted": true,                                                                                                                              // BuildTrust
+	"version": true, "way": true, "share": true, "machines": true, "every_system": true, "due": true, "now": true, "insist": true, "what": false, // Programs
+	"mail": false, "wants": false, // Wishes, FindPerson
 }
 
+// plain is what a kept value or a part of a path looks like: a number, an id, a version, a time. No sentence, no address.
+var (
+	plain  = regexp.MustCompile(`^[A-Za-z0-9._:+-]{1,120}$`)
+	partID = regexp.MustCompile(`^[0-9a-fA-F-]{1,36}$`)
+)
+
+const notKept = "(not kept)"
+
 // Acts writes down what an administrator does, before it happens: every act, and every look but those at sums. What
-// cannot be written down does not happen.
+// cannot be written down does not happen. The same look counts once an hour.
 //
 // It stands behind auth.RequireRole("ADMIN").
 func (a *API) Acts() func(http.Handler) http.Handler {
@@ -48,16 +61,24 @@ func (a *API) Acts() func(http.Handler) http.Handler {
 				writeError(w, http.StatusUnauthorized, "unauthenticated", "valid Bearer token required")
 				return
 			}
-			act, by := actOf(r), who.UserID().String()
-			isLook := r.Method == http.MethodGet || r.Method == http.MethodHead
-			if isLook && (onlySums(r) || looks.lately(by+" "+act, time.Now())) {
+			route, act := actOf(r)
+			if route == "" { // there is no such call, so nothing happens
 				next.ServeHTTP(w, r)
 				return
 			}
-			said, err := saidIn(r)
-			if err != nil {
-				writeFailure(w, r, http.StatusBadRequest, "bad_request", err)
+			by := who.UserID().String()
+			isLook := r.Method == http.MethodGet || r.Method == http.MethodHead || route == listOfComputers
+			if isLook && (sums[route] || looks.lately(by+" "+act, time.Now())) {
+				next.ServeHTTP(w, r)
 				return
+			}
+			said := map[string]any{}
+			if !isLook {
+				var err error
+				if said, err = saidIn(r); err != nil {
+					writeFailure(w, r, http.StatusBadRequest, "bad_request", err)
+					return
+				}
 			}
 			id, err := a.beginAct(r.Context(), by, act, said)
 			if err != nil {
@@ -110,6 +131,22 @@ func (a *API) OfIdentity(path string) http.HandlerFunc {
 	}
 }
 
+// Computers names all computers, also those that their owners have removed. It passes the question on as it is.
+//
+//	POST /api/v1/admin/providers/list {"page": {"pageSize": 200}}
+func (a *API) Computers(w http.ResponseWriter, r *http.Request) {
+	if !mustAdmin(w, r) {
+		return
+	}
+	if a.Clients == nil || !ready(a.Clients.ProvidersRaw) {
+		writeError(w, http.StatusServiceUnavailable, "providers_svc_unavailable", "providers-svc is not configured")
+		return
+	}
+	who, _ := auth.FromContext(r.Context())
+	passOn(w, r, a.Clients.ProvidersRaw, "providers-svc", http.MethodPost, "/iogrid.providers.v1.ProviderRegistrationService/ListProviders",
+		http.Header{auth.ServiceUserIDHeader: {who.UserID().String()}, auth.ServiceUserRolesHeader: {"ADMIN"}}, http.MaxBytesReader(w, r.Body, 1<<16))
+}
+
 // Network shows the VPN: which computers carry it, who uses it over which of them, and how much goes through.
 //
 //	GET /api/v1/admin/network                                                    computers and customers
@@ -157,37 +194,44 @@ func asIs(r *http.Request) string {
 	return ""
 }
 
-// actOf names a call like "POST /credit/grants", with the person or the computer that a look is about.
-func actOf(r *http.Request) string {
-	_, path, _ := strings.Cut(r.URL.Path, "/admin")
-	act := r.Method + " " + path
+// actOf gives the route of a call below /api/v1, and its name for the log: "POST /credit/grants", with the person or the
+// computer that a look is about. The name is made from the route and not from the path as it came: what somebody writes
+// in the place of an id is not kept unless it can be one.
+func actOf(r *http.Request) (route, act string) {
+	here, found := chi.RouteContext(r.Context()), chi.NewRouteContext()
+	if here == nil || here.Routes == nil || !here.Routes.Match(found, r.Method, r.URL.Path) {
+		return "", ""
+	}
+	route = strings.TrimPrefix(strings.TrimPrefix(found.RoutePattern(), "/api/v1"), "/admin")
+	act = r.Method + " " + route
+	for i, name := range found.URLParams.Keys {
+		value := found.URLParams.Values[i]
+		if !partID.MatchString(value) {
+			value = notKept
+		}
+		act = strings.Replace(act, "{"+name+"}", value, 1)
+	}
 	for _, name := range []string{"customer", "machine"} {
 		if id, err := uuid.Parse(r.URL.Query().Get(name)); err == nil {
 			act += " " + name + "=" + id.String()
 		}
 	}
-	if len(act) > 300 {
-		act = act[:300]
-	}
-	return act
+	return route, act
 }
 
-// sums are the pages that are open all day and tell about nobody in particular. A look at any other page is written
-// down, also at one that comes later.
-var sums = map[string]bool{
-	"/abuse-queue": true, "/alarms": true, "/programs": true, "/credit": true, "/credit/money": true, "/credit/receipts": true,
-	"/network": true, "/network/traffic": true, "/work/offers": true, "/work/days": true,
-}
+// listOfComputers is asked with POST and changes nothing (Computers).
+const listOfComputers = "/providers/list"
 
-func onlySums(r *http.Request) bool {
-	_, path, _ := strings.Cut(r.URL.Path, "/admin")
-	return sums[strings.TrimSuffix(path, "/")]
-}
+// sums are the looks that tell about nobody in particular, and the alarms, which have to be there also when the log is
+// not. A look at anything else is written down, also at what comes later.
+var sums = map[string]bool{"/alarms": true, "/network/traffic": true, "/work/days": true}
 
-// saidIn reads what the log keeps of the body, and puts the body back.
+// saidIn reads what the log keeps of the body, and puts the body back. A body that could mean something else to whoever
+// handles the call than it does to the log is refused: a second value behind the first, or a field written in another
+// way (Go takes "Amount" for "amount").
 func saidIn(r *http.Request) (map[string]any, error) {
 	said := map[string]any{}
-	if r.Body == nil || r.Method == http.MethodGet || r.Method == http.MethodHead {
+	if r.Body == nil {
 		return said, nil
 	}
 	raw, err := io.ReadAll(io.LimitReader(r.Body, 1<<20+1))
@@ -198,32 +242,50 @@ func saidIn(r *http.Request) (map[string]any, error) {
 		return nil, errors.New("the call is too long")
 	}
 	r.Body = io.NopCloser(bytes.NewReader(raw))
-	var body map[string]any
-	if json.Unmarshal(raw, &body) != nil {
-		return said, nil // whoever handles the call says so
+	if len(bytes.TrimSpace(raw)) == 0 {
+		return said, nil
 	}
-	for _, name := range slices.Sorted(maps.Keys(body)) {
-		if len(said) == 20 {
-			break
+	body, all := map[string]any{}, json.NewDecoder(bytes.NewReader(raw))
+	all.UseNumber()
+	if err := all.Decode(&body); err != nil {
+		return nil, errors.New("the call is no JSON object")
+	}
+	if _, err := all.Token(); !errors.Is(err, io.EOF) {
+		return nil, errors.New("there is something behind the JSON object")
+	}
+	for name, value := range body {
+		keep, known := kept[name]
+		if !known {
+			return nil, errors.New("the call has a field that does not belong to it")
 		}
-		switch value := body[name]; {
-		case !kept[name]:
-			said[short(name)] = "(not kept)"
-		default:
-			if s, err := json.Marshal(value); err != nil || len(s) > 600 {
-				value = short(fmt.Sprint(value))
-			}
-			said[name] = value
+		said[name] = notKept
+		if keep {
+			said[name] = asKept(value)
 		}
 	}
 	return said, nil
 }
 
-func short(s string) string {
-	if all := []rune(s); len(all) > 120 {
-		return string(all[:120]) + "…"
+// asKept is a value as the log keeps it.
+func asKept(value any) any {
+	switch v := value.(type) {
+	case nil, bool, json.Number:
+		return v
+	case string:
+		if v == "" || plain.MatchString(v) {
+			return v
+		}
+	case []any:
+		if len(v) > 50 {
+			return fmt.Sprintf("%d of them", len(v))
+		}
+		all := make([]any, len(v))
+		for i, one := range v {
+			all[i] = asKept(one)
+		}
+		return all
 	}
-	return s
+	return notKept
 }
 
 func (a *API) beginAct(ctx context.Context, by, act string, said map[string]any) (int64, error) {

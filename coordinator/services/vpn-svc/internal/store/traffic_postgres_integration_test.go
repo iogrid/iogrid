@@ -4,6 +4,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"testing"
 	"time"
@@ -80,7 +81,8 @@ func TestTraffic_ReportsAtTheSameTimeAreNotAddedTwice(t *testing.T) {
 	var wg sync.WaitGroup
 	for range 24 {
 		wg.Go(func() {
-			if _, err := tr.Add(context.Background(), machine, run, []Measured{{SessionID: id, BytesIn: 7, BytesOut: 70}}); err != nil {
+			_, err := tr.Add(context.Background(), machine, run, []Measured{{SessionID: id, BytesIn: 7, BytesOut: 70}})
+			if err != nil && !errors.Is(err, ErrReporting) {
 				t.Error(err)
 			}
 		})
@@ -89,6 +91,58 @@ func TestTraffic_ReportsAtTheSameTimeAreNotAddedTwice(t *testing.T) {
 	days, err := tr.Days(context.Background(), 1)
 	if err != nil || len(days) != 1 || days[0].BytesIn != 7 || days[0].BytesOut != 70 || days[0].Connections != 1 || days[0].Region != "de-frankfurt" {
 		t.Errorf("the day has %+v, %v", days, err)
+	}
+}
+
+// A report that comes while another one of the same computer is being added is sent away at once and holds nothing up.
+func TestTraffic_ASecondReportDoesNotWait(t *testing.T) {
+	tr, p, machine, connect := traffic(t)
+	id, ctx := connect(uuid.New()), context.Background()
+	tx, err := p.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1::text, 10))`, machine); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tr.Add(ctx, machine, uuid.New(), []Measured{{SessionID: id, BytesIn: 1}}); !errors.Is(err, ErrReporting) {
+		t.Errorf("got %v, want that it is busy", err)
+	}
+}
+
+// Whatever a computer says, the pages of the operator open, for all the others too.
+func TestTraffic_AbsurdNumbersBreakNoPage(t *testing.T) {
+	tr, p, machine, connect := traffic(t)
+	id, ctx := connect(uuid.New()), context.Background()
+	for range mostRuns {
+		add(t, tr, machine, uuid.New(), 1, Measured{SessionID: id, BytesIn: 1, BytesOut: 1})
+	}
+	add(t, tr, machine, uuid.New(), 0, Measured{SessionID: id, BytesIn: 1, BytesOut: 1})
+	if c := one(t, tr, Which{}); *c.BytesIn != mostRuns {
+		t.Errorf("%d counted, want those of %d runs", *c.BytesIn, mostRuns)
+	}
+	for _, q := range []string{
+		`UPDATE vpn_traffic SET bytes_in = 9000000000000000000, bytes_out = 9000000000000000000`,
+		`INSERT INTO vpn_traffic_hours SELECT date_trunc('month', now(), 'UTC'), id, 9000000000000000000, 9000000000000000000 FROM vpn_providers ON CONFLICT (hour, provider_id) DO UPDATE SET bytes_in = EXCLUDED.bytes_in`,
+		`INSERT INTO vpn_traffic_hours SELECT date_trunc('hour', now()), id, 9000000000000000000, 9000000000000000000 FROM vpn_providers ON CONFLICT (hour, provider_id) DO UPDATE SET bytes_in = EXCLUDED.bytes_in, bytes_out = EXCLUDED.bytes_out`,
+	} {
+		if _, err := p.pool.Exec(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const most = 9_000_000_000_000_000
+	if c := one(t, tr, Which{}); *c.BytesIn != most {
+		t.Errorf("the connection shows %d", *c.BytesIn)
+	}
+	if all, err := tr.Machines(ctx); err != nil || *all[0].MonthIn != most {
+		t.Errorf("the computers: %+v, %v", all, err)
+	}
+	if all, err := tr.Customers(ctx, 10); err != nil || *all[0].MonthOut != most {
+		t.Errorf("the customers: %+v, %v", all, err)
+	}
+	if all, err := tr.Days(ctx, 31); err != nil || len(all) == 0 {
+		t.Errorf("the days: %+v, %v", all, err)
 	}
 }
 

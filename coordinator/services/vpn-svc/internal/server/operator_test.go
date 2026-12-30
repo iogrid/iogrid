@@ -19,11 +19,12 @@ type told struct {
 	which         store.Which
 	days          int
 	rows          int
+	fault         error
 }
 
 func (f *told) Add(_ context.Context, provider, run uuid.UUID, all []store.Measured) (int, error) {
 	f.provider, f.run, f.measured = provider, run, all
-	return len(all), nil
+	return len(all), f.fault
 }
 func (f *told) Machines(context.Context) ([]store.Machine, error) { return []store.Machine{}, nil }
 func (f *told) Connections(_ context.Context, w store.Which) ([]store.Connection, error) {
@@ -62,6 +63,10 @@ func TestTraffic_AComputerReportsForItself(t *testing.T) {
 		if code, _ := say(bad); code != http.StatusBadRequest {
 			t.Errorf("%s: %d, want 400", bad, code)
 		}
+	}
+	g.traffic.fault = store.ErrReporting
+	if code, _ := say(""); code != http.StatusTooManyRequests {
+		t.Errorf("a report beside another one: %d, want 429", code)
 	}
 	if code, _ := g.call(t, http.MethodPost, path, "Authorization", "Bearer "+g.credA, `{"sessions":[]}`); code != http.StatusBadRequest {
 		t.Errorf("a report without its run: %d, want 400", code)

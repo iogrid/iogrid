@@ -241,6 +241,7 @@ gateway-bff GET /api/v1/admin/work/orders fault
 gateway-bff GET /api/v1/admin/work/days fault
 gateway-bff GET /api/v1/admin/providers/{id}/earnings fault
 gateway-bff GET /api/v1/admin/providers/{id}/audit/stream stream
+gateway-bff POST /api/v1/admin/providers/list fault {"page":{"pageSize":200}}
 gateway-bff GET /api/v1/admin/providers/{id}/build-trust fault
 gateway-bff PUT /api/v1/admin/providers/{id}/build-trust fault {"trusted":true,"reason":"r"}
 gateway-bff GET /api/v1/admin/programs fault

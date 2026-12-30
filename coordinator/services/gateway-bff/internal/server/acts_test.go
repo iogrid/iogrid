@@ -66,7 +66,7 @@ func TestActs(t *testing.T) {
 	t.Setenv("VPN_SVC_URL", service("vpn").BaseURL)
 	r := chi.NewRouter()
 	Mount(Deps{Config: &config.Config{ServiceToken: "s3cret"}, Verifier: noJWT{}, Clients: &clients.Set{
-		IdentityRaw: service("identity"), BillingRaw: service("billing"), WorkloadsRaw: service("workloads"),
+		ProvidersRaw: service("providers"), IdentityRaw: service("identity"), BillingRaw: service("billing"), WorkloadsRaw: service("workloads"),
 	}})(r)
 	call := func(role, method, path, body string, want int, lines ...string) {
 		t.Helper()
@@ -94,7 +94,7 @@ func TestActs(t *testing.T) {
 
 	// An act: the log, the act, how it ended.
 	grant := `{"id":"g1","workspace_id":"` + other + `","amount":"5","reason":"a gift"}`
-	said := map[string]any{"id": "g1", "workspace_id": other, "amount": "5", "reason": "a gift"}
+	said := map[string]any{"id": "g1", "workspace_id": other, "amount": "5", "reason": "(not kept)"}
 	sent := "billing POST /v1/credit/grants " + strings.TrimSuffix(grant, "}") + `,"by":"` + person + `"}`
 	call("ADMIN", "POST", "/credit/grants", grant, 200, act("POST /credit/grants", said), sent, end(200))
 	says = http.StatusConflict
@@ -110,9 +110,32 @@ func TestActs(t *testing.T) {
 		act("POST /people/find", map[string]any{"mail": "(not kept)"}),
 		`identity POST /internal/v1/people/find {"mail":"ann@example.org","by":"`+person+`"}`, end(200))
 
+	// Nor does a sentence, or what stands in the place of an id.
+	call("ADMIN", "POST", "/credit/grants", `{"id":"for ann@example.org","amount":"5"}`, 200,
+		act("POST /credit/grants", map[string]any{"id": "(not kept)", "amount": "5"}),
+		`billing POST /v1/credit/grants {"id":"for ann@example.org","amount":"5","by":"`+person+`"}`, end(200))
+	call("ADMIN", "POST", "/credit/holds/ann@example.org/refund", `{}`, 400, act("POST /credit/holds/(not kept)/refund", none), end(400))
+
+	// The log and whoever does it read the same, or it is refused.
+	for _, two := range []string{`{"amount":"1","Amount":"1000"}`, `{"AMOUNT":"1000"}`, `{"amount":"1"} {"amount":"1000"}`, `{"amount":"1"}x`, `["amount"]`, `{"tran\u017faction":"x"}`} {
+		call("ADMIN", "POST", "/credit/grants", two, 400)
+	}
+	call("ADMIN", "POST", "/no/such/call", `{}`, 404)
+
+	// The list of all computers is asked with POST, and is a look.
+	list := `providers POST /iogrid.providers.v1.ProviderRegistrationService/ListProviders {"page":{"pageSize":200}}`
+	call("ADMIN", "POST", "/providers/list", `{"page":{"pageSize":200}}`, 200, act("POST /providers/list", none), list, end(200))
+	call("ADMIN", "POST", "/providers/list", `{"page":{"pageSize":200}}`, 200, list)
+	call("CUSTOMER", "POST", "/providers/list", `{}`, 403)
+	call("", "POST", "/providers/list", `{}`, 401)
+
 	// A look at sums is not in it. One at a person is, once: the page asks again and again.
-	call("ADMIN", "GET", "/credit", "", 200, "billing GET /v1/credit")
-	call("ADMIN", "GET", "/network", "", 200, "vpn GET /v1/vpn/operator/network")
+	call("ADMIN", "GET", "/alarms", "", 200, "billing GET /v1/alarms")
+	for path, asks := range map[string]string{"/network": "vpn GET /v1/vpn/operator/network", "/credit": "billing GET /v1/credit",
+		"/credit/money": "billing GET /v1/credit/money", "/credit/receipts": "billing GET /v1/credit/receipts", "/programs": "providers GET /internal/v1/programs"} {
+		call("ADMIN", "GET", path, "", 200, act("GET "+path, none), asks, end(200))
+		call("ADMIN", "GET", path, "", 200, asks)
+	}
 	call("ADMIN", "GET", "/network/traffic?days=7", "", 200, "vpn GET /v1/vpn/operator/traffic?days=7")
 	history := "billing GET /v1/credit/accounts/" + other + "/balance"
 	call("ADMIN", "GET", "/credit/accounts/"+other+"/balance", "", 200, act("GET /credit/accounts/"+other+"/balance", none), history, end(200))
@@ -123,7 +146,7 @@ func TestActs(t *testing.T) {
 	call("ADMIN", "GET", "/acts?before=9", "", 200, act("GET /acts", none), "identity GET /internal/v1/acts?before=9", end(200))
 	call("ADMIN", "GET", "/people/accounts", "", 200, act("GET /people/accounts", none), "identity GET /internal/v1/people/accounts", end(200))
 	call("CUSTOMER", "GET", "/people/accounts", "", 403)
-	call("ADMIN", "GET", "/work/offers", "", 200, "workloads GET /internal/v1/operator/offers")
+	call("ADMIN", "GET", "/work/offers", "", 200, act("GET /work/offers", none), "workloads GET /internal/v1/operator/offers", end(200))
 	call("ADMIN", "GET", "/work/days?days=7", "", 200, "workloads GET /internal/v1/operator/days?days=7")
 	call("ADMIN", "GET", "/work/orders?machine="+other, "", 200, act("GET /work/orders machine="+other, none), "workloads GET /internal/v1/operator/orders?machine="+other, end(200))
 	call("CUSTOMER", "GET", "/work/orders", "", 403)
@@ -134,5 +157,5 @@ func TestActs(t *testing.T) {
 	full = true
 	call("ADMIN", "POST", "/credit/grants", grant, 503)
 	call("ADMIN", "GET", "/credit/accounts/"+person+"/balance", "", 503)
-	call("ADMIN", "GET", "/credit", "", 200, "billing GET /v1/credit")
+	call("ADMIN", "GET", "/alarms", "", 200, "billing GET /v1/alarms")
 }
