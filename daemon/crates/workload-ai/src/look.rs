@@ -36,6 +36,12 @@ pub struct Chip {
     pub graphics_mib: u64,
 }
 
+/// All memory of this Mac, in MiB. `None`: it does not say.
+pub(crate) async fn memory_mib() -> Option<u64> {
+    let bytes = say("/usr/sbin/sysctl", &["-n", "hw.memsize"]).await?;
+    Some(bytes.trim().parse::<u64>().ok()? >> 20)
+}
+
 /// What a Mac says about itself without our programs.
 pub async fn chip() -> Chip {
     let sysctl = |name: &'static str| async move { say("/usr/sbin/sysctl", &["-n", name]).await };
@@ -56,7 +62,7 @@ pub async fn chip() -> Chip {
         cores: count(sysctl("hw.physicalcpu").await),
         fast_cores: count(sysctl("hw.perflevel0.physicalcpu").await),
         graphics_cores: graphics.await.map_or(0, |w| graphics_cores(&w)),
-        memory_mib: number(sysctl("hw.memsize").await).unwrap_or_default() >> 20,
+        memory_mib: memory_mib().await.unwrap_or_default(),
         graphics_mib: 0,
     }
 }

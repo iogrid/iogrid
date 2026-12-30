@@ -268,6 +268,42 @@ async fn a_program_that_stays_until_its_customer_stops_it() {
     assert_eq!(first["program_internet"], "false");
 }
 
+/// The service gives the same run a second time while the first one is here: that one goes on untouched, and the
+/// second begins after it.
+#[tokio::test]
+async fn a_run_waits_for_the_one_before_it() {
+    let first = order("a", "web", json!({}));
+    let second = order("b", "web", json!({"run_id": first["run_id"]}));
+    let it = begin(Duration::ZERO, with(vec![first])).await;
+    let ready = |o: &Office, attempt: &str| {
+        let ready = |(a, b): &(String, Value)| a == attempt && b["stage"] == "ready";
+        o.reports.iter().any(ready)
+    };
+    it.until(|o| ready(o, "a")).await;
+    // It asks at once when its owner changes something.
+    let asks = |orders: Vec<Value>, active: Option<Vec<String>>| {
+        let mut office = it.office.lock();
+        (office.orders, office.active) = (orders, active);
+        let mut allowed = it.allowed.lock();
+        allowed.internet = !allowed.internet;
+    };
+    asks(vec![second.clone()], None);
+    it.until(|o| o.orders.is_empty()).await;
+    sleep(Duration::from_millis(500)).await;
+    assert_eq!(it.place.leftovers().await.unwrap().len(), 1);
+    let ended = |(a, b): &(String, Value)| a == "b" || b["status"] != "running";
+    assert!(!it.office.lock().reports.iter().any(ended));
+
+    // The service does not count on the first one any more, and names the second one again.
+    asks(vec![], Some(vec!["b".into()]));
+    it.reports("a").await;
+    asks(vec![second], Some(vec!["b".into()]));
+    it.until(|o| ready(o, "b")).await;
+    asks(vec![], Some(vec![]));
+    it.reports("b").await;
+    it.is_empty().await;
+}
+
 #[tokio::test]
 async fn each_end_has_its_words() {
     let mut office = with(vec![

@@ -119,6 +119,8 @@ pub struct Worker<P> {
 
 /// Ends a run.
 struct Stop {
+    /// Which one the place has for it. `None`: only its end is reported.
+    run: Option<RunId>,
     /// It is one of ioGrid's own models.
     ours: bool,
     /// It is a customer's and does not end by itself.
@@ -368,10 +370,24 @@ impl<P: Place> Worker<P> {
                 self.only_report(attempt, end);
                 continue;
             };
+            // Our service orders a run once, and nothing here can see that it always will. A place knows a program by its
+            // run, so cleaning after a second one would end the first: it waits. The service names an order with each
+            // answer until it hears of it.
+            let same = |stop: &Stop| stop.run.as_ref() == Some(&order.run_id);
+            if self.runs.values().any(same) {
+                tracing::info!(%attempt, run = %order.run_id, "a program waits until the one before it has ended");
+                continue;
+            }
             tracing::info!(%attempt, run = %order.run_id, "took a program");
             let (why, stopped) = watch::channel(None);
             let ours = order.own_ai().is_some();
             let stays = !ours && order.ends_after().is_none();
+            let stop = Stop {
+                run: Some(order.run_id.clone()),
+                ours,
+                stays,
+                why,
+            };
             let run = Run {
                 place: Arc::clone(&self.place),
                 service: self.service.clone(),
@@ -382,7 +398,7 @@ impl<P: Place> Worker<P> {
                 stopped,
             };
             self.going.lock().insert(attempt.clone());
-            self.begin(attempt, Stop { ours, stays, why }, run.whole());
+            self.begin(attempt, stop, run.whole());
         }
     }
 
@@ -390,6 +406,7 @@ impl<P: Place> Worker<P> {
         let (why, _) = watch::channel(None);
         let (service, name) = (self.service.clone(), attempt.clone());
         let stop = Stop {
+            run: None,
             ours: false,
             stays: false,
             why,
