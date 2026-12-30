@@ -157,6 +157,10 @@ pub struct DaemonConfig {
     /// The owner has switched something off, and the next start gives him its space back.
     #[serde(default)]
     pub give_space_back: bool,
+    /// The owner has moved the switch of `programs`, or has answered the question about it that comes by itself on a
+    /// Mac: it does not come again. Another account is asked anew.
+    #[serde(default)]
+    pub asked_about_models: bool,
     /// Builds at the same time, for iOS and Android together: 1, or 2, which is Apple's
     /// limit for VMs with macOS. The Mac's memory says which two run beside each other.
     #[serde(default = "default_ios_max_builds")]
@@ -283,6 +287,7 @@ impl Default for DaemonConfig {
             programs: false,
             last_switch_off: 0,
             give_space_back: false,
+            asked_about_models: false,
             ios_max_builds: default_ios_max_builds(),
             ios_keep_images: default_ios_keep_images(),
             ios_without_home_address: false,
@@ -355,6 +360,8 @@ impl DaemonConfig {
             };
             (cfg, false)
         };
+        // Whoever has it on needs no question, also when he switches it off with the next word.
+        cfg.asked_about_models |= cfg.programs;
         // The folder the config lies in is the state folder, whatever an
         // older config.toml says: a copied or moved folder must keep working.
         cfg.state_dir = state_dir.to_path_buf();

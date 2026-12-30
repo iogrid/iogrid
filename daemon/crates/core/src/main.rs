@@ -756,6 +756,13 @@ fn my_uid() -> Result<u32> {
 /// `cli.*` (via `#[arg(env = ...)]`), so this is a straightforward
 /// "if Some, overwrite the loaded config" pass.
 fn apply_cli_settings(config: &mut DaemonConfig, cli: &Cli) {
+    // A yes or a no by hand is an answer: the Mac does not ask any more by itself.
+    if let Some(Cmd::Configure {
+        programs: Some(_), ..
+    }) = &cli.command
+    {
+        config.asked_about_models = true;
+    }
     if let Some(url) = &cli.web_url {
         config.web_url.clone_from(url);
     }
@@ -2179,6 +2186,46 @@ mod pairing_tests {
         assert_eq!(bodies[2]["provider_id"], "p1");
         assert_eq!(bodies[2]["change_account"], true);
         assert_eq!(bodies[2].get("check"), None);
+    }
+
+    /// Whoever has answered at the Mac, or in the command that installs it, is not asked by the menu bar app. The
+    /// next owner is.
+    #[tokio::test]
+    async fn only_another_account_is_asked_about_ai_again() {
+        for (words, asked) in [
+            (&["--programs", "false"][..], true),
+            (&["--programs", "true"], true),
+            (&[], false),
+        ] {
+            let all = ["iogridd", "configure"].iter().chain(words);
+            let mut config = DaemonConfig::default();
+            apply_cli_settings(&mut config, &Cli::try_parse_from(all).unwrap());
+            assert_eq!(config.asked_about_models, asked, "{words:?}");
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let config = || DaemonConfig::read(dir.path()).unwrap();
+        let mut before = config();
+        before.asked_about_models = true;
+        before.save().unwrap();
+        // The first one is that of whoever has just installed it.
+        for (id, change_account, asked) in
+            [("p1", false, true), ("p1", true, true), ("p2", true, false)]
+        {
+            let url = server(move |_| accepted(id)).await;
+            run_pair(dir.path(), "c", Some(&url), change_account, false)
+                .await
+                .unwrap();
+            assert_eq!(config().asked_about_models, asked, "{id} {change_account}");
+        }
+        // Its owner took it out of his account, and it joins another one without that word.
+        let mut answered = config();
+        answered.asked_about_models = true;
+        answered.save().unwrap();
+        let url = server(|_| accepted("p3")).await;
+        run_pair(dir.path(), "c", Some(&url), false, false)
+            .await
+            .unwrap();
+        assert!(!config().asked_about_models);
     }
 
     /// Customers know the key for the results of iOS builds: it changes with the owner of

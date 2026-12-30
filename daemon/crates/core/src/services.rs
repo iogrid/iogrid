@@ -27,6 +27,9 @@ use crate::reader::Reader;
 use crate::renewal::Renewal;
 use crate::{run_ai, status, DaemonConfig};
 
+mod question;
+pub(crate) use question::Window;
+
 /// So long after the last click the page counts.
 const COUNTS_FOR: Duration = Duration::from_secs(10 * 60);
 /// Before the command is asked once more for a reader.
@@ -72,6 +75,9 @@ pub struct Services {
     pub(crate) reader: Arc<Reader>,
     page: Mutex<Option<Page>>,
     pages: AtomicU64,
+    /// The machine of a test is no Mac.
+    #[cfg(test)]
+    made_up: Mutex<Option<Looks>>,
 }
 
 impl std::fmt::Debug for Services {
@@ -197,6 +203,8 @@ impl Services {
             reader,
             page: Mutex::default(),
             pages: AtomicU64::default(),
+            #[cfg(test)]
+            made_up: Mutex::default(),
         }
     }
 
@@ -386,7 +394,7 @@ mod tests {
 
     const SOON: Duration = Duration::from_secs(10);
 
-    fn looks() -> Looks {
+    pub(super) fn looks() -> Looks {
         Looks {
             apple_chip: true,
             macos: 26,
@@ -399,7 +407,7 @@ mod tests {
     }
 
     /// It is in an account.
-    fn pair(service: &Service) {
+    pub(super) fn pair(service: &Service) {
         let dir = service.dir.path();
         let mut config = DaemonConfig::read(dir).unwrap();
         config.provider_id = "p1".into();
@@ -412,14 +420,14 @@ mod tests {
     }
 
     /// `iogridd services`, and what it has heard.
-    struct Person {
+    pub(super) struct Person {
         command: tokio::task::JoinHandle<Answer>,
         heard: Arc<Mutex<Vec<String>>>,
         secret: String,
     }
 
     impl Person {
-        async fn opens(service: &Service) -> Self {
+        pub(super) async fn opens(service: &Service) -> Self {
             let secret = Secret::default();
             let heard = Arc::new(Mutex::new(Vec::new()));
             let (socket, hears) = (service.socket(), heard.clone());
@@ -439,7 +447,7 @@ mod tests {
             person
         }
 
-        async fn clicks(&self, service: &Service, what: What) -> Option<Value> {
+        pub(super) async fn clicks(&self, service: &Service, what: What) -> Option<Value> {
             let click = Click {
                 secret: self.secret.clone(),
                 what,
@@ -449,7 +457,7 @@ mod tests {
         }
     }
 
-    async fn until(it: impl Fn() -> bool) {
+    pub(super) async fn until(it: impl Fn() -> bool) {
         let is = async {
             while !it() {
                 sleep(Duration::from_millis(5)).await;
