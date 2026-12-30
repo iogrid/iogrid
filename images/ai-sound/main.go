@@ -44,6 +44,7 @@ type options struct {
 	engine  []string           // the program behind, and its arguments
 	fit     bool               // listen only as long as the sound is
 	longest time.Duration      // of one sound
+	piece   time.Duration      // what the program behind takes as one; 0: any sound
 	warm    string             // a sound of ours, written down once before the first call
 	timeout time.Duration
 }
@@ -92,6 +93,7 @@ func run(args []string) error {
 	if o.engine = flags.Args(); len(o.engine) == 0 || o.atOnce < 1 {
 		return errors.New("the program behind is missing, or -at-once is not 1 or more")
 	}
+	o.piece = hearsAtOnce(o.engine)
 	start := map[string]func(context.Context, options) (engine, error){"transcribe": startTranscribe, "speak": startSpeak}[args[0]]
 	if start == nil {
 		return fmt.Errorf("%q is neither transcribe nor speak", args[0])

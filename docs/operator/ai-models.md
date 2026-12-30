@@ -67,7 +67,8 @@ The smaller forms lose nothing there: Cohere in 8 bits writes the same text as i
 
 - Only Whisper takes `prompt`, the words before or the names that may come up, and `temperature`. The door takes both fields for every model; for Cohere they are left out without a word.
 - Cohere knows 14 languages: `ar`, `de`, `el`, `en`, `es`, `fr`, `it`, `ja`, `ko`, `nl`, `pl`, `pt`, `vi`, `zh`. Another one is the customer's `400`. Without `language` it finds it out by itself, and `language` in the answer is empty.
-- Its `segments` are pieces of up to 35 seconds, and `avg_logprob` and `no_speech_prob` in them are always 0: it does not say them. Its `words` have their times.
+- It hears 35 seconds at once. `ai-sound` cuts a longer recording, each time in the clearest pause of ten seconds, so that no piece has less than twelve (`images/ai-sound/pieces.go`): in a rest of half a second the model writes down a word that nobody has said. A piece without any sound does not come to it.
+- Its `segments` are these pieces, and `avg_logprob` and `no_speech_prob` in them are always 0: it does not say them. Its `words` have their times.
 
 Another model of transcribe.cpp is an entry in `list.rs` and a line in `models.txt` and `models.go`; its server is the same. A new voice of ZONOS3 is one more file and one more line in `list.rs`, and the name in `models.go`; and a `-louder` with its number, when it is too quiet (below). Another engine for speech is another entry with its own command: `ai-sound` works with every server that has OpenAI's call for speech and gives its sound as events.
 
