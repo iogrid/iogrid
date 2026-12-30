@@ -55,7 +55,7 @@ The computer keeps the key in memory only.
 
 **`help`** is the place, 32 hex digits in lower case, at which this computer helps its own person with signing in ([sign-in-help-v1](./sign-in-help-v1.md)). It is there only while its owner has that switched on; anything else in the field is as if it were not there. We keep it in memory, as long as the line stands. When he switches it on or off, the computer opens a new line with its key, as after `move`. The place belongs to the newest line of that computer, and another computer that names it does not get it. A place stands in no log. A computer that only helps, without programs, has a line just while `help` is on.
 
-**`help_others`** is `true` when its owner has said that it helps other people too ([sign-in-help-find-v1](./sign-in-help-find-v1.md)). Anything else, or no such field, is a no: then we never offer it to anybody. A change opens a new line, as with `help`.
+**`help_others`** is `true` when its owner has said that it helps other people too ([sign-in-help-find-v1](./sign-in-help-find-v1.md)), and it could do that when it was asked last. Anything else, or no such field, is a no: then we never offer it to anybody. A change opens a new line, as with `help`.
 
 ## 4. Alive and gone
 

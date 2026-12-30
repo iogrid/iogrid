@@ -191,9 +191,10 @@ made_up() {
     within 20 "edge" curl -sS "$service"
 
     mkdir -p "$mac/state"
-    # What stands for 'iogridd sign-in-values'.
+    # What stands for 'iogridd sign-in-values'. While 'cannot' lies beside it, it is a Mac that cannot say them.
     cat >"$mac/values" <<'EOF'
 #!/bin/sh
+[ ! -e "$MADE_UP_MAC/cannot" ] || exit 1
 [ "$BREAK" != leak ] || echo "the serial number is MADEUP000001" >&3
 cat <<END
 {"one_time_password":"bWFkZS11cC1wYXNzd29yZA==","machine_id":"bWFkZS11cC1tYWNoaW5l","serial_number":"MADEUP000001",

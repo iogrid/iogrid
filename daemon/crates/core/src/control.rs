@@ -33,7 +33,7 @@ use iogrid_workload_ios::RunnerChoice;
 use crate::connect::Connector;
 use crate::ios_image::{self, ImageCmd};
 use crate::program::{Itself, Program};
-use crate::services::{Secret, Services, PUT_READER};
+use crate::services::{Secret, Services, Window, PUT_READER};
 use crate::{status, DaemonConfig, SchedulerHandle};
 
 /// A question is never longer than this.
@@ -67,6 +67,13 @@ pub enum Ask {
         /// From whoever asks: only he and the page that he opens have it. A new one for each start of this service.
         secret: Secret,
     },
+    /// Is there something that the menu bar app asks this person by itself? And his answer. A yes is the one of
+    /// the page of `Services`.
+    Question {
+        /// What he has pressed.
+        #[serde(default)]
+        yes: Option<bool>,
+    },
     /// Not a question: this one asks macOS for the service, see [`crate::reader`].
     SignInReader {
         /// Of its iogridd.
@@ -96,6 +103,9 @@ pub(crate) struct Line {
     /// With the last line of `status`, for the menu bar app.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     machine: Option<Machine>,
+    /// With `question`: what the menu bar app shows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    window: Option<Window>,
 }
 
 /// Whose this machine is, what it does for others and which version it has. The menu bar app
@@ -269,10 +279,14 @@ impl Control {
                            iogridd, may do that";
                 return refuse(&mut to, why).await;
             }
-            tracing::info!(?ask, who, "asked on the control socket");
+            // The app looks for this all day.
+            if !matches!(ask, Ask::Question { yes: None }) {
+                tracing::info!(?ask, who, "asked on the control socket");
+            }
         }
         let mut code = 0;
         let mut machine = None;
+        let mut window = None;
         match ask {
             Ask::Status => match DaemonConfig::read(&self.state_dir) {
                 Ok(config) => {
@@ -328,6 +342,14 @@ impl Control {
                     say(&mut to, PUT_READER).await?;
                 }
             }
+            Ask::Question { yes: None } => window = self.services.question().await,
+            Ask::Question { yes: Some(yes) } => {
+                let installed = self.people.installed(who);
+                match self.services.answer(yes, installed).await {
+                    Ok(next) => window = next,
+                    Err(why) => return refuse(&mut to, &why).await,
+                }
+            }
             Ask::SignInReader { .. } => {}
             Ask::IosImage { what } => {
                 let config = match DaemonConfig::read(&self.state_dir) {
@@ -361,6 +383,7 @@ impl Control {
             ok: Some(true),
             code: (code != 0).then_some(code),
             machine,
+            window,
             ..Line::default()
         };
         write(&mut to, &end).await
@@ -474,13 +497,13 @@ pub(crate) mod tests {
             let person = if by_me { me } else { me + 1 };
             std::fs::write(dir.path().join("installed-by"), format!("{person}\n")).unwrap();
             let config = DaemonConfig {
-                provider_id: DaemonConfig::read(dir.path()).unwrap().provider_id,
                 state_dir: dir.path().into(),
                 // A port on which nobody listens.
                 ui_listen: "127.0.0.1:9".parse().unwrap(),
                 account: "al…@example.com".into(),
                 android_builds: true,
-                ..DaemonConfig::default()
+                // As the start before has left it.
+                ..DaemonConfig::read(dir.path()).unwrap()
             };
             config.save().unwrap();
             let shutdown = Arc::new(Notify::new());
@@ -587,6 +610,8 @@ pub(crate) mod tests {
             Ask::Services {
                 secret: Secret::default(),
             },
+            Ask::Question { yes: None },
+            Ask::Question { yes: Some(true) },
             Ask::Update,
             Ask::IosImage { what: image },
         ] {

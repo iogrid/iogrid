@@ -42,8 +42,8 @@ const PHONE: &str = "sha256:46478a567194aed24cd0877d4434a9e58b534d4aad30931eb219
 const PHONE_FROM: &str = "docker.io/redroid/redroid mirror.gcr.io/redroid/redroid";
 /// What the contract calls it in the machine.
 const PHONE_NAME: &str = "iogrid-android-phone:14";
-/// Space that a finished image takes, and the most that is needed on the way, in GB.
-pub(crate) const GB: u64 = 8;
+/// Space that a finished image takes (4,355 MB on a real Mac), and the most that is needed on the way, in GB.
+pub(crate) const GB: u64 = 5;
 pub(crate) const MOST_GB: u64 = 12;
 /// The disk that a build sees, in GB as Tart counts them, and what Linux reports of it at
 /// least once it has grown, in KB. It takes only what is on it.

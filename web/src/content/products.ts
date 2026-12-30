@@ -199,7 +199,7 @@ export const MAC_NEEDS = {
    */
   withXcode: { free: 90, taken: 50, loaded: 36 },
   withoutXcode: { free: 125, taken: 85, loaded: 69 },
-  android: { free: 48, taken: 8 },
+  android: { free: 45, taken: 5 },
 } as const;
 
 /** Of a Mac that runs Android phones alone. The program and the installer say the same. */

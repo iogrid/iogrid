@@ -17,7 +17,8 @@ It is off from the start, also after the update that brings it. It goes off with
 | Places | five, together with the iPhones that were let in by code. A code that waits on the screen holds one |
 | New ones | three a day (UTC) |
 | 30 days without a question | the iPhone is out, and its place is free. Not for one that was let in by code |
-| Removed on the page | out at once, and it does not come back by itself for 30 days. A code lets it in again |
+| Removed on the page | out at once, and it does not come back by itself as long as the second switch is on, whatever the clock of the Mac says. That counts also for one that was removed before the owner switched it on. A code lets it in again |
+| The Mac could not give the nine values when it was asked last | nobody new comes. Who is in keeps its place. The Mac tries again by itself: after 30 seconds, then after twice as long each time, at most 30 minutes |
 
 ## 2. The question
 
@@ -37,11 +38,11 @@ The answer, `200`, `application/json`:
 
 `sig` is by `mac` over `iogrid sign-in help 1 joined` `00` | place | phone, as after a code. The iPhone keeps `place` and `mac` only when that is right.
 
-**An iPhone has one place.** When it asks again (the answer was lost, or the app was put on anew with the same key), it gets the same `place` and `mac`, as long as that Mac is there.
+**An iPhone has one place.** When it asks again (the answer was lost, or the app was put on anew with the same key), it gets the same `place` and `mac`, as long as that Mac is there and helps other people.
 
 - It may ask three times within 30 seconds: an answer can get lost, and a Mac can go. One more is `enough`, and `Retry-After` says in how many seconds the next one may come.
 - Questions at the same moment are one search and get the same answer.
-- After `mac_gone` or `not_let_in` for an `ask`, an iPhone that came by itself asks `find` once more.
+- After `mac_gone` or `not_let_in` for an `ask`, an iPhone that came by itself asks `find` once more. After `macos` or `mac_failed` it may do that too, a few seconds later: that Mac offers itself no longer, so it gets another one, if there is one.
 
 ## 3. The ticket
 
@@ -60,7 +61,7 @@ In this order:
 5. This iPhone asks at most three times within 30 seconds, and at most 30 of its questions within an hour went on to a Mac. Each iPhone counts for itself. Else `enough` with `Retry-After`. Only an iPhone that passed point 4 hears this.
 6. At least one Mac is there that helps other people. Else `none_free`.
 
-Then it asks the Macs that say on [their line](./line-v1.md) that they help other people (`help_others` in `hello`), first the one where this iPhone was before: `POST /v1/help/<place>/let-in`, with the question without `ticket`. When one says no, the next. When it is not known whether the iPhone has a place at one (its answer did not come, or not whole; or it was there before and that Mac has too much to do at this moment), no other one is asked, so that the iPhone does not get two places: `mac_failed`, and with the next question the same Mac is the first.
+Then it asks the Macs that say on [their line](./line-v1.md) that they help other people (`help_others` in `hello`; one that could not give the nine values when it was asked last does not say it), first the one where this iPhone was before: `POST /v1/help/<place>/let-in`, with the question without `ticket`. When one says no, the next. When it is not known whether the iPhone has a place at one (its answer did not come, or not whole; or it was there before and that Mac has too much to do at this moment), no other one is asked, so that the iPhone does not get two places: `mac_failed`, and with the next question the same Mac is the first.
 
 ## 5. What the Mac checks
 
@@ -71,7 +72,7 @@ In this order:
 3. `time` is at most 30 s from its own clock. Else `clock`.
 4. The nonce is new. Else `mac_failed`.
 5. An iPhone that is let in already, also by code, gets its answer, and nothing changes.
-6. It was not removed within 30 days, a place is free, and it is at most the third new one today. Else `503`, `none_free`.
+6. It was not removed, a place is free, it is at most the third new one today, and the Mac could give the nine values when it was asked last. Else `503`, `none_free`.
 
 It writes the iPhone down before it answers.
 
@@ -105,7 +106,7 @@ Beside sign-in-help-v1, section 6:
 | | Keeps |
 |---|---|
 | ioGrid | in its database, for each iPhone that came with a ticket: the SHA-256 of its key, of the ticket and of the `place` that it got, and the time. None of the three can be turned back. In memory, until it starts anew: when each of these iPhones asked, its last 30 times. In the log: that somebody looked for a Mac, when, and how it ended; nothing of what a limit refused |
-| The Mac | the public key of the iPhone, the day on which it came and when it asked last; of a removed one its key for 30 days. No name, no account. All of it is gone when the switch goes off |
+| The Mac | the public key of the iPhone, the day on which it came and when it asked last; of a removed one its key, also when it was removed before the second switch went on. No name, no account. All of it is gone when the second switch goes off, or the first |
 
 An iPhone says nothing about its person here: no name, no number, no account.
 

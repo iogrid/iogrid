@@ -147,6 +147,8 @@ fn opens(mac: &[u8; 32], place: &Place, nonce: &[u8; 16], raw: &[u8]) -> Option<
 #[derive(Default)]
 struct MadeUp {
     asked: AtomicUsize,
+    /// When it was asked.
+    at: Mutex<Vec<tokio::time::Instant>>,
     says: Mutex<Option<No>>,
     takes: Mutex<Duration>,
 }
@@ -155,6 +157,7 @@ struct MadeUp {
 impl ThisMac for MadeUp {
     async fn values(&self) -> Result<Zeroizing<Vec<u8>>, No> {
         self.asked.fetch_add(1, SeqCst);
+        self.at.lock().push(tokio::time::Instant::now());
         let takes = *self.takes.lock();
         tokio::time::sleep(takes).await;
         match *self.says.lock() {
