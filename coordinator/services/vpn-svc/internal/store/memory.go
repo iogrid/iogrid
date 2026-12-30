@@ -23,6 +23,13 @@ type Memory struct {
 	// innerIPLast is the last Y the search for a new address handed out
 	// in 10.66.X.Y for each provider (#605).
 	innerIPLast map[uuid.UUID]int // provider_id → last Y
+
+	months map[string]month // by the fingerprint of what paid it
+}
+
+type month struct {
+	customer uuid.UUID
+	until    time.Time
 }
 
 // NewMemory creates a new in-memory store.
@@ -32,6 +39,7 @@ func NewMemory() Store {
 		candidates:  make(map[uuid.UUID][]*pb.IceCandidate),
 		providers:   make(map[uuid.UUID]*ProviderInfo),
 		innerIPLast: make(map[uuid.UUID]int),
+		months:      make(map[string]month),
 	}
 }
 
@@ -541,6 +549,36 @@ func (m *Memory) ListUnbilledTerminatedSessions(ctx context.Context, limit int) 
 		}
 	}
 	return out, nil
+}
+
+// AddMonth implements Store.
+func (m *Memory) AddMonth(_ context.Context, customerID uuid.UUID, used string) (time.Time, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, known := m.months[used]; !known {
+		from := time.Now().UTC().Truncate(24*time.Hour).AddDate(0, 0, 1)
+		if last := m.paidUntil(customerID); last.After(from) {
+			from = last
+		}
+		m.months[used] = month{customer: customerID, until: from.AddDate(0, 0, MonthDays)}
+	}
+	return m.paidUntil(customerID), nil
+}
+
+// PaidUntil implements Store.
+func (m *Memory) PaidUntil(_ context.Context, customerID uuid.UUID) (time.Time, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.paidUntil(customerID), nil
+}
+
+func (m *Memory) paidUntil(customerID uuid.UUID) (last time.Time) {
+	for _, one := range m.months {
+		if one.customer == customerID && one.until.After(last) {
+			last = one.until
+		}
+	}
+	return last
 }
 
 // SumCustomerBytesThisMonth implements Store.

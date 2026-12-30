@@ -71,6 +71,8 @@ export function title(l: BalanceLine, names: Pick<Names, "mac"> = {}): [string, 
       return l.phone ? ["A phone", `Open for ${minutes}.`] : ["An app", `Built for ${minutes}.`];
     case "storage":
       return ["A phone", `Kept for a day${l.gb ? `, ${l.gb} GB` : ""}.`];
+    case "vpn":
+      return ["The VPN", "A month without a limit."];
     case "send":
       return ["Sent to a wallet", l.state === "on_its_way" ? `${wallet} On its way.` : wallet];
     case "send_back":

@@ -61,6 +61,9 @@ func TestTheAnswersOfTheLedger(t *testing.T) {
 		return `{"workspace_id":"` + ws + `","api_key":"ci","timeout_secs":` + secs + `}`
 	}
 	renewable := `{"workspace_id":"` + ws + `","api_key":"ci","timeout_secs":600,"renewable":true}`
+	finger := strings.Repeat("ab", 32)
+	month := `{"workspace_id":"` + ws + `","paid":"` + finger + `","most":"60000000000","by":"her"}`
+	used := `{"paid":"` + finger + `","claim":"` + finger + `"}`
 	program := func(body, size string) string { return strings.TrimSuffix(body, "}") + `,"program":` + size + `}` }
 	more := func(slice, minutes string) string {
 		return `{"workspace_id":"` + ws + `","slice":` + slice + `,"minutes":` + minutes + `}`
@@ -204,6 +207,11 @@ func TestTheAnswersOfTheLedger(t *testing.T) {
 		{"the same day", "POST", "/v1/credit/storage", kept, 200, map[string]any{"charged": "200000000"}},
 		{"another day than today", "POST", "/v1/credit/storage", strings.Replace(kept, today, "2026-01-01", 1), 400, nil},
 		{"its data without credit", "POST", "/v1/credit/storage", strings.NewReplacer(ws, mac, `"p1"`, `"p2"`).Replace(kept), 402, map[string]any{"code": "insufficient_credit", "needed": "200000000"}},
+
+		{"a month of the VPN before it is sold", "POST", "/v1/credit/vpn-months", month, 404, map[string]any{"code": "not_offered"}},
+		{"a month without its fingerprint", "POST", "/v1/credit/vpn-months", strings.Replace(month, "ab", "xy", 1), 400, nil},
+		{"a month nobody has paid", "POST", "/v1/credit/vpn-months/claim", used, 404, map[string]any{"code": "unknown_month"}},
+		{"a claim without its fingerprint", "POST", "/v1/credit/vpn-months/claim", `{"paid":"ab","claim":"cd"}`, 400, nil},
 
 		{"alarm of another service", "POST", "/v1/alarms", `{"kind":"not_closed","reference":"b9","text":"Build b9 is not closed."}`, 200, nil},
 		{"alarm with the longest texts", "POST", "/v1/alarms", `{"kind":"` + wide(200) + `","reference":"` + wide(200) + `","text":"` + wide(2000) + `"}`, 200, nil},

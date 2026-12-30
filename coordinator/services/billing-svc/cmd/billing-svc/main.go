@@ -183,7 +183,7 @@ func startCredit(ctx context.Context, cfg *config.Config, pool *pgxpool.Pool, lo
 	}
 	shop := ping.NewShop(cfg.Ping, credit, logger.With(slog.String("subsystem", "ping")))
 	go shop.Run(ctx)
-	return &server.CreditDeps{Ledger: credit, Chain: cfg.Chain, Ping: shop, ServiceToken: serviceToken, Logger: logger}
+	return &server.CreditDeps{Ledger: credit, Chain: cfg.Chain, Ping: shop, ServiceToken: serviceToken, Logger: logger, VPNMonths: cfg.VPNMonths}
 }
 
 // mails returns what writes to the operators and what writes to an owner of Macs. Both are

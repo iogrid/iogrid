@@ -831,14 +831,50 @@ func (p *Postgres) ListUnbilledTerminatedSessions(ctx context.Context, limit int
 	return sessions, rows.Err()
 }
 
+// AddMonth implements Store.
+func (p *Postgres) AddMonth(ctx context.Context, customerID uuid.UUID, used string) (until time.Time, err error) {
+	err = pgx.BeginFunc(ctx, p.pool, func(tx pgx.Tx) error {
+		// Two months of one customer at the same time would both follow the same one.
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1::text, 11))`, customerID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO vpn_months (used, customer_id, ends_on)
+			SELECT $1::text, $2::uuid, GREATEST(max(ends_on), (now() AT TIME ZONE 'UTC')::date) + $3::int
+			  FROM vpn_months WHERE customer_id = $2::uuid
+			ON CONFLICT (used) DO NOTHING`, used, customerID, MonthDays); err != nil {
+			return err
+		}
+		until, err = paidUntil(ctx, tx, customerID)
+		return err
+	})
+	return until, err
+}
+
+// PaidUntil implements Store.
+func (p *Postgres) PaidUntil(ctx context.Context, customerID uuid.UUID) (time.Time, error) {
+	return paidUntil(ctx, p.pool, customerID)
+}
+
+func paidUntil(ctx context.Context, q interface {
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}, customerID uuid.UUID) (time.Time, error) {
+	var last *time.Time
+	if err := q.QueryRow(ctx, `SELECT max(ends_on) FROM vpn_months WHERE customer_id = $1`, customerID).Scan(&last); err != nil || last == nil {
+		return time.Time{}, err
+	}
+	return last.AddDate(0, 0, 1), nil // the whole last day is paid
+}
+
 // SumCustomerBytesThisMonth implements Store.
 func (p *Postgres) SumCustomerBytesThisMonth(ctx context.Context, customerID uuid.UUID) (uint64, error) {
 	var total int64
 	err := p.pool.QueryRow(ctx,
-		`SELECT COALESCE(SUM(bytes_in + bytes_out)::bigint, 0)
-		   FROM vpn_sessions
-		  WHERE customer_id = $1
-		    AND created_at >= date_trunc('month', NOW() AT TIME ZONE 'UTC')`,
+		`SELECT LEAST(COALESCE(SUM(COALESCE(m.bytes, s.bytes_in::numeric + s.bytes_out)), 0), 9000000000000000)::bigint
+		   FROM vpn_sessions s
+		   LEFT JOIN LATERAL (SELECT SUM(v.bytes_in::numeric + v.bytes_out) AS bytes FROM vpn_traffic v WHERE v.session_id = s.id) m ON true
+		  WHERE s.customer_id = $1
+		    AND s.created_at >= date_trunc('month', NOW() AT TIME ZONE 'UTC')`,
 		customerID).Scan(&total)
 	if err != nil {
 		return 0, fmt.Errorf("sum bytes: %w", err)

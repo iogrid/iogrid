@@ -56,7 +56,7 @@ A phone of "My phones" has a second, low price after the first minutes of its da
   takes from it, also below zero. Once per build each: `reserve` moves credit to `reserved`, `close` moves it back less the charge,
   `refund` gives the whole charge back (of a phone only what its owner was not paid yet, [ADR 0009](./0009-providers-earn.md));
   on an open hold, `refund` is a `close` with nothing. An id with other content: `409`.
-  `freeze` and `unfreeze` move nothing and keep who and why. `storage` (once per phone and date) takes from `available` what a kept phone costs for a day; it needs no hold. `earned` (once per payout id) adds what the Macs of the owner earned ([ADR 0009, section 11](./0009-providers-earn.md#11-earnings-go-into-the-balance)).
+  `freeze` and `unfreeze` move nothing and keep who and why. `storage` (once per phone and date) takes from `available` what a kept phone costs for a day; it needs no hold. `earned` (once per payout id) adds what the Macs of the owner earned ([ADR 0009, section 11](./0009-providers-earn.md#11-earnings-go-into-the-balance)). `vpn` (once per fingerprint) takes the price of a month of the VPN (section 10).
 - **Two builds, one last credit.** Each posting locks the row of the workspace, checks, and writes entry and balance in one
   transaction; the second build waits a moment and gets "not enough credit".
 - *Rejected:* double entry (its other side would always be ioGrid); the balance on the chain; a sum over the usage events.
@@ -405,6 +405,8 @@ changes them every week makes wrong; a service that hands them out, which all ot
 | whether a mail with a sign-in link may leave, at `identity-svc` | the website and the admin site |
 | status, job and files of a build at `build-gateway` (today a static token) | `workloads-svc` |
 | making, listing and taking back the links that install an app ([ADR 0005](./0005-install-links.md)), at `build-gateway` | `gateway-bff` |
+| paying a month of the VPN at `billing-svc` | `gateway-bff` |
+| using a paid month there (it moves no credit, and needs the secret) | `vpn-svc`, which shows only the token of the services today |
 | the older calls of `billing-svc`, which move no credit | network policy: `gateway-bff`, `build-gateway`, `proxy-gateway`, `vpn-svc`; the metrics port from the cluster |
 
 - The pod of `billing-svc` holds no key that can pay. The workspace always comes from the checked key or login. Before real
@@ -482,6 +484,35 @@ test network they cost nobody anything.
   payment can still be disputed.
 - Limits of a day of their own for sends, and a least amount that is worth the fee of a first transfer to a wallet.
 - The approval of a send by something that `billing-svc` does not write, as for an earning.
+
+### 10. A month of the VPN
+
+The balance also pays for the VPN: a month without a limit, 60 GRID (row `vpn_month` of `price`). The app makes a customer
+of the VPN by itself and asks for no name, and that stays so for whoever pays. So the payment and the VPN are kept apart:
+
+1. The app makes a secret of 32 random bytes and keeps it on the phone until the month is there.
+2. It pays with a fingerprint of the secret, `paid`, through `gateway-bff`, signed in. The ledger writes `vpn` with that
+   reference, and a row of `vpn_month`. The same fingerprint again is the same month, and the buyer never pays more than the
+   price that he has seen (`most`).
+3. It shows the secret to `vpn-svc`, with the key of the VPN and without the login. `vpn-svc` makes `paid` of it and a second
+   fingerprint, `claim`, of the secret and the customer together, and asks `billing-svc` to use the month. The first claim wins,
+   the same one again gets the same yes, and any other one is refused.
+4. `vpn-svc` writes the month down under a third fingerprint, `used`, so it counts once. A month begins at the end of the last one.
+
+Each step can be repeated, so an answer that is lost costs nobody anything: a saga that only goes forward. What was paid and
+never used can still be used, also when none is sold any more.
+
+**What the databases say.** `billing-svc` knows who paid, and not which customer of the VPN it was; `vpn-svc` knows the
+customer, and not who paid. The three fingerprints cannot be made from each other without the secret, which neither keeps.
+`vpn-svc` writes the last day and no time, and `vpn_month` keeps no time at all. What is left: somebody who has both
+databases, and a day on which one person paid and one customer began, can put the two together. And while the two calls run,
+both come from the same phone: no log of ours may keep them side by side.
+
+*Rejected:* the id of the customer in the entry, which is simple and makes a list of who uses the VPN; blind signatures, with
+which not even our services at work could put the two together: that needs cryptography that no library of ours has, and can
+come later without a change in the app's buttons.
+
+A month is sold only where `IOGRID_VPN_MONTH_SOLD` is `true`: while nobody measures the free share, it would buy nothing.
 
 ## Before payouts are switched on: a record of its own
 

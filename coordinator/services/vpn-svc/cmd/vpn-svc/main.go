@@ -145,6 +145,7 @@ func main() {
 		// An account that was never used owns nothing to look at, so the
 		// other routes do not register it.
 		access.Customers = billing
+		access.Months = server.NewBillingMonths(billingURL, serviceToken)
 		logger.Info("api key validation enabled (consumer register-on-first-use)", slog.String("billing_url", billingURL))
 	} else {
 		logger.Error("BILLING_SVC_URL is not set: API keys cannot be checked",

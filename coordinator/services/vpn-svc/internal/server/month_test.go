@@ -1,0 +1,170 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
+
+	"github.com/iogrid/iogrid/coordinator/services/vpn-svc/internal/store"
+)
+
+// paidMonths is billing-svc: what is paid, and who has used it.
+type paidMonths map[string]string
+
+func (p paidMonths) Claim(_ context.Context, paid, claim string) error {
+	by, ok := p[paid]
+	switch {
+	case !ok:
+		return errNotPaid
+	case by != "" && by != claim:
+		return errMonthUsed
+	}
+	p[paid] = claim
+	return nil
+}
+
+const aSecret = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff"
+
+type months struct {
+	url  string
+	st   store.Store
+	paid paidMonths
+	one  uuid.UUID
+}
+
+func bootMonths(t *testing.T) months {
+	t.Helper()
+	m := months{st: store.NewMemory(), paid: paidMonths{}, one: uuid.New()}
+	free := func(id uuid.UUID) struct{ ws, cust, tier string } {
+		return struct{ ws, cust, tier string }{id.String(), id.String(), "SUBSCRIPTION_TIER_UNSPECIFIED"}
+	}
+	v := &fakeValidator{valid: map[string]struct{ ws, cust, tier string }{keyOne: free(m.one), keyTwo: free(uuid.New())}}
+	r := chi.NewRouter()
+	if err := MountGuarded(r, m.st, slog.New(slog.NewTextHandler(io.Discard, nil)), v, nil,
+		Access{ServiceToken: svcToken, Customers: v, Months: m.paid}); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(r)
+	t.Cleanup(srv.Close)
+	m.url = srv.URL
+	provider := uuid.New()
+	m.st.(*store.Memory).SeedProvider(provider, "us-east-1", "healthy")
+	if err := m.st.CreateSession(context.Background(), &store.Session{
+		ID: uuid.New(), CustomerID: m.one, Region: "us-east-1", PrimaryProvider: provider, CurrentProvider: provider,
+		BytesIn: FreeTierQuotaBytes + 1, CreatedAt: time.Now(), LastActivityAt: time.Now(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return m
+}
+
+func (m months) use(t *testing.T, key, secret string, want int) (out struct {
+	PaidUntil *time.Time `json:"paid_until"`
+	Used      uint64     `json:"used_bytes"`
+	Free      uint64     `json:"free_bytes"`
+}) {
+	t.Helper()
+	resp, body := postJSON(t, m.url+"/v1/vpn/months", map[string]string{"api_key": key, "secret": secret})
+	if resp.StatusCode != want {
+		t.Fatalf("a month: %d %s, want %d", resp.StatusCode, body, want)
+	}
+	if want == http.StatusOK {
+		if err := json.Unmarshal(body, &out); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return out
+}
+
+func (m months) connects(t *testing.T, want int) {
+	t.Helper()
+	resp, body := postJSON(t, m.url+"/v1/vpn/sessions", map[string]string{"customer_id": m.one.String(), "region": "us-east-1", "api_key": keyOne})
+	if resp.StatusCode != want {
+		t.Errorf("a connection: %d %s, want %d", resp.StatusCode, body, want)
+	}
+}
+
+func TestMonth_WhoHasPaidConnectsAlthoughTheFreeShareIsUsed(t *testing.T) {
+	m := bootMonths(t)
+	m.connects(t, http.StatusTooManyRequests)
+	m.use(t, keyOne, aSecret, http.StatusNotFound) // not paid
+	m.connects(t, http.StatusTooManyRequests)
+
+	m.paid[fingerprint("paid", aSecret)] = ""
+	first := m.use(t, keyOne, aSecret, http.StatusOK)
+	if first.PaidUntil == nil || first.Free != FreeTierQuotaBytes || first.Used != FreeTierQuotaBytes+1 {
+		t.Fatalf("the answer is %+v", first)
+	}
+	if days := time.Until(*first.PaidUntil).Hours() / 24; days <= 30 || days > 31 {
+		t.Errorf("a month lasts %.1f days", days)
+	}
+	m.connects(t, http.StatusCreated)
+
+	// The answer was lost, and the app asks again.
+	if again := m.use(t, keyOne, aSecret, http.StatusOK); !again.PaidUntil.Equal(*first.PaidUntil) {
+		t.Errorf("the same month again ends on %v, not on %v", again.PaidUntil, first.PaidUntil)
+	}
+	m.use(t, keyTwo, aSecret, http.StatusConflict) // somebody else with the same secret
+
+	another := strings.Repeat("ab", 32)
+	m.paid[fingerprint("paid", another)] = ""
+	if next := m.use(t, keyOne, another, http.StatusOK); !next.PaidUntil.Equal(first.PaidUntil.AddDate(0, 0, store.MonthDays)) {
+		t.Errorf("the second month ends on %v, the first one on %v", next.PaidUntil, first.PaidUntil)
+	}
+}
+
+func TestMonth_NeedsAKeyAndASecret(t *testing.T) {
+	m := bootMonths(t)
+	m.paid[fingerprint("paid", aSecret)] = ""
+	m.use(t, "", aSecret, http.StatusBadRequest)
+	m.use(t, "made-up", aSecret, http.StatusUnauthorized)
+	m.use(t, keyOne, "", http.StatusBadRequest)
+	m.use(t, keyOne, strings.ToUpper(aSecret), http.StatusBadRequest)
+	if m.paid[fingerprint("paid", aSecret)] != "" {
+		t.Error("a refused call has used the month")
+	}
+}
+
+// The app makes the first of these itself (mobile/iphone, App/Month.swift): it has to be the same there.
+func TestMonth_TheFingerprints(t *testing.T) {
+	if got := fingerprint("paid", aSecret); got != "62e3e280b1baebf5263cdc3e5fb51cc2ff2d3e48e5b8f596644f54e2b84ed6b7" {
+		t.Errorf("what is paid is %s", got)
+	}
+	seen := map[string]bool{fingerprint("paid", aSecret): true, fingerprint("used", aSecret): true, fingerprint("whose", "1", aSecret): true, fingerprint("whose", "2", aSecret): true}
+	if len(seen) != 4 {
+		t.Error("two fingerprints are the same: one database would name what stands in the other")
+	}
+}
+
+func TestMonth_WhatBillingSays(t *testing.T) {
+	for _, c := range []struct {
+		status int
+		body   string
+		want   error // nil: any error that nobody takes for a no
+	}{
+		{404, `{"code":"unknown_month"}`, errNotPaid}, {409, `{"code":"month_used"}`, errMonthUsed},
+		{404, "404 page not found", nil}, {409, `{"code":"other"}`, nil}, {503, `{"code":"billing_unavailable"}`, nil}, {500, "", nil},
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/v1/credit/vpn-months/claim" || r.Header.Get("Authorization") != "Bearer "+svcToken {
+				t.Errorf("asked %s with %q", r.URL.Path, r.Header.Get("Authorization"))
+			}
+			w.WriteHeader(c.status)
+			_, _ = io.WriteString(w, c.body)
+		}))
+		err := NewBillingMonths(srv.URL, svcToken).Claim(t.Context(), "a", "b")
+		srv.Close()
+		if err == nil || c.want != nil && err != c.want || c.want == nil && (err == errNotPaid || err == errMonthUsed) {
+			t.Errorf("%d %s: %v, want %v", c.status, c.body, err, c.want)
+		}
+	}
+}

@@ -25,6 +25,8 @@ type Access struct {
 	Customers APIKeyValidator
 	// Traffic takes what the computers measure and answers the operator. nil: there are no such routes.
 	Traffic Traffic
+	// Months uses paid months. nil: there are no such routes.
+	Months Months
 }
 
 // MountGuarded is Mount with access control in front; main uses only this one.
@@ -32,6 +34,7 @@ type Access struct {
 //	GET  regions                        anybody
 //	GET  regions/{region}/providers     anybody, but only the count
 //	POST sessions, sessions/mobile      API key in the body (checked there)
+//	POST months                         the same
 //	*    sessions/{id}...               the customer the session belongs to
 //	POST sessions/{id}/bind-provider    the provider the session is assigned to
 //	*    providers/{id}/...             that provider
@@ -51,6 +54,9 @@ func MountGuarded(h chi.Router, st store.Store, logger *slog.Logger, validator A
 		})
 		if err = Mount(r, st, logger, validator, escrow); err == nil && access.Traffic != nil {
 			MountTraffic(r, access.Traffic)
+		}
+		if err == nil && access.Months != nil && validator != nil {
+			MountMonths(r, st, validator, access.Months, logger)
 		}
 	})
 	return err
@@ -78,7 +84,7 @@ func (a Access) admit(w http.ResponseWriter, r *http.Request, st store.Store, ke
 		countProviders(w, r, st, p[1])
 		return false
 
-	case r.URL.Path == "/v1/vpn/sessions", r.URL.Path == "/v1/vpn/sessions/mobile":
+	case r.URL.Path == "/v1/vpn/sessions", r.URL.Path == "/v1/vpn/sessions/mobile", r.URL.Path == "/v1/vpn/months":
 		if !keysChecked {
 			svcauth.Error(w, http.StatusServiceUnavailable, "unavailable", "API keys cannot be checked")
 		}
