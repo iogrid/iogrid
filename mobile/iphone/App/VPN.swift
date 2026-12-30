@@ -19,6 +19,8 @@ final class VPN {
     private(set) var speed = Speed()
     private(set) var received: UInt64 = 0
     private(set) var sent: UInt64 = 0
+    /// A quantum computer does not open this connection either.
+    private(set) var hasSecondKey = false
     /// The last minute, a second each.
     private(set) var history: [Speed] = []
     /// What a website sees, asked through the tunnel itself. nil: not known yet.
@@ -331,6 +333,7 @@ final class VPN {
         }
         last = (report, now)
         (received, sent, since) = (report.received, report.sent, report.since)
+        hasSecondKey = report.hasSecondKey
         guard isOn, !hasAsked else { return }
         let wasMoving = phase == .moving
         phase = report.moving ? .moving : .on
@@ -381,6 +384,7 @@ final class VPN {
         speed = history[59]
         (received, sent) = (1_840_000_000, 96_000_000)
         seen = Seen(address: "203.0.113.24", country: place.country, delay: 46)
+        hasSecondKey = true
     }
     #endif
 }
