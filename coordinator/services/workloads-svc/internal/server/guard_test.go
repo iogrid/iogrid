@@ -446,7 +446,7 @@ func TestGuard_DispatchStream(t *testing.T) {
 	}
 	g.newKey.Store(true)
 	if g.disp.Check(ctx, home) || g.disp.ConnectionByProviderID(provA) != nil {
-		t.Error("the stream of the program from before stays open")
+		t.Fatal("the stream of the program from before stays open")
 	}
 	for err = nil; err == nil; {
 		_, err = s.Receive()
