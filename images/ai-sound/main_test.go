@@ -533,6 +533,99 @@ func TestSpeakWhileItIsMade(t *testing.T) {
 	}
 }
 
+// Louder by the same factor from its first sample to its last, never above the ceiling, and not one sample more or less.
+func TestLouder(t *testing.T) {
+	const rate, decibels = 44100, 13
+	// Quiet words, one that is much too loud when it is raised, and quiet ones again.
+	var said []byte
+	for i := range rate {
+		high := 1500.0
+		if i > rate/3 && i < rate/2 {
+			high = 20000
+		}
+		said = binary.LittleEndian.AppendUint16(said, uint16(int16(high*math.Sin(float64(i)*2*math.Pi*220/rate))))
+	}
+	at := func(sound []byte, i int) float64 { return float64(int16(binary.LittleEndian.Uint16(sound[2*i:]))) }
+	whole := newLouder(rate, decibels)
+	first := whole.hear(said)
+	if late := (len(said) - len(first)) / 2; late > rate/200 {
+		t.Errorf("%d samples are held back", late)
+	}
+	loud := append(first, whole.rest()...)
+	if len(loud) != len(said) {
+		t.Fatalf("%d bytes came out of %d", len(loud), len(said))
+	}
+	factor, high := math.Pow(10, decibels/20.0), 0.0
+	for i := range len(said) / 2 {
+		v, usual := at(loud, i), at(said, i)*factor
+		high = max(high, math.Abs(v))
+		// The loud word begins after a third of a second and ends after half of one: five milliseconds before it the
+		// voice begins to give way, and 0.4 s after it nothing is left of that.
+		if far := i < rate/3-rate/200 || i > rate*9/10; far && math.Abs(v-usual) > 2 || math.Abs(v) > math.Abs(usual)+1 || v*usual < 0 {
+			t.Fatalf("sample %d is %g, and louder alone it is %g", i, v, usual)
+		}
+	}
+	if high > ceiling*(1<<15)+1 || high < ceiling*(1<<15)*0.97 {
+		t.Errorf("the loudest sample is %g, the ceiling %g", high, ceiling*(1<<15))
+	}
+	// The pieces come as they come, also with half a sample at the end.
+	pieces, together := newLouder(rate, decibels), []byte(nil)
+	for from, n := 0, 1; from < len(said); from, n = from+n, n*2+1 {
+		n = min(n, len(said)-from)
+		together = append(together, pieces.hear(said[from:from+n])...)
+	}
+	if together = append(together, pieces.rest()...); !bytes.Equal(together, loud) {
+		t.Error("in pieces it is another sound")
+	}
+	// A voice that nobody makes louder is given on byte for byte.
+	if same := newLouder(rate, 0); !bytes.Equal(append(same.hear(said[:7]), same.rest()...), said[:7]) {
+		t.Error("another voice is changed too")
+	}
+}
+
+// Louder in the stream too: the customer hears the beginning while the engine still speaks, and the end is not lost.
+func TestSpeakLouderWhileItIsMade(t *testing.T) {
+	o := pretended(t)
+	o.engine, o.voices = append(o.engine, "pretend-speaker", "{socket}"), map[string]string{"a": "/a.npy", "b": "/b.npy"}
+	o.atOnce, o.voiceAs, o.rate, o.louder = 1, "voice_file", 24000, map[string]float64{"b": 6}
+	url, _ := opened(t, startSpeak, o)
+	resp, err := http.Post(url+"/v1/audio/speech", "application/json", strings.NewReader(`{"input":"Wait for me.","voice":"b","response_format":"wav"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	first := make([]byte, 40000)
+	if _, err := io.ReadFull(resp.Body, first); err != nil {
+		t.Fatal(err)
+	}
+	server := &http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, "unix", filepath.Join(o.scratch, "engine-0.sock"))
+	}}}
+	if _, err := server.Get("http://engine/more"); err != nil {
+		t.Fatal(err)
+	}
+	rest, err := io.ReadAll(resp.Body)
+	alone := newLouder(24000, 6)
+	want := append(alone.hear(append(bytes.Repeat([]byte{0x40, 0x1f}, 2*24000), tail(24000, 8000)...)), alone.rest()...)
+	if whole := append(first, rest...); err != nil || !bytes.HasSuffix(whole, want) || len(whole) > len(want)+4096 {
+		t.Errorf("%d bytes, want %d and a head; %v", len(whole), len(want), err)
+	}
+	// The other voice stays as it is.
+	_, sound, err := speak(t, url, `{"input":"And again.","voice":"a","response_format":"wav"}`)
+	if want := append(bytes.Repeat([]byte{0x40, 0x1f}, 24000), tail(24000, 8000)...); err != nil || !bytes.HasSuffix(sound, want) {
+		t.Errorf("the other voice: %d bytes, %v", len(sound), err)
+	}
+	o.louder = map[string]float64{"c": 6}
+	if _, err := startSpeak(t.Context(), o); err == nil {
+		t.Error("it is ready with a louder voice that is not there")
+	}
+	for by, right := range map[string]bool{"b=13": true, "b=6.5": true, "b": false, "b=": false, "b=x": false, "b=0": false, "b=-3": false, "b=21": false, "b=NaN": false, "b=Inf": false} {
+		if err := o.raise(by); (err == nil) != right {
+			t.Errorf("-louder %s: %v", by, err)
+		}
+	}
+}
+
 // A voice that stops in the middle of a wave: no jump that is heard as a click, and then a quarter of a second of silence.
 func TestTail(t *testing.T) {
 	for _, last := range []int{32767, -32768, 1000, 0} {
