@@ -16,7 +16,7 @@ const RELEASE: &str = "program-machine-1";
 const DISK: File = File {
     name: "program-machine-1.img",
     bytes: 78_643_200,
-    sha256: "dd788c079db55c59af3f6414a28270de5a6007cdda223c6b074acb6b2d32a6ca",
+    sha256: "73ad242560135753f8e2785b8be96edc5a7ceed1dd8ee52caa52f7b4dd6eab25",
 };
 /// A disk loses something now and then, and somebody may tidy up. So it is looked at again.
 const LOOKS: Duration = Duration::from_secs(3600);

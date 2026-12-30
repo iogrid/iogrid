@@ -6,8 +6,9 @@
 # Needs curl, dpkg-deb, xz, cpio, zstd, sfdisk, mkfs.vfat and mtools, and no root. Packages that are there
 # already are taken from IOGRID_MACHINE_CACHE.
 set -euo pipefail
-# The rights of the files are part of what is made, and every computer has another habit.
+# The rights and the times of the files are part of what is made, and every computer has another habit.
 umask 022
+export TZ=UTC
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 program=$(realpath "$1")
