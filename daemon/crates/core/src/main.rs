@@ -135,7 +135,7 @@ struct Cli {
     ios_max_builds: Option<u8>,
 
     /// How many images with macOS and Xcode to keep, 50 to 85 GB each. The one for Android,
-    /// 8 GB, does not count.
+    /// 5 GB, does not count.
     #[arg(long, env = "IOGRID_IOS_KEEP_IMAGES")]
     ios_keep_images: Option<usize>,
 

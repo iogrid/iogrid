@@ -210,7 +210,7 @@ nothing of it is left afterwards. What differs is in `crates/workload-ios/src/pl
 
 - The VM has Debian 13. This Mac makes its image itself and hands it on to nobody
   (`src/android.rs`): the base, Java 17, Node 22 and Android 14 from its open sources by their
-  checksums, the rest from Debian's signed packages. It takes about 8 GB, and `ios_keep_images`
+  checksums, the rest from Debian's signed packages. It takes about 5 GB, and `ios_keep_images`
   does not count it.
 - Orders and the list of images call it `iogrid-android:1`, whatever its recipe. When an update of
   this program has another recipe (`RECIPE` in `src/android.rs`), the Mac makes the image anew once

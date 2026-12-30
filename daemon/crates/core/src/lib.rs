@@ -166,7 +166,7 @@ pub struct DaemonConfig {
     #[serde(default = "default_ios_max_builds")]
     pub ios_max_builds: usize,
     /// How many VM images with macOS the daemon keeps, 50 to 85 GB each. For Android there is
-    /// one, 8 GB.
+    /// one, 5 GB.
     #[serde(default = "default_ios_keep_images")]
     pub ios_keep_images: usize,
     /// Builds also run while nobody has told the address of this home, which they could

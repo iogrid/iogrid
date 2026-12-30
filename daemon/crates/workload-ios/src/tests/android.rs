@@ -813,7 +813,7 @@ async fn an_owner_reads_why_there_is_no_image_for_android() {
         let mac = Mac::new();
         if fault == "disk" {
             // Enough for a build, and not for one more image.
-            mac.write("free-gb", "45");
+            mac.write("free-gb", "44");
         } else {
             mac.write("fail-pull", "the registry says no");
         }
@@ -1248,6 +1248,23 @@ async fn an_older_image_for_android_stays_where_there_is_no_room_for_a_new_one()
     let said = image::make_android(&settings, |_| {}).await.unwrap_err();
     assert!(said.contains(why), "{said}");
     assert_eq!(mac.images(), [old]);
+}
+
+// A finished image had 4,355 MB on a real Mac (30 December 2026). On the way it needs more, with less left free.
+#[tokio::test]
+async fn the_image_for_android_needs_5_gb_beside_what_stays_free() {
+    let mac = Mac::without_image();
+    let mut images = Images::new(&settings_for(&mac, &[Android]));
+    for (stays_free, needed) in [(40, 45), (36, 41), (15, 27)] {
+        images.min_free_gb = stays_free;
+        let free = needed - 1;
+        mac.write("free-gb", &free.to_string());
+        let why = images.room_for(&Job::Android).await.unwrap_err();
+        let says = format!("too little space: {free} GB free, {needed} GB needed");
+        assert_eq!(why, says);
+        mac.write("free-gb", &needed.to_string());
+        images.room_for(&Job::Android).await.unwrap();
+    }
 }
 
 // Each try takes the Mac from its builds.
