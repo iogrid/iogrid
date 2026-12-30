@@ -24,7 +24,8 @@ pub const RELEASES: &str = "https://releases.iogrid.org";
 /// GitHub, which keeps them, takes no file of 2 GiB. A larger one lies there in parts of this size, with
 /// `.part1` and so on behind its name.
 pub const PART: u64 = 2_000_000_000;
-/// This much of the disk stays free for the owner, and for the builds that he may have allowed.
+/// This much of the disk stays free for the owner, and for the builds that he may have allowed, if nobody has
+/// said another number ([`Files::keeps_free`]).
 pub const STAYS_FREE: u64 = 40 << 30;
 /// A download that brings nothing for so long is begun again.
 const SILENT: Duration = Duration::from_secs(60);
@@ -61,6 +62,13 @@ impl Files {
     pub fn from(mut self, address: &str, stays_free: u64) -> Self {
         self.from = address.trim_end_matches('/').into();
         self.stays_free = stays_free;
+        self
+    }
+
+    /// Leaves so many GB of the disk free, and not [`STAYS_FREE`].
+    #[must_use]
+    pub fn keeps_free(mut self, gb: u64) -> Self {
+        self.stays_free = gb.saturating_mul(1 << 30).min(u64::MAX / 2);
         self
     }
 
@@ -451,6 +459,10 @@ fn sha256(file: &Path) -> io::Result<String> {
 
 /// What programs of this account may still write there.
 fn free_space(folder: &Path) -> io::Result<u64> {
+    #[cfg(test)]
+    if let Some(free) = tests::FREE.get() {
+        return Ok(free);
+    }
     let s = nix::sys::statvfs::statvfs(folder)?;
     // The types are different ones on Linux and macOS.
     #[allow(clippy::unnecessary_cast, clippy::useless_conversion)]
@@ -619,6 +631,42 @@ mod tests {
             .await
             .unwrap_err();
         assert!(why.contains("404"), "{why}");
+    }
+
+    thread_local! {
+        /// A disk with so much free space.
+        pub(super) static FREE: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
+    }
+
+    /// The owner has one number for the builds and for the models on his Mac.
+    #[tokio::test]
+    async fn as_much_stays_free_as_the_settings_say() {
+        let (_folder, files, asked) = files(STAYS_FREE).await;
+        let usual = Files::new(files.folder(), reqwest::Client::new());
+        assert_eq!(usual.stays_free, 40 << 30, "nobody has said a number");
+        let model = Model {
+            files: Box::leak(Box::new([leaked(WORDS, "model.bin")])),
+            ..*crate::list::find("whisper-small.en").unwrap()
+        };
+        FREE.set(Some(38 << 30));
+        let why = files.fetch_model(&model, false, &|_| ()).await.unwrap_err();
+        let says = "model.bin needs 1 GB, and 40 GB have to stay free. Free are 38 GB";
+        assert!(why.ends_with(says), "{why}");
+
+        let files = files.keeps_free(36);
+        FREE.set(Some(35 << 30));
+        let why = files.fetch_model(&model, false, &|_| ()).await.unwrap_err();
+        let says = "model.bin needs 1 GB, and 36 GB have to stay free. Free are 35 GB";
+        assert!(why.ends_with(says), "{why}");
+        assert_eq!(asked.load(Ordering::Relaxed), 0);
+        FREE.set(Some(38 << 30));
+        files.fetch_model(&model, false, &|_| ()).await.unwrap();
+        assert!(files.has(&model, false));
+
+        // A number that no disk has lets nothing in, and is no fault.
+        let files = files.keeps_free(u64::MAX);
+        let why = files.fetch_pack(&|_| ()).await.unwrap_err();
+        assert!(why.contains("not enough space"), "{why}");
     }
 
     /// One of an older version, or one that a crash has damaged.

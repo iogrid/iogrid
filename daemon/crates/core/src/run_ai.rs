@@ -284,6 +284,12 @@ pub(crate) fn disk_gb(memory_gb: u64) -> u8 {
         5
     }
 }
+/// So much of the disk the models leave free, in GB: as the builds on this Mac, because else they take the space
+/// that those wait for, or wait for more. Never less than a build leaves that already runs, whatever the owner has
+/// said for the start of one: the models stay for months.
+pub(crate) fn stays_free_gb(config: &crate::DaemonConfig) -> u64 {
+    config.ios_min_free_gb.max(iogrid_workload_ios::RESERVE_GB)
+}
 /// What speaks.
 const VOICE: &str = "zonos3-mini";
 
@@ -732,6 +738,7 @@ pub(crate) fn spawn(
         let files = Files::new(config.state_dir.join("ai"), plain.clone());
         let machine = Files::new(Programs::machine_in(&config.state_dir), plain);
         let iogridd = std::env::current_exe().unwrap_or_else(|_| "iogridd".into());
+        let files = files.keeps_free(stays_free_gb(&config));
         let keepers = Arc::new(Keepers {
             iogridd,
             files: files.clone(),
@@ -1253,6 +1260,37 @@ mod tests {
         assert!(missing[1].contains("does not know whisper-9"));
         // Nothing is known about its graphics chip and there is no memory: nothing comes.
         assert_eq!(names(&[], 0).0, [""; 0]);
+    }
+
+    /// Without a setting the models and the builds keep the same as ever. A Mac whose owner wants its last
+    /// space for a build does not give that to the models.
+    #[test]
+    fn one_number_says_how_much_stays_free() {
+        let mut config = crate::DaemonConfig::default();
+        let usual = stays_free_gb(&config);
+        assert_eq!(usual << 30, iogrid_workload_ai::files::STAYS_FREE);
+        for (says, stays) in [(36, 36), (16, 16), (15, 15), (14, 15), (0, 15)] {
+            config.ios_min_free_gb = says;
+            assert_eq!(stays_free_gb(&config), stays, "{says}");
+        }
+    }
+
+    /// Only a Mac gets as far as a download, so this looks whether `spawn` still hands the number on: the line can
+    /// be lost when two branches are joined, and then nothing else notices.
+    #[test]
+    fn one_number_reaches_what_fetches_the_models() {
+        let all = include_str!("run_ai.rs");
+        let from = all.find("pub(crate) fn spawn(").unwrap();
+        let spawn = &all[from..all.find("mod tests {").unwrap()];
+        let place = |words: &str| {
+            spawn
+                .find(words)
+                .unwrap_or_else(|| panic!("{words} is not there"))
+        };
+        let new = place("let files = Files::new(config.state_dir.join(\"ai\")");
+        let number = place("let files = files.keeps_free(stays_free_gb(&config));");
+        assert!(new < number && number < place("= GetReady {"));
+        assert!(number < place("Arc::new(Keepers {"));
     }
 
     /// What the installer says before the owner's yes, in GB: 2 with 8 GB of memory, 5 with 16. That counts for

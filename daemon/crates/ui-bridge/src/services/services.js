@@ -140,7 +140,7 @@ function help(now) {
 }
 
 function show(now) {
-  say(words, now.wrong ?? "Each of these is off until you switch it on.");
+  say(words, now.wrong ?? "Each of the four is off until you switch it on.");
   words.classList.toggle("wrong", now.wrong !== null);
   models(now.models);
   programs(now);

@@ -11,6 +11,10 @@
 //              "programs":false,"help":false,"help_others":false,
 //              "update":{"version":"0.1.8","words":"Version 0.1.8 is there. …","can":true}}
 //
+//   question : {"cmd":"question"}\n, and with what the person has pressed {"cmd":"question","yes":true}\n
+//   answer   : {"ok":true,"window":{"title":"<words>","words":"<words>","page":"https://iogrid.org/macs/…"}}\n
+//              without a window if there is nothing to show
+//
 // The other end is daemon/crates/core/src/control.rs.
 
 import Darwin
@@ -29,6 +33,16 @@ enum IogriddIPC {
         var hasPage = false
         /// With `status`, if a newer version is meant for this Mac.
         var update: Update?
+        /// With `question`, if there is something to show.
+        var window: Window?
+    }
+
+    /// Of Question.swift.
+    struct Window {
+        var title: String
+        var words: String
+        /// For a button that opens it.
+        var page: String?
     }
 
     struct Update {
@@ -89,8 +103,8 @@ enum IogriddIPC {
     /// An answer is never longer.
     private static let longest = 64 * 1024
 
-    /// Ask, and wait for the whole answer. Not on the main thread.
-    static func ask(_ command: String) -> Result<Reply, IPCError> {
+    /// Ask, and wait for the whole answer. Not on the main thread. `yes`: what the person has pressed.
+    static func ask(_ command: String, yes pressed: Bool? = nil) -> Result<Reply, IPCError> {
         func failed(_ call: String) -> String { "\(call): \(String(cString: strerror(errno)))" }
 
         let file = socket(AF_UNIX, SOCK_STREAM, 0)
@@ -122,7 +136,8 @@ enum IogriddIPC {
         }
         guard connected == 0 else { return .failure(.unreachable(failed("connect"))) }
 
-        let question = Array("{\"cmd\":\"\(command)\"}\n".utf8)
+        let more = pressed.map { ",\"yes\":\($0)" } ?? ""
+        let question = Array("{\"cmd\":\"\(command)\"\(more)}\n".utf8)
         guard write(file, question, question.count) == question.count else {
             return .failure(.noAnswer(failed("write")))
         }
@@ -153,6 +168,11 @@ enum IogriddIPC {
         switch fields["ok"] as? Bool {
         case true?:
             reply.code = fields["code"] as? Int ?? 0
+            if let window = fields["window"] as? [String: Any],
+               let title = window["title"] as? String, let words = window["words"] as? String
+            {
+                reply.window = Window(title: title, words: words, page: window["page"] as? String)
+            }
             if let machine = fields["machine"] as? [String: Any] {
                 let on = services.map { $0.0 }.filter { machine[$0] as? Bool == true }
                 reply.machine = [machine["account"] as? String ?? ""] + on

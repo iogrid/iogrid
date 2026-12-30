@@ -20,6 +20,8 @@ pub fn serve(config: &DaemonConfig, page: TcpListener) -> (Arc<Help>, Arc<Reader
     let connector = Arc::new(Connector::new(config, renewal.clone()));
     let reader = Arc::new(Reader::default());
     let help = Arc::new(Help::open(dir, reader.clone(), || false));
+    let tries = help.clone();
+    tokio::spawn(async move { tries.try_again().await });
     let services = Arc::new(Services::new(
         config,
         connector.clone(),

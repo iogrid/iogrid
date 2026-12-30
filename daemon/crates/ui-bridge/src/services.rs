@@ -236,6 +236,12 @@ mod tests {
 
     /// The owner reads this before he switches it on.
     #[test]
+    fn the_page_counts_its_switches() {
+        assert_eq!(PAGE.matches(r#"role="switch""#).count(), 4);
+        assert!(SCRIPT.contains("Each of the four is off until you switch it on."));
+    }
+
+    #[test]
     fn the_page_says_what_it_costs_him() {
         let text = "An iPhone that you let in here can sign in to Apple through \
             this Mac. It learns this Mac's serial number and forgets it after a minute at most. Apple sees this Mac each time and may \

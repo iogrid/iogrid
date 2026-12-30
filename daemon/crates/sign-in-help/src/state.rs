@@ -26,6 +26,9 @@ pub(crate) struct On {
     key: Locked<Key>,
     pub(crate) public: [u8; 32],
     pub(crate) phones: Vec<Phone>,
+    /// The iPhones that the owner has taken out: they do not come back by themselves. It begins anew when he switches
+    /// [`Self::others`] off.
+    pub(crate) out: Vec<[u8; 32]>,
     /// The minute in which it helped last, in seconds since 1970.
     pub(crate) helped: Option<u64>,
     /// While other people may sign in through this Mac too.
@@ -35,8 +38,6 @@ pub(crate) struct On {
 /// What it has to know of them beside [`On::phones`].
 #[derive(Default)]
 pub(crate) struct Others {
-    /// The iPhones that the owner has taken out, and when: they do not come back by themselves for a time.
-    pub(crate) out: Vec<([u8; 32], u64)>,
     /// How many new ones came on this day, which counts from 1970.
     pub(crate) day: u64,
     pub(crate) new: u8,
@@ -75,6 +76,8 @@ struct Kept<'a> {
     key: &'a str,
     phones: Vec<KeptPhone>,
     helped: Option<u64>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    out: Vec<String>,
     /// A program from before this leaves it out, so nobody of these is let in there.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     others: Option<KeptOthers>,
@@ -89,7 +92,6 @@ struct KeptPhone {
 #[derive(Serialize, Deserialize)]
 struct KeptOthers {
     phones: Vec<KeptGuest>,
-    out: Vec<(String, u64)>,
     day: u64,
     new: u8,
 }
@@ -139,6 +141,7 @@ impl On {
             key,
             public,
             phones: Vec::new(),
+            out: Vec::new(),
             helped: None,
             others: None,
         })
@@ -160,6 +163,7 @@ impl On {
         burn();
         let mut on = on?;
         on.helped = kept.helped;
+        on.out = kept.out.iter().map(|p| key(p)).collect::<io::Result<_>>()?;
         let phone = |at: &str, day, by_itself| {
             key(at).map(|key| Phone {
                 key,
@@ -175,9 +179,7 @@ impl On {
             for p in others.phones {
                 on.phones.push(phone(&p.key, p.day, Some(p.asked))?);
             }
-            let out = others.out.iter().map(|(text, at)| Ok((key(text)?, *at)));
             on.others = Some(Others {
-                out: out.collect::<io::Result<_>>()?,
                 day: others.day,
                 new: others.new,
             });
@@ -200,16 +202,15 @@ impl On {
             key: &key,
             phones: self.phones.iter().filter_map(phone).collect(),
             helped: self.helped,
+            out: self.out.iter().map(|key| encode(key)).collect(),
             others: self.others.as_ref().map(|others| KeptOthers {
                 phones: self.phones.iter().filter_map(guest).collect(),
-                out: others.out.iter().map(|(k, at)| (encode(k), *at)).collect(),
                 day: others.day,
                 new: others.new,
             }),
         };
         // It has room for all of it, so that no part stays behind where the text was before.
-        let out = self.others.as_ref().map_or(0, |others| others.out.len());
-        let mut text = Zeroizing::new(Vec::with_capacity((4 << 10) + 100 * out));
+        let mut text = Zeroizing::new(Vec::with_capacity((4 << 10) + 100 * self.out.len()));
         serde_json::to_writer(&mut *text, &kept)?;
         write_private(file, &text).map_err(io::Error::other)
     }
@@ -225,14 +226,10 @@ impl On {
         self.phones.iter_mut().find(|p| p.key == *key)
     }
 
-    /// Who came by itself and has not asked for a long time has no place any more, and who was taken out so long ago
-    /// may come again. `time` is now.
+    /// Who came by itself and has not asked for a long time has no place any more. `time` is now.
     pub(crate) fn forget(&mut self, time: u64) {
         let counts = |since: u64| time.saturating_sub(since) < IS_KNOWN_FOR;
         self.phones.retain(|p| p.by_itself.is_none_or(counts));
-        if let Some(others) = &mut self.others {
-            others.out.retain(|(_, at)| counts(*at));
-        }
     }
 }
 
