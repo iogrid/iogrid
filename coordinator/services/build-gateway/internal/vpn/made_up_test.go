@@ -130,6 +130,8 @@ func (l *madeUpLine) Await(_ context.Context, ids ...string) bool {
 
 func (*madeUpLine) Helps(string) bool { return false }
 
+func (*madeUpLine) ForOthers() []string { return nil }
+
 func (*madeUpLine) Help(context.Context, string, string, []byte) (*http.Response, error) {
 	panic("nobody asks for help with signing in")
 }

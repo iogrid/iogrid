@@ -27,6 +27,7 @@ use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::{mpsc, Notify, OwnedSemaphorePermit, Semaphore};
 use tokio::time::timeout;
 
+use iogrid_sign_in_help::Seen;
 use iogrid_workload_ios::RunnerChoice;
 
 use crate::connect::Connector;
@@ -119,15 +120,17 @@ struct Machine {
     /// ioGrid's AI models.
     #[serde(default)]
     programs: bool,
-    /// Help with signing in.
+    /// Help with signing in, and whether for other people too.
     #[serde(default)]
     help: bool,
+    #[serde(default)]
+    help_others: bool,
     #[serde(flatten)]
     program: Itself,
 }
 
 impl Machine {
-    fn new(config: &DaemonConfig, help: bool, program: Itself) -> Self {
+    fn new(config: &DaemonConfig, help: &Seen, program: Itself) -> Self {
         Self {
             program,
             account: config.account.clone(),
@@ -135,7 +138,8 @@ impl Machine {
             android: config.android_builds,
             connection: config.share_connection,
             programs: config.programs,
-            help,
+            help: help.on,
+            help_others: help.others,
         }
     }
 }
@@ -292,8 +296,8 @@ impl Control {
                         say(&mut to, &words).await?;
                     }
                     code = exit;
-                    let help = self.services.help.see().on;
-                    machine = Some(Machine::new(&config, help, self.program.itself()));
+                    let help = self.services.help.see();
+                    machine = Some(Machine::new(&config, &help, self.program.itself()));
                 }
                 Err(e) => return refuse(&mut to, &format!("{e:#}")).await,
             },
@@ -625,7 +629,7 @@ pub(crate) mod tests {
         assert!(said[0].contains("does not run"), "{said:?}");
         // The menu bar app reads this too.
         let answer = service.raw("{\"cmd\":\"status\"}\n").await;
-        let machine = r#""code":3,"machine":{"account":"al…@example.com","iphone":false,"android":true,"connection":false,"programs":false,"help":false,"#;
+        let machine = r#""code":3,"machine":{"account":"al…@example.com","iphone":false,"android":true,"connection":false,"programs":false,"help":false,"help_others":false,"#;
         assert!(answer.contains(machine), "{answer}");
         // So does the job of root that has put this version here, and it may be an older one: these
         // names stay for ever (docs/adr/0012).

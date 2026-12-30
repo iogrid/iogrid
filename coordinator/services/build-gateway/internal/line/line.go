@@ -63,6 +63,16 @@ type Message struct {
 	Why    string `json:"why,omitempty"`
 	// Help, in hello: the computer helps its own person with signing in, and this is its place.
 	Help Place `json:"help,omitempty"`
+	// HelpOthers, in hello: it helps other people too (docs/contracts/sign-in-help-find-v1.md).
+	HelpOthers Yes `json:"help_others,omitempty"`
+}
+
+// Yes is true for `true` alone. Anything else is a no, and no reason to end a line.
+type Yes bool
+
+func (y *Yes) UnmarshalJSON(raw []byte) error {
+	*y = string(raw) == "true"
+	return nil
 }
 
 // Place names a computer to an iPhone that its person has let in there, and says nothing about it
@@ -125,7 +135,9 @@ type Lines interface {
 	Await(ctx context.Context, providerIDs ...string) bool
 	// Helps says whether a computer has this place.
 	Helps(place string) bool
-	// Help sends one question of an iPhone, "join" or "ask", to the computer that has this place, and returns as
+	// ForOthers returns the places of the computers whose owners let other people in too, in no order.
+	ForOthers() []string
+	// Help sends one question of an iPhone, "join", "ask" or "let-in", to the computer that has this place, and returns as
 	// soon as the answer begins. The answer has to be read to its end or closed.
 	Help(ctx context.Context, place, what string, question []byte) (*http.Response, error)
 }

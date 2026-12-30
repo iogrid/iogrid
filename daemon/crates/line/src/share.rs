@@ -10,7 +10,7 @@ use parking_lot::RwLock;
 use tokio::sync::watch;
 
 use crate::own_devices::Others;
-use crate::Place;
+use crate::Helping;
 
 /// The line as customers' programs see it.
 #[derive(Clone)]
@@ -44,7 +44,7 @@ impl Share {
     /// is for whoever holds the line.
     pub fn new(
         stands: watch::Receiver<bool>,
-        help: Option<watch::Receiver<Option<Place>>>,
+        help: Option<watch::Receiver<Option<Helping>>>,
     ) -> (Self, Others) {
         let door = Arc::new(Later::default());
         let (want, wanted) = watch::channel(false);

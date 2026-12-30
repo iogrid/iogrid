@@ -140,6 +140,11 @@ spec:
             # The way of an iPhone to the Mac of its own person (docs/contracts/sign-in-help-v1.md). It needs the line.
             - name: PROGRAM_GATEWAY_SIGN_IN_HELP
               value: "off"
+            # Which iPhones may find a Mac of somebody else by themselves (docs/contracts/sign-in-help-find-v1.md,
+            # section 3): `<SHA-256 of a ticket in hex>=<how many iPhones>,<until>`. Empty: none. Wrong: none, and an error in the log.
+            - name: SIGN_IN_HELP_FIND_TICKETS
+              valueFrom:
+                configMapKeyRef: {name: build-gateway-config, key: SIGN_IN_HELP_FIND_TICKETS, optional: true}
           resources:
             requests:
               cpu: 50m

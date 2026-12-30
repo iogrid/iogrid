@@ -46,6 +46,7 @@ type mac struct {
 	mu                       sync.Mutex
 	open, most, count, taken int // the questions now, the most at once, all of them, and those that were taken back
 	strange                  []string
+	looks                    []string // the questions of iPhones that come by themselves
 }
 
 func (m *mac) Read(p []byte) (int, error) {
@@ -106,6 +107,11 @@ func (m *mac) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "/v1/help/" + itsPlace + "/join":
 		kind = "application/json"
 	case "/v1/help/" + itsPlace + "/ask":
+	case "/v1/help/" + itsPlace + "/let-in":
+		kind, said = "application/json", `{"place":"`+itsPlace+`"}`
+		m.mu.Lock()
+		m.looks = append(m.looks, string(question))
+		m.mu.Unlock()
 	default:
 		status = http.StatusNotFound
 	}
@@ -124,6 +130,12 @@ func (m *mac) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // mac opens a line, and returns when the pod has it.
 func (h *house) mac(pod *started, name, id, credential string) *mac {
 	h.Helper()
+	return h.macSays(pod, name, id, credential, line.Message{Help: itsPlace})
+}
+
+func (h *house) macSays(pod *started, name, id, credential string, says line.Message) *mac {
+	h.Helper()
+	says.Kind, says.Version = line.Hello, "0.3.0"
 	ctx, cancel := context.WithTimeout(h.Context(), soon)
 	defer cancel()
 	stands := func() (n int) {
@@ -143,7 +155,7 @@ func (h *house) mac(pod *started, name, id, credential string) *mac {
 	}
 	ws.SetReadLimit(line.MaxBinary)
 	h.Cleanup(func() { _ = ws.CloseNow() })
-	hello, _ := json.Marshal(line.Message{Kind: line.Hello, Version: "0.3.0", Help: itsPlace})
+	hello, _ := json.Marshal(says)
 	if err := ws.Write(ctx, websocket.MessageText, hello); err != nil {
 		h.Fatal(err)
 	}
@@ -315,38 +327,44 @@ func TestAnIPhoneAsksItsMac(t *testing.T) {
 	h.halves()
 	h.strangers(pod)
 
-	// Nothing of all that is written down anywhere.
-	resp, err := http.Get(h.customer.url() + "/v1/ai/models") // the last one, and it has a trace
-	if err != nil {
-		t.Fatal(err)
-	}
-	_ = resp.Body.Close()
-	for deadline := time.Now().Add(soon); !strings.Contains(traces.got.String(), "/v1/ai/models"); time.Sleep(50 * time.Millisecond) {
-		if time.Now().After(deadline) {
-			t.Fatal("no trace comes, so this test sees nothing")
-		}
-	}
-	if resp, err = http.Get(h.customer.url() + "/metrics"); err != nil {
-		t.Fatal(err)
-	}
-	metrics, err := io.ReadAll(resp.Body)
-	_ = resp.Body.Close()
-	if err != nil || !bytes.Contains(metrics, []byte("go_goroutines")) {
-		t.Fatalf("no metrics: %v", err)
-	}
-	log := pod.log.String()
-	for where, text := range map[string]string{"log": log, "trace": traces.got.String(), "metric": string(metrics)} {
-		for _, not := range []string{itsPlace, noPlace, secretBit, iPhone, stranger, "198.51.100.", "sign-in-help", "DATA RACE"} {
-			if strings.Contains(text, not) {
-				t.Errorf("%q is in a %s", not, where)
-			}
-		}
-	}
+	log := h.hides(pod, traces, noPlace, secretBit, stranger, "198.51.100.")
 	for _, ended := range []string{"answered", "not_let_in", "mac_gone", "mac_failed", "enough", "bad_question"} {
 		if !strings.Contains(log, `"a question for help with signing in","service":"program-gateway","ended":"`+ended+`"}`) {
 			t.Errorf("the log does not say that a question ended with %s, or says more", ended)
 		}
 	}
+}
+
+// hides looks whether one of these, or what no test may leave behind, is written down anywhere. It returns the log.
+func (h *house) hides(pod *started, traces *collector, all ...string) string {
+	h.Helper()
+	resp, err := http.Get(h.customer.url() + "/v1/ai/models") // the last one, and it has a trace
+	if err != nil {
+		h.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	for deadline := time.Now().Add(soon); !strings.Contains(traces.got.String(), "/v1/ai/models"); time.Sleep(50 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			h.Fatal("no trace comes, so this test sees nothing")
+		}
+	}
+	if resp, err = http.Get(h.customer.url() + "/metrics"); err != nil {
+		h.Fatal(err)
+	}
+	metrics, err := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if err != nil || !bytes.Contains(metrics, []byte("go_goroutines")) {
+		h.Fatalf("no metrics: %v", err)
+	}
+	log := pod.log.String()
+	for where, text := range map[string]string{"log": log, "trace": traces.got.String(), "metric": string(metrics)} {
+		for _, not := range append(all, itsPlace, iPhone, "sign-in-help", "DATA RACE") {
+			if strings.Contains(text, not) {
+				h.Errorf("%q is in a %s", not, where)
+			}
+		}
+	}
+	return log
 }
 
 // halves send a part of a question and then nothing. Each is answered, and his connection closed.

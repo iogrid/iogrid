@@ -26,6 +26,8 @@ func (noLines) Help(context.Context, string, string, []byte) (*http.Response, er
 func (noLines) Alive(string) bool { return false }
 func (noLines) Helps(string) bool { return false }
 
+func (noLines) ForOthers() []string { return nil }
+
 func (noLines) Await(context.Context, ...string) bool { return false }
 
 func TestBuildAI(t *testing.T) {

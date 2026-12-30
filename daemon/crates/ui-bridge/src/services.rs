@@ -44,6 +44,11 @@ pub enum What {
         /// Or off.
         on: bool,
     },
+    /// That other people may sign in through this Mac too.
+    HelpOthers {
+        /// Or off.
+        on: bool,
+    },
     /// A code that lets one iPhone in.
     LetIn,
     /// This iPhone is let in no more.
@@ -189,6 +194,7 @@ mod tests {
             r#"{"do":"look"}"#,
             r#"{"do":"models","on":false}"#,
             r#"{"do":"help","on":true}"#,
+            r#"{"do":"help-others","on":true}"#,
             r#"{"do":"let-in"}"#,
             r#"{"do":"take-out","key":"k"}"#,
         ] {
@@ -201,6 +207,7 @@ mod tests {
             What::Look,
             What::Models { on: false },
             What::Help { on: true },
+            What::HelpOthers { on: true },
             What::LetIn,
             What::TakeOut { key: "k".into() },
         ];
@@ -209,12 +216,26 @@ mod tests {
 
     /// The owner reads this before he switches it on.
     #[test]
+    fn the_page_counts_its_switches() {
+        assert_eq!(PAGE.matches(r#"role="switch""#).count(), 3);
+        assert!(SCRIPT.contains("Each of the three is off until you switch it on."));
+    }
+
+    #[test]
     fn the_page_says_what_it_costs_him() {
         let text = "An iPhone that you let in here can sign in to Apple through \
             this Mac. It learns this Mac's serial number and forgets it after a minute at most. Apple sees this Mac each time and may \
             block it: then iCloud, iMessage and the App Store can stop working on it, also for you. Apple's terms \
             do not provide for this. You can switch it off at any time; the serial number cannot be taken back.";
         let words: Vec<&str> = PAGE.split_whitespace().collect();
+        assert!(words.join(" ").contains(text));
+        // And this before the second switch, in this order: what cannot be taken back comes first.
+        let text = "People you do not know sign in to Apple through this Mac. They learn this Mac's serial number, and that \
+            cannot be taken back. Apple may block this Mac, also for you: then iCloud, iMessage and the App Store can stop \
+            working on it. Apple's terms do not provide for this. </p> <p> ioGrid sends them here, at most three new iPhones \
+            a day, and five at the same time together with yours. You learn nothing about these people. One that has not \
+            asked for 30 days loses its place. You see each iPhone below and can remove it. You can switch this off at any \
+            time; then all of them are out at once. </p> <label><input id=\"others-on\"";
         assert!(words.join(" ").contains(text));
     }
 

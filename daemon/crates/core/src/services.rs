@@ -272,6 +272,15 @@ impl Services {
                 self.reader.begins();
                 self.help.switch(on).map_err(not_stored)?;
             }
+            What::HelpOthers { on } => {
+                if let Some(why) = why_no_help(looks, installed).filter(|_| on) {
+                    return Err(why);
+                }
+                if on && !self.help.see().on {
+                    return Err("Switch on help with signing in first.".into());
+                }
+                self.help.switch_others(on).map_err(not_stored)?;
+            }
             What::LetIn => {
                 if let Some(why) = why_no_help(looks, installed) {
                     return Err(why);
@@ -686,6 +695,38 @@ mod tests {
         assert_eq!(service.services.words(), None);
     }
 
+    #[tokio::test]
+    async fn other_people_need_a_yes_of_their_own() {
+        let service = Service::new(true);
+        pair(&service);
+        let person = Person::opens(&service).await;
+        let click = |what| person.clicks(&service, what);
+        let others = |on| click(What::HelpOthers { on });
+        let is = |now: &Value| (now["help"]["on"] == true, now["help"]["others"] == true);
+        let now = others(true).await.unwrap();
+        assert_eq!(is(&now), (false, false));
+        assert!(now["wrong"].as_str().unwrap().contains("first"));
+        // The first switch is no yes to the second, in no order.
+        let now = click(What::Help { on: true }).await.unwrap();
+        assert_eq!(is(&now), (true, false));
+        let now = others(true).await.unwrap();
+        assert_eq!((is(&now), now["wrong"].is_null()), ((true, true), true));
+        let (_, said) = service.ask(Ask::Status).await;
+        let words = "help with signing in: on for other people too, no iPhone";
+        assert!(said.last().unwrap().starts_with(words), "{said:?}");
+        // The menu bar app says when that is not what the person has seen there the last time.
+        let answer = service.raw("{\"cmd\":\"status\"}\n").await;
+        assert!(
+            answer.contains(r#""help":true,"help_others":true"#),
+            "{answer}"
+        );
+        assert_eq!(is(&others(false).await.unwrap()), (true, false));
+        others(true).await.unwrap();
+        click(What::Help { on: false }).await.unwrap();
+        let now = click(What::Help { on: true }).await.unwrap();
+        assert_eq!(is(&now), (true, false));
+    }
+
     /// macOS is asked in the name of him who installed it, so another administrator cannot say yes for him.
     #[tokio::test]
     async fn another_administrator_can_do_all_but_that() {
@@ -708,6 +749,13 @@ mod tests {
         let now = person.clicks(&service, What::LetIn).await.unwrap();
         assert!(now["wrong"].as_str().unwrap().contains("installed ioGrid"));
         assert!(now["code"].is_null() && !service.services.help.see().waits);
+        let others = |on| person.clicks(&service, What::HelpOthers { on });
+        let now = others(true).await.unwrap();
+        assert!(now["wrong"].as_str().unwrap().contains("installed ioGrid"));
+        assert_eq!(now["help"]["others"], false);
+        // A no is no danger to anybody.
+        service.services.help.switch_others(true).unwrap();
+        assert_eq!(others(false).await.unwrap()["help"]["others"], false);
         let now = person.clicks(&service, What::Help { on: false }).await;
         assert_eq!(now.unwrap()["help"]["on"], false);
     }

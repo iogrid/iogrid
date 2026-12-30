@@ -30,7 +30,7 @@ use tokio::sync::{mpsc, watch, OwnedSemaphorePermit, Semaphore};
 
 use iogrid_routing::egress::{EgressError, EgressGuard, ADDRESS_UNKNOWN, NOT_FOR_OWN_DEVICES};
 
-use crate::Place;
+use crate::Helping;
 
 /// The id under which the service asks for this way, "own-devices-v1-1". No order of a customer has it, and
 /// customers of another kind would come with another one, which this version does not know.
@@ -82,7 +82,7 @@ pub struct Others {
     pub want: watch::Receiver<bool>,
     /// Where this computer helps its own person with signing in: it wants a line while it has a place. Whoever opens
     /// the line gives it the help itself ([`keep_open`](crate::keep_open)).
-    pub help: Option<watch::Receiver<Option<Place>>>,
+    pub help: Option<watch::Receiver<Option<Helping>>>,
 }
 
 /// Keeps the way open as long as the owner's yes stands and this computer is not `paused`, and the line of

@@ -729,6 +729,11 @@ impl Supervisor {
                     self.program.use_files(files);
                     let services = self.what_this_mac_does();
                     help = Some(services.help.clone());
+                    let tries = services.help.clone();
+                    tasks.spawn(async move {
+                        tries.try_again().await;
+                        Ok(())
+                    });
                     self.bridge.services = Some(services.clone());
                     let control = control::Control {
                         services,
