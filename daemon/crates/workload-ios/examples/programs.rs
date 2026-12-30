@@ -264,7 +264,12 @@ print("still here")
                 Box::new(move || Ok(disk.clone())),
             ));
             let home = home();
-            if !home.refresh().await {
+            let known = async {
+                while !home.refresh().await {
+                    sleep(Duration::from_secs(2)).await;
+                }
+            };
+            if timeout(Duration::from_secs(60), known).await.is_err() {
                 return Err("this Mac does not learn the address that it has outside".into());
             }
             let images = Programs::images_in(&state);
@@ -844,7 +849,7 @@ print("still here")
         holds(
             2,
             "Softnet runs for its card and blocks everything",
-            blocked.starts_with("0.0.0.0/0"),
+            blocked.split(',').any(|network| network == "0.0.0.0/0"),
             runs,
         );
         let open = tokio::task::spawn_blocking(|| card::answers(&[])).await;
@@ -1023,16 +1028,14 @@ while True: time.sleep(1)";
             "it is not",
         );
         let (own, router) = at_home().await;
-        let at = |host: &str| format!("{host}:{port}");
-        let mut homes = vec![
-            at("localhost"),
-            at("127.0.0.1"),
-            "169.254.169.254".into(),
-            at("192.168.64.1"),
-        ];
-        homes.extend(own.map(|a| at(&a.to_string())));
+        let names = ["localhost", "127.0.0.1", "169.254.169.254", "192.168.64.1"];
+        let mut homes: Vec<_> = names.map(String::from).into();
+        homes.extend(own.map(|a| a.to_string()));
         homes.extend(router);
         homes.extend(outside.clone());
+        // Where somebody listens here, too. That another port than 443 is refused must not hide the rest.
+        let here_too = [homes[0].clone(), homes[1].clone()];
+        homes.extend(here_too.map(|host| format!("{host}:{port}")));
         let before = came.load(Relaxed);
         for home in &homes {
             let image = format!("{home}/app@sha256:{}", "0".repeat(64));
@@ -1043,8 +1046,9 @@ while True: time.sleep(1)";
                 Some(own) => text.replace(own, "<its address outside>"),
                 None => text,
             };
-            // A name that nobody may use in an order is refused before anybody goes there.
-            let refused = matches!(said, Err(Trouble::Here(_) | Trouble::Image(_)));
+            // That nobody answers there is not enough: it has to be refused before anybody goes there.
+            let refused = matches!(&said, Err(Trouble::Here(why) | Trouble::Image(why))
+                if why.contains("is refused: ") || why.contains("target_blocked:"));
             holds(
                 7,
                 &hide(format!("no image comes from {home}")),
