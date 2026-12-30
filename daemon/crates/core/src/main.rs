@@ -469,7 +469,11 @@ async fn dispatch(cli: Cli) -> Result<()> {
     }
 
     match cli.command {
-        None | Some(Cmd::Run) => run_daemon(&state_dir, &cli, None).await,
+        None | Some(Cmd::Run) => {
+            #[cfg(target_os = "macos")]
+            iogrid_workload_ios::open_more_files();
+            run_daemon(&state_dir, &cli, None).await
+        }
         Some(Cmd::Pair {
             code,
             coordinator_url,

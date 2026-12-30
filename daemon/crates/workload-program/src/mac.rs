@@ -9,9 +9,10 @@
 //! `iogrid-workload-ios`), for they all share its memory.
 
 use std::any::Any;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::convert::Infallible;
 use std::future::pending;
+use std::io;
 use std::path::PathBuf;
 use std::sync::{Arc, Weak};
 use std::time::Duration;
@@ -40,6 +41,8 @@ use talk::Life;
 const KERNEL_MIB: u32 = 192;
 /// So many MiB of a packed image a slow Mac unpacks in a second.
 const UNPACKED: u32 = 32;
+/// An image that no run has needed for so long goes.
+const KEPT: Duration = Duration::from_secs(24 * 3600);
 
 /// How large a machine may be.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -96,7 +99,7 @@ pub struct Mac {
     images: Arc<Images>,
     internet: Internet,
     processor: Processor,
-    runs: Mutex<HashMap<RunId, Run>>,
+    runs: Arc<Mutex<HashMap<RunId, Run>>>,
     /// The images on their way, by their digest.
     coming: Mutex<HashMap<PathBuf, Weak<Coming>>>,
     /// One run is taken at a time, so that two that come at once never get the same place.
@@ -138,26 +141,41 @@ fn of_program_mib(memory_mib: u32) -> u32 {
     some(i64::from(memory_mib.saturating_sub(KERNEL_MIB)) * 16 / 17)
 }
 
+/// Removes the image that was not used for longest, if no run needs it and none has for so long. No run begins to
+/// meanwhile, for `runs` is locked. `false`: there is none.
+fn forget_one(
+    images: &Images,
+    runs: &Mutex<HashMap<RunId, Run>>,
+    unused_for: Duration,
+) -> io::Result<bool> {
+    let runs = runs.lock();
+    let used: Vec<_> = runs.values().map(|r| r.image.clone()).collect();
+    images.forget_one(&used, unused_for)
+}
+
 fn no_place() -> Trouble {
     here("its processors or its memory are not free any more")
 }
 
 impl Mac {
-    /// The place, with its images in this folder. `home` says which addresses belong to this home. An error is a
-    /// sentence for the owner.
+    /// The place, with its images in this folder. `home` says which addresses belong to this home. So many GB of the
+    /// disk stay free: what builds need, and what the owner was told. An error is a sentence for the owner.
     pub fn new(
         machines: Arc<dyn Machines>,
         images: PathBuf,
         home: Arc<EgressGuard>,
+        keep_free_gb: u64,
     ) -> Result<Self, String> {
-        Self::with(machines, images, Internet::new(home)?)
+        Self::with(machines, images, Internet::new(home)?, keep_free_gb)
     }
 
     fn with(
         machines: Arc<dyn Machines>,
         images: PathBuf,
         internet: Internet,
+        keep_free_gb: u64,
     ) -> Result<Self, String> {
+        let keep_free_mib = u32::try_from(keep_free_gb.saturating_mul(1024)).unwrap_or(u32::MAX);
         let processor = Processor::of_this_computer()
             .ok_or("ioGrid has no programs for the processor of this computer.")?;
         let at = images.display().to_string();
@@ -166,11 +184,12 @@ impl Mac {
             images: Arc::new(Images::of(images).map_err(|e| format!("{at}: {e}"))?),
             internet,
             processor,
-            runs: Mutex::default(),
+            runs: Arc::default(),
             coming: Mutex::default(),
             choosing: tokio::sync::Mutex::default(),
-            keep_free_mib: KEEP_FREE_MIB,
-            to_begin_mib: TO_BEGIN_MIB,
+            keep_free_mib,
+            // As far above it as on Linux, so that a program that has begun does not end soon.
+            to_begin_mib: keep_free_mib.saturating_add(TO_BEGIN_MIB - KEEP_FREE_MIB),
             patience: PATIENCE,
         })
     }
@@ -191,16 +210,12 @@ impl Mac {
         Ok(free.min(of_ours) - held.map(|r| i64::from(r.disk_mib)).sum::<i64>())
     }
 
-    /// The images that nobody may take away.
-    fn used(&self) -> Vec<String> {
-        self.runs.lock().values().map(|r| r.image.clone()).collect()
-    }
-
     /// Makes space for a run that has just been taken: first an image goes that nobody uses, then one that is
     /// late.
     fn make_space(&self, for_it: &RunId) -> Result<(), Trouble> {
         while self.left_mib(true).map_err(here)? < 0 {
-            if !self.images.forget_one(&self.used()).map_err(here)? && !self.one_gives_way(for_it) {
+            let one = forget_one(&self.images, &self.runs, Duration::ZERO).map_err(here)?;
+            if !one && !self.one_gives_way(for_it) {
                 return Err(here("there is not enough space for this image"));
             }
         }
@@ -234,10 +249,23 @@ impl Mac {
         new
     }
 
-    /// Whether somebody else has filled the disk.
+    /// Whether less is free than has to stay free, because somebody else has filled the disk. Before that is so, the
+    /// images go that no run needs.
     fn is_full(&self) -> impl Fn() -> bool + Send + Sync + 'static {
-        let (images, least) = (Arc::clone(&self.images), self.keep_free_mib / 2);
-        move || free_mib(images.folder()).is_ok_and(|free| free < least)
+        let (images, least) = (Arc::clone(&self.images), self.keep_free_mib);
+        // A run has this itself, so it must not keep all of them.
+        let runs = Arc::downgrade(&self.runs);
+        move || {
+            while free_mib(images.folder()).is_ok_and(|free| free < least) {
+                let one = runs
+                    .upgrade()
+                    .map(|runs| forget_one(&images, &runs, Duration::ZERO));
+                if !matches!(one, Some(Ok(true))) {
+                    return true;
+                }
+            }
+            false
+        }
     }
 
     async fn unless_full(&self) -> Trouble {
@@ -296,9 +324,10 @@ impl Place for Mac {
         if memory_mib < LEAST_MEMORY_MIB && !holds_one {
             return Err("Too little memory is free on this computer for a program.".into());
         }
-        let mut used = self.used();
-        used.sort();
-        used.dedup();
+        let used: BTreeSet<_> = {
+            let runs = self.runs.lock();
+            runs.values().map(|r| r.image.clone()).collect()
+        };
         let used = used.iter().map(|i| self.images.size_mib(i));
         let unused = self.images.all_mib().saturating_sub(used.sum());
         Ok(Offer {
@@ -310,6 +339,7 @@ impl Place for Mac {
             // There is none in the machine, and none is ever made for it.
             internet: false,
             ai: Vec::new(),
+            only_ends: false,
         })
     }
 
@@ -418,7 +448,7 @@ impl Place for Mac {
         if has_ended() {
             return Err(Trouble::Gone);
         }
-        let way = talk::connect(&self.machines.socket(run), port).await;
+        let way = life.connect(&self.machines.socket(run), port).await;
         way.map_err(|why| if has_ended() { Trouble::Gone } else { why })
     }
 
@@ -448,8 +478,27 @@ impl Place for Mac {
         drop(life);
         self.machines.delete(run).await.map_err(here)?;
         // Only now its place is free.
-        self.runs.lock().remove(run);
+        let mut runs = self.runs.lock();
+        if let Some(run) = runs.remove(run) {
+            // The time until its image goes begins now, if that has ever come.
+            let _ = self.images.is_used(&run.image);
+        }
         Ok(())
+    }
+
+    async fn tidy(&self) {
+        let old = || forget_one(&self.images, &self.runs, KEPT);
+        let done = loop {
+            match old() {
+                Ok(true) => tracing::info!("an image that nobody has used for a day is gone"),
+                other => break other,
+            }
+        };
+        if let Err(e) = done {
+            tracing::warn!(error = %e, "an old image is not gone");
+        }
+        // Those that are left keep nothing from the owner and his builds, also when no program runs.
+        self.is_full()();
     }
 
     async fn leftovers(&self) -> Result<Vec<RunId>, Trouble> {

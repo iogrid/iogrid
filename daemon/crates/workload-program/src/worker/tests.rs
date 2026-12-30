@@ -9,6 +9,7 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use http_body_util::{BodyExt, Empty};
 use hyper::Request;
+use std::sync::atomic::Ordering::SeqCst;
 use tokio::task::JoinHandle;
 
 /// The owner of the computer reads its log. A command can have a password in it.
@@ -343,8 +344,8 @@ async fn the_owner_takes_his_computer_back() {
     *it.allowed.lock() = Allowed {
         nothing_new: Some("you have paused it".into()),
         nothing_at_all: true,
-        nothing_of_ours: false,
         internet: true,
+        ..Allowed::default()
     };
     let reports = it.reports("a").await;
     // It was ready, so the copy begins anew elsewhere and this one is over.
@@ -354,6 +355,10 @@ async fn the_owner_takes_his_computer_back() {
     );
     it.is_empty().await;
     it.until(|o| o.polls.last().unwrap()["program_cpus"] == "0")
+        .await;
+    // What lies there is tidied up all the same.
+    let before = it.place.tidied.load(SeqCst);
+    it.until(|_| it.place.tidied.load(SeqCst) > before + 1)
         .await;
     let paused = |s: &Now| s.at_rest && s.state == "not now: you have paused it";
     let wait = async {
@@ -391,6 +396,43 @@ async fn our_own_end_alone() {
     sleep(Duration::from_millis(500)).await;
     let last = it.office.lock().polls.last().unwrap()["runs"].clone();
     assert_eq!(last, "b");
+}
+
+/// Something else waits for the end of all programs: those that have none go on elsewhere, and no other comes.
+#[tokio::test]
+async fn what_never_ends_makes_way() {
+    let ends = || order("b", "web", json!({"ends_after_secs": 3600}));
+    let orders = vec![
+        order("a", "web", json!({})),
+        ends(),
+        order("c", "iogrid.org/ai/words", json!({})),
+    ];
+    let it = begin(Duration::ZERO, with(orders)).await;
+    let ready = |o: &Office| o.reports.iter().filter(|r| r.1["stage"] == "ready").count();
+    it.until(|o| ready(o) == 3).await;
+    let asks = |o: &Office| o.polls.last().unwrap().get("program_stays").cloned();
+    assert_eq!(asks(&it.office.lock()), None);
+    *it.allowed.lock() = Allowed {
+        nothing_that_stays: true,
+        ..Allowed::default()
+    };
+    let end = json!({"status": "failed", "exit_code": -1, "failure": "owner"});
+    assert_eq!(it.reports("a").await.last(), Some(&end));
+    it.until(|o| o.polls.last().unwrap()["runs"] == "b,c").await;
+    assert_eq!(asks(&it.office.lock()).as_deref(), Some("false"));
+
+    // A service that does not know this yet sends one, and gets it back at once.
+    let more = [
+        order("d", "web", json!({})),
+        order("e", "web", json!({"ends_after_secs": 3600})),
+    ];
+    it.office.lock().orders.extend(more);
+    let mut back = end;
+    back["retry"] = true.into();
+    assert_eq!(it.reports("d").await, [back]);
+    it.until(|o| ready(o) == 4).await;
+    it.until(|o| o.polls.last().unwrap()["runs"] == "b,c,e")
+        .await;
 }
 
 #[tokio::test]

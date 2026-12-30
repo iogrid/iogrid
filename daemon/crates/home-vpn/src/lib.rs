@@ -192,7 +192,7 @@ impl Config {
 }
 
 /// How many sockets may help: at most a quarter of what this program may open, since the rest of it needs some, too. A
-/// program that macOS has started may open 256.
+/// program that macOS has started may open 256, until it asks for more.
 fn helpers(wanted: usize) -> usize {
     #[cfg(unix)]
     {

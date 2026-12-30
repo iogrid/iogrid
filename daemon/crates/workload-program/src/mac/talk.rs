@@ -16,7 +16,7 @@ use parking_lot::Mutex;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt, DuplexStream, ReadBuf, ReadHalf};
 use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::net::UnixStream;
-use tokio::sync::{mpsc, oneshot, watch, Notify};
+use tokio::sync::{mpsc, oneshot, watch, Notify, OwnedSemaphorePermit, Semaphore};
 use tokio::task::JoinHandle;
 use tokio::time::{interval, sleep, sleep_until, timeout, Instant};
 
@@ -31,6 +31,9 @@ const PIECE: usize = 16 << 10;
 const LAST: Duration = Duration::from_secs(2);
 /// So much longer than its program a machine may take to end.
 const LATER: Duration = Duration::from_secs(3);
+/// The ways that are open into one machine at a time, also those that somebody has just left. The line has 128
+/// requests at once, for all programs of customers here.
+pub(super) const WAYS: usize = 160;
 
 impl From<No> for Trouble {
     fn from(no: No) -> Self {
@@ -82,6 +85,7 @@ pub(super) struct Life {
     /// `Some` when it is over; an error is one of this computer.
     pub(super) end: watch::Receiver<Option<Result<Exit, String>>>,
     stops: mpsc::UnboundedSender<Duration>,
+    ways: Arc<Semaphore>,
     task: JoinHandle<()>,
 }
 
@@ -127,6 +131,7 @@ impl Life {
             log,
             end,
             stops,
+            ways: Arc::new(Semaphore::new(WAYS)),
             task,
         };
         if let Ok(done) = has_begun.await {
@@ -143,7 +148,22 @@ impl Life {
     pub(super) async fn stop(&self, grace: Duration) {
         let _ = self.stops.send(grace);
         let mut end = self.end.clone();
-        let _ = end.wait_for(Option::is_some).await;
+        // Whoever asks for the end goes on after this time, whatever the machine does. It is switched off next.
+        let within = grace + LATER + 2 * LAST;
+        let _ = timeout(within, end.wait_for(Option::is_some)).await;
+    }
+
+    /// A way to a port of the program. With too many of them somebody waits for his turn.
+    pub(super) async fn connect(
+        &self,
+        socket: &Path,
+        port: u16,
+    ) -> Result<Box<dyn Stream>, Trouble> {
+        let turn = timeout(CONNECT, Arc::clone(&self.ways).acquire_owned()).await;
+        let Ok(Ok(turn)) = turn else {
+            return Err(here("too many requests to this program are open"));
+        };
+        connect(socket, port, turn).await
     }
 }
 
@@ -192,8 +212,8 @@ impl Talk {
                 () = not_in(unpacks, &has_begun) => "its image was not unpacked in time".into(),
             }
         };
+        // None goes first: a machine that never stops talking would keep the others from their turn.
         let why = tokio::select! {
-            biased;
             over = &mut reads => return over,
             why = others => why,
         };
@@ -280,8 +300,12 @@ async fn not_in(time: Duration, it: &Notify) {
     }
 }
 
-/// A way to a port of the program.
-pub(super) async fn connect(socket: &Path, port: u16) -> Result<Box<dyn Stream>, Trouble> {
+/// Opens a way. It has its `turn` until nothing of it is left.
+pub(super) async fn connect(
+    socket: &Path,
+    port: u16,
+    turn: OwnedSemaphorePermit,
+) -> Result<Box<dyn Stream>, Trouble> {
     let opened = async {
         let mut way = open(socket).await?;
         way.write_all(&words(&Ask::Connect(port))?).await?;
@@ -298,7 +322,10 @@ pub(super) async fn connect(socket: &Path, port: u16) -> Result<Box<dyn Stream>,
     let (ours, theirs) = tokio::io::duplex(LONGEST);
     let (from, to) = tokio::io::split(ours);
     let (says, gone) = oneshot::channel();
-    tokio::spawn(pass(way, theirs, gone));
+    tokio::spawn(async move {
+        pass(way, theirs, gone).await;
+        drop(turn);
+    });
     Ok(Box::new(tokio::io::join(Reads { from, _gone: says }, to)))
 }
 
@@ -320,17 +347,23 @@ impl AsyncRead for Reads {
 
 /// Copies between a way and the machine, until the way is `gone` or the program has closed its side. What passes
 /// it on does not say that a side has ended, so each direction says it with a frame.
-async fn pass(way: UnixStream, ours: DuplexStream, mut gone: oneshot::Receiver<()>) {
+async fn pass(way: UnixStream, ours: DuplexStream, gone: oneshot::Receiver<()>) {
     let (mut from, mut to) = way.into_split();
     let (mut asks, mut answers) = tokio::io::split(ours);
     let broken = Notify::new();
     let out = async {
-        let (mut bytes, mut ended) = (vec![0; PIECE], false);
-        loop {
+        let over = async {
+            tokio::select! {
+                _ = gone => {}
+                () = broken.notified() => {}
+            }
+        };
+        tokio::pin!(over);
+        let (mut bytes, mut ended, mut is_over) = (vec![0; PIECE], false, false);
+        while !is_over {
             let next = tokio::select! {
                 biased;
-                _ = &mut gone => break,
-                () = broken.notified() => break,
+                () = &mut over => break,
                 n = asks.read(&mut bytes), if !ended => match n {
                     Ok(n @ 1..) => frame(Kind::Data, &bytes[..n]),
                     _ => {
@@ -339,12 +372,22 @@ async fn pass(way: UnixStream, ours: DuplexStream, mut gone: oneshot::Receiver<(
                     }
                 },
             };
-            if to.write_all(&next).await.is_err() {
+            let sends = to.write_all(&next);
+            tokio::pin!(sends);
+            let sent = tokio::select! {
+                sent = &mut sends => sent,
+                () = &mut over => {
+                    is_over = true;
+                    // The rest of this frame, for a program that is only slow. One that reads nothing holds nobody.
+                    timeout(LAST, sends).await.unwrap_or_else(|late| Err(late.into()))
+                }
+            };
+            if sent.is_err() {
                 return;
             }
         }
         // Only between two frames, or it would be taken for a part of one.
-        let _ = to.write_all(&frame(Kind::Bye, b"")).await;
+        let _ = timeout(LAST, to.write_all(&frame(Kind::Bye, b""))).await;
     };
     let back = async {
         loop {

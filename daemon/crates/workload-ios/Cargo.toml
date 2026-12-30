@@ -39,8 +39,8 @@ http-body = "1"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 
 [target.'cfg(unix)'.dependencies]
-# Ends the process group of a build that runs without a VM.
-nix = { version = "0.31", default-features = false, features = ["signal"] }
+# Ends the process group of a build that runs without a VM, and asks for more open files.
+nix = { version = "0.31", default-features = false, features = ["resource", "signal"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 iogrid-platform-mac = { workspace = true }

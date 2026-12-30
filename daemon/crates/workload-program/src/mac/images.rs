@@ -8,7 +8,7 @@ use std::fs;
 use std::io;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncWriteExt, BufWriter};
@@ -106,15 +106,15 @@ impl Images {
         its.map_or(0, |its| mib(its.len()))
     }
 
-    /// It is the last one now that goes.
+    /// Now it is the last one that goes.
     pub(super) fn is_used(&self, image: &str) -> Result<(), Trouble> {
         let archive = fs::File::options().append(true).open(self.archive(image)?);
         let used = archive.and_then(|file| file.set_modified(SystemTime::now()));
         used.map_err(here)
     }
 
-    /// The archives here, the one that was used last at the end, each with what it takes.
-    fn all(&self) -> Vec<(PathBuf, u32)> {
+    /// The archives here, each with when it was used and what it takes. The one that was used last is at the end.
+    fn all(&self) -> Vec<(SystemTime, PathBuf, u32)> {
         let files = fs::read_dir(&self.0).into_iter().flatten().flatten();
         let archives = files.filter(|f| f.path().extension().is_some_and(|e| e == "tar"));
         let mut all: Vec<_> = archives
@@ -124,14 +124,12 @@ impl Images {
             })
             .collect();
         all.sort();
-        all.into_iter()
-            .map(|(_, path, size)| (path, size))
-            .collect()
+        all
     }
 
     /// What all of them take.
     pub(super) fn all_mib(&self) -> u32 {
-        self.all().iter().fold(0, |all, i| all.saturating_add(i.1))
+        self.all().iter().fold(0, |all, i| all.saturating_add(i.2))
     }
 
     /// What has come of those on their way.
@@ -142,10 +140,14 @@ impl Images {
         sizes.fold(0, u32::saturating_add)
     }
 
-    /// Removes the one that was not used for longest and that none of these needs. `false`: there is none.
-    pub(super) fn forget_one(&self, used: &[String]) -> io::Result<bool> {
+    /// Removes the one that was not used for longest, if none of these needs it and nobody has used it for so long.
+    /// `false`: there is none.
+    pub(super) fn forget_one(&self, used: &[String], unused_for: Duration) -> io::Result<bool> {
         let used: Vec<_> = used.iter().filter_map(|i| self.archive(i).ok()).collect();
-        let Some((image, _)) = self.all().into_iter().find(|(a, _)| !used.contains(a)) else {
+        let first = self.all().into_iter().find(|(_, a, _)| !used.contains(a));
+        // A clock that was set back makes it old.
+        let is_old = |since: &SystemTime| since.elapsed().map_or(true, |time| time >= unused_for);
+        let Some((_, image, _)) = first.filter(|(since, ..)| is_old(since)) else {
             return Ok(false);
         };
         // First the file without which it is not here.
@@ -183,14 +185,20 @@ impl Images {
         }
         to.get_ref().sync_all().await.map_err(here)?;
         fs::rename(&part.0, &archive).map_err(here)?;
-        let about = serde_json::to_vec(&About {
-            layers: image.layers.clone(),
-            config: image.text()?.into(),
+        let about = image.text().and_then(|config| {
+            let about = About {
+                layers: image.layers.clone(),
+                config: config.into(),
+            };
+            // In two steps, so that it is either whole or not there.
+            let part = Part(part.0.with_extension("text"));
+            fs::write(&part.0, serde_json::to_vec(&about).map_err(here)?).map_err(here)?;
+            fs::rename(&part.0, archive.with_extension("json")).map_err(here)
         });
-        // In two steps, so that it is either whole or not there.
-        let file = part.0.with_extension("text");
-        let part = Part(file);
-        fs::write(&part.0, about.map_err(here)?).map_err(here)?;
-        fs::rename(&part.0, archive.with_extension("json")).map_err(here)
+        if about.is_err() {
+            // Alone it is of no use to anybody.
+            remove(&archive).map_err(here)?;
+        }
+        about
     }
 }

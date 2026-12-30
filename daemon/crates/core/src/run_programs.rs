@@ -49,17 +49,20 @@ pub(crate) fn first_words(config: &DaemonConfig) -> String {
 /// What the owner allows at this moment. A program can stay for months, so unlike a build it ends when he
 /// pauses his computer, and its copy goes on elsewhere. Our own models never end by themselves, so a new version
 /// of iogridd would wait for them for ever, and with it every build and phone: they leave for that too, and come
-/// back after it.
+/// back after it. A customer's program that never ends leaves when the new version has waited for a day. It never
+/// comes where the same computer `builds` as well: it would have the place of builds and phones for ever.
 pub(crate) fn allowed(
     yes: bool,
     paused: Option<String>,
     renewal: &Renewal,
     internet: bool,
+    builds: bool,
 ) -> Allowed {
     let off = (!yes).then(|| "you have switched programs off".to_string());
     Allowed {
         nothing_at_all: off.is_some() || paused.is_some() || renewal.moves(),
         nothing_of_ours: renewal.why_none().is_some(),
+        nothing_that_stays: builds || renewal.moves_what_stays(),
         nothing_new: off.or(paused).or_else(|| renewal.why_none()),
         internet,
     }
@@ -201,6 +204,8 @@ fn spawn_in(
                 crate::why_paused(&scheduler),
                 &now,
                 internet,
+                // Builds for customers run on a Mac alone.
+                false,
             )
         };
         let worker = Worker::new(place, service, allows, the_line.stands());
@@ -259,16 +264,34 @@ mod tests {
     #[test]
     fn a_pause_ends_programs_and_an_update_waits() {
         let renewal = renewal();
-        assert_eq!(allowed(true, None, &renewal, false), Allowed::default());
+        let allowed = |yes, paused| allowed(yes, paused, &renewal, true, false);
+        let all = Allowed {
+            internet: true,
+            ..Allowed::default()
+        };
+        assert_eq!(allowed(true, None), all);
         for now in [
-            allowed(false, None, &renewal, true),
-            allowed(true, Some("you have paused it".into()), &renewal, true),
+            allowed(false, None),
+            allowed(true, Some("you have paused it".into())),
         ] {
             assert!(now.nothing_at_all && now.nothing_new.is_some(), "{now:?}");
         }
         renewal.hold(crate::renewal::Hold::New);
-        let now = allowed(true, None, &renewal, true);
+        let now = allowed(true, None);
         assert!(!now.nothing_at_all && now.nothing_new.is_some() && now.internet);
+        assert!(!now.nothing_that_stays);
+        renewal.hold(crate::renewal::Hold::NothingStays);
+        let now = allowed(true, None);
+        assert!(!now.nothing_at_all && now.nothing_that_stays);
+    }
+
+    /// One place for all: a program without an end would have it for ever.
+    #[test]
+    fn beside_builds_only_programs_that_end() {
+        let now = |builds| allowed(true, None, &renewal(), false, builds);
+        assert!(!now(false).nothing_that_stays);
+        assert!(now(true).nothing_that_stays);
+        assert!(!now(true).nothing_at_all && now(true).nothing_new.is_none());
     }
 
     #[tokio::test(start_paused = true)]

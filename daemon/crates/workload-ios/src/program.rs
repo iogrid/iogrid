@@ -40,7 +40,7 @@ pub(crate) fn options(folder: &std::path::Path) -> Result<[String; 3], String> {
 }
 
 #[cfg(unix)]
-pub use unix::{forget_programs, Programs};
+pub use unix::{forget_programs, sum_of, ProgramDisk, Programs};
 
 /// On Windows no program of a customer has such a machine.
 #[cfg(not(unix))]
@@ -51,7 +51,7 @@ pub async fn forget_programs(_: &crate::Settings) -> Result<(), String> {
 #[cfg(unix)]
 mod unix {
     use std::fs::{remove_file, OpenOptions};
-    use std::io::{self, ErrorKind};
+    use std::io::{self, ErrorKind, Read as _};
     use std::os::unix::fs::OpenOptionsExt;
     use std::path::{Path, PathBuf};
     use std::sync::Arc;
@@ -60,6 +60,7 @@ mod unix {
     use async_trait::async_trait;
     use iogrid_workload_program::mac::{Held, Machine, Machines, Runs, Size};
     use iogrid_workload_program::RunId;
+    use sha2::{Digest, Sha256};
 
     use super::{name, of_vm, DATA, IMAGE};
     use crate::images::Images;
@@ -73,8 +74,13 @@ mod unix {
     /// The address of a socket is never longer on a Mac. The folder of a test is not on one.
     const LONGEST: usize = if cfg!(test) { 4096 } else { 103 };
 
-    /// Where the disk is that every such machine starts from. An error says why it is not here, for the owner.
-    pub type Disk = Box<dyn Fn() -> Result<PathBuf, String> + Send + Sync>;
+    /// The disk that every such machine starts from.
+    pub trait ProgramDisk: Send + Sync {
+        /// Where it is, and its SHA-256 as the program knows it. An error says why it is not here, for the owner.
+        fn place(&self) -> Result<(PathBuf, String), String>;
+        /// The copy for a machine was another one. It has to be fetched again.
+        fn is_damaged(&self);
+    }
 
     /// Deletes all that is here for customers' programs: every machine, also one that still runs, their images, and
     /// what the machines start from. The owner has switched them off, or never on.
@@ -115,7 +121,7 @@ mod unix {
     /// The part of this Mac that programs can have beside its builds and phones.
     pub struct Programs {
         runner: Arc<Runner>,
-        disk: Disk,
+        disk: Box<dyn ProgramDisk>,
     }
 
     /// A machine that is switched on.
@@ -136,7 +142,7 @@ mod unix {
 
     impl Programs {
         /// The Mac of this runner.
-        pub fn beside(runner: &Arc<Runner>, disk: Disk) -> Self {
+        pub fn beside(runner: &Arc<Runner>, disk: Box<dyn ProgramDisk>) -> Self {
             Self {
                 runner: Arc::clone(runner),
                 disk,
@@ -166,7 +172,7 @@ mod unix {
             if let Some(why) = runner.why_none() {
                 return Err(why.why().into());
             }
-            (self.disk)()?;
+            self.disk.place()?;
             if let Some(job) = self.images().job() {
                 return Err(format!("This Mac is busy with something else: {job}."));
             }
@@ -209,7 +215,7 @@ mod unix {
             if self.socket(run).as_os_str().len() > LONGEST {
                 return Err("the folder of ioGrid has too long a name for a machine".into());
             }
-            let disk = (self.disk)()?;
+            let (disk, sum) = self.disk.place()?;
             let (cpus, memory) = (
                 machine.size.cpus.to_string(),
                 machine.size.memory_mib.to_string(),
@@ -223,7 +229,11 @@ mod unix {
             let (folder, machine) = (images.vm(&name), machine.clone());
             let put = tokio::task::spawn_blocking(move || put_disks(&folder, &disk, &machine));
             let put = put.await.map_err(io::Error::other).flatten();
-            put.map_err(|e| format!("the disks of a machine cannot be made: {e}"))?;
+            let copy = put.map_err(|e| format!("the disks of a machine cannot be made: {e}"))?;
+            if copy != sum {
+                self.disk.is_damaged();
+                return Err("the disk that machines start from is damaged".into());
+            }
             let running = images.run_vm(&name, &Blocked::everything(), None).await?;
             Ok(Box::new(On {
                 runner: Arc::clone(&self.runner),
@@ -248,15 +258,32 @@ mod unix {
     /// The three disks of a machine: its own copy of the one that it starts from and of the image, and an empty
     /// one. On a Mac a copy takes no space and no time. It is no second name of the same file, so that nothing that
     /// a machine might ever do to its own reaches the next run.
-    fn put_disks(folder: &Path, disk: &Path, machine: &Machine) -> io::Result<()> {
+    ///
+    /// The result is the SHA-256 of the machine's own copy of the first one: what was right an hour ago may not be
+    /// any more, and nobody changes this one between now and its start.
+    fn put_disks(folder: &Path, disk: &Path, machine: &Machine) -> io::Result<String> {
         let root = folder.join("disk.img");
         // Tart has made an empty one.
         remove_file(&root)?;
-        std::fs::copy(disk, root)?;
+        std::fs::copy(disk, &root)?;
         std::fs::copy(&machine.archive, folder.join(IMAGE))?;
         let mut data = OpenOptions::new();
         let data = data.write(true).create_new(true).mode(0o600);
         data.open(folder.join(DATA))?
-            .set_len(u64::from(machine.data_mib) << 20)
+            .set_len(u64::from(machine.data_mib) << 20)?;
+        sum_of(&root)
+    }
+
+    /// The SHA-256 of a file.
+    pub fn sum_of(file: &Path) -> io::Result<String> {
+        let mut sum = Sha256::new();
+        let mut file = std::fs::File::open(file)?;
+        let mut piece = vec![0; 1 << 20];
+        loop {
+            match file.read(&mut piece)? {
+                0 => break Ok(format!("{:x}", sum.finalize())),
+                n => sum.update(&piece[..n]),
+            }
+        }
     }
 }

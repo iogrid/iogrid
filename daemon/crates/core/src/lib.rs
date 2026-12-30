@@ -1638,6 +1638,20 @@ pub fn init_tracing(to_stderr: bool) {
 mod tests {
     use super::*;
 
+    /// The owner reads it before he says yes to programs of others and to our models.
+    #[test]
+    fn as_much_of_the_disk_stays_free_as_his_page_says() {
+        let page = include_str!("../../ui-bridge/src/services/services.html");
+        let page = page.split_whitespace().collect::<Vec<_>>().join(" ");
+        let free = DaemonConfig::default().ios_min_free_gb;
+        for says in [
+            format!(" {free} GB of the disk stay free."),
+            format!("only while {free} GB stay free."),
+        ] {
+            assert!(page.contains(&says), "{says}");
+        }
+    }
+
     #[test]
     fn config_defaults_are_sane() {
         let c = DaemonConfig::default();

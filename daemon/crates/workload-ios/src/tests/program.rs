@@ -5,9 +5,30 @@ use iogrid_workload_program::mac::{Machine, Machines, Size as Room};
 use iogrid_workload_program::RunId;
 
 use super::*;
-use crate::program::name;
+use crate::program::{name, sum_of, ProgramDisk};
 
 const MIB: u64 = 1 << 20;
+
+/// The disk that the machines start from: the right one has these words in it.
+struct Kernel(PathBuf);
+
+impl Kernel {
+    fn of(mac: &Mac) -> Box<Self> {
+        Box::new(Self(mac.path("machine.img")))
+    }
+}
+
+impl ProgramDisk for Kernel {
+    fn place(&self) -> Result<(PathBuf, String), String> {
+        let sum = "4fff0d3e643b3894c17a0738fbdc591953aa722c9d42774425090accc4377126";
+        let there = self.0.exists().then(|| (self.0.clone(), sum.into()));
+        there.ok_or("ioGrid fetches the machine for programs now.".into())
+    }
+
+    fn is_damaged(&self) {
+        std::fs::remove_file(&self.0).unwrap();
+    }
+}
 
 /// A Mac with 16 GB and 10 processors, and what programs have of it.
 fn programs(mac: &Mac, builds: usize) -> (Arc<Runner>, Programs) {
@@ -18,14 +39,7 @@ fn programs(mac: &Mac, builds: usize) -> (Arc<Runner>, Programs) {
     };
     settings.max_builds = builds;
     let runner = Arc::new(Runner::new(RunnerKind::Tart, &settings));
-    let disk = mac.path("machine.img");
-    let programs = Programs::beside(
-        &runner,
-        Box::new(move || {
-            let there = disk.exists().then(|| disk.clone());
-            there.ok_or("ioGrid fetches the machine for programs now.".into())
-        }),
-    );
+    let programs = Programs::beside(&runner, Kernel::of(mac));
     (runner, programs)
 }
 
@@ -110,6 +124,37 @@ async fn a_program_gets_a_machine_of_its_own_and_nothing_is_left() {
     assert_eq!(programs.free().await, Ok(all));
     // Again, and of one that never was.
     programs.delete(&run).await.unwrap();
+}
+
+/// It was the right one when `iogridd` last looked. No machine starts from another one, and it is fetched again.
+#[tokio::test]
+async fn a_damaged_disk_starts_no_machine() {
+    let mac = Mac::without_image();
+    mac.write("machine.img", "a Kernel");
+    let (_runner, programs) = programs(&mac, 1);
+    assert!(programs.free().await.is_ok());
+    let why = programs.start(&run('a'), &machine(&mac)).await;
+    let why = why.err().expect("a machine runs");
+    assert!(why.contains("damaged"), "{why}");
+    assert!(!mac.read("calls").contains("run --no-graphics"));
+    let why = programs.free().await.unwrap_err();
+    assert!(why.contains("fetches the machine"), "{why}");
+    programs.delete(&run('a')).await.unwrap();
+    assert_eq!(mac.left(), [""; 0]);
+}
+
+/// The disk has 75 MiB: before each run its owner's Mac reads as much.
+#[test]
+#[ignore = "says how long it takes: cargo test --release -- --ignored --nocapture how_long"]
+fn how_long_the_sum_of_a_disk_takes() {
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("disk.img");
+    std::fs::write(&file, vec![7; 78_643_200]).unwrap();
+    for _ in 0..5 {
+        let since = Instant::now();
+        sum_of(&file).unwrap();
+        println!("{:?}", since.elapsed());
+    }
 }
 
 /// `iogridd` has ended in the middle, or the Mac has.
@@ -213,8 +258,7 @@ async fn two_at_a_time_share_the_memory() {
     settings.host.memory_gb = 24;
     settings.max_builds = 2;
     let runner = Arc::new(Runner::new(RunnerKind::Tart, &settings));
-    let disk = mac.path("machine.img");
-    let programs = Programs::beside(&runner, Box::new(move || Ok(disk.clone())));
+    let programs = Programs::beside(&runner, Kernel::of(&mac));
     // Two of the ten processors stay free, whatever runs beside it.
     let free = programs.free().await.unwrap();
     assert_eq!((free.cpus, free.memory_mib), (4, 20 * 1024));

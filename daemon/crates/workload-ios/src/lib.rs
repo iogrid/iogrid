@@ -86,7 +86,7 @@ use place::Place;
 use platform::{Platform, IPHONE_MIB, PHONE_MIB};
 pub use program::forget_programs;
 #[cfg(unix)]
-pub use program::Programs;
+pub use program::{sum_of, ProgramDisk, Programs};
 pub use statement::{key_in_use, public_key, KEY_FILE};
 use statement::{Failed, Made};
 use tart::{Limits, NotReady, Offer, Size, Tart, FEWEST_CPUS};
@@ -593,6 +593,27 @@ impl Settings {
     }
 }
 
+/// So many files may one of our programs have open at once.
+#[cfg(unix)]
+const OPEN_FILES: u64 = 8192;
+
+/// macOS lets a program that it starts open 256 files, and this one has more ways open at once. It asks for itself:
+/// the same in its plist would change the limits of the whole Mac (`SoftResourceLimits` in launchd.plist(5)).
+#[cfg(unix)]
+pub fn open_more_files() {
+    use nix::sys::resource::{getrlimit, setrlimit, Resource::RLIMIT_NOFILE};
+    let done = getrlimit(RLIMIT_NOFILE).and_then(|(now, most)| {
+        let wanted = OPEN_FILES.min(most);
+        match now < wanted {
+            true => setrlimit(RLIMIT_NOFILE, wanted, most),
+            false => Ok(()),
+        }
+    });
+    if let Err(e) = done {
+        tracing::warn!(error = %e, "this program cannot have more files open");
+    }
+}
+
 /// In seconds since 1970.
 fn made_at(file: std::io::Result<PathBuf>) -> Option<u64> {
     let made = file.ok()?.metadata().ok()?.modified().ok()?;
@@ -604,6 +625,8 @@ fn made_at(file: std::io::Result<PathBuf>) -> Option<u64> {
 /// it could not, and whoever asked has got that too.
 #[cfg(unix)]
 pub fn vm_host(state_dir: &Path) -> String {
+    // It takes them along, and needs two for each way into the machine of a program.
+    open_more_files();
     vm_host::serve(&mac::Tools::default(), &images::home(state_dir))
 }
 

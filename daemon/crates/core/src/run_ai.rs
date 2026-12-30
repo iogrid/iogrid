@@ -92,11 +92,12 @@ impl Machines {
                  take"
                 .into());
         }
-        let disk = self.disk.clone();
-        let machines = Arc::new(Programs::beside(runner, Box::new(move || disk.path())));
+        let machines = Arc::new(Programs::beside(runner, Box::new(self.disk.clone())));
         let images = Programs::images_in(&config.state_dir);
         let home = Arc::new(for_images(config));
-        let place = iogrid_workload_program::mac::Mac::new(machines, images, home)?;
+        // Builds need as much, and the owner reads it before his yes.
+        let free_gb = config.ios_min_free_gb;
+        let place = iogrid_workload_program::mac::Mac::new(machines, images, home, free_gb)?;
         Ok(Arc::new(place))
     }
 }
@@ -765,12 +766,13 @@ pub(crate) fn spawn(
         let needs = Arc::new(Mutex::new(None));
         let allows: Arc<dyn Fn() -> Allowed + Send + Sync> = {
             let (yes, renewal, internet) = (yes.clone(), renewal.clone(), config.share_connection);
+            let builds = crate::wants_builds(&config);
             let needs = Arc::clone(&needs);
             Arc::new(move || {
                 let paused = crate::why_paused(&scheduler);
                 // On battery, and when somebody needs its memory, all of this Mac is his.
                 let paused = paused.or_else(|| needs.lock().map(Into::into));
-                run_programs::allowed(yes.load(Relaxed), paused, &renewal, internet)
+                run_programs::allowed(yes.load(Relaxed), paused, &renewal, internet, builds)
             })
         };
         let owner_first = async {
@@ -862,7 +864,7 @@ mod tests {
     fn our_models_leave_for_a_new_version() {
         use crate::renewal::{Hold, Renewal};
         let renewal = Renewal::new(Arc::default());
-        let now = || run_programs::allowed(true, None, &renewal, false);
+        let now = || run_programs::allowed(true, None, &renewal, false, false);
         assert_eq!(now(), Allowed::default());
         renewal.hold(Hold::New);
         // A customer's program stays until it has ended.

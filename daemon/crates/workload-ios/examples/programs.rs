@@ -247,6 +247,19 @@ print("still here")
         state: PathBuf,
     }
 
+    /// It is the right one: whoever starts the trial has just made it.
+    struct Disk(PathBuf, String);
+
+    impl iogrid_workload_ios::ProgramDisk for Disk {
+        fn place(&self) -> Result<(PathBuf, String), String> {
+            Ok((self.0.clone(), self.1.clone()))
+        }
+
+        fn is_damaged(&self) {
+            eprintln!("the disk is damaged");
+        }
+    }
+
     impl Here {
         async fn new(state: PathBuf, socket: &str, disk: &str) -> Result<Self, String> {
             let memory = shell(&["sysctl", "-n", "hw.memsize"]).await;
@@ -258,11 +271,9 @@ print("still here")
                 .with_programs(true)
                 .started_at(socket.into());
             let runner = Arc::new(runner_for(RunnerChoice::Off, &settings)?);
-            let disk = PathBuf::from(disk);
-            let machines = Arc::new(Programs::beside(
-                &runner,
-                Box::new(move || Ok(disk.clone())),
-            ));
+            let sum = iogrid_workload_ios::sum_of(disk.as_ref());
+            let disk = Disk(disk.into(), sum.map_err(|e| format!("{disk}: {e}"))?);
+            let machines = Arc::new(Programs::beside(&runner, Box::new(disk)));
             let home = home();
             let known = async {
                 while !home.refresh().await {
@@ -273,7 +284,7 @@ print("still here")
                 return Err("this Mac does not learn the address that it has outside".into());
             }
             let images = Programs::images_in(&state);
-            let place = Mac::new(machines.clone(), images, Arc::new(home))?;
+            let place = Mac::new(machines.clone(), images, Arc::new(home), 40)?;
             Ok(Self {
                 place,
                 machines,

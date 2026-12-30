@@ -70,6 +70,11 @@
       "offer": {"processor": "arm64", "cpus": 0, "memory_mib": 0, "card_memory_mib": 0, "disk_mib": 0, "internet": false, "ai": ["whisper-small.en", "zonos3-mini"]},
       "runs": [],
       "query": "protocol=2&platforms=program&processor=arm64&program_cpus=0&program_memory_mib=0&program_card_memory_mib=0&program_disk_mib=0&program_internet=false&program_guard=1&ai=whisper-small.en,zonos3-mini&runs="
+    },
+    {
+      "offer": {"processor": "arm64", "cpus": 8, "memory_mib": 11008, "card_memory_mib": 0, "disk_mib": 60000, "internet": false, "only_ends": true},
+      "runs": [],
+      "query": "protocol=2&platforms=program&processor=arm64&program_cpus=8&program_memory_mib=11008&program_card_memory_mib=0&program_disk_mib=60000&program_internet=false&program_guard=1&program_stays=false&runs="
     }
   ],
   "reports": [

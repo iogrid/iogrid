@@ -9,7 +9,8 @@
 //!   at the top of his screen, or `iogridd update`.
 //! - Then root fetches and checks it, while customers go on.
 //! - Then this machine takes nothing new, and when the last customer has ended, root puts the
-//!   new version in the place of this one.
+//!   new version in the place of this one. After a day a customer's program that never ends goes
+//!   on on another computer.
 
 use std::path::{Path, PathBuf};
 #[cfg(target_os = "macos")]
@@ -41,7 +42,7 @@ const STUCK: Duration = Duration::from_secs(5 * 3600);
 const AGAIN: Duration = Duration::from_secs(10 * 60);
 /// After a file that was not ours. We have to put another one there first.
 const REFUSED: Duration = Duration::from_secs(3600);
-/// No pause is longer than this.
+/// No pause is longer than this, and nothing that never ends holds a new version up for longer.
 const DAY: Duration = Duration::from_secs(24 * 3600);
 /// Root is never at the change for so long: then its last word was lost, on a full disk for
 /// example.
@@ -293,7 +294,12 @@ fn next(
             why,
             ..Next::new(State::Failed, Hold::No, after(longer(REFUSED), since))
         },
-        Some((Step::Ready, _)) => {
+        Some((Step::Ready, since)) => {
+            // Phones and builds end, and so do most programs.
+            let hold = match hold {
+                Hold::New if *since >= DAY => Hold::NothingStays,
+                hold => hold,
+            };
             if free && held >= SETTLED || offer.now && held >= GRACE {
                 let install = Some(Wish::Install(offer.version));
                 Next::new(State::Installing, hold, install)
@@ -630,7 +636,7 @@ mod tests {
 
     #[test]
     fn each_step_of_root_has_a_next_one() {
-        let (no, new, all) = (Hold::No, Hold::New, Hold::All);
+        let (no, new, day, all) = (Hold::No, Hold::New, Hold::NothingStays, Hold::All);
         let fetch = Some(Wish::Fetch(version("9.0.1")));
         let install = Some(Wish::Install(version("9.0.1")));
         let sec = Duration::from_secs;
@@ -648,10 +654,13 @@ mod tests {
             (true, false, Some(Step::Refused), 3700, 0, true, State::Failed, no, fetch),
             (true, true, Some(Step::Failed), 99_999, 0, true, State::Failed, no, None),
             (true, false, Some(Step::Done), 9, 0, true, State::Fetching, no, fetch),
-            // It is here. Nobody is cut, however long he stays.
+            // It is here. Nobody is cut who ends some time.
             (true, false, Some(Step::Ready), 9, 0, true, State::Waiting, new, None),
             (true, false, Some(Step::Ready), 9, 40, true, State::Installing, new, install),
-            (true, false, Some(Step::Ready), 9, 999_999, false, State::Waiting, new, None),
+            (true, false, Some(Step::Ready), 86_399, 999_999, false, State::Waiting, new, None),
+            (true, false, Some(Step::Ready), 86_400, 86_400, false, State::Waiting, day, None),
+            (true, false, Some(Step::Ready), 86_500, 86_500, true, State::Installing, day, install),
+            (true, true, Some(Step::Ready), 86_400, 100, false, State::Waiting, all, None),
             (true, true, Some(Step::Ready), 9, 100, false, State::Waiting, all, None),
             (true, true, Some(Step::Ready), 9, 200, false, State::Installing, all, install),
             (true, false, Some(Step::Installing), 9, 40, true, State::Installing, new, None),

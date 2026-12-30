@@ -1,12 +1,15 @@
 use std::fs;
+use std::io::Write as _;
 use std::os::unix::net::UnixListener;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::SeqCst};
+use std::time::SystemTime;
 
 use iogrid_program_machine::stand_in::StandIn;
 use iogrid_program_machine::{frame, read_head, words, Ask, Kind, Say, Tell, HEAD, LEASE};
 use serde_json::json;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
+use tokio::sync::Semaphore;
 
 use super::*;
 use crate::fetch::registry::tests::{Image, Shop};
@@ -170,8 +173,15 @@ fn test(all: Vec<Image>, waits: Duration) -> Test {
         Arc::clone(&stands) as Arc<dyn Machines>,
         images.path().join("programs"),
         shop.internet.clone(),
+        40,
     )
     .unwrap();
+    // What builds need, as he was told, and a program begins with 15 GB more.
+    assert_eq!(
+        (place.keep_free_mib, place.to_begin_mib),
+        (40 * 1024, 55 * 1024)
+    );
+    // The disk of a test has whatever it has.
     (place.keep_free_mib, place.to_begin_mib) = (0, 0);
     Test {
         place,
@@ -385,12 +395,110 @@ async fn a_way_in_that_is_left_says_so() {
             }
         }
     };
+    let ways = Arc::new(Semaphore::new(1));
     let ours = async {
-        let mut way = super::talk::connect(&socket, 80).await.unwrap();
+        let turn = Arc::clone(&ways).try_acquire_owned().unwrap();
+        let mut way = super::talk::connect(&socket, 80, turn).await.unwrap();
         way.write_all(b"half of a").await.unwrap();
     };
     let (last, ()) = tokio::join!(its, ours);
     assert_eq!(last, Kind::Bye);
+}
+
+/// The machine opens a way to a port and reads nothing of it.
+async fn deaf(machine: &tokio::net::UnixListener) -> Its {
+    let (mut its, _) = machine.accept().await.unwrap();
+    its.write_all(&words(&Say::Hello).unwrap()).await.unwrap();
+    hears(&mut its).await;
+    its.write_all(&words(&Say::Open).unwrap()).await.unwrap();
+    its
+}
+
+/// A visitor who has left keeps nothing open here, and until then he counts.
+#[tokio::test]
+async fn a_way_that_the_program_does_not_read_ends_when_it_is_left() {
+    let test = test(vec![image("true", 10)], Duration::ZERO);
+    let (order, _its) = by_hand(&test).await;
+    let socket = test.stands.socket(&order.run_id);
+    fs::remove_file(&socket).unwrap();
+    let machine = tokio::net::UnixListener::bind(&socket).unwrap();
+    let mut its = Vec::new();
+    let mut ways = Vec::new();
+    for _ in 0..super::talk::WAYS {
+        let way = test.place.connect(&order.run_id, 80);
+        let (one, way) = tokio::join!(deaf(&machine), way);
+        its.push(one);
+        ways.push(way.unwrap());
+    }
+    // One of them sends more than anything on the way holds, and goes in the middle.
+    let much = vec![b'x'; 8 << 20];
+    let mut way = ways.pop().unwrap();
+    let all = timeout(Duration::from_millis(500), way.write_all(&much)).await;
+    assert!(all.is_err(), "it was not blocked");
+    let next = async {
+        let since = std::time::Instant::now();
+        let (one, way) = tokio::join!(deaf(&machine), test.place.connect(&order.run_id, 80));
+        (one, way.unwrap(), since.elapsed())
+    };
+    let left = async {
+        sleep(Duration::from_secs(1)).await;
+        drop(way);
+    };
+    let ((_one, _way, waited), ()) =
+        timeout(Duration::from_secs(9), async { tokio::join!(next, left) })
+            .await
+            .expect("what he has left is still open");
+    assert!(waited >= Duration::from_secs(1), "nobody counts them");
+    let mut its = its.pop().unwrap();
+    let mut rest = Vec::new();
+    let ends = timeout(Duration::from_secs(1), its.read_to_end(&mut rest)).await;
+    assert!(ends.is_ok() && !rest.is_empty());
+}
+
+/// Says the same again and again, as fast as it can.
+fn floods(its: Its, piece: Vec<u8>) -> std::thread::JoinHandle<()> {
+    let mut its = its.into_std().unwrap();
+    its.set_nonblocking(false).unwrap();
+    std::thread::spawn(move || {
+        let many = piece.repeat((1 << 16) / piece.len() + 1);
+        while its.write_all(&many).is_ok() {}
+    })
+}
+
+/// A program that has taken its machine over could do that, and never say that it has ended.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_machine_that_never_stops_talking_is_stopped() {
+    for piece in [&b""[..], b"x", &[b'x'; 60_000]] {
+        let test = test(vec![image("true", 10)], Duration::ZERO);
+        let (order, its) = by_hand(&test).await;
+        let flood = floods(its, frame(Kind::Data, piece));
+        sleep(Duration::from_millis(500)).await;
+        let stop = test.place.stop(&order.run_id, Duration::ZERO);
+        let stopped = timeout(Duration::from_secs(20), stop).await;
+        assert!(stopped.is_ok(), "nobody can stop it");
+        // It was heard that it does not end, and not only given up.
+        let ended = timeout(Duration::ZERO, test.place.ended(&order.run_id)).await;
+        assert!(matches!(ended, Ok(Err(Trouble::Here(_)))), "{ended:?}");
+        assert_eq!(test.stands.off.load(SeqCst), 1);
+        test.place.clean(&order.run_id).await.unwrap();
+        flood.join().unwrap();
+    }
+}
+
+/// No broken kernel is needed for that: each byte is a frame of its own.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_program_that_writes_byte_after_byte_is_stopped() {
+    let one = "dd if=/dev/zero bs=1 2>/dev/null &".repeat(4);
+    let image = image(&format!("{one} wait"), 10);
+    let test = test(vec![image.clone()], Duration::ZERO);
+    let order = order('a', &image);
+    test.place.prepare(&order).await.unwrap();
+    test.place.start(&order).await.unwrap();
+    sleep(Duration::from_secs(1)).await;
+    let stop = test.place.stop(&order.run_id, Duration::from_millis(500));
+    let stopped = timeout(Duration::from_secs(20), stop).await;
+    assert!(stopped.is_ok(), "nobody can stop it");
+    test.place.clean(&order.run_id).await.unwrap();
 }
 
 async fn hears(its: &mut Its) -> (Kind, Vec<u8>) {
@@ -491,12 +599,64 @@ async fn the_machine_hears_that_iogridd_is_there_and_goes_when_it_does_not_answe
 async fn a_disk_that_somebody_else_fills_ends_the_program() {
     let mut test = test(vec![image("true", 10)], Duration::ZERO);
     let (order, _its) = by_hand(&test).await;
+    let old = test.place.images.folder().join("0ld.tar");
+    // First goes what no program needs, and only then the program.
+    for (keep, is_full) in [(0, false), (u32::MAX, true)] {
+        fs::write(&old, "x").unwrap();
+        test.place.keep_free_mib = keep;
+        assert_eq!(test.place.is_full()(), is_full);
+        assert_eq!(old.exists(), !is_full);
+        assert!(test.place.images.about(&order.image).unwrap().is_some());
+    }
     test.place.clean(&order.run_id).await.unwrap();
-    test.place.keep_free_mib = u32::MAX;
-    let full = test.place.is_full();
-    assert!(full());
     let why = test.place.prepare(&order).await.unwrap_err();
     assert!(why.to_string().contains("space"), "{why}");
+    test.place.clean(&order.run_id).await.unwrap();
+    // Without any program the space is the owner's as well.
+    test.place.tidy().await;
+    assert_eq!(stored(&test), [""; 0]);
+}
+
+#[tokio::test]
+async fn an_image_goes_a_day_after_its_last_run() {
+    let images = [image("one", 10), image("two", 20)];
+    let test = test(images.to_vec(), Duration::ZERO);
+    let [first, second] = [('a', 0), ('b', 1)].map(|(id, at)| order(id, &images[at]));
+    let used = |order: &Order, ago: Duration| {
+        let archive = test.place.images.archive(&order.image).unwrap();
+        let archive = fs::File::options().append(true).open(archive).unwrap();
+        archive.set_modified(SystemTime::now() - ago).unwrap();
+    };
+    for order in [&first, &second] {
+        test.place.prepare(order).await.unwrap();
+        // It runs for longer than that.
+        used(order, 3 * KEPT);
+    }
+    test.place.tidy().await;
+    assert_eq!(stored(&test).len(), 4);
+    for order in [&first, &second] {
+        test.place.clean(&order.run_id).await.unwrap();
+    }
+    used(&second, KEPT - Duration::from_secs(60));
+    test.place.tidy().await;
+    assert_eq!(stored(&test).len(), 4);
+    used(&second, KEPT);
+    test.place.tidy().await;
+    assert_eq!(stored(&test).len(), 2);
+    assert!(test.place.images.about(&first.image).unwrap().is_some());
+}
+
+/// Without the text beside it an archive is of no use, and nobody would ever ask for it.
+#[tokio::test]
+async fn an_image_that_is_not_whole_goes_at_once() {
+    let image = image("true", 10);
+    let test = test(vec![image.clone()], Duration::ZERO);
+    let order = order('a', &image);
+    let text = format!("{}.text", order.run_id);
+    fs::create_dir(test.place.images.folder().join(&text)).unwrap();
+    let why = test.place.prepare(&order).await.unwrap_err();
+    assert!(matches!(why, Trouble::Here(_)), "{why:?}");
+    assert_eq!(stored(&test), [text]);
 }
 
 /// The place of a late one is on offer, and only when it is still free does the program get it back.
@@ -554,7 +714,10 @@ async fn images_go_for_new_ones_and_never_from_under_a_program() {
     // Both are needed, or only the first one.
     let used =
         |orders: &[&Order]| -> Vec<String> { orders.iter().map(|o| o.image.clone()).collect() };
-    let forget = |orders: &[&Order]| test.place.images.forget_one(&used(orders)).unwrap();
+    let forget = |orders: &[&Order]| {
+        let images = &test.place.images;
+        images.forget_one(&used(orders), Duration::ZERO).unwrap()
+    };
     assert!(!forget(&[&first, &second]));
     assert!(forget(&[&first]));
     assert!(test.place.images.about(&first.image).unwrap().is_some());

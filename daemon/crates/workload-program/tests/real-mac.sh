@@ -8,8 +8,8 @@
 #   sudo bash daemon/crates/workload-program/tests/real-mac.sh clean      takes away what a trial has left that was
 #                                                                         cut off, by a restart for example
 #
-# For a real Mac with an Apple chip, macOS 14 or later, 16 GB of memory and 20 GB free. A Mac inside of a virtual machine
-# cannot do it. ioGrid need not be there; where it is, nothing of it is changed, but it should run nothing meanwhile. To
+# For a real Mac with an Apple chip, macOS 14 or later, 16 GB of memory and 60 GB free: programs leave 40 GB to its owner
+# and begin only with 15 GB more. A Mac inside of a virtual machine cannot do it. ioGrid need not be there; where it is, nothing of it is changed, but it should run nothing meanwhile. To
 # build here it needs Apple's Command Line Tools and takes some minutes; the trial itself takes about twelve, five of them
 # for an image that stands still. Without the disk in the folder it comes from ioGrid's public release.
 #
@@ -167,7 +167,7 @@ done
 memory=$(($(sysctl -n hw.memsize) / 1073741824))
 [ $memory -ge 16 ] || stop "BAD, it needs 16 GB of memory, and there are $memory"
 free=$(df -g /private/var | awk 'NR == 2 { print $4 }')
-[ "$free" -ge 20 ] || stop "BAD, it needs 20 GB free, and there are $free"
+[ "$free" -ge 60 ] || stop "BAD, it needs 60 GB free, and there are $free"
 ! pgrep -f 'tart.* run .*iogridd-' >/dev/null || stop "BAD, ioGrid runs a virtual machine here now. Start this again after its end"
 
 (umask 077 && : >"$marker" && : >"$log")

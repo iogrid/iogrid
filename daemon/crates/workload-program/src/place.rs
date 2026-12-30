@@ -92,6 +92,9 @@ pub trait Place: Send + Sync + 'static {
     /// The image may stay, within the space that the owner has given. May be called again and again.
     async fn clean(&self, run: &RunId) -> Result<(), Trouble>;
 
+    /// Takes away what no run has needed for a long time. The worker says when, also while nothing may begin.
+    async fn tidy(&self) {}
+
     /// The runs that something is there of. After a start of this program they are cleaned before the first
     /// poll.
     async fn leftovers(&self) -> Result<Vec<RunId>, Trouble>;

@@ -368,6 +368,7 @@ impl Place for AiPlace {
             disk_mib: 0,
             internet: false,
             ai,
+            only_ends: false,
         })
     }
 

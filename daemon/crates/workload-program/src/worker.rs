@@ -47,6 +47,9 @@ pub struct Allowed {
     pub nothing_at_all: bool,
     /// ioGrid's own models end here too, also when a customer's program stays.
     pub nothing_of_ours: bool,
+    /// No program that never ends comes, and one that is here goes on on another computer: something else waits for
+    /// its end.
+    pub nothing_that_stays: bool,
     /// He has said yes to the use of his line.
     pub internet: bool,
 }
@@ -118,6 +121,8 @@ pub struct Worker<P> {
 struct Stop {
     /// It is one of ioGrid's own models.
     ours: bool,
+    /// It is a customer's and does not end by itself.
+    stays: bool,
     why: watch::Sender<Option<Why>>,
 }
 
@@ -211,6 +216,7 @@ impl<P: Place> Worker<P> {
             let allowed = (self.allowed)();
             let asked = async {
                 ticker.tick().await;
+                self.place.tidy().await;
                 let offer = self.offer(&allowed).await;
                 let going: Vec<String> = self.going.lock().iter().cloned().collect();
                 let query = match &offer {
@@ -281,6 +287,7 @@ impl<P: Place> Worker<P> {
         }
         let mut offer = self.place.offer().await?;
         offer.internet &= allowed.internet;
+        offer.only_ends |= allowed.nothing_that_stays;
         if !*self.line.borrow() {
             return Err(
                 "ioGrid has no line for requests at the moment. It opens it again by itself".into(),
@@ -292,7 +299,10 @@ impl<P: Place> Worker<P> {
     fn owner_wants_it_back(&self) {
         let now = (self.allowed)();
         for stop in self.runs.values() {
-            if now.nothing_at_all || stop.ours && now.nothing_of_ours {
+            if now.nothing_at_all
+                || stop.ours && now.nothing_of_ours
+                || stop.stays && now.nothing_that_stays
+            {
                 stop.ask(Why::Owner);
             }
         }
@@ -361,6 +371,7 @@ impl<P: Place> Worker<P> {
             tracing::info!(%attempt, run = %order.run_id, "took a program");
             let (why, stopped) = watch::channel(None);
             let ours = order.own_ai().is_some();
+            let stays = !ours && order.ends_after().is_none();
             let run = Run {
                 place: Arc::clone(&self.place),
                 service: self.service.clone(),
@@ -371,14 +382,19 @@ impl<P: Place> Worker<P> {
                 stopped,
             };
             self.going.lock().insert(attempt.clone());
-            self.begin(attempt, Stop { ours, why }, run.whole());
+            self.begin(attempt, Stop { ours, stays, why }, run.whole());
         }
     }
 
     fn only_report(&mut self, attempt: String, end: Over) {
         let (why, _) = watch::channel(None);
         let (service, name) = (self.service.clone(), attempt.clone());
-        self.begin(attempt, Stop { ours: false, why }, async move {
+        let stop = Stop {
+            ours: false,
+            stays: false,
+            why,
+        };
+        self.begin(attempt, stop, async move {
             report_the_end(&service, &name, &end).await;
             end
         });
@@ -406,6 +422,7 @@ fn nothing() -> Offer {
         disk_mib: 0,
         internet: false,
         ai: Vec::new(),
+        only_ends: false,
     }
 }
 
@@ -418,6 +435,7 @@ fn fits(order: &Order, offer: &Offer) -> bool {
         && (1..=offer.memory_mib).contains(&order.memory_mib)
         && order.card_memory_mib <= offer.card_memory_mib
         && (offer.internet || !order.internet)
+        && (!offer.only_ends || order.ends_after().is_some())
 }
 
 /// The last report. `back`: the fault is here, and nothing of it was ready yet.

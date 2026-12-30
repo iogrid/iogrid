@@ -1130,6 +1130,7 @@ impl Place for Gvisor {
             // Not before it is shown on a real computer that a program reaches neither it nor its home.
             internet: false,
             ai: Vec::new(),
+            only_ends: false,
         })
     }
 

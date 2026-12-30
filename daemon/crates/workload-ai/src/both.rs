@@ -68,6 +68,12 @@ impl Place for Both {
         }
     }
 
+    async fn tidy(&self) {
+        if let Some(programs) = &self.programs {
+            programs.tidy().await;
+        }
+    }
+
     async fn prepare(&self, order: &Order) -> Result<(), Trouble> {
         if order.own_ai().is_some() {
             self.runs.lock().insert(order.run_id.clone());
@@ -176,6 +182,9 @@ mod tests {
             self.heard("clean");
             Ok(())
         }
+        async fn tidy(&self) {
+            self.heard("tidy");
+        }
         async fn leftovers(&self) -> Result<Vec<RunId>, Trouble> {
             Ok(vec![run(if self.0 == "native" { 8 } else { 9 })])
         }
@@ -202,6 +211,7 @@ mod tests {
             disk_mib: 0,
             internet: cpus > 0,
             ai: ai.iter().map(|m| (*m).into()).collect(),
+            only_ends: false,
         }
     }
 
@@ -212,6 +222,8 @@ mod tests {
             Named::new("tart", Ok(offer(2, &[]))),
         );
         let both = Both::new(ai.clone(), Some(tart.clone()));
+        both.tidy().await;
+        assert_eq!(std::mem::take(&mut *tart.2.lock()), ["tidy"]);
         let (ours, theirs) = (
             order(2, &format!("{OWN_AI}zonos3-mini")),
             order(3, "docker.io/x/y"),
