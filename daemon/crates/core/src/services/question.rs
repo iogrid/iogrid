@@ -39,7 +39,7 @@ impl Services {
         }
         let looks = self.looks(&config).await;
         // Its owner can make room, and then it is asked.
-        let needs = config.ios_min_free_gb + u64::from(run_ai::disk_gb(looks.memory_gb));
+        let needs = run_ai::stays_free_gb(&config) + u64::from(run_ai::disk_gb(looks.memory_gb));
         let has_room = looks.free_gb.is_some_and(|free| free >= needs);
         (has_room && why_no_models(&looks).is_none()).then(|| may_it(&config, &looks))
     }
@@ -76,7 +76,10 @@ impl Services {
 }
 
 fn may_it(config: &DaemonConfig, looks: &Looks) -> Window {
-    let (gb, free) = (run_ai::disk_gb(looks.memory_gb), config.ios_min_free_gb);
+    let (gb, free) = (
+        run_ai::disk_gb(looks.memory_gb),
+        run_ai::stays_free_gb(config),
+    );
     let words = [
         "With a yes, ioGrid's own AI models work on the graphics chip of this Mac: they write down speech and read \
          texts aloud for customers of ioGrid. Programs of other people are not part of it."
@@ -315,6 +318,15 @@ mod tests {
         is_a(&service, a_mac(16, 41));
         let words = asks(&service).await["window"]["words"].to_string();
         assert!(words.contains("only while 36 GB stay free"), "{words}");
+
+        // For the builds he may say less than what the models leave in any case.
+        less.ios_min_free_gb = 0;
+        less.save().unwrap();
+        is_a(&service, a_mac(16, 19));
+        assert_eq!(asks(&service).await, nothing());
+        is_a(&service, a_mac(16, 20));
+        let words = asks(&service).await["window"]["words"].to_string();
+        assert!(words.contains("15 GB stay free"), "{words}");
 
         // What this is on Linux.
         *service.services.made_up.lock() = None;

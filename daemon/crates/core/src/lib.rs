@@ -173,7 +173,8 @@ pub struct DaemonConfig {
     /// reach then. For an owner who knows whose apps his Mac builds.
     #[serde(default)]
     pub ios_without_home_address: bool,
-    /// No build starts with less free disk space than this, in GB.
+    /// No build starts with less free disk space than this, in GB. Our AI models leave as much free when they are
+    /// fetched, and 15 at least.
     #[serde(default = "default_ios_min_free_gb")]
     pub ios_min_free_gb: u64,
     /// Keep the machine awake while the daemon runs. macOS only, and only on

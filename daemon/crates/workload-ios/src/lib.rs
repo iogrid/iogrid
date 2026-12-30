@@ -92,7 +92,7 @@ pub use whole::{Whole, WholeMac};
 
 /// A build or the making of an image is stopped when it leaves less free space on the
 /// disk of this Mac, in GB.
-const RESERVE_GB: u64 = 15;
+pub const RESERVE_GB: u64 = 15;
 
 /// The customer's secrets. Their values never show in a debug line.
 #[derive(Clone, Default, Deserialize)]

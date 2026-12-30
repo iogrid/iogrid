@@ -145,7 +145,7 @@ fresh Tart VM (`crates/workload-ios`). The contract with the coordinator is
 | `ios_max_builds`: how many run at the same time. Two for the iPhone only with 24 GB of memory and 10 processors; one for Android beside one for the iPhone where [the memory is left](#android-builds) | `--ios-max-builds 1\|2` | 1 |
 | `ios_keep_images`: how many VM images to keep for iOS. For Android there is always one | `--ios-keep-images` | 2 |
 | `ios_without_home_address`: build also while the home's address is not known; a build could then reach what the router has opened to the internet | `--ios-without-home-address true` | `false` |
-| `ios_min_free_gb`: below this no build starts. The first image needs its own size on top | `--ios-min-free-gb` | 40 |
+| `ios_min_free_gb`: below this no build starts. The first image needs its own size on top. ioGrid's AI models leave as much free when they are fetched, and 15 at least | `--ios-min-free-gb` | 40 |
 
 **The home's address comes first.** No build in a VM begins before the program knows which
 address the home has on the internet, because the VM must not reach it. The coordinator tells

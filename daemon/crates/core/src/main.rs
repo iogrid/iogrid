@@ -145,7 +145,8 @@ struct Cli {
     #[arg(long, env = "IOGRID_IOS_WITHOUT_HOME_ADDRESS", value_parser = BoolishValueParser::new())]
     ios_without_home_address: Option<bool>,
 
-    /// Start no build with less free disk space than this, in GB.
+    /// Start no build with less free disk space than this, in GB. ioGrid's AI models leave as much free when they
+    /// are fetched, and 15 at least.
     #[arg(long, env = "IOGRID_IOS_MIN_FREE_GB")]
     ios_min_free_gb: Option<u64>,
 
