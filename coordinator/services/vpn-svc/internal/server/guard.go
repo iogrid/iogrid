@@ -23,6 +23,8 @@ type Access struct {
 	ProviderKeys providerauth.KeyFunc
 	// Customers checks a customer's API key. nil refuses all customers.
 	Customers APIKeyValidator
+	// Traffic takes what the computers measure and answers the operator. nil: there are no such routes.
+	Traffic Traffic
 }
 
 // MountGuarded is Mount with access control in front; main uses only this one.
@@ -34,6 +36,7 @@ type Access struct {
 //	POST sessions/{id}/bind-provider    the provider the session is assigned to
 //	*    providers/{id}/...             that provider
 //	*    customers/{id}/...             that customer
+//	GET  operator/...                   only services of ours (gateway-bff, for an administrator)
 //
 // Every other route, including ones added later, needs the service token.
 func MountGuarded(h chi.Router, st store.Store, logger *slog.Logger, validator APIKeyValidator, escrow *EscrowDeps, access Access) error {
@@ -46,7 +49,9 @@ func MountGuarded(h chi.Router, st store.Store, logger *slog.Logger, validator A
 				}
 			})
 		})
-		err = Mount(r, st, logger, validator, escrow)
+		if err = Mount(r, st, logger, validator, escrow); err == nil && access.Traffic != nil {
+			MountTraffic(r, access.Traffic)
+		}
 	})
 	return err
 }

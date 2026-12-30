@@ -167,7 +167,7 @@ spec:
       PathRegexp(`^/v1/vpn/regions(/[^/]+/providers)?$`)
       || PathRegexp(`^/v1/vpn/sessions(/[^/]+(/(confirm|refresh|terminate|failover|heartbeat|bind-provider|bind-customer-wg-key))?)?$`)
       || PathRegexp(`^/v1/vpn/customers/[^/]+/sessions(/terminate-all)?$`)
-      || PathRegexp(`^/v1/vpn/providers/[^/]+/(register|candidates|health|offline|assigned-sessions|bound-sessions)$`))
+      || PathRegexp(`^/v1/vpn/providers/[^/]+/(register|candidates|health|offline|assigned-sessions|bound-sessions|traffic)$`))
     middlewares:
     - name: from-outside
     - name: cors-app-iogrid

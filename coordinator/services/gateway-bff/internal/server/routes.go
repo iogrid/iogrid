@@ -348,7 +348,17 @@ func Mount(deps Deps) func(chi.Router) {
 
 			// /admin ------------------------------------------------------
 			r.Route("/admin", func(r chi.Router) {
-				r.Use(auth.RequireRole("ADMIN"))
+				r.Use(auth.RequireRole("ADMIN"), api.Acts())
+				// What administrators have done and whom they have looked at.
+				r.Get("/acts", api.OfIdentity("/internal/v1/acts"))
+				// The VPN: its computers, its customers, which goes over which, and how much.
+				r.Get("/network", api.Network("network"))
+				r.Get("/network/connections", api.Network("connections"))
+				r.Get("/network/traffic", api.Network("traffic"))
+				// The rest of the work: what each computer does, who has ordered what, how much.
+				r.Get("/work/offers", api.Work("offers"))
+				r.Get("/work/orders", api.Work("orders"))
+				r.Get("/work/days", api.Work("days"))
 				r.Get("/abuse-queue", api.ListAbuseQueue)
 				// Operator earnings lookup (#758): the headline earnings
 				// + settled on-chain $GRID for ANY provider by UUID — the
@@ -359,6 +369,7 @@ func Mount(deps Deps) func(chi.Router) {
 				// billing-svc.GetEarningsSummary.
 				r.Get("/providers/{id}/earnings", api.GetAdminProviderEarnings)
 				r.Get("/providers/{id}/audit/stream", api.StreamAdminProviderAudit)
+				r.Post("/providers/list", api.Computers)
 				// Whether a Mac may get builds with private code or secrets
 				// (ADR 0003). Only here: its owner cannot change it.
 				r.Get("/providers/{id}/build-trust", api.BuildTrust)
@@ -391,6 +402,8 @@ func Mount(deps Deps) func(chi.Router) {
 				r.Post("/wishes/forget", api.Wishes("/forget"))
 				// Who is behind an address.
 				r.Post("/people/find", api.FindPerson)
+				// The customers.
+				r.Get("/people/accounts", api.OfIdentity("/internal/v1/people/accounts"))
 			})
 
 			// /transparency ----------------------------------------------

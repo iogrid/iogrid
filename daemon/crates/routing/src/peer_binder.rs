@@ -24,12 +24,13 @@
 //! pattern, so a single supervisor task can `spawn_health_reporter` +
 //! `spawn_peer_binder` and shut them down together.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
+use crate::traffic::{Ledger, Report};
 use crate::{Tunnel, WireGuardPeer};
 
 /// How often the binder polls vpn-svc for newly-assigned sessions.
@@ -197,6 +198,12 @@ async fn run_binder_loop(
         config.vpn_svc_base_url.trim_end_matches('/'),
         config.provider_id
     );
+    let traffic_url = format!(
+        "{}/v1/vpn/providers/{}/traffic",
+        config.vpn_svc_base_url.trim_end_matches('/'),
+        config.provider_id
+    );
+    let mut ledger = Ledger::default();
     let mut ticker = tokio::time::interval(POLL_INTERVAL);
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     // Reconcile ticker (#788). `interval` fires immediately on its first
@@ -224,14 +231,21 @@ async fn run_binder_loop(
                 // sessions are already bound; we only rebuild volatile
                 // local state. Idempotent, so overlap with the bind poll is
                 // harmless.
-                let result = reconcile_bound_peers(&http, &bound_url, tunnel.as_ref()).await;
+                let result =
+                    reconcile_bound_peers(&http, &bound_url, tunnel.as_ref(), &mut ledger).await;
                 reconcile_ticker.reset_after(next_reconcile_in(result.is_ok()));
                 match result {
-                    Ok(n) if n > 0 => {
-                        tracing::info!(reconciled = n, "re-derived live WG peers from bound-sessions (restart recovery)");
-                    }
-                    Ok(_) => {
-                        tracing::debug!("reconcile: no bound peers to re-derive");
+                    Ok((n, report)) => {
+                        if n > 0 {
+                            tracing::info!(reconciled = n, "re-derived live WG peers from bound-sessions (restart recovery)");
+                        } else {
+                            tracing::debug!("reconcile: no bound peers to re-derive");
+                        }
+                        match tell(&http, &traffic_url, &report).await {
+                            Ok(()) => ledger.arrived(),
+                            // The next report has it all again.
+                            Err(e) => tracing::debug!(error = %e, "the counts did not arrive"),
+                        }
                     }
                     Err(e) => {
                         tracing::warn!(error = %e, url = %bound_url, "reconcile bound-sessions failed; will retry shortly");
@@ -248,6 +262,10 @@ async fn run_binder_loop(
                 };
                 for session in sessions_to_bind(resp.sessions) {
                     let session_id = session.session_id.clone();
+                    let key = peer_key(&session).to_owned();
+                    // From here on the bytes of this key belong to this connection.
+                    let counts = tunnel.counts();
+                    ledger.begins(&key, &session_id, counts.iter().find(|c| c.public_key == key));
                     if let Err(e) = bind_session(&config, &http, tunnel.as_ref(), session).await {
                         tracing::warn!(
                             session_id = %session_id,
@@ -343,7 +361,7 @@ async fn upsert_customer_peer(
 
 /// Restart-recovery pass (#788): GET `/bound-sessions`, then re-upsert
 /// every returned customer key into the local boringtun map. Returns the
-/// number of peers re-derived.
+/// number of peers re-derived, and what has gone through for each connection.
 ///
 /// Peers that are not in the answer are removed: their session has ended, or
 /// has moved to another provider or key (#855). Only a complete answer removes
@@ -368,7 +386,8 @@ pub async fn reconcile_bound_peers(
     http: &reqwest::Client,
     bound_url: &str,
     tunnel: &dyn Tunnel,
-) -> Result<usize, BinderError> {
+    ledger: &mut Ledger,
+) -> Result<(usize, Report), BinderError> {
     let get = http.get(bound_url).send();
     let resp = match tokio::time::timeout(TICK_TIMEOUT, get).await {
         Ok(Ok(r)) => r,
@@ -387,15 +406,17 @@ pub async fn reconcile_bound_peers(
         return Err(BinderError::Incomplete(body.count, body.sessions.len()));
     }
 
+    let counts = tunnel.counts();
     let mut reconciled = 0usize;
-    let mut live = HashSet::new();
+    // Which connection each key belongs to: of several the newest, and that comes last.
+    let mut live = HashMap::new();
     for session in body.sessions {
         if peer_key(&session).is_empty() {
             // /bound-sessions already filters empties server-side, but be
             // defensive: nothing to upsert without a key.
             continue;
         }
-        live.insert(peer_key(&session).to_owned());
+        live.insert(peer_key(&session).to_owned(), session.session_id.clone());
         match upsert_customer_peer(tunnel, &session).await {
             Ok(()) => reconciled += 1,
             Err(e) => {
@@ -408,8 +429,25 @@ pub async fn reconcile_bound_peers(
             }
         }
     }
-    tunnel.retain_peers(&live);
-    Ok(reconciled)
+    for (key, session) in &live {
+        ledger.begins(key, session, counts.iter().find(|c| c.public_key == *key));
+    }
+    // Before the tunnel forgets those that have ended.
+    let report = ledger.report(&tunnel.counts(), |key| live.contains_key(key));
+    tunnel.retain_peers(&live.into_keys().collect());
+    Ok((reconciled, report))
+}
+
+/// Tells the Coordinator how much has gone through, see [`crate::traffic`]. An empty report says that this program
+/// counts, and that nobody is connected.
+async fn tell(http: &reqwest::Client, url: &str, report: &Report) -> Result<(), BinderError> {
+    let post = http.post(url).json(report).send();
+    match tokio::time::timeout(TICK_TIMEOUT, post).await {
+        Ok(Ok(resp)) if resp.status().is_success() => Ok(()),
+        Ok(Ok(resp)) => Err(BinderError::BadStatus(resp.status().as_u16())),
+        Ok(Err(e)) => Err(BinderError::HttpPost(e)),
+        Err(_) => Err(BinderError::Timeout),
+    }
 }
 
 /// Run the upsert + bind for a single session. The provider-public-key
@@ -605,6 +643,7 @@ mod tests {
         upserts: Arc<Mutex<Vec<String>>>,
         /// The peers that are there now, each with its `allowed_ips`.
         peers: Mutex<BTreeMap<String, Vec<String>>>,
+        looks: AtomicUsize,
     }
 
     impl RecordingTunnel {
@@ -626,6 +665,17 @@ mod tests {
             let mut peers = self.peers.lock().unwrap();
             peers.insert(peer.public_key, peer.allowed_ips);
             Ok(())
+        }
+        fn counts(&self) -> Vec<crate::PeerCount> {
+            // Each time something looks, ten bytes more have gone through for everybody.
+            let bytes_in = 10 * self.looks.fetch_add(1, AtomicOrdering::Relaxed) as u64;
+            let count = |key| crate::PeerCount {
+                public_key: key,
+                bytes_in,
+                bytes_out: 0,
+                handshake_age: None,
+            };
+            self.keys().into_iter().map(count).collect()
         }
         fn retain_peers(&self, keep: &HashSet<String>) {
             self.peers
@@ -870,7 +920,7 @@ mod tests {
             "http://{}/v1/vpn/providers/{}/bound-sessions",
             srv.addr, "11111111-2222-3333-4444-555555555555"
         );
-        let n = reconcile_bound_peers(&http, &bound_url, &tunnel)
+        let (n, _) = reconcile_bound_peers(&http, &bound_url, &tunnel, &mut Ledger::default())
             .await
             .expect("reconcile must succeed");
 
@@ -904,13 +954,56 @@ mod tests {
             "http://{}/v1/vpn/providers/{}/bound-sessions",
             srv.addr, "11111111-2222-3333-4444-555555555555"
         );
-        let n = reconcile_bound_peers(&http, &bound_url, &tunnel)
+        let (n, _) = reconcile_bound_peers(&http, &bound_url, &tunnel, &mut Ledger::default())
             .await
             .unwrap();
 
         assert_eq!(n, 1, "only the keyed row is upserted");
         let keys = upserts.lock().unwrap().clone();
         assert_eq!(keys, vec!["cmVhbF9rZXk=".to_string()]);
+    }
+
+    /// The report of one pass, as (connection, bytes).
+    async fn told(
+        ledger: &mut Ledger,
+        tunnel: &RecordingTunnel,
+        rows: &[(&str, &str)],
+    ) -> Vec<(String, u64)> {
+        let rows = rows
+            .iter()
+            .map(|(id, key)| sample_session(id, key))
+            .collect();
+        let srv = FakeVpnSvc::spawn_with_bound(vec![], rows).await;
+        let url = format!("http://{}/v1/vpn/providers/p/bound-sessions", srv.addr);
+        let pass = reconcile_bound_peers(&reqwest::Client::new(), &url, tunnel, ledger).await;
+        let mut told: Vec<_> = (pass.unwrap().1.sessions.into_iter())
+            .map(|t| (t.session_id, t.bytes_in))
+            .collect();
+        told.sort();
+        told
+    }
+
+    #[tokio::test]
+    async fn each_pass_tells_how_much_went_through_for_whom() {
+        let (mut ledger, tunnel) = (Ledger::default(), RecordingTunnel::default());
+        let line = |id: &str, n| (id.to_owned(), n);
+        // The tunnel says 0, 10, 20, 30 at each look, and each pass looks before and after.
+        let ann = ("first", "ann");
+        assert_eq!(
+            told(&mut ledger, &tunnel, &[ann]).await,
+            [line("first", 10)]
+        );
+        // Of two connections with one key the newer one has it.
+        let rows = [ann, ("second", "ann"), ("other", "ben")];
+        let want = [line("first", 20), line("other", 30), line("second", 10)];
+        assert_eq!(told(&mut ledger, &tunnel, &rows).await, want);
+        ledger.arrived();
+        // Everybody has ended: once more their last numbers, and the tunnel forgets them.
+        let want = [line("other", 50), line("second", 30)];
+        assert_eq!(told(&mut ledger, &tunnel, &[]).await, want);
+        assert!(tunnel.keys().is_empty());
+        ledger.arrived();
+        assert!(told(&mut ledger, &tunnel, &[]).await.is_empty());
     }
 
     /// Answers every request with this status and body.
@@ -949,18 +1042,24 @@ mod tests {
         // address, and "c" two, one of them with another spelling.
         let rows = [("a", "10.66.42.3/32"), ("b", ""), ("c", ""), (" c", "")];
         let url = answering("200 OK", sessions(4, &rows)).await;
-        reconcile_bound_peers(&http, &url, &tunnel).await.unwrap();
+        reconcile_bound_peers(&http, &url, &tunnel, &mut Ledger::default())
+            .await
+            .unwrap();
         assert_eq!(tunnel.keys(), ["a", "b", "c"]);
         assert_eq!(tunnel.peers.lock().unwrap()["a"], ["10.66.42.3/32"]);
         assert!(tunnel.peers.lock().unwrap()["b"].is_empty());
 
         // "a" has ended, "b" has a new key, "c" has one session left.
         let url = answering("200 OK", sessions(2, &[("b2", ""), ("c", "")])).await;
-        reconcile_bound_peers(&http, &url, &tunnel).await.unwrap();
+        reconcile_bound_peers(&http, &url, &tunnel, &mut Ledger::default())
+            .await
+            .unwrap();
         assert_eq!(tunnel.keys(), ["b2", "c"]);
 
         let url = answering("200 OK", sessions(0, &[])).await;
-        reconcile_bound_peers(&http, &url, &tunnel).await.unwrap();
+        reconcile_bound_peers(&http, &url, &tunnel, &mut Ledger::default())
+            .await
+            .unwrap();
         assert!(tunnel.keys().is_empty());
     }
 
@@ -969,7 +1068,9 @@ mod tests {
         let http = reqwest::Client::new();
         let tunnel = RecordingTunnel::default();
         let url = answering("200 OK", sessions(2, &[("a", ""), ("b", "")])).await;
-        reconcile_bound_peers(&http, &url, &tunnel).await.unwrap();
+        reconcile_bound_peers(&http, &url, &tunnel, &mut Ledger::default())
+            .await
+            .unwrap();
         for (status, body) in [
             ("500 Internal Server Error", sessions(0, &[])),
             ("404 Not Found", String::new()),
@@ -984,7 +1085,7 @@ mod tests {
             ("200 OK", sessions(0, &[("a", "")])),
         ] {
             let url = answering(status, body.clone()).await;
-            let result = reconcile_bound_peers(&http, &url, &tunnel).await;
+            let result = reconcile_bound_peers(&http, &url, &tunnel, &mut Ledger::default()).await;
             assert!(result.is_err(), "{status} {body}");
             assert_eq!(tunnel.keys(), ["a", "b"], "{status} {body}");
         }
@@ -997,7 +1098,7 @@ mod tests {
         let http = reqwest::Client::new();
         let tunnel = RecordingTunnel::default();
         let bound_url = "http://127.0.0.1:1/v1/vpn/providers/p/bound-sessions";
-        let err = reconcile_bound_peers(&http, bound_url, &tunnel)
+        let err = reconcile_bound_peers(&http, bound_url, &tunnel, &mut Ledger::default())
             .await
             .expect_err("closed port must error");
         // Any send-side error variant is acceptable; just assert it failed.

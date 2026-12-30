@@ -62,6 +62,9 @@ pub use tun_forward::{
 #[cfg(all(target_os = "linux", feature = "routing-tun-forward"))]
 mod firewall;
 
+pub mod traffic;
+pub use traffic::PeerCount;
+
 pub mod peer_binder;
 pub use peer_binder::{
     bind_session, reconcile_bound_peers, spawn_binder as spawn_peer_binder, AssignedSession,
@@ -145,6 +148,9 @@ pub trait Tunnel: Send + Sync {
     /// Remove every peer whose public key is not in `keep`.
     fn retain_peers(&self, keep: &HashSet<String>);
 
+    /// How much has gone through for each peer since the tunnel knows it.
+    fn counts(&self) -> Vec<PeerCount>;
+
     /// The WG public key the daemon advertises to customers — sent
     /// back to the Coordinator on the `/bind-provider` POST per
     /// VPN-536 (#536). For `BoringTun` this is the cached
@@ -176,6 +182,9 @@ impl Tunnel for NoopTunnel {
         Ok(())
     }
     fn retain_peers(&self, _keep: &HashSet<String>) {}
+    fn counts(&self) -> Vec<PeerCount> {
+        Vec::new()
+    }
     fn provider_public_key(&self) -> String {
         // Sentinel — the binder still POSTs this so wire-shape tests
         // can assert the request body field is present and a string.

@@ -136,6 +136,7 @@ func TestAdminPrograms(t *testing.T) {
 		jwt.claims.Roles = []string{role}
 		r := chi.NewRouter()
 		Mount(Deps{Config: &config.Config{ServiceToken: "s3cret"}, Verifier: jwt, Clients: &clients.Set{
+			IdentityRaw:  actsKept(t),
 			ProvidersRaw: clients.IdentityRawForwarder{BaseURL: srv.URL, ServiceToken: "s3cret", HTTPClient: srv.Client()},
 		}})(r)
 		got = ""

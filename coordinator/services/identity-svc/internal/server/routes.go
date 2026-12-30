@@ -115,7 +115,9 @@ func MountFunc(cfg MountConfig) func(r chi.Router) {
 		r.Post("/internal/v1/wishes/forget", cfg.API.InternalForgetWishes(cfg.ServiceToken, cfg.Callers))
 		r.Post(news.Path, cfg.API.InternalNews(cfg.ServiceToken, cfg.Callers))
 		r.Post("/internal/v1/people/find", cfg.API.InternalFindPerson(cfg.ServiceToken, cfg.Callers))
+		r.Get("/internal/v1/people/accounts", cfg.API.InternalAccounts(cfg.ServiceToken, cfg.Callers))
 		cfg.API.MountLeaving(r, cfg.ServiceToken, cfg.Callers)
 		cfg.API.MountKeys(r, cfg.ServiceToken, cfg.Callers)
+		cfg.API.MountActs(r, cfg.ServiceToken, cfg.Callers)
 	}
 }

@@ -125,6 +125,15 @@ func main() {
 		ServiceToken: serviceToken,
 		ProviderKeys: providerauth.RemoteKeys(os.Getenv("PROVIDERS_SVC_URL"), serviceToken),
 	}
+	if pool != nil {
+		counts, err := db.NewPool(ctx, db.Config{URL: databaseURL, MaxConns: store.TrafficConns})
+		if err != nil {
+			logger.Error("db pool of the traffic failed", slog.String("error", err.Error()))
+			os.Exit(1)
+		}
+		defer counts.Close()
+		access.Traffic = store.NewTraffic(counts)
+	}
 	var validator server.APIKeyValidator
 	billingURL := os.Getenv("BILLING_SVC_URL")
 	if billingURL != "" {

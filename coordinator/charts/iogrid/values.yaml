@@ -89,7 +89,7 @@ services:
     image:
       repository: providers-svc
       tag: latest
-    allowFrom: [ingress, admin, gateway-bff, workloads-svc, vpn-svc, build-gateway, program-gateway, billing-svc]
+    allowFrom: [ingress, gateway-bff, workloads-svc, vpn-svc, build-gateway, program-gateway, billing-svc]
     allowTo: [postgres, nats, identity-svc, internet]
   workloads-svc:
     image:

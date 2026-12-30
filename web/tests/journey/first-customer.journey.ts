@@ -491,7 +491,7 @@ test("an administrator on the list signs in to admin, nobody else", async () => 
   await page.goto(await askForLink(page, `${grid.adminUrl}/providers`, ADMINISTRATOR));
   await expect(page).toHaveURL(`${grid.adminUrl}/people/macs`); // an old address leads on
   await expect(page.getByTestId("mac").filter({ hasText: "another machine" })).toBeVisible();
-  const { body } = await ask(page, "POST", "/api/v1/providers/list", {});
+  const { body } = await ask(page, "POST", "/api/v1/admin/providers/list", {});
   const machine = body.providers[0].id.value;
   await page.getByTestId("mac").locator(`a.btn[href$="${machine}"]`).click();
   await expect(page).toHaveURL(`${grid.adminUrl}/people/macs/${machine}`);
@@ -569,7 +569,7 @@ test("an administrator on the list signs in to admin, nobody else", async () => 
     // Makes the middleware of this version of Next.js step aside.
     { "x-middleware-subrequest": Array(5).fill("src/middleware").join(":") },
   ]) {
-    const list = await stranger.request.post(`${grid.adminUrl}/api/v1/providers/list`, { headers, data: {} });
+    const list = await stranger.request.post(`${grid.adminUrl}/api/v1/admin/providers/list`, { headers, data: {} });
     expect(list.status()).toBe(403);
     const rules = await stranger.request.get(`${grid.adminUrl}/api/v1/admin/abuse-queue`, { headers });
     expect(rules.status()).toBe(403);
