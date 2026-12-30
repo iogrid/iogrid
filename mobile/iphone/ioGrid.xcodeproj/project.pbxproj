@@ -1,0 +1,269 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		10C71D000000000000000001 /* Wire */ = {isa = PBXBuildFile; productRef = 10C71D000000000000000002; };
+		10C71D000000000000000003 = {isa = PBXBuildFile; fileRef = 10C71D000000000000000004; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		10C71D000000000000000005 = {isa = PBXBuildFile; fileRef = 10C71D000000000000000006; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		10C71D000000000000000007 = {isa = PBXContainerItemProxy; containerPortal = 10C71D000000000000000008; proxyType = 1; remoteGlobalIDString = 10C71D000000000000000009; remoteInfo = PacketTunnelProvider; };
+		10C71D00000000000000000A = {isa = PBXContainerItemProxy; containerPortal = 10C71D000000000000000008; proxyType = 1; remoteGlobalIDString = 10C71D00000000000000000B; remoteInfo = Widgets; };
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		10C71D00000000000000000C = {isa = PBXCopyFilesBuildPhase; buildActionMask = 2147483647; dstPath = ""; dstSubfolderSpec = 13; files = (10C71D000000000000000003,10C71D000000000000000005, ); name = "Embed Foundation Extensions"; runOnlyForDeploymentPostprocessing = 0; };
+/* End PBXCopyFilesBuildPhase section */
+
+/* Begin PBXFileReference section */
+		10C71D00000000000000000D = {isa = PBXFileReference; explicitFileType = "wrapper.application"; includeInIndex = 0; path = iogrid.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		10C71D000000000000000004 = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = PacketTunnelProvider.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		10C71D000000000000000006 = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = Widgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+/* End PBXFileReference section */
+
+/* Begin PBXFileSystemSynchronizedRootGroup section */
+		10C71D00000000000000000E /* App */ = {isa = PBXFileSystemSynchronizedRootGroup; path = App; sourceTree = "<group>"; };
+		10C71D00000000000000000F /* Tunnel */ = {isa = PBXFileSystemSynchronizedRootGroup; path = Tunnel; sourceTree = "<group>"; };
+		10C71D000000000000000010 /* Widgets */ = {isa = PBXFileSystemSynchronizedRootGroup; path = Widgets; sourceTree = "<group>"; };
+		10C71D000000000000000011 /* Common */ = {isa = PBXFileSystemSynchronizedRootGroup; path = Common; sourceTree = "<group>"; };
+		10C71D000000000000000012 /* Shared */ = {isa = PBXFileSystemSynchronizedRootGroup; path = Shared; sourceTree = "<group>"; };
+/* End PBXFileSystemSynchronizedRootGroup section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		10C71D000000000000000013 = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = ( ); runOnlyForDeploymentPostprocessing = 0; };
+		10C71D000000000000000014 = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (10C71D000000000000000001, ); runOnlyForDeploymentPostprocessing = 0; };
+		10C71D000000000000000015 = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = ( ); runOnlyForDeploymentPostprocessing = 0; };
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		10C71D000000000000000016 = {isa = PBXGroup; children = (10C71D00000000000000000E /* App */,10C71D00000000000000000F /* Tunnel */,10C71D000000000000000010 /* Widgets */,10C71D000000000000000011 /* Common */,10C71D000000000000000012 /* Shared */, 10C71D000000000000000017, ); sourceTree = "<group>"; };
+		10C71D000000000000000017 = {isa = PBXGroup; children = (10C71D00000000000000000D,10C71D000000000000000004,10C71D000000000000000006, ); name = Products; sourceTree = "<group>"; };
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		10C71D000000000000000018 /* iogrid */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 10C71D000000000000000019;
+			buildPhases = (10C71D00000000000000001A, 10C71D000000000000000013, 10C71D00000000000000001B, 10C71D00000000000000000C, );
+			buildRules = ( );
+			dependencies = (10C71D00000000000000001C, 10C71D00000000000000001D, );
+			fileSystemSynchronizedGroups = (10C71D00000000000000000E /* App */, 10C71D000000000000000011 /* Common */, 10C71D000000000000000012 /* Shared */, );
+			name = iogrid;
+			packageProductDependencies = ( );
+			productName = iogrid;
+			productReference = 10C71D00000000000000000D;
+			productType = "com.apple.product-type.application";
+		};
+		10C71D000000000000000009 /* PacketTunnelProvider */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 10C71D00000000000000001E;
+			buildPhases = (10C71D00000000000000001F, 10C71D000000000000000014, 10C71D000000000000000020,  );
+			buildRules = ( );
+			dependencies = ();
+			fileSystemSynchronizedGroups = (10C71D00000000000000000F /* Tunnel */,  10C71D000000000000000012 /* Shared */, );
+			name = PacketTunnelProvider;
+			packageProductDependencies = (10C71D000000000000000002, );
+			productName = PacketTunnelProvider;
+			productReference = 10C71D000000000000000004;
+			productType = "com.apple.product-type.app-extension";
+		};
+		10C71D00000000000000000B /* Widgets */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 10C71D000000000000000021;
+			buildPhases = (10C71D000000000000000022, 10C71D000000000000000015, 10C71D000000000000000023,  );
+			buildRules = ( );
+			dependencies = ();
+			fileSystemSynchronizedGroups = (10C71D000000000000000010 /* Widgets */, 10C71D000000000000000011 /* Common */, 10C71D000000000000000012 /* Shared */, );
+			name = Widgets;
+			packageProductDependencies = ( );
+			productName = Widgets;
+			productReference = 10C71D000000000000000006;
+			productType = "com.apple.product-type.app-extension";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		10C71D000000000000000008 = {
+			isa = PBXProject;
+			attributes = {BuildIndependentTargetsInParallel = 1; LastSwiftUpdateCheck = 2600; LastUpgradeCheck = 2600; };
+			buildConfigurationList = 10C71D000000000000000024;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (en, Base, );
+			mainGroup = 10C71D000000000000000016;
+			minimizedProjectReferenceProxies = 1;
+			packageReferences = (10C71D000000000000000025, );
+			preferredProjectObjectVersion = 77;
+			productRefGroup = 10C71D000000000000000017;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (10C71D000000000000000018 /* iogrid */, 10C71D000000000000000009 /* PacketTunnelProvider */, 10C71D00000000000000000B /* Widgets */, );
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		10C71D00000000000000001B = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = ( ); runOnlyForDeploymentPostprocessing = 0; };
+		10C71D000000000000000020 = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = ( ); runOnlyForDeploymentPostprocessing = 0; };
+		10C71D000000000000000023 = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = ( ); runOnlyForDeploymentPostprocessing = 0; };
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		10C71D00000000000000001A = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = ( ); runOnlyForDeploymentPostprocessing = 0; };
+		10C71D00000000000000001F = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = ( ); runOnlyForDeploymentPostprocessing = 0; };
+		10C71D000000000000000022 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = ( ); runOnlyForDeploymentPostprocessing = 0; };
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		10C71D00000000000000001C = {isa = PBXTargetDependency; target = 10C71D000000000000000009; targetProxy = 10C71D000000000000000007; };
+		10C71D00000000000000001D = {isa = PBXTargetDependency; target = 10C71D00000000000000000B; targetProxy = 10C71D00000000000000000A; };
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		10C71D000000000000000026 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = "NO";
+				CLANG_ENABLE_MODULES = "YES";
+				CLANG_ENABLE_OBJC_ARC = "YES";
+				CODE_SIGN_STYLE = "Automatic";
+				CURRENT_PROJECT_VERSION = "1";
+				ENABLE_USER_SCRIPT_SANDBOXING = "YES";
+				IPHONEOS_DEPLOYMENT_TARGET = "18.0";
+				LOCALIZATION_PREFERS_STRING_CATALOGS = "YES";
+				MARKETING_VERSION = "2.0";
+				ONLY_ACTIVE_ARCH = "YES";
+				SDKROOT = "iphoneos";
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG";
+				SWIFT_EMIT_LOC_STRINGS = "YES";
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = "5.0";
+				TARGETED_DEVICE_FAMILY = "1";
+			};
+			name = Debug;
+		};
+		10C71D000000000000000027 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = "NO";
+				CLANG_ENABLE_MODULES = "YES";
+				CLANG_ENABLE_OBJC_ARC = "YES";
+				CODE_SIGN_STYLE = "Automatic";
+				CURRENT_PROJECT_VERSION = "1";
+				ENABLE_USER_SCRIPT_SANDBOXING = "YES";
+				IPHONEOS_DEPLOYMENT_TARGET = "18.0";
+				LOCALIZATION_PREFERS_STRING_CATALOGS = "YES";
+				MARKETING_VERSION = "2.0";
+				SDKROOT = "iphoneos";
+				SWIFT_COMPILATION_MODE = "wholemodule";
+				SWIFT_EMIT_LOC_STRINGS = "YES";
+				SWIFT_VERSION = "5.0";
+				TARGETED_DEVICE_FAMILY = "1";
+				VALIDATE_PRODUCT = "YES";
+			};
+			name = Release;
+		};
+		10C71D000000000000000028 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = "AppIcon";
+				CODE_SIGN_ENTITLEMENTS = "Config/App.entitlements";
+				GENERATE_INFOPLIST_FILE = "YES";
+				INFOPLIST_FILE = "Config/App-Info.plist";
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
+				PRODUCT_BUNDLE_IDENTIFIER = "io.iogrid.app";
+				PRODUCT_NAME = "iogrid";
+			};
+			name = Debug;
+		};
+		10C71D000000000000000029 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = "AppIcon";
+				CODE_SIGN_ENTITLEMENTS = "Config/App.entitlements";
+				GENERATE_INFOPLIST_FILE = "YES";
+				INFOPLIST_FILE = "Config/App-Info.plist";
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
+				PRODUCT_BUNDLE_IDENTIFIER = "io.iogrid.app";
+				PRODUCT_NAME = "iogrid";
+			};
+			name = Release;
+		};
+		10C71D00000000000000002A /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = "YES";
+				CODE_SIGN_ENTITLEMENTS = "Config/Tunnel.entitlements";
+				GENERATE_INFOPLIST_FILE = "YES";
+				INFOPLIST_FILE = "Config/Tunnel-Info.plist";
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks";
+				PRODUCT_BUNDLE_IDENTIFIER = "io.iogrid.app.PacketTunnelProvider";
+				PRODUCT_NAME = "PacketTunnelProvider";
+				SKIP_INSTALL = "YES";
+			};
+			name = Debug;
+		};
+		10C71D00000000000000002B /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = "YES";
+				CODE_SIGN_ENTITLEMENTS = "Config/Tunnel.entitlements";
+				GENERATE_INFOPLIST_FILE = "YES";
+				INFOPLIST_FILE = "Config/Tunnel-Info.plist";
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks";
+				PRODUCT_BUNDLE_IDENTIFIER = "io.iogrid.app.PacketTunnelProvider";
+				PRODUCT_NAME = "PacketTunnelProvider";
+				SKIP_INSTALL = "YES";
+			};
+			name = Release;
+		};
+		10C71D00000000000000002C /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = "YES";
+				GENERATE_INFOPLIST_FILE = "YES";
+				INFOPLIST_FILE = "Config/Widgets-Info.plist";
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks";
+				PRODUCT_BUNDLE_IDENTIFIER = "io.iogrid.app.Widgets";
+				PRODUCT_NAME = "Widgets";
+				SKIP_INSTALL = "YES";
+			};
+			name = Debug;
+		};
+		10C71D00000000000000002D /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = "YES";
+				GENERATE_INFOPLIST_FILE = "YES";
+				INFOPLIST_FILE = "Config/Widgets-Info.plist";
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks";
+				PRODUCT_BUNDLE_IDENTIFIER = "io.iogrid.app.Widgets";
+				PRODUCT_NAME = "Widgets";
+				SKIP_INSTALL = "YES";
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		10C71D000000000000000024 = {isa = XCConfigurationList; buildConfigurations = (10C71D000000000000000026, 10C71D000000000000000027, ); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+		10C71D000000000000000019 = {isa = XCConfigurationList; buildConfigurations = (10C71D000000000000000028, 10C71D000000000000000029, ); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+		10C71D00000000000000001E = {isa = XCConfigurationList; buildConfigurations = (10C71D00000000000000002A, 10C71D00000000000000002B, ); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+		10C71D000000000000000021 = {isa = XCConfigurationList; buildConfigurations = (10C71D00000000000000002C, 10C71D00000000000000002D, ); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+/* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		10C71D000000000000000025 = {isa = XCLocalSwiftPackageReference; relativePath = "../ios/vendor/wireguard-apple-swift6"; };
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		10C71D000000000000000002 = {isa = XCSwiftPackageProductDependency; productName = WireGuardKit; };
+/* End XCSwiftPackageProductDependency section */
+	};
+	rootObject = 10C71D000000000000000008;
+}

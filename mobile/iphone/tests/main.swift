@@ -1,0 +1,119 @@
+// Tests of what needs no iPhone. scripts/build.sh builds them together with the files they test and runs them on the Mac.
+
+import Foundation
+
+var failures = 0
+
+func check(_ what: String, _ isTrue: Bool) {
+    print(isTrue ? "ok    \(what)" : "FAIL  \(what)")
+    if !isTrue { failures += 1 }
+}
+
+// ── Places ──
+
+let zurich = Place(id: "ch-zurich")
+check("a known place has its city, country and point", zurich.city == "Zurich" && zurich.country == "CH" && zurich.point != nil)
+let young = Place(id: "pt-vila-nova")
+check("a place that is younger than the app has a name, a flag and no point", young.name == "Vila Nova" && young.flag == "🇵🇹" && young.point == nil)
+check("a country alone has its own name", Place(id: "ch-").name == Place(id: "ch-zurich").countryName)
+let dubai = Point(latitude: 25.3, longitude: 55.3)
+check("Dubai to Zurich is about 4,760 km", abs(dubai.distance(to: zurich.point!) - 4760) < 30)
+check("the way to where one is is 0", dubai.distance(to: dubai) < 1)
+check("every hub is a known place", Place.hubs.allSatisfy { Place.known[$0] != nil })
+
+// ── Orders ──
+
+let order = Order(place: "ch-zurich", shield: .ads, account: "1", customer: "2", privateKey: "3", publicKey: "4")
+var older = order
+older.place = "fr-paris"
+check("an order survives the way to the tunnel", Order(text: order.text) == order)
+check("the values of this start come before the saved ones", Order.choose(options: [Order.key: order.text], saved: [Order.key: older.text]) == order)
+check("without them the saved ones count", Order.choose(options: ["is-on-demand": 1], saved: [Order.key: older.text]) == older)
+check("what the first version of the app saved is no order", Order.choose(options: nil, saved: ["peerPublicKey": "x"]) == nil)
+let told = try JSONDecoder().decode(Message.self, from: JSONEncoder().encode(Message.go(order)))
+if case .go(let heard) = told { check("the tunnel hears the order", heard == order) } else { check("the tunnel hears the order", false) }
+
+// ── Our server ──
+
+let yes = """
+{"session_id":"s","peer_public_key":"k","peer_endpoint":"203.0.113.7:51820","customer_inner_cidr":"10.66.1.2/32","inner_ip":"10.66.1.2","region":"ch-zurich"}
+"""
+let session = try Coordinator.read(Data(yes.utf8), status: 201)
+check("the address of the phone has its length", session.address == "10.66.1.2/32" && session.place == "ch-zurich")
+
+func problem(_ body: String, _ status: Int) -> Problem? {
+    do { _ = try Coordinator.read(Data(body.utf8), status: status) } catch { return error as? Problem }
+    return nil
+}
+check("503: nobody is there", problem("{}", 503) == .nobodyThere)
+check("429: the free share is used up", problem("{}", 429) == .shareUsed)
+check("500: the server has a problem", problem("", 500) == .serviceDown)
+check("201 without a way: nobody is there", problem(yes.replacingOccurrences(of: "203.0.113.7:51820", with: ""), 201) == .nobodyThere)
+check("a problem of the tunnel arrives in the app", Problem(NSError(domain: Problem.errorDomain, code: Problem.noAnswer.rawValue)) == .noAnswer)
+check("without internet one is offline", Problem(URLError(.notConnectedToInternet)) == .offline)
+
+// ── Our server by its address ──
+
+let raw = Direct.read(Data("HTTP/1.0 503 Service Unavailable\r\nContent-Type: application/json\r\n\r\n{\"a\":1}".utf8))
+check("an answer has its number and its body", raw?.1 == 503 && raw?.0 == Data("{\"a\":1}".utf8))
+check("half an answer is none", Direct.read(Data("HTTP/1.0 200 OK\r\nContent-".utf8)) == nil)
+let addresses = Direct.addresses(of: "api.iogrid.org")
+if let address = addresses.first {
+    final class Box: @unchecked Sendable { var answer: (Data, Int)? }
+    let box = Box()
+    let done = DispatchSemaphore(value: 0)
+    Task.detached {
+        do { box.answer = try await Direct.ask(URLRequest(url: Coordinator.base.appending(path: "v1/vpn/regions")), at: address) } catch { print("      \(error)") }
+        done.signal()
+    }
+    done.wait()
+    check("our server answers by its address", box.answer?.1 == 200 && (box.answer.map { String(decoding: $0.0, as: UTF8.self).contains("regions") } ?? false))
+} else { print("not run: our server by its address (no internet here)") }
+
+// ── GRID ──
+
+let some = try JSONDecoder().decode(Balance.self, from: Data(#"{"available":"1284500000000","reserved":"0","frozen":false,"lines":[{"id":7,"at":"2026-12-30T18:02:11.123456Z","kind":"topup","amount":"100000000000","topup":"x"},{"id":6,"at":"2026-12-30T18:02:11Z","kind":"build","amount":"-4750000001","ai":true}]}"#.utf8))
+check("a balance is read to the last digit", some.available.nano == 1_284_500_000_000 && some.lines[1].amount.nano == -4_750_000_001)
+check("an amount is cut and not rounded", Amount(nano: 1_999_999_999).text().hasPrefix("1") && Amount(nano: 1_999_999_999).text().hasSuffix("99"))
+check("a line has its day, with and without parts of a second", some.lines.allSatisfy { $0.date != nil })
+check("a line says what it was", some.lines[0].title == "Bought with Ping" && some.lines[1].title == "Answers of AI")
+let shop = try JSONDecoder().decode(Shop.self, from: Data(#"{"sells":true,"broken":false,"unit":"1000000000","unit_price":10,"currency":"USD","unit_minutes":1,"min_units":10,"max_units":200,"label":"x","test":true,"topups":[{"id":"a","units":25,"amount":"25000000000","price":250,"currency":"USD","state":"waiting","added":"0","taken_back":"0","pay_at":"https://pay.example/x","created_at":"2026-12-30T18:02:11Z"}]}"#.utf8))
+check("the amounts to buy are the ones that are sold", shop.amounts == [25, 50, 100])
+check("the price of 25 GRID is 2.50", shop.price(of: 25).contains("2") && shop.price(of: 25).contains("50"))
+check("an order that is not paid is open", shop.topups[0].isOpen && shop.topups[0].pay_at != nil)
+
+// ── Does somebody answer? ──
+
+func counters(_ received: Int, _ sent: Int, _ handshake: Date) -> Counters {
+    Counters("rx_bytes=\(received)\ntx_bytes=\(sent)\nlast_handshake_time_sec=\(Int(handshake.timeIntervalSince1970))\nlast_handshake_time_nsec=0\n")
+}
+let start = Date(timeIntervalSince1970: 1_800_000_000)
+check("no handshake yet is none", Counters("last_handshake_time_sec=0\nrx_bytes=1\n").handshake == nil)
+func at(_ seconds: Int) -> Date { start.addingTimeInterval(Double(seconds)) }
+var pulse = Pulse()
+check("quiet is not lost", (0..<60).allSatisfy { !pulse.isLost(counters(1000, 1000, start), at: at($0 * 5)) })
+pulse = Pulse()
+check("empty words that nobody answers are no loss", (0..<60).allSatisfy { !pulse.isLost(counters(1000, 1000 + $0 / 5 * 32, start), at: at($0 * 5)) })
+pulse = Pulse()
+check("answers keep it alive", (1..<60).allSatisfy { !pulse.isLost(counters($0 * 1000, $0 * 1000, at($0 * 5)), at: at($0 * 5)) })
+let lostAt = (1..<20).first { pulse.isLost(counters(59_000, 59_000 + $0 * 148, at(295)), at: at(295 + $0 * 5)) }
+check("20 seconds of questions without an answer are enough", lostAt == 5)
+pulse = Pulse()
+_ = pulse.isLost(counters(1000, 1000, start), at: start)
+_ = pulse.isLost(counters(1000, 2000, start), at: at(5))
+check("a phone that has slept begins to count anew", !pulse.isLost(counters(1000, 3000, start), at: at(4000)) && !pulse.isLost(counters(1000, 4000, start), at: at(4005)))
+check("another computer begins to count anew", !pulse.isLost(counters(92, 148, at(4030)), at: at(4010)))
+
+// ── What a website sees ──
+
+let trace = "fl=1\nh=1.1.1.1\nip=203.0.113.7\nts=1\nvisit_scheme=https\nloc=CH\ntls=TLSv1.3\n"
+check("the address and the country are read", Seen(trace, delay: 46) == Seen(address: "203.0.113.7", country: "CH", delay: 46))
+check("another answer is none", Seen("<html>", delay: nil) == nil)
+
+// ── Who one is ──
+
+check("eight bytes make 16 digits", Identity.number(from: [0, 0, 0, 0, 0, 0, 0, 7]) == "0000000000000007")
+check("the customer follows from the number, as in the first version", Identity.customer(of: "1234567890123456") == "7a51d064-a1a2-46a6-92f7-53fcdab276e4")
+
+print(failures == 0 ? "all good" : "\(failures) failed")
+exit(failures == 0 ? 0 : 1)
