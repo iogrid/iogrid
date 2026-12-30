@@ -484,20 +484,27 @@ func (p *pgStore) KindsOfBuilds(ctx context.Context, since time.Time) ([]*Worklo
 }
 
 func (p *pgStore) SaveMac(ctx context.Context, m *Mac) error {
+	if !m.SetUpAt.IsZero() {
+		if _, err := p.pool.Exec(ctx, `
+			UPDATE build_macs
+			   SET last_poll_at = CASE WHEN last_poll_at >= $2 THEN last_poll_at END,
+			       program_poll_at = CASE WHEN program_poll_at >= $2 THEN program_poll_at END
+			 WHERE provider_id = $1 AND (last_poll_at < $2 OR program_poll_at < $2)`, m.ProviderID, m.SetUpAt); err != nil {
+			return fmt.Errorf("forget what the program from before has said: %w", err)
+		}
+	}
 	mib := m.MemoryMiB
 	if !m.SaysMemory {
 		mib = saysNoMemory
 	}
-	// A new row has nothing of the part that did not ask, and an old one keeps what it has of it since SetUpAt.
+	// A new row has nothing of the part that did not ask, and an old one keeps what it has of it.
 	platforms, builds, programs, sets := m.Platforms, &m.LastPollAt, &m.LastPollAt, setBuilds+`, `+setPrograms
-	since := []any{m.SetUpAt}
 	switch m.Part() {
 	case PartPrograms:
-		platforms, builds, sets = []string{}, nil, setPrograms+`, last_poll_at = CASE WHEN build_macs.last_poll_at >= $28 THEN build_macs.last_poll_at END`
+		platforms, builds, sets = []string{}, nil, setPrograms
 	case PartBuilds:
-		programs, sets = nil, setBuilds+`, program_poll_at = CASE WHEN build_macs.program_poll_at >= $28 THEN build_macs.program_poll_at END`
+		programs, sets = nil, setBuilds
 	case PartAll:
-		since = nil // it says everything anew
 	}
 	err := p.pool.QueryRow(ctx, `
 		INSERT INTO build_macs (provider_id, protocol, native, max_builds, cannot_build, cannot_fetch, images, cannot_start, last_poll_at, trusted, owner_user_id, platforms, memory_mib, off_done, renews,
@@ -509,10 +516,10 @@ func (p *pgStore) SaveMac(ctx context.Context, m *Mac) error {
 		    trusted = CASE WHEN $26 THEN build_macs.trusted ELSE EXCLUDED.trusted END,
 		    owner_user_id = CASE WHEN $26 THEN build_macs.owner_user_id ELSE EXCLUDED.owner_user_id END, `+sets+`
 		RETURNING macos, off_order, off_platforms, off_done`,
-		append([]any{m.ProviderID, m.Protocol, m.Native, m.MaxBuilds, m.CannotBuild, m.CannotFetch, m.Images, m.CannotStart, builds,
-			m.Trusted, m.OwnerUserID, platforms, mib, m.OffDone, m.Renews,
-			m.Program.Processor, m.Program.CPUs, m.Program.MemoryMiB, m.Program.CardMemoryMiB, m.Program.DiskMiB, m.Program.Internet,
-			m.Country, m.Address, m.Program.AI, programs, m.TrustUnknown, m.Program.Guard}, since...)...).Scan(&m.MacOS, &m.OffOrder, &m.OffPlatforms, &m.OffDone)
+		m.ProviderID, m.Protocol, m.Native, m.MaxBuilds, m.CannotBuild, m.CannotFetch, m.Images, m.CannotStart, builds,
+		m.Trusted, m.OwnerUserID, platforms, mib, m.OffDone, m.Renews,
+		m.Program.Processor, m.Program.CPUs, m.Program.MemoryMiB, m.Program.CardMemoryMiB, m.Program.DiskMiB, m.Program.Internet,
+		m.Country, m.Address, m.Program.AI, programs, m.TrustUnknown, m.Program.Guard).Scan(&m.MacOS, &m.OffOrder, &m.OffPlatforms, &m.OffDone)
 	if err != nil {
 		return fmt.Errorf("save Mac: %w", err)
 	}
