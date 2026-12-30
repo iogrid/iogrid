@@ -1,124 +1,14 @@
-//! What an image says about its program, and what becomes of that with an order.
+//! What becomes of the program of an image here, where its files lie on this computer.
 
-use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::Read;
 use std::path::Path;
 
 use rustix::fs::{openat2, Mode, OFlags, ResolveFlags, CWD};
-use serde::Deserialize;
 
-use crate::order::{Order, Processor};
+pub(super) use crate::fetch::image::*;
+use crate::order::Order;
 use crate::place::Trouble;
-
-/// Where programs are looked for when the image does not say it.
-const PATH: &str = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
-
-/// The name with its digest, as it may stand on a command line.
-pub(super) fn digest(image: &str) -> Result<&str, Trouble> {
-    let bad = || Trouble::Image("its name is not one with a digest".into());
-    let (name, digest) = image.split_once('@').ok_or_else(bad)?;
-    let of_a_name = |b: u8| b.is_ascii_alphanumeric() || b"._-/:".contains(&b);
-    let first = name.bytes().next().ok_or_else(bad)?;
-    if first.is_ascii_alphanumeric() && name.bytes().all(of_a_name) && is_digest(digest) {
-        Ok(digest)
-    } else {
-        Err(bad())
-    }
-}
-
-pub(super) fn is_digest(digest: &str) -> bool {
-    let of_hex = |b: u8| b.is_ascii_digit() || (b'a'..=b'f').contains(&b);
-    let hex = digest.strip_prefix("sha256:");
-    hex.is_some_and(|hex| hex.len() == 64 && hex.bytes().all(of_hex))
-}
-
-/// An index of images for several processors, or the manifest of one.
-#[derive(Deserialize)]
-pub(super) struct Manifest {
-    #[serde(default)]
-    manifests: Vec<Entry>,
-    config: Option<Blob>,
-    #[serde(default)]
-    layers: Vec<Blob>,
-}
-
-/// A part of an image.
-#[derive(Debug, Clone, Deserialize)]
-pub(super) struct Blob {
-    pub(super) digest: String,
-    #[serde(default)]
-    pub(super) size: u64,
-}
-
-#[derive(Deserialize)]
-struct Entry {
-    digest: String,
-    platform: Option<Platform>,
-}
-
-#[derive(Deserialize)]
-struct Platform {
-    os: String,
-    architecture: String,
-}
-
-/// What to read next.
-#[derive(Debug, PartialEq, Eq)]
-pub(super) enum Next {
-    /// This manifest.
-    Manifest(String),
-    /// This is the text about the program.
-    Config(String),
-}
-
-impl Manifest {
-    pub(super) fn read(json: &[u8]) -> Result<Self, Trouble> {
-        serde_json::from_slice(json).map_err(|e| Trouble::Image(format!("its manifest: {e}")))
-    }
-
-    pub(super) fn is_an_index(&self) -> bool {
-        self.config.is_none()
-    }
-
-    /// What one image is made of.
-    pub(super) fn blobs(&self) -> Vec<Blob> {
-        self.config.iter().chain(&self.layers).cloned().collect()
-    }
-
-    pub(super) fn next(self, processor: Processor) -> Result<Next, Trouble> {
-        if let Some(config) = self.config {
-            return Ok(Next::Config(config.digest));
-        }
-        let fits = |e: &Entry| {
-            let platform = e.platform.as_ref();
-            platform.is_some_and(|p| p.os == "linux" && p.architecture == processor.word())
-        };
-        let entry = self.manifests.into_iter().find(fits);
-        entry
-            .map(|e| Next::Manifest(e.digest))
-            .ok_or_else(|| Trouble::Image(format!("there is none for {} in it", processor.word())))
-    }
-}
-
-/// The text about the program in an image.
-#[derive(Debug, Default, Deserialize)]
-#[serde(default)]
-pub(super) struct Config {
-    architecture: String,
-    config: Words,
-}
-
-#[derive(Debug, Default, Deserialize)]
-#[serde(default, rename_all = "PascalCase")]
-struct Words {
-    env: Option<Vec<String>>,
-    entrypoint: Option<Vec<String>>,
-    cmd: Option<Vec<String>>,
-    user: Option<String>,
-    working_dir: Option<String>,
-    stop_signal: Option<String>,
-}
 
 /// What is started. Its fields are in no log: there are the customer's settings in it.
 #[derive(Default, PartialEq, Eq)]
@@ -132,32 +22,6 @@ pub(super) struct Process {
 }
 
 impl Config {
-    pub(super) fn read(json: &[u8]) -> Result<Self, Trouble> {
-        serde_json::from_slice(json).map_err(|e| Trouble::Image(format!("its settings: {e}")))
-    }
-
-    /// Whether it is made for this computer.
-    pub(super) fn fits(&self, processor: Processor) -> Result<(), Trouble> {
-        if self.architecture == processor.word() {
-            return Ok(());
-        }
-        let (its, ours) = (&self.architecture, processor.word());
-        let its: String = its.chars().take(20).collect();
-        Err(Trouble::Image(format!("it is for {its}, not for {ours}")))
-    }
-
-    /// How the program is asked to end.
-    pub(super) fn stop_signal(&self) -> String {
-        let its = self.config.stop_signal.as_deref().unwrap_or_default();
-        let good = !its.is_empty()
-            && its.len() < 16
-            && its
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b"+-".contains(&b))
-            && !its.starts_with('-');
-        if good { its } else { "SIGTERM" }.into()
-    }
-
     /// The program of this order. `root` is the folder with the files of the image; `more` stands before the
     /// settings of the customer, so he may change it.
     pub(super) fn process(
@@ -166,57 +30,20 @@ impl Config {
         root: &Path,
         more: &[(&str, String)],
     ) -> Result<Process, Trouble> {
-        let words = &self.config;
-        let mut args = words.entrypoint.clone().unwrap_or_default();
-        if order.arguments.0.is_empty() {
-            args.extend(words.cmd.clone().unwrap_or_default());
-        } else {
-            args.extend(order.arguments.0.iter().cloned());
-        }
-        if args.first().is_none_or(String::is_empty) {
-            return Err(Trouble::Start("the image names no command".into()));
-        }
-
-        let mut env = BTreeMap::from([("PATH".to_string(), PATH.to_string())]);
-        for line in words.env.iter().flatten() {
-            if let Some((name, value)) = line.split_once('=') {
-                env.insert(name.into(), value.into());
-            }
-        }
-        for (name, value) in more {
-            let value = match (*name, env.get(*name)) {
-                // It goes before what the image has there.
-                ("LD_LIBRARY_PATH", Some(its)) if !its.is_empty() => format!("{value}:{its}"),
-                _ => value.clone(),
-            };
-            env.insert((*name).into(), value);
-        }
-        for (name, value) in &order.settings.0 {
-            if name.is_empty() || name.contains(['=', '\0']) {
-                return Err(Trouble::Start("the name of a setting is none".into()));
-            }
-            env.insert(name.clone(), value.clone());
-        }
-        let user = User::find(words.user.as_deref().unwrap_or_default(), root)?;
+        let Command {
+            args,
+            mut env,
+            cwd,
+            user,
+        } = self.command(order, more)?;
+        let user = User::find(&user, root)?;
         if !env.contains_key("HOME") {
             env.insert("HOME".into(), user.home);
         }
-        let env: Vec<String> = env.into_iter().map(|(n, v)| format!("{n}={v}")).collect();
-        if args.iter().chain(&env).any(|word| word.contains('\0')) {
-            return Err(Trouble::Start(
-                "an argument or a setting has a zero in it".into(),
-            ));
-        }
-
-        let cwd = words.working_dir.clone().unwrap_or_default();
         Ok(Process {
             args,
-            env,
-            cwd: if cwd.starts_with('/') {
-                cwd
-            } else {
-                format!("/{cwd}")
-            },
+            env: env.into_iter().map(|(n, v)| format!("{n}={v}")).collect(),
+            cwd,
             uid: user.uid,
             gid: user.gid,
             groups: user.groups,
@@ -348,6 +175,7 @@ fn table(root: &Path, path: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::order::Processor;
 
     fn order(more: serde_json::Value) -> Order {
         let mut order = serde_json::json!({

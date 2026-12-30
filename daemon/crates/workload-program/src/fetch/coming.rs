@@ -20,16 +20,16 @@ const ORDINARY: u64 = 4 << 20;
 /// So many MiB of a packed image a slow computer unpacks in a second.
 const UNPACKED: u32 = 32;
 
-pub(super) struct Coming {
+pub(crate) struct Coming {
     patience: Duration,
     until: Mutex<Instant>,
     late: AtomicBool,
     /// Of several runs that need the same image one fetches it.
-    pub(super) one: tokio::sync::Mutex<()>,
+    pub(crate) one: tokio::sync::Mutex<()>,
 }
 
 impl Coming {
-    pub(super) fn new(patience: Duration) -> Self {
+    pub(crate) fn new(patience: Duration) -> Self {
         Self {
             patience,
             until: Mutex::new(Instant::now() + patience),
@@ -39,37 +39,37 @@ impl Coming {
     }
 
     /// It may take so much longer, for a reason that is not its own.
-    pub(super) fn more(&self, time: Duration) {
+    pub(crate) fn more(&self, time: Duration) {
         *self.until.lock() += time;
     }
 
     /// So many bytes of it have come.
-    pub(super) fn bytes(&self, many: usize) {
+    pub(crate) fn bytes(&self, many: usize) {
         let nanos = many as u64 * 1_000_000_000 / ORDINARY;
         self.more(Duration::from_nanos(nanos));
     }
 
     /// All of it is here, and it is unpacked now. What is left of the time to fetch it does not count for that.
-    pub(super) fn unpacks(&self, mib: u32) {
+    pub(crate) fn unpacks(&self, mib: u32) {
         let time = Duration::from_secs(u64::from(mib / UNPACKED));
         *self.until.lock() = Instant::now() + self.patience + time;
     }
 
     /// Once late it stays so: its place may be on offer already.
-    pub(super) fn late(&self) -> bool {
+    pub(crate) fn late(&self) -> bool {
         if Instant::now() > self.until() {
             self.late.store(true, Relaxed);
         }
         self.late.load(Relaxed)
     }
 
-    pub(super) fn until(&self) -> Instant {
+    pub(crate) fn until(&self) -> Instant {
         *self.until.lock()
     }
 
     /// Its time is up.
     #[cfg(test)]
-    pub(super) fn is_up(&self) {
+    pub(crate) fn is_up(&self) {
         *self.until.lock() = Instant::now();
     }
 }

@@ -30,11 +30,13 @@ thiserror = { workspace = true }
 tokio = { workspace = true }
 tracing = { workspace = true }
 
-[target.'cfg(target_os = "linux")'.dependencies]
+[target.'cfg(unix)'.dependencies]
 iogrid-routing = { workspace = true }
-rustix = { version = "1", features = ["fs", "process"] }
 sha2 = "0.10"
 url = { workspace = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+rustix = { version = "1", features = ["fs", "process"] }
 
 [dev-dependencies]
 axum = { workspace = true }

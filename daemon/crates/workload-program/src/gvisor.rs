@@ -30,22 +30,21 @@ use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::{watch, MutexGuard, Notify};
 use tokio::time::Instant;
 
+use crate::fetch::coming::Coming;
+use crate::fetch::here;
+use crate::fetch::registry::{self, file_of, Broken, Internet, Registry};
 use crate::order::{Offer, Order, Processor, RunId};
 use crate::place::{Exit, Log, Place, Stream, Trouble};
 
 mod card;
-mod coming;
 mod command;
 mod group;
 mod image;
-mod registry;
 
 pub use card::Card;
-use coming::Coming;
 use command::{ask, command, feed, must};
 use group::Group;
 pub use group::{make_room, own_group};
-use registry::{file_of, Broken, Internet, Registry};
 
 /// All space for programs on this computer: images, and what programs write.
 const SPACE_MIB: u32 = 60 * 1024;
@@ -256,10 +255,6 @@ fn writes_mib(order: &Order) -> u32 {
 /// The packed image, the image, and what the program writes (docs/contracts/programs-v1.md, section 3).
 fn needs_mib(order: &Order) -> u32 {
     order.image_mib.saturating_mul(3).saturating_add(2048)
-}
-
-fn here(e: impl std::fmt::Display) -> Trouble {
-    Trouble::Here(e.to_string())
 }
 
 fn gave_way() -> Trouble {
