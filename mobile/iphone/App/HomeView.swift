@@ -285,7 +285,7 @@ struct HomeView: View {
                 Text(problem.title).font(.subheadline.weight(.semibold))
                 Text(problem.advice).font(.footnote).foregroundStyle(Color.soft)
                 if problem.elsewhere, let next = world.suggested(besides: vpn.place) {
-                    Button("Go to \(next.name) instead") { go(to: next) }.font(.footnote.weight(.semibold)).padding(.top, 4)
+                    Button("Go to \(next.name) instead") { go(to: next) }.font(.footnote.weight(.semibold)).multilineTextAlignment(.leading).padding(.top, 4)
                 }
             }
             Spacer(minLength: 0)
