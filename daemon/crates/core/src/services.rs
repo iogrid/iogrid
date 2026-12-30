@@ -75,6 +75,8 @@ pub struct Services {
     pub(crate) reader: Arc<Reader>,
     page: Mutex<Option<Page>>,
     pages: AtomicU64,
+    /// One answer to the question after the other.
+    one_answer: tokio::sync::Mutex<()>,
     /// The machine of a test is no Mac.
     #[cfg(test)]
     made_up: Mutex<Option<Looks>>,
@@ -203,6 +205,7 @@ impl Services {
             reader,
             page: Mutex::default(),
             pages: AtomicU64::default(),
+            one_answer: tokio::sync::Mutex::default(),
             #[cfg(test)]
             made_up: Mutex::default(),
         }

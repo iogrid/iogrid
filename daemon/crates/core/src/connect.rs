@@ -190,6 +190,12 @@ impl Connector {
         });
     }
 
+    /// Holds up all that wants to change the settings.
+    #[cfg(test)]
+    pub(crate) async fn is_busy(&self) -> tokio::sync::MutexGuard<'_, ()> {
+        self.one.lock().await
+    }
+
     /// The question of [`crate::services`] has its answer, and does not come again.
     #[cfg(unix)]
     pub(crate) async fn was_asked(&self) -> Result<(), String> {

@@ -50,6 +50,8 @@ impl Services {
         yes: bool,
         installed: bool,
     ) -> Result<Option<Window>, String> {
+        // Else a yes that has looked already passes a no that is stored in that moment.
+        let _one = self.one_answer.lock().await;
         if !yes {
             self.connector.was_asked().await?;
             return Ok(None);
@@ -237,6 +239,26 @@ mod tests {
         assert_eq!(presses(&by_question, true).await, next);
         assert_eq!(presses(&by_question, false).await, nothing());
         assert!(config(&by_question).programs);
+    }
+
+    /// Two people have the window open, and the no of the first one is not stored yet.
+    #[tokio::test]
+    async fn a_yes_that_is_on_its_way_does_not_pass_a_no() {
+        let service = std::sync::Arc::new(mac(true));
+        let busy = service.services.connector.is_busy().await;
+        let presses = |yes| {
+            let service = service.clone();
+            tokio::spawn(async move { presses(&service, yes).await })
+        };
+        let a_while = || tokio::time::sleep(std::time::Duration::from_millis(300));
+        let no = presses(false);
+        a_while().await;
+        let yes = presses(true);
+        a_while().await;
+        drop(busy);
+        assert_eq!(no.await.unwrap(), nothing());
+        assert_eq!(yes.await.unwrap()["error"], NOT_ASKED);
+        assert!(!config(&service).programs);
     }
 
     /// Whoever has moved the switch himself is not asked, however he did it: `iogridd configure` says so too.
