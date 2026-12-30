@@ -5,8 +5,10 @@ name: installer-ci
 # publishes the files. The command-line tool has its own tags (v<version>-cli)
 # and its own workflow, cli-ci.yml.
 #
-# The Macs: a pull request and main get those of GitHub (build-mac, e2e-mac, macos-package). A tag,
-# and a run that somebody starts by hand on main, order all of that from ioGrid (mac).
+# The Macs are those of GitHub (build-mac, e2e-mac, macos-package). There are days when it has none, and cancels
+# a job that got none within 15 minutes. For those days a tag, and a run that somebody starts by hand on main,
+# can order all of that from ioGrid instead (mac): set the variable MAC_FILES_FROM of the repository to "iogrid"
+# and start ALL jobs again: a job that was skipped is not asked again with the failed ones. ioGrid's results count only from the Macs in .github/our-macs.pub.
 
 on:
   push:
@@ -46,6 +48,13 @@ jobs:
       version: ${{ steps.version.outputs.version }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # to see whether it is on main
+          persist-credentials: false
+      # A tag can be put on any commit. What nobody has looked at is not released, whichever Mac has built it.
+      - name: A release is on main
+        if: github.ref_type == 'tag'
+        run: git merge-base --is-ancestor "$GITHUB_SHA" origin/main
       - id: version
         name: Version of daemon/Cargo.toml, and the tag must say the same
         run: |
@@ -129,6 +138,7 @@ jobs:
         with:
           go-version-file: demo-device/go.mod
           cache-dependency-path: demo-device/go.sum
+          cache: ${{ github.ref_type != 'tag' }} # as below: a release takes no cache
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -167,7 +177,9 @@ jobs:
     steps: &build
       - uses: actions/checkout@v4
       - uses: ./.github/actions/install-protoc
+      # Not for a release: every job on main can write such a cache, and cargo does not look again at sources that it finds unpacked.
       - uses: actions/cache@v4
+        if: github.ref_type != 'tag'
         with:
           path: |
             ~/.cargo/registry
@@ -219,7 +231,7 @@ jobs:
   build-mac:
     name: iogridd ${{ matrix.os }} ${{ matrix.arch }}
     needs: phone
-    if: ${{ !(github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')) }}
+    if: ${{ vars.MAC_FILES_FROM != 'iogrid' || !(github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')) }}
     runs-on: macos-latest
     timeout-minutes: 40
     strategy:
@@ -365,7 +377,7 @@ jobs:
   # not ordered.
   mac:
     name: the files for a Mac, from ioGrid
-    if: github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
+    if: vars.MAC_FILES_FROM == 'iogrid' && (github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))
     needs: [version, lint, phone]
     runs-on: ubuntu-latest
     timeout-minutes: 200
@@ -490,8 +502,11 @@ jobs:
 
   publish:
     name: publish
-    if: github.ref_type == 'tag'
-    needs: [version, lint, build, e2e, linux-packages, mac, windows-package]
+    # The files for a Mac come one of the two ways, and the other way is skipped. What is red or was cancelled stops it.
+    if: >-
+      ${{ github.ref_type == 'tag' && !failure() && !cancelled() && !contains(needs.*.result, 'cancelled')
+      && (needs.mac.result == 'success' || (needs.macos-package.result == 'success' && needs.e2e-mac.result == 'success')) }}
+    needs: [version, lint, build, e2e, linux-packages, mac, build-mac, e2e-mac, macos-package, windows-package]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     # Two versions never write into provider-latest at the same time.
