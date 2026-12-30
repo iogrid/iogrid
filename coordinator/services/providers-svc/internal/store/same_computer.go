@@ -434,7 +434,7 @@ func (m *memStore) OtherComputer(_ context.Context, ownerUserID, id string) erro
 	if !ok || p.OwnerUserID != ownerUserID || p.Removed() {
 		return ErrNotFound
 	}
-	if q := m.providers[p.sameAs]; q != nil && len(p.mark) > 0 && bytes.Equal(p.mark, q.mark) {
+	if q := m.providers[p.sameAs]; q != nil && (len(p.mark) == 0 || len(q.mark) == 0 || bytes.Equal(p.mark, q.mark)) {
 		p.twoComputers, q.twoComputers = true, true
 	}
 	p.sameAs = ""
@@ -486,10 +486,9 @@ func (p *pgStore) OtherComputer(ctx context.Context, ownerUserID, idStr string) 
 		}
 		if _, err := tx.Exec(ctx, `
 			UPDATE providers q SET two_computers = TRUE
-			  FROM providers it
+			  FROM providers it JOIN providers o ON o.id = it.maybe_same_as
 			 WHERE it.id = $1 AND it.owner_user_id = $2 AND it.removed_at IS NULL
-			   AND q.owner_user_id = $2 AND q.id IN (it.id, it.maybe_same_as) AND q.computer_mark = it.computer_mark
-			   AND EXISTS (SELECT 1 FROM providers o WHERE o.id = it.maybe_same_as AND o.computer_mark = it.computer_mark)`, id, owner); err != nil {
+			   AND q.owner_user_id = $2 AND q.id IN (it.id, o.id) AND (o.computer_mark = it.computer_mark) IS NOT FALSE`, id, owner); err != nil {
 			return err
 		}
 		done, err := tx.Exec(ctx, `

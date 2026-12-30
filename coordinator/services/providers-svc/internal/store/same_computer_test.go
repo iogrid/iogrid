@@ -495,14 +495,24 @@ func testSameComputer(t *testing.T, s Store) {
 		}
 	})
 
-	t.Run("a no to a name says nothing about the mark", func(t *testing.T) {
+	// The program of the first one has no mark yet, and the second one is a copy of its disk.
+	t.Run("a no to a name counts for the mark that comes later", func(t *testing.T) {
 		owner, mark := uuid.NewString(), hardware(uuid.NewString())
-		heard(t, setUp(t, owner, "studio", ""), time.Hour)
+		first := setUp(t, owner, "studio", "")
+		heard(t, first, time.Hour)
 		second := setUp(t, owner, "studio", mark)
+		if q := asked(t, second); q == nil || q.ID != first.ID {
+			t.Fatalf("not asked: %+v", q)
+		}
 		must(t, s.OtherComputer(ctx, owner, second.ID))
-		heard(t, second, time.Hour)
-		if again := setUp(t, owner, "studio", mark); again.ID != second.ID || asked(t, again) != nil {
-			t.Errorf("he is asked again: %+v", again)
+		heard(t, second, 9*time.Hour)
+
+		again := setUp(t, owner, "studio", mark)
+		if again.ID == second.ID || asked(t, again) == nil {
+			t.Errorf("against his no it has the entry of the other one, and nobody is asked: %+v", again)
+		}
+		if _, err := s.UpdateLastSeen(ctx, second.ID, second.PublicKey, time.Now().UTC()); err != nil {
+			t.Errorf("the other computer is thrown out: %v", err)
 		}
 	})
 
