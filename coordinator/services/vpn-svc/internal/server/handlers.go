@@ -623,10 +623,16 @@ func (h *GetCandidates) Handle(w http.ResponseWriter, r *http.Request) {
 type TriggerFailover struct {
 	st     store.Store
 	logger *slog.Logger
+	bell   *bell
 }
 
 func NewTriggerFailover(st store.Store, logger *slog.Logger) *TriggerFailover {
-	return &TriggerFailover{st: st, logger: logger}
+	return &TriggerFailover{st: st, logger: logger, bell: newBell()}
+}
+
+func (h *TriggerFailover) withBell(b *bell) *TriggerFailover {
+	h.bell = b
+	return h
 }
 
 func (h *TriggerFailover) Handle(w http.ResponseWriter, r *http.Request) {
@@ -696,6 +702,7 @@ func (h *TriggerFailover) Handle(w http.ResponseWriter, r *http.Request) {
 		respondStoreError(w, r, "session terminated or expired", fmt.Errorf("failover: %w", err))
 		return
 	}
+	h.bell.ring(altProviderID)
 	FailoversTriggered.WithLabelValues(region, "success").Inc()
 
 	// Mark previous provider as degraded (if reason indicates unreachability)
@@ -1027,10 +1034,16 @@ func innerCIDR(innerIP string) string {
 type ListAssignedSessions struct {
 	st     store.Store
 	logger *slog.Logger
+	bell   *bell
 }
 
 func NewListAssignedSessions(st store.Store, logger *slog.Logger) *ListAssignedSessions {
-	return &ListAssignedSessions{st: st, logger: logger}
+	return &ListAssignedSessions{st: st, logger: logger, bell: newBell()}
+}
+
+func (h *ListAssignedSessions) withBell(b *bell) *ListAssignedSessions {
+	h.bell = b
+	return h
 }
 
 func (h *ListAssignedSessions) Handle(w http.ResponseWriter, r *http.Request) {
@@ -1039,7 +1052,13 @@ func (h *ListAssignedSessions) Handle(w http.ResponseWriter, r *http.Request) {
 		respondError(w, http.StatusBadRequest, "invalid provider id")
 		return
 	}
+	// Before the look into the database, so that nobody slips through in between.
+	rung, stop := h.bell.listen(providerID)
+	defer stop()
 	sessions, err := h.st.ListAssignedSessions(r.Context(), providerID)
+	if err == nil && len(sessions) == 0 && wait(r.Context(), rung, newPhoneHold) {
+		sessions, err = h.st.ListAssignedSessions(r.Context(), providerID)
+	}
 	if err != nil {
 		respondFault(w, r, fmt.Errorf("list assigned sessions, provider %v: %w", providerID, err))
 		return
@@ -1120,10 +1139,16 @@ type bindProviderReq struct {
 type BindProvider struct {
 	st     store.Store
 	logger *slog.Logger
+	bell   *bell
 }
 
 func NewBindProvider(st store.Store, logger *slog.Logger) *BindProvider {
-	return &BindProvider{st: st, logger: logger}
+	return &BindProvider{st: st, logger: logger, bell: newBell()}
+}
+
+func (h *BindProvider) withBell(b *bell) *BindProvider {
+	h.bell = b
+	return h
 }
 
 func (h *BindProvider) Handle(w http.ResponseWriter, r *http.Request) {
@@ -1153,6 +1178,7 @@ func (h *BindProvider) Handle(w http.ResponseWriter, r *http.Request) {
 		respondStoreError(w, r, "session not found", err)
 		return
 	}
+	h.bell.ring(sessionID)
 	h.logger.Info("provider bound to session",
 		slog.String("session_id", sessionID.String()))
 	w.Header().Set("Content-Type", "application/json")
@@ -1319,6 +1345,12 @@ type RequestMobileSession struct {
 	picker    *peer.Picker
 	defaults  MobileDataPlaneDefaults
 	validator APIKeyValidator
+	bell      *bell
+}
+
+func (h *RequestMobileSession) withBell(b *bell) *RequestMobileSession {
+	h.bell = b
+	return h
 }
 
 // NewRequestMobileSession builds the mobile handler. validator may be
@@ -1329,6 +1361,7 @@ func NewRequestMobileSession(st store.Store, logger *slog.Logger) *RequestMobile
 		logger:   logger,
 		picker:   peer.NewPicker(st),
 		defaults: DefaultMobileDataPlane(),
+		bell:     newBell(),
 	}
 }
 
@@ -1518,6 +1551,8 @@ func (h *RequestMobileSession) Handle(w http.ResponseWriter, r *http.Request) {
 		ExpiresAt:            &expiresAt,
 		PaymentAuthorization: paymentAuth,
 	}
+	letIn, stop := h.bell.listen(sessionID)
+	defer stop()
 	ended, err := h.st.CreateMobileSession(r.Context(), session)
 	if err != nil {
 		MobileSessionRequests.WithLabelValues("internal_error").Inc()
@@ -1527,6 +1562,9 @@ func (h *RequestMobileSession) Handle(w http.ResponseWriter, r *http.Request) {
 	innerIP := session.InnerIP
 	SessionsTerminated.WithLabelValues(store.ExitReasonReplaced).Add(float64(ended.Replaced))
 	SessionsTerminated.WithLabelValues(store.ExitReasonInnerIPReclaimed).Add(float64(ended.Reclaimed))
+	if h.bell.ring(providerID) {
+		wait(r.Context(), letIn, letInHold)
+	}
 
 	// #698: deliberately do NOT pre-set the session's provider_wg_public_key
 	// here. The daemon's binder owns the data-plane bind: it polls

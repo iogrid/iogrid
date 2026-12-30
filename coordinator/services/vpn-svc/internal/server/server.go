@@ -23,6 +23,7 @@ import (
 // return 503. When non-nil, the request-session handler also accepts an
 // optional payment_authorization field per the EPIC #581 LOCKED MODEL.
 func Mount(h chi.Router, st store.Store, logger *slog.Logger, validator APIKeyValidator, escrow *EscrowDeps) error {
+	bell := newBell()
 	h.Route("/v1/vpn", func(r chi.Router) {
 		// Session endpoints
 		r.Post("/sessions", NewRequestSession(st, logger).WithValidator(validator).WithEscrow(escrow).Handle)
@@ -41,7 +42,7 @@ func Mount(h chi.Router, st store.Store, logger *slog.Logger, validator APIKeyVa
 		// migrate. The mobile handler returns the complete WG peer
 		// config in one round-trip so PacketTunnelProvider can call
 		// WireGuardAdapter.start without follow-up calls.
-		r.Post("/sessions/mobile", NewRequestMobileSession(st, logger).WithValidator(validator).Handle)
+		r.Post("/sessions/mobile", NewRequestMobileSession(st, logger).withBell(bell).WithValidator(validator).Handle)
 
 		// Provider lifecycle:
 		// - POST /providers/{id}/register — daemon's first call on startup,
@@ -60,7 +61,7 @@ func Mount(h chi.Router, st store.Store, logger *slog.Logger, validator APIKeyVa
 		r.Post("/providers/{providerID}/offline", NewMarkOffline(st, logger).Handle)
 
 		// Regional failover
-		r.Post("/sessions/{sessionID}/failover", NewTriggerFailover(st, logger).Handle)
+		r.Post("/sessions/{sessionID}/failover", NewTriggerFailover(st, logger).withBell(bell).Handle)
 
 		// Regional provider listing — for debugging + the VPN-18 smoke
 		// test. Returns providers grouped by region with health status
@@ -86,14 +87,14 @@ func Mount(h chi.Router, st store.Store, logger *slog.Logger, validator APIKeyVa
 		// session it allocates a peer slot and POSTs back its WG
 		// public key via /sessions/{id}/bind-provider. Customer SDK
 		// reads the same key via GET /sessions/{id} once bound.
-		r.Get("/providers/{providerID}/assigned-sessions", NewListAssignedSessions(st, logger).Handle)
+		r.Get("/providers/{providerID}/assigned-sessions", NewListAssignedSessions(st, logger).withBell(bell).Handle)
 		// #788: restart-recovery poll. Returns ALL live bound sessions for
 		// this provider (no already-keyed / 15-min exclusion that
 		// /assigned-sessions applies) so a daemon that lost its in-memory
 		// boringtun peer map on restart can re-upsert every previously-bound
 		// customer and stop stranding them ("did not decapsulate").
 		r.Get("/providers/{providerID}/bound-sessions", NewListBoundSessions(st, logger).Handle)
-		r.Post("/sessions/{sessionID}/bind-provider", NewBindProvider(st, logger).Handle)
+		r.Post("/sessions/{sessionID}/bind-provider", NewBindProvider(st, logger).withBell(bell).Handle)
 		r.Post("/sessions/{sessionID}/bind-customer-wg-key", NewBindCustomerWgKey(st, logger).Handle)
 	})
 
