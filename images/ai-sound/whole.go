@@ -51,7 +51,7 @@ func (l *listener) needs() int {
 func (s *spoken) say(ctx context.Context, voice, text string, speed float64, hear func(int, []byte) error) error {
 	to := &listener{hear: hear, rate: s.rate, speed: speed}
 	// A line of a text is not a sentence here: many texts have their lines cut at 80 letters.
-	for _, one := range sentences(strings.Join(strings.Fields(text), " ")) {
+	for _, one := range sentences(readable(strings.Join(strings.Fields(text), " "))) {
 		if err := s.whole(ctx, voice, one, to); err != nil {
 			return err
 		}
