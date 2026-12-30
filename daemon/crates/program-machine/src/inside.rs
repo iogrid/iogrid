@@ -24,6 +24,7 @@ use nix::sys::signal::{kill, Signal};
 use nix::sys::socket as sock;
 use nix::sys::stat::{makedev, mknod, umask, Mode, SFlag};
 use nix::unistd::{Gid, Pid, Uid};
+use rustix::net::{accept_with, SocketFlags};
 use rustix::thread::{remove_capability_from_bounding_set, CapabilitySet};
 use seccompiler::{
     BpfProgram, SeccompAction, SeccompCmpArgLen, SeccompCmpOp, SeccompCondition, SeccompFilter,
@@ -51,7 +52,9 @@ const OPEN_FILES: u64 = 65536;
 pub fn first() -> ! {
     let machine = Arc::new(Machine::default());
     let ended = boot().map(|listener| {
-        let accept = || Ok(UnixStream::from(rustix::net::accept(&listener)?));
+        // A program is a child of this process, and no line to the Mac may go on into it.
+        let own = SocketFlags::CLOEXEC;
+        let accept = || Ok(UnixStream::from(accept_with(&listener, own)?));
         serve(Arc::clone(&machine), LEASE, accept)
     });
     // Only somebody who started this machine by hand sees it.

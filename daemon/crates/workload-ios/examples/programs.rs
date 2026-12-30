@@ -73,6 +73,11 @@ mod mac {
     /// Does what each request has in its body, and answers with what that prints.
     const PROGRAM: &str = r#"
 import functools, http.server, io, os, signal, socketserver
+began_with = []
+for number in sorted(map(int, os.listdir("/proc/self/fd"))):
+    # The one that looks here is gone by now.
+    try: began_with.append(f"{number} {os.readlink(f'/proc/self/fd/{number}').split(':')[0]}")
+    except OSError: pass
 class Does(http.server.BaseHTTPRequestHandler):
     def log_message(self, *_): pass
     def say(self, text):
@@ -84,7 +89,7 @@ class Does(http.server.BaseHTTPRequestHandler):
         # Several are there at once, so the print of each is its own.
         out = io.StringIO()
         mine = functools.partial(print, file=out)
-        try: exec(self.rfile.read(int(self.headers["Content-Length"])), {"print": mine})
+        try: exec(self.rfile.read(int(self.headers["Content-Length"])), {"print": mine, "began_with": began_with})
         except BaseException as e: mine(type(e).__name__, e)
         self.say(out.getvalue())
 signal.signal(signal.SIGTERM, lambda *_: os._exit(0))
@@ -752,12 +757,32 @@ print("still here")
                 end,
             );
         }
+        // Not within `$( )`: for that the shell has a pipe itself.
+        let script = "id -u; ls -l /proc/$$/fd; exec nginx -g 'daemon off;'";
         let web = order(
             '2',
-            json!({"image": NOT_ROOT, "image_mib": 26, "port": 8080, "ready": "/"}),
+            json!({"image": NOT_ROOT, "image_mib": 26, "port": 8080, "ready": "/", "arguments": ["sh", "-c", script]}),
         );
         let what = "nginx that is not root opens its log files and answers";
         done(9, what, here.begin(&web).await);
+        let log = here.place.log(&web.run_id, 0).await;
+        let log = log.map(|l| String::from_utf8_lossy(&l.bytes).into_owned());
+        let files = |log: &String| -> Vec<String> {
+            let lines = log.lines().filter_map(|l| l.split_once(" -> "));
+            let file = |(about, to): (&str, &str)| {
+                let to = to.split(':').next().unwrap_or_default();
+                format!("{} {to}", about.split_whitespace().last().unwrap_or("?"))
+            };
+            lines.map(file).collect()
+        };
+        holds(
+            8,
+            "a user of its image begins with no file but its input and its log either",
+            log.as_ref().is_ok_and(|log| {
+                log.lines().any(|l| l == "101") && files(log) == ["0 /dev/null", "1 pipe", "2 pipe"]
+            }),
+            &log,
+        );
         here.end(&web, Duration::from_secs(10), "it").await;
     }
 
@@ -845,6 +870,13 @@ print("still here")
     /// The way in is a socket that every program of a machine could open too. Some hundreds at once are the end of
     /// Apple's process, so it gets none.
     async fn nobody_on_the_socket(here: &Here, order: &Order) {
+        let said = here.inside(order, "print(*began_with, sep=', ')").await;
+        holds(
+            8,
+            "root begins with no file but its input and its log, and so with no socket to the Mac",
+            said.as_deref() == Ok("0 /dev/null, 1 pipe, 2 pipe"),
+            &said,
+        );
         let said = here.inside(order, SOCKETS).await;
         holds(
             8,

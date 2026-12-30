@@ -423,6 +423,32 @@ mod trial {
         file.set_len(file.metadata()?.len().next_multiple_of(4096))
     }
 
+    /// What a shell writes about the files with which it began. Not within `$( )`: for that it has a pipe itself.
+    const ITS_FILES: &str = "echo its files; ls -l /proc/$$/fd; echo no more files\n";
+
+    /// Each of them leads into the machine, or can do more than write to the log: only these three, and no line to
+    /// the Mac, no disk and no word of the machine.
+    fn begins_with_its_own_files(who: &str, log: &str) {
+        let lines = log.lines().map(str::trim);
+        let lines = lines.skip_while(|l| *l != "its files").skip(1);
+        let lines = lines.take_while(|l| *l != "no more files");
+        let files: Vec<&str> = lines
+            .filter_map(|l| {
+                let (about, to) = l.split_once(" -> ")?;
+                // Two pipes are two numbers.
+                let to = to.split(":[").next()?;
+                let number = about.split_whitespace().last()?;
+                Some([number, to])
+            })
+            .flatten()
+            .collect();
+        tried(
+            &format!("1: {who} begins with no file but its input and its log"),
+            files == ["0", "/dev/null", "1", "pipe", "2", "pipe"],
+            &files,
+        );
+    }
+
     /// What a program sees that looks around, and a customer who uses it.
     fn a_program_is_used(tools: &Tools) -> io::Result<()> {
         let size = Size {
@@ -466,12 +492,13 @@ mod trial {
             wait
         "#;
         let mut machine = Machine::new(tools, "used", &size)?;
-        let mut stream = machine.start(look, "", &size)?;
+        let mut stream = machine.start(&[ITS_FILES, look].concat(), "", &size)?;
         println!(
             "      from the start to a program that runs: {:.1} s, emulated",
             machine.began.elapsed().as_secs_f32()
         );
         let (log, _) = read_until(&mut stream, "looked")?;
+        begins_with_its_own_files("root", &log);
         let line = |name: &str| {
             let line = log.lines().find(|l| l.trim_start().starts_with(name));
             line.unwrap_or_default().trim().to_string()
@@ -810,7 +837,8 @@ mod trial {
             echo ready
             while :; do sleep 1; done
         "#;
-        let ask = Ask::Start(Box::new(order(&["sh", "-c", script], "web", &size)));
+        let script = [ITS_FILES, script].concat();
+        let ask = Ask::Start(Box::new(order(&["sh", "-c", &script], "web", &size)));
         let mut stream = machine.ask(&ask)?;
         tried(
             "it starts without a console",
@@ -830,6 +858,7 @@ mod trial {
             all.iter().all(|w| log.contains(w)) && !log.contains("OPEN"),
             &log,
         );
+        begins_with_its_own_files("a user of its image", &log);
         let folders = ["/var/lib/its", "/var/lib/its/data", "/www/data", "/www"];
         let is_there = |folder: &&str| {
             // Its rights, a number, and who has it.

@@ -4,7 +4,7 @@
 #   sudo bash daemon/crates/workload-program/tests/real-mac.sh            builds the trial here and starts it
 #   sudo bash daemon/crates/workload-program/tests/real-mac.sh <folder>   the same with the program "programs" that lies
 #                                                                         in that folder, and with the disk
-#                                                                         "program-machine-3.img" if it lies there too
+#                                                                         "program-machine-4.img" if it lies there too
 #   sudo bash daemon/crates/workload-program/tests/real-mac.sh clean      takes away what a trial has left that was
 #                                                                         cut off, by a restart for example
 #
@@ -192,7 +192,7 @@ done
 install -d -m 755 "$folder"
 if [ -n "${1:-}" ]; then
     trial=$1/programs
-    disk=$1/program-machine-3.img
+    disk=$1/program-machine-4.img
 else
     person=${SUDO_USER:-root}
     step "building the trial as $person"
