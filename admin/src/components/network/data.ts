@@ -4,7 +4,6 @@ import { type Look, read, useLook } from "@/lib/look";
 
 import { idOf, type MacList, nameOf, type Program, type Programs, useMacs, usePrograms } from "../macs/macs";
 
-const ADMIN = "/api/v1/admin";
 /** A list that names people looks again only when somebody asks: each look is written down. */
 export const NEVER = 2 ** 31 - 1;
 
@@ -80,12 +79,12 @@ export type Act = { id: number; at: string; by: string; who?: string; act: strin
 export type VpnDay = { day: string; region: string; connections: number; customers: number; bytes_in: number; bytes_out: number };
 export type WorkDay = { day: string; kind: string; orders: number; failed: number; customers: number; seconds: number };
 
-export const useNetwork = () => useLook(() => read<Network>(`${ADMIN}/network`));
-export const useOffers = () => useLook(() => read<{ offers: Offer[] }>(`${ADMIN}/work/offers`));
-export const useVpnDays = () => useLook(() => read<{ days: VpnDay[] }>(`${ADMIN}/network/traffic?days=30`), 300_000);
-export const useWorkDays = () => useLook(() => read<{ days: WorkDay[] }>(`${ADMIN}/work/days?days=30`), 300_000);
-export const useAccounts = () => useLook(() => read<{ accounts: Account[]; more: boolean }>(`${ADMIN}/people/accounts`), NEVER);
-export const useActs = () => useLook(() => read<{ acts: Act[]; more: boolean }>(`${ADMIN}/acts`), NEVER);
+export const useNetwork = () => useLook(() => read<Network>("/api/v1/admin/network"));
+export const useOffers = () => useLook(() => read<{ offers: Offer[] }>("/api/v1/admin/work/offers"));
+export const useVpnDays = () => useLook(() => read<{ days: VpnDay[] }>("/api/v1/admin/network/traffic?days=30"), 300_000);
+export const useWorkDays = () => useLook(() => read<{ days: WorkDay[] }>("/api/v1/admin/work/days?days=30"), 300_000);
+export const useAccounts = () => useLook(() => read<{ accounts: Account[]; more: boolean }>("/api/v1/admin/people/accounts"), NEVER);
+export const useActs = () => useLook(() => read<{ acts: Act[]; more: boolean }>("/api/v1/admin/acts"), NEVER);
 
 const asked = (of: Record<string, string | undefined>) => {
   const q = new URLSearchParams(Object.entries(of).filter((e): e is [string, string] => !!e[1])).toString();
@@ -94,8 +93,8 @@ const asked = (of: Record<string, string | undefined>) => {
 export type Of = { customer?: string; machine?: string; open?: "yes" };
 /** Without a customer, for a person who has never used it: nothing is asked. */
 export const useConnections = (of: Of | null) =>
-  useLook(async () => (of ? read<{ connections: Connection[]; more: boolean }>(`${ADMIN}/network/connections${asked(of)}`) : { connections: [], more: false }), NEVER);
-export const useOrders = (of: Of) => useLook(() => read<{ orders: WorkOrder[]; more: boolean }>(`${ADMIN}/work/orders${asked(of)}`), NEVER);
+  useLook(async () => (of ? read<{ connections: Connection[]; more: boolean }>(`/api/v1/admin/network/connections${asked(of)}`) : { connections: [], more: false }), NEVER);
+export const useOrders = (of: Of) => useLook(() => read<{ orders: WorkOrder[]; more: boolean }>(`/api/v1/admin/work/orders${asked(of)}`), NEVER);
 
 /** One computer, from everything that says something about it. */
 export type Computer = {
